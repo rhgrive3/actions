@@ -6,7 +6,9 @@ import {
   evaluateCoverBombTactic,
   applyAntiJitterDamping,
   computeRankedDuelMaxDist,
+  canCatalogLobAtPitch,
 } from '../runtime/bot-cover-ballistics.mjs';
+import { MAIN_WEAPON_CATALOG } from '../runtime/main-weapon-catalog-data.mjs';
 
 // Simple deterministic AABB wall helper for physics.los mocks
 function makeWallPhysics(walls) {
@@ -343,4 +345,49 @@ test('airburst cover probes project the admitted pitch without extending diagona
   }
   assert.equal(evaluateLobClearance({}, actor, target(.65), profile, {}, 0, 0).canLob, false,
     'an elevated target outside the splash radius cannot be reached via phantom horizontal travel');
+});
+
+function catalogSlosher(sourceActor) {
+  const recs = Array.isArray(MAIN_WEAPON_CATALOG.records) ? MAIN_WEAPON_CATALOG.records : Object.values(MAIN_WEAPON_CATALOG.records);
+  const r = recs.find((x) => x.sourceActor === sourceActor);
+  assert.ok(r, `catalog has ${sourceActor}`);
+  return { id: r.id, catalogRecord: r, sourceMainActor: r.sourceActor };
+}
+
+test('Explosher blast radius is read from the nested sourced BlastParam.BlastParam and stays a lob', () => {
+  const w = catalogSlosher('WeaponSlosherWashtub');
+  assert.ok(Array.isArray(w.catalogRecord.parameters.BlastParam.BlastParam.DistanceDamage), 'sourced shape is nested');
+  const pr = deriveCombatBallistics(w);
+  assert.equal(pr.blastRadius, 2.87);
+  assert.equal(pr.ballisticKind, 'lob', 'the blast does not turn the lobbed glob into a blaster airburst');
+  assert.ok(pr.lobPhysics);
+  // Top-level (blaster-shaped) DistanceDamage is still read.
+  const blaster = deriveCombatBallistics({ id: 'b', catalogRecord: { family: 'blaster', matchmakingRange: 10,
+    parameters: { BlastParam: { DistanceDamage: [{ Distance: 1.0 }, { Distance: 2.5 }] } } } });
+  assert.equal(blaster.blastRadius, 2.5);
+});
+
+test('Bloblobber catalog lob follows its floor rebounds and long flights; other sloshers unchanged', () => {
+  const G = { time: NaN, physics: { los: () => true } };
+  const blob = deriveCombatBallistics(catalogSlosher('WeaponSlosherBathtub'));
+  assert.equal(blob.lobPhysics.floorContacts, 3, 'two floor rebounds, third floor contact ends the bubble');
+  assert.equal(blob.lobPhysics.bounceMaxUpSpeed, null, 'unit 0 bounce row has no BounceAfterMaxSpeed');
+  assert.ok(blob.lobPhysics.maxFlightFrames > 72);
+  // Flat floor, level throw: the first floor contact is ~12 m, so a 14-16 m
+  // target is reached only by the rebound.
+  for (const hd of [14, 16]) {
+    assert.equal(canCatalogLobAtPitch(G, { pos: { x: 0, y: 0, z: 0 } }, { x: 0, y: 0, z: hd }, blob, 0), true,
+      `level bubble reaches ${hd} m on its rebound`);
+  }
+  // High-ground steep throw whose flight to the target takes ~80 frames
+  // (> the old fixed 72-frame cap) on a single arc.
+  assert.equal(canCatalogLobAtPitch(G, { pos: { x: 0, y: 4, z: 0 } }, { x: 0, y: 0, z: 16 }, blob, 1.0), true);
+  // A tall wall in front of the target still rejects the rebounding lob.
+  const walled = { time: NaN, physics: makeWallPhysics([{ minX: -3, maxX: 3, minY: 0, maxY: 3.2, minZ: 13, maxZ: 13.5 }]) };
+  assert.equal(canCatalogLobAtPitch(walled, { pos: { x: 0, y: 0, z: 0 } }, { x: 0, y: 0, z: 16 }, blob, 0), false);
+  // Non-bubble sloshers keep the single-arc model (no rebound, 72-frame cap).
+  const bucket = deriveCombatBallistics(catalogSlosher('WeaponSlosherStrong'));
+  assert.equal(bucket.lobPhysics.floorContacts, 0);
+  assert.equal(bucket.lobPhysics.maxFlightFrames, 72);
+  assert.equal(canCatalogLobAtPitch(G, { pos: { x: 0, y: 0, z: 0 } }, { x: 0, y: 0, z: 16 }, bucket, 0), false);
 });

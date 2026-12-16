@@ -19,6 +19,20 @@ export function dualiesNetworkAction(actor) {
   return actor?.weapon?.catalogRecord?.family==='dualies'?runner?.catalogState?.roll:runner?.dodge;
 }
 
+// Bot admission for a fresh side-step. Catalogue Dualies count
+// SideStepParam.RepeatCnt in catalogState.rolls (cleared when the turret
+// ends); the native runner's rollsLeft/dodge stay at their initial values
+// there, so they only describe the legacy Dualies.
+export function dualiesRollAvailable(actor) {
+  const runner=actor?.weaponRunner,r=actor?.weapon?.catalogRecord;
+  if(!runner)return false;
+  if(r?.family==='dualies'){
+    const s=runner.catalogState?.id===r.id?runner.catalogState:null,cap=r.parameters?.SideStepParam?.RepeatCnt;
+    return !s?.roll&&(s?.rolls||0)<(Number.isFinite(cap)?cap:2);
+  }
+  return !runner.dodge&&(runner.rollsLeft||0)>0;
+}
+
 export function dualiesNetworkDirection(actor) {
   return actor?.weapon?.catalogRecord?.family==='dualies'?dualiesNetworkAction(actor)?.direction:actor?.weaponRunner?._dodgeDir;
 }

@@ -1,6 +1,8 @@
 // Weak-weapon Bot combat AI adapter (2026-11-25).
 // Applied after adaptBotTurfPaint on src/game/bots.js; leaves strong families
 // (shooter, dualies, slosher) completely untouched except isolated Target 18 overrides.
+import { withBotCombatLocksImport } from './bot-combat-locks-adapter.mjs';
+
 const IMPORT = "import { botWeakWeaponCombat, shouldAllowCommonRetreat } from '../../patches/splatoon3/runtime/bot-weak-weapon-combat.mjs';\nimport { botLowHpRetreatWorthwhile } from '../../patches/splatoon3/runtime/bot-engagement.mjs';\nimport { applyInkbrushRetreatRoll } from '../../patches/splatoon3/runtime/bot-ai-brush.mjs';\n";
 
 export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
@@ -43,10 +45,14 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
 
   // Tri's air draw penalty makes random damage-hop during a committed draw
   // expensive. Preserve deliberate vertical shots and obstacle jumps.
+  // A Roller's swing press / windup likewise yields: a hop there turns the
+  // horizontal swing vertical (bot-ai-roller.mjs stamps LOCK_NO_HIT_HOP).
+  // The hop is drawn every tick while lastDamage < 0.25: botFrameChance keeps
+  // the per-second rate of the 60 Hz 0.3 draw at any frame rate.
   code = replaceOnce(code,
     "a.grounded && family !== 'charger' && Math.random() < 0.3",
-    "a.grounded && family !== 'charger' && !(w.id === 's3-stringer-normal' && enemyVisible && (a.weaponRunner.charging || it.fire) && !it.sub && !it.special) && Math.random() < 0.3",
-    'tri-stringer suppress interrupted charge hit-hop');
+    "a.grounded && family !== 'charger' && !hasCombatLock(this, LOCK_NO_HIT_HOP) && !(w.id === 's3-stringer-normal' && enemyVisible && (a.weaponRunner.charging || it.fire) && !it.sub && !it.special) && Math.random() < botFrameChance(0.3, dt)",
+    'tri-stringer and roller swing suppress hit-hop');
 
   // Wire weak-weapon combat hook right after the fight-mode fire & cover-bomb block
   code = replaceOnce(
@@ -89,5 +95,5 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
     'bot charger/splatling paint sweep cadence'
   );
 
-  return "import { selectWideRollerPaintMode } from '../../patches/splatoon3/runtime/bot-ai-roller.mjs';\n" + IMPORT + code;
+  return withBotCombatLocksImport("import { selectWideRollerPaintMode } from '../../patches/splatoon3/runtime/bot-ai-roller.mjs';\n" + IMPORT + code);
 }

@@ -1,0 +1,5980 @@
+{
+  "scope": "solo bot paint, headless production composition, fallback layouts; not retail data",
+  "results": [
+    {
+      "weapon": "blaster",
+      "stage": "cargo",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 809,
+      "ownedCells": 3269,
+      "shots": 21,
+      "shotsPerSec": 0.7,
+      "medianGap": 1.267,
+      "pitchP10": -0.018,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 42,
+          "claimed": 192,
+          "wastedShare": 0.07
+        },
+        "<8m": {
+          "n": 98,
+          "claimed": 276,
+          "wastedShare": 0.19
+        },
+        "<13m": {
+          "n": 69,
+          "claimed": 340,
+          "wastedShare": 0.22
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "other": 5.4,
+        "yawWait": 1.3,
+        "squid": 1.3,
+        "microRecover": 2.8,
+        "noNeedPaint": 2,
+        "mode:refill": 1.9
+      },
+      "moved": 125,
+      "squidS": 12.7,
+      "inkEnd": 72
+    },
+    {
+      "weapon": "blaster",
+      "stage": "cargo",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 800,
+      "ownedCells": 3240,
+      "shots": 22,
+      "shotsPerSec": 0.73,
+      "medianGap": 1.133,
+      "pitchP10": -0.019,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 39,
+          "claimed": 262,
+          "wastedShare": 0.03
+        },
+        "<8m": {
+          "n": 83,
+          "claimed": 269,
+          "wastedShare": 0.1
+        },
+        "<13m": {
+          "n": 72,
+          "claimed": 269,
+          "wastedShare": 0.33
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.1,
+        "other": 5.5,
+        "squid": 1,
+        "microRecover": 3.6,
+        "mode:refill": 2.1
+      },
+      "moved": 138,
+      "squidS": 11.6,
+      "inkEnd": 33
+    },
+    {
+      "weapon": "blaster",
+      "stage": "cargo",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 770,
+      "ownedCells": 3118,
+      "shots": 21,
+      "shotsPerSec": 0.7,
+      "medianGap": 1.233,
+      "pitchP10": -0.018,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 42,
+          "claimed": 231,
+          "wastedShare": 0.12
+        },
+        "<8m": {
+          "n": 80,
+          "claimed": 248,
+          "wastedShare": 0.1
+        },
+        "<13m": {
+          "n": 74,
+          "claimed": 291,
+          "wastedShare": 0.36
+        },
+        "<Infinitym": {
+          "n": 4,
+          "claimed": 0,
+          "wastedShare": 1
+        }
+      },
+      "idleReadyS": {
+        "other": 4.5,
+        "yawWait": 2.9,
+        "squid": 1.4,
+        "noNeedPaint": 1.4,
+        "microRecover": 4.4
+      },
+      "moved": 132,
+      "squidS": 10.8,
+      "inkEnd": 61
+    },
+    {
+      "weapon": "blaster",
+      "stage": "cargo",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 732,
+      "ownedCells": 2949,
+      "shots": 21,
+      "shotsPerSec": 0.7,
+      "medianGap": 1.233,
+      "pitchP10": -0.013,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 44,
+          "claimed": 242,
+          "wastedShare": 0.07
+        },
+        "<8m": {
+          "n": 77,
+          "claimed": 243,
+          "wastedShare": 0.1
+        },
+        "<13m": {
+          "n": 75,
+          "claimed": 247,
+          "wastedShare": 0.41
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "other": 4.8,
+        "yawWait": 3.5,
+        "squid": 1.1,
+        "noNeedPaint": 1.6,
+        "microRecover": 1.9,
+        "mode:refill": 2.2
+      },
+      "moved": 135,
+      "squidS": 10.5,
+      "inkEnd": 44
+    },
+    {
+      "weapon": "blaster",
+      "stage": "halyard",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 502,
+      "ownedCells": 2004,
+      "shots": 23,
+      "shotsPerSec": 0.77,
+      "medianGap": 1.1,
+      "pitchP10": -0.018,
+      "pitchP50": -0.01,
+      "pitchP90": -0.009,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 54,
+          "claimed": 165,
+          "wastedShare": 0.41
+        },
+        "<8m": {
+          "n": 92,
+          "claimed": 168,
+          "wastedShare": 0.47
+        },
+        "<13m": {
+          "n": 51,
+          "claimed": 168,
+          "wastedShare": 0.49
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.8,
+        "other": 4.5,
+        "squid": 0.8,
+        "microRecover": 1.5,
+        "noNeedPaint": 0.5,
+        "mode:refill": 4.9
+      },
+      "moved": 103,
+      "squidS": 11.6,
+      "inkEnd": 52
+    },
+    {
+      "weapon": "blaster",
+      "stage": "halyard",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 545,
+      "ownedCells": 2185,
+      "shots": 21,
+      "shotsPerSec": 0.7,
+      "medianGap": 1.35,
+      "pitchP10": -0.017,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 40,
+          "claimed": 176,
+          "wastedShare": 0.15
+        },
+        "<8m": {
+          "n": 102,
+          "claimed": 181,
+          "wastedShare": 0.49
+        },
+        "<13m": {
+          "n": 44,
+          "claimed": 189,
+          "wastedShare": 0.25
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "other": 4.7,
+        "yawWait": 3.2,
+        "squid": 1.3,
+        "noNeedPaint": 0.9,
+        "microRecover": 2.8,
+        "mode:refill": 2.2
+      },
+      "moved": 138,
+      "squidS": 11,
+      "inkEnd": 65
+    },
+    {
+      "weapon": "blaster",
+      "stage": "halyard",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 514,
+      "ownedCells": 2059,
+      "shots": 23,
+      "shotsPerSec": 0.77,
+      "medianGap": 1.117,
+      "pitchP10": -0.027,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 48,
+          "claimed": 206,
+          "wastedShare": 0.15
+        },
+        "<8m": {
+          "n": 70,
+          "claimed": 151,
+          "wastedShare": 0.31
+        },
+        "<13m": {
+          "n": 70,
+          "claimed": 157,
+          "wastedShare": 0.53
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "other": 5,
+        "yawWait": 2,
+        "squid": 0.9,
+        "noNeedPaint": 0.5,
+        "microRecover": 2.4,
+        "mode:refill": 3
+      },
+      "moved": 121,
+      "squidS": 11,
+      "inkEnd": 38
+    },
+    {
+      "weapon": "blaster",
+      "stage": "halyard",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 567,
+      "ownedCells": 2270,
+      "shots": 22,
+      "shotsPerSec": 0.73,
+      "medianGap": 1.133,
+      "pitchP10": -0.018,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 42,
+          "claimed": 157,
+          "wastedShare": 0.19
+        },
+        "<8m": {
+          "n": 99,
+          "claimed": 210,
+          "wastedShare": 0.36
+        },
+        "<13m": {
+          "n": 87,
+          "claimed": 200,
+          "wastedShare": 0.6
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "other": 4.6,
+        "yawWait": 1.7,
+        "squid": 0.8,
+        "noNeedPaint": 1.2,
+        "microRecover": 2.1,
+        "mode:refill": 4.1
+      },
+      "moved": 122,
+      "squidS": 12.7,
+      "inkEnd": 67
+    },
+    {
+      "weapon": "blaster",
+      "stage": "kelpline",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 927,
+      "ownedCells": 3691,
+      "shots": 23,
+      "shotsPerSec": 0.77,
+      "medianGap": 1.117,
+      "pitchP10": -0.023,
+      "pitchP50": -0.01,
+      "pitchP90": -0.006,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 47,
+          "claimed": 215,
+          "wastedShare": 0.06
+        },
+        "<8m": {
+          "n": 90,
+          "claimed": 309,
+          "wastedShare": 0.06
+        },
+        "<13m": {
+          "n": 66,
+          "claimed": 404,
+          "wastedShare": 0.17
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "other": 5.4,
+        "yawWait": 0.8,
+        "squid": 0.9,
+        "microRecover": 0.8,
+        "mode:refill": 4.3,
+        "noNeedPaint": 1.4
+      },
+      "moved": 119,
+      "squidS": 12.4,
+      "inkEnd": 38
+    },
+    {
+      "weapon": "blaster",
+      "stage": "kelpline",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 935,
+      "ownedCells": 3720,
+      "shots": 23,
+      "shotsPerSec": 0.77,
+      "medianGap": 1.117,
+      "pitchP10": -0.019,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 46,
+          "claimed": 231,
+          "wastedShare": 0.04
+        },
+        "<8m": {
+          "n": 94,
+          "claimed": 312,
+          "wastedShare": 0.11
+        },
+        "<13m": {
+          "n": 75,
+          "claimed": 392,
+          "wastedShare": 0.19
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "other": 5.1,
+        "noNeedPaint": 0.7,
+        "yawWait": 0.7,
+        "microRecover": 1.7,
+        "squid": 0.5,
+        "mode:refill": 4.6
+      },
+      "moved": 116,
+      "squidS": 12.5,
+      "inkEnd": 38
+    },
+    {
+      "weapon": "blaster",
+      "stage": "kelpline",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 696,
+      "ownedCells": 2765,
+      "shots": 17,
+      "shotsPerSec": 0.57,
+      "medianGap": 1.567,
+      "pitchP10": -0.017,
+      "pitchP50": -0.01,
+      "pitchP90": 0.036,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 42,
+          "claimed": 199,
+          "wastedShare": 0.24
+        },
+        "<8m": {
+          "n": 62,
+          "claimed": 224,
+          "wastedShare": 0.05
+        },
+        "<13m": {
+          "n": 55,
+          "claimed": 273,
+          "wastedShare": 0.27
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "other": 4.1,
+        "noNeedPaint": 5.4,
+        "microRecover": 6.4,
+        "yawWait": 1.7,
+        "squid": 0.4
+      },
+      "moved": 87,
+      "squidS": 4.8,
+      "inkEnd": 68
+    },
+    {
+      "weapon": "blaster",
+      "stage": "kelpline",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 811,
+      "ownedCells": 3232,
+      "shots": 23,
+      "shotsPerSec": 0.77,
+      "medianGap": 1.05,
+      "pitchP10": -0.017,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 51,
+          "claimed": 287,
+          "wastedShare": 0.12
+        },
+        "<8m": {
+          "n": 90,
+          "claimed": 274,
+          "wastedShare": 0.12
+        },
+        "<13m": {
+          "n": 72,
+          "claimed": 250,
+          "wastedShare": 0.35
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "other": 5.7,
+        "noNeedPaint": 0.4,
+        "microRecover": 1.8,
+        "squid": 0.6,
+        "yawWait": 1.2,
+        "mode:refill": 4.1
+      },
+      "moved": 109,
+      "squidS": 10.8,
+      "inkEnd": 50
+    },
+    {
+      "weapon": "blaster",
+      "stage": "scorch",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 850,
+      "ownedCells": 3404,
+      "shots": 22,
+      "shotsPerSec": 0.73,
+      "medianGap": 1.133,
+      "pitchP10": -0.017,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 42,
+          "claimed": 227,
+          "wastedShare": 0.07
+        },
+        "<8m": {
+          "n": 85,
+          "claimed": 291,
+          "wastedShare": 0.08
+        },
+        "<13m": {
+          "n": 62,
+          "claimed": 331,
+          "wastedShare": 0.23
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "other": 5.3,
+        "yawWait": 1.5,
+        "squid": 1.4,
+        "noNeedPaint": 1.4,
+        "microRecover": 1.1,
+        "mode:refill": 3.5
+      },
+      "moved": 126,
+      "squidS": 11.9,
+      "inkEnd": 54
+    },
+    {
+      "weapon": "blaster",
+      "stage": "scorch",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 744,
+      "ownedCells": 2982,
+      "shots": 21,
+      "shotsPerSec": 0.7,
+      "medianGap": 1.217,
+      "pitchP10": -0.018,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 46,
+          "claimed": 198,
+          "wastedShare": 0.15
+        },
+        "<8m": {
+          "n": 84,
+          "claimed": 257,
+          "wastedShare": 0.18
+        },
+        "<13m": {
+          "n": 65,
+          "claimed": 290,
+          "wastedShare": 0.29
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "other": 4.8,
+        "yawWait": 1.7,
+        "squid": 2.6,
+        "microRecover": 4.3,
+        "noNeedPaint": 1.3
+      },
+      "moved": 157,
+      "squidS": 12.8,
+      "inkEnd": 63
+    },
+    {
+      "weapon": "blaster",
+      "stage": "scorch",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 766,
+      "ownedCells": 3071,
+      "shots": 23,
+      "shotsPerSec": 0.77,
+      "medianGap": 1.117,
+      "pitchP10": -0.02,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 48,
+          "claimed": 213,
+          "wastedShare": 0.15
+        },
+        "<8m": {
+          "n": 106,
+          "claimed": 293,
+          "wastedShare": 0.26
+        },
+        "<13m": {
+          "n": 69,
+          "claimed": 261,
+          "wastedShare": 0.36
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.2,
+        "other": 5.7,
+        "squid": 0.3,
+        "noNeedPaint": 0.2,
+        "microRecover": 1.8,
+        "mode:refill": 4.5
+      },
+      "moved": 103,
+      "squidS": 11.9,
+      "inkEnd": 50
+    },
+    {
+      "weapon": "blaster",
+      "stage": "scorch",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 696,
+      "ownedCells": 2795,
+      "shots": 22,
+      "shotsPerSec": 0.73,
+      "medianGap": 1.217,
+      "pitchP10": -0.018,
+      "pitchP50": -0.01,
+      "pitchP90": -0.008,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 50,
+          "claimed": 182,
+          "wastedShare": 0.26
+        },
+        "<8m": {
+          "n": 71,
+          "claimed": 251,
+          "wastedShare": 0.1
+        },
+        "<13m": {
+          "n": 54,
+          "claimed": 263,
+          "wastedShare": 0.31
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "other": 5.2,
+        "yawWait": 1.4,
+        "squid": 0.7,
+        "noNeedPaint": 1.2,
+        "microRecover": 1.6,
+        "mode:refill": 4.2
+      },
+      "moved": 117,
+      "squidS": 8.6,
+      "inkEnd": 22
+    },
+    {
+      "weapon": "blaster",
+      "stage": "tidewater",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 903,
+      "ownedCells": 3614,
+      "shots": 22,
+      "shotsPerSec": 0.73,
+      "medianGap": 1.183,
+      "pitchP10": -0.021,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 46,
+          "claimed": 253,
+          "wastedShare": 0.04
+        },
+        "<8m": {
+          "n": 92,
+          "claimed": 309,
+          "wastedShare": 0.14
+        },
+        "<13m": {
+          "n": 68,
+          "claimed": 342,
+          "wastedShare": 0.25
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "other": 4.9,
+        "yawWait": 1.4,
+        "microRecover": 4,
+        "noNeedPaint": 0.8,
+        "squid": 1.1,
+        "mode:refill": 2.1
+      },
+      "moved": 119,
+      "squidS": 12.2,
+      "inkEnd": 67
+    },
+    {
+      "weapon": "blaster",
+      "stage": "tidewater",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 811,
+      "ownedCells": 3237,
+      "shots": 22,
+      "shotsPerSec": 0.73,
+      "medianGap": 1.017,
+      "pitchP10": -0.019,
+      "pitchP50": -0.01,
+      "pitchP90": -0.006,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 62,
+          "claimed": 207,
+          "wastedShare": 0.31
+        },
+        "<8m": {
+          "n": 84,
+          "claimed": 270,
+          "wastedShare": 0.06
+        },
+        "<13m": {
+          "n": 66,
+          "claimed": 334,
+          "wastedShare": 0.33
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "other": 4.7,
+        "yawWait": 0.9,
+        "microRecover": 4.3,
+        "noNeedPaint": 1.2,
+        "squid": 1,
+        "mode:refill": 2.3
+      },
+      "moved": 117,
+      "squidS": 13,
+      "inkEnd": 90
+    },
+    {
+      "weapon": "blaster",
+      "stage": "tidewater",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 870,
+      "ownedCells": 3476,
+      "shots": 21,
+      "shotsPerSec": 0.7,
+      "medianGap": 1.1,
+      "pitchP10": -0.017,
+      "pitchP50": -0.01,
+      "pitchP90": -0.008,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 42,
+          "claimed": 221,
+          "wastedShare": 0.12
+        },
+        "<8m": {
+          "n": 87,
+          "claimed": 291,
+          "wastedShare": 0.11
+        },
+        "<13m": {
+          "n": 64,
+          "claimed": 358,
+          "wastedShare": 0.13
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.3,
+        "other": 4.8,
+        "microRecover": 1.6,
+        "squid": 1.1,
+        "noNeedPaint": 1.3,
+        "mode:refill": 4.1
+      },
+      "moved": 112,
+      "squidS": 11.7,
+      "inkEnd": 82
+    },
+    {
+      "weapon": "blaster",
+      "stage": "tidewater",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 847,
+      "ownedCells": 3388,
+      "shots": 23,
+      "shotsPerSec": 0.77,
+      "medianGap": 1.15,
+      "pitchP10": -0.024,
+      "pitchP50": -0.01,
+      "pitchP90": -0.006,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 56,
+          "claimed": 249,
+          "wastedShare": 0.21
+        },
+        "<8m": {
+          "n": 90,
+          "claimed": 293,
+          "wastedShare": 0.16
+        },
+        "<13m": {
+          "n": 60,
+          "claimed": 305,
+          "wastedShare": 0.2
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "other": 5.5,
+        "yawWait": 1.5,
+        "squid": 1,
+        "noNeedPaint": 0.9,
+        "microRecover": 0.6,
+        "mode:refill": 4.1
+      },
+      "moved": 108,
+      "squidS": 10.9,
+      "inkEnd": 20
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "cargo",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 1057,
+      "ownedCells": 4272,
+      "shots": 30,
+      "shotsPerSec": 1,
+      "medianGap": 0.583,
+      "pitchP10": 0,
+      "pitchP50": 0,
+      "pitchP90": 0.001,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 182,
+          "claimed": 193,
+          "wastedShare": 0.57
+        },
+        "<8m": {
+          "n": 820,
+          "claimed": 334,
+          "wastedShare": 0.69
+        },
+        "<13m": {
+          "n": 155,
+          "claimed": 258,
+          "wastedShare": 0.34
+        },
+        "<Infinitym": {
+          "n": 53,
+          "claimed": 228,
+          "wastedShare": 0.23
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 3.2,
+        "squid": 1.8,
+        "noNeedPaint": 1.4,
+        "microRecover": 0.4,
+        "other": 0.8,
+        "scanOwnInk": 0
+      },
+      "moved": 152,
+      "squidS": 8.1,
+      "inkEnd": 72
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "cargo",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 1073,
+      "ownedCells": 4346,
+      "shots": 31,
+      "shotsPerSec": 1.03,
+      "medianGap": 0.65,
+      "pitchP10": -0.011,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 141,
+          "claimed": 172,
+          "wastedShare": 0.47
+        },
+        "<8m": {
+          "n": 690,
+          "claimed": 308,
+          "wastedShare": 0.66
+        },
+        "<13m": {
+          "n": 393,
+          "claimed": 298,
+          "wastedShare": 0.41
+        },
+        "<Infinitym": {
+          "n": 55,
+          "claimed": 229,
+          "wastedShare": 0.27
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.1,
+        "other": 0.1,
+        "squid": 1.4,
+        "noNeedPaint": 0.7,
+        "microRecover": 0.4,
+        "mode:refill": 2.3
+      },
+      "moved": 146,
+      "squidS": 11.1,
+      "inkEnd": 100
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "cargo",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 1326,
+      "ownedCells": 5350,
+      "shots": 31,
+      "shotsPerSec": 1.03,
+      "medianGap": 0.65,
+      "pitchP10": -0.015,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 493,
+          "claimed": 160,
+          "wastedShare": 0.87
+        },
+        "<8m": {
+          "n": 1152,
+          "claimed": 374,
+          "wastedShare": 0.76
+        },
+        "<13m": {
+          "n": 1272,
+          "claimed": 409,
+          "wastedShare": 0.57
+        },
+        "<Infinitym": {
+          "n": 287,
+          "claimed": 243,
+          "wastedShare": 0.43
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.9,
+        "other": 0.1,
+        "microRecover": 3.9,
+        "noNeedPaint": 1.8,
+        "squid": 0.9
+      },
+      "moved": 143,
+      "squidS": 10,
+      "inkEnd": 64
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "cargo",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 1301,
+      "ownedCells": 5251,
+      "shots": 31,
+      "shotsPerSec": 1.03,
+      "medianGap": 0.7,
+      "pitchP10": -0.005,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 791,
+          "claimed": 209,
+          "wastedShare": 0.86
+        },
+        "<8m": {
+          "n": 1588,
+          "claimed": 430,
+          "wastedShare": 0.72
+        },
+        "<13m": {
+          "n": 722,
+          "claimed": 315,
+          "wastedShare": 0.64
+        },
+        "<Infinitym": {
+          "n": 67,
+          "claimed": 218,
+          "wastedShare": 0.34
+        }
+      },
+      "idleReadyS": {
+        "other": 1.7,
+        "yawWait": 4.2,
+        "noNeedPaint": 2.9,
+        "squid": 1.9,
+        "microRecover": 0.4
+      },
+      "moved": 174,
+      "squidS": 11.5,
+      "inkEnd": 81
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "halyard",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 882,
+      "ownedCells": 3527,
+      "shots": 31,
+      "shotsPerSec": 1.03,
+      "medianGap": 0.583,
+      "pitchP10": -0.003,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 254,
+          "claimed": 161,
+          "wastedShare": 0.72
+        },
+        "<8m": {
+          "n": 813,
+          "claimed": 177,
+          "wastedShare": 0.81
+        },
+        "<13m": {
+          "n": 326,
+          "claimed": 227,
+          "wastedShare": 0.48
+        },
+        "<Infinitym": {
+          "n": 73,
+          "claimed": 278,
+          "wastedShare": 0.29
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.7,
+        "other": 0.1,
+        "noNeedPaint": 2.5,
+        "squid": 1.7,
+        "microRecover": 2.4
+      },
+      "moved": 155,
+      "squidS": 12.3,
+      "inkEnd": 40
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "halyard",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 666,
+      "ownedCells": 2657,
+      "shots": 29,
+      "shotsPerSec": 0.97,
+      "medianGap": 0.617,
+      "pitchP10": 0,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 58,
+          "claimed": 146,
+          "wastedShare": 0.14
+        },
+        "<8m": {
+          "n": 115,
+          "claimed": 163,
+          "wastedShare": 0.33
+        },
+        "<13m": {
+          "n": 279,
+          "claimed": 202,
+          "wastedShare": 0.49
+        },
+        "<Infinitym": {
+          "n": 85,
+          "claimed": 124,
+          "wastedShare": 0.46
+        }
+      },
+      "idleReadyS": {
+        "noNeedPaint": 2.1,
+        "squid": 2.8,
+        "yawWait": 2.2,
+        "microRecover": 4.9,
+        "other": 0.1
+      },
+      "moved": 157,
+      "squidS": 10.6,
+      "inkEnd": 55
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "halyard",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 775,
+      "ownedCells": 3107,
+      "shots": 30,
+      "shotsPerSec": 1,
+      "medianGap": 0.6,
+      "pitchP10": -0.05,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 85,
+          "claimed": 165,
+          "wastedShare": 0.27
+        },
+        "<8m": {
+          "n": 541,
+          "claimed": 179,
+          "wastedShare": 0.77
+        },
+        "<13m": {
+          "n": 298,
+          "claimed": 226,
+          "wastedShare": 0.51
+        },
+        "<Infinitym": {
+          "n": 85,
+          "claimed": 171,
+          "wastedShare": 0.42
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.9,
+        "squid": 2,
+        "other": 0.1,
+        "microRecover": 0.8,
+        "noNeedPaint": 1.1,
+        "mode:refill": 2.4
+      },
+      "moved": 147,
+      "squidS": 10.7,
+      "inkEnd": 100
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "halyard",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 746,
+      "ownedCells": 2982,
+      "shots": 32,
+      "shotsPerSec": 1.07,
+      "medianGap": 0.6,
+      "pitchP10": -0.026,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 59,
+          "claimed": 145,
+          "wastedShare": 0.14
+        },
+        "<8m": {
+          "n": 146,
+          "claimed": 193,
+          "wastedShare": 0.45
+        },
+        "<13m": {
+          "n": 395,
+          "claimed": 221,
+          "wastedShare": 0.59
+        },
+        "<Infinitym": {
+          "n": 68,
+          "claimed": 170,
+          "wastedShare": 0.34
+        }
+      },
+      "idleReadyS": {
+        "noNeedPaint": 0.6,
+        "yawWait": 4.3,
+        "squid": 0.5,
+        "microRecover": 1.7,
+        "other": 0.6,
+        "mode:refill": 2.6
+      },
+      "moved": 129,
+      "squidS": 10.2,
+      "inkEnd": 100
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "kelpline",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 1486,
+      "ownedCells": 5943,
+      "shots": 27,
+      "shotsPerSec": 0.9,
+      "medianGap": 0.6,
+      "pitchP10": -0.017,
+      "pitchP50": 0,
+      "pitchP90": 0.004,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 476,
+          "claimed": 167,
+          "wastedShare": 0.83
+        },
+        "<8m": {
+          "n": 1309,
+          "claimed": 403,
+          "wastedShare": 0.64
+        },
+        "<13m": {
+          "n": 585,
+          "claimed": 349,
+          "wastedShare": 0.5
+        },
+        "<Infinitym": {
+          "n": 531,
+          "claimed": 301,
+          "wastedShare": 0.48
+        }
+      },
+      "idleReadyS": {
+        "noNeedPaint": 0.5,
+        "microRecover": 1.8,
+        "yawWait": 1.3,
+        "squid": 0.5,
+        "scanOwnInk": 0.1,
+        "other": 0.1,
+        "mode:refill": 2.5
+      },
+      "moved": 156,
+      "squidS": 12.1,
+      "inkEnd": 86
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "kelpline",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 1299,
+      "ownedCells": 5177,
+      "shots": 30,
+      "shotsPerSec": 1,
+      "medianGap": 0.667,
+      "pitchP10": -0.015,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 123,
+          "claimed": 171,
+          "wastedShare": 0.48
+        },
+        "<8m": {
+          "n": 730,
+          "claimed": 320,
+          "wastedShare": 0.68
+        },
+        "<13m": {
+          "n": 1655,
+          "claimed": 357,
+          "wastedShare": 0.77
+        },
+        "<Infinitym": {
+          "n": 648,
+          "claimed": 283,
+          "wastedShare": 0.73
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2,
+        "squid": 1.8,
+        "noNeedPaint": 3.7,
+        "other": 0.1,
+        "microRecover": 0.7
+      },
+      "moved": 140,
+      "squidS": 10,
+      "inkEnd": 61
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "kelpline",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 1462,
+      "ownedCells": 5830,
+      "shots": 33,
+      "shotsPerSec": 1.1,
+      "medianGap": 0.733,
+      "pitchP10": -0.027,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 272,
+          "claimed": 199,
+          "wastedShare": 0.71
+        },
+        "<8m": {
+          "n": 1308,
+          "claimed": 434,
+          "wastedShare": 0.71
+        },
+        "<13m": {
+          "n": 740,
+          "claimed": 341,
+          "wastedShare": 0.58
+        },
+        "<Infinitym": {
+          "n": 384,
+          "claimed": 311,
+          "wastedShare": 0.49
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 0.9,
+        "other": 0.2,
+        "squid": 1.1,
+        "noNeedPaint": 1.6,
+        "microRecover": 1.7
+      },
+      "moved": 159,
+      "squidS": 9.9,
+      "inkEnd": 37
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "kelpline",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 1190,
+      "ownedCells": 4744,
+      "shots": 29,
+      "shotsPerSec": 0.97,
+      "medianGap": 0.583,
+      "pitchP10": 0,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 226,
+          "claimed": 147,
+          "wastedShare": 0.65
+        },
+        "<8m": {
+          "n": 926,
+          "claimed": 322,
+          "wastedShare": 0.71
+        },
+        "<13m": {
+          "n": 991,
+          "claimed": 317,
+          "wastedShare": 0.76
+        },
+        "<Infinitym": {
+          "n": 315,
+          "claimed": 285,
+          "wastedShare": 0.47
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 3.7,
+        "other": 0.1,
+        "squid": 1.7,
+        "microRecover": 2.1,
+        "noNeedPaint": 1.9,
+        "scanOwnInk": 0
+      },
+      "moved": 118,
+      "squidS": 11.7,
+      "inkEnd": 65
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "scorch",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 1178,
+      "ownedCells": 4719,
+      "shots": 32,
+      "shotsPerSec": 1.07,
+      "medianGap": 0.583,
+      "pitchP10": -0.013,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 286,
+          "claimed": 226,
+          "wastedShare": 0.64
+        },
+        "<8m": {
+          "n": 617,
+          "claimed": 341,
+          "wastedShare": 0.69
+        },
+        "<13m": {
+          "n": 286,
+          "claimed": 268,
+          "wastedShare": 0.49
+        },
+        "<Infinitym": {
+          "n": 486,
+          "claimed": 275,
+          "wastedShare": 0.43
+        }
+      },
+      "idleReadyS": {
+        "noNeedPaint": 1.2,
+        "squid": 2,
+        "yawWait": 1.5,
+        "other": 0.1,
+        "microRecover": 0.4,
+        "mode:refill": 2.5
+      },
+      "moved": 149,
+      "squidS": 12.5,
+      "inkEnd": 68
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "scorch",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 989,
+      "ownedCells": 3960,
+      "shots": 24,
+      "shotsPerSec": 0.8,
+      "medianGap": 0.583,
+      "pitchP10": -0.001,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 49,
+          "claimed": 121,
+          "wastedShare": 0.18
+        },
+        "<8m": {
+          "n": 82,
+          "claimed": 199,
+          "wastedShare": 0.2
+        },
+        "<13m": {
+          "n": 120,
+          "claimed": 209,
+          "wastedShare": 0.54
+        },
+        "<Infinitym": {
+          "n": 2209,
+          "claimed": 379,
+          "wastedShare": 0.74
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.2,
+        "squid": 2.4,
+        "noNeedPaint": 3.7,
+        "other": 0.1,
+        "microRecover": 4.3
+      },
+      "moved": 158,
+      "squidS": 8.2,
+      "inkEnd": 100
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "scorch",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 1114,
+      "ownedCells": 4459,
+      "shots": 31,
+      "shotsPerSec": 1.03,
+      "medianGap": 0.583,
+      "pitchP10": -0.011,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 187,
+          "claimed": 228,
+          "wastedShare": 0.59
+        },
+        "<8m": {
+          "n": 723,
+          "claimed": 357,
+          "wastedShare": 0.66
+        },
+        "<13m": {
+          "n": 159,
+          "claimed": 218,
+          "wastedShare": 0.27
+        },
+        "<Infinitym": {
+          "n": 444,
+          "claimed": 251,
+          "wastedShare": 0.39
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.2,
+        "other": 0.1,
+        "squid": 1.4,
+        "noNeedPaint": 1.1,
+        "microRecover": 0.7
+      },
+      "moved": 141,
+      "squidS": 8.1,
+      "inkEnd": 48
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "scorch",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 956,
+      "ownedCells": 3836,
+      "shots": 29,
+      "shotsPerSec": 0.97,
+      "medianGap": 0.75,
+      "pitchP10": -0.031,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 307,
+          "claimed": 136,
+          "wastedShare": 0.83
+        },
+        "<8m": {
+          "n": 625,
+          "claimed": 288,
+          "wastedShare": 0.73
+        },
+        "<13m": {
+          "n": 704,
+          "claimed": 307,
+          "wastedShare": 0.61
+        },
+        "<Infinitym": {
+          "n": 87,
+          "claimed": 177,
+          "wastedShare": 0.32
+        }
+      },
+      "idleReadyS": {
+        "noNeedPaint": 2,
+        "microRecover": 0.6,
+        "yawWait": 1.4,
+        "other": 0.1,
+        "mode:refill": 3.1,
+        "squid": 0.4,
+        "scanOwnInk": 0.2
+      },
+      "moved": 141,
+      "squidS": 10.9,
+      "inkEnd": 100
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "tidewater",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 1388,
+      "ownedCells": 5564,
+      "shots": 32,
+      "shotsPerSec": 1.07,
+      "medianGap": 0.583,
+      "pitchP10": -0.003,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 530,
+          "claimed": 192,
+          "wastedShare": 0.84
+        },
+        "<8m": {
+          "n": 1904,
+          "claimed": 399,
+          "wastedShare": 0.8
+        },
+        "<13m": {
+          "n": 680,
+          "claimed": 374,
+          "wastedShare": 0.56
+        },
+        "<Infinitym": {
+          "n": 101,
+          "claimed": 229,
+          "wastedShare": 0.44
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.2,
+        "other": 0.2,
+        "microRecover": 3.8,
+        "squid": 2.7,
+        "noNeedPaint": 0
+      },
+      "moved": 155,
+      "squidS": 11.1,
+      "inkEnd": 59
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "tidewater",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 1509,
+      "ownedCells": 6035,
+      "shots": 30,
+      "shotsPerSec": 1,
+      "medianGap": 0.667,
+      "pitchP10": -0.004,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 358,
+          "claimed": 180,
+          "wastedShare": 0.75
+        },
+        "<8m": {
+          "n": 1835,
+          "claimed": 451,
+          "wastedShare": 0.74
+        },
+        "<13m": {
+          "n": 590,
+          "claimed": 351,
+          "wastedShare": 0.55
+        },
+        "<Infinitym": {
+          "n": 419,
+          "claimed": 331,
+          "wastedShare": 0.55
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.2,
+        "squid": 1.7,
+        "noNeedPaint": 2.6,
+        "other": 0.1,
+        "microRecover": 0.7
+      },
+      "moved": 158,
+      "squidS": 11,
+      "inkEnd": 78
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "tidewater",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 1369,
+      "ownedCells": 5477,
+      "shots": 34,
+      "shotsPerSec": 1.13,
+      "medianGap": 0.65,
+      "pitchP10": -0.047,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 248,
+          "claimed": 196,
+          "wastedShare": 0.71
+        },
+        "<8m": {
+          "n": 1575,
+          "claimed": 368,
+          "wastedShare": 0.77
+        },
+        "<13m": {
+          "n": 1204,
+          "claimed": 399,
+          "wastedShare": 0.68
+        },
+        "<Infinitym": {
+          "n": 181,
+          "claimed": 224,
+          "wastedShare": 0.45
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.4,
+        "other": 0.1,
+        "squid": 0.7,
+        "noNeedPaint": 0.7,
+        "microRecover": 3.1,
+        "scanOwnInk": 0.2
+      },
+      "moved": 160,
+      "squidS": 9.9,
+      "inkEnd": 58
+    },
+    {
+      "weapon": "s3-blaster-light",
+      "stage": "tidewater",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 1299,
+      "ownedCells": 5196,
+      "shots": 33,
+      "shotsPerSec": 1.1,
+      "medianGap": 0.583,
+      "pitchP10": -0.043,
+      "pitchP50": 0,
+      "pitchP90": 0,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 528,
+          "claimed": 204,
+          "wastedShare": 0.8
+        },
+        "<8m": {
+          "n": 1244,
+          "claimed": 386,
+          "wastedShare": 0.75
+        },
+        "<13m": {
+          "n": 435,
+          "claimed": 386,
+          "wastedShare": 0.46
+        },
+        "<Infinitym": {
+          "n": 56,
+          "claimed": 206,
+          "wastedShare": 0.21
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2,
+        "other": 0.6,
+        "squid": 1.3,
+        "noNeedPaint": 1.6,
+        "mode:refill": 0.9
+      },
+      "moved": 140,
+      "squidS": 10,
+      "inkEnd": 26
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "cargo",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 839,
+      "ownedCells": 3396,
+      "shots": 29,
+      "shotsPerSec": 0.97,
+      "medianGap": 0.767,
+      "pitchP10": -0.026,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 63,
+          "claimed": 139,
+          "wastedShare": 0.24
+        },
+        "<8m": {
+          "n": 93,
+          "claimed": 229,
+          "wastedShare": 0.06
+        },
+        "<13m": {
+          "n": 65,
+          "claimed": 186,
+          "wastedShare": 0.03
+        },
+        "<Infinitym": {
+          "n": 84,
+          "claimed": 285,
+          "wastedShare": 0.18
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.3,
+        "other": 0.1,
+        "squid": 0.7,
+        "microRecover": 2.3,
+        "mode:refill": 5.1,
+        "noNeedPaint": 0.3
+      },
+      "moved": 111,
+      "squidS": 13.9,
+      "inkEnd": 11
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "cargo",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 857,
+      "ownedCells": 3465,
+      "shots": 25,
+      "shotsPerSec": 0.83,
+      "medianGap": 0.933,
+      "pitchP10": -0.022,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 56,
+          "claimed": 151,
+          "wastedShare": 0.11
+        },
+        "<8m": {
+          "n": 82,
+          "claimed": 218,
+          "wastedShare": 0.07
+        },
+        "<13m": {
+          "n": 73,
+          "claimed": 228,
+          "wastedShare": 0.04
+        },
+        "<Infinitym": {
+          "n": 74,
+          "claimed": 260,
+          "wastedShare": 0.2
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 3.2,
+        "other": 0.1,
+        "squid": 1,
+        "noNeedPaint": 0.3,
+        "microRecover": 4.8,
+        "mode:refill": 2.6
+      },
+      "moved": 165,
+      "squidS": 13.5,
+      "inkEnd": 52
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "cargo",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 811,
+      "ownedCells": 3278,
+      "shots": 27,
+      "shotsPerSec": 0.9,
+      "medianGap": 0.8,
+      "pitchP10": -0.035,
+      "pitchP50": 0.004,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 57,
+          "claimed": 129,
+          "wastedShare": 0.19
+        },
+        "<8m": {
+          "n": 87,
+          "claimed": 196,
+          "wastedShare": 0.1
+        },
+        "<13m": {
+          "n": 71,
+          "claimed": 201,
+          "wastedShare": 0.08
+        },
+        "<Infinitym": {
+          "n": 81,
+          "claimed": 284,
+          "wastedShare": 0.22
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.8,
+        "squid": 0.4,
+        "microRecover": 0.7,
+        "other": 0.1,
+        "noNeedPaint": 0.3,
+        "mode:refill": 6.8
+      },
+      "moved": 126,
+      "squidS": 14.6,
+      "inkEnd": 36
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "cargo",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 856,
+      "ownedCells": 3454,
+      "shots": 28,
+      "shotsPerSec": 0.93,
+      "medianGap": 0.783,
+      "pitchP10": -0.042,
+      "pitchP50": 0.004,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 63,
+          "claimed": 162,
+          "wastedShare": 0.06
+        },
+        "<8m": {
+          "n": 85,
+          "claimed": 220,
+          "wastedShare": 0.07
+        },
+        "<13m": {
+          "n": 85,
+          "claimed": 226,
+          "wastedShare": 0.09
+        },
+        "<Infinitym": {
+          "n": 68,
+          "claimed": 247,
+          "wastedShare": 0.07
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.4,
+        "squid": 0.5,
+        "microRecover": 2,
+        "other": 0.1,
+        "mode:refill": 6.3
+      },
+      "moved": 132,
+      "squidS": 16.1,
+      "inkEnd": 45
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "halyard",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 583,
+      "ownedCells": 2339,
+      "shots": 28,
+      "shotsPerSec": 0.93,
+      "medianGap": 0.7,
+      "pitchP10": -0.024,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 56,
+          "claimed": 141,
+          "wastedShare": 0.09
+        },
+        "<8m": {
+          "n": 46,
+          "claimed": 95,
+          "wastedShare": 0.24
+        },
+        "<13m": {
+          "n": 49,
+          "claimed": 125,
+          "wastedShare": 0.1
+        },
+        "<Infinitym": {
+          "n": 64,
+          "claimed": 222,
+          "wastedShare": 0.39
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.2,
+        "other": 0.1,
+        "squid": 1.3,
+        "noNeedPaint": 0.2,
+        "microRecover": 3.2,
+        "mode:refill": 3.5
+      },
+      "moved": 122,
+      "squidS": 12.8,
+      "inkEnd": 24
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "halyard",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 712,
+      "ownedCells": 2851,
+      "shots": 24,
+      "shotsPerSec": 0.8,
+      "medianGap": 0.767,
+      "pitchP10": -0.023,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 44,
+          "claimed": 116,
+          "wastedShare": 0.14
+        },
+        "<8m": {
+          "n": 63,
+          "claimed": 152,
+          "wastedShare": 0.14
+        },
+        "<13m": {
+          "n": 61,
+          "claimed": 197,
+          "wastedShare": 0
+        },
+        "<Infinitym": {
+          "n": 72,
+          "claimed": 247,
+          "wastedShare": 0.11
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.8,
+        "noNeedPaint": 4.1,
+        "squid": 0.8,
+        "other": 0.1,
+        "microRecover": 3.4,
+        "mode:refill": 2.6
+      },
+      "moved": 145,
+      "squidS": 12.3,
+      "inkEnd": 42
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "halyard",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 768,
+      "ownedCells": 3067,
+      "shots": 28,
+      "shotsPerSec": 0.93,
+      "medianGap": 0.75,
+      "pitchP10": -0.042,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 58,
+          "claimed": 154,
+          "wastedShare": 0.07
+        },
+        "<8m": {
+          "n": 70,
+          "claimed": 170,
+          "wastedShare": 0.14
+        },
+        "<13m": {
+          "n": 66,
+          "claimed": 176,
+          "wastedShare": 0.12
+        },
+        "<Infinitym": {
+          "n": 73,
+          "claimed": 269,
+          "wastedShare": 0.22
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.6,
+        "other": 0.1,
+        "squid": 1.2,
+        "noNeedPaint": 0.6,
+        "microRecover": 1.2,
+        "mode:refill": 4.7
+      },
+      "moved": 153,
+      "squidS": 14.4,
+      "inkEnd": 21
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "halyard",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 553,
+      "ownedCells": 2203,
+      "shots": 26,
+      "shotsPerSec": 0.87,
+      "medianGap": 0.833,
+      "pitchP10": -0.023,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 55,
+          "claimed": 113,
+          "wastedShare": 0.09
+        },
+        "<8m": {
+          "n": 58,
+          "claimed": 140,
+          "wastedShare": 0.1
+        },
+        "<13m": {
+          "n": 45,
+          "claimed": 117,
+          "wastedShare": 0.11
+        },
+        "<Infinitym": {
+          "n": 53,
+          "claimed": 183,
+          "wastedShare": 0.23
+        }
+      },
+      "idleReadyS": {
+        "other": 0.1,
+        "microRecover": 3,
+        "squid": 1,
+        "yawWait": 2.9,
+        "mode:refill": 4.7,
+        "noNeedPaint": 0.2
+      },
+      "moved": 150,
+      "squidS": 15.9,
+      "inkEnd": 82
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "kelpline",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 927,
+      "ownedCells": 3696,
+      "shots": 29,
+      "shotsPerSec": 0.97,
+      "medianGap": 0.833,
+      "pitchP10": -0.042,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 60,
+          "claimed": 153,
+          "wastedShare": 0.07
+        },
+        "<8m": {
+          "n": 93,
+          "claimed": 230,
+          "wastedShare": 0.09
+        },
+        "<13m": {
+          "n": 72,
+          "claimed": 205,
+          "wastedShare": 0.06
+        },
+        "<Infinitym": {
+          "n": 83,
+          "claimed": 339,
+          "wastedShare": 0.28
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.9,
+        "squid": 0.5,
+        "microRecover": 2.1,
+        "mode:refill": 5.7,
+        "other": 0.1
+      },
+      "moved": 127,
+      "squidS": 13.8,
+      "inkEnd": 24
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "kelpline",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 1088,
+      "ownedCells": 4331,
+      "shots": 28,
+      "shotsPerSec": 0.93,
+      "medianGap": 0.7,
+      "pitchP10": -0.006,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 53,
+          "claimed": 155,
+          "wastedShare": 0.06
+        },
+        "<8m": {
+          "n": 87,
+          "claimed": 268,
+          "wastedShare": 0.03
+        },
+        "<13m": {
+          "n": 79,
+          "claimed": 250,
+          "wastedShare": 0.01
+        },
+        "<Infinitym": {
+          "n": 101,
+          "claimed": 415,
+          "wastedShare": 0.2
+        }
+      },
+      "idleReadyS": {
+        "other": 0.1,
+        "yawWait": 1.8,
+        "microRecover": 0.1,
+        "noNeedPaint": 2.1,
+        "mode:refill": 4.9,
+        "squid": 1.5,
+        "scanOwnInk": 0.3
+      },
+      "moved": 121,
+      "squidS": 12.9,
+      "inkEnd": 58
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "kelpline",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 938,
+      "ownedCells": 3740,
+      "shots": 26,
+      "shotsPerSec": 0.87,
+      "medianGap": 0.85,
+      "pitchP10": -0.016,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 57,
+          "claimed": 151,
+          "wastedShare": 0.09
+        },
+        "<8m": {
+          "n": 86,
+          "claimed": 216,
+          "wastedShare": 0.1
+        },
+        "<13m": {
+          "n": 78,
+          "claimed": 227,
+          "wastedShare": 0.06
+        },
+        "<Infinitym": {
+          "n": 83,
+          "claimed": 344,
+          "wastedShare": 0.19
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.4,
+        "other": 0.1,
+        "squid": 1.6,
+        "noNeedPaint": 0.7,
+        "microRecover": 2.1,
+        "mode:refill": 4.7
+      },
+      "moved": 134,
+      "squidS": 15.1,
+      "inkEnd": 54
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "kelpline",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 999,
+      "ownedCells": 3986,
+      "shots": 28,
+      "shotsPerSec": 0.93,
+      "medianGap": 0.833,
+      "pitchP10": -0.032,
+      "pitchP50": 0.004,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 60,
+          "claimed": 158,
+          "wastedShare": 0.08
+        },
+        "<8m": {
+          "n": 78,
+          "claimed": 236,
+          "wastedShare": 0.06
+        },
+        "<13m": {
+          "n": 74,
+          "claimed": 240,
+          "wastedShare": 0.07
+        },
+        "<Infinitym": {
+          "n": 83,
+          "claimed": 365,
+          "wastedShare": 0.13
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.4,
+        "other": 0.1,
+        "microRecover": 2.5,
+        "mode:refill": 5.1,
+        "squid": 0.5,
+        "scanOwnInk": 0.1,
+        "noNeedPaint": 0.8
+      },
+      "moved": 144,
+      "squidS": 14.8,
+      "inkEnd": 46
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "scorch",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 828,
+      "ownedCells": 3316,
+      "shots": 29,
+      "shotsPerSec": 0.97,
+      "medianGap": 0.667,
+      "pitchP10": -0.006,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 64,
+          "claimed": 137,
+          "wastedShare": 0.16
+        },
+        "<8m": {
+          "n": 92,
+          "claimed": 241,
+          "wastedShare": 0.09
+        },
+        "<13m": {
+          "n": 68,
+          "claimed": 206,
+          "wastedShare": 0.01
+        },
+        "<Infinitym": {
+          "n": 71,
+          "claimed": 245,
+          "wastedShare": 0.28
+        }
+      },
+      "idleReadyS": {
+        "noNeedPaint": 0.3,
+        "squid": 2.1,
+        "yawWait": 2.2,
+        "mode:refill": 5,
+        "other": 0,
+        "microRecover": 0.3
+      },
+      "moved": 144,
+      "squidS": 14.1,
+      "inkEnd": 15
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "scorch",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 757,
+      "ownedCells": 3021,
+      "shots": 26,
+      "shotsPerSec": 0.87,
+      "medianGap": 0.683,
+      "pitchP10": -0.959,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 61,
+          "claimed": 116,
+          "wastedShare": 0.15
+        },
+        "<8m": {
+          "n": 74,
+          "claimed": 176,
+          "wastedShare": 0.14
+        },
+        "<13m": {
+          "n": 70,
+          "claimed": 197,
+          "wastedShare": 0.13
+        },
+        "<Infinitym": {
+          "n": 66,
+          "claimed": 268,
+          "wastedShare": 0.3
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.6,
+        "noNeedPaint": 0.2,
+        "squid": 0.8,
+        "mode:refill": 8.6,
+        "other": 0.1
+      },
+      "moved": 111,
+      "squidS": 9,
+      "inkEnd": 54
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "scorch",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 872,
+      "ownedCells": 3492,
+      "shots": 27,
+      "shotsPerSec": 0.9,
+      "medianGap": 0.75,
+      "pitchP10": -0.024,
+      "pitchP50": 0.004,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 58,
+          "claimed": 156,
+          "wastedShare": 0.14
+        },
+        "<8m": {
+          "n": 87,
+          "claimed": 253,
+          "wastedShare": 0.05
+        },
+        "<13m": {
+          "n": 67,
+          "claimed": 197,
+          "wastedShare": 0
+        },
+        "<Infinitym": {
+          "n": 78,
+          "claimed": 266,
+          "wastedShare": 0.21
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.8,
+        "other": 0.1,
+        "microRecover": 1.7,
+        "squid": 0.9,
+        "mode:refill": 4.9,
+        "noNeedPaint": 0.7
+      },
+      "moved": 129,
+      "squidS": 13.5,
+      "inkEnd": 58
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "scorch",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 718,
+      "ownedCells": 2879,
+      "shots": 26,
+      "shotsPerSec": 0.87,
+      "medianGap": 0.9,
+      "pitchP10": -0.048,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 59,
+          "claimed": 144,
+          "wastedShare": 0.19
+        },
+        "<8m": {
+          "n": 69,
+          "claimed": 186,
+          "wastedShare": 0.1
+        },
+        "<13m": {
+          "n": 61,
+          "claimed": 143,
+          "wastedShare": 0.18
+        },
+        "<Infinitym": {
+          "n": 60,
+          "claimed": 244,
+          "wastedShare": 0.23
+        }
+      },
+      "idleReadyS": {
+        "noNeedPaint": 0.9,
+        "yawWait": 1.9,
+        "microRecover": 2.2,
+        "squid": 1.7,
+        "other": 0.1,
+        "mode:refill": 4.9
+      },
+      "moved": 159,
+      "squidS": 15.5,
+      "inkEnd": 57
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "tidewater",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 1147,
+      "ownedCells": 4589,
+      "shots": 27,
+      "shotsPerSec": 0.9,
+      "medianGap": 0.667,
+      "pitchP10": -0.028,
+      "pitchP50": 0.005,
+      "pitchP90": 0.009,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 57,
+          "claimed": 184,
+          "wastedShare": 0.09
+        },
+        "<8m": {
+          "n": 87,
+          "claimed": 299,
+          "wastedShare": 0
+        },
+        "<13m": {
+          "n": 83,
+          "claimed": 282,
+          "wastedShare": 0.02
+        },
+        "<Infinitym": {
+          "n": 90,
+          "claimed": 382,
+          "wastedShare": 0.16
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2,
+        "other": 0.1,
+        "microRecover": 4.6,
+        "squid": 0.3,
+        "mode:refill": 4.2
+      },
+      "moved": 146,
+      "squidS": 12.7,
+      "inkEnd": 56
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "tidewater",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 1044,
+      "ownedCells": 4181,
+      "shots": 28,
+      "shotsPerSec": 0.93,
+      "medianGap": 0.7,
+      "pitchP10": -0.031,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 57,
+          "claimed": 135,
+          "wastedShare": 0.05
+        },
+        "<8m": {
+          "n": 92,
+          "claimed": 244,
+          "wastedShare": 0.07
+        },
+        "<13m": {
+          "n": 80,
+          "claimed": 234,
+          "wastedShare": 0.13
+        },
+        "<Infinitym": {
+          "n": 102,
+          "claimed": 431,
+          "wastedShare": 0.22
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.1,
+        "microRecover": 3.7,
+        "squid": 0.8,
+        "mode:refill": 4.9,
+        "other": 0
+      },
+      "moved": 120,
+      "squidS": 15.2,
+      "inkEnd": 61
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "tidewater",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 890,
+      "ownedCells": 3560,
+      "shots": 29,
+      "shotsPerSec": 0.97,
+      "medianGap": 0.767,
+      "pitchP10": -0.042,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 57,
+          "claimed": 166,
+          "wastedShare": 0.07
+        },
+        "<8m": {
+          "n": 84,
+          "claimed": 246,
+          "wastedShare": 0.07
+        },
+        "<13m": {
+          "n": 66,
+          "claimed": 208,
+          "wastedShare": 0.09
+        },
+        "<Infinitym": {
+          "n": 72,
+          "claimed": 272,
+          "wastedShare": 0.29
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.9,
+        "other": 0.1,
+        "squid": 0.8,
+        "microRecover": 0.7,
+        "mode:refill": 5.7
+      },
+      "moved": 117,
+      "squidS": 12.2,
+      "inkEnd": 10
+    },
+    {
+      "weapon": "s3-blaster-lightlong",
+      "stage": "tidewater",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 902,
+      "ownedCells": 3607,
+      "shots": 27,
+      "shotsPerSec": 0.9,
+      "medianGap": 0.783,
+      "pitchP10": -0.023,
+      "pitchP50": 0.004,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 55,
+          "claimed": 161,
+          "wastedShare": 0.09
+        },
+        "<8m": {
+          "n": 73,
+          "claimed": 213,
+          "wastedShare": 0.03
+        },
+        "<13m": {
+          "n": 75,
+          "claimed": 212,
+          "wastedShare": 0.09
+        },
+        "<Infinitym": {
+          "n": 81,
+          "claimed": 316,
+          "wastedShare": 0.2
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.6,
+        "other": 0.1,
+        "microRecover": 4.5,
+        "squid": 1,
+        "mode:refill": 2.7,
+        "noNeedPaint": 0
+      },
+      "moved": 149,
+      "squidS": 13.6,
+      "inkEnd": 44
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "cargo",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 882,
+      "ownedCells": 3559,
+      "shots": 45,
+      "shotsPerSec": 1.5,
+      "medianGap": 0.517,
+      "pitchP10": -0.031,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 87,
+          "claimed": 397,
+          "wastedShare": 0.11
+        },
+        "<8m": {
+          "n": 62,
+          "claimed": 220,
+          "wastedShare": 0.03
+        },
+        "<13m": {
+          "n": 62,
+          "claimed": 265,
+          "wastedShare": 0.13
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1,
+        "squid": 2.3,
+        "other": 0.1,
+        "noNeedPaint": 1.9,
+        "microRecover": 4.4,
+        "mode:refill": 2.6
+      },
+      "moved": 166,
+      "squidS": 13.2,
+      "inkEnd": 85
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "cargo",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 722,
+      "ownedCells": 2913,
+      "shots": 49,
+      "shotsPerSec": 1.63,
+      "medianGap": 0.333,
+      "pitchP10": -0.029,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 93,
+          "claimed": 319,
+          "wastedShare": 0.16
+        },
+        "<8m": {
+          "n": 57,
+          "claimed": 176,
+          "wastedShare": 0.14
+        },
+        "<13m": {
+          "n": 63,
+          "claimed": 228,
+          "wastedShare": 0.25
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2,
+        "other": 0.1,
+        "noNeedPaint": 4.2,
+        "microRecover": 2.3,
+        "squid": 0.7,
+        "scanOwnInk": 0.1,
+        "mode:refill": 2.6
+      },
+      "moved": 149,
+      "squidS": 10.2,
+      "inkEnd": 75
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "cargo",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 1060,
+      "ownedCells": 4272,
+      "shots": 53,
+      "shotsPerSec": 1.77,
+      "medianGap": 0.333,
+      "pitchP10": -0.017,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 105,
+          "claimed": 490,
+          "wastedShare": 0.05
+        },
+        "<8m": {
+          "n": 61,
+          "claimed": 227,
+          "wastedShare": 0.02
+        },
+        "<13m": {
+          "n": 82,
+          "claimed": 344,
+          "wastedShare": 0.21
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.4,
+        "squid": 1.7,
+        "other": 0.1,
+        "noNeedPaint": 1.8,
+        "microRecover": 3.3,
+        "mode:refill": 2.5
+      },
+      "moved": 168,
+      "squidS": 11.4,
+      "inkEnd": 40
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "cargo",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 952,
+      "ownedCells": 3828,
+      "shots": 50,
+      "shotsPerSec": 1.67,
+      "medianGap": 0.333,
+      "pitchP10": -0.024,
+      "pitchP50": -0.01,
+      "pitchP90": -0.009,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 94,
+          "claimed": 443,
+          "wastedShare": 0.06
+        },
+        "<8m": {
+          "n": 62,
+          "claimed": 228,
+          "wastedShare": 0.05
+        },
+        "<13m": {
+          "n": 73,
+          "claimed": 281,
+          "wastedShare": 0.19
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "noNeedPaint": 1.8,
+        "squid": 1.3,
+        "yawWait": 0.5,
+        "other": 0.1,
+        "microRecover": 5,
+        "mode:refill": 2.6
+      },
+      "moved": 147,
+      "squidS": 12.8,
+      "inkEnd": 83
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "halyard",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 798,
+      "ownedCells": 3193,
+      "shots": 52,
+      "shotsPerSec": 1.73,
+      "medianGap": 0.333,
+      "pitchP10": -0.013,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 85,
+          "claimed": 348,
+          "wastedShare": 0.07
+        },
+        "<8m": {
+          "n": 55,
+          "claimed": 180,
+          "wastedShare": 0.02
+        },
+        "<13m": {
+          "n": 75,
+          "claimed": 271,
+          "wastedShare": 0.21
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2,
+        "other": 0.1,
+        "noNeedPaint": 2.2,
+        "squid": 1.7,
+        "microRecover": 2.4,
+        "mode:refill": 2.5
+      },
+      "moved": 151,
+      "squidS": 10.3,
+      "inkEnd": 62
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "halyard",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 759,
+      "ownedCells": 3033,
+      "shots": 52,
+      "shotsPerSec": 1.73,
+      "medianGap": 0.333,
+      "pitchP10": -0.014,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 91,
+          "claimed": 333,
+          "wastedShare": 0.12
+        },
+        "<8m": {
+          "n": 46,
+          "claimed": 166,
+          "wastedShare": 0.02
+        },
+        "<13m": {
+          "n": 76,
+          "claimed": 261,
+          "wastedShare": 0.22
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "squid": 2.2,
+        "yawWait": 1.6,
+        "other": 0.1,
+        "noNeedPaint": 1.1,
+        "microRecover": 3.4,
+        "mode:refill": 2.6
+      },
+      "moved": 157,
+      "squidS": 11,
+      "inkEnd": 49
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "halyard",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 581,
+      "ownedCells": 2322,
+      "shots": 53,
+      "shotsPerSec": 1.77,
+      "medianGap": 0.333,
+      "pitchP10": -0.027,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 86,
+          "claimed": 306,
+          "wastedShare": 0.14
+        },
+        "<8m": {
+          "n": 41,
+          "claimed": 124,
+          "wastedShare": 0.07
+        },
+        "<13m": {
+          "n": 61,
+          "claimed": 151,
+          "wastedShare": 0.54
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 0.9,
+        "squid": 1.7,
+        "other": 0.1,
+        "noNeedPaint": 2.9,
+        "microRecover": 4.7
+      },
+      "moved": 164,
+      "squidS": 11.6,
+      "inkEnd": 32
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "halyard",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 667,
+      "ownedCells": 2670,
+      "shots": 50,
+      "shotsPerSec": 1.67,
+      "medianGap": 0.333,
+      "pitchP10": -0.019,
+      "pitchP50": -0.01,
+      "pitchP90": -0.009,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 90,
+          "claimed": 296,
+          "wastedShare": 0.18
+        },
+        "<8m": {
+          "n": 41,
+          "claimed": 141,
+          "wastedShare": 0.17
+        },
+        "<13m": {
+          "n": 73,
+          "claimed": 230,
+          "wastedShare": 0.23
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "noNeedPaint": 1.2,
+        "microRecover": 2.8,
+        "squid": 2.3,
+        "yawWait": 1.7,
+        "other": 0.1,
+        "mode:refill": 3.1
+      },
+      "moved": 166,
+      "squidS": 9.9,
+      "inkEnd": 64
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "kelpline",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 964,
+      "ownedCells": 3849,
+      "shots": 51,
+      "shotsPerSec": 1.7,
+      "medianGap": 0.333,
+      "pitchP10": -0.032,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 97,
+          "claimed": 382,
+          "wastedShare": 0.1
+        },
+        "<8m": {
+          "n": 74,
+          "claimed": 273,
+          "wastedShare": 0.01
+        },
+        "<13m": {
+          "n": 69,
+          "claimed": 309,
+          "wastedShare": 0.09
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 0.4,
+        "squid": 1.2,
+        "noNeedPaint": 1.9,
+        "microRecover": 7,
+        "other": 0
+      },
+      "moved": 168,
+      "squidS": 11.8,
+      "inkEnd": 19
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "kelpline",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 801,
+      "ownedCells": 3180,
+      "shots": 40,
+      "shotsPerSec": 1.33,
+      "medianGap": 0.333,
+      "pitchP10": -0.023,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 75,
+          "claimed": 320,
+          "wastedShare": 0.13
+        },
+        "<8m": {
+          "n": 45,
+          "claimed": 182,
+          "wastedShare": 0.02
+        },
+        "<13m": {
+          "n": 67,
+          "claimed": 298,
+          "wastedShare": 0.13
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "squid": 1.5,
+        "noNeedPaint": 1.4,
+        "yawWait": 7.7,
+        "other": 0.1,
+        "microRecover": 1.5,
+        "mode:refill": 2.5
+      },
+      "moved": 162,
+      "squidS": 8.3,
+      "inkEnd": 84
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "kelpline",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 1028,
+      "ownedCells": 4091,
+      "shots": 52,
+      "shotsPerSec": 1.73,
+      "medianGap": 0.333,
+      "pitchP10": -0.029,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 103,
+          "claimed": 409,
+          "wastedShare": 0.06
+        },
+        "<8m": {
+          "n": 68,
+          "claimed": 261,
+          "wastedShare": 0.01
+        },
+        "<13m": {
+          "n": 80,
+          "claimed": 358,
+          "wastedShare": 0.1
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "squid": 0.9,
+        "yawWait": 0.4,
+        "noNeedPaint": 2.2,
+        "microRecover": 4.4,
+        "other": 0.1,
+        "mode:refill": 2.6
+      },
+      "moved": 182,
+      "squidS": 12.7,
+      "inkEnd": 25
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "kelpline",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 1107,
+      "ownedCells": 4408,
+      "shots": 53,
+      "shotsPerSec": 1.77,
+      "medianGap": 0.333,
+      "pitchP10": -0.028,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 98,
+          "claimed": 484,
+          "wastedShare": 0.02
+        },
+        "<8m": {
+          "n": 80,
+          "claimed": 333,
+          "wastedShare": 0.09
+        },
+        "<13m": {
+          "n": 73,
+          "claimed": 290,
+          "wastedShare": 0.15
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.2,
+        "squid": 0.9,
+        "noNeedPaint": 1.3,
+        "other": 0.1,
+        "microRecover": 7
+      },
+      "moved": 183,
+      "squidS": 11.7,
+      "inkEnd": 15
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "scorch",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 979,
+      "ownedCells": 3925,
+      "shots": 52,
+      "shotsPerSec": 1.73,
+      "medianGap": 0.333,
+      "pitchP10": -0.022,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 100,
+          "claimed": 424,
+          "wastedShare": 0.09
+        },
+        "<8m": {
+          "n": 60,
+          "claimed": 212,
+          "wastedShare": 0.12
+        },
+        "<13m": {
+          "n": 81,
+          "claimed": 342,
+          "wastedShare": 0.14
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "squid": 1.7,
+        "yawWait": 1.4,
+        "other": 0.1,
+        "noNeedPaint": 2.3,
+        "microRecover": 2.5,
+        "mode:refill": 2.4
+      },
+      "moved": 152,
+      "squidS": 10.8,
+      "inkEnd": 37
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "scorch",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 1064,
+      "ownedCells": 4265,
+      "shots": 52,
+      "shotsPerSec": 1.73,
+      "medianGap": 0.35,
+      "pitchP10": -0.027,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 98,
+          "claimed": 480,
+          "wastedShare": 0.06
+        },
+        "<8m": {
+          "n": 62,
+          "claimed": 238,
+          "wastedShare": 0.02
+        },
+        "<13m": {
+          "n": 84,
+          "claimed": 346,
+          "wastedShare": 0.14
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "squid": 1.6,
+        "yawWait": 1.1,
+        "noNeedPaint": 1.8,
+        "microRecover": 2.7,
+        "other": 0.1,
+        "mode:refill": 3
+      },
+      "moved": 149,
+      "squidS": 10.7,
+      "inkEnd": 31
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "scorch",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 895,
+      "ownedCells": 3587,
+      "shots": 51,
+      "shotsPerSec": 1.7,
+      "medianGap": 0.35,
+      "pitchP10": -0.021,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 94,
+          "claimed": 398,
+          "wastedShare": 0.09
+        },
+        "<8m": {
+          "n": 63,
+          "claimed": 242,
+          "wastedShare": 0.06
+        },
+        "<13m": {
+          "n": 68,
+          "claimed": 255,
+          "wastedShare": 0.18
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.3,
+        "other": 0.2,
+        "squid": 0.9,
+        "noNeedPaint": 0.7,
+        "microRecover": 3.5,
+        "mode:refill": 3.6
+      },
+      "moved": 157,
+      "squidS": 10.7,
+      "inkEnd": 31
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "scorch",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 769,
+      "ownedCells": 3079,
+      "shots": 49,
+      "shotsPerSec": 1.63,
+      "medianGap": 0.35,
+      "pitchP10": -0.03,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 90,
+          "claimed": 320,
+          "wastedShare": 0.18
+        },
+        "<8m": {
+          "n": 59,
+          "claimed": 217,
+          "wastedShare": 0.1
+        },
+        "<13m": {
+          "n": 64,
+          "claimed": 232,
+          "wastedShare": 0.33
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "squid": 1.5,
+        "noNeedPaint": 1.7,
+        "yawWait": 0.7,
+        "mode:refill": 6.5,
+        "microRecover": 0.9,
+        "other": 0
+      },
+      "moved": 137,
+      "squidS": 8.3,
+      "inkEnd": 45
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "tidewater",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 1066,
+      "ownedCells": 4267,
+      "shots": 52,
+      "shotsPerSec": 1.73,
+      "medianGap": 0.35,
+      "pitchP10": -0.027,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 98,
+          "claimed": 422,
+          "wastedShare": 0.05
+        },
+        "<8m": {
+          "n": 70,
+          "claimed": 306,
+          "wastedShare": 0.07
+        },
+        "<13m": {
+          "n": 82,
+          "claimed": 338,
+          "wastedShare": 0.21
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.3,
+        "squid": 2.2,
+        "other": 0.1,
+        "noNeedPaint": 1.5,
+        "microRecover": 2.8,
+        "mode:refill": 2.5
+      },
+      "moved": 160,
+      "squidS": 10.6,
+      "inkEnd": 43
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "tidewater",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 1040,
+      "ownedCells": 4163,
+      "shots": 52,
+      "shotsPerSec": 1.73,
+      "medianGap": 0.333,
+      "pitchP10": -0.02,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 96,
+          "claimed": 419,
+          "wastedShare": 0.11
+        },
+        "<8m": {
+          "n": 65,
+          "claimed": 264,
+          "wastedShare": 0.14
+        },
+        "<13m": {
+          "n": 88,
+          "claimed": 357,
+          "wastedShare": 0.2
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "squid": 2.2,
+        "yawWait": 0.8,
+        "noNeedPaint": 3.3,
+        "other": 0.1,
+        "microRecover": 1.5,
+        "mode:refill": 2.5
+      },
+      "moved": 160,
+      "squidS": 10.7,
+      "inkEnd": 47
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "tidewater",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 1091,
+      "ownedCells": 4351,
+      "shots": 53,
+      "shotsPerSec": 1.77,
+      "medianGap": 0.333,
+      "pitchP10": -0.019,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 102,
+          "claimed": 487,
+          "wastedShare": 0.06
+        },
+        "<8m": {
+          "n": 59,
+          "claimed": 238,
+          "wastedShare": 0.14
+        },
+        "<13m": {
+          "n": 86,
+          "claimed": 365,
+          "wastedShare": 0.22
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.4,
+        "other": 0.1,
+        "squid": 1.8,
+        "noNeedPaint": 1.2,
+        "microRecover": 2.8,
+        "mode:refill": 2.7
+      },
+      "moved": 145,
+      "squidS": 10.2,
+      "inkEnd": 31
+    },
+    {
+      "weapon": "s3-blaster-lightshort",
+      "stage": "tidewater",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 1113,
+      "ownedCells": 4459,
+      "shots": 56,
+      "shotsPerSec": 1.87,
+      "medianGap": 0.333,
+      "pitchP10": -0.017,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 107,
+          "claimed": 454,
+          "wastedShare": 0.08
+        },
+        "<8m": {
+          "n": 73,
+          "claimed": 281,
+          "wastedShare": 0.04
+        },
+        "<13m": {
+          "n": 83,
+          "claimed": 378,
+          "wastedShare": 0.13
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "squid": 1.6,
+        "noNeedPaint": 1.5,
+        "other": 0.1,
+        "yawWait": 1.6,
+        "microRecover": 2.1,
+        "mode:refill": 2.6
+      },
+      "moved": 149,
+      "squidS": 9.2,
+      "inkEnd": 26
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "cargo",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 690,
+      "ownedCells": 2789,
+      "shots": 24,
+      "shotsPerSec": 0.8,
+      "medianGap": 1.05,
+      "pitchP10": -0.032,
+      "pitchP50": -0.004,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 43,
+          "claimed": 153,
+          "wastedShare": 0.05
+        },
+        "<8m": {
+          "n": 67,
+          "claimed": 340,
+          "wastedShare": 0.12
+        },
+        "<13m": {
+          "n": 42,
+          "claimed": 168,
+          "wastedShare": 0.07
+        },
+        "<Infinitym": {
+          "n": 19,
+          "claimed": 29,
+          "wastedShare": 0.32
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.3,
+        "other": 0.1,
+        "squid": 0.9,
+        "noNeedPaint": 0.3,
+        "microRecover": 2.4,
+        "mode:refill": 2.4
+      },
+      "moved": 152,
+      "squidS": 15.6,
+      "inkEnd": 25
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "cargo",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 716,
+      "ownedCells": 2895,
+      "shots": 24,
+      "shotsPerSec": 0.8,
+      "medianGap": 0.917,
+      "pitchP10": -0.013,
+      "pitchP50": 0.003,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 40,
+          "claimed": 159,
+          "wastedShare": 0.05
+        },
+        "<8m": {
+          "n": 71,
+          "claimed": 333,
+          "wastedShare": 0.1
+        },
+        "<13m": {
+          "n": 45,
+          "claimed": 171,
+          "wastedShare": 0.11
+        },
+        "<Infinitym": {
+          "n": 29,
+          "claimed": 52,
+          "wastedShare": 0.28
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.1,
+        "other": 0.1,
+        "squid": 1.5,
+        "microRecover": 2.5,
+        "mode:refill": 2.1
+      },
+      "moved": 122,
+      "squidS": 13.4,
+      "inkEnd": 36
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "cargo",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 767,
+      "ownedCells": 3097,
+      "shots": 24,
+      "shotsPerSec": 0.8,
+      "medianGap": 0.933,
+      "pitchP10": -0.03,
+      "pitchP50": -0.007,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 42,
+          "claimed": 166,
+          "wastedShare": 0.05
+        },
+        "<8m": {
+          "n": 63,
+          "claimed": 358,
+          "wastedShare": 0.05
+        },
+        "<13m": {
+          "n": 42,
+          "claimed": 182,
+          "wastedShare": 0.14
+        },
+        "<Infinitym": {
+          "n": 23,
+          "claimed": 61,
+          "wastedShare": 0.22
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.2,
+        "squid": 1,
+        "microRecover": 0.8,
+        "other": 0,
+        "noNeedPaint": 0,
+        "mode:refill": 4.5
+      },
+      "moved": 144,
+      "squidS": 14.5,
+      "inkEnd": 50
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "cargo",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 669,
+      "ownedCells": 2693,
+      "shots": 23,
+      "shotsPerSec": 0.77,
+      "medianGap": 1.033,
+      "pitchP10": -0.017,
+      "pitchP50": -0.004,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 37,
+          "claimed": 152,
+          "wastedShare": 0.08
+        },
+        "<8m": {
+          "n": 57,
+          "claimed": 306,
+          "wastedShare": 0.02
+        },
+        "<13m": {
+          "n": 49,
+          "claimed": 183,
+          "wastedShare": 0.16
+        },
+        "<Infinitym": {
+          "n": 17,
+          "claimed": 28,
+          "wastedShare": 0.29
+        }
+      },
+      "idleReadyS": {
+        "noNeedPaint": 0.7,
+        "microRecover": 2.4,
+        "squid": 1.4,
+        "yawWait": 1.3,
+        "mode:refill": 2.2,
+        "other": 0.1
+      },
+      "moved": 154,
+      "squidS": 14.3,
+      "inkEnd": 63
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "halyard",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 458,
+      "ownedCells": 1835,
+      "shots": 21,
+      "shotsPerSec": 0.7,
+      "medianGap": 0.917,
+      "pitchP10": -0.02,
+      "pitchP50": -0.004,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 32,
+          "claimed": 123,
+          "wastedShare": 0.06
+        },
+        "<8m": {
+          "n": 36,
+          "claimed": 182,
+          "wastedShare": 0.08
+        },
+        "<13m": {
+          "n": 27,
+          "claimed": 102,
+          "wastedShare": 0.15
+        },
+        "<Infinitym": {
+          "n": 25,
+          "claimed": 51,
+          "wastedShare": 0.36
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.9,
+        "other": 4.9,
+        "microRecover": 1.5,
+        "mode:refill": 2.1,
+        "squid": 0.7
+      },
+      "moved": 113,
+      "squidS": 10.8,
+      "inkEnd": 23
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "halyard",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 368,
+      "ownedCells": 1469,
+      "shots": 19,
+      "shotsPerSec": 0.63,
+      "medianGap": 1.183,
+      "pitchP10": -0.028,
+      "pitchP50": 0.004,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 29,
+          "claimed": 114,
+          "wastedShare": 0.1
+        },
+        "<8m": {
+          "n": 50,
+          "claimed": 164,
+          "wastedShare": 0.12
+        },
+        "<13m": {
+          "n": 18,
+          "claimed": 48,
+          "wastedShare": 0.28
+        },
+        "<Infinitym": {
+          "n": 17,
+          "claimed": 42,
+          "wastedShare": 0.35
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.9,
+        "squid": 1.1,
+        "other": 7.1,
+        "noNeedPaint": 0.3,
+        "microRecover": 0.2,
+        "mode:refill": 2.3
+      },
+      "moved": 130,
+      "squidS": 10.2,
+      "inkEnd": 56
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "halyard",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 508,
+      "ownedCells": 2026,
+      "shots": 24,
+      "shotsPerSec": 0.8,
+      "medianGap": 1.05,
+      "pitchP10": -0.021,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 38,
+          "claimed": 119,
+          "wastedShare": 0.16
+        },
+        "<8m": {
+          "n": 54,
+          "claimed": 203,
+          "wastedShare": 0.11
+        },
+        "<13m": {
+          "n": 34,
+          "claimed": 125,
+          "wastedShare": 0.15
+        },
+        "<Infinitym": {
+          "n": 29,
+          "claimed": 61,
+          "wastedShare": 0.41
+        }
+      },
+      "idleReadyS": {
+        "microRecover": 2.3,
+        "yawWait": 1.2,
+        "other": 0.1,
+        "squid": 1.1,
+        "mode:refill": 2.3,
+        "noNeedPaint": 0
+      },
+      "moved": 155,
+      "squidS": 14.2,
+      "inkEnd": 22
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "halyard",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 490,
+      "ownedCells": 1963,
+      "shots": 24,
+      "shotsPerSec": 0.8,
+      "medianGap": 0.983,
+      "pitchP10": -0.025,
+      "pitchP50": 0.002,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 40,
+          "claimed": 148,
+          "wastedShare": 0.05
+        },
+        "<8m": {
+          "n": 42,
+          "claimed": 175,
+          "wastedShare": 0.07
+        },
+        "<13m": {
+          "n": 32,
+          "claimed": 118,
+          "wastedShare": 0.09
+        },
+        "<Infinitym": {
+          "n": 29,
+          "claimed": 49,
+          "wastedShare": 0.41
+        }
+      },
+      "idleReadyS": {
+        "noNeedPaint": 0.2,
+        "yawWait": 1.9,
+        "other": 0.1,
+        "microRecover": 1.5,
+        "mode:refill": 2.9,
+        "squid": 0.7
+      },
+      "moved": 142,
+      "squidS": 13.2,
+      "inkEnd": 19
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "kelpline",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 754,
+      "ownedCells": 3001,
+      "shots": 25,
+      "shotsPerSec": 0.83,
+      "medianGap": 0.917,
+      "pitchP10": -0.059,
+      "pitchP50": 0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 38,
+          "claimed": 137,
+          "wastedShare": 0.18
+        },
+        "<8m": {
+          "n": 76,
+          "claimed": 311,
+          "wastedShare": 0.18
+        },
+        "<13m": {
+          "n": 58,
+          "claimed": 231,
+          "wastedShare": 0.12
+        },
+        "<Infinitym": {
+          "n": 40,
+          "claimed": 74,
+          "wastedShare": 0.3
+        }
+      },
+      "idleReadyS": {
+        "mode:refill": 4.2,
+        "squid": 0.6,
+        "microRecover": 0.8,
+        "yawWait": 0.4,
+        "other": 0,
+        "noNeedPaint": 0.4,
+        "scanOwnInk": 0.1
+      },
+      "moved": 116,
+      "squidS": 12.9,
+      "inkEnd": 32
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "kelpline",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 799,
+      "ownedCells": 3177,
+      "shots": 24,
+      "shotsPerSec": 0.8,
+      "medianGap": 0.967,
+      "pitchP10": -0.024,
+      "pitchP50": -0.007,
+      "pitchP90": 0.004,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 35,
+          "claimed": 149,
+          "wastedShare": 0.03
+        },
+        "<8m": {
+          "n": 69,
+          "claimed": 417,
+          "wastedShare": 0.03
+        },
+        "<13m": {
+          "n": 41,
+          "claimed": 175,
+          "wastedShare": 0.12
+        },
+        "<Infinitym": {
+          "n": 26,
+          "claimed": 59,
+          "wastedShare": 0.27
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 0.7,
+        "other": 0.1,
+        "microRecover": 1.1,
+        "squid": 1,
+        "mode:refill": 4.5
+      },
+      "moved": 136,
+      "squidS": 15.8,
+      "inkEnd": 47
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "kelpline",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 754,
+      "ownedCells": 2995,
+      "shots": 25,
+      "shotsPerSec": 0.83,
+      "medianGap": 0.933,
+      "pitchP10": -0.047,
+      "pitchP50": 0.004,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 39,
+          "claimed": 129,
+          "wastedShare": 0.18
+        },
+        "<8m": {
+          "n": 67,
+          "claimed": 333,
+          "wastedShare": 0.04
+        },
+        "<13m": {
+          "n": 53,
+          "claimed": 213,
+          "wastedShare": 0.04
+        },
+        "<Infinitym": {
+          "n": 29,
+          "claimed": 80,
+          "wastedShare": 0.28
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 0.6,
+        "microRecover": 0.3,
+        "squid": 1.4,
+        "other": 0.1,
+        "mode:refill": 4.5
+      },
+      "moved": 133,
+      "squidS": 15,
+      "inkEnd": 40
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "kelpline",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 757,
+      "ownedCells": 3004,
+      "shots": 24,
+      "shotsPerSec": 0.8,
+      "medianGap": 0.917,
+      "pitchP10": -0.013,
+      "pitchP50": -0.004,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 40,
+          "claimed": 128,
+          "wastedShare": 0.1
+        },
+        "<8m": {
+          "n": 65,
+          "claimed": 295,
+          "wastedShare": 0
+        },
+        "<13m": {
+          "n": 58,
+          "claimed": 278,
+          "wastedShare": 0.1
+        },
+        "<Infinitym": {
+          "n": 31,
+          "claimed": 56,
+          "wastedShare": 0.42
+        }
+      },
+      "idleReadyS": {
+        "mode:refill": 4.2,
+        "squid": 0.8,
+        "yawWait": 1,
+        "other": 0.1,
+        "microRecover": 1.2,
+        "noNeedPaint": 0.3
+      },
+      "moved": 148,
+      "squidS": 15.3,
+      "inkEnd": 52
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "scorch",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 702,
+      "ownedCells": 2814,
+      "shots": 24,
+      "shotsPerSec": 0.8,
+      "medianGap": 0.983,
+      "pitchP10": -0.019,
+      "pitchP50": -0.005,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 42,
+          "claimed": 175,
+          "wastedShare": 0.05
+        },
+        "<8m": {
+          "n": 61,
+          "claimed": 311,
+          "wastedShare": 0.05
+        },
+        "<13m": {
+          "n": 43,
+          "claimed": 165,
+          "wastedShare": 0.07
+        },
+        "<Infinitym": {
+          "n": 26,
+          "claimed": 51,
+          "wastedShare": 0.42
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.2,
+        "squid": 0.8,
+        "microRecover": 1.4,
+        "mode:refill": 4.5,
+        "other": 0.1,
+        "noNeedPaint": 0
+      },
+      "moved": 143,
+      "squidS": 14.2,
+      "inkEnd": 57
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "scorch",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 606,
+      "ownedCells": 2430,
+      "shots": 23,
+      "shotsPerSec": 0.77,
+      "medianGap": 1.117,
+      "pitchP10": -0.028,
+      "pitchP50": 0.002,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 37,
+          "claimed": 139,
+          "wastedShare": 0.19
+        },
+        "<8m": {
+          "n": 57,
+          "claimed": 275,
+          "wastedShare": 0.05
+        },
+        "<13m": {
+          "n": 35,
+          "claimed": 153,
+          "wastedShare": 0.14
+        },
+        "<Infinitym": {
+          "n": 21,
+          "claimed": 39,
+          "wastedShare": 0.43
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.2,
+        "other": 0.1,
+        "noNeedPaint": 1.1,
+        "microRecover": 3.5,
+        "squid": 0.2,
+        "mode:refill": 2
+      },
+      "moved": 150,
+      "squidS": 14.9,
+      "inkEnd": 47
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "scorch",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 671,
+      "ownedCells": 2685,
+      "shots": 23,
+      "shotsPerSec": 0.77,
+      "medianGap": 1.05,
+      "pitchP10": -0.02,
+      "pitchP50": -0.008,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 40,
+          "claimed": 183,
+          "wastedShare": 0.07
+        },
+        "<8m": {
+          "n": 61,
+          "claimed": 321,
+          "wastedShare": 0.05
+        },
+        "<13m": {
+          "n": 40,
+          "claimed": 144,
+          "wastedShare": 0.15
+        },
+        "<Infinitym": {
+          "n": 15,
+          "claimed": 23,
+          "wastedShare": 0.4
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.6,
+        "other": 0.1,
+        "microRecover": 2.1,
+        "squid": 0.4,
+        "mode:refill": 4
+      },
+      "moved": 145,
+      "squidS": 13.8,
+      "inkEnd": 45
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "scorch",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 695,
+      "ownedCells": 2788,
+      "shots": 24,
+      "shotsPerSec": 0.8,
+      "medianGap": 0.917,
+      "pitchP10": -0.014,
+      "pitchP50": 0.004,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 46,
+          "claimed": 130,
+          "wastedShare": 0.07
+        },
+        "<8m": {
+          "n": 65,
+          "claimed": 277,
+          "wastedShare": 0.02
+        },
+        "<13m": {
+          "n": 52,
+          "claimed": 243,
+          "wastedShare": 0.08
+        },
+        "<Infinitym": {
+          "n": 26,
+          "claimed": 45,
+          "wastedShare": 0.54
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.8,
+        "squid": 1.3,
+        "other": 0.1,
+        "mode:refill": 4.6
+      },
+      "moved": 134,
+      "squidS": 13.3,
+      "inkEnd": 57
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "tidewater",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 696,
+      "ownedCells": 2790,
+      "shots": 24,
+      "shotsPerSec": 0.8,
+      "medianGap": 0.917,
+      "pitchP10": -0.041,
+      "pitchP50": -0.001,
+      "pitchP90": 0.004,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 38,
+          "claimed": 143,
+          "wastedShare": 0.16
+        },
+        "<8m": {
+          "n": 71,
+          "claimed": 334,
+          "wastedShare": 0.04
+        },
+        "<13m": {
+          "n": 45,
+          "claimed": 188,
+          "wastedShare": 0.11
+        },
+        "<Infinitym": {
+          "n": 18,
+          "claimed": 31,
+          "wastedShare": 0.61
+        }
+      },
+      "idleReadyS": {
+        "microRecover": 3.1,
+        "yawWait": 1.1,
+        "other": 0.1,
+        "squid": 0.3,
+        "mode:refill": 3.2
+      },
+      "moved": 128,
+      "squidS": 13.4,
+      "inkEnd": 35
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "tidewater",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 791,
+      "ownedCells": 3163,
+      "shots": 24,
+      "shotsPerSec": 0.8,
+      "medianGap": 0.917,
+      "pitchP10": -0.014,
+      "pitchP50": -0.004,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 38,
+          "claimed": 159,
+          "wastedShare": 0.08
+        },
+        "<8m": {
+          "n": 68,
+          "claimed": 356,
+          "wastedShare": 0.01
+        },
+        "<13m": {
+          "n": 42,
+          "claimed": 202,
+          "wastedShare": 0.02
+        },
+        "<Infinitym": {
+          "n": 31,
+          "claimed": 74,
+          "wastedShare": 0.29
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 0.7,
+        "other": 0.1,
+        "microRecover": 1.1,
+        "squid": 1.1,
+        "mode:refill": 4.7
+      },
+      "moved": 129,
+      "squidS": 13.6,
+      "inkEnd": 57
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "tidewater",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 727,
+      "ownedCells": 2909,
+      "shots": 23,
+      "shotsPerSec": 0.77,
+      "medianGap": 1.083,
+      "pitchP10": -0.019,
+      "pitchP50": -0.006,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 38,
+          "claimed": 149,
+          "wastedShare": 0.11
+        },
+        "<8m": {
+          "n": 64,
+          "claimed": 335,
+          "wastedShare": 0.09
+        },
+        "<13m": {
+          "n": 45,
+          "claimed": 202,
+          "wastedShare": 0.07
+        },
+        "<Infinitym": {
+          "n": 25,
+          "claimed": 41,
+          "wastedShare": 0.44
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.3,
+        "other": 0.1,
+        "microRecover": 1.9,
+        "mode:refill": 4.3,
+        "squid": 0.3,
+        "noNeedPaint": 0.1
+      },
+      "moved": 131,
+      "squidS": 14.3,
+      "inkEnd": 67
+    },
+    {
+      "weapon": "s3-blaster-precision",
+      "stage": "tidewater",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 745,
+      "ownedCells": 2987,
+      "shots": 24,
+      "shotsPerSec": 0.8,
+      "medianGap": 1,
+      "pitchP10": -0.018,
+      "pitchP50": -0.006,
+      "pitchP90": 0.005,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 43,
+          "claimed": 121,
+          "wastedShare": 0.16
+        },
+        "<8m": {
+          "n": 73,
+          "claimed": 359,
+          "wastedShare": 0.12
+        },
+        "<13m": {
+          "n": 50,
+          "claimed": 222,
+          "wastedShare": 0.12
+        },
+        "<Infinitym": {
+          "n": 17,
+          "claimed": 43,
+          "wastedShare": 0.35
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.2,
+        "squid": 0.9,
+        "microRecover": 2.6,
+        "noNeedPaint": 0.3,
+        "other": 0,
+        "mode:refill": 2.2
+      },
+      "moved": 168,
+      "squidS": 14.8,
+      "inkEnd": 27
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "cargo",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 852,
+      "ownedCells": 3442,
+      "shots": 27,
+      "shotsPerSec": 0.9,
+      "medianGap": 0.933,
+      "pitchP10": -0.016,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 60,
+          "claimed": 227,
+          "wastedShare": 0.03
+        },
+        "<8m": {
+          "n": 101,
+          "claimed": 580,
+          "wastedShare": 0.18
+        },
+        "<13m": {
+          "n": 4,
+          "claimed": 45,
+          "wastedShare": 0.25
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2,
+        "squid": 2,
+        "other": 0.2,
+        "noNeedPaint": 2,
+        "mode:refill": 5.1
+      },
+      "moved": 141,
+      "squidS": 12.6,
+      "inkEnd": 85
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "cargo",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 765,
+      "ownedCells": 3101,
+      "shots": 25,
+      "shotsPerSec": 0.83,
+      "medianGap": 1,
+      "pitchP10": -0.022,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 52,
+          "claimed": 226,
+          "wastedShare": 0.04
+        },
+        "<8m": {
+          "n": 97,
+          "claimed": 483,
+          "wastedShare": 0.19
+        },
+        "<13m": {
+          "n": 5,
+          "claimed": 56,
+          "wastedShare": 0.2
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 3.1,
+        "other": 0.1,
+        "squid": 3.4,
+        "noNeedPaint": 4.1,
+        "scanOwnInk": 0.1,
+        "microRecover": 1.2
+      },
+      "moved": 159,
+      "squidS": 9,
+      "inkEnd": 16
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "cargo",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 888,
+      "ownedCells": 3578,
+      "shots": 27,
+      "shotsPerSec": 0.9,
+      "medianGap": 0.983,
+      "pitchP10": -0.017,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 65,
+          "claimed": 239,
+          "wastedShare": 0.03
+        },
+        "<8m": {
+          "n": 108,
+          "claimed": 615,
+          "wastedShare": 0.19
+        },
+        "<13m": {
+          "n": 3,
+          "claimed": 34,
+          "wastedShare": 0
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.2,
+        "noNeedPaint": 1.8,
+        "squid": 2.3,
+        "microRecover": 1.5,
+        "other": 0.1,
+        "mode:refill": 2.6
+      },
+      "moved": 151,
+      "squidS": 14.1,
+      "inkEnd": 36
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "cargo",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 951,
+      "ownedCells": 3840,
+      "shots": 28,
+      "shotsPerSec": 0.93,
+      "medianGap": 0.833,
+      "pitchP10": -0.024,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 69,
+          "claimed": 258,
+          "wastedShare": 0.06
+        },
+        "<8m": {
+          "n": 116,
+          "claimed": 662,
+          "wastedShare": 0.19
+        },
+        "<13m": {
+          "n": 2,
+          "claimed": 30,
+          "wastedShare": 0
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "noNeedPaint": 2.3,
+        "yawWait": 1.3,
+        "squid": 1.5,
+        "microRecover": 1.1,
+        "other": 0.1,
+        "mode:refill": 3.6
+      },
+      "moved": 161,
+      "squidS": 13.4,
+      "inkEnd": 37
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "halyard",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 637,
+      "ownedCells": 2550,
+      "shots": 26,
+      "shotsPerSec": 0.87,
+      "medianGap": 1.017,
+      "pitchP10": -0.029,
+      "pitchP50": -0.01,
+      "pitchP90": -0.009,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 57,
+          "claimed": 202,
+          "wastedShare": 0.11
+        },
+        "<8m": {
+          "n": 90,
+          "claimed": 414,
+          "wastedShare": 0.23
+        },
+        "<13m": {
+          "n": 4,
+          "claimed": 21,
+          "wastedShare": 0.25
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.9,
+        "other": 0.1,
+        "noNeedPaint": 2.7,
+        "squid": 0.6,
+        "scanOwnInk": 0,
+        "microRecover": 3.4,
+        "mode:refill": 2.3
+      },
+      "moved": 170,
+      "squidS": 14.1,
+      "inkEnd": 55
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "halyard",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 590,
+      "ownedCells": 2364,
+      "shots": 29,
+      "shotsPerSec": 0.97,
+      "medianGap": 0.85,
+      "pitchP10": -0.046,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 53,
+          "claimed": 211,
+          "wastedShare": 0.04
+        },
+        "<8m": {
+          "n": 87,
+          "claimed": 354,
+          "wastedShare": 0.18
+        },
+        "<13m": {
+          "n": 3,
+          "claimed": 24,
+          "wastedShare": 0.33
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.5,
+        "squid": 1,
+        "other": 0.2,
+        "noNeedPaint": 1.2,
+        "microRecover": 2.4,
+        "mode:refill": 2.3
+      },
+      "moved": 147,
+      "squidS": 11,
+      "inkEnd": 19
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "halyard",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 584,
+      "ownedCells": 2334,
+      "shots": 27,
+      "shotsPerSec": 0.9,
+      "medianGap": 0.917,
+      "pitchP10": -0.022,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 52,
+          "claimed": 189,
+          "wastedShare": 0.12
+        },
+        "<8m": {
+          "n": 84,
+          "claimed": 382,
+          "wastedShare": 0.2
+        },
+        "<13m": {
+          "n": 1,
+          "claimed": 14,
+          "wastedShare": 0
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.8,
+        "squid": 2,
+        "other": 0.1,
+        "noNeedPaint": 1.4,
+        "microRecover": 0.4,
+        "mode:refill": 4.8,
+        "scanOwnInk": 0
+      },
+      "moved": 128,
+      "squidS": 12.7,
+      "inkEnd": 72
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "halyard",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 750,
+      "ownedCells": 2993,
+      "shots": 28,
+      "shotsPerSec": 0.93,
+      "medianGap": 0.9,
+      "pitchP10": -0.018,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 57,
+          "claimed": 180,
+          "wastedShare": 0.04
+        },
+        "<8m": {
+          "n": 91,
+          "claimed": 533,
+          "wastedShare": 0.19
+        },
+        "<13m": {
+          "n": 7,
+          "claimed": 37,
+          "wastedShare": 0.43
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.1,
+        "squid": 2.3,
+        "noNeedPaint": 2,
+        "other": 0.1,
+        "mode:refill": 3.4,
+        "microRecover": 0.9
+      },
+      "moved": 163,
+      "squidS": 12.9,
+      "inkEnd": 22
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "kelpline",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 1037,
+      "ownedCells": 4137,
+      "shots": 29,
+      "shotsPerSec": 0.97,
+      "medianGap": 0.867,
+      "pitchP10": -0.026,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 63,
+          "claimed": 247,
+          "wastedShare": 0.02
+        },
+        "<8m": {
+          "n": 122,
+          "claimed": 760,
+          "wastedShare": 0.15
+        },
+        "<13m": {
+          "n": 4,
+          "claimed": 30,
+          "wastedShare": 0.5
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.5,
+        "squid": 1.8,
+        "noNeedPaint": 1.5,
+        "other": 0.1,
+        "microRecover": 1.5,
+        "mode:refill": 2.7
+      },
+      "moved": 154,
+      "squidS": 11.9,
+      "inkEnd": 24
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "kelpline",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 928,
+      "ownedCells": 3697,
+      "shots": 28,
+      "shotsPerSec": 0.93,
+      "medianGap": 0.9,
+      "pitchP10": -0.026,
+      "pitchP50": -0.01,
+      "pitchP90": -0.006,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 66,
+          "claimed": 257,
+          "wastedShare": 0.06
+        },
+        "<8m": {
+          "n": 97,
+          "claimed": 602,
+          "wastedShare": 0.2
+        },
+        "<13m": {
+          "n": 5,
+          "claimed": 69,
+          "wastedShare": 0
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.6,
+        "squid": 1.9,
+        "other": 0.1,
+        "noNeedPaint": 1,
+        "microRecover": 1.3,
+        "mode:refill": 2.6
+      },
+      "moved": 147,
+      "squidS": 12.2,
+      "inkEnd": 6
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "kelpline",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 767,
+      "ownedCells": 3058,
+      "shots": 27,
+      "shotsPerSec": 0.9,
+      "medianGap": 0.867,
+      "pitchP10": -0.027,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 56,
+          "claimed": 219,
+          "wastedShare": 0.11
+        },
+        "<8m": {
+          "n": 96,
+          "claimed": 501,
+          "wastedShare": 0.17
+        },
+        "<13m": {
+          "n": 3,
+          "claimed": 47,
+          "wastedShare": 0
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 3,
+        "squid": 1.1,
+        "noNeedPaint": 0.9,
+        "other": 0.1,
+        "microRecover": 0.5,
+        "mode:refill": 5.3
+      },
+      "moved": 128,
+      "squidS": 10.2,
+      "inkEnd": 72
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "kelpline",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 873,
+      "ownedCells": 3480,
+      "shots": 29,
+      "shotsPerSec": 0.97,
+      "medianGap": 0.833,
+      "pitchP10": -0.029,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 60,
+          "claimed": 242,
+          "wastedShare": 0.1
+        },
+        "<8m": {
+          "n": 111,
+          "claimed": 605,
+          "wastedShare": 0.14
+        },
+        "<13m": {
+          "n": 4,
+          "claimed": 26,
+          "wastedShare": 0.25
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.2,
+        "squid": 1.5,
+        "noNeedPaint": 1.5,
+        "other": 0.1,
+        "microRecover": 1.6,
+        "mode:refill": 2.6
+      },
+      "moved": 138,
+      "squidS": 10.8,
+      "inkEnd": 24
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "scorch",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 870,
+      "ownedCells": 3485,
+      "shots": 28,
+      "shotsPerSec": 0.93,
+      "medianGap": 0.867,
+      "pitchP10": -0.028,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 60,
+          "claimed": 227,
+          "wastedShare": 0.08
+        },
+        "<8m": {
+          "n": 109,
+          "claimed": 638,
+          "wastedShare": 0.19
+        },
+        "<13m": {
+          "n": 1,
+          "claimed": 4,
+          "wastedShare": 0
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.2,
+        "squid": 2,
+        "other": 0.1,
+        "noNeedPaint": 0.8,
+        "microRecover": 1.1,
+        "mode:refill": 3.6
+      },
+      "moved": 138,
+      "squidS": 11.8,
+      "inkEnd": 29
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "scorch",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 718,
+      "ownedCells": 2876,
+      "shots": 27,
+      "shotsPerSec": 0.9,
+      "medianGap": 1.033,
+      "pitchP10": -0.016,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 58,
+          "claimed": 202,
+          "wastedShare": 0.1
+        },
+        "<8m": {
+          "n": 91,
+          "claimed": 465,
+          "wastedShare": 0.27
+        },
+        "<13m": {
+          "n": 6,
+          "claimed": 51,
+          "wastedShare": 0.17
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 3.2,
+        "other": 0.1,
+        "squid": 1.7,
+        "noNeedPaint": 1.8,
+        "microRecover": 1.2,
+        "mode:refill": 2.5
+      },
+      "moved": 165,
+      "squidS": 11.4,
+      "inkEnd": 19
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "scorch",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 885,
+      "ownedCells": 3546,
+      "shots": 26,
+      "shotsPerSec": 0.87,
+      "medianGap": 0.983,
+      "pitchP10": -0.029,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 57,
+          "claimed": 255,
+          "wastedShare": 0.07
+        },
+        "<8m": {
+          "n": 108,
+          "claimed": 628,
+          "wastedShare": 0.16
+        },
+        "<13m": {
+          "n": 1,
+          "claimed": 2,
+          "wastedShare": 0
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.1,
+        "other": 0.1,
+        "squid": 2.7,
+        "noNeedPaint": 1.5,
+        "microRecover": 2,
+        "mode:refill": 2.6
+      },
+      "moved": 158,
+      "squidS": 12.7,
+      "inkEnd": 56
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "scorch",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 745,
+      "ownedCells": 2984,
+      "shots": 28,
+      "shotsPerSec": 0.93,
+      "medianGap": 0.833,
+      "pitchP10": -0.029,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 53,
+          "claimed": 187,
+          "wastedShare": 0.08
+        },
+        "<8m": {
+          "n": 97,
+          "claimed": 502,
+          "wastedShare": 0.2
+        },
+        "<13m": {
+          "n": 6,
+          "claimed": 56,
+          "wastedShare": 0
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.4,
+        "squid": 1.2,
+        "noNeedPaint": 1.6,
+        "other": 0.1,
+        "microRecover": 1.1,
+        "mode:refill": 4.7
+      },
+      "moved": 135,
+      "squidS": 12.3,
+      "inkEnd": 69
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "tidewater",
+      "seed": 1,
+      "seconds": 30,
+      "turf": 947,
+      "ownedCells": 3791,
+      "shots": 28,
+      "shotsPerSec": 0.93,
+      "medianGap": 0.867,
+      "pitchP10": -0.023,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 58,
+          "claimed": 212,
+          "wastedShare": 0.1
+        },
+        "<8m": {
+          "n": 117,
+          "claimed": 652,
+          "wastedShare": 0.15
+        },
+        "<13m": {
+          "n": 6,
+          "claimed": 83,
+          "wastedShare": 0
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.4,
+        "squid": 1.8,
+        "other": 0.1,
+        "noNeedPaint": 2.7,
+        "mode:refill": 3.5,
+        "microRecover": 0.5
+      },
+      "moved": 143,
+      "squidS": 11,
+      "inkEnd": 35
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "tidewater",
+      "seed": 2,
+      "seconds": 30,
+      "turf": 804,
+      "ownedCells": 3213,
+      "shots": 26,
+      "shotsPerSec": 0.87,
+      "medianGap": 0.933,
+      "pitchP10": -0.016,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 57,
+          "claimed": 218,
+          "wastedShare": 0.07
+        },
+        "<8m": {
+          "n": 99,
+          "claimed": 587,
+          "wastedShare": 0.19
+        },
+        "<13m": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 3.9,
+        "squid": 1.8,
+        "noNeedPaint": 1.9,
+        "other": 0.1,
+        "microRecover": 1.4,
+        "mode:refill": 2.4
+      },
+      "moved": 154,
+      "squidS": 10.4,
+      "inkEnd": 60
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "tidewater",
+      "seed": 3,
+      "seconds": 30,
+      "turf": 937,
+      "ownedCells": 3742,
+      "shots": 26,
+      "shotsPerSec": 0.87,
+      "medianGap": 0.917,
+      "pitchP10": -0.022,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 61,
+          "claimed": 226,
+          "wastedShare": 0.1
+        },
+        "<8m": {
+          "n": 106,
+          "claimed": 680,
+          "wastedShare": 0.11
+        },
+        "<13m": {
+          "n": 2,
+          "claimed": 31,
+          "wastedShare": 0
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 2.5,
+        "other": 0.1,
+        "squid": 1.9,
+        "noNeedPaint": 2.8,
+        "microRecover": 0.7,
+        "scanOwnInk": 0.1,
+        "mode:refill": 2.7
+      },
+      "moved": 148,
+      "squidS": 12.4,
+      "inkEnd": 56
+    },
+    {
+      "weapon": "s3-blaster-short",
+      "stage": "tidewater",
+      "seed": 4,
+      "seconds": 30,
+      "turf": 911,
+      "ownedCells": 3639,
+      "shots": 28,
+      "shotsPerSec": 0.93,
+      "medianGap": 0.983,
+      "pitchP10": -0.015,
+      "pitchP50": -0.01,
+      "pitchP90": -0.01,
+      "releases": 0,
+      "releaseChargeP50": null,
+      "fullChargeShare": null,
+      "splats": {
+        "<3m": {
+          "n": 58,
+          "claimed": 221,
+          "wastedShare": 0.05
+        },
+        "<8m": {
+          "n": 109,
+          "claimed": 659,
+          "wastedShare": 0.21
+        },
+        "<13m": {
+          "n": 3,
+          "claimed": 31,
+          "wastedShare": 0.33
+        },
+        "<Infinitym": {
+          "n": 0,
+          "claimed": 0,
+          "wastedShare": null
+        }
+      },
+      "idleReadyS": {
+        "yawWait": 1.2,
+        "squid": 2.8,
+        "noNeedPaint": 2.8,
+        "other": 0.1,
+        "microRecover": 0.6,
+        "mode:refill": 2.5
+      },
+      "moved": 150,
+      "squidS": 12.6,
+      "inkEnd": 23
+    }
+  ]
+}

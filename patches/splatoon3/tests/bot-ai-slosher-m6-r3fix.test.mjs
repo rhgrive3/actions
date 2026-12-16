@@ -9,8 +9,8 @@ import { deriveTrackBPaintProfile } from '../runtime/bot-ai-ballistic-paint.mjs'
 // slosher state (cover-lob budget, turf sector-stepping edge/index, turf
 // refill latch, combat jump cooldown, second-wave timer) survived into the
 // next life. Sibling adapters reset their full temporary state on life
-// change; explosher must do the same. Non-target sloshers keep the pre-#2092
-// behaviour (ident-nt bit-identical to A), so the reset stays explosher-only.
+// change; explosher must do the same. The reset now covers every slosher
+// (see the respawn test below); only disengageT stays explosher-only.
 
 function makeMove() {
   return {
@@ -109,7 +109,7 @@ test('r3fix: explosher over-cover lob budget does not survive a life change', ()
   assert.equal(actor.intent.fire, true, 'cover-lob budget reset on life change for explosher');
 });
 
-test('r3fix: non-target s3-slosher-double brain turf state persists across lives (A behaviour)', () => {
+test('respawn: s3-slosher-double brain turf state is reset on a life change', () => {
   const actor = makeActor('s3-slosher-double', 'WeaponSlosherDouble', 16.0, 0.09, { netLife: 1 });
   const brain = {
     mode: 'fight', react: 0, strafeS: 0.5, t: 1.0, ph1: 0.5,
@@ -117,10 +117,39 @@ test('r3fix: non-target s3-slosher-double brain turf state persists across lives
   };
   applySlosherCombat(brain, {}, actor, 1 / 60, makeMove(),
     combatCtx({ range: 16.0, dist: 10.0, dz: 10.0 }));
+  assert.equal(brain._slosherSectorIdx, 2, 'same life: turf state untouched by combat');
   actor.netLife = 2;
   applySlosherCombat(brain, {}, actor, 1 / 60, makeMove(),
     combatCtx({ range: 16.0, dist: 10.0, dz: 10.0 }));
-  assert.equal(brain._slosherPrevCd, 0.42, 'double sector edge tracker unchanged across lives (A)');
-  assert.equal(brain._slosherSectorIdx, 2, 'double sector index unchanged across lives (A)');
-  assert.equal(brain._slosherRefillLatch, true, 'double turf refill latch unchanged across lives (A)');
+  assert.equal(brain._slosherPrevCd, 0);
+  assert.equal(brain._slosherSectorIdx, 0);
+  assert.equal(brain._slosherRefillLatch, false);
 });
+
+for (const [id, actorName, range] of [
+  ['s3-slosher-strong', 'WeaponSlosherStrong', 16.0],
+  ['s3-slosher-diffusion', 'WeaponSlosherDiffusion', 11.0],
+  ['s3-slosher-launcher', 'WeaponSlosherLauncher', 16.0],
+  ['s3-slosher-bathtub', 'WeaponSlosherBathtub', 16.0],
+  ['s3-slosher-double', 'WeaponSlosherDouble', 16.0],
+]) {
+  test(`respawn: ${id} evade-hop cooldown from the previous life does not carry over`, () => {
+    const actor = makeActor(id, actorName, range, 0.07, { netLife: 1, lastDamage: 0.1 });
+    const brain = { mode: 'fight', react: 0, strafeS: 0.5, t: 1.0, ph1: 0.5 };
+    const ctx = () => combatCtx({ range, dist: range * 0.5, dz: range * 0.5 });
+    applySlosherCombat(brain, {}, actor, 1 / 60, makeMove(), ctx());
+    assert.equal(actor.intent.fire, true, 'prime: fires on aimed target');
+    assert.equal(actor.intent.jump, true, 'prime: evade-hop under fire');
+    // Same life, next frame: hop is on cooldown.
+    actor.intent.jump = false;
+    actor.intent.fire = false;
+    applySlosherCombat(brain, {}, actor, 1 / 60, makeMove(), ctx());
+    assert.equal(actor.intent.jump, false, 'same life: hop cooldown holds');
+    // Dies and respawns; first fight of the new life under fire can hop again.
+    actor.netLife = 2;
+    actor.intent.jump = false;
+    actor.intent.fire = false;
+    applySlosherCombat(brain, {}, actor, 1 / 60, makeMove(), ctx());
+    assert.equal(actor.intent.jump, true, 'new life: hop cooldown cleared');
+  });
+}

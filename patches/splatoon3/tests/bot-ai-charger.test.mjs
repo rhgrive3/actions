@@ -1084,7 +1084,7 @@ test('W1/W2 Combat: maxHold deadlock escape releases stuck charge and 60+40 comb
   assert.ok(CHARGER_COMBAT_TUNING.longScope.closeCharge >= 0.56, 'longScope closeCharge reaches 60+ dmg for 60+40 2-tap');
 });
 
-test('Round 2 microRefill safety: always halts on own ink to prevent dry-ground drift and sets form bypass', () => {
+test('Round 2 microRefill safety: swims on along own ink, halts before dry ground, and sets form bypass', () => {
   const G = { match: { mode: 'turf', time: 90 } };
   const brain = { _turfPaintLatch: true, _turfPaintValidated: true, _chargerMicroRefill: true, _pathRemaining: () => 8.0 };
   const actor = {
@@ -1095,7 +1095,8 @@ test('Round 2 microRefill safety: always halts on own ink to prevent dry-ground 
     intent: { fire: false, squid: false },
   };
 
-  // On own ink + wantMove=true -> zeroes move safely to stay submerged on own ink while refilling
+  // On own ink + wantMove=true + own ink ahead -> keeps swimming the route while refilling
+  // (2026-12-15: squid regen does not need a standstill; parking kept the charger behind its lines)
   const moveOnInk = makeMove(0, 1);
   applyChargerTurfPaint(brain, G, actor, 1 / 60, moveOnInk, true, 0, 0.30, {
     pitchReady: true,
@@ -1104,7 +1105,7 @@ test('Round 2 microRefill safety: always halts on own ink to prevent dry-ground 
   });
   assert.equal(actor.intent.squid, true);
   assert.equal(actor._s3BotFormIntentBypass, true);
-  assert.equal(Math.hypot(moveOnInk.x, moveOnInk.z), 0, 'micro-refill halts movement safely on own ink');
+  assert.ok(Math.hypot(moveOnInk.x, moveOnInk.z) > 0.9, 'micro-refill keeps swimming along own ink ahead');
 
   // Unsafe nearOwn < 0.55 -> zeroes move safely to avoid drifting onto dry ground
   const moveUnsafe = makeMove(0, 1);

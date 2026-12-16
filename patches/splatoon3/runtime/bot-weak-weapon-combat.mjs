@@ -43,9 +43,30 @@ export const TARGET_18_COMBAT_IDS = Object.freeze(new Set([
 // the frozen 18-weapon TARGET_18_COMBAT_IDS contract.
 export const SWARM2_EXTRA_COMBAT_IDS = Object.freeze(new Set([
   's3-saber-heavy',
+  's3-saber-normal',
   's3-slosher-washtub',
   's3-spinner-hypershort',
   's3-spinner-hyper',
+]));
+
+// The rest of the slosher, spinner and brella catalogue runs the same family
+// combat AI as the managed members above, so it keeps that AI's movement and
+// spacing while visibly engaged in range. Movement ownership only: the retreat
+// gate (shouldAllowCommonRetreat) keeps reading the two sets above, so these
+// weapons' retreat behaviour is unchanged. s3-charger-quick / s3-charger-keeper
+// stay out on purpose (see REAL_CHARGER_REACH below) and Tri-Stringer has its
+// own lane clauses.
+// The original Slosher stays out: with it in, 1v1 (seeds 310001..317001)
+// went 16->10 wins of 16 and K/D 2.29->1.21; without it 15/16.
+export const FAMILY_MOVE_COMBAT_IDS = Object.freeze(new Set([
+  's3-slosher-diffusion',
+  's3-slosher-bathtub',
+  's3-slosher-double',
+  's3-spinner-downpour',
+  's3-spinner-serein',
+  's3-shelter-normal',
+  's3-shelter-compact',
+  's3-shelter-focus',
 ]));
 
 // Real full-charge reach (m) for target chargers (compensates bots.js rangeMax * 0.9 truncation).
@@ -110,7 +131,7 @@ export function shouldAllowCommonRetreat(brain, actor) {
     }
     return false;
   }
-  if ((brain._brellaCombatState?.combatFollowT || 0) > 0) return false;
+  if ((brain._brellaAiState?.combatFollowT || 0) > 0) return false;
 
   // W5 Splatana Decavitator combo follow-up protection
   if (wId === 's3-saber-heavy' && (brain._splatanaAI?.comboFollowupT || 0) > 0) return false;
@@ -318,7 +339,7 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
   // visibly engaged within effective range on the same floor or while holding high ground
   // (never overrides nav route when enemy is on an upper floor, dy >= 0.9).
   const isTarget18 = TARGET_18_COMBAT_IDS.has(w?.id);
-  const isManagedCombat = isTarget18 || SWARM2_EXTRA_COMBAT_IDS.has(w?.id);
+  const isManagedCombat = isTarget18 || SWARM2_EXTRA_COMBAT_IDS.has(w?.id) || FAMILY_MOVE_COMBAT_IDS.has(w?.id);
   const realChargerReach = rawFamily === 'charger' && w?.id ? TARGET_CHARGER_REAL_REACH[w.id] : 0;
   const effNavRange = w?.id === 's3-blaster-short'
     ? 8.0

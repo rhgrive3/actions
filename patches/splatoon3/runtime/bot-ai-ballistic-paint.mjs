@@ -13,7 +13,7 @@
 // - Respects ctx.rankedMode / ctx.suppressStrafe / ctx.preserveAim / ctx.forcePaintLatch
 
 import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
-import { catalogDualiesTurret } from './catalog-dualies-motion.mjs';
+import { catalogDualiesTurret, dualiesRollAvailable } from './catalog-dualies-motion.mjs';
 
 const _trackBProfileCache = new WeakMap();
 
@@ -340,8 +340,7 @@ export function applyDualiesTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       (brain.noProg || 0) === 0 &&
       inkFrac >= 0.55 &&
       denseUnpainted &&
-      (wr?.rollsLeft ?? 0) > 0 &&
-      !wr?.dodge &&
+      dualiesRollAvailable(actor) &&
       (brain._gaenTurretCd || 0) <= 0 &&
       validated &&
       ctx?.wantPaintNow;
@@ -357,9 +356,11 @@ export function applyDualiesTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     }
   }
 
-  // Standing dual-stream paint (0% slide in paint mode)
+  // Standing dual-stream paint (0% slide in paint mode). Like the shooter
+  // handler, continuousHold weapons keep ZR held between shots instead of
+  // pulsing it off whenever the runner's cooldown is non-zero.
   it.jump = false;
-  if (validated && ctx?.wantPaintNow && inkFrac > minInk && (wr?.cooldown || 0) <= 1e-6) {
+  if (validated && ctx?.wantPaintNow && inkFrac > minInk && (profile?.continuousHold || (wr?.cooldown || 0) <= 1e-6)) {
     it.fire = true;
   }
   return null;
