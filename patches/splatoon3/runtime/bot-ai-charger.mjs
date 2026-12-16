@@ -32,6 +32,10 @@ export const LONG_CHARGER_V2_IDS = Object.freeze(new Set([
   's3-charger-longscope',
 ]));
 
+// Turf lane placement (wide far-lane score, no strafe while charging) beyond the
+// LONG_CHARGER_V2_IDS set; measured per weapon in reports/bot-paint-kill-fix-20261215.md.
+const TURF_LANE_EXTRA_IDS = Object.freeze(new Set(['s3-charger-light', 's3-charger-keeper']));
+
 // Strict 7-weapon target charger set (excludes s3-charger-quick & s3-charger-keeper)
 export { TARGET_CHARGER_7_IDS } from './bot-charger-targets.mjs';
 import { TARGET_CHARGER_7_IDS, REAL_CHARGER_REACH } from './bot-charger-targets.mjs';
@@ -685,7 +689,7 @@ function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isP
       const useStaggered = !isIsolatedNonTarget;
       const sampleR = useStaggered ? 1.15 : 0.55;
       let u = 0;
-      if (isV2Long && !isRanked) {
+      if ((isV2Long || TURF_LANE_EXTRA_IDS.has(widScan)) && !isRanked) {
         // Turf lane: a full-charge line paints its whole length, so score the
         // unpainted share over the lane's far 60% (0.4-1.0 of its reach; the near part is
         // usually the bot's own trail) in one wide sample. One regionStats per ray keeps the
@@ -1486,7 +1490,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
       const pathScale = ctx?.suppressStrafe ? 0 : (hasNav ? getChargerPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
       // Turf charge walk is slow; a side strafe on top of it cancels the route progress
       // (the bot weaves in place between lines), so walk the route while charging.
-      const strafe = (isV2Long && !isRanked) ? 0 : effStrafeRatio * pathScale;
+      const strafe = ((isV2Long || TURF_LANE_EXTRA_IDS.has(w?.id)) && !isRanked) ? 0 : effStrafeRatio * pathScale;
       if (strafe > 0) applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafe, cache);
       if (ctx) ctx.strafeHandled = true;
     } else if (ctx?.suppressStrafe && ctx) {

@@ -87,7 +87,7 @@ export const SLOSHER_ARCHETYPES = Object.freeze({
     sweetStrafeWeight: 0.86,
     combatStrafeFreq: 1.95,
     pushBias: 0.04,
-    // Yaw tolerance against the re-led target (bucketLeadYaw); ~0.8 m at 10.7 m.
+    // Yaw tolerance against the re-led target (slosherLeadYaw); ~0.8 m at 10.7 m.
     sloshAimOffTol: 0.075,
     swimBetweenShots: true,
     combatSwimCdMin: 0.14,
@@ -230,31 +230,42 @@ function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-// Bucket Slosher head-glob flight (frames from release) on flat ground, single-shot
-// probe of the production composition (reports/slosher-blaster-basic-20261215.md,
-// 5 deg column). Not retail frame data.
-const BUCKET_FLIGHT_KNOTS = Object.freeze([[0, 0], [6, 3], [10, 7], [12, 9], [14, 12], [15, 14], [16, 17]]);
-function bucketFlightSeconds(dist) {
-  const k = BUCKET_FLIGHT_KNOTS;
-  if (!(dist > 0)) return 0;
+// Seconds from the press to the first hit on a stationary target at the bot's own
+// arc pitch (computeSlosherCombatPitch), flat ground, single-shot probe of the
+// production composition (reports/bot-paint-kill-fix-20261215.md). Not retail data.
+// Explosher is left out: the bots.js lead (projSpeed 120) already lands within
+// 0.02-0.08 s of its arrival.
+const SLOSHER_ARRIVAL_S = Object.freeze({
+  bucket: Object.freeze([[4, 0.23], [6, 0.25], [8, 0.28], [10, 0.30], [12, 0.33], [14, 0.40], [16, 0.48]]),
+  tri: Object.freeze([[4, 0.25], [6, 0.27], [8, 0.30], [10, 0.35], [12, 0.43]]),
+  machine: Object.freeze([[4, 0.25], [6, 0.27], [8, 0.28], [10, 0.32], [12, 0.37], [14, 0.42]]),
+  blob: Object.freeze([[4, 0.18], [6, 0.25], [8, 0.32], [10, 0.38], [12, 0.47], [14, 0.53], [16, 0.62]]),
+  dread: Object.freeze([[4, 0.30], [6, 0.32], [8, 0.33], [10, 0.37], [12, 0.40], [14, 0.43]]),
+});
+function slosherArrivalSeconds(key, dist) {
+  const k = SLOSHER_ARRIVAL_S[key];
+  if (!k || !(dist > 0)) return NaN;
+  if (dist <= k[0][0]) return k[0][1];
   for (let i = 1; i < k.length; i++) {
     if (dist <= k[i][0]) {
       const u = (dist - k[i - 1][0]) / (k[i][0] - k[i - 1][0]);
-      return (k[i - 1][1] + (k[i][1] - k[i - 1][1]) * u) / 60;
+      return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * u;
     }
   }
-  return k[k.length - 1][1] / 60;
+  const n = k.length - 1;
+  const slope = (k[n][1] - k[n - 1][1]) / (k[n][0] - k[n - 1][0]);
+  return k[n][1] + slope * Math.min(dist - k[n][0], 4);
 }
 
-// bots.js leads a slosher target by windup + dist / (projSpeed 15 * 0.88), the legacy
-// lob speed: about 0.88 s at 9 m, while the composed bucket glob arrives ~0.32 s after
-// the press. Re-aim at the target moved for the real arrival time, keeping the bot's
-// own aim error (wantYaw - idealYaw). Returns NaN when the target is unknown.
-function bucketLeadYaw(brain, actor, ctx, dist) {
+// bots.js leads every slosher target by windup + dist / (projSpeed 15 * 0.88), the
+// legacy lob speed: 0.8-1.0 s at 8-10 m, while the composed sloshes arrive in
+// 0.28-0.38 s. Re-aim at the target moved for the measured arrival time, keeping the
+// bot's own aim error (wantYaw - idealYaw). Returns NaN when not applicable.
+function slosherLeadYaw(brain, actor, key, dist) {
+  const lead = slosherArrivalSeconds(key, dist);
+  if (!Number.isFinite(lead)) return NaN;
   const tgt = typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target;
   if (!tgt?.pos || !actor?.pos) return NaN;
-  const windup = Number.isFinite(actor.weapon?.windup) ? actor.weapon.windup : 0.2;
-  const lead = windup + bucketFlightSeconds(dist);
   const vx = Number.isFinite(tgt.vel?.x) ? tgt.vel.x : 0;
   const vz = Number.isFinite(tgt.vel?.z) ? tgt.vel.z : 0;
   const x = tgt.pos.x + vx * lead - actor.pos.x;
@@ -692,7 +703,7 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
       ? computeSlosherCombatPitch(safeDist, safeRange, safeIdealPitch, safeWantPitch, arch, false)
       : NaN;
     let sloshAimed;
-    const bucketYaw = arch.key === 'bucket' ? bucketLeadYaw(brain, actor, ctx, safeDist) : NaN;
+    const bucketYaw = slosherLeadYaw(brain, actor, arch.key, safeDist);
     if (Number.isFinite(bucketYaw) && Number.isFinite(ctx.idealYaw)) {
       outYaw = bucketYaw + clampVal(angleDiff(safeWantYaw, ctx.idealYaw), -0.25, 0.25);
       yawOverride = true;
