@@ -1902,6 +1902,51 @@ function pencilRecoveryPaintAim(brain, G, actor, cdReady) {
   return makeChargerTurfAimOut(brain,aim.yaw,aim.pitch);
 }
 
+
+// Body-fit release gate for lethal charges (2026-12-15).
+// A charger shot hits only when the line passes within the target's hurt radius
+// plus the shot's own player radius (player-hurtbox.mjs; ~0.35 + 0.11..0.24 m for a
+// standing target). The generic angular tolerance below has a 0.032 rad floor
+// (0.64 m at 20 m) and a timed 2.2x fallback, so a lethal charge was often spent
+// on a near miss. In Splatoon 3 a charger player holds the finished charge until
+// the reticle sits on the body; a full charge does not decay while held.
+// Same idea as the Tri-Stringer experiment of 2026-12-15 (hit 37%->49%).
+export const CHARGER_BODY_GATE_MIN_CHARGE = 0.7;
+export const CHARGER_BODY_GATE_MAX_WAIT = 0.9;
+const CHARGER_BODY_GATE_LATERAL_SCALE = 0.85;
+
+// Hurt shapes measured from the target's feet (profile.json): kid capsule r .35,
+// height 1.65; squid sphere r .675 (centre .675). bots.js aims at feet+.85 (kid)
+// and feet+.30 (squid), so the aim point is not the squid sphere's centre.
+const CHARGER_BODY_GATE_KID = { r: 0.35, h: 1.65, aimH: 0.85 };
+const CHARGER_BODY_GATE_SQUID = { r: 0.675, h: 1.35, aimH: 0.30 };
+
+export function chargerShotFitsBody(brain, actor, ctx, dist) {
+  const yawNow = Number.isFinite(brain?.aimYaw) ? brain.aimYaw : actor?.aimYaw;
+  const pitchNow = Number.isFinite(brain?.aimPitch) ? brain.aimPitch : actor?.aimPitch;
+  const idealYaw = ctx?.idealYaw, idealPitch = ctx?.idealPitch;
+  const tgt = typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target;
+  const body = tgt?.form === 'squid' ? CHARGER_BODY_GATE_SQUID : CHARGER_BODY_GATE_KID;
+  const shotR = actor?.weapon?.catalogRecord?.parameters?.CollisionParam?.InitRadiusForPlayer;
+  const hitR = (body.r + (Number.isFinite(shotR) ? shotR : 0.125)) * CHARGER_BODY_GATE_LATERAL_SCALE;
+  // dist is the horizontal distance to the target.
+  const flat = Math.max(Number.isFinite(dist) ? dist : 0, 1.0);
+  if (!Number.isFinite(yawNow) || !Number.isFinite(pitchNow) || !Number.isFinite(idealYaw) || !Number.isFinite(idealPitch)) {
+    // No live aim on the brain (stand-alone callers): judge the combined aim offset instead.
+    const range3d = flat / Math.max(0.3, Math.cos(Number.isFinite(idealPitch) ? idealPitch : 0));
+    return Number.isFinite(ctx?.off) && ctx.off * range3d <= hitR;
+  }
+  // Where the aim ray crosses the target's position: yaw error is horizontal, so it
+  // scales with the horizontal distance; the pitch error moves the ray's height.
+  const lateral = Math.abs(angleDiffRad(yawNow, idealYaw)) * flat;
+  const clampP = (v) => Math.max(-1.4, Math.min(1.4, v));
+  const rayH = body.aimH + (Math.tan(clampP(pitchNow)) - Math.tan(clampP(idealPitch))) * flat;
+  // Nearest point of the hurt shape's axis (feet+r .. feet+h-r) to the ray.
+  const axisLo = body.r, axisHi = Math.max(body.r, body.h - body.r);
+  const vertical = rayH - Math.max(axisLo, Math.min(axisHi, rayH));
+  return Math.hypot(lateral, vertical) <= hitR;
+}
+
 export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   const it = actor?.intent;
   const wr = actor?.weaponRunner;
@@ -2224,8 +2269,19 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       } else {
         // Hold briefly until aim ray converges cleanly onto target, then release
         brain._weakChargeHold = (brain._weakChargeHold || 0) + safeDt;
-        const forceHoldRelease = isTarget6 && brain._weakChargeHold >= maxHold * 1.35;
-        if (off <= tightTol || (brain._weakChargeHold >= maxHold && off <= tightTol * 2.2) || forceHoldRelease) {
+        const bodyGate = targetCharge >= CHARGER_BODY_GATE_MIN_CHARGE;
+        let releaseNow;
+        if (bodyGate) {
+          // Lethal charge: release on the body, else after the wait cap fall back to the old rule.
+          const capped = brain._weakChargeHold >= CHARGER_BODY_GATE_MAX_WAIT;
+          releaseNow = chargerShotFitsBody(brain, actor, ctx, dist) ||
+            (capped && off <= tightTol * 2.2) ||
+            (isTarget6 && brain._weakChargeHold >= CHARGER_BODY_GATE_MAX_WAIT + 0.3);
+        } else {
+          const forceHoldRelease = isTarget6 && brain._weakChargeHold >= maxHold * 1.35;
+          releaseNow = off <= tightTol || (brain._weakChargeHold >= maxHold && off <= tightTol * 2.2) || forceHoldRelease;
+        }
+        if (releaseNow) {
           it.fire = false;
           it.squid = false;
           brain._weakChargeHold = 0;
