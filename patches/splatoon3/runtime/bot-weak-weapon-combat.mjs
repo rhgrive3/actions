@@ -56,8 +56,9 @@ export const SWARM2_EXTRA_COMBAT_IDS = Object.freeze(new Set([
 // weapons' retreat behaviour is unchanged. s3-charger-quick / s3-charger-keeper
 // stay out on purpose (see REAL_CHARGER_REACH below) and Tri-Stringer has its
 // own lane clauses.
+// The original Slosher stays out: with it in, 1v1 (seeds 310001..317001)
+// went 16->10 wins of 16 and K/D 2.29->1.21; without it 15/16.
 export const FAMILY_MOVE_COMBAT_IDS = Object.freeze(new Set([
-  'slosher',
   's3-slosher-diffusion',
   's3-slosher-bathtub',
   's3-slosher-double',

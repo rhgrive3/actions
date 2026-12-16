@@ -996,7 +996,11 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     const minJumpCharge = archetype === 'short'
       ? Math.max(firstFrac * 0.78, wantCharge - jumpLeadWindow)
       : Math.max(firstFrac * 0.85, wantCharge - jumpLeadWindow);
+    // Wellstring V stays grounded: reviving its jump shot (2026-12-16, 1v1 vs the
+    // default s3-shooter-quickmiddle bot, seeds 310001..317001, both sides) cut wins 4->1/16 and
+    // kills 45->31; with this guard the result is identical to before.
     if (
+      archetype !== 'explosion' &&
       wr.charging &&
       it.fire &&
       actor.grounded &&

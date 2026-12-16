@@ -45,10 +45,10 @@ test('stamp, clear and take', () => {
 });
 
 test('family movement ownership covers the rest of the slosher/spinner/brella catalogue without touching the retreat sets', () => {
-  for (const id of ['slosher', 's3-slosher-diffusion', 's3-slosher-bathtub', 's3-slosher-double',
+  for (const id of ['s3-slosher-diffusion', 's3-slosher-bathtub', 's3-slosher-double',
     's3-spinner-downpour', 's3-spinner-serein', 's3-shelter-normal', 's3-shelter-compact', 's3-shelter-focus']) {
     assert.ok(FAMILY_MOVE_COMBAT_IDS.has(id), id);
     assert.ok(!TARGET_18_COMBAT_IDS.has(id) && !SWARM2_EXTRA_COMBAT_IDS.has(id), `${id} stays out of the retreat sets`);
   }
-  for (const id of ['s3-charger-quick', 's3-charger-keeper', 's3-stringer-normal']) assert.ok(!FAMILY_MOVE_COMBAT_IDS.has(id), id);
+  for (const id of ['slosher', 's3-charger-quick', 's3-charger-keeper', 's3-stringer-normal']) assert.ok(!FAMILY_MOVE_COMBAT_IDS.has(id), id);
 });

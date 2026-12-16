@@ -1185,7 +1185,7 @@ test('Tri-Stringer over-cover lob wins inside its window; lane watch keeps the h
   assert.equal(run(1.0, true, 1).actor.intent.fire, true, 'lane watch holds once the cover window has closed');
 });
 
-test('Wellstring V jump vertical shot fires right before a 1st-ring release (13.5..15.5 m)', () => {
+test('Wellstring V stays grounded right before a 1st-ring release (jump shot measured worse)', () => {
   const w = makeWellstringWeapon();
   const want = computeStringerCombatCharge(w, 14.5, 23, 'explosion', 0, 0, stringerMicroNoise(12, 0, 23));
   const actor = { id: 12, weapon: w, grounded: true, groundTeam: 1, intent: { fire: true, squid: false, jump: false },
@@ -1196,7 +1196,7 @@ test('Wellstring V jump vertical shot fires right before a 1st-ring release (13.
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
   assert.equal(actor.intent.fire, true, 'still drawing');
-  assert.equal(actor.intent.jump, true, 'hops for the vertical 5-arrow line just before release');
+  assert.equal(actor.intent.jump, false, 'no hop: the revived jump shot lost 1v1 duels');
   // Control: same draw against a squid stays grounded.
   const squidActor = { ...actor, intent: { fire: true, squid: false, jump: false } };
   applyStringerCombat({ react: 0, target: { form: 'squid' }, _stringerJumpCd: 0 }, {}, squidActor, 1 / 60, makeMove(), {
