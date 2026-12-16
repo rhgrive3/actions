@@ -152,6 +152,10 @@ export function deriveCombatBallistics(weapon) {
   const mp = p?.MoveParam || p?.UnitGroupParam?.Unit?.[0]?.MoveParam || null;
   const wp = p?.WeaponParam || p?.spl__WeaponStringerParam || p?.spl__WeaponSaberParam || null;
   const bp = p?.BlastParam || null;
+  // Sourced Explosher (WeaponSlosherWashtub) nests its explosion one level
+  // deeper (BlastParam.BlastParam.DistanceDamage), as main-weapon-catalog's
+  // impact handler reads it; blasters keep DistanceDamage at the top level.
+  const blastRow = bp?.BlastParam && typeof bp.BlastParam === 'object' ? bp.BlastParam : bp;
 
   // 1. Effective range (meters)
   let effectiveRange = 12;
@@ -171,7 +175,7 @@ export function deriveCombatBallistics(weapon) {
 
   // 2. Blast radius (meters)
   let blastRadius = 0;
-  const dd = bp?.DistanceDamage;
+  const dd = blastRow?.DistanceDamage;
   if (Array.isArray(dd) && dd.length > 0) {
     const outer = dd[dd.length - 1]?.Distance;
     if (Number.isFinite(outer) && outer > 0) blastRadius = outer;
@@ -218,7 +222,9 @@ export function deriveCombatBallistics(weapon) {
   let ballisticKind = 'direct';
   if (family === 'charger') {
     ballisticKind = 'hitscan';
-  } else if (family === 'blaster' || (bp && blastRadius > 0)) {
+  } else if (family === 'blaster' || (bp && blastRadius > 0 && family !== 'slosher')) {
+    // A slosher's blast (Explosher) detonates where its lobbed glob lands:
+    // its flight is still the slosher lob model, not a blaster airburst.
     ballisticKind = 'airburst';
   } else if (family === 'slosher' || family === 'roller' || family === 'brush' || (family === 'stringer' && !isShortStringer)) {
     ballisticKind = 'lob';
@@ -319,6 +325,14 @@ export function deriveCombatBallistics(weapon) {
         const m = u0.MoveParam || mp || {};
         const srcActor = weapon.sourceMainActor || cr?.sourceActor || '';
         const bodyOrigin = srcActor === 'WeaponSlosherDiffusion' || srcActor === 'WeaponSlosherDouble';
+        // Bloblobber (WeaponSlosherBathtub) bubbles rebound off the floor
+        // (main-weapon-catalog.mjs: two floor rebounds, the third floor contact
+        // ends the bubble; the floor contact is tested with the unit's core
+        // Field radius; the row's BounceAfterMaxSpeed, when present, caps the
+        // rebound's upward speed). Its runtime life guard is 480F.
+        const bounceRows = srcActor === 'WeaponSlosherBathtub' ? p?.BounceGroupParam?.BounceParam : null;
+        const bounceRow = Array.isArray(bounceRows) ? (bounceRows.find((b) => (b?.UnitOrderNum ?? 0) === 0) || {}) : null;
+        const coreFieldR = Number.isFinite(u0.CollisionParam?.InitRadiusForField) ? u0.CollisionParam.InitRadiusForField : 0.075;
         return Object.freeze({
           spawnSpeed: rawSpd * 60,
           addSpeedYRate: Number.isFinite(u0.AddSpawnSpeedYRateByXZ) ? u0.AddSpawnSpeedYRateByXZ : (Number.isFinite(u0.AddSpawnSpeedYRateBySpeed) ? u0.AddSpawnSpeedYRateBySpeed : 0),
@@ -335,6 +349,10 @@ export function deriveCombatBallistics(weapon) {
           brakeToFreeVelY: (Number.isFinite(m.BrakeToFreeVelocityY) ? m.BrakeToFreeVelocityY : 0.15) * 60,
           forwardZ: bodyOrigin ? 0.30 : 0,
           maxCandPitch: 0.45,
+          floorContacts: bounceRow ? 3 : 0,
+          bounceMaxUpSpeed: bounceRow && Number.isFinite(bounceRow.BounceAfterMaxSpeed) ? bounceRow.BounceAfterMaxSpeed * 60 : null,
+          contactRadius: bounceRow ? coreFieldR : 0,
+          maxFlightFrames: bounceRow ? 480 : 72,
         });
       }
       if (family === 'stringer') {
@@ -435,10 +453,11 @@ function resolveCatalogLobSpeed(lp, actor) {
   return b + (c - b) * t;
 }
 
-const _lobWpDist = new Float64Array(20);
-const _lobWpY = new Float64Array(20);
+// Waypoints every 4 frames plus one per floor contact, for up to 480 frames.
+const _lobWpDist = new Float64Array(128);
+const _lobWpY = new Float64Array(128);
 
-function testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, pitch, speedOverride) {
+function testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, pitch, speedOverride, floorY) {
   const DT = 1 / 60;
   const shotPitch = pitch + lp.spawnRotXRad;
   const cp = Math.cos(shotPitch);
@@ -457,7 +476,13 @@ function testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, pitch, spee
   let endY = y;
   let nWp = 0;
   const yFloor = Math.min(muzzleY, targetY) - 2.2;
-  for (let step = 1; step <= 72; step++) {
+  const maxFrames = lp.maxFlightFrames > 0 ? lp.maxFlightFrames : 72;
+  // Floor-rebounding lobs (Bloblobber): one flat floor plane at the lower of
+  // the shooter's and the target's feet. Walls are left to the clearance
+  // checks below (a wall contact rejects the lob instead of reflecting it).
+  const bounceFloor = lp.floorContacts > 0 && Number.isFinite(floorY) ? floorY : NaN;
+  let contacts = 0;
+  for (let step = 1; step <= maxFrames; step++) {
     if (step > lp.straightFrames) {
       if (phase === 0) {
         if (lp.straightEndCap !== null) {
@@ -486,6 +511,17 @@ function testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, pitch, spee
     const prevY = y;
     dist += vh * DT;
     y += vy * DT;
+    let contacted = false;
+    if (vy < 0 && Number.isFinite(bounceFloor)) {
+      const contactY = bounceFloor + lp.contactRadius * Math.pow(0.75, contacts);
+      if (y < contactY && prevY >= contactY) {
+        const span = prevY - y;
+        const f = span > 1e-9 ? (prevY - contactY) / span : 1;
+        dist = prevDist + (dist - prevDist) * f;
+        y = contactY;
+        contacted = true;
+      }
+    }
     if (dist >= hd) {
       const span = dist - prevDist;
       const frac = span > 1e-6 ? clamp((hd - prevDist) / span, 0, 1) : 1;
@@ -493,8 +529,20 @@ function testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, pitch, spee
       reaches = endY >= targetY - 1.25 && endY <= targetY + 1.85;
       break;
     }
+    if (contacted) {
+      contacts++;
+      if (contacts >= lp.floorContacts) break;
+      vy = -vy;
+      if (lp.bounceMaxUpSpeed !== null && vy > lp.bounceMaxUpSpeed) vy = lp.bounceMaxUpSpeed;
+      if (nWp < _lobWpDist.length) {
+        _lobWpDist[nWp] = dist;
+        _lobWpY[nWp] = y;
+        nWp++;
+      }
+      continue;
+    }
     if (y < yFloor) break;
-    if ((step & 3) === 0) {
+    if ((step & 3) === 0 && nWp < _lobWpDist.length) {
       _lobWpDist[nWp] = dist;
       _lobWpY[nWp] = y;
       nWp++;
@@ -520,17 +568,17 @@ function testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, pitch, spee
   return isSegmentClear(G, _p0, _p1);
 }
 
-function findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, speed) {
-  if (Number.isFinite(proposedPitch) && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, speed)) {
+function findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, speed, floorY) {
+  if (Number.isFinite(proposedPitch) && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, speed, floorY)) {
     return proposedPitch;
   }
   const baseP = Number.isFinite(proposedPitch) ? clamp(proposedPitch, -0.1, lp.maxCandPitch) : 0.16;
   const c0 = clamp(baseP + 0.08, 0.16, lp.maxCandPitch);
   const c1 = clamp(baseP + 0.16, 0.24, lp.maxCandPitch);
   const c2 = lp.maxCandPitch;
-  if (testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c0, speed)) return c0;
-  if (c1 > c0 + 1e-3 && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c1, speed)) return c1;
-  if (c2 > c1 + 1e-3 && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c2, speed)) return c2;
+  if (testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c0, speed, floorY)) return c0;
+  if (c1 > c0 + 1e-3 && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c1, speed, floorY)) return c1;
+  if (c2 > c1 + 1e-3 && testCatalogLob(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, c2, speed, floorY)) return c2;
   return NaN;
 }
 
@@ -639,9 +687,10 @@ export function evaluateLobClearance(G, actor, targetPos, profile, snap, nowTick
     } else if (hd <= profile.effectiveRange * 1.12) {
       if (profile.lobPhysics) {
         const lp = profile.lobPhysics;
-        let foundPitch = findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, catalogSpeed);
+        const floorY = Math.min(ay, targetPos.y);
+        let foundPitch = findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, catalogSpeed, floorY);
         if (!Number.isFinite(foundPitch) && lp.isStringer && !actor?.weaponRunner?.charging && lp.spawnSpeedMid !== null) {
-          foundPitch = findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, lp.spawnSpeedMid);
+          foundPitch = findCatalogLobPitch(G, ax, muzzleY, az, ux, uz, hd, targetY, lp, proposedPitch, lp.spawnSpeedMid, floorY);
         }
         if (Number.isFinite(foundPitch)) {
           canLob = true;
@@ -788,7 +837,7 @@ export function canCatalogLobAtPitch(G, actor, targetPos, profile, pitch, yawOve
     ux = dx * invHd;
     uz = dz * invHd;
   }
-  const res = testCatalogLob(G, ax, ay + profile.muzzleY, az, ux, uz, hd, ty + 0.85, lp, pitch, speed);
+  const res = testCatalogLob(G, ax, ay + profile.muzzleY, az, ux, uz, hd, ty + 0.85, lp, pitch, speed, Math.min(ay, ty));
   if (Number.isFinite(gTime)) {
     const c = actor._catLobAtPitchCache;
     if (c) {
