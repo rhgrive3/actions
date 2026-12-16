@@ -43,6 +43,7 @@ export const TARGET_18_COMBAT_IDS = Object.freeze(new Set([
 // the frozen 18-weapon TARGET_18_COMBAT_IDS contract.
 export const SWARM2_EXTRA_COMBAT_IDS = Object.freeze(new Set([
   's3-saber-heavy',
+  's3-saber-normal',
   's3-slosher-washtub',
   's3-spinner-hypershort',
   's3-spinner-hyper',
@@ -110,7 +111,7 @@ export function shouldAllowCommonRetreat(brain, actor) {
     }
     return false;
   }
-  if ((brain._brellaCombatState?.combatFollowT || 0) > 0) return false;
+  if ((brain._brellaAiState?.combatFollowT || 0) > 0) return false;
 
   // W5 Splatana Decavitator combo follow-up protection
   if (wId === 's3-saber-heavy' && (brain._splatanaAI?.comboFollowupT || 0) > 0) return false;

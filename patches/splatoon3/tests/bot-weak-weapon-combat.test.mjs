@@ -510,3 +510,35 @@ test('p4fix2 I1: R-PEN sprinkler suppression floors short bombCd up to 1.5', () 
   assert.equal(actor.intent.sub, false, 'sprinkler throw suppressed while rounds loaded');
   assert.equal(brain.bombCd, 1.5, 'suppression must floor short remaining bombCd at 1.5');
 });
+
+test('Tenta Brella combat canopy follow (brain._brellaAiState.combatFollowT) holds the common retreat', () => {
+  const tenta = {
+    hp: 30,
+    weapon: { id: 's3-shelter-wide', sourceMainActor: 'WeaponShelterWide', catalogRecord: { family: 'brella' } },
+    weaponRunner: { charging: false },
+    pos: { x: 0, y: 0, z: 0 },
+  };
+  const brain = { seeTimer: 1.2, target: { pos: { x: 0, y: 0, z: 12 } }, _brellaAiState: { combatFollowT: 1.2 } };
+  assert.equal(shouldAllowCommonRetreat(brain, tenta), false, 'following the launched canopy does not turn into a retreat');
+  brain._brellaAiState.combatFollowT = 0;
+  assert.equal(shouldAllowCommonRetreat(brain, tenta), true, 'retreat allowed again once the follow window ends');
+});
+
+test('Splatana Stamper (s3-saber-normal) is a managed combat weapon like Wiper and Decavitator', () => {
+  assert.equal(SWARM2_EXTRA_COMBAT_IDS.has('s3-saber-normal'), true);
+  assert.equal(TARGET_18_COMBAT_IDS.size, 18);
+  // Managed weapons keep their dedicated movement while visibly engaged even with a stale nav path.
+  const actor = {
+    weapon: { id: 's3-saber-normal', sourceMainActor: 'WeaponSaberNormal', range: 16.5, catalogRecord: { family: 'splatana', sourceActor: 'WeaponSaberNormal' } },
+    pos: { x: 0, y: 0, z: 0 }, hp: 100, grounded: true, groundTeam: 1, aimYaw: 0,
+    intent: { fire: false, squid: false, sub: false, special: false, jump: false },
+    _prevIntent: { fire: false },
+    weaponRunner: { cooldown: 0, charging: false, charge: 0, catalogState: { pending: false, melee: false } },
+  };
+  const brain = { react: 0, seeTimer: 1.2, path: [1, 2, 3], pi: 0, _combatDirectTarget: null, target: { pos: { x: 0, y: 0, z: 8 } } };
+  const move = { x: 0, y: 0, z: 1, set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }, multiplyScalar(s) { this.x *= s; this.z *= s; return this; } };
+  const ctx = { family: 'splatana', dist: 8, range: 16.5, dx: 0, dz: 8, dy: 0, enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0 };
+  botWeakWeaponCombat(brain, {}, actor, 1 / 60, move, ctx);
+  assert.equal(ctx.preserveMove, false, 'Stamper owns its combat movement instead of the nav route');
+});
