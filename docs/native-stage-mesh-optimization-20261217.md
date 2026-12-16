@@ -103,3 +103,53 @@ node patches/native-stages/tools/experimental/optimize-display-mesh-v9.mjs \
   --out-dir /tmp/stage-inkblot-v9 \
   --vis-cull-bin /tmp/vis_cull
 ```
+
+---
+
+## 8. Follow-Up Overdraw Audit & Toggleable Experiments 1–3 (`eeltail` Only)
+
+Following the reviewer's `inkwave-draw-audit.zip` baseline (`01f87db`, 8 players, `medium`, `960×540`, fixed `dynScale=1`, steps 784/790/796 mean), we audited the remaining gap between Eeltail V9 and Kelpline and implemented strictly opt-in, `eeltail`-only experiments through canonical `patches/` and `scripts/` sources (100% off by default; `inkwave-public/` and default `native-prebuilt/eeltail/` untouched).
+
+### 8.1 Gap Decomposition (Reviewer Audit Baseline vs Kelpline)
+- **Kelpline**: Total `501,847.3` tris (`137.0` calls) | `main_stage` `132,152.0` | `main_environment` `131,568.0` | `main_local` `31,167.0` (`game` LOD).
+- **Eeltail `main` (`01f87db`)**: Total `790,635.3` tris (`306.33` calls) | `main_stage` `342,073.3` | `main_environment` `127,086.0` | `main_local` `100,728.0` (`hero` LOD).
+- **Eeltail V9**: Total `662,210.0` tris (`301.33` calls) | `main_stage` `213,648.0` | `main_environment` `127,086.0` | `main_local` `100,728.0`.
+- **Important non-stage delta**: Local character LOD (`hero` vs `game`) accounts for **`+69,561.0` tris** (`100,728 − 31,167`). We do **not** alter character LOD or camera framing; all metrics below report both total gameplay submitted triangles and per-pass breakdown.
+
+### 8.2 Experiment Decisions (Adopted vs Rejected / Deferred)
+
+| Experiment | Query Flag (`?nativePerfExperiment=...`) | Decision | Rationale & Measured Effect |
+| :--- | :--- | :--- | :--- |
+| **Exp 1: Common Environment Overdraw** | `eeltail-env-cull` | **Adopted (conservative opt-in only; blanket hiding REJECTED)** | 29-camera 3D depth-buffer occlusion proof showed blanket hiding of `CitySkyline`/`Trees`/`Sea`/`Terrain`/`FarScenery` is **unsafe** because Bravo spawn (`20°–80°`), Alpha spawn (`280°–320°`), mid bridge, Super Jump (`38m`), Judge Overview (`62m`), and Diorama visibly expose horizon gaps. Implemented fail-open per-frame `64×36` conservative occlusion culling (`native-env-cull.mjs`) using 768 opaque Eeltail occluder triangles + `drawRange(0,0)` / `InstancedMesh.count=0` with `onAfterRender` & stage-switch cleanup (`rebuildForArena`, `releaseNativeWorld`, rollback). Saves **`−12,140` tris** (`Terrain` q0) at steps 784–796 with **0** hierarchy breakage. Real-device GPU vs JS CPU trade-off remains unmeasured. |
+| **Exp 2: Exact Same-Winding Duplicate Dedup** | `eeltail-dedup` (opaque), `eeltail-dedup-alpha` (`alphaTest`) | **Adopted (RECOMMENDED — zero runtime CPU cost)** | Removes exact 8-float + `nativeNormalCone` same-winding (cyclic-only) duplicate triangles at display load time while preserving reversed-winding petals (`Flower00`), original `nativeNormalCone` hemisphere selection, and pre-dedup 512-tri tile-culler eligibility (`TreeSlipBody` `894→447` keeps its 12-tile culler). Excludes `glass`/`transparent`/`underlay`/`dynamic`. Removes **`20,662`** geometry tris (`5,333` opaque + `15,329` `alphaTest`), saving **`−19,373.0` drawn tris** (`−4,044` opaque + `−15,329` `alphaTest`) every frame with `+0` draw calls and bit-for-bit identical zoomed 2× SSAA renders (`PSNR = ∞`). |
+| **Exp 3: Remaining High-Cost Decor LOD/Retiling** | *(none)* | **Rejected / Deferred** | `nativeDisplayCullingSteps` already runs 16m tile frustum culling + coalesced index packing (1 draw/mesh). Tightening `16m → 8m` saves only `4,617` tris while pushing `AirCom`/`Scaffolding` onto scalar loops + 2× `bufferSubData`. Naive per-tile draws explode draw calls; in-arena prop distance culling risks popping across the 196m alley. Deferred unless real-device GPU profiling proves vertex-bound. |
+
+### 8.3 Chromium Verification Matrix (8p, `medium`, `960×540`, `dynScale=1`, steps 784/790/796 mean)
+
+All runs executed on freshly built `site-base` and `site-v9` (emitted via `patches/native-stages/tools/experimental/emit-prebuilt-eeltail-v9.mjs` with local `0..vc-1` indices, 16 MiB chunks, SHA-256, and byte-identical collision/paint arrays).
+
+| Configuration | Total Tris | Calls | `main_stage` | `main_environment` | Paint Grid Digest (step 796) | Actor Pos Hash (step 796) | Errors |
+| :--- | ---: | ---: | ---: | ---: | :--- | :--- | ---: |
+| `kelpline` (reference) | `492,732.0` | `122.33` | `131,272.0` | `131,568.0` | `4e6909aeb4a3ca74:461824` | `ab16589361f4fcbe` | `0` |
+| `eeltail` (`main` base) | `709,072.3` | `315.00` | `329,269.7` | `127,086.0` | `30b5e334367fea83:2460682` | `5e9edb505369e087` | `0` |
+| `eeltail` (`V9` only) | `585,282.0` | `306.00` | `205,479.3` | `127,086.0` | `30b5e334367fea83:2460682` | `5e9edb505369e087` | `0` |
+| `V9 + eeltail-env-cull` (Exp 1) | `573,142.0` | `306.00` | `205,479.3` | `114,946.0` | `30b5e334367fea83:2460682` | `5e9edb505369e087` | `0` |
+| `V9 + eeltail-dedup` (Exp 2 opaque) | `581,238.0` | `306.00` | `201,435.3` | `127,086.0` | `30b5e334367fea83:2460682` | `5e9edb505369e087` | `0` |
+| `V9 + eeltail-dedup,eeltail-dedup-alpha` (Exp 2 all) | `565,909.0` | `306.00` | `186,106.3` | `127,086.0` | `30b5e334367fea83:2460682` | `5e9edb505369e087` | `0` |
+| `V9 + Combined` (Exp 1 + Exp 2) | **`553,769.0`** | `306.00` | **`186,106.3`** | **`114,946.0`** | `30b5e334367fea83:2460682` | `5e9edb505369e087` | `0` |
+
+### 8.4 Visual Diff, Mandatory Controls, Rules, Stage-Switch & GPU Honesty
+- **Mandatory Control 1 (Unchanged V9 Redraw)**: Outside animated left HUD (`x >= 300`), `0` changed pixels (`541` total pixels in full screenshot strictly inside left HUD `x ∈ [26, 299]`).
+- **Mandatory Control 2 (Known-Visible-Object-Hidden)**: Hiding `display.group` produced **`452,995 / 518,400` changed pixels (`87.383%`, `maxDiff = 243`, `PSNR = 7.27 dB`)**.
+- **Multi-Viewpoint & Day/Sunset (`V9` vs `V9 + Combined`, outside HUD `x >= 300`)**:
+  - `sunset_gameplay`: **0 px** (`maxDiff = 0`)
+  - `alpha_spawn_gap`: **0 px** (`maxDiff = 0`)
+  - `bravo_spawn_gap`: **0 px** (`maxDiff = 0`)
+  - `super_jump_38m`: **0 px** (`maxDiff = 0`)
+  - `judge_overview`: **0 px** (`maxDiff = 0`)
+  - `step784_gameplay`: **5 px** (`maxDiff = 3`, sub-pixel MSAA edge tie-break)
+  - `mid_bridge_high`: **7 px** (`maxDiff = 10`, sub-pixel MSAA edge tie-break)
+  - 60-frame motion sequence (steps 790–840): zero popping or flicker (`PSNR 39.7–67.0 dB`, dominated by left HUD CSS animation).
+- **All 5 Rules (`turf`, `zones`, `tower`, `rainmaker`, `clams`)**: Loaded cleanly on `eeltail` with combined flags ON (`8` actors, `0` console/page errors).
+- **Stage-Switch State Restoration (`eeltail → kelpline → eeltail`)**: After switching to `kelpline`, `G.env._nativeEnvCullState === null` (all hooks detached/restored cleanly); switching back to `eeltail` cleanly re-installed `eeltail-env-cull` and `dedupRemoved = 20,662`.
+- **Real-Device GPU Timing — 未測定 (Unmeasured)**: This VM has no physical GPU (`/dev/dri` absent; SwiftShader CPU software rasterizer only). On SwiftShader (zero screenshots/sync inside loop), 15-frame mean was `29.77 ms/frame` (`V9`) vs `47.31 ms/frame` (`V9 + Combined`, reflecting JS CPU cost of `eeltail-env-cull`'s software depth grid). Real-device GPU frame time must be benchmarked on physical hardware before promoting `eeltail-env-cull`; `eeltail-dedup` + `eeltail-dedup-alpha` has zero per-frame CPU overhead and is the safest immediate promotion candidate.

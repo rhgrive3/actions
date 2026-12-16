@@ -48,5 +48,17 @@ export function adaptNativeEnvOverdrawSource(rel, code, replace) {
     'skip legacy dock/pilings/moored generation on native stages',
   );
 
+  patch(
+    '  rebuildForArena(bounds, rects) {',
+    '  rebuildForArena(bounds, rects) {\n    this._clearNativeEnvCull?.();',
+    'restore any per-stage native environment culling hooks before stage rebuild',
+  );
+
+  patch(
+    '  update(dt, camera) {',
+    '  update(dt, camera) {\n    if (!this._nativeEnvCullState && G.game?.nativeWorld?.installEnvCull) G.game.nativeWorld.installEnvCull(this);',
+    'attach deferred native environment culling after cold-boot Environment construction',
+  );
+
   return code;
 }
