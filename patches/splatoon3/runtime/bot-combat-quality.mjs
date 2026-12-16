@@ -308,9 +308,16 @@ export function botFizzyHoldGoal(brain, actor) {
 export function botSubHoldStep(brain, actor, dt) {
   if (!brain || !actor) return false;
   const wr = actor.weaponRunner;
+  // Letting go of a Fizzy while the squid input is down cancels it, so a
+  // release that is meant to throw (goal reached, threat, tap) stands up.
+  const releaseThrows = () => {
+    if (actor.intent && wr?.aimingSub && actor.weapon?.sub === 'fizzy' && actor.alive !== false &&
+        !actor.superJumpState && !actor.intent.special) actor.intent.squid = false;
+    return false;
+  };
   if (!(brain._subHoldGoal > 0)) {
     const goal = wr?.aimingSub ? botFizzyHoldGoal(brain, actor) : 0;
-    if (!(goal > 0)) return false;
+    if (!(goal > 0)) return releaseThrows();
     brain._subHoldGoal = goal; brain._subHoldT = 0;
   }
   brain._subHoldT += Number.isFinite(dt) && dt > 0 ? dt : 0;
@@ -319,7 +326,7 @@ export function botSubHoldStep(brain, actor, dt) {
       actor.weapon?.sub !== 'fizzy' || held + 1e-9 >= brain._subHoldGoal ||
       brain._subHoldT >= brain._subHoldGoal + BOT_UTILITY.fizzySlack || botFizzyThreat(brain, actor)) {
     brain._subHoldGoal = 0; brain._subHoldT = 0;
-    return false;
+    return releaseThrows();
   }
   if (actor.intent) actor.intent.squid = false;
   return true;

@@ -184,7 +184,9 @@ test('Fizzy hold step keeps R until the runner hold reaches the goal, and lets g
   s.actor.weaponRunner.s3SubHold = dt;
   assert.equal(botSubHoldStep(s.brain, s.actor, dt), true);
   s.actor.lastDamage = 0;
+  s.actor.intent = { squid: true };
   assert.equal(botSubHoldStep(s.brain, s.actor, dt), false, 'hit mid-charge: throw now');
+  assert.equal(s.actor.intent.squid, false, 'a retreat dive on the release frame would cancel the throw');
   s.actor.lastDamage = 2;
   s.actor.weaponRunner.aimingSub = false;
   assert.equal(botSubHoldStep(s.brain, s.actor, dt), false, 'nothing to hold');
