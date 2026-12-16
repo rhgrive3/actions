@@ -18,8 +18,24 @@ test('body gate: a lethal charge fits only when the line passes within hurt radi
   // 20 m: 0.3 m lateral miss fits (0.35 + 0.125 hit radius), 0.6 m does not.
   assert.equal(chargerShotFitsBody({ aimYaw: 0.3 / 20, aimPitch: 0, target: { form: 'kid' } }, actor, ctxAt(20), 20), true);
   assert.equal(chargerShotFitsBody({ aimYaw: 0.6 / 20, aimPitch: 0, target: { form: 'kid' } }, actor, ctxAt(20), 20), false);
-  // A swimming target has the larger 0.675 m sphere.
-  assert.equal(chargerShotFitsBody({ aimYaw: 0.6 / 20, aimPitch: 0, target: { form: 'squid' } }, actor, ctxAt(20), 20), true);
+  // A swimming target is a 0.675 m sphere centred above the low squid aim point.
+  assert.equal(chargerShotFitsBody({ aimYaw: 0.5 / 20, aimPitch: 0, target: { form: 'squid' } }, actor, ctxAt(20), 20), true);
+});
+
+test('body gate: a squid miss below and to the side does not fit', () => {
+  const actor = chargerActor();
+  // 8.8 m, 0.073 rad to the side and 0.052 rad low: the line passes under the sphere.
+  assert.equal(chargerShotFitsBody({ aimYaw: 0.073, aimPitch: -0.052, target: { form: 'squid' } }, actor, ctxAt(8.8), 8.8), false);
+  // Aimed high by the same amount the line crosses the sphere.
+  assert.equal(chargerShotFitsBody({ aimYaw: 0, aimPitch: 0.052, target: { form: 'squid' } }, actor, ctxAt(8.8), 8.8), true);
+});
+
+test('body gate: height difference does not change the side tolerance', () => {
+  const actor = chargerActor();
+  const pitch = Math.atan2(-4.8, 12); // shooting down 4.8 m at 12 m horizontal
+  const ctx = { ...ctxAt(12), idealPitch: pitch };
+  assert.equal(chargerShotFitsBody({ aimYaw: 0.39 / 12, aimPitch: pitch, target: { form: 'kid' } }, actor, ctx, 12), true);
+  assert.equal(chargerShotFitsBody({ aimYaw: 0.39 / 12, aimPitch: 0, target: { form: 'kid' } }, actor, ctxAt(12), 12), true);
 });
 
 test('body gate: the old 0.032 rad floor no longer releases a near miss; the wait cap still releases', () => {
