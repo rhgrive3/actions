@@ -526,7 +526,10 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   }
   // Fast early exits before flags/ballistics/trig
   if (brain._footPaint || brain._rankedCarrier || brain._rankedAction === 'barrier' || (brain._rankedAction === 'paint' && brain.mode === 'ranked') || brain.mode === 'refill' || brain.mode === 'paint') return;
-  if (!it.fire && !wrFast?.charging && !wrFast?.streaming) return;
+  // R-PEN loaded rounds discharge on the trigger's falling edge (catalog runner:
+  // `!input.fire && s.pressed`), so a release frame still needs the wall-clip check.
+  const pencilRoundsHeld = (wrFast?.catalogState?.rounds || 0) > 0 && wrFast.catalogState.pressed === true;
+  if (!it.fire && !wrFast?.charging && !wrFast?.streaming && !pencilRoundsHeld) return;
   const snap = brain._perception;
   if (!snap || !snap.hasTarget || !snap.pos) return;
   const flags = trackBFlags();
@@ -602,8 +605,14 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
       }
     } else if (!wr?.charging) {
       brain._chargeHoldWallT = 0;
-      if (it.fire && (wr?.catalogState?.rounds || 0) > 0 && checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap)) {
-        it.fire = false;
+      if ((wr?.catalogState?.rounds || 0) > 0) {
+        // Loaded rounds fire on release, not on press. Into a wall: block a new press
+        // and keep an existing press held. Dropping fire while pressed is the release.
+        // A squid dive already swallows the release edge without a shot; leave it alone.
+        const pressed = wr.catalogState.pressed === true;
+        if (it.fire !== pressed && !(pressed && it.squid) && checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap)) {
+          it.fire = pressed;
+        }
       }
     }
     return;
