@@ -295,6 +295,8 @@ export function botFizzyThreat(brain, actor) {
 /** Held-R seconds for this Fizzy throw: 0 (tap), two pops, or three when calm and unseen. */
 export function botFizzyHoldGoal(brain, actor) {
   if (actor?.weapon?.sub !== 'fizzy' || botFizzyThreat(brain, actor)) return 0;
+  // Boss Battle perceives through bTgt, not seeTimer, and dodges by diving: keep its plain tap throw.
+  if (brain?.bTgt || brain?.mode === 'boss') return 0;
   const calm = !clearSight(brain) && !(actor.lastDamage < BOT_UTILITY.fizzyCalmDamage);
   return calm ? BOT_UTILITY.fizzyThreePop : BOT_UTILITY.fizzyTwoPop;
 }

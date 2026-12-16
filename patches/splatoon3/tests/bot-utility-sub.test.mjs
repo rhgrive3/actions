@@ -163,6 +163,11 @@ test('Fizzy: tap under threat, two pops in sight, three when calm and unseen', (
   assert.equal(botFizzyHoldGoal(s.brain, s.actor), BOT_UTILITY.fizzyTwoPop, 'a remembered spot is no threat; hit recently');
   s.actor.lastDamage = 4;
   assert.equal(botFizzyHoldGoal(s.brain, s.actor), BOT_UTILITY.fizzyThreePop);
+  s.brain.mode = 'boss';
+  assert.equal(botFizzyHoldGoal(s.brain, s.actor), 0, 'Boss Battle keeps the tap throw');
+  s.brain.mode = undefined; s.brain.bTgt = { dist: 6, los: true };
+  assert.equal(botFizzyHoldGoal(s.brain, s.actor), 0, 'a boss target means Boss Battle');
+  delete s.brain.bTgt;
   s.actor.weapon.sub = 'bomb';
   assert.equal(botFizzyHoldGoal(s.brain, s.actor), 0);
 });
