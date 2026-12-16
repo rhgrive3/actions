@@ -14,6 +14,7 @@ import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
 
 import { specialAllowsMain, specialAllowsSub } from './bot-special-movement.mjs';
 import { resolvePathStrafeScale } from './bot-turf-paint.mjs';
+import { LOCK_NO_ANTIJITTER, setCombatLock } from './bot-combat-locks.mjs';
 
 const HZ = 60;
 const EPS = 1e-6;
@@ -1208,8 +1209,8 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     // for the final ~5 frames so saberStepRequested() reliably triggers the 1-shot lunge!
     setMove2D(move, Math.sin(aimYawRef), Math.cos(aimYawRef));
     // Consumed by botCoverPreTailClearance: the anti-jitter damper must not
-    // swap this snap for the previous heading (candidate for a shared lock set).
-    brain._lockNoAntiJitter = true;
+    // swap this snap for the previous heading.
+    setCombatLock(brain, LOCK_NO_ANTIJITTER);
   } else {
     // Smooth proportional spacing instead of a hard mechanical staircase
     let fwd = clamp((dist - prefDist) / 2.6, -0.78, 0.70);

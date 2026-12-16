@@ -1,3 +1,4 @@
+import { withBotCombatLocksImport } from '../splatoon3/bot-combat-locks-adapter.mjs';
 // Bot trigger input by weapon family (owner-forwarded review 2026-11-05: turf
 // outliers in a Bot-only survey). Compared with how the same weapon is
 // operated in Splatoon 3:
@@ -49,13 +50,15 @@ export function adaptBotFamilyInput(rel, code, once) {
     "        else it.fire = true;\n      }\n    }\n    this._tail(",
     "        else it.fire = !brella || botReadyPress(a);\n      }\n    }\n    this._tail(",
     'bot brella foot-paint taps');
+  // The Roller's idle paint roll is drawn every tick; botFrameChance keeps the
+  // per-second rate of the 60 Hz 0.02 draw at any frame rate.
   code = once(code,
     "        it.fire = inkFrac > 0.08 && (needPaint || Math.random() < 0.02) && wantMove;\n",
     "        if (brush) {\n" +
     "          // Brushes paint with rapid flicks; brush-run (held ZR) is travel across enemy ink.\n" +
     "          if (needPaint && inkFrac > 0.08) it.fire = botReadyPress(a);\n" +
     "          else it.fire = inkFrac > 0.08 && wantMove && a.groundTeam === 2;\n" +
-    "        } else it.fire = inkFrac > 0.08 && (needPaint || Math.random() < 0.02) && wantMove;\n",
+    "        } else it.fire = inkFrac > 0.08 && (needPaint || Math.random() < botFrameChance(0.02, dt)) && wantMove;\n",
     'bot brush paint flicks');
   code = once(code,
     "      const sweepAmt = family === 'roller' ? 0 : 0.55;\n",
@@ -82,5 +85,5 @@ export function adaptBotFamilyInput(rel, code, once) {
     "    if (k !== 'charger' && k !== 'splatling' && k !== 'stringer' && k !== 'splatana')\n" +
     "      return this.a.weapon?.catalogRecord?.family !== 'brella' || botReadyPress(this.a);\n",
     'bot edge-triggered puddle taps');
-  return code;
+  return withBotCombatLocksImport(code);
 }

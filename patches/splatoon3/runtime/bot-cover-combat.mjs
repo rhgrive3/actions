@@ -5,6 +5,7 @@
 
 import { botRefillPuddleMinInkFrac } from './bot-turf-paint.mjs';
 import { specialAllowsMain } from './bot-special-movement.mjs';
+import { LOCK_NO_ANTIJITTER, takeCombatLock } from './bot-combat-locks.mjs';
 import {
   isTargetStrictlyHidden,
   updatePerceptionSnapshot,
@@ -428,8 +429,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicitTowerRider = false) {
   if (!brain || !G || !actor || !move || !it) return;
   // One-tick request from the weapon AI (Splatana step-lunge snap) to keep its move.
-  const lockNoAntiJitter = brain._lockNoAntiJitter === true;
-  brain._lockNoAntiJitter = false;
+  const lockNoAntiJitter = takeCombatLock(brain, LOCK_NO_ANTIJITTER);
   if (brain._coverBomb && brain._coverBomb.phase !== 'release' && !it.sub) {
     cancelCoverBombHold(brain, actor, it, dt);
   }

@@ -14,6 +14,7 @@
 
 import { specialAllowsMain, specialAllowsSub } from './bot-special-movement.mjs';
 import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
+import { LOCK_NO_AUTO_SQUID, LOCK_NO_HIT_HOP, stampCombatLock } from './bot-combat-locks.mjs';
 
 const EPS = 1e-6;
 const GOLDEN_ANGLE = 2.399963229728653;
@@ -1028,9 +1029,8 @@ function hasOwnInkRunout(brain, G, actor, move, firstStep, samples) {
 // and a hop on the press frame, inside the buffered press or the provisional
 // grounded window or the post-swing delay turns a horizontal swing vertical
 // (Carbon, Dynamo, Flingza, Big Swing all admit an airborne press as a
-// vertical swing). Each stamp holds only for the brain tick it was written
-// on (brain.t). Named for the future LOCK_NO_AUTO_SQUID / LOCK_NO_HIT_HOP
-// entries of a shared lock set.
+// vertical swing). Each lock holds only for the brain tick it was stamped on
+// (bot-combat-locks.mjs).
 function stampRollerCombatLocks(brain, actor, wr) {
   const it = actor.intent, phase = brain._rollerCombatState?.phase;
   const swinging = isRollerSwinging(wr);
@@ -1040,8 +1040,8 @@ function stampRollerCombatLocks(brain, actor, wr) {
   // The post-swing delay is part of the swing cycle: a hop there leaves the
   // next press airborne, which the runner admits as a vertical swing.
   const recovering = (Number.isFinite(wr.cooldown) ? wr.cooldown : 0) > EPS;
-  brain._rollerLockNoAutoSquidT = swinging || flick ? brain.t : NaN;
-  brain._rollerLockNoHitHopT = swinging || phase === 'commit_flick' || pressed || buffered || recovering ? brain.t : NaN;
+  stampCombatLock(brain, LOCK_NO_AUTO_SQUID, swinging || flick);
+  stampCombatLock(brain, LOCK_NO_HIT_HOP, swinging || phase === 'commit_flick' || pressed || buffered || recovering);
 }
 
 /**

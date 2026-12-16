@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { LOCK_NO_ANTIJITTER, hasCombatLock } from '../runtime/bot-combat-locks.mjs';
 import assert from 'node:assert/strict';
 import {
   SPLATANA_PROFILES,
@@ -1012,6 +1013,6 @@ test('step-lunge snap is not replaced by the anti-jitter damper in botCoverPreTa
   assert.ok(plain.move.z < 0.5, 'control: an unflagged forward snap is held back by the damper');
   const lunge = run(true);
   assert.ok(lunge.move.z >= 0.95, `lunge move stays straight at the target (z=${lunge.move.z})`);
-  assert.equal(lunge.brain._lockNoAntiJitter, false, 'one-tick request is consumed');
+  assert.equal(hasCombatLock(lunge.brain, LOCK_NO_ANTIJITTER), false, 'one-tick request is consumed');
   assert.equal(lunge.brain._jitterState.hasPrev, false, 'damper re-seeds from the lunge heading');
 });

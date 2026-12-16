@@ -7,6 +7,8 @@ const IMPORT = "import { botEvaluateTurfPaint, botValidateFlankShot, botStabiliz
  * Transforms src/game/bots.js with authentic Splatoon 3 Turf War painting,
  * aim stabilization, combat approach path-painting, and strategic candidate selection.
  */
+import { withBotCombatLocksImport } from './bot-combat-locks-adapter.mjs';
+
 const DUALIES_IMPORT = "import { dualiesRollAvailable } from '../../patches/splatoon3/runtime/catalog-dualies-motion.mjs';\n";
 
 export function adaptBotTurfPaint(rel, code, replaceOnce) {
@@ -93,7 +95,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     "if (!this._nearWater(a, 3.2)) { move.set(-nz * side, 0, nx * side); it.jump = true; this.dodgeCd = 1.4 + Math.random() * 1.6; }",
-    "if (!this._nearWater(a, 3.2)) { const _dnx = dx / Math.max(dist, 0.01), _dnz = dz / Math.max(dist, 0.01); move.set(-_dnz * side, 0, _dnx * side); it.jump = true; this._dualiesSlideAt = this.t; this.dodgeCd = 1.4 + Math.random() * 1.6; }",
+    "if (!this._nearWater(a, 3.2)) { const _dnx = dx / Math.max(dist, 0.01), _dnz = dz / Math.max(dist, 0.01); move.set(-_dnz * side, 0, _dnx * side); it.jump = true; setCombatLock(this, LOCK_NO_MOVE_SMOOTHING); this.dodgeCd = 1.4 + Math.random() * 1.6; }",
     "bot dualies dodge-roll nx/nz scope fix"
   );
 
@@ -200,7 +202,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     '      const d = angleDiff(this.mvYaw, des);\n' +
     '      if (this.mvMag < 0.05) this.mvYaw = des;\n',
     '    const ml = Math.min(1, move.length());\n' +
-    '    const _slideSnap = this._dualiesSlideAt === this.t && it.jump && ml > 0.01;\n' +
+    '    const _slideSnap = hasCombatLock(this, LOCK_NO_MOVE_SMOOTHING) && it.jump && ml > 0.01;\n' +
     '    if (ml > 0.01) {\n' +
     '      const des = Math.atan2(move.x, move.z);\n' +
     '      const d = angleDiff(this.mvYaw, des);\n' +
@@ -246,7 +248,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     'bot turf recent goal ring buffer'
   );
 
-  return IMPORT + DUALIES_IMPORT + code;
+  return withBotCombatLocksImport(IMPORT + DUALIES_IMPORT + code);
 }
 
 // Attach the bot-only pre-payment forecast to the reviewed native sources.
