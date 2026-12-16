@@ -70,24 +70,20 @@ test('target preserved: explosher (s3-slosher-washtub) still early-returns outsi
   assert.equal(actor.intent.fire, false);
 });
 
-test('leak: s3-slosher-double combat refill latch survives netLife change (A behaviour)', () => {
+test('respawn: s3-slosher-double combat refill latch is cleared on netLife change', () => {
+  // The per-life reset now applies to every slosher (it used to be
+  // explosher-only, which leaked combat timers into the next life).
   const actor = makeActor('s3-slosher-double', 'WeaponSlosherDouble', 16.0);
   actor.netLife = 1;
   const brain = { mode: 'fight', react: 0, strafeS: 0.5, t: 1.0, ph1: 0.5 };
-  // Call 1: ink below shot cost at range -> combat refill latch engages.
   const r1 = applySlosherCombat(brain, {}, actor, 1 / 60, makeMove(),
     combatCtx({ dist: 12.0, dz: 12.0, inkFrac: 0.01 }));
   assert.equal(r1, null, 'latch engages: combat returns null for refill');
   assert.equal(actor.intent.squid, true);
-  // Call 2: respawn (netLife changes) with ink between shot cost (0.09) and
-  // resume threshold (0.225). In A the latch persists and still blocks fire;
-  // the #2092 life-reset leaked to double clears it and lets it fire.
   actor.netLife = 2;
   actor.intent.squid = false;
   actor.intent.fire = false;
-  const r2 = applySlosherCombat(brain, {}, actor, 1 / 60, makeMove(),
+  applySlosherCombat(brain, {}, actor, 1 / 60, makeMove(),
     combatCtx({ dist: 10.0, dz: 10.0, inkFrac: 0.15 }));
-  assert.equal(r2, null, 'double latch must persist across lives as in A');
-  assert.equal(actor.intent.fire, false, 'double must not fire while refill latch holds');
-  assert.equal(actor.intent.squid, true);
+  assert.equal(actor.intent.fire, true, 'new life fires without the previous life refill latch');
 });
