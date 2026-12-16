@@ -1,6 +1,6 @@
 // Bot combat quality (runtime/bot-combat-quality.mjs). Applied after the other
 // bots.js passes; every anchor is the final composed text.
-const IMPORT = "import { botNoteSighting, botTickAlert, botAlertPitch, botClearShot, botBlasterAimPoint, botFireReach, botStrafePlan, botCoverBomb, botTryQuickSub } from '../../patches/splatoon3/runtime/bot-combat-quality.mjs';\n";
+const IMPORT = "import { botNoteSighting, botTickAlert, botAlertPitch, botClearShot, botBlasterAimPoint, botFireReach, botStrafePlan, botCoverBomb, botTryQuickSub, botUtilitySub, botSubHoldStep } from '../../patches/splatoon3/runtime/bot-combat-quality.mjs';\n";
 export function adaptBotCombatQuality(rel, code, replaceOnce) {
   if (rel === 'src/game/weapons.js') {
     // This is the single paid dispatch for thrown AND placed subs. No
@@ -57,6 +57,16 @@ export function adaptBotCombatQuality(rel, code, replaceOnce) {
     '        } else this._chargeAimWait = 0;\n',
     '        } else this._chargeAimWait = 0;\n        if (!it.fire && !a.weaponRunner.charging) wantPitch += botCoverBomb(this, a, dist, a.ink, selectedSubCost(a, SUB), dt);\n',
     'bot cover bomb');
+  // Utility subs (Splash Wall, Angle Shooter, Point Sensor, Beakon, Ink Mine):
+  // one decision after the mode branches, through the same quick-sub press.
+  code = replaceOnce(code, '    // Repaint a short escape route when it is safe;',
+    '    botUtilitySub(this, G, a, dt, fightDist, (this.mode === \'fight\' || this.mode === \'retreat\') && this.target ? this._range() : 0, idealYaw, idealPitch, selectedSubCost(a, SUB));\n    // Repaint a short escape route when it is safe;',
+    'bot utility subs');
+  // Fizzy Bomb: keep R held for its charge when nothing threatens the Bot.
+  code = replaceOnce(code,
+    '    if (this._bombAim) { it.sub = true; this._bombAim = false; this._releaseBomb = true; }\n    else if (this._releaseBomb) { it.sub = false; this._releaseBomb = false; }',
+    '    if (this._bombAim) { it.sub = true; this._bombAim = false; this._releaseBomb = true; this._subHoldGoal = 0; }\n    else if (this._releaseBomb) { if (botSubHoldStep(this, a, dt)) it.sub = true; else { it.sub = false; this._releaseBomb = false; } }',
+    'bot Fizzy charge hold');
   code = replaceOnce(code,
     "      const aheadStats = this._observePaintRegion('turf',",
     "      wantPitch = botAlertPitch(this, wantPitch);\n      const aheadStats = this._observePaintRegion('turf',", 'bot alert pitch while painting');

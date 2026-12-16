@@ -5,6 +5,7 @@
 
 import { botRefillPuddleMinInkFrac } from './bot-turf-paint.mjs';
 import { specialAllowsMain } from './bot-special-movement.mjs';
+import { LOCK_NO_ANTIJITTER, takeCombatLock } from './bot-combat-locks.mjs';
 import {
   isTargetStrictlyHidden,
   updatePerceptionSnapshot,
@@ -427,6 +428,8 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
 
 export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicitTowerRider = false) {
   if (!brain || !G || !actor || !move || !it) return;
+  // One-tick request from the weapon AI (Splatana step-lunge snap) to keep its move.
+  const lockNoAntiJitter = takeCombatLock(brain, LOCK_NO_ANTIJITTER);
   if (brain._coverBomb && brain._coverBomb.phase !== 'release' && !it.sub) {
     cancelCoverBombHold(brain, actor, it, dt);
   }
@@ -454,7 +457,10 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
   // Final anti-jitter strafe damper right before _tail(); preserves active wall/corner escapes & dodge rolls.
   if (mode === 'fight' && !isTowerRider && brain._perception?.hasTarget && !it.jump && !actor.weaponRunner?.rolling) {
     const isPathFollowing = Boolean(brain.path && brain.pi < brain.path.length && brain._combatDirectTarget !== brain.target);
-    if (!isPathFollowing && isEnabled('ballistics', flags)) {
+    if (lockNoAntiJitter) {
+      // Re-seed after the lunge instead of comparing against the pre-lunge heading.
+      if (brain._jitterState) brain._jitterState.hasPrev = false;
+    } else if (!isPathFollowing && isEnabled('ballistics', flags)) {
       applyAntiJitterDamping(brain, dt, move, brain._perception, actor, Boolean(wallAdjusted || brain._terrainHoldHighGround));
     }
   }
@@ -526,7 +532,10 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
   }
   // Fast early exits before flags/ballistics/trig
   if (brain._footPaint || brain._rankedCarrier || brain._rankedAction === 'barrier' || (brain._rankedAction === 'paint' && brain.mode === 'ranked') || brain.mode === 'refill' || brain.mode === 'paint') return;
-  if (!it.fire && !wrFast?.charging && !wrFast?.streaming) return;
+  // R-PEN loaded rounds discharge on the trigger's falling edge (catalog runner:
+  // `!input.fire && s.pressed`), so a release frame still needs the wall-clip check.
+  const pencilRoundsHeld = (wrFast?.catalogState?.rounds || 0) > 0 && wrFast.catalogState.pressed === true;
+  if (!it.fire && !wrFast?.charging && !wrFast?.streaming && !pencilRoundsHeld) return;
   const snap = brain._perception;
   if (!snap || !snap.hasTarget || !snap.pos) return;
   const flags = trackBFlags();
@@ -602,8 +611,14 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
       }
     } else if (!wr?.charging) {
       brain._chargeHoldWallT = 0;
-      if (it.fire && (wr?.catalogState?.rounds || 0) > 0 && checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap)) {
-        it.fire = false;
+      if ((wr?.catalogState?.rounds || 0) > 0) {
+        // Loaded rounds fire on release, not on press. Into a wall: block a new press
+        // and keep an existing press held. Dropping fire while pressed is the release.
+        // A squid dive already swallows the release edge without a shot; leave it alone.
+        const pressed = wr.catalogState.pressed === true;
+        if (it.fire !== pressed && !(pressed && it.squid) && checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, guardDist, wallClipSnap)) {
+          it.fire = pressed;
+        }
       }
     }
     return;

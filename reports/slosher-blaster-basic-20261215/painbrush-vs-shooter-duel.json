@@ -1,0 +1,446 @@
+{
+  "opponent": "shooter",
+  "targetMode": "bot",
+  "distances": [
+    5,
+    9,
+    13
+  ],
+  "rounds": 4,
+  "seconds": 12,
+  "scope": "headless Bot duel in the Practice Range lane; not retail S3 data",
+  "results": [
+    {
+      "weapon": "s3-brush-heavy",
+      "rounds": 12,
+      "won": 4,
+      "lost": 7,
+      "draw": 1,
+      "damage": 985,
+      "hits": 27,
+      "shots": 456,
+      "hitsPerShot": 0.059,
+      "meanTtk": 0.91,
+      "belowFeetShare": 0,
+      "raw": {
+        "rounds": 12,
+        "won": 4,
+        "lost": 7,
+        "draw": 1,
+        "shots": 456,
+        "hits": 27,
+        "damage": 984.8693271751891,
+        "ttk": [
+          0.95,
+          0.733,
+          0.983,
+          0.983
+        ],
+        "fightN": 701,
+        "belowFeet": 0,
+        "log": [
+          {
+            "d": 5,
+            "k": 0,
+            "t": 0.68,
+            "dealt": 60,
+            "taken": 108,
+            "firstHitT": 0.43,
+            "firstTakenT": 0.03,
+            "minInk": 90,
+            "enemyInkS": 0.03,
+            "squidS": 0.02,
+            "swings": 2,
+            "dealtB": 60,
+            "hitsB": 1,
+            "hitLog": [
+              "0.43s:60>40"
+            ],
+            "takenLog": [
+              "0.03s:36>64",
+              "0.53s:36>28",
+              "0.63s:36>-8"
+            ],
+            "firstSwingDist": 5,
+            "swingDists": [
+              "5m@0.00",
+              "7.2m@0.58"
+            ],
+            "result": "lost",
+            "hpA": 0,
+            "hpB": 40,
+            "inkA": 90
+          },
+          {
+            "d": 5,
+            "k": 1,
+            "t": 0.5,
+            "dealt": 60,
+            "taken": 108,
+            "firstHitT": 0.42,
+            "firstTakenT": 0.03,
+            "minInk": 95,
+            "enemyInkS": 0,
+            "squidS": 0,
+            "swings": 1,
+            "dealtB": 60,
+            "hitsB": 1,
+            "hitLog": [
+              "0.42s:60>40"
+            ],
+            "takenLog": [
+              "0.03s:36>64",
+              "0.35s:36>28",
+              "0.45s:36>-8"
+            ],
+            "firstSwingDist": 5,
+            "swingDists": [
+              "5m@0.00"
+            ],
+            "result": "lost",
+            "hpA": 0,
+            "hpB": 40,
+            "inkA": 95
+          },
+          {
+            "d": 5,
+            "k": 2,
+            "t": 0.95,
+            "dealt": 114,
+            "taken": 36,
+            "firstHitT": 0.67,
+            "firstTakenT": 0.03,
+            "minInk": 86,
+            "enemyInkS": 0,
+            "squidS": 0,
+            "swings": 3,
+            "dealtB": 113.74945026202178,
+            "hitsB": 2,
+            "hitLog": [
+              "0.67s:57>43",
+              "0.90s:56>-14"
+            ],
+            "takenLog": [
+              "0.03s:36>64"
+            ],
+            "firstSwingDist": 5,
+            "swingDists": [
+              "5m@0.00",
+              "7.8m@0.58",
+              "7.8m@0.82"
+            ],
+            "result": "won",
+            "hpA": 64,
+            "hpB": 0,
+            "inkA": 86
+          },
+          {
+            "d": 5,
+            "k": 3,
+            "t": 0.63,
+            "dealt": 0,
+            "taken": 108,
+            "firstHitT": null,
+            "firstTakenT": 0.03,
+            "minInk": 95,
+            "enemyInkS": 0,
+            "squidS": 0,
+            "swings": 1,
+            "dealtB": 0,
+            "hitsB": 0,
+            "hitLog": [],
+            "takenLog": [
+              "0.03s:36>64",
+              "0.5s:36>28",
+              "0.58s:36>-8"
+            ],
+            "firstSwingDist": 5,
+            "swingDists": [
+              "5m@0.00"
+            ],
+            "result": "lost",
+            "hpA": 0,
+            "hpB": 100,
+            "inkA": 95
+          },
+          {
+            "d": 9,
+            "k": 0,
+            "t": 1.08,
+            "dealt": 52,
+            "taken": 108,
+            "firstHitT": 0.48,
+            "firstTakenT": 0.85,
+            "minInk": 86,
+            "enemyInkS": 0,
+            "squidS": 0,
+            "swings": 3,
+            "dealtB": 52.11026808395913,
+            "hitsB": 1,
+            "hitLog": [
+              "0.48s:52>48"
+            ],
+            "takenLog": [
+              "0.85s:36>64",
+              "0.93s:36>28",
+              "1.03s:36>-8"
+            ],
+            "firstSwingDist": 9,
+            "swingDists": [
+              "9m@0.00",
+              "8.6m@0.58",
+              "7.5m@0.82"
+            ],
+            "result": "lost",
+            "hpA": 0,
+            "hpB": 48,
+            "inkA": 86
+          },
+          {
+            "d": 9,
+            "k": 1,
+            "t": 0.52,
+            "dealt": 56,
+            "taken": 108,
+            "firstHitT": 0.47,
+            "firstTakenT": 0.07,
+            "minInk": 95,
+            "enemyInkS": 0,
+            "squidS": 0,
+            "swings": 1,
+            "dealtB": 56.0522274315868,
+            "hitsB": 2,
+            "hitLog": [
+              "0.47s:56>44",
+              "0.48s:0>44"
+            ],
+            "takenLog": [
+              "0.07s:36>64",
+              "0.37s:36>28",
+              "0.47s:36>-8"
+            ],
+            "firstSwingDist": 9,
+            "swingDists": [
+              "9m@0.00"
+            ],
+            "result": "lost",
+            "hpA": 0,
+            "hpB": 44,
+            "inkA": 95
+          },
+          {
+            "d": 9,
+            "k": 2,
+            "t": 0.67,
+            "dealt": 51,
+            "taken": 108,
+            "firstHitT": 0.48,
+            "firstTakenT": 0.42,
+            "minInk": 90,
+            "enemyInkS": 0.02,
+            "squidS": 0.03,
+            "swings": 2,
+            "dealtB": 51.28419102192392,
+            "hitsB": 2,
+            "hitLog": [
+              "0.48s:51>49",
+              "0.48s:0>49"
+            ],
+            "takenLog": [
+              "0.42s:36>64",
+              "0.52s:36>28",
+              "0.62s:36>-8"
+            ],
+            "firstSwingDist": 9,
+            "swingDists": [
+              "9m@0.00",
+              "9.2m@0.58"
+            ],
+            "result": "lost",
+            "hpA": 0,
+            "hpB": 49,
+            "inkA": 90
+          },
+          {
+            "d": 9,
+            "k": 3,
+            "t": 0.73,
+            "dealt": 102,
+            "taken": 0,
+            "firstHitT": 0.48,
+            "firstTakenT": null,
+            "minInk": 90,
+            "enemyInkS": 0,
+            "squidS": 0,
+            "swings": 2,
+            "dealtB": 102.13597036524953,
+            "hitsB": 3,
+            "hitLog": [
+              "0.48s:50>50",
+              "0.50s:1>49",
+              "0.68s:51>-2"
+            ],
+            "takenLog": [],
+            "firstSwingDist": 9,
+            "swingDists": [
+              "9m@0.00",
+              "9.6m@0.58"
+            ],
+            "result": "won",
+            "hpA": 100,
+            "hpB": 0,
+            "inkA": 90
+          },
+          {
+            "d": 13,
+            "k": 0,
+            "t": 0.98,
+            "dealt": 152,
+            "taken": 0,
+            "firstHitT": 0.5,
+            "firstTakenT": null,
+            "minInk": 86,
+            "enemyInkS": 0,
+            "squidS": 0,
+            "swings": 3,
+            "dealtB": 151.54681870630776,
+            "hitsB": 4,
+            "hitLog": [
+              "0.50s:48>52",
+              "0.68s:50>1",
+              "0.70s:1>1",
+              "0.93s:52>-51"
+            ],
+            "takenLog": [],
+            "firstSwingDist": 13,
+            "swingDists": [
+              "13m@0.00",
+              "9.9m@0.58",
+              "9.3m@0.82"
+            ],
+            "result": "won",
+            "hpA": 100,
+            "hpB": 0,
+            "inkA": 86
+          },
+          {
+            "d": 13,
+            "k": 1,
+            "t": 0.98,
+            "dealt": 143,
+            "taken": 36,
+            "firstHitT": 0.5,
+            "firstTakenT": 0.67,
+            "minInk": 86,
+            "enemyInkS": 0,
+            "squidS": 0,
+            "swings": 3,
+            "dealtB": 142.96698211430487,
+            "hitsB": 4,
+            "hitLog": [
+              "0.50s:46>55",
+              "0.70s:49>5",
+              "0.70s:1>5",
+              "0.93s:48>-43"
+            ],
+            "takenLog": [
+              "0.67s:36>64"
+            ],
+            "firstSwingDist": 13,
+            "swingDists": [
+              "13m@0.00",
+              "10.6m@0.58",
+              "10m@0.82"
+            ],
+            "result": "won",
+            "hpA": 64,
+            "hpB": 0,
+            "inkA": 86
+          },
+          {
+            "d": 13,
+            "k": 2,
+            "t": 12,
+            "dealt": 97,
+            "taken": 72,
+            "firstHitT": 0.5,
+            "firstTakenT": 0.57,
+            "minInk": 24,
+            "enemyInkS": 0,
+            "squidS": 3.78,
+            "swings": 22,
+            "dealtB": 97.29749353664798,
+            "hitsB": 3,
+            "hitLog": [
+              "0.50s:45>55",
+              "0.50s:2>53",
+              "0.70s:50>3"
+            ],
+            "takenLog": [
+              "0.57s:36>64",
+              "0.67s:36>28"
+            ],
+            "firstSwingDist": 13,
+            "swingDists": [
+              "13m@0.00",
+              "10.2m@0.58",
+              "36.9m@4.32",
+              "38.1m@4.57",
+              "39.3m@4.80",
+              "39.6m@5.03",
+              "39.7m@5.27",
+              "40.4m@5.50"
+            ],
+            "result": "draw",
+            "hpA": 100,
+            "hpB": 100,
+            "inkA": 28
+          },
+          {
+            "d": 13,
+            "k": 3,
+            "t": 6.95,
+            "dealt": 98,
+            "taken": 180,
+            "firstHitT": 0.48,
+            "firstTakenT": 0.63,
+            "minInk": 42,
+            "enemyInkS": 0.22,
+            "squidS": 0.97,
+            "swings": 14,
+            "dealtB": 97.72592565318729,
+            "hitsB": 4,
+            "hitLog": [
+              "0.48s:47>53",
+              "0.50s:0>53",
+              "0.70s:50>3",
+              "0.72s:0>2"
+            ],
+            "takenLog": [
+              "0.63s:36>64",
+              "0.73s:36>28",
+              "6.7s:36>64",
+              "6.8s:36>26",
+              "6.9s:36>-10"
+            ],
+            "firstSwingDist": 13,
+            "swingDists": [
+              "13m@0.00",
+              "10.1m@0.58",
+              "30.3m@3.67",
+              "31m@3.92",
+              "25.5m@4.35",
+              "23.7m@4.60",
+              "21.3m@4.85",
+              "18m@5.10"
+            ],
+            "result": "lost",
+            "hpA": 0,
+            "hpB": 99,
+            "inkA": 42
+          }
+        ]
+      }
+    }
+  ]
+}

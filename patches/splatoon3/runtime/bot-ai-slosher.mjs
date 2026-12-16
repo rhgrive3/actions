@@ -87,7 +87,8 @@ export const SLOSHER_ARCHETYPES = Object.freeze({
     sweetStrafeWeight: 0.86,
     combatStrafeFreq: 1.95,
     pushBias: 0.04,
-    sloshAimOffTol: 0.21,
+    // Yaw tolerance against the re-led target (slosherLeadYaw); ~0.8 m at 10.7 m.
+    sloshAimOffTol: 0.075,
     swimBetweenShots: true,
     combatSwimCdMin: 0.14,
     secondWaveGuardS: 0,
@@ -229,6 +230,50 @@ function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
+// Seconds from the press to the first hit on a stationary target at the bot's own
+// arc pitch (computeSlosherCombatPitch), flat ground, single-shot probe of the
+// production composition (reports/bot-paint-kill-fix-20261215.md). Not retail data.
+// Explosher is left out: the bots.js lead (projSpeed 120) already lands within
+// 0.02-0.08 s of its arrival.
+const SLOSHER_ARRIVAL_S = Object.freeze({
+  bucket: Object.freeze([[4, 0.23], [6, 0.25], [8, 0.28], [10, 0.30], [12, 0.33], [14, 0.40], [16, 0.48]]),
+  tri: Object.freeze([[4, 0.25], [6, 0.27], [8, 0.30], [10, 0.35], [12, 0.43]]),
+  machine: Object.freeze([[4, 0.25], [6, 0.27], [8, 0.28], [10, 0.32], [12, 0.37], [14, 0.42]]),
+  blob: Object.freeze([[4, 0.18], [6, 0.25], [8, 0.32], [10, 0.38], [12, 0.47], [14, 0.53], [16, 0.62]]),
+  dread: Object.freeze([[4, 0.30], [6, 0.32], [8, 0.33], [10, 0.37], [12, 0.40], [14, 0.43]]),
+});
+function slosherArrivalSeconds(key, dist) {
+  const k = SLOSHER_ARRIVAL_S[key];
+  if (!k || !(dist > 0)) return NaN;
+  if (dist <= k[0][0]) return k[0][1];
+  for (let i = 1; i < k.length; i++) {
+    if (dist <= k[i][0]) {
+      const u = (dist - k[i - 1][0]) / (k[i][0] - k[i - 1][0]);
+      return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * u;
+    }
+  }
+  const n = k.length - 1;
+  const slope = (k[n][1] - k[n - 1][1]) / (k[n][0] - k[n - 1][0]);
+  return k[n][1] + slope * Math.min(dist - k[n][0], 4);
+}
+
+// bots.js leads every slosher target by windup + dist / (projSpeed 15 * 0.88), the
+// legacy lob speed: 0.8-1.0 s at 8-10 m, while the composed sloshes arrive in
+// 0.28-0.38 s. Re-aim at the target moved for the measured arrival time, keeping the
+// bot's own aim error (wantYaw - idealYaw). Returns NaN when not applicable.
+function slosherLeadYaw(brain, actor, key, dist) {
+  const lead = slosherArrivalSeconds(key, dist);
+  if (!Number.isFinite(lead)) return NaN;
+  const tgt = typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target;
+  if (!tgt?.pos || !actor?.pos) return NaN;
+  const vx = Number.isFinite(tgt.vel?.x) ? tgt.vel.x : 0;
+  const vz = Number.isFinite(tgt.vel?.z) ? tgt.vel.z : 0;
+  const x = tgt.pos.x + vx * lead - actor.pos.x;
+  const z = tgt.pos.z + vz * lead - actor.pos.z;
+  if (!(Math.hypot(x, z) > 0.3)) return NaN;
+  return Math.atan2(x, z);
+}
+
 function angleDiff(a, b) {
   let d = a - b;
   if (!Number.isFinite(d)) return 0;
@@ -283,16 +328,15 @@ function getSlosherState(brain, actor) {
   }
   const life = typeof actor?.netLife === 'number' && Number.isFinite(actor.netLife) ? actor.netLife : null;
   if (life !== null) {
-    // m6-leak: #2092 life-reset was written for the target explosher only.
-    // Non-target sloshers (e.g. s3-slosher-double) must keep the pre-#2092
-    // behaviour where combat latch/edge state persists across lives.
-    if (st.life !== null && st.life !== life && resolveSlosherArchetype(actor?.weapon)?.key === 'explosher') {
-      // m6-r3fix (P4 R3 m3 L1): clear ALL explosher temporary state on life
-      // change, matching sibling adapters. The brain-attached turf state is
-      // reset here too because getSlosherState is the life-change detector
-      // reached from both the combat and turf entries. Non-target sloshers
-      // never enter this block, so their A behaviour is unchanged.
-      st.disengageT = 0;
+    if (st.life !== null && st.life !== life) {
+      // Clear per-life combat/turf state on life change for EVERY slosher.
+      // m6-leak originally scoped this to the #2092 target (explosher), but
+      // combatJumpCd / secondWaveT / prevCombatCd only decay while combat
+      // runs, so a non-explosher that evade-hopped just before dying kept up
+      // to evadeJumpCd (1.1-1.75 s) of hop lockout (and Dread Wringer its
+      // 2nd-wave squid block) into its next life. getSlosherState is the
+      // life-change detector reached from both the combat and turf entries,
+      // so the brain-attached turf state is reset here too.
       st.combatRefillLatch = false;
       st.prevCombatCd = 0;
       st.coverShots = 0;
@@ -302,6 +346,9 @@ function getSlosherState(brain, actor) {
       brain._slosherPrevCd = 0;
       brain._slosherSectorIdx = 0;
       brain._slosherRefillLatch = false;
+      // Explosher-only state (the emergency disengage latch is only ever set
+      // by the explosher branch) stays explosher-only.
+      if (resolveSlosherArchetype(actor?.weapon)?.key === 'explosher') st.disengageT = 0;
     }
     st.life = life;
   }
@@ -643,6 +690,8 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
 
   let outPitch = safeWantPitch;
   let pitchAdjusted = false;
+  let outYaw = safeWantYaw;
+  let yawOverride = false;
 
   // 3. Firing, between-shot squid-step, and ballistic arc pitch
   if (enemyVisible) {
@@ -656,7 +705,22 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
       ? computeSlosherCombatPitch(safeDist, safeRange, safeIdealPitch, safeWantPitch, arch, false)
       : NaN;
     let sloshAimed;
-    if (arch.key === 'explosher' && Number.isFinite(brain.aimYaw) && Number.isFinite(brain.aimPitch)) {
+    const bucketYaw = slosherLeadYaw(brain, actor, arch.key, safeDist);
+    if (Number.isFinite(bucketYaw) && Number.isFinite(ctx.idealYaw)) {
+      outYaw = bucketYaw + clampVal(angleDiff(safeWantYaw, ctx.idealYaw), -0.25, 0.25);
+      yawOverride = true;
+    }
+    const bucketArcPitch = yawOverride
+      ? computeSlosherCombatPitch(safeDist, safeRange, safeIdealPitch, safeIdealPitch, arch, false)
+      : NaN;
+    const bucketOnTarget = (yaw, pitch) =>
+      Math.abs(angleDiff(yaw, bucketYaw)) < Math.max(arch.sloshAimOffTol, Math.atan2(0.8, Math.max(safeDist, 1))) &&
+      Math.abs(pitch - bucketArcPitch) < 0.16;
+    if (yawOverride && Number.isFinite(brain.aimYaw) && Number.isFinite(brain.aimPitch)) {
+      // The glob is ~1 m wide: gate on yaw against the re-led point (the old 0.21 rad
+      // combined gate let 1.9 m lateral misses through at 9 m), pitch against the arc.
+      sloshAimed = safeDist < reach && bucketOnTarget(brain.aimYaw, brain.aimPitch);
+    } else if (arch.key === 'explosher' && Number.isFinite(brain.aimYaw) && Number.isFinite(brain.aimPitch)) {
       const yawErr = Math.abs(angleDiff(brain.aimYaw, safeWantYaw));
       const pitchErrAim = Math.abs(brain.aimPitch - explosherPitch);
       sloshAimed = aimed || (safeDist < reach && Math.hypot(yawErr, pitchErrAim) < arch.sloshAimOffTol);
@@ -710,7 +774,8 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
         const pitch = brain.aimPitch + finite(brain.aimPitchV, 0) * horizon;
         const lob = arch.key === 'explosher';
         const yawGap = angleDiff(yaw, lob ? safeWantYaw : finite(ctx.idealYaw, safeWantYaw));
-        if (Math.hypot(yawGap, pitch - (lob ? explosherPitch : safeIdealPitch)) < arch.sloshAimOffTol) {
+        if (yawOverride ? bucketOnTarget(yaw, pitch)
+          : Math.hypot(yawGap, pitch - (lob ? explosherPitch : safeIdealPitch)) < arch.sloshAimOffTol) {
           it.squid = false;
         }
       }
@@ -768,8 +833,8 @@ export function applySlosherCombat(brain, G, actor, dt, move, ctx) {
     }
   }
 
-  if (pitchAdjusted) {
-    st._aimOut.wantYaw = safeWantYaw;
+  if (pitchAdjusted || yawOverride) {
+    st._aimOut.wantYaw = outYaw;
     st._aimOut.wantPitch = outPitch;
     return st._aimOut;
   }

@@ -32,6 +32,10 @@ export const LONG_CHARGER_V2_IDS = Object.freeze(new Set([
   's3-charger-longscope',
 ]));
 
+// Turf lane placement (wide far-lane score, no strafe while charging) beyond the
+// LONG_CHARGER_V2_IDS set; measured per weapon in reports/bot-paint-kill-fix-20261215.md.
+const TURF_LANE_EXTRA_IDS = Object.freeze(new Set(['s3-charger-light', 's3-charger-keeper']));
+
 // Strict 7-weapon target charger set (excludes s3-charger-quick & s3-charger-keeper)
 export { TARGET_CHARGER_7_IDS } from './bot-charger-targets.mjs';
 import { TARGET_CHARGER_7_IDS, REAL_CHARGER_REACH } from './bot-charger-targets.mjs';
@@ -340,7 +344,7 @@ export const CHARGER_COMBAT_TUNING = Object.freeze({
   pencil: Object.freeze({
     fullCharge: 1.0,
     closeCharge: 1.0,
-    panicCharge: 0.20,
+    // No panicCharge: R-PEN always charges fully (see applyChargerCombat).
     closeDist: 9.5,
     panicDist: 5.5,
     prefRangeRatio: 0.84,
@@ -685,7 +689,21 @@ function scanChargerBestCorridor(brain, G, actor, tuning, baseYaw, isRanked, isP
       const useStaggered = !isIsolatedNonTarget;
       const sampleR = useStaggered ? 1.15 : 0.55;
       let u = 0;
-      if (isTarget7) {
+      if ((isV2Long || TURF_LANE_EXTRA_IDS.has(widScan)) && !isRanked) {
+        // Turf lane: a full-charge line paints its whole length, so score the
+        // unpainted share over the lane's far 60% (0.4-1.0 of its reach; the near part is
+        // usually the bot's own trail) in one wide sample. One regionStats per ray keeps the
+        // 5-call scan budget.
+        dMid = effReach * 0.7;
+        const tx = px + sx * dMid;
+        const tz = pz + cz * dMid;
+        sampleY = resolveProbeGroundY(G, tx, tz, py);
+        const st = paint.regionStats(tx, sampleY, tz, clampVal(effReach * 0.3, 1.15, 6.0), team, _scanStats);
+        u = st && (st.n ?? 1) > 0
+          ? clampVal((1 - (st.own || 0)) + (st.enemy || 0) * 0.35, 0, 1.35)
+          : 0;
+        _rayU[i] = u;
+      } else if (isTarget7) {
         if (i === 2) {
           // Dual-point (0.42 & 0.78) average unpainted evaluation on center corridor within strict <= 5 regionStats budget
           const dNear = effReach * 0.42;
@@ -1219,7 +1237,9 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   // 1. Micro-refill squid hysteresis on own ink:
   //    Exploit Charger's ultra-short 20F ink recovery lag to swim-regen between bursts
   //    instead of draining below 12% and stalling in forced refill mode.
-  const pencilCanMoveRefill = isPencil && onOwnInk && wantMove && cache?.multiActive === true && (cache.nearOwn || 0) >= 0.45;
+  // Squid regen does not need the bot to stand still: when own ink continues ahead on the route,
+  // every charger refills while swimming forward instead of parking (was Snipewriter only).
+  const pencilCanMoveRefill = onOwnInk && wantMove && cache?.multiActive === true && (cache.nearOwn || 0) >= (isPencil ? 0.45 : 0.55);
   if (brain._chargerMicroRefill) {
     if (safeInk >= tuning.swimRefillResume || !onOwnInk || coolerPending || wr?.charging || hasStoredCharge || loadedRounds > 0) {
       brain._chargerMicroRefill = false;
@@ -1468,7 +1488,9 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     if (it.fire && wantMove) {
       const hasNav = Array.isArray(brain.path) && brain.path.length > 1 && (G?.nav?.nodes?.length || 0) > 4;
       const pathScale = ctx?.suppressStrafe ? 0 : (hasNav ? getChargerPathStrafeScale(brain, G, actor, w, ctx) : 1.0);
-      const strafe = effStrafeRatio * pathScale;
+      // Turf charge walk is slow; a side strafe on top of it cancels the route progress
+      // (the bot weaves in place between lines), so walk the route while charging.
+      const strafe = ((isV2Long || TURF_LANE_EXTRA_IDS.has(w?.id)) && !isRanked) ? 0 : effStrafeRatio * pathScale;
       if (strafe > 0) applyChargerPaintStrafe(brain, actor, dt, move, baseYaw, strafe, cache);
       if (ctx) ctx.strafeHandled = true;
     } else if (ctx?.suppressStrafe && ctx) {
@@ -1566,7 +1588,7 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     const _curAimYaw = brain.aimYaw; // production BotBrain always provides it; absent/non-finite => aligned, no hold
     const holdActive = Number.isFinite(brain._pencilAimHoldYaw) && Number.isFinite(_curAimYaw);
     const holdErr = holdActive ? Math.abs(angleDiffRad(_curAimYaw, brain._pencilAimHoldYaw)) : 0;
-    if (holdActive) brain._pencilAimHoldT = (brain._pencilAimHoldT || 0) + dt;
+    if (holdActive) brain._pencilAimHoldT = (brain._pencilAimHoldT || 0) + safeDt;
     const holdWait = holdActive && holdErr > 0.05 && (brain._pencilAimHoldT || 0) <= 0.35;
     const holdRelease = holdActive && !holdWait && canFireLoaded && cdReady && actor._prevIntent?.fire;
     // HeyDeer 4858843991: once the trigger is latched for the switched lane, a
@@ -1660,6 +1682,26 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     it.fire = false;
     it.squid = true;
     return null;
+  }
+
+  // 5d. Lane advance (塗り進み): when the floor ahead on the route is already own ink, swim
+  //     through it to the paint frontier instead of starting the next charge in place, where
+  //     the charge walk keeps the bot in the territory its earlier lines already covered.
+  //     Capped so a fully painted route still gets a shot every ~1.6 s.
+  if ((brain._chargerAdvanceLockT || 0) > 0) brain._chargerAdvanceLockT = Math.max(0, brain._chargerAdvanceLockT - safeDt);
+  const aheadOwn = cache && Number.isFinite(cache.nearOwn) && cache.nearOwn >= 0.72;
+  if (!isPencil && !isRanked && !(G?.match?.time > 0 && G.match.time <= 6.5) && onOwnInk && wantMove && !coolerPending && loadedRounds === 0 &&
+      aheadOwn && (brain._chargerAdvanceLockT || 0) <= 0) {
+    brain._chargerAdvanceT = (brain._chargerAdvanceT || 0) + safeDt;
+    if (brain._chargerAdvanceT < 1.1) {
+      it.fire = false;
+      it.squid = true;
+      return useCorridorAim ? makeChargerTurfAimOut(brain, brain._chargerTargetYaw, targetPitch) : null;
+    }
+    brain._chargerAdvanceT = 0;
+    brain._chargerAdvanceLockT = 0.5;
+  } else if (!aheadOwn || !onOwnInk) {
+    brain._chargerAdvanceT = 0;
   }
 
   // 6. Start next paint charge cycle when pitch is validated and turf needs paint
@@ -1809,6 +1851,25 @@ function applyChargerAnchorHold(brain, actor, dt, move, ctx, tuning) {
 // If a moving opponent cannot be tracked, use an already-paid round on a
 // verified paintable floor point instead of holding ZR indefinitely or firing blind.
 // A fixed world point lets the ordinary aim spring settle without changing its rate.
+// Scratch state for pencilRecoveryPaintAim (hot path: no per-call closures or objects).
+const _pencilPaintDeltas = Object.freeze([0, -0.55, 0.55]);
+const _pencilPaintAim = { x: 0, z: 0, yaw: 0, pitch: 0 };
+function samplePencilPaintPoint(level, paint, rayOwner, team, px, py, pz, x, z, out) {
+  const gy = level.groundHeight(x,z,py+1.0);
+  if (!Number.isFinite(gy) || gy < py-1.5 || gy > py+0.5) return null;
+  const dx=x-px, dz=z-pz, dy=gy+0.10-(py+1.1);
+  const flat=Math.hypot(dx,dz), len=Math.hypot(flat,dy);
+  if (flat<4 || flat>15 || !Number.isFinite(len)) return null;
+  const st=paint.regionStats(x,gy,z,1.1,team,_scanStats);
+  if (!st || !(st.n>0) || (st.own??1)>=0.85) return null;
+  _rayOrigin.x=px; _rayOrigin.y=py+1.1; _rayOrigin.z=pz;
+  _rayDir.x=dx/len; _rayDir.y=dy/len; _rayDir.z=dz/len;
+  _rayHit.hit=false; _rayHit.dist=0;
+  const hit=rayOwner.raycast(_rayOrigin,_rayDir,len,_rayHit,true);
+  if (hit?.hit && (!Number.isFinite(hit.dist) || hit.dist < len-0.35)) return null;
+  out.x=x; out.z=z; out.yaw=Math.atan2(dx,dz); out.pitch=Math.atan2(dy,flat);
+  return out;
+}
 function pencilRecoveryPaintAim(brain, G, actor, cdReady) {
   const level = G?.level;
   const paint = G?.paint;
@@ -1819,29 +1880,21 @@ function pencilRecoveryPaintAim(brain, G, actor, cdReady) {
   if (!actor.grounded || !actor.pos || !Number.isFinite(yawNow) || !Number.isFinite(pitchNow) ||
       typeof level?.groundHeight !== 'function' || typeof paint?.regionStats !== 'function' || !rayOwner) return null;
   const {x:px, y:py, z:pz} = actor.pos;
-  const sample = (x,z) => {
-    const gy = level.groundHeight(x,z,py+1.0);
-    if (!Number.isFinite(gy) || gy < py-1.5 || gy > py+0.5) return null;
-    const dx=x-px, dz=z-pz, dy=gy+0.10-(py+1.1);
-    const flat=Math.hypot(dx,dz), len=Math.hypot(flat,dy);
-    if (flat<4 || flat>15 || !Number.isFinite(len)) return null;
-    const st=paint.regionStats(x,gy,z,1.1,actor.team??0,_scanStats);
-    if (!st || !(st.n>0) || (st.own??1)>=0.85) return null;
-    _rayOrigin.x=px; _rayOrigin.y=py+1.1; _rayOrigin.z=pz;
-    _rayDir.x=dx/len; _rayDir.y=dy/len; _rayDir.z=dz/len;
-    _rayHit.hit=false; _rayHit.dist=0;
-    const hit=rayOwner.raycast(_rayOrigin,_rayDir,len,_rayHit,true);
-    if (hit?.hit && (!Number.isFinite(hit.dist) || hit.dist < len-0.35)) return null;
-    return {x,z,yaw:Math.atan2(dx,dz),pitch:Math.atan2(dy,flat)};
-  };
+  const team = actor.team ?? 0;
   let lane=brain._pencilCombatPaintPoint;
-  let aim=lane ? sample(lane.x,lane.z) : null;
+  let aim=lane ? samplePencilPaintPoint(level,paint,rayOwner,team,px,py,pz,lane.x,lane.z,_pencilPaintAim) : null;
   if (!aim) {
     brain._pencilCombatPaintPoint=null;
-    for (const delta of [0,-0.55,0.55]) {
-      const yaw=yawNow+delta;
-      aim=sample(px+Math.sin(yaw)*9,pz+Math.cos(yaw)*9);
-      if (aim) { brain._pencilCombatPaintPoint={x:aim.x,z:aim.z}; break; }
+    for (let i = 0; i < _pencilPaintDeltas.length; i++) {
+      const yaw=yawNow+_pencilPaintDeltas[i];
+      aim=samplePencilPaintPoint(level,paint,rayOwner,team,px,py,pz,px+Math.sin(yaw)*9,pz+Math.cos(yaw)*9,_pencilPaintAim);
+      if (aim) {
+        // Per-brain buffer: the remembered lane outlives this call, so it cannot be shared scratch.
+        const point = brain._pencilCombatPaintPointBuf || (brain._pencilCombatPaintPointBuf = { x: 0, z: 0 });
+        point.x = aim.x; point.z = aim.z;
+        brain._pencilCombatPaintPoint = point;
+        break;
+      }
     }
   }
   if (!aim) return null;

@@ -1,5 +1,6 @@
 // Build-only adapter wiring Track B's unified cover/high-ground/zero-leak combat module
 // into src/game/bots.js with minimal surgical hooks. Applied after adaptBotWeakWeaponCombat.
+import { withBotCombatLocksImport } from './bot-combat-locks-adapter.mjs';
 
 const IMPORT =
   "import { botCoverReset, botCoverUpdatePerception, botCoverTrackedTarget, botCoverSelectRetreat, botCoverPostCombat, botCoverPreTailClearance, botCoverTailFireGuard } from '../../patches/splatoon3/runtime/bot-cover-combat.mjs';\n";
@@ -54,8 +55,8 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '        if (!it.fire && !a.weaponRunner.charging && !this._brushHoldKid && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;\n',
-    '        if (!it.fire && !it.sub && !this._coverBomb && !a.weaponRunner.charging && !a.weaponRunner.aimingSub && !(a.weaponRunner.catalogState?.rounds > 0) && !this._brushHoldKid && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;\n',
-    'bot cover out-of-range swim guard for cover bomb and loaded rounds'
+    '        if (!it.fire && !it.sub && !this._coverBomb && !a.weaponRunner.charging && !a.weaponRunner.aimingSub && !(a.weaponRunner.catalogState?.rounds > 0) && !this._brushHoldKid && !hasCombatLock(this, LOCK_NO_AUTO_SQUID) && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;\n',
+    'bot cover out-of-range swim guard for cover bomb, loaded rounds and committed roller flicks'
   );
 
   // 3b. Allow Ranked mode to suppress native retreat cleanly without mutating this.diff
@@ -114,5 +115,5 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     'bot cover tail live muzzle wall-clip guard'
   );
 
-  return IMPORT + code;
+  return withBotCombatLocksImport(IMPORT + code);
 }

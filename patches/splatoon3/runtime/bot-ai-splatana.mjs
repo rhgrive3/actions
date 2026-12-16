@@ -14,6 +14,7 @@ import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
 
 import { specialAllowsMain, specialAllowsSub } from './bot-special-movement.mjs';
 import { resolvePathStrafeScale } from './bot-turf-paint.mjs';
+import { LOCK_NO_ANTIJITTER, setCombatLock } from './bot-combat-locks.mjs';
 
 const HZ = 60;
 const EPS = 1e-6;
@@ -1068,7 +1069,9 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
 
   st.plan = plan;
 
-  if (profile.archetype === 'lite' && (wr.charging || plan === 'step_slash' || plan === 'charge_slash')) {
+  // A bots.js hit-hop leaves the release airborne, and the catalog only steps
+  // (lunges) a grounded charged release; this holds for every archetype.
+  if (wr.charging || plan === 'step_slash' || plan === 'charge_slash') {
     brain.dodgeCd = Math.max(Number.isFinite(brain.dodgeCd) ? brain.dodgeCd : 0, 0.25);
   }
 
@@ -1205,6 +1208,9 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     // Disguise the lunge during early charge, then snap straight into aim direction (dot >= 0.95)
     // for the final ~5 frames so saberStepRequested() reliably triggers the 1-shot lunge!
     setMove2D(move, Math.sin(aimYawRef), Math.cos(aimYawRef));
+    // Consumed by botCoverPreTailClearance: the anti-jitter damper must not
+    // swap this snap for the previous heading.
+    setCombatLock(brain, LOCK_NO_ANTIJITTER);
   } else {
     // Smooth proportional spacing instead of a hard mechanical staircase
     let fwd = clamp((dist - prefDist) / 2.6, -0.78, 0.70);

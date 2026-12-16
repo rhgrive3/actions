@@ -7,6 +7,10 @@ const IMPORT = "import { botEvaluateTurfPaint, botValidateFlankShot, botStabiliz
  * Transforms src/game/bots.js with authentic Splatoon 3 Turf War painting,
  * aim stabilization, combat approach path-painting, and strategic candidate selection.
  */
+import { withBotCombatLocksImport } from './bot-combat-locks-adapter.mjs';
+
+const DUALIES_IMPORT = "import { dualiesRollAvailable } from '../../patches/splatoon3/runtime/catalog-dualies-motion.mjs';\n";
+
 export function adaptBotTurfPaint(rel, code, replaceOnce) {
   if (rel !== 'src/game/bots.js') return code;
   if (code.includes(IMPORT)) throw new Error('INKWAVE bot turf paint: repeated bots.js transform');
@@ -77,11 +81,21 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     'bot turf goal candidate scoring'
   );
 
-  // Fix upstream block-scoping of nx/nz in Dualies combat dodge-roll
+  // Dualies combat dodge-roll admission reads the roll budget the active
+  // runner owns: catalogue Dualies count catalogState.rolls (their native
+  // rollsLeft never decrements, so an exhausted budget used to fire bare jumps).
+  code = replaceOnce(
+    code,
+    "if (it.fire && this.dodgeCd <= 0 && a.grounded && !wr.dodge && wr.rollsLeft > 0 && (a.lastDamage < 0.3 || dist < 5.5)",
+    "if (it.fire && this.dodgeCd <= 0 && a.grounded && dualiesRollAvailable(a) && (a.lastDamage < 0.3 || dist < 5.5)",
+    "bot dualies dodge-roll runner budget"
+  );
+  // Fix upstream block-scoping of nx/nz in Dualies combat dodge-roll. The
+  // issue tick is stamped so _tail() applies the sideways move this frame.
   code = replaceOnce(
     code,
     "if (!this._nearWater(a, 3.2)) { move.set(-nz * side, 0, nx * side); it.jump = true; this.dodgeCd = 1.4 + Math.random() * 1.6; }",
-    "if (!this._nearWater(a, 3.2)) { const _dnx = dx / Math.max(dist, 0.01), _dnz = dz / Math.max(dist, 0.01); move.set(-_dnz * side, 0, _dnx * side); it.jump = true; this.dodgeCd = 1.4 + Math.random() * 1.6; }",
+    "if (!this._nearWater(a, 3.2)) { const _dnx = dx / Math.max(dist, 0.01), _dnz = dz / Math.max(dist, 0.01); move.set(-_dnz * side, 0, _dnx * side); it.jump = true; setCombatLock(this, LOCK_NO_MOVE_SMOOTHING); this.dodgeCd = 1.4 + Math.random() * 1.6; }",
     "bot dualies dodge-roll nx/nz scope fix"
   );
 
@@ -178,6 +192,30 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     'bot turf 2-mode aim spring'
   );
 
+  // The frame a Dualies slide is issued, the runner reads intent.move as the
+  // roll direction: snap heading and magnitude for that one frame only.
+  code = replaceOnce(
+    code,
+    '    const ml = Math.min(1, move.length());\n' +
+    '    if (ml > 0.01) {\n' +
+    '      const des = Math.atan2(move.x, move.z);\n' +
+    '      const d = angleDiff(this.mvYaw, des);\n' +
+    '      if (this.mvMag < 0.05) this.mvYaw = des;\n',
+    '    const ml = Math.min(1, move.length());\n' +
+    '    const _slideSnap = hasCombatLock(this, LOCK_NO_MOVE_SMOOTHING) && it.jump && ml > 0.01;\n' +
+    '    if (ml > 0.01) {\n' +
+    '      const des = Math.atan2(move.x, move.z);\n' +
+    '      const d = angleDiff(this.mvYaw, des);\n' +
+    '      if (this.mvMag < 0.05 || _slideSnap) this.mvYaw = des;\n',
+    'bot dualies slide heading snap'
+  );
+  code = replaceOnce(
+    code,
+    '    this.mvMag += (ml - this.mvMag) * (1 - Math.exp(-14 * dt));\n',
+    '    if (_slideSnap) this.mvMag = ml; else this.mvMag += (ml - this.mvMag) * (1 - Math.exp(-14 * dt));\n',
+    'bot dualies slide magnitude snap'
+  );
+
   code = replaceOnce(
     code,
     '      else if (Math.abs(d) > 2.1) { this.mvYaw = des; this.mvMag *= 0.35; }      // reversal: let the body plant and reverse',
@@ -210,7 +248,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     'bot turf recent goal ring buffer'
   );
 
-  return IMPORT + code;
+  return withBotCombatLocksImport(IMPORT + DUALIES_IMPORT + code);
 }
 
 // Attach the bot-only pre-payment forecast to the reviewed native sources.

@@ -481,12 +481,18 @@ test('B1-P1-3: Rainmaker carrier bot does not read live brain.target.alive when 
 // B1-P1-4: botCoverBomb (window, sustained lift, curling/pointSensor exclusion)
 //          & evaluateCoverBombTactic (active torpedo, inkSaverSub scaling)
 // ---------------------------------------------------------------------------
-test('B1-P1-4: botCoverBomb fixes 0.2s window, sustains lift across 6F prep, and excludes curling/pointSensor', () => {
-  // Excludes curling & pointSensor
-  for (const sub of ['curling', 'pointSensor']) {
+test('B1-P1-4: botCoverBomb fixes 0.2s window, sustains lift across 6F prep, excludes curling, and keeps pointSensor', () => {
+  // Excludes ground-sliding curling
+  {
     const b = { bombCd: 0, seeTimer: 0.8, lostTimer: 0.4, target: {} };
-    const a = { grounded: true, weapon: { sub } };
-    assert.equal(botCoverBomb(b, a, 8, 100, 60, 1, () => 0), 0, `${sub} must be excluded from botCoverBomb`);
+    const a = { grounded: true, weapon: { sub: 'curling' } };
+    assert.equal(botCoverBomb(b, a, 8, 100, 60, 1, () => 0), 0, 'curling must be excluded from botCoverBomb');
+  }
+  // Keeps pointSensor allowed for targets that just broke sight behind cover
+  {
+    const b = { bombCd: 0, seeTimer: 0.8, lostTimer: 0.4, target: {} };
+    const a = { grounded: true, weapon: { sub: 'pointSensor' } };
+    assert.equal(botCoverBomb(b, a, 8, 100, 45, 1, () => 0), BOT_COMBAT.coverBombLift, 'pointSensor must remain allowed in botCoverBomb');
   }
 
   // Triggers right after LOS breaks (seeTimer = 0.8, lostTimer = 0.4 — previously blocked until seeTimer <= 0!)

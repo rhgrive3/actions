@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { LOCK_NO_ANTIJITTER, hasCombatLock } from '../runtime/bot-combat-locks.mjs';
 import assert from 'node:assert/strict';
 import {
   SPLATANA_PROFILES,
@@ -7,6 +8,7 @@ import {
   applySplatanaTurfPaint,
   applySplatanaCombat,
 } from '../runtime/bot-ai-splatana.mjs';
+import { botCoverPreTailClearance } from '../runtime/bot-cover-combat.mjs';
 
 function makeMove(x = 0, z = 1) {
   return {
@@ -972,4 +974,45 @@ test('ranked pending Splatana accepts an immutable paint context', () => {
   assert.equal(a.intent.squid, false);
   assert.equal(out.wantYaw, .2);
   assert.equal(out.wantPitch, -.1);
+});
+
+test('Stamper and Decavitator charges suppress the bots.js hit-hop like Wiper (airborne release cannot lunge)', () => {
+  for (const [id, actorName, dist] of [['s3-saber-normal', 'WeaponSaberNormal', 3.2], ['s3-saber-heavy', 'WeaponSaberHeavy', 4.5]]) {
+    const actor = makeSplatanaActor(id, actorName);
+    actor.weaponRunner.charging = true;
+    actor.weaponRunner.charge = 0.6;
+    const brain = { react: 0, strafeS: 0.8, seeTimer: 1.2, dodgeCd: 0, bombCd: 5 };
+    applySplatanaCombat(brain, {}, actor, 1 / 60, makeMove(1, 0), makeCombatCtx({ dist, dx: 0, dz: dist }));
+    assert.equal(brain._splatanaAI.plan, 'step_slash', id + ' is in its lunge band');
+    assert.ok(brain.dodgeCd >= 0.25, id + ' holds dodgeCd so the hit-hop cannot fire mid-charge');
+  }
+});
+
+test('step-lunge snap is not replaced by the anti-jitter damper in botCoverPreTailClearance', () => {
+  const run = (useAi) => {
+    const stamper = makeSplatanaActor('s3-saber-normal', 'WeaponSaberNormal');
+    stamper.weaponRunner.charging = true;
+    stamper.weaponRunner.charge = 0.9;
+    const brain = {
+      react: 0, strafeS: 0.8, seeTimer: 1.2, bombCd: 5, mode: 'fight', _coverTick: 3,
+      _perception: { hasTarget: true, pos: { x: 0, y: 0, z: 4.2 } },
+      // Previous tick: backing off diagonally while charging (sharp reversal vs. the forward lunge).
+      _jitterState: { hasPrev: true, dirX: 0.8, dirZ: -0.6, latSign: 1, dwellT: 0.1 },
+    };
+    const move = makeMove(0.8, -0.6);
+    if (useAi) {
+      applySplatanaCombat(brain, {}, stamper, 1 / 60, move, makeCombatCtx({ dist: 4.2, dx: 0, dz: 4.2 }));
+      assert.equal(brain._splatanaAI.plan, 'step_slash');
+    } else {
+      move.set(0, 0, 1);
+    }
+    botCoverPreTailClearance(brain, { physics: {}, level: {} }, stamper, 1 / 60, move, stamper.intent);
+    return { move, brain };
+  };
+  const plain = run(false);
+  assert.ok(plain.move.z < 0.5, 'control: an unflagged forward snap is held back by the damper');
+  const lunge = run(true);
+  assert.ok(lunge.move.z >= 0.95, `lunge move stays straight at the target (z=${lunge.move.z})`);
+  assert.equal(hasCombatLock(lunge.brain, LOCK_NO_ANTIJITTER), false, 'one-tick request is consumed');
+  assert.equal(lunge.brain._jitterState.hasPrev, false, 'damper re-seeds from the lunge heading');
 });

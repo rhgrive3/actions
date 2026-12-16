@@ -858,10 +858,17 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
 
   const nearWater = w?.id === 's3-stringer-normal' && typeof ctx.triNearWater === 'boolean'
     ? ctx.triNearWater : typeof brain?._nearWater === 'function' && brain._nearWater(actor, 1.6);
+  // Section 5's over-cover lob window (target just ducked behind cover).
+  const lostT = brain?.lostTimer || 0;
+  const coverWindow = archetype === 'explosion' ? 1.15 : 0.85;
+  const coverLobWindow = !enemyVisible &&
+    hasExplosiveBolts &&
+    Boolean(brain?.target) &&
+    lostT > 0 &&
+    lostT < coverWindow &&
+    dist < range * 1.08 &&
+    inkFrac > (archetype === 'explosion' ? 0.18 : 0.12);
   if (triStringerLaneWatchWanted(brain, actor, ctx)) {
-    it.fire = true;
-    it.squid = false;
-    if (brain) brain._stringerHoldT = 0;
     // Do not follow the hidden actor. Stay on the last visible lane; retreat
     // from its remembered position when it was already too close.
     if (move && typeof move.set === 'function') {
@@ -869,7 +876,14 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       const side = (brain.strafeS || 0.5) * 0.30;
       move.set(-nx * back - nz * side, 0, -nz * back + nx * side);
     }
-    return getAimOut(brain, wantYaw, clamp(wantPitch + computeStringerArcPitch(dist, 1, 'normal'), -1.05, 0.95));
+    it.squid = false;
+    // A draw in progress inside the cover window is section 5's lob; the lane
+    // watch owns the trigger only outside it (or before a draw has started).
+    if (!(coverLobWindow && wr.charging)) {
+      it.fire = true;
+      if (brain) brain._stringerHoldT = 0;
+      return getAimOut(brain, wantYaw, clamp(wantPitch + computeStringerArcPitch(dist, 1, 'normal'), -1.05, 0.95));
+    }
   }
 
   // 1. Distance management & organic kiting ("間合い管理・引き撃ち")
@@ -982,6 +996,9 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     const minJumpCharge = archetype === 'short'
       ? Math.max(firstFrac * 0.78, wantCharge - jumpLeadWindow)
       : Math.max(firstFrac * 0.85, wantCharge - jumpLeadWindow);
+    // Wellstring V stays grounded: reviving its jump shot (2026-12-16, 1v1 vs the
+    // default s3-shooter-quickmiddle bot, seeds 310001..317001, both sides) cut wins 4->1/16 and
+    // kills 45->31; with this guard the result is identical to before.
     if (
       archetype !== 'explosion' &&
       wr.charging &&
@@ -1041,17 +1058,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
   }
 
   // 5. Target just ducked behind cover: lob an explosive bolt ("置き矢・曲射牽制") at lastSeenPos
-  const lostT = brain?.lostTimer || 0;
-  const coverWindow = archetype === 'explosion' ? 1.15 : 0.85;
-  if (
-    !enemyVisible &&
-    hasExplosiveBolts &&
-    brain?.target &&
-    lostT > 0 &&
-    lostT < coverWindow &&
-    dist < range * 1.08 &&
-    inkFrac > (archetype === 'explosion' ? 0.18 : 0.12)
-  ) {
+  if (coverLobWindow) {
     const coverCharge = archetype === 'explosion'
       ? (dist < 15.5 ? explosiveFloor : 0.92)
       : Math.max(
