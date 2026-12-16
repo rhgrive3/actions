@@ -1,42 +1,21 @@
 // Sculpt the bare close Bob using the existing cap and six welded cuffs.
 // The final inward turn affects only the terminal rings of the cheek pair.
 const atPoint = '          line.push(vv.clone());\n        }\n        rows.push(line);\n      }\n      const end = dest.clone().addScaledVector(axis,Math.abs(az)<2.35 ? 0.006 : 0.010);';
-const roll = `          if (Math.abs(az)<1.4 && (u===1 || (u>0.82 && D.lod==="hero"))) {
-            const phase = side>0 ? j/origin.length : (1.5-j/origin.length)%1;
-            if (D.lod==="game") {
-              // Keep the whole coarse transition ring fixed: on airborne poses
-              // that ring shares the cheek contact envelope. Turn only its end.
-              // Broader falloff follows the full-resolution belly instead of a pointed hook.
-              const turn = Math.exp(-((Math.sin(Math.PI*(phase-0.77))/0.642)**2));
-              vv.x -= side*(0.0025 + 0.0179*turn);
-              vv.y -= 0.012 + 0.0038*turn;
-              vv.z -= 0.001 + 0.0081*turn;
-            } else {
-              const turn = Math.exp(-((Math.sin(Math.PI*(phase-0.776))/0.475)**2));
-              const terminal = sstep(0.82,1.0,u);
-              const roll = sstep(0.82,0.99,u);
-              const outer = sstep(0.3,0.95,Math.cos(TAU*(phase-0.19)));
-              const tipBlend = sstep(0.94,1.0,u);
-              vv.x -= side*(0.004*terminal+0.037*turn*roll*(1-0.19*tipBlend));
-              vv.y -= (0.012 + 0.002*outer)*terminal + 0.001*turn*roll - 0.0015*tipBlend;
-              vv.z -= (0.001*terminal+0.024*turn*roll*(1-0.17*tipBlend)-0.004*outer*terminal);
-            }
-          }
-          if (cheekCuff) {
-            // Roll the existing inner meridian forward. The cheek face
-            // stays coloured; only an oblique view reveals the lining.
+const roll = `          if (cheekCuff && u>=0.58) {
+            const angle=u===1 ? 1.33 : u>0.90 ? 1.15 : u>0.70 ? 0.95 : 0;
+            cheekDome(vv,j,angle);
+            // Retain the subtle raised lip on the lining, not a spike.
             const innerArc = side>0 ? (j<=steps ? j/steps : j/steps-2) : 1-j/steps;
-            const ridge = (1-sstep(0.030,0.224,Math.abs(innerArc+0.11)))*sstep(0.79,0.94,u)*(1-sstep(0.9,1,u));
-            vv.z+=0.009*ridge;
-            vv.x+=side*0.004*ridge;
-            const taper = 0.40*sstep(0.67,1,u)**1.04;
-            vv.y+=0.001*sstep(0.91,1,u);
-            vv.y-=0.008*sstep(0.48,0.80,u)*(1-sstep(0.80,1,u));
-            vv.x = lerp(vv.x,dest.x-side*0.015,taper);
-            vv.z = lerp(vv.z,dest.z+0.006,0.70*taper);
-            const sweep=sstep(0.70,0.85,u)*(1-sstep(0.935,1.00,u))*(1-sstep(1.240,1.255,origin[j].y));
-            vv.z-=sweep*0.007*sstep(0.003,0.035,0.127-vv.z);
-          } else if (earCuff) {
+            const ridge = (1-sstep(0.030,0.62,Math.abs(innerArc+0.25)))*sstep(0.82,0.93,u)*(1-sstep(0.94,1,u));
+            vv.z+=0.0022*ridge;
+            vv.x+=side*0.0010*ridge;
+          }
+          if (Math.abs(az)<1.4 && (u===1 || (u>0.82 && D.lod==="hero"))) {
+            const turn=u===1 ? 1 : 0.56;
+            vv.x-=side*0.0009*turn;
+            vv.y-=0.0007*turn;
+          }
+          if (earCuff) {
             const drop = Math.max(0,-vv.z-0.070)*sstep(0.22,0.64,u);
             vv.x-=side*0.015*sstep(0.43,0.92,u);
             vv.x-=side*0.014*sstep(0.084,0.108,-vv.z)*sstep(0.16,0.65,u);
@@ -47,7 +26,7 @@ const roll = `          if (Math.abs(az)<1.4 && (u===1 || (u>0.82 && D.lod==="he
             // Keep the outer purple lobe and the roots where they are.
             const tuck=sstep(0.58,0.87,u)*(1-sstep(0.120,0.143,Math.abs(vv.x)))*(1-sstep(1.114,1.134,vv.y));
             vv.x+=side*0.0125*tuck;
-          } else {
+          } else if (!cheekCuff) {
             const curl=sstep(0.03,0.9,u);
             vv.z+=0.57*Math.max(0,-vv.z-0.152)*curl;
             vv.y+=0.014*sstep(0.130,0.165,-vv.z)*sstep(0,0.48,u);
@@ -107,7 +86,20 @@ export function adaptBobUpperCuff(rel,code,once) {
       const earCuff = Math.abs(az)>1.4 && Math.abs(az)<2.35;
       if (cheekCuff) dest.z += 0.008;
       else if (!earCuff) {dest.y -= 0.006;}
-      else {dest.z += 0.005;dest.x -= side*0.023;}`, 'Bob cheek sweep');
+      else {dest.z += 0.005;dest.x -= side*0.023;}
+      // The cheek is a single swept oval. The shoulder, lower rings and
+      // pole share a section frame, so the underside never hooks back.
+      const cheekDome = (p,j,angle) => {
+        const phase = side>0 ? TAU*j/origin.length : Math.PI-TAU*j/origin.length;
+        const sin=Math.sin(phase), cos=Math.cos(phase);
+        const size=Math.cos(angle), fold=Math.sin(angle);
+        const width=radius*size;
+        return p.set(
+          dest.x+side*(width*(flatten*sin-0.29*cos)-0.007-0.006*fold),
+          dest.y+0.040-0.056*fold+0.002*cos*size*size,
+          dest.z+width*(0.31*sin+1.04*cos)-0.024+0.004*fold
+        );
+      };`, 'Bob cheek sweep');
     // Keep the first ring tangent, but let the next two follow a uniform
     // downward sweep: the high-temple cap cannot fold over the cheek.
     code=once(code,'const blend = sstep(0.08,0.59,u);',
@@ -133,35 +125,7 @@ export function adaptBobUpperCuff(rel,code,once) {
   };
   const g = gridGeo(iwBobHaircut ? bobRows.map(row=>row.map(bezelledNape)) : bobRows, { wrapU: true, poles: under ? {} : { end: top }, skip: skipBob,`, 'Bob welded nape bevel');
     const skin='      const skin = gridGeo(rows, {';
-    code=once(code,skin,`      if (cheekCuff) {
-        // Even out the shoulder along the outer meridians. Blending the
-        // steep temple directly to the oval once doubled back on itself at
-        // the middle ring. Keep the welded root, inner seam and tip locked.
-        for (let j=1; j<steps; j++) {
-          const a=rows[2][j], b=rows[5][j];
-          const strength=0.88*(1-sstep(1.227,1.245,a.y));
-          if (!strength) continue;
-          for (let k=3; k<5; k++) {
-            const t=(levels[k-1]-levels[1])/(levels[4]-levels[1]);
-            nn.copy(a).lerp(b,t);
-            nn.x+=side*0.0035*(4*t*(1-t));
-            rows[k][j].lerp(nn,strength);
-          }
-        }
-      }
-      if (cheekCuff) {
-        // Broaden only the terminal pair along the cheek tangent. The
-        // shoulder, the root and the closing pole must not follow the roll.
-        for (let k=levels.length-1; k<=levels.length; k++) {
-          const extent=k===levels.length ? 0.64 : 1;
-          for (let j=0; j<origin.length; j++) {
-            const flank=side*Math.cos(Math.PI*j/steps)*extent;
-            rows[k][j].z+=flank*0.0075;
-            rows[k][j].x-=side*flank*0.0028;
-          }
-        }
-      }
-      // Relax just the freestanding mid-rings. Preserve both welded cap
+    code=once(code,skin,`      // Relax just the freestanding mid-rings. Preserve both welded cap
       // tangents, each return and the angular parting cut.
       if (earCuff) {
         for(let pass=0;pass<3;pass++) {
@@ -179,6 +143,33 @@ export function adaptBobUpperCuff(rel,code,once) {
       }
 `+skin,'Bob ear sweep');
     code=once(code,skin+"\n        wrapU: true, poles: { end },", `      let shellRows=rows, shellLevels=levels;
+      if(cheekCuff) {
+        const belly=levels.length-3, section=rows[belly];
+        shellRows=rows.slice(0,3); shellLevels=levels.slice(0,2);
+        // Tangent-matched shoulder with no direct temple-to-tip chord.
+        for(let k=1;k<=4;k++){
+          const t=k/4;
+          shellRows.push(section.map((b,j)=>{
+            const a=rows[2][j], p=a.clone().lerp(b,t);
+            const f=t*t*(1-t);
+            const prior=rows[1][j], scale=(a.y-b.y)/Math.max(0.012,prior.y-a.y);
+            const root=0.7*t*(1-t)*(1-t);
+            p.x+=root*((a.x-prior.x)*scale-(b.x-a.x));
+            p.z+=root*((a.z-prior.z)*scale-(b.z-a.z));
+            p.x+=f*(b.x-a.x+side*(a.y-b.y)*0.11);
+            p.z+=f*(b.z-a.z-(a.y-b.y)*0.07);
+            return p;
+          }));
+          shellLevels.push(lerp(levels[1],levels[belly-1],t));
+        }
+        // Subdivide where the section turns the fastest, not at the weld.
+        for(let k=1;k<5;k++){
+          const t=k/5;
+          shellRows.push(section.map((_,j)=>cheekDome(new V3(),j,t*0.95)));
+          shellLevels.push(lerp(levels[belly-1],levels[belly],t));
+        }
+        shellRows.push(...rows.slice(-3)); shellLevels.push(...levels.slice(-3));
+      }
       if(earCuff) {
         // Replace the faceted lower envelope with a single swept cuff.
         // The first two rings carry the welded scalp tangent. Shape the
@@ -261,7 +252,7 @@ export function adaptBobUpperCuff(rel,code,once) {
             if (cheekCuff && shoulder>0 && j<=steps) {
               // Angularly fair the ridge where the temple unwraps into
               // the rounded cheek lock; keep the unit surface normal.
-              const u=levels[k-1];
+              const u=shellLevels[k-1];
               const blend=0.66*shoulder*(1-sstep(0.43,0.78,u));
               const a=az + (j/steps-0.5)*2.67;
               nn.set(Math.sin(a), 0.279*(1-sstep(0.22,0.65,u)), Math.cos(a)).normalize();
@@ -273,7 +264,7 @@ export function adaptBobUpperCuff(rel,code,once) {
         }
       }
 `+join,'Bob cuff normal continuity');
-    return once(code,tip,tip+'\n      if (earCuff) {end.x-=side*0.015;end.y-=0.005;}\n      if (Math.abs(az)>2.35) {end.z+=0.57*Math.max(0,-end.z-0.152);end.y+=0.014*sstep(0.130,0.165,-end.z);}\n      if (Math.abs(az)<1.4) {end.y-=0.012;end.x-=side*0.016;end.z-=0.003;}','Bob terminal');
+    return once(code,tip,tip+'\n      if (earCuff) {end.x-=side*0.015;end.y-=0.005;}\n      if (Math.abs(az)>2.35) {end.z+=0.57*Math.max(0,-end.z-0.152);end.y+=0.014*sstep(0.130,0.165,-end.z);}\n      if (cheekCuff) cheekDome(end,0,Math.PI/2);\n      if (Math.abs(az)<1.4) {end.y-=0.0007;end.x-=side*0.0009;}','Bob terminal');
   }
   if(rel==='src/game/character-mats.js') {
     code=once(code,'vec3(0.118, 0.080, 0.170) + oppose * vec3(0.025, 0.015, 0.050)','(vGearCol.r>3.47 ? vec3(0.082,0.076,0.135) : vec3(0.118, 0.080, 0.170)) + oppose * vec3(0.025, 0.015, 0.050)','Bob darker lower dye');
