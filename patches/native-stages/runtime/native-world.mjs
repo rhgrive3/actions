@@ -8,6 +8,7 @@ import * as nativeLoad from './native-load.mjs';
 import { NativeLevel } from './native-level.mjs';
 import { NativePhysics } from './native-physics.mjs';
 import { nativeDisplay,nativeInkGeometry,nativeInkMaterial } from './native-render.mjs';
+import { collectEeltailOccluderTriangles,installEeltailEnvCull,clearEeltailEnvCull } from './native-env-cull.mjs';
 import { NativeInkMesh } from './native-ink-chunks.mjs';
 import { nativeStageTextureCaps } from './native-texture-budget.mjs';
 import { nativeGpuTier,nativeRenderCaps,nativeTextureProfile,nativeCompressedTextureSupport,applyNativeGpuBudget,watchNativeContextLoss } from './native-gpu-budget.mjs';
@@ -192,6 +193,7 @@ export function buildNativeWorld(game,map,current){
   try{
    display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current,optimization}):nativeDisplay(data,textures,quality,{optimization});
    pendingTextures=null;
+   var eeltailEnvOccluders=collectEeltailOccluderTriangles(display.group,map.id,768);
   }finally{
    safely(()=>textures._releaseWorkers?.(),'texture workers');
   }
@@ -301,6 +303,13 @@ export function buildNativeWorld(game,map,current){
   game.decor={group:display.group,setTeamColors(){},update(){},setNight(){},dispose(){}};
   game.swimWake=wake;game.minimap=minimap;game.nativeWorld=nextWorld;
   if(G.env?.rebuildForArena)G.env.rebuildForArena(level.bounds,game._footprint(level));
+  nextWorld.installEnvCull=env=>{
+   if(nextWorld.disposed||!eeltailEnvOccluders)return null;
+   const m=installEeltailEnvCull(env,eeltailEnvOccluders,map.id);
+   if(m)nextWorld.metrics.eeltailEnvCull=m;
+   return m;
+  };
+  if(G.env)nextWorld.installEnvCull(G.env);
   game._shadowRoots();if(G.teamColors[0])game._setPalette(game.palette||game._pickPalette());
   if(!current()||signal.aborted)throw new DOMException('Aborted','AbortError');
   minimap.activate();wake.reset();
@@ -323,6 +332,7 @@ export function buildNativeWorld(game,map,current){
     // Restore pointer ownership even when a later activation/rebuild fails.
     recover(()=>restoreWorld(game,snapshot));
     recover(()=>applyNativeGpuBudget(game,G,snapshot.nativeWorld?.metrics?.gpuBudget||null));
+    recover(()=>clearEeltailEnvCull(G.env));
     recover(()=>{if(snapshot.level?.bounds && G.env?.rebuildForArena)
       G.env.rebuildForArena(snapshot.level.bounds,game._footprint(snapshot.level));});
     recover(()=>game._shadowRoots());
@@ -365,6 +375,7 @@ export function buildNativeWorld(game,map,current){
 
 export function releaseNativeWorld(game){
  game._nativeAbort?.abort();
+ clearEeltailEnvCull(G.env);
  if(!game.nativeWorld)return;
  applyNativeGpuBudget(game,G,null);
  G.scene?.remove?.(game.levelMesh);

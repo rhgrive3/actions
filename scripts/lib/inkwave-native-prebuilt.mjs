@@ -10,7 +10,7 @@ import {PREBUILT_SCHEMA} from '../../patches/native-stages/runtime/prebuilt-form
 import {SOURCE_COMMIT, SOURCE_RECIPE} from '../../patches/native-stages/runtime/source-catalog.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-export const PREBUILT_ROOT = path.join(ROOT, 'native-prebuilt');
+export const PREBUILT_ROOT = process.env.INKWAVE_PREBUILT_ROOT ? path.resolve(process.env.INKWAVE_PREBUILT_ROOT) : path.join(ROOT, 'native-prebuilt');
 const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
 // Everything that decides the converted bytes or the encoded textures.
 const CONVERTER_FILES = [

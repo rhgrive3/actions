@@ -241,6 +241,11 @@ if (!vm.SourceTextModule) {
           return { quality: 'high', caps };
         },
       },
+      'native-env-cull': {
+        collectEeltailOccluderTriangles: () => null,
+        installEeltailEnvCull: () => null,
+        clearEeltailEnvCull() {},
+      },
       'source-menu': {
         sourceLoadingStatus: () => ({ update() {}, close() {} }),
         showNativeWorldRecovery() {},

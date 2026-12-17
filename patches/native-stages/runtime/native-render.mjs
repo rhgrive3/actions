@@ -105,9 +105,13 @@ export function specializeNativeInkSurface(fragment){
 }
 
 // Experimental paths remain off unless explicitly selected for paired replay.
-function nativePerfExperiment(name){
+export function nativePerfExperiment(name){
  const search=globalThis.location?.search;
  return typeof search==='string'&&new URLSearchParams(search).get('nativePerfExperiment')?.split(',').includes(name)===true;
+}
+export function nativePerfDisabled(name){
+ const search=globalThis.location?.search;
+ return typeof search==='string'&&new URLSearchParams(search).get('nativePerfDisable')?.split(',').includes(name)===true;
 }
 
 // A conservative same-camera single-triangle occlusion certificate.
@@ -944,6 +948,52 @@ export function nativeMaterialProgramSignature(src,{glass=false,alpha=false,unde
  return `${primary}|${secondary}`;
 }
 
+// Exact same-winding duplicate triangle deduplication (Eeltail-only experiment).
+// Preserves original vertex attributes, nativeNormalCone values, winding order
+// (cyclic rotations only, never sorting vertex IDs so opposite-facing pairs
+// remain intact), and original triangle submission order.
+function* nativeDeduplicateExactTrianglesSteps(vb,ib,cones){
+ const triCount=Math.floor(ib.length/3);
+ if(triCount<2)return null;
+ const i32=new Int32Array(vb.buffer,vb.byteOffset,vb.length);
+ const vCount=Math.floor(vb.length/8);
+ const vidOf=new Int32Array(vCount).fill(-1);
+ const vidMap=new Map();
+ const coneArr=cones?.array||null;
+ let nextVid=0;
+ const getVid=vi=>{
+  const cached=vidOf[vi];
+  if(cached>=0)return cached;
+  const o=vi*8;
+  const n0=i32[o]===-2147483648?0:i32[o],n1=i32[o+1]===-2147483648?0:i32[o+1],n2=i32[o+2]===-2147483648?0:i32[o+2];
+  const n3=i32[o+3]===-2147483648?0:i32[o+3],n4=i32[o+4]===-2147483648?0:i32[o+4],n5=i32[o+5]===-2147483648?0:i32[o+5];
+  const n6=i32[o+6]===-2147483648?0:i32[o+6],n7=i32[o+7]===-2147483648?0:i32[o+7];
+  const key=`${n0},${n1},${n2},${n3},${n4},${n5},${n6},${n7},${coneArr?coneArr[vi]:255}`;
+  let id=vidMap.get(key);
+  if(id===undefined){id=nextVid++;vidMap.set(key,id);}
+  vidOf[vi]=id;
+  return id;
+ };
+ const cmp=(a0,a1,a2,b0,b1,b2)=>a0!==b0?a0-b0:(a1!==b1?a1-b1:a2-b2);
+ const seen=new Set();
+ const out=new ib.constructor(ib.length);
+ let outLen=0;
+ for(let t=0;t<triCount;t++){
+  if(t&&t%1024===0)yield;
+  const k=t*3,a=ib[k],b=ib[k+1],c=ib[k+2];
+  const ka=getVid(a),kb=getVid(b),kc=getVid(c);
+  let r0=ka,r1=kb,r2=kc;
+  if(cmp(kb,kc,ka,r0,r1,r2)<0){r0=kb;r1=kc;r2=ka;}
+  if(cmp(kc,ka,kb,r0,r1,r2)<0){r0=kc;r1=ka;r2=kb;}
+  const tk=`${r0},${r1},${r2}`;
+  if(seen.has(tk))continue;
+  seen.add(tk);
+  out[outLen++]=a;out[outLen++]=b;out[outLen++]=c;
+ }
+ if(outLen===ib.length)return null;
+ return {indices:out.subarray(0,outLen).slice(),removed:(ib.length-outLen)/3};
+}
+
 /** Split one object's index list by its per-triangle under-ink mask. */
 function splitUnderlayIndices(ib,mask){
  let under=0;for(let t=0;t<mask.length;t++)under+=mask[t]?1:0;
@@ -960,7 +1010,8 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
  const occlusion=nativePerfExperiment('occlusion'),cacheOrder=nativePerfExperiment('cache');
- const metrics=group.userData.nativePerfMetrics={occlusion,cacheOrder,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
+ const bakedDedup=m.geometry?.bakedDedup===true,dedupOpaque=!!m.id&&!bakedDedup&&!nativePerfDisabled('native-dedup')&&!nativePerfDisabled('eeltail-dedup'),dedupAlpha=!!m.id&&!bakedDedup&&!nativePerfDisabled('native-dedup-alpha')&&!nativePerfDisabled('eeltail-dedup-alpha');
+ const metrics=group.userData.nativePerfMetrics={occlusion,cacheOrder,dedupOpaque,dedupAlpha,dedupRemovedTriangles:0,dedupOpaqueRemoved:0,dedupAlphaRemoved:0,dedupMeshesTouched:0,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
  const optimizeIndex=function*(g,allowed){
   if(!cacheOrder||!allowed)return;
   metrics.cacheExaminedMeshes=(metrics.cacheExaminedMeshes||0)+1;
@@ -1081,7 +1132,12 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
   const g=new THREE.BufferGeometry();
   geometries.push(g);
   const cones=yield* nativeNormalConeSteps(vb,ib);if(cones){g.setAttribute('nativeNormalCone',cones);cones.onUpload(releaseArray);}
-  g.setAttribute('position',new THREE.InterleavedBufferAttribute(inter,3,0));g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));g.setAttribute('uv',new THREE.InterleavedBufferAttribute(inter,2,6));g.setIndex(new THREE.BufferAttribute(compactNativeIndices(ib),1));yield* objectBoundingSphereSteps(g,m.sourceMode==='browser-direct'?o.bounds:null,m.sourceMode==='browser-direct'?o.boundingSphere:null);
+  let drawIb=ib,preDedupTris=Math.floor(ib.length/3),dedupApplied=false;
+  if(!glass&&!underlay&&!o.dynamic&&!o.movable&&!o.animated&&((!alpha&&dedupOpaque)||(alpha&&dedupAlpha))){
+   const dedupRes=yield* nativeDeduplicateExactTrianglesSteps(vb,ib,cones);
+   if(dedupRes){drawIb=dedupRes.indices;dedupApplied=true;metrics.dedupRemovedTriangles+=dedupRes.removed;metrics.dedupMeshesTouched++;if(alpha)metrics.dedupAlphaRemoved+=dedupRes.removed;else metrics.dedupOpaqueRemoved+=dedupRes.removed;}
+  }
+  g.setAttribute('position',new THREE.InterleavedBufferAttribute(inter,3,0));g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));g.setAttribute('uv',new THREE.InterleavedBufferAttribute(inter,2,6));g.setIndex(new THREE.BufferAttribute(compactNativeIndices(drawIb),1));yield* objectBoundingSphereSteps(g,m.sourceMode==='browser-direct'?o.bounds:null,m.sourceMode==='browser-direct'?o.boundingSphere:null);
   const mesh=new THREE.Mesh(g,mat);
   // Exporter positions are already baked; these per-object local transforms
   // stay identity. Skip hundreds of unchanged matrix compositions per frame,
@@ -1099,7 +1155,8 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
   mesh.receiveShadow=glass?false:(o.background?!isOutsideAllShadowFrustums(shadowFrustums,g.boundingBox,sphere):true);
   if(optimization)yield* compact(g,!underMask);
   else yield* optimizeIndex(g,!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated);
-  const culler=!glass&&(!alpha||(optimization&&!underMask&&!o.dynamic&&!o.movable&&!o.animated))?yield* nativeDisplayCullingSteps(mesh,16,512,occlusion&&!alpha):null;
+  const minCullTris=(dedupApplied&&preDedupTris>=512)?Math.min(512,Math.floor(drawIb.length/3)):512;
+  const culler=!glass&&(!alpha||(optimization&&!underMask&&!o.dynamic&&!o.movable&&!o.animated))?yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion&&!alpha):null;
   mesh.userData.nativeTileCuller=!!culler;
   if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
   if(glass||alpha){
@@ -1128,10 +1185,15 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    const g=new THREE.BufferGeometry();
    geometries.push(g);
    const cones=yield* nativeNormalConeSteps(vb,ib);if(cones){g.setAttribute('nativeNormalCone',cones);cones.onUpload(releaseArray);}
+   let drawIb=ib;
+   if((!batch.alpha&&dedupOpaque)||(batch.alpha&&dedupAlpha)){
+    const dedupRes=yield* nativeDeduplicateExactTrianglesSteps(vb,ib,cones);
+    if(dedupRes){drawIb=dedupRes.indices;metrics.dedupRemovedTriangles+=dedupRes.removed;if(batch.alpha)metrics.dedupAlphaRemoved+=dedupRes.removed;else metrics.dedupOpaqueRemoved+=dedupRes.removed;metrics.dedupMeshesTouched++;}
+   }
    g.setAttribute('position',new THREE.InterleavedBufferAttribute(inter,3,0));
    g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));
    g.setAttribute('uv',new THREE.InterleavedBufferAttribute(inter,2,6));
-   g.setIndex(new THREE.BufferAttribute(compactNativeIndices(ib),1));
+   g.setIndex(new THREE.BufferAttribute(compactNativeIndices(drawIb),1));
    yield* objectBoundingSphereSteps(g,m.sourceMode==='browser-direct'?o.bounds:null,m.sourceMode==='browser-direct'?o.boundingSphere:null);
    const mesh=new THREE.Mesh(g,mat);
    mesh.matrixAutoUpdate=false;
@@ -1158,10 +1220,15 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    const g=new THREE.BufferGeometry();
    geometries.push(g);
    const cones=yield* nativeNormalConeSteps(mergedVb,mergedIb);if(cones){g.setAttribute('nativeNormalCone',cones);cones.onUpload(releaseArray);}
+   let drawIb=mergedIb,preDedupTris=Math.floor(mergedIb.length/3),dedupApplied=false;
+   if((!batch.alpha&&dedupOpaque)||(batch.alpha&&dedupAlpha)){
+    const dedupRes=yield* nativeDeduplicateExactTrianglesSteps(mergedVb,mergedIb,cones);
+    if(dedupRes){drawIb=dedupRes.indices;dedupApplied=true;metrics.dedupRemovedTriangles+=dedupRes.removed;if(batch.alpha)metrics.dedupAlphaRemoved+=dedupRes.removed;else metrics.dedupOpaqueRemoved+=dedupRes.removed;metrics.dedupMeshesTouched++;}
+   }
    g.setAttribute('position',new THREE.InterleavedBufferAttribute(inter,3,0));
    g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));
    g.setAttribute('uv',new THREE.InterleavedBufferAttribute(inter,2,6));
-   g.setIndex(new THREE.BufferAttribute(mergedIb,1));
+   g.setIndex(new THREE.BufferAttribute(drawIb,1));
    yield* nativeGeometrySphereSteps(g);
    const mesh=new THREE.Mesh(g,mat);
    mesh.matrixAutoUpdate=false;
@@ -1169,7 +1236,8 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
    if(optimization)yield* compact(g);else yield* optimizeIndex(g,true);
-   const culler=yield* nativeDisplayCullingSteps(mesh,16,512,occlusion);
+   const minCullTris=(dedupApplied&&preDedupTris>=512)?Math.min(512,Math.floor(drawIb.length/3)):512;
+   const culler=yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion);
    mesh.userData.nativeTileCuller=!!culler;
    if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
    mesh.userData.nativeObject=batch.items[0].o;
