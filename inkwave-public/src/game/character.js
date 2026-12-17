@@ -854,7 +854,7 @@ export class Character {
       if (sq.dark) this.squid.dark.geometry = sq.dark;
       if (sq.eyes) this.squid.eyes.geometry = sq.eyes;
     }
-    if (!octo) this.sourceMotion?.squidRig?.refreshGeometry();
+    this.sourceMotion?.squidRig?.refreshGeometry();
     if (T && T.glass && T.fill) { this.tank.glass.geometry = T.glass; this.tank.fill.geometry = T.fill; }
     this.tank.glass.visible = t !== T_FAR;   // a 14 %-opaque shell on a 60 px kid: the ink fill alone reads the same
   }
@@ -3578,7 +3578,7 @@ export class Character {
   // Squid form: transform pops, dry hops with anticipation, dolphin arcs, swim undulation, climb wiggle, blinks.
   // ---------------------------------------------------------------------------------------------
   _updateSquid(dt, s) {
-    if (this.style.species !== 'octoling' && this.sourceMotion?.updateSquid(dt, s)) return;
+    if (this.sourceMotion?.updateSquid(dt, s)) return;
     const sq = this.squid, sp = this.sp;
     if (this.sqScale <= 0.001) { this.sqInit = false; return; }
     const form = this.form === 'kid' ? (this.formPrev === 'kid' ? 'squid' : this.formPrev) : this.form;

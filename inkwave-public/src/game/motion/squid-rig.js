@@ -4,10 +4,43 @@ import * as THREE from 'three';
 import {clamp} from './source-bank.js';
 const cache = new WeakMap();
 const ARM_FOR_VERTEX=['B','B','A','A','L','C','R','D','D','C'];
+// Host +X is source -X. Octopus meshes don't carry the squid's encoded limb IDs;
+// project their welded-equivalent positions onto the existing six source chains.
+const OCTOPUS_CHAINS = [
+ ['Sqd_arm1_R','Sqd_arm2_R','Sqd_arm3_R'], ['Sqd_legD1','Sqd_legD2'],
+ ['Sqd_legC1','Sqd_legC2'], ['Sqd_legB1','Sqd_legB2'],
+ ['Sqd_legA1','Sqd_legA2'], ['Sqd_arm1_L','Sqd_arm2_L','Sqd_arm3_L'],
+];
+// Both the optional archive and the procedural octopus use +Y mantle / +Z eyes.
+// The join and mantle stay on the same bones as the squid. Across a UV seam,
+// identical positions get identical weights, including on the ghost mesh.
+function octopusLimbWeights(pos,i,bounds,id,indices,weights) {
+ const y=pos.getY(i),x=pos.getX(i);
+ const join=bounds.min.y+(bounds.max.y-bounds.min.y)*.32;
+ if(y>=join)return false;
+ const depth=clamp((join-y)/(join-bounds.min.y),0,1);
+ const halfWidth=Math.max(Math.abs(bounds.min.x),Math.abs(bounds.max.x),1e-8);
+ const lane=clamp((x/halfWidth+1)*2.5,0,5);
+ const a=Math.min(4,Math.floor(lane)),across=lane-a;
+ const at=i*4;
+ if(depth<=.2){
+  const reach=depth*5;
+  indices[at]=id('Sqd_head0');weights[at]=1-reach;
+  indices[at+1]=id(OCTOPUS_CHAINS[a][0]);weights[at+1]=reach*(1-across);
+  indices[at+2]=id(OCTOPUS_CHAINS[a+1][0]);weights[at+2]=reach*across;
+ }else for(let side=0;side<2;side++){
+  const chain=OCTOPUS_CHAINS[a+side],u=(depth-.2)/.8*(chain.length-1);
+  const k=Math.min(chain.length-2,Math.floor(u)),f=u-k,w=side?across:1-across;
+  indices[at+side*2]=id(chain[k]);weights[at+side*2]=w*(1-f);
+  indices[at+side*2+1]=id(chain[k+1]);weights[at+side*2+1]=w*f;
+ }
+ return true;
+}
 export class SourceSquidRig {
  constructor(character,bank){
   this.character=character;this.bank=bank;this.index=bank.index;this.disposed=false;
   const sq=character.squid,base=sq.body.geometry;
+  this.octopus=sq.kind==='octopus-archive'||sq.kind==='octopus-original';
   base.computeBoundingBox();
   const size=base.boundingBox.max.y/bank.rest.wp[bank.index.Sqd_head2].z;
   // Source +Z mantle -> host +Y mantle, source +Y belly -> host +Z belly; keep a proper rotation (det +1).
@@ -18,10 +51,11 @@ export class SourceSquidRig {
   this.root=new THREE.Group();this.root.name='source-squid-rig';sq.pivot.add(this.root);this.root.add(...this.bones);
   this.root.updateWorldMatrix(true,true);
   const inverse=this.bones.map(b=>b.matrix.clone().invert());this.skeleton=new THREE.Skeleton(this.bones,inverse);
+  this.rawGeometry={};
   this.ownedMeshes=[];this.oldMeshes={};this.geometries=new Set();this.v=new THREE.Vector3();this.n=new THREE.Vector3();this.q=new THREE.Quaternion();this.m=new THREE.Matrix4();
   for(const name of ['body','ghost','dark']){
    const old=sq[name];this.oldMeshes[name]=old;
-   const geo=this.skinGeometry(old.geometry,name);
+   this.rawGeometry[name]=old.geometry;const geo=this.skinGeometry(old.geometry,name);
    const mesh=new THREE.SkinnedMesh(geo,old.material);mesh.name=old.name;mesh.castShadow=old.castShadow;mesh.receiveShadow=old.receiveShadow;mesh.renderOrder=old.renderOrder;mesh.visible=old.visible;mesh.frustumCulled=false;
    mesh.bind(this.skeleton,new THREE.Matrix4());sq.pivot.remove(old);sq.pivot.add(mesh);sq[name]=mesh;this.ownedMeshes.push(mesh);
   }
@@ -31,12 +65,17 @@ export class SourceSquidRig {
   this.matrices=bank.bones.map(()=>new THREE.Matrix4());this.inverse=inverse;
  }
  skinGeometry(original,part){
-  let variants=cache.get(original);if(!variants){variants=new Map();cache.set(original,variants);}const key=part==='dark'?'dark':'body';if(variants.has(key))return variants.get(key);
+  let variants=cache.get(original);if(!variants){variants=new Map();cache.set(original,variants);}const kind=part==='dark'?'dark':'body',key=this.octopus?'octopus:'+kind:kind;if(variants.has(key))return variants.get(key);
   const g=original.clone(),n=g.attributes.position.count,indices=new Uint16Array(n*4),weights=new Float32Array(n*4),pos=g.attributes.position,ex=g.attributes.aEx,col=g.attributes.color,uv=g.attributes.uv;
   const id=name=>{const i=this.index[name];if(i===undefined)throw new Error('Missing squid source bone '+name);return i;};
   const headY=['Sqd_head0','Sqd_head1','Sqd_head2'].map(name=>this.map.clone().multiply(this.bank.rest.world[id(name)]).elements[13]);
+  if(this.octopus&&kind==='body')g.computeBoundingBox();
   for(let i=0;i<n;i++){
    let a,b,t;
+   if(this.octopus&&kind==='body'&&octopusLimbWeights(pos,i,g.boundingBox,id,indices,weights))continue;
+   if(this.octopus&&kind==='dark'){
+    indices[i*4]=id(pos.getX(i)>=0?'Sqd_eye_L':'Sqd_eye_R');weights[i*4]=1;continue;
+   }
    if(key==='dark'){a=id('Sqd_head0');b=id('Sqd_forehead');t=clamp((pos.getY(i)-0.04)/0.16,0,0.5);}
    else if((ex?.getX(i)||0)<0.5){
     const y=pos.getY(i),[first,middle,last]=headY;
@@ -58,11 +97,14 @@ export class SourceSquidRig {
   if(original===this.eyeGeometry)return;
   let data=this.eyeVariants.get(original);
   if(!data){const geometry=original.clone();data={geometry,base:original.attributes.position.array.slice(),normals:original.attributes.normal.array.slice()};this.eyeVariants.set(original,data);this.geometries.add(geometry);}
+  this.eyeOriginal=original;
   this.eyeGeometry=data.geometry;this.eyeBase=data.base;this.eyeNormals=data.normals;this.character.squid.eyes.geometry=this.eyeGeometry;
  }
  refreshGeometry(){
   const sq=this.character.squid;
-  for(const name of ['body','ghost','dark'])if(!sq[name].geometry.attributes.skinIndex)sq[name].geometry=this.skinGeometry(sq[name].geometry,name);
+  for(const name of ['body','ghost','dark'])if(!sq[name].geometry.attributes.skinIndex){
+   this.rawGeometry[name]=sq[name].geometry;sq[name].geometry=this.skinGeometry(sq[name].geometry,name);
+  }
   this.setEyeGeometry(sq.eyes.geometry);if(this.matrices)this.deformEyes();
  }
  deformEyes(){
@@ -97,12 +139,13 @@ export class SourceSquidRig {
   c.squidRoot.scale.setScalar(Math.max(0.001,scale));c.squidRoot.position.set(0,0,0);c.squidRoot.visible=scale>0.001;
   c.u.uWig.value.set(0,0,0); // Do not add the old unsourced sinusoidal tentacle motion on top of source bones.
   const submerged=form==='swim'||form==='climb';sq.ghost.visible=submerged&&c.isLocal;sq.dark.visible=sq.eyes.visible=!(submerged&&!c.isLocal);
+  if(this.octopus){sq.dark.scale.set(1,1,1);sq.dark.position.set(0,0,0);}
   sq.eyes.scale.set(1,1,1);sq.eyes.position.set(0,0,0);this.root.updateWorldMatrix(true,true);this.skeleton.update();
  }
  dispose(){
   if(this.disposed)return;this.disposed=true;
   const sq=this.character.squid;
-  for(const [name,old]of Object.entries(this.oldMeshes)){sq.pivot.remove(sq[name]);sq.pivot.add(old);sq[name]=old;}
+  for(const [name,old]of Object.entries(this.oldMeshes)){sq.pivot.remove(sq[name]);old.geometry=this.rawGeometry[name];sq.pivot.add(old);sq[name]=old;}
   sq.eyes.geometry=this.eyeOriginal;sq.pivot.remove(this.root);this.skeleton.dispose();for(const g of this.geometries)g.dispose();
  }
 }
