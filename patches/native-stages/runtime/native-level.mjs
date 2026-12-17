@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Level } from '../../../src/world/level.js';
-import { nativeInkGeometry } from './native-render.mjs';
+import { nativeInkGeometry, isNativeGhostVisual } from './native-render.mjs';
 import { TriangleWorld } from './triangle-world.mjs';
 import { assertSourceTerrainObjects } from './source-terrain-contract.mjs';
 import { nativeDetailPlanes } from './native-paint-detail.mjs';
@@ -37,7 +37,7 @@ function* classifyInkUnderlays(level, data, reuseHit=false) {
   for (const o of m.objects) {
     if (o.inkUnderlayMask !== undefined) { if (o.inkUnderlayMask) marked++; continue; }
     o.inkUnderlayMask = null;
-    if (!o.active || o.collidable || o.background || o.glass || /_Water$/.test(o.material || '')) continue;
+    if (!o.active || o.collidable || o.background || o.glass || /_Water$/.test(o.material || '') || isNativeGhostVisual(o, m.materials?.[o.material])) continue;
     const mask = new Uint8Array(Math.floor(o.ic / 3));
     let count = 0;
     for (let t = 0; t < mask.length; t++) {
@@ -440,6 +440,7 @@ export function initNativeGrid(paint){
  paint.counts=[0,0];paint.turfTotal=0;paint.turfArea=0;
  for(const f of paint.paintFaces){
   f.nativeEmpty=true;const end=f.grid+f.nu*f.nv;
+  if(!f.atlas){for(let k=f.grid;k<end;k++)paint.dead[k]=1;continue;}
   for(let k=f.grid;k<end;k++)if(!paint.dead[k]){
    f.nativeEmpty=false;
    if(f.turf){if(!paint.turfIgnore?.[k]){paint.turfTotal++;paint.turfArea+=f.cu*f.cv;}}
@@ -450,7 +451,31 @@ export function initNativeGrid(paint){
 
 export function layoutNativePaint(paint,maxDensity){
  paint.pad=2;paint.paintFaces=paint.level.faces.filter(f=>f.paintable);
- const rects=paint.paintFaces.map((f,index)=>({f,index,w:0,h:0,x:0,y:0})),S=paint.size,pad=paint.pad;
+ const S=paint.size,pad=paint.pad;
+ const B=paint.level?.bounds;
+ const hasStageBounds=!!(B&&Number.isFinite(B.minX)&&Number.isFinite(B.maxX)&&Number.isFinite(B.minZ)&&Number.isFinite(B.maxZ));
+ let yCap=Infinity;
+ if(hasStageBounds){
+  const pads=paint.level.spawnPads||paint.level.manifest?.spawnPads;
+  let maxSpawnY=-Infinity;
+  if(Array.isArray(pads))for(const p of pads){const y=Array.isArray(p)?p[1]:p?.y;if(Number.isFinite(y)&&y>maxSpawnY)maxSpawnY=y;}
+  if(Number.isFinite(maxSpawnY))yCap=maxSpawnY+14;
+ }
+ const yFloor=-1.45,xzMargin=6;
+ const rects=[];
+ for(let index=0;index<paint.paintFaces.length;index++){
+  const f=paint.paintFaces[index];
+  if(hasStageBounds){
+   f.atlas=null;
+   if(Array.isArray(f.bounds)&&f.bounds.length===2){
+    const mn=f.bounds[0],mx=f.bounds[1];
+    if(mx[0]<B.minX-xzMargin||mn[0]>B.maxX+xzMargin||mx[2]<B.minZ-xzMargin||mn[2]>B.maxZ+xzMargin||mn[1]>yCap||mx[1]<=yFloor)continue;
+   }
+  }
+  const bbox=f.su*f.sv;
+  const lowTier=hasStageBounds&&!f.turf&&(Math.max(f.su,f.sv)<=.5||(bbox>16&&Number.isFinite(f.area)&&f.area<.15*bbox));
+  rects.push({f,index,lowTier,w:0,h:0,x:0,y:0,ppm:0,pad});
+ }
  // A higher requested density must not select a worse fallback on crowded
  // stages merely because its .8-step ladder has a different phase. Retain
  // every formerly available 8/4 ppm candidate inside the same atlas budget.
@@ -460,14 +485,19 @@ export function layoutNativePaint(paint,maxDensity){
  if(maxDensity>8)densities.sort((a,b)=>b-a);
  for(const ppm of densities){
   let area=0,valid=Number.isSafeInteger(S)&&S>0;
-  for(const r of rects){r.w=Math.ceil(r.f.su*ppm)+pad*2;r.h=Math.ceil(r.f.sv*ppm)+pad*2;area+=r.w*r.h;if(!Number.isSafeInteger(r.w)||!Number.isSafeInteger(r.h)||r.w<0||r.h<0||!Number.isSafeInteger(area))valid=false;}
+  for(const r of rects){
+   const rPad=r.lowTier?1:pad,rPpm=r.lowTier?Math.min(ppm,2):ppm;
+   r.pad=rPad;r.ppm=rPpm;
+   r.w=Math.ceil(r.f.su*rPpm)+rPad*2;r.h=Math.ceil(r.f.sv*rPpm)+rPad*2;area+=r.w*r.h;
+   if(!Number.isSafeInteger(r.w)||!Number.isSafeInteger(r.h)||r.w<0||r.h<0||!Number.isSafeInteger(area))valid=false;
+  }
   if(!valid){if(paint._tryPack(paint.paintFaces,ppm,S)){paint.ppm=ppm;return;}continue;}
   if(area>S*S)continue;
   rects.sort((a,b)=>b.h-a.h||a.index-b.index);
   let x=0,y=0,rowH=0,fits=true;
   for(const r of rects){if(r.w>S){fits=false;break;}if(x+r.w>S){x=0;y+=rowH;rowH=0;}if(y+r.h>S){fits=false;break;}r.x=x;r.y=y;x+=r.w;rowH=Math.max(rowH,r.h);}
   if(!fits)continue;
-  for(const r of rects)r.f.atlas={x:r.x,y:r.y,w:r.w,h:r.h,ppm,pad};
+  for(const r of rects)r.f.atlas={x:r.x,y:r.y,w:r.w,h:r.h,ppm:r.ppm,pad:r.pad};
   paint.usedHeight=y+rowH;paint.ppm=ppm;return;
  }
  throw Error('Native ink atlas capacity exceeded');
