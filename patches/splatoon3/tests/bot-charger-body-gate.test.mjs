@@ -18,16 +18,20 @@ test('body gate: a lethal charge fits only when the line passes within hurt radi
   // 20 m: 0.3 m lateral miss fits (0.35 + 0.125 hit radius), 0.6 m does not.
   assert.equal(chargerShotFitsBody({ aimYaw: 0.3 / 20, aimPitch: 0, target: { form: 'kid' } }, actor, ctxAt(20), 20), true);
   assert.equal(chargerShotFitsBody({ aimYaw: 0.6 / 20, aimPitch: 0, target: { form: 'kid' } }, actor, ctxAt(20), 20), false);
-  // A swimming target is a 0.675 m sphere centred above the low squid aim point.
-  assert.equal(chargerShotFitsBody({ aimYaw: 0.5 / 20, aimPitch: 0, target: { form: 'squid' } }, actor, ctxAt(20), 20), true);
+  // A swimming target is a 0.675 m sphere; charger aim sits at its centre (0.675 m),
+  // so zero pitch error gets the full lateral hit radius (0.68 m) without vertical bias.
+  assert.equal(chargerShotFitsBody({ aimYaw: 0.65 / 20, aimPitch: 0, target: { form: 'squid' } }, actor, ctxAt(20), 20), true);
+  assert.equal(chargerShotFitsBody({ aimYaw: 0.70 / 20, aimPitch: 0, target: { form: 'squid' } }, actor, ctxAt(20), 20), false);
 });
 
-test('body gate: a squid miss below and to the side does not fit', () => {
+test('body gate: a squid miss below or above and to the side does not fit', () => {
   const actor = chargerActor();
-  // 8.8 m, 0.073 rad to the side and 0.052 rad low: the line passes under the sphere.
+  // 8.8 m, 0.073 rad to the side (0.642 m) and 0.052 rad low/high (0.458 m): outside the 0.68 m sphere.
   assert.equal(chargerShotFitsBody({ aimYaw: 0.073, aimPitch: -0.052, target: { form: 'squid' } }, actor, ctxAt(8.8), 8.8), false);
-  // Aimed high by the same amount the line crosses the sphere.
+  assert.equal(chargerShotFitsBody({ aimYaw: 0.073, aimPitch: 0.052, target: { form: 'squid' } }, actor, ctxAt(8.8), 8.8), false);
+  // Pure vertical offset of 0.052 rad (0.458 m) stays symmetrically inside the sphere.
   assert.equal(chargerShotFitsBody({ aimYaw: 0, aimPitch: 0.052, target: { form: 'squid' } }, actor, ctxAt(8.8), 8.8), true);
+  assert.equal(chargerShotFitsBody({ aimYaw: 0, aimPitch: -0.052, target: { form: 'squid' } }, actor, ctxAt(8.8), 8.8), true);
 });
 
 test('body gate: height difference does not change the side tolerance', () => {

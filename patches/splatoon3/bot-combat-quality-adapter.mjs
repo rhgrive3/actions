@@ -1,6 +1,6 @@
 // Bot combat quality (runtime/bot-combat-quality.mjs). Applied after the other
 // bots.js passes; every anchor is the final composed text.
-const IMPORT = "import { botNoteSighting, botTickAlert, botAlertPitch, botClearShot, botBlasterAimPoint, botFireReach, botStrafePlan, botCoverBomb, botTryQuickSub, botUtilitySub, botSubHoldStep } from '../../patches/splatoon3/runtime/bot-combat-quality.mjs';\n";
+const IMPORT = "import { botNoteSighting, botTickAlert, botAlertPitch, botClearShot, botBlasterAimPoint, botChargerSquidAimPoint, botFireReach, botStrafePlan, botCoverBomb, botTryQuickSub, botUtilitySub, botSubHoldStep } from '../../patches/splatoon3/runtime/bot-combat-quality.mjs';\n";
 export function adaptBotCombatQuality(rel, code, replaceOnce) {
   if (rel === 'src/game/weapons.js') {
     // This is the single paid dispatch for thrown AND placed subs. No
@@ -42,7 +42,7 @@ export function adaptBotCombatQuality(rel, code, replaceOnce) {
     '      this._perceive();\n      if (this.target && this.seeTimer >= 1.2 - 1e-9) botNoteSighting(this, this.target, G.time);\n    }\n', 'bot sighting record');
   code = replaceOnce(code,
     "      _v.set(t.pos.x + t.vel.x * lead, t.pos.y + (t.smoothY || 0) + (t.form === 'squid' ? 0.3 : 0.85), t.pos.z + t.vel.z * lead);\n",
-    "      _v.set(t.pos.x + t.vel.x * lead, t.pos.y + (t.smoothY || 0) + (t.form === 'squid' ? 0.3 : 0.85), t.pos.z + t.vel.z * lead);\n      botBlasterAimPoint(family, t, dist, range, _v);\n",
+    "      _v.set(t.pos.x + t.vel.x * lead, t.pos.y + (t.smoothY || 0) + (t.form === 'squid' ? 0.3 : 0.85), t.pos.z + t.vel.z * lead);\n      botBlasterAimPoint(family, t, dist, range, _v);\n      botChargerSquidAimPoint(family, t, _v);\n",
     'bot Blaster ground-burst aim');
   code = replaceOnce(code,
     '        if (this.strafeT <= 0) { this.strafeT = 0.6 + Math.random() * 1.2; this.strafe = Math.random() < 0.5 ? -1 : 1; this.strafeAmp = 0.5 + Math.random() * 0.5; }',

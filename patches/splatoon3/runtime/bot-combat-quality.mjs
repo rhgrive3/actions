@@ -80,6 +80,7 @@ export function botTryQuickSub(brain, world, delay) {
 export const BOT_COMBAT = Object.freeze({
   alertSeconds: 2.5, alertPitch: -0.12,
   blasterFeetAim: false, blasterDirectRange: 2.5, blasterFeetHeight: .1, blasterReachRadiusShare: .7, blasterDefaultRadius: 2.2,
+  chargerSquidAimHeight: 0.675,
   strafeMin: 1.0, strafeSpan: 1.2, strafeFlip: .35,
   coverBombMin: 4, coverBombMax: 13, coverBombLost: 1.4, coverBombChancePerSecond: .9, coverBombLift: .35,
 });
@@ -138,6 +139,13 @@ export function botBlasterAimPoint(family, target, dist, range, out, enabled = B
   if (!enabled || family !== 'blaster' || !target || !out) return false;
   if (dist <= BOT_COMBAT.blasterDirectRange || dist > range || target.form === 'squid' || target.grounded === false) return false;
   out.y = target.pos.y + BOT_COMBAT.blasterFeetHeight;
+  return true;
+}
+/** Charger squid aim point: aim at the squid hurt sphere's centre (feet + 0.675 m) instead of feet + 0.30 m. */
+export function botChargerSquidAimPoint(family, target, out) {
+  if (family !== 'charger' || target?.form !== 'squid' || !out || !Number.isFinite(target?.pos?.y)) return false;
+  const smoothY = Number.isFinite(target.smoothY) ? target.smoothY : 0;
+  out.y = target.pos.y + smoothY + BOT_COMBAT.chargerSquidAimHeight;
   return true;
 }
 export function botFireReach(family, range, w) {

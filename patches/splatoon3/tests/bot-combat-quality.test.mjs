@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { BOT_COMBAT, botNoteSighting, botTickAlert, botAlertPitch, botClearShot, botBlasterAimPoint, botFireReach, blasterRadius, botStrafePlan, botCoverBomb } from '../runtime/bot-combat-quality.mjs';
+import { BOT_COMBAT, botNoteSighting, botTickAlert, botAlertPitch, botClearShot, botBlasterAimPoint, botChargerSquidAimPoint, botFireReach, blasterRadius, botStrafePlan, botCoverBomb } from '../runtime/bot-combat-quality.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 
 test('alert keeps a painting Bot aim near the horizon for a few seconds after a sighting', () => {
@@ -40,6 +40,26 @@ test('Blaster feet aim is off by default (measured worse); its rule and the blas
   assert.ok(Math.abs(botFireReach('shooter', 10, catalog) - 10.8) < 1e-12);
 });
 
+test('Charger squid aim lifts to the squid hurt-sphere centre without affecting other families or kids', () => {
+  const squid = { pos: { x: 0, y: 2, z: 10 }, smoothY: 0.1, form: 'squid' };
+  const v = { y: 2.4 };
+  assert.equal(botChargerSquidAimPoint('charger', squid, v), true);
+  assert.ok(Math.abs(v.y - (2 + 0.1 + BOT_COMBAT.chargerSquidAimHeight)) < 1e-12);
+  for (const [family, target] of [
+    ['shooter', squid],
+    ['blaster', squid],
+    ['roller', squid],
+    ['stringer', squid],
+    ['splatana', squid],
+    ['charger', { ...squid, form: 'kid' }],
+    ['charger', { pos: { x: 0, y: NaN, z: 10 }, form: 'squid' }],
+  ]) {
+    const w = { y: 2.4 };
+    assert.equal(botChargerSquidAimPoint(family, target, w), false);
+    assert.equal(w.y, 2.4);
+  }
+});
+
 test('strafe keeps its direction for at least a second and flips only sometimes', () => {
   // each plan draws: duration, side (first time) or flip, amplitude
   const plan = (b, draws) => { let i = 0; botStrafePlan(b, () => draws[i++]); };
@@ -61,7 +81,7 @@ test('cover bomb only for a target that just broke line of sight at throwing dis
 
 test('composed bots.js wires each rule exactly once', () => {
   const code = adaptBuildSource('src/game/bots.js', fs.readFileSync(new URL('../../../inkwave-public/src/game/bots.js', import.meta.url), 'utf8'));
-  for (const call of ['botTickAlert(this, dt)', 'if (this.target && this.seeTimer >= 1.2 - 1e-9) botNoteSighting(this, this.target, G.time);', 'botBlasterAimPoint(family, t, dist, range, _v)', 'if (this.strafeT <= 0) botStrafePlan(this);',
+  for (const call of ['botTickAlert(this, dt)', 'if (this.target && this.seeTimer >= 1.2 - 1e-9) botNoteSighting(this, this.target, G.time);', 'botBlasterAimPoint(family, t, dist, range, _v)', 'botChargerSquidAimPoint(family, t, _v)', 'if (this.strafeT <= 0) botStrafePlan(this);',
     'botClearShot(this, family)', 'botFireReach(family, range, w)', 'botCoverBomb(this, a, dist, a.ink, selectedSubCost(a, SUB), dt)', 'wantPitch = botAlertPitch(this, wantPitch);'])
     assert.equal(code.split(call).length - 1, 1, call);
 });

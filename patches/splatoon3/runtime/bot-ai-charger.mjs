@@ -1927,10 +1927,10 @@ export const CHARGER_BODY_GATE_MAX_WAIT = 0.9;
 const CHARGER_BODY_GATE_LATERAL_SCALE = 0.85;
 
 // Hurt shapes measured from the target's feet (profile.json): kid capsule r .35,
-// height 1.65; squid sphere r .675 (centre .675). bots.js aims at feet+.85 (kid)
-// and feet+.30 (squid), so the aim point is not the squid sphere's centre.
+// height 1.65; squid sphere r .675 (centre .675). bots.js aims at feet+.85 (kid),
+// and botChargerSquidAimPoint lifts charger squid aim to the sphere centre (.675).
 const CHARGER_BODY_GATE_KID = { r: 0.35, h: 1.65, aimH: 0.85 };
-const CHARGER_BODY_GATE_SQUID = { r: 0.675, h: 1.35, aimH: 0.30 };
+const CHARGER_BODY_GATE_SQUID = { r: 0.675, h: 1.35, aimH: 0.675 };
 
 export function chargerShotFitsBody(brain, actor, ctx, dist) {
   const yawNow = Number.isFinite(brain?.aimYaw) ? brain.aimYaw : actor?.aimYaw;
