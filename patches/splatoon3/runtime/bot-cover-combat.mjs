@@ -30,12 +30,18 @@ import {
 } from './bot-cover-ballistics.mjs';
 import {
   evaluateElevationPosture,
-  selectTacticalRetreatGoal,
+  isSafeRetreatCover,
+  selectTacticalRetreatCandidates,
   clampCombatMoveClearance,
 } from './bot-cover-terrain.mjs';
 
 const _aimOut = { wantYaw: 0, wantPitch: 0 };
-const _retreatGoal = { x: 0, y: 0, z: 0 };
+const _retreatCandidates = [
+  { x: 0, y: 0, z: 0, score: -Infinity },
+  { x: 0, y: 0, z: 0, score: -Infinity },
+  { x: 0, y: 0, z: 0, score: -Infinity },
+  { x: 0, y: 0, z: 0, score: -Infinity },
+];
 const _peekOpts = {
   isRanked: false,
   turfPeekOnly: false,
@@ -128,6 +134,7 @@ export function botCoverReset(brain) {
   brain._terrainStrafeFlipCd = 0;
   brain._terrainFlipDecayTick = -1;
   brain._terrainLowProbeT = -9;
+  brain._retreatHoldingCover = false;
   brain._terrainLowBiasSide = 0;
   brain._wallHoldT = 0;
   brain._wallMissCd = 0;
@@ -191,14 +198,43 @@ export function botCoverTrackedTarget(brain, fallback) {
   return buildTrackedGhost(brain, brain._lastSeenGhost) || fallback;
 }
 
+export function botCoverHoldingSafeRetreat(brain, G, actor) {
+  if (!brain?._retreatHoldingCover) return false;
+  if (isSafeRetreatCover(brain, G, actor, brain._perception)) return true;
+  brain._retreatHoldingCover = false;
+  return false;
+}
+
 export function botCoverSelectRetreat(brain, G, actor) {
   if (!isEnabled('terrain') || !brain || !G || !actor) return false;
   const snap = brain._perception;
-  const found = selectTacticalRetreatGoal(brain, G, actor, snap, _retreatGoal);
-  if (!found || typeof brain._pathTo !== 'function') return false;
-  if (!brain._pathTo(_retreatGoal, 0.5)) return false;
-  brain.repath = 1.0;
-  return true;
+  // Already in safe own-ink cover and undisturbed: hold position to preserve fast squid healing
+  // instead of forcing a 3.5-9.5m repath every 1.0s.
+  if (isSafeRetreatCover(brain, G, actor, snap)) {
+    brain.path = null;
+    brain.repath = 0.25;
+    brain._retreatHoldingCover = true;
+    return true;
+  }
+  brain._retreatHoldingCover = false;
+  if (typeof brain._pathTo !== 'function') return false;
+  const primaryCount = selectTacticalRetreatCandidates(brain, G, actor, snap, _retreatCandidates, 4, false);
+  for (let i = 0; i < primaryCount; i++) {
+    if (brain._pathTo(_retreatCandidates[i], 0.5)) {
+      brain.repath = 1.0;
+      return true;
+    }
+  }
+  // Cornered fallback (e.g. trapped on enemy ink with rear/lateral sectors unnavigable):
+  // deterministically try forward-diagonal escape sectors.
+  const fallbackCount = selectTacticalRetreatCandidates(brain, G, actor, snap, _retreatCandidates, 3, true);
+  for (let i = 0; i < fallbackCount; i++) {
+    if (brain._pathTo(_retreatCandidates[i], 0.5)) {
+      brain.repath = 1.0;
+      return true;
+    }
+  }
+  return false;
 }
 
 export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantPitch, dist, range, isRanked) {
@@ -347,6 +383,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
       if (canSquidCancel) {
         it.fire = false;
         it.squid = true;
+        actor._s3BotChargeCancel = true;
       } else if ((brain._lobChargeHoldT ?? 0) < 0.75) {
         it.fire = true;
         brain._lobChargeHoldT = (brain._lobChargeHoldT || 0) + stepDt;
@@ -582,6 +619,7 @@ export function botCoverTailFireGuard(brain, G, actor, it, aimDist, dt = 1 / 60)
         if (brain._streamWallClipT >= 0.20) {
           if (actor.groundTeam === 1 && !actor.ground?.grate && !resolveTowerRider(G, actor, brain, false)) {
             it.squid = true;
+            actor._s3BotChargeCancel = true;
           }
           it.fire = false;
         }

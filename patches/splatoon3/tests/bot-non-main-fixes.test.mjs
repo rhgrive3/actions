@@ -328,11 +328,12 @@ test('B1-P0-4: buzzer-beater sub throw clears it.fire, and bots.js canClearFeet 
   assert.equal(actor.intent.sub, true, 'buzzer-beater sub should trigger');
   assert.equal(actor.intent.fire, false, 'buzzer-beater sub must clear intent.fire');
 
-  // Verify canClearFeet protection in composed bots.js
+  // Verify foot-paint protection in composed bots.js (delegated to botApplyFootPaint)
   const src = fs.readFileSync(new URL('../../../inkwave-public/src/game/bots.js', import.meta.url), 'utf8');
   const adapted = adaptBuildSource('src/game/bots.js', src);
-  assert.ok(adapted.includes('subCommitted'), 'bots.js canClearFeet must guard committed sub throws');
-  assert.ok(adapted.includes('this._coverBomb'), 'bots.js canClearFeet must guard committed cover-bomb holds');
+  assert.ok(adapted.includes('botApplyFootPaint('), 'bots.js must wire botApplyFootPaint');
+  const turfPaintSrc = fs.readFileSync(new URL('../runtime/bot-turf-paint.mjs', import.meta.url), 'utf8');
+  assert.ok(turfPaintSrc.includes('subCommitted') && turfPaintSrc.includes('brain._coverBomb'), 'botApplyFootPaint must guard committed sub and cover-bomb holds');
 });
 
 // ---------------------------------------------------------------------------

@@ -8571,6 +8571,25 @@ Kelpline keeps its direct Y=3.6 route, with a mirrored Y=4.8 option reconnecting
 - サブ: スプラッシュシールド、ラインマーカー、ポイントセンサー、ジャンプビーコン、トラップを Bot が使う（見えている相手と最後に見た位置だけを使う）。炭酸ボムは安全な時に溜めてから投げる。
 - 計測（1対1、相手 s3-shooter-quickmiddle、サブ・スペシャルなし、両陣営同じコード、シード 310001..317001、30ブキ×16試合）: 勝ち 220→217/480、K/D 0.92→0.90 で全体は差なし。良くなった例は `dualies` 3→9、`s3-roller-compact` 11→14、`s3-spinner-serein` 4→7。悪くなった例は `s3-roller-wide` 13→8、`s3-shelter-wide` 12→8（いずれも16試合で誤差の可能性）。スロッシャー無印は移動を持たせると 16→10 になり、外すと 15 に戻ったので外した。フルイドVのジャンプ縦撃ちは 4→1 で、外すと元と同じだったので外した。
 
+### 2026-12-16 Bot AI 10並列独立検証・最小修正・相互監査の統合結果（ブランチ `bot-ai-verified-fixes`）
+
+- **基準と前提**: BASE `01f87db871c84092cdf983c4f9da26b1970ed8fc`（`origin/main`、`#2143`/`#2144` マージ済み、`reference 11.3.0`）。`#2145`（`fix/critical-audit-bugs`）は未マージのまま分離し、重なり点のみ記録。物理・ダメージ・射程・インク消費・フレーム数・照準誤差・隠れた敵真値の参照は一切変更していない（合法な `intent` 入力のみ）。
+- **共通層（A〜E）**:
+  - **足元塗り・補給（A）**: `mode === 'refill'` の `_footPaint` 除外、チャージ・R-PEN 残弾・ストリーミング・サブ入力保護、ホクサイ/フィンセントの単発振り（0.933s→0.217s / 0.983s→0.633s）、パブロ `NoOpInkEffect` 筆移動維持、ローラー `rollHoldBroken` 復帰（ネイティブ `s3RollerAttack` 含む）。ローラー一律単発化はインク効率 2〜2.5 倍悪化のため不採用。
+  - **経路・撤退（B）**: 同一モード・同一ウェイポイント再経路時の `noProg`/`bestD`/`_trueStuckT` 保持、30/60/120Hz `stepDist` 補正（120Hz `noProg` 0.613→0.008）、`_tail` `trying` 整合、自インク安全遮蔽維持 `isSafeRetreatCover` と4候補フォールバック（隠蔽真値2世界不変）。
+  - **ネイティブ・落下防止・壁登り（C）**: 45°斜め移動は既修正。SP/SJ/スポーン/ヤグラ乗車時の早期リターン追加、`_edgeGuard` 0.35s 左右ヒステリシス（60Hz `-Z` 反転 10→0、落下 0）、`liveWallUnpainted` 上端クランプ＋`MAX_REPAINT_RETRIES` 1→2、ローラー/フデ壁塗り仰角先行（16/20→19/20）。
+  - **塗り・低インク（D）**: 低インク帯（`minPaintInk < inkFrac <= 0.18`）フルオートシューター/マニューバーのクールダウン潜伏振動解消（`postStabSquidInCd` 342→24、ボトル・L3/H3分離維持）、金網上 `botApplyRefillPuddle` 空撃ち抑止（2→0）。`aheadStats.n===0` 抑止は塗り悪化（-798）のため撤回。
+  - **カバー・変身（E）**: Anti-Jitter の `HIDE`/`PEEK_OUT`・被弾反転通過（13/26/53F→0F、`OPEN` 振動抑制維持）、壁クリップ時の `_s3BotChargeCancel` 1-shot 許可（R-PEN 装填保持 `retreat` 含む）と `_s3BotFormIntentBypass`（0.30s→0.08s）、`scoreCoverSpot` の武器別マズル高さ・マニューバー左手角クリップ検査追加。
+- **武器個別層（F〜H）**:
+  - **エクスプロッシャー（F）**: `#1431` 実マズル高（0.23〜0.45m）に合わせて `computeSlosherCombatPitch` の水平ピッチ節点のみ再校正。合成ヘッドレス実戦60Hz 4条件アブレーション（120試合）で BASE 0勝29敗1分（5/9/13m 0勝17敗1分、`belowFeet=0.428`）→ 角度単独 18勝12敗0分（`belowFeet=0.000`）、未知距離（3/7/11/15/19m・30試合）0勝30敗 → 22勝8敗。他スロッシャー5種は無変化。
+  - **シューター・マニューバー・ワイパー（G）**: 拡散悪化 >= 3.0° のシューター射撃中のみ被弾ホップ抑止、マニューバー左右スライド落下/壁検査＋安全時構え維持＋危険時離脱＋チェーン回避（レガシー `s3Turret` 含む）、ワイパー踏み込み斬り `LOCK_NO_MOVE_SMOOTHING`・`_slideSnap` 適用（180° dot -0.914→1.000）。ボトル長押し/単発は既修正。
+  - **スピナー・ブラスター・ローラー（H）**: スピナー `streaming` 自動イカ化抑止（6/6→0/18）、ブラスター実カタログ射程・S-BLAST92 ジャンプ射程・非ノヴァ6種移動AI適用、ローラー `WeaponWideSwingParam.InkConsume` 参照（下限 0.05）と `pending` 補給抑止。クーゲル遅延リチャージは既存テスト契約と衝突するため保留、スコープ `preBand` は既修正。
+- **サブ・SP・ガチ4ルール層（I〜J）**:
+  - **サブ・SP（I）**: ポイセン投擲角＋`revealedUntil` 重複抑止（0/9→5/9、中断時クリア）、シールド飛距離/安全着地、炭酸 `it.jump` 加速（60Hz 0.533/1.417s→0.233/0.617s）＋低HP即投げ、テイオウイカ 10.5WU＋安全方向離脱（240F→0F）、ハンコ迂回連打抑止（63F→0F）、カニタンク `Number.isFinite(s.fireStart)`＋球移動接近（0→608 dmg）。ジェットパックは既存テスト契約と衝突するため保留。
+  - **ガチ4ルール（J）**: ヤグラ上補給維持（2人乗車降り・柱周回保護）、ホコ移動時 `travelYaw`＋20F最短溜め/交戦・12m以上フルチャージ、アサリ防衛時 `ANCHOR_DEFEND` 優先、エリア `zoneThreatMask`＋主担当のみ塗り直し。
+- **検証結果**: `check-inkwave-patches.mjs --quick` OK、コア4本＋新規10本 123/123 PASS、既存 `bot*.test.mjs` 526 PASS / `ranked-*.test.mjs` 473 PASS / `local-quality`+`native-stages` Bot テスト 110 PASS・0 FAIL・5 SKIP、ビルド `_site` 起動予算 PASS（`coreModulePreloads: 131`, `initialJSBytes: 2040896 → 2041403` [+507B]）。
+- **未確認範囲**: 実ネイティブステージアセットでの挙動（実アセット不在により 5 件 SKIP）、Node 20+ Playwright ブラウザ実戦対戦 CLI（Node 18.20.4 環境制約により未実行）、Switch 本家実機・iPad 実機挙動。
+
 ## マニューバーとスピナーの射撃姿勢、塗り面積の得点換算（30681fb との比較）
 
 ### 参照映像と再現条件

@@ -14,7 +14,7 @@ import { getWeaponTurfOverride } from './bot-ai-weapon-turf-overrides.mjs';
 
 import { specialAllowsMain, specialAllowsSub } from './bot-special-movement.mjs';
 import { resolvePathStrafeScale } from './bot-turf-paint.mjs';
-import { LOCK_NO_ANTIJITTER, setCombatLock } from './bot-combat-locks.mjs';
+import { LOCK_NO_ANTIJITTER, LOCK_NO_MOVE_SMOOTHING, setCombatLock } from './bot-combat-locks.mjs';
 
 const HZ = 60;
 const EPS = 1e-6;
@@ -1208,9 +1208,10 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     // Disguise the lunge during early charge, then snap straight into aim direction (dot >= 0.95)
     // for the final ~5 frames so saberStepRequested() reliably triggers the 1-shot lunge!
     setMove2D(move, Math.sin(aimYawRef), Math.cos(aimYawRef));
-    // Consumed by botCoverPreTailClearance: the anti-jitter damper must not
-    // swap this snap for the previous heading.
+    // Consumed by botCoverPreTailClearance (anti-jitter) and _tail() (move smoothing):
+    // grounded step-lunge must reach dot >= 0.90 on the commit tick without slew lag.
     setCombatLock(brain, LOCK_NO_ANTIJITTER);
+    setCombatLock(brain, LOCK_NO_MOVE_SMOOTHING);
   } else {
     // Smooth proportional spacing instead of a hard mechanical staircase
     let fwd = clamp((dist - prefDist) / 2.6, -0.78, 0.70);
@@ -1258,6 +1259,8 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     // full 5-frame stick window so saberStepRequested() never misfires and adds 10-23F lunge lag.
     if (plan === 'charge_slash' && wr.charging && curCharge >= profile.stepSuppressCharge) {
       suppressForwardStep(move, aimYawRef, strafeSign);
+      setCombatLock(brain, LOCK_NO_ANTIJITTER);
+      setCombatLock(brain, LOCK_NO_MOVE_SMOOTHING);
     }
   }
 

@@ -127,6 +127,15 @@ function zonePaintOffset(zone, slotIdx, team, ctx, exclude = []) {
   return bestPos || center.slice();
 }
 
+function zoneNeedsRepaint(zoneCov, idx, team) {
+  const cov = zoneCov?.[idx];
+  if (!Array.isArray(cov)) return false;
+  const own = finite(cov[team], 0);
+  const enm = finite(cov[1 - team], 0);
+  if (own + enm <= 0) return false;
+  return enm >= 0.15 || own < 0.65;
+}
+
 function pickZonesIndex(zones, stateZones, zoneCov, team, slotIdx, role = null) {
   if (!zones.length) return 0;
   if (zones.length === 1) return 0;
@@ -146,7 +155,20 @@ function pickZonesIndex(zones, stateZones, zoneCov, team, slotIdx, role = null) 
     unowned.sort((a, b) => finite(zoneCov[a]?.[team], 0) - finite(zoneCov[b]?.[team], 0));
     return unowned[slotIdx % unowned.length];
   }
-  // Both owned: alternate by slotIdx to maintain both zones.
+  // Both owned: rotate the zone keeper to whichever owned zone needs repainting first.
+  if (role === 'OBJECTIVE_PRIMARY') {
+    let bestIdx = -1;
+    let bestUrgency = 0;
+    for (let i = 0; i < zones.length; i++) {
+      if (!zoneNeedsRepaint(zoneCov, i, team)) continue;
+      const own = finite(zoneCov[i]?.[team], 0);
+      const enm = finite(zoneCov[i]?.[1 - team], 0);
+      const urgency = enm * 1.35 + (1 - own);
+      if (urgency > bestUrgency) { bestUrgency = urgency; bestIdx = i; }
+    }
+    if (bestIdx >= 0) return bestIdx;
+  }
+  // Both owned & clean: alternate by slotIdx to maintain both zones.
   return slotIdx % zones.length;
 }
 
@@ -396,10 +418,11 @@ export function getZonesPlan(ctx) {
     }
     if (!pos) pos = posArray(baseGoal?.pos) || zoneCenter.slice();
     pushExclude(exclude, pos);
-    if (ownControlled) pos = zoneInspection(c, actor, pos, targetZone, false, exclude);
+    const repaintOwned = ownControlled && zoneNeedsRepaint(zoneCov, zIdx, team);
+    if (ownControlled && !repaintOwned) pos = zoneInspection(c, actor, pos, targetZone, false, exclude);
     const goal = {
       pos,
-      action: ownControlled && !focusMode ? 'defend' : 'paint',
+      action: ownControlled && !focusMode && !repaintOwned ? 'defend' : 'paint',
     };
     if (goal.action === 'paint' && targetZone) {
       goal.zoneCenter = zoneCenter.slice();

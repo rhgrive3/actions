@@ -67,6 +67,12 @@ export const FAMILY_MOVE_COMBAT_IDS = Object.freeze(new Set([
   's3-shelter-normal',
   's3-shelter-compact',
   's3-shelter-focus',
+  'blaster',
+  's3-blaster-long',
+  's3-blaster-lightshort',
+  's3-blaster-light',
+  's3-blaster-lightlong',
+  's3-blaster-precision',
 ]));
 
 // Real full-charge reach (m) for target chargers (compensates bots.js rangeMax * 0.9 truncation).
@@ -80,6 +86,25 @@ const LONG_CHARGER_V2_IDS = Object.freeze(new Set([
 ]));
 
 const STRONG_FAMILIES = new Set(['shooter', 'dualies']);
+
+/**
+ * Suppress random hit-hop while actively firing a shooter whose airborne spread
+ * (Jump_DegSwerve) is materially worse than its grounded spread (Stand_DegSwerve).
+ * Preserves hit-hop when not firing (evasion/approach/reload), for zero/low
+ * jump-bloom shooters (Splash-o-matic, H-3, Squeezer tap, Jr, Aerospray), and
+ * for all non-shooter families.
+ */
+export function botShooterHitHopBlocked(w, it, enemyVisible) {
+  if (!w || !it?.fire || !enemyVisible || it.sub || it.special) return false;
+  const rec = w.catalogRecord;
+  const isShooter = rec ? rec.family === 'shooter' : (w.behaviorKind || w.kind) === 'shooter';
+  if (!isShooter) return false;
+  const wp = rec?.parameters?.WeaponParam;
+  if (!wp) return true;
+  const stand = Number.isFinite(wp.Stand_DegSwerve) ? wp.Stand_DegSwerve : 0;
+  const jump = Number.isFinite(wp.Jump_DegSwerve) ? wp.Jump_DegSwerve : stand;
+  return jump - stand >= 3.0;
+}
 
 /**
  * Isolated common-retreat guard for Target-18 and Swarm-2 weak weapons:
@@ -353,7 +378,7 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
         : 0);
   const canHoldHighGround =
     dyVal <= -0.9 &&
-    (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer' ||
+    (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer' || rawFamily === 'blaster' ||
      w?.id === 's3-slosher-washtub' || w?.id === 's3-shooter-heavy');
   const allowElevationOverride = Math.abs(dyVal) < 0.9 || canHoldHighGround;
   // Anchor chargers watching a lane (target just broke LOS) own their movement so

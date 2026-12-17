@@ -753,14 +753,23 @@ export function getClamsPlan(ctx) {
     focusMode = true;
     if (needDefense) {
       // Only assignable bots consume role slots; human teammates cannot fill them.
-      const nAllies = (ctx.allies || allies || []).length;
-      const attackCount = nAllies >= 2 ? Math.min(3, nAllies - 1) : Math.min(3, nAllies || 1);
-      slots = [];
-      for (let i = 0; i < attackCount; i++) {
-        slots.push({ role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: i });
-      }
-      if (nAllies >= 2) {
-        slots.push({ role: ROLES.ANCHOR_DEFEND, tag: 'clam-defend', slotIndex: slots.length });
+      const assignable = ctx.allies || allies || [];
+      const nAllies = assignable.length;
+      if (nAllies === 1) {
+        const soloInv = inventories[actorId(assignable[0])];
+        const soloCanScore = Boolean(soloInv?.power || finite(soloInv?.small, 0) > 0);
+        slots = [soloCanScore
+          ? { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: 0 }
+          : { role: ROLES.ANCHOR_DEFEND, tag: 'clam-defend', slotIndex: 0 }];
+      } else {
+        const attackCount = nAllies >= 2 ? Math.min(3, nAllies - 1) : 1;
+        slots = [];
+        for (let i = 0; i < attackCount; i++) {
+          slots.push({ role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-dunk', slotIndex: i });
+        }
+        if (nAllies >= 2) {
+          slots.push({ role: ROLES.ANCHOR_DEFEND, tag: 'clam-defend', slotIndex: slots.length });
+        }
       }
     } else {
       slots = [
@@ -773,8 +782,8 @@ export function getClamsPlan(ctx) {
   } else if (needDefense) {
     focusMode = defenseUrgent;
     slots = [
-      { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-attack', slotIndex: 0 },
-      { role: ROLES.ANCHOR_DEFEND, tag: 'clam-defend', slotIndex: 1 },
+      { role: ROLES.ANCHOR_DEFEND, tag: 'clam-defend', slotIndex: 0 },
+      { role: ROLES.OBJECTIVE_PRIMARY, tag: 'clam-attack', slotIndex: 1 },
       { role: ROLES.VANGUARD_ESCORT, tag: 'clam-intercept', slotIndex: 2 },
       { role: ROLES.FLANK_PRESSURE, tag: 'clam-flank-collect', slotIndex: 3 },
     ];

@@ -1319,10 +1319,13 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjuste
 
   // Never suppress intentional PEEK_OUT / HIDE state transitions or active wall/corner escapes
   const cs = brain._coverState;
+  const coverMoveTransition = Boolean(
+    cs && (cs.state === 'HIDE' || cs.state === 'PEEK_OUT') && Number.isFinite(cs.stateT) && cs.stateT <= dt * 1.5
+  );
   const coverJustTransitioned = Boolean(
     cs?.justTransitioned || (cs && cs.state !== 'OPEN' && Number.isFinite(cs.stateT) && cs.stateT <= dt * 1.5)
   );
-  if (wallAdjusted || (brain._wallHoldT || 0) > 0 || cs?.justTransitioned || (coverJustTransitioned && st.dwellT >= 0.35)) {
+  if (wallAdjusted || (brain._wallHoldT || 0) > 0 || cs?.justTransitioned || coverMoveTransition || (coverJustTransitioned && st.dwellT >= 0.35)) {
     st.hasPrev = true;
     st.dirX = nx;
     st.dirZ = nz;

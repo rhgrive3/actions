@@ -15,7 +15,7 @@ const TOTAL_CLIMB_TIMEOUT = 4.6;
 const CLIMB_STALL_TIMEOUT = 1.2;
 const MANTLE_TIMEOUT = 0.75;
 const BLACKLIST_DURATION = 8.0;
-const MAX_REPAINT_RETRIES = 1;
+const MAX_REPAINT_RETRIES = 2;
 
 const _indexCache = new WeakMap();
 
@@ -453,15 +453,19 @@ function findFirstUnpaintedSample(edge, paint, team, minY = -Infinity) {
 }
 
 function liveWallUnpainted(actor, edge, G, PLAYER) {
+  if (actor.pos.y >= edge.upper[1] - 0.45) return null;
   const radius = Number.isFinite(PLAYER?.radius) ? PLAYER.radius : 0.38;
   const own = actor.team + 1;
   _sInto.set(-edge.normal[0], 0, -edge.normal[2]);
   for (let k = 0; k < 2; k++) {
     const lift = k === 0 ? 0.3 : 0.85;
-    _sOrigin.set(actor.pos.x, actor.pos.y + lift, actor.pos.z);
+    const probeY = actor.pos.y + lift;
+    if (probeY > edge.upper[1] - 0.06) continue;
+    _sOrigin.set(actor.pos.x, probeY, actor.pos.z);
     G.physics.raycast(_sOrigin, _sInto, radius + 0.45, _sHit, false);
     if (_sHit.hit && _sHit.face >= 0 && Math.abs(_sHit.normal.y) < 0.25
-      && _sHit.point.y <= edge.upper[1] + 0.05
+      && _sHit.point.y <= edge.upper[1] - 0.06
+      && isClimbableWallFace(G.level, _sHit.block, _sHit.face, false)
       && G.paint.sample(_sHit.face, _sHit.u, _sHit.v) !== own) {
       return { point: [_sHit.point.x, _sHit.point.y, _sHit.point.z], face: _sHit.face, u: _sHit.u, v: _sHit.v };
     }
@@ -810,7 +814,9 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
     const az = missing.point[2] - a.pos.z;
     const flat = Math.hypot(ax, az);
     const targetYaw = Math.atan2(ax, az);
-    const targetPitch = clamp(Math.atan2(ay, Math.max(0.25, flat)), -0.6, 0.92);
+    const fam = behaviorFamily(a.weapon);
+    const pitchLead = (fam === 'roller' || fam === 'brush') && ay > 0.35 ? clamp(flat * 0.055, 0, 0.16) : 0;
+    const targetPitch = clamp(Math.atan2(ay, Math.max(0.25, flat)) + pitchLead, -0.6, 0.98);
     const maxStep = 8.0 * safeDt;
     brain.aimYaw = turnAngle(Number.isFinite(brain.aimYaw) ? brain.aimYaw : a.yaw, targetYaw, maxStep);
     brain.aimPitch = turnAngle(Number.isFinite(brain.aimPitch) ? brain.aimPitch : 0, targetPitch, maxStep);

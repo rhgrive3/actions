@@ -10,6 +10,23 @@ const CACHE_TTL = 0.08;
 const CACHE_POS_SQ = 0.35 * 0.35;
 const _rushEnd = { x: 0, y: 0, z: 0 };
 const _facing = { x: 0, y: 0, z: 0 };
+const _safeDir = { x: 0, y: 0, z: 0 };
+const _safePt = { x: 0, y: 0, z: 0 };
+const KRAKEN_ESCAPE_ANGLES = Object.freeze([Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2, 3 * Math.PI / 4, -3 * Math.PI / 4, Math.PI]);
+function findSafeKrakenPoint(ctx, length = 11) {
+  const baseYaw = Number.isFinite(ctx.actor.aimYaw) ? ctx.actor.aimYaw : (Number.isFinite(ctx.actor.yaw) ? ctx.actor.yaw : 0);
+  for (let i = 0; i < KRAKEN_ESCAPE_ANGLES.length; i++) {
+    const yaw = baseYaw + KRAKEN_ESCAPE_ANGLES[i];
+    _safeDir.x = Math.sin(yaw); _safeDir.y = 0; _safeDir.z = Math.cos(yaw);
+    if (safeRush(ctx, _safeDir, length)) {
+      _safePt.x = ctx.actor.pos.x + _safeDir.x * 8;
+      _safePt.y = ctx.actor.pos.y;
+      _safePt.z = ctx.actor.pos.z + _safeDir.z * 8;
+      return _safePt;
+    }
+  }
+  return null;
+}
 const stop = ctx => ctx.move?.set?.(0, 0, 0);
 const seen = ctx => !!(ctx.enemy?.alive && ctx.enemy.team !== ctx.actor.team && ctx.visible);
 const finiteDir = d => !!d && Number.isFinite(d.x) && Number.isFinite(d.z);
@@ -78,14 +95,14 @@ function facing(ctx) {
 }
 // No visible target: chase the last-seen point briefly, then keep moving on
 // the brain's own navigation (objective / ink) instead of idling in place.
-function roam(ctx, scale = 1) {
+function roam(ctx, scale = 1, keepAim = false) {
   const point = recentSighting(ctx, 2.5);
   if (point && Math.hypot(point.x - ctx.actor.pos.x, point.z - ctx.actor.pos.z) > 1.5 &&
       Math.abs(point.y - ctx.actor.pos.y) <= 2 && ctx.moveToward(point, scale)) {
-    ctx.aimAt(point, { height: .7 });
+    if (!keepAim) ctx.aimAt(point, { height: .7 });
     return true;
   }
-  return !!followNav(ctx, scale);
+  return !!followNav(ctx, scale, { steerLook: !keepAim });
 }
 function activate(ctx) {
   quiet(ctx); stop(ctx); ctx.intent.special = true;
@@ -118,7 +135,7 @@ function kraken(ctx) {
   if (target) aimEnemy(ctx, .12);
   if (st.phase === 'charge') {
     const ready = Number.isFinite(st.chargeT) && st.chargeT + EPS >= KRAKEN_MOVEMENT.chargeTime;
-    const rushSafe = ready ? safeRush(ctx, facing(ctx), 12) : safeRush(ctx, facing(ctx), 1.5);
+    const rushSafe = ready ? safeRush(ctx, facing(ctx), 11) : safeRush(ctx, facing(ctx), 10.5);
     const clear = chargeTarget && ctx.isAimed(.12) && rushSafe;
     if (!ready) {
       memory.krakenHoldLost = 0;
@@ -140,6 +157,20 @@ function kraken(ctx) {
     if (rushSafe && remaining(ctx, st) > KRAKEN_MOVEMENT.dashTime + .15) {
       memory.krakenHoldLost = 0;
       intent.fire = false;
+    } else if (remaining(ctx, st) > KRAKEN_MOVEMENT.dashTime + .15) {
+      // Never force-dash into an unsafe heading; turn toward a verified safe direction first.
+      const escapePt = findSafeKrakenPoint(ctx, 11);
+      if (escapePt) {
+        ctx.aimAt(escapePt, { height: .7 });
+        if (ctx.isAimed(.18) && safeRush(ctx, facing(ctx), 11)) {
+          memory.krakenHoldLost = 0;
+          intent.fire = false;
+          return;
+        }
+      }
+      intent.fire = true;
+      if (target) { if (!ctx.moveToward(ctx.enemy.pos, .7)) strafe(ctx, ctx.enemy.pos, .7); }
+      else roam(ctx, .9, Boolean(escapePt));
     } else {
       intent.fire = true;
       if (target) { if (!ctx.moveToward(ctx.enemy.pos, .7)) strafe(ctx, ctx.enemy.pos, .7); }
@@ -239,11 +270,38 @@ function aimStampThrow(ctx, state) {
   ctx.aimAt(point);
   return valid && ctx.isAimed(.065);
 }
+const _detourPt = { x: 0, y: 0, z: 0 };
+function stampDetour(ctx, scale = 1) {
+  const { actor, move, memory, enemy } = ctx;
+  if (!move?.set || !enemy?.pos || typeof ctx.safePath !== 'function') return strafe(ctx, enemy?.pos, scale);
+  const dx = enemy.pos.x - actor.pos.x, dz = enemy.pos.z - actor.pos.z;
+  const len = Math.hypot(dx, dz);
+  if (!(len > 1e-4)) return strafe(ctx, enemy.pos, scale);
+  const ux = dx / len, uz = dz / len;
+  const pref = memory.stampDetourSide || memory.strafeSide || ((actor.slot & 1) ? -1 : 1);
+  // Try pure tangent first, then slightly backed-off tangent so moving laterally around a wide wall does not curve back into the wall.
+  for (const side of [pref, -pref]) {
+    for (const back of [0, 0.45]) {
+      const rx = -uz * side - ux * back, rz = ux * side - uz * back;
+      const rl = Math.hypot(rx, rz);
+      if (!(rl > 1e-4)) continue;
+      const nx = rx / rl, nz = rz / rl;
+      _detourPt.x = actor.pos.x + nx * 2.2; _detourPt.y = actor.pos.y; _detourPt.z = actor.pos.z + nz * 2.2;
+      if (ctx.safePath(_detourPt, 1.5, .45, .85)) {
+        memory.stampDetourSide = side;
+        move.set(nx * scale, 0, nz * scale);
+        return true;
+      }
+    }
+  }
+  return strafe(ctx, enemy.pos, scale);
+}
 function stamp(ctx, turfHint) {
   const { actor, intent, memory } = ctx;
   const st = actor._s3AllSpecialState;
   const target = seen(ctx) && Math.abs(ctx.height) <= 3;
   if (!ctx.state) {
+    memory.stampDetourT = 0; memory.stampDetourSide = 0;
     // Ultra Stamp is a close-range push: activate when the hammer can reach
     // the target on foot, not at throwing range (the bot then only threw).
     if (target && ctx.distance <= 11 && Math.abs(ctx.height) <= 1.2 && actor.grounded &&
@@ -275,9 +333,9 @@ function stamp(ctx, turfHint) {
       }
       intent.sub = true; roam(ctx, .6); return;
     }
-    // Keep stamping forward on the way back to the fight instead of
-    // standing still with the hammer raised.
-    if (roam(ctx) && !ctx.brain?._nearWater?.(actor, 1.5)) intent.fire = true;
+    // Keep stamping forward on the way back to the fight when clear ahead,
+    // without driving into an immediate wall.
+    if (roam(ctx) && !ctx.brain?._nearWater?.(actor, 1.5) && safeRush(ctx, facing(ctx), 2.0, .5, .45)) intent.fire = true;
     return;
   }
   const throwRange = ctx.distance >= 3 && ctx.distance <= 24 && Math.abs(ctx.height) <= 3;
@@ -322,8 +380,12 @@ function stamp(ctx, turfHint) {
     return;
   }
   if (!aimed) {
-    if (st.stampHolding && !shouldThrow && !ctx.brain?._nearWater?.(actor, 1.5)) intent.fire = true;
-    if (!ctx.moveToward(ctx.enemy.pos, .8) && !strafe(ctx, ctx.enemy.pos, .8)) roam(ctx, .8);
+    const canFwd = ctx.moveToward(ctx.enemy.pos, .8);
+    if (canFwd && st.stampHolding && !shouldThrow && !ctx.brain?._nearWater?.(actor, 1.5)) intent.fire = true;
+    else if (!canFwd) {
+      intent.fire = false;
+      if (!stampDetour(ctx, .9)) roam(ctx, .8);
+    }
     return;
   }
   const stampSafe = !ctx.brain?._nearWater?.(actor, 1.5);
@@ -332,14 +394,19 @@ function stamp(ctx, turfHint) {
     if (!strafe(ctx, ctx.enemy.pos, .8)) roam(ctx, .8);
     return;
   }
+  if (memory.stampDetourT > 0) {
+    memory.stampDetourT = Math.max(0, memory.stampDetourT - ctx.dt);
+    if (ctx.safePath(ctx.enemy.pos, Math.min(ctx.distance, 3.2), .45, .85)) memory.stampDetourT = 0;
+  }
   if (ctx.distance <= 2.4 && Math.abs(ctx.height) <= 2.5) {
+    memory.stampDetourT = 0;
     intent.fire = true; hop(ctx, .6);
-  } else if (ctx.moveToward(ctx.enemy.pos)) {
-    intent.fire = true;
-  } else if (strafe(ctx, ctx.enemy.pos, .8)) {
+  } else if (!(memory.stampDetourT > 0) && ctx.moveToward(ctx.enemy.pos)) {
     intent.fire = true;
   } else {
-    roam(ctx, .8);
+    intent.fire = false;
+    if (!(memory.stampDetourT > 0)) memory.stampDetourT = .75;
+    if (!stampDetour(ctx, 1)) roam(ctx, .8);
   }
 }
 function reefBrakeDistance(raw) {

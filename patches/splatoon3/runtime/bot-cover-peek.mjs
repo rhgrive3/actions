@@ -200,11 +200,26 @@ export function scoreCoverSpot(G, actor, threatPos, px, py, pz, isHide, edgeDama
       // Eye LOS
       _probeA.x = px; _probeA.y = gy + EYE_HEIGHT; _probeA.z = pz;
       if (!physics.los(_probeA, _probeB)) return -Infinity;
+      // Weapon-aware muzzle height (matching bot-cover-ballistics / authored aim poses) + Dualies left-hand clearance
+      const wFam = actor.weapon?.catalogRecord?.family || (actor.weapon?.id === 'dualies' ? 'dualies' : actor.weapon?.id === 'splatling' ? 'splatling' : actor.weapon?.id === 'charger' ? 'charger' : actor.weapon?.id === 'shooter' ? 'shooter' : '');
+      const muzzleH = Number.isFinite(opts?.profile?.muzzleY) ? opts.profile.muzzleY
+        : wFam === 'splatling' ? 0.79
+        : wFam === 'dualies' ? 0.74
+        : wFam === 'stringer' ? 0.79
+        : wFam === 'shooter' ? 0.92
+        : wFam === 'charger' ? 0.97
+        : MUZZLE_HEIGHT;
       // Right-hand muzzle LOS
       _probeA.x = px + rx * MUZZLE_RIGHT_OFFSET + tx * 0.28;
-      _probeA.y = gy + MUZZLE_HEIGHT;
+      _probeA.y = gy + muzzleH;
       _probeA.z = pz + rz * MUZZLE_RIGHT_OFFSET + tz * 0.28;
       if (!physics.los(_probeA, _probeB)) return -Infinity;
+      if (wFam === 'dualies') {
+        _probeA.x = px - rx * 0.18 + tx * 0.28;
+        _probeA.y = gy + muzzleH;
+        _probeA.z = pz - rz * 0.18 + tz * 0.28;
+        if (!physics.los(_probeA, _probeB)) return -Infinity;
+      }
     }
   }
 
@@ -509,6 +524,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   st.suppressFire = false;
   st.forceSquid = false;
   st.justTransitioned = false;
+  let edgeFlipped = false;
 
   if (profile?.family === 'brush' || profile?.family === 'splatana') {
     resetToOpen(st);
@@ -605,7 +621,14 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
           } else {
             it.fire = false;
             st.suppressFire = true;
-            if (actor.groundTeam === 1) { it.squid = true; st.forceSquid = true; }
+            if (actor.groundTeam === 1) {
+              it.squid = true;
+              st.forceSquid = true;
+              if (canSquidCancel) {
+                if (charging) actor._s3BotChargeCancel = true;
+                else actor._s3BotFormIntentBypass = true;
+              }
+            }
           }
         }
       } else if (shotBlocked || (needPeekOut && isLobOrBrawl)) {
@@ -670,6 +693,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
       st.damagedEdgeSide = st.edgeSide;
       st.damagedEdgeT = 2.4;
       st.edgeSide = -st.edgeSide;
+      edgeFlipped = true;
       if (st.occluderBlock >= 0) {
         selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts);
       }
@@ -717,6 +741,10 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
           if (actor.groundTeam === 1) {
             it.squid = true;
             st.forceSquid = true;
+            if (canSquidCancel) {
+              if (charging) actor._s3BotChargeCancel = true;
+              else actor._s3BotFormIntentBypass = true;
+            }
           }
         }
       }
@@ -735,6 +763,7 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         st.edgeSide = -st.edgeSide;
         if (selectPeekEdge(st, G, actor, threatPos, st.occluderBlock, st.edgeSide, opts)) {
           st.stateT = 0;
+          edgeFlipped = true;
           steerToward(move, actor, st.peekX, st.peekZ, 0.20);
           if (it && chargeHoldProtected) it.fire = true;
         } else {
@@ -788,7 +817,11 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
         if (it && !chargeProtected) {
           it.fire = false;
           st.suppressFire = true;
-          if (!isCharge && actor.groundTeam === 1) { it.squid = true; st.forceSquid = true; }
+          if (!isCharge && actor.groundTeam === 1) {
+            it.squid = true;
+            st.forceSquid = true;
+            if (!actor.ground?.grate && !opts?.isTowerRider) actor._s3BotFormIntentBypass = true;
+          }
         }
       } else {
         resetToOpen(st);
@@ -819,7 +852,8 @@ export function evaluateCoverPeek(brain, G, actor, dt, move, it, snap, profile =
   }
 
   // ---------------- Ranked Duel Lock (strictly bounded) ----------------
-  st.justTransitioned = st.state !== prevState && prevStateT >= 0.55;
+  const enteredCoverMove = st.state !== prevState && (st.state === 'HIDE' || st.state === 'PEEK_OUT');
+  st.justTransitioned = edgeFlipped || enteredCoverMove || (st.state !== prevState && prevStateT >= 0.55);
   const inCoverTransition = st.state === 'HIDE' || st.state === 'PEEK_OUT';
   if (inCoverTransition) {
     st.lockT += step;

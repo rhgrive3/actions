@@ -54,7 +54,7 @@ import { installSplatanaWavePresentation } from './splatana-wave-presentation.mj
 import { installCatalogPoseBirth } from './catalog-pose-birth.mjs';
 import { addedFamilySplash, brellaSplashPlan, collectBrellaSplashes } from './added-family-paint.mjs';
 import { paintDualiesSlide } from './dualies-slide-paint.mjs';
-import { catalogDualiesTurret, writeCatalogDualiesVelocity } from './catalog-dualies-motion.mjs';
+import { CATALOG_DUALIES_DEFAULT_MOVE_DIST, catalogDualiesTurret, writeCatalogDualiesVelocity } from './catalog-dualies-motion.mjs';
 import { saberSlashShape, saberSlashContactBasis, saberSlashWallContactBasis, placeSaberSlash } from './saber-melee.mjs';
 import { recordSaberStick, saberStepRequested, createSaberStep, saberStepSpeed } from './saber-step.mjs';
 import { encodeSaberSwingVisual, decodeSaberSwingVisual } from './saber-presentation.mjs';
@@ -2318,7 +2318,8 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     slidePaint(r,s,true);
     const duration=finite(t.MoveFrame,12)/HZ,direction=move.clone().setY(0).normalize(),startup=Math.max(0,finite(t.ChargeFrame,0))/HZ;
     s.slip=null;s.turretHeld=false;
-    s.roll={remaining:duration,t:0,dur:duration,distance:finite(t.MoveDist,5),speed:finite(t.MoveDist,5)/duration,
+    const moveDist=finite(t.MoveDist,CATALOG_DUALIES_DEFAULT_MOVE_DIST);
+    s.roll={remaining:duration,t:0,dur:duration,distance:moveDist,speed:moveDist/duration,
       kd:a.grounded?t.MoveStepKd:t.MoveStepKd_Air,direction,paintStart:a.pos.clone(),startup,startupDur:startup,
       token:this.s3CatalogDodgeSequence=(this.s3CatalogDodgeSequence||0)+1};s.rolls++;
     s.slideRunner={a,dodge:s.roll,_dodgeDir:direction};

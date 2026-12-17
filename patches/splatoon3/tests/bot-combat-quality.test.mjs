@@ -53,7 +53,7 @@ test('cover bomb only for a target that just broke line of sight at throwing dis
   const actor = { grounded: true };
   const base = () => ({ bombCd: 0, seeTimer: 0, target: {}, lostTimer: .5 });
   assert.equal(botCoverBomb(base(), actor, 8, 100, 70, 1, () => 0), BOT_COMBAT.coverBombLift);
-  for (const [patch, dist, ink] of [[{ seeTimer: .5 }, 8, 100], [{ lostTimer: 2 }, 8, 100], [{ bombCd: 1 }, 8, 100], [{}, 2, 100], [{}, 20, 100], [{}, 8, 60]])
+  for (const [patch, dist, ink] of [[{ seeTimer: 1.1 }, 8, 100], [{ lostTimer: 2 }, 8, 100], [{ bombCd: 1 }, 8, 100], [{}, 2, 100], [{}, 20, 100], [{}, 8, 60]])
     assert.equal(botCoverBomb({ ...base(), ...patch }, actor, dist, ink, 70, 1, () => 0), 0);
   const b = base(); botCoverBomb(b, actor, 8, 100, 70, 1, () => 0);
   assert.equal(b._bombAim, true); assert.ok(b.bombCd >= 5);

@@ -216,8 +216,14 @@ export function applyShooterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   const minInk = Number.isFinite(profile?.minPaintInk) ? profile.minPaintInk : 0.10;
 
   if (!profile?.isTrackBCatalog) {
-    if (validated && ctx?.wantPaintNow && (wr?.cooldown || 0) <= 1e-6) {
-      it.fire = true;
+    if (validated && ctx?.wantPaintNow) {
+      if ((wr?.cooldown || 0) <= 1e-6) {
+        it.fire = true;
+        it.squid = false;
+      } else if (inkFrac > minInk) {
+        it.squid = false;
+        if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+      }
     }
     return null;
   }
@@ -262,9 +268,14 @@ export function applyShooterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     return null;
   }
 
-  if (validated && ctx?.wantPaintNow && inkFrac > minInk && (profile?.continuousHold || (wr?.cooldown || 0) <= 1e-6)) {
-    it.fire = true;
-    it.squid = false;
+  if (validated && ctx?.wantPaintNow && inkFrac > minInk) {
+    if (profile?.continuousHold || (wr?.cooldown || 0) <= 1e-6) {
+      it.fire = true;
+      it.squid = false;
+    } else {
+      it.squid = false;
+      if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+    }
   }
   return null;
 }
@@ -290,8 +301,14 @@ export function applyDualiesTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   }
 
   if (!profile?.isTrackBCatalog) {
-    if (validated && ctx?.wantPaintNow && (wr?.cooldown || 0) <= 1e-6) {
-      it.fire = true;
+    if (validated && ctx?.wantPaintNow) {
+      if ((wr?.cooldown || 0) <= 1e-6) {
+        it.fire = true;
+        it.squid = false;
+      } else if (inkFrac > minInk) {
+        it.squid = false;
+        if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+      }
     }
     return null;
   }
@@ -372,8 +389,14 @@ export function applyDualiesTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   // handler, continuousHold weapons keep ZR held between shots instead of
   // pulsing it off whenever the runner's cooldown is non-zero.
   it.jump = false;
-  if (validated && ctx?.wantPaintNow && inkFrac > minInk && (profile?.continuousHold || (wr?.cooldown || 0) <= 1e-6)) {
-    it.fire = true;
+  if (validated && ctx?.wantPaintNow && inkFrac > minInk) {
+    if (profile?.continuousHold || (wr?.cooldown || 0) <= 1e-6) {
+      it.fire = true;
+      it.squid = false;
+    } else {
+      it.squid = false;
+      if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+    }
   }
   return null;
 }
