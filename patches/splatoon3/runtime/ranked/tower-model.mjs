@@ -1,18 +1,22 @@
 // Static presentation only: the existing deck, paint face, route and colliders
 // remain owned by RankedWorld. No actor, rule state or per-frame allocation.
-// Silhouette reference: Splatoon 3 Tower Control vehicle (chassis, corner guards,
-// hazard stripe band, undercarriage rail truck, grounded bolted mast, open crown).
+// Silhouette reference: Splatoon 3 Tower Control (wide overhanging perforated
+// metal grate rim with 4 bright silver chamfered corner caps & underside
+// diagonal struts, deeply inset neutral slate pedestal with bright white
+// segmented upward-arrow panels, undercarriage rail bogie, and thick bright
+// matte cool-grey cylindrical pole with off-white base collar & open dark
+// pyramid antenna frame).
 export function createTowerModel(THREE, halfWidth, halfLength) {
   const positions = [], normals = [], colors = [];
-  const dark = new THREE.Color(0x23282a);
-  const chassis = new THREE.Color(0x31373a);
-  const column = new THREE.Color(0x4c5446);
-  const rim = new THREE.Color(0x5c6669);
-  const steel = new THREE.Color(0x788286);
-  const white = new THREE.Color(0xe6ede8);
-  const yellow = new THREE.Color(0xf2c511);
-  const black = new THREE.Color(0x191b1d);
-  const beacon = new THREE.Color(0xffd645);
+  const brightCap = new THREE.Color(0xe2e8ed);
+  const silverRim = new THREE.Color(0xc2ccd4);
+  const poleLight = new THREE.Color(0xb4bec6);
+  const poleBody = new THREE.Color(0x9ea8b0);
+  const pedPanel = new THREE.Color(0x68737d);
+  const grateVoid = new THREE.Color(0x3e4750);
+  const darkSteel = new THREE.Color(0x2d343b);
+  const arrowWhite = new THREE.Color(0xf4f8fc);
+  const apexAccent = new THREE.Color(0x2ce6d8);
 
   function append(geometry, tint) {
     const g = geometry.index ? geometry.toNonIndexed() : geometry;
@@ -29,134 +33,190 @@ export function createTowerModel(THREE, halfWidth, halfLength) {
     const g = new THREE.BoxGeometry(sx, sy, sz);
     g.translate(x, y, z); append(g, tint);
   }
-  function bar(a, b, radius, tint) {
+  function cyl(x, y, z, rTop, rBot, h, segs, tint) {
+    const g = new THREE.CylinderGeometry(rTop, rBot, h, segs);
+    g.translate(x, y, z); append(g, tint);
+  }
+  function tri(a, b, c, tint) {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len; ny /= len; nz /= len;
+    for (const pt of [a, b, c]) {
+      positions.push(pt[0], pt[1], pt[2]);
+      normals.push(nx, ny, nz);
+      colors.push(tint.r, tint.g, tint.b);
+    }
+  }
+  function quad(a, b, c, d, tint) {
+    tri(a, b, c, tint);
+    tri(a, c, d, tint);
+  }
+  function bar(a, b, radius, tint, radialSegments = 4) {
     const start = new THREE.Vector3(...a), end = new THREE.Vector3(...b);
     const direction = end.clone().sub(start);
     const len = direction.length();
     if (!(len > 1e-6)) return;
-    const g = new THREE.CylinderGeometry(radius, radius, len, 6);
+    const g = new THREE.CylinderGeometry(radius, radius, len, radialSegments);
     g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize()));
     g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
     append(g, tint);
   }
 
-  // Scale mast slightly on compact native towers (halfWidth < 1.1) so the deck
-  // remains walkable while preserving the exact pole footprint bound (<= 0.28).
+  // Scale mast slightly on compact native towers (halfWidth < 1.1) while keeping |x|,|z| <= 0.28.
   const s = Math.max(0.7, Math.min(1, Math.min(halfWidth, halfLength) / 1.1));
 
-  // === 1. Grounded Splatoon 3 Central Mast ===
-  // Base flange sits flush on y = 0.002 (no floating gap above deck y = 0, no coplanar y = 0 face).
-  const baseW = 0.54 * s;
-  box(0, 0.022, 0, baseW, 0.04, baseW, dark);
-  // Lower white bolted collar: y = 0.042 .. 0.202
-  const collarW = 0.48 * s;
-  box(0, 0.122, 0, collarW, 0.16, collarW, white);
-  // Main square olive-steel mast: y = 0.202 .. 1.562
-  const mastW = 0.36 * s;
-  box(0, 0.882, 0, mastW, 1.36, mastW, column);
-  // Two horizontal reinforcement bands around the mast (offset +0.015 outside mastW)
-  const bandW = mastW + 0.03;
-  box(0, 0.62, 0, bandW, 0.055, bandW, dark);
-  box(0, 1.14, 0, bandW, 0.055, bandW, dark);
-  // Four vertical structural corner ribs along the mast (non-coplanar with mast faces)
-  const ribOff = mastW / 2 - 0.012;
+  // === 1. Central Splatoon 3 Pole (Thick Bright Cool-Grey Octagonal Pillar + Open Pyramid Frame) ===
+  // Bright off-white chamfered base collar grounded near deck: y = 0.002 .. 0.142
+  cyl(0, 0.036, 0, 0.242 * s, 0.268 * s, 0.068, 8, brightCap);
+  cyl(0, 0.106, 0, 0.214 * s, 0.242 * s, 0.072, 8, silverRim);
+  // Thick smooth 8-sided matte cool-grey main pole shaft: y = 0.142 .. 1.660
+  cyl(0, 0.901, 0, 0.204 * s, 0.214 * s, 1.518, 8, poleBody);
+  // Subtle dark recessed seam band near upper collar: y = 1.545 .. 1.577
+  cyl(0, 1.561, 0, 0.210 * s, 0.210 * s, 0.032, 8, darkSteel);
+  // Clean bevelled upper metal cap: y = 1.660 .. 1.748
+  cyl(0, 1.695, 0, 0.184 * s, 0.210 * s, 0.070, 8, poleLight);
+  cyl(0, 1.739, 0, 0.164 * s, 0.178 * s, 0.018, 8, darkSteel);
+  // Open 4-strut slender dark-metal pyramidal antenna frame: y = 1.742 .. 1.976
+  const cBase = 0.138 * s, cTop = 0.034 * s;
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    box(sx * ribOff, 0.882, sz * ribOff, 0.045 * s, 1.34, 0.045 * s, steel);
+    bar([sx * cBase, 1.742, sz * cBase], [sx * cTop, 1.976, sz * cTop], 0.014 * s, darkSteel, 4);
   }
-  // Upper white bolted collar: y = 1.562 .. 1.722
-  box(0, 1.642, 0, collarW, 0.16, collarW, white);
-  // Recessed dark bolts proud of the white collar faces by 0.006 (zero Z-fighting)
-  const boltPos = collarW / 2 + 0.005;
-  const boltSpan = 0.125 * s;
-  const boltSz = 0.052 * s;
-  for (const y of [0.122, 1.642]) for (const side of [-1, 1]) {
-    box(side * boltSpan, y, boltPos, boltSz, boltSz, 0.01, dark);
-    box(side * boltSpan, y, -boltPos, boltSz, boltSz, 0.01, dark);
-    box(boltPos, y, side * boltSpan, 0.01, boltSz, boltSz, dark);
-    box(-boltPos, y, side * boltSpan, 0.01, boltSz, boltSz, dark);
-  }
-  // Open 4-strut pyramidal crown + mid horizontal brace ring + beacon cap
-  const crownBase = 0.195 * s;
-  const crownTop = 0.055 * s;
-  const crownMid = (crownBase + crownTop) / 2;
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    bar([sx * crownBase, 1.722, sz * crownBase], [sx * crownTop, 1.94, sz * crownTop], 0.024 * s, dark);
-  }
-  // Horizontal brace bars midway up the open crown
-  bar([-crownMid, 1.83, -crownMid], [crownMid, 1.83, -crownMid], 0.014 * s, steel);
-  bar([-crownMid, 1.83, crownMid], [crownMid, 1.83, crownMid], 0.014 * s, steel);
-  bar([-crownMid, 1.83, -crownMid], [-crownMid, 1.83, crownMid], 0.014 * s, steel);
-  bar([crownMid, 1.83, -crownMid], [crownMid, 1.83, crownMid], 0.014 * s, steel);
-  // Top crown cap & yellow beacon ring (y = 1.94 .. 1.998)
-  box(0, 1.955, 0, 0.16 * s, 0.03, 0.16 * s, dark);
-  box(0, 1.984, 0, 0.12 * s, 0.028, 0.12 * s, beacon);
+  // Clean dark apex cap + tiny bright indicator tip: y = 1.970 .. 1.998
+  box(0, 1.978, 0, 0.088 * s, 0.016, 0.088 * s, darkSteel);
+  box(0, 1.992, 0, 0.052 * s, 0.012, 0.052 * s, apexAccent);
 
-  // === 2. Continuous Corner Bumpers (Full Height, Zero Z-Fighting) ===
-  // Span continuously from y = -0.370 to y = +0.004 with no gap and no coplanar overlap
-  // with the inset deck (-0.04) or perimeter rim bars (which stop short of corners).
-  const cornerW = Math.min(0.22, halfWidth * 0.22);
-  const cornerL = Math.min(0.22, halfLength * 0.22);
-  const cornerMargin = 0.006; // leave room for outer rubber bumper pad at exact halfWidth
-  const cxOff = halfWidth - cornerMargin - cornerW / 2;
-  const czOff = halfLength - cornerMargin - cornerL / 2;
+  // === 2. Wide Overhanging Perforated Metal Grate Rim & 4 Bright Silver Corner Caps ===
+  const rimWidth = Math.min(0.38, halfWidth * 0.27);
+  const cornerSz = Math.min(0.28, halfWidth * 0.22);
+  const cxOff = halfWidth - cornerSz * 0.5;
+  const czOff = halfLength - cornerSz * 0.5;
+
+  // 4 Bright Silver-White Metallic Corner Caps (y = -0.070 .. +0.003) + dark center bolt (+0.0038)
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    // White corner guard column: y = -0.370 .. +0.004 (height 0.374, center -0.183)
-    box(sx * cxOff, -0.183, sz * czOff, cornerW, 0.374, cornerL, white);
-    // Outer dark rubber bumper strips on the two exterior faces of each corner (y = -0.09 .. -0.02)
-    box(sx * (halfWidth - 0.003), -0.055, sz * czOff, 0.006, 0.07, cornerL * 0.72, dark);
-    box(sx * cxOff, -0.055, sz * (halfLength - 0.003), cornerW * 0.72, 0.07, 0.006, dark);
+    box(sx * cxOff, -0.0335, sz * czOff, cornerSz, 0.073, cornerSz, brightCap);
+    box(sx * cxOff, 0.0035, sz * czOff, cornerSz * 0.30, 0.0008, cornerSz * 0.30, darkSteel);
   }
 
-  // === 3. Non-Overlapping Perimeter Trim Rails (Between Corner Guards Only) ===
+  // Outer & inner metallic perimeter rails framing the wide grate channel (top at y = +0.003)
   const rimGap = 0.004;
-  const spanX = Math.max(0.1, (halfWidth - cornerMargin - cornerW - rimGap) * 2);
-  const spanZ = Math.max(0.1, (halfLength - cornerMargin - cornerL - rimGap) * 2);
-  const rimThick = 0.075;
-  // Upper metal edge trim: y = -0.095 .. +0.003 (center -0.046, height 0.098), outer face at half - 0.004
+  const spanX = Math.max(0.1, (halfWidth - cornerSz - rimGap) * 2);
+  const spanZ = Math.max(0.1, (halfLength - cornerSz - rimGap) * 2);
+  const railT = 0.044;
+  const innerX = halfWidth - rimWidth;
+  const innerZ = halfLength - rimWidth;
+  const innerSpanX = Math.max(0.1, (innerX + railT * 0.5) * 2);
+  const innerSpanZ = Math.max(0.1, (innerZ - railT * 0.5) * 2);
+  const grateSpan = Math.max(0.06, rimWidth - railT - 0.006);
+  const grateMidZ = halfLength - railT - grateSpan * 0.5 - 0.003;
+  const grateMidX = halfWidth - railT - grateSpan * 0.5 - 0.003;
+
   for (const side of [-1, 1]) {
-    box(0, -0.046, side * (halfLength - 0.004 - rimThick / 2), spanX, 0.098, rimThick, rim);
-    box(side * (halfWidth - 0.004 - rimThick / 2), -0.046, 0, rimThick, 0.098, spanZ, rim);
+    // Outer metallic bumper rail
+    box(0, -0.0325, side * (halfLength - railT * 0.5), spanX, 0.071, railT, silverRim);
+    box(side * (halfWidth - railT * 0.5), -0.0325, 0, railT, 0.071, spanZ, silverRim);
+    // Crisp bright inner curb separating paintable deck from perforated grate
+    box(0, -0.025, side * innerZ, innerSpanX, 0.056, railT * 0.86, brightCap);
+    box(side * innerX, -0.025, 0, railT * 0.86, 0.056, innerSpanZ, brightCap);
+    // Mid-dark cool metallic shadow plate under the grate openings (never pure black)
+    box(0, -0.048, side * grateMidZ, spanX, 0.032, grateSpan - 0.004, grateVoid);
+    box(side * grateMidX, -0.048, 0, grateSpan - 0.004, 0.032, spanZ, grateVoid);
+    // Longitudinal mid-bar creating a true 2-row perforated mesh grid around all 4 sides
+    box(0, -0.009, side * grateMidZ, spanX, 0.024, 0.024, silverRim);
+    box(side * grateMidX, -0.009, 0, 0.024, 0.024, spanZ, silverRim);
   }
 
-  // === 4. Solid Boxy Chassis Hull & Hazard Stripe Band ===
-  // Recessed steel hull beneath the trim: y = -0.362 .. -0.096 (height 0.266, center -0.229)
-  // Inset by 0.042 from outer footprint so corner guards and hazard stripes never coplanar-collide.
-  const hullW = Math.max(0.2, halfWidth * 2 - 0.084);
-  const hullL = Math.max(0.2, halfLength * 2 - 0.084);
-  box(0, -0.229, 0, hullW, 0.266, hullL, chassis);
-  // Recessed mid-hull molding band: y = -0.155 .. -0.105 (between corners, proud of hull by 0.016)
-  for (const side of [-1, 1]) {
-    box(0, -0.130, side * (hullL / 2 + 0.008), spanX, 0.048, 0.016, dark);
-    box(side * (hullW / 2 + 0.008), -0.130, 0, 0.016, 0.048, spanZ, dark);
+  // Thin crisp cross-ribs spanning the wide grate channel (top strictly at y = +0.003)
+  const ribCountX = Math.max(4, Math.min(5, Math.round(spanX / 0.36)));
+  const ribStepX = spanX / (ribCountX + 1);
+  for (let i = 1; i <= ribCountX; i++) {
+    const x = -spanX * 0.5 + i * ribStepX;
+    box(x, -0.009, grateMidZ, 0.024, 0.024, grateSpan, silverRim);
+    box(x, -0.009, -grateMidZ, 0.024, 0.024, grateSpan, silverRim);
   }
-  // Yellow/black hazard stripe band on all 4 sides between corner guards (y = -0.312 .. -0.188)
-  const stripesX = Math.max(4, Math.min(7, Math.round(spanX / 0.32)));
-  const stripeW = spanX / stripesX;
-  for (let i = 0; i < stripesX; i++) {
-    const t = -spanX / 2 + (i + 0.5) * stripeW;
-    const tint = i % 2 ? black : yellow;
-    box(t, -0.250, hullL / 2 + 0.009, stripeW - 0.002, 0.122, 0.018, tint);
-    box(t, -0.250, -hullL / 2 - 0.009, stripeW - 0.002, 0.122, 0.018, tint);
-  }
-  const stripesZ = Math.max(4, Math.min(7, Math.round(spanZ / 0.32)));
-  const stripeL = spanZ / stripesZ;
-  for (let i = 0; i < stripesZ; i++) {
-    const t = -spanZ / 2 + (i + 0.5) * stripeL;
-    const tint = i % 2 ? black : yellow;
-    box(hullW / 2 + 0.009, -0.250, t, 0.018, 0.122, stripeL - 0.002, tint);
-    box(-hullW / 2 - 0.009, -0.250, t, 0.018, 0.122, stripeL - 0.002, tint);
+  const ribCountZ = Math.max(4, Math.min(5, Math.round(spanZ / 0.36)));
+  const ribStepZ = spanZ / (ribCountZ + 1);
+  for (let i = 1; i <= ribCountZ; i++) {
+    const z = -spanZ * 0.5 + i * ribStepZ;
+    box(grateMidX, -0.009, z, grateSpan, 0.024, 0.024, silverRim);
+    box(-grateMidX, -0.009, z, grateSpan, 0.024, 0.024, silverRim);
   }
 
-  // === 5. Undercarriage Rail Bogie / Clamps ===
-  // Sits at y = -0.370 .. -0.338 under the chassis center where the route rail passes through.
-  const bogieL = hullL * 0.78;
-  box(0, -0.352, 0, 0.56 * s, 0.028, bogieL, dark);
+  // === 3. Deeply Inset Neutral Pedestal + 4 Underside Diagonal Struts + Segmented White Arrows ===
+  // Pedestal is deeply inset underneath the inner deck so the wide grate visibly overhangs!
+  const pedHalfX = Math.max(0.45, innerX - 0.01);
+  const pedHalfZ = Math.max(0.45, innerZ - 0.01);
+  // Dark structural chassis core: y = -0.340 .. -0.068
+  box(0, -0.204, 0, pedHalfX * 2, 0.272, pedHalfZ * 2, darkSteel);
+  // Bright metallic top & bottom horizontal pedestal trim bands
+  box(0, -0.080, 0, (pedHalfX + 0.008) * 2, 0.024, (pedHalfZ + 0.008) * 2, silverRim);
+  box(0, -0.328, 0, (pedHalfX + 0.008) * 2, 0.024, (pedHalfZ + 0.008) * 2, silverRim);
+
+  // 4 Diagonal Underside Support Struts (from lower pedestal corners up to overhanging corner caps)
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    bar(
+      [sx * (halfWidth - 0.10), -0.066, sz * (halfLength - 0.10)],
+      [sx * (pedHalfX - 0.02), -0.305, sz * (pedHalfZ - 0.02)],
+      0.022,
+      darkSteel,
+      4,
+    );
+  }
+
+  // Neutral cool slate-grey side panels (flat outward quads — zero wasted depth tris)
+  const panelMargin = 0.065;
+  const pTop = -0.096, pBot = -0.312;
+  const pxW = Math.max(0.2, pedHalfX - panelMargin);
+  const pzW = Math.max(0.2, pedHalfZ - panelMargin);
+  const pOff = 0.005;
+  quad([-pxW, pBot, pedHalfZ + pOff], [pxW, pBot, pedHalfZ + pOff], [pxW, pTop, pedHalfZ + pOff], [-pxW, pTop, pedHalfZ + pOff], pedPanel);
+  quad([pxW, pBot, -(pedHalfZ + pOff)], [-pxW, pBot, -(pedHalfZ + pOff)], [-pxW, pTop, -(pedHalfZ + pOff)], [pxW, pTop, -(pedHalfZ + pOff)], pedPanel);
+  quad([pedHalfX + pOff, pBot, pzW], [pedHalfX + pOff, pBot, -pzW], [pedHalfX + pOff, pTop, -pzW], [pedHalfX + pOff, pTop, pzW], pedPanel);
+  quad([-(pedHalfX + pOff), pBot, -pzW], [-(pedHalfX + pOff), pBot, pzW], [-(pedHalfX + pOff), pTop, pzW], [-(pedHalfX + pOff), pTop, -pzW], pedPanel);
+
+  // Crisp bright-white segmented LED-style upward arrows (3 per side, 5 tris each)
+  const arrowCount = 3;
+  const panelY = (pTop + pBot) * 0.5;
+  const headTop = panelY + 0.088, headBase = panelY + 0.008;
+  const seg1Top = panelY - 0.008, seg1Bot = panelY - 0.042;
+  const seg2Top = panelY - 0.056, seg2Bot = panelY - 0.086;
+  const headHW = 0.082, stemHW = 0.036;
+  const aOff = 0.011;
+  for (let i = 0; i < arrowCount; i++) {
+    const tx = (i - (arrowCount - 1) * 0.5) * (pxW * 0.62);
+    // +Z face
+    const pzP = pedHalfZ + aOff;
+    tri([tx - headHW, headBase, pzP], [tx + headHW, headBase, pzP], [tx, headTop, pzP], arrowWhite);
+    quad([tx - stemHW, seg1Bot, pzP], [tx + stemHW, seg1Bot, pzP], [tx + stemHW, seg1Top, pzP], [tx - stemHW, seg1Top, pzP], arrowWhite);
+    quad([tx - stemHW, seg2Bot, pzP], [tx + stemHW, seg2Bot, pzP], [tx + stemHW, seg2Top, pzP], [tx - stemHW, seg2Top, pzP], arrowWhite);
+    // -Z face
+    const pzN = -(pedHalfZ + aOff);
+    tri([tx + headHW, headBase, pzN], [tx - headHW, headBase, pzN], [tx, headTop, pzN], arrowWhite);
+    quad([tx + stemHW, seg1Bot, pzN], [tx - stemHW, seg1Bot, pzN], [tx - stemHW, seg1Top, pzN], [tx + stemHW, seg1Top, pzN], arrowWhite);
+    quad([tx + stemHW, seg2Bot, pzN], [tx - stemHW, seg2Bot, pzN], [tx - stemHW, seg2Top, pzN], [tx + stemHW, seg2Top, pzN], arrowWhite);
+
+    const tz = (i - (arrowCount - 1) * 0.5) * (pzW * 0.62);
+    // +X face
+    const pxP = pedHalfX + aOff;
+    tri([pxP, headBase, tz + headHW], [pxP, headBase, tz - headHW], [pxP, headTop, tz], arrowWhite);
+    quad([pxP, seg1Bot, tz + stemHW], [pxP, seg1Bot, tz - stemHW], [pxP, seg1Top, tz - stemHW], [pxP, seg1Top, tz + stemHW], arrowWhite);
+    quad([pxP, seg2Bot, tz + stemHW], [pxP, seg2Bot, tz - stemHW], [pxP, seg2Top, tz - stemHW], [pxP, seg2Top, tz + stemHW], arrowWhite);
+    // -X face
+    const pxN = -(pedHalfX + aOff);
+    tri([pxN, headBase, tz - headHW], [pxN, headBase, tz + headHW], [pxN, headTop, tz], arrowWhite);
+    quad([pxN, seg1Bot, tz - stemHW], [pxN, seg1Bot, tz + stemHW], [pxN, seg1Top, tz + stemHW], [pxN, seg1Top, tz - stemHW], arrowWhite);
+    quad([pxN, seg2Bot, tz - stemHW], [pxN, seg2Bot, tz + stemHW], [pxN, seg2Top, tz + stemHW], [pxN, seg2Top, tz - stemHW], arrowWhite);
+  }
+
+  // === 4. Undercarriage Rail Bogie / Guide Runner (Spans travel axis at y = -0.354) ===
+  const bogieL = Math.max(pedHalfZ * 1.85, (halfLength - 0.14) * 2);
+  box(0, -0.352, 0, 0.42 * s, 0.028, bogieL, darkSteel);
   for (const sx of [-1, 1]) {
-    box(sx * 0.18 * s, -0.360, 0, 0.08 * s, 0.020, bogieL * 0.92, steel);
+    box(sx * 0.14 * s, -0.358, 0, 0.06 * s, 0.020, bogieL * 0.92, silverRim);
   }
 
-  // Index identical position/normal/color tuples: a single static draw, with
-  // no textures, cloned materials, transparent overlays or retained builders.
+  // Index identical position/normal/color tuples: single static draw.
   const unique = new Map(), indices = [], p = [], n = [], c = [];
   for (let i = 0; i < positions.length; i += 3) {
     const key = [positions[i], positions[i + 1], positions[i + 2], normals[i], normals[i + 1], normals[i + 2], colors[i], colors[i + 1], colors[i + 2]].join(',');
@@ -173,7 +233,7 @@ export function createTowerModel(THREE, halfWidth, halfLength) {
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
   geometry.setIndex(indices);
   geometry.computeBoundingBox(); geometry.computeBoundingSphere();
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.35, roughness: 0.58 }));
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.28, roughness: 0.48 }));
   mesh.name = 'tower-pole';
   return mesh;
 }

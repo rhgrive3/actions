@@ -256,20 +256,23 @@ export class RankedWorld {
     }
     this.tower = new THREE.Group();
     this.tower.name = 'ranked-moving-tower';
-    const deckW = Math.max(0.2, this._towerHalfWidth * 2 - 0.12);
-    const deckL = Math.max(0.2, this._towerHalfLength * 2 - 0.12);
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(deckW, 0.24, deckL),
-      this._material(0x47454b, { metalness: 0.3, roughness: 0.68 }));
-    deck.position.y = -0.12;
+    const rimInset = Math.min(0.38, this._towerHalfWidth * 0.27);
+    const deckW = Math.max(0.2, (this._towerHalfWidth - rimInset) * 2);
+    const deckL = Math.max(0.2, (this._towerHalfLength - rimInset) * 2);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(deckW, 0.072, deckL),
+      this._material(0x8c959e, { metalness: 0.18, roughness: 0.62 }));
+    deck.position.y = -0.036;
     deck.name = 'tower-solid-floor';
     this.tower.add(deck);
     const grate = new THREE.Group();
     const points = [];
+    const gw = Math.max(0.1, this._towerHalfWidth - rimInset);
+    const gl = Math.max(0.1, this._towerHalfLength - rimInset);
     for (let i = -4; i <= 4; i++) {
-      const vx = i * (this._towerHalfWidth / 4);
-      const vz = i * (this._towerHalfLength / 4);
-      points.push(new THREE.Vector3(-this._towerHalfWidth, 0.012, vz), new THREE.Vector3(this._towerHalfWidth, 0.012, vz));
-      points.push(new THREE.Vector3(vx, 0.012, -this._towerHalfLength), new THREE.Vector3(vx, 0.012, this._towerHalfLength));
+      const vx = i * (gw / 4);
+      const vz = i * (gl / 4);
+      points.push(new THREE.Vector3(-gw, 0.012, vz), new THREE.Vector3(gw, 0.012, vz));
+      points.push(new THREE.Vector3(vx, 0.012, -gl), new THREE.Vector3(vx, 0.012, gl));
     }
     const grateGeo = new THREE.BufferGeometry().setFromPoints(points);
     const grateLines = new THREE.LineSegments(grateGeo, new THREE.LineBasicMaterial({ color: 0x9ba2a8, transparent: true, opacity: 0.55 }));
