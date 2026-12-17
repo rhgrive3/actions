@@ -38,7 +38,7 @@ function copyState(value, seen = new Map()) {
 }
 
 function styleKey(style) {
-  return ['hair', 'skin', 'outfit', 'eyes', 'hat', 'brows'].map((key) => style[key]).join(':');
+  return ['species', 'hair', 'skin', 'outfit', 'eyes', 'hat', 'brows'].map((key) => style[key]).join(':');
 }
 
 function snapshotUniforms(uniforms) {
@@ -314,6 +314,19 @@ export function liveMatchPortraitProtected(G) {
   return match.state === 'init' || match.state === 'intro' || match.state === 'playing' || match.state === 'finish' || match.state === 'judge';
 }
 
+// Species changes constructor-owned swim geometry. Reuse a rig only for the
+// same species, with at most one additional idle-prepared rig per showcase.
+function portraitSpecies(style) { return style?.species === 'octoling' ? 'octoling' : 'inkling'; }
+function portraitCharacterFor(showcase, request) {
+  const primary = showcase._portraitCharacter;
+  const species = portraitSpecies(request.style);
+  if (portraitSpecies(primary?.style) === species) return primary;
+  if (!showcase._portraitOtherCharacter) {
+    showcase._portraitOtherCharacter = showcase._createPortraitCharacter({ ...request.style, species });
+  }
+  return showcase._portraitOtherCharacter;
+}
+
 function portraitModeProtected(showcase, overlayModes, G) {
   return showcase.mode === 'results'
     || (!overlayModes.has(showcase.mode) && showcase._out > 0 && showcase._lastMode === 'results')
@@ -426,7 +439,7 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
     const cacheEpoch = job._portraitCacheEpoch;
     const started = performance.now();
     let step = 0;
-    let animation = null;
+    let animation = null, character = null;
     const run = (callback) => {
       this._portraitTask = scheduleIdle(this, (deadline) => {
         this._portraitTask = null;
@@ -468,7 +481,7 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
       }
       let read;
       try {
-        this._portraitActiveCharacter = this._portraitCharacter || null;
+        this._portraitActiveCharacter = character;
         read = this._renderPortrait(job.req);
       } catch (error) {
         console.error('[showcase] portrait', error);
@@ -492,14 +505,13 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
       });
     };
     const update = () => {
-      const character = this._portraitCharacter;
       animation.time = step / 30;
       character.update(1 / 30, animation);
       step++;
       if (step < 14) run(update); else run(render);
     };
     run(() => {
-      const character = this._portraitCharacter;
+      character = portraitCharacterFor(this, job.req);
       if (!character || typeof character.resetPortraitForRequest !== 'function') throw new Error('portrait pool not ready');
       character.resetPortraitForRequest(job.req);
       animation = this._anim();
@@ -521,10 +533,12 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
     cancelIdle(this._portraitTask); this._portraitTask = null; this._portraitJob = null;
     this._portraitInFlight?.clear();
     clearPortraitPointers(this);
-    if (this._portraitCharacter) {
-      this.scene.remove(this._portraitCharacter.root);
-      this._portraitCharacter.dispose?.();
-      this._portraitCharacter = null;
+    for (const key of ['_portraitCharacter', '_portraitOtherCharacter']) {
+      const character = this[key];
+      if (!character) continue;
+      this.scene.remove(character.root);
+      character.dispose?.();
+      this[key] = null;
     }
     return dispose.call(this);
   };

@@ -6,7 +6,7 @@
 // together. In the match NetMatch (netmatch.js) does the replication.
 import { G, emit } from '../core/ctx.js';
 import { MAPS, WEAPONS, WEAPON_ORDER, MATCH, BOT_NAMES, TEAM_PALETTES, mapNoBots, mapBossOk, bossFallbackMap, noBotsStartBlock } from '../config.js';
-import { randomStyle } from '../game/character-style.js';
+import { randomStyle, withCharacterSpecies } from '../game/character-style.js';
 import { Transport } from './transport.js';
 import { NetMatch } from './netmatch.js';
 
@@ -61,7 +61,7 @@ export class NetSession {
 
   _profile() {
     const p = G.game?.profile || {};
-    return { name: (p.name || 'Player').slice(0, 16), weapon: WEAPONS[p.weapon] ? p.weapon : 'shooter', style: p.style || null };
+    return { name: (p.name || 'Player').slice(0, 16), weapon: WEAPONS[p.weapon] ? p.weapon : 'shooter', style: p.style ? withCharacterSpecies(p.style) : null };
   }
 
   // ------------------------------------------------------------------ rooms
@@ -163,7 +163,7 @@ export class NetSession {
   }
 
   _newPlayer(id, name, o) {
-    return { id, name: (name || 'Player').slice(0, 16), team: 'auto', weapon: WEAPONS[o.weapon] ? o.weapon : 'shooter', style: o.style || randomStyle(), ready: false, host: id === this.hostId, ping: 0 };
+    return { id, name: (name || 'Player').slice(0, 16), team: 'auto', weapon: WEAPONS[o.weapon] ? o.weapon : 'shooter', style: o.style ? withCharacterSpecies(o.style) : randomStyle(), ready: false, host: id === this.hostId, ping: 0 };
   }
 
   // host: honour team requests while keeping ≤ 4 a side, then place everyone still on 'auto' on the smaller side
@@ -196,7 +196,7 @@ export class NetSession {
     const o = {};
     if (ch.name != null) o.name = String(ch.name).slice(0, 16);
     if (ch.weapon && WEAPONS[ch.weapon]) o.weapon = ch.weapon;
-    if (ch.style) o.style = ch.style;
+    if (ch.style) o.style = withCharacterSpecies(ch.style);
     if (ch.ready != null) o.ready = !!ch.ready;
     if (ch.team === 0 || ch.team === 1 || ch.team === 'auto') o.team = ch.team;
     if (this.isHost) this._applyMe(this.myId, o);
@@ -213,7 +213,7 @@ export class NetSession {
     if (!p) return;
     if (o.name) p.name = o.name;
     if (o.weapon && WEAPONS[o.weapon]) p.weapon = o.weapon;
-    if (o.style) p.style = o.style;
+    if (o.style) p.style = withCharacterSpecies(o.style);
     if (o.ready != null) p.ready = !!o.ready;
     if (o.ping != null) p.ping = Math.round(o.ping);
     if (o.team === 'auto') p.team = 'auto';

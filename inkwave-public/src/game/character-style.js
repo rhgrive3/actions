@@ -5,9 +5,9 @@
 // APPEND-ONLY: never reorder, remove or restyle an existing entry — saved profiles and bots store indices.
 // Every table has a parallel *_NAMES list (same length, same order) for the locker UI.
 //
-// A style is { hair, skin, outfit, eyes, hat, brows }, all integer indices. Missing fields: the original four derive
+// A style has a species ID and { hair, skin, outfit, eyes, hat, brows } integer indices. The original four indices derive
 // from the character's name seed (so rolled bots vary); the newer optional ones (hat, brows) default to 0 = none /
-// classic, so looks saved before those fields existed never change. `randomStyle(rng)` rolls a complete look.
+// classic. Missing or invalid species is Inkling; the existing visual indices and bot rolls do not change.
 
 // ---- skin: natural tones with deliberate undertones (the skin shader adds warmth/sheen from the base colour) --------
 export const SKIN_TONES = [
@@ -81,9 +81,23 @@ export const PRESETS = [
   { id: 'skipper', name: 'Skipper', blurb: 'Snapback, raglan, harbour regular.', style: { hair: 0, skin: 5, outfit: 3, eyes: 0, hat: 1, brows: 1 } },
 ];
 
+// Species is a persisted string ID, not a localized label or a hair index.
+export const SPECIES = Object.freeze(['inkling', 'octoling']);
+export const SPECIES_NAMES = Object.freeze(['Inkling', 'Octoling']);
+// These use the same saved hair indices; the Octoling renderer chooses a separate catalog.
+export const OCTOLING_HAIR_NAMES = Object.freeze(['Octo 1', 'Octo 2', 'Octo 3', 'Octo 4', 'Pony', 'Crest', 'Octo 7', 'Octo 8']);
+export const normalizeSpecies = (value) => value === SPECIES[1] ? SPECIES[1] : SPECIES[0];
+
+/** Keep optional/extension style keys while normalizing the species of old saves and room wire objects. */
+export function withCharacterSpecies(style) {
+  const st = style && typeof style === 'object' && !Array.isArray(style) ? style : {};
+  return { ...st, species: normalizeSpecies(st.species) };
+}
+
 const wrap = (v, n) => ((Math.round(v) % n) + n) % n;
 /** Normalise a (possibly partial / out-of-range) style to valid indices; unspecified fields derive from the seed. */
-export function resolveStyle(st = {}, seed = 0) {
+export function resolveStyle(style = {}, seed = 0) {
+  const st = withCharacterSpecies(style);
   const hair = wrap(st.hair ?? seed % HAIR_STYLES, HAIR_STYLES);
   const skin = wrap(st.skin ?? (seed >> 3) % SKIN_TONES.length, SKIN_TONES.length);
   const outfit = wrap(st.outfit ?? (hair + skin + (seed >> 6)) % OUTFITS.length, OUTFITS.length);
@@ -97,7 +111,7 @@ export function resolveStyle(st = {}, seed = 0) {
 export function randomStyle(rng = Math.random) {
   const pick = (n) => Math.min(n - 1, (rng() * n) | 0);
   return {
-    hair: pick(HAIR_STYLES), skin: pick(SKIN_TONES.length), outfit: pick(OUTFITS.length), eyes: pick(IRIS.length),
+    species: SPECIES[0], hair: pick(HAIR_STYLES), skin: pick(SKIN_TONES.length), outfit: pick(OUTFITS.length), eyes: pick(IRIS.length),
     hat: rng() < 0.34 ? 1 + pick(HATS.length - 1) : 0, brows: pick(BROWS.length),
   };
 }
