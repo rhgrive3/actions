@@ -116,6 +116,7 @@ const _paintCtxScratch = {
   highGroundDrop: false,
   dryRefillBand: false,
   dryRefillReady: false,
+  playerPhysics: null,
 };
 const _wallProbeFrom = { x: 0, y: 0, z: 0 };
 const _wallProbeTo = { x: 0, y: 0, z: 0 };
@@ -1783,6 +1784,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
     actor.grounded === true && actor.groundTeam === 0 && !actor.ground?.grate &&
     !G?.level?.blocks?.[actor.ground?.block]?.rail && !it.jump &&
     inkFrac >= botRefillThresholds(actor.weapon, rawFamily).enterFrac;
+  _paintCtx.playerPhysics = options?.playerPhysics ?? null;
   _paintCtx.dryRefillReady = _paintCtx.dryRefillBand &&
     actor.lastFire >= Math.max(actor.weapon?.inkRecoverStop || 0, actor.s3?.inkRecoverStop || 0);
 

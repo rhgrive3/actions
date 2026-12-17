@@ -635,6 +635,8 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     it.squid = false;
     it.jump = false;
     if (Number.isFinite(pState.dryRefillYaw) && !enemyThreat && !preserveAim && !isRankedMode && !coolerPending) {
+      if (ctx && !Object.isFrozen(ctx)) ctx.suppressStrafe = true;
+      brain._dryRefillBrakeAt = brain.t;
       setMove(move, 0, 0);
       return setAimOut(pState.aimOut, pState.dryRefillYaw, -0.81);
     }
@@ -724,10 +726,18 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
         !(wantMove && dryRefillLaneAhead(brain, G, actor, move))) {
       // A grounded flick makes a refill patch without spending the vertical
       // painting reserve or walking dry until the recovery latch clears.
+      const grate = !isRankedMode && !preserveAim && !coolerPending
+        ? dryRefillGrateAhead(G, actor, move, stepDt, ctx?.playerPhysics) : 0;
+      if (grate === 2) {
+        it.squid = false;
+        return null;
+      }
       brain._dryRefillFlickAt = brain.t;
       it.fire = true;
       it.squid = false;
-      if (!isRankedMode && !preserveAim && !coolerPending && dryRefillGrateAhead(G, actor, move)) {
+      if (grate === 1) {
+        if (ctx && !Object.isFrozen(ctx)) ctx.suppressStrafe = true;
+        brain._dryRefillBrakeAt = brain.t;
         // The floor below a grate can be painted but is not a refill
         // surface for the actor on top. Keep the current floor during windup.
         pState.dryRefillYaw = Number.isFinite(baseYaw) ? baseYaw : (Number.isFinite(actor.yaw) ? actor.yaw : 0);
@@ -1000,18 +1010,49 @@ function getDryLaneScratch(actor) {
   }
   return scratch;
 }
-// Used only when committing a dry-reserve swing, never for ordinary grate transit.
-export function dryRefillGrateAhead(G, actor, move) {
+function probeDryRefillGrate(physics, p, g, floor, x, z, PLAYER) {
+  const n = g.normal;
+  const y = g.y - (x * (n?.x || 0) + z * (n?.z || 0)) / Math.max(0.35, n?.y || 1);
+  physics.groundProbe(p.x + x, y, p.z + z, PLAYER.stepUp, PLAYER.stepDown, PLAYER.footRadius, floor, false);
+  return floor.hit && floor.grate;
+}
+// 0: no grate, 1: stop on the current paintable floor, 2: momentum
+// would reach the grate even with neutral input, so cross before swinging.
+// Called only when admitting a dry-reserve swing, never for ordinary transit.
+export function dryRefillGrateAhead(G, actor, move, dt, PLAYER) {
   const physics = G?.physics, g = actor.ground, p = actor.pos;
-  const speed = Math.hypot(move?.x, move?.z);
-  if (!physics?.groundProbe || !p?.clone || !g?.hit || g.grate || !Number.isFinite(g.y) || !(speed > 0.1)) return false;
-  const dx = move.x / speed, dz = move.z / speed, { floor } = getDryLaneScratch(actor);
-  for (let i = 1; i <= 2; i++) {
-    const step = i * 0.45;
-    physics.groundProbe(p.x + dx * step, g.y, p.z + dz * step, 0.4, 0.35, 0.24, floor, false, Infinity);
-    if (floor.hit && floor.grate) return true;
+  if (!PLAYER || !physics?.groundProbe || !p?.clone || !g?.hit || g.grate || !Number.isFinite(g.y)) return 0;
+  const moveSpeed = Math.hypot(move?.x, move?.z);
+  const vx = actor.vel?.x || 0, vz = actor.vel?.z || 0;
+  const speed = Math.hypot(vx, vz);
+  if (!Number.isFinite(speed) || !(moveSpeed > 0.1 || speed > 0.1)) return 0;
+  const { floor } = getDryLaneScratch(actor);
+  if (speed > 0.1) {
+    // Same grounded kid braking law as Actor._horizontal (no movement input).
+    // Use max 120 Hz steps for a bounded prediction, sampling the footprint
+    // along the stopping path rather than only at an arbitrary lookahead.
+    const stepDt = Math.max(1 / 120, Math.min(1 / 30, dt || 1 / 60));
+    let left = speed, distance = 0;
+    for (let i = 0; i < 64 && left > 1e-4; i++) {
+      const u = Math.min(1, left / PLAYER.runDecelKnee);
+      left = Math.max(0, left - PLAYER.runDecel *
+        (PLAYER.runDecelMin + (1 - PLAYER.runDecelMin) * u * u * (3 - 2 * u)) * stepDt);
+      if (left <= 0) break;
+      distance += left * stepDt;
+    }
+    const steps = Math.min(32, Math.ceil(distance / .10));
+    for (let i = 1; i <= steps; i++) {
+      const along = i * distance / (steps * speed);
+      if (probeDryRefillGrate(physics, p, g, floor, vx * along, vz * along, PLAYER)) return 2;
+    }
   }
-  return false;
+  if (Number.isFinite(moveSpeed) && moveSpeed > 0.1) {
+    for (let i = 1; i <= 2; i++) {
+      const dist = i * 0.45 / moveSpeed;
+      if (probeDryRefillGrate(physics, p, g, floor, move.x * dist, move.z * dist, PLAYER)) return 1;
+    }
+  }
+  return 0;
 }
 export function dryRefillLaneAhead(brain, G, actor, move) {
   const physics = G?.physics, g = actor.ground, p = actor.pos;

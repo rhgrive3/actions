@@ -474,7 +474,11 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     if (st.dryRefillAim && !preserveAim && !isRankedMode && !brain.target && !coolerPending) {
       // The dry refill shot is paid at press but uses the live aim at the
       // end of Painbrush's windup. Do not turn it into a normal sweep.
-      if (st.dryRefillHoldForGrate) setMove(move, 0, 0);
+      if (st.dryRefillHoldForGrate) {
+        if (ctx && !Object.isFrozen(ctx)) ctx.suppressStrafe = true;
+        brain._dryRefillBrakeAt = brain.t;
+        setMove(move, 0, 0);
+      }
       st.aimOut.wantYaw = safeBaseYaw;
       st.aimOut.wantPitch = -0.71;
       return st.aimOut;
@@ -573,6 +577,15 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     return null;
   }
 
+  // A recovering Painbrush with an active route can walk off the grate;
+  // a dry swing from its top cannot refill the ink below its feet.
+  if (st.paintRecovering && arch.hasHeavyWindup && !isRankedMode && !preserveAim &&
+      !brain.target && !coolerPending && actor.ground?.grate && wantMove && inkFrac < arch.inkRecoverTrigger) {
+    it.fire = false;
+    it.squid = false;
+    return null;
+  }
+
   // 5. Ink recovery hysteresis (critical for Painbrush 4.8% & 50F lock, and Octobrush 2.7%)
   if (st.paintRecovering) {
     if (inkFrac >= arch.inkRecoverTarget || (timeLeft <= 6.5 && inkFrac >= arch.minPaintInk)) {
@@ -605,13 +618,19 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
         return null;
       }
       if (!prevFire && cooldown <= EPS) {
-        it.fire = true;
+        const dryRefillAim = !preserveAim && arch.hasHeavyWindup && ctx?.dryRefillReady &&
+          inkFrac < arch.minPaintInk && !isRankedMode && !brain.target && !coolerPending;
+        const grate = dryRefillAim ? dryRefillGrateAhead(G, actor, move, stepDt, ctx?.playerPhysics) : 0;
+        it.fire = grate !== 2;
         it.squid = false;
-        if (preserveAim || arch.id === 'normal') return null;
-        st.dryRefillAim = arch.hasHeavyWindup && ctx?.dryRefillReady && inkFrac < arch.minPaintInk &&
-          !isRankedMode && !brain.target && !coolerPending;
-        st.dryRefillHoldForGrate = st.dryRefillAim && dryRefillGrateAhead(G, actor, move);
-        if (st.dryRefillHoldForGrate) setMove(move, 0, 0);
+        if (grate === 2 || preserveAim || arch.id === 'normal') return null;
+        st.dryRefillAim = dryRefillAim;
+        st.dryRefillHoldForGrate = grate === 1;
+        if (st.dryRefillHoldForGrate) {
+          if (ctx && !Object.isFrozen(ctx)) ctx.suppressStrafe = true;
+          brain._dryRefillBrakeAt = brain.t;
+          setMove(move, 0, 0);
+        }
         const out = st.aimOut;
         out.wantYaw = safeBaseYaw;
         out.wantPitch = st.dryRefillAim ? -0.71 : -0.35;

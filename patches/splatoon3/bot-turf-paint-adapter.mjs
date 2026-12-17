@@ -63,7 +63,7 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     code,
     '      // travel as a squid through own ink when not painting\n' +
     '      if (!it.fire && this._pathRemaining() > 5 && a.groundTeam === 1) it.squid = true;',
-    '      const _mechOpts = this._mechOpts || (this._mechOpts = { currentWantYaw: 0, currentWantPitch: 0 });\n' +
+    '      const _mechOpts = this._mechOpts || (this._mechOpts = { currentWantYaw: 0, currentWantPitch: 0, playerPhysics: PLAYER });\n' +
     '      _mechOpts.currentWantYaw = wantYaw; _mechOpts.currentWantPitch = wantPitch;\n' +
     '      const _mechAim = botApplyTurfPaintMechanics(this, G, a, dt, move, wantMove, _basePaintYaw, inkFrac, _mechOpts);\n' +
     '      if (_mechAim) { if (Number.isFinite(_mechAim.wantYaw)) wantYaw = _mechAim.wantYaw; if (Number.isFinite(_mechAim.wantPitch)) wantPitch = _mechAim.wantPitch; }\n' +
@@ -241,7 +241,8 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '    this.mvMag += (ml - this.mvMag) * (1 - Math.exp(-14 * dt));\n',
-    '    if (_slideSnap) this.mvMag = ml; else this.mvMag += (ml - this.mvMag) * (1 - Math.exp(-14 * dt));\n',
+    '    if (Number.isFinite(this._dryRefillBrakeAt) && this._dryRefillBrakeAt === this.t && !it.jump && !this._needJump) this.mvMag = 0;\n' +
+    '    else if (_slideSnap) this.mvMag = ml; else this.mvMag += (ml - this.mvMag) * (1 - Math.exp(-14 * dt));\n',
     'bot dualies slide magnitude snap'
   );
 

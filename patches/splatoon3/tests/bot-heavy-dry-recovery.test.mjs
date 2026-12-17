@@ -184,3 +184,66 @@ test('dry seam follows a walkable ramp in both directions and still rejects obst
     }
   }
 });
+
+
+test('moving dry reserve: brake on paintable floor or cross unavoidable grates before spending', async t => {
+  const { makeBotSpecialFixture } = await import('./bot-special-fixture.mjs');
+  const { CANONICAL_KITS } = await import('../runtime/canonical-kits-data.mjs');
+  const { stabilizeBotForm } = await import('../runtime/bot-form-stability.mjs');
+  const f = await makeBotSpecialFixture(), { G, THREE } = f, layout = G.level.layout;
+  for (const [width, canStop] of [[.75, true], [.75, false], [5, false]]) {
+    G.level = new f.Level({ ...layout, single: [layout.single[0],
+      { kind: 'box', grate: true, min: [-2, .14, .36], max: [2, .21, .36 + width] }] });
+    G.physics = new f.Physics(G.level);
+    G.nav = new f.NavGraph(G.level, G.physics);
+    for (const hz of [30, 60, 120]) for (const id of ['s3-roller-hunter', 's3-brush-heavy']) {
+      const dt = 1 / hz;
+      G.actors.length = f.rounds.length = 0;
+      G.projectiles.clear();
+      G.time = 0;
+      G.paint = new G.paint.constructor(null, G.level, { atlasSize: 1024, maxDensity: 12, cell: .25 });
+      for (let x = -1; x <= 1; x++) for (let z = .36 + width + .65; z < 16; z += .4)
+        G.paint.splat(new THREE.Vector3(x, 0, z), .53, 0, { seed: .5 });
+      for (let i = 0; i < 20; i++) G.paint.advanceSimulation(dt);
+      const a = f.make(CANONICAL_KITS[id].special, 0, [0, 0, canStop ? 0 : .105], id);
+      a._probeGround();
+      a.grounded = true;
+      a.special = 0;
+      a.ink = 12.5;
+      a.vel.z = canStop ? .8 : 4;
+      assert.ok(!a.ground.grate && a.groundTeam === 0);
+      const b = f.brain(a);
+      assert.ok(b._pathTo(new THREE.Vector3(0, 0, 18), .6));
+      b.repath = 100;
+      b.mvMag = .8;
+      b.mvYaw = 0;
+      let enter = null, exit = null, gain = null, earlySpend = 0, spent = 0;
+      for (let i = 0; i < 2 * hz; i++) {
+        const before = a.ink;
+        G.time = i * dt;
+        b.update(dt);
+        stabilizeBotForm(a, dt, !!b._nativeTraversalHandled, G);
+        a.update(dt);
+        G.projectiles.update(dt);
+        G.paint.advanceSimulation(dt);
+        if (a.ground.grate) enter ??= i;
+        if (enter !== null && !a.ground.grate) exit ??= i;
+        if (a.ink < before - 1e-6) {
+          spent++;
+          if (exit === null) earlySpend++;
+        }
+        if ((canStop || exit !== null) && a.submerged && a.ink > before + 1e-6) { gain = i; break; }
+      }
+      const report = JSON.stringify({ id, hz, width, canStop, enter, exit, gain, earlySpend, spent });
+      t.diagnostic(report);
+      assert.ok(gain !== null && gain < hz * 1.5, report);
+      if (canStop) {
+        assert.equal(enter, null, report);
+        assert.equal(spent, 1, report);
+      } else {
+        assert.equal(earlySpend, 0, report);
+        assert.ok(enter !== null && exit > enter && gain >= exit, report);
+      }
+    }
+  }
+});
