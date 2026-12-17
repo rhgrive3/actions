@@ -1,0 +1,50 @@
+<!doctype html><meta charset="utf-8"><title>INKWAVE local character pack</title>
+<style>html,body{margin:0;background:#cdcdc8} canvas{display:block;max-width:100vw;height:auto}</style>
+<script type=importmap>{"imports":{"three":"../vendor/three/build/three.module.js","three/addons/":"../vendor/three/jsm/"}}</script>
+<script type=module>
+import * as THREE from 'three';
+import { Character } from '../src/game/character.js';
+import { BONE_INDEX, HEAD_C } from '../src/game/character-geo.js';
+import { G } from '../src/core/ctx.js';
+import { NATIVE_HAIR, mountInkWaveModel } from './mount.mjs';
+const p=new URLSearchParams(location.search),style=p.get('style')||'slick';
+const colors={slick:'#148e89',swoop:'#148e89',bob:'#ba4f28',tide:'#b9a424',twin:'#a91460',knot:'#a91460'};
+const color=colors[style],V=650;
+G.settings={quality:'high'};
+const scene=new THREE.Scene(),renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+renderer.setSize(V,V);document.body.append(renderer.domElement);
+scene.background=new THREE.Color(0xcdcdc8);
+const span=style==='tide'?.46:style==='swoop'?.405:style==='twin'?.36:style==='knot'?.355:.315;
+const camera=new THREE.OrthographicCamera(-span,span,span,-span,.01,10);
+G.renderer=renderer;G.camera=camera;G.scene=scene;
+const actor=new Character({name:'Local model preview',style:{hair:NATIVE_HAIR[style],hat:0,brows:0,skin:1,outfit:0,eyes:1},color});
+actor.u.uTeam.value.set(color);
+scene.add(actor.root);
+scene.add(new THREE.HemisphereLight(0xfffaff,0xffede0,1.6));
+const sun=new THREE.DirectionalLight(0xfff7f4,2.2);sun.position.set(-2,3,3);scene.add(sun);
+const rim=new THREE.DirectionalLight(0xd7deff,1.2);rim.position.set(2,2,-4);scene.add(rim);
+const previous=actor.meshes.skin.geometry;
+const m=await mountInkWaveModel(actor,{THREE,BONE_INDEX,style,length:Number(p.get('length')??.5),axisMm:Number(p.get('axis')??19)});
+const target=HEAD_C.clone();target.y-=.025;
+window.pose=(ang=0,kind='neutral')=>{
+ actor.face.open=kind==='open'?.8:0;actor.face.smile=kind==='smile'?1:0;actor.face.blinkR=kind==='wink'?1:0;actor.face.blinkL=0;
+ m.update();
+ const a=ang*Math.PI/180;const head=actor.bones.head;
+ actor.root.updateMatrixWorld(true);
+ camera.position.set(3*Math.sin(a),target.y+.02,3*Math.cos(a)+target.z).sub(actor.rest.head).applyMatrix4(head.matrixWorld);
+ camera.up.set(0,1,0).transformDirection(head.matrixWorld);
+ camera.lookAt(target.clone().sub(actor.rest.head).applyMatrix4(head.matrixWorld));
+ renderer.render(scene,camera);
+ return {state:m.readState(),calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,webgl2:renderer.getContext() instanceof WebGL2RenderingContext,png:renderer.domElement.toDataURL('image/png').split(',')[1]};
+};
+window.checkRuntime=()=>{
+ for(let i=0;i<15;i++)actor.update(1/60);
+ if(m.group.parent!==actor.bones.head||actor.meshes.skin.visible||actor.lodTier!=='hero')throw Error('mount lost during updates');
+ actor.form='squid';m.update();if(m.group.visible||m.neck.visible)throw Error('kid head visible in squid form');
+ actor.form='kid';m.update();if(!m.group.visible)throw Error('did not restore kid form');
+ if(m.head!==actor.bones.head)throw Error('invalid anchor');
+ return true;
+}
+window.checkUnmount=()=>{m.unmount();if(m.group.parent||m.neck.parent||actor.lod.force>=0||!actor.meshes.skin.visible)throw Error('failed restore');actor.dispose();return true};
+window.pose(Number(p.get('view')||0));window.ready=true;
+</script>
