@@ -53,7 +53,7 @@ function receivedCall(net, original, from, data) {
 export function createPlatformSimulationDebt(game, G, env, runtime) {
   let at=null, saved=null, timer=null, generation=0, draining=false, wrapped=null, pauseOwner=null, temporaryPause=false;
   const queue=[];
-  let unstarted=0, messages=0, inputDt=null;
+  let unstarted=0, messages=0;
   const metrics={slices:0,maxTicks:0,received:0,disconnects:0};
   const ordinary={elapsed:0,budget:PLATFORM_DEBT_TICK_BUDGET},presentation={presentationOnly:true};
   const now=()=>env.performance?.now?.();
@@ -76,7 +76,7 @@ export function createPlatformSimulationDebt(game, G, env, runtime) {
     if(current?.get===get&&current.set===set)Object.defineProperty(match,'paused',{...descriptor,value:pauseOwner.value});
     pauseOwner=null;
   }
-  function reset(discardClock=false){if(discardClock&&game.s3Clock===saved?.clock)game.s3Clock?.reset();generation++;cancelTimer();queue.length=0;unstarted=messages=0;inputDt=null;at=null;saved=null;unwrap();unwatchPause();}
+  function reset(discardClock=false){if(discardClock&&game.s3Clock===saved?.clock)game.s3Clock?.reset();generation++;cancelTimer();queue.length=0;unstarted=messages=0;at=null;saved=null;unwrap();unwatchPause();}
   function watchPause(){
     const match=saved.match,descriptor=match&&Object.getOwnPropertyDescriptor(match,'paused');
     if(!match||pauseOwner?.match===match||!descriptor?.configurable||!('value'in descriptor)||!descriptor.writable)return;
@@ -144,9 +144,9 @@ export function createPlatformSimulationDebt(game, G, env, runtime) {
     releaseStalledMatch(game,G,runtime);
     reset();
   }
-  function enqueue(elapsed,resume=null){
-    if(!elapsed&&!resume)return;
-    queue.push({elapsed,paused:!!saved?.match?.paused,started:false,resume});unstarted+=elapsed;if(resume)messages++;
+  function enqueue(elapsed,resume=null,sampleDt=null){
+    if(!elapsed&&!resume&&sampleDt===null)return;
+    queue.push({elapsed,paused:!!saved?.match?.paused,started:false,resume,sampleDt});unstarted+=elapsed;if(resume)messages++;
   }
   function schedule(){
     if(timer!==null||!queue.length||!owns()||typeof env.setTimeout!=='function')return;
@@ -177,13 +177,11 @@ export function createPlatformSimulationDebt(game, G, env, runtime) {
         saved.session?.update?.(job.elapsed);
         if(!owns())break;
         if(job.resume){messages--;job.resume();if(owns())saved.session?.update?.(0);}
+        if(job.sampleDt!==null&&owns())game.s3Clock.runSimulation(game,job.sampleDt,{elapsed:0,budget:0,sampleOnly:true,skipNetwork:true});
       }
     } finally {draining=false;metrics.slices++;metrics.maxTicks=Math.max(metrics.maxTicks,ticks);}
     if(!owns()){reset(true);return;}
-    if(queue.length)schedule();else {
-      cancelTimer();
-      if(inputDt!==null){const dt=inputDt;inputDt=null;game.s3Clock.runSimulation(game,dt,{elapsed:0,budget:0,sampleOnly:true,skipNetwork:true});}
-    }
+    if(queue.length)schedule();else cancelTimer();
   }
   return {
     beforeFrame(dt,elapsed,time){
@@ -194,7 +192,7 @@ export function createPlatformSimulationDebt(game, G, env, runtime) {
       if(!queue.length&&delta<=GAP){ordinary.elapsed=delta;return ordinary;}
       if(opening()){ordinary.elapsed=GAP;return ordinary;}
       if(tooMuch(delta)){disconnect();return presentation;}
-      inputDt=dt;enqueue(delta);drain();schedule();return presentation;
+      enqueue(delta,null,dt);drain();schedule();return presentation;
     },
     afterFrame(){bind(Number.isFinite(at)?at:now());if(queue.length)schedule();},
     reset,
