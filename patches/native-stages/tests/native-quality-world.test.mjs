@@ -139,5 +139,35 @@ test('cancelled rebuild cannot replace live geometry; new textures release once'
  assert.deepEqual(counters,{close:1,dispose:1});assert.equal(old.currentTextures().get('old'),borrowed);
  old.currentTextures().clear();f.world.releaseNativeWorld(f.game);assert.equal(f.metrics.displayDisposes,2);
 });
+test('prebuilt world rebuilds display when crossing low quality boundary in either direction',async()=>{
+ const f=await fixture({admission:false,prebuilt:true,initialQuality:'medium'});
+ const w=f.game.nativeWorld,owners=[f.G.level,f.G.physics,f.G.paint,f.G.nav,f.game.levelMesh,f.game.minimap];
+ const initial=w.display;
+ assert.equal(w.displayLow,false);
+ await f.quality.applyNativeQuality(f.game,{quality:'low'},f.game.mobile,f.deps);
+ assert.equal(w.displayLow,true);assert.notEqual(w.display,initial);
+ assert.equal(f.metrics.sourceLoads,2);assert.equal(f.metrics.displayDisposes,1);
+ const lowDisplay=w.display;
+ await f.quality.applyNativeQuality(f.game,{quality:'medium'},f.game.mobile,f.deps);
+ assert.equal(w.displayLow,false);assert.notEqual(w.display,lowDisplay);
+ assert.equal(f.metrics.sourceLoads,3);assert.equal(f.metrics.displayDisposes,2);
+ assert.deepEqual(f.metrics.sourceOptions.map(o=>o?.displayOnly===true),[false,true,true]);
+ assert.deepEqual([f.G.level,f.G.physics,f.G.paint,f.G.nav,f.game.levelMesh,f.game.minimap],owners);
+ f.world.releaseNativeWorld(f.game);assert.equal(f.metrics.displayDisposes,3);
+});
+test('replaceDisplay failure during low transition rolls back displayLow and disposes candidate',async()=>{
+ const f=await fixture({admission:false,prebuilt:true,initialQuality:'medium'});
+ const w=f.game.nativeWorld,initial=w.display,origReplace=w.replaceDisplay;
+ assert.equal(w.displayLow,false);
+ w.replaceDisplay=()=>{throw Error('injected replace failure');};
+ await f.quality.applyNativeQuality(f.game,{quality:'low'},f.game.mobile,f.deps);
+ assert.equal(w.display,initial);
+ assert.equal(w.displayLow,false);
+ assert.equal(f.metrics.displayDisposes,1); // failed candidate disposed
+ assert.equal(w.metrics.qualityError,'injected replace failure');
+ w.replaceDisplay=origReplace;
+ f.world.releaseNativeWorld(f.game);
+ assert.equal(f.metrics.displayDisposes,2);
+});
 
 }

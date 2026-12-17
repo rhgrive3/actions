@@ -50,6 +50,52 @@ export function specializeNativeSourceAmbient(shader,roughSpecular=false,facingC
  return true;
 }
 
+export function specializeNativeSourceLowLambert(shader){
+ const pars='#include <lights_physical_pars_fragment>';
+ const begin='#include <lights_fragment_begin>';
+ const end='#include <lights_fragment_end>';
+ if(!shader.fragmentShader?.includes(pars)||!shader.fragmentShader.includes(begin)||!shader.fragmentShader.includes(end))return false;
+ const dfgBlock=[
+  '#ifdef STANDARD',
+  '\tfloat dotNVms = saturate( dot( geometryNormal, geometryViewDir ) );',
+  '\tmaterial.dfg = texture2D( dfgLUT, vec2( material.roughness, dotNVms ) ).rg;',
+  '\t#if ( NUM_SUN_LIGHTS > 0 || NUM_DIR_LIGHTS > 0 || NUM_POINT_LIGHTS > 0 || NUM_SPOT_LIGHTS > 0 )',
+  '\t\tfloat EssMs = material.dfg.x + material.dfg.y;',
+  '\t\tmaterial.multiScatteringCompensation = 1.0 + material.specularColorBlended * ( 1.0 / EssMs - 1.0 );',
+  '\t#endif',
+  '#endif',
+ ].join('\n');
+ const beginChunk=THREE.ShaderChunk.lights_fragment_begin;
+ if(!beginChunk?.includes(dfgBlock))return false;
+ const endChunk=THREE.ShaderChunk.lights_fragment_end;
+ if(!endChunk?.includes('RE_IndirectDiffuse('))return false;
+ const lowBegin=beginChunk.replace(dfgBlock,'');
+ const lambertGuard='#if defined( LAMBERT ) || defined( PHONG )\n\t\tirradiance += iblIrradiance;\n\t#endif';
+ const lowEnd=endChunk.includes(lambertGuard)
+  ?endChunk.replace(lambertGuard,'irradiance += iblIrradiance;')
+  :endChunk.replace('RE_IndirectDiffuse(','irradiance += iblIrradiance;\nRE_IndirectDiffuse(');
+ const lowPars=pars+'\n'+[
+  '#undef RE_Direct',
+  '#undef RE_IndirectDiffuse',
+  '#undef RE_IndirectSpecular',
+  'void RE_Direct_NativeLow( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {',
+  '\tfloat dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
+  '\tvec3 irradiance = dotNL * directLight.color;',
+  '\treflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
+  '}',
+  'void RE_IndirectDiffuse_NativeLow( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {',
+  '\treflectedLight.indirectDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
+  '}',
+  '#define RE_Direct RE_Direct_NativeLow',
+  '#define RE_IndirectDiffuse RE_IndirectDiffuse_NativeLow',
+ ].join('\n');
+ shader.fragmentShader=shader.fragmentShader
+  .replace(pars,lowPars)
+  .replace(begin,lowBegin)
+  .replace(end,lowEnd);
+ return true;
+}
+
 // Conservative per-vertex cone around its authored normal. A byte rounded
 // upward includes every incident geometric normal plus a numerical margin.
 // Inverted normals, thin/invalid triangles and unused vertices keep both
@@ -1003,13 +1049,36 @@ function splitUnderlayIndices(ib,mask){
  for(let t=0;t<mask.length;t++){const k=t*3;if(mask[t]){low[b++]=ib[k];low[b++]=ib[k+1];low[b++]=ib[k+2];}else{main[a++]=ib[k];main[a++]=ib[k+1];main[a++]=ib[k+2];}}
  return main.length?[{ib:main,underlay:false},{ib:low,underlay:true}]:[{ib:low,underlay:true}];
 }
+const NATIVE_GHOST_PROXY_RE=/(?:CameraWall|BakeDummy|FloorTestField|CarShadow|__Shadow$|mAurora)/i;
+const NATIVE_GHOST_OVERLAY_RE=/(?:__Haze$|__TownNight$)/i;
+const NATIVE_GHOST_EXPLODED_RE=/^(?:Obj_District00_Mono[AB]_|Fld_Jyoheki03_(?:BarberPole|Fan|Picture)_Anim|FldObj_JyohekiPlayGroundSeesaw_|FldObj_Kaisou04Ships_containers1_1__Ships$|FldObj_Upland03_Car_Car_(?:Buss|E)__CarsSet$|Obj_Scrap01Guillotine_Hand__Guillotine01$|DObj_Cross00_(?:Car_CarSetCompact__DVCarSet$|DeliveryRobot(?:AndCar)?_(?:Body_low_1|Bowl_low1_1|CarSetCompact)__))/;
+export function isNativeGhostVisual(o,mat){
+ if(!o||!o.active||o.collidable)return false;
+ const name=o.name||'',mname=o.material||'';
+ const hasAlbedo=!!(mat&&mat.albedo);
+ const hasOpacity=!!(mat&&(mat.hasAlpha||mat.maps?.opacity));
+ if(!hasAlbedo&&!hasOpacity&&(NATIVE_GHOST_PROXY_RE.test(name)||NATIVE_GHOST_PROXY_RE.test(mname)))return true;
+ if(!hasAlbedo&&NATIVE_GHOST_OVERLAY_RE.test(name))return true;
+ if(/Canola/i.test(name)||/Canola/i.test(mname)){
+  if(!hasAlbedo&&!hasOpacity)return true;
+  if(!hasOpacity&&(o.ic||0)<=6&&Array.isArray(o.bounds)&&o.bounds.length===2){
+   const mn=o.bounds[0],mx=o.bounds[1];
+   if(Math.max(mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2])>20)return true;
+  }
+ }
+ if(NATIVE_GHOST_EXPLODED_RE.test(name))return true;
+ return false;
+}
 export function nativeDisplay(data,textures,quality,options={}){return consumeNativeWork(nativeDisplaySteps(data,textures,quality,options));}
 nativeDisplay.optimizationAdmitted=nativeRenderOptimizationAdmitted;
 nativeDisplay.create=(data,textures,quality,options)=>consumeNativeWorkAsync(nativeDisplaySteps(data,textures,quality,options),options);
-function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
+function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=false}={}){
  let liveTextures=textures;
- const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],cache=new Map();group.name='native-source-display';
+ const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],bgShadowMeshes=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
+ const aliasOpaque=optimization||quality==='low';
+ const baseMinCullTris=quality==='low'?2048:512;
+ const batchIndexLimit=quality==='low'?4096*3:512*3;
  const occlusion=nativePerfExperiment('occlusion'),cacheOrder=nativePerfExperiment('cache');
  const bakedDedup=m.geometry?.bakedDedup===true,dedupOpaque=!!m.id&&!bakedDedup&&!nativePerfDisabled('native-dedup')&&!nativePerfDisabled('eeltail-dedup'),dedupAlpha=!!m.id&&!bakedDedup&&!nativePerfDisabled('native-dedup-alpha')&&!nativePerfDisabled('eeltail-dedup-alpha');
  const metrics=group.userData.nativePerfMetrics={occlusion,cacheOrder,dedupOpaque,dedupAlpha,dedupRemovedTriangles:0,dedupOpaqueRemoved:0,dedupAlphaRemoved:0,dedupMeshesTouched:0,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
@@ -1030,8 +1099,8 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
  let completed=false;
  try{
  const materialSpecs=new Map(),canonical=new Map(),opaqueKeys=new Map(),excludedMaterials=new Set();
- if(optimization)for(const o of m.objects){
-  if(!o.active||zfPlan.hiddenObjects.has(o.name))continue;
+ if(aliasOpaque)for(const o of m.objects){
+  if(!o.active||isNativeGhostVisual(o,m.materials[o.material])||zfPlan.hiddenObjects.has(o.name))continue;
   const src=m.materials[o.material]||{};
   if(o.glass||/_Water$/.test(o.material)||src.hasAlpha||src.maps?.opacity||o.inkUnderlayMask||o.dynamic||o.movable||o.animated||zfPlan.biasByObject.has(o.name))excludedMaterials.add(o.material);
  }
@@ -1046,12 +1115,12 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
   return b&&(b.polygonOffsetFactor||b.polygonOffsetUnits)?`\u0000zf-bias:${b.polygonOffsetFactor}:${b.polygonOffsetUnits}`:'';
  };
  for(const o of m.objects){
-  if(!o.active||zfPlan.hiddenObjects.has(o.name))continue;
+  if(!o.active||isNativeGhostVisual(o,m.materials[o.material])||zfPlan.hiddenObjects.has(o.name))continue;
   const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
   const zfBias=zfPlan.biasByObject.get(o.name)||null,biasSuffix=zfBiasSuffix(o);
   const addKey=underlay=>{
    const key=(underlay?o.material+'\u0000ink-underlay':o.material)+biasSuffix;
-   if(optimization&&!glass&&!alpha&&!underlay&&!biasSuffix&&!excludedMaterials.has(o.material)){
+   if(aliasOpaque&&!glass&&!alpha&&!underlay&&!biasSuffix&&!excludedMaterials.has(o.material)){
     const fp=nativeOpaqueMaterialFingerprint(src);
     if(!opaqueKeys.has(fp))opaqueKeys.set(fp,key);
     if(opaqueKeys.get(fp)!==key){if(!canonical.has(key)){canonical.set(key,opaqueKeys.get(fp));optimizationMetrics.materialAliases++;}return;}
@@ -1074,27 +1143,34 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
   const channels={opacity:src.channels?.opacity||'g',rough:src.channels?.roughness||'g'};
   // Matte source surfaces can interpolate the broad sky lobe too. Ink and
   // glass retain their view-dependent reflections at full pixel frequency.
+  const lowModeState={active:!glass&&quality==='low'};
+  const setLowMode=next=>{const v=!glass&&next==='low';if(v===lowModeState.active)return false;lowModeState.active=v;return true;};
+  const useLowLambert=()=>lowModeState.active&&!mat.normalMap&&!mat.roughnessMap&&mat.metalness===0;
   const roughSpecular=()=>mat.roughness>=.7&&!mat.roughnessMap&&mat.metalness===0;
   const syncChannelProgram=()=>{
     mat.onBeforeCompile=shader=>{
-     specializeNativeSourceAmbient(shader,roughSpecular(),true);
+     const low=useLowLambert();
+     specializeNativeSourceAmbient(shader,low?false:roughSpecular(),true);
+     if(low)specializeNativeSourceLowLambert(shader);
      if(mat.alphaMap&&channels.opacity==='r')shader.fragmentShader=shader.fragmentShader.replace('#include <alphamap_fragment>',THREE.ShaderChunk.alphamap_fragment.replace('.g;','.r;'));
      if(mat.roughnessMap&&channels.rough==='r')shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',THREE.ShaderChunk.roughnessmap_fragment.replace('texelRoughness.g','max(texelRoughness.r, 0.55)'));
     };
-    mat.customProgramCacheKey=()=>`native-ambient-v5-${roughSpecular()?1:0}-${mat.alphaMap&&channels.opacity==='r'?'r':'g'}-${mat.roughnessMap&&channels.rough==='r'?'r':'g'}`;
+    mat.customProgramCacheKey=()=>useLowLambert()
+     ?`native-ambient-low-v1-${mat.alphaMap&&channels.opacity==='r'?'r':'g'}`
+     :`native-ambient-v5-${roughSpecular()?1:0}-${mat.alphaMap&&channels.opacity==='r'?'r':'g'}-${mat.roughnessMap&&channels.rough==='r'?'r':'g'}`;
   };
   syncChannelProgram();
   mat.defaultAttributeValues={...mat.defaultAttributeValues,nativeNormalCone:[1]};
   mat.name=source;
   if(underlay){mat.depthWrite=false;mat.name+='#ink-underlay';}
   if(zfBias){mat.polygonOffset=true;mat.polygonOffsetFactor=zfBias.polygonOffsetFactor;mat.polygonOffsetUnits=zfBias.polygonOffsetUnits;}
-  cache.set(key,{mat,channels,syncChannelProgram,source});materials.push(mat);
+  cache.set(key,{mat,channels,syncChannelProgram,setLowMode,source});materials.push(mat);
  }
 
  const materialKey=key=>canonical.get(key)||key;
  const slots=[],activeBatches=new Map(),tmpBox=new THREE.Box3(),tmpCenter=new THREE.Vector3(),tmpPt=new THREE.Vector3();
  for(const o of m.objects){
-  if(!o.active||zfPlan.hiddenObjects.has(o.name))continue;const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
+  if(!o.active||isNativeGhostVisual(o,m.materials[o.material])||zfPlan.hiddenObjects.has(o.name))continue;const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
   const zfOverride=zfPlan.overrideByObject.get(o.name)||null;
   const vb=zfOverride?zfOverride.vb:new Float32Array(vertices.buffer,vertices.byteOffset+o.vo*32,o.vc*8);
   const allIndices=zfOverride?zfOverride.ib:new Uint32Array(indices.buffer,indices.byteOffset+o.io*4,o.ic);
@@ -1106,7 +1182,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    underMask=filtered;
   }
   const vc=Math.floor(vb.length/8),ic=allIndices.length,biasSuffix=zfBiasSuffix(o),objMatKey=materialKey(o.material+biasSuffix);
-  const batchable=!glass&&!alpha&&!underMask&&!biasSuffix&&!o.dynamic&&!o.movable&&!o.animated&&ic<512*3&&vc<65535;
+  const batchable=!glass&&!alpha&&!underMask&&!biasSuffix&&!o.dynamic&&!o.movable&&!o.animated&&ic<batchIndexLimit&&vc<65535;
   if(batchable){
    let objBox=null,objSphere=null;
    const zfShifted=!!(zfOverride&&zfOverride.vb.buffer!==vertices.buffer);
@@ -1124,16 +1200,18 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    }
    const subTexelCaster=Number.isFinite(objSphere.radius)&&objSphere.radius<0.025;
    const castShadow=o.collidable&&!subTexelCaster;
-   const receiveShadow=!(o.background&&isOutsideAllShadowFrustums(shadowFrustums,objBox,objSphere));
+   const bgInFrustum=!!o.background&&!isOutsideAllShadowFrustums(shadowFrustums,objBox,objSphere);
+   const receiveShadow=!(o.background&&(quality==='low'||!bgInFrustum));
    const cell=optimization?`${Math.floor(objSphere.center.x/32)},${Math.floor(objSphere.center.y/32)},${Math.floor(objSphere.center.z/32)}`:'';
-   const batchKey=`${objMatKey}\u0000${castShadow?1:0}\u0000${receiveShadow?1:0}\u0000${alpha?1:0}${optimization?'\u0000'+cell:''}`;
+   const shadowKey=prebuilt?(receiveShadow?1:0):(o.background?(bgInFrustum?2:0):1);
+   const batchKey=`${objMatKey}\u0000${castShadow?1:0}\u0000${shadowKey}\u0000${alpha?1:0}${optimization?'\u0000'+cell:''}`;
    let batch=activeBatches.get(batchKey);
    if(!batch||batch.vc+vc>=65535){
     batch={materialKey:objMatKey,castShadow,receiveShadow,alpha,vc:0,ic:0,items:[]};
     activeBatches.set(batchKey,batch);
     slots.push({type:'batch',batch});
    }
-   batch.items.push({o,vb,ib:allIndices,vc,ic,objBox,objSphere});
+   batch.items.push({o,vb,ib:allIndices,vc,ic,objBox,objSphere,bgInFrustum});
    batch.vc+=vc;batch.ic+=ic;
    continue;
   }
@@ -1171,10 +1249,12 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
   mesh.castShadow=o.collidable&&!glass&&!alpha&&!subTexelCaster;
   // After the opaque stage it hugs, before the transparent ink overlay.
   if(underlay)mesh.renderOrder=1;
-  mesh.receiveShadow=glass?false:(o.background?!isOutsideAllShadowFrustums(shadowFrustums,g.boundingBox,sphere):true);
+  const bgInFrustum=!glass&&!!o.background&&!isOutsideAllShadowFrustums(shadowFrustums,g.boundingBox,sphere);
+  mesh.receiveShadow=glass?false:(o.background?(quality!=='low'&&bgInFrustum):true);
+  if(!prebuilt&&bgInFrustum)bgShadowMeshes.push(mesh);
   if(optimization)yield* compact(g,!underMask);
   else yield* optimizeIndex(g,!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated);
-  const minCullTris=(dedupApplied&&preDedupTris>=512)?Math.min(512,Math.floor(drawIb.length/3)):512;
+  const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
   const culler=!glass&&(!alpha||(optimization&&!underMask&&!o.dynamic&&!o.movable&&!o.animated))?yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion&&!alpha):null;
   mesh.userData.nativeTileCuller=!!culler;
   if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
@@ -1204,10 +1284,10 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    const g=new THREE.BufferGeometry();
    geometries.push(g);
    const cones=yield* nativeNormalConeSteps(vb,ib);if(cones){g.setAttribute('nativeNormalCone',cones);cones.onUpload(releaseArray);}
-   let drawIb=ib;
+   let drawIb=ib,preDedupTris=Math.floor(ib.length/3),dedupApplied=false;
    if((!batch.alpha&&dedupOpaque)||(batch.alpha&&dedupAlpha)){
     const dedupRes=yield* nativeDeduplicateExactTrianglesSteps(vb,ib,cones);
-    if(dedupRes){drawIb=dedupRes.indices;metrics.dedupRemovedTriangles+=dedupRes.removed;if(batch.alpha)metrics.dedupAlphaRemoved+=dedupRes.removed;else metrics.dedupOpaqueRemoved+=dedupRes.removed;metrics.dedupMeshesTouched++;}
+    if(dedupRes){drawIb=dedupRes.indices;dedupApplied=true;metrics.dedupRemovedTriangles+=dedupRes.removed;if(batch.alpha)metrics.dedupAlphaRemoved+=dedupRes.removed;else metrics.dedupOpaqueRemoved+=dedupRes.removed;metrics.dedupMeshesTouched++;}
    }
    g.setAttribute('position',new THREE.InterleavedBufferAttribute(inter,3,0));
    g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));
@@ -1220,8 +1300,10 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    mesh.name=o.name;
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
+   if(!prebuilt&&batch.items[0].bgInFrustum)bgShadowMeshes.push(mesh);
    if(optimization)yield* compact(g);else yield* optimizeIndex(g,true);
-   const culler=yield* nativeDisplayCullingSteps(mesh,16,512,occlusion);
+   const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
+   const culler=yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion);
    mesh.userData.nativeTileCuller=!!culler;
    if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
    mesh.userData.nativeObject=o;
@@ -1255,8 +1337,9 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    mesh.name=batch.items[0].o.name;
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
+   if(!prebuilt&&batch.items[0].bgInFrustum)bgShadowMeshes.push(mesh);
    if(optimization)yield* compact(g);else yield* optimizeIndex(g,true);
-   const minCullTris=(dedupApplied&&preDedupTris>=512)?Math.min(512,Math.floor(drawIb.length/3)):512;
+   const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
    const culler=yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion);
    mesh.userData.nativeTileCuller=!!culler;
    if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
@@ -1269,16 +1352,19 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
  if(occlusion)yield* installNativeOcclusion(group,metrics);
  completed=true;
  return {group,optimizationMetrics:optimization?optimizationMetrics:null,currentTextures(){return liveTextures;},updateTextures(next,quality){
-  for(const [name,{mat,channels,syncChannelProgram,source}] of cache){const src=m.materials[source??name]||{},map=next.get(src.albedo)||null,alpha=next.get(src.maps?.opacity)||null,
+  const bgReceive=quality!=='low';
+  for(const mesh of bgShadowMeshes)mesh.receiveShadow=bgReceive;
+  for(const [name,{mat,channels,syncChannelProgram,setLowMode,source}] of cache){const src=m.materials[source??name]||{},map=next.get(src.albedo)||null,alpha=next.get(src.maps?.opacity)||null,
    normal=quality==='high'?(next.get(src.maps?.normal)||null):null,rough=quality==='high'?(next.get(src.maps?.roughness)||null):null,emissive=quality==='high'?(next.get(src.maps?.emissive)||null):null;
    const changed=mat.map!==map||mat.alphaMap!==alpha||mat.normalMap!==normal||mat.roughnessMap!==rough||mat.emissiveMap!==emissive;
    const nextOpacity=src.channels?.opacity||'g',nextRough=src.channels?.roughness||'g';
    const channelsChanged=channels.opacity!==nextOpacity||channels.rough!==nextRough;
+   const lowChanged=setLowMode?setLowMode(quality):false;
    channels.opacity=nextOpacity;channels.rough=nextRough;
-   if(channelsChanged)syncChannelProgram();
    mat.map=map;mat.alphaMap=alpha;mat.normalMap=normal;mat.normalScale.set(.28,.28);mat.roughnessMap=rough;mat.emissiveMap=emissive;
    mat.emissive.set(emissive?0xffffff:0x000000);mat.emissiveIntensity=.13;
-   if(changed||channelsChanged)mat.needsUpdate=true;
+   if(channelsChanged||lowChanged)syncChannelProgram();
+   if(changed||channelsChanged||lowChanged)mat.needsUpdate=true;
   }
   if(liveTextures!==next){
    const retained=new Set(next.values());
@@ -1286,7 +1372,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    liveTextures.clear();liveTextures=next;
   }
   next._nativeBorrowed?.clear(); // the new displayed profile now owns all entries
- },dispose(retainedTextures=null,keepTextureMap=false){group.removeFromParent();cullers.forEach(c=>c.dispose());geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());for(const t of new Set(liveTextures.values())){if(retainedTextures?.has(t))continue;t.image?.close?.();t.dispose();}if(!keepTextureMap)liveTextures.clear();}};
+ },dispose(retainedTextures=null,keepTextureMap=false){group.removeFromParent();bgShadowMeshes.length=0;cullers.forEach(c=>c.dispose());geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());for(const t of new Set(liveTextures.values())){if(retainedTextures?.has(t))continue;t.image?.close?.();t.dispose();}if(!keepTextureMap)liveTextures.clear();}};
  }finally{
   if(!completed){group.removeFromParent();cullers.forEach(c=>c.dispose());geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());}
  }

@@ -507,11 +507,13 @@ export class RankedWorld {
       }
     }
     let atlasX = 0, atlasY = baseY;
+    const neededSide = Math.ceil(Math.max(su, sv) * paint.ppm) + pad * 2;
     let spareSide = paint.size - baseY;
-    if (spareSide < pad * 2 + 1) {
+    if (spareSide < neededSide) {
       const free = this._findFreePaintSquare(paint.size, paint.paintFaces);
-      if (!free) return false;
-      atlasX = free.x; atlasY = free.y; spareSide = free.size;
+      if (free && free.size > spareSide) {
+        atlasX = free.x; atlasY = free.y; spareSide = free.size;
+      }
     }
     const dynamicPpm = Math.min(paint.ppm, (spareSide - pad * 2) / Math.max(su, sv));
     if (!Number.isFinite(dynamicPpm) || dynamicPpm < 0.5) return false;
