@@ -80,3 +80,17 @@ only for comparison. The new pack's face normal, roughness, and AO maps are
 optional files, detected by the local page from its asset manifest. Use
 `&normal=0` or `&surface=0` to compare without those maps. All model data remains
 local; no production entry point uses these controls by default.
+
+### Neck seam and lightweight hair material
+
+The neckline weights blend into the head only at the upper rim. This keeps the
+neck joined when the head turns without lifting the head, moving the collar, or
+adding triangles. Hair uses a single specular response instead of a separate
+clearcoat lobe; its albedo, pattern and (for Octoling) ink-colour mask are kept.
+Hair normal and roughness textures are not loaded by this tier. Face texture
+settings are unchanged.
+
+For a previously staged **Octoling local pack**, replace only
+`local-octo/mount.mjs` beside its existing `boot.mjs` with the loader from this
+directory. The pack's original head, hair, mask and swim data are still
+required and are not in Git. The public game does not load the private pack.

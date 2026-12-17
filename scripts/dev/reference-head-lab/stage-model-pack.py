@@ -15,7 +15,7 @@ REQUIRED = {'data/face.json', 'data/face.png', 'data/eye-teal.png', 'data/lid-fo
 OPTIONAL = {'data/face-normal.png', 'data/face-roughness.png', 'data/face-ao.png'}
 for slot in SLOTS:
     stem = f'data/hair/{slot}/'
-    REQUIRED.update(stem + name for name in ('mesh.json', 'hair-detail.png', 'hair-normal.png', 'hair-rough.png'))
+    REQUIRED.update(stem + name for name in ('mesh.json', 'hair-detail.png'))
     if slot != '007':
         REQUIRED.add(stem + 'hair-color.png')
     else:

@@ -71,6 +71,18 @@ class StageTest(unittest.TestCase):
         manifest = json.loads((self.out / 'local-model' / 'asset-manifest.json').read_text())
         self.assertTrue(set(optional).issubset(manifest))
 
+    def test_legacy_hair_surface_maps_are_not_staged(self):
+        self.make_zip()
+        unused = ('data/hair/001/hair-normal.png', 'data/hair/001/hair-rough.png')
+        with zipfile.ZipFile(self.archive, 'a') as archive:
+            for name in unused:
+                archive.writestr(name, self.png_header)
+        stage_model_pack.stage(self.archive, self.app, self.out)
+        manifest = json.loads((self.out / 'local-model' / 'asset-manifest.json').read_text())
+        for name in unused:
+            self.assertNotIn(name, manifest)
+            self.assertFalse((self.out / 'local-model' / name).exists())
+
     def test_existing_path_and_app_subdirectory_are_refused(self):
         self.make_zip()
         self.out.mkdir()
