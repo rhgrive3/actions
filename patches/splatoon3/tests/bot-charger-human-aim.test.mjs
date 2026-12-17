@@ -126,3 +126,97 @@ test('human charger aim: target switch, death reset, ±PI wrap, NaN guard, and z
   applyChargerCombat(brain, {}, actor, 1 / 60, makeMove(), makeCtx(0.1, 0, 15));
   assert.equal(brain._chAimTarget, undefined);
 });
+
+test('human charger aim: consecutive charges against same target refresh shot index, bias, and laser-hide side', () => {
+  const actor = makeActor(23);
+  const brain = makeBrain('normal');
+  brain.strafeS = 0.5;
+  actor.weaponRunner.charging = true;
+  actor.weaponRunner.charge = 0.2;
+
+  // Shot 1: charging while strafing right (+0.5)
+  brain.t = 0;
+  const shot1 = applyChargerCombat(brain, {}, actor, 1 / 60, makeMove(), makeCtx(0, 0, 20));
+  assert.ok(shot1 && Number.isFinite(shot1.wantYaw));
+  assert.equal(brain._chShotIdx, 1);
+  assert.equal(brain._chHideSign, 1);
+  const bias1 = brain._chBiasYaw;
+  assert.ok(shot1.wantYaw > 0.02, `shot 1 should hide laser to +yaw side, got ${shot1.wantYaw}`);
+
+  // Release frame: weaponRunner.charging is still true while fire intent drops
+  actor.weaponRunner.charge = 1.0;
+  brain.t = 1 / 60;
+  applyChargerCombat(brain, {}, actor, 1 / 60, makeMove(), makeCtx(0, 0, 20));
+
+  // Cooldown & next-charge initiation frames: weaponRunner.charging is false (returns null)
+  actor.weaponRunner.charging = false;
+  actor.weaponRunner.charge = 0;
+  actor.weaponRunner.cooldown = 0.15;
+  brain.strafeS = -0.5;
+  for (let i = 0; i < 10; i++) {
+    brain.t += 1 / 60;
+    const mid = applyChargerCombat(brain, {}, actor, 1 / 60, makeMove(), makeCtx(0, 0, 20));
+    assert.equal(mid, null);
+  }
+  assert.equal(brain._chWasCharging, false);
+
+  // Shot 2: starts charging again against the same target while strafing left (-0.5)
+  actor.weaponRunner.cooldown = 0;
+  actor.weaponRunner.charging = true;
+  actor.weaponRunner.charge = 0.2;
+  brain.t += 1 / 60;
+  const shot2 = applyChargerCombat(brain, {}, actor, 1 / 60, makeMove(), makeCtx(0, 0, 20));
+  assert.ok(shot2 && Number.isFinite(shot2.wantYaw));
+  assert.equal(brain._chShotIdx, 2, 'second charge must increment _chShotIdx');
+  assert.equal(brain._chHideSign, -1, 'second charge must recompute _chHideSign for reversed strafe');
+  assert.notEqual(brain._chBiasYaw, bias1, 'second charge must refresh per-charge hold bias');
+  assert.ok(shot2.wantYaw < -0.02, `shot 2 should hide laser to -yaw side, got ${shot2.wantYaw}`);
+});
+
+test('human charger aim: reacquisition after observation gap does not spike angular velocity on stationary target', () => {
+  const actor = makeActor(29);
+  const brain = makeBrain('hard');
+  actor.weaponRunner.charging = true;
+  actor.weaponRunner.charge = 0.95;
+
+  // Track stationary target at yaw=0
+  for (let i = 0; i < 10; i++) {
+    brain.t = i / 60;
+    applyChargerCombat(brain, {}, actor, 1 / 60, makeMove(), makeCtx(0, 0, 18));
+  }
+
+  // Simulate 0.2s LOS loss (e.g. target behind cover / anchor hold) while target shifts by 0.1 rad and stops
+  brain.seeTimer = 0;
+  brain.lostTimer = 0.1;
+  brain.hasLastSeen = true;
+  for (let i = 0; i < 12; i++) {
+    brain.t += 1 / 60;
+    applyChargerCombat(brain, {}, actor, 1 / 60, makeMove(), { ...makeCtx(0, 0, 18), enemyVisible: false });
+  }
+
+  // Reacquire target now stationary at yaw=0.1 rad
+  brain.seeTimer = 2;
+  brain.lostTimer = 0;
+  brain.t += 1 / 60;
+  const out = applyChargerCombat(brain, {}, actor, 1 / 60, makeMove(), makeCtx(0.1, 0, 18));
+  assert.ok(out && Number.isFinite(out.wantYaw));
+  assert.equal(brain._chVelYaw, 0, 'observation gap >0.12s must reset stale velocity estimate');
+  assert.ok(Math.abs(out.wantYaw - 0.1) < 0.015, `expected no velocity spike on reacquisition, got ${out.wantYaw}`);
+
+  // Also verify gap detection when brain.t does not advance (e.g. non-aim cooldown frames in unit tests)
+  const actor2 = makeActor(31);
+  const brain2 = makeBrain('hard');
+  actor2.weaponRunner.charging = true;
+  actor2.weaponRunner.charge = 0.95;
+  applyChargerCombat(brain2, {}, actor2, 1 / 60, makeMove(), makeCtx(0, 0, 18));
+  actor2.weaponRunner.charging = false;
+  actor2.weaponRunner.cooldown = 0.2;
+  for (let i = 0; i < 10; i++) {
+    applyChargerCombat(brain2, {}, actor2, 1 / 60, makeMove(), makeCtx(0.1, 0, 18));
+  }
+  actor2.weaponRunner.cooldown = 0;
+  actor2.weaponRunner.charging = true;
+  const out2 = applyChargerCombat(brain2, {}, actor2, 1 / 60, makeMove(), makeCtx(0.1, 0, 18));
+  assert.equal(brain2._chVelYaw, 0, 'frame-accumulated gap must reset stale velocity even without brain.t advance');
+  assert.ok(Math.abs(out2.wantYaw - 0.1) < 0.015, `expected no velocity spike after cooldown gap, got ${out2.wantYaw}`);
+});

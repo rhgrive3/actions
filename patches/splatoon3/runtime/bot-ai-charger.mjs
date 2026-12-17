@@ -440,6 +440,8 @@ function resetChargerAimState(brain) {
   brain._chHideSign = 1;
   brain._chWasCharging = false;
   brain._chShotIdx = 0;
+  brain._chAimLastT = undefined;
+  brain._chAimGapT = 0;
 }
 
 function syncChargerLifeState(brain, actor) {
@@ -1794,13 +1796,21 @@ function writeChargerHumanAim(brain, actor, dt, idealYaw, idealPitch, wantYaw, w
     return writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, blend);
   }
   const safeDt = dt > 0 && dt < 0.5 ? dt : 1 / 60;
+  const nowT = Number.isFinite(brain.t) ? brain.t : NaN;
+  const elapsed = Number.isFinite(nowT) && Number.isFinite(brain._chAimLastT) ? nowT - brain._chAimLastT : NaN;
+  const gapDt = Number.isFinite(brain._chAimGapT) && brain._chAimGapT > safeDt ? brain._chAimGapT : safeDt;
+  const obsDt = Number.isFinite(elapsed) && elapsed > gapDt ? elapsed : gapDt;
+  const obsGap = (Number.isFinite(elapsed) && elapsed < -1e-6) || obsDt > Math.max(safeDt * 2.5, 0.12);
+  brain._chAimGapT = 0;
+  if (Number.isFinite(nowT)) brain._chAimLastT = nowT;
+
   const e = Math.max(0.01, Math.min(0.25, diff.aimError));
   const r = Math.max(0.08, Math.min(1.0, Number.isFinite(diff.reaction) ? diff.reaction : 0.32));
   const om = Math.max(4, Math.min(30, Number.isFinite(diff.aimOmega) ? diff.aimOmega : 13));
   const curTarget = brain.target;
   const bigJump = Number.isFinite(brain._chPrevIdealYaw) && Math.abs(angleDiffRad(idealYaw, brain._chPrevIdealYaw)) > 0.8;
 
-  if (brain._chAimTarget !== curTarget || !Number.isFinite(brain._chTrackYaw) || !Number.isFinite(brain._chTrackPitch) || bigJump) {
+  if (brain._chAimTarget !== curTarget || !Number.isFinite(brain._chTrackYaw) || !Number.isFinite(brain._chTrackPitch) || bigJump || obsGap) {
     brain._chAimTarget = curTarget;
     brain._chTrackYaw = idealYaw;
     brain._chTrackPitch = idealPitch;
@@ -1811,16 +1821,17 @@ function writeChargerHumanAim(brain, actor, dt, idealYaw, idealPitch, wantYaw, w
   }
 
   // 1. Perceptual target tracking (dt-invariant exponential lag)
+  const stepDt = obsGap ? safeDt : obsDt;
   const tauTrack = 0.18 * r;
-  const aTrack = 1 - Math.exp(-safeDt / tauTrack);
+  const aTrack = 1 - Math.exp(-stepDt / tauTrack);
   brain._chTrackYaw = wrapAngleRad(brain._chTrackYaw + aTrack * angleDiffRad(idealYaw, brain._chTrackYaw));
   brain._chTrackPitch = brain._chTrackPitch + aTrack * (idealPitch - brain._chTrackPitch);
 
   // 2. Lagged angular-velocity estimation & partial lead (creates human juke overshoot)
-  const rawVy = Math.max(-1.8, Math.min(1.8, angleDiffRad(idealYaw, brain._chPrevIdealYaw) / safeDt));
-  const rawVp = Math.max(-1.4, Math.min(1.4, (idealPitch - brain._chPrevIdealPitch) / safeDt));
+  const rawVy = Math.max(-1.8, Math.min(1.8, angleDiffRad(idealYaw, brain._chPrevIdealYaw) / stepDt));
+  const rawVp = Math.max(-1.4, Math.min(1.4, (idealPitch - brain._chPrevIdealPitch) / stepDt));
   const tauVel = Math.max(0.08, 0.50 * r);
-  const aVel = 1 - Math.exp(-safeDt / tauVel);
+  const aVel = 1 - Math.exp(-stepDt / tauVel);
   brain._chVelYaw = (Number.isFinite(brain._chVelYaw) ? brain._chVelYaw : 0) + aVel * (rawVy - (Number.isFinite(brain._chVelYaw) ? brain._chVelYaw : 0));
   brain._chVelPitch = (Number.isFinite(brain._chVelPitch) ? brain._chVelPitch : 0) + aVel * (rawVp - (Number.isFinite(brain._chVelPitch) ? brain._chVelPitch : 0));
   brain._chPrevIdealYaw = idealYaw;
@@ -2107,7 +2118,11 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   // the first paint shot after combat (death/life resets clear it as well).
   brain._pencilAimHoldYaw = undefined;
   brain._pencilAimHoldT = 0;
-  if (actor.alive === false || actor.superJumpState || !specialAllowsMain(actor) || actor.climbing) return null;
+  if (actor.alive === false) return null;
+  const safeDt = dt > 0 && dt < 0.5 ? dt : 1 / 60;
+  if (!wr.charging) brain._chWasCharging = false;
+  brain._chAimGapT = Math.min(1.0, (brain._chAimGapT || 0) + safeDt);
+  if (actor.superJumpState || !specialAllowsMain(actor) || actor.climbing) return null;
   if (it.sub || it.special) {
     it.fire = false;
     return null;
@@ -2117,7 +2132,6 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   const archetype = resolveCachedArchetype(brain, w);
   const tuning = CHARGER_COMBAT_TUNING[archetype] || CHARGER_COMBAT_TUNING.standard;
   const canKeep = supportsChargeKeep(w, archetype);
-  const safeDt = dt > 0 && dt < 0.5 ? dt : 1 / 60;
 
   const dist = Number.isFinite(ctx.dist) ? ctx.dist : 0;
   const range = Number.isFinite(ctx.range) && ctx.range > 0 ? ctx.range : (w?.rangeMax || w?.range || 22);
