@@ -327,3 +327,15 @@ test('2-world hidden-truth invariance + visible control: invisible enemy state n
   const worldVisible = runWorld({ enemyPresent: true, enemyVisible: true, enemyX: 0, enemyHp: 100, enemyInk: 100 });
   assert.equal(worldVisible.footPaint, false, 'visible enemy control must suppress _footPaint');
 });
+
+import { botApplyFootPaint } from '../runtime/bot-turf-paint.mjs';
+
+test('botApplyFootPaint safely handles null inputs, non-function readyPress, and null move', () => {
+  assert.equal(botApplyFootPaint(null, null, null, 1 / 60, 'shooter', false, 0.8, false, null, false, 0, 0, null), null);
+  const { actor, brain } = makeBot(CHARGER_ID, { ink: 80, mode: 'paint', aimPitch: -0.35 });
+  brain.aimPitch = -0.35;
+  actor.groundTeam = 2;
+  const out = botApplyFootPaint(brain, actor, actor.intent, 1 / 60, 'charger', false, 0.8, false, null, true, 0.5, 0, null);
+  assert.ok(out && Number.isFinite(out.wantYaw) && out.wantPitch < 0, 'returns valid aim without throwing when readyPress/move are null');
+  assert.equal(actor.intent.fire, false, 'non-function readyPress safely defaults to false');
+});

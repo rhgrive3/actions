@@ -527,3 +527,79 @@ test('J-AntiCheat: 2-world hidden-truth invariance across Tower refill, Rainmake
   const worldB = runWorld([18, 0, 18], 10);
   assert.deepEqual(worldA, worldB, 'all 4 ranked rule decisions must be invariant to hidden enemy true state');
 });
+
+test('J-Rainmaker-3: exact 12m clear non-combat lane selects full charge', () => {
+  const { actor, brain } = makeBotHarness('rainmaker', 'carry', [0, 0, 12], {
+    pos: [0, 0, 0], groundTeam: 0, ink: 100,
+    ruleState: { carrier: '0:1', carrierTeam: 0, charge: { seconds: 0, firing: false } },
+  });
+  brain.steerMove = new Vec3(0, 0, 1);
+  brain.update(1 / 60);
+  assert.equal(brain._rmFullCharge, true, 'exactly 12.0m clear lane must use full charge');
+  assert.equal(actor.intent.fire, true);
+});
+
+test('J-Rainmaker-4: short path paint waits for aim yaw to turn around a 90-degree corner before releasing', () => {
+  const { actor, brain, engine } = makeBotHarness('rainmaker', 'carry', [9, 0, 0], {
+    pos: [0, 0, 0], groundTeam: 0, ink: 100,
+    ruleState: { carrier: '0:1', carrierTeam: 0, charge: { seconds: 0, firing: false } },
+  });
+  // Override _tail so aimYaw turns gradually (simulating real BotBrain aim spring) instead of snapping.
+  const maxTurnPerSec = 4.0;
+  brain._tail = function (dt, move, yaw, pitch, aimDist, wantMove) {
+    this.tailCalls.push({ dt, move: { x: move.x, y: move.y, z: move.z }, yaw, pitch, aimDist, wantMove });
+    this.a.intent.move.copy(move);
+    const cur = Number.isFinite(this.a.aimYaw) ? this.a.aimYaw : 0;
+    const diff = Math.atan2(Math.sin(yaw - cur), Math.cos(yaw - cur));
+    const step = Math.sign(diff) * Math.min(Math.abs(diff), maxTurnPerSec * dt);
+    this.a.aimYaw = cur + step;
+    this.a.aimPitch = pitch;
+  };
+  // Start facing +Z (0 rad), then turn 90 deg right toward +X (PI/2).
+  actor.aimYaw = 0; actor.yaw = 0;
+  brain.steerMove = new Vec3(1, 0, 0);
+  // Charge already reached 20/60s, but aimYaw is still facing +Z (90 deg off): must keep holding fire.
+  engine.rule.state.charge = { seconds: 20 / 60, firing: true };
+  brain._rmFullCharge = false;
+  brain.update(1 / 60);
+  assert.equal(actor.intent.fire, true, 'holds fire past 20F while aimYaw is still 90 deg off the new path');
+  // Once aimYaw turns within tolerance of +X (PI/2), releases fire to paint along the new path.
+  actor.aimYaw = Math.PI / 2 - 0.1;
+  brain.update(1 / 60);
+  assert.equal(actor.intent.fire, false, 'releases fire once aimYaw aligns with the new corner path');
+});
+
+test('J-Retreat-Cover: ranked retreat stays active while holding safe own-ink cover, and exits on re-hit or visible threat', () => {
+  const { actor, brain, G } = makeBotHarness('zones', 'defend', [0, 0, 0], {
+    pos: [0, 0, 0], hp: 25, groundTeam: 1, ink: 80, lastDamage: 0.5,
+    physics: { los: () => false },
+  });
+  brain.nativeMode = 'retreat';
+  brain.retreatT = 1.2;
+  brain.path = null;
+  brain.pi = 0;
+  brain._retreatHoldingCover = true;
+  brain._perception = {
+    hasTarget: true, visible: false,
+    pos: { x: 0, y: 0, z: 12 }, lastSeenPos: { x: 0, y: 0, z: 12 },
+  };
+  brain.update(1 / 60);
+  assert.equal(brain.mode, 'retreat', 'safe cover-holding retreat must not be aborted merely because path is null');
+  assert.ok(brain.retreatT > 0, 'retreat timer preserved while holding safe cover');
+
+  // Enemy reappears (visible: true) -> cover hold breaks and ranked rejects pathless retreat.
+  brain._perception.visible = true;
+  brain.update(1 / 60);
+  assert.equal(brain._retreatHoldingCover, false, 'visible enemy clears safe cover hold');
+  assert.notEqual(brain.mode, 'retreat', 'pathless retreat exits when enemy becomes visible');
+
+  // Re-establish safe cover hold, then trigger fresh re-hit (lastDamage < 0.45) -> clears cover hold.
+  brain.nativeMode = 'retreat';
+  brain.mode = 'retreat';
+  brain.retreatT = 1.2;
+  brain._retreatHoldingCover = true;
+  brain._perception.visible = false;
+  actor.lastDamage = 0.2;
+  brain.update(1 / 60);
+  assert.equal(brain._retreatHoldingCover, false, 'fresh re-hit clears safe cover hold');
+});

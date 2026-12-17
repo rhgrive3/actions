@@ -198,6 +198,13 @@ export function botCoverTrackedTarget(brain, fallback) {
   return buildTrackedGhost(brain, brain._lastSeenGhost) || fallback;
 }
 
+export function botCoverHoldingSafeRetreat(brain, G, actor) {
+  if (!brain?._retreatHoldingCover) return false;
+  if (isSafeRetreatCover(brain, G, actor, brain._perception)) return true;
+  brain._retreatHoldingCover = false;
+  return false;
+}
+
 export function botCoverSelectRetreat(brain, G, actor) {
   if (!isEnabled('terrain') || !brain || !G || !actor) return false;
   const snap = brain._perception;

@@ -95,14 +95,14 @@ function facing(ctx) {
 }
 // No visible target: chase the last-seen point briefly, then keep moving on
 // the brain's own navigation (objective / ink) instead of idling in place.
-function roam(ctx, scale = 1) {
+function roam(ctx, scale = 1, keepAim = false) {
   const point = recentSighting(ctx, 2.5);
   if (point && Math.hypot(point.x - ctx.actor.pos.x, point.z - ctx.actor.pos.z) > 1.5 &&
       Math.abs(point.y - ctx.actor.pos.y) <= 2 && ctx.moveToward(point, scale)) {
-    ctx.aimAt(point, { height: .7 });
+    if (!keepAim) ctx.aimAt(point, { height: .7 });
     return true;
   }
-  return !!followNav(ctx, scale);
+  return !!followNav(ctx, scale, { steerLook: !keepAim });
 }
 function activate(ctx) {
   quiet(ctx); stop(ctx); ctx.intent.special = true;
@@ -170,7 +170,7 @@ function kraken(ctx) {
       }
       intent.fire = true;
       if (target) { if (!ctx.moveToward(ctx.enemy.pos, .7)) strafe(ctx, ctx.enemy.pos, .7); }
-      else roam(ctx, .9);
+      else roam(ctx, .9, Boolean(escapePt));
     } else {
       intent.fire = true;
       if (target) { if (!ctx.moveToward(ctx.enemy.pos, .7)) strafe(ctx, ctx.enemy.pos, .7); }

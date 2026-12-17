@@ -462,6 +462,7 @@ export function selectTacticalRetreatCandidates(brain, G, actor, snap, outList, 
         : (isLong ? RETREAT_RADII_LONG : RETREAT_RADII));
   const ownWeight = actor.groundTeam !== 1 ? 12 : 8;
   const cap = Math.min(maxCount, outList.length);
+  if (cap <= 0) return 0;
   let count = 0;
 
   for (let ai = 0; ai < angles.length; ai++) {
@@ -502,7 +503,7 @@ export function selectTacticalRetreatCandidates(brain, G, actor, snap, outList, 
         clamp(away, -2, 10) * 1.0 +
         (gy - ay > 0.4 ? 2.0 : 0) -
         r * 0.08;
-      const floorScore = count >= cap ? outList[count - 1].score : -Infinity;
+      const floorScore = count > 0 && count >= cap ? outList[count - 1].score : -Infinity;
       // Exact branch-and-bound pruning against the worst retained top-K score.
       if (canLos && baseScore + 10.5 <= floorScore) continue;
       const endHidden = canLos

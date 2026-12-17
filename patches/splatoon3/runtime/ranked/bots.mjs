@@ -7,7 +7,7 @@ import { firstThreeFinite } from './coordinates.mjs';
 import { OWNED_RANKED_BLOCKED } from './frame-ownership.mjs';
 import { resolveRankedTeamGoal, revalidateClamPassGoal } from './team-tactics.mjs';
 import { specialAllowsMain } from '../bot-special-movement.mjs';
-import { botCoverRankedDuelParams, botCoverIsTargetHidden, botCoverPreTailClearance, botCoverResetSteerState, botCoverHoldCommittedBombAim, botCoverReapplySubCancel } from '../bot-cover-combat.mjs';
+import { botCoverRankedDuelParams, botCoverIsTargetHidden, botCoverPreTailClearance, botCoverResetSteerState, botCoverHoldCommittedBombAim, botCoverReapplySubCancel, botCoverHoldingSafeRetreat } from '../bot-cover-combat.mjs';
 import {
   botEvaluateTurfPaint,
   botStabilizeTurfAim,
@@ -1064,7 +1064,7 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       && !a.ground?.grate && (a.grounded !== false || a.form === 'squid')
       && ownInkJustAhead(brain, a, G, travelYaw) === 'own';
     if (!state.charge?.firing && seconds === 0) {
-      let longClearLane = horizontal > 12;
+      let longClearLane = horizontal >= 12;
       if (longClearLane && typeof frame?.blocked === 'function') {
         const sx = a.pos.x, sy = a.pos.y + 1.1, sz = a.pos.z;
         const fx = sx + Math.sin(travelYaw) * 12;
@@ -1077,7 +1077,11 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       brain._rmFullCharge = true;
     }
     const releaseSeconds = brain._rmFullCharge ? 1 : (20 / 60);
-    it.fire = !it.squid && seconds < releaseSeconds - 1e-9 && finite(a.ink, 0) > 2;
+    const curYaw = Number.isFinite(a.aimYaw) ? a.aimYaw : (Number.isFinite(a.yaw) ? a.yaw : travelYaw);
+    const yawErr = Math.abs(Math.atan2(Math.sin(travelYaw - curYaw), Math.cos(travelYaw - curYaw)));
+    const waitTurnForPaint = !tracking && moveHasDir && !brain._rmFullCharge
+      && seconds >= releaseSeconds - 1e-9 && seconds < 1 - 1e-9 && yawErr > 0.22;
+    it.fire = !it.squid && (seconds < releaseSeconds - 1e-9 || waitTurnForPaint) && finite(a.ink, 0) > 2;
     if (tracking) {
       const enemy = trackedEnemy;
       const lead = 0.08;
@@ -1818,9 +1822,13 @@ export function installRankedBots(api = {}) {
     const retreatHp = this.mode === 'retreat'
       ? Math.max(rawRetreatHp, this._rankedRetreatHpThreshold || 0, preRetreatHp)
       : rawRetreatHp;
+    const hasRetreatPath = Boolean(this.path && this.pi < this.path.length);
+    const holdingSafeCover = !hasRetreatPath && botCoverHoldingSafeRetreat(this, G, actor);
     const retreating = !carrier && !objectiveLocked && !clamThrowReachable && this.mode === 'retreat'
-      && (!Number.isFinite(actor.hp) || (hpFrac < retreatHp && (actor.lastDamage ?? 99) < 0.8
-        && this.retreatT > 1.5 && Boolean(this.path && this.pi < this.path.length)));
+      && (!Number.isFinite(actor.hp) || (hpFrac < retreatHp && (
+        (holdingSafeCover && this.retreatT > 0)
+        || ((actor.lastDamage ?? 99) < 0.8 && this.retreatT > 1.5 && hasRetreatPath)
+      )));
     const retreatRejected = !retreating && this.mode === 'retreat';
     const wrRet = actor.weaponRunner;
     const famRet = actor.weapon?.catalogRecord?.family || actor.weapon?.kind;
@@ -1830,6 +1838,7 @@ export function installRankedBots(api = {}) {
     } else if (retreatRejected) {
       this.mode = keepCharging ? 'fight' : 'ranked';
       this.retreatT = 0;
+      this._retreatHoldingCover = false;
       if (!keepCharging) {
         this.path = null;
         this.pi = 0;

@@ -1,5 +1,5 @@
 import { botFireReach, botFrameChance } from './bot-combat-quality.mjs';
-import { catalogDualiesTurret, dualiesRollAvailable } from './catalog-dualies-motion.mjs';
+import { catalogDualiesSlideDistance, catalogDualiesTurret, dualiesRollAvailable } from './catalog-dualies-motion.mjs';
 import { LOCK_NO_ANTIJITTER, LOCK_NO_MOVE_SMOOTHING, setCombatLock } from './bot-combat-locks.mjs';
 import { applyChargerTurfPaint } from './bot-ai-charger.mjs';
 import { applyBlasterTurfPaint } from './bot-ai-blaster.mjs';
@@ -2564,6 +2564,7 @@ export function botApplyRefillPuddle(brain, G, actor, dt, family, inkFrac, wantP
 const _footPaintAimOut = { wantYaw: 0, wantPitch: 0 };
 
 export function botApplyFootPaint(brain, a, it, dt, family, brella, inkFrac, enemyVisible, move, wantMove, wantYaw, wantPitch, readyPress) {
+  if (!brain || !a || !it) return null;
   const prevFootPaint = !!brain._footPaint;
   brain._footPaintCooldown = Math.max(0, (brain._footPaintCooldown || 0) - dt);
   brain._footPaint = false;
@@ -2624,27 +2625,30 @@ export function botApplyFootPaint(brain, a, it, dt, family, brella, inkFrac, ene
   it.special = false;
   const aimedDown = brain.aimPitch < -0.25;
   const inReleaseOrSwing = (runner?.s3ReleaseHold || 0) > 0 || !!cs?.pending || !!cs?.melee;
+  const canReadyPress = () => (typeof readyPress === 'function' ? readyPress(a) : false);
   if (!aimedDown) {
     it.fire = !!runner?.charging;
   } else if (family === 'splatling') {
     it.fire = !runner?.streaming && !inReleaseOrSwing && !(runner?.charging && runner.charge >= 0.45);
   } else if (family === 'charger' || family === 'stringer' || family === 'splatana') {
-    it.fire = (runner?.charging || inReleaseOrSwing) ? false : readyPress(a);
+    it.fire = (runner?.charging || inReleaseOrSwing) ? false : canReadyPress();
   } else if (family === 'roller') {
     const w = a.weapon;
     const isBrush = w?.catalogRecord?.family === 'brush';
     const inkbrushNoOpRoll = isBrush && w?.catalogRecord?.parameters?.WeaponRollParam?.NoOpInkEffect === true;
     const rollHoldBroken = !!cs?.rollHoldBroken || (!!runner?.s3RollerAttack?.rollHoldBroken && !runner.s3RollerAttack.released);
     if (isBrush && !inkbrushNoOpRoll) {
-      it.fire = readyPress(a);
+      it.fire = canReadyPress();
     } else {
-      it.fire = (wantMove && !rollHoldBroken) ? true : readyPress(a);
+      it.fire = (wantMove && !rollHoldBroken) ? true : canReadyPress();
     }
   } else {
-    it.fire = !brella || readyPress(a);
+    it.fire = !brella || canReadyPress();
   }
 
-  _footPaintAimOut.wantYaw = wantMove ? Math.atan2(move.x, move.z) : a.yaw;
+  _footPaintAimOut.wantYaw = (wantMove && move && Number.isFinite(move.x) && Number.isFinite(move.z))
+    ? Math.atan2(move.x, move.z)
+    : (Number.isFinite(a.yaw) ? a.yaw : wantYaw);
   _footPaintAimOut.wantPitch = -0.42;
   return _footPaintAimOut;
 }
@@ -2707,10 +2711,10 @@ export function botApplyDualiesCombat(brain, G, a, dt, move, it, dx, dz, dist, r
     Math.random() < botFrameChance(0.25, safeDt);
 
   if (canNormalRoll || canChainRoll) {
-    const sp = rec?.parameters?.SideStepParam;
-    const moveDist = Number.isFinite(sp?.MoveDist) ? sp.MoveDist : (Number.isFinite(a.weapon?.rollDist) ? a.weapon.rollDist : 3.5);
-    const slipDist = Number.isFinite(sp?.SlipMoveDistGnd) ? sp.SlipMoveDistGnd : 0;
-    const slideDist = Math.max(2.0, moveDist + slipDist);
+    const rawSlideDist = rec?.family === 'dualies'
+      ? catalogDualiesSlideDistance(rec, a.grounded !== false)
+      : (Number.isFinite(a.weapon?.rollDist) ? a.weapon.rollDist : 3.5);
+    const slideDist = Math.max(2.0, rawSlideDist);
     const _dnx = dx / Math.max(dist, 0.01), _dnz = dz / Math.max(dist, 0.01);
     const pref = Math.random() < 0.5 ? -1 : 1;
     const sA = scoreDualiesSlideSide(brain, G, a, -_dnz * pref, _dnx * pref, slideDist);

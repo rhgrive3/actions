@@ -117,9 +117,10 @@ test('I-2: Splash Wall respects fixed 7.72WU landing distance, cliff/wall checks
 test('I-3: Fizzy Bomb actively drives FIZZY_ACCEL through real BotBrain+WeaponRunner and preserves safety invariants', async () => {
   const f = await makeBotSpecialFixture();
   const { G } = f;
+  const threePopSecByHz = {};
   for (const hz of [30, 60, 120]) {
     const dt = 1 / hz;
-    for (const [calm, expectedPops, maxSec] of [[false, 2, 0.38], [true, 3, 0.85]]) {
+    for (const [calm, expectedPops, maxSec] of [[false, 2, 0.42], [true, 3, 0.95]]) {
       const { a, b, enemy } = f.scenario('trizooka');
       f.applyCatalogueChoice(a, { sub: 'fizzy', special: 'trizooka' }, f);
       a.special = 0; a.ink = 100; a.lastDamage = 10; a.hp = 100;
@@ -127,18 +128,26 @@ test('I-3: Fizzy Bomb actively drives FIZZY_ACCEL through real BotBrain+WeaponRu
       if (calm) { b.target = null; b.seeTimer = 0; b.hasLastSeen = false; b.mode = 'paint'; }
       else { b.target = enemy; b.seeTimer = 1.2; b.hasLastSeen = true; b.lastSeenPos.copy(enemy.pos); b.mode = 'fight'; }
       b.bombCd = 0; b._bombAim = true; b._releaseBomb = false; b._subHoldGoal = 0;
-      let launched = null;
+      let launched = null, prevJump = false, jumpEdges = 0;
       for (let t = 0; t < hz * 2.5; t++) {
         if (!calm) { b.target = enemy; b.seeTimer = 1.2; }
-        b.update(dt); G.time += dt; a.update(dt); G.projectiles.update(dt);
+        b.update(dt);
+        if (a.intent.jump && !prevJump) jumpEdges++;
+        prevJump = !!a.intent.jump;
+        G.time += dt; a.update(dt); G.projectiles.update(dt);
         const fz = (G.projectiles._s3SubObjects || []).find(o => o.subId === 'fizzy');
         if (fz) { launched = { sec: (t + 1) * dt, popLimit: fz.popLimit }; break; }
       }
       assert.ok(launched, `${hz}Hz pops=${expectedPops}: launched`);
       assert.equal(launched.popLimit, expectedPops, `${hz}Hz pops=${expectedPops}: popLimit`);
       assert.ok(launched.sec <= maxSec, `${hz}Hz pops=${expectedPops}: shake shortened charge (${launched.sec.toFixed(3)}s <= ${maxSec}s)`);
+      const edgesPerSec = jumpEdges / launched.sec;
+      assert.ok(edgesPerSec <= 12.5, `${hz}Hz pops=${expectedPops}: human jump cadence (${edgesPerSec.toFixed(1)}/s <= 12.5/s)`);
+      if (expectedPops === 3) threePopSecByHz[hz] = launched.sec;
     }
   }
+  const spread3 = Math.max(...Object.values(threePopSecByHz)) - Math.min(...Object.values(threePopSecByHz));
+  assert.ok(spread3 <= 0.12, `Fizzy 3-pop charge time is framerate-independent across 30/60/120Hz (spread=${spread3.toFixed(3)}s)`);
   // Low HP danger releases immediately; Boss keeps tap; squid is cancelled on release
   const aLow = { weapon: { sub: 'fizzy' }, hp: 40, lastDamage: 1.5, pos: { x: 0, y: 0, z: 0 }, alive: true, intent: { squid: true }, weaponRunner: { aimingSub: true } };
   const bLow = { target: {}, seeTimer: 1.2, hasLastSeen: true, lastSeenPos: { x: 0, y: 0, z: 12 } };
@@ -289,4 +298,70 @@ test('I-AntiCheat: Two-world hidden truth invariance for sub & special decisions
   // Control: when visible, decisions respond to actual enemy
   const vClose = makeWorld([0, 0, 6], 100, true);
   assert.equal(vClose.kFire, true, 'visible enemy in charge range triggers Kraken charge');
+});
+
+test('I-1c: Point Sensor keeps throw pitch locked across sub-ready pending frames until actual launch', async () => {
+  const f = await makeBotSpecialFixture();
+  const { G } = f;
+  const { a, b, enemy } = f.scenario('tacticooler');
+  f.applyCatalogueChoice(a, { sub: 'pointSensor', special: 'tacticooler' }, f);
+  a.pos.set(0, 0, 0); a.vel.set(0, 0, 0); enemy.pos.set(0, 0, 18);
+  f.aim(a, b, enemy.pos);
+  a.ink = 100; a.special = 0; a.lastDamage = 10;
+  b.mode = 'fight'; b.target = enemy; b.seeTimer = 1.2; b.hasLastSeen = true; b.lastSeenPos.copy(enemy.pos);
+  b.bombCd = 0; b._utilSubCd = 0; b._quickSubDelay = 0; b._bombAim = false;
+  const picked = botUtilitySub(b, G, a, STEP, 18, 10, b.aimYaw, b.aimPitch, POINT_SENSOR.inkCost, always);
+  assert.equal(picked, 'pointSensor');
+  const targetPitch = b._utilThrowPitch;
+  assert.ok(Number.isFinite(targetPitch), 'target lob pitch set');
+  b._bombAim = false; b._releaseBomb = true; b._subHoldGoal = 0;
+  a.intent.sub = true;
+  G.time += STEP; a.update(STEP); G.projectiles.update(STEP);
+
+  let releaseFramePitch = NaN, launchFramePitch = NaN, launched = false, releaseSeen = false;
+  for (let t = 0; t < 40; t++) {
+    b.target = enemy; b.seeTimer = 1.2; b.hasLastSeen = true; b.lastSeenPos.copy(enemy.pos);
+    const wasReleasing = b._releaseBomb;
+    b.update(STEP);
+    if (wasReleasing && !b._releaseBomb && !releaseSeen) {
+      releaseSeen = true;
+      releaseFramePitch = a.aimPitch;
+    }
+    G.time += STEP; a.update(STEP); G.projectiles.update(STEP);
+    if (a.ink < 99 && !a.weaponRunner.aimingSub) {
+      launched = true;
+      launchFramePitch = a.aimPitch;
+      break;
+    }
+  }
+  assert.equal(launched, true, 'Point Sensor launched');
+  assert.ok(Number.isFinite(releaseFramePitch) && Number.isFinite(launchFramePitch), 'captured release and launch pitches');
+  assert.ok(Math.abs(launchFramePitch - targetPitch) <= Math.abs(releaseFramePitch - targetPitch) + 0.015,
+    `launch pitch (${launchFramePitch.toFixed(3)}) must not drift back away from target (${targetPitch.toFixed(3)}) after R release (${releaseFramePitch.toFixed(3)})`);
+  // Next tick after launch clears the throw pitch latch.
+  b.update(STEP);
+  assert.ok(Number.isNaN(b._utilThrowPitch), 'throw pitch cleared after launch completes');
+});
+
+test('I-5b: Kraken Royale keeps safe escape turn when target is lost near a cliff', async () => {
+  const f = await makeBotSpecialFixture();
+  const { a, b, enemy } = f.scenario('krakenRoyale');
+  // Cliff at z=45; actor at z=37 (8m from cliff), last seen enemy at z=42 (5m ahead: walkable 1.2m, unsafe for 11m rush).
+  a.pos.set(0, 0, 37); enemy.pos.set(0, 0, 42);
+  f.aim(a, b, enemy.pos);
+  a._startSpecial();
+  for (let t = 0; t < 65; t++) f.tick(a, b);
+  a._s3AllSpecialState.phase = 'charge';
+  a._s3AllSpecialState.chargeT = 35 / 60;
+  // Lose sight of the enemy (move out of view while keeping recent sighting at z=42).
+  b.target = null; b.seeTimer = 0; b.hasLastSeen = true; b.lastSeenPos.set(0, 0, 42);
+  let dashed = false, fell = false;
+  for (let t = 0; t < 150 && a.specialActive; t++) {
+    b.target = null; b.seeTimer = 0;
+    f.tick(a, b);
+    if (a._s3AllSpecialState?.phase === 'dash') dashed = true;
+    if (a.pos.y < -0.5) fell = true;
+  }
+  assert.equal(fell, false, 'never falls off cliff when target is lost');
+  assert.equal(dashed, true, 'turns to safe escape direction and releases dash without roam overwriting aim');
 });

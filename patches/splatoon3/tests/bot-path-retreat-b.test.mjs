@@ -7,6 +7,7 @@ import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { botAdvancePathAndTrackProgress } from '../runtime/bot-turf-paint.mjs';
 import { botCoverSelectRetreat } from '../runtime/bot-cover-combat.mjs';
+import { selectTacticalRetreatCandidates } from '../runtime/bot-cover-terrain.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../..');
@@ -677,4 +678,17 @@ test('B-3: two-world hidden-truth invariance for retreat, path, and final input 
   const visA = runWorld([-3, 0, 0], true);
   const visB = runWorld([0, 0, 10], true);
   assert.notDeepEqual(visA.phase1, visB.phase1, 'Visible enemy positions must produce distinct retreat reactions');
+});
+
+test('B-2d: selectTacticalRetreatCandidates returns 0 cleanly when outList is empty', () => {
+  const actor = makeActor([0, 0, 0], { groundTeam: 2 });
+  const brain = {};
+  initBrainState(brain, actor, 'retreat');
+  const G = {
+    level: { groundHeight: () => 0 },
+    physics: { los: () => true },
+    paint: { regionStats: () => ({ n: 1, own: 0.5, enemy: 0 }) },
+  };
+  const snap = { hasTarget: true, visible: false, pos: { x: 0, y: 0, z: 10 }, lastSeenPos: { x: 0, y: 0, z: 10 } };
+  assert.equal(selectTacticalRetreatCandidates(brain, G, actor, snap, [], 4, false), 0);
 });

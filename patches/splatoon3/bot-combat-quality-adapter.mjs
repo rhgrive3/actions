@@ -68,7 +68,7 @@ export function adaptBotCombatQuality(rel, code, replaceOnce) {
     '    if (this._bombAim) { it.sub = true; this._bombAim = false; this._releaseBomb = true; this._subHoldGoal = 0; }\n    else if (this._releaseBomb) { if (botSubHoldStep(this, a, dt)) it.sub = true; else { it.sub = false; this._releaseBomb = false; } }',
     'bot Fizzy charge hold');
   code = replaceOnce(code, '    wantPitch = clamp(wantPitch, -1.1, 1.0);',
-    '    wantPitch = botSubAimPitch(this, a, wantPitch);\n    wantPitch = clamp(wantPitch, -1.1, 1.0);',
+    '    wantPitch = botSubAimPitch(this, a, wantPitch, dt);\n    wantPitch = clamp(wantPitch, -1.1, 1.0);',
     'bot sub throw pitch');
   code = replaceOnce(code,
     "      const aheadStats = this._observePaintRegion('turf',",

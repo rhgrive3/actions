@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeBotSpecialFixture } from './bot-special-fixture.mjs';
 import { CANONICAL_KITS } from '../runtime/canonical-kits-data.mjs';
-import { catalogDualiesTurret } from '../runtime/catalog-dualies-motion.mjs';
+import { catalogDualiesSlideDistance, catalogDualiesTurret } from '../runtime/catalog-dualies-motion.mjs';
 
 const HZ = [30, 60, 120];
 
@@ -238,5 +238,28 @@ test('Splatana: grounded step-lunge activates from 180° backpedal and suppresse
         }
       }
     }
+  } finally { f.restoreRandom(); }
+});
+
+test('Dualies (Glooga / s3-maneuver-gallon): probes exact 5.0m runner endpoint when MoveDist/SlipMoveFrame are omitted', async () => {
+  const f = await makeBotSpecialFixture();
+  try {
+    f.setRandom(() => 0.01);
+    const { a, b, e } = setup(f, 's3-maneuver-gallon', 4.5);
+    assert.equal(catalogDualiesSlideDistance(a.weapon.catalogRecord, true), 5,
+      'Glooga Dualies shared slide distance must match runner default MoveDist=5 without SlipMoveFrame');
+    // Gap specifically at x in [-5.15, -4.85] (past old 4.7 probe, before old 5.3 probe; real endpoint is -5.0).
+    const origWet = b._wet.bind(b);
+    b._wet = (x, z, y) => ((x <= -4.85 && x >= -5.15) ? true : origWet(x, z, y));
+    let dir = null;
+    for (let t = 0; t < 30 && !dir; t++) {
+      a.lastDamage = 0; a.ink = 100;
+      step(f, a, b, 1 / 60);
+      const roll = a.weaponRunner.catalogState?.roll;
+      if (roll) dir = roll.direction.clone();
+      e.pos.set(a.pos.x, 0, a.pos.z + 4.5);
+    }
+    assert.ok(dir, 'Glooga rolled away from the 5.0m gap');
+    assert.ok(dir.x > 0.9, `Glooga must reject left side with gap at -5.0m and roll right (+x), got dir.x=${dir.x.toFixed(2)}`);
   } finally { f.restoreRandom(); }
 });

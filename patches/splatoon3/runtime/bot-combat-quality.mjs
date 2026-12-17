@@ -204,6 +204,7 @@ export const BOT_UTILITY = Object.freeze({
     ambushLost: 2, inkMargin: 15, delay: pair(6, 6) }),
   // Fizzy Bomb: S3 adds a pop at 40F and 40F+80F of held R (all-subs.mjs).
   fizzyTwoPop: 41 / 60, fizzyThreePop: 121 / 60, fizzySlack: .25,
+  fizzyShakePeriod: .1,
   fizzyThreatDamage: 1, fizzyCalmDamage: 3, fizzyThreatDistance: 7,
   fizzyLowHp: 50, fizzyLowHpDamage: 2,
 });
@@ -348,19 +349,34 @@ export function botUtilitySub(brain, world, actor, dt, dist, range, idealYaw, id
     const dy = brain.hasLastSeen && finite3(brain.lastSeenPos) ? brain.lastSeenPos.y - actor.pos.y : dist * Math.tan(Number.isFinite(idealPitch) ? idealPitch : 0);
     brain._utilThrowPitch = botPointSensorPitch(dist, dy);
     brain._utilThrowPitchT = 0.22;
+    brain._utilThrowReleaseT = 0;
   }
   return id;
 }
 
-/** Apply pending sub lob pitch (Point Sensor) while aiming/holding R. */
-export function botSubAimPitch(brain, actor, wantPitch) {
+/** Apply pending sub lob pitch (Point Sensor) while aiming, holding R, or awaiting sub-ready release. */
+export function botSubAimPitch(brain, actor, wantPitch, dt = 0) {
   if (brain && Number.isFinite(brain._utilThrowPitch)) {
-    if (actor?.alive !== false && !actor?.superJumpState && actor?.weapon?.sub === 'pointSensor' &&
-        (brain._bombAim || brain._releaseBomb || actor.weaponRunner?.aimingSub)) {
+    const wr = actor?.weaponRunner;
+    const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    const holding = Boolean(brain._bombAim || brain._releaseBomb);
+    const awaitingLaunch = !holding && Boolean(wr?.aimingSub || wr?.s3SubReady?.pending);
+    if (actor?.alive !== false && !actor?.superJumpState && !actor?.intent?.special &&
+        actor?.weapon?.sub === 'pointSensor' && (holding || awaitingLaunch)) {
+      if (awaitingLaunch) {
+        if (!(brain._utilThrowReleaseT > 0)) {
+          brain._utilThrowPitch = NaN;
+          brain._utilThrowPitchT = 0;
+          brain._utilThrowReleaseT = 0;
+          return wantPitch;
+        }
+        brain._utilThrowReleaseT = Math.max(0, brain._utilThrowReleaseT - step);
+      }
       return brain._utilThrowPitch;
     }
     brain._utilThrowPitch = NaN;
     brain._utilThrowPitchT = 0;
+    brain._utilThrowReleaseT = 0;
   }
   return wantPitch;
 }
@@ -390,19 +406,24 @@ export function botSubHoldStep(brain, actor, dt) {
   if (!brain || !actor) return false;
   const wr = actor.weaponRunner;
   const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
-  // Point Sensor: briefly hold R while the aim spring settles to the parabolic throw pitch.
+  // Point Sensor: briefly hold R while the aim spring settles to the parabolic throw pitch,
+  // then keep the pitch locked across sub-ready's pending startup frames until launch or cancel.
   if (actor.weapon?.sub === 'pointSensor' && Number.isFinite(brain._utilThrowPitch)) {
     brain._utilThrowPitchT = Math.max(0, (brain._utilThrowPitchT || 0) - step);
     const settled = Math.abs((actor.aimPitch ?? 0) - brain._utilThrowPitch) <= 0.05;
     const hit = Number.isFinite(actor.lastDamage) && actor.lastDamage < BOT_UTILITY.fizzyThreatDamage;
-    if (actor.alive !== false && !actor.superJumpState && !actor.intent?.special && wr?.aimingSub &&
-        !settled && !hit && brain._utilThrowPitchT > 0) {
+    const canLaunch = actor.alive !== false && !actor.superJumpState && !actor.intent?.special && Boolean(wr?.aimingSub);
+    if (canLaunch && !settled && !hit && brain._utilThrowPitchT > 0) {
       if (actor.intent) actor.intent.squid = false;
       return true;
     }
-    brain._utilThrowPitch = NaN; brain._utilThrowPitchT = 0;
-    if (actor.intent && wr?.aimingSub && actor.alive !== false && !actor.superJumpState && !actor.intent.special) {
-      actor.intent.squid = false;
+    brain._utilThrowPitchT = 0;
+    if (canLaunch) {
+      brain._utilThrowReleaseT = 0.35;
+      if (actor.intent) actor.intent.squid = false;
+    } else {
+      brain._utilThrowPitch = NaN;
+      brain._utilThrowReleaseT = 0;
     }
     return false;
   }
@@ -410,6 +431,7 @@ export function botSubHoldStep(brain, actor, dt) {
   // release that is meant to throw (goal reached, threat, tap) stands up.
   const releaseThrows = () => {
     brain._fizzyShake = false;
+    brain._fizzyShakeT = 0;
     if (actor.intent && wr?.aimingSub && actor.weapon?.sub === 'fizzy' && actor.alive !== false &&
         !actor.superJumpState && !actor.intent.special) actor.intent.squid = false;
     return false;
@@ -417,7 +439,7 @@ export function botSubHoldStep(brain, actor, dt) {
   if (!(brain._subHoldGoal > 0)) {
     const goal = wr?.aimingSub ? botFizzyHoldGoal(brain, actor) : 0;
     if (!(goal > 0)) return releaseThrows();
-    brain._subHoldGoal = goal; brain._subHoldT = 0;
+    brain._subHoldGoal = goal; brain._subHoldT = 0; brain._fizzyShakeT = 0;
   }
   brain._subHoldT += step;
   const held = Number.isFinite(wr?.s3SubHold) ? wr.s3SubHold : brain._subHoldT;
@@ -429,10 +451,22 @@ export function botSubHoldStep(brain, actor, dt) {
   }
   if (actor.intent) {
     actor.intent.squid = false;
-    // Drive real FIZZY_ACCEL jump-rising-edge shake when safe from water hazards.
+    // Drive real FIZZY_ACCEL jump-rising-edge shake at a human, dt-based cadence (~10 Hz)
+    // when safe from water hazards so charge rate is independent of tick rate.
     if (!brain._nearWater?.(actor, 1.2)) {
-      brain._fizzyShake = !brain._fizzyShake;
-      actor.intent.jump = brain._fizzyShake;
+      const nextT = (Number.isFinite(brain._fizzyShakeT) ? brain._fizzyShakeT : 0) - step;
+      if (nextT <= 1e-9) {
+        actor.intent.jump = true;
+        brain._fizzyShake = true;
+        brain._fizzyShakeT = BOT_UTILITY.fizzyShakePeriod;
+      } else {
+        actor.intent.jump = false;
+        brain._fizzyShake = false;
+        brain._fizzyShakeT = nextT;
+      }
+    } else {
+      actor.intent.jump = false;
+      brain._fizzyShake = false;
     }
   }
   return true;
