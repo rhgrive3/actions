@@ -41,7 +41,7 @@ export async function fixture({ search = '', adapt = true } = {}) {
     export const MAPS=[{id:'map'}],WEAPONS={shooter:{}},WEAPON_ORDER=['shooter'],MATCH={defaultDuration:180},BOT_NAMES=[],TEAM_PALETTES=[{}];
     export const mapNoBots=()=>false,mapBossOk=()=>true,bossFallbackMap=()=>null,noBotsStartBlock=()=>null;
   `);
-  const style = module('export const randomStyle=()=>({});');
+  const style = module(readSource('src/game/character-style.js'));
   const match = module('export class NetMatch { constructor(net,cfg) {this.net=net;this.cfg=cfg;this.disposed=false;this.launched=false;} dispose(){this.disposed=true;} go(){this.launched=true;} }');
   const load = rel => module(adapt ? adaptNet(rel, readSource(rel)) : readSource(rel));
   const transport = load('src/net/transport.js');

@@ -34,6 +34,18 @@ async function boot() {
   return { ...f, make, respawnBot };
 }
 
+function chooseAfterNativeLaunch(f, a, brain) {
+  for (let i = 0; a.s3.squidSpawn && i < 400; i++) {
+    brain.update(STEP);
+    assert.equal(a.superJumpState, null, 'Bot must not start a Super Jump during spawner flight');
+    assert.equal(brain._pendingRespawnJump, true, 'selection remains pending until native flight ends');
+    f.tick(a);
+  }
+  assert.equal(a.s3.squidSpawn, undefined, 'real spawner flight releases ownership');
+  brain.update(STEP);
+  assert.equal(brain._pendingRespawnJump, false, 'first eligible Bot tick consumes the pending decision');
+}
+
 async function destination(f, phase) {
   const b = f.make([5, 0, 0]), to = new f.THREE.Vector3(45, 0, 10);
   assert.equal(b.superJump(to), true);
@@ -46,7 +58,8 @@ async function destination(f, phase) {
 
 for (const phase of ['charge', 'flight']) test(`#412 actual respawn Bot inherits a ${phase} teammate's committed destination`, async () => {
   const f = await boot(), { b, to } = await destination(f, phase), { a, brain } = f.respawnBot();
-  brain.update(STEP);
+  chooseAfterNativeLaunch(f, a, brain);
+  assert.equal(b.superJumpState?.phase, phase, 'teammate still owns its committed jump phase');
   assert.ok(a.superJumpState, 'Bot selection must not blanket-reject a jumping teammate');
   assert.deepEqual(xyz(a.superJumpState.to), xyz(to));
   assert.notEqual(a.superJumpState.to, b.superJumpState.to);
@@ -69,7 +82,7 @@ test('#412 Bot rejects unknown/malformed/dead/enemy chain targets and preserves 
     if (invalid === 'dead') b.alive = false;
     if (invalid === 'enemy') b.team = 1;
     const { a, brain } = f.respawnBot(); brain.think = Infinity;
-    brain.update(STEP);
+    chooseAfterNativeLaunch(f, a, brain);
     assert.equal(!!a.superJumpState, invalid === 'ordinary', invalid);
     if (invalid === 'ordinary') assert.deepEqual(xyz(a.superJumpState.to), xyz(b.pos));
   }

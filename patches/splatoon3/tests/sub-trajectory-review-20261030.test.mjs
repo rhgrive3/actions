@@ -86,12 +86,21 @@ test('reviewed sub guides and support flight agree with actual composed releases
     }
   });
 
-  await t.test('Sensor and Cooler retain their previous 60 Hz flight and exact contact clocks at every render rate',()=>{
+  await t.test('calibrated Sensor and unchanged Cooler keep exact 60 Hz contacts at every render rate',()=>{
     for(const hz of [30,60,120]){
       reset('pointSensor',{pitch:0});p.updateArc(a,true);const sensor=p.throwBomb(a);
+      // #2149 deliberately changed Sensor flight, not its launch or lifetime.
+      near(sensor.pos.y,1.35,'Sensor initial height');
+      near(sensor.vel.y,14.4,'Sensor initial lift');
+      near(sensor.vel.z,82.8,'Sensor initial forward speed');
       for(let i=0;i<hz*3&&sensor.activeAt===null;i++)advance(hz);
-      near(sensor.pos.z,105.30073170731691,'Sensor preserves 60Hz range '+hz);
-      near(sensor.activeAt,77/60,'Sensor contact clock '+hz);
+      // Independent 60 Hz ground-contact oracle for y0=1.35, vy0=14.4 and
+      // vz0=82.8: v <- (v - g/60) * (1 - drag), then position <- position + v/60.
+      // The first floor crossing is frame 32; the sweep interpolates that step.
+      near(sensor.pos.z,18.895051352251116,'Sensor calibrated 60Hz range '+hz);
+      near(sensor.pos.y,.03,'Sensor floor contact offset '+hz);
+      near(sensor.activeAt,32/60,'Sensor contact clock '+hz);
+      near(sensor.age,32/60,'Sensor flight ticks '+hz);
       near(sensor.expires-sensor.activeAt,2.5,'Sensor area lifetime');
       near(sensor.pos.distanceTo(p._s3ThrowPrediction.endpoint),0,'Sensor predicted contact '+hz);
       near(p.arcRing.position.distanceTo(markerPoint(p._s3ThrowPrediction)),0,'Sensor marker offset '+hz);

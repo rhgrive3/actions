@@ -1654,10 +1654,8 @@ export function adaptCombatWave345(rel, code, replaceOnce, options = {}) {
     }
 
     if (rel === 'src/game/motion/squid-rig.js') {
-      // MOT-02: Inline scalar 4x4/3x3 vertex deformation and bounding-sphere computation in SourceSquidRig.deformEyes.
-      code = applyWave345Compatible(
-        code,
-        ` deformEyes(){
+      // MOT-02: Scalar eye deformation with native bounds fallback.
+      const before = ` deformEyes(){
   // A connected surface must share the mantle/outline deformation across its center.
   // Retain separate-eye bone behavior for legacy geometry without this explicit tag.
   const data=this.eyeData;
@@ -1682,8 +1680,8 @@ export function adaptCombatWave345(rel, code, replaceOnce, options = {}) {
    this.n.fromArray(this.eyeNormals,j).applyMatrix3(this.eyeNormalMatrices[side]).normalize();n.setXYZ(i,this.n.x,this.n.y,this.n.z);
   }
   p.needsUpdate=true;n.needsUpdate=true;this.eyeGeometry.computeBoundingSphere();
- }`,
-        ` deformEyes(){
+ }`;
+      const after = ` deformEyes(){
   // A connected surface must share the mantle/outline deformation across its center.
   // Retain separate-eye bone behavior for legacy geometry without this explicit tag.
   const data=this.eyeData;
@@ -1760,10 +1758,34 @@ export function adaptCombatWave345(rel, code, replaceOnce, options = {}) {
    }
    sphere.radius=Math.sqrt(maxR2);
   }else this.eyeGeometry.computeBoundingSphere();
- }`,
-        replaceOnce,
-        'MOT-02 inline scalar vertex deformation and bounding-sphere computation in SourceSquidRig.deformEyes'
-      );
+ }`;
+      if (code.includes(' deformEyeLayer(geometry,base,normals){')) {
+        // The layered rig keeps connected mantle eyes in deformEyes and shares
+        // eye matrices across detached whites and pupils. Optimize both paths
+        // without changing which geometry the connected-eye guard sends to them.
+        const matrices = before.slice(before.indexOf('  this.eyeNormalMatrices ||='), before.indexOf('  const p=this.eyeGeometry', before.indexOf('  this.eyeNormalMatrices ||=')));
+        const legacy = before.slice(before.indexOf('  const p=this.eyeGeometry', before.indexOf(matrices)));
+        const call = `  this.deformEyeLayer(this.eyeGeometry,this.eyeBase,this.eyeNormals);
+  const pupil=this.pupilData;
+  if(pupil)this.deformEyeLayer(pupil.geometry,pupil.base,pupil.normals);
+ }
+ deformEyeLayer(geometry,base,normals){
+`;
+        const args = body => body.replaceAll('this.eyeGeometry','geometry').replaceAll('this.eyeBase','base').replaceAll('this.eyeNormals','normals');
+        const split = before.slice(0,before.indexOf(matrices)) + matrices + call + args(legacy);
+        const paired = after;
+        const common = paired.slice(paired.indexOf('  const p=this.eyeGeometry'), paired.indexOf('  if(data.headIds)'));
+        const connected = paired.slice(paired.indexOf('  if(data.headIds)'), paired.indexOf('  }else{'));
+        const detached = paired.slice(paired.indexOf('   const me0=this.eyeDeform'), paired.indexOf('\n  }\n  p.needsUpdate'));
+        const bounds = paired.slice(paired.indexOf('  p.needsUpdate=true'));
+        const header = before.slice(0,before.indexOf('  if(data.headIds)'));
+        const optimized = header + '  if(data.headIds){this.deformEyeLayer(this.eyeGeometry,this.eyeBase,this.eyeNormals,data);return;}\n' +
+          matrices + call.replace('geometry,base,normals){','geometry,base,normals,data){') +
+          args(common).replace('base=base,','') + connected.replace('if(data.headIds)','if(data)') + '  }else{\n' + detached + '\n  }\n' + args(bounds);
+        code = applyWave345Compatible(code, split, optimized, replaceOnce, 'MOT-02 layered squid eye deformation and bounds');
+      } else {
+        code = applyWave345Compatible(code, before, after, replaceOnce, 'MOT-02 scalar squid eye deformation and bounds');
+      }
     }
 
     if (rel === 'src/game/motion/retarget.js') {

@@ -141,7 +141,7 @@ function ground(api, paintMode = 'native') {
   // test uses is stated explicitly; no test claims native density writing.
   if (paintMode === 'record') {
     const splats = [];
-    paint.splat = (centre, radius, team, opts) => { splats.push({ centre, radius, team }); return 0; };
+    paint.splat = (centre, radius, team, opts) => { splats.push({ centre: centre.clone(), radius, team, opts }); return 0; };
     paint.__splats = splats;
   }
   paint.grid = new Int32Array(1024 * 1024);
@@ -936,7 +936,16 @@ test('native Sprinkler sticks to wall, creates falling owner ink, retires on dea
   const explode=projectiles._explodeBomb.bind(projectiles);let explosions=0;
   projectiles._explodeBomb=b=>{explosions++;return explode(b);};
   const painted=api.G.paint.__splats;
-  assert.ok(painted.some(x=>x.radius===.3),'source placement paint');
+  // #2149 intentionally widened deployment paint from 0.3m to 1.5m.
+  assert.equal(painted.length,1,'one deployment splat before physical spray');
+  const [placement]=painted;
+  assert.equal(placement.radius,1.5,'#2149 deployment paint radius');
+  assert.equal(placement.team,actor.team);
+  assert.equal(placement.opts.claimOwner,actor,'deployment paint belongs to the thrower');
+  assert.notEqual(placement.opts.kind,'drop');
+  const placementCenter=bomb.pos.clone().addScaledVector(bomb.s3Sprinkler.normal,.02);
+  near(placement.centre.distanceTo(placementCenter),0,'placement follows wall attachment');
+  assert.equal(bomb.s3Sprinkler.spraySequence,0,'no detached spray before the 30F startup');
   const before=painted.length;
   api.G.physics.segment=(_a,to,out)=>{
     out.hit=to.y<1;
@@ -946,6 +955,8 @@ test('native Sprinkler sticks to wall, creates falling owner ink, retires on dea
   for(let i=0;i<130;i++){api.G.time+=1/60;projectiles._updateBombs(1/60);}
   assert.ok(bomb.s3Sprinkler.spraySequence>0,'30F startup spawns detached physical droplets');
   assert.ok(painted.length>before,'physical drops paint only when contacting a surface');
+  assert.ok(painted.slice(before).every(x=>x.radius===1.4&&x.team===actor.team&&
+    x.opts.kind==='drop'&&x.opts.claimOwner===actor),'later splats are only detached owner droplets');
   assert.equal(explosions,0);
   assert.equal(projectiles.bombs.length,1);
   actor.alive=false;projectiles._updateBombs(1/60);

@@ -22,6 +22,7 @@ import {replaceOnce} from '../adapter.mjs';
 import {reverseReviewedMotionEpoch,reverseReviewedCharacterWave} from './reviewed-motion-epoch.mjs';
 import {reverseReviewedRenderQueueOwner,replayReviewedRenderQueueOwner,reviewedRenderOwnerPaths,reviewedRenderHunkCount,restoreReviewedFirefightBudgetSourceController,adoptReviewedFirefightBudgetSourceController,reviewedFirefightBudgetHunkCount} from './reviewed-render-queue-owner.mjs';
 import {sourceLoadedActorFixture} from '../../splatoon3/tests/source-loaded-actor-fixture.mjs';
+import {restoreReviewedOctolingOwner} from './reviewed-octoling-source-epoch.mjs';
 import {adoptCurrentHairDetail,restoreCurrentHairDetail} from './reviewed-hair-detail.mjs';
 import {adoptReviewedCharacterShape,restoreReviewedCharacterShape} from './reviewed-character-shape.mjs';
 const oracleBytes=fs.readFileSync(new URL('./fixtures/queue-historical-character-before-20261026.json',import.meta.url));
@@ -36,6 +37,14 @@ const candidate=(rel,source)=>adaptBuildSource(rel,source);
 // Only the frozen textual boundary uses the preceding composition. Runtime
 // geometry and pose cases below still compare the complete default pipeline.
 function historicalOwnerCandidate(rel,source,reviewedPreBobKnotGeo=false){
+ const live=source;
+ source=restoreReviewedOctolingOwner(rel,live);
+ if(source!==live){
+  const actual=adaptBuildSource(rel,live);
+  assert.notEqual(actual,adaptBuildSource(rel,source),'Octoling owner still composes on the actual current source: '+rel);
+  parse(actual,{ecmaVersion:'latest',sourceType:'module'});
+  for(const changed of [live+'\n',live.slice(1)])assert.throws(()=>restoreReviewedOctolingOwner(rel,changed),/complete current raw Octoling owner/);
+ }
  const prior=adaptBuildSource(rel,source,{queueVisualWorld20261031:false,queueUiAudio20261031:false,queueWeapons20261031:false,dualiesStanceSpread:false,reviewedHotpaths20261107:false,auditFixes20261122:false,nonWasmWaste:false,reviewedPreBobKnotGeo});
  const replay=adaptReviewedHotpaths20261107(rel,adaptDualiesStanceSpread(rel,adaptQueueWeapons20261031(rel,adaptQueueUiAudio20261031(rel,adaptQueueVisualWorld20261031(rel,prior))),replaceOnce),replaceOnce);
  assert.equal(adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,replay,replaceOnce),replaceOnce),adaptBuildSource(rel,source,{reviewedPreBobKnotGeo}),rel+' complete later queue replay retains composition for the selected source epoch');
@@ -318,7 +327,7 @@ test('historical character source retains independently pinned input and both la
    };
    // Keep the independently pinned old raw identity after reversing only the
    // sealed fdb74165 detail policy, just as the full-source comparison above.
-   const source=rel==='src/game/character-hair.js'?restoreCurrentHairDetail(raw(rel)):raw(rel),blob=createHash('sha1').update('blob '+Buffer.byteLength(source)+'\0').update(source).digest('hex');
+   const source=rel==='src/game/character-hair.js'?restoreCurrentHairDetail(raw(rel)):restoreReviewedOctolingOwner(rel,raw(rel)),blob=createHash('sha1').update('blob '+Buffer.byteLength(source)+'\0').update(source).digest('hex');
    assert.equal(blob,currentRawSha[rel],rel+' reviewed current Git blob');
    const reviewedOwners={
     'src/game/character-hair.js':['getUtoTmapping(i / N)','getPoint(t)'],

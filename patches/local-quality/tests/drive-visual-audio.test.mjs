@@ -99,12 +99,17 @@ function element(){const classes=new Map(),properties=new Map(),writes=[];return
 test('hidden mobile HUD stores the latest state, preserves ready haptics and flushes before activation',()=>{
  const bind={clamp,WEAPON_ICONS:{shooter:'shot',roller:'roll'},specialIcon:id=>'icon:'+id};
  const setHud=method('src/core/mobile.js','MobileInput','setHud',bind),sync=method('src/core/mobile.js','MobileInput','_syncVisible');
- const special=element(),segments=Array.from({length:23},element);special.querySelectorAll=()=>segments;
- const self={els:{special,fire:element(),sub:element()},visible:true,owner:{lastDevice:'mouse'},root:element(),resetPointers(){},buzz:[],_buzz(n){this.buzz.push(n);},setHud};
+ const syncBrushFireVisibility=method('src/core/mobile.js','MobileInput','_syncBrushFireVisibility');
+ const special=element(),brushFire=element(),segments=Array.from({length:23},element);special.querySelectorAll=()=>segments;
+ brushFire.classList.remove=k=>brushFire.classes.delete(k);
+ const self={els:{special,fire:element(),sub:element(),brushFire},buttons:{brushFire:false},_ptr:new Map(),
+  visible:true,owner:{lastDevice:'mouse'},root:element(),resetPointers(){},buzz:[],_buzz(n){this.buzz.push(n);},
+  setHud,_syncBrushFireVisibility:syncBrushFireVisibility};
  setHud.call(self,{special:.1,ink:.8,weapon:'shooter',ready:false});setHud.call(self,{special:1,ink:.3,weapon:'roller',ready:true,specialId:'crabTank'});
- assert.equal(special.writes.length,0);assert.equal(self.els.fire.writes.length,0);assert.deepEqual(self.buzz,[18]);
+ assert.equal(special.writes.length,0);assert.equal(self.els.fire.writes.length,0);assert.equal(brushFire.hidden,true);assert.deepEqual(self.buzz,[18]);
  self.owner.lastDevice='touch';sync.call(self);assert.equal(self.root.classes.get('is-active'),true);assert.equal(self.els.fire.icon.innerHTML,'roll');assert.equal(self.els.fire.style.getPropertyValue('--ink'),'0.30');assert.ok(segments.every(e=>e.classes.get('is-filled')));assert.deepEqual(self.buzz,[18]);
  const count=special.writes.length;setHud.call(self,self._pendingHud);assert.equal(special.writes.length,count);
+ assert.equal(brushFire.hidden,true,'a non-brush weapon does not show the rapid-swing control on activation');
 });
 test('mobile hit testing evaluates visibility only for geometric candidates without layout reads',()=>{
  const hit=method('src/core/mobile.js','MobileInput','_hitButton',{ORDER:['stick','a','b','c']});let reads=0,showB=true;

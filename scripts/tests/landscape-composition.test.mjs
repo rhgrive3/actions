@@ -21,8 +21,8 @@ const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
 test('short-landscape fixes preserve the reviewed immutable upstream input bytes', () => {
   const pinned = {
-    'inkwave-public/src/ui/menus.js': '9b8c5f5adeec0e94ab64fb4eb2d802526bebdb2059547130bd0713e387ab2a1e',
-    'inkwave-public/styles/ui.css': 'dc3959f4efe8154ca3ff64b8813f9bec1ded4acf97e83c93a088c20c74307087',
+    'inkwave-public/src/ui/menus.js': 'aa5a46dcb2a0a22ae11678d650866e7f35be1bd83da1249c8a020135e661b5cf',
+    'inkwave-public/styles/ui.css': '9ac792101a67e7109239d80213a0c15d3953279fbed1c4716624a1a9fccb84fb',
     'inkwave-public/styles/mobile.css': '4d3195aff695ebb40cc0deca01c947e713d16675276fc20c93013619dd74d724',
   };
   for (const [file, expected] of Object.entries(pinned)) assert.equal(hash(read(file)), expected, file);

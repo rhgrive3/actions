@@ -48,8 +48,11 @@ if(!vm.SourceTextModule){
   assert.equal(found.length,1,'one native declaration '+name);return source.slice(found[0].start,found[0].end);
  }).join('\n');}
  function owner(source,name,globals=''){return new Function('THREE',globals+'\nreturn class {\n'+method(source,name)+'\n}')(THREE);}
- function eye(source,connected,{invalid=false,empty=false,morph=false,custom=false}={}){
-  const C=owner(source,'deformEyes'),o=new C(),geometry=new THREE.BufferGeometry();
+ function eye(source,connected,{invalid=false,empty=false,morph=false,custom=false,pupils=false}={}){
+  const layered=source.includes(' deformEyeLayer(geometry,base,normals');
+  const names=layered?['deformEyes','deformEyeLayer']:['deformEyes'];
+  const C=new Function('THREE','return class {\n'+names.map(name=>method(source,name)).join('\n')+'\n}')(THREE);
+  const o=new C(),geometry=new THREE.BufferGeometry();
   const base=new Float32Array(empty?[]:[-1,0,0,0,1,0,1,0,0]);if(invalid)base[0]=NaN;
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(base.slice(),3));
   geometry.setAttribute('normal',new THREE.Float32BufferAttribute(empty?[]:[0,0,1,0,0,1,0,0,1],3));
@@ -62,9 +65,22 @@ if(!vm.SourceTextModule){
     new THREE.Quaternion().setFromEuler(new THREE.Euler(.2,i*.1,-.3)),new THREE.Vector3(1+i*.1,.9,1.1))),
    eyeHeadNormals:Array.from({length:3},()=>new THREE.Matrix3()),eyeDeform:[new THREE.Matrix4(),new THREE.Matrix4()],
    index:{Sqd_eye_L:0,Sqd_eye_R:1},v:new THREE.Vector3(),n:new THREE.Vector3(),eyeV2:new THREE.Vector3(),eyeN2:new THREE.Vector3()});
+  if(pupils){
+   const layer=geometry.clone(),pupilBase=Float32Array.from(base,value=>value*.3+.12);
+   o.pupilData={geometry:layer,base:pupilBase,normals:o.eyeNormals.slice()};
+  }
   const error=console.error;try{console.error=()=>{};o.deformEyes();}finally{console.error=error;}
   const sphere=geometry.boundingSphere,result={position:Array.from(geometry.attributes.position.array),normal:Array.from(geometry.attributes.normal.array),
-   center:sphere.center.toArray(),radius:sphere.radius,computed};geometry.dispose();return result;
+   center:sphere.center.toArray(),radius:sphere.radius,computed};
+  if(pupils){
+   const pupil=o.pupilData.geometry,ps=pupil.boundingSphere;
+   assert(ps,'the detached pupil must deform and compute its own bounds');
+   result.pupil={position:Array.from(pupil.attributes.position.array),normal:Array.from(pupil.attributes.normal.array),
+    center:ps.center.toArray(),radius:ps.radius};
+   assert.notDeepEqual(result.pupil.position,o.pupilData.base,'the detached pupil uses the shared current eye pose');
+   pupil.dispose();
+  }
+  geometry.dispose();return result;
  }
  test('actual final pass retains native finite and invalid eye positions, normals and bounds',()=>{
   const p=pair('src/game/motion/squid-rig.js');assert.notEqual(p.after,p.before);
@@ -72,7 +88,15 @@ if(!vm.SourceTextModule){
    const before=eye(p.before,connected,{invalid}),after=eye(p.after,connected,{invalid});
    if(invalid)assert.ok(Number.isNaN(before.radius),'native Three bounds expose the invalid geometry');
    assert.deepEqual(after,before,JSON.stringify({connected,invalid}));
-   const old=eye(incoming('src/game/motion/squid-rig.js',p.before,replaceOnce),connected,{invalid});
+   // Reassemble the exact legacy eye method from today's unchanged
+   // connected branch and detached math to exercise the rejected Wave input.
+   const legacy=method(p.before,'deformEyes').split('  this.deformEyeLayer(this.eyeGeometry')[0]+
+     method(p.before,'deformEyeLayer').split('\n').slice(1).join('\n')
+      .replaceAll('geometry','this.eyeGeometry').replaceAll('base[j]','this.eyeBase[j]')
+      .replaceAll('fromArray(base,','fromArray(this.eyeBase,').replaceAll('fromArray(normals,','fromArray(this.eyeNormals,');
+   const adaptedIncoming=incoming('src/game/motion/squid-rig.js','class Legacy {\n '+legacy+'\n}',replaceOnce);
+   assert.notEqual(adaptedIncoming,'class Legacy {\n '+legacy+'\n}','negative actually exercises the incoming transform');
+   const old=eye(adaptedIncoming,connected,{invalid});
    if(invalid)assert.notDeepEqual(old,before,'incoming scalar bounds concealed a native invalid vertex');
    else assert.deepEqual(old,before,'finite native deformation remains an independent positive');
   }
@@ -83,6 +107,15 @@ if(!vm.SourceTextModule){
    const before=eye(p.before,false,options),after=eye(p.after,false,options);assert.deepEqual(after,before,JSON.stringify(options));
    if(options.empty){assert.deepEqual(before.center,[0,0,0]);assert.equal(before.radius,0);}
    if(options.custom)assert.equal(before.computed,1);
+  }
+ });
+ test('detached Octoling whites and pupils retain separate geometry through the shared eye pose',()=>{
+  const p=pair('src/game/motion/squid-rig.js');
+  for(const invalid of [false,true]){
+   const options={pupils:true,invalid};
+   const before=eye(p.before,false,options),after=eye(p.after,false,options);
+   assert.deepEqual(after,before);
+   if(invalid)assert(Number.isNaN(after.pupil.radius));
   }
  });
  function growth(source){

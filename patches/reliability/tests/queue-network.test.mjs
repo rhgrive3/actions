@@ -196,11 +196,22 @@ test('appearance values are checked at me, lobby and roster admission without co
       assert.equal(validLobbySnapshot({ map: 'map', time: 'day', duration: 180, bots: true, difficulty: 'normal', mode: 'turf',
         players: [{ id: 'guest', name: 'Guest', team: 0, weapon: 'shooter', style }] }, [{ id: 'map' }], { shooter: {} }, 1), false);
       assert.equal(validStartRoster([{ nid: 0, owner: 'guest', bot: false, team: 0, slot: 0, weapon: 'shooter', style }], 'guest', { shooter: {} }), false);
-      x.net._message('guest', { k: 'me', style }); assert.notEqual(x.net.lobby.players[1].style, style);
+      const before = x.net.lobby.players[1].style;
+      x.net._message('guest', { k: 'me', style });
+      assert.equal(x.net.lobby.players[1].style, before, 'rejected appearance leaves the lobby style untouched');
       assert.doesNotThrow(() => f.resolveStyle(style));
     }
   }
-  x.net._message('guest', { k: 'me', style: numeric }); assert.equal(x.net.lobby.players[1].style, numeric);
+  for (const [style, species] of [
+    [numeric, 'inkling'],
+    [{ ...numeric, species: 'octoling' }, 'octoling'],
+    [{ ...numeric, species: 'unknown' }, 'inkling'],
+  ]) {
+    const incoming = { ...style };
+    x.net._message('guest', { k: 'me', style });
+    assert.deepEqual({ ...x.net.lobby.players[1].style }, { ...incoming, species });
+    assert.deepEqual(style, incoming, 'lobby normalization does not mutate the sender’s style');
+  }
   assert.deepEqual(f.resolveStyle(numeric).splashtag, numeric.splashtag);
   x.net.leave(true);
 });
