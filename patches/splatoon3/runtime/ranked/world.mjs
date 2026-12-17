@@ -670,10 +670,14 @@ export class RankedWorld {
     }
   }
 
+  isTowerSurfaceBlock(blockId) {
+    return Number.isInteger(blockId) && blockId >= 0
+      && (blockId === this.towerBlockId || (this.towerGrateBlockIds?.includes(blockId) ?? false));
+  }
+
   _riderOnBlock(actor) {
     if (actor?.grounded !== true || actor?.ground?.hit !== true) return false;
-    const bid = actor.ground.block;
-    return bid === this.towerBlockId || (this.towerGrateBlockIds?.includes(bid) ?? false);
+    return this.isTowerSurfaceBlock(actor.ground.block);
   }
 
   _inTowerVolume(actor, allowAir = false) {
@@ -685,6 +689,10 @@ export class RankedWorld {
     const footY = p.y;
     const top = this._towerDeckTop;
     const pad = allowAir ? 0.12 : 0.02;
+    if (allowAir && actor.form === 'squid' && actor.grounded !== true) {
+      const outsideCore = Math.abs(localX) > this._towerCoreHalfW + 0.02 || Math.abs(localZ) > this._towerCoreHalfL + 0.02;
+      if (outsideCore && (footY < top - 0.01 || (actor.vel?.y ?? 0) <= 0)) return false;
+    }
     return Math.abs(localX) <= this._towerHalfWidth + pad
       && Math.abs(localZ) <= this._towerHalfLength + pad
       && footY >= top - 0.32 && footY <= top + (allowAir ? 3.0 : 0.28);

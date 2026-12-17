@@ -323,7 +323,7 @@ export function applyNormalBiasToVertices(vb, ib, normalBias) {
     const e2x = vb[co] - vb[ao], e2y = vb[co + 1] - vb[ao + 1], e2z = vb[co + 2] - vb[ao + 2];
     const px = e1y * e2z - e1z * e2y, py = e1z * e2x - e1x * e2z, pz = e1x * e2y - e1y * e2x;
     const len = Math.hypot(px, py, pz);
-    if (len <= 1e-8) continue;
+    if (!(len > 1e-8)) continue;
     const inv = normalBias / len;
     for (const vi of [a, b, c]) {
       if (shifted[vi]) continue;
@@ -417,11 +417,12 @@ export function prepareNativeZFightingPlan(manifest, vertices, indices, explicit
     const dropped = new Uint8Array(trimTab.triCount);
     let totalRemoved = 0;
     for (const keepName of keepNames) {
+      if (hiddenObjects.has(keepName)) continue;
       stats.dedupPairsChecked++;
       let cached = keepCache.get(keepName);
       if (!cached) {
         const ko = objByName.get(keepName);
-        const { vb: kvb, ib: kib } = getSlice(ko);
+        const { vb: kvb, ib: kib } = overrideByObject.get(keepName) || getSlice(ko);
         const ktab = buildTriangleTable(kvb, kib);
         cached = { tab: ktab, buckets: indexKeepPlanes(ktab) };
         keepCache.set(keepName, cached);
@@ -431,6 +432,7 @@ export function prepareNativeZFightingPlan(manifest, vertices, indices, explicit
     if (totalRemoved > 0) {
       stats.dedupTrianglesRemoved += totalRemoved;
       const keptCount = trimTab.triCount - totalRemoved;
+      keepCache.delete(trimName);
       if (keptCount === 0) {
         if (!hiddenObjects.has(trimName)) { hiddenObjects.add(trimName); stats.hiddenObjects++; }
       } else {

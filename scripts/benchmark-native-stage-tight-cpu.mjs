@@ -1,5 +1,5 @@
-import * as nativeZFighting from '../patches/native-stages/runtime/native-zfighting.mjs';
 #!/usr/bin/env node
+import * as nativeZFighting from '../patches/native-stages/runtime/native-zfighting.mjs';
 // Isolated culling CPU and triangle counts for pinned, verified native data.
 // This intentionally excludes WebGL / shader / GPU rendering and device FPS.
 import fs from 'node:fs';import path from 'node:path';import vm from 'node:vm';

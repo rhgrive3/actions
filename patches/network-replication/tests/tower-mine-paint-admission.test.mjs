@@ -17,7 +17,8 @@ function move(engine, revision, progress) {
 function syncWorld(world, engine) {
   const p = engine.rule.state.position, turn = engine.rule.state.progress > .5;
   world.towerBlock = { tag: 'ranked-tower', center: v(p[0],p[1]-.12,p[2]),
-    axes: turn ? [v(0,0,-1),v(0,1,0),v(1,0,0)] : [v(1,0,0),v(0,1,0),v(0,0,1)], half: v(1.4,.12,1.4) };
+    axes: turn ? [v(0,0,-1),v(0,1,0),v(1,0,0)] : [v(1,0,0),v(0,1,0),v(0,0,1)],
+    half: v(1.5 * (1.4 / 2.2733), .12, 1.5 * (1.4 / 2.2692)) };
 }
 function setup(host = false) {
   const packets = [];

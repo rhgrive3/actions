@@ -122,7 +122,12 @@ function frameActor(actor, frame) {
 function groundedTowerRider(actor, row, engine, world, fallback = null) {
   if (!actor?.grounded) return false;
   const id = world?.towerBlockId;
-  if (Number.isInteger(id) && id >= 0) return actor.ground?.hit === true && actor.ground.block === id;
+  if (Number.isInteger(id) && id >= 0) {
+    if (actor.ground?.hit !== true) return false;
+    return typeof world?.isTowerSurfaceBlock === 'function'
+      ? world.isTowerSurfaceBlock(actor.ground.block)
+      : actor.ground.block === id;
+  }
   if (row?.onTower === true) return true;
   const platform = point(engine.rule?.state?.position) || fallback;
   if (!platform) return false;

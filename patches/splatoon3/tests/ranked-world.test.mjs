@@ -490,6 +490,23 @@ test('tower outer grate lets squids and skipGrates shots pass through while carr
   world.beforeActors(engine, 1 / 60);
   assert.equal(actor._rankedOnTower, true, 'human standing on outer grate is latched as a rider');
   assert.ok(actor.pos.distanceTo(beforePos) > 0.1, 'human standing on outer grate is carried with the moving tower');
+  assert.equal(world.isTowerSurfaceBlock(world.towerBlockId), true);
+  assert.equal(world.isTowerSurfaceBlock(rideHit.block), true);
+  assert.equal(world.isTowerSurfaceBlock(world.towerPoleBlockId), false);
+
+  // Turning into a squid on the outer grate unlatches immediately instead of being carried 0.32m below deck
+  actor.form = 'squid';
+  actor.grounded = false;
+  actor.ground.hit = false;
+  actor.pos.y = world._towerDeckTop - 0.04;
+  actor.vel = new f.THREE.Vector3(0, -1.5, 0);
+  const fallingPos = actor.pos.clone();
+  const nextIdx2 = Math.min(stage.tower.path.length - 1, nextIdx + 2);
+  engine.rule.state.position = stage.tower.path[nextIdx2].slice();
+  engine.rule.state.progress = nextIdx2 / (stage.tower.path.length - 1);
+  world.beforeActors(engine, 1 / 60);
+  assert.equal(actor._rankedOnTower, false, 'squid falling through outer grate unlatches immediately');
+  assert.ok(actor.pos.distanceTo(fallingPos) < 1e-6, 'squid falling through outer grate is not carried laterally');
 
   // Disposal removes all 4 grate blocks cleanly from level.blocks and level.hash
   const grateIds = world.towerGrateBlockIds.slice();
