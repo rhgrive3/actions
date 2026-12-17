@@ -6,12 +6,23 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 const fallbackByTier = new Map();
 let localAsset = null;
 let localAssetLoad = null;
-// Do not request optional model data until an Octoling's swim form is used.
+let retryAt = 0, retryDelay = 1200;
+class RetryableOctopusAssetError extends Error {}
+export function localOctopusAssetRetryAt() { return retryAt || Infinity; }
+// Waiting never starts network work. Only a visible Octoling can call again.
 export function requestLocalOctopusAsset() {
   const directory = configuredLocalOctopusDirectory();
-  if (!directory) return null;
+  if (!directory || performance.now() < retryAt) return null;
   return localAssetLoad ??= loadLocalOctopusAsset(directory).catch(error => {
-    console.warn('[inkwave] using native octopus', error);
+    if (error instanceof RetryableOctopusAssetError) {
+      if (!retryAt) console.warn('[inkwave] using native octopus until the pack is available', error);
+      retryAt = performance.now() + retryDelay;
+      retryDelay = Math.min(30000, 2 * retryDelay);
+    } else {
+      retryAt = Infinity;
+      console.warn('[inkwave] using native octopus', error);
+    }
+    localAssetLoad = null;
     return null;
   });
 }
@@ -45,12 +56,30 @@ export async function loadLocalOctopusAsset(directory) {
   const base = new URL(directory, window.location.href);
   if (!base.pathname.endsWith('/') || base.origin !== window.location.origin) throw new TypeError('Expected local asset directory');
   if (localAsset) return localAsset;
-  const fetchAsset = await fetch(localURL('swim-octo.json', base));
-  if (!fetchAsset.ok) throw new Error('Local Octopus mesh could not be read');
+  const modelURL = localURL('swim-octo.json', base);
+  const fetchAsset = await fetch(modelURL).catch(error => {
+    throw new RetryableOctopusAssetError('Local Octopus mesh request failed', {cause:error});
+  });
+  if (!fetchAsset.ok) {
+    const message = 'Local Octopus mesh could not be read: ' + fetchAsset.status;
+    if (fetchAsset.status === 408 || fetchAsset.status === 429 || fetchAsset.status >= 500) {
+      throw new RetryableOctopusAssetError(message);
+    }
+    throw new Error(message);
+  }
   const data = await fetchAsset.json();
-  const body = buffer(data.body), eyes = buffer(data.eyes);
+  const body = buffer(data.body);
+  let eyes;
+  try { eyes = buffer(data.eyes); } catch (error) { body.dispose(); throw error; }
   const loader = new T.TextureLoader();
-  const files = await Promise.all(['base.png', 'team.png', 'normal.png', 'rough.png', 'eyes.png'].map(n => loader.loadAsync(localURL(n, base).href)));
+  const textures = await Promise.allSettled(['base.png', 'team.png', 'normal.png', 'rough.png', 'eyes.png'].map(n => loader.loadAsync(localURL(n, base).href)));
+  const failed = textures.find(result => result.status === 'rejected');
+  if (failed) {
+    body.dispose(); eyes.dispose();
+    for (const result of textures) if (result.status === 'fulfilled') result.value.dispose();
+    throw new RetryableOctopusAssetError('Local Octopus texture request failed', {cause:failed.reason});
+  }
+  const files = textures.map(result => result.value);
   const [map, team, normalMap, roughnessMap, eyeMap] = files;
   map.colorSpace = eyeMap.colorSpace = T.SRGBColorSpace;
   team.colorSpace = normalMap.colorSpace = roughnessMap.colorSpace = T.NoColorSpace;

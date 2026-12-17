@@ -15,7 +15,7 @@
 //   application   → kid squash/stretch → pelvis reach solve → torso FK → stabilised head look → two-bone IK legs/arms
 //                   → face → hair spring chains → tank slosh → weapon extras
 import * as THREE from 'three';
-import { octopusGeometry, createOctopusSwimMaterials, requestLocalOctopusAsset } from './octoling-swim.js';
+import { octopusGeometry, createOctopusSwimMaterials, requestLocalOctopusAsset, localOctopusAssetRetryAt } from './octoling-swim.js';
 import { beginLocalOctolingHead } from './octoling-local-model.js';
 // Optional source clip engine: keep the 5 MiB startup/offline graph independent of retarget assets.
 // Resolved dynamically and integrity-cached on demand; fallback procedural motion remains available.
@@ -1400,27 +1400,47 @@ export class Character {
     this.kidPop = toKid ? kU : 0;
     this.kid.visible = kU > 0.001;
     this.squidRoot.visible = sU > 0.001;
-    if (this.squidRoot.visible && this.style.species === 'octoling' && !this.octopusAsset && !this._octopusAssetRequested) {
-      this._octopusAssetRequested = true;
-      requestLocalOctopusAsset()?.then(asset => {
-        if (!asset || this._sourceMotionDisposed) return;
-        const { body, ghost, dark, eyes } = this.squid;
-        const rig = this.sourceMotion?.squidRig;
-        const mats = createOctopusSwimMaterials(this.color, asset);
-        for (const [part, mesh] of Object.entries({ body, ghost, dark, eyes })) {
-          const oldIndex = this._ownMats.indexOf(mesh.material);
-          if (oldIndex >= 0) this._ownMats[oldIndex] = mats[part];
-          else this._ownMats.push(mats[part]);
-          mesh.material.dispose();
-          mesh.material = mats[part];
-          if (rig?.oldMeshes[part]) rig.oldMeshes[part].material = mats[part];
-          mesh.geometry = asset[part === 'ghost' ? 'body' : part];
+    if (this.squidRoot.visible && this.style.species === 'octoling' && !this.octopusAsset && !this._sourceMotionDisposed) {
+      if (this._pendingOctopusAsset) {
+        this._applyOctopusAsset(this._pendingOctopusAsset);
+        this._pendingOctopusAsset = null;
+      } else if (!this._octopusAssetRequested &&
+          (this._octopusAssetRetryAt === undefined ||
+           (this._octopusAssetRetryAt !== Infinity && performance.now() >= this._octopusAssetRetryAt))) {
+        const request = requestLocalOctopusAsset();
+        if (!request) this._octopusAssetRetryAt = localOctopusAssetRetryAt();
+        else {
+          this._octopusAssetRequested = true;
+          request.then(asset => {
+            if (this._sourceMotionDisposed || this.style.species !== 'octoling') return;
+            // A completion never touches the actor's meshes. Apply only on a visible tick.
+            if (asset) this._pendingOctopusAsset = asset;
+            else {
+              this._octopusAssetRequested = false;
+              this._octopusAssetRetryAt = localOctopusAssetRetryAt();
+            }
+          });
         }
-        this.octopusAsset = asset;
-        this.squid.kind = asset.kind;
-        rig?.refreshGeometry();
-      });
+      }
     }
+  }
+
+  _applyOctopusAsset(asset) {
+    const { body, ghost, dark, eyes } = this.squid;
+    const rig = this.sourceMotion?.squidRig;
+    const mats = createOctopusSwimMaterials(this.color, asset);
+    for (const [part, mesh] of Object.entries({ body, ghost, dark, eyes })) {
+      const oldIndex = this._ownMats.indexOf(mesh.material);
+      if (oldIndex >= 0) this._ownMats[oldIndex] = mats[part];
+      else this._ownMats.push(mats[part]);
+      mesh.material.dispose();
+      mesh.material = mats[part];
+      if (rig?.oldMeshes[part]) rig.oldMeshes[part].material = mats[part];
+      mesh.geometry = asset[part === 'ghost' ? 'body' : part];
+    }
+    this.octopusAsset = asset;
+    this.squid.kind = asset.kind;
+    rig?.refreshGeometry();
   }
 
   /** A form change arriving mid-gesture: enter the new timeline at the point that matches what is on screen now. */
