@@ -27,6 +27,7 @@ import { markAttributeRange, setTrackedInstanceColor, uploadTrackedInstanceColor
 // read off footage, not extracted Nintendo mesh data.
 import { MAIN_WEAPON_CATALOG } from './main-weapon-catalog-data.mjs';
 import { ALTERNATE_WEAPON_KITS } from './alternate-weapon-kits-data.mjs';
+import { poseBirthOffset } from './catalog-pose-birth.mjs';
 import { shotTailFrames } from './weapons-fidelity.mjs';
 import { createInkSheets, FIRE_INK, MACHINE_DRILL } from './s3-ink-sheets.mjs';
 
@@ -44,11 +45,13 @@ const fract = x => x - Math.floor(x);
 const hash = (a, b = 0) => fract(Math.sin(a * 127.1 + b * 311.7) * 43758.5453);
 
 // Body kinds (shader branch) and calibration.
-export const BODY_KIND = Object.freeze({ shot: 0, pellet: 1, arrow: 2 });
+export const BODY_KIND = Object.freeze({ dualies: -1, shot: 0, pellet: 1, arrow: 2 });
 export const S3_SHAPE = Object.freeze({
   // Head radius = existing drawn ink radius x width. The rod body starts at
   // 0.86 of the head and narrows to ~0.6 at the tail (blunt bulb and taper in
   // the 60 fps Splattershot side frames).
+  // Visual fit only. A short, tapered pulse separates alternating shots.
+  dualies: Object.freeze({ width: 1.08, tailFrames: 1.35, raggedFrames: 2 }),
   shot: Object.freeze({ width: 1.0, raggedFrames: 4 }),
   // Pellet head radius from the player collider; streak covers 1.5 frames of
   // travel (calibration: Splat Brella side frames 1.5-1.9 s).
@@ -71,6 +74,7 @@ export function s3ShapeKind(p) {
   const key = p.catalog?.descriptor?.key;
   switch (r.family) {
     case 'shooter': return 'shot';
+    case 'dualies': return 'dualies';
     case 'brella': return key === 'pellet' ? 'pellet' : null;
     case 'stringer': return key === 'arrow' ? 'arrow' : null;
     case 'splatana': return key === 'saber-horizontal' ? 'slash-h' : key === 'saber-vertical' ? 'slash-v' : null;
@@ -233,7 +237,7 @@ const BODY_GLSL = `
           } else {
             float u = -s; z = -L * u;
             if (kind < 0.5) {
-              r = 0.93 - 0.33 * u;
+              r = kind < -0.5 ? mix(1.0, 0.18, pow(u, 0.65)) : 0.93 - 0.33 * u;
               float c = clamp(0.9 / max(L, 0.9), 0.05, 0.6), e = clamp((u - (1.0 - c)) / c, 0.0, 1.0);
               r *= sqrt(max(0.0, 1.0 - e * e));
             } else if (kind < 1.5) r = pow(max(1.0 - u, 0.0), 1.1);
@@ -253,7 +257,7 @@ const BODY_GLSL = `
 
 function bodyMaterial(THREE) {
   // Double-sided: the torn tail flaps are thin sheets seen from both faces.
-  const mat = glossy(THREE, 's3-body-1', sh => {
+  const mat = glossy(THREE, 's3-body-2', sh => {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>' + BODY_GLSL)
       .replace('#include <beginnormal_vertex>', `
@@ -450,14 +454,18 @@ function drawRadius(p) { return p.vis || p.size || 0.1; }
 function shotRadius(p) { return p.catalog ? 0.1 : p.vis || 0.1; }
 
 export function bodyParams(p, kind, sp, out = {}) {
+  out.attached = false;
   const travel = p.start ? p.start.distanceTo(p.pos) : Infinity;
   const grow = clamp(p.age * 20, 0.15, 1);
-  if (kind === 'shot') {
-    const R = shotRadius(p) * S3_SHAPE.shot.width * grow * (grow === 1 ? 1 : 1 + 0.3 * Math.sin(grow * Math.PI));
-    const length = Math.max(0, Math.min(travel, sp * shotTailFrames(p) / 60) - R);
+  if (kind === 'shot' || kind === 'dualies') {
+    const cfg = S3_SHAPE[kind];
+    const R = shotRadius(p) * cfg.width * grow * (grow === 1 ? 1 : 1 + 0.3 * Math.sin(grow * Math.PI));
+    const reach = sp * (cfg.tailFrames ?? shotTailFrames(p)) / 60;
+    const length = Math.max(0, Math.min(travel, reach) - R);
+    out.attached = travel <= reach + 1e-6;
     const frames = p.age * 60;
-    const rag = clamp(1 - (frames - 1) / S3_SHAPE.shot.raggedFrames, 0, 1);
-    out.R=R;out.L=length/Math.max(R,1e-4);out.kind=BODY_KIND.shot;out.rag=rag;return out;
+    const rag = clamp(1 - (frames - 1) / cfg.raggedFrames, 0, 1);
+    out.R=R;out.L=length/Math.max(R,1e-4);out.kind=BODY_KIND[kind];out.rag=rag;return out;
   }
   const c = p.catalog?.descriptor?.c;
   const collider = finite(c?.InitRadiusForPlayer, finite(p.size, 0.2));
@@ -527,7 +535,12 @@ function fireInk(R, p, kind, f, G, system) {
   if (cam && cam.distanceToSquared(p.start) > 1600) return;
   let at = p.start, t0 = time - p.age, follow = null;
   const cfg = FIRE_INK[kind];
-  if (cfg.pivotY != null && p.owner?.pos) {
+  if (kind === 'dualies') {
+    // One fixed burst at the firing hand. Following _muzzle would move
+    // every left-hand shot across the player's body to the right pistol.
+    const o = poseBirthOffset(p, 0);
+    if (o) at = R.v.set(p.start.x + o.x, p.start.y + o.y, p.start.z + o.z);
+  } else if (cfg.pivotY != null && p.owner?.pos) {
     // the swing wave hangs around the player, already mid-sweep at bullet birth
     at = R.v.copy(p.owner.pos); at.y += cfg.pivotY; t0 -= 4 / 60;
   } else if (cfg.style === 0 && typeof system?._muzzle === 'function' && p.owner?.character?.getMuzzle && p.owner.pos) {
@@ -575,10 +588,22 @@ export function drawS3Shapes(system, THREE, G, out = null) {
       const travel = p.start ? p.start.distanceTo(p.pos) : MACHINE_DRILL.length;
       R.sheets.drill(p.pos, f, color, p.seed || 0, (Number.isFinite(G?.time) ? G.time : 0), Math.min(MACHINE_DRILL.length, travel));
     }
-    if (kind === 'shot' || kind === 'pellet' || kind === 'arrow') {
+    if (kind === 'shot' || kind === 'dualies' || kind === 'pellet' || kind === 'arrow') {
       if (nb >= MAX_BODY) continue;
       const b = bodyParams(p, kind, sp, R.bodyScratch||=( {} ));
       if (!(b.R > 0)) continue;
+      // Anchor only the attached tail to the posed nozzle. Its tip stays
+      // on the live projectile. Once the tail breaks away it follows velocity.
+      const offset = kind === 'dualies' && b.attached && poseBirthOffset(p, 0);
+      if (offset) {
+        v.set(p.start.x + offset.x, p.start.y + offset.y, p.start.z + offset.z);
+        v.subVectors(p.pos, v);
+        const len = v.length();
+        if (len > 1e-6) {
+          f.copy(v).multiplyScalar(1 / len);
+          b.L = Math.max(0, len / b.R - 1);
+        }
+      }
       q.setFromUnitVectors(Z, f);
       // roll the cross-section with the seed so torn tails differ per round
       q2.setFromAxisAngle(Z, (p.seed || 0) * 6.2832); q.multiply(q2);

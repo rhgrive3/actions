@@ -12,6 +12,7 @@ import { adaptBotPaintPitch } from '../patches/splatoon3/bot-paint-pitch-adapter
 import { adaptBotTurfPaint, adaptBotFlankEmission } from '../patches/splatoon3/bot-turf-paint-adapter.mjs';
 import { adaptBotWeakWeaponCombat } from '../patches/splatoon3/bot-weak-weapon-combat-adapter.mjs';
 import { adaptBotCoverCombat } from '../patches/splatoon3/bot-cover-combat-adapter.mjs';
+import { adaptTurfPoints } from '../patches/splatoon3/score-hud-adapter.mjs';
 import { adaptDualiesStanceSpread } from '../patches/splatoon3/dualies-stance-spread-adapter.mjs';
 import { adaptBotCombatQuality } from '../patches/splatoon3/bot-combat-quality-adapter.mjs';
 import { adaptBombBlastForecast } from '../patches/splatoon3/bomb-blast-forecast-adapter.mjs';
@@ -248,7 +249,8 @@ export function adaptBuildSource(rel, code, options = {}) {
   code = adaptBotTurfPaint(rel, code, replaceOnce);
   code = adaptBotWeakWeaponCombat(rel, code, replaceOnce);
   code = adaptBotCoverCombat(rel, code, replaceOnce);
-  // Dualies: wider aim stance so the two landing guides sit side by side (owner request).
+  code = adaptTurfPoints(rel, code);
+  // Keep the two guide rays independent of the displayed pistol stance.
   // Frozen pre-request evidence (native action corpus, historical Character
   // owner) may compose without this pass and replay it explicitly.
   if (options.dualiesStanceSpread !== false) code = adaptDualiesStanceSpread(rel, code, replaceOnce);

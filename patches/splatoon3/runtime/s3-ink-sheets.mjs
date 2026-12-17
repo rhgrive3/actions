@@ -33,6 +33,8 @@ export const SHEET_STYLE = Object.freeze({ splash: 0, arc: 1 });
 export const FIRE_INK = Object.freeze({
   // SWEPs shooter: a, s, r = 7, 2, 25 (MinLength 3)
   shot: Object.freeze({ style: 0, life: 7, radius: 25 * HU, length: 50 * HU, minLength: 3 * HU, layers: 2, specks: 5 }),
+  // Short independent bursts leave room for the next alternating barrel.
+  dualies: Object.freeze({ style: 0, life: 5, radius: .39, length: .58, minLength: .055, layers: 2, specks: 3 }),
   // Brella has no SWEPs counterpart: same splash, sized to the canopy bloom in footage
   pellet: Object.freeze({ style: 0, life: 11, radius: 0.75, length: 1.8, minLength: 3 * HU, layers: 2, specks: 8, drip: true }),
   // tiles: inkring repeats along the sweep; solid: the wave stays whole and

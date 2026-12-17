@@ -49,3 +49,32 @@ export function adaptScoreHud(rel, code) {
   }
   return code;
 }
+
+// Apply after the result, XP and network adapters have matched the host code.
+// Keep the wire ledger in area units, including remote stats at match end.
+// Only player-facing totals, XP and the gauge use points.
+export function adaptTurfPoints(rel, code) {
+  if (rel === 'src/config.js') {
+    return "import { TURF_POINTS_PER_AREA } from '../patches/splatoon3/runtime/special-paint-rate.mjs';\n" +
+      replaceOnce(code, 'pointsPerM2: 1.0,', 'pointsPerM2: TURF_POINTS_PER_AREA,', 'HUD turf scale');
+  }
+  if (rel === 'src/ui/hud.js') {
+    // Rounding each small popup and discarding its negative remainder could
+    // display more points than the running total. Carry the fraction instead.
+    code = replaceOnce(code, 'Math.round(this._turfAcc)', 'Math.floor(this._turfAcc + 1e-9)', 'turf pop fraction');
+    return replaceOnce(code, 'Math.floor(this._turfShown)', 'Math.floor(this._turfShown + 1e-9)', 'turf ticker fraction');
+  }
+  if (rel === 'src/ui/menus.js') {
+    return "import { turfPoints } from '../../patches/splatoon3/runtime/special-paint-rate.mjs';\n" +
+      replaceOnce(code, 'turf: (x.stats && x.stats.turf) || 0,', 'turf: turfPoints(x.stats?.turf || 0),', 'live scoreboard');
+  }
+  if (rel === 'src/main.js') {
+    for (const name of ['local', 'a']) {
+      const old = 'Math.round(' + name + '.stats.turf)';
+      if (code.split(old).length !== 3) throw Error('Expected battle and boss turf totals for ' + name);
+      code = code.replaceAll(old, 'turfPoints(' + name + '.stats.turf)');
+    }
+    return "import { turfPoints } from '../patches/splatoon3/runtime/special-paint-rate.mjs';\n" + code;
+  }
+  return code;
+}
