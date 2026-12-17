@@ -170,6 +170,8 @@ const METHODS = `  canRequestMapJump() {
     const a = this.a, inp = this.input;
     const permitted = this.navigationEnabled && !this.menuBlocked;
     if (!permitted) {
+      this._mapSpawnLaunchHeld = false;
+      if (a.s3?.squidSpawn?.mapLaunch) a.s3.squidSpawn.mapLaunch = false;
       if (this._respawnNavigationActive) {
         this.clearRespawnNavigation(); this.padMapOpen = this.mapHeld = false;
         inp.mobile?.setMap?.(false);
@@ -181,7 +183,25 @@ const METHODS = `  canRequestMapJump() {
       if (!standard) this.padMapOpen = false;
       if (standard && inp.padPressed.has(3)) { this.padMapOpen = !this.padMapOpen; inp.padPressed.delete(3); }
     }
+    const mapTouch = inp.mobile?.active && inp.mobile.root ? inp.mobile : null;
+    const mapLaunchDown = !!(
+      (inp.padValue?.(7) > 0.3 || inp.padPressed?.has?.(7)) ||
+      (inp.down?.('Space') || inp.pressed?.has?.('Space')) ||
+      (mapTouch?.down?.('fire') || mapTouch?.pressed?.has?.('fire'))
+    );
     if (a.alive) {
+      if (a.s3?.squidSpawn?.phase === 'aim' && this.respawnMapOpen()) {
+        const freshLaunch = mapLaunchDown && !this._mapSpawnLaunchHeld;
+        a.s3.squidSpawn.mapLaunch = freshLaunch;
+        if (freshLaunch) {
+          inp.padPressed?.delete?.(7);
+          inp.pressed?.delete?.('Space');
+          mapTouch?.pressed?.delete?.('fire');
+        }
+      } else if (a.s3?.squidSpawn?.mapLaunch) {
+        a.s3.squidSpawn.mapLaunch = false;
+      }
+      this._mapSpawnLaunchHeld = mapLaunchDown;
       if (this._respawnNavigationActive) {
         if (!this.respawnMapOpen() || (inp.navigationDevice ?? inp.lastDevice) !== this._respawnNavigationOwner) this.clearRespawnNavigation();
         else if (a.grounded && !a.s3?.squidSpawn) {
@@ -200,6 +220,7 @@ const METHODS = `  canRequestMapJump() {
       }
       return false;
     }
+    this._mapSpawnLaunchHeld = mapLaunchDown;
     if (this._respawnNavigationActive && this._respawnNavigationLife !== (a.netTp || 0)) this.clearRespawnNavigation();
     if (!this._respawnNavigationActive) this._respawnNavigationLife = a.netTp || 0;
     if (this._respawnNavigationActive && (inp.navigationDevice ?? inp.lastDevice) !== this._respawnNavigationOwner) {
