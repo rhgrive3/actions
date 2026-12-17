@@ -1,4 +1,4 @@
-import { createTowerModel } from './tower-model.mjs';
+import { createTowerModel, SPLATOON3_TOWER_DIMENSIONS } from './tower-model.mjs';
 import { createRankedStage } from './stages.mjs';
 import { createZoneCoveragePair } from './zone-coverage-samples.mjs';
 import { createSmallClamResources, createSmallClamInventory, updateSmallClamInventory, SMALL_CLAM_HALF_HEIGHT } from './small-clam-model.mjs';
@@ -155,8 +155,21 @@ export class RankedWorld {
       const a = this._towerPath[i - 1], b = this._towerPath[i], dx = b[0] - a[0], dz = b[2] - a[2], d = Math.hypot(dx, dz);
       this._towerBearings.push(d > EPSILON ? [dx / d, dz / d] : [0, 1]);
     }
-    this._towerHalfWidth = this.mode === 'tower' ? Math.max(0.8, Math.min(1.4, Number(stage?.tower?.halfSize) || 1.4)) : 1.4;
-    this._towerHalfLength = this._towerHalfWidth;
+    const _s3d = SPLATOON3_TOWER_DIMENSIONS;
+    const _rawHalf = Number(stage?.tower?.halfSize);
+    this._towerHalfWidth = this.mode === 'tower'
+      ? Math.max(0.8, Math.min(_s3d.outerHalfX, Number.isFinite(_rawHalf) && _rawHalf > 0 ? _rawHalf : _s3d.outerHalfX))
+      : _s3d.outerHalfX;
+    this._towerHalfLength = Number.isFinite(_rawHalf) && _rawHalf > 0
+      ? this._towerHalfWidth
+      : _s3d.outerHalfZ;
+    const _rawPedH = Number(stage?.tower?.pedestalHeight);
+    const _rawLift = Number(stage?.tower?.localLift);
+    this._towerPedestalHeight = Number.isFinite(_rawPedH) && _rawPedH > 0
+      ? _rawPedH
+      : Number.isFinite(_rawLift) && _rawLift > 0
+        ? (_rawLift >= 4.0 ? 4.0 : _rawLift >= 3.0 ? 3.0 : _rawLift >= 2.0 ? 2.0 : Math.max(0.36, _rawLift - 0.04))
+        : (Number.isFinite(_rawHalf) && _rawHalf > 0 && _rawHalf <= 1.45 ? 0.36 : _s3d.defaultPedestalHeight);
     this._towerDeckTop = 0;
     this._zoneMaterials = [];
     this._zoneBandMaterials = [];
@@ -249,16 +262,18 @@ export class RankedWorld {
     const THREE = this.THREE;
     const path = this.stage?.tower?.path || [];
     if (path.length >= 2) {
-      const railGeo = new THREE.BufferGeometry().setFromPoints(path.map(p => new THREE.Vector3(p[0], p[1] - 0.355, p[2])));
+      const railGeo = new THREE.BufferGeometry().setFromPoints(path.map(p => new THREE.Vector3(p[0], p[1] - this._towerPedestalHeight - 0.02, p[2])));
       const rail = new THREE.Line(railGeo, new THREE.LineBasicMaterial({ color: 0xffd85a, transparent: true, opacity: 0.75 }));
       rail.name = 'ranked-tower-route';
       this.towerGroup.add(rail);
     }
     this.tower = new THREE.Group();
     this.tower.name = 'ranked-moving-tower';
-    const rimInset = Math.min(0.38, this._towerHalfWidth * 0.27);
-    const deckW = Math.max(0.2, (this._towerHalfWidth - rimInset) * 2);
-    const deckL = Math.max(0.2, (this._towerHalfLength - rimInset) * 2);
+    const _s3d = SPLATOON3_TOWER_DIMENSIONS;
+    const pedHalfW = _s3d.pedestalHalf * (this._towerHalfWidth / _s3d.outerHalfX);
+    const pedHalfL = _s3d.pedestalHalf * (this._towerHalfLength / _s3d.outerHalfZ);
+    const deckW = Math.max(0.2, pedHalfW * 2);
+    const deckL = Math.max(0.2, pedHalfL * 2);
     const deck = new THREE.Mesh(new THREE.BoxGeometry(deckW, 0.072, deckL),
       this._material(0x8c959e, { metalness: 0.18, roughness: 0.62 }));
     deck.position.y = -0.036;
@@ -266,8 +281,8 @@ export class RankedWorld {
     this.tower.add(deck);
     const grate = new THREE.Group();
     const points = [];
-    const gw = Math.max(0.1, this._towerHalfWidth - rimInset);
-    const gl = Math.max(0.1, this._towerHalfLength - rimInset);
+    const gw = Math.max(0.1, pedHalfW);
+    const gl = Math.max(0.1, pedHalfL);
     for (let i = -4; i <= 4; i++) {
       const vx = i * (gw / 4);
       const vz = i * (gl / 4);
@@ -303,7 +318,7 @@ export class RankedWorld {
     this.towerInkMesh.name = 'tower-paintable-floor';
     this.towerInkMesh.visible = false;
     this.tower.add(this.towerInkMesh);
-    this.tower.add(createTowerModel(THREE, this._towerHalfWidth, this._towerHalfLength));
+    this.tower.add(createTowerModel(THREE, this._towerHalfWidth, this._towerHalfLength, this._towerPedestalHeight));
     this.towerGroup.add(this.tower);
   }
 
@@ -431,7 +446,12 @@ export class RankedWorld {
     this.towerBlock = level.blocks[level.blocks.length - 1];
     this.towerBlockId = this.towerBlock?.id ?? -1;
     this.towerBlock.faces.fill(-1);
-    level._addBlock({ kind: 'obox', center: [point[0], point[1] + 0.945, point[2]], size: [0.56, 2.13, 0.56], rotY: 0,
+    const _s3d = SPLATOON3_TOWER_DIMENSIONS;
+    const _poleScale = Math.min(1, Math.min(this._towerHalfWidth / _s3d.outerHalfX, this._towerHalfLength / _s3d.outerHalfZ));
+    const _poleW = _s3d.poleShaftHalf * 2 * _poleScale;
+    const _poleH = _s3d.finialTopY * _poleScale;
+    this._towerPoleCenterY = _poleH * 0.5;
+    level._addBlock({ kind: 'obox', center: [point[0], point[1] + this._towerPoleCenterY, point[2]], size: [_poleW, _poleH, _poleW], rotY: 0,
       paint: false, hidden: true, color: '#d2a840', tag: 'ranked-tower-pole', grate: false });
     this.towerPoleBlock = level.blocks[level.blocks.length - 1];
     this.towerPoleBlockId = this.towerPoleBlock?.id ?? -1;
@@ -723,7 +743,7 @@ export class RankedWorld {
     this.towerBlock.axes[2].set(sinYaw, 0, cosYaw);
     if (transformChanged) updateBlockBounds(this.towerBlock);
     if (this.towerPoleBlock) {
-      this.towerPoleBlock.center.set(this._position.x, this._position.y + 0.945, this._position.z);
+      this.towerPoleBlock.center.set(this._position.x, this._position.y + (this._towerPoleCenterY ?? SPLATOON3_TOWER_DIMENSIONS.finialTopY * 0.5), this._position.z);
       this.towerPoleBlock.axes[0].copy(this.towerBlock.axes[0]);
       this.towerPoleBlock.axes[1].copy(this.towerBlock.axes[1]);
       this.towerPoleBlock.axes[2].copy(this.towerBlock.axes[2]);
