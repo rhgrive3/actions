@@ -191,7 +191,7 @@ export function buildNativeWorld(game,map,current){
   const textures=await nativeLoad.loadNativeTextures(map.id,data,G.renderer,quality,signal,textureCaps);
   pendingTextures=textures;
   try{
-   display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current,optimization}):nativeDisplay(data,textures,quality,{optimization});
+   display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current,optimization,prebuilt:prebuiltGeometry}):nativeDisplay(data,textures,quality,{optimization,prebuilt:prebuiltGeometry});
    pendingTextures=null;
    var eeltailEnvOccluders=collectEeltailOccluderTriangles(display.group,map.id,768);
   }finally{
@@ -263,7 +263,7 @@ export function buildNativeWorld(game,map,current){
     // The live manifest owns the classified underlays and inferred channels.
     const input={manifest:a,vertices:fresh.vertices,indices:fresh.indices};
     if(fresh!==data)for(const k of Object.keys(fresh))fresh[k]=null;
-    return nativeDisplay.create?await nativeDisplay.create(input,nextTextures,nextQuality,{...work,optimization:nextOptimization}):nativeDisplay(input,nextTextures,nextQuality,{optimization:nextOptimization});
+    return nativeDisplay.create?await nativeDisplay.create(input,nextTextures,nextQuality,{...work,optimization:nextOptimization,prebuilt:prebuiltGeometry}):nativeDisplay(input,nextTextures,nextQuality,{optimization:nextOptimization,prebuilt:prebuiltGeometry});
    },
    replaceDisplay(candidate,nextOptimization,nextLow=this.displayLow){
     const old=this.display,oldGroup=old.group,scene=G.scene,retained=new Set(candidate.currentTextures().values());
