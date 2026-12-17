@@ -708,6 +708,16 @@ if (htmlWithBase === loadingHTML) throw new Error('INKWAVE build: missing leadin
 // CSP hashes the final inline boot scripts after <base> insertion; no unsafe-inline.
 const securedHtml = protectGameHtml(htmlWithBase);
 fs.writeFileSync(path.join(BUILD,'index.html'), securedHtml.html);
+// Hair model pack (inkwave-public/local-hair): web entry points, mirroring
+// install-hair-pack.py. Gallery lives in the revisioned tree; hair-game.html
+// is the game entry with the pack boot loader instead of the plain startup.
+if (fs.existsSync(path.join(BUILD,'local-hair','gallery.html'))) {
+  const startupSrc = 'src="./patches/loading-cache/runtime/startup.mjs"';
+  if (securedHtml.html.split(startupSrc).length !== 2) throw new Error('INKWAVE build: hair pack entry needs exactly one startup script');
+  fs.writeFileSync(path.join(BUILD,'hair-game.html'), securedHtml.html.replace(startupSrc, 'src="./local-hair/game-boot.mjs"'));
+  const gallery = `./_versions/${revision}/local-hair/gallery.html`;
+  fs.writeFileSync(path.join(BUILD,'hair-lab.html'), `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${gallery}"><a href="${gallery}">INKWAVE Hair Lab</a>\n`);
+}
 const loadingSummary = finalizeLoadingWorker(BUILD, revision, loadingPlan,
   source => unminified ? source : compactLoadingWorkerTemplate(source, esbuild.transformSync));
 const identity = writeBuildIdentity(SRC, BUILD, PATCH_ROOT, { esbuild:esbuild?.version ?? null, optimization:unminified ? 'none-offline' : 'esbuild-minify', revision, script:sha256(fs.readFileSync(new URL(import.meta.url))), touchLayout:touchLayoutIdentity(), reliability:reliabilityIdentity(), quality:qualityIdentity(), network:networkIdentity(), range:rangeIdentity(), loadingCache:{ source:loadingIdentity(), ...loadingSummary } });

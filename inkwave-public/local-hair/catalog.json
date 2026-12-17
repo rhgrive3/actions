@@ -1,0 +1,150 @@
+{
+  "ink": [
+    {
+      "slot": "012",
+      "label": "Megalobraid  #1",
+      "guide": 1,
+      "fallback": 0
+    },
+    {
+      "slot": "015",
+      "label": "Cornrows  #2",
+      "guide": 2,
+      "fallback": 4
+    },
+    {
+      "slot": "013",
+      "label": "Bed Head  #3",
+      "guide": 3,
+      "fallback": 7
+    },
+    {
+      "slot": "014",
+      "label": "Soaked  #4",
+      "guide": 4,
+      "fallback": 4
+    },
+    {
+      "slot": "000",
+      "label": "Tide  #5",
+      "guide": 5,
+      "fallback": 0
+    },
+    {
+      "slot": "006",
+      "label": "Knot  #6",
+      "guide": 6,
+      "fallback": 6
+    },
+    {
+      "slot": "001",
+      "label": "ボブ  #7",
+      "guide": 7,
+      "fallback": 3
+    },
+    {
+      "slot": "007",
+      "label": "Slick  #8",
+      "guide": 8,
+      "fallback": 1
+    },
+    {
+      "slot": "003",
+      "label": "Swoop  #9",
+      "guide": 9,
+      "fallback": 7
+    },
+    {
+      "slot": "008",
+      "label": "Buzz-Cut  #10",
+      "guide": 10,
+      "fallback": 3
+    },
+    {
+      "slot": "002",
+      "label": "Double-Bun  #11",
+      "guide": 11,
+      "fallback": 4
+    },
+    {
+      "slot": "009",
+      "label": "Hipster  #12",
+      "guide": 12,
+      "fallback": 4
+    },
+    {
+      "slot": "005",
+      "label": "Banger  #13",
+      "guide": 13,
+      "fallback": 2
+    },
+    {
+      "slot": "010",
+      "label": "Spiky-Haired  #14",
+      "guide": 14,
+      "fallback": 3
+    },
+    {
+      "slot": "004",
+      "label": "Twin  #15",
+      "guide": 15,
+      "fallback": 2
+    },
+    {
+      "slot": "011",
+      "label": "Mush-Cut  #16",
+      "guide": 16,
+      "fallback": 5
+    }
+  ],
+  "oct": [
+    {
+      "slot": "004",
+      "label": "Tentatwists  #17",
+      "guide": 17,
+      "fallback": 3
+    },
+    {
+      "slot": "006",
+      "label": "Octolocks  #18",
+      "guide": 18,
+      "fallback": 7
+    },
+    {
+      "slot": "005",
+      "label": "Fade  #19",
+      "guide": 19,
+      "fallback": 6
+    },
+    {
+      "slot": "007",
+      "label": "クレスト  #20",
+      "guide": 20,
+      "fallback": 5
+    },
+    {
+      "slot": "000",
+      "label": "Tentacurl  #21",
+      "guide": 21,
+      "fallback": 0
+    },
+    {
+      "slot": "002",
+      "label": "Punk  #22",
+      "guide": 22,
+      "fallback": 1
+    },
+    {
+      "slot": "001",
+      "label": "ポニー  #23",
+      "guide": 23,
+      "fallback": 4
+    },
+    {
+      "slot": "003",
+      "label": "Afro  #24",
+      "guide": 24,
+      "fallback": 2
+    }
+  ]
+}

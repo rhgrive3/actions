@@ -237,6 +237,9 @@ export function prepareLoading(build, preloads, options = {}) {
     if(!/\.(?:m?js|css|json|png|jpg|jpeg|webp|svg|woff2|webmanifest|glb|gltf|ogg|mp3|wav|wasm)$/.test(rel))continue;
     // Audio MP3s are streamed on demand, not counted in the cold PWA revision budget.
     if(/^patches\/splatoon3\/runtime\/audio\/s3-real\/[A-Za-z0-9_.+()\-]+\.mp3$/.test(rel))continue;
+    // Hair model pack is fetched on demand from the revisioned tree, not
+    // counted in the cold PWA revision budget.
+    if(rel.startsWith('local-hair/'))continue;
     const bytes=fs.readFileSync(file);assets[rel]=[bytes.length,hash(bytes)];
   }
   const css=Object.keys(assets).filter(rel=>rel.endsWith('.css')); // Includes @import HUD CSS and non-./ HTML hrefs.
