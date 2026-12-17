@@ -442,6 +442,7 @@ if (!vm.SourceTextModule) {
         './native-ink-chunks.mjs': make({NativeInkMesh: Mesh}),
         './native-texture-budget.mjs': make({nativeStageTextureCaps: () => ({maxDimension: 1024, perRole: {}})}),
         './native-gpu-budget.mjs': make({...nativeGpuBudget}),
+        './native-env-cull.mjs': make({collectEeltailOccluderTriangles: () => null, installEeltailEnvCull: () => null, clearEeltailEnvCull() {}}),
         './source-menu.mjs': make({sourceLoadingStatus: () => ({update() {}, close() {}}), showNativeWorldRecovery() {}}),
         './native-render.mjs': make({nativeDisplay: () => ({group: {}, dispose() {}, updateTextures() {}}), nativeInkGeometry: () => ({}), nativeInkMaterial: () => ({dispose() {}})}),
       };

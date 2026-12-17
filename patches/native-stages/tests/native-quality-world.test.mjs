@@ -34,6 +34,7 @@ async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,adm
   './native-ink-chunks.mjs':make({NativeInkMesh:Mesh}),
   './native-texture-budget.mjs':make({nativeStageTextureCaps:()=>caps}),
   './native-gpu-budget.mjs':make({...nativeGpuBudget}),
+  './native-env-cull.mjs':make({collectEeltailOccluderTriangles:()=>null,installEeltailEnvCull:()=>null,clearEeltailEnvCull(){}}),
   './source-menu.mjs':make({sourceLoadingStatus:()=>({update(){},close(){}}),showNativeWorldRecovery(){}}),
   './native-render.mjs':make({nativeDisplay:display,nativeInkGeometry(){return{}},nativeInkMaterial(){return{dispose(){metrics.materialDisposes++}}}})
  };

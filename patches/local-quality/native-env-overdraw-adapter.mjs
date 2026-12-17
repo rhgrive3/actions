@@ -49,8 +49,8 @@ export function adaptNativeEnvOverdrawSource(rel, code, replace) {
   );
 
   patch(
-    '  rebuildForArena(bounds, rects) {',
-    '  rebuildForArena(bounds, rects) {\n    this._clearNativeEnvCull?.();',
+    '    this._marina = this._stageMarina();\n    this.bounds = { ...bounds };',
+    '    this._marina = this._stageMarina();\n    this._clearNativeEnvCull?.();\n    this.bounds = { ...bounds };',
     'restore any per-stage native environment culling hooks before stage rebuild',
   );
 

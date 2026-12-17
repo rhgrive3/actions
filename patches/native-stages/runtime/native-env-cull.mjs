@@ -11,8 +11,6 @@ const TARGET_ENV_NAMES = new Set([
   'CitySkyline',
   'Trees',
   'Sea',
-  'Buoys',
-  'FerrisWheel',
 ]);
 
 const SECTORS = 16;
@@ -83,7 +81,8 @@ function buildMeshSectorBoxes(mesh) {
   const p = g?.getAttribute?.('position');
   if (!p) return null;
 
-  const pad = mesh.name === 'FerrisWheel' ? 4.0 : mesh.name === 'Buoys' ? 1.5 : 0.25;
+  // Dynamic background meshes (e.g. Buoys, FerrisWheel) are excluded from TARGET_ENV_NAMES.
+  const pad = 0.25;
   const buckets = Array.from({ length: SECTORS }, () => null);
   const addPoint = (sector, pt) => {
     let box = buckets[sector];
