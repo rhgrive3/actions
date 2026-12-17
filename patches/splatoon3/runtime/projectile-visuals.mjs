@@ -349,7 +349,7 @@ export class ProjectileVisualRuntime {
     p._iwVisualBeforeX=p._iwVisualBeforeY=p._iwVisualBeforeZ=0;
     p._iwVisualBeforeVX=p._iwVisualBeforeVY=p._iwVisualBeforeVZ=0;
     p._iwVisualKind=null;p._iwVisualOrdinal=null;p._iwVisualGroup=0;p._iwVisualLastNetStep=-1;
-    p._iwVisualEpoch=NaN;p._iwVisualRenderStart=0;p._iwVisualRenderAge=0;p._s3PoseBirthOffset=null;
+    p._iwVisualEpoch=NaN;p._iwVisualRenderStart=0;p._iwVisualRenderAge=0;p._s3PoseBirthOffset=null;p.s3FireSeed=undefined;
   }
   // The original VTF-backed roller effect remains the presentation owner
   // whenever the installed InkVolumes pack is ready. A second procedural

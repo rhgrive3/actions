@@ -10,7 +10,7 @@
 //   - the drawn projectile history's birth sample receives the same offset
 //     (projectile-visuals.mjs). Later history samples stay physical, so the
 //     rod joins the rendered muzzle to the physical round and still detaches.
-// Raw rig births and Quad's verified native right-hand aim prediction connect
+// Raw rig births and Dualies' native right-hand aim prediction connect
 // to the drawn socket. Physical prediction stays unchanged. LOS / obstruction
 // fallback, player-local offsets and delayed births keep their position.
 // Splatoon 3 does not publish its bullet-birth or pose order; this is an
@@ -69,12 +69,12 @@ export function installCatalogPoseBirth({ Actor, THREE, G, Hit }) {
     e.ox = origin.x; e.oy = origin.y; e.oz = origin.z;
     const s = offset ? null : socket(actor.character, hand, raw);
     e.raw = !!s && finite(s) && s.distanceToSquared(origin) <= RAW_SOCKET_EPS2;
-    // Quad's first right shot can use _muzzle's native full-aim interpolation
+    // A Dualies first right shot can use _muzzle's native full-aim interpolation
     // before aimReady reaches .98. Match that exact selection, so an unrelated
     // or collision-constrained origin cannot acquire a visual connection.
     const ch = actor.character;
     if (!e.raw && s && !offset && hand === 0 &&
-        actor.weapon?.catalogRecord?.id === 's3-maneuver-stepper') {
+        (actor.weapon?.kind === 'dualies' || actor.weapon?.catalogRecord?.family === 'dualies')) {
       const weight = ch.aimReady?.();
       if (Number.isFinite(weight) && weight >= 0 && weight < .98 &&
           ch.getAimMuzzle?.(live, actor.aimPitch) && finite(live)) {

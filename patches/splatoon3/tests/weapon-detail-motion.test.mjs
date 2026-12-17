@@ -214,9 +214,11 @@ const issue1096BaselineOutputs = {
     "breath": "032a83c35d476343a5ccfae4b2014ab4a6a5f0b27d83265df7c4176a485a588a",
     "layerOutputs": "4fe3c1c75672827883d3ae7ed0cb63cb847af318569f3199e85b7c89496fa325"
   },
+  // Top-handle brace: the stance and head/tank spring traces change.
+  // The charge, fire ticks, breath and other three weapons retain #1563.
   "splatling": {
-    "pose": "d7e9cc57f7bc4ecb5a6c38099accb61931c7dea285b61b588d51a3ffba6ee3d9",
-    "recoilTrigger": "e7af41459caf3f3e19067ebb05eeced6d865f9bbd64e06a0c0bc790a9452dc02",
+    "pose": "87810d9a17dda2d41b41ffd6ef724796a99c995f3f1e0deed00c809a52bf28fb",
+    "recoilTrigger": "603f975fd6ff7d8c575311c0b8904b11d676fbf01b88e5373639c3bffe1a5908",
     "breath": "0186ceeb0c0284dbd6e9d12efba6ec36c0ee37d8897902cc470abef2b73c9c14",
     "layerOutputs": "838b88d877c85a585feb989252b50c4639e013e9545af1a28e083ef93421779d"
   }
@@ -265,7 +267,7 @@ test('#1096 current production pose wrapper identity and independent output base
     [[600, 2, 1], [600, 1, 1], [600, 1, 1], [600, 1, 1]],
     '600 full Character frames reuse bounded recoil overlays, plus the separate cached Shooter carry overlay');
   assert.deepEqual(Object.fromEntries(traces.map(row => [row.weapon, row.independentBaseline])), issue1096BaselineOutputs,
-    'pose, recoil trigger, charger breath and installed layer outputs match independently reviewed #1563 pose baseline digests');
+    'pose, recoil trigger, charger breath and installed layer outputs match reviewed pose baseline digests');
 });
 
 test('#1096 refreshes mutable native records, switches tuning, and unwinds nested throws', async () => {

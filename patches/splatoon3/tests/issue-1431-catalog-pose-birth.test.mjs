@@ -63,7 +63,10 @@ function run(w, a, hz, { seconds = 2, stepProjectiles = false, before = null, on
     const born = ps.list.filter(p => !seen.has(p)); born.forEach(p => seen.add(p));
     const fxDuring = fx.length - fxBefore;
     a._finishFrame(1 / hz); ch.root.updateMatrixWorld(true);
-    const post = [raw(0, new THREE.Vector3()), raw(1, new THREE.Vector3())];
+    // The shot rays retain the wide spacing, but the displayed pistols
+    // sit farther forward and closer together. Measure the meshes directly.
+    const post = [ch.weapon.muzzle, ch.weapon.left?.muzzle ?? ch.weapon.muzzle]
+      .map(node => node.getWorldPosition(new THREE.Vector3()));
     const tick = births.length;
     for (const p of born) {
       const hand = pre[1].distanceTo(p.start) < 1e-9 ? 1 : pre[0].distanceTo(p.start) < 1e-9 ? 0 : null;
@@ -156,9 +159,12 @@ test('#1431 predicted right-hand births connect display while preserving physica
   } finally { G.physics.raycast = raycast; }
 });
 
-test('#1431 drawn history starts at the posed muzzle; later samples and pooled reuse stay physical', async () => {
+test('#1431 fallback drawn history starts at the posed muzzle; later samples and pooled reuse stay physical', async () => {
   const w = await world();
   const a = actor(w, IDS[0]), ps = w.f.G.projectiles, sample = new Float64Array(6);
+  // Exercise the history fallback explicitly. Normal Dualies now render
+  // directly from the projectile and never allocate fallback history.
+  ps.projectileVisuals.helpers.nativeShapeOwns = () => false;
   let checked = 0;
   // Inspect each newborn right after its first real fixed projectile step.
   const births = run(w, a, 60, { seconds: 1.2, stepProjectiles: true, onStep(born) {
