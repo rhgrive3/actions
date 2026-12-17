@@ -29,13 +29,13 @@ function copyClosure(root,published,target=published,seen=new Set()){
 }
 function copied(root){const r=SOURCE_SITE_REFERENCES[0];put(root,r.source,fs.readFileSync(path.join(repo,r.source)));copyClosure(root,'src/config.js','inkwave-public/src/config.js');copyClosure(root,'src/core/buildSlices.js','inkwave-public/src/core/buildSlices.js');copyClosure(root,r.target);assert.equal(checkLocalReferences(root).mapped.length,1);}
 function rejectsOnly(root,reason){assert.throws(()=>checkLocalReferences(root),error=>{for(const line of error.message.split('\n'))assert.match(line,reason);return true;});}
-test('all thirteen exact production source/site mappings retain pinned bytes and classifications',()=>{
+test('all fourteen exact production source/site mappings retain pinned bytes and classifications',()=>{
  // bots.js no longer declares bot-charger-targets.mjs: it is the upstream blob again and
  // patches/splatoon3/bot-integration-2099-adapter.mjs adds that import at build time.
- assert.equal(SOURCE_SITE_REFERENCES.length,13);
+ assert.equal(SOURCE_SITE_REFERENCES.length,14);
  assert(!SOURCE_SITE_REFERENCES.some(r=>r.source==='inkwave-public/src/game/bots.js'));
  for(const r of SOURCE_SITE_REFERENCES)assert.equal(verifyMappedReference(repo,r.source,r.ref).target,r.target);
- assert.equal(checkLocalReferences(repo).mapped.length,13);
+ assert.equal(checkLocalReferences(repo).mapped.length,14);
 });
 test('unknown, additional traversal, changed ref and changed owner are not mapped',()=>{
  for(const r of SOURCE_SITE_REFERENCES){

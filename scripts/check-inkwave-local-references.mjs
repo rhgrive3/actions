@@ -123,6 +123,15 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "sourceInputKey": "upstream/src/world/stages/range-data.js",
     "sourceSha256": "659cc654b16f1defa8cc83fe5dd53195e39936f3c8fd99161c829e6206ca0d46",
     "targetSha256": "5541174932dcdc23b272f1afac24b3e761f67ee4c73113415bfa65d079bd38b2"
+  },
+  {
+    "source": "inkwave-public/local-hair/game-boot.mjs",
+    "ref": "../patches/loading-cache/runtime/startup.mjs",
+    "target": "patches/loading-cache/runtime/startup.mjs",
+    "inputKey": "loading-cache/runtime/startup.mjs",
+    "sourceInputKey": "upstream/local-hair/game-boot.mjs",
+    "sourceSha256": "053607e40fe2cb74a7afdbf474f341df99b4b1e760de863e61d8d080d44af494",
+    "targetSha256": "6a2c0ee753918307c5c4102d57f457b36ebe19bcd230f33d6b69ebea7be9db31"
   }
 ]);
 const digest = b => createHash('sha256').update(b).digest('hex');

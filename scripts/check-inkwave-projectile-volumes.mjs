@@ -32,7 +32,10 @@ try {
  // Shooter rounds are drawn by the S3 rod silhouette (s3-projectile-shapes.mjs), not the rod volume.
  const shooterRecipes=await page.evaluate(()=>{const G=window.__G,g=window.__inkwave,a=G.local;G.projectiles.clear();a.pos.copy(volumeSpawn);a.setWeapon('shooter');a.ink=100;a.weaponRunner.reset();g._skipRender=true;g.debug.fire(true);let t=0;while(t++<60&&!G.projectiles.list.length)g._frame(1/60);g.debug.fire(false);g._frame(1/60);g._skipRender=false;return G.projectiles.list.map(p=>[p._inkVolumeRecipe??null,p.s3Shape??null]);});
  assert(shooterRecipes.length&&shooterRecipes.every(([r,s])=>r===null&&s==='shot'),'Shooter uses the S3 rod silhouette: '+JSON.stringify(shooterRecipes));result.shooterSilhouette=shooterRecipes;
- const cases=[['roller',false],['roller',true],['slosher',false],['dualies',false],['splatling',false],['s3-roller-compact',true],['s3-slosher-diffusion',false]];
+ // Dualies rounds are also drawn by the S3 rod silhouette (p.s3Shape === "dualies") since #2153, bypassing submitInkVolume.
+ const dualiesSilhouette=await page.evaluate(()=>{const G=window.__G,g=window.__inkwave,a=G.local;G.projectiles.clear();G.fx.clear();a.pos.copy(volumeSpawn);a.setWeapon('dualies');a.ink=100;a.weaponRunner.reset();g._skipRender=true;g.debug.fire(true);let t=0;while(t++<60&&!G.projectiles.list.length)g._frame(1/60);g.debug.fire(false);g._frame(1/60);g._skipRender=false;G.projectiles._draw();return {active:G.fx.inkVolumes.metrics.active,shapes:G.projectiles.list.map(p=>p.s3Shape??null)};});
+ assert(dualiesSilhouette.shapes.length&&dualiesSilhouette.shapes.every(s=>s==='dualies')&&dualiesSilhouette.active===0,'Dualies uses the S3 rod silhouette without volume draw: '+JSON.stringify(dualiesSilhouette));result.dualiesSilhouette=dualiesSilhouette;
+ const cases=[['roller',false],['roller',true],['slosher',false],['splatling',false],['s3-roller-compact',true],['s3-slosher-diffusion',false]];
  for(const [id,vertical] of cases) {
   const label=id+(vertical?'-vertical':'');console.log('native input',label);
   const data=await page.evaluate(({id,vertical})=>{
@@ -111,7 +114,7 @@ try {
   }
   await page.evaluate(()=>{volumeInspector.engine.clear();document.getElementById('volume-inspect').remove();});
   }
-  if(!process.argv.includes('--no-performance')&&['roller','dualies','slosher'].includes(id)&&(id!=='roller'||vertical)) {
+  if(!process.argv.includes('--no-performance')&&['roller','slosher'].includes(id)&&(id!=='roller'||vertical)) {
    data.performance=await page.evaluate(async({quick})=>{
     const G=window.__G,g=window.__inkwave,e=G.fx.inkVolumes,gl=G.renderer.getContext(),ext=gl.getExtension('EXT_disjoint_timer_query_webgl2'),rows=[],median=a=>[...a].sort((a,b)=>a-b)[Math.floor((a.length-1)/2)];
     for(const enabled of [false,true,false,true]){
