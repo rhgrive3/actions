@@ -943,9 +943,37 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     const wantCharge = triStringerLaneCharge(brain, actor, dist, computeStringerCombatCharge(
       w, dist, range, archetype, closingSpeed, latSpeed, chargeNoise,
     ));
+    // Compute ballistic arc pitch & physical lead up front so release gating compares
+    // actual aim against the compensated aim line rather than penalizing valid long-range arc.
+    // For Tri-Stringer, keep wantCharge on long draws (>0.75) so ~24m shots do not pre-aim into
+    // the steep ratio>1.0 ramp, while preserving the 0.85 preview ramp on short draws (<=0.75)
+    // so mid-range draws (e.g. ~13m vs squid) converge onto the arc angle before release.
+    const previewCharge = archetype === 'normal'
+      ? (wantCharge > 0.75 ? wantCharge : wantCharge * 0.85)
+      : wantCharge * 0.85;
+    const activeCharge = wr.charging ? Math.max(curCharge, previewCharge) : wantCharge;
+    const arcPitch = computeStringerArcPitch(dist, activeCharge, archetype);
+    let leadYawOff = 0;
+    if ((archetype === 'explosion' || archetype === 'normal') && losConfirmed && Math.abs(latVel) > 0.2 && dist > 2.0) {
+      const baseProjSpeed = Number.isFinite(w?.projSpeed) && w.projSpeed > 0 ? w.projSpeed : 210;
+      const effSpeed = archetype === 'explosion'
+        ? (activeCharge < 0.35 ? 87 : activeCharge < 0.75 ? 115 : 165)
+        : (activeCharge < 0.42 ? 95 : activeCharge < 0.78 ? 135 : 185);
+      const extraLead = clamp(dist / effSpeed - dist / baseProjSpeed, 0, 0.14);
+      leadYawOff = clamp((latVel * extraLead) / dist, -0.14, 0.14);
+    }
+
     const strafeTolBoost = latSpeed > 2.5 ? 1.18 : 1.0;
     const explTolBoost = archetype === 'explosion' ? 1.15 : 1.0;
     const releaseTol = Math.max(0.055, Math.atan2(0.55, Math.max(dist, 2.0))) * 1.65 * strafeTolBoost * explTolBoost;
+    const useCompAimOff = archetype === 'normal' &&
+      (arcPitch > 1e-4 || Math.abs(leadYawOff) > 1e-4) &&
+      Number.isFinite(brain?.aimYaw) && Number.isFinite(brain?.aimPitch) &&
+      Number.isFinite(ctx.idealYaw) && Number.isFinite(ctx.idealPitch);
+    const releaseOff = useCompAimOff
+      ? Math.hypot(wrapAngle(brain.aimYaw - (ctx.idealYaw + leadYawOff)), brain.aimPitch - (ctx.idealPitch + arcPitch))
+      : off;
+    const releaseAimed = useCompAimOff ? (releaseOff <= releaseTol) : aimed;
     const pressureTrim = (closingSpeed > 1.8 || latSpeed > 2.6) ? 0.11 : 0;
     const maxHoldT = archetype === 'explosion'
       ? clamp(0.22 + holdNoise * 0.025 - pressureTrim * 0.35, 0.16, 0.25)
@@ -976,7 +1004,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
         // reaction window; the release uses the same react <= 0.12 gate as the charge start
         // above (a release before the modelled reaction delay would shorten reaction time).
         const reactPending = (archetype === 'explosion' || triStringerDirectLane(brain, actor, dist)) && (brain?.react || 0) > 0.12;
-        if (!reactPending && (aimed || off <= releaseTol || holdT >= maxHoldT)) {
+        if (!reactPending && (releaseAimed || releaseOff <= releaseTol || holdT >= maxHoldT)) {
           it.fire = false;
           if (brain) {
             brain._stringerHoldT = 0;
@@ -1049,18 +1077,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       }
     }
 
-    // 4. Ballistic arc pitch & physical lead compensation (pure physics offset; leaves human aimError intact)
-    const activeCharge = wr.charging ? Math.max(curCharge, archetype === 'normal' ? wantCharge : wantCharge * 0.85) : wantCharge;
-    const arcPitch = computeStringerArcPitch(dist, activeCharge, archetype);
-    let leadYawOff = 0;
-    if ((archetype === 'explosion' || archetype === 'normal') && losConfirmed && Math.abs(latVel) > 0.2 && dist > 2.0) {
-      const baseProjSpeed = Number.isFinite(w?.projSpeed) && w.projSpeed > 0 ? w.projSpeed : 210;
-      const effSpeed = archetype === 'explosion'
-        ? (activeCharge < 0.35 ? 87 : activeCharge < 0.75 ? 115 : 165)
-        : (activeCharge < 0.42 ? 95 : activeCharge < 0.78 ? 135 : 185);
-      const extraLead = clamp(dist / effSpeed - dist / baseProjSpeed, 0, 0.14);
-      leadYawOff = clamp((latVel * extraLead) / dist, -0.14, 0.14);
-    }
+    // 4. Apply ballistic arc pitch & physical lead compensation computed above (leaves human aimError intact)
     if (arcPitch > 1e-4 || Math.abs(leadYawOff) > 1e-4) {
       const outYaw = Math.abs(leadYawOff) > 1e-4 ? wrapAngle(wantYaw + leadYawOff) : wantYaw;
       return getAimOut(brain, outYaw, clamp(wantPitch + arcPitch, -1.05, 0.95));

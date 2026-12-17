@@ -161,12 +161,23 @@ export function botNextHitReady(actor, fam, dist = NaN, brain = null) {
     // release over those inputs (largest closing-speed cut, noise -1). The cluster band (< 13.5 m) keeps
     // the measured min(0.5, cluster) rule. Direct-lane Tri-Stringer below
     // uses its own exact release policy (including its close-range tap).
-    if (triStringerDirectLane(brain, actor, dist) && dist <= 8.5 && (wr.cooldown || 0) <= READY_COOLDOWN_SEC) {
-      return true;
+    const triDirect = triStringerDirectLane(brain, actor, dist);
+    if (triDirect && dist <= 8.5) {
+      const needCharge = stringerCombatReleaseCharge(brain, actor, dist, 'normal');
+      const charge = wr.charging ? (wr.charge || 0) : 0;
+      if (wr.charging && charge >= needCharge) return true;
+      const cp = actor.weapon?.catalogRecord?.parameters?.spl__WeaponStringerParam?.ChargeParam;
+      const fullSec = Number.isFinite(actor.weapon?.chargeTime) && actor.weapon.chargeTime > 0
+        ? actor.weapon.chargeTime
+        : (Number.isFinite(cp?.ChargeFrameFullCharge) && cp.ChargeFrameFullCharge > 0 ? cp.ChargeFrameFullCharge / 60 : 72 / 60);
+      const airMult = actor.grounded === false ? 3 : 1;
+      const remChargeSec = Math.max(0, needCharge - charge) * fullSec * airMult;
+      const cooldownSec = wr.charging ? 0 : Math.max(0, wr.cooldown || 0);
+      return (cooldownSec + remChargeSec) <= READY_COOLDOWN_SEC + 1e-9;
     }
     if (!(wr.charging)) return false;
     const charge = wr.charge || 0;
-    if (triStringerDirectLane(brain, actor, dist)) return charge >= stringerCombatReleaseCharge(brain, actor, dist, 'normal');
+    if (triDirect) return charge >= stringerCombatReleaseCharge(brain, actor, dist, 'normal');
     if (Number.isFinite(dist) && classifyStringerArchetype(actor.weapon) === 'explosion') {
       if (dist < STRINGER_CLUSTER_MAX_DIST) {
         const cluster = resolveStringerClusterChargeFrac(actor.weapon, 'explosion');

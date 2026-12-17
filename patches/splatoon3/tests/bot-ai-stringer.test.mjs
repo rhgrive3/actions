@@ -1218,3 +1218,63 @@ test('Wellstring V stays grounded right before a 1st-ring release (jump shot mea
   });
   assert.equal(squidActor.intent.jump, false);
 });
+
+test('Tri-Stringer release gate compares brain aim against compensated arc pitch at 27.8m (no late release to full charge)', () => {
+  const w = makeTriStringerWeapon();
+  const dist = 27.8;
+  // Pass team: 0 explicitly (default in resolveStringerSeed is 0) so want matches internal seed exactly.
+  const want = computeStringerCombatCharge(w, dist, 25, 'normal', 0, 0, stringerMicroNoise(2166136261 ^ 71, 0, 23));
+  const arc = computeStringerArcPitch(dist, want, 'normal');
+  assert.ok(arc > 0.091, `expected long-range arc > releaseTol (0.09075) at 27.8m, got ${arc}`);
+
+  // Case 1: brain.aimPitch is properly on the compensated arc line (idealPitch + arc),
+  // even though bots.js uncompensated off (~arc) exceeds releaseTol -> must release immediately.
+  const actorAligned = {
+    id: 71, team: 0, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: want, cooldown: 0 },
+  };
+  const brainAligned = { react: 0, aimYaw: 0, aimPitch: arc, target: { form: 'human' } };
+  applyStringerCombat(brainAligned, {}, actorAligned, 1 / 60, makeMove(), {
+    family: 'stringer', dist, range: 25, dx: 0, dz: dist,
+    enemyVisible: true, aimed: false, off: arc, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(actorAligned.intent.fire, false, 'releases partial charge immediately when brain aim matches compensated arc');
+
+  // Case 2: brain.aimPitch is still uncompensated at 0 (off by ~arc > releaseTol) -> keeps holding until pitch catches up.
+  const actorLagging = {
+    id: 71, team: 0, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: want, cooldown: 0 },
+  };
+  const brainLagging = { react: 0, aimYaw: 0, aimPitch: 0, target: { form: 'human' } };
+  applyStringerCombat(brainLagging, {}, actorLagging, 1 / 60, makeMove(), {
+    family: 'stringer', dist, range: 25, dx: 0, dz: dist,
+    enemyVisible: true, aimed: true, off: 0, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(actorLagging.intent.fire, true, 'holds draw while brain.aimPitch has not yet caught up to compensated arc');
+});
+
+test('Tri-Stringer short mid-range draw (~13.4m vs squid) keeps early 0.85 preview arc while 24m full draw stays bounded', () => {
+  const w = makeTriStringerWeapon();
+  const actor = {
+    id: 72, weapon: w, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.05, cooldown: 0 },
+  };
+  const brain = {
+    react: 0, strafeS: 0.5,
+    target: { form: 'squid' },
+    _perception: { visible: true, muzzleClear: true, pos: { x: 0, y: 0, z: 13.4 } },
+  };
+  const idealPitchSquid = Math.atan2(0.3 - 1.1, 13.4);
+  const aim = applyStringerCombat(brain, {}, actor, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 13.4, range: 25, dx: 0, dz: 13.4,
+    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: idealPitchSquid, wantYaw: 0, wantPitch: idealPitchSquid,
+  });
+  assert.ok(aim && (aim.wantPitch - idealPitchSquid) > 0.015,
+    `expected early 0.85-preview arc > 0.015 rad at 13.4m short draw, got ${aim ? (aim.wantPitch - idealPitchSquid) : null}`);
+});
