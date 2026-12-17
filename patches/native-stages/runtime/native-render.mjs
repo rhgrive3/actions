@@ -1048,6 +1048,26 @@ function splitUnderlayIndices(ib,mask){
  for(let t=0;t<mask.length;t++){const k=t*3;if(mask[t]){low[b++]=ib[k];low[b++]=ib[k+1];low[b++]=ib[k+2];}else{main[a++]=ib[k];main[a++]=ib[k+1];main[a++]=ib[k+2];}}
  return main.length?[{ib:main,underlay:false},{ib:low,underlay:true}]:[{ib:low,underlay:true}];
 }
+const NATIVE_GHOST_PROXY_RE=/(?:CameraWall|BakeDummy|FloorTestField|CarShadow|__Shadow$|mAurora)/i;
+const NATIVE_GHOST_OVERLAY_RE=/(?:__Haze$|__TownNight$)/i;
+const NATIVE_GHOST_EXPLODED_RE=/^(?:Obj_District00_Mono[AB]_|Fld_Jyoheki03_(?:BarberPole|Fan|Picture)_Anim|FldObj_JyohekiPlayGroundSeesaw_|FldObj_Kaisou04Ships_containers1_1__Ships$|FldObj_Upland03_Car_Car_(?:Buss|E)__CarsSet$|Obj_Scrap01Guillotine_Hand__Guillotine01$|DObj_Cross00_(?:Car_CarSetCompact__DVCarSet$|DeliveryRobot(?:AndCar)?_(?:Body_low_1|Bowl_low1_1|CarSetCompact)__))/;
+export function isNativeGhostVisual(o,mat){
+ if(!o||!o.active||o.collidable)return false;
+ const name=o.name||'',mname=o.material||'';
+ const hasAlbedo=!!(mat&&mat.albedo);
+ const hasOpacity=!!(mat&&(mat.hasAlpha||mat.maps?.opacity));
+ if(!hasAlbedo&&!hasOpacity&&(NATIVE_GHOST_PROXY_RE.test(name)||NATIVE_GHOST_PROXY_RE.test(mname)))return true;
+ if(!hasAlbedo&&NATIVE_GHOST_OVERLAY_RE.test(name))return true;
+ if(/Canola/i.test(name)||/Canola/i.test(mname)){
+  if(!hasAlbedo&&!hasOpacity)return true;
+  if(!hasOpacity&&(o.ic||0)<=6&&Array.isArray(o.bounds)&&o.bounds.length===2){
+   const mn=o.bounds[0],mx=o.bounds[1];
+   if(Math.max(mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2])>20)return true;
+  }
+ }
+ if(NATIVE_GHOST_EXPLODED_RE.test(name))return true;
+ return false;
+}
 export function nativeDisplay(data,textures,quality,options={}){return consumeNativeWork(nativeDisplaySteps(data,textures,quality,options));}
 nativeDisplay.optimizationAdmitted=nativeRenderOptimizationAdmitted;
 nativeDisplay.create=(data,textures,quality,options)=>consumeNativeWorkAsync(nativeDisplaySteps(data,textures,quality,options),options);
@@ -1077,7 +1097,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  try{
  const materialSpecs=new Map(),canonical=new Map(),opaqueKeys=new Map(),excludedMaterials=new Set();
  if(aliasOpaque)for(const o of m.objects){
-  if(!o.active)continue;
+  if(!o.active||isNativeGhostVisual(o,m.materials[o.material]))continue;
   const src=m.materials[o.material]||{};
   if(o.glass||/_Water$/.test(o.material)||src.hasAlpha||src.maps?.opacity||o.inkUnderlayMask||o.dynamic||o.movable||o.animated)excludedMaterials.add(o.material);
  }
@@ -1088,7 +1108,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
   if(result){optimizationMetrics.compactedMeshes++;optimizationMetrics.verticesRemoved+=result.verticesBefore-result.verticesAfter;optimizationMetrics.bytesSaved+=result.before-result.after;}
  }
  for(const o of m.objects){
-  if(!o.active)continue;
+  if(!o.active||isNativeGhostVisual(o,m.materials[o.material]))continue;
   const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
   const addKey=underlay=>{
    const key=underlay?o.material+'\u0000ink-underlay':o.material;
@@ -1141,7 +1161,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  const materialKey=key=>canonical.get(key)||key;
  const slots=[],activeBatches=new Map(),tmpBox=new THREE.Box3(),tmpCenter=new THREE.Vector3(),tmpPt=new THREE.Vector3();
  for(const o of m.objects){
-  if(!o.active)continue;const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
+  if(!o.active||isNativeGhostVisual(o,m.materials[o.material]))continue;const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
   const vb=new Float32Array(vertices.buffer,vertices.byteOffset+o.vo*32,o.vc*8);
   const allIndices=new Uint32Array(indices.buffer,indices.byteOffset+o.io*4,o.ic),underMask=o.inkUnderlayMask;
   const batchable=!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated&&o.ic<batchIndexLimit&&o.vc<65535;
