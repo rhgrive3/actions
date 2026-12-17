@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 
-async function fixture(customData=null,options={}) {
+async function fixture(customData=null,options={},quality='high') {
   const context = vm.createContext({ console });
   const make = values => new vm.SyntheticModule(Object.keys(values), function () {
     for (const [key, value] of Object.entries(values)) this.setExport(key, value);
@@ -25,7 +25,7 @@ async function fixture(customData=null,options={}) {
   ]);
   const object = { active: true, material: 'concrete', vo: 0, vc: 3, io: 0, ic: 3, collidable: true };
   const data = { vertices, indices: new Uint32Array([0, 1, 2]), manifest: { materials: {}, objects: [object] } };
-  return { display: module.namespace.nativeDisplay(customData||data, new Map(), 'high',options), vertices, nativeRenderOptimizationAdmitted:module.namespace.nativeRenderOptimizationAdmitted,compactNativeDisplayGeometry:module.namespace.compactNativeDisplayGeometry,nativeOpaqueMaterialFingerprint:module.namespace.nativeOpaqueMaterialFingerprint, nativeOcclusionGrid:module.namespace.nativeOcclusionGrid,prepareNativeOcclusionTopology:module.namespace.prepareNativeOcclusionTopology,nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheShareVertices:module.namespace.nativeCacheShareVertices,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
+  return { display: module.namespace.nativeDisplay(customData||data, new Map(), quality,options), vertices, specializeNativeSourceLowLambert:module.namespace.specializeNativeSourceLowLambert, nativeRenderOptimizationAdmitted:module.namespace.nativeRenderOptimizationAdmitted,compactNativeDisplayGeometry:module.namespace.compactNativeDisplayGeometry,nativeOpaqueMaterialFingerprint:module.namespace.nativeOpaqueMaterialFingerprint, nativeOcclusionGrid:module.namespace.nativeOcclusionGrid,prepareNativeOcclusionTopology:module.namespace.prepareNativeOcclusionTopology,nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheShareVertices:module.namespace.nativeCacheShareVertices,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
 }
 
 test('normal cones conservatively certify every incident triangle, including transformed views',async()=>{
@@ -424,4 +424,99 @@ test('narrow index compaction rejects WebGL2 restart sentinel before rewriting a
  for(const [name,size,offset] of [['position',3,0],['normal',3,3],['uv',2,6]])g.setAttribute(name,new THREE.InterleavedBufferAttribute(inter,size,offset));
  const index=new THREE.BufferAttribute(new Uint16Array([0,1,65535]),1);g.setIndex(index);
  assert.equal(compact(g),null);assert.equal(g.index,index);assert.equal(g.attributes.position.data,inter);g.dispose();
+});
+
+test('specializeNativeSourceLowLambert strips dfgLUT and GGX specular while preserving shadows and alpha',async()=>{
+ const {display,specializeNativeSourceLowLambert:specialize}=await fixture();display.dispose();
+ const shader={fragmentShader:'#include <common>\n#include <lights_physical_pars_fragment>\n#include <lights_fragment_begin>\n#include <lights_fragment_maps>\n#include <lights_fragment_end>\n#include <alphamap_fragment>'};
+ assert.equal(specialize(shader),true);
+ assert.equal(shader.fragmentShader.includes('dfgLUT'),false);
+ assert.equal(shader.fragmentShader.includes('multiScatteringCompensation'),false);
+ assert.equal(shader.fragmentShader.includes('#undef RE_Direct'),true);
+ assert.equal(shader.fragmentShader.includes('#undef RE_IndirectSpecular'),true);
+ assert.equal(shader.fragmentShader.includes('RE_Direct_NativeLow'),true);
+ assert.equal(shader.fragmentShader.includes('RE_IndirectDiffuse_NativeLow'),true);
+ assert.equal(shader.fragmentShader.includes('irradiance += iblIrradiance;'),true);
+ assert.equal(shader.fragmentShader.includes('getShadow('),true);
+ assert.equal(shader.fragmentShader.includes('#include <alphamap_fragment>'),true);
+ // Unfamiliar layout returns false without mutating shader
+ const unfamiliar={fragmentShader:'#include <common>\nvoid main(){}'};
+ assert.equal(specialize(unfamiliar),false);
+ assert.equal(unfamiliar.fragmentShader,'#include <common>\nvoid main(){}');
+});
+
+test('low quality updateTextures preserves MeshStandardMaterial handle and toggles program cache key',async()=>{
+ const row=(x,y,z)=>[x,y,z,0,1,0,0,0];
+ const data={
+  vertices:new Float32Array([...row(0,0,0),...row(1,0,0),...row(0,0,1),...row(2,0,0),...row(3,0,0),...row(2,0,1)]),
+  indices:new Uint32Array([0,1,2,3,4,5]),
+  manifest:{
+   materials:{wall:{tint:'#ffffff',maps:{normal:'n.png',roughness:'r.png'}},window:{tint:'#aaddff'}},
+   objects:[
+    {name:'wall0',active:true,material:'wall',vo:0,vc:3,io:0,ic:3,collidable:true},
+    {name:'win0',active:true,material:'window',glass:true,vo:3,vc:3,io:3,ic:3,collidable:false},
+   ],
+  },
+ };
+ const {display}=await fixture(data,{},'low');
+ const wallMesh=display.group.children.find(c=>c.name==='wall0');
+ const glassMesh=display.group.children.find(c=>c.name==='win0');
+ const wallMat=wallMesh.material;
+ assert.ok(wallMat.isMeshStandardMaterial);
+ assert.equal(wallMat.customProgramCacheKey(),'native-ambient-low-v1-g');
+ assert.equal(glassMesh.material.customProgramCacheKey().startsWith('native-ambient-v5-'),true);
+ const normalTex=new THREE.Texture();
+ const highMap=new Map([['n.png',normalTex]]);
+ display.updateTextures(highMap,'high');
+ assert.equal(wallMesh.material,wallMat);
+ assert.equal(wallMat.normalMap,normalTex);
+ assert.equal(wallMat.customProgramCacheKey().startsWith('native-ambient-v5-'),true);
+ display.updateTextures(new Map(),'balanced');
+ assert.equal(wallMesh.material,wallMat);
+ assert.equal(wallMat.normalMap,null);
+ assert.equal(wallMat.customProgramCacheKey().startsWith('native-ambient-v5-'),true);
+ display.updateTextures(new Map(),'low');
+ assert.equal(wallMesh.material,wallMat);
+ assert.equal(wallMat.customProgramCacheKey(),'native-ambient-low-v1-g');
+ display.dispose();
+});
+
+test('low quality aliases opaque materials without cell splitting, raises batch limit to 4096 tris and culling threshold to 2048 tris',async()=>{
+ const makeTriMesh=(offsetX,triCount)=>{
+  const vv=[],ii=[];
+  for(let t=0;t<triCount;t++){
+   const x=offsetX+(t%32)*0.2,z=Math.floor(t/32)*0.2;
+   const b=vv.length/8;
+   vv.push(x,0,z,0,1,0,0,0, x+0.15,0,z,0,1,0,1,0, x,0,z+0.15,0,1,0,0,1);
+   ii.push(b,b+1,b+2);
+  }
+  return {vv,ii};
+ };
+ const vv=[],ii=[],objects=[];
+ const pushObj=(name,material,offsetX,triCount)=>{
+  const m=makeTriMesh(offsetX,triCount);
+  objects.push({name,active:true,material,vo:vv.length/8,vc:m.vv.length/8,io:ii.length,ic:m.ii.length,collidable:true});
+  vv.push(...m.vv);ii.push(...m.ii);
+ };
+ // Two identical opaque materials in distant spatial cells (x=0 vs x=80), each 600 tris (above 512, below 4096)
+ pushObj('a0','matA',0,600);
+ pushObj('b0','matB',80,600);
+ // One 1024-tri dynamic (unbatched) opaque mesh: culled on high (>=512), NOT culled on low (<2048)
+ pushObj('dyn1024','matC',10,1024);
+ objects[2].dynamic=true;
+ const data={
+  vertices:new Float32Array(vv),
+  indices:new Uint32Array(ii),
+  manifest:{materials:{matA:{tint:'#cccccc'},matB:{tint:'#cccccc'},matC:{tint:'#888888'}},objects},
+ };
+ const high=await fixture(data,{},'high');
+ const low=await fixture(data,{},'low');
+ // On high: matA & matB stay separate (2 draws) + dyn1024 (1 draw) = 3 draws; dyn1024 gets tile culler
+ assert.equal(high.display.group.children.length,3);
+ assert.equal(high.display.group.children.find(c=>c.name==='dyn1024').userData.nativeTileCuller,true);
+ // On low: matA & matB alias and batch across distant cells into 1 draw + dyn1024 (1 draw) = 2 draws; dyn1024 skips tile culler
+ assert.equal(low.display.group.children.length,2);
+ assert.equal(low.display.group.children.find(c=>c.name==='dyn1024').userData.nativeTileCuller,false);
+ high.display.dispose();
+ low.display.dispose();
 });
