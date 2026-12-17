@@ -315,8 +315,11 @@ function idleWeight(retarget) {
   const c = controllerOf(retarget);
   if (!enabled || !c || c.manual || c.formKid === false || !isCorrectedState(c.state)) return 0;
   const st = postureState(retarget);
-  // Firing stands still on the sourced shoot clip and the native upper body:
-  // its shot origin and stance stay the existing ones.
+  // The generic shooting clips fold the rear shin almost horizontal.
+  // Keep the standing IK targets through the trigger edge for these families.
+  const ch = retarget.character;
+  if (ch.dual || ch.weaponKind === 'splatling') return st.weight * clamp(1 - st.move, 0, 1);
+  // Other weapons keep their shooting clip:
   return st.weight * clamp(1 - st.move, 0, 1) * clamp(1 - (c.shootBlend || 0), 0, 1);
 }
 const _j = new THREE.Vector3(), _jq = new THREE.Quaternion();
@@ -382,5 +385,7 @@ export function sourceIdleBob(retarget, hips) {
     feet.rear.y = rearY; feet.rear.z = _j.z - flat * Math.cos(out);
     if (out) feet.rear.x = _j.x + (rearSide === 'R' ? -1 : 1) * flat * Math.sin(out);
   }
-  hips.y -= w * I.bob * (0.5 - 0.5 * Math.cos(2 * Math.PI * c.time / I.period));
+  const brace = ch.dual || ch.weaponKind === 'splatling' ? clamp(c.shootBlend || 0, 0, 1) : 0;
+  // Keep a small weight shift without a full idle knee bend between shots.
+  hips.y -= w * (.035 * brace + I.bob * (1 - .9 * brace) * (0.5 - 0.5 * Math.cos(2 * Math.PI * c.time / I.period)));
 }

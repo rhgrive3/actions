@@ -32,7 +32,7 @@ export class ShooterMuzzleDroplets{
   // Catalogue raw sockets may have a same-tick presentation-only pose delta;
   // applying that delta to this cosmetic never changes the projectile itself.
   if(family==='dualies'){
-   const pose=p.catalog&&p._s3PoseBirthOffset;
+   const pose=p._s3PoseBirthOffset;
    if(pose&&pose.seed===p.seed&&Number.isFinite(pose.x+pose.y+pose.z)){
     b.pos.x+=pose.x;b.pos.y+=pose.y;b.pos.z+=pose.z;
    }

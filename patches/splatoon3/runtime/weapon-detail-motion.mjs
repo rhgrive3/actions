@@ -488,6 +488,8 @@ export function installWeaponDetailMotion({ Character, WeaponRunner, Projectiles
     // Its raw partial-IK error must not build next frame's gun-shoulder reach.
     if (this.wSub > .05 && (this.weaponKind === 'blaster' || this.weaponKind === 'slosher') && enabled(this)) this.ikErrPre = 0;
     const result = withRecoil(this, poseWeapon, dt, s);
+    const gun = this.weapon;
+    if (gun?.s3CarryGrip) gun.def.handL.pos.copy(gun.s3CarryGrip);
     if ((this.weaponKind !== 'blaster' && this.weaponKind !== 'splatling') ||
       !this.kidForm || this.dance || this.wSub > .05 || !enabled(this) || activeSpecial(this, T)) return result;
     const A = this.P, r = this._runner(s), k = this.wAim;
@@ -503,6 +505,25 @@ export function installWeaponDetailMotion({ Character, WeaponRunner, Projectiles
       // reduce this rig's exaggerated 0.42-rad low-to-level charge sweep.
       A[C.ANCR] -= .30 * (1 - smooth(r.charge || 0)) * this.spinW * k;
       A[C.ANC + 1] -= .045 * k;
+      // The heavy cluster hangs to the right of the lead leg. Cap the
+      // overlapping charge/burst weights so release cannot double the bend.
+      const hold = Math.min(1, this.spinW + this.streamW) * k * (1 - this.bombSwap);
+      if (hold > 0 && gun?.def?.handL) {
+        // Give this instance its own moving socket. The reach solver, native
+        // hand IK and handoff must all use the very same top handle position.
+        if (!gun.s3CarryGrip) {
+          const { handL } = gun.def;
+          gun.s3CarryGrip = handL.pos;
+          gun.def = { ...gun.def, handL: { ...handL, pos: handL.pos.clone() } };
+        }
+        gun.def.handL.pos.y += .16 * hold;
+        gun.def.handL.pos.z -= .06 * hold;
+      }
+      A[C.ANC] -= .145 * hold;
+      A[C.ANC + 1] -= .165 * hold;
+      A[C.SPINE] += .48 * hold;
+      A[C.NECK] -= .24 * hold;
+      A[C.ANCR] += .08 * hold;
       const brace = this.streamW * k * (1 - this.wAir);
       A[C.HIPS_P + 1] -= (this.rest.hips.y - this.rest.footL.y) * .08 * brace;
       A[C.AFOLT] += (1 - A[C.AFOLT]) * brace;
