@@ -491,7 +491,7 @@ export function layoutNativePaint(paint,maxDensity){
    r.w=Math.ceil(r.f.su*rPpm)+rPad*2;r.h=Math.ceil(r.f.sv*rPpm)+rPad*2;area+=r.w*r.h;
    if(!Number.isSafeInteger(r.w)||!Number.isSafeInteger(r.h)||r.w<0||r.h<0||!Number.isSafeInteger(area))valid=false;
   }
-  if(!valid){if(paint._tryPack(paint.paintFaces,ppm,S)){paint.ppm=ppm;return;}continue;}
+  if(!valid){if(paint._tryPack(rects.map(r=>r.f),ppm,S)){paint.ppm=ppm;return;}continue;}
   if(area>S*S)continue;
   rects.sort((a,b)=>b.h-a.h||a.index-b.index);
   let x=0,y=0,rowH=0,fits=true;

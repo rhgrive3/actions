@@ -22,10 +22,15 @@ const layoutNativePaint = new Function(
  levelSource.slice(layoutStart).replace('export ', '') + '\nreturn layoutNativePaint;'
 )();
 
-test('isNativeGhostVisual hides non-collidable ghost walls, dev proxies, and exploded meshes across all 23 prebuilt stages without touching collidable geometry or legitimate banners', () => {
+test('isNativeGhostVisual hides non-collidable ghost walls, dev proxies, and exploded meshes across all 23 prebuilt stages without touching collidable geometry or legitimate banners', (ctx) => {
  const prebuiltDir = new URL('../../../native-prebuilt/', import.meta.url);
  const stages = fs.readdirSync(prebuiltDir).filter(d => fs.existsSync(new URL(`${d}/stage.json`, prebuiltDir))).sort();
  assert.equal(stages.length, 23);
+ const probe = fs.readFileSync(new URL(`${stages[0]}/stage.json`, prebuiltDir), 'utf8');
+ if (probe.startsWith('version https://git-lfs.github.com/')) {
+  ctx.skip('native-prebuilt stage.json files are Git LFS pointers in no-third-party-assets CI');
+  return;
+ }
 
  const hiddenByStage = new Map();
  for (const id of stages) {
