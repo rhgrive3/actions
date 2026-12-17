@@ -19,7 +19,6 @@ import { octopusGeometry, createOctopusSwimMaterials } from './octoling-swim.js'
 import { beginLocalOctolingHead } from './octoling-local-model.js';
 // Optional source clip engine: keep the 5 MiB startup/offline graph independent of retarget assets.
 // Resolved dynamically and integrity-cached on demand; fallback procedural motion remains available.
-const HEAD_SEAT_Y = Object.freeze({neck: -0.011, head: -0.020});
 const SOURCE_MOTION_MODULE = './motion/' + 'source-controller.js';
 import { PLAYER } from '../config.js';
 import { G, on } from '../core/ctx.js';
@@ -587,11 +586,6 @@ export class Character {
       const p = BONE_PARENT[n]; const b = byName[n];
       if (p) { byName[p].add(b); b.position.copy(rest[n]).sub(rest[p]); } else { this.kid.add(b); b.position.copy(rest[n]); }
     }
-    // Seat both human-form heads closer to the shirt. Keep the original inverse
-    // binds/mesh dimensions: the neck skin weights ease into the fixed torso,
-    // while the face, eyes, hair and headgear move as one unit.
-    byName.neck.position.y += HEAD_SEAT_Y.neck;
-    byName.head.position.y += HEAD_SEAT_Y.head;
     this.bones = byName; this.boneList = bones;
     this.rest = rest;
     this.skeleton = new THREE.Skeleton(bones, getBoneInverses(this.style));
@@ -3098,11 +3092,6 @@ export class Character {
 
     // Actual source motion replaces procedural body before native weapon/face systems.
     this.sourceMotion?.applyBody(dt, s);
-    // Source motion restores the bind offsets (including during form blends).
-    // Set the seat absolutely, so repeated updates cannot accumulate a shift.
-    B.neck.position.y = this.rest.neck.y - this.rest.chest.y + HEAD_SEAT_Y.neck;
-    B.head.position.y = this.rest.head.y - this.rest.neck.y + HEAD_SEAT_Y.head;
-
 
     // ---- weapon parts first (arsenal: animateWeapon) so the hands ride this frame's pump / trigger
     const w = this.weapon; const d = w.def;
