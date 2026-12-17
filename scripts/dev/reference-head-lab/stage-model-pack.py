@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 SLOTS = ('000', '001', '003', '004', '006', '007')
 REQUIRED = {'data/face.json', 'data/face.png', 'data/eye-teal.png', 'data/lid-fold.png',
             *(f'data/lid{i}.png' for i in range(6))}
-OPTIONAL = set()
+OPTIONAL = {'data/face-normal.png', 'data/face-roughness.png', 'data/face-ao.png'}
 for slot in SLOTS:
     stem = f'data/hair/{slot}/'
     REQUIRED.update(stem + name for name in ('mesh.json', 'hair-detail.png', 'hair-normal.png', 'hair-rough.png'))
