@@ -295,3 +295,87 @@ test('composed shadowcache swaps hero/game characters to far-tier silhouette dur
   assert.ok(composedSc.includes('const farSet = c.lodSets?.[2];'), 'shadowcache checks far-tier lodSet');
   assert.ok(composedSc.includes('for (let si = 0; si < swapped.length; si += 2) swapped[si].visible = swapped[si + 1];'), 'shadowcache restores exact visibility in finally');
 });
+
+test('composed map3-art waterfrontQuays eliminates coplanar top-face Z-fighting on Kelpline and Tidewater', async () => {
+  const vm = await import('node:vm');
+  const path = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+  const map3Src = fs.readFileSync(path.join(ROOT, 'inkwave-public/src/world/stages/map3-art.js'), 'utf8');
+  const composedMap3 = adaptBuildSource('src/world/stages/map3-art.js', map3Src);
+
+  const context = vm.createContext({ console });
+  const cache = new Map();
+  const load = (file) => {
+    if (file.startsWith(path.join(ROOT, 'src') + path.sep)) file = path.join(ROOT, 'inkwave-public', path.relative(ROOT, file));
+    if (cache.has(file)) return cache.get(file);
+    const src = file.endsWith(path.join('src', 'world', 'stages', 'map3-art.js'))
+      ? composedMap3
+      : fs.readFileSync(file, 'utf8');
+    const m = new vm.SourceTextModule(src, { context, identifier: file });
+    cache.set(file, m);
+    return m;
+  };
+  const entry = new vm.SourceTextModule(
+    `export * as THREE from 'three';
+     export * from './src/world/stages/map3-art.js';
+     export * from './src/world/stages/map3-layout.js';`,
+    { context, identifier: path.join(ROOT, 'inkwave-public', 'map3-quay-zfight-check.js') }
+  );
+  await entry.link((specifier, importer) => load(
+    specifier === 'three'
+      ? path.join(ROOT, 'inkwave-public/vendor/three/build/three.module.js')
+      : specifier.startsWith('three/addons/')
+        ? path.join(ROOT, 'inkwave-public/vendor/three/jsm', specifier.slice('three/addons/'.length))
+        : path.resolve(path.dirname(importer.identifier), specifier)
+  ));
+  await entry.evaluate();
+  const { THREE: T, MAP3_LAYOUTS, createMap3Art } = entry.namespace;
+
+  for (const stageId of ['kelpline', 'tidewater']) {
+    const art = createMap3Art(new T.Scene(), { layout: MAP3_LAYOUTS[stageId] }, { quality: 'high' });
+    const records = art.group.userData.map3Art.records.filter(r => /^waterfront-quay-/.test(r.id));
+    assert.ok(records.length > 0, `${stageId}: waterfront-quay records exist`);
+    // Inspect the actual stone-bucket triangles around y = top (2.5 for kelpline, 1.4 for tidewater)
+    const topY = stageId === 'kelpline' ? 2.5 : 1.4;
+    const topQuads = [];
+    for (const child of art.group.children) {
+      if (!child.name.includes(':stone')) continue;
+      const pos = child.geometry.getAttribute('position');
+      const idx = child.geometry.getIndex();
+      const triCount = idx ? idx.count / 3 : pos.count / 3;
+      for (let t = 0; t < triCount; t++) {
+        const i0 = idx ? idx.getX(t * 3) : t * 3;
+        const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        const y0 = pos.getY(i0), y1 = pos.getY(i1), y2 = pos.getY(i2);
+        if (Math.abs(y0 - topY) < 1e-3 && Math.abs(y1 - topY) < 1e-3 && Math.abs(y2 - topY) < 1e-3) {
+          const xs = [pos.getX(i0), pos.getX(i1), pos.getX(i2)];
+          const zs = [pos.getZ(i0), pos.getZ(i1), pos.getZ(i2)];
+          const minX = Math.min(...xs), maxX = Math.max(...xs);
+          const minZ = Math.min(...zs), maxZ = Math.max(...zs);
+          if (maxZ - minZ > 100 && Math.abs((minX + maxX) * 0.5) > 40) {
+            topQuads.push({ minX, maxX, minZ, maxZ });
+          }
+        }
+      }
+    }
+    // Group triangles into distinct X-intervals (each box top has 2 triangles sharing the same [minX, maxX])
+    const uniqueX = [];
+    for (const q of topQuads) {
+      if (!uniqueX.some(u => Math.abs(u.minX - q.minX) < 1e-3 && Math.abs(u.maxX - q.maxX) < 1e-3)) {
+        uniqueX.push(q);
+      }
+    }
+    // Verify no two distinct boxes at y = topY overlap in X
+    for (let i = 0; i < uniqueX.length; i++) {
+      for (let j = i + 1; j < uniqueX.length; j++) {
+        const overlapX = Math.min(uniqueX[i].maxX, uniqueX[j].maxX) - Math.max(uniqueX[i].minX, uniqueX[j].minX);
+        assert.ok(overlapX <= 1e-3, `${stageId}: coplanar y=${topY} slabs overlap in X by ${overlapX}: ${JSON.stringify(uniqueX[i])} vs ${JSON.stringify(uniqueX[j])}`);
+      }
+    }
+    // Each side should have at most 2 non-overlapping slabs at y = topY (coping + outer apron), never 3
+    assert.equal(uniqueX.length, 4, `${stageId}: expected 4 disjoint waterfront top slabs (2 per side), got ${uniqueX.length}`);
+    art.dispose();
+  }
+});

@@ -285,6 +285,20 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    }',
       'perf: spatially partition heavy map3-art buckets for behind-camera frustum culling'
     );
+    code = replaceOnce(
+      code,
+      "    b.box('stone', p.stone, x, top - 2.6, 0, width, 5.2, 158);\n" +
+      "    b.box('stone', p.metal, x, top - 0.12, 0, width + 0.04, 0.24, 158);",
+      "    b.box('stone', p.stone, x, top - 2.72, 0, width, 4.96, 158);\n" +
+      "    b.box('stone', p.metal, x, top - 0.12, 0, width + 0.04, 0.24, 158);",
+      'fix: seat waterfront quay body below coping cap to eliminate top-face Z-fighting'
+    );
+    code = replaceOnce(
+      code,
+      "    } else b.box('stone', p.stone, sign * 74, 0.5, 0, 22, 4.0, 158);",
+      "    } else b.box('stone', p.stone, sign * 74.26, 0.5, 0, 21.48, 4.0, 158);",
+      'fix: trim Kelpline outer apron X overlap with waterfront quay coping'
+    );
   }
 
   if (rel === 'src/core/shadowcache.js') {
