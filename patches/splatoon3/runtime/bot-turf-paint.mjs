@@ -1447,39 +1447,41 @@ export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWan
       const widen = Number.isFinite(profile.sweepWiden) && profile.sweepWiden > 0 && !brain.target && !((brain._s3Alert || 0) > 0)
         ? profile.sweepWiden
         : 1;
-      const effAmp = sweepAmp * lockDamp * widen;
-      let leftLim = -effAmp;
-      let rightLim = effAmp;
+      const baseAmp = sweepAmp * lockDamp;
+      const effAmp = baseAmp * widen;
+      let baseLeft = -baseAmp;
+      let baseRight = baseAmp;
       if (cache.shapeActiveCount >= 4) {
-        leftLim = -effAmp;
-        rightLim = effAmp;
+        baseLeft = -baseAmp;
+        baseRight = baseAmp;
       } else if (cache.shapeActiveCount > 0) {
-        leftLim = clampVal(cache.shapeLeftOff * widen, -effAmp, effAmp);
-        rightLim = clampVal(cache.shapeRightOff * widen, -effAmp, effAmp);
-        if (rightLim - leftLim < 0.16) {
-          const mid = (leftLim + rightLim) * 0.5;
-          leftLim = clampVal(mid - 0.08, -effAmp, effAmp);
-          rightLim = clampVal(mid + 0.08, -effAmp, effAmp);
+        baseLeft = clampVal(cache.shapeLeftOff, -baseAmp, baseAmp);
+        baseRight = clampVal(cache.shapeRightOff, -baseAmp, baseAmp);
+        if (baseRight - baseLeft < 0.16) {
+          const mid = (baseLeft + baseRight) * 0.5;
+          baseLeft = clampVal(mid - 0.08, -baseAmp, baseAmp);
+          baseRight = clampVal(mid + 0.08, -baseAmp, baseAmp);
         }
       } else {
         // All 5 sectors painted: smoothly recenter to 0
-        leftLim = 0;
-        rightLim = 0;
+        baseLeft = 0;
+        baseRight = 0;
       }
+      const baseMid = (baseLeft + baseRight) * 0.5;
       let off = Number.isFinite(brain._shapeYawOff) ? brain._shapeYawOff : 0;
       let dir = brain._shapeSweepDir === -1 ? -1 : 1;
-      if (leftLim === rightLim) {
-        off += (leftLim - off) * 0.25;
+      if (baseLeft === baseRight) {
+        off += (baseLeft - off) * 0.25;
       } else {
         // Modulate angular scan speed by local unpainted need (faster across painted gaps, slower over dense unpainted)
         const sn = cache.sectorNeed;
-        const normPos = effAmp > 1e-4 ? clampVal((off / effAmp) * 2 + 2, 0, 4) : 2;
+        const normPos = baseAmp > 1e-4 ? clampVal((off / baseAmp) * 2 + 2, 0, 4) : 2;
         const localNeed = sn ? sn[Math.round(normPos)] : 0.5;
         const baseStep = (Number.isFinite(profile.sweepRate) ? profile.sweepRate : 1.85) * (1 / 60);
-        const step = baseStep * widen * (1.35 - 0.65 * clampVal(localNeed, 0, 1)) * (lockDamp < 1 ? 0.5 : 1.0);
+        const step = baseStep * (1.35 - 0.65 * clampVal(localNeed, 0, 1)) * (lockDamp < 1 ? 0.5 : 1.0);
         off += dir * step;
-        if (off >= rightLim) { off = rightLim; dir = -1; }
-        else if (off <= leftLim) { off = leftLim; dir = 1; }
+        if (off >= baseRight) { off = baseRight; dir = -1; }
+        else if (off <= baseLeft) { off = baseLeft; dir = 1; }
       }
       brain._shapeYawOff = off;
       brain._shapeSweepDir = dir;
@@ -1488,7 +1490,8 @@ export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWan
         yaw = baseYaw + Math.sin(brain.sweep) * effAmp + smoothBias;
       } else {
         brain._shapeStepped = true;
-        yaw = baseYaw + off + smoothBias * 0.35;
+        const wideOff = widen === 1 ? off : clampVal(baseMid + (off - baseMid) * widen, -effAmp, effAmp);
+        yaw = baseYaw + wideOff + smoothBias * 0.35;
       }
     }
   }
