@@ -264,9 +264,7 @@ export function triStringerLaneCharge(brain, actor, dist, nominal) {
     if (minF > 0 && fullF >= minF) return minF / fullF;
   }
   if (dist >= 13.5) return 1;
-  if (dist >= 10.5 && (actor.hp ?? 100) >= 70 && (actor.lastDamage ?? 99) >= 0.35)
-    return Math.max(nominal, 0.85);
-  return nominal;
+  return Math.min(nominal, 0.46);
 }
 
 /**
@@ -424,11 +422,16 @@ export function computeStringerArcPitch(dist, charge, archetype) {
       ? lerp(8.85, 14.0, clamp(charge / 0.5, 0, 1))
       : lerp(14.0, 21.36, clamp((charge - 0.5) / 0.5, 0, 1));
   } else {
-    flatReach = lerp(12.82, 23.50, clamp((charge - 0.417) / 0.583, 0, 1));
+    flatReach = lerp(14.35, 26.18, clamp((charge - 0.417) / 0.583, 0, 1));
   }
 
   if (dist <= 6.5 || flatReach <= 1) return 0;
   const ratio = dist / flatReach;
+  if (archetype === 'normal') {
+    if (ratio <= 0.84) return 0;
+    const maxArc = charge > 0.75 ? 0.028 : 0.058;
+    return clamp((ratio - 0.84) * 0.20, 0, maxArc);
+  }
   if (ratio <= 0.72) return 0;
   // Gentle upward lob (capped at 0.032 rad on Wellstring V 2nd-ring to prevent overshooting humanoid heads)
   const maxArc = (archetype === 'explosion' && charge > 0.65) ? 0.032 : 0.075;
@@ -888,7 +891,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
 
   // 1. Distance management & organic kiting ("間合い管理・引き撃ち")
   const rushBuffer = closingSpeed > 1.8 ? 0.8 : 0;
-  const minSafeDist = (archetype === 'short' ? 9.5 : archetype === 'explosion' ? 11.5 : 11.5) + rushBuffer;
+  const minSafeDist = (archetype === 'short' ? 9.5 : archetype === 'explosion' ? 11.5 : 14.8) + rushBuffer;
   const prefDist = archetype === 'short' ? range * 0.72 : archetype === 'explosion' ? range * 0.76 : range * 0.74;
 
   if (move && typeof move.set === 'function') {
@@ -912,7 +915,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       // Do not advance into the short-range opponent while a clear firing
       // lane is available. Navigation/edge clearance still own unsafe routes.
       const side = brain?.strafeS || 0.55;
-      const back = dist < 15.0 ? 0.55 : 0;
+      const back = dist < 17.5 ? 0.78 : 0;
       const mvx = -nx * back - nz * side;
       const mvz = -nz * back + nx * side;
       const ml = Math.hypot(mvx, mvz);
@@ -940,7 +943,9 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     const pressureTrim = (closingSpeed > 1.8 || latSpeed > 2.6) ? 0.11 : 0;
     const maxHoldT = archetype === 'explosion'
       ? clamp(0.22 + holdNoise * 0.025 - pressureTrim * 0.35, 0.16, 0.25)
-      : clamp(0.41 + holdNoise * 0.05 - pressureTrim, 0.24, 0.48);
+      : archetype === 'normal'
+        ? clamp(0.20 + holdNoise * 0.025 - pressureTrim * 0.35, 0.14, 0.24)
+        : clamp(0.41 + holdNoise * 0.05 - pressureTrim, 0.24, 0.48);
 
     if (wr.catalogState?.pending) {
       it.fire = false;
@@ -1023,20 +1028,18 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     // Stabilize movement while drawing (undo upstream bots.js:205 0.3x double-slowdown on short & explosion)
     if (wr.charging && move && typeof move.multiplyScalar === 'function') {
       const kiting = dist < minSafeDist;
-      if (archetype === 'short' || archetype === 'explosion') {
-        const targetScale = archetype === 'short'
-          ? (kiting ? 0.98 : 0.84)
-          : (kiting ? 0.88 : 0.72);
-        const mx = finite(move.x, 0);
-        const mz = finite(move.z, 0);
-        const mLen = Math.hypot(mx, mz);
-        if (mLen > 1e-4 && mLen < 0.35 && typeof move.set === 'function') {
-          move.set((mx / mLen) * targetScale, 0, (mz / mLen) * targetScale);
-        } else {
-          move.multiplyScalar(targetScale);
-        }
+      const targetScale = archetype === 'short'
+        ? (kiting ? 0.98 : 0.84)
+        : archetype === 'explosion'
+          ? (kiting ? 0.88 : 0.72)
+          : (kiting ? 0.92 : 0.74);
+      const mx = finite(move.x, 0);
+      const mz = finite(move.z, 0);
+      const mLen = Math.hypot(mx, mz);
+      if (mLen > 1e-4 && mLen < 0.35 && typeof move.set === 'function') {
+        move.set((mx / mLen) * targetScale, 0, (mz / mLen) * targetScale);
       } else {
-        move.multiplyScalar(kiting ? 0.85 : 0.55);
+        move.multiplyScalar(targetScale);
       }
     }
 
@@ -1044,9 +1047,11 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     const activeCharge = wr.charging ? Math.max(curCharge, wantCharge * 0.85) : wantCharge;
     const arcPitch = computeStringerArcPitch(dist, activeCharge, archetype);
     let leadYawOff = 0;
-    if (archetype === 'explosion' && losConfirmed && Math.abs(latVel) > 0.2 && dist > 2.0) {
+    if ((archetype === 'explosion' || archetype === 'normal') && losConfirmed && Math.abs(latVel) > 0.2 && dist > 2.0) {
       const baseProjSpeed = Number.isFinite(w?.projSpeed) && w.projSpeed > 0 ? w.projSpeed : 210;
-      const effSpeed = activeCharge < 0.35 ? 87 : activeCharge < 0.75 ? 115 : 165;
+      const effSpeed = archetype === 'explosion'
+        ? (activeCharge < 0.35 ? 87 : activeCharge < 0.75 ? 115 : 165)
+        : (activeCharge < 0.42 ? 95 : activeCharge < 0.78 ? 135 : 185);
       const extraLead = clamp(dist / effSpeed - dist / baseProjSpeed, 0, 0.14);
       leadYawOff = clamp((latVel * extraLead) / dist, -0.14, 0.14);
     }

@@ -183,18 +183,25 @@ test('Tri-Stringer combat fixes 0.417 short-range bug: scales 2nd-ring charge ac
   };
   const move = makeMove(0, 1);
   const brain = { react: 0, strafeS: 0.5, target: { form: 'human' } };
-  const aim = applyStringerCombat(brain, {}, actor, 1 / 60, move, {
+  applyStringerCombat(brain, {}, actor, 1 / 60, move, {
     family: 'stringer', dist: 16, range: 25, dx: 0, dz: 16,
     enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0.01, wantPitch: 0,
   });
   assert.equal(actor.intent.fire, true, 'Tri-Stringer must keep charging past 0.45 at 16m');
-  assert.ok(aim && aim.wantPitch > 0, 'applies positive ballistic arc pitch at 16m');
+
+  // At 24m (near full-charge flat dropoff), applies bounded positive ballistic arc without overshooting heads
+  const aim = applyStringerCombat(brain, {}, actor, 1 / 60, move, {
+    family: 'stringer', dist: 24, range: 25, dx: 0, dz: 24,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0.01, wantPitch: 0,
+  });
+  assert.ok(aim && aim.wantPitch > 0 && aim.wantPitch <= 0.032, 'applies bounded positive ballistic arc pitch at 24m');
   assert.equal(aim.wantYaw, 0.01, 'preserves natural aimError in wantYaw without zeroing it');
 
   // Consecutive combat tick reuses the same aim output object (zero allocation)
   const aim2 = applyStringerCombat(brain, {}, actor, 1 / 60, move, {
-    family: 'stringer', dist: 16, range: 25, dx: 0, dz: 16,
+    family: 'stringer', dist: 24, range: 25, dx: 0, dz: 24,
     enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0.01, wantPitch: 0,
   });
@@ -446,8 +453,8 @@ test('stringerMicroNoise produces bounded deterministic non-constant variation i
 
 test('computeStringerArcPitch returns 0 at close range and bounded positive elevation at long range', () => {
   assert.equal(computeStringerArcPitch(5.0, 0.5, 'normal'), 0);
-  const farArc = computeStringerArcPitch(22.0, 1.0, 'normal');
-  assert.ok(farArc > 0.04 && farArc <= 0.13, `expected bounded arc pitch, got ${farArc}`);
+  const farArc = computeStringerArcPitch(24.0, 1.0, 'normal');
+  assert.ok(farArc > 0.01 && farArc <= 0.032, `expected calibrated non-overshooting arc pitch at 24m, got ${farArc}`);
 });
 
 test('Stringer guards against dead, superJumpState, climbing, specialActive/it.special, and sub conflicts', () => {
@@ -1124,10 +1131,10 @@ test('Tri-Stringer lane policy keeps visible long-range draw and cannot use hidd
   const snap = {visible:true,muzzleClear:true,pos:{x:0,y:0,z:16}};
   const brain = {_perception:snap};
   assert.equal(triStringerLaneCharge(brain,actor,16,0.7),1);
-  assert.equal(triStringerLaneCharge(brain,actor,11,0.56),0.85);
+  assert.equal(triStringerLaneCharge(brain,actor,11,0.56),0.46);
   assert.equal(triStringerLaneCharge(brain,actor,8,0.442),0.125);
   assert.equal(triStringerLaneCharge(brain,actor,8.51,0.442),0.442);
-  actor.hp=40; assert.equal(triStringerLaneCharge(brain,actor,11,0.56),0.56);
+  actor.hp=40; assert.equal(triStringerLaneCharge(brain,actor,11,0.56),0.46);
   actor.hp=100; snap.visible=false; assert.equal(triStringerLaneCharge(brain,actor,16,0.7),0.7);
   snap.visible=true; snap.muzzleClear=false; assert.equal(triStringerDirectLane(brain,actor,16),false);
   snap.muzzleClear=true; snap.pos.y=2; assert.equal(triStringerDirectLane(brain,actor,16),false);
