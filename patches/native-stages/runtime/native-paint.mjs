@@ -135,5 +135,13 @@ export function nativeStoreSettledAncillary(slot,g,contract,wall,ppm,dn,sdu,sdv,
  slot.wall=wall;slot.ppm=ppm;slot.dn=dn;slot.sdu=sdu;slot.sdv=sdv;slot.sa=sa;
  slot.pieces=pieces;slot.margin=margin;slot.seed=seed;
  // The same contract with every shape count but drips set to zero.
- slot.dripContract={...contract,shapes:contract.shapes.map(s=>s?[0,0,0,s[3]]:s)};
+ let dripContract=contract._iwDripOnlyShapes===contract.shapes?contract._iwDripOnly:null;
+ if(!dripContract){
+  dripContract={...contract,shapes:contract.shapes.map(s=>s?[0,0,0,s[3]]:s)};
+  if(Object.isExtensible(contract)){
+   contract._iwDripOnlyShapes=contract.shapes;
+   contract._iwDripOnly=dripContract;
+  }
+ }
+ slot.dripContract=dripContract;
 }

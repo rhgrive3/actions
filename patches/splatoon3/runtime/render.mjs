@@ -89,11 +89,35 @@ export function installIssue570PaintPresentation(PaintSystem) {
 
   const nativeSplat = proto.splat;
   const nativeEmitGrowth = proto._emitGrowth;
+  const nativePushQuad = proto._pushQuad;
+
+  const issue570ProtoPushQuad = function issue570PushQuad(
+    f, u0, u1, v0, v1, lu, lv, dn, R, team, seed, kind, sdu, sdv, sa, tn, dT, mode = 0
+  ) {
+    if (this._issue570BodyOnlyDepth > 0) {
+      if (mode !== 0) throw new Error('Issue #570 body-only draw expected a native body quad');
+      mode = 2;
+    }
+    return nativePushQuad.call(
+      this, f, u0, u1, v0, v1, lu, lv, dn, R, team, seed, kind, sdu, sdv, sa, tn, dT, mode
+    );
+  };
+  issue570ProtoPushQuad._iwIssue570Aware = true;
+  proto._pushQuad = issue570ProtoPushQuad;
 
   proto._emitGrowth = function issue570EmitGrowth(g, tn, dT, dripOnly, bodyOnly = false) {
     if (!bodyOnly) {
       if (g?._iwBodyEmitted && g.kind >= 8 && !g.dripDur && !g.netOrderId) return;
       return nativeEmitGrowth.call(this, g, tn, dT, dripOnly);
+    }
+
+    if (this._pushQuad === issue570ProtoPushQuad || this._pushQuad?._iwIssue570Aware === true) {
+      this._issue570BodyOnlyDepth = (this._issue570BodyOnlyDepth || 0) + 1;
+      try {
+        return nativeEmitGrowth.call(this, g, tn, dT, dripOnly);
+      } finally {
+        this._issue570BodyOnlyDepth--;
+      }
     }
 
     const hadOwnPush = Object.prototype.hasOwnProperty.call(this, '_pushQuad');

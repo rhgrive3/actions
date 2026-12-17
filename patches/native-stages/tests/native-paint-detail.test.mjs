@@ -26,7 +26,7 @@ async function setup(slope=0) {
     get autoClear(){return state.autoClear;},set autoClear(v){state.autoClear=v;},
   };
   class Paint extends f.PaintSystem{
-    _initGPU(){this.mat=new THREE.ShaderMaterial();this.texture=new THREE.Texture();this.dryMesh={visible:false};this._dryU={uDry:{value:0}};}
+    _initGPU(){this.mat=new THREE.ShaderMaterial({vertexShader:'void main() { gl_Position = vec4(0.0); }',fragmentShader:'precision highp float;\nvoid main() { float team = 0.0; gl_FragColor = vec4(team, 1.0, 0.5, 1.0); }'});this.texture=new THREE.Texture();this.dryMesh={visible:false};this._dryU={uDry:{value:0}};}
     _pushQuad(){} _drawQuads(){} clear(){this.grid.fill(0);this.growing.length=0;}
     dispose(){this.mat.dispose();this.texture.dispose();}
   }
@@ -272,10 +272,16 @@ test('native detail restores scissorTest=true for previous customRT on normal an
   t.paint.dispose(); t.material.dispose();
 });
 
-test('native detail replay uDetailWet flush invariant, wetUntil rebuild, and dryAcc idle reset/clamp', async () => {
+test('native detail replay aDetailWet per-vertex attribute, wetUntil rebuild, and dryAcc idle reset/clamp', async () => {
   const t = await setup();
   const { THREE } = t.f, d = t.detail;
-  // Record two splats at distinct clocks on tile 0 so replay has two quantized wet levels
+  assert.equal(d._detailWetU, undefined, 'uDetailWet uniform must be replaced by per-vertex aDetailWet');
+  assert.match(d.material.vertexShader, /attribute float aDetailWet;/);
+  assert.match(d.material.vertexShader, /varying float vDetailWet;/);
+  assert.match(d.material.vertexShader, /vDetailWet\s*=\s*aDetailWet;/);
+  assert.match(d.material.fragmentShader, /varying float vDetailWet;/);
+  assert.match(d.material.fragmentShader, /vec4\(team, vDetailWet,/);
+  // Record two splats at distinct clocks on tile 0 so replay has two distinct wet levels
   t.paint.clock = 0;
   t.stamp(4, 0.1);
   t.paint.setView(new THREE.Vector3(4, 0, 4));
@@ -290,20 +296,34 @@ test('native detail replay uDetailWet flush invariant, wetUntil rebuild, and dry
   t.paint.setView(new THREE.Vector3(340, 0, 4));
   t.paint.flush(0);
   assert.equal(page0.slot, -1, 'page0 should be evicted');
-  // Re-enter page0 at clock=4.0 while another live slot is also stamped
+  // Re-enter page0 at clock=4.0; all splats for page0 must render in 1 draw with per-vertex aDetailWet
   t.paint.clock = 4.0;
   t.paint.setView(new THREE.Vector3(4, 0, 4));
-  const drawnWets = [];
+  let page0Draws = 0;
+  const page0VertWets = [];
   const origRender = t.renderer.render;
   t.renderer.render = (scene, cam) => {
-    if (scene === d.scene) drawnWets.push(d._detailWetU.value);
+    if (scene === d.scene && page0.slot >= 0) {
+      const sx = (page0.slot % 4) * 256, sy = Math.floor(page0.slot / 4) * 256;
+      if (d.target.scissor.x === sx && d.target.scissor.y === sy) {
+        page0Draws++;
+        const { start, count } = d.geometry.drawRange;
+        for (let i = start; i < start + count; i++) page0VertWets.push(d.arrays.aDetailWet[i]);
+      }
+    }
     return origRender(scene, cam);
   };
   t.paint.flush(0);
   t.renderer.render = origRender;
   assert.ok(page0.slot >= 0 && page0.ready, 'page0 should finish replay');
-  assert.ok(new Set(drawnWets).size >= 2, 'replay with distinct birthClocks must flush per quantized uDetailWet');
-  assert.equal(d._detailWetU.value, 1.0, 'uDetailWet must reset to 1.0 after replay flush');
+  assert.equal(page0Draws, 1, 'replay with distinct birthClocks must not split draws for a slot');
+  const wet0 = 1 - (4.0 - 0) * 40 / 255;
+  const wet1 = 1 - (4.0 - 3.0) * 40 / 255;
+  assert.ok(page0VertWets.length > 0, 'replayed vertices must carry aDetailWet values');
+  assert.ok(page0VertWets.some(w => Math.abs(w - wet0) < 1e-5), `expected wet0=${wet0} in aDetailWet`);
+  assert.ok(page0VertWets.some(w => Math.abs(w - wet1) < 1e-5), `expected wet1=${wet1} in aDetailWet`);
+  assert.ok(page0VertWets.every(w => Math.abs(w - wet0) < 1e-5 || Math.abs(w - wet1) < 1e-5), 'all replayed vertices must match exact continuous wetness');
+  assert.equal(d._currentWet, 1.0, '_currentWet must reset to 1.0 after replay flush');
   assert.ok(page0.wetUntil > 4.0, 'replayed wet records must rebuild page.wetUntil so drying continues');
   // Large dt jump is clamped to <= 12/255 per frame
   const dryValues = [];
@@ -320,12 +340,14 @@ test('native detail replay uDetailWet flush invariant, wetUntil rebuild, and dry
   t.paint.dispose(); t.material.dispose();
 });
 
-test('experimental page mask retains derivative and exact position selection with fallback',async()=>{
+test('page mask defaults ON, disables on ?nativeInkPageMask=0, and retains derivative and exact position selection with fallback',async()=>{
  const t=await setup(),d=t.detail;
+ assert.equal(d.vertexPageMask,true,'vertexPageMask must default to true');
  const frag='uniform float uInkClock; void main() { }';
+ const candidate=d.decorate(frag);
+ d.vertexPageMask=false;
  const original=d.decorate(frag);
  d.vertexPageMask=true;
- const candidate=d.decorate(frag);
  const vertex=d.decoratePageMaskVertex('#include <common>\nvoid main(){vNativeDetailPlane = nativeDetailPlane;}');
  const stencil=d.decoratePageMaskVertex('attribute float nativeDetailPlane;void main(){gl_Position=vec4(0.0);}',true);
  assert.match(vertex,/flat varying highp uint vNativePageMask/);
@@ -333,8 +355,143 @@ test('experimental page mask retains derivative and exact position selection wit
  assert.match(stencil,/iwSetPageMask\(nativeDetailPlane\)/);
  assert.match(candidate,/vNativePageMask & \(1u<<uint\(i\)\)/);
  assert.match(candidate,/else \{vec4 page=uNativeDetailPages\[i\]/);
+ assert.doesNotMatch(original,/vNativePageMask/);
  for(const needle of ['vec3 worldDx=dFdx(vWPos),worldDy=dFdy(vWPos);','vec2 p=vec2(dot(vWPos,u.xyz)-u.w,dot(vWPos,v.xyz)-v.w);','if(p.x>=0.0&&p.x<8.0&&p.y>=0.0&&p.y<8.0)','iwPaintDx=vec2(dot(worldDx,bestU),dot(worldDx,bestV))*30.0/1024.0;'])
   assert.ok(candidate.includes(needle)&&original.includes(needle),needle);
  assert.match(d.decorate('uniform sampler2D uPaint; varying vec2 vPaintUv; varying vec3 vWPos; varying vec3 vWNorm;',true),/flat varying highp uint vNativePageMask/);
  t.paint.dispose();t.material.dispose();
+
+ // Verify ?nativeInkPageMask=0 disables vertexPageMask on construction
+ const prevLocation=t.f.context.location;
+ t.f.context.location={search:'?nativeInkPageMask=0'};
+ try{
+  const tOff=await setup();
+  assert.equal(tOff.detail.vertexPageMask,false,'?nativeInkPageMask=0 must disable vertexPageMask');
+  assert.doesNotMatch(tOff.detail.decorate(frag),/vNativePageMask/);
+  tOff.paint.dispose();tOff.material.dispose();
+ }finally{
+  if(prevLocation===undefined)delete t.f.context.location;
+  else t.f.context.location=prevLocation;
+ }
+});
+
+test('GPU #3: Step A dry pass batches all wet ready non-needsClear slots into 1 draw call with scissorTest=false', async () => {
+  const t = await setup();
+  const { THREE } = t.f, d = t.detail;
+  t.paint.clock = 0;
+  for (let tile = 0; tile < 4; tile++) t.stamp(tile * 16 + 4, (tile + 1) / 10);
+  t.paint.setView(new THREE.Vector3(24, 8, 4));
+  t.paint.flush(0);
+  const wetReady = d.slots.filter(p => p && p.ready && !p.needsClear && p.wetUntil > 0);
+  assert.equal(wetReady.length, 4, '4 wet ready slots should be resident');
+
+  let dryDraws = 0, dryScissor = null, dryIndexCount = 0;
+  const origRender = t.renderer.render;
+  t.renderer.render = (scene, cam) => {
+    if (scene === d._dryScene) {
+      dryDraws++;
+      dryScissor = d.target.scissorTest;
+      dryIndexCount = d._dryGeo.drawRange.count;
+    }
+    return origRender(scene, cam);
+  };
+  t.paint.flush(0.1);
+  assert.equal(dryDraws, 1, 'all wet ready slots must be dried in 1 batched draw call');
+  assert.equal(dryScissor, false, 'batched Step A dry draw must run with target.scissorTest=false');
+  assert.equal(dryIndexCount, 4 * 6, 'batched Step A dry draw must emit 6 indices per wet ready slot');
+
+  // Marking one slot as needsClear excludes it from the dry batch
+  wetReady[0].needsClear = true;
+  dryDraws = 0; dryScissor = null; dryIndexCount = 0;
+  t.paint.flush(0.1);
+  t.renderer.render = origRender;
+  assert.equal(dryDraws, 1);
+  assert.equal(dryScissor, false);
+  assert.equal(dryIndexCount, 3 * 6, 'needsClear slot must be excluded from batched Step A dry draw');
+  t.paint.dispose(); t.material.dispose();
+});
+
+test('GPU #3/#4: single setRenderTarget bind across dirty slots via renderer.state.scissor without renderer.setScissor and syncs scissorTest in finally', async () => {
+  const t = await setup();
+  const { THREE } = t.f, d = t.detail;
+  let targetBinds = 0, legacySetScissorCalls = 0;
+  const stateScissors = [], stateScissorTests = [];
+  t.renderer.setScissor = () => { legacySetScissorCalls++; };
+  t.renderer.state = {
+    scissor(v) { stateScissors.push(v.toArray()); },
+    setScissorTest(b) { stateScissorTests.push(b); },
+  };
+  const origSetRT = t.renderer.setRenderTarget;
+  t.renderer.setRenderTarget = (rt, ...rest) => {
+    if (rt === d.target) targetBinds++;
+    return origSetRT(rt, ...rest);
+  };
+
+  for (let tile = 0; tile < 3; tile++) t.stamp(tile * 16 + 4, (tile + 1) / 10);
+  t.paint.setView(new THREE.Vector3(24, 8, 4));
+  t.state.scissorTest = true;
+  t.paint.flush(0);
+  assert.equal(targetBinds, 1, 'must bind this.target exactly once across all dirty slots');
+  assert.equal(legacySetScissorCalls, 0, 'must never call renderer.setScissor');
+  assert.equal(stateScissors.length, 2, 'subsequent dirty slots must update scissor via renderer.state.scissor');
+  assert.ok(stateScissors.every(s => s[2] === 256 && s[3] === 256), 'physical 256x256 tile scissor expected');
+  assert.equal(stateScissorTests.at(-1), true, 'finally must sync renderer.state.setScissorTest(true)');
+
+  // Also verify prevScissorTest=false restoration in finally
+  targetBinds = 0; stateScissors.length = 0; stateScissorTests.length = 0;
+  for (let tile = 0; tile < 2; tile++) t.stamp(tile * 16 + 4, (tile + 5) / 10);
+  t.state.scissorTest = false;
+  t.paint.flush(0);
+  assert.equal(targetBinds, 1);
+  assert.equal(legacySetScissorCalls, 0);
+  assert.equal(stateScissorTests.at(-1), false, 'finally must sync renderer.state.setScissorTest(false)');
+  t.paint.dispose(); t.material.dispose();
+});
+
+test('GPU #1 & #2: stencil skips dFdx/dFdy with zero fallback, iwGetPlaneToFace is lazy, and iwPaintLod early-outs when !iwNearActive', async () => {
+  const t = await setup(), d = t.detail;
+  const stencilGLSL = d.decorate('uniform sampler2D uPaint; varying vec2 vPaintUv; varying vec3 vWPos; varying vec3 vWNorm;', true);
+  assert.match(stencilGLSL, /^#define IW_NATIVE_DETAIL_STENCIL\n/);
+  assert.match(
+    stencilGLSL,
+    /#ifndef IW_NATIVE_DETAIL_STENCIL\s+vec2 baseDx=dFdx\(vPaintUv\),baseDy=dFdy\(vPaintUv\);\s+vec3 worldDx=dFdx\(vWPos\),worldDy=dFdy\(vWPos\);\s+iwPaintDx=baseDx;iwPaintDy=baseDy;\s+#else\s+iwPaintDx=vec2\(0\.0\);iwPaintDy=vec2\(0\.0\);\s+#endif/
+  );
+  assert.match(
+    stencilGLSL,
+    /#ifndef IW_NATIVE_DETAIL_STENCIL\s+iwPaintDx=vec2\(dot\(worldDx,bestU\),dot\(worldDx,bestV\)\)\*30\.0\/1024\.0;\s+iwPaintDy=vec2\(dot\(worldDy,bestU\),dot\(worldDy,bestV\)\)\*30\.0\/1024\.0;\s+#endif/
+  );
+  assert.match(
+    stencilGLSL,
+    /mat2 iwGetPlaneToFace\(\)\{\s*if\(!iwDetailActive\)return mat2\(1\.0\);/
+  );
+  assert.match(
+    stencilGLSL,
+    /if\(lod>=1\.5\)\{\s*if\(!iwNearActive\)return vec4\(0\.0\);/
+  );
+  t.paint.dispose(); t.material.dispose();
+});
+
+test('native detail flush restores previous RT scissorTest without clobbering it with canvas scissorTest', async () => {
+  const t = await setup();
+  const { THREE } = t.f;
+  const previousRt = { scissorTest: true };
+  let stateScissorTest = true;
+  t.state.target = previousRt;
+  t.state.scissorTest = false;
+  t.renderer.state = {
+    scissor() {},
+    setScissorTest(v) { stateScissorTest = v; },
+  };
+  const origSetRT = t.renderer.setRenderTarget;
+  t.renderer.setRenderTarget = (rt, ...rest) => {
+    const out = origSetRT(rt, ...rest);
+    if (rt === previousRt) stateScissorTest = rt.scissorTest;
+    return out;
+  };
+  t.stamp(4, 0.2);
+  t.paint.setView(new THREE.Vector3(4, 8, 4));
+  t.paint.flush(0);
+  assert.equal(stateScissorTest, true, 'GL SCISSOR_TEST must match previous.scissorTest (true), not canvas scissorTest (false)');
+  assert.equal(t.state.scissorTest, false, 'default framebuffer scissorTest remains false');
+  t.paint.dispose(); t.material.dispose();
 });
