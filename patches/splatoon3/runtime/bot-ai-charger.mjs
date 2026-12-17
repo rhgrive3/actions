@@ -1768,16 +1768,17 @@ function writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, blend) {
 }
 
 // Archetype laser-hide (pre-aim offset) and drag-flick onset during charge build-up.
-// Zero on bamboo (0.33s continuous 2-shot); subtle on scoped chargers to respect FOV.
+// Zero on quick/keeper/bamboo (close-mid/fast/keep chargers); early flickStart on
+// standard/long/scoped/pencil so the aim spring settles cleanly before bodyGate.
 const CHARGER_LASER_HIDE = Object.freeze({
-  standard:      Object.freeze({ yaw: 0.14, pitch: -0.03, flickStart: 0.72 }),
-  standardScope: Object.freeze({ yaw: 0.09, pitch: -0.02, flickStart: 0.65 }),
-  long:          Object.freeze({ yaw: 0.16, pitch: -0.03, flickStart: 0.78 }),
-  longScope:     Object.freeze({ yaw: 0.08, pitch: -0.02, flickStart: 0.70 }),
-  quick:         Object.freeze({ yaw: 0.11, pitch: -0.02, flickStart: 0.62 }),
-  keeper:        Object.freeze({ yaw: 0.09, pitch: -0.02, flickStart: 0.50 }),
-  bamboo:        Object.freeze({ yaw: 0,    pitch: 0,     flickStart: 1.0  }),
-  pencil:        Object.freeze({ yaw: 0.12, pitch: -0.02, flickStart: 0.74 }),
+  standard:      Object.freeze({ yaw: 0.06, pitch: -0.01,  flickStart: 0.50 }),
+  standardScope: Object.freeze({ yaw: 0.07, pitch: -0.015, flickStart: 0.58 }),
+  long:          Object.freeze({ yaw: 0.12, pitch: -0.02,  flickStart: 0.65 }),
+  longScope:     Object.freeze({ yaw: 0.07, pitch: -0.015, flickStart: 0.62 }),
+  quick:         Object.freeze({ yaw: 0,    pitch: 0,      flickStart: 1.0  }),
+  keeper:        Object.freeze({ yaw: 0,    pitch: 0,      flickStart: 1.0  }),
+  bamboo:        Object.freeze({ yaw: 0,    pitch: 0,      flickStart: 1.0  }),
+  pencil:        Object.freeze({ yaw: 0.06, pitch: -0.01,  flickStart: 0.55 }),
 });
 
 /**
@@ -1822,15 +1823,16 @@ function writeChargerHumanAim(brain, actor, dt, idealYaw, idealPitch, wantYaw, w
 
   // 1. Perceptual target tracking (dt-invariant exponential lag)
   const stepDt = obsGap ? safeDt : obsDt;
-  const tauTrack = 0.18 * r;
-  const aTrack = 1 - Math.exp(-stepDt / tauTrack);
+  const tauTrack = 0.10 * r;
+  const aTrack = 1 - Math.exp(-stepDt / Math.max(0.008, tauTrack));
   brain._chTrackYaw = wrapAngleRad(brain._chTrackYaw + aTrack * angleDiffRad(idealYaw, brain._chTrackYaw));
   brain._chTrackPitch = brain._chTrackPitch + aTrack * (idealPitch - brain._chTrackPitch);
 
-  // 2. Lagged angular-velocity estimation & partial lead (creates human juke overshoot)
+  // 2. Lagged angular-velocity estimation & partial lead (creates human juke overshoot
+  // while keeping spring-lag compensation intact; suppresses pitch over-lead on jump-charge hops)
   const rawVy = Math.max(-1.8, Math.min(1.8, angleDiffRad(idealYaw, brain._chPrevIdealYaw) / stepDt));
   const rawVp = Math.max(-1.4, Math.min(1.4, (idealPitch - brain._chPrevIdealPitch) / stepDt));
-  const tauVel = Math.max(0.08, 0.50 * r);
+  const tauVel = Math.max(0.06, 0.28 * r);
   const aVel = 1 - Math.exp(-stepDt / tauVel);
   brain._chVelYaw = (Number.isFinite(brain._chVelYaw) ? brain._chVelYaw : 0) + aVel * (rawVy - (Number.isFinite(brain._chVelYaw) ? brain._chVelYaw : 0));
   brain._chVelPitch = (Number.isFinite(brain._chVelPitch) ? brain._chVelPitch : 0) + aVel * (rawVp - (Number.isFinite(brain._chVelPitch) ? brain._chVelPitch : 0));
@@ -1886,8 +1888,9 @@ function writeChargerHumanAim(brain, actor, dt, idealYaw, idealPitch, wantYaw, w
   const finalYaw = wrapAngleRad(
     brain._chTrackYaw + tLead * brain._chVelYaw + acqY + (brain._chBiasYaw || 0) + tremY + hideY
   );
+  const pitchLeadScale = actor?.grounded === false ? 0.0 : 0.7;
   const finalPitch = Math.max(-1.1, Math.min(1.0,
-    brain._chTrackPitch + 0.7 * tLead * brain._chVelPitch + acqP + (brain._chBiasPitch || 0) + tremP + hideP
+    brain._chTrackPitch + pitchLeadScale * tLead * brain._chVelPitch + acqP + (brain._chBiasPitch || 0) + tremP + hideP
   ));
   if (!Number.isFinite(finalYaw) || !Number.isFinite(finalPitch)) {
     return writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, blend);
@@ -2520,7 +2523,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       if (!retreating && move && typeof move.multiplyScalar === 'function') {
         move.multiplyScalar(tuning.chargeMoveScale);
       }
-      const allowHide = dist >= range * 0.72 && !hasStoredCharge && actor.grounded !== false;
+      const allowHide = dist >= range * 0.78 && !hasStoredCharge && actor.grounded !== false;
       return writeChargerHumanAim(brain, actor, safeDt, idealYaw, idealPitch, wantYaw, wantPitch, tuning.aimBlend, archetype, allowHide, chargeVal);
     }
 
