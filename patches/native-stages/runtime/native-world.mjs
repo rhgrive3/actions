@@ -250,7 +250,7 @@ export function buildNativeWorld(game,map,current){
   const releasedUV=optimization?level.releaseFaceUVIndex():null;
   const wake=new SwimWake();
   const gpuBudget=nativeRenderCaps({mobile:!!game.mobile?.touch,tier:gpuTier});
-  const nextWorld={display,level,gpuTier,textureProfile:{data,quality,caps:textureCaps,optimization},displayOptimization:optimization,admitDisplay,disposed:false,metrics:{...(optimization?{nativeRenderOptimization:{...display.optimizationMetrics,releasedUV}}:{}),gpuTier,gpuBudget,loadMilliseconds:performance.now()-start,navMilliseconds:performance.now()-navStart,navBuild:nav.nativeBuildMetrics,shaderWarmMilliseconds,stageShaderWarmMilliseconds,vertices:data.manifest.geometry.vertices,triangles:data.manifest.geometry.triangles,faces:level.faces.length,gridBytes:paint.grid.byteLength,atlas:paint.size,ppm:paint.ppm,textureCount:textures.size,textureLimit,quality,version1130Verified:false},
+  const nextWorld={display,level,gpuTier,textureProfile:{data,quality,caps:textureCaps,optimization},displayOptimization:optimization,displayLow:quality==='low',prebuiltGeometry,admitDisplay,disposed:false,metrics:{...(optimization?{nativeRenderOptimization:{...display.optimizationMetrics,releasedUV}}:{}),gpuTier,gpuBudget,loadMilliseconds:performance.now()-start,navMilliseconds:performance.now()-navStart,navBuild:nav.nativeBuildMetrics,shaderWarmMilliseconds,stageShaderWarmMilliseconds,vertices:data.manifest.geometry.vertices,triangles:data.manifest.geometry.triangles,faces:level.faces.length,gridBytes:paint.grid.byteLength,atlas:paint.size,ppm:paint.ppm,textureCount:textures.size,textureLimit,quality,version1130Verified:false},
    async prepareDisplay(nextTextures,nextQuality,nextOptimization,work){
     // Re-read authenticated display inputs; never keep the large source
     // vertex buffers permanently alive merely for a possible quality switch.
@@ -265,7 +265,7 @@ export function buildNativeWorld(game,map,current){
     if(fresh!==data)for(const k of Object.keys(fresh))fresh[k]=null;
     return nativeDisplay.create?await nativeDisplay.create(input,nextTextures,nextQuality,{...work,optimization:nextOptimization}):nativeDisplay(input,nextTextures,nextQuality,{optimization:nextOptimization});
    },
-   replaceDisplay(candidate,nextOptimization){
+   replaceDisplay(candidate,nextOptimization,nextLow=this.displayLow){
     const old=this.display,oldGroup=old.group,scene=G.scene,retained=new Set(candidate.currentTextures().values());
     try{
      scene.add(candidate.group);scene.remove(oldGroup);
@@ -278,6 +278,7 @@ export function buildNativeWorld(game,map,current){
      throw error;
     }
     this.displayOptimization=nextOptimization;
+    this.displayLow=!!nextLow;
     if(nextOptimization)this.metrics.nativeRenderOptimization={...candidate.optimizationMetrics,releasedUV:null};
     else delete this.metrics.nativeRenderOptimization;
     candidate.currentTextures()._nativeBorrowed?.clear();
