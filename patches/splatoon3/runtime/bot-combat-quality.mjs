@@ -73,6 +73,8 @@ export function botTryQuickSub(brain, world, delay) {
       !a.alive || a.superJumpState || a.climbing || !specialAllowsSub(a)) return false;
   if (!botMainAllowsSub(wr) || !canRequestWorldSub(a, world.projectiles, world.level)) return false;
   brain._quickSubDelay = delay;
+  a.intent.fire = false;
+  brain._firing = false;
   brain._bombAim = a.intent.sub = true;
   return true;
 }
@@ -84,8 +86,9 @@ export const BOT_COMBAT = Object.freeze({
   coverBombMin: 4, coverBombMax: 13, coverBombLost: 1.4, coverBombChancePerSecond: .9, coverBombLift: .35,
 });
 const LOB_FAMILIES = new Set(['slosher']);
-// Deployables and zero-gravity Angle Shooter cannot be lobbed over cover with coverBombLift.
-const NON_COVER_SUBS = new Set(['beakon', 'inkMine', 'splashWall', 'sprinkler', 'angleShooter']);
+// Deployables, zero-gravity Angle Shooter, and ground-sliding Curling cannot be lobbed as cover bombs.
+// Point Sensor stays allowed here to mark targets that just broke sight behind cover (aligned with botUtilitySub).
+const NON_COVER_SUBS = new Set(['beakon', 'inkMine', 'splashWall', 'sprinkler', 'angleShooter', 'curling']);
 const ATTACK_THROW_SUBS = new Set(['bomb', 'suction', 'burst', 'curling', 'autobomb', 'fizzy', 'torpedo']);
 export function botCanRandomAttackSub(actor) {
   const wr = actor?.weaponRunner;
@@ -158,19 +161,30 @@ export function botStrafePlan(brain, random = Math.random) {
  */
 export function botCoverBomb(brain, actor, dist, ink, cost, dt, random = Math.random) {
   if (!brain || !actor) return 0;
-  if (actor.alive === false || !specialAllowsSub(actor) || actor.superJumpState || actor.climbing) return 0;
-  if (actor.intent?.special || brain._bombAim || brain._releaseBomb) return 0;
   const wr = actor.weaponRunner;
+  if (actor.alive === false || !specialAllowsSub(actor) || actor.superJumpState || actor.climbing || actor.intent?.special) {
+    if (brain._coverBombLiftActive) brain._coverBombLiftActive = false;
+    return 0;
+  }
+  // Sustain lob pitch lift across the 6F sub-prep window until release completes.
+  if (brain._coverBombLiftActive) {
+    if (brain._bombAim || brain._releaseBomb || wr?.aimingSub || wr?.s3SubReady?.pending) {
+      return BOT_COMBAT.coverBombLift;
+    }
+    brain._coverBombLiftActive = false;
+  }
+  if (brain._bombAim || brain._releaseBomb) return 0;
   if (!botMainAllowsSub(wr) || wr?.catalogState?.canopyOpen || brain._quickSubDelay) return 0;
   const subId = actor.weapon?.sub;
   if (subId && NON_COVER_SUBS.has(subId)) return 0;
-  if (brain.bombCd > 0 || !actor.grounded || brain.seeTimer > 1e-9 || !brain.target) return 0;
+  if (brain.bombCd > 0 || !actor.grounded || brain.seeTimer > 1 + 1e-9 || !brain.target) return 0;
   if (!(brain.lostTimer > 0 && brain.lostTimer < BOT_COMBAT.coverBombLost)) return 0;
   if (!(dist >= BOT_COMBAT.coverBombMin && dist <= BOT_COMBAT.coverBombMax)) return 0;
   if (!Number.isFinite(ink) || !Number.isFinite(cost) || !(ink > cost + 8)) return 0;
   if (!Number.isFinite(dt) || dt <= 0) return 0;
   if (random() >= BOT_COMBAT.coverBombChancePerSecond * dt) return 0;
   brain._bombAim = true;
+  brain._coverBombLiftActive = true;
   brain.bombCd = 5 + random() * 5;
   return BOT_COMBAT.coverBombLift;
 }

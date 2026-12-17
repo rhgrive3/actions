@@ -40,6 +40,12 @@ export function playProgressCharge(audio,buffer,{offset=0,length,chargeTime=1,pr
   function disconnect(source,gain){try{source.disconnect();gain.disconnect();}catch{}}
   function retire(source,gain,fade=.006){
     if(!source)return;
+    if(!audio.offline&&typeof ctx.state==='string'&&ctx.state!=='running'){
+      source.onended=null;
+      try{source.stop();}catch{}
+      disconnect(source,gain);
+      return;
+    }
     const now=ctx.currentTime;
     gain.gain.cancelScheduledValues(now);gain.gain.setValueAtTime(gain.gain.value,now);
     gain.gain.linearRampToValueAtTime(0,now+fade);
@@ -154,7 +160,7 @@ export function playProgressCharge(audio,buffer,{offset=0,length,chargeTime=1,pr
         previous=q;last=now;
       }
     },
-    stop(fade=.04){if(stopped||ended)return;stopped=true;retire(src,sourceGain,clamp(Number(fade)||.04,.005,.15));untrack();},
+    stop(fade=.04){if(stopped||ended)return;stopped=true;retire(src,sourceGain,clamp(Number(fade)||.04,.005,.15));if(!audio.offline&&typeof ctx.state==='string'&&ctx.state!=='running'){ended=true;try{panner?.disconnect?.();}catch{}}untrack();},
   };
   start();untrack=trackChargeHandle(audio,h,finitePos(pos)?64:88);
   return h;

@@ -50,8 +50,38 @@ export function installCustomMatch({ Match, Projectiles }) {
       wrapped.s3Mutator = k;
       projectiles.applyHit = wrapped;
     }
+    const boss = this.boss || (this.mode === 'boss' ? G.boss : null);
+    if (boss) applyBossDamageMutator(boss, k);
+    if (G.boss && G.boss !== boss) applyBossDamageMutator(G.boss, 1);
     return result;
   };
+}
+
+function unwrapMutator(obj, prop) {
+  if (!obj || !Object.hasOwn(obj, prop) || !obj[prop]?.s3Mutator) return;
+  if (obj[prop].s3Base && obj[prop].s3Base !== Object.getPrototypeOf(obj)?.[prop]) obj[prop] = obj[prop].s3Base;
+  else delete obj[prop];
+}
+function wrapDamageArg(obj, prop, argIndex, k) {
+  if (!obj) return;
+  unwrapMutator(obj, prop);
+  const base = obj[prop];
+  if (k === 1 || typeof base !== 'function') return;
+  const wrapped = function (...args) {
+    if (Number.isFinite(args[argIndex])) args[argIndex] *= k;
+    return base.apply(this, args);
+  };
+  wrapped.s3Mutator = k;
+  wrapped.s3Base = base;
+  obj[prop] = wrapped;
+}
+/** Apply (or restore when k === 1) the Custom Match damage multiplier to Boss incoming and outgoing damage paths. */
+export function applyBossDamageMutator(boss, k = 1) {
+  if (!boss) return;
+  const scale = Number.isFinite(k) && k > 0 ? k : 1;
+  wrapDamageArg(boss, 'applyDamage', 1, scale);
+  wrapDamageArg(boss, '_hitCrab', 2, scale);
+  wrapDamageArg(boss.hz, '_damage', 1, scale);
 }
 
 // ---------------------------------------------------------------- settings UI

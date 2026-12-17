@@ -557,17 +557,28 @@ export function botTrySprinklerTurfThrow(brain, G, actor, inkFrac, cache) {
   if (isPencil && ((wr?.catalogState?.rounds || 0) > 0 || (wr?.cooldown || 0) > 1e-6)) return false;
   if (!cache || !cache.multiActive || cache.effOwn >= (isPencil ? 0.35 : 0.25)) return false;
 
-  const subs = G?.projectiles?._s3SubObjects;
-  if (Array.isArray(subs) && actor.pos) {
-    for (let i = 0; i < subs.length; i++) {
-      const o = subs[i];
-      if (!o || o.dead || o.owner !== actor || o.subId !== 'sprinkler') continue;
+  const isOwnSprinkler = (o) => !!o && !o.dead && o.owner === actor && (
+    o.subId === 'sprinkler' ||
+    o.s3Sub?.mode === 'sprinkler' ||
+    o.s3Resolved?.spec?.mode === 'sprinkler' ||
+    o.s3GhostResolved?.spec?.mode === 'sprinkler'
+  );
+  const hasActiveSprinkler = (list) => {
+    if (!Array.isArray(list) || !actor.pos) return false;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (!isOwnSprinkler(o)) continue;
       const age = Number.isFinite(o.age) ? o.age : 0;
       const d = o.pos ? Math.hypot(o.pos.x - actor.pos.x, o.pos.z - actor.pos.z) : 0;
-      if (age < minInterval || d < 12.0) return false;
+      if (age < minInterval || d < 12.0) return true;
     }
+    return false;
+  };
+  if (hasActiveSprinkler(G?.projectiles?.bombs) || hasActiveSprinkler(G?.projectiles?._s3SubObjects)) {
+    return false;
   }
 
+  actor.intent.fire = false;
   actor.intent.sub = true;
   actor.intent.squid = false;
   brain.bombCd = minInterval;
@@ -1909,6 +1920,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
         (timeLeft >= 2.2 && (subId === 'burst' || subId === 'curling' || subId === 'fizzy' || subId === 'suction' || subId === 'autobomb')) ||
         (timeLeft >= 1.5 && (subId === 'bomb' || subId === 'torpedo')))
     ) {
+      it.fire = false;
       it.sub = true;
       it.squid = false;
       brain.bombCd = 4.5;
@@ -1932,6 +1944,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
       (typeof brain._pathRemaining === 'function' ? brain._pathRemaining() : 0) >= 10.0
     ) {
       it.special = false;
+      it.fire = false;
       it.sub = true;
       it.squid = false;
       brain.bombCd = 6.0;

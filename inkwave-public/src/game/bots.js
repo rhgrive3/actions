@@ -56,6 +56,7 @@ export class BotBrain {
     this.aimYawV = 0; this.aimPitchV = 0;
     this.acqT = 9; this.acqSignY = 0; this.acqSignP = 0;
     this.ph1 = Math.random() * 20; this.ph2 = Math.random() * 20; this.t = Math.random() * 10;
+    this._pendingRespawnJump = false;
     this.strafeS = 0; this.strafeAmp = 1;
     this.mvYaw = this.a.yaw; this.mvMag = 0;
     this.dodgeCd = 1 + Math.random() * 2;
@@ -67,18 +68,60 @@ export class BotBrain {
     const it = a.intent;
     if (!a.alive) { it.move.set(0, 0, 0); it.fire = it.squid = it.sub = it.jump = it.special = false; this.path = null; this.target = null; this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; return; }
     if (this._wasDead && G.match && G.match.playing()) {
-      // just respawned: face the way the body faces, then sometimes super jump to the teammate furthest up the field
+      // just respawned: face the way the body faces, then defer super-jump selection until spawner launch completes
       this._wasDead = false;
       this.aimYaw = a.yaw; this.aimPitch = 0; this.aimYawV = 0; this.aimPitchV = 0;
-      if (Math.random() < 0.5) {
+      this._pendingRespawnJump = true;
+    }
+    if (this._pendingRespawnJump && G.match && G.match.playing() && !a.s3?.squidSpawn) {
+      this._pendingRespawnJump = false;
+      if ((!a.canSuperJump || a.canSuperJump()) && Math.random() < 0.5) {
         const enemyPad = G.level.spawnPads[1 - a.team];
+        // Known enemy positions from friendly bots' visible/recent perception only (never hidden enemy truth).
+        const knownEnemies = [];
+        for (const mate of G.actors) {
+          if (!mate || mate.team !== a.team || !mate.alive) continue;
+          const mb = mate.bot;
+          if (mb?.target && mb.seeTimer > 0 && mb.hasLastSeen && mb.lastSeenPos) knownEnemies.push(mb.lastSeenPos);
+        }
+        const isSafeJumpPos = (p) => {
+          if (!p) return false;
+          for (let i = 0; i < knownEnemies.length; i++) {
+            const e = knownEnemies[i];
+            const dx = p.x - e.x, dz = p.z - e.z;
+            if (dx * dx + dz * dz < 11 * 11) return false;
+          }
+          return true;
+        };
+        const safeAnchors = [];
+        if (typeof a.superJumpToBubbler === 'function' && typeof G.bigBubblerJumpTargets === 'function') {
+          const list = G.bigBubblerJumpTargets(a.team);
+          if (Array.isArray(list)) {
+            for (const t of list) {
+              if (!t?.pos || t.pos.distanceTo(a.pos) <= 18 || !isSafeJumpPos(t.pos)) continue;
+              safeAnchors.push({ target: t, d: t.pos.distanceTo(enemyPad) });
+            }
+            safeAnchors.sort((u, v) => u.d - v.d);
+          }
+        }
         let best = null, bd = Infinity;
         for (const o of G.actors) {
           if (o === a || o.team !== a.team || !o.alive || o.superJumpState) continue;
-          const d = o.pos.distanceTo(enemyPad);
-          if (d < bd && o.pos.distanceTo(a.pos) > 18) { bd = d; best = o; }
+          if (o.s3?.squidSpawn || (!o.superJumpState && (o.grounded === false || o.climbing))) continue;
+          if (o.bot?.mode === 'fight' && o.bot.seeTimer > 0) continue;
+          if (o.lastDamage !== undefined && o.lastDamage < 1.5) continue;
+          const targetPos = o.superJumpState?.to || o.pos;
+          if (!isSafeJumpPos(targetPos)) continue;
+          const d = targetPos.distanceTo(enemyPad);
+          if (d < bd && targetPos.distanceTo(a.pos) > 18) { bd = d; best = o; }
         }
-        if (best && a.superJump(best)) { this.path = null; this.goalTimer = 0; }
+        let jumped = false;
+        for (const cand of safeAnchors) {
+          if (best && cand.d > bd + 6) break;
+          if (a.superJumpToBubbler(cand.target)) { jumped = true; break; }
+        }
+        if (!jumped && best) jumped = a.superJump(best);
+        if (jumped) { this.path = null; this.goalTimer = 0; }
       }
     }
     if (a.superJumpState) { it.move.set(0, 0, 0); it.fire = it.squid = it.sub = it.jump = it.special = false; this.mvMag = 0; return; }
@@ -295,8 +338,9 @@ export class BotBrain {
     // Repaint a short escape route when it is safe; never hold this recovery forever.
     this._footPaintCooldown = Math.max(0, this._footPaintCooldown - dt);
     this._footPaint = false;
+    const subCommitted = !!(it.sub || this._bombAim || this._releaseBomb || this._coverBomb || a.weaponRunner?.aimingSub || a.weaponRunner?.s3SubReady?.pending);
     const canClearFeet = a.grounded && a.groundTeam === 2 && this.mode !== 'retreat' && !enemyVisible && !a.specialActive &&
-      !a.superJumpState && !a.s3?.squidSpawn && !a.climbing && inkFrac > 0.18;
+      !a.superJumpState && !a.s3?.squidSpawn && !a.climbing && !subCommitted && inkFrac > 0.18;
     if (!canClearFeet) this._footPaintTime = 0;
     else if (this._footPaintCooldown <= 0) {
       this._footPaintTime += dt;

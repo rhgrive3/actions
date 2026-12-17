@@ -2,6 +2,7 @@
 // snapshots can pose cloth. This never creates a gameplay canopy, HP or paint.
 import { getWeaponDef } from '../../../src/game/character-weapons.js';
 import { showDetachedCanopy, retireDetachedCanopy } from './brella-canopy-visual.mjs';
+import { registerReplicaRetirement } from './replica-retirement.mjs';
 import { specialAllowsMainWeapon } from './special-presentation-owner.mjs';
 const TAG='inkwave.brella-view.v1', INSTALL=Symbol.for(TAG), HEADER=13, STRIDE=9, MAX_FLIGHTS=4;
 const HELD_INTERRUPT=2|2048|16384|32768;
@@ -51,9 +52,23 @@ function pose(target,row,k,next,q,other=0){
   target.dir.set(row[k+3]+(other?(next[other+3]-row[k+3])*q:0),row[k+4]+(other?(next[other+4]-row[k+4])*q:0),row[k+5]+(other?(next[other+5]-row[k+5])*q:0)).normalize();
 }
 
+function retireFlights(view){if(view)for(const flight of view.flights.values())retireDetachedCanopy(flight);view?.flights.clear();}
+function clear(actor,watermark=false,ownerChanged=false){
+  if(!actor?.remote)return;
+  const view=actor.character?.s3BrellaPresentation;
+  if(view){view.canopy=null;view.naked=0;retireFlights(view);}
+  if(watermark&&actor.net){
+    const n=actor.net,latest=Math.max(n.buf?.at(-1)?.t??-Infinity,n.cur?.t??-Infinity);
+    n.s3BrellaInvalidAt=Math.max(n.s3BrellaInvalidAt??-Infinity,latest);
+    if(ownerChanged){n.s3BrellaInvalidAt=undefined;if(view)view.owner=null;}
+  }
+}
+const retireBrellaActor=actor=>clear(actor,true,true);
+
 export function installBrellaNetwork(api){
   const {NetMatch,Actor,Projectiles,THREE,G}=api,P=NetMatch?.prototype;
   if(!P)throw Error('Brella presentation requires native NetMatch');
+  registerReplicaRetirement(G,retireBrellaActor);
   if(Object.hasOwn(P,INSTALL))return;
   Object.defineProperty(P,INSTALL,{value:true});
   const localRows=new WeakMap();
@@ -72,17 +87,6 @@ export function installBrellaNetwork(api){
     row[12]=G.projectiles?.s3WriteBrellaCanopyPresentation?.(actor,row,HEADER,MAX_FLIGHTS)||0;
     row.length=HEADER+STRIDE*row[12];
     return family(actor)||row[12]?row:null;
-  }
-  function retireFlights(view){if(view)for(const flight of view.flights.values())retireDetachedCanopy(flight);view?.flights.clear();}
-  function clear(actor,watermark=false,ownerChanged=false){
-    if(!actor?.remote)return;
-    const view=actor.character?.s3BrellaPresentation;
-    if(view){view.canopy=null;view.naked=0;retireFlights(view);}
-    if(watermark&&actor.net){
-      const n=actor.net,latest=Math.max(n.buf?.at(-1)?.t??-Infinity,n.cur?.t??-Infinity);
-      n.s3BrellaInvalidAt=Math.max(n.s3BrellaInvalidAt??-Infinity,latest);
-      if(ownerChanged){n.s3BrellaInvalidAt=undefined;if(view)view.owner=null;}
-    }
   }
   function updateView(match,actor,dt=0){
     if(!actor?.remote||!actor.character)return;

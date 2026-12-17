@@ -380,7 +380,7 @@ function installBubblerJumpTargets(context) {
   Object.defineProperty(proto, 'superJumpToBubbler', {
     configurable: true, enumerable: false,
     value(target) {
-      if (!this.isLocal || this.remote || typeof this.canSuperJump !== 'function' || !this.canSuperJump()) return false;
+      if ((!this.isLocal && !this.isBot) || this.remote || typeof this.canSuperJump !== 'function' || !this.canSuperJump()) return false;
       const dome = resolveBubblerJumpDome(target, this.team);
       const landing = dome && bubblerLandingPoint(this, dome);
       if (!dome || !landing) return false;

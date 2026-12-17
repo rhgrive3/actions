@@ -288,8 +288,10 @@ export function installRespawnLifecycle(api, profile) {
           const target = spawn.initial && this.isBot ? initialBotTarget(this) : targetFor(this);
           if (target) spawn.target = target;
         }
+        const mapLaunch = !!spawn.mapLaunch;
+        if (mapLaunch) spawn.mapLaunch = false;
         if (!this.intent.fire) spawn.fireArmed = true;
-        const pressed = spawn.fireArmed && this.intent.fire && !this._prevIntent.fire;
+        const pressed = (spawn.fireArmed && this.intent.fire && !this._prevIntent.fire) || mapLaunch;
         // The filmed Turf intro now provides aim time before GO. Its initial
         // spawners launch on the first playing tick (observed reference 578F),
         // without the old extra second. Older/Boss intros retain their delay;
