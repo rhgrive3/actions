@@ -170,6 +170,11 @@ export class RankedWorld {
       : Number.isFinite(_rawLift) && _rawLift > 0
         ? (_rawLift >= 4.0 ? 4.0 : _rawLift >= 3.0 ? 3.0 : _rawLift >= 2.0 ? 2.0 : Math.max(0.36, _rawLift - 0.04))
         : (Number.isFinite(_rawHalf) && _rawHalf > 0 && _rawHalf <= 1.45 ? 0.36 : _s3d.defaultPedestalHeight);
+    this._towerCoreHalfW = _s3d.pedestalHalf * (this._towerHalfWidth / _s3d.outerHalfX);
+    this._towerCoreHalfL = _s3d.pedestalHalf * (this._towerHalfLength / _s3d.outerHalfZ);
+    this.towerGrateBlocks = [];
+    this.towerGrateBlockIds = [];
+    this._towerGrateSpecs = [];
     this._towerDeckTop = 0;
     this._zoneMaterials = [];
     this._zoneBandMaterials = [];
@@ -295,7 +300,7 @@ export class RankedWorld {
     grate.add(grateLines);
     this.tower.add(grate);
     this.towerInkGeometry = new THREE.BufferGeometry();
-    const hw = this._towerHalfWidth, hl = this._towerHalfLength;
+    const hw = this._towerCoreHalfW, hl = this._towerCoreHalfL;
     this.towerInkGeometry.setAttribute('position', new THREE.Float32BufferAttribute([
       hw, 0.009, -hl, -hw, 0.009, -hl, -hw, 0.009, hl, hw, 0.009, hl,
     ], 3));
@@ -440,12 +445,36 @@ export class RankedWorld {
     const level = this.level;
     if (!level || typeof level._addBlock !== 'function' || !Array.isArray(level.blocks) || !Array.isArray(level.hash)) return;
     const point = this._towerPosition(null);
-    const size = [this._towerHalfWidth * 2, 0.24, this._towerHalfLength * 2];
+    const coreW = this._towerCoreHalfW, coreL = this._towerCoreHalfL;
+    const size = [coreW * 2, 0.24, coreL * 2];
     level._addBlock({ kind: 'obox', center: [point[0], point[1] - 0.12, point[2]], size, rotY: 0,
       paint: false, hidden: true, color: '#47454b', tag: 'ranked-tower', grate: false });
     this.towerBlock = level.blocks[level.blocks.length - 1];
     this.towerBlockId = this.towerBlock?.id ?? -1;
     this.towerBlock.faces.fill(-1);
+    const grateW = this._towerHalfWidth - coreW;
+    const grateL = this._towerHalfLength - coreL;
+    this.towerGrateBlocks = [];
+    this.towerGrateBlockIds = [];
+    this._towerGrateSpecs = [];
+    if (grateW > 1e-4 && grateL > 1e-4) {
+      const specs = [
+        { ox: 0, oz: +(coreL + grateL * 0.5), sx: this._towerHalfWidth * 2, sz: grateL },
+        { ox: 0, oz: -(coreL + grateL * 0.5), sx: this._towerHalfWidth * 2, sz: grateL },
+        { ox: +(coreW + grateW * 0.5), oz: 0, sx: grateW, sz: coreL * 2 },
+        { ox: -(coreW + grateW * 0.5), oz: 0, sx: grateW, sz: coreL * 2 },
+      ];
+      for (const spec of specs) {
+        level._addBlock({ kind: 'obox', center: [point[0] + spec.ox, point[1] - 0.12, point[2] + spec.oz],
+          size: [spec.sx, 0.24, spec.sz], rotY: 0, paint: false, hidden: true, color: '#8c959e',
+          tag: 'ranked-tower-grate', grate: true });
+        const gb = level.blocks[level.blocks.length - 1];
+        gb.faces.fill(-1);
+        this.towerGrateBlocks.push(gb);
+        this.towerGrateBlockIds.push(gb.id);
+        this._towerGrateSpecs.push(spec);
+      }
+    }
     const _s3d = SPLATOON3_TOWER_DIMENSIONS;
     const _poleScale = Math.min(1, Math.min(this._towerHalfWidth / _s3d.outerHalfX, this._towerHalfLength / _s3d.outerHalfZ));
     const _poleW = _s3d.poleShaftHalf * 2 * _poleScale;
@@ -468,7 +497,7 @@ export class RankedWorld {
       || !paint.grid || !paint.dead || typeof paint.splat !== 'function' || !paint.texture
       || !Number.isFinite(paint.size) || !Number.isFinite(paint.ppm)) return false;
 
-    const su = this._towerHalfWidth * 2, sv = this._towerHalfLength * 2;
+    const su = this._towerCoreHalfW * 2, sv = this._towerCoreHalfL * 2;
     const pad = Math.max(0, Math.trunc(paint.pad || 0));
     let baseY = Number.isFinite(paint.usedHeight) ? paint.usedHeight : 0;
     if (!Number.isFinite(paint.usedHeight)) {
@@ -634,12 +663,15 @@ export class RankedWorld {
     for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
       const bucket = level.hash[z * level.hw + x];
       if (!bucket.includes(this.towerBlockId)) bucket.push(this.towerBlockId);
+      for (const gid of this.towerGrateBlockIds || []) if (gid >= 0 && !bucket.includes(gid)) bucket.push(gid);
       if (this.towerPoleBlockId >= 0 && !bucket.includes(this.towerPoleBlockId)) bucket.push(this.towerPoleBlockId);
     }
   }
 
   _riderOnBlock(actor) {
-    return actor?.grounded === true && actor?.ground?.hit === true && actor.ground.block === this.towerBlockId;
+    if (actor?.grounded !== true || actor?.ground?.hit !== true) return false;
+    const bid = actor.ground.block;
+    return bid === this.towerBlockId || (this.towerGrateBlockIds?.includes(bid) ?? false);
   }
 
   _inTowerVolume(actor, allowAir = false) {
@@ -742,6 +774,18 @@ export class RankedWorld {
     this.towerBlock.axes[1].set(0, 1, 0);
     this.towerBlock.axes[2].set(sinYaw, 0, cosYaw);
     if (transformChanged) updateBlockBounds(this.towerBlock);
+    for (let i = 0; i < (this.towerGrateBlocks?.length || 0); i++) {
+      const gb = this.towerGrateBlocks[i], spec = this._towerGrateSpecs[i];
+      gb.center.set(
+        this._position.x + this.towerBlock.axes[0].x * spec.ox + this.towerBlock.axes[2].x * spec.oz,
+        this._position.y - 0.12,
+        this._position.z + this.towerBlock.axes[0].z * spec.ox + this.towerBlock.axes[2].z * spec.oz,
+      );
+      gb.axes[0].copy(this.towerBlock.axes[0]);
+      gb.axes[1].copy(this.towerBlock.axes[1]);
+      gb.axes[2].copy(this.towerBlock.axes[2]);
+      if (transformChanged) updateBlockBounds(gb);
+    }
     if (this.towerPoleBlock) {
       this.towerPoleBlock.center.set(this._position.x, this._position.y + (this._towerPoleCenterY ?? SPLATOON3_TOWER_DIMENSIONS.finialTopY * 0.5), this._position.z);
       this.towerPoleBlock.axes[0].copy(this.towerBlock.axes[0]);
@@ -1188,13 +1232,16 @@ export class RankedWorld {
       this.towerPaintReady = false;
     }
     const level = this.level;
-    const removal = [[this.towerPoleBlockId, this.towerPoleBlock], [this.towerBlockId, this.towerBlock]];
+    const grateRemoval = [];
+    for (let i = (this.towerGrateBlocks?.length || 0) - 1; i >= 0; i--) {
+      grateRemoval.push([this.towerGrateBlockIds[i], this.towerGrateBlocks[i]]);
+    }
+    const removal = [[this.towerPoleBlockId, this.towerPoleBlock], ...grateRemoval, [this.towerBlockId, this.towerBlock]];
     const collisionChanged = !!level && removal.some(([id, block]) => block && level.blocks?.[id] === block && block.solid);
     if (level) {
-      const pole = this.towerPoleBlock ? this.towerPoleBlockId : -1, tower = this.towerBlock ? this.towerBlockId : -1;
+      const removeIds = removal.map(([id, block]) => block && Number.isInteger(id) && id >= 0 ? id : -1).filter(id => id >= 0);
       for (const bucket of level.hash || []) {
-        if (Number.isInteger(pole) && pole >= 0) { const at = bucket.indexOf(pole); if (at >= 0) bucket.splice(at, 1); }
-        if (Number.isInteger(tower) && tower >= 0) { const at = bucket.indexOf(tower); if (at >= 0) bucket.splice(at, 1); }
+        for (const id of removeIds) { const at = bucket.indexOf(id); if (at >= 0) bucket.splice(at, 1); }
       }
     }
     if (level) for (const [id, block] of removal) {
