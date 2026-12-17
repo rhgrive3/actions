@@ -2898,11 +2898,15 @@ export function botApplyDualiesCombat(brain, G, a, dt, move, it, dx, dz, dist, r
   if (!inTurret || inRoll) brain._dualiesTurretHoldT = 0;
 
   const rollAvail = dualiesRollAvailable(a);
-  const canNormalRoll = it.fire && brain.dodgeCd <= 0 && a.grounded && rollAvail &&
-    (a.lastDamage < 0.3 || dist < 5.5) && Math.random() < botFrameChance(0.08, safeDt);
-  const canChainRoll = it.fire && a.grounded && inTurret && rollAvail &&
-    a.lastDamage < 0.25 && inkFrac > 0.20 && (brain._dualiesChainCd || 0) <= 0 &&
-    Math.random() < botFrameChance(0.25, safeDt);
+  // Opening slide (Splatoon 3 Splat Dualies): slide once as a visible fight
+  // starts, diagonally in, so the post-slide turret (0 spread, 4F) does the
+  // shooting. A slide costs 20F before the next shot, so no reactive slide
+  // while already trading damage.
+  const hpFracNow = (a.hp ?? 100) / (a.maxHp || 100);
+  const canNormalRoll = it.fire && brain.dodgeCd <= 0 && a.grounded && rollAvail && !inTurret &&
+    enemyVisible && hpFracNow >= 0.7 && dist >= range * 0.45 && dist <= range * 1.0 &&
+    Math.random() < botFrameChance(0.35, safeDt);
+  const canChainRoll = false;
 
   if (canNormalRoll || canChainRoll) {
     const rawSlideDist = rec?.family === 'dualies'
@@ -2915,7 +2919,8 @@ export function botApplyDualiesCombat(brain, G, a, dt, move, it, dx, dz, dist, r
     const sB = scoreDualiesSlideSide(brain, G, a, _dnz * pref, -_dnx * pref, slideDist);
     const chosen = sA >= sB ? (sA > 0 ? pref : 0) : (sB > 0 ? -pref : 0);
     if (chosen !== 0) {
-      move.set(-_dnz * chosen, 0, _dnx * chosen);
+      const inF = dist > range * 0.6 ? 0.7 : 0;
+      move.set(-_dnz * chosen + _dnx * inF, 0, _dnx * chosen + _dnz * inF);
       it.jump = true;
       setCombatLock(brain, LOCK_NO_MOVE_SMOOTHING);
       brain.dodgeCd = 1.4 + Math.random() * 1.6;
