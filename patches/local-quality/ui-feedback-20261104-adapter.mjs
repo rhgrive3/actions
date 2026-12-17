@@ -60,6 +60,8 @@ html body .iw-ui .iw-main.iw-main--tiles.iw-main--tiles .iw-main__menu > :is([da
 }
 html body .iw-ui .iw-main.iw-main--tiles.iw-main--tiles .iw-main__menu > [data-id="online"] .iw-btn__sub { display: none; }
 html body .iw-ui .iw-main.iw-main--tiles.iw-main--tiles .iw-main__menu > [data-id="online"] .iw-btn__live { position: absolute; right: calc(var(--u) * .6); bottom: calc(var(--u) * .45); top: auto; margin: 0; font-size: max(10px, calc(var(--u) * .85)); }
+/* UI review 2026-12-17: at 1280x720 the badge covered the end of the ONLINE label; reserve its row like the touch layout does */
+html body .iw-ui .iw-main.iw-main--tiles.iw-main--tiles .iw-main__menu > [data-id="online"] { padding-bottom: calc(var(--u) * 2); }
 :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-main.iw-main--tiles.iw-main--tiles .iw-main__menu > [data-id="online"] .iw-btn__live { right: 6px; bottom: 4px; padding: 2px 6px; font-size: 10px; }
 :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-main.iw-main--tiles.iw-main--tiles .iw-main__menu > [data-id="online"] { padding-bottom: 18px; }
 html body .iw-ui .iw-main.iw-main--tiles.iw-main--tiles .iw-main__menu > :is([data-id="locker"], [data-id="settings"], [data-id="howto"], [data-id="credits"]) {

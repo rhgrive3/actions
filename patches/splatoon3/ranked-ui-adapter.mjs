@@ -13,13 +13,14 @@ const MODE_STYLE = `
 .iw-mode__hero.is-turf { bottom:4%; gap:4px; }
 .iw-mode__squid { width:clamp(34px,5vw,62px); height:clamp(34px,5vw,62px); }
 .iw-mode__vs { font-size:clamp(18px,2.5vw,31px); }
-.iw-mode__kicker { left:9px; top:9px; font-size:10px; }
+/* UI review 2026-12-17: card labels had 8-10px text; 11px floor (10px on <=560px phones) */
+.iw-mode__kicker { left:9px; top:9px; font-size:11px; }
 .iw-mode__tape { top:calc(44% - 16px); left:8px; max-width:calc(100% - 16px); padding:4px 12px 6px 10px; }
 .iw-mode__tape .iw-display { font-size:clamp(16px,2vw,25px); }
 .iw-mode__blurb { margin:24px 11px 0; font-size:clamp(10px,.95vw,12px); line-height:1.32; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .iw-mode__chips { gap:4px; margin:auto 9px 9px; }
-.iw-mode .iw-chip { padding:4px 6px; font-size:9px; }
-.iw-mode__go { right:8px; bottom:8px; padding:5px 8px; font-size:9px; }
+.iw-mode .iw-chip { padding:4px 7px; font-size:11px; }
+.iw-mode__go { right:8px; bottom:8px; padding:5px 9px; font-size:11px; }
 .iw-mode--zones { --mc:#48ce73; --mc-rgb:72,206,115; --mc-l:#a5ffc0; --mc-d:#17693f; --mc-ink:#102d1c; }
 .iw-mode--tower { --mc:#36b7d8; --mc-rgb:54,183,216; --mc-l:#a5efff; --mc-d:#175777; --mc-ink:#102630; }
 .iw-mode--rainmaker { --mc:#f0b53e; --mc-rgb:240,181,62; --mc-l:#ffe6a4; --mc-d:#80521c; --mc-ink:#30200c; }
@@ -40,7 +41,7 @@ const MODE_STYLE = `
  html.iw-touch .iw-ui .iw-modesel__row, .iw-ui.is-touch .iw-modesel__row, .iw-ui .iw-modesel__row { top:72px; width:calc(100vw - 24px); grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; padding:0 2px 18px; }
  html.iw-touch .iw-ui .iw-mode, .iw-ui.is-touch .iw-mode, .iw-ui .iw-mode { height:clamp(170px,25vh,210px); min-height:0; }
  .iw-mode__art { height:40%; } .iw-mode__tape { top:calc(40% - 13px); } .iw-mode__tape .iw-display { font-size:clamp(15px,4.3vw,20px); }
- .iw-mode__blurb { margin:21px 8px 0; font-size:10px; } .iw-mode__chips { margin:auto 7px 7px; } .iw-mode .iw-chip { font-size:8px; padding:3px 5px; } .iw-mode__go { display:none; }
+ .iw-mode__blurb { margin:21px 8px 0; font-size:10px; } .iw-mode__chips { margin:auto 7px 7px; } .iw-mode .iw-chip { font-size:10px; padding:3px 6px; } .iw-mode__go { display:none; }
  .iw-ui .iw-ranked-result { padding:9px; gap:7px; } .iw-ranked-result__team { padding:8px; }
 }
 @media (max-width:360px) {

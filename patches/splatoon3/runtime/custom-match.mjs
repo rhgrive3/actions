@@ -61,20 +61,42 @@ const LABEL = {
   load: ['Load preset', 'プリセット読込'], none: ['—', '—'], rules: ['Rules (offline only)', 'ルール（オフラインのみ）'],
   ink: ['Ink use', 'インク消費'], damage: ['Damage', 'ダメージ'], speed: ['Move speed', '移動速度'], special: ['Special charge', 'スペシャル増加'],
   squad: ['Boss squad', 'ボス戦の人数'], note: ['Applies to you and every Bot alike.', 'あなたと全Botに同じく適用されます。'],
+  open: ['Edit', 'へんしゅう'], close: ['Close', 'とじる'], standard: ['Standard rules', '標準ルール'], custom: ['Custom rules', 'カスタムルール'],
+  fixed: ['set', '指定'], allRand: ['All random', '全員ランダム'],
 };
 const ja = () => isJa === true;
 const t = key => LABEL[key][ja() ? 1 : 0];
+// Game-UI rows in the menu's own look: every control is a "◀ value ▶" row the
+// menu navigation can reach (data-nav via Menus._bind: arrows / pad left-right
+// adjust, accept steps or runs) and a finger can tap. Native <select>s were not
+// reachable by keyboard or pad (Menus._candidates only walks [data-nav]).
 export const CUSTOM_MATCH_CSS = `
-.s3-custom { display: grid; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.18); font-size: 13px; }
-.s3-custom__h { font-weight: 800; letter-spacing: .04em; }
-.s3-custom__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 10px; }
-.s3-custom label { display: grid; gap: 2px; min-width: 0; }
-.s3-custom label > span { font-size: 11px; opacity: .8; }
-.s3-custom select { width: 100%; min-width: 0; min-height: 30px; font: inherit; color: #fff; background: rgba(12,10,20,.85); border: 1px solid rgba(255,255,255,.3); border-radius: 8px; padding: 2px 6px; }
-.s3-custom__row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.s3-custom button { font: inherit; font-weight: 700; color: #fff; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.3); border-radius: 999px; padding: 4px 12px; min-height: 30px; cursor: pointer; }
-.s3-custom__note { font-size: 11px; opacity: .75; }
+.s3-custom { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; text-align: left; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.14); font-size: 13px; line-height: 1.3; }
+.s3-cm-head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 4px 8px 4px 10px; border-radius: 10px; cursor: pointer; background: rgba(255,255,255,.06); }
+.s3-cm-head__t { font-weight: 800; letter-spacing: .03em; white-space: nowrap; }
+.s3-cm-head__sum { flex: 1; min-width: 0; font-size: 12px; color: #b9c8d7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.s3-cm-head__btn { flex: none; font-size: 12px; font-weight: 800; padding: 3px 10px; border-radius: 999px; background: var(--a, #ff8a14); color: #10170c; }
+.s3-cm-body { display: grid; gap: 4px; }
+.s3-custom:not(.is-open) .s3-cm-body { display: none; }
+.s3-cm-sec { margin: 6px 2px 0; font-size: 12px; font-weight: 800; letter-spacing: .06em; color: #9fb0c2; }
+.s3-cm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 4px 6px; }
+.s3-cm-row { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 2px 4px 2px 10px; border-radius: 10px; background: rgba(8,12,22,.55); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); min-width: 0; }
+.s3-cm-row__label { flex: none; font-size: 12px; color: #c7d2d6; white-space: nowrap; }
+.s3-cm-step { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; }
+.s3-cm-step__val { flex: 1; min-width: 0; text-align: center; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #fff; }
+.s3-cm-step__val.is-default { color: #9fb0c2; font-weight: 600; }
+.s3-cm-step__btn { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border: 0; padding: 0; border-radius: 8px; font: 800 14px/1 inherit; color: #fff; background: rgba(255,255,255,.1); cursor: pointer; }
+.s3-cm-step__btn:hover { background: rgba(255,255,255,.2); }
+.s3-cm-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 4px 6px; }
+.s3-cm-btn { min-height: 36px; padding: 4px 10px; border: 0; border-radius: 10px; font: 700 13px/1.2 inherit; color: #fff; background: rgba(255,255,255,.12); box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); cursor: pointer; }
+.s3-cm-btn:hover { background: rgba(255,255,255,.2); }
+.s3-custom .is-focus { background: rgba(255,255,255,.16); box-shadow: inset 0 0 0 2px var(--a, #ff8a14); }
+.s3-cm-note { margin: 2px 2px 0; font-size: 12px; color: #9fb0c2; }
 .s3-stage-settings .iw-modal__card { max-height: min(92vh, 100%); overflow-y: auto; }
+.s3-stage-settings .iw-ss__match > .s3-custom { grid-column: 1 / -1; }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-ss__left .iw-ss__match:has(> .s3-custom) { flex: 0 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.32) transparent; }
+@media (prefers-reduced-motion: no-preference) { .s3-cm-step__val.is-bump { animation: s3-cm-bump .18s ease-out; } }
+@keyframes s3-cm-bump { from { transform: scale(1.12); } to { transform: none; } }
 `;
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
@@ -82,60 +104,128 @@ function el(tag, props = {}, ...kids) {
   for (const k of kids.flat()) if (k) e.append(k);
   return e;
 }
-function weaponSelect(value, onChange, label) {
-  const s = el('select', { 'aria-label': label });
-  s.append(el('option', { value: '', text: t('random') }));
-  for (const id of WEAPON_ORDER) if (WEAPONS[id]) s.append(el('option', { value: id, text: WEAPONS[id].name }));
-  s.value = value || '';
-  s.addEventListener('change', () => onChange(s.value || null));
-  return s;
+const weaponOptions = () => [[null, t('random')], ...WEAPON_ORDER.filter(id => WEAPONS[id]).map(id => [id, WEAPONS[id].name])];
+const stepOptions = list => list.map(v => [v, `×${v}`]);
+/**
+ * A "label  ‹ value ›" row. `wrap` cycles past the ends (long weapon lists);
+ * otherwise the ends stop (numbers). Returns the row; `ui.bind` hooks it into
+ * the menu navigation when the panel lives in a Menus screen.
+ */
+function stepper({ id, label, options, value, onChange, wrap = false, ui, isDefault = v => v == null }) {
+  let idx = Math.max(0, options.findIndex(o => o[0] === value));
+  const val = el('span', { class: 's3-cm-step__val' });
+  const row = el('div', { class: 's3-cm-row', role: 'group', 'aria-label': label },
+    el('span', { class: 's3-cm-row__label', text: label }));
+  const show = () => {
+    val.textContent = options[idx][1];
+    val.classList.toggle('is-default', isDefault(options[idx][0]));
+  };
+  const set = d => {
+    const n = options.length;
+    const next = wrap ? (idx + d + n) % n : Math.min(n - 1, Math.max(0, idx + d));
+    if (next === idx) { ui?.sfx?.('ui_error'); return false; }
+    idx = next; show(); val.classList.remove('is-bump'); void val.offsetWidth; val.classList.add('is-bump');
+    ui?.sfx?.('ui_toggle');
+    onChange(options[idx][0]);
+    return true;
+  };
+  const arrow = (d, text) => {
+    const b = el('button', { type: 'button', class: 's3-cm-step__btn', 'aria-label': `${label} ${d < 0 ? '−' : '+'}`, text });
+    // Like Menus._bind buttons: no DOM focus, so Enter/Space stay with the menu navigation.
+    b.tabIndex = -1;
+    b.addEventListener('mousedown', e => e.preventDefault());
+    b.addEventListener('click', e => { e.stopPropagation(); ui?.focus?.(row); set(d); });
+    return b;
+  };
+  row.append(el('span', { class: 's3-cm-step' }, arrow(-1, '‹'), val, arrow(1, '›')));
+  show();
+  ui?.bind?.(row, { id: `cm-${id}`, type: 'row', adjust: set, accept: () => set(1), click: false });
+  return row;
 }
-function stepSelect(list, value, onChange, label) {
-  const s = el('select', { 'aria-label': label });
-  for (const v of list) s.append(el('option', { value: String(v), text: `×${v}` }));
-  s.value = String(value);
-  s.addEventListener('change', () => onChange(Number(s.value)));
-  return s;
+function action({ id, label, run, ui }) {
+  const b = el('button', { type: 'button', class: 's3-cm-btn', text: label });
+  if (ui?.bind) ui.bind(b, { id: `cm-${id}`, accept: () => { ui.sfx?.('ui_click'); run(); } });
+  else b.addEventListener('click', run);
+  return b;
 }
-/** Build the panel into the battle-settings match panel. `mode` is the setup mode. */
-export function buildCustomMatchPanel(mode, storage) {
+/** One-line summary for the collapsed header. */
+export function customMatchSummary(cfg, boss) {
+  const slots = [...cfg.allies.slice(0, boss ? Math.max(0, cfg.bossSquad - 1) : 3), ...(boss ? [] : cfg.enemies)];
+  const fixed = slots.filter(Boolean).length;
+  const roster = fixed ? `${t('fixed')} ${fixed}/${slots.length}` : t('allRand');
+  const rules = Object.entries(cfg.mutators).filter(([, v]) => v !== 1).map(([k, v]) => `${t(k)}×${v}`);
+  return [boss ? `${t('squad')} ${cfg.bossSquad}` : null, roster, rules.length ? rules.join('・') : t('standard')].filter(Boolean).join(' / ');
+}
+/**
+ * Build the panel into the battle-settings match panel. `mode` is the setup
+ * mode. `ui` (optional, supplied by installCustomMatchMenus) connects the rows
+ * to the menu: { bind(el, opts), focus(el), focusedId(), sfx(name) }.
+ */
+export function buildCustomMatchPanel(mode, storage, ui = null) {
   if (!globalThis.document) return null;
   if (!document.getElementById('s3-custom-css')) document.head.append(el('style', { id: 's3-custom-css', text: CUSTOM_MATCH_CSS }));
   let cfg = readCustomMatch(storage);
+  let open = false;
   const boss = mode === 'boss';
   const root = el('div', { class: 's3-custom', 'data-custom-match': '' });
-  const save = () => { cfg = writeCustomMatch(cfg, storage); };
+  let sum = null;
+  const save = () => { cfg = writeCustomMatch(cfg, storage); if (sum) sum.textContent = customMatchSummary(cfg, boss); };
   const render = () => {
+    // Re-rendering replaces the rows: put the menu focus back on the same row.
+    const keep = ui?.focusedId?.(root);
     root.textContent = '';
+    root.classList.toggle('is-open', open);
+    sum = el('span', { class: 's3-cm-head__sum', text: customMatchSummary(cfg, boss) });
+    const toggle = () => { open = !open; render(); };
+    const head = el('div', { class: 's3-cm-head', role: 'button', 'aria-expanded': String(open) },
+      el('span', { class: 's3-cm-head__t', text: t('title') }), sum,
+      el('span', { class: 's3-cm-head__btn', text: open ? t('close') : t('open') }));
+    if (ui?.bind) ui.bind(head, { id: 'cm-head', type: 'row', accept: () => { ui.sfx?.('ui_click'); toggle(); } });
+    else head.addEventListener('click', toggle);
     const allyCount = boss ? Math.max(0, cfg.bossSquad - 1) : 3;
-    const allies = cfg.allies.slice(0, allyCount).map((id, i) => el('label', {}, el('span', { text: `${t('allies')} ${i + 1}` }),
-      weaponSelect(id, v => { cfg.allies[i] = v; save(); }, `${t('allies')} ${i + 1}`)));
-    const enemies = boss ? [] : cfg.enemies.map((id, i) => el('label', {}, el('span', { text: `${t('enemies')} ${i + 1}` }),
-      weaponSelect(id, v => { cfg.enemies[i] = v; save(); }, `${t('enemies')} ${i + 1}`)));
-    const presetSel = el('select', { 'aria-label': t('load') });
-    presetSel.append(el('option', { value: '', text: t('load') }));
-    for (const p of cfg.presets) presetSel.append(el('option', { value: p.name, text: p.name }));
-    presetSel.addEventListener('change', () => { if (presetSel.value) { cfg = loadPreset(cfg, presetSel.value); save(); render(); } });
-    const allRandom = el('button', { type: 'button', text: t('allRandom') });
-    allRandom.addEventListener('click', () => { cfg.allies = cfg.allies.map(() => null); cfg.enemies = cfg.enemies.map(() => null); save(); render(); });
-    const savePresetBtn = el('button', { type: 'button', text: t('save') });
-    savePresetBtn.addEventListener('click', () => { cfg = savePreset(cfg, `${ja() ? 'プリセット' : 'Preset'} ${cfg.presets.length % MAX_PRESETS + 1}`); save(); render(); });
-    const rules = ['ink', 'damage', 'speed', 'special'].map(key => el('label', {}, el('span', { text: t(key) }),
-      stepSelect(MUTATOR_STEPS[key], cfg.mutators[key], v => { cfg.mutators[key] = v; save(); }, t(key))));
-    const squad = boss ? el('label', {}, el('span', { text: t('squad') }),
-      stepSelect([1, 2, 3, 4, 5, 6, 7, 8], cfg.bossSquad, v => { cfg.bossSquad = v; save(); render(); }, t('squad'))) : null;
-    if (squad) squad.querySelectorAll('option').forEach(o => { o.textContent = o.value; });
-    root.append(
-      el('div', { class: 's3-custom__h', text: t('title') }),
-      squad ? el('div', { class: 's3-custom__grid' }, squad) : null,
-      el('div', { class: 's3-custom__grid' }, allies, enemies),
-      el('div', { class: 's3-custom__row' }, allRandom, savePresetBtn, presetSel),
-      el('div', { class: 's3-custom__h', text: t('rules') }),
-      el('div', { class: 's3-custom__grid' }, rules),
-      el('div', { class: 's3-custom__note', text: t('note') }));
+    const allies = cfg.allies.slice(0, allyCount).map((id, i) => stepper({ id: `ally${i}`, label: `${t('allies')} ${i + 1}`,
+      options: weaponOptions(), value: id, wrap: true, ui, onChange: v => { cfg.allies[i] = v; save(); } }));
+    const enemies = boss ? [] : cfg.enemies.map((id, i) => stepper({ id: `enemy${i}`, label: `${t('enemies')} ${i + 1}`,
+      options: weaponOptions(), value: id, wrap: true, ui, onChange: v => { cfg.enemies[i] = v; save(); } }));
+    const squad = boss ? stepper({ id: 'squad', label: t('squad'), options: [1, 2, 3, 4, 5, 6, 7, 8].map(v => [v, String(v)]),
+      value: cfg.bossSquad, ui, isDefault: () => false, onChange: v => { cfg.bossSquad = v; save(); render(); } }) : null;
+    const rules = ['ink', 'damage', 'speed', 'special'].map(key => stepper({ id: key, label: t(key), options: stepOptions(MUTATOR_STEPS[key]),
+      value: cfg.mutators[key], ui, isDefault: v => v === 1, onChange: v => { cfg.mutators[key] = v; save(); } }));
+    let presetPick = cfg.presets[0]?.name ?? null;
+    const preset = cfg.presets.length ? stepper({ id: 'preset', label: t('load'), options: cfg.presets.map(p => [p.name, p.name]),
+      value: presetPick, ui, isDefault: () => false, onChange: v => { presetPick = v; } }) : null;
+    const loadBtn = preset ? action({ id: 'preset-load', label: t('load'), ui, run: () => { cfg = loadPreset(cfg, presetPick); save(); render(); } }) : null;
+    const actions = el('div', { class: 's3-cm-actions' },
+      action({ id: 'all-random', label: t('allRandom'), ui, run: () => { cfg.allies = cfg.allies.map(() => null); cfg.enemies = cfg.enemies.map(() => null); save(); render(); } }),
+      action({ id: 'preset-save', label: t('save'), ui, run: () => { cfg = savePreset(cfg, `${ja() ? 'プリセット' : 'Preset'} ${cfg.presets.length % MAX_PRESETS + 1}`); save(); render(); } }),
+      loadBtn);
+    const body = el('div', { class: 's3-cm-body' },
+      squad,
+      el('div', { class: 's3-cm-sec', text: `${t('allies')} / ${t('enemies')}` }),
+      el('div', { class: 's3-cm-grid' }, allies, enemies),
+      preset, actions,
+      el('div', { class: 's3-cm-sec', text: t('rules') }),
+      el('div', { class: 's3-cm-grid' }, rules),
+      el('div', { class: 's3-cm-note', text: t('note') }));
+    // Element.append stringifies null into a visible "null" text node; every
+    // child here is an element (regression: custom-match.test.mjs
+    // "setup panel never renders an absent row as the text \"null\"").
+    root.append(head, body);
+    if (keep) { const again = root.querySelector(`[data-id="${keep}"]`) || head; ui.focus(again); }
   };
   render();
   return root;
+}
+/** Scroll `item` into view inside its nearest scrolling ancestor below `stop` (no page/fixed-layer scrolling). */
+function keepVisible(item, stop) {
+  for (let box = item.parentElement; box && box !== stop; box = box.parentElement) {
+    const cs = getComputedStyle(box);
+    if (!/(auto|scroll)/.test(cs.overflowY) || box.scrollHeight <= box.clientHeight) continue;
+    const r = item.getBoundingClientRect(), b = box.getBoundingClientRect(), pad = 8;
+    if (r.top < b.top + pad) box.scrollTop -= b.top + pad - r.top;
+    else if (r.bottom > b.bottom - pad) box.scrollTop += r.bottom - (b.bottom - pad);
+    return;
+  }
 }
 export function installCustomMatchMenus(Menus) {
   const P = Menus?.prototype, setup = P?._scr_setup;
@@ -146,8 +236,47 @@ export function installCustomMatchMenus(Menus) {
     const panel = scr?.el?.querySelector?.('.iw-ss__match');
     const mode = this._setup?.mode;
     if (panel && !panel.querySelector('[data-custom-match]') && mode !== 'range') {
-      const custom = buildCustomMatchPanel(mode);
-      if (custom) panel.append(custom);
+      const menus = this;
+      const ui = {
+        bind: (node, opts) => menus._bind(node, opts),
+        focus: node => menus._setFocus(node),
+        focusedId: root => (menus._focus && root.contains(menus._focus) ? menus._focus.dataset.id : null),
+        sfx: name => menus._sfx?.(name),
+      };
+      const custom = buildCustomMatchPanel(mode, undefined, ui);
+      if (custom) {
+        panel.append(custom);
+        const prevFocus = scr.onFocus;
+        scr.onFocus = function (f) {
+          if (f && panel.contains(f)) keepVisible(f, scr.el);
+          return prevFocus ? prevFocus.call(this, f) : undefined;
+        };
+        // The setup screen walks an explicit focus graph (MATCH LENGTH -> START).
+        // Thread the panel into it: LENGTH -> panel header, top row -> LENGTH,
+        // bottom row -> START. Inside the panel left/right adjust and the menu's
+        // spatial search handle the grid.
+        const prevNav = scr.onNav;
+        const byId = id => scr.el.querySelector(`[data-id="${id}"]`);
+        scr.onNav = function (dir) {
+          const f = menus._focus;
+          if (f && dir === 'down' && f.dataset.id === 'length') {
+            const head = custom.querySelector('[data-id="cm-head"]');
+            if (head) { menus._moveFocus(head, dir); return true; }
+          }
+          if (f && dir === 'down' && f.dataset.id === 'cm-head') {
+            const first = [...custom.querySelectorAll('.s3-cm-body [data-nav]')].find(e => e.offsetParent !== null);
+            if (first) { menus._moveFocus(first, dir); return true; }
+          }
+          if (f && custom.contains(f) && (dir === 'up' || dir === 'down')) {
+            const fr = f.getBoundingClientRect();
+            const rows = [...custom.querySelectorAll('[data-nav]')].filter(e => e !== f && e.offsetParent !== null).map(e => e.getBoundingClientRect());
+            const more = dir === 'down' ? rows.some(r => r.top >= fr.bottom - 2) : rows.some(r => r.bottom <= fr.top + 2);
+            const target = more ? null : byId(dir === 'down' ? 'start' : 'length');
+            if (target) { menus._moveFocus(target, dir); return true; }
+          }
+          return prevNav ? prevNav.call(this, dir) : false;
+        };
+      }
     }
     return scr;
   };

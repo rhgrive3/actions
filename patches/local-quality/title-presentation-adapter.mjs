@@ -127,7 +127,7 @@ const TITLE_CSS = `
   transition: background-color .16s, border-color .16s, transform .16s;
 }
 .iw-launch__start-label { font-size: clamp(20px, 1.7vw, 25px); line-height: 1.2; font-weight: 800; letter-spacing: .12em; transform: skewX(7deg); }
-.iw-launch__start-meta { margin-left: auto; padding-left: 12px; font-size: 8px; line-height: 1.5; font-weight: 700; letter-spacing: .08em; transform: skewX(7deg); }
+.iw-launch__start-meta { margin-left: auto; padding-left: 12px; font-size: 11px; line-height: 1.5; font-weight: 700; letter-spacing: .08em; transform: skewX(7deg); }
 .iw-launch__start-arrow { display: block; width: 27px; height: 22px; flex: 0 0 27px; margin-left: 17px; transform: skewX(7deg); transition: translate .18s; }
 .iw-launch__start-arrow svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linejoin: miter; }
 .iw-launch__start:focus-visible { outline: 3px solid var(--launch-white); outline-offset: 5px; }
@@ -162,7 +162,7 @@ const TITLE_CSS = `
   .iw-launch__tagline { margin-top: 20px; font-size: 13px; letter-spacing: .08em; }
   .iw-launch__action { margin-top: 38px; width: 100%; max-width: 410px; }
   .iw-launch__start { min-height: 64px; }
-  .iw-launch__start-meta { font-size: 8px; }
+  .iw-launch__start-meta { font-size: 11px; }
   .iw-launch__input { margin-top: 16px; font-size: 11px; }
   .iw-launch__field-lines::before { top: 12%; right: -14%; width: 72%; height: 36%; }
   .iw-launch__field-lines i:first-child { left: 78%; top: -11%; height: 23%; width: 8px; }
@@ -185,7 +185,7 @@ const TITLE_CSS = `
   .iw-launch__action { width: 290px; max-width: 100%; margin-top: 22px; }
   .iw-launch__start { min-height: 48px; padding: 10px 17px; }
   .iw-launch__start-label { font-size: 18px; }
-  .iw-launch__start-meta { font-size: 7px; }
+  .iw-launch__start-meta { font-size: 10px; }
   .iw-launch__start-arrow { width: 22px; height: 18px; flex-basis: 22px; margin-left: 12px; }
   .iw-launch__input { margin-top: 9px; font-size: 10px; }
   .iw-launch__input-icon { width: 15px; height: 15px; flex-basis: 15px; }

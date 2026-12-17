@@ -98,3 +98,102 @@ test('insights: exact shot attribution, landed attacks never exceed attacks, rem
   assert.deepEqual(cells.slice(2), ['2', '1', '3', '413', '3', '33%', '2', '110', '1', '1']);
   assert.deepEqual(detailCells(data.players[1]).slice(6, 11), ['—', '—', '—', '—', '—']);
 });
+
+// ---- setup panel (DOM). The production module is linked against stub
+// dependencies; the fake DOM follows the DOM spec where it matters here:
+// Element.append turns a non-Node argument into a Text node (String(arg)).
+async function loadPanel() {
+  const vm = await import('node:vm');
+  const fs = await import('node:fs');
+  if (typeof vm.SourceTextModule !== 'function') assert.fail('run with --experimental-vm-modules (patch suite default)');
+  class FakeNode {
+    constructor(tag) { this.tagName = tag; this.childNodes = []; this.attrs = {}; this.listeners = {}; this.dataset = {}; const cls = new Set();
+      this.classList = { add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c), toggle: (c, on = !cls.has(c)) => (on ? cls.add(c) : cls.delete(c), on) }; }
+    get offsetWidth() { return 1; }
+    append(...xs) { for (const x of xs) this.childNodes.push(x instanceof FakeNode ? x : new FakeText(String(x))); }
+    get textContent() { return this.childNodes.map(c => c.textContent).join(''); }
+    set textContent(v) { this.childNodes = v === '' ? [] : [new FakeText(String(v))]; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+    click() { for (const fn of this.listeners.click || []) fn({ stopPropagation() {}, preventDefault() {} }); }
+    all() { const out = []; const walk = n => { for (const c of n.childNodes) { out.push(c); walk(c); } }; walk(this); return out; }
+    contains(n) { return n === this || this.all().includes(n); }
+    querySelector(sel) { const m = /^\[data-id="(.+)"\]$/.exec(sel); return m ? this.all().find(n => n.dataset?.id === m[1]) ?? null : null; }
+    hasClass(c) { return (this.attrs.class || this.className || '').split(/\s+/).includes(c) || this.classList.contains(c); }
+  }
+  class FakeText extends FakeNode { constructor(s) { super('#text'); this.data = s; } get textContent() { return this.data; } }
+  const url = new URL('../runtime/custom-match.mjs', import.meta.url);
+  const rules = await import('../runtime/custom-match-rules.mjs');
+  const stubs = {
+    '../../../src/core/ctx.js': { G: {} },
+    '../../../src/config.js': { WEAPONS: { shooter: { name: 'Shooter' }, roller: { name: 'Roller' } }, WEAPON_ORDER: ['shooter', 'roller'] },
+    './gear.mjs': { addGearFinalizer() {} },
+    '../../../src/i18n.js': { isJa: true },
+    './custom-match-rules.mjs': rules,
+  };
+  const mod = new vm.SourceTextModule(fs.readFileSync(url, 'utf8'), { identifier: url.href });
+  await mod.link(spec => {
+    const ns = stubs[spec];
+    if (!ns) throw Error(`unexpected import ${spec}`);
+    const names = Object.keys(ns);
+    return new vm.SyntheticModule(names, function () { for (const n of names) this.setExport(n, ns[n]); });
+  });
+  await mod.evaluate();
+  return { panel: mod.namespace, FakeNode, FakeText, rules };
+}
+async function withFakeDocument(fn) {
+  const prev = globalThis.document;
+  const env = await loadPanel();
+  globalThis.document = { createElement: t => new env.FakeNode(t), getElementById: () => null, head: new env.FakeNode('head') };
+  try { return await fn(env); } finally { if (prev === undefined) delete globalThis.document; else globalThis.document = prev; }
+}
+// Records what the panel hands to Menus._bind, like the real menu does.
+function recordingUi() {
+  const binds = new Map();
+  const ui = { binds, focused: null,
+    bind(node, opts) { node.dataset.nav = opts.type || 'button'; if (opts.id) node.dataset.id = opts.id; binds.set(node, opts); return node; },
+    focus(node) { ui.focused = node; }, focusedId: root => (ui.focused && root.contains(ui.focused) ? ui.focused.dataset.id : null), sfx() {} };
+  return ui;
+}
+
+// Regression (INKWAVE UI review 2026-12-17): the battle-settings panel showed a
+// literal "null" under "Bot編成・ルール" outside Boss Battles: the absent
+// Boss-squad row (null) went straight to Element.append. Expected: no bare
+// text node and no "null" anywhere in the panel, open or closed.
+test('setup panel never renders an absent row as the text "null"', () => withFakeDocument(({ panel, FakeText }) => {
+  for (const mode of ['turf', 'boss']) {
+    const ui = recordingUi();
+    const root = panel.buildCustomMatchPanel(mode, store(), ui);
+    for (const open of [false, true]) {
+      if (open) ui.binds.get(root.querySelector('[data-id="cm-head"]')).accept('key');
+      assert.deepEqual(root.childNodes.filter(c => c instanceof FakeText).map(c => c.data), [], `${mode}: no bare text nodes at panel level`);
+      assert.ok(!root.textContent.includes('null'), `${mode} open=${open}: panel text has no "null"`);
+    }
+  }
+}));
+
+// Regression (INKWAVE UI review 2026-12-17): the roster / rule controls were
+// native <select>s without data-nav, so Menus._candidates never offered them and
+// they could not be reached with the keyboard or a pad. Expected: every control
+// is bound to the menu navigation and left/right (adjust) changes and saves.
+test('setup panel controls are menu-navigable and adjust saves the setting', () => withFakeDocument(({ panel, rules }) => {
+  const s = store(), ui = recordingUi();
+  const root = panel.buildCustomMatchPanel('turf', s, ui);
+  const head = root.querySelector('[data-id="cm-head"]');
+  assert.ok(ui.binds.has(head), 'collapsed header is reachable');
+  ui.focus(head); ui.binds.get(head).accept('key');
+  assert.equal(ui.focused?.dataset.id, 'cm-head', 'focus stays on the header after it re-renders');
+  const controls = root.all().filter(n => n.tagName !== '#text' && /\bs3-cm-(row|btn|head)\b/.test(n.attrs.class || n.className || ''));
+  assert.equal(controls.length, 1 + 7 + 4 + 2, 'header, 7 Bot slots, 4 rules, 2 actions');
+  for (const c of controls) assert.ok(ui.binds.has(c) && c.dataset.nav, `bound: ${c.dataset.id ?? c.attrs.class}`);
+  const ally = root.querySelector('[data-id="cm-ally0"]');
+  ui.binds.get(ally).adjust(1);
+  assert.equal(rules.readCustomMatch(s).allies[0], 'shooter', 'right on Random picks the first weapon');
+  ui.binds.get(ally).adjust(-1);
+  assert.equal(rules.readCustomMatch(s).allies[0], null, 'left goes back to Random');
+  const dmg = root.querySelector('[data-id="cm-damage"]');
+  const before = rules.readCustomMatch(s).mutators.damage;
+  ui.binds.get(dmg).adjust(1);
+  assert.ok(rules.readCustomMatch(s).mutators.damage > before, 'damage rule steps up');
+  assert.match(panel.customMatchSummary(rules.readCustomMatch(s), false), /ダメージ×/, 'summary names the changed rule');
+}));
