@@ -1278,3 +1278,48 @@ test('Tri-Stringer short mid-range draw (~13.4m vs squid) keeps early 0.85 previ
   assert.ok(aim && (aim.wantPitch - idealPitchSquid) > 0.015,
     `expected early 0.85-preview arc > 0.015 rad at 13.4m short draw, got ${aim ? (aim.wantPitch - idealPitchSquid) : null}`);
 });
+
+test('Tri-Stringer compensated release preserves firing-hysteresis aimTol against close strafing targets', () => {
+  const w = makeTriStringerWeapon();
+  const dist = 8.0;
+  // At 8m with latVel = 2.0 m/s, leadYawOff ~= +0.0115 rad so aimYaw = -0.125 yields
+  // compensated error ~= 0.1365 rad: above releaseTol (~0.113 rad) but inside firing aimTol (~0.165 rad).
+  const firingAimTol = Math.max(0.05, Math.atan2(0.55, dist)) * 2.4;
+  const idleAimTol = Math.max(0.05, Math.atan2(0.55, dist)) * 1.5;
+
+  const actorFiring = {
+    id: 73, team: 0, weapon: w, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 9 / 72, cooldown: 0 },
+  };
+  const brainFiring = {
+    react: 0, aimYaw: -0.125, aimPitch: 0,
+    target: { form: 'human', vel: { x: 2.0, z: 0 } },
+    _perception: { visible: true, muzzleClear: true, pos: { x: 0, y: 0, z: dist } },
+  };
+  const aimOut = applyStringerCombat(brainFiring, {}, actorFiring, 1 / 60, makeMove(), {
+    family: 'stringer', dist, range: 25, dx: 0, dz: dist,
+    enemyVisible: true, aimed: true, aimTol: firingAimTol, off: 0.125, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(aimOut && aimOut.wantYaw > 1e-4, 'lateral lead offset is active');
+  assert.equal(actorFiring.intent.fire, false, 'releases 9F tap immediately when compensated error is within firing aimTol');
+
+  // Control: when aimTol is narrower (not yet firing) and compensated error exceeds both aimTol and releaseTol, holds.
+  const actorIdle = {
+    id: 73, team: 0, weapon: w, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 9 / 72, cooldown: 0 },
+  };
+  const brainIdle = {
+    react: 0, aimYaw: -0.125, aimPitch: 0,
+    target: { form: 'human', vel: { x: 2.0, z: 0 } },
+    _perception: { visible: true, muzzleClear: true, pos: { x: 0, y: 0, z: dist } },
+  };
+  applyStringerCombat(brainIdle, {}, actorIdle, 1 / 60, makeMove(), {
+    family: 'stringer', dist, range: 25, dx: 0, dz: dist,
+    enemyVisible: true, aimed: false, aimTol: idleAimTol, off: 0.125, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(actorIdle.intent.fire, true, 'holds draw when compensated error exceeds both idle aimTol and releaseTol');
+});

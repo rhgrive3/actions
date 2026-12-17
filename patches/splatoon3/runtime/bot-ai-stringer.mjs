@@ -973,7 +973,8 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     const releaseOff = useCompAimOff
       ? Math.hypot(wrapAngle(brain.aimYaw - (ctx.idealYaw + leadYawOff)), brain.aimPitch - (ctx.idealPitch + arcPitch))
       : off;
-    const releaseAimed = useCompAimOff ? (releaseOff <= releaseTol) : aimed;
+    const aimTol = Number.isFinite(ctx.aimTol) && ctx.aimTol > 0 ? ctx.aimTol : releaseTol;
+    const releaseAimed = useCompAimOff ? (releaseOff < aimTol) : aimed;
     const pressureTrim = (closingSpeed > 1.8 || latSpeed > 2.6) ? 0.11 : 0;
     const maxHoldT = archetype === 'explosion'
       ? clamp(0.22 + holdNoise * 0.025 - pressureTrim * 0.35, 0.16, 0.25)
