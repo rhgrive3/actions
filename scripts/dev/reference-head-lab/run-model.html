@@ -24,7 +24,11 @@ scene.add(new THREE.HemisphereLight(0xfffaff,0xffede0,1.6));
 const sun=new THREE.DirectionalLight(0xfff7f4,2.2);sun.position.set(-2,3,3);scene.add(sun);
 const rim=new THREE.DirectionalLight(0xd7deff,1.2);rim.position.set(2,2,-4);scene.add(rim);
 const previous=actor.meshes.skin.geometry;
-const m=await mountInkWaveModel(actor,{THREE,BONE_INDEX,style,length:Number(p.get('length')??.5),axisMm:Number(p.get('axis')??19)});
+if(p.has('tier'))actor.setLod(p.get('tier'));
+const assets=await fetch('./asset-manifest.json',{cache:'no-store'}).then(r=>r.ok?r.json():{}).catch(()=>({}));
+const m=await mountInkWaveModel(actor,{THREE,BONE_INDEX,style,length:Number(p.get('length')??.5),axisMm:Number(p.get('axis')??19),batch:p.get('batch')!=='0',faceNormals:p.get('normal')!=='0'&&Object.hasOwn(assets,'data/face-normal.png'),
+ faceSurfaces:p.get('surface')!=='0'&&Object.hasOwn(assets,'data/face-roughness.png')&&Object.hasOwn(assets,'data/face-ao.png'),
+ detailPolicy:p.get('detail')==='uncapped'?'uncapped':'medium'});
 const target=HEAD_C.clone();target.y-=.025;
 window.pose=(ang=0,kind='neutral')=>{
  actor.face.open=kind==='open'?.8:0;actor.face.smile=kind==='smile'?1:0;actor.face.blinkR=kind==='wink'?1:0;actor.face.blinkL=0;
@@ -37,9 +41,13 @@ window.pose=(ang=0,kind='neutral')=>{
  renderer.render(scene,camera);
  return {state:m.readState(),calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,webgl2:renderer.getContext() instanceof WebGL2RenderingContext,png:renderer.domElement.toDataURL('image/png').split(',')[1]};
 };
+window.setFaceNormalStrength=m.setFaceNormalStrength;
+window.setFaceSurfaceMaps=m.setFaceSurfaceMaps;
+window.actor=actor;
+window.lodModel=m;
 window.checkRuntime=()=>{
  for(let i=0;i<15;i++)actor.update(1/60);
- if(m.group.parent!==actor.bones.head||actor.meshes.skin.visible||actor.lodTier!=='hero')throw Error('mount lost during updates');
+ if(m.group.parent!==actor.bones.head||actor.meshes.skin.visible)throw Error('mount lost during updates');
  actor.form='squid';m.update();if(m.group.visible||m.neck.visible)throw Error('kid head visible in squid form');
  actor.form='kid';m.update();if(!m.group.visible)throw Error('did not restore kid form');
  if(m.head!==actor.bones.head)throw Error('invalid anchor');
