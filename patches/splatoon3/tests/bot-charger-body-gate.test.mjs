@@ -53,3 +53,45 @@ test('body gate: the old 0.032 rad floor no longer releases a near miss; the wai
   applyChargerCombat({ seeTimer: 2, react: 0, strafeS: 0.5, aimYaw: 0.01, aimPitch: 0, target: { form: 'kid' } }, {}, onBody, 1 / 60, makeMove(), ctxAt(20));
   assert.equal(onBody.intent.fire, false);
 });
+
+test('body gate: bamboozler (2-shot) bypasses the 0.9s lethal wait and uses its fast maxHold cadence', () => {
+  const actor = chargerActor();
+  actor.weapon = { ...actor.weapon, id: 's3-charger-light', sourceMainActor: 'WeaponChargerLight', chargeTime: 0.33, rangeMax: 19.56 };
+  const brain = { seeTimer: 2, react: 0, strafeS: 0.5, aimYaw: 0.03, aimPitch: 0, target: { form: 'kid' } };
+  let t = 0;
+  while (actor.intent.fire && t < 1.0) {
+    applyChargerCombat(brain, {}, actor, 1 / 60, makeMove(), { ...ctxAt(14), range: 19.56, off: 0.04 });
+    t += 1 / 60;
+  }
+  assert.equal(actor.intent.fire, false, 'bamboozler releases well before 0.9s lethal wait');
+  assert.ok(t < 0.5, `expected fast bamboozler release (<0.5s), got ${t.toFixed(2)}s`);
+});
+
+test('body gate: close-range lethal hold caps wait below 0.9s so rushed chargers do not stall', () => {
+  const actor = chargerActor();
+  actor.weapon = { ...actor.weapon, id: 's3-charger-normalscope', sourceMainActor: 'WeaponChargerNormalScope', scoped: true, rangeMax: 26.04 };
+  // dist=7.5 < closeDist(10.5), charge=1.0 -> fullCharge at close range
+  const brain = { seeTimer: 2, react: 0, strafeS: 0.5, aimYaw: 0.12, aimPitch: 0, target: { form: 'kid' } };
+  let t = 0;
+  while (actor.intent.fire && t < 1.0) {
+    applyChargerCombat(brain, {}, actor, 1 / 60, makeMove(), { ...ctxAt(7.5), range: 26.04, off: 0.12 });
+    t += 1 / 60;
+  }
+  assert.equal(actor.intent.fire, false, 'releases at close-range wait cap');
+  assert.ok(t < CHARGER_BODY_GATE_MAX_WAIT - 0.15, `expected close-range cap <0.75s, got ${t.toFixed(2)}s`);
+});
+
+test('body gate: goo tuber (keeper) does not deadlock when aim stays outside tightTol * 2.2', () => {
+  const actor = chargerActor();
+  actor.weapon = { ...actor.weapon, id: 's3-charger-keeper', sourceMainActor: 'WeaponChargerKeeper', chargeTime: 1.25, rangeMax: 20.0 };
+  actor.weaponRunner = { charging: true, charge: 0.80, cooldown: 0 };
+  // off=0.20 > tightTol*2.2 (~0.07): previously keeper had no force-release fallback
+  const brain = { seeTimer: 2, react: 0, strafeS: 0.5, aimYaw: 0.20, aimPitch: 0, target: { form: 'kid' } };
+  let t = 0;
+  while (actor.intent.fire && t < 2.0) {
+    applyChargerCombat(brain, {}, actor, 1 / 60, makeMove(), { ...ctxAt(14), range: 20.0, off: 0.20 });
+    t += 1 / 60;
+  }
+  assert.equal(actor.intent.fire, false, 'keeper force-releases after waitCap + 0.3s instead of deadlocking');
+  assert.ok(t >= CHARGER_BODY_GATE_MAX_WAIT + 0.3 - 1e-6 && t < 1.3, `expected ~1.2s release, got ${t.toFixed(2)}s`);
+});

@@ -2280,14 +2280,20 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       } else {
         // Hold briefly until aim ray converges cleanly onto target, then release
         brain._weakChargeHold = (brain._weakChargeHold || 0) + safeDt;
-        const bodyGate = targetCharge >= CHARGER_BODY_GATE_MIN_CHARGE;
+        // Bamboozler (85-dmg 2-shot, 0.33s charge) is not a lethal 1-shot charger;
+        // keep its fast maxHold cadence instead of holding up to 0.9s on the body gate.
+        const bodyGate = targetCharge >= CHARGER_BODY_GATE_MIN_CHARGE && archetype !== 'bamboo';
         let releaseNow;
         if (bodyGate) {
-          // Lethal charge: release on the body, else after the wait cap fall back to the old rule.
-          const capped = brain._weakChargeHold >= CHARGER_BODY_GATE_MAX_WAIT;
+          // Lethal charge: release on the body, else after a distance-aware wait cap fall back.
+          const waitCap = dist < tuning.closeDist
+            ? Math.min(CHARGER_BODY_GATE_MAX_WAIT, maxHold * 2.0)
+            : CHARGER_BODY_GATE_MAX_WAIT;
+          const capped = brain._weakChargeHold >= waitCap;
+          const forceBodyRelease = (isTarget6 || archetype === 'keeper') && brain._weakChargeHold >= waitCap + 0.3;
           releaseNow = chargerShotFitsBody(brain, actor, ctx, dist) ||
             (capped && off <= tightTol * 2.2) ||
-            (isTarget6 && brain._weakChargeHold >= CHARGER_BODY_GATE_MAX_WAIT + 0.3);
+            forceBodyRelease;
         } else {
           const forceHoldRelease = isTarget6 && brain._weakChargeHold >= maxHold * 1.35;
           releaseNow = off <= tightTol || (brain._weakChargeHold >= maxHold && off <= tightTol * 2.2) || forceHoldRelease;
