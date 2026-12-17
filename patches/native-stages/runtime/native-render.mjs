@@ -1051,13 +1051,13 @@ function splitUnderlayIndices(ib,mask){
 export function nativeDisplay(data,textures,quality,options={}){return consumeNativeWork(nativeDisplaySteps(data,textures,quality,options));}
 nativeDisplay.optimizationAdmitted=nativeRenderOptimizationAdmitted;
 nativeDisplay.create=(data,textures,quality,options)=>consumeNativeWorkAsync(nativeDisplaySteps(data,textures,quality,options),options);
-function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
+function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=false}={}){
  let liveTextures=textures;
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],bgShadowMeshes=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
  const aliasOpaque=optimization||quality==='low';
  const baseMinCullTris=quality==='low'?2048:512;
- const batchTriLimit=quality==='low'?4096*3:512*3;
+ const batchIndexLimit=quality==='low'?4096*3:512*3;
  const occlusion=nativePerfExperiment('occlusion'),cacheOrder=nativePerfExperiment('cache');
  const bakedDedup=m.geometry?.bakedDedup===true,dedupOpaque=!!m.id&&!bakedDedup&&!nativePerfDisabled('native-dedup')&&!nativePerfDisabled('eeltail-dedup'),dedupAlpha=!!m.id&&!bakedDedup&&!nativePerfDisabled('native-dedup-alpha')&&!nativePerfDisabled('eeltail-dedup-alpha');
  const metrics=group.userData.nativePerfMetrics={occlusion,cacheOrder,dedupOpaque,dedupAlpha,dedupRemovedTriangles:0,dedupOpaqueRemoved:0,dedupAlphaRemoved:0,dedupMeshesTouched:0,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
@@ -1120,14 +1120,14 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
   const useLowLambert=()=>lowModeState.active&&!mat.normalMap&&!mat.roughnessMap&&mat.metalness===0;
   const roughSpecular=()=>mat.roughness>=.7&&!mat.roughnessMap&&mat.metalness===0;
   const syncChannelProgram=()=>{
-    const low=useLowLambert();
     mat.onBeforeCompile=shader=>{
+     const low=useLowLambert();
      specializeNativeSourceAmbient(shader,low?false:roughSpecular(),true);
      if(low)specializeNativeSourceLowLambert(shader);
      if(mat.alphaMap&&channels.opacity==='r')shader.fragmentShader=shader.fragmentShader.replace('#include <alphamap_fragment>',THREE.ShaderChunk.alphamap_fragment.replace('.g;','.r;'));
      if(mat.roughnessMap&&channels.rough==='r')shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',THREE.ShaderChunk.roughnessmap_fragment.replace('texelRoughness.g','max(texelRoughness.r, 0.55)'));
     };
-    mat.customProgramCacheKey=()=>low
+    mat.customProgramCacheKey=()=>useLowLambert()
      ?`native-ambient-low-v1-${mat.alphaMap&&channels.opacity==='r'?'r':'g'}`
      :`native-ambient-v5-${roughSpecular()?1:0}-${mat.alphaMap&&channels.opacity==='r'?'r':'g'}-${mat.roughnessMap&&channels.rough==='r'?'r':'g'}`;
   };
@@ -1144,7 +1144,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
   if(!o.active)continue;const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
   const vb=new Float32Array(vertices.buffer,vertices.byteOffset+o.vo*32,o.vc*8);
   const allIndices=new Uint32Array(indices.buffer,indices.byteOffset+o.io*4,o.ic),underMask=o.inkUnderlayMask;
-  const batchable=!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated&&o.ic<batchTriLimit&&o.vc<65535;
+  const batchable=!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated&&o.ic<batchIndexLimit&&o.vc<65535;
   if(batchable){
    let objBox=null,objSphere=null;
    if(m.sourceMode==='browser-direct'&&Array.isArray(o.bounds)&&o.bounds.length===2){
@@ -1164,8 +1164,8 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    const bgInFrustum=!!o.background&&!isOutsideAllShadowFrustums(shadowFrustums,objBox,objSphere);
    const receiveShadow=!(o.background&&(quality==='low'||!bgInFrustum));
    const cell=optimization?`${Math.floor(objSphere.center.x/32)},${Math.floor(objSphere.center.y/32)},${Math.floor(objSphere.center.z/32)}`:'';
-   const bgShadowKey=o.background?(bgInFrustum?2:0):1;
-   const batchKey=`${materialKey(o.material)}\u0000${castShadow?1:0}\u0000${bgShadowKey}\u0000${alpha?1:0}${optimization?'\u0000'+cell:''}`;
+   const shadowKey=prebuilt?(receiveShadow?1:0):(o.background?(bgInFrustum?2:0):1);
+   const batchKey=`${materialKey(o.material)}\u0000${castShadow?1:0}\u0000${shadowKey}\u0000${alpha?1:0}${optimization?'\u0000'+cell:''}`;
    let batch=activeBatches.get(batchKey);
    if(!batch||batch.vc+o.vc>=65535){
     batch={materialKey:materialKey(o.material),castShadow,receiveShadow,alpha,vc:0,ic:0,items:[]};
@@ -1212,7 +1212,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
   if(underlay)mesh.renderOrder=1;
   const bgInFrustum=!glass&&!!o.background&&!isOutsideAllShadowFrustums(shadowFrustums,g.boundingBox,sphere);
   mesh.receiveShadow=glass?false:(o.background?(quality!=='low'&&bgInFrustum):true);
-  if(bgInFrustum)bgShadowMeshes.push(mesh);
+  if(!prebuilt&&bgInFrustum)bgShadowMeshes.push(mesh);
   if(optimization)yield* compact(g,!underMask);
   else yield* optimizeIndex(g,!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated);
   const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
@@ -1260,7 +1260,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    mesh.name=o.name;
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
-   if(batch.items[0].bgInFrustum)bgShadowMeshes.push(mesh);
+   if(!prebuilt&&batch.items[0].bgInFrustum)bgShadowMeshes.push(mesh);
    if(optimization)yield* compact(g);else yield* optimizeIndex(g,true);
    const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
    const culler=yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion);
@@ -1297,7 +1297,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    mesh.name=batch.items[0].o.name;
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
-   if(batch.items[0].bgInFrustum)bgShadowMeshes.push(mesh);
+   if(!prebuilt&&batch.items[0].bgInFrustum)bgShadowMeshes.push(mesh);
    if(optimization)yield* compact(g);else yield* optimizeIndex(g,true);
    const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
    const culler=yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion);
@@ -1332,7 +1332,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    liveTextures.clear();liveTextures=next;
   }
   next._nativeBorrowed?.clear(); // the new displayed profile now owns all entries
- },dispose(retainedTextures=null,keepTextureMap=false){group.removeFromParent();cullers.forEach(c=>c.dispose());geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());for(const t of new Set(liveTextures.values())){if(retainedTextures?.has(t))continue;t.image?.close?.();t.dispose();}if(!keepTextureMap)liveTextures.clear();}};
+ },dispose(retainedTextures=null,keepTextureMap=false){group.removeFromParent();bgShadowMeshes.length=0;cullers.forEach(c=>c.dispose());geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());for(const t of new Set(liveTextures.values())){if(retainedTextures?.has(t))continue;t.image?.close?.();t.dispose();}if(!keepTextureMap)liveTextures.clear();}};
  }finally{
   if(!completed){group.removeFromParent();cullers.forEach(c=>c.dispose());geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());}
  }
