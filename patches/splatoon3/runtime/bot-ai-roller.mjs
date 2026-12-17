@@ -329,6 +329,7 @@ function ensurePaintState(brain, actor) {
       rollCycles: 0,
       seed: computeActorSeed(actor),
       recoveringInk: false,
+      dryRefillYaw: null,
       aimOut: { wantYaw: 0, wantPitch: 0 },
     };
   }
@@ -344,6 +345,7 @@ function resetRollerTransientState(brain) {
     p.phase = 'idle';
     p.timer = 0;
     p.recoveringInk = false;
+    p.dryRefillYaw = null;
   }
   const c = brain._rollerCombatState;
   if (c) {
@@ -465,6 +467,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     return null;
   }
   if (it.special || it.sub || wr?.aimingSub) {
+    pState.dryRefillYaw = null;
     pState.phase = 'idle';
     pState.timer = 0;
     brain._rollerRollTime = 0;
@@ -474,6 +477,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     return null;
   }
   if (actor.climbing) {
+    pState.dryRefillYaw = null;
     pState.phase = 'idle';
     pState.timer = 0;
     brain._rollerRollTime = 0;
@@ -630,10 +634,16 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     it.fire = false;
     it.squid = false;
     it.jump = false;
+    if (Number.isFinite(pState.dryRefillYaw) && !enemyThreat && !preserveAim && !isRankedMode && !coolerPending) {
+      setMove(move, 0, 0);
+      return setAimOut(pState.aimOut, pState.dryRefillYaw, -0.81);
+    }
+    pState.dryRefillYaw = null;
     return Number.isFinite(pState.latchedYaw)
       ? setAimOut(pState.aimOut, pState.latchedYaw, Number.isFinite(pState.latchedPitch) ? pState.latchedPitch : arch.paintPitch)
       : null;
   }
+  pState.dryRefillYaw = null;
   if (swinging) {
     pState.phase = 'idle';
     pState.timer = 0;
@@ -717,6 +727,13 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
       brain._dryRefillFlickAt = brain.t;
       it.fire = true;
       it.squid = false;
+      if (!isRankedMode && !preserveAim && !coolerPending && dryRefillGrateAhead(G, actor, move)) {
+        // The floor below a grate can be painted but is not a refill
+        // surface for the actor on top. Keep the current floor during windup.
+        pState.dryRefillYaw = Number.isFinite(baseYaw) ? baseYaw : (Number.isFinite(actor.yaw) ? actor.yaw : 0);
+        setMove(move, 0, 0);
+        return setAimOut(pState.aimOut, pState.dryRefillYaw, -0.81);
+      }
     }
     return null;
   }
@@ -973,6 +990,29 @@ export function rollerOwnExit(brain, G, actor, move, dist) {
 // A short dry seam is cheaper to walk across than to restart the refill
 // lock. Require a second own-ink sample beyond the first reachable cell.
 const dryLaneScratch = new WeakMap();
+function getDryLaneScratch(actor) {
+  let scratch = dryLaneScratch.get(actor);
+  if (!scratch) {
+    const p = actor.pos;
+    scratch = { from: p.clone(), dir: p.clone(),
+      wall: { point: p.clone(), normal: p.clone() }, floor: { normal: p.clone() } };
+    dryLaneScratch.set(actor, scratch);
+  }
+  return scratch;
+}
+// Used only when committing a dry-reserve swing, never for ordinary grate transit.
+export function dryRefillGrateAhead(G, actor, move) {
+  const physics = G?.physics, g = actor.ground, p = actor.pos;
+  const speed = Math.hypot(move?.x, move?.z);
+  if (!physics?.groundProbe || !p?.clone || !g?.hit || g.grate || !Number.isFinite(g.y) || !(speed > 0.1)) return false;
+  const dx = move.x / speed, dz = move.z / speed, { floor } = getDryLaneScratch(actor);
+  for (let i = 1; i <= 2; i++) {
+    const step = i * 0.45;
+    physics.groundProbe(p.x + dx * step, g.y, p.z + dz * step, 0.4, 0.35, 0.24, floor, false, Infinity);
+    if (floor.hit && floor.grate) return true;
+  }
+  return false;
+}
 export function dryRefillLaneAhead(brain, G, actor, move) {
   const physics = G?.physics, g = actor.ground, p = actor.pos;
   const face = G?.level?.faces?.[g?.face], n = g?.normal;
@@ -983,13 +1023,7 @@ export function dryRefillLaneAhead(brain, G, actor, move) {
   const dx = move.x / speed, dz = move.z / speed;
   const rise = -(n.x * dx + n.z * dz) / n.y;
   if (!Number.isFinite(rise)) return false;
-  let scratch = dryLaneScratch.get(actor);
-  if (!scratch) {
-    scratch = { from: p.clone(), dir: p.clone(),
-      wall: { point: p.clone(), normal: p.clone() }, floor: { normal: p.clone() } };
-    dryLaneScratch.set(actor, scratch);
-  }
-  const { from, dir, wall, floor } = scratch;
+  const { from, dir, wall, floor } = getDryLaneScratch(actor);
   // Re-probe center support without letting an uphill ring sample replace it.
   // Actual center coverage is still mandatory, so ring-only ledge support
   // cannot masquerade as a continuous ramp.
@@ -1074,6 +1108,7 @@ function rollerCombatStep(brain, G, actor, dt, move, ctx) {
   if (!brain || !it || !wr) return null;
 
   const cState = ensureCombatState(brain, actor);
+  if (brain._rollerPaintState) brain._rollerPaintState.dryRefillYaw = null;
   if (actor.alive === false || actor.superJumpState) {
     resetRollerTransientState(brain);
     it.fire = false;

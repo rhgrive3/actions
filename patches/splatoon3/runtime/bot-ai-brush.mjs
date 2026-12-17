@@ -24,7 +24,7 @@
 //   chain swings once engaged, disengage if enemy escapes range, and use burst painting with ink recovery.
 
 import { specialAllowsMain } from './bot-special-movement.mjs';
-import { dryRefillLaneAhead } from './bot-ai-roller.mjs';
+import { dryRefillLaneAhead, dryRefillGrateAhead } from './bot-ai-roller.mjs';
 import { resolvePathStrafeScale } from './bot-turf-paint.mjs';
 
 const EPS = 1e-6;
@@ -206,6 +206,8 @@ function resetBrushTransientState(st, brain) {
   if (brain) brain._brushHoldKid = false;
   st.paintSwings = 0;
   st.paintRecovering = false;
+  st.dryRefillAim = false;
+  st.dryRefillHoldForGrate = false;
   st.paintPauseT = 0;
   st.rollT = 0;
   st.swimGapT = 0;
@@ -228,6 +230,8 @@ function ensureBrushState(brain, actor) {
       // Paint state
       paintSwings: 0,
       paintRecovering: false,
+      dryRefillAim: false,
+      dryRefillHoldForGrate: false,
       paintPauseT: 0,
       rollT: 0,
       swimGapT: 0,
@@ -396,6 +400,8 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     return null;
   }
   if (it.special || it.sub || wr?.aimingSub) {
+    st.dryRefillAim = false;
+    st.dryRefillHoldForGrate = false;
     st.rollT = 0;
     st.wantRollTransition = false;
     st.combatRollT = 0;
@@ -405,6 +411,8 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     return null;
   }
   if (actor.climbing) {
+    st.dryRefillAim = false;
+    st.dryRefillHoldForGrate = false;
     st.rollT = 0;
     st.wantRollTransition = false;
     st.combatRollT = 0;
@@ -463,10 +471,20 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     it.fire = false;
     it.squid = false;
     if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+    if (st.dryRefillAim && !preserveAim && !isRankedMode && !brain.target && !coolerPending) {
+      // The dry refill shot is paid at press but uses the live aim at the
+      // end of Painbrush's windup. Do not turn it into a normal sweep.
+      if (st.dryRefillHoldForGrate) setMove(move, 0, 0);
+      st.aimOut.wantYaw = safeBaseYaw;
+      st.aimOut.wantPitch = -0.71;
+      return st.aimOut;
+    }
     applyBrushPaintStrafe(brain, G, actor, arch, st, cache, ctx, move, wantMove, safeBaseYaw, stepDt, ph1, suppressStrafe);
     return computeBrushSweepAim(st, arch, safeBaseYaw, cache, ctx, stepDt, t, ph1, preserveAim);
   }
 
+  st.dryRefillAim = false;
+  st.dryRefillHoldForGrate = false;
   // 2. Active brush-roll mobility (ZR held after swing -> wr.rolling === true)
   if (rolling) {
     st.wantRollTransition = false;
@@ -590,9 +608,13 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
         it.fire = true;
         it.squid = false;
         if (preserveAim || arch.id === 'normal') return null;
+        st.dryRefillAim = arch.hasHeavyWindup && ctx?.dryRefillReady && inkFrac < arch.minPaintInk &&
+          !isRankedMode && !brain.target && !coolerPending;
+        st.dryRefillHoldForGrate = st.dryRefillAim && dryRefillGrateAhead(G, actor, move);
+        if (st.dryRefillHoldForGrate) setMove(move, 0, 0);
         const out = st.aimOut;
         out.wantYaw = safeBaseYaw;
-        out.wantPitch = -0.35;
+        out.wantPitch = st.dryRefillAim ? -0.71 : -0.35;
         return out;
       }
       it.fire = false;
@@ -973,6 +995,8 @@ export function applyBrushCombat(brain, G, actor, dt, move, ctx) {
   st.smoothSweepYaw = 0;
   st.smoothStrafeSign = 0;
   st.paintRecovering = false;
+  st.dryRefillAim = false;
+  st.dryRefillHoldForGrate = false;
   st.emergeStuckFrames = 0;
 
 
