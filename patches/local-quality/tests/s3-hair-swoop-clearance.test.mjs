@@ -6,14 +6,20 @@ test('Swoop front lock covers the eyelid at the positions that showed dark pinho
   // Use the same close-up as the visual review, with production mesh and poses.
   let seed = 0x51a7c0de;
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-  const { THREE, Character } = await sourceLoadedActorFixture({ random });
+  const { THREE, Character, S3_BODY_PROPORTION } = await sourceLoadedActorFixture({
+    random,
+    extraExports: "export { S3_BODY_PROPORTION } from './patches/splatoon3/runtime/body-proportion.mjs';",
+  });
   const character = new Character({
     name: 'Hair review', color: '#ff8825', weapon: 'shooter',
     style: { hair: 7, skin: 3, outfit: 7, eyes: 5, hat: 0, brows: 0 },
   });
   const camera = new THREE.PerspectiveCamera(36, 1, 0.01, 100);
-  camera.position.set(0, 1.28, 1.23);
-  camera.lookAt(0, 1.22, 0);
+  // The reviewed camera used the original 40 mm head drop. Move the whole
+  // camera by the added drop; preserve all pixel rays and their depth bounds.
+  const headDy = S3_BODY_PROPORTION.head.drop - 0.04;
+  camera.position.set(0, 1.28 - headDy, 1.23);
+  camera.lookAt(0, 1.22 - headDy, 0);
   camera.updateMatrixWorld(true);
   const ray = new THREE.Raycaster();
   try {

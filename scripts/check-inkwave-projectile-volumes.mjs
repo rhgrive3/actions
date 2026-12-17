@@ -53,7 +53,7 @@ try {
   let visiblePixels=0,opaquePixels=0,emptyPixels=0,calls=0,triangles=0;
   if(body?.visible&&body.count&&heads.length) {
    const scene=new T.Scene(),isolated=body.clone();isolated.onBeforeRender=body.onBeforeRender;
-   scene.add(isolated,new T.AmbientLight(0xffffff,1.1));
+   scene.add(isolated,new T.HemisphereLight(0xffffff,0x444444,3));
    const light=new T.DirectionalLight(0xffffff,2.2);light.position.set(1,2,3);scene.add(light);
    const bounds=new T.Box3().setFromPoints(heads.map(p=>p.pos));
    const extent=bounds.getSize(new T.Vector3()).length()+Math.max(...heads.map(p=>p.start.distanceTo(p.pos)))+0.5;
@@ -77,7 +77,7 @@ try {
     isolated.dispose();target.dispose();renderer.dispose();renderer.forceContextLoss();
    }
   }
-  return {rounds,sameHeads:heads.length===volumeHeads.length&&heads.every((p,i)=>p===volumeHeads[i]),count:body?.count||0,reportedCount:system.s3ShapeCounts?.body||0,meshVisible:!!body?.visible,
+  return {rounds,sameHeads:heads.length===window.volumeHeads.length&&heads.every((p,i)=>p===window.volumeHeads[i]),count:body?.count||0,reportedCount:system.s3ShapeCounts?.body||0,meshVisible:!!body?.visible,
    indices,vertices,visiblePixels,opaquePixels,emptyPixels,calls,triangles,authorityUnchanged,volumeActive:G.fx.inkVolumes.metrics.active};
  };
  const cases=[['roller',false],['roller',true],['slosher',false],['dualies',false],['splatling',false],['s3-roller-compact',true],['s3-slosher-diffusion',false]];
@@ -113,8 +113,8 @@ try {
     let tick=0;
     g._skipRender=true;
     try {
-     while(tick<4&&volumeHeads.every(p=>G.projectiles.list.includes(p))&&
-       volumeHeads.some(p=>bodyParams(p,'dualies',p.vel.length()).attached)) {
+     while(tick<4&&window.volumeHeads.every(p=>G.projectiles.list.includes(p))&&
+       window.volumeHeads.some(p=>bodyParams(p,'dualies',p.vel.length()).attached)) {
       g._frame(1/60);tick++;
      }
     } finally {g._skipRender=false;}
