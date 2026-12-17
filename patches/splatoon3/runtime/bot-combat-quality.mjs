@@ -226,18 +226,25 @@ function isAlreadyTeamMarked(target, actor, now, margin = BOT_UTILITY.pointSenso
   return Number.isFinite(until) && until > now + margin;
 }
 
-// Point Sensor parabolic pitch matching support-sensor-flight.mjs
-// (speed = 82.8 WU/s, spawnSpeedY = 14.4 WU/s, gravity = 24 WU/s^2, origin +1.35Y).
+// Point Sensor drag-ballistic pitch matching support-sensor-flight.mjs
+// (speed = 82.8 WU/s, spawnSpeedY = 14.4 WU/s, gravity = 57.6 WU/s^2, airResist = 0.05866, origin +1.35Y).
 export function botPointSensorPitch(dist, dy = 0) {
   if (!Number.isFinite(dist) || dist <= 1) return 0;
-  const speed = 82.8, sy = 14.4, g = 24;
+  const step = 1 / 60, speed = 82.8, sy = 14.4, g = 57.6, airResist = 0.05866;
+  const r = 1 - airResist, logR = Math.log(r), sInf = r / airResist;
   const norm = Math.hypot(speed, sy), offset = Math.atan2(sy, speed);
   const targetDy = (Number.isFinite(dy) ? dy : 0) + 0.7 - 1.35;
-  let pitch = 0;
-  for (let i = 0; i < 2; i++) {
+  // Cap solve distance to the drag-limited flight envelope (~18.8 WU); targets
+  // farther out (up to 24 WU) are still covered by the 6 WU sensor radius.
+  const effDist = Math.min(dist, 18.8);
+  let pitch = 0.25;
+  for (let i = 0; i < 3; i++) {
     const vx = Math.max(15, speed * Math.cos(pitch) - sy * Math.sin(pitch));
-    const t = dist / vx;
-    const vyNeed = (targetDy + 0.5 * g * t * t) / t;
+    const frac = Math.min(0.95, (effDist / (step * vx)) / sInf);
+    const s = frac * sInf;
+    const n = Math.min(108, Math.log(1 - frac) / logR);
+    const drop = g * step * step * sInf * (n - s);
+    const vyNeed = (targetDy + drop) / (step * s);
     const ratio = Math.max(-0.95, Math.min(0.95, vyNeed / norm));
     pitch = Math.max(-0.85, Math.min(0.9, Math.asin(ratio) - offset));
   }

@@ -423,6 +423,25 @@ function resetChargerLifeState(brain) {
   brain._pencilBridgeCd = 0;
   brain._chargerAltToggle = 0;
   brain._chargerWideScan = false;
+  resetChargerAimState(brain);
+}
+
+function resetChargerAimState(brain) {
+  if (!brain) return;
+  brain._chAimTarget = undefined;
+  brain._chTrackYaw = undefined;
+  brain._chTrackPitch = undefined;
+  brain._chPrevIdealYaw = undefined;
+  brain._chPrevIdealPitch = undefined;
+  brain._chVelYaw = 0;
+  brain._chVelPitch = 0;
+  brain._chBiasYaw = 0;
+  brain._chBiasPitch = 0;
+  brain._chHideSign = 1;
+  brain._chWasCharging = false;
+  brain._chShotIdx = 0;
+  brain._chAimLastT = undefined;
+  brain._chAimGapT = 0;
 }
 
 function syncChargerLifeState(brain, actor) {
@@ -1185,9 +1204,10 @@ export function applyChargerTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   const hasRealPaintGrid = Boolean(G?.paint && typeof G.paint.regionStats === 'function' && G.paint.grid && actor?.pos);
   const useCorridorAim = hasRealPaintGrid && (isRanked || archetype !== 'keeper');
 
-  // Returning to paint breaks a prior engagement's out-of-reach hold.
+  // Returning to paint breaks a prior engagement's out-of-reach hold and combat aim state.
   brain._chargerPreHold = 0;
   brain._chargerPreAborted = false;
+  resetChargerAimState(brain);
 
   // Keep legacy paintPause minimal so rapid tap-paint cadence never stalls
   if ((brain.paintPause || 0) > 0.02) {
@@ -1747,6 +1767,139 @@ function writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, blend) {
   return out;
 }
 
+// Archetype laser-hide (pre-aim offset) and drag-flick onset during charge build-up.
+// Zero on quick/keeper/bamboo (close-mid/fast/keep chargers); early flickStart on
+// standard/long/scoped/pencil so the aim spring settles cleanly before bodyGate.
+const CHARGER_LASER_HIDE = Object.freeze({
+  standard:      Object.freeze({ yaw: 0.06, pitch: -0.01,  flickStart: 0.50 }),
+  standardScope: Object.freeze({ yaw: 0.07, pitch: -0.015, flickStart: 0.58 }),
+  long:          Object.freeze({ yaw: 0.12, pitch: -0.02,  flickStart: 0.65 }),
+  longScope:     Object.freeze({ yaw: 0.07, pitch: -0.015, flickStart: 0.62 }),
+  quick:         Object.freeze({ yaw: 0,    pitch: 0,      flickStart: 1.0  }),
+  keeper:        Object.freeze({ yaw: 0,    pitch: 0,      flickStart: 1.0  }),
+  bamboo:        Object.freeze({ yaw: 0,    pitch: 0,      flickStart: 1.0  }),
+  pencil:        Object.freeze({ yaw: 0.06, pitch: -0.01,  flickStart: 0.55 }),
+});
+
+/**
+ * Human-like charger combat aim: replaces bots.js's slow periodic sine-wave
+ * metronome with perceptual tracking lag, velocity-change lag (natural overshoot
+ * on squid/strafe jukes), damped flick settling, physiological micro-tremor, and
+ * optional charge-phase laser-hiding -> drag-flick. Strictly scales with brain.diff
+ * and falls back to legacy writeAimOut on bare unit-test mocks without brain.diff.
+ */
+function writeChargerHumanAim(brain, actor, dt, idealYaw, idealPitch, wantYaw, wantPitch, blend, archetype, allowHide, chargeVal) {
+  if (!Number.isFinite(idealYaw) || !Number.isFinite(idealPitch) || !Number.isFinite(wantYaw) || !Number.isFinite(wantPitch)) {
+    return null;
+  }
+  const diff = brain?.diff;
+  if (!diff || !Number.isFinite(diff.aimError)) {
+    return writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, blend);
+  }
+  const safeDt = dt > 0 && dt < 0.5 ? dt : 1 / 60;
+  const nowT = Number.isFinite(brain.t) ? brain.t : NaN;
+  const elapsed = Number.isFinite(nowT) && Number.isFinite(brain._chAimLastT) ? nowT - brain._chAimLastT : NaN;
+  const gapDt = Number.isFinite(brain._chAimGapT) && brain._chAimGapT > safeDt ? brain._chAimGapT : safeDt;
+  const obsDt = Number.isFinite(elapsed) && elapsed > gapDt ? elapsed : gapDt;
+  const obsGap = (Number.isFinite(elapsed) && elapsed < -1e-6) || obsDt > Math.max(safeDt * 2.5, 0.12);
+  brain._chAimGapT = 0;
+  if (Number.isFinite(nowT)) brain._chAimLastT = nowT;
+
+  const e = Math.max(0.01, Math.min(0.25, diff.aimError));
+  const r = Math.max(0.08, Math.min(1.0, Number.isFinite(diff.reaction) ? diff.reaction : 0.32));
+  const om = Math.max(4, Math.min(30, Number.isFinite(diff.aimOmega) ? diff.aimOmega : 13));
+  const curTarget = brain.target;
+  const bigJump = Number.isFinite(brain._chPrevIdealYaw) && Math.abs(angleDiffRad(idealYaw, brain._chPrevIdealYaw)) > 0.8;
+
+  if (brain._chAimTarget !== curTarget || !Number.isFinite(brain._chTrackYaw) || !Number.isFinite(brain._chTrackPitch) || bigJump || obsGap) {
+    brain._chAimTarget = curTarget;
+    brain._chTrackYaw = idealYaw;
+    brain._chTrackPitch = idealPitch;
+    brain._chPrevIdealYaw = idealYaw;
+    brain._chPrevIdealPitch = idealPitch;
+    brain._chVelYaw = 0;
+    brain._chVelPitch = 0;
+  }
+
+  // 1. Perceptual target tracking (dt-invariant exponential lag)
+  const stepDt = obsGap ? safeDt : obsDt;
+  const tauTrack = 0.10 * r;
+  const aTrack = 1 - Math.exp(-stepDt / Math.max(0.008, tauTrack));
+  brain._chTrackYaw = wrapAngleRad(brain._chTrackYaw + aTrack * angleDiffRad(idealYaw, brain._chTrackYaw));
+  brain._chTrackPitch = brain._chTrackPitch + aTrack * (idealPitch - brain._chTrackPitch);
+
+  // 2. Lagged angular-velocity estimation & partial lead (creates human juke overshoot
+  // while keeping spring-lag compensation intact; suppresses pitch over-lead on jump-charge hops)
+  const rawVy = Math.max(-1.8, Math.min(1.8, angleDiffRad(idealYaw, brain._chPrevIdealYaw) / stepDt));
+  const rawVp = Math.max(-1.4, Math.min(1.4, (idealPitch - brain._chPrevIdealPitch) / stepDt));
+  const tauVel = Math.max(0.06, 0.28 * r);
+  const aVel = 1 - Math.exp(-stepDt / tauVel);
+  brain._chVelYaw = (Number.isFinite(brain._chVelYaw) ? brain._chVelYaw : 0) + aVel * (rawVy - (Number.isFinite(brain._chVelYaw) ? brain._chVelYaw : 0));
+  brain._chVelPitch = (Number.isFinite(brain._chVelPitch) ? brain._chVelPitch : 0) + aVel * (rawVp - (Number.isFinite(brain._chVelPitch) ? brain._chVelPitch : 0));
+  brain._chPrevIdealYaw = idealYaw;
+  brain._chPrevIdealPitch = idealPitch;
+
+  const kLead = Math.max(0.15, Math.min(0.75, 0.85 - 5.0 * e));
+  const tLead = kLead * (tauTrack + 2.0 / om);
+
+  // 3. Damped flick / acquisition settling (reuses bots.js acqT/acqSign)
+  const tauAcq = Math.max(0.12, 0.90 * r);
+  const acq = Math.exp(-(Number.isFinite(brain.acqT) ? brain.acqT : 9) / tauAcq);
+  const acqY = 2.4 * e * blend * acq * (Number.isFinite(brain.acqSignY) ? brain.acqSignY : 0);
+  const acqP = 1.6 * 0.6 * e * blend * acq * (Number.isFinite(brain.acqSignP) ? brain.acqSignP : 0);
+
+  // 4. Deterministic per-charge hold bias + subtle physiological micro-tremor
+  const chargingNow = Boolean(actor?.weaponRunner?.charging);
+  if (chargingNow && !brain._chWasCharging) {
+    const idx = ((brain._chShotIdx || 0) + 1) | 0;
+    brain._chShotIdx = idx;
+    const aid = Number.isFinite(actor?.id) ? actor.id : 1;
+    const uy = Math.sin(aid * 12.9898 + idx * 78.233);
+    const up = Math.cos(aid * 39.346 + idx * 11.135);
+    brain._chBiasYaw = 0.18 * e * blend * uy;
+    brain._chBiasPitch = 0.12 * e * blend * up;
+    // Tuck laser toward strafe side or behind target motion so flick drags smoothly with motion
+    const velSign = Math.abs(brain._chVelYaw) > 0.08 ? -Math.sign(brain._chVelYaw) : (brain.strafeS >= 0 ? 1 : -1);
+    brain._chHideSign = velSign || 1;
+  }
+  brain._chWasCharging = chargingNow;
+
+  const t = Number.isFinite(brain.t) ? brain.t : 0;
+  const ph1 = Number.isFinite(brain.ph1) ? brain.ph1 : 0;
+  const ph2 = Number.isFinite(brain.ph2) ? brain.ph2 : 0;
+  const wy = 0.6 * Math.sin(4.3 * t + ph1) + 0.4 * Math.sin(7.1 * t + ph2);
+  const wp = 0.6 * Math.sin(5.1 * t + ph2) + 0.4 * Math.sin(8.3 * t + ph1);
+  const tremY = 0.22 * e * blend * wy;
+  const tremP = 0.14 * e * blend * wp;
+
+  // 5. Subtle laser-hide only when pre-aiming at long range (disabled in close/mid fights)
+  let hideY = 0;
+  let hideP = 0;
+  if (allowHide && chargingNow) {
+    const cfg = CHARGER_LASER_HIDE[archetype];
+    if (cfg && cfg.yaw > 0 && chargeVal < cfg.flickStart) {
+      const remain = Math.max(0, Math.min(1, (cfg.flickStart - chargeVal) / Math.max(0.15, cfg.flickStart * 0.35)));
+      hideY = cfg.yaw * 0.5 * remain * (brain._chHideSign || 1);
+      hideP = cfg.pitch * 0.5 * remain;
+    }
+  }
+
+  const out = brain._chargerAimOut || (brain._chargerAimOut = { wantYaw: 0, wantPitch: 0 });
+  const finalYaw = wrapAngleRad(
+    brain._chTrackYaw + tLead * brain._chVelYaw + acqY + (brain._chBiasYaw || 0) + tremY + hideY
+  );
+  const pitchLeadScale = actor?.grounded === false ? 0.0 : 0.7;
+  const finalPitch = Math.max(-1.1, Math.min(1.0,
+    brain._chTrackPitch + pitchLeadScale * tLead * brain._chVelPitch + acqP + (brain._chBiasPitch || 0) + tremP + hideP
+  ));
+  if (!Number.isFinite(finalYaw) || !Number.isFinite(finalPitch)) {
+    return writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, blend);
+  }
+  out.wantYaw = finalYaw;
+  out.wantPitch = finalPitch;
+  return out;
+}
+
 // Anchor chargers (2026-12-11, weak-weapon combat follow-up): lane watch.
 // When the target breaks line of sight, bots.js walks to its last seen spot (path to
 // lastSeenPos) and the charger meets the enemy at the corner uncharged: in the 1v1
@@ -1968,7 +2121,11 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   // the first paint shot after combat (death/life resets clear it as well).
   brain._pencilAimHoldYaw = undefined;
   brain._pencilAimHoldT = 0;
-  if (actor.alive === false || actor.superJumpState || !specialAllowsMain(actor) || actor.climbing) return null;
+  if (actor.alive === false) return null;
+  const safeDt = dt > 0 && dt < 0.5 ? dt : 1 / 60;
+  if (!wr.charging) brain._chWasCharging = false;
+  brain._chAimGapT = Math.min(1.0, (brain._chAimGapT || 0) + safeDt);
+  if (actor.superJumpState || !specialAllowsMain(actor) || actor.climbing) return null;
   if (it.sub || it.special) {
     it.fire = false;
     return null;
@@ -1978,7 +2135,6 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
   const archetype = resolveCachedArchetype(brain, w);
   const tuning = CHARGER_COMBAT_TUNING[archetype] || CHARGER_COMBAT_TUNING.standard;
   const canKeep = supportsChargeKeep(w, archetype);
-  const safeDt = dt > 0 && dt < 0.5 ? dt : 1 / 60;
 
   const dist = Number.isFinite(ctx.dist) ? ctx.dist : 0;
   const range = Number.isFinite(ctx.range) && ctx.range > 0 ? ctx.range : (w?.rangeMax || w?.range || 22);
@@ -2047,7 +2203,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       // Pop out of squid to surface and unleash the stored charge
       it.squid = false;
       it.fire = true;
-      return writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, tuning.aimBlend);
+      return writeChargerHumanAim(brain, actor, safeDt, idealYaw, idealPitch, wantYaw, wantPitch, tuning.aimBlend, archetype, false, chargeVal);
     }
     if (onOwnInk && inkFrac > 0.12 && ((!enemyVisible && lost <= tuning.keepMaxLost) || (enemyVisible && !inThreatRange))) {
       it.fire = true;
@@ -2111,7 +2267,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
         const ml = Math.hypot(mvx, mvz);
         if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
       }
-      return writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, tuning.aimBlend);
+      return writeChargerHumanAim(brain, actor, safeDt, idealYaw, idealPitch, wantYaw, wantPitch, tuning.aimBlend, archetype, false, 1);
     }
     brain._pencilCombatHoldT = 0;
     brain._pencilCombatPaintPoint = null;
@@ -2283,11 +2439,13 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
         const bodyGate = targetCharge >= CHARGER_BODY_GATE_MIN_CHARGE;
         let releaseNow;
         if (bodyGate) {
-          // Lethal charge: release on the body, else after the wait cap fall back to the old rule.
-          const capped = brain._weakChargeHold >= CHARGER_BODY_GATE_MAX_WAIT;
+          // Lethal charge: release on the body, else after the wait cap fall back.
+          const waitCap = CHARGER_BODY_GATE_MAX_WAIT;
+          const capped = brain._weakChargeHold >= waitCap;
+          const forceBodyRelease = (isTarget6 || archetype === 'keeper') && brain._weakChargeHold >= waitCap + 0.3;
           releaseNow = chargerShotFitsBody(brain, actor, ctx, dist) ||
             (capped && off <= tightTol * 2.2) ||
-            (isTarget6 && brain._weakChargeHold >= CHARGER_BODY_GATE_MAX_WAIT + 0.3);
+            forceBodyRelease;
         } else {
           const forceHoldRelease = isTarget6 && brain._weakChargeHold >= maxHold * 1.35;
           releaseNow = off <= tightTol || (brain._weakChargeHold >= maxHold && off <= tightTol * 2.2) || forceHoldRelease;
@@ -2365,7 +2523,8 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       if (!retreating && move && typeof move.multiplyScalar === 'function') {
         move.multiplyScalar(tuning.chargeMoveScale);
       }
-      return writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, tuning.aimBlend);
+      const allowHide = dist >= range * 0.78 && !hasStoredCharge && actor.grounded !== false;
+      return writeChargerHumanAim(brain, actor, safeDt, idealYaw, idealPitch, wantYaw, wantPitch, tuning.aimBlend, archetype, allowHide, chargeVal);
     }
 
     return null;
@@ -2401,7 +2560,7 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
       if (move && typeof move.multiplyScalar === 'function') {
         move.multiplyScalar(tuning.chargeMoveScale);
       }
-      return writeAimOut(brain, idealYaw, idealPitch, wantYaw, wantPitch, tuning.aimBlend);
+      return writeChargerHumanAim(brain, actor, safeDt, idealYaw, idealPitch, wantYaw, wantPitch, tuning.aimBlend, archetype, actor.grounded !== false, chargeVal);
     }
     return null;
   }

@@ -1,3 +1,4 @@
+import { turfPoints } from '../../splatoon3/runtime/special-paint-rate.mjs';
 import assert from 'node:assert/strict';
 import { beginMaterialHandoff as beginNativeMaterialHandoff } from '../../local-quality/material-handoff.mjs';
 import {claimPreloadedMusic,cancelPreloadedMusic} from '../../splatoon3/runtime/audio/music-preload-owner.mjs';
@@ -496,6 +497,7 @@ function resultFixture(source, boss, online = false, existingFlow = true) {
   vm.runInContext(config.slice(progressionAt, progressionEnd + 3).replace('export ', '') + '\nglobalThis.PROGRESSION = PROGRESSION;', h.context);
   h.context.TEAM_NAMES = ['A', 'B'];
   h.context.turfExperience = turfExperience;
+  h.context.turfPoints = turfPoints;
   h.context.saveJSON = (key, profile) => h.calls.push(['saveProfile', key, { ...profile }]);
   h.context.setTimeout = (fn, ms) => { const timer = { fn, ms }; timers.push(timer); return timer; };
   h.G.teamHex = ['#f80', '#05f']; h.G.teamColors = ['orange', 'blue'];

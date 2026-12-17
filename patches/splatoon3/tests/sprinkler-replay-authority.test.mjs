@@ -88,14 +88,15 @@ for(const rate of [30,60,120])test(`terminal paint comparison still detects miss
  for(let i=0;i<8;i++)a.actor.weaponRunner.update(1/60,{sub:true});
  a.actor.weaponRunner.update(1/60,{subReleased:true});a.actor.weaponRunner.update(1/60,{subReleased:true});
  assert.equal(a.f.G.projectiles.bombs.length,1);advance(a,300);
- const rows=a.nm.out.slice(),first=rows.find(e=>e[1]==='s');assert.ok(first);
+ const rows=a.nm.out.slice(),stamps=rows.filter(e=>e[1]==='s'),first=stamps[0];assert.ok(first);
+ const target=stamps.reduce((best,e)=>Math.hypot(e[2]-first[2],e[4]-first[4])>Math.hypot(best[2]-first[2],best[4]-first[4])?e:best,first);
  for(const [kind,c]of [['correct',correct],['missing',missing],['radius',radius]]){
   const splat=c.paint.splat;let accepted=0;
   c.paint.splat=function(...args){accepted++;return splat.apply(this,args);};
   try{for(const row of rows){
-   if(kind==='missing'&&row===first)continue;
+   if(kind==='missing'&&row===target)continue;
    let e=row;
-   if(kind==='radius'&&row===first){e=JSON.parse(JSON.stringify(row));e[5]*=.1;e._netSeq=row._netSeq;e._netTick=row._netTick;}
+   if(kind==='radius'&&row===target){e=JSON.parse(JSON.stringify(row));e[5]*=.1;e._netSeq=row._netSeq;e._netTick=row._netTick;}
    wire(a,c,e);
   }}finally{c.paint.splat=splat;}
   assert.equal(accepted,rows.filter(e=>e[1]==='s').length-(kind==='missing'?1:0),'changed-radius negative remains an admitted stamp');

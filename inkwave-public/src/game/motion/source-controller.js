@@ -37,7 +37,7 @@ export class SourceMotionController {
    this.bodyBalance=new BodyBalance(bank);this.hairTargets=new HairTargets(bank);this.previousHairTargets=new HairTargets(bank);this.pivotWeight=0;this.balanceWeight=0;this.bodyPose=null;this.previousBodyPose=new SourcePose(bank);this.previousBalanceTargets={wp:bank.bones.map(()=>new THREE.Vector3())};
    this.gaitTargets=new GaitTargets(bank);this.shortTargets=new GaitTargets(bank);this.previousTargets=new GaitTargets(bank);this.targetsActive=false;
    this.retarget=new HumanRetarget(this.character,bank);this.retarget.onReset=()=>this.bodyBalance.reset();this.rootHair=new RootHairInertia(this.character);this.squidBank=squidBank;this.squidPose=new SourcePose(squidBank);this.previousSquid=new SourcePose(squidBank);
-   if(this.squidRig)this.squidRig.dispose();this.squidRig=new SourceSquidRig(this.character,squidBank);
+   if(this.squidRig)this.squidRig.dispose();this.squidRig=this.character.style?.species==='octoling'?null:new SourceSquidRig(this.character,squidBank);
    this.upperMask=bank.bones.map((b,i)=>{for(let p=i;p>=0;p=bank.bones[p].parent)if(bank.bones[p].name==='spine1')return true;return false;});
    const weaponIndex=bank.index.weapon;bank.sample('WaitShoot_Nrml',0,this.tmp,false);this.weaponReference=this.tmp.wq[weaponIndex].clone().invert();this.weaponQ=new THREE.Quaternion();this.wristQ=new THREE.Quaternion();this.parentQ=new THREE.Quaternion();this.handP=new THREE.Vector3();this.gripBases=new Map();this.gripV=new THREE.Vector3();this.gripV2=new THREE.Vector3();this.fitR=new THREE.Vector3();this.fitL=new THREE.Vector3();this.shoulderR=new THREE.Vector3();this.shoulderL=new THREE.Vector3();this.armPole=new THREE.Vector3();this.fitQ=new THREE.Quaternion();
    this.walk=locomotionProfile(bank,'WalkHold_Nrml');this.run=locomotionProfile(bank,'RunHold_Nrml');
@@ -394,7 +394,7 @@ this.constrainLeft=true;
  }
  applyAccessories(dt){if(this.active&&this.pose){this.retarget.applyAccessories(this.pose,{hairTargets:!this.manual?this.hairTargets:null,shootBlend:this.shootBlend,dt});if(!this.manual)this.rootHair.update(dt,this.turnRate);for(let i=0;i<this.character.boneList.length;i++){const b=this.character.boneList[i],saved=this.renderedPose[i];saved.p.copy(b.position);saved.q.copy(b.quaternion);saved.s.copy(b.scale);}this.finalState=this.state;}}
  updateSquid(dt,s){
-  if(!this.active||this.character.sqScale<=0.001)return false;
+  if(!this.active||!this.squidRig||this.character.sqScale<=0.001)return false;
   let name,frame;
   if(this.manual?.squid){name=this.manual.name;frame=this.manual.frame;}
   else{

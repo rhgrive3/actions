@@ -284,7 +284,7 @@ export const ALL_SUB_SPECS = Object.freeze({
     throwSpeed: speedPerSecond(1.12), throwSpeedTiers: Object.freeze({ low: speedPerSecond(1.12), mid: speedPerSecond(1.12), high: speedPerSecond(1.12) }),
     spawnSpeedY: speedPerSecond(.24), spawnSpeedYWorldMin: speedPerSecond(-.4),
     inheritX: 1.6, inheritZ: 2, inheritYPlus: 4, inheritYMax: speedPerSecond(.32),
-    hitPaintRadius: 2.9, placePaintRadius: .3, spoutDrawRadius: .25, paintRadius: 1.4, dropletDamage: 20, dropletHitRadius: .15,
+    hitPaintRadius: 2.9, placePaintRadius: 1.5, spoutDrawRadius: .25, paintRadius: 1.4, dropletDamage: 20, dropletHitRadius: .15,
     firstPeriodFrames: Object.freeze([480, 630, 780]), laterPeriodFrames: Object.freeze([900, 960, 1020]),
     maxOwnerObjects: 1, lifetime: Infinity, hp: 120, gravity: accelPerSecondSquared(.016), flyPositionAirResist: .05866, flightStatus: 'bomb-family-flight-calibrated',
     inkCostFallback: 60, calibration: 'cost/recovery/cadence/paint radii extracted; droplet pattern and world mapping calibrated; public references report 120 HP and unlimited low-power duration',

@@ -131,7 +131,8 @@ test('Point Sensor per-record sweep scratch resets partial capsule outputs and p
   // cylinder-entry distances prove actor/terrain priority without supplying
   // a closest-approach result that the current solver no longer consumes.
   const {stepPointSensorFlight,POINT_SENSOR_FLIGHT}=await import('../runtime/support-sensor-flight.mjs');
-  assert.equal(POINT_SENSOR_FLIGHT.gravity,24);
+  assert.equal(POINT_SENSOR_FLIGHT.gravity,.016*3600);
+  assert.equal(POINT_SENSOR_FLIGHT.airResist,.05866);
   const sensor={pos:new THREE.Vector3(0,1.1,0),prev:new THREE.Vector3(),vel:new THREE.Vector3(0,0,60),
    age:0,team:0,hit:{},s3SensorRemainder:0};
   const actors=[0,1,2].map(()=>({team:1,alive:true,form:'kid',pos:new THREE.Vector3(),smoothY:0}));
@@ -155,7 +156,8 @@ test('Point Sensor per-record sweep scratch resets partial capsule outputs and p
    const contact=stepPointSensorFlight(sensor,{G,THREE,Physics,PLAYER:{radius:.3,height:1.7,squidHeight:.6}},1/60);
    const expected=mode===2?null:mode===1?'world':'actor';
    assert.equal(contact?.kind??null,expected,'case '+i);
-   const expectedZ=mode===0?.25:mode===1?.75:mode===2?1:.45;
+   const stepZ=1-POINT_SENSOR_FLIGHT.airResist;
+   const expectedZ=mode===0?.25:mode===1?.75*stepZ:mode===2?stepZ:.45;
    assert(Math.abs(sensor.pos.z-expectedZ)<1e-12,'first surface entry before center: case '+i);
    assert(Number.isFinite(sensor.pos.x)&&Number.isFinite(sensor.pos.y)&&Number.isFinite(sensor.pos.z));
    assert.equal(sensor.contactScratch,scratch ||= sensor.contactScratch,'one persistent per-record scratch');

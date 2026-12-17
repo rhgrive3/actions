@@ -1,6 +1,7 @@
 // Diagnostic only. Uses production composition, real projectiles/CPU paint,
 // a controlled (not retail-measured) muzzle and preserved firing ordinals.
 // This does not set an area-to-point calibration or change gameplay.
+import {TURF_POINTS_PER_AREA} from '../patches/splatoon3/runtime/special-paint-rate.mjs';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {fixture,emitMainShot} from '../patches/splatoon3/tests/source-fixture.mjs';
@@ -72,7 +73,7 @@ for(const id of [...new Set(records.map(r=>r.id))])for(const full of [false,true
    bucket.meanCount+=1/rows.length;bucket.meanImmediateArea+=event.immediateArea/rows.length;
  }
  groups.push({id,full,samples:rows.length,meanArea,minArea:Math.min(...rows.map(r=>r.area)),maxArea:Math.max(...rows.map(r=>r.area)),
-   meanGaugeGain:mean('gaugeGain'),meanImmediateArea:mean('immediateArea'),
+   meanPoints:meanArea*TURF_POINTS_PER_AREA,meanGaugeGain:mean('gaugeGain'),meanImmediateArea:mean('immediateArea'),
    meanOtherOrDelayedArea:mean('otherOrDelayedArea'),immediateByKind});
 }
 const result={sourceHead:process.env.INKWAVE_MEASURE_SOURCE_SHA??null,

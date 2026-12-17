@@ -17,6 +17,14 @@ import { catalogDualiesTurret, dualiesRollAvailable } from './catalog-dualies-mo
 
 const _trackBProfileCache = new WeakMap();
 
+// Paint-mode swing widening per weapon id. The turf sweep scales both its swing
+// limits and its per-frame step by this factor, so the swing period is unchanged
+// and only the painted fan gets wider (Splattershot Jr., Aerospray MG).
+const PAINT_SWEEP_WIDEN_BY_ID = Object.freeze({
+  's3-shooter-first': 1.3,
+  's3-shooter-blaze': 1.3,
+});
+
 function clampVal(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
@@ -157,11 +165,15 @@ export function deriveTrackBPaintProfile(weapon, rawFamily) {
     if (Number.isFinite(_ov.strafe)) strafe = _ov.strafe;
     if (Number.isFinite(_ov.minPaintInk)) minPaintInk = _ov.minPaintInk;
   }
+  // Wider paint swing with the same swing period: the sweep loop scales both the
+  // swing limits and the per-frame step by this factor.
+  const sweepWiden = PAINT_SWEEP_WIDEN_BY_ID[weapon.id] || 1;
 
   const profile = Object.freeze({
     pitch,
     sweepAmp,
     sweepRate,
+    sweepWiden,
     strafe,
     rollHold: 0.26,
     stringerChargeCap: 0.22,

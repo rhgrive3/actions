@@ -179,3 +179,49 @@ test('bots.js critical-HP retreat no longer bypasses the escape check (composed 
   assert.match(out, /\|\| \(hpFrac < 0\.2 && botLowHpRetreatWorthwhile\(this, a\)\)\) && Math\.random\(\)/);
   assert.doesNotMatch(out, /\|\| hpFrac < 0\.2\) && Math\.random\(\)/);
 });
+
+test('close-range Tri-Stringer direct-lane readiness accounts for cooldown plus minimum 9F charge time', async () => {
+  const { botNextHitReady, botLowHpRetreatWorthwhile } = await import('../runtime/bot-engagement.mjs');
+  const TRI = {
+    id: 's3-stringer-normal',
+    sourceMainActor: 'WeaponStringerNormal',
+    kind: 'stringer',
+    family: 'stringer',
+    range: 25,
+    chargeTime: 72 / 60,
+    firstChargeTime: 30 / 60,
+    catalogRecord: {
+      family: 'stringer',
+      parameters: {
+        spl__WeaponStringerParam: {
+          ChargeParam: { ChargeFrameMinCharge: 9, ChargeFrameMidCharge: 30, ChargeFrameFullCharge: 72 },
+        },
+      },
+    },
+  };
+  const enemy = { weapon: SHOOTER, pos: { x: 0, y: 0, z: 7 }, alive: true };
+  const brain = { target: enemy, seeTimer: 1.2, _perception: { visible: true, muzzleClear: true, pos: { x: 0, y: 0, z: 7 } } };
+  const mkTri = (runner, grounded = true) => ({
+    alive: true, hp: 18, ink: 60, grounded, pos: { x: 0, y: 0, z: 0 }, weapon: TRI, weaponRunner: runner,
+  });
+
+  // 1. Recovery cooldown 12F (0.20s) + 9F min charge (0.15s) = 0.35s > 0.25s -> NOT ready, allow retreat
+  const cooling = mkTri({ charging: false, charge: 0, cooldown: 12 / 60 });
+  assert.equal(botNextHitReady(cooling, 'stringer', 7, brain), false, '12F recovery + 9F draw exceeds 0.25s');
+  assert.equal(botLowHpRetreatWorthwhile(brain, cooling), true, 'allows retreat while locked in recovery');
+
+  // 2. Grounded uncharged with cooldown 0 (0.15s <= 0.25s) -> ready, suppress close-range retreat
+  const readyTap = mkTri({ charging: false, charge: 0, cooldown: 0 }, true);
+  assert.equal(botNextHitReady(readyTap, 'stringer', 7, brain), true, 'grounded 9F tap fits within 0.25s');
+  assert.equal(botLowHpRetreatWorthwhile(brain, readyTap), false, 'suppresses retreat when 9F tap can fire immediately');
+
+  // 3. Mid-charge while airborne (3x air penalty: remaining 0.09s * 3 = 0.27s > 0.25s) -> NOT ready, allow retreat
+  const airMid = mkTri({ charging: true, charge: 0.05, cooldown: 0 }, false);
+  assert.equal(botNextHitReady(airMid, 'stringer', 7, brain), false, 'airborne partial draw exceeds 0.25s');
+  assert.equal(botLowHpRetreatWorthwhile(brain, airMid), true, 'allows retreat during slow airborne draw');
+
+  // 4. Minimum 9F charge already reached (0.125) -> ready even airborne, suppress retreat
+  const minReached = mkTri({ charging: true, charge: 9 / 72, cooldown: 0 }, false);
+  assert.equal(botNextHitReady(minReached, 'stringer', 7, brain), true, 'minimum 9F charge is immediately releasable');
+  assert.equal(botLowHpRetreatWorthwhile(brain, minReached), false, 'suppresses retreat once 9F tap charge is reached');
+});

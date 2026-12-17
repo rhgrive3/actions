@@ -105,6 +105,7 @@ export function installDualiesMotion({ Character, WeaponRunner, CHARACTER_CHANNE
       && specialMotionAllowsAction(ch, specialAllowsMainWeapon(a) && ch.tr[T.T_LEAP] >= 1.9 && ch.tr[T.T_SLAM] >= 1.4);
   }
   function clear(ch) {
+    ch.s3DualiesPlanted = false;
     states.delete(ch);
     ch.tumble = ch.tumbleDrop = ch.lockW = 0;
   }
@@ -166,12 +167,14 @@ export function installDualiesMotion({ Character, WeaponRunner, CHARACTER_CHANNE
       foot: s.phase !== 'roll' || s.progress > .86 };
   }
   proto._updateStates = function (dt, input) {
+    this.s3DualiesPlanted = false;
     const before = this.lockW;
     if (enabled(this)) prepare(this, input, false);
     const result = updateStates.call(this, dt, input);
     if (!enabled(this)) { states.delete(this); return result; }
     const { s, runner, d, active } = prepare(this, input);
     if (s.nativeFallback) return result;
+    this.s3DualiesPlanted = s.phase === 'plant';
     const remoteDirection = s.remoteClock?.direction;
     if (remoteDirection && s.remoteClock.directionSpace === 'root') {
       const len = Math.hypot(remoteDirection.x, remoteDirection.z);
@@ -237,8 +240,45 @@ export function installDualiesMotion({ Character, WeaponRunner, CHARACTER_CHANNE
     // The existing weapon-motion lane supplies the planted crouch. While it
     // is suppressed, native _poseWeapon must also leave other actions alone.
     if (!s?.phase) this.lockW = 0;
-    try { return poseWeapon.call(this, dt, input); }
+    try {
+      const result = poseWeapon.call(this, dt, input);
+      if (!s) return result;
+      s.dx = s.dy = s.dz = 0;
+      const h = this.hold;
+      if (!h?.gripAim || !this.kidForm || s.phase === 'roll' || this.dance || this.wAim <= .001) return result;
+      // Work in kid space, before limb IK. Keep independent per-hand recoil.
+      const k = this.lockW, w = this.wAim * (1 - this.bombSwap);
+      const pitch = Math.max(-.8, Math.min(1, this.aimP));
+      const dy = w * ((h.gripAim[1] - h.aim.p[1]) * (1 - k) + (h.gripLock[1] - h.lock.p[1]) * k);
+      const dz = w * ((h.gripAim[2] - h.aim.p[2]) * (1 - k) + (h.gripLock[2] - h.lock.p[2]) * k);
+      s.dx = w * ((h.gripAim[0] - h.aim.p[0]) * (1 - k) + (h.gripLock[0] - h.lock.p[0]) * k);
+      s.dy = dy * Math.cos(pitch) + dz * Math.sin(pitch);
+      s.dz = dz * Math.cos(pitch) - dy * Math.sin(pitch);
+      const p = this.P;
+      p[C.ANC] += s.dx; p[C.ANL] -= s.dx;
+      p[C.ANC+1] += s.dy; p[C.ANL+1] += s.dy;
+      p[C.ANC+2] += s.dz; p[C.ANL+2] += s.dz;
+      return result;
+    }
     finally { this.lockW = lock; }
+  };
+  // Undo just the display translation for game queries. The actual mesh
+  // remains available to the muzzle FX. Transform as a direction (w=0)
+  // so turning, pitch and the kid scale are respected without allocations.
+  function shotOrigin(ch, out, left) {
+    const s = states.get(ch);
+    if (!s || !(s.dx || s.dy || s.dz) || ch.form !== 'kid' || !ch.weapon?.left) return out;
+    const m = ch.kid.matrixWorld.elements, x = left ? -s.dx : s.dx;
+    out.x -= m[0]*x + m[4]*s.dy + m[8]*s.dz;
+    out.y -= m[1]*x + m[5]*s.dy + m[9]*s.dz;
+    out.z -= m[2]*x + m[6]*s.dy + m[10]*s.dz;
+    return out;
+  }
+  const muzzle = proto.getMuzzle, handMuzzle = proto.getMuzzleHand;
+  proto.getMuzzle = function(out) { return shotOrigin(this, muzzle.call(this, out), false); };
+  proto.getMuzzleHand = function(out, hand) {
+    const point = handMuzzle.call(this, out, hand);
+    return hand === 1 ? shotOrigin(this, point, true) : point;
   };
   proto.setWeapon = function (...args) {
     if (args[0] !== this.weaponKind) {
@@ -254,6 +294,7 @@ export function installDualiesMotion({ Character, WeaponRunner, CHARACTER_CHANNE
       // retain the owner action token so showing it cannot replay a roll.
       const s = state(this);
       s.blockedRoll = remoteDodgePresentation(this._owner())?.clock || this._runner()?.dodge || null;
+      this.s3DualiesPlanted = false;
       s.phase = null; s.progress = 0;
       this.tumble = this.tumbleDrop = this.lockW = 0;
     }

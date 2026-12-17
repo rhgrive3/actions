@@ -54,21 +54,21 @@ test('dualies fixed camera rings copy the Blaster fixed camera ring', () => {
     [Number(ring[1]), ring[2], Number(ring[3]), Number(ring[4])]);
 });
 
-test('dualies: wide aim stance and a mirrored left muzzle until the arms are up (composed build)', async () => {
+test('dualies: wide shot rays, forward grips and a mirrored left muzzle until the arms are up (composed build)', async () => {
   const { DUALIES_AIM_ANCHOR_X, DUALIES_AIM_ANCHOR_Z } = await import('../dualies-stance-spread-adapter.mjs');
   const character = adaptBuildSource('src/game/character.js', read('src/game/character.js'));
   const weapons = adaptBuildSource('src/game/weapons.js', read('src/game/weapons.js'));
   const hold = character.slice(character.indexOf('HOLD.dualies = {'), character.indexOf('HOLD.slosher = {'));
   assert.match(hold, new RegExp(`  aim: \\{ p: \\[${String(DUALIES_AIM_ANCHOR_X).replace('.', '\\.')}, -0\\.07, ${String(DUALIES_AIM_ANCHOR_Z).replace('.', '\\.')}\\]`));
-  // within the arm's reach while blending back from a sub throw or the turret stance (motion catalog gate)
+  assert.match(hold, /gripAim: \[-0\.155, -0\.045, 0\.27\]/);
   assert.ok(DUALIES_AIM_ANCHOR_Z <= 0.25);
   assert.doesNotMatch(hold, /aim: \{ p: \[-0\.055,/);
-  // the post-roll turret stance is untouched
+  // the original post-roll aim anchor is retained
   assert.match(hold, /lock: \{ p: \[-0\.07, -0\.05, 0\.31\]/);
   // ±17.5 px at 720p needs ~0.71 m between parallel muzzles at the ShotGuideFrame-7 distance
   // (~48.7 px per metre measured in the practice range); the anchor plus the grip offset gives ~±0.36 m.
   assert.ok(Math.abs(DUALIES_AIM_ANCHOR_X) > 0.3 && Math.abs(DUALIES_AIM_ANCHOR_X) < 0.4);
-  // live shots keep the left pistol's bone muzzle (#1431); only the guide mirrors while the arms are down
+  // Only the guide mirrors while the arms are down.
   assert.match(weapons, /    if \(hand && ch\.getMuzzleHand\) \{/);
 });
 

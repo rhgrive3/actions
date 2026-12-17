@@ -1467,9 +1467,7 @@ export function adaptSource(rel, code) {
     return `import { recordHostDeadline } from '../../patches/splatoon3/runtime/turf-finish.mjs';\nimport { swimTrailVisible, swimSplashVisible } from '../../patches/splatoon3/runtime/swim-stealth.mjs';\n` + code;
   }
   if (rel === 'src/game/actor.js') {
-    // Owner request 2026-11-07: the special gauge filled too fast from paint.
-    // Inked area now charges 60% of its former amount (turf points, score and
-    // the 'turf' event are unchanged). INKWAVE balance, not a retail value.
+    // One eligible turf point charges one base point before gear and locks.
     code = replaceOnce(code, '      this.special = Math.min(this.specialCost(), this.special + area);',
       '      this.special = Math.min(this.specialCost(), this.special + area * SPECIAL_PAINT_CHARGE_RATE);', 'special gauge paint charge rate');
     code = "import { SPECIAL_PAINT_CHARGE_RATE } from '../../patches/splatoon3/runtime/special-paint-rate.mjs';\n" + code;
