@@ -101,6 +101,14 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     'bot turf refill puddle clear on death'
   );
 
+  // 5b. Guard BotBrain.update during s3.squidSpawn (mirrors a.superJumpState guard)
+  code = replaceOnce(
+    code,
+    '    if (a.superJumpState) { this._paintObservation = null; it.move.set(0, 0, 0); it.fire = it.squid = it.sub = it.jump = it.special = false; this.mvMag = 0; return; }',
+    '    if (a.superJumpState || a.s3?.squidSpawn) { this._paintObservation = null; it.move.set(0, 0, 0); it.fire = it.squid = it.sub = it.jump = it.special = false; this.mvMag = 0; return; }',
+    'bot squidSpawn update guard'
+  );
+
   // 6. Wire weapon-aware refill puddle painting (prevents roller stationary-roll soft-locks & low-ink dry-fire)
   code = replaceOnce(
     code,
@@ -119,6 +127,20 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     "      wantPitch = botApplyRefillPuddle(this, G, a, dt, family, inkFrac, wantPitch, move);\n" +
     "    }",
     'bot turf refill puddle control'
+  );
+
+  // 6a. Boss refill: never force squid form off own ink (matches Turf/Ranked RC-3)
+  code = replaceOnce(
+    code,
+    "    if (this.mode === 'refill') {\n" +
+    "      const onOwnInk = a.groundTeam === 1;\n" +
+    "      const remaining = onOwnInk ? 0 : this._pathRemaining();\n" +
+    "      it.squid = onOwnInk || remaining > 2;\n",
+    "    if (this.mode === 'refill') {\n" +
+    "      const onOwnInk = a.groundTeam === 1;\n" +
+    "      const remaining = onOwnInk ? 0 : this._pathRemaining();\n" +
+    "      it.squid = onOwnInk;\n",
+    'boss refill no dry/enemy squid'
   );
 
   // 6b. Weapon-calibrated refill entry/exit + immediate stale path clear (RC-3/RC-4)
@@ -158,10 +180,14 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     "      _v.set(a.pos.x + Math.cos(ang) * r, a.pos.y, a.pos.z + Math.sin(ang) * r);\n" +
-    "      const st = G.paint.regionStats(_v.x, _v.y, _v.z, 1.2, a.team, _stats);",
+    "      const st = G.paint.regionStats(_v.x, _v.y, _v.z, 1.2, a.team, _stats);\n" +
+    "      if (st.n && st.own > 0.6 && r < bd) { bd = r; bestP = (this._bestGoalPosition || (this._bestGoalPosition = new THREE.Vector3())).copy(_v); }",
     "      _v.set(a.pos.x + Math.cos(ang) * r, a.pos.y, a.pos.z + Math.sin(ang) * r);\n" +
     "      if (this._wet(_v.x, _v.z, _v.y) || this._wet(_v.x + 1.8, _v.z, _v.y) || this._wet(_v.x - 1.8, _v.z, _v.y) || this._wet(_v.x, _v.z + 1.8, _v.y) || this._wet(_v.x, _v.z - 1.8, _v.y)) continue;\n" +
-    "      const st = G.paint.regionStats(_v.x, _v.y, _v.z, 1.2, a.team, _stats);",
+    "      const _mst = r > 2.5 ? G.paint.regionStats((a.pos.x + _v.x) * 0.5, a.pos.y, (a.pos.z + _v.z) * 0.5, 1.1, a.team, _stats) : null;\n" +
+    "      const _effR = r + (_mst && _mst.n > 0 && _mst.enemy > 0.45 && _mst.own < 0.2 ? 12 : 0);\n" +
+    "      const st = G.paint.regionStats(_v.x, _v.y, _v.z, 1.2, a.team, _stats);\n" +
+    "      if (st.n && st.own > 0.6 && _effR < bd) { bd = _effR; bestP = (this._bestGoalPosition || (this._bestGoalPosition = new THREE.Vector3())).copy(_v); }",
     'bot turf refill safe edge filter'
   );
 

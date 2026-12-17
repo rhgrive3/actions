@@ -453,7 +453,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
   if (!brain || !it) return null;
   const wr = actor.weaponRunner;
   const pState = ensurePaintState(brain, actor);
-  if (actor.alive === false || actor.superJumpState) {
+  if (actor.alive === false || actor.superJumpState || actor.s3?.squidSpawn) {
     resetRollerTransientState(brain);
     it.fire = false;
     it.jump = false;
@@ -494,6 +494,13 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
       : arch.rollHold;
   const swinging = isRollerSwinging(wr);
   const rolling = !!wr?.rolling;
+  if (actor.grounded === false && !rolling && !swinging && pState.phase !== 'jump_vert' && pState.phase !== 'commit_flick') {
+    pState.phase = 'idle';
+    pState.timer = 0;
+    brain._rollerRollTime = 0;
+    it.fire = false;
+    return null;
+  }
   const cooldown = Number.isFinite(wr?.cooldown) ? wr.cooldown : 0;
   const onOwnInk = actor.groundTeam === 1;
   const onEnemyInk = actor.groundTeam === 2;

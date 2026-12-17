@@ -488,18 +488,39 @@ export function selectTacticalRetreatCandidates(brain, G, actor, snap, outList, 
 
       let own = 0;
       let enemy = 0;
+      let midOwn = 0;
+      let midEnemy = 0;
+      let nearEnemy = 0;
       if (canPaint) {
         const st = G.paint.regionStats(cx, gy, cz, 1.4, actor.team, _paintStats);
         if (st && st.n > 0) {
           if (Number.isFinite(st.own)) own = st.own;
           if (Number.isFinite(st.enemy)) enemy = st.enemy;
         }
+        const mst = G.paint.regionStats(mx, my, mz, 1.4, actor.team, _paintStats);
+        if (mst && mst.n > 0) {
+          if (Number.isFinite(mst.own)) midOwn = mst.own;
+          if (Number.isFinite(mst.enemy)) midEnemy = mst.enemy;
+        }
+        if (r >= 7.0 && midEnemy > 0.5) {
+          const nx = ax + ca * (r * 0.25);
+          const nz = az + sa * (r * 0.25);
+          const ny = G.level.groundHeight(nx, nz, ay + 0.6);
+          if (Number.isFinite(ny) && ny >= -100 && Math.abs(ny - ay) <= TERRAIN_COMBAT.retreatMaxDy) {
+            const nst = G.paint.regionStats(nx, ny, nz, 1.2, actor.team, _paintStats);
+            if (nst && nst.n > 0 && Number.isFinite(nst.enemy)) nearEnemy = nst.enemy;
+          }
+        }
       }
 
       const away = threatPos ? Math.hypot(cx - threatPos.x, cz - threatPos.z) - threatBaseDist : 0;
+      const midEnemyWeight = actor.groundTeam === 2 ? 12 : 9;
       const baseScore =
         own * ownWeight -
         enemy * 12 +
+        midOwn * 4 -
+        midEnemy * midEnemyWeight -
+        nearEnemy * 6 +
         clamp(away, -2, 10) * 1.0 +
         (gy - ay > 0.4 ? 2.0 : 0) -
         r * 0.08;
@@ -751,5 +772,200 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
   brain._wallMissUz = uz;
   brain._wallMissX = px;
   brain._wallMissZ = pz;
+  return false;
+}
+
+const _HAZARD_COS45 = Math.SQRT1_2;
+const _HAZARD_SIN45 = Math.SQRT1_2;
+
+/**
+ * Proactive combat strafe / backpedal hazard avoidance (enemy ink + vertical wall push-in).
+ * Throttled via `brain._coverTick` (~10Hz), zero heap allocations, strict anti-cheat
+ * (reads only `snap.pos` / `snap.lastSeenPos`, `actor`, `G.paint`, `G.physics`, `G.level`).
+ */
+export function steerCombatAvoidHazards(brain, G, actor, snap, move, dt, isTowerRider, family) {
+  if (!brain || !actor?.pos || !move || typeof move.set !== 'function') return false;
+  if (isTowerRider || brain._terrainHoldHighGround || actor.grounded === false || actor.climbing) return false;
+  if (brain.mode !== 'fight') return false;
+  if (actor.weaponRunner?.rolling || actor.weaponRunner?.dodge) return false;
+  if (brain._coverState && brain._coverState.state !== 'OPEN') return false;
+  const dist = Number.isFinite(snap?.dist) ? snap.dist : Infinity;
+  if (family === 'brush' || (family === 'roller' && dist < 5.5)) return false;
+
+  const ml = Math.hypot(move.x, move.z);
+  if (ml < 0.05) return false;
+  const ux = move.x / ml;
+  const uz = move.z / ml;
+  const px = actor.pos.x;
+  const py = actor.pos.y;
+  const pz = actor.pos.z;
+
+  const stepDt = Number.isFinite(dt) && dt > 0 ? dt : 1 / 60;
+  const hasGround = typeof G?.level?.groundHeight === 'function';
+  const hasPaint = typeof G?.paint?.regionStats === 'function';
+  const isDirSafe = (dx, dz, reach = 1.25) => {
+    const tx = px + dx * reach;
+    const tz = pz + dz * reach;
+    if (typeof brain._wet === 'function' && (brain._wet(px + dx * 0.55, pz + dz * 0.55, py) || brain._wet(tx, tz, py))) {
+      return false;
+    }
+    if (hasGround) {
+      const gy = G.level.groundHeight(tx, tz, py + 0.6);
+      if (!Number.isFinite(gy) || gy < -100 || (py - gy) > 1.2) return false;
+    }
+    return true;
+  };
+
+  const headingChanged = Number.isFinite(brain._combatHazardInX) && Number.isFinite(brain._combatHazardInZ)
+    ? (ux * brain._combatHazardInX + uz * brain._combatHazardInZ) < 0.82
+    : true;
+  const urgent = actor.groundTeam === 2;
+  const prevCd = Number.isFinite(brain._combatHazardCd) ? Math.max(0, brain._combatHazardCd - stepDt) : 0;
+
+  if (!headingChanged && prevCd > 0) {
+    brain._combatHazardCd = prevCd;
+    if (brain._combatHazardActive && Number.isFinite(brain._combatHazardDx) && Number.isFinite(brain._combatHazardDz)) {
+      if (isDirSafe(brain._combatHazardDx, brain._combatHazardDz, 1.1)) {
+        move.set(brain._combatHazardDx * ml, 0, brain._combatHazardDz * ml);
+        return true;
+      }
+      brain._combatHazardActive = false;
+    }
+    return false;
+  }
+
+  brain._combatHazardCd = urgent ? 0.05 : 0.10;
+  brain._combatHazardInX = ux;
+  brain._combatHazardInZ = uz;
+  brain._combatHazardActive = false;
+
+  const scoreDirPaint = (dx, dz, reach = 1.2) => {
+    if (!hasPaint) return 0;
+    const tx = px + dx * reach;
+    const tz = pz + dz * reach;
+    let ty = py;
+    if (hasGround) {
+      const gy = G.level.groundHeight(tx, tz, py + 0.6);
+      if (Number.isFinite(gy) && gy >= -100 && Math.abs(gy - py) <= 1.2) ty = gy;
+    }
+    const st = G.paint.regionStats(tx, ty, tz, 0.75, actor.team, _paintStats);
+    if (!st || !(st.n > 0)) return 0;
+    const own = Number.isFinite(st.own) ? st.own : 0;
+    const enemy = Number.isFinite(st.enemy) ? st.enemy : 0;
+    return own * 2.0 - enemy * 3.5;
+  };
+
+  const threatPos = isFinitePos(snap?.pos) ? snap.pos : (isFinitePos(snap?.lastSeenPos) ? snap.lastSeenPos : null);
+  let isBackpedaling = false;
+  let latX = -uz;
+  let latZ = ux;
+  if (threatPos) {
+    const tdx = threatPos.x - px;
+    const tdz = threatPos.z - pz;
+    const tl = Math.hypot(tdx, tdz);
+    if (tl > 1e-4) {
+      const tnx = tdx / tl;
+      const tnz = tdz / tl;
+      isBackpedaling = (ux * tnx + uz * tnz) < -0.35;
+      latX = -tnz;
+      latZ = tnx;
+    }
+  }
+
+  // 1. Proactive vertical-wall lookahead (prevents backpedaling/strafing blindly into walls)
+  if (typeof G?.physics?.raycast === 'function' && (isBackpedaling || urgent)) {
+    const wallHit = G.physics.raycast(
+      _vA.set(px, py + TERRAIN_COMBAT.wallChestLift, pz),
+      _vDir.set(ux, 0, uz),
+      1.05,
+      _hitChest
+    );
+    if (wallHit && wallHit.hit && wallHit.normal && Math.abs(wallHit.normal.y) < TERRAIN_COMBAT.wallNormalYMax) {
+      const nx = wallHit.normal.x;
+      const nz = wallHit.normal.z;
+      const nl = Math.hypot(nx, nz);
+      if (nl > 1e-4) {
+        const wnx = nx / nl;
+        const wnz = nz / nl;
+        const t1x = -wnz;
+        const t1z = wnx;
+        const t2x = wnz;
+        const t2z = -wnx;
+        const pref = brain.strafe === -1 ? -1 : 1;
+        const tanClear = (tx, tz) => {
+          const th = G.physics.raycast(_vA.set(px, py + TERRAIN_COMBAT.wallChestLift, pz), _vDir.set(tx, 0, tz), 0.95, _hitChest);
+          return !(th && th.hit && th.normal && Math.abs(th.normal.y) < TERRAIN_COMBAT.wallNormalYMax);
+        };
+        const s1 = (isDirSafe(t1x, t1z, 1.1) && tanClear(t1x, t1z)) ? scoreDirPaint(t1x, t1z, 1.1) + ((t1x * latX * pref + t1z * latZ * pref) * 0.4) : -99;
+        const s2 = (isDirSafe(t2x, t2z, 1.1) && tanClear(t2x, t2z)) ? scoreDirPaint(t2x, t2z, 1.1) + ((t2x * latX * pref + t2z * latZ * pref) * 0.4) : -99;
+        if (s1 > -50 || s2 > -50) {
+          const rx = s1 >= s2 ? t1x : t2x;
+          const rz = s1 >= s2 ? t1z : t2z;
+          brain._combatHazardDx = rx;
+          brain._combatHazardDz = rz;
+          brain._combatHazardActive = true;
+          move.set(rx * ml, 0, rz * ml);
+          return true;
+        }
+      }
+    }
+  }
+
+  // 2. Enemy-ink strafe/backpedal avoidance
+  if (hasPaint) {
+    const ahX = px + ux * 1.15;
+    const ahZ = pz + uz * 1.15;
+    let ahY = py;
+    if (hasGround) {
+      const agy = G.level.groundHeight(ahX, ahZ, py + 0.6);
+      if (Number.isFinite(agy) && agy >= -100 && Math.abs(agy - py) <= 1.2) ahY = agy;
+    }
+    const aheadSt = G.paint.regionStats(ahX, ahY, ahZ, 0.75, actor.team, _paintStats);
+    const aheadBad = Boolean(aheadSt && aheadSt.n > 0 && aheadSt.enemy >= 0.45 && aheadSt.own < 0.25);
+    if (urgent || aheadBad) {
+      const curScore = scoreDirPaint(ux, uz, 1.15);
+      let bestScore = curScore + 0.35;
+      let bestX = 0;
+      let bestZ = 0;
+      let bestIsFlip = false;
+
+      // Candidate 1: reversed lateral strafe
+      const flipSign = (ux * latX + uz * latZ) >= 0 ? -1 : 1;
+      const fx = latX * flipSign;
+      const fz = latZ * flipSign;
+      if (isDirSafe(fx, fz, 1.25)) {
+        const sc = scoreDirPaint(fx, fz, 1.2);
+        if (sc > bestScore) { bestScore = sc; bestX = fx; bestZ = fz; bestIsFlip = true; }
+      }
+      // Candidate 2: +45 deg
+      const p45x = ux * _HAZARD_COS45 - uz * _HAZARD_SIN45;
+      const p45z = ux * _HAZARD_SIN45 + uz * _HAZARD_COS45;
+      if (isDirSafe(p45x, p45z, 1.25)) {
+        const sc = scoreDirPaint(p45x, p45z, 1.2);
+        if (sc > bestScore) { bestScore = sc; bestX = p45x; bestZ = p45z; bestIsFlip = false; }
+      }
+      // Candidate 3: -45 deg
+      const m45x = ux * _HAZARD_COS45 + uz * _HAZARD_SIN45;
+      const m45z = -ux * _HAZARD_SIN45 + uz * _HAZARD_COS45;
+      if (isDirSafe(m45x, m45z, 1.25)) {
+        const sc = scoreDirPaint(m45x, m45z, 1.2);
+        if (sc > bestScore) { bestScore = sc; bestX = m45x; bestZ = m45z; bestIsFlip = false; }
+      }
+
+      if (bestX !== 0 || bestZ !== 0) {
+        if (bestIsFlip && !(brain._terrainStrafeFlipCd > 0) && (!brain._jitterState || brain._jitterState.dwellT >= 0.70)) {
+          brain.strafe = -(brain.strafe || 1);
+          brain.strafeT = 0.9;
+          brain._terrainStrafeFlipCd = TERRAIN_COMBAT.strafeFlipCooldown;
+        }
+        brain._combatHazardDx = bestX;
+        brain._combatHazardDz = bestZ;
+        brain._combatHazardActive = true;
+        move.set(bestX * ml, 0, bestZ * ml);
+        return true;
+      }
+    }
+  }
+
   return false;
 }

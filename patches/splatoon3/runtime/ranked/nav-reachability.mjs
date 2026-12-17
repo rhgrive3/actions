@@ -1006,3 +1006,182 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5, op
   }
   return false;
 }
+
+const _anchorEnemyBuf = [0, 0, 0];
+const _anchorPostBuf = [0, 0, 0];
+const _coverTowerBuf = [0, 0, 0];
+const _coverThreatBuf = [0, 0, 0];
+
+/**
+ * Safe high-ground lateral evade for anchor roles (`suppressAdvanceDuel` / `anchorHoldOnly`).
+ * Discards all forward movement toward the enemy, clamps to the defend post leash (1.8m/2.2m),
+ * and rejects any direction with water or a ledge drop (> 0.35m).
+ * Returns true if a safe evade vector was written to `outMove`.
+ */
+export function computeAnchorEvadeMove(brain, actor, enemyPos, postPos, nativeMove, G, fallDeathY, outMove) {
+  if (!brain || !actor?.pos || !outMove) return false;
+  if (actor.grounded !== true || actor.climbing) return false;
+  if (typeof G?.level?.groundHeight !== 'function') return false;
+  const hurt = Number.isFinite(actor.lastDamage) && actor.lastDamage < 0.9;
+  const lowHp = Number.isFinite(actor.hp) && actor.hp < 85;
+  if (!hurt && !lowHp) return false;
+  if (!readVec3(actor.pos, _actorPosBuf) || !readVec3(enemyPos, _anchorEnemyBuf)) return false;
+
+  const ax = _actorPosBuf[0], ay = _actorPosBuf[1], az = _actorPosBuf[2];
+  const ex = _anchorEnemyBuf[0], ez = _anchorEnemyBuf[2];
+  const edx = ex - ax, edz = ez - az;
+  const ed = Math.hypot(edx, edz);
+  if (ed < 1e-4) return false;
+  const enx = edx / ed, enz = edz / ed;
+  // Perpendicular lateral unit vector
+  const lx = -enz, lz = enx;
+
+  let side = 0;
+  if (nativeMove && Number.isFinite(nativeMove.x) && Number.isFinite(nativeMove.z)) {
+    const latDot = nativeMove.x * lx + nativeMove.z * lz;
+    if (Math.abs(latDot) > 0.1) side = latDot >= 0 ? 1 : -1;
+  }
+  if (side === 0) side = brain.strafe === -1 ? -1 : 1;
+
+  const hasPost = readVec3(postPos, _anchorPostBuf);
+  const px0 = hasPost ? _anchorPostBuf[0] : ax;
+  const pz0 = hasPost ? _anchorPostBuf[2] : az;
+  const deathY = finite(fallDeathY, -1.5);
+
+  const _anchorPaintScratch = { own: 0, enemy: 0, empty: 1, n: 0 };
+  const isAnchorStepSafe = (ux, uz, checkPaint) => {
+    if (typeof G?.physics?.raycast === 'function') {
+      const hit = G.physics.raycast({ x: ax, y: ay + 0.9, z: az }, { x: ux, y: 0, z: uz }, 1.05);
+      if (hit && hit.hit && hit.normal && Math.abs(hit.normal.y) < 0.5) return false;
+    }
+    for (let k = 0; k < 2; k++) {
+      const probe = k === 0 ? 0.5 : 1.1;
+      const nx = ax + ux * probe;
+      const nz = az + uz * probe;
+      if (typeof brain._wet === 'function' && brain._wet(nx, nz, ay)) return false;
+      const gy = G.level.groundHeight(nx, nz, ay + 0.6);
+      if (!Number.isFinite(gy) || gy < deathY || Math.abs(gy - ay) > 0.35) return false;
+      if (hasPost && Math.hypot(nx - px0, nz - pz0) > 2.2) return false;
+      if (checkPaint && k === 1 && typeof G?.paint?.regionStats === 'function' && Number.isFinite(actor.team)) {
+        const st = G.paint.regionStats(nx, gy, nz, 0.7, actor.team, _anchorPaintScratch);
+        if (st && st.n > 0 && st.enemy > 0.45 && st.own < 0.2) return false;
+      }
+    }
+    return true;
+  };
+
+  let vx = lx * side;
+  let vz = lz * side;
+  if (hasPost) {
+    const pdx = px0 - ax, pdz = pz0 - az;
+    const pDist = Math.hypot(pdx, pdz);
+    if (pDist > 1.8) {
+      vx = pdx / pDist;
+      vz = pdz / pDist;
+      // Never pull forward toward the enemy
+      const fwd = vx * enx + vz * enz;
+      if (fwd > 0) {
+        vx -= enx * fwd;
+        vz -= enz * fwd;
+        const vl = Math.hypot(vx, vz);
+        if (vl < 1e-4) return false;
+        vx /= vl; vz /= vl;
+      }
+    }
+  }
+
+  if (!isAnchorStepSafe(vx, vz, true)) {
+    const ox = -lx * side;
+    const oz = -lz * side;
+    if (isAnchorStepSafe(ox, oz, true)) {
+      vx = ox; vz = oz;
+    } else if (!isAnchorStepSafe(vx, vz, false)) {
+      if (isAnchorStepSafe(ox, oz, false)) { vx = ox; vz = oz; }
+      else return false;
+    }
+  }
+
+  const speed = actor.weaponRunner?.charging ? 0.25 : 0.55;
+  writeMove(outMove, vx * speed, vz * speed);
+  return true;
+}
+
+/**
+ * Deck-bounded pole-cover micro-evade for a grounded Tower rider facing off-tower threats.
+ * Uses only legally perceived `threatPos`, deterministic `brain.t`, and strict OBB + annular
+ * safety bounds so the rider never slips off the moving deck.
+ */
+export function computeTowerPoleCoverMove(brain, actor, towerPos, halfSize, threatPos, outMove) {
+  if (!brain || !actor?.pos || !outMove) return false;
+  if (!Number.isFinite(halfSize) || halfSize < 1.2) return false;
+  if (!readVec3(actor.pos, _actorPosBuf) || !readVec3(towerPos, _coverTowerBuf) || !readVec3(threatPos, _coverThreatBuf)) {
+    return false;
+  }
+
+  const hurt = (Number.isFinite(actor.lastDamage) && actor.lastDamage < 0.9) || (Number.isFinite(actor.hp) && actor.hp < 65);
+  // Only take pole cover when under fire/injured (or not actively firing); never break a healthy firing rider's own LOS.
+  if (!hurt && actor.intent?.fire) return false;
+
+  const ax = _actorPosBuf[0], az = _actorPosBuf[2];
+  const tx = _coverTowerBuf[0], tz = _coverTowerBuf[2];
+  const ex = _coverThreatBuf[0], ez = _coverThreatBuf[2];
+
+  const tdx = tx - ex, tdz = tz - ez;
+  const td = Math.hypot(tdx, tdz);
+  if (td < 1e-4) return false;
+
+  // Match world.mjs physical deck half-size clamp [0.8, 1.4] and use rotation-invariant inscribed rSafe.
+  const hs = Math.max(0.8, Math.min(1.4, halfSize));
+  const rSafe = Math.max(0.45, hs - 0.38 - 0.15);
+  const rPoleClear = Math.min(0.74, Math.max(0.35, rSafe - 0.08));
+  const rBand = (rPoleClear + rSafe) * 0.5;
+
+  const rx = ax - tx, rz = az - tz;
+  const rDist = Math.hypot(rx, rz);
+
+  // Base cover bearing: directly behind the tower pole relative to the threat
+  const baseAng = Math.atan2(tdz, tdx);
+  const tVal = Number.isFinite(brain.t) ? brain.t : 0;
+  // When injured, tuck directly behind the pole; when healthy & idle/reloading, micro-shift outside the pole cone.
+  const offsetAng = hurt ? 0 : Math.sin(tVal * 1.8) * 0.45;
+  const targetAng = baseAng + offsetAng;
+
+  const goalRx = Math.cos(targetAng) * rBand;
+  const goalRz = Math.sin(targetAng) * rBand;
+  const gx = goalRx - rx;
+  const gz = goalRz - rz;
+  const gDist = Math.hypot(gx, gz);
+  if (gDist <= 0.12 && rDist <= rSafe) {
+    return false;
+  }
+
+  // Emergency inward pull if near/beyond inscribed safe deck radius
+  if (rDist > rSafe) {
+    const inv = rDist > 1e-4 ? (1 / rDist) : 0;
+    writeMove(outMove, -rx * inv * 0.40, -rz * inv * 0.40);
+    return true;
+  }
+
+  // Steer tangentially around the pole rather than cutting through the pole cylinder
+  const curAng = rDist > 1e-4 ? Math.atan2(rz, rx) : baseAng;
+  let dAng = targetAng - curAng;
+  while (dAng > Math.PI) dAng -= Math.PI * 2;
+  while (dAng < -Math.PI) dAng += Math.PI * 2;
+
+  const dirSign = dAng >= 0 ? 1 : -1;
+  const tanX = -Math.sin(curAng) * dirSign;
+  const tanZ = Math.cos(curAng) * dirSign;
+  const radX = Math.cos(curAng);
+  const radZ = Math.sin(curAng);
+  const radialBias = rDist < rPoleClear ? 0.55 : (rDist > rBand + 0.05 ? -0.45 : 0);
+
+  let vx = tanX * Math.min(1, Math.abs(dAng) * 2.5) + radX * radialBias;
+  let vz = tanZ * Math.min(1, Math.abs(dAng) * 2.5) + radZ * radialBias;
+  const vl = Math.hypot(vx, vz);
+  if (vl < 1e-4) return false;
+  vx /= vl; vz /= vl;
+
+  const speed = Math.min(0.40, Math.max(0.18, gDist * 0.8));
+  writeMove(outMove, vx * speed, vz * speed);
+  return true;
+}

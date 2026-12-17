@@ -385,7 +385,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   if (!brain || !it) return null;
   const wr = actor.weaponRunner;
   const st = ensureBrushState(brain, actor);
-  if (actor.alive === false || actor.superJumpState) {
+  if (actor.alive === false || actor.superJumpState || actor.s3?.squidSpawn) {
     resetBrushTransientState(st, brain);
     it.fire = false;
     it.squid = false;
