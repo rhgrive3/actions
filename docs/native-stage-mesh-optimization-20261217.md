@@ -192,3 +192,15 @@ Applied V9 display mesh optimization across all 23 native stages in `native-preb
 | `urchin` | 202,908 | 168,340 | -17.04% | 260,172 | 227,223 | 10.26 → 8.86 | -13.65% |
 | `wahoo` | 157,845 | 138,396 | -12.32% | 211,621 | 188,019 | 8.26 → 7.32 | -11.41% |
 | **Total (23 stages)** | **5,389,442** | **3,790,239** | **-29.67%** | **7,443,504** | **5,248,003** | **288.83 → 203.53** | **-29.53%** |
+
+### 9.1 Lossless Offline Pass (`optimize-lossless-prebuilt.mjs`) & Zero-Degradation Audit
+Applied a strictly lossless offline pass across all 23 V9 stages in `native-prebuilt/`:
+- **9-tuple exact vertex welding** (`8` exact float32 bits + exact `nativeNormalCone` byte): `5,248,003 → 5,092,595` vertices (**`−155,408` verts / `−2.96%`**).
+- **Exact same-winding duplicate triangle dedup** (cyclic-only; preserving reversed-winding, UV/normal/`nativeNormalCone` differences, `glass`/`dynamic` sequences, and `alphaTest` triangle order): `3,790,239 → 3,762,461` triangles (**`−27,778` tris / `−0.73%`**).
+- **Opaque-only Forsyth post-transform vertex-cache reordering + first-use fetch locality packing**: improved 32-entry FIFO ACMR on every single one of the 23 stages without touching `alphaTest` or `glass` triangle order.
+- **Zero load-time JS dedup overhead**: sets `manifest.geometry.bakedDedup = true` so `native-render.mjs` skips redundant load-time JS dictionary deduplication on baked stages while retaining automatic runtime dedup for unbaked stages.
+- **Cumulative 23-stage totals vs `main`**:
+  - Display triangles: `5,389,442 → 3,762,461` (**`−30.19%` / `−1,626,981` tris**)
+  - Display vertices: `7,443,504 → 5,092,595` (**`−31.58%` / `−2,350,909` verts**)
+  - Display geometry bytes: `288.83 → 198.47 MiB` (**`−31.28%` / `−90.36 MiB`**)
+- **Independent Zero-Degradation Audit**: Verified **0 violations** across all 23 stages / 6,456 objects / 324 chunk files (0 missing oriented triangles, 0 altered/invented triangles, 0 `glass`/`dynamic` changes, 0 `alphaTest` reorderings, 100% byte-identical non-display arrays). Note: cutout `alphaTest` batching was explicitly rejected by the auditor because the batched path lacks the `castShadow = false` and GTAO `overrideMaterial` guards of the non-batched `alpha` path.

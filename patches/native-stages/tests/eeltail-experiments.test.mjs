@@ -372,6 +372,22 @@ if (!vm.SourceTextModule) {
     assert.equal(otherDisplay.group.userData.nativePerfMetrics.dedupRemovedTriangles, 1);
     otherDisplay.dispose();
 
+    // Prebuilt stages marked bakedDedup: true skip redundant load-time JS dedup
+    const bakedStage = packStage('eeltail', materials, [
+      {
+        name: 'OpaqueOrderAndDup',
+        material: 'opaqueMat',
+        verts: [...triA],
+        indices: [0, 1, 2, 0, 1, 2],
+      },
+    ]);
+    bakedStage.manifest.geometry = { vertices: 3, triangles: 2, bakedDedup: true };
+    const bakedDisplay = defaultMod.render.nativeDisplay(bakedStage, new Map(), 'high');
+    assert.equal(bakedDisplay.group.userData.nativePerfMetrics.dedupOpaque, false);
+    assert.equal(bakedDisplay.group.userData.nativePerfMetrics.dedupAlpha, false);
+    assert.equal(bakedDisplay.group.userData.nativePerfMetrics.dedupRemovedTriangles, 0);
+    bakedDisplay.dispose();
+
     // Explicit opt-out via nativePerfDisable disables dedup completely
     const off = await loadRuntimeModules('?nativePerfDisable=native-dedup,native-dedup-alpha');
     const offDisplay = off.render.nativeDisplay(stageData, new Map(), 'high');

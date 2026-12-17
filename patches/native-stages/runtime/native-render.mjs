@@ -1010,7 +1010,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
  const occlusion=nativePerfExperiment('occlusion'),cacheOrder=nativePerfExperiment('cache');
- const dedupOpaque=!!m.id&&!nativePerfDisabled('native-dedup')&&!nativePerfDisabled('eeltail-dedup'),dedupAlpha=!!m.id&&!nativePerfDisabled('native-dedup-alpha')&&!nativePerfDisabled('eeltail-dedup-alpha');
+ const bakedDedup=m.geometry?.bakedDedup===true,dedupOpaque=!!m.id&&!bakedDedup&&!nativePerfDisabled('native-dedup')&&!nativePerfDisabled('eeltail-dedup'),dedupAlpha=!!m.id&&!bakedDedup&&!nativePerfDisabled('native-dedup-alpha')&&!nativePerfDisabled('eeltail-dedup-alpha');
  const metrics=group.userData.nativePerfMetrics={occlusion,cacheOrder,dedupOpaque,dedupAlpha,dedupRemovedTriangles:0,dedupOpaqueRemoved:0,dedupAlphaRemoved:0,dedupMeshesTouched:0,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
  const optimizeIndex=function*(g,allowed){
   if(!cacheOrder||!allowed)return;
@@ -1186,9 +1186,9 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    geometries.push(g);
    const cones=yield* nativeNormalConeSteps(vb,ib);if(cones){g.setAttribute('nativeNormalCone',cones);cones.onUpload(releaseArray);}
    let drawIb=ib;
-   if(dedupOpaque){
+   if((!batch.alpha&&dedupOpaque)||(batch.alpha&&dedupAlpha)){
     const dedupRes=yield* nativeDeduplicateExactTrianglesSteps(vb,ib,cones);
-    if(dedupRes){drawIb=dedupRes.indices;metrics.dedupRemovedTriangles+=dedupRes.removed;metrics.dedupOpaqueRemoved+=dedupRes.removed;metrics.dedupMeshesTouched++;}
+    if(dedupRes){drawIb=dedupRes.indices;metrics.dedupRemovedTriangles+=dedupRes.removed;if(batch.alpha)metrics.dedupAlphaRemoved+=dedupRes.removed;else metrics.dedupOpaqueRemoved+=dedupRes.removed;metrics.dedupMeshesTouched++;}
    }
    g.setAttribute('position',new THREE.InterleavedBufferAttribute(inter,3,0));
    g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));
@@ -1221,9 +1221,9 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    geometries.push(g);
    const cones=yield* nativeNormalConeSteps(mergedVb,mergedIb);if(cones){g.setAttribute('nativeNormalCone',cones);cones.onUpload(releaseArray);}
    let drawIb=mergedIb,preDedupTris=Math.floor(mergedIb.length/3),dedupApplied=false;
-   if(dedupOpaque){
+   if((!batch.alpha&&dedupOpaque)||(batch.alpha&&dedupAlpha)){
     const dedupRes=yield* nativeDeduplicateExactTrianglesSteps(mergedVb,mergedIb,cones);
-    if(dedupRes){drawIb=dedupRes.indices;dedupApplied=true;metrics.dedupRemovedTriangles+=dedupRes.removed;metrics.dedupOpaqueRemoved+=dedupRes.removed;metrics.dedupMeshesTouched++;}
+    if(dedupRes){drawIb=dedupRes.indices;dedupApplied=true;metrics.dedupRemovedTriangles+=dedupRes.removed;if(batch.alpha)metrics.dedupAlphaRemoved+=dedupRes.removed;else metrics.dedupOpaqueRemoved+=dedupRes.removed;metrics.dedupMeshesTouched++;}
    }
    g.setAttribute('position',new THREE.InterleavedBufferAttribute(inter,3,0));
    g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));
