@@ -1161,7 +1161,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    }
    const subTexelCaster=Number.isFinite(objSphere.radius)&&objSphere.radius<0.025;
    const castShadow=o.collidable&&!subTexelCaster;
-   const receiveShadow=!(o.background&&isOutsideAllShadowFrustums(shadowFrustums,objBox,objSphere));
+   const receiveShadow=!(o.background&&(quality==='low'||isOutsideAllShadowFrustums(shadowFrustums,objBox,objSphere)));
    const cell=optimization?`${Math.floor(objSphere.center.x/32)},${Math.floor(objSphere.center.y/32)},${Math.floor(objSphere.center.z/32)}`:'';
    const batchKey=`${materialKey(o.material)}\u0000${castShadow?1:0}\u0000${receiveShadow?1:0}\u0000${alpha?1:0}${optimization?'\u0000'+cell:''}`;
    let batch=activeBatches.get(batchKey);
@@ -1208,7 +1208,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
   mesh.castShadow=o.collidable&&!glass&&!alpha&&!subTexelCaster;
   // After the opaque stage it hugs, before the transparent ink overlay.
   if(underlay)mesh.renderOrder=1;
-  mesh.receiveShadow=glass?false:(o.background?!isOutsideAllShadowFrustums(shadowFrustums,g.boundingBox,sphere):true);
+  mesh.receiveShadow=glass?false:(o.background?(quality!=='low'&&!isOutsideAllShadowFrustums(shadowFrustums,g.boundingBox,sphere)):true);
   if(optimization)yield* compact(g,!underMask);
   else yield* optimizeIndex(g,!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated);
   const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;

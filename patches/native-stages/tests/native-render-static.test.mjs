@@ -520,3 +520,26 @@ test('low quality aliases opaque materials without cell splitting, raises batch 
  high.display.dispose();
  low.display.dispose();
 });
+
+test('low quality disables receiveShadow on background meshes while keeping high unchanged',async()=>{
+ const row=(x,y,z)=>[x,y,z,0,1,0,0,0];
+ const data={
+  vertices:new Float32Array([...row(0,0,0),...row(1,0,0),...row(0,0,1),...row(2,0,0),...row(3,0,0),...row(2,0,1)]),
+  indices:new Uint32Array([0,1,2,3,4,5]),
+  manifest:{
+   materials:{bg:{tint:'#cccccc'},fg:{tint:'#888888'}},
+   objects:[
+    {name:'bg0',active:true,background:true,material:'bg',vo:0,vc:3,io:0,ic:3,collidable:false},
+    {name:'fg0',active:true,background:false,material:'fg',vo:3,vc:3,io:3,ic:3,collidable:true},
+   ],
+  },
+ };
+ const high=await fixture(data,{},'high');
+ const low=await fixture(data,{},'low');
+ assert.equal(high.display.group.children.find(c=>c.name==='bg0').receiveShadow,true);
+ assert.equal(high.display.group.children.find(c=>c.name==='fg0').receiveShadow,true);
+ assert.equal(low.display.group.children.find(c=>c.name==='bg0').receiveShadow,false);
+ assert.equal(low.display.group.children.find(c=>c.name==='fg0').receiveShadow,true);
+ high.display.dispose();
+ low.display.dispose();
+});
