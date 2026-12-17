@@ -5,18 +5,19 @@
 <script type="importmap">{"imports":{"three":"../vendor/three/build/three.module.js","three/addons/":"../vendor/three/jsm/"}}</script>
 <script type="module">
 import * as T from 'three';
-import {Character,CHARACTER_CHANNELS,CHARACTER_TIMERS,CHARACTER_FOOT_MODES} from '../src/game/character.js';
+import {Character} from '../src/game/character.js';
 import {G} from '../src/core/ctx.js';
 import {BONE_INDEX} from '../src/game/character-geo.js';
 import {mountInkWaveModel} from './mount.mjs';
 // The built Character uses walk profile helpers injected by the game build.
 if (location.pathname.includes('/_versions/')) {
-  const [{installWalkMotion}, {installBodyProportion}, profile] = await Promise.all([
+  const [{installWalkMotion}, {installBodyProportion}, profile, channels] = await Promise.all([
     import('../patches/splatoon3/runtime/walk.mjs'),
     import('../patches/splatoon3/runtime/body-proportion.mjs'),
     fetch(new URL('../patches/splatoon3/profile.json',import.meta.url)).then(r=>r.json()),
+    import('../src/game/character.js'),
   ]);
-  installWalkMotion({THREE:T,Character,CHARACTER_CHANNELS,CHARACTER_TIMERS,CHARACTER_FOOT_MODES},profile);
+  installWalkMotion({THREE:T,Character,...channels},profile);
   installBodyProportion({Character});
 }
 const by=id=>document.getElementById(id);
