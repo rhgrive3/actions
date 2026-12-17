@@ -93,7 +93,7 @@ Input.prototype.pollPad = function (...args) {
 }
 const METHODS = `  canRequestMapJump() {
     if (this.menuBlocked || this.navigationEnabled === false) return false;
-    return !!(this.a.canSuperJump() || (this.navigationEnabled && this.mapHeld && !this.a.alive));
+    return !!(this.a.canSuperJump() || (this.navigationEnabled && this.mapHeld && (!this.a.alive || (this._respawnNavigationActive && (!this.a.grounded || this.a.s3?.squidSpawn)))));
   }
 
   validMapJumpTarget(target) {
@@ -124,7 +124,7 @@ const METHODS = `  canRequestMapJump() {
       if (this._respawnNavigationActive) this.pendingRespawnJump = null;
       return false;
     }
-    if (!this.a.alive || (this._respawnNavigationActive && !this.a.grounded)) {
+    if (!this.a.alive || (this._respawnNavigationActive && (!this.a.grounded || this.a.s3?.squidSpawn))) {
       const actor = target.pos?.isVector3 ? target : null;
       const life = actor ? this.mapJumpTargetLife(actor) : null;
       if (actor && life === null) { this.pendingRespawnJump = null; return false; }
@@ -145,7 +145,7 @@ const METHODS = `  canRequestMapJump() {
       return false;
     }
     const identity = { kind: 'bubbler', id: live.id, serial: live.serial, team: live.team };
-    if (!this.a.alive || (this._respawnNavigationActive && !this.a.grounded)) {
+    if (!this.a.alive || (this._respawnNavigationActive && (!this.a.grounded || this.a.s3?.squidSpawn))) {
       this._respawnNavigationOwner = this.input.navigationDevice ?? this.input.lastDevice;
       this.pendingRespawnJump = { bubbler: identity };
       return true;
@@ -184,7 +184,7 @@ const METHODS = `  canRequestMapJump() {
     if (a.alive) {
       if (this._respawnNavigationActive) {
         if (!this.respawnMapOpen() || (inp.navigationDevice ?? inp.lastDevice) !== this._respawnNavigationOwner) this.clearRespawnNavigation();
-        else if (a.grounded) {
+        else if (a.grounded && !a.s3?.squidSpawn) {
           const pending = this.validPendingMapJump() ? this.pendingRespawnJump : null;
           this.clearRespawnNavigation();
           const target = pending?.actor || pending?.point;

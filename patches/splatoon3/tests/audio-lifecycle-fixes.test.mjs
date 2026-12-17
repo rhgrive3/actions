@@ -541,3 +541,142 @@ test('B3-P1-5: AudioEngine.init() rolls back cleanly on partial failure and succ
   assert.equal(typeof adapted, 'string');
   assert.ok(adapted.length > raw.length);
 });
+
+test('PR #2145: stopping a resolved deferred loopWeapon does not delete a newer pending loop from owners before stopAll', async () => {
+  class MockAudioEngine {
+    constructor(ctx) {
+      this.ctx = ctx;
+      this.loops = new Set();
+      this.createdLoops = [];
+    }
+    loop(name, opts) {
+      let playing = true;
+      const h = {
+        name,
+        opts,
+        get playing() { return playing; },
+        set() {},
+        stop() { playing = false; },
+      };
+      this.loops.add(h);
+      this.createdLoops.push(h);
+      return h;
+    }
+    stopAll() {
+      for (const h of [...this.loops]) h.stop();
+      this.loops.clear();
+    }
+    dispose() {}
+    stats() { return {}; }
+  }
+
+  installChargeAudioLifecycle(MockAudioEngine);
+  installWeaponAudioEngine(MockAudioEngine);
+
+  const { ctx } = makeMockAudioContext({ state: 'running' });
+  const engine = new MockAudioEngine(ctx);
+
+  const resolvers = [];
+  const bank = {
+    authorized: { byEvent: new Set() },
+    name(id, event) { return `w:${id}:${event}`; },
+    stats() { return {}; },
+    dispose() {},
+  };
+  engine._weaponBank = bank;
+  engine.weaponBank = () => bank;
+  engine._realS3Loader = {
+    retryPending: () => false,
+    cancelOwner: () => {},
+    ensure(id, event) {
+      bank.authorized.byEvent.add(`${id}:${event}`);
+      return new Promise((resolve) => { resolvers.push(resolve); });
+    },
+  };
+
+  const weaponId = Object.keys(WEAPON_AUDIO).find((id) => WEAPON_AUDIO[id].events.includes('charge'));
+  assert.ok(weaponId);
+
+  // 1) Start deferred loop A and resolve it -> untrackA deletes loop A and removes rowsA from owners.
+  bank.authorized.byEvent.delete(`${weaponId}:charge`);
+  const loopA = engine.loopWeapon(weaponId, 'charge', { priority: 64 });
+  resolvers.shift()();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(engine.createdLoops.length, 1);
+
+  // 2) Start deferred loop B -> creates fresh rowsB in owners.
+  bank.authorized.byEvent.delete(`${weaponId}:charge`);
+  const loopB = engine.loopWeapon(weaponId, 'charge', { priority: 64 });
+
+  // 3) Stop loop A -> calls untrackA a second time. Must NOT delete rowsB from owners!
+  loopA.stop();
+
+  // 4) Call stopAll() -> must cancel pending loop B.
+  engine.stopAll();
+
+  // 5) Resolve loop B -> must NOT start playback!
+  resolvers.shift()();
+  await Promise.resolve();
+  await Promise.resolve();
+
+  assert.equal(engine.createdLoops.length, 1, 'pending loop B must stay cancelled after stopAll');
+  assert.equal(loopB.playing, false);
+});
+
+test('PR #2145: AudioEngine.init({ music: true }) rolls back music._init partial failure and recovers on retry', async () => {
+  const { MusicEngine } = await import('../../../inkwave-public/src/audio/music.js');
+  const prevWindow = globalThis.window;
+  let attempt = 0;
+  let convolverCount = 0;
+
+  class FakeAudioContext {
+    constructor() {
+      attempt += 1;
+      const mock = makeMockAudioContext({ state: 'running' });
+      if (!mock.ctx.createDelay) mock.ctx.createDelay = () => ({ delayTime: { value: 0, setTargetAtTime() {} }, connect() {}, disconnect() {} });
+      if (!mock.ctx.createStereoPanner) mock.ctx.createStereoPanner = () => ({ pan: { value: 0 }, connect() {}, disconnect() {} });
+      const origCreateConvolver = mock.ctx.createConvolver.bind(mock.ctx);
+      mock.ctx.createConvolver = () => {
+        convolverCount += 1;
+        // 1st convolver is AudioEngine plaza reverb; 2nd convolver is inside MusicEngine._init!
+        if (attempt === 1 && convolverCount === 2) {
+          throw new Error('simulated music._init createConvolver failure');
+        }
+        return origCreateConvolver();
+      };
+      return mock.ctx;
+    }
+  }
+
+  globalThis.window = { AudioContext: FakeAudioContext, addEventListener() {}, removeEventListener() {} };
+  try {
+    const engine = new AudioEngine({ music: true });
+    const musicEngine = new MusicEngine();
+    engine.music = musicEngine;
+    musicEngine._want = { track: 'menu', opts: { fade: 0 } };
+
+    // 1st init fails partway inside MusicEngine._init (after music.ctx = ctx was set)
+    engine.init();
+    assert.equal(engine.ctx, null);
+    assert.equal(engine.ready, false);
+    assert.equal(musicEngine.ctx, null, 'music.ctx must be rolled back on partial _init failure');
+    assert.deepEqual(musicEngine._want, { track: 'menu', opts: { fade: 0 } }, 'queued track must be preserved for retry');
+
+    // 2nd init succeeds and initializes MusicEngine with the fresh context
+    engine.init();
+    assert.ok(engine.ctx);
+    assert.equal(engine.ready, true);
+    assert.equal(musicEngine.ctx, engine.ctx, 'music.ctx must bind to the new context on retry');
+    musicEngine.dispose();
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+
+  // Verify full build adapter pipeline on src/audio/music.js
+  const rawMusic = fs.readFileSync(new URL('../../../inkwave-public/src/audio/music.js', import.meta.url), 'utf8');
+  const adaptedMusic = adaptBuildSource('src/audio/music.js', rawMusic);
+  assert.equal(typeof adaptedMusic, 'string');
+  assert.ok(adaptedMusic.length > rawMusic.length);
+});

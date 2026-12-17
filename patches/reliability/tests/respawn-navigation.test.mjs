@@ -255,3 +255,22 @@ for(const dead of [false,true]) for(const mode of ['keyboard','pad','touch','raw
   }
  }
 });
+
+test('#2145 queued respawn jump survives Turf War squidSpawn aim/flight and fires on landing',async()=>{
+ const h=await lifeTarget();
+ h.a.respawn(); h.a.grounded=true;
+ h.a.s3={...(h.a.s3||{}),squidSpawn:{phase:'aim'}};
+ h.m.updateController(STEP);
+ assert.equal(h.a.superJumpState,null,'cannot launch super jump while aiming on spawner');
+ assert.equal(h.c.pendingRespawnJump?.actor,h.ally,'queued target must stay pending during squidSpawn aim');
+ assert.equal(h.c.requestMapJump(h.ally),true,'re-selecting target during squidSpawn keeps it queued');
+ assert.equal(h.c.pendingRespawnJump?.actor,h.ally);
+ h.a.s3.squidSpawn={phase:'flight'}; h.a.grounded=false;
+ h.m.updateController(STEP);
+ assert.equal(h.a.superJumpState,null);
+ assert.equal(h.c.pendingRespawnJump?.actor,h.ally,'queued target must stay pending during squidSpawn flight');
+ h.a.s3.squidSpawn=null; h.a.grounded=true;
+ h.m.updateController(STEP);
+ assert.ok(h.a.superJumpState?.target.equals(h.ally.pos),'queued respawn jump fires once squidSpawn completes');
+ assert.equal(h.c.pendingRespawnJump,null);
+});

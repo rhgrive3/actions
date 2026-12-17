@@ -56,6 +56,7 @@ export class BotBrain {
     this.aimYawV = 0; this.aimPitchV = 0;
     this.acqT = 9; this.acqSignY = 0; this.acqSignP = 0;
     this.ph1 = Math.random() * 20; this.ph2 = Math.random() * 20; this.t = Math.random() * 10;
+    this._pendingRespawnJump = false;
     this.strafeS = 0; this.strafeAmp = 1;
     this.mvYaw = this.a.yaw; this.mvMag = 0;
     this.dodgeCd = 1 + Math.random() * 2;
@@ -67,10 +68,14 @@ export class BotBrain {
     const it = a.intent;
     if (!a.alive) { it.move.set(0, 0, 0); it.fire = it.squid = it.sub = it.jump = it.special = false; this.path = null; this.target = null; this.hasLastSeen = false; this._wasDead = true; this.mvMag = 0; return; }
     if (this._wasDead && G.match && G.match.playing()) {
-      // just respawned: face the way the body faces, then sometimes super jump to the teammate furthest up the field
+      // just respawned: face the way the body faces, then defer super-jump selection until spawner launch completes
       this._wasDead = false;
       this.aimYaw = a.yaw; this.aimPitch = 0; this.aimYawV = 0; this.aimPitchV = 0;
-      if (!a.s3?.squidSpawn && (!a.canSuperJump || a.canSuperJump()) && Math.random() < 0.5) {
+      this._pendingRespawnJump = true;
+    }
+    if (this._pendingRespawnJump && G.match && G.match.playing() && !a.s3?.squidSpawn) {
+      this._pendingRespawnJump = false;
+      if ((!a.canSuperJump || a.canSuperJump()) && Math.random() < 0.5) {
         const enemyPad = G.level.spawnPads[1 - a.team];
         // Known enemy positions from friendly bots' visible/recent perception only (never hidden enemy truth).
         const knownEnemies = [];
@@ -88,17 +93,16 @@ export class BotBrain {
           }
           return true;
         };
-        let bestAnchor = null, bdAnchor = Infinity;
-        const anchors = [];
-        if (typeof G.bigBubblerJumpTargets === 'function') {
+        const safeAnchors = [];
+        if (typeof a.superJumpToBubbler === 'function' && typeof G.bigBubblerJumpTargets === 'function') {
           const list = G.bigBubblerJumpTargets(a.team);
-          if (Array.isArray(list)) for (const t of list) if (t?.pos) anchors.push(t);
-        } else if (Array.isArray(G.s3Beakons)) {
-          for (const b of G.s3Beakons) if (b && !b.dead && b.team === a.team && b.phase === 'deployed' && b.pos) anchors.push(b);
-        }
-        for (const t of anchors) {
-          const d = t.pos.distanceTo(enemyPad);
-          if (d < bdAnchor && t.pos.distanceTo(a.pos) > 18 && isSafeJumpPos(t.pos)) { bdAnchor = d; bestAnchor = t; }
+          if (Array.isArray(list)) {
+            for (const t of list) {
+              if (!t?.pos || t.pos.distanceTo(a.pos) <= 18 || !isSafeJumpPos(t.pos)) continue;
+              safeAnchors.push({ target: t, d: t.pos.distanceTo(enemyPad) });
+            }
+            safeAnchors.sort((u, v) => u.d - v.d);
+          }
         }
         let best = null, bd = Infinity;
         for (const o of G.actors) {
@@ -112,9 +116,9 @@ export class BotBrain {
           if (d < bd && targetPos.distanceTo(a.pos) > 18) { bd = d; best = o; }
         }
         let jumped = false;
-        if (bestAnchor && (!best || bdAnchor <= bd + 6)) {
-          jumped = (typeof a.superJumpToBubbler === 'function' && a.superJumpToBubbler(bestAnchor))
-            || a.superJump(bestAnchor.pos.clone());
+        for (const cand of safeAnchors) {
+          if (best && cand.d > bd + 6) break;
+          if (a.superJumpToBubbler(cand.target)) { jumped = true; break; }
         }
         if (!jumped && best) jumped = a.superJump(best);
         if (jumped) { this.path = null; this.goalTimer = 0; }

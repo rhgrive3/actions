@@ -15,7 +15,8 @@ export function trackChargeHandle(engine, handle, priority=64) {
     if(victim)rows.delete(victim);
   }
   rows.set(handle,priority);
-  return ()=>{rows.delete(handle);if(!rows.size)owners.delete(engine);};
+  let released=false;
+  return ()=>{if(released)return;released=true;rows.delete(handle);if(!rows.size&&owners.get(engine)===rows)owners.delete(engine);};
 }
 export function stopChargeHandles(engine, fade=.04) {
   const rows=owners.get(engine);if(!rows)return;

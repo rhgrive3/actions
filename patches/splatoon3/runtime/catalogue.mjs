@@ -496,7 +496,7 @@ export function installCatalogueBeakonJumps(api) {
  ]});
  Object.defineProperty(Actor.prototype,'superJumpToBubbler',{configurable:true,value:function(target){
   if(!target?.id?.startsWith('beakon:'))return bubblerJump?.call(this,target)||false;
-  const o=resolve(target,this.team);if(!o||this.remote||!this.isLocal||!this.canSuperJump?.())return false;
+  const o=resolve(target,this.team);if(!o||this.remote||(!this.isLocal&&!this.isBot)||!this.canSuperJump?.())return false;
   if(!this.superJump(o.pos.clone()))return false;
   if(api.useSubBeakon?.(this,o,'reserve')===false){this.superJumpState=null;return false;}
   this.superJumpState.beakonTarget={kind:'bubbler',id:target.id,serial:target.serial,team:this.team};

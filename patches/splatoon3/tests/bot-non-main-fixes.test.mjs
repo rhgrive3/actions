@@ -619,3 +619,155 @@ test('B1-P1-5: accidental wall-detach clears it.sub, it.special, and brain._bomb
   assert.equal(actor.intent.special, false, 'accidental wall-detach must clear it.special');
   assert.equal(brain._bombAim, false, 'accidental wall-detach must clear brain._bombAim');
 });
+
+// ---------------------------------------------------------------------------
+// PR #2145: Turf War bot deferred respawn jump across squidSpawn & Beakon/Bubbler bot admission
+// ---------------------------------------------------------------------------
+test('PR #2145: Turf War bot defers respawn super-jump across squidSpawn flight and uses superJumpToBubbler without raw fallback', async () => {
+  const vm = await import('node:vm');
+  const ctxObj = vm.createContext({ Math, Object, Array, Number, String, Boolean, Set, Map, Infinity, NaN, isFinite, console });
+  const stubThree = new vm.SourceTextModule(`
+    export class Vector3 {
+      constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+      set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+      copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
+      clone() { return new Vector3(this.x, this.y, this.z); }
+      distanceTo(o) { return Math.hypot(this.x - o.x, this.y - o.y, this.z - o.z); }
+      distanceToSquared(o) { const dx = this.x - o.x, dy = this.y - o.y, dz = this.z - o.z; return dx*dx + dy*dy + dz*dz; }
+    }
+  `, { context: ctxObj, identifier: 'three' });
+  const stubCtx = new vm.SourceTextModule(`
+    export const G = {};
+    export const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+    export const angleDiff = (a, b) => ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  `, { context: ctxObj, identifier: 'ctx.js' });
+  const stubCfg = new vm.SourceTextModule(`
+    export const PLAYER = { inkMax: 100, stepUp: 0.5, footRadius: 0.3 };
+    export const DIFFICULTY = { normal: { aimErr: 0.1, react: 0.2, vision: 30, inkSave: 0.2, dodge: 0.2, skill: 0.5 } };
+    export const SUB = { bomb: { cost: 70 } };
+  `, { context: ctxObj, identifier: 'config.js' });
+  const botsSrc = fs.readFileSync(new URL('../../../inkwave-public/src/game/bots.js', import.meta.url), 'utf8');
+  const botsMod = new vm.SourceTextModule(botsSrc, { context: ctxObj, identifier: 'bots.js' });
+  await botsMod.link((spec) => {
+    if (spec === 'three') return stubThree;
+    if (spec.endsWith('ctx.js')) return stubCtx;
+    if (spec.endsWith('config.js')) return stubCfg;
+    throw new Error('Unexpected import: ' + spec);
+  });
+  await botsMod.evaluate();
+  const { BotBrain } = botsMod.namespace;
+  const { G } = stubCtx.namespace;
+  const { installCatalogueBeakonJumps } = await import('../runtime/catalogue.mjs');
+
+  // 1) Verify installCatalogueBeakonJumps & installBigBubblerSuperJump admit bots (isBot: true, remote: false) and reject remote
+  let beakonReserves = 0;
+  const fakeG = {};
+  class FakeActor {
+    canSuperJump() { return this.alive && !this.s3?.squidSpawn; }
+    superJump(pos) { this.superJumpState = { phase: 'charge', target: pos }; return true; }
+    _updateSuperJump() {}
+  }
+  const beakonObj = { owner: { id: 'ally' }, sourceLife: 1, seq: 1, team: 0, pos: new Vec3(0, 0, 25) };
+  installCatalogueBeakonJumps({
+    G: fakeG,
+    Actor: FakeActor,
+    getSubBeakons: (team) => team === 0 ? [beakonObj] : [],
+    useSubBeakon: (actor, o, action) => {
+      if (action === 'reserve') { beakonReserves += 1; return true; }
+      return true;
+    },
+  });
+  const targets = fakeG.bigBubblerJumpTargets(0);
+  assert.equal(targets.length, 1);
+
+  const botActor = new FakeActor();
+  Object.assign(botActor, { alive: true, team: 0, isLocal: false, isBot: true, remote: false });
+  assert.equal(botActor.superJumpToBubbler(targets[0]), true, 'bot must be admitted to Beakon superJumpToBubbler');
+  assert.equal(beakonReserves, 1, 'bot Beakon jump must reserve a Beakon use');
+
+  const remoteActor = new FakeActor();
+  Object.assign(remoteActor, { alive: true, team: 0, isLocal: false, isBot: false, remote: true });
+  assert.equal(remoteActor.superJumpToBubbler(targets[0]), false, 'remote actor must remain rejected');
+
+  // Also verify kit-big-bubbler.mjs superJumpToBubbler admits bots (isBot && !remote)
+  const bubblerSrc = fs.readFileSync(new URL('../runtime/kit-big-bubbler.mjs', import.meta.url), 'utf8');
+  assert.ok(bubblerSrc.includes('(!this.isLocal && !this.isBot) || this.remote'), 'kit-big-bubbler must admit bots while rejecting remote');
+
+  // 2) Behavioral BotBrain.update test: dead -> alive + squidSpawn flight -> landing
+  const prevMatch = G.match;
+  const prevLevel = G.level;
+  const prevActors = G.actors;
+  const prevTargets = G.bigBubblerJumpTargets;
+  const prevRandom = Math.random;
+  try {
+    Math.random = () => 0.1; // < 0.5 so respawn jump triggers deterministically
+    const v = (x, y, z) => ({
+      x, y, z,
+      set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; },
+      clone() { return v(this.x, this.y, this.z); },
+      distanceTo(o) { return Math.hypot(this.x - o.x, this.y - o.y, this.z - o.z); },
+      lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; },
+      copy(o) { this.x = o.x; this.y = o.y; this.z = o.z; return this; },
+    });
+
+    const ally = {
+      alive: true, team: 0, grounded: true, climbing: false,
+      pos: v(0, 0, 22), superJumpState: null, s3: {}, lastDamage: 5,
+    };
+    let bubblerCalls = 0;
+    const rawJumpTargets = [];
+    const bot = {
+      alive: false, team: 0, yaw: 0, grounded: true, isBot: true, isLocal: false, remote: false,
+      ink: 100, hp: 100, form: 'kid', weapon: { kind: 'shooter', range: 12 }, weaponRunner: {},
+      pos: v(0, 0, 0), vel: v(0, 0, 0),
+      intent: { move: v(0, 0, 0), fire: false, squid: false, sub: false, jump: false, special: false },
+      s3: {},
+      superJumpState: null,
+      specialReady() { return false; },
+      canSuperJump() { return this.alive && !this.s3?.squidSpawn; },
+      superJumpToBubbler() { bubblerCalls += 1; return false; }, // Reject anchor -> must NOT fall back to superJump(anchor.pos)
+      superJump(target) { rawJumpTargets.push(target); this.superJumpState = { phase: 'charge', target }; return true; },
+    };
+
+    const anchorPos = v(0, 0, 35);
+    G.match = { playing: () => true };
+    G.level = { spawnPads: [v(0, 0, 0), v(0, 0, 50)] };
+    G.actors = [bot, ally];
+    G.nav = { nearest: () => -1, nodes: [] };
+    G.paint = { sample: () => 0 };
+    G.bigBubblerJumpTargets = () => [{ kind: 'bubbler', id: 'beakon:ally:1', serial: 1, team: 0, pos: anchorPos }];
+
+    const brain = new BotBrain(bot, 'normal');
+    brain._pickPaintGoal = () => {};
+    brain._perceive = () => {};
+    brain._steer = () => v(0, 0, 0);
+    brain._tail = () => {};
+    G.paint = { sample: () => 0, areaStats: () => ({ own: 0, enemy: 0, empty: 1, n: 1 }), regionStats(_x, _y, _z, _r, _t, out = {}) { out.own = 0; out.enemy = 0; out.empty = 1; out.n = 1; return out; } };
+    // Tick 1: dead
+    brain.update(1 / 60);
+    assert.equal(brain._wasDead, true);
+
+    // Tick 2: Turf War respawn immediately sets alive=true with squidSpawn flight
+    bot.alive = true;
+    bot.s3.squidSpawn = { phase: 'flight' };
+    brain.update(1 / 60);
+    assert.equal(brain._wasDead, false);
+    assert.equal(brain._pendingRespawnJump, true, 'respawn jump must remain pending during squidSpawn flight');
+    assert.equal(bubblerCalls, 0);
+    assert.equal(rawJumpTargets.length, 0);
+
+    // Tick 3: lands (squidSpawn clears) -> respawn jump executes now
+    bot.s3.squidSpawn = null;
+    brain.update(1 / 60);
+    assert.equal(brain._pendingRespawnJump, false);
+    assert.equal(bubblerCalls, 1, 'bot must try superJumpToBubbler on the safe anchor');
+    assert.equal(rawJumpTargets.length, 1);
+    assert.equal(rawJumpTargets[0], ally, 'when superJumpToBubbler rejects anchor, bot must fall back to ally, never raw anchor.pos');
+  } finally {
+    Math.random = prevRandom;
+    G.match = prevMatch;
+    G.level = prevLevel;
+    G.actors = prevActors;
+    G.bigBubblerJumpTargets = prevTargets;
+  }
+});

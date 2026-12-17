@@ -144,6 +144,10 @@ export class AudioEngine {
     if (!this.offline) { this._installUnlock(); this._warm(); this.resume(); }
     return this;
     } catch (e) {
+      if (this.music && this.music.ctx === ctx) {
+        try { this.music.dispose?.(); } catch {}
+        if (this.music.ctx === ctx) this.music.ctx = null;
+      }
       for (const node of [this.master, this.sfxBus, this.musicBus, this.duckG, this.sfxIn, this.revSend, this.conv, this.revRet, this._initHp, this._hp, this.glue, this.limiter, this.outputSafety]) {
         try { node?.disconnect?.(); } catch {}
       }
