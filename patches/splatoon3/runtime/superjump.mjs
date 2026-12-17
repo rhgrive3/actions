@@ -78,12 +78,13 @@ export function superJumpStartupTime(a) {
 }
 
 export function rememberSuperJumpGround(a) {
-  if (!a.alive || !a.grounded || a.climbing || a.superJumpState?.phase === 'flight') return;
+  if (!a.alive || !a.grounded || a.climbing || a.s3?.squidSpawn || a.superJumpState?.phase === 'flight') return;
   if (!Number.isFinite(a.pos.x + a.pos.y + a.pos.z)) return;
   (a.superJumpGround ||= new THREE.Vector3()).copy(a.pos);
 }
 
 export function prepareSuperJump(a, dt) {
+  if (a.s3?.squidSpawn) return false;
   const s = a.superJumpState;
   a.form = 'squid';
   a.vel.x = a.vel.z = 0;
@@ -115,7 +116,7 @@ export function superJumpTarget(target, out) {
     if (!target?.isVector3 || ![target.x, target.y, target.z].every(Number.isFinite)) return false;
     out.copy(target); return true;
   }
-  if (!target.alive) return false;
+  if (!target.alive || target.s3?.squidSpawn) return false;
   // #412: a teammate already in a Super Jump hands over its committed
   // destination (never its transient airborne pos or last-ground point).
   if (target.superJumpState) {

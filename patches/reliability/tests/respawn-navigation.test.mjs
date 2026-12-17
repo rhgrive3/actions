@@ -255,3 +255,133 @@ for(const dead of [false,true]) for(const mode of ['keyboard','pad','touch','raw
   }
  }
 });
+
+test('#2145 queued respawn jump survives Turf War squidSpawn aim/flight and fires on landing',async()=>{
+ const h=await lifeTarget();
+ h.a.respawn(); h.a.grounded=true;
+ h.a.s3={...(h.a.s3||{}),squidSpawn:{phase:'aim'}};
+ h.m.updateController(STEP);
+ assert.equal(h.a.superJumpState,null,'cannot launch super jump while aiming on spawner');
+ assert.equal(h.c.pendingRespawnJump?.actor,h.ally,'queued target must stay pending during squidSpawn aim');
+ assert.equal(h.c.requestMapJump(h.ally),true,'re-selecting target during squidSpawn keeps it queued');
+ assert.equal(h.c.pendingRespawnJump?.actor,h.ally);
+ h.a.s3.squidSpawn={phase:'flight'}; h.a.grounded=false;
+ h.m.updateController(STEP);
+ assert.equal(h.a.superJumpState,null);
+ assert.equal(h.c.pendingRespawnJump?.actor,h.ally,'queued target must stay pending during squidSpawn flight');
+ h.a.s3.squidSpawn=null; h.a.grounded=true;
+ h.m.updateController(STEP);
+ assert.ok(h.a.superJumpState?.target.equals(h.ally.pos),'queued respawn jump fires once squidSpawn completes');
+ assert.equal(h.c.pendingRespawnJump,null);
+});
+
+test('#2145 Turf War spawner launches via ZR/Space with map open, keeps fire suppressed, rejects stale hold, and fires queued jump on landing',async()=>{
+ const { installRespawnLifecycle } = await import('../../splatoon3/runtime/respawn-lifecycle.mjs');
+ async function turfRig() {
+  const h = await rig();
+  h.m.mode = 'turf'; h.m.opts = {};
+  h.G.level.spawnPads = [new h.THREE.Vector3(0, 0, -10), new h.THREE.Vector3(0, 0, 10)];
+  h.G.level.groundHeight = () => 0;
+  h.G.physics.groundProbe = (_x, _y, _z, _r, _d, _foot, hit) => { hit.hit = true; hit.y = 0; hit.nx = 0; hit.ny = 1; hit.nz = 0; return hit; };
+  if (!h.a._prevIntent) h.a._prevIntent = { fire: false, jump: false, squid: false, sub: false, special: false };
+  if (typeof h.G.physics.collideBody !== 'function') h.G.physics.collideBody = () => ({ ceiling: false, wall: false });
+  if (typeof h.a._resolve !== 'function') h.a._resolve = function() { this.grounded = true; this.ground = { hit: true, y: 0 }; };
+  installRespawnLifecycle({ Actor: h.Actor, PlayerController: h.PlayerController, G: h.G, emit() {} }, { spawnArmor: { hp: 30, duration: 3, breakDuration: 0.5 } });
+  return h;
+ }
+
+ // 1) Gamepad flow: dead -> X opens map -> D-pad left + A queues ally -> stale ZR hold ignored -> fresh ZR launches spawner -> lands -> Super Jump fires
+ {
+  const h = await turfRig();
+  h.dead();
+  h.frame([3]); h.frame([14]); h.frame([1]);
+  assert.equal(h.c.mapHeld, true);
+  assert.equal(h.c.pendingRespawnJump?.actor, h.allies[0]);
+
+  // Stale ZR hold while dead must NOT launch on respawn tick 1
+  h.frame([7]);
+  h.a.respawn();
+  assert.equal(h.a.s3.squidSpawn?.phase, 'aim', 'Turf War respawn enters squidSpawn aim');
+  h.frame([7]);
+  h.a.update(STEP);
+  assert.equal(h.a.s3.squidSpawn?.phase, 'aim', 'stale ZR hold must not launch spawner');
+  assert.equal(h.a.intent.fire, false, 'normal fire stays suppressed while map is open');
+  assert.equal(h.c.pendingRespawnJump?.actor, h.allies[0]);
+
+  // Release ZR, then press ZR fresh -> launches spawner while keeping map open & queued jump intact
+  h.frame([]); h.a.update(STEP);
+  assert.equal(h.a.s3.squidSpawn?.phase, 'aim');
+  h.frame([7]);
+  assert.equal(h.a.intent.fire, false, 'it.fire remains false while map is open');
+  assert.equal(h.a.s3.squidSpawn?.mapLaunch, true, 'explicit spawner launch edge passed on fresh ZR press');
+  h.a.update(STEP);
+  assert.equal(h.a.s3.squidSpawn?.phase, 'flight', 'spawner launches into flight on fresh ZR press');
+  assert.equal(h.c.mapHeld, true, 'map stays open during flight');
+  assert.equal(h.c.pendingRespawnJump?.actor, h.allies[0], 'queued jump stays pending during flight');
+
+  // Advance flight until landing
+  for (let i = 0; i < 120 && h.a.s3.squidSpawn; i++) {
+   h.frame([]);
+   h.a.update(STEP);
+  }
+  assert.equal(h.a.s3.squidSpawn, undefined, 'spawner flight finishes landing');
+  assert.equal(h.a.grounded, true);
+  h.frame([]);
+  assert.ok(h.a.superJumpState?.target.equals(h.allies[0].pos), 'queued Super Jump fires after spawner landing');
+  assert.equal(h.c.mapHeld, false, 'map closes once Super Jump starts');
+  assert.equal(h.c.pendingRespawnJump, null);
+
+  // Normal live gameplay (not on spawner): opening map still suppresses ZR fire
+  h.a.superJumpState = null;
+  h.frame([3]);
+  assert.equal(h.c.mapHeld, true);
+  h.frame([7]);
+  assert.equal(h.a.intent.fire, false, 'ZR does not fire weapon while map is open off-spawner');
+ }
+
+ // 2) Manual map close during spawner aim still cancels pendingRespawnJump
+ {
+  const h = await turfRig();
+  h.dead();
+  h.frame([3]); h.frame([14]); h.frame([1]);
+  h.a.respawn();
+  assert.equal(h.a.s3.squidSpawn?.phase, 'aim');
+  h.frame([]); h.frame([3]); // manually close map
+  assert.equal(h.c.mapHeld, false);
+  assert.equal(h.c.pendingRespawnJump, null, 'manual map close still cancels queued jump');
+ }
+
+ // 3) Keyboard flow: Tab + Digit1 while dead -> Space launches spawner (mouse click does NOT) -> lands -> Super Jump fires
+ {
+  const h = await turfRig();
+  h.dead();
+  h.input.keys.add('Tab'); h.input.pressed.add('Tab'); h.input.pressed.add('Digit1');
+  h.m.updateController(STEP); h.input.endFrame();
+  h.input.keys.delete('Tab');
+  assert.equal(h.c.mapHeld, true);
+  assert.equal(h.c.pendingRespawnJump?.actor, h.allies[0]);
+  h.a.respawn();
+  assert.equal(h.a.s3.squidSpawn?.phase, 'aim');
+
+  // Mouse left click (used for map pin selection) must NOT launch spawner while map is open
+  h.input.mouse.left = true;
+  h.m.updateController(STEP); h.input.endFrame();
+  h.a.update(STEP);
+  h.input.mouse.left = false;
+  assert.equal(h.a.s3.squidSpawn?.phase, 'aim', 'mouse click on map does not accidentally launch spawner');
+
+  // Explicit Space press launches spawner while keeping queued jump
+  h.input.keys.add('Space'); h.input.pressed.add('Space');
+  h.m.updateController(STEP); h.input.endFrame();
+  h.input.keys.delete('Space');
+  h.a.update(STEP);
+  assert.equal(h.a.s3.squidSpawn?.phase, 'flight', 'Space launches spawner on keyboard while map is open');
+  for (let i = 0; i < 120 && h.a.s3.squidSpawn; i++) {
+   h.m.updateController(STEP); h.input.endFrame();
+   h.a.update(STEP);
+  }
+  assert.equal(h.a.s3.squidSpawn, undefined);
+  h.m.updateController(STEP); h.input.endFrame();
+  assert.ok(h.a.superJumpState?.target.equals(h.allies[0].pos), 'keyboard queued jump fires after spawner landing');
+ }
+});

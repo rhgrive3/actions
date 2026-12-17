@@ -2338,7 +2338,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     if(writeCatalogDualiesVelocity(this,dt))return;
     const s=this.weaponRunner?.catalogState,motion=s?.roll||s?.lunge;
     if(this.weapon.catalogRecord&&motion){
-      if(motion===s.lunge)saberStepSpeed(motion,dt,this.grounded); // retail slide-ground state is not recovered
+      if(motion===s.lunge){saberStepSpeed(motion,dt,this.grounded);motion._horzStepped=true;} // retail slide-ground state is not recovered
       this.vel.x=motion.direction.x*motion.speed;this.vel.z=motion.direction.z*motion.speed;return;}
     if(onEnemy&&brushRollIgnoresEnemyInk(this))onEnemy=false;
     return arguments.length<=3?nativeHorizontal.call(this,dt,isSquid,onEnemy):nativeHorizontal.call(this,dt,isSquid,onEnemy,extra);
@@ -2638,7 +2638,11 @@ export function installMainWeaponCatalogRuntime(api, profile) {
         :catalogAngularEnvelope(r.family,!!a.grounded,ground,jump,age,
           a.s3?.modifiers?.actionAirSpread??0,t);
     }
-    if(s.lunge&&s.lunge.remaining<=EPS)s.lunge=null;
+    if(s.lunge){
+      if(s.lunge._horzStepped)s.lunge._horzStepped=false;
+      else saberStepSpeed(s.lunge,dt,a.grounded);
+      if(s.lunge.remaining<=EPS)s.lunge=null;
+    }
     if(s.melee)saberMelee(this,r,s.melee,dt);
     // Snapshot the latest 60Hz aim delta while the admitted Bloblobber
     // swing winds up. This is the same input sample used by native Sloshers;

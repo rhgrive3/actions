@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
-import { botAdvancePathAndTrackProgress } from '../runtime/bot-turf-paint.mjs';
+import { botAdvancePathAndTrackProgress, botClimbSlopePitch } from '../runtime/bot-turf-paint.mjs';
 import { botCoverSelectRetreat } from '../runtime/bot-cover-combat.mjs';
 import { selectTacticalRetreatCandidates } from '../runtime/bot-cover-terrain.mjs';
 
@@ -84,6 +84,7 @@ function makeComposedPathHarness(G, seed = 1337) {
     'botBehaviorKind',
     'botSubHoldStep',
     'botSubAimPitch',
+    'botClimbSlopePitch',
     'hasCombatLock',
     'LOCK_NO_MOVE_SMOOTHING',
     'TARGET_CHARGER_7_IDS',
@@ -132,6 +133,7 @@ function makeComposedPathHarness(G, seed = 1337) {
     w => w?.family || 'shooter',
     () => false,
     (_b, _a, p) => p,
+    botClimbSlopePitch,
     () => false,
     'LOCK_NO_MOVE_SMOOTHING',
     new Set(),

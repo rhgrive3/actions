@@ -1433,11 +1433,16 @@ export class MusicEngine {
   // dest = the music bus (audio.js). opt.offline → no timer; drive with advance(t).
   _init(ctx, dest, opt = {}) {
     if (this.ctx) return this;
+    const savedPendingPrime = this._pendingFilePrime;
+    const savedWant = this._want;
+    const savedTimerPaused = this._timerPaused;
+    const createdNodes = [];
+    try {
     this.ctx = ctx; this.offline = !!opt.offline; this.vnow = 0;
-    const g = (v) => { const n = ctx.createGain(); n.gain.value = v; return n; };
+    const g = (v) => { const n = ctx.createGain(); n.gain.value = v; createdNodes.push(n); return n; };
     this.mix = g(1);
-    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 30; hp.Q.value = 0.7;
-    const comp = ctx.createDynamicsCompressor();
+    const hp = ctx.createBiquadFilter(); createdNodes.push(hp); hp.type = 'highpass'; hp.frequency.value = 30; hp.Q.value = 0.7;
+    const comp = ctx.createDynamicsCompressor(); createdNodes.push(comp);
     comp.threshold.value = -18; comp.knee.value = 10; comp.ratio.value = 3; comp.attack.value = 0.01; comp.release.value = 0.2;
     this.out = g(opt.level ?? 0.42);   // music bus sits ~−14 LUFS at full volume, under the SFX
     this.mix.connect(hp); hp.connect(comp); comp.connect(this.out); this.out.connect(dest);
@@ -1467,6 +1472,21 @@ export class MusicEngine {
     const w = this._want; this._want = undefined;
     if (w !== undefined) this.play(w.track, w.opts);
     return this;
+    } catch (e) {
+      for (const n of [...createdNodes, this.mix, this.out, this.dlyIn, this.dA, this.dB, this.revIn]) {
+        try { n?.disconnect?.(); } catch {}
+      }
+      try { this.dispose(); } catch {}
+      this.mix = this.out = this.dlyIn = this.revIn = this.dA = this.dB = null;
+      this._nodes = null;
+      this.ctx = null;
+      this.offline = false;
+      this._musicDest = null;
+      this._pendingFilePrime = savedPendingPrime;
+      this._want = savedWant;
+      this._timerPaused = savedTimerPaused;
+      throw e;
+    }
   }
 
   _startTimer() {

@@ -318,13 +318,14 @@ export function installWeaponAudioEngine(Engine){
     untrack=trackChargeHandle(engine,handle,options.priority??(options.actor?.isLocal?88:64));
     if(stopped)return handle;
     loader.ensure(id,event,{owner:requestOwner}).then(()=>{
-      if(stopped)return;
+      if(stopped){untrack();return;}
       if(engine.ctx!==context||engine._weaponBank!==bank||
          !bank.authorized.byEvent.has(`${id}:${event}`)){failed=true;untrack();return;}
       try{
         actual=engine.loop(name,currentOptions);
-        if(!actual||actual.playing===false&&!actual._sfxDeferred){actual?.stop?.(.04);actual=null;failed=true;untrack();}
-      }catch{failed=true;actual=null;untrack();}
+        if(!actual||actual.playing===false&&!actual._sfxDeferred){actual?.stop?.(.04);actual=null;failed=true;}
+      }catch{failed=true;actual=null;}
+      untrack();
     }).catch(()=>{failed=true;untrack();/* Missing/unavailable remains silent. */});
     return handle;
   };

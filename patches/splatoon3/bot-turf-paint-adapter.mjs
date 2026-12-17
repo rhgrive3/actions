@@ -1,7 +1,7 @@
 // Bot Turf War painting & aim stabilization adapter (2026-11-08).
 // Applied after adaptBotPaintPitch on src/game/bots.js; preserves all upstream
 // and earlier adapter anchors.
-const IMPORT = "import { botEvaluateTurfPaint, botValidateFlankShot, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botRefillThresholds, botApplyRefillPuddle, botApplyFootPaint, botScorePaintCandidate, botRawWeaponFamily, botMidProbeParams, botResolveProbeGroundY, botSwimTransitDist, botApplyTurfTransit, botAdvancePathAndTrackProgress, botRecordPaintGoal, botApplyDualiesCombat } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
+const IMPORT = "import { botEvaluateTurfPaint, botValidateFlankShot, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botRefillThresholds, botApplyRefillPuddle, botApplyFootPaint, botScorePaintCandidate, botRawWeaponFamily, botMidProbeParams, botResolveProbeGroundY, botSwimTransitDist, botApplyTurfTransit, botAdvancePathAndTrackProgress, botRecordPaintGoal, botApplyDualiesCombat, botClimbSlopePitch } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
 
 /**
  * Transforms src/game/bots.js with authentic Splatoon 3 Turf War painting,
@@ -188,6 +188,12 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     '    const maxRate = fighting ? (this.diff.aimTurn ?? 10) : _highResp ? 9.0 : 5.2;',
     'bot turf 2-mode aim spring'
   );
+  code = replaceOnce(
+    code,
+    '    wantPitch = clamp(wantPitch, -1.1, 1.0);',
+    '    if (!fighting) wantPitch = botClimbSlopePitch(this, G, a, wantYaw, wantPitch, move);\n    wantPitch = clamp(wantPitch, -1.1, 1.0);',
+    'bot climb and uphill slope upward pitch'
+  );
 
   // The frame a Dualies slide is issued, the runner reads intent.move as the
   // roll direction: snap heading and magnitude for that one frame only.
@@ -263,8 +269,9 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     code,
     "    this._footPaintCooldown = Math.max(0, this._footPaintCooldown - dt);\n" +
     "    this._footPaint = false;\n" +
+    "    const subCommitted = !!(it.sub || this._bombAim || this._releaseBomb || this._coverBomb || a.weaponRunner?.aimingSub || a.weaponRunner?.s3SubReady?.pending);\n" +
     "    const canClearFeet = a.grounded && a.groundTeam === 2 && this.mode !== 'retreat' && !enemyVisible && !a.specialActive &&\n" +
-    "      !a.superJumpState && !a.s3?.squidSpawn && !a.climbing && inkFrac > 0.18;\n" +
+    "      !a.superJumpState && !a.s3?.squidSpawn && !a.climbing && !subCommitted && inkFrac > 0.18;\n" +
     "    if (!canClearFeet) this._footPaintTime = 0;\n" +
     "    else if (this._footPaintCooldown <= 0) {\n" +
     "      this._footPaintTime += dt;\n" +

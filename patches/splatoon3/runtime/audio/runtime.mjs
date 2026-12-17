@@ -60,7 +60,7 @@ export function installWeaponAudioRuntime(api){
     return o;
   }
   function play(a,event,pos,volume=1,id=a?.weapon?.id){id=mainAudioSourceId(id);if(WEAPON_AUDIO[id]?.events.includes(event))return G.audio?.playWeapon?.(id,event,options(a,pos,volume,true));return null;}
-  function stop(r){if(r?.spinLoop){r.spinLoop.stop?.(.04);r.spinLoop=null;r._spinnerAudioPhase=null;r._spinnerAudioRetryAt=0;}const s=r?._mainAudioState;if(!s)return;s.chargeRise?.stop?.(.04);s.chargeRise=null;for(const key in s.loops){s.loops[key]?.stop(.04);delete s.loops[key];}s.wasCharge=s.wasReady=false;s.chargeStage=0;s.keepEmergePlayed=false;s.pending=false;s.canopy=null;s.sBlastMode=null;active.delete(r);}
+  function stop(r){if(r?.spinLoop){r.spinLoop.stop?.(.04);r.spinLoop=null;r._spinnerAudioPhase=null;r._spinnerAudioRetryAt=0;}if(r?.rollLoop){r.rollLoop.stop?.(.04);r.rollLoop=null;}const s=r?._mainAudioState;if(!s)return;s.chargeRise?.stop?.(.04);s.chargeRise=null;for(const key in s.loops){s.loops[key]?.stop(.04);delete s.loops[key];}s.wasCharge=s.wasReady=false;s.chargeStage=0;s.keepEmergePlayed=false;s.pending=false;s.canopy=null;s.sBlastMode=null;active.delete(r);}
   function keepLoop(r,event,enabled,pitch=1){if(!enabled&&!r?._mainAudioState?.loops[event])return;const s=stateFor(r),a=r.a,id=mainAudioSourceId(a?.weapon?.id);
     if(enabled&&WEAPON_AUDIO[id]?.events.includes(event)&&!!G.audio?.ctx&&G.audio.ctx.state!=='closed'){
       if(!s.loops[event]?.playing&&!s.loops[event]?._sfxDeferred){
@@ -128,11 +128,14 @@ export function installWeaponAudioRuntime(api){
   // the actual activation edge; preserve the charge latch so a surviving hold
   // does not become a fabricated fresh onset when updates resume.
   listen('special:use',e=>{
-    const a=e?.actor,s=a?.weaponRunner?._mainAudioState,n=a?.net;
+    const a=e?.actor,r=a?.weaponRunner,s=r?._mainAudioState,n=a?.net;
     if(s?.chargeRise){s.chargeRise.stop?.(.04);s.chargeRise=null;}
+    if(r?.rollLoop){r.rollLoop.stop?.(.04);r.rollLoop=null;}
+    if(s?.loops?.roll){s.loops.roll.stop?.(.04);delete s.loops.roll;}
     const family=WEAPON_AUDIO[mainAudioSourceId(a?.weapon?.id)]?.family;
+    if(family==='splatana'&&s?.loops?.charge){s.loops.charge.stop?.(.04);delete s.loops.charge;}
     if(family==='splatling'||family==='stringer'){
-      stop(a?.weaponRunner);
+      stop(r);
       for(const key of ['spinnerCharge','bowCharge','spin'])if(n?.loops?.[key]){n.loops[key].stop?.(.04);n.loops[key]=null;}
     }
     // Replicas own their phrase in NetMatch, not WeaponRunner. Keep their

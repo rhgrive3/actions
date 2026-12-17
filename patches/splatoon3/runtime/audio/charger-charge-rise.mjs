@@ -1,4 +1,5 @@
 import {playProgressCharge} from './progress-charge-playback.mjs';
+import { trackChargeHandle } from './charge-audio-lifecycle.mjs';
 import { readEncodedAudioResponse, EncodedAudioResponseError } from './encoded-response.mjs';
 import { mainAudioSourceId, WEAPON_AUDIO } from './weapon-recipes.mjs';
 import { PitchPreservingChargeCache, chargerOnsetRatio } from './pitch-preserving-charge.mjs';
@@ -209,20 +210,30 @@ export function playChargerRise(audio,{volume=.55,pos=null,weaponId='charger',ch
   const tail=Math.min(.025,length*.04);
   gain.gain.setValueAtTime(level,now+length-tail);
   gain.gain.linearRampToValueAtTime(0,now+length);
-  let stopped=false,ended=false;
+  let stopped=false,ended=false,untrack=()=>{};
+  const cleanup=()=>{try{source.disconnect();gain.disconnect();panner?.disconnect?.();}catch{}};
   const h={
     get playing(){return !stopped&&!ended;},
     stop(fade=.04){
       if(stopped||ended)return;
       stopped=true;
+      untrack();
+      if(!audio.offline&&typeof ctx.state==='string'&&ctx.state!=='running'){
+        ended=true;
+        source.onended=null;
+        try{source.stop();}catch{}
+        cleanup();
+        return;
+      }
       const t=ctx.currentTime,d=clamp(Number(fade)||.04,.005,.15);
       gain.gain.cancelScheduledValues(t);
       gain.gain.setValueAtTime(gain.gain.value,t);
       gain.gain.linearRampToValueAtTime(0,t+d);
-      try{source.stop(t+d);}catch{}
+      try{source.stop(t+d);}catch{ended=true;cleanup();}
     }
   };
-  source.onended=()=>{ended=true;try{source.disconnect();gain.disconnect();panner?.disconnect?.();}catch{}};
+  source.onended=()=>{ended=true;untrack();cleanup();};
   source.start(now,offset,length);
+  untrack=trackChargeHandle(audio,h,validPos?64:88);
   return h;
 }

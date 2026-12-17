@@ -242,9 +242,10 @@ const FRAG = /* glsl */`
       float f = gooBand(vUv, w, 0.85, 11.0);
       float aa = fwidth(f) + 0.0015;
       float m = smoothstep(-aa, aa, f);
+      float hgt = smoothstep(0.0, 0.028, f);
+      vec2 hgtGrad = vec2(dFdx(hgt), dFdy(hgt));
       if (m > 0.0) {
-        float hgt = smoothstep(0.0, 0.028, f);
-        vec3 n = normalize(vec3(-vec2(dFdx(hgt), dFdy(hgt)) * 0.028 * uRes.y * 0.9, 1.0));
+        vec3 n = normalize(vec3(-hgtGrad * 0.028 * uRes.y * 0.9, 1.0));
         col = mix(col, inkShade(uEdgeInk.rgb, col, n, hgt), m * 0.94);
       }
     }
@@ -252,6 +253,8 @@ const FRAG = /* glsl */`
     // ---------------------------------------------------------------- lens ink (metaball field rendered by LensInk)
     if (uLensOn > 0.5) {
       vec4 Lc = texture2D(tLens, vUv);
+      float fsFw = fwidth(Lc.r + Lc.g);
+      float fwFw = fwidth(Lc.b);
       float fs = Lc.r + Lc.g;
       if (fs > 0.03) {
         vec2 tx = uLensTexel * 1.5;
@@ -259,7 +262,7 @@ const FRAG = /* glsl */`
         vec4 Ly1 = texture2D(tLens, vUv + vec2(0.0, tx.y)), Ly0 = texture2D(tLens, vUv - vec2(0.0, tx.y));
         vec2 gi = vec2((Lx1.r + Lx1.g) - (Lx0.r + Lx0.g), (Ly1.r + Ly1.g) - (Ly0.r + Ly0.g));
         vec3 n = normalize(vec3(-gi * 1.35, 1.0));
-        float aa = fwidth(fs) * 1.1 + 0.012;
+        float aa = fsFw * 1.1 + 0.012;
         float cov = smoothstep(0.5 - aa, 0.5 + aa, fs);
         float film = smoothstep(0.08, 0.5, fs) * (1.0 - cov);
         float thick = clamp((fs - 0.5) * 1.3, 0.0, 1.0);
@@ -277,7 +280,7 @@ const FRAG = /* glsl */`
         float wx = texture2D(tLens, vUv + vec2(tx.x, 0.0)).b - texture2D(tLens, vUv - vec2(tx.x, 0.0)).b;
         float wy = texture2D(tLens, vUv + vec2(0.0, tx.y)).b - texture2D(tLens, vUv - vec2(0.0, tx.y)).b;
         vec3 n = normalize(vec3(-vec2(wx, wy) * 1.6, 1.0));
-        float aa = fwidth(fw) * 1.1 + 0.012;
+        float aa = fwFw * 1.1 + 0.012;
         float cov = smoothstep(0.5 - aa, 0.5 + aa, fw);
         vec3 refr = texture2D(tDiffuse, vUv - n.xy * 0.07).rgb;
         vec3 L = normalize(vec3(-0.42, 0.62, 0.66));
@@ -300,11 +303,12 @@ const FRAG = /* glsl */`
       }
       float aa = fwidth(f) + 0.0015;
       float m = smoothstep(-aa, aa, f);
+      // thickness: bevelled rim + slow glossy undulations inside the sheet
+      float und = fbm(q * 2.2 + vec2(uTime * 0.05, -uTime * 0.03)) - 0.44;
+      float hgt = smoothstep(0.0, 0.05, f) + und * 1.6 * smoothstep(0.01, 0.16, f);
+      vec2 hgtGrad = vec2(dFdx(hgt), dFdy(hgt));
       if (m > 0.0) {
-        // thickness: bevelled rim + slow glossy undulations inside the sheet
-        float und = fbm(q * 2.2 + vec2(uTime * 0.05, -uTime * 0.03)) - 0.44;
-        float hgt = smoothstep(0.0, 0.05, f) + und * 1.6 * smoothstep(0.01, 0.16, f);
-        vec3 n = normalize(vec3(-vec2(dFdx(hgt), dFdy(hgt)) * 0.05 * uRes.y * 0.8, 1.0));
+        vec3 n = normalize(vec3(-hgtGrad * 0.05 * uRes.y * 0.8, 1.0));
         if (uFloodClear > 0.5) {
           // sea water sheet: refract + tint instead of opaque ink
           vec3 refr = texture2D(tDiffuse, vUv - n.xy * 0.09).rgb;

@@ -5,6 +5,7 @@ import {
   botEvaluateTurfPaint,
   botValidateFlankShot,
   botStabilizeTurfAim,
+  botClimbSlopePitch,
   botTurfPitchReady,
   botApplyTurfPaintMechanics,
   botApplyTurfCombatPaint,
@@ -2043,4 +2044,32 @@ test('delayed shooter flank reservations recheck before payment without cancelli
       assert.equal(actor.ink < ink, allowed, 'only a currently authorized or ordinary reservation may pay ink');
     }
   } finally { G.projectiles.botFlankHeadClear = original; G.projectiles.fireShooter = fire; }
+});
+
+test('botClimbSlopePitch & botStabilizeTurfAim look upward while wall climbing or ascending slopes without affecting combat/puddle/flat', () => {
+  const climbActor = { pos: { x: 0, y: 1.0, z: 0 }, climbing: true, grounded: false, weapon: { catalogRecord: { family: 'shooter' } } };
+  const paintBrain = { mode: 'paint', path: [0], pi: 0, sweep: 0 };
+  const climbStab = botStabilizeTurfAim(paintBrain, { level: { faces: [1] } }, climbActor, 'shooter', 0, 0, -0.30);
+  assert.ok(climbStab.pitch >= 0.60, `expected wall-climb pitch >= 0.60, got ${climbStab.pitch}`);
+  assert.ok(botClimbSlopePitch({ mode: 'refill' }, {}, climbActor, 0, -0.10) >= 0.60);
+
+  // Uphill ramp via live groundHeight even without nav nodes
+  const rampG = { level: { faces: [1], groundHeight: (_x, z) => Math.max(0, z * 0.45) } };
+  const rampActor = { pos: { x: 0, y: 0, z: 0 }, climbing: false, grounded: true, weapon: { catalogRecord: { family: 'roller' } } };
+  const rampPitch = botClimbSlopePitch({ mode: 'paint' }, rampG, rampActor, 0, -0.22);
+  assert.ok(rampPitch > 0.25, `expected uphill ramp pitch > 0.25, got ${rampPitch}`);
+  const rampStab = botStabilizeTurfAim({ mode: 'paint', sweep: 0 }, rampG, rampActor, 'roller', 0, 0, -0.22);
+  assert.ok(rampStab.pitch > 0.15, `expected uphill ramp stabilized pitch > 0.15, got ${rampStab.pitch}`);
+
+  // Guards: combat, foot-paint, refill puddle, and flat ground stay untouched
+  assert.equal(botClimbSlopePitch({ mode: 'fight' }, rampG, climbActor, 0, -0.20), -0.20);
+  assert.equal(botClimbSlopePitch({ mode: 'paint', _footPaint: true }, rampG, rampActor, 0, -0.42), -0.42);
+  assert.equal(botClimbSlopePitch({ mode: 'refill' }, rampG, { ...rampActor, intent: { fire: true } }, 0, -1.0), -1.0);
+  const flatG = { level: { faces: [1], groundHeight: () => 0 } };
+  assert.equal(botClimbSlopePitch({ mode: 'paint' }, flatG, rampActor, 0, -0.22), -0.22);
+  // Sheer box wall / raised ledge must not falsely trigger uphill ramp pitch
+  const ledgeG = { level: { faces: [1], groundHeight: (_x, z) => (z >= 1.5 && z <= 2.5 ? 0.65 : 0) } };
+  assert.equal(botClimbSlopePitch({ mode: 'paint' }, ledgeG, rampActor, 0, -0.22), -0.22);
+  const plateauG = { level: { faces: [1], groundHeight: (_x, z) => (z >= 1.5 ? 0.65 : 0) } };
+  assert.equal(botClimbSlopePitch({ mode: 'paint' }, plateauG, rampActor, 0, -0.22), -0.22);
 });

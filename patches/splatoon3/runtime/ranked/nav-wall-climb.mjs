@@ -616,6 +616,9 @@ export function updateRankedWallClimb(brain, G, dt, PLAYER = null) {
     brain._accidentalClimbCd = 0.65;
     it.fire = false;
     it.jump = false;
+    it.sub = false;
+    it.special = false;
+    brain._bombAim = false;
     const fallDeathY = Number.isFinite(P?.fallDeathY) ? P.fallDeathY : -1.45;
     const safePushBack = nl > 1e-4
       && !isTrueSea(G.level, a.pos.x + (nx / nl) * 1.2, a.pos.z + (nz / nl) * 1.2, a.pos.y, fallDeathY);

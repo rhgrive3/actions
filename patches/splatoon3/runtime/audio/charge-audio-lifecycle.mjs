@@ -12,9 +12,11 @@ export function trackChargeHandle(engine, handle, priority=64) {
     for(const [h,p] of rows)if(p<score){victim=h;score=p;}
     if(score>priority){handle.stop(.02);return ()=>{};}
     victim?.stop(.02);
+    if(victim)rows.delete(victim);
   }
   rows.set(handle,priority);
-  return ()=>{rows.delete(handle);if(!rows.size)owners.delete(engine);};
+  let released=false;
+  return ()=>{if(released)return;released=true;rows.delete(handle);if(!rows.size&&owners.get(engine)===rows)owners.delete(engine);};
 }
 export function stopChargeHandles(engine, fade=.04) {
   const rows=owners.get(engine);if(!rows)return;
