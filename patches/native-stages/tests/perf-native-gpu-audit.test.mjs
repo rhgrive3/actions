@@ -541,11 +541,11 @@ test('CPU-1: nativeCombatWet mode filter and nativeRankedBotGoalReachable finite
   assert.equal(nativeRankedBotGoalReachable(RG, { id: '0:1', team: 0 }, [1, 2, 3]), false);
   assert.equal(nearestCalled, 1, 'inherited abilityPoints property must be ignored');
 
-  // Own positive abilityPoints property MUST reject before nav.nearest
+  // Own positive abilityPoints property must proceed to nav.nearest (all gear loadouts supported)
   actor.s3.abilityPoints.swim = 3;
   nearestCalled = 0;
   assert.equal(nativeRankedBotGoalReachable(RG, { id: '0:1', team: 0 }, [1, 2, 3]), false);
-  assert.equal(nearestCalled, 0, 'own positive abilityPoints must reject early');
+  assert.equal(nearestCalled, 1, 'own positive abilityPoints must still proceed to nav.nearest');
 
   // Fallback team:slot actor matching when nid is undefined
   const fallbackActor = { team: 1, slot: 2, alive: true, bot: true, weaponId: 'shooter', pos: new THREE.Vector3(), s3: { abilityPoints: {} } };
