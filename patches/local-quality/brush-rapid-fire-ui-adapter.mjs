@@ -65,7 +65,7 @@ export function adaptBrushRapidFireUi(rel, code, replaceOnce) {
       '    pending.inkLow = inkLow; pending.special = special; pending.ready = ready; pending.activeSp = activeSp;\n' +
       '    pending.weapon = weapon; pending.subId = subId; pending.specialId = specialId; pending.ink = ink; pending.subCost = subCost; pending.subReady = subReady; pending.brush = !!brush;\n' +
       '    this._brushEquipped = !!brush;\n' +
-      '    this._syncBrushFireVisibility();',
+      '    this._syncBrushFireVisibility?.();',
       'brush rapid-fire setHud parameter and visibility sync',
     );
     code = replaceOnce(
@@ -109,7 +109,7 @@ export function adaptBrushRapidFireUi(rel, code, replaceOnce) {
       "    if (!this.root) return;\n" +
       "    const on = (this.visible && this.owner.lastDevice === 'touch') || this.editing;\n" +
       "    if (on && this._pendingHud) this.setHud(this._pendingHud);\n" +
-      "    this._syncBrushFireVisibility();\n" +
+      "    this._syncBrushFireVisibility?.();\n" +
       "    this.root.classList.toggle('is-active', on);\n" +
       "    this.root.classList.toggle('is-editing', this.editing);\n" +
       "    if (!on) this.resetPointers();\n" +

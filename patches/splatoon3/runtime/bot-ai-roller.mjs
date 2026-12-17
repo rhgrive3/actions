@@ -630,6 +630,10 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     it.fire = false;
     it.squid = false;
     it.jump = false;
+    if (pState.recoveringInk && !onOwnInk && (inkFrac < arch.minPaintInk || Boolean(ctx?.dryRefillBand)) && move && typeof move.set === 'function') {
+      move.set(0, 0, 0);
+      if (ctx && !Object.isFrozen(ctx)) ctx.strafeHandled = true;
+    }
     return Number.isFinite(pState.latchedYaw)
       ? setAimOut(pState.aimOut, pState.latchedYaw, Number.isFinite(pState.latchedPitch) ? pState.latchedPitch : arch.paintPitch)
       : null;

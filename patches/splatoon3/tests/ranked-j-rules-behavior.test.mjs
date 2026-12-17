@@ -597,6 +597,8 @@ test('J-Retreat-Cover: ranked retreat stays active while holding safe own-ink co
   brain.nativeMode = 'retreat';
   brain.mode = 'retreat';
   brain.retreatT = 1.2;
+  brain.path = null;
+  brain.pi = 0;
   brain._retreatHoldingCover = true;
   brain._perception.visible = false;
   actor.lastDamage = 0.2;

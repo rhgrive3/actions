@@ -54,11 +54,69 @@ const portraitOwnerCurrent = portraitOwnerPrior.replace('TAU });', "TAU, ...(typ
 // Exact new API handoff: reverse only the optional proportion-rest export,
 // then require the entire previously sealed owner to retain its original digest.
 const portraitOwnerNext = portraitOwnerCurrent.replace("TAU, ...(typeof getHairAnatomy483", "TAU, ...(typeof s3ProportionRest === 'function' ? { s3ProportionRest } : {}), ...(typeof getHairAnatomy483");
+const octolingCharacterEdits = [
+ ["import * as THREE from 'three';", "import * as THREE from 'three';\nimport { octopusGeometry, createOctopusSwimMaterials } from './octoling-swim.js';\nimport { beginLocalOctolingHead } from './octoling-local-model.js';"],
+ ["    pending.ready = this._sourceMotionLoader;", "    pending.ready = this._sourceMotionLoader;\n    this._localOctolingHeadReady = beginLocalOctolingHead(this);"],
+ [
+  "    const sh = getKidShared().squid;",
+  "    const octo = this.style.species === 'octoling';\n    const sh = octo ? octopusGeometry() : getKidShared().squid;\n    // Keep an actor's selected asset stable during LOD transitions.\n    this.octopusAsset = octo && sh.kind === 'octopus-archive' ? sh : null;\n    const mats = octo ? createOctopusSwimMaterials(this.color,this.octopusAsset) :\n      { body:this.mats.squid, ghost:this.mats.squidGhost, dark:this.mats.dark, eyes:this.mats.eye };\n    if (octo) this._ownMats.push(...Object.values(mats));",
+ ],
+ [
+  "    this.squidRoot.visible = false;",
+  "    this.squid.kind=sh.kind ?? 'squid';\n    if(octo){body.material=mats.body;ghost.material=mats.ghost;dark.material=mats.dark;eyes.material=mats.eyes;}\n    pivot.name=octo?'Octoling swim form':'Inkling swim form';\n    this.squidRoot.visible = false;",
+ ],
+ [
+  "    const K = getKidShared(TIERS[t]), sq = K.squid, T = K.tank;\n    if (sq && sq.body) {\n      let body = sq.body;\n      if (t === T_FAR && body === getKidShared('game').squid?.body) body = farGeometry(body, 1500);\n      this.squid.body.geometry = body; this.squid.ghost.geometry = body;\n      if (sq.dark) this.squid.dark.geometry = sq.dark;\n      if (sq.eyes) this.squid.eyes.geometry = sq.eyes;\n    }\n    this.sourceMotion?.squidRig?.refreshGeometry();",
+  "    const K = getKidShared(TIERS[t]), T = K.tank;\n    const octo=this.style.species==='octoling';\n    const sq=octo?octopusGeometry(TIERS[t],this.octopusAsset):K.squid;\n    if (sq && sq.body) {\n      let body = sq.body;\n      if (!octo && t === T_FAR && body === getKidShared('game').squid?.body) body = farGeometry(body, 1500);\n      this.squid.body.geometry = body; this.squid.ghost.geometry = body;\n      if (sq.dark) this.squid.dark.geometry = sq.dark;\n      if (sq.eyes) this.squid.eyes.geometry = sq.eyes;\n    }\n    if (!octo) this.sourceMotion?.squidRig?.refreshGeometry();",
+ ],
+ [
+  "    if (this.sourceMotion?.updateSquid(dt, s)) return;",
+  "    if (this.style.species !== 'octoling' && this.sourceMotion?.updateSquid(dt, s)) return;",
+ ],
+ [
+  "    sq.eyes.scale.set(1, Math.max(0.08, 1 - 0.92 * bk), 1); sq.eyes.position.y = 0.09 * (1 - sq.eyes.scale.y);",
+  "    sq.eyes.scale.set(1, Math.max(0.08, 1 - 0.92 * bk), 1); sq.eyes.position.y = 0.09 * (1 - sq.eyes.scale.y);\n    if (sq.kind==='octopus-original') { sq.dark.scale.y=sq.eyes.scale.y; sq.dark.position.y=sq.eyes.position.y; }",
+ ],
+];
+function restoreOctolingCharacterEdits(source) {
+ let withoutOcto = source;
+ for (const [before, after] of [...octolingCharacterEdits].reverse()) {
+  withoutOcto = replaceOnce(withoutOcto, after, before, 'reverse Octoling character edit');
+ }
+ const replayOcto = adoptOctolingCharacterEdits(withoutOcto);
+ assert.equal(replayOcto, source, 'Octoling character edits round-trip cleanly');
+ return withoutOcto;
+}
+function adoptOctolingCharacterEdits(source) {
+ return octolingCharacterEdits.reduce((t, [before, after]) => replaceOnce(t, before, after, 'replay Octoling character edit'), source);
+}
+const octolingSourceControllerEdits = [
+ [
+  "if(this.squidRig)this.squidRig.dispose();this.squidRig=new SourceSquidRig(this.character,squidBank);",
+  "if(this.squidRig)this.squidRig.dispose();this.squidRig=this.character.style?.species==='octoling'?null:new SourceSquidRig(this.character,squidBank);",
+ ],
+ [
+  "if(!this.active||this.character.sqScale<=0.001)return false;",
+  "if(!this.active||!this.squidRig||this.character.sqScale<=0.001)return false;",
+ ],
+];
+function restoreOctolingSourceControllerEdits(source) {
+ let withoutOcto = source;
+ for (const [before, after] of [...octolingSourceControllerEdits].reverse()) {
+  withoutOcto = replaceOnce(withoutOcto, after, before, 'reverse Octoling source-controller edit');
+ }
+ assert.equal(adoptOctolingSourceControllerEdits(withoutOcto), source, 'Octoling source-controller edits round-trip cleanly');
+ return withoutOcto;
+}
+function adoptOctolingSourceControllerEdits(source) {
+ return octolingSourceControllerEdits.reduce((t, [before, after]) => replaceOnce(t, before, after, 'replay Octoling source-controller edit'), source);
+}
 function restorePortraitOwner(source) {
- assert.equal(sha(source),'f514661b0a1bf701acf054e8dc9f81adae63149879b06e9de6f2edf7c028f976','complete current portrait/hair owner');
- const preceding=replaceOnce(source,portraitOwnerNext,portraitOwnerCurrent,'portrait proportion-rest API');
+ const withoutOcto = restoreOctolingCharacterEdits(source);
+ assert.equal(sha(withoutOcto),'f514661b0a1bf701acf054e8dc9f81adae63149879b06e9de6f2edf7c028f976','complete current portrait/hair owner');
+ const preceding=replaceOnce(withoutOcto,portraitOwnerNext,portraitOwnerCurrent,'portrait proportion-rest API');
  assert.equal(sha(preceding),'396f7a78da9c7febf29d436b3e5f2f62d5f763895e4caf2a1ce252e084915cf5','complete preceding portrait/hair owner');
- assert.equal(replaceOnce(preceding,portraitOwnerCurrent,portraitOwnerNext,'replay portrait proportion-rest API'),source);
+ assert.equal(replaceOnce(preceding,portraitOwnerCurrent,portraitOwnerNext,'replay portrait proportion-rest API'),withoutOcto);
  return replaceOnce(preceding,portraitOwnerCurrent,portraitOwnerPrior,'portrait hair ownership API');
 }
 const finalCharacterOwnerBytes=fs.readFileSync(new URL('./fixtures/queue-historical-character-wave345-1915.json',import.meta.url));
@@ -318,7 +376,7 @@ test('historical character source retains independently pinned input and both la
    };
    // Keep the independently pinned old raw identity after reversing only the
    // sealed fdb74165 detail policy, just as the full-source comparison above.
-   const source=rel==='src/game/character-hair.js'?restoreCurrentHairDetail(raw(rel)):raw(rel),blob=createHash('sha1').update('blob '+Buffer.byteLength(source)+'\0').update(source).digest('hex');
+   const source=rel==='src/game/character-hair.js'?restoreCurrentHairDetail(raw(rel)):rel==='src/game/character.js'?restoreOctolingCharacterEdits(raw(rel)):raw(rel),blob=createHash('sha1').update('blob '+Buffer.byteLength(source)+'\0').update(source).digest('hex');
    assert.equal(blob,currentRawSha[rel],rel+' reviewed current Git blob');
    const reviewedOwners={
     'src/game/character-hair.js':['getUtoTmapping(i / N)','getPoint(t)'],
@@ -358,20 +416,21 @@ test('later render owner reverses all 18 exact hunks and rejects missing, repeat
    assert.throws(()=>adaptBuildSource('src/game/character-mats.js',renderOwnerRaw,{reviewedPreBobKnotGeo:true}),/exact reviewed raw shape/);
   }
   const composed=historicalOwnerCandidate(rel,renderOwnerRaw,frozenShape);
-  const current=rel==='src/game/motion/source-controller.js'?restoreReviewedFirefightBudgetSourceController(composed):
+  const beforeOctoSc=rel==='src/game/motion/source-controller.js'?restoreOctolingSourceControllerEdits(composed):composed;
+  const current=rel==='src/game/motion/source-controller.js'?restoreReviewedFirefightBudgetSourceController(beforeOctoSc):
    rel==='src/game/character.js'?restorePortraitOwner(composed):composed;
   if(rel==='src/game/character.js') {
    const preceding=replaceOnce(current,portraitOwnerPrior,portraitOwnerCurrent,'replay portrait hair API');
    assert.equal(sha(preceding),'396f7a78da9c7febf29d436b3e5f2f62d5f763895e4caf2a1ce252e084915cf5');
-   assert.equal(replaceOnce(preceding,portraitOwnerCurrent,portraitOwnerNext,'replay portrait proportion-rest API'),composed);
+   assert.equal(adoptOctolingCharacterEdits(replaceOnce(preceding,portraitOwnerCurrent,portraitOwnerNext,'replay portrait proportion-rest API')),composed);
    for(const changed of [composed.replace(portraitOwnerNext,portraitOwnerCurrent),composed+portraitOwnerNext,composed.replace('releaseHairKey483 } :','releaseHairAnatomy483 } :'),composed.replace('{ s3ProportionRest }','{ wrong: s3ProportionRest }')])
     assert.throws(()=>restorePortraitOwner(changed),/complete current portrait\/hair owner/);
   }
   if(rel==='src/game/motion/source-controller.js'){
-   assert.equal(adoptReviewedFirefightBudgetSourceController(current),composed,'firefight-budget source-controller owner round-trips to the complete current composition');
-   for(const changed of [composed+'\n',composed.slice(1)])assert.throws(()=>restoreReviewedFirefightBudgetSourceController(changed),/complete current firefight-budget source-controller owner/);
+   assert.equal(adoptOctolingSourceControllerEdits(adoptReviewedFirefightBudgetSourceController(current)),composed,'firefight-budget source-controller owner round-trips to the complete current composition');
+   for(const changed of [beforeOctoSc+'\n',beforeOctoSc.slice(1)])assert.throws(()=>restoreReviewedFirefightBudgetSourceController(changed),/complete current firefight-budget source-controller owner/);
    for(let target=0;target<reviewedFirefightBudgetHunkCount;target++)for(const mode of ['missing','duplicate']) {
-    assert.throws(()=>restoreReviewedFirefightBudgetSourceController(composed,(source,anchor,index)=>index!==target?source:
+    assert.throws(()=>restoreReviewedFirefightBudgetSourceController(beforeOctoSc,(source,anchor,index)=>index!==target?source:
      mode==='missing'?source.replace(anchor,''):source.replace(anchor,anchor+anchor)),/exact firefight-budget owner count/);
    }
   }

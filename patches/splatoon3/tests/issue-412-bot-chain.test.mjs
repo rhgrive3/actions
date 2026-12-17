@@ -46,7 +46,8 @@ async function destination(f, phase) {
 
 for (const phase of ['charge', 'flight']) test(`#412 actual respawn Bot inherits a ${phase} teammate's committed destination`, async () => {
   const f = await boot(), { b, to } = await destination(f, phase), { a, brain } = f.respawnBot();
-  brain.update(STEP);
+  for (let i = 0; a.s3.squidSpawn && i < 180; i++) { brain.update(STEP); f.tick(a); }
+  if (!a.superJumpState) brain.update(STEP);
   assert.ok(a.superJumpState, 'Bot selection must not blanket-reject a jumping teammate');
   assert.deepEqual(xyz(a.superJumpState.to), xyz(to));
   assert.notEqual(a.superJumpState.to, b.superJumpState.to);
@@ -69,7 +70,8 @@ test('#412 Bot rejects unknown/malformed/dead/enemy chain targets and preserves 
     if (invalid === 'dead') b.alive = false;
     if (invalid === 'enemy') b.team = 1;
     const { a, brain } = f.respawnBot(); brain.think = Infinity;
-    brain.update(STEP);
+    for (let i = 0; a.s3.squidSpawn && i < 180; i++) { brain.update(STEP); f.tick(a); }
+    if (!a.superJumpState) brain.update(STEP);
     assert.equal(!!a.superJumpState, invalid === 'ordinary', invalid);
     if (invalid === 'ordinary') assert.deepEqual(xyz(a.superJumpState.to), xyz(b.pos));
   }

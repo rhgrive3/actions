@@ -463,6 +463,18 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     it.fire = false;
     it.squid = false;
     if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+    if (st.paintRecovering && !onOwnInk) {
+      if (preserveAim || arch.id === 'normal') return null;
+      const dryPuddle = inkFrac < arch.minPaintInk || Boolean(ctx?.dryRefillBand);
+      if (dryPuddle && move && typeof move.set === 'function') {
+        move.set(0, 0, 0);
+        if (ctx && !Object.isFrozen(ctx)) ctx.strafeHandled = true;
+      }
+      const out = st.aimOut;
+      out.wantYaw = safeBaseYaw;
+      out.wantPitch = dryPuddle ? -0.95 : -0.35;
+      return out;
+    }
     applyBrushPaintStrafe(brain, G, actor, arch, st, cache, ctx, move, wantMove, safeBaseYaw, stepDt, ph1, suppressStrafe);
     return computeBrushSweepAim(st, arch, safeBaseYaw, cache, ctx, stepDt, t, ph1, preserveAim);
   }

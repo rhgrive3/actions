@@ -157,15 +157,24 @@ test('prebuilt world rebuilds display when crossing low quality boundary in eith
 });
 test('replaceDisplay failure during low transition rolls back displayLow and disposes candidate',async()=>{
  const f=await fixture({admission:false,prebuilt:true,initialQuality:'medium'});
- const w=f.game.nativeWorld,initial=w.display,origReplace=w.replaceDisplay;
+ const w=f.game.nativeWorld,initial=w.display,origShadowRoots=f.game._shadowRoots;
+ const inScene=new Set([initial.group]);
+ f.G.scene={add(o){inScene.add(o);},remove(o){inScene.delete(o);}};
  assert.equal(w.displayLow,false);
- w.replaceDisplay=()=>{throw Error('injected replace failure');};
+ let failOnce=true;
+ f.game._shadowRoots=(...args)=>{
+  if(failOnce){failOnce=false;throw Error('injected shadow roots failure');}
+  return origShadowRoots.apply(f.game,args);
+ };
  await f.quality.applyNativeQuality(f.game,{quality:'low'},f.game.mobile,f.deps);
  assert.equal(w.display,initial);
  assert.equal(w.displayLow,false);
+ assert.equal(f.game.decor.group,initial.group);
+ assert.equal(inScene.size,1);
+ assert.ok(inScene.has(initial.group));
  assert.equal(f.metrics.displayDisposes,1); // failed candidate disposed
- assert.equal(w.metrics.qualityError,'injected replace failure');
- w.replaceDisplay=origReplace;
+ assert.equal(w.metrics.qualityError,'injected shadow roots failure');
+ f.game._shadowRoots=origShadowRoots;
  f.world.releaseNativeWorld(f.game);
  assert.equal(f.metrics.displayDisposes,2);
 });

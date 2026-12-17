@@ -47,6 +47,13 @@ test('all 65 production main actors emit native action traces with full tick inp
  try{for(const id of spreadIds){const i=frozenView.records.findIndex(r=>r.id===id),t=JSON.parse(JSON.stringify(prior.run(id)));
   assert.notDeepEqual(frozenView.traces[i],t,id+' default composition applies the Dualies stance');frozenView.traces[i]=t;}}
  finally{prior.close();}
+ // The PR #2153 Splatling top-handle brace moves only Splatling muzzles during
+ // spin/stream. Compare those 6 records with the brace disabled while verifying
+ // the default production composition differs for every Splatling.
+ const splatlingIds=frozenView.records.filter(r=>r.family==='splatling').map(r=>r.id);
+ assert.equal(splatlingIds.length,6);
+ for(const id of splatlingIds){const i=frozenView.records.findIndex(r=>r.id===id),t=JSON.parse(JSON.stringify(f.run(id,{splatlingBrace:false})));
+  assert.notDeepEqual(frozenView.traces[i],t,id+' default composition applies the Splatling top-handle brace');frozenView.traces[i]=t;}
  requireFrozenTrace(JSON.stringify(frozenView),new URL('./fixtures/native-action-trace-035.json.gz',import.meta.url));
  if(process.env.INKWAVE_NATIVE_TRACE_OUTPUT)fs.writeFileSync(process.env.INKWAVE_NATIVE_TRACE_OUTPUT,gzipSync(serialized,{level:9}));
 });

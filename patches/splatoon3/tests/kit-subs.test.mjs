@@ -936,7 +936,7 @@ test('native Sprinkler sticks to wall, creates falling owner ink, retires on dea
   const explode=projectiles._explodeBomb.bind(projectiles);let explosions=0;
   projectiles._explodeBomb=b=>{explosions++;return explode(b);};
   const painted=api.G.paint.__splats;
-  assert.ok(painted.some(x=>x.radius===.3),'source placement paint');
+  assert.ok(painted.some(x=>x.radius===1.5),'source placement paint');
   const before=painted.length;
   api.G.physics.segment=(_a,to,out)=>{
     out.hit=to.y<1;

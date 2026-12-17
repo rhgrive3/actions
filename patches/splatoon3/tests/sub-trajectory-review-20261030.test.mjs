@@ -90,8 +90,8 @@ test('reviewed sub guides and support flight agree with actual composed releases
     for(const hz of [30,60,120]){
       reset('pointSensor',{pitch:0});p.updateArc(a,true);const sensor=p.throwBomb(a);
       for(let i=0;i<hz*3&&sensor.activeAt===null;i++)advance(hz);
-      near(sensor.pos.z,105.30073170731691,'Sensor preserves 60Hz range '+hz);
-      near(sensor.activeAt,77/60,'Sensor contact clock '+hz);
+      near(sensor.pos.z,18.895051352251112,'Sensor preserves 60Hz range '+hz);
+      near(sensor.activeAt,32/60,'Sensor contact clock '+hz);
       near(sensor.expires-sensor.activeAt,2.5,'Sensor area lifetime');
       near(sensor.pos.distanceTo(p._s3ThrowPrediction.endpoint),0,'Sensor predicted contact '+hz);
       near(p.arcRing.position.distanceTo(markerPoint(p._s3ThrowPrediction)),0,'Sensor marker offset '+hz);

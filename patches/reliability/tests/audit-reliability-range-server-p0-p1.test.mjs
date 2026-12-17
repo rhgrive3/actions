@@ -200,6 +200,7 @@ test('P1-23: RangeSession.setWeapon calls interruptSpecialForObjective on weapon
       G,
       L: s => s,
       interruptSpecialForObjective(api, actor) { interrupted.push({ api, actor }); },
+      clearSpecialGaugeLocks() {},
     },
   );
 

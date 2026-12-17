@@ -12,8 +12,9 @@ test('Swoop front lock covers the eyelid at the positions that showed dark pinho
     style: { hair: 7, skin: 3, outfit: 7, eyes: 5, hat: 0, brows: 0 },
   });
   const camera = new THREE.PerspectiveCamera(36, 1, 0.01, 100);
-  camera.position.set(0, 1.28, 1.23);
-  camera.lookAt(0, 1.22, 0);
+  // Track the 0.031 m neck shortening (S3_BODY_PROPORTION.head.drop: 0.04 -> 0.071).
+  camera.position.set(0, 1.28 - 0.031, 1.23);
+  camera.lookAt(0, 1.22 - 0.031, 0);
   camera.updateMatrixWorld(true);
   const ray = new THREE.Raycaster();
   try {

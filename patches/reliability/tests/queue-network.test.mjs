@@ -200,7 +200,7 @@ test('appearance values are checked at me, lobby and roster admission without co
       assert.doesNotThrow(() => f.resolveStyle(style));
     }
   }
-  x.net._message('guest', { k: 'me', style: numeric }); assert.equal(x.net.lobby.players[1].style, numeric);
+  x.net._message('guest', { k: 'me', style: numeric }); assert.deepEqual({ ...x.net.lobby.players[1].style }, { ...numeric, species: 'inkling' }); assert.equal(x.net.lobby.players[1].style.splashtag, numeric.splashtag);
   assert.deepEqual(f.resolveStyle(numeric).splashtag, numeric.splashtag);
   x.net.leave(true);
 });

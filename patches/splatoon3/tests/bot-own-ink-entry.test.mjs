@@ -55,7 +55,7 @@ test('no shortened hold for contested paint, a pending action or an unsupported 
   for (const extra of [
     { groundTeam: 0 }, { groundTeam: -1 }, { grounded: false }, { ground: { grate: true } },
     { lastFire: .05, weapon: { inkRecoverStop: .2 } }, { fireBuffer: .01 },
-    { s3: { squidSpawn: {} } }, { s3: { recoverStopRemaining: .1 } }, { s3: { chargerKeepRecover: .1 } },
+    { s3: { recoverStopRemaining: .1 } }, { s3: { chargerKeepRecover: .1 } },
     { s3: { chargerInterruptRecover: .1 } }, { weaponRunner: { s3DodgeInkRemaining: .1 } },
     { bot: { mode: 'fight' } }, { bot: { mode: 'paint', _turfPaintNeedPaint: true } },
     { intent: { squid: true, jump: true } }, { intent: { squid: true, fire: true } },
@@ -73,6 +73,10 @@ test('no shortened hold for contested paint, a pending action or an unsupported 
   a._s3BotForm.t = 0;
   stabilizeBotForm(a, STEP);
   assert.equal(a.intent.squid, false, 'no one-frame re-dive');
+  // During squidSpawn launch, stabilizeBotForm bypasses form-hold (mirroring superJumpState).
+  const sp = { ...actor(), s3: { squidSpawn: {} } };
+  stabilizeBotForm(sp, STEP);
+  assert.equal(sp._s3BotForm.t, Infinity, 'squidSpawn resets form-hold timer');
 });
 
 test('H3: returning to owned ink must not pause a resumed burst at the 80 ms boundary', async () => {

@@ -575,7 +575,7 @@ test('bgShadowKey isolates bg-out/fg/bg-in on non-prebuilt displays and preserve
    ...tri(1,1),       // fgSame (same material, non-collidable foreground)
    ...tri(2,0),       // bgIn2 (same material, second item for multi-item batch)
   ]),
-  indices:new Uint32Array([0,1,2, 3,4,5, 6,7,8, 9,10,11]),
+  indices:new Uint32Array([0,1,2, 0,1,2, 0,1,2, 0,1,2]),
   manifest:{
    bounds,
    materials:{shared:{tint:'#cccccc'}},

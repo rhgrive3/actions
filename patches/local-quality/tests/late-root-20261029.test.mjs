@@ -89,7 +89,7 @@ for(const mode of ['source','minified']){
 }
 
 function environmentRig(mode,baseline=false){
- const binding={_m4:new T.Matrix4(),_q:new T.Quaternion(),_e:new T.Euler(),_v:new T.Vector3(),_s:new T.Vector3(),WATER_Y:-1.6,smooth:(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t);}};
+ const binding={G:{},_m4:new T.Matrix4(),_q:new T.Quaternion(),_e:new T.Euler(),_v:new T.Vector3(),_s:new T.Vector3(),WATER_Y:-1.6,smooth:(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t);}};
  function inst(){const matrix={array:new Float32Array(16),ranges:[],needsUpdate:false,clearUpdateRanges(){this.ranges=[];},addUpdateRange(a,b){this.ranges.push([a,b]);}};return{instanceMatrix:matrix,setMatrixAt(i,m){matrix.array.set(m.elements,i*16);}};}
  const self={time:0,_frameId:0,U:{uTime:{value:0}},sky:{position:new T.Vector3()},footprint:[{aligned:true,minX:-10,maxX:10,minZ:-20,maxZ:20}],moored:[{spec:{x:15,z:25},mesh:{position:new T.Vector3(),rotation:new T.Euler()},phase:.3,roll:.04}],sailboats:[{a:.2,w:.03,d:50,phase:.7,s:.8}],buoys:[{x:22,z:31,phase:.4,s:.9}],gulls:[{a0:.1,w:.2,cx:12,cz:5,r:30,h:15,s:.8}],sailInst:inst(),buoyInst:inst(),gullInst:inst(),ferris:{rotation:new T.Euler()},lhBeam:{rotation:new T.Euler()}};
  for(const key of ['update','_animate','waterHeightAt'])self[key]=fn('src/world/environment.js',key,binding,mode,baseline);

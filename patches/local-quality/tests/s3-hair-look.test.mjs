@@ -517,7 +517,9 @@ test('Pony opposite points separate below the fold and share one rear projection
   const cam=new THREE.PerspectiveCamera(27,1,.01,30);
   // Scan all triangles, not just the lobes, so the opening cannot be
   // satisfied by painting the inside edge dark or filling it with scalp.
-  cam.position.set(3.5,1.22,0);cam.lookAt(0,1.16,0);cam.updateMatrixWorld();
+  // Track the 0.031 m neck shortening (S3_BODY_PROPORTION.head.drop: 0.04 -> 0.071).
+  const camY=1.22-0.031, lookY=1.16-0.031;
+  cam.position.set(3.5,camY,0);cam.lookAt(0,lookY,0);cam.updateMatrixWorld();
   const profile=world.map(p=>{const q=p.clone().project(cam);return [320+320*q.x,320-320*q.y];});
   // The arch is forward of the old rearward sweep. Translate the fixed
   // 28px aperture without changing its size or its required open air.
@@ -543,8 +545,8 @@ test('Pony opposite points separate below the fold and share one rear projection
   // opposite point in a moving turntable shot.
   for(const yaw of [90,270]) {
     const a=yaw*Math.PI/180;
-    cam.position.set(3.5*Math.sin(a),1.22,3.5*Math.cos(a));
-    cam.lookAt(0,1.16,0); cam.updateMatrixWorld();
+    cam.position.set(3.5*Math.sin(a),camY,3.5*Math.cos(a));
+    cam.lookAt(0,lookY,0); cam.updateMatrixWorld();
     const screen=world.map(p=>{const q=p.clone().project(cam);return [320+320*q.x,320-320*q.y];});
     for(const tag of [-2.265625,-2.1953125]) {
       const tip=i=>aHair.getY(i)===tag&&color.getX(i)>.53;
@@ -573,7 +575,7 @@ test('Pony opposite points separate below the fold and share one rear projection
   // blade or its dark pigment cannot fool the genuinely unoccupied raster.
   for(const [yaw,rowsNeeded,gapNeeded] of [[270,17,14],[277,16,12],[180,18,0]]) {
     const r=yaw*Math.PI/180;
-    cam.position.set(3.5*Math.sin(r),1.22,3.5*Math.cos(r)); cam.lookAt(0,1.16,0); cam.updateMatrixWorld();
+    cam.position.set(3.5*Math.sin(r),camY,3.5*Math.cos(r)); cam.lookAt(0,lookY,0); cam.updateMatrixWorld();
     const projected=world.map(p=>{const q=p.clone().project(cam);return [320+320*q.x,320-320*q.y,q.z];});
     const rear=yaw===180;
     // Keep the calibrated side windows and air thresholds; in back, require

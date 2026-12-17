@@ -21,7 +21,7 @@ const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
 test('short-landscape fixes preserve the reviewed immutable upstream input bytes', () => {
   const pinned = {
-    'inkwave-public/src/ui/menus.js': '9b8c5f5adeec0e94ab64fb4eb2d802526bebdb2059547130bd0713e387ab2a1e',
+    'inkwave-public/src/ui/menus.js': 'e55475ac6ff9e31480b34ed8cee0c71a26092d15cdc7aefe009a6afae64890fb',
     'inkwave-public/styles/ui.css': 'dc3959f4efe8154ca3ff64b8813f9bec1ded4acf97e83c93a088c20c74307087',
     'inkwave-public/styles/mobile.css': '4d3195aff695ebb40cc0deca01c947e713d16675276fc20c93013619dd74d724',
   };

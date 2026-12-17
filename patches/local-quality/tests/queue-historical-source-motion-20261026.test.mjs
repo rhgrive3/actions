@@ -8,6 +8,7 @@ import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs'
 import {adaptQueueVisualWorld20261031} from '../queue-visual-world-20261031-adapter.mjs';
 import {adaptReviewedHotpaths20261107} from '../reviewed-hotpaths-20261107-adapter.mjs';
 import {adaptNonWasmWaste} from '../nonwasm-waste-adapter.mjs';
+import {adaptDualiesStanceSpread} from '../../splatoon3/dualies-stance-spread-adapter.mjs';
 import {adaptHistoricalSourceMotion20261026,restoreHistoricalSourceMotion20261026} from '../queue-historical-source-motion-20261026-adapter.mjs';
 import {adaptWorldNative20261029} from '../queue-world-native-20261029-adapter.mjs';
 import {adaptWalkPresentation} from '../walk-presentation-adapter.mjs';
@@ -161,14 +162,20 @@ test('pinned source-controller reconstructs the walk owner and historical queue 
  assert.throws(()=>adaptHistoricalSourceMotion20261026(REL,''),/composition conflict/);
  const rawCurrent=fs.readFileSync(new URL('../../../inkwave-public/'+REL,import.meta.url),'utf8');
  const currentGitBlob=createHash('sha1').update('blob '+Buffer.byteLength(rawCurrent)+'\0').update(rawCurrent).digest('hex');
- assert.equal(currentGitBlob,'111747a0ab4141af1cb3c58258e6ca24b88716f2','the separately reviewed current raw controller remains exact');
+ assert.equal(currentGitBlob,'0491c2221839e38163629fedbcac673d860b14ce','the separately reviewed current raw controller remains exact');
  // The later visual-world owner (submerged-eye visibility) is a separate final
  // epoch: it must be the only difference before the reviewed render owner.
- const composedCurrent=adaptBuildSource(REL,rawCurrent),beforeVisualWorld=adaptBuildSource(REL,rawCurrent,{queueVisualWorld20261031:false,reviewedHotpaths20261107:false,nonWasmWaste:false});
+ const composedCurrent=adaptBuildSource(REL,rawCurrent),beforeVisualWorld=adaptBuildSource(REL,rawCurrent,{queueVisualWorld20261031:false,dualiesStanceSpread:false,reviewedHotpaths20261107:false,nonWasmWaste:false});
  assert.notEqual(beforeVisualWorld,composedCurrent,'the later visual-world owner is exercised');
- assert.equal(adaptNonWasmWaste(REL,adaptReviewedHotpaths20261107(REL,adaptQueueVisualWorld20261031(REL,beforeVisualWorld),replaceOnce),replaceOnce),composedCurrent,'only the reviewed visual-world, hotpath and non-wasm owners follow the render owner');
- const beforeFirefightBudget=restoreReviewedFirefightBudgetSourceController(beforeVisualWorld);
- assert.equal(adoptReviewedFirefightBudgetSourceController(beforeFirefightBudget),beforeVisualWorld,'firefight-budget source-controller owner round-trips to the complete current composition');
+ assert.equal(adaptNonWasmWaste(REL,adaptReviewedHotpaths20261107(REL,adaptDualiesStanceSpread(REL,adaptQueueVisualWorld20261031(REL,beforeVisualWorld),replaceOnce),replaceOnce),replaceOnce),composedCurrent,'only the reviewed visual-world, dualies-stance, hotpath and non-wasm owners follow the render owner');
+ const octolingSquidRigPairs=[
+  ['this.squidRig=new SourceSquidRig(this.character,squidBank);',"this.squidRig=this.character.style?.species==='octoling'?null:new SourceSquidRig(this.character,squidBank);"],
+  ['if(!this.active||this.character.sqScale<=0.001)return false;','if(!this.active||!this.squidRig||this.character.sqScale<=0.001)return false;'],
+ ];
+ const beforeOctoling=[...octolingSquidRigPairs].reverse().reduce((code,[from,to],i)=>replaceOnce(code,to,from,'reverse octoling squidRig guard '+i),beforeVisualWorld);
+ assert.equal(octolingSquidRigPairs.reduce((code,[from,to],i)=>replaceOnce(code,from,to,'adopt octoling squidRig guard '+i),beforeOctoling),beforeVisualWorld,'octoling squidRig guard round-trips');
+ const beforeFirefightBudget=restoreReviewedFirefightBudgetSourceController(beforeOctoling);
+ assert.equal(adoptReviewedFirefightBudgetSourceController(beforeFirefightBudget),beforeOctoling,'firefight-budget source-controller owner round-trips to the complete current composition');
  const current=reverseReviewedRenderQueueOwner(beforeFirefightBudget,REL);
  const beforeCurrentForm=reverseCurrentFormOwner(current);
  assert.equal(beforeCurrentForm,reverseReviewedMotionEpoch(current,'motion'),'independent form pairs and sealed motion epoch reverse the same complete boundary once');

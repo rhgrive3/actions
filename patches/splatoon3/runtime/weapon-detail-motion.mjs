@@ -507,7 +507,7 @@ export function installWeaponDetailMotion({ Character, WeaponRunner, Projectiles
       A[C.ANC + 1] -= .045 * k;
       // The heavy cluster hangs to the right of the lead leg. Cap the
       // overlapping charge/burst weights so release cannot double the bend.
-      const hold = Math.min(1, this.spinW + this.streamW) * k * (1 - this.bombSwap);
+      const hold = this.s3SplatlingBraceEnabled === false ? 0 : Math.min(1, this.spinW + this.streamW) * k * (1 - this.bombSwap);
       if (hold > 0 && gun?.def?.handL) {
         // Give this instance its own moving socket. The reach solver, native
         // hand IK and handoff must all use the very same top handle position.

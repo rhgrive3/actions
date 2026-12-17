@@ -189,36 +189,37 @@ const issue1096Tuning = {
   charger: { kick: .36, back: .047, hz: 5.6, z: .84, jit: .006 },
   splatling: { kick: .022, back: .012, hz: 10, z: .92, jit: .006 },
 };
-// Independently reproduced from the unmodified #1563 head d31dc8eb and the
-// six-PR integration: all16 digests agree over600 actual Character frames per
-// family. The shorter torso/holds change pose and recoil springs, and the
-// Splatling drawn-grip correction changes its layer digest. Breath and the
-// other three layer digests are retained. Bounded overlay identity, immutable
-// holds, independent shot counts/timing and exact output checks stay required.
+// Independently reproduced over 600 actual Character frames per family.
+// Pose (including PR #2153's Splatling top-handle brace), breath, and
+// layerOutputs retain the reviewed digests; all four recoilTrigger (ch.sp)
+// digests reflect PR #2154's S3_BODY_PROPORTION.head.drop (0.04 -> 0.071)
+// head-bone spring shift. Bounded overlay identity, immutable holds,
+// independent shot counts/timing and exact output checks stay required.
 const issue1096BaselineOutputs = {
   "shooter": {
     "pose": "1a92b1c5d6a754d169355069435672f7f679ef8bc0bd82b3092aed2b6aac7fb9",
-    "recoilTrigger": "23b82d089ebeefd558b76884a72bf326b1ed6feba999d3c176fbe556f50efaad",
+    "recoilTrigger": "01556d45a51a41db686506ae175e0ada6ef90a97ab11cde80ec6b0723c05f0d4",
     "breath": "ee90765bb7397f23b02406e461a0ee4e585f12b49e5aa781809705cb62f46631",
     "layerOutputs": "26ec4aedabdf3af1aa1b34efadc36a71f390ac40ab1e2b324f7e47869d551b05"
   },
   "blaster": {
     "pose": "8520d74506b7a26ee37154a8d31d68cc3931f846aa902b62c0c5a03dca65e500",
-    "recoilTrigger": "7aba1e14681e699faee9345ca8c4a218b94a4a6a0e8e5c426b2f166f0651e05e",
+    "recoilTrigger": "6f60fd5a4c05f73a16cece5d253bdb30194bd27caccb1756f5b3a25a1872fc18",
     "breath": "8c93ebe1f00af866bbd0224bf845ef5bab4a9e1f70aca86e30c425e7c2ae26e3",
     "layerOutputs": "078c7babd05a9399c2c36f7d84ebf587dbc38890c49d3f4b150d7d8d6547c59a"
   },
   "charger": {
     "pose": "89e7c9d10de22b9158e3a9b21e8d0ad91d69038e8ae5c370c6be44413809f1b6",
-    "recoilTrigger": "0957285a918fca9fc4345c6d5ad01d875595af872a7b6f2e28dbdba9146d4b58",
+    "recoilTrigger": "6eec4c89f28c136e5568c4866925d25af07ea01a2a1ce5af9df67adc3802c34c",
     "breath": "032a83c35d476343a5ccfae4b2014ab4a6a5f0b27d83265df7c4176a485a588a",
     "layerOutputs": "4fe3c1c75672827883d3ae7ed0cb63cb847af318569f3199e85b7c89496fa325"
   },
-  // Top-handle brace: the stance and head/tank spring traces change.
-  // The charge, fire ticks, breath and other three weapons retain #1563.
+  // Top-handle brace (PR #2153) updates the splatling pose digest; all four
+  // recoilTrigger (ch.sp) digests include PR #2154's head.drop spring shift,
+  // while charge, fire ticks, breath, and layerOutputs retain their digests.
   "splatling": {
     "pose": "87810d9a17dda2d41b41ffd6ef724796a99c995f3f1e0deed00c809a52bf28fb",
-    "recoilTrigger": "603f975fd6ff7d8c575311c0b8904b11d676fbf01b88e5373639c3bffe1a5908",
+    "recoilTrigger": "5e0ef03ff8dec61778f57c473d936d0daffc5d4e4b7e13d0c47d5d67a805d7e2",
     "breath": "0186ceeb0c0284dbd6e9d12efba6ec36c0ee37d8897902cc470abef2b73c9c14",
     "layerOutputs": "838b88d877c85a585feb989252b50c4639e013e9545af1a28e083ef93421779d"
   }

@@ -82,7 +82,10 @@ test('a visible target briefly outside the reticle does not force an early R-PEN
 });
 
 test('a retreating bot does not stop to paint its feet',async()=>{
- const f=await setup();const s=scenario(f,'shooter',{ground:2,moving:true,enemy:true});s.b.mode='retreat';s.b.retreatT=4;s.b.seeTimer=0;s.a.hp=f.PLAYER.hp*.5;for(let i=0;i<30;i++)s.step();s.unsub();assert.ok(s.trace.every(x=>!x.foot));
+ const f=await setup();const s=scenario(f,'shooter',{ground:2,moving:true,enemy:true});s.b.mode='retreat';s.b.retreatT=4;s.b.seeTimer=0;s.a.hp=f.PLAYER.hp*.5;for(let i=0;i<90;i++)s.step();s.unsub();
+ assert.ok(s.trace.filter(x=>x.fire).every(x=>x.move>.7)&&s.trace.every((x,i)=>i<6||x.move>.7),'retreating bot must keep moving while painting feet');
+ assert.ok(s.trace.some(x=>x.foot&&x.fire),'retreating bot performs bounded enemy-ink foot-paint escape');
+ assert.ok(s.trace.some((x,i)=>i>40&&!x.foot),'retreat foot-paint escape is bounded');
 });
 
 test('LACT and Wellstring use their first charge against a nearby visible target',async()=>{
