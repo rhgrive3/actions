@@ -479,6 +479,19 @@ test('low quality updateTextures preserves MeshStandardMaterial handle and toggl
  assert.equal(wallMesh.material,wallMat);
  assert.equal(wallMat.customProgramCacheKey(),'native-ambient-low-v1-g');
  display.dispose();
+ // Direct high -> low transition with normalMap and roughnessMap loaded
+ const roughTex=new THREE.Texture();
+ const directHigh=await fixture(data,{},'high');
+ const hMesh=directHigh.display.group.children.find(c=>c.name==='wall0');
+ const hMat=hMesh.material;
+ directHigh.display.updateTextures(new Map([['n.png',new THREE.Texture()],['r.png',roughTex]]),'high');
+ assert.ok(hMat.normalMap);assert.equal(hMat.roughnessMap,roughTex);
+ assert.equal(hMat.customProgramCacheKey().startsWith('native-ambient-v5-'),true);
+ directHigh.display.updateTextures(new Map(),'low');
+ assert.equal(hMesh.material,hMat);
+ assert.equal(hMat.normalMap,null);assert.equal(hMat.roughnessMap,null);
+ assert.equal(hMat.customProgramCacheKey(),'native-ambient-low-v1-g');
+ directHigh.display.dispose();
 });
 
 test('low quality aliases opaque materials without cell splitting, raises batch limit to 4096 tris and culling threshold to 2048 tris',async()=>{
@@ -516,6 +529,8 @@ test('low quality aliases opaque materials without cell splitting, raises batch 
  assert.equal(high.display.group.children.find(c=>c.name==='dyn1024').userData.nativeTileCuller,true);
  // On low: matA & matB alias and batch across distant cells into 1 draw + dyn1024 (1 draw) = 2 draws; dyn1024 skips tile culler
  assert.equal(low.display.group.children.length,2);
+ const batched=low.display.group.children.find(c=>c.name!=='dyn1024');
+ assert.equal(batched.geometry.index.count,1200*3);
  assert.equal(low.display.group.children.find(c=>c.name==='dyn1024').userData.nativeTileCuller,false);
  high.display.dispose();
  low.display.dispose();

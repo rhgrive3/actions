@@ -90,11 +90,12 @@ export async function applyNativeQuality(game,settings,mobile,deps){
    textures=await loadNativeTextures(world.level.layout.id,data,G.renderer,quality,controller.signal,caps,world.display.currentTextures?.());
    releaseWorkers=textures?._releaseWorkers||null;
    if(controller.signal.aborted||game.nativeWorld!==world||world.qualityToken!==token||world.disposed)return;
-   if(world.prepareDisplay&&world.displayOptimization!==optimization){
+   const nextLow=quality==='low';
+   if(world.prepareDisplay&&(world.displayOptimization!==optimization||(world.prebuiltGeometry&&world.displayLow!==nextLow))){
     const current=()=>!controller.signal.aborted&&game.nativeWorld===world&&world.qualityToken===token&&!world.disposed;
     candidate=await world.prepareDisplay(textures,quality,optimization,{signal:controller.signal,current});
     if(!current())return;
-    world.replaceDisplay(candidate,optimization);
+    world.replaceDisplay(candidate,optimization,nextLow);
     candidate=null;
    }else world.display.updateTextures(textures,quality);
    world.textureProfile=operation.profile;
