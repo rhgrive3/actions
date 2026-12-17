@@ -67,7 +67,12 @@ export async function loadLocalOctopusAsset(directory) {
     }
     throw new Error(message);
   }
-  const data = await fetchAsset.json();
+  // Fetch resolves at headers. A dropped body is recoverable, unlike
+  // a fully received document that fails to parse or validate.
+  const bodyText = await fetchAsset.text().catch(error => {
+    throw new RetryableOctopusAssetError('Local Octopus mesh response interrupted', {cause:error});
+  });
+  const data = JSON.parse(bodyText);
   const body = buffer(data.body);
   let eyes;
   try { eyes = buffer(data.eyes); } catch (error) { body.dispose(); throw error; }

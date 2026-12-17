@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 const fixed='../../../inkwave-public/src/game/octoling-swim.js';
 const shape={position:[0,0,0,1,0,0,0,1,0],normal:[0,0,1,0,0,1,0,0,1],uv:[0,0,1,0,0,1]};
-function scenario(file,{codes=[200],failFirstTexture=false,configured=true}={}){
+function scenario(file,{codes=[200],failFirstTexture=false,configured=true,firstBodyError=false,malformedBody=false}={}){
  const code=fs.readFileSync(new URL(file,import.meta.url),'utf8').replace(/^import .*\n/gm,'').replace(/^export /gm,'');
  let now=0,calls=0,imageCalls=0,geometryDisposals=0,textureDisposals=0;
  const warnings=[];
@@ -21,7 +21,13 @@ function scenario(file,{codes=[200],failFirstTexture=false,configured=true}={}){
  }
  const T={BufferGeometry,Float32BufferAttribute:class{},TextureLoader,SRGBColorSpace:'srgb',NoColorSpace:'none'};
  const window={location:{href:'https://example.test/game',origin:'https://example.test'}};
- const fetch=async()=>{const status=codes[Math.min(calls++,codes.length-1)];return {ok:status===200,status,json:async()=>({body:shape,eyes:shape})};};
+ const fetch=async()=>{
+  const i=calls++,status=codes[Math.min(i,codes.length-1)];
+  if(i===0&&firstBodyError) return new Response(new ReadableStream({
+    start(controller){controller.enqueue(new TextEncoder().encode('{"body":'));controller.error(new TypeError('connection closed during response body'));}
+  }),{status});
+  return new Response(malformedBody?'{"body":':JSON.stringify({body:shape,eyes:shape}),{status});
+ };
  const f=new Function('T','window','fetch','configuredLocalOctopusDirectory','performance','console',code+'\nreturn {request:requestLocalOctopusAsset,retryAt:typeof localOctopusAssetRetryAt==="function"?localOctopusAssetRetryAt:()=>null};');
  const api=f(T,window,fetch,()=>configured?'https://example.test/pack/':null,{now:()=>now},{warn(...args){warnings.push(args);}});
  return {...api, advance(ms){now+=ms;}, get results(){return {calls,imageCalls,geometryDisposals,textureDisposals,warnings:warnings.length};}};
@@ -75,4 +81,20 @@ test('failed texture loads release partial assets before retrying', async () => 
  run.advance(1300);
  assert.equal((await run.request()).kind,'octopus-archive');
  assert.deepEqual(run.results,{calls:2,imageCalls:10,geometryDisposals:2,textureDisposals:4,warnings:1});
+});
+
+test('a dropped response body retries, but completely received invalid JSON does not', async () => {
+ const dropped=scenario(fixed,{firstBodyError:true});
+ assert.equal(await dropped.request(),null);
+ assert.equal(dropped.results.calls,1);
+ dropped.advance(1200);
+ assert.equal((await dropped.request())?.kind,'octopus-archive');
+ assert.equal(dropped.results.calls,2);
+
+ const malformed=scenario(fixed,{malformedBody:true});
+ assert.equal(await malformed.request(),null);
+ malformed.advance(1e6);
+ assert.equal(malformed.request(),null);
+ assert.equal(malformed.results.calls,1);
+ assert.equal(malformed.retryAt(),Infinity);
 });
