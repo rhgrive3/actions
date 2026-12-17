@@ -1931,13 +1931,16 @@ const CHARGER_BODY_GATE_LATERAL_SCALE = 0.85;
 // and feet+.30 (squid), so the aim point is not the squid sphere's centre.
 const CHARGER_BODY_GATE_KID = { r: 0.35, h: 1.65, aimH: 0.85 };
 const CHARGER_BODY_GATE_SQUID = { r: 0.675, h: 1.35, aimH: 0.30 };
+// Bamboozler aims at the squid hurt-sphere centre (0.675 m) via botBambooSquidAimPoint.
+const CHARGER_BODY_GATE_SQUID_BAMBOO = { r: 0.675, h: 1.35, aimH: 0.675 };
 
 export function chargerShotFitsBody(brain, actor, ctx, dist) {
   const yawNow = Number.isFinite(brain?.aimYaw) ? brain.aimYaw : actor?.aimYaw;
   const pitchNow = Number.isFinite(brain?.aimPitch) ? brain.aimPitch : actor?.aimPitch;
   const idealYaw = ctx?.idealYaw, idealPitch = ctx?.idealPitch;
   const tgt = typeof brain._trackedTarget === 'function' ? brain._trackedTarget() : brain.target;
-  const body = tgt?.form === 'squid' ? CHARGER_BODY_GATE_SQUID : CHARGER_BODY_GATE_KID;
+  const isBamboo = classifyChargerArchetype(actor?.weapon) === 'bamboo';
+  const body = tgt?.form === 'squid' ? (isBamboo ? CHARGER_BODY_GATE_SQUID_BAMBOO : CHARGER_BODY_GATE_SQUID) : CHARGER_BODY_GATE_KID;
   const shotR = actor?.weapon?.catalogRecord?.parameters?.CollisionParam?.InitRadiusForPlayer;
   const hitR = (body.r + (Number.isFinite(shotR) ? shotR : 0.125)) * CHARGER_BODY_GATE_LATERAL_SCALE;
   // dist is the horizontal distance to the target.

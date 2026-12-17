@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { BOT_COMBAT, botNoteSighting, botTickAlert, botAlertPitch, botClearShot, botBlasterAimPoint, botFireReach, blasterRadius, botStrafePlan, botCoverBomb } from '../runtime/bot-combat-quality.mjs';
+import { BOT_COMBAT, botNoteSighting, botTickAlert, botAlertPitch, botClearShot, botBlasterAimPoint, botBambooSquidAimPoint, botFireReach, blasterRadius, botStrafePlan, botCoverBomb } from '../runtime/bot-combat-quality.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 
 test('alert keeps a painting Bot aim near the horizon for a few seconds after a sighting', () => {
@@ -114,4 +114,24 @@ test('cover bomb blocks non-lob utility subs, special/jump/climb/busy weapon sta
   const alertBrain = { _s3Alert: 2.0 };
   botTickAlert(alertBrain, NaN);
   assert.equal(alertBrain._s3Alert, 2.0);
+});
+
+test('botBambooSquidAimPoint lifts squid aim height strictly for Bamboozler', () => {
+  const target = { pos: { x: 1, y: 2, z: 3 }, smoothY: 0.25, form: 'squid' };
+  const bamboo = { id: 's3-charger-light', sourceMainActor: 'WeaponChargerLight' };
+  const out = { x: 1, y: 2.55, z: 3 };
+  assert.equal(botBambooSquidAimPoint('charger', bamboo, target, out), true);
+  assert.ok(Math.abs(out.y - (2 + 0.25 + BOT_COMBAT.bambooSquidAimHeight)) < 1e-9);
+
+  // Non-bamboo chargers, non-chargers, and human form stay untouched
+  for (const [fam, w, form] of [
+    ['charger', { id: 's3-charger-keeper', sourceMainActor: 'WeaponChargerKeeper' }, 'squid'],
+    ['charger', { id: 's3-charger-long', sourceMainActor: 'WeaponChargerLong' }, 'squid'],
+    ['charger', bamboo, 'human'],
+    ['shooter', bamboo, 'squid'],
+  ]) {
+    const o = { x: 1, y: 2.55, z: 3 };
+    assert.equal(botBambooSquidAimPoint(fam, w, { ...target, form }, o), false);
+    assert.equal(o.y, 2.55);
+  }
 });

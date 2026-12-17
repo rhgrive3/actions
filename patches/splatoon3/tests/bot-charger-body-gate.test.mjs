@@ -53,3 +53,14 @@ test('body gate: the old 0.032 rad floor no longer releases a near miss; the wai
   applyChargerCombat({ seeTimer: 2, react: 0, strafeS: 0.5, aimYaw: 0.01, aimPitch: 0, target: { form: 'kid' } }, {}, onBody, 1 / 60, makeMove(), ctxAt(20));
   assert.equal(onBody.intent.fire, false);
 });
+
+test('body gate: bamboozler uses symmetric 0.675 m squid aim height while other chargers stay at 0.30 m', () => {
+  const bamboo = chargerActor();
+  bamboo.weapon = { ...bamboo.weapon, id: 's3-charger-light', sourceMainActor: 'WeaponChargerLight', chargeTime: 0.33 };
+  // Symmetric +/-0.052 rad vertical offset at 8.8 m fits the 0.675 m sphere centred at 0.675 m.
+  assert.equal(chargerShotFitsBody({ aimYaw: 0.05, aimPitch: -0.052, target: { form: 'squid' } }, bamboo, ctxAt(8.8), 8.8), true);
+  assert.equal(chargerShotFitsBody({ aimYaw: 0.05, aimPitch: +0.052, target: { form: 'squid' } }, bamboo, ctxAt(8.8), 8.8), true);
+  // A standard 1-shot charger still rejects the same low+side miss (aimH remains 0.30 m).
+  const normal = chargerActor();
+  assert.equal(chargerShotFitsBody({ aimYaw: 0.073, aimPitch: -0.052, target: { form: 'squid' } }, normal, ctxAt(8.8), 8.8), false);
+});

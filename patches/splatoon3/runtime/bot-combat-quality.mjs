@@ -82,6 +82,7 @@ export const BOT_COMBAT = Object.freeze({
   blasterFeetAim: false, blasterDirectRange: 2.5, blasterFeetHeight: .1, blasterReachRadiusShare: .7, blasterDefaultRadius: 2.2,
   strafeMin: 1.0, strafeSpan: 1.2, strafeFlip: .35,
   coverBombMin: 4, coverBombMax: 13, coverBombLost: 1.4, coverBombChancePerSecond: .9, coverBombLift: .35,
+  bambooSquidAimHeight: 0.675,
 });
 const LOB_FAMILIES = new Set(['slosher']);
 // Deployables and zero-gravity Angle Shooter cannot be lobbed over cover with coverBombLift.
@@ -138,6 +139,20 @@ export function botBlasterAimPoint(family, target, dist, range, out, enabled = B
   if (!enabled || family !== 'blaster' || !target || !out) return false;
   if (dist <= BOT_COMBAT.blasterDirectRange || dist > range || target.form === 'squid' || target.grounded === false) return false;
   out.y = target.pos.y + BOT_COMBAT.blasterFeetHeight;
+  return true;
+}
+function isBambooChargerWeapon(w) {
+  if (!w) return false;
+  const src = w.sourceMainActor || w.catalogRecord?.sourceMainActor || '';
+  if (src === 'WeaponChargerLight') return true;
+  const id = typeof w.id === 'string' ? w.id.toLowerCase() : '';
+  return id.includes('bamboozler') || id.includes('bamboo') || id.includes('charger-light');
+}
+/** Bamboozler (fast-charge 2-shot charger) squid aim: centre of the 0.675 m hurt sphere. */
+export function botBambooSquidAimPoint(family, weapon, target, out) {
+  if (family !== 'charger' || !target || !out || target.form !== 'squid' || !isBambooChargerWeapon(weapon)) return false;
+  if (!Number.isFinite(target.pos?.y)) return false;
+  out.y = target.pos.y + (Number.isFinite(target.smoothY) ? target.smoothY : 0) + BOT_COMBAT.bambooSquidAimHeight;
   return true;
 }
 export function botFireReach(family, range, w) {
