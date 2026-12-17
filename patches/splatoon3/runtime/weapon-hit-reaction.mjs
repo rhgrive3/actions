@@ -154,8 +154,8 @@ export function installWeaponHitReaction(api) {
     try {
       this.P=v.basePose;applyPose.call(this,dt,s);this.kid.updateWorldMatrix(true,false);
       v.kp.copy(this.kid.position);v.kq.copy(this.kid.quaternion);v.ks.copy(this.kid.scale);
-      const main=this.weapon?.muzzle;v.mm=!!main;if(main)main.getWorldPosition(v.gm);
-      const left=this.dual&&this.weapon?.left?.muzzle;v.lm=!!left;if(left)left.getWorldPosition(v.gl);
+      const main=this.weapon?.muzzle;v.mm=!!main;if(main){if(this.dual)getMuzzle.call(this,v.gm);else main.getWorldPosition(v.gm);}
+      const left=this.dual&&this.weapon?.left?.muzzle;v.lm=!!left;if(left)getMuzzleHand.call(this,v.gl,1);
       this.P=render;
       feedback(this,v,false);this.lifeLv=0;this._hairOdd=false;
       try{result=applyPose.call(this,0,s);}

@@ -19,11 +19,11 @@ test('native sprinkler lifetime bounded contact diagnostic',async()=>{
  for(let i=0;i<300;i++){
   const st=bomb.s3Sprinkler;
   // Place a live opponent at an existing naturally emitted drop, never inject a drop or claim.
-  if(!placed&&st?.drops.length&&i>(late?230:50)){const d=st.drops.find(d=>d.pos.y>.15&&d.pos.y<1.7);if(d){tx.v.pos.set(d.pos.x,0,d.pos.z);rx.v.pos.copy(tx.v.pos);placed=true;}}
+  if(!placed&&st?.drops.length&&i>(late?230:50)){const d=st.drops.find(d=>d.pos.y>.15&&d.pos.y<1.7);if(d){tx.v.pos.set(d.pos.x,0,d.pos.z);placed=true;}}
   clock.ms+=1000/60;tx.f.G.time+=1/60;rx.f.G.time+=1/60;try{tx.f.G.projectiles.update(1/60);}catch(error){console.log('CRASH',i,bomb.age,bomb.s3Mode,bomb.pos.toArray(),!!bomb.mesh,tx.f.G.projectiles.bombs.includes(bomb),bomb.s3Sprinkler?.drops.length);throw error;}
   if(i%10===0){tx.nm._sendTick();rx.nm.onMessage('S',ticks.at(-1));}rx.nm.update(1/60);rx.f.G.projectiles.update(1/60);
   if(i===100||i===230)console.log('STATE',i,bomb.s3Mode,bomb.pos.toArray(),st?.drops.length,rx.nm._combatProvenance?.proofs.get('S'));
-  while(previous<hits.length){const h=hits[previous++];console.log('NATIVE_HIT',i,h.w,h.d,rx.v.hp);rx.nm.onMessage('S',{...h,d:40});assert.ok(!rx.nm._combatProvenance.pending.get('S')?.some(p=>p.d.h===h.h),'raw40 cannot reserve valid20 hit ID');if(contactCount===0){rx.nm.onMessage('S',h);assert.equal(rx.v.hp,100);assert.ok(rx.nm._combatProvenance.pending.get('S')?.some(p=>p.d.h===h.h));clock.ms+=1000;rx.f.G.time+=1;rx.nm.update(1);}console.log('RESULT',rx.v.hp,acks.length,rx.nm._combatProvenance?.pending.get('S')?.length);contactCount++;}
+  while(previous<hits.length){const h=hits[previous++];console.log('NATIVE_HIT',i,h.w,h.d,rx.v.hp);rx.nm.onMessage('S',{...h,d:40});assert.ok(!rx.nm._combatProvenance.pending.get('S')?.some(p=>p.d.h===h.h),'raw40 cannot reserve valid20 hit ID');if(contactCount===0){rx.nm.onMessage('S',h);assert.equal(rx.v.hp,100);assert.ok(rx.nm._combatProvenance.pending.get('S')?.some(p=>p.d.h===h.h));clock.ms+=1000;rx.f.G.time+=1;rx.nm.update(1);rx.v.pos.copy(tx.v.pos);}console.log('RESULT',rx.v.hp,acks.length,rx.nm._combatProvenance?.pending.get('S')?.length);contactCount++;}
   if(acks.length>=1)break;
  }
  console.log('EXPIRED_PENDING_FINAL',late,contactCount,rx.v.hp,acks.length,rx.f.G.projectiles.bombs.find(b=>b.ghost)?.s3Sprinkler?.drops.length);if(clearing){assert.ok(contactCount>0);assert.equal(acks.length,0);}else assert.ok(acks.length>=1,'native receiver contact flushes actual hit');assert.equal(rx.v.hp,100-(ap57?10:20)*acks.length);

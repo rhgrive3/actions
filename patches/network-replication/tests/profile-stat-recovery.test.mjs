@@ -1,3 +1,4 @@
+import { turfPoints } from '../../splatoon3/runtime/special-paint-rate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -59,10 +60,10 @@ function commitResult(profile, mode, won) {
   // admission are outside this saved-value regression and are not simulated.
   const block = span(method, start, '    const data = {');
   const saved = [];
-  const local = { stats: { turf: 500, splats: 0, bossDmg: 0 } };
+  const local = { stats: { turf: 1667, splats: 0, bossDmg: 0 } };
   vm.runInNewContext(`(function () { ${block} }).call({profile})`, {
     profile, m: { local }, won, G: { netm: null }, WEAPONS: weapons,
-    PROGRESSION: progression, normalizeQueueProfile, settleProgression, turfExperience,
+    PROGRESSION: progression, normalizeQueueProfile, settleProgression, turfExperience, turfPoints,
     saveJSON(key, value) { assert.equal(key, 'inkwave.profile'); saved.push(JSON.parse(JSON.stringify(value))); },
   });
   assert.equal(saved.length, 1, 'one native result save');

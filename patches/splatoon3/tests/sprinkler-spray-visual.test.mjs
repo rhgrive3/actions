@@ -52,8 +52,11 @@ test('each logical drop gets one visible droplet on the same launch and gravity,
   const main = fxCalls.filter(c => c.kind === 'drop' && c.o.size === SPRINKLER_SPRAY_VISUAL.size);
   // First spray at the 30F deployment, then every 4F: 30,34,...,58 -> 8 sprays x 3 arms.
   assert.equal(main.length, 8 * 3);
+  const minSpd = SPRINKLER.dropletSpeed * SPRINKLER.dropletSpreadRange[0] - 1e-9;
+  const maxSpd = SPRINKLER.dropletSpeed * SPRINKLER.dropletSpreadRange[1] + 1e-9;
   for (const c of main) {
-    assert.ok(Math.abs(Math.hypot(c.vel[0], c.vel[2]) - SPRINKLER.dropletSpeed) < 1e-9, 'same horizontal launch speed');
+    const hSpd = Math.hypot(c.vel[0], c.vel[2]);
+    assert.ok(hSpd >= minSpd && hSpd <= maxSpd, `horizontal launch speed in stage-0 spread range: ${hSpd}`);
     assert.ok(Math.abs(c.vel[1] - SPRINKLER.dropletLift) < 1e-9, 'same lift');
     assert.ok(Math.abs(c.o.gravity * SPRINKLER_SPRAY_VISUAL.baseFxGravity - SPRINKLER.dropletGravity) < 1e-9, 'same gravity');
     assert.equal(c.o.paint, undefined, 'never a painting FX droplet');

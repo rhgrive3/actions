@@ -183,18 +183,25 @@ test('Tri-Stringer combat fixes 0.417 short-range bug: scales 2nd-ring charge ac
   };
   const move = makeMove(0, 1);
   const brain = { react: 0, strafeS: 0.5, target: { form: 'human' } };
-  const aim = applyStringerCombat(brain, {}, actor, 1 / 60, move, {
+  applyStringerCombat(brain, {}, actor, 1 / 60, move, {
     family: 'stringer', dist: 16, range: 25, dx: 0, dz: 16,
     enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0.01, wantPitch: 0,
   });
   assert.equal(actor.intent.fire, true, 'Tri-Stringer must keep charging past 0.45 at 16m');
-  assert.ok(aim && aim.wantPitch > 0, 'applies positive ballistic arc pitch at 16m');
+
+  // At 24m (near full-charge flat dropoff), applies bounded positive ballistic arc without overshooting heads
+  const aim = applyStringerCombat(brain, {}, actor, 1 / 60, move, {
+    family: 'stringer', dist: 24, range: 25, dx: 0, dz: 24,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0.01, wantPitch: 0,
+  });
+  assert.ok(aim && aim.wantPitch > 0 && aim.wantPitch <= 0.032, 'applies bounded positive ballistic arc pitch at 24m');
   assert.equal(aim.wantYaw, 0.01, 'preserves natural aimError in wantYaw without zeroing it');
 
   // Consecutive combat tick reuses the same aim output object (zero allocation)
   const aim2 = applyStringerCombat(brain, {}, actor, 1 / 60, move, {
-    family: 'stringer', dist: 16, range: 25, dx: 0, dz: 16,
+    family: 'stringer', dist: 24, range: 25, dx: 0, dz: 24,
     enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0.01, wantPitch: 0,
   });
@@ -446,8 +453,13 @@ test('stringerMicroNoise produces bounded deterministic non-constant variation i
 
 test('computeStringerArcPitch returns 0 at close range and bounded positive elevation at long range', () => {
   assert.equal(computeStringerArcPitch(5.0, 0.5, 'normal'), 0);
-  const farArc = computeStringerArcPitch(22.0, 1.0, 'normal');
-  assert.ok(farArc > 0.04 && farArc <= 0.13, `expected bounded arc pitch, got ${farArc}`);
+  const farArc = computeStringerArcPitch(24.0, 1.0, 'normal');
+  assert.ok(farArc > 0.01 && farArc <= 0.032, `expected calibrated non-overshooting arc pitch at 24m, got ${farArc}`);
+  // Beyond flatReach (25-28m), arc ramps up so 69F (~96%) shots outside the <=25m direct lane do not drop short
+  const partial27 = computeStringerArcPitch(27.0, 69 / 72, 'normal');
+  const full27 = computeStringerArcPitch(27.0, 1.0, 'normal');
+  assert.ok(partial27 >= 0.05 && partial27 <= 0.105, `expected floor-clearing arc at 27m (69F), got ${partial27}`);
+  assert.ok(full27 >= 0.035 && full27 < partial27, `expected full-charge 27m arc (${full27}) below 69F arc (${partial27})`);
 });
 
 test('Stringer guards against dead, superJumpState, climbing, specialActive/it.special, and sub conflicts', () => {
@@ -783,7 +795,7 @@ test('W4 LACT-450 & Wellstring V: suppress forced hit-jump (dodgeCd >= 0.25), un
   assert.ok(wellBrain.dodgeCd >= 0.25, 'suppresses forced hit-jump on Wellstring V');
   assert.ok(Math.abs(Math.hypot(wellMove.x, wellMove.z) - 0.72) < 0.02, `expected 0.72 scale, got ${Math.hypot(wellMove.x, wellMove.z)}`);
 
-  // 3. Tri-Stringer (normal) remains completely untouched
+  // 3. Tri-Stringer (normal) also suppresses forced hit-jump to prevent air charge penalty & unintended vertical tilt
   const triBrain = { react: 0, strafeS: 0.4, dodgeCd: 0, target: { form: 'human' } };
   const triActor = {
     id: 44,
@@ -798,7 +810,7 @@ test('W4 LACT-450 & Wellstring V: suppress forced hit-jump (dodgeCd >= 0.25), un
     enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.equal(triBrain.dodgeCd, 0, 'Tri-Stringer dodgeCd remains untouched');
+  assert.ok(triBrain.dodgeCd >= 0.25, 'suppresses forced hit-jump on Tri-Stringer');
 });
 
 test('W4 Wellstring V: point-blank uncharged burst (<5.5m), extended 1st-ring band (13.5..15.8m), capped 2nd-ring arc pitch, physical lead, and proactive cover lob', () => {
@@ -1124,10 +1136,10 @@ test('Tri-Stringer lane policy keeps visible long-range draw and cannot use hidd
   const snap = {visible:true,muzzleClear:true,pos:{x:0,y:0,z:16}};
   const brain = {_perception:snap};
   assert.equal(triStringerLaneCharge(brain,actor,16,0.7),1);
-  assert.equal(triStringerLaneCharge(brain,actor,11,0.56),0.85);
+  assert.equal(triStringerLaneCharge(brain,actor,11,0.56),0.46);
   assert.equal(triStringerLaneCharge(brain,actor,8,0.442),0.125);
   assert.equal(triStringerLaneCharge(brain,actor,8.51,0.442),0.442);
-  actor.hp=40; assert.equal(triStringerLaneCharge(brain,actor,11,0.56),0.56);
+  actor.hp=40; assert.equal(triStringerLaneCharge(brain,actor,11,0.56),0.46);
   actor.hp=100; snap.visible=false; assert.equal(triStringerLaneCharge(brain,actor,16,0.7),0.7);
   snap.visible=true; snap.muzzleClear=false; assert.equal(triStringerDirectLane(brain,actor,16),false);
   snap.muzzleClear=true; snap.pos.y=2; assert.equal(triStringerDirectLane(brain,actor,16),false);
@@ -1205,4 +1217,109 @@ test('Wellstring V stays grounded right before a 1st-ring release (jump shot mea
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
   assert.equal(squidActor.intent.jump, false);
+});
+
+test('Tri-Stringer release gate compares brain aim against compensated arc pitch at 27.8m (no late release to full charge)', () => {
+  const w = makeTriStringerWeapon();
+  const dist = 27.8;
+  // Pass team: 0 explicitly (default in resolveStringerSeed is 0) so want matches internal seed exactly.
+  const want = computeStringerCombatCharge(w, dist, 25, 'normal', 0, 0, stringerMicroNoise(2166136261 ^ 71, 0, 23));
+  const arc = computeStringerArcPitch(dist, want, 'normal');
+  assert.ok(arc > 0.091, `expected long-range arc > releaseTol (0.09075) at 27.8m, got ${arc}`);
+
+  // Case 1: brain.aimPitch is properly on the compensated arc line (idealPitch + arc),
+  // even though bots.js uncompensated off (~arc) exceeds releaseTol -> must release immediately.
+  const actorAligned = {
+    id: 71, team: 0, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: want, cooldown: 0 },
+  };
+  const brainAligned = { react: 0, aimYaw: 0, aimPitch: arc, target: { form: 'human' } };
+  applyStringerCombat(brainAligned, {}, actorAligned, 1 / 60, makeMove(), {
+    family: 'stringer', dist, range: 25, dx: 0, dz: dist,
+    enemyVisible: true, aimed: false, off: arc, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(actorAligned.intent.fire, false, 'releases partial charge immediately when brain aim matches compensated arc');
+
+  // Case 2: brain.aimPitch is still uncompensated at 0 (off by ~arc > releaseTol) -> keeps holding until pitch catches up.
+  const actorLagging = {
+    id: 71, team: 0, weapon: w, grounded: true, groundTeam: 1,
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: want, cooldown: 0 },
+  };
+  const brainLagging = { react: 0, aimYaw: 0, aimPitch: 0, target: { form: 'human' } };
+  applyStringerCombat(brainLagging, {}, actorLagging, 1 / 60, makeMove(), {
+    family: 'stringer', dist, range: 25, dx: 0, dz: dist,
+    enemyVisible: true, aimed: true, off: 0, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(actorLagging.intent.fire, true, 'holds draw while brain.aimPitch has not yet caught up to compensated arc');
+});
+
+test('Tri-Stringer short mid-range draw (~13.4m vs squid) keeps early 0.85 preview arc while 24m full draw stays bounded', () => {
+  const w = makeTriStringerWeapon();
+  const actor = {
+    id: 72, weapon: w, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 0.05, cooldown: 0 },
+  };
+  const brain = {
+    react: 0, strafeS: 0.5,
+    target: { form: 'squid' },
+    _perception: { visible: true, muzzleClear: true, pos: { x: 0, y: 0, z: 13.4 } },
+  };
+  const idealPitchSquid = Math.atan2(0.3 - 1.1, 13.4);
+  const aim = applyStringerCombat(brain, {}, actor, 1 / 60, makeMove(), {
+    family: 'stringer', dist: 13.4, range: 25, dx: 0, dz: 13.4,
+    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: idealPitchSquid, wantYaw: 0, wantPitch: idealPitchSquid,
+  });
+  assert.ok(aim && (aim.wantPitch - idealPitchSquid) > 0.015,
+    `expected early 0.85-preview arc > 0.015 rad at 13.4m short draw, got ${aim ? (aim.wantPitch - idealPitchSquid) : null}`);
+});
+
+test('Tri-Stringer compensated release preserves firing-hysteresis aimTol against close strafing targets', () => {
+  const w = makeTriStringerWeapon();
+  const dist = 8.0;
+  // At 8m with latVel = 2.0 m/s, leadYawOff ~= +0.0115 rad so aimYaw = -0.125 yields
+  // compensated error ~= 0.1365 rad: above releaseTol (~0.113 rad) but inside firing aimTol (~0.165 rad).
+  const firingAimTol = Math.max(0.05, Math.atan2(0.55, dist)) * 2.4;
+  const idleAimTol = Math.max(0.05, Math.atan2(0.55, dist)) * 1.5;
+
+  const actorFiring = {
+    id: 73, team: 0, weapon: w, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 9 / 72, cooldown: 0 },
+  };
+  const brainFiring = {
+    react: 0, aimYaw: -0.125, aimPitch: 0,
+    target: { form: 'human', vel: { x: 2.0, z: 0 } },
+    _perception: { visible: true, muzzleClear: true, pos: { x: 0, y: 0, z: dist } },
+  };
+  const aimOut = applyStringerCombat(brainFiring, {}, actorFiring, 1 / 60, makeMove(), {
+    family: 'stringer', dist, range: 25, dx: 0, dz: dist,
+    enemyVisible: true, aimed: true, aimTol: firingAimTol, off: 0.125, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.ok(aimOut && aimOut.wantYaw > 1e-4, 'lateral lead offset is active');
+  assert.equal(actorFiring.intent.fire, false, 'releases 9F tap immediately when compensated error is within firing aimTol');
+
+  // Control: when aimTol is narrower (not yet firing) and compensated error exceeds both aimTol and releaseTol, holds.
+  const actorIdle = {
+    id: 73, team: 0, weapon: w, grounded: true, groundTeam: 1, pos: { x: 0, y: 0, z: 0 },
+    intent: { fire: true, squid: false, jump: false },
+    weaponRunner: { charging: true, charge: 9 / 72, cooldown: 0 },
+  };
+  const brainIdle = {
+    react: 0, aimYaw: -0.125, aimPitch: 0,
+    target: { form: 'human', vel: { x: 2.0, z: 0 } },
+    _perception: { visible: true, muzzleClear: true, pos: { x: 0, y: 0, z: dist } },
+  };
+  applyStringerCombat(brainIdle, {}, actorIdle, 1 / 60, makeMove(), {
+    family: 'stringer', dist, range: 25, dx: 0, dz: dist,
+    enemyVisible: true, aimed: false, aimTol: idleAimTol, off: 0.125, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(actorIdle.intent.fire, true, 'holds draw when compensated error exceeds both idle aimTol and releaseTol');
 });

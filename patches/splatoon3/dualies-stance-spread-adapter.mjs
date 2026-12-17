@@ -1,41 +1,47 @@
-// Dualies: the two landing guides (and shots) sat almost on top of each other
-// (owner report 2026-11-09: "the Dualies reticles cling together; retail looks
-// further apart"). Applied at the end of the composition, on the final text.
-//
-// Root cause, measured in the practice range (Chromium, 1280x720, stock camera):
-//  1. Firing stance: HOLD.dualies.aim put the right fist 0.055 m right of the
-//     kid's midline (the left one is its mirror), so the muzzles were only
-//     ~0.155 m apart. The shots fly parallel (fidelityDualiesAimTargets keeps
-//     each hand's lateral offset), so at ShotGuideFrame 7 the two guides were
-//     ~7.6 px apart and the two moving marks overlapped into one.
-//  2. Before the arms reach the aim pose (aimReady < 0.98), the right hand used
-//     the aim-pose muzzle while the left used the lowered rig pistol: ~0.5 m
-//     lower, so the two guides stacked vertically instead of side by side.
-//
-// Fix: the aim anchor moves out to 0.345 m (muzzles about +-0.36 m), so the
-// guides land ~35 px apart at 720p, the +-17.5 px side-by-side spacing of the
-// owner's Splatoon 3 capture (S3_RETICLE.dualRingCx). For (2) only the guide
-// changes: until the arms are up, the left guide starts from the right muzzle
-// mirrored (weapons-fidelity.mjs s3DualiesGuides). Live shots keep leaving
-// from the left pistol's bone (#1431 pose-birth contract), so the guide shows
-// the aimed geometry, not where a carry-pose first shot leaves. The spacing is fitted to
-// one capture at INKWAVE's camera; Nintendo's muzzle offsets are not published
-// and are not claimed. The post-roll turret stance (HOLD.dualies.lock) and the
-// merged turret guide are unchanged.
+// The two normal shot rays use the 2026-11-09 calibration (~35 px at
+// 720p in the lane). Arm IK is independent: dualies-motion.mjs moves the
+// visible grips forward and inward and preserves the gameplay sockets.
+// getAimMuzzle still needs the original aim anchor during the initial raise.
 export const DUALIES_AIM_ANCHOR_X = -0.345;
-// Forward reach of the spread anchor. At the original 0.27 m the right arm fell
-// up to ~6 cm short of its IK target while blending back from a sub throw or
-// the post-roll turret (motion catalog held-grip gate, limit 2.5 cm); 0.24 m
-// still left 3.5 cm. At 0.20 m the residual is <= 0.6 cm in every catalog case.
-// The lateral spread (what sets the guide spacing) is unchanged.
 export const DUALIES_AIM_ANCHOR_Z = 0.2;
 
 export function adaptDualiesStanceSpread(rel, code, replaceOnce) {
   if (rel === 'src/game/character.js') {
+    code = replaceOnce(code, 'const STANCE_LOCK = [0.165, 0.035, 0.42, -0.165, -0.035, -0.42];',
+      'const STANCE_LOCK = [0.17, 0.21, 0.21, -0.155, -0.085, -0.54];',
+      'post-slide lead foot ahead of the braced rear foot');
     return replaceOnce(code,
       '  aim: { p: [-0.055, -0.07, 0.27], r: [0, 0.03, 0] }, twoAim: 0,',
-      `  aim: { p: [${DUALIES_AIM_ANCHOR_X}, -0.07, ${DUALIES_AIM_ANCHOR_Z}], r: [0, 0.03, 0] }, twoAim: 0,   // owner 2026-11-09: S3-like spread (dualies-stance-spread-adapter.mjs)`,
-      'Dualies aim stance spread');
+      `  aim: { p: [${DUALIES_AIM_ANCHOR_X}, -0.07, ${DUALIES_AIM_ANCHOR_Z}], r: [0, 0.03, 0] }, twoAim: 0,
+  gripAim: [-0.155, -0.045, 0.27], gripLock: [-0.115, -0.05, 0.31],`,
+      'Dualies independent grip and guide anchors');
+  }
+  if (rel === 'src/game/motion/source-controller.js') {
+    // The generic WaitShoot_Nrml legs otherwise replace the held crouch
+    // as soon as the short dodge animation timer expires.
+    return replaceOnce(code, 'if(this.time<this.dodgeUntil||this.time<this.specialUntil)',
+      'if(c.s3DualiesPlanted||this.time<this.dodgeUntil||this.time<this.specialUntil)',
+      'retain dualies planted legs throughout turret fire');
+  }
+  if (rel === 'src/game/weapons.js') {
+    // Both legacy and catalogue Dualies need the same post-pose connection.
+    // Queue only a real socket. Blocked muzzles retain their safe origin.
+    const start = code.indexOf('  _fireRound('), end = code.indexOf('\n  fireDualies(', start);
+    if (start < 0 || end <= start) throw Error('Dualies round method missing');
+    const block = replaceOnce(code.slice(start, end), '    this._push(p);\n    if (a.isLocal || a._nearCamera()) {',
+      `    this._push(p);
+    const birth = w.kind === 'dualies' && hand != null && a[POSE_BIRTH_TAG];
+    if (birth) {
+      birth.begin(a, hand, m);
+      birth.attach(p, m);
+    }
+    const wantFx = a.isLocal || a._nearCamera();
+    const deferFlash = birth && birth.commit(a, m, dir, a.color, 'shooter', wantFx);
+    if (wantFx) {`,
+      'join dualies shot to displayed pistol');
+    return "import { POSE_BIRTH_TAG } from '../../patches/splatoon3/runtime/catalog-pose-birth.mjs';\n" +
+      code.slice(0, start) + replaceOnce(block, "G.fx?.muzzle(m, dir, a.color, 'shooter');",
+        "if (!deferFlash) G.fx?.muzzle(m, dir, a.color, 'shooter');", 'dualies single muzzle flash') + code.slice(end);
   }
   return code;
 }

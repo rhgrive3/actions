@@ -170,12 +170,11 @@ export function installWeaponMotion({ Character, WeaponRunner, CHARACTER_TIMERS:
   C._poseWeapon = function (dt, s) {
     const result = poseWeapon.call(this, dt, s), r = this._runner(s);
     if (this.s3WeaponMotionEnabled === false || !this.dual || !this.kidForm || !this.grounded || this.dance || r?.dodge) return result;
-    // Nintendo's stationary post-slide pose is a deep planted crouch. The
-    // public curve only drops the hips 0.05 world units. Calibrate the extra
-    // bend against this rig's leg span, without claiming Nintendo world scale.
-    const k = this.lockW, drop = (this.rest.hips.y - this.rest.footL.y) * .30;
+    // The forward foot takes the weight. Retain the native .05 bend and
+    // only a small additional drop so the recovery does not read as a squat.
+    const k = this.lockW, drop = (this.rest.hips.y - this.rest.footL.y) * .12;
     this.P[channels.HIPS_P + 1] -= drop * k;
-    this.P[channels.SPINE] += .12 * k;
+    this.P[channels.SPINE] += .055 * k;
     // Both pistol IK targets follow the lowered chest with existing aim rotations.
     this.P[channels.AFOLT] += (1 - this.P[channels.AFOLT]) * k;
     return result;

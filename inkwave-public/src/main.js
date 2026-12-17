@@ -26,6 +26,7 @@ import { NavGraph } from './game/nav.js';
 import { Projectiles } from './game/weapons.js';
 import { CameraRig } from './game/cameraRig.js';
 import { Match } from './game/match.js';
+import { withCharacterSpecies } from './game/character-style.js';
 import { Minimap } from './game/minimap.js';
 import { Showcase } from './game/showcase.js';
 
@@ -71,6 +72,7 @@ class Game {
     // v1.1: fov became horizontal — migrate old vertical values once
     if (this.settings.fovMode !== 'h') { this.settings.fov = DEFAULT_SETTINGS.fov; this.settings.fovMode = 'h'; saveJSON('inkwave.settings', this.settings); }
     this.profile = loadJSON('inkwave.profile', DEFAULT_PROFILE);
+    if (this.profile.style != null) this.profile.style = withCharacterSpecies(this.profile.style);
     const app = document.getElementById('app');
     this.uiRoot = document.getElementById('ui-root');
     this.fadeEl = document.getElementById('fade');
@@ -391,8 +393,8 @@ class Game {
         return { ...p, played: p.matches, xpToNext: PROGRESSION.xpForLevel(p.level) };
       },
       setProfileName: (n) => { self.profile.name = String(n || 'Player').slice(0, 16); saveJSON('inkwave.profile', self.profile); },
-      // locker look ({ hair, skin, outfit, eyes, hat, brows, … } — indices into character-style.js tables)
-      setProfileStyle: (st) => { self.profile.style = { ...(st || {}) }; saveJSON('inkwave.profile', self.profile); },
+      // Locker look (species ID plus the indices in the character style catalog).
+      setProfileStyle: (st) => { self.profile.style = withCharacterSpecies(st); saveJSON('inkwave.profile', self.profile); },
       getLoadout: () => ({ weapon: self.profile.weapon || 'shooter' }),
       setLoadout: ({ weapon }) => {
         if (!WEAPONS[weapon]) return;

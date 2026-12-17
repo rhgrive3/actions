@@ -28,6 +28,7 @@ function fire(f, id, hold = 3) {
 }
 
 const CASES = [
+  ['dualies', 'dualies', 3], ['s3-maneuver-short', 'dualies', 1], ['dualies-01', 'dualies', 3],
   ['shooter', 'shot', 3], ['s3-shooter-first', 'shot', 3], ['s3-shooter-heavy', 'shot', 3],
   ['s3-shelter-normal', 'pellet', 3], ['s3-stringer-normal', 'arrow', 80], ['s3-stringer-short', 'arrow', 80],
   ['s3-saber-normal', 'slash-h', 2], ['s3-saber-normal', 'slash-v', 40],
@@ -37,7 +38,7 @@ const CASES = [
   ['s3-saber-lite-01', 'slash-h', 2], ['s3-slosher-bathtub-01', 'bubble', 3],
 ];
 
-test('real births of the seven owned families draw S3 silhouettes, skip the generic teardrop and stay read-only', async () => {
+test('real births of the owned families draw S3 silhouettes, skip the generic teardrop and stay read-only', async () => {
   const f = await api(), system = f.G.projectiles;
   for (const [id, kind, hold] of CASES) {
     fire(f, id, hold);
@@ -58,12 +59,12 @@ test('real births of the seven owned families draw S3 silhouettes, skip the gene
       assert(live.every(p => at.distanceTo(p.pos) > 1e-6), id + ' generic teardrop skipped');
     }
     const c = system.s3ShapeCounts;
-    if (kind === 'shot' || kind === 'pellet' || kind === 'arrow') assert.equal(c.body, live.length, id + ' body per round');
+    if (kind === 'shot' || kind === 'dualies' || kind === 'pellet' || kind === 'arrow') assert.equal(c.body, live.length, id + ' body per round');
     // leading slab plus the thinner layer peeling off behind it
     if (kind === 'slash-h') assert.equal(c.slashH, 2 * live.length);
     if (kind === 'slash-v') assert.equal(c.slashV, 2 * live.length);
     // one firing-ink burst per shot or volley, drawn as torn sheets
-    const firing = ['shot', 'pellet', 'arrow', 'slash-h', 'slash-v'].includes(kind);
+    const firing = ['dualies', 'shot', 'pellet', 'arrow', 'slash-h', 'slash-v'].includes(kind);
     assert.equal(system._s3Shapes.sheets.bursts.length, firing ? 1 : 0, id + ' firing ink burst');
     if (firing) assert(c.sheets > 0, id + ' firing ink sheets drawn');
     if (kind === 'bubble') { assert(c.shell >= live.length, 'clear shell per bubble'); assert.equal(c.core, live.length, 'round ink core per bubble'); }
@@ -77,7 +78,7 @@ test('real births of the seven owned families draw S3 silhouettes, skip the gene
 
 test('unowned families keep their existing renderer and pooled reuse never inherits a shape', async () => {
   const f = await api(), system = f.G.projectiles;
-  for (const id of ['dualies', 'splatling', 'slosher', 's3-slosher-diffusion', 'roller', 'blaster']) {
+  for (const id of ['splatling', 'slosher', 's3-slosher-diffusion', 'roller', 'blaster']) {
     fire(f, id, id === 'splatling' ? 70 : 3);
     for (let i = 0; i < 2; i++) system.update(1 / 60);
     system._draw();
@@ -86,7 +87,7 @@ test('unowned families keep their existing renderer and pooled reuse never inher
   }
   fire(f, 's3-slosher-bathtub'); system._draw(); assert(system.s3ShapeCounts.shell > 0);
   system.clear(); assert.equal(system._s3Shapes.shell.count, 0, 'clear empties dedicated meshes');
-  fire(f, 'dualies'); system.update(1 / 60); system._draw();
+  fire(f, 'blaster'); system.update(1 / 60); system._draw();
   assert(system.list.every(p => p.s3Shape === null), 'pooled object re-classified');
 });
 
@@ -103,6 +104,18 @@ test('Shooter rod: blunt head, sourced tail length, torn tail only while joined 
   p.pos = V(0, 0, 0.5);
   const near = bodyParams(p, 'shot', 132);
   assert(near.L * near.R <= 0.5, 'never drawn behind its launch point');
+});
+
+test('Dualies ink attaches for the first frame and separates before the shooter tail', () => {
+  const p = { wid: 'dualies', vis: .088, age: 1/60, start: { distanceTo: () => p.age * 120 } };
+  const birth = bodyParams(p, 'dualies', 120);
+  assert.equal(birth.kind, BODY_KIND.dualies);
+  assert.equal(birth.attached, true);
+  p.age = 2/60;
+  const released = bodyParams(p, 'dualies', 120);
+  assert.equal(released.attached, false);
+  assert(released.L * released.R < 3);
+  assert.equal(bodyParams(p, 'shot', 120).attached, true);
 });
 
 test('Splatana crescents use the sourced collider span and lead with the convex edge', async () => {

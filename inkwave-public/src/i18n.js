@@ -67,6 +67,9 @@ const JA = {
   'Sharp, aggressive bots that punish mistakes. Bring your A-game.': 'スキを見逃さない攻撃的なボット。本気でいこう。',
   '{n} SEC': '{n}秒', '{n} MIN': '{n}分',
   // ---- locker
+  'SPECIES': 'イカ・タコ', 'Inkling': 'イカ', 'Octoling': 'タコ',
+  'Octo 1': 'タコヘア 1', 'Octo 2': 'タコヘア 2', 'Octo 3': 'タコヘア 3', 'Octo 4': 'タコヘア 4',
+  'Octo 7': 'タコヘア 7', 'Octo 8': 'タコヘア 8',
   'SQUIDKIDS': 'キャラ', 'HAIR': 'ヘア', 'FACE': 'かお', 'OUTFIT': 'ふく', 'HAT': 'アタマ', 'EYES': '目', 'BROWS': 'まゆ', 'SKIN': '肌',
   'TENTACLE STYLE': 'ヘアスタイル', 'HEADGEAR': 'アタマ', 'SKIN TONE': '肌の色', 'NAME': 'なまえ', 'WEARING': 'そうび中', 'SHUFFLE': 'おまかせ',
   'DONE': '完了', 'Saves automatically': '自動で保存されます', 'DRAG TO SPIN': 'ドラッグで回転', 'SPIN': '回転',

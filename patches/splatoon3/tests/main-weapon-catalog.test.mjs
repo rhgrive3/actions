@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './source-fixture.mjs';
 import { MAIN_WEAPON_CATALOG } from '../runtime/main-weapon-catalog-data.mjs';
+import { computeStringerArcPitch } from '../runtime/bot-ai-stringer.mjs';
 
 test('registration applies Japanese and English even after the early i18n boot',async()=>{
   const { registerMainWeaponCatalog } = await fixture({ productionComposition:true,
@@ -492,6 +493,42 @@ test('Tri-Stringer full draw reaches a stationary target at 16 and 22 source uni
     console.log('Tri-Stringer fixed-target',distance,'pitch',pitch,'hits',hits.length,'damage',hits.reduce((a,b)=>a+b,0));
     assert.equal(hits.length,3,'all three converged arrows must hit at '+distance);
     assert.equal(hits.reduce((sum,dmg)=>sum+dmg,0),105);
+  }
+});
+
+test('Tri-Stringer computeStringerArcPitch lands direct hits on flat ground at 24m (full) and 27m (69F partial and 72F full)',async()=>{
+  const f=await setup();
+  // Model flat floor at y = 0 so undershot arrows stick into the floor instead of passing below.
+  f.G.physics.segment=(a,b,h)=>{
+    if(a.y>=0&&b.y<0){
+      const t=a.y/(a.y-b.y);
+      h.hit=true;
+      h.point.set(a.x+(b.x-a.x)*t,0,a.z+(b.z-a.z)*t);
+      h.normal.set(0,1,0);
+      h.dist=a.distanceTo(h.point);
+      h.face=0;
+      return h;
+    }
+    h.hit=false;
+    return h;
+  };
+  for(const [distance,chargeFrames,minDirectHits] of [[18,69,1],[22,69,1],[24,72,3],[27,69,1],[27,72,3]]){
+    f.G.projectiles.clear();f.G.actors.length=0;
+    const a=f.make('s3-stringer-normal');a.form='kid';a.ink=100;a.pos.set(0,0,0);
+    a.character.root.position.copy(a.pos);
+    const pitch=computeStringerArcPitch(distance,chargeFrames/72,'normal');
+    a.aimYaw=0;a.aimPitch=pitch;
+    a.aimDir.set(0,Math.sin(pitch),Math.cos(pitch));
+    a.aimPoint.copy(a.aimDir).multiplyScalar(100);a.aimPoint.y+=1.05;
+    const enemy=f.make('shooter');enemy.team=1;enemy.form='kid';enemy.invuln=0;enemy.pos.set(0,0,distance);
+    a.intent.fire=true;f.tick(a,chargeFrames);a.intent.fire=false;f.tick(a);
+    const arrows=f.G.projectiles.list.filter(p=>p.wid==='s3-stringer-normal');
+    assert.equal(arrows.length,3);
+    const directHits=[];
+    f.G.projectiles.applyHit=(owner,victim,damage)=>{if(owner===a&&victim===enemy&&damage===35)directHits.push(damage);};
+    for(const p of arrows)for(let t=0;t<80;t++)if(f.G.projectiles._step(p,1/60))break;
+    assert.ok(directHits.length>=minDirectHits,
+      `expected >=${minDirectHits} direct 35-dmg hits at ${distance}m (${chargeFrames}F, pitch=${pitch.toFixed(4)}), got ${directHits.length}`);
   }
 });
 

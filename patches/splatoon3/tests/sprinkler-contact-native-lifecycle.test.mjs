@@ -20,7 +20,7 @@ for(const mode of modes)test('native sprinkler contact lifecycle '+mode,async()=
  for(let i=0;i<300;i++){
   const st=bomb.s3Sprinkler;
   // Place a live opponent at an existing naturally emitted drop, never inject a drop or claim.
-  if(!placed&&st?.drops.length&&i>(late?230:50)){const d=st.drops.find(d=>d.pos.y>.15&&d.pos.y<1.7);if(d){tx.v.pos.set(d.pos.x,0,d.pos.z);rx.v.pos.copy(tx.v.pos);placed=true;}}
+  if(!placed&&st?.drops.length&&i>(late?230:50)){const d=st.drops.find(d=>d.pos.y>.15&&d.pos.y<1.7);if(d){tx.v.pos.set(d.pos.x,0,d.pos.z);if(mode==='destroy')rx.v.pos.copy(tx.v.pos);placed=true;}}
   clock.ms+=1000/60;tx.f.G.time+=1/60;rx.f.G.time+=1/60;try{tx.f.G.projectiles.update(1/60);}catch(error){console.log('CRASH',i,bomb.age,bomb.s3Mode,bomb.pos.toArray(),!!bomb.mesh,tx.f.G.projectiles.bombs.includes(bomb),bomb.s3Sprinkler?.drops.length);throw error;}
   if(i%10===0){tx.nm._sendTick();rx.nm.onMessage('S',ticks.at(-1));}rx.nm.update(1/60);rx.f.G.projectiles.update(1/60);
   if(i===100||i===230)console.log('STATE',i,bomb.s3Mode,bomb.pos.toArray(),st?.drops.length,rx.nm._combatProvenance?.proofs.get('S'));
@@ -34,7 +34,7 @@ if(contactCount===0&&mode==='destroy'){
 if(contactCount===0&&mode==='world'){const original=rx.f.G.projectiles;rx.f.G.projectiles=new rx.f.Projectiles({add(){},remove(){}});original.update(1/60);rx.nm.onMessage('S',{...h,h:h.h+1000});rx.f.G.projectiles=original;}
 rx.nm.onMessage('S',{...h,d:40});assert.ok(!rx.nm._combatProvenance.pending.get('S')?.some(p=>p.d.h===h.h),'raw40 cannot reserve valid20 hit ID');rx.nm.onMessage('S',h);
 if(contactCount===0&&mode==='replace'){const original=rx.f.G.projectiles.bombs.find(b=>b.ghost);tx.o.ink=100;tx.o.aimDir.set(1,0,0);tx.f.G.projectiles.throwBomb(tx.o);assert.equal(tx.nm._sendTick(),true);rx.nm.onMessage('S',ticks.at(-1));clock.ms+=150;rx.f.G.time+=.15;rx.nm.update(.15);assert.ok(rx.f.G.projectiles.bombs.some(b=>b.ghost&&b!==original),'second native throw creates replacement');tx.v.pos.set(200,0,0);rx.v.pos.copy(tx.v.pos);}
-console.log('RESULT',rx.v.hp,acks.length,rx.nm._combatProvenance?.pending.get('S')?.length);contactCount++;}
+if(contactCount===0&&mode!=='replace'&&mode!=='destroy')rx.v.pos.copy(tx.v.pos);console.log('RESULT',rx.v.hp,acks.length,rx.nm._combatProvenance?.pending.get('S')?.length);contactCount++;}
   if(acks.length>=1)break;
  }
  console.log('CONTACT_FINAL',mode,late,contactCount,rx.v.hp,acks.length,rx.f.G.projectiles.bombs.find(b=>b.ghost)?.s3Sprinkler?.drops.length);if(clearing&&mode!=='destroy'){assert.ok(contactCount>0);assert.equal(acks.length,0);}else assert.ok(acks.length>=1,'native receiver contact flushes actual hit');assert.equal(rx.v.hp,100-(ap57?10:20)*acks.length);
