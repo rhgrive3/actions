@@ -33,3 +33,41 @@ Asset-free math/regression test:
 ```sh
 node --test scripts/dev/character-neck-fit.test.mjs
 ```
+
+
+## Mount the supplied, corrected model on a live local Character
+
+This uses the separately delivered INKWAVE model pack (not the raw reference
+archive), containing the short-neck correction and six hairstyle meshes. The
+stager copies only the model's data files, never executable code from that
+archive. All loaders come from this checkout.
+
+```sh
+python scripts/dev/reference-head-lab/stage-model-pack.py ~/Downloads/INKWAVE-Model-Pack.zip \
+  --app ./inkwave-public --out /tmp/inkwave-mounted
+python -m http.server 8765 --bind 127.0.0.1 --directory /tmp/inkwave-mounted
+```
+
+Visit `http://127.0.0.1:8765/local-model/run-model.html?style=slick&view=75`.
+Style values: `slick`, `bob`, `swoop`, `tide`, `twin`, `knot`.
+The page instantiates the real INKWAVE `Character` rather than reconstructing
+the actor in a separate viewer.
+
+For a local gameplay experiment, create the actor using the usual INKWAVE
+constructor and mount the model on it:
+
+```js
+import { mountInkWaveModel } from './local-model/mount.mjs';
+const model = await mountInkWaveModel(actor, { THREE, BONE_INDEX, style: 'slick' });
+// model.unmount() before changing the actor's preset or graphics tier.
+```
+
+The loader uses the game's Three.js instance and bone index map. The default
+is `length: 0.5, axisMm: 19`. The change is per actor and reversible. While mounted,
+it pins that local character to the hero tier. Use only in a local test:
+hair sway, every outfit, full match performance, and production deployment are
+not verified. Facial states and squid visibility follow the actor.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python scripts/dev/reference-head-lab/test_stage_model_pack.py
+```
