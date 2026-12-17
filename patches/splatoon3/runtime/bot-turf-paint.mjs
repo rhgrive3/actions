@@ -1442,15 +1442,20 @@ export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWan
       const _isTargetStringer = _sId === 's3-stringer-short' || _sId === 's3-stringer-explosion';
       const _isPencilRounds = _sId === 's3-charger-pencil' && (wr?.catalogState?.rounds || 0) > 0;
       const lockDamp = (wr && rawFamily !== 'blaster' && (wr.s3ReleaseHold || (wr.catalogState?.pending && !_isTargetStringer) || (wr.cooldown > 0.14 && (slosherDamp || (rawFamily === 'charger' && !_isPencilRounds))))) ? 0.35 : 1.0;
-      const effAmp = sweepAmp * lockDamp;
+      // Wider same-period paint swing only while no enemy is around, so the
+      // opening shot of a fight does not start from the wide end of the swing.
+      const widen = Number.isFinite(profile.sweepWiden) && profile.sweepWiden > 0 && !brain.target && !((brain._s3Alert || 0) > 0)
+        ? profile.sweepWiden
+        : 1;
+      const effAmp = sweepAmp * lockDamp * widen;
       let leftLim = -effAmp;
       let rightLim = effAmp;
       if (cache.shapeActiveCount >= 4) {
         leftLim = -effAmp;
         rightLim = effAmp;
       } else if (cache.shapeActiveCount > 0) {
-        leftLim = clampVal(cache.shapeLeftOff, -effAmp, effAmp);
-        rightLim = clampVal(cache.shapeRightOff, -effAmp, effAmp);
+        leftLim = clampVal(cache.shapeLeftOff * widen, -effAmp, effAmp);
+        rightLim = clampVal(cache.shapeRightOff * widen, -effAmp, effAmp);
         if (rightLim - leftLim < 0.16) {
           const mid = (leftLim + rightLim) * 0.5;
           leftLim = clampVal(mid - 0.08, -effAmp, effAmp);
@@ -1471,7 +1476,7 @@ export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWan
         const normPos = effAmp > 1e-4 ? clampVal((off / effAmp) * 2 + 2, 0, 4) : 2;
         const localNeed = sn ? sn[Math.round(normPos)] : 0.5;
         const baseStep = (Number.isFinite(profile.sweepRate) ? profile.sweepRate : 1.85) * (1 / 60);
-        const step = baseStep * (1.35 - 0.65 * clampVal(localNeed, 0, 1)) * (lockDamp < 1 ? 0.5 : 1.0);
+        const step = baseStep * widen * (1.35 - 0.65 * clampVal(localNeed, 0, 1)) * (lockDamp < 1 ? 0.5 : 1.0);
         off += dir * step;
         if (off >= rightLim) { off = rightLim; dir = -1; }
         else if (off <= leftLim) { off = leftLim; dir = 1; }
