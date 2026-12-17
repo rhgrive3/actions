@@ -2195,14 +2195,14 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     G.projectiles.s3DamageSpecialObjects?.(melee.attack,melee.origin,shape.bound,melee.objectDamage,melee.cause,melee.options);
   }
   function swing(runner,r,input,s,dt) {
-    const p=r.parameters,a=runner.a,brush=r.family==='brush';
+    const p=r.parameters,a=runner.a,brush=r.family==='brush',rapidBrush=brush&&!!input.brushRapid;
     if(s.swingBuffer>0)s.swingBuffer=Math.max(0,s.swingBuffer-dt);
     if(s.pending||runner.cooldown>EPS){
-      if(!input.fire)s.rollHoldBroken=true;
+      if(!input.fire||rapidBrush)s.rollHoldBroken=true;
       if(input.firePressed)s.swingBuffer=.16;
     }
     const bufferedSwing=runner.cooldown<=EPS&&!s.pending&&(s.swingBuffer||0)>0;
-    if((input.firePressed||bufferedSwing)&&runner.cooldown<=EPS&&!s.pending){
+    if((input.firePressed||bufferedSwing||rapidBrush)&&runner.cooldown<=EPS&&!s.pending){
       s.swingBuffer=0;
       if(!input.firePressed&&a.ink<=EPS){
         runner.rolling=false;runner.s3RollerSuspendedHold=false;s.rollPaint=null;s.rollingFrames=0;s.rollingDash=false;
@@ -2226,11 +2226,11 @@ export function installMainWeaponCatalogRuntime(api, profile) {
         // must not unlock a 1F follow-up immediately when that first shot emits.
         runner.cooldown=(brush?windup+communityRepeat-(s.swingCount===0?1:0)-1:windup+finite(t.PostDelayFrame,21))/HZ;
         if (!brush) s.s3SwingInterval = runner.cooldown;
-        s.rollHoldBroken=false;
+        s.rollHoldBroken=rapidBrush;
         runner.rolling=false;runner.s3RollerSuspendedHold=false;s.rollPaint=null;s.rollingFrames=0;s.rollingDash=false;s.swingCount++;
         if(brush)s.brushNearestOrdinal=(s.brushNearestOrdinal||0)+1;
       }
-    }else if(input.fire&&!s.rollHoldBroken&&(a.grounded||runner.rolling)&&!s.pending&&runner.cooldown<=EPS){
+    }else if(input.fire&&!rapidBrush&&!s.rollHoldBroken&&(a.grounded||runner.rolling)&&!s.pending&&runner.cooldown<=EPS){
       // Keep an established brush/roller-down action through a jump or a
       // transient downhill air frame. rolling() independently requires real
       // ground contact before paint, damage or ink cost, and clears the old
@@ -2584,7 +2584,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     if(r.family==='splatana'&&a.form!=='kid'&&(s.pending||s.melee||s.lunge))cancel(this);
     if(r.family==='brush'){
       // Wiki: the foot-paint phase restarts after about 40F without a flick.
-      if(input.fire||s.pending)s.brushNearestIdle=0;
+      if(input.fire||input.brushRapid||s.pending)s.brushNearestIdle=0;
       else if((s.brushNearestIdle=(s.brushNearestIdle||0)+dt*HZ)>40)
         s.brushNearestOrdinal=0;
     }
