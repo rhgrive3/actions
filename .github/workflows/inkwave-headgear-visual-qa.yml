@@ -107,7 +107,20 @@ jobs:
       - name: Install exact official build and browser tools
         run: npm install --no-save --no-package-lock esbuild@0.28.2 playwright@1.62.1
       - name: Install CI browser
-        run: npx playwright install --with-deps --only-shell chromium
+        run: |
+          set -euo pipefail
+          (
+            # Keep unrelated vendor APT repositories out of the dependency install.
+            sources=/etc/apt/sources.list.d/ubuntu.sources
+            test -s "$sources"
+            grep -Fqx 'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' "$sources"
+            apt_options=/etc/apt/apt.conf.d/zz-inkwave-playwright
+            test ! -e "$apt_options"
+            trap 'sudo rm -f -- "$apt_options"' EXIT
+            printf 'Dir::Etc::sourcelist "%s";\nDir::Etc::sourceparts "-";\n' "$sources" | sudo tee "$apt_options" >/dev/null
+            npx playwright install-deps chromium
+          )
+          npx playwright install --only-shell chromium
       - uses: actions/download-artifact@v4
         with:
           name: headgear-site-${{ env.SOURCE_SHA }}-${{ github.run_attempt }}
