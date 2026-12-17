@@ -63,8 +63,12 @@ test('Wahoo independent original stream matches every float32 attribute and loca
  assert.ok(d.manifest.objects.filter(o=>!wheels.includes(o)).every(o=>o.active),'every other original object remains in display assembly');
  const np=d.manifest.objects.filter(o=>/_np(?:__|$)/.test(o.name));
  assert.ok(np.length>=3&&np.every(o=>!o.paintable),'original NP objects remain unpaintable');
- for(const name of ['Fld_Carousel03_M_EdgePartsSet_np__EdgePartsSet_np','Fld_Carousel03_M_GroundBoardNeji_np__GroundBoardNeji_np','Fld_Carousel03_polySurface1__GroundWoodDeckDark_cp']){
+ for(const name of ['Fld_Carousel03_M_EdgePartsSet_np__EdgePartsSet_np','Fld_Carousel03_M_GroundBoardNeji_np__GroundBoardNeji_np']){
   const original=d.manifest.objects.find(o=>o.name===name);assert.ok(original?.active&&original.collidable&&!original.paintable,'original physical unpaintable surface remains '+name);
+ }
+ {
+  const deckCopy=d.manifest.objects.find(o=>o.name==='Fld_Carousel03_polySurface1__GroundWoodDeckDark_cp');
+  assert.ok(deckCopy?.active&&deckCopy.collidable&&deckCopy.paintable,'copied GroundWoodDeckDark_cp deck floor remains paintable');
  }
  assert.ok(d.manifest.objects.some(o=>o.name.includes('RotationAttractions')&&o.collidable),'central static export triangles remain available');
 });

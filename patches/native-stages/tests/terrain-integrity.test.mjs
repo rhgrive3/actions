@@ -22,6 +22,13 @@ test('every catalog stage keeps structural soil, walls and ramps; backgrounds, w
   const o=parseSourceOBJ(obj(name)).objects[0];assert.equal(o.collidable,false,name);
  }
  const noPaint=parseSourceOBJ(obj('Fld_Test__GroundGrassMoss_np','GroundGrassMoss_np')).objects[0];assert.equal(noPaint.collidable,true);assert.equal(noPaint.paintable,false);
+ for(const mat of ['GroundWoodDeckDark_cp','FloorLine00_cp_cp','Frame07_cp_cp_cp']){
+  const copied=parseSourceOBJ(obj('Fld_Test__'+mat,mat)).objects[0];assert.equal(copied.collidable,true,mat);assert.equal(copied.paintable,true,mat);
+ }
+ for(const mat of ['ConstructionObject_np_cp','WoodPlate_op','WoodPlate_op_cp','Glass00_cp']){
+  const nonPaint=parseSourceOBJ(obj('Fld_Test__'+mat,mat)).objects[0];assert.equal(nonPaint.collidable,true,mat);assert.equal(nonPaint.paintable,false,mat);
+ }
+ const lightCopy=parseSourceOBJ(obj('Fld_Test__YunohanaLight_cp','YunohanaLight_cp')).objects[0];assert.equal(lightCopy.collidable,false);assert.equal(lightCopy.paintable,false);
  const excluded=parseSourceOBJ(obj(),{nonCollidableObjectPatterns:['^Fld_Test']}).objects[0];assert.equal(excluded.collidable,false,'explicit source semantics remain authoritative');
 });
 
@@ -48,7 +55,7 @@ test('validly checksummed older prepared terrain cannot publish missing structur
 test('browser/Python object semantics agree for ground families and negative controls',()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'inkwave-terrain-'));
  try{
-  const names=['GroundGrassMoss','GroundGrassMoss_va','GroundGrass00','GroundGrassLittleSoil_np','GroundGrassFlowerBed','GroundGrassBaldSpot','GroundGrass','SeaWater','TreeBush','Canola','Cloth'];
+  const names=['GroundGrassMoss','GroundGrassMoss_va','GroundGrass00','GroundGrassLittleSoil_np','GroundGrassFlowerBed','GroundGrassBaldSpot','GroundGrass','SeaWater','TreeBush','Canola','Cloth','GroundWoodDeckDark_cp','FloorLine00_cp_cp','Frame07_cp_cp_cp','ConstructionObject_np_cp','WoodPlate_op','WoodPlate_op_cp','Glass00_cp','YunohanaLight_cp'];
   for(const material of names){
    const source=obj('Fld_Test__'+material,material),file=path.join(dir,'probe.obj');fs.writeFileSync(file,source);
    const python=JSON.parse(execFileSync('python3',['-c',"import sys,json;sys.path.insert(0,'patches/native-stages/tools');from obj_import import parse_obj;from pathlib import Path;print(json.dumps(parse_obj(Path(sys.argv[1]))[2]))",file],{encoding:'utf8'}));
