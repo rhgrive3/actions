@@ -13,10 +13,11 @@ export const SPRINKLER=Object.freeze({
   inkCost:60, inkCostStatus:'extracted', inkRecoverStop:60*FRAME,
   throwSpeed:1.12*60, throwSpeedTiers:Object.freeze({low:1.12*60,mid:1.12*60,high:1.12*60}), throwSpeedStatus:'extracted',
   spawnSpeedY:.24*60, hitPaintRadius:2.9,
-  deploymentPaintRadius:.3, dropletPaintRadius:1.4, dropletDamage:20,
+  deploymentPaintRadius:1.5, dropletPaintRadius:1.4, dropletDamage:20,
   hp:120, deployFrames:30, periodFirstFrames:480, periodSecondFrames:900,
   cadenceFrames:[4,6,9], spinDegreesPerFrame:[33,11,1],
   maxDrops:96, dropletSpeed:10, dropletLift:5, dropletGravity:24, dropletDrag:.015,
+  dropletStageScale:Object.freeze([1,.72,.45]), dropletSpreadRange:Object.freeze([.35,1]),
   status:'extracted+community-verified+calibrated-droplet-dynamics',
 });
 export function resolveSprinklerPower(spec,ap){
@@ -75,15 +76,20 @@ export function stepSprinkler(b,paint,projectiles,G,physics,player){
   while(f+EPS>=st.nextFrame&&guard++<16){
     const at=st.nextFrame, phase=sprinklerPhase(at,spec);
     st.phase=phase;const angle=at*spec.spinDegreesPerFrame[phase]*Math.PI/180;
+    const stageScale=spec.dropletStageScale?.[phase]??1;
+    const spreadLo=spec.dropletSpreadRange?.[0]??1, spreadHi=spec.dropletSpreadRange?.[1]??1;
+    const lift=spec.dropletLift*(.65+.35*stageScale);
     for(let arm=0;arm<3;arm++){
       if(st.drops.length>=spec.maxDrops)break;
       const theta=angle+arm*Math.PI*2/3;
+      const dropKey=st.baseSeed+st.spraySequence*3+arm;
+      const seed=unit(dropKey);
+      const speed=spec.dropletSpeed*stageScale*(spreadLo+(spreadHi-spreadLo)*unit(dropKey^0x517cc1b7));
       const recycled=b.ghost?st.receiverPool?.pop():st.ownerPool?.pop();
       const velocity=(recycled?recycled.vel.copy(t):t.clone()).multiplyScalar(Math.cos(theta))
-        .addScaledVector(bit,Math.sin(theta)).multiplyScalar(spec.dropletSpeed)
-        .addScaledVector(n,spec.dropletLift);
+        .addScaledVector(bit,Math.sin(theta)).multiplyScalar(speed)
+        .addScaledVector(n,lift);
       const pos=(recycled?recycled.pos.copy(b.pos):b.pos.clone()).addScaledVector(n,.1);
-      const seed=unit(st.baseSeed+st.spraySequence*3+arm);
       if(!b.ghost&&recycled){recycled.life=0;recycled.seed=seed;st.drops.push(recycled);}
       else st.drops.push({pos,vel:velocity,life:0,seed});
       // Presentation only: a cosmetic FX droplet on the same launch (no paint,
