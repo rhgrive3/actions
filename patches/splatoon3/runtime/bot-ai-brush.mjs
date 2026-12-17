@@ -43,6 +43,13 @@ export const BRUSH_ARCHETYPES = Object.freeze({
     paintSweepAmp: 0.80,
     paintSweepFreq: 3.4,
     paintStrafe: 0.32,
+    // Calm turf only (no target, no alert): hop on each swing and sweep 1.6x faster
+    // while airborne, with a 1.3x wider fan and 1.5x lateral strafe. Solo paint
+    // bench (5 stages x seeds 1..12, 30s) 936 -> 986 (+5.3%, 40 of 60 runs up).
+    paintJumpSwing: true,
+    paintAirSweepFreqMul: 1.6,
+    paintSweepWiden: 1.3,
+    paintStrafeWiden: 1.5,
     paintBurstSwings: 14,
     paintCadenceJitter: 0,
     sectorDoneOwn: 0.52,
@@ -419,6 +426,10 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     ? baseYaw
     : (Number.isFinite(actor.yaw) ? actor.yaw : 0);
   const arch = resolveBrushArchetype(actor.weapon);
+  const calmTurf = !brain.target && !((brain._s3Alert || 0) > 0);
+  st.paintAirSweepMul = calmTurf && actor.grounded === false ? (arch.paintAirSweepFreqMul || 1) : 1;
+  st.paintSweepWiden = calmTurf ? (arch.paintSweepWiden || 1) : 1;
+  st.paintStrafeWiden = calmTurf ? (arch.paintStrafeWiden || 1) : 1;
   const cache = ctx?.cache || brain._turfMultiCache || null;
   const timeLeft = resolveMatchTimeLeft(G, ctx);
   const coolerPending = !!brain._coolerPickupPending;
@@ -730,6 +741,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
 
   it.fire = true;
   it.squid = false;
+  if (arch.paintJumpSwing && calmTurf && actor.grounded) it.jump = true;
   st.paintSwings++;
   // Schedule next subtle human micro-pause (0 .. paintCadenceJitter) using O(1) triangle wave
   const wave01 = 0.5 + 0.5 * triWave(t * 2.1 + ph1 * 1.7 + st.paintSwings * 0.29);
@@ -745,9 +757,9 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
  * Eliminates the 1-frame aimOut vs botStabilizeTurfAim oscillator clash and per-swing phase jumps.
  */
 function computeBrushSweepAim(st, arch, safeBaseYaw, cache, ctx, stepDt, t, ph1, preserveAim) {
-  st.sweepPhase += stepDt * (arch.paintSweepFreq || 2.0);
+  st.sweepPhase += stepDt * (arch.paintSweepFreq || 2.0) * (st.paintAirSweepMul || 1);
   const sweepNorm = triWave((st.sweepPhase + ph1) * (1 / (Math.PI * 2)));
-  const maxAmp = arch.paintSweepAmp;
+  const maxAmp = arch.paintSweepAmp * (st.paintSweepWiden || 1);
   let targetOff;
 
   if (
@@ -814,7 +826,7 @@ function applyBrushPaintStrafe(brain, G, actor, arch, st, cache, ctx, move, want
   const pathScale = typeof resolvePathStrafeScale === 'function'
     ? resolvePathStrafeScale(brain, G, actor, actor.weapon, 'brush', ctx)
     : 0.18;
-  const strafeRatio = arch.paintStrafe * pathScale;
+  const strafeRatio = arch.paintStrafe * pathScale * (st.paintStrafeWiden || 1);
   if (strafeRatio <= 1e-4) return;
 
   let targetSign = 0;
