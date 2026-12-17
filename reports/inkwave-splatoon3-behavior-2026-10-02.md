@@ -8611,7 +8611,7 @@ runtime/special-paint-rate.mjs と score-hud-adapter.mjs で新規獲得面積10
 - ブラウザで面積100を加算し、HUD 内部累積59.625→89.625、ゲージ0→30。ゲージ対象外の面積50の追加で104.625 / 30。CPU では turf-point-scale.test.mjs で一括・分割・端数、dualies-spinner-stance.test.mjs で姿勢、実銃口とガイドの分離、上ハンドルへの追従と待機復帰を検証。weapon-detail-motion.test.mjs の600フレーム対照で変化したのはスピナーの姿勢とばねの出力。発射時刻・チャージ・他3種の出力は維持。
 - Switch 実機の同条件撮影、全ギア・全派生ブキでの手の位置、対人戦での体感と1試合の平均獲得pは未確認。
 
-### 2026-12-17 Bot の塗り: わかばシューターとプロモデラーMGの振り幅（候補）
+### 2026-12-17 Bot の塗り: わかばシューターとプロモデラーMGの振り幅
 
 - 本家との比較の考え方: 本家のプレイヤーはナワバリで照準を左右に振って塗り幅を稼ぐ。ブキの性能（拡散、連射、塗り）は変えず、Bot の照準の振り方だけを変える。振り幅の本家での最適値は公開資料が無く未確認。
 - 変更: `s3-shooter-first`（わかばシューター）と `s3-shooter-blaze`（プロモデラーMG）は、塗り中の照準の振り幅を 1.3 倍にし、1フレームの照準移動も 1.3 倍にした。往復の時間（振りの周期）は変わらない。見えている相手がいる間と、相手を見た直後の警戒中は広げない。実装は `patches/splatoon3/runtime/bot-ai-ballistic-paint.mjs` の `PAINT_SWEEP_WIDEN_BY_ID` と `bot-turf-paint.mjs` の `botStabilizeTurfAim`。
