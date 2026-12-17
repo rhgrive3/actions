@@ -25,7 +25,6 @@ export function buildSplatIndex(paint) {
   if (!level || !level.hash || !Array.isArray(level.blocks) || !Array.isArray(level.faces)) return null;
   const blocks = level.blocks;
   const faces = level.faces;
-  const isNative = !!level.native;
   const { staticLimit } = getStaticLimit(level);
 
   const blockAabb = new Float64Array(staticLimit * 6);
@@ -86,7 +85,7 @@ export function buildSplatIndex(paint) {
       if (!f || !f.atlas) continue;
       faceId[p] = fid;
       faceRef[p] = f;
-      faceFlags[p] = (f.wall ? 1 : 0) | (isNative && f.nativeEmpty ? 2 : 0);
+      faceFlags[p] = f.wall ? 1 : 0;
       const o = p * 14;
       faceGeom[o] = f.origin.x;
       faceGeom[o + 1] = f.origin.y;

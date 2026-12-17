@@ -674,3 +674,46 @@ test('CPU #5 regionStatsFast enforces hash-cell membership for dynamic blocks an
   regionStatsFast(paint, 1, 0, 1, 2, 0, outReg);
   assert.ok(outReg.n > 0 && outReg.own === 1, 'registered dynamic block is counted and deduplicated');
 });
+
+test('CPU #2: paint.splat() reads face.nativeEmpty live when mutated without _layout/_initGrid', async () => {
+  const [base, opt] = await Promise.all([
+    loadComposedPaint({ inkCorePerf: false }),
+    loadComposedPaint({ inkCorePerf: true }),
+  ]);
+  const baseStage = buildMixedStage(base.exports.THREE.Vector3, { native: true });
+  const optStage = buildMixedStage(opt.exports.THREE.Vector3, { native: true });
+  const baseH = makePaintHarness(base.exports, baseStage.level, baseStage.grid, baseStage.dead);
+  const optH = makePaintHarness(opt.exports, optStage.level, optStage.grid, optStage.dead);
+
+  const floorId = 0;
+  const runToggle = (emptyVal) => {
+    baseStage.level.faces[floorId].nativeEmpty = emptyVal;
+    optStage.level.faces[floorId].nativeEmpty = emptyVal;
+    baseH.cpuSplatCalls.length = 0;
+    optH.cpuSplatCalls.length = 0;
+    const bc = base.exports.PaintSystem.prototype.splat.call(
+      baseH.paint,
+      new base.exports.THREE.Vector3(3, 0.2, 3),
+      1.5,
+      0,
+      { face: floorId, seed: 0.5 },
+    );
+    const oc = opt.exports.PaintSystem.prototype.splat.call(
+      optH.paint,
+      new opt.exports.THREE.Vector3(3, 0.2, 3),
+      1.5,
+      0,
+      { face: floorId, seed: 0.5 },
+    );
+    assert.equal(oc, bc, `claimed mismatch for nativeEmpty=${emptyVal}`);
+    assert.deepEqual(optH.cpuSplatCalls, baseH.cpuSplatCalls, `_cpuSplat calls mismatch for nativeEmpty=${emptyVal}`);
+  };
+
+  const floorCalls = () => optH.cpuSplatCalls.filter((c) => c[0] === floorId).length;
+  runToggle(true);
+  assert.equal(floorCalls(), 0, 'nativeEmpty=true must skip _cpuSplat on that face');
+  runToggle(false);
+  assert.equal(floorCalls(), 1, 'nativeEmpty toggled true->false must resume _cpuSplat immediately');
+  runToggle(true);
+  assert.equal(floorCalls(), 0, 'nativeEmpty toggled false->true must skip _cpuSplat immediately');
+});

@@ -104,7 +104,7 @@ export function adaptInkCorePerf(rel, code, replaceOnce) {
                 const l = Math.hypot(sdu, sdv);
                 if (l > 0.2) { sdu /= l; sdv /= l; sa = sAmt * l; } else if (kind === K_ROLL) { sdu = 1; sdv = 0; } else { sdu = sdv = 0; }
               }
-              if (!cosmetic && !(flags & 2)) claimed += this._cpuSplat(f, lu, lv, rr, team, seed, sdu, sdv, sa, kind, ownerOrder, orderState);
+              if (!cosmetic && (!this.level.native || !f.nativeEmpty)) claimed += this._cpuSplat(f, lu, lv, rr, team, seed, sdu, sdv, sa, kind, ownerOrder, orderState);
               entries.push(f, lu, lv, dn, sdu, sdv, sa, rr);
               if (isWall && rr > radius * 0.3) wall = true;
             }
