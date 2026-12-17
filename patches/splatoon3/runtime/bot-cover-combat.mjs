@@ -183,8 +183,12 @@ export function botCoverReset(brain) {
 function resolveTowerRider(G, actor, brain, explicit) {
   if (explicit === true || actor?._rankedOnTower || brain?._rankedTowerRider) return true;
   if (G?.match?.mode !== 'tower' && !G?.match?.rankedWorld) return false;
-  const towerBlockId = G?.match?.rankedWorld?.towerBlockId;
-  return Boolean(Number.isInteger(towerBlockId) && actor?.ground?.hit === true && actor.ground.block === towerBlockId);
+  const world = G?.match?.rankedWorld;
+  const towerBlockId = world?.towerBlockId;
+  if (!Number.isInteger(towerBlockId) || actor?.ground?.hit !== true) return false;
+  return typeof world?.isTowerSurfaceBlock === 'function'
+    ? world.isTowerSurfaceBlock(actor.ground.block)
+    : actor.ground.block === towerBlockId;
 }
 
 export function botCoverIsTargetHidden(brain) {

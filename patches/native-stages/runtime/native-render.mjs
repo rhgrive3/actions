@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { prepareNativeZFightingPlan } from './native-zfighting.mjs';
 import {consumeNativeWork,consumeNativeWorkAsync} from './native-work.mjs';
 import { createLevelMaterial } from '../../../src/world/levelMaterial.js';
 import { enableNativePaintDetail } from './native-paint-detail.mjs';
@@ -1081,6 +1082,8 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  const occlusion=nativePerfExperiment('occlusion'),cacheOrder=nativePerfExperiment('cache');
  const bakedDedup=m.geometry?.bakedDedup===true,dedupOpaque=!!m.id&&!bakedDedup&&!nativePerfDisabled('native-dedup')&&!nativePerfDisabled('eeltail-dedup'),dedupAlpha=!!m.id&&!bakedDedup&&!nativePerfDisabled('native-dedup-alpha')&&!nativePerfDisabled('eeltail-dedup-alpha');
  const metrics=group.userData.nativePerfMetrics={occlusion,cacheOrder,dedupOpaque,dedupAlpha,dedupRemovedTriangles:0,dedupOpaqueRemoved:0,dedupAlphaRemoved:0,dedupMeshesTouched:0,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
+ const zfPlan=nativePerfDisabled('native-zfighting')?{active:false,hiddenObjects:new Set(),biasByObject:new Map(),overrideByObject:new Map(),stats:{hiddenObjects:0,dedupPairsChecked:0,dedupTrianglesRemoved:0,backToBackTrianglesSeparated:0,biasedObjects:0}}:prepareNativeZFightingPlan(m,vertices,indices);
+ group.userData.nativeZFightingMetrics=zfPlan.stats;
  const optimizeIndex=function*(g,allowed){
   if(!cacheOrder||!allowed)return;
   metrics.cacheExaminedMeshes=(metrics.cacheExaminedMeshes||0)+1;
@@ -1097,9 +1100,9 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  try{
  const materialSpecs=new Map(),canonical=new Map(),opaqueKeys=new Map(),excludedMaterials=new Set();
  if(aliasOpaque)for(const o of m.objects){
-  if(!o.active||isNativeGhostVisual(o,m.materials[o.material]))continue;
+  if(!o.active||isNativeGhostVisual(o,m.materials[o.material])||zfPlan.hiddenObjects.has(o.name))continue;
   const src=m.materials[o.material]||{};
-  if(o.glass||/_Water$/.test(o.material)||src.hasAlpha||src.maps?.opacity||o.inkUnderlayMask||o.dynamic||o.movable||o.animated)excludedMaterials.add(o.material);
+  if(o.glass||/_Water$/.test(o.material)||src.hasAlpha||src.maps?.opacity||o.inkUnderlayMask||o.dynamic||o.movable||o.animated||zfPlan.biasByObject.has(o.name))excludedMaterials.add(o.material);
  }
  const optimizationMetrics={compactedMeshes:0,verticesRemoved:0,bytesSaved:0,materialAliases:0};
  function* compact(g,allowed=true){
@@ -1107,17 +1110,22 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
   const result=yield* compactNativeDisplayGeometrySteps(g);
   if(result){optimizationMetrics.compactedMeshes++;optimizationMetrics.verticesRemoved+=result.verticesBefore-result.verticesAfter;optimizationMetrics.bytesSaved+=result.before-result.after;}
  }
+ const zfBiasSuffix=o=>{
+  const b=zfPlan.biasByObject.get(o.name);
+  return b&&(b.polygonOffsetFactor||b.polygonOffsetUnits)?`\u0000zf-bias:${b.polygonOffsetFactor}:${b.polygonOffsetUnits}`:'';
+ };
  for(const o of m.objects){
-  if(!o.active||isNativeGhostVisual(o,m.materials[o.material]))continue;
+  if(!o.active||isNativeGhostVisual(o,m.materials[o.material])||zfPlan.hiddenObjects.has(o.name))continue;
   const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
+  const zfBias=zfPlan.biasByObject.get(o.name)||null,biasSuffix=zfBiasSuffix(o);
   const addKey=underlay=>{
-   const key=underlay?o.material+'\u0000ink-underlay':o.material;
-   if(aliasOpaque&&!glass&&!alpha&&!underlay&&!excludedMaterials.has(o.material)){
+   const key=(underlay?o.material+'\u0000ink-underlay':o.material)+biasSuffix;
+   if(aliasOpaque&&!glass&&!alpha&&!underlay&&!biasSuffix&&!excludedMaterials.has(o.material)){
     const fp=nativeOpaqueMaterialFingerprint(src);
     if(!opaqueKeys.has(fp))opaqueKeys.set(fp,key);
     if(opaqueKeys.get(fp)!==key){if(!canonical.has(key)){canonical.set(key,opaqueKeys.get(fp));optimizationMetrics.materialAliases++;}return;}
    }
-   if(!materialSpecs.has(key))materialSpecs.set(key,{key,source:o.material,src,glass,alpha,underlay,sig:nativeMaterialProgramSignature(src,{glass,alpha,underlay})});
+   if(!materialSpecs.has(key))materialSpecs.set(key,{key,source:o.material,src,glass,alpha,underlay,zfBias:biasSuffix?zfBias:null,sig:nativeMaterialProgramSignature(src,{glass,alpha,underlay})});
   };
   if(o.inkUnderlayMask){
    let hasMain=false,hasUnder=false;
@@ -1126,7 +1134,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
   }else addKey(false);
  }
  const sortedMaterialSpecs=[...materialSpecs.values()].sort((a,b)=>a.sig<b.sig?-1:a.sig>b.sig?1:a.key<b.key?-1:a.key>b.key?1:0);
- for(const {key,source,src,glass,alpha,underlay} of sortedMaterialSpecs){
+ for(const {key,source,src,glass,alpha,underlay,zfBias} of sortedMaterialSpecs){
   const mat=new THREE.MeshStandardMaterial({color:src.albedo?0xffffff:(src.tint||'#c3c3b8'),map:textures.get(src.albedo)||null,
    side:THREE.DoubleSide,roughness:glass?.24:.78,metalness:glass?.1:0,transparent:glass,opacity:glass?.48:1,depthWrite:!glass,alphaTest:alpha?.3:0});
   mat.alphaMap=textures.get(src.maps?.opacity)||null;
@@ -1155,28 +1163,39 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
   mat.defaultAttributeValues={...mat.defaultAttributeValues,nativeNormalCone:[1]};
   mat.name=source;
   if(underlay){mat.depthWrite=false;mat.name+='#ink-underlay';}
+  if(zfBias){mat.polygonOffset=true;mat.polygonOffsetFactor=zfBias.polygonOffsetFactor;mat.polygonOffsetUnits=zfBias.polygonOffsetUnits;}
   cache.set(key,{mat,channels,syncChannelProgram,setLowMode,source});materials.push(mat);
  }
 
  const materialKey=key=>canonical.get(key)||key;
  const slots=[],activeBatches=new Map(),tmpBox=new THREE.Box3(),tmpCenter=new THREE.Vector3(),tmpPt=new THREE.Vector3();
  for(const o of m.objects){
-  if(!o.active||isNativeGhostVisual(o,m.materials[o.material]))continue;const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
-  const vb=new Float32Array(vertices.buffer,vertices.byteOffset+o.vo*32,o.vc*8);
-  const allIndices=new Uint32Array(indices.buffer,indices.byteOffset+o.io*4,o.ic),underMask=o.inkUnderlayMask;
-  const batchable=!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated&&o.ic<batchIndexLimit&&o.vc<65535;
+  if(!o.active||isNativeGhostVisual(o,m.materials[o.material])||zfPlan.hiddenObjects.has(o.name))continue;const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
+  const zfOverride=zfPlan.overrideByObject.get(o.name)||null;
+  const vb=zfOverride?zfOverride.vb:new Float32Array(vertices.buffer,vertices.byteOffset+o.vo*32,o.vc*8);
+  const allIndices=zfOverride?zfOverride.ib:new Uint32Array(indices.buffer,indices.byteOffset+o.io*4,o.ic);
+  let underMask=o.inkUnderlayMask;
+  if(underMask&&zfOverride?.dropped){
+   const filtered=new Uint8Array(Math.floor(allIndices.length/3));
+   let dst=0;
+   for(let t=0;t<underMask.length&&dst<filtered.length;t++)if(!zfOverride.dropped[t])filtered[dst++]=underMask[t];
+   underMask=filtered;
+  }
+  const vc=Math.floor(vb.length/8),ic=allIndices.length,biasSuffix=zfBiasSuffix(o),objMatKey=materialKey(o.material+biasSuffix);
+  const batchable=!glass&&!alpha&&!underMask&&!biasSuffix&&!o.dynamic&&!o.movable&&!o.animated&&ic<batchIndexLimit&&vc<65535;
   if(batchable){
    let objBox=null,objSphere=null;
-   if(m.sourceMode==='browser-direct'&&Array.isArray(o.bounds)&&o.bounds.length===2){
+   const zfShifted=!!(zfOverride&&zfOverride.vb.buffer!==vertices.buffer);
+   if(!zfShifted&&m.sourceMode==='browser-direct'&&Array.isArray(o.bounds)&&o.bounds.length===2){
     objBox=tmpBox.set(new THREE.Vector3(...o.bounds[0]),new THREE.Vector3(...o.bounds[1])).clone();
     objSphere=new THREE.Sphere();objBox.getCenter(objSphere.center);
     if(o.boundingSphere&&Number.isFinite(o.boundingSphere.radius)){objSphere.radius=o.boundingSphere.radius;}
-    else{let r2=0;for(let i=0;i<o.vc;i++){tmpPt.set(vb[i*8],vb[i*8+1],vb[i*8+2]);r2=Math.max(r2,objSphere.center.distanceToSquared(tmpPt));}objSphere.radius=Math.sqrt(r2);}
+    else{let r2=0;for(let i=0;i<vc;i++){tmpPt.set(vb[i*8],vb[i*8+1],vb[i*8+2]);r2=Math.max(r2,objSphere.center.distanceToSquared(tmpPt));}objSphere.radius=Math.sqrt(r2);}
    }else{
     tmpBox.makeEmpty();
-    for(let i=0;i<o.vc;i++)tmpBox.expandByPoint(tmpPt.set(vb[i*8],vb[i*8+1],vb[i*8+2]));
+    for(let i=0;i<vc;i++)tmpBox.expandByPoint(tmpPt.set(vb[i*8],vb[i*8+1],vb[i*8+2]));
     objBox=tmpBox.clone();objSphere=new THREE.Sphere();objBox.getCenter(objSphere.center);
-    let r2=0;for(let i=0;i<o.vc;i++){tmpPt.set(vb[i*8],vb[i*8+1],vb[i*8+2]);r2=Math.max(r2,objSphere.center.distanceToSquared(tmpPt));}
+    let r2=0;for(let i=0;i<vc;i++){tmpPt.set(vb[i*8],vb[i*8+1],vb[i*8+2]);r2=Math.max(r2,objSphere.center.distanceToSquared(tmpPt));}
     objSphere.radius=Math.sqrt(r2);
    }
    const subTexelCaster=Number.isFinite(objSphere.radius)&&objSphere.radius<0.025;
@@ -1185,15 +1204,15 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
    const receiveShadow=!(o.background&&(quality==='low'||!bgInFrustum));
    const cell=optimization?`${Math.floor(objSphere.center.x/32)},${Math.floor(objSphere.center.y/32)},${Math.floor(objSphere.center.z/32)}`:'';
    const shadowKey=prebuilt?(receiveShadow?1:0):(o.background?(bgInFrustum?2:0):1);
-   const batchKey=`${materialKey(o.material)}\u0000${castShadow?1:0}\u0000${shadowKey}\u0000${alpha?1:0}${optimization?'\u0000'+cell:''}`;
+   const batchKey=`${objMatKey}\u0000${castShadow?1:0}\u0000${shadowKey}\u0000${alpha?1:0}${optimization?'\u0000'+cell:''}`;
    let batch=activeBatches.get(batchKey);
-   if(!batch||batch.vc+o.vc>=65535){
-    batch={materialKey:materialKey(o.material),castShadow,receiveShadow,alpha,vc:0,ic:0,items:[]};
+   if(!batch||batch.vc+vc>=65535){
+    batch={materialKey:objMatKey,castShadow,receiveShadow,alpha,vc:0,ic:0,items:[]};
     activeBatches.set(batchKey,batch);
     slots.push({type:'batch',batch});
    }
-   batch.items.push({o,vb,ib:allIndices,objBox,objSphere,bgInFrustum});
-   batch.vc+=o.vc;batch.ic+=o.ic;
+   batch.items.push({o,vb,ib:allIndices,vc,ic,objBox,objSphere,bgInFrustum});
+   batch.vc+=vc;batch.ic+=ic;
    continue;
   }
 
@@ -1205,7 +1224,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
   // holds the vertices/indices, drop these CPU views (Three's disposeArray).
   inter.onUpload(releaseArray);
   for(const {ib,underlay} of parts){
-  const key=underlay?o.material+'\u0000ink-underlay':o.material;
+  const key=(underlay?o.material+'\u0000ink-underlay':o.material)+biasSuffix;
   const mat=cache.get(materialKey(key)).mat;
   const g=new THREE.BufferGeometry();
   geometries.push(g);
@@ -1215,7 +1234,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
    const dedupRes=yield* nativeDeduplicateExactTrianglesSteps(vb,ib,cones);
    if(dedupRes){drawIb=dedupRes.indices;dedupApplied=true;metrics.dedupRemovedTriangles+=dedupRes.removed;metrics.dedupMeshesTouched++;if(alpha)metrics.dedupAlphaRemoved+=dedupRes.removed;else metrics.dedupOpaqueRemoved+=dedupRes.removed;}
   }
-  g.setAttribute('position',new THREE.InterleavedBufferAttribute(inter,3,0));g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));g.setAttribute('uv',new THREE.InterleavedBufferAttribute(inter,2,6));g.setIndex(new THREE.BufferAttribute(compactNativeIndices(drawIb),1));yield* objectBoundingSphereSteps(g,m.sourceMode==='browser-direct'?o.bounds:null,m.sourceMode==='browser-direct'?o.boundingSphere:null);
+  g.setAttribute('position',new THREE.InterleavedBufferAttribute(inter,3,0));g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));g.setAttribute('uv',new THREE.InterleavedBufferAttribute(inter,2,6));g.setIndex(new THREE.BufferAttribute(compactNativeIndices(drawIb),1));yield* objectBoundingSphereSteps(g,!zfOverride&&m.sourceMode==='browser-direct'?o.bounds:null,!zfOverride&&m.sourceMode==='browser-direct'?o.boundingSphere:null);
   const mesh=new THREE.Mesh(g,mat);
   // Exporter positions are already baked; these per-object local transforms
   // stay identity. Skip hundreds of unchanged matrix compositions per frame,
@@ -1274,7 +1293,8 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
    g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));
    g.setAttribute('uv',new THREE.InterleavedBufferAttribute(inter,2,6));
    g.setIndex(new THREE.BufferAttribute(compactNativeIndices(drawIb),1));
-   yield* objectBoundingSphereSteps(g,m.sourceMode==='browser-direct'?o.bounds:null,m.sourceMode==='browser-direct'?o.boundingSphere:null);
+   const zfShiftedItem=vb.buffer!==vertices.buffer;
+   yield* objectBoundingSphereSteps(g,!zfShiftedItem&&m.sourceMode==='browser-direct'?o.bounds:null,!zfShiftedItem&&m.sourceMode==='browser-direct'?o.boundingSphere:null);
    const mesh=new THREE.Mesh(g,mat);
    mesh.matrixAutoUpdate=false;
    mesh.name=o.name;
@@ -1295,7 +1315,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
    for(const {o,vb,ib} of batch.items){
     mergedVb.set(vb,vOff*8);
     for(let k=0;k<ib.length;k++)mergedIb[iOff+k]=ib[k]+vOff;
-    vOff+=o.vc;iOff+=o.ic;
+    vOff+=Math.floor(vb.length/8);iOff+=ib.length;
    }
    const inter=new THREE.InterleavedBuffer(mergedVb,8);
    inter.onUpload(releaseArray);

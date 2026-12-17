@@ -377,3 +377,144 @@ test('Rainmaker snapshot refresh does not advance spin and keeps immediate prese
     world.dispose();
   }
 });
+
+test('tower outer grate lets squids and skipGrates shots pass through while carrying standing human riders', () => {
+  const { level, physics, stage } = makeMap('tidewater');
+  const paint = new f.PaintSystem(paintRenderer(f.THREE), level, { atlasSize: 2048, maxDensity: 18, cell: 0.25 });
+  f.G.paint = paint;
+  const actor = {
+    id: 'grate-rider',
+    alive: true,
+    team: 0,
+    pos: new f.THREE.Vector3(),
+    grounded: true,
+    ground: { hit: false, block: -1, face: -1, y: 0, grate: false },
+  };
+  const world = new f.RankedWorld({ G: f.G, THREE: f.THREE, Hit: f.Hit }, { mode: 'tower', actors: [actor] }, stage);
+  const start = stage.tower.path[0].slice();
+  const engine = { rule: { state: { position: start.slice(), progress: 0, owner: 0, phase: 'moving', riders: [0, 0] } } };
+  world.beforeActors(engine, 1 / 60);
+
+  // Core vs grate geometry & paint face coverage
+  assert.equal(world.towerBlock.grate, false, 'central tower core is solid');
+  assert.equal(world.towerGrateBlocks.length, 4, 'four outer grate strips surround the solid core');
+  for (const gb of world.towerGrateBlocks) {
+    assert.equal(gb.grate, true, 'outer grate strip has grate=true');
+    assert.equal(gb.paint, false, 'outer grate strip is non-inkable');
+    assert.equal(gb.tag, 'ranked-tower-grate');
+  }
+  assert.ok(Math.abs(world.towerPaintFace.su - world._towerCoreHalfW * 2) < 1e-4, 'paint face width matches solid core only');
+  assert.ok(Math.abs(world.towerPaintFace.sv - world._towerCoreHalfL * 2) < 1e-4, 'paint face length matches solid core only');
+
+  const topY = world._towerDeckTop;
+  const ax = world.towerBlock.axes[0];
+  const az = world.towerBlock.axes[2];
+  const worldPt = (lx, lz) => new f.THREE.Vector3(
+    world.towerBlock.center.x + ax.x * lx + az.x * lz,
+    topY,
+    world.towerBlock.center.z + ax.z * lx + az.z * lz,
+  );
+
+  // Solid center core supports both human and squid, and blocks skipGrates rays
+  const corePt = worldPt(world._towerCoreHalfW * 0.5, 0);
+  const coreHuman = new f.GroundHit();
+  physics.groundProbe(corePt.x, topY + 0.05, corePt.z, 0.4, 0.6, 0.12, coreHuman, false);
+  assert.equal(coreHuman.hit, true);
+  assert.equal(coreHuman.block, world.towerBlockId);
+  assert.equal(coreHuman.grate, false);
+
+  const coreSquid = new f.GroundHit();
+  physics.groundProbe(corePt.x, topY + 0.05, corePt.z, 0.4, 0.6, 0.12, coreSquid, true);
+  assert.equal(coreSquid.hit, true, 'squid stays supported on the solid central core');
+  assert.equal(coreSquid.block, world.towerBlockId);
+  assert.equal(coreSquid.grate, false);
+
+  const coreRay = new f.Hit();
+  physics.raycast(new f.THREE.Vector3(corePt.x, topY + 1.0, corePt.z), new f.THREE.Vector3(0, -1, 0), 1.5, coreRay, true);
+  assert.equal(coreRay.hit, true, 'skipGrates ray hits the solid central core');
+  assert.equal(coreRay.block, world.towerBlockId);
+
+  // All 4 outer grate strips: human stands on them, squid & skipGrates rays pass straight through
+  const grateMidX = (world._towerCoreHalfW + world._towerHalfWidth) * 0.5;
+  const grateMidZ = (world._towerCoreHalfL + world._towerHalfLength) * 0.5;
+  const grateSamples = [
+    [0, +grateMidZ],
+    [0, -grateMidZ],
+    [+grateMidX, 0],
+    [-grateMidX, 0],
+  ];
+  for (const [lx, lz] of grateSamples) {
+    const pt = worldPt(lx, lz);
+    const humanG = new f.GroundHit();
+    physics.groundProbe(pt.x, topY + 0.05, pt.z, 0.4, 0.6, 0.12, humanG, false);
+    assert.equal(humanG.hit, true, `human stands on outer grate (${lx.toFixed(2)}, ${lz.toFixed(2)})`);
+    assert.equal(humanG.grate, true, 'human ground hit reports grate=true');
+    assert.ok(world.towerGrateBlockIds.includes(humanG.block), 'hit block is one of the tower grate strips');
+    assert.ok(Math.abs(humanG.y - topY) < 0.03, 'grate top matches deck top');
+
+    const squidG = new f.GroundHit();
+    physics.groundProbe(pt.x, topY + 0.05, pt.z, 0.4, 0.35, 0.12, squidG, true);
+    assert.equal(squidG.hit && world.towerGrateBlockIds.includes(squidG.block), false, 'squid groundProbe ignores outer grate');
+    assert.ok(!squidG.hit || squidG.y < topY - 0.18, 'squid falls through outer grate without support at deck height');
+
+    // Capsule collision: human is pushed up onto the grate, squid passes straight through
+    const capOut = { groundNormal: new f.THREE.Vector3(), wallNormal: new f.THREE.Vector3() };
+    const humanCapPos = new f.THREE.Vector3(pt.x, topY - 0.08, pt.z);
+    physics.collideCapsule(humanCapPos, 0.22, 0.9, capOut, 3, false);
+    assert.equal(capOut.ground, true, 'human capsule collides with outer grate as ground');
+    assert.ok(world.towerGrateBlockIds.includes(capOut.groundBlock), 'human capsule groundBlock is an outer grate strip');
+    const squidCapPos = new f.THREE.Vector3(pt.x, topY - 0.08, pt.z);
+    physics.collideCapsule(squidCapPos, 0.22, 0.45, capOut, 3, true);
+    assert.equal(capOut.ground, false, 'squid capsule ignores outer grate');
+    assert.ok(Math.abs(squidCapPos.y - (topY - 0.08)) < 1e-6, 'squid capsule passes straight through outer grate');
+
+    // skipGrates ray (ink/shots) passes straight through the outer grate
+    const shotRay = new f.Hit();
+    physics.raycast(new f.THREE.Vector3(pt.x, topY + 0.5, pt.z), new f.THREE.Vector3(0, -1, 0), 0.9, shotRay, true);
+    assert.equal(shotRay.hit && world.towerGrateBlockIds.includes(shotRay.block), false, 'skipGrates ray passes through outer grate');
+  }
+
+  // Human rider standing on an outer grate strip is carried as the Tower moves
+  const ridePt = worldPt(0, +grateMidZ);
+  const rideHit = new f.GroundHit();
+  physics.groundProbe(ridePt.x, topY + 0.05, ridePt.z, 0.4, 0.6, 0.12, rideHit, false);
+  actor.pos.set(ridePt.x, rideHit.y, ridePt.z);
+  actor.grounded = true;
+  actor.ground = { hit: true, block: rideHit.block, face: rideHit.face, y: rideHit.y, grate: rideHit.grate };
+  world.beforeActors(engine, 1 / 60);
+  const beforePos = actor.pos.clone();
+
+  const nextIdx = Math.min(stage.tower.path.length - 1, 2);
+  engine.rule.state.position = stage.tower.path[nextIdx].slice();
+  engine.rule.state.progress = nextIdx / (stage.tower.path.length - 1);
+  world.beforeActors(engine, 1 / 60);
+  assert.equal(actor._rankedOnTower, true, 'human standing on outer grate is latched as a rider');
+  assert.ok(actor.pos.distanceTo(beforePos) > 0.1, 'human standing on outer grate is carried with the moving tower');
+  assert.equal(world.isTowerSurfaceBlock(world.towerBlockId), true);
+  assert.equal(world.isTowerSurfaceBlock(rideHit.block), true);
+  assert.equal(world.isTowerSurfaceBlock(world.towerPoleBlockId), false);
+
+  // Turning into a squid on the outer grate unlatches immediately instead of being carried 0.32m below deck
+  actor.form = 'squid';
+  actor.grounded = false;
+  actor.ground.hit = false;
+  actor.pos.y = world._towerDeckTop - 0.04;
+  actor.vel = new f.THREE.Vector3(0, -1.5, 0);
+  const fallingPos = actor.pos.clone();
+  const nextIdx2 = Math.min(stage.tower.path.length - 1, nextIdx + 2);
+  engine.rule.state.position = stage.tower.path[nextIdx2].slice();
+  engine.rule.state.progress = nextIdx2 / (stage.tower.path.length - 1);
+  world.beforeActors(engine, 1 / 60);
+  assert.equal(actor._rankedOnTower, false, 'squid falling through outer grate unlatches immediately');
+  assert.ok(actor.pos.distanceTo(fallingPos) < 1e-6, 'squid falling through outer grate is not carried laterally');
+
+  // Disposal removes all 4 grate blocks cleanly from level.blocks and level.hash
+  const grateIds = world.towerGrateBlockIds.slice();
+  world.dispose();
+  assert.equal(level.blocks.some(b => b.tag === 'ranked-tower-grate' && b.solid), false, 'disposal removes all tower grate blocks');
+  for (const gid of grateIds) {
+    assert.equal(level.hash.some(bucket => bucket.includes(gid)), false, `hash buckets cleared for grate block ${gid}`);
+  }
+  paint.dispose?.();
+  f.G.paint = null;
+});

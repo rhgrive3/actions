@@ -1,4 +1,4 @@
-import { createTowerModel } from './tower-model.mjs';
+import { createTowerModel, SPLATOON3_TOWER_DIMENSIONS } from './tower-model.mjs';
 import { createRankedStage } from './stages.mjs';
 import { createZoneCoveragePair } from './zone-coverage-samples.mjs';
 import { createSmallClamResources, createSmallClamInventory, updateSmallClamInventory, SMALL_CLAM_HALF_HEIGHT } from './small-clam-model.mjs';
@@ -155,10 +155,29 @@ export class RankedWorld {
       const a = this._towerPath[i - 1], b = this._towerPath[i], dx = b[0] - a[0], dz = b[2] - a[2], d = Math.hypot(dx, dz);
       this._towerBearings.push(d > EPSILON ? [dx / d, dz / d] : [0, 1]);
     }
-    this._towerHalfWidth = this.mode === 'tower' ? Math.max(0.8, Math.min(1.4, Number(stage?.tower?.halfSize) || 1.4)) : 1.4;
-    this._towerHalfLength = this._towerHalfWidth;
+    const _s3d = SPLATOON3_TOWER_DIMENSIONS;
+    const _rawHalf = Number(stage?.tower?.halfSize);
+    this._towerHalfWidth = this.mode === 'tower'
+      ? Math.max(0.8, Math.min(_s3d.outerHalfX, Number.isFinite(_rawHalf) && _rawHalf > 0 ? _rawHalf : _s3d.outerHalfX))
+      : _s3d.outerHalfX;
+    this._towerHalfLength = Number.isFinite(_rawHalf) && _rawHalf > 0
+      ? this._towerHalfWidth
+      : _s3d.outerHalfZ;
+    const _rawPedH = Number(stage?.tower?.pedestalHeight);
+    const _rawLift = Number(stage?.tower?.localLift);
+    this._towerPedestalHeight = Number.isFinite(_rawPedH) && _rawPedH > 0
+      ? _rawPedH
+      : Number.isFinite(_rawLift) && _rawLift > 0
+        ? (_rawLift >= 4.0 ? 4.0 : _rawLift >= 3.0 ? 3.0 : _rawLift >= 2.0 ? 2.0 : Math.max(0.36, _rawLift - 0.04))
+        : (Number.isFinite(_rawHalf) && _rawHalf > 0 && _rawHalf <= 1.45 ? 0.36 : _s3d.defaultPedestalHeight);
+    this._towerCoreHalfW = _s3d.pedestalHalf * (this._towerHalfWidth / _s3d.outerHalfX);
+    this._towerCoreHalfL = _s3d.pedestalHalf * (this._towerHalfLength / _s3d.outerHalfZ);
+    this.towerGrateBlocks = [];
+    this.towerGrateBlockIds = [];
+    this._towerGrateSpecs = [];
     this._towerDeckTop = 0;
     this._zoneMaterials = [];
+    this._zoneBandMaterials = [];
     this._zoneColorValues = [];
     this._emptyZoneCoverage = Object.freeze((stage?.zones || []).map(() => Object.freeze([0, 0])));
     this._zoneCells = [];
@@ -187,22 +206,60 @@ export class RankedWorld {
   }
 
   _makeZoneLines() {
+    const THREE = this.THREE;
     for (const zone of this.stage?.zones || []) {
       const [x, y, z] = zone.center;
       const [width, depth] = zone.size;
       const hw = width / 2, hd = depth / 2;
+      const zoneRoot = new THREE.Group();
+      zoneRoot.name = `ranked-zone-${this._zoneMaterials.length}`;
+
       const points = [
-        new this.THREE.Vector3(x - hw, y + 0.1, z - hd),
-        new this.THREE.Vector3(x + hw, y + 0.1, z - hd),
-        new this.THREE.Vector3(x + hw, y + 0.1, z + hd),
-        new this.THREE.Vector3(x - hw, y + 0.1, z + hd),
+        new THREE.Vector3(x - hw, y + 0.1, z - hd),
+        new THREE.Vector3(x + hw, y + 0.1, z - hd),
+        new THREE.Vector3(x + hw, y + 0.1, z + hd),
+        new THREE.Vector3(x - hw, y + 0.1, z + hd),
       ];
-      const geo = new this.THREE.BufferGeometry().setFromPoints(points);
-      const mat = new this.THREE.LineBasicMaterial({ color: NEUTRAL, transparent: true, opacity: 0.92 });
-      const line = new this.THREE.LineLoop(geo, mat);
-      line.name = `ranked-zone-${this._zoneMaterials.length}`;
-      this.zoneGroup.add(line);
+      const geo = new THREE.BufferGeometry().setFromPoints(points);
+      const mat = new THREE.LineBasicMaterial({ color: NEUTRAL, transparent: true, opacity: 0.94 });
+      const line = new THREE.LineLoop(geo, mat);
+      line.name = `ranked-zone-line-${this._zoneMaterials.length}`;
+      zoneRoot.add(line);
+
+      const band = Math.min(0.28, hw * 0.25, hd * 0.25);
+      const by = y + 0.045;
+      const ix = hw - band, iz = hd - band;
+      const bandPos = new Float32Array([
+        x - hw, by, z - hd,  x + hw, by, z - hd,  x + ix, by, z - iz,  x - ix, by, z - iz,
+        x + hw, by, z - hd,  x + hw, by, z + hd,  x + ix, by, z + iz,  x + ix, by, z - iz,
+        x + hw, by, z + hd,  x - hw, by, z + hd,  x - ix, by, z + iz,  x + ix, by, z + iz,
+        x - hw, by, z + hd,  x - hw, by, z - hd,  x - ix, by, z - iz,  x - ix, by, z + iz,
+      ]);
+      const bandGeo = new THREE.BufferGeometry();
+      bandGeo.setAttribute('position', new THREE.BufferAttribute(bandPos, 3));
+      bandGeo.setIndex([
+        0, 1, 2, 0, 2, 3,
+        4, 5, 6, 4, 6, 7,
+        8, 9, 10, 8, 10, 11,
+        12, 13, 14, 12, 14, 15,
+      ]);
+      const bandMat = new THREE.MeshBasicMaterial({
+        color: NEUTRAL,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const bandMesh = new THREE.Mesh(bandGeo, bandMat);
+      bandMesh.name = `ranked-zone-band-${this._zoneMaterials.length}`;
+      zoneRoot.add(bandMesh);
+
+      this.zoneGroup.add(zoneRoot);
       this._zoneMaterials.push(mat);
+      this._zoneBandMaterials.push(bandMat);
     }
   }
 
@@ -210,24 +267,32 @@ export class RankedWorld {
     const THREE = this.THREE;
     const path = this.stage?.tower?.path || [];
     if (path.length >= 2) {
-      const railGeo = new THREE.BufferGeometry().setFromPoints(path.map(p => new THREE.Vector3(p[0], p[1] + 0.18, p[2])));
+      const railGeo = new THREE.BufferGeometry().setFromPoints(path.map(p => new THREE.Vector3(p[0], p[1] - this._towerPedestalHeight - 0.02, p[2])));
       const rail = new THREE.Line(railGeo, new THREE.LineBasicMaterial({ color: 0xffd85a, transparent: true, opacity: 0.75 }));
       rail.name = 'ranked-tower-route';
       this.towerGroup.add(rail);
     }
     this.tower = new THREE.Group();
     this.tower.name = 'ranked-moving-tower';
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(this._towerHalfWidth * 2, 0.24, this._towerHalfLength * 2),
-      this._material(0x47454b, { metalness: 0.3, roughness: 0.68 }));
-    deck.position.y = -0.12;
+    const _s3d = SPLATOON3_TOWER_DIMENSIONS;
+    const pedHalfW = _s3d.pedestalHalf * (this._towerHalfWidth / _s3d.outerHalfX);
+    const pedHalfL = _s3d.pedestalHalf * (this._towerHalfLength / _s3d.outerHalfZ);
+    const deckW = Math.max(0.2, pedHalfW * 2);
+    const deckL = Math.max(0.2, pedHalfL * 2);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(deckW, 0.072, deckL),
+      this._material(0x8c959e, { metalness: 0.18, roughness: 0.62 }));
+    deck.position.y = -0.036;
     deck.name = 'tower-solid-floor';
     this.tower.add(deck);
     const grate = new THREE.Group();
     const points = [];
+    const gw = Math.max(0.1, pedHalfW);
+    const gl = Math.max(0.1, pedHalfL);
     for (let i = -4; i <= 4; i++) {
-      const v = i * (this._towerHalfWidth / 4);
-      points.push(new THREE.Vector3(-this._towerHalfWidth, 0.012, v), new THREE.Vector3(this._towerHalfWidth, 0.012, v));
-      points.push(new THREE.Vector3(v, 0.012, -this._towerHalfLength), new THREE.Vector3(v, 0.012, this._towerHalfLength));
+      const vx = i * (gw / 4);
+      const vz = i * (gl / 4);
+      points.push(new THREE.Vector3(-gw, 0.012, vz), new THREE.Vector3(gw, 0.012, vz));
+      points.push(new THREE.Vector3(vx, 0.012, -gl), new THREE.Vector3(vx, 0.012, gl));
     }
     const grateGeo = new THREE.BufferGeometry().setFromPoints(points);
     const grateLines = new THREE.LineSegments(grateGeo, new THREE.LineBasicMaterial({ color: 0x9ba2a8, transparent: true, opacity: 0.55 }));
@@ -235,7 +300,7 @@ export class RankedWorld {
     grate.add(grateLines);
     this.tower.add(grate);
     this.towerInkGeometry = new THREE.BufferGeometry();
-    const hw = this._towerHalfWidth, hl = this._towerHalfLength;
+    const hw = this._towerCoreHalfW, hl = this._towerCoreHalfL;
     this.towerInkGeometry.setAttribute('position', new THREE.Float32BufferAttribute([
       hw, 0.009, -hl, -hw, 0.009, -hl, -hw, 0.009, hl, hw, 0.009, hl,
     ], 3));
@@ -258,7 +323,7 @@ export class RankedWorld {
     this.towerInkMesh.name = 'tower-paintable-floor';
     this.towerInkMesh.visible = false;
     this.tower.add(this.towerInkMesh);
-    this.tower.add(createTowerModel(THREE, this._towerHalfWidth, this._towerHalfLength));
+    this.tower.add(createTowerModel(THREE, this._towerHalfWidth, this._towerHalfLength, this._towerPedestalHeight));
     this.towerGroup.add(this.tower);
   }
 
@@ -380,13 +445,42 @@ export class RankedWorld {
     const level = this.level;
     if (!level || typeof level._addBlock !== 'function' || !Array.isArray(level.blocks) || !Array.isArray(level.hash)) return;
     const point = this._towerPosition(null);
-    const size = [this._towerHalfWidth * 2, 0.24, this._towerHalfLength * 2];
+    const coreW = this._towerCoreHalfW, coreL = this._towerCoreHalfL;
+    const size = [coreW * 2, 0.24, coreL * 2];
     level._addBlock({ kind: 'obox', center: [point[0], point[1] - 0.12, point[2]], size, rotY: 0,
       paint: false, hidden: true, color: '#47454b', tag: 'ranked-tower', grate: false });
     this.towerBlock = level.blocks[level.blocks.length - 1];
     this.towerBlockId = this.towerBlock?.id ?? -1;
     this.towerBlock.faces.fill(-1);
-    level._addBlock({ kind: 'obox', center: [point[0], point[1] + 0.945, point[2]], size: [0.56, 2.13, 0.56], rotY: 0,
+    const grateW = this._towerHalfWidth - coreW;
+    const grateL = this._towerHalfLength - coreL;
+    this.towerGrateBlocks = [];
+    this.towerGrateBlockIds = [];
+    this._towerGrateSpecs = [];
+    if (grateW > 1e-4 && grateL > 1e-4) {
+      const specs = [
+        { ox: 0, oz: +(coreL + grateL * 0.5), sx: this._towerHalfWidth * 2, sz: grateL },
+        { ox: 0, oz: -(coreL + grateL * 0.5), sx: this._towerHalfWidth * 2, sz: grateL },
+        { ox: +(coreW + grateW * 0.5), oz: 0, sx: grateW, sz: coreL * 2 },
+        { ox: -(coreW + grateW * 0.5), oz: 0, sx: grateW, sz: coreL * 2 },
+      ];
+      for (const spec of specs) {
+        level._addBlock({ kind: 'obox', center: [point[0] + spec.ox, point[1] - 0.12, point[2] + spec.oz],
+          size: [spec.sx, 0.24, spec.sz], rotY: 0, paint: false, hidden: true, color: '#8c959e',
+          tag: 'ranked-tower-grate', grate: true });
+        const gb = level.blocks[level.blocks.length - 1];
+        gb.faces.fill(-1);
+        this.towerGrateBlocks.push(gb);
+        this.towerGrateBlockIds.push(gb.id);
+        this._towerGrateSpecs.push(spec);
+      }
+    }
+    const _s3d = SPLATOON3_TOWER_DIMENSIONS;
+    const _poleScale = Math.min(1, Math.min(this._towerHalfWidth / _s3d.outerHalfX, this._towerHalfLength / _s3d.outerHalfZ));
+    const _poleW = _s3d.poleShaftHalf * 2 * _poleScale;
+    const _poleH = _s3d.finialTopY * _poleScale;
+    this._towerPoleCenterY = _poleH * 0.5;
+    level._addBlock({ kind: 'obox', center: [point[0], point[1] + this._towerPoleCenterY, point[2]], size: [_poleW, _poleH, _poleW], rotY: 0,
       paint: false, hidden: true, color: '#d2a840', tag: 'ranked-tower-pole', grate: false });
     this.towerPoleBlock = level.blocks[level.blocks.length - 1];
     this.towerPoleBlockId = this.towerPoleBlock?.id ?? -1;
@@ -403,7 +497,7 @@ export class RankedWorld {
       || !paint.grid || !paint.dead || typeof paint.splat !== 'function' || !paint.texture
       || !Number.isFinite(paint.size) || !Number.isFinite(paint.ppm)) return false;
 
-    const su = this._towerHalfWidth * 2, sv = this._towerHalfLength * 2;
+    const su = this._towerCoreHalfW * 2, sv = this._towerCoreHalfL * 2;
     const pad = Math.max(0, Math.trunc(paint.pad || 0));
     let baseY = Number.isFinite(paint.usedHeight) ? paint.usedHeight : 0;
     if (!Number.isFinite(paint.usedHeight)) {
@@ -571,12 +665,19 @@ export class RankedWorld {
     for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
       const bucket = level.hash[z * level.hw + x];
       if (!bucket.includes(this.towerBlockId)) bucket.push(this.towerBlockId);
+      for (const gid of this.towerGrateBlockIds || []) if (gid >= 0 && !bucket.includes(gid)) bucket.push(gid);
       if (this.towerPoleBlockId >= 0 && !bucket.includes(this.towerPoleBlockId)) bucket.push(this.towerPoleBlockId);
     }
   }
 
+  isTowerSurfaceBlock(blockId) {
+    return Number.isInteger(blockId) && blockId >= 0
+      && (blockId === this.towerBlockId || (this.towerGrateBlockIds?.includes(blockId) ?? false));
+  }
+
   _riderOnBlock(actor) {
-    return actor?.grounded === true && actor?.ground?.hit === true && actor.ground.block === this.towerBlockId;
+    if (actor?.grounded !== true || actor?.ground?.hit !== true) return false;
+    return this.isTowerSurfaceBlock(actor.ground.block);
   }
 
   _inTowerVolume(actor, allowAir = false) {
@@ -588,6 +689,10 @@ export class RankedWorld {
     const footY = p.y;
     const top = this._towerDeckTop;
     const pad = allowAir ? 0.12 : 0.02;
+    if (allowAir && actor.form === 'squid' && actor.grounded !== true) {
+      const outsideCore = Math.abs(localX) > this._towerCoreHalfW + 0.02 || Math.abs(localZ) > this._towerCoreHalfL + 0.02;
+      if (outsideCore && (footY < top - 0.01 || (actor.vel?.y ?? 0) <= 0)) return false;
+    }
     return Math.abs(localX) <= this._towerHalfWidth + pad
       && Math.abs(localZ) <= this._towerHalfLength + pad
       && footY >= top - 0.32 && footY <= top + (allowAir ? 3.0 : 0.28);
@@ -679,8 +784,20 @@ export class RankedWorld {
     this.towerBlock.axes[1].set(0, 1, 0);
     this.towerBlock.axes[2].set(sinYaw, 0, cosYaw);
     if (transformChanged) updateBlockBounds(this.towerBlock);
+    for (let i = 0; i < (this.towerGrateBlocks?.length || 0); i++) {
+      const gb = this.towerGrateBlocks[i], spec = this._towerGrateSpecs[i];
+      gb.center.set(
+        this._position.x + this.towerBlock.axes[0].x * spec.ox + this.towerBlock.axes[2].x * spec.oz,
+        this._position.y - 0.12,
+        this._position.z + this.towerBlock.axes[0].z * spec.ox + this.towerBlock.axes[2].z * spec.oz,
+      );
+      gb.axes[0].copy(this.towerBlock.axes[0]);
+      gb.axes[1].copy(this.towerBlock.axes[1]);
+      gb.axes[2].copy(this.towerBlock.axes[2]);
+      if (transformChanged) updateBlockBounds(gb);
+    }
     if (this.towerPoleBlock) {
-      this.towerPoleBlock.center.set(this._position.x, this._position.y + 0.945, this._position.z);
+      this.towerPoleBlock.center.set(this._position.x, this._position.y + (this._towerPoleCenterY ?? SPLATOON3_TOWER_DIMENSIONS.finialTopY * 0.5), this._position.z);
       this.towerPoleBlock.axes[0].copy(this.towerBlock.axes[0]);
       this.towerPoleBlock.axes[1].copy(this.towerBlock.axes[1]);
       this.towerPoleBlock.axes[2].copy(this.towerBlock.axes[2]);
@@ -735,7 +852,11 @@ export class RankedWorld {
     for (let i = 0; i < this._zoneMaterials.length; i++) {
       const team = Array.isArray(zones) ? zones[i]?.team : -1;
       const color = validTeam(team) ? this.teamInk[team] : NEUTRAL;
-      if (this._zoneColorValues[i] !== color) { this._zoneMaterials[i].color.setHex(color); this._zoneColorValues[i] = color; }
+      if (this._zoneColorValues[i] !== color) {
+        this._zoneMaterials[i].color.setHex(color);
+        this._zoneBandMaterials[i]?.color?.setHex?.(color);
+        this._zoneColorValues[i] = color;
+      }
     }
   }
 
@@ -1121,13 +1242,16 @@ export class RankedWorld {
       this.towerPaintReady = false;
     }
     const level = this.level;
-    const removal = [[this.towerPoleBlockId, this.towerPoleBlock], [this.towerBlockId, this.towerBlock]];
+    const grateRemoval = [];
+    for (let i = (this.towerGrateBlocks?.length || 0) - 1; i >= 0; i--) {
+      grateRemoval.push([this.towerGrateBlockIds[i], this.towerGrateBlocks[i]]);
+    }
+    const removal = [[this.towerPoleBlockId, this.towerPoleBlock], ...grateRemoval, [this.towerBlockId, this.towerBlock]];
     const collisionChanged = !!level && removal.some(([id, block]) => block && level.blocks?.[id] === block && block.solid);
     if (level) {
-      const pole = this.towerPoleBlock ? this.towerPoleBlockId : -1, tower = this.towerBlock ? this.towerBlockId : -1;
+      const removeIds = removal.map(([id, block]) => block && Number.isInteger(id) && id >= 0 ? id : -1).filter(id => id >= 0);
       for (const bucket of level.hash || []) {
-        if (Number.isInteger(pole) && pole >= 0) { const at = bucket.indexOf(pole); if (at >= 0) bucket.splice(at, 1); }
-        if (Number.isInteger(tower) && tower >= 0) { const at = bucket.indexOf(tower); if (at >= 0) bucket.splice(at, 1); }
+        for (const id of removeIds) { const at = bucket.indexOf(id); if (at >= 0) bucket.splice(at, 1); }
       }
     }
     if (level) for (const [id, block] of removal) {

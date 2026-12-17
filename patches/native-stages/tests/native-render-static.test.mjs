@@ -1,4 +1,5 @@
 import * as nativeWork from '../runtime/native-work.mjs';
+import * as nativeZFighting from '../runtime/native-zfighting.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,6 +15,7 @@ async function fixture(customData=null,options={},quality='high') {
     three: make(THREE), './native-work.mjs': make(nativeWork),
     '../../../src/world/levelMaterial.js': make({ createLevelMaterial() { throw Error('unused'); } }),
     './native-paint-detail.mjs': make({ enableNativePaintDetail() { throw Error('unused'); } }),
+    './native-zfighting.mjs': make(nativeZFighting),
   };
   const module = new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/native-render.mjs', import.meta.url), 'utf8'), { context });
   await module.link(name => modules[name]);

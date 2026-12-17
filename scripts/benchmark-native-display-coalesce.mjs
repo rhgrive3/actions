@@ -1,3 +1,4 @@
+import * as nativeZFighting from '../patches/native-stages/runtime/native-zfighting.mjs';
 // Current run batching versus coalesced visible spans on hydrated native geometry.
 // CPU component timing only: no browser, GPU, rendering or device FPS claim.
 // node --experimental-vm-modules scripts/benchmark-native-display-coalesce.mjs
@@ -36,6 +37,7 @@ async function load(code){
   three:new vm.SyntheticModule(Object.keys(THREE),function(){for(const[k,v]of Object.entries(THREE))this.setExport(k,v);},{context}),
   '../../../src/world/levelMaterial.js':new vm.SyntheticModule(['createLevelMaterial'],function(){this.setExport('createLevelMaterial',()=>{throw Error('unused');});},{context}),
   './native-paint-detail.mjs':new vm.SyntheticModule(['enableNativePaintDetail'],function(){this.setExport('enableNativePaintDetail',()=>{throw Error('unused');});},{context}),
+  './native-zfighting.mjs':new vm.SyntheticModule(Object.keys(nativeZFighting),function(){for(const [k,v] of Object.entries(nativeZFighting))this.setExport(k,v);},{context}),
  };
  const m=new vm.SourceTextModule(code,{context});await m.link(n=>modules[n]);await m.evaluate();
  return m.namespace.nativeDisplay(data,new Map(),'balanced');
