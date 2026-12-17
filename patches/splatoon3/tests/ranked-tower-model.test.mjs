@@ -49,3 +49,17 @@ test('the tower reads as a solid vehicle, not a flat plate', () => {
   assert.ok(wideLow > 0, 'the hull spans the footprint edges, not only the centre');
   mesh.geometry.dispose(); mesh.material.dispose();
 });
+
+test('central mast is grounded near the deck and scaled on compact towers', () => {
+  const full = createTowerModel(THREE, 1.4, 1.4), fp = full.geometry.attributes.position;
+  let minMastY = Infinity, maxMastY = -Infinity;
+  for (let i = 0; i < fp.count; i++) {
+    if (Math.abs(fp.getX(i)) <= 0.28 && Math.abs(fp.getZ(i)) <= 0.28 && fp.getY(i) > 0) {
+      minMastY = Math.min(minMastY, fp.getY(i));
+      maxMastY = Math.max(maxMastY, fp.getY(i));
+    }
+  }
+  assert.ok(minMastY <= 0.003, `mast base must be grounded near deck, got y=${minMastY}`);
+  assert.ok(maxMastY >= 1.98, `mast crown/beacon reaches full height, got y=${maxMastY}`);
+  full.geometry.dispose(); full.material.dispose();
+});

@@ -1,3 +1,4 @@
+import * as nativeZFighting from '../runtime/native-zfighting.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,6 +12,7 @@ async function load(url) {
   three:new vm.SyntheticModule(Object.keys(THREE),function(){for(const[k,v]of Object.entries(THREE))this.setExport(k,v);},{context}),
   '../../../src/world/levelMaterial.js':new vm.SyntheticModule(['createLevelMaterial'],function(){this.setExport('createLevelMaterial',()=>{throw Error('unused');});},{context}),
   './native-paint-detail.mjs':new vm.SyntheticModule(['enableNativePaintDetail'],function(){this.setExport('enableNativePaintDetail',()=>{throw Error('unused');});},{context}),
+  './native-zfighting.mjs':new vm.SyntheticModule(Object.keys(nativeZFighting),function(){for(const [k,v] of Object.entries(nativeZFighting))this.setExport(k,v);},{context}),
  };
  external['./native-work.mjs']=new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/native-work.mjs',import.meta.url),'utf8'),{context});
  const module=new vm.SourceTextModule(fs.readFileSync(url,'utf8'),{context});

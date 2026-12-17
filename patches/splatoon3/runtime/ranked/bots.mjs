@@ -1222,8 +1222,11 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
       let baseYaw = action === 'paint' && aim ? wantYaw : (horizontal > 0.25 ? Math.atan2(dx, dz) : a.yaw);
       // RK-2 + Roller ACTIVITY_STALL fix: when near zone center, scan 4 zone quadrants (0.25s cache, zero-alloc),
       // steer & orient toward the most unpainted quadrant so bots paint the full zone and keep wantMove active.
-      if (engine.mode === 'zones' && action === 'paint' && horizontal < 7.5 && G?.paint && typeof G.paint.regionStats === 'function' && a.pos) {
-        const zb = resolveZoneScanBounds(goal, engine, objective, _rankedZoneBoundsScratch);
+      const zb = (engine.mode === 'zones' && action === 'paint' && G?.paint && typeof G.paint.regionStats === 'function' && a.pos)
+        ? resolveZoneScanBounds(goal, engine, objective, _rankedZoneBoundsScratch)
+        : null;
+      const zoneScanRange = zb?.hasZone ? Math.max(7.5, Math.hypot(zb.halfX, zb.halfZ) + 2.0) : 7.5;
+      if (zb && horizontal < zoneScanRange) {
         const nowT = Number.isFinite(brain.t) ? brain.t : 0;
         const lastScan = Number.isFinite(brain._rankedZoneScanT) ? brain._rankedZoneScanT : -9;
         if (nowT - lastScan >= 0.25 || nowT < lastScan || !Number.isFinite(brain._rankedZoneTargetYaw)) {
@@ -1232,10 +1235,10 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
           // Pass 1: inner zone core; Pass 2 (only if core is painted): outer zone edges clamped inside actual zone bounds
           for (let ring = 0; ring < 2; ring++) {
             const offX = zb.hasZone
-              ? (ring === 0 ? Math.min(3.2, Math.max(0.6, zb.halfX * 0.55)) : Math.min(6.2, Math.max(0.8, zb.halfX - 0.5)))
+              ? (ring === 0 ? Math.min(3.2, Math.max(0.6, zb.halfX * 0.55)) : Math.min(9.5, Math.max(0.8, zb.halfX - 0.5)))
               : (ring === 0 ? 3.2 : 6.2);
             const offZ = zb.hasZone
-              ? (ring === 0 ? Math.min(3.2, Math.max(0.6, zb.halfZ * 0.55)) : Math.min(6.2, Math.max(0.8, zb.halfZ - 0.5)))
+              ? (ring === 0 ? Math.min(3.2, Math.max(0.6, zb.halfZ * 0.55)) : Math.min(9.5, Math.max(0.8, zb.halfZ - 0.5)))
               : (ring === 0 ? 3.2 : 6.2);
             const rad = zb.hasZone
               ? Math.min(ring === 0 ? 2.2 : 2.6, Math.max(0.8, Math.min(zb.halfX, zb.halfZ) * 0.45))

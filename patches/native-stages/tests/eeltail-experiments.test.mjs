@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import * as nativeWork from '../runtime/native-work.mjs';
+import * as nativeZFighting from '../runtime/native-zfighting.mjs';
 import { adaptReflSkip } from '../../local-quality/refl-skip-adapter.mjs';
 import { adaptNativeEnvOverdrawSource } from '../../local-quality/native-env-overdraw-adapter.mjs';
 import { emitPrebuiltEeltailV9 } from '../tools/experimental/emit-prebuilt-eeltail-v9.mjs';
@@ -58,6 +59,7 @@ if (!vm.SourceTextModule) {
       './native-paint-detail.mjs': make({
         enableNativePaintDetail() {},
       }),
+      './native-zfighting.mjs': make(nativeZFighting),
     };
 
     const renderMod = new vm.SourceTextModule(
@@ -595,7 +597,7 @@ if (!vm.SourceTextModule) {
       '../../../src/fx/swimWake.js': make({ SwimWake: class { reset() {} } }),
       '../../../src/world/levelMaterial.js': make({ createLevelMaterial() { throw new Error('unused'); } }),
       './native-work.mjs': make(nativeWork),
-      './native-paint-detail.mjs': make({ enableNativePaintDetail() {} }),
+      './native-paint-detail.mjs': make({ enableNativePaintDetail() {} }), './native-zfighting.mjs': make(nativeZFighting),
       './native-load.mjs': make({ loadNativeData: async () => ({ manifest: { id: 'eeltail', geometry: { vertices: 4, triangles: 2 }, materials: {}, objects: [] } }), loadNativeTextures: async () => new Map() }),
       './native-level.mjs': make({ NativeLevel: class { constructor() { this.native = true; this.faces = []; this.bounds = { minX: 0, maxX: 10, minZ: 0, maxZ: 10 }; } releaseFaceUVIndex() { return { faces: 0, bytes: 0 }; } } }),
       './native-physics.mjs': make({ NativePhysics: class {} }),

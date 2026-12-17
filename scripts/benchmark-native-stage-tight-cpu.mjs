@@ -1,3 +1,4 @@
+import * as nativeZFighting from '../patches/native-stages/runtime/native-zfighting.mjs';
 #!/usr/bin/env node
 // Isolated culling CPU and triangle counts for pinned, verified native data.
 // This intentionally excludes WebGL / shader / GPU rendering and device FPS.
@@ -12,7 +13,7 @@ const vertices=read('vertices',Float32Array),indices=read('indices',Uint32Array)
 const oldSource=execFileSync('git',['show','2f3acacdb5296605cdc675e4feb564dc1a491d51:patches/native-stages/runtime/native-render.mjs'],{encoding:'utf8'});
 const newSource=fs.readFileSync(process.env.INKWAVE_NATIVE_DISPLAY_EXPERIMENT||new URL('../patches/native-stages/runtime/native-render.mjs',import.meta.url),'utf8');
 async function load(source){const context=vm.createContext({console});const make=values=>new vm.SyntheticModule(Object.keys(values),function(){for(const [k,v]of Object.entries(values))this.setExport(k,v)},{context});
- const deps={three:make(THREE),'./native-work.mjs':make(work),'../../../src/world/levelMaterial.js':make({createLevelMaterial(){throw Error('unused');}}),'./native-paint-detail.mjs':make({enableNativePaintDetail(){throw Error('unused');}})};
+ const deps={three:make(THREE),'./native-work.mjs':make(work),'../../../src/world/levelMaterial.js':make({createLevelMaterial(){throw Error('unused');}}),'./native-paint-detail.mjs':make({enableNativePaintDetail(){throw Error('unused');}}),'./native-zfighting.mjs':make(nativeZFighting)};
  const m=new vm.SourceTextModule(source+(source.includes('function nativeSkipIdentity(')?'\nexport {nativeSkipIdentity};':''),{context});await m.link(n=>deps[n]);await m.evaluate();return {install:m.namespace.installNativeDisplayCulling,skip:m.namespace.nativeSkipIdentity};}
 const [oldModule,newModule]=await Promise.all([load(oldSource),load(newSource)]);const oldInstall=oldModule.install,newInstall=newModule.install;
 function create(install,tight){const out=[];for(const o of record.manifest.objects){

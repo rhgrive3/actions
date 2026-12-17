@@ -15,7 +15,7 @@ const server=http.createServer((req,res)=>{try{const u=new URL(req.url,'http://l
  if(u==='/patches/native-stages/runtime/native-render-candidate.mjs'||u==='/patches/native-stages/runtime/native-render.mjs'){
   res.writeHead(200,{'content-type':'text/javascript'});res.end(u.includes('-candidate')?candidate:baseline);return;
  }
- if(u==='/patches/native-stages/runtime/native-work.mjs'||u==='/patches/native-stages/runtime/native-paint-detail.mjs'){
+ if(u==='/patches/native-stages/runtime/native-work.mjs'||u==='/patches/native-stages/runtime/native-paint-detail.mjs'||u==='/patches/native-stages/runtime/native-zfighting.mjs'||u==='/patches/native-stages/runtime/native-zfighting-profiles.mjs'){
   res.writeHead(200,{'content-type':'text/javascript'});res.end(fs.readFileSync(path.resolve('.'+u)));return;
  }
  if(u==='/favicon.ico'){res.writeHead(204);res.end();return;}

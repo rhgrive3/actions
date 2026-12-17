@@ -14,7 +14,7 @@ const middle = { x: 0, y: 0, z: 0 };
 test('a broad native floor supports a larger fixed zone with deterministic placement', () => {
   const nodes = floor(12, 10);
   const zone = nativeZone(nodes, middle);
-  assert.deepEqual(zone, { center: [0, 0, 0], size: [13, 11], heightTolerance: 0.75 });
+  assert.deepEqual(zone, { center: [0, 0, 0], size: [19, 17], heightTolerance: 0.85 });
   assert.deepEqual(nativeZone([...nodes].reverse(), middle), zone);
   assert.ok(zone.size[0] * zone.size[1] > 36 * 3);
 });
@@ -42,7 +42,7 @@ test('a different-height bridge cannot fill holes in the zone floor', () => {
 test('interior props do not shrink a broad zone but a floor probe still rejects void', () => {
   const nodes = floor(10, 10, (x, z) => x % 4 !== 0 || z % 4 !== 0);
   const zone = nativeZone(nodes, { x: 1, y: 0, z: 1 }, 1, () => true);
-  assert.deepEqual(zone.size, [13, 11]);
+  assert.deepEqual(zone.size, [19, 17]);
   const narrow = nativeZone(floor(2, 12), middle, 1, (x, y, z) => Math.abs(x) <= 2);
   assert.ok(narrow.size[0] <= 5);
 });

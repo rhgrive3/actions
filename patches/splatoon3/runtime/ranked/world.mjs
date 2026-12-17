@@ -159,6 +159,7 @@ export class RankedWorld {
     this._towerHalfLength = this._towerHalfWidth;
     this._towerDeckTop = 0;
     this._zoneMaterials = [];
+    this._zoneBandMaterials = [];
     this._zoneColorValues = [];
     this._emptyZoneCoverage = Object.freeze((stage?.zones || []).map(() => Object.freeze([0, 0])));
     this._zoneCells = [];
@@ -187,22 +188,60 @@ export class RankedWorld {
   }
 
   _makeZoneLines() {
+    const THREE = this.THREE;
     for (const zone of this.stage?.zones || []) {
       const [x, y, z] = zone.center;
       const [width, depth] = zone.size;
       const hw = width / 2, hd = depth / 2;
+      const zoneRoot = new THREE.Group();
+      zoneRoot.name = `ranked-zone-${this._zoneMaterials.length}`;
+
       const points = [
-        new this.THREE.Vector3(x - hw, y + 0.1, z - hd),
-        new this.THREE.Vector3(x + hw, y + 0.1, z - hd),
-        new this.THREE.Vector3(x + hw, y + 0.1, z + hd),
-        new this.THREE.Vector3(x - hw, y + 0.1, z + hd),
+        new THREE.Vector3(x - hw, y + 0.1, z - hd),
+        new THREE.Vector3(x + hw, y + 0.1, z - hd),
+        new THREE.Vector3(x + hw, y + 0.1, z + hd),
+        new THREE.Vector3(x - hw, y + 0.1, z + hd),
       ];
-      const geo = new this.THREE.BufferGeometry().setFromPoints(points);
-      const mat = new this.THREE.LineBasicMaterial({ color: NEUTRAL, transparent: true, opacity: 0.92 });
-      const line = new this.THREE.LineLoop(geo, mat);
-      line.name = `ranked-zone-${this._zoneMaterials.length}`;
-      this.zoneGroup.add(line);
+      const geo = new THREE.BufferGeometry().setFromPoints(points);
+      const mat = new THREE.LineBasicMaterial({ color: NEUTRAL, transparent: true, opacity: 0.94 });
+      const line = new THREE.LineLoop(geo, mat);
+      line.name = `ranked-zone-line-${this._zoneMaterials.length}`;
+      zoneRoot.add(line);
+
+      const band = Math.min(0.28, hw * 0.25, hd * 0.25);
+      const by = y + 0.045;
+      const ix = hw - band, iz = hd - band;
+      const bandPos = new Float32Array([
+        x - hw, by, z - hd,  x + hw, by, z - hd,  x + ix, by, z - iz,  x - ix, by, z - iz,
+        x + hw, by, z - hd,  x + hw, by, z + hd,  x + ix, by, z + iz,  x + ix, by, z - iz,
+        x + hw, by, z + hd,  x - hw, by, z + hd,  x - ix, by, z + iz,  x + ix, by, z + iz,
+        x - hw, by, z + hd,  x - hw, by, z - hd,  x - ix, by, z - iz,  x - ix, by, z + iz,
+      ]);
+      const bandGeo = new THREE.BufferGeometry();
+      bandGeo.setAttribute('position', new THREE.BufferAttribute(bandPos, 3));
+      bandGeo.setIndex([
+        0, 1, 2, 0, 2, 3,
+        4, 5, 6, 4, 6, 7,
+        8, 9, 10, 8, 10, 11,
+        12, 13, 14, 12, 14, 15,
+      ]);
+      const bandMat = new THREE.MeshBasicMaterial({
+        color: NEUTRAL,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const bandMesh = new THREE.Mesh(bandGeo, bandMat);
+      bandMesh.name = `ranked-zone-band-${this._zoneMaterials.length}`;
+      zoneRoot.add(bandMesh);
+
+      this.zoneGroup.add(zoneRoot);
       this._zoneMaterials.push(mat);
+      this._zoneBandMaterials.push(bandMat);
     }
   }
 
@@ -210,14 +249,16 @@ export class RankedWorld {
     const THREE = this.THREE;
     const path = this.stage?.tower?.path || [];
     if (path.length >= 2) {
-      const railGeo = new THREE.BufferGeometry().setFromPoints(path.map(p => new THREE.Vector3(p[0], p[1] + 0.18, p[2])));
+      const railGeo = new THREE.BufferGeometry().setFromPoints(path.map(p => new THREE.Vector3(p[0], p[1] - 0.355, p[2])));
       const rail = new THREE.Line(railGeo, new THREE.LineBasicMaterial({ color: 0xffd85a, transparent: true, opacity: 0.75 }));
       rail.name = 'ranked-tower-route';
       this.towerGroup.add(rail);
     }
     this.tower = new THREE.Group();
     this.tower.name = 'ranked-moving-tower';
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(this._towerHalfWidth * 2, 0.24, this._towerHalfLength * 2),
+    const deckW = Math.max(0.2, this._towerHalfWidth * 2 - 0.12);
+    const deckL = Math.max(0.2, this._towerHalfLength * 2 - 0.12);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(deckW, 0.24, deckL),
       this._material(0x47454b, { metalness: 0.3, roughness: 0.68 }));
     deck.position.y = -0.12;
     deck.name = 'tower-solid-floor';
@@ -225,9 +266,10 @@ export class RankedWorld {
     const grate = new THREE.Group();
     const points = [];
     for (let i = -4; i <= 4; i++) {
-      const v = i * (this._towerHalfWidth / 4);
-      points.push(new THREE.Vector3(-this._towerHalfWidth, 0.012, v), new THREE.Vector3(this._towerHalfWidth, 0.012, v));
-      points.push(new THREE.Vector3(v, 0.012, -this._towerHalfLength), new THREE.Vector3(v, 0.012, this._towerHalfLength));
+      const vx = i * (this._towerHalfWidth / 4);
+      const vz = i * (this._towerHalfLength / 4);
+      points.push(new THREE.Vector3(-this._towerHalfWidth, 0.012, vz), new THREE.Vector3(this._towerHalfWidth, 0.012, vz));
+      points.push(new THREE.Vector3(vx, 0.012, -this._towerHalfLength), new THREE.Vector3(vx, 0.012, this._towerHalfLength));
     }
     const grateGeo = new THREE.BufferGeometry().setFromPoints(points);
     const grateLines = new THREE.LineSegments(grateGeo, new THREE.LineBasicMaterial({ color: 0x9ba2a8, transparent: true, opacity: 0.55 }));
@@ -733,7 +775,11 @@ export class RankedWorld {
     for (let i = 0; i < this._zoneMaterials.length; i++) {
       const team = Array.isArray(zones) ? zones[i]?.team : -1;
       const color = validTeam(team) ? this.teamInk[team] : NEUTRAL;
-      if (this._zoneColorValues[i] !== color) { this._zoneMaterials[i].color.setHex(color); this._zoneColorValues[i] = color; }
+      if (this._zoneColorValues[i] !== color) {
+        this._zoneMaterials[i].color.setHex(color);
+        this._zoneBandMaterials[i]?.color?.setHex?.(color);
+        this._zoneColorValues[i] = color;
+      }
     }
   }
 
