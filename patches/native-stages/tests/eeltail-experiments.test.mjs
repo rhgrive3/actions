@@ -156,7 +156,7 @@ if (!vm.SourceTextModule) {
   });
 
   test('eeltail-env-cull excludes dynamic Buoys and FerrisWheel while culling occluded static meshes', async () => {
-    const { envCull } = await loadRuntimeModules('?nativePerfExperiment=eeltail-env-cull');
+    const { envCull } = await loadRuntimeModules('');
 
     // Large static opaque occluder wall at z = -10 spanning x in [-20, 20], y in [-10, 10]
     const wallGeo = new THREE.BufferGeometry();
@@ -198,7 +198,7 @@ if (!vm.SourceTextModule) {
     envRoot.add(far);
 
     const env = { root: envRoot };
-    const metrics = envCull.installEeltailEnvCull(env, displayGroup, 'eeltail');
+    const metrics = envCull.installNativeEnvCull(env, displayGroup, 'inkblot');
     assert.ok(metrics, 'env cull installed on eeltail');
     assert.ok(metrics.hookedMeshes.includes('FarScenery'));
     assert.equal(metrics.hookedMeshes.includes('Buoys'), false, 'Buoys must not be static-bounds hooked');
@@ -232,8 +232,11 @@ if (!vm.SourceTextModule) {
     far.onAfterRender(renderer, scene, camera, farGeo, far.material, null);
     assert.equal(farGeo.drawRange.count, Infinity, 'FarScenery drawRange restored after render');
 
-    envCull.clearEeltailEnvCull(env);
+    envCull.clearNativeEnvCull(env);
     assert.equal(env._nativeEnvCullState, null);
+
+    const disabledMod = await loadRuntimeModules('?nativePerfDisable=native-env-cull');
+    assert.equal(disabledMod.envCull.installNativeEnvCull(env, displayGroup, 'inkblot'), null);
   });
 
   test('eeltail-dedup and eeltail-dedup-alpha preserve winding, UV, normal, cone, rule boundaries, and >=512 tile culler', async () => {
@@ -355,8 +358,8 @@ if (!vm.SourceTextModule) {
 
     display.dispose();
 
-    // Non-eeltail stage with same flags must be a complete no-op
-    const otherStage = packStage('halyard', materials, [
+    // Non-eeltail native stages also run dedup by default
+    const otherStage = packStage('inkblot', materials, [
       {
         name: 'OpaqueOrderAndDup',
         material: 'opaqueMat',
@@ -364,12 +367,13 @@ if (!vm.SourceTextModule) {
         indices: [0, 1, 2, 0, 1, 2],
       },
     ]);
-    const otherDisplay = render.nativeDisplay(otherStage, new Map(), 'high');
-    assert.equal(otherDisplay.group.userData.nativePerfMetrics.dedupRemovedTriangles, 0);
+    const defaultMod = await loadRuntimeModules('');
+    const otherDisplay = defaultMod.render.nativeDisplay(otherStage, new Map(), 'high');
+    assert.equal(otherDisplay.group.userData.nativePerfMetrics.dedupRemovedTriangles, 1);
     otherDisplay.dispose();
 
-    // Flag-off on eeltail must also be a complete no-op
-    const off = await loadRuntimeModules('');
+    // Explicit opt-out via nativePerfDisable disables dedup completely
+    const off = await loadRuntimeModules('?nativePerfDisable=native-dedup,native-dedup-alpha');
     const offDisplay = off.render.nativeDisplay(stageData, new Map(), 'high');
     assert.equal(offDisplay.group.userData.nativePerfMetrics.dedupRemovedTriangles, 0);
     offDisplay.dispose();
@@ -510,7 +514,7 @@ if (!vm.SourceTextModule) {
       AbortController,
       DOMException,
       URLSearchParams,
-      location: { search: '?nativePerfExperiment=eeltail-env-cull' },
+      location: { search: '' },
       performance,
       Float32Array,
       Float64Array,

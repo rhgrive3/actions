@@ -16,7 +16,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
-import { MeshoptSimplifier } from 'meshoptimizer';
+import { pathToFileURL } from 'url';
+const { MeshoptSimplifier } = await import(process.env.MESHOPTIMIZER_PATH ? pathToFileURL(process.env.MESHOPTIMIZER_PATH).href : 'meshoptimizer');
 
 function parseArgs(argv) {
   const args = { res: 256 };
@@ -407,6 +408,10 @@ for (const obj of objects) {
 
   let objIc = 0;
   for (const c of objOut) objIc += c.length;
+  if (objIc === 0 && obj.collidable && objGlobalIdx.length > 0) {
+    objOut.push(objGlobalIdx);
+    objIc = objGlobalIdx.length;
+  }
   const merged = new Uint32Array(objIc);
   let off = 0;
   for (const c of objOut) { merged.set(c, off); off += c.length; }

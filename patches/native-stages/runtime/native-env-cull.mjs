@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { nativePerfExperiment, prepareNativeOcclusionTopology } from './native-render.mjs';
+import { nativePerfDisabled, prepareNativeOcclusionTopology } from './native-render.mjs';
 
 const TARGET_ENV_NAMES = new Set([
   'Terrain',
@@ -36,8 +36,12 @@ function isStaticOpaqueOccluder(mesh) {
   );
 }
 
-export function collectEeltailOccluderTriangles(displayGroup, stageId, maxTriangles = 768) {
-  if (stageId !== 'eeltail' || !nativePerfExperiment('eeltail-env-cull')) return null;
+function envCullEnabled() {
+  return !nativePerfDisabled('native-env-cull') && !nativePerfDisabled('eeltail-env-cull');
+}
+
+export function collectNativeOccluderTriangles(displayGroup, stageId, maxTriangles = 768) {
+  if (!stageId || !envCullEnabled()) return null;
   const top = [];
   if (!displayGroup) return top;
   displayGroup.updateMatrixWorld(true);
@@ -283,7 +287,7 @@ function buildConservativeDepthGrid(topology, project, width, height, cols = 64,
   };
 }
 
-export function clearEeltailEnvCull(env) {
+export function clearNativeEnvCull(env) {
   const state = env?._nativeEnvCullState;
   if (!state) return;
   for (const entry of state.hooks) {
@@ -297,12 +301,12 @@ export function clearEeltailEnvCull(env) {
   if (env) env._clearNativeEnvCull = null;
 }
 
-export function installEeltailEnvCull(env, occluderTrisOrGroup, stageId) {
-  clearEeltailEnvCull(env);
-  if (stageId !== 'eeltail' || !env?.root || !occluderTrisOrGroup) return null;
-  if (!nativePerfExperiment('eeltail-env-cull')) return null;
+export function installNativeEnvCull(env, occluderTrisOrGroup, stageId) {
+  clearNativeEnvCull(env);
+  if (!stageId || !env?.root || !occluderTrisOrGroup) return null;
+  if (!envCullEnabled()) return null;
 
-  const occluderTris = Array.isArray(occluderTrisOrGroup) ? occluderTrisOrGroup : collectEeltailOccluderTriangles(occluderTrisOrGroup, stageId, 768);
+  const occluderTris = Array.isArray(occluderTrisOrGroup) ? occluderTrisOrGroup : collectNativeOccluderTriangles(occluderTrisOrGroup, stageId, 768);
   if (!occluderTris?.length) return null;
   const topology = prepareNativeOcclusionTopology(occluderTris);
 
@@ -408,6 +412,10 @@ export function installEeltailEnvCull(env, occluderTrisOrGroup, stageId) {
   });
 
   env._nativeEnvCullState = { hooks, metrics };
-  env._clearNativeEnvCull = () => clearEeltailEnvCull(env);
+  env._clearNativeEnvCull = () => clearNativeEnvCull(env);
   return metrics;
 }
+
+export const collectEeltailOccluderTriangles = collectNativeOccluderTriangles;
+export const installEeltailEnvCull = installNativeEnvCull;
+export const clearEeltailEnvCull = clearNativeEnvCull;

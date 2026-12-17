@@ -161,3 +161,34 @@ All runs executed on freshly built `site-base` and `site-v9` (emitted via `patch
 - **Emitter Validation & Provenance**: `emit-prebuilt-eeltail-v9.mjs` now rejects overlapping input/output directories, misaligned buffers, object order/name/material mismatches, non-multiple-of-3 `ic`, out-of-range indices/vertices, and non-finite floats, while preserving `stage.converter` and recording experimental provenance under `stage.extra.experimentalOptimization`.
 - **Cross-Environment Comparison Hygiene**: Do not subtract totals across different build/run environments (`553,769` in §8.3 vs `662,210` in §8.1). Within §8.3, `V9 + Combined` saves **`−31,513` tris** vs `V9 only` (`585,282 → 553,769`). In the reviewer's independent browser reproduction (`01f87db + 6b7ef36`, regenerated V9 250,494 tris, steps 784/790/796), `V9 + Combined` measured `662,210 → 630,336` (**`−31,874` total**, `−19,734` `main_stage`, `−12,140` `main_environment`; `20,697` display dedup tris, `15,329` `alphaTest` exact match).
 - **Remaining Measurement Items Before Promotion**: (1) Load-time dictionary/temp-array duration and peak memory for `eeltail-dedup` / `eeltail-dedup-alpha` (primary standalone candidate); (2) isolated CPU time of the `64×36` depth grid vs real-device GPU main-pass savings for `eeltail-env-cull` (kept default OFF).
+
+## 9. All-23 Native Stages Rollout (`native-prebuilt/` V9 + All-Stage Default-ON Runtime)
+
+Applied V9 display mesh optimization across all 23 native stages in `native-prebuilt/` (collision, BVH, paint arrays, and `stage.converter` preserved byte-for-byte; every stage verified for schema, `converter.sha256`, provenance, and all array chunk SHA-256 / span / finite / bounds invariants) and promoted runtime exact same-winding deduplication (`opaque` + `alphaTest`) and static-backdrop `native-env-cull` (`Buoys` / `FerrisWheel` excluded) to default ON across all native stages (opt-out via `?nativePerfDisable=native-dedup,native-dedup-alpha,native-env-cull`).
+
+| Stage | Base Tris | V9 Tris | Tri Δ | Base Verts | V9 Verts | Display Bytes (MiB) | Bytes Δ |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- | ---: |
+| `airport` | 159,625 | 159,625 | 0.00% | 196,553 | 196,553 | 7.83 → 7.83 | 0.00% |
+| `barnacle` | 183,750 | 141,528 | -22.98% | 224,192 | 180,601 | 8.94 → 7.13 | -20.27% |
+| `bluefin` | 177,135 | 140,526 | -20.67% | 241,756 | 205,636 | 9.40 → 7.88 | -16.17% |
+| `brinewater` | 354,463 | 193,899 | -45.30% | 433,565 | 255,112 | 17.29 → 10.00 | -42.13% |
+| `crableg` | 323,014 | 210,531 | -34.82% | 469,616 | 315,627 | 18.03 → 12.04 | -33.21% |
+| `eeltail` | 436,528 | 250,495 | -42.62% | 641,666 | 376,218 | 24.58 → 14.35 | -41.62% |
+| `flounder` | 260,950 | 176,907 | -32.21% | 363,534 | 257,995 | 14.08 → 9.90 | -29.70% |
+| `hagglefish` | 246,063 | 167,485 | -31.93% | 356,466 | 232,095 | 13.69 → 9.00 | -34.28% |
+| `hammerhead` | 172,334 | 101,022 | -41.38% | 266,447 | 157,283 | 10.10 → 5.96 | -41.05% |
+| `humpback` | 174,089 | 145,983 | -16.14% | 254,995 | 214,751 | 9.77 → 8.22 | -15.86% |
+| `inkblot` | 205,075 | 152,425 | -25.67% | 299,938 | 220,334 | 11.50 → 8.47 | -26.36% |
+| `mako` | 310,038 | 206,178 | -33.50% | 501,429 | 293,885 | 18.85 → 11.33 | -39.91% |
+| `manta` | 224,043 | 122,602 | -45.28% | 345,479 | 179,262 | 13.11 → 6.87 | -47.56% |
+| `mincemeat` | 210,305 | 156,992 | -25.35% | 313,521 | 195,696 | 11.97 → 7.77 | -35.12% |
+| `museum` | 178,371 | 147,465 | -17.33% | 254,237 | 214,570 | 9.80 → 8.24 | -15.96% |
+| `robo` | 169,233 | 117,747 | -30.42% | 254,039 | 161,796 | 9.69 → 6.29 | -35.13% |
+| `scorch` | 279,299 | 212,165 | -24.04% | 319,113 | 254,740 | 12.93 → 10.20 | -21.13% |
+| `shipshape` | 335,944 | 210,657 | -37.29% | 384,488 | 258,073 | 15.58 → 10.29 | -33.97% |
+| `sturgeon` | 188,196 | 140,423 | -25.38% | 269,203 | 202,420 | 10.37 → 7.78 | -24.93% |
+| `umami` | 300,986 | 223,652 | -25.69% | 378,944 | 291,758 | 15.01 → 11.46 | -23.62% |
+| `undertow` | 139,248 | 105,196 | -24.45% | 202,530 | 168,356 | 7.77 → 6.34 | -18.43% |
+| `urchin` | 202,908 | 168,340 | -17.04% | 260,172 | 227,223 | 10.26 → 8.86 | -13.65% |
+| `wahoo` | 157,845 | 138,396 | -12.32% | 211,621 | 188,019 | 8.26 → 7.32 | -11.41% |
+| **Total (23 stages)** | **5,389,442** | **3,790,239** | **-29.67%** | **7,443,504** | **5,248,003** | **288.83 → 203.53** | **-29.53%** |

@@ -109,6 +109,10 @@ export function nativePerfExperiment(name){
  const search=globalThis.location?.search;
  return typeof search==='string'&&new URLSearchParams(search).get('nativePerfExperiment')?.split(',').includes(name)===true;
 }
+export function nativePerfDisabled(name){
+ const search=globalThis.location?.search;
+ return typeof search==='string'&&new URLSearchParams(search).get('nativePerfDisable')?.split(',').includes(name)===true;
+}
 
 // A conservative same-camera single-triangle occlusion certificate.
 // All eight corners of the target box must project strictly inside an
@@ -1006,7 +1010,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
  const occlusion=nativePerfExperiment('occlusion'),cacheOrder=nativePerfExperiment('cache');
- const dedupOpaque=m.id==='eeltail'&&nativePerfExperiment('eeltail-dedup'),dedupAlpha=m.id==='eeltail'&&nativePerfExperiment('eeltail-dedup-alpha');
+ const dedupOpaque=!!m.id&&!nativePerfDisabled('native-dedup')&&!nativePerfDisabled('eeltail-dedup'),dedupAlpha=!!m.id&&!nativePerfDisabled('native-dedup-alpha')&&!nativePerfDisabled('eeltail-dedup-alpha');
  const metrics=group.userData.nativePerfMetrics={occlusion,cacheOrder,dedupOpaque,dedupAlpha,dedupRemovedTriangles:0,dedupOpaqueRemoved:0,dedupAlphaRemoved:0,dedupMeshesTouched:0,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
  const optimizeIndex=function*(g,allowed){
   if(!cacheOrder||!allowed)return;

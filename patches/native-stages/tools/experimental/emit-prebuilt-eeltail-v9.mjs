@@ -153,6 +153,9 @@ export function emitPrebuiltEeltailV9({ baseDir, v9Dir, outDir }) {
     const obj = { ...origObj };
     const ic = v9o.ic;
     if (ic === 0) {
+      if (origObj.collidable) {
+        throw new Error(`Collidable object [${oi}] (${origObj.name ?? oi}) cannot be emptied (ic=0)`);
+      }
       obj.vo = totalVerts;
       obj.vc = 0;
       obj.io = totalIndices;
@@ -253,7 +256,7 @@ export function emitPrebuiltEeltailV9({ baseDir, v9Dir, outDir }) {
     ...(stage.extra && typeof stage.extra === 'object' ? stage.extra : {}),
     experimentalOptimization: {
       tool: 'patches/native-stages/tools/experimental/emit-prebuilt-eeltail-v9.mjs',
-      variant: 'eeltail-v9-experimental',
+      variant: `${stage.manifest.id || stage.id || 'stage'}-v9-experimental`,
       baseConverter: stage.converter ?? null,
       baseStageSha256: sha256(baseStageRaw),
       inputs: {
