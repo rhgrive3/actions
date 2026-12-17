@@ -708,13 +708,15 @@ if (htmlWithBase === loadingHTML) throw new Error('INKWAVE build: missing leadin
 // CSP hashes the final inline boot scripts after <base> insertion; no unsafe-inline.
 const securedHtml = protectGameHtml(htmlWithBase);
 fs.writeFileSync(path.join(BUILD,'index.html'), securedHtml.html);
-// Hair model pack (inkwave-public/local-hair): web entry points, mirroring
-// install-hair-pack.py. Gallery lives in the revisioned tree; hair-game.html
-// is the game entry with the pack boot loader instead of the plain startup.
+// Hair model pack (inkwave-public/local-hair): the pack boot loader is the
+// normal game entry, so pack models replace the built-in heads. Gallery
+// lives in the revisioned tree; hair-game.html is the gallery's return target.
 if (fs.existsSync(path.join(BUILD,'local-hair','gallery.html'))) {
   const startupSrc = 'src="./patches/loading-cache/runtime/startup.mjs"';
   if (securedHtml.html.split(startupSrc).length !== 2) throw new Error('INKWAVE build: hair pack entry needs exactly one startup script');
-  fs.writeFileSync(path.join(BUILD,'hair-game.html'), securedHtml.html.replace(startupSrc, 'src="./local-hair/game-boot.mjs"'));
+  const gameHtml = securedHtml.html.replace(startupSrc, 'src="./local-hair/game-boot.mjs"');
+  fs.writeFileSync(path.join(BUILD,'index.html'), gameHtml);
+  fs.writeFileSync(path.join(BUILD,'hair-game.html'), gameHtml);
   const gallery = `./_versions/${revision}/local-hair/gallery.html`;
   fs.writeFileSync(path.join(BUILD,'hair-lab.html'), `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${gallery}"><a href="${gallery}">INKWAVE Hair Lab</a>\n`);
 }

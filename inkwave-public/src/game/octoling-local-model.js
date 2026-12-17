@@ -21,7 +21,7 @@ export function hasLocalReferenceHair(style) {
 // Retain the Character startup hook's name for older overlays and built sites.
 export function beginLocalOctolingHead(character) {
   const install = installers.get(character.style?.species);
-  if (!install || (character.style.species === 'inkling' && !hasLocalReferenceHair(character.style))) return null;
+  if (!install) return null;
   return Promise.resolve().then(() => {
     if (!character._sourceMotionDisposed) return install(character);
   }).catch(error => {
