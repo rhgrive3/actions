@@ -59,15 +59,24 @@ constructor and mount the model on it:
 ```js
 import { mountInkWaveModel } from './local-model/mount.mjs';
 const model = await mountInkWaveModel(actor, { THREE, BONE_INDEX, style: 'slick' });
-// model.unmount() before changing the actor's preset or graphics tier.
+// model.unmount() before replacing the actor's preset.
 ```
 
 The loader uses the game's Three.js instance and bone index map. The default
-is `length: 0.5, axisMm: 19`. The change is per actor and reversible. While mounted,
-it pins that local character to the hero tier. Use only in a local test:
+is `length: 0.5, axisMm: 19`. The change is per actor and reversible. Lobby and nearby gameplay are capped at the middle tier; far uses the original distance threshold. Use only in a local test:
 hair sway, every outfit, full match performance, and production deployment are
 not verified. Facial states and squid visibility follow the actor.
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python scripts/dev/reference-head-lab/test_stage_model_pack.py
 ```
+
+### Detail and material controls
+
+The mounted model defaults to `detailPolicy: 'medium'`: both the lobby and near
+match characters use the middle tier; distant characters automatically use the
+far tier. Use `detailPolicy: 'uncapped'` or `&detail=uncapped` in the local page
+only for comparison. The new pack's face normal, roughness, and AO maps are
+optional files, detected by the local page from its asset manifest. Use
+`&normal=0` or `&surface=0` to compare without those maps. All model data remains
+local; no production entry point uses these controls by default.
