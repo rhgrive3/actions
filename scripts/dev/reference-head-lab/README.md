@@ -94,3 +94,18 @@ For a previously staged **Octoling local pack**, replace only
 `local-octo/mount.mjs` beside its existing `boot.mjs` with the loader from this
 directory. The pack's original head, hair, mask and swim data are still
 required and are not in Git. The public game does not load the private pack.
+
+### All 24 archived hair patterns (private optional pack)
+
+`gallery.html` supports 16 Inkling and 8 Octoling slots from a private asset
+pack. Its UV0 atlases contain RGB pigment/detail and an alpha team-colour
+weight, not mesh opacity. This keeps one atlas per hairstyle and does not
+load a second stencil, normal or roughness image. Shaved meshes sample their
+existing UVs in the same atlas. The exact retail shader and animation are not
+claimed.
+
+Use `install-hair-pack.py <local-build>` from beside the downloaded pack's
+`local-hair/` directory. Serve the result on loopback and open
+`/hair-lab.html`; the optional `/hair-game.html` uses a persisted,
+species-scoped reference slot and falls back to a valid stock look.
+No public startup page or tracked game asset depends on the archive.

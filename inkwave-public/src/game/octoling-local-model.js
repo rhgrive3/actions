@@ -1,14 +1,30 @@
-// Optional local model installer; stock game never downloads the supplied archive.
-let mountOctoling = null;
-export function registerLocalOctolingHeadInstaller(install) {
-  if (typeof install !== 'function') throw new TypeError('Expected an Octoling head installer');
-  mountOctoling = install;
+// Optional local reference models. The stock game never downloads archives.
+const installers = new Map();
+
+export function registerLocalReferenceHeadInstaller(species, install) {
+  if (species !== 'inkling' && species !== 'octoling') throw new TypeError('Unknown local model species');
+  if (typeof install !== 'function') throw new TypeError('Expected a local head installer');
+  installers.set(species, install);
 }
+
+export function registerLocalOctolingHeadInstaller(install) {
+  registerLocalReferenceHeadInstaller('octoling', install);
+}
+
+export function hasLocalReferenceHair(style) {
+  if (!style || style.referenceHairSpecies !== style.species || typeof style.referenceHair !== 'string') return false;
+  if (style.referenceHairFallback !== undefined && style.referenceHairFallback !== style.hair) return false;
+  if (style.species === 'octoling') return /^00[0-7]$/.test(style.referenceHair);
+  return style.species === 'inkling' && /^0(?:0[0-9]|1[0-5])$/.test(style.referenceHair);
+}
+
+// Retain the Character startup hook's name for older overlays and built sites.
 export function beginLocalOctolingHead(character) {
-  if (character.style.species !== 'octoling' || !mountOctoling) return null;
+  const install = installers.get(character.style?.species);
+  if (!install || (character.style.species === 'inkling' && !hasLocalReferenceHair(character.style))) return null;
   return Promise.resolve().then(() => {
-    if (!character._sourceMotionDisposed) return mountOctoling(character);
+    if (!character._sourceMotionDisposed) return install(character);
   }).catch(error => {
-    if (!character._sourceMotionDisposed) console.warn('Could not load local Octoling head; keeping the game head.', error);
+    if (!character._sourceMotionDisposed) console.warn('Could not load local reference head; keeping the game head.', error);
   });
 }

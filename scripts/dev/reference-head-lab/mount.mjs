@@ -3,20 +3,20 @@ import {makeCharacterNeckFlareFit,mapCharacterNeckBuffer} from './character-neck
 export const MODEL_STYLES = Object.freeze({tide:'000',bob:'001',swoop:'003',twin:'004',knot:'006',slick:'007'});
 export const NATIVE_HAIR = Object.freeze({tide:0,slick:1,twin:2,bob:3,knot:6,swoop:7});
 const installed=new WeakSet();
-export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',length=0.5,axisMm=19,faceNormals=false,faceSurfaces=false,batch=true,detailPolicy='medium',octoling=false,slotOverride=null,assetRoot=new URL('./data/',import.meta.url)}={}){
+export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',length=0.5,axisMm=19,faceNormals=false,faceSurfaces=false,batch=true,detailPolicy='medium',octoling=false,slotOverride=null,packedHair=false,assetRoot=new URL('./data/',import.meta.url)}={}){
  if(!T?.Bone || !Number.isInteger(BONE_INDEX?.browL) || !Number.isInteger(BONE_INDEX?.browR) || !ch?.bones?.head || !ch?._applyFace || !ch.setLod)throw new TypeError('Pass INKWAVE Character, THREE, and BONE_INDEX');
  if(!['medium','uncapped'].includes(detailPolicy))throw new RangeError('Unsupported detail policy: '+detailPolicy);
- if(!octoling&&!Object.hasOwn(MODEL_STYLES,style))throw new RangeError('Unsupported model style: '+style);
+ if(!octoling&&slotOverride==null&&!Object.hasOwn(MODEL_STYLES,style))throw new RangeError('Unsupported model style: '+style);
  if(!Number.isFinite(length)||length<.42||length>1||!Number.isFinite(axisMm)||axisMm<0||axisMm>28)throw new RangeError('neck fit range');
  if(installed.has(ch))throw new Error('Unmount the previous local model first.');
- const slot=octoling?slotOverride:MODEL_STYLES[style];
- if(!/^(00[0-7])$/.test(slot??''))throw new RangeError('Invalid local hairstyle slot');
+ const slot=slotOverride??(octoling?null:MODEL_STYLES[style]);
+ if(!(octoling?/^00[0-7]$/:/^0(?:0[0-9]|1[0-5])$/).test(slot??''))throw new RangeError('Invalid local hairstyle slot');
  const root=new URL(assetRoot,import.meta.url),path=(p)=>new URL(p,root).href;
  const loader=new T.TextureLoader(),loadTexture=(p)=>loader.loadAsync(path(p));
  const read=async(p)=>{const r=await fetch(path(p));if(!r.ok)throw new Error('Model data unavailable: '+p);return r.json()};
  const hp='hair/'+slot+'/';
  const texNames=['face','eye-teal','lid-fold',...Array.from({length:6},(_,i)=>'lid'+i)].map(n=>n+'.png');
- const [face,hairData,textures]=await Promise.all([read('face.json'),read(hp+'mesh.json'),Promise.all([...texNames,hp+(octoling?'hair-albedo-original.png':slot==='007'?'hair-detail.png':'hair-color.png'),...(octoling?[hp+'hair-team-coverage.png']:[])].map(loadTexture))]);
+ const [face,hairData,textures]=await Promise.all([read('face.json'),read(hp+'mesh.json'),Promise.all([...texNames,hp+(packedHair?'hair-pattern.png':octoling?'hair-albedo-original.png':slot==='007'?'hair-detail.png':'hair-color.png'),...(octoling&&!packedHair?[hp+'hair-team-coverage.png']:[])].map(loadTexture))]);
  if(ch._sourceMotionDisposed){
   for(const t of textures)t.dispose();
   return null;
@@ -59,7 +59,7 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
  const teem=ch.u.uTeam.value;
  // A single dielectric specular lobe reads as smooth ink gloss without another
  // light pass, clearcoat lobe, or roughness/normal texture fetches.
- const hairMat=mat({color:slot==='007'&&!octoling?teem:0xffffff,map:hairMap,roughness:.29,metalness:0});
+ const hairMat=mat({color:!packedHair&&slot==='007'&&!octoling?teem:0xffffff,map:hairMap,roughness:.29,metalness:0});
  function applyHairGloss(m){
   const tint=octoling&&!!hairTeam;
   if(tint)hairTeam.colorSpace=T.NoColorSpace;
@@ -68,15 +68,29 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
   const lacquer=chunk?.includes(f0)?chunk.replace(f0,'material.specularColor = vec3( 0.065 );'):null;
   m.onBeforeCompile=shader=>{
    if(lacquer)shader.fragmentShader=shader.fragmentShader.replace('#include <lights_physical_fragment>',lacquer);
+   if(packedHair){
+    shader.uniforms.uPackedHairTeam={value:teem};
+    shader.fragmentShader=shader.fragmentShader
+      .replace('#include <common>','#include <common>\nuniform vec3 uPackedHairTeam;')
+      .replace('#include <map_fragment>', String.raw`#ifdef USE_MAP
+        vec4 iwHairInk = texture2D(map, vMapUv);
+        float iwHairValue = dot(iwHairInk.rgb, vec3(.2126,.7152,.0722));
+        vec3 iwInkPigment = uPackedHairTeam * clamp(.68 + .82 * iwHairValue, .68, 1.16);
+        diffuseColor.rgb *= mix(iwHairInk.rgb, iwInkPigment, iwHairInk.a);
+      #endif`);
+    return;
+   }
    if(!tint)return;
    shader.uniforms.uOctoHairTeam={value:teem};shader.uniforms.uOctoHairMask={value:hairTeam};
    shader.fragmentShader=shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uOctoHairTeam; uniform sampler2D uOctoHairMask;')
     .replace('#include <map_fragment>','#include <map_fragment>\ndiffuseColor.rgb=mix(diffuseColor.rgb,uOctoHairTeam,texture2D(uOctoHairMask,vMapUv).r);');
   };
-  m.customProgramCacheKey=()=>tint?'iw-hair-light-gloss-octo-v2':'iw-hair-light-gloss-ink-v2';
+  m.customProgramCacheKey=()=>packedHair?'iw-hair-packed-pattern-v1':tint?'iw-hair-light-gloss-octo-v2':'iw-hair-light-gloss-ink-v2';
  }
  applyHairGloss(hairMat);
  const subHair=mat({color:teem.clone().multiplyScalar(.68),roughness:.65,side:T.DoubleSide});
+ const shavedHair=packedHair?mat({map:hairMap,roughness:.61,side:T.DoubleSide}):subHair;
+ if(packedHair)applyHairGloss(shavedHair);
  const tooth=mat({color:0xeed7c4,roughness:.65,side:T.DoubleSide});
  const cavity=mat({color:0x5c2136,roughness:.84,side:T.DoubleSide});
  const rest=ch.rest.head,pivot=[0,1.215,.175],hs=.954,hy=.0103;
@@ -98,7 +112,7 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
    }
    continue;
   }
-  const material=m.mode==='lid'?lid:m.mode==='hair'?hairMat:(m.mode==='hairsub'||m.mode==='brow')?subHair:m.mode==='mouth'?(m.name.startsWith('Mouth')?cavity:tooth):tone;
+  const material=m.mode==='lid'?lid:m.mode==='hair'?hairMat:m.mode==='hairsub'?shavedHair:m.mode==='brow'?subHair:m.mode==='mouth'?(m.name.startsWith('Mouth')?cavity:tooth):tone;
   if(batch&&m.mode==='skin')skinParts.set(m.name,g);
   else{const o=new T.Mesh(g,material);o.name=m.name;group.add(o);}
   if(m.jaw?.length)faceMoves.push([g,g.attributes.position.array.slice(),m.jaw]);
@@ -198,7 +212,7 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
  const entries=new Map();
  entries.set(ch.lodSets[0],{neck:joint,skin:S,eyes,hair:h,cloth:C,snapshots});
  const farTone=mat({map:faceTex,roughness:.74,side:T.DoubleSide});
- const farHair=mat({map:hairMap,color:slot==='007'&&!octoling?teem:0xffffff,roughness:.43});
+ const farHair=mat({map:hairMap,color:!packedHair&&slot==='007'&&!octoling?teem:0xffffff,roughness:.43});
  applyHairGloss(farHair);
  const toned=group.children.filter(o=>o.material===tone);
  const haired=group.children.filter(o=>o.material===hairMat);
@@ -255,7 +269,7 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
   if(l!==prevL){lidMesh.visible=l!==0;lid.alphaMap=lids[l];lid.map=l>=3?lidFold:null;lid.color.set(l>=3?0xffffff:0xcc9274);lid.needsUpdate=true;prevL=l;}
   const gx=T.MathUtils.clamp((F.gazeX??0)*.17,-.104,.104),gy=T.MathUtils.clamp((F.gazeY??0)*.14,-.1,.1);
   for(const e of eyeMeshes)e.material.map.offset.set(-gx,gy);
-  if(slot==='007'&&!octoling){hairMat.color.copy(teem);farHair.color.copy(teem);}
+  if(!packedHair&&slot==='007'&&!octoling){hairMat.color.copy(teem);farHair.color.copy(teem);}
   const kid=ch.kid?.visible??(ch.form==='kid'||!ch.form);group.visible=kid;
   const LOD=ch.lod,chosen=entries.get(ch.lodSets[activeTier])?.neck??joint;
   for(const e of entries.values())if(e.neck)e.neck.visible=kid&&e.neck===chosen;
