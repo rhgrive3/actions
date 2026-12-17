@@ -1704,7 +1704,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   if (!brain || !actor) return null;
   const it = actor.intent;
   if (!it) return null;
-  if (actor.alive === false || !specialAllowsMain(actor) || actor.superJumpState || actor.climbing) {
+  if (actor.alive === false || !specialAllowsMain(actor) || actor.superJumpState || actor.s3?.squidSpawn || actor.climbing) {
     brain._coolerPickupPending = false;
     // p4fix F-m2-2 (review p4-pre-m2): _turfHoldKid is fully recomputed on
     // every normal paint tick, so drop any stale value here unconditionally.
@@ -2600,7 +2600,28 @@ export function botApplyRefillPuddle(brain, G, actor, dt, family, inkFrac, wantP
     return wantPitch;
   }
 
-  if (!(remaining < 1.5)) {
+  const minInk = botRefillPuddleMinInkFrac(actor.weapon, rawFamily);
+  if (actor.groundTeam === 2 && safeInk < minInk) {
+    brain._puddleHold = 0;
+    if (!(brain.path && brain.pi < brain.path.length) || remaining < 1.5) {
+      brain.repath = Math.min(Number.isFinite(brain.repath) ? brain.repath : 0.25, 0.25);
+    }
+    it.fire = false;
+    return wantPitch;
+  }
+  const hasFiniteTEarly = Number.isFinite(brain.t);
+  const lastShotTEarly = Number.isFinite(brain._puddleLastShotT) ? brain._puddleLastShotT : -9;
+  const waitingLandEarly = hasFiniteTEarly && brain.t > lastShotTEarly && (brain.t - lastShotTEarly) < REFILL_PUDDLE_WAIT_SEC;
+  const enemyInkFarPuddle = Boolean(
+    actor.groundTeam === 2 &&
+    !actor.ground?.grate &&
+    actor.grounded !== false &&
+    remaining >= 1.5 &&
+    safeInk >= minInk &&
+    (brain._puddleAttempts || 0) < REFILL_PUDDLE_MAX_ATTEMPTS &&
+    (!waitingLandEarly || (brain._puddleAttempts || 0) > 0)
+  );
+  if (!(remaining < 1.5) && !enemyInkFarPuddle) {
     brain._puddleHold = 0;
     return wantPitch;
   }
@@ -2622,8 +2643,9 @@ export function botApplyRefillPuddle(brain, G, actor, dt, family, inkFrac, wantP
     it.fire = false;
     return wantPitch;
   }
-
-  const minInk = botRefillPuddleMinInkFrac(actor.weapon, rawFamily);
+  if (enemyInkFarPuddle && move && typeof move.set === 'function') {
+    move.set(0, 0, 0);
+  }
   const aimedDown = !Number.isFinite(brain.aimPitch) || brain.aimPitch <= -0.65;
   const cd = Number.isFinite(wr?.cooldown) ? wr.cooldown : 0;
   const prevFire = !!actor._prevIntent?.fire;
@@ -2748,20 +2770,32 @@ export function botApplyFootPaint(brain, a, it, dt, family, brella, inkFrac, ene
     cs?.melee
   );
 
-  const canClearFeet = !!(
+  const commonFootGuards = !!(
     a.grounded &&
     a.groundTeam === 2 &&
-    brain.mode !== 'retreat' &&
-    brain.mode !== 'refill' &&
-    !enemyVisible &&
+    !a.ground?.grate &&
     !a.specialActive &&
     !a.superJumpState &&
     !a.s3?.squidSpawn &&
     !a.climbing &&
     !subCommitted &&
     !hasRounds &&
-    !externalWeaponBusy &&
-    inkFrac > 0.18
+    !externalWeaponBusy
+  );
+  const isRetreatEscape = !!(
+    commonFootGuards &&
+    brain.mode === 'retreat' &&
+    !runner?.rolling &&
+    !a._s3BotFormIntentBypass &&
+    inkFrac >= botRefillPuddleMinInkFrac(a.weapon, botRawWeaponFamily(a.weapon, family))
+  );
+  const canClearFeet = !!(
+    isRetreatEscape ||
+    (commonFootGuards &&
+      brain.mode !== 'retreat' &&
+      brain.mode !== 'refill' &&
+      !enemyVisible &&
+      inkFrac > 0.18)
   );
 
   if (!canClearFeet) {
@@ -2771,9 +2805,11 @@ export function botApplyFootPaint(brain, a, it, dt, family, brella, inkFrac, ene
   if (brain._footPaintCooldown > 0) return null;
 
   brain._footPaintTime = (brain._footPaintTime || 0) + dt;
-  if (brain._footPaintTime > 1.5) {
+  const maxFootPaintTime = isRetreatEscape ? 0.55 : 1.5;
+  if (brain._footPaintTime > maxFootPaintTime) {
     brain._footPaintTime = 0;
-    brain._footPaintCooldown = 2;
+    brain._footPaintCooldown = isRetreatEscape ? 1.2 : 2;
+    if (isRetreatEscape && runner?.charging) it.fire = false;
     return null;
   }
 
@@ -2807,7 +2843,7 @@ export function botApplyFootPaint(brain, a, it, dt, family, brella, inkFrac, ene
   _footPaintAimOut.wantYaw = (wantMove && move && Number.isFinite(move.x) && Number.isFinite(move.z))
     ? Math.atan2(move.x, move.z)
     : (Number.isFinite(a.yaw) ? a.yaw : wantYaw);
-  _footPaintAimOut.wantPitch = -0.42;
+  _footPaintAimOut.wantPitch = isRetreatEscape ? -0.58 : -0.42;
   return _footPaintAimOut;
 }
 

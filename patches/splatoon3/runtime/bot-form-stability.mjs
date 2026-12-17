@@ -61,7 +61,7 @@ export function stabilizeBotForm(actor, dt, traversal = false, G = null) {
   const want = !!it.squid;
   const s = actor._s3BotForm || (actor._s3BotForm = { squid: want, t: Infinity });
   s.t += Number.isFinite(dt) && dt > 0 ? dt : 0;
-  if (!actor.alive || actor.superJumpState || !specialAllowsMain(actor) || actor.climbing || traversal) {
+  if (!actor.alive || actor.superJumpState || actor.s3?.squidSpawn || !specialAllowsMain(actor) || actor.climbing || traversal) {
     s.squid = want; s.t = Infinity; return;
   }
   // Releasing a held sub with squid is a deliberate cancel, not travel.

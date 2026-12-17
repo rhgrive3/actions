@@ -33,6 +33,7 @@ import {
   isSafeRetreatCover,
   selectTacticalRetreatCandidates,
   clampCombatMoveClearance,
+  steerCombatAvoidHazards,
 } from './bot-cover-terrain.mjs';
 
 const _aimOut = { wantYaw: 0, wantPitch: 0 };
@@ -83,6 +84,8 @@ export function botCoverResetSteerState(brain, preserveCooldowns = true) {
       !brain._ledgeSafeValid &&
       !brain._coverBomb &&
       !brain._lobAimWaitT &&
+      !brain._combatHazardActive &&
+      !(brain._combatHazardCd > 0) &&
       Number.isNaN(brain._terrainAnchorY)
     ) {
       return;
@@ -95,6 +98,12 @@ export function botCoverResetSteerState(brain, preserveCooldowns = true) {
   brain._ledgeSafeValid = false;
   cancelCoverBombHold(brain, brain.a, brain.a?.intent);
   brain._lobAimWaitT = 0;
+  brain._combatHazardCd = 0;
+  brain._combatHazardActive = false;
+  brain._combatHazardDx = 0;
+  brain._combatHazardDz = 0;
+  brain._combatHazardInX = 0;
+  brain._combatHazardInZ = 0;
 }
 
 /**
@@ -143,6 +152,12 @@ export function botCoverReset(brain) {
   brain._lobChargeHoldT = 0;
   brain._coverTargetRef = null;
   brain._coverClearanceTick = -1;
+  brain._combatHazardCd = 0;
+  brain._combatHazardActive = false;
+  brain._combatHazardDx = 0;
+  brain._combatHazardDz = 0;
+  brain._combatHazardInX = 0;
+  brain._combatHazardInZ = 0;
   brain._coverLastX = NaN;
   brain._coverLastZ = NaN;
   brain._coverStepDist = 0;
@@ -306,7 +321,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   );
   let liveClipChecked = false;
   let liveClipBlocked = false;
-  if (enPerception && isDirectNonLob && !isChargingHold && !isBrellaCanopy && it.fire) {
+  if (enPerception && isDirectNonLob && !isChargingHold && !isBrellaCanopy && !brain._footPaint && it.fire) {
     liveClipChecked = true;
     if ((!profile.isShortStringer && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false)) {
       liveClipBlocked = true;
@@ -347,6 +362,9 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
     evaluateElevationPosture(brain, G, actor, snap, move, dist, effRange, dt, isTowerRider, Boolean(isRanked), brain._rankedAction || null, profile?.family);
   } else {
     brain._terrainHoldHighGround = false;
+  }
+  if (enTerrain && brain.mode === 'fight' && !isTowerRider && !brain._terrainHoldHighGround && !isObjectiveCarrier) {
+    steerCombatAvoidHazards(brain, G, actor, snap, move, dt, isTowerRider, profile?.family);
   }
 
   // Reject a blocked lob only when the ballistic check cannot find a legal arc.
@@ -444,7 +462,7 @@ export function botCoverPostCombat(brain, G, actor, dt, move, it, wantYaw, wantP
   }
 
   // 6. Post-cover final direct-fire wall-clip guard (reuse step 1b pass result when unchanged)
-  if (enPerception && isDirectNonLob && !isChargingHold && !isPreChargeHide && !isBrellaCanopy && it.fire) {
+  if (enPerception && isDirectNonLob && !isChargingHold && !isPreChargeHide && !isBrellaCanopy && !brain._footPaint && it.fire) {
     if (!liveClipChecked) {
       if ((!profile.isShortStringer && !snap.visible) || checkLiveMuzzleWallClip(G, actor, brain, actor.weapon, dist, snap, false)) {
         it.fire = false;
