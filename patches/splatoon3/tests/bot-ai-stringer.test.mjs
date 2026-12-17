@@ -795,7 +795,7 @@ test('W4 LACT-450 & Wellstring V: suppress forced hit-jump (dodgeCd >= 0.25), un
   assert.ok(wellBrain.dodgeCd >= 0.25, 'suppresses forced hit-jump on Wellstring V');
   assert.ok(Math.abs(Math.hypot(wellMove.x, wellMove.z) - 0.72) < 0.02, `expected 0.72 scale, got ${Math.hypot(wellMove.x, wellMove.z)}`);
 
-  // 3. Tri-Stringer (normal) remains completely untouched
+  // 3. Tri-Stringer (normal) also suppresses forced hit-jump to prevent air charge penalty & unintended vertical tilt
   const triBrain = { react: 0, strafeS: 0.4, dodgeCd: 0, target: { form: 'human' } };
   const triActor = {
     id: 44,
@@ -810,7 +810,7 @@ test('W4 LACT-450 & Wellstring V: suppress forced hit-jump (dodgeCd >= 0.25), un
     enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
     idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
   });
-  assert.equal(triBrain.dodgeCd, 0, 'Tri-Stringer dodgeCd remains untouched');
+  assert.ok(triBrain.dodgeCd >= 0.25, 'suppresses forced hit-jump on Tri-Stringer');
 });
 
 test('W4 Wellstring V: point-blank uncharged burst (<5.5m), extended 1st-ring band (13.5..15.8m), capped 2nd-ring arc pitch, physical lead, and proactive cover lob', () => {

@@ -161,6 +161,9 @@ export function botNextHitReady(actor, fam, dist = NaN, brain = null) {
     // release over those inputs (largest closing-speed cut, noise -1). The cluster band (< 13.5 m) keeps
     // the measured min(0.5, cluster) rule. Direct-lane Tri-Stringer below
     // uses its own exact release policy (including its close-range tap).
+    if (triStringerDirectLane(brain, actor, dist) && dist <= 8.5 && (wr.cooldown || 0) <= READY_COOLDOWN_SEC) {
+      return true;
+    }
     if (!(wr.charging)) return false;
     const charge = wr.charge || 0;
     if (triStringerDirectLane(brain, actor, dist)) return charge >= stringerCombatReleaseCharge(brain, actor, dist, 'normal');

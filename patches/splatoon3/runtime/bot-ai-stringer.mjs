@@ -839,8 +839,8 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     const prevPhase = finite(brain._stringerPhase, 0);
     brain._stringerJumpCd = Math.max(0, prevJumpCd - stepDt);
     brain._stringerPhase = (prevPhase + stepDt) % TWO_PI_10;
-    // Suppress common bots.js:314 forced hit-jump on LACT-450 & Wellstring V (prevents air charge penalty & forced vertical tilt)
-    if (archetype === 'short' || archetype === 'explosion') {
+    // Suppress common bots.js:314 forced hit-jump on Stringers (prevents air charge penalty & forced vertical tilt)
+    if (archetype === 'short' || archetype === 'explosion' || archetype === 'normal') {
       brain.dodgeCd = Math.max(finite(brain.dodgeCd, 0), 0.25);
     }
   }
