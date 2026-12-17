@@ -532,6 +532,14 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
     };
     run(() => {
       if (job.req.locker === true) {
+        // The appearance preference can change while this job waits for idle.
+        // Never draw a different appearance under the previous cache key.
+        if (this._lockerPortraitKey && !job.key.startsWith(this._lockerPortraitKey(job.req) + '|')) {
+          this._portraitJob = null;
+          clearPortraitPointers(this);
+          finish(null);
+          return;
+        }
         // Mounted pack hair is requested during construction. Recycling a prepared native
         // Character leaves its first external hair/eyes attached to later option tiles.
         character = new this.CharacterClass({

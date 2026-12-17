@@ -28,12 +28,15 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
  const [faceTex,eyeTex,lidFold,...others]=textures,lids=others.slice(0,6),[hairMap,hairTeam]=others.slice(6);
  for(const t of [faceTex,eyeTex,lidFold,hairMap])t.colorSpace=T.SRGBColorSpace;
  textures.forEach(t=>{t.anisotropy=4;});
- const priorForce=ch.lod?.force??-1,priorTier=ch.lod?.tier??1;
- ch.setLod('hero');
- const S=ch.meshes.skin,eyes=ch.meshes.eyes,h=ch.meshes.hair,C=ch.meshes.cloth;
+ const priorForce=ch.lod.force,priorTier=ch.lod.tier;
+ // Prepare the hero tier without overriding the actor's current LOD or fade.
+ const {skin:S,eyes,hair:h,cloth:C}=ch._tierSet(0).meshes;
  const snapshots=[S,eyes,h,C].map(o=>[o,o.geometry,o.visible]);
  const group=new T.Group();group.name='INKWAVE local model '+style;
  const ownedGeo=new Set(),ownedMat=new Set(),ownedTex=new Set(textures);
+ const release=()=>{ownedGeo.forEach(g=>g.dispose());ownedMat.forEach(m=>m.dispose());ownedTex.forEach(t=>t.dispose());};
+ let rollback=null;
+ try{
  const mat=(options)=>{const m=new T.MeshStandardMaterial(options);ownedMat.add(m);return m;};
  const tone=mat({map:faceTex,roughness:.71,side:T.DoubleSide});
  function setFaceNormalStrength(strength){
@@ -295,7 +298,6 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
  }
  const sg=fittedSkin(S.geometry);form(cg,'collar');
  const brows=fittedNativeHair(h.geometry,'hero');
- S.geometry=sg;h.geometry=brows;C.geometry=cg;eyes.visible=false;ch.bones.head.add(group);
  const lidMesh=group.getObjectByName('Eyelids_Model__M_Eyelids');
  const originalApply=ch._applyFace,originalUpdateLOD=ch._updateLod,originalDispose=ch.dispose,
    originalSetTier=ch._setTier,originalStartFade=ch._startFade;
@@ -314,10 +316,11 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
   if(!e){
    const {skin,eyes,hair,cloth}=TIER.meshes;
    const saved=[skin,eyes,hair,cloth].map(o=>[o,o.geometry,o.visible]);
-   skin.geometry=fittedSkin(skin.geometry);
-   const g=clone(cloth.geometry);form(g,'collar');cloth.geometry=g;
-   hair.geometry=hatId>=1&&hatId<=3?fittedNativeHair(hair.geometry,['hero','game','far'][i]):brows;
+   const skinGeo=fittedSkin(skin.geometry),clothGeo=clone(cloth.geometry);
+   form(clothGeo,'collar');
+   const hairGeo=hatId>=1&&hatId<=3?fittedNativeHair(hair.geometry,['hero','game','far'][i]):brows;
    e={eyes,snapshots:saved};entries.set(TIER,e);
+   skin.geometry=skinGeo;cloth.geometry=clothGeo;hair.geometry=hairGeo;
   }
   e.eyes.visible=false;
   return e;
@@ -360,7 +363,19 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
   else{for(const o of group.children)if(o.material===tooth)o.visible=true;}
 
  }
- ch._applyFace=function(...a){const r=originalApply.apply(this,a);sync();return r};
+ let initializing=true;
+ function refresh(syncTier){
+  if(detached)return;
+  try{if(syncTier)retier();sync();}
+  catch(error){
+   if(initializing)throw error;
+   unmount();
+   console.warn('[INKWAVE local model] restored the stock model after an incompatible LOD',error);
+  }
+ }
+ rollback=unmount;
+ S.geometry=sg;h.geometry=brows;C.geometry=cg;eyes.visible=false;ch.bones.head.add(group);
+ ch._applyFace=function(...a){const r=originalApply.apply(this,a);refresh(false);return r};
  // Let INKWAVE choose its normal camera-dependent level and fade.
  const capTier=t=>detailPolicy==='medium'&&!ch._lockerPreview&&t===0?1:t;
  ch._setTier=function(t){
@@ -369,18 +384,18 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
   // The game requests hero repeatedly in menus/close combat. Avoid rebuilding
   // visibility/materials when that request caps to the already active game tier.
   if(resolved!==t&&ch.lod.tier===resolved&&ch.lod.to<0&&ch.meshes===ch.lodSets[resolved]?.meshes)return;
-  const result=originalSetTier.call(this,resolved);retier();sync();return result;
+  const result=originalSetTier.call(this,resolved);refresh(true);return result;
  };
  ch._startFade=function(t){
   const resolved=capTier(t);
   if(resolved===ch.lod.tier)return;
-  const result=originalStartFade.call(this,resolved);retier();sync();return result;
+  const result=originalStartFade.call(this,resolved);refresh(true);return result;
  };
- ch._updateLod=function(...a){const r=originalUpdateLOD.apply(this,a);retier();sync();return r};
+ ch._updateLod=function(...a){const r=originalUpdateLOD.apply(this,a);refresh(true);return r};
  function unmount(){
   if(detached)return;detached=true;installed.delete(ch);ch._applyFace=originalApply;ch._updateLod=originalUpdateLOD;ch._setTier=originalSetTier;ch._startFade=originalStartFade;ch.dispose=originalDispose;
   group.removeFromParent();for(const e of entries.values())for(const [o,g,v] of e.snapshots){o.geometry=g;o.visible=v;}entries.clear();
-  ownedGeo.forEach(g=>g.dispose());ownedMat.forEach(m=>m.dispose());ownedTex.forEach(t=>t.dispose());
+  release();
   ch.setLod(priorForce>=0?priorForce:priorTier);if(priorForce<0)ch.setLod(null);
  }
  ch.dispose=function(...args){unmount();return originalDispose.apply(this,args)};
@@ -389,6 +404,11 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
   ch.setLod(null);
   if(detailPolicy==='medium'&&!ch._lockerPreview&&ch.lod.tier===0)ch._setTier(1);
  }
- retier();sync();
- return Object.freeze({style,slot,group,neck:S,head:ch.bones.head,update:sync,unmount,setFaceNormalStrength,setFaceSurfaceMaps,readState:()=>({mouth:prevM,lid:prevL,visible:group.visible,detailPolicy,tier:ch.lodTier,lightweight:lite})});
+ refresh(true);initializing=false;
+ // The fitted neck is part of the same native skin draw; there is no separate neck mesh.
+ return Object.freeze({style,slot,group,get bodySkin(){return detached?null:ch.meshes.skin;},head:ch.bones.head,update:()=>refresh(false),unmount,setFaceNormalStrength,setFaceSurfaceMaps,readState:()=>({mouth:prevM,lid:prevL,visible:!detached&&group.visible,detailPolicy,tier:ch.lodTier,lightweight:lite})});
+ }catch(error){
+  if(rollback)rollback();else release();
+  throw error;
+ }
 }

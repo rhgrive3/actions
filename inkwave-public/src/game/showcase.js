@@ -1,3 +1,4 @@
+import { selectedWeaponAppearance } from '../../patches/splatoon3/runtime/weapon-appearance.mjs';
 // Showcase stage: a studio-lit overlay scene drawn on top of the live arena for the loadout screen (one squidkid on an
 // ink-dipped pedestal) and the results screen (your team on a tiered ink podium with confetti + ink bursts, or a cool
 // drizzle on defeat).
@@ -2855,8 +2856,12 @@ export class Showcase {
   // Studio portraits for menu tiles: the kid is posed in this same scene (same lights → the character shaders are already
   // compiled, and portraits match the pedestal look), rendered into a small MSAA HDR target, tone mapped + sRGB encoded
   // by a resolve pass (straight alpha, transparent background) and read back into a 2D canvas. One per frame; cached.
+  _lockerPortraitKey(req) {
+    return 'locker:' + selectedWeaponAppearance(req.weapon || 'shooter');
+  }
+
   portrait(req, cb) {
-    const key = [req.locker === true ? 'locker' : '', req.kind || 'head', req.size | 0 || 128, '#' + this._c2.set(req.color || this.color).getHexString(), req.weapon || '',
+    const key = [req.locker === true ? this._lockerPortraitKey(req) : '', req.kind || 'head', req.size | 0 || 128, '#' + this._c2.set(req.color || this.color).getHexString(), req.weapon || '',
       ...Object.keys(req.style || {}).sort().map((k) => `${k}:${req.style[k]}`)].join('|');
     const hit = this._pcache.get(key);
     if (hit) { cb(copyCanvas(hit)); return null; }

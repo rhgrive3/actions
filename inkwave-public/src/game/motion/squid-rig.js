@@ -21,6 +21,8 @@ function octopusLimbWeights(pos,i,bounds,id,indices,weights) {
  const depth=clamp((join-y)/(join-bounds.min.y),0,1);
  const halfWidth=Math.max(Math.abs(bounds.min.x),Math.abs(bounds.max.x),1e-8);
  const lane=clamp((x/halfWidth+1)*2.5,0,5);
+ // Adjacent chains blend between their centers. At the outermost right/left
+ // center across is exactly 0/1, so only that arm has nonzero limb weight.
  const a=Math.min(4,Math.floor(lane)),across=lane-a;
  const at=i*4;
  if(depth<=.2){
@@ -51,16 +53,23 @@ export class SourceSquidRig {
   this.root=new THREE.Group();this.root.name='source-squid-rig';sq.pivot.add(this.root);this.root.add(...this.bones);
   this.root.updateWorldMatrix(true,true);
   const inverse=this.bones.map(b=>b.matrix.clone().invert());this.skeleton=new THREE.Skeleton(this.bones,inverse);
-  this.rawGeometry={};
+  // Stock raw geometries are shared, not owned by this rig. Track the
+  // latest binding so removing source motion does not roll back the LOD.
+  this.rawLodGeometry={};
   this.ownedMeshes=[];this.oldMeshes={};this.geometries=new Set();this.v=new THREE.Vector3();this.n=new THREE.Vector3();this.q=new THREE.Quaternion();this.m=new THREE.Matrix4();
   for(const name of ['body','ghost','dark']){
+   // The Octopus' dark mesh is a pupil layer, not the squid's skinned mask.
+   // Keep it as a regular Mesh so the native blink's local scale takes effect.
+   if(this.octopus&&name==='dark')continue;
    const old=sq[name];this.oldMeshes[name]=old;
-   this.rawGeometry[name]=old.geometry;const geo=this.skinGeometry(old.geometry,name);
+   this.rawLodGeometry[name]=old.geometry;const geo=this.skinGeometry(old.geometry,name);
    const mesh=new THREE.SkinnedMesh(geo,old.material);mesh.name=old.name;mesh.castShadow=old.castShadow;mesh.receiveShadow=old.receiveShadow;mesh.renderOrder=old.renderOrder;mesh.visible=old.visible;mesh.frustumCulled=false;
    mesh.bind(this.skeleton,new THREE.Matrix4());sq.pivot.remove(old);sq.pivot.add(mesh);sq[name]=mesh;this.ownedMeshes.push(mesh);
   }
   // Eyes use the existing facial shader, whose bone-index contract belongs to the human rig: CPU skin only these.
   this.eyeVariants=new Map();this.eyeOriginal=sq.eyes.geometry;this.setEyeGeometry(this.eyeOriginal);
+  this.pupilVariants=new Map();
+  if(this.octopus)this.setPupilGeometry(sq.dark.geometry);
   this.eyeDeform=[new THREE.Matrix4(),new THREE.Matrix4()];
   this.matrices=bank.bones.map(()=>new THREE.Matrix4());this.inverse=inverse;
  }
@@ -73,9 +82,6 @@ export class SourceSquidRig {
   for(let i=0;i<n;i++){
    let a,b,t;
    if(this.octopus&&kind==='body'&&octopusLimbWeights(pos,i,g.boundingBox,id,indices,weights))continue;
-   if(this.octopus&&kind==='dark'){
-    indices[i*4]=id(pos.getX(i)>=0?'Sqd_eye_L':'Sqd_eye_R');weights[i*4]=1;continue;
-   }
    if(key==='dark'){a=id('Sqd_head0');b=id('Sqd_forehead');t=clamp((pos.getY(i)-0.04)/0.16,0,0.5);}
    else if((ex?.getX(i)||0)<0.5){
     const y=pos.getY(i),[first,middle,last]=headY;
@@ -100,23 +106,46 @@ export class SourceSquidRig {
   this.eyeOriginal=original;
   this.eyeGeometry=data.geometry;this.eyeBase=data.base;this.eyeNormals=data.normals;this.character.squid.eyes.geometry=this.eyeGeometry;
  }
+ setPupilGeometry(original){
+  if(original===this.pupilData?.geometry)return;
+  this.pupilOriginal=original;
+  this.pupilData=null;
+  // The optional archive draws its pupils with the eye texture and does not
+  // have a separate pupil mesh.
+  if(!original.attributes.position.count)return;
+  let data=this.pupilVariants.get(original);
+  if(!data){
+   const geometry=original.clone();
+   data={geometry,base:original.attributes.position.array.slice(),normals:original.attributes.normal.array.slice()};
+   this.pupilVariants.set(original,data);this.geometries.add(geometry);
+  }
+  this.pupilData=data;this.character.squid.dark.geometry=data.geometry;
+ }
  refreshGeometry(){
   const sq=this.character.squid;
   for(const name of ['body','ghost','dark'])if(!sq[name].geometry.attributes.skinIndex){
-   this.rawGeometry[name]=sq[name].geometry;sq[name].geometry=this.skinGeometry(sq[name].geometry,name);
+   if(this.octopus&&name==='dark')continue;
+   this.rawLodGeometry[name]=sq[name].geometry;sq[name].geometry=this.skinGeometry(sq[name].geometry,name);
   }
-  this.setEyeGeometry(sq.eyes.geometry);if(this.matrices)this.deformEyes();
+  this.setEyeGeometry(sq.eyes.geometry);
+  if(this.octopus)this.setPupilGeometry(sq.dark.geometry);
+  if(this.matrices)this.deformEyes();
  }
  deformEyes(){
   this.eyeNormalMatrices ||= [new THREE.Matrix3(),new THREE.Matrix3()];
   for(let i=0;i<2;i++){this.eyeDeform[i].copy(this.matrices[this.index[i?'Sqd_eye_R':'Sqd_eye_L']]);this.eyeNormalMatrices[i].getNormalMatrix(this.eyeDeform[i]);}
-  const p=this.eyeGeometry.attributes.position,n=this.eyeGeometry.attributes.normal;
+  this.deformEyeLayer(this.eyeGeometry,this.eyeBase,this.eyeNormals);
+  const pupil=this.pupilData;
+  if(pupil)this.deformEyeLayer(pupil.geometry,pupil.base,pupil.normals);
+ }
+ deformEyeLayer(geometry,base,normals){
+  const p=geometry.attributes.position,n=geometry.attributes.normal;
   for(let i=0;i<p.count;i++){
-   const j=i*3,side=this.eyeBase[j]>=0?0:1,m=this.eyeDeform[side];
-   this.v.fromArray(this.eyeBase,j).applyMatrix4(m);p.setXYZ(i,this.v.x,this.v.y,this.v.z);
-   this.n.fromArray(this.eyeNormals,j).applyMatrix3(this.eyeNormalMatrices[side]).normalize();n.setXYZ(i,this.n.x,this.n.y,this.n.z);
+   const j=i*3,side=base[j]>=0?0:1,m=this.eyeDeform[side];
+   this.v.fromArray(base,j).applyMatrix4(m);p.setXYZ(i,this.v.x,this.v.y,this.v.z);
+   this.n.fromArray(normals,j).applyMatrix3(this.eyeNormalMatrices[side]).normalize();n.setXYZ(i,this.n.x,this.n.y,this.n.z);
   }
-  p.needsUpdate=true;n.needsUpdate=true;this.eyeGeometry.computeBoundingSphere();
+  p.needsUpdate=true;n.needsUpdate=true;geometry.computeBoundingSphere();
  }
  resetDeformation(){
   for(let i=0;i<this.bones.length;i++){this.bones[i].matrix.multiplyMatrices(this.map,this.bank.rest.world[i]);this.bones[i].matrixWorldNeedsUpdate=true;this.matrices[i].identity();}
@@ -145,7 +174,9 @@ export class SourceSquidRig {
  dispose(){
   if(this.disposed)return;this.disposed=true;
   const sq=this.character.squid;
-  for(const [name,old]of Object.entries(this.oldMeshes)){sq.pivot.remove(sq[name]);old.geometry=this.rawGeometry[name];sq.pivot.add(old);sq[name]=old;}
-  sq.eyes.geometry=this.eyeOriginal;sq.pivot.remove(this.root);this.skeleton.dispose();for(const g of this.geometries)g.dispose();
+  for(const [name,old]of Object.entries(this.oldMeshes)){sq.pivot.remove(sq[name]);old.geometry=this.rawLodGeometry[name];sq.pivot.add(old);sq[name]=old;}
+  sq.eyes.geometry=this.eyeOriginal;
+  if(this.octopus)sq.dark.geometry=this.pupilOriginal;
+  sq.pivot.remove(this.root);this.skeleton.dispose();for(const g of this.geometries)g.dispose();
  }
 }
