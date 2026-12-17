@@ -1053,7 +1053,7 @@ nativeDisplay.optimizationAdmitted=nativeRenderOptimizationAdmitted;
 nativeDisplay.create=(data,textures,quality,options)=>consumeNativeWorkAsync(nativeDisplaySteps(data,textures,quality,options),options);
 function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
  let liveTextures=textures;
- const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],cache=new Map();group.name='native-source-display';
+ const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],bgShadowMeshes=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
  const aliasOpaque=optimization||quality==='low';
  const baseMinCullTris=quality==='low'?2048:512;
@@ -1161,7 +1161,8 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    }
    const subTexelCaster=Number.isFinite(objSphere.radius)&&objSphere.radius<0.025;
    const castShadow=o.collidable&&!subTexelCaster;
-   const receiveShadow=!(o.background&&(quality==='low'||isOutsideAllShadowFrustums(shadowFrustums,objBox,objSphere)));
+   const bgInFrustum=!!o.background&&!isOutsideAllShadowFrustums(shadowFrustums,objBox,objSphere);
+   const receiveShadow=!(o.background&&(quality==='low'||!bgInFrustum));
    const cell=optimization?`${Math.floor(objSphere.center.x/32)},${Math.floor(objSphere.center.y/32)},${Math.floor(objSphere.center.z/32)}`:'';
    const batchKey=`${materialKey(o.material)}\u0000${castShadow?1:0}\u0000${receiveShadow?1:0}\u0000${alpha?1:0}${optimization?'\u0000'+cell:''}`;
    let batch=activeBatches.get(batchKey);
@@ -1170,7 +1171,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
     activeBatches.set(batchKey,batch);
     slots.push({type:'batch',batch});
    }
-   batch.items.push({o,vb,ib:allIndices,objBox,objSphere});
+   batch.items.push({o,vb,ib:allIndices,objBox,objSphere,bgInFrustum});
    batch.vc+=o.vc;batch.ic+=o.ic;
    continue;
   }
@@ -1208,7 +1209,9 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
   mesh.castShadow=o.collidable&&!glass&&!alpha&&!subTexelCaster;
   // After the opaque stage it hugs, before the transparent ink overlay.
   if(underlay)mesh.renderOrder=1;
-  mesh.receiveShadow=glass?false:(o.background?(quality!=='low'&&!isOutsideAllShadowFrustums(shadowFrustums,g.boundingBox,sphere)):true);
+  const bgInFrustum=!glass&&!!o.background&&!isOutsideAllShadowFrustums(shadowFrustums,g.boundingBox,sphere);
+  mesh.receiveShadow=glass?false:(o.background?(quality!=='low'&&bgInFrustum):true);
+  if(bgInFrustum)bgShadowMeshes.push(mesh);
   if(optimization)yield* compact(g,!underMask);
   else yield* optimizeIndex(g,!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated);
   const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
@@ -1256,6 +1259,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    mesh.name=o.name;
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
+   if(batch.items[0].bgInFrustum)bgShadowMeshes.push(mesh);
    if(optimization)yield* compact(g);else yield* optimizeIndex(g,true);
    const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
    const culler=yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion);
@@ -1292,6 +1296,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    mesh.name=batch.items[0].o.name;
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
+   if(batch.items.every(item=>item.bgInFrustum))bgShadowMeshes.push(mesh);
    if(optimization)yield* compact(g);else yield* optimizeIndex(g,true);
    const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
    const culler=yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion);
@@ -1306,6 +1311,8 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
  if(occlusion)yield* installNativeOcclusion(group,metrics);
  completed=true;
  return {group,optimizationMetrics:optimization?optimizationMetrics:null,currentTextures(){return liveTextures;},updateTextures(next,quality){
+  const bgReceive=quality!=='low';
+  for(const mesh of bgShadowMeshes)mesh.receiveShadow=bgReceive;
   for(const [name,{mat,channels,syncChannelProgram,setLowMode,source}] of cache){const src=m.materials[source??name]||{},map=next.get(src.albedo)||null,alpha=next.get(src.maps?.opacity)||null,
    normal=quality==='high'?(next.get(src.maps?.normal)||null):null,rough=quality==='high'?(next.get(src.maps?.roughness)||null):null,emissive=quality==='high'?(next.get(src.maps?.emissive)||null):null;
    const changed=mat.map!==map||mat.alphaMap!==alpha||mat.normalMap!==normal||mat.roughnessMap!==rough||mat.emissiveMap!==emissive;

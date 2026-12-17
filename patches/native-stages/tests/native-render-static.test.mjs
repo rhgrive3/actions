@@ -555,6 +555,11 @@ test('low quality disables receiveShadow on background meshes while keeping high
  assert.equal(high.display.group.children.find(c=>c.name==='fg0').receiveShadow,true);
  assert.equal(low.display.group.children.find(c=>c.name==='bg0').receiveShadow,false);
  assert.equal(low.display.group.children.find(c=>c.name==='fg0').receiveShadow,true);
+ // In-place updateTextures (browser-converted stages) also toggles background receiveShadow
+ low.display.updateTextures(new Map(),'high');
+ assert.equal(low.display.group.children.find(c=>c.name==='bg0').receiveShadow,true);
+ low.display.updateTextures(new Map(),'low');
+ assert.equal(low.display.group.children.find(c=>c.name==='bg0').receiveShadow,false);
  high.display.dispose();
  low.display.dispose();
 });
