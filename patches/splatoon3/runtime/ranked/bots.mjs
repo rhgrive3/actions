@@ -1704,6 +1704,8 @@ export function installRankedBots(api = {}) {
       );
       const preRetreatExitHp = Math.min(0.72, Math.max(preRetreatHp + 0.26, 0.60));
       const preHasPath = Boolean(this.path && this.pi < this.path.length);
+      // An active escape route cannot simultaneously own stationary cover.
+      if (preHasPath && this._retreatHoldingCover) this._retreatHoldingCover = false;
       const preHoldingCover = !preHasPath && botCoverHoldingSafeRetreat(this, G, actor);
       const preCanRetreat = !carrier && !preObjLocked
         && (!Number.isFinite(actor.hp) || (preHpFrac < preRetreatExitHp && this.retreatT > 0 && (
@@ -1845,6 +1847,7 @@ export function installRankedBots(api = {}) {
     const retreatExitHp = Math.min(0.72, Math.max(retreatHp + 0.26, 0.60));
     const activeRetreatHp = prevModeBeforeUpdate === 'retreat' ? retreatExitHp : retreatHp;
     const hasRetreatPath = Boolean(this.path && this.pi < this.path.length);
+    if (hasRetreatPath && this._retreatHoldingCover) this._retreatHoldingCover = false;
     const holdingSafeCover = !hasRetreatPath && botCoverHoldingSafeRetreat(this, G, actor);
     const retreating = !carrier && !objectiveLocked && !clamThrowReachable && this.mode === 'retreat'
       && (!Number.isFinite(actor.hp) || (hpFrac < activeRetreatHp && this.retreatT > 0 && (

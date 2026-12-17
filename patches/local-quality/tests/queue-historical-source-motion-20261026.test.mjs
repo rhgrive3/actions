@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {adaptDualiesStanceSpread} from '../../splatoon3/dualies-stance-spread-adapter.mjs';
 import {reverseReviewedMotionEpoch} from './reviewed-motion-epoch.mjs';
 import {reverseReviewedRenderQueueOwner,restoreReviewedFirefightBudgetSourceController,adoptReviewedFirefightBudgetSourceController} from './reviewed-render-queue-owner.mjs';
 import assert from 'node:assert/strict';
@@ -160,15 +161,33 @@ test('pinned source-controller reconstructs the walk owner and historical queue 
  assert.throws(()=>adaptHistoricalSourceMotion20261026(REL,after),/composition conflict/);
  assert.throws(()=>adaptHistoricalSourceMotion20261026(REL,''),/composition conflict/);
  const rawCurrent=fs.readFileSync(new URL('../../../inkwave-public/'+REL,import.meta.url),'utf8');
+ // Admit exactly the already-reviewed Octoling lifecycle guard changes.
  const currentGitBlob=createHash('sha1').update('blob '+Buffer.byteLength(rawCurrent)+'\0').update(rawCurrent).digest('hex');
- assert.equal(currentGitBlob,'111747a0ab4141af1cb3c58258e6ca24b88716f2','the separately reviewed current raw controller remains exact');
+ assert.equal(currentGitBlob,'8bdc61a89874dbfdee3b8807307272dd5844a2d8','the current raw controller remains exact');
+ const restoreRigGuard=source=>replaceOnce(source,
+  'if(!this.active||!this.squidRig||this.character.sqScale<=0.001)return false;',
+  'if(!this.active||this.character.sqScale<=0.001)return false;','reviewed optional rig guard');
+ const pinnedRaw=restoreRigGuard(rawCurrent);
+ const historicalBlob=createHash('sha1').update('blob '+Buffer.byteLength(pinnedRaw)+'\0').update(pinnedRaw).digest('hex');
+ assert.equal(historicalBlob,'111747a0ab4141af1cb3c58258e6ca24b88716f2','the separately reviewed historical controller remains exact');
  // The later visual-world owner (submerged-eye visibility) is a separate final
  // epoch: it must be the only difference before the reviewed render owner.
  const composedCurrent=adaptBuildSource(REL,rawCurrent),beforeVisualWorld=adaptBuildSource(REL,rawCurrent,{queueVisualWorld20261031:false,reviewedHotpaths20261107:false,nonWasmWaste:false});
  assert.notEqual(beforeVisualWorld,composedCurrent,'the later visual-world owner is exercised');
  assert.equal(adaptNonWasmWaste(REL,adaptReviewedHotpaths20261107(REL,adaptQueueVisualWorld20261031(REL,beforeVisualWorld),replaceOnce),replaceOnce),composedCurrent,'only the reviewed visual-world, hotpath and non-wasm owners follow the render owner');
- const beforeFirefightBudget=restoreReviewedFirefightBudgetSourceController(beforeVisualWorld);
- assert.equal(adoptReviewedFirefightBudgetSourceController(beforeFirefightBudget),beforeVisualWorld,'firefight-budget source-controller owner round-trips to the complete current composition');
+ // Only the textual epoch replay uses the authenticated preceding raw owner;
+ // the real source-loaded pose case below still exercises the current owner.
+ assert.equal(replaceOnce(pinnedRaw,
+  'if(!this.active||this.character.sqScale<=0.001)return false;',
+  'if(!this.active||!this.squidRig||this.character.sqScale<=0.001)return false;','replay reviewed optional rig guard'),rawCurrent);
+ const precedingOptions={queueVisualWorld20261031:false,reviewedHotpaths20261107:false,nonWasmWaste:false,dualiesStanceSpread:false};
+ const beforeDualies=adaptBuildSource(REL,rawCurrent,precedingOptions);
+ assert.notEqual(beforeDualies,beforeVisualWorld,'the independently reviewed Dualies pass is exercised');
+ assert.equal(adaptDualiesStanceSpread(REL,beforeDualies,replaceOnce),beforeVisualWorld,'the Dualies pass replays the exact emitted owner');
+ const pinnedBeforeVisualWorld=adaptBuildSource(REL,pinnedRaw,precedingOptions);
+ assert.notEqual(pinnedBeforeVisualWorld,beforeDualies,'the new raw guard affects the emitted owner');
+ const beforeFirefightBudget=restoreReviewedFirefightBudgetSourceController(pinnedBeforeVisualWorld);
+ assert.equal(adoptReviewedFirefightBudgetSourceController(beforeFirefightBudget),pinnedBeforeVisualWorld,'firefight-budget source-controller owner round-trips to the complete preceding composition');
  const current=reverseReviewedRenderQueueOwner(beforeFirefightBudget,REL);
  const beforeCurrentForm=reverseCurrentFormOwner(current);
  assert.equal(beforeCurrentForm,reverseReviewedMotionEpoch(current,'motion'),'independent form pairs and sealed motion epoch reverse the same complete boundary once');

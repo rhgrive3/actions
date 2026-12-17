@@ -123,6 +123,24 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "sourceInputKey": "upstream/src/world/stages/range-data.js",
     "sourceSha256": "659cc654b16f1defa8cc83fe5dd53195e39936f3c8fd99161c829e6206ca0d46",
     "targetSha256": "5541174932dcdc23b272f1afac24b3e761f67ee4c73113415bfa65d079bd38b2"
+  },
+  {
+    "source": "inkwave-public/local-hair/game-boot.mjs",
+    "ref": "../patches/loading-cache/runtime/startup.mjs",
+    "target": "patches/loading-cache/runtime/startup.mjs",
+    "inputKey": "loading-cache/runtime/startup.mjs",
+    "sourceInputKey": "upstream/local-hair/game-boot.mjs",
+    "sourceSha256": "15fade306572486eecea4c2998dd4309888b5656659b4f2ebffb93f14f979ae7",
+    "targetSha256": "f9a259367c819df6e2dff080c3e231d9770a07cf9b641a516c29bf494d188090"
+  },
+  {
+    "source": "inkwave-public/src/game/showcase.js",
+    "ref": "../../patches/splatoon3/runtime/weapon-appearance.mjs",
+    "target": "patches/splatoon3/runtime/weapon-appearance.mjs",
+    "inputKey": "patch/runtime/weapon-appearance.mjs",
+    "sourceInputKey": "upstream/src/game/showcase.js",
+    "sourceSha256": "2ec5a7a3906e96e4f17997d443a3f0a1ffec51f3afba117ff20590e303d20004",
+    "targetSha256": "4fef8568c3735a8e26d375a0d0c184cfdd22fcbf42937704c5dc4a2417b18bfc"
   }
 ]);
 const digest = b => createHash('sha256').update(b).digest('hex');

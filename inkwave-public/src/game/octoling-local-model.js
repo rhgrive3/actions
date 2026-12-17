@@ -1,10 +1,17 @@
 // Optional local reference models. The stock game never downloads archives.
 const installers = new Map();
+let localOctopusDirectory = null;
+export function configureLocalOctopusAsset(directory) { localOctopusDirectory = directory; }
+export function configuredLocalOctopusDirectory() { return localOctopusDirectory; }
 
 export function registerLocalReferenceHeadInstaller(species, install) {
   if (species !== 'inkling' && species !== 'octoling') throw new TypeError('Unknown local model species');
   if (typeof install !== 'function') throw new TypeError('Expected a local head installer');
   installers.set(species, install);
+}
+
+export function hasLocalReferenceHeadInstaller(species) {
+  return installers.has(species);
 }
 
 export function registerLocalOctolingHeadInstaller(install) {
@@ -23,7 +30,7 @@ export function beginLocalOctolingHead(character) {
   const install = installers.get(character.style?.species);
   if (!install) return null;
   return Promise.resolve().then(() => {
-    if (!character._sourceMotionDisposed) return install(character);
+    if (!character._sourceMotionDisposed && !character._skipLocalReferenceHead) return install(character);
   }).catch(error => {
     if (!character._sourceMotionDisposed) console.warn('Could not load local reference head; keeping the game head.', error);
   });

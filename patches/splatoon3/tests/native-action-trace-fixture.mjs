@@ -1,6 +1,7 @@
 // Fixed-seed native action evidence. Simulation uses actual composed Actor,
 // Character/socket, Level, Physics, WeaponRunner, Projectiles and NetMatch.
 // A THREE.Scene is retained without a renderer; paint raster/audio are stubs.
+import {adaptPriorSplatlingBrace} from './native-action-trace-splatling.mjs';
 import { fixture } from './source-fixture.mjs';
 import {pathToFileURL} from 'node:url';
 import {selectCanonicalTraceModule} from './native-action-trace-binding.mjs';
@@ -27,18 +28,20 @@ function birth(p){const c=p.catalog,d=c?.descriptor;return {wid:p.wid??null,owne
 function flight(j){return {owner:j.owner?.nid??null,weapon:j.weapon?.id??null,ghost:!!j.ghost,
  charge:numeric(j.charge),chargeT:numeric(j.chargeT),speed:numeric(j.speed),range:numeric(j.range),travel:numeric(j.travel),
  origin:vec(j.origin),position:vec(j.pos),direction:vec(j.dir),seen:j.seen?.size??null,damage:numeric(j.damage)};}
-export async function nativeTraceFixture({compositionOptions=null}={}){
+export async function nativeTraceFixture({compositionOptions=null,legacySplatlingBrace=false}={}){
  let tick=0;const perf={now:()=>1000000+tick*1000/60};
- const f=await fixture({fullRuntime:true,productionComposition:true,realProjectiles:true,includeCharacter:true,compositionOptions,
+ const f=await fixture({fullRuntime:true,productionComposition:true,realProjectiles:true,includeCharacter:true,compositionOptions:legacySplatlingBrace?(compositionOptions||{}):compositionOptions,
+  ...(legacySplatlingBrace?{adaptRuntime:adaptPriorSplatlingBrace}:{}),
   vmPerformance:perf,extraExports:"export {MAIN_WEAPON_CATALOG} from './patches/splatoon3/runtime/main-weapon-catalog-data.mjs';"});
  const {G,THREE}=f;G.scene=new THREE.Scene();G.level=new f.Level({bounds:{minX:-20,maxX:20,minZ:-20,maxZ:20},spawnPads:[[-18,0,0],[18,0,0]],spawnBarrier:0,half:[],single:[{kind:'box',min:[-20,-.5,-20],max:[20,0,20]}]});
  G.physics=new f.Physics(G.level);G.paint={sample:()=>1,splat:()=>0};G.projectiles=new f.Projectiles(G.scene);G.camera=new THREE.PerspectiveCamera();G.camera.position.set(0,3,-3);G.camera.updateMatrixWorld();G.settings={};G.time=0;G.mode='match';G.actors=[];G.netm=null;
  const scene=G.scene,ps=G.projectiles;let current=null;
- const push=ps._push;ps._push=function(p,...args){const row=current?birth(p):null;const result=push.call(this,p,...args);if(row){row.netId=numeric(p._netId);current.births.push(row);}return result;};
+ const push=ps._push;ps._push=function(p,...args){const row=current?birth(p):null;const result=push.call(this,p,...args);if(row){row.netId=numeric(p._netId);current.births.push(row);if(p.owner===current.actor)current.inspectBirth?.({tick,p,a:current.actor,THREE,G});}return result;};
  const offHit=f.on('hit',e=>{if(current&&e.attacker===current.actor)current.hits.push({weaponId:e.weaponId,damage:e.damage,victim:e.victim?.nid??null,killed:!!e.killed});});
+ const offImpact=f.on('weapon:impact',e=>{if(e.victim)current?.inspectImpact?.({tick,victim:e.victim.nid,kind:e.kind,team:e.team,pos:Array.from(vec(e.pos)||[])});});
  const unsubscribe=f.on('weapon:fire',e=>{if(current&&e.actor===current.actor)current.fires.push({weapon:e.weapon,muzzle:vec(e.muzzle),dir:vec(e.dir),charge:numeric(e.charge),hand:numeric(e.hand)});});
  function seed(seed){let x=seed>>>0;f.setRandom(()=>{x=(Math.imul(x,1664525)+1013904223)>>>0;return x/2**32;});}
- function run(id,{seedValue=0x66f1035,hold=120,tail=45,inputAt=null,commandAt=null,cancelAt=null,startingInk=100}={}){
+ function run(id,{seedValue=0x66f1035,hold=120,tail=45,inputAt=null,commandAt=null,cancelAt=null,startingInk=100,inspectBirth=null,inspectImpact=null}={}){
   tick=0;G.time=0;G.actors=[];ps.clear();seed(seedValue);
   const a=new f.Actor({team:0,name:'trace-owner',weapon:id,isLocal:true,CharacterClass:f.Character});
   a.spawnAt(new THREE.Vector3(0,0,0),0);a.character.actor=a;scene.add(a.character.root);a.grounded=true;a.ground.hit=true;a.kidT=10;a.ink=startingInk;a.aimDir.set(0,0,1);a.aimPoint.set(0,1.05,15);a.nid=1;a.owner='A';a.netLife=1;G.actors=[a];
@@ -64,7 +67,7 @@ export async function nativeTraceFixture({compositionOptions=null}={}){
     const input={fire,sub:false,jump:false,squid:false,special:false,move:[0,0],...override},aim=[0,0],aimPoint=[0,1.05,15];
     const command={nid:1,owner:'A',life:1,input,aim,aimPoint};
     const cancel=cancelAt?.(tick);if(cancel)command.cancel=cancel;
-    const before=actorState(a),targetBefore={hp:target.hp,alive:target.alive},capture=current={actor:a,births:[],wireBirths:[],fires:[],hits:[]};
+    const before=actorState(a),targetBefore={hp:target.hp,alive:target.alive},capture=current={actor:a,inspectBirth,inspectImpact,births:[],wireBirths:[],fires:[],hits:[]};
     const prepared=authority.prepare(command,{tick,from:'A'});if(!prepared.ok)throw Error(id+' prepare '+tick+': '+prepared.reason);
     const applied=authority.apply(prepared.token);if(!applied.ok)throw Error(id+' apply '+tick+': '+applied.reason);
     const oldFlights=new Set(ps._fidelityChargerFlights||[]);G.time=tick*DT;a.update(DT);
@@ -79,5 +82,5 @@ export async function nativeTraceFixture({compositionOptions=null}={}){
    return {id,seed:seedValue,initial,targetInitial,frames,packets,accepted};
   }finally{current=null;authority.forget(a);receiver.dispose();net.dispose();scene.remove(a.character.root);a.character.dispose();ps.clear();G.actors=[];G.netm=null;}
  }
- return {records:f.MAIN_WEAPON_CATALOG.records.map(({id,family,sourceActor})=>({id,family,sourceActor})),run,close(){unsubscribe();offHit();ps._push=push;f.restoreRandom();}};
+ return {records:f.MAIN_WEAPON_CATALOG.records.map(({id,family,sourceActor})=>({id,family,sourceActor})),run,close(){unsubscribe();offHit();offImpact();ps._push=push;f.restoreRandom();}};
 }

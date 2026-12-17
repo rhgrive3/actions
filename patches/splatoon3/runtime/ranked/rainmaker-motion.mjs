@@ -64,7 +64,10 @@ export function applyRainmakerPose(ch, input, C, match, dt = 0) {
   const steepAim = smooth((aim - .4) / .75), forwardReach = .154 * steepAim;
   // Draw the charged hold slightly closer; the source idle-to-charge blend
   // otherwise leaves the supporting wrist short of its unchanged socket.
-  const x = -.09 + .04 * steepAim, y = .91 + .06 * ready + .01 * kick, z = .22 - .02 * ready * (1 - steepAim) - .015 * kick + forwardReach - .06 * steepAim;
+  // Drop the shared grip slightly at steep downward recoil. The gold
+  // support otherwise sweeps through the cheek as the shoulders absorb the shot.
+  const downwardRecoil = .035 * kick * smooth((-aim - .55) / .5);
+  const x = -.09 + .04 * steepAim, y = .91 + .06 * ready + .01 * kick - downwardRecoil, z = .22 - .02 * ready * (1 - steepAim) - .015 * kick + forwardReach - .06 * steepAim;
   // The body can keep turning while the camera aims elsewhere. The held fish
   // already uses world aim; keep its hand anchor and wrist in that same frame
   // instead of swinging the shoulder-side tail through the carrier's face.

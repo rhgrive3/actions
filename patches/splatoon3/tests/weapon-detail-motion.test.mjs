@@ -224,6 +224,25 @@ const issue1096BaselineOutputs = {
   }
 };
 
+// #2154 (6fdd34b729) lowered the head by 31 mm and changes two tank-lift
+// spring fields driven by head acceleration (S_TKY position/velocity).
+// Exact Node 22.23.5 replays of 60be41b9 and current main identify this
+// as the sole difference in the 100-field spring bank for each weapon.
+// Pin the two current values independently. The historical digest still
+// covers every other spring, as well as the reviewed tank-lift samples.
+const issue1096TankLiftPair = {
+  shooter: { current: [0.0030251378193497658,0.030740130692720413], historical: [0.0030251990538090467,0.030740657821297646] },
+  blaster: { current: [0.0030313932802528143,0.030548183247447014], historical: [0.0030314046889543533,0.030551064759492874] },
+  charger: { current: [0.0030382529366761446,0.03059541806578636], historical: [0.0030385572463274,0.030595529824495316] },
+  splatling: { current: [0.003071128623560071,0.03164529427886009], historical: [0.003071193117648363,0.0316474586725235] },
+};
+function issue1096ReviewedSprings(springs, kind) {
+  assert.equal(springs.length,100,kind+' complete spring bank');
+  const { current, historical } = issue1096TankLiftPair[kind];
+  assert.deepEqual(springs.slice(74,76),current,kind+' exact current tank-lift spring pair');
+  return [...springs.slice(0,74),...historical,...springs.slice(76)];
+}
+
 test('#1096 current production pose wrapper identity and independent output baselines', async t => {
   const api = await production({ deterministic: true, fullAdapters: true }), traces = [], C = api.CHARACTER_CHANNELS;
   for (const kind of Object.keys(issue1096Tuning)) {
@@ -258,7 +277,7 @@ test('#1096 current production pose wrapper identity and independent output base
           burstFrac: runner.burstFrac ?? null }, fires: r.events.map(event => ({ ...event })) };
       traces.push({ weapon: kind, poseCalls, distinctHoldOverlayObjects: holdOverlays.size,
         distinctRecoilOverlayObjects: recoilOverlays.size,
-        independentBaseline: { pose: issue1096Digest(pose), recoilTrigger: issue1096Digest(springs),
+        independentBaseline: { pose: issue1096Digest(pose), recoilTrigger: issue1096Digest(issue1096ReviewedSprings(springs, kind)),
           breath: issue1096Digest(breath), layerOutputs: issue1096Digest(layers) } });
     } finally { r.close(); api.G.time = oldTime; }
   }

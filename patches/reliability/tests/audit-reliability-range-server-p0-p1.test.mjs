@@ -18,6 +18,7 @@ import { RoomDurableObject } from '../../../server/src/index.js';
 import { adaptResults } from '../results-adapter.mjs';
 import { adaptStart } from '../start-adapter.mjs';
 import { reliabilityIdentity } from '../adapter.mjs';
+import { clearSpecialGaugeLocks } from '../../splatoon3/runtime/tacticooler-gauge.mjs';
 import { accountDevServer } from '../../../account/dev/vite-plugins.mjs';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -200,6 +201,7 @@ test('P1-23: RangeSession.setWeapon calls interruptSpecialForObjective on weapon
       G,
       L: s => s,
       interruptSpecialForObjective(api, actor) { interrupted.push({ api, actor }); },
+      clearSpecialGaugeLocks,
     },
   );
 
@@ -213,9 +215,25 @@ test('P1-23: RangeSession.setWeapon calls interruptSpecialForObjective on weapon
   session.local = actor;
   session.hud = { toast() {} };
 
+  function seedGaugeLocks() {
+    actor.s3SpecialGaugeLocks = new Map([['deploy', {}]]);
+    actor.s3TacticoolerGauge = { stand: {} };
+    actor.s3PreOperationGauge = { id: 'tacticooler' };
+    actor.stormGaugeLock = 1;
+  }
+  function checkGaugeLocksCleared() {
+    assert.equal(actor.s3SpecialGaugeLocks.size, 0);
+    assert.equal(actor.s3TacticoolerGauge, null);
+    assert.equal(actor.s3PreOperationGauge, null);
+    assert.equal(actor.stormGaugeLock, 0);
+  }
+  seedGaugeLocks();
+
   // Same weapon: no-op
   session.setWeapon('shooter');
   assert.equal(interrupted.length, 0);
+  assert.equal(actor.s3SpecialGaugeLocks.size, 1);
+  assert.equal(actor.stormGaugeLock, 1);
 
   // Different weapon: interrupts active special with { G, Projectiles }
   session.setWeapon('charger');
@@ -223,14 +241,26 @@ test('P1-23: RangeSession.setWeapon calls interruptSpecialForObjective on weapon
   assert.equal(interrupted[0].actor, actor);
   assert.equal(interrupted[0].api.G, G);
   assert.equal(interrupted[0].api.Projectiles, FakeProjectiles);
+  checkGaugeLocksCleared();
 
   // Downstream throw after committing weaponId still triggers finally cleanup
+  seedGaugeLocks();
   actor.setWeapon = function (id) {
     this.weaponId = id;
     throw new Error('downstream setter failed');
   };
   assert.throws(() => session.setWeapon('roller'), /downstream setter failed/);
   assert.equal(interrupted.length, 2);
+  checkGaugeLocksCleared();
+
+  // A throw before commit must not end the current weapon's special.
+  seedGaugeLocks();
+  actor.setWeapon = () => { throw new Error('setter rejected before commit'); };
+  assert.throws(() => session.setWeapon('shooter'), /setter rejected before commit/);
+  assert.equal(actor.weaponId, 'roller');
+  assert.equal(interrupted.length, 2);
+  assert.equal(actor.s3SpecialGaugeLocks.size, 1);
+  assert.equal(actor.stormGaugeLock, 1);
 });
 
 // -----------------------------------------------------------------------------
