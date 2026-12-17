@@ -1,5 +1,8 @@
 // Optional local reference models. The stock game never downloads archives.
 const installers = new Map();
+let localOctopusDirectory = null;
+export function configureLocalOctopusAsset(directory) { localOctopusDirectory = directory; }
+export function configuredLocalOctopusDirectory() { return localOctopusDirectory; }
 
 export function registerLocalReferenceHeadInstaller(species, install) {
   if (species !== 'inkling' && species !== 'octoling') throw new TypeError('Unknown local model species');

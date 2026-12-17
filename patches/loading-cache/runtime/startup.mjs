@@ -214,6 +214,14 @@ if (profile) profileTimeout = setTimeout(stopProfiling, 120000);
 const inlineMark = performance.getEntriesByName('inkwave:shell-script')[0];
 if (inlineMark) marks['shell-script'] = inlineMark.startTime;
 requestAnimationFrame(() => mark('shell-frame-proxy'));
+// Optional pack code lives beside this build revision, not in the offline core.
+// The module has no asset I/O or registration side effects until explicitly installed.
+const modelSetup = import('../../../local-hair/game-models.mjs').catch(() => null);
+let modelSetupTimer;
+const optionalModels = Promise.race([
+  modelSetup,
+  new Promise(resolve => { modelSetupTimer = setTimeout(() => resolve(null), 900); })
+]).finally(() => clearTimeout(modelSetupTimer));
 // Give the existing CSS + system-font shell a paint opportunity before engine execution.
 // A bounded fallback prevents a hidden document (paused rAF) from hanging startup.
 await new Promise(resolve => {
@@ -224,6 +232,8 @@ await new Promise(resolve => {
 });
 mark('bootstrap-import-start');
 try {
+  try { (await optionalModels)?.installGameModelPack(); }
+  catch (error) { console.warn('[inkwave] using native character models', error); }
   await import('../../splatoon3/bootstrap.mjs');
   mark('bootstrap-import-end'); // Module evaluation is not engine/battle readiness.
 } catch (error) {

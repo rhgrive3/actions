@@ -1,9 +1,20 @@
 // Octolings use the exact same movement/form state; only the rendered creature changes.
 import * as T from 'three';
+import { configuredLocalOctopusDirectory } from './octoling-local-model.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const fallbackByTier = new Map();
 let localAsset = null;
+let localAssetLoad = null;
+// Do not request optional model data until an Octoling's swim form is used.
+export function requestLocalOctopusAsset() {
+  const directory = configuredLocalOctopusDirectory();
+  if (!directory) return null;
+  return localAssetLoad ??= loadLocalOctopusAsset(directory).catch(error => {
+    console.warn('[inkwave] using native octopus', error);
+    return null;
+  });
+}
 const noBand = new T.BufferGeometry();
 noBand.setAttribute('position', new T.Float32BufferAttribute([], 3));
 const localURL = (url, base) => {
