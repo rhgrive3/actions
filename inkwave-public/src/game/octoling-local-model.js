@@ -30,7 +30,7 @@ export function beginLocalOctolingHead(character) {
   const install = installers.get(character.style?.species);
   if (!install) return null;
   return Promise.resolve().then(() => {
-    if (!character._sourceMotionDisposed) return install(character);
+    if (!character._sourceMotionDisposed && !character._skipLocalReferenceHead) return install(character);
   }).catch(error => {
     if (!character._sourceMotionDisposed) console.warn('Could not load local reference head; keeping the game head.', error);
   });

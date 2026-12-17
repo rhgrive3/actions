@@ -18,13 +18,15 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
  const hp='hair/'+slot+'/';
  const texNames=['face','eye-teal','lid-fold',...Array.from({length:6},(_,i)=>'lid'+i)].map(n=>n+'.png');
  const [face,hairData,textures]=await Promise.all([read('face.json'),read(hp+'mesh.json'),Promise.all([...texNames,hp+(packedHair?'hair-pattern.png':octoling?'hair-albedo-original.png':slot==='007'?'hair-detail.png':'hair-color.png'),...(octoling&&!packedHair?[hp+'hair-team-coverage.png']:[])].map(loadTexture))]);
- if(ch._sourceMotionDisposed){
+ const faceNormal=faceNormals?await loadTexture('face-normal.png'):null;
+ if(faceNormal){faceNormal.colorSpace=T.NoColorSpace;faceNormal.anisotropy=4;textures.push(faceNormal);}
+ const surfaceMaps=faceSurfaces?await Promise.all(['face-roughness.png','face-ao.png'].map(loadTexture)):null;
+ if(ch._sourceMotionDisposed||ch._skipLocalReferenceHead){
   for(const t of textures)t.dispose();
+  for(const t of surfaceMaps??[])t.dispose();
   return null;
  }
  if(installed.has(ch))throw new Error('Model was mounted while assets loaded.');
- const faceNormal=faceNormals?await loadTexture('face-normal.png'):null;
- if(faceNormal){faceNormal.colorSpace=T.NoColorSpace;faceNormal.anisotropy=4;textures.push(faceNormal);}
  const [faceTex,eyeTex,lidFold,...others]=textures,lids=others.slice(0,6),[hairMap,hairTeam]=others.slice(6);
  for(const t of [faceTex,eyeTex,lidFold,hairMap])t.colorSpace=T.SRGBColorSpace;
  textures.forEach(t=>{t.anisotropy=4;});
@@ -47,7 +49,6 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
   tone.normalScale.set(strength,strength);
  }
  if(faceNormal)setFaceNormalStrength(1);
- const surfaceMaps=faceSurfaces?await Promise.all(['face-roughness.png','face-ao.png'].map(loadTexture)):null;
  if(surfaceMaps)for(const m of surfaceMaps){m.colorSpace=T.NoColorSpace;m.channel=0;m.anisotropy=4;ownedTex.add(m);}
  function setFaceSurfaceMaps({roughness=false,ao=false}={}){
   if((roughness||ao)&&!surfaceMaps)throw new Error('This local mount has no face surface maps.');
