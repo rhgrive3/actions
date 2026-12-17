@@ -225,6 +225,8 @@ const IDENTITY_FILES = [
   'ink-ripple-presentation-adapter.mjs', 'perf-readout-adapter.mjs',
   'queue-world-20261024-adapter.mjs', 'showcase-idle-pools-adapter.mjs',
   'touch-menu-context-stability-adapter.mjs',
+  'tablet-touch-responsiveness-adapter.mjs',
+  'brush-rapid-fire-ui-adapter.mjs',
 ];
 
 export function replaceOnce(code, before, after, label) {
