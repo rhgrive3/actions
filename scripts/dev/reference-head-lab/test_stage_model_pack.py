@@ -61,6 +61,16 @@ class StageTest(unittest.TestCase):
             self.assertFalse(self.out.exists())
             self.assertFalse(list(self.root.glob('.inkwave-stage-*')))
 
+    def test_optional_face_maps_are_staged(self):
+        self.make_zip()
+        optional = ('data/face-normal.png', 'data/face-roughness.png', 'data/face-ao.png')
+        with zipfile.ZipFile(self.archive, 'a') as archive:
+            for name in optional:
+                archive.writestr(name, self.png_header)
+        stage_model_pack.stage(self.archive, self.app, self.out)
+        manifest = json.loads((self.out / 'local-model' / 'asset-manifest.json').read_text())
+        self.assertTrue(set(optional).issubset(manifest))
+
     def test_existing_path_and_app_subdirectory_are_refused(self):
         self.make_zip()
         self.out.mkdir()
