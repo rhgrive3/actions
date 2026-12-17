@@ -1,7 +1,7 @@
 // Bot Turf War painting & aim stabilization adapter (2026-11-08).
 // Applied after adaptBotPaintPitch on src/game/bots.js; preserves all upstream
 // and earlier adapter anchors.
-const IMPORT = "import { botEvaluateTurfPaint, botValidateFlankShot, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botRefillThresholds, botApplyRefillPuddle, botScorePaintCandidate, botRawWeaponFamily, botMidProbeParams, botResolveProbeGroundY, botSwimTransitDist, botApplyTurfTransit, botAdvancePathAndTrackProgress, botRecordPaintGoal } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
+const IMPORT = "import { botEvaluateTurfPaint, botValidateFlankShot, botStabilizeTurfAim, botTurfPitchReady, botApplyTurfPaintMechanics, botApplyTurfCombatPaint, botRefillThresholds, botApplyRefillPuddle, botScorePaintCandidate, botRawWeaponFamily, botMidProbeParams, botResolveProbeGroundY, botSwimTransitDist, botApplyTurfTransit, botAdvancePathAndTrackProgress, botRecordPaintGoal, botClimbSlopePitch } from '../../patches/splatoon3/runtime/bot-turf-paint.mjs';\n";
 
 /**
  * Transforms src/game/bots.js with authentic Splatoon 3 Turf War painting,
@@ -190,6 +190,12 @@ export function adaptBotTurfPaint(rel, code, replaceOnce) {
     '    const om = fighting ? (this.diff.aimOmega ?? 13) : _highResp ? 11.5 : 7.5;\n' +
     '    const maxRate = fighting ? (this.diff.aimTurn ?? 10) : _highResp ? 9.0 : 5.2;',
     'bot turf 2-mode aim spring'
+  );
+  code = replaceOnce(
+    code,
+    '    wantPitch = clamp(wantPitch, -1.1, 1.0);',
+    '    if (!fighting) wantPitch = botClimbSlopePitch(this, G, a, wantYaw, wantPitch, move);\n    wantPitch = clamp(wantPitch, -1.1, 1.0);',
+    'bot climb and uphill slope upward pitch'
   );
 
   // The frame a Dualies slide is issued, the runner reads intent.move as the
