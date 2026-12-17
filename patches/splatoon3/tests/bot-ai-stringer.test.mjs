@@ -455,6 +455,11 @@ test('computeStringerArcPitch returns 0 at close range and bounded positive elev
   assert.equal(computeStringerArcPitch(5.0, 0.5, 'normal'), 0);
   const farArc = computeStringerArcPitch(24.0, 1.0, 'normal');
   assert.ok(farArc > 0.01 && farArc <= 0.032, `expected calibrated non-overshooting arc pitch at 24m, got ${farArc}`);
+  // Beyond flatReach (25-28m), arc ramps up so 69F (~96%) shots outside the <=25m direct lane do not drop short
+  const partial27 = computeStringerArcPitch(27.0, 69 / 72, 'normal');
+  const full27 = computeStringerArcPitch(27.0, 1.0, 'normal');
+  assert.ok(partial27 >= 0.05 && partial27 <= 0.105, `expected floor-clearing arc at 27m (69F), got ${partial27}`);
+  assert.ok(full27 >= 0.035 && full27 < partial27, `expected full-charge 27m arc (${full27}) below 69F arc (${partial27})`);
 });
 
 test('Stringer guards against dead, superJumpState, climbing, specialActive/it.special, and sub conflicts', () => {

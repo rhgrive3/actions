@@ -5,8 +5,8 @@
 //
 // Grounded in Splatoon 3 Wiki / Inkipedia & catalog 11.3.0 physics:
 // - Tri-Stringer (WeaponStringerNormal): 3 arrows, mid=30/72 (0.417) unlocks explosive bolts
-//   at SpawnSpeedMid=2.1 (~12.8m flat reach) & ArrowAngleMid=8 deg; 2nd ring scales speed 2.1->3.85
-//   (~23.5m flat, ~28.5m arched) and converges spread 8->0 deg. Airborne charge is penalized.
+//   at SpawnSpeedMid=2.1 (~14.2m flat reach) & ArrowAngleMid=8 deg; 2nd ring scales speed 2.1->3.85
+//   (~25.8m flat, ~28.5m arched) and converges spread 8->0 deg. Airborne charge is penalized.
 //   Ref: https://wikiwiki.jp/splatoon3mix/%E3%83%96%E3%82%AD/%E3%83%88%E3%83%A9%E3%82%A4%E3%82%B9%E3%83%88%E3%83%AA%E3%83%B3%E3%82%AC%E3%83%BC
 //   Ref: https://splatoonwiki.org/wiki/Tri-Stringer
 // - REEF-LUX 450 / LACT-450 (WeaponStringerShort): 3 arrows, NO explosive bolts, fast full charge
@@ -386,7 +386,7 @@ export function computeStringerCombatCharge(
   }
 
   // Tri-Stringer (normal):
-  // 1st ring (0.417) has SpawnSpeedMid=2.1 (~12.8m flat reach) and ArrowAngleMid=8 deg.
+  // 1st ring (0.417) has SpawnSpeedMid=2.1 (~14.2m flat reach) and ArrowAngleMid=8 deg.
   // Use quick 1st-ring explosive bolts inside < 10.5m; scale through the 2nd ring
   // across 10.5m..17.5m so arrows actually reach and converge (8->0 deg); full charge beyond 17.5m.
   let base;
@@ -422,15 +422,21 @@ export function computeStringerArcPitch(dist, charge, archetype) {
       ? lerp(8.85, 14.0, clamp(charge / 0.5, 0, 1))
       : lerp(14.0, 21.36, clamp((charge - 0.5) / 0.5, 0, 1));
   } else {
-    flatReach = lerp(14.35, 26.18, clamp((charge - 0.417) / 0.583, 0, 1));
+    // Measured flat-ground floor reach from catalog physics: 14.20m at 30F (1st ring) -> 25.79m at 72F (full).
+    flatReach = lerp(14.20, 25.79, clamp((charge - 30 / 72) / (42 / 72), 0, 1));
   }
 
   if (dist <= 6.5 || flatReach <= 1) return 0;
   const ratio = dist / flatReach;
   if (archetype === 'normal') {
     if (ratio <= 0.84) return 0;
-    const maxArc = charge > 0.75 ? 0.028 : 0.058;
-    return clamp((ratio - 0.84) * 0.20, 0, maxArc);
+    // Keep arc gentle inside flatReach so ~24m full-charge arrows do not sail over humanoid heads,
+    // then ramp compensation beyond flatReach (ratio > 1.0) so 25-28m shots—including ~96% partial
+    // charges outside the <=25m direct lane—still clear the floor and land center direct hits.
+    if (ratio <= 1.0) {
+      return clamp((ratio - 0.84) * 0.20, 0, 0.032);
+    }
+    return clamp(0.032 + (ratio - 1.0) * 0.55, 0, 0.105);
   }
   if (ratio <= 0.72) return 0;
   // Gentle upward lob (capped at 0.032 rad on Wellstring V 2nd-ring to prevent overshooting humanoid heads)
@@ -1044,7 +1050,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     }
 
     // 4. Ballistic arc pitch & physical lead compensation (pure physics offset; leaves human aimError intact)
-    const activeCharge = wr.charging ? Math.max(curCharge, wantCharge * 0.85) : wantCharge;
+    const activeCharge = wr.charging ? Math.max(curCharge, archetype === 'normal' ? wantCharge : wantCharge * 0.85) : wantCharge;
     const arcPitch = computeStringerArcPitch(dist, activeCharge, archetype);
     let leadYawOff = 0;
     if ((archetype === 'explosion' || archetype === 'normal') && losConfirmed && Math.abs(latVel) > 0.2 && dist > 2.0) {
