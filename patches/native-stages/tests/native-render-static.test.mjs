@@ -563,3 +563,93 @@ test('low quality disables receiveShadow on background meshes while keeping high
  high.display.dispose();
  low.display.dispose();
 });
+
+test('bgShadowKey isolates bg-out/fg/bg-in on non-prebuilt displays and preserves prebuilt draw parity on high',async()=>{
+ const row=(x,y,z)=>[x,y,z,0,1,0,0,0];
+ const tri=(x,z)=>[...row(x,0,z),...row(x+1,0,z),...row(x,0,z+1)];
+ const bounds={minX:-10,maxX:10,minY:-5,maxY:5,minZ:-10,maxZ:10};
+ const data={
+  vertices:new Float32Array([
+   ...tri(0,0),       // bgIn (inside shadow frustums)
+   ...tri(500,500),   // bgOut (far outside shadow frustums)
+   ...tri(1,1),       // fgSame (same material, non-collidable foreground)
+   ...tri(2,0),       // bgIn2 (same material, second item for multi-item batch)
+  ]),
+  indices:new Uint32Array([0,1,2, 3,4,5, 6,7,8, 9,10,11]),
+  manifest:{
+   bounds,
+   materials:{shared:{tint:'#cccccc'}},
+   objects:[
+    {name:'bgIn',active:true,background:true,material:'shared',vo:0,vc:3,io:0,ic:3,collidable:false},
+    {name:'bgOut',active:true,background:true,material:'shared',vo:3,vc:3,io:3,ic:3,collidable:false},
+    {name:'fgSame',active:true,background:false,material:'shared',vo:6,vc:3,io:6,ic:3,collidable:false},
+    {name:'bgIn2',active:true,background:true,material:'shared',vo:9,vc:3,io:9,ic:3,collidable:false},
+   ],
+  },
+ };
+ // Non-prebuilt (browser-converted): bgIn+bgIn2 (multi-item batch, key=2), fgSame (key=1), bgOut (key=0) = 3 draws
+ const nonPreLow=await fixture(data,{prebuilt:false},'low');
+ assert.equal(nonPreLow.display.group.children.length,3);
+ const bgInBatch=nonPreLow.display.group.children.find(c=>c.name==='bgIn');
+ const bgOutMesh=nonPreLow.display.group.children.find(c=>c.name==='bgOut');
+ const fgMesh=nonPreLow.display.group.children.find(c=>c.name==='fgSame');
+ assert.equal(bgInBatch.userData.nativeBatchedObjects?.length,2);
+ assert.equal(bgInBatch.receiveShadow,false);
+ assert.equal(bgOutMesh.receiveShadow,false);
+ assert.equal(fgMesh.receiveShadow,true);
+ // Switching to high toggles ONLY bgInBatch; bgOut stays false, fg stays true
+ nonPreLow.display.updateTextures(new Map(),'high');
+ assert.equal(bgInBatch.receiveShadow,true);
+ assert.equal(bgOutMesh.receiveShadow,false);
+ assert.equal(fgMesh.receiveShadow,true);
+ // Switching back to low disables ONLY bgInBatch
+ nonPreLow.display.updateTextures(new Map(),'low');
+ assert.equal(bgInBatch.receiveShadow,false);
+ assert.equal(bgOutMesh.receiveShadow,false);
+ assert.equal(fgMesh.receiveShadow,true);
+ nonPreLow.display.dispose();
+
+ // Prebuilt on high: bgIn+bgIn2+fgSame merge into 1 draw (receiveShadow=true), bgOut stays separate (receiveShadow=false) = 2 draws
+ const preHigh=await fixture(data,{prebuilt:true},'high');
+ assert.equal(preHigh.display.group.children.length,2);
+ const merged=preHigh.display.group.children.find(c=>c.receiveShadow===true);
+ assert.equal(merged.userData.nativeBatchedObjects?.length,3);
+ assert.equal(preHigh.display.group.children.find(c=>c.name==='bgOut').receiveShadow,false);
+ preHigh.display.dispose();
+});
+
+test('low quality excludes dynamic/alpha materials from aliasOpaque and honors 2048-4096 single-item batch culling',async()=>{
+ const makeTriMesh=(offsetX,triCount)=>{
+  const vv=[],ii=[];
+  for(let t=0;t<triCount;t++){
+   const x=offsetX+(t%64)*1.0,z=Math.floor(t/64)*1.0;
+   const b=vv.length/8;
+   vv.push(x,0,z,0,1,0,0,0, x+0.15,0,z,0,1,0,1,0, x,0,z+0.15,0,1,0,0,1);
+   ii.push(b,b+1,b+2);
+  }
+  return {vv,ii};
+ };
+ const vv=[],ii=[],objects=[];
+ const pushObj=(name,material,offsetX,triCount,extra={})=>{
+  const m=makeTriMesh(offsetX,triCount);
+  objects.push({name,active:true,material,vo:vv.length/8,vc:m.vv.length/8,io:ii.length,ic:m.ii.length,collidable:true,...extra});
+  vv.push(...m.vv);ii.push(...m.ii);
+ };
+ // 2500-tri static opaque mesh: single-item batch on low (2048 <= 2500 < 4096), MUST get tile culler
+ pushObj('mid2500','mMid',0,2500);
+ // Dynamic object using mDyn MUST prevent mDyn from aliasing with mStatic even if tints match
+ pushObj('dyn0','mDyn',50,10,{dynamic:true});
+ pushObj('stat0','mStatic',60,10);
+ const data={
+  vertices:new Float32Array(vv),
+  indices:new Uint32Array(ii),
+  manifest:{materials:{mMid:{tint:'#999999'},mDyn:{tint:'#cccccc'},mStatic:{tint:'#cccccc'}},objects},
+ };
+ const low=await fixture(data,{prebuilt:false},'low');
+ const mid=low.display.group.children.find(c=>c.name==='mid2500');
+ assert.equal(mid.userData.nativeTileCuller,true);
+ const dyn=low.display.group.children.find(c=>c.name==='dyn0');
+ const stat=low.display.group.children.find(c=>c.name==='stat0');
+ assert.notEqual(dyn.material,stat.material);
+ low.display.dispose();
+});
