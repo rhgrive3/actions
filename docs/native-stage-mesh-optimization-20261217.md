@@ -204,3 +204,10 @@ Applied a strictly lossless offline pass across all 23 V9 stages in `native-preb
   - Display vertices: `7,443,504 → 5,092,595` (**`−31.58%` / `−2,350,909` verts**)
   - Display geometry bytes: `288.83 → 198.47 MiB` (**`−31.28%` / `−90.36 MiB`**)
 - **Independent Zero-Degradation Audit**: Verified **0 violations** across all 23 stages / 6,456 objects / 324 chunk files (0 missing oriented triangles, 0 altered/invented triangles, 0 `glass`/`dynamic` changes, 0 `alphaTest` reorderings, 100% byte-identical non-display arrays). Note: cutout `alphaTest` batching was explicitly rejected by the auditor because the batched path lacks the `castShadow = false` and GTAO `overrideMaterial` guards of the non-batched `alpha` path.
+
+### 9.2 `native-env-cull` A-B-A Benchmark & Default-OFF Reversal
+Same-scene A-B-A measurement in Chromium (`eeltail`, `960×540`, `medium`, `dynScale=1`, `bakedDedupSkipped=true`, 15 frames each, `0` errors):
+- **`native-env-cull` OFF**: moving camera **`4.03 ms`** (median `3.9 ms`, `426,128` tris) | static camera **`6.59 ms`** (median `7.0 ms`, `434,319` tris)
+- **`native-env-cull` ON**: moving camera median **`26.5 ms`** / A2 mean **`16.51 ms`** (`412,217` tris, `−13,911` tris) | static camera **`13.02 ms`** (median `12.4 ms`, `422,179` tris)
+
+Because the per-frame `64×36` JS depth-grid rebuild costs `+12.5–22.6 ms` (4–6×) to save only `3.3%` of triangles, `native-env-cull` has been switched back to **default OFF** (strictly opt-in via `?nativePerfExperiment=native-env-cull`).

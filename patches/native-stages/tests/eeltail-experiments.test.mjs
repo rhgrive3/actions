@@ -156,7 +156,9 @@ if (!vm.SourceTextModule) {
   });
 
   test('eeltail-env-cull excludes dynamic Buoys and FerrisWheel while culling occluded static meshes', async () => {
-    const { envCull } = await loadRuntimeModules('');
+    const defaultOff = await loadRuntimeModules('');
+    assert.equal(defaultOff.envCull.installNativeEnvCull({ root: new THREE.Group() }, new THREE.Group(), 'inkblot'), null, 'native-env-cull must be default OFF');
+    const { envCull } = await loadRuntimeModules('?nativePerfExperiment=native-env-cull');
 
     // Large static opaque occluder wall at z = -10 spanning x in [-20, 20], y in [-10, 10]
     const wallGeo = new THREE.BufferGeometry();
@@ -235,8 +237,8 @@ if (!vm.SourceTextModule) {
     envCull.clearNativeEnvCull(env);
     assert.equal(env._nativeEnvCullState, null);
 
-    const disabledMod = await loadRuntimeModules('?nativePerfDisable=native-env-cull');
-    assert.equal(disabledMod.envCull.installNativeEnvCull(env, displayGroup, 'inkblot'), null);
+    const offMod = await loadRuntimeModules('');
+    assert.equal(offMod.envCull.installNativeEnvCull(env, displayGroup, 'inkblot'), null);
   });
 
   test('eeltail-dedup and eeltail-dedup-alpha preserve winding, UV, normal, cone, rule boundaries, and >=512 tile culler', async () => {
@@ -530,7 +532,7 @@ if (!vm.SourceTextModule) {
       AbortController,
       DOMException,
       URLSearchParams,
-      location: { search: '' },
+      location: { search: '?nativePerfExperiment=native-env-cull' },
       performance,
       Float32Array,
       Float64Array,

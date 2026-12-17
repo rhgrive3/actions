@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { nativePerfDisabled, prepareNativeOcclusionTopology } from './native-render.mjs';
+import { nativePerfExperiment, prepareNativeOcclusionTopology } from './native-render.mjs';
 
 const TARGET_ENV_NAMES = new Set([
   'Terrain',
@@ -37,7 +37,7 @@ function isStaticOpaqueOccluder(mesh) {
 }
 
 function envCullEnabled() {
-  return !nativePerfDisabled('native-env-cull') && !nativePerfDisabled('eeltail-env-cull');
+  return nativePerfExperiment('native-env-cull') || nativePerfExperiment('eeltail-env-cull');
 }
 
 export function collectNativeOccluderTriangles(displayGroup, stageId, maxTriangles = 768) {
