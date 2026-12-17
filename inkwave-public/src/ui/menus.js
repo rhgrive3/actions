@@ -18,6 +18,8 @@ import {
   mapNoBots, mapBossOk, bossFallbackMap, noBotsStartBlock,
 } from '../config.js';
 import * as LOOK from '../game/character-style.js';
+import { PACK_HAIR_STYLES, NATIVE_PACK_HAIR_SLOTS, playerHairLabel, playerSpeciesLabel } from '../game/player-look-labels.js';
+import { hasLocalReferenceHair, hasLocalReferenceHeadInstaller } from '../game/octoling-local-model.js';
 import { G } from '../core/ctx.js';
 import { t, t as tr, TXT, setTextMode, LANG } from '../i18n.js';
 import { touchPrimary, touchCapable } from '../core/device.js';
@@ -93,9 +95,8 @@ const STAT_LABELS = [['range', 'Range'], ['damage', 'Damage'], ['rate', 'Fire ra
 const KIND_LABEL = { shooter: 'Shooter', roller: 'Roller', charger: 'Charger', blaster: 'Blaster', dualies: 'Dualies', slosher: 'Slosher', splatling: 'Splatling' };
 const STAT_ICONS = { range: GLYPHS.target, damage: GLYPHS.bolt, rate: GLYPHS.clock, mobility: GLYPHS.feather, paint: GLYPHS.drop };
 const LOCKER_TABS = [
-  { id: 'species', label: 'SPECIES', icon: 'users', sections: ['species'] },
-  { id: 'kids', label: 'SQUIDKIDS', icon: 'users', sections: ['_presets'] },
-  { id: 'hair', label: 'HAIR', icon: 'hair', sections: ['hair', 'hat'] },
+  { id: 'hair', label: LANG === 'ja' ? 'キャラ・髪型' : 'CHARACTER & HAIR', icon: 'hair', sections: ['species', 'hair', '_presets'] },
+  { id: 'hat', label: 'HEADGEAR', icon: 'users', sections: ['hat'] },
   { id: 'face', label: 'FACE', icon: 'eye', sections: ['eyes', 'brows', 'skin'] },
   { id: 'outfit', label: 'OUTFIT', icon: 'shirt', sections: ['outfit'] },
 ];
@@ -1491,10 +1492,16 @@ export class Menus {
 
   _scr_locker() {
     const slots = this._lockerSlots();
+    const nativeHair = slots.hair;
     const presets = (Array.isArray(LOOK.PRESETS) ? LOOK.PRESETS : []).filter((p) => p && p.style);
     const resolve = (st) => { try { return LOOK.resolveStyle({ ...st }, 0); } catch (e) { return { ...st }; } };
     const same = (a, b) => { for (const k in a) if (a[k] !== b[k]) return false; for (const k in b) if (a[k] !== b[k]) return false; return true; };
     let style = this._style();
+    const updateHairSlot = () => {
+      const pack = hasLocalReferenceHeadInstaller(style.species) && PACK_HAIR_STYLES[style.species];
+      slots.hair = pack?.length ? { ...nativeHair, count: pack.length, pack } : nativeHair;
+    };
+    updateHairSlot();
     const tabs = LOCKER_TABS.map((t) => ({ ...t, sections: t.sections.filter((k) => (k === '_presets' ? presets.length : slots[k] && slots[k].count > 0)) })).filter((t) => t.sections.length);
     let tabIdx = clamp(this._lockerTab || 0, 0, tabs.length - 1);
     const sc = G.game && G.game.showcase;
@@ -1545,12 +1552,49 @@ export class Menus {
     let tiles = [];
     let gen = 0;
     const handles = [];
+    let portraitObserver = null;
     const slotValue = (sec, i) => sec.values ? sec.values[i] : i;
+    const withoutPackHair = (look) => {
+      const { referenceHair, referenceHairSpecies, referenceHairFallback, ...rest } = look;
+      return rest;
+    };
+    const mountedHair = () => hasLocalReferenceHair(style)
+      ? style.referenceHair : NATIVE_PACK_HAIR_SLOTS[style.species]?.[style.hair];
     const presetStyle = (i) => resolve({ ...presets[i].style, species: style.species });
-    const tileStyle = (t) => (t._sec.key === '_presets' ? presetStyle(t._i) : { ...style, [t._sec.key]: slotValue(t._sec, t._i) });
-    const isOn = (t) => (t._sec.key === '_presets' ? same(presetStyle(t._i), style) : style[t._sec.key] === slotValue(t._sec, t._i));
+    const selectedStyle = (t) => {
+      const { _sec: sec, _i: i } = t;
+      if (sec.key === '_presets') return presetStyle(i);
+      const value = slotValue(sec, i);
+      if (sec.key === 'hair') {
+        const base = withoutPackHair(style), item = sec.pack?.[i];
+        return item ? { ...base, hair: item.fallback, referenceHair: item.slot,
+          referenceHairSpecies: style.species, referenceHairFallback: item.fallback } : { ...base, hair: value };
+      }
+      if (sec.key === 'species' && value !== style.species) return { ...withoutPackHair(style), species: value };
+      return { ...style, [sec.key]: value };
+    };
+    const tileStyle = (t) => {
+      const next = selectedStyle(t);
+      if (t._sec.key !== 'species') return next;
+      // Comparison cards show a stable type-defining silhouette, never overwriting the equipped hair/hat.
+      const base = { ...withoutPackHair(next), hat: 0 };
+      // Use the species' recognisable yellow/blue amiibo silhouettes when the model pack is present.
+      const slot = next.species === 'octoling' ? '006' : '012';
+      const rep = hasLocalReferenceHeadInstaller(next.species) && PACK_HAIR_STYLES[next.species]?.find((e) => e.slot === slot);
+      if (rep) return { ...base, hair: rep.fallback, referenceHair: rep.slot,
+        referenceHairSpecies: next.species, referenceHairFallback: rep.fallback };
+      return { ...base, hair: next.species === 'octoling' ? 4 : 0 };
+    };
+    const isOn = (t) => {
+      const { _sec: sec, _i: i } = t;
+      if (sec.key === '_presets') return same(presetStyle(i), style);
+      if (sec.pack) return mountedHair() === sec.pack[i].slot;
+      return style[sec.key] === slotValue(sec, i);
+    };
     const optName = (sec, i) => {
       if (sec.key === '_presets') return presets[i].name;
+      if (sec.key === 'species') return playerSpeciesLabel(sec.values[i], LANG);
+      if (sec.pack) return playerHairLabel(style.species, sec.pack[i]?.slot, LANG);
       if (sec.key === 'hair' && style.species === 'octoling' && i !== 4 && i !== 5) return tr(LOOK.OCTOLING_HAIR_NAMES[i]);
       return (sec.names && tr(sec.names[i])) || `${sec.title[0]}${sec.title.slice(1).toLowerCase()} ${i + 1}`;
     };
@@ -1573,14 +1617,15 @@ export class Menus {
       return t;
     };
     // columns per section so every tab fits the fixed grid area: presets 5 · heads 8 · bodies 6 · swatches 10
-    const cols = (sec) => (sec.key === 'species' || sec.key === '_presets' ? 5 : sec.art === 'portrait' ? (sec.kind === 'body' ? 6 : 8) : 10);
+    const cols = (sec) => (sec.key === '_presets' ? 5 : sec.art === 'portrait' ? (sec.kind === 'body' ? 6 : 8) : 10);
     const buildTab = (dirSign) => {
       for (const hd of handles.splice(0)) hd && hd.cancel && hd.cancel();
       gridWrap.innerHTML = '';
       tiles = [];
       const tab = tabs[tabIdx];
+      gridWrap.classList.toggle('iw-lgrids--character', tab.id === 'hair');
       for (const k of tab.sections) {
-        const sec = k === '_presets' ? { key: '_presets', title: 'CHOOSE YOUR SQUIDKID', count: presets.length, art: 'portrait', kind: 'bust', cause: 'preset' } : slots[k];
+        const sec = k === '_presets' ? { key: '_presets', title: LANG === 'ja' ? 'きせかえセット' : 'PRESET LOOKS', count: presets.length, art: 'portrait', kind: 'bust', cause: 'preset' } : slots[k];
         const grid = h('div', { class: `iw-lgrid iw-lgrid--${sec.art === 'portrait' ? sec.kind : 'swatch'}`, 'data-fit-group': true, style: { '--cols': cols(sec) } });
         for (let i = 0; i < sec.count; i++) { const t = makeTile(sec, i, tiles.length); tiles.push(t); grid.appendChild(t); }
         gridWrap.appendChild(h('section', { class: 'iw-lsec', style: { '--dir': dirSign } },
@@ -1607,11 +1652,13 @@ export class Menus {
       if (!sc || !sc.portrait) return;
       const g = ++gen;
       for (const hd of handles.splice(0)) hd && hd.cancel && hd.cancel();
+      portraitObserver?.disconnect();
+      portraitObserver = null;
       const col = teamColor();
-      for (const t of tiles) {
+      const draw = (t) => {
+        if (g !== gen) return;
         const sec = t._sec;
-        if (sec.art !== 'portrait') continue;
-        const hd = safeCall(() => sc.portrait({ style: tileStyle(t), color: col, kind: sec.kind, size: sec.kind === 'body' ? 224 : 176, weapon: this._loadout().weapon }, (cv) => {
+        const hd = safeCall(() => sc.portrait({ style: tileStyle(t), color: col, kind: sec.kind, size: 320, locker: true, weapon: this._loadout().weapon }, (cv) => {
           if (!cv || g !== gen || !t.isConnected) return;
           const art = t.querySelector('.iw-ltile__art');
           const wrap = h('span', { class: 'iw-ltile__pic' + (t.classList.contains('has-pic') ? ' is-swap' : '') });
@@ -1622,7 +1669,20 @@ export class Menus {
           if (old) setTimeout(() => old.remove(), 260);
         }));
         handles.push(hd);
-      }
+      };
+      const portraits = tiles.filter((t) => t._sec.art === 'portrait');
+      if (typeof IntersectionObserver === 'function') {
+        // A full pack can list 16 hair choices together; don't spend the high-quality
+        // portrait budget on off-screen options until the user scrolls them into view.
+        const observer = new IntersectionObserver((entries) => {
+          for (const entry of entries) if (entry.isIntersecting) {
+            observer.unobserve(entry.target);
+            draw(entry.target);
+          }
+        });
+        portraitObserver = observer;
+        for (const t of portraits) observer.observe(t);
+      } else for (const t of portraits) draw(t);
     };
     const showInfo = (t) => {
       const sec = t._sec, i = t._i;
@@ -1637,7 +1697,8 @@ export class Menus {
       const rows = [['species', 'SPECIES'], ['hair', 'HAIR'], ['hat', 'HAT'], ['eyes', 'EYES'], ['brows', 'BROWS'], ['skin', 'SKIN'], ['outfit', 'OUTFIT']].filter(([k]) => slots[k] && slots[k].count > 0);
       sheet.innerHTML = '';
       for (const [k, label] of rows) {
-        const sec = slots[k], i = sec.values ? Math.max(0, sec.values.indexOf(style[k])) : style[k] | 0;
+        const sec = slots[k], i = sec.pack ? Math.max(0, sec.pack.findIndex((e) => e.slot === mountedHair()))
+          : sec.values ? Math.max(0, sec.values.indexOf(style[k])) : style[k] | 0;
         const dot = sec.art === 'skin' ? `<i class="iw-lsheet__dot" style="background:${LOOK.SKIN_TONES[i]}"></i>`
           : sec.art === 'iris' ? `<i class="iw-lsheet__dot" style="background:linear-gradient(${LOOK.IRIS[i][0]},${LOOK.IRIS[i][1]})"></i>`
             : k === 'outfit' ? `<i class="iw-lsheet__dot" style="background:linear-gradient(135deg,${LOOK.OUTFITS[i].shirt} 50%,${LOOK.OUTFITS[i].shorts} 50%)"></i>` : '';
@@ -1649,17 +1710,26 @@ export class Menus {
     const apply = (next, cause, fromEl) => {
       next = resolve(next);
       if (same(next, style)) { this._sfx('ui_click'); if (fromEl) restartAnim(fromEl, 'is-pick'); return false; }
+      const speciesChanged = next.species !== style.species;
       style = next;
       this._saveStyle(style);
       if (sc && sc.setStyle) safeCall(() => sc.setStyle(style, cause));
       this._sfx('ui_confirm'); this._sfx('splat_small', 0.06);
       if (fromEl) { restartAnim(fromEl, 'is-pick'); this._burstAt(fromEl, { count: 10, dist: 6, size: 0.9 }); }
       restartAnim(saved, 'is-on');
-      refresh();
-      requestPortraits();
+      if (speciesChanged) {
+        updateHairSlot();
+        buildTab(0);
+        const selectedSpecies = tiles.find((t) => t._sec.key === 'species' && isOn(t));
+        if (selectedSpecies) this._setFocus(selectedSpecies, { snap: false });
+      } else {
+        refresh();
+        // Hair tiles already override the equipped hair, so no redraw is needed on that selection.
+        if (cause !== 'hair' || tabs[tabIdx].id !== 'hair') requestPortraits();
+      }
       return true;
     };
-    const wear = (t) => apply(tileStyle(t), t._sec.cause, t);
+    const wear = (t) => apply(selectedStyle(t), t._sec.cause, t);
     const randomise = () => {
       const roll = () => ({ ...LOOK.randomStyle(Math.random), species: style.species });
       this._sfx('ui_toggle');
@@ -1700,7 +1770,14 @@ export class Menus {
         movePill(true);
         if (sc && sc.showLocker) safeCall(() => sc.showLocker(style, teamColor(), this._loadout().weapon));
       },
-      onFocus: (f) => { if (f._sec) showInfo(f); },
+      onFocus: (f) => {
+        if (!f._sec) return;
+        showInfo(f);
+        if (gridWrap.scrollHeight <= gridWrap.clientHeight) return;
+        const view = gridWrap.getBoundingClientRect(), tile = f.getBoundingClientRect();
+        if (tile.top < view.top + 4) gridWrap.scrollTop += tile.top - view.top - 4;
+        else if (tile.bottom > view.bottom - 4) gridWrap.scrollTop += tile.bottom - view.bottom + 4;
+      },
       onNav: (dir) => {
         if (dir === 'tab_prev' || dir === 'tab_next') {
           const onTab = this._focus && this._focus.dataset.nav === 'tab';
@@ -1713,6 +1790,8 @@ export class Menus {
       },
       destroy: () => {
         gen++;
+        portraitObserver?.disconnect();
+        portraitObserver = null;
         for (const hd of handles.splice(0)) hd && hd.cancel && hd.cancel();
         const inp = nameRow._input;
         if (document.activeElement === inp) inp.blur();

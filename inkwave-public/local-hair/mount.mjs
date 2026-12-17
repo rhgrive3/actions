@@ -1,5 +1,6 @@
 /** Local INKWAVE character model. Supply INKWAVE's THREE instance and BONE_INDEX. */
 import {makeCharacterNeckFlareFit,mapCharacterNeckBuffer} from './character-neck-fit.mjs';
+import {HEAD_C,headShape} from '../src/game/character-face.js';
 export const MODEL_STYLES = Object.freeze({tide:'000',bob:'001',swoop:'003',twin:'004',knot:'006',slick:'007'});
 export const NATIVE_HAIR = Object.freeze({tide:0,slick:1,twin:2,bob:3,knot:6,swoop:7});
 const installed=new WeakSet();
@@ -54,7 +55,29 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
   tone.needsUpdate=true;
  }
  if(surfaceMaps)setFaceSurfaceMaps({roughness:true,ao:true});
- const eyeMat=mat({map:eyeTex,roughness:.46,side:T.DoubleSide});
+ // The pack atlas is pre-colored blue-green; preserve its alpha, highlights
+ // and pupil while driving the iris from the native, live style uniforms.
+ function bindIrisPalette(m){
+  if(!ch.u?.uIris||!ch.u?.uIris2)return m;
+  m.onBeforeCompile=shader=>{
+   shader.uniforms.uPackIrisTop=ch.u.uIris;
+   shader.uniforms.uPackIrisBottom=ch.u.uIris2;
+   shader.fragmentShader=shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform vec3 uPackIrisTop;\nuniform vec3 uPackIrisBottom;')
+    .replace('#include <map_fragment>', String.raw`#ifdef USE_MAP
+      vec4 texel = texture2D(map, vMapUv);
+      float intensity = max(texel.g, texel.b);
+      float pigment = smoothstep(.009, .09, intensity - texel.r);
+      float level = smoothstep(.315, .685, vMapUv.y);
+      vec3 palette = mix(uPackIrisBottom, uPackIrisTop, level);
+      palette /= max(.045, max(palette.r, max(palette.g, palette.b)));
+      diffuseColor *= vec4(mix(texel.rgb, palette * intensity, pigment), texel.a);
+    #endif`);
+  };
+  m.customProgramCacheKey=()=> 'iw-pack-iris-palette-v1';
+  return m;
+ }
+ const eyeMat=bindIrisPalette(mat({map:eyeTex,roughness:.46,side:T.DoubleSide}));
  const lid=mat({color:0xCC9274,roughness:.71,alphaMap:lids[0],alphaTest:.48,side:T.DoubleSide});
  const teem=ch.u.uTeam.value;
  // A single dielectric specular lobe reads as smooth ink gloss without another
@@ -95,11 +118,61 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
  const cavity=mat({color:0x5c2136,roughness:.84,side:T.DoubleSide});
  const rest=ch.rest.head,pivot=[0,1.215,.175],hs=.954,hy=.0103;
  const clone=(g)=>{const v=g.clone();ownedGeo.add(v);return v;},faceMoves=[],eyeMeshes=[],skinParts=new Map();
+ const hatId=Number(ch.style?.hat)||0;
+ const hairKey=[ch.style?.hair,hatId,ch.style?.brows].map(v=>Math.round(Number(v)||0)).join('.')+'.';
+ const nativeHairEntry=tier=>{
+  const held=(ch.hairKeys483??[]).filter(r=>r.key?.startsWith(hairKey));
+  return (held.find(r=>r.lod===tier)??held[0])?.entry;
+ };
+ const hatFit=hatId ? nativeHairEntry('hero')?.hatContext : null;
+ const packedPoint=new T.Vector3(),packedDir=new T.Vector3(),scalpPoint=new T.Vector3();
+ function tuckPackedHair(geo){
+  if(typeof hatFit?.tuck!=='function')return;
+  const pos=geo.attributes.position;
+  for(let i=0;i<pos.count;i++){
+   packedPoint.fromBufferAttribute(pos,i);
+   packedDir.copy(packedPoint).add(rest).sub(HEAD_C);
+   const r=packedDir.length();
+   if(r<1e-8)continue;
+   packedDir.divideScalar(r);
+   const off=hatFit.tuck(Math.atan2(packedDir.x,packedDir.z),Math.asin(T.MathUtils.clamp(packedDir.y,-1,1)));
+   if(!Number.isFinite(off))continue;
+   const radius=headShape(packedDir.x,packedDir.y,packedDir.z,scalpPoint).length();
+   const limit=radius+off-.003;
+   if(r>limit){
+    packedPoint.copy(packedDir).multiplyScalar(limit).add(HEAD_C).sub(rest);
+    pos.setXYZ(i,packedPoint.x,packedPoint.y,packedPoint.z);
+   }
+  }
+ }
+ function fittedNativeHair(source,tier){
+  // The three original hats are appended after the hairstyle in this skinned draw.
+  // Select the crown and its attached trims from the native undecimated entry at
+  // each LOD (farGeometry can reorder vertices when it clusters an oversized mesh).
+  const embedded=hatId>=1&&hatId<=3;
+  const flat=embedded ? nativeHairEntry(tier)?.geo??source : source;
+  const {skinIndex:si,aTint:tint}=flat.attributes,I=flat.index;
+  let firstHat=Infinity;
+  if(embedded&&tint)for(let i=0;i<tint.count;i++)if(tint.getX(i)<-5.5){firstHat=i;break;}
+  const result=clone(flat),selected=[],browIds=new Set(),p=result.attributes.position;
+  for(let i=0;i<I.count;i+=3){
+   const row=[I.getX(i),I.getX(i+1),I.getX(i+2)];
+   if(row.every(v=>v>=firstHat))selected.push(...row);
+   else if(!octoling&&row.every(v=>si.getX(v)===BONE_INDEX.browL||si.getX(v)===BONE_INDEX.browR)){
+    selected.push(...row);for(const v of row)browIds.add(v);
+   }
+  }
+  result.setIndex(selected);
+  for(const v of browIds)p.setZ(v,p.getZ(v)+.0135);
+  p.needsUpdate=true;
+  return result;
+ }
  for(const m of [...face,...hairData]){
   if(octoling && m.mode==='brow' && m.octBrowSlots && !m.octBrowSlots.includes(slot))continue;
   const g=new T.BufferGeometry();ownedGeo.add(g);
   g.setAttribute('position',new T.Float32BufferAttribute(m.positions.map((x,i)=>{const j=i%3;return pivot[j]+hs*(x-pivot[j])+(j===1?hy:0)-rest.getComponent(j)}),3));
   g.setAttribute('normal',new T.Float32BufferAttribute(m.normal,3));g.setAttribute('uv',new T.Float32BufferAttribute(m.uv,2));
+  if(m.mode==='hair'||m.mode==='hairsub')tuckPackedHair(g);
   if(m.mode==='eye'){
    if(batch){
     const e=new T.Mesh(g,eyeMat);e.name='INKWAVE eyes (batched)';eyeMeshes.push(e);group.add(e);
@@ -108,7 +181,7 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
    const index=[[],[]];
    for(let i=0;i<m.positions.length/9;i++){const j=i*9;index[m.positions[j]+m.positions[j+3]+m.positions[j+6]<0?0:1].push(i*3,i*3+1,i*3+2);}
    for(const ids of index){
-    const i=clone(g);i.setIndex(ids);const em=eyeMat.clone();const t=eyeTex.clone();t.needsUpdate=true;ownedTex.add(t);em.map=t;ownedMat.add(em);
+    const i=clone(g);i.setIndex(ids);const em=bindIrisPalette(eyeMat.clone());const t=eyeTex.clone();t.needsUpdate=true;ownedTex.add(t);em.map=t;ownedMat.add(em);
     const e=new T.Mesh(i,em);eyeMeshes.push(e);group.add(e);
    }
    continue;
@@ -221,11 +294,7 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
   g.computeBoundingSphere();
  }
  const sg=fittedSkin(S.geometry);form(cg,'collar');
- const brows=clone(h.geometry),ids=[],si=brows.attributes.skinIndex,bi=brows.index;
- for(let i=0;i<bi.count;i+=3){const row=[bi.getX(i),bi.getX(i+1),bi.getX(i+2)];if(row.every(v=>[BONE_INDEX.browL,BONE_INDEX.browR].includes(si.getX(v))))ids.push(...row);}
- brows.setIndex(octoling?[]:ids);
- for(const i of new Set(ids)){const p=brows.attributes.position;p.setZ(i,p.getZ(i)+.0135);}
- brows.attributes.position.needsUpdate=true;
+ const brows=fittedNativeHair(h.geometry,'hero');
  S.geometry=sg;h.geometry=brows;C.geometry=cg;eyes.visible=false;ch.bones.head.add(group);
  const lidMesh=group.getObjectByName('Eyelids_Model__M_Eyelids');
  const originalApply=ch._applyFace,originalUpdateLOD=ch._updateLod,originalDispose=ch.dispose,
@@ -247,7 +316,7 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
    const saved=[skin,eyes,hair,cloth].map(o=>[o,o.geometry,o.visible]);
    skin.geometry=fittedSkin(skin.geometry);
    const g=clone(cloth.geometry);form(g,'collar');cloth.geometry=g;
-   hair.geometry=brows;
+   hair.geometry=hatId>=1&&hatId<=3?fittedNativeHair(hair.geometry,['hero','game','far'][i]):brows;
    e={eyes,snapshots:saved};entries.set(TIER,e);
   }
   e.eyes.visible=false;
@@ -293,7 +362,7 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
  }
  ch._applyFace=function(...a){const r=originalApply.apply(this,a);sync();return r};
  // Let INKWAVE choose its normal camera-dependent level and fade.
- const capTier=t=>detailPolicy==='medium'&&t===0?1:t;
+ const capTier=t=>detailPolicy==='medium'&&!ch._lockerPreview&&t===0?1:t;
  ch._setTier=function(t){
   const resolved=capTier(t);
   if(resolved!==t&&ch.lod.force===t)ch.lod.force=resolved;
@@ -318,7 +387,7 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
  installed.add(ch);
  if(priorForce>=0)ch.setLod(capTier(priorForce));else{
   ch.setLod(null);
-  if(detailPolicy==='medium'&&ch.lod.tier===0)ch._setTier(1);
+  if(detailPolicy==='medium'&&!ch._lockerPreview&&ch.lod.tier===0)ch._setTier(1);
  }
  retier();sync();
  return Object.freeze({style,slot,group,neck:S,head:ch.bones.head,update:sync,unmount,setFaceNormalStrength,setFaceSurfaceMaps,readState:()=>({mouth:prevM,lid:prevL,visible:group.visible,detailPolicy,tier:ch.lodTier,lightweight:lite})});

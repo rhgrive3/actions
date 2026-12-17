@@ -336,6 +336,13 @@ function portraitModeProtected(showcase, overlayModes, G) {
 function clearPortraitPointers(showcase) {
   showcase._portraitPreparedCharacter = null;
   showcase._portraitActiveCharacter = null;
+  showcase._lockerPortraitWait = null;
+  const locker = showcase._lockerPortraitCharacter;
+  showcase._lockerPortraitCharacter = null;
+  if (locker) {
+    showcase.scene.remove(locker.root);
+    locker.dispose?.();
+  }
 }
 
 function releasePendingPortraitTargets(showcase) {
@@ -389,6 +396,8 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
   if (typeof nativeRender === 'function') {
     Showcase.prototype.render = function renderWithPortraitGuard() {
       suspendPortraitTask(this, overlayModes, G);
+      const waiting = this._lockerPortraitWait?.job;
+      if (waiting && !waiting.cbs.length) requeuePortraitJob(this, waiting);
       return nativeRender.apply(this, arguments);
     };
   }
@@ -406,7 +415,12 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
     if (!this._portraitCharacter && this._warmState === 'done' && typeof this._createPortraitCharacter === 'function') {
       this._portraitCharacter = this._createPortraitCharacter();
     }
-    if (!this._portraitCharacter) return nativePortraitStep.call(this);
+    if (this._lockerPortraitWait) {
+      const waiting = this._lockerPortraitWait.job;
+      if (waiting.cbs.length) return;
+      requeuePortraitJob(this, waiting);
+    }
+    if (!this._portraitCharacter && !this._portraitJob?.req?.locker && !this._pq[0]?.req?.locker) return nativePortraitStep.call(this);
     const maxInFlight = (G.game?.mobile?.touch || G.mobile?.touch) ? 1 : 2;
     if (this._warmState !== 'done' || (this._pflight || 0) >= maxInFlight || this._portraitTask) return;
     if (!this._portraitJob) {
@@ -510,14 +524,47 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
       step++;
       if (step < 14) run(update); else run(render);
     };
-    run(() => {
-      character = portraitCharacterFor(this, job.req);
-      if (!character || typeof character.resetPortraitForRequest !== 'function') throw new Error('portrait pool not ready');
-      character.resetPortraitForRequest(job.req);
+    const prepare = () => {
       animation = this._anim();
       this._portraitPreparedCharacter = character;
       step = 0;
       run(update);
+    };
+    run(() => {
+      if (job.req.locker === true) {
+        // Mounted pack hair is requested during construction. Recycling a prepared native
+        // Character leaves its first external hair/eyes attached to later option tiles.
+        character = new this.CharacterClass({
+          color: this._c2.set(job.req.color || this.color).clone(),
+          weapon: job.req.weapon || 'shooter', weaponOpponentColor: job.req.weaponOpponentColor,
+          style: { ...job.req.style }, name: 'portrait', isLocal: false,
+          weaponAppearancePreview: true, sourceMotion: false,
+        });
+        this._lockerPortraitCharacter = character;
+        character._lockerPreview = true;
+        character.setLod?.('hero');
+        character.setDance(job.req.kind === 'body' ? 'lobby_pose' : 'menu_idle');
+        const ready = character._localOctolingHeadReady;
+        if (!ready) { prepare(); return; }
+        const ticket = { job, character };
+        this._lockerPortraitWait = ticket;
+        const resume = () => {
+          if (this._lockerPortraitWait !== ticket || this._portraitJob !== job) return;
+          this._lockerPortraitWait = null;
+          if (!job.cbs.length || portraitModeProtected(this, overlayModes, G)) {
+            requeuePortraitJob(this, job);
+            return;
+          }
+          // Use the native mesh for this exact request if the optional pack did not load.
+          run(prepare);
+        };
+        Promise.resolve(ready).then(resume, resume);
+        return;
+      }
+      character = portraitCharacterFor(this, job.req);
+      if (!character || typeof character.resetPortraitForRequest !== 'function') throw new Error('portrait pool not ready');
+      character.resetPortraitForRequest(job.req);
+      prepare();
     });
   };
 

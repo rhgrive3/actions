@@ -7,6 +7,10 @@ export function registerLocalReferenceHeadInstaller(species, install) {
   installers.set(species, install);
 }
 
+export function hasLocalReferenceHeadInstaller(species) {
+  return installers.has(species);
+}
+
 export function registerLocalOctolingHeadInstaller(install) {
   registerLocalReferenceHeadInstaller('octoling', install);
 }
