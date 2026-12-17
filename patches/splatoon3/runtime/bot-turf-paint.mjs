@@ -1451,9 +1451,13 @@ export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWan
       const effAmp = baseAmp * widen;
       let baseLeft = -baseAmp;
       let baseRight = baseAmp;
+      let outLeft = -effAmp;
+      let outRight = effAmp;
       if (cache.shapeActiveCount >= 4) {
         baseLeft = -baseAmp;
         baseRight = baseAmp;
+        outLeft = -effAmp;
+        outRight = effAmp;
       } else if (cache.shapeActiveCount > 0) {
         baseLeft = clampVal(cache.shapeLeftOff, -baseAmp, baseAmp);
         baseRight = clampVal(cache.shapeRightOff, -baseAmp, baseAmp);
@@ -1462,12 +1466,27 @@ export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWan
           baseLeft = clampVal(mid - 0.08, -baseAmp, baseAmp);
           baseRight = clampVal(mid + 0.08, -baseAmp, baseAmp);
         }
+        if (widen === 1) {
+          outLeft = baseLeft;
+          outRight = baseRight;
+        } else {
+          // Place the widened output window using the unclipped detected sector
+          // within [-effAmp, effAmp] so narrower-base weapons (e.g. Aerospray MG)
+          // still reach outer unpainted sector centers when widened.
+          const rawLeft = clampVal(cache.shapeLeftOff, -effAmp, effAmp);
+          const rawRight = clampVal(cache.shapeRightOff, -effAmp, effAmp);
+          const rawMid = (rawLeft + rawRight) * 0.5;
+          const outHalf = Math.max(rawRight - rawLeft, 0.16) * 0.5 * widen;
+          outLeft = clampVal(rawMid - outHalf, -effAmp, effAmp);
+          outRight = clampVal(rawMid + outHalf, -effAmp, effAmp);
+        }
       } else {
         // All 5 sectors painted: smoothly recenter to 0
         baseLeft = 0;
         baseRight = 0;
+        outLeft = 0;
+        outRight = 0;
       }
-      const baseMid = (baseLeft + baseRight) * 0.5;
       let off = Number.isFinite(brain._shapeYawOff) ? brain._shapeYawOff : 0;
       let dir = brain._shapeSweepDir === -1 ? -1 : 1;
       if (baseLeft === baseRight) {
@@ -1490,7 +1509,16 @@ export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWan
         yaw = baseYaw + Math.sin(brain.sweep) * effAmp + smoothBias;
       } else {
         brain._shapeStepped = true;
-        const wideOff = widen === 1 ? off : clampVal(baseMid + (off - baseMid) * widen, -effAmp, effAmp);
+        let wideOff = off;
+        if (widen !== 1) {
+          const baseSpan = baseRight - baseLeft;
+          if (baseSpan > 1e-6) {
+            const frac = clampVal((off - baseLeft) / baseSpan, 0, 1);
+            wideOff = outLeft + frac * (outRight - outLeft);
+          } else {
+            wideOff = clampVal(off * widen, -effAmp, effAmp);
+          }
+        }
         yaw = baseYaw + wideOff + smoothBias * 0.35;
       }
     }

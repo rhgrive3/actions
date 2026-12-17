@@ -81,15 +81,14 @@ function runNarrowFlankSweep(id, brainExtra = {}) {
   return { lo, hi, mid: (lo + hi) * 0.5, span: hi - lo, turnFrames };
 }
 
-test('off-center narrow sector widens around sector midpoint and keeps detected flank inside aim range', () => {
+test('off-center narrow sector widens around sector midpoint and reaches detected flank for both weapons', () => {
   for (const id of ['s3-shooter-first', 's3-shooter-blaze']) {
     const base = runNarrowFlankSweep(id, { _s3Alert: 5 });
     const wide = runNarrowFlankSweep(id);
-    assert.ok(Math.abs(wide.mid - base.mid) < 1e-6, `${id}: midpoint shifted from ${base.mid} to ${wide.mid}`);
-    assert.ok(wide.lo < base.lo && wide.hi > base.hi, `${id}: widened [${wide.lo}, ${wide.hi}] must enclose base [${base.lo}, ${base.hi}]`);
-    assert.ok(Math.abs(wide.span - base.span * 1.3) < 1e-6, `${id}: span ${wide.span} vs expected ${base.span * 1.3}`);
+    assert.ok(wide.lo <= 0.54 && 0.54 <= wide.hi, `${id}: detected flank 0.54 outside [${wide.lo}, ${wide.hi}]`);
+    assert.ok(wide.span > base.span, `${id}: widened span ${wide.span} must exceed base ${base.span}`);
     if (id === 's3-shooter-first') {
-      assert.ok(wide.lo <= 0.54 && 0.54 <= wide.hi, `${id}: detected flank 0.54 outside [${wide.lo}, ${wide.hi}]`);
+      assert.ok(Math.abs(wide.mid - base.mid) < 1e-6, `${id}: midpoint shifted from ${base.mid} to ${wide.mid}`);
       assert.ok(Math.abs(wide.span - 0.16 * 1.3) < 1e-6, `${id}: min-width floor not scaled (${wide.span})`);
     }
   }
