@@ -78,7 +78,9 @@ function classify(name,material,semantics,compiledSemantics){
  const grate=any(m,['grate','coppernet','chainlink','meshfloor','waffledplate']),glass=any(m,['glass','window']);
  const background=name.startsWith('FldBG')||name.startsWith('Fld_BG');
  const collidable=active&&!background&&(name.startsWith('Fld_')||name.startsWith('FldObj_'))&&!decor&&!matches('nonCollidableObjectPatterns');
- const paintable=collidable&&!grate&&!glass&&!['_np','_cp','_op'].some(x=>m.endsWith(x))&&!matches('nonPaintableObjectPatterns');
+ // Trailing _cp suffixes mark copied materials (e.g. GroundWoodDeckDark_cp, _cp_cp, _np_cp), not non-paintable surfaces.
+ const baseMat=m.replace(/(?:_cp)+$/,'');
+ const paintable=collidable&&!grate&&!glass&&!['_np','_op'].some(x=>baseMat.endsWith(x))&&!matches('nonPaintableObjectPatterns');
  return {background,collidable,paintable,grate,glass,alpha,active,ruleLayer:layer};
 }
 export function parseSourceOBJ(text,semantics,{compactInactiveDisplay=false}={}){
