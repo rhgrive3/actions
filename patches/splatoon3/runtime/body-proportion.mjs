@@ -46,7 +46,7 @@ export const S3_BODY_PROPORTION = Object.freeze({
   // Head : torso = 160 : 190 and chin-to-collar 10 px in the footage. The
   // native head is 0.341 m (hair top to chin) on a 0.441 m torso, whose
   // proportioned length is 0.441 + hipDrop.
-  head: Object.freeze({ scale: (160 / 190) * (0.441 + (0.560 - 1.001 * 210 / 400)) / 0.341, drop: 0.04 }),
+  head: Object.freeze({ scale: (160 / 190) * (0.441 + (0.560 - 1.001 * 210 / 400)) / 0.341, drop: 0.071 }),
   // Hip joint to shoulder, metres removed (the body is that much shorter).
   // Owner review against the official movies, not a measured retail length:
   // with the native INKWAVE head the official frames read 0.28-0.295 of the

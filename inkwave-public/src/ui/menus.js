@@ -93,6 +93,7 @@ const STAT_LABELS = [['range', 'Range'], ['damage', 'Damage'], ['rate', 'Fire ra
 const KIND_LABEL = { shooter: 'Shooter', roller: 'Roller', charger: 'Charger', blaster: 'Blaster', dualies: 'Dualies', slosher: 'Slosher', splatling: 'Splatling' };
 const STAT_ICONS = { range: GLYPHS.target, damage: GLYPHS.bolt, rate: GLYPHS.clock, mobility: GLYPHS.feather, paint: GLYPHS.drop };
 const LOCKER_TABS = [
+  { id: 'species', label: 'SPECIES', icon: 'users', sections: ['species'] },
   { id: 'kids', label: 'SQUIDKIDS', icon: 'users', sections: ['_presets'] },
   { id: 'hair', label: 'HAIR', icon: 'hair', sections: ['hair', 'hat'] },
   { id: 'face', label: 'FACE', icon: 'eye', sections: ['eyes', 'brows', 'skin'] },
@@ -1431,7 +1432,7 @@ export class Menus {
     try { return LOOK.resolveStyle({ ...raw }, fnv(p.name || 'Player')); } catch (e) { return { ...raw }; }
   }
   _saveStyle(style) {
-    const clean = { ...style };
+    const clean = LOOK.withCharacterSpecies(style);
     this._styleCache = clean;
     if (this.api.setProfileStyle) { safeCall(() => this.api.setProfileStyle(clean)); return; }
     // until the engine exposes api.setProfileStyle: the same localStorage record main.js saves the profile to
@@ -1445,6 +1446,7 @@ export class Menus {
     const L = LOOK;
     const n = (x) => (Array.isArray(x) ? x.length : Math.max(0, x | 0));
     return {
+      species: { key: 'species', title: 'SPECIES', count: n(L.SPECIES), values: L.SPECIES, names: L.SPECIES_NAMES, art: 'portrait', kind: 'bust', cause: 'species' },
       hair: { key: 'hair', title: 'TENTACLE STYLE', count: n(L.HAIR_STYLES), names: L.HAIR_STYLE_NAMES || L.HAIR_NAMES, art: 'portrait', kind: 'head', cause: 'hair' },
       hat: { key: 'hat', title: 'HEADGEAR', count: n(L.HATS), names: L.HAT_NAMES, art: 'portrait', kind: 'head', cause: 'hair' },
       eyes: { key: 'eyes', title: 'EYES', count: n(L.IRIS), names: L.IRIS_NAMES, art: 'iris', cause: 'eyes' },
@@ -1543,9 +1545,15 @@ export class Menus {
     let tiles = [];
     let gen = 0;
     const handles = [];
-    const tileStyle = (t) => (t._sec.key === '_presets' ? resolve(presets[t._i].style) : { ...style, [t._sec.key]: t._i });
-    const isOn = (t) => (t._sec.key === '_presets' ? same(resolve(presets[t._i].style), style) : style[t._sec.key] === t._i);
-    const optName = (sec, i) => (sec.key === '_presets' ? presets[i].name : (sec.names && sec.names[i]) || `${sec.title[0]}${sec.title.slice(1).toLowerCase()} ${i + 1}`);
+    const slotValue = (sec, i) => sec.values ? sec.values[i] : i;
+    const presetStyle = (i) => resolve({ ...presets[i].style, species: style.species });
+    const tileStyle = (t) => (t._sec.key === '_presets' ? presetStyle(t._i) : { ...style, [t._sec.key]: slotValue(t._sec, t._i) });
+    const isOn = (t) => (t._sec.key === '_presets' ? same(presetStyle(t._i), style) : style[t._sec.key] === slotValue(t._sec, t._i));
+    const optName = (sec, i) => {
+      if (sec.key === '_presets') return presets[i].name;
+      if (sec.key === 'hair' && style.species === 'octoling' && i !== 4 && i !== 5) return tr(LOOK.OCTOLING_HAIR_NAMES[i]);
+      return (sec.names && tr(sec.names[i])) || `${sec.title[0]}${sec.title.slice(1).toLowerCase()} ${i + 1}`;
+    };
     const fallbackArt = (sec, i) => {
       if (sec.art === 'skin') return skinSwatch(LOOK.SKIN_TONES[i]);
       if (sec.art === 'iris') return irisSwatch(LOOK.IRIS[i]);
@@ -1565,7 +1573,7 @@ export class Menus {
       return t;
     };
     // columns per section so every tab fits the fixed grid area: presets 5 · heads 8 · bodies 6 · swatches 10
-    const cols = (sec) => (sec.key === '_presets' ? 5 : sec.art === 'portrait' ? (sec.kind === 'body' ? 6 : 8) : 10);
+    const cols = (sec) => (sec.key === 'species' || sec.key === '_presets' ? 5 : sec.art === 'portrait' ? (sec.kind === 'body' ? 6 : 8) : 10);
     const buildTab = (dirSign) => {
       for (const hd of handles.splice(0)) hd && hd.cancel && hd.cancel();
       gridWrap.innerHTML = '';
@@ -1586,7 +1594,11 @@ export class Menus {
       if (gridWrap.isConnected) this._fitAll(gridWrap);
     };
     const refresh = () => {
-      for (const t of tiles) t.classList.toggle('is-on', isOn(t));
+      for (const t of tiles) {
+        const selected = isOn(t);
+        t.classList.toggle('is-on', selected);
+        if (t._sec.key === 'species') t.setAttribute('aria-pressed', String(selected));
+      }
       if (this._focus && this._focus._sec) showInfo(this._focus);
       renderSheet();
     };
@@ -1622,10 +1634,10 @@ export class Menus {
     };
     // the current look as a sticker sheet (one chip per slot)
     const renderSheet = () => {
-      const rows = [['hair', 'HAIR'], ['hat', 'HAT'], ['eyes', 'EYES'], ['brows', 'BROWS'], ['skin', 'SKIN'], ['outfit', 'OUTFIT']].filter(([k]) => slots[k] && slots[k].count > 0);
+      const rows = [['species', 'SPECIES'], ['hair', 'HAIR'], ['hat', 'HAT'], ['eyes', 'EYES'], ['brows', 'BROWS'], ['skin', 'SKIN'], ['outfit', 'OUTFIT']].filter(([k]) => slots[k] && slots[k].count > 0);
       sheet.innerHTML = '';
       for (const [k, label] of rows) {
-        const sec = slots[k], i = style[k] | 0;
+        const sec = slots[k], i = sec.values ? Math.max(0, sec.values.indexOf(style[k])) : style[k] | 0;
         const dot = sec.art === 'skin' ? `<i class="iw-lsheet__dot" style="background:${LOOK.SKIN_TONES[i]}"></i>`
           : sec.art === 'iris' ? `<i class="iw-lsheet__dot" style="background:linear-gradient(${LOOK.IRIS[i][0]},${LOOK.IRIS[i][1]})"></i>`
             : k === 'outfit' ? `<i class="iw-lsheet__dot" style="background:linear-gradient(135deg,${LOOK.OUTFITS[i].shirt} 50%,${LOOK.OUTFITS[i].shorts} 50%)"></i>` : '';
@@ -1647,15 +1659,12 @@ export class Menus {
       requestPortraits();
       return true;
     };
-    const wear = (t) => {
-      if (t._sec.key === '_presets') apply(presets[t._i].style, 'preset', t);
-      else apply({ ...style, [t._sec.key]: t._i }, t._sec.cause, t);
-    };
+    const wear = (t) => apply(tileStyle(t), t._sec.cause, t);
     const randomise = () => {
-      const roll = LOOK.randomStyle ? LOOK.randomStyle(Math.random) : Object.fromEntries(Object.values(slots).filter((s) => s.count).map((s) => [s.key, (Math.random() * s.count) | 0]));
+      const roll = () => ({ ...LOOK.randomStyle(Math.random), species: style.species });
       this._sfx('ui_toggle');
       restartAnim(shuffle, 'is-roll');
-      if (!apply(roll, 'random', null)) apply(LOOK.randomStyle ? LOOK.randomStyle(Math.random) : roll, 'random', null);
+      if (!apply(roll(), 'random', null)) apply(roll(), 'random', null);
       if (!reduced) this._burstAt(shuffle.querySelector('.iw-btn__icon'), { count: 12, dist: 7, size: 1 });
     };
 
