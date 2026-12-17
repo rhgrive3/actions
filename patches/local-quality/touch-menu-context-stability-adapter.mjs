@@ -299,6 +299,18 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       "    } else b.box('stone', p.stone, sign * 74.26, 0.5, 0, 21.48, 4.0, 158);",
       'fix: trim Kelpline outer apron X overlap with waterfront quay coping'
     );
+    code = replaceOnce(
+      code,
+      "      b.chamfer('stone', p.stone, x, -0.6, zz, 9, 4, 9, 0.45);",
+      "      b.chamfer('stone', p.stone, x, -0.72, zz, 9, 3.76, 9, 0.45);",
+      'fix: seat Tidewater market-pavilion plinth below waterfront quay coping to eliminate Z-fighting'
+    );
+    code = replaceOnce(
+      code,
+      "      b.chamfer('stone', p.stone, x, 0, z, 14, 5, 32, 0.4);",
+      "      b.chamfer('stone', p.stone, x, -0.12, z, 14, 4.76, 32, 0.4);",
+      'fix: seat Kelpline ferry-terminal plinth below waterfront quay coping to eliminate Z-fighting'
+    );
   }
 
   if (rel === 'src/core/shadowcache.js') {
