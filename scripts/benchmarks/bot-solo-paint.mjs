@@ -72,6 +72,30 @@ async function runTask(repo, task) {
   G.time = 0; G.actors = [];
   G.projectiles = new f.Projectiles(G.scene); G.projectiles.clear();
   G.paint = new HeadlessPaint(headlessRenderer(THREE), level, { atlasSize: 1024, cell: 0.5 });
+  // Overpaint: turf cells a splat lands on that were already this team's colour.
+  // Own cells in the splat's box are swapped to a sentinel before the real
+  // _cpuSplat runs; the ones it repaints were inside the splat shape.
+  const over = { own: 0, fresh: 0 };
+  { const P0 = G.paint, cpu = P0._cpuSplat, SENT = 255, buf = [];
+    P0._cpuSplat = function (f, lu, lv, r, team, ...rest) {
+      const val = team + 1; buf.length = 0;
+      if (r > 0.02) {
+        const ext = r * 4;
+        const i0 = Math.max(0, Math.floor((lu - ext) / f.cu)), i1 = Math.min(f.nu - 1, Math.floor((lu + ext) / f.cu));
+        const j0 = Math.max(0, Math.floor((lv - ext) / f.cv)), j1 = Math.min(f.nv - 1, Math.floor((lv + ext) / f.cv));
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const k = f.grid + j * f.nu + i; if (this.grid[k] === val) { this.grid[k] = SENT; buf.push(k); } }
+      }
+      let claimed = cpu.call(this, f, lu, lv, r, team, ...rest);
+      const cellA = f.cu * f.cv;
+      for (const k of buf) {
+        if (this.grid[k] === val) { claimed -= cellA; if (f.turf && !this.dead[k]) { this.counts[team]--; if (team === 0) over.own += cellA; } }
+        else this.grid[k] = val;
+      }
+      if (buf.length) delete this.counts[SENT - 1];
+      if (team === 0 && f.turf) over.fresh += claimed;
+      return claimed;
+    };
+  }
   G.match = { mode: 'turf', opts: {}, state: 'playing', duration: 180, time: 180, actors: G.actors, ranked: null,
     playing: () => G.match.state === 'playing', canRespawn: () => G.match.state === 'playing' };
   f.VM_MATH.random = mulberry32(task.seed);
@@ -158,6 +182,7 @@ async function runTask(repo, task) {
     idleReadyS: Object.fromEntries(Object.entries(idle).map(([k, v]) => [k, +v.toFixed(1)])),
     ...(process.env.REL_LOG ? { relLog: relLog.map(r => ({ ...r, claimed: Math.round(r.claimed) })) } : {}),
     moved: Math.round(moved), squidS: +squidT.toFixed(1), inkEnd: Math.round(a.ink),
+    overpaintM2: Math.round(over.own), freshM2: Math.round(over.fresh), overpaintShare: over.own + over.fresh > 0 ? +(over.own / (over.own + over.fresh)).toFixed(3) : null,
   };
 }
 
