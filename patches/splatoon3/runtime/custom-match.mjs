@@ -73,7 +73,7 @@ const t = key => LABEL[key][ja() ? 1 : 0];
 export const CUSTOM_MATCH_CSS = `
 .s3-custom { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; text-align: left; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.14); font-size: 13px; line-height: 1.3; }
 .s3-cm-head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 4px 8px 4px 10px; border-radius: 10px; cursor: pointer; background: rgba(255,255,255,.06); }
-.s3-cm-head__t { font-weight: 800; letter-spacing: .03em; white-space: nowrap; }
+.s3-cm-head__t { font-family: 'Titan One', 'IW JP Display', 'Rubik', sans-serif; font-weight: 400; letter-spacing: .03em; white-space: nowrap; }
 .s3-cm-head__sum { flex: 1; min-width: 0; font-size: 12px; color: #b9c8d7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .s3-cm-head__btn { flex: none; font-size: 12px; font-weight: 800; padding: 3px 10px; border-radius: 999px; background: var(--a, #ff8a14); color: #10170c; }
 .s3-cm-body { display: grid; gap: 4px; }
@@ -156,12 +156,18 @@ export function customMatchSummary(cfg, boss) {
   const rules = Object.entries(cfg.mutators).filter(([, v]) => v !== 1).map(([k, v]) => `${t(k)}×${v}`);
   return [boss ? `${t('squad')} ${cfg.bossSquad}` : null, roster, rules.length ? rules.join('・') : t('standard')].filter(Boolean).join(' / ');
 }
+/** Build the panel into the battle-settings match panel. `mode` is the setup mode. */
+export function buildCustomMatchPanel(mode, storage) {
+  return buildMenuPanel(mode, storage, null);
+}
 /**
- * Build the panel into the battle-settings match panel. `mode` is the setup
- * mode. `ui` (optional, supplied by installCustomMatchMenus) connects the rows
- * to the menu: { bind(el, opts), focus(el), focusedId(), sfx(name) }.
+ * The same panel connected to the menu by installCustomMatchMenus:
+ * `ui` = { bind(el, opts), focus(el), focusedId(root), sfx(name) }.
  */
-export function buildCustomMatchPanel(mode, storage, ui = null) {
+export function buildCustomMatchMenuPanel(mode, storage, ui) {
+  return buildMenuPanel(mode, storage, ui);
+}
+function buildMenuPanel(mode, storage, ui) {
   if (!globalThis.document) return null;
   if (!document.getElementById('s3-custom-css')) document.head.append(el('style', { id: 's3-custom-css', text: CUSTOM_MATCH_CSS }));
   let cfg = readCustomMatch(storage);
@@ -243,7 +249,7 @@ export function installCustomMatchMenus(Menus) {
         focusedId: root => (menus._focus && root.contains(menus._focus) ? menus._focus.dataset.id : null),
         sfx: name => menus._sfx?.(name),
       };
-      const custom = buildCustomMatchPanel(mode, undefined, ui);
+      const custom = buildCustomMatchMenuPanel(mode, undefined, ui);
       if (custom) {
         panel.append(custom);
         const prevFocus = scr.onFocus;

@@ -127,6 +127,9 @@ const TITLE_CSS = `
   transition: background-color .16s, border-color .16s, transform .16s;
 }
 .iw-launch__start-label { font-size: clamp(20px, 1.7vw, 25px); line-height: 1.2; font-weight: 800; letter-spacing: .12em; transform: skewX(7deg); }
+/* UI review 2026-12-17: the main call to action uses the heavy Japanese display face (Dela Gothic One subset, patches/splatoon3/ui.css)
+   instead of the thin body gothic; Latin 'START' keeps Rubik. That face only has weight 400, so weight synthesis is off. */
+.iw-launch__start-label { font-family: 'Rubik', 'IW JP Display', 'IW JP Body', sans-serif; font-synthesis-weight: none; letter-spacing: .08em; }
 .iw-launch__start-meta { margin-left: auto; padding-left: 12px; font-size: 11px; line-height: 1.5; font-weight: 700; letter-spacing: .08em; transform: skewX(7deg); }
 .iw-launch__start-arrow { display: block; width: 27px; height: 22px; flex: 0 0 27px; margin-left: 17px; transform: skewX(7deg); transition: translate .18s; }
 .iw-launch__start-arrow svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linejoin: miter; }

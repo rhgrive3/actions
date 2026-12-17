@@ -163,7 +163,7 @@ function recordingUi() {
 test('setup panel never renders an absent row as the text "null"', () => withFakeDocument(({ panel, FakeText }) => {
   for (const mode of ['turf', 'boss']) {
     const ui = recordingUi();
-    const root = panel.buildCustomMatchPanel(mode, store(), ui);
+    const root = panel.buildCustomMatchMenuPanel(mode, store(), ui);
     for (const open of [false, true]) {
       if (open) ui.binds.get(root.querySelector('[data-id="cm-head"]')).accept('key');
       assert.deepEqual(root.childNodes.filter(c => c instanceof FakeText).map(c => c.data), [], `${mode}: no bare text nodes at panel level`);
@@ -178,7 +178,7 @@ test('setup panel never renders an absent row as the text "null"', () => withFak
 // is bound to the menu navigation and left/right (adjust) changes and saves.
 test('setup panel controls are menu-navigable and adjust saves the setting', () => withFakeDocument(({ panel, rules }) => {
   const s = store(), ui = recordingUi();
-  const root = panel.buildCustomMatchPanel('turf', s, ui);
+  const root = panel.buildCustomMatchMenuPanel('turf', s, ui);
   const head = root.querySelector('[data-id="cm-head"]');
   assert.ok(ui.binds.has(head), 'collapsed header is reachable');
   ui.focus(head); ui.binds.get(head).accept('key');

@@ -27,6 +27,7 @@
 | 4 | メインの「オンライン」の文字に「接続中」バッジが重なる | メイン画面 | `local-quality/ui-feedback-20261104-adapter.mjs` でタイル下部にバッジ用の余白を確保（タッチ版と同じ方式） | バッジとラベルの矩形が重ならない |
 | 5 | ナワバリ設定の「スタート！」の補足文が下のバーに重なる | 設定画面 | `splatoon3/ui.css` で文字ブロックを上へずらした | 補足文の下端 622px < バー上端 626px |
 | 6 | 6〜10px の文字 | 下表 | 11px を下限にし、それ以上は `--u` に比例（狭いスマホのチップは 10px） | 下表 |
+| 7 | 日本語見出しが端末フォント任せで、端末によっては普通のゴシックになる | 下記「日本語見出しフォント」 | Dela Gothic One のサブセットを同梱 | 下記 |
 
 ### 文字サイズ（1280×720）
 
@@ -41,11 +42,32 @@
 | モード選択: チップ・「決定」・種別タグ | 9 / 9 / 10px | 11px | `splatoon3/ranked-ui-adapter.mjs` |
 | マッチング: プレイヤー称号・番号 | 7.9 / 7.0px | 指定は 11 / 10px 下限（修正後は未計測） | `splatoon3/ui.css` |
 
+### 日本語見出しフォント
+
+修正前、日本語の見出し（「バトル」「ナワバリバトル」ステージ名など）は `'IW JP Display'` として端末のフォント（ヒラギノ角ゴ W8・Noto Sans JP Black など）を使い、端末に無ければ普通のゴシックになっていた。
+
+- **Dela Gothic One**（SIL OFL 1.1、`patches/local-quality/fonts/OFL-DelaGothicOne.txt`）をかな・記号・全角英数と UI で使う漢字 617 字に絞り、`iw-jp-display.woff2`（108,848 バイト）を同梱した。作り方は `scripts/build-inkwave-display-font.py`（引数は同ファイルに記載）。
+- `patches/splatoon3/ui.css` で同じ `'IW JP Display'` に、サブセットの文字だけの `unicode-range` で追加した。サブセット外の文字（プレイヤー名など）は今まで通り端末フォントで表示される。
+- 追加で、タイトルの「はじめる」と設定画面の「Bot編成・ルール」見出しをこのフォントにした。
+- 起動時のプリキャッシュ予算チェック（`npm run check:budget`）は通過した。
+
+ブラウザで見つけて直した2件。回帰テストは `patches/splatoon3/tests/display-font.test.mjs`。
+
+1. **フォントが読み込まれなかった**: 最初は `font-weight: 400 900` で宣言した。Chrome は、同じファミリー名の face を `unicode-range` で組み合わせる対象を、太さなどの指定が一致するものに限る。このため face が要求されず、`document.fonts` で "unloaded" のままだった。上流の face と同じ `font-weight: 400` にして解決した。CDP の `CSS.getPlatformFontsForNode` で、見出しが Dela Gothic One で描画されていることを確認した。
+2. **「デカライン高架下」の「架」だけ細い字になった**: ステージ名が JSON（`patches/native-stages/definitions/*.json`）にあり、js だけから作ったサブセットに入っていなかった。JSON・HTML も入力に加えた。
+
 ## 残る指摘
 
 - **スクリーンリーダー**: メニューのフォーカスは見た目だけで（`tabIndex=-1`、`document.activeElement` は `body`）、読み上げ環境では現在位置が伝わらない。メニュー全体の設計に関わるため今回は対象外。
 - **設定画面の移動量**: ステージ一覧（26件）を下キーで送らないとボットの強さ以降に届かない。既存の固定フォーカス順の仕様。
 - **ポーズを開始演出中に開くと**、下部に名前プレートが残って重なる（今回の変更前から）。
+
+## テスト
+
+- 変更したファイルを読むテスト 39 ファイルと追加テスト（`display-font`, `swarm-verified-bugs-20261205`）: 331 件中 328 成功・0 失敗・3 スキップ（3件は既存テストの条件付きスキップ）。
+- 追加・変更した回帰テストは、修正前の実装で失敗し修正後に成功することを確認した（`custom-match` の2件、`display-font` の2件。`display-font` は `font-weight: 400 900` に戻した場合と、「架」を範囲から外した場合で失敗）。
+- `npm run check:patches -- --quick`、`npm run check:budget`: 通過。
+- 全体テスト（`npm run check:patches`）は 30 分を超え、実行環境の時間制限で最後まで完走していない。途中までで失敗した5件のうち1件（H8-1: 公開関数のシグネチャ）は修正済み。残り4件（`queue-historical-source-motion-20261026`, `shot-body-grown-20261029`, `kit-subs` の Sprinkler, `native-action-trace`）は、基準の main `60be41b` でも同じ4件が失敗する既存の失敗で、今回の変更とは関係ない。
 
 ## 未確認
 
