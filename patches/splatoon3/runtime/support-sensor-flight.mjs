@@ -6,9 +6,9 @@ import { POINT_SENSOR, POINT_SENSOR_SOURCE, pointSensorThrowSpeed } from './supp
 import { createThrowPrediction, appendThrowPredictionPoint, noteThrowPredictionImpact,
   finishThrowPrediction, throwPredictionLimit, THROW_PREDICTION_STEP as STEP } from './throw-prediction-record.mjs';
 
-// Gravity/lifetime retain the existing documented INKWAVE calibration; the
-// public 11.3.0 override table does not supply these class defaults.
-export const POINT_SENSOR_FLIGHT = Object.freeze({ gravity:24, maxFlightSeconds:POINT_SENSOR.maxFlightSeconds });
+// Point Sensor omits class gravity/airResist in the 11.3.0 override table and
+// inherits bomb-family flight defaults (matching Splatoon 3 ~3.8-4.0L reach).
+export const POINT_SENSOR_FLIGHT = Object.freeze({ gravity:.016*3600, airResist:.05866, maxFlightSeconds:POINT_SENSOR.maxFlightSeconds });
 const SENSOR_LAUNCH = Object.freeze({ ...SUB_SPECIAL_FIDELITY.bomb,
   spawnSpeedY:POINT_SENSOR_SOURCE.spawnSpeedY*60,
   spawnSpeedYWorldMin:POINT_SENSOR_SOURCE.spawnSpeedYWorldMin*60,
@@ -39,6 +39,7 @@ export function stepPointSensorFlight(sensor, api, dt) {
     sensor.s3SensorRemainder-=STEP;sensor.age+=STEP;
     sensor.prev.copy(sensor.pos);
     sensor.vel.y-=POINT_SENSOR_FLIGHT.gravity*STEP;
+    if(POINT_SENSOR_FLIGHT.airResist>0)sensor.vel.multiplyScalar(1-POINT_SENSOR_FLIGHT.airResist);
     sensor.pos.addScaledVector(sensor.vel,STEP);
     const hit=G.physics?.segment?.(sensor.prev,sensor.pos,sensor.hit);
     const delta=scratch.delta.copy(sensor.pos).sub(sensor.prev),length=delta.length();

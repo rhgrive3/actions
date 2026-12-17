@@ -3,8 +3,9 @@ import { fidelityThrowVelocity } from './sub-special-fidelity.mjs';
 
 // PvP 11.3.0, Leanny/splat3 7280ff9cde8bb1c5dcef46c700c326471584d2e6.
 // ShockSonar explicitly supplies gravity/air resistance. Chimney and
-// TripleTornado omit those inherited defaults: keep the existing bomb gravity
-// and native zero air drag as a CALIBRATED fallback, not an extracted curve.
+// TripleTornado omit those inherited defaults and use the bomb-family
+// gravity and 60 Hz air resistance (matching Splatoon 3 ~6.0L / ~3.6L reach).
+const BOMB_FAMILY_AIR_RESIST=.05866;
 export function specialDeviceFlight(api,actor,id,ap=0){
   const sonar=id==='waveBreaker',triple=id==='tripleInkstrike';
   const speed=sonar?.3:triple?gearCurve(ap,2,2.3,2.6):gearCurve(ap,1.3,1.5,1.7);
@@ -12,7 +13,7 @@ export function specialDeviceFlight(api,actor,id,ap=0){
     spawnSpeedYWorldMin:(sonar?-.5:-.4)*60,
     inheritX:sonar?0:1.6,inheritYPlus:sonar?0:4,inheritYMax:sonar?0:.16*60};
   return {vel:fidelityThrowVelocity(actor,'bomb',new api.THREE.Vector3(),speed*60,launch),
-    gravity:sonar?.009*3600:api.SUB.bomb.gravity,airResist:sonar?.001:0};
+    gravity:sonar?.009*3600:api.SUB.bomb.gravity,airResist:sonar?.001:BOMB_FAMILY_AIR_RESIST};
 }
 
 export function specialDeviceLaunchOrigin(actor,out){
