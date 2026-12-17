@@ -577,10 +577,11 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
     return null;
   }
 
+  const resumeLatePaint = timeLeft <= 6.5 && inkFrac >= arch.minPaintInk;
   // A recovering Painbrush with an active route can walk off the grate;
   // a dry swing from its top cannot refill the ink below its feet.
   if (st.paintRecovering && arch.hasHeavyWindup && !isRankedMode && !preserveAim &&
-      !brain.target && !coolerPending && actor.ground?.grate && wantMove && inkFrac < arch.inkRecoverTrigger) {
+      !brain.target && !coolerPending && actor.ground?.grate && wantMove && inkFrac < arch.inkRecoverTrigger && !resumeLatePaint) {
     it.fire = false;
     it.squid = false;
     return null;
@@ -588,7 +589,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
 
   // 5. Ink recovery hysteresis (critical for Painbrush 4.8% & 50F lock, and Octobrush 2.7%)
   if (st.paintRecovering) {
-    if (inkFrac >= arch.inkRecoverTarget || (timeLeft <= 6.5 && inkFrac >= arch.minPaintInk)) {
+    if (inkFrac >= arch.inkRecoverTarget || resumeLatePaint) {
       st.paintRecovering = false;
       st.paintSwings = 0;
       st.emergeStuckFrames = 0;
@@ -649,7 +650,7 @@ export function applyBrushTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw
   } else if (
     inkFrac < arch.inkRecoverTrigger &&
     !(onEnemyInk && inkFrac > 0.08) &&
-    !(timeLeft <= 6.5 && inkFrac >= arch.minPaintInk)
+    !resumeLatePaint
   ) {
     st.paintRecovering = true;
     st.paintSwings = 0;
