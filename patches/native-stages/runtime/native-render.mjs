@@ -1164,7 +1164,8 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    const bgInFrustum=!!o.background&&!isOutsideAllShadowFrustums(shadowFrustums,objBox,objSphere);
    const receiveShadow=!(o.background&&(quality==='low'||!bgInFrustum));
    const cell=optimization?`${Math.floor(objSphere.center.x/32)},${Math.floor(objSphere.center.y/32)},${Math.floor(objSphere.center.z/32)}`:'';
-   const batchKey=`${materialKey(o.material)}\u0000${castShadow?1:0}\u0000${receiveShadow?1:0}\u0000${alpha?1:0}${optimization?'\u0000'+cell:''}`;
+   const bgShadowKey=o.background?(bgInFrustum?2:0):1;
+   const batchKey=`${materialKey(o.material)}\u0000${castShadow?1:0}\u0000${bgShadowKey}\u0000${alpha?1:0}${optimization?'\u0000'+cell:''}`;
    let batch=activeBatches.get(batchKey);
    if(!batch||batch.vc+o.vc>=65535){
     batch={materialKey:materialKey(o.material),castShadow,receiveShadow,alpha,vc:0,ic:0,items:[]};
@@ -1296,7 +1297,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false}={}){
    mesh.name=batch.items[0].o.name;
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
-   if(batch.items.every(item=>item.bgInFrustum))bgShadowMeshes.push(mesh);
+   if(batch.items[0].bgInFrustum)bgShadowMeshes.push(mesh);
    if(optimization)yield* compact(g);else yield* optimizeIndex(g,true);
    const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
    const culler=yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion);
