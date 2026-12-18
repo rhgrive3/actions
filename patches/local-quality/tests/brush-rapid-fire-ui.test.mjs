@@ -115,15 +115,22 @@ async function loadComposedMobile(viewport = { w: 1024, h: 768 }) {
   return { MobileInput: mod.namespace.MobileInput, CONTROLS: mod.namespace.CONTROLS };
 }
 
-test('brushFire control defaults have zero overlap on iPad (1024x768) and phone (844x390)', async () => {
-  for (const vp of [{ w: 1024, h: 768 }, { w: 844, h: 390 }]) {
+test('brushFire defaults to top-left at 160% scale with zero overlap across iPad and phone viewports', async () => {
+  for (const vp of [{ w: 1024, h: 768 }, { w: 1180, h: 820 }, { w: 844, h: 390 }, { w: 667, h: 375 }]) {
     const { MobileInput, CONTROLS } = await loadComposedMobile(vp);
     assert.ok(CONTROLS.brushFire, 'CONTROLS.brushFire should exist');
+    assert.equal(CONTROLS.brushFire.ax, 'l');
+    assert.equal(CONTROLS.brushFire.ay, 't');
+    assert.equal(CONTROLS.brushFire.s, 1.6);
     assert.equal(CONTROLS.brushFire.hold, true);
     assert.equal(CONTROLS.brushFire.aim, true);
     const mob = new MobileInput({}, { lastDevice: 'touch' });
     mob._safeBox = { l: 8, r: 8, t: 6, b: 6 };
+    assert.equal(mob._cfg('brushFire').s, 1.6, 'default scale in _cfg should be 160% (1.6)');
     const brushBox = mob._box('brushFire');
+    assert.ok(brushBox.x < vp.w / 2 && brushBox.y < vp.h / 2, `${vp.w}x${vp.h}: brushFire should sit in top-left quadrant`);
+    assert.ok(brushBox.x - brushBox.d / 2 >= mob._safeBox.l, `${vp.w}x${vp.h}: brushFire should stay inside left safe edge`);
+    assert.ok(brushBox.y - brushBox.d / 2 >= mob._safeBox.t, `${vp.w}x${vp.h}: brushFire should stay inside top safe edge`);
     for (const id of Object.keys(CONTROLS)) {
       if (id === 'brushFire') continue;
       const other = mob._box(id);
