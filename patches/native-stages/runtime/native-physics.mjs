@@ -57,27 +57,31 @@ export class NativePhysics extends Physics {
  // Ground support uses parallel rays with independent exact hit records.
  // The source BVH can visit their common nodes once. Custom raycast owners
  // retain the inherited sequential contract, including callbacks/side effects.
+ createGroundHit(){return new GroundHit();}
  groundProbe(x,y,z,up,down,foot,out,skipGrates=false,stepMin=.12){
   const far=up+down;
-  if(unwrapProfiler(this.raycast)!==CANONICAL_NATIVE_RAYCAST||unwrapProfiler(this.dynamic.raycast)!==Physics.prototype.raycast||!this.world.rayDownBatch||!this.world.hasCanonicalRay?.()||!(far>0)||!Number.isFinite(far))
-   return super.groundProbe(x,y,z,up,down,foot,out,skipGrates,stepMin);
+  if(unwrapProfiler(this.raycast)!==CANONICAL_NATIVE_RAYCAST||unwrapProfiler(this.dynamic.raycast)!==Physics.prototype.raycast||!this.world.rayDownBatch||!this.world.hasCanonicalRay?.()||!(far>0)||!Number.isFinite(far)){
+   super.groundProbe(x,y,z,up,down,foot,out,skipGrates,stepMin);
+   return this._inheritThinTrimPaint(x,z,out,skipGrates,false);
+  }
   const state=this._groundBatch||(this._groundBatch={origins:Array.from({length:9},()=>new THREE.Vector3()),ringOrigins:null,ringHits:null,hits:Array.from({length:9},()=>new Hit()),options:{ignoreGrates:false}});
   const {origins,hits,options}=state;options.ignoreGrates=skipGrates;
   const oy=y+up,moving=this.level.blocks.length>this.level.staticBlockCount;
   if(!moving&&this.world.hasWalkableInBox&&Number.isFinite(x+oy+z+foot+stepMin)){
-   out.hit=false;out.center=false;let have=false,by=-Infinity;
+   out.hit=false;out.center=false;let have=false,by=-Infinity,hitGlass=false;
    origins[0].set(x,oy,z);
    const h0=hits[0];h0.hit=!!this.world.ray(origins[0],DOWN,far,options,h0);
    h0.dist=h0.hit?h0.distance:far;h0.block=h0.face=-1;
+   const fPad=Math.abs(foot)+1e-3;
    if(h0.hit&&h0.normal.y>=WALKABLE){
     h0.block=this.level.blockForTriangle(h0.triangle);h0.face=this.level.data.triangleFace[h0.triangle];
     if(h0.face>=0){const f=this.level.faces[h0.face],p=this.world._p.copy(h0.point).sub(f.origin);h0.u=p.dot(f.u);h0.v=p.dot(f.v);}else h0.u=h0.v=0;
-    have=true;by=h0.point.y+stepMin;this._fillGround(out,h0,true);
-    if(oy<=by){out.hit=true;return this._inheritThinTrimPaint(x,z,out,skipGrates);}
-    const fPad=Math.abs(foot)+1e-3;
-    if(!this.world.hasWalkableInBox(x-fPad,by-1e-3,z-fPad,x+fPad,oy+1e-3,z+fPad,skipGrates,WALKABLE)){
-     out.hit=true;return this._inheritThinTrimPaint(x,z,out,skipGrates);
+    have=true;by=h0.point.y+stepMin;hitGlass=!!(h0.flags&8);this._fillGround(out,h0,true);
+    if(oy<=by||!this.world.hasWalkableInBox(x-fPad,by-1e-3,z-fPad,x+fPad,oy+1e-3,z+fPad,skipGrates,WALKABLE)){
+     out.hit=true;return this._inheritThinTrimPaint(x,z,out,skipGrates,hitGlass);
     }
+   }else if(!this.world.hasWalkableInBox(x-fPad,oy-far-1e-3,z-fPad,x+fPad,oy+1e-3,z+fPad,skipGrates,WALKABLE)){
+    return out;
    }
    const rFar=have?Math.min(far,(oy-by)+1e-5):far;
    if(rFar>0){
@@ -90,15 +94,15 @@ export class NativePhysics extends Physics {
      if(!h.hit||h.normal.y<WALKABLE||!(h.point.y>by))continue;
      h.dist=h.distance;h.block=this.level.blockForTriangle(h.triangle);h.face=this.level.data.triangleFace[h.triangle];
      if(h.face>=0){const f=this.level.faces[h.face],p=this.world._p.copy(h.point).sub(f.origin);h.u=p.dot(f.u);h.v=p.dot(f.v);}else h.u=h.v=0;
-     have=true;by=h.point.y;this._fillGround(out,h,false);
+     have=true;by=h.point.y;hitGlass=!!(h.flags&8);this._fillGround(out,h,false);
     }
    }
-   out.hit=have;return this._inheritThinTrimPaint(x,z,out,skipGrates);
+   out.hit=have;return this._inheritThinTrimPaint(x,z,out,skipGrates,hitGlass);
   }
   origins[0].set(x,oy,z);
   for(let i=0;i<8;i++)origins[i+1].set(x+FOOT_RING[i][0]*foot,oy,z+FOOT_RING[i][1]*foot);
   this.world.rayDownBatch(origins,far,options,hits);
-  out.hit=false;out.center=false;let have=false,by=-Infinity;
+  out.hit=false;out.center=false;let have=false,by=-Infinity,hitGlass=false;
   for(let i=0;i<9;i++){
    const h=hits[i];h.dist=h.hit?h.distance:far;h.block=h.face=-1;
    if(h.hit){
@@ -109,17 +113,19 @@ export class NativePhysics extends Physics {
     const limit=h.hit&&h.dist>0&&Number.isFinite(h.dist)?Math.min(far,h.dist):far;
     const d=this.dynamic.raycast(origins[i],DOWN,limit,this.dynamicHit,skipGrates);
     if(d.hit&&(!h.hit||d.dist<h.dist)){
-     h.hit=true;h.dist=d.dist;h.point.copy(d.point);h.normal.copy(d.normal);h.block=d.block;h.face=d.face;h.u=d.u;h.v=d.v;h.triangle=-1;
+     h.hit=true;h.dist=d.dist;h.point.copy(d.point);h.normal.copy(d.normal);h.block=d.block;h.face=d.face;h.u=d.u;h.v=d.v;h.triangle=-1;h.flags=0;
     }
    }
    if(!h.hit||(i===0?!(h.normal.y>=WALKABLE):h.normal.y<WALKABLE))continue;
-   if(i===0){have=true;by=h.point.y+stepMin;this._fillGround(out,h,true);}
-   else if(h.point.y>by){have=true;by=h.point.y;this._fillGround(out,h,false);}
+   if(i===0){have=true;by=h.point.y+stepMin;hitGlass=!!(h.flags&8);this._fillGround(out,h,true);}
+   else if(h.point.y>by){have=true;by=h.point.y;hitGlass=!!(h.flags&8);this._fillGround(out,h,false);}
   }
-  out.hit=have;return this._inheritThinTrimPaint(x,z,out,skipGrates);
+  out.hit=have;return this._inheritThinTrimPaint(x,z,out,skipGrates,hitGlass);
  }
- _inheritThinTrimPaint(x,z,out,skipGrates){
-  if(!out.hit||out.face>=0||out.grate||out.block>=this.level.staticBlockCount||!Number.isFinite(out.y))return out;
+ _inheritThinTrimPaint(x,z,out,skipGrates,hitGlass=false){
+  if(!out.hit||out.face>=0||out.grate||hitGlass||out.block>=this.level.staticBlockCount||!Number.isFinite(out.y))return out;
+  const hitBlock=out.block>=0?this.level.blocks[out.block]:null;
+  if(hitBlock&&hitBlock.nativeObject>=0&&this.level.manifest?.objects?.[hitBlock.nativeObject]?.glass)return out;
   const opts=this._trimPaintOptions||(this._trimPaintOptions={ignoreGrates:false,minNormalY:WALKABLE});
   opts.ignoreGrates=skipGrates;
   const origin=this._trimPaintOrigin||(this._trimPaintOrigin=new THREE.Vector3());

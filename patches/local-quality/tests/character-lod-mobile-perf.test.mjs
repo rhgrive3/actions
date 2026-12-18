@@ -125,7 +125,7 @@ test('character.js: FAR_TRIS_MOBILE decimation, opt-in 145px diagnostic, aimed/l
   }
 });
 
-test('local-hair/mount.mjs: far decimation for hair & face, frustumCulled=true, and shared asset non-disposal', async () => {
+test('local-hair/mount.mjs: far decimation for hair & face, frustumCulled=true, and shared face/slot resource lifetimes', async () => {
   const { G } = await import('../../../inkwave-public/src/core/ctx.js');
   const { Character } = await import('../../../inkwave-public/src/game/character.js');
   const { BONE_INDEX } = await import('../../../inkwave-public/src/game/character-geo.js');
@@ -137,15 +137,19 @@ test('local-hair/mount.mjs: far decimation for hair & face, frustumCulled=true, 
 
   const createdTextures = [];
   const disposedTextures = new Set();
+  const reads = [];
+  let failurePath = null;
 
   try {
     G.settings = { quality: 'medium', shadows: false };
     globalThis.fetch = async (url) => {
       const filePath = fileURLToPath(url);
+      reads.push(filePath);
       const data = await fs.readFile(filePath, 'utf8');
       return { ok: true, json: async () => JSON.parse(data) };
     };
     THREE.TextureLoader.prototype.loadAsync = async function (url) {
+      if (failurePath && String(url).endsWith(failurePath)) throw new Error('simulated missing hair texture');
       const tex = new THREE.Texture();
       tex.name = String(url);
       const origDispose = tex.dispose.bind(tex);
@@ -163,6 +167,16 @@ test('local-hair/mount.mjs: far decimation for hair & face, frustumCulled=true, 
     const m2 = await mountInkWaveModel(ch2, { THREE, BONE_INDEX, style: 'inkling', slotOverride: '000', packedHair: true, assetRoot });
 
     assert.equal(createdTextures.length, texCountAfterFirst, 'second actor with same species/slot should reuse cached textures');
+
+    const ch3 = new Character({ team: 1, style: { hair: 1, hat: 0, species: 'inkling' }, isLocal: false });
+    const m3 = await mountInkWaveModel(ch3, { THREE, BONE_INDEX, style: 'inkling', slotOverride: '001', packedHair: true, assetRoot });
+    assert.equal(reads.filter(p => p.endsWith('/face.json')).length, 1, 'different hairstyles must share the face JSON');
+    assert.equal(createdTextures.length, texCountAfterFirst + 1, 'a different slot loads only its own hair texture');
+    const sharedFace = m3.group.getObjectByName('INKWAVE face and mouth exterior (batched)').material.map;
+    assert.equal(sharedFace, m1.group.getObjectByName('INKWAVE face and mouth exterior (batched)').material.map);
+    const texBySlot = slot => createdTextures.find(t => t.name.endsWith('/' + slot + '/hair-pattern.png'));
+    const hair000 = texBySlot('000'), hair001 = texBySlot('001');
+    assert.ok(hair000 && hair001);
 
     const faceLayer1 = m1.group.getObjectByName('INKWAVE face and mouth exterior (batched)');
     assert.ok(faceLayer1, 'batched face mesh should exist');
@@ -186,15 +200,51 @@ test('local-hair/mount.mjs: far decimation for hair & face, frustumCulled=true, 
     ch1.setLod('game');
     assert.equal(triCount(hairMesh1.geometry), nearHairTris, 'hair geometry should restore on return to :game');
 
+    const m3Face = m3.group.getObjectByName('INKWAVE face and mouth exterior (batched)');
+    ch1.setLod('far');
+    ch3.setLod('far');
+    const sharedFar = m3Face.geometry;
+    assert.equal(sharedFar, faceLayer1.geometry, 'static far-face geometry is shared across slots');
+    let farDisposals = 0;
+    sharedFar.addEventListener('dispose', () => ++farDisposals);
+
+    // Failed slot acquires a face lease but must not dispose the live family or
+    // poison the slot; a subsequent request for the same slot succeeds.
+    const ch4 = new Character({ team: 0, style: { hair: 1, hat: 0, species: 'inkling' }, isLocal: false });
+    const opts4 = { THREE, BONE_INDEX, style: 'inkling', slotOverride: '002', packedHair: true, assetRoot };
+    failurePath = '/002/hair-pattern.png';
+    await assert.rejects(mountInkWaveModel(ch4, opts4), /simulated missing hair texture/);
+    assert.equal(disposedTextures.has(sharedFace), false);
+    failurePath = null;
+    const m4 = await mountInkWaveModel(ch4, opts4);
+    m4.unmount();
+    ch4.dispose();
+
     // Unmount actor 1 and verify shared textures are NOT disposed
     const faceLayer2 = m2.group.getObjectByName('INKWAVE face and mouth exterior (batched)');
     const sharedFaceTex = faceLayer2.material.map;
     m1.unmount();
     assert.equal(disposedTextures.has(sharedFaceTex), false, 'unmounting one actor must NOT dispose shared cached textures');
 
+    assert.equal(disposedTextures.has(hair000), false, 'live same-slot sibling retains its hair');
     m2.unmount();
+    await Promise.resolve();
+    assert.equal(disposedTextures.has(hair000), true, 'last same-slot actor releases only its own hair');
+    assert.equal(disposedTextures.has(hair001), false);
+    assert.equal(disposedTextures.has(sharedFace), false, 'another slot still retains the face');
+    assert.equal(farDisposals, 0);
+    m3.unmount();
+    await Promise.resolve();
+    assert.equal(disposedTextures.has(hair001), true);
+    assert.equal(disposedTextures.has(sharedFace), true, 'last species actor releases the shared face');
+    assert.equal(farDisposals, 1, 'last species actor disposes the shared geometry exactly once');
+    const beforeReload = createdTextures.length;
+    const remount = await mountInkWaveModel(ch1, { THREE, BONE_INDEX, style: 'inkling', slotOverride: '000', packedHair: true, assetRoot });
+    assert.equal(createdTextures.length, beforeReload + texCountAfterFirst, 'a released pack must not be reused');
+    remount.unmount();
     ch1.dispose();
     ch2.dispose();
+    ch3.dispose();
   } finally {
     globalThis.fetch = prevFetch;
     THREE.TextureLoader.prototype.loadAsync = prevLoadAsync;

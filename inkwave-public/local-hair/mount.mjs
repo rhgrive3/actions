@@ -6,15 +6,36 @@ export const MODEL_STYLES = Object.freeze({tide:'000',bob:'001',swoop:'003',twin
 export const NATIVE_HAIR = Object.freeze({tide:0,slick:1,twin:2,bob:3,knot:6,swoop:7});
 const installed=new WeakSet();
 const sharedPacksByThree=new WeakMap();
-function getSharedPack(T,key,loadFn){
+function acquireSharedPack(T,key,loadFn){
  let byKey=sharedPacksByThree.get(T);
  if(!byKey){byKey=new Map();sharedPacksByThree.set(T,byKey);}
- let pending=byKey.get(key);
- if(!pending){
-  pending=loadFn().catch(err=>{byKey.delete(key);throw err;});
-  byKey.set(key,pending);
+ let entry=byKey.get(key);
+ if(!entry){
+  entry={refs:0,pending:Promise.resolve().then(loadFn)};
+  byKey.set(key,entry);
  }
- return pending;
+ entry.refs++;
+ let released=false;
+ return {pending:entry.pending,release(){
+  if(released)return;
+  released=true;
+  if(--entry.refs!==0)return;
+  byKey.delete(key);
+  // A mount can fail while the other half of its pack is still loading.
+  // Dispose on fulfillment even if it arrives after the last consumer left.
+  entry.pending.then(pack=>{
+   const geos=new Set([...pack.baseGeos.values(),...pack.farGeos.values()]);
+   geos.forEach(g=>g.dispose());
+   pack.textures.forEach(t=>t.dispose());
+  },()=>{});
+ }};
+}
+async function loadPackParts(data, textures){
+ const rows=await Promise.allSettled([data,...textures]);
+ const loaded=rows.slice(1).flatMap(r=>r.status==='fulfilled'?[r.value]:[]);
+ const failure=rows.find(r=>r.status==='rejected');
+ if(failure){loaded.forEach(t=>t.dispose());throw failure.reason;}
+ return {data:rows[0].value,textures:loaded,baseGeos:new Map(),farGeos:new Map()};
 }
 function buildMergedFarFace(T,baseSkin,mouth00,targetTris=450){
  const nM=mouth00.attributes.position.count,nB=baseSkin.attributes.position.count,total=nM+nB;
@@ -43,39 +64,44 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
  const loader=new T.TextureLoader(),loadTexture=(p)=>loader.loadAsync(path(p));
  const read=async(p)=>{const r=await fetch(path(p));if(!r.ok)throw new Error('Model data unavailable: '+p);return r.json()};
  const hp='hair/'+slot+'/';
- const packKey=`${root.href}|${slot}|${packedHair?'p':octoling?'o':'i'}`;
- const pack=await getSharedPack(T,packKey,async()=>{
+ const faceLease=acquireSharedPack(T,`face|${root.href}`,async()=>{
   const texNames=['face','eye-teal','lid-fold',...Array.from({length:6},(_,i)=>'lid'+i)].map(n=>n+'.png');
-  const [face,hairData,textures]=await Promise.all([read('face.json'),read(hp+'mesh.json'),Promise.all([...texNames,hp+(packedHair?'hair-pattern.png':octoling?'hair-albedo-original.png':slot==='007'?'hair-detail.png':'hair-color.png'),...(octoling&&!packedHair?[hp+'hair-team-coverage.png']:[])].map(loadTexture))]);
-  const [faceTex,baseEyeTex,lidFold,...others]=textures,lids=others.slice(0,6),[hairMap,hairTeam]=others.slice(6);
-  for(const t of [faceTex,baseEyeTex,lidFold,hairMap])t.colorSpace=T.SRGBColorSpace;
-  textures.forEach(t=>{t.anisotropy=4;});
-  return {face,hairData,faceTex,baseEyeTex,lidFold,lids,hairMap,hairTeam,baseGeos:new Map(),farHairGeos:new Map(),farFaceGeos:new Map()};
+  const pack=await loadPackParts(read('face.json'),texNames.map(loadTexture));
+  for(const t of pack.textures.slice(0,3))t.colorSpace=T.SRGBColorSpace;
+  pack.textures.forEach(t=>{t.anisotropy=4;});
+  return pack;
  });
+ const hairLease=acquireSharedPack(T,`hair|${root.href}|${slot}|${packedHair?'p':octoling?'o':'i'}`,async()=>{
+  const texNames=[hp+(packedHair?'hair-pattern.png':octoling?'hair-albedo-original.png':slot==='007'?'hair-detail.png':'hair-color.png'),...(octoling&&!packedHair?[hp+'hair-team-coverage.png']:[])];
+  const pack=await loadPackParts(read(hp+'mesh.json'),texNames.map(loadTexture));
+  pack.textures[0].colorSpace=T.SRGBColorSpace;
+  pack.textures.forEach(t=>{t.anisotropy=4;});
+  return pack;
+ });
+ const ownedGeo=new Set(),ownedMat=new Set(),ownedTex=new Set();
+ const release=()=>{
+  ownedGeo.forEach(g=>g.dispose());ownedMat.forEach(m=>m.dispose());ownedTex.forEach(t=>t.dispose());
+  hairLease.release();faceLease.release();
+ };
+ let rollback=null;
+ try{
+ const [facePack,hairPack]=await Promise.all([faceLease.pending,hairLease.pending]);
  const faceNormal=faceNormals?await loadTexture('face-normal.png'):null;
- if(faceNormal){faceNormal.colorSpace=T.NoColorSpace;faceNormal.anisotropy=4;}
- const surfaceMaps=faceSurfaces?await Promise.all(['face-roughness.png','face-ao.png'].map(loadTexture)):null;
- if(ch._sourceMotionDisposed||ch._skipLocalReferenceHead){
-  if(faceNormal)faceNormal.dispose();
-  for(const t of surfaceMaps??[])t.dispose();
-  return null;
- }
+ if(faceNormal){ownedTex.add(faceNormal);faceNormal.colorSpace=T.NoColorSpace;faceNormal.anisotropy=4;}
+ const surfaceMaps=faceSurfaces?(await loadPackParts(null,['face-roughness.png','face-ao.png'].map(loadTexture))).textures:null;
+ for(const t of surfaceMaps??[])ownedTex.add(t);
+ if(ch._sourceMotionDisposed||ch._skipLocalReferenceHead){release();return null;}
  if(installed.has(ch))throw new Error('Model was mounted while assets loaded.');
- const {face,hairData,faceTex,baseEyeTex,lidFold,lids,hairMap,hairTeam}=pack;
+ const {data:face,textures:[faceTex,baseEyeTex,lidFold,...lids]}=facePack;
+ const {data:hairData,textures:[hairMap,hairTeam]}=hairPack;
  // Per-actor eyeTex wrapper shares the cached source/image while allowing independent gaze offset.
  const eyeTex=typeof baseEyeTex.clone==='function'?baseEyeTex.clone():baseEyeTex;
- if(eyeTex!==baseEyeTex){eyeTex.colorSpace=T.SRGBColorSpace;eyeTex.anisotropy=4;eyeTex.needsUpdate=true;}
+ if(eyeTex!==baseEyeTex){ownedTex.add(eyeTex);eyeTex.colorSpace=T.SRGBColorSpace;eyeTex.anisotropy=4;eyeTex.needsUpdate=true;}
  const priorForce=ch.lod.force,priorTier=ch.lod.tier;
  // Prepare the hero tier without overriding the actor's current LOD or fade.
  const {skin:S,eyes,hair:h,cloth:C}=ch._tierSet(0).meshes;
  const snapshots=[S,eyes,h,C].map(o=>[o,o.geometry,o.visible]);
  const group=new T.Group();group.name='INKWAVE local model '+style;
- const ownedGeo=new Set(),ownedMat=new Set(),ownedTex=new Set();
- if(eyeTex!==baseEyeTex)ownedTex.add(eyeTex);
- if(faceNormal)ownedTex.add(faceNormal);
- const release=()=>{ownedGeo.forEach(g=>g.dispose());ownedMat.forEach(m=>m.dispose());ownedTex.forEach(t=>t.dispose());};
- let rollback=null;
- try{
  const mat=(options)=>{const m=new T.MeshStandardMaterial(options);ownedMat.add(m);return m;};
  const tone=mat({map:faceTex,roughness:.71,side:T.DoubleSide});
  function setFaceNormalStrength(strength){
@@ -86,7 +112,7 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
   tone.normalScale.set(strength,strength);
  }
  if(faceNormal)setFaceNormalStrength(1);
- if(surfaceMaps)for(const m of surfaceMaps){m.colorSpace=T.NoColorSpace;m.channel=0;m.anisotropy=4;ownedTex.add(m);}
+ if(surfaceMaps)for(const m of surfaceMaps){m.colorSpace=T.NoColorSpace;m.channel=0;m.anisotropy=4;}
  function setFaceSurfaceMaps({roughness=false,ao=false}={}){
   if((roughness||ao)&&!surfaceMaps)throw new Error('This local mount has no face surface maps.');
   tone.roughnessMap=roughness?surfaceMaps[0]:null;
@@ -217,7 +243,9 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
   if(m.mode==='hair'||m.mode==='hairsub')tuckPackedHair(g);
   return g;
  };
- for(const m of [...face,...hairData]){
+ const parts=[...face,...hairData];
+ for(let i=0;i<parts.length;i++){
+  const m=parts[i],pack=i<face.length?facePack:hairPack;
   if(octoling && m.mode==='brow' && m.octBrowSlots && !m.octBrowSlots.includes(slot))continue;
   const dynamic=!!(m.jaw?.length);
   const gKey=`${m.name}|${m.mode==='hair'||m.mode==='hairsub'?hatId:0}|${restKey}`;
@@ -246,11 +274,11 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
   else{
    const o=new T.Mesh(g,material);o.name=m.name;group.add(o);
    if(m.mode==='hair'){
-    let farGeo=pack.farHairGeos.get(gKey);
+    let farGeo=hairPack.farGeos.get(gKey);
     if(!farGeo){
      const triCount=g.index?g.index.count/3:g.attributes.position.count/3;
      farGeo=triCount>500?farGeometry(g,450):g;
-     pack.farHairGeos.set(gKey,farGeo);
+     hairPack.farGeos.set(gKey,farGeo);
     }
     hairLodMeshes.push([o,g,farGeo]);
    }
@@ -272,10 +300,10 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
   }
   const faceBound=new T.Sphere(new T.Vector3(0,0.08,0),0.35);
   skinGeo.boundingSphere=faceBound;
-  farFaceGeo=pack.farFaceGeos.get(restKey);
+  farFaceGeo=facePack.farGeos.get(restKey);
   if(!farFaceGeo){
    farFaceGeo=buildMergedFarFace(T,baseSkin,skinMouth('00'),450);
-   pack.farFaceGeos.set(restKey,farFaceGeo);
+   facePack.farGeos.set(restKey,farFaceGeo);
   }
   layer=new T.Mesh(skinGeo,tone);layer.name='INKWAVE face and mouth exterior (batched)';
   layer.boundingSphere=faceBound;
