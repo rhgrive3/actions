@@ -34,7 +34,7 @@ async function world(){
     for(let i=0;i<8;i++)a.weaponRunner.update(F,{sub:true});a.weaponRunner.update(F,{sub:false,subReleased:true});a.weaponRunner.update(F,{sub:false});
     return id==='sprinkler'?G.projectiles.bombs.at(-1):G.projectiles._s3SubObjects.at(-1);}
   function move(){tower._syncTower({rule:{state:{progress:.8}}},false);}
-  function fromLocal(local){const b=tower.towerBlock,p=b.center.clone();for(let i=0;i<3;i++)p.addScaledVector(b.axes[i],local[i]);return p;}
+  function fromLocal(local,b=tower.towerBlock){const p=b.center.clone();for(let i=0;i<3;i++)p.addScaledVector(b.axes[i],local[i]);return p;}
   function cleanup(){G.projectiles.clear();tower.dispose();G.paint.dispose();}
   return {f,a,tower,deck,events,stamps,step,fire,move,fromLocal,cleanup};
 }
@@ -65,8 +65,9 @@ for(const face of ['side','bottom'])test(`native Sprinkler on the Tower ${face} 
   b.vel.copy(normal).multiplyScalar(-12);
   for(let i=0;i<8&&!b.s3Sprinkler;i++)w.step();assert.ok(b.s3Sprinkler?.support);
   assert.ok(b.s3SurfaceNormal.dot(normal)>.999);
+  assert.ok(w.tower.isTowerSurfaceBlock(b.s3Sprinkler.support.blockId));
   const local=b.s3Sprinkler.support.position,painted=w.stamps.filter(s=>s.r===.3).length;
-  w.move();w.step();near(b.pos,w.fromLocal(local));
+  w.move();w.step();near(b.pos,w.fromLocal(local,b.s3Sprinkler.support.block));
   const expected=face==='side'?block.axes[0].clone():block.axes[1].clone().negate();
   near(b.s3SurfaceNormal,expected);assert.equal(w.stamps.filter(s=>s.r===.3).length,painted);
   w.cleanup();

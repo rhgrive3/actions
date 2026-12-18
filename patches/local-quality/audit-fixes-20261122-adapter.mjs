@@ -457,7 +457,9 @@ export function adaptAuditFixes20261122(rel, code, replaceOnce) {
   }
 
   if (rel === 'src/world/environment.js') {
-    const rtTypeExpr = '(this.renderer?.capabilities?.isWebGL2 && (this.renderer.extensions?.has?.(\'EXT_color_buffer_half_float\') || this.renderer.extensions?.has?.(\'EXT_color_buffer_float\')) ? THREE.HalfFloatType : THREE.UnsignedByteType)';
+    const rtTypeExprFor = (rExpr) => `(${rExpr}?.capabilities?.isWebGL2 && (${rExpr}.extensions?.has?.('EXT_color_buffer_half_float') || ${rExpr}.extensions?.has?.('EXT_color_buffer_float')) ? THREE.HalfFloatType : THREE.UnsignedByteType)`;
+    const rtTypeExpr = rtTypeExprFor('this.renderer');
+    const reflRtTypeExpr = rtTypeExprFor('(renderer || this.renderer)');
     code = replaceOnce(
       code,
       '  float sd = max(dot(normalize(vec3(d.x, hp, d.z)), uSunDir), 0.0);',
@@ -501,7 +503,7 @@ export function adaptAuditFixes20261122(rel, code, replaceOnce) {
       `      this._reflRT = new THREE.WebGLRenderTarget(64, 64, {
         type: THREE.HalfFloatType, format: THREE.RGBAFormat, colorSpace: THREE.NoColorSpace, depthBuffer: true, stencilBuffer: false,`,
       `      this._reflRT = new THREE.WebGLRenderTarget(64, 64, {
-        type: ${rtTypeExpr}, format: THREE.RGBAFormat, colorSpace: THREE.NoColorSpace, depthBuffer: true, stencilBuffer: false,`,
+        type: ${reflRtTypeExpr}, format: THREE.RGBAFormat, colorSpace: THREE.NoColorSpace, depthBuffer: true, stencilBuffer: false,`,
       'environment _reflRT half-float fallback',
     );
     code = replaceOnce(

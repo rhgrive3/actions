@@ -18,7 +18,7 @@ test('public capsule results retain independent normals after later resolutions 
     triangles: new Float32Array([-5, 0, -5, 5, 0, -5, 0, 0, 5]),
     normals: new Float32Array([0, 1, 0]),
     nodes: new Float32Array([-5, -.1, -5, 5, .1, 5, -1, 1]),
-    order: new Uint32Array([0]), flags: new Uint32Array([2]), objectIds: new Uint32Array([0]),
+    order: new Uint32Array([0]), flags: new Uint32Array([3]), objectIds: new Uint32Array([0]),
   });
   const feet = V(0, -.05, 0), first = world.resolveCapsule(feet), saved = first.normal.toArray();
   assert.equal(first.ground, true); assert.ok(feet.y >= 0); assert.deepEqual(saved, [0, 1, 0]);

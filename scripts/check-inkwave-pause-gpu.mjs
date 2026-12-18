@@ -108,9 +108,19 @@ try {
       assert.equal(row.preservedEntryPhases,true);
       assert.equal(row.unchangedAnimationTimes,true);
     } else {
-      assert.deepEqual(row.counts,{world:0,hud:0,minimap:0,tank:0,presents:120,captures:0});
-      assert.equal(row.retained,true,'paused backdrop keeps its last finished frame in GPU memory');
-      assert.ok(row.glProbe.lit>=3 && row.glProbe.brightness>120,'the paused stage GL buffer must stay visible, not black');
+      if(spec.touch) {
+        // Touch devices intentionally suspend world rendering on offline pause
+        // without allocating a full-res pause snapshot (#2174) to prevent
+        // iPadOS/iOS WebGL context loss.
+        assert.deepEqual(row.counts,{world:0,hud:0,minimap:0,tank:0,presents:0,captures:0});
+        assert.equal(row.retained,false,'touch pause suspends world rendering without retaining a GPU pause texture');
+        assert.equal(row.glProbe.lit,0,'touch pause leaves the cleared GL buffer unrendered');
+        assert.equal(row.glProbe.brightness,0,'touch pause cleared GL buffer stays black');
+      } else {
+        assert.deepEqual(row.counts,{world:0,hud:0,minimap:0,tank:0,presents:120,captures:0});
+        assert.equal(row.retained,true,'paused backdrop keeps its last finished frame in GPU memory');
+        assert.ok(row.glProbe.lit>=3 && row.glProbe.brightness>120,'the paused stage GL buffer must stay visible, not black');
+      }
       assert.ok(row.animations.every(a=>a.playState==='paused'));
       assert.equal(row.preservedEntryPhases,true);assert.equal(row.unchangedAnimationTimes,true);
     }
@@ -118,7 +128,7 @@ try {
     try { rafObservation=await page.evaluate(observePausedRafFrames); }
     catch(error) { rafObservation={status:'failed',error:String(error?.stack||error),frames:[],scope:'browser/context terminated before observation receipt returned'}; }
     fs.writeFileSync(path.join(output,spec.name+'-raf-observation.json'),JSON.stringify(rafObservation,null,2)+'\n');
-    verifyPausedRafFrames(rafObservation,{baseline});
+    verifyPausedRafFrames(rafObservation,{baseline,touchSuspended:!baseline&&spec.touch});
     await page.screenshot({path:path.join(output,spec.name+'-pause.png'),timeout:120000});
     const lifecycle=await page.evaluate(()=>{const g=__G.game;g._setSettings({bloom:!g.settings.bloom});g._frame(1/60);const paused=g.hud._worldPaused;g.resume();g._frame(1/60);return {pausedBeforeResume:paused===true,resumed:!g.match.paused&&!g.hud._worldPaused,snapshotReleased:!g.R._pauseSnapshot,animationsRunning:document.getAnimations().some(a=>g.hud.el.contains(a.effect?.target)&&a.playState==='running')};});
     assert.equal(lifecycle.resumed,true);assert.equal(lifecycle.animationsRunning,true);

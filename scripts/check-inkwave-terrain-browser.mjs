@@ -26,9 +26,9 @@ const server=http.createServer((req,res)=>{try{
  res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');fs.createReadStream(file).on('error',()=>{res.statusCode=404;res.end();}).pipe(res);
  }catch{res.statusCode=404;res.end();}});await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||(fs.existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-const result={status:'running',scope:synthetic?'synthetic terrain under every playable native stage definition':'all pinned native source geometry; no authentic texture/material or whole-game FPS claim',renderSourceSha256:crypto.createHash('sha256').update(source).digest('hex'),stages:[],errors:[]},save=()=>fs.writeFileSync(path.join(out,'terrain-browser.json'),JSON.stringify(result,null,2)+'\n');
+const result={status:'running',scope:synthetic?'synthetic terrain under every playable native stage definition (native-zfighting disabled for raw raster parity)':'all pinned native source geometry (native-zfighting disabled for raw raster parity); no authentic texture/material or whole-game FPS claim',renderSourceSha256:crypto.createHash('sha256').update(source).digest('hex'),stages:[],errors:[]},save=()=>fs.writeFileSync(path.join(out,'terrain-browser.json'),JSON.stringify(result,null,2)+'\n');
 try{
- const page=await browser.newPage();page.on('pageerror',e=>result.errors.push(e.message));await page.goto('http://127.0.0.1:'+server.address().port);
+ const page=await browser.newPage();page.on('pageerror',e=>result.errors.push(e.message));await page.goto('http://127.0.0.1:'+server.address().port+'/?nativePerfDisable=native-zfighting');
  for(const stage of catalog.stages){
   const proof=await page.evaluate(async({id,synthetic})=>{
    const T=await import('three'),{nativeDisplay}=await import('/probe.mjs'),{NativeLevel,NativePhysics}=await import('/patches/native-stages/runtime/engine.mjs');
