@@ -129,3 +129,19 @@ test('R-PEN loaded round waits out the reaction and does not fire on a held pres
   a = mk(false); const b = brain(0.2); b.diff = { reaction: 0.17 }; applyChargerCombat(b, G, a, 1 / 60, move, ctx);
   assert.equal(a.intent.fire, true);
 });
+
+test('R-PEN held press stays held while reacting to a target outside threat range', () => {
+  const move = { x: 0, y: 0, z: 1, set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }, multiplyScalar(s) { this.x *= s; this.y *= s; this.z *= s; return this; } };
+  const G = { level: { groundHeight: () => 0 },
+    paint: { regionStats(x, y, z, r, team, out) { return Object.assign(out, { own: 0, enemy: 0, empty: 1, n: 1 }); } },
+    physics: { raycast(o, d, len, out) { out.hit = false; out.dist = 0; return out; } } };
+  const a = { id: 504, team: 0, alive: true, grounded: true, hp: 100, groundTeam: 0, pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-charger-pencil', sourceMainActor: 'WeaponChargerPencil', rangeMax: 26.04 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 3, pending: false } },
+    intent: { fire: false, squid: false }, _prevIntent: { fire: true } };
+  const ctx = { dist: 40, range: 23.4, dx: 0, dz: 40, enemyVisible: true, aimed: true, off: 0, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0 };
+  const brain = { react: 0.2, strafeS: 0.5, aimYaw: 0, aimPitch: 0, seeTimer: 1.2, diff: { reaction: 0.32, reacquire: 0.6 } };
+  applyChargerCombat(brain, G, a, 1 / 60, move, ctx);
+  assert.equal(a.intent.fire, true);
+});

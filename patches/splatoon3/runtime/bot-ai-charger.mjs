@@ -2280,8 +2280,9 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     brain._pencilCombatPaintPoint = null;
     // A loaded R-PEN fires on release. Expiring the short stance hold is
     // not permission to shoot at a remembered point. Keep the trigger
-    // unchanged until reacquisition or a new action owner.
-    if (!pencilVisible) {
+    // unchanged until reacquisition or a new action owner. While a Normal Bot still reacts to a
+    // (re)sighted target out of threat range, a held press stays held too (bot-aim-humanize.mjs).
+    if (!pencilVisible || botHoldForReaction(brain)) {
       it.fire = Boolean(actor._prevIntent?.fire || wr.catalogState?.pressed);
       if ((brain.lostTimer || 0) <= tuning.loadedHoldLostMax) it.squid = false;
     }
