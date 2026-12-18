@@ -1,12 +1,17 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import {gzipSync} from 'node:zlib';
 import {nativeTraceFixture} from './native-action-trace-fixture.mjs';
 import {requireFrozenTrace} from './native-action-trace-binding.mjs';
+import {splatlingBraceIds,inspectSplatlingSocket,assertCurrentSplatlingBrace,restorePriorSplatlingCoordinates} from './native-action-trace-splatling.mjs';
 const f=await nativeTraceFixture();
 test.after(()=>f.close());
 test('all 65 production main actors emit native action traces with full tick inputs and accepted packet snapshots',async()=>{
  assert.equal(f.records.length,65);assert.equal(new Set(f.records.map(r=>r.id)).size,65);
  const missed=[],trace=[],hitFamilies=new Set();
- for(const r of f.records){const t=f.run(r.id);const births=t.frames.flatMap(frame=>frame.births),fires=t.frames.flatMap(frame=>frame.fires),hits=t.frames.flatMap(frame=>frame.hits);
+ assert.deepEqual(Array.from(f.records.filter(r=>r.family==='splatling'),r=>r.id),splatlingBraceIds);
+ for(const r of f.records){const sockets=[],impacts=[],splatling=splatlingBraceIds.includes(r.id);
+  const options=splatling?{inspectBirth:b=>sockets.push(inspectSplatlingSocket(b)),inspectImpact:r.id==='splatling'?(e=>impacts.push(e)):null}:undefined,t=f.run(r.id,options);
+  if(splatling)assertCurrentSplatlingBrace(JSON.parse(JSON.stringify(t)),sockets,impacts);
+ const births=t.frames.flatMap(frame=>frame.births),fires=t.frames.flatMap(frame=>frame.fires),hits=t.frames.flatMap(frame=>frame.hits);
   if(!births.length&&r.id!=='charger')missed.push(r.id);if(hits.length)hitFamilies.add(r.family);
   if(r.id==='shooter')assert.ok(t.frames.some(x=>x.after.resources.recoverStopRemaining>0),'actual resource stop is recorded');
   if(r.id==='charger'){const flightBirths=t.frames.flatMap(x=>x.flightBirths);assert.equal(births.length,0,'legacy charger uses the separate flight queue');assert.ok(flightBirths.length&&fires.length&&hits.length,'native finite flight, fire and contact');assert.ok(flightBirths.every(j=>j.owner===1&&j.weapon==='charger'&&!j.ghost&&j.speed>0&&j.range>0));}
@@ -43,9 +48,14 @@ test('all 65 production main actors emit native action traces with full tick inp
  // default composition).
  const spreadIds=frozenView.records.filter(r=>r.family==='dualies').map(r=>r.id);
  assert.equal(spreadIds.length,6);
- const prior=await nativeTraceFixture({compositionOptions:{dualiesStanceSpread:false}});
+ const prior=await nativeTraceFixture({compositionOptions:{dualiesStanceSpread:false},legacySplatlingBrace:true});
  try{for(const id of spreadIds){const i=frozenView.records.findIndex(r=>r.id===id),t=JSON.parse(JSON.stringify(prior.run(id)));
-  assert.notDeepEqual(frozenView.traces[i],t,id+' default composition applies the Dualies stance');frozenView.traces[i]=t;}}
+  assert.notDeepEqual(frozenView.traces[i],t,id+' default composition applies the Dualies stance');frozenView.traces[i]=t;}
+  for(const id of splatlingBraceIds){
+   const i=frozenView.records.findIndex(r=>r.id===id),t=JSON.parse(JSON.stringify(prior.run(id)));
+   restorePriorSplatlingCoordinates(frozenView.traces[i],t);
+  }
+ }
  finally{prior.close();}
  requireFrozenTrace(JSON.stringify(frozenView),new URL('./fixtures/native-action-trace-035.json.gz',import.meta.url));
  if(process.env.INKWAVE_NATIVE_TRACE_OUTPUT)fs.writeFileSync(process.env.INKWAVE_NATIVE_TRACE_OUTPUT,gzipSync(serialized,{level:9}));

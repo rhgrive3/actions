@@ -54,7 +54,7 @@ import { installSplatanaWavePresentation } from './splatana-wave-presentation.mj
 import { installCatalogPoseBirth } from './catalog-pose-birth.mjs';
 import { addedFamilySplash, brellaSplashPlan, collectBrellaSplashes } from './added-family-paint.mjs';
 import { paintDualiesSlide } from './dualies-slide-paint.mjs';
-import { catalogDualiesTurret, writeCatalogDualiesVelocity } from './catalog-dualies-motion.mjs';
+import { CATALOG_DUALIES_DEFAULT_MOVE_DIST, catalogDualiesTurret, writeCatalogDualiesVelocity } from './catalog-dualies-motion.mjs';
 import { saberSlashShape, saberSlashContactBasis, saberSlashWallContactBasis, placeSaberSlash } from './saber-melee.mjs';
 import { recordSaberStick, saberStepRequested, createSaberStep, saberStepSpeed } from './saber-step.mjs';
 import { encodeSaberSwingVisual, decodeSaberSwingVisual } from './saber-presentation.mjs';
@@ -2195,14 +2195,14 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     G.projectiles.s3DamageSpecialObjects?.(melee.attack,melee.origin,shape.bound,melee.objectDamage,melee.cause,melee.options);
   }
   function swing(runner,r,input,s,dt) {
-    const p=r.parameters,a=runner.a,brush=r.family==='brush';
+    const p=r.parameters,a=runner.a,brush=r.family==='brush',rapidBrush=brush&&!!input.brushRapid;
     if(s.swingBuffer>0)s.swingBuffer=Math.max(0,s.swingBuffer-dt);
     if(s.pending||runner.cooldown>EPS){
-      if(!input.fire)s.rollHoldBroken=true;
+      if(!input.fire||rapidBrush)s.rollHoldBroken=true;
       if(input.firePressed)s.swingBuffer=.16;
     }
     const bufferedSwing=runner.cooldown<=EPS&&!s.pending&&(s.swingBuffer||0)>0;
-    if((input.firePressed||bufferedSwing)&&runner.cooldown<=EPS&&!s.pending){
+    if((input.firePressed||bufferedSwing||rapidBrush)&&runner.cooldown<=EPS&&!s.pending){
       s.swingBuffer=0;
       if(!input.firePressed&&a.ink<=EPS){
         runner.rolling=false;runner.s3RollerSuspendedHold=false;s.rollPaint=null;s.rollingFrames=0;s.rollingDash=false;
@@ -2226,11 +2226,11 @@ export function installMainWeaponCatalogRuntime(api, profile) {
         // must not unlock a 1F follow-up immediately when that first shot emits.
         runner.cooldown=(brush?windup+communityRepeat-(s.swingCount===0?1:0)-1:windup+finite(t.PostDelayFrame,21))/HZ;
         if (!brush) s.s3SwingInterval = runner.cooldown;
-        s.rollHoldBroken=false;
+        s.rollHoldBroken=rapidBrush;
         runner.rolling=false;runner.s3RollerSuspendedHold=false;s.rollPaint=null;s.rollingFrames=0;s.rollingDash=false;s.swingCount++;
         if(brush)s.brushNearestOrdinal=(s.brushNearestOrdinal||0)+1;
       }
-    }else if(input.fire&&!s.rollHoldBroken&&(a.grounded||runner.rolling)&&!s.pending&&runner.cooldown<=EPS){
+    }else if(input.fire&&!rapidBrush&&!s.rollHoldBroken&&(a.grounded||runner.rolling)&&!s.pending&&runner.cooldown<=EPS){
       // Keep an established brush/roller-down action through a jump or a
       // transient downhill air frame. rolling() independently requires real
       // ground contact before paint, damage or ink cost, and clears the old
@@ -2318,7 +2318,8 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     slidePaint(r,s,true);
     const duration=finite(t.MoveFrame,12)/HZ,direction=move.clone().setY(0).normalize(),startup=Math.max(0,finite(t.ChargeFrame,0))/HZ;
     s.slip=null;s.turretHeld=false;
-    s.roll={remaining:duration,t:0,dur:duration,distance:finite(t.MoveDist,5),speed:finite(t.MoveDist,5)/duration,
+    const moveDist=finite(t.MoveDist,CATALOG_DUALIES_DEFAULT_MOVE_DIST);
+    s.roll={remaining:duration,t:0,dur:duration,distance:moveDist,speed:moveDist/duration,
       kd:a.grounded?t.MoveStepKd:t.MoveStepKd_Air,direction,paintStart:a.pos.clone(),startup,startupDur:startup,
       token:this.s3CatalogDodgeSequence=(this.s3CatalogDodgeSequence||0)+1};s.rolls++;
     s.slideRunner={a,dodge:s.roll,_dodgeDir:direction};
@@ -2337,7 +2338,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     if(writeCatalogDualiesVelocity(this,dt))return;
     const s=this.weaponRunner?.catalogState,motion=s?.roll||s?.lunge;
     if(this.weapon.catalogRecord&&motion){
-      if(motion===s.lunge)saberStepSpeed(motion,dt,this.grounded); // retail slide-ground state is not recovered
+      if(motion===s.lunge){saberStepSpeed(motion,dt,this.grounded);motion._horzStepped=true;} // retail slide-ground state is not recovered
       this.vel.x=motion.direction.x*motion.speed;this.vel.z=motion.direction.z*motion.speed;return;}
     if(onEnemy&&brushRollIgnoresEnemyInk(this))onEnemy=false;
     return arguments.length<=3?nativeHorizontal.call(this,dt,isSquid,onEnemy):nativeHorizontal.call(this,dt,isSquid,onEnemy,extra);
@@ -2583,7 +2584,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     if(r.family==='splatana'&&a.form!=='kid'&&(s.pending||s.melee||s.lunge))cancel(this);
     if(r.family==='brush'){
       // Wiki: the foot-paint phase restarts after about 40F without a flick.
-      if(input.fire||s.pending)s.brushNearestIdle=0;
+      if(input.fire||input.brushRapid||s.pending)s.brushNearestIdle=0;
       else if((s.brushNearestIdle=(s.brushNearestIdle||0)+dt*HZ)>40)
         s.brushNearestOrdinal=0;
     }
@@ -2637,7 +2638,11 @@ export function installMainWeaponCatalogRuntime(api, profile) {
         :catalogAngularEnvelope(r.family,!!a.grounded,ground,jump,age,
           a.s3?.modifiers?.actionAirSpread??0,t);
     }
-    if(s.lunge&&s.lunge.remaining<=EPS)s.lunge=null;
+    if(s.lunge){
+      if(s.lunge._horzStepped)s.lunge._horzStepped=false;
+      else saberStepSpeed(s.lunge,dt,a.grounded);
+      if(s.lunge.remaining<=EPS)s.lunge=null;
+    }
     if(s.melee)saberMelee(this,r,s.melee,dt);
     // Snapshot the latest 60Hz aim delta while the admitted Bloblobber
     // swing winds up. This is the same input sample used by native Sloshers;

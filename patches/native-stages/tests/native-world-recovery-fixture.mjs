@@ -62,7 +62,7 @@ export async function createRecoveryFixture(fail,options={}) {
     three:{THREE:mock.THREE},ctx:{G:mock.G},paint:{PaintSystem:mock.PaintSystem},nav:{NavGraph:mock.NavGraph},minimap:{Minimap:mock.Minimap},swimWake:{SwimWake:mock.SwimWake},
     'native-load':{loadNativeData:mock.loadNativeData,loadNativeTextures:mock.loadNativeTextures},'native-level':{NativeLevel:mock.NativeLevel},'native-physics':{NativePhysics:mock.NativePhysics},
     'native-render':{nativeDisplay:mock.nativeDisplay,nativeInkGeometry:mock.nativeInkGeometry,nativeInkMaterial:mock.nativeInkMaterial},'native-ink-chunks':{NativeInkMesh:mock.NativeInkMesh},
-    'native-texture-budget':{nativeStageTextureCaps:mock.nativeStageTextureCaps},'native-gpu-budget':{...nativeGpuBudget},'source-menu':{sourceLoadingStatus:mock.sourceLoadingStatus,showNativeWorldRecovery:mock.showNativeWorldRecovery}
+    'native-texture-budget':{nativeStageTextureCaps:mock.nativeStageTextureCaps},'native-gpu-budget':{...nativeGpuBudget},'native-env-cull':{collectEeltailOccluderTriangles:()=>null,installEeltailEnvCull:()=>null,clearEeltailEnvCull(){}},'source-menu':{sourceLoadingStatus:mock.sourceLoadingStatus,showNativeWorldRecovery:mock.showNativeWorldRecovery}
   };imports.three=mock.THREE;
   await world.link(spec=>{const key=spec==='three'?'three':spec.split('/').pop().replace(/\.(mjs|js)$/,'');const values=imports[key];assert(values,'unexpected world dependency '+spec);return new vm.SyntheticModule(Object.keys(values),function(){for(const[k,v]of Object.entries(values))this.setExport(k,v);},{context:ctx});});await world.evaluate();
   return {build:world.namespace.buildNativeWorld,G:mock.G,game,scene,counters,oldLevel,oldPaint,oldMesh,oldWorld,oldMinimap};

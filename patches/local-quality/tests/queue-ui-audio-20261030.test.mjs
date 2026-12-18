@@ -6,12 +6,23 @@ import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs'
 import {adaptQueueUiAudio20261030,UI_AUDIO_CHANGES} from '../queue-ui-audio-20261030-adapter.mjs';
 import {adaptAuditFixes20261122} from '../audit-fixes-20261122-adapter.mjs';
 import {adaptNonWasmWaste} from '../nonwasm-waste-adapter.mjs';
+import {adaptTabletTouchResponsiveness} from '../tablet-touch-responsiveness-adapter.mjs';
+import {adaptBrushRapidFireUi} from '../brush-rapid-fire-ui-adapter.mjs';
 import {replaceOnce} from '../adapter.mjs';
 const read=rel=>fs.readFileSync(new URL('../../../inkwave-public/'+rel,import.meta.url),'utf8');
 const current=rel=>adaptBuildSource(rel,read(rel));
 // Isolate the pre-audit owner boundary where captureMapGyro still carries this
 // batch's exact text, while proving later passes replay to exact production bytes.
-function prior(rel){const code=adaptBuildSource(rel,read(rel),{auditFixes20261122:false,nonWasmWaste:false});assert.equal(adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,code,replaceOnce),replaceOnce),current(rel),rel+' later passes replay to default production composition');return code;}
+function prior(rel){
+ const mobile=rel==='src/core/mobile.js';
+ const code=adaptBuildSource(rel,read(rel),{auditFixes20261122:false,nonWasmWaste:false,
+  ...(mobile?{tabletTouchResponsiveness:false,brushRapidFireUi:false}:{})});
+ let replay=adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,code,replaceOnce),replaceOnce);
+ // Later mobile passes require the audit-owned hit-box and input boundaries.
+ if(mobile){replay=adaptTabletTouchResponsiveness(rel,replay,replaceOnce);replay=adaptBrushRapidFireUi(rel,replay,replaceOnce);}
+ assert.equal(replay,current(rel),rel+' later passes replay to default production composition');
+ return code;
+}
 function baseline(rel){let code=prior(rel).replace('// INKWAVE queue UI/audio 20261030 applied\n','');for(const row of [...UI_AUDIO_CHANGES].reverse())if(row.rel===rel){assert.equal(code.split(row.after).length-1,row.count);code=code.split(row.after).join(row.before);}return code;}
 function nodes(code,pred){const found=[];function walk(node){if(!node||typeof node!=='object')return;if(pred(node))found.push(node);for(const v of Object.values(node))if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')walk(v);}walk(parse(code,{ecmaVersion:'latest',sourceType:'module'}));return found;}
 function named(code,name,kind='FunctionDeclaration'){const node=nodes(code,n=>n.type===kind&&(n.id?.name===name||n.key?.name===name))[0];assert(node,name);return code.slice(node.start,node.end);}

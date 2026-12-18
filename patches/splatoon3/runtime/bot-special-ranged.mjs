@@ -297,7 +297,7 @@ function inputsOff(c) {
 }
 function resetActivationMemory(m, brain) {
   m.rangedLockTime=0;m.rangedLockTarget=null;
-  m.rangedCrabRolling=false;m.rangedCrabRollHold=0;
+  m.rangedCrabRolling=false;m.rangedCrabRollHold=0;m.rangedCrabChasing=false;
   m.inkVacExhaleLost=0;
   // r6fix (review p4-R6-m6 M-1): the Ink Vac navFallbackMove watch fields
   // in this same memory must not leak across an activation boundary or
@@ -760,8 +760,8 @@ export function driveRangedSpecial(c, turfHint = false) {
   }
   if(!enemy){
     if(c.special==='crabTank'){
-      m.rangedCrabRolling=false;m.rangedCrabRollHold=0;
-      const keepSpin=s.fireStart!==null&&aimed(c,.35);
+      m.rangedCrabRolling=false;m.rangedCrabRollHold=0;m.rangedCrabChasing=false;
+      const keepSpin=Number.isFinite(s.fireStart)&&aimed(c,.35);
       if(roam(c,.8))it.fire=paintAhead(c)||keepSpin;
       return true;
     }
@@ -835,16 +835,23 @@ export function driveRangedSpecial(c, turfHint = false) {
     if(threat||holdRoll){
       if(!m.rangedCrabRolling)m.rangedCrabRollHold=.35;
       else m.rangedCrabRollHold=Math.max(0,(m.rangedCrabRollHold||0)-c.dt);
-      m.rangedCrabRolling=true;
+      m.rangedCrabRolling=true;m.rangedCrabChasing=false;
       it.squid=true;
       if(!c.moveToward?.(enemy.pos,-1)&&!strafe(c,enemy.pos,1))stop(c);
       return true;
     }
     m.rangedCrabRolling=false;m.rangedCrabRollHold=0;
+    const firing=Number.isFinite(s.fireStart);
+    const chaseRoll=!firing&&(c.distance>33||(m.rangedCrabChasing&&c.distance>29));
+    if(chaseRoll&&(c.moveToward?.(enemy.pos,1)||strafe(c,enemy.pos,1))){
+      m.rangedCrabChasing=true;
+      it.squid=true;
+      return true;
+    }
+    m.rangedCrabChasing=false;
     const cannon=c.distance<=9&&Math.abs(c.height)<=3&&(s.t||0)>=(s.nextCannon||0);
     if(cannon&&aimCrabCannon(c))it.sub=aimed(c,.12)&&!s.held?.sub;
     keepDistance(c,16,26);
-    const firing=s.fireStart!==null;
     it.fire=!it.sub&&c.distance<=(firing?34:32)&&Math.abs(c.height)<=(firing?12:10)&&aimed(c,firing?.35:.15);
     return true;
   }

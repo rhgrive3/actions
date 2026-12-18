@@ -55,7 +55,7 @@ test('no shortened hold for contested paint, a pending action or an unsupported 
   for (const extra of [
     { groundTeam: 0 }, { groundTeam: -1 }, { grounded: false }, { ground: { grate: true } },
     { lastFire: .05, weapon: { inkRecoverStop: .2 } }, { fireBuffer: .01 },
-    { s3: { squidSpawn: {} } }, { s3: { recoverStopRemaining: .1 } }, { s3: { chargerKeepRecover: .1 } },
+    { s3: { recoverStopRemaining: .1 } }, { s3: { chargerKeepRecover: .1 } },
     { s3: { chargerInterruptRecover: .1 } }, { weaponRunner: { s3DodgeInkRemaining: .1 } },
     { bot: { mode: 'fight' } }, { bot: { mode: 'paint', _turfPaintNeedPaint: true } },
     { intent: { squid: true, jump: true } }, { intent: { squid: true, fire: true } },
@@ -73,6 +73,24 @@ test('no shortened hold for contested paint, a pending action or an unsupported 
   a._s3BotForm.t = 0;
   stabilizeBotForm(a, STEP);
   assert.equal(a.intent.squid, false, 'no one-frame re-dive');
+});
+
+test('native spawner flight owns form intent instead of the own-ink entry hold', () => {
+  for (const squid of [false, true]) {
+    const intent = { squid };
+    const squidSpawn = { phase: 'flight' };
+    const actor = {
+      alive: true, grounded: true, groundTeam: 1, intent, s3: { squidSpawn },
+      _s3BotForm: { squid: !squid, t: .15 }, bot: { mode: 'refill', refillUntil: .8 },
+      weaponRunner: {}, lastFire: 10,
+    };
+    stabilizeBotForm(actor, STEP);
+    assert.strictEqual(actor.intent, intent);
+    assert.equal(intent.squid, squid, 'stabilizer does not rewrite the launch-owned request');
+    assert.strictEqual(actor.s3.squidSpawn, squidSpawn);
+    assert.deepEqual(squidSpawn, { phase: 'flight' });
+    assert.deepEqual(actor._s3BotForm, { squid, t: Infinity }, 'no travel cooldown is taken during native flight');
+  }
 });
 
 test('H3: returning to owned ink must not pause a resumed burst at the 80 ms boundary', async () => {

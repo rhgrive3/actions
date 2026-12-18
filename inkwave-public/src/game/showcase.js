@@ -1,3 +1,4 @@
+import { selectedWeaponAppearance } from '../../patches/splatoon3/runtime/weapon-appearance.mjs';
 // Showcase stage: a studio-lit overlay scene drawn on top of the live arena for the loadout screen (one squidkid on an
 // ink-dipped pedestal) and the results screen (your team on a tiered ink podium with confetti + ink bursts, or a cool
 // drizzle on defeat).
@@ -1143,6 +1144,11 @@ export class Showcase {
     this._aimLights(this._tgt.set(0, 0.8, 0), 1, 'loadout');
     this._setColor(color);
     const c = this.chars[0];
+    const lockerPreview = mode === 'locker';
+    if (!!c._lockerPreview !== lockerPreview) {
+      c._lockerPreview = lockerPreview;
+      c.setLod?.(lockerPreview ? 'hero' : null);
+    }
     c.setColor(color);
     if (!fresh) {
       if (weapon !== this.weapon) {
@@ -1182,6 +1188,10 @@ export class Showcase {
   _swapChar(style, dance = 'lobby_pose') {
     const old = this.chars[0];
     const c = new this.CharacterClass({ color: this.color.clone(), weapon: this.weapon || 'shooter', style: { ...style }, name: 'preview', isLocal: false });
+    if (this.mode === 'locker') {
+      c._lockerPreview = true;
+      c.setLod?.('hero');
+    }
     c._a = old ? old._a : this._anim();
     if (old) { c.root.position.copy(old.root.position); c.root.rotation.copy(old.root.rotation); c.root.scale.copy(old.root.scale); }
     if (dance) {
@@ -2846,8 +2856,12 @@ export class Showcase {
   // Studio portraits for menu tiles: the kid is posed in this same scene (same lights → the character shaders are already
   // compiled, and portraits match the pedestal look), rendered into a small MSAA HDR target, tone mapped + sRGB encoded
   // by a resolve pass (straight alpha, transparent background) and read back into a 2D canvas. One per frame; cached.
+  _lockerPortraitKey(req) {
+    return 'locker:' + selectedWeaponAppearance(req.weapon || 'shooter');
+  }
+
   portrait(req, cb) {
-    const key = [req.kind || 'head', req.size | 0 || 128, '#' + this._c2.set(req.color || this.color).getHexString(), req.weapon || '',
+    const key = [req.locker === true ? this._lockerPortraitKey(req) : '', req.kind || 'head', req.size | 0 || 128, '#' + this._c2.set(req.color || this.color).getHexString(), req.weapon || '',
       ...Object.keys(req.style || {}).sort().map((k) => `${k}:${req.style[k]}`)].join('|');
     const hit = this._pcache.get(key);
     if (hit) { cb(copyCanvas(hit)); return null; }
@@ -3031,13 +3045,21 @@ export class Showcase {
     const r = this.r;
     r.getDrawingBufferSize(this._dbs);
     const w = this._dbs.x, h = this._dbs.y;
-    const comp = G.post?.composer;
+    const locker = this.mode === 'locker';
+    const samples = locker || (G.post?.q?.msaa ?? 4) > 0 ? 4 : 0;
+    const comp = !locker && G.post?.composer;
     const b = comp && comp.writeBuffer;
     if (b && b.isWebGLRenderTarget && b.depthBuffer && b.texture.type !== THREE.UnsignedByteType && Math.abs(b.width - w) <= 1 && Math.abs(b.height - h) <= 1) {
       if (this._rt) { this._rt.dispose(); this._rt = null; }
       return b;
     }
-    if (!this._rt) this._rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: (G.post?.q?.msaa ?? 4) > 0 ? 4 : 0 });
+    // Do not reuse a low-quality match buffer for the locker. The fixed
+    // display-size target keeps the extra AA out of the active match.
+    if (this._rt && this._rt.samples !== samples) {
+      this._rt.dispose();
+      this._rt = null;
+    }
+    if (!this._rt) this._rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples });
     else if (this._rt.width !== w || this._rt.height !== h) this._rt.setSize(w, h);
     return this._rt;
   }

@@ -295,3 +295,113 @@ test('composed shadowcache swaps hero/game characters to far-tier silhouette dur
   assert.ok(composedSc.includes('const farSet = c.lodSets?.[2];'), 'shadowcache checks far-tier lodSet');
   assert.ok(composedSc.includes('for (let si = 0; si < swapped.length; si += 2) swapped[si].visible = swapped[si + 1];'), 'shadowcache restores exact visibility in finally');
 });
+
+test('composed map3-art waterfrontQuays eliminates coplanar top-face Z-fighting on Kelpline and Tidewater', async () => {
+  const vm = await import('node:vm');
+  const path = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+  const map3Src = fs.readFileSync(path.join(ROOT, 'inkwave-public/src/world/stages/map3-art.js'), 'utf8');
+  const composedMap3 = adaptBuildSource('src/world/stages/map3-art.js', map3Src);
+
+  const context = vm.createContext({ console });
+  const cache = new Map();
+  const load = (file) => {
+    if (file.startsWith(path.join(ROOT, 'src') + path.sep)) file = path.join(ROOT, 'inkwave-public', path.relative(ROOT, file));
+    if (cache.has(file)) return cache.get(file);
+    const src = file.endsWith(path.join('src', 'world', 'stages', 'map3-art.js'))
+      ? composedMap3
+      : fs.readFileSync(file, 'utf8');
+    const m = new vm.SourceTextModule(src, { context, identifier: file });
+    cache.set(file, m);
+    return m;
+  };
+  const entry = new vm.SourceTextModule(
+    `export * as THREE from 'three';
+     export * from './src/world/stages/map3-art.js';
+     export * from './src/world/stages/map3-layout.js';`,
+    { context, identifier: path.join(ROOT, 'inkwave-public', 'map3-quay-zfight-check.js') }
+  );
+  await entry.link((specifier, importer) => load(
+    specifier === 'three'
+      ? path.join(ROOT, 'inkwave-public/vendor/three/build/three.module.js')
+      : specifier.startsWith('three/addons/')
+        ? path.join(ROOT, 'inkwave-public/vendor/three/jsm', specifier.slice('three/addons/'.length))
+        : path.resolve(path.dirname(importer.identifier), specifier)
+  ));
+  await entry.evaluate();
+  const { THREE: T, MAP3_LAYOUTS, createMap3Art } = entry.namespace;
+
+  for (const stageId of ['kelpline', 'tidewater']) {
+    const art = createMap3Art(new T.Scene(), { layout: MAP3_LAYOUTS[stageId] }, { quality: 'high' });
+    const records = art.group.userData.map3Art.records.filter(r => /^waterfront-quay-/.test(r.id));
+    assert.ok(records.length > 0, `${stageId}: waterfront-quay records exist`);
+    // Inspect ALL upward-facing stone triangles at y = topY in the exterior waterfront zone (|x| > 40)
+    // without deduping identical bounds or filtering out shorter plinths (ferry-terminal / market-pavilion).
+    const topY = stageId === 'kelpline' ? 2.5 : 1.4;
+    const tris = [];
+    for (const child of art.group.children) {
+      if (!child.name.includes(':stone')) continue;
+      const pos = child.geometry.getAttribute('position');
+      const idx = child.geometry.getIndex();
+      const triCount = idx ? idx.count / 3 : pos.count / 3;
+      for (let t = 0; t < triCount; t++) {
+        const i0 = idx ? idx.getX(t * 3) : t * 3;
+        const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        const y0 = pos.getY(i0), y1 = pos.getY(i1), y2 = pos.getY(i2);
+        if (Math.abs(y0 - topY) < 1e-3 && Math.abs(y1 - topY) < 1e-3 && Math.abs(y2 - topY) < 1e-3) {
+          const ax = pos.getX(i0), az = pos.getZ(i0);
+          const bx = pos.getX(i1), bz = pos.getZ(i1);
+          const cx = pos.getX(i2), cz = pos.getZ(i2);
+          // Cross product Y component > 0 means upward-facing (+Y normal)
+          const crossY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+          if (crossY <= 1e-6) continue;
+          const minX = Math.min(ax, bx, cx), maxX = Math.max(ax, bx, cx);
+          const minZ = Math.min(az, bz, cz), maxZ = Math.max(az, bz, cz);
+          if (Math.abs((minX + maxX) * 0.5) > 40) {
+            tris.push({ pts: [[ax, az], [bx, bz], [cx, cz]], minX, maxX, minZ, maxZ });
+          }
+        }
+      }
+    }
+    // Verify no two upward-facing coplanar triangles at y = topY overlap in 2D XZ interior area
+    // (a quad split along its diagonal shares only an edge, so its 2D interior intersection area is 0).
+    const area2 = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const clipPoly = (poly, p1, p2) => {
+      const out = [];
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], b = poly[(i + 1) % poly.length];
+        const da = area2(p1, p2, a), db = area2(p1, p2, b);
+        if (da >= -1e-7) out.push(a);
+        if ((da > 1e-7 && db < -1e-7) || (da < -1e-7 && db > 1e-7)) {
+          const t = da / (da - db);
+          out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+      }
+      return out;
+    };
+    const overlapArea = (t1, t2) => {
+      let poly = t1.pts;
+      // Ensure CCW orientation in XZ for clipping
+      const clipEdges = area2(t2.pts[0], t2.pts[1], t2.pts[2]) >= 0 ? t2.pts : [t2.pts[0], t2.pts[2], t2.pts[1]];
+      for (let i = 0; i < 3 && poly.length >= 3; i++) {
+        poly = clipPoly(poly, clipEdges[i], clipEdges[(i + 1) % 3]);
+      }
+      if (poly.length < 3) return 0;
+      let sum = 0;
+      for (let i = 1; i < poly.length - 1; i++) sum += area2(poly[0], poly[i], poly[i + 1]);
+      return Math.abs(sum) * 0.5;
+    };
+    assert.ok(tris.length >= 8, `${stageId}: expected at least 8 upward waterfront triangles at y=${topY}, got ${tris.length}`);
+    for (let i = 0; i < tris.length; i++) {
+      for (let j = i + 1; j < tris.length; j++) {
+        if (tris[i].maxX <= tris[j].minX + 1e-4 || tris[j].maxX <= tris[i].minX + 1e-4) continue;
+        if (tris[i].maxZ <= tris[j].minZ + 1e-4 || tris[j].maxZ <= tris[i].minZ + 1e-4) continue;
+        const a = overlapArea(tris[i], tris[j]);
+        assert.ok(a <= 1e-3, `${stageId}: coplanar y=${topY} triangles overlap with area ${a.toFixed(4)}: ${JSON.stringify(tris[i].pts)} vs ${JSON.stringify(tris[j].pts)}`);
+      }
+    }
+    art.dispose();
+  }
+});

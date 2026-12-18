@@ -5,6 +5,8 @@ const min = new THREE.Vector3(), max = new THREE.Vector3(), _sortAsc = (a, b) =>
 const SOURCE_CONTACT_EPSILON=1e-4;
 // Source floor seams and bevels below this rise are not curbs (m).
 const SOURCE_SEAM_STEP=.05;
+// Thin non-paintable floor trims / tactile paving (<= 6.5 cm) inherit paintable floor below.
+const THIN_TRIM_PAINT_DEPTH=.065;
 const FOOT_RING=Array.from({length:8},(_,i)=>[Math.cos(i/8*Math.PI*2),Math.sin(i/8*Math.PI*2)]);
 const DOWN=new THREE.Vector3(0,-1,0);
 const FOOT_SUPPORT_KEYS=Object.freeze(['block','face','u','v','center','grate']);
@@ -71,10 +73,10 @@ export class NativePhysics extends Physics {
     h0.block=this.level.blockForTriangle(h0.triangle);h0.face=this.level.data.triangleFace[h0.triangle];
     if(h0.face>=0){const f=this.level.faces[h0.face],p=this.world._p.copy(h0.point).sub(f.origin);h0.u=p.dot(f.u);h0.v=p.dot(f.v);}else h0.u=h0.v=0;
     have=true;by=h0.point.y+stepMin;this._fillGround(out,h0,true);
-    if(oy<=by){out.hit=true;return out;}
+    if(oy<=by){out.hit=true;return this._inheritThinTrimPaint(x,z,out,skipGrates);}
     const fPad=Math.abs(foot)+1e-3;
     if(!this.world.hasWalkableInBox(x-fPad,by-1e-3,z-fPad,x+fPad,oy+1e-3,z+fPad,skipGrates,WALKABLE)){
-     out.hit=true;return out;
+     out.hit=true;return this._inheritThinTrimPaint(x,z,out,skipGrates);
     }
    }
    const rFar=have?Math.min(far,(oy-by)+1e-5):far;
@@ -91,7 +93,7 @@ export class NativePhysics extends Physics {
      have=true;by=h.point.y;this._fillGround(out,h,false);
     }
    }
-   out.hit=have;return out;
+   out.hit=have;return this._inheritThinTrimPaint(x,z,out,skipGrates);
   }
   origins[0].set(x,oy,z);
   for(let i=0;i<8;i++)origins[i+1].set(x+FOOT_RING[i][0]*foot,oy,z+FOOT_RING[i][1]*foot);
@@ -114,7 +116,23 @@ export class NativePhysics extends Physics {
    if(i===0){have=true;by=h.point.y+stepMin;this._fillGround(out,h,true);}
    else if(h.point.y>by){have=true;by=h.point.y;this._fillGround(out,h,false);}
   }
-  out.hit=have;return out;
+  out.hit=have;return this._inheritThinTrimPaint(x,z,out,skipGrates);
+ }
+ _inheritThinTrimPaint(x,z,out,skipGrates){
+  if(!out.hit||out.face>=0||out.grate||out.block>=this.level.staticBlockCount||!Number.isFinite(out.y))return out;
+  const opts=this._trimPaintOptions||(this._trimPaintOptions={ignoreGrates:false,minNormalY:WALKABLE});
+  opts.ignoreGrates=skipGrates;
+  const origin=this._trimPaintOrigin||(this._trimPaintOrigin=new THREE.Vector3());
+  const hit=this._trimPaintHit||(this._trimPaintHit={point:new THREE.Vector3(),normal:new THREE.Vector3()});
+  const h=this.world.ray(origin.set(x,out.y-.001,z),DOWN,THIN_TRIM_PAINT_DEPTH,opts,hit);
+  if(!h)return out;
+  const faceId=this.level.data.triangleFace[h.triangle];
+  if(faceId<0||!(h.flags&2))return out;
+  const f=this.level.faces[faceId];
+  if(!f)return out;
+  const p=this.world._p.copy(h.point).sub(f.origin);
+  out.face=faceId;out.u=p.dot(f.u);out.v=p.dot(f.v);
+  return out;
  }
  _emptyDynamicContacts(c){
   c.ground=false;c.wall=false;c.ceiling=false;
@@ -135,7 +153,7 @@ export class NativePhysics extends Physics {
    const pushCandidate=this._pushCandidate||(this._pushCandidate=id=>this._contactCandidates.push(id));
    w.queryBox(min,max,pushCandidate);if(candidates.length>1)candidates.sort(_sortAsc);
    for(const id of candidates){
-    if(skipGrates&&(w.flags[id]&4))continue;
+    if(!(w.flags[id]&1)||(skipGrates&&(w.flags[id]&4)))continue;
     // Earlier contacts move s0/s1: use the latest pushed capsule bounds.
     if(w.triangleOverlapsBounds?.(id,x0,y0,z0,x1,y1,z1)===false)continue;
     const t=w.triangle(id),dist=w._capsuleDistance(s0,s1,t);if(dist>=radius-SOURCE_CONTACT_EPSILON)continue;

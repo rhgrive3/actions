@@ -1,6 +1,6 @@
 // Bot combat quality (runtime/bot-combat-quality.mjs). Applied after the other
 // bots.js passes; every anchor is the final composed text.
-const IMPORT = "import { botNoteSighting, botTickAlert, botAlertPitch, botClearShot, botBlasterAimPoint, botFireReach, botStrafePlan, botCoverBomb, botTryQuickSub, botUtilitySub, botSubHoldStep } from '../../patches/splatoon3/runtime/bot-combat-quality.mjs';\n";
+const IMPORT = "import { botNoteSighting, botTickAlert, botAlertPitch, botClearShot, botBlasterAimPoint, botFireReach, botStrafePlan, botCoverBomb, botTryQuickSub, botUtilitySub, botSubHoldStep, botSubAimPitch } from '../../patches/splatoon3/runtime/bot-combat-quality.mjs';\n";
 export function adaptBotCombatQuality(rel, code, replaceOnce) {
   if (rel === 'src/game/weapons.js') {
     // This is the single paid dispatch for thrown AND placed subs. No
@@ -67,6 +67,9 @@ export function adaptBotCombatQuality(rel, code, replaceOnce) {
     '    if (this._bombAim) { it.sub = true; this._bombAim = false; this._releaseBomb = true; }\n    else if (this._releaseBomb) { it.sub = false; this._releaseBomb = false; }',
     '    if (this._bombAim) { it.sub = true; this._bombAim = false; this._releaseBomb = true; this._subHoldGoal = 0; }\n    else if (this._releaseBomb) { if (botSubHoldStep(this, a, dt)) it.sub = true; else { it.sub = false; this._releaseBomb = false; } }',
     'bot Fizzy charge hold');
+  code = replaceOnce(code, '    wantPitch = clamp(wantPitch, -1.1, 1.0);',
+    '    wantPitch = botSubAimPitch(this, a, wantPitch, dt);\n    wantPitch = clamp(wantPitch, -1.1, 1.0);',
+    'bot sub throw pitch');
   code = replaceOnce(code,
     "      const aheadStats = this._observePaintRegion('turf',",
     "      wantPitch = botAlertPitch(this, wantPitch);\n      const aheadStats = this._observePaintRegion('turf',", 'bot alert pitch while painting');

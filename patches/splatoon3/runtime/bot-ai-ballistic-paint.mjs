@@ -17,6 +17,14 @@ import { catalogDualiesTurret, dualiesRollAvailable } from './catalog-dualies-mo
 
 const _trackBProfileCache = new WeakMap();
 
+// Paint-mode swing widening per weapon id. The turf sweep scales both its swing
+// limits and its per-frame step by this factor, so the swing period is unchanged
+// and only the painted fan gets wider (Splattershot Jr., Aerospray MG).
+const PAINT_SWEEP_WIDEN_BY_ID = Object.freeze({
+  's3-shooter-first': 1.3,
+  's3-shooter-blaze': 1.3,
+});
+
 function clampVal(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
@@ -157,11 +165,15 @@ export function deriveTrackBPaintProfile(weapon, rawFamily) {
     if (Number.isFinite(_ov.strafe)) strafe = _ov.strafe;
     if (Number.isFinite(_ov.minPaintInk)) minPaintInk = _ov.minPaintInk;
   }
+  // Wider paint swing with the same swing period: the sweep loop scales both the
+  // swing limits and the per-frame step by this factor.
+  const sweepWiden = PAINT_SWEEP_WIDEN_BY_ID[weapon.id] || 1;
 
   const profile = Object.freeze({
     pitch,
     sweepAmp,
     sweepRate,
+    sweepWiden,
     strafe,
     rollHold: 0.26,
     stringerChargeCap: 0.22,
@@ -204,8 +216,14 @@ export function applyShooterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   const minInk = Number.isFinite(profile?.minPaintInk) ? profile.minPaintInk : 0.10;
 
   if (!profile?.isTrackBCatalog) {
-    if (validated && ctx?.wantPaintNow && (wr?.cooldown || 0) <= 1e-6) {
-      it.fire = true;
+    if (validated && ctx?.wantPaintNow) {
+      if ((wr?.cooldown || 0) <= 1e-6) {
+        it.fire = true;
+        it.squid = false;
+      } else if (inkFrac > minInk) {
+        it.squid = false;
+        if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+      }
     }
     return null;
   }
@@ -250,9 +268,14 @@ export function applyShooterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     return null;
   }
 
-  if (validated && ctx?.wantPaintNow && inkFrac > minInk && (profile?.continuousHold || (wr?.cooldown || 0) <= 1e-6)) {
-    it.fire = true;
-    it.squid = false;
+  if (validated && ctx?.wantPaintNow && inkFrac > minInk) {
+    if (profile?.continuousHold || (wr?.cooldown || 0) <= 1e-6) {
+      it.fire = true;
+      it.squid = false;
+    } else {
+      it.squid = false;
+      if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+    }
   }
   return null;
 }
@@ -278,8 +301,14 @@ export function applyDualiesTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   }
 
   if (!profile?.isTrackBCatalog) {
-    if (validated && ctx?.wantPaintNow && (wr?.cooldown || 0) <= 1e-6) {
-      it.fire = true;
+    if (validated && ctx?.wantPaintNow) {
+      if ((wr?.cooldown || 0) <= 1e-6) {
+        it.fire = true;
+        it.squid = false;
+      } else if (inkFrac > minInk) {
+        it.squid = false;
+        if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+      }
     }
     return null;
   }
@@ -360,8 +389,14 @@ export function applyDualiesTurfPaint(brain, G, actor, dt, move, wantMove, baseY
   // handler, continuousHold weapons keep ZR held between shots instead of
   // pulsing it off whenever the runner's cooldown is non-zero.
   it.jump = false;
-  if (validated && ctx?.wantPaintNow && inkFrac > minInk && (profile?.continuousHold || (wr?.cooldown || 0) <= 1e-6)) {
-    it.fire = true;
+  if (validated && ctx?.wantPaintNow && inkFrac > minInk) {
+    if (profile?.continuousHold || (wr?.cooldown || 0) <= 1e-6) {
+      it.fire = true;
+      it.squid = false;
+    } else {
+      it.squid = false;
+      if (ctx && !Object.isFrozen(ctx)) ctx.holdKid = true;
+    }
   }
   return null;
 }

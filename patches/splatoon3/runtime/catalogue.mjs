@@ -389,6 +389,7 @@ export function installCatalogueSplashdown(api){
     }};
   };
   const nativeStart=Actor.prototype._startSpecial,nativeUpdate=Actor.prototype._updateSpecial;
+  const _splashUp=new THREE.Vector3(0,1,0),_splashFrom=new THREE.Vector3();
   function start(actor,superJump=false){if(actor.remote||!actor.alive||!actor.specialReady?.())return false;
     const activation=serial(actor),origin=actor.pos.clone(),yaw=actor.aimYaw;
     nativeStart.call(actor);actor.specialActive={id:'tripleSplashdown',age:0,phase:superJump?'drop':'rise',activation,origin,superJump,armor:false};
@@ -404,9 +405,50 @@ export function installCatalogueSplashdown(api){
     // Retain a gauge remainder while vulnerable, so native Special Saver can
     // operate on a cancelled activation. No turf from these blasts refills it.
     this.special=this.specialCost()*Math.max(0,1-s.age/(70/60));
-    if(!s.superJump&&s.age<1){this.pos.y=s.origin.y+6.5*Math.sin(s.age*Math.PI/2);this.vel.y=0;}
-    else{this.vel.y=-39;this.pos.addScaledVector(this.vel,dt);if(s.phase!=='drop'){s.phase='drop';this.character?.trigger?.('special_slam');}}
+    if(!s.superJump&&s.age<1){
+      const wantY=s.origin.y+6.5*Math.sin(s.age*Math.PI/2);
+      let targetY=s.maxRiseY!==undefined?Math.min(wantY,s.maxRiseY):wantY;
+      if(targetY>oldY&&G.physics?.raycast){
+        const height=PLAYER?.height??1.45,radius=(PLAYER?.radius??.38)*.85;
+        const startY=oldY+Math.min(height*.5,.6),probeDist=targetY+height-startY+.05;
+        if(probeDist>0){
+          const hit=this._splashCeilHit||(this._splashCeilHit={hit:false,point:new THREE.Vector3(),normal:new THREE.Vector3(),dist:0});
+          const offsets=[[0,0],[radius,0],[-radius,0],[0,radius],[0,-radius]];
+          let ceilingY=Infinity;
+          for(let i=0;i<offsets.length;i++){
+            _splashFrom.set(this.pos.x+offsets[i][0],startY,this.pos.z+offsets[i][1]);
+            const r=G.physics.raycast(_splashFrom,_splashUp,probeDist,hit,false);
+            if(r?.hit&&Number.isFinite(r.point?.y))ceilingY=Math.min(ceilingY,r.point.y-height-.02);
+          }
+          if(ceilingY<Infinity){
+            const capped=Math.max(oldY,ceilingY);
+            s.maxRiseY=s.maxRiseY!==undefined?Math.min(s.maxRiseY,capped):capped;
+            if(targetY>s.maxRiseY)targetY=s.maxRiseY;
+          }
+        }
+      }
+      this.pos.y=targetY;this.vel.y=0;
+    }else{
+      this.vel.y=-39;
+      if(s.phase!=='drop'){s.phase='drop';this.character?.trigger?.('special_slam');}
+      const drop=Math.max(0,-this.vel.y*dt);
+      if(drop>.2&&G.physics?.groundProbe&&this.ground){
+        const foot=PLAYER?.footRadius??.24,steps=Math.min(12,Math.ceil(drop/.2)),subDt=dt/steps;
+        for(let i=0;i<steps;i++){
+          const stepY=this.pos.y;
+          this.pos.addScaledVector(this.vel,subDt);
+          G.physics.groundProbe(this.pos.x,this.pos.y,this.pos.z,Math.max(0,stepY-this.pos.y)+.02,.02,foot,this.ground,false);
+          this._railFeet?.(this.ground,this.pos.y-.02,stepY+.02);
+          if(this.ground.hit&&this.ground.y>=this.pos.y-.02&&this.ground.y<=stepY+.02){
+            this.pos.y=this.ground.y;break;
+          }
+        }
+      }else this.pos.addScaledVector(this.vel,dt);
+    }
     this._resolve?.(false,oldY,false);
+    if(!s.superJump&&s.age<1&&this.contacts?.ceiling){
+      s.maxRiseY=s.maxRiseY!==undefined?Math.min(s.maxRiseY,this.pos.y):this.pos.y;
+    }
     if(s.phase==='drop'&&(this.grounded||s.age>2.25)){burst(api,this,this.pos,s.activation);this.specialActive=null;this.special=0;this.invuln=Math.max(this.invuln||0,.1);}
   };
   const damage=Actor.prototype.damage;
@@ -454,7 +496,7 @@ export function installCatalogueBeakonJumps(api) {
  ]});
  Object.defineProperty(Actor.prototype,'superJumpToBubbler',{configurable:true,value:function(target){
   if(!target?.id?.startsWith('beakon:'))return bubblerJump?.call(this,target)||false;
-  const o=resolve(target,this.team);if(!o||this.remote||!this.isLocal||!this.canSuperJump?.())return false;
+  const o=resolve(target,this.team);if(!o||this.remote||(!this.isLocal&&!this.isBot)||!this.canSuperJump?.())return false;
   if(!this.superJump(o.pos.clone()))return false;
   if(api.useSubBeakon?.(this,o,'reserve')===false){this.superJumpState=null;return false;}
   this.superJumpState.beakonTarget={kind:'bubbler',id:target.id,serial:target.serial,team:this.team};

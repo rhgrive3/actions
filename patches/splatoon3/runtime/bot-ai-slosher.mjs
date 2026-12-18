@@ -418,21 +418,24 @@ export function computeSlosherCombatPitch(dist, range, idealPitch, wantPitch, ar
 
   let arcComp;
   if (a.key === 'explosher') {
-    // 60Hz ballistic landing fit for WeaponSlosherWashtub (SpawnSpeedGround=1.4105, GoStraight=8F, AddY=0.10):
-    // flat-ground landing knots (dist -> pitch): 6m:-0.278, 8m:-0.233, 10m:-0.207, 12m:-0.186,
-    // 14m:-0.163, 16m:-0.132, 18m:-0.087, 20m:0.000, 20.7m:+0.060 rad.
+    // 60Hz ballistic 90-damage (55 direct + 35 blast) fit for WeaponSlosherWashtub with authored
+    // burner-lip muzzle (#1431, y~0.35-0.45m; SpawnSpeedGround=1.4105, GoStraight=8F, AddY=0.10):
+    // flat-ground knots (dist -> pitch): 4m:+0.030, 6m:+0.010, 8m:-0.008, 10m:-0.020, 12m:-0.030,
+    // 14m:-0.035, 16m:-0.025, 18m:0.000, 19m:+0.020, 20m:+0.035, 20.7m:+0.060, 21.5m:+0.115 rad.
     let flatPitch;
-    if (safeDist <= 4.0) flatPitch = -0.355;
-    else if (safeDist <= 6.0) flatPitch = -0.355 + 0.077 * ((safeDist - 4.0) / 2.0);
-    else if (safeDist <= 8.0) flatPitch = -0.278 + 0.045 * ((safeDist - 6.0) / 2.0);
-    else if (safeDist <= 10.0) flatPitch = -0.233 + 0.026 * ((safeDist - 8.0) / 2.0);
-    else if (safeDist <= 12.0) flatPitch = -0.207 + 0.021 * ((safeDist - 10.0) / 2.0);
-    else if (safeDist <= 14.0) flatPitch = -0.186 + 0.023 * ((safeDist - 12.0) / 2.0);
-    else if (safeDist <= 16.0) flatPitch = -0.163 + 0.031 * ((safeDist - 14.0) / 2.0);
-    else if (safeDist <= 18.0) flatPitch = -0.132 + 0.045 * ((safeDist - 16.0) / 2.0);
-    else if (safeDist <= 20.0) flatPitch = -0.087 + 0.087 * ((safeDist - 18.0) / 2.0);
-    else if (safeDist <= 20.7) flatPitch = 0.000 + 0.060 * ((safeDist - 20.0) / 0.7);
-    else flatPitch = 0.060;
+    if (safeDist <= 4.0) flatPitch = 0.030;
+    else if (safeDist <= 6.0) flatPitch = 0.030 - 0.020 * ((safeDist - 4.0) / 2.0);
+    else if (safeDist <= 8.0) flatPitch = 0.010 - 0.018 * ((safeDist - 6.0) / 2.0);
+    else if (safeDist <= 10.0) flatPitch = -0.008 - 0.012 * ((safeDist - 8.0) / 2.0);
+    else if (safeDist <= 12.0) flatPitch = -0.020 - 0.010 * ((safeDist - 10.0) / 2.0);
+    else if (safeDist <= 14.0) flatPitch = -0.030 - 0.005 * ((safeDist - 12.0) / 2.0);
+    else if (safeDist <= 16.0) flatPitch = -0.035 + 0.010 * ((safeDist - 14.0) / 2.0);
+    else if (safeDist <= 18.0) flatPitch = -0.025 + 0.025 * ((safeDist - 16.0) / 2.0);
+    else if (safeDist <= 19.0) flatPitch = 0.000 + 0.020 * (safeDist - 18.0);
+    else if (safeDist <= 20.0) flatPitch = 0.020 + 0.015 * (safeDist - 19.0);
+    else if (safeDist <= 20.7) flatPitch = 0.035 + 0.025 * ((safeDist - 20.0) / 0.7);
+    else if (safeDist <= 21.5) flatPitch = 0.060 + 0.055 * ((safeDist - 20.7) / 0.8);
+    else flatPitch = 0.115;
 
     const flatIdeal = Math.atan2(-0.25, Math.max(safeDist, 1.0));
     const elevPitch = safeIdeal - flatIdeal;

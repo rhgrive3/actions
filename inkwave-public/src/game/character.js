@@ -15,6 +15,8 @@
 //   application   → kid squash/stretch → pelvis reach solve → torso FK → stabilised head look → two-bone IK legs/arms
 //                   → face → hair spring chains → tank slosh → weapon extras
 import * as THREE from 'three';
+import { octopusGeometry, createOctopusSwimMaterials, requestLocalOctopusAsset, localOctopusAssetRetryAt } from './octoling-swim.js';
+import { beginLocalOctolingHead } from './octoling-local-model.js';
 // Optional source clip engine: keep the 5 MiB startup/offline graph independent of retarget assets.
 // Resolved dynamically and integrity-cached on demand; fallback procedural motion remains available.
 const SOURCE_MOTION_MODULE = './motion/' + 'source-controller.js';
@@ -555,6 +557,7 @@ export class Character {
       return null; // Keep native procedural animation on module/network failure.
     });
     pending.ready = this._sourceMotionLoader;
+    this._localOctolingHeadReady = beginLocalOctolingHead(this);
   }
 
   _mkFoot(i) {
@@ -683,7 +686,13 @@ export class Character {
   }
 
   _buildSquid() {
-    const sh = getKidShared().squid;
+    const octo = this.style.species === 'octoling';
+    const sh = octo ? octopusGeometry() : getKidShared().squid;
+    // Keep an actor's selected asset stable during LOD transitions.
+    this.octopusAsset = octo && sh.kind === 'octopus-archive' ? sh : null;
+    const mats = octo ? createOctopusSwimMaterials(this.color,this.octopusAsset) :
+      { body:this.mats.squid, ghost:this.mats.squidGhost, dark:this.mats.dark, eyes:this.mats.eye };
+    if (octo) this._ownMats.push(...Object.values(mats));
     const pivot = new THREE.Group(); this.squidRoot.add(pivot);
     const body = new THREE.Mesh(sh.body, this.mats.squid); body.castShadow = true; body.receiveShadow = true;
     const ghost = new THREE.Mesh(sh.body, this.mats.squidGhost); ghost.renderOrder = 3; ghost.visible = false;
@@ -691,6 +700,9 @@ export class Character {
     const eyes = new THREE.Mesh(sh.eyes, this.mats.eye);
     pivot.add(body, ghost, dark, eyes);
     this.squid = { pivot, body, ghost, dark, eyes };
+    this.squid.kind=sh.kind ?? 'squid';
+    if(octo){body.material=mats.body;ghost.material=mats.ghost;dark.material=mats.dark;eyes.material=mats.eyes;}
+    pivot.name=octo?'Octoling swim form':'Inkling swim form';
     this.squidRoot.visible = false;
   }
 
@@ -832,10 +844,12 @@ export class Character {
   /** Rigid props follow the tier too (instant swap — small on screen): squid form, tank glass + fill. */
   _tierProps(t) {
     if (!this.squid || !this.tank) return;
-    const K = getKidShared(TIERS[t]), sq = K.squid, T = K.tank;
+    const K = getKidShared(TIERS[t]), T = K.tank;
+    const octo=this.style.species==='octoling';
+    const sq=octo?octopusGeometry(TIERS[t],this.octopusAsset):K.squid;
     if (sq && sq.body) {
       let body = sq.body;
-      if (t === T_FAR && body === getKidShared('game').squid?.body) body = farGeometry(body, 1500);
+      if (!octo && t === T_FAR && body === getKidShared('game').squid?.body) body = farGeometry(body, 1500);
       this.squid.body.geometry = body; this.squid.ghost.geometry = body;
       if (sq.dark) this.squid.dark.geometry = sq.dark;
       if (sq.eyes) this.squid.eyes.geometry = sq.eyes;
@@ -1386,6 +1400,47 @@ export class Character {
     this.kidPop = toKid ? kU : 0;
     this.kid.visible = kU > 0.001;
     this.squidRoot.visible = sU > 0.001;
+    if (this.squidRoot.visible && this.style.species === 'octoling' && !this.octopusAsset && !this._sourceMotionDisposed) {
+      if (this._pendingOctopusAsset) {
+        this._applyOctopusAsset(this._pendingOctopusAsset);
+        this._pendingOctopusAsset = null;
+      } else if (!this._octopusAssetRequested &&
+          (this._octopusAssetRetryAt === undefined ||
+           (this._octopusAssetRetryAt !== Infinity && performance.now() >= this._octopusAssetRetryAt))) {
+        const request = requestLocalOctopusAsset();
+        if (!request) this._octopusAssetRetryAt = localOctopusAssetRetryAt();
+        else {
+          this._octopusAssetRequested = true;
+          request.then(asset => {
+            if (this._sourceMotionDisposed || this.style.species !== 'octoling') return;
+            // A completion never touches the actor's meshes. Apply only on a visible tick.
+            if (asset) this._pendingOctopusAsset = asset;
+            else {
+              this._octopusAssetRequested = false;
+              this._octopusAssetRetryAt = localOctopusAssetRetryAt();
+            }
+          });
+        }
+      }
+    }
+  }
+
+  _applyOctopusAsset(asset) {
+    const { body, ghost, dark, eyes } = this.squid;
+    const rig = this.sourceMotion?.squidRig;
+    const mats = createOctopusSwimMaterials(this.color, asset);
+    for (const [part, mesh] of Object.entries({ body, ghost, dark, eyes })) {
+      const oldIndex = this._ownMats.indexOf(mesh.material);
+      if (oldIndex >= 0) this._ownMats[oldIndex] = mats[part];
+      else this._ownMats.push(mats[part]);
+      mesh.material.dispose();
+      mesh.material = mats[part];
+      if (rig?.oldMeshes[part]) rig.oldMeshes[part].material = mats[part];
+      mesh.geometry = asset[part === 'ghost' ? 'body' : part];
+    }
+    this.octopusAsset = asset;
+    this.squid.kind = asset.kind;
+    rig?.refreshGeometry();
   }
 
   /** A form change arriving mid-gesture: enter the new timeline at the point that matches what is on screen now. */
@@ -3660,6 +3715,7 @@ export class Character {
     // blinks (squash the eyes about their centre)
     const bk = this.blinkK;
     sq.eyes.scale.set(1, Math.max(0.08, 1 - 0.92 * bk), 1); sq.eyes.position.y = 0.09 * (1 - sq.eyes.scale.y);
+    if (sq.kind==='octopus-original') { sq.dark.scale.y=sq.eyes.scale.y; sq.dark.position.y=sq.eyes.position.y; }
     const ghost = local && this.isLocal;
     sq.ghost.visible = ghost;
     this.mats.squid.transparent = false;

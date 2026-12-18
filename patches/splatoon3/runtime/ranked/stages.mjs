@@ -12,7 +12,7 @@ const cargoPoint = ([x, z]) => [
 // moving surface that bridges a known ramp, lift or stair transition.
 const SPECS = Object.freeze({
   halyard: {
-    zones: [[0, -15, 6, 6], [0, 15, 6, 6]],
+    zones: [[0, -15, 9, 10], [0, 15, 9, 10]],
     // The ferry side stairs and roof form a symmetric crossing. Deck heights
     // are sampled against the plank, cabin and wheelhouse collision tops.
     path: [[22, -20], [22, -3.6], [17.8, -3.6], [15, -3.2], [12.6, -1.9],
@@ -24,7 +24,7 @@ const SPECS = Object.freeze({
     clams: [[3.2, -20], [-3.2, -20], [3.2, 20], [-3.2, 20], [0, -13], [0, 13]],
   },
   cargo: {
-    zones: [[-8, 0, 7, 7], [8, 0, 7, 7]],
+    zones: [[-8, 0, 9, 9], [8, 0, 9, 9]],
     // The central lift track crosses the live hatch covers. Stage calibration
     // raises the deck above the highest exposed floor inside its footprint.
     path: [[0, -18], [0, -6], [0, -3], [0, 0], [0, 3], [0, 6], [0, 18]], centerIndex: 3,
@@ -35,7 +35,7 @@ const SPECS = Object.freeze({
     local: true,
   },
   scorch: {
-    zones: [[-8, 0, 6, 7], [8, 0, 6, 7]],
+    zones: [[-8, 0, 9, 12], [8, 0, 9, 12]],
     // The left-center lane passes the mid-tower edge and the mirrored ramps;
     // the deck lifts over the actual blockout ledges along this route.
     path: [[-4, -20], [-4, -10], [-4, 0], [-4, 10], [-4, 20]], centerIndex: 2,
@@ -109,7 +109,7 @@ function buildTowerPath(level, id, spec, local, halfSize) {
 function normalizeStage(level, id, spec, mode) {
   const zones = spec.zones.map(([x, z, width, depth], i) => {
     const center = pointOnStage(level, id, [x, z], !!spec.local, null, `zone ${i} center`);
-    return { center, size: [width, depth] };
+    return { center, size: [width, depth], heightTolerance: 0.35 };
   });
   const halfSize = spec.halfSize ?? 1.4;
   // Legacy calls and Tower retain the exact eager sampling order. Other
@@ -196,9 +196,17 @@ function normalizeMap3Stage(level, mode) {
   // Preserve the authored storey. Highest-XZ sampling moves lower objectives
   // onto bridges and silently changes the intended attack/defence routes.
   const point = p => p.slice();
-  const zones = rules.zones.map(({ rect: [x0, x1, z0, z1], y }) => ({
-    center: [(x0 + x1) / 2, y, (z0 + z1) / 2], size: [x1 - x0, z1 - z0], heightTolerance: 0.35,
-  }));
+  const map3ZoneOverrides = {
+    tidewater: [{ cx: 0, cz: 0, w: 12, d: 12 }],
+    kelpline: [{ cx: -13, cz: -2, w: 10, d: 12 }, { cx: 13, cz: 2, w: 10, d: 12 }],
+  };
+  const zoneOverrides = map3ZoneOverrides[id];
+  const zones = rules.zones.map(({ rect: [x0, x1, z0, z1], y }, i) => {
+    const ov = zoneOverrides?.[i];
+    return ov
+      ? { center: [ov.cx, y, ov.cz], size: [ov.w, ov.d], heightTolerance: 0.35 }
+      : { center: [(x0 + x1) / 2, y, (z0 + z1) / 2], size: [x1 - x0, z1 - z0], heightTolerance: 0.35 };
+  });
   const route = rules.tower.path.map(point);
   if (route.length % 2 === 0) {
     const n = route.length / 2, a = route[n - 1], b = route[n];

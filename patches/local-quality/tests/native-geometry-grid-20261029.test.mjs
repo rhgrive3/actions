@@ -48,8 +48,36 @@ test('native Uint16 display indices preserve exact vertex IDs with 65535 primiti
 });
 test('native mask inversion and fused face traversal preserve grid, emptiness and ordered turf area sums',()=>{
  const pair=[frozen[level],raw(level)].map(s=>compile(s,'initNativeGrid'));
+ // The historical code assumes every fixture face owns an atlas rect. Set
+ // one explicitly now that the loader can exclude real faces from the atlas.
  for(const size of [0,1,17,1000])for(const mode of [0,1,2]){
-  const mask=Uint8Array.from({length:size},(_,i)=>mode===0?0:mode===1?255:(i*7)%3),faces=Array.from({length:20},(_,i)=>({grid:size?i*13%size:0,nu:size?Math.min(7,size-i*13%size):0,nv:1,turf:i%2===0,cu:.1+i*.001,cv:.17}));
+  const mask=Uint8Array.from({length:size},(_,i)=>mode===0?0:mode===1?255:(i*7)%3),faces=Array.from({length:20},(_,i)=>({grid:size?i*13%size:0,nu:size?Math.min(7,size-i*13%size):0,nv:1,atlas:{x:i*8,y:0},turf:i%2===0,cu:.1+i*.001,cv:.17}));
   const outputs=pair.map(k=>{const paint={level:{mask},paintFaces:structuredClone(faces)};k.initNativeGrid(paint);return paint});assert.deepEqual(outputs[1],outputs[0]);
  }
+});
+
+test('native grid masks unallocated faces but keeps ignored turf cells paintable',()=>{
+ const {initNativeGrid}=compile(raw(level),'initNativeGrid');
+ const mask=Uint8Array.of(255,255,0,255,255,255,0,255);
+ const turfIgnore=Uint8Array.of(0,1,0,0,0,0,0,1);
+ const faces=()=>[
+  {grid:0,nu:3,nv:1,turf:true,cu:.5,cv:.5,atlas:{x:0,y:0}},
+  {grid:3,nu:2,nv:1,turf:true,cu:2,cv:1,atlas:null},
+  {grid:5,nu:2,nv:1,turf:false,cu:1,cv:1,atlas:{x:8,y:0}},
+  {grid:7,nu:1,nv:1,turf:true,cu:.5,cv:1,atlas:{x:16,y:0}},
+ ];
+ const paint={level:{mask,turfIgnore},paintFaces:faces()};
+ const assertGrid=()=>{
+  assert.deepEqual([...paint.grid],[0,0,0,0,0,0,0,0]);
+  assert.deepEqual([...paint.dead],[0,0,1,1,1,0,1,0]);
+  assert.deepEqual(paint.paintFaces.map(f=>f.nativeEmpty),[false,true,false,false]);
+  assert.deepEqual(paint.counts,[0,0]);
+ };
+ initNativeGrid(paint);assertGrid();
+ assert.equal(paint.turfIgnore,turfIgnore);
+ assert.equal(paint.turfTotal,1);assert.equal(paint.turfArea,.25);
+ paint.level={mask,turfIgnore:Uint8Array.of(1)};
+ initNativeGrid(paint);assertGrid();
+ assert.equal(paint.turfIgnore,null);
+ assert.equal(paint.turfTotal,3);assert.equal(paint.turfArea,1);
 });

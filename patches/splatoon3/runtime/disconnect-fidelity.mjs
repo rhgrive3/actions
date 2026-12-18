@@ -97,27 +97,30 @@ function fenceNoContestJudging(match) {
 // Once an ordinary result is committed, delayed cancellation traffic cannot
 // replace it. An already accepted No Contest retains its existing precedence.
 function startNoContest(nm, seconds = NO_CONTEST_DELAY, announce = false) {
-  if (!nm?.match || nm.s3NoContestEnded || nm.match.result && !nm.match.s3NoContest) return;
+  if (!nm?.match || nm.s3NoContestEnded || nm.match.result && !nm.match.s3NoContest) return false;
   const remaining = Math.max(0, Number.isFinite(seconds) ? seconds : NO_CONTEST_DELAY);
   // Retry/host migration notices may shorten the existing decision, never
   // restart its elapsed six-second window (including a guest already at zero).
-  nm.s3NoContestRemaining = nm.match.s3NoContest && Number.isFinite(nm.s3NoContestRemaining)
+  const nextRemaining = nm.match.s3NoContest && Number.isFinite(nm.s3NoContestRemaining)
     ? Math.min(nm.s3NoContestRemaining, remaining) : remaining;
+  if (announce && nm.isHost && nm._sendNow?.({ k: 'nc', r: nextRemaining }) === false) return false;
+  nm.s3NoContestRemaining = nextRemaining;
   nm.match.s3NoContest = true;
-  if (announce && nm.isHost) nm._sendNow?.({ k: 'nc', r: nm.s3NoContestRemaining });
+  return true;
 }
 
 function finishNoContest(nm, announce = false) {
-  if (!nm?.match || nm.s3NoContestEnded || nm.match.result && !nm.match.s3NoContest) return;
+  if (!nm?.match || nm.s3NoContestEnded || nm.match.result && !nm.match.s3NoContest) return false;
+  if (announce && nm.isHost && nm._sendNow?.({ k: 'ncend' }) === false) return false;
   nm.s3NoContestEnded = true;
   nm.s3NoContestRemaining = 0;
   nm.match.s3NoContest = true;
   nm.match.s3NoContestFinished = true;
   nm.match.paused = true; // never fall through to the normal turf judge / XP path
-  if (announce && nm.isHost) nm._sendNow?.({ k: 'ncend' });
   const game = nm.__s3G?.game || world?.game || null;
   game?.hud?.banner?.('NO CONTEST');
   game?.netMatchEnd?.();
+  return true;
 }
 
 export function installDisconnectFidelity(api) {

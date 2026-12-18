@@ -5,8 +5,8 @@
 //
 // Grounded in Splatoon 3 Wiki / Inkipedia & catalog 11.3.0 physics:
 // - Tri-Stringer (WeaponStringerNormal): 3 arrows, mid=30/72 (0.417) unlocks explosive bolts
-//   at SpawnSpeedMid=2.1 (~12.8m flat reach) & ArrowAngleMid=8 deg; 2nd ring scales speed 2.1->3.85
-//   (~23.5m flat, ~28.5m arched) and converges spread 8->0 deg. Airborne charge is penalized.
+//   at SpawnSpeedMid=2.1 (~14.2m flat reach) & ArrowAngleMid=8 deg; 2nd ring scales speed 2.1->3.85
+//   (~25.8m flat, ~28.5m arched) and converges spread 8->0 deg. Airborne charge is penalized.
 //   Ref: https://wikiwiki.jp/splatoon3mix/%E3%83%96%E3%82%AD/%E3%83%88%E3%83%A9%E3%82%A4%E3%82%B9%E3%83%88%E3%83%AA%E3%83%B3%E3%82%AC%E3%83%BC
 //   Ref: https://splatoonwiki.org/wiki/Tri-Stringer
 // - REEF-LUX 450 / LACT-450 (WeaponStringerShort): 3 arrows, NO explosive bolts, fast full charge
@@ -264,9 +264,7 @@ export function triStringerLaneCharge(brain, actor, dist, nominal) {
     if (minF > 0 && fullF >= minF) return minF / fullF;
   }
   if (dist >= 13.5) return 1;
-  if (dist >= 10.5 && (actor.hp ?? 100) >= 70 && (actor.lastDamage ?? 99) >= 0.35)
-    return Math.max(nominal, 0.85);
-  return nominal;
+  return Math.min(nominal, 0.46);
 }
 
 /**
@@ -388,7 +386,7 @@ export function computeStringerCombatCharge(
   }
 
   // Tri-Stringer (normal):
-  // 1st ring (0.417) has SpawnSpeedMid=2.1 (~12.8m flat reach) and ArrowAngleMid=8 deg.
+  // 1st ring (0.417) has SpawnSpeedMid=2.1 (~14.2m flat reach) and ArrowAngleMid=8 deg.
   // Use quick 1st-ring explosive bolts inside < 10.5m; scale through the 2nd ring
   // across 10.5m..17.5m so arrows actually reach and converge (8->0 deg); full charge beyond 17.5m.
   let base;
@@ -424,11 +422,22 @@ export function computeStringerArcPitch(dist, charge, archetype) {
       ? lerp(8.85, 14.0, clamp(charge / 0.5, 0, 1))
       : lerp(14.0, 21.36, clamp((charge - 0.5) / 0.5, 0, 1));
   } else {
-    flatReach = lerp(12.82, 23.50, clamp((charge - 0.417) / 0.583, 0, 1));
+    // Measured flat-ground floor reach from catalog physics: 14.20m at 30F (1st ring) -> 25.79m at 72F (full).
+    flatReach = lerp(14.20, 25.79, clamp((charge - 30 / 72) / (42 / 72), 0, 1));
   }
 
   if (dist <= 6.5 || flatReach <= 1) return 0;
   const ratio = dist / flatReach;
+  if (archetype === 'normal') {
+    if (ratio <= 0.84) return 0;
+    // Keep arc gentle inside flatReach so ~24m full-charge arrows do not sail over humanoid heads,
+    // then ramp compensation beyond flatReach (ratio > 1.0) so 25-28m shots—including ~96% partial
+    // charges outside the <=25m direct lane—still clear the floor and land center direct hits.
+    if (ratio <= 1.0) {
+      return clamp((ratio - 0.84) * 0.20, 0, 0.032);
+    }
+    return clamp(0.032 + (ratio - 1.0) * 0.55, 0, 0.105);
+  }
   if (ratio <= 0.72) return 0;
   // Gentle upward lob (capped at 0.032 rad on Wellstring V 2nd-ring to prevent overshooting humanoid heads)
   const maxArc = (archetype === 'explosion' && charge > 0.65) ? 0.032 : 0.075;
@@ -830,8 +839,8 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     const prevPhase = finite(brain._stringerPhase, 0);
     brain._stringerJumpCd = Math.max(0, prevJumpCd - stepDt);
     brain._stringerPhase = (prevPhase + stepDt) % TWO_PI_10;
-    // Suppress common bots.js:314 forced hit-jump on LACT-450 & Wellstring V (prevents air charge penalty & forced vertical tilt)
-    if (archetype === 'short' || archetype === 'explosion') {
+    // Suppress common bots.js:314 forced hit-jump on Stringers (prevents air charge penalty & forced vertical tilt)
+    if (archetype === 'short' || archetype === 'explosion' || archetype === 'normal') {
       brain.dodgeCd = Math.max(finite(brain.dodgeCd, 0), 0.25);
     }
   }
@@ -888,7 +897,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
 
   // 1. Distance management & organic kiting ("間合い管理・引き撃ち")
   const rushBuffer = closingSpeed > 1.8 ? 0.8 : 0;
-  const minSafeDist = (archetype === 'short' ? 9.5 : archetype === 'explosion' ? 11.5 : 11.5) + rushBuffer;
+  const minSafeDist = (archetype === 'short' ? 9.5 : archetype === 'explosion' ? 11.5 : 14.8) + rushBuffer;
   const prefDist = archetype === 'short' ? range * 0.72 : archetype === 'explosion' ? range * 0.76 : range * 0.74;
 
   if (move && typeof move.set === 'function') {
@@ -912,7 +921,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
       // Do not advance into the short-range opponent while a clear firing
       // lane is available. Navigation/edge clearance still own unsafe routes.
       const side = brain?.strafeS || 0.55;
-      const back = dist < 15.0 ? 0.55 : 0;
+      const back = dist < 17.5 ? 0.78 : 0;
       const mvx = -nx * back - nz * side;
       const mvz = -nz * back + nx * side;
       const ml = Math.hypot(mvx, mvz);
@@ -934,13 +943,44 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     const wantCharge = triStringerLaneCharge(brain, actor, dist, computeStringerCombatCharge(
       w, dist, range, archetype, closingSpeed, latSpeed, chargeNoise,
     ));
+    // Compute ballistic arc pitch & physical lead up front so release gating compares
+    // actual aim against the compensated aim line rather than penalizing valid long-range arc.
+    // For Tri-Stringer, keep wantCharge on long draws (>0.75) so ~24m shots do not pre-aim into
+    // the steep ratio>1.0 ramp, while preserving the 0.85 preview ramp on short draws (<=0.75)
+    // so mid-range draws (e.g. ~13m vs squid) converge onto the arc angle before release.
+    const previewCharge = archetype === 'normal'
+      ? (wantCharge > 0.75 ? wantCharge : wantCharge * 0.85)
+      : wantCharge * 0.85;
+    const activeCharge = wr.charging ? Math.max(curCharge, previewCharge) : wantCharge;
+    const arcPitch = computeStringerArcPitch(dist, activeCharge, archetype);
+    let leadYawOff = 0;
+    if ((archetype === 'explosion' || archetype === 'normal') && losConfirmed && Math.abs(latVel) > 0.2 && dist > 2.0) {
+      const baseProjSpeed = Number.isFinite(w?.projSpeed) && w.projSpeed > 0 ? w.projSpeed : 210;
+      const effSpeed = archetype === 'explosion'
+        ? (activeCharge < 0.35 ? 87 : activeCharge < 0.75 ? 115 : 165)
+        : (activeCharge < 0.42 ? 95 : activeCharge < 0.78 ? 135 : 185);
+      const extraLead = clamp(dist / effSpeed - dist / baseProjSpeed, 0, 0.14);
+      leadYawOff = clamp((latVel * extraLead) / dist, -0.14, 0.14);
+    }
+
     const strafeTolBoost = latSpeed > 2.5 ? 1.18 : 1.0;
     const explTolBoost = archetype === 'explosion' ? 1.15 : 1.0;
     const releaseTol = Math.max(0.055, Math.atan2(0.55, Math.max(dist, 2.0))) * 1.65 * strafeTolBoost * explTolBoost;
+    const useCompAimOff = archetype === 'normal' &&
+      (arcPitch > 1e-4 || Math.abs(leadYawOff) > 1e-4) &&
+      Number.isFinite(brain?.aimYaw) && Number.isFinite(brain?.aimPitch) &&
+      Number.isFinite(ctx.idealYaw) && Number.isFinite(ctx.idealPitch);
+    const releaseOff = useCompAimOff
+      ? Math.hypot(wrapAngle(brain.aimYaw - (ctx.idealYaw + leadYawOff)), brain.aimPitch - (ctx.idealPitch + arcPitch))
+      : off;
+    const aimTol = Number.isFinite(ctx.aimTol) && ctx.aimTol > 0 ? ctx.aimTol : releaseTol;
+    const releaseAimed = useCompAimOff ? (releaseOff < aimTol) : aimed;
     const pressureTrim = (closingSpeed > 1.8 || latSpeed > 2.6) ? 0.11 : 0;
     const maxHoldT = archetype === 'explosion'
       ? clamp(0.22 + holdNoise * 0.025 - pressureTrim * 0.35, 0.16, 0.25)
-      : clamp(0.41 + holdNoise * 0.05 - pressureTrim, 0.24, 0.48);
+      : archetype === 'normal'
+        ? clamp(0.20 + holdNoise * 0.025 - pressureTrim * 0.35, 0.14, 0.24)
+        : clamp(0.41 + holdNoise * 0.05 - pressureTrim, 0.24, 0.48);
 
     if (wr.catalogState?.pending) {
       it.fire = false;
@@ -965,7 +1005,7 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
         // reaction window; the release uses the same react <= 0.12 gate as the charge start
         // above (a release before the modelled reaction delay would shorten reaction time).
         const reactPending = (archetype === 'explosion' || triStringerDirectLane(brain, actor, dist)) && (brain?.react || 0) > 0.12;
-        if (!reactPending && (aimed || off <= releaseTol || holdT >= maxHoldT)) {
+        if (!reactPending && (releaseAimed || releaseOff <= releaseTol || holdT >= maxHoldT)) {
           it.fire = false;
           if (brain) {
             brain._stringerHoldT = 0;
@@ -1023,33 +1063,22 @@ export function applyStringerCombat(brain, G, actor, dt, move, ctx = EMPTY_CTX) 
     // Stabilize movement while drawing (undo upstream bots.js:205 0.3x double-slowdown on short & explosion)
     if (wr.charging && move && typeof move.multiplyScalar === 'function') {
       const kiting = dist < minSafeDist;
-      if (archetype === 'short' || archetype === 'explosion') {
-        const targetScale = archetype === 'short'
-          ? (kiting ? 0.98 : 0.84)
-          : (kiting ? 0.88 : 0.72);
-        const mx = finite(move.x, 0);
-        const mz = finite(move.z, 0);
-        const mLen = Math.hypot(mx, mz);
-        if (mLen > 1e-4 && mLen < 0.35 && typeof move.set === 'function') {
-          move.set((mx / mLen) * targetScale, 0, (mz / mLen) * targetScale);
-        } else {
-          move.multiplyScalar(targetScale);
-        }
+      const targetScale = archetype === 'short'
+        ? (kiting ? 0.98 : 0.84)
+        : archetype === 'explosion'
+          ? (kiting ? 0.88 : 0.72)
+          : (kiting ? 0.92 : 0.74);
+      const mx = finite(move.x, 0);
+      const mz = finite(move.z, 0);
+      const mLen = Math.hypot(mx, mz);
+      if (mLen > 1e-4 && mLen < 0.35 && typeof move.set === 'function') {
+        move.set((mx / mLen) * targetScale, 0, (mz / mLen) * targetScale);
       } else {
-        move.multiplyScalar(kiting ? 0.85 : 0.55);
+        move.multiplyScalar(targetScale);
       }
     }
 
-    // 4. Ballistic arc pitch & physical lead compensation (pure physics offset; leaves human aimError intact)
-    const activeCharge = wr.charging ? Math.max(curCharge, wantCharge * 0.85) : wantCharge;
-    const arcPitch = computeStringerArcPitch(dist, activeCharge, archetype);
-    let leadYawOff = 0;
-    if (archetype === 'explosion' && losConfirmed && Math.abs(latVel) > 0.2 && dist > 2.0) {
-      const baseProjSpeed = Number.isFinite(w?.projSpeed) && w.projSpeed > 0 ? w.projSpeed : 210;
-      const effSpeed = activeCharge < 0.35 ? 87 : activeCharge < 0.75 ? 115 : 165;
-      const extraLead = clamp(dist / effSpeed - dist / baseProjSpeed, 0, 0.14);
-      leadYawOff = clamp((latVel * extraLead) / dist, -0.14, 0.14);
-    }
+    // 4. Apply ballistic arc pitch & physical lead compensation computed above (leaves human aimError intact)
     if (arcPitch > 1e-4 || Math.abs(leadYawOff) > 1e-4) {
       const outYaw = Math.abs(leadYawOff) > 1e-4 ? wrapAngle(wantYaw + leadYawOff) : wantYaw;
       return getAimOut(brain, outYaw, clamp(wantPitch + arcPitch, -1.05, 0.95));

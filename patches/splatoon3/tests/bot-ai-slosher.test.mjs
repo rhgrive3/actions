@@ -86,7 +86,7 @@ test('ballistic pitch curves: Explosher aims low at mid-range for 55+35 floor sp
   const exp = SLOSHER_ARCHETYPES.explosher;
   const pMid = computeSlosherCombatPitch(10.0, 20.7, -0.02, -0.02, exp, false);
   const pFar = computeSlosherCombatPitch(20.7, 20.7, -0.01, -0.01, exp, false);
-  assert.ok(pMid < -0.04, `Explosher at 10m aims slightly down for direct+floor blast, got ${pMid}`);
+  assert.ok(pMid < 0 && pMid > -0.08, `Explosher at 10m aims slightly down for direct+blast with authored muzzle, got ${pMid}`);
   assert.ok(pFar > 0.04, `Explosher at 20.7m lifts gently to reach full 20.7m, got ${pFar}`);
 
   // Tri-Slosher lifts pitch near max range (10.5m) so wave reaches chest height instead of hitting floor
@@ -227,8 +227,8 @@ test('Explosher (s3-slosher-washtub) physics-fitted floor-splash pitch curve & m
   const p7 = computeSlosherCombatPitch(7.0, 20.7, Math.atan2(-0.25, 7.0), Math.atan2(-0.25, 7.0), exp, false);
   const p14 = computeSlosherCombatPitch(14.5, 20.7, Math.atan2(-0.25, 14.5), Math.atan2(-0.25, 14.5), exp, false);
   const p207 = computeSlosherCombatPitch(20.7, 20.7, Math.atan2(-0.25, 20.7), Math.atan2(-0.25, 20.7), exp, false);
-  assert.ok(p7 <= -0.24 && p7 >= -0.28, `Explosher at 7m aims down for 60Hz floor splash, got ${p7}`);
-  assert.ok(p14 <= -0.14 && p14 >= -0.17, `Explosher at 14.5m lands floor splash, got ${p14}`);
+  assert.ok(p7 <= 0.02 && p7 >= -0.02, `Explosher at 7m stays inside authored-muzzle 90-dmg window, got ${p7}`);
+  assert.ok(p14 <= -0.02 && p14 >= -0.05, `Explosher at 14.5m stays inside authored-muzzle 90-dmg window, got ${p14}`);
   assert.ok(p207 > 0.04, `Explosher at 20.7m lifts smoothly to full reach, got ${p207}`);
 
   // Suppress mid-duel 0-damage pointSensor throw when enemy is visible within 17m
@@ -248,14 +248,14 @@ test('Explosher (s3-slosher-washtub) physics-fitted floor-splash pitch curve & m
 test('Explosher H1: 60Hz ballistic pitch curve matches flat landing & attenuates high-ground downward drop', () => {
   const exp = SLOSHER_ARCHETYPES.explosher;
   const flatCases = [
-    [6.0, -0.278],
-    [8.0, -0.233],
-    [10.0, -0.207],
-    [12.0, -0.186],
-    [14.0, -0.163],
-    [16.0, -0.132],
-    [18.0, -0.087],
-    [20.0, 0.000],
+    [6.0, 0.010],
+    [8.0, -0.008],
+    [10.0, -0.020],
+    [12.0, -0.030],
+    [14.0, -0.035],
+    [16.0, -0.025],
+    [18.0, 0.000],
+    [20.0, 0.035],
     [20.7, 0.060],
   ];
   for (const [d, expected] of flatCases) {
@@ -401,7 +401,7 @@ test('Explosher R1: flat 1.5m pitch unattenuated & C0 continuity across -0.26 / 
   const exp = SLOSHER_ARCHETYPES.explosher;
   const flat15Ideal = Math.atan2(-0.25, 1.5);
   const p15 = computeSlosherCombatPitch(1.5, 20.7, flat15Ideal, flat15Ideal, exp, false);
-  assert.ok(Math.abs(p15 - (-0.355)) < 1e-6, `flat 1.5m pitch must not attenuate, got ${p15}`);
+  assert.ok(Math.abs(p15 - 0.030) < 1e-6, `flat 1.5m pitch must not attenuate, got ${p15}`);
 
   const loIn = computeSlosherCombatPitch(12.0, 20.7, -0.2599, -0.2599, exp, false);
   const loOut = computeSlosherCombatPitch(12.0, 20.7, -0.2601, -0.2601, exp, false);

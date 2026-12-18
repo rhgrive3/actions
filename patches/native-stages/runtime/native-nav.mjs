@@ -98,9 +98,17 @@ export function* buildNativeNavSteps(graph){
      continue;
     }
     if(type==='drop'&&drops&&dy< -1.25){(drops[n.id]??=[]).push(id);continue;}
-    const lift=type==='walk'?.65:1.5;
-    if(!graph.physics.los(a.set(n.x,n.y+lift,n.z),b.set(m.x,m.y+lift,m.z))){
-     continue;
+    if(type==='drop'){
+     // L-shaped clearance: horizontal departure above step-up/head height at the
+     // upper ledge, then vertical fall clearance above the landing node. A single
+     // diagonal ray slices through the upper cliff lip for drops > 3 m and misses
+     // low railings (< 1.45 m) on shallower drops.
+     if(!graph.physics.los(a.set(n.x,n.y+.45,n.z),b.set(m.x,n.y+.45,m.z))||
+        !graph.physics.los(a.set(n.x,n.y+1.35,n.z),b.set(m.x,n.y+1.35,m.z))||
+        !graph.physics.los(a.set(m.x,n.y+1.35,m.z),b.set(m.x,m.y+.65,m.z)))continue;
+    }else{
+     const lift=type==='walk'?.65:1.5;
+     if(!graph.physics.los(a.set(n.x,n.y+lift,n.z),b.set(m.x,m.y+lift,m.z)))continue;
     }
     n.nb.push({to:id,cost,type});
    }

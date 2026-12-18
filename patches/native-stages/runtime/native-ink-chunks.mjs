@@ -223,12 +223,13 @@ export class NativeInkMesh extends THREE.Mesh {
         const minU = Math.max(-pad, u0), maxU = Math.min(f.su + pad, u1);
         const minV = Math.max(-pad, v0), maxV = Math.min(f.sv + pad, v1);
         if (minU < maxU && minV < maxV) {
-          mesh._markFace(f);
-          mesh._markPaintBounds(f, minU, maxU, minV, maxV);
+          const id = mesh._markFace(f);
+          mesh._markPaintBounds(f, minU, maxU, minV, maxV, id);
         }
       }
       return result;
     };
+    wrappedPush._iwIssue570Aware = Boolean(push?._iwIssue570Aware);
     const wrappedClear = function() {
       const result = clear.apply(this, arguments);
       mesh.clearPainted();
@@ -285,13 +286,13 @@ export class NativeInkMesh extends THREE.Mesh {
     if (!this._painted) return;
     this._painted.fill(0);
     this._paintedCount = 0;
-    this._facePainted?.fill(0);this._paintedFaceWords?.fill(0);
+    this._facePainted?.fill(0);this._paintedFaceWords?.fill(0);this._faceBoundChunk?.fill(-1);
     this._faceDirty = true;
     this._lastViewValid = false;
     this._visible.fill(255);
   }
 
-  _markPaintBounds(face, u0, u1, v0, v1) {
+  _markPaintBounds(face, u0, u1, v0, v1, id = -1) {
     if (!this._painted || this._paintedCount === this.chunks.length) return;
     const { origin: o, u, v } = face;
     // Paint and collision use the same local-space face basis. Every chunk
@@ -315,7 +316,27 @@ export class NativeInkMesh extends THREE.Mesh {
       this._lastViewValid = false;
       return;
     }
-    const cacheable=!!this._faceIndex?.has(face),memo=this._lastPaintBounds;
+    if (id < 0 && this._faceIndex) id = this._faceIndex.get(face) ?? -1;
+    const boundChunk = this._faceBoundChunk;
+    if (id >= 0 && boundChunk) {
+      const c = boundChunk[id];
+      if (c >= 0 && this._painted[c] === 1) {
+        const a = face.atlas, s = this._faceBoundSnap, off = id * 19;
+        if (a &&
+            o.x === s[off] && o.y === s[off + 1] && o.z === s[off + 2] &&
+            u.x === s[off + 3] && u.y === s[off + 4] && u.z === s[off + 5] &&
+            v.x === s[off + 6] && v.y === s[off + 7] && v.z === s[off + 8] &&
+            face.su === s[off + 9] && face.sv === s[off + 10] &&
+            a.pad === s[off + 11] && a.ppm === s[off + 12]) {
+          if (loX <= s[off + 16] && hiX >= s[off + 13] &&
+              loY <= s[off + 17] && hiY >= s[off + 14] &&
+              loZ <= s[off + 18] && hiZ >= s[off + 15]) return;
+        } else {
+          boundChunk[id] = -1;
+        }
+      }
+    }
+    const cacheable=id>=0,memo=this._lastPaintBounds;
     if(cacheable&&memo&&memo.geometry===this.geometry&&memo.chunks===this.chunks&&memo.binding===this._paintBinding&&
         memo.loX===loX&&memo.hiX===hiX&&memo.loY===loY&&memo.hiY===hiY&&memo.loZ===loZ&&memo.hiZ===hiZ)return;
     if(cacheable){const next=this._lastPaintBounds ||= {};next.geometry=this.geometry;next.chunks=this.chunks;next.binding=this._paintBinding;next.loX=loX;next.hiX=hiX;next.loY=loY;next.hiY=hiY;next.loZ=loZ;next.hiZ=hiZ;}
@@ -330,6 +351,20 @@ export class NativeInkMesh extends THREE.Mesh {
       this._painted[i] = 1;
       this._paintedCount++;
       changed = true;
+    }
+    if (intersectsSource && id >= 0 && boundChunk && list && list.length === 1) {
+      const c = list[0], a = face.atlas;
+      if (a && this._painted[c] === 1) {
+        const b = this.chunks[c].boundingBox, s = this._faceBoundSnap, off = id * 19;
+        s[off] = o.x; s[off + 1] = o.y; s[off + 2] = o.z;
+        s[off + 3] = u.x; s[off + 4] = u.y; s[off + 5] = u.z;
+        s[off + 6] = v.x; s[off + 7] = v.y; s[off + 8] = v.z;
+        s[off + 9] = face.su; s[off + 10] = face.sv;
+        s[off + 11] = a.pad; s[off + 12] = a.ppm;
+        s[off + 13] = b.min.x; s[off + 14] = b.min.y; s[off + 15] = b.min.z;
+        s[off + 16] = b.max.x; s[off + 17] = b.max.y; s[off + 18] = b.max.z;
+        boundChunk[id] = c;
+      }
     }
     // If exporter paint/geometry coordinates ever diverge, favour visible
     // ink over performance. A conservative full draw is never a paint bug.
@@ -377,7 +412,7 @@ export class NativeInkMesh extends THREE.Mesh {
    * has reached has no ink texels, so its triangles need no draw. Any mismatch
    * leaves this map off and keeps the tile-only selection. */
   _bindFaces(paint) {
-    this._faceIndex = this._faceStart = this._facePainted = this._paintedFaceWords = this._faceSingleTile = null;
+    this._faceIndex = this._faceStart = this._facePainted = this._paintedFaceWords = this._faceSingleTile = this._faceBoundChunk = this._faceBoundSnap = null;
     this._faceDirty = true;
     const triangles = this._triangleTile.length, index = new Map(), starts = [0];
     for (const f of paint.paintFaces || []) {
@@ -391,6 +426,8 @@ export class NativeInkMesh extends THREE.Mesh {
     this._faceStart = Uint32Array.from(starts);
     this._facePainted = new Uint8Array(index.size);
     this._paintedFaceWords = new Uint32Array(Math.ceil(index.size/32));
+    this._faceBoundChunk = new Int32Array(index.size).fill(-1);
+    this._faceBoundSnap = new Float64Array(index.size * 19);
     // A chart entirely inside one render tile needs one visibility lookup.
     // Mixed charts retain the per-triangle path and original source order.
     const single=this._faceSingleTile=new Int32Array(index.size),tileOf=this._triangleTile;
@@ -403,29 +440,33 @@ export class NativeInkMesh extends THREE.Mesh {
 
   _markFace(face) {
     const painted = this._facePainted;
-    if (!painted) return;
+    if (!painted) return -1;
     const id = this._faceIndex.get(face);
     if (id === undefined) {
       // An atlas write outside the bound chart list: fail open to tiles.
-      this._faceIndex = this._faceStart = this._facePainted = this._paintedFaceWords = this._faceSingleTile = null;
-    } else if (painted[id]) return;
+      this._faceIndex = this._faceStart = this._facePainted = this._paintedFaceWords = this._faceSingleTile = this._faceBoundChunk = this._faceBoundSnap = null;
+      this._faceDirty = true;
+      this._lastViewValid = false;
+      return -1;
+    } else if (painted[id]) return id;
     else {
       painted[id] = 1;
       this._paintedFaceWords[id>>>5]|=1<<(id&31);
       // A newly painted chart outside the already selected visible tiles
       // does not change today's draw index; keep the bit for a future view.
-      if (!this._faceCulling) return;
+      if (!this._faceCulling) return id;
       if (!this._faceDirty) {
         const tile=this._faceSingleTile?.[id]??-1;
         let visible = tile>=0?!!this._visible[tile]:false;
         if(tile<0)for (let tri = this._faceStart[id], end = this._faceStart[id+1]; tri < end; tri++) {
           if (this._visible[this._triangleTile[tri]]) { visible = true; break; }
         }
-        if (!visible) return;
+        if (!visible) return id;
       }
     }
     this._faceDirty = true;
     this._lastViewValid = false;
+    return id;
   }
 
   _detachPaint() {
@@ -433,7 +474,7 @@ export class NativeInkMesh extends THREE.Mesh {
     // A face-list entry retains its face, chunks and their shared attributes.
     // Keep this cache within one paint binding/geometry lifetime.
     this._faceChunkLists=null;
-    this._faceIndex = this._faceStart = this._facePainted = this._paintedFaceWords = this._faceSingleTile = null;
+    this._faceIndex = this._faceStart = this._facePainted = this._paintedFaceWords = this._faceSingleTile = this._faceBoundChunk = this._faceBoundSnap = null;
     const binding = this._paintBinding;
     if (!binding) return;
     if (binding.paint._pushQuad === binding.wrappedPush) binding.paint._pushQuad = binding.push;

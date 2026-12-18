@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import {SOURCE_SITE_REFERENCES,verifyMappedReference,checkLocalReferences} from '../check-inkwave-local-references.mjs';
 const repo=process.env.INKWAVE_REFERENCE_TEST_SOURCE||fileURLToPath(new URL('../../',import.meta.url));
 const sha=b=>createHash('sha256').update(b).digest('hex');
+const newRuntimeOwners = new Set(['inkwave-public/local-hair/game-boot.mjs','inkwave-public/src/game/showcase.js']);
 function fixture(fn){const root=fs.mkdtempSync(path.join(os.tmpdir(),'inkwave-ref-contract-'));try{return fn(root);}finally{fs.rmSync(root,{recursive:true,force:true});}}
 function put(root,p,bytes){const f=path.join(root,p);fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,bytes);}
 // Copy real module bytes in the published layout: src/ is owned by upstream,
@@ -29,13 +30,13 @@ function copyClosure(root,published,target=published,seen=new Set()){
 }
 function copied(root){const r=SOURCE_SITE_REFERENCES[0];put(root,r.source,fs.readFileSync(path.join(repo,r.source)));copyClosure(root,'src/config.js','inkwave-public/src/config.js');copyClosure(root,'src/core/buildSlices.js','inkwave-public/src/core/buildSlices.js');copyClosure(root,r.target);assert.equal(checkLocalReferences(root).mapped.length,1);}
 function rejectsOnly(root,reason){assert.throws(()=>checkLocalReferences(root),error=>{for(const line of error.message.split('\n'))assert.match(line,reason);return true;});}
-test('all thirteen exact production source/site mappings retain pinned bytes and classifications',()=>{
+test('all fifteen exact production source/site mappings retain pinned bytes and classifications',()=>{
  // bots.js no longer declares bot-charger-targets.mjs: it is the upstream blob again and
  // patches/splatoon3/bot-integration-2099-adapter.mjs adds that import at build time.
- assert.equal(SOURCE_SITE_REFERENCES.length,13);
+ assert.equal(SOURCE_SITE_REFERENCES.length,15);
  assert(!SOURCE_SITE_REFERENCES.some(r=>r.source==='inkwave-public/src/game/bots.js'));
  for(const r of SOURCE_SITE_REFERENCES)assert.equal(verifyMappedReference(repo,r.source,r.ref).target,r.target);
- assert.equal(checkLocalReferences(repo).mapped.length,13);
+ assert.equal(checkLocalReferences(repo).mapped.length,15);
 });
 test('unknown, additional traversal, changed ref and changed owner are not mapped',()=>{
  for(const r of SOURCE_SITE_REFERENCES){
@@ -48,11 +49,11 @@ test('source and target byte changes or absent target reject instead of waiving 
  for(const p of [r.source,r.target]){assert.equal(verifyMappedReference(root,r.source,r.ref).target,r.target);const b=fs.readFileSync(path.join(root,p));put(root,p,Buffer.concat([b,Buffer.from('// mutation')]));assert.throws(()=>verifyMappedReference(root,r.source,r.ref),error=>{assert.equal(error.message,'Pinned reference source mismatch: '+p);return true;});put(root,p,b);}
  fs.renameSync(path.join(root,r.target),path.join(root,r.target+'.kept'));assert.throws(()=>verifyMappedReference(root,r.source,r.ref),/ENOENT/);
 }));
-test('every migrated navigation, facade and descriptor edge stays owner-bound and byte-pinned',()=>fixture(root=>{
+test('migrated navigation, facade and descriptor edges plus new runtime edges stay owner-bound and byte-pinned',()=>fixture(root=>{
  // This test calls the individual mapping verifier, not the closure scanner.
  for(const row of SOURCE_SITE_REFERENCES)for(const p of [row.source,row.target])put(root,p,fs.readFileSync(path.join(repo,p)));
- const migrated=SOURCE_SITE_REFERENCES.filter(r=>/src\/game\/nav\.js$|src\/world\/stages\/(?:index|range-data)\.js$/.test(r.source));
- assert.equal(migrated.length,9);
+ const migrated=SOURCE_SITE_REFERENCES.filter(r=>/src\/game\/nav\.js$|src\/world\/stages\/(?:index|range-data)\.js$/.test(r.source)||newRuntimeOwners.has(r.source));
+ assert.equal(migrated.length,11);
  for(const r of migrated){
   assert.equal(verifyMappedReference(root,r.source,r.ref).target,r.target);
   assert.throws(()=>verifyMappedReference(root,r.source,r.ref.replace('.mjs','-unknown.mjs')),/Unknown source\/site reference/);
@@ -79,15 +80,19 @@ test('ordinary missing, escaping local refs and runtime build-only imports remai
 test('mapped target symlinks cannot escape repository even with matching bytes',()=>fixture(root=>{
  const nested=path.join(root,'repo');copied(nested);const r=SOURCE_SITE_REFERENCES[0];const old=path.join(nested,r.target);fs.renameSync(old,path.join(root,'saved.mjs'));fs.symlinkSync(path.join(root,'saved.mjs'),old);assert.throws(()=>verifyMappedReference(nested,r.source,r.ref),/escapes repository/);
 }));
-test('emitted proof requires exact input keys and both root/versioned artifact digests',()=>fixture(root=>{
- const r=SOURCE_SITE_REFERENCES[0],rev='a'.repeat(64),data=Buffer.from('export const fixture=true;');
- const files={[r.sourceInputKey]:r.sourceSha256,[r.inputKey]:r.targetSha256};const paths=[r.target,'_versions/'+rev+'/'+r.target];const artifacts=Object.fromEntries(paths.map(p=>[p,sha(data)]));for(const p of paths)put(root,p,data);
- const m={build:{revision:rev},files,artifacts};const save=()=>put(root,'inkwave-build.json',JSON.stringify(m));save();assert.equal(verifyMappedReference(repo,r.source,r.ref,root).emittedVerified,true);
- for(const key of Object.keys(files)){assert.equal(verifyMappedReference(repo,r.source,r.ref,root).emittedVerified,true);const v=files[key];files[key]='0'.repeat(64);save();assert.throws(()=>verifyMappedReference(repo,r.source,r.ref,root),/input manifest mismatch/);files[key]=v;save();}
- for(const p of paths){assert.equal(verifyMappedReference(repo,r.source,r.ref,root).emittedVerified,true);put(root,p,'changed');assert.throws(()=>verifyMappedReference(repo,r.source,r.ref,root),error=>{assert.equal(error.message,'Reference emitted artifact mismatch: '+p);return true;});put(root,p,data);}
- assert.equal(verifyMappedReference(repo,r.source,r.ref,root).emittedVerified,true);
- delete artifacts[paths[1]];save();assert.throws(()=>verifyMappedReference(repo,r.source,r.ref,root),/artifact mismatch/);
-}));
+test('emitted proof requires exact input keys and both root/versioned artifact digests',()=>{
+ const rows=SOURCE_SITE_REFERENCES.filter((r,i)=>i===0||newRuntimeOwners.has(r.source));
+ assert.equal(rows.length,3);
+ for(const r of rows)fixture(root=>{
+  const rev='a'.repeat(64),data=Buffer.from('export const fixture=true;');
+  const files={[r.sourceInputKey]:r.sourceSha256,[r.inputKey]:r.targetSha256};const paths=[r.target,'_versions/'+rev+'/'+r.target];const artifacts=Object.fromEntries(paths.map(p=>[p,sha(data)]));for(const p of paths)put(root,p,data);
+  const m={build:{revision:rev},files,artifacts};const save=()=>put(root,'inkwave-build.json',JSON.stringify(m));save();assert.equal(verifyMappedReference(repo,r.source,r.ref,root).emittedVerified,true);
+  for(const key of Object.keys(files)){assert.equal(verifyMappedReference(repo,r.source,r.ref,root).emittedVerified,true);const v=files[key];files[key]='0'.repeat(64);save();assert.throws(()=>verifyMappedReference(repo,r.source,r.ref,root),/input manifest mismatch/);files[key]=v;save();}
+  for(const p of paths){assert.equal(verifyMappedReference(repo,r.source,r.ref,root).emittedVerified,true);put(root,p,'changed');assert.throws(()=>verifyMappedReference(repo,r.source,r.ref,root),error=>{assert.equal(error.message,'Reference emitted artifact mismatch: '+p);return true;});put(root,p,data);}
+  assert.equal(verifyMappedReference(repo,r.source,r.ref,root).emittedVerified,true);
+  delete artifacts[paths[1]];save();assert.throws(()=>verifyMappedReference(repo,r.source,r.ref,root),/artifact mismatch/);
+ });
+});
 
 test('known mappings cannot bypass pins through inkwave-public patch shadows',()=>{
  const r=SOURCE_SITE_REFERENCES[0];

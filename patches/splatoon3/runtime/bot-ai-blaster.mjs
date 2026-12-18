@@ -994,6 +994,31 @@ function requestSblastJump(ctx, it, st, cd) {
  *
  * Returns `{ wantYaw, wantPitch }` when pitch adjustment applies, or `null`.
  */
+function calcCatalogBurstDist(moveParam, burstParam) {
+  if (!moveParam || !burstParam) return null;
+  const sp = moveParam.SpawnSpeed;
+  const sf = moveParam.GoStraightToBrakeStateFrame;
+  const bf = burstParam.BurstFrame;
+  if (!Number.isFinite(sp) || !Number.isFinite(sf) || !Number.isFinite(bf)) return null;
+  const endSp = Number.isFinite(moveParam.GoStraightStateEndMaxSpeed) ? moveParam.GoStraightStateEndMaxSpeed : sp;
+  const brakeAir = Number.isFinite(moveParam.BrakeAirResist) ? moveParam.BrakeAirResist : 0.36;
+  const brakeF = Math.max(0, bf - sf);
+  let d = sp * sf + 0.55;
+  let v = endSp;
+  for (let i = 0; i < brakeF; i++) {
+    v *= (1 - brakeAir);
+    d += v;
+  }
+  return d >= 4.0 && d <= 26.0 ? d : null;
+}
+
+function readCatalogOuterBlast(blastParam) {
+  const dd = blastParam?.DistanceDamage;
+  if (!Array.isArray(dd) || dd.length === 0) return null;
+  const r = dd[dd.length - 1]?.Distance;
+  return Number.isFinite(r) && r > 0 ? r : null;
+}
+
 export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
   if (!brain || !actor || !ctx) return null;
   const w = actor.weapon;
@@ -1051,24 +1076,34 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
   const safeRange = Math.max(4, rawRange);
   let splashRadius = Number.isFinite(w?.splashRadius) && w.splashRadius > 0 ? w.splashRadius : arch.defaultSplashRadius;
   const cr = w?.catalogRecord;
+  const params = cr?.parameters;
   let effRange = safeRange;
-  if (cr && Number.isFinite(cr.shotSpeed) && Number.isFinite(cr.shotStraightFrame)) {
+  const groundBurst = calcCatalogBurstDist(params?.MoveParam, params?.BlasterBurstParam);
+  if (groundBurst != null) {
+    effRange = groundBurst;
+  } else if (cr && Number.isFinite(cr.shotSpeed) && Number.isFinite(cr.shotStraightFrame)) {
     const calc = cr.shotSpeed * cr.shotStraightFrame * 0.1;
     if (calc >= 4.0 && calc <= 26.0) effRange = calc;
-  } else if (arch.key === 'nova' && cr?.parameters?.BlasterBurstParam) {
-    // Real catalog Nova Blaster: calibrate to actual airburst distance (~8.0m) & outer blast radius (3.9m)
-    effRange = 8.0;
-    const dd = cr.parameters.BlastParam?.DistanceDamage;
-    if (Array.isArray(dd) && dd.length > 0) {
-      const outerR = dd[dd.length - 1]?.Distance;
-      if (Number.isFinite(outerR) && outerR > 0) splashRadius = outerR;
-    }
   }
-  const blastReach = effRange + splashRadius * 0.82;
-  const deadZone = Math.max(0, effRange - splashRadius * 1.15);
-  const sweetMin = effRange * (arch.sweetMinFrac + breathWave * 0.012);
-  const sweetPref = effRange * (arch.sweetPrefFrac + breathWave * 0.025);
-  const sweetMax = effRange * (arch.sweetMaxFrac + breathWave * 0.015);
+  const groundOuterR = readCatalogOuterBlast(params?.BlastParam);
+  if (groundOuterR != null) splashRadius = groundOuterR;
+
+  const jumpBurst = arch.combatJumpClose ? calcCatalogBurstDist(params?.MoveJumpParam, params?.BlasterBurstJumpParam) : null;
+  const jumpOuterR = arch.combatJumpClose ? readCatalogOuterBlast(params?.BlastJumpParam) : null;
+
+  // S-BLAST close-range mode threshold with subtle organic variation
+  const sblastCloseDist = jumpBurst != null
+    ? jumpBurst + (jumpOuterR ?? splashRadius) * (0.55 + breathWave * 0.04)
+    : effRange * (0.68 + breathWave * 0.025);
+  const isSblastCloseMode = arch.combatJumpClose && safeDist < sblastCloseDist;
+  const activeEffRange = isSblastCloseMode && jumpBurst != null ? jumpBurst : effRange;
+  const activeSplash = isSblastCloseMode && jumpOuterR != null ? jumpOuterR : splashRadius;
+
+  const blastReach = activeEffRange + activeSplash * 0.82;
+  const deadZone = Math.max(0, activeEffRange - activeSplash * 1.15);
+  const sweetMin = activeEffRange * (arch.sweetMinFrac + breathWave * 0.012);
+  const sweetPref = activeEffRange * (arch.sweetPrefFrac + breathWave * 0.025);
+  const sweetMax = activeEffRange * (arch.sweetMaxFrac + breathWave * 0.015);
   const hpFrac = Number.isFinite(actor.hp) ? actor.hp / 100 : 1.0;
 
   const invDist = Number.isFinite(safeDist) ? 1 / Math.max(safeDist, 0.01) : 0;
@@ -1092,9 +1127,6 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
   let outPitch = safeWantPitch;
   let pitchAdjusted = false;
 
-  // S-BLAST close-range mode threshold with subtle organic variation
-  const sblastCloseDist = effRange * (0.68 + breathWave * 0.025);
-  const isSblastCloseMode = arch.combatJumpClose && safeDist < sblastCloseDist;
 
   // Suppress involuntary mid-air dodge-hop bloom on grounded-precision blasters
   if (

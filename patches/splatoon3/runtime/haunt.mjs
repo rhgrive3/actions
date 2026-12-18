@@ -108,16 +108,28 @@ export function hauntBasicPenalty(victim, attacker, cause = 'weapon') {
   const ap = victim.s3?.abilityPoints || {};
   const cooler = tacticoolerDrinkActive(victim);
   const selfPunisher = victim.s3?.loadout?.[1]?.main === 'respawnPunisher';
-  const gearSaver = (ap.specialSaver || 0) * (tuningRef?.clothingGear?.respawnPunisher?.specialSaverAPScale ?? .7);
+  const rpCfg = tuningRef?.clothingGear?.respawnPunisher;
+  const gearQR = Math.max(0, Math.ceil((ap.quickRespawn || 0) * (rpCfg?.quickRespawnAPScale ?? .15) - 1e-10));
+  const gearSaver = (ap.specialSaver || 0) * (rpCfg?.specialSaverAPScale ?? .7);
   // Haunt follows the same post-2.1.0 exception as Respawn Punisher:
   // keep the independent drink's 57 AP, still apply the penalty loss.
+  const qrAP = cooler ? Math.max(57, gearQR) : gearQR;
   const saverAP = cooler ? Math.max(57, gearSaver) : gearSaver;
   const saver = curve ? curve(saverAP, ...tuningRef.gear.specialSaver) : (victim.s3?.modifiers?.specialSaver ?? .5);
+  const quickFactor = curve ? curve(qrAP, ...tuningRef.gear.quickRespawn) : 1;
+  const own = tuningRef?.gearExtra?.quickRespawnAroundFrames;
+  const chase = (tuningRef?.respawnChaseTime ?? 0) * 60;
+  const quickReduction = curve
+    ? (own
+        ? (own[0] + chase - Math.floor(curve(qrAP, ...own) + 1e-10) - Math.floor(chase * quickFactor + 1e-10)) / 60
+        : (tuningRef?.respawnChaseTime ?? 0) * (1 - quickFactor))
+    : 0;
   return {
     frames: cfg?.targetFrames ?? 45,
     loss: cfg?.targetSpecialLoss ?? .15,
+    qrAP, quickReduction,
     saverAP, saver, cooler, selfPunisher,
-    selfLoss: selfPunisher ? tuningRef.clothingGear.respawnPunisher.selfSpecialLoss : 0,
+    selfLoss: selfPunisher ? rpCfg.selfSpecialLoss : 0,
   };
 }
 export function installHaunt(api, tuning, helpers = {}) {

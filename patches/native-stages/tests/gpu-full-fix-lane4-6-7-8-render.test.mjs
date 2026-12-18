@@ -10,9 +10,10 @@ import * as nativeWork from '../runtime/native-work.mjs';
 const RUNTIME_DIR = fileURLToPath(new URL('../runtime/', import.meta.url));
 const WORLD_DIR = fileURLToPath(new URL('../../../inkwave-public/src/world/', import.meta.url));
 
-async function loadModules({ withDetail = false } = {}) {
+async function loadModules({ withDetail = false, search = '' } = {}) {
   const context = vm.createContext({
-    console, performance, Math, Number, Object, Array, Map, Set, WeakMap,
+    console, performance, Math, Number, Object, Array, Map, Set, WeakMap, URLSearchParams,
+    location: { search },
     Float32Array, Float64Array, Uint8Array, Uint16Array, Uint32Array, Int32Array, ArrayBuffer,
     Error, TypeError, RangeError, Infinity, NaN, isFinite,
   });
@@ -377,4 +378,41 @@ test('Lane 4 (GLSL order): gNativeNormalOnly is declared before void texlib_tap 
   const tapPos = out.indexOf('void texlib_tap(');
   const usePos = out.indexOf('gNativeNormalOnly ? vec4(0.0)');
   assert.ok(declPos >= 0 && tapPos > declPos && usePos > tapPos, 'bool gNativeNormalOnly=false; must be declared before void texlib_tap(');
+});
+
+test('GPU #1 & #5: reuseLighting and vertexPageMask default ON and respect ?nativePerfDisable=lighting and ?nativeInkPageMask=0', async () => {
+  const mkPaint = () => {
+    const renderer = {
+      getContext: () => ({}), initRenderTarget() {}, getRenderTarget: () => null, setRenderTarget() {},
+      getClearColor: c => c.set(0), getClearAlpha: () => 1, setClearColor() {},
+      getViewport: o => o.set(0, 0, 256, 256), getScissor: o => o.set(0, 0, 256, 256),
+      setViewport() {}, setScissor() {}, getScissorTest: () => false, setScissorTest() {},
+      clear() {}, render() {}, autoClear: true,
+    };
+    return {
+      level: { native: true, faces: [], data: { triangles: new Float32Array() } },
+      renderer, size: 256, ppm: 10, texture: new THREE.Texture(),
+      mat: new THREE.ShaderMaterial(), _pushQuad() {}, _emitGrowth() {}, clear() {}, flush() {}, dispose() {},
+    };
+  };
+
+  const defMods = await loadModules({ withDetail: true, search: '' });
+  const defPaint = mkPaint();
+  const defMat = defMods.nativeInkMaterial(defPaint, new THREE.Texture());
+  assert.equal(defMat.userData.nativeLightingReuse, true, 'reuseLighting must default ON');
+  assert.equal(defPaint.nativeDetail.vertexPageMask, true, 'vertexPageMask must default ON');
+  assert.match(defMat.customProgramCacheKey(), /-reuse-lighting/);
+  assert.match(defMat.customProgramCacheKey(), /-page-mask/);
+  defPaint.nativeDetail?.dispose?.();
+  defMat.dispose();
+
+  const offMods = await loadModules({ withDetail: true, search: '?nativePerfDisable=lighting&nativeInkPageMask=0' });
+  const offPaint = mkPaint();
+  const offMat = offMods.nativeInkMaterial(offPaint, new THREE.Texture());
+  assert.equal(offMat.userData.nativeLightingReuse, false, '?nativePerfDisable=lighting must disable reuseLighting');
+  assert.equal(offPaint.nativeDetail.vertexPageMask, false, '?nativeInkPageMask=0 must disable vertexPageMask');
+  assert.doesNotMatch(offMat.customProgramCacheKey(), /-reuse-lighting/);
+  assert.doesNotMatch(offMat.customProgramCacheKey(), /-page-mask/);
+  offPaint.nativeDetail?.dispose?.();
+  offMat.dispose();
 });

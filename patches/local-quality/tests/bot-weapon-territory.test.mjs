@@ -81,8 +81,20 @@ test('a visible target briefly outside the reticle does not force an early R-PEN
  assert.ok(s.events[0].charge>=.999,'first shot must reach full charge: '+JSON.stringify(s.events[0]));
 });
 
-test('a retreating bot does not stop to paint its feet',async()=>{
- const f=await setup();const s=scenario(f,'shooter',{ground:2,moving:true,enemy:true});s.b.mode='retreat';s.b.retreatT=4;s.b.seeTimer=0;s.a.hp=f.PLAYER.hp*.5;for(let i=0;i<30;i++)s.step();s.unsub();assert.ok(s.trace.every(x=>!x.foot));
+test('a retreating bot clears affordable enemy ink without stopping and does not paint its feet on own ink',async()=>{
+ const f=await setup();
+ for (const [ground,ink,expected] of [[2,100,true],[1,100,false],[2,2,false]]) {
+  const s=scenario(f,'shooter',{ground,moving:true,enemy:true});
+  s.a.ink=ink;s.b.mode='retreat';s.b.retreatT=4;s.b.seeTimer=0;s.a.hp=f.PLAYER.hp*.5;
+  for(let i=0;i<70;i++){if(ink===2)s.a.ink=ink;s.step();}s.unsub();
+  const feet=s.trace.filter(x=>x.foot);
+  const detail=JSON.stringify({ground,ink,footFrames:feet.length,shots:s.events.filter(e=>e.foot).length,minMove:Math.min(...feet.map(x=>x.move))});
+  if (expected) {
+    assert.ok(feet.length>0&&feet.length<=34,detail);
+    assert.ok(s.events.some(e=>e.foot),detail);
+    assert.ok(feet.every(x=>x.move>0),detail);
+  } else assert.equal(feet.length,0,detail);
+ }
 });
 
 test('LACT and Wellstring use their first charge against a nearby visible target',async()=>{

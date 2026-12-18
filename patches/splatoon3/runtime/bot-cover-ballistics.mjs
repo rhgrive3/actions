@@ -1187,6 +1187,12 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
 
   const subId = actor.weapon?.sub || 'bomb';
   if (NON_COVER_BOMB_SUBS.has(subId)) return null;
+  if (subId === 'torpedo') {
+    const subs = G?.projectiles?._s3SubObjects;
+    if (Array.isArray(subs) && subs.some(o => o && !o.dead && o.owner === actor && o.subId === 'torpedo' && o.phase !== 'ghostWait')) {
+      return null;
+    }
+  }
 
   const cbProfile = preProfile || deriveCombatBallistics(actor.weapon);
   if (cbProfile?.family === 'splatling' && cbProfile.chargeDurationSec >= 2.2) return null;
@@ -1196,9 +1202,11 @@ export function evaluateCoverBombTactic(brain, G, actor, snap, it, dt, preProfil
   if (cbProfile?.isFastCharge && (brain._bambooComboT || 0) > 0) return null;
 
   const ink = Number.isFinite(actor.ink) ? actor.ink : 0;
-  const subCost = Number.isFinite(actor.weapon?.subInkCost)
+  const baseSubCost = Number.isFinite(actor.weapon?.subInkCost)
     ? actor.weapon.subInkCost
     : (SUB_DEFAULT_COSTS[subId] ?? 70);
+  const subSaver = Number.isFinite(actor.s3?.modifiers?.inkSaverSub) ? actor.s3.modifiers.inkSaverSub : 1;
+  const subCost = baseSubCost * subSaver;
   const minInkForCoverBomb = cbProfile?.family === 'splatling'
     ? Math.max(subCost + 35, 90)
     : (cbProfile?.isFastCharge ? Math.max(subCost + 30, 90) : Math.max(subCost + 18, 82));
@@ -1311,10 +1319,13 @@ export function applyAntiJitterDamping(brain, dt, move, snap, actor, wallAdjuste
 
   // Never suppress intentional PEEK_OUT / HIDE state transitions or active wall/corner escapes
   const cs = brain._coverState;
+  const coverMoveTransition = Boolean(
+    cs && (cs.state === 'HIDE' || cs.state === 'PEEK_OUT') && Number.isFinite(cs.stateT) && cs.stateT <= dt * 1.5
+  );
   const coverJustTransitioned = Boolean(
     cs?.justTransitioned || (cs && cs.state !== 'OPEN' && Number.isFinite(cs.stateT) && cs.stateT <= dt * 1.5)
   );
-  if (wallAdjusted || (brain._wallHoldT || 0) > 0 || cs?.justTransitioned || (coverJustTransitioned && st.dwellT >= 0.35)) {
+  if (wallAdjusted || (brain._wallHoldT || 0) > 0 || cs?.justTransitioned || coverMoveTransition || (coverJustTransitioned && st.dwellT >= 0.35)) {
     st.hasPrev = true;
     st.dirX = nx;
     st.dirZ = nz;

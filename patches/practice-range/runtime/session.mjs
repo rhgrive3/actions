@@ -12,6 +12,7 @@ import { G, on, emit } from '../../../src/core/ctx.js';
 import { PLAYER, WEAPONS, WEAPON_ORDER } from '../../../src/config.js';
 import { Actor } from '../../../src/game/actor.js';
 import { interruptSpecialForObjective } from '../../splatoon3/runtime/all-specials.mjs';
+import { clearSpecialGaugeLocks } from '../../splatoon3/runtime/tacticooler-gauge.mjs';
 import { TargetDummyCharacter } from './dummy.mjs';
 import { RangePads } from './pads.mjs';
 import { RangeHud } from './hud.mjs';
@@ -182,7 +183,10 @@ export class RangeSession {
     finally {
       // A downstream setter can throw after the new loadout was committed.
       // Retire the old input owner whenever the requested change actually landed.
-      if (a.weaponId === id && a.weaponId !== previousWeapon) interruptSpecialForObjective({ G, Projectiles: G.projectiles?.constructor }, a);
+      if (a.weaponId === id && a.weaponId !== previousWeapon) {
+        interruptSpecialForObjective({ G, Projectiles: G.projectiles?.constructor }, a);
+        clearSpecialGaugeLocks(a);
+      }
     }
     // a weapon switch starts from a full tank and an empty special gauge, as if you had just picked it up
     a.ink = PLAYER.inkMax; a.special = 0;
@@ -200,7 +204,10 @@ export class RangeSession {
     const a = this.local;
     if (!a) return;
     a.ink = PLAYER.inkMax;
-    if (!a.specialActive && a.special < a.specialCost()) { a.special = a.specialCost(); emit('special:ready', { actor: a }); }
+    if (!a.specialActive) {
+      clearSpecialGaugeLocks(a);
+      if (a.special < a.specialCost()) { a.special = a.specialCost(); emit('special:ready', { actor: a }); }
+    }
     this.hud.toast(L('Ink and special refilled'));
   }
   // Paint the swim course's floor with your ink (real splats through the paint system, none credited as turf or

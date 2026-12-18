@@ -6,6 +6,18 @@ const histories = new WeakMap();
 const proofListeners = new WeakMap();
 const MAX_POSES = 256;
 const SUPPORT_RETRY_MS = 2000;
+const S3_OUTER_HALF_X = 2.2733;
+const S3_OUTER_HALF_Z = 2.2692;
+const S3_PEDESTAL_HALF = 1.5000;
+function towerCoreHalves(stage) {
+  const rawHalf = Number(stage?.tower?.halfSize);
+  const outerW = Math.max(.8, Math.min(S3_OUTER_HALF_X, Number.isFinite(rawHalf) && rawHalf > 0 ? rawHalf : S3_OUTER_HALF_X));
+  const outerL = Number.isFinite(rawHalf) && rawHalf > 0 ? outerW : S3_OUTER_HALF_Z;
+  return {
+    halfX: S3_PEDESTAL_HALF * (outerW / S3_OUTER_HALF_X),
+    halfZ: S3_PEDESTAL_HALF * (outerL / S3_OUTER_HALF_Z),
+  };
+}
 const safe = n => Number.isSafeInteger(n) && n >= 0;
 const vector = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 const xyz = p => p && [p.x, p.y, p.z].every(Number.isFinite) ? [p.x, p.y, p.z] : null;
@@ -28,9 +40,9 @@ export function towerPaintProofPending(nm, revision, scope) {
   return !!s && s === scope && safe(revision) && revision > s.latest;
 }
 export function mineTowerPaintBirthWaitScope(nm, payload) {
-  const s = state(nm), half = Math.max(.8, Math.min(1.4, Number(s?.engine.stage.tower.halfSize) || 1.4));
+  const s = state(nm), halves = towerCoreHalves(s?.engine.stage);
   return s && payload.support === 1 && towerPaintProofPending(nm, payload.supportRevision, s)
-    && deckPoint({half}, [payload.supportX, payload.supportY, payload.supportZ]) ? s : null;
+    && deckPoint(halves, [payload.supportX, payload.supportY, payload.supportZ]) ? s : null;
 }
 
 function canonicalPose(stage, snapshot, scope) {
@@ -62,9 +74,10 @@ function canonicalPose(stage, snapshot, scope) {
       if (!vector(snapshot.rule.position) || top.some((n, axis) => Math.abs(n - snapshot.rule.position[axis]) > 1e-5)) return null;
       const dx = b[0] - a[0], dz = b[2] - a[2], d = Math.hypot(dx, dz);
       const forward = d > 1e-6 ? [dx / d, dz / d] : [0, 1];
+      const { halfX, halfZ } = towerCoreHalves(stage);
       return { center: [top[0], top[1] - .12, top[2]],
         side: [forward[1], 0, -forward[0]], forward: [forward[0], 0, forward[1]],
-        half: Math.max(.8, Math.min(1.4, Number(stage.tower.halfSize) || 1.4)) };
+        halfX, halfZ };
     }
     at -= lengths[i];
   }
@@ -114,8 +127,8 @@ function worldPoint(pose, local) {
   return pose.center.map((n, i) => n + pose.side[i] * local[0] + (i === 1 ? local[1] : 0) + pose.forward[i] * local[2]);
 }
 function deckPoint(pose, local) {
-  return local.every(Number.isFinite) && Math.abs(local[0]) <= pose.half + .001
-    && Math.abs(local[2]) <= pose.half + .001 && Math.abs(local[1] - .12) <= .1;
+  return local.every(Number.isFinite) && Math.abs(local[0]) <= pose.halfX + .001
+    && Math.abs(local[2]) <= pose.halfZ + .001 && Math.abs(local[1] - .12) <= .1;
 }
 function samePoint(a, b, tolerance = .011) { return a.every((n, i) => Math.abs(n - b[i]) <= tolerance); }
 function colliderMatches(world, pose) {
@@ -124,8 +137,8 @@ function colliderMatches(world, pose) {
     && samePoint(xyz(block.center) || [Infinity, Infinity, Infinity], pose.center, 1e-5)
     && samePoint(xyz(block.axes?.[0]) || [Infinity, Infinity, Infinity], pose.side, 1e-5)
     && samePoint(xyz(block.axes?.[2]) || [Infinity, Infinity, Infinity], pose.forward, 1e-5)
-    && Math.abs(block.half?.x - pose.half) < 1e-5 && Math.abs(block.half?.y - .12) < 1e-5
-    && Math.abs(block.half?.z - pose.half) < 1e-5;
+    && Math.abs(block.half?.x - pose.halfX) < 1e-5 && Math.abs(block.half?.y - .12) < 1e-5
+    && Math.abs(block.half?.z - pose.halfZ) < 1e-5;
 }
 
 export function mineTowerPaintReference(nm, pos) {

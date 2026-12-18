@@ -10,10 +10,20 @@ import { adaptIssueBatch1171 } from '../issue-batch-1171-adapter.mjs';
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const UPSTREAM = path.join(ROOT, 'inkwave-public');
 const PAINT_FILE = path.join(UPSTREAM, 'src/world/paint.js');
+const RENDER_FILE = fileURLToPath(new URL('../runtime/render.mjs', import.meta.url));
 const PAINT_SOURCE = fs.readFileSync(PAINT_FILE, 'utf8');
 const BAND = PAINT_SOURCE.match(/const BAND_L = ([\d.]+), BAND_W = ([\d.]+), BAND_R = ([\d.]+);/);
 assert.ok(BAND, 'native roller band constants remain available');
 const BAND_L = Number(BAND[1]), BAND_R = Number(BAND[3]);
+
+function loadInstallIssue570PaintPresentation() {
+  const src = fs.readFileSync(RENDER_FILE, 'utf8')
+    .replace(/^import \{ CameraRig \} from ['"][^'"]+['"];\r?\n/, '')
+    .replace(/^export function /gm, 'function ');
+  return new Function('CameraRig', `${src}\nreturn installIssue570PaintPresentation;`)(null);
+}
+
+const installIssue570PaintPresentation = loadInstallIssue570PaintPresentation();
 
 async function loadPaint(adapt) {
   const context = vm.createContext({ console, performance });
@@ -167,4 +177,92 @@ test('paint adapter fails closed if the native body shape connection changes', (
     /paint native body growth/);
   assert.throws(() => adaptSource('src/world/paint.js', PAINT_SOURCE.replace('this.growing.push(g);', 'this._other.push(g);')),
     /return or retain growth lease|paint deferred growth record/);
+});
+
+test('CPU #1b fast path uses _issue570BodyOnlyDepth without attaching or deleting own _pushQuad', () => {
+  const seen = [];
+  class FakePaint {
+    constructor() { this.growing = []; }
+    splat() { return 0; }
+    _emitGrowth(g, tn, dT, dripOnly) {
+      this._pushQuad(g.face, 0, 1, 0, 1, 0.5, 0.5, 0, 1, 0, 0.25, 0, 1, 0, 0, tn, dT, dripOnly ? 1 : 0);
+    }
+    _pushQuad(f, u0, u1, v0, v1, lu, lv, dn, R, team, seed, kind, sdu, sdv, sa, tn, dT, mode) {
+      seen.push({ mode, hadOwn: Object.prototype.hasOwnProperty.call(this, '_pushQuad') });
+    }
+  }
+  assert.equal(installIssue570PaintPresentation(FakePaint), true);
+  assert.equal(FakePaint.prototype._pushQuad._iwIssue570Aware, true);
+
+  // 1) Standard instance using issue570ProtoPushQuad directly.
+  const p = new FakePaint();
+  p._emitGrowth({ face: {} }, 3, 0, false, true);
+  assert.deepEqual(seen, [{ mode: 2, hadOwn: false }]);
+  assert.equal(Object.prototype.hasOwnProperty.call(p, '_pushQuad'), false, 'fast path must never install own _pushQuad');
+  assert.equal(p._issue570BodyOnlyDepth, 0, 'depth counter must return to 0');
+
+  // 2) Wrapper tagged _iwIssue570Aware (e.g. native-ink-chunks / native-paint-tick-batch).
+  seen.length = 0;
+  const prev = FakePaint.prototype._pushQuad;
+  const wrapped = function awareWrapper(f, u0, u1, v0, v1, lu, lv, dn, R, team, seed, kind, sdu, sdv, sa, tn, dT, mode) {
+    assert.equal(this._pushQuad, wrapped, 'aware wrapper must not be swapped or shadowed during bodyOnly emit');
+    return prev.call(this, f, u0, u1, v0, v1, lu, lv, dn, R, team, seed, kind, sdu, sdv, sa, tn, dT, mode);
+  };
+  wrapped._iwIssue570Aware = true;
+  FakePaint.prototype._pushQuad = wrapped;
+
+  const p2 = new FakePaint();
+  p2._emitGrowth({ face: {} }, 3, 0, false, true);
+  assert.deepEqual(seen, [{ mode: 2, hadOwn: false }]);
+  assert.equal(Object.prototype.hasOwnProperty.call(p2, '_pushQuad'), false);
+  assert.equal(p2._issue570BodyOnlyDepth, 0);
+});
+
+test('CPU #1b throws when mode !== 0 during bodyOnly=true and resets _issue570BodyOnlyDepth', () => {
+  class FakePaint {
+    splat() { return 0; }
+    _emitGrowth(g, tn, dT, dripOnly) {
+      this._pushQuad(g.face, 0, 1, 0, 1, 0.5, 0.5, 0, 1, 0, 0.25, 0, 1, 0, 0, tn, dT, dripOnly ? 1 : 0);
+    }
+    _pushQuad() {}
+  }
+  installIssue570PaintPresentation(FakePaint);
+
+  const p = new FakePaint();
+  assert.throws(
+    () => p._emitGrowth({ face: {} }, 3, 0, true, true),
+    /Issue #570 body-only draw expected a native body quad/
+  );
+  assert.equal(p._issue570BodyOnlyDepth, 0, 'depth counter must unwind on throw');
+  assert.equal(Object.prototype.hasOwnProperty.call(p, '_pushQuad'), false);
+});
+
+test('CPU #1b fallback path preserves custom instance _pushQuad spies without _iwIssue570Aware', () => {
+  class FakePaint {
+    splat() { return 0; }
+    _emitGrowth(g, tn, dT, dripOnly) {
+      this._pushQuad(g.face, 0, 1, 0, 1, 0.5, 0.5, 0, 1, 0, 0.25, 0, 1, 0, 0, tn, dT, dripOnly ? 1 : 0);
+    }
+    _pushQuad() {}
+  }
+  installIssue570PaintPresentation(FakePaint);
+
+  // Own-property spy that does not delegate to proto._pushQuad.
+  const p = new FakePaint();
+  const captured = [];
+  const spy = function customSpy(f, u0, u1, v0, v1, lu, lv, dn, R, team, seed, kind, sdu, sdv, sa, tn, dT, mode) {
+    captured.push(mode);
+  };
+  p._pushQuad = spy;
+
+  p._emitGrowth({ face: {} }, 3, 0, false, true);
+  assert.deepEqual(captured, [2], 'fallback path must rewrite mode 0 -> 2 for custom spies');
+  assert.equal(Object.prototype.hasOwnProperty.call(p, '_pushQuad'), true, 'own spy must remain an own property');
+  assert.equal(p._pushQuad, spy, 'original spy reference must be restored');
+
+  assert.throws(
+    () => p._emitGrowth({ face: {} }, 3, 0, true, true),
+    /Issue #570 body-only draw expected a native body quad/
+  );
+  assert.equal(p._pushQuad, spy, 'original spy reference must be restored after throw');
 });

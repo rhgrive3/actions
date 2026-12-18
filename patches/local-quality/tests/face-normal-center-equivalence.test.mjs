@@ -17,7 +17,12 @@ const once=(s,a,b)=>{assert.equal(s.split(a).length,2,'unique inverse target '+a
 let oldAdapter=once(adapter,'(out2, reuseCenter = false)','(out2)');
 oldAdapter=once(oldAdapter,'    if (reuseCenter && e === el) { _qa.copy(_q0); _noseDn = sDn; }\\n    else { dirAE(az, e, _d); headShape(_d.x, _d.y, _d.z, _qa); }','    dirAE(az, e, _d); headShape(_d.x, _d.y, _d.z, _qa);');
 oldAdapter=once(oldAdapter,'fdN(_qn, true);','fdN(_qn);');
-assert.equal(sha(oldAdapter),'173dea3ad8f7d9a88accf891654218526bd91502199db7274646f48ed373322e','exact authenticated historical adapter reconstruction');
+// #2145 changed only a GLSL square; authenticate the historical adapter with
+// that independent shader compatibility edit reversed, not a repinned oracle.
+const originalAdapter=once(oldAdapter,
+ 'float capEl = el - ${MASK.capEl.toFixed(4)};\\n  float cap = ${MASK.cap.toFixed(4)} - ax - ${MASK.capK.toFixed(4)} * (capEl * capEl);',
+ 'float cap = ${MASK.cap.toFixed(4)} - ax - ${MASK.capK.toFixed(4)} * pow(el - ${MASK.capEl.toFixed(4)}, 2.0);');
+assert.equal(sha(originalAdapter),'173dea3ad8f7d9a88accf891654218526bd91502199db7274646f48ed373322e','exact authenticated historical adapter reconstruction');
 const currentAdapt=(await import(pathToFileURL(path.join(root,adapterRel)))).adaptS3FaceLook;
 const oldAdapt=(await import('data:text/javascript;base64,'+Buffer.from(oldAdapter).toString('base64'))).adaptS3FaceLook;
 const {adaptBuildSource}=await import(pathToFileURL(path.join(root,'scripts/inkwave-source-composition.mjs')));

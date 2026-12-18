@@ -66,6 +66,14 @@ const RETREAT_ANGLES = Object.freeze([
 ]);
 const RETREAT_RADII = Object.freeze([3.5, 7.0, 9.5]);
 const RETREAT_RADII_LONG = Object.freeze([3.5, 7.0, 10.5]);
+const RETREAT_RADII_ENEMY_INK = Object.freeze([2.0, 3.5, 7.0, 9.5]);
+const RETREAT_RADII_ENEMY_INK_LONG = Object.freeze([2.0, 3.5, 7.0, 10.5]);
+const RETREAT_FALLBACK_ANGLES = Object.freeze([
+  0.52359878,  // +30°
+  -0.52359878, // -30°
+  0,           // 0°
+]);
+const RETREAT_FALLBACK_RADII = Object.freeze([2.5, 5.0]);
 
 export const TERRAIN_COMBAT = Object.freeze({
   highGroundMinDy: 0.85,
@@ -393,8 +401,38 @@ export function evaluateElevationPosture(brain, G, actor, snap, move, dist, effe
  *
  * @returns {boolean} true when a valid cover destination is written to `outPos`.
  */
-export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
-  if (!brain || !actor?.pos || typeof G?.level?.groundHeight !== 'function') return false;
+/**
+ * Zero-leak check for whether the bot is already safely hidden in own-ink cover
+ * and undisturbed (so 1.0s repathing should preserve healing instead of leaving cover).
+ * Strictly uses actor's own state and snap.lastSeenPos / snap.visible (never live hidden target.pos).
+ */
+export function isSafeRetreatCover(brain, G, actor, snap) {
+  if (!brain || !actor?.pos || !snap) return false;
+  if (actor.grounded === false || actor.groundTeam !== 1 || actor.ground?.grate) return false;
+  if (Number.isFinite(actor.lastDamage) && actor.lastDamage < 0.45) return false;
+  const threatPos = snap?.hasTarget === false ? null : (isFinitePos(snap?.lastSeenPos) ? snap.lastSeenPos : isFinitePos(snap?.pos) ? snap.pos : null);
+  if (!threatPos) return true;
+  if (snap?.visible === true) return false;
+  const ax = actor.pos.x;
+  const ay = actor.pos.y;
+  const az = actor.pos.z;
+  if (Math.hypot(threatPos.x - ax, threatPos.z - az) < 4.5) return false;
+  if (typeof G?.physics?.los === 'function') {
+    if (G.physics.los(_vA.set(ax, ay + 1.0, az), _vB.set(threatPos.x, threatPos.y + 1.0, threatPos.z))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Ranks up to `maxCount` spatially distinct tactical retreat candidates in descending score order.
+ * Strictly zero-leak (uses only snap.lastSeenPos / snap.pos) and strictly deterministic.
+ *
+ * @returns {number} number of valid candidates written into `outList[0..count-1]`.
+ */
+export function selectTacticalRetreatCandidates(brain, G, actor, snap, outList, maxCount = 4, includeForwardFallback = false) {
+  if (!brain || !actor?.pos || typeof G?.level?.groundHeight !== 'function' || !Array.isArray(outList) || maxCount <= 0) return 0;
   const ax = actor.pos.x;
   const ay = actor.pos.y;
   const az = actor.pos.z;
@@ -415,18 +453,22 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
 
   const canLos = !!(threatPos && typeof G?.physics?.los === 'function');
   const canPaint = typeof G?.paint?.regionStats === 'function';
-  let found = false;
-  let bestScore = -Infinity;
-  let bestX = 0;
-  let bestY = 0;
-  let bestZ = 0;
+  const angles = includeForwardFallback ? RETREAT_FALLBACK_ANGLES : RETREAT_ANGLES;
+  const isLong = (actor?.weapon?.range || 12) >= 15;
+  const radii = includeForwardFallback
+    ? RETREAT_FALLBACK_RADII
+    : (actor.groundTeam === 2
+        ? (isLong ? RETREAT_RADII_ENEMY_INK_LONG : RETREAT_RADII_ENEMY_INK)
+        : (isLong ? RETREAT_RADII_LONG : RETREAT_RADII));
+  const ownWeight = actor.groundTeam !== 1 ? 12 : 8;
+  const cap = Math.min(maxCount, outList.length);
+  if (cap <= 0) return 0;
+  let count = 0;
 
-  for (let ai = 0; ai < RETREAT_ANGLES.length; ai++) {
-    const ang = baseAng + RETREAT_ANGLES[ai];
+  for (let ai = 0; ai < angles.length; ai++) {
+    const ang = baseAng + angles[ai];
     const ca = Math.cos(ang);
     const sa = Math.sin(ang);
-    const radii = (actor?.weapon?.range || 12) >= 15 ? RETREAT_RADII_LONG : RETREAT_RADII;
-    const ownWeight = actor.groundTeam !== 1 ? 12 : 8;
     for (let ri = 0; ri < radii.length; ri++) {
       const r = radii[ri];
       const cx = ax + ca * r;
@@ -446,30 +488,52 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
 
       let own = 0;
       let enemy = 0;
+      let midOwn = 0;
+      let midEnemy = 0;
+      let nearEnemy = 0;
       if (canPaint) {
         const st = G.paint.regionStats(cx, gy, cz, 1.4, actor.team, _paintStats);
         if (st && st.n > 0) {
           if (Number.isFinite(st.own)) own = st.own;
           if (Number.isFinite(st.enemy)) enemy = st.enemy;
         }
+        const mst = G.paint.regionStats(mx, my, mz, 1.4, actor.team, _paintStats);
+        if (mst && mst.n > 0) {
+          if (Number.isFinite(mst.own)) midOwn = mst.own;
+          if (Number.isFinite(mst.enemy)) midEnemy = mst.enemy;
+        }
+        if (r >= 7.0 && midEnemy > 0.5) {
+          const nx = ax + ca * (r * 0.25);
+          const nz = az + sa * (r * 0.25);
+          const ny = G.level.groundHeight(nx, nz, ay + 0.6);
+          if (Number.isFinite(ny) && ny >= -100 && Math.abs(ny - ay) <= TERRAIN_COMBAT.retreatMaxDy) {
+            const nst = G.paint.regionStats(nx, ny, nz, 1.2, actor.team, _paintStats);
+            if (nst && nst.n > 0 && Number.isFinite(nst.enemy)) nearEnemy = nst.enemy;
+          }
+        }
       }
 
       const away = threatPos ? Math.hypot(cx - threatPos.x, cz - threatPos.z) - threatBaseDist : 0;
+      const midEnemyWeight = actor.groundTeam === 2 ? 12 : 9;
       const baseScore =
         own * ownWeight -
         enemy * 12 +
+        midOwn * 4 -
+        midEnemy * midEnemyWeight -
+        nearEnemy * 6 +
         clamp(away, -2, 10) * 1.0 +
         (gy - ay > 0.4 ? 2.0 : 0) -
         r * 0.08;
-      // Exact branch-and-bound pruning: max possible LOS bonus is 7 + 3.5 = 10.5.
-      if (canLos && baseScore + 10.5 <= bestScore) continue;
+      const floorScore = count > 0 && count >= cap ? outList[count - 1].score : -Infinity;
+      // Exact branch-and-bound pruning against the worst retained top-K score.
+      if (canLos && baseScore + 10.5 <= floorScore) continue;
       const endHidden = canLos
         ? (!G.physics.los(
             _vA.set(cx, gy + 1.0, cz),
             _vB.set(threatPos.x, threatPos.y + 1.0, threatPos.z)
           ) ? 1 : 0)
         : 0;
-      const midHidden = (canLos && baseScore + endHidden * 7 + 3.5 > bestScore)
+      const midHidden = (canLos && baseScore + endHidden * 7 + 3.5 > floorScore)
         ? (!G.physics.los(
             _vA.set(mx, my + 1.0, mz),
             _vB.set(threatPos.x, threatPos.y + 1.0, threatPos.z)
@@ -477,22 +541,61 @@ export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
         : 0;
 
       const score = baseScore + endHidden * 7 + midHidden * 3.5;
+      if (count >= cap && score <= floorScore) continue;
 
-      if (score > bestScore) {
-        bestScore = score;
-        bestX = cx;
-        bestY = gy;
-        bestZ = cz;
-        found = true;
+      // Keep top-K spatially distinct (>= 2.0m apart) so fallback tries genuine alternatives.
+      let nearIdx = -1;
+      for (let k = 0; k < count; k++) {
+        const dxk = outList[k].x - cx;
+        const dzk = outList[k].z - cz;
+        if (dxk * dxk + dzk * dzk < 4.0) {
+          nearIdx = k;
+          break;
+        }
+      }
+      if (nearIdx >= 0) {
+        if (score <= outList[nearIdx].score) continue;
+        outList[nearIdx].x = cx;
+        outList[nearIdx].y = gy;
+        outList[nearIdx].z = cz;
+        outList[nearIdx].score = score;
+        // Bubble up to maintain descending order.
+        let j = nearIdx;
+        while (j > 0 && outList[j].score > outList[j - 1].score) {
+          const tmp = outList[j - 1];
+          outList[j - 1] = outList[j];
+          outList[j] = tmp;
+          j--;
+        }
+        continue;
+      }
+
+      const ins = count < cap ? count++ : cap - 1;
+      outList[ins].x = cx;
+      outList[ins].y = gy;
+      outList[ins].z = cz;
+      outList[ins].score = score;
+      let j = ins;
+      while (j > 0 && outList[j].score > outList[j - 1].score) {
+        const tmp = outList[j - 1];
+        outList[j - 1] = outList[j];
+        outList[j] = tmp;
+        j--;
       }
     }
   }
+  return count;
+}
 
-  if (found) {
+const _singleCandidate = [{ x: 0, y: 0, z: 0, score: -Infinity }];
+
+export function selectTacticalRetreatGoal(brain, G, actor, snap, outPos) {
+  const count = selectTacticalRetreatCandidates(brain, G, actor, snap, _singleCandidate, 1, false);
+  if (count > 0) {
     if (outPos) {
-      outPos.x = bestX;
-      outPos.y = bestY;
-      outPos.z = bestZ;
+      outPos.x = _singleCandidate[0].x;
+      outPos.y = _singleCandidate[0].y;
+      outPos.z = _singleCandidate[0].z;
     }
     return true;
   }
@@ -521,7 +624,8 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
 
   // Event-driven CPU gate: 0 raycasts during normal unobstructed movement.
   const isSlowCombatMove = Boolean(it?.fire || actor.groundTeam === 2 || actor.weaponRunner?.charging || actor.weaponRunner?.streaming);
-  const stallThresh = isSlowCombatMove ? 0.008 : TERRAIN_COMBAT.wallStallStep;
+  const dtScale = safeDt > 0 ? safeDt * 60 : 1;
+  const stallThresh = (isSlowCombatMove ? 0.008 : TERRAIN_COMBAT.wallStallStep) * dtScale;
   const stalled = Number.isFinite(stepDist) && stepDist < stallThresh;
   if (!stalled && !((brain._wallHoldT || 0) > 0)) return false;
   if (typeof G?.physics?.raycast !== 'function') return false;
@@ -668,5 +772,200 @@ export function clampCombatMoveClearance(brain, G, actor, move, it, stepDist, dt
   brain._wallMissUz = uz;
   brain._wallMissX = px;
   brain._wallMissZ = pz;
+  return false;
+}
+
+const _HAZARD_COS45 = Math.SQRT1_2;
+const _HAZARD_SIN45 = Math.SQRT1_2;
+
+/**
+ * Proactive combat strafe / backpedal hazard avoidance (enemy ink + vertical wall push-in).
+ * Throttled via `brain._coverTick` (~10Hz), zero heap allocations, strict anti-cheat
+ * (reads only `snap.pos` / `snap.lastSeenPos`, `actor`, `G.paint`, `G.physics`, `G.level`).
+ */
+export function steerCombatAvoidHazards(brain, G, actor, snap, move, dt, isTowerRider, family) {
+  if (!brain || !actor?.pos || !move || typeof move.set !== 'function') return false;
+  if (isTowerRider || brain._terrainHoldHighGround || actor.grounded === false || actor.climbing) return false;
+  if (brain.mode !== 'fight') return false;
+  if (actor.weaponRunner?.rolling || actor.weaponRunner?.dodge) return false;
+  if (brain._coverState && brain._coverState.state !== 'OPEN') return false;
+  const dist = Number.isFinite(snap?.dist) ? snap.dist : Infinity;
+  if (family === 'brush' || (family === 'roller' && dist < 5.5)) return false;
+
+  const ml = Math.hypot(move.x, move.z);
+  if (ml < 0.05) return false;
+  const ux = move.x / ml;
+  const uz = move.z / ml;
+  const px = actor.pos.x;
+  const py = actor.pos.y;
+  const pz = actor.pos.z;
+
+  const stepDt = Number.isFinite(dt) && dt > 0 ? dt : 1 / 60;
+  const hasGround = typeof G?.level?.groundHeight === 'function';
+  const hasPaint = typeof G?.paint?.regionStats === 'function';
+  const isDirSafe = (dx, dz, reach = 1.25) => {
+    const tx = px + dx * reach;
+    const tz = pz + dz * reach;
+    if (typeof brain._wet === 'function' && (brain._wet(px + dx * 0.55, pz + dz * 0.55, py) || brain._wet(tx, tz, py))) {
+      return false;
+    }
+    if (hasGround) {
+      const gy = G.level.groundHeight(tx, tz, py + 0.6);
+      if (!Number.isFinite(gy) || gy < -100 || (py - gy) > 1.2) return false;
+    }
+    return true;
+  };
+
+  const headingChanged = Number.isFinite(brain._combatHazardInX) && Number.isFinite(brain._combatHazardInZ)
+    ? (ux * brain._combatHazardInX + uz * brain._combatHazardInZ) < 0.82
+    : true;
+  const urgent = actor.groundTeam === 2;
+  const prevCd = Number.isFinite(brain._combatHazardCd) ? Math.max(0, brain._combatHazardCd - stepDt) : 0;
+
+  if (!headingChanged && prevCd > 0) {
+    brain._combatHazardCd = prevCd;
+    if (brain._combatHazardActive && Number.isFinite(brain._combatHazardDx) && Number.isFinite(brain._combatHazardDz)) {
+      if (isDirSafe(brain._combatHazardDx, brain._combatHazardDz, 1.1)) {
+        move.set(brain._combatHazardDx * ml, 0, brain._combatHazardDz * ml);
+        return true;
+      }
+      brain._combatHazardActive = false;
+    }
+    return false;
+  }
+
+  brain._combatHazardCd = urgent ? 0.05 : 0.10;
+  brain._combatHazardInX = ux;
+  brain._combatHazardInZ = uz;
+  brain._combatHazardActive = false;
+
+  const scoreDirPaint = (dx, dz, reach = 1.2) => {
+    if (!hasPaint) return 0;
+    const tx = px + dx * reach;
+    const tz = pz + dz * reach;
+    let ty = py;
+    if (hasGround) {
+      const gy = G.level.groundHeight(tx, tz, py + 0.6);
+      if (Number.isFinite(gy) && gy >= -100 && Math.abs(gy - py) <= 1.2) ty = gy;
+    }
+    const st = G.paint.regionStats(tx, ty, tz, 0.75, actor.team, _paintStats);
+    if (!st || !(st.n > 0)) return 0;
+    const own = Number.isFinite(st.own) ? st.own : 0;
+    const enemy = Number.isFinite(st.enemy) ? st.enemy : 0;
+    return own * 2.0 - enemy * 3.5;
+  };
+
+  const threatPos = isFinitePos(snap?.pos) ? snap.pos : (isFinitePos(snap?.lastSeenPos) ? snap.lastSeenPos : null);
+  let isBackpedaling = false;
+  let latX = -uz;
+  let latZ = ux;
+  if (threatPos) {
+    const tdx = threatPos.x - px;
+    const tdz = threatPos.z - pz;
+    const tl = Math.hypot(tdx, tdz);
+    if (tl > 1e-4) {
+      const tnx = tdx / tl;
+      const tnz = tdz / tl;
+      isBackpedaling = (ux * tnx + uz * tnz) < -0.35;
+      latX = -tnz;
+      latZ = tnx;
+    }
+  }
+
+  // 1. Proactive vertical-wall lookahead (prevents backpedaling/strafing blindly into walls)
+  if (typeof G?.physics?.raycast === 'function' && (isBackpedaling || urgent)) {
+    const wallHit = G.physics.raycast(
+      _vA.set(px, py + TERRAIN_COMBAT.wallChestLift, pz),
+      _vDir.set(ux, 0, uz),
+      1.05,
+      _hitChest
+    );
+    if (wallHit && wallHit.hit && wallHit.normal && Math.abs(wallHit.normal.y) < TERRAIN_COMBAT.wallNormalYMax) {
+      const nx = wallHit.normal.x;
+      const nz = wallHit.normal.z;
+      const nl = Math.hypot(nx, nz);
+      if (nl > 1e-4) {
+        const wnx = nx / nl;
+        const wnz = nz / nl;
+        const t1x = -wnz;
+        const t1z = wnx;
+        const t2x = wnz;
+        const t2z = -wnx;
+        const pref = brain.strafe === -1 ? -1 : 1;
+        const tanClear = (tx, tz) => {
+          const th = G.physics.raycast(_vA.set(px, py + TERRAIN_COMBAT.wallChestLift, pz), _vDir.set(tx, 0, tz), 0.95, _hitChest);
+          return !(th && th.hit && th.normal && Math.abs(th.normal.y) < TERRAIN_COMBAT.wallNormalYMax);
+        };
+        const s1 = (isDirSafe(t1x, t1z, 1.1) && tanClear(t1x, t1z)) ? scoreDirPaint(t1x, t1z, 1.1) + ((t1x * latX * pref + t1z * latZ * pref) * 0.4) : -99;
+        const s2 = (isDirSafe(t2x, t2z, 1.1) && tanClear(t2x, t2z)) ? scoreDirPaint(t2x, t2z, 1.1) + ((t2x * latX * pref + t2z * latZ * pref) * 0.4) : -99;
+        if (s1 > -50 || s2 > -50) {
+          const rx = s1 >= s2 ? t1x : t2x;
+          const rz = s1 >= s2 ? t1z : t2z;
+          brain._combatHazardDx = rx;
+          brain._combatHazardDz = rz;
+          brain._combatHazardActive = true;
+          move.set(rx * ml, 0, rz * ml);
+          return true;
+        }
+      }
+    }
+  }
+
+  // 2. Enemy-ink strafe/backpedal avoidance
+  if (hasPaint) {
+    const ahX = px + ux * 1.15;
+    const ahZ = pz + uz * 1.15;
+    let ahY = py;
+    if (hasGround) {
+      const agy = G.level.groundHeight(ahX, ahZ, py + 0.6);
+      if (Number.isFinite(agy) && agy >= -100 && Math.abs(agy - py) <= 1.2) ahY = agy;
+    }
+    const aheadSt = G.paint.regionStats(ahX, ahY, ahZ, 0.75, actor.team, _paintStats);
+    const aheadBad = Boolean(aheadSt && aheadSt.n > 0 && aheadSt.enemy >= 0.45 && aheadSt.own < 0.25);
+    if (urgent || aheadBad) {
+      const curScore = scoreDirPaint(ux, uz, 1.15);
+      let bestScore = curScore + 0.35;
+      let bestX = 0;
+      let bestZ = 0;
+      let bestIsFlip = false;
+
+      // Candidate 1: reversed lateral strafe
+      const flipSign = (ux * latX + uz * latZ) >= 0 ? -1 : 1;
+      const fx = latX * flipSign;
+      const fz = latZ * flipSign;
+      if (isDirSafe(fx, fz, 1.25)) {
+        const sc = scoreDirPaint(fx, fz, 1.2);
+        if (sc > bestScore) { bestScore = sc; bestX = fx; bestZ = fz; bestIsFlip = true; }
+      }
+      // Candidate 2: +45 deg
+      const p45x = ux * _HAZARD_COS45 - uz * _HAZARD_SIN45;
+      const p45z = ux * _HAZARD_SIN45 + uz * _HAZARD_COS45;
+      if (isDirSafe(p45x, p45z, 1.25)) {
+        const sc = scoreDirPaint(p45x, p45z, 1.2);
+        if (sc > bestScore) { bestScore = sc; bestX = p45x; bestZ = p45z; bestIsFlip = false; }
+      }
+      // Candidate 3: -45 deg
+      const m45x = ux * _HAZARD_COS45 + uz * _HAZARD_SIN45;
+      const m45z = -ux * _HAZARD_SIN45 + uz * _HAZARD_COS45;
+      if (isDirSafe(m45x, m45z, 1.25)) {
+        const sc = scoreDirPaint(m45x, m45z, 1.2);
+        if (sc > bestScore) { bestScore = sc; bestX = m45x; bestZ = m45z; bestIsFlip = false; }
+      }
+
+      if (bestX !== 0 || bestZ !== 0) {
+        if (bestIsFlip && !(brain._terrainStrafeFlipCd > 0) && (!brain._jitterState || brain._jitterState.dwellT >= 0.70)) {
+          brain.strafe = -(brain.strafe || 1);
+          brain.strafeT = 0.9;
+          brain._terrainStrafeFlipCd = TERRAIN_COMBAT.strafeFlipCooldown;
+        }
+        brain._combatHazardDx = bestX;
+        brain._combatHazardDz = bestZ;
+        brain._combatHazardActive = true;
+        move.set(bestX * ml, 0, bestZ * ml);
+        return true;
+      }
+    }
+  }
+
   return false;
 }

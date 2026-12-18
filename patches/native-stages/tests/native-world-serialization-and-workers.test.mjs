@@ -202,6 +202,11 @@ if (!vm.SourceTextModule) {
         nativeStageTextureCaps: () => ({ maxDimension: 1024, perRole: {} }),
       },
       'native-gpu-budget': { ...nativeGpuBudget },
+      'native-env-cull': {
+        collectEeltailOccluderTriangles: () => null,
+        installEeltailEnvCull: () => null,
+        clearEeltailEnvCull() {},
+      },
       'source-menu': {
         showNativeWorldRecovery() {},
         sourceLoadingStatus(name) {

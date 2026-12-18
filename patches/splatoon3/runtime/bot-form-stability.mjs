@@ -50,6 +50,8 @@ export function stabilizeBotForm(actor, dt, traversal = false, G = null) {
   if (coverCancel) actor._s3BotCoverCancel = null;
   const tacticalBypass = !!actor?._s3BotFormIntentBypass;
   if (actor && '_s3BotFormIntentBypass' in actor) actor._s3BotFormIntentBypass = false;
+  const chargeCancel = !!actor?._s3BotChargeCancel;
+  if (actor && '_s3BotChargeCancel' in actor) actor._s3BotChargeCancel = false;
   if (!it) return;
   const match = (G || actor?.world)?.match;
   if (match && typeof match.playing === 'function' && !match.playing()) {
@@ -59,7 +61,7 @@ export function stabilizeBotForm(actor, dt, traversal = false, G = null) {
   const want = !!it.squid;
   const s = actor._s3BotForm || (actor._s3BotForm = { squid: want, t: Infinity });
   s.t += Number.isFinite(dt) && dt > 0 ? dt : 0;
-  if (!actor.alive || actor.superJumpState || !specialAllowsMain(actor) || actor.climbing || traversal) {
+  if (!actor.alive || actor.superJumpState || actor.s3?.squidSpawn || !specialAllowsMain(actor) || actor.climbing || traversal) {
     s.squid = want; s.t = Infinity; return;
   }
   // Releasing a held sub with squid is a deliberate cancel, not travel.
@@ -79,9 +81,16 @@ export function stabilizeBotForm(actor, dt, traversal = false, G = null) {
   }
   if (want === s.squid) return;
   const action = !want && (it.fire || it.sub || it.special || it.throw);
-  // Entering swim to cancel a held charge (Zipcaster target loss) must stay immediate.
-  const cancelCharge = want && !it.fire && actor.specialActive?.id === 'zipcaster' && !!actor.weaponRunner?.charging;
-  if (action || cancelCharge || s.t >= BOT_FORM_HOLD ||
+  // Entering swim to cancel a held charge (Zipcaster target loss or explicit cover wall-clip/HIDE/retreat cancel) must stay immediate.
+  const cancelCharge = want && !it.fire && (
+    (actor.specialActive?.id === 'zipcaster' && !!actor.weaponRunner?.charging) ||
+    (chargeCancel && (!!actor.weaponRunner?.charging || !!actor.weaponRunner?.streaming || (actor.weaponRunner?.catalogState?.rounds > 0 && actor.weaponRunner?.catalogState?.pressed === true)) && !(actor.grounded && actor.ground?.grate))
+  );
+  // Never force squid form on grates or while aiming a Zipcaster hook in ready phase.
+  const grateStand = !want && actor.grounded !== false && !!actor.ground?.grate;
+  const zipState = actor._s3AllSpecialState?.id === 'zipcaster' ? actor._s3AllSpecialState : actor.specialActive;
+  const zipHookAim = !want && actor.specialActive?.id === 'zipcaster' && (zipState?.phase == null || zipState.phase === 'ready');
+  if (action || cancelCharge || grateStand || zipHookAim || s.t >= BOT_FORM_HOLD ||
       (s.t >= BOT_FORM_BYPASS_COOLDOWN && (tacticalBypass || (want && safeOwnInkEntry(actor, it))))) {
     s.squid = want; s.t = 0; return;
   }

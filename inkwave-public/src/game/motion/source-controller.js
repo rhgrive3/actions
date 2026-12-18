@@ -394,7 +394,7 @@ this.constrainLeft=true;
  }
  applyAccessories(dt){if(this.active&&this.pose){this.retarget.applyAccessories(this.pose,{hairTargets:!this.manual?this.hairTargets:null,shootBlend:this.shootBlend,dt});if(!this.manual)this.rootHair.update(dt,this.turnRate);for(let i=0;i<this.character.boneList.length;i++){const b=this.character.boneList[i],saved=this.renderedPose[i];saved.p.copy(b.position);saved.q.copy(b.quaternion);saved.s.copy(b.scale);}this.finalState=this.state;}}
  updateSquid(dt,s){
-  if(!this.active||this.character.sqScale<=0.001)return false;
+  if(!this.active||!this.squidRig||this.character.sqScale<=0.001)return false;
   let name,frame;
   if(this.manual?.squid){name=this.manual.name;frame=this.manual.frame;}
   else{

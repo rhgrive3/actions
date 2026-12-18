@@ -381,3 +381,127 @@ test('known-empty native binding skips only the explicitly fresh grid scan',asyn
  mesh.bindPaint(paint);assert.equal(scans,1);assert.equal(mesh._paintedCount,mesh.chunks.length);
  mesh.dispose();mesh.material.dispose();
 });
+
+test('single-chunk painted faces hit O(1) _faceBoundChunk guard, invalidate on mutation, fail open out-of-bounds, and clean up',async()=>{
+ const f=await nativeFixture({renderOnly:true}),{THREE}=f;
+ const makeGeo=()=>{
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute([
+   0,0,0, 2,0,0, 0,0,2,
+   80,0,80, 82,0,80, 80,0,82,
+  ],3));
+  return g;
+ };
+ const makeFace=(x,z)=>({
+  atlas:{pad:1,ppm:2},triangles:[0],su:2,sv:2,
+  origin:new THREE.Vector3(x,0,z),u:new THREE.Vector3(1,0,0),v:new THREE.Vector3(0,0,1),
+ });
+ const g=makeGeo(),mesh=new f.NativeInkMesh(g,new THREE.MeshBasicMaterial());
+ const A=makeFace(0,0),B=makeFace(80,80);
+ const paint={grid:new Uint8Array(4),paintFaces:[A,B],_pushQuad(){},clear(){this.grid.fill(0);}};
+ mesh.bindPaint(paint);
+ assert.equal(mesh.chunks.length,2);
+ assert.equal(mesh._faceBoundChunk?.length,2);
+ assert.equal(mesh._faceBoundSnap?.length,2*19);
+ assert.deepEqual(Array.from(mesh._faceBoundChunk),[-1,-1]);
+
+ let faceChunkCalls=0;
+ const origFaceChunks=mesh._faceChunks.bind(mesh);
+ mesh._faceChunks=function(face){faceChunkCalls++;return origFaceChunks(face);};
+
+ // 1. First paint populates _faceBoundChunk[0]; second paint with different UVs hits O(1) guard.
+ paint._pushQuad(A,0,0.5,0,0.5);
+ assert.equal(faceChunkCalls,1);
+ assert.equal(mesh._paintedCount,1);
+ const chunkA=mesh._faceBoundChunk[0];
+ assert.ok(chunkA>=0&&mesh._painted[chunkA]===1);
+
+ mesh._lastViewValid=true;
+ paint._pushQuad(A,0.5,1.5,0.5,1.5);
+ assert.equal(faceChunkCalls,1,'different UVs on same already-painted single-chunk face must skip _faceChunks');
+ assert.equal(mesh._lastViewValid,true);
+ // Direct caller without passing id also hits O(1) guard.
+ mesh._markPaintBounds(A,0.2,0.8,0.2,0.8);
+ assert.equal(faceChunkCalls,1,'direct _markPaintBounds call without id also hits O(1) guard');
+
+ // 2. Mutating each transform/atlas scalar invalidates _faceBoundChunk[0] and falls through.
+ const mutations=[
+  ['u',()=>{A.u.x=1.01;}],
+  ['v',()=>{A.v.z=1.01;}],
+  ['su',()=>{A.su=2.1;}],
+  ['sv',()=>{A.sv=2.1;}],
+  ['atlas.pad',()=>{A.atlas.pad=2;}],
+  ['atlas.ppm',()=>{A.atlas.ppm=4;}],
+ ];
+ for(let i=0;i<mutations.length;i++){
+  const [label,mutate]=mutations[i],before=faceChunkCalls,d=i*0.05;
+  mutate();
+  paint._pushQuad(A,0.1+d,0.6+d,0.1+d,0.6+d);
+  assert.equal(faceChunkCalls,before+1,`mutating ${label} must invalidate _faceBoundChunk and re-scan`);
+  assert.equal(mesh._faceBoundChunk[0],chunkA);
+ }
+ // Moving origin into chunk 1 invalidates and marks chunk 1 painted.
+ const beforeMove=faceChunkCalls;
+ A.origin.set(80,0,80);
+ paint._pushQuad(A,0.1,0.6,0.1,0.6);
+ assert.equal(faceChunkCalls,beforeMove+1,'moving origin into another chunk must invalidate _faceBoundChunk');
+ assert.equal(mesh._paintedCount,2);
+
+ // 3. clearPainted() resets _faceBoundChunk to -1.
+ paint.clear();
+ assert.deepEqual(Array.from(mesh._faceBoundChunk),[-1,-1]);
+ assert.equal(mesh._paintedCount,0);
+ A.origin.set(0,0,0);
+ const beforeRebindPaint=faceChunkCalls;
+ paint._pushQuad(A,0,0.5,0,0.5);
+ assert.equal(faceChunkCalls,beforeRebindPaint+1,'after clearPainted, face re-scans and re-caches');
+ assert.equal(mesh._paintedCount,1);
+ assert.equal(mesh._faceBoundChunk[0],chunkA);
+
+ // 4. Out-of-bounds UV outside cached chunk AABB must fall through conservatively (no false skip).
+ const beforeOob=faceChunkCalls;
+ mesh._lastViewValid=true;
+ mesh._markPaintBounds(A,500,501,500,501);
+ assert.equal(faceChunkCalls,beforeOob+1,'out-of-bounds UVs outside cached chunk AABB must not early-return');
+ assert.equal(mesh._paintedCount,2,'conservative fail-open marks all chunks painted');
+ assert.equal(mesh._lastViewValid,false);
+
+ // 5. set geometry(next) and dispose() null _faceBoundChunk and _faceBoundSnap.
+ const g2=makeGeo();
+ mesh.geometry=g2;
+ assert.equal(mesh._faceBoundChunk,null);
+ assert.equal(mesh._faceBoundSnap,null);
+ mesh.bindPaint(paint);
+ assert.equal(mesh._faceBoundChunk?.length,2);
+ assert.equal(mesh._faceBoundSnap?.length,2*19);
+ mesh.dispose();
+ assert.equal(mesh._faceBoundChunk,null);
+ assert.equal(mesh._faceBoundSnap,null);
+ mesh.material.dispose();
+});
+
+test('bindPaint preserves _iwIssue570Aware flag on wrappedPush and forwards all 18 arguments',async()=>{
+ const f=await nativeFixture({renderOnly:true}),{THREE}=f;
+ const g=new THREE.BufferGeometry();
+ g.setAttribute('position',new THREE.Float32BufferAttribute([0,0,0,1,0,0,0,0,1],3));
+ const mesh=new f.NativeInkMesh(g,new THREE.MeshBasicMaterial());
+
+ let receivedArgs=null;
+ const pushAware=function(){receivedArgs=Array.from(arguments);return 'ok';};
+ pushAware._iwIssue570Aware=true;
+ const paintAware={grid:new Uint8Array(4),paintFaces:[],_pushQuad:pushAware,clear(){}};
+ mesh.bindPaint(paintAware);
+ assert.equal(paintAware._pushQuad._iwIssue570Aware,true);
+ const face={atlas:{pad:1,ppm:2},su:1,sv:1,origin:new THREE.Vector3(),u:new THREE.Vector3(1,0,0),v:new THREE.Vector3(0,0,1)};
+ const args=[face,0,1,0,1,6,7,8,9,10,11,12,13,14,15,16,17,'mode-18'];
+ assert.equal(paintAware._pushQuad(...args),'ok');
+ assert.equal(receivedArgs.length,18);
+ assert.equal(receivedArgs[17],'mode-18');
+
+ const pushPlain=function(){};
+ const paintPlain={grid:new Uint8Array(4),paintFaces:[],_pushQuad:pushPlain,clear(){}};
+ mesh.bindPaint(paintPlain);
+ assert.equal(paintPlain._pushQuad._iwIssue570Aware,false);
+
+ mesh.dispose();mesh.material.dispose();
+});

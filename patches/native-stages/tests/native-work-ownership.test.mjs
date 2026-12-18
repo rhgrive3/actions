@@ -1,3 +1,4 @@
+import * as nativeZFighting from '../runtime/native-zfighting.mjs';
 // Synthetic resource-owner regression; no browser, actor/model or GPU rendering.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,7 +16,7 @@ async function fixture(){
  const deps={three:module({...THREE,BufferGeometry:Geometry,MeshStandardMaterial:Material}),
   './native-work.mjs':module(nativeWork),
   '../../../src/world/levelMaterial.js':module({createLevelMaterial(){throw Error('unused');}}),
-  './native-paint-detail.mjs':module({enableNativePaintDetail(){throw Error('unused');}})};
+  './native-paint-detail.mjs':module({enableNativePaintDetail(){throw Error('unused');}}),'./native-zfighting.mjs':module(nativeZFighting)};
  const source=new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/native-render.mjs',import.meta.url),'utf8'),{context});
  await source.link(name=>{assert(deps[name],name);return deps[name];});await source.evaluate();
  const vertices=new Float32Array(2050*8);for(let i=0;i<2050;i++){vertices[i*8]=i%5;vertices[i*8+2]=i%7;vertices[i*8+4]=1;}

@@ -199,8 +199,10 @@ export function installRanked(context) {
     } else this._rankedCarrierPrepared = false;
     const result = actorUpdate.call(this, dt);
     // The active shield is solid to bodies: after this tick's own movement.
-    if (m.mode === 'rainmaker') resolveRainmakerShieldContact(this, m.ranked.rule.state, dt,
-      { radius: api.PLAYER.radius, height: api.PLAYER.height, squidHeight: api.PLAYER.squidHeight });
+    if (m.mode === 'rainmaker') resolveRainmakerShieldContact(this, m.ranked.rule.state, dt, {
+      radius: api.PLAYER.radius, height: api.PLAYER.height, squidHeight: api.PLAYER.squidHeight,
+      stepUp: api.PLAYER.stepUp, squidBodyLift: api.PLAYER.squidBodyLift, physics: api.G?.physics,
+    });
     return result;
   };
 }

@@ -3,7 +3,7 @@
 // (shooter, dualies, slosher) completely untouched except isolated Target 18 overrides.
 import { withBotCombatLocksImport } from './bot-combat-locks-adapter.mjs';
 
-const IMPORT = "import { botWeakWeaponCombat, shouldAllowCommonRetreat } from '../../patches/splatoon3/runtime/bot-weak-weapon-combat.mjs';\nimport { botLowHpRetreatWorthwhile } from '../../patches/splatoon3/runtime/bot-engagement.mjs';\nimport { applyInkbrushRetreatRoll } from '../../patches/splatoon3/runtime/bot-ai-brush.mjs';\n";
+const IMPORT = "import { botWeakWeaponCombat, shouldAllowCommonRetreat, botShooterHitHopBlocked } from '../../patches/splatoon3/runtime/bot-weak-weapon-combat.mjs';\nimport { botLowHpRetreatWorthwhile } from '../../patches/splatoon3/runtime/bot-engagement.mjs';\nimport { applyInkbrushRetreatRoll } from '../../patches/splatoon3/runtime/bot-ai-brush.mjs';\n";
 
 export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
   if (rel !== 'src/game/bots.js') return code;
@@ -51,7 +51,7 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
   // the per-second rate of the 60 Hz 0.3 draw at any frame rate.
   code = replaceOnce(code,
     "a.grounded && family !== 'charger' && Math.random() < 0.3",
-    "a.grounded && family !== 'charger' && !hasCombatLock(this, LOCK_NO_HIT_HOP) && !(w.id === 's3-stringer-normal' && enemyVisible && (a.weaponRunner.charging || it.fire) && !it.sub && !it.special) && Math.random() < botFrameChance(0.3, dt)",
+    "a.grounded && family !== 'charger' && !hasCombatLock(this, LOCK_NO_HIT_HOP) && !botShooterHitHopBlocked(w, it, enemyVisible) && !(w.id === 's3-stringer-normal' && enemyVisible && (a.weaponRunner.charging || it.fire) && !it.sub && !it.special) && Math.random() < botFrameChance(0.3, dt)",
     'tri-stringer and roller swing suppress hit-hop');
 
   // Wire weak-weapon combat hook right after the fight-mode fire & cover-bomb block
@@ -59,8 +59,8 @@ export function adaptBotWeakWeaponCombat(rel, code, replaceOnce) {
     code,
     "        if (!it.fire && !a.weaponRunner.charging) wantPitch += botCoverBomb(this, a, dist, a.ink, selectedSubCost(a, SUB), dt);\n",
     "        if (!it.fire && !a.weaponRunner.charging) wantPitch += botCoverBomb(this, a, dist, a.ink, selectedSubCost(a, SUB), dt);\n" +
-    "        const _wctx = this._weakCombatCtx || (this._weakCombatCtx = { family: '', dist: 0, range: 0, dx: 0, dz: 0, dy: 0, enemyVisible: false, aimed: false, off: 0, inkFrac: 0, idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0 });\n" +
-    "        _wctx.family = family; _wctx.dist = dist; _wctx.range = range; _wctx.dx = dx; _wctx.dz = dz; _wctx.dy = t.pos.y - a.pos.y; _wctx.enemyVisible = enemyVisible; _wctx.aimed = aimed; _wctx.off = off; _wctx.inkFrac = inkFrac; _wctx.idealYaw = idealYaw; _wctx.idealPitch = idealPitch; _wctx.wantYaw = wantYaw; _wctx.wantPitch = wantPitch;\n" +
+    "        const _wctx = this._weakCombatCtx || (this._weakCombatCtx = { family: '', dist: 0, range: 0, dx: 0, dz: 0, dy: 0, enemyVisible: false, aimed: false, aimTol: 0, off: 0, inkFrac: 0, idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0 });\n" +
+    "        _wctx.family = family; _wctx.dist = dist; _wctx.range = range; _wctx.dx = dx; _wctx.dz = dz; _wctx.dy = t.pos.y - a.pos.y; _wctx.enemyVisible = enemyVisible; _wctx.aimed = aimed; _wctx.aimTol = tol; _wctx.off = off; _wctx.inkFrac = inkFrac; _wctx.idealYaw = idealYaw; _wctx.idealPitch = idealPitch; _wctx.wantYaw = wantYaw; _wctx.wantPitch = wantPitch;\n" +
     "        const _weakAim = botWeakWeaponCombat(this, G, a, dt, move, _wctx);\n" +
     "        if (_weakAim) { wantYaw = _weakAim.wantYaw; wantPitch = _weakAim.wantPitch; }\n",
     'bot weak-weapon combat hook'

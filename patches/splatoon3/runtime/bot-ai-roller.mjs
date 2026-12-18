@@ -329,6 +329,7 @@ function ensurePaintState(brain, actor) {
       rollCycles: 0,
       seed: computeActorSeed(actor),
       recoveringInk: false,
+      dryRefillYaw: null,
       aimOut: { wantYaw: 0, wantPitch: 0 },
     };
   }
@@ -344,6 +345,7 @@ function resetRollerTransientState(brain) {
     p.phase = 'idle';
     p.timer = 0;
     p.recoveringInk = false;
+    p.dryRefillYaw = null;
   }
   const c = brain._rollerCombatState;
   if (c) {
@@ -453,7 +455,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
   if (!brain || !it) return null;
   const wr = actor.weaponRunner;
   const pState = ensurePaintState(brain, actor);
-  if (actor.alive === false || actor.superJumpState) {
+  if (actor.alive === false || actor.superJumpState || actor.s3?.squidSpawn) {
     resetRollerTransientState(brain);
     it.fire = false;
     it.jump = false;
@@ -465,6 +467,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     return null;
   }
   if (it.special || it.sub || wr?.aimingSub) {
+    pState.dryRefillYaw = null;
     pState.phase = 'idle';
     pState.timer = 0;
     brain._rollerRollTime = 0;
@@ -474,6 +477,7 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     return null;
   }
   if (actor.climbing) {
+    pState.dryRefillYaw = null;
     pState.phase = 'idle';
     pState.timer = 0;
     brain._rollerRollTime = 0;
@@ -494,6 +498,13 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
       : arch.rollHold;
   const swinging = isRollerSwinging(wr);
   const rolling = !!wr?.rolling;
+  if (actor.grounded === false && !rolling && !swinging && pState.phase !== 'jump_vert' && pState.phase !== 'commit_flick') {
+    pState.phase = 'idle';
+    pState.timer = 0;
+    brain._rollerRollTime = 0;
+    it.fire = false;
+    return null;
+  }
   const cooldown = Number.isFinite(wr?.cooldown) ? wr.cooldown : 0;
   const onOwnInk = actor.groundTeam === 1;
   const onEnemyInk = actor.groundTeam === 2;
@@ -623,10 +634,18 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
     it.fire = false;
     it.squid = false;
     it.jump = false;
+    if (Number.isFinite(pState.dryRefillYaw) && !enemyThreat && !preserveAim && !isRankedMode && !coolerPending) {
+      if (ctx && !Object.isFrozen(ctx)) ctx.suppressStrafe = true;
+      brain._dryRefillBrakeAt = brain.t;
+      setMove(move, 0, 0);
+      return setAimOut(pState.aimOut, pState.dryRefillYaw, -0.81);
+    }
+    pState.dryRefillYaw = null;
     return Number.isFinite(pState.latchedYaw)
       ? setAimOut(pState.aimOut, pState.latchedYaw, Number.isFinite(pState.latchedPitch) ? pState.latchedPitch : arch.paintPitch)
       : null;
   }
+  pState.dryRefillYaw = null;
   if (swinging) {
     pState.phase = 'idle';
     pState.timer = 0;
@@ -707,9 +726,24 @@ export function applyRollerTurfPaint(brain, G, actor, dt, move, wantMove, baseYa
         !(wantMove && dryRefillLaneAhead(brain, G, actor, move))) {
       // A grounded flick makes a refill patch without spending the vertical
       // painting reserve or walking dry until the recovery latch clears.
+      const grate = !isRankedMode && !preserveAim && !coolerPending
+        ? dryRefillGrateAhead(G, actor, move, stepDt, ctx?.playerPhysics) : 0;
+      if (grate === 2) {
+        it.squid = false;
+        return null;
+      }
       brain._dryRefillFlickAt = brain.t;
       it.fire = true;
       it.squid = false;
+      if (grate === 1) {
+        if (ctx && !Object.isFrozen(ctx)) ctx.suppressStrafe = true;
+        brain._dryRefillBrakeAt = brain.t;
+        // The floor below a grate can be painted but is not a refill
+        // surface for the actor on top. Keep the current floor during windup.
+        pState.dryRefillYaw = Number.isFinite(baseYaw) ? baseYaw : (Number.isFinite(actor.yaw) ? actor.yaw : 0);
+        setMove(move, 0, 0);
+        return setAimOut(pState.aimOut, pState.dryRefillYaw, -0.81);
+      }
     }
     return null;
   }
@@ -966,6 +1000,60 @@ export function rollerOwnExit(brain, G, actor, move, dist) {
 // A short dry seam is cheaper to walk across than to restart the refill
 // lock. Require a second own-ink sample beyond the first reachable cell.
 const dryLaneScratch = new WeakMap();
+function getDryLaneScratch(actor) {
+  let scratch = dryLaneScratch.get(actor);
+  if (!scratch) {
+    const p = actor.pos;
+    scratch = { from: p.clone(), dir: p.clone(),
+      wall: { point: p.clone(), normal: p.clone() }, floor: { normal: p.clone() } };
+    dryLaneScratch.set(actor, scratch);
+  }
+  return scratch;
+}
+function probeDryRefillGrate(physics, p, g, floor, x, z, PLAYER) {
+  const n = g.normal;
+  const y = g.y - (x * (n?.x || 0) + z * (n?.z || 0)) / Math.max(0.35, n?.y || 1);
+  physics.groundProbe(p.x + x, y, p.z + z, PLAYER.stepUp, PLAYER.stepDown, PLAYER.footRadius, floor, false);
+  return floor.hit && floor.grate;
+}
+// 0: no grate, 1: stop on the current paintable floor, 2: momentum
+// would reach the grate even with neutral input, so cross before swinging.
+// Called only when admitting a dry-reserve swing, never for ordinary transit.
+export function dryRefillGrateAhead(G, actor, move, dt, PLAYER) {
+  const physics = G?.physics, g = actor.ground, p = actor.pos;
+  if (!PLAYER || !physics?.groundProbe || !p?.clone || !g?.hit || g.grate || !Number.isFinite(g.y)) return 0;
+  const moveSpeed = Math.hypot(move?.x, move?.z);
+  const vx = actor.vel?.x || 0, vz = actor.vel?.z || 0;
+  const speed = Math.hypot(vx, vz);
+  if (!Number.isFinite(speed) || !(moveSpeed > 0.1 || speed > 0.1)) return 0;
+  const { floor } = getDryLaneScratch(actor);
+  if (speed > 0.1) {
+    // Same grounded kid braking law as Actor._horizontal (no movement input).
+    // Use max 120 Hz steps for a bounded prediction, sampling the footprint
+    // along the stopping path rather than only at an arbitrary lookahead.
+    const stepDt = Math.max(1 / 120, Math.min(1 / 30, dt || 1 / 60));
+    let left = speed, distance = 0;
+    for (let i = 0; i < 64 && left > 1e-4; i++) {
+      const u = Math.min(1, left / PLAYER.runDecelKnee);
+      left = Math.max(0, left - PLAYER.runDecel *
+        (PLAYER.runDecelMin + (1 - PLAYER.runDecelMin) * u * u * (3 - 2 * u)) * stepDt);
+      if (left <= 0) break;
+      distance += left * stepDt;
+    }
+    const steps = Math.min(32, Math.ceil(distance / .10));
+    for (let i = 1; i <= steps; i++) {
+      const along = i * distance / (steps * speed);
+      if (probeDryRefillGrate(physics, p, g, floor, vx * along, vz * along, PLAYER)) return 2;
+    }
+  }
+  if (Number.isFinite(moveSpeed) && moveSpeed > 0.1) {
+    for (let i = 1; i <= 2; i++) {
+      const dist = i * 0.45 / moveSpeed;
+      if (probeDryRefillGrate(physics, p, g, floor, move.x * dist, move.z * dist, PLAYER)) return 1;
+    }
+  }
+  return 0;
+}
 export function dryRefillLaneAhead(brain, G, actor, move) {
   const physics = G?.physics, g = actor.ground, p = actor.pos;
   const face = G?.level?.faces?.[g?.face], n = g?.normal;
@@ -976,13 +1064,7 @@ export function dryRefillLaneAhead(brain, G, actor, move) {
   const dx = move.x / speed, dz = move.z / speed;
   const rise = -(n.x * dx + n.z * dz) / n.y;
   if (!Number.isFinite(rise)) return false;
-  let scratch = dryLaneScratch.get(actor);
-  if (!scratch) {
-    scratch = { from: p.clone(), dir: p.clone(),
-      wall: { point: p.clone(), normal: p.clone() }, floor: { normal: p.clone() } };
-    dryLaneScratch.set(actor, scratch);
-  }
-  const { from, dir, wall, floor } = scratch;
+  const { from, dir, wall, floor } = getDryLaneScratch(actor);
   // Re-probe center support without letting an uphill ring sample replace it.
   // Actual center coverage is still mandatory, so ring-only ledge support
   // cannot masquerade as a continuous ramp.
@@ -1067,6 +1149,7 @@ function rollerCombatStep(brain, G, actor, dt, move, ctx) {
   if (!brain || !it || !wr) return null;
 
   const cState = ensureCombatState(brain, actor);
+  if (brain._rollerPaintState) brain._rollerPaintState.dryRefillYaw = null;
   if (actor.alive === false || actor.superJumpState) {
     resetRollerTransientState(brain);
     it.fire = false;

@@ -127,9 +127,14 @@ export function installMusicPlatform(MusicEngine, env = globalThis) {
     bindContext(m,r);
     const current=m.current,media=current?.element;
     if(trusted)r.mediaBlocked=false;
-    if(r.mediaBlocked||r.mediaPending||!lifecycle.active||m.offline||m.ctx?.state!=='running'||
+    const ctxState=m.ctx?.state;
+    const ctxReady=ctxState==='running'||(trusted&&!!m.ctx&&ctxState!=='closed');
+    if(r.mediaBlocked||r.mediaPending||!lifecycle.active||m.offline||!ctxReady||
        m._desiredTrack!==current?.id||!media||current.disposed||current.failed||current.stopAt!==Infinity||
        media.paused!==true||media.ended||media.error)return;
+    if(trusted&&ctxState!=='running'&&typeof m.ctx.resume==='function'){
+      try { Promise.resolve(m.ctx.resume()).catch(()=>{}); } catch {}
+    }
     const failed=error=>{
       if(m._platformMusic!==r||m.current!==current||current.disposed)return;
       if(error?.name==='NotAllowedError')r.mediaBlocked=true;

@@ -1,4 +1,6 @@
-import { botFireReach } from './bot-combat-quality.mjs';
+import { botFireReach, botFrameChance } from './bot-combat-quality.mjs';
+import { catalogDualiesSlideDistance, catalogDualiesTurret, dualiesRollAvailable } from './catalog-dualies-motion.mjs';
+import { LOCK_NO_ANTIJITTER, LOCK_NO_MOVE_SMOOTHING, setCombatLock } from './bot-combat-locks.mjs';
 import { applyChargerTurfPaint } from './bot-ai-charger.mjs';
 import { applyBlasterTurfPaint } from './bot-ai-blaster.mjs';
 import { applyRollerTurfPaint, rollerOwnExit } from './bot-ai-roller.mjs';
@@ -114,6 +116,7 @@ const _paintCtxScratch = {
   highGroundDrop: false,
   dryRefillBand: false,
   dryRefillReady: false,
+  playerPhysics: null,
 };
 const _wallProbeFrom = { x: 0, y: 0, z: 0 };
 const _wallProbeTo = { x: 0, y: 0, z: 0 };
@@ -326,6 +329,8 @@ export function botAdvancePathAndTrackProgress(brain, G, actor, dt, out, ti, hd)
   if (brain.mode === 'refill' && actor.groundTeam === 1 && !actor.ground?.grate && actor.grounded !== false) {
     brain.noProg = 0;
     brain._trueStuckT = 0;
+    brain._steerDirX = 0;
+    brain._steerDirZ = 0;
     if (actor.pos) {
       brain._lastStepX = actor.pos.x;
       brain._lastStepZ = actor.pos.z;
@@ -411,7 +416,8 @@ export function botAdvancePathAndTrackProgress(brain, G, actor, dt, out, ti, hd)
   }
 
   const outLen = Math.hypot(out.x, out.z);
-  const movingForward = stepDist >= 0.024 && outLen > 0.01 && ((stepDx * out.x + stepDz * out.z) / (stepDist * outLen)) > 0.20;
+  const dtScale = safeDt > 0 ? safeDt * 60 : 1;
+  const movingForward = stepDist >= 0.024 * dtScale && outLen > 0.01 && ((stepDx * out.x + stepDz * out.z) / (stepDist * outLen)) > 0.20;
   const wr = actor.weaponRunner;
   const busySlow = !!(wr?.charging || wr?.streaming || wr?.catalogState?.canopyOpen || (actor?.weapon?.id === 's3-saber-heavy' && (wr?.catalogState?.pending || wr?.catalogState?.melee || wr?.catalogState?.stop)));
 
@@ -421,7 +427,7 @@ export function botAdvancePathAndTrackProgress(brain, G, actor, dt, out, ti, hd)
     brain._trueStuckT = Math.max(0, (brain._trueStuckT || 0) - safeDt * 3.0);
   } else if (!busySlow && outLen > 0.1) {
     brain.noProg = (brain.noProg || 0) + safeDt;
-    if (stepDist < 0.018) {
+    if (stepDist < 0.018 * dtScale) {
       brain._trueStuckT = (brain._trueStuckT || 0) + safeDt;
     }
   }
@@ -433,6 +439,9 @@ export function botAdvancePathAndTrackProgress(brain, G, actor, dt, out, ti, hd)
       out.x = Math.sin(brain._wallEscapeYaw);
       out.z = Math.cos(brain._wallEscapeYaw);
     }
+    const escLen = Math.hypot(out.x, out.z);
+    brain._steerDirX = escLen > 0.01 ? out.x / escLen : 0;
+    brain._steerDirZ = escLen > 0.01 ? out.z / escLen : 0;
     return out;
   }
 
@@ -442,16 +451,16 @@ export function botAdvancePathAndTrackProgress(brain, G, actor, dt, out, ti, hd)
     outLen > 0.1 &&
     actor.grounded &&
     G?.physics && typeof G.physics.los === 'function' &&
-    ((stepDist < 0.022 && hasPrev) || (hasObstacles && brain._wallSlideTick === 0));
+    ((stepDist < 0.022 * dtScale && hasPrev) || (hasObstacles && brain._wallSlideTick === 0));
 
   const _wallWid = actor?.weapon?.id;
   if (busySlow && (_wallWid === 's3-spinner-hyper' || _wallWid === 's3-spinner-hypershort') && brain.mode === 'paint' && hasPrev && outLen > 0.1) {
-    if (stepDist < 0.012) {
+    if (stepDist < 0.012 * dtScale) {
       brain._trueStuckT = (brain._trueStuckT || 0) + safeDt;
       if (brain._trueStuckT >= 0.45) {
         brain.noProg = (brain.noProg || 0) + safeDt;
       }
-    } else if (stepDist >= 0.025) {
+    } else if (stepDist >= 0.025 * dtScale) {
       brain._trueStuckT = 0;
     }
   }
@@ -486,6 +495,9 @@ export function botAdvancePathAndTrackProgress(brain, G, actor, dt, out, ti, hd)
       }
     }
   }
+  const finalOutLen = Math.hypot(out.x, out.z);
+  brain._steerDirX = finalOutLen > 0.01 ? out.x / finalOutLen : 0;
+  brain._steerDirZ = finalOutLen > 0.01 ? out.z / finalOutLen : 0;
   return out;
 }
 
@@ -557,17 +569,28 @@ export function botTrySprinklerTurfThrow(brain, G, actor, inkFrac, cache) {
   if (isPencil && ((wr?.catalogState?.rounds || 0) > 0 || (wr?.cooldown || 0) > 1e-6)) return false;
   if (!cache || !cache.multiActive || cache.effOwn >= (isPencil ? 0.35 : 0.25)) return false;
 
-  const subs = G?.projectiles?._s3SubObjects;
-  if (Array.isArray(subs) && actor.pos) {
-    for (let i = 0; i < subs.length; i++) {
-      const o = subs[i];
-      if (!o || o.dead || o.owner !== actor || o.subId !== 'sprinkler') continue;
+  const isOwnSprinkler = (o) => !!o && !o.dead && o.owner === actor && (
+    o.subId === 'sprinkler' ||
+    o.s3Sub?.mode === 'sprinkler' ||
+    o.s3Resolved?.spec?.mode === 'sprinkler' ||
+    o.s3GhostResolved?.spec?.mode === 'sprinkler'
+  );
+  const hasActiveSprinkler = (list) => {
+    if (!Array.isArray(list) || !actor.pos) return false;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (!isOwnSprinkler(o)) continue;
       const age = Number.isFinite(o.age) ? o.age : 0;
       const d = o.pos ? Math.hypot(o.pos.x - actor.pos.x, o.pos.z - actor.pos.z) : 0;
-      if (age < minInterval || d < 12.0) return false;
+      if (age < minInterval || d < 12.0) return true;
     }
+    return false;
+  };
+  if (hasActiveSprinkler(G?.projectiles?.bombs) || hasActiveSprinkler(G?.projectiles?._s3SubObjects)) {
+    return false;
   }
 
+  actor.intent.fire = false;
   actor.intent.sub = true;
   actor.intent.squid = false;
   brain.bombCd = minInterval;
@@ -1348,6 +1371,101 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
  * - Adds vertical pitch micro-nod ("視点を縦に振ると綺麗に塗れます" - MatchGuyのスプラ塾) when multi-sampling on sparse-droplet weapons.
  * - Smoothly biases yaw sweep toward unpainted flanks and damps sweep jitter during weapon post-shot lock.
  */
+
+function probeUphillTerrainSlope(G, actor, yaw) {
+  const gh = G?.level?.groundHeight;
+  const pos = actor?.pos;
+  if (typeof gh !== 'function' || !pos || !Number.isFinite(yaw)) return 0;
+  const sy = Math.sin(yaw);
+  const cy = Math.cos(yaw);
+  const baseY = pos.y;
+  const STEP = 0.8;
+  // Probe 4 consecutive walkable steps ahead so continuous ramps/stairs are detected
+  // while sheer box walls, thin barriers, and flat raised ledges are rejected.
+  let prevY = baseY;
+  const ys = [baseY, 0, 0, 0, 0];
+  const valid = [true, false, false, false, false];
+  for (let i = 1; i <= 4; i++) {
+    const d = STEP * i;
+    const y = gh.call(G.level, pos.x + sy * d, pos.z + cy * d, prevY + 0.90);
+    if (!Number.isFinite(y)) break;
+    ys[i] = y;
+    valid[i] = true;
+    prevY = y;
+  }
+  let runStart = -1;
+  let best = 0;
+  for (let i = 1; i <= 4; i++) {
+    const dy = valid[i] && valid[i - 1] ? ys[i] - ys[i - 1] : -1;
+    const isWalkableRise = dy > 0.06 && dy < 0.78;
+    if (isWalkableRise) {
+      if (runStart < 0) runStart = i - 1;
+      const steps = i - runStart;
+      if (steps >= 2) {
+        const slope = Math.atan2(ys[i] - ys[runStart], steps * STEP);
+        if (slope > best) best = slope;
+      }
+    } else {
+      runStart = -1;
+    }
+  }
+  return best;
+}
+
+/**
+ * Ensures non-combat bots look upward when climbing a wall or ascending a slope/ramp
+ * across all non-fight modes (paint, refill transit, retreat swim, and squid climbing).
+ * Never alters active combat aim, foot-paint escape, flank shots, or dry-ground refill puddle shots.
+ */
+export function botClimbSlopePitch(brain, G, actor, wantYaw, wantPitch, move = null) {
+  if (!actor || !Number.isFinite(wantPitch)) return wantPitch;
+  if (brain?.mode === 'fight' || brain?._footPaint) return wantPitch;
+  if (brain?.mode === 'refill' && actor.intent?.fire) return wantPitch;
+  if (actor.climbing) {
+    return Math.max(wantPitch, 0.62);
+  }
+  if (actor.grounded === false) return wantPitch;
+  if (brain?._turfFlankEmitT != null && brain._turfFlankEmitT === brain.t) return wantPitch;
+  let probeYaw = wantYaw;
+  if (move && Number.isFinite(move.x) && Number.isFinite(move.z) && (move.x * move.x + move.z * move.z) > 0.04) {
+    probeYaw = Math.atan2(move.x, move.z);
+  } else if (actor.vel && Number.isFinite(actor.vel.x) && Number.isFinite(actor.vel.z) && (actor.vel.x * actor.vel.x + actor.vel.z * actor.vel.z) > 0.25) {
+    probeYaw = Math.atan2(actor.vel.x, actor.vel.z);
+  }
+  let upSlope = probeUphillTerrainSlope(G, actor, probeYaw);
+  if (actor.vel && Number.isFinite(actor.vel.y) && actor.vel.y > 0.35) {
+    const hs = Math.hypot(actor.vel.x || 0, actor.vel.z || 0);
+    if (hs > 0.5) {
+      const vs = Math.atan2(actor.vel.y, hs);
+      if (vs > upSlope) upSlope = vs;
+    }
+  }
+  const nav = G?.nav;
+  if (nav?.nodes && actor.pos && brain?.path && brain.pi < brain.path.length) {
+    let targetNode = nav.nodes[brain.path[brain.pi]];
+    if (targetNode) {
+      let hd = Math.hypot(targetNode.x - actor.pos.x, targetNode.z - actor.pos.z);
+      if (hd <= 0.75 && brain.pi + 1 < brain.path.length) {
+        const nextNode = nav.nodes[brain.path[brain.pi + 1]];
+        if (nextNode) {
+          targetNode = nextNode;
+          hd = Math.hypot(targetNode.x - actor.pos.x, targetNode.z - actor.pos.z);
+        }
+      }
+      const dy = targetNode.y - actor.pos.y;
+      if (dy > 0.18 && dy < 8.0 && hd < 14) {
+        const ns = Math.atan2(dy, Math.max(hd, 1.5));
+        if (ns > upSlope) upSlope = ns;
+      }
+    }
+  }
+  if (upSlope > 0.10) {
+    const targetUp = clampVal(upSlope * 0.92, 0.08, 0.65);
+    return Math.max(wantPitch, targetUp);
+  }
+  return wantPitch;
+}
+
 export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWantYaw, currentWantPitch) {
   if (brain?._disableTurfPaintPatch || actor?._disableTurfPaintPatch) {
     const out = brain._turfAimOut || (brain._turfAimOut = { yaw: 0, pitch: 0 });
@@ -1370,40 +1488,53 @@ export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWan
     pitch = profile.pitch;
   }
 
-  // 2. Terrain slope compensation when following a multi-node stage path
+  // 2. Wall-climb & terrain slope compensation (nav waypoint + live groundHeight ramp probe)
   let highGroundDrop = false;
-  const nav = G?.nav;
-  if (nav?.nodes && actor?.pos && brain.path && brain.pi < brain.path.length) {
-    let targetNode = nav.nodes[brain.path[brain.pi]];
-    if (targetNode) {
-      let hd = Math.hypot(targetNode.x - actor.pos.x, targetNode.z - actor.pos.z);
-      if (hd <= 0.75 && brain.pi + 1 < brain.path.length) {
-        const nextNode = nav.nodes[brain.path[brain.pi + 1]];
-        if (nextNode) {
-          targetNode = nextNode;
-          hd = Math.hypot(targetNode.x - actor.pos.x, targetNode.z - actor.pos.z);
+  if (actor?.climbing) {
+    pitch = Math.max(pitch, 0.62);
+  } else {
+    let navUpSlope = 0;
+    const nav = G?.nav;
+    if (nav?.nodes && actor?.pos && brain.path && brain.pi < brain.path.length) {
+      let targetNode = nav.nodes[brain.path[brain.pi]];
+      if (targetNode) {
+        let hd = Math.hypot(targetNode.x - actor.pos.x, targetNode.z - actor.pos.z);
+        if (hd <= 0.75 && brain.pi + 1 < brain.path.length) {
+          const nextNode = nav.nodes[brain.path[brain.pi + 1]];
+          if (nextNode) {
+            targetNode = nextNode;
+            hd = Math.hypot(targetNode.x - actor.pos.x, targetNode.z - actor.pos.z);
+          }
+        }
+        const dy = targetNode.y - actor.pos.y;
+        if (dy > 0.15 && dy < 8.0 && hd < 14) {
+          navUpSlope = Math.atan2(dy, Math.max(hd, 1.5));
+        } else if (hd > 0.75 && hd < 14 && dy < -0.15 && dy > -3.6) {
+          const slopeAngle = Math.atan2(dy, Math.max(hd, 1.8));
+          pitch = clampVal(pitch + slopeAngle * 0.60, -0.45, 0.42);
+        } else if (
+          (dy <= -3.6 && hd < 18) ||
+          (dy <= -1.6 && hd < 18 && cache?.multiActive && cache.nearN === 0)
+        ) {
+          const dropPitch = clampVal(Math.atan2(dy, Math.max(hd, 2.5)) * 0.55, -0.38, -0.08);
+          if (pitch > dropPitch) {
+            pitch = dropPitch;
+            highGroundDrop = true;
+          }
         }
       }
-      const dy = targetNode.y - actor.pos.y;
-      if (hd > 0.75 && hd < 14 && Math.abs(dy) > 0.15 && Math.abs(dy) < 3.6) {
-        const slopeAngle = Math.atan2(dy, Math.max(hd, 1.8));
-        pitch = clampVal(pitch + slopeAngle * 0.60, -0.45, 0.42);
-      } else if (
-        (dy <= -3.6 && hd < 18) ||
-        (dy <= -1.6 && hd < 18 && cache?.multiActive && cache.nearN === 0)
-      ) {
-        const dropPitch = clampVal(Math.atan2(dy, Math.max(hd, 2.5)) * 0.55, -0.38, -0.08);
-        if (pitch > dropPitch) {
-          pitch = dropPitch;
-          highGroundDrop = true;
-        }
-      }
+    }
+    const terrainUpSlope = probeUphillTerrainSlope(G, actor, baseYaw);
+    const upSlope = Math.max(navUpSlope, terrainUpSlope);
+    if (upSlope > 0.08) {
+      pitch = clampVal(Math.max(pitch + upSlope * 0.95, upSlope * 0.75), -0.45, 0.65);
     }
   }
   brain._turfHighGroundDrop = highGroundDrop;
 
   // 3. Intermediate droplet hole-filling pitch micro-wave (disabled for blaster/charger/splatling per Role 2/3/6)
   if (
+    !actor?.climbing &&
     cache?.multiActive &&
     cache.nearOwn < 0.78 &&
     (rawFamily === 'shooter' || rawFamily === 'dualies' || rawFamily === 'stringer')
@@ -1412,7 +1543,8 @@ export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWan
     const waveAmp = Number.isFinite(profile.pitchWaveAmp) ? profile.pitchWaveAmp : 0.038;
     if (waveAmp > 0) {
       const minPitch = profile.isLongHorizontal ? Math.max(-0.42, profile.pitch - 0.012) : -0.42;
-      pitch = clampVal(pitch + Math.sin(sweepVal * 1.65) * waveAmp, minPitch, 0.35);
+      const maxPitch = Math.max(0.35, pitch + waveAmp);
+      pitch = clampVal(pitch + Math.sin(sweepVal * 1.65) * waveAmp, minPitch, maxPitch);
     }
   }
 
@@ -1442,39 +1574,65 @@ export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWan
       const _isTargetStringer = _sId === 's3-stringer-short' || _sId === 's3-stringer-explosion';
       const _isPencilRounds = _sId === 's3-charger-pencil' && (wr?.catalogState?.rounds || 0) > 0;
       const lockDamp = (wr && rawFamily !== 'blaster' && (wr.s3ReleaseHold || (wr.catalogState?.pending && !_isTargetStringer) || (wr.cooldown > 0.14 && (slosherDamp || (rawFamily === 'charger' && !_isPencilRounds))))) ? 0.35 : 1.0;
-      const effAmp = sweepAmp * lockDamp;
-      let leftLim = -effAmp;
-      let rightLim = effAmp;
+      // Wider same-period paint swing only while no enemy is around, so the
+      // opening shot of a fight does not start from the wide end of the swing.
+      const widen = Number.isFinite(profile.sweepWiden) && profile.sweepWiden > 0 && !brain.target && !((brain._s3Alert || 0) > 0)
+        ? profile.sweepWiden
+        : 1;
+      const baseAmp = sweepAmp * lockDamp;
+      const effAmp = baseAmp * widen;
+      let baseLeft = -baseAmp;
+      let baseRight = baseAmp;
+      let outLeft = -effAmp;
+      let outRight = effAmp;
       if (cache.shapeActiveCount >= 4) {
-        leftLim = -effAmp;
-        rightLim = effAmp;
+        baseLeft = -baseAmp;
+        baseRight = baseAmp;
+        outLeft = -effAmp;
+        outRight = effAmp;
       } else if (cache.shapeActiveCount > 0) {
-        leftLim = clampVal(cache.shapeLeftOff, -effAmp, effAmp);
-        rightLim = clampVal(cache.shapeRightOff, -effAmp, effAmp);
-        if (rightLim - leftLim < 0.16) {
-          const mid = (leftLim + rightLim) * 0.5;
-          leftLim = clampVal(mid - 0.08, -effAmp, effAmp);
-          rightLim = clampVal(mid + 0.08, -effAmp, effAmp);
+        baseLeft = clampVal(cache.shapeLeftOff, -baseAmp, baseAmp);
+        baseRight = clampVal(cache.shapeRightOff, -baseAmp, baseAmp);
+        if (baseRight - baseLeft < 0.16) {
+          const mid = (baseLeft + baseRight) * 0.5;
+          baseLeft = clampVal(mid - 0.08, -baseAmp, baseAmp);
+          baseRight = clampVal(mid + 0.08, -baseAmp, baseAmp);
+        }
+        if (widen === 1) {
+          outLeft = baseLeft;
+          outRight = baseRight;
+        } else {
+          // Place the widened output window using the unclipped detected sector
+          // within [-effAmp, effAmp] so narrower-base weapons (e.g. Aerospray MG)
+          // still reach outer unpainted sector centers when widened.
+          const rawLeft = clampVal(cache.shapeLeftOff, -effAmp, effAmp);
+          const rawRight = clampVal(cache.shapeRightOff, -effAmp, effAmp);
+          const rawMid = (rawLeft + rawRight) * 0.5;
+          const outHalf = Math.max(rawRight - rawLeft, 0.16) * 0.5 * widen;
+          outLeft = clampVal(rawMid - outHalf, -effAmp, effAmp);
+          outRight = clampVal(rawMid + outHalf, -effAmp, effAmp);
         }
       } else {
         // All 5 sectors painted: smoothly recenter to 0
-        leftLim = 0;
-        rightLim = 0;
+        baseLeft = 0;
+        baseRight = 0;
+        outLeft = 0;
+        outRight = 0;
       }
       let off = Number.isFinite(brain._shapeYawOff) ? brain._shapeYawOff : 0;
       let dir = brain._shapeSweepDir === -1 ? -1 : 1;
-      if (leftLim === rightLim) {
-        off += (leftLim - off) * 0.25;
+      if (baseLeft === baseRight) {
+        off += (baseLeft - off) * 0.25;
       } else {
         // Modulate angular scan speed by local unpainted need (faster across painted gaps, slower over dense unpainted)
         const sn = cache.sectorNeed;
-        const normPos = effAmp > 1e-4 ? clampVal((off / effAmp) * 2 + 2, 0, 4) : 2;
+        const normPos = baseAmp > 1e-4 ? clampVal((off / baseAmp) * 2 + 2, 0, 4) : 2;
         const localNeed = sn ? sn[Math.round(normPos)] : 0.5;
         const baseStep = (Number.isFinite(profile.sweepRate) ? profile.sweepRate : 1.85) * (1 / 60);
         const step = baseStep * (1.35 - 0.65 * clampVal(localNeed, 0, 1)) * (lockDamp < 1 ? 0.5 : 1.0);
         off += dir * step;
-        if (off >= rightLim) { off = rightLim; dir = -1; }
-        else if (off <= leftLim) { off = leftLim; dir = 1; }
+        if (off >= baseRight) { off = baseRight; dir = -1; }
+        else if (off <= baseLeft) { off = baseLeft; dir = 1; }
       }
       brain._shapeYawOff = off;
       brain._shapeSweepDir = dir;
@@ -1483,7 +1641,17 @@ export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWan
         yaw = baseYaw + Math.sin(brain.sweep) * effAmp + smoothBias;
       } else {
         brain._shapeStepped = true;
-        yaw = baseYaw + off + smoothBias * 0.35;
+        let wideOff = off;
+        if (widen !== 1) {
+          const baseSpan = baseRight - baseLeft;
+          if (baseSpan > 1e-6) {
+            const frac = clampVal((off - baseLeft) / baseSpan, 0, 1);
+            wideOff = outLeft + frac * (outRight - outLeft);
+          } else {
+            wideOff = clampVal(off * widen, -effAmp, effAmp);
+          }
+        }
+        yaw = baseYaw + wideOff + smoothBias * 0.35;
       }
     }
   }
@@ -1537,7 +1705,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
   if (!brain || !actor) return null;
   const it = actor.intent;
   if (!it) return null;
-  if (actor.alive === false || !specialAllowsMain(actor) || actor.superJumpState || actor.climbing) {
+  if (actor.alive === false || !specialAllowsMain(actor) || actor.superJumpState || actor.s3?.squidSpawn || actor.climbing) {
     brain._coolerPickupPending = false;
     // p4fix F-m2-2 (review p4-pre-m2): _turfHoldKid is fully recomputed on
     // every normal paint tick, so drop any stale value here unconditionally.
@@ -1616,6 +1784,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
     actor.grounded === true && actor.groundTeam === 0 && !actor.ground?.grate &&
     !G?.level?.blocks?.[actor.ground?.block]?.rail && !it.jump &&
     inkFrac >= botRefillThresholds(actor.weapon, rawFamily).enterFrac;
+  _paintCtx.playerPhysics = options?.playerPhysics ?? null;
   _paintCtx.dryRefillReady = _paintCtx.dryRefillBand &&
     actor.lastFire >= Math.max(actor.weapon?.inkRecoverStop || 0, actor.s3?.inkRecoverStop || 0);
 
@@ -1764,6 +1933,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
         (timeLeft >= 2.2 && (subId === 'burst' || subId === 'curling' || subId === 'fizzy' || subId === 'suction' || subId === 'autobomb')) ||
         (timeLeft >= 1.5 && (subId === 'bomb' || subId === 'torpedo')))
     ) {
+      it.fire = false;
       it.sub = true;
       it.squid = false;
       brain.bombCd = 4.5;
@@ -1787,6 +1957,7 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
       (typeof brain._pathRemaining === 'function' ? brain._pathRemaining() : 0) >= 10.0
     ) {
       it.special = false;
+      it.fire = false;
       it.sub = true;
       it.squid = false;
       brain.bombCd = 6.0;
@@ -2431,7 +2602,28 @@ export function botApplyRefillPuddle(brain, G, actor, dt, family, inkFrac, wantP
     return wantPitch;
   }
 
-  if (!(remaining < 1.5)) {
+  const minInk = botRefillPuddleMinInkFrac(actor.weapon, rawFamily);
+  if (actor.groundTeam === 2 && safeInk < minInk) {
+    brain._puddleHold = 0;
+    if (!(brain.path && brain.pi < brain.path.length) || remaining < 1.5) {
+      brain.repath = Math.min(Number.isFinite(brain.repath) ? brain.repath : 0.25, 0.25);
+    }
+    it.fire = false;
+    return wantPitch;
+  }
+  const hasFiniteTEarly = Number.isFinite(brain.t);
+  const lastShotTEarly = Number.isFinite(brain._puddleLastShotT) ? brain._puddleLastShotT : -9;
+  const waitingLandEarly = hasFiniteTEarly && brain.t > lastShotTEarly && (brain.t - lastShotTEarly) < REFILL_PUDDLE_WAIT_SEC;
+  const enemyInkFarPuddle = Boolean(
+    actor.groundTeam === 2 &&
+    !actor.ground?.grate &&
+    actor.grounded !== false &&
+    remaining >= 1.5 &&
+    safeInk >= minInk &&
+    (brain._puddleAttempts || 0) < REFILL_PUDDLE_MAX_ATTEMPTS &&
+    (!waitingLandEarly || (brain._puddleAttempts || 0) > 0)
+  );
+  if (!(remaining < 1.5) && !enemyInkFarPuddle) {
     brain._puddleHold = 0;
     return wantPitch;
   }
@@ -2440,6 +2632,7 @@ export function botApplyRefillPuddle(brain, G, actor, dt, family, inkFrac, wantP
     actor.alive === false ||
     actor.s3?.squidSpawn ||
     actor.grounded === false ||
+    actor.ground?.grate ||
     actor.climbing ||
     actor.superJumpState ||
     !specialAllowsMain(actor) ||
@@ -2452,8 +2645,9 @@ export function botApplyRefillPuddle(brain, G, actor, dt, family, inkFrac, wantP
     it.fire = false;
     return wantPitch;
   }
-
-  const minInk = botRefillPuddleMinInkFrac(actor.weapon, rawFamily);
+  if (enemyInkFarPuddle && move && typeof move.set === 'function') {
+    move.set(0, 0, 0);
+  }
   const aimedDown = !Number.isFinite(brain.aimPitch) || brain.aimPitch <= -0.65;
   const cd = Number.isFinite(wr?.cooldown) ? wr.cooldown : 0;
   const prevFire = !!actor._prevIntent?.fire;
@@ -2547,4 +2741,208 @@ export function botApplyRefillPuddle(brain, G, actor, dt, family, inkFrac, wantP
     it.fire = false;
   }
   return -1.0;
+}
+
+const _footPaintAimOut = { wantYaw: 0, wantPitch: 0 };
+
+export function botApplyFootPaint(brain, a, it, dt, family, brella, inkFrac, enemyVisible, move, wantMove, wantYaw, wantPitch, readyPress) {
+  if (!brain || !a || !it) return null;
+  const prevFootPaint = !!brain._footPaint;
+  brain._footPaintCooldown = Math.max(0, (brain._footPaintCooldown || 0) - dt);
+  brain._footPaint = false;
+
+  const runner = a.weaponRunner;
+  const cs = runner?.catalogState;
+  const subCommitted = !!(
+    it.sub ||
+    brain._bombAim ||
+    brain._releaseBomb ||
+    brain._coverBomb ||
+    runner?.aimingSub ||
+    runner?.s3SubReady?.pending
+  );
+  const hasRounds = (cs?.rounds || 0) > 0;
+  // Never hijack an already-committed charge, stream, paid release, pending swing,
+  // or melee started outside foot-clearing; allow our own foot-paint tap/spin-up to finish.
+  const externalWeaponBusy = !prevFootPaint && !!(
+    runner?.charging ||
+    runner?.streaming ||
+    (runner?.s3ReleaseHold || 0) > 0 ||
+    cs?.pending ||
+    cs?.melee
+  );
+
+  const commonFootGuards = !!(
+    a.grounded &&
+    a.groundTeam === 2 &&
+    !a.ground?.grate &&
+    !a.specialActive &&
+    !a.superJumpState &&
+    !a.s3?.squidSpawn &&
+    !a.climbing &&
+    !subCommitted &&
+    !hasRounds &&
+    !externalWeaponBusy
+  );
+  const isRetreatEscape = !!(
+    commonFootGuards &&
+    brain.mode === 'retreat' &&
+    !runner?.rolling &&
+    !a._s3BotFormIntentBypass &&
+    inkFrac >= botRefillPuddleMinInkFrac(a.weapon, botRawWeaponFamily(a.weapon, family))
+  );
+  const canClearFeet = !!(
+    isRetreatEscape ||
+    (commonFootGuards &&
+      brain.mode !== 'retreat' &&
+      brain.mode !== 'refill' &&
+      !enemyVisible &&
+      inkFrac > 0.18)
+  );
+
+  if (!canClearFeet) {
+    brain._footPaintTime = 0;
+    return null;
+  }
+  if (brain._footPaintCooldown > 0) return null;
+
+  brain._footPaintTime = (brain._footPaintTime || 0) + dt;
+  const maxFootPaintTime = isRetreatEscape ? 0.55 : 1.5;
+  if (brain._footPaintTime > maxFootPaintTime) {
+    brain._footPaintTime = 0;
+    brain._footPaintCooldown = isRetreatEscape ? 1.2 : 2;
+    if (isRetreatEscape && runner?.charging) it.fire = false;
+    return null;
+  }
+
+  brain._footPaint = true;
+  it.squid = false;
+  it.sub = false;
+  it.special = false;
+  const aimedDown = brain.aimPitch < -0.25;
+  const inReleaseOrSwing = (runner?.s3ReleaseHold || 0) > 0 || !!cs?.pending || !!cs?.melee;
+  const canReadyPress = () => (typeof readyPress === 'function' ? readyPress(a) : false);
+  if (!aimedDown) {
+    it.fire = !!runner?.charging;
+  } else if (family === 'splatling') {
+    it.fire = !runner?.streaming && !inReleaseOrSwing && !(runner?.charging && runner.charge >= 0.45);
+  } else if (family === 'charger' || family === 'stringer' || family === 'splatana') {
+    it.fire = (runner?.charging || inReleaseOrSwing) ? false : canReadyPress();
+  } else if (family === 'roller') {
+    const w = a.weapon;
+    const isBrush = w?.catalogRecord?.family === 'brush';
+    const inkbrushNoOpRoll = isBrush && w?.catalogRecord?.parameters?.WeaponRollParam?.NoOpInkEffect === true;
+    const rollHoldBroken = !!cs?.rollHoldBroken || (!!runner?.s3RollerAttack?.rollHoldBroken && !runner.s3RollerAttack.released);
+    if (isBrush && !inkbrushNoOpRoll) {
+      it.fire = canReadyPress();
+    } else {
+      it.fire = (wantMove && !rollHoldBroken) ? true : canReadyPress();
+    }
+  } else {
+    it.fire = !brella || canReadyPress();
+  }
+
+  _footPaintAimOut.wantYaw = (wantMove && move && Number.isFinite(move.x) && Number.isFinite(move.z))
+    ? Math.atan2(move.x, move.z)
+    : (Number.isFinite(a.yaw) ? a.yaw : wantYaw);
+  _footPaintAimOut.wantPitch = isRetreatEscape ? -0.58 : -0.42;
+  return _footPaintAimOut;
+}
+
+const _dualiesFrom = { x: 0, y: 0, z: 0 };
+const _dualiesTo = { x: 0, y: 0, z: 0 };
+
+function scoreDualiesSlideSide(brain, G, a, sx, sz, slideDist) {
+  const ax = a.pos.x, ay = a.pos.y, az = a.pos.z;
+  // Reject any side that drops into water/abyss along the slide + slip path.
+  if (typeof brain._wet === 'function') {
+    const s1 = slideDist * 0.35, s2 = slideDist * 0.65, s3 = slideDist, s4 = slideDist + 0.6;
+    if (brain._wet(ax + sx * s1, az + sz * s1, ay) ||
+        brain._wet(ax + sx * s2, az + sz * s2, ay) ||
+        brain._wet(ax + sx * s3, az + sz * s3, ay) ||
+        brain._wet(ax + sx * s4, az + sz * s4, ay)) return 0;
+  } else if (typeof brain._nearWater === 'function' && brain._nearWater(a, 3.2)) {
+    return 0;
+  }
+  // Prefer a side with clear wall travel so rolls do not burn ink into an adjacent wall.
+  if (typeof G?.physics?.los === 'function') {
+    _dualiesFrom.x = ax; _dualiesFrom.y = ay + 0.55; _dualiesFrom.z = az;
+    const fullCheck = Math.min(slideDist, Math.max(2.0, slideDist * 0.75));
+    _dualiesTo.x = ax + sx * fullCheck; _dualiesTo.y = ay + 0.55; _dualiesTo.z = az + sz * fullCheck;
+    if (G.physics.los(_dualiesFrom, _dualiesTo)) return 2;
+    const minCheck = Math.min(1.6, slideDist * 0.45);
+    _dualiesTo.x = ax + sx * minCheck; _dualiesTo.z = az + sz * minCheck;
+    return G.physics.los(_dualiesFrom, _dualiesTo) ? 1 : 0;
+  }
+  return 2;
+}
+
+/**
+ * Dualies combat dodge-roll, turret maintenance/exit, and reactive chain roll:
+ * - Preserves #2143 dualiesRollAvailable() runner budget and LOCK_NO_MOVE_SMOOTHING snap.
+ * - Evaluates left/right slide paths for drops and wall clearance instead of rolling blindly.
+ * - Holds post-roll turret stance (zero move) when safely firing at a visible in-range target,
+ *   and exits immediately on danger (fresh damage, low HP, point-blank rush, lost sight, or cap).
+ * - Uses remaining rolls for a reactive chain dodge when taking fire during turret stance.
+ */
+export function botApplyDualiesCombat(brain, G, a, dt, move, it, dx, dz, dist, range, enemyVisible, inkFrac) {
+  if (!brain || !a || !move || !it) return;
+  const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : (1 / 60);
+  if ((brain._dualiesChainCd || 0) > 0) brain._dualiesChainCd = Math.max(0, brain._dualiesChainCd - safeDt);
+
+  const wr = a.weaponRunner;
+  const rec = a.weapon?.catalogRecord;
+  const cs = rec?.family === 'dualies' && wr?.catalogState?.id === rec.id ? wr.catalogState : null;
+  const inRoll = cs ? !!cs.roll : !!wr?.dodge;
+  const inTurret = cs ? catalogDualiesTurret(cs) : (!!wr?.s3Turret || (wr?.lockT || 0) > 1e-6);
+  const lockRemaining = cs ? (cs.turret || 0) : (wr?.lockT || 0);
+
+  if (!inTurret || inRoll) brain._dualiesTurretHoldT = 0;
+
+  const rollAvail = dualiesRollAvailable(a);
+  const canNormalRoll = it.fire && brain.dodgeCd <= 0 && a.grounded && rollAvail &&
+    (a.lastDamage < 0.3 || dist < 5.5) && Math.random() < botFrameChance(0.08, safeDt);
+  const canChainRoll = it.fire && a.grounded && inTurret && rollAvail &&
+    a.lastDamage < 0.25 && inkFrac > 0.20 && (brain._dualiesChainCd || 0) <= 0 &&
+    Math.random() < botFrameChance(0.25, safeDt);
+
+  if (canNormalRoll || canChainRoll) {
+    const rawSlideDist = rec?.family === 'dualies'
+      ? catalogDualiesSlideDistance(rec, a.grounded !== false)
+      : (Number.isFinite(a.weapon?.rollDist) ? a.weapon.rollDist : 3.5);
+    const slideDist = Math.max(2.0, rawSlideDist);
+    const _dnx = dx / Math.max(dist, 0.01), _dnz = dz / Math.max(dist, 0.01);
+    const pref = Math.random() < 0.5 ? -1 : 1;
+    const sA = scoreDualiesSlideSide(brain, G, a, -_dnz * pref, _dnx * pref, slideDist);
+    const sB = scoreDualiesSlideSide(brain, G, a, _dnz * pref, -_dnx * pref, slideDist);
+    const chosen = sA >= sB ? (sA > 0 ? pref : 0) : (sB > 0 ? -pref : 0);
+    if (chosen !== 0) {
+      move.set(-_dnz * chosen, 0, _dnx * chosen);
+      it.jump = true;
+      setCombatLock(brain, LOCK_NO_MOVE_SMOOTHING);
+      brain.dodgeCd = 1.4 + Math.random() * 1.6;
+      brain._dualiesChainCd = 0.25;
+      brain._dualiesTurretHoldT = 0;
+      brain._dualiesRollStartT = Number.isFinite(brain.t) ? brain.t : 0;
+      return;
+    }
+  }
+
+  // Post-roll turret maintenance when safe; leave move untouched to exit on danger.
+  if (inTurret && !inRoll && a.grounded) {
+    const hpFrac = (a.hp ?? 100) / (a.maxHp || 100);
+    const sinceRoll = Number.isFinite(brain.t) && Number.isFinite(brain._dualiesRollStartT) ? (brain.t - brain._dualiesRollStartT) : Infinity;
+    const freshHit = a.lastDamage < 0.30 && a.lastDamage < sinceRoll - 1e-4;
+    const danger = freshHit || hpFrac < 0.55 || dist < 3.5;
+    const canShootTarget = it.fire && !it.squid && !it.sub && !it.special &&
+      enemyVisible && dist <= range * 1.08 && inkFrac > 0.14;
+    if (canShootTarget && !danger && (brain._dualiesTurretHoldT || 0) < 1.0) {
+      if (lockRemaining <= 1e-6) {
+        brain._dualiesTurretHoldT = (brain._dualiesTurretHoldT || 0) + safeDt;
+      }
+      move.set(0, 0, 0);
+      setCombatLock(brain, LOCK_NO_ANTIJITTER);
+      setCombatLock(brain, LOCK_NO_MOVE_SMOOTHING);
+    }
+  }
 }

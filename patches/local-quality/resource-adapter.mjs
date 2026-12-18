@@ -72,15 +72,15 @@ export function adaptResourceSource(rel, code, replace) {
     const cbs = "      for (const cb of job.cbs) { try { cb(cv ? copyCanvas(cv) : null); } catch (e) { console.error('[showcase] portrait cb', e); } }";
     patch(cbs, cbs + '\n      const retained = cv && cachePortrait(this, job.key, cv, !!G.game?.mobile?.touch, cacheEpoch);\n      if (cv && !retained) releasePortrait(cv);', 'release uncached source after independent UI copies');
     patch("    const c = new this.CharacterClass({ color: col.clone(), weapon: req.weapon || 'shooter', style: { ...req.style }, name: 'portrait', isLocal: false });\n    const a = this._anim();\n    c.setDance(kind === 'body' ? 'lobby_pose' : 'menu_idle');\n    this.scene.add(c.root);\n    for (let i = 0; i < 14; i++) { a.time = i / 30; c.update(1 / 30, a); }",
-      "    const c = this._portraitActiveCharacter || new this.CharacterClass({ color: col.clone(), weapon: req.weapon || 'shooter', style: { ...req.style }, name: 'portrait', isLocal: false });\n    const pooled = c === this._portraitCharacter;\n    const a = this._anim();\n    if (!pooled) c.setDance(kind === 'body' ? 'lobby_pose' : 'menu_idle');\n    this.scene.add(c.root);\n    if (!pooled) for (let i = 0; i < 14; i++) { a.time = i / 30; c.update(1 / 30, a); }", 'reuse prepared portrait character');
+      "    const c = this._portraitActiveCharacter || new this.CharacterClass({ color: col.clone(), weapon: req.weapon || 'shooter', style: { ...req.style }, name: 'portrait', isLocal: false });\n    const pooled = c === this._portraitActiveCharacter;\n    const a = this._anim();\n    if (!pooled) c.setDance(kind === 'body' ? 'lobby_pose' : 'menu_idle');\n    this.scene.add(c.root);\n    if (!pooled) for (let i = 0; i < 14; i++) { a.time = i / 30; c.update(1 / 30, a); }", 'reuse prepared portrait character');
     patch('    this.scene.remove(c.root); c.dispose?.();', '    this.scene.remove(c.root); if (!pooled) c.dispose?.();', 'retain portrait character pool');
     patch("      const c = (this._warmChar = new this.CharacterClass({ color: this.color.clone(), weapon: 'shooter', style: this._profileStyle(), name: 'warm', isLocal: false }));",
       "      const c = (this._warmChar = new this.CharacterClass({ color: this.color.clone(), weapon: 'shooter', style: this._profileStyle(), name: 'portrait', isLocal: false }));", 'seed native portrait pool');
     patch('        if (this._warmChar) { this.scene.remove(this._warmChar.root); this._warmChar.dispose?.(); this._warmChar = null; }',
       '        if (this._warmChar) { this.scene.remove(this._warmChar.root); this._portraitCharacter = this._warmChar; this._warmChar = null; this._portraitCharacter.preparePortraitReuse?.(); }', 'retain warmed portrait character');
-    code += "\nShowcase.prototype._createPortraitCharacter = function _createPortraitCharacter() {\n" +
+    code += "\nShowcase.prototype._createPortraitCharacter = function _createPortraitCharacter(style = this._profileStyle()) {\n" +
       "  if (typeof this.CharacterClass !== 'function') return null;\n" +
-      "  const c = new this.CharacterClass({ color: this.color.clone(), weapon: 'shooter', style: this._profileStyle(), name: 'portrait', isLocal: false });\n" +
+      "  const c = new this.CharacterClass({ color: this.color.clone(), weapon: 'shooter', style, name: 'portrait', isLocal: false });\n" +
       "  c.preparePortraitReuse?.();\n" +
       "  return c;\n" +
       "};\n";
@@ -107,7 +107,7 @@ export function adaptResourceSource(rel, code, replace) {
     patch('    if (!this._reflRT) {', size + '\n    if (!reflectionDue(this, q, w, h, scale)) return;\n    if (!this._reflRT) {', 'reflection cadence');
     patch("    if (q !== 'ultra') {", '    if (!q.reflectionActors) {', 'effective actor reflection');
     patch('      renderer.render(scene, rc);', `      renderer.render(scene, rc);
-      if(G.level?.native&&typeof location!=='undefined'&&new URLSearchParams(location.search).get('nativePerfExperiment')?.split(',').includes('framebuffer')===true){
+      if(G.level?.native){
         this._nativeReflectionRenderCount=(this._nativeReflectionRenderCount||0)+1;
         if(discardNativeReflectionDepth(renderer,rt,U.uReflTex.value))this._nativeReflectionDiscardCount=(this._nativeReflectionDiscardCount||0)+1;
       }`, 'last-use reflection depth discard experiment');
@@ -151,8 +151,7 @@ export function adaptResourceSource(rel, code, replace) {
 {
  const renderNativeShadow = ShadowCache.prototype._render;
  ShadowCache.prototype._render = function(sm, lights, scene, camera) {
-   if(!G.level?.native || scene!==G.scene || sm.type!==THREE.PCFShadowMap ||
-      new URLSearchParams(globalThis.location?.search || '').get('nativePerfExperiment')?.split(',').includes('framebuffer')!==true)
+   if(!G.level?.native || scene!==G.scene || sm.type!==THREE.PCFShadowMap)
      return renderNativeShadow.call(this,sm,lights,scene,camera);
    const renderer=this.renderer,previous=renderer._iwNativeShadowColorDiscard;
    renderer._iwNativeShadowColorDiscard=true;

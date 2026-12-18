@@ -22,12 +22,12 @@ export function adaptBotEdgeGuard(rel, code, once) {
   code = once(code,
     '    const px = a.pos.x, py = a.pos.y, pz = a.pos.z;\n    const bad = (ux, uz) => this._wet(px + ux * 0.45, pz + uz * 0.45, py) || this._wet(px + ux * look, pz + uz * look, py);\n',
     '    const px = a.pos.x, py = a.pos.y, pz = a.pos.z;\n' +
-    '    const clear = this._edgeClear || (this._edgeClear = { ok: false, t: 0, x: 0, y: 0, z: 0, dx: 0, dz: 0, look: 0, path: null, pi: -1 });   // one per bot\n' +
+    '    const clear = this._edgeClear || (this._edgeClear = { ok: false, t: 0, x: 0, y: 0, z: 0, dx: 0, dz: 0, look: 0, path: null, pi: -1, side: 0, sideT: -1 });   // one per bot\n' +
     '    if (edgeClearReusable(clear, this.t, px, py, pz, dx, dz, look, this.path, this.pi)) return;\n',
     'bot edge guard reuse');
   code = once(code,
     '    if (!bad(dx, dz)) return;\n',
-    '    if (!this._wet(px + dx * 0.45, pz + dz * 0.45, py) && !this._wet(px + dx * look, pz + dz * look, py)) { clear.ok = true; clear.t = this.t; clear.x = px; clear.y = py; clear.z = pz; clear.dx = dx; clear.dz = dz; clear.look = look; clear.path = this.path; clear.pi = this.pi; return; }\n' +
+    '    if (!this._wet(px + dx * 0.45, pz + dz * 0.45, py) && !this._wet(px + dx * look, pz + dz * look, py)) { clear.ok = true; clear.t = this.t; clear.x = px; clear.y = py; clear.z = pz; clear.dx = dx; clear.dz = dz; clear.look = look; clear.path = this.path; clear.pi = this.pi; clear.side = 0; return; }\n' +
     '    clear.ok = false;\n',
     'bot edge guard remember');
   code = once(code,
@@ -36,19 +36,21 @@ export function adaptBotEdgeGuard(rel, code, once) {
     '      if (!bad(nx, nz)) { mv.set(nx * m, 0, nz * m); return; }\n' +
     '    }\n',
     '    const _egCos0 = Math.cos(0.8), _egSin0 = Math.sin(0.8), _egCos1 = Math.cos(1.45), _egSin1 = Math.sin(1.45);\n' +
+    '    const _egPref = (clear.side && this.t >= clear.sideT && this.t - clear.sideT < 0.35) ? clear.side : ((a.vel.x * dz - a.vel.z * dx) < -0.1 ? -1 : 1);\n' +
     '    for (let _egi = 0; _egi < 4; _egi++) {\n' +
-    '      const c = _egi < 2 ? _egCos0 : _egCos1, s = _egi === 0 ? _egSin0 : _egi === 1 ? -_egSin0 : _egi === 2 ? _egSin1 : -_egSin1;\n' +
+    '      const _egSign = (_egi & 1) === 0 ? _egPref : -_egPref;\n' +
+    '      const c = _egi < 2 ? _egCos0 : _egCos1, s = _egSign * (_egi < 2 ? _egSin0 : _egSin1);\n' +
     '      const nx = dx * c + dz * s, nz = -dx * s + dz * c;\n' +
-    '      if (!this._wet(px + nx * 0.45, pz + nz * 0.45, py) && !this._wet(px + nx * look, pz + nz * look, py)) { mv.set(nx * m, 0, nz * m); return; }\n' +
+    '      if (!this._wet(px + nx * 0.45, pz + nz * 0.45, py) && !this._wet(px + nx * look, pz + nz * look, py)) { clear.side = _egSign; clear.sideT = this.t; mv.set(nx * m, 0, nz * m); return; }\n' +
     '    }\n',
     'bot edge guard inline bad');
   code = once(code,
     '    if (this.mvMag > 0.05 && a.grounded) this._edgeGuard(a, it.move);\n',
     '    if (this.mvMag > 0.05 && a.grounded) this._edgeGuard(a, it.move);\n' +
-    '    else if (this._edgeClear) this._edgeClear.ok = false;   // airborne / stopped: the next landing probes afresh\n',
+    '    else if (this._edgeClear) { this._edgeClear.ok = false; this._edgeClear.side = 0; }   // airborne / stopped: the next landing probes afresh\n',
     'bot edge guard airborne invalidation');
   return once(code,
     '    this.retreatT = 0; this._firing = false;\n  }',
-    '    this.retreatT = 0; this._firing = false;\n    if (this._edgeClear) this._edgeClear.ok = false;   // respawn / reset\n  }',
+    '    this.retreatT = 0; this._firing = false;\n    if (this._edgeClear) { this._edgeClear.ok = false; this._edgeClear.side = 0; }   // respawn / reset\n  }',
     'bot edge guard reset');
 }

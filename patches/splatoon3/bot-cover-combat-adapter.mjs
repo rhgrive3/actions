@@ -55,7 +55,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '        if (!it.fire && !a.weaponRunner.charging && !this._brushHoldKid && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;\n',
-    '        if (!it.fire && !it.sub && !this._coverBomb && !a.weaponRunner.charging && !a.weaponRunner.aimingSub && !(a.weaponRunner.catalogState?.rounds > 0) && !this._brushHoldKid && !hasCombatLock(this, LOCK_NO_AUTO_SQUID) && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;\n',
+    '        if (!it.fire && !it.sub && !this._coverBomb && !a.weaponRunner.charging && !a.weaponRunner.streaming && !a.weaponRunner.aimingSub && !(a.weaponRunner.catalogState?.rounds > 0) && !this._brushHoldKid && !hasCombatLock(this, LOCK_NO_AUTO_SQUID) && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;\n',
     'bot cover out-of-range swim guard for cover bomb, loaded rounds and committed roller flicks'
   );
 
@@ -71,7 +71,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;\n',
-    '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = a.groundTeam === 1;\n',
+    '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = a.groundTeam === 1;\n        if (it.squid && !a.ground?.grate) { if (a.weaponRunner?.charging || a.weaponRunner?.streaming || (a.weaponRunner?.catalogState?.rounds > 0 && a.weaponRunner?.catalogState?.pressed === true)) a._s3BotChargeCancel = true; else a._s3BotFormIntentBypass = true; }\n',
     'bot cover retreat squid discipline'
   );
 
@@ -81,6 +81,14 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
     '      }\n    }\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n  }\n',
     '      }\n    }\n    botCoverPreTailClearance(this, G, a, dt, move, it);\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n    this._coverPerceivedThisTick = false;\n  }\n',
     'bot cover pre-tail clearance'
+  );
+
+  // 5b. Wake cover-holding retreat immediately on re-hit without waiting for repath timer
+  code = replaceOnce(
+    code,
+    "    } else if (this.mode === 'retreat') {\n      if (this.repath <= 0) this._pickRetreat();",
+    "    } else if (this.mode === 'retreat') {\n      if (this.repath <= 0 || (this._retreatHoldingCover && a.lastDamage < 0.35)) this._pickRetreat();",
+    'bot cover retreat immediate re-hit wake'
   );
 
   // 6. Delegate _pickRetreat to zero-leak 8-sector real-groundHeight cover search

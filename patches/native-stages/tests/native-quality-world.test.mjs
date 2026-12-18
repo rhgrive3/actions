@@ -34,6 +34,7 @@ async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,adm
   './native-ink-chunks.mjs':make({NativeInkMesh:Mesh}),
   './native-texture-budget.mjs':make({nativeStageTextureCaps:()=>caps}),
   './native-gpu-budget.mjs':make({...nativeGpuBudget}),
+  './native-env-cull.mjs':make({collectEeltailOccluderTriangles:()=>null,installEeltailEnvCull:()=>null,clearEeltailEnvCull(){}}),
   './source-menu.mjs':make({sourceLoadingStatus:()=>({update(){},close(){}}),showNativeWorldRecovery(){}}),
   './native-render.mjs':make({nativeDisplay:display,nativeInkGeometry(){return{}},nativeInkMaterial(){return{dispose(){metrics.materialDisposes++}}}})
  };
@@ -77,7 +78,7 @@ test('world disposal attempts every sibling even when display cleanup fails',asy
 });
 
 test('ordinary URL admits eligible geometry; explicit opt-out stays off through quality changes',async()=>{
- for(const [search,expected] of [['',true],['?nativeRenderOpt=1',true],['?nativeRenderOpt=0',false],['?nativeRenderOpt=invalid',false],['?nativeInkPageMask=1',false],['?nativePerfExperiment=cache',false],['?nativePerfExperiment=cache&nativeRenderOpt=1',true]]){
+ for(const [search,expected] of [['',true],['?nativeRenderOpt=1',true],['?nativeRenderOpt=0',false],['?nativeRenderOpt=invalid',false],['?nativeInkPageMask=0',true],['?nativeInkPageMask=1',false],['?nativePerfExperiment=cache',false],['?nativePerfExperiment=cache&nativeRenderOpt=1',true]]){
   const f=await fixture({admission:true,search});
   assert.equal(f.game.nativeWorld.displayOptimization,expected,search);
   await f.quality.applyNativeQuality(f.game,{quality:'ultra'},f.game.mobile,f.deps);
@@ -137,6 +138,36 @@ test('cancelled rebuild cannot replace live geometry; new textures release once'
  assert.equal(w.display,old);assert.equal(w.displayOptimization,true);assert.equal(f.metrics.displayDisposes,1);
  assert.deepEqual(counters,{close:1,dispose:1});assert.equal(old.currentTextures().get('old'),borrowed);
  old.currentTextures().clear();f.world.releaseNativeWorld(f.game);assert.equal(f.metrics.displayDisposes,2);
+});
+test('prebuilt world rebuilds display when crossing low quality boundary in either direction',async()=>{
+ const f=await fixture({admission:false,prebuilt:true,initialQuality:'medium'});
+ const w=f.game.nativeWorld,owners=[f.G.level,f.G.physics,f.G.paint,f.G.nav,f.game.levelMesh,f.game.minimap];
+ const initial=w.display;
+ assert.equal(w.displayLow,false);
+ await f.quality.applyNativeQuality(f.game,{quality:'low'},f.game.mobile,f.deps);
+ assert.equal(w.displayLow,true);assert.notEqual(w.display,initial);
+ assert.equal(f.metrics.sourceLoads,2);assert.equal(f.metrics.displayDisposes,1);
+ const lowDisplay=w.display;
+ await f.quality.applyNativeQuality(f.game,{quality:'medium'},f.game.mobile,f.deps);
+ assert.equal(w.displayLow,false);assert.notEqual(w.display,lowDisplay);
+ assert.equal(f.metrics.sourceLoads,3);assert.equal(f.metrics.displayDisposes,2);
+ assert.deepEqual(f.metrics.sourceOptions.map(o=>o?.displayOnly===true),[false,true,true]);
+ assert.deepEqual([f.G.level,f.G.physics,f.G.paint,f.G.nav,f.game.levelMesh,f.game.minimap],owners);
+ f.world.releaseNativeWorld(f.game);assert.equal(f.metrics.displayDisposes,3);
+});
+test('replaceDisplay failure during low transition rolls back displayLow and disposes candidate',async()=>{
+ const f=await fixture({admission:false,prebuilt:true,initialQuality:'medium'});
+ const w=f.game.nativeWorld,initial=w.display,origReplace=w.replaceDisplay;
+ assert.equal(w.displayLow,false);
+ w.replaceDisplay=()=>{throw Error('injected replace failure');};
+ await f.quality.applyNativeQuality(f.game,{quality:'low'},f.game.mobile,f.deps);
+ assert.equal(w.display,initial);
+ assert.equal(w.displayLow,false);
+ assert.equal(f.metrics.displayDisposes,1); // failed candidate disposed
+ assert.equal(w.metrics.qualityError,'injected replace failure');
+ w.replaceDisplay=origReplace;
+ f.world.releaseNativeWorld(f.game);
+ assert.equal(f.metrics.displayDisposes,2);
 });
 
 }

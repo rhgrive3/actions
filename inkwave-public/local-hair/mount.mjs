@@ -1,0 +1,415 @@
+/** Local INKWAVE character model. Supply INKWAVE's THREE instance and BONE_INDEX. */
+import {makeCharacterNeckFlareFit,mapCharacterNeckBuffer} from './character-neck-fit.mjs';
+import {HEAD_C,headShape} from '../src/game/character-face.js';
+export const MODEL_STYLES = Object.freeze({tide:'000',bob:'001',swoop:'003',twin:'004',knot:'006',slick:'007'});
+export const NATIVE_HAIR = Object.freeze({tide:0,slick:1,twin:2,bob:3,knot:6,swoop:7});
+const installed=new WeakSet();
+export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',length=0.5,axisMm=19,faceNormals=false,faceSurfaces=false,batch=true,detailPolicy='medium',octoling=false,slotOverride=null,packedHair=false,assetRoot=new URL('./data/',import.meta.url)}={}){
+ if(!T?.Bone || !Number.isInteger(BONE_INDEX?.browL) || !Number.isInteger(BONE_INDEX?.browR) || !ch?.bones?.head || !ch?._applyFace || !ch.setLod)throw new TypeError('Pass INKWAVE Character, THREE, and BONE_INDEX');
+ if(!['medium','uncapped'].includes(detailPolicy))throw new RangeError('Unsupported detail policy: '+detailPolicy);
+ if(!octoling&&slotOverride==null&&!Object.hasOwn(MODEL_STYLES,style))throw new RangeError('Unsupported model style: '+style);
+ if(!Number.isFinite(length)||length<.42||length>1||!Number.isFinite(axisMm)||axisMm<0||axisMm>28)throw new RangeError('neck fit range');
+ if(installed.has(ch))throw new Error('Unmount the previous local model first.');
+ const slot=slotOverride??(octoling?null:MODEL_STYLES[style]);
+ if(!(octoling?/^00[0-7]$/:/^0(?:0[0-9]|1[0-5])$/).test(slot??''))throw new RangeError('Invalid local hairstyle slot');
+ const root=new URL(assetRoot,import.meta.url),path=(p)=>new URL(p,root).href;
+ const loader=new T.TextureLoader(),loadTexture=(p)=>loader.loadAsync(path(p));
+ const read=async(p)=>{const r=await fetch(path(p));if(!r.ok)throw new Error('Model data unavailable: '+p);return r.json()};
+ const hp='hair/'+slot+'/';
+ const texNames=['face','eye-teal','lid-fold',...Array.from({length:6},(_,i)=>'lid'+i)].map(n=>n+'.png');
+ const [face,hairData,textures]=await Promise.all([read('face.json'),read(hp+'mesh.json'),Promise.all([...texNames,hp+(packedHair?'hair-pattern.png':octoling?'hair-albedo-original.png':slot==='007'?'hair-detail.png':'hair-color.png'),...(octoling&&!packedHair?[hp+'hair-team-coverage.png']:[])].map(loadTexture))]);
+ const faceNormal=faceNormals?await loadTexture('face-normal.png'):null;
+ if(faceNormal){faceNormal.colorSpace=T.NoColorSpace;faceNormal.anisotropy=4;textures.push(faceNormal);}
+ const surfaceMaps=faceSurfaces?await Promise.all(['face-roughness.png','face-ao.png'].map(loadTexture)):null;
+ if(ch._sourceMotionDisposed||ch._skipLocalReferenceHead){
+  for(const t of textures)t.dispose();
+  for(const t of surfaceMaps??[])t.dispose();
+  return null;
+ }
+ if(installed.has(ch))throw new Error('Model was mounted while assets loaded.');
+ const [faceTex,eyeTex,lidFold,...others]=textures,lids=others.slice(0,6),[hairMap,hairTeam]=others.slice(6);
+ for(const t of [faceTex,eyeTex,lidFold,hairMap])t.colorSpace=T.SRGBColorSpace;
+ textures.forEach(t=>{t.anisotropy=4;});
+ const priorForce=ch.lod.force,priorTier=ch.lod.tier;
+ // Prepare the hero tier without overriding the actor's current LOD or fade.
+ const {skin:S,eyes,hair:h,cloth:C}=ch._tierSet(0).meshes;
+ const snapshots=[S,eyes,h,C].map(o=>[o,o.geometry,o.visible]);
+ const group=new T.Group();group.name='INKWAVE local model '+style;
+ const ownedGeo=new Set(),ownedMat=new Set(),ownedTex=new Set(textures);
+ const release=()=>{ownedGeo.forEach(g=>g.dispose());ownedMat.forEach(m=>m.dispose());ownedTex.forEach(t=>t.dispose());};
+ let rollback=null;
+ try{
+ const mat=(options)=>{const m=new T.MeshStandardMaterial(options);ownedMat.add(m);return m;};
+ const tone=mat({map:faceTex,roughness:.71,side:T.DoubleSide});
+ function setFaceNormalStrength(strength){
+  if(!Number.isFinite(strength)||strength<0||strength>1)throw new RangeError('face normal strength must be between 0 and 1');
+  if(strength>0&&!faceNormal)throw new Error('This local mount has no face normal map.');
+  const map=strength>0?faceNormal:null;
+  if(tone.normalMap!==map){tone.normalMap=map;tone.needsUpdate=true;}
+  tone.normalScale.set(strength,strength);
+ }
+ if(faceNormal)setFaceNormalStrength(1);
+ if(surfaceMaps)for(const m of surfaceMaps){m.colorSpace=T.NoColorSpace;m.channel=0;m.anisotropy=4;ownedTex.add(m);}
+ function setFaceSurfaceMaps({roughness=false,ao=false}={}){
+  if((roughness||ao)&&!surfaceMaps)throw new Error('This local mount has no face surface maps.');
+  tone.roughnessMap=roughness?surfaceMaps[0]:null;
+  tone.roughness=roughness?1:.71;
+  tone.aoMap=ao?surfaceMaps[1]:null;
+  tone.aoMapIntensity=1;
+  tone.needsUpdate=true;
+ }
+ if(surfaceMaps)setFaceSurfaceMaps({roughness:true,ao:true});
+ // The pack atlas is pre-colored blue-green; preserve its alpha, highlights
+ // and pupil while driving the iris from the native, live style uniforms.
+ function bindIrisPalette(m){
+  if(!ch.u?.uIris||!ch.u?.uIris2)return m;
+  m.onBeforeCompile=shader=>{
+   shader.uniforms.uPackIrisTop=ch.u.uIris;
+   shader.uniforms.uPackIrisBottom=ch.u.uIris2;
+   shader.fragmentShader=shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform vec3 uPackIrisTop;\nuniform vec3 uPackIrisBottom;')
+    .replace('#include <map_fragment>', String.raw`#ifdef USE_MAP
+      vec4 texel = texture2D(map, vMapUv);
+      float intensity = max(texel.g, texel.b);
+      float pigment = smoothstep(.009, .09, intensity - texel.r);
+      float level = smoothstep(.315, .685, vMapUv.y);
+      vec3 palette = mix(uPackIrisBottom, uPackIrisTop, level);
+      palette /= max(.045, max(palette.r, max(palette.g, palette.b)));
+      diffuseColor *= vec4(mix(texel.rgb, palette * intensity, pigment), texel.a);
+    #endif`);
+  };
+  m.customProgramCacheKey=()=> 'iw-pack-iris-palette-v1';
+  return m;
+ }
+ const eyeMat=bindIrisPalette(mat({map:eyeTex,roughness:.46,side:T.DoubleSide}));
+ const lid=mat({color:0xCC9274,roughness:.71,alphaMap:lids[0],alphaTest:.48,side:T.DoubleSide});
+ const teem=ch.u.uTeam.value;
+ // A single dielectric specular lobe reads as smooth ink gloss without another
+ // light pass, clearcoat lobe, or roughness/normal texture fetches.
+ const hairMat=mat({color:!packedHair&&slot==='007'&&!octoling?teem:0xffffff,map:hairMap,roughness:.29,metalness:0});
+ function applyHairGloss(m){
+  const tint=octoling&&!!hairTeam;
+  if(tint)hairTeam.colorSpace=T.NoColorSpace;
+  const chunk=T.ShaderChunk.lights_physical_fragment;
+  const f0='material.specularColor = vec3( 0.04 );';
+  const lacquer=chunk?.includes(f0)?chunk.replace(f0,'material.specularColor = vec3( 0.065 );'):null;
+  m.onBeforeCompile=shader=>{
+   if(lacquer)shader.fragmentShader=shader.fragmentShader.replace('#include <lights_physical_fragment>',lacquer);
+   if(packedHair){
+    shader.uniforms.uPackedHairTeam={value:teem};
+    shader.fragmentShader=shader.fragmentShader
+      .replace('#include <common>','#include <common>\nuniform vec3 uPackedHairTeam;')
+      .replace('#include <map_fragment>', String.raw`#ifdef USE_MAP
+        vec4 iwHairInk = texture2D(map, vMapUv);
+        float iwHairValue = dot(iwHairInk.rgb, vec3(.2126,.7152,.0722));
+        vec3 iwInkPigment = uPackedHairTeam * clamp(.68 + .82 * iwHairValue, .68, 1.16);
+        diffuseColor.rgb *= mix(iwHairInk.rgb, iwInkPigment, iwHairInk.a);
+      #endif`);
+    return;
+   }
+   if(!tint)return;
+   shader.uniforms.uOctoHairTeam={value:teem};shader.uniforms.uOctoHairMask={value:hairTeam};
+   shader.fragmentShader=shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uOctoHairTeam; uniform sampler2D uOctoHairMask;')
+    .replace('#include <map_fragment>','#include <map_fragment>\ndiffuseColor.rgb=mix(diffuseColor.rgb,uOctoHairTeam,texture2D(uOctoHairMask,vMapUv).r);');
+  };
+  m.customProgramCacheKey=()=>packedHair?'iw-hair-packed-pattern-v1':tint?'iw-hair-light-gloss-octo-v2':'iw-hair-light-gloss-ink-v2';
+ }
+ applyHairGloss(hairMat);
+ const subHair=mat({color:teem.clone().multiplyScalar(.68),roughness:.65,side:T.DoubleSide});
+ const shavedHair=packedHair?mat({map:hairMap,roughness:.61,side:T.DoubleSide}):subHair;
+ if(packedHair)applyHairGloss(shavedHair);
+ const tooth=mat({color:0xeed7c4,roughness:.65,side:T.DoubleSide});
+ const cavity=mat({color:0x5c2136,roughness:.84,side:T.DoubleSide});
+ const rest=ch.rest.head,pivot=[0,1.215,.175],hs=.954,hy=.0103;
+ const clone=(g)=>{const v=g.clone();ownedGeo.add(v);return v;},faceMoves=[],eyeMeshes=[],skinParts=new Map();
+ const hatId=Number(ch.style?.hat)||0;
+ const hairKey=[ch.style?.hair,hatId,ch.style?.brows].map(v=>Math.round(Number(v)||0)).join('.')+'.';
+ const nativeHairEntry=tier=>{
+  const held=(ch.hairKeys483??[]).filter(r=>r.key?.startsWith(hairKey));
+  return (held.find(r=>r.lod===tier)??held[0])?.entry;
+ };
+ const hatFit=hatId ? nativeHairEntry('hero')?.hatContext : null;
+ const packedPoint=new T.Vector3(),packedDir=new T.Vector3(),scalpPoint=new T.Vector3();
+ function tuckPackedHair(geo){
+  if(typeof hatFit?.tuck!=='function')return;
+  const pos=geo.attributes.position;
+  for(let i=0;i<pos.count;i++){
+   packedPoint.fromBufferAttribute(pos,i);
+   packedDir.copy(packedPoint).add(rest).sub(HEAD_C);
+   const r=packedDir.length();
+   if(r<1e-8)continue;
+   packedDir.divideScalar(r);
+   const off=hatFit.tuck(Math.atan2(packedDir.x,packedDir.z),Math.asin(T.MathUtils.clamp(packedDir.y,-1,1)));
+   if(!Number.isFinite(off))continue;
+   const radius=headShape(packedDir.x,packedDir.y,packedDir.z,scalpPoint).length();
+   const limit=radius+off-.003;
+   if(r>limit){
+    packedPoint.copy(packedDir).multiplyScalar(limit).add(HEAD_C).sub(rest);
+    pos.setXYZ(i,packedPoint.x,packedPoint.y,packedPoint.z);
+   }
+  }
+ }
+ function fittedNativeHair(source,tier){
+  // The three original hats are appended after the hairstyle in this skinned draw.
+  // Select the crown and its attached trims from the native undecimated entry at
+  // each LOD (farGeometry can reorder vertices when it clusters an oversized mesh).
+  const embedded=hatId>=1&&hatId<=3;
+  const flat=embedded ? nativeHairEntry(tier)?.geo??source : source;
+  const {skinIndex:si,aTint:tint}=flat.attributes,I=flat.index;
+  let firstHat=Infinity;
+  if(embedded&&tint)for(let i=0;i<tint.count;i++)if(tint.getX(i)<-5.5){firstHat=i;break;}
+  const result=clone(flat),selected=[],browIds=new Set(),p=result.attributes.position;
+  for(let i=0;i<I.count;i+=3){
+   const row=[I.getX(i),I.getX(i+1),I.getX(i+2)];
+   if(row.every(v=>v>=firstHat))selected.push(...row);
+   else if(!octoling&&row.every(v=>si.getX(v)===BONE_INDEX.browL||si.getX(v)===BONE_INDEX.browR)){
+    selected.push(...row);for(const v of row)browIds.add(v);
+   }
+  }
+  result.setIndex(selected);
+  for(const v of browIds)p.setZ(v,p.getZ(v)+.0135);
+  p.needsUpdate=true;
+  return result;
+ }
+ for(const m of [...face,...hairData]){
+  if(octoling && m.mode==='brow' && m.octBrowSlots && !m.octBrowSlots.includes(slot))continue;
+  const g=new T.BufferGeometry();ownedGeo.add(g);
+  g.setAttribute('position',new T.Float32BufferAttribute(m.positions.map((x,i)=>{const j=i%3;return pivot[j]+hs*(x-pivot[j])+(j===1?hy:0)-rest.getComponent(j)}),3));
+  g.setAttribute('normal',new T.Float32BufferAttribute(m.normal,3));g.setAttribute('uv',new T.Float32BufferAttribute(m.uv,2));
+  if(m.mode==='hair'||m.mode==='hairsub')tuckPackedHair(g);
+  if(m.mode==='eye'){
+   if(batch){
+    const e=new T.Mesh(g,eyeMat);e.name='INKWAVE eyes (batched)';eyeMeshes.push(e);group.add(e);
+    continue;
+   }
+   const index=[[],[]];
+   for(let i=0;i<m.positions.length/9;i++){const j=i*9;index[m.positions[j]+m.positions[j+3]+m.positions[j+6]<0?0:1].push(i*3,i*3+1,i*3+2);}
+   for(const ids of index){
+    const i=clone(g);i.setIndex(ids);const em=bindIrisPalette(eyeMat.clone());const t=eyeTex.clone();t.needsUpdate=true;ownedTex.add(t);em.map=t;ownedMat.add(em);
+    const e=new T.Mesh(i,em);eyeMeshes.push(e);group.add(e);
+   }
+   continue;
+  }
+  const material=m.mode==='lid'?lid:m.mode==='hair'?hairMat:m.mode==='hairsub'?shavedHair:m.mode==='brow'?subHair:m.mode==='mouth'?(m.name.startsWith('Mouth')?cavity:tooth):tone;
+  if(batch&&m.mode==='skin')skinParts.set(m.name,g);
+  else{const o=new T.Mesh(g,material);o.name=m.name;group.add(o);}
+  if(m.jaw?.length)faceMoves.push([g,g.attributes.position.array.slice(),m.jaw]);
+ }
+ // One skin draw for the continuous face and the current mouth exterior.
+ // Keep the original part order (mouth first) so coincident depth ties stay stable.
+ const baseSkin=batch?skinParts.get('Body_Model__M_Face'):null;
+ const skinMouth=state=>skinParts.get('Mouth'+state+'_Model__M_Face');
+ let skinGeo=null;
+ if(batch){
+  if(!baseSkin||!skinMouth('00'))throw new Error('Incomplete local face geometry');
+  const maxMouth=Math.max(...[...skinParts.entries()].filter(([n])=>n.startsWith('Mouth')).map(([,g])=>g.attributes.position.count));
+  const size=baseSkin.attributes.position.count+maxMouth;
+  skinGeo=new T.BufferGeometry();ownedGeo.add(skinGeo);
+  for(const [name,n] of [['position',3],['normal',3],['uv',2]]){
+   const attribute=new T.BufferAttribute(new Float32Array(size*n),n);attribute.setUsage(T.DynamicDrawUsage);skinGeo.setAttribute(name,attribute);
+  }
+  const layer=new T.Mesh(skinGeo,tone);layer.name='INKWAVE face and mouth exterior (batched)';
+  layer.frustumCulled=false;group.add(layer);
+ }
+ function copyFaceBuffers(state,full){
+  if(!skinGeo)return;
+  const mouth=skinMouth(state)||skinMouth('00'),n=mouth.attributes.position.count;
+  for(const name of full?['position','normal','uv']:['position']){
+   const a=skinGeo.attributes[name];
+   a.array.set(mouth.attributes[name].array,0);a.array.set(baseSkin.attributes[name].array,n*a.itemSize);a.needsUpdate=true;
+  }
+  if(full)skinGeo.setDrawRange(0,n+baseSkin.attributes.position.count);
+ }
+ // The stock skin contains the arms, hands and legs as well as the head and neck.
+ // Keep the limb triangles on the original skinned draw, including during native LOD fades.
+ const limbBones=new Set(Object.entries(BONE_INDEX)
+  .filter(([n])=>/^(?:hips|(?:uArm|fArm|hand|thigh|shin|foot)[LR]|hand[LR]_.+)$/.test(n))
+  .map(([,id])=>id));
+ function fittedSkin(st){
+ const {position:pos,skinIndex,skinWeight}=st.attributes, I=st.index;
+ const limbVertex=v=>{
+  for(let k=0;k<4;k++)if(skinWeight.getComponent(v,k)>0&&limbBones.has(skinIndex.getComponent(v,k)))return true;
+  return false;
+ };
+ const body=[],neck=[];
+ for(let i=0;i<I.count;i+=3){
+  const a=[I.getX(i),I.getX(i+1),I.getX(i+2)];
+  if(a.some(limbVertex))body.push(...a);
+  else if(a.every(v=>pos.getY(v)<1.092&&Math.abs(pos.getX(v))<.083))neck.push(...a);
+ }
+ if(!body.length||!neck.length)throw new Error('No compatible body and neck regions.');
+ const nq=new Set(neck),ng=clone(st),np=ng.attributes.position;
+ ng.setIndex(body.concat(neck));
+ for(const i of nq){
+  const y=np.getY(i),z=np.getZ(i), w=T.MathUtils.smoothstep(y,1.010,1.075);
+  const seat=T.MathUtils.smoothstep(y,1.026,1.078);
+  const back=-.046;
+  const excess=Math.max(0,back-z);
+  // Bury the cropped upper rim inside the shared underside of both heads,
+  // without moving the head itself or lengthening the visible lower neck.
+  np.setX(i,np.getX(i)*(1-.24*seat));
+  np.setY(i,y+(.032+hy*.85)*w+.027*seat);
+  np.setZ(i,T.MathUtils.lerp(z+excess*w+.007*w,.019,.31*seat));
+  // The upper rim follows the transplanted head on turns. Fade into the
+  // existing neck/chest weights instead of moving the collar.
+  if(seat>0){
+   const si=ng.attributes.skinIndex,sw=ng.attributes.skinWeight;
+   const weights=new Map();
+   for(let k=0;k<4;k++){
+    const bone=si.getComponent(i,k), weight=sw.getComponent(i,k)*(1-seat);
+    if(weight>0)weights.set(bone,(weights.get(bone)||0)+weight);
+   }
+   weights.set(BONE_INDEX.head,(weights.get(BONE_INDEX.head)||0)+seat);
+   const row=[...weights].sort((a,b)=>b[1]-a[1]).slice(0,4);
+   const sum=row.reduce((a,b)=>a+b[1],0);
+   for(let k=0;k<4;k++){
+    si.setComponent(i,k,row[k]?.[0]??0);
+    sw.setComponent(i,k,(row[k]?.[1]??0)/sum);
+   }
+  }
+ }
+ form(ng,'neck',nq);return ng;
+ }
+ const cg=clone(C.geometry),fit=makeCharacterNeckFlareFit();
+ const dz=axisMm*.001;
+ function form(g,role,vertices=null){
+  const p=g.attributes.position,n=g.attributes.normal,a=p.array;
+  const out=mapCharacterNeckBuffer(fit,role,a,n?.array);
+  for(let i=0;i<a.length;i+=3){
+   const x=a[i],y=a[i+1];
+   const width=1-T.MathUtils.smoothstep(Math.abs(x),.044,.125);
+   if(role==='collar'){
+    const w=T.MathUtils.smoothstep(y,.908,1.003)*width;
+    out.positions[i+1]+=.081*(1-length)*w;
+    out.positions[i+2]+=dz*w;
+   }else{
+    const w=(1-T.MathUtils.smoothstep(y,1.033,1.108))*T.MathUtils.smoothstep(y,.891,.953);
+    out.positions[i+2]+=dz*w;
+   }
+  }
+  const copy=(attr,source)=>{
+   if(!attr||!source)return;
+   if(vertices){
+    for(const v of vertices)for(let k=0;k<3;k++)attr.array[3*v+k]=source[3*v+k];
+   }else attr.array.set(source);
+   attr.needsUpdate=true;
+  };
+  copy(p,out.positions);copy(n,out.normals);
+  g.computeBoundingSphere();
+ }
+ const sg=fittedSkin(S.geometry);form(cg,'collar');
+ const brows=fittedNativeHair(h.geometry,'hero');
+ const lidMesh=group.getObjectByName('Eyelids_Model__M_Eyelids');
+ const originalApply=ch._applyFace,originalUpdateLOD=ch._updateLod,originalDispose=ch.dispose,
+   originalSetTier=ch._setTier,originalStartFade=ch._startFade;
+ const entries=new Map();
+ entries.set(ch.lodSets[0],{eyes,snapshots});
+ const farTone=mat({map:faceTex,roughness:.74,side:T.DoubleSide});
+ const farHair=mat({map:hairMap,color:!packedHair&&slot==='007'&&!octoling?teem:0xffffff,roughness:.43});
+ applyHairGloss(farHair);
+ const toned=group.children.filter(o=>o.material===tone);
+ const haired=group.children.filter(o=>o.material===hairMat);
+ let activeTier=0, lite=false;
+ function prepTier(i){
+  const TIER=ch.lodSets[i];
+  if(!TIER)return null;
+  let e=entries.get(TIER);
+  if(!e){
+   const {skin,eyes,hair,cloth}=TIER.meshes;
+   const saved=[skin,eyes,hair,cloth].map(o=>[o,o.geometry,o.visible]);
+   const skinGeo=fittedSkin(skin.geometry),clothGeo=clone(cloth.geometry);
+   form(clothGeo,'collar');
+   const hairGeo=hatId>=1&&hatId<=3?fittedNativeHair(hair.geometry,['hero','game','far'][i]):brows;
+   e={eyes,snapshots:saved};entries.set(TIER,e);
+   skin.geometry=skinGeo;cloth.geometry=clothGeo;hair.geometry=hairGeo;
+  }
+  e.eyes.visible=false;
+  return e;
+ }
+ function retier(){
+  const L=ch.lod;prepTier(L.tier);if(L.to>=0)prepTier(L.to);
+  activeTier=L.to>=0&&L.f>=.5?L.to:L.tier;
+  const low=activeTier===2;
+  if(lite!==low){
+   lite=low;
+   for(const o of toned)o.material=lite?farTone:tone;
+   for(const o of haired)o.material=lite?farHair:hairMat;
+   prevM='';prevL=-1;prevOpen=-1;prevSmile=-1;
+  }
+ }
+ let prevM='',prevL=-1,prevOpen=-1,prevSmile=-1,detached=false;
+ function sync(){
+  const F=ch.face,op=lite?0:T.MathUtils.clamp(F.open??0,0,1),sm=lite?0:T.MathUtils.clamp(F.smile??0,0,1),m=op>.32?'02':sm>.4?'01':'00';
+  const mouthChanged=m!==prevM;
+  if(mouthChanged){for(const o of group.children)if(o.name.startsWith('Mouth'))o.visible=o.name.startsWith('Mouth'+m)&&(!lite||o.material!==cavity);prevM=m;}
+  const poseChanged=op!==prevOpen||sm!==prevSmile;
+  if(poseChanged){
+   const ang=.86*op,cos=Math.cos(ang),sin=Math.sin(ang),cy=1.166-rest.y,cz=.116-rest.z;
+   for(const [g,B,w] of faceMoves){const P=g.attributes.position,A=P.array;
+    for(let i=0;i<P.count;i++){
+     const k=3*i,jaw=w[2*i],corner=w[2*i+1],y=B[k+1]-cy,z=B[k+2]-cz;
+     A[k]=B[k]+Math.sign(B[k])*.007*corner*sm;A[k+1]=B[k+1]+jaw*(y*(cos-1)-z*sin)+.012*corner*sm;A[k+2]=B[k+2]+jaw*(y*sin+z*(cos-1));
+    }P.needsUpdate=true;
+   }
+   prevOpen=op;prevSmile=sm;
+  }
+  if(mouthChanged||poseChanged)copyFaceBuffers(m,mouthChanged);
+  const L=lite?0:F.blinkL??0,R=lite?0:F.blinkR??0,l=L>.78&&R>.78?3:L>.78?5:R>.78?4:Math.max(L,R)>.45?2:Math.max(L,R)>.12?1:0;
+  if(l!==prevL){lidMesh.visible=l!==0;lid.alphaMap=lids[l];lid.map=l>=3?lidFold:null;lid.color.set(l>=3?0xffffff:0xcc9274);lid.needsUpdate=true;prevL=l;}
+  const gx=T.MathUtils.clamp((F.gazeX??0)*.17,-.104,.104),gy=T.MathUtils.clamp((F.gazeY??0)*.14,-.1,.1);
+  for(const e of eyeMeshes)e.material.map.offset.set(-gx,gy);
+  if(!packedHair&&slot==='007'&&!octoling){hairMat.color.copy(teem);farHair.color.copy(teem);}
+  const kid=ch.kid?.visible??(ch.form==='kid'||!ch.form);group.visible=kid;
+  if(lite){for(const o of group.children)if(o.material===tooth)o.visible=false;}
+  else{for(const o of group.children)if(o.material===tooth)o.visible=true;}
+
+ }
+ let initializing=true;
+ function refresh(syncTier){
+  if(detached)return;
+  try{if(syncTier)retier();sync();}
+  catch(error){
+   if(initializing)throw error;
+   unmount();
+   console.warn('[INKWAVE local model] restored the stock model after an incompatible LOD',error);
+  }
+ }
+ rollback=unmount;
+ S.geometry=sg;h.geometry=brows;C.geometry=cg;eyes.visible=false;ch.bones.head.add(group);
+ ch._applyFace=function(...a){const r=originalApply.apply(this,a);refresh(false);return r};
+ // Let INKWAVE choose its normal camera-dependent level and fade.
+ const capTier=t=>detailPolicy==='medium'&&!ch._lockerPreview&&t===0?1:t;
+ ch._setTier=function(t){
+  const resolved=capTier(t);
+  if(resolved!==t&&ch.lod.force===t)ch.lod.force=resolved;
+  // The game requests hero repeatedly in menus/close combat. Avoid rebuilding
+  // visibility/materials when that request caps to the already active game tier.
+  if(resolved!==t&&ch.lod.tier===resolved&&ch.lod.to<0&&ch.meshes===ch.lodSets[resolved]?.meshes)return;
+  const result=originalSetTier.call(this,resolved);refresh(true);return result;
+ };
+ ch._startFade=function(t){
+  const resolved=capTier(t);
+  if(resolved===ch.lod.tier)return;
+  const result=originalStartFade.call(this,resolved);refresh(true);return result;
+ };
+ ch._updateLod=function(...a){const r=originalUpdateLOD.apply(this,a);refresh(true);return r};
+ function unmount(){
+  if(detached)return;detached=true;installed.delete(ch);ch._applyFace=originalApply;ch._updateLod=originalUpdateLOD;ch._setTier=originalSetTier;ch._startFade=originalStartFade;ch.dispose=originalDispose;
+  group.removeFromParent();for(const e of entries.values())for(const [o,g,v] of e.snapshots){o.geometry=g;o.visible=v;}entries.clear();
+  release();
+  ch.setLod(priorForce>=0?priorForce:priorTier);if(priorForce<0)ch.setLod(null);
+ }
+ ch.dispose=function(...args){unmount();return originalDispose.apply(this,args)};
+ installed.add(ch);
+ if(priorForce>=0)ch.setLod(capTier(priorForce));else{
+  ch.setLod(null);
+  if(detailPolicy==='medium'&&!ch._lockerPreview&&ch.lod.tier===0)ch._setTier(1);
+ }
+ refresh(true);initializing=false;
+ // The fitted neck is part of the same native skin draw; there is no separate neck mesh.
+ return Object.freeze({style,slot,group,get bodySkin(){return detached?null:ch.meshes.skin;},head:ch.bones.head,update:()=>refresh(false),unmount,setFaceNormalStrength,setFaceSurfaceMaps,readState:()=>({mouth:prevM,lid:prevL,visible:!detached&&group.visible,detailPolicy,tier:ch.lodTier,lightweight:lite})});
+ }catch(error){
+  if(rollback)rollback();else release();
+  throw error;
+ }
+}

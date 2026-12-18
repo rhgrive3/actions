@@ -131,6 +131,7 @@ test('Round 1 regression: adaptBotCoverCombat uses G.match.ranked and closes !ha
     '        if (!it.fire && !a.weaponRunner.charging && !this._brushHoldKid && dist > range * 1.15 && a.groundTeam === 1) it.squid = true;',
     '        } else if (this.target && this.seeTimer > 0 && (a.hp < 34)) {',
     '        // retreat: swim away through own ink, keep eyes on the threat\n        it.squid = true;',
+    "    } else if (this.mode === 'retreat') {\n      if (this.repath <= 0) this._pickRetreat();\n    }",
     '      }\n    }\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n  }',
     '  _pickRetreat() {\n    const a = this.a, t = this._trackedTarget();',
     "    g.pos.copy(this.lastSeenPos); g.vel.set(0, 0, 0); g.form = this._lastSeenForm === 'squid' ? 'human' : (this._lastSeenForm || 'kid');\n    return g;",

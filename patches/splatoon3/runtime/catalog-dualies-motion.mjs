@@ -6,6 +6,17 @@ import { specialAllowsMainWeapon } from './special-presentation-owner.mjs';
 const EPS=1e-9,HZ=60;
 const clamp=x=>Math.max(0,Math.min(1,x));
 
+export const CATALOG_DUALIES_DEFAULT_MOVE_DIST=5;
+
+export function catalogDualiesSlideDistance(record,grounded=true) {
+  const t=record?.parameters?.SideStepParam;
+  if(!t)return CATALOG_DUALIES_DEFAULT_MOVE_DIST;
+  const moveDist=Number.isFinite(t.MoveDist)?t.MoveDist:CATALOG_DUALIES_DEFAULT_MOVE_DIST;
+  const rawSlip=grounded?t.SlipMoveDistGnd:t.SlipMoveDistAir;
+  const slip=Number.isFinite(rawSlip)&&rawSlip>0&&Number.isFinite(t.SlipMoveFrame)&&t.SlipMoveFrame>0?rawSlip:0;
+  return moveDist+slip;
+}
+
 export function catalogDualiesTurret(state) {
   return !!state&&!state.roll&&(state.turret>EPS||state.turretHeld===true);
 }

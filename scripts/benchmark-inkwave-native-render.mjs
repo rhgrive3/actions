@@ -97,7 +97,7 @@ try{
     window.nativeRenderSeed=step=>{seed=(24680+Math.imul(step,2654435761))>>>0;};
     Math.random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
   },{quality,device});
-  await page.goto('http://127.0.0.1:'+server.address().port+'/?map='+encodeURIComponent(stage)+(pageMask?'&nativeInkPageMask=1':'')+(selected.length?'&nativePerfExperiment='+encodeURIComponent(selected.join(',')):'')+(renderOpt==='default'?'':'&nativeRenderOpt='+(renderOpt==='on'?'1':'0')),{waitUntil:'domcontentloaded'});
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?map='+encodeURIComponent(stage)+(pageMask?'&nativeInkPageMask=1':'&nativeInkPageMask=0')+(selected.length?'&nativePerfExperiment='+encodeURIComponent(selected.join(',')):'')+(renderOpt==='default'?'':'&nativeRenderOpt='+(renderOpt==='on'?'1':'0')),{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__G?.game?.menus&&__G.mode!=='boot'||document.querySelector('#boot-error')?.textContent);
   result.setup=await page.evaluate(async ({stage,setupFrames})=>{
     const G=__G,g=G.game;g.debug.freeze();g._skipRender=true;g.menus.wipe.cancel();
@@ -223,8 +223,8 @@ try{
       if(!gl)throw Error('page mask probe requires WebGL2');
       const saved=detail.vertexPageMask;
       const head='#version 300 es\nprecision highp float;\nprecision highp int;\n';
-      const vert='uniform float flatPlane,smoothPlane; varying float vNativeDetailPlane; varying vec2 vPaintUv; varying vec3 vWPos,vWNorm; void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));vNativeDetailPlane=smoothPlane;vPaintUv=p*0.25;vWPos=vec3(p*4.0,0.0);vWNorm=vec3(0.0,0.0,1.0);gl_Position=vec4(p*2.0-1.0,0.0,1.0);}';
-      const prefix='uniform sampler2D uPaint; varying vec2 vPaintUv; varying vec3 vWPos; varying vec3 vWNorm; ';
+      const vert='uniform float flatPlane,smoothPlane; varying float vNativeDetailPlane; varying vec2 vPaintUv; varying vec3 vWPos,vWNorm,vFaceTan; void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));vNativeDetailPlane=smoothPlane;vPaintUv=p*0.25;vWPos=vec3(p*4.0,0.0);vWNorm=vec3(0.0,0.0,1.0);vFaceTan=vec3(1.0,0.0,0.0);gl_Position=vec4(p*2.0-1.0,0.0,1.0);}';
+      const prefix='uniform sampler2D uPaint; varying vec2 vPaintUv; varying vec3 vWPos; varying vec3 vWNorm; varying vec3 vFaceTan; ';
       const tail='void main(){iwPrepareNativePaint();if(iwPaintSample(iwPaintUv).a<0.015)discard;gl_FragColor=vec4(0.0);}';
       const output='void main(){iwPrepareNativePaint();gl_FragColor=vec4(iwDetailActive?1.0:0.0,iwPaintUv.x,iwPaintDx.x*10.0,iwPaintDy.y*10.0);}';
       function shader(type,source){
@@ -236,7 +236,7 @@ try{
         detail.vertexPageMask=mask;
         const vs=shader(gl.VERTEX_SHADER,head+'#define varying out\n'+detail.decoratePageMaskVertex(vert,true).replace('iwSetPageMask(nativeDetailPlane);','iwSetPageMask(flatPlane);'));
         const generated=detail.decorate(prefix,true);if(!generated.includes(tail))throw Error('page probe shader anchor missing');
-        const fs=shader(gl.FRAGMENT_SHADER,head+'#define varying in\n#define texture2D texture\nout vec4 outColor;\n#define gl_FragColor outColor\n'+generated.replace(tail,output));
+        const fs=shader(gl.FRAGMENT_SHADER,head+'#define varying in\n#define texture2D texture\nout vec4 outColor;\n#define gl_FragColor outColor\n'+generated.replace('#define IW_NATIVE_DETAIL_STENCIL\n','').replace(tail,output));
         const program=gl.createProgram();gl.attachShader(program,vs);gl.attachShader(program,fs);gl.linkProgram(program);
         if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
         gl.useProgram(program);gl.viewport(0,0,8,8);

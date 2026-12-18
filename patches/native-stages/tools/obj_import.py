@@ -35,7 +35,8 @@ def parse_obj(file,semantics=None):
   matches=lambda key:any(re.search(pattern,name) for pattern in (semantics or {}).get(key,[]))
   active=(not layer or layer.group(1)=='Pnt') and 'TriColor' not in name and not matches('inactiveObjectPatterns')
   collider=active and not bg and (name.startswith('Fld_') or name.startswith('FldObj_')) and not decor and not matches('nonCollidableObjectPatterns')
-  paint=collider and not (grate or glass or str(mat).lower().endswith(('_np','_cp','_op'))) and not matches('nonPaintableObjectPatterns')
+  base_mat=re.sub(r'(?:_cp)+$','',surface)
+  paint=collider and not (grate or glass or base_mat.endswith(('_np','_op'))) and not matches('nonPaintableObjectPatterns')
   objects.append(dict(name=name,material=mat,vo=first,vc=len(v),io=io,ic=len(faces),bounds=[lo.tolist(),hi.tolist()],background=bg,collidable=collider,paintable=paint,grate=grate,glass=glass,alpha=alpha,sourceHasUV=bool(uvs),active=active,ruleLayer=layer.group(1) if layer else None))
   offset+=len(verts);uvOffset+=len(uvs);normalOffset+=len(norms);verts=[];norms=[];uvs=[];faces=[]
  with file.open() as f:

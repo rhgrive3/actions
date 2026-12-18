@@ -19,6 +19,8 @@ const main = built ? rawMain : adaptBuildSource('src/main.js', rawMain);
 const rawSession = fs.readFileSync(path.join(built || path.join(root, 'inkwave-public'), 'src/net/session.js'), 'utf8');
 const session = built ? rawSession : adaptBuildSource('src/net/session.js', rawSession);
 const { sanitizeSettings } = await import(pathToFileURL(path.join(built || path.join(root, 'inkwave-public'), 'src/core/save-validation.mjs')));
+const { withCharacterSpecies } = await import(pathToFileURL(path.join(
+  built || path.join(root, 'inkwave-public'), 'src/game/character-style.js')));
 const weapons = { shooter: { kind: 'shooter' } };
 const defaults = { name: 'Player', weapon: 'shooter', level: 1, xp: 0, wins: 0, matches: 0, totalTurf: 0 };
 const progression = { xpForLevel: level => 800 + 350 * level, xpWin: 1200, xpLose: 500, xpPerTurfPoint: 1, xpPerSplat: 40 };
@@ -47,7 +49,7 @@ function lobbyMethods(game) {
   assert.equal(methods.length, 3, 'exercise the actual outgoing session owners');
   return vm.runInNewContext('({' + methods.map(row => session.slice(row.start, row.end)).join(',') + '})', {
     G: { game }, WEAPONS: weapons, MAPS: [{ id: 'map' }], MATCH: { defaultDuration: 180 },
-    TEAM: 4, mapNoBots: () => false, normalizeQueueProfile,
+    TEAM: 4, mapNoBots: () => false, normalizeQueueProfile, withCharacterSpecies,
   });
 }
 
@@ -139,13 +141,21 @@ test('saved and subsequently changed profile identity remains a valid outgoing l
     assert.equal(wire.style, null);
     assert.equal(validMeUpdate(wire, weapons), true);
   }
-  const profile = bootProfile({ name: '0123456789abcdefEXTRA', style: { hair: 2, eyes: 1 } });
-  const style = profile.style;
-  const wire = lobbyMethods({ profile })._profile();
-  assert.equal(profile.name, '0123456789abcdef');
-  assert.equal(wire.name, profile.name);
-  assert.equal(wire.style, style, 'valid appearance retains its identity and values');
-  assert.equal(validMeUpdate(wire, weapons), true);
+  for (const [savedStyle, species] of [
+    [{ hair: 2, eyes: 1 }, 'inkling'],
+    [{ hair: 2, eyes: 1, species: 'octoling' }, 'octoling'],
+    [{ hair: 2, eyes: 1, species: 'unknown' }, 'inkling'],
+  ]) {
+    const profile = bootProfile({ name: '0123456789abcdefEXTRA', style: savedStyle });
+    const style = profile.style;
+    const wire = lobbyMethods({ profile })._profile();
+    assert.equal(profile.name, '0123456789abcdef');
+    assert.equal(wire.name, profile.name);
+    assert.deepEqual(wire.style, { ...savedStyle, species }, 'normalize species and preserve valid appearance fields');
+    assert.equal(profile.style, style, 'outgoing normalization does not replace the saved appearance');
+    assert.deepEqual({ ...style }, savedStyle, 'outgoing normalization does not mutate the saved appearance');
+    assert.equal(validMeUpdate(wire, weapons), true);
+  }
 });
 
 test('malformed saved preferences cannot poison the outgoing lobby snapshot', () => {

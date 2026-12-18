@@ -8,10 +8,12 @@ import { adaptOwnerSfxRecordings } from '../patches/splatoon3/owner-sfx-recordin
 import { adaptChargerReticleSize } from '../patches/splatoon3/charger-reticle-size-adapter.mjs';
 import { adaptCustomMatch } from '../patches/splatoon3/custom-match-adapter.mjs';
 import { adaptSmallTeamModes } from '../patches/splatoon3/small-team-modes-adapter.mjs';
+import { adaptCargoOfflineUnlock } from '../patches/splatoon3/cargo-offline-unlock-adapter.mjs';
 import { adaptBotPaintPitch } from '../patches/splatoon3/bot-paint-pitch-adapter.mjs';
 import { adaptBotTurfPaint, adaptBotFlankEmission } from '../patches/splatoon3/bot-turf-paint-adapter.mjs';
 import { adaptBotWeakWeaponCombat } from '../patches/splatoon3/bot-weak-weapon-combat-adapter.mjs';
 import { adaptBotCoverCombat } from '../patches/splatoon3/bot-cover-combat-adapter.mjs';
+import { adaptBotSuperJumpSafety } from '../patches/splatoon3/bot-superjump-safety-adapter.mjs';
 import { adaptTurfPoints } from '../patches/splatoon3/score-hud-adapter.mjs';
 import { adaptDualiesStanceSpread } from '../patches/splatoon3/dualies-stance-spread-adapter.mjs';
 import { adaptBotCombatQuality } from '../patches/splatoon3/bot-combat-quality-adapter.mjs';
@@ -27,9 +29,12 @@ import { adaptQueueVisualWorld20261031 } from '../patches/local-quality/queue-vi
 import { adaptQueueUiAudio20261031 } from '../patches/local-quality/queue-ui-audio-20261031-adapter.mjs';
 import { adaptViewportCache } from '../patches/local-quality/viewport-cache-adapter.mjs';
 import { adaptReviewedHotpaths20261107 } from '../patches/local-quality/reviewed-hotpaths-20261107-adapter.mjs';
+import { adaptInkCorePerf } from '../patches/local-quality/ink-core-perf-adapter.mjs';
 import { adaptAuditFixes20261122 } from '../patches/local-quality/audit-fixes-20261122-adapter.mjs';
 import { adaptNonWasmWaste } from '../patches/local-quality/nonwasm-waste-adapter.mjs';
 import { adaptTouchMenuContextStability } from '../patches/local-quality/touch-menu-context-stability-adapter.mjs';
+import { adaptTabletTouchResponsiveness } from '../patches/local-quality/tablet-touch-responsiveness-adapter.mjs';
+import { adaptBrushRapidFireUi } from '../patches/local-quality/brush-rapid-fire-ui-adapter.mjs';
 import { adaptQueueWeapons20261031 } from '../patches/local-quality/queue-weapons-20261031-adapter.mjs';
 import { adaptTitleDemoBudget } from '../patches/local-quality/title-demo-budget-adapter.mjs';
 import { adaptTitlePresentation } from '../patches/local-quality/title-presentation-adapter.mjs';
@@ -249,6 +254,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   code = adaptBotTurfPaint(rel, code, replaceOnce);
   code = adaptBotWeakWeaponCombat(rel, code, replaceOnce);
   code = adaptBotCoverCombat(rel, code, replaceOnce);
+  code = adaptBotSuperJumpSafety(rel, code, replaceOnce);
   code = adaptTurfPoints(rel, code);
   // Keep the two guide rays independent of the displayed pistol stance.
   // Frozen pre-request evidence (native action corpus, historical Character
@@ -262,6 +268,10 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.auditFixes20261122 !== false) code = adaptAuditFixes20261122(rel, code, replaceOnce);
   if (options.nonWasmWaste !== false) code = adaptNonWasmWaste(rel, code, replaceOnce);
   if (options.touchMenuContextStability !== false) code = adaptTouchMenuContextStability(rel, code, replaceOnce);
+  if (options.tabletTouchResponsiveness !== false) code = adaptTabletTouchResponsiveness(rel, code, replaceOnce);
+  if (options.brushRapidFireUi !== false) code = adaptBrushRapidFireUi(rel, code, replaceOnce);
+  if (options.inkCorePerf !== false) code = adaptInkCorePerf(rel, code, replaceOnce);
+  if (options.cargoOfflineUnlock !== false) code = adaptCargoOfflineUnlock(rel, code, replaceOnce);
   code = adaptBobTempleRim(rel, code, replaceOnce);
   if (!frozenShape) {
     code = adaptBobUpperCuff(rel, code, replaceOnce);

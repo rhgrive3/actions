@@ -60,7 +60,8 @@ test('display-only decals on paintable surfaces are drawn under the ink overlay;
         assert.equal(mesh.material.depthWrite, false); assert.equal(mesh.renderOrder, 1); assert.equal(mesh.castShadow, false);
       } else assert.equal(mesh.renderOrder, 0);
     }
-    const expected = objects.filter(o => o.active).reduce((n, o) => n + o.ic, 0);
+    const zfRemoved = (display.group.userData.nativeZFightingMetrics?.dedupTrianglesRemoved || 0) * 3;
+    const expected = objects.filter(o => o.active).reduce((n, o) => n + o.ic, 0) - zfRemoved;
     const masked = marked.reduce((n, o) => n + o.inkUnderlayMask.reduce((m, v) => m + v, 0) * 3, 0);
     assert.equal(total, expected, 'no triangle is lost or duplicated');
     assert.equal(under, masked);
