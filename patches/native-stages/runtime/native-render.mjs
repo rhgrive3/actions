@@ -447,7 +447,7 @@ export function nativeReuseInkLighting(fragment){
 
 export function nativeInkMaterial(paint, murals, texlib){
  const detail=enableNativePaintDetail(paint);
- const reuseLighting=nativePerfExperiment('lighting');
+ const reuseLighting=!nativePerfDisabled('lighting');
  const mat=createLevelMaterial(paint.texture,paint.size,murals,{paint,texlib,nativeInkOverlay:true});
  if(detail)mat.userData.nativePaintDetail=detail;
  mat.transparent=true;mat.depthWrite=false;mat.alphaToCoverage=false;mat.polygonOffset=true;mat.polygonOffsetFactor=-2;mat.polygonOffsetUnits=-2;

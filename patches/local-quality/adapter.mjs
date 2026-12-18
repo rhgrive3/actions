@@ -110,6 +110,8 @@ const IDENTITY_FILES = [
   'viewport-cache-adapter.mjs',
   'audit-fixes-20261122-adapter.mjs',
   'reviewed-hotpaths-20261107-adapter.mjs',
+  'ink-core-perf-adapter.mjs',
+  'ink-core-perf-runtime.mjs',
   'match-load-shader-warm.mjs',
   'queue-weapons-20261031-adapter.mjs',
   // Every copied runtime and reachable composition input has a source identity.

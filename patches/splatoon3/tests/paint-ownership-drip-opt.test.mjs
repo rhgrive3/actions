@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { nativeStoreSettledAncillary } from '../../native-stages/runtime/native-paint.mjs';
 
 const source = fs.readFileSync(new URL('../runtime/paint-ownership.mjs', import.meta.url), 'utf8');
 const SKIP_LINE = '      if (floorSettled && piece.type !== 3) continue;\n';
+const DRIP_CONTRACT_LINE = '  const activeContract = floorSettled ? dripOnlyContract(contract) : contract;\n';
 assert.ok(source.includes(SKIP_LINE), 'floorSettled non-drip skip must be installed in claimAncillaryCells');
+assert.ok(source.includes(DRIP_CONTRACT_LINE), 'floorSettled dripOnlyContract shortcut must be installed in claimAncillaryCells');
 
 function rewriteImports(code) {
   return code.replace(
@@ -36,7 +39,11 @@ async function loadInstrumented(code) {
 }
 
 const optimized = await loadInstrumented(source);
-const baseline = await loadInstrumented(source.replace(SKIP_LINE, ''));
+const baseline = await loadInstrumented(
+  source
+    .replace(SKIP_LINE, '')
+    .replace(DRIP_CONTRACT_LINE, '  const activeContract = contract;\n')
+);
 
 const fullContract = {
   shapes: [
@@ -287,6 +294,12 @@ test('prepareAncillary preserves piece order, n2 indices, and fields identically
   const gOpt = { R: 2.5, seed: 0.41, kind: 3, dripDur: 3 };
   const gBase = { R: 2.5, seed: 0.41, kind: 3, dripDur: 3 };
 
+  const snapPiece = p => (
+    p.type === 0 ? { type: p.type, ax: p.ax, ay: p.ay, bx: p.bx, by: p.by, ra: p.ra, rb: p.rb, minX: p.minX, maxX: p.maxX, minY: p.minY, maxY: p.maxY } :
+    p.type === 1 ? { type: p.type, x: p.x, y: p.y, radius: p.radius, minX: p.minX, maxX: p.maxX, minY: p.minY, maxY: p.maxY } :
+    p.type === 2 ? { type: p.type, x: p.x, y: p.y, ux: p.ux, uy: p.uy, el: p.el, radius: p.radius, minX: p.minX, maxX: p.maxX, minY: p.minY, maxY: p.maxY } :
+    { type: p.type, x0: p.x0, yTop: p.yTop, len: p.len, w: p.w, h2: p.h2, k: p.k, r: p.r, bulbR: p.bulbR, minX: p.minX, maxX: p.maxX, minY: p.minY, maxY: p.maxY }
+  );
   const snap = mask => ({
     sa: mask.sa,
     sdu: mask.sdu,
@@ -294,10 +307,174 @@ test('prepareAncillary preserves piece order, n2 indices, and fields identically
     margin: mask.margin,
     seed: mask.seed,
     dT: mask.dT,
-    pieces: mask.pieces.map(p => ({ ...p, bulbR: p.bulbR })),
+    pieces: mask.pieces.map(snapPiece),
   });
 
   const actual = snap(optimized.prepareAncillary(gOpt, face, 12, 16, 0.2, 0.6, 0.8, 0.5, 2.0, 0.65, fullContract));
   const expected = snap(baseline.prepareAncillary(gBase, face, 12, 16, 0.2, 0.6, 0.8, 0.5, 2.0, 0.65, fullContract));
   assert.deepEqual(actual, expected);
+});
+
+test('zero-drip early-out latches _ancillaryAllDone and invalidates on dripDur, seed, kind, team, or isNative change', () => {
+  const floorFace = makeFace({ wall: false, nu: 64, nv: 64, grid: 0 });
+  const grazingWall = makeFace({ wall: true, nu: 64, nv: 64, grid: 64 * 64 });
+  const makeG = () => ({
+    R: 2.0,
+    seed: 0.31,
+    kind: 3,
+    team: 0,
+    paintOrder: 1,
+    age: 1.5,
+    // dn=1.92 with R=2.0 => r=Math.sqrt(4 - 3.6864)=0.56 => r/R=0.28 <= 0.3 (cannot emit drips).
+    entries: [
+      floorFace, 8, 8, 0.1, 0.6, 0.8, 0.3,
+      grazingWall, 8, 8, 1.92, 0.6, 0.8, 0.3,
+    ],
+    dripDur: 3,
+  });
+
+  // 1) Verify zero-drip early-out latches _ancillaryAllDone even while dT < 1 and dripDur > 0.
+  const optPaint = makePaint({ native: false, size: 64 * 64 * 2 });
+  const basePaint = makePaint({ native: false, size: 64 * 64 * 2 });
+  const gOpt = makeG();
+  const gBase = makeG();
+
+  const c1Opt = optimized.claimAncillaryCells(optPaint, gOpt, 1.5, 0.4, fullContract);
+  const c1Base = baseline.claimAncillaryCells(basePaint, gBase, 1.5, 0.4, fullContract);
+  assertPaintBitIdentical(optPaint, basePaint, c1Opt, c1Base, 'zero-drip initial settle');
+  assert.equal(gOpt._ancillaryDripOffsets, null, 'no wall-drip candidates should yield null _ancillaryDripOffsets');
+  assert.equal(gOpt._ancillaryAllDone, 1, 'zero-drip growth should latch _ancillaryAllDone immediately');
+
+  gOpt.age = 2.0;
+  gBase.age = 2.0;
+  const mSkip = freshMetrics();
+  optimized.setMetrics(mSkip);
+  const c2Opt = optimized.claimAncillaryCells(optPaint, gOpt, 2.0, 0.7, fullContract);
+  optimized.setMetrics(null);
+  const c2Base = baseline.claimAncillaryCells(basePaint, gBase, 2.0, 0.7, fullContract);
+  assertPaintBitIdentical(optPaint, basePaint, c2Opt, c2Base, 'zero-drip subsequent tick');
+  assert.equal(mSkip.cellVisits, 0, 'zero-drip early-out must visit 0 cells');
+  assert.deepEqual(mSkip.piecesByType, [0, 0, 0, 0], 'zero-drip early-out must process 0 pieces');
+
+  // 2) Verify invalidation when dripDur, seed, kind, team, or isNative changes.
+  const mutations = [
+    ['dripDur change', (p, g) => { g.dripDur = 4.5; }],
+    ['seed change', (p, g) => { g.seed = 0.88; }],
+    ['kind change', (p, g) => { g.kind = 2; }],
+    ['team change', (p, g) => { g.team = 1; }],
+    ['isNative change', (p) => { p.level.native = true; }],
+  ];
+  for (const [label, mutate] of mutations) {
+    const pO = makePaint({ native: false, size: 64 * 64 * 2 });
+    const pB = makePaint({ native: false, size: 64 * 64 * 2 });
+    const gO = makeG();
+    const gB = makeG();
+    optimized.claimAncillaryCells(pO, gO, 1.5, 0.4, fullContract);
+    baseline.claimAncillaryCells(pB, gB, 1.5, 0.4, fullContract);
+    assert.equal(gO._ancillaryAllDone, 1, `${label}: pre-condition _ancillaryAllDone latched`);
+
+    gO.age = 2.0;
+    gB.age = 2.0;
+    mutate(pO, gO);
+    mutate(pB, gB);
+    const mMut = freshMetrics();
+    optimized.setMetrics(mMut);
+    const cO = optimized.claimAncillaryCells(pO, gO, 2.0, 0.7, fullContract);
+    optimized.setMetrics(null);
+    const cB = baseline.claimAncillaryCells(pB, gB, 2.0, 0.7, fullContract);
+    assertPaintBitIdentical(pO, pB, cO, cB, `zero-drip invalidation: ${label}`);
+    assert.ok(mMut.piecesByType[0] > 0, `${label}: invalidation must restore full piece processing`);
+  }
+});
+
+test('wall-drip offset list filters mixed floor and wall faces with bit-exact parity', () => {
+  const N = 48;
+  const stride = N * N;
+  const faces = [
+    makeFace({ wall: false, nu: N, nv: N, grid: 0 * stride }),
+    makeFace({ wall: true, nu: N, nv: N, grid: 1 * stride }),   // grazing (r/R <= 0.3)
+    makeFace({ wall: true, nu: N, nv: N, grid: 2 * stride }),   // active drip candidate (offset 14)
+    makeFace({ wall: false, nu: N, nv: N, grid: 3 * stride }),
+    makeFace({ wall: true, nu: N, nv: N, grid: 4 * stride }),   // active drip candidate (offset 28)
+    makeFace({ wall: true, nu: N, nv: N, grid: 5 * stride }),   // grazing (r/R <= 0.3)
+  ];
+  const makeG = () => ({
+    R: 2.0,
+    seed: 0.47,
+    kind: 3,
+    team: 0,
+    paintOrder: 1,
+    age: 0,
+    entries: [
+      faces[0], 6, 6, 0.1, 0.6, 0.8, 0.3,
+      faces[1], 6, 6, 1.92, 0.6, 0.8, 0.3,
+      faces[2], 6, 9, 0.15, 0.6, 0.8, 0.3,
+      faces[3], 6, 6, 0.2, 0.6, 0.8, 0.3,
+      faces[4], 6, 9, 0.25, 0.6, 0.8, 0.3,
+      faces[5], 6, 6, 1.95, 0.6, 0.8, 0.3,
+    ],
+    dripDur: 3,
+  });
+
+  const optPaint = makePaint({ native: false, size: faces.length * stride });
+  const basePaint = makePaint({ native: false, size: faces.length * stride });
+  const gOpt = makeG();
+  const gBase = makeG();
+
+  // Initial settled pass populates _ancillaryDripOffsets with only the 2 active wall entries (indices 2 and 4 => offsets 14 and 28).
+  gOpt.age = 1.5;
+  gBase.age = 1.5;
+  const c0Opt = optimized.claimAncillaryCells(optPaint, gOpt, 1.5, 0.4, fullContract);
+  const c0Base = baseline.claimAncillaryCells(basePaint, gBase, 1.5, 0.4, fullContract);
+  assertPaintBitIdentical(optPaint, basePaint, c0Opt, c0Base, 'mixed faces initial settle');
+  assert.deepEqual(gOpt._ancillaryDripOffsets, [14, 28], 'only active wall-drip offsets should be retained');
+
+  for (const [age, dT] of [[1.9, 0.6], [2.4, 0.85], [3.0, 1.0]]) {
+    gOpt.age = age;
+    gBase.age = age;
+    const mOpt = freshMetrics();
+    optimized.setMetrics(mOpt);
+    const cOpt = optimized.claimAncillaryCells(optPaint, gOpt, age, dT, fullContract);
+    optimized.setMetrics(null);
+    const cBase = baseline.claimAncillaryCells(basePaint, gBase, age, dT, fullContract);
+    assertPaintBitIdentical(optPaint, basePaint, cOpt, cBase, `mixed faces drip age=${age}`);
+    assert.equal(mOpt.piecesByType[0], 0);
+    assert.equal(mOpt.piecesByType[1], 0);
+    assert.equal(mOpt.piecesByType[2], 0);
+    assert.ok(mOpt.piecesByType[3] > 0);
+  }
+});
+
+test('nativeStoreSettledAncillary handles frozen contracts without throwing and memoizes extensible contracts', () => {
+  const frozenShapes = Object.freeze([Object.freeze([5, 3, 3, 3]), Object.freeze([3, 2, 2, 2])]);
+  const frozenContract = Object.freeze({
+    kind: { speck: 7 },
+    reach: [2.8, 3],
+    dripReach: 4,
+    shapes: frozenShapes,
+  });
+  const g = { R: 2.0, kind: 0, seed: 0.5 };
+  const slotA = { stored: false };
+  const slotB = { stored: false };
+
+  assert.doesNotThrow(() => {
+    nativeStoreSettledAncillary(slotA, g, frozenContract, true, 32, 0.1, 0, 1, 0, [], 0.05, 0.5);
+    nativeStoreSettledAncillary(slotB, g, frozenContract, true, 32, 0.1, 0, 1, 0, [], 0.05, 0.5);
+  });
+  assert.deepEqual(slotA.dripContract.shapes, [[0, 0, 0, 3], [0, 0, 0, 2]]);
+  assert.equal('_iwDripOnly' in frozenContract, false, 'frozen contract must remain untouched');
+
+  // Extensible contract memoizes dripContract and invalidates when shapes reference changes.
+  const mutableContract = { kind: { speck: 7 }, reach: [2.8], dripReach: 4, shapes: [[5, 3, 3, 3]] };
+  const slot1 = { stored: false };
+  const slot2 = { stored: false };
+  nativeStoreSettledAncillary(slot1, g, mutableContract, true, 32, 0.1, 0, 1, 0, [], 0.05, 0.5);
+  nativeStoreSettledAncillary(slot2, g, mutableContract, true, 32, 0.1, 0, 1, 0, [], 0.05, 0.5);
+  assert.equal(slot1.dripContract, slot2.dripContract, 'extensible contract reuses memoized dripContract');
+
+  mutableContract.shapes = [[5, 3, 3, 5]];
+  const slot3 = { stored: false };
+  nativeStoreSettledAncillary(slot3, g, mutableContract, true, 32, 0.1, 0, 1, 0, [], 0.05, 0.5);
+  assert.notEqual(slot3.dripContract, slot1.dripContract, 'replaced shapes reference invalidates memoized dripContract');
+  assert.deepEqual(slot3.dripContract.shapes, [[0, 0, 0, 5]]);
 });
