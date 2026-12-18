@@ -219,7 +219,7 @@ export class NativeLevel extends Level {
   for(const f of this.faces){
    const excluded=!f.paintable;
    this.blocks.push({
-    id:f.id,nativeFace:f.id,nativeDecorExcluded:excluded,
+    id:f.id,nativeFace:f.id,...(excluded?{nativeDecorExcluded:true}:null),
     center:f.origin.clone().addScaledVector(f.u,f.su*.5).addScaledVector(f.v,f.sv*.5),
     half:new THREE.Vector3(f.su*.5,0,f.sv*.5),axes:[f.u,f.n,f.v],
     aabbMin:new THREE.Vector3(...f.bounds[0]),aabbMax:new THREE.Vector3(...f.bounds[1]),
