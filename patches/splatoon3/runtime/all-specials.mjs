@@ -126,7 +126,49 @@ const booyahAfterArmor = new WeakMap();
 const runtimes = new WeakMap();
 const replaySeen = new WeakMap();
 const nativeScreens=new WeakMap();
+const tentaGroundCache=new WeakMap();
 const SEEN_LIMIT = 384;
+const EMPTY_ACTORS = Object.freeze([]);
+const STAMP_THROW_WRAPPED = Symbol('s3StampThrowWrapped');
+const _stampThrowScratch = { system: null, game: null, p: null, savedActors: null, impactPoint: null };
+let activeStampThrow = null;
+const _stampBlastScratch = { system: null, rt: null, p: null, at: null };
+let activeStampBlast = null;
+function wrapStampThrowDefense(fn){
+  if(typeof fn!=='function'||fn[STAMP_THROW_WRAPPED])return fn;
+  const wrapped=function(...dArgs){
+    const ctx=activeStampThrow;
+    if(!ctx||ctx.system!==this)return fn.apply(this,dArgs);
+    const game=ctx.game,savedActors=ctx.savedActors,prevActors=game.actors;
+    game.actors=savedActors;
+    try{
+      const res=fn.apply(this,dArgs);
+      if(res?.point&&dArgs[0]===ctx.p){
+        const origOnHit=res.onHit;
+        res.onHit=function(...hArgs){
+          ctx.impactPoint=res.point.clone();
+          const prevA=game.actors;game.actors=savedActors;
+          try{return origOnHit?.apply(this,hArgs);}finally{game.actors=prevA;}
+        };
+      }
+      return res;
+    }finally{game.actors=prevActors;}
+  };
+  wrapped[STAMP_THROW_WRAPPED]=true;
+  return wrapped;
+}
+function wrapStampThrowBlast(fn){
+  if(typeof fn!=='function'||fn[STAMP_THROW_WRAPPED])return fn;
+  const wrapped=function(bp,at,...bArgs){
+    const ctx=activeStampThrow;
+    if(!ctx||ctx.system!==this)return fn.call(this,bp,at,...bArgs);
+    if(bp===ctx.p&&at&&!ctx.impactPoint)ctx.impactPoint=at.clone();
+    const game=ctx.game,prevActors=game.actors;game.actors=ctx.savedActors;
+    try{return fn.call(this,bp,at,...bArgs);}finally{game.actors=prevActors;}
+  };
+  wrapped[STAMP_THROW_WRAPPED]=true;
+  return wrapped;
+}
 const SPECIAL_ROUND_FIELDS = Object.freeze(['s3AllSpecial','s3AllSpecialPaintRadius','s3AllSpecialActivation','s3AllSpecialSeed','s3DamageReduce','s3StampPierced',
   's3TentaWire','s3TentaTarget','s3TentaTargetActor','s3TentaTargetLife','s3TentaAge','s3TentaDescending','s3TentaDirection','s3TentaLaunchedAt','s3TentaOffsetX','s3TentaOffsetZ','s3TentaDropAt','s3TentaDropDuration','s3TentaOriginY','s3AllSpecialMode','s3PaintNoSpecial',
   's3SpecialPowerAP','s3AllSpecialCrossPaintRadius','s3AllSpecialCrossPaintLength','s3AllSpecialSplashAroundRadius','s3AllSpecialSplashAroundCount',
@@ -302,33 +344,19 @@ function stepSourceFlight(system,p,dt,step,game) {
     let done;
     if(p.s3AllSpecial==='ultraStamp'&&p.s3AllSpecialMode==='throw'&&!p.ghost&&Array.isArray(game?.actors)){
       const savedActors=game.actors;
-      const origDefense=system.kitDefenseCandidate,origBlast=system._blastBurst;
-      const hasOwnDefense=Object.hasOwn(system,'kitDefenseCandidate'),hasOwnBlast=Object.hasOwn(system,'_blastBurst');
+      if(typeof system.kitDefenseCandidate==='function'&&!system.kitDefenseCandidate[STAMP_THROW_WRAPPED])system.kitDefenseCandidate=wrapStampThrowDefense(system.kitDefenseCandidate);
+      if(typeof system._blastBurst==='function'&&!system._blastBurst[STAMP_THROW_WRAPPED])system._blastBurst=wrapStampThrowBlast(system._blastBurst);
+      const prevThrow=activeStampThrow;
+      const useScratch=!prevThrow;
+      const ctx=useScratch?_stampThrowScratch:{system,game,p,savedActors,impactPoint:null};
+      if(useScratch){ctx.system=system;ctx.game=game;ctx.p=p;ctx.savedActors=savedActors;ctx.impactPoint=null;}
+      activeStampThrow=ctx;
+      game.actors=EMPTY_ACTORS;
       let impactPoint=null;
-      if(typeof origDefense==='function')system.kitDefenseCandidate=function(...dArgs){
-        const prevActors=game.actors;game.actors=savedActors;
-        try{
-          const res=origDefense.apply(this,dArgs);
-          if(res?.point&&dArgs[0]===p){
-            const origOnHit=res.onHit;
-            res.onHit=function(...hArgs){
-              impactPoint=res.point.clone();
-              const prevA=game.actors;game.actors=savedActors;
-              try{return origOnHit?.apply(this,hArgs);}finally{game.actors=prevA;}
-            };
-          }
-          return res;
-        }finally{game.actors=prevActors;}
-      };
-      if(typeof origBlast==='function')system._blastBurst=function(bp,at,...bArgs){
-        if(bp===p&&at&&!impactPoint)impactPoint=at.clone();
-        const prevActors=game.actors;game.actors=savedActors;
-        try{return origBlast.call(this,bp,at,...bArgs);}finally{game.actors=prevActors;}
-      };
-      game.actors=[];
       try{done=step.call(system,p,1/FPS);}finally{
-        if(typeof origDefense==='function'){if(hasOwnDefense)system.kitDefenseCandidate=origDefense;else delete system.kitDefenseCandidate;}
-        if(typeof origBlast==='function'){if(hasOwnBlast)system._blastBurst=origBlast;else delete system._blastBurst;}
+        impactPoint=ctx.impactPoint;
+        activeStampThrow=prevThrow;
+        if(useScratch){ctx.system=null;ctx.game=null;ctx.p=null;ctx.savedActors=null;ctx.impactPoint=null;}
         game.actors=savedActors;p.grav=grav;p.drag=drag;p.straight=straightTime;
       }
       if(!p.owner?.remote&&typeof system?.applyHit==='function'){
@@ -810,6 +838,8 @@ function fxBurst(rt, owner, point, radius, action = 'hit') {
 function addWorld(rt, data) {
   const system = rt.system;
   (system._s3AllSpecialObjects ||= []).push(data);
+  if (data?.kind === 'screen') system._s3ScreenCount = (system._s3ScreenCount || 0) + 1;
+  else if (system._s3ScreenCount === undefined) system._s3ScreenCount = 0;
   return data;
 }
 // One immutable wave ring per runtime epoch; materials remain per object.
@@ -915,6 +945,7 @@ function removeWorld(rt, object, reason = 'expire') {
   const objects = rt.system._s3AllSpecialObjects || [], at = objects.indexOf(object);
   if (at < 0) return false;
   objects.splice(at,1); disposeMesh(rt,object); object.dead = true;
+  if (object.kind === 'screen' && rt.system._s3ScreenCount > 0) rt.system._s3ScreenCount--;
   if(object.kind==='wave'||object.kind==='screen')endSpecialGauge(object.owner,object.id,object);
   if (!object.owner?.remote) emitObject(rt,object,reason);
   return true;
@@ -1338,9 +1369,11 @@ function selectTargets(rt, actor, max=4, range=32, preview=false, minDot=.94) {
   const dir=aimDirection(rt,actor,rt.v0), out=[];
   const missiles=actor.specialActive?.id==='tentaMissiles',ap=missiles?(actorStates.get(actor)?.specialPowerAP||0):0;
   let limit;
-  const candidates=rt.api.G.actors?[...rt.api.G.actors]:[];
-  if(missiles){const barrier=rainmakerBarrierTarget(rt);if(barrier)candidates.push(barrier);}
-  for(const target of candidates) {
+  const actors=rt.api.G.actors,actorLen=actors?actors.length:0;
+  const barrier=missiles?rainmakerBarrierTarget(rt):null;
+  const total=actorLen+(barrier?1:0);
+  for(let i=0;i<total;i++) {
+    const target=i<actorLen?actors[i]:barrier;
     if(!target.alive||target.team===actor.team||target===actor)continue;
     const offset=rt.v1.copy(target.pos).sub(actor.pos);const d=offset.length();
     if(d>range||d<.1)continue;
@@ -2815,8 +2848,20 @@ function advanceTentaMissile(rt,p,dt,targetGround,groundEpoch){
       cached.x=pos.x;cached.y=pos.y;cached.z=pos.z;cached.life=life;
       groundAt(rt,pos,cached.pos);cached.epoch=groundEpoch;
     }
-    if(ox||oz)groundAt(rt,rt.v12.set(cached.pos.x+ox,cached.pos.y,cached.pos.z+oz),p.s3TentaTarget);
-    else p.s3TentaTarget.copy(cached.pos);
+    if(ox||oz){
+      const G=rt.api.G,physics=G?.physics,lv=G?.level;
+      // Legacy levels have moving tower colliders without a static boundary.
+      const hasDynamic=!Array.isArray(lv?.blocks)||lv.staticBlockCount!==lv.blocks.length;
+      if(hasDynamic)tentaGroundCache.delete(p);
+      const bx=cached.pos.x,by=cached.pos.y,bz=cached.pos.z,targetVec=p.s3TentaTarget,tc=tentaGroundCache.get(p);
+      if(hasDynamic||!tc||tc.targetVec!==targetVec||tc.physics!==physics||tc.level!==lv||tc.bx!==bx||tc.by!==by||tc.bz!==bz||tc.ox!==ox||tc.oz!==oz){
+        groundAt(rt,rt.v12.set(bx+ox,by,bz+oz),targetVec);
+        if(!hasDynamic){
+          if(tc){tc.level=lv;tc.targetVec=targetVec;tc.physics=physics;tc.bx=bx;tc.by=by;tc.bz=bz;tc.ox=ox;tc.oz=oz;}
+          else tentaGroundCache.set(p,{level:lv,targetVec,physics,bx,by,bz,ox,oz});
+        }
+      }
+    }else p.s3TentaTarget.copy(cached.pos);
   }
   p.s3TentaAge=(p.s3TentaAge||0)+dt;
   p.grav=0;p.drag=0;
@@ -3125,33 +3170,68 @@ function installRuntime(api) {
     updateCrabSplashVisuals(this,api.G,THREE);
     return result;
   };
-  if(typeof baseCandidate==='function')P.kitDefenseCandidate=function(p,...args){
+  const origProtoApplyHit=P.applyHit;
+  let wrappedProtoApplyHit=null;
+  if(typeof origProtoApplyHit==='function'){
+    wrappedProtoApplyHit=P.applyHit=function(atk,victim,dmg,src,...rest){
+      const sb=activeStampBlast;
+      if(sb&&sb.system===this&&activeStampActors.has(victim)&&sb.at){
+        const vState=actorStates.get(victim);
+        if(vState?.id==='ultraStamp'){
+          const vp=sb.rt.v15.set(victim.pos.x,victim.pos.y+.75,victim.pos.z);
+          const guard=stampGuardCandidate(sb.rt,sb.p||{team:atk?.team,damage:dmg},sb.at,vp,victim,vState);
+          if(guard){guard.onHit?.();return false;}
+        }
+      }
+      return origProtoApplyHit.call(this,atk,victim,dmg,src,...rest);
+    };
+  }
+  if(typeof baseCandidate==='function')P.kitDefenseCandidate=wrapStampThrowDefense(function(p,...args){
     const ownerRt=p?.s3Prediction?predictionRt:rt;ownerRt.system=this;
     const base=baseCandidate.call(this,p,...args),from=args[0]||p?.prev,to=args[1]||p?.pos;
     const extra=from&&to?candidate(ownerRt,p,from,to):null;
     return extra&&(!base||extra.distance<base.distance)?extra:base;
-  };
-  if(typeof blast==='function')P._blastBurst=function(p,at,...args){
+  });
+  if(typeof blast==='function')P._blastBurst=wrapStampThrowBlast(function(p,at,...args){
     rt.system=this;
     const deferred=p.s3TerrainBurstDeferrals||0;
     const owner=p?.owner,previousCause=owner?._s3AllSpecialDamageCause;
     const cause=projectileObjectCause(p,'blast');
     if(owner&&!p?.ghost&&!owner.remote)owner._s3AllSpecialDamageCause=cause;
     let result;
-    const origApplyHit=activeStampActors.size>0&&!p?.ghost&&typeof this.applyHit==='function'?this.applyHit:null;
-    if(origApplyHit)this.applyHit=function(atk,victim,dmg,src,...rest){
-      if(activeStampActors.has(victim)&&at){
-        const vState=actorStates.get(victim);
-        if(vState?.id==='ultraStamp'){
-          const vp=rt.v15.set(victim.pos.x,victim.pos.y+.75,victim.pos.z);
-          const guard=stampGuardCandidate(rt,p||{team:atk?.team,damage:dmg},at,vp,victim,vState);
-          if(guard){guard.onHit?.();return false;}
+    const needStampGuard=activeStampActors.size>0&&!p?.ghost&&typeof this.applyHit==='function';
+    const useProtoGuard=needStampGuard&&this.applyHit===wrappedProtoApplyHit;
+    const prevStampBlast=needStampGuard?activeStampBlast:null;
+    let stampBlastScratchUsed=false;
+    let customOrigApplyHit=null;
+    if(useProtoGuard){
+      stampBlastScratchUsed=!prevStampBlast;
+      const sb=stampBlastScratchUsed?_stampBlastScratch:{system:this,rt,p,at};
+      if(stampBlastScratchUsed){sb.system=this;sb.rt=rt;sb.p=p;sb.at=at;}
+      activeStampBlast=sb;
+    }else if(needStampGuard){
+      activeStampBlast=null;
+      customOrigApplyHit=this.applyHit;
+      this.applyHit=function(atk,victim,dmg,src,...rest){
+        if(activeStampActors.has(victim)&&at){
+          const vState=actorStates.get(victim);
+          if(vState?.id==='ultraStamp'){
+            const vp=rt.v15.set(victim.pos.x,victim.pos.y+.75,victim.pos.z);
+            const guard=stampGuardCandidate(rt,p||{team:atk?.team,damage:dmg},at,vp,victim,vState);
+            if(guard){guard.onHit?.();return false;}
+          }
         }
-      }
-      return origApplyHit.call(this,atk,victim,dmg,src,...rest);
-    };
+        return customOrigApplyHit.call(this,atk,victim,dmg,src,...rest);
+      };
+    }
     try{result=blast.call(this,p,at,...args);}finally{
-      if(origApplyHit)this.applyHit=origApplyHit;
+      if(useProtoGuard){
+        activeStampBlast=prevStampBlast;
+        if(stampBlastScratchUsed){_stampBlastScratch.system=null;_stampBlastScratch.rt=null;_stampBlastScratch.p=null;_stampBlastScratch.at=null;}
+      }else if(customOrigApplyHit){
+        this.applyHit=customOrigApplyHit;
+        activeStampBlast=prevStampBlast;
+      }
       if(owner){if(previousCause===undefined){if('_s3AllSpecialDamageCause' in owner)delete owner._s3AllSpecialDamageCause;}else owner._s3AllSpecialDamageCause=previousCause;}
     }
     // Terrain impact queues its complete special snapshot for the next tick.
@@ -3200,7 +3280,7 @@ function installRuntime(api) {
       deployObject(rt,p.owner,'booyahBomb','booyahBlast',pos,state,{dur:120/FPS,startDelay:30/FPS,expand:40/FPS,maxRadius:12.6,paintRadius:13.5,damage:3.3,seed,target:pos});
     }
     return result;
-  };
+  });
   P.clear=function(...args){
     // Practice-range resetPaint clears Projectiles without resetting Actors.
     // Retire body actions now, before a later actor tick can detach old Wail
@@ -3214,7 +3294,7 @@ function installRuntime(api) {
     clearCrabSplashVisuals(this,api.G);
     for(const object of [...(this._s3AllSpecialObjects||[])])removeWorld(rt,object,'expire');
     retireWaveFrontGeometry(rt);retireDecoyGeometry(rt);
-    this._s3AllSpecialObjects=[];delete this._s3AllSpecialSnapshots;this._s3AllSpecialWorldClock=0;return clear?.apply(this,args);
+    this._s3AllSpecialObjects=[];this._s3ScreenCount=0;delete this._s3AllSpecialSnapshots;this._s3AllSpecialWorldClock=0;return clear?.apply(this,args);
   };
   for(const [id,definition]of Object.entries(SPECIALS)){
     const current=api.SPECIALS[id]||{id,name:definition.name};

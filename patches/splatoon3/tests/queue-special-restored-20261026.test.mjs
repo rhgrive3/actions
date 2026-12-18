@@ -171,3 +171,36 @@ test('Wave viewer cache remains rejected: a same-array role change inside a sync
   for(let i=0;i<2;i++)h.self.markingLines({d:{},color:[.3,.5,.8]},{team:0});
   assert.deepEqual(from,[1,2]);assert.equal(h.self.G.actors.length,3);
 });
+
+test('Reefslider rails and wakes follow moving floors and nearby ledges on the same track',()=>{
+  for(const hz of [30,60,120])for(const phase of ['startup','dash','brake']){
+    const h=fixture(), state=h.actor._s3AllSpecialState;
+    state.phase=phase;
+    state.direction=new T.Vector3(0,0,1);
+    state.railLength=24;
+    let height=.5;
+    h.self.G.physics.raycast=(_p,_d,_len,hit)=>{
+      hit.hit=true;
+      hit.point.y=height;
+      return hit;
+    };
+    for(const [dx,y] of [[0,.5],[0,1],[.02,-1]]){
+      height=y;
+      h.actor.pos.x+=dx;
+      h.self.time+=1/hz;
+      state.t=h.self.time;
+      h.rows.length=0;
+      h.api.DIRECTORS.reefslider.frame.call(h.self,h.actor,h.track,1/hz);
+      const label=phase+' '+hz+'Hz floor '+y;
+      if(phase==='startup'){
+        for(const rail of [h.track.d.railL,h.track.d.railR]){
+          assert.equal(rail.v[1],Math.fround(y+.06),label);
+          assert.equal(rail.v[5],Math.fround(y+.06),label);
+        }
+      }else{
+        const wakes=h.rows.filter(row=>row[0]==='pushRibbon').slice(0,2);
+        assert.deepEqual(wakes.map(row=>row[2][1]),[y+.05,y+.05],label);
+      }
+    }
+  }
+});

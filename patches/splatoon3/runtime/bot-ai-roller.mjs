@@ -1026,11 +1026,28 @@ export function dryRefillGrateAhead(G, actor, move, dt, PLAYER) {
   const vx = actor.vel?.x || 0, vz = actor.vel?.z || 0;
   const speed = Math.hypot(vx, vz);
   if (!Number.isFinite(speed) || !(moveSpeed > 0.1 || speed > 0.1)) return 0;
-  const { floor } = getDryLaneScratch(actor);
+  const scratch = getDryLaneScratch(actor);
+  const { floor } = scratch;
+  const mx = move?.x || 0, mz = move?.z || 0;
+  const now = G?.time;
+  const level = G?.level;
+  const cacheable = Number.isFinite(now) && Array.isArray(level?.blocks) &&
+    level.staticBlockCount === level.blocks.length;
+  const nx = g.normal?.x || 0, ny = g.normal?.y ?? 1, nz = g.normal?.z || 0;
+  const cache = scratch.grateCache;
+  if (cacheable && cache && cache.physics === physics && cache.level === level &&
+      now >= cache.time && now - cache.time <= 0.05 &&
+      cache.dt === dt && cache.player === PLAYER &&
+      p.x === cache.px && p.y === cache.py && p.z === cache.pz && g.y === cache.gy &&
+      nx === cache.nx && ny === cache.ny && nz === cache.nz &&
+      vx === cache.vx && vz === cache.vz && mx === cache.mx && mz === cache.mz) {
+    return cache.result;
+  }
+  let result = 0;
   if (speed > 0.1) {
     // Same grounded kid braking law as Actor._horizontal (no movement input).
     // Use max 120 Hz steps for a bounded prediction, sampling the footprint
-    // along the stopping path rather than only at an arbitrary lookahead.
+    // along the stopping path with the original sample spacing and endpoint-first early exit.
     const stepDt = Math.max(1 / 120, Math.min(1 / 30, dt || 1 / 60));
     let left = speed, distance = 0;
     for (let i = 0; i < 64 && left > 1e-4; i++) {
@@ -1040,19 +1057,36 @@ export function dryRefillGrateAhead(G, actor, move, dt, PLAYER) {
       if (left <= 0) break;
       distance += left * stepDt;
     }
+    // A coplanar grate can be distinguished only by the center sample.
     const steps = Math.min(32, Math.ceil(distance / .10));
-    for (let i = 1; i <= steps; i++) {
-      const along = i * distance / (steps * speed);
-      if (probeDryRefillGrate(physics, p, g, floor, vx * along, vz * along, PLAYER)) return 2;
+    if (steps > 0) {
+      const endAlong = distance / speed;
+      if (probeDryRefillGrate(physics, p, g, floor, vx * endAlong, vz * endAlong, PLAYER)) {
+        result = 2;
+      } else {
+        for (let i = 1; i < steps; i++) {
+          const along = i * distance / (steps * speed);
+          if (probeDryRefillGrate(physics, p, g, floor, vx * along, vz * along, PLAYER)) { result = 2; break; }
+        }
+      }
     }
   }
-  if (Number.isFinite(moveSpeed) && moveSpeed > 0.1) {
+  if (!result && Number.isFinite(moveSpeed) && moveSpeed > 0.1) {
     for (let i = 1; i <= 2; i++) {
       const dist = i * 0.45 / moveSpeed;
-      if (probeDryRefillGrate(physics, p, g, floor, move.x * dist, move.z * dist, PLAYER)) return 1;
+      if (probeDryRefillGrate(physics, p, g, floor, mx * dist, mz * dist, PLAYER)) { result = 1; break; }
     }
   }
-  return 0;
+  if (cacheable) {
+    const entry = scratch.grateCache ||= {};
+    entry.physics = physics; entry.level = level; entry.time = now;
+    entry.dt = dt; entry.player = PLAYER;
+    entry.px = p.x; entry.py = p.y; entry.pz = p.z; entry.gy = g.y;
+    entry.nx = nx; entry.ny = ny; entry.nz = nz;
+    entry.vx = vx; entry.vz = vz; entry.mx = mx; entry.mz = mz;
+    entry.result = result;
+  } else scratch.grateCache = null;
+  return result;
 }
 export function dryRefillLaneAhead(brain, G, actor, move) {
   const physics = G?.physics, g = actor.ground, p = actor.pos;

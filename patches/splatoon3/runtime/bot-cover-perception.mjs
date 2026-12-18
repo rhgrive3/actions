@@ -12,10 +12,18 @@ const SCREEN_ACTIVE_END = 1 + 560 / 60;
 const _screenEyeFrom = { x: 0, y: 0, z: 0 };
 const _screenEyeTo = { x: 0, y: 0, z: 0 };
 
+
+export function hasActiveSpecialScreens(G) {
+  const proj = G?.projectiles;
+  if (!proj || proj._s3ScreenCount === 0) return false;
+  const list = proj._s3AllSpecialObjects;
+  return Array.isArray(list) && list.length > 0;
+}
+
 function isTargetMarkedForTeam(target, team, time) {
   if (!target || !Number.isInteger(team) || team < 0 || team > 1 || !Number.isFinite(time)) return false;
-  const desc = Object.getOwnPropertyDescriptor(target, 's3');
-  const until = desc?.value?.revealedUntil?.[team];
+  const s3 = Object.getOwnPropertyDescriptor(target, 's3')?.value;
+  const until = s3?.revealedUntil?.[team];
   return Number.isFinite(until) && until > time;
 }
 
@@ -25,8 +33,8 @@ function isTargetMarkedForTeam(target, team, time) {
  * Marked targets (revealedUntil[actor.team] > time) remain visible through enemy screens.
  */
 export function isSegmentBlockedByEnemyScreen(G, actor, from, to, target = null) {
-  const list = G?.projectiles?._s3AllSpecialObjects;
-  if (!Array.isArray(list) || !list.length || !actor || !from || !to) return false;
+  if (!hasActiveSpecialScreens(G) || !actor || !from || !to) return false;
+  const list = G.projectiles._s3AllSpecialObjects;
   const team = actor.team;
   const time = Number.isFinite(G?.time) ? G.time : NaN;
   if (target && isTargetMarkedForTeam(target, team, time)) return false;
@@ -490,7 +498,7 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
   }
 
   // Enemy active Splattercolor Screen blocks LOS unless the target is marked.
-  if (visible && snap.pos && actor?.pos) {
+  if (visible && snap.pos && actor?.pos && hasActiveSpecialScreens(G)) {
     _screenEyeFrom.x = actor.pos.x; _screenEyeFrom.y = actor.pos.y + 1.3; _screenEyeFrom.z = actor.pos.z;
     _screenEyeTo.x = snap.pos.x; _screenEyeTo.y = snap.pos.y + (snap.form === 'squid' ? 0.30 : 0.85); _screenEyeTo.z = snap.pos.z;
     if (isSegmentBlockedByEnemyScreen(G, actor, _screenEyeFrom, _screenEyeTo, target)) {
