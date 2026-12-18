@@ -18,8 +18,14 @@ export function adaptBrushRapidFireUi(rel, code, replaceOnce) {
       code,
       "  fire:    { ax: 'r', ay: 'b', dx: 0.21, dy: 0.25, d: 0.30, label: 'Fire', hold: true, aim: true },",
       "  fire:    { ax: 'r', ay: 'b', dx: 0.21, dy: 0.25, d: 0.30, label: 'Fire', hold: true, aim: true },\n" +
-      "  brushFire: { ax: 'r', ay: 'b', dx: 0.62, dy: 0.58, d: 0.22, label: 'Brush', hold: true, aim: true },",
+      "  brushFire: { ax: 'l', ay: 't', dx: 0.34, dy: 0.22, d: 0.22, s: 1.6, label: 'Brush', hold: true, aim: true },",
       'brush rapid-fire touch control default geometry',
+    );
+    code = replaceOnce(
+      code,
+      "    return { ax: o.ax || d.ax, ay: o.ay || d.ay, dx: o.dx ?? d.dx, dy: o.dy ?? d.dy, s: o.s ?? 1, d: d.d };",
+      "    return { ax: o.ax || d.ax, ay: o.ay || d.ay, dx: o.dx ?? d.dx, dy: o.dy ?? d.dy, s: o.s ?? d.s ?? 1, d: d.d };",
+      'respect per-control default scale in _cfg',
     );
     code = replaceOnce(
       code,

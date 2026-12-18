@@ -27,7 +27,7 @@ function installTouchLayout(MobileInput, controls) {
         ay: v.ay === 't' || v.ay === 'b' ? v.ay : d.ay,
         dx: Number.isFinite(v.dx) ? Math.max(0, v.dx) : d.dx,
         dy: Number.isFinite(v.dy) ? Math.max(0, v.dy) : d.dy,
-        s: Number.isFinite(v.s) ? clamp(v.s, .5, 1.7) : 1,
+        s: Number.isFinite(v.s) ? clamp(v.s, .5, 1.7) : (d.s ?? 1),
       };
     }
     return result;
