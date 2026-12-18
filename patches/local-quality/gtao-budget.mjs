@@ -162,6 +162,7 @@ export function collectGtaoNonOccluders(G, out = []) {
   const proj = G.projectiles;
   if (proj && typeof proj === 'object') {
     pushVisibleUnique(proj.blobs, out);
+    pushVisibleUnique(proj.blobsLow, out);
     pushVisibleUnique(proj.projectileVisuals?.mesh, out);
     pushVisibleUnique(proj.arcRing, out);
     if (proj.sights) {
