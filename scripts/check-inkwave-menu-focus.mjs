@@ -802,7 +802,7 @@ try {
       menus._setFocus(modeCards[0],{snap:true});
       let graphCount=audit.graphNavigation.length;
       modeRow.remove();
-      if(menuEpoch==='a1381283-screen-owned-caches'){
+      if((menuEpoch==='a1381283-screen-owned-caches'||menuEpoch==='custom-match-visible-modal-fields')){
         mode.onNav('right');
         check(audit.graphNavigation.length===graphCount+1&&menus._focus===modeCards[0],'disconnected cached row delegates native graph without disconnected focus');
         parent.insertBefore(modeRow,next);

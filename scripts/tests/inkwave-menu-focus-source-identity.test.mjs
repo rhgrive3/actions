@@ -10,7 +10,9 @@ import {THROW_PREDICTION_MENU_INSTALLER_SHA256,THROW_PREDICTION_MENU_INPUT_SHA25
 import {CURRENT_MENU_LAYOUT_SHA256,HISTORICAL_MENU_LAYOUT_SHA256,HISTORICAL_MENU_INSTALLER_SHA256,ICON_MENU_INSTALLER_SHA256,SQUIDROLL_MENU_INSTALLER_SHA256,MENU_ICON_INPUT_SHA256,SQUIDROLL_MENU_INPUT_SHA256,projectReviewedMenuInstaller,restoreReviewedMenuInstaller,projectSquidrollMenuInstaller,restoreSquidrollMenuInstaller,verifyMenuInstallerSourceIdentity,restoreReviewedMenuLayout,verifyMenuLayoutSourceIdentity} from '../lib/inkwave-menu-focus-source-identity.mjs';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const before=fs.readFileSync(new URL('../../patches/splatoon3/tests/fixtures/menu-layout-cache-1915-before.mjs.txt',import.meta.url),'utf8');
-const current=fs.readFileSync(new URL('../../patches/splatoon3/runtime/menu-layout.mjs',import.meta.url),'utf8');
+const customMatch=fs.readFileSync(new URL('../../patches/splatoon3/runtime/menu-layout.mjs',import.meta.url),'utf8');
+
+const current=identity.restoreCustomMatchMenuLayout(customMatch);
 
 test('reviewed menu owner restores the complete independently frozen source and binds both exact epochs',()=>{
  assert.equal(hash(before),HISTORICAL_MENU_LAYOUT_SHA256);
@@ -20,6 +22,18 @@ test('reviewed menu owner restores the complete independently frozen source and 
  assert.equal(verifyMenuLayoutSourceIdentity(current,hash(current),hash(before)).epoch,'a1381283-screen-owned-caches');
  const pins=JSON.parse(fs.readFileSync(new URL('../inkwave-menu-focus-pins.json',import.meta.url)));
  assert.equal(pins.inputs['patch/runtime/menu-layout.mjs'],hash(before),'original focus fixture pin is unchanged');
+});
+
+test('custom-match modal restores the exact predecessor and rejects changed source or relabelled manifest',()=>{
+ assert.equal(hash(customMatch),identity.CUSTOM_MATCH_MENU_LAYOUT_SHA256);
+ assert.equal(hash(current),CURRENT_MENU_LAYOUT_SHA256);
+ assert.equal(restoreReviewedMenuLayout(current),before);
+ assert.equal(verifyMenuLayoutSourceIdentity(customMatch,hash(customMatch),hash(before)).epoch,'custom-match-visible-modal-fields');
+ assert.throws(()=>verifyMenuLayoutSourceIdentity(customMatch,hash(current),hash(before)),/actual repository source bytes/);
+ for(const changed of [customMatch+'\n',customMatch.replace('!el.disabled && el.offsetParent !== null','!el.disabled || el.offsetParent !== null')]){
+  assert.throws(()=>identity.restoreCustomMatchMenuLayout(changed),/Reviewed custom-match menu-layout source epoch/);
+  assert.throws(()=>verifyMenuLayoutSourceIdentity(changed,hash(changed),hash(before)),/Reviewed current menu-layout source epoch/);
+ }
 });
 
 test('changed source, mismatched build input and relabelled historical identity remain rejected',()=>{
@@ -201,7 +215,7 @@ test('actual browser-checker preflight loads the new predecessor and selects eve
  const preflight=checker.slice(start,end).replaceAll('import.meta.url','scriptURL')+'\n({menuInstallerEpoch,files});';
  const pins=JSON.parse(fs.readFileSync(new URL('../inkwave-menu-focus-pins.json',import.meta.url)));
  const files={...pins.inputs,...MENU_ICON_INPUT_SHA256,...SQUIDROLL_MENU_INPUT_SHA256,...THROW_PREDICTION_MENU_INPUT_SHA256,
-  'patch/runtime/menu-layout.mjs':CURRENT_MENU_LAYOUT_SHA256,'patch/runtime/install.mjs':identity.DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256};
+  'patch/runtime/menu-layout.mjs':identity.CUSTOM_MATCH_MENU_LAYOUT_SHA256,'patch/runtime/install.mjs':identity.DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256};
  const run=files=>vm.runInNewContext(preflight,{...identity,fs,path,hash,pins,manifest:{files},repo,scriptURL,URL,assert});
  const receipt=run(files);
  assert.equal(receipt.menuInstallerEpoch.epoch,'catalogue-kit-icons-squidroll-effects-and-throw-prediction');

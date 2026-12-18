@@ -98,3 +98,238 @@ test('insights: exact shot attribution, landed attacks never exceed attacks, rem
   assert.deepEqual(cells.slice(2), ['2', '1', '3', '413', '3', '33%', '2', '110', '1', '1']);
   assert.deepEqual(detailCells(data.players[1]).slice(6, 11), ['—', '—', '—', '—', '—']);
 });
+
+// ---- setup panel (DOM). The production module is linked against stub
+// dependencies; the fake DOM follows the DOM spec where it matters here:
+// Element.append turns a non-Node argument into a Text node (String(arg)).
+async function loadPanel() {
+  const vm = await import('node:vm');
+  const fs = await import('node:fs');
+  if (typeof vm.SourceTextModule !== 'function') assert.fail('run with --experimental-vm-modules (patch suite default)');
+  class FakeNode {
+    constructor(tag) { this.tagName = tag; this.childNodes = []; this.attrs = {}; this.listeners = {}; this.dataset = {}; const cls = new Set();
+      this.classList = { add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c), toggle: (c, on = !cls.has(c)) => (on ? cls.add(c) : cls.delete(c), on) }; }
+    get offsetWidth() { return 1; }
+    getBoundingClientRect() {
+      const siblings = this.parentElement?.childNodes ?? [];
+      const i = siblings.indexOf(this), top = this.dataset.id === 'cm-head' ? 0 : 20 + 20 * Math.max(0, i);
+      return { top, bottom: top + 20 };
+    }
+    get offsetParent() {
+      for (let n = this; n; n = n.parentElement) {
+        if (n.hidden || (n.hasClass('s3-cm-body') && !n.parentElement?.hasClass('is-open'))) return null;
+      }
+      return this.parentElement ?? null;
+    }
+    append(...xs) {
+      for (let x of xs) {
+        if (!(x instanceof FakeNode)) x = new FakeText(String(x));
+        if (x.parentElement) x.parentElement.childNodes.splice(x.parentElement.childNodes.indexOf(x), 1);
+        x.parentElement = this;
+        this.childNodes.push(x);
+      }
+    }
+    before(x) {
+      const parent = this.parentElement;
+      parent.append(x);
+      parent.childNodes.splice(parent.childNodes.indexOf(this), 0, parent.childNodes.pop());
+    }
+    get textContent() { return this.childNodes.map(c => c.textContent).join(''); }
+    set textContent(v) { for (const n of this.childNodes) n.parentElement = null; this.childNodes = v === '' ? [] : [new FakeText(String(v))]; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+    click() { for (const fn of this.listeners.click || []) fn({ stopPropagation() {}, preventDefault() {} }); }
+    all() { const out = []; const walk = n => { for (const c of n.childNodes) { out.push(c); walk(c); } }; walk(this); return out; }
+    contains(n) { return n === this || this.all().includes(n); }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+    querySelectorAll(sel) {
+      const id = /^\[data-id="(.+)"\]$/.exec(sel);
+      if (id) return this.all().filter(n => n.dataset.id === id[1]);
+      if (sel === '.s3-cm-body [data-nav]') return this.querySelector('.s3-cm-body')?.querySelectorAll('[data-nav]') ?? [];
+      if (sel === '[data-nav]') return this.all().filter(n => n.dataset.nav);
+      if (sel === '[data-custom-match]') return this.all().filter(n => Object.hasOwn(n.attrs, 'data-custom-match'));
+      if (sel.startsWith('.')) return this.all().filter(n => n.hasClass(sel.slice(1)));
+      return [];
+    }
+    get isConnected() { return this.parentElement?.isConnected ?? this.connected === true; }
+    hasClass(c) { return (this.attrs.class || this.className || '').split(/\s+/).includes(c) || this.classList.contains(c); }
+  }
+  class FakeText extends FakeNode { constructor(s) { super('#text'); this.data = s; } get textContent() { return this.data; } }
+  const url = new URL('../runtime/custom-match.mjs', import.meta.url);
+  const rules = await import('../runtime/custom-match-rules.mjs');
+  const stubs = {
+    '../../../src/core/ctx.js': { G: {} },
+    '../../../src/config.js': { WEAPONS: { shooter: { name: 'Shooter' }, roller: { name: 'Roller' } }, WEAPON_ORDER: ['shooter', 'roller'] },
+    './gear.mjs': { addGearFinalizer() {} },
+    '../../../src/i18n.js': { isJa: true },
+    './custom-match-rules.mjs': rules,
+  };
+  const mod = new vm.SourceTextModule(fs.readFileSync(url, 'utf8'), { identifier: url.href });
+  await mod.link(spec => {
+    const ns = stubs[spec];
+    if (!ns) throw Error(`unexpected import ${spec}`);
+    const names = Object.keys(ns);
+    return new vm.SyntheticModule(names, function () { for (const n of names) this.setExport(n, ns[n]); });
+  });
+  await mod.evaluate();
+  return { panel: mod.namespace, FakeNode, FakeText, rules };
+}
+async function withFakeDocument(fn) {
+  const prev = globalThis.document;
+  const env = await loadPanel();
+  globalThis.document = { createElement: t => new env.FakeNode(t), getElementById: () => null, head: new env.FakeNode('head') };
+  try { return await fn(env); } finally { if (prev === undefined) delete globalThis.document; else globalThis.document = prev; }
+}
+// Records what the panel hands to Menus._bind, like the real menu does.
+function recordingUi() {
+  const binds = new Map();
+  const ui = { binds, focused: null,
+    bind(node, opts) { node.dataset.nav = opts.type || 'button'; if (opts.id) node.dataset.id = opts.id; binds.set(node, opts); return node; },
+    focus(node) { ui.focused = node; }, focusedId: root => (ui.focused && root.contains(ui.focused) ? ui.focused.dataset.id : null), sfx() {} };
+  return ui;
+}
+
+// Regression (INKWAVE UI review 2026-12-17): the battle-settings panel showed a
+// literal "null" under "Bot編成・ルール" outside Boss Battles: the absent
+// Boss-squad row (null) went straight to Element.append. Expected: no bare
+// text node and no "null" anywhere in the panel, open or closed.
+test('setup panel never renders an absent row as the text "null"', () => withFakeDocument(({ panel, FakeText }) => {
+  for (const mode of ['turf', 'boss']) {
+    const ui = recordingUi();
+    const root = panel.buildCustomMatchMenuPanel(mode, store(), ui);
+    for (const open of [false, true]) {
+      if (open) ui.binds.get(root.querySelector('[data-id="cm-head"]')).accept('key');
+      assert.deepEqual(root.childNodes.filter(c => c instanceof FakeText).map(c => c.data), [], `${mode}: no bare text nodes at panel level`);
+      assert.ok(!root.textContent.includes('null'), `${mode} open=${open}: panel text has no "null"`);
+    }
+  }
+}));
+
+// Regression (INKWAVE UI review 2026-12-17): the roster / rule controls were
+// native <select>s without data-nav, so Menus._candidates never offered them and
+// they could not be reached with the keyboard or a pad. Expected: every control
+// is bound to the menu navigation and left/right (adjust) changes and saves.
+test('setup panel controls are menu-navigable and adjust saves the setting', () => withFakeDocument(({ panel, rules }) => {
+  const s = store(), ui = recordingUi();
+  const root = panel.buildCustomMatchMenuPanel('turf', s, ui);
+  const head = root.querySelector('[data-id="cm-head"]');
+  assert.ok(ui.binds.has(head), 'collapsed header is reachable');
+  ui.focus(head); ui.binds.get(head).accept('key');
+  assert.equal(ui.focused?.dataset.id, 'cm-head', 'focus stays on the header after it re-renders');
+  const controls = root.all().filter(n => n.tagName !== '#text' && /\bs3-cm-(row|btn|head)\b/.test(n.attrs.class || n.className || ''));
+  assert.equal(controls.length, 1 + 7 + 4 + 2, 'header, 7 Bot slots, 4 rules, 2 actions');
+  for (const c of controls) assert.ok(ui.binds.has(c) && c.dataset.nav, `bound: ${c.dataset.id ?? c.attrs.class}`);
+  const ally = root.querySelector('[data-id="cm-ally0"]');
+  ui.binds.get(ally).adjust(1);
+  assert.equal(rules.readCustomMatch(s).allies[0], 'shooter', 'right on Random picks the first weapon');
+  ui.binds.get(ally).adjust(-1);
+  assert.equal(rules.readCustomMatch(s).allies[0], null, 'left goes back to Random');
+  const dmg = root.querySelector('[data-id="cm-damage"]');
+  const before = rules.readCustomMatch(s).mutators.damage;
+  ui.binds.get(dmg).adjust(1);
+  assert.ok(rules.readCustomMatch(s).mutators.damage > before, 'damage rule steps up');
+  assert.match(panel.customMatchSummary(rules.readCustomMatch(s), false), /ダメージ×/, 'summary names the changed rule');
+}));
+
+async function setupNavigation({ panel, FakeNode }, touch) {
+  const fs = await import('node:fs');
+  let layout = fs.readFileSync(new URL('../runtime/menu-layout.mjs', import.meta.url), 'utf8');
+  layout = layout.replace(/^import .*;$/gm, '').replace(/^export /gm, '');
+  const installLayout = new Function('isJa', 'GLYPHS', layout + '\nreturn installMenuLayout;')(false, {});
+  const native = fs.readFileSync(new URL('../../../inkwave-public/src/ui/menus.js', import.meta.url), 'utf8');
+  const start = native.indexOf('  _nav(dir) {'), end = native.indexOf('\n  }', start);
+  assert.ok(start >= 0 && end > start, 'uses native key/pad dispatcher');
+  const node = cls => Object.assign(new FakeNode('div'), { className: cls });
+  globalThis.document.documentElement = node('');
+  if (touch) globalThis.document.documentElement.classList.add('iw-touch');
+  const Menus = new Function('node', 'touch', `return class Menus {
+    constructor() { this._setup = { mode: 'turf' }; this._binds = new Map(); this.current = 'setup'; this._input = touch ? 'touch' : 'key'; this.starts = 0; }
+    ${native.slice(start, end + 4)}
+    _bind(el, opts) { el.dataset.id = opts.id; el.dataset.nav = opts.type || 'button'; this._binds.set(el, opts); return el; }
+    _btn(opts) { const b = node('button'); b.append(node('iw-btn__label'), node('iw-btn__sub')); return this._bind(b, opts); }
+    _setFocus(el) { this._focus = el; }
+    _press() {}
+    _bump() {}
+    _spatial() { return null; }
+    _moveFocus(el) { this._setFocus(el); return true; }
+    _openModal({ buttons }) {
+      this._modalPrev = this._focus;
+      this._modal = Object.assign(node('iw-modal'), { connected: true });
+      const body = node('iw-modal__btns');
+      const done = this._btn({ id: 'modal-0', accept: buttons[0].accept });
+      body.append(done);
+      this._modal.append(body);
+      this._setFocus(done, { snap: true });
+    }
+    _closeModal() { this._modal.connected = false; this._modal = null; this._setFocus(this._modalPrev); }
+    _scr_setup() {
+      const el = Object.assign(node('screen'), { connected: true });
+      const left = node('iw-ss__left'), list = node('iw-ss__list'), match = node('iw-ss__match');
+      list.style = { setProperty() {} };
+      const ticket = this._bind(node('iw-ticket'), { id: 'stage' });
+      list.append(ticket);
+      const diff = this._bind(node('row'), { id: 'difficulty' }), len = this._bind(node('row'), { id: 'length' });
+      const start = this._btn({ id: 'start', accept: () => { this.starts++; } });
+      match.append(diff, len);
+      left.append(list, match);
+      const foot = node('iw-ss__foot');
+      foot.append(this._btn({ id: 'weapon' }), this._btn({ id: 'look' }), start);
+      const time = this._btn({ id: 'time' });
+      el.append(left, node('iw-ss__hero'), foot, time);
+      return { el, onNav: dir => {
+        if ((this._focus === len || this._focus === time) && dir === 'down') { this._moveFocus(start, dir); return true; }
+        if (this._focus === start && dir === 'up') { this._moveFocus(time, dir); return true; }
+        return false;
+      } };
+    }
+  };`)(node, touch);
+  installLayout({ Menus });
+  panel.installCustomMatchMenus(Menus);
+  const menus = new Menus();
+  menus._scr = menus._scr_setup();
+  const focus = id => menus._setFocus(menus._scr.el.querySelector(`[data-id="${id}"]`));
+  const id = () => menus._focus?.dataset.id;
+  return { menus, focus, id };
+}
+
+test('desktop vertical key/pad navigation reaches all seven roster slots in both directions', () => withFakeDocument(async env => {
+  const { menus, focus, id } = await setupNavigation(env, false);
+  focus('length'); menus._nav('down'); assert.equal(id(), 'cm-head');
+  menus._nav('accept');
+  const slots = ['cm-ally0', 'cm-ally1', 'cm-ally2', 'cm-enemy0', 'cm-enemy1', 'cm-enemy2', 'cm-enemy3'];
+  for (const next of slots) { menus._nav('down'); assert.equal(id(), next); }
+  for (const next of slots.slice(0, -1).reverse()) { menus._nav('up'); assert.equal(id(), next); }
+  menus._nav('up'); assert.equal(id(), 'cm-head');
+  menus._nav('up'); assert.equal(id(), 'length');
+}));
+
+test('mobile Battle settings skips collapsed controls and never navigates to the underlying Start button', () => withFakeDocument(async env => {
+  const { menus, focus, id } = await setupNavigation(env, true);
+  const open = () => {
+    focus('match-options'); menus._nav('accept');
+    assert.ok(menus._modal);
+    assert.equal(id(), 'modal-0', 'touch opens with the native Done button selected');
+    menus._nav('down'); assert.equal(id(), 'modal-0');
+    menus._nav('up'); assert.equal(id(), 'cm-head');
+  };
+  open();
+  menus._nav('down'); assert.equal(id(), 'modal-0');
+  menus._nav('down'); assert.equal(id(), 'modal-0');
+  menus._nav('accept'); assert.equal(menus._modal, null); assert.equal(menus.starts, 0);
+  open(); menus._nav('accept');
+  menus._nav('down'); assert.equal(id(), 'cm-ally0');
+  for (let i = 0; i < 20; i++) menus._nav('down');
+  assert.equal(id(), 'modal-0');
+  menus._nav('up'); assert.equal(id(), 'cm-special');
+  menus._nav('down'); menus._nav('accept'); assert.equal(id(), 'match-options');
+  assert.equal(menus._modal, null); assert.equal(menus.starts, 0);
+}));
+
+test('desktop Start keeps the native route back to the time picker', () => withFakeDocument(async env => {
+  const { menus, focus, id } = await setupNavigation(env, false);
+  for (const open of [false, true]) {
+    if (open) { focus('cm-head'); menus._nav('accept'); }
+    focus('time'); menus._nav('down'); assert.equal(id(), 'start');
+    menus._nav('up'); assert.equal(id(), 'time');
+  }
+}));
