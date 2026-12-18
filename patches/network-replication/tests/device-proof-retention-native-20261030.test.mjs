@@ -52,7 +52,7 @@ async function setup(t,kind,{spam=false,repeat=false,wall=false}={}){
  attacker.remote=false;for(const a of gunners)a.remote=false;owner.remote=true;nm.myId='peer';nm.out.length=0;
  f.clock.set(1000.001);
  if(kind==='screen'){
-  const pitch=wall?.4:-.6;
+  const pitch=wall ? .4 : -.6;
   attacker.aimPitch=pitch;attacker.aimDir.set(0,Math.sin(pitch),Math.cos(pitch));attacker.aimPoint.set(0,wall?8:-10,20);attacker._startSpecial();assert.ok(attacker.specialActive);
  }
  const unpaidUse=spam?json(nm.out.find(e=>e[1]==='ev'&&e[2]==='special:use')[3]):null;

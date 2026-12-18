@@ -210,8 +210,10 @@ export async function checkHudAuthority({ page, evidence, sourceSha = null, cont
           const savedTarget=target.pos.clone(),savedPoint=a.aimPoint.clone(),savedDir=a.aimDir.clone(),savedFire=a.intent.fire;
           try{
             G.actors=[a,target];
-            G.camera.getWorldDirection(target.pos).multiplyScalar(18).add(G.camera.position);
-            target.pos.y-=.7; // Native lock projects the target at feet + .7.
+            const cameraOrigin=G.camera.getWorldPosition(savedTarget.clone());
+            const lockPoint=G.camera.getWorldDirection(savedTarget.clone()).multiplyScalar(18).add(cameraOrigin);
+            lockPoint.y-=.7; // Native lock projects the target at feet + .7.
+            target.pos.copy(lockPoint);
             a.aimPoint.copy(target.pos);a.aimDir.copy(target.pos).sub(a.pos).normalize();
             a.intent.fire=false;a._updateSpecial(1/60);
             if(specialGaugeLocked(a))throw Error('A target in view without Fire cannot lock the gauge');

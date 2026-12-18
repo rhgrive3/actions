@@ -10,6 +10,16 @@ const WORLD_KINDS=Object.freeze({
 export const CHUMP_DECOY_COUNT=12, CHUMP_FLIGHT_FRAMES=108, CHUMP_FUSE_FRAMES=210;
 export function chumpLaunchDelay(index) { return index/(CHUMP_DECOY_COUNT-1)*(48/60); }
 export function chumpDuration(index) { return chumpLaunchDelay(index)+(CHUMP_FLIGHT_FRAMES+CHUMP_FUSE_FRAMES)/60; }
+const isChumpIndex=index=>Number.isSafeInteger(index)&&index>=0&&index<CHUMP_DECOY_COUNT;
+export function chumpWorldIndex(index,object){
+  // Object 1 is the legacy implicitly zero-indexed slot. All later
+  // staggered slots must name their index so the lifetime is unambiguous.
+  if(index===undefined&&object===1)return 0;
+  return isChumpIndex(index)?index:null;
+}
+export function matchesChumpSourceDuration(index,duration){
+  return isChumpIndex(index)&&Number.isFinite(duration)&&Math.abs(duration-chumpDuration(index))<=.001;
+}
 const LIMITS=Object.freeze({
   screen:{duration:680/60,radius:15,hp:0},
   wave:{duration:390/60,radius:27,hp:480},waveFront:{duration:216/60,radius:27,hp:0},
@@ -26,8 +36,9 @@ export function validSpecialWorldPayload(event){
   const kind=event.kind===undefined?kinds[0]:event.kind;
   if(!kinds.includes(kind))return false;
   const limits=LIMITS[kind];
-  const duration=kind==='decoy'&&Number.isSafeInteger(event.index)&&event.index>=0&&event.index<CHUMP_DECOY_COUNT
-    ?chumpDuration(event.index):limits.duration;
+  const index=kind==='decoy'?chumpWorldIndex(event.index,event.object):0;
+  if(index===null)return false;
+  const duration=kind==='decoy'?chumpDuration(index):limits.duration;
   if(!optionalRange(event,'duration',0,duration+.0005)||
      !optionalRange(event,'radius',0,limits.radius+.005)||!optionalRange(event,'hp',0,limits.hp)||
      !optionalRange(event,'specialPowerAP',0,57)||!optionalRange(event,'waveFrame',0,216/60))return false;

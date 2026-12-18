@@ -8,10 +8,10 @@ function expose(rel,code){
 }
 // Real native constructors, source updates, packet writer and owner consumer.
 // The scene is flat and the target's placement is a controlled fixture input;
-// for area sources it follows the source until the first real proposal, then
-// stays at that exact location throughout receiver replay.
+// sub-weapon area sources follow their launch until the first real proposal,
+// then stay at that location throughout receiver replay.
 export async function nativeSprinklerSource(t,{kind='main',id='shooter',frames=30,shredder=false,mainShots=1,
- mainShotSpacing=1,trackFirstDecoy=true,configure,step,afterStep,fullActor=false,transformSource=null}={}){
+ mainShotSpacing=1,configure,step,afterStep,fullActor=false,transformSource=null}={}){
  assert.ok(Number.isSafeInteger(mainShots)&&mainShots>=1&&mainShots<=4096,'bounded native emitter stress count');
  assert.ok(Number.isSafeInteger(mainShotSpacing)&&mainShotSpacing>=1,'native emitter source frame spacing');
  const f=await fixture({productionComposition:true,transformSource:(rel,code)=>{const value=expose(rel,code);return transformSource?transformSource(rel,value):value;},randomSeed:7});
@@ -51,10 +51,6 @@ export async function nativeSprinklerSource(t,{kind='main',id='shooter',frames=3
   if(!at&&kind==='sub'){
    const source=f.projectiles._s3SubObjects?.find(o=>o.owner===attacker)||f.projectiles.bombs.find(o=>o.owner===attacker);
    if(source)target.pos.copy(source.pos).add(new f.THREE.Vector3(2,-.45,0));
-  }
-  if(!at&&kind==='special'&&trackFirstDecoy){
-   const source=f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===attacker&&o.kind==='decoy');
-   if(source)target.pos.copy(source.target);
   }
   f.projectiles.update(1/60);
   afterStep?.(x,i);

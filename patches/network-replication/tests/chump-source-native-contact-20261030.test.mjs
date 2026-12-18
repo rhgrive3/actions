@@ -27,8 +27,8 @@ function assertSources(x){
 }
 for(const targetKind of ['sub','special'])test(`Chump ${targetKind}: overlapping native decoys keep distinct source slots and reject relabelled or repeated proposals`,async t=>{
  const x=await chumps(t,targetKind),at=x.target.pos.clone();assertSources(x);
- assert.ok(x.claims.length>=3,'fixed seed must retain the overlapping native contact arrangement');
- assert.ok(x.claims.filter(e=>e[5].damage===35).length>=2,'two distinct native decoys share the 35-damage band');
+ assert.deepEqual(x.claims.map(e=>[e[5].sourceIndex,e[5].damage]),[[2,35],[8,35],[9,35]],
+  'seed 7 yields exactly three distinct, staggered contacts in the shared 35-damage band');
  const ordinal=targetKind==='sub'?'eventSeq':'tick',out=[];let serial=1000000;
  const bad=(e,change)=>{const p=structuredClone(e);p[5][ordinal]=serial++;change?.(p[5]);return p;};
  const variants=p=>[

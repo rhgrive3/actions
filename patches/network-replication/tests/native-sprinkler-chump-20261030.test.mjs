@@ -5,7 +5,7 @@ import {objectDamageScale} from '../../splatoon3/runtime/sub-resistance.mjs';
 
 const fields=['sourceSpecial','sourceActivation','sourceObject','sourceIndex','sourceSeed'];
 const claim=e=>e?.[1]==='ac'&&e[5]?.phase==='nativeObjectHit';
-const source=t=>nativeSprinklerSource(t,{kind:'special',id:'superChump',frames:400,trackFirstDecoy:false,
+const source=t=>nativeSprinklerSource(t,{kind:'special',id:'superChump',frames:400,
  configure:x=>{
   // Place the deployed device in the three same-band overlaps of seed 7.
   // Set the source seed after the real target throw consumes random numbers.

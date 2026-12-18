@@ -1,7 +1,7 @@
 import {zipcasterArrivalPosition} from './zipcaster-arrival.mjs';
 import {gearCurve} from './gear.mjs';
 import {wailSpeakerOrigin,WAIL_PAIR_WARNING_FRAMES} from './wail-speakers.mjs';
-import {CHUMP_DECOY_COUNT,chumpDuration} from './special-world-payload.mjs';
+import {CHUMP_DECOY_COUNT,chumpDuration,matchesChumpSourceDuration} from './special-world-payload.mjs';
 import {nativeInkVacObjectContact} from './kit-ink-vac.mjs';
 const finite=Number.isFinite,life=a=>Math.max(a?.netLife||0,a?.net?.lastLife||0);
 const vec=(V,a)=>Array.isArray(a)&&a.length===3&&a.every(finite)?new V(...a):null;
@@ -90,7 +90,7 @@ export function nativeSpecialActionDeviceContact({api,system,actor,payload:p,tar
   // constructor, landing geometry and source frame are still required below.
   const claim=options.payload;
   if(!claim||claim.sourceSpecial!==id||claim.sourceActivation!==p.activation||claim.sourceObject!==p.object||claim.sourceIndex!==p.index||claim.sourceSeed!==p.seed)return null;
-  if(!Number.isSafeInteger(p.index)||p.index<0||p.index>=CHUMP_DECOY_COUNT||p.object!==p.index+1||p.tick!==1||!nearPose(pos,receipt,1.2)||p.age!==0||Math.abs(p.duration-chumpDuration(p.index))>.001)return null;
+  if(!Number.isSafeInteger(p.index)||p.index<0||p.index>=CHUMP_DECOY_COUNT||p.object!==p.index+1||p.tick!==1||!nearPose(pos,receipt,1.2)||p.age!==0||!matchesChumpSourceDuration(p.index,p.duration))return null;
   const plan=sourceRows(options,id,'target').find(r=>r.payload.count===CHUMP_DECOY_COUNT);if(!plan)return null;
   const origin=vec(V,plan.payload.pos),center=vec(V,plan.payload.target);if(!origin||!center||!nearPose(origin,plan.receipt)||origin.distanceTo(pos.clone().add(new V(0,-1.2,0)))>.05)return null;
   const distance=Math.hypot(center.x-origin.x,center.z-origin.z);if(distance<17.97||distance>35.03||source.ground(center).distanceTo(center)>.03)return null;

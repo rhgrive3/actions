@@ -1,16 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {specialNativeProducer} from './special-native-producer-fixture.mjs';
+import {WAIL_PAIR_WARNING_FRAMES} from '../../splatoon3/runtime/wail-speakers.mjs';
 
-test('Wail warning gives way to actual native peer contacts at each pair clock',async t=>{
- const x=await specialNativeProducer(t,'killerWail',{frames:340,targetZ:20,configure:x=>{x.target.pos.y=.1;}});
+for(const renderElapsed of [null,110/60])test(`Wail warning gives way to actual native peer contacts at each pair clock (${renderElapsed===null?'normal':'render catch-up'})`,async t=>{
+ // The catch-up drains all three locks within one render advance, but
+ // production FixedClock still issues a separate gameplay step for each tick.
+ const x=await specialNativeProducer(t,'killerWail',{frames:340,targetZ:20,renderElapsed,configure:x=>{x.target.pos.y=.1;}});
  const lock=x.events.filter(e=>e[5]?.id==='killerWail'&&e[5]?.action==='target');
  const pulses=x.events.filter(e=>e[5]?.id==='killerWail'&&e[5]?.action==='laser');
- assert.equal(lock.length,3);
+ const use=x.events.find(e=>e[2]==='special:use');
+ assert.ok(use);
+ assert.deepEqual(lock.map(e=>[e[5].index,e.at(-2)-use.at(-2)]),[[0,36],[1,72],[2,108]],'each scheduled lock has its own native source tick even when a render frame catches up');
  for(let pair=0;pair<3;pair++){
   const rows=pulses.filter(e=>Math.floor(e[5].index/2)===pair);
   assert.equal(rows.length,72,'two speaker pulses at a time over 180F');
-  rows.forEach(e=>assert.ok(Math.abs(e.at(-2)-lock[pair].at(-2)-(20+5*e[5].tick))<=1));
+  assert.deepEqual(rows.filter(e=>e[5].tick===0).map(e=>e.at(-2)-lock[pair].at(-2)),[WAIL_PAIR_WARNING_FRAMES,WAIL_PAIR_WARNING_FRAMES],'both speakers start on the exact authored warning boundary');
+  rows.forEach(e=>assert.ok(Math.abs(e.at(-2)-lock[pair].at(-2)-(WAIL_PAIR_WARNING_FRAMES+5*e[5].tick))<=1,'later pulses preserve the bounded wire timestamp rounding'));
  }
  assert.equal(x.claims.length,216);
  const at=x.target.pos.clone();

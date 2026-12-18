@@ -13,7 +13,7 @@ const previous=source.replace(privateIcon,'');
 // the owner wipeout cue (2129e29), the shared Splatling ring (c8e82aa),
 // and the native Tenta launch used by the separate desktop gauge checker.
 // The counterfactual is unchanged: the same file minus the private spIcon.
-assert.equal(crypto.createHash('sha256').update(previous).digest('hex'),'e6e20cfc5ef306797c85a4dd98f87c257aece1995b484185b2ad73debe381129','complete failed 39c collector is the negative counterfactual');
+assert.equal(crypto.createHash('sha256').update(previous).digest('hex'),'a0b57e111735e5a2dce5b253de39cc3fdd57cd3443e10829fbe5cbca490d65ee','complete failed 39c collector is the negative counterfactual');
 function collectorInitialization(code){
  const sites=[];
  function visit(node){
@@ -88,7 +88,9 @@ test('desktop HUD Tenta probe must earn its deployed lock through the native tar
   extraExports:"export {preOperationGaugeState,specialGaugeLocked} from './patches/splatoon3/runtime/tacticooler-gauge.mjs';"});
  const {G,THREE,preOperationGaugeState,specialGaugeLocked}=f;
  G.camera=new THREE.PerspectiveCamera(60,1.6,.1,100);
- G.camera.position.set(0,3,-8);G.camera.lookAt(0,.7,8);G.camera.updateMatrixWorld(true);
+ G.camera.position.set(0,3,-8);G.camera.lookAt(0,.7,8);
+ const rig=new THREE.Group();rig.position.set(16,2,-5);rig.rotation.y=.35;
+ rig.add(G.camera);rig.updateMatrixWorld(true);
  const a=f.make(),target=f.make();target.team=1;target.pos.set(6,0,3);a._resolve=()=>{};a._surface=()=>{};
  a.weapon={...a.weapon,special:'tentaMissiles'};
  const actors=[a,target];G.actors=actors;
