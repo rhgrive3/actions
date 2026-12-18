@@ -58,10 +58,24 @@ export async function packageSuccessEvidence({kind,input,output,build,sourceSha,
   for(const row of report.cases){
    const group=row.engine+'-'+row.name;
    requireEvidence(['chromium','webkit'].includes(row.engine)&&views.includes(row.name)&&!seen.has(group)&&row.status==='passed','invalid responsive case '+group);seen.add(group);
-   const prefix='responsive/cases/'+group+'/'+group+'-';
+   const matches=Array.isArray(report.shards)?report.shards.filter(x=>x?.engine===row.engine&&x?.name===row.name):[];
+   requireEvidence(matches.length<=1,'duplicate responsive shard '+group);
+   const shard=matches[0]||null;
+   if(shard)requireEvidence(shard.ok===true,'failed responsive shard '+group);
+   let caseDir='responsive/cases/'+group,isRecovered=false;
+   if(shard&&(shard.recovery!=null||shard.fragmentFile!==undefined)){
+    requireEvidence(row.engine==='webkit'&&shard.recovery?.kind==='verified-webkit-session-loss'&&shard.fragmentFile==='browser-recovery-1/responsive-result.json','invalid responsive recovery shard '+group);
+    const recovered=await read(caseDir+'/'+shard.fragmentFile);passed(recovered,group+' recovery');
+    requireEvidence(Array.isArray(recovered.cases)&&recovered.cases.length===1&&recovered.cases[0]?.engine===row.engine&&recovered.cases[0]?.name===row.name&&recovered.cases[0]?.status==='passed','invalid responsive recovery case '+group);
+    caseDir+='/browser-recovery-1';isRecovered=true;
+   }
+   const prefix=caseDir+'/'+group+'-';
    const screens=row.name==='desktop'?responsiveScreens:[...responsiveScreens,'quit','drawer','boss-lobby','news'];
    for(const screen of screens)requireFile(prefix+screen+'.png');
-   if(!full&&!['phone-portrait','desktop'].includes(row.name))for(const screen of screens)if(!primaryScreens.has(screen))keep.delete(prefix+screen+'.png');
+   if(!full&&!['phone-portrait','desktop'].includes(row.name))for(const screen of screens)if(!primaryScreens.has(screen)){
+    keep.delete(prefix+screen+'.png');
+    if(isRecovered)keep.delete('responsive/cases/'+group+'/'+group+'-'+screen+'.png');
+   }
   }
   checks.push('ci-result.json','responsive/responsive-result.json');
   for(const [lane,engine,model,expected]of [['chromium','chromium','mobile-emulation',mobileViews],['webkit','webkit','mobile-emulation',mobileViews],['webkit-resize','webkit','resizable-touch',['phone','landscape']]]){
