@@ -184,14 +184,13 @@ export class NativeLevel extends Level {
   // faces exclusively owned by non-collidable decor are excluded from paint
   // atlas/splat/turf while keeping visual display meshes & ink underlays intact.
   // Mixed faces retain solid terrain triangles only.
-  let decorFaceTris=null,solidFaceTris=null;
+  let faceDecorMask=null;
   if(nonCollidableDecor&&data.triangleFace&&m?.faces?.length){
-   decorFaceTris=new Int32Array(m.faces.length);
-   solidFaceTris=new Int32Array(m.faces.length);
+   faceDecorMask=new Uint8Array(m.faces.length);
    const tf=data.triangleFace,oids=data.objectIds;
    for(let t=0;t<tf.length;t++){
     const fid=tf[t];if(fid<0||fid>=m.faces.length)continue;
-    if(nonCollidableDecor[oids[t]])decorFaceTris[fid]++;else solidFaceTris[fid]++;
+    faceDecorMask[fid]|=nonCollidableDecor[oids[t]]?1:2;
    }
   }
   this._nonCollidableDecor=nonCollidableDecor;
@@ -200,15 +199,18 @@ export class NativeLevel extends Level {
   this.faces=[];
   for(let id=0;id<m.faces.length;id++){
    const s=m.faces[id];
-   const exclusiveDecor=!!(decorFaceTris&&decorFaceTris[id]>0&&solidFaceTris[id]===0);
-   const mixedDecor=!!(decorFaceTris&&decorFaceTris[id]>0&&solidFaceTris[id]>0);
+   const fMask=faceDecorMask?faceDecorMask[id]:0;
+   const exclusiveDecor=fMask===1;
+   const mixedDecor=fMask===3;
    const face={...s,id,block:id,
     n:new THREE.Vector3(...s.n),u:new THREE.Vector3(...s.u),v:new THREE.Vector3(...s.v),origin:new THREE.Vector3(...s.origin),
     wall:Math.abs(s.n[1])<.3,turf:!exclusiveDecor&&s.n[1]>.7,ceiling:s.n[1]<-.5,paintable:!exclusiveDecor,
     color:SOURCE_NEUTRAL_COLOR,pattern:0,groundedBottom:false,mural:-1,atlas:null,
    };
-   if(mixedDecor&&Array.isArray(s.triangles)&&data.objectIds){
-    face.triangles=s.triangles.filter(ti=>!nonCollidableDecor[data.objectIds[ti]]);
+   if(mixedDecor&&s.triangles?.length&&data.objectIds){
+    const kept=[],oids=data.objectIds;
+    for(let k=0;k<s.triangles.length;k++){const ti=s.triangles[k];if(!nonCollidableDecor[oids[ti]])kept.push(ti);}
+    face.triangles=ArrayBuffer.isView(s.triangles)?Uint32Array.from(kept):kept;
    }
    this.faces.push(face);
    if((id&127)===127)yield;

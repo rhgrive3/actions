@@ -6,7 +6,7 @@ const NON_COLLIDABLE_FOLIAGE_MATS=['plantation','plantground','smallprant','inse
 // Floor/wall decals and stickers: alpha-cutout or explicitly named decal/sheet.
 const NON_COLLIDABLE_DECAL_MATS=['groundseal','sealtranslucent','sealfont','sealobject','floordecal','wallconcretedecal','grafitti'];
 const NON_COLLIDABLE_DECAL_RE=/(?:^|_)decal\d/;
-const NON_COLLIDABLE_OPAQUE_DECAL_NAME_RE=/(?:decal|sheet|seal|tape|sticker|grafitti|arrow|bolts|paper|flier)/i;
+const NON_COLLIDABLE_OPAQUE_DECAL_NAME_RE=/(?:decal|sheet|seal|tape|sticker|grafitti)/i;
 // Structural grates, glass and terrain floors must never be excluded as decor.
 const NON_COLLIDABLE_DECOR_KEEP=['grate','coppernet','chainlink','meshfloor','waffledplate','glass','window','nukiami'];
 const STRUCTURAL_GROUND_RE=/(?:^|_)ground(?!seal)/;
