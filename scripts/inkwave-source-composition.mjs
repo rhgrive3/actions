@@ -32,6 +32,7 @@ import { adaptReviewedHotpaths20261107 } from '../patches/local-quality/reviewed
 import { adaptInkCorePerf } from '../patches/local-quality/ink-core-perf-adapter.mjs';
 import { adaptAuditFixes20261122 } from '../patches/local-quality/audit-fixes-20261122-adapter.mjs';
 import { adaptNonWasmWaste } from '../patches/local-quality/nonwasm-waste-adapter.mjs';
+import { adaptGpuWaste20261218 } from '../patches/local-quality/gpu-waste-20261218-adapter.mjs';
 import { adaptTouchMenuContextStability } from '../patches/local-quality/touch-menu-context-stability-adapter.mjs';
 import { adaptTabletTouchResponsiveness } from '../patches/local-quality/tablet-touch-responsiveness-adapter.mjs';
 import { adaptBrushRapidFireUi } from '../patches/local-quality/brush-rapid-fire-ui-adapter.mjs';
@@ -273,6 +274,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.brushRapidFireUi !== false) code = adaptBrushRapidFireUi(rel, code, replaceOnce);
   if (options.mapOpenStability !== false) code = adaptMapOpenStability(rel, code, replaceOnce);
   if (options.inkCorePerf !== false) code = adaptInkCorePerf(rel, code, replaceOnce);
+  if (options.gpuWaste20261218 !== false) code = adaptGpuWaste20261218(rel, code, replaceOnce);
   if (options.cargoOfflineUnlock !== false) code = adaptCargoOfflineUnlock(rel, code, replaceOnce);
   code = adaptBobTempleRim(rel, code, replaceOnce);
   if (!frozenShape) {
