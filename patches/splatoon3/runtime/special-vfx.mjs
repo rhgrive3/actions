@@ -568,7 +568,11 @@ class Director {
       if (i >= outCount) { if (ob.style.display !== 'none') ob.style.display = 'none'; continue; }
       if (ob.style.display !== '') ob.style.display = '';
       const [, nx, ny] = outside[i], x = cr.left - lr.left + (nx * 0.5 + 0.5) * cr.width, y = cr.top - lr.top + (0.5 - ny * 0.5) * cr.height;
-      ob.setAttribute('d', `M${x - 10} ${y - 12}L${x - 15} ${y - 7}L${x - 15} ${y + 7}L${x - 10} ${y + 12}M${x + 10} ${y - 12}L${x + 15} ${y - 7}L${x + 15} ${y + 7}L${x + 10} ${y + 12}`);
+      if (ob._lastX !== x || ob._lastY !== y) {
+        ob._lastX = x; ob._lastY = y;
+        const d = `M${x - 10} ${y - 12}L${x - 15} ${y - 7}L${x - 15} ${y + 7}L${x - 10} ${y + 12}M${x + 10} ${y - 12}L${x + 15} ${y - 7}L${x + 15} ${y + 7}L${x + 10} ${y + 12}`;
+        if (ob._lastD !== d) { ob._lastD = d; ob.setAttribute('d', d); }
+      }
     }
     // A single lock HUD update uses the same bracket phase for every target.
     const bracketRadius = inside.length ? 16 + 3 * Math.sin(k * 10) : 0;
@@ -1469,7 +1473,7 @@ const DIRECTORS = {
       const ticks = Math.floor(t.d.emitCarry * 60 + 1e-8);
       t.d.emitCarry = Math.max(0, t.d.emitCarry - ticks / 60);
       if (phase === 'dash' || phase === 'brake') {
-        const g = groundBelow(this, a);
+        const g = cachedGroundBelow(this, a, t.d);
         const wakeL = t.d.wakeL, wakeR = t.d.wakeR;
         for (let i = 0; i < 2; i++) { const rib = i ? wakeR : wakeL, s = i ? 1 : -1;
           this.pushRibbon(rib, this.v[0].set(a.pos.x + side.x * s * 0.55, g + 0.05, a.pos.z + side.z * s * 0.55), false);
@@ -1494,7 +1498,7 @@ const DIRECTORS = {
           }
         }
       } else if (phase === 'startup') {
-        const g = groundBelow(this, a), progress = clamp01((st?.t ?? (this.time - t.start)) / (38 / 60)), railLen = Math.max(0.5, (st?.railLength ?? 18) * progress);
+        const g = cachedGroundBelow(this, a, t.d), progress = clamp01((st?.t ?? (this.time - t.start)) / (38 / 60)), railLen = Math.max(0.5, (st?.railLength ?? 18) * progress);
         if (!t.d.railL) {
           t.d.railL = this.beam(true, 0, BEAM.LINE, a.pos, a.pos, 0.12, 0.12, this.hdr(c, 1.35, 0.55), 0.78, { speed: 0, seed: 0.1 });
           t.d.railR = this.beam(true, 0, BEAM.LINE, a.pos, a.pos, 0.12, 0.12, this.hdr(c, 1.35, 0.55), 0.78, { speed: 0, seed: 0.1 });
@@ -1828,6 +1832,16 @@ function speakerAnchors(self, a) {
   } finally {holders.length=0;record.busy=nested;}
 }
 function groundBelow(self, a) { return groundBelowPoint(self, a.pos, a.pos.y); }
+function cachedGroundBelow(self, a, cache) {
+  const p = a.pos;
+  if (cache && cache._gbY !== undefined) {
+    const dx = p.x - cache._gbPx, dy = p.y - cache._gbPy, dz = p.z - cache._gbPz;
+    if (dx * dx + dy * dy + dz * dz < 0.0025) return cache._gbY;
+  }
+  const g = groundBelow(self, a);
+  if (cache) { cache._gbPx = p.x; cache._gbPy = p.y; cache._gbPz = p.z; cache._gbY = g; }
+  return g;
+}
 function groundBelowPoint(self, p, fallback) {
   const G = self.G, probe = self.v[7].set(p.x, p.y + 0.5, p.z);
   const hit = G.physics?.raycast?.(probe, self.down ||= new self.THREE.Vector3(0, -1, 0), 12, self.hit ||= (self.api.Hit ? new self.api.Hit() : { hit: false, point: new self.THREE.Vector3(), normal: new self.THREE.Vector3() }), true);

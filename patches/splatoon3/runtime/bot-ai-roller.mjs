@@ -1026,11 +1026,28 @@ export function dryRefillGrateAhead(G, actor, move, dt, PLAYER) {
   const vx = actor.vel?.x || 0, vz = actor.vel?.z || 0;
   const speed = Math.hypot(vx, vz);
   if (!Number.isFinite(speed) || !(moveSpeed > 0.1 || speed > 0.1)) return 0;
-  const { floor } = getDryLaneScratch(actor);
+  const scratch = getDryLaneScratch(actor);
+  const { floor } = scratch;
+  const mx = move?.x || 0, mz = move?.z || 0;
+  const now = G?.time;
+  const hasClock = Number.isFinite(now);
+  const nx = g.normal?.x || 0, ny = g.normal?.y ?? 1, nz = g.normal?.z || 0;
+  const moveActive = moveSpeed > 0.1, speedActive = speed > 0.1;
+  const cache = scratch.grateCache;
+  if (hasClock && cache && cache.physics === physics && now >= cache.time && now - cache.time <= 0.05 &&
+      cache.moveActive === moveActive && cache.speedActive === speedActive &&
+      Math.abs(p.x - cache.px) < 0.08 && Math.abs(p.y - cache.py) < 0.08 && Math.abs(p.z - cache.pz) < 0.08 &&
+      Math.abs(g.y - cache.gy) < 0.02 &&
+      Math.abs(nx - cache.nx) < 0.03 && Math.abs(ny - cache.ny) < 0.03 && Math.abs(nz - cache.nz) < 0.03 &&
+      (!speedActive || (Math.abs(speed - cache.speed) < 0.15 && (vx * cache.vx + vz * cache.vz) > 0.96 * speed * cache.speed)) &&
+      (!moveActive || (mx * cache.mx + mz * cache.mz) > 0.96 * moveSpeed * cache.moveSpeed)) {
+    return cache.result;
+  }
+  let result = 0;
   if (speed > 0.1) {
     // Same grounded kid braking law as Actor._horizontal (no movement input).
     // Use max 120 Hz steps for a bounded prediction, sampling the footprint
-    // along the stopping path rather than only at an arbitrary lookahead.
+    // along the stopping path with footprint-overlapping stride and endpoint-first early exit.
     const stepDt = Math.max(1 / 120, Math.min(1 / 30, dt || 1 / 60));
     let left = speed, distance = 0;
     for (let i = 0; i < 64 && left > 1e-4; i++) {
@@ -1040,19 +1057,43 @@ export function dryRefillGrateAhead(G, actor, move, dt, PLAYER) {
       if (left <= 0) break;
       distance += left * stepDt;
     }
-    const steps = Math.min(32, Math.ceil(distance / .10));
-    for (let i = 1; i <= steps; i++) {
-      const along = i * distance / (steps * speed);
-      if (probeDryRefillGrate(physics, p, g, floor, vx * along, vz * along, PLAYER)) return 2;
+    const footR = Number.isFinite(PLAYER.footRadius) && PLAYER.footRadius > 0 ? PLAYER.footRadius : 0;
+    const stride = Math.max(0.10, Math.min(0.35, footR * 1.1));
+    const steps = Math.min(32, Math.ceil(distance / stride));
+    if (steps > 0) {
+      const endAlong = distance / speed;
+      if (probeDryRefillGrate(physics, p, g, floor, vx * endAlong, vz * endAlong, PLAYER)) {
+        result = 2;
+      } else {
+        for (let i = 1; i < steps; i++) {
+          const along = i * distance / (steps * speed);
+          if (probeDryRefillGrate(physics, p, g, floor, vx * along, vz * along, PLAYER)) { result = 2; break; }
+        }
+      }
     }
   }
-  if (Number.isFinite(moveSpeed) && moveSpeed > 0.1) {
+  if (!result && Number.isFinite(moveSpeed) && moveSpeed > 0.1) {
     for (let i = 1; i <= 2; i++) {
       const dist = i * 0.45 / moveSpeed;
-      if (probeDryRefillGrate(physics, p, g, floor, move.x * dist, move.z * dist, PLAYER)) return 1;
+      if (probeDryRefillGrate(physics, p, g, floor, mx * dist, mz * dist, PLAYER)) { result = 1; break; }
     }
   }
-  return 0;
+  if (hasClock) {
+    if (cache) {
+      cache.physics = physics; cache.time = now;
+      cache.px = p.x; cache.py = p.y; cache.pz = p.z; cache.gy = g.y;
+      cache.nx = nx; cache.ny = ny; cache.nz = nz;
+      cache.vx = vx; cache.vz = vz; cache.speed = speed; cache.speedActive = speedActive;
+      cache.mx = mx; cache.mz = mz; cache.moveSpeed = moveSpeed; cache.moveActive = moveActive;
+      cache.result = result;
+    } else {
+      scratch.grateCache = {
+        physics, time: now, px: p.x, py: p.y, pz: p.z, gy: g.y,
+        nx, ny, nz, vx, vz, speed, speedActive, mx, mz, moveSpeed, moveActive, result,
+      };
+    }
+  }
+  return result;
 }
 export function dryRefillLaneAhead(brain, G, actor, move) {
   const physics = G?.physics, g = actor.ground, p = actor.pos;

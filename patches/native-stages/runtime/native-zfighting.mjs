@@ -3,7 +3,7 @@ import { getNativeZFightingProfile } from './native-zfighting-profiles.mjs';
 const NORMAL_DOT_MIN = 0.998;
 const DEDUP_PLANE_GAP = 0.015;
 const B2B_PLANE_GAP = 0.008;
-const B2B_PUSH = 0.002;
+const B2B_PUSH = 0.004;
 const MIN_OVERLAP_AREA = 1e-4;
 const MIN_TRI_AREA = 1e-6;
 const DEDUP_COVER_RATIO = 0.35;
@@ -204,7 +204,9 @@ export function markDedupOverlapTriangles(keepTab, keepBuckets, trimTab, dropped
 
 /**
  * Separate opposite-winding coplanar triangle pairs within the same object by
- * pushing each flagged triangle +B2B_PUSH along its own geometric normal.
+ * pushing only the canonical positive-hemisphere triangle +B2B_PUSH along its
+ * own geometric normal (single-sided push: preserves exact relative separation
+ * while halving vertex duplication and GPU VBO growth).
  * Unshares only flagged triangle vertices so unflagged neighbours stay intact.
  */
 export function separateBackToBackTriangles(vb, ib, push = B2B_PUSH) {
@@ -242,6 +244,7 @@ export function separateBackToBackTriangles(vb, ib, push = B2B_PUSH) {
       const neg = nb.neg;
       for (let i = 0; i < pos.length; i++) {
         const a = pos[i];
+        if (flagged[a]) continue;
         const aMinX = tab.minX[a] - B2B_PLANE_GAP, aMaxX = tab.maxX[a] + B2B_PLANE_GAP;
         const aMinY = tab.minY[a] - B2B_PLANE_GAP, aMaxY = tab.maxY[a] + B2B_PLANE_GAP;
         const aMinZ = tab.minZ[a] - B2B_PLANE_GAP, aMaxZ = tab.maxZ[a] + B2B_PLANE_GAP;
@@ -255,8 +258,9 @@ export function separateBackToBackTriangles(vb, ib, push = B2B_PUSH) {
           const gap = Math.abs(tab.nx[a] * tab.cx[b] + tab.ny[a] * tab.cy[b] + tab.nz[a] * tab.cz[b] - tab.dist[a]);
           if (gap > B2B_PLANE_GAP) continue;
           if (projectOverlap(tab, a, tab, b) > MIN_OVERLAP_AREA) {
-            if (!flagged[a]) { flagged[a] = 1; flaggedCount++; }
-            if (!flagged[b]) { flagged[b] = 1; flaggedCount++; }
+            flagged[a] = 1;
+            flaggedCount++;
+            break;
           }
         }
       }
@@ -341,7 +345,14 @@ export function applyNormalBiasToVertices(vb, ib, normalBias) {
  * Prepare display-only Z-fighting mitigation plan for a native stage manifest.
  * Never mutates the input manifest, vertices, or indices.
  */
-export function prepareNativeZFightingPlan(manifest, vertices, indices, explicitProfile = null) {
+export function prepareNativeZFightingPlan(manifest, vertices, indices, explicitProfile = null, options = null) {
+  const gen = prepareNativeZFightingPlanSteps(manifest, vertices, indices, explicitProfile, options);
+  let step = gen.next();
+  while (!step.done) step = gen.next();
+  return step.value;
+}
+
+export function* prepareNativeZFightingPlanSteps(manifest, vertices, indices, explicitProfile = null, options = null) {
   const profile = explicitProfile || getNativeZFightingProfile(manifest?.id);
   const empty = {
     active: false,
@@ -448,18 +459,26 @@ export function prepareNativeZFightingPlan(manifest, vertices, indices, explicit
         overrideByObject.set(trimName, { vb: trimVb, ib: outIb, dropped });
       }
     }
+    yield;
   }
 
   // 2. Intra-object opposite-winding back-to-back separation (for DoubleSide safety)
   if (profile.backToBackSeparate !== false) {
+    const b2bTargets = Array.isArray(profile.backToBackObjects) ? new Set(profile.backToBackObjects) : null;
+    const skipSet = options?.skipBackToBack instanceof Set ? options.skipBackToBack : null;
+    const skipFn = typeof options?.skipBackToBack === 'function' ? options.skipBackToBack : null;
     for (const o of manifest.objects) {
       if (!o.active || hiddenObjects.has(o.name)) continue;
+      if (b2bTargets && !b2bTargets.has(o.name)) continue;
+      if (skipSet && skipSet.has(o.name)) continue;
+      if (skipFn && skipFn(o, manifest.materials?.[o.material])) continue;
       const cur = overrideByObject.get(o.name) || getSlice(o);
       const sep = separateBackToBackTriangles(cur.vb, cur.ib, B2B_PUSH);
       if (sep) {
         overrideByObject.set(o.name, { vb: sep.vb, ib: sep.ib, dropped: cur.dropped || null });
         stats.backToBackTrianglesSeparated += sep.separatedTriangles;
       }
+      yield;
     }
   }
 
@@ -472,6 +491,7 @@ export function prepareNativeZFightingPlan(manifest, vertices, indices, explicit
       const biasedVb = applyNormalBiasToVertices(cur.vb, cur.ib, bias.normalBias);
       overrideByObject.set(name, { vb: biasedVb, ib: cur.ib, dropped: cur.dropped || null });
       stats.biasedObjects++;
+      yield;
     }
   }
 
