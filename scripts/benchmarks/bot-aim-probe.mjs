@@ -148,7 +148,8 @@ async function runTask(task) {
     if (attacker === bot && victim === tgt && inv <= 0) {
       dmgLog.push([tick, Math.max(0, before - victim.hp)]);
       let sh = stepping ? projShot.get(stepping) : undefined;
-      if (sh == null && shots.length && tick - shots[shots.length - 1] <= 3) sh = shots[shots.length - 1];
+      // hits outside _push/_step (e.g. the charger's own flight job, up to ~6 ticks at full range) go to the latest shot
+      if (sh == null && shots.length && tick - shots[shots.length - 1] <= 8) sh = shots[shots.length - 1];
       if (sh != null) shotHit.add(sh);
     }
     return r;
