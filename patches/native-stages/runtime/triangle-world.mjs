@@ -85,7 +85,7 @@ export class TriangleWorld {
    if(left>=0){stack[top++]=left;stack[top++]=right;continue;}
    const start=-left-1;
    for(let q=start;q<start+right;q++){
-    const t=this.order[q];if((ignoreGrates&&(this.flags[t]&4))||norm[t*3+1]<minNormalY)continue;
+    const t=this.order[q];if(!(this.flags[t]&1)||(ignoreGrates&&(this.flags[t]&4))||norm[t*3+1]<minNormalY)continue;
     const n=t*9,ax=verts[n],ay=verts[n+1],az=verts[n+2],ex=verts[n+3]-ax,ey=verts[n+4]-ay,ez=verts[n+5]-az,fx=verts[n+6]-ax,fy=verts[n+7]-ay,fz=verts[n+8]-az;
     const hx=dir.y*fz-dir.z*fy,hy=dir.z*fx-dir.x*fz,hz=dir.x*fy-dir.y*fx,det=ex*hx+ey*hy+ez*hz;
     this.triangleTests++;if(det>-1e-10&&det<1e-10)continue;
@@ -143,7 +143,7 @@ export class TriangleWorld {
     if(left>=0){stack[top++]=left;stack[top++]=active;stack[top++]=right;stack[top++]=active;continue;}
     const start=-left-1;
     for(let q=start;q<start+right;q++){
-     const t=this.order[q];if((ignoreGrates&&(this.flags[t]&4))||norm[t*3+1]<minNormalY)continue;
+     const t=this.order[q];if(!(this.flags[t]&1)||(ignoreGrates&&(this.flags[t]&4))||norm[t*3+1]<minNormalY)continue;
      const n=t*9,ax=verts[n],ay=verts[n+1],az=verts[n+2],ex=verts[n+3]-ax,ey=verts[n+4]-ay,ez=verts[n+5]-az,fx=verts[n+6]-ax,fy=verts[n+7]-ay,fz=verts[n+8]-az;
      const hx=dir.y*fz-dir.z*fy,hy=dir.z*fx-dir.x*fz,hz=dir.x*fy-dir.y*fx,det=ex*hx+ey*hy+ez*hz,parallel=Math.abs(det)<1e-10,inv=1/det;
      for(let remaining=active;remaining;remaining&=remaining-1){
@@ -203,7 +203,7 @@ export class TriangleWorld {
     const start=-left-1;
     for(let k=start;k<start+right;k++){
      const id=order[k];
-     if((ignoreGrates&&(flags[id]&4))||Math.abs(norm[id*3+1])<minNormalY)continue;
+     if(!(flags[id]&1)||(ignoreGrates&&(flags[id]&4))||Math.abs(norm[id*3+1])<minNormalY)continue;
      if(this.triangleOverlapsBounds(id,x0,y0,z0,x1,y1,z1))return true;
     }
    }
@@ -235,7 +235,7 @@ export class TriangleWorld {
     const start=-left-1;
     for(let k=start;k<start+right;k++){
      const id=order[k];
-     if(ignoreGrates&&(flags[id]&4))continue;
+     if(!(flags[id]&1)||(ignoreGrates&&(flags[id]&4)))continue;
      if(!this.triangleOverlapsBounds(id,bMinX,bMinY,bMinZ,bMaxX,bMaxY,bMaxZ))continue;
      this.triangleTests++;
      if(best<1&&!this.triangleOverlapsBounds(id,curMinX,curMinY,curMinZ,curMaxX,curMaxY,curMaxZ))continue;
@@ -364,7 +364,7 @@ export class TriangleWorld {
    box.min.set(x0,y0,z0);box.max.set(x1,y1,z1);
    let pushed=false;
    this.queryBox(box.min,box.max,id=>{
-    if(ignoreGrates&&(this.flags[id]&4))return;
+    if(!(this.flags[id]&1)||(ignoreGrates&&(this.flags[id]&4)))return;
     if(!this.triangleOverlapsBounds(id,x0,y0,z0,x1,y1,z1))return;
     this.triangle(id,tri);const distance=this._capsuleDistance(s0,s1,tri);if(distance>=radius-.0001)return;
     const dir=this._d.subVectors(this._bests,this._bestp);
@@ -387,6 +387,7 @@ export class TriangleWorld {
   const x1=(s0.x>s1.x?s0.x:s1.x)+radius,y1=(s0.y>s1.y?s0.y:s1.y)+radius,z1=(s0.z>s1.z?s0.z:s1.z)+radius;
   const box=this._box;box.min.set(x0,y0,z0);box.max.set(x1,y1,z1);
   this.queryBox(box.min,box.max,id=>{
+   if(!(this.flags[id]&1))return;
    if(!this.triangleOverlapsBounds(id,x0,y0,z0,x1,y1,z1))return;
    this.triangle(id);const distance=this._capsuleDistance(s0,s1,this._triangle);
    if(distance<=radius)fn(id,distance,this._bestp,this._bests);
@@ -397,7 +398,7 @@ export class TriangleWorld {
   const s0=this._s0.set(feet.x,sy0,feet.z),s1=this._s1.set(feet.x,sy1,feet.z),box=this._box;
   const x0=feet.x-radius,y0=sy0-radius,z0=feet.z-radius,x1=feet.x+radius,y1=sy1+radius,z1=feet.z+radius;
   box.min.set(x0,y0,z0);box.max.set(x1,y1,z1);let depth=0;
-  this.queryBox(box.min,box.max,id=>{if(!this.triangleOverlapsBounds(id,x0,y0,z0,x1,y1,z1))return;this.triangle(id);const pen=radius-this._capsuleDistance(s0,s1,this._triangle);if(pen>depth)depth=pen;});return depth;
+  this.queryBox(box.min,box.max,id=>{if(!(this.flags[id]&1)||!this.triangleOverlapsBounds(id,x0,y0,z0,x1,y1,z1))return;this.triangle(id);const pen=radius-this._capsuleDistance(s0,s1,this._triangle);if(pen>depth)depth=pen;});return depth;
  }
 }
 

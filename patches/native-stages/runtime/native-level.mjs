@@ -3,6 +3,7 @@ import { Level } from '../../../src/world/level.js';
 import { nativeInkGeometry, isNativeGhostVisual } from './native-render.mjs';
 import { TriangleWorld } from './triangle-world.mjs';
 import { assertSourceTerrainObjects } from './source-terrain-contract.mjs';
+import { isNativeNonCollidableDecor } from './native-decor.mjs';
 import { nativeDetailPlanes } from './native-paint-detail.mjs';
 import { PLAYER } from '../../../src/config.js';
 const DOWN = new THREE.Vector3(0,-1,0);
@@ -34,10 +35,11 @@ function* classifyInkUnderlays(level, data, reuseHit=false) {
   const normals = world.normals, O = new THREE.Vector3(), D = new THREE.Vector3();
   const rayOut=reuseHit?{point:new THREE.Vector3(),normal:new THREE.Vector3()}:null;
   let marked = 0, work = 0;
-  for (const o of m.objects) {
+  for (let oi = 0; oi < m.objects.length; oi++) {
+    const o = m.objects[oi];
     if (o.inkUnderlayMask !== undefined) { if (o.inkUnderlayMask) marked++; continue; }
     o.inkUnderlayMask = null;
-    if (!o.active || o.collidable || o.background || o.glass || /_Water$/.test(o.material || '') || isNativeGhostVisual(o, m.materials?.[o.material])) continue;
+    if (!o.active || (o.collidable && !level._nonCollidableDecor?.[oi]) || o.background || o.glass || /_Water$/.test(o.material || '') || isNativeGhostVisual(o, m.materials?.[o.material])) continue;
     const mask = new Uint8Array(Math.floor(o.ic / 3));
     let count = 0;
     for (let t = 0; t < mask.length; t++) {
@@ -160,7 +162,23 @@ export class NativeLevel extends Level {
   const m=data.manifest;
   this.native=true;this.manifest=m;this.data=data;this.layout.nativeSource=true;
   this.homeSuperJumpPoints=this.spawnPads.map(p=>p.clone());
-  this.triangleWorld=new TriangleWorld(data);this.hasRails=false;
+  let nonCollidableDecor=null,worldData=data;
+  if(m?.objects?.length&&data.flags&&data.objectIds){
+   for(let i=0;i<m.objects.length;i++){
+    const o=m.objects[i];
+    if(o.collidable&&isNativeNonCollidableDecor(o.name,o.material)){
+     if(!nonCollidableDecor)nonCollidableDecor=new Uint8Array(m.objects.length);
+     nonCollidableDecor[i]=1;
+    }
+   }
+   if(nonCollidableDecor){
+    const flags=data.flags.slice(),objectIds=data.objectIds;
+    for(let t=0;t<flags.length;t++)if(nonCollidableDecor[objectIds[t]])flags[t]&=~1;
+    worldData={...data,flags};
+   }
+  }
+  this._nonCollidableDecor=nonCollidableDecor;
+  this.triangleWorld=new TriangleWorld(worldData);this.hasRails=false;
   this.mask=data.mask;
   this.faces=[];
   for(let id=0;id<m.faces.length;id++){const s=m.faces[id];this.faces.push({...s,id,block:id,
@@ -179,7 +197,7 @@ export class NativeLevel extends Level {
   this.objectBlock=new Int32Array(m.objects.length).fill(-1);
   for(let i=0;i<m.objects.length;i++){
    if((i&127)===127)yield;
-   const o=m.objects[i];if(!o.collidable)continue;
+   const o=m.objects[i];if(!o.collidable||nonCollidableDecor?.[i])continue;
    const id=this.blocks.length;this.objectBlock[i]=id;
    const lo=o.bounds[0],hi=o.bounds[1];
    this.blocks.push({id,nativeObject:i,center:new THREE.Vector3((lo[0]+hi[0])*.5,(lo[1]+hi[1])*.5,(lo[2]+hi[2])*.5),
