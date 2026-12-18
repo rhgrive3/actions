@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Exact pixel and live WebGL attachment comparison using the emitted Renderer,
-// Grade/Output/FXAA and ScreenFX. Restoring only the old depth flag before first
-// binding is the baseline; format, shaders, scene and every pass are identical.
+// Grade/Output/FXAA and ScreenFX. Keeping the old depth flag on renderTarget1
+// while synchronizing its color format with the candidate is the baseline;
+// format, shaders, scene and every pass are identical.
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -38,7 +39,7 @@ try{
    G.mobile={touch,ios:touch};G.settings={quality,shadows:false,bloom:false};G.env={grade:{uLift:0}};
    const R=new Renderer(document.querySelector('#host'),G.settings),r=R.renderer,gl=r.getContext(),live=new Set();let created=0,deleted=0,sceneDraws=0;
    const create=gl.createRenderbuffer.bind(gl),remove=gl.deleteRenderbuffer.bind(gl);gl.createRenderbuffer=()=>{const b=create();live.add(b);created++;return b;};gl.deleteRenderbuffer=b=>{if(live.delete(b))deleted++;return remove(b);};
-   const bind=r.setRenderTarget;r.setRenderTarget=function(target,...a){if(baseline&&target&&target===R.composer?.renderTarget1){target.depthBuffer=true;const want=!!(R._composerPackedCapable&&R._composerWantPostTargetSrgb8),packed=!!R._composerUsesPackedTarget,fmt=want?THREE.RGBAFormat:(packed?THREE.RGBFormat:THREE.RGBAFormat),typ=want?THREE.UnsignedByteType:(packed?THREE.UnsignedInt101111Type:THREE.HalfFloatType);if(target.texture.format!==fmt||target.texture.type!==typ){target.dispose();target.texture.format=fmt;target.texture.type=typ;}}return bind.call(this,target,...a);};
+   const bind=r.setRenderTarget;r.setRenderTarget=function(target,...a){if(baseline&&target&&target===R.composer?.renderTarget1){target.depthBuffer=true;const want=!!(R._composerPackedCapable&&R._composerWantPostTargetSrgb8),packed=!!R._composerUsesPackedTarget,fmt=want?THREE.RGBAFormat:(packed?THREE.RGBFormat:THREE.RGBAFormat),typ=want?THREE.UnsignedByteType:(packed?THREE.UnsignedInt101111Type:THREE.HalfFloatType);R._composerPostTargetSrgb8=want;if(target.texture.format!==fmt||target.texture.type!==typ){target.dispose();target.texture.format=fmt;target.texture.type=typ;}}return bind.call(this,target,...a);};
    const status=gl.checkFramebufferStatus.bind(gl);gl.checkFramebufferStatus=function(target){const bound=r.getRenderTarget();return rejectPacked&&bound?.width===1&&bound?.texture?.format===THREE.RGBFormat?gl.FRAMEBUFFER_UNSUPPORTED:status(target);};
    const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(45,width/height,.1,100);camera.position.set(0,0,5);
    const frontMat=new THREE.MeshBasicMaterial({color:0xf32b19}),backMat=new THREE.MeshBasicMaterial({color:0x1769ed}),frontGeo=new THREE.PlaneGeometry(1.4,1.4),backGeo=new THREE.PlaneGeometry(5,4),front=new THREE.Mesh(frontGeo,frontMat),back=new THREE.Mesh(backGeo,backMat);
@@ -57,12 +58,12 @@ try{
    const attachment=t=>{r.setRenderTarget(t);if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Incomplete framebuffer');return gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);};
    const depth=[attachment(p.R.composer.renderTarget1),attachment(p.R.composer.renderTarget2)];r.setRenderTarget(null);frameCount++;return {pixels,flags:p.flags(),depth};
   };
-  const compare=(a,b,label)=>{if(a.pixels.length!==b.pixels.length)throw Error(label+' pixel lengths');let nonblank=0;for(let i=0;i<a.pixels.length;i++){if(a.pixels[i]!==b.pixels[i])throw Error(label+' changed channel '+i);if(i%4!==3&&a.pixels[i]>24)nonblank++;}if(nonblank<100)throw Error(label+' blank frame');};
+  const compare=(a,b,label)=>{if(a.pixels.length!==b.pixels.length)throw Error(label+' pixel lengths');let nonblank=0;for(let i=0;i<a.pixels.length;i++){if(a.pixels[i]!==b.pixels[i])throw Error(label+' changed channel '+i+' ('+a.pixels[i]+' vs '+b.pixels[i]+', a='+JSON.stringify(a.flags)+', b='+JSON.stringify(b.flags)+')');if(i%4!==3&&a.pixels[i]>24)nonblank++;}if(nonblank<100)throw Error(label+' blank frame');};
   const mobileRoles=(a,b,label,gl)=>{
    const expectedPacked=!b.flags.active&&(G.env?.grade?.uLift??0)>=0;
    const expectedSrgb8=b.flags.fxaa;
    const expectedPostType=expectedSrgb8?THREE.UnsignedByteType:(expectedPacked?THREE.UnsignedInt101111Type:THREE.HalfFloatType);
-   if(!a.flags.canPack||!b.flags.canPack||a.flags.packed!==expectedPacked||b.flags.packed!==expectedPacked||b.flags.srgb8!==expectedSrgb8||b.flags.wantSrgb8!==expectedSrgb8||a.flags.postType!==expectedPostType||a.flags.live!==2||b.flags.live!==1||b.flags.post!==false||b.flags.scene!==true||b.depth[0]!==gl.NONE||b.depth[1]!==gl.RENDERBUFFER||a.depth[0]!==gl.RENDERBUFFER||a.depth[1]!==gl.RENDERBUFFER||b.flags.sceneType!==THREE.HalfFloatType||b.flags.postType!==expectedPostType)throw Error(label+' unexpected mobile precision/depth roles');
+   if(!a.flags.canPack||!b.flags.canPack||a.flags.packed!==expectedPacked||b.flags.packed!==expectedPacked||a.flags.srgb8!==expectedSrgb8||b.flags.srgb8!==expectedSrgb8||a.flags.wantSrgb8!==expectedSrgb8||b.flags.wantSrgb8!==expectedSrgb8||a.flags.postType!==expectedPostType||a.flags.live!==2||b.flags.live!==1||b.flags.post!==false||b.flags.scene!==true||b.depth[0]!==gl.NONE||b.depth[1]!==gl.RENDERBUFFER||a.depth[0]!==gl.RENDERBUFFER||a.depth[1]!==gl.RENDERBUFFER||b.flags.sceneType!==THREE.HalfFloatType||b.flags.postType!==expectedPostType)throw Error(label+' unexpected mobile precision/depth roles');
   };
   const digest=async pixels=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',pixels)),v=>v.toString(16).padStart(2,'0')).join('');
   for(const quality of ['low','medium','high']){
@@ -151,6 +152,6 @@ try{
  },base);
  assert.deepEqual(errors,[]);assert.equal(result.rows.length,78);assert.equal(result.negativeControl,true);assert.equal(result.contextRecovery.length,6);
  if(sourceSha)verifyRuntimeBuild(site,root,sourceSha);
- const report={status:'passed',engine,browser:browser.version(),sourceSha,harnessSha256:hash(fs.readFileSync(new URL(import.meta.url))),contentHash:manifest.contentHash,revision:manifest.build.revision,scope:'Actual emitted Renderer and ScreenFX; baseline restores only the old post-depth flag before first WebGL binding. Exact completed RGBA pixel comparison and live renderbuffer/attachment counts. No physical-iPad GPU memory, RSS or FPS claim.',...result,artifacts:[...receipts].sort()};
+ const report={status:'passed',engine,browser:browser.version(),sourceSha,harnessSha256:hash(fs.readFileSync(new URL(import.meta.url))),contentHash:manifest.contentHash,revision:manifest.build.revision,scope:'Actual emitted Renderer and ScreenFX; baseline retains the old post-depth flag while synchronizing renderTarget1 color format with the candidate. Exact completed RGBA pixel comparison and live renderbuffer/attachment counts. No physical-iPad GPU memory, RSS or FPS claim.',...result,artifacts:[...receipts].sort()};
  fs.mkdirSync(path.dirname(out),{recursive:true});fs.writeFileSync(out,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify({status:report.status,browser:report.browser,cases:report.rows.length,negativeControl:report.negativeControl,contentHash:report.contentHash}));
 }finally{await browser?.close();await new Promise(r=>server.close(r));}

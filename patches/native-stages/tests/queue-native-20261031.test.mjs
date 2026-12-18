@@ -40,7 +40,7 @@ for(const [count,tiles]of [[511,2],[512,2],[65535,128],[65536,65536],[65537,6553
  });
 }
 test('packed fixed hash cells are rejected by the actual ranked tower insertion contract',()=>{
- const s=read('../../splatoon3/runtime/ranked/world.mjs'),a=s.indexOf('  _indexTowerRoute() {'),b=s.indexOf('\n  _riderOnBlock(',a);
+ const s=read('../../splatoon3/runtime/ranked/world.mjs'),a=s.indexOf('  _indexTowerRoute() {'),b=s.indexOf('\n  isTowerSurfaceBlock(',a);
  assert(a>=0&&b>a);const index=new Function('return ({'+s.slice(a,b)+'})._indexTowerRoute;')();
  const object=cell=>({level:{hash:[cell],hw:1,_hxi:()=>0,_hzi:()=>0},towerBlock:{},towerBlockId:1,towerPoleBlockId:2,_towerHalfWidth:1,_towerHalfLength:1,stage:{tower:{path:[[0,0,0],[1,0,1]]}}});
  const ordinary=object([0]);index.call(ordinary);assert.deepEqual(ordinary.level.hash[0],[0,1,2]);index.call(ordinary);assert.deepEqual(ordinary.level.hash[0],[0,1,2]);
