@@ -60,6 +60,9 @@ test('isNativeGhostVisual hides non-collidable ghost walls, dev proxies, and exp
  ]) assert.ok(ship.has(name), `shipshape should hide ${name}`);
 
  // Other stages with definite ghost/proxy/exploded defects
+ assert.ok(hiddenByStage.get('crableg').has('FldBG_Spider00_pCube195481__shadowMtl00'));
+ assert.ok(hiddenByStage.get('crableg').has('FldBG_Spider00_Sea_Sea__DVWaterVa'));
+ assert.equal(hiddenByStage.get('crableg').has('FldBG_Spider00_Sea_Sea__DVWater'), false);
  assert.ok(hiddenByStage.get('sturgeon').has('Fld_Nagasaki03_CameraWall_Meshes__CameraWall'));
  assert.ok(hiddenByStage.get('urchin').has('Fld_Crank02_BakeDummy1__BakeDummy'));
  assert.ok(hiddenByStage.get('eeltail').has('Fld_District00_Shadow0__Shadow'));

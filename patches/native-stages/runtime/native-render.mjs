@@ -1049,7 +1049,7 @@ function splitUnderlayIndices(ib,mask){
  for(let t=0;t<mask.length;t++){const k=t*3;if(mask[t]){low[b++]=ib[k];low[b++]=ib[k+1];low[b++]=ib[k+2];}else{main[a++]=ib[k];main[a++]=ib[k+1];main[a++]=ib[k+2];}}
  return main.length?[{ib:main,underlay:false},{ib:low,underlay:true}]:[{ib:low,underlay:true}];
 }
-const NATIVE_GHOST_PROXY_RE=/(?:CameraWall|BakeDummy|FloorTestField|CarShadow|__Shadow$|mAurora)/i;
+const NATIVE_GHOST_PROXY_RE=/(?:CameraWall|BakeDummy|FloorTestField|CarShadow|__Shadow(?:Mtl\d*)?$|__DVWaterVa$|mAurora)/i;
 const NATIVE_GHOST_OVERLAY_RE=/(?:__Haze$|__TownNight$)/i;
 const NATIVE_GHOST_EXPLODED_RE=/^(?:Obj_District00_Mono[AB]_|Fld_Jyoheki03_(?:BarberPole|Fan|Picture)_Anim|FldObj_JyohekiPlayGroundSeesaw_|FldObj_Kaisou04Ships_containers1_1__Ships$|FldObj_Upland03_Car_Car_(?:Buss|E)__CarsSet$|Obj_Scrap01Guillotine_Hand__Guillotine01$|DObj_Cross00_(?:Car_CarSetCompact__DVCarSet$|DeliveryRobot(?:AndCar)?_(?:Body_low_1|Bowl_low1_1|CarSetCompact)__))/;
 export function isNativeGhostVisual(o,mat){
