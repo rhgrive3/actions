@@ -57,7 +57,11 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
   }
   const renderer = G?.renderer;
   const gl = renderer?.getContext?.();
+  const renderEpoch = renderer?.info;
+  const ownerDocument = renderer?.domElement?.ownerDocument;
+  const hidden = () => ownerDocument?.visibilityState === 'hidden';
   if (
+    hidden() ||
     gl?.isContextLost?.() ||
     typeof renderer?.compileAsync !== 'function' ||
     typeof renderer.setRenderTarget !== 'function'
@@ -69,7 +73,9 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
   const paint = G?.paint;
   const P = G?.projectiles;
 
-  let sceneRT = comp?.readBuffer || comp?.writeBuffer || comp?.renderTarget1 || null;
+  let sceneRT = comp?.renderTarget2 || comp?.readBuffer || comp?.writeBuffer || comp?.renderTarget1 || null;
+  if (!sceneRT && P && G?.camera && G?.scene) sceneRT = comp?.prepareMatchTarget?.() ?? null;
+  const actualTarget = !!sceneRT;
   let tempRT = null;
   if (!sceneRT && P && G?.camera && G?.scene && typeof THREE?.WebGLRenderTarget === 'function') {
     const samples = game?.mobile?.touch ? 0 : (game?.R?.q?.msaa || 0);
@@ -87,6 +93,28 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
   const dry = paint?.dryMesh;
   const dryVisible = dry?.visible;
   const work = [];
+  const essentialPrograms = new Set();
+  const current = () => game.match === m && (!flow || flow.current()) &&
+    !hidden() && renderer.info === renderEpoch && !gl?.isContextLost?.() &&
+    (m.state === undefined || m.state === 'init');
+  const reflectReadyPrograms = (values) => {
+    if (!actualTarget || !current()) return values;
+    // compileAsync handles linking but Three lazily extracts uniforms and
+    // attribute locations on first draw. Reflect only the combat FX programs
+    // acquired for this match, and never continue work once the match starts.
+    // Without parallel shader compile one driver call can exceed the
+    // cumulative budget. Do this only in the existing match loading phase.
+    const start = defaultNow();
+    for (const program of essentialPrograms) {
+      if (defaultNow() - start >= 1800 || !current()) break;
+      try {
+        if (typeof program.isReady === 'function' && program.isReady()) program.getUniforms?.();
+      } catch (error) {
+        console.warn('[inkwave] first-use FX program reflection', error);
+      }
+    }
+    return values;
+  };
 
   try {
     if (paint?.rt && paint.scene && paint.cam) {
@@ -115,9 +143,34 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
           objects.push(beam);
         }
       }
+      const fx = G?.fx;
+      const shared = actualTarget ? [
+        P.blobs, fx?.dMesh, fx?.puffs?.mesh, fx?.glows?.mesh,
+        fx?.shells?.mesh, fx?.rings?.mesh, fx?.beams?.mesh,
+      ] : [];
+      const plan = new Set([...shared, ...objects]);
       renderer.setRenderTarget(sceneRT);
-      for (const o of objects) {
-        if (o) work.push(renderer.compileAsync(o, G.camera, G.scene));
+      for (const o of plan) {
+        if (!o) continue;
+        const materials = actualTarget
+          ? (Array.isArray(o.material) ? o.material : [o.material]).filter(Boolean)
+          : [];
+        const before = materials.map(material => {
+          const entries = renderer.properties?.get?.(material)?.programs;
+          return entries instanceof Map ? new Set(entries.values()) : null;
+        });
+        work.push(renderer.compileAsync(o, G.camera, G.scene));
+        for (let i = 0; i < materials.length; i++) {
+          const props = renderer.properties?.get?.(materials[i]);
+          if (props?.currentProgram) essentialPrograms.add(props.currentProgram);
+          // The frontend builds both sides for a transparent DoubleSide
+          // material; include its new back-side entry, not old scene variants.
+          if (props?.programs instanceof Map) {
+            for (const program of props.programs.values()) {
+              if (!before[i]?.has(program)) essentialPrograms.add(program);
+            }
+          }
+        }
       }
     }
   } catch (e) {
@@ -128,7 +181,7 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
     renderer.setRenderTarget(prevRT, prevFace, prevMip);
   }
 
-  if (!tempRT) return Promise.all(work);
+  if (!tempRT) return Promise.all(work).then(reflectReadyPrograms);
   return Promise.allSettled(work).then((results) => {
     tempRT.dispose?.();
     const failed = results.find((r) => r.status === 'rejected');

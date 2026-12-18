@@ -160,6 +160,16 @@ export function createLazyComposerTarget(createNative, {
     reset(...args) {
       return ensureNative().reset(...args);
     },
+    // Called only during a visible match load. Expose the exact scene target
+    // without drawing or resetting an existing composer.
+    prepareMatchTarget() {
+      assertLive();
+      if (isHidden()) return null;
+      const comp = ensureNative();
+      // Split-target composers repoint readBuffer after the final pass, but
+      // their geometry RenderPass always writes to the original target 2.
+      return comp.renderTarget2 ?? comp.readBuffer ?? null;
+    },
     // No frame samples this composer behind opaque static menu art.
     // Dispose GPU targets, not pass descriptions. The first title/battle frame
     // reconstructs the same renderer-sized targets and exact enabled passes.
