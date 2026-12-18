@@ -70,6 +70,26 @@ jobs:
         run: python3 -m unittest discover -s scripts/tests -p 'test_fetch_inkwave_terrain_sources.py' -v
       - name: Geometry, paint and existing stage/rule contracts (no third-party assets)
         run: node --experimental-vm-modules --test --test-concurrency=1 patches/native-stages/tests/*.test.mjs patches/splatoon3/tests/scorch-gorge-stage.test.mjs patches/splatoon3/tests/ranked-world.test.mjs
+      - name: Check all 23 pinned decor manifests without including stage assets in the build
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d)"
+          trap 'rm -rf -- "$root"' EXIT
+          git lfs fetch origin "$(git rev-parse HEAD)" --include="native-prebuilt/*/stage.json" --exclude=""
+          for pointer in native-prebuilt/*/stage.json; do
+            stage="$(basename "$(dirname "$pointer")")"
+            mkdir -p "$root/$stage"
+            target="$root/$stage/stage.json"
+            git lfs smudge "$pointer" <"$pointer" >"$target"
+            digest="$(sed -n 's/^oid sha256://p' "$pointer")"
+            size="$(sed -n 's/^size //p' "$pointer")"
+            [[ "$digest" =~ ^[a-f0-9]{64}$ && "$size" =~ ^[0-9]+$ ]]
+            test "$(wc -c <"$target")" = "$size"
+            printf '%s  %s\n' "$digest" "$target" | sha256sum -c
+          done
+          INKWAVE_PREBUILT_STAGE_MANIFESTS="$root" node --experimental-vm-modules --test \
+            --test-name-pattern='across all 23 pinned prebuilt stages' patches/native-stages/tests/native-decor-trim-drop.test.mjs
       - name: Build public composition without reference models
         run: node scripts/build-inkwave.mjs inkwave-public _site
       - name: Verify emitted Boolean-ground hit and damage parity

@@ -126,6 +126,10 @@ for(const id of ['booyahBomb','crabTank'])for(const wear of [false,true])test(`$
   state.armorHP=300;v.specialActive.armorHP=300;v.hp=100;
   v.damage(raw,a,'shooter');
   assert.ok(Math.abs(state.armorHP-(300-raw*rate))<1e-8,'source row and Object Shredder scale only armor damage');
-  assert.ok(state.armorHP>0);assert.equal(v.hp,100-body,'raw100 threshold and80 cap permit penetration even while armor remains');
+  assert.ok(state.armorHP>0);assert.equal(v.hp,100,'intact armor blocks body damage even above the raw threshold');
+  state.armorHP=50;v.specialActive.armorHP=50;
+  v.damage(raw,a,'shooter');
+  assert.equal(state.armorHP,0);
+  assert.equal(v.hp,100-body,'the breaking blow penetrates at raw−100, capped at 80, with or without Object Shredder');
  }
 });
