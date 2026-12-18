@@ -279,3 +279,63 @@ test('invalid modes, interrupted trials and disposal do not leak a render-densit
   assert.strictEqual(f.game._dynRes,f.originalDynRes);
   assert.equal(f.ab.setResolution('low'),false,'disposed UI must not re-enable work');
 });
+
+test('Wave 2: observedFPS uses mean gap (with medianFPS additive), and invalid A/B comparisons suppress delta', () => {
+  let time = 0, latest = null;
+  const game = {
+    settings: { quality: 'medium', shadows: false, bloom: false, frameRate: 'display' },
+    match: { mode: 'turf', actors: [{}, {}], local: { weapon: { id: 's3-slosher-bathtub' } } },
+    R: { _w: 1133, _h: 691, renderer: { info: { memory: { geometries: 10, textures: 5 }, programs: [1] } } },
+    perf: { calls: 100, tris: 200000 },
+  };
+  const env = { __G: { level: { layout: { id: 'umami' } }, match: game.match, paint: { size: 2048 } } };
+  const ab = installDebugAB({ probe: {}, tracer: { lastFrameMetrics: () => latest, pollGpu() {} }, game, env, now: () => time });
+  try {
+    // Bimodal idle: 60% at 16ms, 40% at 50ms -> p50=16 (medianFPS=62.5), mean=29.6 (observedFPS=33.784)
+    ab.start('idle');
+    time = 1000;
+    for (let i = 0; i < 50; i++) {
+      const dt = (i % 5 < 3) ? 16 : 50;
+      time += dt;
+      latest = { frameGapMs: dt, workMs: 8, scale: 1, cpu: { render: 4 }, calls: { render: 1 }, gpuMs: null, gpuPaintMs: null };
+      ab.frame();
+    }
+    time += 6000;
+    ab.frame();
+
+    // Too-few-frames fire (< 20 frames)
+    ab.start('fire');
+    time += 1000;
+    for (let i = 0; i < 5; i++) {
+      time += 25;
+      latest = { frameGapMs: 25, workMs: 12, scale: 1, cpu: { render: 6 }, calls: { render: 1 }, gpuMs: null, gpuPaintMs: null };
+      ab.frame();
+    }
+    time += 6000;
+    ab.frame();
+
+    const tooFew = ab.comparison();
+    assert.equal(tooFew.status, 'too-few-frames', 'insufficient frames must never be marked compared');
+    assert.equal(tooFew.delta, null, 'too-few-frames suppresses delta');
+    assert.equal(tooFew.idle.medianFPS, 62.5);
+    assert.ok(Math.abs(tooFew.idle.observedFPS - 33.784) < 0.05, 'observedFPS uses mean gap, not p50');
+
+    // Now collect >=20 fire frames under different quality -> conditions-differ with delta: null
+    game.settings.quality = 'low';
+    ab.start('fire');
+    time += 1000;
+    for (let i = 0; i < 30; i++) {
+      time += 25;
+      latest = { frameGapMs: 25, workMs: 12, scale: 1, cpu: { render: 6 }, calls: { render: 1 }, gpuMs: null, gpuPaintMs: null };
+      ab.frame();
+    }
+    time += 6000;
+    ab.frame();
+
+    const diff = ab.comparison();
+    assert.equal(diff.status, 'conditions-differ');
+    assert.equal(diff.delta, null, 'conditions-differ must suppress delta');
+  } finally {
+    ab.dispose();
+  }
+});

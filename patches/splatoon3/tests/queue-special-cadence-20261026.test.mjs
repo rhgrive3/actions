@@ -70,13 +70,31 @@ for (const mode of modes) {
       old.start(); next.start();
       for (let i=0;i<360;i++) for (const h of [old,next]) {
         h.self.time=(i+1)/60; h.self.nearValue=i%19>3;
-        h.observed.age=(i+1)/60; h.observed.frameCount=i;
+        h.observed.age=(i+1)/60;
+        // The frozen Booyah recipe uses a 40F charge; the pinned current
+        // presentation starts at 30F. Compare births/RNG at the same charge
+        // or blast phase without changing the frozen reference instructions.
+        h.observed.frameCount=i+(id==='OBJECT_FX.booyahBlast' && h===old ? 10 : 0);
         h.observed.phase=i<90?'flight':'landed';
         h.observed._s3AllSpecialState.phase=id.endsWith('zipcaster')?['hookFlight','zip','recall'][Math.floor(i/20)%3]:i%31<17?'aimThrow':'swing';
         const before=copy(h.observed); h.frame(1/60); assert.deepEqual(copy(h.observed),before,`${id} remains presentation-only`);
       }
       assert.deepEqual(next.rows,old.rows,id); assert.equal(next.draws,old.draws,id); assert.equal(next.word,old.word,id);
     }
+  });
+  test(`${mode}: current Booyah explodes at its pinned frame 30, not the old 40`,()=>{
+    const h=harness('OBJECT_FX.booyahBlast',{mode,constantRandom:.1});
+    h.start();
+    h.observed.frameCount=29;
+    h.frame(1/60);
+    assert.equal(h.rows.filter(row=>row[0]==='spark').length,1,'frame 29 still charges');
+    assert.equal(h.rows.filter(row=>row[0]==='flash').length,0,'frame 29 cannot detonate');
+    h.observed.frameCount=30;
+    h.frame(1/60);
+    assert.equal(h.rows.filter(row=>row[0]==='flash').length,1,'first flash is on frame 30');
+    h.observed.frameCount=40;
+    h.frame(1/60);
+    assert.equal(h.rows.filter(row=>row[0]==='flash').length,1,'old boundary cannot flash again');
   });
   test(`${mode}: fixed-phase random recipes and Zipcaster body births match the 60 Hz reference at 30/60/120 Hz`,()=>{
     for (const [id,phase] of [['ROUND_FX.inkVac',null],['DIRECTORS.ultraStamp','aimThrow'],['DIRECTORS.zipcaster','hookFlight'],['DIRECTORS.zipcaster','zip'],['OBJECT_FX.booyahBlast','charge'],['OBJECT_FX.booyahBlast','blast']]) {

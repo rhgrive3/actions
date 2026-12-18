@@ -40,6 +40,20 @@ export function nativeDropClearance(level){
   if(segment)distance=w._capsuleDistance(q[0],q[3],tri);
   else{
    const ta=tri.a,tb=tri.b,tc=tri.c,q0=q[0],q1=q[1],q2=q[2],q3=q[3];
+   // Exact plane-distance pre-reject for the entire swept quad q[0..3] against tri.
+   const v0x=tc.x-tb.x,v0y=tc.y-tb.y,v0z=tc.z-tb.z,v1x=ta.x-tb.x,v1y=ta.y-tb.y,v1z=ta.z-tb.z;
+   const nx=v0y*v1z-v0z*v1y,ny=v0z*v1x-v0x*v1z,nz=v0x*v1y-v0y*v1x,nLenSq=nx*nx+ny*ny+nz*nz;
+   if(nLenSq>1e-20){
+    const r0=nx*(q0.x-ta.x)+ny*(q0.y-ta.y)+nz*(q0.z-ta.z);
+    const r1=nx*(q1.x-ta.x)+ny*(q1.y-ta.y)+nz*(q1.z-ta.z);
+    const r2=nx*(q2.x-ta.x)+ny*(q2.y-ta.y)+nz*(q2.z-ta.z);
+    const r3=nx*(q3.x-ta.x)+ny*(q3.y-ta.y)+nz*(q3.z-ta.z);
+    if((r0>0&&r1>0&&r2>0&&r3>0)||(r0<0&&r1<0&&r2<0&&r3<0)){
+     const a0=r0<0?-r0:r0,a1=r1<0?-r1:r1,a2=r2<0?-r2:r2,a3=r3<0?-r3:r3;
+     let m=a0<a1?a0:a1;if(a2<m)m=a2;if(a3<m)m=a3;
+     if(m*m>=thresh*thresh*nLenSq){metrics.distanceTests++;return;}
+    }
+   }
    distance=w._capsuleDistance(ta,tb,t0);
    if(distance>=thresh){const d=w._capsuleDistance(ta,tb,t1);if(d<distance)distance=d;}
    if(distance>=thresh){const d=w._capsuleDistance(tb,tc,t0);if(d<distance)distance=d;}

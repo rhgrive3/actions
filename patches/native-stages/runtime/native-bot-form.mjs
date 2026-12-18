@@ -14,6 +14,20 @@ const radius=squid=>{
  * a real floor contour. Select ordinary human input only after continuously
  * screening that actual grounded position to the current source waypoint.
  * Actor acceleration, support snapping and collision remain authoritative. */
+function _walkGroundedForm(G,L,a,screen,goal,count,r,lift,height,squid){
+ const stepUp=squid?PLAYER.squidStepUp:PLAYER.stepUp,stepDown=PLAYER.stepDown,foot=PLAYER.footRadius;
+ const ax=a.pos.x,az=a.pos.z,dx=goal.x-ax,dz=goal.z-az,staticCount=L.staticBlockCount;
+ const previous=screen.previous.copy(a.pos),point=screen.point,ground=screen.ground,clear=screen.clearance.clear;
+ for(let i=1;i<=count;i++){
+  const t=i/count;point.set(ax+dx*t,previous.y,az+dz*t);
+  G.physics.groundProbe(point.x,point.y,point.z,stepUp,stepDown,foot,ground,squid);
+  if(!ground.hit||ground.block<0||ground.block>=staticCount||ground.normal.y<=.68)return null;
+  point.y=ground.y;
+  if(!clear(previous,point,r,lift,height,squid))return false;
+  previous.copy(point);
+ }
+ return true;
+}
 export function nativeSourceGroundedForm(brain,G){
  const L=G.level,a=brain.a,it=a?.intent,N=G.nav;
  if(!L?.native||!a?.alive||!a.grounded||a.climbing||a.specialActive||a.superJumpState||a.s3?.squidSpawn||brain.target||!it?.squid||it.jump||it.sub||it.special||it.throw||!it.move?.lengthSq()||nativeTowerRider(G,a)||brain._nativeTowerBoarding)return false;
@@ -57,21 +71,10 @@ export function nativeSourceGroundedForm(brain,G){
  }
  if(!goalOk)return false;
  const goal=screen.goal,distance=Math.hypot(goal.x-a.pos.x,goal.z-a.pos.z),count=Math.max(1,Math.ceil(distance/.1));
- const walk=squid=>{
-  const r=squid?sqR:kidR,lift=squid?PLAYER.squidBodyLift:PLAYER.stepUp,height=squid?PLAYER.squidHeight:PLAYER.height,previous=screen.previous.copy(a.pos),point=screen.point,ground=screen.ground;
-  for(let i=1;i<=count;i++){
-   const t=i/count;point.set(a.pos.x+(goal.x-a.pos.x)*t,previous.y,a.pos.z+(goal.z-a.pos.z)*t);
-   G.physics.groundProbe(point.x,point.y,point.z,squid?PLAYER.squidStepUp:PLAYER.stepUp,PLAYER.stepDown,PLAYER.footRadius,ground,squid);
-   if(!ground.hit||ground.block<0||ground.block>=L.staticBlockCount||ground.normal.y<=.68)return null;
-   point.y=ground.y;
-   if(!screen.clearance.clear(previous,point,r,lift,height,squid))return false;
-   previous.copy(point);
-  }
-  return true;
- };
  // Straight interpolation can float over the contour: the real controller
  // snaps to each installed foot support, which must be part of the sweep.
- const admitted=walk(true)===false&&walk(false)===true;
+ const admitted=_walkGroundedForm(G,L,a,screen,goal,count,sqR,PLAYER.squidBodyLift,PLAYER.squidHeight,true)===false
+  &&_walkGroundedForm(G,L,a,screen,goal,count,kidR,PLAYER.stepUp,PLAYER.height,false)===true;
  if(canonicalStatic){
   const m=memo||(brain._groundedFormMemo={});
   m.level=L;m.rev=L.collisionRevision;m.physics=G.physics;

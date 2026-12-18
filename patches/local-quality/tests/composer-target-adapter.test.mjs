@@ -10,7 +10,7 @@ const THREE = await import('three');
 const { EffectComposer } = await import('three/addons/postprocessing/EffectComposer.js');
 
 const REL = 'src/core/renderer.js';
-const BASELINE = '    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples });';
+const BASELINE = '    const rt = new THREE.WebGLRenderTarget(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)), { type: THREE.HalfFloatType, samples });';
 const read = (rel) => fs.readFileSync(new URL(`../../../inkwave-public/${rel}`, import.meta.url), 'utf8');
 
 function nativeRenderer(pixelRatio = 1) {
@@ -223,4 +223,49 @@ test('#642 failed native pass resize releases divergent targets and recovers the
     proxy.dispose();
     assert.equal(state.disposals, 4, 'both generations are released exactly once');
   }
+});
+
+test('PP-01: createLazyComposerTarget floors fractional RT dimensions across creation, setSize, setPixelRatioAndSize, and reset', () => {
+  let disposals = 0;
+  const composer = createLazyComposerTarget((state) => {
+    const rt = new THREE.WebGLRenderTarget(
+      Math.max(1, Math.floor(state.width * state.pixelRatio)),
+      Math.max(1, Math.floor(state.height * state.pixelRatio)),
+      { type: THREE.HalfFloatType, samples: 0 },
+    );
+    const native = new EffectComposer({ ...nativeRenderer(state.pixelRatio), getRenderTarget: () => null, setRenderTarget() {} }, rt);
+    native.renderTarget1.addEventListener('dispose', () => disposals++);
+    native.renderTarget2.addEventListener('dispose', () => disposals++);
+    return native;
+  }, { width: 1133, height: 691, pixelRatio: 0.6 });
+
+  composer.render();
+  assert.equal(composer.renderTarget1.width, 679);
+  assert.equal(composer.renderTarget1.height, 414);
+  assert.equal(composer.renderTarget2.width, 679);
+  assert.equal(composer.renderTarget2.height, 414);
+
+  // Fractional setSize that floors to the same integers must not dispose RTs.
+  composer.setPixelRatioAndSize(0.6001, 1133, 691);
+  assert.equal(composer.renderTarget1.width, 679);
+  assert.equal(composer.renderTarget1.height, 414);
+  assert.equal(disposals, 0);
+
+  // Real size change floors to exact integers and disposes once per RT.
+  composer.setPixelRatioAndSize(0.75, 1133, 691);
+  assert.equal(composer.renderTarget1.width, Math.floor(1133 * 0.75));
+  assert.equal(composer.renderTarget1.height, Math.floor(691 * 0.75));
+  assert.equal(composer.renderTarget2.width, Math.floor(1133 * 0.75));
+  assert.equal(composer.renderTarget2.height, Math.floor(691 * 0.75));
+  assert.equal(disposals, 2);
+
+  // After reset(), setSize still floors to integers.
+  composer.reset();
+  composer.setSize(1133, 691);
+  assert.equal(Number.isInteger(composer.renderTarget1.width), true);
+  assert.equal(Number.isInteger(composer.renderTarget1.height), true);
+  assert.equal(Number.isInteger(composer.renderTarget2.width), true);
+  assert.equal(Number.isInteger(composer.renderTarget2.height), true);
+
+  composer.dispose();
 });

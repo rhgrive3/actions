@@ -1,5 +1,5 @@
 import {gearCurve} from './gear.mjs';
-import {specialDeviceFlight,stepSpecialDeviceFlight,deviceBelowWorld} from './special-device-flight.mjs';
+import {specialDeviceFlight,stepSpecialDeviceFlight,deviceBelowWorld,settleSpecialDeviceContact,screenRunningDelta} from './special-device-flight.mjs';
 import {inkVacAbsorbCandidate} from './kit-ink-vac.mjs';
 
 // Only the receiver's completed native use/action receipts can reach this
@@ -177,7 +177,9 @@ export function nativeSpecialWorldDeviceContact({api,system,actor,payload,target
     if(!contact)continue;
     if(!finite3(contact.point)||!finite3(contact.normal))return null;
     if(wave&&contact.normal.y<=.5){const vn=o.vel.dot(contact.normal);if(vn<0)o.vel.addScaledVector(contact.normal,-vn);o.pos.addScaledVector(contact.normal,.08);continue;}
-    landed=frame;o.vel=null;o.pos.addScaledVector(contact.normal,.08);o.phase=triple?'warning':'active';
+    if(screen&&!settleSpecialDeviceContact(o,contact))continue;
+    if(!screen)o.pos.addScaledVector(contact.normal,.08);
+    landed=frame;o.vel=null;o.phase=triple?'warning':'active';
     landing={frame,pos:o.pos.clone()};continue;
    }
    const deviceFrame=frame-landed;
@@ -207,8 +209,8 @@ export function nativeSpecialWorldDeviceContact({api,system,actor,payload,target
      area(system,actor,target,o.pos,Math.hypot(radius,20),(_d,object)=>inside(object.pos)?37.5:0,true);
     offer(frame,prefix+(active/5),amount);
    }else{
-    from.copy(o.pos);const deviceAge=deviceFrame/FPS,runEnd=1+560/FPS;
-    const moving=Math.max(0,Math.min(deviceAge,runEnd)-Math.max(deviceAge-DT,1));
+    from.copy(o.pos);const deviceAge=deviceFrame/FPS;
+    const moving=screenRunningDelta(deviceAge,DT);
     if(moving>0)o.pos.addScaledVector(o.direction,gearCurve(r.ap,.04,.053,.06)*FPS*moving);
     if(frame-previousScreen>=60&&frame/FPS>=recent){
      const intersects=()=>screenContact(o,from,o.pos,target)?40:0;

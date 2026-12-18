@@ -589,14 +589,23 @@ vec3 iwShirtCol(vec3 p, vec2 uv, float part) {
 ${EMBLEM}
 `;
 
-export function makeClothMaterial(u) {
+function isLowMedQuality() {
   const q = G.settings?.quality;
-  const lowMed = q === 'low' || q === 'medium';
-  const m = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff, roughness: 0.82, metalness: 0, vertexColors: true,
-    sheen: lowMed ? 0 : 1, sheenRoughness: 0.6, sheenColor: new THREE.Color(1, 1, 1),
-    clearcoat: lowMed ? 0 : 1, clearcoatRoughness: 0.3,
-  });
+  if (typeof globalThis !== 'undefined' && q) globalThis.__inkwaveQuality = q;
+  return q === 'low' || q === 'medium';
+}
+
+export function makeClothMaterial(u) {
+  const lowMed = isLowMedQuality();
+  const m = lowMed
+    ? new THREE.MeshStandardMaterial({
+        color: 0xffffff, roughness: 0.82, metalness: 0, vertexColors: true,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0xffffff, roughness: 0.82, metalness: 0, vertexColors: true,
+        sheen: 1, sheenRoughness: 0.6, sheenColor: new THREE.Color(1, 1, 1),
+        clearcoat: 1, clearcoatRoughness: 0.3,
+      });
   m.onBeforeCompile = (shader) => {
     for (const k of ['uHurt', 'uHurtSeed', 'uFlash', 'uTeam', 'uShirt', 'uShorts', 'uShoe', 'uSole', 'uSock', 'uStrap', 'uPattern']) shader.uniforms[k] = u[k];
     inject(shader, {
@@ -1245,8 +1254,15 @@ export function makeHairMaterial(u) {
   return m;
 }
 
-let _dark = null;
+let _dark = null, _darkStd = null;
 export function getDarkMaterial() {
+  if (isLowMedQuality()) {
+    if (!_darkStd) {
+      _darkStd = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.12, metalness: 0.0, envMapIntensity: 1.15 });
+      _darkStd.name = 'iw-dark';
+    }
+    return _darkStd;
+  }
   if (!_dark) {
     _dark = new THREE.MeshPhysicalMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.25, metalness: 0.0, clearcoat: 1, clearcoatRoughness: 0.03 });
     _dark.name = 'iw-dark';
@@ -1488,7 +1504,9 @@ export function getGlassMaterial() {
 
 /** Ink fill inside the tank (per character: emissive blink on low ink). Surface stays level in world space. */
 export function makeInkFillMaterial() {
-  const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.16, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05, emissive: 0x000000 });
+  const m = isLowMedQuality()
+    ? new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.1, metalness: 0, envMapIntensity: 1.15, emissive: 0x000000 })
+    : new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.16, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05, emissive: 0x000000 });
   const U = { uUpL: { value: new THREE.Vector3(0, 1, 0) }, uSY: { value: 0.1 } };
   const _mq = new THREE.Quaternion(), _mv = new THREE.Vector3(), _ms = new THREE.Vector3();
   // world-up expressed in the PARENT (tank) frame: the free surface stays level however the kid leans, while any
@@ -1660,11 +1678,16 @@ export function makeSquidMaterial(u, ghost = false) {
 // 0 satin plastic · 1 gloss paint · 2 rubber (diamond knurl) · 3 metal (brushed) · 4 lens/dark glass ·
 // 5 LED (emissive vertex colour) · 6 matte print
 // ================================================================================================
-let _plastic = null;
+let _plastic = null, _plasticStd = null;
 export const WMAT = { satin: 0, gloss: 1, rubber: 2, metal: 3, lens: 4, led: 5, print: 6 };
 export function getPlasticMaterial() {
-  if (!_plastic) {
-    const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.4, metalness: 0.0, clearcoat: 1, clearcoatRoughness: 0.1, name: 'iw-plastic' });
+  const lowMed = isLowMedQuality();
+  if (lowMed && _plasticStd) return _plasticStd;
+  if (!lowMed && _plastic) return _plastic;
+  {
+    const m = lowMed
+      ? new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.4, metalness: 0.0, envMapIntensity: 1.12, name: 'iw-plastic' })
+      : new THREE.MeshPhysicalMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.4, metalness: 0.0, clearcoat: 1, clearcoatRoughness: 0.1, name: 'iw-plastic' });
     m.onBeforeCompile = (shader) => {
       inject(shader, {
         vPars: 'attribute float aMat; varying float vMat; varying vec3 vWPos;',
@@ -1698,19 +1721,22 @@ export function getPlasticMaterial() {
       });
     };
     m.customProgramCacheKey = () => 'iw-plastic3';
-    _plastic = m;
+    if (lowMed) _plasticStd = m; else _plastic = m;
   }
-  return _plastic;
+  return lowMed ? _plasticStd : _plastic;
 }
 const _inkCache = new Map();
 /** Glossy team ink for weapon parts, cached by hex. */
 export function getInkMaterial(color) {
-  const hex = color.getHexString();
-  if (!_inkCache.has(hex)) {
-    const m = new THREE.MeshPhysicalMaterial({ color: color.clone(), roughness: 0.16, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04, sheen: 0.4, sheenRoughness: 0.3, sheenColor: color.clone().lerp(new THREE.Color(1, 1, 1), 0.5), name: 'iw-ink-physical' });
-    _inkCache.set(hex, m);
+  const lowMed = isLowMedQuality();
+  const key = (lowMed ? 'std:' : 'phys:') + color.getHexString();
+  if (!_inkCache.has(key)) {
+    const m = lowMed
+      ? new THREE.MeshStandardMaterial({ color: color.clone(), roughness: 0.1, metalness: 0, envMapIntensity: 1.2, name: 'iw-ink-physical' })
+      : new THREE.MeshPhysicalMaterial({ color: color.clone(), roughness: 0.16, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04, sheen: 0.4, sheenRoughness: 0.3, sheenColor: color.clone().lerp(new THREE.Color(1, 1, 1), 0.5), name: 'iw-ink-physical' });
+    _inkCache.set(key, m);
   }
-  return _inkCache.get(hex);
+  return _inkCache.get(key);
 }
 export function makeGlowMaterial() {
   return new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffffff, emissiveIntensity: 0.4, roughness: 0.3 });

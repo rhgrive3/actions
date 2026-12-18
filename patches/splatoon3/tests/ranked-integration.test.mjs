@@ -496,10 +496,17 @@ async function rainmakerArmorHarness() {
   return { ...f, victim };
 }
 
-for (const gear of [false, true]) test('dedicated Rainmaker actor hits retain their source phase against active Nice Ball armor (' + gear + ')', async () => {
+for (const gear of [false, true]) for (const breaks of [false, true]) test(
+  `dedicated Rainmaker actor hits retain their source phase against Nice Ball armor (Object Shredder ${gear}, break ${breaks})`, async () => {
   const f = await rainmakerArmorHarness(); f.shooter.s3.objectHitGear = gear;
-  const state = f.victim._s3AllSpecialState, before = state.armorHP;
+  const state = f.victim._s3AllSpecialState;
   assert.ok(state.t + 1e-8 >= 30/60 && state.armor, 'the actual activation has reached Nice Ball armor');
+  // 160 armor survives the 60 direct contact with or without gear, but breaks on the 180 blast.
+  if (breaks) {
+    state.armorHP = 160;
+    f.victim.specialActive.armorHP = 160;
+  }
+  const before = state.armorHP;
   const phases = [], damage = f.victim.damage;
   f.victim.damage = function (raw, attacker, source) {
     const cause = attacker?._s3AllSpecialDamageCause, armor = state.armorHP, hp = this.hp;
@@ -508,11 +515,16 @@ for (const gear of [false, true]) test('dedicated Rainmaker actor hits retain th
   };
   f.fire(false);
   assert.deepEqual(phases.map(p => [p.raw, p.source, p.cause]), [[60, 'rainmaker', 'Gachihoko_Bullet'], [180, 'rainmaker', 'Gachihoko_BombCore']]);
-  for (const phase of phases) assert.ok(Math.abs(phase.armorDebit-phase.raw*(gear?1.1:1))<1e-8, 'Rainmaker source row and Object Shredder apply once to armor');
-  assert.equal(before - state.armorHP, (60 + 180) * (gear ? 1.1 : 1)); assert.ok(state.armorHP > 0);
-  // General armor penetration is raw-100, capped at 80, independently of
-  // remaining armor HP: the separate 60 contact is absorbed, 180 penetrates80.
-  assert.deepEqual(phases.map(p => p.bodyDamage), [0, 80]); assert.equal(f.victim.hp, 20);
+  const rate = gear ? 1.1 : 1;
+  assert.ok(Math.abs(phases[0].armorDebit - 60 * rate) < 1e-8, 'Rainmaker direct source multiplier applies once');
+  assert.ok(Math.abs(phases[1].armorDebit - Math.min(180 * rate, before - 60 * rate)) < 1e-8,
+    'Rainmaker blast source multiplier applies once, limited by remaining armor');
+  assert.ok(Math.abs(state.armorHP - Math.max(0, before - (60 + 180) * rate)) < 1e-8);
+  assert.equal(state.armorHP === 0, breaks);
+  // Nice Ball armor only permits body damage on the breaking blow.
+  // The 180 blast deals raw-100 (capped at 80), unaffected by Object Shredder.
+  assert.deepEqual(phases.map(p => p.bodyDamage), [0, breaks ? 80 : 0]);
+  assert.equal(f.victim.hp, breaks ? 20 : 100);
   assert.equal(f.shooter._s3AllSpecialDamageCause, undefined, 'the ordinary weapon cause is restored');
   f.effects.dispose();
 });
@@ -560,9 +572,22 @@ test('Rainmaker weapon blast reaches native deployed special-device HP through i
 
 async function rainmakerDomeHarness() {
   const f = await rainmakerWallHarness(), owner = f.owner;
-  f.G.projectiles.clear(); owner.pos.set(0, 0, 6);
+  // At full growth the native canopy radius is 7.5. A center at z=6
+  // starts the shot inside the dome, where entry-only defense cannot hit.
+  f.G.projectiles.clear(); owner.pos.set(0, 0, 9);
   owner.weapon = { ...owner.weapon, special: 'bubbler', specialCost: 100 }; owner.special = 100;
+  const activations = owner.stats.specials;
+  owner.grounded = false;
   owner._startSpecial();
+  assert.equal(owner.special, 100, 'airborne attempt retains the paid charge');
+  assert.equal(owner.stats.specials, activations, 'airborne attempt is not a native activation');
+  assert.equal(f.bigBubblerDomes().length, 0, 'airborne attempt never creates a collider');
+  // The contact fixture manually positions actors; supply the grounded state
+  // a physics tick would establish for the owner on this floor.
+  owner.grounded = true;
+  owner._startSpecial();
+  assert.equal(owner.special, 0, 'grounded deployment spends the gauge');
+  assert.equal(owner.stats.specials, activations + 1, 'one native grounded activation');
   for (let frame = 0; frame < 60; frame++) { f.G.time += 1 / 60; f.G.projectiles.update(1 / 60); }
   const dome = f.bigBubblerDomes()[0]; assert.ok(dome);
   return { ...f, dome };
@@ -573,6 +598,8 @@ for (const [breaking, gear] of [[false, false], [true, false], [false, true]]) t
   const start = new f.THREE.Vector3(0, 1, 0), end = new f.THREE.Vector3(0, 1, 20);
   const contact = f.G.projectiles.kitBarrierCandidate({ owner: f.shooter, team: 0, prev: start, pos: end, damage: 0, size: .16, ghost: false }, start, end);
   assert.ok(contact?.dome, 'actual special activation deploys a native dome');
+  assert.equal(contact.target, 'canopy', 'the shot enters the canopy before reaching its emitter');
+  assert.ok(contact.distance > 0 && contact.distance < 4.4, 'the entry lies within the native direct-hit range');
   const dome = contact.dome; f.rear.pos.set(0, 0, contact.point.z + 1.05); f.front.pos.set(20, 0, 20);
   if (breaking) dome.hp = 100;
   const before = dome.hp; f.fire(false);

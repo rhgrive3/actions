@@ -176,7 +176,9 @@ test('Storm: a live cloud retains its paid birth across real owner respawn and s
  const x=await setup(t,{respawnFrame:91});assert.equal(x.respawnLife,1);
  const sourceOld=x.claims.filter(row=>row[4]===0).map(row=>row.at(-2));
  const sourceNew=x.claims.filter(row=>row[4]===1).map(row=>row.at(-2));
- assert.deepEqual(sourceOld,Array.from({length:79},(_,i)=>12+i));
+ // Startup now delays canister birth and contact by 12 ticks; the paid
+ // cloud still crosses the same real owner-life boundary at frame 91.
+ assert.deepEqual(sourceOld,Array.from({length:67},(_,i)=>24+i));
  assert.deepEqual(sourceNew,Array.from({length:99},(_,i)=>91+i),'the actual old cloud produces every new-life contact');
  const playback=[],play=x.remote.nm._play;
  x.remote.nm._play=function(from,row,...args){
@@ -201,7 +203,7 @@ test('Storm: a live cloud retains its paid birth across real owner respawn and s
  const retiredTicks=new Set(retired.map(row=>row.tick));
  assert.deepEqual(receivedOld,sourceOld.filter(tick=>!retiredTicks.has(tick)),'every unretired old-life contact applies once');
  assert.deepEqual(receivedNew,sourceNew,'all 99 new-life native contacts apply once, including the three before presentation catches up');
- assert.equal(x.writes.length,175);near(damage,(sourceOld.length-retiredTicks.size+sourceNew.length)*.4*x.scale);
+ assert.equal(x.writes.length,163);near(damage,(sourceOld.length-retiredTicks.size+sourceNew.length)*.4*x.scale);
  console.log(JSON.stringify({scope:'Storm native respawn boundary',sourceOld:[sourceOld[0],sourceOld.at(-1)],
   retiredOld:[...retiredTicks],receivedOld:[receivedOld[0],receivedOld.at(-1)],sourceNew:[sourceNew[0],sourceNew.at(-1)],
   receivedNew:[receivedNew[0],receivedNew.at(-1)],newLifeContacts:receivedNew.length}));

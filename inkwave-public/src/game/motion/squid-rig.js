@@ -63,7 +63,7 @@ export class SourceSquidRig {
    if(this.octopus&&name==='dark')continue;
    const old=sq[name];this.oldMeshes[name]=old;
    this.rawLodGeometry[name]=old.geometry;const geo=this.skinGeometry(old.geometry,name);
-   const mesh=new THREE.SkinnedMesh(geo,old.material);mesh.name=old.name;mesh.castShadow=old.castShadow;mesh.receiveShadow=old.receiveShadow;mesh.renderOrder=old.renderOrder;mesh.visible=old.visible;mesh.frustumCulled=false;
+   const mesh=new THREE.SkinnedMesh(geo,old.material);mesh.name=old.name;mesh.castShadow=old.castShadow;mesh.receiveShadow=old.receiveShadow;mesh.renderOrder=old.renderOrder;mesh.visible=old.visible;mesh.frustumCulled=true;mesh.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,0.2,0),1.1);
    mesh.bind(this.skeleton,new THREE.Matrix4());sq.pivot.remove(old);sq.pivot.add(mesh);sq[name]=mesh;this.ownedMeshes.push(mesh);
   }
   // Eyes use the existing facial shader, whose bone-index contract belongs to the human rig: CPU skin only these.

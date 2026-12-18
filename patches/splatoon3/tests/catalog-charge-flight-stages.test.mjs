@@ -1,3 +1,4 @@
+import {blobAtPosition} from './visible-projectile-blobs.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './source-fixture.mjs';
@@ -36,8 +37,7 @@ test('every catalogue Charger, including scope/Bamboo/Pencil kits, draws falling
           queued=true;const d=f.G.projectiles.chargerDrops[0];
           firstDrop||={y:d.pos.y,age:d.age};
           assert.ok(d.pos.y<=d.start.y&&d.pos.y>d.target.y,'bead is still airborne');
-          const matrices=f.G.projectiles.blobs.instanceMatrix.array;
-          for(let j=0;j<f.G.projectiles.blobs.count;j++)if(Math.abs(matrices[j*16+13]-d.pos.y)<1e-4)drawn=true;
+          drawn ||= !!blobAtPosition(f.G.projectiles,d.pos,1e-4);
         }
       }
       assert.ok(queued,row.id+' real falling queue exists');
@@ -171,11 +171,7 @@ test('both Pencil kits emit five release-owned full-shot cues and finite drawn f
       shots.push(current);
     }});
     const splat=paint.splat;paint.splat=function(at,radius,team,o){stamps.push({time:f.G.time,owner:o?.claimOwner});return splat.call(this,at,radius,team,o);};
-    const drawn=pos=>{
-      const mesh=f.G.projectiles.blobs,m=mesh.instanceMatrix.array;
-      for(let j=0;j<mesh.count;j++)if(Math.hypot(m[j*16+12]-pos.x,m[j*16+13]-pos.y,m[j*16+14]-pos.z)<1e-4)return true;
-      return false;
-    };
+    const drawn=pos=>!!blobAtPosition(f.G.projectiles,pos,1e-4);
     const step=(n=1)=>{for(let i=0;i<n;i++){
       f.tick(a);f.G.projectiles.update(1/60);paint.advanceSimulation(1/60);
       if(current){

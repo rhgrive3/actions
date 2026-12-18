@@ -96,3 +96,26 @@ test('a transferred native atlas with an unknown dry polygon keeps its original 
  const geometry=dryGeometry();geometry.attributes.position.setX(0,-.5);p.dryMesh.geometry=geometry;
  dry(p);assert.equal(p._iwPaintDryRegions,undefined);assert.equal(p.lastGeometry,geometry);p.dispose();
 });
+
+test('coarsened sparse dry grid flips to single full quad when covered >= 60% or (count > 32 && covered >= 55%)',()=>{
+ // Checkerboard pattern: live = 50% (< 65% direct threshold), > 48 fine rects triggers _rebuildCoarse(2),
+ // and every 2x2 block has 2 wet tiles so coarsened covered = 100% (>= 60%) -> full single quad.
+ const t=new PaintDryRegions(2048,1);
+ const n=t.axis;
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++)if(((x+y)&1)===0){t.expiry[y*n+x]=256;t.live++;}
+ t.dirty=true;
+ assert.equal(t.rebuild(),true);
+ assert.equal(t.full,true,'coarsened >= 60% coverage switches to full single quad');
+ assert.equal(t.count,0);
+
+ // Integrated PaintSystem check: verify selectDryGeometry picks state.original without dynamic buffer upload.
+ const p=make({size:2048}),s=p._iwPaintDryRegions,tr=s.tracker;
+ for(let y=0;y<tr.axis;y++)for(let x=0;x<tr.axis;x++)if(((x+y)&1)===0){tr.expiry[y*tr.axis+x]=256;tr.live++;}
+ tr.dirty=true;
+ const vBefore=s.attribute.version;
+ dry(p);
+ assert.equal(p.lastGeometry,s.original,'full fallback uses canonical single quad');
+ assert.equal(s.attribute.version,vBefore,'full fallback skips dynamic vertex upload');
+ assert.equal(s.counters.fullPasses,1);
+ p.dispose();
+});

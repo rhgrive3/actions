@@ -36,3 +36,41 @@ test('compact share report keeps diagnostic signals and bounds hitch detail', ()
   assert.ok(text.length < JSON.stringify({raw,ab},null,2).length);
   assert.equal(report.hitches[0].calls['source-box'],undefined);
 });
+
+test('Wave 2: compact report emits hitch truncation metadata, null longTasks when unsupported, and null delta on invalid A/B', () => {
+  const hitches = Array.from({ length: 12 }, (_, i) => ({
+    id: i + 1, gapMs: 40 + i, workMs: 18 + i, cause: 'CPU / simulation',
+  }));
+  const raw = {
+    gpu: 'sampling', gpuPaint: 'sampling', gpuMode: 'pass-rotate',
+    gpuStats: {
+      mode: 'pass-rotate',
+      scene: { status: 'sampling', targetFrames: 30, submitted: 28, settled: 25, droppedPending: 2, droppedActive: 0, disjoint: 1, errors: 0, pending: 2 },
+      paint: { status: 'sampling', targetFrames: 30, submitted: 20, settled: 20, droppedPending: 0, droppedActive: 0, disjoint: 0, errors: 0, pending: 0 },
+    },
+    gpuSamples: 10, gpuPaintSamples: 10, gpuP95Ms: 20, gpuMaxMs: 24,
+    latestGPUCommandsMs: 19, latestGPUPaintMs: 3,
+    capturedFrames: 240, hitchCount: 50, hitchWindowFrames: 240, eventFrameCount: 3,
+    longTaskCount: 0, longTaskObserver: 'unsupported',
+    recentHitches: hitches, latest: hitches[11],
+  };
+  const ab = {
+    status: 'conditions-differ',
+    idle: { status: 'ok', frames: 100, observedFPS: 30 },
+    fire: { status: 'ok', frames: 100, observedFPS: 20 },
+    delta: { fps: -10 },
+    cautions: ['Dynamic resolution changed during/between measurements'],
+  };
+  const report = JSON.parse(buildCompactProfilerReport(raw, ab));
+  assert.equal(report.frames.hitchesInWindow, 50);
+  assert.equal(report.frames.hitchesShown, 8);
+  assert.equal(report.frames.hitchesOmitted, 42);
+  assert.equal(report.frames.eventFrames, 3);
+  assert.equal(report.frames.longTasks, null);
+  assert.equal(report.gpu.mode, 'pass-rotate');
+  assert.equal(report.gpu.unsettled, 2);
+  assert.equal(report.gpu.dropped, 2);
+  assert.equal(report.gpu.disjoint, 1);
+  assert.match(report.gpu.caveat, /excludes display presentation/);
+  assert.equal(report.ab.delta, null, 'compact report strips delta when A/B status is not compared');
+});

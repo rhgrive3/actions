@@ -37,7 +37,7 @@ async function fixture(options = {}) {
     _initGPU() {}
     _pushQuad(name) { if (this.quads >= 6000) this._drawQuads(); queued.push(name); this.quads++; }
     _drawQuads() { if (!this.quads && !this.dryMesh.visible) return; if (this.dryMesh.visible) events.push('dry'); events.push(...queued); draws.push({ dry: this.dryMesh.visible, quads: this.quads }); queued = []; this.quads = 0; this.dryMesh.visible = false; }
-    advanceSimulation(dt) { this._paintSimulationAccumulator += dt; this._dryAcc += dt; const n = Math.floor(this._dryAcc * 40); if (n >= 2) { this._dryAcc -= Math.min(n, 12) / 40; this.dryMesh.visible = true; } this._pushQuad('growth-' + this.tick); this._drawQuads(); this.dryMesh.visible = false; this._paintSimulationAccumulator -= dt; }
+    advanceSimulation(dt) { this._paintSimulationAccumulator += dt; this._dryAcc += dt; const n = Math.floor(this._dryAcc * 40); if (n >= 2) { this._dryAcc -= Math.min(n, 12) / 40; this.dryMesh.visible = true; } if (!options.noGrowth) this._pushQuad('growth-' + this.tick); this._drawQuads(); this.dryMesh.visible = false; this._paintSimulationAccumulator -= dt; }
     flush() { this._drawQuads(); }
     clear() { queued = []; this.quads = 0; events.push('clear'); }
     dispose() {}
@@ -98,4 +98,28 @@ test('clear and disposal retire pending work and installer is idempotent', async
   f.game.s3Clock.finalTick = true; f.paint._pushQuad('kept'); f.paint.advanceSimulation(1 / 60);
   f.game.s3Clock.advancing = false; f.paint.flush(); f.paint.dispose();
   assert(!f.events.includes('discarded')); assert(f.events.includes('clear')); assert(f.events.includes('kept'));
+});
+
+test('dry-only early tick never moves the next dry behind its same-tick fresh splat', async () => {
+  const plain = await fixture({ noGrowth: true });
+  const optimized = await fixture({ optimized: true, noGrowth: true });
+  for (const f of [plain, optimized]) {
+    // A 15 fps presentation slice owns four real 60Hz dry-clock steps.
+    // With a near-due step, ticks 0 and 3 dry. The new shot on tick 3 is
+    // queued before advanceSimulation, as in Game's projectile tick.
+    f.paint._dryAcc = 1 / 30 + 1e-6;
+    f.paint._dryU = { uDry: { value: 2 / 255 } };
+    f.game.s3Clock.advancing = true;
+    for (let i = 0; i < 4; i++) {
+      f.game.s3Clock.finalTick = i === 3;
+      f.paint.tick = i;
+      if (i === 3) f.paint._pushQuad('fresh shot');
+      f.paint.advanceSimulation(1 / 60);
+    }
+    f.game.s3Clock.advancing = false;
+    f.paint.flush();
+    assert.deepEqual(f.events, ['dry', 'dry', 'fresh shot']);
+    assert.deepEqual(f.draws, [{ dry: true, quads: 0 }, { dry: true, quads: 1 }]);
+    assert.equal(f.paint.quads, 0);
+  }
 });

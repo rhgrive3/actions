@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import * as nativeGpuBudget from '../../patches/native-stages/runtime/native-gpu-budget.mjs';
 
 const source=fs.readFileSync(new URL('../../patches/native-stages/runtime/native-world.mjs',import.meta.url),'utf8')
-  .replace(/^import .*$/gm,'').replace(/\bexport (?=(?:async )?function )/g,'') +
+  .replace(/^import .*$/gm,'').replace(/^export (?=(?:(?:async )?function|const) )/gm,'') +
   '\n;globalThis.buildNativeWorld=buildNativeWorld;';
 
 function fixture(fail) {
