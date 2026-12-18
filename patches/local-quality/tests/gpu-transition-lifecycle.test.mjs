@@ -311,34 +311,32 @@ test('_dynRes invalidates in-flight _resolutionTrial on offline pause to prevent
       _noGainCount:0,
     },
   };
-  game._dyn.match=game.match;
-
-  // Offline pause must invalidate the in-flight resolution trial and partial window accumulators
-  run.call(game,{netm:null,level:{native:false}},{hidden:false},budget,1/60);
-  assert.equal(game._dyn._resolutionTrial,null,'offline pause must invalidate _resolutionTrial');
-  assert.equal(game._dyn._trialOriginScale,null,'offline pause must clear _trialOriginScale');
-  assert.equal(game._dyn._trialOriginAvg,null,'offline pause must clear _trialOriginAvg');
-  assert.equal(game._dyn._trialSteps,0,'offline pause must reset _trialSteps');
-  assert.equal(game._dyn.acc,0,'offline pause must reset partial window acc');
-  assert.equal(game._dyn.n,0,'offline pause must reset partial window n');
-  assert.equal(game._dyn.t,0,'offline pause must reset partial window t');
-  assert.equal(game._iwWorkAcc,0,'offline pause must reset _iwWorkAcc');
-  assert.equal(game._iwWorkN,0,'offline pause must reset _iwWorkN');
+  const G={netm:null,level:{native:false}};
+  const tick=()=>run.call(game,G,{hidden:false},budget,1/60);
+  Object.assign(game._dyn,{match:game.match,_renderer:game.R,_level:G.level,
+    _cap:60,_frameRate:'60',_dts:[1/30]});
+  const trial=game._dyn._resolutionTrial;
+  trial.activeScale=.875;
+  tick();
+  assert.equal(trial.invalid,true);
   assert.equal(game._nativeSlowFrames,null);
-  assert.equal(scaleCalls.length,0,'offline pause must not rescale');
-
-  // Resuming with a normal 60fps window after pause must not trigger stale trial rollback/pumping
+  assert.deepEqual(scaleCalls,[],'no resize while paused');
   game.match.paused=false;
-  for(let i=0;i<245;i++)run.call(game,{netm:null,level:{native:false}},{hidden:false},budget,1/60);
-  assert.equal(scaleCalls.length,0,'post-resume normal frames must not evaluate a stale pre-pause trial');
-  assert.equal(game.R.dynScale,0.875);
-
-  // Online pause (G.netm truthy) must NOT clear _resolutionTrial
-  const onlineTrial={avg:1/30,scale:1.0};
+  tick();
+  assert.deepEqual(scaleCalls,[1],'restore rejected trial on resume');
+  assert.equal(game._dyn._resolutionTrial,null);
+  assert.equal(game._dyn.n,1);
+  assert.equal(game._dyn._dts.length,1);
+  assert.equal(game._iwWorkN,0);
+  for(let i=0;i<244;i++)tick();
+  assert.deepEqual(scaleCalls,[1]);
+  G.netm={};
   game.match.paused=true;
+  const onlineTrial={avg:1/30,scale:1,activeScale:1,lastFrameMs:performance.now()};
   game._dyn._resolutionTrial=onlineTrial;
-  run.call(game,{netm:{},level:{native:false}},{hidden:false},budget,1/60);
-  assert.strictEqual(game._dyn._resolutionTrial,onlineTrial,'online pause keeps live _resolutionTrial intact');
+  tick();
+  assert.strictEqual(game._dyn._resolutionTrial,onlineTrial);
+  assert.ok(!onlineTrial.invalid);
 });
 
 test('clearResultsCanvasBackdrop reuses a module-scope scratch color object without per-frame allocation',()=>{

@@ -168,7 +168,7 @@ test('all-specials: advanceTentaMissile caches scatter groundAt() when stationar
   });
 
   const rt = {
-    api: { THREE },
+    api: { THREE, G: { level: { blocks: [], staticBlockCount: 0 } } },
     v12: new THREE.Vector3(),
     up: new THREE.Vector3(0, 1, 0),
   };
@@ -197,8 +197,8 @@ test('all-specials: advanceTentaMissile caches scatter groundAt() when stationar
   advanceTentaMissile(rt, p, 1 / 60, targetGround, 1);
   assert.equal(groundAtCalls, 2);
 
-  // Frame 3 (new epoch, target moved < 1e-4): base groundAt runs (1), scatter cache hits (0) -> 3 total
-  target.pos.x += 5e-5;
+  // Frame 3 (new epoch, target stationary): base groundAt runs (1), scatter cache hits (0) -> 3 total
+
   advanceTentaMissile(rt, p, 1 / 60, targetGround, 2);
   assert.equal(groundAtCalls, 3);
 
@@ -226,6 +226,16 @@ test('all-specials: advanceTentaMissile caches scatter groundAt() when stationar
   assert.equal(groundAtCalls, 8);
   advanceTentaMissile(rt, p, 1 / 60, targetGround, 3);
   assert.equal(groundAtCalls, 9);
+  // A conventional tower stage mutates existing blocks in place.
+  delete rt.api.G.level.staticBlockCount;
+  advanceTentaMissile(rt, p, 1 / 60, targetGround, 3);
+  advanceTentaMissile(rt, p, 1 / 60, targetGround, 3);
+  assert.equal(groundAtCalls, 11);
+  rt.api.G.level.staticBlockCount = 2;
+  advanceTentaMissile(rt, p, 1 / 60, targetGround, 3);
+  target.pos.x += 5e-5;
+  advanceTentaMissile(rt, p, 1 / 60, targetGround, 4);
+  assert.equal(groundAtCalls, 14, 'even a tiny move can cross a ledge');
 });
 
 test('all-specials: selectTargets preserves exact sort order and Rainmaker barrier without spreading G.actors', () => {
@@ -284,7 +294,7 @@ test('bot-ai-roller: dryRefillGrateAhead caches within TTL, invalidates on move/
       return out;
     },
   };
-  const G = { time: 10.0, physics };
+  const G = { time: 10.0, physics, level: { blocks: [], staticBlockCount: 0 } };
   const actor = {
     pos: new THREE.Vector3(0, 0, 0),
     vel: new THREE.Vector3(8.0, 0, 0),
@@ -311,6 +321,18 @@ test('bot-ai-roller: dryRefillGrateAhead caches within TTL, invalidates on move/
   const r3 = dryRefillGrateAhead(G, actor, move, 1 / 60, PLAYER);
   assert.equal(r3, 0);
 
+  // A narrow corner is hit by the first 10cm sample only.
+  physics.groundProbe = (x,y,z,u,d,r,out) => {
+    probeCalls++; out.hit = true; out.grate = x > .08 && x <= .10;
+  };
+  G.time += .06;
+  assert.equal(dryRefillGrateAhead(G, actor, move, 1/60, PLAYER), 2);
+  actor.pos.x += .03;
+  assert.equal(dryRefillGrateAhead(G, actor, move, 1/60, PLAYER), 0);
+  actor.pos.x = 0;
+  physics.groundProbe = (x,y,z,u,d,r,out) => {
+    probeCalls++; out.hit = true; out.grate = Math.abs(x - grateAtX) <= .25;
+  };
   // Stationary actor steering into nearby grate -> returns 1
   actor.vel.set(0, 0, 0);
   grateAtX = 0.45;

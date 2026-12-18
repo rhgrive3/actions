@@ -2850,13 +2850,15 @@ function advanceTentaMissile(rt,p,dt,targetGround,groundEpoch){
     }
     if(ox||oz){
       const G=rt.api.G,physics=G?.physics,lv=G?.level;
-      const hasDynamic=!!(lv&&Array.isArray(lv.blocks)&&Number.isFinite(lv.staticBlockCount)&&lv.blocks.length>lv.staticBlockCount);
+      // Legacy levels have moving tower colliders without a static boundary.
+      const hasDynamic=!Array.isArray(lv?.blocks)||lv.staticBlockCount!==lv.blocks.length;
+      if(hasDynamic)tentaGroundCache.delete(p);
       const bx=cached.pos.x,by=cached.pos.y,bz=cached.pos.z,targetVec=p.s3TentaTarget,tc=tentaGroundCache.get(p);
-      if(hasDynamic||!tc||tc.targetVec!==targetVec||tc.physics!==physics||Math.abs(tc.bx-bx)>=1e-4||Math.abs(tc.by-by)>=1e-4||Math.abs(tc.bz-bz)>=1e-4||Math.abs(tc.ox-ox)>=1e-4||Math.abs(tc.oz-oz)>=1e-4){
+      if(hasDynamic||!tc||tc.targetVec!==targetVec||tc.physics!==physics||tc.level!==lv||tc.bx!==bx||tc.by!==by||tc.bz!==bz||tc.ox!==ox||tc.oz!==oz){
         groundAt(rt,rt.v12.set(bx+ox,by,bz+oz),targetVec);
         if(!hasDynamic){
-          if(tc){tc.targetVec=targetVec;tc.physics=physics;tc.bx=bx;tc.by=by;tc.bz=bz;tc.ox=ox;tc.oz=oz;}
-          else tentaGroundCache.set(p,{targetVec,physics,bx,by,bz,ox,oz});
+          if(tc){tc.level=lv;tc.targetVec=targetVec;tc.physics=physics;tc.bx=bx;tc.by=by;tc.bz=bz;tc.ox=ox;tc.oz=oz;}
+          else tentaGroundCache.set(p,{level:lv,targetVec,physics,bx,by,bz,ox,oz});
         }
       }
     }else p.s3TentaTarget.copy(cached.pos);
