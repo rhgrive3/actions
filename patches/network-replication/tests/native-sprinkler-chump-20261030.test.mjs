@@ -5,12 +5,11 @@ import {objectDamageScale} from '../../splatoon3/runtime/sub-resistance.mjs';
 
 const fields=['sourceSpecial','sourceActivation','sourceObject','sourceIndex','sourceSeed'];
 const claim=e=>e?.[1]==='ac'&&e[5]?.phase==='nativeObjectHit';
-const source=t=>nativeSprinklerSource(t,{kind:'special',id:'superChump',frames:400,
+const source=t=>nativeSprinklerSource(t,{kind:'special',id:'superChump',frames:400,trackFirstDecoy:false,
  configure:x=>{
-  // The real target throw also consumes random values. Pin the source's
-  // independent fixture sequence after that constructor, retaining the same
-  // three overlapping native decoys as the Sub/Special regression.
-  x.f.setRandomSeed(7);
+  // Place the deployed device in the three same-band overlaps of seed 7.
+  // Set the source seed after the real target throw consumes random numbers.
+  x.target.pos.set(.24,.08,20.7);x.f.setRandomSeed(7);
  }});
 
 function checkBirths(x){

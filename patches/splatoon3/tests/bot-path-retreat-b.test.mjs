@@ -7,6 +7,7 @@ import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { botAdvancePathAndTrackProgress, botClimbSlopePitch } from '../runtime/bot-turf-paint.mjs';
 import { botCoverSelectRetreat } from '../runtime/bot-cover-combat.mjs';
+import { botSplattercolorAimDegrade, botScreenAvoidSteer } from '../runtime/bot-combat-quality.mjs';
 import { selectTacticalRetreatCandidates } from '../runtime/bot-cover-terrain.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -85,6 +86,8 @@ function makeComposedPathHarness(G, seed = 1337) {
     'botSubHoldStep',
     'botSubAimPitch',
     'botClimbSlopePitch',
+    'botSplattercolorAimDegrade',
+    'botScreenAvoidSteer',
     'hasCombatLock',
     'LOCK_NO_MOVE_SMOOTHING',
     'TARGET_CHARGER_7_IDS',
@@ -134,6 +137,8 @@ function makeComposedPathHarness(G, seed = 1337) {
     () => false,
     (_b, _a, p) => p,
     botClimbSlopePitch,
+    botSplattercolorAimDegrade,
+    botScreenAvoidSteer,
     () => false,
     'LOCK_NO_MOVE_SMOOTHING',
     new Set(),

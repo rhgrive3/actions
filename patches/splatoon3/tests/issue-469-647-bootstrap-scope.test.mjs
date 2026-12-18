@@ -82,10 +82,16 @@ function legacySpecial(f, weapon, special) {
   const actor = f.make(weapon); actor.weapon = { ...actor.weapon, special }; return actor;
 }
 
+function releaseStorm(f,a) {
+  a.intent.sub = true; f.tick(a); a.intent.sub = false;
+  f.tick(a, 12); assert.equal(a.specialActive.phase, 'hold'); assert.equal(f.G.projectiles.bombs.length, 0);
+  f.tick(a); assert.equal(a.specialActive.phase, 'throw'); assert.equal(f.G.projectiles.bombs.length, 1);
+}
+
 test('#469 removed projection still reproduces the HUD defect under complete bootstrap', async () => {
   const f = await bootstrap({ negative: 'storm' }), a = legacySpecial(f,'splatling','storm'); a.isLocal = true;
   a.special = a.specialCost(); a._startSpecial();
-  a.intent.sub = true; f.tick(a); a.intent.sub = false; f.tick(a);
+  releaseStorm(f,a);
   f.G.projectiles._spawnCloud(f.G.projectiles.bombs.at(-1));f.tick(a,240);
   close(a.stormGaugeLock, 4); assert.equal(view(f, a).special, 0);
   assert.equal(view(f, a).specialActive, false);
@@ -107,8 +113,7 @@ test('#469 personal Storm used gauge remains connected with every production boo
   assert.equal(a.weapon.special, 'storm', 'legacy Storm compatibility path is selected explicitly');
   a.special = a.specialCost(); a._startSpecial();
   assert.equal(view(f, a).special, 1); assert.equal(a.special,a.specialCost());assert.equal(a.specialReady(),false);
-  a.intent.sub = true; f.tick(a); a.intent.sub = false; f.tick(a);
-  assert.equal(f.G.projectiles.bombs.length, 1);
+  releaseStorm(f,a);
   f.G.projectiles._spawnCloud(f.G.projectiles.bombs.at(-1));
   f.tick(a, 240);
   close(a.stormGaugeLock, 4); close(view(f, a).special, .5);

@@ -5,9 +5,12 @@ import {specialNativeProducer} from './special-native-producer-fixture.mjs';
 const fields=['sourceSpecial','sourceActivation','sourceObject','sourceIndex','sourceSeed'];
 const isClaim=e=>e?.[1]==='ac'&&(e[5]?.phase==='objectHit'||e[5]?.action==='objectHit');
 async function chumps(t,targetKind='sub'){
- return specialNativeProducer(t,'superChump',{frames:400,targetZ:25,targetKind,randomSeed:7,
-  step:x=>{x.attacker.intent.fire=true;},
-  afterStep:x=>{const o=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='decoy');if(o)x.target.pos.copy(o.target);}});
+ // Seed 7 puts the shared outer bands of slots 2, 8 and 9 at this
+ // stationary device. Moving to the first live decoy would now follow the
+ // staggered explosions and remove the same-band overlap from the test.
+ return specialNativeProducer(t,'superChump',{frames:400,targetZ:20.7,targetKind,randomSeed:7,
+  configure:x=>{x.target.pos.x=.24;x.f.setRandomSeed(7);},
+  step:x=>{x.attacker.intent.fire=true;}});
 }
 function assertSources(x){
  const born=x.events.filter(e=>e[5]?.id==='superChump'&&e[5]?.action==='deploy'),ids=new Set();
@@ -91,9 +94,9 @@ test('Chump: native blast has no fist producer and a forged fist proposal gains 
   step:x=>{x.attacker.intent.fire=true;const decoy=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='decoy'&&o.index===0);if(!fists.length&&decoy&&decoy.dur-decoy.age<=.15){
    x.owner.remote=false;x.owner.pos.copy(decoy.target);x.owner.weapon={...x.owner.weapon,special:'tripleSplashdown',specialCost:190};x.owner.special=190;x.owner._startSpecial();
    fists=x.f.projectiles._catalogueFists.filter(f=>f.owner===x.owner);assert.equal(fists.length,2);x.owner.remote=true;}},
-  afterStep:x=>{const o=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='decoy');if(o)x.target.pos.copy(o.target);},
+  afterStep:x=>{const o=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='decoy');if(o&&observations.length===0)x.target.pos.copy(o.target);},
   stopWhen:()=>observations.length>0});
- assertSources(x);assert.ok(x.claims.length>=3,'observe the actual native blast before stopping the producer');assert.ok(nearAtBlast,'a real live native fist overlaps the Chump blast while vulnerable: '+JSON.stringify(observations));
+ assertSources(x);assert.ok(x.claims.length>0,'observe the first staggered native blast before stopping the producer');assert.ok(nearAtBlast,'a real live native fist overlaps the Chump blast while vulnerable: '+JSON.stringify(observations));
  assert.ok(fists.every(f=>!f.dead&&f.age-.25<55/60&&f.hp===100),'the actual native blast does not damage either fist');
  assert.equal(x.events.filter(e=>e[5]?.id==='tripleSplashdown'&&e[5]?.action==='objectHit').length,0,'native producer emits no Chump-to-fist proposal');
  const at=x.target.pos.clone(),out=[];let ordinal=1000000;

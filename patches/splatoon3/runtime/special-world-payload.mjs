@@ -5,12 +5,17 @@ const WORLD_KINDS=Object.freeze({
   splattercolorScreen:['screen'],waveBreaker:['wave','waveFront'],
   superChump:['decoy'],tripleInkstrike:['marker','strike'],booyahBomb:['booyahBlast'],
 });
+// Source timing shared by local creation, wire validation and the
+// receiver contact probe. A volley retains twelve separately timed slots.
+export const CHUMP_DECOY_COUNT=12, CHUMP_FLIGHT_FRAMES=108, CHUMP_FUSE_FRAMES=210;
+export function chumpLaunchDelay(index) { return index/(CHUMP_DECOY_COUNT-1)*(48/60); }
+export function chumpDuration(index) { return chumpLaunchDelay(index)+(CHUMP_FLIGHT_FRAMES+CHUMP_FUSE_FRAMES)/60; }
 const LIMITS=Object.freeze({
   screen:{duration:680/60,radius:15,hp:0},
   wave:{duration:390/60,radius:27,hp:480},waveFront:{duration:216/60,radius:27,hp:0},
-  decoy:{duration:318/60,radius:7.2,hp:60},
+  decoy:{duration:chumpDuration(0),radius:7.2,hp:60},
   marker:{duration:133/60,radius:7.7,hp:0},strike:{duration:51/60,radius:7.7,hp:0},
-  booyahBlast:{duration:80/60,radius:12.6,hp:0},
+  booyahBlast:{duration:120/60,radius:12.6,hp:0},
 });
 const finite=Number.isFinite;
 function optionalRange(event,key,min,max){const value=event[key];return value===undefined||typeof value==='number'&&finite(value)&&value>=min&&value<=max;}
@@ -21,7 +26,9 @@ export function validSpecialWorldPayload(event){
   const kind=event.kind===undefined?kinds[0]:event.kind;
   if(!kinds.includes(kind))return false;
   const limits=LIMITS[kind];
-  if(!optionalRange(event,'duration',0,limits.duration+.0005)||
+  const duration=kind==='decoy'&&Number.isSafeInteger(event.index)&&event.index>=0&&event.index<CHUMP_DECOY_COUNT
+    ?chumpDuration(event.index):limits.duration;
+  if(!optionalRange(event,'duration',0,duration+.0005)||
      !optionalRange(event,'radius',0,limits.radius+.005)||!optionalRange(event,'hp',0,limits.hp)||
      !optionalRange(event,'specialPowerAP',0,57)||!optionalRange(event,'waveFrame',0,216/60))return false;
   if(kind==='screen'&&((event.width!==undefined&&event.width!==15)||(event.height!==undefined&&event.height!==9)))return false;

@@ -77,7 +77,9 @@ test('canonical Ink Storm delayed paint adds turf but never recharges its specia
  const f=await setup(),{paint}=makePaintWorld(f);f.setRandom(()=>.37);
  const a=f.make('s3-slosher-bathtub');a.form='kid';a.invuln=0;a.special=a.specialCost();a._startSpecial();
  assert.equal(a.stats.specials,1);assert.equal(a.weapon.special,'storm');
- a.intent.sub=true;f.tick(a);a.intent.sub=false;f.tick(a,2);
+ a.intent.sub=true;f.tick(a);a.intent.sub=false;
+ f.tick(a,12);assert.equal(a.specialActive.phase,'hold');assert.equal(f.G.projectiles.bombs.length,0);
+ f.tick(a);assert.equal(a.specialActive.phase,'throw');assert.equal(f.G.projectiles.bombs.length,1);
  for(let i=0;i<900;i++){f.G.time+=1/60;f.G.projectiles.update(1/60);paint.advanceSimulation(1/60);}
  assert.ok(a.stats.turf>0);assert.equal(a.special,0);
 });

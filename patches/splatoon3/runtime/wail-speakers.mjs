@@ -2,6 +2,8 @@
 // and LaserBitRadius=1.3. The six-point hexagon is visible in Nintendo's
 // demonstration; its angular orientation and pair order remain calibration.
 // https://raw.githubusercontent.com/Leanny/splat3/7280ff9cde8bb1c5dcef46c700c326471584d2e6/data/parameter/1130/weapon/WeaponSpMicroLaser.game__GameParameterTable.json
+// Each pair warns for 20 source frames before the first damaging pulse.
+export const WAIL_PAIR_WARNING_FRAMES=20;
 const top=1.3*Math.sqrt(3)/2;
 export const WAIL_SPEAKER_POSITIONS=Object.freeze([
   [-.65,1.7+top,-.6],[.65,1.7+top,-.6],[-1.3,1.7,-.6],[1.3,1.7,-.6],[-.65,1.7-top,-.6],[.65,1.7-top,-.6],

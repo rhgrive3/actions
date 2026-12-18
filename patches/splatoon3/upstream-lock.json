@@ -14,7 +14,7 @@
     "src/ui/menus.js": "aa5a46dcb2a0a22ae11678d650866e7f35be1bd83da1249c8a020135e661b5cf",
     "src/core/shadowcache.js": "0b06a8e8525cb3a0a8736884d622abd92f449e3d2f03a2214f9f163d2e49a53f",
     "src/core/input.js": "cc320e31be3b9be5c6ef80e4120e59a130068272e4bd30ae6585601ae4b04ae4",
-    "src/ui/hud.js": "d5237e3794499e4dfbc1fbf0e3d23fb4e4a7c8b91aaf3732a0fd2082483c38db",
+    "src/ui/hud.js": "09ca679484002b90c1158759bcc57903c16b871f293343d8fd5a27aae6c005cf",
     "src/i18n.js": "20be7d7b0e2b8198cae29732700ad7b5a4a957df4b30295d60e58d9822e6540b",
     "src/game/physics.js": "c6e1a181a8e93e860dbde97956711733fa41789800951780dfef7dee9b39aa12",
     "src/core/ctx.js": "3bac560e4a49b949890b54f7cbbdf9c7ed378aa2c9a1c3878b1d6df2589e5c04",

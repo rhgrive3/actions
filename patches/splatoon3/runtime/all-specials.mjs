@@ -7,7 +7,7 @@ import {nativeCatalogueSpecialActivation} from './special-replay-admission.mjs';
 import { admitDeviceHit } from '../../network-replication/combat-provenance.mjs';
 import { isNativeDeviceProbe } from '../../network-replication/native-device-probe.mjs';
 import {deferNativeDeviceHit} from '../../network-replication/device-hit-pending.mjs';
-import {validSpecialWorldPayload,admitsRemoteWorldBirth} from './special-world-payload.mjs';
+import {validSpecialWorldPayload,admitsRemoteWorldBirth,CHUMP_DECOY_COUNT,CHUMP_FLIGHT_FRAMES,chumpLaunchDelay,chumpDuration} from './special-world-payload.mjs';
 // Additional Splatoon 3 special actions for the public INKWAVE runtime.
 //
 // Reference: Leanny/splat3 11.3.0 tables at 7280ff9cde8bb1c5dcef46c700c326471584d2e6,
@@ -36,8 +36,8 @@ import { beginZipcasterArmor, arriveZipcasterArmor, updateZipcasterArmor, clearZ
 import { objectDamageScale, objectDamageRow, withObjectDamageCause } from './sub-resistance.mjs';
 import { objectShredderEquipped, withObjectHitGear } from './object-gear.mjs';
 import { specialGaugeLocked, startSpecialGauge, endSpecialGauge, startHeldSpecialGauge, SPECIAL_GAUGE_FRAMES } from './tacticooler-gauge.mjs';
-import { specialDeviceFlight, specialDeviceLaunchOrigin, settleSpecialDeviceContact, stepSpecialDeviceFlight, deviceBelowWorld } from './special-device-flight.mjs';
-import { wailSpeakerOrigin } from './wail-speakers.mjs';
+import { specialDeviceFlight, specialDeviceLaunchOrigin, settleSpecialDeviceContact,screenRunningDelta, stepSpecialDeviceFlight, deviceBelowWorld } from './special-device-flight.mjs';
+import { wailSpeakerOrigin, WAIL_PAIR_WARNING_FRAMES } from './wail-speakers.mjs';
 import { activeSpecialGaugeState, syncActiveSpecialGauge, startActiveSpecialGauge, endActiveSpecialGauge, clearActiveSpecialGauges } from './active-special-gauge.mjs';
 import { kitTrizookaSteppedBands, kitTrizookaGhost } from './trizooka-collision.mjs';
 import { configureCrabProjectile, paintCrabFlight, crabShooterDamage, withCrabImpactPaint, startCrabWallDrop } from './crab-tank-projectile.mjs';
@@ -1165,7 +1165,7 @@ function lockWailPair(rt,actor,state,index) {
   if(!target&&state.lastInRangeTarget?.alive&&state.lastInRangeTarget.team!==actor.team&&actorLife(state.lastInRangeTarget)===state.lastInRangeLife)target=state.lastInRangeTarget;
   const direction=aimDirection(rt,actor,rt.v0).clone();
   const origins=[index*2,index*2+1].map(i=>wailSpeakerOrigin(rt.api.THREE,actor,i));
-  const start=state.nextLock,warnUntil=start+20/FPS,until=warnUntil+gearCurve(state.specialPowerAP,180,220,240)/FPS;
+  const start=state.nextLock,warnUntil=start+WAIL_PAIR_WARNING_FRAMES/FPS,until=warnUntil+gearCurve(state.specialPowerAP,180,220,240)/FPS;
   state.beamPairs.push({index,target,targetLife:actorLife(target),direction,origins,start,warnUntil,until,nextTick:warnUntil,nextWarnTick:start,warnTick:0,laserStarted:false,tick:0,trace:[]});
   emitAction(rt,actor,'killerWail',state.serial,'target',actor.pos,target?.pos||actor.pos.clone().add(direction),nextSeed(state),{index,targetNid:target?.nid??-1,targetLife:target?actorLife(target):0});
 }
@@ -1597,13 +1597,13 @@ function inkstrikePaint(rt,o,elapsed){
 function throwChumps(rt,actor,state) {
   if(!actor.grounded)return;
   const {target,positions}=chumpLandingPlan(rt,actor,state),origin=rt.v2.set(actor.pos.x,actor.pos.y+1.2,actor.pos.z).clone();
-  const count=12,desc=specialDescription('superChump',state.specialPowerAP||0);
+  const count=CHUMP_DECOY_COUNT,desc=specialDescription('superChump',state.specialPowerAP||0);
   emitAction(rt,actor,'superChump',state.serial,'target',actor.pos,target,state.seed,{count});
   for(let i=0;i<count;i++) {
-    const pos=positions[i],launchDelay=(i/(count-1))*(48/FPS);
-    const obj=deployObject(rt,actor,'superChump','decoy',origin,state,{dur:launchDelay+(108+210)/FPS,maxRadius:desc.radius,damage:70,hp:60,seed:nextSeed(state),index:i,target:pos,scale:[.72,.72,.72]});
+    const pos=positions[i],launchDelay=chumpLaunchDelay(i);
+    const obj=deployObject(rt,actor,'superChump','decoy',origin,state,{dur:chumpDuration(i),maxRadius:desc.radius,damage:70,hp:60,seed:nextSeed(state),index:i,target:pos,scale:[.72,.72,.72]});
     obj.paintRadius=desc.paintRadius;obj.splashBands=desc.splashBands;
-    obj.phase='flight';obj.launchDelay=launchDelay;obj.armAt=launchDelay+1.8;obj.flight=1.8;obj.origin=origin.clone();
+    obj.phase='flight';obj.launchDelay=launchDelay;obj.armAt=launchDelay+CHUMP_FLIGHT_FRAMES/FPS;obj.flight=CHUMP_FLIGHT_FRAMES/FPS;obj.origin=origin.clone();
     emitAction(rt,actor,'superChump',state.serial,'balloon',origin,pos,obj.seed,{index:i});
   }
   endSpecial(rt,actor,'deployed');
@@ -2159,14 +2159,11 @@ function updateWorld(rt,dt) {
         removeWorld(rt,o,'expire');
       }
     }else if(o.kind==='screen'){
-      const runStart=1,runEnd=1+560/FPS;
+      const runEnd=1+560/FPS;
       // Preserve the pre-move sample without allocating two vectors each fixed tick.
       const oldScreenPos=(o._screenOldPosScratch ||= o.pos.clone()).copy(o.lastObjectScreenPos??o.pos);
-      const moveT0=Math.max(deviceAge-dt,runStart),moveT1=Math.min(deviceAge,runEnd);
-      if(moveT1>moveT0){
-        const rampInt=u=>u<=0?0:u<5?u*u/10:u-2.5;
-        o.pos.addScaledVector(o.direction,o.moveSpeed*(rampInt(moveT1-runStart)-rampInt(moveT0-runStart)));
-      }
+      const moving=screenRunningDelta(deviceAge,dt);
+      if(moving>0)o.pos.addScaledVector(o.direction,o.moveSpeed*moving);
       o.mesh?.position.copy(o.pos).setY(o.pos.y+o.height/2);
       if(o.mesh){o.mesh.material.opacity=.27+.06*Math.sin(o.age*7);o.mesh.rotation.y=Math.atan2(o.normal.x,o.normal.z);}
       let activeVacShields=null;
@@ -3479,7 +3476,7 @@ function replayObjectEvent(rt,actor,event,approvedObject=null,approvedHit=null) 
     if(receipt)nativeScreens.set(object,{...receipt,system:rt.system});
     if(kind==='wave'||kind==='screen')object.replayLife=replayLife;
     if(kind==='marker'){object.phase=extra.phase||'warning';object.origin=point.clone();if(target&&object.phase!=='flight')object.pos.copy(target);}
-    if(kind==='decoy'){object.phase='flight';object.origin=point.clone();object.flight=108/FPS;object.launchDelay=(clamp(object.index||0,0,11)/11)*(48/FPS);}
+    if(kind==='decoy'){object.phase='flight';object.origin=point.clone();object.flight=CHUMP_FLIGHT_FRAMES/FPS;object.launchDelay=chumpLaunchDelay(clamp(object.index||0,0,CHUMP_DECOY_COUNT-1));}
     if(kind==='wave'){
       object.hp=finite(event.hp)?event.hp:480;object.maxHp=object.hp;object.pulse=0;object.maxWaveFrame=finite(event.waveFrame)&&event.waveFrame>0?event.waveFrame:160/FPS;
       object.pulseFrames=[90/FPS,240/FPS,390/FPS];object.waves=[];
