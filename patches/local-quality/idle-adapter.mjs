@@ -156,7 +156,13 @@ export function adaptIdleSource(rel, code, replace) {
       'throttle menu-only turf reset coverage scan');
     patch('  _dynRes(dt) {', '  _dynRes(dt) {\n    if (this.match?.paused && !this.match.attract && !G.netm) { this._nativeSlowFrames = null; return; }', 'paused frames are not GPU headroom samples');
     patch('      if (!setUp) this.R.render();', `      if (!setUp && (!menuAttractBudget || this._menuAttractFrame)) {
-        if (pausedFrame.paused && !pausedFrame.draw) {
+        if (pausedFrame.suspendWorld) {
+          // Touch offline pause: release inactive composer/snapshot targets
+          // without drawing or allocating a full-res FramebufferTexture copy.
+          this.R.releasePausedFrame?.();
+          if (this.R.composer?.renderToScreen !== false) this.R.composer?.releaseInactiveTargets?.();
+          sm.needsUpdate = false;
+        } else if (pausedFrame.paused && !pausedFrame.draw) {
           // Preserve the WebGL backdrop through page composition without
           // rerendering the world/composer. A missing snapshot falls back.
           if (this.R.presentPausedFrame?.() === false) {

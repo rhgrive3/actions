@@ -4,6 +4,7 @@ export const MENU_ATTRACT_STEP = 1 / MENU_ATTRACT_HZ;
 const EMPTY_SETTINGS = Object.freeze({});
 const LIVE_WORLD = Object.freeze({ paused: false, draw: true });
 const PAUSED_UNCHANGED = Object.freeze({ paused: true, draw: false });
+const PAUSED_TOUCH_SUSPENDED = Object.freeze({ paused: true, draw: false, suspendWorld: true });
 const BACKDROP_SETTINGS = Object.freeze(['quality','shadows','bloom','fov','colorblind','timeOfDay']);
 
 export function idleAttractMenuBudget(game, G) {
@@ -98,6 +99,16 @@ export function pausedWorldFrame(game, G, viewport = globalThis) {
   }
   const paused = !!(game.match?.paused && !game.match.attract && !G.netm && !game.showcase?.fullFrame);
   if (!paused) { game._pausedWorld = null; game._pausedWorldAfterLive = true; return LIVE_WORLD; }
+  // Touch devices (iPadOS/iOS/Android) hit peak VRAM right after match start
+  // and can lose the WebGL context if the first paused frame runs a full
+  // composer pass and allocates a full-res FramebufferTexture copy in the same
+  // Metal command buffer. Suspend world rendering and release inactive targets
+  // instead; the lazy composer recreates them on the next live frame.
+  if ((game.mobile ?? G.mobile)?.touch) {
+    game._pausedWorld = null;
+    game._pausedWorldAfterLive = false;
+    return PAUSED_TOUCH_SUSPENDED;
+  }
   // The first paused draw directly follows a live frame whose shadow map is
   // still current: the world is frozen, so a forced shadow pass only adds GPU
   // work to the very frame that also allocates the pause snapshot (iPad mini 6

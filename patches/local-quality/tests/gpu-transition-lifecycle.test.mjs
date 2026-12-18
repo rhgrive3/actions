@@ -98,3 +98,50 @@ test('snapshot allocation follows composer disposal, including fallback after co
   assert.equal(R.capturePausedFrame(),false);assert.equal(R._pauseSnapshot,null);
   assert.deepEqual(events,['release-composer','allocate','dispose']);
 });
+
+test('touch offline pause suspends world rendering and releases composer targets without snapshot copy',()=>{
+  const canvas={addEventListener(){},removeEventListener(){}};
+  const G={renderer:{domElement:canvas},mobile:{touch:true}};
+  const game={match:{paused:true,attract:false,state:'intro'},mobile:{touch:true},settings:{quality:'high'}};
+  const paused=pausedWorldFrame(game,G,{innerWidth:1194,innerHeight:834,devicePixelRatio:2});
+  assert.deepEqual(paused,{paused:true,draw:false,suspendWorld:true});
+  // Changing settings or viewport while paused on touch must not trigger a paused redraw.
+  game.settings.quality='low';
+  assert.deepEqual(pausedWorldFrame(game,G,{innerWidth:834,innerHeight:1194,devicePixelRatio:2}),{paused:true,draw:false,suspendWorld:true});
+  // Online pause keeps live world rendering.
+  G.netm={};
+  assert.equal(pausedWorldFrame(game,G).paused,false);
+  delete G.netm;
+  // Resuming restores live rendering.
+  game.match.paused=false;
+  assert.deepEqual(pausedWorldFrame(game,G),{paused:false,draw:true});
+
+  const code=source('src/main.js'), matches=[];
+  const visit=node=>{
+    if(!node||typeof node!=='object')return;
+    if(node.type==='IfStatement'&&code.slice(node.test.start,node.test.end)==='!this._skipRender && !document.hidden')matches.push(node);
+    for(const value of Object.values(node))if(Array.isArray(value))value.forEach(visit);else if(value&&typeof value==='object')visit(value);
+  };
+  visit(parse(code,{ecmaVersion:'latest',sourceType:'module'}));
+  assert.equal(matches.length,1);
+  const render=new Function('setUp','menuAttractBudget','pausedFrame','sm','document','titleDemo',code.slice(matches[0].start,matches[0].end));
+  const events=[], sm={enabled:true,needsUpdate:true};
+  const owner={
+    R:{
+      composer:{renderToScreen:true,releaseInactiveTargets(){events.push('release-composer');}},
+      releasePausedFrame(){events.push('release-snapshot');},
+      render(){events.push('render');},
+      capturePausedFrame(){events.push('capture');return true;},
+      presentPausedFrame(){events.push('present');return true;},
+    },
+    showcase:{render(){}},
+  };
+  render.call(owner,false,false,{paused:true,draw:false,suspendWorld:true},sm,{hidden:false},{active:false,reduced:false,captured:false});
+  assert.deepEqual(events,['release-snapshot','release-composer']);
+  assert.equal(sm.needsUpdate,false);
+  // Offscreen composer (renderToScreen === false) is not disposed during touch pause.
+  events.length=0;
+  owner.R.composer.renderToScreen=false;
+  render.call(owner,false,false,{paused:true,draw:false,suspendWorld:true},sm,{hidden:false},{active:false,reduced:false,captured:false});
+  assert.deepEqual(events,['release-snapshot']);
+});
