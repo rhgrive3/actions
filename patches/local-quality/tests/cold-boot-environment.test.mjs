@@ -6,12 +6,12 @@ import { environmentBudget, refreshEnvironmentBudget } from '../idle-resources.m
 const root=new URL('../../../',import.meta.url);
 async function environment(api){
  const {THREE,Environment}=api,e=Object.create(Environment.prototype);
+ // Actual CubeCamera and targets; only GPU drawing is a stand-in here.
+ e.renderer={coordinateSystem:THREE.WebGLCoordinateSystem ?? (await idleFixture({baseline:true})).THREE.WebGLCoordinateSystem,capabilities:{isWebGL2:true},extensions:{has:()=>true},xr:{enabled:false},shadowMap:{autoUpdate:true,needsUpdate:false},autoClear:true,
+  getRenderTarget:()=>null,getActiveCubeFace:()=>0,getActiveMipmapLevel:()=>0,getClearColor:c=>c.set(0),getClearAlpha:()=>1,setClearColor(){},setRenderTarget(){},render(){}};
  e.U={uCloudTex:{value:null},uFarOn:{value:0},uFarCube:{value:null}};e._initCloudBake();
  e._marina=true;e.scene=new THREE.Scene();e.root=new THREE.Group();e.scene.add(e.root);
  e.bounds={minX:0,maxX:4,minZ:0,maxZ:4};e.sun={shadow:{map:{}}};
- // Actual CubeCamera and targets; only GPU drawing is a stand-in here.
- e.renderer={coordinateSystem:THREE.WebGLCoordinateSystem ?? (await idleFixture({baseline:true})).THREE.WebGLCoordinateSystem,xr:{enabled:false},shadowMap:{autoUpdate:true,needsUpdate:false},autoClear:true,
-  getRenderTarget:()=>null,getActiveCubeFace:()=>0,getActiveMipmapLevel:()=>0,getClearColor:c=>c.set(0),getClearAlpha:()=>1,setClearColor(){},setRenderTarget(){},render(){}};
  e._bakeFarReflection();return e;
 }
 function release(e){e._marina=false;e._bakeFarReflection();e._cloudRT.dispose();e._cloudMat.dispose();}

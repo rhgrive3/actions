@@ -208,7 +208,7 @@ async function main() {
               const scale = touch ? .2 : quality === 'ultra' ? .5 : .4;
               assert(env._reflRT.width === Math.max(64, Math.round(width * scale)), 'reflection width bypassed effective policy');
               assert(env._reflRT.height === Math.max(64, Math.round(height * scale)), 'reflection height bypassed effective policy');
-              const data = new Uint16Array(env._reflRT.width * env._reflRT.height * 4); renderer.readRenderTargetPixels(env._reflRT, 0, 0, env._reflRT.width, env._reflRT.height, data);
+              const data = env._reflRT.texture.type === THREE.UnsignedByteType ? new Uint8Array(env._reflRT.width * env._reflRT.height * 4) : new Uint16Array(env._reflRT.width * env._reflRT.height * 4); renderer.readRenderTargetPixels(env._reflRT, 0, 0, env._reflRT.width, env._reflRT.height, data);
               assert(data.some((v, i) => i % 4 === 3 && v > 0), 'reflection pass produced no coverage');
             } else assert(env.U.uReflOn.value === 0, 'low reflection remains enabled');
             reflection.push({ quality, touch, frames: 6, calls, width: expected ? env._reflRT.width : 0, height: expected ? env._reflRT.height : 0 });

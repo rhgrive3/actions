@@ -76,6 +76,7 @@ test('composed sources include all audit-fixes-20261122 guards without duplicate
 
   const env = adaptBuildSource('src/world/environment.js', readUpstream('src/world/environment.js'));
   assert.match(env, /EXT_color_buffer_half_float/);
+  assert.match(env, /\(renderer \|\| this\.renderer\)\?\.capabilities\?\.isWebGL2/);
   assert.match(env, /this\.sun\.dispose\?\.\(\);/);
   assert.match(env, /dUpL > 1e-8/);
   assert.match(env, /abs\(R\.x\) \+ abs\(R\.z\) > 1e-5/);

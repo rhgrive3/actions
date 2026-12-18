@@ -18,7 +18,7 @@ test('actual Environment cloud target and uniform obey budget, strips cover comp
   const {G,THREE,Environment}=await idleFixture();
   for(const quality of ['low','high']) for(const touch of [false,true]){
     G.settings={quality};G.game={mobile:{touch}};
-    const e=Object.create(Environment.prototype);e.U={uCloudTex:{value:null}};e._initCloudBake();
+    const e=Object.create(Environment.prototype);e.renderer={capabilities:{isWebGL2:true},extensions:{has:()=>true}};e.U={uCloudTex:{value:null}};e._initCloudBake();
     const q=environmentBudget(G.settings,G.game.mobile),rt=e._cloudRT;
     assert.equal(rt.width,q.cloudWidth);assert.equal(rt.height,q.cloudHeight);
     assert.equal(rt.texture.type,THREE.HalfFloatType);assert.equal(rt.texture.generateMipmaps,false);assert.equal(rt.depthBuffer,false);assert.equal(rt.stencilBuffer,false);
