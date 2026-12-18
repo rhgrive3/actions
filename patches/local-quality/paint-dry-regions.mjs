@@ -6,6 +6,7 @@ import {PaintDryRegions} from './paint-dry-region-grid.mjs';
 const INSTALLED = Symbol.for('inkwave.paint-dry-regions.v1');
 const KEY = '_iwPaintDryRegions';
 const MAX_RECTS = 256;
+const FULL_QUAD_POS = new Float32Array([-1,-1,1,-1,1,1,-1,1]);
 
 function supportedDryTarget(paint) {
   const m=paint.dryMesh?.material,tex=paint.rt?.texture;
@@ -106,7 +107,7 @@ export function installPaintDryRegions(PaintSystem) {
       this[KEY]=s;
       if(hadWet){
         const t=s.tracker;
-        t.markPositions(new Float32Array([-1,-1,1,-1,1,1,-1,1]),1,0);
+        t.markPositions(FULL_QUAD_POS,1,0);
       }
     }
     const t=s.tracker, drying=this.dryMesh.visible;

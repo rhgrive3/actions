@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import {consumeNativeWork,consumeNativeWorkAsync} from './native-work.mjs';
 
+const HIGH_COV_STENCIL_BYPASS_THRESHOLD = 0.72;
+function isNativePerfExperimentEnabled(name) {
+  const search = globalThis.location?.search;
+  return typeof search === 'string' && new URLSearchParams(search).get('nativePerfExperiment')?.split(',').includes(name) === true;
+}
+
 // Reconstruct source-order runs directly into the existing GPU index array.
 function writeIdentityRange(target, out, start, end) {
  for(let i=start;i<end;i++)target[out++]=i;
@@ -123,7 +129,7 @@ export class NativeInkMesh extends THREE.Mesh {
         this._overrideHidden = false;
         this.geometry.setDrawRange(0, this._colourDrawCount);
       }
-      if(this._stencilMask)this.material.stencilWrite=!!_renderer?.getRenderTarget?.()?.stencilBuffer;
+      if(this._stencilMask)this.material.stencilWrite=!!_renderer?.getRenderTarget?.()?.stencilBuffer&&!this._shouldBypassStencil();
       this.selectVisible(camera);
     };
   }
@@ -246,8 +252,15 @@ export class NativeInkMesh extends THREE.Mesh {
   // physical ink shader. Its derivative instructions remain in their original
   // order: surviving fragment quads still get the GPU's helper invocations.
   // Targets without stencil (notably water reflections) use the original draw.
+  _shouldBypassStencil(){
+    if(!this._highCovStencilBypass)return false;
+    const paint=this._paintBinding?.paint;
+    if(!paint||!(paint.turfTotal>0)||!paint.counts)return false;
+    return ((paint.counts[0]||0)+(paint.counts[1]||0))/paint.turfTotal>=HIGH_COV_STENCIL_BYPASS_THRESHOLD;
+  }
   _installStencilMask(renderer){
     if(this._stencilMask||!renderer||!this.material.userData?.uniforms?.uPaint)return;
+    this._highCovStencilBypass=isNativePerfExperimentEnabled('high-cov-stencil-bypass');
     const owner=this,uniforms={uPaint:{value:null}};
     const material=new THREE.ShaderMaterial({
       uniforms,
@@ -265,7 +278,7 @@ export class NativeInkMesh extends THREE.Mesh {
       material.vertexShader=detail.decoratePageMaskVertex?.(material.vertexShader,true)||material.vertexShader;
       material.fragmentShader=detail.decorate('uniform sampler2D uPaint; varying vec2 vPaintUv; varying vec3 vWPos; varying vec3 vWNorm; ',true);
     }
-    Object.defineProperty(material,'visible',{configurable:true,get(){return !!renderer.getRenderTarget?.()?.stencilBuffer;}});
+    Object.defineProperty(material,'visible',{configurable:true,get(){return !!renderer.getRenderTarget?.()?.stencilBuffer&&!owner._shouldBypassStencil();}});
     const mask=new THREE.Mesh(this.geometry,material);
     // Quality changes replace the owner's atlas geometry. Share its current
     // geometry/index at lookup time, including during render-list collection.
@@ -518,8 +531,10 @@ export class NativeInkMesh extends THREE.Mesh {
 
     let changed = false, visibleCount = 0;
     for (let tile = 0; tile < this.chunks.length; tile++) {
+      const chunk = this.chunks[tile];
       const visible = (this._painted === null || this._painted[tile]) &&
-        this._frustum.intersectsSphere(this.chunks[tile].boundingSphere) ? 1 : 0;
+        this._frustum.intersectsSphere(chunk.boundingSphere) &&
+        (!chunk.boundingBox || this._frustum.intersectsBox(chunk.boundingBox)) ? 1 : 0;
       if (visible !== this._visible[tile]) changed = true;
       this._visible[tile] = visible;
       visibleCount += visible;

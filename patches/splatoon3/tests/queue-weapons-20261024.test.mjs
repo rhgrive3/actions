@@ -8,7 +8,7 @@ import {parse} from '../../loading-cache/vendor/acorn.mjs';
 import {SnapshotPool} from '../runtime/snapshot-pool.mjs';
 import {buildPointBlocks,pointBlockMinimum} from '../runtime/point-block-minimum.mjs';
 import {catalogDepletedDescriptor} from '../runtime/catalog-depletion.mjs';
-import {validSpecialWorldPayload,admitsRemoteWorldBirth,REMOTE_WORLD_OBJECTS_PER_ACTOR} from '../runtime/special-world-payload.mjs';
+import {validSpecialWorldPayload,admitsRemoteWorldBirth,chumpWorldIndex,matchesChumpSourceDuration,REMOTE_WORLD_OBJECTS_PER_ACTOR} from '../runtime/special-world-payload.mjs';
 import {cataloguePayload} from '../runtime/catalogue-payload.mjs';
 import {buildSubModel} from '../runtime/sub-models.mjs';
 import '../runtime/special-models.mjs';
@@ -135,6 +135,18 @@ test('Trizooka zero-spread fast path retains signed-zero and non-finite native e
  for(const v of [NaN,Infinity,-Infinity])assert.deepEqual(fire(fresh,new T.Vector3(v,1,0)),fire(old,new T.Vector3(v,1,0)));
 });
 
+test('Chump slot and duration metadata preserve the twelve authored timings',()=>{
+ for(let slot=0;slot<12;slot++){
+  const duration=Math.round((318/60+slot/11*(48/60))*1000)/1000;
+  assert.equal(chumpWorldIndex(slot,slot+1),slot);
+  assert.equal(matchesChumpSourceDuration(slot,duration),true);
+  assert.equal(matchesChumpSourceDuration(slot,duration+1/60),false);
+ }
+ assert.equal(chumpWorldIndex(undefined,1),0);
+ assert.equal(chumpWorldIndex(undefined,2),null);
+ for(const value of [null,-1,12,.5,'0',NaN,Infinity])assert.equal(chumpWorldIndex(value,1),null);
+ for(const value of [undefined,null,NaN,Infinity,'5.3'])assert.equal(matchesChumpSourceDuration(0,value),false);
+});
 const screen={id:'splattercolorScreen',action:'deploy',activation:1,object:1,seed:9,pos:[0,0,0],target:[0,0,1],kind:'screen',duration:11.333,radius:15,width:15,height:9,hp:0};
 test('remote world payload validation rejects allocation/lifetime/width escalation and admits rounded local maxima',()=>{
  assert.ok(validSpecialWorldPayload(screen));assert.ok(cataloguePayload(screen));

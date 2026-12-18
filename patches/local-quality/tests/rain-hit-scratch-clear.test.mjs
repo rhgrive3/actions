@@ -83,8 +83,15 @@ function rig({ before = false } = {}) {
   return {p,G,log,owner,victim,cloud,snapshot,randomCalls:()=>randomCalls};
 }
 
-test('composed clear adds exactly the scratch retirement to the frozen df8 preimage', () => {
-  assert.equal(clear, beforeClear.replace('    this.inkFlight.clear();','    this._rainHits?.clear();\n    this.inkFlight.clear();'));
+test('composed clear adds only scratch retirement and both LOD resets to the frozen df8 preimage', () => {
+  const withScratch = beforeClear.replace('    this.inkFlight.clear();','    this._rainHits?.clear();\n    this.inkFlight.clear();');
+  const withLodReset = withScratch.replace('    this.blobs.count = 0;','    this.blobs.count = 0;\n    this.blobs.visible = false;\n    if (this.blobsLow) { this.blobsLow.count = 0; this.blobsLow.visible = false; }');
+  assert.equal(clear, withLodReset);
+  const {p}=rig();
+  Object.assign(p.blobs,{count:2,visible:true});
+  p.blobsLow={count:3,visible:true};
+  p.clear();
+  assert.deepEqual([p.blobs,p.blobsLow],[{count:0,visible:false},{count:0,visible:false}]);
   assert.equal(source.split('    this._rainHits?.clear();').length-1,1,'several adapter passes must not duplicate cleanup');
 });
 

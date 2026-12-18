@@ -369,6 +369,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
   const muzzle = new THREE.Vector3(), dir = new THREE.Vector3(), base = new THREE.Vector3();
   const rollerContactAt = new THREE.Vector3(), rollerContactEye = new THREE.Vector3(), rollerTargetCentre = new THREE.Vector3();
   const splashDirScratch = new THREE.Vector3(), chargerFootAt = new THREE.Vector3();
+  const volleyPool = [];
 
   const heldCanopyActors=new Set();
   function state(runner) {
@@ -779,7 +780,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
       inkMeta:{s3Catalog:[1,descriptor.key,descriptor.unit,descriptor.charge,options.index||0]},
       // Splatlings without FreeGravity (projected-splash path) stagger by SplitNum too:
       // a Hydra's 23.5 SpawnBetweenLength otherwise left ~6-19 m dry under sustained fire.
-      catalog:{r,_rPlain:r,splashDir:splashDirScratch,descriptor,travel:0,nextSplash:descriptor.splashDropSpec||descriptor.splashStaggered?descriptor.splashFirst:1,dropCount:0,hit:scratch.hit,seen:scratch.seen,collisionScratch:scratch,volley:options.volley,
+      catalog:{r,_rPlain:r,splashDir:splashDirScratch,descriptor,travel:0,nextSplash:descriptor.splashDropSpec||descriptor.splashStaggered?descriptor.splashFirst:1,dropCount:0,hit:scratch.hit,seen:scratch.seen,collisionScratch:scratch,volley:(options.volley?._pooled&&(options.volley._refs++),options.volley),
         index:options.index||0,phase:0,stuck:false,fuse:0,carry:0,range:descriptor.range,bounces:0,groundBounces:0,sectorYaw:r.family==='roller'&&descriptor.key==='horizontal'?options.sectorYaw:null}});
     if(descriptor.key==='slosh'&&(r.sourceActor==='WeaponSlosherDiffusion'||r.sourceActor==='WeaponSlosherDouble')){
       // Combination.OrderNum selects the emitting glob, not every member of
@@ -926,10 +927,10 @@ export function installMainWeaponCatalogRuntime(api, profile) {
       constrainMuzzle(G.physics,base,rollerSpawnBase(a,muzzle));
       G.projectiles._aimFrom(a,muzzle,dir);
     }
-    const at=muzzle.clone(), direction=dir.clone(), birth=new THREE.Vector3();
     const volleyDepth=s.volleyScratchDepth||0;
     const volleys=(s.volleyScratchMaps||=[])[volleyDepth]||=new Map();
-    const aimScratch=key==='slosh'?null:new THREE.Vector3();
+    const vecs=(s.volleyScratchVecs||=[])[volleyDepth]||={at:new THREE.Vector3(),direction:new THREE.Vector3(),birth:new THREE.Vector3(),aim:new THREE.Vector3()};
+    const at=vecs.at.copy(muzzle), direction=vecs.direction.copy(dir), birth=vecs.birth, aimScratch=vecs.aim;
     // The sourced Slosher launch follows the camera yaw/pitch, not muzzle
     // convergence toward a separately computed reticle intersection.
     // Otherwise a downward 45-degree view may still fire almost horizontally
@@ -971,7 +972,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
       for(let i=0;i<count;i++) {
         const groupKey=r.sourceActor==='WeaponSlosherBathtub'?j+':'+i:String(u.DamageParam?.GroupNum??0);
         let volley=volleys.get(groupKey);
-        if(!volley){volley={hits:new Map(),id:++s.shotSerial};volleys.set(groupKey,volley);}
+        if(!volley){volley=volleyPool.length?volleyPool.pop():{hits:new Map(),id:0,cap:undefined,_pooled:true,_refs:0};volley.id=++s.shotSerial;volley.cap=undefined;volley._refs=0;volleys.set(groupKey,volley);}
         const velocity=key==='slosh'?finite(a.grounded?u.SpawnSpeedGround:u.SpawnSpeedAir,1):finite(u.SpawnSpeedBase,1);
         const sampledSpeed=velocity+(Math.random()*2-1)*finite(u.SpawnSpeedRandom,0);
         const speed=(key==='brush'||key==='horizontal'||key==='vertical')
@@ -1027,7 +1028,8 @@ export function installMainWeaponCatalogRuntime(api, profile) {
         // each glob's actual birth. Retain the admitted direction, per-index
         // offset and speed draw; landing/falling does not reroll the volley.
         if(key==='slosh'&&p?.catalog?.birthPending){
-          p.catalog.birthPending.sloshLaunch={direction:aim,sourceBaseSpeed:velocity,speed,liftRate,
+          const sloshDir=(p._catalogSloshAim||=new THREE.Vector3()).copy(aim);
+          p.catalog.birthPending.sloshLaunch={direction:sloshDir,sourceBaseSpeed:velocity,speed,liftRate,
             ...(liveUnitAim?{unitAimState:liveUnitAim,yawOffset:yaw,pitchOffset:pitch,sourceLiftRate}:{})};
           if(bodyOrigin)p.catalog.birthPending.originOffset=bodyOrigin;
         }
@@ -1035,7 +1037,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
         if(r.family==='roller'&&key==='vertical'&&j===0&&i===0&&p&&!p.ghost)configureCatalogRollerFlight(p,group);
       }
     });
-    } finally { volleys.clear();s.volleyScratchDepth=volleyDepth; }
+    } finally { for(const v of volleys.values())if(v._pooled&&v._refs===0&&volleyPool.length<64){v.hits.clear();volleyPool.push(v);}volleys.clear();s.volleyScratchDepth=volleyDepth; }
     if(r.family==='roller'&&(key==='vertical'||key==='horizontal'))paintCatalogRollerNearest(a,group);
     if(key==='brush')paintCatalogBrushNearest(a,group,s.brushNearestOrdinal);
     // Every added Slosher owns independent NearestParam ground paint in
@@ -1489,6 +1491,8 @@ export function installMainWeaponCatalogRuntime(api, profile) {
   }
   const recycle=P._recycle;
   P._recycle=function(p,...args){
+    const v=p.catalog?.volley;
+    if(v?._pooled&&--v._refs===0){v.hits.clear();if(volleyPool.length<64)volleyPool.push(v);}
     const scratch=p._catalogCollisionScratch;
     if(scratch){scratch.seen.clear();scratch.active.length=0;for(const q of scratch.capacity){q.param=null;q.paintSeed=null;}}
     p.catalog=null;p.catalogVisual=null;

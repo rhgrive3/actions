@@ -1,3 +1,4 @@
+import {visibleBlobBuckets,visibleBlobCount} from './visible-projectile-blobs.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture} from './source-fixture.mjs';
@@ -15,7 +16,9 @@ test('Tri-Slosher floor drops use the Bucket visual scale and captured paint hea
   for(const actor of ['WeaponSlosherLauncher',undefined]){
     const d={owner:{color},pos:new THREE.Vector3(1,2,3),vel:new THREE.Vector3(0,-6,0),dirX:1,dirZ:0,
       drawRadius:.2,radius:.94,sourceActor:actor};system._s3SplashDrops=[d];system._draw();
-    system.blobs.getMatrixAt(0,matrix);matrix.decompose(position,rotation,scale);
+    assert.equal(visibleBlobCount(system),1);
+    const [,bucket]=visibleBlobBuckets(system)[0];
+    bucket.getMatrixAt(0,matrix);matrix.decompose(position,rotation,scale);
     assert.ok(Math.abs(scale.x-(actor==='WeaponSlosherLauncher' ? .08 : .2))<1e-7,
       'unrelated weapons retain their size');
     assert.ok(new THREE.Vector3(0,0,1).applyQuaternion(rotation).y<-.99999,'other weapons retain their direction');
@@ -24,7 +27,7 @@ test('Tri-Slosher floor drops use the Bucket visual scale and captured paint hea
     dirX:0,dirZ:1,radius:.94,drawRadius:.3,sourceActor:'WeaponSlosherDiffusion',frames:4,seed:.23};
   system._s3SplashDrops=[hissen];const beforeHissen=clean(hissen);
   let paintCalls=0;G.paint.splat=()=>{paintCalls++;return 1;};
-  system._draw();assert.equal(system.blobs.count,0,'Tri-Slosher shows only ink volume, no separate falling bead');
+  system._draw();assert.equal(visibleBlobCount(system),0,'Tri-Slosher shows only ink volume, no separate falling bead');
   assert.equal(clean(hissen),beforeHissen);
   assert.equal(paintCalls,0,'drawing never paints');
 });
@@ -35,7 +38,7 @@ test('Tri-Slosher floor bead never rotates into a vertical launch when gravity f
     vel:new THREE.Vector3(0,-.96,0),dirX:1,dirZ:0,drawRadius:.3,sourceActor:'WeaponSlosherDiffusion'};
   G.projectiles._s3SplashDrops=[d];
   G.projectiles._draw();
-  assert.equal(G.projectiles.blobs.count,0,'Tri-Slosher has no falling beads');
+  assert.equal(visibleBlobCount(G.projectiles),0,'Tri-Slosher has no falling beads');
 });
 
 test('all three Hissen kits reuse the existing non-spherical Slosher shader profile without new resources or RNG',async()=>{
@@ -62,14 +65,14 @@ test('all three Hissen kits reuse the existing non-spherical Slosher shader prof
         dirX:.6,dirZ:.8,radius:.94,drawRadius:radius,sourceActor:owner.weapon.catalogRecord.sourceActor,frames,seed:.23};
       const state=()=>{const d={...drop};delete d._iwVolumeDrawn;return JSON.stringify({...d,owner:{id:owner.id,ink:owner.ink,pos:owner.pos.toArray(),vel:owner.vel.toArray(),weapon:owner.weapon.id,color:owner.color.toArray()}});};
       system._s3SplashDrops=[drop];const before=state(),calls=randomCalls;
-      system._draw();assert.equal(mesh.count,0,'Hissen produces no separate falling beads');
+      system._draw();assert.equal(visibleBlobCount(system),0,'Hissen produces no separate falling beads');
       assert.equal(randomCalls,calls,'drawing consumes no random sample');
       assert.equal(state(),before,'physical/source state and actor ink/transform/weapon/color are read-only');assert.equal(drop.owner,owner);
     }
   }
   const doubleDrop={owner:f.make('s3-slosher-double'),pos:new THREE.Vector3(1,2,3),vel:new THREE.Vector3(0,-4*.96,0),
     dirX:.6,dirZ:.8,radius:.94,drawRadius:.3,sourceActor:'WeaponSlosherDouble',frames:4,seed:.23};
-  system._s3SplashDrops=[doubleDrop];system._draw();assert.equal(mesh.count,0,'Dread Wringer paint-only drop is suppressed');
+  system._s3SplashDrops=[doubleDrop];system._draw();assert.equal(visibleBlobCount(system),0,'Dread Wringer paint-only drop is suppressed');
   assert.equal(system.blobs,mesh);assert.equal(mesh.geometry,geometry);assert.equal(mesh.material,material);
   assert.deepEqual([mesh.instanceMatrix,mesh.instanceColor,system.blobShape,system.blobInkLook,system.blobFourPetals],buffers,'fixed buffers are reused');
 });
@@ -79,15 +82,16 @@ test('only Hissen floor-child profile changes; other actors retain their bead or
   const drop=actor=>({owner:{color:new THREE.Color('#f80')},pos:new THREE.Vector3(1,2,3),vel:new THREE.Vector3(0,-6,0),
     dirX:1,dirZ:0,radius:.94,drawRadius:.3,sourceActor:actor,frames:4,seed:.23});
   for(const actor of [undefined,'WeaponSlosherLauncher','WeaponSlosherStrong','WeaponSlosherWashtub','WeaponSlosherBathtub']){
-    system._s3SplashDrops=[drop(actor)];system._draw();assert.equal(system.blobs.count,1);
-    assert.deepEqual(Array.from(system.blobInkLook.array.slice(0,3)).map(v=>+v.toFixed(6)),INK_LOOK.droplet.slice(0,3),String(actor)+' unchanged bead profile');
-    assert.ok(Math.abs(system.blobShape.array[0]-(actor==='WeaponSlosherLauncher'?2.4:1.086))<1e-6,'unrelated tail unchanged');
+    system._s3SplashDrops=[drop(actor)];system._draw();assert.equal(visibleBlobCount(system),1);
+    const [,bucket]=visibleBlobBuckets(system)[0];
+    assert.deepEqual(Array.from(bucket.geometry.getAttribute('aInkLook').array.slice(0,3)).map(v=>+v.toFixed(6)),INK_LOOK.droplet.slice(0,3),String(actor)+' unchanged bead profile');
+    assert.ok(Math.abs(bucket.geometry.getAttribute('aShape').array[0]-(actor==='WeaponSlosherLauncher'?2.4:1.086))<1e-6,'unrelated tail unchanged');
   }
-  system._s3SplashDrops=Array.from({length:100},()=>drop('WeaponSlosherStrong'));system._draw();assert.equal(system.blobs.count,48,'same per-pass cap');
-  G.camera={position:new THREE.Vector3(100,100,100)};system._draw();assert.equal(system.blobs.count,0,'same 30-unit camera cull');
-  G.camera=null;system._s3SplashDrops=[drop('WeaponSlosherStrong')];system._s3SplashDrops[0].owner.remote=true;system._draw();assert.equal(system.blobs.count,0,'same remote-owner rejection');
+  system._s3SplashDrops=Array.from({length:100},()=>drop('WeaponSlosherStrong'));system._draw();assert.equal(visibleBlobCount(system),48,'same per-pass cap');
+  G.camera={position:new THREE.Vector3(100,100,100)};system._draw();assert.equal(visibleBlobCount(system),0,'same 30-unit camera cull');
+  G.camera=null;system._s3SplashDrops=[drop('WeaponSlosherStrong')];system._s3SplashDrops[0].owner.remote=true;system._draw();assert.equal(visibleBlobCount(system),0,'same remote-owner rejection');
   for(const actor of ['WeaponSlosherDiffusion','WeaponSlosherDouble']){
-    system._s3SplashDrops=[drop(actor)];system._draw();assert.equal(system.blobs.count,0,actor+' beads are suppressed');
+    system._s3SplashDrops=[drop(actor)];system._draw();assert.equal(visibleBlobCount(system),0,actor+' beads are suppressed');
   }
 });
 

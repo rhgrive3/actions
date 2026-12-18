@@ -97,6 +97,10 @@ function merge(THREE, list) {
     nor.set(g.attributes.normal.array, o * 3);
     o += g.attributes.position.count;
   }
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i] !== list[i]) parts[i]?.dispose?.();
+    if (!list[i]?.userData?.[SHARED_FLAG]) list[i]?.dispose?.();
+  }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));

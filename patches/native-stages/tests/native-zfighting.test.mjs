@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { NATIVE_ZFIGHTING_PROFILES, getNativeZFightingProfile } from '../runtime/native-zfighting-profiles.mjs';
 import {
   prepareNativeZFightingPlan,
+  prepareNativeZFightingPlanSteps,
   separateBackToBackTriangles,
   applyNormalBiasToVertices,
 } from '../runtime/native-zfighting.mjs';
@@ -35,6 +36,7 @@ test('all 23 native stages have valid frozen Z-fighting profiles', () => {
     assert.ok(Array.isArray(p.dedupPairs));
     assert.ok(Array.isArray(p.biasObjects));
     assert.equal(p.backToBackSeparate, true);
+    assert.ok(Array.isArray(p.backToBackObjects), `${id}: missing backToBackObjects array`);
     for (const [keep, trim] of p.dedupPairs) {
       assert.ok(keep && trim && keep !== trim, `${id}: invalid dedupPair`);
     }
@@ -105,15 +107,16 @@ test('prepareNativeZFightingPlan hides duplicates, trims coplanar overlaps, sepa
   assert.ok(trimOv);
   assert.equal(trimOv.ib.length, 6);
 
-  // Back-to-back wall separated all 4 opposite-winding tris by +0.002 along each normal
-  assert.equal(plan.stats.backToBackTrianglesSeparated, 4);
+  // Back-to-back wall uses single-sided push (+0.004 on canonical +normal side only):
+  // separates 2 triangles (half the vertices) while preserving the exact same relative gap.
+  assert.equal(plan.stats.backToBackTrianglesSeparated, 2);
   const wallOv = plan.overrideByObject.get('doubleWall');
   assert.ok(wallOv);
   const y0 = wallOv.vb[wallOv.ib[0] * 8 + 1];
   const yBack = wallOv.vb[wallOv.ib[6] * 8 + 1];
-  assert.ok(y0 > 1.0015, `front face pushed +Y, got ${y0}`);
-  assert.ok(yBack < 0.9995, `back face pushed -Y, got ${yBack}`);
-  assert.ok(y0 - yBack >= 0.0025, `clear separation between faces, got ${y0 - yBack}`);
+  assert.ok(Math.abs(y0 - 1.004) < 1e-5, `front face pushed +0.004 along +Y, got ${y0}`);
+  assert.ok(Math.abs(yBack - 1.001) < 1e-5, `back face stays unmoved at 1.001, got ${yBack}`);
+  assert.ok(y0 - yBack >= 0.0029, `clear separation between faces, got ${y0 - yBack}`);
 
   // Decal overlay biased by +0.004 along +Y
   assert.equal(plan.stats.biasedObjects, 1);
@@ -135,4 +138,84 @@ test('applyNormalBiasToVertices falls back to face normal when vertex normal is 
   const ib = new Uint32Array([0, 1, 2]);
   const out = applyNormalBiasToVertices(vb, ib, 0.005);
   assert.ok(Math.abs(out[1] - 0.005) < 1e-6);
+});
+
+test('separateBackToBackTriangles single-sided push preserves 0.004 separation and halves added vertices', () => {
+  const front = makeQuad(0, 0, 2, 2, 1.0, false);
+  const back = makeQuad(0, 0, 2, 2, 1.0, true);
+  const vb = new Float32Array([...front.verts, ...back.verts]);
+  const ib = new Uint32Array([...front.idx, ...back.idx.map(i => i + 4)]);
+  const sep = separateBackToBackTriangles(vb, ib);
+  assert.ok(sep);
+  // Only the 2 positive-hemisphere triangles are pushed; 2 * 3 = 6 vertices added (half of 12).
+  assert.equal(sep.separatedTriangles, 2);
+  assert.equal(sep.vb.length / 8, 8 + 6);
+  const yFront = sep.vb[sep.ib[0] * 8 + 1];
+  const yBack = sep.vb[sep.ib[6] * 8 + 1];
+  assert.ok(Math.abs((yFront - yBack) - 0.004) < 1e-5, `relative separation must be 0.004, got ${yFront - yBack}`);
+  assert.equal(sep.ib[6], 4, 'negative-hemisphere triangle must retain original vertex indices');
+});
+
+test('prepareNativeZFightingPlan honors backToBackObjects allow-list and skipBackToBack ghost exclusion', () => {
+  const f = makeQuad(0, 0, 2, 2, 1.0, false);
+  const b = makeQuad(0, 0, 2, 2, 1.0, true);
+  const quadVerts = [...f.verts, ...b.verts];
+  const quadIdx = [...f.idx, ...b.idx.map(i => i + 4)];
+  const verts = new Float32Array([...quadVerts, ...quadVerts, ...quadVerts]);
+  const inds = new Uint32Array([...quadIdx, ...quadIdx, ...quadIdx]);
+  const objects = [
+    { name: 'listedObj', active: true, material: 'm0', vo: 0, vc: 8, io: 0, ic: 12 },
+    { name: 'unlistedObj', active: true, material: 'm0', vo: 8, vc: 8, io: 12, ic: 12 },
+    { name: 'ghostObj', active: true, material: 'm0', vo: 16, vc: 8, io: 24, ic: 12 },
+  ];
+
+  // Restrict to backToBackObjects: only listedObj and ghostObj are candidates; ghostObj is excluded by skipBackToBack
+  const plan = prepareNativeZFightingPlan(
+    { id: 'synthetic', objects },
+    verts,
+    inds,
+    { hideObjects: [], dedupPairs: [], biasObjects: [], backToBackSeparate: true, backToBackObjects: ['listedObj', 'ghostObj'] },
+    { skipBackToBack: new Set(['ghostObj']) },
+  );
+  assert.equal(plan.overrideByObject.has('listedObj'), true);
+  assert.equal(plan.overrideByObject.has('unlistedObj'), false);
+  assert.equal(plan.overrideByObject.has('ghostObj'), false);
+  assert.equal(plan.stats.backToBackTrianglesSeparated, 2);
+});
+
+test('prepareNativeZFightingPlanSteps yields incrementally and produces results identical to synchronous prepareNativeZFightingPlan', () => {
+  const f = makeQuad(0, 0, 2, 2, 1.0, false);
+  const b = makeQuad(0, 0, 2, 2, 1.0, true);
+  const decal = makeQuad(0, 0, 1, 1, 0.0, false);
+  const verts = new Float32Array([...f.verts, ...b.verts, ...decal.verts]);
+  const inds = new Uint32Array([...f.idx, ...b.idx.map(i => i + 4), ...decal.idx]);
+  const objects = [
+    { name: 'wall', active: true, material: 'm0', vo: 0, vc: 8, io: 0, ic: 12 },
+    { name: 'decal', active: true, material: 'm1', vo: 8, vc: 4, io: 12, ic: 6 },
+  ];
+  const profile = {
+    hideObjects: [],
+    dedupPairs: [],
+    biasObjects: [['decal', 0.004, -1, -1]],
+    backToBackSeparate: true,
+    backToBackObjects: ['wall'],
+  };
+  const syncPlan = prepareNativeZFightingPlan({ id: 'synthetic', objects }, verts, inds, profile);
+  const gen = prepareNativeZFightingPlanSteps({ id: 'synthetic', objects }, verts, inds, profile);
+  let yields = 0;
+  let step = gen.next();
+  while (!step.done) {
+    yields++;
+    step = gen.next();
+  }
+  const genPlan = step.value;
+  assert.ok(yields >= 2, `expected incremental yields, got ${yields}`);
+  assert.deepEqual(genPlan.stats, syncPlan.stats);
+  assert.deepEqual([...genPlan.hiddenObjects], [...syncPlan.hiddenObjects]);
+  assert.deepEqual([...genPlan.biasByObject.entries()], [...syncPlan.biasByObject.entries()]);
+  assert.deepEqual([...genPlan.overrideByObject.keys()], [...syncPlan.overrideByObject.keys()]);
+  for (const [k, v] of syncPlan.overrideByObject.entries()) {
+    assert.deepEqual(genPlan.overrideByObject.get(k).vb, v.vb);
+    assert.deepEqual(genPlan.overrideByObject.get(k).ib, v.ib);
+  }
 });

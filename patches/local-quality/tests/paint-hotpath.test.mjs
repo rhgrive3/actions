@@ -229,3 +229,10 @@ test('0.68 inner-disc gate has a strict mathematical margin beneath historical 0
   assert.match(adaptBuildSource('src/world/paint.js', ORIGINAL),
     /if \(d >= r \* 0\.68 && d \/ \(r \* blobWobble\(Math\.atan2\(py, px\), seed\)\) > 1\)/);
 });
+
+test('composed _cpuSplat hoists activeOrder/grid/dead/counts and deduplicates liveTurf check', () => {
+  const final = adaptBuildSource('src/world/paint.js', ORIGINAL);
+  assert.match(final, /const grid = this\.grid, dead = this\.dead, counts = this\.counts, isTurf = !!f\.turf, activeOrder = orderId \|\| this\._paintCurrentOrder \|\| 0;/);
+  assert.match(final, /this\._paintClaimPreparedCell\(k, val, activeOrder, orderState\)/);
+  assert.match(final, /const liveTurf = isTurf && !dead\[k\];/);
+});

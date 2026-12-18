@@ -57,9 +57,13 @@ const source = `
   }
 `;
 function replaceOnce(code, a, b, why) {const i=code.indexOf(a);assert.ok(i>=0,why);assert.equal(code.indexOf(a,i+1),-1,why);return code.slice(0,i)+b+code.slice(i+a.length);}
-function fn(modified) {const body=modified?adaptRefreshAwareDynRes('src/main.js',source,replaceOnce):source;return vm.runInNewContext(`({${body}})._dynRes`,{document:{hidden:false},dynamicResolutionBudget: hz=>({overloadFrameSeconds:1/(hz*5/6),headroomFrameSeconds:1/(hz*58/60)})});}
-function simulate({modified=false,touch=true,hz=30,total=40,frameDt,workDt,frameRate='display',selectedCap=0}={}) {
-  const run=fn(modified),transitions=[];let time=0;
+function fn(modified, {now=()=>0, document={hidden:false}, G={level:null}}={}) {
+  const body=modified?adaptRefreshAwareDynRes('src/main.js',source,replaceOnce):source;
+  return vm.runInNewContext(`({${body}})._dynRes`,{document,G,performance:{now},dynamicResolutionBudget: hz=>({overloadFrameSeconds:1/(hz*5/6),headroomFrameSeconds:1/(hz*58/60)})});
+}
+function simulate({modified=false,touch=true,hz=30,total=40,frameDt,workDt,gpuMs,gpuSample,frameRate='display',selectedCap=0}={}) {
+  const transitions=[];let time=0;
+  const run=fn(modified,{now:()=>time*1000});
   const R={dynScale:1,setDynamicScale(v){transitions.push({seconds:time,from:this.dynScale,to:v});this.dynScale=v;}};
   const g={R,mobile:{touch},settings:{quality:'high',frameRate},_iwLastCap:selectedCap,match:{state:'playing',attract:false}};
   // Timed windows must receive the same elapsed time as production, not a
@@ -72,6 +76,14 @@ function simulate({modified=false,touch=true,hz=30,total=40,frameDt,workDt,frame
       g._iwWorkAcc=(g._iwWorkAcc||0)+w;
       g._iwWorkN=(g._iwWorkN||0)+1;
     }
+    if (gpuMs) {
+      const ms = gpuMs(R.dynScale,time);
+      // Seed the legacy (undated) field too, so the input patch sees the same
+      // numerical evidence in before/after cases. Round 2 ignores this field.
+      R.gpuMs = ms;
+      R._iwGpuSceneSample = {ms, sampledAtMs:time*1000-1, scale:R.dynScale, match:g.match};
+    }
+    if (gpuSample) R._iwGpuSceneSample = gpuSample(R._iwGpuSceneSample,R.dynScale,time,g);
     run.call(g,dt);
     assert.ok(i<total*300,'no non-terminating loop');
   }
@@ -80,9 +92,9 @@ function simulate({modified=false,touch=true,hz=30,total=40,frameDt,workDt,frame
 test('adapter only transforms main and uses unique anchors',()=>{
   assert.equal(adaptRefreshAwareDynRes('src/core/renderer.js',source,replaceOnce),source);
   const b=adaptRefreshAwareDynRes('src/main.js',source,replaceOnce);
-  assert.equal((b.match(/_resolutionTrial = \{ avg, scale: s \}/g)||[]).length,1);
+  assert.equal((b.match(/_resolutionTrial = \{\s*avg, scale: s,/g)||[]).length,1);
   assert.equal((b.match(/const overloaded =/g)||[]).length,1);
-  assert.ok(b.includes('the next 4-second window gains meaningful')); 
+  assert.ok(b.includes('A lower scale is provisional'));
 });
 for(const touch of [true,false]){
   test(`physical 30Hz (${touch?'touch':'desktop'}): unchanged refresh must not cause permanent quality loss`,()=>{
@@ -117,9 +129,7 @@ test('new match resets a previous performance trial to avoid stale comparisons',
   g.match={state:'playing'};
   f.call(g,1/30);
   assert.equal(g._dyn._resolutionTrial,null);
-  assert.equal(g._dyn._trialOriginScale,null);
-  assert.equal(g._dyn._trialOriginAvg,null);
-  assert.equal(g._dyn._trialSteps,0);
+  assert.equal(g.R.dynScale,1,'new match must not retain the unproven scale');
   assert.equal(g._iwWorkAcc,0);
   assert.equal(g._iwWorkN,0);
 });
@@ -131,7 +141,7 @@ for(const selectedCap of [45,48]){
   });
 }
 
-test('GPU-bound 2-step trial: when step 1 stays stuck at 30fps but step 2 improves FPS, keep step 2',()=>{
+test('bounded trial without GPU samples: step 1 stays at 30fps, step 2 improves delivered FPS and is retained',()=>{
   const after=simulate({
     modified:true,
     touch:true,
@@ -143,13 +153,11 @@ test('GPU-bound 2-step trial: when step 1 stays stuck at 30fps but step 2 improv
   assert.equal(after.scale,0.75);
   assert.equal(after.game._dyn._noGainCount,0);
   assert.equal(after.game._dyn._noGainWindows,0);
-  assert.equal(after.game._dyn._trialOriginScale,null);
-  assert.equal(after.game._dyn._trialOriginAvg,null);
-  assert.equal(after.game._dyn._trialSteps,0);
+  assert.equal(after.game._dyn._resolutionTrial,null);
   assert.ok(after.game._iwWorkN<=4,'work accumulator must reset on each 4s window');
 });
 
-test('physical 30Hz panel with low CPU work: 2nd step with zero gain restores _trialOriginScale (1.0) and enters cooldown',()=>{
+test('physical 30Hz panel with low CPU work and no GPU timer: unsuccessful 2-step trial restores scale and enters cooldown',()=>{
   const after=simulate({
     modified:true,
     touch:true,
@@ -159,20 +167,34 @@ test('physical 30Hz panel with low CPU work: 2nd step with zero gain restores _t
   });
   assert.deepEqual(after.transitions.map(x=>x.to),[0.875,0.75,1]);
   assert.equal(after.scale,1);
-  assert.equal(after.game._dyn._trialOriginScale,null);
-  assert.equal(after.game._dyn._trialOriginAvg,null);
-  assert.equal(after.game._dyn._trialSteps,0);
+  assert.equal(after.game._dyn._resolutionTrial,null);
   assert.equal(after.game._dyn._noGainCount,1);
   assert.equal(after.game._dyn._noGainWindows,4);
 });
 
-test('CPU-bound workload (avgWork >= avg * 0.65): reverts after step 1 without attempting step 2',()=>{
+test('physical 30Hz with 6ms CPU and no GPU timer restores full quality without a repeat trial over 40s or 120s',()=>{
+  for (const total of [40,120]) {
+    const after=simulate({modified:true,touch:true,total,frameDt:()=>1/30,workDt:()=>0.006});
+    assert.equal(after.scale,1);
+    assert.deepEqual(after.transitions.map(x=>x.to),[0.875,0.75,1]);
+    assert.ok(after.transitions.every(x=>x.to>0.6),'must never visit the floor without evidence');
+    assert.ok(after.transitions[2].seconds-after.transitions[0].seconds<8.2,'an unsuccessful trial cannot silently linger');
+  }
+});
+
+test('30Hz with fresh idle GPU samples: do not lower resolution without any signs of pressure',()=>{
+  const after=simulate({modified:true,total:40,frameDt:()=>1/30,workDt:()=>0.006,gpuMs:s=>s<1?3:4});
+  assert.deepEqual(after.transitions,[]);
+  assert.equal(after.scale,1);
+});
+
+test('mid-trial CPU-bound spike (avgWork >= avg * 0.65): reverts after step 1 without attempting step 2',()=>{
   const after=simulate({
     modified:true,
     touch:true,
     total:9,
     frameDt:()=>1/30,
-    workDt:()=>0.026,
+    workDt:scale=>scale<1?0.026:0.011,
   });
   assert.deepEqual(after.transitions.map(x=>x.to),[0.875,1]);
   assert.equal(after.scale,1);
@@ -180,7 +202,153 @@ test('CPU-bound workload (avgWork >= avg * 0.65): reverts after step 1 without a
   assert.equal(after.game._dyn._noGainWindows,4);
 });
 
-test('unproductive trials escalate cooldown up to 32 windows (128s) max',()=>{
+test('pure CPU-bound workload (avgWork >= avg * 0.65 or overload): pre-trial gate prevents unnecessary resizes',()=>{
+  const after=simulate({
+    modified:true,
+    touch:true,
+    total:32,
+    frameDt:()=>1/30,
+    workDt:()=>0.026,
+  });
+  assert.deepEqual(after.transitions,[]);
+  assert.equal(after.scale,1);
+});
+
+test('verified FPS gains: converges on touch ladder to 0.6 with no 0.625 micro-step',()=>{
+  const after=simulate({
+    modified:true,
+    touch:true,
+    total:60,
+    frameDt:s=>s>.875?1/30:s>.75?1/36:s>.6?1/43:1/48,
+    workDt:()=>0.011,
+  });
+  assert.deepEqual(after.transitions.map(x=>x.to),[0.875,0.75,0.6]);
+  assert.equal(after.scale,0.6);
+  assert.ok(after.transitions.every(x=>x.to>=0.6),'floor must never drop below 0.6');
+  assert.ok(!after.transitions.some(x=>Math.abs(x.to-0.625)<1e-6),'must never land on 0.625 micro-step');
+  assert.ok(after.transitions.every(x=>x.to<x.from),'monotonic descent with zero reverts');
+});
+
+test('GPU-timer causal gain keeps reduction even when rAF remains VSync-snapped at 33.3ms',()=>{
+  const after=simulate({
+    modified:true,
+    touch:true,
+    total:9,
+    frameDt:()=>1/30,
+    gpuMs:scale=>scale<1?21:26,
+  });
+  assert.deepEqual(after.transitions.map(x=>x.to),[0.875]);
+  assert.equal(after.scale,0.875);
+});
+
+test('GPU time stays high and unchanged: never keep an unproductive reduction',()=>{
+  const after=simulate({modified:true,total:40,frameDt:()=>1/30,workDt:()=>0.006,gpuMs:()=>31});
+  assert.equal(after.scale,1);
+  assert.ok(after.transitions.every(x=>x.to>=0.75));
+});
+
+for (const [label,alter] of [
+  ['stale',sample=>({...sample,sampledAtMs:sample.sampledAtMs-2000})],
+  ['future-dated',sample=>({...sample,sampledAtMs:sample.sampledAtMs+1000})],
+  ['wrong-scale',sample=>({...sample,scale:1})],
+  ['wrong-match',sample=>({...sample,match:{state:'playing'}})],
+  ['missing',()=>null],
+]){
+  test(`reject a seemingly lower GPU-time measurement when it is ${label}`,()=>{
+    const after=simulate({
+      modified:true,total:13,frameDt:()=>1/30,workDt:()=>0.006,
+      gpuMs:s=>s<1?21:26,gpuSample:(sample,s)=>s<1?alter(sample):sample,
+    });
+    assert.equal(after.scale,1);
+    assert.deepEqual(after.transitions.map(x=>x.to),[0.875,0.75,1]);
+  });
+}
+
+test('no GPU-only retention if presented frame time became materially worse',()=>{
+  const after=simulate({
+    modified:true,total:13,frameDt:s=>s<1?1/24:1/30,workDt:()=>0.006,
+    gpuMs:s=>s<1?21:26,
+  });
+  assert.equal(after.scale,1);
+  assert.deepEqual(after.transitions.map(x=>x.to),[0.875,1]);
+});
+
+test('an ineffective final notch restores the last validated scale, not the floor or 1.0',()=>{
+  const after=simulate({
+    modified:true,total:30,frameDt:s=>s>.875?1/30:s>.75?1/36:1/43,workDt:()=>0.006,
+  });
+  assert.deepEqual(after.transitions.map(x=>x.to),[0.875,0.75,0.6,0.75]);
+  assert.equal(after.scale,0.75);
+});
+
+for (const inBetween of ['pause','hide','level','cap','resize','quality','hidden-gap','context-loss']) {
+  test(`do not compare a trial across ${inBetween}`,()=>{
+    const document={hidden:false},G={level:{native:true}};
+    let time=0;
+    const f=fn(true,{now:()=>time,document,G});
+    const g={R:{dynScale:1,setDynamicScale(v){this.dynScale=v;}},mobile:{touch:true},
+      settings:{quality:'high',frameRate:'auto'},_iwLastCap:60,match:{state:'playing'}};
+    const tick=()=>{time+=1000/30;f.call(g,1/30);};
+    for(let i=0;i<121;i++) tick();
+    assert.equal(g.R.dynScale,0.875);
+    if(inBetween==='pause') g.match.paused=true;
+    if(inBetween==='hide') document.hidden=true;
+    if(inBetween==='level') G.level={native:true};
+    if(inBetween==='cap') g._iwLastCap=30;
+    if(inBetween==='resize') g.R._w=1200;
+    if(inBetween==='quality') g.settings.quality='medium';
+    if(inBetween==='hidden-gap') time+=1600;
+    if(inBetween==='context-loss') {
+      g.R._contextLost=true;
+      tick();
+      assert.equal(g.R.dynScale,0.875,'do not resize a lost context');
+      g.R._contextLost=false;
+    }
+    tick();
+    assert.equal(g.R.dynScale,1);
+    assert.equal(g._dyn._resolutionTrial,null);
+  });
+}
+
+test('single-frame 250ms hitch inside 60Hz windows is trimmed and causes zero false downscales',()=>{
+  let frame=0;
+  const after=simulate({
+    modified:true,
+    touch:true,
+    total:32,
+    frameDt:()=>{
+      frame++;
+      // Inject an isolated 249ms hitch once every ~120 frames (2 per 4s window)
+      return frame%120===60 ? 0.249 : 1/60;
+    },
+    workDt:()=>0.008,
+  });
+  assert.deepEqual(after.transitions,[]);
+  assert.equal(after.scale,1);
+});
+
+test('a materially different cadence can reopen a rejected trial without GPU timing',()=>{
+  const after=simulate({
+    modified:true,total:80,
+    frameDt:(s,time)=>time<40?1/30:(s<1?1/36:1/24),
+    workDt:()=>0.006,
+  });
+  assert.deepEqual(after.transitions.slice(0,3).map(x=>x.to),[0.875,0.75,1]);
+  assert.ok(after.transitions.some(x=>x.seconds>40 && x.to===0.875));
+  assert.equal(after.scale,0.875);
+});
+
+test('genuine new GPU pressure can reopen a rejected trial at the same delivered rate',()=>{
+  const after=simulate({
+    modified:true,total:80,frameDt:()=>1/30,workDt:()=>0.006,
+    gpuMs:(s,time)=>time<40?0:s<1?21:26,
+  });
+  assert.deepEqual(after.transitions.slice(0,3).map(x=>x.to),[0.875,0.75,1]);
+  assert.ok(after.transitions.some(x=>x.seconds>40 && x.to===0.875));
+  assert.equal(after.scale,0.875);
+});
+
+test('unproductive trials in different regimes escalate cooldown up to 32 windows (128s) max',()=>{
   const f=fn(true);
   const g={
     R:{dynScale:1,setDynamicScale(v){this.dynScale=v;}},
@@ -189,10 +357,12 @@ test('unproductive trials escalate cooldown up to 32 windows (128s) max',()=>{
     _iwLastCap:60,
     match:{state:'playing',attract:false},
   };
-  const stepWindow=()=>{ for(let i=0;i<121;i++) f.call(g,1/30); };
+  let dt=1/30;
+  const stepWindow=()=>{ for(let i=0;i<Math.floor(4/dt)+1;i++) f.call(g,dt); };
   const expected=[4,8,16,32,32];
   for (const want of expected) {
-    stepWindow(); // triggers step 1
+    dt=dt===1/30?1/24:1/30;
+    stepWindow(); // materially changed presentation -> step 1
     assert.equal(g.R.dynScale,0.875);
     stepWindow(); // no gain -> reverts & sets cooldown
     assert.equal(g.R.dynScale,1);
@@ -296,7 +466,7 @@ test('full checkout: existing frame-pacing transform composes before 30Hz guard'
     const source=fs.readFileSync(mainUrl,'utf8');
     const result=adaptRefreshAwareDynRes('src/main.js',adaptRangeFramePacing('src/main.js',source),replaceOnce);
     assert.ok(result.includes('const budget = dynamicResolutionBudget'));
-    assert.ok(result.includes('d._resolutionTrial = { avg, scale: s };'));
+    assert.match(result,/d\._resolutionTrial = \{\s*avg, scale: s,/);
     assert.ok(result.includes('createRefreshProbe'));
-    assert.equal((result.match(/if \(d\._resolutionTrial\)/g)||[]).length,1);
+    assert.equal((result.match(/if \(d\._resolutionTrial\) \{/g)||[]).length,1);
   });

@@ -135,8 +135,11 @@ test('character-mats.js: skin/cloth PBR simplification by G.settings.quality and
       assert.equal(skin.sheen, 1, `skin.sheen remains enabled at quality=${q}`);
 
       const expectLowMed = q === 'low' || q === 'medium';
-      assert.equal(cloth.clearcoat, expectLowMed ? 0 : 1, `cloth.clearcoat at quality=${q}`);
-      assert.equal(cloth.sheen, expectLowMed ? 0 : 1, `cloth.sheen at quality=${q}`);
+      assert.equal(cloth.isMeshStandardMaterial, true, `cloth remains lit PBR at quality=${q}`);
+      assert.equal(!!cloth.isMeshPhysicalMaterial, !expectLowMed, `cloth physical shader tier at quality=${q}`);
+      assert.equal(cloth.clearcoat, expectLowMed ? undefined : 1, `cloth.clearcoat at quality=${q}`);
+      assert.equal(cloth.sheen, expectLowMed ? undefined : 1, `cloth.sheen at quality=${q}`);
+      assert.equal(cloth.customProgramCacheKey(), 'iw-cloth4', `cloth cache key at quality=${q}`);
 
       // Hair & squid materials remain untouched
       assert.ok(hair.clearcoat > 0, `hair.clearcoat unchanged at quality=${q}`);

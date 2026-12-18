@@ -1,6 +1,6 @@
 # INKWAVE 実機GPU負荷診断（ブラウザGPUタイマー非対応向け）
 
-**適用:** INKWAVEの設定で「Debug profiler」を明示的にONにした場合のみ。通常プレイ時の画質・動的解像度・通信・当たり判定・描画内容を変更しない。
+**適用:** INKWAVEの設定で「Debug profiler」を明示的にONにした場合、または `?profileRange=1` を指定した場合のみ。通常プレイに診断用GPUクエリは追加しない。
 
 ## なぜGPU msが出ないのか
 
@@ -41,3 +41,16 @@
 - ライブのゲーム処理や射撃・通信をスキップしない。診断操作がなければ新しい固定解像度は使わない。
 - 非同期GPUクエリが後から解決した場合だけ停止済みキャプチャのGPU欄を補完する。CPU欄は取得時点のまま、4MiB等の容量上限は維持する。
 - 自動ログ送信なし。端末実機の計測値は利用者が明示的にコピーした場合のみ共有される。
+
+## 計測モードと整合性仕様（`inkwave-v1`）
+
+- **GPUタイマー計測モード (`gpu.mode` / `gpuMode`)**:
+  - `whole-frame`（既定）: サンプル対象フレームにつき `EXT_disjoint_timer_query_webgl2` クエリを最大1本だけ発行し、シーン～合成の `R.render()` コマンド実行時間を計測する。先に実行された塗りなどは含めず、塗り単体は未選択（`not-selected`）。
+  - `pass-rotate`（`?profileRange=1&gpuMode=pass-rotate`）: 全シーン合成 → Paint（最初のアトラス描画のみ）→ Scene（そのパス中に実行された影を含む）→ Grade（融合時は実際の `Grade+Out` / `Grade+ScreenFX+Out`）→ FXAA の順。各サンプル対象フレームでは選んだ処理だけを最大1クエリで計測する。未実行のパスや塗りのないフレームでは未測定。`Copy trace` に実際のモード名と計測された処理名が残る。
+  - 塗り・シーン・個別パスは1つのWebGLクエリキューと発行上限を共有する。`GPU_DISJOINT_EXT` が立ったら未確定の全種類を破棄する（[Khronos仕様](https://registry.khronos.org/webgl/extensions/EXT_disjoint_timer_query_webgl2/)）。
+  - `gpuStats`（`targetFrames`, `submitted`, `settled`, `droppedPending`, `droppedActive`, `droppedIncomplete`, `disjoint`, `errors`, `pending`）を明示し、`webglcontextlost` 時は `context-lost` へ遷移、`webglcontextrestored` 後に再初期化する。
+- **未対応と0msの区別・指標の分離**:
+  - `longTaskObserver: "unsupported"` 時の `longTasks` / `longTaskMs` は `0` ではなく `null`（HUDは `unsupported` 表示）。
+  - `gpuCommandsMs` はHUDと境界付きキャプチャの両方で全体GPUコマンド時間のみを保持し、画面表示間隔（`frameGapMs`）やパス別ローテーション結果（`gpuPasses`）と混同しない。
+  - `scene.visibleTris`（シーングラフ上の `visible=true` 三角形総数、フラスタムカリング前）と `scene.submittedGlTris`（`renderer.info.render.triangles` 実提出数）を併記。`shadow.on: false` 時は `shadowCasters: 0` とし候補数を `shadowCasterCandidates` に分離。
+  - A/B比較の `observedFPS` は平均フレーム間隔基準 (`1000 / gap.mean`)、中央値基準は `medianFPS` (`1000 / gap.p50`)。`status` が `conditions-differ` または `too-few-frames` の場合は `delta: null` とし、無効な比較値を表示しない。

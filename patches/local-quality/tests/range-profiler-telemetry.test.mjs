@@ -164,18 +164,19 @@ test('hitch tracer snapshot includes accurate scene triangle, shadow, skinned, a
   tracer.dispose();
 });
 
-test('hitch tracer records per-pass GPU breakdown (shadow, scene, post passes, paint) in snapshot and compact report', () => {
+test('hitch tracer supports whole-frame default and 1-query-per-frame pass-rotate GPU breakdown', () => {
   let t = 0, qSeq = 0;
   const queryNanos = new Map();
-  const timings = [18_200_000, 0, 3_200_000, 11_500_000, 2_100_000, 1_400_000]; // frame1 outer total, frame2 pre-shadow scene, shadow, post-shadow scene, Grade+Out, FXAA (ns)
-  let ti = 0;
+  const timings = [18_200_000, 3_200_000, 11_500_000, 2_100_000, 1_400_000]; // whole, paint, scene, Grade+Out, FXAA (1 query/frame)
+  let ti = 0, openQueries = 0, queriesThisFrame = 0;
+  const queriesPerFrame = [];
   const ext = { TIME_ELAPSED_EXT: 0x88bf, GPU_DISJOINT_EXT: 0x8fbb };
   const gl = {
     QUERY_RESULT_AVAILABLE: 0x8867, QUERY_RESULT: 0x8866,
     getExtension(n) { return n === 'EXT_disjoint_timer_query_webgl2' ? ext : null; },
     createQuery() { return { id: ++qSeq }; },
-    beginQuery(_t, q) { this._cur = q; },
-    endQuery() { queryNanos.set(this._cur, timings[ti++] || 0); this._cur = null; },
+    beginQuery(_t, q) { openQueries++; assert.equal(openQueries, 1, 'never nest TIME_ELAPSED_EXT'); queriesThisFrame++; this._cur = q; },
+    endQuery() { openQueries--; queryNanos.set(this._cur, timings[ti++] || 0); this._cur = null; },
     getParameter(p) { return p === ext.GPU_DISJOINT_EXT ? 0 : 0; },
     getQueryParameter(q, p) { return p === gl.QUERY_RESULT_AVAILABLE ? 1 : (queryNanos.get(q) ?? 0); },
     deleteQuery() {},
@@ -185,29 +186,127 @@ test('hitch tracer records per-pass GPU breakdown (shadow, scene, post passes, p
   const grade = { enabled: true, material: { name: 'GradeOutput' }, render() {} };
   const fxaa = { enabled: true, render() {} };
   const composer = { passes: [renderPass, grade, fxaa], renderTarget1: { width: 1359, height: 789, depthBuffer: false }, renderTarget2: { samples: 0 }, render() { for (const p of this.passes) if (p.enabled) p.render(); } };
+  const paint = { scene: {}, rt: {}, _drawQuads() { this.renderer.render(this.scene); } };
+  const world = { paint };
   const game = {
     R: {
-      renderer: { capabilities: { isWebGL2: true }, getContext: () => gl, shadowMap, domElement: { width: 1359, height: 789 }, getPixelRatio: () => 1.2 },
+      renderer: { capabilities: { isWebGL2: true }, getContext: () => gl, render() {}, getRenderTarget: () => paint.rt, shadowMap, domElement: { width: 1359, height: 789 }, getPixelRatio: () => 1.2 },
       composer, renderPass, grade, _gradeOutputMat: grade.material, fxaa, dynScale: 1,
       render() { composer.render(); },
     },
-    _frame() { this.R.render(); },
+    _frame() { world.paint._drawQuads(); this.R.render(); },
   };
-  const tracer = installHitchTracer(game, { env: { __G: {} }, now: () => ++t, gpuEvery: 1 });
+
+  paint.renderer = game.R.renderer;
+
+  // 1) Default whole-frame mode: 1 query/frame, no gpuPasses
+  const wholeTracer = installHitchTracer(game, { env: { __G: world }, now: () => ++t, gpuEvery: 1 });
+  queriesThisFrame = 0;
   game._frame(1 / 60);
-  tracer.record(t, 6, { frameRateHz: 60, phase: 'battle', scale: 1 });
-  game._frame(1 / 60);
-  tracer.record(t, 6, { frameRateHz: 60, phase: 'battle', scale: 1 });
+  wholeTracer.record(t, 6, { frameRateHz: 60, phase: 'battle', scale: 1 });
+  assert.equal(queriesThisFrame, 1);
+  assert.equal(wholeTracer.snapshot().gpuMode, 'whole-frame');
+  assert.equal(wholeTracer.snapshot().gpuP95Ms, 18.2);
+  assert.equal(wholeTracer.snapshot().gpuPasses, undefined);
+  wholeTracer.dispose();
+
+  // 2) pass-rotate mode: 1 query/frame rotating whole -> paint -> scene -> Grade+Out -> FXAA
+  ti = 0;
+  const tracer = installHitchTracer(game, { env: { __G: world }, now: () => ++t, gpuEvery: 1, gpuMode: 'pass-rotate' });
+  for (let i = 0; i < 5; i++) {
+    queriesThisFrame = 0;
+    shadowMap.needsUpdate = true;
+    game._frame(1 / 60);
+    tracer.record(t, 6, { frameRateHz: 60, phase: 'battle', scale: 1 });
+    queriesPerFrame.push(queriesThisFrame);
+  }
+  assert.deepEqual(queriesPerFrame, [1, 1, 1, 1, 1], 'pass-rotate issues strictly 1 query per sampled frame');
   const snap = tracer.snapshot();
+  assert.equal(snap.gpuMode, 'pass-rotate');
   assert.equal(snap.gpuP95Ms, 18.2);
-  assert.equal(snap.gpuPasses.shadow.mean, 3.2);
+  assert.equal(snap.gpuPasses.paint.mean, 3.2);
   assert.equal(snap.gpuPasses.scene.mean, 11.5);
   assert.equal(snap.gpuPasses['Grade+Out'].mean, 2.1);
   assert.equal(snap.gpuPasses.FXAA.mean, 1.4);
   const compact = JSON.parse(buildCompactProfilerReport(snap));
-  assert.equal(compact.gpu.passes.shadow.p95, 3.2);
+  assert.equal(compact.gpu.mode, 'pass-rotate');
+  assert.equal(compact.gpu.passes.paint.p95, 3.2);
   assert.equal(compact.gpu.passes.scene.p95, 11.5);
   assert.equal(compact.gpu.passes['Grade+Out'].p95, 2.1);
   assert.equal(compact.gpu.passes.FXAA.p95, 1.4);
   tracer.dispose();
+});
+
+test('Wave 2: inspectScene splits multi-material groups, resolves character LOD hierarchy, separates shadow candidates when off, and reports submittedGlTris', () => {
+  let t = 0;
+  // Multi-material mesh with geometry.groups
+  const multiMesh = {
+    isMesh: true, visible: true, castShadow: true, name: 'Building',
+    geometry: {
+      index: { count: 900 },
+      groups: [
+        { start: 0, count: 300, materialIndex: 0 },
+        { start: 300, count: 600, materialIndex: 1 },
+      ],
+    },
+    material: [{ name: 'WallMat' }, { name: 'GlassMat' }],
+  };
+  // Character with ancestor-tagged headgear (:far) and untagged weapon mesh (falls back to actor.character.lodTier='game')
+  const headgearChild = {
+    isMesh: true, visible: true, castShadow: true, name: 'cap_mesh',
+    geometry: { index: { count: 600 } }, material: { name: 'CapMat' },
+  };
+  const headgearGroup = { visible: true, name: 'headgear:cap:far', children: [headgearChild] };
+  headgearChild.parent = headgearGroup;
+  const weaponChild = {
+    isMesh: true, visible: true, castShadow: false, name: 'slosher_body',
+    geometry: { index: { count: 900 } }, material: { name: 'WeaponMat' },
+  };
+  const charRoot = { visible: true, name: 'squidkid:P1', children: [headgearGroup, weaponChild] };
+  headgearGroup.parent = charRoot;
+  weaponChild.parent = charRoot;
+
+  const scene = { isScene: true, visible: true, children: [multiMesh, charRoot] };
+  const game = {
+    R: {
+      scene,
+      renderer: {
+        shadowMap: { enabled: false, autoUpdate: false },
+        info: { render: { calls: 12, triangles: 640 }, memory: { geometries: 3, textures: 2 } },
+      },
+      render() {},
+    },
+    _frame() { this.R.render(); },
+  };
+  const env = {
+    __G: {
+      scene,
+      match: { actors: [{ character: { root: charRoot, lodTier: 'game' } }] },
+    },
+  };
+  const tracer = installHitchTracer(game, { env, now: () => ++t });
+  try {
+    game._frame(1 / 60);
+    tracer.record(t, 4, { frameRateHz: 60 });
+    const sc = tracer.snapshot().scene;
+    assert.equal(sc.visibleTris, 300 + 200 + 300);
+    assert.equal(sc.sceneGraphVisibleTris, 800);
+    assert.equal(sc.submittedGlTris, 640);
+    assert.equal(sc.submittedGlCalls, 12);
+    // Multi-material split
+    assert.deepEqual(sc.byMat.WallMat, { n: 1, tris: 100 });
+    assert.deepEqual(sc.byMat.GlassMat, { n: 1, tris: 200 });
+    // Shadow OFF -> active shadowCasters is 0, candidates preserved
+    assert.equal(sc.shadowMapEnabled, false);
+    assert.equal(sc.shadowCasters, 0);
+    assert.equal(sc.shadowTris, 0);
+    assert.equal(sc.shadowCasterCandidates, 2);
+    assert.equal(sc.shadowCandidateTris, 500);
+    // Character LOD: headgear resolved via ancestor ':far', weapon via actor.lodTier 'game' + tracked in charsUntagged
+    assert.deepEqual(sc.chars.far, { n: 1, tris: 200 });
+    assert.deepEqual(sc.chars.game, { n: 1, tris: 300 });
+    assert.deepEqual(sc.charsUntagged, { n: 1, tris: 300 });
+  } finally {
+    tracer.dispose();
+  }
 });

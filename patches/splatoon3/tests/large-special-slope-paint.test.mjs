@@ -108,5 +108,11 @@ test('locked missiles preserve aim height when both ground probes miss',async()=
  // regression while observing the complete volley rather than an instant burst.
  for(let i=0;i<36;i++)actor._updateSpecial(1/60);
  const missiles=f.G.projectiles.list.filter(p=>p.s3AllSpecial==='tentaMissiles');assert.equal(missiles.length,10);
- for(const p of missiles){assert.equal(p.s3TentaTarget.y,1.05,'ray probe offset must not mutate its output');assert.equal(p.s3TentaTarget.z,28);}
+ for(const [i,p] of missiles.entries()){
+  assert.equal(p.s3TentaTarget.y,1.05,'both missed ground probes preserve the locked target height');
+  assert.equal(p.s3TentaTarget.x,p.s3TentaOffsetX,'scatter preserves the locked target X origin');
+  assert.equal(p.s3TentaTarget.z,28+p.s3TentaOffsetZ,'scatter preserves the locked target Z origin');
+  if(i===0)assert.deepEqual(Array.from(p.s3TentaTarget.toArray()),[0,1.05,28],'the first missile retains the exact unscattered aim point');
+  else assert.ok(Math.hypot(p.s3TentaOffsetX,p.s3TentaOffsetZ)>=2.5&&Math.hypot(p.s3TentaOffsetX,p.s3TentaOffsetZ)<=3.5,'subsequent missiles retain the source ring');
+ }
 });

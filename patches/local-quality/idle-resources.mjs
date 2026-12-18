@@ -6,6 +6,11 @@ const LIVE_WORLD = Object.freeze({ paused: false, draw: true });
 const PAUSED_UNCHANGED = Object.freeze({ paused: true, draw: false });
 const PAUSED_TOUCH_SUSPENDED = Object.freeze({ paused: true, draw: false, suspendWorld: true });
 const BACKDROP_SETTINGS = Object.freeze(['quality','shadows','bloom','fov','colorblind','timeOfDay']);
+const CLEAR_COLOR_SCRATCH = {
+  isColor: true, r: 0, g: 0, b: 0,
+  copy(c) { this.r = c.r; this.g = c.g; this.b = c.b; return this; },
+  setRGB(r, g, b) { this.r = r; this.g = g; this.b = b; return this; },
+};
 
 export function idleAttractMenuBudget(game, G) {
   const mobile = game?.mobile ?? G?.mobile ?? {};
@@ -26,13 +31,13 @@ export function clearResultsCanvasBackdrop(renderer) {
   const prevFace = renderer.getActiveCubeFace?.() ?? 0;
   const prevMip = renderer.getActiveMipmapLevel?.() ?? 0;
   const prevAlpha = renderer.getClearAlpha?.();
-  const prevColor = renderer.getClearColor
-    ? renderer.getClearColor({
-      isColor: true, r: 0, g: 0, b: 0,
-      copy(c) { this.r = c.r; this.g = c.g; this.b = c.b; return this; },
-      setRGB(r, g, b) { this.r = r; this.g = g; this.b = b; return this; },
-    })
-    : null;
+  let prevColor = null;
+  if (renderer.getClearColor) {
+    CLEAR_COLOR_SCRATCH.r = 0;
+    CLEAR_COLOR_SCRATCH.g = 0;
+    CLEAR_COLOR_SCRATCH.b = 0;
+    prevColor = renderer.getClearColor(CLEAR_COLOR_SCRATCH);
+  }
   try {
     if (prevTarget) renderer.setRenderTarget?.(null);
     renderer.setClearColor?.(0x12101e, 1);

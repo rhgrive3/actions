@@ -5,7 +5,7 @@ const {Character}=await load('src/game/character.js');const {G}=await load('src/
 const {randomStyle:originalRandomStyle}=await import(new URL('../../../inkwave-public/src/game/character-style.js',import.meta.url));
 const {adaptHeadgear}=await import('../headgear-adapter.mjs');
 const state={form:'kid',grounded:true,speed:0,localMove:{x:0,z:0},firing:false,charge:0,ink:1,hp:1,vy:0};
-const make=(hat)=>{G.settings={quality:'high'};const c=new Character({name:'headgear-lifecycle',sourceMotion:false,isLocal:true,style:{hat,hair:0,skin:2,outfit:0,eyes:0}});c.onEvent=null;return c;};
+const make=(hat,quality='high')=>{G.settings={quality};const c=new Character({name:'headgear-lifecycle',sourceMotion:false,isLocal:true,style:{hat,hair:0,skin:2,outfit:0,eyes:0}});c.onEvent=null;return c;};
 function group(c){const s=headgearState(c);return s.groups.find(g=>g.lod===s.active).group;}
 function visible(c){return headgearState(c).groups.filter(x=>x.group.visible).length;}
 test('persisted headgear IDs remain stable and original random pool does not expand',()=>{assert.equal(HATS.length,12);for(let hat=0;hat<12;hat++)assert.equal(resolveStyle(JSON.parse(JSON.stringify({hat}))).hat,hat);for(let i=0;i<1000;i++){let seed=i+1;const st=randomStyle(()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296));seed=i+1;const old=originalRandomStyle(()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296));assert.deepEqual(st,old);assert(st.hat>=0&&st.hat<=3);}});
@@ -23,6 +23,36 @@ for(const hat of [4,5,6,7,8,9,10,11])test('headgear '+hat+' owns LOD/quality/col
  c.setVisible(false);assert.equal(c.root.visible,false);c.setVisible(true);assert.equal(c.root.visible,true);
  const all=headgearState(c).groups.map(x=>x.group),resources=new Set();for(const g of all)g.traverse(o=>{if(o.geometry)resources.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:o.material?[o.material]:[]){resources.add(m);for(const v of Object.values(m))if(v?.isTexture)resources.add(v);}});const events=new Map();for(const x of resources)x.addEventListener('dispose',()=>events.set(x,(events.get(x)||0)+1));
  c.dispose();c.dispose();assert.equal(headgearState(c),null);assert(all.every(g=>!g.parent));assert.equal(events.size,resources.size);for(const n of events.values())assert.equal(n,1);
+});
+// A quality switch must rebuild the shader tier on an existing character,
+// without relying on a new character stamping the last body material quality.
+for(const [hat, coatedMeshes] of [[8,['ivory-and-flat-goldfish-art','gold-rim']],[9,['gold']]])for(const [from,to] of [['medium','high'],['high','medium']])
+ test('headgear '+hat+' '+from+' -> '+to+' uses live settings for all LOD materials',()=>{
+ const c=make(hat,from), oldGlobal=globalThis.__inkwaveQuality;
+ const check=(groups,q)=>{
+  const coat=q==='high';
+  assert.equal(groups.length,3);
+  for(const {lod,group:g} of groups){
+   let coated=0;
+   g.traverse(o=>{
+    if(!coatedMeshes.includes(o.name))return;
+    coated++;assert(o.material?.isMeshStandardMaterial);
+    assert.equal(Boolean(o.material.isMeshPhysicalMaterial),coat,`hat ${hat} ${lod} quality ${q}`);
+    if(coat)assert(o.material.clearcoat>0);
+   });
+   assert.equal(coated,coatedMeshes.length,'all quality-specialized slots must be inspected');
+  }
+ };
+ try{
+  c.setLod('game');c._updateLod(0);warmHeadgear(c);
+  assert.equal(oldGlobal,from,'Character construction stamps this first quality');
+  const before=headgearState(c).groups;check(before,from);
+  G.settings.quality=to;c._updateLod(0);warmHeadgear(c);
+  assert.equal(globalThis.__inkwaveQuality,from,'LOD rebuild does not reconstruct the body materials');
+  const after=headgearState(c);assert(after.signature.endsWith(':'+to));
+  assert(before.every(({group:g})=>g.parent===null),'all old LOD owners detached');
+  assert.equal(visible(c),1);check(after.groups,to);
+ }finally{c.dispose();}
 });
 test('ten gear replacements release all owned attachments without touching shared body geometry',()=>{for(let i=0;i<10;i++){const c=make(4+i%8),body=c.meshes.skin.geometry;let disposed=false;body.addEventListener('dispose',()=>disposed=true);warmHeadgear(c);const all=headgearState(c).groups.map(x=>x.group);c.dispose();assert.equal(headgearState(c),null);assert(all.every(g=>!g.parent));assert.equal(disposed,false);}});
 

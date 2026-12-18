@@ -282,3 +282,89 @@ test('touch showcase showResults uses game LOD, disables overlay MSAA, and paces
   assert.match(code,/const samples = locker \? 4 : \(\(G\.game\?\.mobile \?\? G\.mobile\)\?\.touch \? 0 : \(\(G\.post\?\.q\?\.msaa \?\? 4\) > 0 \? 4 : 0\)\);/);
   assert.match(code,/if \(om === 'results' && _st\) \{\s*const n = this\._iwResultsShadowN \|\| 0;\s*this\._iwResultsShadowN = n \+ 1;\s*r\.shadowMap\.needsUpdate = n === 0 \|\| \(n & 1\) === 0 \|\| !!this\.key\?\.shadow\?\.needsUpdate;\s*\} else r\.shadowMap\.needsUpdate = true;/);
 });
+
+test('_dynRes invalidates in-flight _resolutionTrial on offline pause to prevent post-resume pumping',()=>{
+  const code=source('src/main.js');
+  const start=code.indexOf('  _dynRes(dt) {');
+  const end=code.indexOf('\n  }\n',start);
+  assert.ok(start>0&&end>start,'_dynRes method must be present in composed main.js');
+  const body=code.slice(start+'  _dynRes(dt) {'.length,end);
+  const run=new Function('G','document','dynamicResolutionBudget','dt',body);
+  const budget=()=>({overloadFrameSeconds:1/50,headroomFrameSeconds:1/58});
+  const scaleCalls=[];
+  const game={
+    match:{paused:true,attract:false,state:'playing'},
+    settings:{quality:'high',frameRate:'60'},
+    mobile:{touch:false},
+    R:{dynScale:0.875,setDynamicScale(v){scaleCalls.push(v);this.dynScale=v;}},
+    _nativeSlowFrames:{count:2},
+    _iwWorkAcc:0.5,
+    _iwWorkN:20,
+    _dyn:{
+      acc:1.2,n:40,t:1.2,good:0,cooldown:0,failures:0,probe:false,
+      match:null,quality:'high',
+      _resolutionTrial:{avg:1/30,scale:1.0},
+      _trialOriginScale:1.0,
+      _trialOriginAvg:1/30,
+      _trialSteps:1,
+      _noGainWindows:0,
+      _noGainCount:0,
+    },
+  };
+  const G={netm:null,level:{native:false}};
+  const tick=()=>run.call(game,G,{hidden:false},budget,1/60);
+  Object.assign(game._dyn,{match:game.match,_renderer:game.R,_level:G.level,
+    _cap:60,_frameRate:'60',_dts:[1/30]});
+  const trial=game._dyn._resolutionTrial;
+  trial.activeScale=.875;
+  tick();
+  assert.equal(trial.invalid,true);
+  assert.equal(game._nativeSlowFrames,null);
+  assert.deepEqual(scaleCalls,[],'no resize while paused');
+  game.match.paused=false;
+  tick();
+  assert.deepEqual(scaleCalls,[1],'restore rejected trial on resume');
+  assert.equal(game._dyn._resolutionTrial,null);
+  assert.equal(game._dyn.n,1);
+  assert.equal(game._dyn._dts.length,1);
+  assert.equal(game._iwWorkN,0);
+  for(let i=0;i<244;i++)tick();
+  assert.deepEqual(scaleCalls,[1]);
+  G.netm={};
+  game.match.paused=true;
+  const onlineTrial={avg:1/30,scale:1,activeScale:1,lastFrameMs:performance.now()};
+  game._dyn._resolutionTrial=onlineTrial;
+  tick();
+  assert.strictEqual(game._dyn._resolutionTrial,onlineTrial);
+  assert.ok(!onlineTrial.invalid);
+});
+
+test('clearResultsCanvasBackdrop reuses a module-scope scratch color object without per-frame allocation',()=>{
+  const seenTargets=[];
+  let activeColor={r:0.1,g:0.2,b:0.3}, activeAlpha=0.75;
+  const renderer={
+    getContext:()=>({isContextLost:()=>false}),
+    getRenderTarget:()=>null,
+    getActiveCubeFace:()=>0,
+    getActiveMipmapLevel:()=>0,
+    getClearAlpha:()=>activeAlpha,
+    getClearColor(out){
+      seenTargets.push(out);
+      out.copy(activeColor);
+      return out;
+    },
+    setClearColor(c,a){
+      if(typeof c!=='number')activeColor={r:c.r,g:c.g,b:c.b};
+      activeAlpha=a;
+    },
+    clear(){},
+  };
+  clearResultsCanvasBackdrop(renderer);
+  activeColor={r:0.8,g:0.6,b:0.4};
+  activeAlpha=0.25;
+  clearResultsCanvasBackdrop(renderer);
+  assert.equal(seenTargets.length,2);
+  assert.strictEqual(seenTargets[0],seenTargets[1],'must reuse the same scratch object across calls');
+  assert.deepEqual(activeColor,{r:0.8,g:0.6,b:0.4},'must accurately restore latest clear color');
+  assert.equal(activeAlpha,0.25,'must accurately restore latest clear alpha');
+});

@@ -673,9 +673,9 @@ export function damageBigBubblerFromInkVac(dome, attacker, amount, point = dome?
 }
 
 export function damageBigBubblerFromArea(attacker, center, radius, damage, cause, opts = {}) {
+  if (!domes.length && !remoteDomes.length) return 0;
   if (!api || !attacker || attacker.remote || !attacker.alive || !Number.isInteger(attacker.team) ||
       !center?.isVector3 || !(radius >= 0) || !(damage > 0) || typeof cause !== 'string' || !cause) return 0;
-  if (!domes.length && !remoteDomes.length) return 0;
   const weakPointOnly = !!opts?.weakPointOnly;
   const seen = opts?.seen instanceof Set ? opts.seen : null;
   const innerRadius = Number.isFinite(opts?.innerRadius) && opts.innerRadius > 0 ? opts.innerRadius : 0;
@@ -699,8 +699,10 @@ export function damageBigBubblerFromArea(attacker, center, radius, damage, cause
     return d;
   };
   let applied = 0;
-  for (const pool of [domes, remoteDomes]) {
-    for (const dome of [...pool]) {
+  for (let pIdx = 0; pIdx < 2; pIdx++) {
+    const pool = pIdx === 0 ? domes : remoteDomes;
+    for (let i = 0; i < pool.length; i++) {
+      const dome = pool[i];
       if (!dome || dome.dead || dome.team === attacker.team) continue;
       if (seen && seen.has(dome)) continue;
       const dBase = inArea(dome.pos.x, dome.pos.y + fieldR, dome.pos.z, fieldR);
@@ -738,8 +740,10 @@ export function damageBigBubblerFromArea(attacker, center, radius, damage, cause
         if (shooter !== null) { payload.shooter = shooter; payload.shooterTeam = attacker.team; }
         if (domeOwner !== null) payload.domeOwner = domeOwner;
         api.emit?.('kit:bubbler:damage-proposal', { ...payload, actor: attacker });
+        if (pool[i] !== dome) i--;
       } else {
         applied += damageDome(dome, target, amount, 'shot', cause);
+        if (pool[i] !== dome) i--;
       }
     }
   }

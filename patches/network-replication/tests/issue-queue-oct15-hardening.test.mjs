@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { fixture as networkFixture } from './robustness-fixture.mjs';
 import { fixture as sourceFixture } from '../../splatoon3/tests/source-fixture.mjs';
+import { visibleBlobBuckets, visibleBlobCount } from '../../splatoon3/tests/visible-projectile-blobs.mjs';
 import {
   validNetworkBombBirth, validNetworkProjectileCosmetics,
   allowGhostBombBirth, ghostBombActorAllowance, REMOTE_GHOST_STORM_RESERVE,
@@ -105,32 +106,57 @@ test('real composed _draw cannot hide local shot or upload NaN from toxic remote
     p.pos.set(0,1,35);p.start.set(0,1,0);p.prev.copy(p.pos);p.vel.set(0,0,25);
     return p;
   };
-  const localShot=make(local,false);
-  P.list.push(localShot);
-  P._draw(); const baseline=P.blobs.count;
-  assert.ok(baseline>0,'local round must normally render');
+  const localShot=make(local,false); // Far, naturally in the low bucket.
+  const localNear=make(local,false,0);
+  Object.assign(localNear,{type:'blast',size:.18,vis:.18});
+  localNear.pos.z=3;localNear.prev.copy(localNear.pos);
+  P.list.push(localShot,localNear);
+  const color=new f.THREE.Color();
+  const colorMatches=(mesh,wanted)=>{
+    for(let i=0;i<mesh.count;i++){
+      mesh.getColorAt(i,color);
+      if(Math.abs(color.r-wanted.r)<.0001 && Math.abs(color.g-wanted.g)<.0001 && Math.abs(color.b-wanted.b)<.0001)return true;
+    }
+    return false;
+  };
+  const assertFinite=()=>{
+    for(const [lod,mesh] of visibleBlobBuckets(P)){
+      const mats=mesh.instanceMatrix.array.subarray(0,mesh.count*16);
+      assert.ok(mats.every(Number.isFinite),`every active ${lod} instance matrix remains finite`);
+    }
+  };
+  const assertOnlyLocal=()=>{
+    const buckets=visibleBlobBuckets(P);
+    assert.deepEqual(buckets.map(([lod])=>lod),['high','low'],'local visible controls exercise both LODs');
+    for(const [lod,mesh] of buckets){
+      assert.ok(colorMatches(mesh,local.color),`local round remains in the ${lod} bucket`);
+      assert.ok(!colorMatches(mesh,remote.color),`rejected remote input contributes no ${lod} geometry`);
+    }
+    assertFinite();
+  };
+  P._draw(); const baseline=visibleBlobCount(P);
+  assertOnlyLocal();
   P.list.unshift(make(remote,true,1000,-1000000));
   P._draw();
-  assert.equal(P.blobs.count,baseline,'direct poisoned renderer input must not displace the local shot');
+  assert.equal(visibleBlobCount(P),baseline,'direct poisoned renderer input must not displace the local shot');
+  assertOnlyLocal();
   P.list.shift();
   const tail=make(remote,true,0,501);tail.vis=8;P.list.unshift(tail);P._draw();
-  assert.equal(P.blobs.count,baseline,'oversized effective tail cannot displace the local shot');
+  assert.equal(visibleBlobCount(P),baseline,'oversized effective tail cannot displace the local shot');
+  assertOnlyLocal();
   tail.vis=.001;tail.tail0=4001;P._draw();
-  assert.equal(P.blobs.count,baseline+1,'bounded tiny-width source ratio remains drawable');
-  assert.ok(P.blobs.instanceMatrix.array.slice(0,P.blobs.count*16).every(Number.isFinite));
+  assert.equal(visibleBlobCount(P),baseline+1,'bounded tiny-width source ratio remains drawable');
+  assert.ok(visibleBlobBuckets(P).some(([,mesh])=>colorMatches(mesh,remote.color)),'valid remote control visibly contributes geometry');
+  assertFinite();
   P.list.shift();
   for(let i=0;i<350;i++)P.list.unshift(make(remote,true,4,.8));
   P._draw();
-  assert.ok(P.blobs.count<=700,'native budget remains finite');
-  const color=new f.THREE.Color();
-  let localVisible=false;
-  for(let i=0;i<P.blobs.count;i++){
-    P.blobs.getColorAt(i,color);
-    if(Math.abs(color.r-local.color.r)<.0001 && Math.abs(color.g-local.color.g)<.0001 && Math.abs(color.b-local.color.b)<.0001)localVisible=true;
+  assert.ok(visibleBlobCount(P)<=700,'both LOD buckets share the finite native budget');
+  for(const [lod,mesh] of visibleBlobBuckets(P)){
+    assert.ok(colorMatches(mesh,local.color),`remote floods must reserve local ink rendering headroom for ${lod}`);
   }
-  assert.equal(localVisible,true,'remote floods must reserve local ink rendering headroom');
-  const mats=P.blobs.instanceMatrix.array.slice(0,P.blobs.count*16);
-  assert.ok(mats.every(Number.isFinite),'every active instance matrix remains finite');
+  assert.deepEqual(visibleBlobBuckets(P).map(([lod])=>lod),['high','low'],'both local LOD controls survive the flood');
+  assertFinite();
   P.clear();
 });
 

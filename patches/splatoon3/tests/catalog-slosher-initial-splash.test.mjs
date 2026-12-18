@@ -1,3 +1,4 @@
+import {visibleBlobCount,blobAtPosition} from './visible-projectile-blobs.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture} from './source-fixture.mjs';
@@ -68,9 +69,10 @@ for(const c of cases) {
         assert.ok(p.catalog.travel>before&&p.age>age&&p.pos.distanceTo(from)>0);
         assert.equal(d.drawRadius,c.draw);assert.equal(d.sourceActor,c.actor);
         assert.equal(d.radius,c.width);assert.equal(d.spec.depthScaleMax,c.depth);
-        system._s3SplashDrops=[];system._draw();const without=system.blobs.count;
+        system._s3SplashDrops=[];system._draw();const without=visibleBlobCount(system);
         system._s3SplashDrops=drops;system._draw();
-        assert.equal(system.blobs.count,without+drops.length,'each positive-radius falling splash retains its airborne instance');
+        assert.equal(visibleBlobCount(system),without+drops.length,'each positive-radius falling splash retains its airborne instance');
+        for(const d of drops)assert.ok(blobAtPosition(system,d.pos,1e-5),'falling splash is drawn at its simulated center');
         trace.push([p.age,d.releaseX,d.spawnY,d.releaseZ,d.drawRadius,d.radius,d.spec.depthScaleMax]);
       });
       assert.equal(trace.length,1,'first source slot released');

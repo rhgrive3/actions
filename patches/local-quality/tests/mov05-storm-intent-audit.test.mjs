@@ -76,10 +76,16 @@ async function release(useFresh){
   f.G.projectiles.throwStorm=actor=>calls.push(actor===a?'a':'other');
   a.specialActive.subWasDown=true; a.specialActive.subArmed=true;
   a.intent.sub=false;a.intent.fire=true;a.intent.special=true;a.intent.jumpPressed=true;
-  a.update(1/60);b.update(1/60);
-  return {calls, phase:a.specialActive?.phase, aForm:a.form,bForm:b.form, prev:[a._prevIntent.fire,a._prevIntent.sub,a._prevIntent.special]};
+  const startup=[];
+  for(let frame=1;frame<=13;frame++){
+    a.update(1/60);b.update(1/60);
+    startup.push([a.specialActive?.phase,calls.length]);
+  }
+  return {calls, startup, phase:a.specialActive?.phase, aForm:a.form,bForm:b.form, prev:[a._prevIntent.fire,a._prevIntent.sub,a._prevIntent.special]};
 }
 test('MOV-05 keeps Storm release and separate actor early-return ownership',async()=>{
   const base=await release(true),opt=await release(false);
-  assert.deepEqual(opt,base);assert.deepEqual(base.calls,['a']);assert.equal(base.phase,'throw');assert.deepEqual(base.prev,[false,false,false]);
+  assert.deepEqual(opt,base);
+  assert.deepEqual(base.startup,Array.from({length:13},(_,i)=>i<12?['hold',0]:['throw',1]));
+  assert.deepEqual(base.calls,['a']);assert.equal(base.phase,'throw');assert.deepEqual(base.prev,[false,false,false]);
 });

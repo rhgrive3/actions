@@ -114,7 +114,7 @@ try {
         assert.equal(firstRow, '_layout', 'Layout editing must be the first touch setting');
         await page.locator('.iw-row').first().tap();
         assert(await page.evaluate(() => mobile.editing));
-        const expectedControls = ['fire', 'jump', 'stick', 'squid', 'sub', 'special', 'map', ...(built ? ['cameraReset'] : []), 'gyro', 'pause'];
+        const expectedControls = ['fire', ...(built ? ['brushFire'] : []), 'jump', 'stick', 'squid', 'sub', 'special', 'map', ...(built ? ['cameraReset'] : []), 'gyro', 'pause'];
         assert.deepEqual(await page.locator('.iwm-layout-control option').evaluateAll(options => options.map(option => option.value)), expectedControls);
         entry.checks.push('settings-entry-and-exact-control-registry');
         // Check the real production select, not a replacement widget. Native

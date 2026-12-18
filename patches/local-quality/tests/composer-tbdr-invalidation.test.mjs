@@ -381,3 +381,42 @@ test('U9 resource-adapter wires prepareReflection after _syncGradeOutputFusion a
   const targetOnly = adaptComposerTarget('src/core/renderer.js', rawRenderer, once);
   assert.equal(revertComposerTarget(targetOnly), rawRenderer);
 });
+
+test('PP-02: ScreenFX fused materials use THREE.NoBlending and INLINE_GRADE_GLSL guards idle uniforms', async () => {
+  const { setupGradeOutputFusion, disposeGradeOutputFusion } = await loadGradeOutputFusion();
+  const screenFxSrc = fs.readFileSync(path.join(UPSTREAM, 'src/fx/screenfx.js'), 'utf8');
+  const screenFxFrag = screenFxSrc.match(/const FRAG = \/\* glsl \*\/`([\s\S]*?)`;/)?.[1];
+  assert.ok(screenFxFrag, 'read production ScreenFX fragment shader');
+
+  const gradeUniforms = {
+    tDiffuse: { value: null },
+    uSat: { value: 1.08 }, uVib: { value: 0.12 }, uContrast: { value: 1.07 },
+    uShadowTint: { value: new THREE.Vector3(0.975, 0.99, 1.035) },
+    uHighTint: { value: new THREE.Vector3(1.025, 1.0, 0.972) },
+    uLift: { value: 0 }, uExposure: { value: 1.0 }, uVignette: { value: 0.22 },
+    uHurt: { value: 0 }, uFlash: { value: 0 }, uAspect: { value: 1.6 },
+  };
+  const owner = {
+    renderer: { outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 1.0 },
+    grade: { enabled: true, uniforms: gradeUniforms, material: { uniforms: gradeUniforms, fragmentShader: 'void main(){ vec4 c = vec4(1.0); gl_FragColor = c; }', dispose() {} } },
+    extraPass: {
+      enabled: true,
+      uniforms: { uSpeed: { value: 0 }, uBlast: { value: 0 }, uChroma: { value: 0 }, uLensOn: { value: 0 }, uFlood: { value: { w: 0 } } },
+      material: { fragmentShader: screenFxFrag, defines: { TAPS: 4 }, dispose() {} },
+    },
+    outputPass: { enabled: true },
+    fxaa: { enabled: true, material: { depthTest: true, depthWrite: true, blending: THREE.NormalBlending, defines: {} } },
+  };
+
+  assert.equal(setupGradeOutputFusion(owner), true);
+  assert.equal(owner._extraOutputMat.blending, THREE.NoBlending);
+  assert.equal(owner._extraGradeOutputMat.blending, THREE.NoBlending);
+
+  const frag = owner._extraGradeOutputMat.fragmentShader;
+  assert.ok(frag.includes('if (gExposure != 1.0)'), 'guards gExposure');
+  assert.ok(frag.includes('if (gContrast != 1.0)'), 'guards gContrast');
+  assert.ok(frag.includes('if (gHurt > 0.0)'), 'guards gHurt');
+  assert.ok(frag.includes('if (gFlash != 0.0)'), 'guards gFlash');
+
+  disposeGradeOutputFusion(owner);
+});
