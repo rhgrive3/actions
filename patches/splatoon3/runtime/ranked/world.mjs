@@ -670,14 +670,14 @@ export class RankedWorld {
     }
   }
 
-  isTowerSurfaceBlock(blockId) {
-    return Number.isInteger(blockId) && blockId >= 0
-      && (blockId === this.towerBlockId || (this.towerGrateBlockIds?.includes(blockId) ?? false));
-  }
-
   _riderOnBlock(actor) {
     if (actor?.grounded !== true || actor?.ground?.hit !== true) return false;
     return this.isTowerSurfaceBlock(actor.ground.block);
+  }
+
+  isTowerSurfaceBlock(blockId) {
+    return Number.isInteger(blockId) && blockId >= 0
+      && (blockId === this.towerBlockId || (this.towerGrateBlockIds?.includes(blockId) ?? false));
   }
 
   _inTowerVolume(actor, allowAir = false) {
