@@ -322,10 +322,11 @@ test('the Ink Vac burst covers the blast radius the shot actually carries (6..11
   for (const [charge, radius] of [[0, 6], [1, 11]]) {
     const a = caster(f, G, 'inkVac');
     G.paint = { sample: () => 1, splat: () => 0 };
+    G.physics.segment = (from, to, h) => { h.hit = from.y >= 0 && to.y < 0; if (h.hit) { h.point.copy(from).lerp(to, from.y / (from.y - to.y)); h.normal.set(0, 1, 0); } return h; };
     const p = G.projectiles.fireInkVacExhale(a, { charge });
     assert.equal(p.radius, radius);
     let widest = 0;
-    for (let k = 0; k < 120; k++) {
+    for (let k = 0; k < 240; k++) {
       G.projectiles.update(1 / 60); G.time += 1 / 60; fx.update(1 / 60, G.camera);
       for (const r of d.kit.shells.recs) if (!r.dead) widest = Math.max(widest, r.v[4]);
     }

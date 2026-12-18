@@ -217,7 +217,7 @@ test('#912 composed main/Super Jump Slam uses source damage endpoints independen
     owner._slamImpact(SPECIALS.slam);
     const damage = victim => hits.find(h => h.victim === victim)?.damage;
     assert.equal(damage(near), 220);
-    assert.ok(Math.abs(damage(mid) - 140) < 1e-8, 'between 6.4 and 9.6 damage interpolates linearly');
+    assert.equal(damage(mid), 60, 'between 6.4 and 9.6 damage uses stepped 220/60 outer band');
     assert.ok(Math.abs(damage(far) - 60) < 1e-8);
     assert.equal(damage(outside), undefined);
     assert.ok(hits.every(h => h.attacker === owner && h.cause === 'slam'));
@@ -286,4 +286,67 @@ test('#912 actual late body collision cannot duplicate or postpone fist hit', ()
   assert.equal(a.mainImpacts,1);
   for (let i=0;i<40;i++) a.update(1/60);
   assert.equal(w.hits.length,2,'late body landing cannot schedule another pair');
+});
+
+test('v11.3.0 parity: legacy _slamImpact applies SPU radius/paint scaling and 10.0 WU hex-cluster paint', async () => {
+  const f = await getBoot();
+  const { G, SPECIALS } = f;
+  const prev = G.actors;
+  G.actors = [];
+  const owner = f.make();
+  owner.s3 ||= {};
+  owner.s3.abilityPoints = { specialPower: 57 }; // 1.1x damage reach, 12.0 WU paint radius
+  const nearSpu = f.make({ team: 1, pos: [7.0, 0, 0] });     // <= 6.4 * 1.1 = 7.04 -> 220
+  const farSpu = f.make({ team: 1, pos: [10.5, 0, 0] });     // <= 9.6 * 1.1 = 10.56 -> 60
+  const outsideSpu = f.make({ team: 1, pos: [10.6, 0, 0] }); // > 10.56 -> no hit
+  const hits = [], splats = [];
+  const origHit = G.projectiles.applyHit, origLos = G.physics.los, origSplat = G.paint.splat;
+  G.projectiles.applyHit = (attacker, victim, damage, cause) => hits.push({ attacker, victim, damage, cause });
+  G.physics.los = () => true;
+  G.paint.splat = (pos, r) => { splats.push({ x: pos.x, z: pos.z, r }); return 1; };
+  try {
+    owner._slamImpact(SPECIALS.slam);
+    const dmg = v => hits.find(h => h.victim === v)?.damage;
+    assert.equal(dmg(nearSpu), 220, '57 AP SPU scales near lethal radius to 7.04 WU');
+    assert.equal(dmg(farSpu), 60, '57 AP SPU scales outer radius to 10.56 WU with stepped 60 damage');
+    assert.equal(dmg(outsideSpu), undefined);
+    const maxStampDist = Math.max(...splats.map(s => Math.hypot(s.x - owner.pos.x, s.z - owner.pos.z)));
+    assert.ok(splats.length >= 19, `hex-cluster paint emits full stamp set (got ${splats.length})`);
+    assert.ok(maxStampDist > 8.5 && maxStampDist <= 12.01, `57 AP SPU hex-cluster reaches up to 12.0 WU (got ${maxStampDist.toFixed(2)})`);
+  } finally {
+    G.projectiles.applyHit = origHit; G.physics.los = origLos; G.paint.splat = origSplat;
+    for (const a of G.actors) { G.scene.remove(a.character.root); a.character.dispose?.(); }
+    G.actors = prev;
+  }
+});
+
+test('v11.3.0 parity: legacy slam fists are physical 100 HP destructible _catalogueFists shootable via kitDefenseCandidate', () => {
+  const w = world();
+  const a = new w.Actor();
+  a._startSpecial();
+  const fists = w.G.projectiles._catalogueFists;
+  assert.equal(fists.length, 2, 'two physical legacy slam fists registered on _catalogueFists');
+  assert.equal(fists[0].hp, 100);
+  assert.equal(fists[1].hp, 100);
+  // Advance 20 frames so fists are airborne at their lateral positions
+  for (let i = 0; i < 20; i++) a.update(1 / 60);
+  const targetFist = fists[0];
+  const shooter = { team: 1, alive: true };
+  const shot = dmg => ({
+    owner: shooter, team: 1, size: 0.3, damage: dmg,
+    prev: { x: targetFist.pos.x, y: targetFist.pos.y, z: targetFist.pos.z - 2 },
+    pos: { x: targetFist.pos.x, y: targetFist.pos.y, z: targetFist.pos.z + 2 },
+  });
+  const cand1 = w.G.projectiles.kitDefenseCandidate(shot(60));
+  assert.ok(cand1, 'enemy shot ray intersects legacy slam fist via kitDefenseCandidate');
+  cand1.onHit();
+  assert.equal(targetFist.dead, false, '60 damage leaves 100 HP fist alive');
+  assert.equal(targetFist.hp, 40);
+  const cand2 = w.G.projectiles.kitDefenseCandidate(shot(40));
+  assert.ok(cand2);
+  cand2.onHit();
+  assert.equal(targetFist.dead, true, '100 total damage destroys the legacy slam fist');
+  // Run through 87F: only the surviving fist detonates
+  for (let i = 20; i < 90; i++) a.update(1 / 60);
+  assert.equal(w.hits.length, 1, 'destroyed fist does not detonate; only surviving fist hits');
 });

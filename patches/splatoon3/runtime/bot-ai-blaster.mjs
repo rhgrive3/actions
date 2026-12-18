@@ -396,6 +396,7 @@ function resetBlasterState(st, life) {
   st.scanT = -9;
   st.scanYaw = NaN;
   st.scanNeed = -1;
+  st.sblastCloseMode = null;
 }
 
 function getBlasterState(brain, actor) {
@@ -417,6 +418,7 @@ function getBlasterState(brain, actor) {
       scanT: -9,
       scanYaw: NaN,
       scanNeed: -1,
+      sblastCloseMode: null,
       _aimOut: { wantYaw: 0, wantPitch: 0 },
     };
   } else if (actor && actor.netLife !== undefined && st.life !== actor.netLife) {
@@ -808,8 +810,29 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     st.scanT = t;
     st.scanNeed = scanBlasterBurstTarget(G, actor, st, arch, baseYaw);
   }
-  const scanBlocks = scanning && st.scanNeed >= 0 && st.scanNeed < 0.18 && !isEndgamePush;
-  const yawReady = !scanning || !Number.isFinite(st.scanYaw) || !Number.isFinite(actor.aimYaw) ||
+  // S-BLAST '92/'91: jump short-range wide-blast (3.7u paint radius, 3.42x area vs 2.0u grounded)
+  // is preferred across open unpainted areas & close enemy ink; grounded long-range mode (14.4u)
+  // remains primary when pushing a far unpainted lane over already-inked turf.
+  let wantSblastJumpPaint = false;
+  if (arch.jumpPaintChance > 0) {
+    const nearUnpainted = Boolean(cache?.nearUnpainted);
+    const effOwn = finite(cache?.effOwn, 1);
+    const farNeed = finite(cache?.farNeed, 0);
+    const closeEnemyInk = finite(cache?.effEnemy, 0) > 0.12;
+    const openUnpainted = !cache
+      || (nearUnpainted && effOwn < 0.58)
+      || (effOwn < 0.45 && farNeed < 0.60)
+      || closeEnemyInk;
+    wantSblastJumpPaint = openUnpainted &&
+      !(ctx?.rankedMode && ctx?.preserveAim) &&
+      actor.grounded &&
+      actor.form !== 'squid' &&
+      st.paintJumpCd <= 0 &&
+      !onEnemyInk &&
+      !isNearWaterSafe(brain, actor, 1.8);
+  }
+  const scanBlocks = scanning && st.scanNeed >= 0 && st.scanNeed < 0.18 && !isEndgamePush && !wantSblastJumpPaint;
+  const yawReady = !scanning || wantSblastJumpPaint || !Number.isFinite(st.scanYaw) || !Number.isFinite(actor.aimYaw) ||
     Math.abs(wrapBlasterAngle(actor.aimYaw - st.scanYaw)) < 0.22;
 
   // 3. Shot cadence & between-shot squid swim (1発ごとのイカ移動キャンセル/飛沫ライン追従)
@@ -847,27 +870,9 @@ export function applyBlasterTurfPaint(brain, G, actor, dt, move, wantMove, baseY
     it.fire = true;
     it.squid = false;
 
-    // S-BLAST '92/'91: grounded long-range mode (14.34u) is primary on flat terrain for ink-lane reach;
-    // switch to jump short-range wide-blast (3.635u) only for close wide unpainted / enemy ink clusters
-    // (or when cache is absent in isolated unit tests). Never pseudo-jump long shots (NG-A5).
-    if (arch.jumpPaintChance > 0) {
-      const pathRem = typeof brain._pathRemaining === 'function' ? finite(brain._pathRemaining(), 0) : 0;
-      const nearUnpainted = Boolean(cache?.nearUnpainted);
-      const closeEnemyInk = finite(cache?.effEnemy, 0) > 0.16;
-      const closeWideUnpainted = !cache
-        || (nearUnpainted && finite(cache?.effOwn, 1) < 0.42 && (onOwnInk || pathRem <= 6.5))
-        || closeEnemyInk;
-      if (
-        closeWideUnpainted &&
-        !(ctx?.rankedMode && ctx?.preserveAim) &&
-        actor.grounded &&
-        st.paintJumpCd <= 0 &&
-        !onEnemyInk &&
-        !isNearWaterSafe(brain, actor, 1.8)
-      ) {
-        it.jump = true;
-        st.paintJumpCd = 0.92 + 0.26 * (0.5 + 0.5 * humanWave(t, ph, 0.92));
-      }
+    if (wantSblastJumpPaint) {
+      it.jump = true;
+      st.paintJumpCd = 0.55 + 0.18 * (0.5 + 0.5 * humanWave(t, ph, 0.92));
     }
   } else {
     it.fire = false;
@@ -998,18 +1003,73 @@ function calcCatalogBurstDist(moveParam, burstParam) {
   if (!moveParam || !burstParam) return null;
   const sp = moveParam.SpawnSpeed;
   const sf = moveParam.GoStraightToBrakeStateFrame;
-  const bf = burstParam.BurstFrame;
+  // Sparse Splatoon 3 catalog records (e.g. Hot Blaster) omit default BurstFrame = 13
+  const bf = Number.isFinite(burstParam.BurstFrame) ? burstParam.BurstFrame : 13;
   if (!Number.isFinite(sp) || !Number.isFinite(sf) || !Number.isFinite(bf)) return null;
   const endSp = Number.isFinite(moveParam.GoStraightStateEndMaxSpeed) ? moveParam.GoStraightStateEndMaxSpeed : sp;
   const brakeAir = Number.isFinite(moveParam.BrakeAirResist) ? moveParam.BrakeAirResist : 0.36;
   const brakeF = Math.max(0, bf - sf);
-  let d = sp * sf + 0.55;
+  // Matches exact 0.30m muzzle forward spawn offset in main-weapon-catalog.mjs
+  let d = sp * sf + 0.30;
   let v = endSp;
   for (let i = 0; i < brakeF; i++) {
     v *= (1 - brakeAir);
     d += v;
   }
   return d >= 4.0 && d <= 26.0 ? d : null;
+}
+
+/**
+ * Computes yaw lead delta (radians) to account for blaster PreDelay windup (8-10F human,
+ * 12-15F squid) and mode-specific projectile speed (e.g. S-BLAST92 jump 55.2 vs ground 102)
+ * without touching bots.js or altering human aimError. Strictly zero-leak: only reads
+ * visible tracked target velocity when enemyVisible is true.
+ */
+function calcBlasterLeadDeltaYaw(brain, actor, wr, weapon, isSblastCloseMode, safeDist, safeDx, safeDz, enemyVisible) {
+  if (!enemyVisible || typeof brain._trackedTarget !== 'function' || !Number.isFinite(safeDist) || safeDist < 0.8 || safeDist > 26) return 0;
+  const tgt = brain._trackedTarget();
+  if (!tgt?.vel) return 0;
+  const vx = Number.isFinite(tgt.vel.x) ? tgt.vel.x : 0;
+  const vz = Number.isFinite(tgt.vel.z) ? tgt.vel.z : 0;
+  if (vx * vx + vz * vz < 0.0625) return 0;
+
+  const params = weapon?.catalogRecord?.parameters;
+  const wp = params?.WeaponParam;
+  const mp = isSblastCloseMode && params?.MoveJumpParam ? params.MoveJumpParam : params?.MoveParam;
+  const bp = isSblastCloseMode && params?.BlasterBurstJumpParam ? params.BlasterBurstJumpParam : params?.BlasterBurstParam;
+
+  const pending = wr?.catalogState?.pending;
+  let preDelaySec;
+  if (pending && Number.isFinite(pending.remaining)) {
+    preDelaySec = Math.max(0, pending.remaining);
+  } else {
+    const preDelayF = actor.form === 'squid'
+      ? finite(wp?.PreDelayFrame_SquidShot, finite(wp?.PreDelayFrame_HumanShot, 10))
+      : finite(wp?.PreDelayFrame_HumanShot, 10);
+    preDelaySec = Math.max(0, preDelayF) / 60;
+  }
+
+  const catalogSpeed = Number.isFinite(mp?.SpawnSpeed) && mp.SpawnSpeed > 0 ? mp.SpawnSpeed * 60 : NaN;
+  const legacySpeed = Number.isFinite(weapon?.projSpeed) && weapon.projSpeed > 0 ? weapon.projSpeed : 30;
+  const effSpeed = Number.isFinite(catalogSpeed) ? catalogSpeed : legacySpeed;
+
+  const burstFrame = Number.isFinite(bp?.BurstFrame) ? bp.BurstFrame : 13;
+  const maxFlightSec = Math.max(0.05, burstFrame / 60);
+  const flightSec = Math.min(safeDist / effSpeed, maxFlightSec);
+  const newLead = Math.min(0.55, preDelaySec + flightSec);
+  const oldLead = safeDist / legacySpeed;
+
+  if (Math.abs(newLead - oldLead) < 0.01) return 0;
+
+  const oldX = safeDx + vx * oldLead;
+  const oldZ = safeDz + vz * oldLead;
+  const newX = safeDx + vx * newLead;
+  const newZ = safeDz + vz * newLead;
+  if (oldX * oldX + oldZ * oldZ < 0.09 || newX * newX + newZ * newZ < 0.09) return 0;
+
+  const oldYaw = Math.atan2(oldX, oldZ);
+  const newYaw = Math.atan2(newX, newZ);
+  return clampBlaster(wrapBlasterAngle(newYaw - oldYaw), -0.35, 0.35);
 }
 
 function readCatalogOuterBlast(blastParam) {
@@ -1091,19 +1151,21 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
   const jumpBurst = arch.combatJumpClose ? calcCatalogBurstDist(params?.MoveJumpParam, params?.BlasterBurstJumpParam) : null;
   const jumpOuterR = arch.combatJumpClose ? readCatalogOuterBlast(params?.BlastJumpParam) : null;
 
-  // S-BLAST close-range mode threshold with subtle organic variation
-  const sblastCloseDist = jumpBurst != null
-    ? jumpBurst + (jumpOuterR ?? splashRadius) * (0.55 + breathWave * 0.04)
-    : effRange * (0.68 + breathWave * 0.025);
-  const isSblastCloseMode = arch.combatJumpClose && safeDist < sblastCloseDist;
+  // S-BLAST close-range mode with hysteresis (close->far > 11.4m, far->close < 10.6m)
+  // Eliminates 10.32-11.55m whiff zone & boundary oscillation across jump (4.28-11.55m) vs ground (12.33-16.40m).
+  const sblastCloseDist = arch.combatJumpClose
+    ? (jumpBurst != null ? jumpBurst + (jumpOuterR ?? splashRadius) * (0.55 + breathWave * 0.04) : effRange * (0.68 + breathWave * 0.03))
+    : 0;
+  const isSblastCloseMode = arch.combatJumpClose && safeDist <= sblastCloseDist;
   const activeEffRange = isSblastCloseMode && jumpBurst != null ? jumpBurst : effRange;
   const activeSplash = isSblastCloseMode && jumpOuterR != null ? jumpOuterR : splashRadius;
 
   const blastReach = activeEffRange + activeSplash * 0.82;
   const deadZone = Math.max(0, activeEffRange - activeSplash * 1.15);
-  const sweetMin = activeEffRange * (arch.sweetMinFrac + breathWave * 0.012);
+  let sweetMin = activeEffRange * (arch.sweetMinFrac + breathWave * 0.012);
   const sweetPref = activeEffRange * (arch.sweetPrefFrac + breathWave * 0.025);
-  const sweetMax = activeEffRange * (arch.sweetMaxFrac + breathWave * 0.015);
+  let sweetMax = activeEffRange * (arch.sweetMaxFrac + breathWave * 0.015);
+
   const hpFrac = Number.isFinite(actor.hp) ? actor.hp / 100 : 1.0;
 
   const invDist = Number.isFinite(safeDist) ? 1 / Math.max(safeDist, 0.01) : 0;
@@ -1124,6 +1186,13 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
     st.lastCoverTarget = brain.target || null;
   }
 
+  const leadDeltaYaw = calcBlasterLeadDeltaYaw(brain, actor, wr, w, isSblastCloseMode, safeDist, safeDx, safeDz, enemyVisible);
+  let outYaw = safeWantYaw;
+  let yawAdjusted = false;
+  if (Math.abs(leadDeltaYaw) > 0.005) {
+    outYaw = wrapBlasterAngle(safeWantYaw + leadDeltaYaw);
+    yawAdjusted = true;
+  }
   let outPitch = safeWantPitch;
   let pitchAdjusted = false;
 
@@ -1174,8 +1243,17 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
     const offTol = isSblastCloseMode && arch.closeBlastAimOffTol
       ? arch.closeBlastAimOffTol
       : arch.blastAimOffTol;
-    const blastAimed = aimed || (safeDist >= (isSblastCloseMode ? 0 : Math.min(sweetMin, deadZone)) && safeDist < blastReach && safeOff < offTol);
+    let effectiveOff = safeOff;
+    if (yawAdjusted && Number.isFinite(brain.aimYaw) && Number.isFinite(ctx.idealYaw)) {
+      const reLedYawErr = Math.abs(wrapBlasterAngle(wrapBlasterAngle(ctx.idealYaw + leadDeltaYaw) - brain.aimYaw));
+      const pitchErr = Number.isFinite(brain.aimPitch) ? Math.abs(safeIdealPitch - brain.aimPitch) : 0;
+      effectiveOff = Math.hypot(reLedYawErr, pitchErr);
+    }
+    const blastAimed = aimed || (safeDist >= (isSblastCloseMode ? 0 : Math.min(sweetMin, deadZone)) && safeDist < blastReach && effectiveOff < offTol);
 
+    if (actor.grounded !== false || isSblastCloseMode || safeDist <= 11.6) {
+      st.farAirWaitT = 0;
+    }
     if (postLocked) {
       it.fire = false;
       it.squid = false;
@@ -1190,9 +1268,6 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
     } else if (canEngage && blastAimed) {
       it.fire = true;
       it.squid = false;
-      // S-BLAST selects the short shot at emission, after startup. Jumping
-      // on sight can spend the jump before a turning bot fires and lands.
-      // Use this branch's own trigger, not fire inherited from another layer.
       if (isSblastCloseMode && actor.grounded && st.combatJumpCd <= 0 &&
           cooldown <= 0.08 && !isNearWaterSafe(brain, actor, 1.6)) {
         requestSblastJump(ctx, it, st, 0.68 + 0.18 * (0.5 + 0.5 * breathWave));
@@ -1203,10 +1278,10 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
 
     // 3. Anti-ground-impact pitch discipline:
     // On flat ground within airburst zone, lift overly low pitch so the shell explodes mid-air (50-70 dmg)
-    // instead of hitting the floor early (25-35 dmg). Never alters wantYaw (human aimError preserved).
+    // instead of hitting the floor early (25-35 dmg). Uses activeEffRange so close S-BLAST jump shots (4.5m+) qualify.
     if (
       it.fire &&
-      safeDist >= safeRange * 0.55 &&
+      safeDist >= activeEffRange * 0.55 &&
       safeDist < blastReach &&
       safeIdealPitch > -0.22 &&
       safeWantPitch < arch.minCombatAirburstPitch
@@ -1256,8 +1331,7 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
         brain._coverShotReservation = st;
         // S-BLAST uses short wide jump-blast for close cover corners, grounded long blast for far corners
         if (
-          arch.combatJumpClose &&
-          safeDist < safeRange * 0.72 &&
+          isSblastCloseMode &&
           actor.grounded &&
           st.combatJumpCd <= 0 &&
           !isNearWaterSafe(brain, actor, 1.6)
@@ -1275,8 +1349,8 @@ export function applyBlasterCombat(brain, G, actor, dt, move, ctx) {
     }
   }
 
-  if (pitchAdjusted) {
-    st._aimOut.wantYaw = safeWantYaw;
+  if (pitchAdjusted || yawAdjusted) {
+    st._aimOut.wantYaw = outYaw;
     st._aimOut.wantPitch = outPitch;
     return st._aimOut;
   }

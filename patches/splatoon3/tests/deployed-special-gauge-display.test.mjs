@@ -19,7 +19,7 @@ async function world(){
  G.physics.segment=(from,to,h)=>{h.hit=from.y>=0&&to.y<0;if(h.hit){h.point.copy(from).lerp(to,from.y/(from.y-to.y));h.normal.set(0,1,0);}return h;};
  const a=f.make(),enemy=f.make();enemy.team=1;enemy.pos.set(0,0,100);a.isLocal=true;a.nid=7;a.aimDir.set(0,0,1);a.aimPoint.set(0,1,15);a._resolve=()=>{};
  const tick=()=>{G.time+=STEP;if(a.specialActive)a._updateSpecial(STEP);G.projectiles.update(STEP);};
- const start=id=>{G.projectiles.clear();a.reset();a.weapon={...a.weapon,special:id,sub:'bomb',specialCost:100};a.special=100;a.intent.sub=a.intent.fire=false;a._prevIntent={};a._startSpecial();};
+ const start=id=>{G.projectiles.clear();a.reset();a.grounded=true;a.weapon={...a.weapon,special:id,sub:'bomb',specialCost:100};a.special=100;a.intent.sub=a.intent.fire=false;a._prevIntent={};a._startSpecial();};
  const deploy=()=>{a.intent.sub=true;a._updateSpecial(STEP);a.intent.sub=false;a._updateSpecial(STEP);for(let i=0;i<30&&a.specialActive;i++)tick();};
  const game={settings:{},minimap:{},_lowInkFlash:0};
  const view=()=>f.hudFrameSnapshot(game,G.match,a,a.weapon,0,[],[],null,false,f.PLAYER,f.SUB);
@@ -31,6 +31,9 @@ test('native Tenta/Chump/Wave/Screen spent HUD follows the captured lock after d
  for(const [id,frames]of [['tentaMissiles',600],['superChump',635],['waveBreaker',390],['splattercolorScreen',300]]){
   w.start(id);if(id==='waveBreaker'||id==='splattercolorScreen'){
    near(w.view().special,1,'held device keeps its full spent display');assert.equal(f.specialGaugeLocked(a),false,'holding does not invent a deployed lock');w.deploy();
+  }else if(id==='tentaMissiles'){
+   near(w.view().special,1,'aiming tenta keeps its full spent display');assert.equal(f.specialGaugeLocked(a),false,'aiming does not invent a deployed lock');
+   a.intent.fire=true;w.tick();a.intent.fire=false;
   }
   const state=a.s3SpecialGaugeLocks.get(id);assert.ok(state,id);near(state.displayDuration,frames/60,`${id} published depletion window`);
   near(w.view().special,1,'starts full');a.splat(null,'water');a.reset();
@@ -107,8 +110,8 @@ test('Storm and Cooler flight stay full without a premature lock, then late oper
  for(const id of ['storm','tacticooler']){
   w.start(id);a.pos.y=100;
   const inputStep=()=>id==='storm'?a.update(STEP):a._updateSpecial(STEP);
-  a.intent.sub=true;inputStep();a.intent.sub=false;inputStep();
-  for(let i=0;i<30&&a.specialActive;i++)w.tick();
+  a.intent.sub=true;inputStep();a.intent.sub=false;for(let i=0;i<(id==='storm'?14:1);i++){G.time+=STEP;inputStep();}
+  for(let i=0;i<50&&a.specialActive;i++)w.tick();
   const list=id==='storm'?G.projectiles.bombs:G.projectiles._s3SupportCoolerThrows;
   assert.ok(list.some(o=>o.owner===a),`${id}: native projectile remains in flight after throw animation`);assert.equal(a.specialActive,null);
   near(w.view().special,1,`${id} flight stays full`);assert.equal(f.specialGaugeLocked(a),false,'display adds no pre-operation lock');

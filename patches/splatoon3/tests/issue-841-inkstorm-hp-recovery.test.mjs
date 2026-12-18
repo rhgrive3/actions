@@ -104,7 +104,7 @@ test('#841 actual R-released Storm throw regenerates 0.21 HP once per fixed tick
   a.intent.sub = true;
   f.tick(a);
   a.intent.sub = false;
-  f.tick(a);
+  f.tick(a, 13);
   assert.equal(throws, 1, 'actual R press/release throws one device');
   assert.equal(a.specialActive?.phase, 'throw');
   const hp = a.hp;
@@ -128,7 +128,7 @@ test('#841 throwing a Storm never bypasses a fresh 60F damage recovery delay', a
   a._resolve = () => {}; // isolated Storm throw; no physics solver in source fixture
   a.intent.special = true; f.tick(a); a.intent.special = false;
   a.intent.sub = true; f.tick(a);
-  a.intent.sub = false; f.tick(a);
+  a.intent.sub = false; f.tick(a, 13);
   assert.equal(a.specialActive?.phase, 'throw');
   const before = a.hp;
   f.tick(a, 10);
@@ -153,7 +153,8 @@ const stormSetup = async (hz, { paint = 1, hp = 50, ink, enemyInkTime = 0, ally 
 const reachThrow = (a, step) => {
   a.intent.special = true; step();
   a.intent.special = false; a.intent.sub = true; step();
-  a.intent.sub = false; step();
+  a.intent.sub = false;
+  for (let i = 0; i < 60 && a.specialActive?.phase !== 'throw'; i++) step();
   assert.equal(a.specialActive?.phase, 'throw', 'reached the real throw phase');
 };
 

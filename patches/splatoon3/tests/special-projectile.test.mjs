@@ -21,7 +21,7 @@ test('native special projectile keeps its descriptor and direct damage across a 
   const p=f.throwVolley(system,owner,descriptor)[f.VOLLEY_CONFIG.damageLobeIndex];
   p.pos.set(0,1,0);p.prev.copy(p.pos);p.start.copy(p.pos);p.vel.set(100,0,0);
   assert.equal(p.s3Weapon, descriptor);
-  assert.equal(system._step(p, 1 / 60), true);
+  assert.equal(system._step(p, 1 / 60), false);
   assert.deepEqual(calls.map(x => [x.damage, x.cause]), [[220, 'trizooka']]);
   // Reuse must erase special metadata before an ordinary main-weapon round.
   system.pool.push(p);

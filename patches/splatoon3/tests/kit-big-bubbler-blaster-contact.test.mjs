@@ -348,7 +348,7 @@ test('#1161 full production composition: Object Shredder adds exactly 1.1 to the
 test('#1161 blaster splash uses the pinned 1.9 blast-core rate and Object Shredder 1.1; neutral rounds stay visual', async () => {
   const { f } = await composed();
   const { dome } = await withDome(f, DOME_HP);
-  dome.ignited = false;
+  dome.ignited = true;
   const at = new f.THREE.Vector3(dome.pos.x, 0.7, dome.pos.z - dome.radius - 0.2);
   const victim = f.make('shooter'); victim.team = dome.team;
   victim.pos.set(dome.pos.x, 0, dome.pos.z - dome.radius + 0.5);

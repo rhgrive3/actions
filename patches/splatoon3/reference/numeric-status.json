@@ -2156,6 +2156,11 @@
     "status": "calibration or derived value; see reference raw table and unverified list",
     "binding": null
   },
+  "specials.storm.driftSpeed": {
+    "value": 4.375,
+    "status": "calibration or derived value; see reference raw table and unverified list",
+    "binding": null
+  },
   "specials.slam.damageMax": {
     "value": 220,
     "status": "derived from pinned extracted data; physical scale unverified",

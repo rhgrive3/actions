@@ -363,12 +363,12 @@ test('the countershot bursts automatically at its finite lifetime in the native 
   fireReturn(f, a);                                  // exhale phase release queues the countershot
   const ex = system.list[system.list.length - 1];
   assert.equal(ex.delay, 0, 'no launch delay: the native integrator runs immediately');
-  assert.ok(Math.abs(ex.life - 50 / 60) < 1e-9, 'SpawnBlastWaitFrame 50 is the native lifetime');
+  assert.ok(Math.abs(ex.life - 240 / 60) < 1e-9, '240F flight lifetime prevents mid-air burst at 50F');
   let bursts = 0, frames = 0;
   system._blastBurst = () => { bursts++; };
   while (system._step(ex, 1 / 60) === false && frames < 600) frames++;
   assert.ok(bursts >= 1, 'the native step bursts the countershot at its finite deadline');
-  assert.ok(frames <= 52, `the burst happens at the lifetime, took ${frames} frames`);
+  assert.ok(frames <= 242, `the burst happens at the flight lifetime, took ${frames} frames`);
 });
 
 test('a dt0 frame is a strict no-op: no release, no countershot, no main shot', async () => {
@@ -432,7 +432,7 @@ test('the countershot uses the pinned spawn speed, gravity and blast wait', asyn
   assert.ok(Math.abs(ex.grav - 0.003 * 3600) < 1e-6, 'gravity is the pinned per-frame^2 value x3600');
   assert.ok(Math.abs(ex.drag - 0.01 * 60) < 1e-6, 'air resistance is the pinned per-frame value x60');
   assert.ok(Number.isFinite(ex.life), 'the countershot lifetime is finite, never claimed bounded by Infinity');
-  assert.ok(Math.abs(ex.life - 50 / 60) < 1e-9, 'SpawnBlastWaitFrame 50 is the native lifetime');
+  assert.ok(Math.abs(ex.life - 240 / 60) < 1e-9, '240F flight lifetime allows long-range throws');
   assert.equal(ex.delay, 0, 'no launch delay');
   assert.equal(ex.straight, 0, 'the pinned FlyGravity applies from the first frame');
 });
@@ -1127,4 +1127,90 @@ test('Ink Vac firing-mode movement is independent of absorbed charge', async () 
     f.inkVacState(a).charge=charge;
     assert.ok(Math.abs(a.weaponRunner.moveSpeed()-4.32)<1e-9);
   }
+});
+
+test('retail v11.3.0 parity: terrain impact defers blast burst by 50F with ground ring; direct actor hit bursts immediately', async () => {
+  const { f, a, system } = await setup();
+  a.isLocal = true;
+  const rings = [], explosions = [];
+  f.G.fx = { ...(f.G.fx || {}), burst: () => {}, ring: (...args) => rings.push(args), explosion: (...args) => explosions.push(args) };
+  // Terrain hit: populate out param as native Physics.segment does.
+  f.G.physics.segment = (from, to, out) => {
+    if (out) { out.hit = true; out.point.copy(to); out.normal.set(0, 1, 0); out.dist = from.distanceTo(to); return out; }
+    return { hit: true, point: to.clone(), normal: new f.THREE.Vector3(0, 1, 0), dist: from.distanceTo(to) };
+  };
+  const ex = system.fireInkVacExhale(a, { charge: 1 });
+  assert.ok(Math.abs(ex.life - 240 / 60) < 1e-9, 'flying countershot uses 240F lifetime');
+  system.update(1 / 60);
+  assert.equal(explosions.length, 0, 'terrain impact does not detonate immediately');
+  assert.ok(rings.length >= 1, 'terrain impact spawns ground warning ring');
+  // Advance 48 frames (total 49F < 50F): still not detonated.
+  for (let i = 0; i < 48; i++) system.update(1 / 60);
+  assert.equal(explosions.length, 0, 'still waiting before 50F SpawnBlastWaitFrame elapses');
+  // Advance 3 more frames (past 50F): detonates once.
+  for (let i = 0; i < 3; i++) system.update(1 / 60);
+  assert.equal(explosions.length, 1, 'detonates after 50F SpawnBlastWaitFrame');
+
+  // Direct actor hit: detonates immediately without 50F delay.
+  f.G.physics.segment = (_from, _to, out) => { if (out) { out.hit = false; return out; } return { hit: false }; };
+  const enemy = f.make('shooter');
+  enemy.team = 1; enemy.alive = true; enemy.hp = 500;
+  enemy.pos.set(a.pos.x, a.pos.y, a.pos.z + 2);
+  f.G.actors = [a, enemy];
+  const directEx = system.fireInkVacExhale(a, { charge: 1 });
+  directEx.pos.set(enemy.pos.x, enemy.pos.y + 0.7, enemy.pos.z);
+  directEx.prev.copy(directEx.pos);
+  const before = explosions.length;
+  system._blastBurst(directEx, directEx.pos.clone(), enemy);
+  assert.equal(explosions.length, before + 1, 'direct actor hit detonates immediately');
+});
+
+test('retail v11.3.0 parity: exhale phase locks out squid form and countershot size stays >= 0.4 at all charges', async () => {
+  const { f, a, system } = await setup();
+  const { inkVacExhaleKinematics } = await import('../runtime/kit-ink-vac.mjs');
+  for (const charge of [0, 0.5, 1]) {
+    const k = inkVacExhaleKinematics(a, charge);
+    assert.ok(k.size >= 0.4, `kinematics size at charge ${charge} must stay >= 0.4, got ${k.size}`);
+    const p = system.fireInkVacExhale(a, { charge });
+    assert.ok(p.size >= 0.4, `fired countershot size at charge ${charge} must stay >= 0.4, got ${p.size}`);
+  }
+  activate(f, a);
+  f.tick(a, 25); // past startup, still in inhale
+  a.intent.squid = true;
+  f.tick(a, 1);
+  assert.equal(a.form, 'squid', 'squid form is allowed during inhale after startup');
+  a.intent.squid = false;
+  f.tick(a, 1);
+  enterExhale(f, a);
+  a.intent.squid = true;
+  f.tick(a, 5);
+  assert.equal(a.form, 'kid', 'squid form is locked out during exhale phase');
+});
+
+test('retail v11.3.0 parity: Ink Vac suction targets Big Bubbler weak points (field) with rawPerDamageUnit scaling', async () => {
+  const { f, a } = await setup();
+  const bubblerMod = await import('../runtime/kit-big-bubbler.mjs');
+  const { installKitBigBubbler, bigBubblerDomes, clearBigBubblers, BIG_BUBBLER_RAW } = bubblerMod;
+  installKitBigBubbler(f);
+  clearBigBubblers('ink-vac-parity-test');
+  const enemy = f.make('roller');
+  enemy.team = 1; enemy.grounded = true; enemy.pos.set(0, 0, 5); enemy.yaw = 0; enemy.aimYaw = 0;
+  enemy.weapon = { ...enemy.weapon, special: 'bubbler', specialCost: 180 };
+  enemy.special = 180;
+  f.G.actors = [a, enemy];
+  enemy._startSpecial();
+  const dome = bigBubblerDomes()[0];
+  assert.ok(dome, 'enemy Big Bubbler deployed');
+  dome.ignited = true;
+  dome.radius = BIG_BUBBLER_RAW.maxRadius;
+  dome.emitterY = BIG_BUBBLER_RAW.ascendHeight;
+  // Aim Ink Vac at the ground base weak point from z = 0 toward z = 5
+  a.pos.set(0, 0, 0); a.yaw = 0; a.aimYaw = 0; a.aimPitch = 0;
+  const fieldBefore = dome.fieldHp, canopyBefore = dome.hp;
+  activateExpanded(f, a);
+  f.tick(a, 20);
+  assert.ok(dome.fieldHp < fieldBefore, 'Ink Vac suction damages Big Bubbler field weak point');
+  assert.equal(dome.hp, canopyBefore, 'Ink Vac suction targets field, not outer canopy');
+  assert.ok(fieldBefore - dome.fieldHp >= 20, 'damage applies rawPerDamageUnit (10x), not tiny unscaled ticks');
+  clearBigBubblers('ink-vac-parity-test-done');
 });

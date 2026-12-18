@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './source-fixture.mjs';
 
-const THROW_MAX_TICKS = Math.ceil(.35 * 60) + 1;
+const THROW_MAX_TICKS = Math.ceil((13 / 60 + .35) * 60) + 2;
 function armThrow(f,a) {
   assert.equal(a.specialActive?.phase,'hold');
   a.intent.special=false;a.intent.sub=true;f.tick(a);
@@ -60,7 +60,7 @@ test('vulnerable Storm throw-state window applies normal passive enemy-ink damag
 
   assert.equal(a.specialActive,null,'throw ends within the native .35s boundary');
   // 21-22 ticks elapsed, continuous damage applied
-  assert.ok(stormTicks >= 21 && stormTicks <= 22);
+  assert.ok(stormTicks >= 34 && stormTicks <= 36);
   close(hpStart - a.hp, stormTicks * 0.3);
 });
 
@@ -74,7 +74,7 @@ test('#624 Storm resource update runs once on activation, first/last lock, and f
     const rows = [];
 
     // The real Actor.update runs at 60 Hz under each render cadence.
-    for (let frame = 0; frame < hz / 2; frame++) clock.advance(1 / hz, dt => {
+    for (let frame = 0; frame < hz; frame++) clock.advance(1 / hz, dt => {
       a.intent.sub = clock.ticks === 1;
       const before = a.specialActive?.id ?? null;
       const beforePhase = a.specialActive?.phase ?? null;
@@ -92,7 +92,7 @@ test('#624 Storm resource update runs once on activation, first/last lock, and f
       });
     });
 
-    assert.equal(clock.ticks, 30, `${hz}Hz produces 30 fixed gameplay ticks`);
+    assert.equal(clock.ticks, 60, `${hz}Hz produces 60 fixed gameplay ticks`);
     assert.equal(rows[0].before, null);
     assert.equal(rows[0].after, 'storm', 'first real Actor.update activates Storm');
     close(rows[0].hpDelta, 0.3, 'activation tick applies one normal enemy-ink tick');
@@ -117,9 +117,9 @@ test('#624 Storm resource update runs once on activation, first/last lock, and f
       close(row.damageDelta, 0.3, `tick ${i + 1} damage accumulator`);
       close(row.timeDelta, 1 / 60, `tick ${i + 1} exposure time`);
     }
-    close(a.hp, 100 - 30 * 0.3);
-    close(a.damageFromInk, 30 * 0.3);
-    close(a.s3.enemyInkTime, 0.5);
+    close(a.hp, 100 - 60 * 0.3);
+    close(a.damageFromInk, 60 * 0.3);
+    close(a.s3.enemyInkTime, 1.0);
     assert.equal(f.profile.resources.enemyInkDps, 18);
     assert.equal(f.profile.resources.enemyInkDamageCap, 40);
     assert.equal(f.profile.resources.enemyInkGrace, 0);
@@ -191,7 +191,7 @@ test('Storm throwlock does not grant armor against weapon hits', async () => {
   f.tick(a); // activation
   assert.equal(a.specialActive?.id, 'storm');
   assert.equal(a.specialActive?.armor, false);
-  armThrow(f,a);f.tick(a);assert.equal(a.specialActive.phase,'throw');
+  armThrow(f,a);f.tick(a, 13);assert.equal(a.specialActive.phase,'throw');
 
   const dealt = a.damage(40, null, 'weapon');
   assert.equal(dealt, false);

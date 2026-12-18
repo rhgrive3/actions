@@ -351,3 +351,46 @@ test('tacticooler tower duration and moving-platform attachment use the landed s
  assert.equal(normal.onTower,false,'caster in Tower mode does not shorten an off-deck stand');
  assert.ok(Math.abs((normal.expires-other.f.G.time)-15)<1e-8);
 });
+
+test('retail v11.3.0 parity: Tacticooler windup is 13F, ZR (intent.fire) throws, movement continues with real onEnemy, and moving Tower crushes ground stand',async()=>{
+ assert.ok(Math.abs(TACTICOOLER.windupSeconds-13/60)<1e-12,'windupSeconds is 13/60');
+ const {f,actor}=await setup(),V=f.THREE.Vector3;
+ const horizCalls=[],intCalls=[];
+ const origH=actor._horizontal.bind(actor),origI=actor._integrate.bind(actor);
+ actor._horizontal=(...args)=>{horizCalls.push(args);return origH(...args);};
+ actor._integrate=(...args)=>{intCalls.push(args);return origI(...args);};
+ actor.special=actor.specialCost();
+ actor._startSpecial();
+ assert.equal(actor.specialActive?.id,'tacticooler');
+ // Verify hold phase passes real this.onEnemy to _horizontal and _integrate
+ actor.onEnemy=true;
+ actor.intent.fire=false;actor.intent.sub=false;
+ actor._updateSpecial(1/60,0,0);
+ assert.equal(horizCalls.at(-1)[2],true,'hold phase passes real this.onEnemy to _horizontal');
+ assert.equal(intCalls.at(-1)[2],true,'hold phase passes real this.onEnemy to _integrate');
+ // Trigger throw via ZR (intent.fire) press + release instead of R (intent.sub)
+ actor.intent.fire=true;
+ actor._updateSpecial(1/60,0,0);
+ actor.intent.fire=false;
+ actor._updateSpecial(1/60,0,0);
+ assert.equal(actor.specialActive?.phase,'throw','ZR (intent.fire) triggers Tacticooler throw');
+ // During the 13F throw windup, player still calls _horizontal and _integrate with real onEnemy (does not freeze mid-air)
+ const hBefore=horizCalls.length,iBefore=intCalls.length;
+ actor._updateSpecial(1/60,0,0);
+ assert.equal(horizCalls.length,hBefore+1,'throw windup continues calling _horizontal');
+ assert.equal(intCalls.length,iBefore+1,'throw windup continues calling _integrate');
+ assert.equal(horizCalls.at(-1)[2],true,'throw windup passes real this.onEnemy to _horizontal');
+ // Finish throw and land on ground (not on tower)
+ let towerHit=false;
+ const block={center:new V(0,0,0),axes:[new V(1,0,0),new V(0,1,0),new V(0,0,1)]};
+ f.G.match.mode='tower';
+ f.G.match.rankedWorld={towerBlock:block,_inTowerVolume:()=>towerHit};
+ for(let i=0;i<90&&!f.G.projectiles._s3SupportCoolers?.length;i++){if(actor.specialActive)actor._updateSpecial(1/60,0,0);tick(f);}
+ const stand=f.G.projectiles._s3SupportCoolers?.[0];
+ assert.ok(stand,'Tacticooler stand landed on ground');
+ assert.equal(stand.onTower,false);
+ // Now moving Tower intersects the ground-placed stand -> crushed immediately!
+ towerHit=true;
+ tick(f);
+ assert.equal(f.G.projectiles._s3SupportCoolers.length,0,'moving Tower crushes ground-placed Tacticooler immediately');
+});

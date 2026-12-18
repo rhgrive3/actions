@@ -233,7 +233,8 @@ function stepSupport(projectile, G, THREE, dt, Physics, PLAYER) {
   for(let i=coolers.length-1;i>=0;i--) {
     const stand=coolers[i];
     advanceTowerStand(stand,G);
-    if(G.time+TINY>=stand.expires||!playing) {endTacticoolerGauge(stand);releaseVisual(stand,G);coolers.splice(i,1);continue;}
+    const crushedByTower=!stand.onTower&&G.match?.mode==='tower'&&G.match.rankedWorld?._inTowerVolume?.({pos:stand.pos},false)===true;
+    if(crushedByTower||G.time+TINY>=stand.expires||!playing) {endTacticoolerGauge(stand);releaseVisual(stand,G);coolers.splice(i,1);continue;}
     // Each actor's owner decides whether it obtained a drink; remote replicas
     // never mutate another peer's authoritative gear, HP or weapon state.
     for(const a of G.actors || SUPPORT_EMPTY_ROSTER)if(drinkEligible(a,stand,G.time,PLAYER)) {
@@ -249,17 +250,20 @@ export function installSupportGameplay(api) {
   const { Actor, WeaponRunner, Projectiles, NetMatch, G, THREE, Hit, Physics, PLAYER, SUB }=api;
   if (Actor.prototype[INSTALL]) return;
   Object.defineProperty(Actor.prototype,INSTALL,{value:true});
-  const cancelInput=(actor,sub)=>{
-    if(!sub||!actor||actor.remote)return;
+  const cancelInput=(actor,sub,fire=sub)=>{
+    if(!actor||actor.remote)return;
     const held=actor.specialActive;
-    if(held?.id==='tacticooler'&&held.phase==='hold')held.subHeld=false;
-    cancelStormPendingInput(actor);
+    if(held?.id==='tacticooler'&&held.phase==='hold'){
+      if(sub)held.subHeld=false;
+      if(fire)held.fireHeld=false;
+    }
+    if(sub)cancelStormPendingInput(actor);
   };
   const runner=WeaponRunner?.prototype;
   if(runner){
     const pending=runner.cancelPendingInput,hold=runner.cancelHold;
-    runner.cancelPendingInput=function(...args){cancelInput(this.a,true);return pending?.apply(this,args);};
-    runner.cancelHold=function(fire,sub){cancelInput(this.a,sub);return hold?.call(this,fire,sub);};
+    runner.cancelPendingInput=function(...args){cancelInput(this.a,true,true);return pending?.apply(this,args);};
+    runner.cancelHold=function(fire,sub){cancelInput(this.a,sub,fire);return hold?.call(this,fire,sub);};
   }
   installTacticoolerGauge({Actor,G});
   installCoolerCollision({Actor,Projectiles,G,THREE,Hit,Physics,PLAYER});
@@ -312,7 +316,7 @@ export function installSupportGameplay(api) {
     const before=this.stats?.specials;
     const result=start.apply(this,args);
     if(this.special!==0 || this.stats?.specials!==before+1)return result;
-    this.specialActive={id:'tacticooler',t:0,phase:'hold',armor:false,subHeld:!!this.intent.sub};
+    this.specialActive={id:'tacticooler',t:0,phase:'hold',armor:false,subHeld:!!this.intent.sub,fireHeld:!!this.intent.fire};
     startHeldSpecialGauge(this,G,'tacticooler');
     return result;
   };
@@ -320,11 +324,16 @@ export function installSupportGameplay(api) {
     if(this.specialActive?.id!=='tacticooler')return advance.call(this,dt,...args);
     if(!(dt>0))return;
     const state=this.specialActive;state.t+=dt;
+    const enemy=!!this.onEnemy;
     if(state.phase==='hold'){
-      const released=state.subHeld&&!this.intent.sub;state.subHeld=!!this.intent.sub;
-      this.form=this.intent.squid?'squid':'kid';this._horizontal?.(dt,this.form==='squid',false);this._integrate?.(dt,this.form==='squid',false);
-      if(released){state.phase='throw';state.t=0;this.character?.trigger?.('throw');}
-    }else if(state.t+1e-9>=13/60){throwCooler(this,G.projectiles,G,THREE,Hit);this.specialActive=null;}
+      const released=(state.subHeld&&!this.intent.sub)||(state.fireHeld&&!this.intent.fire);
+      state.subHeld=!!this.intent.sub;state.fireHeld=!!this.intent.fire;
+      this.form=this.intent.squid?'squid':'kid';this._horizontal?.(dt,this.form==='squid',enemy);this._integrate?.(dt,this.form==='squid',enemy);
+      if(released){state.phase='throw';state.t=0;this.form='kid';this.character?.trigger?.('throw');}
+    }else{
+      this.form='kid';this._horizontal?.(dt,false,enemy);this._integrate?.(dt,false,enemy);
+      if(state.t+1e-9>=TACTICOOLER.windupSeconds){throwCooler(this,G.projectiles,G,THREE,Hit);this.specialActive=null;}
+    }
     return undefined;
   };
   const reset=Actor.prototype.reset,splat=Actor.prototype.splat;

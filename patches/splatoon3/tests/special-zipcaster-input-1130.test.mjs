@@ -15,24 +15,24 @@ async function setup() {
  actor.weaponRunner.update=function(dt,input){inputs.push({...input});return native.call(this,dt,input);};
  return {f,actor,state:actor._s3AllSpecialState,inputs};
 }
-test('Zipcaster hook flight, pull and 12F landing wait block native shooting',async()=>{
+test('Zipcaster hook startup, flight, pull and 14F/15F landing wait block native shooting',async()=>{
  const {actor,state,inputs}=await setup();
  actor.intent.sub=true;actor._updateSpecial(1/60);
- assert.equal(state.phase,'hookFlight');
+ assert.equal(state.phase,'hookStartup');
  actor.intent.sub=false;actor.intent.fire=true;
  const visited=new Set();
  let steps=0;
- while(state.phase!=='ready'&&steps++<130){
+ while(state.phase!=='ready'&&steps++<140){
    actor._updateSpecial(1/60);
    visited.add(state.phase);
-   if(state.phase!=='ready'){
+   if(state.phase!=='ready'&&!(state.phase==='hookWait'&&state.hookWait+1e-8>=14/60)){
      const latest=inputs.at(-1);
      assert.equal(latest?.fire,false,`native main fired while ${state.phase}`);
      assert.equal(latest?.firePressed,false,`main pressed while ${state.phase}`);
    }
  }
- assert.equal(state.phase,'ready','real 12F post-hook wait eventually completes');
- assert.ok(visited.has('zip')&&visited.has('hookWait'),'flight and recovery phases exercised');
+ assert.equal(state.phase,'ready','real 15F post-hook wait eventually completes');
+ assert.ok(visited.has('hookFlight')&&visited.has('zip')&&visited.has('hookWait'),'flight and recovery phases exercised');
  actor._updateSpecial(1/60);
  assert.equal(inputs.at(-1)?.fire,true,'ready phase restores main shooting');
  assert.equal(inputs.at(-1)?.sub,false,'Zipcaster hook never becomes ordinary sub');

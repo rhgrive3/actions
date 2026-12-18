@@ -52,7 +52,7 @@ test('Zipcaster gauge includes the actual native shot and successful hook ink de
  a.intent.fire=false;f.G.physics.raycast=(origin,direction,length,hit)=>{
   hit.hit=true;hit.dist=5;hit.point.copy(origin).addScaledVector(direction,5);hit.normal.set(0,0,-1);return hit;
  };
- const before=state.inkFuel;a.intent.sub=true;tick(a,1);assert.equal(state.phase,'hookFlight');
+ const before=state.inkFuel;a.intent.sub=true;tick(a,1);assert.equal(state.phase,'hookStartup');
  near(before-state.inkFuel,state.inkDrainPerSecond/60+state.hookInkCost,'only a successful hook consumes source hook ink');
  near(a.special,100*state.inkFuel/150,'hook debit updates native gauge immediately');
 });
@@ -69,7 +69,7 @@ for(const hz of [30,60,120])test(`Zipcaster lifetime follows the source tank/dra
  const off=f.on('all:special',e=>{if(e.actor===a&&e.action==='hookImpact')impacts.push(e);});
  try{
   state.inkFuel=1;assert.ok(state.inkFuel<state.hookInkCost,'last hook has less than its full cost');a.intent.sub=true;tick(a,1,hz);
-  assert.equal(state.phase,'hookFlight');near(state.inkFuel,0,'last hook clamps at zero');near(a.special,0,'visible/native gauge is empty');
+  assert.equal(state.phase,'hookStartup');near(state.inkFuel,0,'last hook clamps at zero');near(a.special,0,'visible/native gauge is empty');
   assert.equal(a.superJumpState,null,'hook flight does not recall prematurely');a.intent.sub=false;
   let pulled=false,steps=0;enemy.pos.copy(state.zipTarget);enemy.pos.y-=.75;enemy.hp=500;
   while(a.specialActive&&steps++<2*hz){
@@ -145,7 +145,8 @@ test('timeout, objective pickup, reset and world clear empty tracked points, wit
   else {G.actors=[];G.projectiles.clear();assert.equal(a.specialActive,null,'clear retires the canonical action even after roster removal');}
   near(a.special,0,`${id}/${finish}`);assert.equal(f.specialGaugeLocked(a),false,`${id}/${finish}`);
  }
- for(const id of ['crabTank','reefslider']){const {a}=world(id);near(a.special,0,`${id} previous consumption unchanged`);}
+ for(const id of ['reefslider']){const {a}=world(id);near(a.special,0,`${id} previous consumption unchanged`);}
+ {const {a}=world('crabTank');assert.ok(a.special>0,'crabTank is now tracked by active-special-gauge');}
 });
 test('a temporary native point-cost change preserves the canonical active fraction',()=>{
  const {a}=world('ultraStamp');tick(a,60);a.weapon={...a.weapon,specialCost:200};tick(a,1);
