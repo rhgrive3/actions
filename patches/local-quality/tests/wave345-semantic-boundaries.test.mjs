@@ -76,10 +76,24 @@ if(!vm.SourceTextModule){
    center:sphere.center.toArray(),radius:sphere.radius,computed};
   if(pupils){
    const pupil=o.pupilData.geometry,ps=pupil.boundingSphere;
+   // Assert numeric deformation, not Array-versus-Float32Array inequality.
+   // The cloned geometry initially contains eye vertices, so comparing it with
+   // pupil.base alone would also pass if pupil deformation never ran.
+   const attribute=pupil.attributes.position,pupilBase=o.pupilData.base;
+   assert.equal(attribute.count,pupilBase.length/3,'every detached pupil vertex must be present');
+   for(let i=0;i<attribute.count;i++){
+    const j=i*3,side=pupilBase[j]>=0?0:1;
+    const expected=new THREE.Vector3().fromArray(pupilBase,j).applyMatrix4(o.eyeDeform[side]);
+    for(let axis=0;axis<3;axis++){
+     const actual=attribute.array[j+axis],want=expected.getComponent(axis);
+     if(Number.isNaN(want))assert(Number.isNaN(actual),'pupil coordinate '+i+'/'+axis+' must preserve NaN');
+     else assert(Number.isFinite(actual)&&Math.abs(actual-want)<1e-6,
+      'pupil coordinate '+i+'/'+axis+' must follow current eye pose: '+actual+' vs '+want);
+    }
+   }
    assert(ps,'the detached pupil must deform and compute its own bounds');
    result.pupil={position:Array.from(pupil.attributes.position.array),normal:Array.from(pupil.attributes.normal.array),
     center:ps.center.toArray(),radius:ps.radius};
-   assert.notDeepEqual(result.pupil.position,o.pupilData.base,'the detached pupil uses the shared current eye pose');
    pupil.dispose();
   }
   geometry.dispose();return result;
@@ -119,6 +133,14 @@ if(!vm.SourceTextModule){
    assert.deepEqual(after,before);
    if(invalid)assert(Number.isNaN(after.pupil.radius));
   }
+ });
+ test('pupil pose assertion rejects a disabled pupil deformation (negative control)',()=>{
+  const p=pair('src/game/motion/squid-rig.js');
+  const call='if(pupil)this.deformEyeLayer(pupil.geometry,pupil.base,pupil.normals);';
+  assert.equal(p.after.split(call).length,2,'mutation must target exactly one native pupil call');
+  const disabled=p.after.replace(call,'if(pupil){ /* deliberately skip pupil pose */ }');
+  assert.throws(()=>eye(disabled,false,{pupils:true}),/pupil coordinate .* must follow current eye pose/,
+   'a pupil that retains its cloned eye vertices must fail the pose regression');
  });
  function growth(source){
   const C=owner(source,'_emitGrowth',declarations(source,['REACH','DRIP_REACH'])),o=new C(),face={wall:false};
