@@ -138,23 +138,23 @@ test('continuous Ink Vac damage uses the Bubbler owner API and applies DamgeRati
   const owner = roller(f); owner.team = 1; f.G.actors = [owner]; activate(f, owner);
   const dome = bigBubblerDomes()[0];
   const attacker = f.make('charger'); attacker.team = 0; attacker.alive = true; attacker.nid = 12;
-  const before = dome.hp;
-  assert.equal(damageBigBubblerFromInkVac(dome, attacker, 2, dome.pos), 1.28);
-  assert.equal(dome.hp, before - 1.28, '2 HP/source-frame is multiplied by BarrierParam.DamgeRatio .64 once');
+  const before = dome.fieldHp;
+  assert.equal(damageBigBubblerFromInkVac(dome, attacker, 2, dome.pos), 20);
+  assert.equal(dome.fieldHp, before - 20, '2 HP/source-frame targets weak point (field) scaled by rawPerDamageUnit (10)');
 
   clearBigBubblers('remote-proposal-test');
   const remoteOwner = f.make('roller'); remoteOwner.team = 1; remoteOwner.nid = 9; remoteOwner.remote = true;
   assert.equal(replayBigBubbler('deploy', remoteOwner, VALID_DEPLOY()).ok, true);
-  const remote = bigBubblerRemoteDomes()[0], remoteBefore = remote.hp;
+  const remote = bigBubblerRemoteDomes()[0], remoteBefore = remote.fieldHp;
   let proposal = null;
   const stop = f.on('kit:bubbler:damage-proposal', event => { proposal = event; });
   assert.equal(damageBigBubblerFromInkVac(remote, attacker, 2, remote.pos), 0,
     'a replica dome never spends local HP');
   stop();
-  assert.equal(remote.hp, remoteBefore);
+  assert.equal(remote.fieldHp, remoteBefore);
   assert.equal(proposal?.actor, attacker);
-  assert.equal(proposal?.target, 'canopy');
-  assert.equal(proposal?.amount, 1.28);
+  assert.equal(proposal?.target, 'field');
+  assert.equal(proposal?.amount, 20);
 });
 
 test('#1013 both durability pools follow their own pinned Special Power Up control points', async () => {
@@ -196,7 +196,7 @@ test('activating the special deploys a stationary dome with the pinned durabilit
 });
 
 test('radius grows on the pinned curve, arms on the pinned frame and stays under the cap', async () => {
-  const { f } = await composed();
+  const { f } = await composed({ timeDamageIntervalSeconds: 1e9 });
   level(f);
   const a = roller(f); f.G.actors = [a]; activate(f, a);
   const dome = bigBubblerDomes()[0];
@@ -287,9 +287,9 @@ test('the candidate reports a world distance comparable with native contacts', a
 
 test('a dome behind a nearer wall reports a larger distance and never wins', async () => {
   const { f } = await composed({ timeDamageIntervalSeconds: 1e9 });
-  // a wall slab at z = -6 (it spans z in [-6.4, -5.6]); the dome deploys back at z = +3
+  // a wall slab at z = -6 (it spans z in [-6.4, -5.6]); the dome deploys at the player's feet at z = +3
   const physics = level(f, -6);
-  const a = roller(f); f.G.actors = [a]; activate(f, a);
+  const a = roller(f, 0, 3); f.G.actors = [a]; activate(f, a);
   const dome = bigBubblerDomes()[0];
   step(f, 60);
   const start = new f.THREE.Vector3(0, 1.05, -8), end = new f.THREE.Vector3(0, 1.05, 8);
@@ -397,8 +397,10 @@ test('the exposed emitter is a distinct target and its own budget ends the dome'
   candidate.onHit();
   assert.equal(dome.fieldHp, field - 36 * BIG_BUBBLER_CALIBRATION.rawPerDamageUnit);
   assert.equal(dome.hp, canopy, 'the canopy is untouched');
-  // draining the emitter budget collapses the structure
+  // draining the emitter budget collapses the structure (tracking lowered emitterY as dome shrinks)
   while (bigBubblerDomes().length && dome.fieldHp > 0) {
+    const curY = dome.pos.y + dome.emitterY;
+    start.y = curY; end.y = curY;
     const again = kitBarrierCandidate(round(f, 1, start), start, end);
     if (!again) break;
     again.onHit();
@@ -1355,15 +1357,15 @@ test('#1036 Roller contact damages only hostile Bubbler hardware at the 1.0x obj
   const enemy = roller(f, dome.pos.x, dome.pos.z - 0.8, 0); enemy.team = 1; enemy.nid = 22;
   const candidate = rollerBubblerCandidate(enemy, 0, 1, enemy.weapon.rollWidth);
   assert.ok(candidate, 'drum corridor reaches the damageable base');
-  assert.equal(candidate.target, 'canopy');
-  const beforeHp = dome.hp;
+  assert.equal(candidate.target, 'field');
+  const beforeHp = dome.fieldHp;
   const applied = applyRollerBubblerHit(candidate, enemy, enemy.weapon.rollDamage);
   assert.equal(applied, enemy.weapon.rollDamage * BIG_BUBBLER_CALIBRATION.rawPerDamageUnit);
-  assert.equal(dome.hp, beforeHp - applied, 'rolling uses the 1.0x Roller object amount');
+  assert.equal(dome.fieldHp, beforeHp - applied, 'rolling targets ground-base field with 1.0x Roller object amount');
 
   assert.equal(applyRollerBubblerHit(candidate, enemy, enemy.weapon.rollDamage), 0,
     'settling the same contact twice is idempotent');
-  assert.equal(dome.hp, beforeHp - applied);
+  assert.equal(dome.fieldHp, beforeHp - applied);
 
   const friend = roller(f, dome.pos.x, dome.pos.z - 0.8, 0); friend.team = dome.team;
   assert.equal(rollerBubblerCandidate(friend, 0, 1, friend.weapon.rollWidth), null, 'friendly hardware is ignored');
@@ -1467,4 +1469,99 @@ test('stale expire is inert before tombstone, cursor and duplicate bookkeeping',
     assert.equal(replayBigBubbler('expire',owner,{domeId:before.domeId,serial:17}).reason,'already-absent');
     assert.equal(replayBigBubbler('deploy',owner,before).reason,'expired-before-deploy');
   }
+});
+
+test('retail v11.3.0 parity: Big Bubbler deploys at feet (deployDistance=0) and rejects mid-air activation', async () => {
+  const { f } = await composed({ timeDamageIntervalSeconds: 1e9 });
+  level(f);
+  assert.equal(BIG_BUBBLER_CALIBRATION.deployDistance, 0);
+  const a = roller(f, 4, -5);
+  f.G.actors = [a];
+  // Mid-air activation is rejected and preserves gauge
+  a.grounded = false;
+  a.special = a.specialCost();
+  const beforeCount = a.stats.specials;
+  a._startSpecial();
+  assert.equal(bigBubblerDomes().length, 0, 'mid-air activation must not deploy a dome');
+  assert.equal(a.special, a.specialCost(), 'mid-air rejection preserves special gauge');
+  assert.equal(a.stats.specials, beforeCount);
+  // Grounded activation deploys directly at player feet
+  a.grounded = true;
+  a._startSpecial();
+  assert.equal(bigBubblerDomes().length, 1);
+  const dome = bigBubblerDomes()[0];
+  close(dome.pos.x, 4, 1e-9, 'deploys at owner x');
+  close(dome.pos.z, -5, 1e-9, 'deploys at owner z');
+});
+
+test('retail v11.3.0 parity: dome radius and emitterY shrink proportionally as HP drops after growth', async () => {
+  const { f } = await composed({ timeDamageIntervalSeconds: 1e9 });
+  level(f);
+  const a = roller(f); f.G.actors = [a]; activate(f, a);
+  const dome = bigBubblerDomes()[0];
+  step(f, 60); // past radiusGrowthSeconds (45F)
+  close(dome.radius, BIG_BUBBLER_RAW.maxRadius, 1e-6);
+  close(dome.emitterY, BIG_BUBBLER_RAW.ascendHeight, 1e-6);
+  // Deal 50% of canopy budget via shots
+  const start = new f.THREE.Vector3(0, 1.05, -12), end = new f.THREE.Vector3(0, 1.05, 12);
+  while (dome.damageProgress < 0.5 && bigBubblerDomes().length) {
+    const c = kitBarrierCandidate(round(f, 1, start, { damage: 200 }), start, end);
+    if (!c) break;
+    c.onHit();
+  }
+  const remain = 1 - dome.damageProgress;
+  const expectedRadius = BIG_BUBBLER_RAW.minRadius + (BIG_BUBBLER_RAW.maxRadius - BIG_BUBBLER_RAW.minRadius) * remain;
+  const expectedEmitterY = BIG_BUBBLER_RAW.ascendHeight * (expectedRadius / BIG_BUBBLER_RAW.maxRadius);
+  close(dome.radius, expectedRadius, 1e-6, 'radius shrinks proportionally between minRadius and maxRadius');
+  close(dome.emitterY, expectedEmitterY, 1e-6, 'emitterY shrinks proportionally and stays above canopy');
+  assert.ok(dome.emitterY > dome.radius, 'emitter remains exposed above the shrinking canopy');
+});
+
+test('retail v11.3.0 parity: pre-ignition gates outer canopy blocking while ground-base field stays targetable', async () => {
+  const { f } = await composed({ timeDamageIntervalSeconds: 1e9 });
+  level(f);
+  const a = roller(f); f.G.actors = [a]; activate(f, a);
+  const dome = bigBubblerDomes()[0];
+  assert.equal(dome.ignited, false, 'freshly deployed dome is not yet ignited');
+  // Shot through outer canopy height (y = 2.0, x = 2.0) passes through pre-ignition
+  const canopyStart = new f.THREE.Vector3(2.0, 2.0, -10), canopyEnd = new f.THREE.Vector3(2.0, 2.0, 10);
+  assert.equal(kitBarrierCandidate(round(f, 1, canopyStart), canopyStart, canopyEnd), null,
+    'outer canopy does not block before ignition');
+  // Shot at ground-base weak point sphere (y = fieldCollisionRadius = 0.4) hits field even pre-ignition
+  const baseStart = new f.THREE.Vector3(0, BIG_BUBBLER_RAW.fieldCollisionRadius, -5);
+  const baseEnd = new f.THREE.Vector3(0, BIG_BUBBLER_RAW.fieldCollisionRadius, 5);
+  const baseHit = kitBarrierCandidate(round(f, 1, baseStart), baseStart, baseEnd);
+  assert.ok(baseHit, 'ground-base weak point is targetable pre-ignition');
+  assert.equal(baseHit.target, 'field');
+  // After ignition, outer canopy blocks shots
+  step(f, 60);
+  assert.equal(dome.ignited, true);
+  const postHit = kitBarrierCandidate(round(f, 1, canopyStart), canopyStart, canopyEnd);
+  assert.ok(postHit && postHit.target === 'canopy', 'outer canopy blocks after ignition');
+});
+
+test('retail v11.3.0 parity: damageBigBubblerFromArea applies pinned source rates for NiceBall, TripleTornado, and weakPointOnly ShockSonar', async () => {
+  const { f } = await composed({ timeDamageIntervalSeconds: 1e9 });
+  level(f);
+  const a = roller(f); f.G.actors = [a]; activate(f, a);
+  const dome = bigBubblerDomes()[0];
+  step(f, 60);
+  const enemy = f.make('shooter'); enemy.team = 1; enemy.alive = true;
+  // ShockSonar with weakPointOnly: true ignores canopy-only radius (at z = dome.radius - 0.5, far from center base)
+  const canopyOnlyPoint = new f.THREE.Vector3(dome.pos.x, 1.0, dome.pos.z - dome.radius + 0.5);
+  const hpBefore = dome.hp, fieldBefore = dome.fieldHp;
+  const sonarMiss = f.G.projectiles.damageBigBubblerFromArea(enemy, canopyOnlyPoint, 1.0, 45, 'ShockSonar', { weakPointOnly: true });
+  assert.equal(sonarMiss, 0, 'weakPointOnly ShockSonar ignores canopy-only overlap');
+  assert.equal(dome.hp, hpBefore);
+  assert.equal(dome.fieldHp, fieldBefore);
+  // ShockSonar overlapping ground base damages field
+  const sonarHit = f.G.projectiles.damageBigBubblerFromArea(enemy, dome.pos.clone(), 2.0, 45, 'ShockSonar', { weakPointOnly: true });
+  assert.ok(sonarHit > 0, 'weakPointOnly ShockSonar damages ground-base field');
+  assert.equal(dome.hp, hpBefore, 'ShockSonar weakPointOnly leaves canopy HP untouched');
+  assert.ok(dome.fieldHp < fieldBefore);
+  // NiceBall and TripleTornado damage canopy when overlapping canopy
+  const niceHit = f.G.projectiles.damageBigBubblerFromArea(enemy, canopyOnlyPoint, 1.0, 30, 'NiceBall');
+  assert.ok(niceHit > 0, 'NiceBall damages Big Bubbler canopy via damageBigBubblerFromArea');
+  const tornadoHit = f.G.projectiles.damageBigBubblerFromArea(enemy, canopyOnlyPoint, 1.0, 30, 'TripleTornado');
+  assert.ok(tornadoHit > 0, 'TripleTornado damages Big Bubbler canopy via damageBigBubblerFromArea');
 });

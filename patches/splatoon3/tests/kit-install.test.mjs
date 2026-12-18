@@ -94,7 +94,7 @@ test('the complete production wrapper chain activates each kit and refills exact
     const a = new api.Actor({team:0,name:'real wrapper-chain regression',weapon:main,CharacterClass:api.Character,
       style:{hair:0,skin:2,outfit:0,eyes:0}});
     try {
-      const cost = a.specialCost(); a.special = cost; a.ink = 7;
+      const cost = a.specialCost(); a.special = cost; a.ink = 7; a.grounded = true;
       const count = a.stats.specials;
       a._startSpecial();
       assert.equal(a.stats.specials, count + 1, main + ' native activation once');
@@ -122,7 +122,7 @@ test('ordinary turf scores during the Bubbler lock and refills only after real d
   const a = new api.Actor({team:0,name:'activation boundary regression',weapon:'roller',CharacterClass:api.Character,
     style:{hair:0,skin:2,outfit:0,eyes:0}});
   try {
-    a.special = a.specialCost(); a.ink = 23; const count = a.stats.specials;
+    a.special = a.specialCost(); a.ink = 23; a.grounded = true; const count = a.stats.specials;
     a._startSpecial();
     assert.equal(a.special,0);assert.equal(a.ink,api.PLAYER.inkMax);assert.equal(a.stats.specials,count+1);
     assert.equal(a.specialActive,null,'a deployable Bubbler restores ordinary body control');

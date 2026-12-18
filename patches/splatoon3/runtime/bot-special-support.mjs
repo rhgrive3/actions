@@ -227,10 +227,8 @@ function choosePoint(ctx, active, noOffset = false, turfHint = false) {
     if (!active && (seen ? distance < 4 || distance > 26 :
       atSpawn || !allies.length || goalDistance > 22 || brain?.mode === 'refill')) return null;
     if (!seen && !goal) return null;
-    // At close range keep the current facing. The dome is placed ahead
-    // of the owner, so aiming at the feet would instead snap yaw to zero.
-    const anchor = seen && distance < 10 ? actor.pos : (goal || allies[0]?.pos || actor.pos);
-    point = toward(ctx, anchor, BIG_BUBBLER_CALIBRATION.deployDistance);
+    // Retail Big Bubbler deploys at the player's feet (deployDistance = 0).
+    point = actor.pos.clone();
   } else if (special === 'waveBreaker') {
     if (!active && (seen ? distance < 5 || distance > 23 || ctx.height > 2.7 || ctx.height < -5 :
       atSpawn || !allies.length || goalDistance > 16)) return null;
@@ -330,7 +328,14 @@ function flightTimeToDistance({ vel, airResist = 0 }, distance) {
 }
 const BUBBLER_AIM = { height: 1.1 };
 function aimSupportPoint(ctx, point) {
-  ctx.aimAt(point, ctx.special === 'bubbler' ? BUBBLER_AIM : undefined);
+  if (ctx.special === 'bubbler') {
+    // Deploying at feet keeps current facing without snapping yaw to zero or pitch straight down.
+    ctx.wantYaw = Number.isFinite(ctx.actor.aimYaw) ? ctx.actor.aimYaw : (ctx.actor.yaw || 0);
+    ctx.wantPitch = Number.isFinite(ctx.actor.aimPitch) ? ctx.actor.aimPitch : 0;
+    ctx.aimDistance = 1;
+    return;
+  }
+  ctx.aimAt(point, undefined);
 }
 function aimPlan(ctx, point) {
   aimSupportPoint(ctx, point);
@@ -422,7 +427,7 @@ export function driveSupportSpecial(ctx, turfHint = false) {
   memory.supportClock = (Number.isFinite(memory.supportClock) ? memory.supportClock : 0) + dt;
   const native = actor._s3AllSpecialState?.id === ctx.special ? actor._s3AllSpecialState : null;
   const shot = ctx.special === 'tripleInkstrike' ? native?.shots || 0 : 0;
-  const activeThrow = !!(state && (state.phase === 'throw' || native?.throwAt !== undefined ||
+  const activeThrow = !!(state && (state.phase === 'throw' || state.throwing || native?.throwAt !== undefined ||
     native?.markerQueued || (ctx.special === 'tripleInkstrike' && shot >= 3)));
   let releaseGrace = false;
   if (state && memory.releasedShot === shot) {

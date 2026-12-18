@@ -330,7 +330,41 @@ export function installWeaponAudioEngine(Engine){
     return handle;
   };
   p.syncSpinnerCharge=function(runner){ return syncCatalogSpinnerCharge(this,runner); };
+  p.setSplattercolorMuffle=function(active){
+    const want=!!active;
+    if(!this.ctx||!this._splattercolorLp)return false;
+    if(this._splattercolorMuffled===want)return true;
+    this._splattercolorMuffled=want;
+    const cutoff=want?500:22000;
+    // WeaponSpChimney.WallParam.SaturationChangeOutFrame = 120 (2.0s recovery fade-out)
+    const tau=want?.04:(120/60)/3;
+    const freq=this._splattercolorLp.frequency;
+    if(freq){
+      if(typeof freq.setTargetAtTime==='function')freq.setTargetAtTime(cutoff,this.ctx.currentTime||0,tau);
+      else freq.value=cutoff;
+    }
+    return true;
+  };
   const init=p.init;p.init=function(...args){const result=init.apply(this,args);
+    if(this.ctx&&this.master&&this._initHp&&this._splattercolorLpCtx!==this.ctx&&typeof this.ctx.createBiquadFilter==='function'){
+      const lp=this.ctx.createBiquadFilter();
+      lp.type='lowpass';
+      if(lp.frequency)lp.frequency.value=22000;
+      if(lp.Q)lp.Q.value=0.707;
+      try{
+        try{this.master.disconnect(this._initHp);}catch{try{this.master.disconnect();}catch{}}
+        this.master.connect(lp);
+        lp.connect(this._initHp);
+        this._splattercolorLp=lp;
+        this._splattercolorLpCtx=this.ctx;
+        this._splattercolorMuffled=false;
+      }catch{
+        try{this.master.connect(this._initHp);}catch{}
+        this._splattercolorLp=null;
+        this._splattercolorLpCtx=null;
+        this._splattercolorMuffled=false;
+      }
+    }
     // Only selected Splat Charger loadouts request their separate rise clip.
     if(this.ctx&&this._warmWeapons?.size){
       const bank=this.weaponBank();
@@ -346,7 +380,15 @@ export function installWeaponAudioEngine(Engine){
   const stats=p.stats;p.stats=function(){const result=stats.call(this);for(const [key,list] of this.byName){if(!list.some(v=>!v.v.dead&&!v.stolen))this.byName.delete(key);}return {...result,weaponBank:this._weaponBank?.stats()||null,
     realS3Loader:this._realS3Loader?.stats()||null,realAudioSuppressed:this._realAudioSuppressed||0,authoredFallbackShots:this._realAudioFallbackShots||0,baseLatencySeconds:this.ctx?.baseLatency??null,outputLatencySeconds:this.ctx?.outputLatency??null,
     latencyMeaning:'reported Web Audio components; not measured end-to-end input latency'};};
-  p.disposeWeaponAudio=function(){disposeChargeConfirmation(this);spinnerReleaseCache(this);disposeChargerRise(this.ctx);this.stopAll(.02);this._weaponBank?.dispose();this._weaponBank=null;this._realS3Loader=null;this._warmPreparedContext=null;this._warmPreparedBank=null;this._warmCombatCueBank=null;this._warmWeapons?.clear();};
+  p.disposeWeaponAudio=function(){disposeChargeConfirmation(this);spinnerReleaseCache(this);disposeChargerRise(this.ctx);this.stopAll(.02);this._weaponBank?.dispose();this._weaponBank=null;this._realS3Loader=null;this._warmPreparedContext=null;this._warmPreparedBank=null;this._warmCombatCueBank=null;this._warmWeapons?.clear();try{this._splattercolorLp?.disconnect();}catch{}this._splattercolorLp=null;this._splattercolorLpCtx=null;this._splattercolorMuffled=false;};
+  const origDispose=p.dispose;
+  if(typeof origDispose==='function'){
+    p.dispose=function(...args){
+      try{this._splattercolorLp?.disconnect();}catch{}
+      this._splattercolorLp=null;this._splattercolorLpCtx=null;this._splattercolorMuffled=false;
+      return origDispose.apply(this,args);
+    };
+  }
   p.prewarmChargerChargeRise=function(weaponId='charger',chargeTime=1){
     if(!this.ctx||!usesChargerRise(weaponId))return false;
     // Pre-stretch the Splat Charger recorded rise in an offline Worker,

@@ -323,7 +323,7 @@ export function installGear(api, tuning) {
     const m = this.a.s3?.modifiers || {}, w = this.a.weapon;
     const throwingStorm = this.a.specialActive?.id === 'storm' && this.a.specialActive.phase === 'hold' && this.a.specialActive.subArmed && this.a.intent.sub;
     if (this.a.grounded && (this.aimingSub || throwingStorm)) return tuning.bomb.holdMoveSpeed;
-    const lockedMode = this.rolling || this.charging && w.kind === 'charger' && this.a.onEnemy;
+    const lockedMode = this.rolling || this.charging && w.kind === 'charger' && this.a.onEnemy || this.a.specialActive?.id === 'trizooka';
     // Keep the firing gear curve through the authoritative Roller recovery,
     // which outlives flickRecover/firingT; catalog Rollers retain their
     // source-defined SwingMoveSpeed and kit-specific repeat clock too.

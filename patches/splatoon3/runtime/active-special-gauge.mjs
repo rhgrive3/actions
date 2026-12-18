@@ -5,7 +5,7 @@
 // source may refill a gauge while it is being consumed.
 // https://wikiwiki.jp/splatoon3mix/ブキ/スペシャルウェポン
 // https://wikiwiki.jp/splatoon3mix/ブキ/スペシャルウェポン/ナイスダマ#z003a700
-const IDS=new Set(['inkjet','booyahBomb','ultraStamp','tripleInkstrike','krakenRoyale','zipcaster','killerWail']);
+const IDS=new Set(['inkjet','booyahBomb','ultraStamp','tripleInkstrike','krakenRoyale','zipcaster','killerWail','crabTank']);
 const gauges=new WeakMap(),owners=new WeakMap();
 const life=actor=>Math.max(Number(actor?.netLife)||0,Number(actor?.net?.lastLife)||0);
 const clamp=n=>Math.min(1,Math.max(0,n));

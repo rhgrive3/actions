@@ -256,7 +256,7 @@ test('BB-04: the owner adjudication receives the same scaled amount', async () =
 test('#1046 current Roller flick uses S3 fidelity damage, then 1.8x object and 0.64 barrier modifiers', async () => {
   const { f } = await composed();
   const { dome } = await withDome(f, 50000);
-  dome.ignited = false;
+  dome.ignited = true;
   const enemy = f.make('roller');
   enemy.pos.set(dome.pos.x, 0, dome.pos.z - 12); enemy.yaw = 0; enemy.aimYaw = 0; enemy.team = 1;
   const start = new f.THREE.Vector3(dome.pos.x, 1.2, dome.pos.z - 12);

@@ -19,13 +19,13 @@ function cannonIndices(events){
 }
 test('MicroLaser produces exactly three pairs of six independent source rays',async()=>{
  const {actor,events}=await setup();
- for(let i=0;i<35;i++)actor._updateSpecial(1/60);
- assert.deepEqual(cannonIndices(events),[],'no beam before the 36F charge');
+ for(let i=0;i<55;i++)actor._updateSpecial(1/60);
+ assert.deepEqual(cannonIndices(events),[],'no damaging beam before 36F charge + 20F telegraph');
  actor._updateSpecial(1/60);
  assert.deepEqual(cannonIndices(events),[0,1]);
- for(let i=36;i<72;i++)actor._updateSpecial(1/60);
+ for(let i=56;i<92;i++)actor._updateSpecial(1/60);
  assert.deepEqual(cannonIndices(events),[0,1,2,3]);
- for(let i=72;i<108;i++)actor._updateSpecial(1/60);
+ for(let i=92;i<128;i++)actor._updateSpecial(1/60);
  assert.deepEqual(cannonIndices(events),[0,1,2,3,4,5]);
  const laser=events.filter(e=>e.action==='laser');
  assert.ok(laser.every(e=>Number.isSafeInteger(e.tick)&&e.tick>=0&&e.pos.every(Number.isFinite)&&e.target.every(Number.isFinite)));

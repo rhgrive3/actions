@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture} from './kit-composed-fixture.mjs';
-import {installKitBigBubbler,clearBigBubblers,bigBubblerDomes,bigBubblerRemoteDomes,bigBubblerSnapshot,replayBigBubbler,damageBigBubblerFromBeam} from '../runtime/kit-big-bubbler.mjs';
+import {installKitBigBubbler,tickBigBubblers,clearBigBubblers,bigBubblerDomes,bigBubblerRemoteDomes,bigBubblerSnapshot,replayBigBubbler,damageBigBubblerFromBeam} from '../runtime/kit-big-bubbler.mjs';
 
 function countSets(run){
  const Original=globalThis.Set;let allocations=0;
@@ -23,9 +23,9 @@ test('empty beam queries allocate no Set and admit a later real activation witho
  assert.equal(empty.allocations,0,'no per-beam Set with zero local and remote domes');
  assert.equal(events.length,0);
  assert.deepEqual({start:start.toArray(),end:end.toArray(),special:attacker.special,ink:attacker.ink},before);
- const owner=f.make('roller');owner.team=0;owner.pos.set(0,0,0);owner.yaw=owner.aimYaw=0;
+ const owner=f.make('roller');owner.team=0;owner.pos.set(0,0,0);owner.grounded=true;owner.yaw=owner.aimYaw=0;
  owner.weapon={...owner.weapon,special:'bubbler'};owner.special=owner.specialCost();owner._startSpecial();
- const dome=bigBubblerDomes()[0];assert.ok(dome,'real native activation creates dome after empty calls');
+ tickBigBubblers(1);const dome=bigBubblerDomes()[0];assert.ok(dome,'real native activation creates dome after empty calls');
  start.x=end.x=dome.pos.x;start.z=dome.pos.z-10;end.z=dome.pos.z+10;
  const hp=dome.hp;
  const active=countSets(()=>damageBigBubblerFromBeam(attacker,start,end,3.5));

@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {fixture} from './source-fixture.mjs';
 import {adaptKitSource} from './kit-composed-fixture.mjs';
-const EXTRA=`export {installKitBigBubbler,clearBigBubblers,bigBubblerDomes,bigBubblerRemoteDomes,bigBubblerSnapshot,replayBigBubbler,damageBigBubblerFromBeam} from './patches/splatoon3/runtime/kit-big-bubbler.mjs';
+const EXTRA=`export {installKitBigBubbler,clearBigBubblers,tickBigBubblers,bigBubblerDomes,bigBubblerRemoteDomes,bigBubblerSnapshot,replayBigBubbler,damageBigBubblerFromBeam} from './patches/splatoon3/runtime/kit-big-bubbler.mjs';
 export {installWeaponsFidelity} from './patches/splatoon3/runtime/weapons-fidelity.mjs';`;
 test('fixture-graph beam helper preserves empty, real activation, remote-only proposal and clear',async()=>{
  if(process.env.INKWAVE_BUILT_SITE){
@@ -32,8 +32,8 @@ test('fixture-graph beam helper preserves empty, real activation, remote-only pr
  for(let i=0;i<1000;i++)assert.equal(f.G.projectiles.damageBigBubblerFromBeam(attacker,start,end,3.5),0);
  assert.equal(JSON.stringify({start:start.toArray(),end:end.toArray(),ink:attacker.ink,special:attacker.special}),before);
  assert.equal(hits.length,0);assert.equal(proposals.length,0);
- const owner=f.make('roller');owner.team=0;owner.pos.set(0,0,0);owner.yaw=owner.aimYaw=0;owner.weapon={...owner.weapon,special:'bubbler'};owner.special=owner.specialCost();owner._startSpecial();
- const dome=f.bigBubblerDomes()[0];assert.ok(dome);start.x=end.x=dome.pos.x;start.z=dome.pos.z-10;end.z=dome.pos.z+10;
+ const owner=f.make('roller');owner.team=0;owner.pos.set(0,0,0);owner.grounded=true;owner.yaw=owner.aimYaw=0;owner.weapon={...owner.weapon,special:'bubbler'};owner.special=owner.specialCost();owner._startSpecial();
+ f.tickBigBubblers(1);const dome=f.bigBubblerDomes()[0];assert.ok(dome);start.x=end.x=dome.pos.x;start.z=dome.pos.z-10;end.z=dome.pos.z+10;
  const hp=dome.hp,applied=f.G.projectiles.damageBigBubblerFromBeam(attacker,start,end,3.5);assert.ok(applied>0);assert.equal(dome.hp,hp-applied);assert.equal(hits.length,1);
  const snapshot=f.bigBubblerSnapshot()[0];f.clearBigBubblers('clear');
  const remote={...owner,remote:true,nid:'remote-bubbler',owner:'peer'};

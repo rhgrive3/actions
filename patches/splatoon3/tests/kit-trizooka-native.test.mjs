@@ -328,7 +328,9 @@ test('all three live globs may damage and paint, while ghosts remain presentatio
   for (const p of fired) {
     assert.equal(p.damage, 220);
     assert.equal(p.type, 'blast');
-    assert.equal(p.trailEvery, 1.1);
+    assert.equal(p.trailEvery, 0);
+    assert.equal(p.trail, 0);
+    assert.equal(p.trailRadius, 0);
   }
   const g = fired[0];
   g.ghost = true;
@@ -461,4 +463,70 @@ test('the brake transition resets the vertical exactly once, at any frame interv
     projectiles._step(p, dt);
     assert.equal(p.s3StageTransition, false, 'a later tick reports no transition at all');
   }
+});
+
+test('retail v11.3.0 parity: Trizooka glob pierces multiple enemies (once per victim) and explodes on terrain', async () => {
+  const api = await production();
+  // Place a solid wall at z = 12 so the glob pierces enemies at z = 3 and z = 6, then bursts on wall
+  const projectiles = world(api, { blockAt: [0, 1, 12] });
+  const a = shooter(api);
+  const e1 = new api.Actor({ team: 1, name: 'pierce-1', weapon: 'shooter', isLocal: false, CharacterClass: api.Character });
+  const e2 = new api.Actor({ team: 1, name: 'pierce-2', weapon: 'shooter', isLocal: false, CharacterClass: api.Character });
+  for (const e of [e1, e2]) {
+    e.hp = 1000; e._spawnBarrier = () => {}; e._finishFrame = () => {}; e._integrate = () => {};
+  }
+  e1.pos.set(0, 0, 3);
+  e2.pos.set(0, 0, 6);
+  api.G.actors = [a, e1, e2];
+
+  const fired = throwVolley(projectiles, a, trizookaSpecialWeapon());
+  const p = fired[VOLLEY_CONFIG.damageLobeIndex];
+  assert.equal(p.s3PierceActors, true, 'Trizooka glob enables actor piercing');
+  p.pos.set(0, 0.9, 1); p.prev.copy(p.pos);
+  p.vel.set(0, 0, 30); p.age = 0;
+
+  let exploded = false;
+  for (let i = 0; i < 60; i++) {
+    const dead = projectiles._step(p, F);
+    if (dead === true) { exploded = true; break; }
+  }
+  assert.equal(exploded, true, 'glob still explodes upon hitting the wall');
+  assert.equal(1000 - e1.hp, 220, 'first enemy takes exactly one 220 direct hit while pierced');
+  assert.equal(1000 - e2.hp, 220, 'second enemy behind first also takes one 220 direct hit');
+});
+
+test('retail v11.3.0 parity: BrakeToFreeVelocity clamp runs on free stage entry (not brake), end delay is 40F, and Run Speed Up is locked', async () => {
+  const api = await production();
+  const { TRIZOOKA_END_DELAY } = await import('../runtime/kit-trizooka.mjs');
+  near(TRIZOOKA_END_DELAY, 40 / 60, 1e-12);
+
+  // Verify BrakeToFreeVelocityXZ clamp does NOT fire on brake entry, DOES fire on free entry
+  const projectiles = world(api, { blockAt: [999, 1, 0] });
+  const a = shooter(api);
+  const fired = throwVolley(projectiles, a, trizookaSpecialWeapon());
+  const p = fired[VOLLEY_CONFIG.damageLobeIndex];
+  api.G.actors = [];
+  p.pos.set(0, 50, 0); p.prev.copy(p.pos);
+  p.vel.set(0, 0, 100); // much faster than brakeVelocityXZ * 60 (60 u/s)
+  p.age = TRIZOOKA.goStraightFrames - 0.001;
+  projectiles._step(p, F);
+  assert.equal(p.s3Stage, 'brake');
+  assert.ok(Math.hypot(p.vel.x, p.vel.z) > TRIZOOKA.brakeVelocityXZ * 60 + 1,
+    'brake stage entry must NOT apply BrakeToFreeVelocityXZ clamp');
+  // Advance to free stage entry
+  p.vel.set(0, 0, 100);
+  p.age = TRIZOOKA.goStraightFrames + TRIZOOKA.brakeFrames - 0.001;
+  projectiles._step(p, F);
+  assert.equal(p.s3Stage, 'free');
+  assert.ok(Math.hypot(p.vel.x, p.vel.z) <= TRIZOOKA.brakeVelocityXZ * 60 + 1e-6,
+    'free stage entry applies BrakeToFreeVelocityXZ clamp');
+
+  // Verify gear.mjs locks out Run Speed Up while specialActive.id === 'trizooka'
+  const baseRunner = a.weaponRunner;
+  a.s3.modifiers.runSpeedAP = 0;
+  a.specialActive = { id: 'trizooka' };
+  const speed0 = baseRunner.moveSpeed();
+  a.s3.modifiers.runSpeedAP = 57;
+  const speed57 = baseRunner.moveSpeed();
+  near(speed57, speed0, 1e-9);
 });

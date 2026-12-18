@@ -16,10 +16,10 @@ for(const hz of [30,60,120])test(`Killer Wail follows the interpolated 0.5-secon
  const {G,a,v}=world(),lasers=[];
  const off=f.on('all:special',e=>{if(e.actor===a&&e.action==='laser'&&e.index===0)lasers.push(e);});
  try{
-  for(let i=1;i<=2*hz;i++){G.time=i/hz;v.pos.x=2*G.time;a._updateSpecial(1/hz);}
+  for(let i=1;i<=Math.round(2.5*hz);i++){G.time=i/hz;v.pos.x=2*G.time;a._updateSpecial(1/hz);}
   const chosen=lasers.filter(e=>e.tick>=10&&e.tick<=15);assert.ok(chosen.length>=5);
   for(const e of chosen){
-   const first=a._s3AllSpecialState.beamPairs[0],sourceTime=first.start+e.tick*5/60;
+   const first=a._s3AllSpecialState.beamPairs[0],sourceTime=(first.warnUntil??first.start)+e.tick*5/60;
    const [x,y,z]=e.pos,[ex,ey,ez]=e.target;
    const atTargetZ=x+(ex-x)*(20-z)/(ez-z); // emitted endpoints use native two-decimal wire quantization
    assert.ok(Math.abs(atTargetZ-2*(sourceTime-.5))<2e-4,`tick ${e.tick} must aim at the delayed path, got ${atTargetZ}`);
@@ -71,7 +71,7 @@ for(const hz of [30,60,120])test(`Wail's native Super Jump stops new pairs, keep
 test('world clear without Actor reset retires Wail and cannot relaunch old pairs on the next frame',()=>{
  const {G,a}=world(),events=[],off=f.on('all:special',e=>{if(e.actor===a&&e.action==='laser')events.push(e);});
  try{
-  for(let i=0;i<50;i++){G.time+=1/60;a._updateSpecial(1/60);}
+  for(let i=0;i<60;i++){G.time+=1/60;a._updateSpecial(1/60);}
   assert.equal(a._s3AllSpecialState.beamPairs.length,1);assert.ok(events.length>0);
   G.projectiles.clear();assert.equal(a.specialActive,null);assert.equal(a._s3AllSpecialState,null);assert.equal(a.special,0);
   const count=events.length;

@@ -812,3 +812,187 @@ test('Nova Blaster (s3-blaster-short) turf paint uses wide 0.74 rad sweep span f
   }
   assert.ok(maxAbsYawOff > 0.58, `Nova sweeps beyond legacy 0.58 cap for wide 3.9m blast (got ${maxAbsYawOff})`);
 });
+
+test('WS4: Hot Blaster sparse catalog (omitted BurstFrame=13) calibrates exact 10.16m burst reach', () => {
+  const realHotWeapon = {
+    id: 'blaster',
+    kind: 'blaster',
+    range: 12.2,
+    projSpeed: 56.7,
+    inkPerShot: 10,
+    catalogRecord: {
+      family: 'blaster',
+      sourceRow: 'Blaster_Middle_00',
+      parameters: {
+        MoveParam: { SpawnSpeed: 0.945, GoStraightToBrakeStateFrame: 9, GoStraightStateEndMaxSpeed: 0.9131 },
+        BlasterBurstParam: {}, // BurstFrame omitted -> defaults to 13F
+        BlastParam: { DistanceDamage: [{ Damage: 700, Distance: 1.5 }, { Damage: 500, Distance: 3.385 }] },
+        WeaponParam: { InkConsume: 0.10, PreDelayFrame_HumanShot: 10, PreDelayFrame_SquidShot: 15 },
+      },
+    },
+  };
+  // Calibrated burst = 10.156m, blastReach = 10.156 + 3.385 * 0.82 = 12.93m
+  const actorIn = makeBlasterActor({ weapon: realHotWeapon });
+  applyBlasterCombat({ react: 0, strafeS: 0.3, target: { id: 2 }, t: 1.0 }, {}, actorIn, 1 / 60, makeMove(0, 1), {
+    family: 'blaster', dist: 12.5, range: 12.2, dx: 0, dz: 12.5,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.85,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(actorIn.intent.fire, true, 'Hot Blaster fires inside calibrated 12.93m blastReach');
+
+  const actorOut = makeBlasterActor({ weapon: realHotWeapon });
+  applyBlasterCombat({ react: 0, strafeS: 0.3, target: { id: 2 }, t: 1.0 }, {}, actorOut, 1 / 60, makeMove(0, 1), {
+    family: 'blaster', dist: 13.3, range: 12.2, dx: 0, dz: 13.3,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.85,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+  });
+  assert.equal(actorOut.intent.fire, false, 'Hot Blaster holds fire beyond calibrated 12.93m blastReach');
+});
+
+test('WS4: Blaster PreDelay + S-BLAST92 mode-specific speed lead correction preserves aimError & zero-leak contract', () => {
+  const realSblastWeapon = {
+    id: 's3-blaster-precision',
+    kind: 'blaster',
+    range: 16.5,
+    projSpeed: 102,
+    splashRadius: 2.035,
+    catalogRecord: {
+      family: 'blaster',
+      sourceRow: 'Blaster_Precision_00',
+      parameters: {
+        MoveParam: { SpawnSpeed: 1.7, GoStraightToBrakeStateFrame: 7, GoStraightStateEndMaxSpeed: 1.65 },
+        BlasterBurstParam: { BurstFrame: 11 },
+        BlastParam: { DistanceDamage: [{ Damage: 500, Distance: 2.035 }] },
+        MoveJumpParam: { SpawnSpeed: 0.92, GoStraightToBrakeStateFrame: 7, GoStraightStateEndMaxSpeed: 0.9 },
+        BlasterBurstJumpParam: { BurstFrame: 11 },
+        BlastJumpParam: { DistanceDamage: [{ Damage: 500, Distance: 3.635 }] },
+        WeaponParam: { PreDelayFrame_HumanShot: 10, PreDelayFrame_SquidShot: 15 },
+      },
+    },
+  };
+  const movingTarget = { id: 7, pos: { x: 0, y: 0, z: 7.5 }, vel: { x: 6.0, y: 0, z: 0 } };
+  const brain = { react: 0, strafeS: 0.3, target: movingTarget, _trackedTarget: () => movingTarget, t: 1.0, ph1: 0.1, _nearWater: () => false };
+  const actor = makeBlasterActor({ weapon: realSblastWeapon, form: 'human' });
+
+  // Jump mode at 7.5m: legacy lead = 7.5/102 = 0.0735s, real lead = 10/60 + 7.5/55.2 = 0.3025s
+  const legacyYaw = Math.atan2(6.0 * (7.5 / 102), 7.5);
+  const aimErr = 0.03;
+  const resJump = applyBlasterCombat(brain, {}, actor, 1 / 60, makeMove(0, 1), {
+    family: 'blaster', dist: 7.5, range: 16.5, dx: 0, dz: 7.5,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.85,
+    idealYaw: legacyYaw, idealPitch: 0, wantYaw: legacyYaw + aimErr, wantPitch: 0,
+  });
+  const expectedJumpYaw = Math.atan2(6.0 * (10 / 60 + 7.5 / 55.2), 7.5) + aimErr;
+  assert.ok(resJump && Math.abs(resJump.wantYaw - expectedJumpYaw) < 0.005,
+    `S-BLAST jump lead corrects 10F PreDelay + 55.2 speed while keeping aimError (got=${resJump?.wantYaw}, exp=${expectedJumpYaw})`);
+
+  // Ground mode at 14.3m: adds 10F PreDelay lead for narrow 2.035m blast
+  const farTarget = { id: 8, pos: { x: 0, y: 0, z: 14.3 }, vel: { x: 6.0, y: 0, z: 0 } };
+  const brainFar = { react: 0, strafeS: 0.3, target: farTarget, _trackedTarget: () => farTarget, t: 1.0, ph1: 0.1, _nearWater: () => false };
+  const actorFar = makeBlasterActor({ weapon: realSblastWeapon, form: 'human' });
+  const legacyFarYaw = Math.atan2(6.0 * (14.3 / 102), 14.3);
+  const resGround = applyBlasterCombat(brainFar, {}, actorFar, 1 / 60, makeMove(0, 1), {
+    family: 'blaster', dist: 14.3, range: 16.5, dx: 0, dz: 14.3,
+    enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.85,
+    idealYaw: legacyFarYaw, idealPitch: 0, wantYaw: legacyFarYaw + aimErr, wantPitch: 0,
+  });
+  const expectedGroundYaw = Math.atan2(6.0 * (10 / 60 + 14.3 / 102), 14.3) + aimErr;
+  assert.ok(resGround && Math.abs(resGround.wantYaw - expectedGroundYaw) < 0.005,
+    `S-BLAST ground lead adds 10F PreDelay (got=${resGround?.wantYaw}, exp=${expectedGroundYaw})`);
+
+  // Zero-leak: when enemyVisible is false, target.vel MUST NOT be read
+  let velTouched = false;
+  const hiddenTarget = {
+    id: 9,
+    pos: { x: 0, y: 0, z: 7.5 },
+    get vel() { velTouched = true; return { x: 9, y: 0, z: 0 }; },
+  };
+  const brainHidden = { react: 0, strafeS: 0.3, target: hiddenTarget, lostTimer: 0.3, t: 1.0, ph1: 0.1, _nearWater: () => false };
+  const actorHidden = makeBlasterActor({ weapon: realSblastWeapon, form: 'human' });
+  applyBlasterCombat(brainHidden, {}, actorHidden, 1 / 60, makeMove(0, 1), {
+    family: 'blaster', dist: 7.5, range: 16.5, dx: 0, dz: 7.5,
+    enemyVisible: false, aimed: false, off: 0.05, inkFrac: 0.85,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0.02, wantPitch: 0,
+  });
+  assert.equal(velTouched, false, 'zero-leak: never reads target.vel when enemyVisible is false');
+});
+
+test('WS4: S-BLAST92 turf paint actively uses 3.7m wide jump-blast on open unpainted neutral floor', () => {
+  const G = {
+    match: { mode: 'turf', time: 110 },
+    paint: {
+      // Far 14.4m is already own ink, while nearby open floor is unpainted (cache.nearUnpainted = true)
+      regionStats(_x, _y, _z, _r, _t, out = {}) { out.own = 1; out.enemy = 0; out.empty = 0; out.n = 10; return out; },
+    },
+  };
+  const sblastActor = makeBlasterActor({
+    groundTeam: 0, // neutral unpainted floor (not on own ink!)
+    form: 'human',
+    weapon: { id: 's3-blaster-precision', kind: 'blaster', range: 16.5, catalogRecord: { family: 'blaster', sourceRow: 'Blaster_Precision_00' } },
+  });
+  const sblastBrain = {
+    _turfPaintLatch: true, _turfPaintValidated: true, aimPitch: -0.02, sweep: 0, t: 2.0,
+    _nearWater: () => false, _pathRemaining: () => 12.0,
+  };
+  const aim = applyBlasterTurfPaint(sblastBrain, G, sblastActor, 1 / 60, makeMove(0, 1), true, 0, 0.85, {
+    pitchReady: true,
+    wantPaintNow: true,
+    highGroundDrop: false,
+    cache: { effOwn: 0.25, effEnemy: 0.0, nearUnpainted: true, farUnpaintedDist: 6.0, farNeed: 0.3 },
+  });
+  assert.equal(sblastActor.intent.fire, true, 'fires wide jump-paint shot even when far 14.4m scan is own ink');
+  assert.equal(sblastActor.intent.jump, true, 'triggers jump-paint on open unpainted neutral floor regardless of long pathRem');
+  assert.ok(sblastBrain._blasterAiState.paintJumpCd < 0.85, 'paintJumpCd stays below 0.917s S-BLAST cadence');
+  assert.ok(aim && aim.wantPitch > -0.04);
+});
+
+test('Review fix: blaster leadDeltaYaw re-evaluates blastAimed without self-lock and uses pending.remaining', () => {
+  const sblastWeapon = {
+    id: 's3-blaster-precision',
+    kind: 'blaster',
+    range: 16.5,
+    projSpeed: 102,
+    catalogRecord: {
+      family: 'blaster',
+      sourceRow: 'Blaster_Precision_00',
+      parameters: {
+        WeaponParam: { PreDelayFrame_HumanShot: 10, PreDelayFrame_SquidShot: 15 },
+        MoveParam: { SpawnSpeed: 1.7, GoStraightToBrakeStateFrame: 7 },
+        BlasterBurstParam: { BurstFrame: 11 },
+        BlastParam: { DistanceDamage: [{ Distance: 2.035, Damage: 500 }] },
+        MoveJumpParam: { SpawnSpeed: 0.92, GoStraightToBrakeStateFrame: 7 },
+        BlasterBurstJumpParam: { BurstFrame: 11 },
+        BlastJumpParam: { DistanceDamage: [{ Distance: 3.635, Damage: 500 }] },
+      },
+    },
+  };
+  const enemyVel = { x: 7.0, y: 0, z: 0 };
+  const oldLead = 7 / 102;
+  const newLead = (10 / 60) + (7 / 55.2);
+  const oldIdealYaw = Math.atan2(enemyVel.x * oldLead, 7);
+  const newIdealYaw = Math.atan2(enemyVel.x * newLead, 7);
+  const actor = makeBlasterActor({ weapon: sblastWeapon, grounded: true, form: 'human' });
+  const brain = {
+    react: 0, t: 1.0, strafeS: 0.5,
+    aimYaw: newIdealYaw,
+    aimPitch: 0,
+    _trackedTarget: () => ({ vel: enemyVel }),
+  };
+  const res = applyBlasterCombat(brain, {}, actor, 1 / 60, makeMove(0, 1), {
+    family: 'blaster', dist: 7.0, range: 16.5, dx: 0, dz: 7.0,
+    enemyVisible: true, aimed: false, off: Math.abs(newIdealYaw - oldIdealYaw), inkFrac: 0.8,
+    idealYaw: oldIdealYaw, idealPitch: 0, wantYaw: oldIdealYaw, wantPitch: 0,
+  });
+  assert.equal(actor.intent.fire, true, 'bot aligned to re-led yaw must fire instead of self-locking');
+  assert.ok(res && Math.abs(res.wantYaw - newIdealYaw) < 0.02);
+  const fullLeadYaw = res.wantYaw;
+
+  const actorPending = makeBlasterActor({ weapon: sblastWeapon, grounded: true, form: 'human' });
+  actorPending.weaponRunner.catalogState = { pending: { remaining: 1 / 60 } };
+  const resPending = applyBlasterCombat(brain, {}, actorPending, 1 / 60, makeMove(0, 1), {
+    family: 'blaster', dist: 7.0, range: 16.5, dx: 0, dz: 7.0,
+    enemyVisible: true, aimed: true, off: 0.01, inkFrac: 0.8,
+    idealYaw: oldIdealYaw, idealPitch: 0, wantYaw: oldIdealYaw, wantPitch: 0,
+  });
+  assert.ok(resPending && resPending.wantYaw < fullLeadYaw - 0.08, 'pending.remaining trims pre-delay over-lead');
+});

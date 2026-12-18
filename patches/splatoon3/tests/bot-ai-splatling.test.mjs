@@ -298,7 +298,8 @@ test('Ballpoint Splatling combat: short-range close duel + recharge vs long-rang
   });
   assert.equal(actor.intent.fire, true, 'Ballpoint charges deep for long-range combat');
 
-  // Long-range stream tail recharge when enemy stays visible and ink is ample
+  // Long-range stream tail recharge is disabled for Ballpoint under current runtime
+  // (recharging resets streamElapsed back into short-range mode; re-enable once runtime preserves long-range).
   actor.weaponRunner.charging = false;
   actor.weaponRunner.streaming = true;
   actor.weaponRunner.catalogState = { stream: 1, streamElapsed: 2.7, streamTime: 3.0 };
@@ -306,7 +307,16 @@ test('Ballpoint Splatling combat: short-range close duel + recharge vs long-rang
     dist: 20, range: 24, dx: 0, dz: 20,
     enemyVisible: true, aimed: true, off: 0.03, inkFrac: 0.70,
   });
-  assert.equal(actor.intent.fire, true, 'Ballpoint recharges near long-range stream tail to keep pressure');
+  assert.equal(actor.intent.fire, false, 'Ballpoint finishes long-range stream instead of self-resetting to short mode');
+
+  // Close-range short-mode sustain recharge near 0.50s stays active
+  brain._splatlingRechargeCd = 0;
+  actor.weaponRunner.catalogState = { stream: 1, streamElapsed: 0.46, streamTime: 3.0 };
+  applySplatlingCombat(brain, G, actor, 1 / 60, makeMove(), {
+    dist: 8, range: 24, dx: 0, dz: 8,
+    enemyVisible: true, aimed: true, off: 0.03, inkFrac: 0.70,
+  });
+  assert.equal(actor.intent.fire, true, 'Ballpoint retains close-range short-mode sustain recharge');
 });
 
 test('Nautilus 47 combat: Charge Keep on LOS break, ambush pop-out, and bounded mid-stream recharge', () => {
@@ -1123,4 +1133,60 @@ test('m7-leak: non-target splatlings keep the baseline sub gate in combat', () =
         `non-target ${weaponId} with ${JSON.stringify(gatePatch)} must keep baseline gate (combat proceeds, move scaled), got untouched move length ${len}`);
     }
   }
+});
+
+test('Ballpoint long-range mode lead correction uses catalogRecord.parameters, preserves aimError, and honors zero-leak contract', () => {
+  const G = { time: 30 };
+  const dt = 1 / 60;
+  const downpourW = {
+    id: 's3-spinner-downpour',
+    sourceMainActor: 'WeaponSpinnerDownpour',
+    range: 24,
+    projSpeed: 66,
+    catalogRecord: {
+      parameters: {
+        VariableMoveParam: { SpawnSpeed: 2.21915 },
+        VariableShotParam: { VariableInterpolatedFrame: 10 },
+      },
+    },
+  };
+  const enemyVel = { x: 5.0, y: 0, z: 0 };
+  let trackedCalls = 0;
+  const brain = {
+    react: 0, strafeS: 0.5, t: 2.0,
+    _trackedTarget() { trackedCalls++; return { pos: { x: 0, y: 0, z: 20 }, vel: enemyVel }; },
+  };
+  const actor = makeActor({
+    id: 74, weapon: downpourW,
+    wr: { charging: false, streaming: true, cooldown: 0, catalogState: { stream: 1, streamElapsed: 0.80, streamTime: 3.0 } },
+  });
+  const dist = 20;
+  const overLeadYaw = Math.atan2(enemyVel.x * (dist / 66), 20);
+  const humanAimErr = 0.025;
+  const botsWantYaw = overLeadYaw + humanAimErr;
+  const expectedLongIdealYaw = Math.atan2(enemyVel.x * (dist / 133.149), 20);
+
+  const resLong = applySplatlingCombat(brain, G, actor, dt, makeMove(), {
+    dist, range: 24, dx: 0, dz: 20, enemyVisible: true, aimed: true, off: 0.03, inkFrac: 0.70,
+    idealYaw: overLeadYaw, wantYaw: botsWantYaw, wantPitch: -0.04,
+  });
+  assert.ok(resLong && Math.abs(resLong.wantYaw - (expectedLongIdealYaw + humanAimErr)) < 1e-4);
+  assert.equal(resLong.wantPitch, -0.04);
+
+  actor.weaponRunner.catalogState.streamElapsed = 34 / 60;
+  const midSpeed = 66 + (133.149 - 66) * 0.5;
+  const expectedMidIdealYaw = Math.atan2(enemyVel.x * (dist / midSpeed), 20);
+  const resMid = applySplatlingCombat(brain, G, actor, dt, makeMove(), {
+    dist, range: 24, dx: 0, dz: 20, enemyVisible: true, aimed: true, off: 0.03, inkFrac: 0.70,
+    idealYaw: overLeadYaw, wantYaw: botsWantYaw, wantPitch: -0.04,
+  });
+  assert.ok(resMid && Math.abs(resMid.wantYaw - (expectedMidIdealYaw + humanAimErr)) < 1e-4);
+
+  const callsBeforeHidden = trackedCalls;
+  const resHidden = applySplatlingCombat(brain, G, actor, dt, makeMove(), {
+    dist, range: 24, dx: 0, dz: 20, enemyVisible: false, aimed: false, off: 0.5, inkFrac: 0.70,
+    idealYaw: overLeadYaw, wantYaw: botsWantYaw, wantPitch: -0.04,
+  });
+  assert.equal(resHidden, null);
+  assert.equal(trackedCalls, callsBeforeHidden);
 });

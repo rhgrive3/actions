@@ -16,7 +16,7 @@ export const TACTICOOLER = Object.freeze({
   id: 'tacticooler', standSeconds: TACTICOOLER_SOURCE.putFrame / 60,
   drinkSeconds: TACTICOOLER_SOURCE.powerUpFrames[0] / 60,
   radiusWorld: TACTICOOLER_SOURCE.serveAreaRadius,
-  specialCost: 190, windupSeconds: 0.35,
+  specialCost: 190, windupSeconds: 13 / 60,
   drinkAP: Object.freeze({
     runSpeed: 29, swimSpeed: 29, actionIntensify: 57,
     quickSuperJump: 57, quickRespawn: 57, specialSaver: 57,

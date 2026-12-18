@@ -73,6 +73,17 @@ export function adaptSource(rel, code) {
   code = adaptWeaponCatalog(rel, code);
   code = adaptWeaponLodMaterialPacking(rel, code);
   code = adaptBodyProportion(rel, code, replaceOnce);
+  if (rel === 'src/game/bots.js') {
+    code = replaceOnce(code,
+      '    const tgt = this.target;\n    if (tgt && !tgt.alive && !this._targetHidden()) { this.target = null; }\n',
+      "    const tgt = this.target;\n    if (tgt && !tgt.alive && !this._targetHidden()) { this.target = null; }\n    if (this.target && this.seeTimer > 1 + 1e-9 && isSegmentBlockedByEnemyScreen(G, this.a, _v.copy(this.a.pos).setY(this.a.pos.y + 1.3), _v2.copy(this.target.pos).setY(this.target.pos.y + (this.target.form === 'squid' ? 0.3 : 1.0)), this.target)) this.seeTimer = Math.min(this.seeTimer, 1.0);\n",
+      'bot enemy splattercolor screen LOS gate');
+    code = replaceOnce(code,
+      '    this.aimYawV += (om * om * angleDiff(this.aimYaw, wantYaw) - 2 * om * this.aimYawV) * dt;\n',
+      '    const _s3ScreenAim = botSplattercolorAimDegrade(this, a, G.time, wantYaw, wantPitch);\n    wantYaw = _s3ScreenAim.yaw; wantPitch = clamp(_s3ScreenAim.pitch, -1.1, 1.0);\n    botScreenAvoidSteer(G, a, move);\n    this.aimYawV += (om * om * angleDiff(this.aimYaw, wantYaw) - 2 * om * this.aimYawV) * dt;\n',
+      'bot splattercolor aim degrade and screen avoidance steering');
+    code = "import { isSegmentBlockedByEnemyScreen } from '../../patches/splatoon3/runtime/bot-cover-perception.mjs';\nimport { botSplattercolorAimDegrade, botScreenAvoidSteer } from '../../patches/splatoon3/runtime/bot-combat-quality.mjs';\n" + code;
+  }
   if (rel === 'src/game/motion/source-controller.js') {
     // Owner report 2026-10-18: standing still, the Wii U Attack_BBll clip also lifted the right leg
     // (Splatoon 3's Slosher heave keeps both feet down). The attack overlay stays on the upper body.
@@ -1140,6 +1151,8 @@ export function adaptSource(rel, code) {
     code = replaceOnce(code, 'const r0 = p.vis || p.size, spk =',
       'const r0 = p.fidelitySloshDraw ? fidelitySlosherDrawRadius(p) : p.vis || p.size, spk =', 'slosher satellite source radius');
     code = adaptRollerDepletion(rel, code, replaceOnce);
+    code = replaceOnce(code, '      c.group.scale.setScalar(s);', '      c.group.scale.setScalar(s * (sp.radius / 3.4));', 'storm cloud mesh scales with gameplay rain radius');
+    code = replaceOnce(code, '          c.rainT += 0.045;', '          c.rainT += (Number.isFinite(sp.rainNumReference) && sp.rainNumReference > 0 && Number.isFinite(sp.duration) && sp.duration > 0 ? sp.duration / sp.rainNumReference : 0.045);', 'storm rain paint cadence follows rainNumReference');
     code = replaceOnce(code, 'r = Math.sqrt(Math.random()) * sp.radius;', 'r = Math.sqrt(Math.random()) * (sp.radius * s);', 'storm rain paint active radius');
     code = replaceOnce(code, 'if (g.hit && !c.ghost) c.owner.addTurf(', 'if (g.hit && (!c.ghost || !c.owner.remote)) c.owner.addTurf(', 'adopted Storm owns its remaining paint');
     code = replaceOnce(code, '        if (!c.ghost) G.boss?.rain(', '        if (!c.ghost || !c.owner.remote) G.boss?.rain(', 'adopted Storm owns its remaining Boss rain');
@@ -1604,7 +1617,90 @@ export function adaptSource(rel, code) {
     code = adaptTidalSlamGauge(rel, code, replaceOnce);
     code = adaptPaintOwnership(rel, code, replaceOnce);
     code = "import { startDropRoller } from '../../patches/splatoon3/runtime/gear.mjs';\n" + code;
-    return `import { slamProtected } from '../../patches/splatoon3/runtime/tidal-slam-gauge.mjs';\nimport { beginTidalSlamGauge, updateTidalSlamGauge, completeTidalSlamGauge, queueTidalSlamGaugeFinish, finishTidalSlamGauge, clearTidalSlamGaugeFinish } from '../../patches/splatoon3/runtime/tidal-slam-gauge.mjs';\nimport { rollerEmergeDelay, rollerFireBuffer } from '../../patches/splatoon3/runtime/roller.mjs';\nimport { finalWeaponDamage } from '../../patches/splatoon3/runtime/final-damage.mjs';\nimport { swimSplashVisible } from '../../patches/splatoon3/runtime/swim-stealth.mjs';\nimport { prepareSuperJump, rememberSuperJumpGround, superJumpTarget, superJumpStartupTime, stealthJumpExtraTime, updateSuperJumpMain, SUPERJUMP_MAIN_PROGRESS } from '../../patches/splatoon3/runtime/superjump.mjs';\nimport { beforeActions, wallRollRequested, crossSurgeInkGap, normalJumpVelocity, clearFullCancelCandidate, hasFullCancelGroundAttack, takeFullCancelJumpVelocity } from '../../patches/splatoon3/runtime/movement.mjs';\nimport { updateResources, updateHealthRecovery, updateSpecialHealthRecovery } from '../../patches/splatoon3/runtime/resources.mjs';\nimport { scheduleLethal, flushPendingLethal, clearPendingLethal, hasPendingLethal } from '../../patches/splatoon3/runtime/damage-timing.mjs';\n` + code;
+    code = replaceOnce(code,
+`  _slamImpact(sp) {
+    const c = this.pos;
+    let area = 0;
+    area += G.paint.splat(_v.copy(c).setY(c.y + 0.3), sp.radius * 0.72, this.team, { seed: Math.random(), claimOwner: this, claimMode: 'no-special' });
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2 + Math.random() * 0.3;
+      const r = sp.radius * (0.55 + Math.random() * 0.3);
+      _v.set(c.x + Math.cos(a) * r, c.y + 0.6, c.z + Math.sin(a) * r);
+      area += G.paint.splat(_v, 1.1 + Math.random() * 0.6, this.team, { seed: Math.random(), claimOwner: this, claimMode: 'no-special' });
+    }
+    this.addTurfNoSpecial(area);
+    G.fx?.explosion(_v.copy(c).setY(c.y + 0.3), this.color, sp.radius);
+    G.audio?.play('special_slam', { pos: c });
+    emit('shake', { pos: c.clone(), amount: 1.0 });
+    emit('special:slam', { actor: this, pos: c.clone(), radius: sp.radius });
+    rumble(this, 0.9, 0.7, 320);
+    for (const a of G.actors) {
+      if (a.team === this.team || !a.alive) continue;
+      const d = a.pos.distanceTo(c);
+      // S3 11.3.0's damage radii (6.4 near / 9.6 far) are independent
+      // of the legacy paint radius and its network admission ceiling.
+      // Preserve the original fallback for non-S3 special profiles.
+      const sourceDamage = Number.isFinite(sp.damageRadius) && Number.isFinite(sp.damageNearRadius)
+        && sp.damageRadius > sp.damageNearRadius && sp.damageNearRadius >= 0;
+      const damageFar = sourceDamage ? sp.damageRadius : sp.radius;
+      const damageNear = sourceDamage ? sp.damageNearRadius : sp.killRadius;
+      if (d > damageFar) continue;
+      const dmg = sourceDamage
+        ? (d <= damageNear ? sp.damageMax
+          : sp.damageMax + (sp.damageMin - sp.damageMax) * (d - damageNear) / (damageFar - damageNear))
+        : d < sp.killRadius ? sp.damageMax : sp.damageMin + (sp.damageMax - sp.damageMin) * 0.3 * (1 - (d - sp.killRadius) / (sp.radius - sp.killRadius));
+      _v.copy(a.pos); _v.y += 0.8;
+      if (G.physics.los(_v2.copy(c).setY(c.y + 0.8), _v)) G.projectiles.applyHit(this, a, dmg, 'slam');
+    }
+  }`,
+`  _slamImpact(sp) {
+    const c = this.pos;
+    const sourceDamage = Number.isFinite(sp.damageRadius) && Number.isFinite(sp.damageNearRadius)
+      && sp.damageRadius > sp.damageNearRadius && sp.damageNearRadius >= 0;
+    const ap = this.s3?.abilityPoints?.specialPower || 0;
+    const spuScale = sourceDamage ? gearCurve(ap, 1, 1.05, 1.1) : 1;
+    const paintRadius = sourceDamage ? gearCurve(ap, 10, 11, 12) : sp.radius;
+    let area = 0;
+    if (sourceDamage) {
+      _v2.set(c.x, c.y + 0.12, c.z);
+      for (const stamp of tripleSlamFistStamps(paintRadius)) {
+        const sx = Math.round((c.x + stamp.dx) * 100) / 100;
+        const sz = Math.round((c.z + stamp.dz) * 100) / 100;
+        _v.set(sx, Math.round((c.y + 0.12) * 100) / 100, sz);
+        if (G.physics?.los && !G.physics.los(_v2, _v)) continue;
+        const got = G.paint.splat(_v, FIST_STAMP_RADIUS, this.team, { seed: Math.round(Math.random() * 1000) / 1000, claimOwner: this, claimMode: 'no-special' });
+        if (Number.isFinite(got) && got > 0) area += got;
+      }
+    } else {
+      area += G.paint.splat(_v.copy(c).setY(c.y + 0.3), sp.radius * 0.72, this.team, { seed: Math.random(), claimOwner: this, claimMode: 'no-special' });
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2 + Math.random() * 0.3;
+        const r = sp.radius * (0.55 + Math.random() * 0.3);
+        _v.set(c.x + Math.cos(a) * r, c.y + 0.6, c.z + Math.sin(a) * r);
+        area += G.paint.splat(_v, 1.1 + Math.random() * 0.6, this.team, { seed: Math.random(), claimOwner: this, claimMode: 'no-special' });
+      }
+    }
+    this.addTurfNoSpecial(area);
+    const fxRadius = sourceDamage ? sp.damageRadius * spuScale : sp.radius;
+    G.fx?.explosion(_v.copy(c).setY(c.y + 0.3), this.color, fxRadius);
+    G.audio?.play('special_slam', { pos: c });
+    emit('shake', { pos: c.clone(), amount: 1.0 });
+    emit('special:slam', { actor: this, pos: c.clone(), radius: fxRadius });
+    rumble(this, 0.9, 0.7, 320);
+    const damageFar = sourceDamage ? sp.damageRadius * spuScale : sp.radius;
+    const damageNear = sourceDamage ? sp.damageNearRadius * spuScale : sp.killRadius;
+    for (const a of G.actors) {
+      if (a.team === this.team || !a.alive) continue;
+      const d = a.pos.distanceTo(c);
+      if (d > damageFar) continue;
+      const dmg = sourceDamage
+        ? (d <= damageNear ? sp.damageMax : sp.damageMin)
+        : d < sp.killRadius ? sp.damageMax : sp.damageMin + (sp.damageMax - sp.damageMin) * 0.3 * (1 - (d - sp.killRadius) / (sp.radius - sp.killRadius));
+      _v.copy(a.pos); _v.y += 0.8;
+      if (G.physics.los(_v2.copy(c).setY(c.y + 0.8), _v)) G.projectiles.applyHit(this, a, dmg, 'slam');
+    }
+  }`, 'legacy slam stepped 220/60 bands, SPU scaling, and 10.0 WU hex-cluster paint');
+    return `import { gearCurve } from '../../patches/splatoon3/runtime/gear.mjs';\nimport { tripleSlamFistStamps, FIST_STAMP_RADIUS } from '../../patches/splatoon3/runtime/triple-slam-fists.mjs';\nimport { slamProtected } from '../../patches/splatoon3/runtime/tidal-slam-gauge.mjs';\nimport { beginTidalSlamGauge, updateTidalSlamGauge, completeTidalSlamGauge, queueTidalSlamGaugeFinish, finishTidalSlamGauge, clearTidalSlamGaugeFinish } from '../../patches/splatoon3/runtime/tidal-slam-gauge.mjs';\nimport { rollerEmergeDelay, rollerFireBuffer } from '../../patches/splatoon3/runtime/roller.mjs';\nimport { finalWeaponDamage } from '../../patches/splatoon3/runtime/final-damage.mjs';\nimport { swimSplashVisible } from '../../patches/splatoon3/runtime/swim-stealth.mjs';\nimport { prepareSuperJump, rememberSuperJumpGround, superJumpTarget, superJumpStartupTime, stealthJumpExtraTime, updateSuperJumpMain, SUPERJUMP_MAIN_PROGRESS } from '../../patches/splatoon3/runtime/superjump.mjs';\nimport { beforeActions, wallRollRequested, crossSurgeInkGap, normalJumpVelocity, clearFullCancelCandidate, hasFullCancelGroundAttack, takeFullCancelJumpVelocity } from '../../patches/splatoon3/runtime/movement.mjs';\nimport { updateResources, updateHealthRecovery, updateSpecialHealthRecovery } from '../../patches/splatoon3/runtime/resources.mjs';\nimport { scheduleLethal, flushPendingLethal, clearPendingLethal, hasPendingLethal } from '../../patches/splatoon3/runtime/damage-timing.mjs';\n` + code;
   }
   if (rel === 'src/game/character-weapons.js') {
     code = replaceOnce(code, 'export function animateWeapon(w, st) {', `function sprELiquidPair(S,targetX,targetZ,dt) {
