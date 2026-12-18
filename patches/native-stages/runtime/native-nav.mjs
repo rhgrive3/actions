@@ -59,6 +59,7 @@ export function buildNativeNav(graph){for(const _ of buildNativeNavSteps(graph))
 // finished cells/edge candidates: each transition keeps synchronous ownership.
 export function* buildNativeNavSteps(graph){
  const down=new THREE.Vector3(0,-1,0),origin=new THREE.Vector3(),a=new THREE.Vector3(),b=new THREE.Vector3();
+ const dropGround={hit:false,y:0,normal:new THREE.Vector3(),block:-1,face:-1,u:0,v:0,center:false,grate:false};
  const rayHit=navHit();
  const L=graph.level,w=L.triangleWorld,B=L.bounds,st=graph.step,walkRise=L.manifest.sourceNavigation?.highDrops?Math.min(.5,PLAYER.stepUp):.5;
  graph.x0=B.minX+st*.5;graph.z0=B.minZ+st*.5;
@@ -100,12 +101,33 @@ export function* buildNativeNavSteps(graph){
     if(type==='drop'&&drops&&dy< -1.25){(drops[n.id]??=[]).push(id);continue;}
     if(type==='drop'){
      // L-shaped clearance: horizontal departure above step-up/head height at the
-     // upper ledge, then vertical fall clearance above the landing node. A single
-     // diagonal ray slices through the upper cliff lip for drops > 3 m and misses
-     // low railings (< 1.45 m) on shallower drops.
+     // upper ledge, then vertical fall clearance above the landing node. Also
+     // verify the Actor's real footRadius clears the upper lip; if the lip still
+     // supports the foot ring at 1 cell, correct the landing node to 2 cells out
+     // in the same cardinal direction instead of blindly dropping the route.
      if(!graph.physics.los(a.set(n.x,n.y+.45,n.z),b.set(m.x,n.y+.45,m.z))||
         !graph.physics.los(a.set(n.x,n.y+1.35,n.z),b.set(m.x,n.y+1.35,m.z))||
         !graph.physics.los(a.set(m.x,n.y+1.35,m.z),b.set(m.x,m.y+.65,m.z)))continue;
+     if(typeof graph.physics.groundProbe==='function'){
+      graph.physics.groundProbe(m.x,n.y,m.z,PLAYER.stepUp,.5,PLAYER.footRadius,dropGround,false);
+      if(dropGround.hit&&Math.abs(dropGround.y-n.y)<=.5){
+       const ix2=n.ix+dx*2,iz2=n.iz+dz*2;
+       if(ix2>=0&&iz2>=0&&ix2<graph.nx&&iz2<graph.nz){
+        for(const id2 of graph.cells[iz2*graph.nx+ix2]){
+         const m2=graph.nodes[id2];
+         if(Math.abs(m2.y-m.y)>.5||m2.y<=PLAYER.fallDeathY||n.nb.some(e=>e.to===id2))continue;
+         if(!graph.physics.los(a.set(n.x,n.y+.45,n.z),b.set(m2.x,n.y+.45,m2.z))||
+            !graph.physics.los(a.set(n.x,n.y+1.35,n.z),b.set(m2.x,n.y+1.35,m2.z))||
+            !graph.physics.los(a.set(m2.x,n.y+1.35,m2.z),b.set(m2.x,m2.y+.65,m2.z)))continue;
+         graph.physics.groundProbe(m2.x,n.y,m2.z,PLAYER.stepUp,.5,PLAYER.footRadius,dropGround,false);
+         if(dropGround.hit&&Math.abs(dropGround.y-n.y)<=.5)continue;
+         n.nb.push({to:id2,cost:st*2+.8,type});
+         break;
+        }
+       }
+       continue;
+      }
+     }
     }else{
      const lift=type==='walk'?.65:1.5;
      if(!graph.physics.los(a.set(n.x,n.y+lift,n.z),b.set(m.x,m.y+lift,m.z)))continue;

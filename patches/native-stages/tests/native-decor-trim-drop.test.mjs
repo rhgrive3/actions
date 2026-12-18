@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { nativeFixture } from './fixture.mjs';
-import { isNativeNonCollidableDecor } from '../runtime/native-decor.mjs';
+import { isNativeNonCollidableDecor, classifyNativeDecorPolicy } from '../runtime/native-decor.mjs';
 import { buildSourceBVH } from '../runtime/source-convert.mjs';
 import { assertSourceTerrainObjects } from '../runtime/source-terrain-contract.mjs';
 
@@ -303,4 +303,143 @@ test('buildNativeNav admits >3m cliff drops via L-shaped clearance while rejecti
   }
   assert.ok(openDrops.length >= 2, 'open 3.1m cliff admits drop edges');
   assert.equal(railedDrops.length, 0, '1.0m railing blocks drop edges');
+});
+
+test('classifyNativeDecorPolicy protects opaque structural floors while matching alpha foliage and explicit decal sheets', () => {
+  // Opaque foliage-named material without opacity/alpha must NOT be excluded (prevents floor holes)
+  assert.equal(
+    classifyNativeDecorPolicy({ name: 'Fld_Floor_1__PlantGround', material: 'Fld_PlantGround' }, { maps: {} }),
+    null,
+    'opaque PlantGround without opacity map stays solid'
+  );
+  assert.equal(
+    classifyNativeDecorPolicy({ name: 'Fld_Floor_1__GrassFloor00', material: 'Fld_GrassFloor00' }, { maps: {} }),
+    null,
+    'opaque GrassFloor00 without opacity map stays solid'
+  );
+  // Opaque structural floor whose material name happens to end in Decal04 must NOT be excluded when mesh name is not a decal/sheet
+  assert.equal(
+    classifyNativeDecorPolicy({ name: 'Fld_MainFloor_1__Decal04', material: 'Fld_Decal04' }, { maps: {} }),
+    null,
+    'opaque non-decal mesh name stays solid'
+  );
+  // Explicit opaque sticker sheet (shipshape Decal04_sheet10) IS classified as non-collidable decor
+  const sheetPol = classifyNativeDecorPolicy(
+    { name: 'Fld_Twist00_Decal04_sheet10_1__Decal04', material: 'Fld_Twist00_Decal04' },
+    { maps: {} }
+  );
+  assert.equal(sheetPol?.nonCollidable, true);
+  assert.equal(sheetPol?.renderMesh, true);
+  assert.equal(sheetPol?.suppressExclusivePaint, true);
+  assert.equal(sheetPol?.suppressTurfScore, true);
+  // Alpha-cutout foliage IS classified as non-collidable decor
+  const foliagePol = classifyNativeDecorPolicy(
+    { name: 'Fld_Yagara_Grass34_1__GrassFloor00', material: 'Fld_Yagara_GrassFloor00' },
+    { maps: { opacity: 'textures/GrassFloor00_Opa.png' } }
+  );
+  assert.equal(foliagePol?.nonCollidable, true);
+  // Structural Ground* terrain is always preserved even with opacity map
+  assert.equal(
+    classifyNativeDecorPolicy({ name: 'Fld_Terrain__GroundGrass', material: 'Fld_GroundGrass' }, { maps: { opacity: 'x.png' } }),
+    null
+  );
+});
+
+test('NativeLevel separates rendering, collision, ink splat, and Turf War area for non-collidable decor faces', async () => {
+  const f = await nativeFixture({ includeCharacter: false });
+  const data = buildSyntheticStage([
+    {
+      name: 'Fld_Floor__GroundRepeat',
+      material: 'Fld_Floor_GroundRepeat',
+      tris: makeQuad(-6, -6, 6, 6, 0),
+      bounds: [[-6, 0, -6], [6, 0, 6]],
+      paintable: true,
+      face: { origin: [-6, 0, -6], su: 12, sv: 12, nu: 12, nv: 12 },
+    },
+    {
+      // Exclusive non-collidable decor with a prebuilt paintable face
+      name: 'Fld_Upland03_grass3_1__GroundSealNukiSet_cp',
+      material: 'Fld_Upland03_GroundSealNukiSet_cp',
+      tris: makeQuad(-2, -2, 2, 2, 0.35),
+      bounds: [[-2, 0.35, -2], [2, 0.35, 2]],
+      paintable: true,
+      face: { origin: [-2, 0.35, -2], su: 4, sv: 4, nu: 4, nv: 4 },
+    },
+  ], {
+    spawnPads: [[-4, 0, 0], [4, 0, 0]],
+    bounds: { minX: -6, maxX: 6, minZ: -6, maxZ: 6 },
+  });
+  data.manifest.materials = {
+    Fld_Floor_GroundRepeat: { maps: {} },
+    Fld_Upland03_GroundSealNukiSet_cp: { maps: { opacity: 'textures/GroundSealNukiSet_Opa.png' } },
+  };
+
+  const L = new f.NativeLevel(data);
+  // Floor face 0 remains paintable & turf; exclusive decor face 1 is excluded from paint/turf/hash
+  assert.equal(L.faces[0].paintable, true);
+  assert.equal(L.faces[0].turf, true);
+  assert.equal(L.faces[1].paintable, false);
+  assert.equal(L.faces[1].turf, false);
+  assert.equal(L.blocks[1].nativeDecorExcluded, true);
+  assert.equal(L.blocks[1].paint, false);
+  // Spatial hash must not return the excluded decor face block
+  const queried = L.queryBlocks(-2, -2, 2, 2, []);
+  assert.ok(queried.includes(0), 'solid floor face block stays in spatial hash');
+  assert.ok(!queried.includes(1), 'exclusive decor face block is excluded from spatial hash');
+  // Paint layout & Turf War grid must only include the solid floor face
+  const fakePaint = { level: L, size: 512, pad: 2, _tryPack() { return false; } };
+  f.PaintSystem.prototype._layout.call(fakePaint, 8);
+  f.PaintSystem.prototype._initGrid.call(fakePaint);
+  assert.equal(fakePaint.paintFaces.length, 1);
+  assert.equal(fakePaint.paintFaces[0].id, 0);
+  assert.equal(fakePaint.turfTotal, 144);
+});
+
+test('buildNativeNav corrects lip-overhang drop edges to 2-cell landings using Actor footRadius', async () => {
+  const f = await nativeFixture({ includeCharacter: false });
+  // Grid step = 1.0, x0 = -5.5 -> node x values at -5.5, -4.5, ..., -0.5, +0.5, +1.5, ...
+  // Upper deck at y = 5.0 extends from x = -0.35 to x = 6.0 (overhangs to x = -0.35, only 0.15m from node x = -0.5!).
+  // Because PLAYER.footRadius = 0.30m > 0.15m, an Actor at x = -0.5 still stands on the y = 5.0 lip!
+  // 2 cells away at x = -1.5 clears the lip cleanly and lands on y = 0.0.
+  const data = buildSyntheticStage([
+    {
+      name: 'Fld_Upper__GroundRepeat',
+      material: 'Fld_Upper_GroundRepeat',
+      tris: [
+        ...makeQuad(-0.35, -4, 6, 4, 5.0),
+        ...makeVerticalQuadX(0.0, 0.0, 5.0, -4, 4),
+      ],
+      bounds: [[-0.35, 0.0, -4], [6, 5.0, 4]],
+      paintable: true,
+    },
+    {
+      name: 'Fld_Lower__GroundRepeat',
+      material: 'Fld_Lower_GroundRepeat',
+      tris: makeQuad(-6, -4, 0.0, 4, 0.0),
+      bounds: [[-6, 0.0, -4], [0.0, 0.0, 4]],
+      paintable: true,
+    },
+  ], {
+    spawnPads: [[3, 5.0, 0], [-3, 0.0, 0]],
+    bounds: { minX: -6, maxX: 6, minZ: -4, maxZ: 4 },
+  });
+
+  const L = new f.NativeLevel(data);
+  const P = new f.NativePhysics(L);
+  const N = new f.NavGraph(L, P);
+
+  const edgeNodes = N.nodes.filter(n => N.valid[n.id] && Math.abs(n.y - 5.0) < 0.2 && Math.abs(n.x - 0.5) < 0.1);
+  assert.ok(edgeNodes.length >= 2, 'upper edge nodes exist at x = 0.5');
+  let oneCellLipDrops = 0, twoCellCorrectedDrops = 0;
+  for (const n of edgeNodes) {
+    for (const e of n.nb) {
+      if (e.type !== 'drop') continue;
+      const m = N.nodes[e.to];
+      if (Math.abs(m.y - 0.0) > 0.2) continue;
+      if (Math.abs(m.x - (-0.5)) < 0.1) oneCellLipDrops++;
+      if (Math.abs(m.x - (-1.5)) < 0.1) twoCellCorrectedDrops++;
+    }
+  }
+  assert.equal(oneCellLipDrops, 0, 'lip-caught 1-cell drop edge must not be admitted');
+  assert.ok(twoCellCorrectedDrops >= 2, 'lip-overhang drop edge is corrected to 2-cell landing at x = -1.5');
 });

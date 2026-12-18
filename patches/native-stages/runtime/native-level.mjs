@@ -3,7 +3,7 @@ import { Level } from '../../../src/world/level.js';
 import { nativeInkGeometry, isNativeGhostVisual } from './native-render.mjs';
 import { TriangleWorld } from './triangle-world.mjs';
 import { assertSourceTerrainObjects } from './source-terrain-contract.mjs';
-import { isNativeNonCollidableDecor } from './native-decor.mjs';
+import { classifyNativeDecorPolicy } from './native-decor.mjs';
 import { nativeDetailPlanes } from './native-paint-detail.mjs';
 import { PLAYER } from '../../../src/config.js';
 const DOWN = new THREE.Vector3(0,-1,0);
@@ -163,10 +163,13 @@ export class NativeLevel extends Level {
   this.native=true;this.manifest=m;this.data=data;this.layout.nativeSource=true;
   this.homeSuperJumpPoints=this.spawnPads.map(p=>p.clone());
   let nonCollidableDecor=null,worldData=data;
+  const mats=m?.materials;
   if(m?.objects?.length&&data.flags&&data.objectIds){
    for(let i=0;i<m.objects.length;i++){
     const o=m.objects[i];
-    if(o.collidable&&isNativeNonCollidableDecor(o.name,o.material)){
+    if(!o.collidable)continue;
+    const matInfo=mats&&Object.prototype.hasOwnProperty.call(mats,o.material)?mats[o.material]:undefined;
+    if(classifyNativeDecorPolicy(o,matInfo)?.nonCollidable){
      if(!nonCollidableDecor)nonCollidableDecor=new Uint8Array(m.objects.length);
      nonCollidableDecor[i]=1;
     }
@@ -177,23 +180,50 @@ export class NativeLevel extends Level {
     worldData={...data,flags};
    }
   }
+  // Distinguish collision, rendering, ink splat, and Turf War scoring:
+  // faces exclusively owned by non-collidable decor are excluded from paint
+  // atlas/splat/turf while keeping visual display meshes & ink underlays intact.
+  // Mixed faces retain solid terrain triangles only.
+  let decorFaceTris=null,solidFaceTris=null;
+  if(nonCollidableDecor&&data.triangleFace&&m?.faces?.length){
+   decorFaceTris=new Int32Array(m.faces.length);
+   solidFaceTris=new Int32Array(m.faces.length);
+   const tf=data.triangleFace,oids=data.objectIds;
+   for(let t=0;t<tf.length;t++){
+    const fid=tf[t];if(fid<0||fid>=m.faces.length)continue;
+    if(nonCollidableDecor[oids[t]])decorFaceTris[fid]++;else solidFaceTris[fid]++;
+   }
+  }
   this._nonCollidableDecor=nonCollidableDecor;
   this.triangleWorld=new TriangleWorld(worldData);this.hasRails=false;
   this.mask=data.mask;
   this.faces=[];
-  for(let id=0;id<m.faces.length;id++){const s=m.faces[id];this.faces.push({...s,id,block:id,
-   n:new THREE.Vector3(...s.n),u:new THREE.Vector3(...s.u),v:new THREE.Vector3(...s.v),origin:new THREE.Vector3(...s.origin),
-   wall:Math.abs(s.n[1])<.3,turf:s.n[1]>.7,ceiling:s.n[1]<-.5,paintable:true,
-   color:SOURCE_NEUTRAL_COLOR,pattern:0,groundedBottom:false,mural:-1,atlas:null,
-  });if((id&127)===127)yield; }
+  for(let id=0;id<m.faces.length;id++){
+   const s=m.faces[id];
+   const exclusiveDecor=!!(decorFaceTris&&decorFaceTris[id]>0&&solidFaceTris[id]===0);
+   const mixedDecor=!!(decorFaceTris&&decorFaceTris[id]>0&&solidFaceTris[id]>0);
+   const face={...s,id,block:id,
+    n:new THREE.Vector3(...s.n),u:new THREE.Vector3(...s.u),v:new THREE.Vector3(...s.v),origin:new THREE.Vector3(...s.origin),
+    wall:Math.abs(s.n[1])<.3,turf:!exclusiveDecor&&s.n[1]>.7,ceiling:s.n[1]<-.5,paintable:!exclusiveDecor,
+    color:SOURCE_NEUTRAL_COLOR,pattern:0,groundedBottom:false,mural:-1,atlas:null,
+   };
+   if(mixedDecor&&Array.isArray(s.triangles)&&data.objectIds){
+    face.triangles=s.triangles.filter(ti=>!nonCollidableDecor[data.objectIds[ti]]);
+   }
+   this.faces.push(face);
+   if((id&127)===127)yield;
+  }
   this.blocks=[];
-  for(const f of this.faces){this.blocks.push({
-   id:f.id,nativeFace:f.id,center:f.origin.clone().addScaledVector(f.u,f.su*.5).addScaledVector(f.v,f.sv*.5),
-   half:new THREE.Vector3(f.su*.5,0,f.sv*.5),axes:[f.u,f.n,f.v],
-   aabbMin:new THREE.Vector3(...f.bounds[0]),aabbMax:new THREE.Vector3(...f.bounds[1]),
-   solid:true,paint:true,grate:false,roof:false,rail:false,perch:false,noNav:false,hidden:false,aligned:false,
-   color:f.color,faces:[f.id,-1,-1,-1,-1,-1],
-  });if((f.id&127)===127)yield; }
+  for(const f of this.faces){
+   const excluded=!f.paintable;
+   this.blocks.push({
+    id:f.id,nativeFace:f.id,nativeDecorExcluded:excluded,
+    center:f.origin.clone().addScaledVector(f.u,f.su*.5).addScaledVector(f.v,f.sv*.5),
+    half:new THREE.Vector3(f.su*.5,0,f.sv*.5),axes:[f.u,f.n,f.v],
+    aabbMin:new THREE.Vector3(...f.bounds[0]),aabbMax:new THREE.Vector3(...f.bounds[1]),
+    solid:!excluded,paint:!excluded,grate:false,roof:false,rail:false,perch:false,noNav:excluded,hidden:excluded,aligned:false,
+    color:f.color,faces:excluded?[-1,-1,-1,-1,-1,-1]:[f.id,-1,-1,-1,-1,-1],
+   });if((f.id&127)===127)yield; }
   this.objectBlock=new Int32Array(m.objects.length).fill(-1);
   for(let i=0;i<m.objects.length;i++){
    if((i&127)===127)yield;
@@ -229,8 +259,8 @@ export class NativeLevel extends Level {
  // source triangles own static collision, and a query never meets the box.
  _buildHash(){
   const blocks=this.blocks;
-  if(!blocks.some(b=>b?.nativeObject!==undefined))return super._buildHash();
-  this.blocks=blocks.filter(b=>b?.nativeObject===undefined);
+  if(!blocks.some(b=>b?.nativeObject!==undefined||b?.nativeDecorExcluded))return super._buildHash();
+  this.blocks=blocks.filter(b=>b?.nativeObject===undefined&&!b?.nativeDecorExcluded);
   try{super._buildHash();}finally{this.blocks=blocks;}
   this.blockStamp=new Uint32Array(blocks.length);
  }
