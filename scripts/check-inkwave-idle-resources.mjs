@@ -528,6 +528,7 @@ async function main(){
   });
   await page.screenshot({path:path.join(output,'offline-paused.png'),animations:'disabled'});
   await page.setViewportSize({width:810,height:610});
+  await page.waitForFunction(()=>window.innerWidth===810&&window.innerHeight===610,null,{timeout:IDLE_OPERATION_TIMEOUT_MS});
   const extra=await page.evaluate(()=>{
    const G=__G,g=G.game,old=g.R.render;let draws=0;g.R.render=function(...a){draws++;return old.apply(this,a);};
    try{g._frame(1/60);g._frame(1/60);const resizeRenders=draws;draws=0;g.resume();g._frame(1/60);const resumedRenders=draws;

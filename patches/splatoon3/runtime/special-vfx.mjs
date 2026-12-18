@@ -50,7 +50,7 @@ export const SPECIAL_VFX_CALIBRATION = Object.freeze({
   status: 'INKWAVE calibration against Splatoon 3 footage; not Nintendo effect data',
   activation: { flash: 1.7, ring: 2.6, streaks: 22 },
   killerWail: { beamRadius: 0.42, coreRadius: 0.13, beamHold: 0.14, maxLength: 140 },
-  booyah: { blastSeconds: 40 / 60, holdSeconds: 40 / 60 },
+  booyah: { blastSeconds: 90 / 60, holdSeconds: 30 / 60 },
   waveBreaker: { wallHeight: 1.6 },
   inkstrike: { twisterHeight: 13, dropFrames: 26 },
   reefslider: { wakeEvery: 1 / 30 },
@@ -333,6 +333,7 @@ class Director {
     for (const [a, t] of this.tracks) this.endTrack(a, t);
     for (const m of [this.tracks, this.rounds, this.objects, this.lasers, this.domes, this.coolers, this.fists, this.storms]) m.clear();
     this.inkjetImpacts = new WeakSet();
+    this.inkjetOrigins = new WeakMap();
     this.roundImpacts = new WeakSet();
     if(this._frameRounds)this._frameRounds.length=0;
     this._frameRoundsValid=false;this._frameRoundSource=null;
@@ -348,7 +349,7 @@ class Director {
         const c = this.rgb(L.actor,undefined,L.colorScratch ||= [0,0,0]), from = L.from, to = L.to;
         L.drawTo.lerp(to, alpha ??= 1 - Math.exp(-dt * 30));
         this.setBeam(L.outer, from, L.drawTo); this.setBeam(L.core, from, L.drawTo); this.setBeam(L.halo, from, L.drawTo);
-        for (let tick = 0, ticks = nonWailVfxTicks(L, dt); tick < ticks; tick++) {
+        if (!L.telegraph) for (let tick = 0, ticks = nonWailVfxTicks(L, dt); tick < ticks; tick++) {
         if (vfxRandom() < 0.6) { // impact crackle
           this.drop(L.drawTo, rnd(6, -6), rnd(7, 1), rnd(6, -6), 0.45, 0.1, c, { grav: 12 });   // the beam splashes ink where it lands
           if (vfxRandom() < 0.3) this.spark(SPARK.GLOW, L.drawTo, 0, 0, 0, 0.1, 0.6, 1.0, this.hdr(c, 1.3, 1, (this._sparkHdrScratch ||= [0,0,0])), 0.6);
@@ -508,7 +509,7 @@ class Director {
     for (const [c, r] of this.storms) if (!ss.has(c)) { this.call(KIT_FX.cloud.end, r, c); this.storms.delete(c); }
   }
   // Tenta Missiles lock HUD (an SVG in the game HUD's marker layer). Returns false when there is no DOM HUD.
-  tentaHud(t, show, limit = 0, inside = []) {
+  tentaHud(t, show, limit = 0, inside = [], outside = [], launching = false) {
     const doc = globalThis.document, layer = this.G.hud?.markerLayer, canvas = this.G.renderer?.domElement;
     if (!doc?.createElementNS || !layer?.appendChild || !canvas?.getBoundingClientRect) return false;
     const NS = 'http://www.w3.org/2000/svg';
@@ -519,7 +520,7 @@ class Director {
       svg.setAttribute('style', 'position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:3');
       const mk = (tag, attrs) => { const e = doc.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); svg.appendChild(e); return e; };
       const col = `rgb(${t.color.map(x => Math.round(255 * Math.pow(Math.min(1, x), 1 / 2.2))).join(',')})`;
-      h = t.d.hud = { svg, col, brackets: [],
+      h = t.d.hud = { svg, col, brackets: [], outsideBrackets: [],
         // outer frame: sized from the footage (about 2.3x the lock circle), decorative only
         glow: mk('circle', { fill: 'none', stroke: col, 'stroke-width': 10, opacity: 0.16 }),
         ring: mk('circle', { fill: 'none', stroke: col, 'stroke-width': 3, opacity: 0.9 }),
@@ -549,7 +550,30 @@ class Director {
         d += `M${cx + c0 * RO * 0.94} ${cy + s0 * RO * 0.94}L${cx + c0 * RO * 1.05} ${cy + s0 * RO * 1.05}`; }
       h.ticks.setAttribute('d', d);
     }
+    const ringVis = launching ? 'none' : '';
+    if (h.glow.style.display !== ringVis) h.glow.style.display = ringVis;
+    if (h.ring.style.display !== ringVis) h.ring.style.display = ringVis;
+    if (h.inner.style.display !== ringVis) h.inner.style.display = ringVis;
+    if (h.ticks.style.display !== ringVis) h.ticks.style.display = ringVis;
     h.inner.setAttribute('transform', `rotate(${(k * 40) % 360} ${cx} ${cy})`);
+    // Wall-through 〔 〕 brackets on opposing enemies outside the lock circle (retail S3).
+    const outCount = launching ? 0 : outside.length;
+    for (let i = 0; i < Math.max(outCount, h.outsideBrackets.length); i++) {
+      let ob = h.outsideBrackets[i];
+      if (!ob && i < outCount) {
+        ob = h.outsideBrackets[i] = globalThis.document.createElementNS(NS, 'path');
+        ob.setAttribute('fill', 'none'); ob.setAttribute('stroke', '#fff'); ob.setAttribute('stroke-width', 2); ob.setAttribute('stroke-linecap', 'round'); ob.setAttribute('opacity', 0.72);
+        h.svg.appendChild(ob);
+      }
+      if (i >= outCount) { if (ob.style.display !== 'none') ob.style.display = 'none'; continue; }
+      if (ob.style.display !== '') ob.style.display = '';
+      const [, nx, ny] = outside[i], x = cr.left - lr.left + (nx * 0.5 + 0.5) * cr.width, y = cr.top - lr.top + (0.5 - ny * 0.5) * cr.height;
+      if (ob._lastX !== x || ob._lastY !== y) {
+        ob._lastX = x; ob._lastY = y;
+        const d = `M${x - 10} ${y - 12}L${x - 15} ${y - 7}L${x - 15} ${y + 7}L${x - 10} ${y + 12}M${x + 10} ${y - 12}L${x + 15} ${y - 7}L${x + 15} ${y + 7}L${x + 10} ${y + 12}`;
+        if (ob._lastD !== d) { ob._lastD = d; ob.setAttribute('d', d); }
+      }
+    }
     // A single lock HUD update uses the same bracket phase for every target.
     const bracketRadius = inside.length ? 16 + 3 * Math.sin(k * 10) : 0;
     const bracketAngle = inside.length ? (k * 90) % 360 : 0;
@@ -613,11 +637,18 @@ const ROUND_FX = {
     },
     frame(r, p, dt) {
       this.pushRibbon(r.d.smoke, p.pos, false); this.pushRibbon(r.d.glow, p.pos, true);
+      if (p.s3TentaDescending && p.s3TentaTarget && !r.d.landingMarker) {
+        const dropDur = Number.isFinite(p.s3TentaDropDuration) && p.s3TentaDropDuration > 0 ? p.s3TentaDropDuration : 1.0;
+        r.d.landingMarker = this.disc(true, dropDur, DISC.TARGET, this.v[0].copy(p.s3TentaTarget).setY(p.s3TentaTarget.y + 0.05), this.up, 2.6, 1.1, this.hdr(r.color, 1.45, 0.7), 0.92, { hold: 0.75, spin: 3 });
+      }
       // exhaust: a bright flame tongue behind the missile
       const v = this.v[0].copy(r.vel); const s = v.length(); if (s > 0.1) v.multiplyScalar(-1 / s);
       for (let tick = 0, ticks = areaSpecialVfxTicks(r.d, dt); tick < ticks; tick++) if (vfxRandom() < 0.8) this.spark(SPARK.STREAK, p.pos, v.x * 6, v.y * 6, v.z * 6, 0.12, 0.11, 0.03, this.hdr(r.color, 2.4, 1.6, (this._sparkHdrScratch ||= [0,0,0])), 1, { drag: 6, stretch: 0.05 });
     },
-    impact(r) { this.inkBlast(r.last, r.color, 3.2, { streaks: 12, chunks: 8, mist: 4, native: false }); },
+    impact(r) {
+      if (r.d.landingMarker) { r.d.landingMarker.dead = true; r.d.landingMarker = null; }
+      this.inkBlast(r.last, r.color, 3.2, { streaks: 12, chunks: 8, mist: 4, native: false });
+    },
   },
   inkjet: {
     start(r, p) { r.d.ink = this.ribbon(false, { width: 0.45, widthTail: 0.1, color: r.color, alpha: 1, style: RIBBON.INK, life: 0.2, spacing: 0.12 }); },
@@ -824,17 +855,17 @@ const OBJECT_FX = {
     frame() {},
     end() {},
   },
-  booyahBlast: { // 40F of the ball sitting and swelling, then a 40F energy dome to 12.6
+  booyahBlast: { // 30F detonation delay, then 90F active energy dome (expands over 40F to 12.6, holds 50F)
     start(r, o) {
       const c = r.color, p = o.pos;
       r.d.orb = this.shell(true, 0, SHELL.ORB, this.v[0].copy(p).setY(p.y + 1), 1, 1, this.hdr(c, 0.6, 6), 1, { fade: false,
-        follow: (rec) => { const f = (o.frameCount || 0); const k = clamp01(f / 40); rec.v[4] = rec.v[5] = rec.v[6] = 0.9 + 0.7 * k + 0.12 * Math.sin(this.time * (14 + 30 * k)); rec.v[11] = f >= 40 ? 0 : 1; } });
+        follow: (rec) => { const f = (o.frameCount || 0); const k = clamp01(f / 30); rec.v[4] = rec.v[5] = rec.v[6] = 0.9 + 0.7 * k + 0.12 * Math.sin(this.time * (14 + 30 * k)); rec.v[11] = f >= 30 ? 0 : 1; } });
       r.d.warn = this.disc(true, 0, DISC.RUNE, this.v[0].copy(p).setY(p.y + 0.05), this.up, 1, 1, this.hdr(c, 1.3, 0.6), 0.8, { fade: false,
-        follow: (rec) => { const f = (o.frameCount || 0); rec.v[3] = (o.maxRadius || 12.6) * smooth(f / 20); rec.v[7] += 0.02; rec.v[11] = f >= 40 ? 0 : 0.8; } });
+        follow: (rec) => { const f = (o.frameCount || 0); rec.v[3] = (o.maxRadius || 12.6) * smooth(f / 20); rec.v[7] += 0.02; rec.v[11] = f >= 30 ? 0 : 0.8; } });
     },
     frame(r, o, dt) {
       const f = o.frameCount || 0, p = o.pos, c = r.color, R = o.maxRadius || 12.6;
-      if (f < 40) {
+      if (f < 30) {
         for (let i = 0, n = nonWailVfxTicks(r.d, dt); i < n; i++) if (vfxRandom() < 0.8) { // energy drawn into the ball
           const th = rnd(TAU), el = rnd(1.2, -0.3), d = rnd(4, 2.5);
           this.v[0].set(p.x + Math.cos(th) * Math.cos(el) * d, p.y + 1 + Math.sin(el) * d, p.z + Math.sin(th) * Math.cos(el) * d);
@@ -855,7 +886,7 @@ const OBJECT_FX = {
         this.chunks(this.v[0].copy(k0).setY(k0.y + 0.5), 30, 20, c, { size: 0.3 });
         this.petals(this.v[0].copy(k0).setY(k0.y + 1), 40, 18, c, { size: 0.34 });
       } else for (let i = 0, n = nonWailVfxTicks(r.d, dt, this.near(p, 80)); i < n; i++) if (vfxRandom() < 0.9) {
-        const k = clamp01((f - 40) / 40), th = rnd(TAU), rr = R * smooth(k * 1.4);
+        const k = clamp01((f - 30) / 40), th = rnd(TAU), rr = R * smooth(k * 1.4);
         this.v[0].set(p.x + Math.cos(th) * rr, p.y + rnd(1.5, 0.2), p.z + Math.sin(th) * rr);
         this.drop(this.v[0], Math.cos(th) * 5, rnd(6, 2), Math.sin(th) * 5, 0.7, 0.16, c);
       }
@@ -1018,10 +1049,32 @@ const DIRECTORS = {
       const C = SPECIAL_VFX_CALIBRATION.killerWail, c = this.rgb(a);
       if (e.action === 'target' && target) {
         this.disc(true, 0.6, DISC.RETICLE, this.v[0].copy(target).setY(target.y + 1), this.v[1].copy(this.camPos).sub(target).normalize(), 1.6, 0.9, this.hdr(c, 1.6, 1), 1, { spin: 4 });
+      } else if (e.action === 'telegraph' && pos && target) {
+        const ids = this.wailActorIds ||= new WeakMap();
+        if (!ids.has(a)) ids.set(a, this.wailActorSerial = (this.wailActorSerial || 0) + 1);
+        const key = `warn:${ids.get(a)}:${e.activation}:${e.index ?? 0}`;
+        let L = this.lasers.get(key);
+        if (L) {
+          const px = pos.x, py = pos.y, pz = pos.z, tx = target.x, ty = target.y, tz = target.z;
+          const from = L.from.set(px, py, pz), end = L.to.set(tx, ty, tz), len = end.distanceTo(from);
+          if (len > C.maxLength) end.sub(from).multiplyScalar(C.maxLength / len).add(from);
+          L.seen = this.time;
+          return;
+        }
+        const end = target.clone(), len = end.distanceTo(pos);
+        if (len > C.maxLength) end.sub(pos).multiplyScalar(C.maxLength / len).add(pos);
+        const from = pos.clone();
+        L = { actor: a, from, to: end, drawTo: end.clone(), seen: this.time, telegraph: true };
+        L.outer = this.beam(true, 0, BEAM.LINE, from, end, C.coreRadius * 0.45, C.coreRadius * 0.55, this.hdr(c, 1.4, 0.8), 0.55, { speed: 0, seed: 0.1 });
+        L.halo = this.beam(true, 0, BEAM.LINE, from, end, C.coreRadius * 0.8, C.coreRadius * 0.9, this.hdr(c, 1.0, 0.3), 0.2, { speed: 0, seed: 0.1 });
+        L.core = this.beam(true, 0, BEAM.LINE, from, end, C.coreRadius * 0.2, C.coreRadius * 0.25, [1.5, 1.5, 1.5], 0.85, { speed: 0, seed: 0.1 });
+        this.lasers.set(key, L);
       } else if (e.action === 'laser' && pos && target) {
         const ids = this.wailActorIds ||= new WeakMap();
         if (!ids.has(a)) ids.set(a, this.wailActorSerial = (this.wailActorSerial || 0) + 1);
         const key = `${ids.get(a)}:${e.activation}:${e.index ?? 0}`;
+        const warnKey = `warn:${key}`, W = this.lasers.get(warnKey);
+        if (W) { W.outer.dead = W.core.dead = W.halo.dead = true; this.lasers.delete(warnKey); }
         let L = this.lasers.get(key);
         if (L) {
           // Repeated accepted rows update owned endpoints. Read both inputs
@@ -1060,23 +1113,33 @@ const DIRECTORS = {
       // TargetInCircleRadius 140/190/240 by Special Power Up, over 360 of the half screen height) read through
       // tentaMissilesLockPreview, so the brackets are exactly the opponents the salvo would lock. Local caster only;
       // hidden once the salvo launches.
-      const pv = a.isLocal && a.alive && t.phase !== 'launching' ? tentaMissilesLockRowsForVfx(this.api, a) : null;
-      const held = t.d.tentaRows ||= { inside: [], rows: [], busy: false };
-      const scratch = held.busy ? { inside: [], rows: [], busy: false } : held;
-      const show = !!pv, cam = this.G.camera, limit = pv?.limit || 0, inside = scratch.inside, rows = scratch.rows;
-      scratch.busy = true; inside.length = 0;
+      const pv = a.isLocal && a.alive ? tentaMissilesLockRowsForVfx(this.api, a) : null;
+      const held = t.d.tentaRows ||= { inside: [], rows: [], outside: [], outRows: [], busy: false };
+      const scratch = held.busy ? { inside: [], rows: [], outside: [], outRows: [], busy: false } : held;
+      const show = !!pv, cam = this.G.camera, limit = pv?.limit || 0, inside = scratch.inside, rows = scratch.rows, outside = scratch.outside, outRows = scratch.outRows;
+      scratch.busy = true; inside.length = 0; outside.length = 0;
+      const insideSet = scratch.insideSet ||= new Set(); insideSet.clear();
       try {
-      if (pv && cam?.isPerspectiveCamera) for (let i=0;i<pv.rows.length;i++) {
-        const selected=pv.rows[i],e=selected.actor;
-        const row = rows[inside.length] || (rows[inside.length] = [null, 0, 0]); row[0] = e;
-        if (selected.x !== null && selected.y !== null) { row[1] = selected.x; row[2] = selected.y; }
-        else {
-          const q=this.v[0].copy(e.pos);q.y+=.7;q.project(cam);
-          row[1] = q.x; row[2] = q.y;
+      if (pv && cam?.isPerspectiveCamera) {
+        for (let i=0;i<pv.rows.length;i++) {
+          const selected=pv.rows[i],e=selected.actor;
+          insideSet.add(e);
+          const row = rows[inside.length] || (rows[inside.length] = [null, 0, 0]); row[0] = e;
+          if (selected.x !== null && selected.y !== null) { row[1] = selected.x; row[2] = selected.y; }
+          else {
+            const q=this.v[0].copy(e.pos);q.y+=.7;q.project(cam);
+            row[1] = q.x; row[2] = q.y;
+          }
+          inside.push(row);
         }
-        inside.push(row);
+        if (pv.allEnemies) for (let i=0;i<pv.allEnemies.length;i++) {
+          const cand=pv.allEnemies[i];
+          if (insideSet.has(cand.actor)) continue;
+          const row = outRows[outside.length] || (outRows[outside.length] = [null, 0, 0]); row[0] = cand.actor; row[1] = cand.x; row[2] = cand.y;
+          outside.push(row);
+        }
       }
-      if (this.tentaHud(t, show, limit, inside)) {
+      if (this.tentaHud(t, show, limit, inside, outside, !!pv?.launching)) {
         if (t.d.locks) { for (const r of t.d.locks.values()) r.dead = true; t.d.locks.clear(); }
         return;
       }
@@ -1092,13 +1155,20 @@ const DIRECTORS = {
         // Both consumers are synchronous. Drop actor references even when a
         // HUD callback throws, and isolate nested draws from the outer rows.
         for (const row of rows) row[0] = null;
-        inside.length = 0; scratch.live?.clear(); scratch.busy = false;
+        for (const row of outRows) row[0] = null;
+        inside.length = 0; outside.length = 0; insideSet.clear(); scratch.live?.clear(); scratch.busy = false;
       }
     },
     event(a, e, pos, target) {
       const c = this.rgb(a);
       if (e.action === 'target' && target) {
-        this.disc(true, 2.6, DISC.TARGET, this.v[0].copy(target).setY(target.y + 0.05), this.up, 3, 2.2, this.hdr(c, 1.4, 0.6), 0.9, { hold: 0.8, spin: 3 });
+        const victim = e.targetNid != null && e.targetNid >= 0 ? (this.G.actors || []).find(x => x?.nid === e.targetNid && x.alive) : null;
+        if (victim) {
+          this.disc(true, 2.2, DISC.RETICLE, this.v[0].copy(victim.pos).setY(victim.pos.y + 0.12), this.up, 2.0, 2.0, this.hdr(c, 1.6, 0.9), 0.92, { fade: false, spin: 3.5,
+            follow: (rec) => { if (!victim.alive) return false; rec.v[0] = victim.pos.x; rec.v[1] = victim.pos.y + 0.12; rec.v[2] = victim.pos.z; } });
+        } else {
+          this.disc(true, 2.2, DISC.TARGET, this.v[0].copy(target).setY(target.y + 0.05), this.up, 2.8, 2.0, this.hdr(c, 1.4, 0.6), 0.9, { hold: 0.8, spin: 3 });
+        }
       } else if (e.action === 'launch' && pos) {
         this.smoke(pos, 8, [0.92, 0.92, 0.95], { size: 0.5, speed: 2.5, life: 1.2, alpha: 0.55, rise: 2 });
       }
@@ -1115,6 +1185,11 @@ const DIRECTORS = {
       t.d.jets = [0, 1].map(() => this.beam(false, 0, BEAM.JET, a.pos, a.pos, 0.12, 0.4, t.color, 1, { speed: 14 }));
       t.d.cones = [0, 1].map(() => this.beam(true, 0, BEAM.PILLAR, a.pos, a.pos, 0.08, 0.3, this.hdr(t.color, 1.2, 1.0), 0.3, { speed: 10 }));
       t.d.recs = [...t.d.jets, ...t.d.cones];
+      const origin = this.inkjetOrigins?.get(a) || a._s3AllSpecialState?.origin || a.pos;
+      if (origin) {
+        t.d.recallMark = this.disc(true, 0, DISC.TARGET, this.v[0].copy(origin).setY(origin.y + 0.05), this.up, 1.15, 1.15, this.hdr(t.color, 1.4, 0.65), 0.9, { fade: false, spin: 2.2 });
+        t.d.recs.push(t.d.recallMark);
+      }
     },
     frame(a, t, dt) {
       const squid = a.form === 'squid' || a.intent?.squid;
@@ -1162,8 +1237,25 @@ const DIRECTORS = {
       if (!squid) { t.acc = (t.acc || 0) + ticks / 60; if (consumeVfxPeriod(t, 'acc', .12)) { this.disc(false, 0.5, DISC.SPLAT, this.v[2].set(a.pos.x - f.x * 0.6, ground + 0.03, a.pos.z - f.z * 0.6), this.up, 0.4, 1.2, c, 0.5); } }
     },
     event(a, e, pos, target) {
-      if (e.action === 'shot' && pos) { const dir = target ? this.v[3].copy(target).sub(pos).normalize() : this.aim(a, this.v[3]); this.muzzle(this.v[4].copy(pos).addScaledVector(dir, 0.6), dir, this.rgb(a), 1.2); }
-      else if (e.action === 'return' && pos) { this.flash(this.v[0].copy(pos).setY(pos.y + 1), this.rgb(a), 1.2, 0.25); }
+      const t = this.tracks.get(a);
+      if (e.action === 'activate') {
+        const origin = target || pos;
+        if (origin) {
+          if (t) {
+            if (t.d.recallMark) t.d.recallMark.dead = true;
+            const c = this.rgb(a);
+            t.d.recallMark = this.disc(true, 0, DISC.TARGET, this.v[0].copy(origin).setY(origin.y + 0.05), this.up, 1.15, 1.15, this.hdr(c, 1.4, 0.65), 0.9, { fade: false, spin: 2.2 });
+            (t.d.recs ||= []).push(t.d.recallMark);
+          } else {
+            (this.inkjetOrigins ||= new WeakMap()).set(a, origin.clone());
+          }
+        }
+      } else if (e.action === 'shot' && pos) { const dir = target ? this.v[3].copy(target).sub(pos).normalize() : this.aim(a, this.v[3]); this.muzzle(this.v[4].copy(pos).addScaledVector(dir, 0.6), dir, this.rgb(a), 1.2); }
+      else if (e.action === 'return' || e.action === 'end') {
+        this.inkjetOrigins?.delete(a);
+        if (t?.d?.recallMark) { t.d.recallMark.dead = true; t.d.recallMark = null; }
+        if (e.action === 'return' && pos) { this.flash(this.v[0].copy(pos).setY(pos.y + 1), this.rgb(a), 1.2, 0.25); }
+      }
     },
   },
   // ---------------------------------------------------------------- Booyah Bomb
@@ -1350,6 +1442,7 @@ const DIRECTORS = {
       const c = t.color;
       t.d.emitCarry = 0;
       if (phase !== 'brake' && t.d.warn) t.d.warn.dead = true;
+      if (phase !== 'startup') { if (t.d.railL) { t.d.railL.dead = true; t.d.railL = null; } if (t.d.railR) { t.d.railR.dead = true; t.d.railR = null; } }
       if (phase === 'recovery') for (const k of ['wakeL', 'wakeR', 'speed']) this.kit.ribbons.end(t.d[k]);
       if (phase === 'dash') {
         this.puff(PUFF.MIST, a.pos, 0, 1, 0, 0.6, 1, 2, this.hdr(c, 0.9), 0.5);
@@ -1404,8 +1497,22 @@ const DIRECTORS = {
             if (vfxRandom() < 0.4 + 0.5 * k) this.drop(this.v[2].set(a.pos.x + rnd(0.6, -0.6), a.pos.y + rnd(0.9, 0.3), a.pos.z + rnd(0.6, -0.6)), rnd(2, -2), rnd(3, 1), rnd(2, -2), 0.4, 0.1, c);   // the shark sheds ink as it swells
           }
         }
-      } else if (phase === 'startup') for (let i = 0; i < ticks; i++) if (vfxRandom() < 0.5) {
-        const th = rnd(TAU); this.puff(PUFF.CHUNK, this.v[1].set(a.pos.x + Math.cos(th) * 0.9, a.pos.y + 0.2, a.pos.z + Math.sin(th) * 0.9), -Math.sin(th) * 3, rnd(4, 2), Math.cos(th) * 3, 0.5, 0.14, 0.04, c, 1, { grav: 14 });
+      } else if (phase === 'startup') {
+        const g = groundBelow(this, a), progress = clamp01((st?.t ?? (this.time - t.start)) / (38 / 60)), railLen = Math.max(0.5, (st?.railLength ?? 18) * progress);
+        if (!t.d.railL) {
+          t.d.railL = this.beam(true, 0, BEAM.LINE, a.pos, a.pos, 0.12, 0.12, this.hdr(c, 1.35, 0.55), 0.78, { speed: 0, seed: 0.1 });
+          t.d.railR = this.beam(true, 0, BEAM.LINE, a.pos, a.pos, 0.12, 0.12, this.hdr(c, 1.35, 0.55), 0.78, { speed: 0, seed: 0.1 });
+          (t.d.recs ||= []).push(t.d.railL, t.d.railR);
+        }
+        for (let i = 0; i < 2; i++) {
+          const s = i ? 1 : -1, rail = i ? t.d.railR : t.d.railL;
+          const from = this.v[0].set(a.pos.x + side.x * s * 0.55, g + 0.06, a.pos.z + side.z * s * 0.55);
+          const to = this.v[2].copy(from).addScaledVector(dir, railLen);
+          this.setBeam(rail, from, to, 0.12, 0.12, 0.78);
+        }
+        for (let i = 0; i < ticks; i++) if (vfxRandom() < 0.5) {
+          const th = rnd(TAU); this.puff(PUFF.CHUNK, this.v[1].set(a.pos.x + Math.cos(th) * 0.9, a.pos.y + 0.2, a.pos.z + Math.sin(th) * 0.9), -Math.sin(th) * 3, rnd(4, 2), Math.cos(th) * 3, 0.5, 0.14, 0.04, c, 1, { grav: 14 });
+        }
       }
     },
     event(a, e, pos) {

@@ -63,7 +63,7 @@ test('unchanged main Turf credit respects active Storm and Tidal Slam gauge lock
 
 
 test('native projectile and installed Slam callers credit initial body area exactly once', async () => {
- for(const kind of ['shot','slam']) {
+ for(const kind of ['shot','slam','legacy-slam']) {
   const f=await fixture({fullRuntime:true,productionComposition:true,realProjectiles:true});
   const {paint,face,V}=makePaintWorld(f), a=f.make('shooter');
   f.G.actors=[a];f.G.settings={};f.setRandom(()=>.37);a.pos.set(0,0,8);
@@ -74,16 +74,19 @@ test('native projectile and installed Slam callers credit initial body area exac
   paint.splat=function(...args){const area=nativeSplat.apply(this,args);splats.push(area);return area;};
   if(kind==='shot') f.G.projectiles.inkFlight.paint({owner:a,team:a.team,seed:.37},
    {face:0,point:V(0,0,5),normal:V(0,1,0)}, {radius:1.93,stretch:1.24},V(0,0,1),'shot');
-  else a._slamImpact(f.SPECIALS.slam);
-  assert.equal(splats.length,kind==='shot'?1:10,'real native paint caller was exercised');
+  else if (kind==='slam') a._slamImpact(f.SPECIALS.slam);
+  else a._slamImpact({...f.SPECIALS.slam, damageRadius:undefined, damageNearRadius:undefined});
+  // Current Slam paints a 19-stamp cluster at zero Special Power Up.
+  // Keep the separate 10-splat fallback check for a legacy special profile.
+  assert.equal(splats.length,{shot:1,slam:19,'legacy-slam':10}[kind],kind+': real native paint caller was exercised');
   assert.equal(calls.length,1,'body credit belongs to one caller, not the paint owner wrapper');
   assert.equal(calls[0].method,kind==='shot'?'addTurf':'addTurfNoSpecial');
   const area=splats.reduce((sum,value)=>sum+value,0);assert.ok(area>0);
-  assert.equal(calls[0].area,area,'Slam aggregates every native ring splat before credit');
+  assert.equal(calls[0].area,area,kind+': all native splats are included in one initial credit');
   assert.ok(Math.abs(a.stats.turf-area)<1e-7);
   for(let i=0;i<210;i++)paint.advanceSimulation(1/60);
   assert.ok(Math.abs(a.stats.turf-(paint.counts[0]*face.cu*face.cv))<1e-7);
-  if(kind==='slam')assert.equal(a.special,0);
+  if(kind!=='shot')assert.equal(a.special,0);
   else assert.ok(Math.abs(a.special-a.stats.turf * SPECIAL_PAINT_CHARGE_RATE)<1e-7);
  }
 });

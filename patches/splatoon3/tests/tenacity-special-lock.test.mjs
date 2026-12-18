@@ -49,7 +49,7 @@ test('#469 Tenacity cannot recharge after the real Storm throw animation ends; u
     for (let i = 0; i < 3; i++) tick();
     close(a.special, activationCost, 'holding keeps its full native reserve without recharge');
     assert.equal(a.specialReady(), false, 'the held reserve cannot be reused');
-    a.intent.sub = true; tick(); a.intent.sub = false; tick();
+    a.intent.sub = true; tick(); a.intent.sub = false; for (let i = 0; i < 14; i++) tick();
     assert.equal(a.specialActive.phase, 'throw');
     const clouds = new f.Projectiles(new f.THREE.Scene());
     clouds._spawnCloud({owner:a,team:a.team,pos:a.pos.clone(),dir:new f.THREE.Vector3(0,0,1)});

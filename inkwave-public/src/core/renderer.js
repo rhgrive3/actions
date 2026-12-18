@@ -64,17 +64,36 @@ const GradeShader = {
 // Flat areas exit after 5 taps; one light full-screen pass in all.
 const FXAAShader = {
   uniforms: { tDiffuse: { value: null }, uTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) } },
-  vertexShader: /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  vertexShader: /* glsl */`
+    uniform vec2 uTexel;
+    varying vec2 vUv;
+    varying vec4 vUvDiag0;
+    varying vec4 vUvDiag1;
+    void main() {
+      vUv = uv;
+      vUvDiag0 = vec4(uv + vec2(-1.0, -1.0) * uTexel, uv + vec2(1.0, -1.0) * uTexel);
+      vUvDiag1 = vec4(uv + vec2(-1.0, 1.0) * uTexel, uv + vec2(1.0, 1.0) * uTexel);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
   fragmentShader: /* glsl */`
-    uniform sampler2D tDiffuse; uniform vec2 uTexel; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform vec2 uTexel;
+    varying vec2 vUv; varying vec4 vUvDiag0; varying vec4 vUvDiag1;
     float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
     void main() {
       vec4 cM = texture2D(tDiffuse, vUv);
+    #ifdef FXAA_LUMA_ALPHA
+      float lM = cM.a;
+      float lNW = texture2D(tDiffuse, vUvDiag0.xy).a;
+      float lNE = texture2D(tDiffuse, vUvDiag0.zw).a;
+      float lSW = texture2D(tDiffuse, vUvDiag1.xy).a;
+      float lSE = texture2D(tDiffuse, vUvDiag1.zw).a;
+    #else
       float lM = lum(cM.rgb);
-      float lNW = lum(texture2D(tDiffuse, vUv + vec2(-1.0, -1.0) * uTexel).rgb);
-      float lNE = lum(texture2D(tDiffuse, vUv + vec2(1.0, -1.0) * uTexel).rgb);
-      float lSW = lum(texture2D(tDiffuse, vUv + vec2(-1.0, 1.0) * uTexel).rgb);
-      float lSE = lum(texture2D(tDiffuse, vUv + vec2(1.0, 1.0) * uTexel).rgb);
+      float lNW = lum(texture2D(tDiffuse, vUvDiag0.xy).rgb);
+      float lNE = lum(texture2D(tDiffuse, vUvDiag0.zw).rgb);
+      float lSW = lum(texture2D(tDiffuse, vUvDiag1.xy).rgb);
+      float lSE = lum(texture2D(tDiffuse, vUvDiag1.zw).rgb);
+    #endif
       float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
       float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
       if (lMax - lMin < max(0.0312, lMax * 0.125)) { gl_FragColor = vec4(cM.rgb, 1.0); return; }
@@ -202,7 +221,7 @@ export class Renderer {
     const w = Math.max(minDimension, window.innerWidth), h = Math.max(minDimension, window.innerHeight);
     r.setSize(w, h);
     const samples = this.mobile.touch ? 0 : (q.msaa || 0);
-    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples });
+    const rt = new THREE.WebGLRenderTarget(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)), { type: THREE.HalfFloatType, samples });
     const comp = (this.composer = new EffectComposer(r, rt));
     comp.setPixelRatio(pr);
     comp.setSize(w, h);
@@ -285,15 +304,30 @@ export class Renderer {
   // Dynamic resolution (never on ultra): scale render density to 0.6 on touch devices, 0.75 on desktop.
   setDynamicScale(s) {
     s = Math.max(this.mobile.touch ? 0.6 : 0.75, Math.min(1, s));
-    if (Math.abs(s - this.dynScale) < 0.01) return;
+    if (Math.abs(s - this.dynScale) < 0.02) return;
     this.dynScale = s;
     const mobileCap = this.mobile.touch ? (this.mobile.ios ? 1.2 : 1.35) : Infinity;
     const pr = Math.min(window.devicePixelRatio || 1, this.q.pixelRatio, mobileCap) * s;
+    const dpr = window.devicePixelRatio || 1;
+    const minDimension = Math.max(1, Math.ceil(1 / pr));
+    const w = Math.max(minDimension, window.innerWidth), h = Math.max(minDimension, window.innerHeight);
+    const sizeChanged = w !== this._w || h !== this._h;
+    this._dpr = dpr;
+    this._w = w; this._h = h;
     this.renderer.setPixelRatio(pr);
-    this.composer.setPixelRatio(pr);
-    this.resize(); // a tiny viewport may need a larger logical size at the new density
-    this.composer.setSize(this._w, this._h);
-    this._fxaaTexel(this._w, this._h, pr);
+    if (sizeChanged) this.renderer.setSize(w, h);
+    if (typeof this.composer.setPixelRatioAndSize === 'function') {
+      this.composer.setPixelRatioAndSize(pr, w, h);
+    } else {
+      this.composer.setPixelRatio(pr);
+      this.composer.setSize(w, h);
+    }
+    this._fxaaTexel(w, h, pr);
+    if (sizeChanged) {
+      this.grade.uniforms.uAspect.value = w / h;
+      const cam = this.camera;
+      if (cam) { cam.aspect = w / h; cam.updateProjectionMatrix(); }
+    }
   }
   _fxaaTexel(w, h, pr = this.renderer.getPixelRatio()) {
     if (this.fxaa) this.fxaa.uniforms.uTexel.value.set(1 / Math.max(1, Math.floor(w * pr)), 1 / Math.max(1, Math.floor(h * pr)));

@@ -180,7 +180,7 @@ test('special activation refills ink before native Storm startup', () => {
   assert.equal(a.specialReady(),false,'the held reserve cannot activate a second special');
   assert.equal(a.specialActive.id,'storm');
   assert.equal(throws,0,'activation enters the owned hold without a projectile');
-  a.intent.sub=true;updateStormHold(a,1/60,G);a.intent.sub=false;updateStormHold(a,1/60,G);
+  a.intent.sub=true;updateStormHold(a,1/60,G);a.intent.sub=false;for(let i=0;i<14;i++)updateStormHold(a,1/60,G);
   assert.equal(throws,1,'fresh R release owns the single throw');
 });
 

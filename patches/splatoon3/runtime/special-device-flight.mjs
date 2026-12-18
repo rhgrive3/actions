@@ -21,7 +21,7 @@ export function specialDeviceLaunchOrigin(actor,out){
 }
 
 // Shared by the live owner and its guide. A Wave Breaker slides down walls
-// until it finds floor support; screen/strike devices attach at first contact.
+// until it finds floor support. Screen likewise needs floor support; a strike marker attaches at first contact.
 // Returning false means that this contact is not a deployment endpoint.
 export function settleSpecialDeviceContact(object,contact){
   if(!contact?.hit)return false;
@@ -33,6 +33,15 @@ export function settleSpecialDeviceContact(object,contact){
   }
   object.pos.addScaledVector(contact.normal,.08);
   return true;
+}
+
+// Integrate the native Screen's 5s acceleration only over the running
+// window. The live owner and lawful-contact replay must sweep the same slab.
+const screenRunningIntegral=u=>u<=0?0:u<5?u*u/10:u-2.5;
+export function screenRunningDelta(deviceAge,dt){
+  const runningStart=1,runningEnd=1+560/60;
+  const first=Math.max(deviceAge-dt,runningStart),last=Math.min(deviceAge,runningEnd);
+  return last>first?screenRunningIntegral(last-runningStart)-screenRunningIntegral(first-runningStart):0;
 }
 
 // Called at the world-device fixed 60 Hz boundary. Sweep solid terrain,

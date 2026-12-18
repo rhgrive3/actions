@@ -7,6 +7,63 @@ const VEL_DECAY_TAU = 0.30;
 const VEL_ZERO_AGE = 0.45;
 const WALL_NORMAL_Y_MAX = 0.68;
 const AIM_CLIP_MAX_DIST = 3.5;
+const SCREEN_ACTIVE_START = 1;
+const SCREEN_ACTIVE_END = 1 + 560 / 60;
+const _screenEyeFrom = { x: 0, y: 0, z: 0 };
+const _screenEyeTo = { x: 0, y: 0, z: 0 };
+
+
+export function hasActiveSpecialScreens(G) {
+  const proj = G?.projectiles;
+  if (!proj || proj._s3ScreenCount === 0) return false;
+  const list = proj._s3AllSpecialObjects;
+  return Array.isArray(list) && list.length > 0;
+}
+
+function isTargetMarkedForTeam(target, team, time) {
+  if (!target || !Number.isInteger(team) || team < 0 || team > 1 || !Number.isFinite(time)) return false;
+  const s3 = Object.getOwnPropertyDescriptor(target, 's3')?.value;
+  const until = s3?.revealedUntil?.[team];
+  return Number.isFinite(until) && until > time;
+}
+
+/**
+ * Returns true if an active enemy Splattercolor Screen wall
+ * (kind === 'screen', deviceAge in [1, 1 + 560/60]) intersects the segment from->to.
+ * Marked targets (revealedUntil[actor.team] > time) remain visible through enemy screens.
+ */
+export function isSegmentBlockedByEnemyScreen(G, actor, from, to, target = null) {
+  if (!hasActiveSpecialScreens(G) || !actor || !from || !to) return false;
+  const list = G.projectiles._s3AllSpecialObjects;
+  const team = actor.team;
+  const time = Number.isFinite(G?.time) ? G.time : NaN;
+  if (target && isTargetMarkedForTeam(target, team, time)) return false;
+  const segDx = to.x - from.x, segDy = to.y - from.y, segDz = to.z - from.z;
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    if (!o || o.dead || o.kind !== 'screen' || o.team === team || !o.pos) continue;
+    const deviceAge = (Number.isFinite(o.age) ? o.age : 0) - (Number.isFinite(o.landedAt) ? o.landedAt : 0);
+    if (deviceAge < SCREEN_ACTIVE_START || deviceAge > SCREEN_ACTIVE_END) continue;
+    const nx = Number.isFinite(o.normal?.x) ? o.normal.x : 0;
+    const ny = Number.isFinite(o.normal?.y) ? o.normal.y : 0;
+    const nz = Number.isFinite(o.normal?.z) ? o.normal.z : 1;
+    const dFrom = (from.x - o.pos.x) * nx + (from.y - o.pos.y) * ny + (from.z - o.pos.z) * nz;
+    const dTo = (to.x - o.pos.x) * nx + (to.y - o.pos.y) * ny + (to.z - o.pos.z) * nz;
+    if ((dFrom > 1e-4 && dTo > 1e-4) || (dFrom < -1e-4 && dTo < -1e-4)) continue;
+    const denom = dFrom - dTo;
+    const t = Math.abs(denom) > 1e-8 ? Math.max(0, Math.min(1, dFrom / denom)) : 0.5;
+    const hx = from.x + segDx * t, hy = from.y + segDy * t, hz = from.z + segDz * t;
+    const height = Number.isFinite(o.height) && o.height > 0 ? o.height : 4.5;
+    if (hy < o.pos.y - 0.1 || hy > o.pos.y + height) continue;
+    const tx = Number.isFinite(o.tangent?.x) ? o.tangent.x : -nz;
+    const ty = Number.isFinite(o.tangent?.y) ? o.tangent.y : 0;
+    const tz = Number.isFinite(o.tangent?.z) ? o.tangent.z : nx;
+    const across = Math.abs((hx - o.pos.x) * tx + (hy - o.pos.y) * ty + (hz - o.pos.z) * tz);
+    const halfW = (Number.isFinite(o.width) && o.width > 0 ? o.width : 12) * 0.5;
+    if (across <= halfW) return true;
+  }
+  return false;
+}
 
 function makeVec3(x = 0, y = 0, z = 0) {
   return {
@@ -440,6 +497,22 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
     snap.form = snap.lastSeenForm;
   }
 
+  // Enemy active Splattercolor Screen blocks LOS unless the target is marked.
+  if (visible && snap.pos && actor?.pos && hasActiveSpecialScreens(G)) {
+    _screenEyeFrom.x = actor.pos.x; _screenEyeFrom.y = actor.pos.y + 1.3; _screenEyeFrom.z = actor.pos.z;
+    _screenEyeTo.x = snap.pos.x; _screenEyeTo.y = snap.pos.y + (snap.form === 'squid' ? 0.30 : 0.85); _screenEyeTo.z = snap.pos.z;
+    if (isSegmentBlockedByEnemyScreen(G, actor, _screenEyeFrom, _screenEyeTo, target)) {
+      snap.visible = false;
+      snap.hidden = true;
+      snap.muzzleClear = false;
+      snap.occluderBlock = -1;
+      snap.occluderDist = Infinity;
+      snap.occluderNormal.set(0, 0, 0);
+      snap.aimRayClipsWall = false;
+      return snap;
+    }
+  }
+
   // ---- Amortized 1-ray muzzle-to-target segment & aim-ray wall-clip check ----
   const physics = G?.physics;
   if (!actor || actor.alive === false || !snap.pos || !actor.pos || !physics || typeof physics.segment !== 'function') {
@@ -519,7 +592,8 @@ export function updatePerceptionSnapshot(brain, G, actor, dt, weapon) {
   _hit.normal.set(0, 0, 0);
 
   const res = physics.segment(_muzzle, _targetAim, _hit, true) || _hit;
-  const hitWall = Boolean(res.hit && Number.isFinite(res.dist) && res.dist < targetRayLen - 0.08);
+  const hitScreen = isSegmentBlockedByEnemyScreen(G, actor, _muzzle, _targetAim, target);
+  const hitWall = Boolean((res.hit && Number.isFinite(res.dist) && res.dist < targetRayLen - 0.08) || hitScreen);
 
   if (hitWall) {
     snap.muzzleClear = false;

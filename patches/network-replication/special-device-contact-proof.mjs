@@ -146,7 +146,8 @@ function projectileContact(nm,proof,target,claimTime,options){
       // The native terrain path queues its burst for the next fixed tick.
       // Booyah's growing world effect starts at that flush, so keep this
       // geometry-derived delay with its terminal checkpoint. Direct/timed
-      // bursts retain their current-tick clock and the 41..80 frame limit.
+      // bursts retain their current-tick clock. The native Booyah burst
+      // admits authored damage frames 31..120; this trace does not clamp them.
       const burstDelay=p.wid==='booyahBomb'&&world?.hit&&!defense&&body>length?1/60:0;
       const hit=burst(p,target,burstDelay);if(!hit)return null;
       const contacts=new Map();

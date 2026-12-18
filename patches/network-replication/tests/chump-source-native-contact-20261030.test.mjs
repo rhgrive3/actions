@@ -5,9 +5,12 @@ import {specialNativeProducer} from './special-native-producer-fixture.mjs';
 const fields=['sourceSpecial','sourceActivation','sourceObject','sourceIndex','sourceSeed'];
 const isClaim=e=>e?.[1]==='ac'&&(e[5]?.phase==='objectHit'||e[5]?.action==='objectHit');
 async function chumps(t,targetKind='sub'){
- return specialNativeProducer(t,'superChump',{frames:400,targetZ:25,targetKind,randomSeed:7,
-  step:x=>{x.attacker.intent.fire=true;},
-  afterStep:x=>{const o=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='decoy');if(o)x.target.pos.copy(o.target);}});
+ // Seed 7 puts the shared outer bands of slots 2, 8 and 9 at this
+ // stationary device. Moving to the first live decoy would now follow the
+ // staggered explosions and remove the same-band overlap from the test.
+ return specialNativeProducer(t,'superChump',{frames:400,targetZ:20.7,targetKind,randomSeed:7,
+  configure:x=>{x.target.pos.x=.24;x.f.setRandomSeed(7);},
+  step:x=>{x.attacker.intent.fire=true;}});
 }
 function assertSources(x){
  const born=x.events.filter(e=>e[5]?.id==='superChump'&&e[5]?.action==='deploy'),ids=new Set();
@@ -24,8 +27,8 @@ function assertSources(x){
 }
 for(const targetKind of ['sub','special'])test(`Chump ${targetKind}: overlapping native decoys keep distinct source slots and reject relabelled or repeated proposals`,async t=>{
  const x=await chumps(t,targetKind),at=x.target.pos.clone();assertSources(x);
- assert.ok(x.claims.length>=3,'fixed seed must retain the overlapping native contact arrangement');
- assert.ok(x.claims.filter(e=>e[5].damage===35).length>=2,'two distinct native decoys share the 35-damage band');
+ assert.deepEqual(x.claims.map(e=>[e[5].sourceIndex,e[5].damage]),[[2,35],[8,35],[9,35]],
+  'seed 7 yields exactly three distinct, staggered contacts in the shared 35-damage band');
  const ordinal=targetKind==='sub'?'eventSeq':'tick',out=[];let serial=1000000;
  const bad=(e,change)=>{const p=structuredClone(e);p[5][ordinal]=serial++;change?.(p[5]);return p;};
  const variants=p=>[
@@ -91,9 +94,9 @@ test('Chump: native blast has no fist producer and a forged fist proposal gains 
   step:x=>{x.attacker.intent.fire=true;const decoy=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='decoy'&&o.index===0);if(!fists.length&&decoy&&decoy.dur-decoy.age<=.15){
    x.owner.remote=false;x.owner.pos.copy(decoy.target);x.owner.weapon={...x.owner.weapon,special:'tripleSplashdown',specialCost:190};x.owner.special=190;x.owner._startSpecial();
    fists=x.f.projectiles._catalogueFists.filter(f=>f.owner===x.owner);assert.equal(fists.length,2);x.owner.remote=true;}},
-  afterStep:x=>{const o=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='decoy');if(o)x.target.pos.copy(o.target);},
+  afterStep:x=>{const o=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='decoy');if(o&&observations.length===0)x.target.pos.copy(o.target);},
   stopWhen:()=>observations.length>0});
- assertSources(x);assert.ok(x.claims.length>=3,'observe the actual native blast before stopping the producer');assert.ok(nearAtBlast,'a real live native fist overlaps the Chump blast while vulnerable: '+JSON.stringify(observations));
+ assertSources(x);assert.ok(x.claims.length>0,'observe the first staggered native blast before stopping the producer');assert.ok(nearAtBlast,'a real live native fist overlaps the Chump blast while vulnerable: '+JSON.stringify(observations));
  assert.ok(fists.every(f=>!f.dead&&f.age-.25<55/60&&f.hp===100),'the actual native blast does not damage either fist');
  assert.equal(x.events.filter(e=>e[5]?.id==='tripleSplashdown'&&e[5]?.action==='objectHit').length,0,'native producer emits no Chump-to-fist proposal');
  const at=x.target.pos.clone(),out=[];let ordinal=1000000;
@@ -105,4 +108,58 @@ test('Chump: native blast has no fist producer and a forged fist proposal gains 
  }),null,()=>x.target.pos.copy(at)));
  assert.equal(out.filter(o=>o.damage>0).length,x.claims.length,'the same accepted paid use still pays its real Sub contacts');
  assert.ok(fists.every(f=>f.hp===100),'accepted native source labels do not invent a fist contact the source never produces');
+});
+
+test('Chump: native owner activation settles receiver mesh and collision before the projectile tick',async t=>{
+ const x=await specialNativeProducer(t,'superChump',{frames:400,targetZ:25,randomSeed:7,
+  configure:({f})=>{f.G.scene=new f.THREE.Scene();},
+  step:({attacker})=>{attacker.intent.fire=true;}}),world=x.f.projectiles;
+ const isZero=(e,action)=>e[5]?.id==='superChump'&&e[5]?.action===action&&e[5]?.index===0;
+ const deployment=x.events.find(e=>isZero(e,'deploy')),landing=x.events.find(e=>isZero(e,'active'));
+ assert.ok(deployment&&landing,'real native sender emits both deploy and active transitions');
+ const sameObject=o=>o.kind==='decoy'&&o.owner===x.attacker&&o.activation===landing[5].activation&&o.serial===landing[5].object;
+ const destination=new x.f.THREE.Vector3(...landing[5].pos),nearby=center=>{
+  const hits=[];
+  assert.equal(world.s3DamageSpecialObjects(x.owner,center,.5,(_distance,o)=>{hits.push(o);return 0;},'gear'),true);
+  return hits;
+ };
+ let priorTick=null,beforeLanding,afterLanding,catchUpFrames=40;
+ for(const packet of x.packets){
+  // main.js processes the network receiver before this frame's projectile tick.
+  // Run all preceding fixed ticks, but deliver the current packet first.
+  if(priorTick!==null)for(let tick=priorTick;tick<packet.u;tick++){
+   // The first buffered network packets can drain faster than their sender's
+   // elapsed simulation time. This creates a real receiver flight prediction.
+   world.update(catchUpFrames-->0?1/120:1/60);
+  }
+  x.deliver(packet,null,e=>{
+   if(!isZero(e,'active'))return;
+   const o=world._s3AllSpecialObjects.find(sameObject);
+   assert.ok(o?.mesh&&o.remote&&!o.dead,'the original remote deployment must still exist');
+   assert.equal(o.phase,'flight');
+   assert.ok(o.pos.distanceTo(destination)>1,'receiver is still recognizably in flight at packet delivery');
+   assert.ok(o.mesh.position.distanceTo(o.pos)<1e-8,'flight mesh uses the same location');
+   assert.ok(!nearby(o.pos).includes(o),'the caller cannot target a flying decoy');
+   beforeLanding={o,pos:o.pos.clone()};
+  },e=>{
+   if(!isZero(e,'active'))return;
+   const o=world._s3AllSpecialObjects.find(sameObject);
+   assert.equal(o,beforeLanding.o,'owner activation uses the existing decoy identity');
+   assert.equal(o.phase,'active');
+   afterLanding=o;
+  });
+  if(afterLanding)break;
+  priorTick=packet.u;
+ }
+ assert.ok(beforeLanding&&afterLanding,'deliver the authoritative transition before the recipient simulates landing');
+ const checkLanding=()=>{
+  assert.ok(afterLanding.pos.distanceTo(destination)<1e-8,'authoritative active positions the actual device at the owner landing point');
+  assert.ok(afterLanding.mesh.position.distanceTo(destination)<1e-8,'authoritative active positions the existing mesh');
+  assert.deepEqual([...afterLanding.mesh.scale.toArray()],[1.15,1.15,1.15],'landing also applies the native resting scale');
+  assert.ok(nearby(destination).includes(afterLanding),'the real target finder sees the landed device');
+  assert.ok(!nearby(beforeLanding.pos).includes(afterLanding),'the old airborne collision position is retired');
+ };
+ checkLanding();
+ world.update(1/60);
+ checkLanding();
 });

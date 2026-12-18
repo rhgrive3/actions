@@ -11,9 +11,13 @@ function between(source,start,end){
  return source.slice(a,b);
 }
 const factorySource=between(materialSource,'export function getInkMaterial(color) {','\nexport function makeGlowMaterial');
-const makeFactory=(legacy=false)=>{
- const source=legacy?factorySource.replace("name: 'iw-ink-physical'","name: 'iw-ink-' + hex"):factorySource;
- return new Function('THREE','_inkCache',source.replace('export function','function')+';return getInkMaterial;')(THREE,new Map());
+const qualitySource=between(materialSource,'function isLowMedQuality() {','\nexport function makeClothMaterial');
+const cacheSource=between(materialSource,'const _inkCache = new Map();','\nexport function getInkMaterial');
+const makeFactory=(legacy=false,quality='high')=>{
+ const source=legacy?factorySource.replaceAll("name: 'iw-ink-physical'","name: 'iw-ink-' + color.getHexString()"):factorySource;
+ const settings={quality}, scope={};
+ const factory=new Function('THREE','G','globalThis',qualitySource+cacheSource+source.replace('export function','function')+';return getInkMaterial;')(THREE,{settings},scope);
+ return Object.assign(factory,{settings});
 };
 const keySource=between(rendererSource,'function getProgramCacheKey( parameters ) {','\n\tfunction getProgramCacheKeyParameters(');
 const parameterSource=between(rendererSource,'function getProgramCacheKeyParameters( array, parameters ) {','\n\tfunction getProgramCacheKeyBooleans(');
@@ -35,6 +39,33 @@ test('actual ink factory keeps distinct hex-cached colors and every physical mat
  }
  assert.notEqual(after(new THREE.Color(colors[0])),after(new THREE.Color(colors[1])),'actual team colors remain separate material/uniform owners');
  let disposed=0;for(const m of materials){m.addEventListener('dispose',()=>disposed++);m.dispose();}assert.equal(disposed,materials.length);
+});
+
+test('quality switching keeps distinct material variants and preserves each cached team color',()=>{
+ const factory=makeFactory(false,'low'),orange=new THREE.Color('#ff8a14'),blue=new THREE.Color('#2f5bff');
+ const low=factory(orange);
+ assert.equal(low.isMeshStandardMaterial,true);
+ assert.equal(low.isMeshPhysicalMaterial,undefined);
+ const lowBlue=factory(blue);
+ assert.notEqual(low,lowBlue);
+ assert.equal(lowBlue.color.getHexString(),blue.getHexString());
+ assert.equal(low.color.getHexString(),orange.getHexString());
+ factory.settings.quality='medium';
+ assert.equal(factory(orange.clone()),low);
+ factory.settings.quality='high';
+ const high=factory(orange);
+ assert.equal(high.isMeshPhysicalMaterial,true);
+ assert.equal(high.clearcoat,1);
+ assert.equal(high.color.getHexString(),orange.getHexString());
+ assert.notEqual(high,low);
+ const highBlue=factory(blue);
+ assert.notEqual(high,highBlue);
+ assert.notEqual(highBlue,lowBlue);
+ assert.equal(highBlue.color.getHexString(),blue.getHexString());
+ factory.settings.quality='ultra';
+ assert.equal(factory(orange.clone()),high);
+ factory.settings.quality='low';
+ assert.equal(factory(orange.clone()),low);
 });
 
 test('real Three cache acquisition used first-color shader names and now has order-independent identity',()=>{

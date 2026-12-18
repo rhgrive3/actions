@@ -42,7 +42,10 @@ import * as turfPaint from './bot-turf-paint.mjs';
 const EPS = 1e-6;
 const STANDARD_PAINT_MIN_SPIN = 0.88;
 const DOWNPOUR_SHORT_MODE_SEC = 0.50; // 30F short-range phase before variable long-range transition
+const DOWNPOUR_LONG_PROJ_SPEED = 2.21915 * 60; // VariableMoveParam.SpawnSpeed * 60
+const DOWNPOUR_VAR_INTERP_FRAMES = 10; // VariableShotParam.VariableInterpolatedFrame
 const _splatlingAimOut = { wantYaw: NaN, wantPitch: NaN };
+const _splatlingCombatAimOut = { wantYaw: NaN, wantPitch: NaN };
 function wrapAngle(a) {
   let r = a;
   while (r > Math.PI) r -= Math.PI * 2;
@@ -502,6 +505,44 @@ export function resolveSplatlingArchetype(weapon) {
  * - Adds natural human cadence variation, stream-phase sweep/strafe rhythm, and micro-refill
  *   squid hysteresis on own ink with zero per-frame allocations.
  */
+function computeDownpourLongRangeLeadAim(brain, actor, ctx, elapsed) {
+  if (!ctx?.enemyVisible || typeof brain?._trackedTarget !== 'function') return null;
+  if (
+    !Number.isFinite(ctx.wantYaw) ||
+    !Number.isFinite(ctx.idealYaw) ||
+    !Number.isFinite(ctx.wantPitch) ||
+    !Number.isFinite(ctx.dx) ||
+    !Number.isFinite(ctx.dz) ||
+    !Number.isFinite(ctx.dist) ||
+    ctx.dist <= 0.5
+  ) {
+    return null;
+  }
+  const tgt = brain._trackedTarget();
+  const vx = tgt?.vel?.x;
+  const vz = tgt?.vel?.z;
+  if (!Number.isFinite(vx) || !Number.isFinite(vz)) return null;
+  if (vx * vx + vz * vz < 0.0025) return null;
+
+  const w = actor?.weapon;
+  const params = w?.catalogRecord?.parameters;
+  const shortSpeed = (Number.isFinite(w?.projSpeed) && w.projSpeed > 1) ? w.projSpeed : 66;
+  const varSpawn = params?.VariableMoveParam?.SpawnSpeed;
+  const longSpeed = (Number.isFinite(varSpawn) && varSpawn > 0) ? varSpawn * 60 : DOWNPOUR_LONG_PROJ_SPEED;
+  const rawInterp = params?.VariableShotParam?.VariableInterpolatedFrame;
+  const interpFrames = (Number.isFinite(rawInterp) && rawInterp > 0) ? rawInterp : DOWNPOUR_VAR_INTERP_FRAMES;
+  const transition = clamp((elapsed * 60 - 30) / interpFrames, 0, 1);
+  const curSpeed = shortSpeed + (longSpeed - shortSpeed) * transition;
+  if (!(curSpeed > shortSpeed + 1)) return null;
+
+  const lead = ctx.dist / curSpeed;
+  const correctedIdealYaw = Math.atan2(ctx.dx + vx * lead, ctx.dz + vz * lead);
+  const aimErrOffset = wrapAngle(ctx.wantYaw - ctx.idealYaw);
+  _splatlingCombatAimOut.wantYaw = wrapAngle(correctedIdealYaw + aimErrOffset);
+  _splatlingCombatAimOut.wantPitch = ctx.wantPitch;
+  return _splatlingCombatAimOut;
+}
+
 export function applySplatlingTurfPaint(brain, G, actor, dt, move, wantMove, baseYaw, inkFrac, ctx) {
   const it = actor?.intent;
   const wr = actor?.weaponRunner;
@@ -1004,9 +1045,10 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
         return null;
       }
 
-      // Ballpoint long-range tail recharge or Nautilus tail recharge to finish a visible foe
-      const minInk = arch.dualMode ? arch.rechargeInkFloor + 0.08 : arch.rechargeInkFloor;
-      if (remFrac > 0.02 && remFrac <= arch.rechargeStreamMinFrac && inkFrac >= minInk) {
+      // Nautilus tail recharge to finish a visible foe.
+      // Ballpoint (arch.dualMode) is excluded because current runtime resets streamElapsed on recharge
+      // back into short-range mode; re-enable if runtime later preserves long-range mode on recharge.
+      if (!arch.dualMode && remFrac > 0.02 && remFrac <= arch.rechargeStreamMinFrac && inkFrac >= arch.rechargeInkFloor) {
         it.fire = true;
         it.squid = false;
         if (brain) brain._splatlingRechargeCd = 0.85;
@@ -1036,6 +1078,10 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
         const ml = Math.hypot(mvx, mvz);
         if (ml > 1e-4) move.set(mvx / ml, 0, mvz / ml);
       }
+    }
+    const leadElapsed = elapsed + safeDt;
+    if (arch.dualMode && enemyVisible && leadElapsed >= DOWNPOUR_SHORT_MODE_SEC) {
+      return computeDownpourLongRangeLeadAim(brain, actor, ctx, leadElapsed);
     }
     return null;
   }

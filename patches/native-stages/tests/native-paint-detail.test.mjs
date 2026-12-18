@@ -495,3 +495,79 @@ test('native detail flush restores previous RT scissorTest without clobbering it
   assert.equal(t.state.scissorTest, false, 'default framebuffer scissorTest remains false');
   t.paint.dispose(); t.material.dispose();
 });
+
+test('vertexPageMask WebGL2 guard falls back cleanly on WebGL1 and iwSetPageMask early-outs on non-detail or zero-count vertices', async () => {
+  const t = await setup();
+  const { THREE } = t.f;
+  // WebGL2 explicit true and missing capabilities (mock) both keep vertexPageMask ON
+  assert.equal(t.detail.vertexPageMask, true);
+  const vtx = t.detail.decoratePageMaskVertex('#include <common>\nvoid main(){vNativeDetailPlane = nativeDetailPlane;}');
+  assert.match(
+    vtx,
+    /void iwSetPageMask\(float plane\)\{\s*vNativeMaskPlane=plane;vNativePageMask=0u;\s*if\(plane<0\.25\|\|uNativeDetailCount<=0\)return;\s*for\(int i=0;i<16;i\+\+\)/,
+    'iwSetPageMask must early-return with 0u before the loop when plane < 0.25 or uNativeDetailCount <= 0'
+  );
+
+  // WebGL1 (capabilities.isWebGL2 === false) must disable vertexPageMask automatically
+  const prevCaps = t.renderer.capabilities;
+  t.renderer.capabilities = { isWebGL2: false };
+  t.paint.dispose();
+  t.material.dispose();
+
+  const tWebGL1 = await setup();
+  tWebGL1.renderer.capabilities = { isWebGL2: false };
+  const NativePaintDetail = tWebGL1.detail.constructor;
+  tWebGL1.detail.dispose();
+  const gl1Detail = new NativePaintDetail(tWebGL1.paint);
+  assert.equal(gl1Detail.vertexPageMask, false, 'WebGL1 renderer must auto-disable vertexPageMask');
+  const frag = 'uniform float uInkClock; void main() { }';
+  assert.doesNotMatch(gl1Detail.decorate(frag), /vNativePageMask/, 'WebGL1 fallback must omit flat uint varying');
+  assert.equal(gl1Detail.decoratePageMaskVertex('void main(){}'), 'void main(){}', 'WebGL1 fallback must not inject iwSetPageMask');
+  gl1Detail.dispose();
+
+  tWebGL1.renderer.capabilities = { isWebGL2: true };
+  const gl2Detail = new NativePaintDetail(tWebGL1.paint);
+  assert.equal(gl2Detail.vertexPageMask, true, 'WebGL2 renderer must keep vertexPageMask enabled');
+  gl2Detail.dispose();
+  tWebGL1.paint.dispose();
+  tWebGL1.material.dispose();
+  void prevCaps;
+  void THREE;
+});
+
+test('native detail finally restores previous RT scissor and scissorTest after direct renderer.state.scissor mutations even when default scissorTest differs', async () => {
+  const t = await setup();
+  const { THREE } = t.f, d = t.detail;
+  const prevScissor = new THREE.Vector4(10, 20, 300, 400);
+  const previousRt = { scissorTest: true, scissor: prevScissor };
+  const stateScissorLog = [];
+  const stateScissorTestLog = [];
+  t.state.target = previousRt;
+  t.state.scissorTest = false;
+  t.renderer.state = {
+    scissor(v) { stateScissorLog.push(Array.from(v.toArray())); },
+    setScissorTest(v) { stateScissorTestLog.push(v); },
+  };
+  const origSetRT = t.renderer.setRenderTarget;
+  t.renderer.setRenderTarget = (rt, ...rest) => {
+    if (rt === d.target) t.state.scissorTest = d.target.scissorTest;
+    return origSetRT(rt, ...rest);
+  };
+  const origSetScissorTest = t.renderer.setScissorTest;
+  t.renderer.setScissorTest = (v) => {
+    origSetScissorTest(v);
+    // Simulate Three.js WebGLRenderer.setScissorTest forwarding to state.setScissorTest
+    t.renderer.state.setScissorTest(v);
+  };
+
+  for (let tile = 0; tile < 3; tile++) t.stamp(tile * 16 + 4, (tile + 1) / 10);
+  t.paint.setView(new THREE.Vector3(24, 8, 4));
+  t.paint.flush(0);
+
+  assert.equal(t.state.target, previousRt);
+  assert.equal(t.state.scissorTest, false, 'default framebuffer scissorTest must be restored to false');
+  assert.equal(stateScissorTestLog.at(-1), true, 'final GL state SCISSOR_TEST must match previousRt.scissorTest (true)');
+  assert.deepEqual(stateScissorLog.at(-1), [10, 20, 300, 400], 'final GL state scissor rect must match previousRt.scissor');
+  t.paint.dispose();
+  t.material.dispose();
+});

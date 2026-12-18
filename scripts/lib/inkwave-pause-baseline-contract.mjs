@@ -8,6 +8,17 @@ export function verifyPauseBaselineProvenance(manifest,sourceSha){
  assert.equal(manifest.files?.['local-quality/pause-frame-retention.mjs'],undefined,'before must not contain the candidate retention owner');
  return {sourceSha,hudAlreadyOptimized:true,idleAdapterSha256:IDLE_SHA256,retention:false};
 }
+// Touch offline pause intentionally suspends the world instead of allocating a
+// full-resolution snapshot. Select this contract by the test's requested device,
+// never by whether the engine happened to retain a snapshot.
+export function verifyTouchPausedDrawBudget({counts,retained,composerTargetsReleased}) {
+ assert.equal(counts.world,0,'touch pause must not render the world');
+ assert.equal(counts.presents,0,'touch pause must not present a snapshot');
+ assert.equal(counts.captures,0,'touch pause must not capture a snapshot');
+ assert.equal(retained,false,'touch pause must release its snapshot');
+ assert.equal(composerTargetsReleased,true,'touch pause must release native composer targets');
+}
+
 // Serialized by Playwright into the real browser. One explicit paused frame is
 // sampled inside each distinct RAF callback. This is not a display scanout probe.
 export async function observePausedRafFrames(){
@@ -21,20 +32,22 @@ export async function observePausedRafFrames(){
    current=i;try{
     const before={...counters};g._frame(1/60);const gl=G.renderer.getContext(),pixel=new Uint8Array(4);let lit=0,brightness=0;
     for(const x of [.2,.5,.8])for(const y of [.2,.5,.8]){gl.readPixels(Math.floor(gl.drawingBufferWidth*x),Math.floor(gl.drawingBufferHeight*y),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);const sum=pixel[0]+pixel[1]+pixel[2];brightness+=sum;if(sum>24)lit++;}
-    frames.push({index:i,timestamp,deltaMs:frames.length?timestamp-frames.at(-1).timestamp:null,visible:!document.hidden,world:counters.world-before.world,presents:counters.presents-before.presents,captures:counters.captures-before.captures,retained:!!g.R._pauseSnapshot,contextLost:gl.isContextLost(),glError:gl.getError(),lit,brightness,stateUnchanged:snapshot()===initial,hudUnchanged:animations.every((a,j)=>a.playState==='paused'&&a.currentTime===phases[j]),paused:G.match.paused,menu:g.menus.current});resolve();
+    frames.push({index:i,timestamp,deltaMs:frames.length?timestamp-frames.at(-1).timestamp:null,visible:!document.hidden,world:counters.world-before.world,presents:counters.presents-before.presents,captures:counters.captures-before.captures,retained:!!g.R._pauseSnapshot,composerTargetsReleased:g.R.composer?.renderTarget1===null&&g.R.composer?.renderTarget2===null,contextLost:gl.isContextLost(),glError:gl.getError(),lit,brightness,stateUnchanged:snapshot()===initial,hudUnchanged:animations.every((a,j)=>a.playState==='paused'&&a.currentTime===phases[j]),paused:G.match.paused,menu:g.menus.current});resolve();
    }catch(error){reject(error);}
   }));
   return {status:'observed',kind:'120 distinct RAF callbacks; GL samples after paused draw; not compositor scanout',frames};
  }catch(error){return {status:'failed',failedFrame:current,error:String(error?.stack||error),frames};}
  finally{for(const undo of restore.reverse())undo();}
 }
-export function verifyPausedRafFrames(receipt,{baseline=false}={}){
+export function verifyPausedRafFrames(receipt,{baseline=false,touchSuspended=false}={}){
  assert.equal(receipt.status,'observed',receipt.error);assert.equal(receipt.frames.length,120);
+ const noSnapshot=baseline||touchSuspended;
  for(let i=0;i<120;i++){const r=receipt.frames[i];assert.equal(r.index,i);assert(Number.isFinite(r.timestamp));if(i){assert(r.timestamp>receipt.frames[i-1].timestamp);assert.equal(r.deltaMs,r.timestamp-receipt.frames[i-1].timestamp);}else assert.equal(r.deltaMs,null);
   for(const key of ['visible','stateUnchanged','hudUnchanged','paused'])assert.equal(r[key],true,key);
   assert.equal(r.menu,'pause');assert.equal(r.contextLost,false);assert.equal(r.glError,0);assert.equal(r.world,0);assert.equal(r.captures,0);
-  assert.equal(r.presents,baseline?0:1);assert.equal(r.retained,!baseline);
-  if(baseline){assert.equal(r.lit,0);assert.equal(r.brightness,0);}else assert(r.lit>=3&&r.brightness>120,'each paused RAF must retain a nonblack GL frame');
+  if(touchSuspended&&!baseline)verifyTouchPausedDrawBudget({counts:r,retained:r.retained,composerTargetsReleased:r.composerTargetsReleased});
+  assert.equal(r.presents,noSnapshot?0:1);assert.equal(r.retained,!noSnapshot);
+  if(noSnapshot){assert.equal(r.lit,0);assert.equal(r.brightness,0);}else assert(r.lit>=3&&r.brightness>120,'each paused RAF must retain a nonblack GL frame');
  }
  return true;
 }

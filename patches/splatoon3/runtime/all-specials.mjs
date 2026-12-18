@@ -7,7 +7,7 @@ import {nativeCatalogueSpecialActivation} from './special-replay-admission.mjs';
 import { admitDeviceHit } from '../../network-replication/combat-provenance.mjs';
 import { isNativeDeviceProbe } from '../../network-replication/native-device-probe.mjs';
 import {deferNativeDeviceHit} from '../../network-replication/device-hit-pending.mjs';
-import {validSpecialWorldPayload,admitsRemoteWorldBirth} from './special-world-payload.mjs';
+import {validSpecialWorldPayload,admitsRemoteWorldBirth,CHUMP_DECOY_COUNT,CHUMP_FLIGHT_FRAMES,chumpLaunchDelay,chumpDuration} from './special-world-payload.mjs';
 // Additional Splatoon 3 special actions for the public INKWAVE runtime.
 //
 // Reference: Leanny/splat3 11.3.0 tables at 7280ff9cde8bb1c5dcef46c700c326471584d2e6,
@@ -30,14 +30,14 @@ import { gearCurve } from './gear.mjs';
 import { specialProjectileFlight as sourceFlight, configureSpecialProjectile, stepSpecialProjectileForces, specialProjectileOptions, INKJET_RANGE, INKJET_SPEED } from './special-projectile-flight.mjs';
 import { registerReplicaRetirement } from './replica-retirement.mjs';
 import { validDamageGroup } from './final-damage.mjs';
-import { disposeInkVac, inkVacAbsorbCandidate, restoreNativeInkVacProbe } from './kit-ink-vac.mjs';
+import { disposeInkVac, inkVacAbsorbCandidate, inkVacState, inkVacChargeFromDamage, restoreNativeInkVacProbe } from './kit-ink-vac.mjs';
 import { endTrizooka, TRIZOOKA } from './kit-trizooka.mjs';
 import { beginZipcasterArmor, arriveZipcasterArmor, updateZipcasterArmor, clearZipcasterArmor } from './zipcaster-armor.mjs';
 import { objectDamageScale, objectDamageRow, withObjectDamageCause } from './sub-resistance.mjs';
 import { objectShredderEquipped, withObjectHitGear } from './object-gear.mjs';
 import { specialGaugeLocked, startSpecialGauge, endSpecialGauge, startHeldSpecialGauge, SPECIAL_GAUGE_FRAMES } from './tacticooler-gauge.mjs';
-import { specialDeviceFlight, specialDeviceLaunchOrigin, settleSpecialDeviceContact, stepSpecialDeviceFlight, deviceBelowWorld } from './special-device-flight.mjs';
-import { wailSpeakerOrigin } from './wail-speakers.mjs';
+import { specialDeviceFlight, specialDeviceLaunchOrigin, settleSpecialDeviceContact,screenRunningDelta, stepSpecialDeviceFlight, deviceBelowWorld } from './special-device-flight.mjs';
+import { wailSpeakerOrigin, WAIL_PAIR_WARNING_FRAMES } from './wail-speakers.mjs';
 import { activeSpecialGaugeState, syncActiveSpecialGauge, startActiveSpecialGauge, endActiveSpecialGauge, clearActiveSpecialGauges } from './active-special-gauge.mjs';
 import { kitTrizookaSteppedBands, kitTrizookaGhost } from './trizooka-collision.mjs';
 import { configureCrabProjectile, paintCrabFlight, crabShooterDamage, withCrabImpactPaint, startCrabWallDrop } from './crab-tank-projectile.mjs';
@@ -45,10 +45,17 @@ import { CRAB_TANK_RIG, crabTankShotGeometry } from './crab-tank-aim.mjs';
 import { SPECIAL_DEVICES } from './special-presentation.mjs';
 import { updateCrabSplashVisuals, clearCrabSplashVisuals } from './crab-tank-splash-visual.mjs';
 import { installSpecialTrajectory, specialTrajectoryAimReady } from './special-trajectory.mjs';
+import { applySplatBombKnockback } from './sub-special-fidelity.mjs';
 
 const INSTALL = Symbol.for('inkwave.s3.all-specials.install.v1');
 const FPS = 60, MAX_STAMP_RADIUS = 3.74;
 export const BOOYAH_HOVER_HEIGHT = 3.75;
+// 11.3.0 WeaponSpMultiMissile: PlayerParam MoveVelLimitSearching=0.048, JumpVelLimitSearching=0.06;
+// BlastParam.KnockBackParam={Accel:700,Bias:0.8,Distance:8}; RiseBaseSpeedComeUnderRate=0.9.
+export const TENTA_SEARCH_MOVE_SPEED = 0.048 * FPS;
+export const TENTA_SEARCH_JUMP_VEL = 0.06 * FPS;
+export const TENTA_KNOCKBACK = Object.freeze({ accel: 700, bias: 0.8, distance: 8.0 });
+const TENTA_RISE_TIME = 0.70, TENTA_CRUISE_SPEED = 24, TENTA_DROP_DURATION = 1.0, TENTA_MISSILE_LIFE = 6.0;
 // Ultra Stamp held-ZR advance (calibrated; see moveActor 'stamp').
 const STAMP_HOLD_FORWARD_RATE = 1, STAMP_HOLD_TURN_RATE = Math.PI;
 // Community verification: Wail aims at the target's position 0.5 seconds ago.
@@ -83,7 +90,7 @@ const SPECIALS = Object.freeze({
   booyahBomb: { name: 'Booyah Bomb', source: 'WeaponSpNiceBall', duration: 10, radius: 12.6, paintRadius: 13.5, near: 0, far: 0, status: '11.3.0 table: 4700 armor; auto charge .002/.006/.01 per frame, self cheer .077, ally charge .088/.044/.022/.011 per cheerer, gauge credit 6/3/2/1/.5 and max15, blast radius 12.6, paint radius 13.5, paint span 6F. 3.3 damage/frame is community-reported; blast growth and charge inputs calibrated' },
   ultraStamp: { name: 'Ultra Stamp', source: 'WeaponSpUltraStamp', duration: [7.5, 9.5, 11], radius: 8, paintRadius: 5, near: 40, far: 40, status: '11.3.0 table: swing splash 40 at 4; throw 220/60 at 3.6/8, paint 5, 450/570/660F; 100 contact is community-reported and action hitboxes are calibrated' },
   zipcaster: { name: 'Zipcaster', source: 'WeaponSpSuperHook', duration: 10, radius: 6, paintRadius: 1.4, near: 45, far: 35, status: '11.3.0 table: 1.5× ink capacity and .15/.1305/.12 per-second costs; ink reserve owns duration (10s at AP0, 12.5s at AP57). SpecialTotalFrame540 role unresolved, not an active cutoff. Hook blast45/35 at5.25/6; pull/flight mapping still calibrated' },
-  killerWail: { name: 'Killer Wail 5.1', source: 'WeaponSpMicroLaser', duration: [308/60, 348/60, 368/60], radius: 27, paintRadius: 0, near: 3.5, far: 3.5, status: '11.3.0 table: 36F charge, 35 raw every 5F, 180/220/240F laser lifetime, 20F after-wait and dual launch; world conversion/lock geometry calibrated' },
+  killerWail: { name: 'Killer Wail 5.1', source: 'WeaponSpMicroLaser', duration: [252/60, 292/60, 312/60], radius: 27, paintRadius: 0, near: 3.5, far: 3.5, status: '11.3.0 table: 36F charge, 35 raw every 5F, 180/220/240F laser lifetime, 20F after-wait and dual launch; world conversion/lock geometry calibrated' },
   crabTank: { name: 'Crab Tank', source: 'WeaponSpChariot', duration: [8, 9.5, 11], radius: 4.8, paintRadius: 4.5, near: 30, far: 30, direct: 50, status: '11.3.0 PvP: 20F shooter/cannon start and ball exit, shooter first12F/term90F/bias.2, cannon no-shot32F, 500 armor, 480/570/660F, no shots in final25F; retained unverified defaults/model: terminal4F, cannon repeat75F/speed18, ball paint.9/speed8.5, steering and interpolation; see crab source audit' },
   reefslider: { name: 'Reefslider', source: 'WeaponSpSkewer', duration: 158/FPS, radius: 14.9, paintRadius: 7.51, near: 220, far: 70, status: '11.3.0 table: 38F grounded startup, invulnerability from25F, movement54F/cancel after15F, recovery28F and player collision radius.8; blast/contact220/70, SPU damage×1/1.1/1.2 and paint7.51/8.26/9.012; trajectory calibrated' },
   tripleInkstrike: { name: 'Triple Inkstrike', source: 'WeaponSpTripleTornado', duration: 6, radius: 7.7, paintRadius: 7, near: 37.5, far: 37.5, status: '11.3.0 table: 360F, 7.7 damage radius, 7 paint and 50F spread; 37.5 per 5F from public mechanics, marker flight calibrated' },
@@ -103,7 +110,7 @@ const descriptions = Object.freeze({
   zipcaster: { radius: 6, paintRadius: 1.4, damageMax: 45, damageMin: 35, directDamage: 45, splashBands: [[5.25, 45], [6, 35]] },
   killerWail: { radius: 27, paintRadius: 0, damageMax: 3.5, damageMin: 3.5, directDamage: 3.5, splashBands: [[27, 3.5]] },
   crabTank: { radius: 4.8, paintRadius: 4.5, damageMax: 30, damageMin: 30, directDamage: 50, splashBands: [[4.8, 30]] },
-  reefslider: { radius: 14.9, paintRadius: 13, damageMax: 220, damageMin: 70, directDamage: 220, splashBands: [[9, 220], [14.9, 70]] },
+  reefslider: { radius: 14.9, paintRadius: 7.51, damageMax: 220, damageMin: 70, directDamage: 220, splashBands: [[9, 220], [14.9, 70]] },
   tripleInkstrike: { radius: 7.7, paintRadius: 7, damageMax: 37.5, damageMin: 37.5, directDamage: 37.5, splashBands: [[7.7, 37.5]] },
   superChump: { radius: 6, paintRadius: 3.5, damageMax: 70, damageMin: 35, directDamage: 70, splashBands: [[3.6, 70], [6, 35]] },
   krakenRoyale: { radius: 2.65, paintRadius: 1.2, damageMax: 60, damageMin: 60, directDamage: 60, splashBands: [[2.65, 60]] },
@@ -119,9 +126,51 @@ const booyahAfterArmor = new WeakMap();
 const runtimes = new WeakMap();
 const replaySeen = new WeakMap();
 const nativeScreens=new WeakMap();
+const tentaGroundCache=new WeakMap();
 const SEEN_LIMIT = 384;
-const SPECIAL_ROUND_FIELDS = Object.freeze(['s3AllSpecial','s3AllSpecialPaintRadius','s3AllSpecialActivation','s3AllSpecialSeed','s3DamageReduce',
-  's3TentaWire','s3TentaTarget','s3TentaTargetActor','s3TentaTargetLife','s3TentaAge','s3TentaDescending','s3TentaDirection','s3TentaLaunchedAt','s3AllSpecialMode','s3PaintNoSpecial',
+const EMPTY_ACTORS = Object.freeze([]);
+const STAMP_THROW_WRAPPED = Symbol('s3StampThrowWrapped');
+const _stampThrowScratch = { system: null, game: null, p: null, savedActors: null, impactPoint: null };
+let activeStampThrow = null;
+const _stampBlastScratch = { system: null, rt: null, p: null, at: null };
+let activeStampBlast = null;
+function wrapStampThrowDefense(fn){
+  if(typeof fn!=='function'||fn[STAMP_THROW_WRAPPED])return fn;
+  const wrapped=function(...dArgs){
+    const ctx=activeStampThrow;
+    if(!ctx||ctx.system!==this)return fn.apply(this,dArgs);
+    const game=ctx.game,savedActors=ctx.savedActors,prevActors=game.actors;
+    game.actors=savedActors;
+    try{
+      const res=fn.apply(this,dArgs);
+      if(res?.point&&dArgs[0]===ctx.p){
+        const origOnHit=res.onHit;
+        res.onHit=function(...hArgs){
+          ctx.impactPoint=res.point.clone();
+          const prevA=game.actors;game.actors=savedActors;
+          try{return origOnHit?.apply(this,hArgs);}finally{game.actors=prevA;}
+        };
+      }
+      return res;
+    }finally{game.actors=prevActors;}
+  };
+  wrapped[STAMP_THROW_WRAPPED]=true;
+  return wrapped;
+}
+function wrapStampThrowBlast(fn){
+  if(typeof fn!=='function'||fn[STAMP_THROW_WRAPPED])return fn;
+  const wrapped=function(bp,at,...bArgs){
+    const ctx=activeStampThrow;
+    if(!ctx||ctx.system!==this)return fn.call(this,bp,at,...bArgs);
+    if(bp===ctx.p&&at&&!ctx.impactPoint)ctx.impactPoint=at.clone();
+    const game=ctx.game,prevActors=game.actors;game.actors=ctx.savedActors;
+    try{return fn.call(this,bp,at,...bArgs);}finally{game.actors=prevActors;}
+  };
+  wrapped[STAMP_THROW_WRAPPED]=true;
+  return wrapped;
+}
+const SPECIAL_ROUND_FIELDS = Object.freeze(['s3AllSpecial','s3AllSpecialPaintRadius','s3AllSpecialActivation','s3AllSpecialSeed','s3DamageReduce','s3StampPierced',
+  's3TentaWire','s3TentaTarget','s3TentaTargetActor','s3TentaTargetLife','s3TentaAge','s3TentaDescending','s3TentaDirection','s3TentaLaunchedAt','s3TentaOffsetX','s3TentaOffsetZ','s3TentaDropAt','s3TentaDropDuration','s3TentaOriginY','s3AllSpecialMode','s3PaintNoSpecial',
   's3SpecialPowerAP','s3AllSpecialCrossPaintRadius','s3AllSpecialCrossPaintLength','s3AllSpecialSplashAroundRadius','s3AllSpecialSplashAroundCount',
   's3AllSpecialSplashAroundOffsetY','s3AllSpecialSplashAroundVelocityMin','s3AllSpecialSplashAroundVelocityMax','s3AllSpecialSplashAroundPitchMin',
   's3AllSpecialSplashAroundPitchMax','s3AllSpecialTrailPaintWidth','s3AllSpecialTrailPaintDepthScale','s3AllSpecialTrailPaintSpanFrames',
@@ -293,7 +342,62 @@ function stepSourceFlight(system,p,dt,step,game) {
     // fast and slow clients applying different decay at the same contact.
     if(p.s3AllSpecial==='crabTank'&&p.type==='shot'&&!p.ghost)p.damage=crabShooterDamage((p.age||0)+1/FPS);
     let done;
-    try{done=step.call(system,p,1/FPS);}finally{p.grav=grav;p.drag=drag;p.straight=straightTime;}
+    if(p.s3AllSpecial==='ultraStamp'&&p.s3AllSpecialMode==='throw'&&!p.ghost&&Array.isArray(game?.actors)){
+      const savedActors=game.actors;
+      if(typeof system.kitDefenseCandidate==='function'&&!system.kitDefenseCandidate[STAMP_THROW_WRAPPED])system.kitDefenseCandidate=wrapStampThrowDefense(system.kitDefenseCandidate);
+      if(typeof system._blastBurst==='function'&&!system._blastBurst[STAMP_THROW_WRAPPED])system._blastBurst=wrapStampThrowBlast(system._blastBurst);
+      const prevThrow=activeStampThrow;
+      const useScratch=!prevThrow;
+      const ctx=useScratch?_stampThrowScratch:{system,game,p,savedActors,impactPoint:null};
+      if(useScratch){ctx.system=system;ctx.game=game;ctx.p=p;ctx.savedActors=savedActors;ctx.impactPoint=null;}
+      activeStampThrow=ctx;
+      game.actors=EMPTY_ACTORS;
+      let impactPoint=null;
+      try{done=step.call(system,p,1/FPS);}finally{
+        impactPoint=ctx.impactPoint;
+        activeStampThrow=prevThrow;
+        if(useScratch){ctx.system=null;ctx.game=null;ctx.p=null;ctx.savedActors=null;ctx.impactPoint=null;}
+        game.actors=savedActors;p.grav=grav;p.drag=drag;p.straight=straightTime;
+      }
+      if(!p.owner?.remote&&typeof system?.applyHit==='function'){
+        const pierced=(p.s3StampPierced ||= new Set());
+        const segFrom=p.prev;
+        let toX=p.pos.x,toY=p.pos.y,toZ=p.pos.z;
+        if(done&&impactPoint){toX=impactPoint.x;toY=impactPoint.y;toZ=impactPoint.z;}
+        else if(done&&system._fidelityCollision){
+          const c=system._fidelityCollision,hit=c.boss||(c.world?.hit?c.world:null),len=segFrom.distanceTo(p.pos);
+          if(hit&&len>1e-9){
+            const dist=finite(hit.dist)?hit.dist:hit.point?segFrom.distanceTo(hit.point):len;
+            const frac=clamp(dist/len,0,1);
+            toX=segFrom.x+(p.pos.x-segFrom.x)*frac;toY=segFrom.y+(p.pos.y-segFrom.y)*frac;toZ=segFrom.z+(p.pos.z-segFrom.z)*frac;
+          }
+        }
+        const dx=toX-segFrom.x,dy=toY-segFrom.y,dz=toZ-segFrom.z,lenSq=dx*dx+dy*dy+dz*dz;
+        const hitRad=(Number(game.PLAYER?.radius)||.45)*.95+(Number(p.size)||.4);
+        const rt=runtimes.get(system?.constructor);
+        for(const e of savedActors){
+          if(!e?.alive||e.team===p.team||pierced.has(e))continue;
+          const cx=e.pos.x,cy=e.pos.y+(e.form==='squid'?.35:.75),cz=e.pos.z;
+          const t=lenSq>1e-12?clamp(((cx-segFrom.x)*dx+(cy-segFrom.y)*dy+(cz-segFrom.z)*dz)/lenSq,0,1):0;
+          const dist=Math.hypot(cx-(segFrom.x+t*dx),cy-(segFrom.y+t*dy),cz-(segFrom.z+t*dz));
+          if(dist<=hitRad+.45){
+            pierced.add(e);
+            if(rt&&activeStampActors.has(e)){
+              const vState=actorStates.get(e);
+              if(vState?.id==='ultraStamp'){
+                const segToVec=rt.v15.set(toX,toY,toZ);
+                const guard=stampGuardCandidate(rt,p,segFrom,segToVec,e,vState);
+                if(guard){guard.onHit?.();continue;}
+              }
+            }
+            system.applyHit(p.owner,e,220,'ultraStamp');
+            game.fx?.burst?.(e.pos,p.vel,p.owner?.color,{count:6,speed:3,size:.07});
+          }
+        }
+      }
+    }else{
+      try{done=step.call(system,p,1/FPS);}finally{p.grav=grav;p.drag=drag;p.straight=straightTime;}
+    }
     if(p.s3AllSpecial==='crabTank'&&p.s3CrabFlightPaint){
       const end=p.s3CrabFlightPaint.end.copy(p.pos);
       if(p.fidelityImpactActor)end.copy(p.prev).lerp(p.pos,p.fidelityImpactT);
@@ -358,7 +462,9 @@ function launch(rt, actor, id, origin, direction, opts = {}) {
   if(opts.tenta){
     const row=opts.tenta;p.s3TentaTarget=row.dest.clone();p.s3TentaTargetActor=row.target;p.s3TentaTargetLife=actorLife(row.target);
     p.s3TentaAge=0;p.s3TentaDescending=false;p.s3TentaDirection=direction.clone();p.s3TentaLaunchedAt=row.launchedAt;
-    p.s3TentaWire=[p.s3AllSpecialActivation,row.index,row.target.nid,p.s3TentaTargetLife,...vecArray(row.dest)];
+    p.s3TentaOffsetX=finite(row.ox)?row.ox:0;p.s3TentaOffsetZ=finite(row.oz)?row.oz:0;
+    p.s3TentaOriginY=finite(row.originY)?row.originY:origin.y;p.s3TentaDropAt=null;p.s3TentaDropDuration=TENTA_DROP_DURATION;
+    p.s3TentaWire=[p.s3AllSpecialActivation,row.index,row.target.nid??-2,p.s3TentaTargetLife,...vecArray(row.dest)];
   }
   system._push(p);
   return p;
@@ -518,7 +624,7 @@ function specialObjectRadius(rt,attack,center,radius,damageAt,cause=null,include
     try {
       for(let i=0;i<snap.length;i++){
         const object=snap[i];
-        if(!object||object.dead||!(object.hp>0)||object.owner?.team===attack?.team)continue;
+        if(!object||object.dead||!(object.hp>0)||object.owner?.team===attack?.team||(object.kind==='decoy'&&object.phase!=='active'))continue;
         const point=options.shapeContact?(rt.shapeObjectPoint||(rt.shapeObjectPoint=new rt.api.THREE.Vector3())).copy(object.pos):object.pos;
         const distance=options.shapeContact?null:point.distanceTo(center);
         if(options.shapeContact?!options.shapeContact(object,point):distance>radius)continue;
@@ -565,7 +671,14 @@ function damageBandRadius(rt, actor, center, bands, radius, source, once = null,
     if (d > radius) continue;
     if (G.physics?.los && !G.physics.los(center, point)) continue;
     const amount = bands.find(([r]) => d <= r)?.[1] ?? 0;
-    if (amount > 0) { G.projectiles.applyHit(actor, victim, amount, source); once?.add(victim); hitCount++; }
+    if (amount > 0) {
+      if (activeStampActors.has(victim)) {
+        const vState = actorStates.get(victim);
+        const guard = vState?.id === 'ultraStamp' ? stampGuardCandidate(rt, { team: actor.team, damage: amount }, center, point, victim, vState) : null;
+        if (guard) { guard.onHit?.(); once?.add(victim); continue; }
+      }
+      G.projectiles.applyHit(actor, victim, amount, source); once?.add(victim); hitCount++;
+    }
   }
   specialObjectRadius(rt,actor,center,radius,d=>{
     return d > radius ? 0 : bands.find(([r]) => d <= r)?.[1] ?? 0;
@@ -635,7 +748,7 @@ function paintKrakenMove(rt,actor,state,dt,direction,dashing=false) {
   if(finite(area)&&area>0)actor.addTurfNoSpecial?.(area);
 }
 
-function moveActor(rt, actor, dt, state, { speed = null, squid = true, jump = true, flight = false } = {}) {
+function moveActor(rt, actor, dt, state, { speed = null, squid = true, jump = true, jumpVel = null, flight = false } = {}) {
   const P = rt.api.PLAYER, move = actor.intent?.move;
   const useSquid = squid && !!actor.intent?.squid;
   if(useSquid&&!flight)return moveCombatSquid(rt,actor,dt,state,{speed,jump});
@@ -672,7 +785,7 @@ function moveActor(rt, actor, dt, state, { speed = null, squid = true, jump = tr
   }
   let jumped = false;
   if (jump && actor.intent?.jump && actor.grounded && !state._jumpHeld) {
-    actor.vel.y = useSquid ? P.swimJumpVel : P.jumpVel; actor.grounded = false;
+    actor.vel.y = useSquid ? P.swimJumpVel : (jumpVel ?? P.jumpVel); actor.grounded = false;
     actor.character?.trigger?.('jump'); jumped = true;
     rt.api.emit?.('actor:jump', { actor, surface: actor.groundTeam, swim: useSquid });
   }
@@ -683,6 +796,7 @@ function moveActor(rt, actor, dt, state, { speed = null, squid = true, jump = tr
     actor._resolve?.(false, py, false);
   } else actor._integrate?.(dt, useSquid, jumped);
   state._jumpHeld = !!actor.intent?.jump;
+  return jumped;
 }
 function dampForSpecial(actor, dt, gravity = 25) {
   const drag=Math.exp(-6*dt); actor.vel.x *= drag; actor.vel.z *= drag;
@@ -724,6 +838,8 @@ function fxBurst(rt, owner, point, radius, action = 'hit') {
 function addWorld(rt, data) {
   const system = rt.system;
   (system._s3AllSpecialObjects ||= []).push(data);
+  if (data?.kind === 'screen') system._s3ScreenCount = (system._s3ScreenCount || 0) + 1;
+  else if (system._s3ScreenCount === undefined) system._s3ScreenCount = 0;
   return data;
 }
 // One immutable wave ring per runtime epoch; materials remain per object.
@@ -829,6 +945,7 @@ function removeWorld(rt, object, reason = 'expire') {
   const objects = rt.system._s3AllSpecialObjects || [], at = objects.indexOf(object);
   if (at < 0) return false;
   objects.splice(at,1); disposeMesh(rt,object); object.dead = true;
+  if (object.kind === 'screen' && rt.system._s3ScreenCount > 0) rt.system._s3ScreenCount--;
   if(object.kind==='wave'||object.kind==='screen')endSpecialGauge(object.owner,object.id,object);
   if (!object.owner?.remote) emitObject(rt,object,reason);
   return true;
@@ -896,7 +1013,7 @@ function breakerCandidate(rt, p, start, end, object) {
   }};
 }
 function chumpCandidate(rt, p, start, end, object) {
-  if(object.dead||object.kind!=='decoy'||object.owner?.team===p?.team)return null;
+  if(object.dead||object.kind!=='decoy'||object.phase!=='active'||object.owner?.team===p?.team)return null;
   const hit=sphereEntry(rt,start,end,object.pos,.48);if(!hit)return null;
   const length=start.distanceTo(end),point=hit.point;let settled=false;
   return {object,distance:length*hit.t,point,normal:rt.v11.subVectors(point,object.pos).normalize().clone(),kind:'super-chump',onHit:()=>{
@@ -926,22 +1043,25 @@ function stampGuardCandidate(rt,p,start,end,owner,state) {
   // The hammer guards while attacking; simply holding the special, aiming
   // a throw or waiting for the first swing must not create a permanent wall.
   // Exact intracycle raising/lowering remains a hitbox calibration.
-  if(!state.stampHolding||!(state.stampCount>0||state.stampHasJumpSwing)||state.phase==='aimThrow')return null;
-  const direction=aimDirection(rt,owner,rt.v0);direction.y=0;
+  if(!state.stampHolding||!(state.stampCount>0)||!owner.grounded||state.phase==='aimThrow')return null;
+  const sx=start.x,sy=start.y,sz=start.z,ex=end.x,ey=end.y,ez=end.z;
+  const dirVec=rt._stampGuardDir||(rt._stampGuardDir=new rt.api.THREE.Vector3());
+  const direction=Number.isFinite(state.stampHeading)?dirVec.set(Math.sin(state.stampHeading),0,Math.cos(state.stampHeading)):aimDirection(rt,owner,dirVec);direction.y=0;
   if(direction.lengthSq()<1e-8)return null;
   direction.normalize();
-  const center=rt.v1.copy(owner.pos).addScaledVector(direction,1.15);center.y+=.78;
-  const from=rt.v2.copy(start).sub(center),to=rt.v3.copy(end).sub(center);
-  const d0=from.dot(direction),d1=to.dot(direction);
+  const dx=direction.x,dz=direction.z;
+  const cx=owner.pos.x+dx*1.15,cy=owner.pos.y+.78,cz=owner.pos.z+dz*1.15;
+  const d0=(sx-cx)*dx+(sz-cz)*dz,d1=(ex-cx)*dx+(ez-cz)*dz;
   if(d0<0||d1>0||d0-d1<1e-8)return null;
-  const t=clamp(d0/(d0-d1),0,1),point=rt.v4.copy(start).lerp(end,t);
-  const tangent=rt.v5.set(direction.z,0,-direction.x),offset=rt.v6.subVectors(point,center);
-  if(Math.abs(offset.dot(tangent))>1.35||Math.abs(offset.y)>.95)return null;
-  const length=start.distanceTo(end),at=point.clone();
-  return {distance:length*t,point:at,normal:direction.clone(),kind:'ultra-stamp-guard',onHit:()=>{
+  const t=clamp(d0/(d0-d1),0,1);
+  const px=sx+(ex-sx)*t,py=sy+(ey-sy)*t,pz=sz+(ez-sz)*t;
+  const ox=px-cx,oy=py-cy,oz=pz-cz;
+  if(Math.abs(ox*dz-oz*dx)>1.35||Math.abs(oy)>.95)return null;
+  const length=Math.hypot(ex-sx,ey-sy,ez-sz),at=new rt.api.THREE.Vector3(px,py,pz),normal=direction.clone();
+  return {distance:length*t,point:at,normal,kind:'ultra-stamp-guard',onHit:()=>{
     if(p?.ghost)return false;
     if(!owner.remote)emitAction(rt,owner,'ultraStamp',state.serial,'block',at,null,nextSeed(state),{damage:Math.max(0,Number(p?.damage)||0)});
-    rt.api.G.fx?.burst?.(at,direction,colorOf(rt,owner),{count:6,speed:2,size:.07,paint:false});
+    rt.api.G.fx?.burst?.(at,normal,colorOf(rt,owner),{count:6,speed:2,size:.07,paint:false});
     return true;
   }};
 }
@@ -1016,7 +1136,7 @@ function beamTouchesObject(rt,from,to,object) {
     }
     return false;
   }
-  const radius=object.collisionRadius||(object.kind==='decoy'?.48:.72);
+  const radius=object.collisionRadius||(object.kind==='decoy'?.8:object.kind==='wave'?.75:.72);
   return segmentDistance(rt,pos,from,to)<=radius;
 }
 function screenObjectContact(rt,screen,from,to,object) {
@@ -1070,10 +1190,14 @@ function screenPlayerContact(rt,screen,previous,victim) {
   if(across>screen.width/2+radius||player.y+height<sheet.y||player.y>sheet.y+screen.height)return null;
   return {sheet,player};
 }
+const WAIL_CONE_MIN_DOT = Math.cos(80 * Math.PI / 180);
 function lockWailPair(rt,actor,state,index) {
-  const target=selectTargets(rt,actor,1,Infinity)[0]||null,direction=aimDirection(rt,actor,rt.v0).clone();
+  let target=selectTargets(rt,actor,1,Infinity,false,WAIL_CONE_MIN_DOT)[0]||null;
+  if(!target&&state.lastInRangeTarget?.alive&&state.lastInRangeTarget.team!==actor.team&&actorLife(state.lastInRangeTarget)===state.lastInRangeLife)target=state.lastInRangeTarget;
+  const direction=aimDirection(rt,actor,rt.v0).clone();
   const origins=[index*2,index*2+1].map(i=>wailSpeakerOrigin(rt.api.THREE,actor,i));
-  state.beamPairs.push({index,target,targetLife:actorLife(target),direction,origins,start:state.nextLock,until:state.nextLock+gearCurve(state.specialPowerAP,180,220,240)/FPS,nextTick:state.nextLock,tick:0,trace:[]});
+  const start=state.nextLock,warnUntil=start+WAIL_PAIR_WARNING_FRAMES/FPS,until=warnUntil+gearCurve(state.specialPowerAP,180,220,240)/FPS;
+  state.beamPairs.push({index,target,targetLife:actorLife(target),direction,origins,start,warnUntil,until,nextTick:warnUntil,nextWarnTick:start,warnTick:0,laserStarted:false,tick:0,trace:[]});
   emitAction(rt,actor,'killerWail',state.serial,'target',actor.pos,target?.pos||actor.pos.clone().add(direction),nextSeed(state),{index,targetNid:target?.nid??-1,targetLife:target?actorLife(target):0});
 }
 function fireWailTick(rt, actor, state, pair) {
@@ -1108,7 +1232,21 @@ function stepWailPairs(rt,actor,state){
       const earliest=state.t-WAIL_TRACK_DELAY-5/FPS;
       while(pair.trace.length>2&&pair.trace[1].t<earliest)pair.trace.shift();
     }
-    while(pair.nextTick<pair.until-1e-8&&state.t+1e-8>=pair.nextTick){fireWailTick(rt,actor,state,pair);pair.nextTick+=5/FPS;}
+    const warnUntil=pair.warnUntil??pair.start;
+    while(pair.nextWarnTick!==undefined&&pair.nextWarnTick<warnUntil-1e-8&&state.t+1e-8>=pair.nextWarnTick){
+      const sample=pair.target?.alive&&!pair.targetRetired?pair.target.pos:null;
+      for(let i=0;i<2;i++){
+        const origin=pair.origins[i];
+        const dir=sample?rt.v2.copy(sample).add(rt.v3.set(0,.75,0)).sub(origin).normalize():rt.v2.copy(pair.direction);
+        const end=rt.v4.copy(origin).addScaledVector(dir,140);
+        emitAction(rt,actor,'killerWail',state.serial,'telegraph',origin,end,nextSeed(state),{index:pair.index*2+i,tick:pair.warnTick});
+      }
+      pair.warnTick=(pair.warnTick||0)+1;pair.nextWarnTick+=5/FPS;
+    }
+    while(pair.nextTick<pair.until-1e-8&&state.t+1e-8>=pair.nextTick){
+      if(!pair.laserStarted){pair.laserStarted=true;emitAction(rt,actor,'killerWail',state.serial,'laserStart',pair.origins[0],pair.origins[1],nextSeed(state),{index:pair.index});}
+      fireWailTick(rt,actor,state,pair);pair.nextTick+=5/FPS;
+    }
   }
 }
 function stepWailTails(rt,dt){
@@ -1198,11 +1336,44 @@ function doAreaImpact(rt, actor, id, state, center, seed=nextSeed(state), radius
   fxBurst(rt,actor,c,r,'impact');
   emitAction(rt,actor,id,state.serial,'impact',c,null,seed,{radius:r,damage:damage??d.damageMax});
 }
-function selectTargets(rt, actor, max=4, range=32, preview=false) {
+function rainmakerBarrierTarget(rt) {
+  const match=rt.api.G.match,rm=match?.mode==='rainmaker'?match.ranked?.rule?.state:null;
+  if(!rm?.barrier?.active||!Array.isArray(rm.pos)||rm.pos.length<3||!rm.pos.every(finite))return null;
+  return {isRainmakerBarrier:true,alive:true,team:-1,nid:-2,pos:new rt.api.THREE.Vector3(rm.pos[0],rm.pos[1],rm.pos[2])};
+}
+function tentaTargetAlive(rt, target) {
+  if(!target)return false;
+  if(target.isRainmakerBarrier){
+    const rm=rt.api.G.match?.mode==='rainmaker'?rt.api.G.match.ranked?.rule?.state:null;
+    if(!rm?.barrier?.active||!Array.isArray(rm.pos)||rm.pos.length<3)return false;
+    target.pos.set(rm.pos[0],rm.pos[1],rm.pos[2]);return true;
+  }
+  return !!target.alive;
+}
+// 11.3.0 TargetParam: OneTargetCircleArray [{Num:1,Radius:0,RandomOffset:0},{Num:9,Radius:3,RandomOffset:0.5,Bias:0.35}],
+// MultiTargetCircleArray [{Num:0,RandomOffset:4,RandomOffsetBias:0.3}].
+export function tentaMissileScatter(targetCount, indexInGroup, seed) {
+  if(targetCount<=1){
+    if(indexInGroup===0)return {ox:0,oz:0};
+    const ringIdx=indexInGroup-1;
+    const angle=(ringIdx/9)*Math.PI*2+seedUnit(seed,1)*0.22;
+    const rOff=(Math.pow(seedUnit(seed,2),1/(1+0.35))*2-1)*0.5;
+    const radius=3.0+rOff;
+    return {ox:Math.cos(angle)*radius,oz:Math.sin(angle)*radius};
+  }
+  const angle=seedUnit(seed,1)*Math.PI*2;
+  const radius=4.0*Math.pow(seedUnit(seed,2),1/(1+0.3));
+  return {ox:Math.cos(angle)*radius,oz:Math.sin(angle)*radius};
+}
+function selectTargets(rt, actor, max=4, range=32, preview=false, minDot=.94) {
   const dir=aimDirection(rt,actor,rt.v0), out=[];
   const missiles=actor.specialActive?.id==='tentaMissiles',ap=missiles?(actorStates.get(actor)?.specialPowerAP||0):0;
   let limit;
-  for(const target of rt.api.G.actors||[]) {
+  const actors=rt.api.G.actors,actorLen=actors?actors.length:0;
+  const barrier=missiles?rainmakerBarrierTarget(rt):null;
+  const total=actorLen+(barrier?1:0);
+  for(let i=0;i<total;i++) {
+    const target=i<actorLen?actors[i]:barrier;
     if(!target.alive||target.team===actor.team||target===actor)continue;
     const offset=rt.v1.copy(target.pos).sub(actor.pos);const d=offset.length();
     if(d>range||d<.1)continue;
@@ -1216,8 +1387,8 @@ function selectTargets(rt, actor, max=4, range=32, preview=false) {
         const aspect=camera.aspect||1;limit??=gearCurve(ap,140,190,240)/360;
         if(projected.z< -1||Math.hypot(projected.x*aspect,projected.y)>limit)continue;
         if(preview){x=projected.x;y=projected.y;}
-      }else if(dot<.94)continue;
-    }else if(dot<.94)continue;
+      }else if(dot<minDot)continue;
+    }else if(dot<minDot)continue;
     out.push(preview?{actor:target,d,dot,x,y}:{actor:target,d,dot});
   }
   out.sort((a,b)=>b.dot-a.dot||a.d-b.d);
@@ -1233,18 +1404,29 @@ function prepareMissiles(rt, actor, state) {
   for(let group=0;group<targets.length;group++){
     const target=targets[group],dest=target?groundAt(rt,target.pos,rt.v2).clone():groundAt(rt,aimPoint(rt,actor,28,rt.v3),rt.v4).clone();
     const count=counts[group];
-    emitAction(rt,actor,'tentaMissiles',state.serial,'target',origin,dest,nextSeed(state),{index:group,count,targetNid:target.nid,targetLife:actorLife(target)});
-    for(let i=0;i<count;i++)missiles.push({target,dest:dest.clone(),index:i,count});  }
-  state.pendingMissiles=missiles;state.missileIndex=0;state.missileOrigin=origin;state.nextMissileAt=state.t;state.phase='launching';return true;
+    emitAction(rt,actor,'tentaMissiles',state.serial,'target',origin,dest,nextSeed(state),{index:group,count,targetNid:target.nid??-2,targetLife:actorLife(target)});
+    emitAction(rt,actor,'tentaMissiles',state.serial,'alert',dest,dest,nextSeed(state),{index:group,count,targetNid:target.nid??-2});
+    for(let i=0;i<count;i++){
+      const mSeed=nextSeed(state),{ox,oz}=tentaMissileScatter(targets.length,i,mSeed);
+      const scatterDest=groundAt(rt,rt.v3.set(dest.x+ox,dest.y,dest.z+oz),rt.v4).clone();
+      missiles.push({target,dest:scatterDest,index:i,count,ox,oz,seed:mSeed});
+    }
+  }
+  emitAction(rt,actor,'tentaMissiles',state.serial,'lockTrigger',origin,null,nextSeed(state),{count:missiles.length});
+  state.pendingMissiles=missiles;state.missileIndex=0;state.missileOrigin=origin;state.nextMissileAt=state.t;state.phase='launching';
+  state.lockedTargets=targets;startSpecialGauge(actor,rt.api.G,'tentaMissiles',SPECIAL_GAUGE_FRAMES.tentaMissiles);return true;
 }
 function launchMissileStep(rt, actor, state) {
   const row=state.pendingMissiles?.[state.missileIndex];
   if(!row)return false;
-  if(row.target?.alive)row.dest.copy(groundAt(rt,row.target.pos,rt.v2));
+  if(tentaTargetAlive(rt,row.target)){
+    const base=groundAt(rt,row.target.pos,rt.v2);
+    row.dest.copy(groundAt(rt,rt.v3.set(base.x+row.ox,base.y,base.z+row.oz),rt.v4));
+  }
   const origin=state.missileOrigin,spread=(row.index-(row.count-1)/2)*.055;
   const dir=rt.v4.copy(row.dest).sub(origin);dir.x+=Math.sin(spread);dir.normalize();
-  launch(rt,actor,'tentaMissiles',origin,dir,{speed:6,grav:11,drag:.08,life:2.8,arc:3.5,seed:nextSeed(state),size:.24,
-    tenta:{dest:row.dest,target:row.target,index:state.missileIndex,launchedAt:state.t}});
+  launch(rt,actor,'tentaMissiles',origin,dir,{speed:6,grav:11,drag:.08,life:TENTA_MISSILE_LIFE,arc:3.5,seed:row.seed??nextSeed(state),size:.24,
+    tenta:{dest:row.dest,target:row.target,index:state.missileIndex,launchedAt:state.t,ox:row.ox,oz:row.oz,originY:origin.y}});
   state.missileIndex++;
   if(state.missileIndex>=state.pendingMissiles.length){
     emitAction(rt,actor,'tentaMissiles',state.serial,'launch',origin,null,nextSeed(state),{count:state.missileIndex});
@@ -1313,6 +1495,7 @@ function launchInkjet(rt,actor,state) {
   emitAction(rt,actor,'inkjet',state.serial,'shot',origin,rt.v2.copy(origin).addScaledVector(dir,INKJET_RANGE),nextSeed(state));
 }
 function throwBooyah(rt,actor,state,charge) {
+  paintStamp(rt,actor,actor.pos,1.8,nextSeed(state));
   const dir=rt.v1,origin=specialLaunchGeometry(rt,actor,'booyahBomb',null,rt.v0,dir).origin.clone();
   launch(rt,actor,'booyahBomb',origin,dir,{...specialProjectileOptions('booyahBomb',null,charge),seed:nextSeed(state)});
   emitAction(rt,actor,'booyahBomb',state.serial,'throw',origin,rt.v2.copy(origin).addScaledVector(dir,12),nextSeed(state),{charge:q3(charge)});
@@ -1326,7 +1509,7 @@ function throwStamp(rt,actor,state) {
   endSpecial(rt,actor,'thrown');
 }
 function zipTo(rt,actor,state,target,normal) {
-  state.zipStart=actor.pos.clone();state.zipTarget=target.clone();state.phase='hookFlight';state.zipT=0;state.hookFlightT=0;
+  state.zipStart=actor.pos.clone();state.zipTarget=target.clone();state.phase='hookStartup';state.hookStartupT=0;state.zipT=0;state.hookFlightT=0;
   // Reuse this runtime's floor/wall classification. The retail slope cutoff
   // is not exposed by the sparse hook extraction; ceilings cannot be held.
   state.zipArrivalWall=zipcasterWallContact(normal);
@@ -1357,7 +1540,8 @@ function reefImpact(rt,actor,state,center) {
   const seed=nextSeed(state),ap=state.specialPowerAP||0,point=groundAt(rt,center,rt.v1).clone(),desc=specialDescription('reefslider',ap);
   paintDisk(rt,actor,point,state.paintRadius??desc.paintRadius,seed);
   paintSpecialChannels(rt,actor,point,specialPaintParams('reefslider',ap),seed);
-  damageBandRadius(rt,actor,center,desc.splashBands,desc.radius,'reefslider',null,5);
+  const blastCenter=rt.v2.copy(center);blastCenter.y+=.6;
+  damageBandRadius(rt,actor,blastCenter,desc.splashBands,desc.radius,'reefslider',null,5);
   fxBurst(rt,actor,point,desc.radius,'impact');
   emitAction(rt,actor,'reefslider',state.serial,'impact',point,null,seed,{radius:desc.radius,paintRadius:desc.paintRadius});
   actor.invuln=Math.max(actor.invuln,28/FPS);
@@ -1406,6 +1590,14 @@ function inkstrikeDamage(rt,o){
     } finally {snap.length=0;leases.depth--;}
   }
   rt.system?.s3DamageSubObjects?.(o.owner,o.pos,Math.hypot(o.currentRadius,20),(_d,object)=>inside(object?.pos)?37.5:0,'tripleInkstrike',{pierceLOS:true});
+  rt.system?.damageBigBubblerFromArea?.(o.owner,o.pos,o.currentRadius,37.5,'TripleTornado',{verticalBand:[-10,20]});
+  const bombs=rt.system?.bombs;
+  if(Array.isArray(bombs))for(let i=bombs.length-1;i>=0;i--){
+    const b=bombs[i];
+    if(!b||b.team===o.team||!inside(b.pos))continue;
+    if(b.mesh)b.mesh.parent?.remove?.(b.mesh);
+    bombs.splice(i,1);
+  }
 }
 // These circles contain only deterministic numerical directions. Contact
 // points, normals and terrain queries are still sampled at every use.
@@ -1438,13 +1630,13 @@ function inkstrikePaint(rt,o,elapsed){
 function throwChumps(rt,actor,state) {
   if(!actor.grounded)return;
   const {target,positions}=chumpLandingPlan(rt,actor,state),origin=rt.v2.set(actor.pos.x,actor.pos.y+1.2,actor.pos.z).clone();
-  const count=12,desc=specialDescription('superChump',state.specialPowerAP||0);
+  const count=CHUMP_DECOY_COUNT,desc=specialDescription('superChump',state.specialPowerAP||0);
   emitAction(rt,actor,'superChump',state.serial,'target',actor.pos,target,state.seed,{count});
   for(let i=0;i<count;i++) {
-    const pos=positions[i];
-    const obj=deployObject(rt,actor,'superChump','decoy',origin,state,{dur:(108+210)/FPS,maxRadius:desc.radius,damage:70,hp:60,seed:nextSeed(state),index:i,target:pos,scale:[.72,.72,.72]});
+    const pos=positions[i],launchDelay=chumpLaunchDelay(i);
+    const obj=deployObject(rt,actor,'superChump','decoy',origin,state,{dur:chumpDuration(i),maxRadius:desc.radius,damage:70,hp:60,seed:nextSeed(state),index:i,target:pos,scale:[.72,.72,.72]});
     obj.paintRadius=desc.paintRadius;obj.splashBands=desc.splashBands;
-    obj.phase='flight';obj.armAt=1.8;obj.flight=1.8;obj.origin=origin.clone();
+    obj.phase='flight';obj.launchDelay=launchDelay;obj.armAt=launchDelay+CHUMP_FLIGHT_FRAMES/FPS;obj.flight=CHUMP_FLIGHT_FRAMES/FPS;obj.origin=origin.clone();
     emitAction(rt,actor,'superChump',state.serial,'balloon',origin,pos,obj.seed,{index:i});
   }
   endSpecial(rt,actor,'deployed');
@@ -1457,7 +1649,21 @@ function throwChumps(rt,actor,state) {
 export function tentaMissilesLockRowsForVfx(api,actor) {
   const rt=runtimes.get(api?.Projectiles),state=actorStates.get(actor);
   if(!rt||!state||state.id!=='tentaMissiles'||!actor?.alive||actor.remote)return null;
-  return {limit:gearCurve(state.specialPowerAP||0,140,190,240)/360,rows:selectTargets(rt,actor,5,Infinity,true)};
+  const limit=gearCurve(state.specialPowerAP||0,140,190,240)/360;
+  const camera=rt.api.G.camera,allEnemies=[];
+  if(camera?.isPerspectiveCamera&&!actor.isBot){
+    const dir=aimDirection(rt,actor,rt.v0);
+    for(const e of rt.api.G.actors||[]){
+      if(!e?.alive||e.team===actor.team||e===actor)continue;
+      const off=rt.v1.copy(e.pos).sub(actor.pos);if(off.dot(dir)<=0)continue;
+      const q=(rt._missilePreview ||= e.pos.clone()).copy(e.pos);q.y+=.7;q.project(camera);
+      if(q.z>=-1&&q.z<=1)allEnemies.push({actor:e,x:q.x,y:q.y});
+    }
+  }
+  const rows=state.phase==='launching'&&Array.isArray(state.lockedTargets)
+    ? state.lockedTargets.filter(t=>tentaTargetAlive(rt,t)).map(t=>({actor:t,x:null,y:null}))
+    : selectTargets(rt,actor,5,Infinity,true);
+  return {limit,rows,allEnemies,launching:state.phase==='launching'};
 }
 export function tentaMissilesLockPreview(api,actor) {
   const rt=runtimes.get(api?.Projectiles),state=actorStates.get(actor);
@@ -1491,7 +1697,10 @@ function chumpPositionsFromTarget(rt,actor,state,target,out=null){
   const count=12,positions=out?out.positions:[],rotation=seedUnit(state.seed,17)*Math.PI*2;
   const direction=(out?out.direction.copy(target):target.clone()).sub(actor.pos).setY(0).normalize(),side=out?out.side.set(direction.z,0,-direction.x):new rt.api.THREE.Vector3(direction.z,0,-direction.x);
   let ellipse=state.chumpEllipse;
-  if(!ellipse||!Object.is(ellipse.rotation,rotation))ellipse=state.chumpEllipse=Object.freeze({rotation,points:specialCirclePoints(count,rotation,17.5,10)});
+  if(!ellipse||!Object.is(ellipse.rotation,rotation)){
+    const outer=specialCirclePoints(8,rotation,17.5,10),inner=specialCirclePoints(4,rotation+Math.PI/4,17.5*.45,10*.45);
+    ellipse=state.chumpEllipse=Object.freeze({rotation,points:Object.freeze([...outer,...inner])});
+  }
   for(let i=0;i<count;i++){
     const pos=out?positions[i].copy(target):target.clone();
     pos.addScaledVector(side,ellipse.points[i*2]).addScaledVector(direction,ellipse.points[i*2+1]);
@@ -1576,7 +1785,7 @@ function spawnWaveFront(rt,device,pulse) {
 }
 function updateWaveFront(rt,o) {
   const radius=o.maxRadius*clamp(o.age/Math.max(1/FPS,o.maxWaveFrame),0,1),previous=o.last||0;
-  o.last=radius;
+  o.last=radius;o.currentRadius=radius;
   if(o.mesh){o.mesh.position.copy(o.pos);o.mesh.position.y+=.06;o.mesh.scale.set(radius,radius,1);}
   if(radius>0){
     for(const victim of rt.api.G.actors||[]){
@@ -1612,7 +1821,8 @@ function updateWaveFront(rt,o) {
           if(Number.isFinite(outer)&&Number.isFinite(r)&&r>=0&&!Number.isNaN(dx)&&!Number.isNaN(dz)&&(Math.abs(dx)>outer+Math.max(1,outer)*1e-12||Math.abs(dz)>outer+Math.max(1,outer)*1e-12))continue;
           const d=Math.hypot(dx,dz);
           if(d+r<previous||d-r>radius)continue;
-          if(rt.api.G.physics?.los&&!rt.api.G.physics.los(o.pos,object.pos))continue;
+          const dy=object.pos.y-o.pos.y;
+          if(dy<-5.2||dy>2.8)continue;
           o.objectSeen.add(object);
           specialObjectDamage(rt,o.owner,object,45,'ShockSonar_Wave',o.pos);
         }
@@ -1623,7 +1833,8 @@ function updateWaveFront(rt,o) {
       const r=object.collisionRadius||.72;
       if(d+r<previous||d-r>radius)return 0;
       o.objectSeen.add(object);return 45;
-    },'ShockSonar_Wave');
+    },'ShockSonar_Wave',{pierceLOS:true});
+    if(!o.owner.remote)rt.system?.damageBigBubblerFromArea?.(o.owner,o.pos,o.currentRadius,45,'ShockSonar_Wave',{weakPointOnly:true,seen:o.objectSeen,innerRadius:previous,verticalBand:[-5.2,2.8]});
   }
   if(o.age>=o.dur)removeWorld(rt,o,'expire');
 }
@@ -1660,7 +1871,6 @@ function returnToOrigin(rt,actor,state,reason='duration') {
   const from=actor.pos.clone(),distance=from.distanceTo(target);
   actor.superJumpState={phase:'flight',t:0,target,from,to:target.clone(),marker:0,dur:1.15+Math.min(.6,distance/80)};
   actor.form='squid';actor._setClimb?.(false);actor.weaponRunner?.reset?.();
-  actor.invuln=Math.max(actor.invuln||0,actor.superJumpState.dur+.2);
   return true;
 }
 function crabBall(rt,actor,state,active) {
@@ -1688,7 +1898,7 @@ function stampSwing(rt,actor,state,jump=false) {
     }
   }
   damageBandRadius(rt,actor,center,STAMP_SWING_BANDS,4,'ultraStamp',direct,jump?3.5:3,'UltraStamp_Swing');
-  paintStamp(rt,actor,groundAt(rt,center,rt.v2),.55,nextSeed(state));
+  paintStamp(rt,actor,groundAt(rt,center,rt.v2),2.2,nextSeed(state));
   fxBurst(rt,actor,center,4,'hit');
   emitAction(rt,actor,'ultraStamp',state.serial,jump?'jumpSwing':'swing',actor.pos,center,nextSeed(state),{index:state.swings++});
 }
@@ -1771,7 +1981,8 @@ function creditBooyahGauge(rt,cheerer,ownerRef,ownerLife,activation,callId,ordin
 }
 function crabRearCoreHit(victim,attacker) {
   const source=attacker?.pos;if(!source)return false;
-  const dx=source.x-victim.pos.x,dz=source.z-victim.pos.z,len=Math.hypot(dx,dz);
+  const dx=source.x-victim.pos.x,dy=source.y-victim.pos.y,dz=source.z-victim.pos.z,len=Math.hypot(dx,dz);
+  if(dy>1.2&&dy>len*.75)return true;
   if(len<1e-6)return false;
   const yaw=Number(victim.yaw)||0,forwardX=Math.sin(yaw),forwardZ=Math.cos(yaw);
   return (dx*forwardX+dz*forwardZ)/len<-.5;
@@ -1910,22 +2121,23 @@ function updateWorld(rt,dt) {
       // to whether the render/update loop supplies 30, 60, or 120 Hz deltas.
       o.frameRemainder=(o.frameRemainder||0)+dt;
       o.frameCount ||= 0;
-      while(o.frameRemainder+1e-9>=1/FPS&&o.frameCount<80){
+      while(o.frameRemainder+1e-9>=1/FPS&&o.frameCount<120){
         o.frameRemainder-=1/FPS;o.frameCount++;
-        if(o.frameCount>40&&!o.owner.remote){
-          const growth=clamp((o.frameCount-40)/40,0,1);
+        if(o.frameCount>30&&!o.owner.remote){
+          const growth=clamp((o.frameCount-30)/40,0,1);
           const radius=o.maxRadius*growth,center=rt.v0.copy(o.pos);center.y+=.2;
           damageRadius(rt,o.owner,'booyahBomb',center,3.3,3.3,Math.max(.1,radius),'booyahBomb');
-          if(o.frameCount<=46){
-            const paintFrame=o.frameCount-40,paintRadius=(o.paintRadius||13.5)*paintFrame/6;
+          rt.system?.damageBigBubblerFromArea?.(o.owner,center,Math.max(.1,radius),3.3,'NiceBall');
+          if(o.frameCount<=36){
+            const paintFrame=o.frameCount-30;
             paintBooyahGrowth(rt,o,paintFrame,o.paintRadius||13.5,o.seed);
           }
         }
       }
-      const started=o.frameCount>=40,radius=started?o.maxRadius*clamp((o.frameCount-40)/40,0,1):0;
+      const started=o.frameCount>=30,radius=started?o.maxRadius*clamp((o.frameCount-30)/40,0,1):0;
       const center=rt.v0.copy(o.pos);center.y+=.2;
       if(started)rt.api.G.fx?.ring?.(center,rt.up,colorOf(rt,o.owner),{radius,life:.1});
-      if(o.frameCount>=80)removeWorld(rt,o,'expire');
+      if(o.frameCount>=120)removeWorld(rt,o,'expire');
     }else if(o.kind==='wave'){
       if(o.mesh)o.mesh.material.emissiveIntensity=.18+.4*Math.sin(o.age*9);
       const frame=deviceAge*FPS+1e-8,markRatio=frame<4?0:frame<10?.19+.21*(frame-4)/6:frame<18?.4+.215*(frame-10)/8:.615;
@@ -1944,7 +2156,11 @@ function updateWorld(rt,dt) {
         }
         if(d<=1.2&&dy>=-.75&&dy<=2.75){
           const next=o.contactTimes.get(victim)||0;
-          if(o.age+1e-8>=next){if(!o.owner.remote)rt.api.G.projectiles.applyHit(o.owner,victim,30,'waveBreaker');o.contactTimes.set(victim,o.age+.5);}
+          if(o.age+1e-8>=next){
+            if(!o.owner.remote)rt.api.G.projectiles.applyHit(o.owner,victim,30,'waveBreaker');
+            if(!victim.remote&&victim.vel){const inv=d>1e-6?1/d:0;victim.vel.x+=(inv?dx*inv:1)*4.5;victim.vel.z+=(inv?dz*inv:0)*4.5;}
+            o.contactTimes.set(victim,o.age+.5);
+          }
         }else if(o.contactTimes.get(victim)<=o.age)o.contactTimes.delete(victim);
       }
       while(o.pulse<3&&deviceAge+1e-8>=o.pulseFrames[o.pulse]){
@@ -1960,10 +2176,13 @@ function updateWorld(rt,dt) {
       if(o.age+1e-8>=o.dur)removeWorld(rt,o,'expire');
     }else if(o.kind==='decoy'){
       if(o.phase==='flight'){
-        const k=clamp(o.age/Math.max(.05,o.flight||1.8),0,1);
-        o.pos.copy(o.origin).lerp(o.target,k);o.pos.y+=Math.sin(k*Math.PI)*4;
-        o.mesh?.position.copy(o.pos);
-        if(k>=1){o.phase='active';o.mesh?.scale.setScalar(1.15);emitObject(rt,o,'active');}
+        const delay=o.launchDelay||0;
+        if(o.age>=delay){
+          const k=clamp((o.age-delay)/Math.max(.05,o.flight||1.8),0,1);
+          o.pos.copy(o.origin).lerp(o.target,k);o.pos.y+=Math.sin(k*Math.PI)*4;
+          o.mesh?.position.copy(o.pos);
+          if(k>=1){o.phase='active';o.mesh?.scale.setScalar(1.15);if(!o.owner.remote)paintStamp(rt,o.owner,groundAt(rt,o.pos,rt.v0),2.8,o.seed);emitObject(rt,o,'active');}
+        }
       }
       if(o.age>=o.dur){
         const ap=o.specialPowerAP||0,radius=o.maxRadius||descriptions.superChump.radius;
@@ -1973,13 +2192,27 @@ function updateWorld(rt,dt) {
         removeWorld(rt,o,'expire');
       }
     }else if(o.kind==='screen'){
-      const runStart=1,runEnd=1+560/FPS;
+      const runEnd=1+560/FPS;
       // Preserve the pre-move sample without allocating two vectors each fixed tick.
       const oldScreenPos=(o._screenOldPosScratch ||= o.pos.clone()).copy(o.lastObjectScreenPos??o.pos);
-      const movingSeconds=Math.max(0,Math.min(deviceAge,runEnd)-Math.max(deviceAge-dt,runStart));
-      if(movingSeconds>0)o.pos.addScaledVector(o.direction,o.moveSpeed*movingSeconds);
+      const moving=screenRunningDelta(deviceAge,dt);
+      if(moving>0)o.pos.addScaledVector(o.direction,o.moveSpeed*moving);
       o.mesh?.position.copy(o.pos).setY(o.pos.y+o.height/2);
       if(o.mesh){o.mesh.material.opacity=.27+.06*Math.sin(o.age*7);o.mesh.rotation.y=Math.atan2(o.normal.x,o.normal.z);}
+      let activeVacShields=null;
+      if(deviceAge>=0&&deviceAge<=runEnd){
+        for(const vacOwner of rt.api.G.actors||[]){
+          if(!vacOwner?.alive||vacOwner.team===o.team)continue;
+          const vs=inkVacState(vacOwner);
+          if(!vs||vs.phase!=='inhale')continue;
+          const dx=o.pos.x-vacOwner.pos.x,dz=o.pos.z-vacOwner.pos.z,dist=Math.hypot(dx,dz);
+          if(dist>18)continue;
+          const aim=aimDirection(rt,vacOwner,rt.v3);aim.y=0;
+          if(dist>.5&&aim.lengthSq()>1e-6&&(dx*aim.x+dz*aim.z)/(dist*aim.length())<.35)continue;
+          if(!vacOwner.remote)vs.charge=Math.min(1,(vs.charge||0)+inkVacChargeFromDamage(20*dt));
+          (activeVacShields ||= []).push(vacOwner);
+        }
+      }
       for(const victim of rt.api.G.actors||[]){
         if(!victim?.alive||victim.team===o.team)continue;
         const previous=o.previous.get(victim);
@@ -1988,12 +2221,16 @@ function updateWorld(rt,dt) {
           if(contact){
             // Contact debuffs refresh continuously, independently of the 60F
             // damage cooldown. The sheet already has a hitbox during startup.
-            if(victim.isLocal&&(!o.owner.remote||nativeScreenLive(rt,o))){victim.s3 ||= {};victim.s3.splattercolorUntil=Math.max(victim.s3.splattercolorUntil||0,rt.api.G.time+360/FPS);
-              victim.s3.splattercolorMarkUntil=Math.max(victim.s3.splattercolorMarkUntil||0,rt.api.G.time+120/FPS);}
+            if(!o.owner.remote||nativeScreenLive(rt,o)){
+              victim.s3 ||= {};victim.s3.splattercolorUntil=Math.max(victim.s3.splattercolorUntil||0,rt.api.G.time+360/FPS);
+              victim.s3.splattercolorMarkUntil=Math.max(victim.s3.splattercolorMarkUntil||0,rt.api.G.time+120/FPS);
+              victim.s3.revealedUntil ||= {};victim.s3.revealedUntil[o.team]=Math.max(victim.s3.revealedUntil[o.team]||0,rt.api.G.time+120/FPS);
+            }
+            const vacShielded=!!activeVacShields?.some(vo=>vo.team===victim.team&&(vo===victim||vo.pos.distanceTo(victim.pos)<=8));
             const last=o.lastCross.get(victim)??-Infinity;
             // Use the source-frame object clock; G.time is shared by all
             // fixed substeps of a coarse render update.
-            if(o.age-last+1e-8>=SCREEN_CONTACT_INTERVAL){
+            if(!vacShielded&&o.age-last+1e-8>=SCREEN_CONTACT_INTERVAL){
               const {sheet,player}=contact;o.lastCross.set(victim,o.age);
               if(!o.owner.remote)rt.api.G.projectiles.applyHit(o.owner,victim,40,'splattercolorScreen');
               if(!o.owner.remote){o.crossCount=(o.crossCount||0)+1;emitAction(rt,o.owner,o.id,o.activation,'cross',sheet,player,o.seed,{object:o.serial,index:o.index,tick:o.crossCount});}
@@ -2060,7 +2297,8 @@ function activeStep(rt,actor,dt) {
     return;
   }
   if(state.id==='tentaMissiles'){
-    if(state.phase==='launching')dampForSpecial(actor,dt);else moveActor(rt,actor,dt,state,{squid:true});
+    if(state.phase==='launching')dampForSpecial(actor,dt);
+    else moveActor(rt,actor,dt,state,{speed:actor.intent?.squid?null:TENTA_SEARCH_MOVE_SPEED,jumpVel:TENTA_SEARCH_JUMP_VEL,squid:true});
     if(state.phase==='launching'){
       while(state.missileIndex<state.pendingMissiles.length&&elapsed+1e-8>=state.nextMissileAt)
         launchMissileStep(rt,actor,state);
@@ -2078,7 +2316,7 @@ function activeStep(rt,actor,dt) {
       const probe=rt.v3.copy(actor.pos);probe.y+=.25;
       const hit=rt.api.G.physics?.raycast?.(probe,rt.down,80,rt.hit,true);
       const floor=hit?.hit&&hit.normal?.y>.4?hit.point.y:rt.api.G.level?.groundHeight?.(actor.pos.x,actor.pos.z,actor.pos.y+.25);
-      if(edges.jump)state.boostUntil=elapsed+.75;
+      if(edges.jump){state.boostUntil=elapsed+.75;emitAction(rt,actor,'inkjet',state.serial,'boost',actor.pos,null,nextSeed(state));}
       if(Number.isFinite(floor)){const boost=elapsed<(state.boostUntil||0)?2.5:0;
         actor.vel.y=clamp((floor+5+boost-actor.pos.y)*6,-12,12);
       }else actor.vel.y=Math.max(-12,actor.vel.y-24*dt);
@@ -2087,6 +2325,7 @@ function activeStep(rt,actor,dt) {
       actor.vel.z+=(move.z*5.2-actor.vel.z)*(1-Math.exp(-4*dt));
       actor.form='kid';actor.grounded=false;
       const py=actor.pos.y;actor.pos.addScaledVector(actor.vel,dt);actor._resolve?.(false,py,false);
+      if(!Number.isFinite(floor)&&actor.pos.y<=(rt.api.G.level?.waterY??-4)){returnToOrigin(rt,actor,state,'void');return;}
     }
     if(it.fire&&!it.squid&&elapsed+1e-8>=(state.nextShot||0)){launchInkjet(rt,actor,state);state.nextShot=elapsed+1;}
     if(elapsed+1e-8>=state.duration)returnToOrigin(rt,actor,state,'duration');
@@ -2111,7 +2350,7 @@ function activeStep(rt,actor,dt) {
     }
     state.phase=state.charge>=1?'ready':'charge';s.phase=state.phase;
     if(elapsed+1e-8>=state.duration)throwBooyah(rt,actor,state,1);
-    else if(state.charge>=1&&edges.subUp)queueSubThrow(state,13,throwBooyah,1);
+    else if(state.charge>=1&&(edges.subUp||edges.fire))queueSubThrow(state,13,throwBooyah,1);
     return;
   }
   if(state.id==='ultraStamp'){
@@ -2158,6 +2397,11 @@ function activeStep(rt,actor,dt) {
   }
   if(state.id==='zipcaster'){
     let zipDt=dt;const priorForm=actor.form;
+    if(state.phase==='hookStartup'){
+      const remain=Math.max(0,6/FPS-(state.hookStartupT||0));
+      if(zipDt+1e-8<remain){state.hookStartupT=(state.hookStartupT||0)+zipDt;actor.vel.set(0,0,0);zipDt=0;}
+      else {state.hookStartupT=6/FPS;zipDt=Math.max(0,zipDt-remain);state.phase='hookFlight';}
+    }
     if(state.phase==='hookFlight'){
       const remain=Math.max(0,(state.hookFlightDuration||0)-(state.hookFlightT||0));
       if(zipDt+1e-8<remain){state.hookFlightT+=zipDt;actor.vel.set(0,0,0);zipDt=0;}
@@ -2181,8 +2425,21 @@ function activeStep(rt,actor,dt) {
       if(state.zipPaintT+1e-8>=trailSpan){state.zipPaintT-=trailSpan;stampLine(rt,actor,from,actor.pos,trailPaint.trailWidth,nextSeed(state),trailPaint.trailDepthScale);}
     }else if(state.phase==='hookWait'){
       state.hookWait+=dt;actor.vel.set(0,0,0);
-      if(state.wallCling)actor.grounded=false;
-      if(state.hookWait+1e-8>=12/FPS)state.phase='ready';
+      if(state.wallCling){
+        actor.grounded=false;
+        if(state.hookWait+1e-8>=1/FPS&&actor.intent.jump&&!state._jumpHeld){
+          state.wallCling=false;state.phase='ready';
+          actor.vel.y=rt.api.PLAYER.jumpVel;
+          if(state.zipNormal){actor.vel.x+=state.zipNormal.x*3.5;actor.vel.z+=state.zipNormal.z*3.5;}
+          actor.character?.trigger?.('jump');
+          rt.api.emit?.('actor:jump',{actor,surface:actor.groundTeam,swim:false});
+          emitAction(rt,actor,'zipcaster',state.serial,'wallJump',actor.pos,null,nextSeed(state));
+          updateZipcasterArmor(actor,{jump:true});
+          actor._integrate?.(dt,false,true);
+          state._jumpHeld=true;
+        }else state._jumpHeld=!!actor.intent?.jump;
+      }
+      if(state.phase==='hookWait'&&state.hookWait+1e-8>=15/FPS)state.phase='ready';
     }else if(state.phase==='ready'){
       if(state.wallCling){
         actor.form='kid';actor.grounded=false;
@@ -2219,7 +2476,7 @@ function activeStep(rt,actor,dt) {
       // WeaponSpSuperHook: ordinary shooting is allowed between hook uses,
       // never during hook flight, player pull, or 12F post-hook wait. Preserve
       // the native weapon's cadence and the single Zipcaster ink reserve.
-      const canFire=state.phase==='ready'&&actor.form!=='squid';
+      const canFire=(state.phase==='ready'||(state.phase==='hookWait'&&state.hookWait+1e-8>=14/FPS))&&actor.form!=='squid';
       runSpecialMain(actor,dt,{fire:canFire&&!!actor.intent.fire,
         firePressed:canFire&&edges.fire,sub:false,subReleased:false});
     }finally{
@@ -2245,7 +2502,7 @@ function activeStep(rt,actor,dt) {
     // The special tank owns duration. A last low-ink hook may complete its
     // flight/pull at zero ink; the arrival impact precedes immediate recall.
     // S3mix Zipcaster #q14bf52c, also corroborated by Inkipedia's ink-tank rule.
-    if(state.inkFuel<=1e-8&&state.phase!=='hookFlight'&&state.phase!=='zip')returnToOrigin(rt,actor,state,'ink');
+    if(state.inkFuel<=1e-8&&state.phase!=='hookStartup'&&state.phase!=='hookFlight'&&state.phase!=='zip')returnToOrigin(rt,actor,state,'ink');
     return;
   }
   if(state.id==='killerWail'){
@@ -2260,6 +2517,8 @@ function activeStep(rt,actor,dt) {
       firePressed:controlsUnlocked&&edges.fire,
       sub:controlsUnlocked&&!!actor.intent.sub&&actor.form!=='squid',
       subReleased:controlsUnlocked&&edges.subUp&&actor.form!=='squid'});
+    const seenTarget=selectTargets(rt,actor,1,Infinity,false,WAIL_CONE_MIN_DOT)[0]||null;
+    if(seenTarget){state.lastInRangeTarget=seenTarget;state.lastInRangeLife=actorLife(seenTarget);}
     while(state.beams<3&&elapsed+1e-8>=state.nextLock){lockWailPair(rt,actor,state,state.beams++);state.nextLock+=36/FPS;state.phase='laser';}
     stepWailPairs(rt,actor,state);
     if(elapsed+1e-8>=state.duration)endSpecial(rt,actor,'duration');
@@ -2268,14 +2527,15 @@ function activeStep(rt,actor,dt) {
   if(state.id==='crabTank'){
     const rolling=!!actor.intent.squid;
     state.armor=true;s.armor=false;s.armorHP=state.armorHP;
-    if(state.armorHP<=0){
-      crabBall(rt,actor,state,false);
-      endSpecial(rt,actor,'armorBreak');
-      return;
-    }
     if(state.phase==='finish'){
       crabBall(rt,actor,state,false);moveActor(rt,actor,dt,state,{speed:0,squid:false,jump:false});
-      if(elapsed>=state.finishUntil)endSpecial(rt,actor,'duration');return;
+      if(elapsed+1e-8>=state.finishUntil)endSpecial(rt,actor,state.finishReason||'duration');return;
+    }
+    if(state.armorHP<=0){
+      crabBall(rt,actor,state,false);
+      state.phase='finish';state.finishUntil=elapsed+25/60;state.finishReason='armorBreak';s.phase='finish';
+      moveActor(rt,actor,dt,state,{speed:0,squid:false,jump:false});
+      return;
     }
     if(state.wasRolling&&!rolling){state.nextShot=Math.max(state.nextShot,elapsed+20/60);state.nextCannon=Math.max(state.nextCannon,elapsed+20/60);state.fireStart=null;state.rollPaintLast=null;}
     if(rolling){state.fireStart=null;}
@@ -2287,7 +2547,15 @@ function activeStep(rt,actor,dt) {
       rollFrom=(leases[rollDepth]||=actor.pos.clone()).copy(actor.pos);state._rollPaintFromDepth=rollDepth+1;
     }
     try {
-      moveActor(rt,actor,dt,state,{speed:rolling?8.5:'crab',squid:false,jump:true});
+      const wasGrounded=!!actor.grounded;
+      let jumped=false;
+      if(rolling){
+        actor._updateClimb?.(dt,true);
+        if(actor.climbing){actor.form='kid';actor._integrate?.(dt,true,false);}
+        else jumped=moveActor(rt,actor,dt,state,{speed:8.5,squid:false,jump:true});
+      }else jumped=moveActor(rt,actor,dt,state,{speed:'crab',squid:false,jump:true});
+      if(jumped)emitAction(rt,actor,'crabTank',state.serial,'jump',actor.pos,null,nextSeed(state));
+      if(!wasGrounded&&actor.grounded)emitAction(rt,actor,'crabTank',state.serial,'land',actor.pos,null,nextSeed(state));
       if(rolling&&actor.grounded)paintCrabRoll(rt,actor,state,rollFrom||actor.pos);
       else state.rollPaintLast=null;
     } finally {if(rollFrom)state._rollPaintFromDepth=rollDepth;}
@@ -2321,6 +2589,14 @@ function activeStep(rt,actor,dt) {
     if(state.phase==='startup'){
       moveActor(rt,actor,dt,state,{squid:false,jump:true});
       if(actor.grounded){state.startupT+=dt;const aim=aimDirection(rt,actor,rt.v0);aim.y=0;if(aim.lengthSq()>.01)state.direction.copy(aim.normalize());
+        state.railLength=18;
+        const railReach=state.railLength*clamp(state.startupT/(38/FPS),0,1);
+        state.railPaintedDist=state.railPaintedDist||0;
+        while(state.railPaintedDist+1.5<=railReach+1e-8){
+          state.railPaintedDist+=1.5;
+          const rp=rt.v1.copy(actor.pos).addScaledVector(state.direction,state.railPaintedDist);
+          paintStamp(rt,actor,groundAt(rt,rp,rt.v2),1.0,nextSeed(state));
+        }
         if(state.startupT+1e-8>=25/FPS)actor.invuln=Math.max(actor.invuln,1/FPS);
         if(state.startupT+1e-8>=38/FPS){
           state.phase='dash';s.phase='dash';state.dashT=0;state.travel=0;state.reefSpeedRaw=0;state.brakeQueued=false;
@@ -2340,7 +2616,7 @@ function activeStep(rt,actor,dt) {
       const isBrake=state.phase==='brake';
       const frames=clamp(dt*FPS,0,6);
       state.reefSpeedRaw=reefsliderRawSpeed(state.reefSpeedRaw||0,isBrake,frames);
-      const speed=state.reefSpeedRaw*FPS;
+      const speed=(actor.grounded?state.reefSpeedRaw:Math.min(state.reefSpeedRaw,.22))*FPS;
       actor.vel.x=state.direction.x*speed;actor.vel.z=state.direction.z*speed;
       const wasGrounded=actor.grounded;
       if(!wasGrounded)actor.vel.y=Math.max(-5,actor.vel.y-24*dt);
@@ -2381,7 +2657,11 @@ function activeStep(rt,actor,dt) {
   }
   if(state.id==='tripleInkstrike'){
     moveActor(rt,actor,dt,state,{squid:false});
-    if(edges.subUp&&state.shots<3)state.markerQueued=true;
+    if(state.phase==='recovery'){
+      if(elapsed+1e-8>=state.recoveryUntil)endSpecial(rt,actor,'deployed');
+      return;
+    }
+    if((edges.subUp||edges.fire)&&state.shots<3)state.markerQueued=true;
     // 20F activation +14F throw. The 19F post-throw recovery and next 14F
     // throw yield a 33F spacing; this keeps the actual sub-release input path.
     if(state.markerQueued&&state.shots<3&&elapsed+14/FPS<=state.duration+1e-8
@@ -2391,7 +2671,7 @@ function activeStep(rt,actor,dt) {
         deployInkstrike(r,a,st,index);
         st.shots++;
         st.nextMarkerStart=st.t+19/FPS;
-        if(st.shots>=3)endSpecial(r,a,'deployed');
+        if(st.shots>=3){endActiveSpecialGauge(a);st.phase='recovery';st.recoveryUntil=st.t+19/FPS;if(a.specialActive)a.specialActive.phase='recovery';}
       },state.shots);
     } else if(elapsed+1e-8>=state.duration)endSpecial(rt,actor,'timeout');
     return;
@@ -2410,6 +2690,15 @@ function activeStep(rt,actor,dt) {
     if(state.phase==='startup')state.phase='active';
     state.armor=true;s.armor=true;
     actor.form='squid';actor._surface?.();actor.onEnemy=false;
+    const kBombs=rt.system?.bombs;
+    if(Array.isArray(kBombs))for(let i=kBombs.length-1;i>=0;i--){
+      const b=kBombs[i];
+      if(!b||b.team===actor.team||!b.pos)continue;
+      if(Math.hypot(b.pos.x-actor.pos.x,b.pos.z-actor.pos.z)<=1.6&&Math.abs(b.pos.y-actor.pos.y)<=1.8){
+        if(b.mesh)b.mesh.parent?.remove?.(b.mesh);
+        kBombs.splice(i,1);
+      }
+    }
     if(state.phase==='dash'){
       state.dashT+=dt;const before=(state._stepFrom||=new rt.api.THREE.Vector3()).copy(actor.pos);
       // The native squid collision path follows slopes and falls through
@@ -2441,7 +2730,7 @@ function activeStep(rt,actor,dt) {
       // 3D travelled segment; never enlarge radius at the actor's feet.
       const hitFrom=rt.v13.copy(before).addScaledVector(dashDirection,2.75);
       const hitTo=rt.v14.copy(actor.pos).addScaledVector(dashDirection,2.75);
-      for(const victim of onSurface?rt.api.G.actors||[]:[]){
+      for(const victim of (onSurface&&state.dashT<29/FPS+1e-8)?rt.api.G.actors||[]:[]){
         if(!victim?.alive||victim.team===actor.team||state.dashHits.has(victim))continue;
         if(!krakenDashSweptContact(hitFrom,hitTo,victim.pos,1.5))continue;
         // The attack capsule projects 2.75 ahead of the resolved body. A
@@ -2526,9 +2815,11 @@ function makeState(rt,actor,id) {
     // than leaving its return marker suspended at the activation's height.
     // S3mix Inkjet mechanics, "特徴" (includes grate support).
     if(!actor.grounded&&finite3(actor.superJumpGround))state.origin.copy(actor.superJumpGround);
-    actor.vel.y=Math.max(actor.vel.y,7.4);state.nextShot=1;
+    actor.vel.y=Math.max(actor.vel.y,7.4);state.nextShot=36/FPS;
   }
-  if(id==='zipcaster'){state.inkFuel=150;state.abilityPoints=ap;
+  if(id==='zipcaster'){
+    if(!actor.grounded&&finite3(actor.superJumpGround))state.origin.copy(actor.superJumpGround);
+    state.inkFuel=150;state.abilityPoints=ap;
     state.hookInkCost=gearCurve(ap,4,2.5,1.5);state.inkDrainPerSecond=gearCurve(ap,15,13.05,12);
     state.hookInk=gearCurve(ap,.04,.025,.015);state.inkPerSecond=gearCurve(ap,.15,.1305,.12);
     state.duration=150/state.inkDrainPerSecond;}
@@ -2537,33 +2828,70 @@ function makeState(rt,actor,id) {
   actor.specialActive={id,t:0,phase:state.phase,armor:false,armorHP:state.armorHP,activation:serial};
   state.controlToken=actor.specialActive;
   startActiveSpecialGauge(actor,state,rt.api.G);
-  if(id==='waveBreaker'||id==='splattercolorScreen')startHeldSpecialGauge(actor,rt.api.G,id);
-  if(id==='tentaMissiles'||id==='superChump')startSpecialGauge(actor,rt.api.G,id,SPECIAL_GAUGE_FRAMES[id]);
-  emitAction(rt,actor,id,serial,'activate',actor.pos,null,state.seed,{duration:q3(state.duration)});
+  if(id==='waveBreaker'||id==='splattercolorScreen'||id==='tentaMissiles')startHeldSpecialGauge(actor,rt.api.G,id);
+  if(id==='superChump')startSpecialGauge(actor,rt.api.G,id,SPECIAL_GAUGE_FRAMES[id]);
+  emitAction(rt,actor,id,serial,'activate',actor.pos,id==='inkjet'?state.origin:null,state.seed,{duration:q3(state.duration)});
   return state;
 }
 
 
 function advanceTentaMissile(rt,p,dt,targetGround,groundEpoch){
- const THREE=rt.api.THREE;
-        // The S3 mechanics reference describes tracking before the overhead
-        // descent/landing marker. A launch-time coordinate alone makes every
-        // missile miss a moving target even during that tracking phase.
-        // Keep the existing calibrated .7s transition; its retail timing and
-        // the missing long-range horizontal phase remain unverified.
-        const target=p.s3TentaTargetActor;
-        if(!p.s3TentaDescending&&target?.alive&&finite3(target.pos)&&actorLife(target)===p.s3TentaTargetLife){
-          const pos=target.pos,life=p.s3TentaTargetLife;let cached=targetGround.get(target);
-          if(!cached){cached={pos:new THREE.Vector3()};targetGround.set(target,cached);}
-          if(cached.epoch!==groundEpoch||cached.life!==life||cached.x!==pos.x||cached.y!==pos.y||cached.z!==pos.z){
-            cached.x=pos.x;cached.y=pos.y;cached.z=pos.z;cached.life=life;
-            groundAt(rt,pos,cached.pos);cached.epoch=groundEpoch;
-          }
-          p.s3TentaTarget.copy(cached.pos);
+  const THREE=rt.api.THREE;
+  // Retail 3-phase flight: (1) vertical rise (RiseBaseSpeedComeUnderRate=0.9),
+  // (2) horizontal cruise to overhead while continuing to track target + scatter,
+  // (3) 1.0s (60F) vertical drop onto the locked ground landing marker.
+  const target=p.s3TentaTargetActor,ox=p.s3TentaOffsetX||0,oz=p.s3TentaOffsetZ||0;
+  if(!p.s3TentaDescending&&tentaTargetAlive(rt,target)&&finite3(target.pos)&&(target.isRainmakerBarrier||actorLife(target)===p.s3TentaTargetLife)){
+    const pos=target.pos,life=p.s3TentaTargetLife;let cached=targetGround.get(target);
+    if(!cached){cached={pos:new THREE.Vector3()};targetGround.set(target,cached);}
+    if(cached.epoch!==groundEpoch||cached.life!==life||cached.x!==pos.x||cached.y!==pos.y||cached.z!==pos.z){
+      cached.x=pos.x;cached.y=pos.y;cached.z=pos.z;cached.life=life;
+      groundAt(rt,pos,cached.pos);cached.epoch=groundEpoch;
+    }
+    if(ox||oz){
+      const G=rt.api.G,physics=G?.physics,lv=G?.level;
+      // Legacy levels have moving tower colliders without a static boundary.
+      const hasDynamic=!Array.isArray(lv?.blocks)||lv.staticBlockCount!==lv.blocks.length;
+      if(hasDynamic)tentaGroundCache.delete(p);
+      const bx=cached.pos.x,by=cached.pos.y,bz=cached.pos.z,targetVec=p.s3TentaTarget,tc=tentaGroundCache.get(p);
+      if(hasDynamic||!tc||tc.targetVec!==targetVec||tc.physics!==physics||tc.level!==lv||tc.bx!==bx||tc.by!==by||tc.bz!==bz||tc.ox!==ox||tc.oz!==oz){
+        groundAt(rt,rt.v12.set(bx+ox,by,bz+oz),targetVec);
+        if(!hasDynamic){
+          if(tc){tc.level=lv;tc.targetVec=targetVec;tc.physics=physics;tc.bx=bx;tc.by=by;tc.bz=bz;tc.ox=ox;tc.oz=oz;}
+          else tentaGroundCache.set(p,{level:lv,targetVec,physics,bx,by,bz,ox,oz});
         }
-        p.s3TentaAge=(p.s3TentaAge||0)+dt;
-        if(p.s3TentaAge<.7){const d=p.s3TentaDirection||rt.up;p.vel.x=d.x*4;p.vel.z=d.z*4;p.vel.y=14;p.grav=12;p.drag=.03;}
-        else {p.s3TentaDescending=true;p.grav=0;p.drag=0;const diff=rt.v11.subVectors(p.s3TentaTarget,p.pos),distance=diff.length(),flight=clamp(distance/25,.12,.55);p.vel.copy(diff).multiplyScalar(1/flight);}
+      }
+    }else p.s3TentaTarget.copy(cached.pos);
+  }
+  p.s3TentaAge=(p.s3TentaAge||0)+dt;
+  p.grav=0;p.drag=0;
+  if(p.s3TentaAge<TENTA_RISE_TIME){
+    const d=p.s3TentaDirection||rt.up,k=clamp(p.s3TentaAge/TENTA_RISE_TIME,0,1);
+    p.vel.x=d.x*2.5;p.vel.z=d.z*2.5;p.vel.y=22*(1-0.1*k);
+    return;
+  }
+  const tx=p.s3TentaTarget.x,ty=p.s3TentaTarget.y,tz=p.s3TentaTarget.z;
+  const dx=tx-p.pos.x,dz=tz-p.pos.z,hDist=Math.hypot(dx,dz);
+  if(!p.s3TentaDescending){
+    const arrivalDist=Math.max(0.8,TENTA_CRUISE_SPEED*Math.max(dt,1/FPS));
+    if(hDist<=arrivalDist||p.s3TentaAge>=TENTA_MISSILE_LIFE-TENTA_DROP_DURATION-0.2){
+      p.s3TentaDescending=true;
+      p.s3TentaDropAt=p.s3TentaAge;
+      p.s3TentaDropDuration=TENTA_DROP_DURATION;
+    }else{
+      const originY=finite(p.s3TentaOriginY)?p.s3TentaOriginY:0;
+      const cruiseY=Math.max(originY+14,ty+16);
+      p.vel.x=(dx/hDist)*TENTA_CRUISE_SPEED;
+      p.vel.z=(dz/hDist)*TENTA_CRUISE_SPEED;
+      p.vel.y=clamp((cruiseY-p.pos.y)*4,-8,12);
+      return;
+    }
+  }
+  const dropDur=p.s3TentaDropDuration||TENTA_DROP_DURATION;
+  const dropElapsed=Math.max(0,p.s3TentaAge-(p.s3TentaDropAt??TENTA_RISE_TIME));
+  const rem=Math.max(0.05,dropDur-dropElapsed);
+  p.vel.x=dx/rem;p.vel.z=dz/rem;
+  p.vel.y=Math.min(-10,(ty-0.15-p.pos.y)/rem);
 }
 
 function installRuntime(api) {
@@ -2717,7 +3045,10 @@ function installRuntime(api) {
     booyahAfterArmor.delete(this);this._s3AllSpecialState=null;return reset.apply(this,args);
   };
   proto.splat=function(...args){
-    const state=actorStates.get(this);if(state)endSpecial(rt,this,'splat');
+    const state=actorStates.get(this);
+    // Retail v2.0.0+: Tenta Missiles 600F gauge lock is cancelled if splatted before firing (ZR).
+    if(state?.id==='tentaMissiles'&&state.phase!=='launching')endSpecialGauge(this,'tentaMissiles');
+    if(state)endSpecial(rt,this,'splat');
     endActiveSpecialGauge(this,{preserve:true});
     booyahAfterArmor.delete(this);return splat.apply(this,args);
   };
@@ -2726,8 +3057,21 @@ function installRuntime(api) {
     if(tail&&(api.G.time||0)>=tail.until)booyahAfterArmor.delete(this);
     const state=actorStates.get(this)||((api.G.time||0)<tail?.until?tail:null);
     if(!state||!(amount>0)||source==='ink')return damage.call(this,amount,attacker,source);
-    if(state.id==='krakenRoyale'&&state.t+1e-8>=1&&state.t+1e-8<state.duration)return false;
-    if(state.id==='crabTank'&&crabRearCoreHit(this,attacker)){
+    if(state.id==='krakenRoyale'&&state.t+1e-8>=1&&state.t+1e-8<state.duration){
+      if(!this.remote&&this.vel&&attacker?.pos){
+        const kbScale=state.phase==='dash'?0:state.phase==='charge'?1/3:1;
+        if(kbScale>0){
+          const dx=this.pos.x-attacker.pos.x,dz=this.pos.z-attacker.pos.z,len=Math.hypot(dx,dz);
+          if(len>1e-6){
+            const onTower=this._rankedOnTower===true||api.G.world?._inTowerVolume?.(this,false)===true;
+            const impulse=amount*.045*kbScale*(onTower?3:1);
+            this.vel.x+=(dx/len)*impulse;this.vel.z+=(dz/len)*impulse;
+          }
+        }
+      }
+      return false;
+    }
+    if(state.id==='crabTank'&&!state.ballMode&&crabRearCoreHit(this,attacker)){
       const armor=this.specialActive?.armor;
       if(this.specialActive)this.specialActive.armor=false;
       api.emit?.('actor:armorhit',{actor:this,absorbed:0,broken:false,core:true,kind:'crabTank'});
@@ -2735,7 +3079,8 @@ function installRuntime(api) {
     }
     if((state.id==='booyahBomb'&&state.t+1e-8>=.5||state.id==='crabTank')&&state.armorHP>0){
       const shield=state.armorHP,cause=attacker?._s3AllSpecialDamageCause||source,scale=objectDamageScale(attacker,state.id,cause),scaled=amount*scale;
-      const absorbed=Math.min(shield,scaled),left=scale>0?(state.id==='booyahBomb'?booyahArmorPenetration(state,this,amount,attacker):Math.max(0,amount-absorbed/scale)):0;
+      const absorbed=Math.min(shield,scaled),broken=shield-absorbed<=0;
+      const left=scale>0?(state.id==='booyahBomb'?(broken?booyahArmorPenetration(state,this,amount,attacker):0):Math.max(0,amount-absorbed/scale)):0;
       state.armorHP=Math.max(0,shield-absorbed);
       if(this.specialActive)this.specialActive.armorHP=state.armorHP;
       api.emit?.('actor:armorhit',{actor:this,absorbed,broken:state.armorHP<=0,kind:state.id});
@@ -2743,7 +3088,7 @@ function installRuntime(api) {
       if(scale>0&&left>0)damaged=damage.call(this,left,attacker,source);
       if(state.id==='crabTank'&&state.armorHP<=0&&actorStates.get(this)===state){
         crabBall(rt,this,state,false);
-        endSpecial(rt,this,'armorBreak');
+        if(state.phase!=='finish'){state.phase='finish';state.finishUntil=state.t+25/60;state.finishReason='armorBreak';if(this.specialActive)this.specialActive.phase='finish';}
       }
       return damaged;
     }
@@ -2825,20 +3170,68 @@ function installRuntime(api) {
     updateCrabSplashVisuals(this,api.G,THREE);
     return result;
   };
-  if(typeof baseCandidate==='function')P.kitDefenseCandidate=function(p,...args){
+  const origProtoApplyHit=P.applyHit;
+  let wrappedProtoApplyHit=null;
+  if(typeof origProtoApplyHit==='function'){
+    wrappedProtoApplyHit=P.applyHit=function(atk,victim,dmg,src,...rest){
+      const sb=activeStampBlast;
+      if(sb&&sb.system===this&&activeStampActors.has(victim)&&sb.at){
+        const vState=actorStates.get(victim);
+        if(vState?.id==='ultraStamp'){
+          const vp=sb.rt.v15.set(victim.pos.x,victim.pos.y+.75,victim.pos.z);
+          const guard=stampGuardCandidate(sb.rt,sb.p||{team:atk?.team,damage:dmg},sb.at,vp,victim,vState);
+          if(guard){guard.onHit?.();return false;}
+        }
+      }
+      return origProtoApplyHit.call(this,atk,victim,dmg,src,...rest);
+    };
+  }
+  if(typeof baseCandidate==='function')P.kitDefenseCandidate=wrapStampThrowDefense(function(p,...args){
     const ownerRt=p?.s3Prediction?predictionRt:rt;ownerRt.system=this;
     const base=baseCandidate.call(this,p,...args),from=args[0]||p?.prev,to=args[1]||p?.pos;
     const extra=from&&to?candidate(ownerRt,p,from,to):null;
     return extra&&(!base||extra.distance<base.distance)?extra:base;
-  };
-  if(typeof blast==='function')P._blastBurst=function(p,at,...args){
+  });
+  if(typeof blast==='function')P._blastBurst=wrapStampThrowBlast(function(p,at,...args){
     rt.system=this;
     const deferred=p.s3TerrainBurstDeferrals||0;
     const owner=p?.owner,previousCause=owner?._s3AllSpecialDamageCause;
     const cause=projectileObjectCause(p,'blast');
     if(owner&&!p?.ghost&&!owner.remote)owner._s3AllSpecialDamageCause=cause;
     let result;
+    const needStampGuard=activeStampActors.size>0&&!p?.ghost&&typeof this.applyHit==='function';
+    const useProtoGuard=needStampGuard&&this.applyHit===wrappedProtoApplyHit;
+    const prevStampBlast=needStampGuard?activeStampBlast:null;
+    let stampBlastScratchUsed=false;
+    let customOrigApplyHit=null;
+    if(useProtoGuard){
+      stampBlastScratchUsed=!prevStampBlast;
+      const sb=stampBlastScratchUsed?_stampBlastScratch:{system:this,rt,p,at};
+      if(stampBlastScratchUsed){sb.system=this;sb.rt=rt;sb.p=p;sb.at=at;}
+      activeStampBlast=sb;
+    }else if(needStampGuard){
+      activeStampBlast=null;
+      customOrigApplyHit=this.applyHit;
+      this.applyHit=function(atk,victim,dmg,src,...rest){
+        if(activeStampActors.has(victim)&&at){
+          const vState=actorStates.get(victim);
+          if(vState?.id==='ultraStamp'){
+            const vp=rt.v15.set(victim.pos.x,victim.pos.y+.75,victim.pos.z);
+            const guard=stampGuardCandidate(rt,p||{team:atk?.team,damage:dmg},at,vp,victim,vState);
+            if(guard){guard.onHit?.();return false;}
+          }
+        }
+        return customOrigApplyHit.call(this,atk,victim,dmg,src,...rest);
+      };
+    }
     try{result=blast.call(this,p,at,...args);}finally{
+      if(useProtoGuard){
+        activeStampBlast=prevStampBlast;
+        if(stampBlastScratchUsed){_stampBlastScratch.system=null;_stampBlastScratch.rt=null;_stampBlastScratch.p=null;_stampBlastScratch.at=null;}
+      }else if(customOrigApplyHit){
+        this.applyHit=customOrigApplyHit;
+        activeStampBlast=prevStampBlast;
+      }
       if(owner){if(previousCause===undefined){if('_s3AllSpecialDamageCause' in owner)delete owner._s3AllSpecialDamageCause;}else owner._s3AllSpecialDamageCause=previousCause;}
     }
     // Terrain impact queues its complete special snapshot for the next tick.
@@ -2870,13 +3263,24 @@ function installRuntime(api) {
         splashAroundOffsetY:p.s3AllSpecialSplashAroundOffsetY,splashAroundVelocityMin:p.s3AllSpecialSplashAroundVelocityMin,
         splashAroundVelocityMax:p.s3AllSpecialSplashAroundVelocityMax,splashAroundPitchMin:p.s3AllSpecialSplashAroundPitchMin,
         splashAroundPitchMax:p.s3AllSpecialSplashAroundPitchMax},p.s3AllSpecialSeed||0);
+    if(p?.s3AllSpecial==='tentaMissiles'&&at&&finite3(at)){
+      const phys=api.G.physics,kbCenter=rt.v13.copy(at);kbCenter.y+=.2;
+      for(const victim of api.G.actors||[]){
+        if(!victim?.alive||victim.remote||victim.team===p.team||!victim.vel)continue;
+        const vp=rt.v14.set(victim.pos.x,victim.pos.y+.75,victim.pos.z);
+        const dist=kbCenter.distanceTo(vp);
+        if(dist>=TENTA_KNOCKBACK.distance)continue;
+        if(typeof phys?.los==='function'&&!phys.los(kbCenter,vp))continue;
+        applySplatBombKnockback(p,victim,kbCenter,vp,dist,TENTA_KNOCKBACK);
+      }
+    }
     if(!p?.ghost&&!p?.owner?.remote&&p?.s3AllSpecial==='booyahBomb'){
       const seed=normalizedSeed(p.s3AllSpecialSeed||0),state=actorStates.get(p.owner)||{serial:p.s3AllSpecialActivation||1,seed,objectSerial:0};
       const pos=at.clone();
-      deployObject(rt,p.owner,'booyahBomb','booyahBlast',pos,state,{dur:80/FPS,startDelay:40/FPS,expand:40/FPS,maxRadius:12.6,paintRadius:13.5,damage:3.3,seed,target:pos});
+      deployObject(rt,p.owner,'booyahBomb','booyahBlast',pos,state,{dur:120/FPS,startDelay:30/FPS,expand:40/FPS,maxRadius:12.6,paintRadius:13.5,damage:3.3,seed,target:pos});
     }
     return result;
-  };
+  });
   P.clear=function(...args){
     // Practice-range resetPaint clears Projectiles without resetting Actors.
     // Retire body actions now, before a later actor tick can detach old Wail
@@ -2890,7 +3294,7 @@ function installRuntime(api) {
     clearCrabSplashVisuals(this,api.G);
     for(const object of [...(this._s3AllSpecialObjects||[])])removeWorld(rt,object,'expire');
     retireWaveFrontGeometry(rt);retireDecoyGeometry(rt);
-    this._s3AllSpecialObjects=[];delete this._s3AllSpecialSnapshots;this._s3AllSpecialWorldClock=0;return clear?.apply(this,args);
+    this._s3AllSpecialObjects=[];this._s3ScreenCount=0;delete this._s3AllSpecialSnapshots;this._s3AllSpecialWorldClock=0;return clear?.apply(this,args);
   };
   for(const [id,definition]of Object.entries(SPECIALS)){
     const current=api.SPECIALS[id]||{id,name:definition.name};
@@ -2979,12 +3383,13 @@ function installRuntime(api) {
     p.damage=shot?32:p.s3SpecialWeapon.directDamage;p.delay=0;
     if(id==='inkjet')Object.assign(p,{life:INKJET_RANGE/INKJET_SPEED,straight:INKJET_RANGE/INKJET_SPEED+1,grav:0,drag:0,size:.24});
     if(id==='tentaMissiles'){
-      Object.assign(p,{life:2.8,straight:.16,grav:11,drag:.08,size:.24});
+      Object.assign(p,{life:TENTA_MISSILE_LIFE,straight:.16,grav:11,drag:.08,size:.24});
       const meta=event.find(x=>x&&typeof x==='object'&&!Array.isArray(x)&&Array.isArray(x.s3Tenta))?.s3Tenta;
-      if(!Array.isArray(meta)||meta.length!==7||!meta.every(finite)||!meta.slice(0,4).every(Number.isSafeInteger)||meta[0]<1||meta[1]<0||meta[1]>=20||meta[2]<0||meta[3]<0)return null;
+      if(!Array.isArray(meta)||meta.length!==7||!meta.every(finite)||!meta.slice(0,4).every(Number.isSafeInteger)||meta[0]<1||meta[1]<0||meta[1]>=20||(meta[2]<0&&meta[2]!==-2)||meta[3]<0)return null;
       p.s3TentaWire=meta.slice();p.s3AllSpecialActivation=meta[0];p.s3TentaTarget=new THREE.Vector3(...meta.slice(4));
-      p.s3TentaTargetActor=api.G.netm?.byNid?.get(meta[2]);p.s3TentaTargetLife=meta[3];
+      p.s3TentaTargetActor=meta[2]===-2?rainmakerBarrierTarget(rt):api.G.netm?.byNid?.get(meta[2]);p.s3TentaTargetLife=meta[3];
       p.s3TentaAge=0;p.s3TentaDescending=false;p.s3TentaDirection=p.vel.clone();p.s3TentaDirection.y-=3.5;p.s3TentaDirection.normalize();
+      p.s3TentaOffsetX=0;p.s3TentaOffsetZ=0;p.s3TentaOriginY=p.pos.y;p.s3TentaDropAt=null;p.s3TentaDropDuration=TENTA_DROP_DURATION;
     }
     if(id==='booyahBomb')Object.assign(p,{life:2.1,straight:0,grav:19,drag:.16,size:.48});
     if(id==='ultraStamp')Object.assign(p,{life:1.8,straight:0,grav:17,drag:.13,size:.4});
@@ -3006,11 +3411,11 @@ function installRuntime(api) {
     for(let i=0;i<locks.length;i++){const row=locks[i];if(row.payload.index!==i||row.payload.count!==count)return false;if(meta[1]>=i*count&&meta[1]<(i+1)*count)group=row;}
     if(!group||group.payload.targetNid!==meta[2]||group.payload.targetLife!==meta[3]||!p.s3TentaTargetActor||p.s3TentaTargetActor.team===p.team)return false;
     const target=p.s3TentaTargetActor,initial=new THREE.Vector3(...group.payload.target);
-    // A later missile may use the target's newer accepted position. It cannot
-    // name a free ground coordinate unrelated to that actual target life.
-    if(p.s3TentaTarget.distanceTo(initial)<=.04)return true;
+    // Retail OneTargetCircleArray (radius 3.0 +/- 0.5) and MultiTargetCircleArray (radius 4.0)
+    // scatter landing coordinates around the locked target's ground position.
+    if(Math.hypot(p.s3TentaTarget.x-initial.x,p.s3TentaTarget.z-initial.z)<=4.5)return true;
     const q=privateProbeRuntime(this),samples=[target.pos,...target.net?.buf||[]];
-    return samples.some(sample=>finite3(sample)&&groundAt(q,sample,new THREE.Vector3()).distanceTo(p.s3TentaTarget)<=.75);
+    return samples.some(sample=>{if(!finite3(sample))return false;const g=groundAt(q,sample,new THREE.Vector3());return Math.hypot(g.x-p.s3TentaTarget.x,g.z-p.s3TentaTarget.z)<=4.75;});
   };
   P.nativeSpecialProjectileCause=p=>objectDamageRow(p,projectileObjectCause(p));
   P.nativeSpecialProjectileBurstContact=function(p,target,at,options={}){
@@ -3018,9 +3423,9 @@ function installRuntime(api) {
       // The source effect keeps its terminal point, including airborne body hits.
       const center=at.clone();center.y+=.2;
       const limit=Math.round((options.elapsed||0)*FPS);
-      for(let frame=limit;frame===limit&&frame>=41&&frame<=80;frame++){
+      for(let frame=limit;frame===limit&&frame>=31&&frame<=120;frame++){
         const contactKey=options.contactKey+':booyah:'+frame;if(options.consumedKeys?.has(contactKey))continue;
-        const radius=12.6*(frame-40)/40,damage=this.nativeSubDeviceAreaContact?.(p,target,center,Math.max(.1,radius),()=>3.3)??this.nativeSpecialDeviceAreaContact?.(p,target,center,Math.max(.1,radius),()=>3.3);
+        const radius=12.6*clamp((frame-30)/40,0,1),damage=this.nativeSubDeviceAreaContact?.(p,target,center,Math.max(.1,radius),()=>3.3)??this.nativeSpecialDeviceAreaContact?.(p,target,center,Math.max(.1,radius),()=>3.3);
         if(damage>0)return {damage,projectile:p,cause:'NiceBall',contactKey};
       }
       return null;
@@ -3146,12 +3551,12 @@ function replayObjectEvent(rt,actor,event,approvedObject=null,approvedHit=null) 
       const direction=target?target.clone().sub(point).setY(0).normalize():new rt.api.THREE.Vector3(Math.sin(actor.aimYaw||0),0,Math.cos(actor.aimYaw||0));
       extra.direction=direction;extra.moveSpeed=gearCurve(state.specialPowerAP,.04,.053,.06)*FPS;extra.yaw=Math.atan2(direction.x,direction.z);
     }
-    if(kind==='booyahBlast'){extra.startDelay=finite(event.startDelay)?event.startDelay:40/FPS;extra.expand=finite(event.expand)?event.expand:40/FPS;extra.damage=3.3;}
+    if(kind==='booyahBlast'){extra.startDelay=finite(event.startDelay)?event.startDelay:30/FPS;extra.expand=finite(event.expand)?event.expand:40/FPS;extra.damage=3.3;}
     object=deployObject(rt,actor,event.id,kind,point,state,extra);
     if(receipt)nativeScreens.set(object,{...receipt,system:rt.system});
     if(kind==='wave'||kind==='screen')object.replayLife=replayLife;
     if(kind==='marker'){object.phase=extra.phase||'warning';object.origin=point.clone();if(target&&object.phase!=='flight')object.pos.copy(target);}
-    if(kind==='decoy'){object.phase='flight';object.origin=point.clone();object.flight=108/FPS;}
+    if(kind==='decoy'){object.phase='flight';object.origin=point.clone();object.flight=CHUMP_FLIGHT_FRAMES/FPS;object.launchDelay=chumpLaunchDelay(clamp(object.index||0,0,CHUMP_DECOY_COUNT-1));}
     if(kind==='wave'){
       object.hp=finite(event.hp)?event.hp:480;object.maxHp=object.hp;object.pulse=0;object.maxWaveFrame=finite(event.waveFrame)&&event.waveFrame>0?event.waveFrame:160/FPS;
       object.pulseFrames=[90/FPS,240/FPS,390/FPS];object.waves=[];
@@ -3198,7 +3603,17 @@ function replayObjectEvent(rt,actor,event,approvedObject=null,approvedHit=null) 
   }else if(event.action==='active'){
     object.replayActiveAccepted=true;
     if(object.kind==='marker'){object.kind='strike';object.phase='active';object.activeAt=object.age;object.dur=51/FPS;object.maxRadius=7.7;object.currentRadius=.5;object.nextDamage=object.age+5/FPS;object.once=new Set();}
-    if(object.kind==='decoy')object.phase='active';
+    if(object.kind==='decoy'){
+      // A peer can receive this phase before its final local flight step.
+      // Land at the destination already stored by the admitted birth;
+      // the active row does not acquire authority to move the collider.
+      if(object.target){
+        object.pos.copy(object.target);
+        object.mesh?.position.copy(object.pos);
+      }
+      object.mesh?.scale.setScalar(1.15);
+      object.phase='active';
+    }
   }else if(event.action==='hit')object.hp=finite(event.hp)?event.hp:object.hp;
   else if(event.action==='destroy'||event.action==='expire')removeWorld(rt,object,event.action);
   return true;

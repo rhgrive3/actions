@@ -270,7 +270,7 @@ export class NativePaintDetail {
     };
     this.enabled = true;
     const search=globalThis.location?.search;
-    this.vertexPageMask=!(typeof search==='string'&&new URLSearchParams(search).get('nativeInkPageMask')==='0');
+    this.vertexPageMask=paint.renderer?.capabilities?.isWebGL2!==false&&!(typeof search==='string'&&new URLSearchParams(search).get('nativeInkPageMask')==='0');
     this.emit = paint._emitGrowth;
     const detail = this, release = paint._releaseSplatGrowth, clear = paint.clear, dispose = paint.dispose, flush = paint.flush;
     paint._emitGrowth = function(g, tn, dT, dripOnly, bodyOnly = false) {
@@ -525,6 +525,7 @@ export class NativePaintDetail {
       } else if (renderer.state?.scissor && renderer.state?.setScissorTest) {
         renderer.state.setScissorTest(true);
         renderer.state.scissor(this.target.scissor);
+        this._stateScissorTouched = true;
       } else {
         renderer.setRenderTarget(this.target);
       }
@@ -604,6 +605,7 @@ export class NativePaintDetail {
       scissorTest=renderer.getScissorTest?.();
     let budget=RECORD_BUDGET;
     this._targetBound=false;
+    this._stateScissorTouched=false;
     try{
       renderer.autoClear=false;renderer.setClearColor(0,0);
       this.target.viewport.set(0,0,NATIVE_DETAIL_SIZE,NATIVE_DETAIL_SIZE);
@@ -665,15 +667,18 @@ export class NativePaintDetail {
       this.uniforms.uNativeDetailCount.value=activeCount;
       this._flushBatch(renderer);
     }finally{
+      const touchedStateScissor=this._stateScissorTouched;
+      this._stateScissorTouched=false;
       this._batchSlot=-1;
       this._targetBound=false;
       this.drawing=null;
       this._currentWet=1.0;
       this.target.scissorTest=false;
       renderer.setRenderTarget(previous,face,mip);
-      const restoreScissorTest=previous?previous.scissorTest:scissorTest;
-      if(restoreScissorTest!==undefined)renderer.state?.setScissorTest?.(Boolean(restoreScissorTest));
       if(scissorTest!==undefined&&renderer.getScissorTest?.()!==scissorTest)renderer.setScissorTest(scissorTest);
+      const restoreScissorTest=previous?.scissorTest??scissorTest;
+      if(restoreScissorTest!==undefined)renderer.state?.setScissorTest?.(Boolean(restoreScissorTest));
+      if(touchedStateScissor&&previous?.scissor)renderer.state?.scissor?.(previous.scissor);
       renderer.setClearColor(color,alpha);
       renderer.autoClear=auto;
     }
@@ -817,7 +822,7 @@ flat varying highp uint vNativePageMask;
 flat varying highp float vNativeMaskPlane;
 void iwSetPageMask(float plane){
  vNativeMaskPlane=plane;vNativePageMask=0u;
- if(plane<0.5)return;
+ if(plane<0.25||uNativeDetailCount<=0)return;
  for(int i=0;i<16;i++){
   if(i>=uNativeDetailCount)break;
   float id=uNativeDetailPages[i].w;

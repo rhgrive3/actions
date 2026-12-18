@@ -43,6 +43,7 @@ function makeSpecialObj(id, x, hp = 10, team = 1) {
   return {
     id,
     kind: 'decoy',
+    phase: 'active',
     owner: { team, remote: false },
     team,
     pos: new THREE.Vector3(x, 0, 0),
@@ -328,11 +329,11 @@ test('W-2: damageSubObjectsInRadius destroys all targets without skipping and su
 // W-3: Projectiles.prototype._new WeakSet selective cleanup
 // ============================================================================
 
-test('W-3: Projectiles.prototype._new skips 31-field scan on untagged projectiles and cleans all 31 fields on tagged ones', () => {
+test('W-3: Projectiles.prototype._new skips 37-field scan on untagged projectiles and cleans all 37 fields on tagged ones', () => {
   const fieldsMatch = specialsSource.match(/const SPECIAL_ROUND_FIELDS = Object\.freeze\((\[[\s\S]*?\])\);/);
   assert.ok(fieldsMatch, 'SPECIAL_ROUND_FIELDS definition found');
   const SPECIAL_ROUND_FIELDS = vm.runInNewContext(fieldsMatch[1]);
-  assert.equal(SPECIAL_ROUND_FIELDS.length, 31);
+  assert.equal(SPECIAL_ROUND_FIELDS.length, 37);
 
   let hasChecks = 0;
   const pool = [];
@@ -418,7 +419,7 @@ test('W-3: Projectiles.prototype._new skips 31-field scan on untagged projectile
   hasChecks = 0;
   const cleaned = sys._new();
   assert.equal(cleaned, tagged);
-  assert.equal(hasChecks, 31, 'tagged projectile must run full 31-field cleanup');
+  assert.equal(hasChecks, 37, 'tagged projectile must run full 37-field cleanup');
   for (const key of SPECIAL_ROUND_FIELDS) {
     assert.equal(Object.hasOwn(cleaned, key), false, `field ${key} must be deleted`);
   }

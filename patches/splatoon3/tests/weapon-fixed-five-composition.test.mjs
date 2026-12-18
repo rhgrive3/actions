@@ -43,7 +43,10 @@ test('592×563: dead Storm owner retains one cloud through480 recipient ticks',a
  for(const ghost of [false,true]){
   const f=await world(),a=actor(f,'charger'),n=net(f,a,ghost?'B':'A');let deaths=0,damage=0,paint=0,ends=0;
   f.on('splatted',()=>deaths++);f.on('storm:end',()=>ends++);f.G.paint.splat=()=>{paint++;return 0;};
-  if(!ghost){a.weapon={...a.weapon,special:'storm'};a.special=a.specialCost();a.intent.special=true;f.tick(a);assert.equal(f.ps.bombs.length,0);a.intent.sub=true;updateStormHold(a,DT,f.G);a.intent.sub=false;updateStormHold(a,DT,f.G);a.pos.y=-2;f.G.level.groundHeight=()=>-Infinity;f.tick(a);assert.equal(deaths,1);assert.equal(a.alive,false);assert.equal(f.ps.bombs.length,1);}
+  if(!ghost){a.weapon={...a.weapon,special:'storm'};a.special=a.specialCost();a.intent.special=true;f.tick(a);assert.equal(f.ps.bombs.length,0);a.intent.sub=true;updateStormHold(a,DT,f.G);a.intent.sub=false;
+   for(let frame=1;frame<=12;frame++){updateStormHold(a,DT,f.G);assert.equal(a.specialActive.phase,'hold');assert.equal(f.ps.bombs.length,0);}
+   updateStormHold(a,DT,f.G);assert.equal(a.specialActive.phase,'throw');assert.equal(f.ps.bombs.length,1);
+   a.pos.y=-2;f.G.level.groundHeight=()=>-Infinity;f.tick(a);assert.equal(deaths,1);assert.equal(a.alive,false);assert.equal(f.ps.bombs.length,1);}
   else {f.ps.ghostBomb(a,'storm',0,1,0,0,14.4,0);n._remoteSplat(a,null,'water');assert.equal(a.alive,false);}
   // Deployment now requires actual terrain contact; the old1.1s air timeout was retired.
   const V=f.THREE.Vector3;f.G.level.blocks=[{id:0,solid:true,center:new V(0,-.1,100),half:new V(100,.1,200),axes:[new V(1,0,0),new V(0,1,0),new V(0,0,1)],faces:[-1,-1,-1,-1,-1,-1]}];f.G.level.queryBlocks=(_a,_b,_c,_d,out)=>{out.length=0;out.push(0);return out;};

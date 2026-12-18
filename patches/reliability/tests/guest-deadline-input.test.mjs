@@ -39,7 +39,10 @@ test('#838 armed held Storm cannot turn input neutralization into a throw',async
  h.a.special=h.a.specialCost();h.input.keys.add('KeyF');h.frame();h.input.keys.clear();
  assert.equal(h.a.specialActive.phase,'hold');h.input.mouse.right=true;h.frame();assert.equal(h.a.specialActive.subArmed,true);
  h.m.time=0;h.frame(20);assert.equal(thrown,0);assert.equal(h.a.specialActive.phase,'hold');
- h.m.time=3;h.frame();assert.equal(thrown,0);h.input.mouse.right=false;h.frame();h.input.mouse.right=true;h.frame();h.input.mouse.right=false;h.frame();assert.equal(thrown,1);
+ h.m.time=3;h.frame();assert.equal(thrown,0);h.input.mouse.right=false;h.frame();h.input.mouse.right=true;h.frame();h.input.mouse.right=false;
+ h.frame(12);assert.equal(thrown,0,'new release still has 12 canister-free startup frames');
+ assert.equal(h.a.specialActive.phase,'hold');
+ h.frame();assert.equal(thrown,1);assert.equal(h.a.specialActive.phase,'throw');
 });
 // #838 latency regression: the host clock sample (remaining time when sent) is aged by its delivery delay.
 function guestNetMatch(h,rttMs){const session={myId:'B',hostId:'A',get isHost(){return this.myId===this.hostId;},tr:{broadcast(){},rtt:rttMs}};const nm=new h.NetMatch(session,{map:'reef'});nm.match=h.m;nm.byNid.set(1,h.a);h.G.netm=nm;return nm;}

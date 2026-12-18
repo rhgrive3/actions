@@ -36,9 +36,11 @@ async function world(ap=0){
 
 test('Tenta and Chump fixed activation locks survive death/reset and cleared missiles/decoys, at AP0/57',async()=>{
  for(const ap of [0,57])for(const [id,frames]of [['tentaMissiles',600],['superChump',635]]){
-  const w=await world(ap),{f,G,a,p}=w;w.start(id);const started=G.time;
+  const w=await world(ap),{f,G,a,p}=w;w.start(id);
+  if(id==='tentaMissiles'){a.intent.fire=true;a._updateSpecial(STEP);a.intent.fire=false;}
+  const started=G.time;
   near(f.specialGaugeRemaining(a),frames/60,`${id} activation duration`);
-  a.intent.fire=true;a._updateSpecial(STEP);a.intent.fire=false;
+  if(id!=='tentaMissiles'){a.intent.fire=true;a._updateSpecial(STEP);a.intent.fire=false;}
   w.tick(45);assert.equal(a.specialActive,null,`${id} actor recovery finished while lock remains`);
   for(const o of p._s3AllSpecialObjects||[])o.dead=true;
   p._s3AllSpecialObjects=[];p.list.length=0;
@@ -74,7 +76,7 @@ test('Wave destruction ends its lock immediately; stale retirement cannot clear 
  assert.equal(object.dead,true,'real device HP destruction path is exercised');
  assert.equal(f.specialGaugeLocked(a),false,'destroyed device immediately releases its own lock');
  a.addTurf(5);near(a.special,5*PAINT_RATE,'recharge after destruction');
- p.clear();w.start('tentaMissiles');assert.equal(f.specialGaugeLocked(a),true);
+ p.clear();w.start('tentaMissiles');a.intent.fire=true;a._updateSpecial(STEP);a.intent.fire=false;assert.equal(f.specialGaugeLocked(a),true);
  object.dead=true;assert.equal(f.specialGaugeLocked(a),true,'retired wave cannot unlock a fixed missile use');
 });
 
@@ -97,7 +99,7 @@ test('Big Bubbler starts during device ignition motion, retains AP-controlled HP
 
 test('Storm starts on native cloud creation after delayed flight/death, preserves actual AP denominator, rejects ghosts/adoption and clears cleanly',async()=>{
  const w=await world(57),{f,G,a,p}=w;w.start('storm');
- a.intent.sub=true;G.time+=STEP;a.update(STEP);a.intent.sub=false;G.time+=STEP;a.update(STEP);
+ a.intent.sub=true;G.time+=STEP;a.update(STEP);a.intent.sub=false;for(let i=0;i<14;i++){G.time+=STEP;a.update(STEP);}
  const bomb=p.bombs.at(-1);assert.ok(bomb);bomb.pos.y=100;near(a.stormGaugeLock||0,0,'throw alone is not cloud operation');
  for(let i=0;i<20;i++){G.time+=STEP;a.update(STEP);p._updateBombs(STEP);}near(a.stormGaugeLock,0,'delayed airborne interval is unlocked');
  assert.equal(p.clouds.length,0,'falling device has not operated');
@@ -148,5 +150,5 @@ test('Rainmaker pickup cancels active lock sources while devices remain, and lat
  assert.equal(p.clouds.length,1,'a previously thrown source can still operate while its owner carries Rainmaker');
  assert.equal(f.specialGaugeLocked(a),false,'late operation respects the held-Rainmaker exception');
  a.remote=true;assert.equal(f.specialGaugeLocked(a),false);a.remote=false;
- p.clear();G.match={mode:'turf',state:'playing',time:180,playing:()=>true};w.start('tentaMissiles');assert.equal(f.specialGaugeLocked(a),true);p.clear();assert.equal(f.specialGaugeLocked(a),false,'match teardown removes fixed clocks');
+ p.clear();G.match={mode:'turf',state:'playing',time:180,playing:()=>true};w.start('tentaMissiles');a.intent.fire=true;a._updateSpecial(STEP);a.intent.fire=false;assert.equal(f.specialGaugeLocked(a),true);p.clear();assert.equal(f.specialGaugeLocked(a),false,'match teardown removes fixed clocks');
 });

@@ -14,7 +14,7 @@ const f=await fixture({fullRuntime:true,productionComposition:true,realProjectil
  export {RankedEngine} from './patches/splatoon3/runtime/ranked/engine.mjs';
  export {acceptState} from './patches/splatoon3/runtime/ranked/network.mjs';
 `});
-const IDS=['booyahBomb','ultraStamp','inkjet','krakenRoyale','tripleInkstrike','zipcaster'];
+const IDS=['booyahBomb','ultraStamp','inkjet','krakenRoyale','tripleInkstrike','zipcaster','crabTank'];
 const near=(got,want,label)=>assert.ok(Math.abs(got-want)<1e-8,`${label}: ${got} != ${want}`);
 function world(id,saver=false,power=0){
  const {G}=f;G.projectiles.clear();G.actors=[];G.time=0;G.net=G.netm=null;G.mode='match';
@@ -32,7 +32,7 @@ function world(id,saver=false,power=0){
 }
 function tick(a,count,hz=60){for(let i=0;i<count;i++){f.G.time+=1/hz;a._updateSpecial(1/hz);}}
 function fraction(s){return s.id==='zipcaster'?s.inkFuel/150:Math.max(0,1-s.t/s.duration);}
-for(const hz of [30,60,120])test(`six native active gauges stop on death before ordinary loss / Special Saver at ${hz}Hz`,()=>{
+for(const hz of [30,60,120])test(`seven native active gauges stop on death before ordinary loss / Special Saver at ${hz}Hz`,()=>{
  for(const id of IDS)for(const saver of [false,true]){
   const {a}=world(id,saver);near(a.special,100,`${id} begins with its reserved gauge`);assert.equal(a.specialReady(),false);
   const before=a.stats.specials;a._startSpecial();assert.equal(a.stats.specials,before,'reserved gauge cannot start a second action');
@@ -52,7 +52,7 @@ test('Zipcaster gauge includes the actual native shot and successful hook ink de
  a.intent.fire=false;f.G.physics.raycast=(origin,direction,length,hit)=>{
   hit.hit=true;hit.dist=5;hit.point.copy(origin).addScaledVector(direction,5);hit.normal.set(0,0,-1);return hit;
  };
- const before=state.inkFuel;a.intent.sub=true;tick(a,1);assert.equal(state.phase,'hookFlight');
+ const before=state.inkFuel;a.intent.sub=true;tick(a,1);assert.equal(state.phase,'hookStartup');
  near(before-state.inkFuel,state.inkDrainPerSecond/60+state.hookInkCost,'only a successful hook consumes source hook ink');
  near(a.special,100*state.inkFuel/150,'hook debit updates native gauge immediately');
 });
@@ -69,7 +69,7 @@ for(const hz of [30,60,120])test(`Zipcaster lifetime follows the source tank/dra
  const off=f.on('all:special',e=>{if(e.actor===a&&e.action==='hookImpact')impacts.push(e);});
  try{
   state.inkFuel=1;assert.ok(state.inkFuel<state.hookInkCost,'last hook has less than its full cost');a.intent.sub=true;tick(a,1,hz);
-  assert.equal(state.phase,'hookFlight');near(state.inkFuel,0,'last hook clamps at zero');near(a.special,0,'visible/native gauge is empty');
+  assert.equal(state.phase,'hookStartup');near(state.inkFuel,0,'last hook clamps at zero');near(a.special,0,'visible/native gauge is empty');
   assert.equal(a.superJumpState,null,'hook flight does not recall prematurely');a.intent.sub=false;
   let pulled=false,steps=0;enemy.pos.copy(state.zipTarget);enemy.pos.y-=.75;enemy.hp=500;
   while(a.specialActive&&steps++<2*hz){
@@ -136,7 +136,7 @@ test('early throws and third Inkstrike release empty the native remainder while 
   a.addTurf(4);near(a.special,4*PAINT_RATE,'only new post-completion turf may refill');
  }
 });
-test('timeout, objective pickup, reset and world clear empty tracked points, without changing Crab or Reef',()=>{
+test('timeout, objective pickup, reset and world clear empty tracked points, without changing Reef',()=>{
  for(const id of IDS)for(const finish of ['timeout','objective','reset','clear']){
   const {G,a}=world(id);tick(a,20);assert.ok(a.special>0);
   if(finish==='timeout'){let limit=0;while(a.specialActive&&limit++<720)tick(a,1);assert.equal(a.specialActive,null,`${id} really completes`);}
@@ -145,7 +145,7 @@ test('timeout, objective pickup, reset and world clear empty tracked points, wit
   else {G.actors=[];G.projectiles.clear();assert.equal(a.specialActive,null,'clear retires the canonical action even after roster removal');}
   near(a.special,0,`${id}/${finish}`);assert.equal(f.specialGaugeLocked(a),false,`${id}/${finish}`);
  }
- for(const id of ['crabTank','reefslider']){const {a}=world(id);near(a.special,0,`${id} previous consumption unchanged`);}
+ for(const id of ['reefslider']){const {a}=world(id);near(a.special,0,`${id} previous consumption unchanged`);}
 });
 test('a temporary native point-cost change preserves the canonical active fraction',()=>{
  const {a}=world('ultraStamp');tick(a,60);a.weapon={...a.weapon,specialCost:200};tick(a,1);

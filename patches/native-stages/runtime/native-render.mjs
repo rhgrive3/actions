@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { prepareNativeZFightingPlan } from './native-zfighting.mjs';
+import { prepareNativeZFightingPlanSteps } from './native-zfighting.mjs';
 import {consumeNativeWork,consumeNativeWorkAsync} from './native-work.mjs';
 import { createLevelMaterial } from '../../../src/world/levelMaterial.js';
 import { enableNativePaintDetail } from './native-paint-detail.mjs';
@@ -441,7 +441,7 @@ export function nativeReuseInkLighting(fragment){
  }else if(unique(plainHalo)&&unique(plainNormal)&&fragment.indexOf(plainHalo)<fragment.indexOf(color)){
   out=out.replace(plainHalo,plainHalo+' iwFaceT=Tf;iwFaceB=Bf;').replace(plainNormal,'vec3 T=iwFaceT;vec3 Bt=iwFaceB;');
  }
- if(out.includes('dot(gInkCol, LW)'))out=out.replaceAll('dot(gInkCol, LW)','iwInkLuma').replace(color,color+' iwInkLuma=dot(gInkCol,vec3(0.2126,0.7152,0.0722));');
+ if(out.includes('dot(gInkCol, LW)')){const maps='#include <lights_fragment_maps>',mapsExpanded="// ink keeps its hue in shade: the blue sky's ambient is applied hue-neutral to the pigment",lumaStmt='iwInkLuma=dot(gInkCol,vec3(0.2126,0.7152,0.0722));',firstDot=out.indexOf('dot(gInkCol, LW)'),colorEnd=out.indexOf(color),lumaAnchor=unique(maps)&&colorEnd<out.indexOf(maps)&&out.indexOf(maps)<firstDot?maps:(unique(mapsExpanded)&&colorEnd<out.indexOf(mapsExpanded)&&out.indexOf(mapsExpanded)<firstDot?mapsExpanded:null);out=out.replaceAll('dot(gInkCol, LW)','iwInkLuma');out=lumaAnchor?out.replace(lumaAnchor,lumaStmt+'\n'+lumaAnchor):out.replace(color,color+' '+lumaStmt);}
  return out===fragment?fragment:out.replace(main,declarations+'\n'+main);
 }
 
@@ -546,12 +546,14 @@ function* nativeGeometrySphereSteps(g){
  sphere.radius=Math.sqrt(radiusSq);g.boundingSphere=sphere;
  if(!Number.isFinite(sphere.radius))g.computeBoundingSphere();
 }
-function objectBoundingSphere(g,bounds,prepared){return consumeNativeWork(objectBoundingSphereSteps(g,bounds,prepared));}
-function* objectBoundingSphereSteps(g,bounds,prepared){
+function objectBoundingSphere(g,bounds,prepared,pad=0){return consumeNativeWork(objectBoundingSphereSteps(g,bounds,prepared,pad));}
+function* objectBoundingSphereSteps(g,bounds,prepared,pad=0){
  if(!Array.isArray(bounds)||bounds.length!==2||!bounds.every(row=>Array.isArray(row)&&row.length===3&&row.every(Number.isFinite))||bounds[0].some((x,i)=>x>bounds[1][i])){yield* nativeGeometrySphereSteps(g);return;}
  const box=g.boundingBox=new THREE.Box3(new THREE.Vector3(...bounds[0]),new THREE.Vector3(...bounds[1]));
  const sphere=g.boundingSphere=new THREE.Sphere();box.getCenter(sphere.center);
- if(prepared&&Number.isFinite(prepared.radius)&&prepared.radius>=0&&Array.isArray(prepared.center)&&prepared.center.length===3&&prepared.center.every((value,i)=>value===sphere.center.getComponent(i))){sphere.radius=prepared.radius;return;}
+ const hasPrepared=!!(prepared&&Number.isFinite(prepared.radius)&&prepared.radius>=0&&Array.isArray(prepared.center)&&prepared.center.length===3&&prepared.center.every((value,i)=>value===sphere.center.getComponent(i)));
+ if(pad>0)box.expandByScalar(pad);
+ if(hasPrepared){sphere.radius=prepared.radius+pad;return;}
  const position=g.getAttribute('position'),point=new THREE.Vector3();let radiusSq=0;
  for(let i=0;i<position.count;i++){point.fromBufferAttribute(position,i);radiusSq=Math.max(radiusSq,sphere.center.distanceToSquared(point));if(i&&i%1024===0)yield;}
  sphere.radius=Math.sqrt(radiusSq);
@@ -1049,7 +1051,7 @@ function splitUnderlayIndices(ib,mask){
  for(let t=0;t<mask.length;t++){const k=t*3;if(mask[t]){low[b++]=ib[k];low[b++]=ib[k+1];low[b++]=ib[k+2];}else{main[a++]=ib[k];main[a++]=ib[k+1];main[a++]=ib[k+2];}}
  return main.length?[{ib:main,underlay:false},{ib:low,underlay:true}]:[{ib:low,underlay:true}];
 }
-const NATIVE_GHOST_PROXY_RE=/(?:CameraWall|BakeDummy|FloorTestField|CarShadow|__Shadow$|mAurora)/i;
+const NATIVE_GHOST_PROXY_RE=/(?:CameraWall|BakeDummy|FloorTestField|CarShadow|__Shadow(?:Mtl\d*)?$|__DVWaterVa$|mAurora)/i;
 const NATIVE_GHOST_OVERLAY_RE=/(?:__Haze$|__TownNight$)/i;
 const NATIVE_GHOST_EXPLODED_RE=/^(?:Obj_District00_Mono[AB]_|Fld_Jyoheki03_(?:BarberPole|Fan|Picture)_Anim|FldObj_JyohekiPlayGroundSeesaw_|FldObj_Kaisou04Ships_containers1_1__Ships$|FldObj_Upland03_Car_Car_(?:Buss|E)__CarsSet$|Obj_Scrap01Guillotine_Hand__Guillotine01$|DObj_Cross00_(?:Car_CarSetCompact__DVCarSet$|DeliveryRobot(?:AndCar)?_(?:Body_low_1|Bowl_low1_1|CarSetCompact)__))/;
 export function isNativeGhostVisual(o,mat){
@@ -1059,6 +1061,7 @@ export function isNativeGhostVisual(o,mat){
  const hasOpacity=!!(mat&&(mat.hasAlpha||mat.maps?.opacity));
  if(!hasAlbedo&&!hasOpacity&&(NATIVE_GHOST_PROXY_RE.test(name)||NATIVE_GHOST_PROXY_RE.test(mname)))return true;
  if(!hasAlbedo&&NATIVE_GHOST_OVERLAY_RE.test(name))return true;
+ if(!hasOpacity&&/__WaveBack$/i.test(name))return true;
  if(/Canola/i.test(name)||/Canola/i.test(mname)){
   if(!hasAlbedo&&!hasOpacity)return true;
   if(!hasOpacity&&(o.ic||0)<=6&&Array.isArray(o.bounds)&&o.bounds.length===2){
@@ -1076,13 +1079,15 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  let liveTextures=textures;
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],bgShadowMeshes=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
- const aliasOpaque=optimization||quality==='low';
+ const aliasOpaque=optimization||quality!=='high';
  const baseMinCullTris=quality==='low'?2048:512;
  const batchIndexLimit=quality==='low'?4096*3:512*3;
  const occlusion=nativePerfExperiment('occlusion'),cacheOrder=nativePerfExperiment('cache');
  const bakedDedup=m.geometry?.bakedDedup===true,dedupOpaque=!!m.id&&!bakedDedup&&!nativePerfDisabled('native-dedup')&&!nativePerfDisabled('eeltail-dedup'),dedupAlpha=!!m.id&&!bakedDedup&&!nativePerfDisabled('native-dedup-alpha')&&!nativePerfDisabled('eeltail-dedup-alpha');
  const metrics=group.userData.nativePerfMetrics={occlusion,cacheOrder,dedupOpaque,dedupAlpha,dedupRemovedTriangles:0,dedupOpaqueRemoved:0,dedupAlphaRemoved:0,dedupMeshesTouched:0,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
- const zfPlan=nativePerfDisabled('native-zfighting')?{active:false,hiddenObjects:new Set(),biasByObject:new Map(),overrideByObject:new Map(),stats:{hiddenObjects:0,dedupPairsChecked:0,dedupTrianglesRemoved:0,backToBackTrianglesSeparated:0,biasedObjects:0}}:prepareNativeZFightingPlan(m,vertices,indices);
+ const ghostObjects=new Set();
+ for(const o of m.objects)if(o.active&&isNativeGhostVisual(o,m.materials[o.material]))ghostObjects.add(o.name);
+ const zfPlan=nativePerfDisabled('native-zfighting')?{active:false,hiddenObjects:new Set(),biasByObject:new Map(),overrideByObject:new Map(),stats:{hiddenObjects:0,dedupPairsChecked:0,dedupTrianglesRemoved:0,backToBackTrianglesSeparated:0,biasedObjects:0}}:yield* prepareNativeZFightingPlanSteps(m,vertices,indices,null,{skipBackToBack:ghostObjects});
  group.userData.nativeZFightingMetrics=zfPlan.stats;
  const optimizeIndex=function*(g,allowed){
   if(!cacheOrder||!allowed)return;
@@ -1100,9 +1105,9 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  try{
  const materialSpecs=new Map(),canonical=new Map(),opaqueKeys=new Map(),excludedMaterials=new Set();
  if(aliasOpaque)for(const o of m.objects){
-  if(!o.active||isNativeGhostVisual(o,m.materials[o.material])||zfPlan.hiddenObjects.has(o.name))continue;
+  if(!o.active||ghostObjects.has(o.name)||zfPlan.hiddenObjects.has(o.name))continue;
   const src=m.materials[o.material]||{};
-  if(o.glass||/_Water$/.test(o.material)||src.hasAlpha||src.maps?.opacity||o.inkUnderlayMask||o.dynamic||o.movable||o.animated||zfPlan.biasByObject.has(o.name))excludedMaterials.add(o.material);
+  if(o.glass||/_Water$/.test(o.material)||src.hasAlpha||src.maps?.opacity||o.inkUnderlayMask||o.dynamic||o.movable||o.animated)excludedMaterials.add(o.material);
  }
  const optimizationMetrics={compactedMeshes:0,verticesRemoved:0,bytesSaved:0,materialAliases:0};
  function* compact(g,allowed=true){
@@ -1115,13 +1120,13 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
   return b&&(b.polygonOffsetFactor||b.polygonOffsetUnits)?`\u0000zf-bias:${b.polygonOffsetFactor}:${b.polygonOffsetUnits}`:'';
  };
  for(const o of m.objects){
-  if(!o.active||isNativeGhostVisual(o,m.materials[o.material])||zfPlan.hiddenObjects.has(o.name))continue;
+  if(!o.active||ghostObjects.has(o.name)||zfPlan.hiddenObjects.has(o.name))continue;
   const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
   const zfBias=zfPlan.biasByObject.get(o.name)||null,biasSuffix=zfBiasSuffix(o);
   const addKey=underlay=>{
    const key=(underlay?o.material+'\u0000ink-underlay':o.material)+biasSuffix;
-   if(aliasOpaque&&!glass&&!alpha&&!underlay&&!biasSuffix&&!excludedMaterials.has(o.material)){
-    const fp=nativeOpaqueMaterialFingerprint(src);
+   if(aliasOpaque&&!glass&&!alpha&&!underlay&&!excludedMaterials.has(o.material)){
+    const fp=nativeOpaqueMaterialFingerprint(src)+biasSuffix;
     if(!opaqueKeys.has(fp))opaqueKeys.set(fp,key);
     if(opaqueKeys.get(fp)!==key){if(!canonical.has(key)){canonical.set(key,opaqueKeys.get(fp));optimizationMetrics.materialAliases++;}return;}
    }
@@ -1168,9 +1173,11 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  }
 
  const materialKey=key=>canonical.get(key)||key;
+ const ZF_SHIFT_BOUND_PAD=0.005;
+ const zfBoundPad=(name,shifted)=>{if(!shifted)return 0;const b=zfPlan.biasByObject.get(name);return b&&b.normalBias>0?Math.max(ZF_SHIFT_BOUND_PAD,b.normalBias+ZF_SHIFT_BOUND_PAD):ZF_SHIFT_BOUND_PAD;};
  const slots=[],activeBatches=new Map(),tmpBox=new THREE.Box3(),tmpCenter=new THREE.Vector3(),tmpPt=new THREE.Vector3();
  for(const o of m.objects){
-  if(!o.active||isNativeGhostVisual(o,m.materials[o.material])||zfPlan.hiddenObjects.has(o.name))continue;const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
+  if(!o.active||ghostObjects.has(o.name)||zfPlan.hiddenObjects.has(o.name))continue;const src=m.materials[o.material]||{},glass=o.glass||/_Water$/.test(o.material),alpha=src.hasAlpha||!!src.maps?.opacity;
   const zfOverride=zfPlan.overrideByObject.get(o.name)||null;
   const vb=zfOverride?zfOverride.vb:new Float32Array(vertices.buffer,vertices.byteOffset+o.vo*32,o.vc*8);
   const allIndices=zfOverride?zfOverride.ib:new Uint32Array(indices.buffer,indices.byteOffset+o.io*4,o.ic);
@@ -1182,14 +1189,16 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
    underMask=filtered;
   }
   const vc=Math.floor(vb.length/8),ic=allIndices.length,biasSuffix=zfBiasSuffix(o),objMatKey=materialKey(o.material+biasSuffix);
-  const batchable=!glass&&!alpha&&!underMask&&!biasSuffix&&!o.dynamic&&!o.movable&&!o.animated&&ic<batchIndexLimit&&vc<65535;
+  const batchable=!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated&&ic<batchIndexLimit&&vc<65535;
   if(batchable){
    let objBox=null,objSphere=null;
    const zfShifted=!!(zfOverride&&zfOverride.vb.buffer!==vertices.buffer);
-   if(!zfShifted&&m.sourceMode==='browser-direct'&&Array.isArray(o.bounds)&&o.bounds.length===2){
+   if(m.sourceMode==='browser-direct'&&Array.isArray(o.bounds)&&o.bounds.length===2){
+    const pad=zfBoundPad(o.name,zfShifted);
     objBox=tmpBox.set(new THREE.Vector3(...o.bounds[0]),new THREE.Vector3(...o.bounds[1])).clone();
     objSphere=new THREE.Sphere();objBox.getCenter(objSphere.center);
-    if(o.boundingSphere&&Number.isFinite(o.boundingSphere.radius)){objSphere.radius=o.boundingSphere.radius;}
+    if(pad>0)objBox.expandByScalar(pad);
+    if(o.boundingSphere&&Number.isFinite(o.boundingSphere.radius)){objSphere.radius=o.boundingSphere.radius+pad;}
     else{let r2=0;for(let i=0;i<vc;i++){tmpPt.set(vb[i*8],vb[i*8+1],vb[i*8+2]);r2=Math.max(r2,objSphere.center.distanceToSquared(tmpPt));}objSphere.radius=Math.sqrt(r2);}
    }else{
     tmpBox.makeEmpty();
@@ -1234,7 +1243,8 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
    const dedupRes=yield* nativeDeduplicateExactTrianglesSteps(vb,ib,cones);
    if(dedupRes){drawIb=dedupRes.indices;dedupApplied=true;metrics.dedupRemovedTriangles+=dedupRes.removed;metrics.dedupMeshesTouched++;if(alpha)metrics.dedupAlphaRemoved+=dedupRes.removed;else metrics.dedupOpaqueRemoved+=dedupRes.removed;}
   }
-  g.setAttribute('position',new THREE.InterleavedBufferAttribute(inter,3,0));g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));g.setAttribute('uv',new THREE.InterleavedBufferAttribute(inter,2,6));g.setIndex(new THREE.BufferAttribute(compactNativeIndices(drawIb),1));yield* objectBoundingSphereSteps(g,!zfOverride&&m.sourceMode==='browser-direct'?o.bounds:null,!zfOverride&&m.sourceMode==='browser-direct'?o.boundingSphere:null);
+  const zfShiftedPart=!!(zfOverride&&zfOverride.vb.buffer!==vertices.buffer);
+  g.setAttribute('position',new THREE.InterleavedBufferAttribute(inter,3,0));g.setAttribute('normal',new THREE.InterleavedBufferAttribute(inter,3,3));g.setAttribute('uv',new THREE.InterleavedBufferAttribute(inter,2,6));g.setIndex(new THREE.BufferAttribute(compactNativeIndices(drawIb),1));yield* objectBoundingSphereSteps(g,m.sourceMode==='browser-direct'?o.bounds:null,m.sourceMode==='browser-direct'?o.boundingSphere:null,zfBoundPad(o.name,zfShiftedPart));
   const mesh=new THREE.Mesh(g,mat);
   // Exporter positions are already baked; these per-object local transforms
   // stay identity. Skip hundreds of unchanged matrix compositions per frame,
@@ -1294,7 +1304,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
    g.setAttribute('uv',new THREE.InterleavedBufferAttribute(inter,2,6));
    g.setIndex(new THREE.BufferAttribute(compactNativeIndices(drawIb),1));
    const zfShiftedItem=vb.buffer!==vertices.buffer;
-   yield* objectBoundingSphereSteps(g,!zfShiftedItem&&m.sourceMode==='browser-direct'?o.bounds:null,!zfShiftedItem&&m.sourceMode==='browser-direct'?o.boundingSphere:null);
+   yield* objectBoundingSphereSteps(g,m.sourceMode==='browser-direct'?o.bounds:null,m.sourceMode==='browser-direct'?o.boundingSphere:null,zfBoundPad(o.name,zfShiftedItem));
    const mesh=new THREE.Mesh(g,mat);
    mesh.matrixAutoUpdate=false;
    mesh.name=o.name;

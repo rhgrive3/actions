@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// Exact pixel and live WebGL attachment comparison using the emitted Renderer,
-// Grade/Output/FXAA and ScreenFX. Restoring only the old depth flag before first
-// binding is the baseline; format, shaders, scene and every pass are identical.
+// Pixel and live WebGL attachment comparison using the emitted Renderer,
+// Grade/Output/FXAA and ScreenFX. Keeping the old depth flag on renderTarget1
+// while synchronizing its color format with the candidate is the baseline;
+// format, shaders, scene and every pass are identical (exact on Chromium and
+// non-sRGB8 targets; <=2 LSB RGB rounding tolerance on WebKit sRGB8 targets).
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -30,7 +32,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
 try{
  browser=engine==='chromium'?await launchSandboxBrowser(chromium):await webkit.launch({headless:true,...(process.env.INKWAVE_WEBKIT?{executablePath:process.env.INKWAVE_WEBKIT}:{})});
  const page=await browser.newPage({viewport:{width:320,height:180},deviceScaleFactor:2}),errors=[];page.on('pageerror',e=>errors.push(String(e)));await page.goto('http://127.0.0.1:'+server.address().port+'/');
- const result=await page.evaluate(async base=>{
+ const result=await page.evaluate(async ({base,engine})=>{
   const THREE=await import('three'),{Renderer}=await import(base+'src/core/renderer.js'),{ScreenFX}=await import(base+'src/fx/screenfx.js'),{G}=await import(base+'src/core/ctx.js');
   let width=320,height=180;Object.defineProperty(window,'innerWidth',{configurable:true,get:()=>width});Object.defineProperty(window,'innerHeight',{configurable:true,get:()=>height});
   const rows=[],lifecycle=[],contextRecovery=[];let negativeControl=false,frameCount=0;
@@ -38,7 +40,7 @@ try{
    G.mobile={touch,ios:touch};G.settings={quality,shadows:false,bloom:false};G.env={grade:{uLift:0}};
    const R=new Renderer(document.querySelector('#host'),G.settings),r=R.renderer,gl=r.getContext(),live=new Set();let created=0,deleted=0,sceneDraws=0;
    const create=gl.createRenderbuffer.bind(gl),remove=gl.deleteRenderbuffer.bind(gl);gl.createRenderbuffer=()=>{const b=create();live.add(b);created++;return b;};gl.deleteRenderbuffer=b=>{if(live.delete(b))deleted++;return remove(b);};
-   const bind=r.setRenderTarget;r.setRenderTarget=function(target,...a){if(baseline&&target&&target===R.composer?.renderTarget1){target.depthBuffer=true;const want=!!(R._composerPackedCapable&&R._composerWantPostTargetSrgb8),packed=!!R._composerUsesPackedTarget,fmt=want?THREE.RGBAFormat:(packed?THREE.RGBFormat:THREE.RGBAFormat),typ=want?THREE.UnsignedByteType:(packed?THREE.UnsignedInt101111Type:THREE.HalfFloatType);if(target.texture.format!==fmt||target.texture.type!==typ){target.dispose();target.texture.format=fmt;target.texture.type=typ;}}return bind.call(this,target,...a);};
+   const bind=r.setRenderTarget;r.setRenderTarget=function(target,...a){if(baseline&&target&&target===R.composer?.renderTarget1){target.depthBuffer=true;const want=!!(R._composerPackedCapable&&R._composerWantPostTargetSrgb8),packed=!!R._composerUsesPackedTarget,fmt=want?THREE.RGBAFormat:(packed?THREE.RGBFormat:THREE.RGBAFormat),typ=want?THREE.UnsignedByteType:(packed?THREE.UnsignedInt101111Type:THREE.HalfFloatType);R._composerPostTargetSrgb8=want;if(target.texture.format!==fmt||target.texture.type!==typ){target.dispose();target.texture.format=fmt;target.texture.type=typ;}}return bind.call(this,target,...a);};
    const status=gl.checkFramebufferStatus.bind(gl);gl.checkFramebufferStatus=function(target){const bound=r.getRenderTarget();return rejectPacked&&bound?.width===1&&bound?.texture?.format===THREE.RGBFormat?gl.FRAMEBUFFER_UNSUPPORTED:status(target);};
    const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(45,width/height,.1,100);camera.position.set(0,0,5);
    const frontMat=new THREE.MeshBasicMaterial({color:0xf32b19}),backMat=new THREE.MeshBasicMaterial({color:0x1769ed}),frontGeo=new THREE.PlaneGeometry(1.4,1.4),backGeo=new THREE.PlaneGeometry(5,4),front=new THREE.Mesh(frontGeo,frontMat),back=new THREE.Mesh(backGeo,backMat);
@@ -57,12 +59,12 @@ try{
    const attachment=t=>{r.setRenderTarget(t);if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Incomplete framebuffer');return gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);};
    const depth=[attachment(p.R.composer.renderTarget1),attachment(p.R.composer.renderTarget2)];r.setRenderTarget(null);frameCount++;return {pixels,flags:p.flags(),depth};
   };
-  const compare=(a,b,label)=>{if(a.pixels.length!==b.pixels.length)throw Error(label+' pixel lengths');let nonblank=0;for(let i=0;i<a.pixels.length;i++){if(a.pixels[i]!==b.pixels[i])throw Error(label+' changed channel '+i);if(i%4!==3&&a.pixels[i]>24)nonblank++;}if(nonblank<100)throw Error(label+' blank frame');};
+  const compare=(a,b,label)=>{if(a.pixels.length!==b.pixels.length)throw Error(label+' pixel lengths');const allowSrgb8Lsb=engine==='webkit'&&a.flags.srgb8&&b.flags.srgb8&&a.flags.post!==b.flags.post;const maxChanged=allowSrgb8Lsb?Math.max(16,Math.floor(a.pixels.length*.0005)):0;let nonblank=0,changed=0,maxDiff=0,alphaDiff=0,first=null;for(let i=0;i<a.pixels.length;i++){const d=Math.abs(a.pixels[i]-b.pixels[i]);if(d){changed++;if(d>maxDiff)maxDiff=d;if(i%4===3)alphaDiff++;if(!first)first=[i,a.pixels[i],b.pixels[i]];}if(i%4!==3&&a.pixels[i]>24)nonblank++;}if(alphaDiff||maxDiff>(allowSrgb8Lsb?2:0)||changed>maxChanged)throw Error(label+' changed channel '+first[0]+' ('+first[1]+' vs '+first[2]+', changed='+changed+', maxDiff='+maxDiff+', alphaDiff='+alphaDiff+', a='+JSON.stringify(a.flags)+', b='+JSON.stringify(b.flags)+')');if(nonblank<100)throw Error(label+' blank frame');return {changedChannels:changed,maxDiff};};
   const mobileRoles=(a,b,label,gl)=>{
    const expectedPacked=!b.flags.active&&(G.env?.grade?.uLift??0)>=0;
    const expectedSrgb8=b.flags.fxaa;
    const expectedPostType=expectedSrgb8?THREE.UnsignedByteType:(expectedPacked?THREE.UnsignedInt101111Type:THREE.HalfFloatType);
-   if(!a.flags.canPack||!b.flags.canPack||a.flags.packed!==expectedPacked||b.flags.packed!==expectedPacked||b.flags.srgb8!==expectedSrgb8||b.flags.wantSrgb8!==expectedSrgb8||a.flags.postType!==expectedPostType||a.flags.live!==2||b.flags.live!==1||b.flags.post!==false||b.flags.scene!==true||b.depth[0]!==gl.NONE||b.depth[1]!==gl.RENDERBUFFER||a.depth[0]!==gl.RENDERBUFFER||a.depth[1]!==gl.RENDERBUFFER||b.flags.sceneType!==THREE.HalfFloatType||b.flags.postType!==expectedPostType)throw Error(label+' unexpected mobile precision/depth roles');
+   if(!a.flags.canPack||!b.flags.canPack||a.flags.packed!==expectedPacked||b.flags.packed!==expectedPacked||a.flags.srgb8!==expectedSrgb8||b.flags.srgb8!==expectedSrgb8||a.flags.wantSrgb8!==expectedSrgb8||b.flags.wantSrgb8!==expectedSrgb8||a.flags.postType!==expectedPostType||a.flags.live!==2||b.flags.live!==1||b.flags.post!==false||b.flags.scene!==true||b.depth[0]!==gl.NONE||b.depth[1]!==gl.RENDERBUFFER||a.depth[0]!==gl.RENDERBUFFER||a.depth[1]!==gl.RENDERBUFFER||b.flags.sceneType!==THREE.HalfFloatType||b.flags.postType!==expectedPostType)throw Error(label+' unexpected mobile precision/depth roles');
   };
   const digest=async pixels=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',pixels)),v=>v.toString(16).padStart(2,'0')).join('');
   for(const quality of ['low','medium','high']){
@@ -72,14 +74,14 @@ try{
     for(const [w,h,scale]of [[320,180,1],[180,320,.73],[640,360,1]]){
      width=w;height=h;pair.forEach(p=>p.R.setDynamicScale(scale));
      for(const effect of effects){
-      G.env.grade={uLift:0};pair.forEach(p=>prepare(p,effect));const a=capture(pair[0]),b=capture(pair[1]);compare(a,b,quality+'/'+w+'/'+effect);
+      G.env.grade={uLift:0};pair.forEach(p=>prepare(p,effect));const a=capture(pair[0]),b=capture(pair[1]);const diff=compare(a,b,quality+'/'+w+'/'+effect);
       mobileRoles(a,b,quality+'/'+w+'/'+effect,pair[1].gl);
-      rows.push({quality,width:w,height:h,scale,effect:effect||'idle',pixelHash:await digest(b.pixels),before:a.flags,after:b.flags,changedChannels:0,depthBefore:a.depth,depthAfter:b.depth});
+      rows.push({quality,width:w,height:h,scale,effect:effect||'idle',pixelHash:await digest(b.pixels),before:a.flags,after:b.flags,...diff,depthBefore:a.depth,depthAfter:b.depth});
      }
     }
     for(const effect of [null,'damage']){
-     pair.forEach(p=>{p.R.fxaa.enabled=false;prepare(p,effect);});const a=capture(pair[0]),b=capture(pair[1]);compare(a,b,'FXAA disabled '+effect);mobileRoles(a,b,'FXAA disabled '+effect,pair[1].gl);
-     rows.push({quality,fxaa:false,effect:effect||'idle',pixelHash:await digest(b.pixels),before:a.flags,after:b.flags,changedChannels:0});
+     pair.forEach(p=>{p.R.fxaa.enabled=false;prepare(p,effect);});const a=capture(pair[0]),b=capture(pair[1]);const diff=compare(a,b,'FXAA disabled '+effect);mobileRoles(a,b,'FXAA disabled '+effect,pair[1].gl);
+     rows.push({quality,fxaa:false,effect:effect||'idle',pixelHash:await digest(b.pixels),before:a.flags,after:b.flags,...diff});
     }
     pair.forEach(p=>p.R.fxaa.enabled=true);
     // Both HDR fallback and the return to packed mode recreate correct roles.
@@ -142,15 +144,15 @@ try{
     contextRecovery.push({quality,baseline,lossObserved:true,restorationObserved:true,matchPaused:true,leaveCalls:leaves,reloadRequired:true,drawsAfterLoss:0,liveTargetsAfterLoss:0});
    }finally{G.match=savedMatch;G.net=savedNet;p.R._contextRecoveryOverlay?.remove();p.dispose();}
    const fresh=make(quality,baseline);
-   try{prepare(fresh,null);const after=capture(fresh);compare(before,after,quality+' clean reconstruction after context loss');
+   try{prepare(fresh,null);const after=capture(fresh);const diff=compare(before,after,quality+' clean reconstruction after context loss');
     if(after.flags.live!==(baseline?2:1)||after.flags.post!==baseline||!after.flags.scene)throw Error('Clean renderer lost scene/post depth policy');
-    Object.assign(contextRecovery.at(-1),{cleanReconstructionChangedChannels:0,cleanDepth:after.depth,cleanFlags:after.flags});
+    Object.assign(contextRecovery.at(-1),{cleanReconstructionChangedChannels:diff.changedChannels,cleanReconstructionMaxDiff:diff.maxDiff,cleanDepth:after.depth,cleanFlags:after.flags});
    }finally{fresh.dispose();}
   }
   return {rows,lifecycle,contextRecovery,negativeControl,frameCount,disposedLiveRenderbuffers:0};
- },base);
+ },{base,engine});
  assert.deepEqual(errors,[]);assert.equal(result.rows.length,78);assert.equal(result.negativeControl,true);assert.equal(result.contextRecovery.length,6);
  if(sourceSha)verifyRuntimeBuild(site,root,sourceSha);
- const report={status:'passed',engine,browser:browser.version(),sourceSha,harnessSha256:hash(fs.readFileSync(new URL(import.meta.url))),contentHash:manifest.contentHash,revision:manifest.build.revision,scope:'Actual emitted Renderer and ScreenFX; baseline restores only the old post-depth flag before first WebGL binding. Exact completed RGBA pixel comparison and live renderbuffer/attachment counts. No physical-iPad GPU memory, RSS or FPS claim.',...result,artifacts:[...receipts].sort()};
+ const report={status:'passed',engine,browser:browser.version(),sourceSha,harnessSha256:hash(fs.readFileSync(new URL(import.meta.url))),contentHash:manifest.contentHash,revision:manifest.build.revision,scope:'Actual emitted Renderer and ScreenFX; baseline retains the old post-depth flag while synchronizing renderTarget1 color format with the candidate. Completed RGBA pixel comparison (exact on Chromium and non-sRGB8 targets; <=2 LSB RGB rounding tolerance on WebKit sRGB8 targets) and live renderbuffer/attachment counts. No physical-iPad GPU memory, RSS or FPS claim.',...result,artifacts:[...receipts].sort()};
  fs.mkdirSync(path.dirname(out),{recursive:true});fs.writeFileSync(out,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify({status:report.status,browser:report.browser,cases:report.rows.length,negativeControl:report.negativeControl,contentHash:report.contentHash}));
 }finally{await browser?.close();await new Promise(r=>server.close(r));}

@@ -18,7 +18,7 @@ function cloud(f, owner, { team = owner.team, x = 0, t = 1, dur = 8, ghost = fal
 function chargeActor(f) {
   const a = f.make('charger'); a._resolve = () => { a.grounded = true; }; a.special = a.specialCost(); return a;
 }
-function release(f, a) { a.intent.sub = true; f.tick(a); a.intent.sub = false; f.tick(a); }
+function release(f, a) { a.intent.sub = true; f.tick(a); a.intent.sub = false; f.tick(a, 13); }
 function driveBotStorm(f, p, a, brain, maxFrames = 120) {
   // Canonical policy owns neutral admission, aim convergence and safe release.
   // This is a bounded test horizon, not a Nintendo AI/frame specification.
@@ -173,4 +173,59 @@ test('30/60/120Hz render schedules give identical overlap damage and gauge-lock 
     if (expected) assert.deepEqual(rows, expected); else expected = rows;
     close(a.stormGaugeLock, 0); close(a.hp, 1000 - damageTenths(f.SPECIALS.storm.dps * STEP) * 480); p.clear();
   }
+});
+test('v11.3.0 parity: storm driftSpeed is 4.375, rain cadence follows rainNumReference (8/72), and cloud mesh scales with sp.radius/3.4', async () => {
+  const { installSubSpecialFidelity } = await import('../runtime/sub-special-fidelity.mjs');
+  const fs = await import('node:fs');
+  const profile = JSON.parse(fs.readFileSync(new URL('../profile.json', import.meta.url), 'utf8'));
+  const f = await fixture(), p = system(f), a = chargeActor(f);
+  installSubSpecialFidelity(f, profile);
+  assert.equal(profile.specials.storm.driftSpeed, 4.375, 'profile.json storm.driftSpeed pinned to 4.375');
+  assert.equal(f.SPECIALS.storm.driftSpeed, 4.375, 'SPECIALS.storm.driftSpeed pinned to retail 4.375');
+  assert.equal(f.SPECIALS.storm.rainNumReference, 72);
+  const c = cloud(f, a, { dur: 8 });
+  c.dir.set(1, 0, 0);
+  c.t = 1; // full size (s = 1)
+  c.rainT = 0;
+  let drops = 0;
+  f.G.physics.raycast = (_p, _d, _len, h) => { h.hit = true; h.point.set(0, 0, 0); h.normal.set(0, 1, 0); return h; };
+  f.G.paint.splat = () => { drops++; return 1; };
+  const startX = c.group.position.x;
+  // Step 1 second (60 ticks) at full size
+  for (let i = 0; i < 60; i++) p._updateClouds(STEP);
+  close(c.group.position.x - startX, 4.375, 'cloud drifts at 4.375 WU/s');
+  close(c.group.scale.x, f.SPECIALS.storm.radius / 3.4, '3D cloud mesh scales proportionally to sp.radius / 3.4');
+  // 72 drops over 8s = 9 drops/s (9 or 10 depending on boundary inclusion, vs ~22 at 0.045s)
+  assert.ok(drops >= 9 && drops <= 10, `expected 9-10 rain paint drops in 1s (8/72 cadence), got ${drops}`);
+  p.clear();
+});
+
+test('v11.3.0 parity: Ink Storm 13F throw startup delays release until frame 13 and cancels cleanly if splatted', async () => {
+  const f = await fixture(), p = system(f), a = chargeActor(f);
+  a._startSpecial();
+  a.intent.sub = true; f.tick(a);
+  a.intent.sub = false;
+  // Frames 1..12: still in startup, no bomb thrown
+  for (let i = 0; i < 12; i++) {
+    f.tick(a);
+    assert.equal(p.bombs.length, 0, `no bomb thrown on startup frame ${i + 1}`);
+    assert.equal(a.specialActive?.throwing, true);
+  }
+  // Frame 13: bomb thrown and enters throw phase
+  f.tick(a);
+  assert.equal(p.bombs.length, 1, 'bomb thrown on frame 13');
+  assert.equal(a.specialActive?.phase, 'throw');
+  p.clear();
+
+  // Splat cancellation during startup
+  const b = chargeActor(f);
+  b._startSpecial();
+  b.intent.sub = true; f.tick(b);
+  b.intent.sub = false;
+  f.tick(b, 6);
+  assert.equal(p.bombs.length, 0);
+  b.splat(null, 'weapon');
+  f.tick(b, 10);
+  assert.equal(p.bombs.length, 0, 'splat during 13F startup cancels throw cleanly');
+  p.clear();
 });

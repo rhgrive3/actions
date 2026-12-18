@@ -19,7 +19,7 @@ async function world(){
   a.weapon={...a.weapon,special:id,sub:'bomb'};a.special=a.specialCost();a.intent.sub=a.intent.fire=false;a._prevIntent={};a._startSpecial();
  }
  function tick(){G.time+=F;a.update(F);G.projectiles.update(F);}
- function release(){a.intent.sub=true;tick();a.intent.sub=false;tick();for(let i=0;i<30&&a.specialActive;i++)tick();}
+ function release(){a.intent.sub=true;tick();a.intent.sub=false;tick();for(let i=0;i<50&&a.specialActive;i++)tick();}
  return {f,G,a,start,tick,release};
 }
 

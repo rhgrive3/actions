@@ -723,7 +723,7 @@ test('Trizooka shared damage upgrades splash to direct, keeps victims/actions se
     e.hp=1000;e.pos.set(0,0,3);e._spawnBarrier=()=>{};e._finishFrame=()=>{};e._integrate=()=>{};
     return e;
   };
-  const first=victim(), second=victim(); api.G.actors=[a,first,second];
+  const first=victim(), second=victim(); second.pos.set(1.5,0,3); api.G.actors=[a,first,second];
   const globs=bornVolley(projectiles,a,trizookaSpecialWeapon());
   const at=first.pos.clone().add(new api.THREE.Vector3(0,.7,0));
   // Splash contacts from separate globs in the same action: 53 + 53 stays 53.

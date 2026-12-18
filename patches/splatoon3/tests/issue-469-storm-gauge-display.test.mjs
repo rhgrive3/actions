@@ -18,7 +18,7 @@ function chargeActor(f) {
   const a = f.make('charger'); a._resolve = () => { a.grounded = true; }; a.special = a.specialCost(); return a;
 }
 function release(f, a) {
-  a.intent.sub = true; f.tick(a); a.intent.sub = false; f.tick(a);
+  a.intent.sub = true; f.tick(a); a.intent.sub = false; f.tick(a, 13);
   assert.equal(a.stormGaugeLock||0,0,'canister release alone starts no cloud lock');
   f.G.projectiles._spawnCloud(f.G.projectiles.bombs.at(-1));
 }

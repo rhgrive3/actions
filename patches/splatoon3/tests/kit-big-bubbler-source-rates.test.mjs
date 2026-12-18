@@ -151,6 +151,8 @@ test('Bubbler contact applies exact attack phase, raw HP conversion and target r
   secondDeployer._startSpecial();
   const secondDome = bigBubblerDomes().find(value => value !== dome);
   assert.ok(secondDome, 'a second hostile Bubbler is present on the piercing beam path');
+  secondDome.ignited = true;
+  secondDome.radius = BIG_BUBBLER_RAW.maxRadius;
 
   const beamStart = new f.THREE.Vector3(dome.pos.x, 1.2, dome.pos.z - 10);
   const beamEnd = new f.THREE.Vector3(dome.pos.x, 1.2, secondDome.pos.z + 10);

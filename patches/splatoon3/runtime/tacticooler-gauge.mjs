@@ -68,7 +68,7 @@ export function preOperationGaugeState(actor) {
   return state.device?state.device.owner===actor&&!state.device.ghost&&!state.device.remote&&state.list.includes(state.device)?state:null:actor.specialActive===state.token?state:null;
 }
 export function startHeldSpecialGauge(actor,game,id) {
-  if(!actor||actor.remote||actor.alive===false||actor.specialActive?.id!==id||!['storm','tacticooler','waveBreaker','splattercolorScreen'].includes(id)||!Number.isFinite(game?.time)||rainmakerGaugeException(actor,game))return;
+  if(!actor||actor.remote||actor.alive===false||actor.specialActive?.id!==id||!['storm','tacticooler','waveBreaker','splattercolorScreen','tentaMissiles'].includes(id)||!Number.isFinite(game?.time)||rainmakerGaugeException(actor,game))return;
   const cost=actor.specialCost?.();
   if(!Number.isFinite(cost)||!(cost>0))return;
   actor.s3PreOperationGauge={id,game,match:game.match,cost,activationCost:cost,owner:actor.owner,life:preOperationLife(actor),token:actor.specialActive};
