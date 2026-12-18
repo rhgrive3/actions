@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { botPerceivedVel, botAimLeadOffset, botAimBeforePerceive, botAimAfterPerceive, REACQUIRE_HIDDEN_S } from '../runtime/bot-aim-humanize.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+import { applyChargerCombat } from '../runtime/bot-ai-charger.mjs';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const read = (rel) => fs.readFileSync(path.join(ROOT, 'inkwave-public', rel), 'utf8');
@@ -100,4 +101,31 @@ test('without reacquire no Math.random is drawn (Easy/Hard RNG streams unchanged
     botAimBeforePerceive(brain); brain.seeTimer = 1.2; botAimAfterPerceive(brain);
     assert.equal(draws, 0); assert.equal(brain.react, -1);
   } finally { Math.random = orig; }
+});
+
+test('R-PEN loaded round waits out the reaction and does not fire on a held press falling edge', () => {
+  const move = { x: 0, y: 0, z: 1, set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }, multiplyScalar(s) { this.x *= s; this.y *= s; this.z *= s; return this; } };
+  const G = { level: { groundHeight: () => 0 },
+    paint: { regionStats(x, y, z, r, team, out) { return Object.assign(out, { own: 0, enemy: 0, empty: 1, n: 1 }); } },
+    physics: { raycast(o, d, len, out) { out.hit = false; out.dist = 0; return out; } } };
+  const mk = (prevFire) => ({ id: 503, team: 0, alive: true, grounded: true, hp: 100, groundTeam: 0, pos: { x: 0, y: 0, z: 0 },
+    weapon: { id: 's3-charger-pencil', sourceMainActor: 'WeaponChargerPencil', rangeMax: 26.04 },
+    weaponRunner: { charging: false, charge: 0, cooldown: 0, catalogState: { rounds: 3, pending: false } },
+    intent: { fire: prevFire, squid: false }, _prevIntent: { fire: prevFire } });
+  const ctx = { dist: 8, range: 23.4, dx: 0, dz: 8, enemyVisible: true, aimed: true, off: 0, inkFrac: 0.8,
+    idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0 };
+  const brain = (react) => ({ react, strafeS: 0.5, aimYaw: 0, aimPitch: 0, seeTimer: 1.2,
+    diff: { reaction: 0.32, reacquire: 0.6 } });
+  // waiting: no new press
+  let a = mk(false); applyChargerCombat(brain(0.2), G, a, 1 / 60, move, ctx);
+  assert.equal(a.intent.fire, false);
+  // waiting with a press already held: keep holding (no falling edge)
+  a = mk(true); applyChargerCombat(brain(0.2), G, a, 1 / 60, move, ctx);
+  assert.equal(a.intent.fire, true);
+  // reaction over: presses as before
+  a = mk(false); applyChargerCombat(brain(0), G, a, 1 / 60, move, ctx);
+  assert.equal(a.intent.fire, true);
+  // no reacquire field (Easy/Hard): unchanged, presses even with react > 0
+  a = mk(false); const b = brain(0.2); b.diff = { reaction: 0.17 }; applyChargerCombat(b, G, a, 1 / 60, move, ctx);
+  assert.equal(a.intent.fire, true);
 });

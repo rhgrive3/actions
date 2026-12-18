@@ -117,7 +117,15 @@ async function runTask(task) {
   const shots = [];          // ticks of Bot main-weapon volleys
   let dmgLog = [];           // [tick, dmg]
   // only shots at the target (the Bot is fighting it), not painting shots
-  f.on('weapon:fire', (ev) => { if (ev.actor === bot && brain.target === tgt && brain.mode === 'fight' && shots[shots.length - 1] !== tick) shots.push(tick); });
+  // Weapons spawn their projectiles before emitting weapon:fire, so this tick's Bot projectiles wait
+  // in `pendingProj` and are tied to the shot when the event arrives.
+  let pendingProj = [], pendingTick = -1;
+  f.on('weapon:fire', (ev) => {
+    if (ev.actor !== bot || brain.target !== tgt || brain.mode !== 'fight') return;
+    if (shots[shots.length - 1] !== tick) shots.push(tick);
+    if (pendingTick === tick) for (const p of pendingProj) projShot.set(p, tick);
+    pendingProj = [];
+  });
   // projectile -> shot attribution (as in bot-duel-1v1): a shot hits when one of its projectiles damages the target
   const projShot = new WeakMap();
   let stepping = null;
@@ -125,7 +133,10 @@ async function runTask(task) {
   const origPush = G.projectiles._push;
   G.projectiles._push = function (p) {
     const r = origPush.call(this, p);
-    if (p.owner === bot && shots.length && tick - shots[shots.length - 1] <= 1) projShot.set(p, shots[shots.length - 1]);
+    if (p.owner === bot) {
+      if (shots.length && shots[shots.length - 1] === tick) projShot.set(p, tick); // spawned after this tick's event
+      else { if (pendingTick !== tick) { pendingProj = []; pendingTick = tick; } pendingProj.push(p); }
+    }
     return r;
   };
   const origStep = G.projectiles._step;

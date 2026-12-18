@@ -2231,7 +2231,13 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     if (pencilVisible && inThreatRange) {
       const tightTol = Math.max(0.045, Math.atan2(0.55, Math.max(dist, 2.0)));
       const cdReady = (wr.cooldown || 0) <= 1e-6;
-      if (cdReady && (aimed || off <= tightTol * 1.8) && readyPress(actor)) {
+      // Normal difficulty: a loaded round also waits out the reaction to a (re)sighted target; a press
+      // already held is kept held so its falling edge does not fire the round early (bot-aim-humanize.mjs).
+      const reactHold = botHoldForReaction(brain);
+      if (reactHold && actor._prevIntent?.fire && !brain._pencilCombatDischarged) {
+        it.fire = true;
+        it.squid = false;
+      } else if (cdReady && (aimed || off <= tightTol * 1.8) && !reactHold && readyPress(actor)) {
         it.fire = true;
         it.squid = false;
         brain._pencilCombatHoldT = 0;
