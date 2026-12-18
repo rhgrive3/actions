@@ -256,8 +256,10 @@ async function setupNavigation({ panel, FakeNode }, touch) {
       this._modalPrev = this._focus;
       this._modal = Object.assign(node('iw-modal'), { connected: true });
       const body = node('iw-modal__btns');
-      body.append(this._btn({ id: 'modal-0', accept: buttons[0].accept }));
+      const done = this._btn({ id: 'modal-0', accept: buttons[0].accept });
+      body.append(done);
       this._modal.append(body);
+      this._setFocus(done, { snap: true });
     }
     _closeModal() { this._modal.connected = false; this._modal = null; this._setFocus(this._modalPrev); }
     _scr_setup() {
@@ -306,9 +308,9 @@ test('mobile Battle settings skips collapsed controls and never navigates to the
   const open = () => {
     focus('match-options'); menus._nav('accept');
     assert.ok(menus._modal);
-    menus._nav('down'); assert.equal(id(), 'difficulty');
-    menus._nav('down'); assert.equal(id(), 'length');
-    menus._nav('down'); assert.equal(id(), 'cm-head');
+    assert.equal(id(), 'modal-0', 'touch opens with the native Done button selected');
+    menus._nav('down'); assert.equal(id(), 'modal-0');
+    menus._nav('up'); assert.equal(id(), 'cm-head');
   };
   open();
   menus._nav('down'); assert.equal(id(), 'modal-0');
