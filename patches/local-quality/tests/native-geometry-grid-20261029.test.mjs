@@ -1,12 +1,12 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import {consumeNativeWork,consumeNativeWorkAsync} from '../../native-stages/runtime/native-work.mjs';
-import {prepareNativeZFightingPlan} from '../../native-stages/runtime/native-zfighting.mjs';
+import {prepareNativeZFightingPlan,prepareNativeZFightingPlanSteps} from '../../native-stages/runtime/native-zfighting.mjs';
 const frozen=JSON.parse(fs.readFileSync(new URL('./fixtures/queue-world-native-extra-before-20261029.json',import.meta.url)));
 const raw=p=>fs.readFileSync(new URL('../../../'+p,import.meta.url),'utf8');
 // The overlay builder reads static detail plane groups through enableNativePaintDetail.planes.
 const detailStub=()=>null;
-const compile=(s,names)=>new Function('THREE','Level','consumeNativeWork','consumeNativeWorkAsync','enableNativePaintDetail','prepareNativeZFightingPlan',s.replace(/^import .*;$/gm,'').replaceAll('export ','')+'\nreturn {'+names+'};')(THREE,class{},consumeNativeWork,consumeNativeWorkAsync,detailStub,prepareNativeZFightingPlan);
+const compile=(s,names)=>new Function('THREE','Level','consumeNativeWork','consumeNativeWorkAsync','enableNativePaintDetail','prepareNativeZFightingPlan','prepareNativeZFightingPlanSteps',s.replace(/^import .*;$/gm,'').replaceAll('export ','')+'\nreturn {'+names+'};')(THREE,class{},consumeNativeWork,consumeNativeWorkAsync,detailStub,prepareNativeZFightingPlan,prepareNativeZFightingPlanSteps);
 const render='patches/native-stages/runtime/native-render.mjs',level='patches/native-stages/runtime/native-level.mjs';
 const renderPair=[frozen[render],raw(render)].map(s=>compile(s,'nativeInkGeometry,nativeDisplay'));
 const bytes=a=>Buffer.from(a.buffer,a.byteOffset,a.byteLength);
