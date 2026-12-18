@@ -219,6 +219,19 @@ function worldFixture() {
   const G={projectiles:task('projectiles',.3),env:task('environment',.4),
     fx:task('fx',.5),paint:{flush(dt){order.push(['paint',dt]);now+=2;}}};
   const gl=fakeWebGL();gl.setReady(true);
+  let rt = null;
+  Object.assign(gl.renderer, { render() {}, getRenderTarget: () => rt });
+  function bindAtlas(paint) {
+    paint.scene = {}; paint.rt = {}; paint.renderer = gl.renderer;
+    paint._submitAtlas = () => {
+      rt = paint.rt;
+      try { gl.renderer.render(paint.scene); } finally { rt = null; }
+    };
+  }
+  bindAtlas(G.paint);
+  G.paint._drawQuads = G.paint._submitAtlas;
+  const flush = G.paint.flush;
+  G.paint.flush = function (...args) { flush.apply(this, args); this._drawQuads(); };
   const game={
     _frame(dt) {
       this.match.update(dt);G.projectiles.update(dt);G.paint.flush(dt);
@@ -235,15 +248,17 @@ function worldFixture() {
     },
   };
   const env={__G:G};
-  return {game,env,gl,order,now:()=>now,tick(ms){now+=ms;}};
+  return {game,env,gl,order,bindAtlas,now:()=>now,tick(ms){now+=ms;}};
 }
 test('native Game._frame runs in identical order with stage timing enabled and restores methods',()=>{
   const a=worldFixture(),b=worldFixture();
   const oldFrame=b.game._frame,oldRender=b.game.R.render,oldPaint=b.env.__G.paint.flush;
   const tracer=installHitchTracer(b.game,{env:b.env,now:b.now,gpuEvery:1});
-  a.game._frame(.016);b.game._frame(.016);
+  a.game._frame(.016);
+  const frameStart = b.now();
+  b.game._frame(.016);
   assert.deepEqual(b.order,a.order);
-  tracer.record(b.now(),b.now()-10,{frameRateHz:60,phase:'practice',scale:1});
+  tracer.record(frameStart,b.now()-frameStart,{frameRateHz:60,phase:'practice',scale:1});
   const result=tracer.snapshot();
   assert.equal(result.capturedFrames,1);
   assert.equal(result.gpu,'sampling');
@@ -253,8 +268,8 @@ test('native Game._frame runs in identical order with stage timing enabled and r
   assert.ok(result.latest.stages.paint>=2);
   assert.ok(result.latest.stages.render>=7);
   assert.equal(result.latest.gpuCommandsMs,9);
-  assert.equal(result.latest.gpuPaintCommandsMs,9,'paint GPU query is sampled separately');
-  assert.equal(result.gpuPaintSamples,1);
+  assert.equal(result.latest.gpuPaintCommandsMs,null,'whole-frame measurement leaves paint unmeasured');
+  assert.equal(result.gpuPaintSamples,0);
   assert.match(result.latest.cause,/CPU/);
   const text=tracer.report();
   assert.match(text,/"source": "local debug capture, no upload"/);
@@ -468,15 +483,15 @@ test('native profiler drops retired world and actor hooks after a stage switch w
 test('deferred GPU results backfill a stopped capture even after its frames leave the HUD ring',()=>{
  const f=worldFixture();
  f.gl.setReady(false);
- const tracer=installHitchTracer(f.game,{env:f.env,now:f.now,maxFrames:30,gpuEvery:1});
+ const tracer=installHitchTracer(f.game,{env:f.env,now:f.now,maxFrames:30,gpuEvery:1,gpuMode:'pass-rotate'});
  try {
   tracer.startCapture();
-  for(let i=0;i<60;i++){
+  for(let i=0;i<100;i++){
    f.game._frame(1/60);
    tracer.record(f.now(),4,{frameRateHz:60,phase:'practice',scale:1});
   }
   const before=JSON.parse(tracer.captureReport());
-  assert.equal(before.recordedFrames,60);
+  assert.equal(before.recordedFrames,100);
   assert.equal(before.frames[0].gpuCommandsMs,null);
   assert.equal(before.frames[0].gpuPaintCommandsMs,null);
   assert.equal(tracer.snapshot().gpuMaxMs,null,
@@ -487,7 +502,9 @@ test('deferred GPU results backfill a stopped capture even after its frames leav
   const after=JSON.parse(tracer.captureReport());
   assert.equal(after.status,'stopped');
   assert.equal(after.frames[0].gpuCommandsMs,9);
-  assert.equal(after.frames[0].gpuPaintCommandsMs,9);
+  assert.equal(after.frames[0].gpuPaintCommandsMs,null);
+  assert.equal(after.frames[1].gpuPaintCommandsMs,9);
+  assert.equal(after.frames[1].gpuCommandsMs,null);
   assert.equal(after.frames[0].stages.render,originalCPU,
     'CPU measurements remain frozen at record time');
   assert.equal(tracer.snapshot().gpuMaxMs,null,
@@ -514,14 +531,15 @@ test('GPU capture byte limit holds after deferred timer values replace nulls',()
  } finally { tracer.dispose(); }
 });
 
-test('Tier 0.1: paint GPU timer binds to _drawQuads, accumulates per-frame queries, and prevents nested TIME_ELAPSED_EXT', () => {
+test('Tier 0.1: rotate paint slot times one _drawQuads call, with no query nesting', () => {
   const f = worldFixture();
   const G = f.env.__G;
   let drawCalls = 0;
   G.paint = {
     flush() { f.order.push(['paint']); f.tick(1); },
-    _drawQuads() { drawCalls++; f.tick(0.5); },
+    _drawQuads() { drawCalls++; this._submitAtlas(); f.tick(0.5); },
   };
+  f.bindAtlas(G.paint);
   let nestedDuringRender = false;
   f.game.R.render = () => {
     if (nestedDuringRender) G.paint._drawQuads();
@@ -535,40 +553,37 @@ test('Tier 0.1: paint GPU timer binds to _drawQuads, accumulates per-frame queri
     this.R.render();
   };
   f.gl.setReady(false);
-  const tracer = installHitchTracer(f.game, { env: f.env, now: f.now, gpuEvery: 1 });
+  const tracer = installHitchTracer(f.game, { env: f.env, now: f.now, gpuEvery: 1, gpuMode: 'pass-rotate' });
   try {
     tracer.startCapture();
+    // Slot one: whole render, including a paint call nested inside it.
+    nestedDuringRender = true;
     f.game._frame(1 / 60);
     tracer.record(f.now(), 10, { frameRateHz: 60, phase: 'battle', scale: 1 });
-    assert.equal(drawCalls, 3);
-    // Verify no overlapping beginQuery without an intervening endQuery
+    assert.equal(drawCalls, 4);
+    assert.equal(f.gl.events.filter(e => e[0] === 'begin').length, 1);
+    // Slot two: only the first _drawQuads, even with later repeated calls.
+    f.gl.events.length = 0;
+    f.game._frame(1 / 60);
+    tracer.record(f.now(), 10, { frameRateHz: 60, phase: 'battle', scale: 1 });
+    assert.equal(drawCalls, 8);
     let open = 0;
     for (const ev of f.gl.events) {
       if (ev[0] === 'begin') open++;
       if (ev[0] === 'end') open--;
       assert.ok(open >= 0 && open <= 1, 'TIME_ELAPSED_EXT queries must never overlap');
     }
+    assert.equal(open, 0);
+    assert.equal(f.gl.events.filter(e => e[0] === 'begin').length, 1);
     f.gl.setReady(true);
     const snap = tracer.snapshot();
-    assert.equal(snap.latest.gpuPaintCommandsMs, 27, '3 _drawQuads queries accumulate to 27ms in one frame');
-    assert.equal(snap.gpuPaintSamples, 1, 'gpuPaintSamples counts per frame, not per query');
-    assert.equal(snap.latest.gpuCommandsMs, 9);
+    assert.equal(snap.latest.gpuPaintCommandsMs, 9);
+    assert.equal(snap.gpuPaintSamples, 1);
+    assert.equal(snap.latest.gpuCommandsMs, null);
     const cap = JSON.parse(tracer.captureReport());
-    assert.equal(cap.frames[0].gpuPaintCommandsMs, 27, 'capture report accumulates deferred paint GPU queries');
-
-    // Now trigger _drawQuads INSIDE render() while gpuTimer is active: must not nest beginQuery
-    nestedDuringRender = true;
-    f.gl.events.length = 0;
-    f.game._frame(1 / 60);
-    tracer.record(f.now(), 10, { frameRateHz: 60, phase: 'battle', scale: 1 });
-    open = 0;
-    for (const ev of f.gl.events) {
-      if (ev[0] === 'begin') open++;
-      if (ev[0] === 'end') open--;
-      assert.ok(open >= 0 && open <= 1, 'nested _drawQuads inside render must not overlap TIME_ELAPSED_EXT');
-    }
-    // 3 outside-render _drawQuads + 1 render = 4 queries (the 4th _drawQuads inside render was skipped)
-    assert.equal(f.gl.events.filter(e => e[0] === 'begin').length, 4);
+    assert.equal(cap.frames[0].gpuCommandsMs, 9);
+    assert.equal(cap.frames[0].gpuPaintCommandsMs, null);
+    assert.equal(cap.frames[1].gpuPaintCommandsMs, 9, 'capture backfills the exact deferred paint sample');
   } finally {
     tracer.dispose();
   }
@@ -584,14 +599,13 @@ test('Tier 0.1/0.2: createGpuRenderTimer exposes active getter, frame-ID cadence
     assert.equal(t.begin(frameId), false);
     assert.equal(t.active, false);
   }
-  // Frame 7: sampled; multiple calls in frame 7 all start queries (when sequential)
+  // Frame 7: sampled once, including sequential calls
   assert.equal(t.begin(7), true);
   assert.equal(t.active, true);
   assert.equal(t.begin(7), false, 'cannot nest begin while already active');
   t.end();
   assert.equal(t.active, false);
-  assert.equal(t.begin(7), true, 'second query in the same sampled frame is allowed');
-  t.end();
+  assert.equal(t.begin(7), false, 'the one-frame query budget is spent even after end');
   // Frame 8: not sampled
   assert.equal(t.begin(8), false);
   t.dispose();
@@ -771,6 +785,176 @@ test('Tier 0.4: profiler wrapping preserves canonical fast paths on native and l
     assert.equal(legacyLevel.queryFaceBlock(0, []), null, 'real override on level.queryBlocks is NOT treated as canonical');
     assert.equal(legacyLevel.queryGroundColumns(0, 0, 0.35, [[1, 0]], []), null);
     assert.equal(legacyLevel.queryClearanceBlocks(0, 0, 0.4, []), null);
+  } finally {
+    tracer.dispose();
+  }
+});
+
+test('Wave 2: createGpuRenderTimer tracks stats counters and context-lost recovery', () => {
+  const f = fakeWebGL();
+  const t = createGpuRenderTimer(f.renderer, { every: 1, maxPending: 2 });
+  assert.equal(t.begin(1), true);
+  assert.equal(t.begin(1), false); // droppedActive
+  t.end();
+  assert.equal(t.begin(2), true);
+  t.end();
+  assert.equal(t.begin(3), false); // droppedPending (maxPending=2)
+  let st = t.stats();
+  assert.equal(st.targetFrames, 3);
+  assert.equal(st.submitted, 2);
+  assert.equal(st.settled, 0);
+  assert.equal(st.droppedActive, 1);
+  assert.equal(st.droppedPending, 1);
+  assert.equal(st.pending, 2);
+
+  f.setDisjoint(true);
+  assert.deepEqual(t.poll(), []);
+  st = t.stats();
+  assert.equal(st.status, 'disjoint');
+  assert.equal(st.disjoint, 2);
+  assert.equal(st.pending, 0);
+
+  f.setDisjoint(false);
+  f.setReady(true);
+  assert.equal(t.begin(4), true);
+  t.end();
+  assert.deepEqual(t.poll(), [{ id: 4, ms: 9 }]);
+  assert.equal(t.stats().settled, 1);
+
+  t.markContextLost();
+  assert.equal(t.status, 'context-lost');
+  assert.equal(t.stats().status, 'context-lost');
+  assert.equal(t.begin(5), false);
+  t.dispose();
+});
+
+test('Wave 2: webglcontextlost marks timers context-lost and webglcontextrestored recovers sampling', () => {
+  const f = worldFixture();
+  const listeners = new Map();
+  f.game.R.renderer.domElement = {
+    width: 800, height: 600,
+    addEventListener(type, fn) { listeners.set(type, [...(listeners.get(type) || []), fn]); },
+    removeEventListener(type, fn) { listeners.set(type, (listeners.get(type) || []).filter(x => x !== fn)); },
+  };
+  const tracer = installHitchTracer(f.game, { env: f.env, now: f.now, gpuEvery: 1 });
+  try {
+    let s = f.now(); f.game._frame(1 / 60); tracer.record(s, f.now() - s, { frameRateHz: 60 });
+    assert.equal(tracer.snapshot().gpu, 'sampling');
+    assert.equal(tracer.snapshot().latest.gpuCommandsMs, 9);
+
+    for (const fn of listeners.get('webglcontextlost') || []) fn();
+    assert.equal(tracer.snapshot().gpu, 'context-lost');
+    assert.equal(tracer.snapshot().gpuStats.scene.status, 'context-lost');
+    s = f.now(); f.game._frame(1 / 60); tracer.record(s, f.now() - s, { frameRateHz: 60 });
+    assert.equal(tracer.snapshot().latest.gpuCommandsMs, null, 'context-lost never records 0ms');
+
+    for (const fn of listeners.get('webglcontextrestored') || []) fn();
+    s = f.now(); f.game._frame(1 / 60); tracer.record(s, f.now() - s, { frameRateHz: 60 });
+    assert.equal(tracer.snapshot().gpu, 'sampling', 'GPU timer recovers after webglcontextrestored');
+    assert.equal(tracer.snapshot().latest.gpuCommandsMs, 9);
+  } finally {
+    tracer.dispose();
+  }
+});
+
+test('Wave 2: delayed GPU and longtask settlement never overwrite instrumentation timing mismatch', () => {
+  const f = worldFixture();
+  f.gl.setReady(false);
+  let ltCb = null;
+  class LT {
+    static supportedEntryTypes = ['longtask'];
+    constructor(fn) { ltCb = fn; }
+    observe() {}
+    disconnect() {}
+  }
+  f.env.PerformanceObserver = LT;
+  const tracer = installHitchTracer(f.game, { env: f.env, now: f.now, gpuEvery: 1 });
+  try {
+    const start = f.now();
+    f.game._frame(1 / 60);
+    // Report contradictory workMs (1ms vs ~15.8ms measured)
+    tracer.record(start, 1, { frameRateHz: 60 });
+    assert.equal(tracer.snapshot().latest.cause, 'instrumentation timing mismatch');
+
+    // Now settle GPU query and fire async longtask callback
+    f.gl.setReady(true);
+    tracer.pollGpu();
+    ltCb({ getEntries: () => [{ startTime: start, duration: 80 }] });
+    const latest = tracer.snapshot().latest;
+    assert.equal(latest.gpuCommandsMs, 9);
+    assert.equal(latest.longTaskMs, 80);
+    assert.equal(latest.cause, 'instrumentation timing mismatch', 'delayed settlement must not clobber timing mismatch');
+  } finally {
+    tracer.dispose();
+  }
+});
+
+test('Wave 2: hitches align to 240-frame window, exclude event-only frames, and longTasks is null when unsupported', () => {
+  const f = worldFixture();
+  // No PerformanceObserver -> unsupported
+  const tracer = installHitchTracer(f.game, { env: f.env, now: f.now, maxFrames: 300, gpuEvery: 7 });
+  try {
+    // 1 baseline frame + 50 hitch frames (> 40 old cap) + 5 within-budget event-only frames
+    { const s0 = f.now(); f.game._frame(1 / 60); tracer.record(s0, f.now() - s0, { frameRateHz: 60 }); }
+    for (let i = 0; i < 50; i++) {
+      f.tick(50);
+      const s = f.now();
+      f.game._frame(1 / 60);
+      tracer.record(s, f.now() - s, { frameRateHz: 60 });
+    }
+    for (let i = 0; i < 5; i++) {
+      f.tick(1);
+      f.game.R.setDynamicScale(i % 2 === 0 ? 0.75 : 1);
+      const s = f.now();
+      f.game._frame(1 / 60);
+      tracer.record(s, 5, { frameRateHz: 60 }); // within budget, has event
+    }
+    const snap = tracer.snapshot();
+    assert.equal(snap.longTaskObserver, 'unsupported');
+    assert.equal(snap.longTaskCount, null, 'unsupported longtask observer reports null, never 0');
+    assert.equal(snap.latest.longTaskMs, null);
+    assert.equal(snap.hitchWindowFrames, 56);
+    assert.equal(snap.hitchCount, 50, 'hitches are not capped at 40 and exclude event-only frames');
+    assert.equal(snap.eventFrameCount, 5, 'event-only frames are tracked separately');
+    assert.equal(snap.recentHitches.length, 12);
+  } finally {
+    tracer.dispose();
+  }
+});
+
+test('Pass-rotate retains top-level cadence and keeps pass/paint results out of whole-frame GPU statistics', () => {
+  const f = worldFixture();
+  let drawPaint = false;
+  f.env.__G.paint._drawQuads = () => { if (drawPaint) { f.env.__G.paint._submitAtlas(); f.tick(0.5); } };
+  const passA = { enabled: true, name: 'PassA', render() {} };
+  f.game.R.renderPass = passA;
+  f.game.R.composer = { passes: [passA], render() { passA.render(); } };
+  f.game.R.render = () => { f.game.R.composer.render(); f.tick(3); };
+  f.game._frame = function () {
+    if (drawPaint) f.env.__G.paint._drawQuads();
+    this.R.render();
+  };
+  const tracer = installHitchTracer(f.game, { env: f.env, now: f.now, gpuEvery: 2, gpuMode: 'pass-rotate' });
+  try {
+    tracer.startCapture();
+    // Every odd frame is unsampled. Even frames rotate whole, paint, scene.
+    for (let i = 1; i <= 6; i++) {
+      drawPaint = (i % 2 === 0); // paint only happens on even frames
+      const s = f.now();
+      f.game._frame(1 / 60);
+      tracer.record(s, f.now() - s, { frameRateHz: 60 });
+    }
+    const cap = JSON.parse(tracer.captureReport());
+    assert.equal(cap.frames[1].id, 2);
+    assert.equal(cap.frames[1].gpuCommandsMs, 9, 'frame 2 whole-frame slot populates gpuCommandsMs');
+    assert.equal(cap.frames[1].gpuPaintCommandsMs, null);
+    assert.equal(cap.frames[3].id, 4);
+    assert.equal(cap.frames[3].gpuCommandsMs, null);
+    assert.equal(cap.frames[3].gpuPaintCommandsMs, 9, 'paint slot keeps even-frame cadence');
+    assert.equal(cap.frames[5].gpuCommandsMs, null, 'individual pass does not pollute whole-frame timings');
+    assert.equal(cap.frames[5].gpuPasses.scene, 9);
+    assert.equal(cap.frames[5].gpuPaintCommandsMs, null);
+    assert.ok(!f.gl.events.some(e => e[0] === 'finish' || e[0] === 'readPixels'));
   } finally {
     tracer.dispose();
   }

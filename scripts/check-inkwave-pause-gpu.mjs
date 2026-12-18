@@ -6,7 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
-import {verifyPauseBaselineProvenance,observePausedRafFrames,verifyPausedRafFrames} from './lib/inkwave-pause-baseline-contract.mjs';
+import {verifyPauseBaselineProvenance,observePausedRafFrames,verifyPausedRafFrames,verifyTouchPausedDrawBudget} from './lib/inkwave-pause-baseline-contract.mjs';
 const option = name => process.argv[process.argv.indexOf(name) + 1];
 const site = fs.realpathSync(option('--site')), output = path.resolve(option('--evidence-dir'));
 const baseline = process.argv.includes('--baseline');
@@ -46,10 +46,12 @@ try {
       await new Promise(resolve=>setTimeout(resolve,250));
     }
     console.log(spec.name + ': range booted');
+    const touchSuspended = !baseline && spec.touch;
     const row = await page.evaluate(async () => {
       const G=window.__G,g=G.game;
       g.debug.freeze();
       G.match.local.ink=50; g.hud._tank.wobble=1; g._frame(1/60);
+      const hasTargets=!!(g.R.composer?.renderTarget1 && g.R.composer?.renderTarget2);
       // Freeze CSS at its natural phase; no animation disabling/seeking fixture.
       const roots = [g.hud.el,g.hud.overLayer];
       const hudAnimations=()=>document.getAnimations().filter(a=>roots.some(root=>root===a.effect?.target||root.contains(a.effect?.target)));
@@ -88,6 +90,9 @@ try {
       }
       pause.glProbe={lit,brightness,error:gl.getError()};
       pause.retained=!!g.R._pauseSnapshot;
+      pause.touch=!!g.mobile?.touch;
+      pause.hadLiveComposerTargets=hasTargets;
+      pause.composerTargetsReleased=g.R.composer?.renderTarget1===null&&g.R.composer?.renderTarget2===null;
       return pause;
     });
     console.log(spec.name+': measured '+JSON.stringify(row));
@@ -107,20 +112,19 @@ try {
       assert.ok(row.animations.every(a=>a.playState==='paused'));
       assert.equal(row.preservedEntryPhases,true);
       assert.equal(row.unchangedAnimationTimes,true);
+    } else if (touchSuspended) {
+      assert.equal(row.touch,true,'phone fixture must exercise the real touch policy');
+      assert.equal(row.hadLiveComposerTargets,true,'exercise actual target retirement, not an already-empty composer');
+      verifyTouchPausedDrawBudget(row);
+      assert.equal(row.glProbe.lit,0,'touch pause leaves the cleared GL buffer unrendered');
+      assert.equal(row.glProbe.brightness,0,'touch pause cleared GL buffer stays black');
+      assert.deepEqual(row.counts,{world:0,hud:0,minimap:0,tank:0,presents:0,captures:0});
+      assert.ok(row.animations.every(a=>a.playState==='paused'));
+      assert.equal(row.preservedEntryPhases,true);assert.equal(row.unchangedAnimationTimes,true);
     } else {
-      if(spec.touch) {
-        // Touch devices intentionally suspend world rendering on offline pause
-        // without allocating a full-res pause snapshot (#2174) to prevent
-        // iPadOS/iOS WebGL context loss.
-        assert.deepEqual(row.counts,{world:0,hud:0,minimap:0,tank:0,presents:0,captures:0});
-        assert.equal(row.retained,false,'touch pause suspends world rendering without retaining a GPU pause texture');
-        assert.equal(row.glProbe.lit,0,'touch pause leaves the cleared GL buffer unrendered');
-        assert.equal(row.glProbe.brightness,0,'touch pause cleared GL buffer stays black');
-      } else {
-        assert.deepEqual(row.counts,{world:0,hud:0,minimap:0,tank:0,presents:120,captures:0});
-        assert.equal(row.retained,true,'paused backdrop keeps its last finished frame in GPU memory');
-        assert.ok(row.glProbe.lit>=3 && row.glProbe.brightness>120,'the paused stage GL buffer must stay visible, not black');
-      }
+      assert.deepEqual(row.counts,{world:0,hud:0,minimap:0,tank:0,presents:120,captures:0});
+      assert.equal(row.retained,true,'paused backdrop keeps its last finished frame in GPU memory');
+      assert.ok(row.glProbe.lit>=3 && row.glProbe.brightness>120,'the paused stage GL buffer must stay visible, not black');
       assert.ok(row.animations.every(a=>a.playState==='paused'));
       assert.equal(row.preservedEntryPhases,true);assert.equal(row.unchangedAnimationTimes,true);
     }
@@ -128,11 +132,12 @@ try {
     try { rafObservation=await page.evaluate(observePausedRafFrames); }
     catch(error) { rafObservation={status:'failed',error:String(error?.stack||error),frames:[],scope:'browser/context terminated before observation receipt returned'}; }
     fs.writeFileSync(path.join(output,spec.name+'-raf-observation.json'),JSON.stringify(rafObservation,null,2)+'\n');
-    verifyPausedRafFrames(rafObservation,{baseline,touchSuspended:!baseline&&spec.touch});
+    verifyPausedRafFrames(rafObservation,{baseline,touchSuspended});
     await page.screenshot({path:path.join(output,spec.name+'-pause.png'),timeout:120000});
-    const lifecycle=await page.evaluate(()=>{const g=__G.game;g._setSettings({bloom:!g.settings.bloom});g._frame(1/60);const paused=g.hud._worldPaused;g.resume();g._frame(1/60);return {pausedBeforeResume:paused===true,resumed:!g.match.paused&&!g.hud._worldPaused,snapshotReleased:!g.R._pauseSnapshot,animationsRunning:document.getAnimations().some(a=>g.hud.el.contains(a.effect?.target)&&a.playState==='running')};});
+    const lifecycle=await page.evaluate(()=>{const g=__G.game;g._setSettings({bloom:!g.settings.bloom});g._frame(1/60);const paused=g.hud._worldPaused;g.resume();g._frame(1/60);return {pausedBeforeResume:paused===true,resumed:!g.match.paused&&!g.hud._worldPaused,snapshotReleased:!g.R._pauseSnapshot,composerTargetsRestored:!!(g.R.composer?.renderTarget1&&g.R.composer?.renderTarget2),animationsRunning:document.getAnimations().some(a=>g.hud.el.contains(a.effect?.target)&&a.playState==='running')};});
     assert.equal(lifecycle.resumed,true);assert.equal(lifecycle.animationsRunning,true);
     if(!baseline){assert.equal(lifecycle.pausedBeforeResume,true);assert.equal(lifecycle.snapshotReleased,true);}
+    if(touchSuspended)assert.equal(lifecycle.composerTargetsRestored,true,'touch world resumes with live composer targets');
     assert.deepEqual(errors,[]);
     result.runs.push({...spec,...row,rafObservation,lifecycle,errors});
     fs.writeFileSync(path.join(output,'pause-gpu.json'),JSON.stringify(result,null,2)+'\n');

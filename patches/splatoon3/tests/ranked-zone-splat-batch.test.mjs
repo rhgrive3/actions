@@ -33,11 +33,27 @@ for(const id of ['tidewater','kelpline','cargo','scorch'])test(id+' direct-face 
  const old=capture(id,false),next=capture(id,true);assert(next.wire.length>50);assert(old.hashReads>0,'before-face-optimization control must traverse hash buckets');assert.equal(next.hashReads,0,'production direct-face path performs zero broadphase hash reads');
  const reads=[old.hashReads,next.hashReads];delete old.hashReads;delete next.hashReads;assert.deepEqual(next,old);console.log(id+' hash cell reads '+reads.join(' -> '));
 });
-test('direct-face owner keeps custom query and repeated within-block face semantics',()=>{
- const {level,paint,world}=setup('tidewater',true),face=world._zoneCells[0][0].face,center=world._zoneCells[0][0].center,opts={seed:7,kind:'blast',instant:true,face:face.id};
- let calls=0;const query=level.queryBlocks;level.queryBlocks=function(...args){calls++;return query.apply(this,args)};paint.splat(center,.2,0,opts);assert(calls>0);level.queryBlocks=query;
- const block=level.blocks[face.block];block.faces[(block.faces.indexOf(face.id)+1)%6]=face.id;calls=0;const owner=paint._cpuSplat;paint._cpuSplat=function(...args){calls++;return owner.apply(this,args)};paint.splat(center,.2,0,opts);assert.equal(calls,2,'the source face loop retains duplicate processing within its owning block');
+test('direct-face owner falls back to the custom query',()=>{
+ const {level,paint,world}=setup('tidewater',true),{face,center}=world._zoneCells[0][0];
+ let calls=0;const query=level.queryBlocks;
+ level.queryBlocks=function(...args){calls++;return query.apply(this,args);};
+ paint.splat(center,.2,0,{seed:7,kind:'blast',instant:true,face:face.id});
+ assert(calls>0);
  world.dispose();paint.dispose();
+});
+test('direct-face owner retains repeated faces in the same block',()=>{
+ for(const direct of [false,true]){
+  const {level,paint,world}=setup('tidewater',direct),{face,center}=world._zoneCells[0][0];
+  const block=level.blocks[face.block];
+  // Static faces are packed on the first splat. Seed the fixture before that
+  // cache is built; mutating an already indexed block tests stale cache data.
+  block.faces[(block.faces.indexOf(face.id)+1)%6]=face.id;
+  let calls=0;const owner=paint._cpuSplat;
+  paint._cpuSplat=function(...args){calls++;return owner.apply(this,args);};
+  paint.splat(center,.2,0,{seed:7,kind:'blast',instant:true,face:face.id});
+  assert.equal(calls,2,`both slots should be processed (direct lookup: ${direct})`);
+  world.dispose();paint.dispose();
+ }
 });
 // The previous central rectangle happened to include elevated cover, without
 // requiring any sloped cell. Exercise a height cut through one actual MAP3

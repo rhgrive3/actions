@@ -48,7 +48,10 @@ async function run(f,{hz,pitch,wall}){
       // does not own a history; age>0 balls correctly follow physical p.pos.
       for(const p of ps.list)if(p.owner===a&&p.s3Shape==='explosher'&&p.delay<=0){
         const m=new THREE.Matrix4(),at=new THREE.Vector3();let error=Infinity;
-        for(let i=0;i<ps.blobs.count;i++){ps.blobs.getMatrixAt(i,m);at.setFromMatrixPosition(m);error=Math.min(error,at.distanceTo(p.pos));}
+        // Both visible LOD batches are production draw owners. Never accept
+        // a stale matrix in a hidden or inactive bucket.
+        for(const bucket of [ps.blobs,ps.blobsLow])if(bucket?.visible)
+          for(let i=0;i<bucket.count;i++){bucket.getMatrixAt(i,m);at.setFromMatrixPosition(m);error=Math.min(error,at.distanceTo(p.pos));}
         assert.ok(error<2e-5,'actual native instance centre follows the physical sphere');instanceChecks++;maxInstanceError=Math.max(maxInstanceError,error);
         assert.equal(p._iwVisualHistory??null,null,'native Explosher owns no history');
       }

@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
 import {PAUSE_BASELINE_SHA,verifyPauseBaselineProvenance} from '../lib/inkwave-pause-baseline-contract.mjs';
 const actualRunner=fs.readFileSync(new URL('../check-inkwave-pause-gpu.mjs',import.meta.url),'utf8');
-const bStart=actualRunner.indexOf('    if(baseline) {'),bEnd=actualRunner.indexOf('    } else {',bStart);
+const bStart=actualRunner.indexOf('    if(baseline) {'),bEnd=actualRunner.indexOf('    } else if (touchSuspended) {',bStart);
 assert(bStart>=0&&bEnd>bStart);
 const baselineAssertions=new Function('row','assert',actualRunner.slice(bStart+'    if(baseline) {'.length,bEnd));
 const verifyPauseBaselineMeasurement=row=>{assert.equal(row.stateUnchanged,true);assert.equal(row.glError,0);assert.equal(row.glProbe.error,0);baselineAssertions(row,assert);return true;};
@@ -24,17 +24,28 @@ test('real runner and workflow use the fixed contract without relaxing the candi
  const workflow=fs.readFileSync(new URL('../../.github/workflows/inkwave-pause-gpu.yml',import.meta.url),'utf8');assert(workflow.includes('ref: '+PAUSE_BASELINE_SHA));assert(workflow.includes('git -C baseline rev-parse HEAD'));assert(workflow.includes('PAUSE_BASELINE_SHA: '+PAUSE_BASELINE_SHA));assert(workflow.includes('scripts/tests/inkwave-pause-baseline-contract.test.mjs'));assert.match(workflow,/timeout-minutes: 25/);
 });
 
-import {observePausedRafFrames,verifyPausedRafFrames} from '../lib/inkwave-pause-baseline-contract.mjs';
-async function mockRaf({baseline=false,throwAt=-1}={}){
+import {observePausedRafFrames,verifyPausedRafFrames,verifyTouchPausedDrawBudget} from '../lib/inkwave-pause-baseline-contract.mjs';
+async function mockRaf({baseline=false,touchSuspended=false,throwAt=-1}={}){
  const old=Object.fromEntries(['window','document','requestAnimationFrame'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]));let tick=-1,presents=0;
  const animation={playState:'paused',currentTime:42,effect:{target:{}}},root={contains:()=>true};
- const R={render(){throw Error('world render must remain idle');}};if(!baseline){R._pauseSnapshot={};R.presentPausedFrame=()=>{presents++;};R.capturePausedFrame=()=>{throw Error('recapture');};}
- const original=R.presentPausedFrame,g={R,hud:{el:root,overLayer:root},menus:{current:'pause'},_frame(){R.presentPausedFrame?.();}},G={game:g,match:{time:10,paused:true,actors:[{hp:100,ink:50,pos:{toArray:()=>[0,0,0]}}]},renderer:{getContext:()=>({drawingBufferWidth:10,drawingBufferHeight:10,RGBA:1,UNSIGNED_BYTE:2,isContextLost:()=>false,getError:()=>0,readPixels(_x,_y,_w,_h,_a,_b,p){if(tick===throwAt)throw Error('capture context lost');p.fill(baseline?0:80);}})}};
+ const R={render(){throw Error('world render must remain idle');}};if(touchSuspended)R.composer={renderTarget1:null,renderTarget2:null};if(!baseline&&!touchSuspended){R._pauseSnapshot={};R.presentPausedFrame=()=>{presents++;};R.capturePausedFrame=()=>{throw Error('recapture');};}
+ const original=R.presentPausedFrame,g={R,hud:{el:root,overLayer:root},menus:{current:'pause'},_frame(){R.presentPausedFrame?.();}},G={game:g,match:{time:10,paused:true,actors:[{hp:100,ink:50,pos:{toArray:()=>[0,0,0]}}]},renderer:{getContext:()=>({drawingBufferWidth:10,drawingBufferHeight:10,RGBA:1,UNSIGNED_BYTE:2,isContextLost:()=>false,getError:()=>0,readPixels(_x,_y,_w,_h,_a,_b,p){if(tick===throwAt)throw Error('capture context lost');p.fill(baseline||touchSuspended?0:80);}})}};
  globalThis.window={__G:G};globalThis.document={hidden:false,getAnimations:()=>[animation]};globalThis.requestAnimationFrame=cb=>{tick++;queueMicrotask(()=>cb((tick+1)*16));};
  try{const r=await observePausedRafFrames();assert.equal(R.presentPausedFrame,original);assert.equal(Object.hasOwn(R,'render'),true);return {r,presents};}finally{for(const [k,d]of Object.entries(old))if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k];}
 }
 test('actual RAF observer captures 120 distinct callbacks for both lanes and restores wrappers',async()=>{
  for(const baseline of [true,false]){const {r,presents}=await mockRaf({baseline});assert.equal(verifyPausedRafFrames(r,{baseline}),true);assert.equal(presents,baseline?0:120);assert.equal(r.frames.at(-1).timestamp-r.frames[0].timestamp,119*16);}
+});
+test('touch pause must drop composer/snapshot targets in 120 observer callbacks, with no desktop fallback',async()=>{
+ const {r,presents}=await mockRaf({touchSuspended:true});
+ assert.equal(presents,0);assert.equal(verifyPausedRafFrames(r,{touchSuspended:true}),true);
+ assert.throws(()=>verifyPausedRafFrames(r),'touch receipt must not pass as desktop');
+ const touchRow={counts:{world:0,presents:0,captures:0},retained:false,composerTargetsReleased:true};
+ assert.doesNotThrow(()=>verifyTouchPausedDrawBudget(touchRow));
+ for(const key of ['world','presents','captures','retained','composerTargetsReleased']){
+  const bad=structuredClone(r);bad.frames[1][key]=key==='composerTargetsReleased'?false:1;
+  assert.throws(()=>verifyPausedRafFrames(bad,{touchSuspended:true}));
+ }
 });
 test('actual RAF capture failure preserves completed frame evidence and cleanup',async()=>{
  const {r}=await mockRaf({throwAt:8});assert.equal(r.status,'failed');assert.equal(r.failedFrame,8);assert.equal(r.frames.length,8);assert.match(r.error,/capture context lost/);assert.throws(()=>verifyPausedRafFrames(r));
@@ -44,7 +55,19 @@ test('RAF gate rejects synchronous/hidden/black/live-world/state/GL/lifetime reg
  for(const mutate of [x=>x.frames.pop(),x=>x.frames[1].timestamp=x.frames[0].timestamp,x=>x.frames[1].deltaMs=0,x=>x.frames[1].visible=false,x=>x.frames[1].world=1,x=>x.frames[1].presents=0,x=>x.frames[1].captures=1,x=>x.frames[1].lit=0,x=>x.frames[1].brightness=0,x=>x.frames[1].retained=false,x=>x.frames[1].contextLost=true,x=>x.frames[1].glError=1280,x=>x.frames[1].stateUnchanged=false,x=>x.frames[1].hudUnchanged=false,x=>x.frames[1].paused=false]){const bad=structuredClone(r);mutate(bad);assert.throws(()=>verifyPausedRafFrames(bad));}
  assert.throws(()=>verifyPausedRafFrames(r,{baseline:true}));
  assert.throws(()=>verifyPausedRafFrames(r,{touchSuspended:true}));
- const touch = await mockRaf({baseline:true});
+ const touch = await mockRaf({touchSuspended:true});
  assert.equal(verifyPausedRafFrames(touch.r,{touchSuspended:true}),true);
  for(const mutate of [x=>x.frames[1].presents=1,x=>x.frames[1].retained=true,x=>x.frames[1].lit=1,x=>x.frames[1].brightness=1,x=>x.frames[1].world=1]){const bad=structuredClone(touch.r);mutate(bad);assert.throws(()=>verifyPausedRafFrames(bad,{touchSuspended:true}));}
+});
+
+test('first real-runner touch sample rejects lit and dim nonblack buffers before the RAF gate',()=>{
+ const start='    } else if (touchSuspended) {', begin=actualRunner.indexOf(start)+start.length;
+ const end=actualRunner.indexOf('    } else {',begin);
+ assert(begin>=start.length&&end>begin);
+ const verify=new Function('row','assert','verifyTouchPausedDrawBudget',actualRunner.slice(begin,end));
+ const good={...row(),touch:true,hadLiveComposerTargets:true,composerTargetsReleased:true};
+ assert.doesNotThrow(()=>verify(good,assert,verifyTouchPausedDrawBudget));
+ for(const glProbe of [{lit:1,brightness:25,error:0},{lit:0,brightness:1,error:0}]){
+  assert.throws(()=>verify({...good,glProbe},assert,verifyTouchPausedDrawBudget),/cleared GL buffer/);
+ }
 });

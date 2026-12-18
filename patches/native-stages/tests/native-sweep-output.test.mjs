@@ -18,6 +18,7 @@ test('public capsule results retain independent normals after later resolutions 
     triangles: new Float32Array([-5, 0, -5, 5, 0, -5, 0, 0, 5]),
     normals: new Float32Array([0, 1, 0]),
     nodes: new Float32Array([-5, -.1, -5, 5, .1, 5, -1, 1]),
+    // A ground-contact fixture must be solid (bit 0), not just paintable (bit 1).
     order: new Uint32Array([0]), flags: new Uint32Array([3]), objectIds: new Uint32Array([0]),
   });
   const feet = V(0, -.05, 0), first = world.resolveCapsule(feet), saved = first.normal.toArray();

@@ -47,25 +47,40 @@ export function buildCompactProfilerReport(raw, shooterAB = null) {
   const unique = new Map();
   for (const row of ranked) if (!unique.has(row.id)) unique.set(row.id,row);
   const chosen = [...unique.values()].slice(0,8).sort((a,b)=>a.id-b.id);
-  const gpu = raw?.gpu ? {
-    scene:raw.gpu, paint:raw.gpuPaint, samples:raw.gpuSamples,
-    paintSamples:raw.gpuPaintSamples, p95:raw.gpuP95Ms,
-    max:raw.gpuMaxMs, latest:raw.latestGPUCommandsMs,
-    latestPaint:raw.latestGPUPaintMs,
-    ...(raw.gpuPasses ? { passes: raw.gpuPasses } : {}),
-  } : raw?.trace ? {
-    scene:raw.trace.gpu, paint:raw.trace.gpuPaint,
-    samples:raw.trace.gpuSamples, paintSamples:raw.trace.gpuPaintSamples,
-    p95:raw.trace.gpuP95Ms, max:raw.trace.gpuMaxMs,
-    latest:raw.trace.latestGPUCommandsMs, latestPaint:raw.trace.latestGPUPaintMs,
-    ...(raw.trace.gpuPasses ? { passes: raw.trace.gpuPasses } : {}),
+  const src = raw?.gpu ? raw : (raw?.trace || null);
+  const gStats = src?.gpuStats, timerStats = gStats?.shared ?? gStats?.scene;
+  const gpu = src ? {
+    scene:src.gpu, paint:src.gpuPaint, samples:src.gpuSamples,
+    paintSamples:src.gpuPaintSamples, p95:src.gpuP95Ms,
+    max:src.gpuMaxMs, latest:src.latestGPUCommandsMs,
+    latestPaint:src.latestGPUPaintMs,
+    ...(src.gpuMode ? { mode: src.gpuMode } : {}),
+    ...(timerStats ? {
+      targetFrames: timerStats.targetFrames,
+      submitted: timerStats.submitted,
+      settled: timerStats.settled,
+      unsettled: timerStats.pending,
+      dropped: (timerStats.droppedPending || 0) + (timerStats.droppedActive || 0) + (timerStats.droppedIncomplete || 0),
+      disjoint: timerStats.disjoint,
+    } : {}),
+    ...(gStats?.paint ? { paintStats: gStats.paint } : {}),
+    ...(src.gpuPasses ? { passes: src.gpuPasses } : {}),
+    caveat: 'GPU command execution time (sampled); paint is first atlas submission only; excludes display presentation/swap wait',
   } : undefined;
-  const frameStats = raw?.capturedFrames != null ? {
-    captured:raw.capturedFrames, hitches:raw.hitchCount,
-    longTasks:raw.longTaskCount, observer:raw.longTaskObserver,
-  } : raw?.trace ? {
-    captured:raw.trace.capturedFrames, hitches:raw.trace.hitchCount,
-    longTasks:raw.trace.longTaskCount, observer:raw.trace.longTaskObserver,
+  const frameSrc = raw?.capturedFrames != null ? raw : (raw?.trace || null);
+  const totalHitches = frameSrc?.hitchCount ?? hitches.length;
+  const hitchesShown = chosen.length;
+  const hitchesOmitted = Math.max(0, totalHitches - hitchesShown);
+  const frameStats = frameSrc ? {
+    captured:frameSrc.capturedFrames,
+    hitches:frameSrc.hitchCount,
+    windowFrames:frameSrc.hitchWindowFrames ?? frameSrc.capturedFrames,
+    hitchesInWindow:totalHitches,
+    hitchesShown,
+    hitchesOmitted,
+    ...(frameSrc.eventFrameCount != null ? { eventFrames: frameSrc.eventFrameCount } : {}),
+    longTasks:frameSrc.longTaskObserver === 'unsupported' ? null : frameSrc.longTaskCount,
+    observer:frameSrc.longTaskObserver,
   } : undefined;
   const latest = raw?.latest || raw?.trace?.latest;
   const ab = shooterAB || raw?.shooterAB;
@@ -82,7 +97,7 @@ export function buildCompactProfilerReport(raw, shooterAB = null) {
     ab:ab ? (ab.status === 'unavailable' ? { status: ab.status } : {
       status:ab.status,
       idle:compactTrial(ab.idle), fire:compactTrial(ab.fire),
-      delta:ab.delta,
+      delta:ab.status === 'compared' ? ab.delta : null,
       resolution:ab.resolutionSweep ? {
         status:ab.resolutionSweep.status,
         completed:ab.resolutionSweep.completed,
@@ -103,28 +118,42 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
   const delivered = new Float32Array(maxSamples);
   const callbacks = new Float32Array(maxSamples);
   const cpu = new Float32Array(maxSamples);
-  let dc = 0, cc = 0, nc = 0, at=0, prev=0, lastText=0, skipped=0;
+  let dc = 0, cc = 0, nc = 0, prev=0, lastText=0, skipped=0;
   let mode = 'other', cap=60, displayHz=0, dynScale=1, perf=null;
   let tracer = null, traceError = null, disposed = false, ab = null;
   const insert = (arr, count, value) => {
     arr[count % arr.length] = value;
     return count + 1;
   };
-  const values = (arr,count) => Array.from(arr.subarray(0,Math.min(arr.length,count)));
+  // Scratch never escapes, and sorting the copy preserves the circular window.
+  const scratch = new Float32Array(maxSamples);
+  const sorted = (arr,count) => {
+    const view = scratch.subarray(0,Math.min(arr.length,count));
+    view.set(arr.subarray(0,view.length));
+    return view.sort();
+  };
+  const timing = () => {
+    const d=sorted(delivered,dc);
+    const frameP50Ms=percentile(d,.5), frameP95Ms=percentile(d,.95),
+      frameP99Ms=percentile(d,.99), frameMaxMs=d.at(-1)??0;
+    const threshold = 1000 / Math.max(1, cap) * 1.5;
+    let framesOverBudget=0, framesOver50Ms=0;
+    for (let i=0; i<d.length; i++) {
+      const n=d[i];
+      if (n>threshold) framesOverBudget++;
+      if (n>=50) framesOver50Ms++;
+    }
+    const rafP99Ms=percentile(sorted(callbacks,cc),.99);
+    const c=sorted(cpu,nc);
+    return { frameP50Ms, frameP95Ms, frameP99Ms, frameMaxMs, rafP99Ms,
+      workP95Ms:percentile(c,.95), workMaxMs:c.at(-1)??0, framesOverBudget, framesOver50Ms };
+  };
   const snapshot = () => {
-    const d=values(delivered,dc).sort((a,b)=>a-b),
-      r=values(callbacks,cc).sort((a,b)=>a-b), c=values(cpu,nc).sort((a,b)=>a-b);
     const trace = tracer?.snapshot() ?? null;
-    const budget = 1000 / Math.max(1, cap);
     return {
       mode, autoCapHz:cap, detectedRefreshHz:displayHz, dynamicScale:dynScale,
       presented:dc, rafCallbacks:cc, capSkips:skipped,
-      frameP50Ms:percentile(d,.5), frameP95Ms:percentile(d,.95), frameP99Ms:percentile(d,.99),
-      frameMaxMs:d.length?d[d.length-1]:0,
-      rafP99Ms:percentile(r,.99), workP95Ms:percentile(c,.95),
-      workMaxMs:c.length?c[c.length-1]:0,
-      framesOverBudget:d.filter(x=>x>budget*1.5).length,
-      framesOver50Ms:d.filter(x=>x>=50).length,
+      ...timing(),
       cpuStageAverageMs:perf?.sim??null, renderStageAverageMs:perf?.render??null,
       gpuTimeMs: trace?.latestGPUCommandsMs ?? 'unmeasured', battery:'unmeasured',
       trace,
@@ -145,24 +174,26 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
       nc=insert(cpu,nc,Math.max(0,duration));
       tracer?.record(stamp,duration,{frameRateHz:cap,phase:mode,scale:dynScale});
       ab?.frame();
-      if (stamp-lastText>=1000) {
+      if (label && stamp-lastText>=1000) {
         lastText=stamp;
-        const s=snapshot();
-        if (label) label.textContent =
+        const s=timing(), hud=tracer?.hudSummary();
+        const text =
           'INKWAVE frame diagnostic (local only)\n' +
-          'Mode '+s.mode+' | '+s.autoCapHz+'Hz cap | panel '+(s.detectedRefreshHz||'?')+'Hz\n' +
+          'Mode '+mode+' | '+cap+'Hz cap | panel '+(displayHz||'?')+'Hz\n' +
           'Frame p95 / p99 / max: '+s.frameP95Ms.toFixed(1)+' / '+s.frameP99Ms.toFixed(1)+' / '+s.frameMaxMs.toFixed(1)+'ms\n' +
           'JS work p95: '+s.workP95Ms.toFixed(1)+'ms | rAF p99: '+s.rafP99Ms.toFixed(1)+'ms\n' +
-          'Long frames: '+s.framesOverBudget+'/'+Math.min(dc,maxSamples)+' | scale '+s.dynamicScale.toFixed(2) +
-          (s.trace?.latest?.gl ? '\nWebGL: '+s.trace.latest.gl.calls+' draws / '+s.trace.latest.gl.tris+' tris | geo '+s.trace.latest.gl.geo+' / tex '+s.trace.latest.gl.tex+(s.trace.latest.gl.w ? ' | '+s.trace.latest.gl.w+'x'+s.trace.latest.gl.h : '')+(s.trace.latest.screen ? ' | '+s.trace.latest.screen : '') : '') +
-          (s.trace ? '\nGPU paint / render: '+(s.trace.latestGPUPaintMs?.toFixed(1) ?? '?')+' / '+(s.trace.latestGPUCommandsMs?.toFixed(1) ?? '?')+'ms ('+s.trace.gpuPaint+' / '+s.trace.gpu+')'+
-            ' | long tasks: '+s.trace.longTaskCount+'\nLast hitch: '+(s.trace.recentHitches.at(-1)?.cause || 'none')+
-            (s.trace.latest?.sourceBVH ? '\nSource BVH: '+s.trace.latest.sourceBVH.queries+
-              ' ray/sweep queries / '+s.trace.latest.sourceBVH.triangleTests+' ray/sweep triangles'+
-              ' | box '+(s.trace.latest.methodCalls?.['source-box'] ?? '?')+
-              ' | capsule '+(s.trace.latest.methodCalls?.['source-capsule-distance'] ?? '?')+
-              ' | fixed ticks '+(s.trace.latest.fixedClock?.ticks ?? '?')+
-              '\nNative CPU: '+s.trace.latest.topNativeScopes.slice(0,3).map(x=>x.name+' '+x.ms+'ms').join(' | ') : '') : '');
+          'Long frames: '+s.framesOverBudget+'/'+Math.min(dc,maxSamples)+' | scale '+dynScale.toFixed(2) +
+          (hud?.latest?.gl ? '\nWebGL: '+hud.latest.gl.calls+' draws / '+hud.latest.gl.tris+' tris | geo '+hud.latest.gl.geo+' / tex '+hud.latest.gl.tex+(hud.latest.gl.w ? ' | '+hud.latest.gl.w+'x'+hud.latest.gl.h : '')+(hud.latest.screen ? ' | '+hud.latest.screen : '') : '') +
+          (hud ? '\nGPU cmd paint / render: '+(hud.latestGPUPaintMs != null ? hud.latestGPUPaintMs.toFixed(1)+'ms' : (hud.gpuPaint === 'sampling' ? 'pending' : hud.gpuPaint))+' / '+(hud.latestGPUCommandsMs != null ? hud.latestGPUCommandsMs.toFixed(1)+'ms' : (hud.gpu === 'sampling' ? 'pending' : hud.gpu))+' ('+hud.gpuPaint+' / '+hud.gpu+')'+
+            ' | long tasks: '+(hud.longTaskObserver === 'unsupported' ? 'unsupported' : (hud.longTaskCount ?? 'n/a'))+'\nLast hitch: '+(hud.lastHitchCause || 'none')+
+            (hud.latest?.sourceBVH ? '\nSource BVH: '+hud.latest.sourceBVH.queries+
+              ' ray/sweep queries / '+hud.latest.sourceBVH.triangleTests+' ray/sweep triangles'+
+              ' | box '+(hud.latest.methodCalls?.['source-box'] ?? '?')+
+              ' | capsule '+(hud.latest.methodCalls?.['source-capsule-distance'] ?? '?')+
+              ' | fixed ticks '+(hud.latest.fixedClock?.ticks ?? '?')+
+              '\nNative CPU: '+hud.latest.topNativeScopes.slice(0,3).map(x=>x.name+' '+x.ms+'ms').join(' | ') : '') : '');
+        // Replacing identical text invalidates layout/accessibility needlessly.
+        if (text !== priorHudText) label.textContent = priorHudText = text;
       }
     },
     reset() { dc=cc=nc=0; prev=0; skipped=0; lastText=0; tracer?.reset(); },
@@ -170,12 +201,14 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
     beginTrial(kind) { return ab?.start(kind) || false; },
     comparison() { return ab?.comparison() || {status:'unavailable'}; },
     report() {
-      const raw=tracer ? JSON.parse(tracer.report()) : snapshot();
+      // Compact Copy intentionally excludes the full bounded capture. Do not
+      // serialize and immediately parse that potentially multi-MiB payload.
+      const raw=tracer ? tracer.snapshot() : snapshot();
       return buildCompactProfilerReport(raw, ab?.comparison() || {status:'unavailable'});
     },
     dispose() { disposed = true; copyEpoch++; dump?.remove?.(); dump=null; ab?.dispose(); ab=null; tracer?.dispose(); label?.remove?.(); copyButton?.remove?.(); if (env?.__inkwaveRangePerf===probe) delete env.__inkwaveRangePerf; },
   };
-  let label=null, copyButton=null, dump=null, copyEpoch=0;
+  let label=null, copyButton=null, dump=null, copyEpoch=0, priorHudText='';
   const doc=env?.document;
   if (doc?.body && typeof doc.createElement==='function') {
     label=doc.createElement('pre');
@@ -191,7 +224,9 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
   probe.ready = game
     ? import('./range-hitch-tracer.mjs').then(async ({installHitchTracer}) => {
         if (disposed) return null;
-        tracer = installHitchTracer(game,{env,now});
+        const requestedGpuMode = new URLSearchParams(env?.location?.search || '').get('gpuMode');
+        const gpuMode = requestedGpuMode === 'pass-rotate' ? 'pass-rotate' : 'whole-frame';
+        tracer = installHitchTracer(game,{env,now,gpuMode});
         // A/B controls are a second optional layer. If they cannot mount in a
         // particular WebView, retain the already working frame tracer.
         try {

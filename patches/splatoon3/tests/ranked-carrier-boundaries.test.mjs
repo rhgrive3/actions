@@ -140,7 +140,13 @@ test('pickup preserves a deployed Ink Vac countershot and Storm object', async (
   f.tick(a); assert.equal(f.inkVacState(a), null);
   const rounds = [...f.G.projectiles.list]; assert.equal(rounds.length, 1, 'native return shot was released');
   activate(f, a, 'storm');
-  a.intent.sub = true; f.tick(a); a.intent.sub = false; f.tick(a);
+  a.intent.sub = true; f.tick(a); a.intent.sub = false;
+  // Release consumes the first of the native 13 startup frames.
+  f.tick(a, 12);
+  assert.equal(a.specialActive?.phase, 'hold');
+  assert.equal(f.G.projectiles.bombs.some(b => b.owner === a && b.kind === 'storm'), false,
+    'Storm canister cannot deploy one frame early');
+  f.tick(a);
   const storm = f.G.projectiles.bombs.find(b => b.owner === a && b.kind === 'storm');
   assert.ok(storm, 'native Storm throw deployed its independent object');
   pickup(f, a);

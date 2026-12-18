@@ -186,7 +186,7 @@ export class NativePhysics extends Physics {
   c.groundNormal.set(0,1,0);c.wallNormal.set(0,0,0);c.groundBlock=c.wallBlock=c.ceilingBlock=-1;
  }
  _nativeContacts(pos,radius,lift,height,c,horizontal,skipGrates,iterations){
-  const w=this.world,s0=w._s0,s1=w._s1,dir=w._d,pad=radius+.002,startY=pos.y;
+  const w=this.world,s0=w._s0,s1=w._s1,dir=w._d,pad=radius+.002,startY=pos.y,thresh=radius-SOURCE_CONTACT_EPSILON;
   for(let pass=0;pass<iterations;pass++){
    const sy0=pos.y+lift+radius,sy1=pos.y+Math.max(lift+radius,height-radius);
    s0.set(pos.x,sy0,pos.z);s1.set(pos.x,sy1,pos.z);
@@ -203,7 +203,7 @@ export class NativePhysics extends Physics {
     if(!(w.flags[id]&1)||(skipGrates&&(w.flags[id]&4)))continue;
     // Earlier contacts move s0/s1: use the latest pushed capsule bounds.
     if(w.triangleOverlapsBounds?.(id,x0,y0,z0,x1,y1,z1)===false)continue;
-    const t=w.triangle(id),dist=w._capsuleDistance(s0,s1,t);if(dist>=radius-SOURCE_CONTACT_EPSILON)continue;
+    const t=w.triangle(id),dist=w._capsuleDistance(s0,s1,t);if(dist>=thresh)continue;
     dir.subVectors(w._bests,w._bestp);
     if(dist<1e-8){dir.fromArray(w.normals,id*3);w._center.copy(s0).add(s1).multiplyScalar(.5).sub(t.a);if(dir.dot(w._center)<0)dir.negate();}else dir.multiplyScalar(1/dist);
     const depth=radius-dist+SOURCE_CONTACT_EPSILON,hl=horizontal?Math.hypot(dir.x,dir.z):0,block=this.level.blockForTriangle(id);

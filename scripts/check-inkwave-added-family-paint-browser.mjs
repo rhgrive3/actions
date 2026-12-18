@@ -87,8 +87,12 @@ try{
           }
           if(i<hz&&(i+1)%(hz/30)===0){
             const queue=G.projectiles._s3SplashDrops||[];
-            const positions=[];for(let n=0;n<G.projectiles.blobs.count;n++){
-              G.projectiles.blobs.getMatrixAt(n,matrix);positions.push(centre.setFromMatrixPosition(matrix).clone());
+            const positions=[];
+            for(const mesh of [G.projectiles.blobs,G.projectiles.blobsLow]){
+              if(!mesh?.visible)continue;
+              for(let n=0;n<mesh.count;n++){
+                mesh.getMatrixAt(n,matrix);positions.push(centre.setFromMatrixPosition(matrix).clone());
+              }
             }
             for(const d of queue.slice(-48)){
               if(!positions.some(p=>p.distanceToSquared(d.pos)<1e-8))throw Error(id+' visible splash has stale position at '+hz+'Hz');streamChecks++;

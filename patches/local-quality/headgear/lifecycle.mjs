@@ -181,8 +181,11 @@ function disposeGroup(group){const fn=group.userData.dispose||group.dispose;if(f
 export function disposeHeadgear(c){const s=states.get(c);if(!s)return;states.delete(c);for(const group of s.groups.values())disposeGroup(group);s.groups.clear();}
 function state(c){
  const item=HEADGEAR.find(x=>x.id===c.style.hat);if(!item){disposeHeadgear(c);return null;}
- const signature=[c.style.hair,c.style.hat,c.style.brows,G.settings?.quality||'high'].join(':');
- let s=states.get(c);if(s?.signature!==signature){disposeHeadgear(c);s={signature,item,groups:new Map(),active:null};states.set(c,s);}return s;
+ // The factory must consume the same setting that owns this cache. The last
+ // body material construction may have set a different global quality.
+ const quality=G.settings?.quality||'high';
+ const signature=[c.style.hair,c.style.hat,c.style.brows,quality].join(':');
+ let s=states.get(c);if(s?.signature!==signature){disposeHeadgear(c);s={signature,item,quality,groups:new Map(),active:null};states.set(c,s);}return s;
 }
 // Native fit analysis precedes tessellation and is identical across LODs. Borrow it
 // from Character's live owned hair entry, including during headgear-only warmup.
@@ -196,7 +199,7 @@ function ownedFit(c,lod){
 }
 function obtain(c,s,lod){
  if(!tiers.includes(lod))throw Error('Invalid headgear LOD: '+lod);
- let group=s.groups.get(lod);if(!group){const fit=s.item.fit.preserveHair?neutralFit:ownedFit(c,lod);if(!fit)throw Error('Native headgear clearance missing');group=s.item.create({lod,inkColor:c.color,headSurface:headSurf,offIn:fit.offIn,clearance:fit.offIn,ctx:fit,helpers:{headSurf}});mergeStaticHeadgearByMaterial(group);group.traverse(o=>{for(const m of Array.isArray(o.material)?o.material:o.material?[o.material]:[])withHeadgearSignals(m,c.u);});group.name='headgear:'+s.item.key+':'+lod;group.visible=false;c.bones.head.add(group);s.groups.set(lod,group);}return group;
+ let group=s.groups.get(lod);if(!group){const fit=s.item.fit.preserveHair?neutralFit:ownedFit(c,lod);if(!fit)throw Error('Native headgear clearance missing');group=s.item.create({lod,quality:s.quality,inkColor:c.color,headSurface:headSurf,offIn:fit.offIn,clearance:fit.offIn,ctx:fit,helpers:{headSurf}});mergeStaticHeadgearByMaterial(group);group.traverse(o=>{for(const m of Array.isArray(o.material)?o.material:o.material?[o.material]:[])withHeadgearSignals(m,c.u);});group.name='headgear:'+s.item.key+':'+lod;group.visible=false;c.bones.head.add(group);s.groups.set(lod,group);}return group;
 }
 export function syncHeadgear(c,lod){if(!c.bones?.head)return;const s=state(c);if(!s)return;const next=obtain(c,s,lod);for(const group of s.groups.values())group.visible=group===next;s.active=lod;}
 export function warmHeadgear(c){if(!c.bones?.head)return;const s=state(c);if(!s)return;for(const lod of tiers)obtain(c,s,lod);if(s.active)syncHeadgear(c,s.active);}

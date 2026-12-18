@@ -57,6 +57,14 @@ export function adaptLocalBatch01(rel, code, replaceOnce) {
       '    cropBattleCanvas(this.renderer.domElement, this._w, this._h, !!this.camera?.userData.s3BattleFrame);\n    this.composer.render();', '#981 world-only crop');
     code = replaceOnce(code, '    if (this.camera) { this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }',
       '    resizeBattleCamera(this.camera, w / h);\n    resizeBattleCamera(G.rig?.gameCam, w / h);', '#981 resize frame without a stretched tick');
+    // Optimized dynamic resize already publishes _w/_h and bypasses resize().
+    // A viewport change on that path must still update both battle cameras.
+    if (code.includes('    if (sizeChanged) {')) {
+      code = replaceOnce(code,
+        '      const cam = this.camera;\n      if (cam) { cam.aspect = w / h; cam.updateProjectionMatrix(); }',
+        '      resizeBattleCamera(this.camera, w / h);\n      resizeBattleCamera(G.rig?.gameCam, w / h);',
+        '#981 dynamic resize retains battle and aiming projections');
+    }
     return "import { cropBattleCanvas, resizeBattleCamera } from '../../patches/splatoon3/runtime/battle-framing.mjs';\n" + code;
   }
   return code;

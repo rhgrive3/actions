@@ -112,7 +112,7 @@ function buildSyntheticStage(parts, { spawnPads, bounds }) {
   };
 }
 
-test('isNativeNonCollidableDecor classifies foliage/decals and preserves structural terrain across all 23 prebuilt stages', () => {
+test('isNativeNonCollidableDecor classifies foliage/decals and preserves structural terrain in explicit fixtures', () => {
   assert.equal(isNativeNonCollidableDecor('Fld_Upland03_grass3_1__GroundSealNukiSet_cp', 'Fld_Upland03_GroundSealNukiSet_cp'), true);
   assert.equal(isNativeNonCollidableDecor('Fld_Yagara_Grass34_1__GrassFloor00', 'Fld_Yagara_GrassFloor00'), true);
   assert.equal(isNativeNonCollidableDecor('Fld_Cross00_Decal_low12_1__FloorDecalPaintable00', 'Fld_Cross00_FloorDecalPaintable00'), true);
@@ -127,21 +127,32 @@ test('isNativeNonCollidableDecor classifies foliage/decals and preserves structu
   assert.equal(isNativeNonCollidableDecor('Fld_Upland03_pCube_1__WallWindow', 'Fld_Upland03_WallWindow'), false);
   assert.equal(isNativeNonCollidableDecor('Fld_Upland03_Floor__GroundRepeat', 'Fld_Upland03_GroundRepeat'), false);
 
-  const prebuiltDir = path.resolve('native-prebuilt');
-  if (fs.existsSync(prebuiltDir)) {
-    for (const dir of fs.readdirSync(prebuiltDir)) {
-      const stageJson = path.join(prebuiltDir, dir, 'stage.json');
-      if (!fs.existsSync(stageJson)) continue;
-      const raw = fs.readFileSync(stageJson, 'utf8');
-      if (raw.startsWith('version https://git-lfs.github.com/')) continue;
-      const stage = JSON.parse(raw);
-      assertSourceTerrainObjects(stage.manifest);
-      const mats = stage.manifest.materials || {};
-      for (const o of stage.manifest.objects) {
-        const matInfo = Object.prototype.hasOwnProperty.call(mats, o.material) ? mats[o.material] : undefined;
-        if (o.collidable && classifyNativeDecorPolicy(o, matInfo)?.nonCollidable) {
-          assert.doesNotMatch(o.material, /GroundGrass/i, `${dir}/${o.name} must not conflict with GroundGrass contract`);
-        }
+});
+
+test('Native decor preserves structural terrain across all 23 pinned prebuilt stages', (ctx) => {
+  const hydratedRoot = process.env.INKWAVE_PREBUILT_STAGE_MANIFESTS;
+  const prebuiltDir = path.resolve(hydratedRoot || 'native-prebuilt');
+  if (!hydratedRoot && !fs.existsSync(prebuiltDir)) {
+    return ctx.skip('prebuilt metadata absent; asset-enabled CI runs the pinned-manifest contract');
+  }
+  const stages = fs.readdirSync(prebuiltDir)
+    .filter(dir => fs.existsSync(path.join(prebuiltDir, dir, 'stage.json'))).sort();
+  assert.equal(stages.length, 23, 'expected exactly one manifest for each prebuilt stage');
+  const rows = stages.map(dir => [dir, fs.readFileSync(path.join(prebuiltDir, dir, 'stage.json'), 'utf8')]);
+  const pointerCount = rows.filter(([, content]) => content.startsWith('version https://git-lfs.github.com/spec/v1')).length;
+  if (!hydratedRoot && pointerCount === rows.length) {
+    return ctx.skip('only Git LFS pointers checked out; asset-enabled CI requires all 23 manifests');
+  }
+  assert.equal(pointerCount, 0, 'missing verified stage manifest contents (Git LFS pointers are not JSON)');
+  for (const [dir, content] of rows) {
+    const stage = JSON.parse(content);
+    assert.equal(stage.manifest?.id, dir, 'manifest must identify the expected stage');
+    assertSourceTerrainObjects(stage.manifest);
+    const mats = stage.manifest.materials || {};
+    for (const o of stage.manifest.objects) {
+      const matInfo = Object.prototype.hasOwnProperty.call(mats, o.material) ? mats[o.material] : undefined;
+      if (o.collidable && classifyNativeDecorPolicy(o, matInfo)?.nonCollidable) {
+        assert.doesNotMatch(o.material, /GroundGrass/i, `${dir}/${o.name} must not conflict with GroundGrass contract`);
       }
     }
   }

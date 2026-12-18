@@ -1,9 +1,18 @@
 // Optional ?profileRange=1 attribution. Not imported by ordinary gameplay.
 // No gl.finish/readPixels, no blocking GPU queries, no uploaded telemetry.
-// GPU timing measures sampled WebGL scene/compositor commands, NOT display presentation.
-export function createGpuRenderTimer(renderer, { every = 7, maxPending = 3 } = {}) {
-  let gl = null, ext = null, enabled = false, active = null, count = 0, lastFrameId = null, sampleThisFrame = false;
+// GPU timing measures sampled WebGL commands, NOT display presentation.
+const gpuCounters = () => ({
+  targetFrames: 0, submitted: 0, settled: 0, droppedPending: 0, droppedActive: 0, droppedIncomplete: 0, disjoint: 0, errors: 0, pending: 0,
+});
+const noGpuResults = Object.freeze([]);
+const gpuGroup = tag => tag === 'paint' ? 'paint' : 'scene';
+const gpuTargets = Object.freeze(['whole', 'paint', 'scene', 'grade', 'fxaa']);
+
+export function createGpuRenderTimer(renderer, { every = 7, maxPending = 3, syncByFrameId = false } = {}) {
+  let gl = null, ext = null, enabled = false, active = null, count = 0;
+  let lastFrameId = null, sampleThisFrame = false, attemptedThisFrame = false;
   const pending = [];
+  const counters = { shared: gpuCounters(), scene: gpuCounters(), paint: gpuCounters() };
   let status = 'unsupported';
   try {
     if (renderer?.capabilities?.isWebGL2 === true) {
@@ -14,110 +23,153 @@ export function createGpuRenderTimer(renderer, { every = 7, maxPending = 3 } = {
     }
     if (enabled) status = 'sampling';
   } catch { enabled = false; status = 'unsupported'; }
-  const discard = (item) => { try { gl.deleteQuery(item.query); } catch {} };
+  const increment = (field, group, by = 1) => {
+    counters.shared[field] += by;
+    counters[group][field] += by;
+  };
+  const discard = query => { try { gl.deleteQuery(query); } catch {} };
+  const discardPending = (disjoint = false) => {
+    for (const item of pending) {
+      if (disjoint) increment('disjoint', item.group);
+      increment('pending', item.group, -1);
+      discard(item.query);
+    }
+    pending.length = 0;
+  };
+  const loseContext = () => {
+    if (active) { discard(active.query); active = null; }
+    discardPending();
+    enabled = false;
+    status = 'context-lost';
+  };
+  const fail = group => {
+    increment('errors', group);
+    discardPending();
+    status = 'error';
+    enabled = false;
+  };
+  const checkFrame = (id, tag) => {
+    if (!Number.isInteger(id) || (lastFrameId !== null && id < lastFrameId)) return false;
+    if (id !== lastFrameId) {
+      lastFrameId = id;
+      attemptedThisFrame = false;
+      sampleThisFrame = syncByFrameId ? id > 0 && id % every === 0 : ++count % every === 0;
+      if (sampleThisFrame) increment('targetFrames', gpuGroup(tag));
+    }
+    return sampleThisFrame;
+  };
+  const begin = (id, tag = null, meta = null) => {
+    if (!enabled || !checkFrame(id, tag)) return false;
+    const group = gpuGroup(tag);
+    if (active) { increment('droppedActive', group); return false; }
+    if (attemptedThisFrame) return false;
+    // Claim the slot before any GL API call. Missing or failed queries must
+    // not cause later paint draws or composer passes to create another query.
+    attemptedThisFrame = true;
+    if (pending.length >= maxPending) { increment('droppedPending', group); return false; }
+    let query = null;
+    try {
+      if (gl.isContextLost?.()) { loseContext(); return false; }
+      // Debug tools outside this tracer can also own TIME_ELAPSED_EXT. Do not
+      // start an invalid query or end their owner’s active WebGL query.
+      if (gl.getQuery?.(ext.TIME_ELAPSED_EXT, gl.CURRENT_QUERY)) {
+        increment('droppedActive', group);
+        return false;
+      }
+      query = gl.createQuery();
+      if (!query) { fail(group); return false; }
+      gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
+      active = { id, tag, query, group, meta };
+      increment('submitted', group);
+      return true;
+    } catch {
+      if (query) discard(query);
+      fail(group);
+      return false;
+    }
+  };
   return {
+    get context() { return gl; },
     get status() { return status; },
     get active() { return !!active; },
-    shouldSample(id) {
-      if (!enabled || active) return false;
-      if (id !== lastFrameId) {
-        lastFrameId = id;
-        sampleThisFrame = (++count % every === 0);
-      }
-      return sampleThisFrame && pending.length < maxPending;
+    stats(group = 'shared') { return { status, ...counters[group] }; },
+    shouldSample(id, tag = null) {
+      return enabled && checkFrame(id, tag) && !active && !attemptedThisFrame;
     },
-    beginTagged(id, tag = null) {
-      if (!enabled || active || !sampleThisFrame || pending.length >= maxPending) return false;
-      let query = null;
-      try {
-        query = gl.createQuery();
-        if (!query) return false;
-        gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
-        active = { id, tag, query };
-        return true;
-      } catch {
-        if (query) discard({ query });
-        status = 'error';
-        enabled = false;
-        return false;
-      }
-    },
-    begin(id, tag = null) {
-      if (!enabled || active) return false;
-      if (id !== lastFrameId) {
-        lastFrameId = id;
-        sampleThisFrame = (++count % every === 0);
-      }
-      if (!sampleThisFrame || pending.length >= maxPending) return false;
-      let query = null;
-      try {
-        query = gl.createQuery();
-        if (!query) return false;
-        gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
-        active = { id, tag, query };
-        return true;
-      } catch {
-        if (query) discard({ query });
-        status = 'error';
-        enabled = false;
-        return false;
-      }
-    },
-    end() {
+    beginTagged: begin,
+    begin,
+    end(complete = true) {
       if (!active) return;
       const item = active;
       active = null;
       try {
         gl.endQuery(ext.TIME_ELAPSED_EXT);
-        pending.push(item);
+        if (complete) {
+          pending.push(item);
+          increment('pending', item.group);
+        } else {
+          increment('droppedIncomplete', item.group);
+          discard(item.query);
+        }
       } catch {
-        discard(item);
-        enabled = false;
-        status = 'error';
+        discard(item.query);
+        fail(item.group);
       }
     },
-    poll() {
-      if (!enabled || !pending.length) return [];
-      const results = [];
+    poll(checkIdleDisjoint = false) {
+      if (!enabled || active || (!pending.length && !checkIdleDisjoint)) return noGpuResults;
+      let results = noGpuResults;
+      let failedGroup = pending[0]?.group || 'scene';
       try {
-        // GPU disjoint means timing values cannot be trusted.
+        if (gl.isContextLost?.()) { loseContext(); return noGpuResults; }
+        // One check and one queue for the renderer's WebGL context. A disjoint
+        // event invalidates every unsettled scene, paint, and pass result.
         if (gl.getParameter(ext.GPU_DISJOINT_EXT)) {
-          for (const p of pending) discard(p);
-          pending.length = 0;
+          discardPending(true);
           status = 'disjoint';
-          return results;
+          return noGpuResults;
         }
-        // Results are read ONLY after QUERY_RESULT_AVAILABLE. No wait on GPU.
         while (pending.length) {
-          const p = pending[0];
-          if (!gl.getQueryParameter(p.query, gl.QUERY_RESULT_AVAILABLE)) break;
+          const item = pending[0];
+          failedGroup = item.group;
+          // QUERY_RESULT is read only after availability; never wait on GPU.
+          if (!gl.getQueryParameter(item.query, gl.QUERY_RESULT_AVAILABLE)) break;
+          const nanos = gl.getQueryParameter(item.query, gl.QUERY_RESULT);
           pending.shift();
-          const nanos = gl.getQueryParameter(p.query, gl.QUERY_RESULT);
-          discard(p);
+          increment('pending', item.group, -1);
+          discard(item.query);
           if (Number.isFinite(nanos) && nanos >= 0) {
-            results.push(p.tag != null ? { id: p.id, tag: p.tag, ms: nanos / 1e6 } : { id: p.id, ms: nanos / 1e6 });
+            increment('settled', item.group);
+            if (results === noGpuResults) results = [];
+            const result = { id: item.id, ms: nanos / 1e6 };
+            if (item.tag !== null) result.tag = item.tag;
+            if (item.meta !== null) result.meta = item.meta;
+            results.push(result);
             status = 'sampling';
           }
         }
       } catch {
-        for (const p of pending) discard(p);
-        pending.length = 0;
-        enabled = false;
-        status = 'error';
+        fail(failedGroup);
+        return noGpuResults;
       }
       return results;
     },
+    markContextLost: loseContext,
     dispose() {
-      if (active) { try { gl?.endQuery(ext.TIME_ELAPSED_EXT); } catch {} discard(active); active = null; }
-      for (const p of pending) discard(p);
-      pending.length = 0;
+      if (active) {
+        try { gl.endQuery(ext.TIME_ELAPSED_EXT); } catch {}
+        discard(active.query);
+        active = null;
+      }
+      discardPending();
       enabled = false;
     },
   };
 }
 
 const round = n => Number.isFinite(n) ? Math.round(n * 1000) / 1000 : null;
-const utf8Bytes = text => new TextEncoder().encode(text).byteLength;
+let captureEncoder;
+const utf8Bytes = text => (captureEncoder ||= new TextEncoder()).encode(text).byteLength;
 const installedTracers = new WeakMap();
 const PROFILER_ORIG = Symbol.for('inkwave.profilerWrappedOriginal');
 // Compatibility labels refer to one measured call, not nested instrumentation.
@@ -125,9 +177,11 @@ const nativeScopeAliases = Object.freeze({
   'physics-ray': 'world-ray',
   'paint-splat': 'paint-stamp',
 });
+const nativeScopeAliasEntries = Object.entries(nativeScopeAliases);
+const emptyFrameEvents = Object.freeze([]);
 
 export function installHitchTracer(game, {
-  env = globalThis, now = () => performance.now(), maxFrames = 360, gpuEvery = 7,
+  env = globalThis, now = () => performance.now(), maxFrames = 360, gpuEvery = 7, gpuMode = 'whole-frame',
 } = {}) {
   if (!game || typeof game._frame !== 'function') throw new TypeError('Game._frame required');
   if (!Number.isInteger(maxFrames) || maxFrames < 30 || maxFrames > 2000) throw new RangeError('invalid frame capacity');
@@ -163,11 +217,15 @@ export function installHitchTracer(game, {
   const originalFrameDescriptor = Object.getOwnPropertyDescriptor(game, '_frame');
   let active = null, last = null, previousStamp = 0, nextId = 0, disposed = false;
   let longTasks = 0, longTaskSupported = false, observer = null;
-  let gpuTimer = null, paintGpuTimer = null, gpuPassSampleToggle = 0; const pendingEvents = [];
+  let gpuTimer = null, gpuFrameId = 0, gpuPassRotateIndex = 0, gpuContextLost = false, gpuModeEpoch = 0;
+  let gpuRenderer = null, removeGpuListeners = null, gpuSceneOwner = null, gpuSceneSample = null;
+  let activeGpuMode = gpuMode === 'pass-rotate' ? 'pass-rotate' : 'whole-frame';
+  const pendingEvents = [];
   const timeline = [];
   let lastScreen = undefined, lastStage = undefined;
   let glPeak = { geo: 0, tex: 0, calls: 0, tris: 0, progs: 0, w: 0, h: 0, pr: 0 };
-  let rebindSig = null;
+  let rebindValid = false;
+  const rebindSig = [], nextRebindSig = [];
   const lifecycleCleanups = [];
   const stageState = new Map();
   const SOURCE_CALLER_SAMPLE_STRIDE = 512;
@@ -192,13 +250,13 @@ export function installHitchTracer(game, {
     return { calls, tris, geo, tex, ...(progs != null ? { progs } : {}), ...(w ? { w, h } : {}), ...(pr != null ? { pr } : {}) };
   };
   const readMemStats = () => {
-    const out = {};
+    let out = null;
     const sc = game.showcase;
-    if (sc?._pcache) out.pcache = sc._pcache.size;
-    if (sc?._pflight) out.pflight = sc._pflight;
+    if (sc?._pcache) (out ||= {}).pcache = sc._pcache.size;
+    if (sc?._pflight) (out ||= {}).pflight = sc._pflight;
     const used = env?.performance?.memory?.usedJSHeapSize;
-    if (Number.isFinite(used)) out.heapMB = round(used / 1048576);
-    return Object.keys(out).length ? out : null;
+    if (Number.isFinite(used)) (out ||= {}).heapMB = round(used / 1048576);
+    return out;
   };
   const pushTimeline = (ev, extra = null) => {
     const G = getWorld();
@@ -294,18 +352,104 @@ export function installHitchTracer(game, {
   };
   const note = (event, data) => {
     const item = { event, atMs: active ? round(now() - active.start) : null, ...(data || {}) };
-    if (active) active.events.push(item);
-    else pendingEvents.push(item);
+    if (active) {
+      if (active.events === emptyFrameEvents) active.events = [];
+      active.events.push(item);
+    } else pendingEvents.push(item);
     pushTimeline(event, data);
   };
-  const canvasEl = game.R?.renderer?.domElement;
-  if (canvasEl?.addEventListener) {
-    const onLost = () => note('webglcontextlost', { inMatch: !!(getWorld().match && !getWorld().match.attract) });
-    const onRestored = () => note('webglcontextrestored', {});
-    canvasEl.addEventListener('webglcontextlost', onLost);
-    canvasEl.addEventListener('webglcontextrestored', onRestored);
-    lifecycleCleanups.push(() => { canvasEl.removeEventListener('webglcontextlost', onLost); canvasEl.removeEventListener('webglcontextrestored', onRestored); });
-  }
+  const clearGpuSceneSample = () => {
+    if (gpuSceneOwner && gpuSceneOwner._iwGpuSceneSample === gpuSceneSample) delete gpuSceneOwner._iwGpuSceneSample;
+    gpuSceneOwner = gpuSceneSample = null;
+  };
+  const clearGpuTimer = () => {
+    gpuTimer?.dispose();
+    gpuTimer = null;
+    clearGpuSceneSample();
+  };
+  const syncGpuRenderer = () => {
+    const renderer = game.R?.renderer ?? null;
+    if (gpuRenderer === renderer) return renderer;
+    clearGpuTimer();
+    removeGpuListeners?.();
+    removeGpuListeners = null;
+    gpuRenderer = renderer;
+    gpuContextLost = false;
+    const canvas = renderer?.domElement;
+    if (canvas?.addEventListener) {
+      const onLost = () => {
+        gpuContextLost = true;
+        gpuTimer?.markContextLost();
+        clearGpuSceneSample();
+        note('webglcontextlost', { inMatch: !!(getWorld().match && !getWorld().match.attract) });
+      };
+      const onRestored = () => {
+        gpuContextLost = false;
+        clearGpuTimer();
+        note('webglcontextrestored', {});
+      };
+      canvas.addEventListener('webglcontextlost', onLost);
+      canvas.addEventListener('webglcontextrestored', onRestored);
+      removeGpuListeners = () => {
+        canvas.removeEventListener('webglcontextlost', onLost);
+        canvas.removeEventListener('webglcontextrestored', onRestored);
+      };
+    }
+    return renderer;
+  };
+  syncGpuRenderer();
+  const syncGpuContext = renderer => {
+    if (!gpuTimer?.context) return;
+    // Normal WebGL restoration is event-driven. Also discard orphaned queries
+    // when a host hands the renderer a replacement context without firing it.
+    let ctx;
+    try { ctx = renderer?.getContext(); } catch {}
+    if (gpuTimer.context !== ctx) clearGpuTimer();
+  };
+  const temporarilyWrapRender = (owner, makeWrapper) => {
+    if (typeof owner?.render !== 'function') return null;
+    const original = owner.render, descriptor = Object.getOwnPropertyDescriptor(owner, 'render');
+    const wrapped = makeWrapper(original);
+    try { owner.render = wrapped; } catch { return null; }
+    return () => {
+      if (owner.render !== wrapped) return; // preserve a legitimate replacement
+      if (descriptor) Object.defineProperty(owner, 'render', descriptor);
+      else delete owner.render;
+    };
+  };
+  const runGpuScope = (timer, started, original, receiver, args) => {
+    if (!started) return original.apply(receiver, args);
+    let complete = false;
+    try {
+      const value = original.apply(receiver, args);
+      complete = true;
+      return value;
+    } finally { timer.end(complete); }
+  };
+  const wrapGpuPass = (owner, pass, expected, timer, id, recordId) => {
+    if (!owner?.composer?.passes?.includes(pass)) return null;
+    return temporarilyWrapRender(pass, original => function (...args) {
+      const label = expected === 'scene' ? 'scene' : passNameOf(pass);
+      // Fusion changes grade ownership/material inside R.render(); name the
+      // actual pass and material at submission, not a pre-render guess.
+      const eligible = pass.enabled !== false && (expected !== 'fused-grade' || label === 'Grade+ScreenFX+Out');
+      const started = eligible && timer.beginTagged(id, label, { id: recordId });
+      return runGpuScope(timer, started, original, this, args);
+    });
+  };
+  const wrapPaintGpu = (renderer, timer, rec) => {
+    if (!timer?.shouldSample(rec.gpuFrameId, 'paint') || typeof renderer.getRenderTarget !== 'function') return null;
+    return temporarilyWrapRender(renderer, original => function (...args) {
+      const paint = getWorld().paint;
+      // PaintSystem._drawQuads may be empty or deferred by tick batching. Only
+      // the live atlas scene submitted to its own target consumes the slot;
+      // empty mip rebuilds and other effects cannot impersonate the paint draw.
+      const eligible = Boolean(paint?.scene && paint.rt && paint.renderer === renderer &&
+        args[0] === paint.scene && renderer.getRenderTarget() === paint.rt);
+      const started = eligible && timer.beginTagged(rec.gpuFrameId, 'paint', { id: rec.id });
+      return runGpuScope(timer, started, original, this, args);
+    });
+  };
   if (env?.document?.addEventListener) {
     const onVis = () => pushTimeline(env.document.hidden ? 'page-hidden' : 'page-visible');
     env.document.addEventListener('visibilitychange', onVis);
@@ -325,14 +469,34 @@ export function installHitchTracer(game, {
     } catch {}
   };
   const rebind = () => {
-    const G = getWorld(), actors = G.match?.actors || [];
-    const sig = [game.match, G.level, Boolean(G.level?.native), G.paint, G.env, G.fx, G.projectiles, G.projectiles?.inkFlight, G.physics, G.nav, G.audio, game.rig, game.R, game.showcase, game.menus, actors.length, actors[0], actors[actors.length - 1]];
-    if (rebindSig && rebindSig.length === sig.length && rebindSig.every((v, i) => v === sig[i])) {
-      let intact = true;
+    const G = getWorld(), actors = G.match?.actors;
+    const sig = nextRebindSig;
+    // Reuse the comparison buffer, not a per-frame tuple or closure. Check
+    // intermediate actors as well: a character swap need not resize a roster.
+    sig[0]=game.match; sig[1]=G.level; sig[2]=Boolean(G.level?.native);
+    sig[3]=G.paint; sig[4]=G.env; sig[5]=G.fx; sig[6]=G.projectiles;
+    sig[7]=G.projectiles?.inkFlight; sig[8]=G.physics; sig[9]=G.nav;
+    sig[10]=G.audio; sig[11]=game.rig; sig[12]=game.R;
+    sig[13]=game.showcase; sig[14]=game.menus;
+    let length=15;
+    if (sig[2]) {
+      for (let i=0; i<(actors?.length || 0); i++) {
+        const a=actors[i];
+        sig[length++]=a; sig[length++]=a?.bot; sig[length++]=a?.character;
+      }
+    }
+    sig.length=length;
+    let intact = rebindValid && rebindSig.length === length;
+    if (intact) {
+      for (let i=0; i<length; i++) if (rebindSig[i] !== sig[i]) { intact=false; break; }
+    }
+    if (intact) {
       for (const prior of stageState.values()) if (prior.owner?.[prior.method] !== prior.wrapper) { intact = false; break; }
       if (intact) return;
     }
-    rebindSig = sig;
+    rebindSig.length = length;
+    for (let i=0; i<length; i++) rebindSig[i]=sig[i];
+    rebindValid = true;
     const owners = stageOwners();
     // World swaps replace stage/actor owners. Do not retain old native actor
     // objects (and their complete Character graphs) just because the debug
@@ -353,98 +517,84 @@ export function installHitchTracer(game, {
       const original = owner[method];
       const binding = { owner, method, original, enabled: true,
         descriptor: Object.getOwnPropertyDescriptor(owner, method) };
-      const wrapper = function (...args) {
-        if (!binding.enabled || disposed) return original.apply(this, args);
-        const rec = active;
-        if (!rec) return original.apply(this, args);
-        const countOnly = name === 'source-capsule-distance' || name === 'block-query';
-        // Stack capture is sampled 1/512 calls (plus the first call), and only
-        // for the native ray/sweep methods while the user has opted in.
-        const callIndex = (rec.calls[name] || 0) + 1;
-        const sampledCaller = (name === 'source-ray' || name === 'source-sweep') &&
-          (callIndex === 1 || callIndex % SOURCE_CALLER_SAMPLE_STRIDE === 0)
-          ? callerFramesFromStack(new Error().stack) : null;
-        const caller = sampledCaller?.[0] || null;
-        const callerChain = sampledCaller?.length ? sampledCaller.join(' <- ') : null;
-        const t = rec && !countOnly ? now() : 0;
-        const paintGpuStage = typeof getWorld().paint?._drawQuads === 'function' ? 'paint-atlas-submit' : 'paint';
-        if (rec && name === 'render') {
+      const countOnly = name === 'source-capsule-distance' || name === 'block-query';
+      const samplesCallers = name === 'source-ray' || name === 'source-sweep';
+      // Timed CPU scopes are hot and cannot issue a GPU query. Exclude GPU
+      // setup, scene-owner lookups, temporary arrays, and stack decisions from
+      // their common path; count-only scopes also avoid both clock reads.
+      const wrapper = name === 'render' ? function (...args) {
+        if (!binding.enabled || disposed || !active) return original.apply(this, args);
+        const rec = active, t = now();
+        let gpuStarted = false, timer = null, restorePass = null, restoreFused = null;
+        if (name === 'render') {
           const r = game.R?.renderer;
           rec.shadowUpdated = Boolean(rec.shadowUpdated) || Boolean(r?.shadowMap?.enabled && (r.shadowMap.autoUpdate || r.shadowMap.needsUpdate));
-        }
-        let gpuStarted = false, timer = null;
-        const passCleanups = [];
-        if (rec && (name === 'render' || name === paintGpuStage)) {
-          if (name === 'render') {
-            if (!gpuTimer) gpuTimer = createGpuRenderTimer(game.R?.renderer, { every: gpuEvery, maxPending: 24 });
+          if (rec.gpuSlot && rec.gpuSlot !== 'paint' && gpuTimer && !gpuContextLost) {
             timer = gpuTimer;
-          } else {
-            if (!paintGpuTimer) paintGpuTimer = createGpuRenderTimer(game.R?.renderer, { every: gpuEvery, maxPending: 12 });
-            timer = paintGpuTimer;
-          }
-          if (!(gpuTimer?.active || paintGpuTimer?.active)) {
-            const comp = name === 'render' ? game.R?.composer : null;
-            const passes = Array.isArray(comp?.passes) && comp.passes.length ? comp.passes : null;
-            if (passes && (gpuPassSampleToggle & 1) === 1 && timer.shouldSample(rec.id)) {
-              gpuPassSampleToggle++;
-              const r = game.R?.renderer;
-              const sm = r?.shadowMap;
-              for (let pi = 0; pi < passes.length; pi++) {
-                const pass = passes[pi];
-                if (!pass || pass.enabled === false || typeof pass.render !== 'function') continue;
-                const origPassRender = pass.render;
-                const isMainRender = pass === game.R?.renderPass;
-                const label = isMainRender ? 'scene' : passNameOf(pass);
-                pass.render = function (...pArgs) {
-                  let started = false;
-                  let origSmRender = null;
-                  if (isMainRender && sm && typeof sm.render === 'function') {
-                    origSmRender = sm.render;
-                    sm.render = function (...sArgs) {
-                      const wasActive = started && timer.active;
-                      if (wasActive) { timer.end(); started = false; }
-                      const shStarted = timer.beginTagged(rec.id, 'shadow');
-                      try { return origSmRender.apply(this, sArgs); }
-                      finally {
-                        if (shStarted) timer.end();
-                        if (wasActive) started = timer.beginTagged(rec.id, 'scene');
-                      }
-                    };
-                  }
-                  started = timer.beginTagged(rec.id, label);
-                  try { return origPassRender.apply(this, pArgs); }
-                  finally {
-                    if (origSmRender) sm.render = origSmRender;
-                    if (started) timer.end();
-                  }
-                };
-                passCleanups.push(() => { pass.render = origPassRender; });
+            const R = game.R, id = rec.gpuFrameId;
+            if (rec.gpuSlot === 'whole') {
+              if (timer.shouldSample(id)) gpuStarted = timer.begin(id, null, {
+                id: rec.id, sampledAtMs: now(), scale: R.dynScale ?? 1, epoch: gpuModeEpoch,
+                match: game.match, level: getWorld().level, owner: R,
+              });
+            } else if (timer.shouldSample(id, rec.gpuSlot)) {
+              if (rec.gpuSlot === 'scene') restorePass = wrapGpuPass(R, R.renderPass, 'scene', timer, id, rec.id);
+              else if (rec.gpuSlot === 'fxaa') restorePass = wrapGpuPass(R, R.fxaa, 'fxaa', timer, id, rec.id);
+              else {
+                restorePass = wrapGpuPass(R, R.grade, 'grade', timer, id, rec.id);
+                restoreFused = wrapGpuPass(R, R.extraPass, 'fused-grade', timer, id, rec.id);
               }
-            } else {
-              gpuStarted = timer.begin(rec.id);
-              if (gpuStarted && passes) gpuPassSampleToggle++;
             }
           }
         }
+        let complete = false;
         try {
-          return original.apply(this, args);
+          const result = original.apply(this, args);
+          complete = true;
+          return result;
         } finally {
-          for (let ci = passCleanups.length - 1; ci >= 0; ci--) passCleanups[ci]();
-          if (gpuStarted) timer.end();
-          if (rec) {
-            rec.calls[name] = (rec.calls[name] || 0) + 1;
-            if (caller) {
-              const bucket = rec.sourceCallers[name] || (rec.sourceCallers[name] = Object.create(null));
-              const sample = bucket[caller] || (bucket[caller] = { samples: 0, lastQuerySize: null });
-              sample.samples++;
-              const size = args[2];
-              sample.lastQuerySize = Number.isFinite(size) ? round(size) : null;
-              const chains = rec.sourceCallerChains[name] || (rec.sourceCallerChains[name] = Object.create(null));
-              const chain = chains[callerChain] || (chains[callerChain] = { samples: 0 });
-              chain.samples++;
-            }
-            if (!countOnly) rec.cpu[name] = (rec.cpu[name] || 0) + Math.max(0, now() - t);
+          if (gpuStarted) timer.end(complete);
+          restoreFused?.();
+          restorePass?.();
+          rec.calls[name] = (rec.calls[name] || 0) + 1;
+          rec.cpu[name] = (rec.cpu[name] || 0) + Math.max(0, now() - t);
+        }
+      } : samplesCallers ? function (...args) {
+        if (!binding.enabled || disposed || !active) return original.apply(this, args);
+        const rec = active;
+        // Preserve the first and every 512th call-stack sample in each ray/sweep
+        // scope. Exact CPU durations and method counts remain per-call.
+        const callIndex = (rec.calls[name] || 0) + 1;
+        const sampled = callIndex === 1 || callIndex % SOURCE_CALLER_SAMPLE_STRIDE === 0
+          ? callerFramesFromStack(new Error().stack) : null;
+        const caller = sampled?.[0];
+        const callerChain = caller ? sampled.join(' <- ') : null;
+        const t = now();
+        try { return original.apply(this, args); }
+        finally {
+          rec.calls[name] = (rec.calls[name] || 0) + 1;
+          if (caller) {
+            const callers = rec.sourceCallers ||= Object.create(null);
+            const bucket = callers[name] ||= Object.create(null);
+            const sample = bucket[caller] || (bucket[caller] = { samples: 0, lastQuerySize: null });
+            sample.samples++;
+            const size = args[2];
+            sample.lastQuerySize = Number.isFinite(size) ? round(size) : null;
+            const chainGroups = rec.sourceCallerChains ||= Object.create(null);
+            const chains = chainGroups[name] ||= Object.create(null);
+            const chain = chains[callerChain] || (chains[callerChain] = { samples: 0 });
+            chain.samples++;
           }
+          rec.cpu[name] = (rec.cpu[name] || 0) + Math.max(0, now() - t);
+        }
+      } : function () {
+        if (!binding.enabled || disposed || !active) return original.apply(this, arguments);
+        const rec = active;
+        const t = countOnly ? 0 : now();
+        try { return original.apply(this, arguments); }
+        finally {
+          rec.calls[name] = (rec.calls[name] || 0) + 1;
+          if (!countOnly) rec.cpu[name] = (rec.cpu[name] || 0) + Math.max(0, now() - t);
         }
       };
       wrapper[PROFILER_ORIG] = original;
@@ -512,8 +662,19 @@ export function installHitchTracer(game, {
     if (parentFrame) parentFrame.nestedFrameCalls = (parentFrame.nestedFrameCalls || 0) + 1;
     const priorActive = active;
     const rec = { id: ++nextId, start: now(), cpu: Object.create(null), calls: Object.create(null),
-      sourceCallers: Object.create(null), sourceCallerChains: Object.create(null), nestedFrameCalls: 0,
-      events: pendingEvents.splice(0), gpuMs: null, gpuPaintMs: null, shadowUpdated: null };
+      sourceCallers: null, sourceCallerChains: null, nestedFrameCalls: 0,
+      events: pendingEvents.length ? pendingEvents.splice(0) : emptyFrameEvents, gpuMs: null, gpuPaintMs: null, shadowUpdated: null };
+    if (!parentFrame) {
+      const renderer = syncGpuRenderer();
+      rec.gpuFrameId = ++gpuFrameId;
+      if (renderer && !gpuContextLost && gpuFrameId % gpuEvery === 0) {
+        syncGpuContext(renderer);
+        gpuTimer ||= createGpuRenderTimer(renderer, { every: gpuEvery, maxPending: 24, syncByFrameId: true });
+        rec.gpuSlot = activeGpuMode === 'whole-frame' ? 'whole' : gpuTargets[gpuPassRotateIndex];
+        if (activeGpuMode === 'pass-rotate') gpuPassRotateIndex = (gpuPassRotateIndex + 1) % gpuTargets.length;
+        gpuTimer.shouldSample(rec.gpuFrameId, rec.gpuSlot);
+      }
+    }
     // Read the existing ray/sphere-sweep counters in O(1), without graphics sync.
     // Box queries and capsule-distance work are separate opt-in method counters
     // installed above; the capsule wrapper counts calls without per-call timing.
@@ -522,9 +683,11 @@ export function installHitchTracer(game, {
     const beforeQueued = game.s3Clock?.accumulator || 0;
     const beforeQueries = sourceWorld?.queryCount || 0;
     const beforeTriangles = sourceWorld?.triangleTests || 0;
+    const restorePaint = rec.gpuSlot === 'paint' ? wrapPaintGpu(gpuRenderer, gpuTimer, rec) : null;
     active = rec;
     try { return originalFrame.apply(this, args); }
     finally {
+      restorePaint?.();
       rec.end = now();
       rec.fixedClock = { elapsedSeconds: Number.isFinite(args[0]) ? args[0] : null,
         ticks: Math.max(0, (game.s3Clock?.ticks || 0) - beforeTicks),
@@ -539,7 +702,7 @@ export function installHitchTracer(game, {
       // Counts and inclusive durations intentionally reference the same work.
       rec.scopeAliases = getWorld().level?.native ? nativeScopeAliases : null;
       if (rec.scopeAliases) {
-        for (const [alias, canonical] of Object.entries(rec.scopeAliases)) {
+        for (const [alias, canonical] of nativeScopeAliasEntries) {
           if (canonical in rec.calls) rec.calls[alias] = rec.calls[canonical];
           if (canonical in rec.cpu) rec.cpu[alias] = rec.cpu[canonical];
         }
@@ -560,38 +723,62 @@ export function installHitchTracer(game, {
   };
   game._frame = wrappedFrame;
 
-  const classify = rec => {
+  const isHitchFrame = rec => {
     const budget = 1000 / Math.max(1, rec.targetHz || 60);
-    const worst = Object.entries(rec.cpu).sort((a,b)=>b[1]-a[1])[0];
+    return (rec.frameGapMs != null && rec.frameGapMs > Math.max(34, budget * 1.6)) ||
+      rec.workMs > Math.max(24, budget * 1.3);
+  };
+  const classify = rec => {
+    if (rec.workTiming?.consistent === false) return 'instrumentation timing mismatch';
+    const budget = 1000 / Math.max(1, rec.targetHz || 60);
     if (rec.workMs > budget * 0.85) {
-      return worst ? 'CPU / '+worst[0] : 'CPU / unclassified';
+      let worst = null, ms = -Infinity;
+      // Equal timings retain the first observed scope, as with stable sort.
+      for (const key in rec.cpu) {
+        const v = rec.cpu[key];
+        if (v > ms) { worst = key; ms = v; }
+      }
+      return worst ? 'CPU / '+worst : 'CPU / unclassified';
     }
     if (rec.gpuPaintMs !== null && rec.gpuPaintMs > budget * 0.85) return 'GPU paint atlas (sampled)';
     if (rec.gpuMs !== null && rec.gpuMs > budget * 0.85) return 'GPU scene/compositor (sampled)';
-    if (rec.longTaskMs >= 50) return 'browser main-thread long task';
+    if (rec.longTaskMs != null && rec.longTaskMs >= 50) return 'browser main-thread long task';
     if (rec.frameGapMs > Math.max(34, budget * 1.6)) return 'GPU / compositor / scheduling (undetermined)';
     return 'within budget';
   };
-  const attachGpu = () => {
-    for (const [timer, field] of [[gpuTimer,'gpuMs'],[paintGpuTimer,'gpuPaintMs']]) {
-      for (const result of timer?.poll?.() || []) {
-        const rec = current.find(f=>f.id===result.id) || hitches.find(f=>f.id===result.id);
-        // A bounded capture retains its own serialized CPU snapshot, including
-        // frames already evicted from the HUD ring. GPU timestamps arrive later.
-        const captured = capture?.rowById?.get(result.id);
-        if (captured) {
-          const capField = field === 'gpuMs' ? 'gpuCommandsMs' : 'gpuPaintCommandsMs';
-          captured[capField] = round((captured[capField] || 0) + result.ms);
-        }
-        if (rec) {
-          if (field === 'gpuMs' && result.tag) {
-            const gp = rec.gpuPasses || (rec.gpuPasses = Object.create(null));
-            gp[result.tag] = round((gp[result.tag] || 0) + result.ms);
-          } else {
-            rec[field] = round((rec[field] || 0) + result.ms);
-          }
-          rec.cause = classify(rec);
-        }
+  const attachGpu = (checkIdleDisjoint = false) => {
+    if (!gpuTimer) return;
+    syncGpuContext(syncGpuRenderer());
+    if (!gpuTimer) return;
+    if (gpuSceneSample && (game.R !== gpuSceneOwner || game.match !== gpuSceneSample.match ||
+        getWorld().level !== gpuSceneSample.level || (game.R?.dynScale ?? 1) !== gpuSceneSample.scale)) clearGpuSceneSample();
+    const settled = gpuTimer.poll(checkIdleDisjoint && Boolean(gpuSceneSample));
+    if (gpuTimer.status !== 'sampling') clearGpuSceneSample();
+    for (const result of settled) {
+      // Query IDs count top-level frames; a nested _frame may advance the trace ID.
+      const recordId = result.meta.id;
+      const rec = current.find(f=>f.id===recordId) || hitches.find(f=>f.id===recordId);
+      const captured = capture?.rowById?.get(recordId);
+      const isPaint = result.tag === 'paint';
+      const field = isPaint ? 'gpuPaintMs' : 'gpuMs';
+      const detail = Boolean(result.tag && !isPaint);
+      const ms = round(result.ms);
+      if (captured) {
+        if (detail) captured.gpuPasses = { [result.tag]: ms };
+        else captured[isPaint ? 'gpuPaintCommandsMs' : 'gpuCommandsMs'] = ms;
+      }
+      if (rec) {
+        if (detail) rec.gpuPasses = { [result.tag]: ms };
+        else rec[field] = ms;
+        rec.cause = classify(rec);
+      }
+      const m = result.meta;
+      if (!result.tag && m.epoch === gpuModeEpoch && result.ms > 0 && m.owner === game.R && m.match === game.match &&
+          m.level === getWorld().level && m.scale === (game.R?.dynScale ?? 1)) {
+        clearGpuSceneSample();
+        gpuSceneOwner = m.owner;
+        gpuSceneSample = { ms: result.ms, sampledAtMs: m.sampledAtMs, scale: m.scale, match: m.match, level: m.level };
+        gpuSceneOwner._iwGpuSceneSample = gpuSceneSample;
       }
     }
   };
@@ -619,20 +806,19 @@ export function installHitchTracer(game, {
     previousStamp = stamp;
     rec.scale = round(data.scale ?? game.R?.dynScale ?? 1);
     rec.mode = data.phase || 'unknown';
-    rec.longTaskMs = 0;
-    for (const task of recentTasks) {
-      if (task.at >= rec.start - 2 && task.at <= rec.end + 2)
-        rec.longTaskMs = Math.max(rec.longTaskMs, task.ms);
+    rec.longTaskMs = longTaskSupported ? 0 : null;
+    if (longTaskSupported) {
+      for (const task of recentTasks) {
+        if (task.at >= rec.start - 2 && task.at <= rec.end + 2)
+          rec.longTaskMs = Math.max(rec.longTaskMs || 0, task.ms);
+      }
     }
-    rec.cause = rec.workTiming?.consistent === false
-      ? 'instrumentation timing mismatch' : classify(rec);
+    rec.cause = classify(rec);
     current.push(rec);
     if (current.length > maxFrames) current.shift();
-    const budget = 1000 / rec.targetHz;
-    if ((rec.frameGapMs != null && rec.frameGapMs > Math.max(34,budget*1.6)) ||
-        rec.workMs > Math.max(24,budget*1.3) || rec.events.length) {
+    if (isHitchFrame(rec)) {
       hitches.push(rec);
-      if (hitches.length > 40) hitches.shift();
+      if (hitches.length > maxFrames) hitches.shift();
     }
     attachGpu();
     if (capture?.status === 'recording') {
@@ -646,9 +832,9 @@ export function installHitchTracer(game, {
         const row = {elapsedMs:capture.elapsedMs,
           stageId:getWorld().level?.manifest?.id ?? getWorld().level?.layout?.id ?? null,
           ...serialize(rec)};
-        // Reserve at least 4 KiB for metadata and 48 UTF-8 bytes per frame
-        // for two pending GPU numbers replacing null; never exceed byteLimit.
-        const size = utf8Bytes(JSON.stringify(row)) + (capture.rows.length ? 1 : 0) + 48;
+        // Reserve at least 4 KiB for metadata and 64 UTF-8 bytes per frame
+        // for pending GPU numbers or a single pass-rotated tag replacing null; never exceed byteLimit.
+        const size = utf8Bytes(JSON.stringify(row)) + (capture.rows.length ? 1 : 0) + 64;
         if (capture.rowBytes + size > capture.byteLimit - 4096) finishCapture('byte-limit');
         else {
           capture.rows.push(row);
@@ -659,10 +845,34 @@ export function installHitchTracer(game, {
       }
     }
   };
+  // No scope rows/strings are created until the exact caller asks for
+  // these diagnostics. Maintain order and alias/parent rules for both paths.
+  const parentScopes = new Set(['simulation','render','paint','projectiles']);
+  const topNativeScopes = (rec, limit) => {
+    if (!rec?.sourceBVH) return [];
+    const top = [];
+    for (const name in rec.cpu) {
+      if (parentScopes.has(name) || rec.scopeAliases?.[name]) continue;
+      const ms = rec.cpu[name];
+      let i = top.length;
+      while (i > 0 && ms > top[i - 1].ms) i--;
+      if (i >= limit) continue;
+      const entry = {name, ms};
+      if (i === top.length) top.push(entry);
+      else {
+        for (let k = Math.min(top.length, limit - 1); k > i; k--) top[k] = top[k - 1];
+        top[i] = entry;
+      }
+    }
+    for (const row of top) row.ms = round(row.ms);
+    return top;
+  };
   const serialize = (rec) => ({
     id:rec.id, mode:rec.mode, screen:rec.screen ?? null, stage:rec.stage ?? null, gapMs:round(rec.frameGapMs),
     workMs:round(rec.workMs), targetHz:rec.targetHz, scale:rec.scale,
-    gpuCommandsMs:rec.gpuMs, gpuPaintCommandsMs:rec.gpuPaintMs, shadowUpdated:rec.shadowUpdated, longTaskMs:round(rec.longTaskMs),
+    gpuCommandsMs:rec.gpuMs, gpuPaintCommandsMs:rec.gpuPaintMs,
+    ...(rec.gpuPasses ? { gpuPasses: { ...rec.gpuPasses } } : {}),
+    shadowUpdated:rec.shadowUpdated, longTaskMs:rec.longTaskMs != null ? round(rec.longTaskMs) : null,
     stages:Object.fromEntries(Object.entries(rec.cpu).map(([k,v])=>[k,round(v)])),
     sourceBVH: rec.sourceBVH || null,
     sourceCallers: Object.fromEntries(Object.entries(rec.sourceCallers || {}).map(([method, callers]) => [
@@ -680,11 +890,7 @@ export function installHitchTracer(game, {
     fixedClock: rec.fixedClock || null,
     // Exclude inclusive parent groups so the user can see which native
     // method family dominates without mistaking nested totals for a sum.
-    topNativeScopes: rec.sourceBVH
-      ? Object.entries(rec.cpu).filter(([k])=>!['simulation','render','paint','projectiles'].includes(k) && !rec.scopeAliases?.[k])
-          .sort((a,b)=>b[1]-a[1]).slice(0,5)
-          .map(([name,ms])=>({name,ms:round(ms)}))
-      : [],
+    topNativeScopes: topNativeScopes(rec, 5),
     gl:rec.gl || undefined, mem:rec.mem || undefined,
     events:rec.events, cause:rec.cause,
   });
@@ -707,24 +913,35 @@ export function installHitchTracer(game, {
       ? [game.R?.scene || G.scene, game.showcase.scene].filter(Boolean)
       : [game.R?.scene || G.scene].filter(Boolean);
     if (!activeScene.length) return undefined;
-    const actorRoots = new Set((G.match?.actors || []).map(a => a?.character?.root).filter(Boolean));
+    const actorRootMap = new Map();
+    for (const a of (G.match?.actors || [])) {
+      if (a?.character?.root) actorRootMap.set(a.character.root, a.character);
+    }
+    const lodSuffixOf = (name) => {
+      if (!name) return null;
+      if (name.endsWith(':hero')) return 'hero';
+      if (name.endsWith(':game')) return 'game';
+      if (name.endsWith(':far')) return 'far';
+      return null;
+    };
     const classifyRoot = (obj) => {
       for (let cur = obj; cur; cur = cur.parent) {
-        if (actorRoots.has(cur)) return 'characters';
-        if (cur === G.fx?.root) return 'fx';
-        if (cur === G.env?.group || cur === G.env?.sky || cur === G.env?.sea) return 'env';
-        if (cur === G.level?.group) return 'level';
-        if (cur === game.showcase?.scene) return 'showcase';
-        if (cur.name && /^(FX_|fx)/i.test(cur.name)) return 'fx';
-        if (cur.name && /prop|decor|dock|scenery|sea|sky|boat|buoy/i.test(cur.name)) return 'env_props';
+        if (actorRootMap.has(cur)) return { grp: 'characters', actorChar: actorRootMap.get(cur) };
+        if (cur === G.fx?.root) return { grp: 'fx', actorChar: null };
+        if (cur === G.env?.group || cur === G.env?.sky || cur === G.env?.sea) return { grp: 'env', actorChar: null };
+        if (cur === G.level?.group) return { grp: 'level', actorChar: null };
+        if (cur === game.showcase?.scene) return { grp: 'showcase', actorChar: null };
+        if (cur.name && /^(FX_|fx)/i.test(cur.name)) return { grp: 'fx', actorChar: null };
+        if (cur.name && /prop|decor|dock|scenery|sea|sky|boat|buoy/i.test(cur.name)) return { grp: 'env_props', actorChar: null };
       }
-      if (obj.isSkinnedMesh) return 'characters';
-      return 'other';
+      if (obj.isSkinnedMesh) return { grp: 'characters', actorChar: null };
+      return { grp: 'other', actorChar: null };
     };
-    let visibleMeshes = 0, visibleTris = 0, shadowCasters = 0, shadowTris = 0, skinnedMeshes = 0, skinnedTris = 0;
+    let visibleMeshes = 0, visibleTris = 0, shadowCasterCandidates = 0, shadowCandidateTris = 0, skinnedMeshes = 0, skinnedTris = 0;
     const byGroup = Object.create(null);
     const byMat = Object.create(null);
     const chars = Object.create(null);
+    const charsUntagged = { n: 0, tris: 0 };
     const items = [];
     const seen = new Set();
     for (const root of activeScene) {
@@ -750,17 +967,53 @@ export function installHitchTracer(game, {
         if (tris <= 0) continue;
         visibleMeshes++;
         visibleTris += tris;
-        if (obj.castShadow) { shadowCasters++; shadowTris += tris; }
+        if (obj.castShadow) { shadowCasterCandidates++; shadowCandidateTris += tris; }
         if (obj.isSkinnedMesh) { skinnedMeshes++; skinnedTris += tris; }
-        const grp = classifyRoot(obj);
+        const { grp, actorChar } = classifyRoot(obj);
         byGroup[grp] = (byGroup[grp] || 0) + tris;
-        const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-        const matKey = mat?.name || mat?.type || 'unknown';
-        const bm = byMat[matKey] || (byMat[matKey] = { n: 0, tris: 0 });
-        bm.n++; bm.tris += tris;
+        let itemMatLabel;
+        if (Array.isArray(obj.material) && Array.isArray(g.groups) && g.groups.length) {
+          const seenMats = new Set();
+          for (const grpDef of g.groups) {
+            const gStart = Math.max(drStart, grpDef.start || 0);
+            const gEnd = Math.min(drEnd, (grpDef.start || 0) + Math.max(0, grpDef.count || 0));
+            const gTris = Math.floor(Math.max(0, gEnd - gStart) / 3) * inst;
+            if (gTris <= 0) continue;
+            const m = obj.material[grpDef.materialIndex] ?? obj.material[0];
+            const mk = m?.name || m?.type || 'unknown';
+            const bm = byMat[mk] || (byMat[mk] = { n: 0, tris: 0 });
+            if (!seenMats.has(mk)) { bm.n++; seenMats.add(mk); }
+            bm.tris += gTris;
+          }
+          if (seenMats.size === 0) {
+            const m = obj.material[0];
+            const mk = m?.name || m?.type || 'unknown';
+            const bm = byMat[mk] || (byMat[mk] = { n: 0, tris: 0 });
+            bm.n++; bm.tris += tris;
+            itemMatLabel = m?.name || m?.type || undefined;
+          } else {
+            itemMatLabel = seenMats.size === 1 ? [...seenMats][0] : [...seenMats].join('+');
+          }
+        } else {
+          const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+          const matKey = mat?.name || mat?.type || 'unknown';
+          const bm = byMat[matKey] || (byMat[matKey] = { n: 0, tris: 0 });
+          bm.n++; bm.tris += tris;
+          itemMatLabel = mat?.name || mat?.type || undefined;
+        }
         if (grp === 'characters') {
-          const nm = obj.name || '';
-          const tier = nm.endsWith(':hero') ? 'hero' : nm.endsWith(':game') ? 'game' : nm.endsWith(':far') ? 'far' : 'other';
+          let explicitTier = null;
+          for (let cur = obj, d = 0; cur && d < 6; d++, cur = cur.parent) {
+            explicitTier = lodSuffixOf(cur.name);
+            if (explicitTier || cur === actorChar?.root || cur.isScene) break;
+          }
+          let tier = explicitTier;
+          if (!tier) {
+            charsUntagged.n++;
+            charsUntagged.tris += tris;
+            const actorTier = actorChar?.lodTier;
+            tier = (actorTier === 'hero' || actorTier === 'game' || actorTier === 'far') ? actorTier : 'other';
+          }
           const ch = chars[tier] || (chars[tier] = { n: 0, tris: 0 });
           ch.n++; ch.tris += tris;
         }
@@ -772,7 +1025,7 @@ export function installHitchTracer(game, {
           ...(obj.castShadow ? { shadow: true } : {}),
           ...(obj.isSkinnedMesh ? { skin: true } : {}),
           ...(obj.frustumCulled === false ? { noCull: true } : {}),
-          mat: mat?.name || mat?.type || undefined,
+          mat: itemMatLabel,
         });
       }
     }
@@ -858,22 +1111,43 @@ export function installHitchTracer(game, {
         },
       } : {}),
     };
+    const shadowMapEnabled = !!r?.shadowMap?.enabled;
     return {
       visibleMeshes, visibleTris,
-      shadowCasters, shadowTris,
+      sceneGraphVisibleTris: visibleTris,
+      submittedGlTris: r?.info?.render?.triangles ?? null,
+      submittedGlCalls: r?.info?.render?.calls ?? null,
+      shadowMapEnabled,
+      shadowCasters: shadowMapEnabled ? shadowCasterCandidates : 0,
+      shadowTris: shadowMapEnabled ? shadowCandidateTris : 0,
+      shadowCasterCandidates, shadowCandidateTris,
       skinnedMeshes, skinnedTris,
       byGroup: Object.fromEntries(Object.entries(byGroup).sort((a, b) => b[1] - a[1])),
       byMat: Object.fromEntries(Object.entries(byMat).sort((a, b) => b[1].tris - a[1].tris)),
       ...(Object.keys(chars).length ? { chars } : {}),
+      ...(charsUntagged.n > 0 ? { charsUntagged } : {}),
       topTris: items.slice(0, 12),
       pipeline,
     };
   };
+  const gpuStatus = () => gpuTimer?.status || (gpuContextLost ? 'context-lost' : 'unavailable');
+  const gpuPaintStatus = () => activeGpuMode === 'whole-frame' ? 'not-selected' : gpuStatus();
   const result = {
     // Access the exact latest recorded frame without scanning or sorting the
     // rolling history on every sample. Used by the on-device A/B comparator.
     lastFrameMetrics() { return current.length ? current[current.length - 1] : null; },
-    pollGpu() { attachGpu(); },
+    pollGpu() { attachGpu(true); },
+    setGpuMode(mode) {
+      if (mode !== 'whole-frame' && mode !== 'pass-rotate') return false;
+      if (activeGpuMode !== mode) {
+        gpuModeEpoch++;
+        clearGpuSceneSample();
+      }
+      activeGpuMode = mode;
+      gpuPassRotateIndex = 0;
+      return true;
+    },
+    get gpuMode() { return activeGpuMode; },
     startCapture({ durationMs = 30000, frameLimit = 4000, byteLimit = 4 * 1024 * 1024 } = {}) {
       if (disposed) throw new Error('tracer has been disposed');
       if (!Number.isFinite(durationMs) || durationMs <= 0 || durationMs > 30000)
@@ -887,19 +1161,59 @@ export function installHitchTracer(game, {
         rows: [], rowById:new Map(), rowBytes: 0 };
     },
     stopCapture() { finishCapture('manual'); },
-    captureReport() { attachGpu(); return captureJSON(); },
+    captureReport() { attachGpu(true); return captureJSON(); },
+    // record() already polls GPU completions. This once-per-second HUD reads
+    // only the fields it consumes, without a scene walk, full row
+    // serialization, percentile sorts, or an extra WebGL query status poll.
+    hudSummary() {
+      const rec = current.at(-1);
+      let latestGPUCommandsMs = null, latestGPUPaintMs = null, lastHitchCause = null;
+      for (let i=current.length-1, end=Math.max(0,current.length-240); i>=end; i--) {
+        const frame = current[i];
+        if (latestGPUCommandsMs == null) latestGPUCommandsMs = frame.gpuMs;
+        if (latestGPUPaintMs == null) latestGPUPaintMs = frame.gpuPaintMs;
+        if (lastHitchCause == null && isHitchFrame(frame)) lastHitchCause = frame.cause;
+        if (latestGPUCommandsMs != null && latestGPUPaintMs != null && lastHitchCause != null) break;
+      }
+      return {
+        gpu:gpuStatus(),
+        gpuPaint:gpuPaintStatus(),
+        latestGPUCommandsMs, latestGPUPaintMs, lastHitchCause,
+        longTaskObserver:longTaskSupported ? 'available' : 'unsupported',
+        longTaskCount:longTaskSupported ? longTasks : null,
+        latest:rec ? { gl:rec.gl, screen:rec.screen, sourceBVH:rec.sourceBVH,
+          methodCalls:rec.calls, fixedClock:rec.fixedClock, topNativeScopes:topNativeScopes(rec,3) } : null,
+      };
+    },
     snapshot() {
       // Completed, nonblocking GPU queries are available to reporting even if
       // no new RAF arrived after the final capture frame.
-      attachGpu();
+      attachGpu(true);
       const sample=current.slice(-240);
       const percent=(key,p)=>{
         const v=sample.map(x=>x[key]).filter(Number.isFinite).sort((a,b)=>a-b);
         return v.length?round(v[Math.min(v.length-1,Math.ceil(v.length*p)-1)]):null;
       };
+      const windowHitches = sample.filter(isHitchFrame);
+      const windowEventFrames = sample.filter(r => r.events?.length > 0 && !isHitchFrame(r));
+      const topHitches = [...windowHitches]
+        .sort((a, b) => Math.max(b.workMs || 0, b.frameGapMs || 0) - Math.max(a.workMs || 0, a.frameGapMs || 0))
+        .slice(0, 12)
+        .sort((a, b) => a.id - b.id);
+      const emptyGpuStats = (status = gpuContextLost ? 'context-lost' : 'unavailable') => ({ status, ...gpuCounters() });
+      const paintStats = activeGpuMode === 'whole-frame'
+        ? emptyGpuStats(gpuPaintStatus())
+        : (gpuTimer?.stats('paint') || emptyGpuStats());
       return {
-        gpu:gpuTimer?.status || 'unavailable',
-        gpuPaint:paintGpuTimer?.status || 'unavailable',
+        gpu:gpuStatus(),
+        gpuPaint:gpuPaintStatus(),
+        gpuMode: activeGpuMode,
+        gpuStats: {
+          mode: activeGpuMode,
+          shared: gpuTimer?.stats() || emptyGpuStats(),
+          scene: gpuTimer?.stats('scene') || emptyGpuStats(),
+          paint: paintStats,
+        },
         gpuSamples:sample.filter(f=>f.gpuMs!==null).length,
         gpuPaintSamples:sample.filter(f=>f.gpuPaintMs!==null).length,
         latestGPUPaintMs:[...sample].reverse().find(f=>f.gpuPaintMs!==null)?.gpuPaintMs??null,
@@ -932,8 +1246,11 @@ export function installHitchTracer(game, {
           return Object.keys(out).length ? out : undefined;
         })(),
         longTaskObserver:longTaskSupported?'available':'unsupported',
-        longTaskCount:longTasks,
-        capturedFrames:sample.length, hitchCount:hitches.length,
+        longTaskCount:longTaskSupported?longTasks:null,
+        capturedFrames:sample.length,
+        hitchCount:windowHitches.length,
+        hitchWindowFrames:sample.length,
+        eventFrameCount:windowEventFrames.length,
         pacing: sample.length ? {
           gapP50: percent('frameGapMs', .5), gapP95: percent('frameGapMs', .95), gapP99: percent('frameGapMs', .99),
           workP50: percent('workMs', .5), workP95: percent('workMs', .95), workP99: percent('workMs', .99),
@@ -941,7 +1258,7 @@ export function installHitchTracer(game, {
         glPeak: (glPeak.geo || glPeak.tex || glPeak.calls || glPeak.tris) ? { ...glPeak } : undefined,
         scene: (() => { try { return inspectScene(); } catch { return undefined; } })(),
         timeline: timeline.length ? timeline.slice(-24) : undefined,
-        recentHitches:hitches.slice(-12).map(serialize),
+        recentHitches:topHitches.map(serialize),
         latest:sample.length?serialize(sample.at(-1)):null,
       };
     },
@@ -949,18 +1266,18 @@ export function installHitchTracer(game, {
       const s=this.snapshot();
       const summary = JSON.stringify({ schema:'inkwave-frame-trace-v1',
         source:'local debug capture, no upload',
-        gpuCaveat:'sampled GPU paint atlas and scene/compositor commands; not presentation or swap delay',
+        gpuCaveat:'sampled GPU commands only; paint is the first atlas submission, not the frame paint total; excludes presentation/swap delay',
         ...s },null,2);
       const full = captureJSON();
       return full ? summary.slice(0, -2) + ',\n  "capture": ' + full + '\n}' : summary;
     },
     reset() {
       current.length=0; hitches.length=0; recentTasks.length=0; pendingEvents.length=0;
-      timeline.length=0; lastScreen=undefined; lastStage=undefined; rebindSig=null;
+      timeline.length=0; lastScreen=undefined; lastStage=undefined; rebindValid=false; rebindSig.length=nextRebindSig.length=0;
       glPeak={ geo: 0, tex: 0, calls: 0, tris: 0, progs: 0, w: 0, h: 0, pr: 0 };
       capture = null;
-      gpuTimer?.dispose?.();paintGpuTimer?.dispose?.();
-      gpuTimer=null;paintGpuTimer=null;
+      clearGpuTimer();
+      gpuPassRotateIndex=0;
       previousStamp=0;longTasks=0;last=null;
     },
     record:frameReport,
@@ -973,12 +1290,13 @@ export function installHitchTracer(game, {
       for(const item of stageState.values()) restoreBinding(item);
       if (installedTracers.get(game) === result) installedTracers.delete(game);
       stageState.clear();
-      rebindSig = null;
+      rebindValid = false; rebindSig.length=nextRebindSig.length=0;
       for (const cleanup of lifecycleCleanups) try { cleanup(); } catch {}
       lifecycleCleanups.length = 0;
       observer?.disconnect?.();
-      gpuTimer?.dispose?.();
-      paintGpuTimer?.dispose?.();
+      clearGpuTimer();
+      removeGpuListeners?.();
+      removeGpuListeners = null;
     },
   };
   installedTracers.set(game, result);

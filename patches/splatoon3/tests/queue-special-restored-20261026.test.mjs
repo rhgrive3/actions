@@ -83,14 +83,38 @@ test('Reefslider wakes, Vac suction basis and Inkjet ground guard retain every e
   for(const id of ['reefslider','inkVac','inkjet'])for(const hz of [30,60,120])for(const phase of id==='reefslider'?['dash','brake','startup']:['active']){
     const results=[true,false].map(old=>{
       const h=fixture(old);h.actor._s3AllSpecialState.phase=phase;h.actor.vac={phase:'inhale',charge:.8,farR:3,length:6};
+      const startup=id==='reefslider'&&phase==='startup', state=h.actor._s3AllSpecialState;
+      if(startup){state.direction=new T.Vector3(0,0,1);state.railLength=24;}
+      let railL,railR;
       for(let frame=0;frame<hz;frame++){
-        h.self.time=frame/hz;h.actor.form=id==='inkjet'&&frame<hz/2?'squid':'kid';h.actor.pos.x+=.01;
+        h.self.time=state.t=frame/hz;h.actor.form=id==='inkjet'&&frame<hz/2?'squid':'kid';h.actor.pos.x+=.01;
         h.api.DIRECTORS[id].frame.call(h.self,h.actor,h.track,1/hz);
+        if(startup&&!old){
+          if(frame===0){
+            ({railL,railR}=h.track.d);
+            const origin=h.actor.pos.toArray();
+            const rgb=h.track.color.map(c=>c*1.35+.55*.32);
+            const rail=['beam',true,0,kit.BEAM.LINE,origin,origin,.12,.12,rgb,.78,{speed:0,seed:.1}];
+            assert.deepEqual(h.rows.slice(0,2),[rail,rail],`${hz} Hz rail creation arguments`);
+            assert.notEqual(railL,railR);assert.deepEqual(h.track.d.recs,[railL,railR]);
+          }
+          assert.equal(h.track.d.railL,railL);assert.equal(h.track.d.railR,railR);
+          for(const [rail,offset] of [[railL,-.55],[railR,.55]]){
+            const x=h.actor.pos.x+offset,length=Math.max(.5,24*Math.min(1,(frame/hz)/(38/60)));
+            assert.deepEqual([...rail.v.slice(0,8),rail.v[11]],Array.from(Float32Array.of(x,-.2+.06,2,.12,x,-.2+.06,2+length,.12,.78)),
+              `${hz} Hz rail positions and width on frame ${frame}`);
+          }
+        }
       }
-      return{rows:h.rows,rng:h.work.rng,word:h.word,ground:h.work.ground};
+      // #2181 intentionally added two startup rails. Assert their arguments
+      // above and compare every original particle argument against the frozen archive.
+      const rows=h.rows;
+      return{rows:startup&&!old?rows.slice(2):rows,rng:h.work.rng,word:h.word,ground:h.work.ground};
     });
     assert.deepEqual(results[1].rows,results[0].rows,`${id} ${hz} ${phase}`);assert.equal(results[1].rng,results[0].rng);assert.equal(results[1].word,results[0].word);
-    if(id==='inkjet'){assert.equal(results[0].ground,hz);assert.equal(results[1].ground,hz/2);}else assert.equal(results[1].ground,results[0].ground);
+    if(id==='inkjet'){assert.equal(results[0].ground,hz);assert.equal(results[1].ground,hz/2);}
+    else if(id==='reefslider'&&phase==='startup'){assert.equal(results[0].ground,0);assert.equal(results[1].ground,hz);}
+    else assert.equal(results[1].ground,results[0].ground);
   }
 });
 test('Kraken filament sine reuse preserves every ribbon point and timestamp',()=>{
