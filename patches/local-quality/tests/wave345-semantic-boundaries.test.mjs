@@ -10,6 +10,8 @@ import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs'
 import {adaptCombatWave345} from '../combat-gpu-cpu-perfect-adapter.mjs';
 import {replaceOnce} from '../adapter.mjs';
 import {adaptReviewedHotpaths20261107} from '../reviewed-hotpaths-20261107-adapter.mjs';
+import {adaptAuditFixes20261122} from '../audit-fixes-20261122-adapter.mjs';
+import {adaptInkCorePerf} from '../ink-core-perf-adapter.mjs';
 
 if(!vm.SourceTextModule){
  test('Wave 3–5 native source semantic boundaries',()=>execFileSync(process.execPath,
@@ -127,10 +129,17 @@ if(!vm.SourceTextModule){
   o._emitGrowth(g,0,1,false);return{output,orders};
  }
  test('native growth emission observes owner/team changes at each actual draw callback boundary',()=>{
-  const p=pair('src/world/paint.js',{reviewedHotpaths20261107:false}),before=growth(p.before);assert.deepEqual(before,{output:[[0,1],[1,9]],orders:[42]});
+  const rel='src/world/paint.js';
+  // The packed splat filter expects the reviewed-hotpaths clamped projection.
+  // Isolate Wave before its later paint owners, then restore them in order.
+  const p=pair(rel,{reviewedHotpaths20261107:false,auditFixes20261122:false,inkCorePerf:false}),before=growth(p.before);
+  assert.deepEqual(before,{output:[[0,1],[1,9]],orders:[42]});
   assert.deepEqual(growth(p.after),before);
-  const production=adaptBuildSource('src/world/paint.js',p.raw);
-  assert.equal(adaptReviewedHotpaths20261107('src/world/paint.js',p.after,replaceOnce),production,'only the reviewed hotpaths owner follows Wave 3-5 on src/world/paint.js');
+  const production=adaptBuildSource(rel,p.raw);
+  const hotpaths=adaptReviewedHotpaths20261107(rel,p.after,replaceOnce);
+  const audited=adaptAuditFixes20261122(rel,hotpaths,replaceOnce);
+  const packed=adaptInkCorePerf(rel,audited,replaceOnce);
+  assert.equal(packed,production,'reapplying the later paint owners recovers exact production source');
   assert.deepEqual(growth(production),before);
   assert.notDeepEqual(growth(incoming('src/world/paint.js',p.before,replaceOnce)),before,'incoming hoist misses the next native draw state');
  });
