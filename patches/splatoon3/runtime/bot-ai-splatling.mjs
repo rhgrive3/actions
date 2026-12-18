@@ -1278,31 +1278,30 @@ export function brakeTurfPaintChargeAtEnemyInk(brain, G, actor, dt, physics) {
   const protectedCharge = family === 'splatling' ||
     (family === 'charger' && (id === 's3-charger-long' || id === 's3-charger-longscope' || id === 's3-charger-pencil')) ||
     (family === 'stringer' && id === 's3-stringer-explosion');
-  if (!protectedCharge || typeof G.paint?.sample !== 'function' || typeof G.physics?.raycast !== 'function') return false;
+  if (!protectedCharge || typeof G.paint?.sample !== 'function' || typeof G.physics?.groundProbe !== 'function') return false;
 
-  const move = it.move, pos = actor.pos;
+  const move = it.move, pos = actor.pos, vel = actor.vel;
+  if (!move || !vel) return false;
   const mag = Math.hypot(move.x, move.z);
   if (!(mag > 0.01)) return false;
-  const vx = actor.vel.x, vz = actor.vel.z;
+  const vx = vel.x, vz = vel.z;
   const speed = Math.hypot(vx, vz);
   const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 1 / 20) : 1 / 60;
   const minBrake = physics.runDecel * physics.runDecelMin;
   const reach = Math.min(0.95, 0.13 + speed * step + speed * speed / (2 * minBrake));
   const mx = move.x / mag, mz = move.z / mag;
-  // Reuse the probe between ticks. Vertical sampling respects the current deck and
-  // the same face/UV ownership as the actor, unlike projected XZ region averages.
-  const probe = brain._paintChargeGroundProbe ??= {
-    origin: pos.clone(), down: pos.clone().set(0, -1, 0),
-    hit: { point: pos.clone(), normal: pos.clone() },
-  };
+  // Predict the same foot support as the grounded kid, including curbs that
+  // the footprint meets before the centre. Native support also carries paint
+  // ownership through thin trims. Do not overwrite the actor's current ground.
+  const ground = brain._paintChargeGroundProbe ??= { normal: pos.clone() };
   const ahead = (dx, dz) => {
     const samples = Math.ceil(reach / 0.13);
     for (let i = 1; i <= samples; i++) {
       const d = reach * i / samples;
-      probe.origin.set(pos.x + dx * d, pos.y + physics.stepUp, pos.z + dz * d);
-      const hit = G.physics.raycast(probe.origin, probe.down, physics.stepUp + physics.stepDown, probe.hit, false);
-      if (!hit.hit || hit.face < 0 || hit.normal.y < 0.68) break;
-      const t = G.paint.sample(hit.face, hit.u, hit.v);
+      G.physics.groundProbe(pos.x + dx * d, pos.y, pos.z + dz * d,
+        physics.stepUp, physics.stepDown, physics.footRadius, ground, false);
+      if (!ground.hit || ground.grate || ground.face < 0) break;
+      const t = G.paint.sample(ground.face, ground.u, ground.v);
       if (t === 2 - actor.team) return true;
     }
     return false;
