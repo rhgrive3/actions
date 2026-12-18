@@ -114,7 +114,7 @@ test('NAT-02 TriangleWorld.resolveCapsule returns a stable independently owned n
      0, 0,  5,
   ]);
   const order = new Uint32Array([0]);
-  const flags = new Uint32Array([2]);
+  const flags = new Uint32Array([3]);
   const normals = new Float32Array([0, 1, 0]);
   const objectIds = new Uint32Array([0]);
   const nodes = new Float32Array([-5, -0.1, -5, 5, 0.1, 5, -1, 1]);

@@ -28,13 +28,14 @@ export async function observePausedRafFrames(){
  }catch(error){return {status:'failed',failedFrame:current,error:String(error?.stack||error),frames};}
  finally{for(const undo of restore.reverse())undo();}
 }
-export function verifyPausedRafFrames(receipt,{baseline=false}={}){
+export function verifyPausedRafFrames(receipt,{baseline=false,touchSuspended=false}={}){
  assert.equal(receipt.status,'observed',receipt.error);assert.equal(receipt.frames.length,120);
+ const noSnapshot=baseline||touchSuspended;
  for(let i=0;i<120;i++){const r=receipt.frames[i];assert.equal(r.index,i);assert(Number.isFinite(r.timestamp));if(i){assert(r.timestamp>receipt.frames[i-1].timestamp);assert.equal(r.deltaMs,r.timestamp-receipt.frames[i-1].timestamp);}else assert.equal(r.deltaMs,null);
   for(const key of ['visible','stateUnchanged','hudUnchanged','paused'])assert.equal(r[key],true,key);
   assert.equal(r.menu,'pause');assert.equal(r.contextLost,false);assert.equal(r.glError,0);assert.equal(r.world,0);assert.equal(r.captures,0);
-  assert.equal(r.presents,baseline?0:1);assert.equal(r.retained,!baseline);
-  if(baseline){assert.equal(r.lit,0);assert.equal(r.brightness,0);}else assert(r.lit>=3&&r.brightness>120,'each paused RAF must retain a nonblack GL frame');
+  assert.equal(r.presents,noSnapshot?0:1);assert.equal(r.retained,!noSnapshot);
+  if(noSnapshot){assert.equal(r.lit,0);assert.equal(r.brightness,0);}else assert(r.lit>=3&&r.brightness>120,'each paused RAF must retain a nonblack GL frame');
  }
  return true;
 }

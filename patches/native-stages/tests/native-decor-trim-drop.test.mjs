@@ -132,7 +132,9 @@ test('isNativeNonCollidableDecor classifies foliage/decals and preserves structu
     for (const dir of fs.readdirSync(prebuiltDir)) {
       const stageJson = path.join(prebuiltDir, dir, 'stage.json');
       if (!fs.existsSync(stageJson)) continue;
-      const stage = JSON.parse(fs.readFileSync(stageJson, 'utf8'));
+      const raw = fs.readFileSync(stageJson, 'utf8');
+      if (raw.startsWith('version https://git-lfs.github.com/')) continue;
+      const stage = JSON.parse(raw);
       assertSourceTerrainObjects(stage.manifest);
       for (const o of stage.manifest.objects) {
         if (o.collidable && isNativeNonCollidableDecor(o.name, o.material)) {
