@@ -272,9 +272,11 @@ async function setupNavigation({ panel, FakeNode }, touch) {
       left.append(list, match);
       const foot = node('iw-ss__foot');
       foot.append(this._btn({ id: 'weapon' }), this._btn({ id: 'look' }), start);
-      el.append(left, node('iw-ss__hero'), foot, this._btn({ id: 'time' }));
+      const time = this._btn({ id: 'time' });
+      el.append(left, node('iw-ss__hero'), foot, time);
       return { el, onNav: dir => {
-        if (this._focus === len && dir === 'down') { this._moveFocus(start, dir); return true; }
+        if ((this._focus === len || this._focus === time) && dir === 'down') { this._moveFocus(start, dir); return true; }
+        if (this._focus === start && dir === 'up') { this._moveFocus(time, dir); return true; }
         return false;
       } };
     }
@@ -319,4 +321,13 @@ test('mobile Battle settings skips collapsed controls and never navigates to the
   menus._nav('up'); assert.equal(id(), 'cm-special');
   menus._nav('down'); menus._nav('accept'); assert.equal(id(), 'match-options');
   assert.equal(menus._modal, null); assert.equal(menus.starts, 0);
+}));
+
+test('desktop Start keeps the native route back to the time picker', () => withFakeDocument(async env => {
+  const { menus, focus, id } = await setupNavigation(env, false);
+  for (const open of [false, true]) {
+    if (open) { focus('cm-head'); menus._nav('accept'); }
+    focus('time'); menus._nav('down'); assert.equal(id(), 'start');
+    menus._nav('up'); assert.equal(id(), 'time');
+  }
 }));

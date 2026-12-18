@@ -300,8 +300,7 @@ export function installCustomMatchMenus(Menus) {
             const down = dir === 'down';
             const target = i >= 0
               ? rows[i + (down ? 1 : -1)] ?? byId(down ? 'start' : 'length')
-              : down && f && f === byId('length') ? rows[0]
-              : !down && f && f === byId('start') ? rows.at(-1) : null;
+              : down && f && f === byId('length') ? rows[0] : null;
             if (target) { menus._moveFocus(target, dir); return true; }
           }
           return prevNav ? prevNav.call(this, dir) : false;
