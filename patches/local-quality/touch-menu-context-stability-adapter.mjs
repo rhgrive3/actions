@@ -10,6 +10,38 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '      this._prt = new THREE.WebGLRenderTarget(S, S, { type: THREE.HalfFloatType, samples: portraitSamples });',
       'touch-menu-stability: disable portrait render target MSAA on touch devices'
     );
+    code = replaceOnce(
+      code,
+      "    this.mode = 'results';\n" +
+      "    this._lastMode = 'results';",
+      "    this.mode = 'results';\n" +
+      "    this._lastMode = 'results';\n" +
+      '    this._iwResultsShadowN = 0;',
+      'touch-menu-stability: reset results shadow pacing counter on showResults'
+    );
+    code = replaceOnce(
+      code,
+      '      const c = new this.CharacterClass({ color: color.clone(), weaponOpponentColor, weapon: st.weapon, style: st.style, name: st.name, isLocal: false });',
+      '      const c = new this.CharacterClass({ color: color.clone(), weaponOpponentColor, weapon: st.weapon, style: st.style, name: st.name, isLocal: false });\n' +
+      "      if ((G.game?.mobile ?? G.mobile)?.touch) c.setLod?.('game');",
+      'touch-menu-stability: keep podium characters on game LOD on touch devices to avoid 4x T_HERO VRAM/RAM spike'
+    );
+    code = replaceOnce(
+      code,
+      '    const samples = locker || (G.post?.q?.msaa ?? 4) > 0 ? 4 : 0;',
+      '    const samples = locker ? 4 : ((G.game?.mobile ?? G.mobile)?.touch ? 0 : ((G.post?.q?.msaa ?? 4) > 0 ? 4 : 0));',
+      'touch-menu-stability: never allocate 4x MSAA showcase overlay target on touch devices'
+    );
+    code = replaceOnce(
+      code,
+      '      r.shadowMap.needsUpdate = true;',
+      "      if (om === 'results' && _st) {\n" +
+      '        const n = this._iwResultsShadowN || 0;\n' +
+      '        this._iwResultsShadowN = n + 1;\n' +
+      '        r.shadowMap.needsUpdate = n === 0 || (n & 1) === 0 || !!this.key?.shadow?.needsUpdate;\n' +
+      '      } else r.shadowMap.needsUpdate = true;',
+      'touch-menu-stability: pace touch results studio shadow pass to 30Hz while keeping desktop per-frame'
+    );
   }
 
   if (rel === 'src/ui/menus.js') {

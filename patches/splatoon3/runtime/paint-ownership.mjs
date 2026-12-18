@@ -564,20 +564,40 @@ function nativeAncillaryRectBlocked(paint,face,order,i0,i1,j0,j1){
   return true;
 }
 
+const _dripContractCache = new WeakMap();
+function dripOnlyContract(contract) {
+  let entry = _dripContractCache.get(contract);
+  if (!entry || entry.shapes !== contract.shapes) {
+    entry = {
+      shapes: contract.shapes,
+      value: { ...contract, shapes: contract.shapes.map(s => (s ? [0, 0, 0, s[3]] : s)) },
+    };
+    _dripContractCache.set(contract, entry);
+  }
+  return entry.value;
+}
+
 function claimAncillaryCells(paint, g, tn, dT, contract) {
   const E = g.entries;
   if (g.R <= 0.02 || !Array.isArray(E) || !E.length || g.kind === contract.kind.speck) return 0;
   const sh = counts(g.kind, contract.shapes); if (sh[0] + sh[1] + sh[2] + sh[3] === 0) return 0;
   const settleTn = (sh[1] === 0 && sh[2] === 0) ? 1 : 1.45;
-  const value = g.team + 1, order = g.paintOrder || 0;
+  const value = g.team + 1, order = g.paintOrder || 0, isNative = Boolean(paint.level?.native);
   // Growth records can be reused or acquire extra faces: do not let a stale
   // completion marker silently suppress a newly paintable surface.
   const settledGeometry = E.length === g._ancillaryDoneEntries && g.R === g._ancillaryDoneRadius;
-  if (order > 0 && tn >= settleTn && settledGeometry && g._ancillaryAllDone === order && g.age >= g._ancillaryDoneAge) return 0;
-  const floorSettled = order > 0 && tn >= settleTn && E.length === g._ancillaryFloorEntries && g.R === g._ancillaryFloorRadius && g._ancillaryFloorDone === order && g.age >= g._ancillaryFloorDoneAge && g._ancillaryFloorSeed === g.seed && g._ancillaryFloorKind === g.kind && g._ancillaryFloorTeam === g.team;
-  let claimed = 0, changed = false;
+  if (order > 0 && tn >= settleTn && settledGeometry && g._ancillaryAllDone === order && g.age >= g._ancillaryDoneAge && g._ancillaryDoneSeed === g.seed && g._ancillaryDoneKind === g.kind && g._ancillaryDoneTeam === g.team && g._ancillaryDoneDripDur === g.dripDur && g._ancillaryDoneNative === isNative) return 0;
+  const floorSettled = order > 0 && tn >= settleTn && E.length === g._ancillaryFloorEntries && g.R === g._ancillaryFloorRadius && g._ancillaryFloorDone === order && g.age >= g._ancillaryFloorDoneAge && g._ancillaryFloorSeed === g.seed && g._ancillaryFloorKind === g.kind && g._ancillaryFloorTeam === g.team && g._ancillaryFloorDripDur === g.dripDur && g._ancillaryFloorNative === isNative;
+  const dripOffsets = floorSettled && Array.isArray(g._ancillaryDripOffsets) ? g._ancillaryDripOffsets : null;
+  const nextDripOffsets = !floorSettled && order > 0 && tn >= settleTn && g.dripDur > 0 && sh[3] > 0 ? [] : null;
+  const activeContract = floorSettled ? dripOnlyContract(contract) : contract;
+  let claimed = 0, changed = false, dripIdx = 0;
   const entryStride = g.entryStride === 8 ? 8 : 7;
   for (let n = 0; n < E.length; n += entryStride) {
+    if (dripOffsets) {
+      if (dripIdx >= dripOffsets.length) break;
+      n = dripOffsets[dripIdx++];
+    }
     const face = E[n], lu = E[n + 1], lv = E[n + 2], dn = E[n + 3], sdu = E[n + 4], sdv = E[n + 5], sa = E[n + 6];
     if (!face?.atlas || dn >= g.R || face.cu <= 0 || face.cv <= 0) continue;
     if (floorSettled && (!face.wall || !g.dripDur)) continue;
@@ -589,10 +609,11 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     const i0 = Math.max(0, Math.floor((lu - ext) / face.cu)), i1 = Math.min(face.nu - 1, Math.floor((lu + ext) / face.cu));
     const j0 = Math.max(0, Math.floor((lv - (ext > down ? ext : down)) / face.cv)), j1 = Math.min(face.nv - 1, Math.floor((lv + ext) / face.cv));
     if (i1 < i0 || j1 < j0) continue;
+    if (nextDripOffsets && face.wall && (r / Math.max(g.R, 1e-3)) > 0.3) nextDripOffsets.push(n);
     if (paint.level?.native && order && nativeAncillaryRectBlocked(paint,face,order,i0,i1,j0,j1)) continue;
     const cellArea = face.cu * face.cv;
-    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract);
-    if (!mask) continue;
+    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract);
+    if (!mask || !mask.pieces.length) continue;
     // Visit only cells overlapping a piece box. Dot cores also intersect the
     // cell area between fixed samples, so include the complete half-cell extent.
     const stamp = nextVisitStamp(paint);
@@ -646,11 +667,19 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     g._ancillaryFloorSeed = g.seed;
     g._ancillaryFloorKind = g.kind;
     g._ancillaryFloorTeam = g.team;
-    if (dT >= 1 || !g.dripDur) {
+    g._ancillaryFloorDripDur = g.dripDur;
+    g._ancillaryFloorNative = isNative;
+    if (!floorSettled) g._ancillaryDripOffsets = nextDripOffsets && nextDripOffsets.length ? nextDripOffsets : null;
+    if (dT >= 1 || !g.dripDur || !g._ancillaryDripOffsets) {
       g._ancillaryAllDone = order;
       g._ancillaryDoneAge = g.age;
       g._ancillaryDoneEntries = E.length;
       g._ancillaryDoneRadius = g.R;
+      g._ancillaryDoneSeed = g.seed;
+      g._ancillaryDoneKind = g.kind;
+      g._ancillaryDoneTeam = g.team;
+      g._ancillaryDoneDripDur = g.dripDur;
+      g._ancillaryDoneNative = isNative;
     }
   }
   if (changed) notePaintMutation(paint, claimed > 0);
@@ -892,6 +921,18 @@ export function installIssue264PaintOwnership(PaintSystem, contract) {
     if (!this._paintUsesFixedClock) return nativeFlush.call(this, dt);
     this._drawQuads();
   };
+  const nativeReleaseSplatGrowth = typeof proto._releaseSplatGrowth === 'function' ? proto._releaseSplatGrowth : null;
+  if (nativeReleaseSplatGrowth) proto._releaseSplatGrowth = function issue264ReleaseSplatGrowth(g) {
+    if (g) {
+      g._ancillaryDoneSeed = g._ancillaryFloorSeed = 0;
+      g._ancillaryDoneKind = g._ancillaryFloorKind = 0;
+      g._ancillaryDoneTeam = g._ancillaryFloorTeam = 0;
+      g._ancillaryDoneDripDur = g._ancillaryFloorDripDur = 0;
+      g._ancillaryDoneNative = g._ancillaryFloorNative = false;
+      g._ancillaryDripOffsets = null;
+    }
+    return nativeReleaseSplatGrowth.call(this, g);
+  };
   if (nativeClear) proto.clear = function issue264Clear(...args) {
     const result = nativeClear.apply(this, args);
     this._clearPaintOwnership();
@@ -905,6 +946,8 @@ export function installIssue264PaintOwnership(PaintSystem, contract) {
     this._paintOrderIds = null;
     this._paintOrderRunRows = null;
     this._paintCallOptsPool = null;
+    this._nativeMaskPool = null;
+    this._ancillaryDepth = 0;
     return result;
   };
   Object.defineProperty(proto, INSTALLED, { value: true });

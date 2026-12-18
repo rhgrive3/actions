@@ -62,6 +62,7 @@ function attach(paint, G) {
     if (!advancing && pending && (!ready() || boundary())) emitPending();
     return push.apply(this, arguments);
   };
+  wrappedPush._iwIssue570Aware = Boolean(push?._iwIssue570Aware);
   const wrappedDraw = function () {
     const clock = G.game?.s3Clock;
     if (advancing && ready() && clock?.finalTick === false && this.quads > 0 &&

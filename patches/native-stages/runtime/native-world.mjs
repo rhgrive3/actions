@@ -147,7 +147,7 @@ export function buildNativeWorld(game,map,current){
   const search=globalThis.location?.search;
   const params=typeof search==='string'?new URLSearchParams(search):null;
   const renderOpt=params?.get('nativeRenderOpt')??null;
-  const disabled=renderOpt!==null?renderOpt!=='1':!!(params?.has('nativeInkPageMask')||params?.has('nativePerfExperiment'));
+  const disabled=renderOpt!==null?renderOpt!=='1':!!(params?.get('nativeInkPageMask')==='1'||params?.has('nativePerfExperiment'));
   const eligible=(settingsQuality,mobile)=>!!nativeDisplay.optimizationAdmitted?.(map.id,data.manifest.sourceSha256,settingsQuality,mobile,disabled);
   const optimization=eligible(game.settings.quality,game.mobile);
   // Geometry is independent of texture quality. With browser-converted

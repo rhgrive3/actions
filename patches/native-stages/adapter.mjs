@@ -280,13 +280,15 @@ const game = new Game();`);
  }
  if(rel==='patches/splatoon3/runtime/paint-ownership.mjs'){
   code="import { nativePieceHasInterior, nativeAncillaryCanClaim, nativeAncillaryMaskFind, nativeAncillaryMaskStore, nativeAncillaryMaskReplace, nativeSettledAncillarySlot, nativeSettledAncillaryMatches, nativeStoreSettledAncillary } from '../../native-stages/runtime/native-paint.mjs';\n"+code;
-  once('  let claimed = 0, changed = false;\n  const entryStride = g.entryStride === 8 ? 8 : 7;\n  for (let n = 0; n < E.length; n += entryStride)', '  let claimed = 0, changed = false;\n  const nativeMasks = paint.level?.native ? new Map() : null;\n  let nativeView = null;\n  const entryStride = g.entryStride === 8 ? 8 : 7;\n  for (let n = 0; n < E.length; n += entryStride)');
-  once('    if (!face?.atlas || dn >= g.R || face.cu <= 0 || face.cv <= 0) continue;', '    if (!face?.atlas || dn >= g.R || face.cu <= 0 || face.cv <= 0 || (nativeMasks && face.nativeEmpty)) continue;');
+  once('  let claimed = 0, changed = false, dripIdx = 0;\n  const entryStride = g.entryStride === 8 ? 8 : 7;\n  for (let n = 0; n < E.length; n += entryStride) {', '  let claimed = 0, changed = false, dripIdx = 0;\n  const nativeDepth = isNative ? (paint._ancillaryDepth || 0) : -1;\n  if (isNative) paint._ancillaryDepth = nativeDepth + 1;\n  let nativeSlot = null, nativeMasks = null;\n  try {\n  const entryStride = g.entryStride === 8 ? 8 : 7;\n  for (let n = 0; n < E.length; n += entryStride) {');
+  once('  if (order > 0 && tn >= settleTn) {', '  } finally {\n    if (isNative) {\n      if (nativeSlot && nativeSlot.bucketCount > 0) {\n        for (let bi = 0; bi < nativeSlot.bucketCount; bi++) nativeSlot.buckets[bi].length = 0;\n        nativeSlot.bucketCount = 0;\n        nativeSlot.map.clear();\n      }\n      paint._ancillaryDepth = nativeDepth;\n    }\n  }\n  if (order > 0 && tn >= settleTn) {');
+  once('    if (!face?.atlas || dn >= g.R || face.cu <= 0 || face.cv <= 0) continue;', '    if (!face?.atlas || dn >= g.R || face.cu <= 0 || face.cv <= 0 || (isNative && face.nativeEmpty)) continue;');
+  once('    if (nextDripOffsets && face.wall && (r / Math.max(g.R, 1e-3)) > 0.3) nextDripOffsets.push(n);', '    if (nextDripOffsets && face.wall && (r / Math.max(g.R, 1e-3)) > 0.3 && (!isNative || nativeAncillaryCanClaim(g.R, dn, face.atlas.ppm, true))) nextDripOffsets.push(n);');
   if(code.includes('function visitAncillaryCell('))
     once(' const previousOrder=paint._paintOwnershipOrder[index]||0;',' if(paint.level?.native&&paint.dead[index]){visit[index]=stamp;return 1;}\n const previousOrder=paint._paintOwnershipOrder[index]||0;');
   else
-    once('      const previousOrder = paint._paintOwnershipOrder[index] || 0;', '      if (nativeMasks && paint.dead[index]) { visit[index] = stamp; return true; }\n      const previousOrder = paint._paintOwnershipOrder[index] || 0;');
-  once('    const cellArea = face.cu * face.cv;', '    if (nativeMasks && !nativeAncillaryCanClaim(g.R, dn, face.atlas.ppm, true)) continue;\n    const cellArea = face.cu * face.cv;');
+    once('      const previousOrder = paint._paintOwnershipOrder[index] || 0;', '      if (isNative && paint.dead[index]) { visit[index] = stamp; return true; }\n      const previousOrder = paint._paintOwnershipOrder[index] || 0;');
+  once('    const cellArea = face.cu * face.cv;', '    if (isNative && !nativeAncillaryCanClaim(g.R, dn, face.atlas.ppm, true)) continue;\n    const cellArea = face.cu * face.cv;');
   // Fail closed if a future source changes the SDF constants behind the bound.
   for (const term of ['0.055 + 0.06 * h3','tipR * (1.6 + 1.4 * h2)','0.028 + 0.085 * h3','0.042 + 0.04 * h3','1.2 + 0.35 * p.h2']) if (!code.includes(term)) throw Error('Native ancillary bound needs review: '+term);
   // #1671: from tn >= 1.45 every ray, bead, satellite and spatter piece is
@@ -305,35 +307,67 @@ const game = new Game();`);
   // other fields are compared without building a string per entry.
   // A settled entry keeps its non-drip pieces across ticks and re-runs
   // prepareAncillary with drip counts only; pieces keep the original order.
-  once('    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract);', `    let mask = nativeMasks ? nativeAncillaryMaskFind(nativeMasks, face.wall, face.atlas.ppm, dn, sdu, sdv, sa) : undefined;
-    const settled = nativeMasks && mask === undefined && tn >= 1.45 ? nativeSettledAncillarySlot(g, n / entryStride) : null;
+  once('    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract);', `    if (isNative && !nativeSlot) {
+      const pool = paint._nativeMaskPool || (paint._nativeMaskPool = []);
+      nativeSlot = pool[nativeDepth] || (pool[nativeDepth] = {
+        map: new Map(), buckets: [], bucketCount: 0,
+        view: { pieces: [], sa: 0, sdu: 0, sdv: 0, margin: 0, seed: 0, dT: 0 },
+        piecePool: [],
+      });
+      nativeMasks = nativeSlot.map;
+    }
+    let mask = nativeMasks ? nativeAncillaryMaskFind(nativeMasks, face.wall, face.atlas.ppm, dn, sdu, sdv, sa) : undefined;
+    const settled = nativeMasks && !floorSettled && mask === undefined && tn >= 1.45 ? nativeSettledAncillarySlot(g, n / entryStride) : null;
     if (settled && nativeSettledAncillaryMatches(settled, g, contract, face.wall, face.atlas.ppm, dn, sdu, sdv, sa)) {
       const drips = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, settled.dripContract);
       const pieces = settled.pieces.slice();
       if (drips) for (const p of drips.pieces) if (nativePieceHasInterior(drips, p, true)) pieces.push({ ...p });
       mask = pieces.length ? { pieces, sa, sdu, sdv, margin: settled.margin, seed: settled.seed, dT } : null;
+      if (!nativeMasks.has(dn)) {
+        const b = nativeSlot.buckets[nativeSlot.bucketCount] || (nativeSlot.buckets[nativeSlot.bucketCount] = []);
+        b.length = 0; nativeSlot.bucketCount++; nativeMasks.set(dn, b);
+      }
       nativeAncillaryMaskStore(nativeMasks, face.wall, face.atlas.ppm, dn, sdu, sdv, sa, mask);
     }
-    // #1671: while growing (tn < 1.45) about nine faces in ten have a key of
-    // their own, so a cloned mask is rarely read again. The first face of a key
-    // reads the filtered pooled pieces through one reused view (the same
-    // pieces, order and mask fields as the clone) and records false for the
-    // key; only a second face with that key re-runs prepareAncillary and
-    // stores the clone. Nothing calls prepareAncillary while a face is visited.
-    const nativeFirstGrowing = nativeMasks && mask === undefined && tn < 1.45;
+    // #1671: while growing (tn < 1.45) or on floorSettled drip-only ticks,
+    // about nine faces in ten have a key of their own, so a cloned mask is
+    // rarely read again. The first face of a key reads filtered pieces through
+    // one depth-local reused view and records false for the key; only a second
+    // face with that key re-runs prepareAncillary and stores a clone.
+    const nativeFirstFast = nativeMasks && mask === undefined && (floorSettled || tn < 1.45);
     if (mask === undefined || mask === false) {
       const nativeSeen = mask === false;
-      mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract);
-      if (nativeFirstGrowing && mask) {
-        const view = nativeView || (nativeView = { pieces: [], sa: 0, sdu: 0, sdv: 0, margin: 0, seed: 0, dT: 0 });
+      mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract);
+      if (nativeFirstFast && mask) {
+        const view = nativeSlot.view;
         let count = 0;
-        for (const p of mask.pieces) if (nativePieceHasInterior(mask, p, true)) view.pieces[count++] = p;
+        if (floorSettled) {
+          const pp = nativeSlot.piecePool;
+          for (const p of mask.pieces) {
+            if (!nativePieceHasInterior(mask, p, true)) continue;
+            let dst = pp[count];
+            if (!dst) {
+              dst = { type: 3, x0: 0, yTop: 0, len: 0, w: 0, h2: 0, k: 0, r: 0, bulbR: 0, minX: 0, maxX: 0, minY: 0, maxY: 0 };
+              pp[count] = dst;
+            }
+            dst.type = p.type; dst.x0 = p.x0; dst.yTop = p.yTop; dst.len = p.len; dst.w = p.w;
+            dst.h2 = p.h2; dst.k = p.k; dst.r = p.r; dst.bulbR = p.bulbR;
+            dst.minX = p.minX; dst.maxX = p.maxX; dst.minY = p.minY; dst.maxY = p.maxY;
+            view.pieces[count++] = dst;
+          }
+        } else {
+          for (const p of mask.pieces) if (nativePieceHasInterior(mask, p, true)) view.pieces[count++] = p;
+        }
         view.pieces.length = count;
         if (view.pieces.length) {
           view.sa = mask.sa; view.sdu = mask.sdu; view.sdv = mask.sdv;
           view.margin = mask.margin; view.seed = mask.seed; view.dT = mask.dT;
           mask = view;
         } else mask = null;
+        if (!nativeMasks.has(dn)) {
+          const b = nativeSlot.buckets[nativeSlot.bucketCount] || (nativeSlot.buckets[nativeSlot.bucketCount] = []);
+          b.length = 0; nativeSlot.bucketCount++; nativeMasks.set(dn, b);
+        }
         nativeAncillaryMaskStore(nativeMasks, face.wall, face.atlas.ppm, dn, sdu, sdv, sa, mask && false);
       } else {
         if (nativeMasks && mask) {
@@ -348,7 +382,13 @@ const game = new Game();`);
             : null;
         }
         if (nativeSeen) nativeAncillaryMaskReplace(nativeMasks, face.wall, face.atlas.ppm, dn, sdu, sdv, sa, mask);
-        else if (nativeMasks) nativeAncillaryMaskStore(nativeMasks, face.wall, face.atlas.ppm, dn, sdu, sdv, sa, mask);
+        else if (nativeMasks) {
+          if (!nativeMasks.has(dn)) {
+            const b = nativeSlot.buckets[nativeSlot.bucketCount] || (nativeSlot.buckets[nativeSlot.bucketCount] = []);
+            b.length = 0; nativeSlot.bucketCount++; nativeMasks.set(dn, b);
+          }
+          nativeAncillaryMaskStore(nativeMasks, face.wall, face.atlas.ppm, dn, sdu, sdv, sa, mask);
+        }
       }
     }`);
   once('function claimPaintCell(paint, index, value, orderId, orderState = null) {', 'function claimPaintCell(paint, index, value, orderId, orderState = null) {\n  if (paint.level?.native && paint.dead[index]) return false;');

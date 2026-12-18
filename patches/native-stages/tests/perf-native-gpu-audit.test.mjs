@@ -276,7 +276,7 @@ test('GPU-8: NativePaintDetail LRU projection cache, cached _attrList, and MAX_P
   const detail = new NativePaintDetail(paint);
 
   // 1) _attrList is pre-cached in constructor and draw() avoids Object.values()
-  assert.ok(Array.isArray(detail._attrList) && detail._attrList.length === 5);
+  assert.ok(Array.isArray(detail._attrList) && detail._attrList.length === 6);
   detail.vertexCount = 3;
   detail.draw();
   assert.equal(state.draws, 1);

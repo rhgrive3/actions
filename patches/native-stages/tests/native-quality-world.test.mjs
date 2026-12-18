@@ -78,7 +78,7 @@ test('world disposal attempts every sibling even when display cleanup fails',asy
 });
 
 test('ordinary URL admits eligible geometry; explicit opt-out stays off through quality changes',async()=>{
- for(const [search,expected] of [['',true],['?nativeRenderOpt=1',true],['?nativeRenderOpt=0',false],['?nativeRenderOpt=invalid',false],['?nativeInkPageMask=1',false],['?nativePerfExperiment=cache',false],['?nativePerfExperiment=cache&nativeRenderOpt=1',true]]){
+ for(const [search,expected] of [['',true],['?nativeRenderOpt=1',true],['?nativeRenderOpt=0',false],['?nativeRenderOpt=invalid',false],['?nativeInkPageMask=0',true],['?nativeInkPageMask=1',false],['?nativePerfExperiment=cache',false],['?nativePerfExperiment=cache&nativeRenderOpt=1',true]]){
   const f=await fixture({admission:true,search});
   assert.equal(f.game.nativeWorld.displayOptimization,expected,search);
   await f.quality.applyNativeQuality(f.game,{quality:'ultra'},f.game.mobile,f.deps);

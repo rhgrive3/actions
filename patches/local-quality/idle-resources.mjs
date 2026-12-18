@@ -4,12 +4,82 @@ export const MENU_ATTRACT_STEP = 1 / MENU_ATTRACT_HZ;
 const EMPTY_SETTINGS = Object.freeze({});
 const LIVE_WORLD = Object.freeze({ paused: false, draw: true });
 const PAUSED_UNCHANGED = Object.freeze({ paused: true, draw: false });
+const PAUSED_TOUCH_SUSPENDED = Object.freeze({ paused: true, draw: false, suspendWorld: true });
 const BACKDROP_SETTINGS = Object.freeze(['quality','shadows','bloom','fov','colorblind','timeOfDay']);
 
 export function idleAttractMenuBudget(game, G) {
   const mobile = game?.mobile ?? G?.mobile ?? {};
   return !!(game?.match?.attract && G?.mode === 'menu' && !game?.showcase?.fullFrame &&
     (mobile.touch || game?.settings?.quality === 'low'));
+}
+
+export function resultsWorldSuspended(game, G) {
+  const mobile = game?.mobile ?? G?.mobile ?? {};
+  return !!(mobile.touch && game?.match && !game.match.attract &&
+    game.match.state === 'results' && !game?.showcase?.fullFrame);
+}
+
+export function clearResultsCanvasBackdrop(renderer) {
+  if (!renderer || typeof renderer.clear !== 'function') return;
+  if (renderer.getContext?.()?.isContextLost?.()) return;
+  const prevTarget = renderer.getRenderTarget?.() ?? null;
+  const prevFace = renderer.getActiveCubeFace?.() ?? 0;
+  const prevMip = renderer.getActiveMipmapLevel?.() ?? 0;
+  const prevAlpha = renderer.getClearAlpha?.();
+  const prevColor = renderer.getClearColor
+    ? renderer.getClearColor({
+      isColor: true, r: 0, g: 0, b: 0,
+      copy(c) { this.r = c.r; this.g = c.g; this.b = c.b; return this; },
+      setRGB(r, g, b) { this.r = r; this.g = g; this.b = b; return this; },
+    })
+    : null;
+  try {
+    if (prevTarget) renderer.setRenderTarget?.(null);
+    renderer.setClearColor?.(0x12101e, 1);
+    renderer.clear(true, true, false);
+  } finally {
+    if (prevTarget) renderer.setRenderTarget?.(prevTarget, prevFace, prevMip);
+    if (prevColor && renderer.setClearColor) renderer.setClearColor(prevColor, prevAlpha ?? 1);
+  }
+}
+
+// On touch devices (especially iPadOS Safari under WebKit Jetsam / Metal VRAM
+// limits), entering the results screen while all 8 live match characters, boss
+// rigs, FX/projectiles, world shadow/reflection targets, and composer buffers
+// remain resident spikes RAM/VRAM right as Showcase constructs 4 podium models.
+// Release live-match-only resources before showcase.showResults(), preserving
+// character.style (used by showResults and result-continuation) and G.paint.
+export function releaseMatchMemoryForTouchResults(game, G) {
+  const mobile = game?.mobile ?? G?.mobile ?? {};
+  const match = game?.match;
+  if (!mobile.touch || !match || match.attract) return false;
+  game.R?.releasePausedFrame?.();
+  if (game.R?.composer?.renderToScreen !== false) {
+    game.R?.composer?.releaseInactiveTargets?.();
+  }
+  const sunShadow = G?.env?.sun?.shadow;
+  if (sunShadow) {
+    if (sunShadow.map) { sunShadow.map.dispose?.(); sunShadow.map = null; }
+    if (sunShadow.mapPass) { sunShadow.mapPass.dispose?.(); sunShadow.mapPass = null; }
+    sunShadow.needsUpdate = true;
+  }
+  if (G?.env?._reflRT) releaseReflection(G.env);
+  G?.projectiles?.clear?.();
+  G?.fx?.clear?.();
+  match.s3FinishMapDataUrl = null;
+  if (match.bossMode) {
+    match.bossMode.dispose?.();
+    match.bossMode = null;
+    match.boss = null;
+  }
+  for (const actor of match.actors || []) {
+    const ch = actor?.character;
+    if (!ch || ch._iwResultsDisposed) continue;
+    ch._iwResultsDisposed = true;
+    if (ch.root) G?.scene?.remove?.(ch.root);
+    ch.dispose?.();
+  }
+  return true;
 }
 
 export function notePausedWorldChange(game, partial) {
@@ -98,6 +168,16 @@ export function pausedWorldFrame(game, G, viewport = globalThis) {
   }
   const paused = !!(game.match?.paused && !game.match.attract && !G.netm && !game.showcase?.fullFrame);
   if (!paused) { game._pausedWorld = null; game._pausedWorldAfterLive = true; return LIVE_WORLD; }
+  // Touch devices (iPadOS/iOS/Android) hit peak VRAM right after match start
+  // and can lose the WebGL context if the first paused frame runs a full
+  // composer pass and allocates a full-res FramebufferTexture copy in the same
+  // Metal command buffer. Suspend world rendering and release inactive targets
+  // instead; the lazy composer recreates them on the next live frame.
+  if ((game.mobile ?? G.mobile)?.touch) {
+    game._pausedWorld = null;
+    game._pausedWorldAfterLive = false;
+    return PAUSED_TOUCH_SUSPENDED;
+  }
   // The first paused draw directly follows a live frame whose shadow map is
   // still current: the world is frozen, so a forced shadow pass only adds GPU
   // work to the very frame that also allocates the pause snapshot (iPad mini 6
