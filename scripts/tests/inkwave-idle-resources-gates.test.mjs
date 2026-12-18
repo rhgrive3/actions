@@ -73,3 +73,8 @@ test('idle resource lane cannot lose its admitted final-gate dependency or exact
  assert.equal(w.split(success).length,2);
  assert.throws(()=>assertValidateWorkflowContract(w.replace(success,'true # removed required resource check')),/missing success check for resource_paint_continuation/);
 });
+
+test('offline pause resize probe waits for committed viewport dimensions before stepping frames',()=>{
+ const probe=fs.readFileSync(new URL('../check-inkwave-idle-resources.mjs',import.meta.url),'utf8');
+ assert.match(probe,/await page\.setViewportSize\(\{width:810,height:610\}\);\s*await page\.waitForFunction\(\(\)=>window\.innerWidth===810&&window\.innerHeight===610,null,\{timeout:IDLE_OPERATION_TIMEOUT_MS\}\);/);
+});
