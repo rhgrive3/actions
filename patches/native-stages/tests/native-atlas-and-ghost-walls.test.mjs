@@ -45,10 +45,11 @@ test('isNativeGhostVisual hides non-collidable ghost walls, dev proxies, and exp
   hiddenByStage.set(id, new Set(hidden));
  }
 
- // Shipshape: FloorTestField, 6 giant opaque Canola walls, and untextured Aurora dome
+ // Shipshape: FloorTestField, 6 giant opaque Canola walls, untextured Aurora dome, and opaque WaveBack mask sheet
  const ship = hiddenByStage.get('shipshape');
  assert.ok(ship.has('CenterPillarNoPaint_NoFld_pCube1517__FloorTestField'));
  assert.ok(ship.has('Aurora_Aurora_1__mAurora'));
+ assert.ok(ship.has('FldBG_Twist00Wave_Back2__WaveBack'));
  for (const name of [
   'Fld_Twist00Canola_CanolaA00__CanolaA',
   'Fld_Twist00Canola_CanolaAV00__CanolaAV',
@@ -78,10 +79,10 @@ test('isNativeGhostVisual hides non-collidable ghost walls, dev proxies, and exp
  assert.ok(hiddenByStage.get('robo').has('DObj_Cross00_DeliveryRobotAndCar_CarSetCompact__DVCarSet'));
  assert.ok(hiddenByStage.get('robo').has('DObj_Cross00_DeliveryRobot_Body_low_1__DeliveryRobot00'));
 
- // Legitimate multi-quad Canola banners & water must remain visible
+ // Legitimate multi-quad Canola banners & alpha-masked water edges must remain visible
  assert.equal(hiddenByStage.get('wahoo').has('Fld_Carousel03_M_CanolaA__CanolaA'), false);
  assert.equal(hiddenByStage.get('museum').has('FldObj_Pivot03_PackPnt_MV_DummyArt_CanolaA__CanolaA'), false);
- assert.equal(hiddenByStage.get('shipshape').has('FldBG_Twist00Wave_Back2__WaveBack'), false);
+ assert.equal(hiddenByStage.get('wahoo').has('FldBG_Carousel03_wave1__DV_WaterEdge'), false);
 });
 
 test('nativeDisplay omits ghost visual walls while still rendering collidable geometry', () => {
@@ -100,11 +101,13 @@ test('nativeDisplay omits ghost visual walls while still rendering collidable ge
     RealFloor: { albedo: 'floor.png' },
     CenterPillarNoPaint_NoFld_FloorTestField: {},
     Fld_Twist00Canola_CanolaAV: { albedo: 'CanolaAV_Alb.png', hasAlpha: false, maps: {} },
+    FldBG_Twist00Wave_WaveBack: { albedo: 'WaveBack_Alb.0.png', hasAlpha: false, maps: {} },
    },
    objects: [
     { name: 'Fld_RealFloor', material: 'RealFloor', active: true, collidable: true, vo: 0, vc: 3, io: 0, ic: 3, bounds: [[0, 0, 0], [2, 0, 2]] },
     { name: 'CenterPillarNoPaint_NoFld_pCube1517__FloorTestField', material: 'CenterPillarNoPaint_NoFld_FloorTestField', active: true, collidable: false, vo: 0, vc: 3, io: 0, ic: 3, bounds: [[0, 0, 0], [2, 0, 2]] },
     { name: 'Fld_Twist00Canola_CanolaAV00__CanolaAV', material: 'Fld_Twist00Canola_CanolaAV', active: true, collidable: false, vo: 0, vc: 3, io: 0, ic: 3, bounds: [[0, -10, 47], [31, 18, 47]] },
+    { name: 'FldBG_Twist00Wave_Back2__WaveBack', material: 'FldBG_Twist00Wave_WaveBack', active: true, collidable: false, background: true, vo: 0, vc: 3, io: 0, ic: 3, bounds: [[-72, -1.5, -151], [70, -1.4, 376]] },
    ],
   },
  };

@@ -1059,6 +1059,7 @@ export function isNativeGhostVisual(o,mat){
  const hasOpacity=!!(mat&&(mat.hasAlpha||mat.maps?.opacity));
  if(!hasAlbedo&&!hasOpacity&&(NATIVE_GHOST_PROXY_RE.test(name)||NATIVE_GHOST_PROXY_RE.test(mname)))return true;
  if(!hasAlbedo&&NATIVE_GHOST_OVERLAY_RE.test(name))return true;
+ if(!hasOpacity&&/__WaveBack$/i.test(name))return true;
  if(/Canola/i.test(name)||/Canola/i.test(mname)){
   if(!hasAlbedo&&!hasOpacity)return true;
   if(!hasOpacity&&(o.ic||0)<=6&&Array.isArray(o.bounds)&&o.bounds.length===2){
