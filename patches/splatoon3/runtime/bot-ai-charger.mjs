@@ -39,6 +39,7 @@ const TURF_LANE_EXTRA_IDS = Object.freeze(new Set(['s3-charger-light', 's3-charg
 // Strict 7-weapon target charger set (excludes s3-charger-quick & s3-charger-keeper)
 export { TARGET_CHARGER_7_IDS } from './bot-charger-targets.mjs';
 import { TARGET_CHARGER_7_IDS, REAL_CHARGER_REACH } from './bot-charger-targets.mjs';
+import { botHoldForReaction } from './bot-aim-humanize.mjs';
 
 // Authentic catalog full-charge horizontal reach (m) for V2 long/scoped chargers
 const _RECENT_PEN_BAMBOO = Object.freeze([9.5, 5.5, 3.8, 2.4]);
@@ -2450,6 +2451,9 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
           const forceHoldRelease = isTarget6 && brain._weakChargeHold >= maxHold * 1.35;
           releaseNow = off <= tightTol || (brain._weakChargeHold >= maxHold && off <= tightTol * 2.2) || forceHoldRelease;
         }
+        // Normal difficulty: a held charge waits out the Bot's reaction to a (re)sighted target, so a
+        // peek from cover is not answered in the same instant (bot-aim-humanize.mjs).
+        if (releaseNow && botHoldForReaction(brain)) releaseNow = false;
         if (releaseNow) {
           it.fire = false;
           it.squid = false;
