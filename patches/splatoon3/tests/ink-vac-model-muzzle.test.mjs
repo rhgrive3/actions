@@ -71,7 +71,7 @@ test('actual composed local and ghost birth flashes follow the fitted nozzle acr
     for(const value of [p.start,p.pos,p.prev])close(value,expectedOrigin,'native coordinates unchanged');
     const expectedVelocity=local.aimDir.clone().normalize().multiplyScalar(f.exhaleSpeed(.5)).add(new THREE.Vector3(0,f.INK_VAC_CALIBRATION.spawnSpeedY*60,0));
     close(p.vel,expectedVelocity,'native trajectory unchanged');
-    assert.equal(p.age,0);assert.equal(p.damage,f.exhaleDamage());assert.equal(p.life,f.INK_VAC_CALIBRATION.burstLifetimeSeconds);assert.equal(p.ghost,false);
+    assert.equal(p.age,0);assert.equal(p.damage,f.exhaleDamage());assert.equal(p.life,240/60);assert.equal(p.ghost,false);
     const packet=nm.out.find(e=>e[1]==='p');assert.ok(packet,'native birth still records');
     assert.deepEqual(Array.from(packet.slice(5,8)),[expectedOrigin.x,expectedOrigin.y,expectedOrigin.z]);
     const ghostNozzle=pose(remote,yaw+.23,pitch,new THREE.Vector3(9,3,-7)).nozzle;

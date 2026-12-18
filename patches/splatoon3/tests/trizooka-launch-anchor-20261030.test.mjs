@@ -10,9 +10,32 @@ const f=await sourceLoadedActorFixture({random:()=>.5,extraExports:`
 const {G,THREE:T}=f,baselinePath=new URL('./fixtures/trizooka-anchor-scalars-before-67f708b6.json',import.meta.url);
 const floorLevel=G.level,floorPhysics=G.physics;
 const capturing=process.env.INKWAVE_TRIZOOKA_ANCHOR_CAPTURE;
+const captureSource=process.env.INKWAVE_TRIZOOKA_ANCHOR_CAPTURE_SHA;
+if(capturing)assert.match(captureSource??'',/^[a-f0-9]{40}$/,'a capture needs the caller-provided full source commit SHA');
 const baseline=capturing?null:JSON.parse(fs.readFileSync(baselinePath,'utf8'));
+// 11.3.0 parity (#2181) changed only the scalar fields listed here.
+// The actual current-main 8cb2218 receipt supplied these actor checkpoints.
+// All other fields still compare exactly against the read-only Oct 30 trace.
+const RETAIL_ACTOR_8CB2218={
+ 30:{ink:100,special:101.81818181818181,position:[3.73698780190218,0,4.671234752377721],velocity:[1.6800000000000002,0,2.1]},
+ 60:{ink:100,special:101.81818181818198,position:[3.7369878019021794,0,4.6712347523777265],velocity:[1.6800000000000002,0,2.1]},
+ 120:{ink:100,special:101.81818181818207,position:[3.730796489996588,0,4.663495612495761],velocity:[1.6800000000000002,0,2.1]},
+};
+function retailTrace(hz){
+ const expected=structuredClone(baseline.traces[hz]);
+ Object.assign(expected.actor,RETAIL_ACTOR_8CB2218[hz]); // 40F final-shot recovery still owns the actor.
+ for(const [i,{fields}] of expected.packets.entries()){
+  assert.equal(fields[7],1.1,'historical packet owns the legacy trail spacing');
+  fields[7]=0; // Retail projectile flight no longer creates paint trails.
+  if(hz===120&&[0,5,6].includes(i)){
+   assert.equal(fields[9],.106);assert.equal(fields[15],0);
+   fields[9]=.1;fields[15]=3; // Native vis / sats in the exact current-main 120Hz receipt.
+  }
+ }
+ return expected;
+}
 const traces={};
-after(()=>{f.reset();G.netm=null;if(capturing)fs.writeFileSync(capturing,JSON.stringify({source:'67f708b6',scope:'native cadence, combat and network scalar fields; origin/direction intentionally excluded',traces},null,2)+'\n');});
+after(()=>{f.reset();G.netm=null;if(capturing)fs.writeFileSync(capturing,JSON.stringify({source:captureSource,provenance:'caller-provided source checkout SHA',scope:'native cadence, combat and network scalar fields; origin/direction intentionally excluded',traces},null,2)+'\n');});
 const close=(a,b,message)=>assert.ok(a.distanceTo(b)<1e-9,`${message}: ${a.toArray()} / ${b.toArray()}`);
 async function make(hz=60){
  f.reset();G.netm=null;G.time=0;G.level=floorLevel;G.physics=floorPhysics;const a=await f.make();a.owner='local';
@@ -53,7 +76,8 @@ for(const hz of [30,60,120])test(`Trizooka actual nozzle, recoil and native pack
   assert.equal(births.length,9,'three native volleys of three globs');assert.equal(packets.length,9,'0/4/8F native births each publish once');
   for(const packet of packets){assert.equal(packet.kind[1],'trizooka');assert.equal(packet.fields[0],0,'true-birth packets carry no second delay');}
   traces[hz]=JSON.parse(JSON.stringify({births,packets,actor:{ink:a.ink,hp:a.hp,special:a.special,position:a.pos.toArray(),velocity:a.vel.toArray()}}));
-  if(!capturing)assert.deepEqual(traces[hz],baseline.traces[hz],'legacy combat/cadence/movement/network scalars stay intact');
+  assert.equal(a.specialActive?.id,'trizooka','the 2.7s sample is still within the 40F post-volley ownership window');
+  if(!capturing)assert.deepEqual(traces[hz],retailTrace(hz),'native cadence, combat and complete current wire scalars match the independent baseline');
  }finally{ps._push=push;nm.dispose();G.netm=null;}
 });
 

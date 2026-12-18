@@ -72,3 +72,79 @@ test('actual isolated runner preserves first attempt and rejects recovered ident
   }
  } finally {fs.rmSync(root,{recursive:true,force:true})}
 });
+
+test('packageSuccessEvidence resolves screenshots from browser-recovery-1 on verified WebKit session recovery', async () => {
+ const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+ const { packageSuccessEvidence } = await import('../ci/package-inkwave-success-evidence.mjs');
+ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'responsive-success-recovery-'));
+ try {
+  const input = path.join(root, 'evidence'), output = path.join(root, 'success-evidence');
+  const build = { contentHash: 'a'.repeat(64), inputHash: 'b'.repeat(64), build: { revision: 'rev-1' } };
+  const sourceSha = 'c'.repeat(40);
+  const views = ['phone-portrait','phone-landscape','small-phone','tablet-portrait','tablet-landscape','tablet-split','desktop'];
+  const baseScreens = ['loading','title','main','settings','setup','loadout','locker','howto','credits','pause','results','boss-results','results-change-gear','loadout-continue','online','mode','lobby'];
+  const mobileViews = ['small-phone','phone','android','standard','landscape','browser-bars','notched','tablet','desktop'];
+  const write = (rel, data) => { const full = path.join(input, rel); fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, data); };
+  write('ci-result.json', JSON.stringify({ status: 'passed', suite: 'responsive', sourceSha, contentHash: build.contentHash }));
+  const cases = [], shards = [];
+  for (const engine of ['chromium', 'webkit']) {
+   for (const name of views) {
+    const group = engine + '-' + name;
+    const recovered = engine === 'webkit' && name === 'tablet-landscape';
+    const screens = name === 'desktop' ? baseScreens : [...baseScreens, 'quit', 'drawer', 'boss-lobby', 'news'];
+    cases.push({ engine, name, status: 'passed' });
+    if (recovered) {
+     shards.push({ engine, name, ok: true, recovery: { kind: 'verified-webkit-session-loss', originalEvidence: 'responsive-result.json' }, fragmentFile: 'browser-recovery-1/responsive-result.json' });
+     write('responsive/cases/' + group + '/responsive-result.json', JSON.stringify({ status: 'failed', errors: [], cases: [{ engine, name, status: 'failed' }] }));
+     write('responsive/cases/' + group + '/' + group + '-loading.png', 'partial');
+     write('responsive/cases/' + group + '/browser-recovery-1/responsive-result.json', JSON.stringify({ status: 'passed', errors: [], cases: [{ engine, name, status: 'passed' }] }));
+     for (const screen of screens) write('responsive/cases/' + group + '/browser-recovery-1/' + group + '-' + screen + '.png', 'png-' + screen);
+    } else {
+     shards.push({ engine, name, ok: true });
+     for (const screen of screens) write('responsive/cases/' + group + '/' + group + '-' + screen + '.png', 'png-' + screen);
+    }
+   }
+  }
+  write('responsive/responsive-result.json', JSON.stringify({ status: 'passed', errors: [], cases, shards }));
+  for (const [lane, engine, model, expected] of [['chromium','chromium','mobile-emulation',mobileViews],['webkit','webkit','mobile-emulation',mobileViews],['webkit-resize','webkit','resizable-touch',['phone','landscape']]]) {
+   write('mobile-menus/' + lane + '/result.json', JSON.stringify({ status: 'passed', errors: [], contentHash: build.contentHash, inputHash: build.inputHash, revision: build.build.revision, engine, viewportModel: model, audit: false, cases: expected.map(name => ({ name, checks: [{ ok: true }], screens: { main: true } })) }));
+   for (const name of expected) write('mobile-menus/' + lane + '/' + name + '-main.png', 'png');
+  }
+  const packaged = await packageSuccessEvidence({ kind: 'responsive', input, output, build, sourceSha, stepOutcome: 'success', full: false });
+  assert.equal(packaged.status, 'passed');
+  assert.ok(fs.existsSync(path.join(output, 'responsive/cases/webkit-tablet-landscape/browser-recovery-1/webkit-tablet-landscape-loadout.png')));
+  assert.equal(fs.existsSync(path.join(output, 'responsive/cases/webkit-tablet-landscape/browser-recovery-1/webkit-tablet-landscape-loading.png')), false);
+  assert.equal(fs.existsSync(path.join(output, 'responsive/cases/webkit-tablet-landscape/webkit-tablet-landscape-loading.png')), false);
+
+  // Verify full: true retains non-primary PNGs in recovery dir
+  const fullOut = path.join(root, 'success-evidence-full');
+  const packagedFull = await packageSuccessEvidence({ kind: 'responsive', input, output: fullOut, build, sourceSha, stepOutcome: 'success', full: true });
+  assert.equal(packagedFull.status, 'passed');
+  assert.ok(fs.existsSync(path.join(fullOut, 'responsive/cases/webkit-tablet-landscape/browser-recovery-1/webkit-tablet-landscape-loading.png')));
+
+  // Reject spoofed/invalid fragmentFile, chromium recovery, missing fragmentFile, failed shard, duplicate shard
+  const casesToReject = [
+   ['bad-path', s => { s.find(x => x.engine === 'webkit' && x.name === 'tablet-landscape').fragmentFile = '../other/responsive-result.json'; }, /invalid responsive recovery shard webkit-tablet-landscape/],
+   ['chromium-recovery', s => { Object.assign(s.find(x => x.engine === 'chromium' && x.name === 'tablet-landscape'), { recovery: { kind: 'verified-webkit-session-loss' }, fragmentFile: 'browser-recovery-1/responsive-result.json' }); }, /invalid responsive recovery shard chromium-tablet-landscape/],
+   ['missing-fragment', s => { delete s.find(x => x.engine === 'webkit' && x.name === 'tablet-landscape').fragmentFile; }, /invalid responsive recovery shard webkit-tablet-landscape/],
+   ['failed-shard', s => { s.find(x => x.engine === 'webkit' && x.name === 'tablet-landscape').ok = false; }, /failed responsive shard webkit-tablet-landscape/],
+   ['duplicate-shard', s => { s.push({ engine: 'webkit', name: 'tablet-landscape', ok: true }); }, /duplicate responsive shard webkit-tablet-landscape/],
+  ];
+  for (const [label, mutate, expectedErr] of casesToReject) {
+   const badShards = structuredClone(shards);
+   mutate(badShards);
+   write('responsive/responsive-result.json', JSON.stringify({ status: 'passed', errors: [], cases, shards: badShards }));
+   await assert.rejects(
+    packageSuccessEvidence({ kind: 'responsive', input, output: path.join(root, 'bad-' + label), build, sourceSha, stepOutcome: 'success', full: false }),
+    expectedErr,
+   );
+  }
+  // Reject mismatched recovered.cases entry
+  write('responsive/responsive-result.json', JSON.stringify({ status: 'passed', errors: [], cases, shards }));
+  write('responsive/cases/webkit-tablet-landscape/browser-recovery-1/responsive-result.json', JSON.stringify({ status: 'passed', errors: [], cases: [{ engine: 'webkit', name: 'desktop', status: 'passed' }] }));
+  await assert.rejects(
+   packageSuccessEvidence({ kind: 'responsive', input, output: path.join(root, 'bad-recovered-case'), build, sourceSha, stepOutcome: 'success', full: false }),
+   /invalid responsive recovery case webkit-tablet-landscape/,
+  );
+ } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

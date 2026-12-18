@@ -5,10 +5,12 @@ export const SAMURAI_HELMET_FIT=Object.freeze({name:'samurai-helmet',thick:.010,
  rim:a=>.25+.32*Math.max(0,Math.cos(a))-.16*Math.max(0,-Math.cos(a)),lift:()=>.008,shape:()=>0});
 export const SAMURAI_HELMET_METADATA=Object.freeze({id:'samurai-helmet',headBone:'head',restHead:[0,1.05,-.002],reference:'Splatoon 3 Samurai Helmet / サムライヘルメット',sideDepth:'Inferred from S3 rear three-quarter and inventory icon; no orthographic measurement.'});
 const PI=Math.PI;
-export function createSamuraiHelmet({lod='hero',inkColor=0xe637ab,headSurface=null,offIn=null,clearance=null,ctx=null}={}){
+export function createSamuraiHelmet({lod='hero',inkColor=0xe637ab,headSurface=null,offIn=null,clearance=null,ctx=null,quality}={}){
  const d=lod==='far'?0:lod==='game'?1:2,N=[16,28,48][d],R=[5,8,14][d];
  const root=new THREE.Group();root.name='samurai-helmet';
- const mats={dark:new THREE.MeshStandardMaterial({color:0x232629,roughness:.57,metalness:.35}),gold:new THREE.MeshPhysicalMaterial({color:0xcda32f,roughness:.26,metalness:.78,clearcoat:.65,clearcoatRoughness:.18}),ink:new THREE.MeshStandardMaterial({color:inkColor,roughness:.83,metalness:.03}),wing:new THREE.MeshStandardMaterial({color:0xd8d4bb,roughness:.7,metalness:.12})};
+ const q=quality??(typeof globalThis!=='undefined'?(globalThis.__inkwaveQuality??globalThis.G?.settings?.quality):undefined);
+ const lowMed=q==='low'||q==='medium';
+ const mats={dark:new THREE.MeshStandardMaterial({color:0x232629,roughness:.57,metalness:.35}),gold:lowMed?new THREE.MeshStandardMaterial({color:0xcda32f,roughness:.16,metalness:.78,envMapIntensity:1.15}):new THREE.MeshPhysicalMaterial({color:0xcda32f,roughness:.26,metalness:.78,clearcoat:.65,clearcoatRoughness:.18}),ink:new THREE.MeshStandardMaterial({color:inkColor,roughness:.83,metalness:.03}),wing:new THREE.MeshStandardMaterial({color:0xd8d4bb,roughness:.7,metalness:.12})};
  // Flat analytic lacing/pattern, not hundreds of tiny cord/dot meshes.
  const inkUniform={value:new THREE.Color(inkColor)};
  mats.wing.onBeforeCompile=s=>{s.vertexShader='#define USE_UV\n'+s.vertexShader;s.fragmentShader='#define USE_UV\nuniform vec3 samuraiInk;\n'+s.fragmentShader;s.uniforms.samuraiInk=inkUniform;s.fragmentShader=s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>

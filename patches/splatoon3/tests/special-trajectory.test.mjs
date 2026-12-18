@@ -115,7 +115,7 @@ test('booyah wall blast retains its contact height while ink independently sampl
   let blast;for(let i=0;i<180&&!blast;i++){w.tick();blast=f.G.projectiles._s3AllSpecialObjects?.find(o=>o.kind==='booyahBlast');}
   assert.ok(blast);assert.ok(blast.pos.y>3,'contact is above lower floor');vectorNear(blast.pos,prediction.endpoint,'blast center');
   near(prediction.explosions[0].time,prediction.time+41/60);
-  near(prediction.explosions[0].time,f.G.time+blast.startDelay,'next-tick terrain queue plus blast startup');
+  near(f.G.time+blast.startDelay,prediction.time+31/60,'next-tick terrain queue plus 30F blast startup');
   for(let i=0;i<70;i++)w.tick();
   assert.ok(w.paints.some(p=>p.point.y<.2),'ground paint uses its own support projection');
   vectorNear(blast.pos,prediction.endpoint,'ink projection never relocates damage center');

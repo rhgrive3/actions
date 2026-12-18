@@ -4,7 +4,7 @@ const SPIN_SPECIALS=new Set(['inkjet','crabTank','krakenRoyale','storm','killerW
 const pos3=p=>Array.isArray(p)?{x:p[0],y:p[1],z:p[2]}:p;
 const eventOfAction=Object.freeze({activate:'open',end:'release',return:'release',shot:'fire',cannon:'fire',launch:'fire',throw:'fire',
  impact:'explosion',block:'shield_hit',swing:'impact',jumpSwing:'impact',zip:'dodge',hookImpact:'impact',jump:'impact',
- marker:'ready',balloon:'fire',screen:'open',device:'open',laser:'fire',pulse:'impact',cross:'impact',cheer:'ready'});
+ marker:'ready',balloon:'fire',screen:'open',device:'open',laserStart:'fire',pulse:'impact',cross:'impact',cheer:'ready'});
 // Event names are gameplay actions; the real MP3 manifest uses articulation
 // names. Do not play an unrelated sound when the proper sample is absent.
 // Activation happens at the admitted special transition, not a raw button.
@@ -17,6 +17,7 @@ export function specialActivationAudioEvent(id){
 }
 export function specialActionAudioEvent(id,action){
  if(id==='booyahBomb'&&action==='cheer')return null; // NiceReceive is a cheer, not full charge.
+ if(id==='killerWail'&&action==='laser')return null; // 5F beam update ticks; audio plays once on laserStart.
  if(action==='target'&&(id==='tentaMissiles'||id==='killerWail'))return 'ready'; // acquired target cue
  if(id==='crabTank'&&action==='cannon')return 'fire_alt'; // actual cannon, not short gun
  if(id==='zipcaster'&&action==='zip')return 'fire'; // recorded hook-launch shot, not absent dodge
@@ -50,6 +51,7 @@ export function installKitAudio(api,{listen,options}){
  }
  listen('special:use',e=>activation(e?.actor,e?.id||e?.actor?.weapon?.special));
  const specialEvent=e=>{if(!e)return;if(e.action==='activate'){activation(e.actor,e.id);return;}
+   if(e.id==='killerWail'&&e.action==='telegraph'&&((e.tick||0)!==0||(e.index||0)%2!==0))return;
    const source=sourceSpecialActionRoute(e.id,e.action);
    if(source){sourceSound(e.actor,source,e.pos,.64);return;}
    const event=specialActionAudioEvent(e.id,e.action);

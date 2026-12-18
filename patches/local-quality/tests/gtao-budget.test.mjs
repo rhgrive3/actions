@@ -378,3 +378,24 @@ test('renderer.js build composition wires half-res GTAO and occluder filter, rej
   const identity = qualityIdentity();
   assert.match(identity['gtao-budget.mjs'], /^[a-f0-9]{64}$/);
 });
+
+test('GTAO excludes both ink droplet LOD meshes only during the normals pass', () => {
+  const normalMaterial = {};
+  const colorMaterial = {};
+  const blobs = { visible: true };
+  const blobsLow = { visible: true };
+  const seen = [];
+  const gtao = {
+    normalMaterial,
+    _renderOverride() { seen.push([blobs.visible, blobsLow.visible]); },
+  };
+  assert.equal(installGtaoOccluderFilter(gtao, { projectiles: { blobs, blobsLow } }), true);
+  gtao._renderOverride({}, colorMaterial);
+  gtao._renderOverride({}, normalMaterial);
+  gtao._renderOverride({}, colorMaterial);
+  assert.deepEqual(seen, [[true, true], [false, false], [true, true]]);
+  blobsLow.visible = false;
+  gtao._renderOverride({}, normalMaterial);
+  assert.equal(blobsLow.visible, false);
+  assert.equal(blobs.visible, true);
+});

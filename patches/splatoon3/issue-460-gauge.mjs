@@ -199,14 +199,16 @@ function disposeGauge(gauge) {
 // programs again mid-flight (measured in Chromium: new arc stage ids per jump).
 // One never-disposed, never-drawn gauge, compiled with the match-load warm-up,
 // keeps them; flights still own and dispose their own gauges.
-let gaugeKeeper = null;
+const gaugeKeepers = new WeakMap();
 export function arrivalGaugeProgramKeeper(THREE) {
-  if (!gaugeKeeper) {
-    gaugeKeeper = createArrivalGauge({ THREE });
-    gaugeKeeper.group.name = 'keeper:' + ARRIVAL_GAUGE_NAME;
-    gaugeKeeper.group.visible = true;
+  let group = gaugeKeepers.get(THREE);
+  if (!group) {
+    group = createArrivalGauge({ THREE }).group;
+    group.name = 'keeper:' + ARRIVAL_GAUGE_NAME;
+    group.visible = true;
+    gaugeKeepers.set(THREE, group);
   }
-  return gaugeKeeper.group;
+  return group;
 }
 
 // One live gauge per jumper; flight end and native Character disposal release GPU resources.

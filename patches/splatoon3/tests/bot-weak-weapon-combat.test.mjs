@@ -542,3 +542,39 @@ test('Splatana Stamper (s3-saber-normal) is a managed combat weapon like Wiper a
   botWeakWeaponCombat(brain, {}, actor, 1 / 60, move, ctx);
   assert.equal(ctx.preserveMove, false, 'Stamper owns its combat movement instead of the nav route');
 });
+
+test('navOwnsMove suppresses accidental splatana forward-step on real move while preserving non-forward nav routes', () => {
+  for (const [id, src, charge] of [
+    ['s3-saber-lite', 'WeaponSaberLite', 0.55],
+    ['s3-saber-normal', 'WeaponSaberNormal', 0.75],
+    ['s3-saber-heavy', 'WeaponSaberHeavy', 0.75],
+  ]) {
+    const actor = {
+      id: 11,
+      weapon: { id, sourceMainActor: src, range: 14, catalogRecord: { family: 'splatana', sourceActor: src } },
+      pos: { x: 0, y: 0, z: 0 }, hp: 100, grounded: true, groundTeam: 1, aimYaw: 0,
+      intent: { fire: false, squid: false, sub: false, special: false, jump: false },
+      _prevIntent: { fire: false },
+      weaponRunner: { cooldown: 0, charging: true, charge, catalogState: { pending: false, melee: false } },
+    };
+    const brain = { react: 0, seeTimer: 1.2, bombCd: 5, target: { pos: { x: 0, y: 1.5, z: 10 } } };
+    // Forward nav move (dot=1.0) with elevated target (dy=1.5 >= 0.9 -> navOwnsMove=true) must be deflected
+    const fwdMove = makeMove();
+    const ctx = {
+      family: 'splatana', dist: 10, range: 14, dx: 0, dy: 1.5, dz: 10,
+      enemyVisible: true, aimed: true, off: 0.02, inkFrac: 0.8,
+      idealYaw: 0, idealPitch: 0, wantYaw: 0, wantPitch: 0,
+    };
+    botWeakWeaponCombat(brain, {}, actor, 1 / 60, fwdMove, ctx);
+    assert.equal(ctx.preserveMove, true, `${id} keeps navOwnsMove on elevated target`);
+    assert.ok(fwdMove.z < 0.78 && fwdMove.z > 0.70, `${id} scales forward step in-place under navOwnsMove (z=${fwdMove.z})`);
+    assert.equal(fwdMove.x, 0, `${id} preserves nav direction without lateral ledge deflection`);
+
+    // Lateral nav move (dot=0.0) under navOwnsMove must remain untouched
+    const latMove = makeMove();
+    latMove.set(1, 0, 0);
+    botWeakWeaponCombat(brain, {}, actor, 1 / 60, latMove, ctx);
+    assert.equal(latMove.x, 1, `${id} preserves non-forward nav route x`);
+    assert.equal(latMove.z, 0, `${id} preserves non-forward nav route z`);
+  }
+});

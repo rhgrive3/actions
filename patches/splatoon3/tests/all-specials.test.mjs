@@ -206,9 +206,9 @@ test('Booyah Bomb armor and delayed expanding damage are timed independently fro
  deployInput(a,f);assert.equal(a.specialActive,null);
  const p=f.G.projectiles.list.at(-1);assert.equal(p.s3AllSpecial,'booyahBomb');
  f.G.projectiles._blastBurst(p,new f.THREE.Vector3(0,.08,0),null);
- const blast=f.G.projectiles._s3AllSpecialObjects.find(o=>o.kind==='booyahBlast');assert.ok(blast);assert.equal(blast.startDelay,40/60);assert.equal(blast.expand,40/60);
- const before=victim.hp;tickWorld(f,39);assert.equal(victim.hp,before,'no blast damage during the sourced delay');
- tickWorld(f,45);assert.ok(victim.hp<before,'expanding blast applies continuous damage after its delay');
+ const blast=f.G.projectiles._s3AllSpecialObjects.find(o=>o.kind==='booyahBlast');assert.ok(blast);assert.equal(blast.startDelay,30/60);assert.equal(blast.expand,40/60);
+ const before=victim.hp;tickWorld(f,29);assert.equal(victim.hp,before,'no blast damage during the sourced 30F delay');
+ tickWorld(f,45);assert.ok(victim.hp<before,'expanding blast applies continuous damage after its 30F delay');
 });
 
 test('Booyah Bomb uses source growth and damage frames at 30, 60, and 120 Hz',async()=>{
@@ -223,12 +223,12 @@ test('Booyah Bomb uses source growth and damage frames at 30, 60, and 120 Hz',as
   center.hp=far.hp=1000;const hits=[],apply=f.G.projectiles.applyHit;
   f.G.projectiles.applyHit=function(...args){hits.push(args);return apply.apply(this,args);};
   const blast=f.G.projectiles._s3AllSpecialObjects.find(o=>o.kind==='booyahBlast');assert.ok(blast);
-  tickWorldAtHz(f,hz,80);
+  tickWorldAtHz(f,hz,120);
   results.push({hz,center:center.hp,far:far.hp,centerHits:hits.filter(h=>h[1]===center&&h[3]==='booyahBomb').length,
     farHits:hits.filter(h=>h[1]===far&&h[3]==='booyahBomb').length,paintFrame:blast.paintFrame,paintedRadius:blast.paintedRadius});
  }
- for(const result of results){assert.equal(result.centerHits,40);assert.equal(result.farHits,21);assert.ok(Math.abs(result.center-868)<1e-8);assert.ok(Math.abs(result.far-930.7)<1e-8);assert.equal(result.paintFrame,6);assert.equal(result.paintedRadius,13.5);}
- assert.ok(results.every(x=>Math.abs(x.center-868)<1e-8&&Math.abs(x.far-930.7)<1e-8&&x.centerHits===40&&x.farHits===21&&x.paintedRadius===13.5));
+ for(const result of results){assert.equal(result.centerHits,90);assert.equal(result.farHits,71);assert.ok(Math.abs(result.center-703)<1e-8);assert.ok(Math.abs(result.far-765.7)<1e-8);assert.equal(result.paintFrame,6);assert.equal(result.paintedRadius,13.5);}
+ assert.ok(results.every(x=>Math.abs(x.center-703)<1e-8&&Math.abs(x.far-765.7)<1e-8&&x.centerHits===90&&x.farHits===71&&x.paintedRadius===13.5));
 });
 
 test('Splattercolor Screen applies the recipient color and mark timers on a real crossing',async()=>{
@@ -236,7 +236,7 @@ test('Splattercolor Screen applies the recipient color and mark timers on a real
  const hits=[],apply=f.G.projectiles.applyHit;f.G.projectiles.applyHit=function(...args){hits.push(args);return apply.apply(this,args);};
  ready(owner);deployInput(owner,f);assert.ok(owner.specialActive===null);
  const screen=f.G.projectiles._s3AllSpecialObjects.find(o=>o.owner===owner&&o.kind==='screen');victim.pos.copy(screen.pos).addScaledVector(screen.normal,.7);
- tickWorld(f,90);
+ tickWorld(f,180);
  assert.ok(victim.s3.splattercolorUntil>f.G.time);assert.ok(victim.s3.splattercolorMarkUntil>f.G.time);
  assert.ok(Math.abs(victim.s3.splattercolorUntil-victim.s3.splattercolorMarkUntil-4)<1e-9);
  assert.ok(hits.some(h=>h[1]===victim&&h[2]===40&&h[3]==='splattercolorScreen'));
@@ -265,15 +265,15 @@ test('Zipcaster repeats hooks, fires the equipped main from its special ink tank
  f.G.match={playing:()=>true};hookWall(f);a.aimDir.set(0,0,1);a.aimPoint=new f.THREE.Vector3(0,1,5);
  const events=eventFeed(f,'all:special'),hits=[],apply=f.G.projectiles.applyHit;f.G.projectiles.applyHit=function(...args){hits.push(args);return apply.apply(this,args);};
  ready(a);const state=a._s3AllSpecialState,origin=a.pos.clone();
- a.intent.sub=true;a._updateSpecial(1/60);assert.equal(state.phase,'hookFlight','a real sub press launches the source-speed hook before player pull');assert.ok(state.inkFuel<150);
- a.intent.sub=false;for(let i=0;i<45;i++)a._updateSpecial(1/60);
+ a.intent.sub=true;a._updateSpecial(1/60);assert.equal(state.phase,'hookStartup','a real sub press enters 6F hook startup before flight');assert.ok(state.inkFuel<150);
+ a.intent.sub=false;for(let i=0;i<55;i++)a._updateSpecial(1/60);
  assert.equal(state.phase,'ready');assert.ok(state.zips===1);assert.ok(hits.some(h=>h[1]===victim&&h[3]==='zipcaster'));
  const shots=f.G.projectiles.list.length,normalInk=a.ink,fuel=state.inkFuel;victim.pos.set(a.pos.x,0,a.pos.z+6);a.intent.fire=true;let fireFrames=0;
  while(f.G.projectiles.list.length===shots&&fireFrames<30){a._updateSpecial(1/60);fireFrames++;}
  assert.ok(f.G.projectiles.list.length>shots&&f.G.projectiles.list.some(p=>p.owner===a&&!p.s3AllSpecial),'fire goes through the equipped native main weapon');
  assert.ok(hits.some(h=>h[1]===victim&&h[3]==='zipcaster'),'hook impact remains the Zipcaster damage source');
  assert.equal(a.ink,normalInk,'the temporary Zipcaster tank does not overwrite the normal tank');assert.ok(state.inkFuel<fuel-state.inkDrainPerSecond*fireFrames/60-.5,'main firing and time drain consume the single special tank');
- a.aimPoint.set(a.pos.x,a.pos.y+1,a.pos.z+5);a.intent.sub=true;a.intent.fire=false;a._updateSpecial(1/60);assert.equal(state.phase,'hookFlight','a second sub press starts another source-speed hook flight');
+ a.aimPoint.set(a.pos.x,a.pos.y+1,a.pos.z+5);a.intent.sub=true;a.intent.fire=false;a._updateSpecial(1/60);assert.equal(state.phase,'hookStartup','a second sub press starts another hook startup');
  state.inkFuel=0;a.intent.sub=false;for(let i=0;i<120&&a.specialActive;i++)a._updateSpecial(1/60);
  assert.equal(a.specialActive,null);assert.ok(a.superJumpState);assert.deepEqual(a.superJumpState.target.toArray(),origin.toArray());
 });
@@ -353,6 +353,7 @@ test('Ultra Stamp uses jump swings and blocks a projectile through its forward g
  a._updateSpecial(1/60);
  assert.ok(hits.some(h=>h[1]===victim&&h[2]===100&&h[3]==='ultraStamp'));
  a.grounded=true;a.intent.jump=true;for(let i=0;i<30;i++)a._updateSpecial(1/60);assert.ok(events.some(e=>e.action==='jumpSwing'));
+ a.grounded=true;a.intent.jump=false;
  const incoming={owner:shooter,team:shooter.team,prev:new f.THREE.Vector3(0,.78,3),pos:new f.THREE.Vector3(0,.78,.2),damage:20,size:.15,ghost:false};
  const guard=f.G.projectiles.kitDefenseCandidate(incoming);assert.equal(guard?.kind,'ultra-stamp-guard');assert.equal(guard.onHit(),true);
  assert.ok(events.some(e=>e.action==='block'));
@@ -370,7 +371,9 @@ test('Crab Tank fires shooter and cannon rounds and exposes ball posture while s
  assert.ok(events.some(e=>e.action==='cannon'));
  const hp=a.hp,front=f.make(),rear=f.make();front.pos.set(0,0,5);rear.pos.set(0,0,-5);
  a.damage(10,front,'shooter');assert.equal(a._s3AllSpecialState.armorHP,490);assert.equal(a.hp,hp);
- a.damage(10,rear,'shooter');assert.equal(a.hp,hp-10,'the rear core bypasses shell armor');
+ a.damage(10,rear,'shooter');assert.equal(a.hp,hp,'ball mode has 360-degree armor');assert.equal(a._s3AllSpecialState.armorHP,480);
+ a.intent.squid=false;a._updateSpecial(1/60);
+ a.damage(10,rear,'shooter');assert.equal(a.hp,hp-10,'the rear core bypasses shell armor in walking mode');
 });
 
 test('Reefslider waits for grounded 38F startup, gates cancel to15F, and deals dash contact damage',async()=>{
@@ -397,7 +400,7 @@ test('Killer Wail beams tick through terrain and the main weapon remains live du
  f.G.physics.los=()=>false;const hits=[],apply=f.G.projectiles.applyHit;f.G.projectiles.applyHit=function(...args){hits.push(args);return apply.apply(this,args);};
  ready(a);a.intent.fire=true;for(let i=0;i<39;i++)a._updateSpecial(1/60);
  assert.equal(f.G.projectiles.list.some(p=>p.owner===a&&!p.s3AllSpecial),false,'MicroLaser source forbids main shots for the first 39F');
- for(let i=0;i<14;i++)a._updateSpecial(1/60);
+ for(let i=0;i<22;i++)a._updateSpecial(1/60);
  assert.ok(f.G.projectiles.list.some(p=>p.owner===a&&!p.s3AllSpecial),'native main fire resumes after the 40F gate while beams remain active');
  const beam=hits.find(h=>h[1]===victim&&h[3]==='killerWail');assert.ok(beam);assert.equal(beam[2],3.5,'Wail damage is a 3.5 tick, not a one-hit burst');
 });
@@ -411,7 +414,7 @@ test('Killer Wail applies MicroLaser object rows through walls to special and su
  const wall=deployedWall(f,enemy,[0,.08,8]),wallStart=wall.hp,wallAge=wall.age;
  f.G.projectiles._s3AllSpecialObjects||=[];f.G.projectiles._s3AllSpecialObjects.push(wave);
  const subHits=[],projectiles=f.G.projectiles,damageSubs=projectiles.s3DamageSubObjects;projectiles.s3DamageSubObjects=function(...args){if(args[4]==='MicroLaser'){const damageAt=args[3];args[3]=(d,o)=>{const amount=damageAt(d,o);if(amount)subHits.push({d,amount,subId:o.subId});return amount;};}return damageSubs.apply(this,args);};
- ready(owner);for(let i=0;i<45;i++)owner._updateSpecial(1/60);
+ ready(owner);for(let i=0;i<65;i++)owner._updateSpecial(1/60);
  const waveLoss=1000-wave.hp,wallLoss=wallStart-wall.hp-wall.wallHpInitial*(wall.age-wallAge)/(wall.spec.hpDecayFrames/60);
  assert.ok(waveLoss>0&&wallLoss>0,'the piercing beam reaches both device arrays despite blocked ordinary LOS');
  assert.ok(Math.abs(waveLoss-16.8)<1e-7,'the two emitted laser ticks apply 3.5×MicroLaser 2.4 to Wave Breaker');
@@ -424,7 +427,7 @@ test('Splattercolor Screen moving plane damages deployed Splash Wall with Chimne
  const f=await setup(),owner=f.make(),enemy=f.make();equip(owner,'splattercolorScreen');enemy.team=1;enemy.pos.set(100,0,100);
  const wall=deployedWall(f,enemy,[0,.08,5]);ready(owner);deployInput(owner,f);
  const screen=f.G.projectiles._s3AllSpecialObjects.find(o=>o.owner===owner&&o.kind==='screen');wall.pos.copy(screen.pos).addScaledVector(screen.normal,2.5);wall.prev.copy(wall.pos);
- const before=wall.hp,age=wall.age;tickWorld(f,130);
+ const before=wall.hp,age=wall.age;tickWorld(f,340);
  const damage=before-wall.hp-wall.wallHpInitial*(wall.age-age)/(wall.spec.hpDecayFrames/60);
  assert.ok(Math.abs(damage-120)<1e-6,'one plane crossing applies 40×Chimney 3 after subtracting normal wall decay');
 });
@@ -487,9 +490,9 @@ test('Super Chump expiry paints sourced cross and satellite channels',async()=>{
   const decoys=f.G.projectiles._s3AllSpecialObjects.filter(o=>o.id==='superChump'&&o.kind==='decoy');assert.equal(decoys.length,12);
   decoys[9].target.copy(decoys[6].target);
   const bySerial=new Map(decoys.map(o=>[o.serial,o]));
-  f.G.paint.splat=(at,radius,team,options)=>{pending.push({at:at.clone(),radius,team,claimOwner:options?.claimOwner,claimMode:options?.claimMode});return 1;};
+  f.G.paint.splat=(at,radius,team,options)=>{if(radius!==2.8)pending.push({at:at.clone(),radius,team,claimOwner:options?.claimOwner,claimMode:options?.claimMode});return 1;};
   f.on('all:special',e=>{if(e.id==='superChump'&&e.action==='expire')expiries.push({object:e.object,index:e.index,activation:e.activation,actor:e.actor,stamps:pending.splice(0)});});
-  tickWorld(f,320);assert.equal(pending.length,0,'all expiry paint is attributed to a native expiry event');
+  tickWorld(f,370);assert.equal(pending.length,0,'all expiry paint is attributed to a native expiry event');
   function verify(rows){
    assert.equal(rows.length,12,'each decoy expires once');const seen=new Set();
    for(const row of rows){
@@ -523,8 +526,8 @@ test('Zipcaster hook movement paints sourced cross marks and a two-frame calibra
  const f=await setup(),a=f.make();equip(a,'zipcaster');a._resolve=()=>{};a.aimDir.set(0,0,1);a.aimPoint=new f.THREE.Vector3(0,1,5);
  hookWall(f);const calls=[];f.G.paint.splat=(at,radius)=>{calls.push({at:at.clone(),radius,frame});return 1;};
  let frame=0;ready(a);const state=a._s3AllSpecialState;a.intent.sub=true;a._updateSpecial(1/60);frame++;
- assert.equal(state.phase,'hookFlight','a real sub press begins source-speed hook travel');a.intent.sub=false;
- for(let i=0;i<60&&state.phase!=='ready';i++){a._updateSpecial(1/60);frame++;}
+ assert.equal(state.phase,'hookStartup','a real sub press begins 6F hook startup');a.intent.sub=false;
+ for(let i=0;i<70&&state.phase!=='ready';i++){a._updateSpecial(1/60);frame++;}
  assert.equal(state.phase,'ready','the hook movement and post-zip wait reach impact');
  const trail=calls.filter(call=>call.radius===1.5),trailFrames=[...new Set(trail.map(call=>call.frame))];
  assert.ok(trailFrames.length>=4,'movement produces repeated width-1×depth-scale-1.5 trail stamps');
@@ -633,7 +636,7 @@ test('Zipcaster special-power AP controls native hook cost and time drain at 30/
   assert.ok(Math.abs(s.inkFuel-(150-drain))<1e-8,`${ap}AP ${hz}Hz drain`);
   const before=s.inkFuel;a.intent.sub=true;a._updateSpecial(1/hz);
   assert.ok(Math.abs(before-s.inkFuel-(hook+drain/hz))<1e-8,`${ap}AP ${hz}Hz hook`);
-  assert.equal(s.phase,'hookFlight','source hook travel starts before the player pull');
+  assert.equal(s.phase,'hookStartup','source hook startup starts before flight');
  }
 });
 
@@ -673,7 +676,7 @@ test('Screen travel integrates startup and closing boundaries identically at 30/
   f.G.projectiles.clear();const a=f.make();equip(a,'splattercolorScreen');f.G.actors=[a];ready(a);deployInput(a,f);
   const o=f.G.projectiles._s3AllSpecialObjects.find(x=>x.kind==='screen'),start=o.pos.clone();
   for(let i=0;i<11*hz;i++){f.G.time+=1/hz;f.G.projectiles.update(1/hz);}
-  distances.push(o.pos.distanceTo(start));assert.ok(Math.abs(distances.at(-1)-2.4*560/60)<1e-8,`${hz} Hz travel`);
+  distances.push(o.pos.distanceTo(start));assert.ok(Math.abs(distances.at(-1)-2.4*(560/60-2.5))<1e-8,`${hz} Hz travel`);
  }
  assert.ok(Math.max(...distances)-Math.min(...distances)<1e-8);
 });

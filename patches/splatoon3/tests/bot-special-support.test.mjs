@@ -384,3 +384,72 @@ test('support replans against a recent visible point, never a hidden live actor 
     assert.ok(plan(special, 6.1, false).x > 0, 'new life forgets old target');
   }
 });
+
+test('v11.3.0 parity: Splattercolor Screen blocks bot LOS unless marked, degrades aim when impaired, and biases steering away', async () => {
+  const { isSegmentBlockedByEnemyScreen } = await import('../runtime/bot-cover-perception.mjs');
+  const { botSplattercolorAimDegrade, botScreenAvoidSteer } = await import('../runtime/bot-combat-quality.mjs');
+  const v3 = (x, y, z) => ({ x, y, z, clone() { return v3(this.x, this.y, this.z); } });
+  const bot = { team: 0, pos: v3(0, 0, 0), s3: {} };
+  const target = { team: 1, pos: v3(0, 0, 10), s3: {} };
+  const screen = {
+    kind: 'screen', team: 1, age: 2.0, landedAt: 0,
+    pos: v3(0, 0, 5), normal: v3(0, 0, 1), tangent: v3(1, 0, 0), width: 12, height: 4.5,
+  };
+  const G = { time: 10, projectiles: { _s3AllSpecialObjects: [screen] } };
+
+  assert.equal(isSegmentBlockedByEnemyScreen(G, bot, v3(0, 1, 0), v3(0, 1, 10), target), true, 'active enemy screen blocks bot LOS');
+  // Marked target bypasses screen LOS block
+  target.s3.revealedUntil = [15, 0];
+  assert.equal(isSegmentBlockedByEnemyScreen(G, bot, v3(0, 1, 0), v3(0, 1, 10), target), false, 'marked target is visible through screen');
+  // Inactive screen (deviceAge < 1) does not block
+  target.s3.revealedUntil = [0, 0];
+  screen.age = 0.5;
+  assert.equal(isSegmentBlockedByEnemyScreen(G, bot, v3(0, 1, 0), v3(0, 1, 10), target), false, 'unopened screen does not block LOS');
+  screen.age = 2.0;
+
+  // Aim degradation when splattercolorUntil > time
+  const brain = { mode: 'fight', t: 1.5 };
+  const clean = botSplattercolorAimDegrade(brain, bot, 10, 0.5, 0.1);
+  assert.equal(clean.yaw, 0.5);
+  assert.equal(clean.pitch, 0.1);
+  bot.s3.splattercolorUntil = 15;
+  const degraded = botSplattercolorAimDegrade(brain, bot, 10, 0.5, 0.1);
+  assert.ok(Math.abs(degraded.yaw - 0.5) > 0.05, 'impaired bot aim yaw is degraded');
+
+  // Steering avoidance away from walking blindly through an enemy screen
+  const move = { x: 0, y: 0, z: 1, lengthSq() { return this.x * this.x + this.z * this.z; } };
+  bot.pos = v3(0, 0, 3);
+  const steered = botScreenAvoidSteer(G, bot, move);
+  assert.equal(steered, true, 'bot steers away from enemy screen ahead');
+  assert.ok(Math.abs(move.x) > 0.1 || move.z < 0.8, 'steering vector deflected away from screen');
+});
+
+test('v11.3.0 parity: WebAudio Splattercolor Screen low-pass muffle sets ~500 Hz cutoff on master bus', async () => {
+  const { installWeaponAudioEngine } = await import('../runtime/audio/engine.mjs');
+  const setCalls = [];
+  const fakeFilter = {
+    type: 'allpass',
+    frequency: { value: 22000, setTargetAtTime(v, t, tc) { setCalls.push({ v, t, tc }); this.value = v; } },
+    Q: { value: 1 },
+    connect() { return this; },
+  };
+  const fakeCtx = {
+    currentTime: 12.5,
+    destination: { kind: 'dest' },
+    createGain: () => ({ gain: { value: 1 }, connect() { return this; }, disconnect() {} }),
+    createBiquadFilter: () => fakeFilter,
+    createDynamicsCompressor: () => ({ threshold: {}, knee: {}, ratio: {}, attack: {}, release: {}, connect() { return this; } }),
+  };
+  class FakeAudioEngine {
+    init() { this.ctx = fakeCtx; this.master = fakeCtx.createGain(); this._initHp = fakeCtx.createGain(); }
+  }
+  installWeaponAudioEngine(FakeAudioEngine);
+  const eng = new FakeAudioEngine();
+  eng.init();
+  assert.equal(eng._splattercolorLp, fakeFilter, 'low-pass filter installed on master bus');
+  assert.equal(fakeFilter.type, 'lowpass');
+  eng.setSplattercolorMuffle(true);
+  assert.equal(fakeFilter.frequency.value, 500, 'active splattercolor muffles audio to 500 Hz');
+  eng.setSplattercolorMuffle(false);
+  assert.equal(fakeFilter.frequency.value, 22000, 'clearing splattercolor restores 22000 Hz');
+});

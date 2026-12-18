@@ -1,6 +1,7 @@
 // S3 verification wiki, Ink Storm base gauge lock: 480 frames (GP0).
 // Distinct from cloud lifetime and the held-device / throw animation lifetime.
 export const STORM_GAUGE_LOCK = 480 / 60;
+export const STORM_THROW_STARTUP = 13 / 60;
 export function isStormHolding(a) { return a.specialActive?.id === 'storm' && a.specialActive.phase === 'hold'; }
 // Display projection of the spent special (#469). The gauge is full while the
 // device is held, then follows the existing actor-owned lock clock. It is never
@@ -58,16 +59,29 @@ export function updateStormHold(a, dt, G) {
   const s = a.specialActive;
   if (!a.alive || !G.match?.playing()) { a.specialActive = null; return; }
   s.t += dt;
+  if (s.throwing) {
+    a.form = 'kid'; a._setClimb?.(false);
+    s.startupT = (s.startupT || 0) + dt;
+    if (s.startupT + 1e-10 >= STORM_THROW_STARTUP) {
+      s.phase = 'throw'; s.t = 0; s.throwing = false; s.startupT = 0;
+      a.form = 'kid'; a._setClimb?.(false);
+      a.character?.trigger?.('throw');
+      G.projectiles.throwStorm(a);
+    }
+    return;
+  }
   const down = !!a.intent.sub;
   if (down && !s.subWasDown) s.subArmed = true;
   if (!down && s.subWasDown && s.subArmed) {
-    // Use the game's explicit sub press/release command. No device is spawned
-    // on special activation or by a stale sub release. The exact 13F S3 throw
-    // startup origin remains unverified; do not invent a new timing constant.
-    s.phase = 'throw'; s.t = 0;
-    a.form = 'kid'; a._setClimb(false);
-    a.character.trigger('throw');
-    G.projectiles.throwStorm(a);
+    // 13F throw startup before releasing the Ink Storm canister; splatting during
+    // startup cancels cleanly via the !a.alive guard above.
+    s.throwing = true; s.startupT = dt;
+    a.form = 'kid'; a._setClimb?.(false);
+    if (s.startupT + 1e-10 >= STORM_THROW_STARTUP) {
+      s.phase = 'throw'; s.t = 0; s.throwing = false; s.startupT = 0;
+      a.character?.trigger?.('throw');
+      G.projectiles.throwStorm(a);
+    }
   }
   s.subWasDown = down;
 }

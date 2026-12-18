@@ -577,7 +577,7 @@ test('bgShadowKey isolates bg-out/fg/bg-in on non-prebuilt displays and preserve
    ...tri(1,1),       // fgSame (same material, non-collidable foreground)
    ...tri(2,0),       // bgIn2 (same material, second item for multi-item batch)
   ]),
-  indices:new Uint32Array([0,1,2, 3,4,5, 6,7,8, 9,10,11]),
+  indices:new Uint32Array([0,1,2, 0,1,2, 0,1,2, 0,1,2]),
   manifest:{
    bounds,
    materials:{shared:{tint:'#cccccc'}},
@@ -654,4 +654,116 @@ test('low quality excludes dynamic/alpha materials from aliasOpaque and honors 2
  const stat=low.display.group.children.find(c=>c.name==='stat0');
  assert.notEqual(dyn.material,stat.material);
  low.display.dispose();
+});
+
+test('biasObjects do not exclude non-bias siblings from aliasOpaque and allow same-biasSuffix aliasing & static batching while preserving polygonOffset',async()=>{
+ const row=(x,y,z)=>[x,y,z,0,1,0,0,0];
+ const tri=(x,z)=>[...row(x,0,z),...row(x+1,0,z),...row(x,0,z+1)];
+ const data={
+  vertices:new Float32Array([
+   ...tri(0,0),   // biasObj1 (airport biasObject, matA)
+   ...tri(3,0),   // biasObj2 (airport biasObject, matB, same tint & same -1/-1 bias)
+   ...tri(6,0),   // nonBiasSibling (shares matA, no bias)
+   ...tri(9,0),   // otherNormal (matC, same tint, no bias)
+  ]),
+  indices:new Uint32Array([0,1,2, 0,1,2, 0,1,2, 0,1,2]),
+  manifest:{
+   id:'airport',
+   materials:{matA:{tint:'#bbbbbb'},matB:{tint:'#bbbbbb'},matC:{tint:'#bbbbbb'}},
+   objects:[
+    {name:'Fld_Propeller00_pPlane1844_1__FloorLine04',active:true,collidable:true,material:'matA',vo:0,vc:3,io:0,ic:3},
+    {name:'Fld_Propeller00_vinyl4_1__SheetVinyl',active:true,collidable:true,material:'matB',vo:3,vc:3,io:3,ic:3},
+    {name:'nonBiasSibling',active:true,collidable:true,material:'matA',vo:6,vc:3,io:6,ic:3},
+    {name:'otherNormal',active:true,collidable:true,material:'matC',vo:9,vc:3,io:9,ic:3},
+   ],
+  },
+ };
+
+ // On low (aliasOpaque=true):
+ // - biasObj1 + biasObj2 alias & batch together with polygonOffset (-1, -1) preserved
+ // - nonBiasSibling + otherNormal alias & batch together without polygonOffset (matA was NOT excluded!)
+ const low=await fixture(data,{prebuilt:true},'low');
+ assert.equal(low.display.group.children.length,2,'2 draws: 1 biased batch + 1 non-biased batch');
+ const biasedMesh=low.display.group.children.find(m=>m.material.polygonOffset===true);
+ const normalMesh=low.display.group.children.find(m=>m.material.polygonOffset!==true);
+ assert.ok(biasedMesh&&normalMesh,'biased and non-biased objects must never merge');
+ assert.equal(biasedMesh.material.polygonOffsetFactor,-1);
+ assert.equal(biasedMesh.material.polygonOffsetUnits,-1);
+ assert.equal(biasedMesh.userData.nativeBatchedObjects?.length,2);
+ assert.equal(normalMesh.userData.nativeBatchedObjects?.length,2);
+ low.display.dispose();
+
+ // On high (aliasOpaque=false): same material + same biasSuffix still batches statically
+ const dataSameMat={
+  ...data,
+  manifest:{
+   ...data.manifest,
+   objects:[
+    {name:'Fld_Propeller00_pPlane1844_1__FloorLine04',active:true,collidable:true,material:'matA',vo:0,vc:3,io:0,ic:3},
+    {name:'Fld_Propeller00_vinyl4_1__SheetVinyl',active:true,collidable:true,material:'matA',vo:3,vc:3,io:3,ic:3},
+    {name:'nonBiasSibling',active:true,collidable:true,material:'matA',vo:6,vc:3,io:6,ic:3},
+   ],
+  },
+ };
+ const high=await fixture(dataSameMat,{prebuilt:true},'high');
+ assert.equal(high.display.group.children.length,2,'2 draws on high: 2 same-bias objects batched + 1 non-bias sibling');
+ const highBiased=high.display.group.children.find(m=>m.material.polygonOffset===true);
+ const highNormal=high.display.group.children.find(m=>m.material.polygonOffset!==true);
+ assert.equal(highBiased.userData.nativeBatchedObjects?.length,2);
+ assert.equal(highNormal.name,'nonBiasSibling');
+ high.display.dispose();
+});
+
+test('zfShifted browser-direct objects reuse padded o.bounds and o.boundingSphere without vertex rescan',async()=>{
+ const data={
+  vertices:new Float32Array([
+   0,0,0,0,1,0,0,0,
+   2,0,0,0,1,0,1,0,
+   0,0,2,0,1,0,0,1,
+  ]),
+  indices:new Uint32Array([0,1,2]),
+  manifest:{
+   id:'airport',
+   sourceMode:'browser-direct',
+   materials:{matA:{tint:'#cccccc'}},
+   objects:[{
+    name:'Fld_Propeller00_pPlane1844_1__FloorLine04',
+    active:true,collidable:true,material:'matA',vo:0,vc:3,io:0,ic:3,
+    bounds:[[0,0,0],[2,0,2]],
+    boundingSphere:{center:[1,0,1],radius:1.5},
+   }],
+  },
+ };
+ const res=await fixture(data,{prebuilt:true},'high');
+ const mesh=res.display.group.children[0];
+ // normalBias=0.004 + ZF_SHIFT_BOUND_PAD(0.005) => pad=0.009, reused from prepared radius 1.5
+ const expectedPad=0.009;
+ assert.ok(Math.abs(mesh.geometry.boundingSphere.radius-(1.5+expectedPad))<1e-6);
+ assert.ok(Math.abs(mesh.geometry.boundingBox.min.x-(-expectedPad))<1e-6);
+ assert.ok(Math.abs(mesh.geometry.boundingBox.max.x-(2+expectedPad))<1e-6);
+ res.display.dispose();
+});
+
+test('nativeReuseInkLighting defers iwInkLuma computation to just before #include <lights_fragment_maps> when present',async()=>{
+ const {display,nativeReuseInkLighting:rewrite}=await fixture();display.dispose();
+ const input='void main() {\ngInkCol = inkCol;\nfloat midWork = 1.0;\n#include <lights_fragment_maps>\nfloat a=dot(gInkCol, LW);\nfloat b=dot(gInkCol, LW);\n}';
+ const out=rewrite(input);
+ const lumaIdx=out.indexOf('iwInkLuma=dot(gInkCol,');
+ const midIdx=out.indexOf('float midWork = 1.0;');
+ const mapsIdx=out.indexOf('#include <lights_fragment_maps>');
+ assert.ok(lumaIdx>midIdx&&lumaIdx<mapsIdx,'iwInkLuma must be computed after midWork and immediately before #include <lights_fragment_maps>');
+ assert.equal((out.match(/iwInkLuma=dot\(gInkCol,/g)||[]).length,1);
+ assert.equal((out.match(/iwInkLuma/g)||[]).length,4,'1 decl + 1 assign + 2 uses');
+});
+
+test('nativeReuseInkLighting defers iwInkLuma to INK_LIGHT_MAPS comment when #include <lights_fragment_maps> is already expanded',async()=>{
+ const {display,nativeReuseInkLighting:rewrite}=await fixture();display.dispose();
+ const input='void main() {\ngInkCol = inkCol;\nfloat midWork = 1.0;\n// ink keeps its hue in shade: the blue sky\'s ambient is applied hue-neutral to the pigment\nfloat a=dot(gInkCol, LW);\nfloat b=dot(gInkCol, LW);\n}';
+ const out=rewrite(input);
+ const lumaIdx=out.indexOf('iwInkLuma=dot(gInkCol,');
+ const midIdx=out.indexOf('float midWork = 1.0;');
+ const mapsIdx=out.indexOf('// ink keeps its hue in shade:');
+ assert.ok(lumaIdx>midIdx&&lumaIdx<mapsIdx,'iwInkLuma must be computed after midWork and immediately before INK_LIGHT_MAPS comment');
+ assert.equal((out.match(/iwInkLuma=dot\(gInkCol,/g)||[]).length,1);
+ assert.equal((out.match(/iwInkLuma/g)||[]).length,4,'1 decl + 1 assign + 2 uses');
 });

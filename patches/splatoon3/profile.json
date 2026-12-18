@@ -439,7 +439,8 @@
   "specials": {
     "storm": {
       "duration": 8,
-      "radius": 10
+      "radius": 10,
+      "driftSpeed": 4.375
     },
     "slam": {
       "damageMax": 220,

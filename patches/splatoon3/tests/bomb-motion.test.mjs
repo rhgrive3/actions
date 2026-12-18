@@ -250,7 +250,15 @@ test('actual Storm deployment keeps the special throw and never starts bomb reco
         r.a.special = r.a.specialCost(); r.a._startSpecial();
         assert.equal(api.isStormHolding(r.a), true); assert.equal(r.projectiles.bombs.length, 0);
         r.a.intent.sub = true; api.updateStormHold(r.a, 1 / 60, api.G);
-        r.a.intent.sub = false; api.updateStormHold(r.a, 1 / 60, api.G);
+        r.a.intent.sub = false;
+        // Release is frame one of native Storm's 13-frame startup.
+        for (let frame = 1; frame <= 12; frame++) {
+          api.updateStormHold(r.a, 1 / 60, api.G);
+          assert.equal(r.projectiles.bombs.length, 0, 'no canister before startup frame 13');
+          assert.equal(api.isStormHolding(r.a), true);
+          if (enabled) assert.equal(api.bombMotionSnapshot(r.ch).throwing, false, 'startup never begins bomb recovery');
+        }
+        api.updateStormHold(r.a, 1 / 60, api.G);
         assert.equal(r.projectiles.bombs.length, 1); assert.equal(r.projectiles.bombs[0].kind, 'storm');
         if (enabled) assert.equal(api.bombMotionSnapshot(r.ch).throwing, false, 'the native throw event also belongs to Storm');
         for (let i = 0; i < 40; i++) {

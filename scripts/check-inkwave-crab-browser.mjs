@@ -109,7 +109,7 @@ try {
       a.invuln = 0; a.pos.set(team ? 15 : 0, 0, 0); a.vel.set(0, 0, 0); a.aimPoint.copy(a.pos);
       return a;
     }
-    const tick = (a, hz) => {
+    const tick = (a, hz, checkPaintGauge = false) => {
       const dt = 1 / hz; G.time += dt;
       const random = Math.random;
       if (a.intent.special) Math.random = () => .37; // Same activation seed for the rate comparison.
@@ -118,7 +118,10 @@ try {
       // Ownership is claimed by the real splat path at its simulation tick.
       // Upload the GPU atlas at captures; software WebGL need not redraw an
       // unseen atlas on every intermediate logic frame.
+      const gaugeBeforeProjectiles = a.special;
       G.projectiles.update(dt); paintElapsed += dt;
+      if (checkPaintGauge) expect(a.special === gaugeBeforeProjectiles, 'Crab projectile paint cannot refill the active gauge',
+        { before: gaugeBeforeProjectiles, after: a.special, hz });
     };
     function activate(a) {
       expect(applyCatalogueChoice(a, { sub: 'bomb', special: 'crabTank' }, api), 'catalogue Crab choice');
@@ -197,9 +200,9 @@ try {
       target.pos.set(0, 0, targetDistance); target.character.root.position.copy(target.pos); target.invuln = 0; target.hp = 100;
       activate(a); aim(a, 0, 0); tick(a, hz);
       const start = records.length; a.intent[mode === 'shooter' ? 'fire' : 'sub'] = true;
-      for (let i = 0; i < hz * 2 && records.length === start; i++) tick(a, hz);
+      for (let i = 0; i < hz * 2 && records.length === start; i++) tick(a, hz, true);
       a.intent.fire = a.intent.sub = false;
-      for (let i = 0; i < hz * 1.5; i++) tick(a, hz);
+      for (let i = 0; i < hz * 1.5; i++) tick(a, hz, true);
       const wallName = wall ? wall[0] < .45 ? 'behind-muzzle-wall' : wall[0] < .6 ? 'barrel-wall' : wall[0] < 1 ? 'muzzle-wall' : 'wall' : 'target';
       const damage = 100 - target.hp, painted = G.paint.counts[0], label = `${mode}/${wallName}/${hz}Hz`;
       expect(wall ? damage === 0 : damage > 0, label + ' target damage/occlusion', { damage, target: target.pos.toArray() });
@@ -207,7 +210,12 @@ try {
       // land before direct collision retires the head. Actor hits need no
       // invented impact splat beneath the victim.
       expect(painted > 0, label + ' real ownership grid follows contact/drop lifetime', { painted });
-      expect(a.stats.turf === painted * G.paint.cell ** 2 && a.special === 0, label + ' exact owned turf without special refill', { turf: a.stats.turf, special: a.special, painted });
+      const state = a._s3AllSpecialState;
+      const expectedGauge = state?.id === 'crabTank' ? a.specialCost() * (1 - state.t / state.duration) : NaN;
+      expect(a.stats.turf === painted * G.paint.cell ** 2, label + ' exact owned turf', { turf: a.stats.turf, painted });
+      expect(a.specialActive?.id === 'crabTank' && expectedGauge > 0 && expectedGauge < a.specialCost() &&
+        Math.abs(a.special - expectedGauge) < 1e-8, label + ' active gauge follows depletion, not paint',
+        { special: a.special, expectedGauge, elapsed: state?.t, duration: state?.duration });
       cases.push({ kind: 'collision-paint-damage', hz, mode, wall, targetDistance, damage, painted, turf: a.stats.turf, special: a.special });
       if (hz === 60) capture(`impact-${mode}-${wallName}`, a, 0, true);
       retire(a); retire(target);

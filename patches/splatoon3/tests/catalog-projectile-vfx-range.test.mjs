@@ -165,21 +165,27 @@ test('sourced falling shooter droplets reuse simulated positions without paint s
   P._s3SplashDrops=[drop];
   let paints=0;f.G.paint.splat=()=>{paints++;return 1;};
   const start=[drop.pos.x,drop.pos.y,drop.pos.z,drop.vel.y];
+  const buckets=[P.blobs,P.blobsLow].filter(Boolean);
+  const drawn=()=>buckets.reduce((total,bucket)=>total+(bucket.visible?bucket.count:0),0);
+  const singleBlob=()=>{
+    assert.equal(drawn(),1,'source-simulated falling ink must appear once');
+    return buckets.find(bucket=>bucket.visible&&bucket.count===1);
+  };
   P._draw();
-  assert.equal(P.blobs.count,1,'source-simulated falling ink must appear');
+  const selected=singleBlob();
   const matrix=new f.THREE.Matrix4(),pos=new f.THREE.Vector3(),rot=new f.THREE.Quaternion(),scale=new f.THREE.Vector3();
-  P.blobs.getMatrixAt(0,matrix);matrix.decompose(pos,rot,scale);
+  selected.getMatrixAt(0,matrix);matrix.decompose(pos,rot,scale);
   assert.ok(pos.distanceTo(drop.pos)<1e-6,'display uses real falling-ink position');
   assert.ok(scale.x>.04&&scale.x<=.071,'render radius independent from floor paint radius');
   // S3 falling drops are rounded beads: low spike amplitude, near-round section.
-  assert.ok(Math.abs(P.blobInkLook.array[0]-.12)<1e-6);
-  assert.ok(Math.abs(P.blobInkLook.array[2]-.9)<1e-6);
-  P._s3SplashDrops=[{...drop,drawRadius:.2}];P._draw();P.blobs.getMatrixAt(0,matrix);matrix.decompose(pos,rot,scale);
+  assert.ok(Math.abs(selected.geometry.getAttribute('aInkLook').array[0]-.12)<1e-6);
+  assert.ok(Math.abs(selected.geometry.getAttribute('aInkLook').array[2]-.9)<1e-6);
+  P._s3SplashDrops=[{...drop,drawRadius:.2}];P._draw();singleBlob().getMatrixAt(0,matrix);matrix.decompose(pos,rot,scale);
   assert.ok(Math.abs(scale.x-.2)<1e-6,'Slosher splash draws its sourced DrawRadius');
   assert.equal(paints,0,'render does not score/paint');
   assert.deepEqual([drop.pos.x,drop.pos.y,drop.pos.z,drop.vel.y],start,'render is read-only');
   P._s3SplashDrops=Array.from({length:100},(_,i)=>({...drop,pos:new f.THREE.Vector3(1+i*.001,2,3)}));
-  P._draw();assert.equal(P.blobs.count,48,'bounded VFX instance budget');
+  P._draw();assert.equal(drawn(),48,'bounded VFX instance budget');
   assert.equal(paints,0);
 });
 

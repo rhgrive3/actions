@@ -749,7 +749,17 @@ export function installIssue264PaintOwnership(PaintSystem, contract) {
     return paintOrderComesAfter(this, nextId, previousId);
   };
   proto._preparePaintOwnership=function(){ensureOwnershipState(this);};
-  proto._paintClaimPreparedCell=function(index,value,orderId,orderState){return claimPaintCell(this,index,value,orderId,orderState);};
+  proto._paintClaimPreparedCell=function(index,value,orderId,orderState){
+    if(this.level?.native&&this.dead[index])return false;
+    const current=orderId||this._paintCurrentOrder||0;
+    const owners=this._paintOwnershipOrder;
+    const previous=owners[index]||0;
+    if(current&&previous===current)return false;
+    if(current&&previous&&!paintOrderComesAfter(this,current,previous))return false;
+    if(current)owners[index]=current;
+    if(orderState)orderState.accepted=true;
+    return true;
+  };
   proto._paintClaimCell = function issue264ClaimPaintCell(index, value, orderId, orderState) {
     ensureOwnershipState(this);
     return claimPaintCell(this, index, value, orderId, orderState);

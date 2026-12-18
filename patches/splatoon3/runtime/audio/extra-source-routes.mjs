@@ -27,5 +27,10 @@ export const EXTRA_SPECIAL_ACTION_SOURCE = Object.freeze({
   'tentaMissiles:alert': 'source:Sp_MultiMissile_AlertOn_00',
   'tentaMissiles:lockTrigger': 'source:Sp_MultiMissile_LockTrigger_00',
   'ultraStamp:throwReady': 'source:Sp_UltraStamp_ThrowReady_00',
+  'killerWail:telegraph': 'source:Sp_MicroLaser_Bit_00',
+  'killerWail:laserStart': 'source:Sp_MicroLaser_Line_High_00',
+  'killerWail:breakBit': 'source:Sp_MicroLaser_BreakBit_00',
+  'killerWail:end': 'source:Sp_MicroLaser_BreakBit_00',
+  'tripleInkstrike:land': 'source:Sp_TripleTornado_Guide_00',
 });
 export const sourceSpecialActionRoute = (id,action) => EXTRA_SPECIAL_ACTION_SOURCE[id+':'+action] || null;

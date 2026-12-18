@@ -12,7 +12,7 @@ function equip(f,id){
   a._startSpecial();return a;
 }
 
-test('Tenta target moves while rising, then each descending missile retains its landing point',async()=>{
+test('Tenta target moves during rise and horizontal cruise, then each descending missile retains its landing point',async()=>{
   const f=await world();
   for(const hz of [30,60,120]){
     f.G.projectiles.clear();f.G.actors=[];
@@ -23,10 +23,13 @@ test('Tenta target moves while rising, then each descending missile retains its 
     victim.pos.set(3,0,12);
     for(let i=0;i<hz/2;i++)f.G.projectiles.update(1/hz);
     assert.equal(p.s3TentaDescending,false);assert.equal(p.s3TentaTarget.x,3);assert.equal(p.s3TentaTarget.z,12);
+    // Still tracking during horizontal cruise phase until overhead of target
     victim.pos.set(5,0,15);
-    for(let i=0;i<hz/4+1;i++)f.G.projectiles.update(1/hz);
-    assert.equal(p.s3TentaDescending,true);
-    const landing=p.s3TentaTarget.clone();victim.pos.set(30,0,40);
+    for(let i=0;i<hz*2&&!p.s3TentaDescending;i++)f.G.projectiles.update(1/hz);
+    assert.equal(p.s3TentaDescending,true,`${hz}Hz missile enters vertical descent once overhead`);
+    const landing=p.s3TentaTarget.clone();
+    assert.equal(landing.x,5);assert.equal(landing.z,15);
+    victim.pos.set(30,0,40);
     f.G.projectiles.update(1/hz);
     assert.deepEqual(p.s3TentaTarget.toArray(),landing.toArray(),`${hz}Hz descent cannot follow later dodges`);
   }
@@ -51,7 +54,7 @@ test('Zipcaster rejects floor hooks below source length 3, accepts the boundary 
       h.hit=true;h.point.copy(origin).addScaledVector(dir,length);h.normal.set(0,floor?1:0,floor?0:-1);return h;
     };
     const before=s.inkFuel;a.intent.sub=true;a._updateSpecial(1/60);
-    assert.equal(s.phase,allowed?'hookFlight':'ready',`length=${length}, floor=${floor}`);
+    assert.equal(s.phase,allowed?'hookStartup':'ready',`length=${length}, floor=${floor}`);
     const hookDebit=before-s.inkFuel-s.inkDrainPerSecond/60;
     assert.ok(Math.abs(hookDebit-(allowed?s.hookInkCost:0))<1e-8,'only valid terrain grips spend hook ink');
   }

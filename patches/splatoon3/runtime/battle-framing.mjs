@@ -28,12 +28,13 @@ export function battleVerticalFov(referenceVerticalFov, aspect) {
 }
 export function frameBattleCamera(rig, fov) {
   const camera = rig.camera;
-  const active = (rig.mode === 'follow' || rig.mode === 'spectate') && !rig.mapOpen && rig.mapK <= 1e-4;
+  const inPlay = rig.mode === 'follow' || rig.mode === 'spectate';
+  const active = inPlay && !rig.mapOpen && rig.mapK <= 1e-4;
   for (const view of [camera, rig.gameCam]) if (view) {
     view.userData.s3BattleFrame = active;
     view.userData.s3ReferenceVerticalFov = fov;
   }
-  return active ? battleVerticalFov(fov, camera.aspect) : fov;
+  return inPlay ? battleVerticalFov(fov, camera.aspect) : fov;
 }
 export function cropBattleCanvas(canvas, width, height, active) {
   if (!canvas?.style) return;

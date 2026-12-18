@@ -158,6 +158,17 @@ test('accepted first landing stays fixed when terrain disappears before a later 
  assert.equal(result,null,'same birth cannot be re-flown through vanished terrain to another device');
 });
 
+for(const hz of [30,60,120])test(`Screen ${hz} Hz: genuine paid repeat receipts follow the 60-frame source cadence`,async t=>{
+ const x=await setup(t,'splattercolorScreen',{targetZ:3.1,hz}),out=[];
+ for(const p of x.packets)out.push(...x.deliver(p));
+ assert.equal(x.claims.length,3,'the stationary native target is reached on three genuine source frames');
+ const sourceFrames=x.claims.map(e=>e.at(-2));
+ assert.deepEqual(sourceFrames.slice(1).map((frame,i)=>frame-sourceFrames[i]),[60,60]);
+ const receiptFrames=x.accepted.map(a=>Number(a.result.contactKey.split(':').at(-1)));
+ assert.deepEqual(receiptFrames.map(frame=>frame-receiptFrames[0]),[0,60,120]);
+ assert.equal(out.filter(o=>o.damage>0).length,3,'each genuine source contact damages the same target once');
+});
+
 test('Screen keeps its target-relative 60-source-frame repeat interval across second damage and duplicate claims',async t=>{
  const x=await setup(t,'splattercolorScreen',{targetZ:3.1}),out=[];
  assert.ok(x.claims.length>=2,'native source remains over the device through its first repeat interval');

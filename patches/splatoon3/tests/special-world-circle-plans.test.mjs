@@ -79,10 +79,31 @@ async function kernel(before=false,instrument=true){
   if(instrument){math.cos=value=>{cos++;return Math.cos(value);};math.sin=value=>{sin++;return Math.sin(value);};}
   const artifact=before?beforeArtifact:afterArtifact;
   if(artifact)return {...await emittedKernel(math,artifact.body,artifact.tree,before),calls:()=>({cos,sin})};
+  const uncachedChumpLandingPlan=`function chumpLandingPlan(rt,actor,state,out=null){
+  let target=groundAt(rt,aimPoint(rt,actor,26,rt.v0),out?out.target:rt.v1);
+  if(!out)target=target.clone();
+  const offset=rt.v3.copy(target).sub(actor.pos).setY(0),distance=offset.length();
+  if(distance<1e-8)offset.set(Math.sin(actor.aimYaw||0),0,Math.cos(actor.aimYaw||0));
+  if(distance<18)target.copy(actor.pos).addScaledVector(offset.normalize(),18);
+  else if(distance>35)target.copy(actor.pos).addScaledVector(offset.normalize(),35);
+  groundAt(rt,target,target);
+  const count=12,positions=out?out.positions:[],rotation=seedUnit(state.seed,17)*Math.PI*2;
+  const direction=(out?out.direction.copy(target):target.clone()).sub(actor.pos).setY(0).normalize(),side=out?out.side.set(direction.z,0,-direction.x):new rt.api.THREE.Vector3(direction.z,0,-direction.x);
+  for(let i=0;i<count;i++){
+    const outer=i<8,angle=(outer?i/8:(i-8)/4)*Math.PI*2+(outer?rotation:rotation+Math.PI/4);
+    const sx=Math.cos(angle)*(outer?17.5:17.5*.45),sz=Math.sin(angle)*(outer?10:10*.45);
+    const pos=out?positions[i].copy(target):target.clone();
+    pos.addScaledVector(side,sx).addScaledVector(direction,sz);
+    groundAt(rt,pos,pos);
+    if(rt.api.G.level?.groundHeight?.(pos.x,pos.z,pos.y+12)===-Infinity)pos.copy(target);
+    if(!out)positions.push(pos);
+  }
+  return out||{target,positions};
+}`;
   const code=constants+'\nconst FPS=60,MAX_STAMP_RADIUS=3.74;\n'+helpers+'\n'+
     (before?'':declaration('specialCirclePoints')+'\n'+declaration('chumpPositionsFromTarget')+'\nlet inkstrikePaintCircle=null;\n')+
     (before?frozen.inkstrikePaint:declaration('inkstrikePaint'))+'\n'+
-    (before?frozen.chumpLandingPlan:declaration('chumpLandingPlan'))+'\nreturn {inkstrikePaint,chumpLandingPlan};';
+    (before?uncachedChumpLandingPlan:declaration('chumpLandingPlan'))+'\nreturn {inkstrikePaint,chumpLandingPlan};';
   return {...new Function('Math',code)(math),calls:()=>({cos,sin})};
 }
 function world(){

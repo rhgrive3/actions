@@ -125,6 +125,15 @@ export class PaintDryRegions {
     }
     return true;
   }
+  _coarseCoveredTiles() {
+    let covered=0;
+    const r=this.rects;
+    for(let i=0;i<this.count;i++){
+      const a=i*4;
+      covered+=(r[a+2]-r[a])*(r[a+3]-r[a+1]);
+    }
+    return covered;
+  }
   rebuild() {
     if(!this.dirty)return false;
     this.dirty=false;this.count=0;this.full=false;
@@ -132,9 +141,9 @@ export class PaintDryRegions {
     // Clear them even when this rebuild chooses the dense/full fallback.
     for(let i=0;i<this.previousCount;i++)this.previous[this.previousKeys[i]]=-1;
     this.previousCount=0;
-    const n=this.axis, rows=Math.min(n,Math.ceil((this.top+1)*.5*n));
+    const n=this.axis, rows=Math.min(n,Math.ceil((this.top+1)*.5*n)), totalArea=n*rows;
     // Dense ink (>= 65% coverage) uses the unchanged original single quad.
-    if(this.live>=n*rows*.65){this.full=true;return true;}
+    if(this.live>=totalArea*.65){this.full=true;return true;}
     for(let y=0;y<rows;y++) {
       for(let x=0;x<n;) {
         if(!this.expiry[y*n+x]){x++;continue;}
@@ -142,7 +151,13 @@ export class PaintDryRegions {
         const x1=x,key=x0*(n+1)+x1, prev=this.previous[key];
         if(prev>=0&&this.rects[prev*4+3]===y){this.rects[prev*4+3]=y+1;continue;}
         if(this.count>=COARSE_RECTS){
-          if(this._rebuildCoarse(2,n,rows)||this._rebuildCoarse(4,n,rows))return true;
+          if(this._rebuildCoarse(2,n,rows)||this._rebuildCoarse(4,n,rows)){
+            const covered=this._coarseCoveredTiles();
+            if(covered>=totalArea*.60||(this.count>32&&covered>=totalArea*.55)){
+              this.full=true;this.count=0;
+            }
+            return true;
+          }
           this.full=true;this.count=0;return true;
         }
         const at=this.count++*4;

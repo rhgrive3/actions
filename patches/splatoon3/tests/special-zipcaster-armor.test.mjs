@@ -22,7 +22,7 @@ async function world(){
     return a;
   }
   const tick=(a,n=1,dt=1/60)=>{for(let i=0;i<n;i++){f.G.time+=dt;if(a.specialActive)a._updateSpecial(dt);}};
-  const hook=a=>{a.intent.sub=true;tick(a);a.intent.sub=false;assert.equal(a._s3AllSpecialState.phase,'hookFlight');};
+  const hook=a=>{a.intent.sub=true;tick(a);a.intent.sub=false;assert.equal(a._s3AllSpecialState.phase,'hookStartup');for(let i=0;i<6&&a._s3AllSpecialState.phase==='hookStartup';i++)tick(a);assert.equal(a._s3AllSpecialState.phase,'hookFlight');};
   const pulling=a=>{hook(a);for(let i=0;i<30&&a._s3AllSpecialState.phase!=='zip';i++)tick(a);assert.equal(a._s3AllSpecialState.phase,'zip');};
   const arrive=a=>{for(let i=0;i<150&&a._s3AllSpecialState.phase!=='hookWait';i++)tick(a);assert.equal(a._s3AllSpecialState.phase,'hookWait');};
   const hit=(a,amount,source='shooter',group=null)=>f.G.projectiles.applyHit(enemy,a,amount,source,group);
@@ -102,27 +102,34 @@ test('Held ZR cannot cancel wall armor before actual fire, including its full 18
 
 test('Wall armor ends on actual squid form transition or admitted jump, never their blocked hookWait input',async()=>{
   const w=await world();
-  for(const action of ['squid','jump']){
-    const a=w.make({distance:8});w.pulling(a);w.arrive(a);a.intent[action]=true;
+  // Squid transition is blocked through full 15F hookWait, then ends wall armor on actual transition.
+  {
+    const a=w.make({distance:8});w.pulling(a);w.arrive(a);a.intent.squid=true;
+    w.tick(a,15);assert.equal(a._s3AllSpecialState.phase,'ready');
+    assert.ok(w.snapshot(a),'held squid is still blocked by 15F hookWait');
+    assert.equal(a.form,'kid');
+    w.tick(a);assert.equal(w.snapshot(a),null,'squid');
+    assert.equal(a.form,'squid');
+  }
+  // Wall jump has 1F arrival recovery (retail S3): blocked before 1F, admitted on next tick.
+  {
+    const a=w.make({distance:8});w.pulling(a);w.arrive(a);a.intent.jump=true;
     const jumps=[];w.f.on('actor:jump',e=>{if(e.actor===a)jumps.push(e);});
-    w.tick(a,12);assert.equal(a._s3AllSpecialState.phase,'ready');
-    assert.ok(w.snapshot(a),'held action is still blocked by hookWait');
-    assert.equal(a.form,'kid');assert.equal(jumps.length,0);
-    // This fixture freezes integration; supply a support contact so the real
-    // ready-state jump admission can execute. This does not model wall-jump physics.
-    if(action==='jump')a.grounded=true;
-    w.tick(a);assert.equal(w.snapshot(a),null,action);
-    if(action==='squid')assert.equal(a.form,'squid');
-    else {assert.equal(jumps.length,1);assert.ok(a.vel.y>0);}
+    a.grounded=true;
+    w.tick(a,2);assert.equal(a._s3AllSpecialState.phase,'ready');
+    assert.equal(w.snapshot(a),null,'jump');
+    assert.equal(jumps.length,1);assert.ok(a.vel.y>0);
   }
 });
 
 test('Extending another hook preserves wall armor until the next actual pull refreshes it',async()=>{
   const w=await world();
-  const a=w.make({distance:8});w.pulling(a);w.arrive(a);w.hit(a,10);w.tick(a,12);
+  const a=w.make({distance:8});w.pulling(a);w.arrive(a);w.hit(a,10);w.tick(a,15);
   assert.equal(a._s3AllSpecialState.phase,'ready');
   a.intent.sub=true;w.tick(a);a.intent.sub=false;
-  assert.equal(a._s3AllSpecialState.phase,'hookFlight');assert.equal(w.snapshot(a).hp,20,'hook extension is not an armor cancel');
+  assert.equal(a._s3AllSpecialState.phase,'hookStartup');assert.equal(w.snapshot(a).hp,20,'hook startup is not an armor cancel');
+  for(let i=0;i<6&&a._s3AllSpecialState.phase==='hookStartup';i++)w.tick(a);
+  assert.equal(a._s3AllSpecialState.phase,'hookFlight');
   for(let i=0;i<30&&a._s3AllSpecialState.phase!=='zip';i++)w.tick(a);
   assert.equal(w.snapshot(a).hp,30,'a distinct movement gets fresh armor');
 });

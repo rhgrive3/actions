@@ -1,3 +1,4 @@
+import {visibleBlobCount,blobAtPosition} from './visible-projectile-blobs.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture} from './source-fixture.mjs';
@@ -17,9 +18,20 @@ test('native standing/jumping Splatling gets its own compact bead and no Shooter
  let calls=0;f.G.fx={inkVolumes:{isInkVolumes:true,assets:new Map([['shooter',{}]]),begin(){},end(){},submitComposite(){calls++;return true;}}};
  const snapshot=()=>JSON.stringify([p.age,p.seed,p.size,p.damage,p.vel.toArray(),p.pos.toArray(),p.life,p.grav,p.drag,a.ink]);
  const before=snapshot();sys._draw();sys.syncVisuals(1);assert.equal(calls,0);assert.equal(p._iwVisualHistory??null,null);assert.equal(sys.s3ShapeCounts.body,0);assert.equal(sys.shooterMuzzleDroplets.drawn,3,'shared three-dimensional muzzle-only beads accompany the Splatling body');
- assert(sys.blobs.count>=1);const m=new f.THREE.Matrix4();sys.blobs.getMatrixAt(0,m);const scale=new f.THREE.Vector3().setFromMatrixScale(m);assert(Math.abs(scale.x-C.radius)<1e-7);assert(sys.blobShape.array[0]<=1+C.tailLength/C.radius+1e-5);assert(sys.blobInkLook.array[1]>0,'rounded drop branch, independent of Shooter rod');
- const shape=Array.from(sys.blobShape.array.slice(0,4));a.grounded=false;f.G.camera={position:new f.THREE.Vector3(0,30,0)};sys._draw();assert.deepEqual(Array.from(sys.blobShape.array.slice(0,4)),shape);assert.equal(snapshot(),before);
- const resources=[sys.blobs.geometry,sys.blobs.material];for(let i=0;i<10;i++)sys._draw();assert.deepEqual([sys.blobs.geometry,sys.blobs.material],resources);
- f.G.camera.position.set(0,900,0);sys._draw();assert.equal(sys.blobs.count,0,'retain the former 65-unit far cull for low devices');
- sys.clear();assert.equal(sys.blobs.count,0);
+ assert(visibleBlobCount(sys)>=1);
+ const m=new f.THREE.Matrix4();
+ const readBody=()=>{
+  const hit=blobAtPosition(sys,p.pos,1e-5);assert.ok(hit,'actual compact body follows native position');
+  const {mesh,index}=hit;mesh.getMatrixAt(index,m);
+  const scale=new f.THREE.Vector3().setFromMatrixScale(m);assert(Math.abs(scale.x-C.radius)<1e-7);
+  const shape=Array.from(mesh.geometry.getAttribute('aShape').array.slice(index*4,index*4+4));
+  assert(shape[0]<=1+C.tailLength/C.radius+1e-5);
+  assert(mesh.geometry.getAttribute('aInkLook').array[index*4+1]>0,'rounded drop branch, independent of Shooter rod');
+  return shape;
+ };
+ const shape=readBody();a.grounded=false;f.G.camera={position:new f.THREE.Vector3(0,30,0)};sys._draw();assert.deepEqual(readBody(),shape);assert.equal(snapshot(),before);
+ const resources=()=>[sys.blobs,sys.blobsLow].filter(Boolean).map(mesh=>[mesh.geometry,mesh.material]);
+ const original=resources();for(let i=0;i<10;i++)sys._draw();assert.deepEqual(resources(),original);
+ f.G.camera.position.set(0,900,0);sys._draw();assert.equal(visibleBlobCount(sys),0,'retain the former 65-unit far cull for low devices');
+ sys.clear();assert.equal(visibleBlobCount(sys),0);
 });

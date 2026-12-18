@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { nativeFixture } from './fixture.mjs';
-import { isNativeNonCollidableDecor } from '../runtime/native-decor.mjs';
+import { isNativeNonCollidableDecor, classifyNativeDecorPolicy } from '../runtime/native-decor.mjs';
 import { buildSourceBVH } from '../runtime/source-convert.mjs';
 import { assertSourceTerrainObjects } from '../runtime/source-terrain-contract.mjs';
 
@@ -112,7 +112,7 @@ function buildSyntheticStage(parts, { spawnPads, bounds }) {
   };
 }
 
-test('isNativeNonCollidableDecor classifies foliage/decals and preserves structural terrain across all 23 prebuilt stages', () => {
+test('isNativeNonCollidableDecor classifies foliage/decals and preserves structural terrain in explicit fixtures', () => {
   assert.equal(isNativeNonCollidableDecor('Fld_Upland03_grass3_1__GroundSealNukiSet_cp', 'Fld_Upland03_GroundSealNukiSet_cp'), true);
   assert.equal(isNativeNonCollidableDecor('Fld_Yagara_Grass34_1__GrassFloor00', 'Fld_Yagara_GrassFloor00'), true);
   assert.equal(isNativeNonCollidableDecor('Fld_Cross00_Decal_low12_1__FloorDecalPaintable00', 'Fld_Cross00_FloorDecalPaintable00'), true);
@@ -127,17 +127,32 @@ test('isNativeNonCollidableDecor classifies foliage/decals and preserves structu
   assert.equal(isNativeNonCollidableDecor('Fld_Upland03_pCube_1__WallWindow', 'Fld_Upland03_WallWindow'), false);
   assert.equal(isNativeNonCollidableDecor('Fld_Upland03_Floor__GroundRepeat', 'Fld_Upland03_GroundRepeat'), false);
 
-  const prebuiltDir = path.resolve('native-prebuilt');
-  if (fs.existsSync(prebuiltDir)) {
-    for (const dir of fs.readdirSync(prebuiltDir)) {
-      const stageJson = path.join(prebuiltDir, dir, 'stage.json');
-      if (!fs.existsSync(stageJson)) continue;
-      const stage = JSON.parse(fs.readFileSync(stageJson, 'utf8'));
-      assertSourceTerrainObjects(stage.manifest);
-      for (const o of stage.manifest.objects) {
-        if (o.collidable && isNativeNonCollidableDecor(o.name, o.material)) {
-          assert.doesNotMatch(o.material, /GroundGrass/i, `${dir}/${o.name} must not conflict with GroundGrass contract`);
-        }
+});
+
+test('Native decor preserves structural terrain across all 23 pinned prebuilt stages', (ctx) => {
+  const hydratedRoot = process.env.INKWAVE_PREBUILT_STAGE_MANIFESTS;
+  const prebuiltDir = path.resolve(hydratedRoot || 'native-prebuilt');
+  if (!hydratedRoot && !fs.existsSync(prebuiltDir)) {
+    return ctx.skip('prebuilt metadata absent; asset-enabled CI runs the pinned-manifest contract');
+  }
+  const stages = fs.readdirSync(prebuiltDir)
+    .filter(dir => fs.existsSync(path.join(prebuiltDir, dir, 'stage.json'))).sort();
+  assert.equal(stages.length, 23, 'expected exactly one manifest for each prebuilt stage');
+  const rows = stages.map(dir => [dir, fs.readFileSync(path.join(prebuiltDir, dir, 'stage.json'), 'utf8')]);
+  const pointerCount = rows.filter(([, content]) => content.startsWith('version https://git-lfs.github.com/spec/v1')).length;
+  if (!hydratedRoot && pointerCount === rows.length) {
+    return ctx.skip('only Git LFS pointers checked out; asset-enabled CI requires all 23 manifests');
+  }
+  assert.equal(pointerCount, 0, 'missing verified stage manifest contents (Git LFS pointers are not JSON)');
+  for (const [dir, content] of rows) {
+    const stage = JSON.parse(content);
+    assert.equal(stage.manifest?.id, dir, 'manifest must identify the expected stage');
+    assertSourceTerrainObjects(stage.manifest);
+    const mats = stage.manifest.materials || {};
+    for (const o of stage.manifest.objects) {
+      const matInfo = Object.prototype.hasOwnProperty.call(mats, o.material) ? mats[o.material] : undefined;
+      if (o.collidable && classifyNativeDecorPolicy(o, matInfo)?.nonCollidable) {
+        assert.doesNotMatch(o.material, /GroundGrass/i, `${dir}/${o.name} must not conflict with GroundGrass contract`);
       }
     }
   }
@@ -246,6 +261,52 @@ test('NativePhysics.groundProbe inherits paintable floor under thin non-paintabl
   assert.equal(g.hit, true);
   assert.equal(g.grate, true);
   assert.equal(g.face, -1, 'grate does not inherit floor paint');
+
+  // super.groundProbe fallback (wrapped physics.raycast) retains thin-trim paint inheritance
+  const origRay = P.raycast.bind(P);
+  P.raycast = (...args) => origRay(...args);
+  P.groundProbe(0, 0.015, 0, 0.35, 0.5, 0.3, g, false);
+  assert.equal(g.hit, true);
+  assert.equal(g.face, 0, 'super.groundProbe fallback inherits paintable floor face beneath thin trim');
+});
+
+test('NativePhysics.groundProbe does not inherit paint through thin glass (flags & 8)', async () => {
+  const f = await nativeFixture({ includeCharacter: false });
+  const data = buildSyntheticStage([
+    {
+      name: 'Fld_Floor__GroundRepeat',
+      material: 'Fld_Floor_GroundRepeat',
+      tris: makeQuad(-6, -6, 6, 6, 0),
+      bounds: [[-6, 0, -6], [6, 0, 6]],
+      paintable: true,
+      face: { origin: [-6, 0, -6], su: 12, sv: 12, nu: 12, nv: 12 },
+    },
+    {
+      name: 'Fld_Skylight__WallWindow',
+      material: 'Fld_Skylight_WallWindow',
+      tris: makeQuad(-1, -1, 1, 1, 0.015),
+      bounds: [[-1, 0.015, -1], [1, 0.015, 1]],
+      paintable: false,
+      glass: true,
+    },
+  ], {
+    spawnPads: [[-5, 0, 0], [5, 0, 0]],
+    bounds: { minX: -6, maxX: 6, minZ: -6, maxZ: 6 },
+  });
+  // Ensure flags & 8 is set on glass triangles
+  for (let t = 0; t < data.objectIds.length; t++) if (data.objectIds[t] === 1) data.flags[t] |= 8;
+  const L = new f.NativeLevel(data);
+  const P = new f.NativePhysics(L);
+  const g = new f.GroundHit();
+  P.groundProbe(0, 0.015, 0, 0.35, 0.5, 0.3, g, false);
+  assert.equal(g.hit, true);
+  assert.equal(g.face, -1, 'walkable glass must not inherit floor paint');
+  // Also verify on super.groundProbe fallback path
+  const origRay = P.raycast.bind(P);
+  P.raycast = (...args) => origRay(...args);
+  P.groundProbe(0, 0.015, 0, 0.35, 0.5, 0.3, g, false);
+  assert.equal(g.hit, true);
+  assert.equal(g.face, -1, 'walkable glass must not inherit floor paint on super.groundProbe fallback');
 });
 
 test('buildNativeNav admits >3m cliff drops via L-shaped clearance while rejecting railings', async () => {
@@ -303,4 +364,263 @@ test('buildNativeNav admits >3m cliff drops via L-shaped clearance while rejecti
   }
   assert.ok(openDrops.length >= 2, 'open 3.1m cliff admits drop edges');
   assert.equal(railedDrops.length, 0, '1.0m railing blocks drop edges');
+});
+
+test('classifyNativeDecorPolicy protects opaque structural floors while matching alpha foliage and explicit decal sheets', () => {
+  // Opaque foliage-named material without opacity/alpha must NOT be excluded (prevents floor holes)
+  assert.equal(
+    classifyNativeDecorPolicy({ name: 'Fld_Floor_1__PlantGround', material: 'Fld_PlantGround' }, { maps: {} }),
+    null,
+    'opaque PlantGround without opacity map stays solid'
+  );
+  assert.equal(
+    classifyNativeDecorPolicy({ name: 'Fld_Floor_1__GrassFloor00', material: 'Fld_GrassFloor00' }, { maps: {} }),
+    null,
+    'opaque GrassFloor00 without opacity map stays solid'
+  );
+  // Opaque structural floor whose material name happens to end in Decal04 must NOT be excluded when mesh name is not a decal/sheet
+  assert.equal(
+    classifyNativeDecorPolicy({ name: 'Fld_MainFloor_1__Decal04', material: 'Fld_Decal04' }, { maps: {} }),
+    null,
+    'opaque non-decal mesh name stays solid'
+  );
+  // Explicit opaque sticker sheet (shipshape Decal04_sheet10) IS classified as non-collidable decor
+  const sheetPol = classifyNativeDecorPolicy(
+    { name: 'Fld_Twist00_Decal04_sheet10_1__Decal04', material: 'Fld_Twist00_Decal04' },
+    { maps: {} }
+  );
+  assert.equal(sheetPol?.nonCollidable, true);
+  assert.equal(sheetPol?.renderMesh, true);
+  assert.equal(sheetPol?.suppressExclusivePaint, true);
+  assert.equal(sheetPol?.suppressTurfScore, true);
+  // Alpha-cutout foliage IS classified as non-collidable decor
+  const foliagePol = classifyNativeDecorPolicy(
+    { name: 'Fld_Yagara_Grass34_1__GrassFloor00', material: 'Fld_Yagara_GrassFloor00' },
+    { maps: { opacity: 'textures/GrassFloor00_Opa.png' } }
+  );
+  assert.equal(foliagePol?.nonCollidable, true);
+  // Structural Ground* terrain is always preserved even with opacity map
+  assert.equal(
+    classifyNativeDecorPolicy({ name: 'Fld_Terrain__GroundGrass', material: 'Fld_GroundGrass' }, { maps: { opacity: 'x.png' } }),
+    null
+  );
+});
+
+test('NativeLevel separates rendering, collision, ink splat, and Turf War area for non-collidable decor faces', async () => {
+  const f = await nativeFixture({ includeCharacter: false });
+  const data = buildSyntheticStage([
+    {
+      name: 'Fld_Floor__GroundRepeat',
+      material: 'Fld_Floor_GroundRepeat',
+      tris: makeQuad(-6, -6, 6, 6, 0),
+      bounds: [[-6, 0, -6], [6, 0, 6]],
+      paintable: true,
+      face: { origin: [-6, 0, -6], su: 12, sv: 12, nu: 12, nv: 12 },
+    },
+    {
+      // Exclusive non-collidable decor with a prebuilt paintable face
+      name: 'Fld_Upland03_grass3_1__GroundSealNukiSet_cp',
+      material: 'Fld_Upland03_GroundSealNukiSet_cp',
+      tris: makeQuad(-2, -2, 2, 2, 0.35),
+      bounds: [[-2, 0.35, -2], [2, 0.35, 2]],
+      paintable: true,
+      face: { origin: [-2, 0.35, -2], su: 4, sv: 4, nu: 4, nv: 4 },
+    },
+  ], {
+    spawnPads: [[-4, 0, 0], [4, 0, 0]],
+    bounds: { minX: -6, maxX: 6, minZ: -6, maxZ: 6 },
+  });
+  data.manifest.materials = {
+    Fld_Floor_GroundRepeat: { maps: {} },
+    Fld_Upland03_GroundSealNukiSet_cp: { maps: { opacity: 'textures/GroundSealNukiSet_Opa.png' } },
+  };
+
+  const L = new f.NativeLevel(data);
+  // Floor face 0 remains paintable & turf; exclusive decor face 1 is excluded from paint/turf/hash
+  assert.equal(L.faces[0].paintable, true);
+  assert.equal(L.faces[0].turf, true);
+  assert.equal(L.faces[1].paintable, false);
+  assert.equal(L.faces[1].turf, false);
+  assert.equal(L.blocks[1].nativeDecorExcluded, true);
+  assert.equal(L.blocks[1].paint, false);
+  // Spatial hash must not return the excluded decor face block
+  const queried = L.queryBlocks(-2, -2, 2, 2, []);
+  assert.ok(queried.includes(0), 'solid floor face block stays in spatial hash');
+  assert.ok(!queried.includes(1), 'exclusive decor face block is excluded from spatial hash');
+  // Paint layout & Turf War grid must only include the solid floor face
+  const fakePaint = { level: L, size: 512, pad: 2, _tryPack() { return false; } };
+  f.PaintSystem.prototype._layout.call(fakePaint, 8);
+  f.PaintSystem.prototype._initGrid.call(fakePaint);
+  assert.equal(fakePaint.paintFaces.length, 1);
+  assert.equal(fakePaint.paintFaces[0].id, 0);
+  assert.equal(fakePaint.turfTotal, 144);
+});
+
+test('buildNativeNav corrects lip-overhang drop edges to 2-cell landings using Actor footRadius', async () => {
+  const f = await nativeFixture({ includeCharacter: false });
+  // Grid step = 1.0, x0 = -5.5 -> node x values at -5.5, -4.5, ..., -0.5, +0.5, +1.5, ...
+  // Upper deck at y = 5.0 extends from x = -0.35 to x = 6.0 (overhangs to x = -0.35, only 0.15m from node x = -0.5!).
+  // Because PLAYER.footRadius = 0.30m > 0.15m, an Actor at x = -0.5 still stands on the y = 5.0 lip!
+  // 2 cells away at x = -1.5 clears the lip cleanly and lands on y = 0.0.
+  const data = buildSyntheticStage([
+    {
+      name: 'Fld_Upper__GroundRepeat',
+      material: 'Fld_Upper_GroundRepeat',
+      tris: [
+        ...makeQuad(-0.35, -4, 6, 4, 5.0),
+        ...makeVerticalQuadX(0.0, 0.0, 5.0, -4, 4),
+      ],
+      bounds: [[-0.35, 0.0, -4], [6, 5.0, 4]],
+      paintable: true,
+    },
+    {
+      name: 'Fld_Lower__GroundRepeat',
+      material: 'Fld_Lower_GroundRepeat',
+      tris: makeQuad(-6, -4, 0.0, 4, 0.0),
+      bounds: [[-6, 0.0, -4], [0.0, 0.0, 4]],
+      paintable: true,
+    },
+  ], {
+    spawnPads: [[3, 5.0, 0], [-3, 0.0, 0]],
+    bounds: { minX: -6, maxX: 6, minZ: -4, maxZ: 4 },
+  });
+
+  const L = new f.NativeLevel(data);
+  const P = new f.NativePhysics(L);
+  const N = new f.NavGraph(L, P);
+
+  const edgeNodes = N.nodes.filter(n => N.valid[n.id] && Math.abs(n.y - 5.0) < 0.2 && Math.abs(n.x - 0.5) < 0.1);
+  assert.ok(edgeNodes.length >= 2, 'upper edge nodes exist at x = 0.5');
+  let oneCellLipDrops = 0, twoCellCorrectedDrops = 0;
+  for (const n of edgeNodes) {
+    for (const e of n.nb) {
+      if (e.type !== 'drop') continue;
+      const m = N.nodes[e.to];
+      if (Math.abs(m.y - 0.0) > 0.2) continue;
+      if (Math.abs(m.x - (-0.5)) < 0.1) oneCellLipDrops++;
+      if (Math.abs(m.x - (-1.5)) < 0.1) twoCellCorrectedDrops++;
+    }
+  }
+  assert.equal(oneCellLipDrops, 0, 'lip-caught 1-cell drop edge must not be admitted');
+  assert.ok(twoCellCorrectedDrops >= 2, 'lip-overhang drop edge is corrected to 2-cell landing at x = -1.5');
+});
+
+test('NativeLevel handles mixed solid+decor faces with Uint32Array triangles without mutating source', async () => {
+  const f = await nativeFixture({ includeCharacter: false });
+  const { THREE } = f;
+  const data = buildSyntheticStage([
+    {
+      name: 'Fld_Floor__GroundRepeat',
+      material: 'Fld_Floor_GroundRepeat',
+      tris: makeQuad(-6, -6, 6, 6, 0),
+      bounds: [[-6, 0, -6], [6, 0, 6]],
+      paintable: true,
+      face: { origin: [-6, 0, -6], su: 12, sv: 12, nu: 12, nv: 12 },
+    },
+    {
+      name: 'Fld_Upland03_grass3_1__GroundSealNukiSet_cp',
+      material: 'Fld_Upland03_GroundSealNukiSet_cp',
+      tris: makeQuad(-1, -1, 1, 1, 0.02),
+      bounds: [[-1, 0.02, -1], [1, 0.02, 1]],
+      paintable: true,
+    },
+  ], {
+    spawnPads: [[-4, 0, 0], [4, 0, 0]],
+    bounds: { minX: -6, maxX: 6, minZ: -6, maxZ: 6 },
+  });
+  data.manifest.materials = {
+    Fld_Floor_GroundRepeat: { maps: {} },
+    Fld_Upland03_GroundSealNukiSet_cp: { maps: { opacity: 'textures/Opa.png' } },
+  };
+  // Assign decor triangles (2, 3) to face 0 as a prebuilt Uint32Array subarray
+  data.triangleFace[2] = 0;
+  data.triangleFace[3] = 0;
+  const origTris = Uint32Array.from([0, 1, 2, 3]);
+  data.manifest.faces[0].triangles = origTris;
+
+  const L = new f.NativeLevel(data);
+  const P = new f.NativePhysics(L);
+  // Face 0 is mixed: remains paintable & turf, filtered to solid triangles [0, 1] only
+  assert.equal(L.faces[0].paintable, true);
+  assert.equal(L.faces[0].turf, true);
+  assert.ok(ArrayBuffer.isView(L.faces[0].triangles));
+  assert.deepEqual(Array.from(L.faces[0].triangles), [0, 1]);
+  // Source Uint32Array must never be mutated
+  assert.deepEqual(Array.from(origTris), [0, 1, 2, 3]);
+  // Collision ray passes through decor at y=0.02 and hits solid floor at y=0.00
+  const hit = P.raycast(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0), 2);
+  assert.equal(hit.hit, true);
+  assert.ok(Math.abs(hit.point.y - 0.0) < 1e-4, 'raycast ignores non-collidable decor and hits solid floor');
+});
+
+test('buildNativeNav preserves shallow 0.52m drops and rejects 2-cell drops through grates or to level nodes', async () => {
+  const f = await nativeFixture({ includeCharacter: false });
+  // Case A: Shallow 0.52m drop (like crableg/umami) must NOT be falsely rejected as lip-caught
+  const shallowData = buildSyntheticStage([
+    {
+      name: 'Fld_Upper__GroundRepeat',
+      material: 'Fld_Upper_GroundRepeat',
+      tris: [
+        ...makeQuad(0.0, -3, 5, 3, 0.52),
+        ...makeVerticalQuadX(0.0, 0.0, 0.52, -3, 3),
+      ],
+      bounds: [[0.0, 0.0, -3], [5, 0.52, 3]],
+      paintable: true,
+    },
+    {
+      name: 'Fld_Lower__GroundRepeat',
+      material: 'Fld_Lower_GroundRepeat',
+      tris: makeQuad(-5, -3, 0.0, 3, 0.0),
+      bounds: [[-5, 0.0, -3], [0.0, 0.0, 3]],
+      paintable: true,
+    },
+  ], {
+    spawnPads: [[3, 0.52, 0], [-3, 0.0, 0]],
+    bounds: { minX: -5, maxX: 5, minZ: -3, maxZ: 3 },
+  });
+  const Ls = new f.NativeLevel(shallowData);
+  const Ps = new f.NativePhysics(Ls);
+  const Ns = new f.NavGraph(Ls, Ps);
+  const upperEdge = Ns.nodes.filter(n => Ns.valid[n.id] && Math.abs(n.y - 0.52) < 0.05 && Math.abs(n.x - 0.5) < 0.1);
+  assert.ok(upperEdge.length >= 2);
+  const shallowDrops = upperEdge.flatMap(n => n.nb.filter(e => e.type === 'drop' && Math.abs(Ns.nodes[e.to].x - (-0.5)) < 0.1));
+  assert.ok(shallowDrops.length >= 2, 'shallow 0.52m 1-cell drop must not be falsely rejected by lip probe');
+
+  // Case B: Overhanging lip with a chainlink grate wall at x=-0.5 must NOT admit 2-cell drop through the grate
+  const grateData = buildSyntheticStage([
+    {
+      name: 'Fld_Upper__GroundRepeat',
+      material: 'Fld_Upper_GroundRepeat',
+      tris: [
+        ...makeQuad(-0.35, -4, 6, 4, 5.0),
+        ...makeVerticalQuadX(0.0, 0.0, 5.0, -4, 4),
+      ],
+      bounds: [[-0.35, 0.0, -4], [6, 5.0, 4]],
+      paintable: true,
+    },
+    {
+      name: 'Fld_GrateFence__Nukiami',
+      material: 'Fld_GrateFence_Nukiami',
+      tris: makeVerticalQuadX(-0.4, 5.0, 6.8, -4, 4),
+      bounds: [[-0.4, 5.0, -4], [-0.4, 6.8, 4]],
+      paintable: false,
+      grate: true,
+    },
+    {
+      name: 'Fld_Lower__GroundRepeat',
+      material: 'Fld_Lower_GroundRepeat',
+      tris: makeQuad(-6, -4, 0.0, 4, 0.0),
+      bounds: [[-6, 0.0, -4], [0.0, 0.0, 4]],
+      paintable: true,
+    },
+  ], {
+    spawnPads: [[3, 5.0, 0], [-3, 0.0, 0]],
+    bounds: { minX: -6, maxX: 6, minZ: -4, maxZ: 4 },
+  });
+  const Lg = new f.NativeLevel(grateData);
+  const Pg = new f.NativePhysics(Lg);
+  const Ng = new f.NavGraph(Lg, Pg);
+  const grateEdge = Ng.nodes.filter(n => Ng.valid[n.id] && Math.abs(n.y - 5.0) < 0.2 && Math.abs(n.x - 0.5) < 0.1);
+  const throughGrateDrops = grateEdge.flatMap(n => n.nb.filter(e => e.type === 'drop'));
+  assert.equal(throughGrateDrops.length, 0, '2-cell drop must not pass through a chainlink grate fence');
 });

@@ -43,7 +43,7 @@ function inhaleActorIdentity(actor) {
 import { kitSubFor } from './kit-subs.mjs';
 import { createVacVortex } from './special-motion.mjs';
 import { withSpecialPresentation } from './special-presentation-owner.mjs';
-import { bigBubblerDomes, bigBubblerRemoteDomes, damageBigBubblerFromInkVac } from './kit-big-bubbler.mjs';
+import { BIG_BUBBLER_RAW, bigBubblerDomes, bigBubblerRemoteDomes, damageBigBubblerFromInkVac } from './kit-big-bubbler.mjs';
 import {splashPaintFootprint} from './blaster-flight-paint.mjs';
 import {startSpecialGauge,endSpecialGauge} from './tacticooler-gauge.mjs';
 import { registerReplicaRetirement } from './replica-retirement.mjs';
@@ -313,9 +313,10 @@ export function inkVacExhaleKinematics(actor,charge=0){
   const origin=originOf(actor,new THREE.Vector3());
   const velocity=forwardOf(actor,new THREE.Vector3()).multiplyScalar(exhaleSpeed(amount));
   velocity.y+=SPAWN_SPEED_Y*60;
-  return {origin,velocity,charge:amount,life:SPAWN_BLAST_WAIT/INK_VAC_CALIBRATION.framesPerSecond,
+  return {origin,velocity,charge:amount,life:240/INK_VAC_CALIBRATION.framesPerSecond,
+    blastWaitSeconds:SPAWN_BLAST_WAIT/INK_VAC_CALIBRATION.framesPerSecond,
     straight:0,grav:FLY_GRAVITY*3600,drag:FLY_AIR_RESIST*60,
-    size:amount<=1e-10?MIN_PLAYER_RADIUS:.2};
+    size:MIN_PLAYER_RADIUS};
 }
 
 // Analytic first entry of segment start->end into the truncated frustum.
@@ -697,20 +698,17 @@ export function nativeInkVacObjectContact(actor,object,inhaleFrames,power=0){
 // Big Bubbler is managed by kit-big-bubbler.mjs rather than the generic special
 // object array. Find where its damageable shell meets the frustum: use the
 // nearest point in the finite frustum and require the dome sphere to reach it.
-function bubblerConeContact(state, dome) {
-  const center = dome?.pos;
-  const domeRadius = dome?.radius;
-  if (!center?.isVector3 || !(domeRadius >= 0) || !(state.length > 0)) return null;
+function sphereConeContact(state, cx, cy, cz, sphereRadius) {
   originOf(state.actor, state._org); forwardOf(state.actor, state._fwd);
-  state._m.copy(center).sub(state._org);
+  state._m.set(cx - state._org.x, cy - state._org.y, cz - state._org.z);
   const along = state._m.dot(state._fwd);
   state._axis.copy(state._org).addScaledVector(state._fwd, along);
-  state._radial.copy(center).sub(state._axis);
+  state._radial.set(cx - state._axis.x, cy - state._axis.y, cz - state._axis.z);
   const radialDistance = state._radial.length();
   const axisAlong = Math.max(0, Math.min(state.length, along));
   const radius = state.nearR + (state.farR - state.nearR) * axisAlong / state.length;
   const radialOutside = Math.max(0, radialDistance - radius);
-  if (Math.hypot(along - axisAlong, radialOutside) > domeRadius) return null;
+  if (Math.hypot(along - axisAlong, radialOutside) > sphereRadius) return null;
   state._contact.copy(state._org).addScaledVector(state._fwd, axisAlong);
   if (radialDistance > radius && radialDistance > 1e-12)
     state._contact.addScaledVector(state._radial, radius / radialDistance);
@@ -718,6 +716,18 @@ function bubblerConeContact(state, dome) {
   if (!Number.isFinite(firstEntry(state, state._contact, state._contact))) return null;
   if (api.G.physics?.los && !api.G.physics.los(state._org, state._contact)) return null;
   return state._contact;
+}
+
+function bubblerConeContact(state, dome) {
+  const center = dome?.pos;
+  if (!center?.isVector3 || !(state.length > 0)) return null;
+  const fieldR = BIG_BUBBLER_RAW.fieldCollisionRadius;
+  const baseHit = sphereConeContact(state, center.x, center.y + fieldR, center.z, fieldR);
+  if (baseHit) return baseHit;
+  if (dome.ignited && Number.isFinite(dome.emitterY)) {
+    return sphereConeContact(state, center.x, center.y + dome.emitterY, center.z, fieldR);
+  }
+  return null;
 }
 
 function damageInhaleObjects(state, eligible, seen) {
@@ -964,8 +974,6 @@ export function installKitInkVac(context, _profile) {
   if (!Actor?.prototype || !THREE?.Vector3) throw new Error('Ink Vac requires the actual Actor and THREE');
   const proto = Actor.prototype;
   if (api.WeaponRunner?.prototype) {
-    const move=api.WeaponRunner.prototype.moveSpeed;
-    api.WeaponRunner.prototype.moveSpeed=function(...args){const s=states.get(this.a);return s&&!s.remote&&this.a.form==='kid'?inkVacOwnerMoveSpeed(s.charge,s.phase):move.apply(this,args);};
     // Sample current contact once at dodge admission. The composed native
     // method uses this same cost for its availability check and payment.
     // No weapon registry mutation, post-debit correction or persistent debuff.
@@ -1017,7 +1025,7 @@ export function installKitInkVac(context, _profile) {
       if(!state.sucking){state.inhaleAge=0;state.length=0;}
       this.fireBuffer=0; // Vac owns ZR; buffered main shots cannot escape the masked update
       if(this._prevIntent)this._prevIntent.sub=false; // no ordinary sub-release event while Vac owns R
-      it.fire = false; it.sub = false; it.squid = !startup&&!!squid;
+      it.fire = false; it.sub = false; it.squid = !startup && state.phase === 'inhale' && !!squid;
       if(startup){state._move.copy(it.move);it.move.set(0,0,0);it.jump=false;}
       this.form = 'kid';
       this.specialActive = null;
@@ -1075,14 +1083,14 @@ export function installKitInkVac(context, _profile) {
     // The native equipped-cost hook above owns dodge admission and payment.
     // This wrapper owns only the Ink Vac user's movement speed.
     const runner = api.WeaponRunner?.prototype;
-    if (runner && typeof runner.tryDodge === 'function' && !Object.hasOwn(runner, INSTALL)) {
+    if (runner && typeof runner.moveSpeed === 'function' && !Object.hasOwn(runner, INSTALL)) {
       Object.defineProperty(runner, INSTALL, { value: true });
       const ownerMoveSpeed = runner.moveSpeed;
-      runner.moveSpeed = function () {
+      runner.moveSpeed = function (...args) {
         const state = states.get(this.a);
-        if (state && !state.remote && (state.phase === 'inhale' || state.phase === 'exhale'))
-          return inkVacOwnerMoveSpeed(state.charge,state.phase);
-        return ownerMoveSpeed.call(this);
+        if (state && !state.remote && this.a.form === 'kid' && (state.phase === 'inhale' || state.phase === 'exhale'))
+          return inkVacOwnerMoveSpeed(state.charge, state.phase);
+        return ownerMoveSpeed.apply(this, args);
       };
     }
     proto._startSpecial = function () {
@@ -1124,7 +1132,62 @@ export function installKitInkVac(context, _profile) {
   if(Projectiles?.prototype&&!Object.hasOwn(Projectiles.prototype,INSTALL)){
     Object.defineProperty(Projectiles.prototype,INSTALL,{value:true});
     const clear=Projectiles.prototype.clear;
-    Projectiles.prototype.clear=function(...args){for(const state of [...liveStates])if(state.game===api.G)disposeInkVac(state.actor);return clear.apply(this,args);};
+    const origImpact=Projectiles.prototype._impact;
+    const origBlastBurst=Projectiles.prototype._blastBurst;
+    const origUpdate=Projectiles.prototype.update;
+    if(typeof origImpact==='function'){
+      Projectiles.prototype._impact=function(p,hit,...args){
+        if(p?.wid!==VAC_ID)return origImpact.call(this,p,hit,...args);
+        p._s3VacTerrainHit=hit;
+        try{return origImpact.call(this,p,hit,...args);}
+        finally{delete p._s3VacTerrainHit;}
+      };
+    }
+    if(typeof origBlastBurst==='function'){
+      Projectiles.prototype._blastBurst=function(p,at,direct,...args){
+        if(p?.wid===VAC_ID&&p._s3VacTerrainHit&&!direct){
+          const hit=p._s3VacTerrainHit;
+          const impactAt=at?.clone?at.clone():new THREE.Vector3(at.x,at.y,at.z);
+          const normal=hit?.normal?.clone?hit.normal.clone():new THREE.Vector3(0,1,0);
+          const waitSeconds=SPAWN_BLAST_WAIT/INK_VAC_CALIBRATION.framesPerSecond;
+          const blastRad=p.s3SpecialWeapon?.burstRadius??p.burstRadius??p.radius??BLAST_MIN;
+          const color=p.owner?.color??api.G.teamColors?.[p.team];
+          const snapshot={
+            type:p.type,wid:p.wid,owner:p.owner,team:p.team,ghost:!!p.ghost,
+            s3SpecialWeapon:p.s3SpecialWeapon,damage:p.damage,radius:p.radius,
+            splashRadius:p.splashRadius,splashDamageMax:p.splashDamageMax,
+            splashDamageMin:p.splashDamageMin,burstRadius:p.burstRadius,
+            damageBands:p.damageBands,pos:impactAt.clone(),
+          };
+          (this._s3InkVacPendingBlasts||=[]).push({p:snapshot,at:impactAt,remaining:waitSeconds});
+          api.G.fx?.ring?.(impactAt.clone().addScaledVector(normal,0.05),normal,color,{radius:blastRad,life:waitSeconds});
+          return undefined;
+        }
+        return origBlastBurst.call(this,p,at,direct,...args);
+      };
+    }
+    if(typeof origUpdate==='function'){
+      Projectiles.prototype.update=function(dt,...args){
+        const res=origUpdate.call(this,dt,...args);
+        if(dt>0&&this._s3InkVacPendingBlasts?.length&&typeof origBlastBurst==='function'){
+          const list=this._s3InkVacPendingBlasts;
+          for(let i=list.length-1;i>=0;i--){
+            const entry=list[i];
+            entry.remaining-=dt;
+            if(entry.remaining<=1e-10){
+              list.splice(i,1);
+              this._blastBurst(entry.p,entry.at,null);
+            }
+          }
+        }
+        return res;
+      };
+    }
+    Projectiles.prototype.clear=function(...args){
+      this._s3InkVacPendingBlasts=[];
+      for(const state of [...liveStates])if(state.game===api.G)disposeInkVac(state.actor);
+      return clear.apply(this,args);
+    };
   }
   if (Projectiles?.prototype && !Projectiles.prototype.fireInkVacExhale) {
     Projectiles.prototype.fireInkVacExhale = function (a, payload) {
@@ -1140,7 +1203,7 @@ export function installKitInkVac(context, _profile) {
         damage: exhaleDamage(),                     // direct damage travels on p.damage
         // Radius is the separately transported burst/paint radius. The native
         // actor sweep reads size. Only the zero-charge endpoint is explicit.
-        size: charge <= 1e-10 ? MIN_PLAYER_RADIUS : 0.2, vis: 0.2, radius: d.impactRadius,
+        size: Math.max(MIN_PLAYER_RADIUS, flight.size ?? MIN_PLAYER_RADIUS), vis: 0.2, radius: d.impactRadius,
         splashRadius: d.splashRadius, splashDamageMax: d.splashDamageMax,
         splashDamageMin: d.splashDamageMin, burstRadius: d.burstRadius,
         damageBands: d.damageBands,

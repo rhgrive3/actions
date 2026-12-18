@@ -163,11 +163,42 @@ export function adaptWeaponsFidelity(code,replaceOnce) {
             objectNormal.xy += iwT * dot(objectNormal.xy, iwT) * (1.0 / aInkLook.z - 1.0);
             objectNormal = normalize(objectNormal);
           }`, 'ink look shader profile');
+  // These two buckets stay alive across match transitions and Settings changes.
+  // Keep the original material and let per-round distance/shape select geometry.
   patch('    const geo = new THREE.SphereGeometry(1, 14, 12).rotateX(Math.PI / 2);',
     '    const geo = new THREE.SphereGeometry(1, 40, 18).rotateX(Math.PI / 2);', 'ink look silhouette resolution');
   patch("    geo.setAttribute('aFourPetals', this.blobFourPetals);",
     "    geo.setAttribute('aFourPetals', this.blobFourPetals);\n    this.blobInkLook = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BLOBS * 4), 4);\n    this.blobInkLook.setUsage(THREE.DynamicDrawUsage);\n    geo.setAttribute('aInkLook', this.blobInkLook);",
     'ink look instanced geometry');
+  patch('    this.blobs.count = 0;\n    scene.add(this.blobs);',
+    `    const _blobShadowsOn = G?.renderer?.shadowMap ? (!!G.renderer.shadowMap.enabled && G?.settings?.shadows !== false) : (G?.settings?.shadows !== false);
+    this.blobs.castShadow = _blobShadowsOn;
+    this.blobs.visible = false;
+    const geoLow = new THREE.SphereGeometry(1, 12, 8).rotateX(Math.PI / 2);
+    this.blobShapeLow = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BLOBS * 4), 4);
+    this.blobShapeLow.setUsage(THREE.DynamicDrawUsage);
+    geoLow.setAttribute('aShape', this.blobShapeLow);
+    this.blobFourPetalsLow = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BLOBS * 2), 2);
+    this.blobFourPetalsLow.setUsage(THREE.DynamicDrawUsage);
+    geoLow.setAttribute('aFourPetals', this.blobFourPetalsLow);
+    this.blobInkLookLow = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BLOBS * 4), 4);
+    this.blobInkLookLow.setUsage(THREE.DynamicDrawUsage);
+    geoLow.setAttribute('aInkLook', this.blobInkLookLow);
+    this.blobsLow = new THREE.InstancedMesh(geoLow, this.blobs.material, MAX_BLOBS);
+    this.blobsLow.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.blobsLow.setColorAt(0, new THREE.Color());
+    this.blobsLow.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    this.blobsLow.frustumCulled = false;
+    this.blobsLow.castShadow = _blobShadowsOn;
+    this.blobsLow.count = 0;
+    this.blobsLow.visible = false;
+    scene.add(this.blobsLow);
+    this.blobs.count = 0;
+    scene.add(this.blobs);`,
+    'low-detail sibling blobsLow bucket and shadow gating');
+  patch('    this.blobs.count = 0;\n  }',
+    '    this.blobs.count = 0;\n    this.blobs.visible = false;\n    if (this.blobsLow) { this.blobsLow.count = 0; this.blobsLow.visible = false; }\n  }',
+    'clear hides both blob detail buckets');
   patch("  mat.customProgramCacheKey = () => 'iw-blob-4-four-petals';",
     "  mat.customProgramCacheKey = () => 'iw-blob-5-ink-look';", 'ink look shader cache identity');
   // adapter.mjs has already installed the source-backed legacy Slosher visual
@@ -211,6 +242,91 @@ export function adaptWeaponsFidelity(code,replaceOnce) {
   // beads must not draw a second, mismatched body for them.
   patch('      _q.setFromUnitVectors(ZAX, _dir);\n      const g = Math.min(1, p.age * 20);',
     '      if (p.s3Shape) continue;\n      _q.setFromUnitVectors(ZAX, _dir);\n      const g = Math.min(1, p.age * 20);', 'S3 shape-owned rounds skip the generic teardrop');
+  patch('    // count=0 already suppresses the draw; do not upload unchanged backing buffers.\n    if (!n) return;',
+    `    // count=0 already suppresses the draw; do not upload unchanged backing buffers.
+    const BL = this.blobsLow;
+    const _blobShadowsOn = G?.renderer?.shadowMap ? (!!G.renderer.shadowMap.enabled && G?.settings?.shadows !== false) : (G?.settings?.shadows !== false);
+    B.castShadow = _blobShadowsOn;
+    if (BL) BL.castShadow = _blobShadowsOn;
+    if (!n) {
+      B.visible = false;
+      if (BL) { BL.count = 0; BL.visible = false; }
+      return;
+    }
+    let nHi = n, nLo = 0;
+    if (BL) {
+      const cam = G?.camera?.position;
+      const ma = B.instanceMatrix.array, ca = B.instanceColor?.array;
+      const lma = BL.instanceMatrix.array, lca = BL.instanceColor?.array;
+      const lshp = this.blobShapeLow.array, lfp = this.blobFourPetalsLow.array, lil = this.blobInkLookLow.array;
+      nHi = 0;
+      for (let i = 0; i < n; i++) {
+        const m0 = i * 16, o4 = i * 4, o2 = i * 2;
+        const sp0 = inkLook[o4], lb0 = inkLook[o4 + 1], fl0 = inkLook[o4 + 2];
+        const isLowKind = (sp0 <= 0) || (lb0 === 4 && ((sp0 === 0.5 && fl0 === 1) || (Math.abs(sp0 - 0.12) < 1e-4 && Math.abs(fl0 - 0.9) < 1e-4)));
+        let isHero = false;
+        if (!isLowKind) {
+          let near = true;
+          if (cam) {
+            const dx = ma[m0 + 12] - cam.x, dy = ma[m0 + 13] - cam.y, dz = ma[m0 + 14] - cam.z;
+            near = (dx * dx + dy * dy + dz * dz) < 324;
+          }
+          if (near) {
+            const r2 = ma[m0] * ma[m0] + ma[m0 + 1] * ma[m0 + 1] + ma[m0 + 2] * ma[m0 + 2];
+            isHero = lb0 >= 6 || fl0 < 0.6 || r2 >= 0.0196 || (fourPetals[o2] + fourPetals[o2 + 1]) > 0;
+          }
+        }
+        if (isHero) {
+          if (nHi !== i) {
+            ma.copyWithin(nHi * 16, m0, m0 + 16);
+            if (ca) ca.copyWithin(nHi * 3, i * 3, i * 3 + 3);
+            shp.copyWithin(nHi * 4, o4, o4 + 4);
+            fourPetals.copyWithin(nHi * 2, o2, o2 + 2);
+            inkLook.copyWithin(nHi * 4, o4, o4 + 4);
+          }
+          nHi++;
+        } else {
+          const lm0 = nLo * 16, lo4 = nLo * 4, lo2 = nLo * 2;
+          for (let k = 0; k < 16; k++) lma[lm0 + k] = ma[m0 + k];
+          if (ca && lca) { const lc0 = nLo * 3, c0 = i * 3; lca[lc0] = ca[c0]; lca[lc0 + 1] = ca[c0 + 1]; lca[lc0 + 2] = ca[c0 + 2]; }
+          lshp[lo4] = shp[o4]; lshp[lo4 + 1] = shp[o4 + 1]; lshp[lo4 + 2] = shp[o4 + 2]; lshp[lo4 + 3] = shp[o4 + 3];
+          lfp[lo2] = fourPetals[o2]; lfp[lo2 + 1] = fourPetals[o2 + 1];
+          lil[lo4] = sp0; lil[lo4 + 1] = lb0; lil[lo4 + 2] = fl0; lil[lo4 + 3] = inkLook[o4 + 3];
+          nLo++;
+        }
+      }
+      B.count = nHi;
+      BL.count = nLo;
+      BL.visible = nLo > 0;
+      if (nLo > 0) {
+        const lmr = this._blobLowMatrixRange || (this._blobLowMatrixRange = { start: 0, count: 0 });
+        lmr.count = nLo * BL.instanceMatrix.itemSize;
+        BL.instanceMatrix.updateRanges.length = 0; BL.instanceMatrix.updateRanges.push(lmr);
+        BL.instanceMatrix.needsUpdate = true;
+        if (BL.instanceColor) {
+          const lcr = this._blobLowColorRange || (this._blobLowColorRange = { start: 0, count: 0 });
+          lcr.count = nLo * BL.instanceColor.itemSize;
+          BL.instanceColor.updateRanges.length = 0; BL.instanceColor.updateRanges.push(lcr);
+          BL.instanceColor.needsUpdate = true;
+        }
+        const lsr = this._blobLowShapeRange || (this._blobLowShapeRange = { start: 0, count: 0 });
+        lsr.count = nLo * this.blobShapeLow.itemSize;
+        this.blobShapeLow.updateRanges.length = 0; this.blobShapeLow.updateRanges.push(lsr);
+        this.blobShapeLow.needsUpdate = true;
+        const lfr = this._blobLowFourPetalsRange || (this._blobLowFourPetalsRange = { start: 0, count: 0 });
+        lfr.count = nLo * this.blobFourPetalsLow.itemSize;
+        this.blobFourPetalsLow.updateRanges.length = 0; this.blobFourPetalsLow.updateRanges.push(lfr);
+        this.blobFourPetalsLow.needsUpdate = true;
+        const llr = this._blobLowInkLookRange || (this._blobLowInkLookRange = { start: 0, count: 0 });
+        llr.count = nLo * this.blobInkLookLow.itemSize;
+        this.blobInkLookLow.updateRanges.length = 0; this.blobInkLookLow.updateRanges.push(llr);
+        this.blobInkLookLow.needsUpdate = true;
+      }
+    }
+    B.visible = nHi > 0;
+    if (!nHi) return;
+    n = nHi;`,
+    'two-bucket blob detail split with partial updateRanges and visibility gating');
   patch('    this.blobFourPetals.needsUpdate = true;\n  }',
     `    this.blobFourPetals.needsUpdate = true;
     const lr = this._blobInkLookRange || (this._blobInkLookRange = { start: 0, count: 0 });

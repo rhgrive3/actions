@@ -6,6 +6,7 @@ on:
       - 'patches/splatoon3/tests/ranked-world.test.mjs'
       - 'scripts/tests/inkwave-stage-assets.test.mjs'
       - 'patches/native-stages/**'
+      - 'native-prebuilt/*/stage.json'
       - 'scripts/inkwave-source-composition.mjs'
       - 'scripts/build-inkwave.mjs'
       - 'scripts/lib/inkwave-native-stages.mjs'
@@ -70,6 +71,41 @@ jobs:
         run: python3 -m unittest discover -s scripts/tests -p 'test_fetch_inkwave_terrain_sources.py' -v
       - name: Geometry, paint and existing stage/rule contracts (no third-party assets)
         run: node --experimental-vm-modules --test --test-concurrency=1 patches/native-stages/tests/*.test.mjs patches/splatoon3/tests/scorch-gorge-stage.test.mjs patches/splatoon3/tests/ranked-world.test.mjs
+      - name: Check all 23 pinned decor manifests without including stage assets in the build
+        shell: bash
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d)"
+          trap 'rm -rf -- "$root"' EXIT
+          sha="$(git rev-parse HEAD)"
+          [[ "$sha" =~ ^[a-f0-9]{40}$ && "$SOURCE_REPOSITORY" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]
+          # Fetch only these immutable LFS media, not LFS's repository-wide ref scan.
+          hydrate_manifest() {
+            set -euo pipefail
+            local pointer="$1" stage target digest size
+            stage="$(basename "$(dirname "$pointer")")"
+            mkdir -p "$root/$stage"
+            target="$root/$stage/stage.json"
+            digest="$(sed -n 's/^oid sha256://p' "$pointer")"
+            size="$(sed -n 's/^size //p' "$pointer")"
+            [[ "$digest" =~ ^[a-f0-9]{64}$ && "$size" =~ ^[0-9]+$ ]]
+            if ! curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+                --connect-timeout 10 --max-time 35 --retry 2 --retry-max-time 100 \
+                "https://media.githubusercontent.com/media/$SOURCE_REPOSITORY/$sha/$pointer" --output "$target"; then
+              # Forks or unavailable media can still use the checkout's existing LFS remote.
+              # Smudge only this pointer; it must not restart a repository-wide fetch.
+              timeout --kill-after=5s 30s git lfs smudge "$pointer" <"$pointer" >"$target"
+            fi
+            test "$(wc -c <"$target")" = "$size"
+            printf '%s  %s\n' "$digest" "$target" | sha256sum -c
+          }
+          export -f hydrate_manifest
+          export root sha
+          printf '%s\0' native-prebuilt/*/stage.json | timeout --kill-after=10s 300s xargs -0 -r -n 1 -P 4 bash -c 'hydrate_manifest "$1"' _
+          INKWAVE_PREBUILT_STAGE_MANIFESTS="$root" node --experimental-vm-modules --test \
+            --test-name-pattern='across all 23 pinned prebuilt stages' patches/native-stages/tests/native-decor-trim-drop.test.mjs
       - name: Build public composition without reference models
         run: node scripts/build-inkwave.mjs inkwave-public _site
       - name: Verify emitted Boolean-ground hit and damage parity

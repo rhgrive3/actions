@@ -741,21 +741,22 @@ test('Wiper (s3-saber-lite) uses 4.3m stepMax, point-blank 1-shot, early 0.20 st
   assert.equal(SPLATANA_PROFILES.lite.stepCommitCharge, 0.20);
   assert.equal(SPLATANA_PROFILES.lite.stepSuppressCharge, 0.42);
 
-  // 1. Point-blank (< 1.2m) uses stationary 17F 1-shot charge_slash & suppresses random jump
+  // 1. Point-blank (< 1.2m) prioritizes fast horiz_spam on lite instead of a vulnerable point-blank charge
   const pbWiper = makeSplatanaActor('s3-saber-lite', 'WeaponSaberLite');
   const pbBrain = { react: 0, seeTimer: 1.2, dodgeCd: 0, bombCd: 5 };
   applySplatanaCombat(pbBrain, {}, pbWiper, 1 / 60, makeMove(0, 1), makeCombatCtx({ dist: 0.9, dz: 0.9, range: 13.0 }));
-  assert.equal(pbBrain._splatanaAI.plan, 'charge_slash');
-  assert.ok(pbBrain.dodgeCd >= 0.25);
+  assert.equal(pbBrain._splatanaAI.plan, 'horiz_spam');
+  assert.equal(pbWiper.intent.fire, true);
 
-  // 2. 4.0m step_slash commits straight forward by charge = 0.25 (>= 0.20)
+  // 2. 4.0m step_slash commits straight forward by charge = 0.25 (>= 0.20) & suppresses random jump
   const stepWiper = makeSplatanaActor('s3-saber-lite', 'WeaponSaberLite');
   stepWiper.weaponRunner.charging = true;
   stepWiper.weaponRunner.charge = 0.25;
   const stepMove = makeMove(1, 0);
-  const stepBrain = { react: 0, seeTimer: 1.2, bombCd: 5 };
+  const stepBrain = { react: 0, seeTimer: 1.2, dodgeCd: 0, bombCd: 5 };
   applySplatanaCombat(stepBrain, {}, stepWiper, 1 / 60, stepMove, makeCombatCtx({ dist: 4.0, dx: 0, dz: 4.0, range: 13.0 }));
   assert.equal(stepBrain._splatanaAI.plan, 'step_slash');
+  assert.ok(stepBrain.dodgeCd >= 0.25, 'holds dodgeCd during step_slash so hit-hop cannot fire mid-charge');
   assert.ok(stepMove.z >= 0.95, 'early 0.20 commit turns move straight forward for 14F lunge');
 
   // 3. Torpedo throw at 11.5m requires >= 82% ink so Wiper keeps ink for follow-up slashes
@@ -1015,4 +1016,95 @@ test('step-lunge snap is not replaced by the anti-jitter damper in botCoverPreTa
   assert.ok(lunge.move.z >= 0.95, `lunge move stays straight at the target (z=${lunge.move.z})`);
   assert.equal(hasCombatLock(lunge.brain, LOCK_NO_ANTIJITTER), false, 'one-tick request is consumed');
   assert.equal(lunge.brain._jitterState.hasPrev, false, 'damper re-seeds from the lunge heading');
+});
+
+test('all splatanas suppress accidental forward step during !canFight charge hold/release', () => {
+  for (const [id, src, charge] of [
+    ['s3-saber-normal', 'WeaponSaberNormal', 0.75],
+    ['s3-saber-lite', 'WeaponSaberLite', 0.55],
+    ['s3-saber-heavy', 'WeaponSaberHeavy', 0.75],
+  ]) {
+    const actor = makeSplatanaActor(id, src);
+    actor.weaponRunner.charging = true;
+    actor.weaponRunner.charge = charge;
+    const brain = { react: 0.25, seeTimer: 1.2, lostTimer: 0.1 }; // react > 0.08 -> !canFight
+    const move = makeMove(0, 1);
+    const ctx = makeCombatCtx({ dist: 10, dz: 10, enemyVisible: true });
+    applySplatanaCombat(brain, {}, actor, 1 / 60, move, ctx);
+    assert.ok(move.z < 0.78, `${id} suppresses forward step on !canFight charge hold (z=${move.z})`);
+    assert.equal(ctx.suppressSplatanaForwardStep, true, `${id} signals ctx forward-step suppression`);
+    assert.equal(hasCombatLock(brain, LOCK_NO_ANTIJITTER), true, `${id} locks anti-jitter on !canFight suppression`);
+  }
+});
+
+test('Wiper (lite) relaxed horizTol prevents ready-state idle and driveHorizontalTap avoids 1F !prevFire skip', () => {
+  // 1. Mid-close (6.5m) with off=0.35 (< 0.38) still fires horizontal slash
+  const wiper = makeSplatanaActor('s3-saber-lite', 'WeaponSaberLite');
+  const brain = { react: 0, seeTimer: 1.2, bombCd: 5 };
+  applySplatanaCombat(brain, {}, wiper, 1 / 60, makeMove(0, 1), makeCombatCtx({
+    dist: 6.5, dz: 6.5, range: 13.0, aimed: false, off: 0.35,
+  }));
+  assert.equal(brain._splatanaAI.plan, 'horiz_spam');
+  assert.equal(wiper.intent.fire, true, 'lite horizTol >= 0.38 fires at off=0.35');
+
+  // 2. Ready (cd <= EPS) with prevFire=true and no released saberReserve fires immediately without 1F skip
+  wiper._prevIntent.fire = true;
+  wiper.weaponRunner.cooldown = 0;
+  wiper.weaponRunner.charging = false;
+  wiper.weaponRunner.catalogState.saberReserve = null;
+  applySplatanaCombat(brain, {}, wiper, 1 / 60, makeMove(0, 1), makeCombatCtx({
+    dist: 6.5, dz: 6.5, range: 13.0, aimed: true, off: 0.02,
+  }));
+  assert.equal(wiper.intent.fire, true, 'no 1F !prevFire skip when ready');
+
+  // 3. When a released saberReserve ({ held: false }) is pending at cd <= EPS, release fire for 0F replay
+  wiper.weaponRunner.catalogState.saberReserve = { held: false };
+  applySplatanaCombat(brain, {}, wiper, 1 / 60, makeMove(0, 1), makeCombatCtx({
+    dist: 6.5, dz: 6.5, range: 13.0, aimed: true, off: 0.02,
+  }));
+  assert.equal(wiper.intent.fire, false, 'allows 0F saberReserve replay when held=false');
+});
+
+test('Wiper (lite) restricts close step_slash to advantageous conditions, permits step reserveCharge, and tightens full-charge hold', () => {
+  const checkPlan = (actorOverrides, ctxOverrides, wrOverrides = {}) => {
+    const actor = makeSplatanaActor('s3-saber-lite', 'WeaponSaberLite', actorOverrides);
+    Object.assign(actor.weaponRunner, wrOverrides);
+    const brain = { react: 0, seeTimer: 1.2, bombCd: 5, _perception: { visible: true } };
+    applySplatanaCombat(brain, {}, actor, 1 / 60, makeMove(0, 1), makeCombatCtx({
+      dist: 3.2, dz: 3.2, range: 13.0, ...ctxOverrides,
+    }));
+    return { plan: brain._splatanaAI.plan, fire: actor.intent.fire };
+  };
+
+  assert.equal(checkPlan({ lastDamage: 0.2 }, {}).plan, 'horiz_spam', 'under fire prioritizes horiz_spam over step_slash');
+  assert.equal(checkPlan({ hp: 68 }, {}).plan, 'horiz_spam', 'low HP (< 75) prioritizes horiz_spam over step_slash');
+  assert.equal(checkPlan({}, { aimed: false, off: 0.25 }).plan, 'horiz_spam', 'off-axis aim prioritizes horiz_spam over step_slash');
+  assert.equal(checkPlan({}, {}, { cooldown: 0.30 }).plan, 'horiz_spam', 'long cooldown prioritizes horiz_spam over step_slash');
+
+  // Advantageous ambush with cooldown inside reserveWindow enters step_slash AND reserves charge (no 16F wait)
+  const ambush = checkPlan({ lastDamage: 2.0, hp: 100 }, { aimed: true, off: 0.02 }, { cooldown: 10 / 60 });
+  assert.equal(ambush.plan, 'step_slash', 'enters step_slash under clean ambush conditions');
+  assert.equal(ambush.fire, true, 'permits reserveCharge inside step_slash during reserveWindow');
+
+  // Full-charge release on lite: tightReleaseTol >= 0.14 releases immediately at off=0.13, and holdMax caps <= 10F
+  const relWiper = makeSplatanaActor('s3-saber-lite', 'WeaponSaberLite');
+  relWiper.weaponRunner.charging = true;
+  relWiper.weaponRunner.charge = 1.0;
+  applySplatanaCombat({ react: 0, seeTimer: 1.2, bombCd: 5 }, {}, relWiper, 1 / 60, makeMove(0, 1), makeCombatCtx({
+    dist: 11.0, dz: 11.0, range: 13.0, aimed: false, off: 0.13,
+  }));
+  assert.equal(relWiper.intent.fire, false, 'lite releases full charge promptly at off=0.13');
+
+  const capWiper = makeSplatanaActor('s3-saber-lite', 'WeaponSaberLite');
+  capWiper.weaponRunner.charging = true;
+  capWiper.weaponRunner.charge = 1.0;
+  const capBrain = { react: 0, seeTimer: 1.2, bombCd: 5 };
+  let releasedAt = -1;
+  for (let i = 1; i <= 12; i++) {
+    applySplatanaCombat(capBrain, {}, capWiper, 1 / 60, makeMove(0, 1), makeCombatCtx({
+      dist: 11.0, dz: 11.0, range: 13.0, aimed: false, off: 0.45,
+    }));
+    if (!capWiper.intent.fire) { releasedAt = i; break; }
+  }
+  assert.ok(releasedAt > 0 && releasedAt <= 10, `lite force-releases full charge within 10F, got ${releasedAt}F`);
 });

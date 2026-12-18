@@ -165,6 +165,9 @@ const OVERRIDES_BY_ID = Object.freeze({
   's3-blaster-lightlong': Object.freeze({
     flatAirburstPitch: 0.005, tileHalfSpan: 0.48, paintStrafe: 0.34,
   }),
+  's3-blaster-precision': Object.freeze({
+    flatAirburstPitch: 0.005, tileHalfSpan: 0.52, paintStrafe: 0.36,
+  }),
 });
 
 /**

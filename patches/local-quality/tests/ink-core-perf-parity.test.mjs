@@ -717,3 +717,88 @@ test('CPU #2: paint.splat() reads face.nativeEmpty live when mutated without _la
   runToggle(true);
   assert.equal(floorCalls(), 0, 'nativeEmpty toggled false->true must skip _cpuSplat immediately');
 });
+
+test('CPU #2/#5: ranked-tower-grate is treated as dynamic and Float32Array blockAabb uses conservative outward padding with zero false negatives', async () => {
+  const [base, opt] = await Promise.all([
+    loadComposedPaint({ inkCorePerf: false }),
+    loadComposedPaint({ inkCorePerf: true }),
+  ]);
+
+  const makeStageWithGrateAndFractionalAabb = (V3) => {
+    const st = buildMixedStage(V3);
+    // Add a ranked-tower-grate block inside staticBlockCount
+    const grateBlock = st.level.addBlock({
+      aabbMin: [1, -0.5, 1],
+      aabbMax: [5, 1.0, 5],
+      tag: 'ranked-tower-grate',
+      faceSpecs: [
+        { origin: [1.5, 0.2, 1.5], n: [0, 1, 0], u: [1, 0, 0], v: [0, 0, 1], su: 3, sv: 3, nu: 3, nv: 3, cu: 1, cv: 1, turf: true, wall: false, grid: 0 },
+      ],
+    });
+    // Add a static block with non-exact Float32 coordinates (including large-magnitude coordinate)
+    const fracBlock = st.level.addBlock({
+      aabbMin: [0.10000000149011612 + 1e-7, -3.141592653589793, 12.345678901234567],
+      aabbMax: [4.299999998509884 - 1e-7, 2.718281828459045, 16.987654321098765],
+      faceSpecs: [
+        { origin: [0.10000000149011612 + 1e-7, 0.0, 12.345678901234567], n: [0, 1, 0], u: [1, 0, 0], v: [0, 0, 1], su: 4, sv: 4, nu: 4, nv: 4, cu: 1, cv: 1, turf: true, wall: false, grid: 0 },
+      ],
+    });
+    const hugeBlock = st.level.addBlock({
+      aabbMin: [100000.01, -100000.01, 50000.03],
+      aabbMax: [100004.09, -99995.99, 50004.07],
+      faceSpecs: [
+        { origin: [100000.01, -100000.01, 50000.03], n: [0, 1, 0], u: [1, 0, 0], v: [0, 0, 1], su: 4, sv: 4, nu: 4, nv: 4, cu: 1, cv: 1, turf: true, wall: false, grid: 0 },
+      ],
+    });
+    return { ...st, grateBlock, fracBlock, hugeBlock };
+  };
+
+  const baseStage = makeStageWithGrateAndFractionalAabb(base.exports.THREE.Vector3);
+  const optStage = makeStageWithGrateAndFractionalAabb(opt.exports.THREE.Vector3);
+  const baseH = makePaintHarness(base.exports, baseStage.level, baseStage.grid, baseStage.dead);
+  const optH = makePaintHarness(opt.exports, optStage.level, optStage.grid, optStage.dead);
+
+  const sIdx = ensureSplatIndex(optH.paint);
+  const tIdx = ensureTurfIndex(optH.paint);
+  assert.ok(sIdx.blockAabb instanceof Float32Array, 'blockAabb must be Float32Array');
+  assert.ok(sIdx.faceGeom instanceof Float64Array, 'faceGeom must remain Float64Array for exact geometry math');
+  assert.equal(sIdx.blockFaceCnt[optStage.grateBlock.bid], 0xFF, 'ranked-tower-grate must be marked dynamic in splat index');
+  assert.equal(tIdx.dynamicMask[optStage.grateBlock.bid], 1, 'ranked-tower-grate must be marked dynamic in turf index');
+
+  // Verify strict outward conservative padding for both normal and huge coordinates
+  for (const blk of [optStage.fracBlock, optStage.hugeBlock]) {
+    const off = blk.bid * 6;
+    assert.ok(sIdx.blockAabb[off] <= blk.block.aabbMin.x, 'padded min.x must be <= exact aabbMin.x');
+    assert.ok(sIdx.blockAabb[off + 1] <= blk.block.aabbMin.y, 'padded min.y must be <= exact aabbMin.y');
+    assert.ok(sIdx.blockAabb[off + 2] <= blk.block.aabbMin.z, 'padded min.z must be <= exact aabbMin.z');
+    assert.ok(sIdx.blockAabb[off + 3] >= blk.block.aabbMax.x, 'padded max.x must be >= exact aabbMax.x');
+    assert.ok(sIdx.blockAabb[off + 4] >= blk.block.aabbMax.y, 'padded max.y must be >= exact aabbMax.y');
+    assert.ok(sIdx.blockAabb[off + 5] >= blk.block.aabbMax.z, 'padded max.z must be >= exact aabbMax.z');
+  }
+
+  // Move ranked-tower-grate block upward and verify splat & regionStats parity
+  for (const st of [baseStage, optStage]) {
+    st.grateBlock.block.aabbMin.y += 4.0;
+    st.grateBlock.block.aabbMax.y += 4.0;
+    st.level.faces[st.grateBlock.faceIds[0]].origin.y += 4.0;
+  }
+  const bc = base.exports.PaintSystem.prototype.splat.call(baseH.paint, new base.exports.THREE.Vector3(2.5, 4.3, 2.5), 1.5, 0, { seed: 0.3 });
+  const oc = opt.exports.PaintSystem.prototype.splat.call(optH.paint, new opt.exports.THREE.Vector3(2.5, 4.3, 2.5), 1.5, 0, { seed: 0.3 });
+  assert.equal(oc, bc, 'moved ranked-tower-grate splat claimed mismatch');
+  assert.ok(oc > 0, 'moved ranked-tower-grate must be hit at new altitude');
+  assert.deepEqual(optH.cpuSplatCalls, baseH.cpuSplatCalls, 'moved ranked-tower-grate _cpuSplat parity');
+
+  const bReg = base.exports.PaintSystem.prototype.regionStats.call(baseH.paint, 2.5, 4.2, 2.5, 4.0, 0);
+  const oReg = opt.exports.PaintSystem.prototype.regionStats.call(optH.paint, 2.5, 4.2, 2.5, 4.0, 0);
+  assert.deepEqual({ ...oReg }, { ...bReg }, 'moved ranked-tower-grate regionStats parity');
+
+  // Boundary splat right at fracBlock edge must have zero false negatives vs baseline
+  baseH.cpuSplatCalls.length = 0;
+  optH.cpuSplatCalls.length = 0;
+  const edgeX = optStage.fracBlock.block.aabbMin.x - 0.5;
+  const edgeZ = optStage.fracBlock.block.aabbMin.z + 1.0;
+  const bEdge = base.exports.PaintSystem.prototype.splat.call(baseH.paint, new base.exports.THREE.Vector3(edgeX, 0.1, edgeZ), 0.55, 0, { seed: 0.5 });
+  const oEdge = opt.exports.PaintSystem.prototype.splat.call(optH.paint, new opt.exports.THREE.Vector3(edgeX, 0.1, edgeZ), 0.55, 0, { seed: 0.5 });
+  assert.equal(oEdge, bEdge, 'fractional AABB boundary splat claimed parity');
+  assert.deepEqual(optH.cpuSplatCalls, baseH.cpuSplatCalls, 'fractional AABB boundary splat _cpuSplat parity');
+});

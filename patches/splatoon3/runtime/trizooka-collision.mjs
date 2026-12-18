@@ -135,12 +135,12 @@ export function kitTrizookaFlight(system, p, dt) {
   p.s3StageTransition = false;
   if (s.transition && entered) {
     const horiz = Math.hypot(p.vel.x, p.vel.z);
-    if (s.stage === 'brake') {
+    if (s.stage === 'free') {
       const cap = s.brakeVelocityXZ * 60;
       if (horiz > cap && horiz > 0) { const k = cap / horiz; p.vel.x *= k; p.vel.z *= k; }
       p.vel.y = s.brakeVelocityY * 60;
       p.s3StageTransition = true;
-    } else if (s.stage === 'free') {
+    } else if (s.stage === 'brake') {
       p.s3StageTransition = true;
     }
   }
@@ -624,6 +624,7 @@ export function kitTrizookaGhost(p, actor, SPECIALS, wire) {
   // authority is forced off regardless of what the packet claimed
   p.damageOwner = false;
   p.ghost = true;
+  p.s3PierceActors = true;
   return p;
 }
 
@@ -632,4 +633,179 @@ export function kitTrizookaGhost(p, actor, SPECIALS, wire) {
 // states, so the blast steps instead.
 export function kitTrizookaSteppedBands(p) {
   return hasAuthority(p);
+}
+
+// ---- retail actor piercing (s3PierceActors) ----------------------------------
+// Trizooka globs pierce enemy players without exploding, dealing direct damage
+// at most once per glob per victim (and capped per volley action via
+// kitTrizookaApplyHit), while continuing to fly until hitting terrain, bosses,
+// objects, or shields.
+const PIERCE_TAG = Symbol.for('inkwave.s3.trizooka-pierce.v1');
+const EMPTY_ACTORS = Object.freeze([]);
+let activePierce = null;
+const _capsuleRes = { dist: 0, t: 0 };
+const _pierceHitsScratch = [];
+const _pierceHitPool = [];
+let _pierceHitsBusy = false;
+const _sortPierceHits = (a, b) => a.t - b.t;
+const _pierceCtxScratch = { p: null, savedActors: null, done: false };
+let _pierceCtxBusy = false;
+
+function segmentVerticalCapsule(ax, ay, az, bx, by, bz, cx, cy0, cy1, cz) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
+  const lenSq = dx * dx + dy * dy + dz * dz;
+  let bestDistSq = Infinity, bestT = 0;
+
+  // Bottom cap sphere center (cx, cy0, cz)
+  const ox0 = ax - cx, oy0 = ay - cy0, oz0 = az - cz;
+  const t0 = lenSq > 1e-12 ? Math.max(0, Math.min(1, -(ox0 * dx + oy0 * dy + oz0 * dz) / lenSq)) : 0;
+  const px0 = ox0 + t0 * dx, py0 = oy0 + t0 * dy, pz0 = oz0 + t0 * dz;
+  const d0 = px0 * px0 + py0 * py0 + pz0 * pz0;
+  if (d0 < bestDistSq) { bestDistSq = d0; bestT = t0; }
+
+  // Top cap sphere center (cx, cy1, cz)
+  if (cy1 > cy0 + 1e-9) {
+    const oy1 = ay - cy1;
+    const t1 = lenSq > 1e-12 ? Math.max(0, Math.min(1, -(ox0 * dx + oy1 * dy + oz0 * dz) / lenSq)) : 0;
+    const px1 = ox0 + t1 * dx, py1 = oy1 + t1 * dy, pz1 = oz0 + t1 * dz;
+    const d1 = px1 * px1 + py1 * py1 + pz1 * pz1;
+    if (d1 < bestDistSq) { bestDistSq = d1; bestT = t1; }
+
+    // Cylinder interior where P(t).y lies within [cy0, cy1]
+    const xzSq = dx * dx + dz * dz;
+    const tc = xzSq > 1e-12 ? Math.max(0, Math.min(1, -(ox0 * dx + oz0 * dz) / xzSq)) : 0;
+    const yc = ay + tc * dy;
+    if (yc >= cy0 && yc <= cy1) {
+      const pxc = ox0 + tc * dx, pzc = oz0 + tc * dz;
+      const dc = pxc * pxc + pzc * pzc;
+      if (dc < bestDistSq) { bestDistSq = dc; bestT = tc; }
+    }
+  }
+  _capsuleRes.dist = Math.sqrt(bestDistSq);
+  _capsuleRes.t = bestT;
+  return _capsuleRes;
+}
+
+function pierceActorsAlongSegment(system, p, G, PLAYER, actors, start, end, hitPoint) {
+  if (!actors?.length || !start || !end) return;
+  const reach = kitTrizookaActorRadius(system, p);
+  if (!(reach > 0)) return;
+  const sx = start.x, sy = start.y, sz = start.z;
+  const ex = hitPoint ? hitPoint.x : end.x;
+  const ey = hitPoint ? hitPoint.y : end.y;
+  const ez = hitPoint ? hitPoint.z : end.z;
+  const bodyR = PLAYER?.radius ?? playerRadius();
+  const kidH = PLAYER?.height ?? 1.75;
+  const squidH = PLAYER?.squidHeight ?? 0.55;
+  const pierced = p.s3TrizookaPiercedActors || (p.s3TrizookaPiercedActors = new Set());
+  const useScratch = !_pierceHitsBusy;
+  const hits = useScratch ? _pierceHitsScratch : [];
+  if (useScratch) { _pierceHitsBusy = true; hits.length = 0; }
+  let hitCount = 0;
+  try {
+    for (let i = 0; i < actors.length; i++) {
+      const e = actors[i];
+      if (!e || e.team === p.team || !e.alive || e === p.owner || pierced.has(e)) continue;
+      const pos = e.pos;
+      if (!pos) continue;
+      const h = e.form === 'squid' ? squidH : kidH;
+      const cy0 = pos.y + bodyR;
+      const cy1 = pos.y + Math.max(bodyR, h - bodyR);
+      const res = segmentVerticalCapsule(sx, sy, sz, ex, ey, ez, pos.x, cy0, cy1, pos.z);
+      if (res.dist < reach) {
+        if (useScratch) {
+          let entry = _pierceHitPool[hitCount];
+          if (!entry) entry = _pierceHitPool[hitCount] = { actor: null, t: 0 };
+          entry.actor = e; entry.t = res.t;
+          hits[hitCount++] = entry;
+        } else {
+          hits.push({ actor: e, t: res.t });
+          hitCount++;
+        }
+      }
+    }
+    if (!hitCount) return;
+    if (hitCount > 1) {
+      hits.length = hitCount;
+      hits.sort(_sortPierceHits);
+    }
+    const authorized = hasAuthority(p);
+    const dmg = Number.isFinite(p.damage) ? p.damage : 0;
+    for (let i = 0; i < hitCount; i++) {
+      const h = hits[i];
+      const e = h.actor;
+      pierced.add(e);
+      if (p.vol && !p.vol.hits.includes(e)) p.vol.hits.push(e);
+      if (authorized && dmg > 0) kitTrizookaApplyHit(system, p, e, dmg);
+      if (G?.fx?.burst && p.prev?.clone) {
+        const at = start.clone().lerp(hitPoint || end, h.t);
+        const normal = p.vel?.clone ? p.vel.clone().normalize().negate() : { x: 0, y: 1, z: 0 };
+        G.fx.burst(at, normal, p.owner?.color, { count: 6, speed: 3, size: 0.07 });
+      }
+    }
+  } finally {
+    if (useScratch) {
+      for (let i = 0; i < hitCount; i++) hits[i].actor = null;
+      hits.length = 0;
+      _pierceHitsBusy = false;
+    }
+  }
+}
+
+export function installTrizookaPierce(Projectiles, G, PLAYER) {
+  const proto = Projectiles?.prototype;
+  if (!proto || proto[PIERCE_TAG]) return;
+  Object.defineProperty(proto, PIERCE_TAG, { value: true });
+  const origStep = proto._step;
+  const origBlastBurst = proto._blastBurst;
+  if (typeof origStep === 'function') {
+    proto._step = function (p, dt) {
+      const game = G || WORLD_CONFIG;
+      if (!p || !p.s3PierceActors || !isKitProjectile(p) || !game?.actors) {
+        return origStep.call(this, p, dt);
+      }
+      const savedActors = game.actors;
+      const useScratch = !_pierceCtxBusy;
+      const ctx = useScratch ? _pierceCtxScratch : { p, savedActors, done: false };
+      if (useScratch) {
+        _pierceCtxBusy = true;
+        ctx.p = p;
+        ctx.savedActors = savedActors;
+        ctx.done = false;
+      }
+      const prevCtx = activePierce;
+      activePierce = ctx;
+      game.actors = EMPTY_ACTORS;
+      let dead = false;
+      let alreadyDone = false;
+      try {
+        dead = origStep.call(this, p, dt);
+      } finally {
+        alreadyDone = ctx.done;
+        game.actors = savedActors;
+        activePierce = prevCtx;
+        if (useScratch) {
+          ctx.p = null;
+          ctx.savedActors = null;
+          ctx.done = false;
+          _pierceCtxBusy = false;
+        }
+      }
+      if (!alreadyDone) {
+        pierceActorsAlongSegment(this, p, game, PLAYER || PLAYER_CONFIG, savedActors, p.prev, p.pos, null);
+      }
+      return dead;
+    };
+  }
+  if (typeof origBlastBurst === 'function') {
+    proto._blastBurst = function (p, at, direct) {
+      if (activePierce && activePierce.p === p && !activePierce.done) {
+        const game = G || WORLD_CONFIG;
+        activePierce.done = true;
+        if (game) game.actors = activePierce.savedActors;
+        pierceActorsAlongSegment(this, p, game, PLAYER || PLAYER_CONFIG, activePierce.savedActors, p.prev, p.pos, at);
+      }
+      return origBlastBurst.call(this, p, at, direct);
+    };
+  }
 }

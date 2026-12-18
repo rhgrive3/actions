@@ -171,7 +171,10 @@ test('#895 adapter anchors are exact, unique and fail-closed; #419 anchors survi
   assert.notEqual(out, raw);
   // Accepted body cells are now coalesced by affine row extrema; retain the
   // original per-cell callback as the explicit fallback and the exact row count.
-  assert.ok(out.includes('this.grid[k] = val;\n        changed = true;\n        if (this._inkMarkRow) { if (f.turf && !this.dead[k]) { dirtyMin = Math.min(dirtyMin, i); dirtyMax = Math.max(dirtyMax, i); dirtyCount++; } } else if (this._inkMark) this._inkMark(f, i, j);'));
+  assert.equal(adaptSource('src/world/paint.js', raw).split('this.grid[k] = val;\n        changed = true;\n        if (this._inkMarkRow) { if (f.turf && !this.dead[k]) { dirtyMin = Math.min(dirtyMin, i); dirtyMax = Math.max(dirtyMax, i); dirtyCount++; } } else if (this._inkMark) this._inkMark(f, i, j);').length, 2, 'standalone #895 write/fallback anchor is unique');
+  // The final paint hotpath deliberately aliases the same grid and turf/dead
+  // values; keep its exact write, row extrema/count, and per-cell fallback.
+  assert.equal(out.split('grid[k] = val;\n        changed = true;\n        const liveTurf = isTurf && !dead[k];\n        if (this._inkMarkRow) { if (liveTurf) { if (i < dirtyMin) dirtyMin = i; if (i > dirtyMax) dirtyMax = i; dirtyCount++; } } else if (this._inkMark) this._inkMark(f, i, j);').length, 2, 'final hotpath dirty-write anchor is unique');
   assert.ok(out.includes('if (dirtyCount && this._inkMarkRow) this._inkMarkRow(f, dirtyMin, dirtyMax, j, dirtyCount);'));
   assert.match(out, /this\.version\+\+;\n    if \(this\.inkDirty\) this\.inkDirty\.full = true;/);
   // The build-only public adapter rejects a completed or partial BUILD tree.

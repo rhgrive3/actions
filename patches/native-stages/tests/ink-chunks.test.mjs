@@ -505,3 +505,65 @@ test('bindPaint preserves _iwIssue570Aware flag on wrappedPush and forwards all 
 
  mesh.dispose();mesh.material.dispose();
 });
+
+test('selectVisible rejects flat floor chunk whose bounding sphere hits frustum but AABB misses',async()=>{
+ const f=await nativeFixture({renderOnly:true}),{THREE}=f;
+ const g=new THREE.BufferGeometry();
+ // Flat floor quad at y = 0 spanning [-8, 8] in X and Z (boundingSphere radius ~11.31, boundingBox y in [0, 0]).
+ g.setAttribute('position',new THREE.Float32BufferAttribute([
+  -8,0,-8, 8,0,-8, 8,0,8,
+  -8,0,-8, 8,0,8, -8,0,8,
+ ],3));
+ const mesh=new f.NativeInkMesh(g,new THREE.MeshBasicMaterial(),32);
+ const camera=new THREE.PerspectiveCamera(45,1,0.1,100);
+ // Camera at y = 5 looking straight up-forward along -Z from z = 10: bottom plane stays above y = 1 at z in [-8, 8],
+ // so the sphere (y up to +11.31) intersects the frustum while the flat AABB (y = 0) is strictly outside.
+ camera.position.set(0,5,10);
+ camera.lookAt(0,12,-10);
+ camera.updateMatrixWorld();
+ mesh.updateMatrixWorld();
+ const view=new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(mesh.matrixWorld);
+ const frustum=new THREE.Frustum().setFromProjectionMatrix(view,camera.coordinateSystem,camera.reversedDepth);
+ assert.equal(frustum.intersectsSphere(mesh.chunks[0].boundingSphere),true,'precondition: sphere intersects frustum');
+ assert.equal(frustum.intersectsBox(mesh.chunks[0].boundingBox),false,'precondition: AABB misses frustum');
+ assert.equal(mesh.selectVisible(camera),0,'AABB gate culls flat floor false positive');
+ assert.equal(g.drawRange.count,0);
+ mesh.dispose();mesh.material.dispose();
+});
+
+test('high-cov-stencil-bypass is OFF by default and bypasses stencil only when opted in at >= 72% turf coverage',async()=>{
+ const f=await nativeFixture({renderOnly:true}),{THREE}=f;
+ function makeMesh(counts,turfTotal){
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute([0,0,0,1,0,0,0,0,1],3));
+  g.setAttribute('paintUv',new THREE.Float32BufferAttribute([0,0,1,0,0,1],2));
+  const mat=new THREE.MeshBasicMaterial();
+  mat.userData={uniforms:{uPaint:{value:new THREE.Texture()}}};
+  const mesh=new f.NativeInkMesh(g,mat);
+  const rt={stencilBuffer:true};
+  const renderer={getRenderTarget(){return rt;}};
+  const paint={renderer,grid:new Uint8Array([1,1,1,1]),counts,turfTotal,_pushQuad(){},clear(){}};
+  mesh.bindPaint(paint);
+  const camera=new THREE.PerspectiveCamera(60,1,0.1,50);
+  camera.position.set(0,5,5);camera.lookAt(0,0,0);camera.updateMatrixWorld();mesh.updateMatrixWorld();
+  return {mesh,renderer,camera,paint};
+ }
+ // Default OFF: even at 80% turf coverage, stencil mask stays active.
+ const def=makeMesh([400,400],1000);
+ def.mesh.onBeforeRender(def.renderer,{},def.camera);
+ assert.equal(def.mesh._stencilMask.material.visible,true,'default keeps stencil mask visible at 80%');
+ assert.equal(def.mesh.material.stencilWrite,true,'default keeps stencilWrite active at 80%');
+ def.mesh.dispose();def.mesh.material.dispose();
+
+ // Opt-in experiment: active below 72%, bypassed at >= 72%.
+ const exp=makeMesh([350,350],1000);
+ exp.mesh._highCovStencilBypass=true;
+ exp.mesh.onBeforeRender(exp.renderer,{},exp.camera);
+ assert.equal(exp.mesh._stencilMask.material.visible,true,'experiment keeps stencil below 72% (70%)');
+ assert.equal(exp.mesh.material.stencilWrite,true,'experiment keeps stencilWrite below 72%');
+ exp.paint.counts[0]=360;exp.paint.counts[1]=360; // 72.0%
+ exp.mesh.onBeforeRender(exp.renderer,{},exp.camera);
+ assert.equal(exp.mesh._stencilMask.material.visible,false,'experiment hides stencil mask at >= 72%');
+ assert.equal(exp.mesh.material.stencilWrite,false,'experiment disables stencilWrite at >= 72%');
+ exp.mesh.dispose();exp.mesh.material.dispose();
+});

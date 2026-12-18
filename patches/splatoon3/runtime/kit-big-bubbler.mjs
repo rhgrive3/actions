@@ -118,7 +118,7 @@ export const BIG_BUBBLER_CALIBRATION = Object.freeze({
   radiusGrowthSeconds: 45 / 60,
   // Landing point ahead of the owner. DECLARED: the tables carry no throw
   // distance or arc, and no throw animation is implemented.
-  deployDistance: 3,
+  deployDistance: 0,
   // Paint the interior at ignition using the pinned BaseParam.PaintRadius.
   paintAtIgnition: true,
   // OverlapFieldDamage is left OFF: its target and unit are unresolved, so
@@ -594,6 +594,19 @@ function radiusAt(t) {
   return raw.minRadius + (raw.maxRadius - raw.minRadius) * ratio;
 }
 
+function updateDomeGeometry(dome) {
+  const growth = tuning.radiusGrowthSeconds || 1;
+  if (dome.t < growth) {
+    dome.radius = radiusAt(dome.t);
+    const ascend = clamp(dome.t / (raw.ascendFrames / 60), 0, 1);
+    dome.emitterY = raw.ascendHeight * hermite2d(raw.ascendCurve, ascend);
+  } else {
+    const remain = clamp(1 - (dome.damageProgress || 0) - (dome.presentationBurnProgress || 0), 0, 1);
+    dome.radius = raw.minRadius + (raw.maxRadius - raw.minRadius) * remain;
+    dome.emitterY = raw.ascendHeight * (dome.radius / raw.maxRadius);
+  }
+}
+
 function syncVisual(dome) {
   if (!dome.shell) return;
   dome.shell.scale.setScalar(Math.max(0.001, dome.radius));
@@ -626,6 +639,7 @@ function damageDome(dome, target, amount, cause = 'shot', damageSource = cause) 
   });
   if (dome.damageProgress >= 1 - 1e-10 || dome.hp <= 0 || dome.fieldHp <= 0)
     removeDome(dome, weak ? 'emitter-destroyed' : 'canopy-destroyed');
+  else { updateDomeGeometry(dome); syncVisual(dome); }
   return amount;
 }
 
@@ -638,14 +652,15 @@ export function damageBigBubblerFromInkVac(dome, attacker, amount, point = dome?
   if (!api || !dome || dome.dead || attacker?.remote || !attacker?.alive ||
       !Number.isInteger(attacker.team) || dome.team === attacker.team || !(amount > 0) ||
       !point?.isVector3 || !listOf(dome).includes(dome)) return 0;
-  const damage = amount * raw.damageRatio;
+  const rate = bigBubblerSourceRate({ owner: attacker, team: attacker.team, s3BubblerRow: 'BlowerInhale', damageSource: 'BlowerInhale', ghost: false }, 'field');
+  const damage = amount * rate * tuning.rawPerDamageUnit;
   if (!(damage > 0)) return 0;
   if (dome.remote) {
     const shooter = bigBubblerOwnerId(attacker), domeOwner = bigBubblerOwnerId(dome.owner);
     const eventId = ++proposalSerial;
     const payload = {
       e: 'damage-proposal', domeId: dome.id, serial: dome.serial,
-      team: attacker.team, target: 'canopy', amount: damage, eventId,
+      team: attacker.team, target: 'field', amount: damage, eventId,
       pointX: point.x, pointY: point.y, pointZ: point.z,
       normalX: 0, normalY: 1, normalZ: 0,
     };
@@ -654,7 +669,85 @@ export function damageBigBubblerFromInkVac(dome, attacker, amount, point = dome?
     api.emit?.('kit:bubbler:damage-proposal', { ...payload, actor: attacker });
     return 0;
   }
-  return damageDome(dome, 'canopy', damage, 'shot', 'inkVac');
+  return damageDome(dome, 'field', damage, 'shot', 'inkVac');
+}
+
+export function damageBigBubblerFromArea(attacker, center, radius, damage, cause, opts = {}) {
+  if (!domes.length && !remoteDomes.length) return 0;
+  if (!api || !attacker || attacker.remote || !attacker.alive || !Number.isInteger(attacker.team) ||
+      !center?.isVector3 || !(radius >= 0) || !(damage > 0) || typeof cause !== 'string' || !cause) return 0;
+  const weakPointOnly = !!opts?.weakPointOnly;
+  const seen = opts?.seen instanceof Set ? opts.seen : null;
+  const innerRadius = Number.isFinite(opts?.innerRadius) && opts.innerRadius > 0 ? opts.innerRadius : 0;
+  const verticalBand = Array.isArray(opts?.verticalBand) && opts.verticalBand.length === 2
+    && Number.isFinite(opts.verticalBand[0]) && Number.isFinite(opts.verticalBand[1])
+    ? opts.verticalBand : null;
+  const fieldR = raw.fieldCollisionRadius;
+  const probe = { owner: attacker, team: attacker.team, damage, type: 'area', s3BubblerRow: cause, damageSource: cause, ghost: false };
+  const inArea = (tx, ty, tz, targetR) => {
+    const dx = center.x - tx, dy = ty - center.y, dz = center.z - tz;
+    if (verticalBand) {
+      if (dy + targetR < verticalBand[0] || dy - targetR > verticalBand[1]) return null;
+      const d = Math.hypot(dx, dz);
+      if (d - targetR > radius) return null;
+      if (innerRadius > 0 && d + targetR < innerRadius) return null;
+      return d;
+    }
+    const d = Math.hypot(dx, dy, dz);
+    if (d - targetR > radius) return null;
+    if (innerRadius > 0 && d + targetR < innerRadius) return null;
+    return d;
+  };
+  let applied = 0;
+  for (let pIdx = 0; pIdx < 2; pIdx++) {
+    const pool = pIdx === 0 ? domes : remoteDomes;
+    for (let i = 0; i < pool.length; i++) {
+      const dome = pool[i];
+      if (!dome || dome.dead || dome.team === attacker.team) continue;
+      if (seen && seen.has(dome)) continue;
+      const dBase = inArea(dome.pos.x, dome.pos.y + fieldR, dome.pos.z, fieldR);
+      const dEmitter = dome.ignited
+        ? inArea(dome.pos.x, dome.pos.y + dome.emitterY, dome.pos.z, fieldR)
+        : null;
+      const hitsField = dBase !== null || dEmitter !== null;
+      let target = null;
+      let hitY = dome.pos.y + fieldR;
+      if (hitsField) {
+        target = 'field';
+        hitY = dEmitter !== null && (dBase === null || dEmitter < dBase)
+          ? dome.pos.y + dome.emitterY : dome.pos.y + fieldR;
+      } else if (!weakPointOnly && dome.ignited) {
+        const dCanopy = inArea(dome.pos.x, dome.pos.y, dome.pos.z, dome.radius);
+        if (dCanopy !== null) {
+          target = 'canopy';
+          hitY = dome.pos.y;
+        }
+      }
+      if (!target) continue;
+      if (seen) seen.add(dome);
+      const rate = bigBubblerSourceRate(probe, target);
+      const amount = damage * rate * tuning.rawPerDamageUnit * (target === 'canopy' ? raw.damageRatio : 1);
+      if (!(amount > 0)) continue;
+      if (dome.remote) {
+        const shooter = bigBubblerOwnerId(attacker), domeOwner = bigBubblerOwnerId(dome.owner);
+        const eventId = ++proposalSerial;
+        const payload = {
+          e: 'damage-proposal', domeId: dome.id, serial: dome.serial,
+          team: attacker.team, target, amount, eventId,
+          pointX: dome.pos.x, pointY: hitY, pointZ: dome.pos.z,
+          normalX: 0, normalY: 1, normalZ: 0,
+        };
+        if (shooter !== null) { payload.shooter = shooter; payload.shooterTeam = attacker.team; }
+        if (domeOwner !== null) payload.domeOwner = domeOwner;
+        api.emit?.('kit:bubbler:damage-proposal', { ...payload, actor: attacker });
+        if (pool[i] !== dome) i--;
+      } else {
+        applied += damageDome(dome, target, amount, 'shot', cause);
+        if (pool[i] !== dome) i--;
+      }
+    }
+  }
+  return applied;
 }
 
 // Piercing continuous attacks such as Killer Wail damage a dome they cross
@@ -708,10 +801,15 @@ function sphereEntry(cx, cy, cz, r, start, end) {
 // Earliest of the canopy shell and the (once ignited, exposed) emitter. Both are
 // real targets: the emitter rises above the shell and stays reachable.
 function domeEntry(dome, start, end, radius, out) {
-  const tShell = sphereEntry(dome.pos.x, dome.pos.y, dome.pos.z, Math.max(0.01, dome.radius + radius), start, end);
-  const tField = dome.ignited
-    ? sphereEntry(dome.pos.x, dome.pos.y + dome.emitterY, dome.pos.z, raw.fieldCollisionRadius + radius, start, end)
+  const tShell = dome.ignited
+    ? sphereEntry(dome.pos.x, dome.pos.y, dome.pos.z, Math.max(0.01, dome.radius + radius), start, end)
     : null;
+  const fieldR = raw.fieldCollisionRadius + radius;
+  const tBase = sphereEntry(dome.pos.x, dome.pos.y + raw.fieldCollisionRadius, dome.pos.z, fieldR, start, end);
+  const tEmitter = dome.ignited
+    ? sphereEntry(dome.pos.x, dome.pos.y + dome.emitterY, dome.pos.z, fieldR, start, end)
+    : null;
+  const tField = tBase === null ? tEmitter : tEmitter === null ? tBase : Math.min(tBase, tEmitter);
   if (tShell === null && tField === null) return null;
   const t = tField === null ? tShell : tShell === null ? tField : Math.min(tShell, tField);
   out.dome = dome; out.t = t;
@@ -755,6 +853,10 @@ export function kitBarrierCandidate(p, start, end, excludedDomeIds = null) {
       if (dome.dead) continue;
       if (excludedDomeIds?.has?.(dome.id) || excludedDomeIds?.has?.(`${dome.id}\u0000${dome.serial}`)) continue;
       if (hostile && dome.team === p.team) continue;
+      if (p.s3ExplosionShield && dome.ignited) {
+        const sx = start.x - dome.pos.x, sy = start.y - dome.pos.y, sz = start.z - dome.pos.z;
+        if (sx * sx + sy * sy + sz * sz <= dome.radius * dome.radius) continue;
+      }
       const hit = domeEntry(dome, start, end, radius, probeRecord);
       if (!hit) continue;
       if (!found || hit.t < bestRecord.t) {
@@ -913,7 +1015,7 @@ export function rollerBubblerCandidate(actor, forwardX, forwardZ, rollWidth) {
   };
   for (const pool of [domes, remoteDomes]) for (const dome of pool) {
     const r = raw.fieldCollisionRadius;
-    consider(dome, 'canopy', dome.pos.x, dome.pos.y + r, dome.pos.z, r);
+    consider(dome, 'field', dome.pos.x, dome.pos.y + r, dome.pos.z, r);
     if (dome.ignited) consider(dome, 'field', dome.pos.x, dome.pos.y + dome.emitterY, dome.pos.z, r);
   }
   return best;
@@ -970,7 +1072,19 @@ export function applyRollerBubblerHit(candidate, actor, damage) {
  * Returns a fresh plain descriptor. It never mutates and never spends HP.
  */
 export function kitBarrierShelter(p, start, end) {
-  const candidate = kitBarrierCandidate(p, start, end);
+  let excluded = null;
+  if (start) {
+    for (const pool of [domes, remoteDomes]) {
+      for (const dome of pool) {
+        if (!dome || dome.dead || !dome.ignited) continue;
+        const ox = start.x - dome.pos.x, oy = start.y - dome.pos.y, oz = start.z - dome.pos.z;
+        if (ox * ox + oy * oy + oz * oz <= dome.radius * dome.radius) {
+          (excluded ||= new Set()).add(dome.id);
+        }
+      }
+    }
+  }
+  const candidate = kitBarrierCandidate(p, start, end, excluded);
   if (!candidate) return null;
   return {
     dome: candidate.dome, domeId: candidate.domeId, team: candidate.team,
@@ -1019,9 +1133,7 @@ export function tickBigBubblers(dt) {
     advanceBubblerTower(dome);
     const previousAge = dome.t;
     dome.t += dt;
-    dome.radius = radiusAt(dome.t);
-    const ascend = clamp(dome.t / (raw.ascendFrames / 60), 0, 1);
-    dome.emitterY = raw.ascendHeight * hermite2d(raw.ascendCurve, ascend);
+    updateDomeGeometry(dome);
     if (!dome.ignited && dome.t + 1e-10 >= raw.ignitionFrames / 60) {
       dome.ignited = true;
       if (tuning.paintAtIgnition) {
@@ -1071,9 +1183,7 @@ export function tickRemoteBigBubblers(dt) {
     advanceBubblerTower(dome);
     const previousAge = dome.t;
     dome.t += dt;
-    dome.radius = radiusAt(dome.t);
-    const ascend = clamp(dome.t / (raw.ascendFrames / 60), 0, 1);
-    dome.emitterY = raw.ascendHeight * hermite2d(raw.ascendCurve, ascend);
+    updateDomeGeometry(dome);
     if (!dome.ignited && dome.t + 1e-10 >= raw.ignitionFrames / 60) {
       dome.ignited = true;
       api.emit?.('kit:bubbler:remote:ignite', {
@@ -1092,6 +1202,7 @@ export function tickRemoteBigBubblers(dt) {
           bigBubblerTimeDamage(dome.onTower)*interval/dome.hpMax,0,1);
       }
     }
+    updateDomeGeometry(dome);
     syncVisual(dome);
   } } finally { remoteDomeTickSnapshots.release(snapshot); }
 }
@@ -1511,7 +1622,7 @@ export function installKitBigBubbler(context, profile) {
     const cost = typeof this.specialCost === 'function' ? this.specialCost() : 0;
     const charged = cost > 0 && finiteNumber(Number(this.special), cost, Infinity);
     if (this.weapon?.special === BUBBLER_ID && (!charged || reentrant || this.alive === false ||
-        this.remote || this.specialActive || this.superJumpState)) return;
+        this.remote || this.specialActive || this.superJumpState || !this.grounded)) return;
     const specialsBefore = this.stats?.specials ?? 0;
     activating.add(this);
     let result;
@@ -1554,6 +1665,9 @@ export function installKitBigBubbler(context, profile) {
   // beam sweep moving through the target.
   Projectiles.prototype.damageBigBubblerFromBeam = function (attacker, start, end, damage, cause = 'MicroLaser') {
     return damageBigBubblerFromBeam(attacker, start, end, damage, cause);
+  };
+  Projectiles.prototype.damageBigBubblerFromArea = function (attacker, center, radius, damage, cause, opts) {
+    return damageBigBubblerFromArea(attacker, center, radius, damage, cause, opts);
   };
   // Replay ingest the parent calls from its typed NetMatch events. Presentational
   // only; see BIG_BUBBLER_OWNERSHIP for exactly what this does and does not own.

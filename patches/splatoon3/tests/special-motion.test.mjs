@@ -76,7 +76,7 @@ function start(r, id = 'slam') {
   if (id === 'storm') {
     assert.equal(r.a.specialActive.phase, 'hold');
     r.a.intent.sub=true; r.api.updateStormHold(r.a,1/60,r.api.G);
-    r.a.intent.sub=false; r.api.updateStormHold(r.a,1/60,r.api.G);
+    r.a.intent.sub=false; for(let i=0;i<14;i++) r.api.updateStormHold(r.a,1/60,r.api.G);
     assert.equal(r.a.specialActive.phase, 'throw');
   }
 }

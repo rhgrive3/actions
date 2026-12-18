@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {assertSplatlingBackend,assertSplatlingPixels} from '../../../scripts/lib/inkwave-splatling-render-evidence.mjs';
 
-const evidence=()=>({eligible:2,splatling:{backend:'splatling-shared-blob',visible:true,count:2,capacity:700,
-  volumeActive:0,historyOwned:0,tailLength:.72,heads:[0,1].map(index=>({owned:true,index,
+const evidence=()=>({eligible:2,splatling:{backend:'splatling-shared-blob',buckets:[{id:'high',visible:true,count:2,capacity:700}],
+  volumeActive:0,historyOwned:0,tailLength:.72,heads:[0,1].map(index=>({owned:true,bucket:'high',index,
     matrix:[.052,0,0,0,0,.052,0,0,0,0,.052,0,index,2,3,1],radius:.052,expectedRadius:.052,
     shape:[1+.72/.052,.018,1,.12],look:[.02,4,1,0],petals:[0,0]}))}});
 
@@ -11,10 +11,22 @@ test('an explicitly rendered Splatling backend owns every native head while the 
   assert.doesNotThrow(()=>assertSplatlingBackend(evidence()));
 });
 
+test('separate LOD buckets may use the same index, but neither can hide or substitute a head',()=>{
+  const data=evidence(),high=data.splatling.buckets[0];
+  high.count=1;
+  const low={id:'low',visible:true,count:1,capacity:700};
+  data.splatling.buckets.push(low);
+  Object.assign(data.splatling.heads[1],{bucket:'low',index:0});
+  assert.doesNotThrow(()=>assertSplatlingBackend(data));
+  low.visible=false;assert.throws(()=>assertSplatlingBackend(data));
+  low.visible=true;low.count=700;
+  assert.throws(()=>assertSplatlingBackend(data),/projectile budget/);
+});
+
 test('zero, hidden, missing, duplicate and unrelated bodies cannot turn the original volume assertion green',()=>{
   const mutations=[
-    d=>delete d.splatling,d=>d.eligible=0,d=>d.splatling.visible=false,d=>d.splatling.count=0,
-    d=>d.splatling.capacity=701,d=>d.splatling.heads.pop(),d=>d.splatling.heads[0].index=-1,
+    d=>delete d.splatling,d=>d.eligible=0,d=>d.splatling.buckets[0].visible=false,d=>d.splatling.buckets[0].count=0,
+    d=>d.splatling.buckets[0].capacity=701,d=>d.splatling.heads.pop(),d=>d.splatling.heads[0].index=-1,
     d=>d.splatling.heads[1].index=0,d=>d.splatling.heads[0].owned=false,
     d=>d.splatling.volumeActive=1,d=>d.splatling.historyOwned=1,
   ];
