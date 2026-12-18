@@ -102,7 +102,7 @@ function fixture(Type,{dynamic=false,override=false,throwAt=0}={}){
  for(const a of triangles){const t=new THREE.Triangle(new THREE.Vector3(...a.slice(0,3)),new THREE.Vector3(...a.slice(3,6)),new THREE.Vector3(...a.slice(6)));normals.push(...t.getNormal(new THREE.Vector3()).toArray());}
  const world=new TriangleWorld({triangles:new Float64Array(triangles.flat()),normals:new Float64Array(normals),
   nodes:new Float64Array([-10,-1,-10,10,4,10,-1,triangles.length]),order:new Uint32Array(triangles.map((_,i)=>i)),
-  flags:new Uint8Array(triangles.map((_,i)=>i===8?4:0)),objectIds:new Int32Array(triangles.length)});
+  flags:new Uint8Array(triangles.map((_,i)=>i===8?1|4:1)),objectIds:new Int32Array(triangles.length)});
  const block={solid:true,grate:false,faces:[-1,-1,-1,-1,-1,-1],aligned:true,
   center:new THREE.Vector3(0,.4,.7),half:new THREE.Vector3(.3,.4,.3),
   axes:[new THREE.Vector3(1,0,0),new THREE.Vector3(0,1,0),new THREE.Vector3(0,0,1)],

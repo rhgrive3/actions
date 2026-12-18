@@ -1,6 +1,0 @@
-{
-  "exit": 1,
-  "mustFailWithoutSourceFallback": true,
-  "missingArtifactMessage": true,
-  "successfulCaseCount": 0
-}
