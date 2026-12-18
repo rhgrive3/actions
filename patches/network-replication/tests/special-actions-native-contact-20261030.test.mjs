@@ -13,7 +13,9 @@ const cases={
  inkjet:{frames:30,targetZ:0},
  crabTank:{frames:110,targetZ:1,step:x=>{x.attacker.intent.squid=true;}},
  krakenRoyale:{frames:90,targetZ:1,step:(x,i)=>{x.attacker.intent.jump=i===65;}},
- superChump:{frames:400,targetZ:25,step:x=>{x.attacker.intent.fire=true;},afterStep:x=>{const o=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.kind==='decoy'&&o.index===0);if(o)x.target.pos.copy(o.target);}},
+ // A stationary defender sits within the overlapping seeded slots 2/8/9.
+ // Real peer playback observes the same device position for all three blasts.
+ superChump:{frames:400,targetZ:20.7,randomSeed:7,configure:x=>{x.target.pos.x=.24;x.f.setRandomSeed(7);},step:x=>{x.attacker.intent.fire=true;}},
  inkVac:{frames:80,targetZ:2,fullActor:true,step:x=>{x.attacker.intent.fire=true;}},
 };
 for(const [id,opts]of Object.entries(cases))test(`${id}: native source actions and object-hit consumer agree`,async t=>{
@@ -57,9 +59,31 @@ for(const [label,step] of [
  assert.equal(applied,expected,`${label}: every native contact, including the final landing frame, is admitted`);
 });
 
+test('Booyah real 120F blast birth and expiry reach a live peer',async t=>{
+ const x=await specialNativeProducer(t,'booyahBomb',cases.booyahBomb);
+ const born=x.events.find(e=>e[5]?.kind==='booyahBlast'&&e[5]?.action==='deploy');
+ const expired=x.events.find(e=>e[5]?.kind==='booyahBlast'&&e[5]?.action==='expire');
+ assert.ok(born,'the normal native launch publishes its world birth');
+ assert.equal(born[5].duration,2,'the live world birth carries exactly 120 source frames');
+ assert.equal(born[5].radius,12.6);assert.equal(born[5].hp,0);
+ assert.ok(expired,'the native world has one terminal expiry');
+ assert.equal(expired[5].object,born[5].object);
+ assert.equal(expired.at(-2)-born.at(-2),120,'the native object expires at its authored source frame');
+ const applied=[];let hadRemote=false;
+ for(const packet of x.packets){
+  applied.push(...x.deliver(packet).filter(o=>o.damage>0));
+  const blast=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='booyahBlast');
+  if(blast){hadRemote=true;assert.equal(blast.dur,2);assert.equal(blast.remote,true);}
+ }
+ assert.ok(hadRemote,'a live peer created the presentation object from the real event');
+ assert.equal(x.f.projectiles._s3AllSpecialObjects?.some(o=>o.owner===x.attacker&&o.kind==='booyahBlast'),false,'the genuine expiry retires the remote object');
+ assert.deepEqual(applied.map(row=>row.event[5].eventSeq),x.claims.map(row=>row[5].eventSeq),'all genuine contacts survive the private probe with exact identity');
+ assert.equal(applied.length,75);
+});
+
 test('Booyah terrain burst keeps its final source frame without granting early or expired contact',async t=>{
  const x=await specialNativeProducer(t,'booyahBomb',cases.booyahBomb);
- assert.equal(x.claims.length,75,'the native producer retains its independently observed contact span');
+ assert.equal(x.claims.length,75,'the native producer retains its independently observed 120F contact span');
  const early=structuredClone(x.claims[0]),late=structuredClone(x.claims.at(-1));
  early[0]=Math.round((early[0]-1/60)*1000)/1000;early[early.length-2]--;
  early[5].eventSeq+=4000000;

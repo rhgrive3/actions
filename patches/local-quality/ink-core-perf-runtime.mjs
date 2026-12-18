@@ -15,9 +15,23 @@ function getStaticLimit(level) {
   };
 }
 
+const AABB_F32_PAD = 1e-4;
+
+function aabbMinF32(v) {
+  const f = Math.fround(v);
+  const p = Math.fround(f - AABB_F32_PAD);
+  return p <= v ? p : Math.fround(f - Math.abs(f) * 1e-6);
+}
+
+function aabbMaxF32(v) {
+  const f = Math.fround(v);
+  const p = Math.fround(f + AABB_F32_PAD);
+  return p >= v ? p : Math.fround(f + Math.abs(f) * 1e-6);
+}
+
 function isDynamicBlock(b) {
-  return !b || b.tag === 'ranked-tower' || b.tag === 'ranked-tower-pole' || !!b.dynamic ||
-    !b.aabbMin || !b.aabbMax || !b.faces;
+  return !b || b.tag === 'ranked-tower' || b.tag === 'ranked-tower-pole' || b.tag === 'ranked-tower-grate' ||
+    !!b.dynamic || !b.aabbMin || !b.aabbMax || !b.faces;
 }
 
 export function buildSplatIndex(paint) {
@@ -27,7 +41,7 @@ export function buildSplatIndex(paint) {
   const faces = level.faces;
   const { staticLimit } = getStaticLimit(level);
 
-  const blockAabb = new Float64Array(staticLimit * 6);
+  const blockAabb = new Float32Array(staticLimit * 6);
   const blockFaceOff = new Int32Array(staticLimit);
   const blockFaceCnt = new Uint8Array(staticLimit);
 
@@ -57,12 +71,12 @@ export function buildSplatIndex(paint) {
       continue;
     }
     const aOff = bid * 6;
-    blockAabb[aOff] = b.aabbMin.x;
-    blockAabb[aOff + 1] = b.aabbMin.y;
-    blockAabb[aOff + 2] = b.aabbMin.z;
-    blockAabb[aOff + 3] = b.aabbMax.x;
-    blockAabb[aOff + 4] = b.aabbMax.y;
-    blockAabb[aOff + 5] = b.aabbMax.z;
+    blockAabb[aOff] = aabbMinF32(b.aabbMin.x);
+    blockAabb[aOff + 1] = aabbMinF32(b.aabbMin.y);
+    blockAabb[aOff + 2] = aabbMinF32(b.aabbMin.z);
+    blockAabb[aOff + 3] = aabbMaxF32(b.aabbMax.x);
+    blockAabb[aOff + 4] = aabbMaxF32(b.aabbMax.y);
+    blockAabb[aOff + 5] = aabbMaxF32(b.aabbMax.z);
     blockFaceOff[bid] = totalFaces;
     blockFaceCnt[bid] = cnt;
     totalFaces += cnt;

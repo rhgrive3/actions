@@ -34,12 +34,29 @@ export function composerGradeKeepsPackedTargetNonnegative(grade) {
   return true;
 }
 
+function isRt2R11fExperimentEnabled(explicit) {
+  if (typeof explicit === 'boolean') return explicit;
+  if (typeof location === 'undefined' || typeof URLSearchParams !== 'function') return false;
+  try {
+    const values = new URLSearchParams(location.search).getAll('nativePerfExperiment');
+    for (const raw of values) {
+      for (const token of String(raw).split(',')) {
+        if (token.trim() === 'rt2-r11f') return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 export function selectComposerTargetFormat(THREE, renderer, {
   touch = false,
   quality = null,
   samples = null,
   grade = null,
   screenFx = null,
+  scenePackedExperiment = null,
 } = {}) {
   const rgbaOptions = {
     format: THREE.RGBAFormat,
@@ -47,11 +64,12 @@ export function selectComposerTargetFormat(THREE, renderer, {
     samples,
     depthBuffer: true,
   };
-  const fallback = (reason, canPack = false) => ({
+  const fallback = (reason, canPack = false, scenePacked = false) => ({
     options: { ...rgbaOptions },
     mode: 'rgba16f',
     packed: false,
     canPack,
+    scenePacked,
     reason,
   });
 
@@ -142,12 +160,13 @@ export function selectComposerTargetFormat(THREE, renderer, {
   }
 
   if (!framebufferComplete) return fallback('packed-framebuffer-incomplete');
-  if (!composerGradeKeepsPackedTargetNonnegative(grade)) return fallback('grade-can-output-negative-rgb', true);
+  const scenePacked = isRt2R11fExperimentEnabled(scenePackedExperiment);
+  if (!composerGradeKeepsPackedTargetNonnegative(grade)) return fallback('grade-can-output-negative-rgb', true, scenePacked);
   // RGB-only is necessary but not sufficient: ScreenFX's distortion, damage
   // and color transforms amplify packed HDR rounding beyond the existing
   // image tolerance. Keep full precision only while that pass contributes.
   // canPack stays true so an idle frame restores the smaller target pair.
-  if (screenFx?.enabled) return fallback('active-screenfx-keeps-rgba16f', true);
+  if (screenFx?.enabled) return fallback('active-screenfx-keeps-rgba16f', true, scenePacked);
 
   return {
     options: {
@@ -156,9 +175,10 @@ export function selectComposerTargetFormat(THREE, renderer, {
       samples,
       depthBuffer: true,
     },
-    mode: 'mixed-r11f-grade-rgba16f-scene',
+    mode: scenePacked ? 'r11f-grade-and-scene' : 'mixed-r11f-grade-rgba16f-scene',
     packed: true,
     canPack: true,
+    scenePacked,
     reason: 'webgl2-fbo-complete',
   };
 }
@@ -285,13 +305,45 @@ function installNonMsaaBloomComposite(THREE, pass) {
   return pass;
 }
 
+function floorComposerTargetSetSize(rt) {
+  if (!rt || typeof rt.setSize !== 'function' || rt._iwFlooredSetSize) return rt;
+  const origSetSize = rt.setSize;
+  rt._iwFlooredSetSize = true;
+  rt.setSize = function (width, height, depth) {
+    return origSetSize.call(this, Math.max(1, Math.floor(width)), Math.max(1, Math.floor(height)), depth);
+  };
+  return rt;
+}
+
+function installFlooredComposerTargets(composer) {
+  if (!composer) return;
+  floorComposerTargetSetSize(composer.renderTarget1);
+  floorComposerTargetSetSize(composer.renderTarget2);
+  if (typeof composer.reset === 'function' && !composer._iwFlooredReset) {
+    const origReset = composer.reset;
+    composer._iwFlooredReset = true;
+    composer.reset = function (...args) {
+      const value = origReset.apply(this, args);
+      for (const rt of [this.renderTarget1, this.renderTarget2]) {
+        floorComposerTargetSetSize(rt);
+        if (rt && (!Number.isInteger(rt.width) || !Number.isInteger(rt.height))) {
+          rt.setSize(rt.width, rt.height);
+        }
+      }
+      return value;
+    };
+  }
+}
+
 export function configureComposerColorTargets(THREE, composer, selection) {
+  installFlooredComposerTargets(composer);
   // The first target receives fullscreen colour passes only. Multisampling
   // that target adds storage and resolves without antialiasing any geometry;
   // retain MSAA on the scene target, where silhouettes actually need it.
   const sceneSamples = composer?.renderTarget2?.samples || 0;
   const nativeInkStencil=!!selection?.nativeInkStencil;
-  if (!selection?.packed && !selection?.canPack && !sceneSamples && !nativeInkStencil) return composer;
+  const scenePacked = !!(selection?.scenePacked && !sceneSamples);
+  if (!selection?.packed && !selection?.canPack && !scenePacked && !sceneSamples && !nativeInkStencil) return composer;
 
   // RenderPass must write the scene to target2; Grade writes to target1.
   // ScreenFX, when enabled, writes back to target2 (or postTarget2 when MSAA
@@ -299,19 +351,19 @@ export function configureComposerColorTargets(THREE, composer, selection) {
   // Output can also write to target1 before FXAA: the current Neutral/sRGB
   // output stays nonnegative for nonnegative inputs, and FXAA reads RGB only.
   // Preserve scene RGB/alpha in HalfFloat regardless of the preceding frame's
-  // enabled-pass swap count. Eligible HDR generations need the same roles even
-  // when an active effect or a negative grade requires full precision on their
-  // first frame.
+  // enabled-pass swap count (unless opted into the rt2-r11f experiment).
   const sceneTarget = composer?.renderTarget2;
   if (!sceneTarget?.texture) throw new TypeError('composer read target is unavailable');
+  const sceneFormat = scenePacked ? THREE.RGBFormat : THREE.RGBAFormat;
+  const sceneType = scenePacked ? THREE.UnsignedInt101111Type : THREE.HalfFloatType;
   // This target receives fullscreen color passes only; the forced scene role
   // below keeps all geometry/depth writes on target2, including after swaps.
   composer.renderTarget1.depthBuffer = false;
   composer.renderTarget1.samples = 0;
   composer.renderTarget1.stencilBuffer = false;
   sceneTarget.stencilBuffer = nativeInkStencil;
-  sceneTarget.texture.format = THREE.RGBAFormat;
-  sceneTarget.texture.type = THREE.HalfFloatType;
+  sceneTarget.texture.format = sceneFormat;
+  sceneTarget.texture.type = sceneType;
 
   let postTarget2 = null;
   if (sceneSamples > 0) {
@@ -394,8 +446,10 @@ export function configureComposerColorTargets(THREE, composer, selection) {
       this.renderTarget2.depthBuffer = true;
       this.renderTarget2.samples = sceneSamples;
       this.renderTarget2.stencilBuffer = nativeInkStencil;
-      this.renderTarget2.texture.format = THREE.RGBAFormat;
-      this.renderTarget2.texture.type = THREE.HalfFloatType;
+      this.renderTarget2.texture.format = sceneFormat;
+      this.renderTarget2.texture.type = sceneType;
+      floorComposerTargetSetSize(this.renderTarget1);
+      floorComposerTargetSetSize(this.renderTarget2);
       if (postTarget2) {
         postTarget2.dispose();
         postTarget2 = null;
@@ -428,7 +482,7 @@ function updateComposerTargetPrecision(THREE, composer, packed) {
 }
 
 const BASELINE_TARGET =
-  '    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples });';
+  '    const rt = new THREE.WebGLRenderTarget(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)), { type: THREE.HalfFloatType, samples });';
 const LAZY_TARGET_OPTIONS = '        { type: THREE.HalfFloatType, samples });';
 const RENDER_GRADE_ANCHOR =
   '    const gr = G.env && G.env.grade;\n    if (gr && gr !== this._gradeSrc && this.grade) {';
@@ -447,7 +501,7 @@ const RENDER_GRADE_GUARD =
   '    if (gr && gr !== this._gradeSrc && this.grade) {';
 
 const HELPER_ANCHOR = 'const BLOOM = [0.28, 0.45, 2.4];';
-const HELPER_SOURCE = `${composerGradeKeepsPackedTargetNonnegative.toString()}\n\n${selectComposerTargetFormat.toString()}\n\n${installNonMsaaBloomComposite.toString()}\n\n${configureComposerColorTargets.toString()}\n\n${updateComposerTargetPrecision.toString()}\n\n`;
+const HELPER_SOURCE = `${composerGradeKeepsPackedTargetNonnegative.toString()}\n\n${isRt2R11fExperimentEnabled.toString()}\n\n${selectComposerTargetFormat.toString()}\n\n${installNonMsaaBloomComposite.toString()}\n\n${floorComposerTargetSetSize.toString()}\n\n${installFlooredComposerTargets.toString()}\n\n${configureComposerColorTargets.toString()}\n\n${updateComposerTargetPrecision.toString()}\n\n`;
 
 const DIRECT_TARGET =
   '    const composerColorTarget = selectComposerTargetFormat(THREE, r, {\n' +
@@ -455,7 +509,7 @@ const DIRECT_TARGET =
   '    });\n' +
   '    this._composerPackedCapable = composerColorTarget.canPack;\n' +
   '    this._composerUsesPackedTarget = composerColorTarget.packed;\n' +
-  '    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, composerColorTarget.options);';
+  '    const rt = new THREE.WebGLRenderTarget(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)), composerColorTarget.options);';
 
 const BASELINE_COMPOSER = '    const comp = (this.composer = new EffectComposer(r, rt));';
 const CONFIGURED_COMPOSER =
@@ -468,7 +522,7 @@ const LAZY_TARGET =
   '        this._composerPackedCapable = composerColorTarget.canPack;\n' +
   '        this._composerUsesPackedTarget = composerColorTarget.packed;\n' +
   '        const rt = new THREE.WebGLRenderTarget(\n' +
-  '          state.width * state.pixelRatio, state.height * state.pixelRatio,\n' +
+  '          Math.max(1, Math.floor(state.width * state.pixelRatio)), Math.max(1, Math.floor(state.height * state.pixelRatio)),\n' +
   '          composerColorTarget.options);';
 const LAZY_COMPOSER_ANCHOR = '      const composer = new EffectComposer(r, rt);';
 const CONFIGURED_LAZY_COMPOSER =
@@ -484,7 +538,7 @@ export function adaptComposerFormat(rel, code, once) {
   } else {
     const lazyTarget =
       '      const rt = new THREE.WebGLRenderTarget(\n' +
-      '        state.width * state.pixelRatio, state.height * state.pixelRatio,\n' +
+      '        Math.max(1, Math.floor(state.width * state.pixelRatio)), Math.max(1, Math.floor(state.height * state.pixelRatio)),\n' +
       LAZY_TARGET_OPTIONS;
     code = once(code, lazyTarget, LAZY_TARGET, '#642 packed format after lazy composer adapter');
     code = once(code, LAZY_COMPOSER_ANCHOR, CONFIGURED_LAZY_COMPOSER, '#642 HalfFloat scene-read lazy target');

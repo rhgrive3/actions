@@ -12,7 +12,14 @@ async function rig({id='storm',ground=-Infinity,y=-1.44,vy=-2,network=false}={})
 function throwStorm(h){
  const pos=h.a.pos.clone(),vel=h.a.vel.clone(),grounded=h.a.grounded;
  h.a.pos.y=10;h.a.vel.set(0,0,0);h.a.grounded=true;h.a._startSpecial();assert.equal(h.a.specialActive.phase,'hold');
- h.a.intent.sub=true;h.step();h.a.intent.sub=false;for(let i=0;i<13;i++)h.step();assert.equal(h.a.specialActive.phase,'throw');
+ h.a.intent.sub=true;h.step();h.a.intent.sub=false;
+ // Keep the actor safely above water during the actual 13F throw startup.
+ const before=h.throws();
+ for(let frame=1;frame<=12;frame++){
+  h.step();assert.equal(h.a.specialActive.phase,'hold',`startup frame ${frame}`);
+  assert.equal(h.throws(),before);
+ }
+ h.step();assert.equal(h.a.specialActive.phase,'throw');assert.equal(h.throws(),before+1);
  h.a.pos.copy(pos);h.a.vel.copy(vel);h.a.grounded=grounded;
 }
 

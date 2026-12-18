@@ -38,9 +38,7 @@ function harness(id, { old = false, mode = 'source', constantRandom = null } = {
   const random = () => { draws++; return constantRandom ?? (word = (Math.imul(word,1664525) + 1013904223) >>> 0) / 4294967296; };
   const bindings = { nonWailVfxTicks, consumeVfxPeriod, vfxRandom:random, rnd:(a=1,b=0)=>b+random()*(a-b), TAU:Math.PI*2,
     clamp01, smooth, easeOut, SPARK, PUFF, RIBBON, BEAM, SHELL, DISC, SPECIAL_VFX_CALIBRATION:{booyah:{blastSeconds:40/60}} };
-  let recipeSrc = old ? frozen.recipes[id] : recipes[id];
-  if (old && id === 'OBJECT_FX.booyahBlast') recipeSrc = recipeSrc.replace(/f \/ 40/g, 'f / 30').replace(/f >= 40/g, 'f >= 30').replace(/f < 40/g, 'f < 30').replace(/f - 40/g, 'f - 30');
-  let code = `return ${recipeSrc};`;
+  let code = `return ${old ? frozen.recipes[id] : recipes[id]};`;
   if (mode === 'minified') code = createRequire(import.meta.url)(process.env.SPECIAL_VFX_ESBUILD).transformSync(`function recipe(){${code}}`, {minify:true,keepNames:true}).code + ';return recipe();';
   // Wrapping the extracted recipe preserves every production branch while
   // allowing a seeded replacement of the separate cosmetic RNG.
@@ -72,13 +70,31 @@ for (const mode of modes) {
       old.start(); next.start();
       for (let i=0;i<360;i++) for (const h of [old,next]) {
         h.self.time=(i+1)/60; h.self.nearValue=i%19>3;
-        h.observed.age=(i+1)/60; h.observed.frameCount=i;
+        h.observed.age=(i+1)/60;
+        // The frozen Booyah recipe uses a 40F charge; the pinned current
+        // presentation starts at 30F. Compare births/RNG at the same charge
+        // or blast phase without changing the frozen reference instructions.
+        h.observed.frameCount=i+(id==='OBJECT_FX.booyahBlast' && h===old ? 10 : 0);
         h.observed.phase=i<90?'flight':'landed';
         h.observed._s3AllSpecialState.phase=id.endsWith('zipcaster')?['hookFlight','zip','recall'][Math.floor(i/20)%3]:i%31<17?'aimThrow':'swing';
         const before=copy(h.observed); h.frame(1/60); assert.deepEqual(copy(h.observed),before,`${id} remains presentation-only`);
       }
       assert.deepEqual(next.rows,old.rows,id); assert.equal(next.draws,old.draws,id); assert.equal(next.word,old.word,id);
     }
+  });
+  test(`${mode}: current Booyah explodes at its pinned frame 30, not the old 40`,()=>{
+    const h=harness('OBJECT_FX.booyahBlast',{mode,constantRandom:.1});
+    h.start();
+    h.observed.frameCount=29;
+    h.frame(1/60);
+    assert.equal(h.rows.filter(row=>row[0]==='spark').length,1,'frame 29 still charges');
+    assert.equal(h.rows.filter(row=>row[0]==='flash').length,0,'frame 29 cannot detonate');
+    h.observed.frameCount=30;
+    h.frame(1/60);
+    assert.equal(h.rows.filter(row=>row[0]==='flash').length,1,'first flash is on frame 30');
+    h.observed.frameCount=40;
+    h.frame(1/60);
+    assert.equal(h.rows.filter(row=>row[0]==='flash').length,1,'old boundary cannot flash again');
   });
   test(`${mode}: fixed-phase random recipes and Zipcaster body births match the 60 Hz reference at 30/60/120 Hz`,()=>{
     for (const [id,phase] of [['ROUND_FX.inkVac',null],['DIRECTORS.ultraStamp','aimThrow'],['DIRECTORS.zipcaster','hookFlight'],['DIRECTORS.zipcaster','zip'],['OBJECT_FX.booyahBlast','charge'],['OBJECT_FX.booyahBlast','blast']]) {
@@ -122,7 +138,7 @@ for (const mode of modes) {
     const zip=harness('DIRECTORS.zipcaster',{mode});zip.record.acc=-1000;zip.observed._s3AllSpecialState.phase='hookFlight';zip.frame(1/120);
     zip.observed._s3AllSpecialState.phase='zip';zip.frame(1/120);assert.equal(zip.rows.length,0);zip.frame(1/120);assert.equal(zip.rows.length,2);
     zip.observed._s3AllSpecialState.phase='recall';zip.frame(1/60);assert.equal(zip.record.d.nonWailCarry,0);assert.equal(zip.record.d.trail,null);
-    const blast=harness('OBJECT_FX.booyahBlast',{mode,constantRandom:.1});blast.observed.frameCount=30;
+    const blast=harness('OBJECT_FX.booyahBlast',{mode,constantRandom:.1});blast.observed.frameCount=40;
     for(let i=0;i<5;i++)blast.frame(99);
     assert.equal(blast.rows.filter(r=>r[0]==='flash').length,1);assert.equal(blast.rows.filter(r=>r[0]==='drop').length,8);
     blast.self.nearValue=false;const before=blast.draws;blast.frame(1/60);assert.equal(blast.draws,before);assert.equal(blast.record.d.nonWailCarry,0);

@@ -292,6 +292,18 @@ test('shelf retries preserve stable face ordering and atomic atlas commits for f
   assert.ok(retries > 1000); console.log(JSON.stringify({ scope: 'actual shelf methods and five authored stage face sets', layouts: layouts.length, attempts, retries }));
 });
 
+// The Round-2 paint owner changes only the exact prepared-cell loop sites.
+const round2PaintOwners = [
+  ["    const j0 = Math.max(0, Math.floor((lv - inkExtV) / f.cv)), j1 = Math.min(f.nv - 1, Math.floor((lv + inkExtV) / f.cv));\n    if (i1 < i0 || j1 < j0) return 0;\n    let claimed = 0, changed = false;\n    const cellA = f.cu * f.cv;\n    const outer = r * (sourced ? 1 : WOB_MAX) * (1 + 1e-12);\n    const inner = r * (sourced ? 1 - 1e-12 : 0.68 - 1e-12);\n", "    const j0 = Math.max(0, Math.floor((lv - inkExtV) / f.cv)), j1 = Math.min(f.nv - 1, Math.floor((lv + inkExtV) / f.cv));\n    if (i1 < i0 || j1 < j0) return 0;\n    let claimed = 0, changed = false;\n    const grid = this.grid, dead = this.dead, counts = this.counts, isTurf = !!f.turf, activeOrder = orderId || this._paintCurrentOrder || 0;\n    const cellA = f.cu * f.cv;\n    const outer = r * (sourced ? 1 : WOB_MAX) * (1 + 1e-12);\n    const inner = r * (sourced ? 1 - 1e-12 : 0.68 - 1e-12);\n"],
+  ["        const k = f.grid + j * f.nu + i;\n        if (this.level.native && this.dead[k]) continue;\n        const prev = this.grid[k];\n        if (!this._paintClaimPreparedCell(k, val, orderId || this._paintCurrentOrder, orderState)) continue;\n        if (prev === val) continue;\n        this.grid[k] = val;\n        changed = true;\n        if (this._inkMarkRow) { if (f.turf && !this.dead[k]) { dirtyMin = Math.min(dirtyMin, i); dirtyMax = Math.max(dirtyMax, i); dirtyCount++; } } else if (this._inkMark) this._inkMark(f, i, j);\n        if (f.turf && !this.dead[k]) {\n          claimed += cellA;\n          if (prev) this.counts[prev - 1]--;\n          this.counts[team]++;\n        }\n      }\n      if (dirtyCount && this._inkMarkRow) this._inkMarkRow(f, dirtyMin, dirtyMax, j, dirtyCount);\n", "        const k = f.grid + j * f.nu + i;\n        if (this.level.native && this.dead[k]) continue;\n        const prev = this.grid[k];\n        if (!this._paintClaimPreparedCell(k, val, activeOrder, orderState)) continue;\n        if (prev === val) continue;\n        grid[k] = val;\n        changed = true;\n        const liveTurf = isTurf && !dead[k];\n        if (this._inkMarkRow) { if (liveTurf) { if (i < dirtyMin) dirtyMin = i; if (i > dirtyMax) dirtyMax = i; dirtyCount++; } } else if (this._inkMark) this._inkMark(f, i, j);\n        if (liveTurf) {\n          claimed += cellA;\n          if (prev) counts[prev - 1]--;\n          counts[team]++;\n        }\n      }\n      if (dirtyCount && this._inkMarkRow) this._inkMarkRow(f, dirtyMin, dirtyMax, j, dirtyCount);\n"],
+];
+function replayRound2Paint(source, reverse = false) {
+  for(const [before,after] of round2PaintOwners) source=reverse
+    ? replaceOnce(source,after,before,'reverse Round-2 paint hotpath')
+    : replaceOnce(source,before,after,'Round-2 paint hotpath');
+  return source;
+}
+
 test('paint source adapter is isolated and fail-closed', () => {
   // Remaining-paint owns this intermediate. Later production owners alter
   // the terminal bytes; verify their exact ordered composition rather than
@@ -318,7 +330,13 @@ test('paint source adapter is isolated and fail-closed', () => {
   assert.notEqual(final,terminal,'reviewed final owner is distinct from the unchanged older chain');
   const contact = replayNativeContact(final);
   const stretch = replayPooledGrowthStretch(contact);
-  assert.equal(current,replayPaintRenderRecovery(stretch),'production composition includes native contact routing, pooled stretch and render-error recovery');
+  const legacyCurrent=replayPaintRenderRecovery(stretch);
+  assert.equal(current,replayRound2Paint(legacyCurrent),'production composition includes earlier paint owners plus exact Round-2 prepared-cell hoists');
+  assert.equal(replayRound2Paint(current,true),legacyCurrent,'Round-2 hoists reverse without changing any other paint bytes');
+  for(const [before,after] of round2PaintOwners){
+    assert.throws(()=>replayRound2Paint(legacyCurrent.replace(before,'')),/expected exactly one/);
+    assert.throws(()=>replayRound2Paint(current+after,true),/expected exactly one/);
+  }
   for(const [before,after] of paintRenderRecoveryOwners) {
     assert.throws(()=>replayPaintRenderRecovery(stretch.replace(before,'')),/expected exactly one/);
     assert.throws(()=>replayPaintRenderRecovery(current.replace(after,before),true),/expected exactly one/);
@@ -328,7 +346,7 @@ test('paint source adapter is isolated and fail-closed', () => {
     assert.throws(()=>replayPooledGrowthStretch(contact.replace(before,'')),/expected exactly one/);
     assert.throws(()=>replayPooledGrowthStretch(current+after,true),/expected exactly one/);
   }
-  let restored=replayNativeContact(replayPooledGrowthStretch(replayPaintRenderRecovery(current,true),true),true);
+  let restored=replayNativeContact(replayPooledGrowthStretch(replayPaintRenderRecovery(replayRound2Paint(current,true),true),true),true);
   for(const {before,after,label} of [...owners].reverse())restored=replaceOnce(restored,after,before,'reverse '+label);
   assert.equal(restored,terminal,'current paint source reverses to the complete independently composed older chain');
   for(const {before,after,label} of owners){

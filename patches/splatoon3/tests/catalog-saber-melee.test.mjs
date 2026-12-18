@@ -88,11 +88,13 @@ test('real deployed Splash Wall, Wave Breaker and Super Chump damage routes use 
  assert.equal(wall.spec.wallWidth,4.2);assert.equal(wall.spec.wallHeight,2.8);
  const wave={id:'waveBreaker',kind:'wave',owner,team:1,pos:new f.THREE.Vector3(2.15,.9,1),hp:480};
  const chump={id:'superChump',kind:'decoy',phase:'active',owner,team:1,pos:new f.THREE.Vector3(-1.95,.9,1),hp:600};
- system._s3SubObjects=[wall];system._s3AllSpecialObjects=[wave,chump];
+ const flightChump={...chump,phase:'flight',pos:chump.pos.clone()};
+ system._s3SubObjects=[wall];system._s3AllSpecialObjects=[wave,chump,flightChump];
  tick(a,true);tick(a,false,7);
  assert.ok(wall.hp<1150,'wall edge touches slash even though wall centre is outside broad query');
  assert.ok(wave.hp<480,'wave radius .72 touches slash at side');assert.ok(chump.hp<600,'decoy radius .48 touches slash at side');
- const after=[wall.hp,wave.hp,chump.hp];tick(a,false,5);assert.deepEqual([wall.hp,wave.hp,chump.hp],after);
+ assert.equal(flightChump.hp,600,'unlanded decoy at the same position is not a valid hit');
+ const after=[wall.hp,wave.hp,chump.hp,flightChump.hp];tick(a,false,5);assert.deepEqual([wall.hp,wave.hp,chump.hp,flightChump.hp],after);
 });
 
 test('all three vertical source compound boundaries are sampled every 0.1 unit against analytic primitive membership',()=>{

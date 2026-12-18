@@ -887,6 +887,7 @@ export class FX {
     this._dropColorStart = this.dCap; this._dropColorEnd = 0;
     this.dGeo.instanceCount = this.dN;
     markUpdated(this.dGeo, this.dN, color);
+    this.dMesh.visible = this.dN > 0;
   }
 
   // ------------------------------------------------------------------ sprites (puffs = alpha, glows = additive)
@@ -958,6 +959,7 @@ export class FX {
     }
     pool.geo.instanceCount = pool.n;
     markUpdated(pool.geo, pool.n);
+    pool.mesh.visible = pool.n > 0;
   }
 
   // ------------------------------------------------------------------ rings (+ immediate-mode marks appended each frame)
@@ -1041,6 +1043,7 @@ export class FX {
     M.n = 0;
     R.geo.instanceCount = n;
     markUpdated(R.geo, n);
+    R.mesh.visible = n > 0;
   }
 
   // ------------------------------------------------------------------ shells
@@ -1097,6 +1100,7 @@ export class FX {
     }
     S.geo.instanceCount = S.n;
     markUpdated(S.geo, S.n);
+    S.mesh.visible = S.n > 0;
   }
 
   // ------------------------------------------------------------------ beams (+ immediate pillars)
@@ -1163,6 +1167,7 @@ export class FX {
     Pl.n = 0;
     B.geo.instanceCount = n;
     markUpdated(B.geo, n);
+    B.mesh.visible = n > 0;
   }
 
   // ------------------------------------------------------------------ motes (GPU)

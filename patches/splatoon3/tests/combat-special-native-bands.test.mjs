@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {fixture} from './source-fixture.mjs';
 const f=await fixture({fullRuntime:true,productionComposition:true,realProjectiles:true,extraExports:`
  export {objectDamageScale} from './patches/splatoon3/runtime/sub-resistance.mjs';
- export {bigBubblerDomes} from './patches/splatoon3/runtime/kit-big-bubbler.mjs';
+ export {bigBubblerDomes, tickBigBubblers} from './patches/splatoon3/runtime/kit-big-bubbler.mjs';
 `});
 const near=(got,want,label)=>assert.ok(Math.abs(got-want)<1e-8,`${label}: ${got} != ${want}`);
 function world(id,ap=0){
@@ -63,13 +63,20 @@ test('real Inkjet terrain contact cannot damage a distant visible opponent',()=>
  near(victim.hp,1000,'distant opponent remains untouched');
 });
 test('a native Inkjet outer blast spends the fixed 30 band at a real Bubbler interception',()=>{
- const {G,a,victim,p}=world('inkjet'),owner=f.make();owner.team=1;owner.pos.set(9.4,0,0);
+ const {G,a,victim,p}=world('inkjet'),owner=f.make();owner.team=1;owner.pos.set(11,0,0);
  owner.weapon={...owner.weapon,special:'bubbler',specialCost:100};owner.special=100;owner.aimYaw=0;owner._startSpecial();
- for(let i=0;i<15;i++){G.time+=1/60;G.projectiles.update(1/60);}
- const dome=f.bigBubblerDomes().find(d=>d.owner===owner);assert.ok(dome&&dome.ignited);victim.pos.set(4.5,0,0);
+ const dome=f.bigBubblerDomes().find(d=>d.owner===owner);assert.ok(dome);victim.pos.set(4.5,0,0);
  const at=new f.THREE.Vector3(0,.7,0),end=victim.pos.clone();end.y+=.7;
- const candidate=G.projectiles.kitBarrierCandidate({owner:a,team:0,size:0,damage:0},at,end);
- assert.ok(candidate&&candidate.distance>2.55&&candidate.distance<5,'actual shell entry is in the outer blast band');
+ const probe={owner:a,team:0,size:0,damage:0};
+ assert.equal(G.projectiles.kitBarrierCandidate(probe,at,end),null,'pre-ignition device does not block this ray');
+ // Grow the canopy through the native 45-frame deployment, not by mutating
+ // collision size/ignition. The line through the dome enters near 3.5 m.
+ for(let i=0;i<45;i++)f.tickBigBubblers(1/60);
+ assert.equal(dome.ignited,true);
+ assert.equal(G.projectiles.kitBarrierCandidate(probe,at,end.clone().setX(2.55)),null,'the inner blast segment cannot reach this shell');
+ const candidate=G.projectiles.kitBarrierCandidate(probe,at,end);
+ assert.equal(candidate?.target,'canopy','the real barrier shell, not its emitter, owns this ray');
+ assert.ok(candidate.distance>2.55&&candidate.distance<5,`actual shell entry is in the outer blast band: ${candidate.distance}`);
  const hp=dome.hp,requests=[],base=G.projectiles.kitBarrierCandidate;
  G.projectiles.kitBarrierCandidate=function(probe,...args){if(probe.damage>0)requests.push(probe.damage);return base.call(this,probe,...args);};
  try{G.projectiles._blastBurst(p,at,null);}finally{G.projectiles.kitBarrierCandidate=base;}

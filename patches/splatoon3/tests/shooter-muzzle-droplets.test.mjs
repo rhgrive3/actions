@@ -1,3 +1,4 @@
+import {visibleBlobCount} from './visible-projectile-blobs.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture} from './source-fixture.mjs';
@@ -60,7 +61,7 @@ test('live legacy Splatling firing receives three additional cosmetic droplets w
  p.age=1/60;f.G.time=1/60;sys._draw();
  assert.equal(sys.shooterMuzzleDroplets.drawn,C.drops);
  assert.equal(sys.shooterMuzzleDroplets.pool[0].family,'splatling');
- assert.ok(sys.blobs.count>=1+C.drops,'independent Splatling body and 3D muzzle beads');
+ assert.ok(visibleBlobCount(sys)>=1+C.drops,'independent Splatling body and 3D muzzle beads');
  assert.equal(gameplay(p),JSON.stringify(JSON.parse(original).map((v,i)=>i===5?1/60:v)));
 });
 

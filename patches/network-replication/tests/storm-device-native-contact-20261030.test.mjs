@@ -176,6 +176,8 @@ test('Storm: a live cloud retains its paid birth across real owner respawn and s
  const x=await setup(t,{respawnFrame:91});assert.equal(x.respawnLife,1);
  const sourceOld=x.claims.filter(row=>row[4]===0).map(row=>row.at(-2));
  const sourceNew=x.claims.filter(row=>row[4]===1).map(row=>row.at(-2));
+ // Startup now delays canister birth and contact by 12 ticks; the paid
+ // cloud still crosses the same real owner-life boundary at frame 91.
  assert.deepEqual(sourceOld,Array.from({length:67},(_,i)=>24+i));
  assert.deepEqual(sourceNew,Array.from({length:99},(_,i)=>91+i),'the actual old cloud produces every new-life contact');
  const playback=[],play=x.remote.nm._play;

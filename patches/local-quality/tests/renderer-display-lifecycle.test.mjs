@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { parse } from '../../loading-cache/vendor/acorn.mjs';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+import { battleVerticalFov, resizeBattleCamera } from '../../splatoon3/runtime/battle-framing.mjs';
 
 const path = process.env.INKWAVE_RENDERER_TEST_SOURCE || new URL('../../../inkwave-public/src/core/renderer.js', import.meta.url);
 const source = adaptBuildSource('src/core/renderer.js', fs.readFileSync(path, 'utf8'));
@@ -29,10 +30,12 @@ function methods(globals = {}) {
     [node.key.name, vm.runInContext('(function' + source.slice(node.value.start, node.value.end) + ')', context)]));
 }
 
-function fixture({ touch = false, ios = false, qualityRatio = 2, scale = 1, ratio = 1 } = {}) {
+function fixture({ touch = false, ios = false, qualityRatio = 2, scale = 1, ratio = 1, gameCam } = {}) {
   const window = { innerWidth: 801, innerHeight: 601, devicePixelRatio: ratio };
   const sizes = [], ratios = [], texels = [], projections = [];
-  const prototype = methods({ window, resizeBattleCamera: (...args) => projections.push(args) });
+  const prototype = methods({ window, G: { rig: { gameCam } }, resizeBattleCamera(...args) {
+    projections.push(args); resizeBattleCamera(...args);
+  } });
   const owner = Object.assign(Object.create(prototype), {
     _w: window.innerWidth, _h: window.innerHeight, _dpr: ratio,
     mobile: { touch, ios }, q: { pixelRatio: qualityRatio }, dynScale: scale,
@@ -71,6 +74,28 @@ test('density transitions retain quality, mobile and dynamic resolution caps', (
     assert.equal(f.owner.dynScale, options.scale);
     assert.deepEqual(f.texels.at(-1), [1 / Math.floor(801 * expected), 1 / Math.floor(601 * expected)]);
   }
+});
+
+test('a simultaneous viewport and resolution-scale change refreshes both battle projections once', () => {
+  const gameCam = { aspect: 801 / 601, fov: 60, userData: {
+    s3BattleFrame: true, s3ReferenceVerticalFov: 60,
+  }, updates: 0, updateProjectionMatrix() { this.updates++; } };
+  const f = fixture({ touch: true, gameCam });
+  const camera = f.owner.camera;
+  Object.assign(camera, { aspect: 801 / 601, fov: 55, userData: {
+    s3BattleFrame: true, s3ReferenceVerticalFov: 55,
+  }, updates: 0, updateProjectionMatrix() { this.updates++; } });
+  const aspect = 601 / 801;
+  f.window.innerWidth = 601;
+  f.window.innerHeight = 801;
+  f.owner.setDynamicScale(.75);
+  assert.deepEqual(f.projections, [[camera, aspect], [gameCam, aspect]]);
+  assert.deepEqual([camera.aspect, gameCam.aspect], [aspect, aspect]);
+  assert.deepEqual([camera.fov, gameCam.fov], [battleVerticalFov(55, aspect), battleVerticalFov(60, aspect)]);
+  assert.deepEqual([camera.updates, gameCam.updates], [1, 1]);
+  f.owner.resize(); // next render sees the size already published
+  f.owner.setDynamicScale(.6); // density only: no projection changes
+  assert.deepEqual([camera.updates, gameCam.updates], [1, 1]);
 });
 
 test('FXAA samples the integer GL texture dimensions at fractional resolution', () => {

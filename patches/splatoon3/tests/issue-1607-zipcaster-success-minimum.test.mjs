@@ -7,12 +7,14 @@ import {fixture} from './source-fixture.mjs';
 // The pinned 11.3.0 SuperHook table still contains ShotFailedIntervalFrm=20;
 // its internal phase meaning is not decoded here. These regressions enforce
 // the independently reported successful minimum without shortening misses,
-// pulling faster or replacing the separate source-backed 12F arrival wait.
+// pulling faster or replacing the separate 15F arrival wait. The normal wait
+// outlasts the 20F gate, so use a real legal wall jump to exercise the gate
+// independently, and retain a no-jump control below.
 let fixturePromise;
 const world=()=>fixturePromise??=fixture({fullRuntime:true,productionComposition:true,realProjectiles:true,
   extraExports:"export {replaySpecial} from './patches/splatoon3/runtime/all-specials.mjs';"});
 
-function trace(f,{distance=.2,retry=20,hz=60,holdAcrossGate=false,events=null,fuel=null}={}){
+function trace(f,{distance=.2,retry=20,hz=60,holdAcrossGate=false,events=null,fuel=null,wallJump=false}={}){
   const {G}=f;G.actors.length=0;G.time=0;G.projectiles.clear();
   G.level=new f.Level({bounds:{minX:-60,maxX:60,minZ:-60,maxZ:60},
     spawnPads:[[-50,0,-50],[50,0,50]],spawnBarrier:0,half:[],single:[
@@ -27,7 +29,8 @@ function trace(f,{distance=.2,retry=20,hz=60,holdAcrossGate=false,events=null,fu
   try{
   for(let frame=0;frame<hz;frame++)clock.advance(1/hz,dt=>{
     a.aimPitch=0;a.aimPoint.set(a.pos.x,a.pos.y+1.05,20);
-    a.intent.sub=tick===0||(holdAcrossGate?tick>=retry&&tick<retry+5||tick===retry+8:tick===retry);
+    a.intent.sub=tick===0||(holdAcrossGate?tick>=retry&&tick<24||tick===25:tick===retry);
+    a.intent.jump=wallJump&&state.phase==='hookWait'&&state.hookWait===0;
     const fuel=state.inkFuel;G.time+=dt;a.update(dt);
     rows.push({tick,phase:state.phase,fuel:state.inkFuel,spent:fuel-state.inkFuel,
       next:state.nextHookAt??null,zips:state.zips,failed:state.failedHooks??0,
@@ -38,57 +41,62 @@ function trace(f,{distance=.2,retry=20,hz=60,holdAcrossGate=false,events=null,fu
   }finally{off();}
 }
 
-test('#1607 successful near-wall hooks enforce >=22F 6F hookStartup + 15F hookWait cycle and accept fresh ready inputs at every fixed render cadence',async()=>{
+test('#1607 successful near-wall hooks cannot repeat at 19F, and accept fresh 20F/21F inputs at every fixed render cadence',async()=>{
   const f=await world(),proof=[];
-  for(const distance of [.01,.2,1,2]){
-    const firstReady=trace(f,{distance,retry:59,hz:60}).findIndex((r,t)=>t>0&&r.phase==='ready');
-    assert.ok(firstReady>=22,`${distance}WU minimum repeat cycle >= 22F (got ${firstReady}F)`);
-    for(const retry of [19,firstReady-1,firstReady,firstReady+1]){
-      let baseline;
-      for(const hz of [20,30,60,120]){
-        const rows=trace(f,{distance,retry,hz});
-        assert.equal(rows[0].phase,'hookStartup');assert.equal(rows[0].failed,0);
-        if(retry<firstReady){
-          const ready=rows.findIndex((r,t)=>t>0&&r.phase==='ready');
-          assert.ok(ready>=22,'near-wall 6F hookStartup + flight/pull + 15F arrival wait takes >= 22F');
-          assert.notEqual(rows[retry].phase,'hookStartup',`${distance}WU at ${retry}F`);
-          assert.ok(Math.abs(rows[retry].spent-.25)<1e-8,'denied repeat pays only passive tank drain');
-        }else{
-          assert.equal(rows[retry].phase,'hookStartup',`${distance}WU at ${retry}F`);
-          assert.ok(rows[retry].spent>2.5,'accepted repeat pays its independent hook cost exactly once');
-        }
-        assert.equal(rows[retry].failed,0,'denied successful-repeat input is not a failed hook');
-        if(baseline)assert.deepEqual(rows,baseline,'same input schedule produces the same60Hz trajectory');else baseline=rows;
-        proof.push({distance,retry,hz,firstReady,accepted:rows[retry].phase==='hookStartup'});
-      }
+  for(const distance of [.01,.2,1,2])for(const retry of [19,20,21]){
+    let baseline;
+    for(const hz of [20,30,60,120]){
+      const rows=trace(f,{distance,retry,hz,wallJump:true});
+      assert.equal(rows[0].phase,'hookStartup');assert.equal(rows[0].failed,0);
+      assert.ok(rows.slice(0,6).every(r=>r.phase==='hookStartup'),'first hook observes all 6F of startup');
+      assert.equal(rows[6].phase,'hookFlight');
+      assert.ok(Math.abs(rows[0].next-21/60)<1e-8,'20F minimum begins at the first input tick');
+      const ready=rows.findIndex((r,t)=>t>0&&r.phase==='ready');
+      assert.ok(ready>6&&ready<19,'legal wall jump gets the actor ready before the minimum gate');
+      assert.equal(rows[retry].phase,retry<20?'ready':'hookStartup',`${distance}WU at ${retry}F`);
+      assert.equal(rows[retry].failed,0,'denied successful-repeat input is not a failed hook');
+      if(retry<20)assert.ok(Math.abs(rows[retry].spent-.25)<1e-8,'denied repeat pays only passive tank drain');
+      else assert.ok(rows[retry].spent>2.5,'accepted repeat pays its independent hook cost exactly once');
+      if(baseline)assert.deepEqual(rows,baseline,'same input schedule produces the same60Hz trajectory');else baseline=rows;
+      proof.push({distance,retry,hz,ready,accepted:rows[retry].phase==='hookStartup'});
     }
   }
   console.log(JSON.stringify({successfulHookMinimum:proof}));
 });
 
-test('held input during recovery fires once when the >=22F cycle completes',async()=>{
+test('held input during recovery fires once when the 20F gate opens',async()=>{
   const f=await world();
   for(const hz of [20,30,60,120]){
-    const rows=trace(f,{retry:23,hz,holdAcrossGate:true});
-    assert.equal(rows[23].phase,'hookWait','6F hookStartup + 15F arrival wait is preserved');
-    assert.equal(rows[24].phase,'hookStartup','held input is accepted as soon as 15F arrival wait finishes');
-    assert.equal(rows[24].failed,0);
-    assert.notEqual(rows[31].phase,'hookStartup','release/repress cannot skip active recovery');
+    const rows=trace(f,{retry:19,hz,holdAcrossGate:true,wallJump:true});
+    assert.equal(rows[19].phase,'ready','the minimum interval is preserved');
+    assert.equal(rows[20].phase,'hookStartup','held input is accepted when the gate opens');
+    assert.equal(rows[20].failed,0);
+    assert.ok(Math.abs(rows[25].spent-.25)<1e-8,'release/repress does not pay another hook debit');
+    assert.equal(rows[25].next,rows[20].next,'release/repress cannot reset the active retry timer');
+    assert.equal(rows[25].phase,'hookStartup','release/repress cannot skip the 6F startup');
+    assert.equal(rows[26].phase,'hookFlight');
   }
 });
 
-test('#1607 long hooks keep their complete flight/pull and 15F arrival recovery beyond the >=22F minimum',async()=>{
-  const f=await world(),rows=trace(f,{distance:8,retry:25});
-  assert.notEqual(rows[25].phase,'hookStartup','minimum timer never skips an active pull/recovery');
-  assert.notEqual(rows[25].phase,'ready','long hook still owns the actor after 25F');
-  assert.equal(rows[25].failed,0);
-  const ready=rows.findIndex((r,t)=>t>0&&r.phase==='ready');assert.ok(ready>25);
-  assert.ok(rows[ready].wait>=15/60-1e-8,'source-backed 15F arrival wait retained');
+test('#1607 natural near and long hooks keep their full pull and 15F arrival wait beyond the 20F minimum',async()=>{
+  const f=await world();
+  for(const distance of [.2,8]){
+    const events=[],rows=trace(f,{distance,retry:20,events});
+    assert.ok(rows.some(r=>r.phase==='hookFlight')&&rows.some(r=>r.phase==='zip'),'normal flight and pull occur');
+    assert.equal(rows[20].phase,distance<1?'hookWait':'zip','20F input cannot interrupt landing wait or a long pull');
+    assert.equal(rows[20].failed,0);
+    assert.ok(Math.abs(rows[20].spent-.25)<1e-8,'early tap pays only the passive drain');
+    assert.deepEqual(events.filter(e=>e.action==='zip').map(e=>e.tick),[0],'the early tap never schedules a follow-up hook');
+    const arrival=rows.findIndex(r=>r.phase==='hookWait');
+    assert.ok(arrival>6,'hook arrives after startup and pull');
+    assert.ok(rows.slice(arrival,arrival+15).every(r=>r.phase==='hookWait'),'full 15F arrival wait');
+    assert.equal(rows[arrival+15].phase,'ready','arrival wait ends at exactly 15F');
+  }
 });
 
 test('#1607 accepted repeat events retain their network shape and replay grants no remote hook/ink/damage authority',async()=>{
-  const f=await world(),events=[];trace(f,{retry:25,events});
-  const hooks=events.filter(e=>e.action==='zip');assert.deepEqual(hooks.map(e=>e.tick),[0,25]);
+  const f=await world(),events=[];trace(f,{retry:20,events,wallJump:true});
+  const hooks=events.filter(e=>e.action==='zip');assert.deepEqual(hooks.map(e=>e.tick),[0,20]);
   const remote=f.make('shooter');remote.remote=true;remote.team=1;
   const before={pos:remote.pos.toArray(),ink:remote.ink,hp:remote.hp,special:remote.special};
   for(const e of hooks){
@@ -105,7 +113,7 @@ test('#1607 accepted repeat events retain their network shape and replay grants 
 });
 
 test('#1607 last low-ink hook still completes and returns before any further admission',async()=>{
-  const f=await world(),events=[],rows=trace(f,{retry:25,fuel:2.6,events});
+  const f=await world(),events=[],rows=trace(f,{retry:20,fuel:2.6,events});
   assert.equal(rows[0].phase,'hookStartup');assert.equal(rows[0].fuel,0,'last hook consumes the remaining special reserve');
   assert.ok(rows.some(r=>r.zips===1),'actual impact completes before recall');
   assert.ok(rows.some(r=>r.active===null),'empty reserve returns after the admitted hook');

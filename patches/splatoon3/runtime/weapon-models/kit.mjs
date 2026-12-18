@@ -316,6 +316,8 @@ export function attachWeaponGlass(d, off) {
   // Keep normal transparent distance sorting. It must not cast an opaque shadow
   // or write depth in front of its own ink/barrels or other actors.
   glass.castShadow = false; glass.receiveShadow = false;
+  if (!off.userData) off.userData = {};
+  off.userData.iwWeaponGlass = glass;
   off.add(glass);
   return glass;
 }

@@ -44,10 +44,23 @@ test('adapter composition: adaptBuildSource("src/game/actor.js", raw) stays 100%
   assert.ok(adapted.includes('squidSpawn'), 'canSuperJump squidSpawn guard preserved in adapted source');
 });
 
-test('B2-P0-1: Crab Tank enters 25F finish phase, detaches ball immediately, and ejects pilot when 500 HP armor breaks (exact, overflow, lethal, activeStep)', () => {
+test('B2-P0-1: Crab Tank retracts at 500 HP armor break, recovers for 25F, and clears on lethal overflow', () => {
   const match = makeWorld(f);
 
-  // Case A: Exact 500 damage while rolling in ball mode enters 25F finish phase, releases ball mesh immediately, and ends after 25F.
+  const finishRecovery = (pilot) => {
+    assert.equal(pilot.specialActive?.phase, 'finish', 'break immediately prevents further Crab attacks');
+    assert.equal(pilot._s3AllSpecialState?.armorHP, 0, 'no armor remains in recovery');
+    const count = f.G.projectiles.list.length;
+    pilot.intent.fire = true; pilot.intent.sub = true; pilot.intent.squid = false;
+    for(let i=0;i<24;i++)pilot._updateSpecial(1 / 60);
+    assert.equal(pilot.specialActive?.phase, 'finish', 'pilot is still recovering after 24F');
+    assert.equal(f.G.projectiles.list.length, count, 'fire and cannon remain disabled in recovery');
+    pilot._updateSpecial(1 / 60);
+    assert.equal(pilot.specialActive, null, 'recovery ends at the 25F boundary');
+    assert.equal(pilot._s3AllSpecialState, null);
+  };
+
+  // Case A: Exact 500 damage retracts the ball without hurting the pilot.
   {
     const pilot = f.make();
     const enemy = f.make();
@@ -65,21 +78,14 @@ test('B2-P0-1: Crab Tank enters 25F finish phase, detaches ball immediately, and
     assert.ok(ballMesh && ballMesh.parent === f.G.scene);
 
     pilot.damage(500, enemy, 'shot');
-    assert.equal(pilot.specialActive?.phase, 'finish', 'exact 500 damage enters Crab Tank 25F finish phase');
-    assert.equal(pilot._s3AllSpecialState?.phase, 'finish', 'Crab Tank state enters finish phase');
-    assert.equal(pilot._s3AllSpecialState?.finishReason, 'armorBreak');
-    assert.equal(ballMesh.parent, null, 'Crab Tank ball mesh detached from scene immediately');
-    assert.equal(state.ballMesh, null, 'Crab Tank state releases ball mesh immediately');
+    assert.equal(ballMesh.parent, null, 'Crab Tank ball mesh detached from scene');
+    assert.equal(state.ballMesh, null, 'Crab Tank state releases ball mesh');
     assert.equal(pilot.hp, 100, 'exact 500 armor break deals 0 overflow to pilot');
     assert.equal(pilot.alive, true, 'pilot survives exact armor break');
-    for (let i = 0; i < 24; i++) pilot._updateSpecial(1 / 60);
-    assert.equal(pilot.specialActive?.phase, 'finish', 'Crab Tank remains in finish phase before 25F');
-    pilot._updateSpecial(1 / 60);
-    assert.equal(pilot.specialActive, null, 'Crab Tank ends after 25F finish phase');
-    assert.equal(pilot._s3AllSpecialState, null, 'Crab Tank special state cleared after 25F finish');
+    finishRecovery(pilot);
   }
 
-  // Case B: Non-lethal overflow (480 + 60 = 540) applies 40 overflow damage to pilot, enters 25F finish, and ends after 25F.
+  // Case B: Non-lethal overflow (480 + 60 = 540) applies 40 overflow damage to pilot and ends Crab Tank.
   {
     const pilot = f.make();
     const enemy = f.make();
@@ -96,16 +102,12 @@ test('B2-P0-1: Crab Tank enters 25F finish phase, detaches ball immediately, and
     assert.equal(pilot.hp, 100);
 
     pilot.damage(60, enemy, 'shot');
-    assert.equal(pilot.specialActive?.phase, 'finish', 'overflow break enters Crab Tank 25F finish phase');
-    assert.equal(pilot._s3AllSpecialState?.phase, 'finish');
     assert.equal(pilot.hp, 60, '40 overflow damage applied to pilot');
     assert.equal(pilot.alive, true);
-    for (let i = 0; i < 25; i++) pilot._updateSpecial(1 / 60);
-    assert.equal(pilot.specialActive, null, 'Crab Tank ends after 25F finish phase');
-    assert.equal(pilot._s3AllSpecialState, null);
+    finishRecovery(pilot);
   }
 
-  // Case C: Lethal overflow (700) records lethal HP, enters finish phase immediately, and splats cleanly on next frame (1F lethal delay).
+  // Case C: Lethal overflow interrupts recovery when the pilot splats.
   {
     const pilot = f.make();
     const enemy = f.make();
@@ -118,13 +120,14 @@ test('B2-P0-1: Crab Tank enters 25F finish phase, detaches ball immediately, and
 
     pilot.damage(700, enemy, 'shot');
     assert.ok(pilot.hp <= 0, 'lethal overflow reduces pilot hp <= 0');
-    assert.equal(pilot.specialActive?.phase, 'finish', 'Crab Tank enters finish phase on lethal armor break');
+    assert.equal(pilot.specialActive?.phase, 'finish', 'lethal break suppresses further attacks before the delayed splat');
     f.tick(pilot, 2);
     assert.equal(pilot.alive, false, 'pilot splats cleanly after 1F lethal delay');
     assert.equal(pilot.specialActive, null);
+    assert.equal(pilot._s3AllSpecialState, null);
   }
 
-  // Case D: activeStep guard enters 25F finish phase and detaches ball immediately if armorHP is already <= 0.
+  // Case D: The activeStep guard also retracts the ball and starts recovery.
   {
     const pilot = f.make();
     pilot.weapon = {...pilot.weapon, special: 'crabTank', specialCost: 100};
@@ -136,11 +139,8 @@ test('B2-P0-1: Crab Tank enters 25F finish phase, detaches ball immediately, and
     const ballMesh = pilot._s3AllSpecialState.ballMesh;
     pilot._s3AllSpecialState.armorHP = 0;
     pilot._updateSpecial(1 / 60);
-    assert.equal(pilot.specialActive?.phase, 'finish', 'activeStep enters finish phase when armorHP <= 0');
     assert.equal(ballMesh.parent, null);
-    for (let i = 0; i < 25; i++) pilot._updateSpecial(1 / 60);
-    assert.equal(pilot.specialActive, null, 'Crab Tank ends after 25F finish phase');
-    assert.equal(pilot._s3AllSpecialState, null);
+    finishRecovery(pilot);
   }
 
   match.dispose();

@@ -557,8 +557,8 @@ class Director {
     if (h.ticks.style.display !== ringVis) h.ticks.style.display = ringVis;
     h.inner.setAttribute('transform', `rotate(${(k * 40) % 360} ${cx} ${cy})`);
     // Wall-through 〔 〕 brackets on opposing enemies outside the lock circle (retail S3).
-    const outCount = launching ? 0 : outside.length, outsideBrackets = h.outsideBrackets || (h.outsideBrackets = []);
-    for (let i = 0; i < Math.max(outCount, outsideBrackets.length); i++) {
+    const outCount = launching ? 0 : outside.length;
+    for (let i = 0; i < Math.max(outCount, h.outsideBrackets.length); i++) {
       let ob = h.outsideBrackets[i];
       if (!ob && i < outCount) {
         ob = h.outsideBrackets[i] = globalThis.document.createElementNS(NS, 'path');
@@ -568,7 +568,11 @@ class Director {
       if (i >= outCount) { if (ob.style.display !== 'none') ob.style.display = 'none'; continue; }
       if (ob.style.display !== '') ob.style.display = '';
       const [, nx, ny] = outside[i], x = cr.left - lr.left + (nx * 0.5 + 0.5) * cr.width, y = cr.top - lr.top + (0.5 - ny * 0.5) * cr.height;
-      ob.setAttribute('d', `M${x - 10} ${y - 12}L${x - 15} ${y - 7}L${x - 15} ${y + 7}L${x - 10} ${y + 12}M${x + 10} ${y - 12}L${x + 15} ${y - 7}L${x + 15} ${y + 7}L${x + 10} ${y + 12}`);
+      if (ob._lastX !== x || ob._lastY !== y) {
+        ob._lastX = x; ob._lastY = y;
+        const d = `M${x - 10} ${y - 12}L${x - 15} ${y - 7}L${x - 15} ${y + 7}L${x - 10} ${y + 12}M${x + 10} ${y - 12}L${x + 15} ${y - 7}L${x + 15} ${y + 7}L${x + 10} ${y + 12}`;
+        if (ob._lastD !== d) { ob._lastD = d; ob.setAttribute('d', d); }
+      }
     }
     // A single lock HUD update uses the same bracket phase for every target.
     const bracketRadius = inside.length ? 16 + 3 * Math.sin(k * 10) : 0;

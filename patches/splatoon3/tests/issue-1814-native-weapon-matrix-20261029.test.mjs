@@ -23,7 +23,7 @@ const shredderRate=reference.rows.ObjectEffect_Up[0];
 const names=['Carbon Roller','Dynamo Roller','Flingza Roller','Big Swig Roller',
  'Inkbrush','Octobrush','Painbrush','Tri-Slosher','Sloshing Machine','Explosher','Dread Wringer'];
 const source=name=>{const r=MAIN_WEAPON_CATALOG.records.find(x=>x.names.en===name);assert.ok(r,name);return r;};
-function fireAndContact(f,{name,hz=60,pitch=0,ink=100,gear=false,unit=0,vertical=false,targetKind='splashWall',ghost=false,miss=false,ally=false,targetHp=10000,edge=null}){
+function fireAndContact(f,{name,hz=60,pitch=0,ink=100,gear=false,unit=0,vertical=false,targetKind='splashWall',ghost=false,miss=false,ally=false,targetHp=10000,edge=null,airborneChump=false}){
  const {G,THREE}=f,system=G.projectiles;system.clear();G.actors.length=0;G.time=0;f.setRandom(()=>.5);
  G.level=new f.Level({bounds:{minX:-50,maxX:50,minZ:-50,maxZ:50},spawnPads:[[-40,0,-40],[40,0,40]],spawnBarrier:0,half:[],single:[{kind:'box',min:[-50,-1,-50],max:[50,0,50]}]});G.physics=new f.Physics(G.level);
  const r=source(name),owner=f.make(r.id),clock=new f.FixedClock();
@@ -33,6 +33,18 @@ function fireAndContact(f,{name,hz=60,pitch=0,ink=100,gear=false,unit=0,vertical
   readySpecialEvidence(defender,{placeAtFixtureOrigin:true});useSpecialEvidence(f,defender);
   specialTarget=system._s3AllSpecialObjects.find(o=>o.owner===defender&&o.kind===(targetKind==='waveBreaker'?'wave':'decoy'));
   assert.ok(specialTarget,`${targetKind}: actual native special object`);
+  if(targetKind==='superChump'){
+   assert.equal(specialTarget.phase,'flight','native launch begins with an airborne decoy');
+   if(!airborneChump){
+    // Damage admission begins on actual landing, not on launcher release.
+    const deadline=Math.ceil((specialTarget.flight+(specialTarget.launchDelay||0))/DT)+2;
+    for(let step=0;step<deadline&&specialTarget.phase==='flight'&&!specialTarget.dead;step++){
+     G.time+=DT;system.update(DT);
+    }
+    assert.equal(specialTarget.dead,false);
+    assert.equal(specialTarget.phase,'active','native device update landed the decoy');
+   }
+  }
   // Keep every actual activation object owned by the production cleanup; only
   // move other decoys away from this single-target contact probe.
   for(const other of system._s3AllSpecialObjects)if(other!==specialTarget)other.pos.set(1000,1000,1000);
@@ -93,7 +105,7 @@ function fireAndContact(f,{name,hz=60,pitch=0,ink=100,gear=false,unit=0,vertical
   const returned=specialTarget?null:system.throwBomb(defender), target=specialTarget||(targetKind==='sprinkler'?system.bombs.at(-1):returned);
   assert.ok(target,`actual deployed ${targetKind} object`);
   if(targetKind==='sprinkler'){target.s3Mode='sprinkling';target.s3DeviceHP=targetHp;}
-  else if(specialTarget){target.hp=targetHp;if(targetKind==='superChump')target.phase='active';}
+  else if(specialTarget){target.hp=targetHp;}
   else{target.phase=targetKind==='torpedo'?'chase':'deployed';target.chasedTarget=targetKind==='torpedo';target.hp=targetHp;}
   target.vel?.set(0,0,0);
   const at=p.pos.clone().addScaledVector(p.vel,DT/2);
@@ -112,9 +124,9 @@ function fireAndContact(f,{name,hz=60,pitch=0,ink=100,gear=false,unit=0,vertical
   const sourceUnit={paintOnly:p.catalog.descriptor.packet.PaintOnly??null,unitDamageRate:p.catalog.descriptor.packet.UnitDamageRate??null};
   const geometricHit=unit!==0&&targetKind==='splashWall'?find.call(system,p)?.object===target:null;
   const result={birth,sourceUnit,geometricHit,loss:before-hp(),rate,damage:p.damage,candidates,ended,position:Array.from(p.pos.toArray()),targetHp:hp(),dead:!!(target.dead||target.s3Destroyed)};
-  if(!ghost&&!miss&&Object.hasOwn(columns,targetKind)&&unit===0&&!ally&&(edge===null||edge<0)){
+  if(!ghost&&!miss&&!airborneChump&&Object.hasOwn(columns,targetKind)&&unit===0&&!ally&&(edge===null||edge<0)){
    assert.ok(Number.isFinite(rate)&&rate>0,`${name}: pinned source row ${sourceRow}`);
-   assert.ok(candidates>0,`${name}: real defense candidate`);assert.equal(ended,true,`${name}: round stops on wall`);
+   assert.ok(candidates>0,`${name} ${targetKind} ${target.phase}: real defense candidate`);assert.equal(ended,true,`${name}: round stops on wall`);
    assert.ok(Number.isFinite(result.damage)&&result.damage>0,`${name}: actual direct damage`);
    assert.ok(Math.abs(result.loss-result.damage*rate)<1e-8,`${name}: real contact applies source row and gear exactly once`);
   }
@@ -172,14 +184,23 @@ test('real admitted hit retires an exhausted wall',async()=>{
 });
 
 test('all eleven admitted main owners use the pinned rows against real deployed devices',async()=>{
- const f=await fixture({fullRuntime:true,productionComposition:true,realProjectiles:true});let contacts=0;
+ const f=await fixture({fullRuntime:true,productionComposition:true,realProjectiles:true});let contacts=0;const landedCarbon=[];
  for(const targetKind of ['sprinkler','beakon','torpedo','waveBreaker','superChump'])for(const name of names){
   const bare=fireAndContact(f,{name,targetKind}),wear=fireAndContact(f,{name,targetKind,gear:true});
   assert.deepEqual(wear.birth,bare.birth,`${name} ${targetKind}: gear preserves birth`);
   assert.ok(Math.abs(wear.loss-bare.loss*reference.rows.ObjectEffect_Up[columns[targetKind]])<1e-8,`${name} ${targetKind}: target-specific gear once`);
+  if(targetKind==="superChump"&&name==="Carbon Roller")landedCarbon.push(bare,wear);
   contacts+=2;
  }
  assert.equal(contacts,110);
+ for(const gear of [false,true]){
+  // Same ordinary shot and point-blank geometry; the pre-landing phase alone
+  // makes the decoy ineligible for contact or damage.
+  const airborne=fireAndContact(f,{name:'Carbon Roller',targetKind:'superChump',gear,airborneChump:true});
+  assert.deepEqual(airborne.birth,landedCarbon[+gear].birth,'airborne control fired the identical native launch');
+  assert.notDeepEqual(airborne.position,airborne.birth.pos,'ungated round actually advanced');
+  assert.equal(airborne.candidates,0);assert.equal(airborne.loss,0);assert.equal(airborne.ended,false);
+ }
 });
 
 

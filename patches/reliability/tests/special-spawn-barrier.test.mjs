@@ -20,16 +20,25 @@ async function rig(layout, {id='slam',extra=.05,barrier=true,angle=0}={}) {
  a._resolve=f.Actor.prototype._resolve;
  let clamps=0;const clamp=f.Actor.prototype._spawnBarrier;
  a._spawnBarrier=function(){clamps++;if(barrier)return clamp.call(this);};
- const paint=[],hits=[],impacts=[];
+ const paint=[],hits=[],impacts=[],stormThrows=[];
  f.G.paint.splat=(p,r)=>{paint.push({p:p.clone(),r});return 0;};
  f.G.projectiles.applyHit=(owner,victim,damage,cause)=>hits.push({origin:owner.pos.clone(),victim,damage,cause});
- Object.assign(f.G.projectiles,{throwStorm(){},list:[],bombs:[],clouds:[],beams:[],sights:new Map()});f.G.actors=[a];f.on('special:slam',e=>impacts.push(e.pos.clone()));
+ Object.assign(f.G.projectiles,{throwStorm(owner){stormThrows.push(owner);},list:[],bombs:[],clouds:[],beams:[],sights:new Map()});f.G.actors=[a];f.on('special:slam',e=>impacts.push(e.pos.clone()));
  const distance=()=>Math.hypot(a.pos.x-pad.x,a.pos.z-pad.z);
  function tick(){f.G.time+=STEP;a.update(STEP);}
- return {...f,a,pad,R,edge:R+f.PLAYER.radius+.02,paint,hits,impacts,distance,tick,clamps:()=>clamps};
+ return {...f,a,pad,R,edge:R+f.PLAYER.radius+.02,paint,hits,impacts,stormThrows,distance,tick,clamps:()=>clamps};
 }
 function throwStorm(h){
- h.a._startSpecial();assert.equal(h.a.specialActive.phase,'hold');h.a.intent.sub=true;h.tick();h.a.intent.sub=false;for(let i=0;i<13;i++)h.tick();assert.equal(h.a.specialActive.phase,'throw');
+ const before=h.stormThrows.length;
+ h.a._startSpecial();assert.equal(h.a.specialActive.phase,'hold');
+ h.a.intent.sub=true;h.tick();h.a.intent.sub=false;
+ // Sub release consumes the first of the 13 native Storm startup frames.
+ for(let frame=1;frame<=12;frame++){
+  h.tick();assert.equal(h.a.specialActive.phase,'hold',`startup frame ${frame}`);
+  assert.equal(h.stormThrows.length,before,'no canister before startup frame 13');
+ }
+ h.tick();assert.equal(h.a.specialActive.phase,'throw');
+ assert.equal(h.stormThrows.length,before+1);assert.equal(h.stormThrows.at(-1),h.a);
 }
 for(const [name,layout] of Object.entries(MAP_LAYOUTS))test(`#582 ${name}: native Slam remains outside spawn through all phases and impact`,async()=>{
  const h=await rig(layout);const victim=h.make('shooter');victim.team=1;victim.pos.copy(h.pad);victim.pos.x+=.2;victim.invuln=0;h.G.actors.push(victim);h.a._startSpecial();let ticks=0;

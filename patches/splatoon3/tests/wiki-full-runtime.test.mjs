@@ -130,9 +130,9 @@ test('all stringers: arrows rotate continuously across air, landing and squid tr
  }
 });
 
-async function zipWorld(){
+async function zipWorld(x=0){
  const f=await world(),a=f.make();a.weapon={...a.weapon,special:'zipcaster',specialCost:100};a.special=100;a._resolve=()=>{};
- a.aimDir.set(0,0,1);a.aimPoint.set(0,1.05,35);a._startSpecial();return {f,a,s:a._s3AllSpecialState};
+ a.pos.x=x;a.aimDir.set(0,0,1);a.aimPoint.set(x,1.05,35);a._startSpecial();return {f,a,s:a._s3AllSpecialState};
 }
 test('Zipcaster missed hook keeps position and fuel except time drain, and enforces the 45F miss wait',async()=>{
  const {f,a,s}=await zipWorld();f.G.physics.raycast=(_o,_d,_l,h)=>{h.hit=false;return h;};
@@ -142,11 +142,29 @@ test('Zipcaster missed hook keeps position and fuel except time drain, and enfor
  a.intent.sub=false;for(let i=0;i<43;i++)a._updateSpecial(DT);a.intent.sub=true;a._updateSpecial(DT);assert.equal(s.failedHooks,2);
 });
 test('Zipcaster admits a close solid wall, but cannot hook into empty space beyond it',async()=>{
- const {f,a,s}=await zipWorld(),V=f.THREE.Vector3;
- const block={id:0,solid:true,grate:false,center:new V(0,1.5,2),half:new V(2,2,.1),axes:[new V(1,0,0),new V(0,1,0),new V(0,0,1)],faces:[-1,-1,-1,-1,-1,-1]};
- const level={blocks:[block],faces:[],queryBlocks:(_a,_b,_c,_d,out)=>{out.length=0;out.push(0);return out;}};
- f.G.physics=new f.Physics(level);a.intent.sub=true;a._updateSpecial(DT);
- assert.equal(s.phase,'hookStartup');close(s.zipTarget.z,1.9);assert.ok(s.inkFuel<150-s.inkDrainPerSecond*DT);
+ for(const x of [0,3]){
+  const {f,a,s}=await zipWorld(x),V=f.THREE.Vector3;
+  const block={id:0,solid:true,grate:false,center:new V(0,1.5,2),half:new V(2,2,.1),axes:[new V(1,0,0),new V(0,1,0),new V(0,0,1)],faces:[-1,-1,-1,-1,-1,-1]};
+  const level={blocks:[block],faces:[],queryBlocks:(_a,_b,_c,_d,out)=>{out.length=0;out.push(0);return out;}};
+  f.G.physics=new f.Physics(level);
+  const start=a.pos.clone(),fuel=s.inkFuel,drain=s.inkDrainPerSecond*DT;
+  a.intent.sub=true;a._updateSpecial(DT);
+  if(x===3){
+   assert.equal(s.phase,'ready','a real ray outside the wall extent must not hook the void');
+   assert.equal(s.failedHooks,1);assert.equal(s.zipTarget??null,null);
+   close(fuel-s.inkFuel,drain);close(a.pos.distanceTo(start),0);
+   continue;
+  }
+  assert.equal(s.phase,'hookStartup','close wall launches via normal 6F startup');
+  assert.equal(s.failedHooks??0,0);close(s.zipTarget.z,1.9);
+  close(fuel-s.inkFuel,drain+s.hookInkCost);
+  a.intent.sub=false;
+  for(let i=0;i<6;i++){
+   assert.equal(s.phase,'hookStartup');close(a.pos.distanceTo(start),0);
+   a._updateSpecial(DT);
+  }
+  assert.equal(s.phase,'hookFlight');close(s.hookFlightT,0);close(a.pos.distanceTo(start),0);
+ }
 });
 
 test('Line Marker direct player hit terminates instead of rebounding into a second victim',async()=>{

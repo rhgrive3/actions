@@ -961,3 +961,78 @@ test('warmProgramLinks: isolates individual getUniforms() exceptions and continu
   assert.equal(warnings[0][0], '[inkwave] program link warm');
   assert.equal(warnings[0][1], err);
 });
+
+test('visible match prewarms against the exact lazy scene target, without drawing or double allocation', async () => {
+  const {createLazyComposerTarget} = await import('../composer-target-adapter.mjs');
+  const sceneRT = {name:'actual HDR'};
+  const postRT = {name:'swapped packed post buffer'};
+  let hidden = true, setups = 0;
+  const doc = {get visibilityState(){return hidden?'hidden':'visible';},addEventListener(){},removeEventListener(){}};
+  const composer = createLazyComposerTarget(() => {
+    setups++;
+    return {readBuffer:postRT,renderTarget2:sceneRT,addPass(){},render(){assert.fail('shader preparation must not issue another scene frame');},reset(){assert.fail('must not reset a live target');}};
+  }, {ownerDocument:doc});
+  assert.equal(composer.readBuffer, null);
+  assert.equal(composer.prepareMatchTarget(), null);
+  assert.equal(setups, 0);
+  hidden = false;
+  const m = {state:'init', actors:[{weapon:{catalogRecord:{family:'roller'}}}]};
+  const game = {match:m,R:{composer}};
+  const blobs = makeMesh({name:'main droplets',visible:false});
+  const blobsLow = makeMesh({name:'low droplets share material',material:blobs.material,visible:false});
+  const fx = makeMesh({name:'ordinary puff',visible:false});
+  const seen = [];
+  const props = new Map();
+  const oldProgram = {isReady:()=>true,getUniforms:()=>assert.fail('never reflect a historical variant')};
+  const back = {isReady:()=>true,getUniforms:()=>seen.push('puffBack')};
+  const p = makeRenderer({compileAsync(obj) {
+    const row = props.get(obj.material);
+    if (obj === fx) row.programs.set('back',back);
+    return Promise.resolve();
+  }});
+  const compiled = [
+    {isReady:()=>true,getUniforms:()=>seen.push('droplet')},
+    {isReady:()=>true,getUniforms:()=>seen.push('puff')},
+  ];
+  props.set(blobs.material,{currentProgram:compiled[0],programs:new Map([['old',oldProgram],['front',compiled[0]]])});
+  props.set(fx.material,{currentProgram:compiled[1],programs:new Map([['old',oldProgram],['front',compiled[1]]])});
+  p.properties = {get:material=>props.get(material)};
+  p.domElement = {ownerDocument:doc};
+  const flowAlways = {current:()=>true};
+  const G = {renderer:p,camera:{},scene:{},fx:{puffs:{mesh:fx}},projectiles:{blobs,blobsLow,warmS3Shapes:()=>[]}};
+  await warmFirstUseMatchPrograms(game,m,{current:()=>true},G);
+  assert.equal(setups,1);
+  assert.equal(composer.readBuffer,postRT);
+  assert.equal(composer.prepareMatchTarget(),sceneRT);
+  assert.equal(setups,1,'same active composer is reused');
+  assert.deepEqual(p.compileAsyncCalls.map(x=>[x.obj,x.rt]),[[blobs,sceneRT],[fx,sceneRT]]);
+  assert.deepEqual(seen,['droplet','puff','puffBack']);
+  assert.equal(blobs.visible,false);
+  assert.equal(blobsLow.visible,false);
+  assert.equal(fx.visible,false);
+  assert.equal(p.getRenderTarget()?.name,'prevRT');
+
+  const late = makeDeferred();
+  const p2 = makeRenderer({compileAsync:()=>late.promise});
+  p2.properties = p.properties;
+  const tooLate = warmFirstUseMatchPrograms(game,m,{current:()=>true},{...G,renderer:p2});
+  m.state = 'playing';
+  late.resolve();
+  await tooLate;
+  assert.deepEqual(seen,['droplet','puff','puffBack'],'reflection must not run after GO');
+
+  m.state = 'init';
+  hidden = true;
+  await warmFirstUseMatchPrograms(game,m,flowAlways,G);
+  assert.equal(p.compileAsyncCalls.length,2,'hidden document should not warm ready targets');
+  hidden = false;
+  const hideDeferred = makeDeferred();
+  const p3 = makeRenderer({compileAsync:()=>hideDeferred.promise});
+  p3.properties = p.properties;
+  p3.domElement = {ownerDocument:doc};
+  const abandoned = warmFirstUseMatchPrograms(game,m,flowAlways,{...G,renderer:p3});
+  hidden = true;
+  hideDeferred.resolve();
+  await abandoned;
+  assert.deepEqual(seen,['droplet','puff','puffBack'],'do not reflect after hiding the document');
+});

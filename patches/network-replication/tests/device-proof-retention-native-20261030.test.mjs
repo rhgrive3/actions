@@ -9,7 +9,7 @@ const isHit=e=>e[1]==='ac'&&e[5]?.phase==='objectHit';
 // A normal eight-actor roster: one local target owner, the remote host's
 // source actor and six of its native Dualies bots. No proof records are
 // fabricated; all main births come from Runner -> recProj -> _sendTick.
-async function setup(t,kind,{spam=false,repeat=false}={}){
+async function setup(t,kind,{spam=false,repeat=false,wall=false}={}){
  const f=await fixture({productionComposition:true,transformSource:(rel,code)=>{
   code=exportNativeActorPacker(rel,code);
   if(process.env.INKWAVE_RETENTION_OLD==='1'&&rel.endsWith('patches/network-replication/combat-provenance.mjs')){
@@ -35,21 +35,30 @@ async function setup(t,kind,{spam=false,repeat=false}={}){
  const gunners=Array.from({length:6},(_,i)=>{const a=make(20+i,'peer',true,i<3?0:1,'dualies');a.isBot=true;a.pos.set(100+i*12,0,0);a.aimPoint.copy(a.pos).add(new f.THREE.Vector3(0,1.05,30));return a;});
  const actors=[owner,attacker,...gunners],nm=f.makeNetMatch(f.makeSession('me','peer',[['me','Me'],['peer','Peer']]));
  const match=f.bind(nm,actors);nm.match=null;nm.bind(match);Object.assign(f.G,{match,actors});t.after(()=>nm.dispose());
- const floor=(a,b,h)=>{h.hit=a.y>=0&&b.y<=0;if(h.hit){h.point.copy(a).lerp(b,a.y/(a.y-b.y));h.normal.set(0,1,0);h.dist=a.distanceTo(h.point);h.face=0;}return h;};
+ const floor=(a,b,h)=>{
+  const floorT=a.y>=0&&b.y<=0&&a.y!==b.y?a.y/(a.y-b.y):Infinity;
+  const wallT=wall&&a.z<2&&b.z>=2?(2-a.z)/(b.z-a.z):Infinity;
+  const first=Math.min(floorT,wallT);h.hit=Number.isFinite(first);
+  if(h.hit){h.point.copy(a).lerp(b,first);h.normal.set(0,floorT<=wallT?1:0,wallT<floorT?-1:0);h.dist=a.distanceTo(h.point);h.face=wallT<floorT?1:0;}
+  return h;
+ };
  f.G.physics.segment=floor;f.G.physics.raycast=(a,d,r,h)=>floor(a,a.clone().addScaledVector(d,r),h);
  const initial=f.nativePackActor(attacker);initial[13]=190;initial[22]=0;
  nm.onMessage('peer',{k:'t',r:2,ts:1000,u:0,a:[initial],l:{17:0},e:[]});
- owner.pos.set(kind==='mine'?2:0,0,kind==='mine'?0:12);owner.weapon={...owner.weapon,sub:'beakon'};
+ owner.pos.set(kind==='mine'?2:0,0,kind==='mine'?0:wall?10:12);owner.weapon={...owner.weapon,sub:'beakon'};
  const target=f.projectiles.throwBomb(owner);assert.ok(target);Object.assign(target,{hp:HP,maxHp:HP,phase:'deployed',activeAt:Infinity,expireAt:Infinity});
  owner.pos.set(50,0,50);owner.invuln=Infinity;
  const packets=[];nm.s.tr.broadcast=p=>{if(p.k==='t')packets.push(json(p));return true;};
  attacker.remote=false;for(const a of gunners)a.remote=false;owner.remote=true;nm.myId='peer';nm.out.length=0;
  f.clock.set(1000.001);
  if(kind==='screen'){
-  attacker.aimPitch=-.6;attacker.aimDir.set(0,Math.sin(-.6),Math.cos(-.6));attacker.aimPoint.set(0,-10,20);attacker._startSpecial();assert.ok(attacker.specialActive);
+  const pitch=wall ? .4 : -.6;
+  attacker.aimPitch=pitch;attacker.aimDir.set(0,Math.sin(pitch),Math.cos(pitch));attacker.aimPoint.set(0,wall?8:-10,20);attacker._startSpecial();assert.ok(attacker.specialActive);
  }
  const unpaidUse=spam?json(nm.out.find(e=>e[1]==='ev'&&e[2]==='special:use')[3]):null;
- const frames=kind==='mine'?270:repeat?1260:480;
+ // The native sheet accelerates for five seconds after startup, so a
+ // target at 12m is reached after the original six-second capture.
+ const frames=kind==='mine'?270:repeat?780+480:480;
  for(let i=0;i<frames;i++){
   f.clock.set(1000+(i+1)*DT);f.G.time=(i+1)*DT;
   const firingFrame=i-(repeat?780:0);
@@ -105,6 +114,16 @@ for(const kind of ['mine','screen'])test(`${kind}: actual native device contacts
  assert.ok(x.paintPacket.e.length&&x.paintPacket.e.every(e=>e[1]==='s'),'actual sender produced the dedicated paint-only packet');
  x.deliver(x.paintPacket);assert.ok(x.nm._combatProvenance.proofs.get('peer')?.includes(x.original),'paint-only traffic preserves the same private source');
  x.deliver(x.expiredPacket);assert.ok(!x.nm._combatProvenance.proofs.get('peer')?.includes(x.original),'dead native Mine/contact grace or expired paid Screen is pruned');
+});
+
+test('screen: native wall slide and floor landing retain lawful receiver contact',async t=>{
+ const x=await setup(t,'screen',{wall:true});
+ const land=x.packets.flatMap(p=>p.e||[]).find(e=>e[5]?.id==='splattercolorScreen'&&e[5]?.action==='land');
+ assert.ok(land,'ordinary throw reaches genuine floor landing');
+ assert.deepEqual(land[5].pos,[0,.08,1.92],'wall redirects flight before the floor landing');
+ for(const packet of x.packets)x.deliver(packet);
+ assert.equal(x.outcomes.filter(o=>o.damage>0&&isHit(o.event)).length,x.claims.length,'receiver pays every native wall-slide contact');
+ assert.ok(x.target.hp<HP,'the receiver-owned device is reached');
 });
 
 test('screen: raw use spam cannot replace or multiply one canonical private paid-use slot',async t=>{

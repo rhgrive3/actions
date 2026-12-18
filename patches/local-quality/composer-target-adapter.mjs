@@ -30,6 +30,34 @@ export function createLazyComposerTarget(createNative, {
   };
   ownerDocument?.addEventListener?.('visibilitychange', onVisibilityChange);
 
+  const floorTargetSetSize = (rt) => {
+    if (!rt || typeof rt.setSize !== 'function' || rt._iwFlooredSetSize) return rt;
+    const origSetSize = rt.setSize;
+    rt._iwFlooredSetSize = true;
+    rt.setSize = function (w, h, depth) {
+      return origSetSize.call(this, Math.max(1, Math.floor(w)), Math.max(1, Math.floor(h)), depth);
+    };
+    return rt;
+  };
+  const installFlooredTargets = (comp) => {
+    if (!comp) return;
+    floorTargetSetSize(comp.renderTarget1);
+    floorTargetSetSize(comp.renderTarget2);
+    if (typeof comp.reset === 'function' && !comp._iwFlooredReset) {
+      const origReset = comp.reset;
+      comp._iwFlooredReset = true;
+      comp.reset = function (...args) {
+        const result = origReset.apply(this, args);
+        for (const rt of [this.renderTarget1, this.renderTarget2]) {
+          floorTargetSetSize(rt);
+          if (rt && (!Number.isInteger(rt.width) || !Number.isInteger(rt.height))) {
+            rt.setSize(rt.width, rt.height);
+          }
+        }
+        return result;
+      };
+    }
+  };
   const assertLive = () => {
     if (disposed) throw new Error('composer has been disposed');
   };
@@ -42,6 +70,7 @@ export function createLazyComposerTarget(createNative, {
       next?.dispose?.();
       throw new TypeError('composer factory returned an invalid EffectComposer');
     }
+    installFlooredTargets(next);
 
     next.renderToScreen = renderToScreen;
     try {
@@ -131,6 +160,16 @@ export function createLazyComposerTarget(createNative, {
     reset(...args) {
       return ensureNative().reset(...args);
     },
+    // Called only during a visible match load. Expose the exact scene target
+    // without drawing or resetting an existing composer.
+    prepareMatchTarget() {
+      assertLive();
+      if (isHidden()) return null;
+      const comp = ensureNative();
+      // Split-target composers repoint readBuffer after the final pass, but
+      // their geometry RenderPass always writes to the original target 2.
+      return comp.renderTarget2 ?? comp.readBuffer ?? null;
+    },
     // No frame samples this composer behind opaque static menu art.
     // Dispose GPU targets, not pass descriptions. The first title/battle frame
     // reconstructs the same renderer-sized targets and exact enabled passes.
@@ -170,7 +209,7 @@ export function createLazyComposerTarget(createNative, {
 }
 
 const BASELINE =
-  '    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples });\n' +
+  '    const rt = new THREE.WebGLRenderTarget(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)), { type: THREE.HalfFloatType, samples });\n' +
   '    const comp = (this.composer = new EffectComposer(r, rt));\n' +
   '    comp.setPixelRatio(pr);\n' +
   '    comp.setSize(w, h);';
@@ -186,7 +225,7 @@ const HELPER_SOURCE = `${createLazyComposerTarget.toString()}\n\n`;
 const LAZY_COMPOSER =
   '    const comp = (this.composer = createLazyComposerTarget((state) => {\n' +
   '      const rt = new THREE.WebGLRenderTarget(\n' +
-  '        state.width * state.pixelRatio, state.height * state.pixelRatio,\n' +
+  '        Math.max(1, Math.floor(state.width * state.pixelRatio)), Math.max(1, Math.floor(state.height * state.pixelRatio)),\n' +
   '        { type: THREE.HalfFloatType, samples });\n' +
   '      const composer = new EffectComposer(r, rt);\n' +
   '      // r already has this pixel ratio; set logical size without a transient oversize.\n' +

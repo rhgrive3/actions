@@ -20,7 +20,7 @@
 //    gets a lobbed bomb at its last seen position instead of nothing.
 import { specialAllowsSub } from './bot-special-movement.mjs';
 import { chargerPostShotBlocksSub } from './weapon-gates.mjs';
-import { isSegmentBlockedByEnemyScreen } from './bot-cover-perception.mjs';
+import { hasActiveSpecialScreens, isSegmentBlockedByEnemyScreen } from './bot-cover-perception.mjs';
 export { isSegmentBlockedByEnemyScreen };
 const finite3 = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z);
 
@@ -139,7 +139,7 @@ export function botClearShot(brain, family, G = null, actor = null) {
   if (!((brain?.seeTimer ?? 0) > 1 + 1e-9)) return false;
   if (brain?._perception && brain._perception.visible === false && brain._perception.hidden) return false;
   const a = actor || brain?.a;
-  if (G && a?.pos && brain?.hasLastSeen && finite3(brain.lastSeenPos)) {
+  if (G && hasActiveSpecialScreens(G) && a?.pos && brain?.hasLastSeen && finite3(brain.lastSeenPos)) {
     _screenShotFrom.x = a.pos.x; _screenShotFrom.y = a.pos.y + 1.3; _screenShotFrom.z = a.pos.z;
     _screenShotTo.x = brain.lastSeenPos.x; _screenShotTo.y = brain.lastSeenPos.y + 0.85; _screenShotTo.z = brain.lastSeenPos.z;
     if (isSegmentBlockedByEnemyScreen(G, a, _screenShotFrom, _screenShotTo, brain.target)) return false;
@@ -148,9 +148,10 @@ export function botClearShot(brain, family, G = null, actor = null) {
 }
 
 export function botSplattercolorImpaired(actor, time) {
-  const desc = actor ? Object.getOwnPropertyDescriptor(actor, 's3') : null;
-  const until = desc?.value?.splattercolorUntil;
-  return Number.isFinite(until) && Number.isFinite(time) && until > time;
+  if (!actor || !Number.isFinite(time)) return false;
+  const s3 = Object.getOwnPropertyDescriptor(actor, 's3')?.value;
+  const until = s3?.splattercolorUntil;
+  return Number.isFinite(until) && until > time;
 }
 
 /**
@@ -176,8 +177,8 @@ export function botSplattercolorAimDegrade(brain, actor, time, wantYaw, wantPitc
  * Splattercolor Screen walls (kind === 'screen', deviceAge in [1, 1 + 560/60]).
  */
 export function botScreenAvoidSteer(G, actor, move) {
-  const list = G?.projectiles?._s3AllSpecialObjects;
-  if (!Array.isArray(list) || !list.length || !actor?.pos || !move) return false;
+  if (!hasActiveSpecialScreens(G) || !actor?.pos || !move) return false;
+  const list = G.projectiles._s3AllSpecialObjects;
   const team = actor.team;
   const ap = actor.pos;
   let adjusted = false;
@@ -326,8 +327,8 @@ const WALL_TO = { x: 0, y: 0, z: 0 };
 function isAlreadyTeamMarked(target, actor, now, margin = BOT_UTILITY.pointSensor.markMargin) {
   const team = actor?.team;
   if (!target || !Number.isInteger(team) || team < 0 || team > 1 || !Number.isFinite(now)) return false;
-  const desc = Object.getOwnPropertyDescriptor(target, 's3');
-  const until = desc?.value?.revealedUntil?.[team];
+  const s3 = Object.getOwnPropertyDescriptor(target, 's3')?.value;
+  const until = s3?.revealedUntil?.[team];
   return Number.isFinite(until) && until > now + margin;
 }
 

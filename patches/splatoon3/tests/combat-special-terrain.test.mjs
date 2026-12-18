@@ -83,14 +83,16 @@ test('remote Stamp guard follows accepted attack/release events rather than its 
  replay('activate');assert.equal(candidate(),null);replay('swing');assert.equal(candidate()?.kind,'ultra-stamp-guard');
  replay('swingEnd');assert.equal(candidate(),null);replay('jumpSwing');assert.equal(candidate()?.kind,'ultra-stamp-guard');replay('end');assert.equal(candidate(),null);
 });
-test('Booyah intact armor blocks penetration; armor-breaking hits use the 100-damage threshold and 80 cap per attack',()=>{
+test('Booyah armor absorbs grouped attacks while intact and lets only a breaking blow penetrate',()=>{
  world();const a=actor('booyahBomb'),shooter=f.make();shooter.team=1;tick(a,30);a.hp=500;
- const hit=(target,damage,group=null)=>f.G.projectiles.applyHit(shooter,target,damage,'shooter',group);
- hit(a,53,71);assert.equal(a.hp,500);hit(a,167,71);assert.ok(a._s3AllSpecialState.armorHP>0);assert.equal(a.hp,500,'intact armor blocks body penetration');
- const d=actor('booyahBomb');tick(d,30);d.hp=500;
- while(d._s3AllSpecialState.armorHP>100)f.G.projectiles.applyHit(shooter,d,30,'shooter');
- hit(d,53,71);assert.ok(d._s3AllSpecialState.armorHP>0);assert.equal(d.hp,500,'first hit leaves armor intact with 0 body damage');
- hit(d,167,71);assert.equal(d._s3AllSpecialState.armorHP,0);assert.equal(d.hp,433,'armor-breaking 167 hit penetrates raw-100 (67) without counting the earlier intact hit');
+ const hit=(damage,group=null)=>f.G.projectiles.applyHit(shooter,a,damage,'shooter',group);
+ const maxArmor=a._s3AllSpecialState.armorHP;
+ hit(53,71);assert.equal(a.hp,500);assert.ok(Math.abs(maxArmor-a._s3AllSpecialState.armorHP-53*.7)<1e-8);
+ hit(167,71);assert.equal(a.hp,500,'one grouped 53+167 action cannot leak while armor remains');
+ assert.ok(Math.abs(maxArmor-a._s3AllSpecialState.armorHP-(53+167)*.7)<1e-8,'both grouped hits debit armor once');
+ a._s3AllSpecialState.armorHP=a.specialActive.armorHP=90;
+ hit(53,72);assert.equal(a.hp,500);assert.ok(Math.abs(a._s3AllSpecialState.armorHP-(90-53*.7))<1e-8);
+ hit(180,72);assert.equal(a._s3AllSpecialState.armorHP,0);assert.equal(a.hp,420,'a grouped attack can penetrate 80 on the breaking hit');
  const b=actor('booyahBomb');tick(b,30);b.hp=500;
  // Respect the real main-weapon object multiplier while bringing armor below
  // the next shot's damage. Remaining shield HP is never a body damage budget.
@@ -98,6 +100,5 @@ test('Booyah intact armor blocks penetration; armor-breaking hits use the 100-da
  assert.ok(b._s3AllSpecialState.armorHP>0);assert.equal(b.hp,500);
  f.G.projectiles.applyHit(shooter,b,100,'shooter');assert.equal(b._s3AllSpecialState.armorHP,0);assert.equal(b.hp,500,'a breaking shot at the 100 threshold is fully absorbed');
  f.G.projectiles.applyHit(shooter,b,30,'shooter');assert.equal(b.hp,470,'the next shot reaches the body after armor is gone');
- const c=actor('booyahBomb');tick(c,30);c.hp=500;f.G.projectiles.applyHit(shooter,c,500,'shooter');assert.ok(c._s3AllSpecialState.armorHP>0);assert.equal(c.hp,500,'non-breaking 500 shot is blocked while armor remains intact');
- const e=actor('booyahBomb');tick(e,30);e.hp=500;f.G.projectiles.applyHit(shooter,e,700,'shooter');assert.equal(e._s3AllSpecialState.armorHP,0);assert.equal(e.hp,420,'a single very large armor-breaking hit is capped at 80');
+ const c=actor('booyahBomb');tick(c,30);c.hp=500;f.G.projectiles.applyHit(shooter,c,750,'shooter');assert.equal(c._s3AllSpecialState.armorHP,0);assert.equal(c.hp,420,'a single very large breaking hit is capped at 80');
 });

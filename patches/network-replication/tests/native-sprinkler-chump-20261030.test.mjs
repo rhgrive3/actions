@@ -7,21 +7,9 @@ const fields=['sourceSpecial','sourceActivation','sourceObject','sourceIndex','s
 const claim=e=>e?.[1]==='ac'&&e[5]?.phase==='nativeObjectHit';
 const source=t=>nativeSprinklerSource(t,{kind:'special',id:'superChump',frames:400,
  configure:x=>{
-  // The real target throw also consumes random values. Pin the source's
-  // independent fixture sequence after that constructor, retaining the same
-  // three overlapping native decoys as the Sub/Special regression.
-  x.f.setRandomSeed(7);
-  const update=x.f.projectiles.update;
-  let placed=null;
-  x.f.projectiles.update=function(dt){
-   if(x.target.ghost){
-    if(!placed){const decoys=this._s3AllSpecialObjects?.filter(o=>o.owner===x.attacker&&o.kind==='decoy');
-     if(decoys?.length===12){const p2=decoys[2].target,p8=decoys[8].target,p9=decoys[9].target;
-      placed=new x.f.THREE.Vector3(.2*p2.x+.4*p8.x+.4*p9.x,p2.y,.2*p2.z+.4*p8.z+.4*p9.z);}}
-    if(placed)x.target.pos.copy(placed);
-   }
-   return update.call(this,dt);
-  };
+  // Place the deployed device in the three same-band overlaps of seed 7.
+  // Set the source seed after the real target throw consumes random numbers.
+  x.target.pos.set(.24,.08,20.7);x.f.setRandomSeed(7);
  }});
 
 function checkBirths(x){

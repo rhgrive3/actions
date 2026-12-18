@@ -65,9 +65,18 @@ async function storm(t, ghost=false) {
 test('#683 actual cloud uses the same growing/fading radius for Player, Boss and rain FX', async () => {
   for(const age of [0,5/60,10/60,29/60,1,7.5])for(const ghost of [false,true]) {
     const {f,p,c,visual,boss}=await storm(age,ghost), {G}=f;
-    const actors=[3,4,8,9.5,10.01].map(x=>{const a=f.make();a.team=1;a.pos.set(x,0,0);a.invuln=0;a.hp=100;return a;});G.actors=actors;
-    p._updateClouds(1/60);const r=3.4*c.group.scale.x;
-    assert.ok(Math.abs(visual[0]-r)<1e-12,`${visual[0]} != ${r}`);if(ghost)assert.deepEqual(boss,[]);else{assert.equal(boss.length,1);assert.ok(Math.abs(boss[0]-r)<1e-12,`${boss[0]} != ${r}`);}
+    const dt=1/60, nextAge=age+dt;
+    // Independently reconstruct the shared gameplay envelope at the tested tick.
+    const grow=Math.min(1,nextAge/.5), fade=Math.min(1,(8-nextAge)/.6);
+    const r=10*(.3+.7*(1-(1-grow)**3))*(.2+.8*fade);
+    const actors=[3,4,8,9.5,10.01,r-.001,r+.001].map(x=>{const a=f.make();a.team=1;a.pos.set(x,0,0);a.invuln=0;a.hp=100;return a;});G.actors=actors;
+    p._updateClouds(dt);
+    assert.equal(visual.length,1,'one rain FX update');assert.ok(Math.abs(visual[0]-r)<1e-9,'rain FX uses the active gameplay radius');
+    assert.equal(boss.length,ghost?0:1,'only authoritative rain reaches Boss');
+    if(!ghost)assert.ok(Math.abs(boss[0]-r)<1e-9,'Boss rain uses the active gameplay radius');
+    // Group scale is a multiplier on the original 3.4-unit visual model,
+    // not on the re-calibrated 10-unit gameplay radius.
+    assert.ok(Math.abs(3.4*c.group.scale.x-r)<1e-9,'cloud mesh scale maps to the active gameplay radius');
     actors.forEach(a=>assert.ok(Math.abs(a.hp-(a.pos.x<=r?99.6:100))<1e-9,`age=${age} ghost=${ghost} x=${a.pos.x} radius=${r} hp=${a.hp}`));
   }
 });

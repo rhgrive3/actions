@@ -1165,6 +1165,69 @@ test('reviewed-hotpaths-20261107: level, physics, environment, levelMaterial, an
   }
 });
 
+test('PP-03: FXAA luma-in-alpha handshake toggles cleanly on fxaa.enabled and FXAAShader precomputes diagonal UVs', async () => {
+  const THREE = await loadModuleWithThree('inkwave-public/vendor/three/build/three.module.js');
+  const { setupGradeOutputFusion, syncGradeOutputFusion, disposeGradeOutputFusion, buildOutputDefines } = await loadModuleWithThree('patches/local-quality/grade-output-fusion.mjs');
+  const rendererSrc = fs.readFileSync(path.join(UPSTREAM, 'src/core/renderer.js'), 'utf8');
+  assert.ok(rendererSrc.includes('varying vec4 vUvDiag0;'), 'FXAAShader declares vUvDiag0');
+  assert.ok(rendererSrc.includes('varying vec4 vUvDiag1;'), 'FXAAShader declares vUvDiag1');
+  assert.ok(rendererSrc.includes('#ifdef FXAA_LUMA_ALPHA'), 'FXAAShader supports FXAA_LUMA_ALPHA');
+  assert.ok(rendererSrc.includes('float lM = cM.a;'), 'FXAAShader reads center luma from alpha');
+
+  const r = { outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 1.0 };
+  assert.equal('FXAA_LUMA_ALPHA' in buildOutputDefines(r, false), false);
+  assert.equal(buildOutputDefines(r, true).FXAA_LUMA_ALPHA, '');
+
+  const screenFxSrc = fs.readFileSync(path.join(UPSTREAM, 'src/fx/screenfx.js'), 'utf8');
+  const screenFxFrag = screenFxSrc.match(/const FRAG = \/\* glsl \*\/`([\s\S]*?)`;/)?.[1];
+  const gradeUniforms = {
+    tDiffuse: { value: null },
+    uSat: { value: 1.08 }, uVib: { value: 0.12 }, uContrast: { value: 1.07 },
+    uShadowTint: { value: new THREE.Vector3(0.975, 0.99, 1.035) },
+    uHighTint: { value: new THREE.Vector3(1.025, 1.0, 0.972) },
+    uLift: { value: 0 }, uExposure: { value: 1.0 }, uVignette: { value: 0.22 },
+    uHurt: { value: 0 }, uFlash: { value: 0 }, uAspect: { value: 1.6 },
+  };
+  const owner = {
+    renderer: r,
+    grade: { enabled: true, uniforms: gradeUniforms, material: { uniforms: gradeUniforms, fragmentShader: 'void main(){ vec4 c = vec4(1.0); gl_FragColor = c; }', dispose() {} } },
+    extraPass: {
+      enabled: false,
+      uniforms: { uSpeed: { value: 0 }, uBlast: { value: 0 }, uChroma: { value: 0 }, uLensOn: { value: 0 }, uFlood: { value: { w: 0 } } },
+      material: { fragmentShader: screenFxFrag, defines: { TAPS: 4 }, dispose() {} },
+    },
+    outputPass: { enabled: true },
+    fxaa: { enabled: true, material: { depthTest: false, depthWrite: false, blending: THREE.NoBlending, defines: {}, needsUpdate: false } },
+  };
+
+  assert.equal(setupGradeOutputFusion(owner), true);
+  assert.equal(owner._gradeOutputMat.defines.FXAA_LUMA_ALPHA, '');
+  assert.equal(owner.fxaa.material.defines.FXAA_LUMA_ALPHA, '');
+  assert.ok(owner._gradeOutputMat.fragmentShader.includes('gl_FragColor.a = dot( gl_FragColor.rgb, vec3( 0.299, 0.587, 0.114 ) );'));
+  assert.ok(owner._gradeOutputMat.fragmentShader.includes('gl_FragColor.a = 1.0;'));
+
+  // Enabling ScreenFX keeps FXAA_LUMA_ALPHA on Grade+ScreenFX+Out and FXAA.
+  owner.extraPass.enabled = true;
+  syncGradeOutputFusion(owner);
+  assert.equal(owner._extraGradeOutputMat.defines.FXAA_LUMA_ALPHA, '');
+  assert.equal(owner.fxaa.material.defines.FXAA_LUMA_ALPHA, '');
+
+  // Disabling FXAA removes FXAA_LUMA_ALPHA so canvas stays opaque (a = 1.0).
+  owner.fxaa.enabled = false;
+  owner.fxaa.material.needsUpdate = false;
+  syncGradeOutputFusion(owner);
+  assert.equal('FXAA_LUMA_ALPHA' in owner._extraGradeOutputMat.defines, false);
+  assert.equal('FXAA_LUMA_ALPHA' in owner.fxaa.material.defines, false);
+  assert.equal(owner.fxaa.material.needsUpdate, true);
+
+  // Re-enabling FXAA restores FXAA_LUMA_ALPHA, and dispose removes it cleanly.
+  owner.fxaa.enabled = true;
+  syncGradeOutputFusion(owner);
+  assert.equal(owner.fxaa.material.defines.FXAA_LUMA_ALPHA, '');
+  disposeGradeOutputFusion(owner);
+  assert.equal('FXAA_LUMA_ALPHA' in owner.fxaa.material.defines, false);
+});
+
 test('grade-output-fusion: two owners sharing extraPass resolve canonical linear material without double-fusing tonemapping_pars_fragment', async () => {
   const {
     buildExtraOutputFragmentShader,

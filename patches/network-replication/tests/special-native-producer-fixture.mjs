@@ -1,12 +1,13 @@
 import {exportNativeActorPacker} from './native-packer-export-fixture.mjs';
 import assert from 'node:assert/strict';
 import {fixture} from './robustness-fixture.mjs';
+import {FixedClock} from '../../splatoon3/runtime/clock.mjs';
 
 // The production actor, special controller, projectiles, event producer,
 // 20 Hz tick packer and consumer are retained. Only rendering, flat terrain,
 // and movement integration are fixture boundaries.
-export async function specialNativeProducer(t,id,{frames=180,targetZ=1,targetY=0,targetKind='sub',configure,step,afterStep,stopWhen,fullActor=false,randomSeed=null}={}){
- const f=await fixture({productionComposition:true,transformSource:exportNativeActorPacker,randomSeed});
+export async function specialNativeProducer(t,id,{frames=180,targetZ=1,targetY=0,targetKind='sub',configure,step,afterStep,stopWhen,fullActor=false,randomSeed=null,includePresentation=false,renderElapsed=null}={}){
+ const f=await fixture({productionComposition:true,transformSource:exportNativeActorPacker,randomSeed,includePresentation});
  class Display{constructor(){this.root=new f.THREE.Group();}_owner(){return this.actor;}trigger(){}update(){}setVisible(){}setHurt(){}setWeapon(){}getMuzzle(out){return out.copy(this.actor.pos).add(new f.THREE.Vector3(0,1.05,.3));}}
  const make=(nid,owner,remote,team)=>{const a=new f.Actor({team,name:owner,weapon:'shooter',CharacterClass:Display});a.character.actor=a;Object.assign(a,{nid,owner,remote,netLife:0,isLocal:!remote,grounded:true});
   a.pos.set(0,0,0);a.aimYaw=0;a.aimPitch=0;a.aimDir.set(0,0,1);a.aimPoint.set(0,0,25);a._integrate=()=>{};a._horizontal=()=>{};a._resolve=()=>{};return a;};
@@ -29,12 +30,21 @@ export async function specialNativeProducer(t,id,{frames=180,targetZ=1,targetY=0
  const packets=[];nm.s.tr.broadcast=p=>{if(p.k==='t')packets.push(JSON.parse(JSON.stringify(p)));return true;};
  const x={f,nm,attacker,owner,target,packets};configure?.(x);
  attacker.remote=false;owner.remote=true;nm.myId='peer';nm.out.length=0;f.clock.set(1000.001);attacker._startSpecial();assert.ok(attacker.specialActive,`${id}: native use`);
- for(let i=0;i<frames;i++){
+ let stopped=false;
+ const sourceStep=i=>{
   f.clock.set(1000+(i+1)/60);f.G.time=(i+1)/60;step?.(x,i);
   if(fullActor)attacker.update(1/60);else if(attacker.specialActive)attacker._updateSpecial(1/60);
   f.projectiles.update(1/60);afterStep?.(x,i);
   if(i%3===2)nm._sendTick();
-  if(stopWhen?.(x,i))break;
+  stopped=!!stopWhen?.(x,i);
+ };
+ if(renderElapsed===null){
+  for(let i=0;i<frames&&!stopped;i++)sourceStep(i);
+ }else{
+  assert.ok(Number.isFinite(renderElapsed)&&renderElapsed>0);
+  const clock=new FixedClock();let i=0;
+  while(i<frames&&!stopped)
+   clock.advance(renderElapsed,dt=>{assert.equal(dt,1/60);sourceStep(i++);},240,()=>i<frames&&!stopped);
  }
  if(nm.out.length)nm._sendTick();
  const events=packets.flatMap(p=>p.e||[]),claims=events.filter(e=>e[1]==='ac'&&(targetKind==='sub'

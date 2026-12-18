@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 // Geometry-only WebGL coverage against an independent collision-triangle draw.
+// The collision reference draws original positions. Exclude deliberate
+// display-only Z-fighting shifts/dedup in this geometry oracle, while keeping
+// culling/aliasing, exact pixel comparison and native physics unchanged. The
+// default Z-fighting transform has a separate immutability fixture.
 // No source textures/screenshots are published. Full game/material/hardware
 // qualification is separate from this deterministic raster/culling check.
 import fs from 'node:fs';import path from 'node:path';import http from 'node:http';import assert from 'node:assert/strict';import crypto from 'node:crypto';
@@ -55,6 +59,8 @@ try{
    const frames=[];let visiblePixels=0;
    for(let reload=0;reload<2;reload++){
     const display=nativeDisplay({...data,manifest:geometryManifest},new Map(),'low');scene.add(display.group);
+    const zf=display.group.userData.nativeZFightingMetrics;
+    check(zf&&['hiddenObjects','dedupPairsChecked','dedupTrianglesRemoved','backToBackTrianglesSeparated','biasedObjects'].every(k=>zf[k]===0),'geometry oracle applied a display-only Z-fighting plan');
     for(const object of [display.group,reference]){object.position.set(reload*.25,0,reload*-.25);object.rotation.y=reload*.11;object.scale.setScalar(reload?.8:1);}
     for(const mesh of display.group.children){mesh.visible=mesh.userData.nativeObject.collidable;mesh.material.color.setRGB(0,0,0);mesh.material.emissive.setRGB(1,1,1);}
     for(let index=0;index<views.length;index++){
@@ -65,7 +71,7 @@ try{
     display.dispose();
    }
    check(visiblePixels>0,'vacuous blank frames');refGeometry.dispose();refMaterial.dispose();target.dispose();r.renderLists.dispose();check(r.info.memory.geometries===0,'geometry leak after reload');const gl=r.getContext();check(gl.getError()===gl.NO_ERROR,'WebGL error');const memory={...r.info.memory};r.dispose();r.forceContextLoss();
-   return {id,raySamples,categories,central,frames,memoryAfterDispose:memory,geometryOnly:true};
+   return {id,raySamples,categories,central,frames,memoryAfterDispose:memory,geometryOnly:true,displayZFighting:false};
   },{id:stage.id,synthetic});result.stages.push(proof);save();console.log(stage.id+' WebGL coverage/reload passed');
  }
  assert.equal(result.stages.length,catalog.stages.length);

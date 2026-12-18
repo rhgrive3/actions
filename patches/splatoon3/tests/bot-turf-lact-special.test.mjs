@@ -50,10 +50,16 @@ for (const hz of [30, 60, 120]) {
     tick(a, b);
     assert.equal(a.specialActive?.id, 'tentaMissiles');
     assert.equal(a.stats.specials, 1);
+    // Searching holds the ready gauge; the real lock/fire edge spends it.
     assert.equal(a.special, a.specialCost());
-    assert.equal(a.specialReady(), false);
-    assert.equal(a.weaponRunner.aimingSub, false);
-    assert.equal(G.projectiles.bombs.length, 0);
+    for (let i = 0; i < hz && !G.projectiles.list.some(p => p.s3AllSpecial === 'tentaMissiles'); i++) {
+      tick(a, b);
+      assert.equal(a.weaponRunner.aimingSub, false);
+      assert.equal(G.projectiles.bombs.length, 0);
+    }
+    assert.ok(G.projectiles.list.some(p => p.s3AllSpecial === 'tentaMissiles'), 'the recognized enemy receives a real missile lock and launch');
+    assert.equal(a._s3AllSpecialState.phase,'launching');
+    assert.ok(a.special < a.specialCost(),'the missile launch starts draining the gauge');
     assert.ok(b.bombCd <= 0);
   });
   test(`LACT ${hz} Hz: a short route still saves the sub`, () => {

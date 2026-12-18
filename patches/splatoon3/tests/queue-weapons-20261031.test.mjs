@@ -193,14 +193,26 @@ test('owned target vectors reuse the exact norm and retain target order at cone/
 
 test('damage-band height prefilter preserves hits/LOS order and skips distance only outside the vertical band',()=>{
   const next=between(read('all-specials'),'function damageBandRadius(','// 11.3.0 WeaponSpCastle');
-  function run(code,height,radius){
+  function run(code,height,radius,guardStamp=false){
     const hits=[],los=[];let distances=0;const actor={team:0},victims=Array.from({length:61},(_,i)=>({alive:true,team:1,id:i,pos:new THREE.Vector3(i/4-7.5,(i%7-3)*2,1)}));
     const point=new THREE.Vector3(),native=point.distanceTo;point.distanceTo=function(c){distances++;return native.call(this,c);};
-    const f=new Function('specialObjectRadius','activeStampActors',code+';return damageBandRadius;')(()=>{},new Set());
+    const guarded=victims[30], stampState={id:'ultraStamp'}, guards=[];
+    const activeStampActors=new Set(guardStamp?[guarded]:[]);
+    const actorStates=new Map(guardStamp?[[guarded,stampState]]:[]);
+    const f=new Function('specialObjectRadius','activeStampActors','actorStates','stampGuardCandidate',
+      code+';return damageBandRadius;')(()=>{},activeStampActors,actorStates,(_rt,attack,_center,_point,victim,state)=>{
+        assert.equal(victim,guarded);assert.equal(state,stampState);
+        return {onHit(){guards.push([victim.id,attack.damage]);}};
+      });
     const count=f({api:{G:{actors:victims,projectiles:{applyHit(a,v,n,s){hits.push([v.id,n,s]);}},physics:{los(a,b){los.push(b.toArray());return true;}}}},v6:point},actor,new THREE.Vector3(),[[2,100],[5,40],[20,10]],radius,'test',null,height);
-    return {hits,los,count,distances};
+    return {hits,los,count,distances,guards};
   }
   for(const height of [-1,0,.75,2.8,5,Infinity,NaN])for(const radius of [-1,0,2,5,Infinity,NaN]){const a=run(before.damageBandRadius,height,radius),b=run(next,height,radius);assert.deepEqual({hits:b.hits,los:b.los,count:b.count},{hits:a.hits,los:a.los,count:a.count});assert.ok(b.distances<=a.distances);}
+  const ordinary=run(next,8,7), guarded=run(next,8,7,true);
+  assert.deepEqual(guarded.guards,[[30,100]]);
+  assert.deepEqual(guarded.hits,ordinary.hits.filter(([id])=>id!==30));
+  assert.deepEqual(guarded.los,ordinary.los);
+  assert.equal(guarded.count,ordinary.count-1);
 });
 
 test('native Dualies turret guard preserves every scalar decision and omits locked movement hypot',()=>{

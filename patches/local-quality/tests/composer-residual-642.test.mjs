@@ -24,7 +24,7 @@ const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const UPSTREAM = path.join(ROOT, 'inkwave-public');
 const REL = 'src/core/renderer.js';
 const BASELINE_TARGET =
-  '    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples });';
+  '    const rt = new THREE.WebGLRenderTarget(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)), { type: THREE.HalfFloatType, samples });';
 
 function compose(rel) {
   const raw = fs.readFileSync(path.join(UPSTREAM, rel), 'utf8');
@@ -198,8 +198,8 @@ test('#642 acceptance: mobile uses a renderable packed HDR pair and frees it on 
     assert.equal(composer.readBuffer, pair[0], `${profile.name} ScreenFX then reads packed Grade output`);
     composer.swapBuffers();
     for (const [index, item] of pair.entries()) {
-      assert.equal(item.width, width, `${profile.name} target width`);
-      assert.equal(item.height, height, `${profile.name} target height`);
+      assert.equal(item.width, Math.max(1, Math.floor(width)), `${profile.name} target width`);
+      assert.equal(item.height, Math.max(1, Math.floor(height)), `${profile.name} target height`);
       assert.equal(item.samples, 0, `${profile.name} no MSAA`);
       assert.equal(item.texture.format, index === 0 ? ns.THREE.RGBFormat : ns.THREE.RGBAFormat,
         `${profile.name} target ${index + 1} format`);
@@ -219,8 +219,8 @@ test('#642 acceptance: mobile uses a renderable packed HDR pair and frees it on 
     composer.setSize(resizedCssWidth, resizedCssHeight);
     assert.equal(targetDisposals, 2, `${profile.name} resized both targets exactly once`);
     assert.deepEqual(pair.map((item) => [item.width, item.height]), [
-      [resizedCssWidth * ratio, resizedCssHeight * ratio],
-      [resizedCssWidth * ratio, resizedCssHeight * ratio],
+      [Math.max(1, Math.floor(resizedCssWidth * ratio)), Math.max(1, Math.floor(resizedCssHeight * ratio))],
+      [Math.max(1, Math.floor(resizedCssWidth * ratio)), Math.max(1, Math.floor(resizedCssHeight * ratio))],
     ]);
     composer.dispose();
     assert.equal(targetDisposals, 4, `${profile.name} disposal released the resized pair exactly once`);
@@ -387,14 +387,14 @@ test('#642 adapter composes with the existing renderer and the latest PR #1175 l
   assert.doesNotThrow(() => new vm.SourceTextModule(composed, { identifier: REL }));
 
   const baselineComposer =
-    '    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples });\n' +
+    '    const rt = new THREE.WebGLRenderTarget(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)), { type: THREE.HalfFloatType, samples });\n' +
     '    const comp = (this.composer = new EffectComposer(r, rt));\n' +
     '    comp.setPixelRatio(pr);\n' +
     '    comp.setSize(w, h);';
   const lazyComposerSource =
     '    const comp = (this.composer = createLazyComposerTarget((state) => {\n' +
     '      const rt = new THREE.WebGLRenderTarget(\n' +
-    '        state.width * state.pixelRatio, state.height * state.pixelRatio,\n' +
+    '        Math.max(1, Math.floor(state.width * state.pixelRatio)), Math.max(1, Math.floor(state.height * state.pixelRatio)),\n' +
     '        { type: THREE.HalfFloatType, samples });\n' +
     '      const composer = new EffectComposer(r, rt);\n' +
     '      composer.setSize(state.width, state.height);\n' +
@@ -575,4 +575,51 @@ test('#642 production emission configures once per native composer creation', ()
   assert.ok(emitted.includes('this.readBuffer = this.renderTarget2;'));
   assert.ok(emitted.includes('return render.apply(this, args);'));
   assert.doesNotThrow(() => new vm.SourceTextModule(emitted, { identifier: REL }));
+});
+
+test('PP-04: rt2-r11f experiment selects R11F_G11F_B10F for rt2 only on touch/no-MSAA/no-AO/no-bloom with complete FBO and opt-in flag', async () => {
+  const ns = await linkEntry(
+    `export * as THREE from 'three';
+` +
+    `export { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';`);
+
+  // Default (experiment off): rt2 stays RGBA16F even on eligible touch profile.
+  const { renderer: rDefault } = fboRenderer({ complete: true });
+  const decOff = selectComposerTargetFormat(ns.THREE, rDefault, {
+    touch: true, quality: MOBILE_QUALITY, samples: 0, screenFx: SCREENFX_PASS, scenePackedExperiment: false,
+  });
+  assert.equal(decOff.scenePacked, false);
+  assert.equal(decOff.mode, 'mixed-r11f-grade-rgba16f-scene');
+
+  // Opt-in experiment enabled with complete FBO: rt2 uses RGBFormat + UnsignedInt101111Type and survives reset.
+  const { renderer: rOn } = fboRenderer({ complete: true });
+  const decOn = selectComposerTargetFormat(ns.THREE, rOn, {
+    touch: true, quality: MOBILE_QUALITY, samples: 0, screenFx: SCREENFX_PASS, scenePackedExperiment: true,
+  });
+  assert.equal(decOn.scenePacked, true);
+  assert.equal(decOn.mode, 'r11f-grade-and-scene');
+  const target = new ns.THREE.WebGLRenderTarget(679, 414, decOn.options);
+  const composer = new ns.EffectComposer(nativeComposerRenderer(1), target);
+  configureComposerColorTargets(ns.THREE, composer, decOn);
+  assert.equal(composer.renderTarget2.texture.format, ns.THREE.RGBFormat);
+  assert.equal(composer.renderTarget2.texture.type, ns.THREE.UnsignedInt101111Type);
+  composer.reset();
+  assert.equal(composer.renderTarget2.texture.format, ns.THREE.RGBFormat);
+  assert.equal(composer.renderTarget2.texture.type, ns.THREE.UnsignedInt101111Type);
+  composer.dispose();
+
+  // Gating: incomplete FBO, desktop, MSAA, AO, and bloom all keep scenePacked=false.
+  for (const [label, opts, args] of [
+    ['incomplete FBO', { complete: false }, { touch: true, quality: MOBILE_QUALITY, samples: 0 }],
+    ['desktop', { complete: true }, { touch: false, quality: MOBILE_QUALITY, samples: 0 }],
+    ['MSAA', { complete: true }, { touch: true, quality: MOBILE_QUALITY, samples: 2 }],
+    ['AO', { complete: true }, { touch: true, quality: { ao: true, bloom: false }, samples: 0 }],
+    ['bloom', { complete: true }, { touch: true, quality: { ao: false, bloom: true }, samples: 0 }],
+  ]) {
+    const { renderer: rGate } = fboRenderer(opts);
+    const dec = selectComposerTargetFormat(ns.THREE, rGate, {
+      ...args, screenFx: SCREENFX_PASS, scenePackedExperiment: true,
+    });
+    assert.equal(dec.scenePacked, false, `${label} must keep scenePacked false`);
+  }
 });

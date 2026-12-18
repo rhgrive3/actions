@@ -198,10 +198,35 @@ export async function checkHudAuthority({ page, evidence, sourceSha = null, cont
     if(!h.sp.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))throw Error('Desktop special gauge is hidden');
     const saved={special:a.special,weapon:a.weaponId},frames=[],negativeControls=[];
     try {
-      for(const [id,held]of [['waveBreaker',true],['tentaMissiles',true],['superChump',false]]){
+      for(const [id,held]of [['waveBreaker',true],['tentaMissiles',false]]){
         const weapon=Object.keys(WEAPONS).find(key=>WEAPONS[key].special===id);
         if(!weapon)throw Error('HUD negative control lacks native '+id+' kit');
         a.setWeapon(weapon);a.special=a.specialCost();a._startSpecial();
+        if(!held){
+          // Missiles own a full held gauge until a real Fire edge locks a target.
+          if(!preOperationGaugeState(a)||specialGaugeLocked(a))throw Error('Tenta search must not start the deployed lock');
+          const actors=G.actors,target=actors.find(v=>v!==a&&v.team!==a.team&&v.alive);
+          if(!target)throw Error('HUD Tenta negative control lacks a live native opponent');
+          const savedTarget=target.pos.clone(),savedPoint=a.aimPoint.clone(),savedDir=a.aimDir.clone(),savedFire=a.intent.fire;
+          try{
+            G.actors=[a,target];
+            const cameraOrigin=G.camera.getWorldPosition(savedTarget.clone());
+            const lockPoint=G.camera.getWorldDirection(savedTarget.clone()).multiplyScalar(18).add(cameraOrigin);
+            lockPoint.y-=.7; // Native lock projects the target at feet + .7.
+            target.pos.copy(lockPoint);
+            a.aimPoint.copy(target.pos);a.aimDir.copy(target.pos).sub(a.pos).normalize();
+            a.intent.fire=false;a._updateSpecial(1/60);
+            if(specialGaugeLocked(a))throw Error('A target in view without Fire cannot lock the gauge');
+            a.intent.fire=true;a._updateSpecial(1/60);
+            if(a._s3AllSpecialState?.phase!=='launching'||!a._s3AllSpecialState.lockedTargets?.includes(target))
+              throw Error('HUD Tenta negative control did not launch at its native target');
+          }finally{
+            G.actors=actors;target.pos.copy(savedTarget);a.aimPoint.copy(savedPoint);a.aimDir.copy(savedDir);a.intent.fire=savedFire;
+            // Retire only the launch created by this private, frozen Actor.
+            const {list,pool}=G.projectiles;
+            for(let i=list.length-1;i>=0;i--)if(list[i].owner===a)pool.push(list.splice(i,1)[0]);
+          }
+        }
         if(held?!preOperationGaugeState(a):!specialGaugeLocked(a))throw Error('HUD negative control did not establish '+id+' ownership');
         if(!held){a.reset();if(a.specialActive||!specialGaugeLocked(a))throw Error('Real reset must retain the fixed deployed lock');}
         g._updateHud(1/60);

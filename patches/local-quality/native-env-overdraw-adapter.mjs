@@ -50,14 +50,114 @@ export function adaptNativeEnvOverdrawSource(rel, code, replace) {
 
   patch(
     '    this._marina = this._stageMarina();\n    this.bounds = { ...bounds };',
-    '    this._marina = this._stageMarina();\n    this._clearNativeEnvCull?.();\n    this.bounds = { ...bounds };',
-    'restore any per-stage native environment culling hooks before stage rebuild',
+    '    this._marina = this._stageMarina();\n    this._clearNativeEnvCull?.();\n    this._clearNativeEnvProfile?.();\n    this._chunkTreesByIsland?.();\n    this.bounds = { ...bounds };',
+    'restore per-stage native environment hooks and chunk trees before stage rebuild',
   );
 
   patch(
     '  update(dt, camera) {',
-    '  update(dt, camera) {\n    if (!this._nativeEnvCullState && G.game?.nativeWorld?.installEnvCull) G.game.nativeWorld.installEnvCull(this);',
-    'attach deferred native environment culling after cold-boot Environment construction',
+    '  _chunkTreesByIsland() {\n' +
+    '    if (this._treeChunks || !this.trees || !this.trees.isInstancedMesh || !this.trees.count) return this._treeChunks || null;\n' +
+    '    const src = this.trees;\n' +
+    '    const count = src.count;\n' +
+    '    const centers = [\n' +
+    '      [-639.61, 22.34],   // Trees:0 a=178 d=640 (60)\n' +
+    '      [-167.76, -248.71], // Trees:1 a=236 d=300 (14)\n' +
+    '      [235.0, -407.03],   // Trees:2 a=300 d=470 (22)\n' +
+    '      [-75.34, 1077.37],  // Trees:3 a=94  d=1080 (26)\n' +
+    '      [-891.01, 453.99],  // Trees:4 a=153 d=1000 (30)\n' +
+    '    ];\n' +
+    '    const buckets = centers.map(() => []);\n' +
+    '    const mArr = src.instanceMatrix.array;\n' +
+    '    for (let i = 0; i < count; i++) {\n' +
+    '      const x = mArr[i * 16 + 12], z = mArr[i * 16 + 14];\n' +
+    '      let best = 0, bestD = Infinity;\n' +
+    '      for (let c = 0; c < centers.length; c++) {\n' +
+    '        const dx = x - centers[c][0], dz = z - centers[c][1], d2 = dx * dx + dz * dz;\n' +
+    '        if (d2 < bestD) { bestD = d2; best = c; }\n' +
+    '      }\n' +
+    '      buckets[best].push(i);\n' +
+    '    }\n' +
+    '    const chunks = [];\n' +
+    '    const tmpMat = new THREE.Matrix4();\n' +
+    '    const tmpCol = new THREE.Color();\n' +
+    '    const hasCol = !!src.instanceColor;\n' +
+    '    for (let b = 0; b < buckets.length; b++) {\n' +
+    '      const list = buckets[b];\n' +
+    '      if (!list.length) continue;\n' +
+    '      const chunk = new THREE.InstancedMesh(src.geometry, src.material, list.length);\n' +
+    "      chunk.name = 'Trees:' + b;\n" +
+    '      chunk.renderOrder = src.renderOrder;\n' +
+    '      for (let j = 0; j < list.length; j++) {\n' +
+    '        const idx = list[j];\n' +
+    '        src.getMatrixAt(idx, tmpMat);\n' +
+    '        chunk.setMatrixAt(j, tmpMat);\n' +
+    '        if (hasCol) { src.getColorAt(idx, tmpCol); chunk.setColorAt(j, tmpCol); }\n' +
+    '      }\n' +
+    '      chunk.instanceMatrix.needsUpdate = true;\n' +
+    '      if (chunk.instanceColor) chunk.instanceColor.needsUpdate = true;\n' +
+    '      chunk.computeBoundingSphere();\n' +
+    '      if (chunk.boundingSphere) chunk.boundingSphere.radius += Math.max(1e-4, chunk.boundingSphere.radius * 1e-6);\n' +
+    '      chunk.frustumCulled = true;\n' +
+    '      src.add(chunk);\n' +
+    '      chunks.push(chunk);\n' +
+    '    }\n' +
+    '    if (chunks.length) {\n' +
+    '      src.count = 0;\n' +
+    '      src.frustumCulled = false;\n' +
+    '    }\n' +
+    '    this._treeChunks = chunks;\n' +
+    '    return chunks;\n' +
+    '  }\n\n' +
+    '  update(dt, camera) {\n' +
+    '    if (!this._treeChunks && this.trees) this._chunkTreesByIsland?.();\n' +
+    '    if (!this._nativeEnvProfileState && G.game?.nativeWorld?.applyEnvProfile) G.game.nativeWorld.applyEnvProfile(this);\n' +
+    '    if (!this._nativeEnvCullState && G.game?.nativeWorld?.installEnvCull) G.game.nativeWorld.installEnvCull(this);',
+    'add lazy per-island Trees spatial chunking and deferred native env profile/cull attachment',
+  );
+
+  // Visibility-gate _animate() loops so hidden life meshes skip CPU math & GPU instanceMatrix uploads.
+  patch(
+    '    // sailboats circle the bay slowly\n' +
+    '    for (let i = 0; i < this.sailboats.length; i++) {',
+    '    // sailboats circle the bay slowly\n' +
+    '    if (this.sailInst?.visible !== false) {\n' +
+    '    for (let i = 0; i < this.sailboats.length; i++) {',
+    'visibility-gate sailboats animation start',
+  );
+  patch(
+    '    this.sailInst.instanceMatrix.needsUpdate = true;\n' +
+    '    // buoys bob and tilt\n' +
+    '    for (let i = 0; i < this.buoys.length; i++) {',
+    '    this.sailInst.instanceMatrix.needsUpdate = true;\n' +
+    '    }\n' +
+    '    if (this.buoyInst?.visible !== false) {\n' +
+    '    // buoys bob and tilt\n' +
+    '    for (let i = 0; i < this.buoys.length; i++) {',
+    'visibility-gate sailboats end and buoys start',
+  );
+  patch(
+    '    this.buoyInst.instanceMatrix.needsUpdate = true;\n' +
+    '    // gulls circle + bank\n' +
+    '    for (let i = 0; i < this.gulls.length; i++) {',
+    '    this.buoyInst.instanceMatrix.needsUpdate = true;\n' +
+    '    }\n' +
+    '    // gulls circle + bank\n' +
+    '    if (this.gullInst?.visible !== false) {\n' +
+    '    for (let i = 0; i < this.gulls.length; i++) {',
+    'visibility-gate buoys end and gulls start',
+  );
+  patch(
+    '    this.gullInst.instanceMatrix.needsUpdate = true;\n' +
+    '    // ferris wheel + lighthouse beam\n' +
+    '    this.ferris.rotation.z = t * 0.045;\n' +
+    '    this.lhBeam.rotation.y = t * 0.55;',
+    '    this.gullInst.instanceMatrix.needsUpdate = true;\n' +
+    '    }\n' +
+    '    // ferris wheel + lighthouse beam\n' +
+    '    if (this.ferris?.visible !== false) this.ferris.rotation.z = t * 0.045;\n' +
+    '    if (this.lhBeam?.visible !== false) this.lhBeam.rotation.y = t * 0.55;',
+    'visibility-gate gulls end and ferris/lighthouse rotation',
   );
 
   return code;

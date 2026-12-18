@@ -7,8 +7,8 @@ import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { botAdvancePathAndTrackProgress, botClimbSlopePitch } from '../runtime/bot-turf-paint.mjs';
 import { botCoverSelectRetreat } from '../runtime/bot-cover-combat.mjs';
-import { selectTacticalRetreatCandidates } from '../runtime/bot-cover-terrain.mjs';
 import { botSplattercolorAimDegrade, botScreenAvoidSteer } from '../runtime/bot-combat-quality.mjs';
+import { selectTacticalRetreatCandidates } from '../runtime/bot-cover-terrain.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../..');

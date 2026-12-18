@@ -92,8 +92,7 @@ test('Tenta target selection keeps projection, ordering, preview and all numeric
   const run=(code,max,preview,cameraEnabled)=>{const rt=runtime(),actor={team:0,pos:new THREE.Vector3(),specialActive:{id:'tentaMissiles'}},actorStates=new WeakMap([[actor,{specialPowerAP:37}]]);let curves=0;
     rt.api.G.actors=Array.from({length:30},(_,i)=>({id:i,team:i%4?1:0,alive:i%7!==0,pos:new THREE.Vector3((i%6-3)*.2,0,-5-i*.3)}));
     if(cameraEnabled){const camera=new THREE.PerspectiveCamera(60,1.4,.1,100);camera.updateMatrixWorld();rt.api.G.camera=camera;}
-    const rainmakerBarrierTarget=fn(current.get('rainmakerBarrierTarget'),{finite});
-    const invoke=fn(code,{aimDirection:(_r,_a,out)=>out.set(0,0,-1),actorStates,rainmakerBarrierTarget,gearCurve(...a){curves++;return gearCurve(...a);}});
+    const invoke=fn(code,{aimDirection:(_r,_a,out)=>out.set(0,0,-1),actorStates,rainmakerBarrierTarget:fn(current.get('rainmakerBarrierTarget'),{finite}),gearCurve(...a){curves++;return gearCurve(...a);}});
     try{const result=invoke(rt,actor,max,Infinity,preview);return{rows:Array.from(result,row=>preview?{id:row.actor.id,x:row.x,y:row.y}:row.id),curves};}catch(e){return{error:e.name,curves};}};
   for(const max of [0,1,4,-1,1.9,-2.9,NaN,Infinity,-Infinity,'3',1n,Symbol('invalid')])for(const preview of [false,true])for(const camera of [false,true]){
     const a=run(before.functions.selectTargets,max,preview,camera),b=run(current.get('selectTargets'),max,preview,camera);assert.deepEqual({...b,curves:null},{...a,curves:null});assert.ok(b.curves<=1);

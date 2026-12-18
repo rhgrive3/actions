@@ -3,13 +3,25 @@ import {test} from 'node:test';import assert from 'node:assert/strict';
 import {fixture} from './source-fixture.mjs';
 import {ABILITIES,abilityAllowed,normalizeLoadout,abilityPoints,gearCurve} from '../runtime/gear.mjs';
 import {FixedClock} from '../runtime/clock.mjs';
+import {peer,equip as equipPeer,time,send,drain} from '../../network-replication/tests/storm-native-peer-fixture.mjs';
 const DT=1/60,near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} != ${b}`);
 function loadout(points,ability){
  for(let m=0;m<=3;m++){const s=(points-10*m)/3;if(Number.isInteger(s)&&s>=0&&s<=9)return Array.from({length:3},(_,i)=>({main:i<m?ability:'none',subs:Array.from({length:3},(_,j)=>i*3+j<s?ability:'none')}));}
  throw Error('unrepresentable GP');
 }
 function equip(a,gp,ability){a.s3.loadout=loadout(gp,ability);a.setWeapon(a.weaponId);}
-function throwStorm(f,a){a._startSpecial();assert.equal(a.specialActive.phase,'hold');a.intent.sub=true;updateStormHold(a,DT,f.G);a.intent.sub=false;for(let i=0;i<13;i++)updateStormHold(a,DT,f.G);assert.equal(a.specialActive.phase,'throw');}
+function throwStorm(f,a){
+ const bombs=f.G.projectiles.bombs,before=bombs.length;
+ a._startSpecial();assert.equal(a.specialActive.phase,'hold');
+ a.intent.sub=true;updateStormHold(a,DT,f.G);a.intent.sub=false;
+ // Release is the first of the native 13 startup frames.
+ for(let frame=1;frame<=12;frame++){
+  updateStormHold(a,DT,f.G);assert.equal(a.specialActive.phase,'hold',`startup frame ${frame}`);
+  assert.equal(bombs.length,before,'no canister before startup frame 13');
+ }
+ updateStormHold(a,DT,f.G);assert.equal(a.specialActive.phase,'throw');
+ assert.equal(bombs.length,before+1);assert.equal(bombs.at(-1).owner,a);
+}
 const step=(a,n,input={})=>{for(let i=0;i<n;i++)a.weaponRunner.update(DT,input);};
 
 test('#193: Splat Bomb per-sub Lv2 curve crosses the two-bomb boundary at 35AP, not 34AP',async()=>{
@@ -87,14 +99,27 @@ test('#298: actor-local activation snapshot changes Storm launch component, not 
  ps._spawnCloud(hi);ps._spawnCloud(lo);near(ps.clouds[0].dur,10);near(ps.clouds[1].dur,8);near(f.SPECIALS.storm.duration,8);
 });
 
-test('#298: real bomb packet and ghost preserve duration even when remote actor has no gear',async()=>{
- const f=await fixture(),ps=new f.Projectiles(new f.THREE.Scene()),a=f.make();f.G.projectiles=ps;equip(a,57,'specialPower');a.nid=7;a.weapon.special='storm';
- const net=new f.NetMatch({myId:'local'},{});f.G.netm=net;throwStorm(f,a);
- const packet=JSON.parse(JSON.stringify(net.out.find(e=>e[1]==='b')));near(packet[10].stormDuration,10);
- const remote=f.make();remote.nid=7;remote.remote=true;remote.owner='peer';net.byNid.set(7,remote);net.peers.set('peer',{tr:packet[0]});
- const count=ps.bombs.length;net._play('peer',packet);assert.equal(ps.bombs.length,count+1);
- near(ps.bombs.at(-1).s3StormDuration,10);assert.equal(ps.bombs.at(-1).ghost,true);
- ps._spawnCloud(ps.bombs.at(-1));near(ps.clouds.at(-1).dur,10);
+test('#298: real bomb packet and ghost preserve duration even when remote actor has no gear',async t=>{
+ const source=await peer('a','bomb',0),receiver=await peer('b','bomb',0);
+ t.after(()=>{source.close();receiver.close();});
+ for(const endpoint of [source,receiver])endpoint.o.weapon={...endpoint.o.weapon,special:'storm'};
+ const a=source.o,ps=receiver.f.G.projectiles;
+ equipPeer(a,57,'specialPower');near(a.s3.modifiers.stormDuration,10);a.weapon={...a.weapon,special:'storm'};a.special=a.specialCost();
+ equipPeer(receiver.o,0,'specialPower');receiver.o.weapon={...receiver.o.weapon,special:'storm'};
+ near(receiver.o.s3.modifiers.stormDuration,8);
+ send(source,[receiver]);time(source,DT);a._startSpecial();assert.equal(a.specialActive.phase,'hold');
+ const packets=[];
+ for(let frame=1;frame<=30;frame++){
+  time(source,frame*DT);a.intent.sub=frame===2;a.update(DT);
+  if(frame%3===0)packets.push(send(source,[receiver]));
+ }
+ const canisters=packets.flatMap(p=>p.e||[]).filter(e=>e[1]==='b'&&e[3]==='storm');
+ assert.equal(canisters.length,1);near(canisters[0][10].stormDuration,10);
+ drain(receiver);
+ const ghosts=ps.bombs.filter(b=>b.kind==='storm'&&b.ghost&&b.owner===receiver.o);
+ assert.equal(ghosts.length,1,'recipient obtains one ghost through native JSON intake');
+ near(ghosts[0].s3StormDuration,10);
+ ps._spawnCloud(ghosts[0]);near(ps.clouds.at(-1).dur,10);
 });
 
 test('sub pending throw and ink spending have identical fixed-tick traces at30/60/120Hz renders',async()=>{

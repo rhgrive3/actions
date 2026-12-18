@@ -52,15 +52,33 @@ test('Inkjet held trigger fires seven shots, sub cannot cancel, squid blocks fir
  assert.equal(f.G.projectiles.list.filter(p=>p.s3AllSpecial==='inkjet').length,7);assert.ok(a.specialActive);a.intent.squid=true;step(f,a);assert.ok(a.superJumpState,'expiry returns to the origin');a.character.dispose();
 });
 
-test('marker and device specials use a sub release, with Triple Inkstrike forbidding squid',async()=>{
- const f=await boot();for(const id of ['tripleInkstrike','waveBreaker','splattercolorScreen']){
-  const a=actor(f,'shooter',id);a._startSpecial();
-  if(id!=='tripleInkstrike'){a.intent.fire=true;step(f,a,30);assert.equal((f.G.projectiles._s3AllSpecialObjects||[]).length,0,id+' fire does not deploy');a.intent.fire=false;}else{step(f,a,30);}
+test('marker and device specials honor their trigger and throw boundaries',async()=>{
+ const f=await boot();
+ for(const [id,throwFrames] of [['tripleInkstrike',14],['waveBreaker',5],['splattercolorScreen',13]]){
+  const a=actor(f,'shooter',id),active=()=> (f.G.projectiles._s3AllSpecialObjects||[]).filter(o=>o.owner===a&&o.id===id);
+  a._startSpecial();step(f,a,30);
+  assert.equal(active().length,0,id+' does not deploy without input');
+  // Wave and Screen require a sub release. The marker also accepts a
+  // fresh main press, so don't queue a marker while testing sub control.
+  if(id!=='tripleInkstrike'){
+   a.intent.fire=true;step(f,a,30);assert.equal(active().length,0,id+' ignores main fire');
+   a.intent.fire=false;
+  }
   a.intent.squid=id==='tripleInkstrike';a.intent.sub=true;step(f,a,4);
-  assert.equal((f.G.projectiles._s3AllSpecialObjects||[]).length,0,id+' holding aims without releasing');
-  if(id==='tripleInkstrike')assert.equal(a.form,'kid');a.intent.sub=false;step(f,a);step(f,a,16);
-  assert.ok(f.G.projectiles._s3AllSpecialObjects.some(o=>o.id===id),id+' release authors the device');a.character.dispose();
+  assert.equal(active().length,0,id+' holding aims without releasing');
+  if(id==='tripleInkstrike')assert.equal(a.form,'kid');
+  a.intent.sub=false;step(f,a);step(f,a,throwFrames-1);
+  assert.equal(active().length,0,id+' does not deploy during throw wind-up');
+  step(f,a);assert.equal(active().length,1,id+' deploys exactly once at the release boundary');
+  a.character.dispose();
  }
+ const marker=actor(f,'shooter','tripleInkstrike'),
+  markers=()=> (f.G.projectiles._s3AllSpecialObjects||[]).filter(o=>o.owner===marker&&o.kind==='marker');
+ marker._startSpecial();marker.intent.fire=true;step(f,marker,33);
+ assert.equal(markers().length,0,'main-triggered marker still waits for the 20F startup and 14F throw');
+ step(f,marker);assert.equal(markers().length,1);
+ step(f,marker,60);assert.equal(markers().length,1,'holding main does not queue a second marker');
+ marker.character.dispose();
 });
 
 test('Super Chump holds aim until fire, deploys twelve, and cancels unlaunched at deadline',async()=>{
