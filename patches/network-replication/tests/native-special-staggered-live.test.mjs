@@ -59,7 +59,9 @@ for(const [ap,beamRows] of [[0,216],[57,288]])test(`native Wail warnings reach t
   if(event.actor===x.attacker&&event.id==='killerWail'){
    if(event.action==='telegraph'){
     warnings.push([event.index,event.tick]);
-    visibleWarnings.push([...this.lasers.values()].some(beam=>beam.actor===x.attacker&&beam.telegraph));
+    const owner=this.wailActorIds?.get(event.actor);
+    const beam=this.lasers.get(`warn:${owner}:${event.activation}:${event.index}`);
+    visibleWarnings.push(beam?.actor===event.actor&&beam.telegraph===true);
    }else if(event.action==='laserStart')starts.push(event.index);
    else if(event.action==='laser')pulses.push([event.index,event.tick]);
   }
@@ -72,7 +74,7 @@ for(const [ap,beamRows] of [[0,216],[57,288]])test(`native Wail warnings reach t
  const at=x.target.pos.clone();
  const paid=x.packets.flatMap(p=>x.deliver(p,undefined,undefined,()=>x.target.pos.copy(at))).filter(o=>o.damage>0);
  t.diagnostic(JSON.stringify({ap,warnings:warnings.length,drawnWarnings:visibleWarnings.filter(Boolean).length,starts:starts.length,pulses:pulses.length,paid:paid.length}));
- assert.equal(visibleWarnings.filter(Boolean).length,24,'all received warnings draw their actual warning beam');
+ assert.equal(visibleWarnings.filter(Boolean).length,24,'each received warning draws its own activation and speaker beam');
  for(const [received,action] of [[warnings,'telegraph'],[pulses,'laser']])
   assert.deepEqual(received,expected(action).map(e=>[e[5].index,e[5].tick]),action+' rows keep their legitimate peer order');
  assert.deepEqual(starts,[0,1,2],'the observing peer receives one start marker per pair');
