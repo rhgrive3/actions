@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {specialNativeProducer} from './special-native-producer-fixture.mjs';
 import {WAIL_PAIR_WARNING_FRAMES} from '../../splatoon3/runtime/wail-speakers.mjs';
+import {SPECIAL_VFX_CALIBRATION} from '../../splatoon3/runtime/special-vfx.mjs';
 
 for(const renderElapsed of [null,110/60])test(`Wail warning gives way to actual native peer contacts at each pair clock (${renderElapsed===null?'normal':'render catch-up'})`,async t=>{
  // The catch-up drains all three locks within one render advance, but
@@ -47,34 +48,50 @@ test('Chump native peer receives all twelve scheduled births and pays each obser
 
 for(const [ap,beamRows] of [[0,216],[57,288]])test(`native Wail warnings reach the observing peer before its damage beams at AP ${ap}`,async t=>{
  const x=await specialNativeProducer(t,'killerWail',{frames:400,targetZ:20,includePresentation:true,
-  configure:x=>{x.target.pos.y=.1;x.attacker.s3.abilityPoints={...x.attacker.s3.abilityPoints,specialPower:ap};}});
+  configure:x=>{x.target.pos.y=.1;x.attacker.s3.abilityPoints={...x.attacker.s3.abilityPoints,specialPower:ap};},
+  step:(x,i)=>{x.owner.pos.x=.001*(i%36);}});
  const fx=x.f.G.fx=new x.f.FX(new x.f.THREE.Scene(),{quality:.25});fx.setCollider(()=>null);
  const director=fx.s3SpecialVfx;
  assert.ok(director,'actual remote replay has a presentation director');
  t.after(()=>fx.dispose());
- const warnings=[],visibleWarnings=[],starts=[],pulses=[];
+ const warnings=[],visibleWarnings=[],freshWarnings=[],positionedWarnings=[],starts=[],pulses=[];
+ const lastWarningTime=new Map(),maxLength=SPECIAL_VFX_CALIBRATION.killerWail.maxLength;
  const play=director.event;
  director.event=function(event){
+  // The fixture replays queue packets without render frames; use their real
+  // match time so a stale beam cannot pass a later same-speaker warning.
+  if(event.actor===x.attacker&&event.id==='killerWail'&&event.action==='telegraph')this.time=x.f.G.time;
   const result=play.call(this,event);
   if(event.actor===x.attacker&&event.id==='killerWail'){
    if(event.action==='telegraph'){
     warnings.push([event.index,event.tick]);
     const owner=this.wailActorIds?.get(event.actor);
-    const beam=this.lasers.get(`warn:${owner}:${event.activation}:${event.index}`);
+    const key=`warn:${owner}:${event.activation}:${event.index}`;
+    const beam=this.lasers.get(key);
     visibleWarnings.push(beam?.actor===event.actor&&beam.telegraph===true);
+    freshWarnings.push(beam?.seen===this.time&&this.time>(lastWarningTime.get(key)??-Infinity));
+    lastWarningTime.set(key,this.time);
+    const from=new x.f.THREE.Vector3(...event.pos),to=new x.f.THREE.Vector3(...event.target);
+    const distance=from.distanceTo(to);
+    if(distance>maxLength)to.sub(from).multiplyScalar(maxLength/distance).add(from);
+    positionedWarnings.push(!!beam&&beam.from.distanceToSquared(from)<1e-12&&beam.to.distanceToSquared(to)<1e-12);
    }else if(event.action==='laserStart')starts.push(event.index);
    else if(event.action==='laser')pulses.push([event.index,event.tick]);
   }
   return result;
  };
  const expected=action=>x.events.filter(e=>e[5]?.id==='killerWail'&&e[5].action===action);
- assert.equal(expected('telegraph').length,24,'source emits four warnings for each of six speakers');
+ const expectedWarnings=expected('telegraph');
+ assert.equal(expectedWarnings.length,24,'source emits four warnings for each of six speakers');
+ for(let i=0;i<6;i++)assert.equal(new Set(expectedWarnings.filter(e=>e[5].index===i).map(e=>e[5].target.join(','))).size,4,'ordinary target movement changes every warning endpoint');
  assert.equal(expected('laserStart').length,3,'source starts three pairs exactly once');
  assert.equal(expected('laser').length,beamRows);
  const at=x.target.pos.clone();
  const paid=x.packets.flatMap(p=>x.deliver(p,undefined,undefined,()=>x.target.pos.copy(at))).filter(o=>o.damage>0);
- t.diagnostic(JSON.stringify({ap,warnings:warnings.length,drawnWarnings:visibleWarnings.filter(Boolean).length,starts:starts.length,pulses:pulses.length,paid:paid.length}));
+ t.diagnostic(JSON.stringify({ap,warnings:warnings.length,drawnWarnings:visibleWarnings.filter(Boolean).length,freshWarnings:freshWarnings.filter(Boolean).length,positionedWarnings:positionedWarnings.filter(Boolean).length,starts:starts.length,pulses:pulses.length,paid:paid.length}));
  assert.equal(visibleWarnings.filter(Boolean).length,24,'each received warning draws its own activation and speaker beam');
+ assert.equal(freshWarnings.filter(Boolean).length,24,'every warning refreshes its own beam at a distinct packet time');
+ assert.equal(positionedWarnings.filter(Boolean).length,24,'each beam uses the current accepted origin and endpoint');
  for(const [received,action] of [[warnings,'telegraph'],[pulses,'laser']])
   assert.deepEqual(received,expected(action).map(e=>[e[5].index,e[5].tick]),action+' rows keep their legitimate peer order');
  assert.deepEqual(starts,[0,1,2],'the observing peer receives one start marker per pair');
