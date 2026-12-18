@@ -149,6 +149,7 @@ function ballpoint(d) {
   for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; B.add(zcyl(0.011, 0.06, 0.37, Math.cos(a) * 0.026, AX + Math.sin(a) * 0.026, 10), '#ffffff', M.gloss); }
   finish(d, body, B, tr, AX, 0.432, C.black, ink, glass);
   d.parts.barrels.mat = 'ink'; // Each ink tube stays visible through the sleeve.
+  d.keepWeaponGlassAtFar = true; // The clear front sleeve is part of the Ballpoint silhouette.
   return d;
 }
 

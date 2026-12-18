@@ -2058,7 +2058,12 @@ export class Character {
     if (farT) near = false;
     for (let x = w; x; x = x.left) {
       const wg = x.off?.userData?.iwWeaponGlass;
-      if (wg && wg.visible === farT) wg.visible = !farT;
+      if (wg) {
+        // Most glass can be culled at range. Silhouette-defining shells opt in
+        // explicitly on their model definition, not by material or family.
+        const showGlass = !farT || x.def.keepWeaponGlassAtFar === true;
+        if (wg.visible !== showGlass) wg.visible = showGlass;
+      }
       if (x.farDec === farT) continue;
       x.farDec = farT;
       x.bodyFar.geometry = farT ? farGeometry(x.def.body, 700) : x.def.body; x.inkFar.geometry = farT ? farGeometry(x.def.ink, 300) : x.def.ink;

@@ -40,10 +40,21 @@ for(const [id,rate] of [['splashWall',1.5],['beakon',10],['torpedo',1.3],['inkMi
 });
 for(const [id,kind,rate] of [['waveBreaker','wave',1.25],['superChump','decoy',2]])test(`${id} object candidate applies fixed rate once and rejects ghosts`,async()=>{
  const f=await setup(),a=f.make(),b=f.make();equip(a,id);b.team=1;b.s3.loadout[2].main='objectShredder';f.G.actors=[a,b];readySpecialEvidence(a, {placeAtFixtureOrigin:true});useSpecialEvidence(f,a);
- const o=f.G.projectiles._s3AllSpecialObjects.find(o=>o.kind===kind);assert.ok(o);o.hp=1000;
- const p={owner:b,team:1,damage:10,prev:o.pos.clone().add(new f.THREE.Vector3(0,0,-2)),pos:o.pos.clone().add(new f.THREE.Vector3(0,0,2))};
- const ghost=f.G.projectiles.kitDefenseCandidate({...p,ghost:true},p.prev,p.pos);assert.ok(ghost);ghost.onHit();assert.equal(o.hp,1000);
- const c=f.G.projectiles.kitDefenseCandidate(p,p.prev,p.pos);assert.ok(c);c.onHit();assert.equal(o.hp,1000-10*rate);c.onHit();assert.equal(o.hp,1000-10*rate);
+ const system=f.G.projectiles;
+ const o=system._s3AllSpecialObjects.find(o=>o.kind===kind&&(kind!=='decoy'||o.index===0));assert.ok(o);
+ const round=()=>({owner:b,team:1,damage:10,prev:o.pos.clone().add(new f.THREE.Vector3(0,0,-2)),pos:o.pos.clone().add(new f.THREE.Vector3(0,0,2))});
+ if(kind==='decoy'){
+  assert.equal(o.phase,'flight');
+  const inFlight=round(),before=o.hp;
+  for(const ghost of [false,true])assert.equal(system.kitDefenseCandidate({...inFlight,ghost},inFlight.prev,inFlight.pos),null,'airborne Chump cannot intercept either round');
+  for(let frame=0;frame<110&&o.phase==='flight'&&!o.dead;frame++){f.G.time+=1/60;system.update(1/60);}
+  assert.equal(o.phase,'active','the first Chump lands through the native projectile update');
+  assert.equal(o.hp,before);assert.ok(!o.dead);
+ }
+ o.hp=1000;
+ const p=round();
+ const ghost=system.kitDefenseCandidate({...p,ghost:true},p.prev,p.pos);assert.equal(ghost?.object,o);assert.equal(ghost.onHit(),false);assert.equal(o.hp,1000);
+ const c=system.kitDefenseCandidate(p,p.prev,p.pos);assert.equal(c?.object,o);c.onHit();assert.equal(o.hp,1000-10*rate);c.onHit();assert.equal(o.hp,1000-10*rate);
 });
 
 test('real NetMatch preserves shoes identity through JSON hit, rejects foreign sender, and deduplicates armor damage',async()=>{
