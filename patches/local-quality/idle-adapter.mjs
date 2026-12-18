@@ -119,7 +119,14 @@ export function adaptIdleSource(rel, code, replace) {
     code += "\ninstallPausedFrameRetention(Renderer);\n";
   }
   if (rel === 'src/main.js') {
-    code = "import { idleAttractMenuBudget, notePausedWorldChange, pausedWorldFrame, refreshEnvironmentBudget } from '../patches/local-quality/idle-resources.mjs';\n" + code;
+    code = "import { clearResultsCanvasBackdrop, idleAttractMenuBudget, notePausedWorldChange, pausedWorldFrame, refreshEnvironmentBudget, releaseMatchMemoryForTouchResults, resultsWorldSuspended } from '../patches/local-quality/idle-resources.mjs';\n" + code;
+    const enterResultsBefore = "    m.setState('results');\n    this.hud?.setVisible(false);";
+    const enterResultsAfter = "    m.setState('results');\n    this.hud?.setVisible(false);\n    if (typeof releaseMatchMemoryForTouchResults === 'function') releaseMatchMemoryForTouchResults(this, G);";
+    const enterResultsCount = code.split(enterResultsBefore).length - 1;
+    if (enterResultsCount !== 2) {
+      throw new Error(`INKWAVE idle patch conflict (touch results memory release): expected 2 matches, got ${enterResultsCount}`);
+    }
+    code = code.replaceAll(enterResultsBefore, enterResultsAfter);
     patch('  _setSettings(partial) {', '  _setSettings(partial) {\n    notePausedWorldChange(this, partial);', 'settings writes invalidate paused backdrop');
     patch('    G.audio = audioMod.audio; G.music = musicMod.music;', '    G.audio = audioMod.audio; G.music = musicMod.music;\n    this._applyAudioVolumes();', 'persisted volumes before any audio init path');
     patch('G.audio?.init?.(); this._applyAudioVolumes();', 'this._applyAudioVolumes(); G.audio?.init?.();', 'persisted mute before unlock');
@@ -129,7 +136,7 @@ export function adaptIdleSource(rel, code, replace) {
     // Compose it with pause/attract budgeting without dropping either owner.
     const worldGate = code.includes('    const worldHidden = setUp || document.hidden;')
       ? 'setUp || document.hidden' : 'setUp';
-    patch(`    const worldHidden = ${worldGate};`, `    const pausedFrame = pausedWorldFrame(this, G);\n    if (!pausedFrame.paused) this.R?.releasePausedFrame?.();\n    const menuAttractBudget = idleAttractMenuBudget(this, G);\n    const worldHidden = ${worldGate} || pausedFrame.paused || (menuAttractBudget && !this._menuAttractFrame);\n    const worldDt = menuAttractBudget ? this._menuAttractFrameDelta : dt;`, 'offline pause and idle attract budget');
+    patch(`    const worldHidden = ${worldGate};`, `    const pausedFrame = pausedWorldFrame(this, G);\n    if (!pausedFrame.paused) this.R?.releasePausedFrame?.();\n    const resultsSuspended = typeof resultsWorldSuspended === 'function' && resultsWorldSuspended(this, G);\n    const menuAttractBudget = idleAttractMenuBudget(this, G);\n    const worldHidden = ${worldGate} || pausedFrame.paused || resultsSuspended || (menuAttractBudget && !this._menuAttractFrame);\n    const worldDt = menuAttractBudget ? this._menuAttractFrameDelta : dt;`, 'offline pause and idle attract budget');
     patch('G.fx.update(dt, G.camera);', 'G.fx.update(worldDt, G.camera);', 'attract FX cadence');
     patch('this.fxHooks?.update?.(dt);', 'this.fxHooks?.update?.(worldDt);', 'attract FX hooks cadence');
     patch('this.screenfx?.update?.(dt, this);', 'this.screenfx?.update?.(worldDt, this);', 'attract screen FX cadence');
@@ -156,7 +163,20 @@ export function adaptIdleSource(rel, code, replace) {
       'throttle menu-only turf reset coverage scan');
     patch('  _dynRes(dt) {', '  _dynRes(dt) {\n    if (this.match?.paused && !this.match.attract && !G.netm) { this._nativeSlowFrames = null; return; }', 'paused frames are not GPU headroom samples');
     patch('      if (!setUp) this.R.render();', `      if (!setUp && (!menuAttractBudget || this._menuAttractFrame)) {
-        if (pausedFrame.paused && !pausedFrame.draw) {
+        if (pausedFrame.suspendWorld) {
+          // Touch offline pause: release inactive composer/snapshot targets
+          // without drawing or allocating a full-res FramebufferTexture copy.
+          this.R.releasePausedFrame?.();
+          if (this.R.composer?.renderToScreen !== false) this.R.composer?.releaseInactiveTargets?.();
+          sm.needsUpdate = false;
+        } else if (typeof resultsSuspended !== 'undefined' && resultsSuspended) {
+          // Touch results: the podium showcase owns the canvas; skip full-world
+          // rendering and keep inactive composer/snapshot targets released.
+          this.R.releasePausedFrame?.();
+          if (this.R.composer?.renderToScreen !== false) this.R.composer?.releaseInactiveTargets?.();
+          sm.needsUpdate = false;
+          if (typeof clearResultsCanvasBackdrop === 'function') clearResultsCanvasBackdrop(G.renderer);
+        } else if (pausedFrame.paused && !pausedFrame.draw) {
           // Preserve the WebGL backdrop through page composition without
           // rerendering the world/composer. A missing snapshot falls back.
           if (this.R.presentPausedFrame?.() === false) {
@@ -179,7 +199,7 @@ export function adaptIdleSource(rel, code, replace) {
           }
         }
       }`, 'frozen pause or budgeted menu backdrop');
-    patch('    this.menus?.update?.(dt);', '    this.menus?.update?.(dt);\n    if (pausedFrame.paused) G.renderer.shadowMap.needsUpdate = false;', 'paused shadow flag retirement');
+    patch('    this.menus?.update?.(dt);', '    this.menus?.update?.(dt);\n    if (pausedFrame.paused || resultsSuspended) G.renderer.shadowMap.needsUpdate = false;', 'paused shadow flag retirement');
     patch("    if (m && !m.attract && this.hud && (m.state === 'playing' || m.state === 'intro' || m.state === 'finish')) this._updateHud(dt);",
       "    this.hud?.setWorldPaused?.(pausedFrame.paused);\n    if (m && !m.attract && this.hud && (!pausedFrame.paused || pausedFrame.draw) && (m.state === 'playing' || m.state === 'intro' || m.state === 'finish')) this._updateHud(pausedFrame.paused ? 0 : dt);",
       'freeze HUD canvas/minimap and refresh once after backdrop invalidation');
