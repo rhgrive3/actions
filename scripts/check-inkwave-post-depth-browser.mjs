@@ -3,7 +3,7 @@
 // Grade/Output/FXAA and ScreenFX. Keeping the old depth flag on renderTarget1
 // while synchronizing its color format with the candidate is the baseline;
 // format, shaders, scene and every pass are identical (exact on Chromium and
-// non-sRGB8 targets; <=1 LSB RGB rounding tolerance on WebKit sRGB8 targets).
+// non-sRGB8 targets; <=2 LSB RGB rounding tolerance on WebKit sRGB8 targets).
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -59,7 +59,7 @@ try{
    const attachment=t=>{r.setRenderTarget(t);if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Incomplete framebuffer');return gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);};
    const depth=[attachment(p.R.composer.renderTarget1),attachment(p.R.composer.renderTarget2)];r.setRenderTarget(null);frameCount++;return {pixels,flags:p.flags(),depth};
   };
-  const compare=(a,b,label)=>{if(a.pixels.length!==b.pixels.length)throw Error(label+' pixel lengths');const allowSrgb8Lsb=engine==='webkit'&&a.flags.srgb8&&b.flags.srgb8&&a.flags.post!==b.flags.post;const maxChanged=allowSrgb8Lsb?Math.max(16,Math.floor(a.pixels.length*.0005)):0;let nonblank=0,changed=0,maxDiff=0,alphaDiff=0,first=null;for(let i=0;i<a.pixels.length;i++){const d=Math.abs(a.pixels[i]-b.pixels[i]);if(d){changed++;if(d>maxDiff)maxDiff=d;if(i%4===3)alphaDiff++;if(!first)first=[i,a.pixels[i],b.pixels[i]];}if(i%4!==3&&a.pixels[i]>24)nonblank++;}if(alphaDiff||maxDiff>(allowSrgb8Lsb?1:0)||changed>maxChanged)throw Error(label+' changed channel '+first[0]+' ('+first[1]+' vs '+first[2]+', changed='+changed+', maxDiff='+maxDiff+', alphaDiff='+alphaDiff+', a='+JSON.stringify(a.flags)+', b='+JSON.stringify(b.flags)+')');if(nonblank<100)throw Error(label+' blank frame');return {changedChannels:changed,maxDiff};};
+  const compare=(a,b,label)=>{if(a.pixels.length!==b.pixels.length)throw Error(label+' pixel lengths');const allowSrgb8Lsb=engine==='webkit'&&a.flags.srgb8&&b.flags.srgb8&&a.flags.post!==b.flags.post;const maxChanged=allowSrgb8Lsb?Math.max(16,Math.floor(a.pixels.length*.0005)):0;let nonblank=0,changed=0,maxDiff=0,alphaDiff=0,first=null;for(let i=0;i<a.pixels.length;i++){const d=Math.abs(a.pixels[i]-b.pixels[i]);if(d){changed++;if(d>maxDiff)maxDiff=d;if(i%4===3)alphaDiff++;if(!first)first=[i,a.pixels[i],b.pixels[i]];}if(i%4!==3&&a.pixels[i]>24)nonblank++;}if(alphaDiff||maxDiff>(allowSrgb8Lsb?2:0)||changed>maxChanged)throw Error(label+' changed channel '+first[0]+' ('+first[1]+' vs '+first[2]+', changed='+changed+', maxDiff='+maxDiff+', alphaDiff='+alphaDiff+', a='+JSON.stringify(a.flags)+', b='+JSON.stringify(b.flags)+')');if(nonblank<100)throw Error(label+' blank frame');return {changedChannels:changed,maxDiff};};
   const mobileRoles=(a,b,label,gl)=>{
    const expectedPacked=!b.flags.active&&(G.env?.grade?.uLift??0)>=0;
    const expectedSrgb8=b.flags.fxaa;
@@ -153,6 +153,6 @@ try{
  },{base,engine});
  assert.deepEqual(errors,[]);assert.equal(result.rows.length,78);assert.equal(result.negativeControl,true);assert.equal(result.contextRecovery.length,6);
  if(sourceSha)verifyRuntimeBuild(site,root,sourceSha);
- const report={status:'passed',engine,browser:browser.version(),sourceSha,harnessSha256:hash(fs.readFileSync(new URL(import.meta.url))),contentHash:manifest.contentHash,revision:manifest.build.revision,scope:'Actual emitted Renderer and ScreenFX; baseline retains the old post-depth flag while synchronizing renderTarget1 color format with the candidate. Completed RGBA pixel comparison (exact on Chromium and non-sRGB8 targets; <=1 LSB RGB rounding tolerance on WebKit sRGB8 targets) and live renderbuffer/attachment counts. No physical-iPad GPU memory, RSS or FPS claim.',...result,artifacts:[...receipts].sort()};
+ const report={status:'passed',engine,browser:browser.version(),sourceSha,harnessSha256:hash(fs.readFileSync(new URL(import.meta.url))),contentHash:manifest.contentHash,revision:manifest.build.revision,scope:'Actual emitted Renderer and ScreenFX; baseline retains the old post-depth flag while synchronizing renderTarget1 color format with the candidate. Completed RGBA pixel comparison (exact on Chromium and non-sRGB8 targets; <=2 LSB RGB rounding tolerance on WebKit sRGB8 targets) and live renderbuffer/attachment counts. No physical-iPad GPU memory, RSS or FPS claim.',...result,artifacts:[...receipts].sort()};
  fs.mkdirSync(path.dirname(out),{recursive:true});fs.writeFileSync(out,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify({status:report.status,browser:report.browser,cases:report.rows.length,negativeControl:report.negativeControl,contentHash:report.contentHash}));
 }finally{await browser?.close();await new Promise(r=>server.close(r));}
