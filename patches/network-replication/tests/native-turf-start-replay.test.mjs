@@ -15,11 +15,18 @@ const command=(actor,row)=>({nid:actor.nid,owner:actor.owner,life:row.life,input
  aim:row.aim,aimPoint:row.aimPoint});
 test('native initial spawn and first Charger launch are replayed from uninterrupted requests',async()=>{
  const p=await nativeTurfProbe('charger'),q=await privateNativeRealm();
- const {f}=q,orig=p.actor, actor=orig, owners=new Map([[orig.nid,orig.owner]]), authorization={epoch:p.net.cfg.id,owners};let initialized=0, token,peer,maxPoseGap=0;
+ const {f}=q,orig=p.actor, actor=orig, owners=new Map([[orig.nid,orig.owner]]), authorization={epoch:p.net.cfg.id,owners};let initialized=0, token,peer,privateActor,maxPoseGap=0;
  try{
   token=f.createTrustedNativeReplay(f,{isolatedRealm:true,epoch:p.net.cfg.id,seed:1,time:f.G.time,
-   world:{level:f.G.level,physics:f.G.physics,paint:f.G.paint,match:q.match,camera:null,initializeActor(a){initialized++;assert.equal(f.beginInitialSquidSpawn(a),true);}},
+   world:{level:f.G.level,physics:f.G.physics,paint:f.G.paint,match:q.match,camera:null,initializeActor(a){privateActor=a;initialized++;assert.equal(f.beginInitialSquidSpawn(a),true);}},
    roster:[{nid:actor.nid,owner:actor.owner,life:actor.netLife,team:actor.team,slot:actor.slot,name:actor.name,isLocal:actor.isLocal,isBot:actor.isBot,weapon:actor.weapon.id,position:actor.pos.toArray(),yaw:actor.yaw,style:{hair:0,skin:2,outfit:0,eyes:0}}],CharacterClass:f.Character});
+  // The owner Match waits for native source motion before exposing its
+  // roster. The private synchronous constructor needs the same prerequisite;
+  // otherwise a slow VM loader can leave the first replay tick on fallback.
+  await privateActor.character._sourceMotionLoader;
+  await privateActor.character.sourceMotion?.ready;
+  assert.equal(privateActor.character.sourceMotion?.status,'ready');
+  assert.equal(orig.character.sourceMotion?.status,'ready');
   assert.equal(initialized,1);let replay=f.inspectTrustedNativeReplay(token);assert.equal(replay.actors[0].life,orig.netLife);assert.deepEqual(plain(replay.actors[0].position),plain(orig.pos.toArray()));
   // This is a negotiated experimental sibling constructed by the fixture;
   // production NetMatch does not currently send it. The room and receiver
