@@ -1227,3 +1227,103 @@ test('PP-03: FXAA luma-in-alpha handshake toggles cleanly on fxaa.enabled and FX
   disposeGradeOutputFusion(owner);
   assert.equal('FXAA_LUMA_ALPHA' in owner.fxaa.material.defines, false);
 });
+
+test('grade-output-fusion: two owners sharing extraPass resolve canonical linear material without double-fusing tonemapping_pars_fragment', async () => {
+  const {
+    buildExtraOutputFragmentShader,
+    setupGradeOutputFusion,
+    syncGradeOutputFusion,
+    disposeGradeOutputFusion,
+  } = await loadModuleWithThree('patches/local-quality/grade-output-fusion.mjs');
+  const screenfxRaw = fs.readFileSync(new URL('../../../inkwave-public/src/fx/screenfx.js', import.meta.url), 'utf8');
+  const fsMatch = screenfxRaw.match(/const FRAG = \/\* glsl \*\/`([\s\S]*?)`;/);
+  assert.ok(fsMatch, 'extracted real ScreenFX fragmentShader');
+  const realFragment = fsMatch[1];
+  const fusedOnce = buildExtraOutputFragmentShader(realFragment);
+  assert.ok(fusedOnce, 'first fusion succeeds');
+  assert.equal(buildExtraOutputFragmentShader(fusedOnce), null, 'already-fused shader is rejected');
+
+  const linearExtraMat = {
+    fragmentShader: realFragment,
+    vertexShader: 'void main(){ gl_Position = vec4(0.0); }',
+    defines: { TAPS: 5 },
+    uniforms: {
+      tDiffuse: { value: null },
+      uSpeed: { value: 0 },
+      uBlast: { value: 0 },
+      uChroma: { value: 0 },
+      uLensOn: { value: 0 },
+      uFlood: { value: { w: 0 } },
+    },
+    disposed: false,
+    dispose() { this.disposed = true; },
+  };
+  const sharedExtraPass = {
+    enabled: true,
+    material: linearExtraMat,
+    uniforms: linearExtraMat.uniforms,
+    _fsQuad: { material: linearExtraMat },
+  };
+
+  const makeOwner = () => {
+    const gradeUniforms = {
+      tDiffuse: { value: null },
+      uSat: { value: 1 }, uVib: { value: 0 }, uContrast: { value: 1 },
+      uShadowTint: { value: [1, 1, 1] }, uHighTint: { value: [1, 1, 1] },
+      uLift: { value: 0 }, uExposure: { value: 1 }, uVignette: { value: 0 },
+      uHurt: { value: 0 }, uFlash: { value: 0 }, uAspect: { value: 1.5 },
+    };
+    const gradeLinearMat = {
+      uniforms: gradeUniforms,
+      fragmentShader: 'void main(){ vec4 c = vec4(1.0); gl_FragColor = c; }',
+      dispose() {},
+    };
+    const rt1 = { depthBuffer: false, texture: { format: THREE.RGBAFormat, type: THREE.HalfFloatType }, dispose() {} };
+    const rt2 = { depthBuffer: true, texture: { format: THREE.RGBAFormat, type: THREE.HalfFloatType }, dispose() {} };
+    return {
+      renderer: { outputColorSpace: THREE.SRGBColorSpace, toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 1.0 },
+      mobile: { touch: true },
+      bloom: { enabled: false },
+      gtao: { enabled: false },
+      fxaa: { enabled: true },
+      composer: { renderTarget1: rt1, renderTarget2: rt2 },
+      grade: { enabled: true, uniforms: gradeUniforms, material: gradeLinearMat, _fsQuad: { material: gradeLinearMat } },
+      outputPass: { enabled: true },
+      extraPass: sharedExtraPass,
+    };
+  };
+
+  const refOwner = makeOwner();
+  const postOwner = makeOwner();
+  assert.equal(setupGradeOutputFusion(refOwner), true);
+  assert.equal(sharedExtraPass.material, refOwner._extraGradeOutputMat);
+  assert.equal(refOwner.composer.renderTarget1.texture.type, THREE.UnsignedByteType);
+
+  assert.equal(setupGradeOutputFusion(postOwner), true);
+  assert.ok(postOwner._extraOutputMat, 'second owner builds ScreenFXOutputShader');
+  assert.ok(postOwner._extraGradeOutputMat, 'second owner builds GradeScreenFXOutputShader');
+  assert.equal(
+    (postOwner._extraOutputMat.fragmentShader.match(/#include <tonemapping_pars_fragment>/g) || []).length,
+    1,
+    'ScreenFXOutputShader includes tonemapping_pars_fragment exactly once',
+  );
+  assert.equal(
+    (postOwner._extraGradeOutputMat.fragmentShader.match(/#include <tonemapping_pars_fragment>/g) || []).length,
+    1,
+    'GradeScreenFXOutputShader includes tonemapping_pars_fragment exactly once',
+  );
+  assert.equal(sharedExtraPass.material, postOwner._extraGradeOutputMat);
+  assert.equal(postOwner.composer.renderTarget1.texture.type, THREE.UnsignedByteType);
+  assert.equal(postOwner._composerPostTargetSrgb8, true);
+
+  syncGradeOutputFusion(refOwner);
+  assert.equal(sharedExtraPass.material, refOwner._extraGradeOutputMat);
+  syncGradeOutputFusion(postOwner);
+  assert.equal(sharedExtraPass.material, postOwner._extraGradeOutputMat);
+
+  disposeGradeOutputFusion(refOwner);
+  disposeGradeOutputFusion(postOwner);
+  assert.equal(sharedExtraPass.material, linearExtraMat, 'original linear ScreenFX material restored after both owners dispose');
+  assert.equal(sharedExtraPass._fsQuad.material, linearExtraMat);
+  assert.equal(linearExtraMat.disposed, false, 'original linear ScreenFX material never disposed');
+});

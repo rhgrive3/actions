@@ -154,6 +154,9 @@ export function buildFusedFragmentShader(linearFragmentShader) {
 // injects precision and colorspace_pars_fragment; with toneMapped: false it
 // never auto-injects tonemapping_pars_fragment, so we include it once here.
 export function buildExtraOutputFragmentShader(linearFragmentShader) {
+  if (typeof linearFragmentShader !== 'string' || linearFragmentShader.includes('#include <tonemapping_pars_fragment>')) {
+    return null;
+  }
   return buildFusedFragmentWithAnchor(
     linearFragmentShader,
     'gl_FragColor = vec4(col, 1.0);',
@@ -246,7 +249,11 @@ function ensureExtraOutputFusion(owner) {
   }
   if (!extra || !owner?.renderer) return false;
   if (owner._extraPassRef === extra) return !!owner._extraOutputMat;
-  const linearMat = extra.material;
+  const rawMat = extra.material;
+  const linearMat = rawMat?._iwFusedExtraMat ? (extra._iwLinearMat || null) : rawMat;
+  if (linearMat && !linearMat._iwFusedExtraMat) {
+    extra._iwLinearMat = linearMat;
+  }
   const uniforms = extra.uniforms || linearMat?.uniforms;
   const fusedFragment = linearMat ? buildExtraOutputFragmentShader(linearMat.fragmentShader) : null;
   owner._extraPassRef = extra;
@@ -274,6 +281,7 @@ function ensureExtraOutputFusion(owner) {
     blending: THREE.NoBlending,
     toneMapped: false,
   });
+  fusedMat._iwFusedExtraMat = true;
   owner._extraOutputMat = fusedMat;
 
   // Build single-pass Grade+ScreenFX+Out shader when GradeShader uniforms are available.
@@ -295,6 +303,7 @@ function ensureExtraOutputFusion(owner) {
       blending: THREE.NoBlending,
       toneMapped: false,
     });
+    owner._extraGradeOutputMat._iwFusedExtraMat = true;
     owner._extraGradeCoversAll = EXTRA_REFRACTION_REPLACEMENTS.every(([, to]) => gradeFusedFragment.includes(to));
   } else {
     owner._extraGradeOutputMat = null;

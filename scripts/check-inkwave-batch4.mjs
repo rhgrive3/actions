@@ -44,7 +44,7 @@ try{
      const m=G.match={mode:'turf',state:'playing',duration:180,time:180,actors,local:G.local,playing:()=>m.state==='playing',removeActor(a){this.actors=this.actors.filter(x=>x!==a);}};
      const s=G.net=new NetSession();s.myId=id;s.hostId='host';s.state='match';s.code='TEST3';s._members=new Map([['host','Host'],['guest','Guest']]);s.lobby.players=['host','guest'].map((id,i)=>({id,name:id,team:i,weapon:'shooter',ready:false,style:{}}));
      window.messages=[];s.tr={broadcast:d=>(messages.push({d:structuredClone(d)}),true),sendTo:(to,d)=>(messages.push({to,d:structuredClone(d)}),true),lock(){return true;},close(){},rtt:0};
-     const nm=s.match=new NetMatch(s,{id:'batch4-room',map:'tidewater'});nm.bind(m);
+     const nm=s.match=new NetMatch(s,{id:'batch4-room',map:'tidewater'});
      window.ended=0;const account={name:id,level:1,xp:0,weapon:'shooter',style:{}};G.game={profile:account,netMatchEnd(){if(s.state==='lobby')return;ended++;s.endMatch();menus.show('lobby',{wipe:false});}};
      const api={getSettings:()=>G.settings,setSettings:v=>Object.assign(G.settings,v),getProfile:()=>account,getLoadout:()=>({weapon:account.weapon}),setLoadout:v=>account.weapon=v.weapon,setProfileStyle:v=>account.style=v,
       netContinue:choice=>{if(choice==='keep')s.setMe({weapon:account.weapon,style:account.style});return fidelity.chooseOnlineContinuation(nm,choice);},quitMatch:()=>{window.left=true;},rematch:()=>{throw Error('online must not use offline rematch');}};
@@ -53,10 +53,14 @@ try{
      window.results=()=>{m.state='results';const d=menus._demoResults();d.online=true;menus.showResults(d);window.resultBefore=JSON.stringify(menus._results);menus.wipe.cancel();menus.show('results',{force:true,wipe:false});};
     },id);
    }
+   // Bind both peers together after module load so host's 2s owner-clock
+   // challenge TTL cannot expire while a slow context finishes importing.
+   for(const page of pages)await page.evaluate(()=>nm.bind(G.match));
    const pump=async()=>{for(let n=0;n<20;n++){let count=0;for(let i=0;i<2;i++){const packets=await pages[i].evaluate(()=>messages.splice(0));count+=packets.length;for(const {to,d} of packets)if(!to||to===['host','guest'][1-i])await pages[1-i].evaluate(({from,d})=>receive(from,d),{from:['host','guest'][i],d});}if(!count)return;}throw Error('packet loop');};
    // Full owner histories cross two JS realms. Delay all four splats until the
    // next packet; proxies need not replay them before the bonus is accepted.
    mark(engine+' touch='+touch+' wipeout packets');
+   await pump();
    for(const page of pages)await page.evaluate(()=>tickWire(1));await pump();
    await pages[1].evaluate(()=>{G.match.time=179;for(const a of G.match.actors.slice(4)){a.alive=false;nm._onLocalEvent('splatted',{victim:a,attacker:G.match.actors[0]});}tickWire(61);});await pages[0].evaluate(()=>tickWire(61));await pump();
    for(const page of pages)assert(await page.evaluate(()=>G.match.actors.slice(0,4).every(a=>a.s3.flow.score===profile.flow.progress.wipeoutBonus*profile.flow.threshold/profile.flow.progress.referenceThreshold)),'online +10fp on both peers');

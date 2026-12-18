@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "upstream/src/ui/menus.js": "9b8c5f5adeec0e94ab64fb4eb2d802526bebdb2059547130bd0713e387ab2a1e",
+    "upstream/src/ui/menus.js": "aa5a46dcb2a0a22ae11678d650866e7f35be1bd83da1249c8a020135e661b5cf",
     "patch/runtime/menu-layout.mjs": "f694cc7e2cecfc612c054faad7a60e2656bdac18c743977c17c35f5ec40bb55d",
     "patch/runtime/install.mjs": "c5991f05eaa7b8b81ca43f36d9278237e00dfc44c714b7a60fe635203c98cb0f"
   },

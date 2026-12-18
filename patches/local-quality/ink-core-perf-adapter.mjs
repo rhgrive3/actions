@@ -65,14 +65,13 @@ export function adaptInkCorePerf(rel, code, replaceOnce) {
       const _ba = _sIdx ? _sIdx.blockAabb : null;
       const _bfOff = _sIdx ? _sIdx.blockFaceOff : null;
       const _bfCnt = _sIdx ? _sIdx.blockFaceCnt : null;
-      const _fIds = _sIdx ? _sIdx.faceId : null;
       const _fg = _sIdx ? _sIdx.faceGeom : null;
       const _fFlags = _sIdx ? _sIdx.faceFlags : null;
       const _fRefs = _sIdx ? _sIdx.faceRef : null;
       const _staticLimit = _sIdx ? _sIdx.staticLimit : 0;
       for (let _bi = 0; _bi < ids.length; _bi++) {
         const bid = ids[_bi];
-        if (_sIdx && bid < _staticLimit) {
+        if (_sIdx && !_filterFaceOnly && bid < _staticLimit) {
           const cnt = _bfCnt[bid];
           if (cnt === 0) continue;
           if (cnt !== 0xFF) {
@@ -81,8 +80,6 @@ export function adaptInkCorePerf(rel, code, replaceOnce) {
                 _cy < _ba[aOff + 1] - reach || _cy > _ba[aOff + 4] + reach ||
                 _cz < _ba[aOff + 2] - reach || _cz > _ba[aOff + 5] + reach) continue;
             for (let p = _bfOff[bid], pEnd = p + cnt; p < pEnd; p++) {
-              const fid = _fIds[p];
-              if (_filterFaceOnly && fid !== faceOnly) continue;
               const o = p * 14;
               if (_isRollFloor && _fg[o + 4] < .45) continue;
               const rx = _cx - _fg[o], ry = _cy - _fg[o + 1], rz = _cz - _fg[o + 2];

@@ -54,4 +54,8 @@ test('RAF gate rejects synchronous/hidden/black/live-world/state/GL/lifetime reg
  const {r}=await mockRaf();
  for(const mutate of [x=>x.frames.pop(),x=>x.frames[1].timestamp=x.frames[0].timestamp,x=>x.frames[1].deltaMs=0,x=>x.frames[1].visible=false,x=>x.frames[1].world=1,x=>x.frames[1].presents=0,x=>x.frames[1].captures=1,x=>x.frames[1].lit=0,x=>x.frames[1].brightness=0,x=>x.frames[1].retained=false,x=>x.frames[1].contextLost=true,x=>x.frames[1].glError=1280,x=>x.frames[1].stateUnchanged=false,x=>x.frames[1].hudUnchanged=false,x=>x.frames[1].paused=false]){const bad=structuredClone(r);mutate(bad);assert.throws(()=>verifyPausedRafFrames(bad));}
  assert.throws(()=>verifyPausedRafFrames(r,{baseline:true}));
+ assert.throws(()=>verifyPausedRafFrames(r,{touchSuspended:true}));
+ const touch = await mockRaf({touchSuspended:true});
+ assert.equal(verifyPausedRafFrames(touch.r,{touchSuspended:true}),true);
+ for(const mutate of [x=>x.frames[1].presents=1,x=>x.frames[1].retained=true,x=>x.frames[1].lit=1,x=>x.frames[1].brightness=1,x=>x.frames[1].world=1]){const bad=structuredClone(touch.r);mutate(bad);assert.throws(()=>verifyPausedRafFrames(bad,{touchSuspended:true}));}
 });
