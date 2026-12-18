@@ -59,3 +59,15 @@ test('RAF gate rejects synchronous/hidden/black/live-world/state/GL/lifetime reg
  assert.equal(verifyPausedRafFrames(touch.r,{touchSuspended:true}),true);
  for(const mutate of [x=>x.frames[1].presents=1,x=>x.frames[1].retained=true,x=>x.frames[1].lit=1,x=>x.frames[1].brightness=1,x=>x.frames[1].world=1]){const bad=structuredClone(touch.r);mutate(bad);assert.throws(()=>verifyPausedRafFrames(bad,{touchSuspended:true}));}
 });
+
+test('first real-runner touch sample rejects lit and dim nonblack buffers before the RAF gate',()=>{
+ const start='    } else if (touchSuspended) {', begin=actualRunner.indexOf(start)+start.length;
+ const end=actualRunner.indexOf('    } else {',begin);
+ assert(begin>=start.length&&end>begin);
+ const verify=new Function('row','assert','verifyTouchPausedDrawBudget',actualRunner.slice(begin,end));
+ const good={...row(),touch:true,hadLiveComposerTargets:true,composerTargetsReleased:true};
+ assert.doesNotThrow(()=>verify(good,assert,verifyTouchPausedDrawBudget));
+ for(const glProbe of [{lit:1,brightness:25,error:0},{lit:0,brightness:1,error:0}]){
+  assert.throws(()=>verify({...good,glProbe},assert,verifyTouchPausedDrawBudget),/cleared GL buffer/);
+ }
+});

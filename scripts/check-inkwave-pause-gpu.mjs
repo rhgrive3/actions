@@ -116,23 +116,15 @@ try {
       assert.equal(row.touch,true,'phone fixture must exercise the real touch policy');
       assert.equal(row.hadLiveComposerTargets,true,'exercise actual target retirement, not an already-empty composer');
       verifyTouchPausedDrawBudget(row);
+      assert.equal(row.glProbe.lit,0,'touch pause leaves the cleared GL buffer unrendered');
+      assert.equal(row.glProbe.brightness,0,'touch pause cleared GL buffer stays black');
       assert.deepEqual(row.counts,{world:0,hud:0,minimap:0,tank:0,presents:0,captures:0});
       assert.ok(row.animations.every(a=>a.playState==='paused'));
       assert.equal(row.preservedEntryPhases,true);assert.equal(row.unchangedAnimationTimes,true);
     } else {
-      if(spec.touch) {
-        // Touch devices intentionally suspend world rendering on offline pause
-        // without allocating a full-res pause snapshot (#2174) to prevent
-        // iPadOS/iOS WebGL context loss.
-        assert.deepEqual(row.counts,{world:0,hud:0,minimap:0,tank:0,presents:0,captures:0});
-        assert.equal(row.retained,false,'touch pause suspends world rendering without retaining a GPU pause texture');
-        assert.equal(row.glProbe.lit,0,'touch pause leaves the cleared GL buffer unrendered');
-        assert.equal(row.glProbe.brightness,0,'touch pause cleared GL buffer stays black');
-      } else {
-        assert.deepEqual(row.counts,{world:0,hud:0,minimap:0,tank:0,presents:120,captures:0});
-        assert.equal(row.retained,true,'paused backdrop keeps its last finished frame in GPU memory');
-        assert.ok(row.glProbe.lit>=3 && row.glProbe.brightness>120,'the paused stage GL buffer must stay visible, not black');
-      }
+      assert.deepEqual(row.counts,{world:0,hud:0,minimap:0,tank:0,presents:120,captures:0});
+      assert.equal(row.retained,true,'paused backdrop keeps its last finished frame in GPU memory');
+      assert.ok(row.glProbe.lit>=3 && row.glProbe.brightness>120,'the paused stage GL buffer must stay visible, not black');
       assert.ok(row.animations.every(a=>a.playState==='paused'));
       assert.equal(row.preservedEntryPhases,true);assert.equal(row.unchangedAnimationTimes,true);
     }
