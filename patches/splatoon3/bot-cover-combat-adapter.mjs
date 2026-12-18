@@ -3,7 +3,7 @@
 import { withBotCombatLocksImport } from './bot-combat-locks-adapter.mjs';
 
 const IMPORT =
-  "import { botCoverReset, botCoverUpdatePerception, botCoverTrackedTarget, botCoverSelectRetreat, botCoverPostCombat, botCoverPreTailClearance, botCoverTailFireGuard } from '../../patches/splatoon3/runtime/bot-cover-combat.mjs';\n";
+  "import { botCoverReset, botCoverUpdatePerception, botCoverTrackedTarget, botCoverSelectRetreat, botCoverPostCombat, botCoverPreTailClearance, botCoverTailFireGuard } from '../../patches/splatoon3/runtime/bot-cover-combat.mjs';\nimport { brakeTurfPaintChargeAtEnemyInk } from '../../patches/splatoon3/runtime/bot-ai-splatling.mjs';\n";
 
 export function adaptBotCoverCombat(rel, code, replaceOnce) {
   if (rel !== 'src/game/bots.js') return code;
@@ -79,7 +79,7 @@ export function adaptBotCoverCombat(rel, code, replaceOnce) {
   code = replaceOnce(
     code,
     '      }\n    }\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n  }\n',
-    '      }\n    }\n    botCoverPreTailClearance(this, G, a, dt, move, it);\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n    this._coverPerceivedThisTick = false;\n  }\n',
+    '      }\n    }\n    botCoverPreTailClearance(this, G, a, dt, move, it);\n    this._tail(dt, move, wantYaw, wantPitch, aimDist, wantMove);\n    brakeTurfPaintChargeAtEnemyInk(this, G, a, dt, PLAYER);\n    this._coverPerceivedThisTick = false;\n  }\n',
     'bot cover pre-tail clearance'
   );
 
