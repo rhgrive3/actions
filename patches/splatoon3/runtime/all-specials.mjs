@@ -3523,7 +3523,17 @@ function replayObjectEvent(rt,actor,event,approvedObject=null,approvedHit=null) 
   }else if(event.action==='active'){
     object.replayActiveAccepted=true;
     if(object.kind==='marker'){object.kind='strike';object.phase='active';object.activeAt=object.age;object.dur=51/FPS;object.maxRadius=7.7;object.currentRadius=.5;object.nextDamage=object.age+5/FPS;object.once=new Set();}
-    if(object.kind==='decoy')object.phase='active';
+    if(object.kind==='decoy'){
+      // A peer can receive this phase before its final local flight step.
+      // Land at the destination already stored by the admitted birth;
+      // the active row does not acquire authority to move the collider.
+      if(object.target){
+        object.pos.copy(object.target);
+        object.mesh?.position.copy(object.pos);
+      }
+      object.mesh?.scale.setScalar(1.15);
+      object.phase='active';
+    }
   }else if(event.action==='hit')object.hp=finite(event.hp)?event.hp:object.hp;
   else if(event.action==='destroy'||event.action==='expire')removeWorld(rt,object,event.action);
   return true;

@@ -109,3 +109,57 @@ test('Chump: native blast has no fist producer and a forged fist proposal gains 
  assert.equal(out.filter(o=>o.damage>0).length,x.claims.length,'the same accepted paid use still pays its real Sub contacts');
  assert.ok(fists.every(f=>f.hp===100),'accepted native source labels do not invent a fist contact the source never produces');
 });
+
+test('Chump: native owner activation settles receiver mesh and collision before the projectile tick',async t=>{
+ const x=await specialNativeProducer(t,'superChump',{frames:400,targetZ:25,randomSeed:7,
+  configure:({f})=>{f.G.scene=new f.THREE.Scene();},
+  step:({attacker})=>{attacker.intent.fire=true;}}),world=x.f.projectiles;
+ const isZero=(e,action)=>e[5]?.id==='superChump'&&e[5]?.action===action&&e[5]?.index===0;
+ const deployment=x.events.find(e=>isZero(e,'deploy')),landing=x.events.find(e=>isZero(e,'active'));
+ assert.ok(deployment&&landing,'real native sender emits both deploy and active transitions');
+ const sameObject=o=>o.kind==='decoy'&&o.owner===x.attacker&&o.activation===landing[5].activation&&o.serial===landing[5].object;
+ const destination=new x.f.THREE.Vector3(...landing[5].pos),nearby=center=>{
+  const hits=[];
+  assert.equal(world.s3DamageSpecialObjects(x.owner,center,.5,(_distance,o)=>{hits.push(o);return 0;},'gear'),true);
+  return hits;
+ };
+ let priorTick=null,beforeLanding,afterLanding,catchUpFrames=40;
+ for(const packet of x.packets){
+  // main.js processes the network receiver before this frame's projectile tick.
+  // Run all preceding fixed ticks, but deliver the current packet first.
+  if(priorTick!==null)for(let tick=priorTick;tick<packet.u;tick++){
+   // The first buffered network packets can drain faster than their sender's
+   // elapsed simulation time. This creates a real receiver flight prediction.
+   world.update(catchUpFrames-->0?1/120:1/60);
+  }
+  x.deliver(packet,null,e=>{
+   if(!isZero(e,'active'))return;
+   const o=world._s3AllSpecialObjects.find(sameObject);
+   assert.ok(o?.mesh&&o.remote&&!o.dead,'the original remote deployment must still exist');
+   assert.equal(o.phase,'flight');
+   assert.ok(o.pos.distanceTo(destination)>1,'receiver is still recognizably in flight at packet delivery');
+   assert.ok(o.mesh.position.distanceTo(o.pos)<1e-8,'flight mesh uses the same location');
+   assert.ok(!nearby(o.pos).includes(o),'the caller cannot target a flying decoy');
+   beforeLanding={o,pos:o.pos.clone()};
+  },e=>{
+   if(!isZero(e,'active'))return;
+   const o=world._s3AllSpecialObjects.find(sameObject);
+   assert.equal(o,beforeLanding.o,'owner activation uses the existing decoy identity');
+   assert.equal(o.phase,'active');
+   afterLanding=o;
+  });
+  if(afterLanding)break;
+  priorTick=packet.u;
+ }
+ assert.ok(beforeLanding&&afterLanding,'deliver the authoritative transition before the recipient simulates landing');
+ const checkLanding=()=>{
+  assert.ok(afterLanding.pos.distanceTo(destination)<1e-8,'authoritative active positions the actual device at the owner landing point');
+  assert.ok(afterLanding.mesh.position.distanceTo(destination)<1e-8,'authoritative active positions the existing mesh');
+  assert.deepEqual([...afterLanding.mesh.scale.toArray()],[1.15,1.15,1.15],'landing also applies the native resting scale');
+  assert.ok(nearby(destination).includes(afterLanding),'the real target finder sees the landed device');
+  assert.ok(!nearby(beforeLanding.pos).includes(afterLanding),'the old airborne collision position is retired');
+ };
+ checkLanding();
+ world.update(1/60);
+ checkLanding();
+});
