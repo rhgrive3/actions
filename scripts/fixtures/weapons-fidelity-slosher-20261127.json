@@ -1,0 +1,12 @@
+{
+  "runtimeCommit": "dc54bae",
+  "scope": "Trimmed ink-slosh (~2.25 R^2) silhouette scoring receipt for slosher",
+  "cases": {
+    "slosher": {
+      "area": 61.0625,
+      "maxZ": 17.375,
+      "cellsHash": "00bd422ece4be58bd321a0bae68571cd8a69d760f9cb8bd19f2cba99ac300ddc",
+      "paintPointsHash": "c512ae644cfa9d0fa26ba78b378042862b0fb50c086eef6981a21d3cc6c35edb"
+    }
+  }
+}

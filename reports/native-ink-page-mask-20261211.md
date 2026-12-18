@@ -1,0 +1,9 @@
+# Ink detail page candidate filtering experiment (2026-12-11)
+
+Separate from PR 2111 and failed ink fusion. The user's Minecraft optimization notes motivate moving redundant per-fragment data selection into vertex processing, not importing voxel-specific geometry simplification. Source triangles, paint resolution, texture sampling, lighting, page residency, ordering, derivative math, update cadence and gameplay are unchanged. Experimental switch nativeInkPageMask=1; default path remains original.
+
+Each triangle has one exact integer plane ID. The vertex shader computes a 16-bit candidate mask from the existing ready-page uniforms. Fragment shader skips the loop entirely when a valid constant plane has no resident pages and otherwise examines only matching pages in original slot order. The original fragment condition is used if interpolation differs by >=0.25 from the flat ID; zero/invalid plane IDs use the existing path. Both stencil and colour shaders use the same filter. No extra texture or framebuffer and no per-frame JS uploads beyond the existing page uniforms.
+
+Require 4 representative stages, pixel-identical frozen views, unchanged deterministic actor/paint state and full-frame throughput >= baseline. SwiftShader is not a mobile GPU. The extra vertex work may outweigh the fragment saving on high-triangle scenes; reject if so. No production enablement before evidence. Existing vertex compaction experiments did not produce meaningful sustained FPS gains. This is independent of those changes.
+
+Separate post-measurement eight-frame render-submission profile captures target size, draw and triangle counts, CPU submission durations, and non-disjoint GPU timer results where available. Missing timer samples stay null. No timing-query overhead enters the A/B windows. Candidate windows must contain ready fine ink pages. Local WebGL2 was unavailable, so shader compile/link and image evidence are deferred to actual CI, not claimed locally.

@@ -1,0 +1,871 @@
+.s3-gear { position: absolute; right: 1.5rem; top: 15%; width: min(23rem, 40vw); max-height: 72%; overflow-y: auto; z-index: 10; color: #fff; padding: .75rem; background: #152028f5; border-radius: .6rem; }
+.s3-gear summary { cursor: pointer; font-weight: 700; }
+.s3-gear fieldset { display: grid; gap: .4rem; margin-top: .6rem; border: 1px solid #fff4; }
+.s3-gear label { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.s3-gear select { max-width: 70%; font: inherit; padding: .25rem; color: #fff; background: #25353e; }
+@media (max-width: 500px) { .s3-gear { left: 1rem; right: 1rem; width: auto; } .s3-gear label { font-size: .8rem; } }
+
+/* Ver.11 approximate health: no precise HP numbers or enemy name disclosure. */
+/* Ver.11.0 remaining-health bar. SplPlayer spl__PlayerDispHPParam (first present in the 11.0.0 table, unchanged
+   through 11.3.0): BarWidth 70 x BarHeight 5 and an opaque BarBgColor RGB 0.3. Only the unit-free 14:1 aspect
+   ratio and the colour are applied; the 46px width is INKWAVE's existing calibration (the source UI unit is
+   unpublished). The white outline is an INKWAVE readability choice, not a source field. */
+.iw-health{position:absolute;left:0;top:0;width:46px;height:calc(46px * 5 / 70);margin:calc(46px * -2.5 / 70) 0 0 -23px;border:1px solid #fff;border-radius:2px;background:rgb(77,77,77);overflow:hidden;pointer-events:none;box-shadow:0 1px 3px #0009}
+.iw-health[hidden]{display:none}
+.iw-health>i{display:block;width:100%;height:100%;background:var(--health-color,#fff);transform-origin:left center}
+
+/* Blaster reticle: live spread (--sp, set on .iw-ret) widens only the outer dashed ring; the inner thin ring keeps its rest size. */
+.iw-ret--blaster .iw-ret__svg { transform: none; transition: none; }
+.iw-ret--blaster .iw-ret__svg circle.iw-ret__ring:not(.thin) { transform: scale(calc(1 + var(--sp, 0) * .012)); transform-box: fill-box; transform-origin: center; transition: transform .1s linear; }
+.iw-ret--blaster .iw-ret__bias[hidden] { display: none; }
+.iw-ret--blaster .iw-ret__bias:not([hidden]) {
+  display: block; position: absolute; left: 50%; top: 29px; translate: -50% 0; z-index: 1;
+  padding: 3px 5px 5px; border: 1px solid rgba(255,255,255,.82); border-radius: 999px;
+  background: rgba(10,12,18,.88); color: #fff; font: 700 9px/1 ui-monospace, monospace;
+  letter-spacing: .035em; white-space: nowrap; pointer-events: none;
+}
+.iw-ret--blaster .iw-ret__bias[data-phase='recovering'] { border-color: #ffe08a; color: #ffe08a; }
+/* Internal jump-bias diagnostics are not part of the in-game sight artwork. */
+.iw-ret--blaster .iw-ret__bias:not([hidden]) { display: none; }
+
+/* #594: Splatoon 3 shows no charge-reticle cluster on a charging weapon while it is idle. */
+.iw-ret--charger.is-idle, .iw-ret--splatling.is-idle { visibility: hidden; }
+
+/* #1058: S3 Charger exposes two distinct reach endpoints while the charge reticle is live.
+   Current reach is the solid inner mark; full-charge reach stays as the lighter dashed outer mark. */
+.iw-ret--charger::before, .iw-ret--charger::after {
+  content: ''; position: absolute; pointer-events: none; box-sizing: border-box; border-radius: 50%;
+  opacity: 0; transition: opacity .08s linear;
+}
+.iw-ret--charger::before {
+  left: var(--crx, 0px); top: var(--cry, 0px); width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px;
+  border: 2.5px solid var(--self-light); box-shadow: 0 0 0 1px rgba(0,0,0,.7), 0 0 4px rgba(255,255,255,.45);
+}
+.iw-ret--charger::after {
+  left: var(--cfx, 0px); top: var(--cfy, 0px); width: 17px; height: 17px; margin: -8.5px 0 0 -8.5px;
+  border: 2px dashed rgba(255,255,255,.88); box-shadow: 0 0 0 1px rgba(0,0,0,.55);
+}
+.iw-ret--charger.has-reach::before { opacity: 1; }
+.iw-ret--charger.has-reach::after { opacity: .72; }
+
+/* Turf's fourth statistic; Boss keeps its separate native columns. */
+.iw-ttable--turf .iw-ttable__head, .iw-ttable--turf .iw-prow { grid-template-columns: calc(var(--u) * 2.7) minmax(0, 1fr) calc(var(--u) * 8) repeat(3, calc(var(--u) * 3.3)); }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-ttable--turf .iw-ttable__head,
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-ttable--turf .iw-prow { grid-template-columns: 28px minmax(0, 1fr) 86px repeat(3, 36px); }
+@media (max-width: 700px) {
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-ttable--turf .iw-ttable__head,
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-ttable--turf .iw-prow { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+/* Issue #673: Splatoon 3 battle-start Splashtag intro presentation */
+.iw-lineup.iw-lineup--stags.iw-lineup--camera {
+  left: 3%; right: 3%; bottom: 3%; gap: 0;
+}
+.iw-lineup--camera .iw-lineup__col {
+  width: 100%; flex-direction: row; justify-content: center;
+  align-items: center; gap: calc(var(--u) * .7);
+}
+.iw-lineup--camera .iw-stag--intro {
+  flex: 0 1 calc(var(--u) * 22); min-width: 0;
+}
+.iw-lineup--camera[data-team="0"] .iw-lineup__col--b,
+.iw-lineup--camera[data-team="1"] .iw-lineup__col--a {
+  display: none;
+}
+.iw-lineup.iw-lineup--stags {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--u) * 3);
+  bottom: 8%;
+  pointer-events: none;
+}
+.iw-lineup__col {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * .6);
+  width: calc(var(--u) * 23);
+}
+.iw-lineup__col--a {
+  align-items: flex-end;
+}
+.iw-lineup__col--b {
+  align-items: flex-start;
+}
+.iw-stag--intro {
+  position: relative;
+  width: calc(var(--u) * 22);
+  height: calc(var(--u) * 4.6);
+  padding: 0 calc(var(--u) * 1) 0 calc(var(--u) * 4.2);
+  border-radius: calc(var(--u) * .8);
+  box-shadow: 0 calc(var(--u) * .3) 0 rgba(0, 0, 0, .45), inset 0 0 0 1.5px rgba(255, 255, 255, .3);
+  animation: iw-stag-in-a .55s var(--spring, ease-out) backwards;
+  animation-delay: calc(var(--i, 0) * 80ms + 150ms);
+}
+.iw-lineup__col--b .iw-stag--intro {
+  animation-name: iw-stag-in-b;
+}
+.iw-stag--intro.is-self {
+  box-shadow: 0 0 0 calc(var(--u) * .2) #fff, 0 calc(var(--u) * .3) 0 rgba(0, 0, 0, .55);
+}
+.iw-stag--intro .iw-stag__name {
+  font: 400 calc(var(--u) * 1.25) / 1 'Titan One', 'IW JP Display', sans-serif;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.iw-stag--intro .iw-stag__title {
+  font: 800 calc(var(--u) * .62) / 1 'Rubik', 'IW JP Body', sans-serif;
+  letter-spacing: .04em;
+  color: rgba(255, 255, 255, .9);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.iw-stag--intro .iw-stag__w {
+  left: calc(var(--u) * -.6);
+  width: calc(var(--u) * 4.2);
+  height: calc(var(--u) * 4.2);
+  margin-top: calc(var(--u) * -2.1);
+  box-shadow: 0 0 0 2px var(--k, #0e0b16);
+  background: var(--tc);
+}
+.iw-stag--intro .iw-stag__num {
+  left: calc(var(--u) * 4.2);
+  bottom: calc(var(--u) * .25);
+  font: 900 calc(var(--u) * .55) / 1 'Rubik', sans-serif;
+}
+.iw-stag--intro .iw-stag__badges {
+  position: absolute;
+  right: calc(var(--u) * .6);
+  bottom: calc(var(--u) * .3);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * .2);
+}
+.iw-stag--intro .iw-stag__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--u) * 1.3);
+  height: calc(var(--u) * 1.3);
+  border-radius: calc(var(--u) * .25);
+  background: rgba(0, 0, 0, .45);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .3);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.iw-stag--intro .iw-stag__badge svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.iw-stag--intro .iw-stag__badge--text {
+  font: 900 calc(var(--u) * .55) / 1 'Rubik', sans-serif;
+  color: #fff;
+  padding: 0 2px;
+}
+@keyframes iw-stag-in-a {
+  from { opacity: 0; translate: calc(var(--u) * -20) 0; }
+}
+@keyframes iw-stag-in-b {
+  from { opacity: 0; translate: calc(var(--u) * 20) 0; }
+}
+.iw-lineup.is-out .iw-lineup__col--a {
+  animation: iw-stag-out-a .45s var(--in, ease-in) forwards;
+}
+.iw-lineup.is-out .iw-lineup__col--b {
+  animation: iw-stag-out-b .45s var(--in, ease-in) forwards;
+}
+@keyframes iw-stag-out-a {
+  to { opacity: 0; translate: calc(var(--u) * -18) 0; }
+}
+@keyframes iw-stag-out-b {
+  to { opacity: 0; translate: calc(var(--u) * 18) 0; }
+}
+
+/* Splatoon 3 keeps the whole charge reticle off until the sourced gauge delay ends, not just the
+   ring fill: the gray track, the notch marks and the three cross lines are all still painted when
+   only `is-charging` is withheld. `is-charge-delay` is set only while a real charge is still inside
+   its profile's delay, so this hides the Charger reticle for exactly those frames. Idle
+   Charger/Splatling visibility is a separate owner and is not gated here. */
+.iw-ret--charger.is-charge-delay { visibility: hidden; }
+
+/* Issue #561 Splatoon 3 assist presentation: no splat notification for the assister.
+   A distinct splat icon sits above the splatted location in the existing world-marker pool. */
+.iw-down--assist i { left: -15px; top: -52px; width: 30px; height: 30px; color: #fff; animation-name: iw-assist-in; }
+@keyframes iw-assist-in { 0% { opacity: 0; scale: .3; translate: 0 8px; } 60% { scale: 1.15; } }
+
+/* ------------------------------------------------------------------ #894 Judd + Li'l Judd stage result scene
+   Splatoon 3 judges the final Turf result with the two series referees standing beside the
+   stage/map result plate: Judd for the local player's team, Li'l Judd for the opposing team.
+   The figures are original stylised SVG/CSS cats (no official asset, pose or frame value is
+   reproduced); the flag and outcome classes are driven by the authoritative winner in
+   HUD.judge(). The stylesheet loads after styles/ui.css + styles/mobile.css, so these rules
+   override the upstream .iw-jd__* layout only inside the scene root (.iw-jd--refs). */
+.iw-jd--refs .iw-jd__title { top: 11%; }
+.iw-jd__refs { position: absolute; inset: 0; pointer-events: none; }
+.iw-jd__stage {
+  position: absolute; left: 17vw; right: 17vw; top: 50%; translate: 0 -50%;
+  min-height: min(50vh, calc(var(--u) * 64));
+  padding: calc(var(--u) * 3) calc(var(--u) * 3.5) calc(var(--u) * 2.6);
+  border-radius: calc(var(--u) * 2.6); border: calc(var(--u) * .5) solid var(--k);
+  box-shadow: 0 calc(var(--u) * 1.2) 0 calc(var(--u) * .6) rgba(0, 0, 0, .4);
+  background: linear-gradient(180deg, rgba(48, 40, 84, .94), rgba(18, 14, 34, .97));
+  overflow: hidden; animation: iw-in-up .6s var(--spring) .45s backwards;
+}
+/* This is a snapshot from the live Minimap canvas (stage terrain + current ink coverage). */
+.iw-jd__stagemap {
+  position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden;
+}
+.iw-jd__map-snapshot {
+  position: absolute; inset: 0; display: block;
+  width: 100%; height: 100%; object-fit: contain; opacity: .9;
+}
+.iw-jd--refs .iw-jd__arena {
+  position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end;
+  padding: calc(var(--u) * 2.2); z-index: 1; animation: none;
+}
+.iw-jd--refs .iw-jd__labels { align-items: center; gap: calc(var(--u) * 1.2); margin: 0; }
+.iw-jd--refs .iw-jd__side {
+  align-items: center; gap: calc(var(--u) * .8); min-width: 0; padding: .35em .55em;
+  border-radius: .55em; background: rgba(10, 8, 18, .86);
+}
+.iw-jd--refs .iw-jd__side .iw-jd__name { font-size: min(calc(var(--u) * 2.4), 4.2vw); }
+.iw-jd--refs .iw-jd__side .iw-jd__num { font-size: min(calc(var(--u) * 3.2), 5.2vw); }
+/* Keep inherited race-bar nodes for the existing result contracts, but never show them here. */
+.iw-jd--refs .iw-jd__track { display: none; }
+.iw-jd--refs .iw-jd__win { top: 88%; z-index: 2; }
+
+/* the two referees flank the stage plate and stay for win, loss and tie alike */
+.iw-jd__ref { position: absolute; top: 50%; translate: 0 -50%; display: flex; flex-direction: column; align-items: center; gap: calc(var(--u) * 1.4); }
+.iw-jd__ref.a { left: 2vw; } .iw-jd__ref.b { right: 2vw; }
+.iw-jd__figure { width: min(13vw, calc(var(--u) * 24)); aspect-ratio: 1; }
+.iw-jd__cat { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 calc(var(--u) * .5) 0 rgba(0, 0, 0, .35)); }
+.iw-jd__ear { fill: #fdfdfb; stroke: var(--k); stroke-width: 5; stroke-linejoin: round; }
+.iw-jd__face { fill: #fdfdfb; stroke: var(--k); stroke-width: 5; }
+.iw-jd__patch { fill: #23202e; }
+.iw-jd__eye { fill: #1a1626; }
+.iw-jd__nose { fill: #ff7b8a; stroke: var(--k); stroke-width: 2; }
+.iw-jd__mouth, .iw-jd__whisker { fill: none; stroke: var(--k); stroke-width: 4; stroke-linecap: round; }
+/* Li'l Judd is the miniature of Judd */
+.iw-jd__ref.is-liljudd .iw-jd__figure { scale: .72; }
+.iw-jd__refname {
+  font: 900 var(--fs-xs) / 1 'Rubik', 'IW JP Body', sans-serif; letter-spacing: .14em; text-transform: uppercase;
+  color: #fff; padding: .32em .6em; border-radius: .4em; background: rgba(10, 8, 18, .6);
+  text-shadow: 0 .1em 0 var(--k); white-space: nowrap;
+}
+.iw-jd__ref.a .iw-jd__refname { box-shadow: 0 0 0 .18em var(--ja); }
+.iw-jd__ref.b .iw-jd__refname { box-shadow: 0 0 0 .18em var(--jb); }
+
+/* team flag: raised for the winning referee, dropped for the losing one, level on a tie */
+.iw-jd__flag { position: absolute; top: calc(var(--u) * -7); left: 50%; width: calc(var(--u) * 7); height: calc(var(--u) * 7); translate: -50% 0; }
+.iw-jd__pole { position: absolute; left: 44%; top: 0; width: calc(var(--u) * .7); height: 100%; border-radius: calc(var(--u) * .4); background: linear-gradient(180deg, #fff, #cfcfe0); box-shadow: 0 0 0 calc(var(--u) * .2) var(--k); }
+.iw-jd__cloth {
+  position: absolute; left: 52%; top: 7%; width: 62%; height: 42%; transform-origin: left center; rotate: 4deg;
+  border-radius: 0 calc(var(--u) * .6) calc(var(--u) * .6) 0; box-shadow: 0 0 0 calc(var(--u) * .22) var(--k);
+  transition: rotate .45s var(--spring), translate .45s var(--spring);
+}
+.iw-jd__ref.a .iw-jd__cloth { background: linear-gradient(180deg, var(--ja-light), var(--ja) 55%, var(--ja-dark)); }
+.iw-jd__ref.b .iw-jd__cloth { background: linear-gradient(180deg, var(--jb-light), var(--jb) 55%, var(--jb-dark)); }
+.iw-jd__flag.is-up .iw-jd__cloth { rotate: -46deg; translate: 0 calc(var(--u) * -1); }
+.iw-jd__flag.is-down .iw-jd__cloth { rotate: 84deg; translate: 0 calc(var(--u) * 3.2); }
+.iw-jd__ref.is-tie .iw-jd__cloth, .iw-jd__flag.is-flat .iw-jd__cloth { rotate: -8deg; }
+
+/* judges attend during the drumroll, then react to the authoritative outcome */
+.iw-jd.is-racing .iw-jd__ref { animation: iw-ref-bob .45s ease-in-out infinite alternate; }
+@keyframes iw-ref-bob { to { translate: 0 calc(var(--u) * -1.4); } }
+.iw-jd.is-drum .iw-jd__figure { animation: iw-shake .25s infinite; }
+.iw-jd__ref.is-win .iw-jd__figure { animation: iw-ref-win .6s var(--spring2) both; }
+@keyframes iw-ref-win { 0% { scale: .92; } 45% { scale: 1.12; rotate: -5deg; } 100% { scale: 1.05; rotate: 0deg; } }
+.iw-jd__ref.is-lose .iw-jd__figure { filter: saturate(.6) brightness(.78); translate: 0 calc(var(--u) * .9); }
+
+@media (prefers-reduced-motion: reduce) {
+  .iw-jd__stage, .iw-jd.is-racing .iw-jd__ref, .iw-jd.is-drum .iw-jd__figure, .iw-jd__ref.is-win .iw-jd__figure { animation: none; }
+  .iw-jd__cloth { transition: none; }
+}
+/* Generic field-contact cue; separate from and does not reposition ShotGuide. */
+.iw-xh.is-muzzle-blocked::after {
+  content: "";
+  position: absolute;
+  left: var(--muzzle-hit-x, 0px);
+  top: var(--muzzle-hit-y, 0px);
+  width: 9px;
+  height: 9px;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .9);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+/* #1158: the post-dodge Splat Dualies aim guide becomes ONE true centered
+   reticle. Normal two-hand guides and their shot kick remain independent. */
+.iw-ret--dualies .iw-ret__merged {
+  opacity: 0;
+  visibility: hidden;
+  transition: none;
+}
+.iw-ret--dualies.is-lock .iw-ret__merged { opacity: 1; visibility: visible; }
+.iw-ret--dualies.is-lock .iw-ret__twin,
+.iw-ret--dualies.is-lock .iw-ret__lock {
+  visibility: hidden;
+  opacity: 0;
+}
+/* S3 capture geometry at 1280x720: two dotted 25.6px sights and four
+   diagonal corners. See reports/dualies-form-tap-20261030.md for sources
+   and the limits of the image calibration. Projection owns their position. */
+.iw-ret--dualies { scale: 1; color: #fff; }
+.iw-xh.is-target .iw-ret--dualies, .iw-ret--dualies.is-lock { scale: 1; color: #fff; }
+.iw-ret--dualies > .iw-ret__dot { display: none; }
+.iw-ret--dualies .iw-ret__svg { overflow: visible; }
+.iw-ret--dualies .iw-ret__ring { stroke-width: 1.4; opacity: .65; }
+.iw-ret--dualies .iw-ret__dual-dot { fill: #fff; stroke: none; }
+.iw-ret--dualies .iw-ret__twin { translate: none; transition: none; }
+.iw-ret--dualies.is-lock .iw-ret__twin { translate: none; }
+.iw-ret--dualies.is-lock .iw-ret__hand { visibility: hidden; }
+.iw-ret--dualies.is-dual-firing .iw-ret__ring { stroke: var(--self, #fff); opacity: 1; }
+.iw-ret--dualies .iw-ret__dual-camera { visibility: hidden; }
+.iw-ret--dualies.has-dual-guide .iw-ret__dual-camera { visibility: visible; }
+.iw-ret--dualies .iw-ret__dual-camera circle { stroke: #fff; stroke-width: 1; opacity: .22; }
+.iw-ret--dualies .iw-ret__tick {
+  --iw-dual-x: calc(24px + var(--sp, 0) * 1px);
+  left: -1.5px; top: -6px; width: 3px; height: 12px;
+  transform: translate(var(--iw-cx), var(--iw-cy)) rotate(var(--iw-angle));
+}
+.iw-ret--dualies .iw-ret__tick:nth-child(3) { --iw-cx: calc(0px - var(--iw-dual-x)); --iw-cy: -30px; --iw-angle: 45deg; }
+.iw-ret--dualies .iw-ret__tick:nth-child(4) { --iw-cx: var(--iw-dual-x); --iw-cy: -30px; --iw-angle: -45deg; }
+.iw-ret--dualies .iw-ret__tick:nth-child(5) { --iw-cx: calc(0px - var(--iw-dual-x)); --iw-cy: 30px; --iw-angle: -45deg; }
+.iw-ret--dualies .iw-ret__tick:nth-child(6) { --iw-cx: var(--iw-dual-x); --iw-cy: 30px; --iw-angle: 45deg; }
+
+/* Alternate-kit loadout: 160 weapon cards must not push the action panel
+   several screens below the clipped menu. Scroll cards inside their own
+   bounded native menu region; keep the active detail and appearance action
+   visible and reachable by pointer, keyboard and gamepad navigation. */
+.iw-loadout .iw-loadout__body .iw-wgrid.is-compact {
+  max-height: min(34vh, calc(var(--u) * 26));
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-content: start;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--a-rgb), .65) transparent;
+  padding: calc(var(--u) * .2) calc(var(--u) * .45) calc(var(--u) * .7);
+}
+.iw-loadout .iw-loadout__body .iw-wd {
+  position: relative;
+  min-width: 0;
+  z-index: 2;
+}
+.iw-loadout .iw-wd [data-id="weapon-appearance"] {
+  grid-column: 1 / -1;
+  z-index: 3;
+  min-height: 44px;
+  height: auto;
+  padding: max(8px, calc(var(--u) * .65)) max(12px, calc(var(--u) * 1.1));
+  font: 800 max(12px, var(--fs-s)) / 1.25 'Rubik', 'IW JP Body', sans-serif;
+}
+.iw-loadout .iw-wd [data-id="weapon-appearance"] span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* =====================================================================================
+   Menu layout for the patched catalogue (runtime/menu-layout.mjs): 26 stages, 160 weapons.
+   Desktop rules are scoped away from the touch layout, which has its own flow below.
+   ===================================================================================== */
+/* ---- stage select: the left column runs to the bottom edge; the ticket list scrolls inside it */
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-ss__left { bottom: calc(var(--u) * 2.2 + var(--sab)); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-ss__list.is-many {
+  flex: 1 1 0; min-height: calc(var(--u) * 11); max-height: none; gap: calc(var(--u) * .7);
+  overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .32) transparent;
+  /* room for the focus lift, the selected ticket's nudge arrow and its ink splat */
+  padding: calc(var(--u) * .9) calc(var(--u) * 2.3) calc(var(--u) * 1) calc(var(--u) * .6);
+  margin: calc(var(--u) * -.6) calc(var(--u) * -2.3) 0 calc(var(--u) * -.6);
+  scroll-padding-block: calc(var(--u) * 1.2);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 calc(var(--u) * 1), #000 calc(100% - var(--u) * 1.4), transparent);
+  mask-image: linear-gradient(180deg, transparent 0, #000 calc(var(--u) * 1), #000 calc(100% - var(--u) * 1.4), transparent);
+}
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-ss__list.is-many .iw-ticket { height: calc(var(--u) * 5.1); border-radius: calc(var(--u) * 1.05); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-ss__list.is-many .iw-ticket__num { left: calc(var(--u) * .7); width: calc(var(--u) * 2.3); height: calc(var(--u) * 2.3); font-size: calc(var(--u) * .95); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-ss__list.is-many .iw-ticket__name { left: calc(var(--u) * 3.7); right: calc(var(--u) * 3.3); font-size: calc(var(--u) * 1.3); line-height: 1.25;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: .1em 0 .14em; }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-ss__list.is-many .iw-ticket__time { top: 50%; translate: 0 -50%; right: calc(var(--u) * .65); width: calc(var(--u) * 2.3); height: calc(var(--u) * 2.3); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-ss__list.is-many .iw-ticket__ink { left: calc(var(--u) * -2.2); width: calc(var(--u) * 6.6); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-ss__list.is-many .iw-ticket.is-sel { translate: calc(var(--u) * .5) 0; }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-ss__list.is-many .iw-ticket.is-focus { transform: perspective(700px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateX(calc(var(--u) * .5)) scale(1.03); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-ss__list.is-many .iw-ticket.is-sel::after { right: calc(var(--u) * -1.15); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-ss__left .iw-ss__match { flex: none; }
+/* the selected stage's number + the list length, next to the STAGES label */
+.iw-ss__list.is-many::-webkit-scrollbar { width: 6px; }
+.iw-ss__list.is-many::-webkit-scrollbar-thumb { border-radius: 6px; background: rgba(255, 255, 255, .3); }
+/* touch: the list is a bounded scroller instead of a 26-ticket column pushing the options off-screen */
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-ss__list.is-many {
+  max-height: min(58dvh, 480px); overflow: hidden auto; overscroll-behavior: contain; touch-action: pan-y; gap: 10px; padding: 8px 10px 12px;
+  border-radius: 18px; background: rgba(10, 8, 18, .35); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .06);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 10px, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(180deg, transparent 0, #000 10px, #000 calc(100% - 14px), transparent);
+}
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-ss__list.is-many .iw-ticket { height: 64px; border-radius: 14px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-ss__list.is-many .iw-ticket__name { right: 56px; font-size: 15px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-ss__list.is-many .iw-ticket__time { top: 50%; translate: 0 -50%; right: 8px; width: 44px; height: 44px; }
+
+/* ---- loadout: weapon grid | detail panel side by side, both inside the screen height */
+.iw-wcard[hidden] { display: none !important; }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-loadout__body {
+  top: calc(var(--u) * 10.2); bottom: calc(var(--u) * 5.4 + var(--sab)); width: min(calc(var(--u) * 63), 64vw);
+  display: grid; grid-template-columns: minmax(0, 1fr) calc(var(--u) * 25.5); grid-template-rows: auto auto minmax(0, 1fr);
+  gap: calc(var(--u) * .8) calc(var(--u) * 1.3); align-items: stretch;
+}
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-loadout__body > .iw-seclabel { grid-column: 1; grid-row: 1; margin: 0; }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-loadout__body > .s3-wfilter { grid-column: 1; grid-row: 2; }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-loadout__body > .iw-wgrid { grid-column: 1; grid-row: 3; }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout:not(.has-wfilter) .iw-loadout__body > .iw-wgrid { grid-row: 2 / 4; }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-loadout__body .iw-wgrid.is-compact,
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-loadout__body .iw-wgrid.s3-wgrid {
+  max-height: none; min-height: 0; height: 100%; box-sizing: border-box; overflow: hidden auto; overscroll-behavior: contain;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 8.1), 1fr)); grid-auto-rows: max-content; align-content: start;
+  gap: calc(var(--u) * .75); padding: calc(var(--u) * .9) calc(var(--u) * .6) calc(var(--u) * 1.2); margin: calc(var(--u) * -.5) calc(var(--u) * -.6) 0;
+  scroll-padding-block: calc(var(--u) * .8);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 calc(var(--u) * .6), #000 calc(100% - var(--u) * 1.2), transparent);
+  mask-image: linear-gradient(180deg, transparent 0, #000 calc(var(--u) * .6), #000 calc(100% - var(--u) * 1.2), transparent);
+}
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-loadout__body > .iw-wd {
+  grid-column: 2; grid-row: 1 / -1; min-height: 0; box-sizing: border-box; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none;
+  grid-template-columns: minmax(0, 1fr); align-content: start; gap: calc(var(--u) * .75);
+  padding: calc(var(--u) * 1.3) calc(var(--u) * 1.4) calc(var(--u) * 1.4);
+}
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-wd > * { grid-column: 1; min-width: 0; }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-wd__head { flex-wrap: wrap; align-items: flex-start; gap: calc(var(--u) * .5); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-wd__title { flex: 1 1 100%; }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-wd__name { font-size: calc(var(--u) * 2.1); white-space: normal; overflow-wrap: anywhere; line-height: 1.12; }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-wd__blurb { font-size: var(--fs-s); line-height: 1.4; }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-wd__stats { gap: calc(var(--u) * .55); padding: calc(var(--u) * .8) calc(var(--u) * .9); border-radius: calc(var(--u) * 1); background: rgba(0, 0, 0, .22); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-stat { grid-template-columns: calc(var(--u) * 7.2) minmax(0, 1fr) calc(var(--u) * 2.4) calc(var(--u) * 1.9); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-wd__kits { gap: calc(var(--u) * .55); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-kit { padding: calc(var(--u) * .6) calc(var(--u) * .75); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-kit__icon { width: calc(var(--u) * 3); height: calc(var(--u) * 3); }
+/* appearance choice + its "visual only" note read as one row */
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-loadout .iw-loadout__body .iw-wd [data-id="weapon-appearance"] { min-height: calc(var(--u) * 3); }
+.iw-loadout .iw-wd > small { display: block; margin-top: calc(var(--u) * -.35); font: 600 var(--fs-xs) / 1.3 'Rubik', 'IW JP Body', sans-serif; color: var(--muted); opacity: .8; }
+.iw-loadout .iw-wd [data-id="weapon-appearance"][hidden] + small { display: none; }
+/* Let every catalogue name use its natural line count. In particular the
+   longest Japanese kits exceed two lines on tablets. Match the icon slot to
+   the actual SVG height so the artwork never paints over the first text line. */
+.iw-loadout .s3-wgrid .iw-wcard { height: auto; min-height: calc(var(--u) * 9.4); justify-content: flex-start; gap: calc(var(--u) * .3); padding: calc(var(--u) * .65) calc(var(--u) * .4) calc(var(--u) * .6); }
+.iw-loadout .s3-wgrid .iw-wcard__icon { flex: none; height: calc(var(--u) * 4.3); }
+.iw-loadout .s3-wgrid .iw-wcard__icon svg { height: calc(var(--u) * 4.3); }
+.s3-wgrid .iw-wcard__blob { top: calc(var(--u) * 2.6); width: calc(var(--u) * 8.4); }
+.iw-loadout .s3-wgrid .iw-wcard__name { flex: none; width: 100%; box-sizing: border-box; min-height: 2.5em; display: block; padding-block: .12em .16em; -webkit-line-clamp: unset; line-clamp: unset;
+  white-space: normal; overflow: visible; text-overflow: clip; word-break: normal; line-break: strict; overflow-wrap: break-word; font-size: max(13px, calc(var(--u) * 1.02)); line-height: 1.25; letter-spacing: 0; -webkit-text-stroke-width: .16em; }
+.s3-wgrid .iw-wcard__kind { display: none; }
+.iw-loadout:not(.has-wfilter) .s3-wgrid .iw-wcard__kind { display: block; font-size: max(10px, calc(var(--u) * .7)); }
+.s3-wkit { display: flex; justify-content: center; gap: calc(var(--u) * .35); margin-top: auto; pointer-events: none; }
+.s3-wkit i { display: grid; place-items: center; width: calc(var(--u) * 1.9); height: calc(var(--u) * 1.9); border-radius: calc(var(--u) * .5); background: rgba(0, 0, 0, .42); color: var(--a);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .1); }
+.s3-wkit i.s3-wkit__sp { color: #ffd54a; }
+.s3-wkit svg { width: 76%; height: 76%; }
+.iw-wcard.is-equipped .s3-wkit i { background: rgba(0, 0, 0, .55); }
+/* class filter: Q / E (LB / RB) or tap */
+.s3-wfilter { display: flex; gap: calc(var(--u) * .45); overflow: auto hidden; scrollbar-width: none; padding: 2px calc(var(--u) * 2) calc(var(--u) * .3) 2px; margin: -2px -2px 0; pointer-events: auto;
+  scroll-padding-inline: calc(var(--u) * 2.4); overscroll-behavior: contain;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - var(--u) * 2.4), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - var(--u) * 2.4), transparent); }
+.s3-wfilter::-webkit-scrollbar { display: none; }
+.s3-wfilter__tab { flex: none; display: inline-flex; align-items: center; gap: .5em; padding: .55em .9em .5em; border: 0; border-radius: 999px; background: rgba(20, 16, 32, .88); color: #fff; cursor: pointer;
+  font: 900 var(--fs-xs) / 1 'Rubik', 'IW JP Body', sans-serif; letter-spacing: .06em; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .1); transition: background .18s, color .18s, box-shadow .18s; -webkit-tap-highlight-color: transparent; }
+.s3-wfilter__tab small { padding: .2em .45em; border-radius: 999px; background: rgba(255, 255, 255, .12); font: 800 .9em / 1 'Rubik', sans-serif; letter-spacing: 0; opacity: .85; }
+.s3-wfilter__tab:hover { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .45); }
+.s3-wfilter__tab.is-sel { background: var(--a); color: var(--a-ink); box-shadow: 0 calc(var(--u) * .25) 0 var(--a-deep); }
+.s3-wfilter__tab.is-sel small { background: rgba(0, 0, 0, .18); }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .s3-wfilter { gap: 8px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .s3-wfilter__tab { min-height: 44px; padding: 0 14px; font-size: 13px; }
+/* touch: a taller weapon grid (the old 34vh cap left a single strip of cards on phones) */
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-loadout .iw-loadout__body .iw-wgrid.s3-wgrid {
+  max-height: min(64dvh, 560px); grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px; padding: 6px 4px 12px; border-radius: 16px;
+}
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-loadout .s3-wgrid .iw-wcard { height: auto; min-height: 124px; padding: 10px 6px 8px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-loadout .s3-wgrid .iw-wcard__icon { height: 52px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-loadout .s3-wgrid .iw-wcard__name { font-size: 13px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .s3-wkit i { width: 22px; height: 22px; }
+
+/* ---- loadout: the sub/special/gear owner as a game panel (was a bare <details> with browser form controls) */
+.iw-loadout > .s3-gear {
+  top: calc(var(--u) * 9.6 + var(--sat)); right: calc(var(--u) * 3.4 + var(--sar)); width: min(calc(var(--u) * 30), 31vw); max-height: calc(100% - var(--u) * 16.5 - var(--sat) - var(--sab));
+  box-sizing: border-box; padding: 0; border-radius: calc(var(--u) * 1.3); pointer-events: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .3) transparent;
+  background: linear-gradient(170deg, rgba(38, 31, 58, .96), rgba(18, 14, 30, .97));
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .09), 0 calc(var(--u) * .45) 0 rgba(0, 0, 0, .4), 0 calc(var(--u) * 1.2) calc(var(--u) * 2.6) rgba(0, 0, 0, .3);
+  font: 600 var(--fs-s) / 1.4 'Rubik', 'IW JP Body', sans-serif;
+}
+.s3-gear > summary { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: .65em; min-height: 44px; box-sizing: border-box; padding: calc(var(--u) * .75) calc(var(--u) * 1.2);
+  list-style: none; border-radius: inherit; background: inherit; font: 400 calc(var(--u) * 1.3) / 1.15 'Titan One', 'IW JP Display', sans-serif; letter-spacing: .01em; user-select: none; -webkit-user-select: none; }
+.s3-gear > summary::-webkit-details-marker { display: none; }
+.s3-gear > summary::before { content: ''; flex: none; width: calc(var(--u) * 1.9); height: calc(var(--u) * 1.9); border-radius: 50%; background: var(--a);
+  box-shadow: 0 0 0 2px var(--k), inset 0 0 0 calc(var(--u) * .5) var(--a), inset 0 0 0 calc(var(--u) * .95) var(--k); }
+.s3-gear > summary::after { content: ''; margin-left: auto; width: .55em; height: .55em; border-right: 3px solid currentColor; border-bottom: 3px solid currentColor; rotate: 45deg; translate: 0 -.15em; opacity: .8; transition: rotate .25s var(--spring, ease), translate .25s; }
+.s3-gear[open] > summary { border-radius: calc(var(--u) * 1.3) calc(var(--u) * 1.3) 0 0; box-shadow: 0 2px 0 rgba(255, 255, 255, .06); }
+.s3-gear[open] > summary::after { rotate: -135deg; translate: 0 .15em; }
+.s3-gear > summary:hover { color: var(--a-light, #fff); }
+.s3-gear fieldset { display: grid; gap: calc(var(--u) * .45); margin: calc(var(--u) * .8) calc(var(--u) * .9) 0; padding: calc(var(--u) * .7) calc(var(--u) * .9) calc(var(--u) * .9);
+  border: 0; border-radius: calc(var(--u) * 1); background: rgba(255, 255, 255, .05); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .06); min-width: 0; }
+.s3-gear fieldset:last-of-type { margin-bottom: calc(var(--u) * .9); }
+.s3-gear legend { float: left; width: 100%; margin-bottom: calc(var(--u) * .35); padding: 0; font: 900 var(--fs-xs) / 1 'Rubik', 'IW JP Body', sans-serif; letter-spacing: .16em; color: var(--a); text-transform: uppercase; }
+.s3-gear legend + * { clear: both; }
+.s3-gear label { display: grid; grid-template-columns: minmax(0, 7.2em) minmax(0, 1fr); align-items: center; gap: .6em; font: 700 var(--fs-xs) / 1.25 'Rubik', 'IW JP Body', sans-serif; color: var(--muted); }
+.s3-gear select { -webkit-appearance: none; appearance: none; width: 100%; max-width: none; min-height: 34px; box-sizing: border-box; padding: .35em 2.1em .35em .75em; border: 0; border-radius: calc(var(--u) * .7);
+  color: #fff; font: 700 var(--fs-s) / 1.2 'Rubik', 'IW JP Body', sans-serif; cursor: pointer; text-overflow: ellipsis;
+  background: rgba(0, 0, 0, .38) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right .75em center / .75em auto;
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .12); transition: box-shadow .15s, background-color .15s; }
+.s3-gear select:hover { background-color: rgba(255, 255, 255, .08); }
+.s3-gear select:focus-visible, .s3-gear select:focus { outline: none; box-shadow: inset 0 0 0 2px var(--a), 0 0 0 3px rgba(var(--a-rgb), .3); }
+.s3-gear select option { background: #1f1a2c; color: #fff; }
+/* the kit owner (sub / special choice) */
+.s3-gear .s3-catalogue { gap: calc(var(--u) * .6); }
+.s3-gear .s3-catalogue > p { margin: 0; font: 500 var(--fs-xs) / 1.45 'Rubik', 'IW JP Body', sans-serif; color: var(--muted); }
+.s3-gear .s3-catalogue > p[aria-live] { padding: calc(var(--u) * .55) calc(var(--u) * .7); border-radius: calc(var(--u) * .6); background: rgba(0, 0, 0, .22); color: #e6e1f2; }
+.s3-gear .s3-catalogue label { grid-template-columns: minmax(0, 1fr); gap: .35em; }
+.s3-gear .s3-catalogue select { min-height: 44px; }
+.s3-gear .s3-catalogue button { min-height: 44px; border: 0; border-radius: 999px; padding: 0 1.2em; cursor: pointer; justify-self: start; color: #fff; background: rgba(255, 255, 255, .1);
+  font: 900 var(--fs-xs) / 1 'Rubik', 'IW JP Body', sans-serif; letter-spacing: .08em; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .14); transition: background .15s, box-shadow .15s; }
+.s3-gear .s3-catalogue button:hover { background: rgba(255, 255, 255, .18); box-shadow: inset 0 0 0 2px #fff; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .s3-gear select { min-height: 44px; font-size: 14px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .s3-gear > summary { min-height: 52px; font-size: 17px; }
+@media (max-width: 500px) { .iw-loadout > .s3-gear { left: 1rem; right: 1rem; width: auto; } }
+/* touch: the panel joins the screen's scroll flow below the weapon details instead of covering the cards */
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-loadout > .s3-gear { position: relative; inset: auto; width: auto; max-height: none; margin-top: 24px; overflow: visible; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-loadout > .s3-gear > summary { position: relative; }
+
+/* ---- results: one action row (REMATCH · CHANGE GEAR · MAIN MENU) instead of a wrapped stack, and a backdrop
+   that stays put behind the scrolling touch layout */
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-results .iw-res__foot { align-items: center; gap: calc(var(--u) * 1.6); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-results .iw-xp { flex: 0 1 min(calc(var(--u) * 38), 36vw); width: auto; min-width: 0; box-sizing: border-box; }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-results .iw-res__btns {
+  flex: 1 1 0; min-width: 0; max-width: calc(var(--u) * 56); margin-left: auto; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: stretch; gap: calc(var(--u) * .9); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-results .iw-res__btns > .iw-btn--wide { width: auto; min-width: 0; height: calc(var(--u) * 4.8); padding: 0 calc(var(--u) * 1.1); font-size: calc(var(--u) * 1.45); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-results .iw-res__btns > .iw-btn--primary { font-size: calc(var(--u) * 1.8); }
+.iw-results .iw-res__btns .iw-btn__text { min-width: 0; }
+.iw-results .iw-res__btns .iw-btn__label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.14; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results .iw-res__btns .iw-btn__label { white-space: normal; overflow-wrap: anywhere; }
+.iw-results .iw-res__btns .iw-btn__icon { flex: none; }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-results .iw-res__btns > .iw-res__lobby { height: calc(var(--u) * 4.8); }
+/* the scoreboard band reads as one sheet: the live map and the podium drums no longer show through the team rows
+   (a blurred, darker band from the coverage bar down; clear during the podium intro) */
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-results .iw-res__scrim::before { content: ''; position: absolute; left: 0; right: 0; top: calc(46% - var(--u) * 1.2); bottom: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(10, 8, 18, 0), rgba(10, 8, 18, .5) calc(var(--u) * 5), rgba(10, 8, 18, .62));
+  -webkit-backdrop-filter: blur(10px) saturate(.85); backdrop-filter: blur(10px) saturate(.85);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 calc(var(--u) * 4)); mask-image: linear-gradient(180deg, transparent 0, #000 calc(var(--u) * 4));
+  transition: opacity .6s var(--out, ease); }
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-results.is-intro .iw-res__scrim::before { opacity: 0; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results > .iw-res__scrim { position: fixed; inset: 0; z-index: 0;
+  background: linear-gradient(180deg, rgba(10, 8, 18, .3) 0%, rgba(10, 8, 18, .5) 30%, rgba(10, 8, 18, .8) 58%, rgba(10, 8, 18, .9) 100%); }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results > :is(.iw-res__head, .iw-res__body) { position: relative; z-index: 1; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results .iw-res__btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results .iw-res__btns > .iw-btn--wide { height: auto; min-height: 56px; }
+
+/* Touch menu shells: only the content scrolls, never the launch/continue dock.
+   Keep safe-area padding on the shell so rotation cannot move actions under
+   the home indicator. These nodes are arranged by runtime/menu-layout.mjs. */
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) :is(.iw-setup.has-mobile-flow, .iw-results.has-mobile-flow) {
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 12px; overflow: hidden;
+  padding: calc(var(--sat) + 12px) calc(var(--sar) + 16px) calc(var(--sab) + 14px) calc(var(--sal) + 16px);
+}
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) :is(.s3-setup-scroll, .s3-results-scroll) {
+  position: relative; z-index: 1; min-width: 0; min-height: 0;
+  overflow: hidden auto; overscroll-behavior: contain; touch-action: pan-y;
+  scroll-padding-block: 12px; scrollbar-width: thin; scrollbar-color: #746d88 transparent;
+  -webkit-overflow-scrolling: touch;
+}
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .s3-setup-scroll {
+  display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 16px; padding: 8px 6px 16px;
+}
+
+/* Compact cards expose both choices sooner and keep the touch target still
+   while focused. The existing artwork, descriptions and selection stay live. */
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel { gap: 12px; padding-top: calc(var(--sat) + 12px); }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-head__title { font-size: clamp(25px, 4vw, 36px); }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-head__sub { font-size: 12px; line-height: 1.4; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-modesel__row { position: relative; inset: auto; translate: none; width: 100%; max-width: none; margin: 0; gap: 20px; padding: 8px 6px 16px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode { height: auto; min-height: 0; transform: none; translate: none; scale: 1; border-radius: 18px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__art { height: clamp(88px, 18dvh, 156px); aspect-ratio: auto; border-radius: 18px 18px 4px 4px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__tape { margin: -16px 12px 0; rotate: 0deg; scale: 1; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__tape .iw-display { font-size: clamp(22px, 3.5vw, 32px); line-height: 1.25; white-space: normal; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__blurb { display: block; margin: 10px 14px; font-size: 13px; line-height: 1.5; overflow: visible; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode .iw-mode__chips { margin: auto 14px 10px; padding: 0; flex-wrap: wrap; gap: 6px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__go { display: flex; position: relative; inset: auto; align-self: flex-end; margin: 0 12px 12px; font-size: 13px; }
+@media (max-aspect-ratio: 5 / 4) {
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-modesel__row { grid-template-columns: minmax(0, 1fr); }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px 12px; padding: 12px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__art { grid-column: 1; grid-row: 1 / 5; height: 100%; border-radius: 10px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__tape { grid-column: 2; grid-row: 1; margin: 0; max-width: 100%; padding: 4px 8px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__tape .iw-display { font-size: clamp(19px, 5vw, 25px); }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__blurb { grid-column: 2; grid-row: 2; margin: 0; font-size: 12px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode .iw-mode__chips { grid-column: 2; grid-row: 3; margin: 0; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__go { grid-column: 2; grid-row: 4; justify-self: end; margin: 0; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__kicker { left: 18px; top: 18px; max-width: 64px; font-size: 9px; padding: 4px; }
+}
+
+/* Scores have their own scroller. Awards/XP follow the tables; all original
+   continuation/leave callbacks remain in an always visible footer. */
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow { grid-template-rows: minmax(0, 1fr) auto; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .s3-results-scroll { padding: 8px 6px 16px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__head { position: relative; inset: auto; margin-bottom: 20px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__splat { opacity: .35; width: 150px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__title { font-size: clamp(36px, 6vw, 58px); }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__metarow { margin-top: 10px; gap: 8px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__body { position: relative; inset: auto; gap: 20px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__teams { gap: 16px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__medals { margin: 0; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow > .iw-res__foot {
+  position: relative; z-index: 3; margin: 0; padding: 10px; gap: 0;
+  border-radius: 16px; background: #191422; box-shadow: 0 -2px 0 #ffffff26;
+}
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__btns { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__btns > .iw-btn { width: 100%; min-width: 0; min-height: 54px; padding: 10px; gap: 8px; font-size: 15px; margin: 0; transform: none; scale: 1; translate: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__btns > .iw-btn--primary { grid-column: 1 / -1; order: -1; font-size: 20px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__btns .iw-btn__icon { width: 22px; height: 22px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__btns .iw-btn__label { line-height: 1.4; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__lobby { grid-column: 1 / -1; width: 100%; min-height: 44px; height: auto; }
+@media (max-width: 700px) {
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-ttable__head { display: flex; padding: 8px 4px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-ttable__head .iw-ttable__col { display: none; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-prow { padding: 10px; gap: 10px 6px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-prow [data-stat-label] { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; font-size: 15px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-prow [data-stat-label]::before { content: attr(data-stat-label); font: 700 10px/1.3 'Rubik', 'IW JP Body', sans-serif; color: var(--muted); }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-prow__turf small { display: none; }
+}
+@media (max-height: 500px) {
+          :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-modesel__row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__art { height: 80px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__btns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__btns > .iw-btn--primary { grid-column: auto; font-size: 18px; }
+}
+/* Phones play in landscape. Use the available width for choices and scores;
+   only the stage catalogue and optional result details need to scroll. */
+@media (orientation: landscape) and (max-height: 500px) {
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) :is(.iw-modesel, .iw-setup.has-mobile-flow, .iw-results.has-mobile-flow) {
+    --menu-gap: 10px; gap: 6px;
+    padding: calc(var(--sat) + 6px) calc(var(--sar) + 10px) calc(var(--sab) + 8px) calc(var(--sal) + 10px);
+  }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) :is(.iw-modesel, .iw-setup.has-mobile-flow) > .iw-head { margin: 0; gap: 12px; min-height: 44px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) :is(.iw-modesel, .iw-setup.has-mobile-flow) .iw-head__title { font-size: 22px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) :is(.iw-modesel, .iw-setup.has-mobile-flow) .iw-head__sub { display: none; }
+
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel { display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-modesel__row {
+    grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: minmax(96px, 1fr);
+    min-height: 0; align-content: stretch; gap: 10px; padding: 6px; overflow: auto; touch-action: pan-y;
+  }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode { display: flex; flex-direction: column; min-height: 96px; height: 100%; padding: 0; border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 2px #ffffff80; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode.is-focus { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--mc); }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__art { height: 24px; min-height: 24px; border-radius: 12px 12px 0 0; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__hero { opacity: .4; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__kicker { top: 5px; left: 7px; font-size: 8px; padding: 2px 4px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__beta { top: 5px; left: auto; right: 8px; font-size: 8px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__new { display: none; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__tape { flex: none; max-width: calc(100% - 12px); margin: 3px 6px 0; padding: 2px 6px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__tape .iw-display { font-size: clamp(15px, 2.6vw, 20px); line-height: 1.2; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__blurb { margin: 4px 8px; font-size: 11px; line-height: 1.3; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode .iw-mode__chips { margin: auto 8px 6px; gap: 4px; flex-wrap: nowrap; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode .iw-chip { font-size: 9px; padding: 3px 4px; white-space: nowrap; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode__go { display: none; }
+
+
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .s3-results-scroll { padding: 0 4px 12px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 0 0 6px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__title { font-size: 26px; line-height: 1; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__metarow { margin: 0; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__meta { font-size: 11px; padding: 4px 8px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__body { gap: 8px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-cover__names { margin-bottom: 3px; font-size: 12px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-cover { height: 12px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__teams { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-ttable :is(.iw-ttable__head, .iw-prow) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 4px; padding: 2px 6px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-ttable--boss :is(.iw-ttable__head, .iw-prow) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-ttable__head { grid-template-rows: 12px 10px; margin-bottom: 2px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-ttable__team { grid-column: 1 / -1; grid-row: 1; font-size: 11px; line-height: 1.2; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-ttable__head .iw-ttable__col { display: flex; grid-row: 2; justify-content: center; font-size: 0; letter-spacing: 0; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-ttable__col::after { content: attr(data-compact-label); font-size: 10px; line-height: 1; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-ttable__col i { display: none; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-prow { position: relative; height: 32px; min-height: 32px; margin-top: 2px; grid-template-rows: 14px 12px; border-radius: 6px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-prow__w { position: absolute; left: 6px; top: 2px; width: 18px; height: 16px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-prow__name { grid-column: 1 / -1; grid-row: 1; padding-left: 23px; font-size: 12px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-prow__name em { font-size: 8px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-prow [data-stat-label] { grid-row: 2; display: flex; flex-direction: row; justify-content: center; gap: 1px; font-size: 12px; line-height: 1; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-prow [data-stat-label]::before { display: none; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-prow__turf small { display: inline; font-size: 8px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-prow__turfbar { bottom: -2px; height: 2px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-prow__aw { display: none; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-prow__stamp { display: none; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-prow.is-mvp .iw-prow__name::after { content: 'MVP'; flex: none; margin-left: auto; padding-left: 4px; color: #ffd54a; font-size: 9px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow > .iw-res__foot { padding: 6px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__btns { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__btns > .iw-btn { min-height: 46px; height: 46px; padding: 6px 8px; font-size: 14px; gap: 6px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__btns > .iw-btn--primary { grid-column: auto; font-size: 17px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow.is-boss .iw-res__btns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-res__boss { min-height: 36px; height: 36px; padding: 4px 6px 4px 40px; gap: 6px; flex-wrap: nowrap; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-rb__emb { width: 34px; height: 34px; left: 0; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-rb__main { flex: 1 1 0; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-rb__row { gap: 4px; flex-wrap: nowrap; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-rb__name { font-size: 12px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-rb__bar { height: 6px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-rb__stamp { top: 0; right: 6px; font-size: 11px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-rb__time { padding: 3px 6px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-ranked-result { width: 100%; margin: 0; padding: 2px 4px; gap: 1px 8px; border-width: 1px; border-radius: 8px; box-shadow: none; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-ranked-result__team { display: flex; align-items: center; gap: 6px; padding: 0 4px; border: 0; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-ranked-result__team b { flex: 1; min-width: 0; font-size: 10px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-ranked-result__team strong { font-size: 20px; line-height: 1; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-ranked-result__team small { font-size: 9px; white-space: nowrap; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-results.has-mobile-flow .iw-ranked-result__call { font-size: 9px; line-height: 1; }
+}
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 700px) {
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode .iw-chip:nth-child(n+3) { display: none; }
+}
+/* Stage destination picker. Artwork and the selected name lead; match options
+   are revealed deliberately instead of occupying a third permanent column. */
+.s3-stage-settings-store { display: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select {
+  grid-template-rows: 44px minmax(0, 1fr) 56px; gap: 10px;
+  padding: calc(var(--sat) + 8px) calc(var(--sar) + 14px) calc(var(--sab) + 12px) calc(var(--sal) + 14px);
+  background: linear-gradient(145deg, #142131, #0a101d 70%); overflow: hidden;
+}
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select > :is(.iw-ss__bg, .iw-ss__scrim) { display: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-in { animation: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select > .iw-head { min-height: 44px; margin: 0; gap: 12px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-head__title { font-size: 16px; line-height: 1.2; font-weight: 800; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-head__blob { display: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-head__sub { display: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-setup-scroll {
+  grid-template-columns: minmax(0, 1fr) clamp(184px, 31vw, 300px); grid-template-rows: minmax(0, 1fr);
+  align-content: stretch; gap: 16px; padding: 0; min-height: 0; overflow: hidden;
+}
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__hero {
+  position: relative; inset: auto; grid-column: 1; grid-row: 1; display: block; min-width: 0; min-height: 0;
+  margin: 0; padding: 0; overflow: hidden; border-radius: 18px; background: #223447;
+}
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__hero .iw-ss__frame {
+  position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; aspect-ratio: auto;
+  border: 0; border-radius: 18px; box-shadow: none; transform: none;
+}
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__hero .iw-ss__vig { background: linear-gradient(180deg, #08111c08 30%, #08111c66 60%, #08111cf5); box-shadow: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__hero .iw-ss__caption {
+  position: absolute; inset: auto 18px 16px; display: flex; align-items: flex-start; gap: 5px;
+  margin: 0; padding: 0; background: none; pointer-events: none;
+}
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__tape { margin: 0; padding: 0; max-width: 100%; background: none; transform: none; clip-path: none; box-shadow: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__name { font-size: clamp(22px, 3.2vw, 34px); font-weight: 800; line-height: 1.15; letter-spacing: 0; text-shadow: 0 2px 12px #0008; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__blurb { display: block; max-width: 100%; padding: 0; font-size: 12px; line-height: 1.4; color: #dce6ee; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select :is(.iw-ss__splat, .iw-ss__drips, .iw-ss__layout, .iw-ss__bosstag, .iw-ss__glare, .iw-ss__stars) { display: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__time {
+  position: absolute; inset: 12px auto auto 12px; z-index: 3; width: 142px; margin: 0; padding: 0;
+  background: none; box-shadow: none; border: 0; transform: none;
+}
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select :is(.iw-ss__timehead, .iw-ss__timetext) { display: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-daytgl { height: 48px; width: 142px; border: 1px solid #ffffff38; border-radius: 12px; box-shadow: 0 4px 18px #0002; background: #0c1728e8; transform: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select :is(.iw-daytgl__sky, .iw-daytgl__thumb) { display: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-daytgl__opt { top: 2px; bottom: 2px; width: calc(50% - 4px); height: auto; min-height: 44px; padding: 0; border-radius: 8px; font-size: 12px; color: #d6e0ea; letter-spacing: 0; -webkit-text-stroke: 0; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-daytgl__opt.is-day { left: 4px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-daytgl__opt.is-dusk { right: 4px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-daytgl__opt.is-on { color: #111a24; background: #ffad45; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__left { position: relative; inset: auto; grid-column: 2; grid-row: 1; display: flex; flex-direction: column; gap: 10px; min-height: 0; width: auto; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__left > .iw-seclabel { flex: none; display: flex; align-items: center; gap: 6px; min-height: 20px; margin: 0; font-size: 12px; letter-spacing: .06em; color: #9fb0c2; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__count { position: static; margin-left: auto; padding: 0; background: none; box-shadow: none; font-size: 0; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__count b { font-size: 12px; color: #ffad45; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__count em { font-size: 11px; color: #9fb0c2; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__list.is-many { flex: 1 1 0; min-height: 0; max-height: none; margin: 0; padding: 2px 6px 6px 2px; gap: 8px; background: none; border-radius: 0; box-shadow: none; mask-image: none; -webkit-mask-image: none; scrollbar-width: thin; scrollbar-color: #526273 transparent; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__list.is-many .iw-ticket { min-height: 58px; height: 58px; margin: 0; padding: 0; border-radius: 11px; background: #ffffff05; border: 1px solid #ffffff0b; box-shadow: none; transform: none; translate: none; scale: 1; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__list.is-many .iw-ticket.is-sel { background: #ff9c2420; border-color: #ffad45; box-shadow: inset 3px 0 #ffad45; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__list.is-many .iw-ticket.is-focus { transform: none; scale: 1; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ticket::after { display: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ticket__art { inset: 6px auto 6px 9px; width: 54px; border-radius: 6px; overflow: hidden; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ticket__shade { background: linear-gradient(90deg, transparent, #0c14252e); }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select :is(.iw-ticket__num, .iw-ticket__time, .iw-ticket__check, .iw-ticket__ink) { display: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__list.is-many .iw-ticket__name { left: 74px; right: 9px; font-size: 13px; font-weight: 700; line-height: 1.35; text-shadow: none; white-space: normal; -webkit-text-stroke: 0; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__foot { display: grid; position: relative; inset: auto; grid-column: 1; grid-row: 3; grid-template-columns: auto auto minmax(0, 1fr) 180px; align-items: center; gap: 12px; margin: 0; padding: 8px 0 0; border-radius: 0; border-top: 1px solid #ffffff16; background: none; box-shadow: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__foot .iw-wchip { display: flex; gap: 8px; width: auto; height: 48px; min-height: 48px; margin: 0; padding: 4px 6px; border-radius: 9px; background: none; box-shadow: none; transform: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__foot .iw-wchip__text { gap: 4px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__foot .iw-wchip__text small { font-size: 10px; letter-spacing: .04em; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__foot .iw-wchip__text b { max-width: 128px; font-size: 12px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__foot .iw-wchip__edit { display: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__foot .s3-stage-options-btn { height: 48px; min-height: 48px; min-width: 0; padding: 5px 8px; gap: 8px; font-size: 13px; background: none; color: #e4ecf4; box-shadow: none; transform: none; scale: 1; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-options-btn .iw-btn__sub { margin-top: 4px; font-size: 11px; color: #9fb0c2; white-space: nowrap; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-options-btn .iw-btn__icon { width: 20px; height: 20px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__foot .iw-btn--start { grid-column: 4; width: 100%; height: 48px; min-height: 48px; padding: 8px 12px; gap: 10px; border-radius: 12px; font-size: 19px; background: #ff9b28; color: #101a25; box-shadow: inset 0 1px #ffd694, 0 5px 16px #ff8b151f; transform: none; scale: 1; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-btn--start :is(.iw-btn__sub, .iw-start__charge, .iw-start__chev, .iw-start__ready) { display: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-btn--start .iw-btn__label { font-weight: 800; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-settings { position: absolute; inset: 0; padding: 12px; background: #050a13bd; backdrop-filter: none; -webkit-backdrop-filter: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-settings .iw-modal__card { width: min(540px, calc(100vw - var(--sal) - var(--sar) - 40px)); max-height: calc(100dvh - var(--sat) - var(--sab) - 24px); overflow: auto; padding: 20px; border-radius: 18px; background: linear-gradient(135deg, #1a2b40, #131d2e); box-shadow: 0 24px 80px #0008, 0 0 0 1px #ffffff26; rotate: 0deg; transform: none; animation: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-settings .iw-modal__splat { display: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-settings .iw-modal__title { margin: 0 0 16px; font-size: 22px; line-height: 1.2; text-align: left; text-shadow: none; -webkit-text-stroke: 0; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-settings .iw-ss__match { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; margin: 0; padding: 0; overflow: visible; background: none; box-shadow: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-settings .iw-ss__match::before { display: none; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-settings .iw-setrow { align-self: start; gap: 8px; padding: 0; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-settings .iw-setrow__label { font-size: 13px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-settings .iw-setup__desc { display: block; grid-column: 1 / -1; grid-row: 2; min-height: 0; margin: 0; padding: 0; font-size: 12px; line-height: 1.5; text-align: left; color: #b9c8d7; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-settings .iw-pips { display: inline-flex; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-settings .iw-seg { border-radius: 10px; background: #0a1220; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-settings .iw-seg__opt { min-height: 44px; padding: 6px; font-size: 14px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-settings .iw-modal__btns { justify-content: flex-end; margin-top: 16px; }
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-stage-settings .iw-modal__btns .iw-btn { width: 140px; height: 44px; min-height: 44px; padding: 8px 14px; justify-content: center; border-radius: 10px; background: #ff9b28; color: #101a25; font-size: 17px; transform: none; scale: 1; }
+@media (max-width: 700px) {
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select { gap: 8px; padding-inline: calc(var(--sal) + 12px) calc(var(--sar) + 12px); }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .s3-setup-scroll { grid-template-columns: minmax(0, 1fr) 184px; gap: 12px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__foot { grid-template-columns: 44px 44px minmax(0, 1fr) 160px; gap: 10px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__foot .iw-wchip { padding: 0; gap: 0; justify-content: center; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__foot .iw-wchip__text { display: none; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__name { font-size: 22px; }
+}
+/* Small portrait viewports cannot fit two quick actions, Battle settings and
+   a 160px start action in one row. Keep every live touch target >= 44px,
+   with the primary action below the setting and loadout controls. */
+@media (max-width: 420px) {
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select { grid-template-rows: 44px minmax(0, 1fr) auto; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__foot {
+    grid-template-columns: 44px 44px minmax(44px, 1fr);
+    grid-template-rows: 48px 48px;
+    gap: 8px;
+  }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__foot .s3-stage-options-btn {
+    grid-column: 3; grid-row: 1; width: 100%; min-width: 44px;
+  }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__foot .iw-btn--start {
+    grid-column: 1 / -1; grid-row: 2;
+  }
+}
+/* An IW entrance scales each card independently. Under reduced-motion, a
+   budget-starved mobile renderer can keep a later (Range) card above the
+   selected Turf card and intercept its native pointer action for minutes.
+   Respect the user's preference and keep the actual grid hit boxes stable. */
+@media (prefers-reduced-motion: reduce) {
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-modesel .iw-mode.iw-in {
+    animation: none !important;
+    transition: none;
+    translate: none;
+    scale: 1;
+  }
+  .s3-stage-settings, .s3-stage-settings .iw-modal__card { animation: none; }
+}
+@media (max-height: 300px) {
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select { gap: 6px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__blurb { display: none; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__caption { bottom: 12px; }
+  :is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-setup.s3-stage-select .iw-ss__time { top: 8px; }
+}
+/* the key hints sit top-right on results: at the bottom they covered the end of the action row */
+html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-results > .iw-prompts { top: calc(var(--u) * 2.2 + var(--sat)); bottom: auto; }
+
+/* Reference art is 1280x720. Scale only the aiming glyphs and confirmed-hit
+   feedback on shorter viewports. CSS translate remains in screen pixels;
+   projected spread, charger reach and the twin guide offsets are compensated
+   in the HUD. Health, ink tank, bomb aim and world markers retain their size. */
+.iw-ret, .iw-hit, .iw-kill {
+  transform: scale(var(--iw-reticle-scale, 1));
+  transform-origin: 0 0;
+}
+
+/* menu-layout.mjs caps the entrance stagger at index 14, so every later
+   .iw-in started the same spring on one frame (~146 weapon cards, each with
+   inline SVG and a 3D tilt) and dropped frames on every re-open. List items
+   past the first screenful (3x the cap) render in their final state. */
+.iw-ui .iw-in:nth-child(n+43) { animation: none !important; }

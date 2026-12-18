@@ -1,0 +1,485 @@
+import { getNativeZFightingProfile } from './native-zfighting-profiles.mjs';
+
+const NORMAL_DOT_MIN = 0.998;
+const DEDUP_PLANE_GAP = 0.015;
+const B2B_PLANE_GAP = 0.008;
+const B2B_PUSH = 0.002;
+const MIN_OVERLAP_AREA = 1e-4;
+const MIN_TRI_AREA = 1e-6;
+const DEDUP_COVER_RATIO = 0.35;
+const B2B_NORM_QUANT = 16;
+const B2B_DIST_QUANT = 1 / 0.015;
+const DEDUP_NORM_QUANT = 16;
+const DEDUP_DIST_QUANT = 1 / 0.015;
+
+// Scratch buffers for 2D Sutherland-Hodgman triangle clipping (max 9 vertices).
+const clipA = new Float64Array(20);
+const clipB = new Float64Array(20);
+
+function clipPolyAgainstEdge(inBuf, inCount, outBuf, ax, ay, bx, by, sign) {
+  let outCount = 0;
+  const ex = bx - ax, ey = by - ay;
+  let sx = inBuf[(inCount - 1) * 2], sy = inBuf[(inCount - 1) * 2 + 1];
+  let sSide = ((sx - ax) * ey - (sy - ay) * ex) * sign;
+  for (let i = 0; i < inCount; i++) {
+    const px = inBuf[i * 2], py = inBuf[i * 2 + 1];
+    const pSide = ((px - ax) * ey - (py - ay) * ex) * sign;
+    const pIn = pSide <= 1e-9;
+    const sIn = sSide <= 1e-9;
+    if (pIn !== sIn) {
+      const denom = sSide - pSide;
+      if (Math.abs(denom) > 1e-12) {
+        const t = sSide / denom;
+        outBuf[outCount * 2] = sx + (px - sx) * t;
+        outBuf[outCount * 2 + 1] = sy + (py - sy) * t;
+        outCount++;
+      }
+    }
+    if (pIn) {
+      outBuf[outCount * 2] = px;
+      outBuf[outCount * 2 + 1] = py;
+      outCount++;
+    }
+    sx = px; sy = py; sSide = pSide;
+  }
+  return outCount;
+}
+
+function overlapArea2D(ax0, ay0, ax1, ay1, ax2, ay2, bx0, by0, bx1, by1, bx2, by2) {
+  // Orient B consistently so interior is on the left/right side.
+  const crossB = (bx1 - bx0) * (by2 - by0) - (bx2 - bx0) * (by1 - by0);
+  if (Math.abs(crossB) < 1e-12) return 0;
+  const sign = crossB > 0 ? 1 : -1;
+
+  clipA[0] = ax0; clipA[1] = ay0;
+  clipA[2] = ax1; clipA[3] = ay1;
+  clipA[4] = ax2; clipA[5] = ay2;
+  let n = clipPolyAgainstEdge(clipA, 3, clipB, bx0, by0, bx1, by1, sign);
+  if (n < 3) return 0;
+  n = clipPolyAgainstEdge(clipB, n, clipA, bx1, by1, bx2, by2, sign);
+  if (n < 3) return 0;
+  n = clipPolyAgainstEdge(clipA, n, clipB, bx2, by2, bx0, by0, sign);
+  if (n < 3) return 0;
+
+  let area2 = 0;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    area2 += clipB[i * 2] * clipB[j * 2 + 1] - clipB[j * 2] * clipB[i * 2 + 1];
+  }
+  return Math.abs(area2) * 0.5;
+}
+
+function buildTriangleTable(vb, ib) {
+  const triCount = Math.floor(ib.length / 3);
+  const nx = new Float32Array(triCount);
+  const ny = new Float32Array(triCount);
+  const nz = new Float32Array(triCount);
+  const dist = new Float32Array(triCount);
+  const area = new Float32Array(triCount);
+  const cx = new Float32Array(triCount);
+  const cy = new Float32Array(triCount);
+  const cz = new Float32Array(triCount);
+  const minX = new Float32Array(triCount);
+  const minY = new Float32Array(triCount);
+  const minZ = new Float32Array(triCount);
+  const maxX = new Float32Array(triCount);
+  const maxY = new Float32Array(triCount);
+  const maxZ = new Float32Array(triCount);
+
+  for (let t = 0; t < triCount; t++) {
+    const k = t * 3;
+    const i0 = ib[k] * 8, i1 = ib[k + 1] * 8, i2 = ib[k + 2] * 8;
+    const x0 = vb[i0], y0 = vb[i0 + 1], z0 = vb[i0 + 2];
+    const x1 = vb[i1], y1 = vb[i1 + 1], z1 = vb[i1 + 2];
+    const x2 = vb[i2], y2 = vb[i2 + 1], z2 = vb[i2 + 2];
+
+    const e1x = x1 - x0, e1y = y1 - y0, e1z = z1 - z0;
+    const e2x = x2 - x0, e2y = y2 - y0, e2z = z2 - z0;
+    const px = e1y * e2z - e1z * e2y;
+    const py = e1z * e2x - e1x * e2z;
+    const pz = e1x * e2y - e1y * e2x;
+    const len = Math.hypot(px, py, pz);
+    if (len > MIN_TRI_AREA * 2) {
+      const inv = 1 / len;
+      const fnx = px * inv, fny = py * inv, fnz = pz * inv;
+      nx[t] = fnx; ny[t] = fny; nz[t] = fnz;
+      dist[t] = fnx * x0 + fny * y0 + fnz * z0;
+      area[t] = len * 0.5;
+    }
+    cx[t] = (x0 + x1 + x2) / 3;
+    cy[t] = (y0 + y1 + y2) / 3;
+    cz[t] = (z0 + z1 + z2) / 3;
+    minX[t] = Math.min(x0, x1, x2); maxX[t] = Math.max(x0, x1, x2);
+    minY[t] = Math.min(y0, y1, y2); maxY[t] = Math.max(y0, y1, y2);
+    minZ[t] = Math.min(z0, z1, z2); maxZ[t] = Math.max(z0, z1, z2);
+  }
+  return { triCount, nx, ny, nz, dist, area, cx, cy, cz, minX, minY, minZ, maxX, maxY, maxZ, vb, ib };
+}
+
+function projectOverlap(tabA, tA, tabB, tB) {
+  const anx = Math.abs(tabA.nx[tA]), any = Math.abs(tabA.ny[tA]), anz = Math.abs(tabA.nz[tA]);
+  const dropAxis = anx >= any && anx >= anz ? 0 : (any >= anz ? 1 : 2);
+  const u = dropAxis === 0 ? 1 : 0;
+  const v = dropAxis === 2 ? 1 : 2;
+  const kA = tA * 3, kB = tB * 3;
+  const a0 = tabA.ib[kA] * 8, a1 = tabA.ib[kA + 1] * 8, a2 = tabA.ib[kA + 2] * 8;
+  const b0 = tabB.ib[kB] * 8, b1 = tabB.ib[kB + 1] * 8, b2 = tabB.ib[kB + 2] * 8;
+  const va = tabA.vb, vb = tabB.vb;
+  const ov2d = overlapArea2D(
+    va[a0 + u], va[a0 + v], va[a1 + u], va[a1 + v], va[a2 + u], va[a2 + v],
+    vb[b0 + u], vb[b0 + v], vb[b1 + u], vb[b1 + v], vb[b2 + u], vb[b2 + v],
+  );
+  if (ov2d <= 0) return 0;
+  const dominant = dropAxis === 0 ? anx : (dropAxis === 1 ? any : anz);
+  return dominant > 1e-6 ? ov2d / dominant : ov2d;
+}
+
+function indexKeepPlanes(tab) {
+  const buckets = new Map();
+  for (let t = 0; t < tab.triCount; t++) {
+    if (tab.area[t] < MIN_TRI_AREA) continue;
+    const qx = Math.round(tab.nx[t] * DEDUP_NORM_QUANT);
+    const qy = Math.round(tab.ny[t] * DEDUP_NORM_QUANT);
+    const qz = Math.round(tab.nz[t] * DEDUP_NORM_QUANT);
+    const qd = Math.round(tab.dist[t] * DEDUP_DIST_QUANT);
+    const key = `${qx},${qy},${qz},${qd}`;
+    let list = buckets.get(key);
+    if (!list) { list = []; buckets.set(key, list); }
+    list.push(t);
+  }
+  return buckets;
+}
+
+/**
+ * Trim triangles from `trimTab` that are coplanar and same-winding overlapping
+ * with `keepTab` (using pre-indexed `keepBuckets`). Marks dropped triangles in `dropped` (Uint8Array).
+ */
+export function markDedupOverlapTriangles(keepTab, keepBuckets, trimTab, dropped) {
+  let removed = 0;
+  for (let t = 0; t < trimTab.triCount; t++) {
+    if (dropped[t] || trimTab.area[t] < MIN_TRI_AREA) continue;
+    const tnx = trimTab.nx[t], tny = trimTab.ny[t], tnz = trimTab.nz[t];
+    const qx = Math.round(tnx * DEDUP_NORM_QUANT);
+    const qy = Math.round(tny * DEDUP_NORM_QUANT);
+    const qz = Math.round(tnz * DEDUP_NORM_QUANT);
+    const qd = Math.round(trimTab.dist[t] * DEDUP_DIST_QUANT);
+
+    let coveredArea = 0;
+    let shouldDrop = false;
+    const tMinX = trimTab.minX[t] - DEDUP_PLANE_GAP, tMaxX = trimTab.maxX[t] + DEDUP_PLANE_GAP;
+    const tMinY = trimTab.minY[t] - DEDUP_PLANE_GAP, tMaxY = trimTab.maxY[t] + DEDUP_PLANE_GAP;
+    const tMinZ = trimTab.minZ[t] - DEDUP_PLANE_GAP, tMaxZ = trimTab.maxZ[t] + DEDUP_PLANE_GAP;
+    const tcx = trimTab.cx[t], tcy = trimTab.cy[t], tcz = trimTab.cz[t];
+    const tArea = trimTab.area[t];
+
+    for (let dd = -1; dd <= 1 && !shouldDrop; dd++) {
+      const list = keepBuckets.get(`${qx},${qy},${qz},${qd + dd}`);
+      if (!list) continue;
+      for (let idx = 0; idx < list.length; idx++) {
+        const k = list[idx];
+        if (keepTab.maxX[k] < tMinX || keepTab.minX[k] > tMaxX) continue;
+        if (keepTab.maxY[k] < tMinY || keepTab.minY[k] > tMaxY) continue;
+        if (keepTab.maxZ[k] < tMinZ || keepTab.minZ[k] > tMaxZ) continue;
+        const dot = keepTab.nx[k] * tnx + keepTab.ny[k] * tny + keepTab.nz[k] * tnz;
+        if (dot < NORMAL_DOT_MIN) continue;
+        const gap = Math.abs(keepTab.nx[k] * tcx + keepTab.ny[k] * tcy + keepTab.nz[k] * tcz - keepTab.dist[k]);
+        if (gap > DEDUP_PLANE_GAP) continue;
+        const ov = projectOverlap(trimTab, t, keepTab, k);
+        if (ov > MIN_OVERLAP_AREA) {
+          coveredArea += ov;
+          if (coveredArea >= tArea * DEDUP_COVER_RATIO) {
+            shouldDrop = true;
+            break;
+          }
+        }
+      }
+    }
+    if (shouldDrop) {
+      dropped[t] = 1;
+      removed++;
+    }
+  }
+  return removed;
+}
+
+/**
+ * Separate opposite-winding coplanar triangle pairs within the same object by
+ * pushing each flagged triangle +B2B_PUSH along its own geometric normal.
+ * Unshares only flagged triangle vertices so unflagged neighbours stay intact.
+ */
+export function separateBackToBackTriangles(vb, ib, push = B2B_PUSH) {
+  const tab = buildTriangleTable(vb, ib);
+  if (tab.triCount < 2) return null;
+
+  const buckets = new Map();
+  for (let t = 0; t < tab.triCount; t++) {
+    if (tab.area[t] < MIN_TRI_AREA) continue;
+    let fnx = tab.nx[t], fny = tab.ny[t], fnz = tab.nz[t], fd = tab.dist[t];
+    let sign = 1;
+    if (fnx < -1e-4 || (Math.abs(fnx) <= 1e-4 && (fny < -1e-4 || (Math.abs(fny) <= 1e-4 && fnz < 0)))) {
+      fnx = -fnx; fny = -fny; fnz = -fnz; fd = -fd; sign = -1;
+    }
+    const qx = Math.round(fnx * B2B_NORM_QUANT);
+    const qy = Math.round(fny * B2B_NORM_QUANT);
+    const qz = Math.round(fnz * B2B_NORM_QUANT);
+    const qd = Math.round(fd * B2B_DIST_QUANT);
+    const key = `${qx},${qy},${qz},${qd}`;
+    let entry = buckets.get(key);
+    if (!entry) { entry = { pos: [], neg: [] }; buckets.set(key, entry); }
+    if (sign > 0) entry.pos.push(t);
+    else entry.neg.push(t);
+  }
+
+  const flagged = new Uint8Array(tab.triCount);
+  let flaggedCount = 0;
+  for (const [key, { pos }] of buckets.entries()) {
+    if (!pos.length) continue;
+    const parts = key.split(',');
+    const qx = parts[0], qy = parts[1], qz = parts[2], qd = Number(parts[3]);
+    for (let dd = -1; dd <= 1; dd++) {
+      const nb = buckets.get(`${qx},${qy},${qz},${qd + dd}`);
+      if (!nb || !nb.neg.length) continue;
+      const neg = nb.neg;
+      for (let i = 0; i < pos.length; i++) {
+        const a = pos[i];
+        const aMinX = tab.minX[a] - B2B_PLANE_GAP, aMaxX = tab.maxX[a] + B2B_PLANE_GAP;
+        const aMinY = tab.minY[a] - B2B_PLANE_GAP, aMaxY = tab.maxY[a] + B2B_PLANE_GAP;
+        const aMinZ = tab.minZ[a] - B2B_PLANE_GAP, aMaxZ = tab.maxZ[a] + B2B_PLANE_GAP;
+        for (let j = 0; j < neg.length; j++) {
+          const b = neg[j];
+          if (tab.maxX[b] < aMinX || tab.minX[b] > aMaxX) continue;
+          if (tab.maxY[b] < aMinY || tab.minY[b] > aMaxY) continue;
+          if (tab.maxZ[b] < aMinZ || tab.minZ[b] > aMaxZ) continue;
+          const dot = tab.nx[a] * tab.nx[b] + tab.ny[a] * tab.ny[b] + tab.nz[a] * tab.nz[b];
+          if (dot > -NORMAL_DOT_MIN) continue;
+          const gap = Math.abs(tab.nx[a] * tab.cx[b] + tab.ny[a] * tab.cy[b] + tab.nz[a] * tab.cz[b] - tab.dist[a]);
+          if (gap > B2B_PLANE_GAP) continue;
+          if (projectOverlap(tab, a, tab, b) > MIN_OVERLAP_AREA) {
+            if (!flagged[a]) { flagged[a] = 1; flaggedCount++; }
+            if (!flagged[b]) { flagged[b] = 1; flaggedCount++; }
+          }
+        }
+      }
+    }
+  }
+  if (!flaggedCount) return null;
+
+  const baseVertCount = Math.floor(vb.length / 8);
+  const outVb = new Float32Array((baseVertCount + flaggedCount * 3) * 8);
+  outVb.set(vb);
+  const outIb = new Uint32Array(ib.length);
+  outIb.set(ib);
+  let nextVert = baseVertCount;
+
+  for (let t = 0; t < tab.triCount; t++) {
+    if (!flagged[t]) continue;
+    const dx = tab.nx[t] * push, dy = tab.ny[t] * push, dz = tab.nz[t] * push;
+    const k = t * 3;
+    for (let c = 0; c < 3; c++) {
+      const srcV = ib[k + c];
+      const dstV = nextVert++;
+      const so = srcV * 8, doff = dstV * 8;
+      outVb[doff] = vb[so] + dx;
+      outVb[doff + 1] = vb[so + 1] + dy;
+      outVb[doff + 2] = vb[so + 2] + dz;
+      outVb[doff + 3] = vb[so + 3];
+      outVb[doff + 4] = vb[so + 4];
+      outVb[doff + 5] = vb[so + 5];
+      outVb[doff + 6] = vb[so + 6];
+      outVb[doff + 7] = vb[so + 7];
+      outIb[k + c] = dstV;
+    }
+  }
+  return { vb: outVb, ib: outIb, separatedTriangles: flaggedCount };
+}
+
+/**
+ * Push all vertices of a decal/overlay object along their vertex normal (falling
+ * back to face normal when a vertex normal is degenerate).
+ */
+export function applyNormalBiasToVertices(vb, ib, normalBias) {
+  if (!(normalBias > 0)) return vb;
+  const outVb = new Float32Array(vb);
+  const vCount = Math.floor(vb.length / 8);
+  const shifted = new Uint8Array(vCount);
+  for (let i = 0; i < vCount; i++) {
+    const o = i * 8;
+    const nx = outVb[o + 3], ny = outVb[o + 4], nz = outVb[o + 5];
+    const len = Math.hypot(nx, ny, nz);
+    if (len > 1e-4) {
+      const inv = normalBias / len;
+      outVb[o] += nx * inv;
+      outVb[o + 1] += ny * inv;
+      outVb[o + 2] += nz * inv;
+      shifted[i] = 1;
+    }
+  }
+  const triCount = Math.floor(ib.length / 3);
+  for (let t = 0; t < triCount; t++) {
+    const k = t * 3, a = ib[k], b = ib[k + 1], c = ib[k + 2];
+    if (shifted[a] && shifted[b] && shifted[c]) continue;
+    const ao = a * 8, bo = b * 8, co = c * 8;
+    const e1x = vb[bo] - vb[ao], e1y = vb[bo + 1] - vb[ao + 1], e1z = vb[bo + 2] - vb[ao + 2];
+    const e2x = vb[co] - vb[ao], e2y = vb[co + 1] - vb[ao + 1], e2z = vb[co + 2] - vb[ao + 2];
+    const px = e1y * e2z - e1z * e2y, py = e1z * e2x - e1x * e2z, pz = e1x * e2y - e1y * e2x;
+    const len = Math.hypot(px, py, pz);
+    if (!(len > 1e-8)) continue;
+    const inv = normalBias / len;
+    for (const vi of [a, b, c]) {
+      if (shifted[vi]) continue;
+      const vo = vi * 8;
+      outVb[vo] += px * inv;
+      outVb[vo + 1] += py * inv;
+      outVb[vo + 2] += pz * inv;
+      shifted[vi] = 1;
+    }
+  }
+  return outVb;
+}
+
+/**
+ * Prepare display-only Z-fighting mitigation plan for a native stage manifest.
+ * Never mutates the input manifest, vertices, or indices.
+ */
+export function prepareNativeZFightingPlan(manifest, vertices, indices, explicitProfile = null) {
+  const profile = explicitProfile || getNativeZFightingProfile(manifest?.id);
+  const empty = {
+    active: false,
+    hiddenObjects: new Set(),
+    biasByObject: new Map(),
+    overrideByObject: new Map(),
+    stats: {
+      hiddenObjects: 0,
+      dedupPairsChecked: 0,
+      dedupTrianglesRemoved: 0,
+      backToBackTrianglesSeparated: 0,
+      biasedObjects: 0,
+    },
+  };
+  if (!profile || !manifest?.objects?.length || !vertices || !indices) return empty;
+
+  const hiddenObjects = new Set(profile.hideObjects || []);
+  const biasByObject = new Map();
+  for (const entry of profile.biasObjects || []) {
+    if (Array.isArray(entry)) {
+      const [name, normalBias = 0.004, polygonOffsetFactor = -1, polygonOffsetUnits = -1] = entry;
+      biasByObject.set(name, { normalBias, polygonOffsetFactor, polygonOffsetUnits });
+    } else if (entry?.name) {
+      biasByObject.set(entry.name, {
+        normalBias: entry.normalBias ?? 0.004,
+        polygonOffsetFactor: entry.polygonOffsetFactor ?? -1,
+        polygonOffsetUnits: entry.polygonOffsetUnits ?? -1,
+      });
+    }
+  }
+
+  const objByName = new Map();
+  for (const o of manifest.objects) {
+    if (o.active) objByName.set(o.name, o);
+  }
+
+  const stats = {
+    hiddenObjects: 0,
+    dedupPairsChecked: 0,
+    dedupTrianglesRemoved: 0,
+    backToBackTrianglesSeparated: 0,
+    biasedObjects: 0,
+  };
+  for (const name of hiddenObjects) {
+    if (objByName.has(name)) stats.hiddenObjects++;
+  }
+
+  const getSlice = o => ({
+    vb: new Float32Array(vertices.buffer, vertices.byteOffset + o.vo * 32, o.vc * 8),
+    ib: new Uint32Array(indices.buffer, indices.byteOffset + o.io * 4, o.ic),
+  });
+
+  // 1. Cross-object coplanar same-winding deduplication (dedupPairs)
+  const dedupByTrim = new Map();
+  for (const pair of profile.dedupPairs || []) {
+    const keepName = Array.isArray(pair) ? pair[0] : pair.keep;
+    const trimName = Array.isArray(pair) ? pair[1] : pair.trim;
+    if (!keepName || !trimName || keepName === trimName) continue;
+    if (hiddenObjects.has(keepName) || hiddenObjects.has(trimName)) continue;
+    if (!objByName.has(keepName) || !objByName.has(trimName)) continue;
+    let keeps = dedupByTrim.get(trimName);
+    if (!keeps) { keeps = []; dedupByTrim.set(trimName, keeps); }
+    keeps.push(keepName);
+  }
+
+  const keepCache = new Map();
+  const overrideByObject = new Map();
+  for (const [trimName, keepNames] of dedupByTrim.entries()) {
+    const trimObj = objByName.get(trimName);
+    const { vb: trimVb, ib: trimIb } = getSlice(trimObj);
+    const trimTab = buildTriangleTable(trimVb, trimIb);
+    if (trimTab.triCount === 0) continue;
+    const dropped = new Uint8Array(trimTab.triCount);
+    let totalRemoved = 0;
+    for (const keepName of keepNames) {
+      if (hiddenObjects.has(keepName)) continue;
+      stats.dedupPairsChecked++;
+      let cached = keepCache.get(keepName);
+      if (!cached) {
+        const ko = objByName.get(keepName);
+        const { vb: kvb, ib: kib } = overrideByObject.get(keepName) || getSlice(ko);
+        const ktab = buildTriangleTable(kvb, kib);
+        cached = { tab: ktab, buckets: indexKeepPlanes(ktab) };
+        keepCache.set(keepName, cached);
+      }
+      totalRemoved += markDedupOverlapTriangles(cached.tab, cached.buckets, trimTab, dropped);
+    }
+    if (totalRemoved > 0) {
+      stats.dedupTrianglesRemoved += totalRemoved;
+      const keptCount = trimTab.triCount - totalRemoved;
+      keepCache.delete(trimName);
+      if (keptCount === 0) {
+        if (!hiddenObjects.has(trimName)) { hiddenObjects.add(trimName); stats.hiddenObjects++; }
+      } else {
+        const outIb = new Uint32Array(keptCount * 3);
+        let outPos = 0;
+        for (let t = 0; t < trimTab.triCount; t++) {
+          if (dropped[t]) continue;
+          const k = t * 3;
+          outIb[outPos++] = trimIb[k];
+          outIb[outPos++] = trimIb[k + 1];
+          outIb[outPos++] = trimIb[k + 2];
+        }
+        overrideByObject.set(trimName, { vb: trimVb, ib: outIb, dropped });
+      }
+    }
+  }
+
+  // 2. Intra-object opposite-winding back-to-back separation (for DoubleSide safety)
+  if (profile.backToBackSeparate !== false) {
+    for (const o of manifest.objects) {
+      if (!o.active || hiddenObjects.has(o.name)) continue;
+      const cur = overrideByObject.get(o.name) || getSlice(o);
+      const sep = separateBackToBackTriangles(cur.vb, cur.ib, B2B_PUSH);
+      if (sep) {
+        overrideByObject.set(o.name, { vb: sep.vb, ib: sep.ib, dropped: cur.dropped || null });
+        stats.backToBackTrianglesSeparated += sep.separatedTriangles;
+      }
+    }
+  }
+
+  // 3. Decal / overlay normal bias
+  for (const [name, bias] of biasByObject.entries()) {
+    const o = objByName.get(name);
+    if (!o || hiddenObjects.has(name)) continue;
+    if (bias.normalBias > 0) {
+      const cur = overrideByObject.get(name) || getSlice(o);
+      const biasedVb = applyNormalBiasToVertices(cur.vb, cur.ib, bias.normalBias);
+      overrideByObject.set(name, { vb: biasedVb, ib: cur.ib, dropped: cur.dropped || null });
+      stats.biasedObjects++;
+    }
+  }
+
+  return {
+    active: true,
+    hiddenObjects,
+    biasByObject,
+    overrideByObject,
+    stats,
+  };
+}

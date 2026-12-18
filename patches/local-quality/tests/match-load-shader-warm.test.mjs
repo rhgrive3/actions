@@ -1,0 +1,963 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  warmFirstUseMatchPrograms,
+  warmGtaoNormalVariants,
+  warmProgramLinks,
+} from '../match-load-shader-warm.mjs';
+
+function makeRenderer({
+  initialRT = { name: 'prevRT' },
+  initialFace = 2,
+  initialMip = 1,
+  contextLost = false,
+  compileAsync,
+  compile,
+  programs,
+} = {}) {
+  let currentRT = initialRT;
+  let currentFace = initialFace;
+  let currentMip = initialMip;
+  let lost = contextLost;
+  const setTargetCalls = [];
+  const compileAsyncCalls = [];
+  const compileCalls = [];
+
+  const renderer = {
+    info: programs !== undefined ? { programs } : {},
+    getContext() {
+      return {
+        isContextLost() {
+          return lost;
+        },
+      };
+    },
+    setContextLost(v) {
+      lost = v;
+    },
+    getRenderTarget() {
+      return currentRT;
+    },
+    getActiveCubeFace() {
+      return currentFace;
+    },
+    getActiveMipmapLevel() {
+      return currentMip;
+    },
+    setRenderTarget(rt, face = 0, mip = 0) {
+      currentRT = rt;
+      currentFace = face;
+      currentMip = mip;
+      setTargetCalls.push({ rt, face, mip });
+    },
+    compileAsync(obj, cam, scene) {
+      const entry = { obj, cam, scene, rt: currentRT };
+      compileAsyncCalls.push(entry);
+      if (compileAsync) return compileAsync(obj, cam, scene, entry);
+      return Promise.resolve(obj);
+    },
+    compile(obj, cam, scene) {
+      const entry = {
+        obj,
+        cam,
+        scene,
+        rt: currentRT,
+        material: obj?.material,
+        childCount: Array.isArray(obj?.children) ? obj.children.length : 0,
+      };
+      compileCalls.push(entry);
+      if (compile) return compile(obj, cam, scene, entry);
+    },
+    setTargetCalls,
+    compileAsyncCalls,
+    compileCalls,
+  };
+  return renderer;
+}
+
+function makeScene(nodes) {
+  function walk(node, fn) {
+    if (!node) return;
+    fn(node);
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) walk(child, fn);
+    }
+  }
+  return {
+    traverse(fn) {
+      for (const n of nodes) walk(n, fn);
+    },
+  };
+}
+
+function makeMesh(overrides = {}) {
+  const mesh = {
+    isMesh: true,
+    name: overrides.name || 'mesh',
+    geometry: { attributes: { position: {}, normal: {} } },
+    material: { name: 'origMat' },
+    children: [],
+    traverse(fn) {
+      fn(this);
+      if (Array.isArray(this.children)) {
+        for (const c of this.children) {
+          if (typeof c?.traverse === 'function') c.traverse(fn);
+          else fn(c);
+        }
+      }
+    },
+    ...overrides,
+  };
+  return mesh;
+}
+
+function makeDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeFakeThree() {
+  const created = [];
+  class WebGLRenderTarget {
+    constructor(width, height, opts) {
+      this.width = width;
+      this.height = height;
+      this.opts = opts;
+      this.disposeCount = 0;
+      created.push(this);
+    }
+    dispose() {
+      this.disposeCount++;
+    }
+  }
+  return {
+    HalfFloatType: 1016,
+    RGBAFormat: 1023,
+    WebGLRenderTarget,
+    created,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 1. warmFirstUseMatchPrograms
+// ---------------------------------------------------------------------------
+
+test('warmFirstUseMatchPrograms: normal path compiles paint + dryMesh visible + sceneRT + warmS3Shapes + beamPool reuse', async () => {
+  const prevRT = { name: 'initialRT' };
+  const paintRT = { name: 'paintRT' };
+  const sceneRT = { name: 'sceneRT' };
+  const dryMesh = { visible: false };
+  const paintScene = { name: 'paintScene' };
+  const paintCam = { name: 'paintCam' };
+  const mainCam = { name: 'mainCam' };
+  const mainScene = { name: 'mainScene' };
+  const shapeA = { name: 'shapeA' };
+  const shapeB = { name: 'shapeB' };
+  const beam = { name: 'beam', visible: true };
+
+  let dryVisibleDuringPaintCompile = null;
+  const renderer = makeRenderer({
+    initialRT: prevRT,
+    initialFace: 3,
+    initialMip: 2,
+    compileAsync(obj) {
+      if (obj === paintScene) dryVisibleDuringPaintCompile = dryMesh.visible;
+      return Promise.resolve(obj);
+    },
+  });
+
+  const beamPool = [beam];
+  const P = {
+    beamPool,
+    warmS3Shapes() {
+      return [shapeA, null, shapeB];
+    },
+    _beamMesh() {
+      return beamPool.pop();
+    },
+  };
+
+  const m = { attract: false };
+  const game = { match: m, R: { composer: { readBuffer: sceneRT } } };
+  const flow = { current: () => true };
+  const G = {
+    renderer,
+    camera: mainCam,
+    scene: mainScene,
+    paint: { rt: paintRT, scene: paintScene, cam: paintCam, dryMesh },
+    projectiles: P,
+  };
+
+  await warmFirstUseMatchPrograms(game, m, flow, G);
+
+  assert.equal(dryVisibleDuringPaintCompile, true, 'dryMesh.visible must be true during paint compile');
+  assert.equal(dryMesh.visible, false, 'dryMesh.visible must be restored');
+  assert.equal(beam.visible, false, 'returned beam must be hidden');
+  assert.deepEqual(beamPool, [beam], 'beamPool must contain the returned beam without growth');
+
+  assert.equal(renderer.compileAsyncCalls.length, 4);
+  assert.equal(renderer.compileAsyncCalls[0].obj, paintScene);
+  assert.equal(renderer.compileAsyncCalls[0].cam, paintCam);
+  assert.equal(renderer.compileAsyncCalls[0].rt, paintRT);
+
+  assert.deepEqual(
+    renderer.compileAsyncCalls.slice(1).map((c) => [c.obj, c.cam, c.scene, c.rt]),
+    [
+      [shapeA, mainCam, mainScene, sceneRT],
+      [shapeB, mainCam, mainScene, sceneRT],
+      [beam, mainCam, mainScene, sceneRT],
+    ],
+  );
+
+  assert.equal(renderer.getRenderTarget(), prevRT);
+  assert.equal(renderer.getActiveCubeFace(), 3);
+  assert.equal(renderer.getActiveMipmapLevel(), 2);
+
+  // Rematch call must not grow beamPool
+  await warmFirstUseMatchPrograms(game, m, flow, G);
+  assert.equal(beamPool.length, 1);
+  assert.equal(beamPool[0], beam);
+});
+
+test('warmFirstUseMatchPrograms: resolves sceneRT from G.post.composer writeBuffer / renderTarget1 fallback', async () => {
+  const writeRT = { name: 'writeRT' };
+  const rt1 = { name: 'rt1' };
+  const shape = { name: 'shape' };
+  const m = { attract: false };
+
+  for (const composer of [{ writeBuffer: writeRT }, { renderTarget1: rt1 }]) {
+    const renderer = makeRenderer();
+    const expectedRT = composer.writeBuffer || composer.renderTarget1;
+    const game = { match: m };
+    const G = {
+      renderer,
+      camera: {},
+      scene: {},
+      post: { composer },
+      projectiles: { warmS3Shapes: () => [shape] },
+    };
+    await warmFirstUseMatchPrograms(game, m, { current: () => true }, G);
+    assert.equal(renderer.compileAsyncCalls.length, 1);
+    assert.equal(renderer.compileAsyncCalls[0].rt, expectedRT);
+  }
+});
+
+test('warmFirstUseMatchPrograms: LazyComposer sceneRT === null allocates 4x4 HalfFloat tempRT and disposes after completion', async () => {
+  const prevRT = { name: 'prevRT' };
+  const deferred = makeDeferred();
+  const renderer = makeRenderer({
+    initialRT: prevRT,
+    initialFace: 1,
+    initialMip: 0,
+    compileAsync() {
+      return deferred.promise;
+    },
+  });
+  const THREE = makeFakeThree();
+  const shape = { name: 'shape' };
+  const m = { attract: false };
+  const game = {
+    match: m,
+    mobile: { touch: false },
+    R: {
+      composer: { readBuffer: null, writeBuffer: null, renderTarget1: null },
+      q: { msaa: 4 },
+    },
+  };
+  const G = {
+    renderer,
+    camera: {},
+    scene: {},
+    projectiles: { warmS3Shapes: () => [shape] },
+  };
+
+  const pending = warmFirstUseMatchPrograms(game, m, { current: () => true }, G, THREE);
+
+  assert.equal(THREE.created.length, 1);
+  const tempRT = THREE.created[0];
+  assert.equal(tempRT.width, 4);
+  assert.equal(tempRT.height, 4);
+  assert.deepEqual(tempRT.opts, {
+    type: THREE.HalfFloatType,
+    format: THREE.RGBAFormat,
+    samples: 4,
+    depthBuffer: true,
+  });
+  assert.equal(renderer.compileAsyncCalls[0].rt, tempRT);
+  assert.equal(tempRT.disposeCount, 0, 'tempRT must stay alive while compileAsync is pending');
+  assert.equal(renderer.getRenderTarget(), prevRT, 'prevRT must be restored synchronously in finally');
+
+  deferred.resolve('ok');
+  await pending;
+  assert.equal(tempRT.disposeCount, 1, 'tempRT must be disposed once after all compileAsync settle');
+
+  // Touch device uses samples: 0
+  const touchGame = {
+    match: m,
+    mobile: { touch: true },
+    R: { composer: {}, q: { msaa: 4 } },
+  };
+  const renderer2 = makeRenderer();
+  await warmFirstUseMatchPrograms(
+    touchGame,
+    m,
+    { current: () => true },
+    { renderer: renderer2, camera: {}, scene: {}, projectiles: { warmS3Shapes: () => [shape] } },
+    THREE,
+  );
+  assert.equal(THREE.created.length, 2);
+  assert.equal(THREE.created[1].opts.samples, 0);
+  assert.equal(THREE.created[1].disposeCount, 1);
+});
+
+test('warmFirstUseMatchPrograms: partial reject waits for remaining pending work before disposing tempRT', async () => {
+  const d1 = makeDeferred();
+  const d2 = makeDeferred();
+  let callIndex = 0;
+  const renderer = makeRenderer({
+    compileAsync() {
+      return callIndex++ === 0 ? d1.promise : d2.promise;
+    },
+  });
+  const THREE = makeFakeThree();
+  const m = { attract: false };
+  const game = { match: m, R: { composer: {} } };
+  const G = {
+    renderer,
+    camera: {},
+    scene: {},
+    projectiles: { warmS3Shapes: () => [{ name: 's1' }, { name: 's2' }] },
+  };
+
+  const pending = warmFirstUseMatchPrograms(game, m, { current: () => true }, G, THREE);
+  const tempRT = THREE.created[0];
+  assert.equal(tempRT.disposeCount, 0);
+
+  const boom = new Error('compile failed');
+  d1.reject(boom);
+
+  // Flush microtasks while d2 is still pending
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(tempRT.disposeCount, 0, 'tempRT must NOT be disposed early while d2 is still pending');
+
+  d2.resolve('done');
+  await assert.rejects(pending, (err) => err === boom);
+  assert.equal(tempRT.disposeCount, 1, 'tempRT must be disposed once allSettled finishes');
+});
+
+test('warmFirstUseMatchPrograms: synchronous throw disposes tempRT and restores dryMesh.visible and prevRT', () => {
+  const prevRT = { name: 'prevRT' };
+  const paintRT = { name: 'paintRT' };
+  const dryMesh = { visible: false };
+  const syncErr = new Error('sync boom');
+  const renderer = makeRenderer({
+    initialRT: prevRT,
+    initialFace: 4,
+    initialMip: 3,
+    compileAsync(obj) {
+      if (obj.name === 'badShape') throw syncErr;
+      return Promise.resolve();
+    },
+  });
+  const THREE = makeFakeThree();
+  const m = { attract: false };
+  const game = { match: m, R: { composer: {} } };
+  const G = {
+    renderer,
+    camera: {},
+    scene: {},
+    paint: { rt: paintRT, scene: { name: 'paintScene' }, cam: {}, dryMesh },
+    projectiles: { warmS3Shapes: () => [{ name: 'badShape' }] },
+  };
+
+  assert.throws(() => warmFirstUseMatchPrograms(game, m, { current: () => true }, G, THREE), (e) => e === syncErr);
+  assert.equal(THREE.created.length, 1);
+  assert.equal(THREE.created[0].disposeCount, 1, 'tempRT must be disposed on synchronous throw');
+  assert.equal(dryMesh.visible, false, 'dryMesh.visible must be restored on synchronous throw');
+  assert.equal(renderer.getRenderTarget(), prevRT);
+  assert.equal(renderer.getActiveCubeFace(), 4);
+  assert.equal(renderer.getActiveMipmapLevel(), 3);
+});
+
+test('warmFirstUseMatchPrograms: falsy _beamMesh() does not pollute beamPool', async () => {
+  for (const falsyValue of [null, undefined, false]) {
+    const renderer = makeRenderer();
+    const beamPool = [];
+    const m = { attract: false };
+    const game = { match: m, R: { composer: { readBuffer: { name: 'rt' } } } };
+    const G = {
+      renderer,
+      camera: {},
+      scene: {},
+      projectiles: {
+        beamPool,
+        warmS3Shapes: () => [{ name: 'shape' }],
+        _beamMesh: () => falsyValue,
+      },
+    };
+    await warmFirstUseMatchPrograms(game, m, { current: () => true }, G);
+    assert.deepEqual(beamPool, [], `beamPool must not be polluted by ${String(falsyValue)}`);
+    assert.equal(renderer.compileAsyncCalls.length, 1);
+  }
+});
+
+test('warmFirstUseMatchPrograms: no-op on attract, stale flow, wrong match, context-lost, or missing mocks', async () => {
+  const prevRT = { name: 'prevRT' };
+  const m = { attract: false };
+  const makeValidG = (renderer) => ({
+    renderer,
+    camera: {},
+    scene: {},
+    paint: { rt: {}, scene: {}, cam: {}, dryMesh: { visible: false } },
+    projectiles: { warmS3Shapes: () => [{ name: 'shape' }] },
+  });
+
+  // attract
+  {
+    const r = makeRenderer({ initialRT: prevRT });
+    const attractM = { attract: true };
+    await warmFirstUseMatchPrograms({ match: attractM, R: { composer: { readBuffer: {} } } }, attractM, { current: () => true }, makeValidG(r));
+    assert.equal(r.compileAsyncCalls.length, 0);
+    assert.equal(r.setTargetCalls.length, 0);
+    assert.equal(r.getRenderTarget(), prevRT);
+  }
+
+  // stale flow
+  {
+    const r = makeRenderer({ initialRT: prevRT });
+    await warmFirstUseMatchPrograms({ match: m, R: { composer: { readBuffer: {} } } }, m, { current: () => false }, makeValidG(r));
+    assert.equal(r.compileAsyncCalls.length, 0);
+    assert.equal(r.setTargetCalls.length, 0);
+  }
+
+  // game.match !== m
+  {
+    const r = makeRenderer({ initialRT: prevRT });
+    await warmFirstUseMatchPrograms({ match: {}, R: { composer: { readBuffer: {} } } }, m, { current: () => true }, makeValidG(r));
+    assert.equal(r.compileAsyncCalls.length, 0);
+  }
+
+  // null m
+  {
+    const r = makeRenderer({ initialRT: prevRT });
+    await warmFirstUseMatchPrograms({ match: null }, null, { current: () => true }, makeValidG(r));
+    assert.equal(r.compileAsyncCalls.length, 0);
+  }
+
+  // context lost
+  {
+    const r = makeRenderer({ initialRT: prevRT, contextLost: true });
+    await warmFirstUseMatchPrograms({ match: m, R: { composer: { readBuffer: {} } } }, m, { current: () => true }, makeValidG(r));
+    assert.equal(r.compileAsyncCalls.length, 0);
+    assert.equal(r.setTargetCalls.length, 0);
+  }
+
+  // missing renderer / compileAsync / setRenderTarget
+  await warmFirstUseMatchPrograms({ match: m }, m, { current: () => true }, {});
+  await warmFirstUseMatchPrograms({ match: m }, m, { current: () => true }, { renderer: { setRenderTarget() {} } });
+  await warmFirstUseMatchPrograms({ match: m }, m, { current: () => true }, { renderer: { compileAsync() {} } });
+
+  // missing paint / projectiles / composer still restores prevRT cleanly
+  {
+    const r = makeRenderer({ initialRT: prevRT, initialFace: 5, initialMip: 2 });
+    await warmFirstUseMatchPrograms({ match: m }, m, { current: () => true }, { renderer: r });
+    assert.equal(r.compileAsyncCalls.length, 0);
+    assert.equal(r.getRenderTarget(), prevRT);
+    assert.equal(r.getActiveCubeFace(), 5);
+    assert.equal(r.getActiveMipmapLevel(), 2);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 2. warmGtaoNormalVariants
+// ---------------------------------------------------------------------------
+
+test('warmGtaoNormalVariants: collects one representative per attribute signature and restores material and prevRT', () => {
+  const prevRT = { name: 'prevRT' };
+  const normalRT = { name: 'normalRT' };
+  const normalMat = { name: 'normalMat' };
+  const renderer = makeRenderer({ initialRT: prevRT, initialFace: 1, initialMip: 2 });
+
+  const base1 = makeMesh({ name: 'base1' });
+  const base2Dup = makeMesh({ name: 'base2Dup' }); // identical signature to base1
+  const noNormalAttr = makeMesh({ name: 'noNormalAttr', geometry: { attributes: { position: {} } } });
+  const recvShadow = makeMesh({ name: 'recvShadow', receiveShadow: true });
+  const instanced = makeMesh({ name: 'instanced', isInstancedMesh: true });
+  const instancedColor = makeMesh({ name: 'instancedColor', isInstancedMesh: true, instanceColor: {} });
+  const instancingMorph = makeMesh({ name: 'instancingMorph', isInstancedMesh: true, morphTexture: {} });
+  const morphInfluences = makeMesh({ name: 'morphInfluences', morphTargetInfluences: [0.25] });
+  const skinned = makeMesh({ name: 'skinned', isSkinnedMesh: true });
+  const batchedNoColor = makeMesh({ name: 'batchedNoColor', isBatchedMesh: true, _colorsTexture: null });
+  const batchedWithColor = makeMesh({ name: 'batchedWithColor', isBatchedMesh: true, _colorsTexture: {} });
+  const morphAttrA = makeMesh({
+    name: 'morphAttrA',
+    geometry: {
+      attributes: { position: {}, normal: {} },
+      morphAttributes: { position: [{}], normal: [], color: [] },
+    },
+  });
+  const morphAttrB = makeMesh({
+    name: 'morphAttrB',
+    geometry: {
+      attributes: { position: {}, normal: {} },
+      morphAttributes: { position: [{}], normal: [{}], color: [{}] },
+    },
+  });
+  // Ignored nodes
+  const alreadyNormal = makeMesh({ name: 'alreadyNormal', material: normalMat });
+  const noGeom = makeMesh({ name: 'noGeom', geometry: null });
+  const noMat = makeMesh({ name: 'noMat', material: null });
+  const nonMesh = { isMesh: false, name: 'group', geometry: { attributes: { position: {} } }, material: {} };
+
+  const allNodes = [
+    base1,
+    base2Dup,
+    noNormalAttr,
+    recvShadow,
+    instanced,
+    instancedColor,
+    instancingMorph,
+    morphInfluences,
+    skinned,
+    batchedNoColor,
+    batchedWithColor,
+    morphAttrA,
+    morphAttrB,
+    alreadyNormal,
+    noGeom,
+    noMat,
+    nonMesh,
+  ];
+  const origMaterials = new Map(allNodes.map((n) => [n, n.material]));
+
+  const m = { attract: false };
+  const game = { match: m, R: { gtao: { enabled: true, normalMaterial: normalMat, normalRenderTarget: normalRT } } };
+  const G = { renderer, camera: { name: 'cam' }, scene: makeScene(allNodes) };
+
+  warmGtaoNormalVariants(game, m, { current: () => true }, G);
+
+  const expectedReps = [
+    base1,
+    noNormalAttr,
+    recvShadow,
+    instanced,
+    instancedColor,
+    instancingMorph,
+    morphInfluences,
+    skinned,
+    batchedNoColor,
+    batchedWithColor,
+    morphAttrA,
+    morphAttrB,
+  ];
+  assert.deepEqual(
+    renderer.compileCalls.map((c) => c.obj),
+    expectedReps,
+    'must compile exactly one representative per distinct attribute signature',
+  );
+  for (const call of renderer.compileCalls) {
+    assert.equal(call.rt, normalRT);
+    assert.equal(call.material, normalMat);
+    assert.equal(call.cam, G.camera);
+    assert.equal(call.scene, G.scene);
+  }
+  for (const n of allNodes) {
+    assert.equal(n.material, origMaterials.get(n), `material must be restored for ${n.name}`);
+  }
+  assert.equal(renderer.getRenderTarget(), prevRT);
+  assert.equal(renderer.getActiveCubeFace(), 1);
+  assert.equal(renderer.getActiveMipmapLevel(), 2);
+});
+
+test('warmGtaoNormalVariants: detaches children during compile so child meshes are not miscompiled on normalRT, then restores them', () => {
+  const normalRT = { name: 'normalRT' };
+  const normalMat = { name: 'normalMat' };
+  const childA = makeMesh({ name: 'childA', isSkinnedMesh: true });
+  const childB = makeMesh({ name: 'childB', receiveShadow: true });
+  const parent = makeMesh({ name: 'parent', children: [childA, childB] });
+
+  const traversedDuringCompile = new Map();
+  const renderer = makeRenderer({
+    compile(obj) {
+      const seen = [];
+      obj.traverse((node) => seen.push(node));
+      traversedDuringCompile.set(obj, seen);
+    },
+  });
+
+  const m = { attract: false };
+  const game = { match: m, R: { gtao: { enabled: true, normalMaterial: normalMat, normalRenderTarget: normalRT } } };
+  const G = { renderer, camera: {}, scene: makeScene([parent]) };
+
+  warmGtaoNormalVariants(game, m, { current: () => true }, G);
+
+  assert.deepEqual(
+    traversedDuringCompile.get(parent),
+    [parent],
+    'compiling parent must not traverse child meshes',
+  );
+  assert.deepEqual(parent.children, [childA, childB], 'parent.children must be restored in original order');
+  assert.equal(childA.material.name, 'origMat');
+  assert.equal(childB.material.name, 'origMat');
+});
+
+test('warmGtaoNormalVariants: isolates per-mesh exceptions, restores material and children, and supports function warn shorthand', () => {
+  const prevRT = { name: 'prevRT' };
+  const normalRT = { name: 'normalRT' };
+  const normalMat = { name: 'normalMat' };
+
+  const childOfBad1 = makeMesh({ name: 'childOfBad1' });
+  const badCompileMesh = makeMesh({
+    name: 'badCompileMesh',
+    children: [childOfBad1],
+  });
+
+  const childOfBad2 = makeMesh({ name: 'childOfBad2' });
+  const origMat2 = { name: 'origMat2' };
+  let mat2Storage = origMat2;
+  const badSetterMesh = makeMesh({
+    name: 'badSetterMesh',
+    receiveShadow: true,
+    children: [childOfBad2],
+  });
+  Object.defineProperty(badSetterMesh, 'material', {
+    get() {
+      return mat2Storage;
+    },
+    set(v) {
+      if (v === normalMat) throw new Error('readonly material');
+      mat2Storage = v;
+    },
+    enumerable: true,
+    configurable: true,
+  });
+
+  const childOfGetterOnly = makeMesh({ name: 'childOfGetterOnly' });
+  const getterOnlyMat = { name: 'getterOnlyMat' };
+  const getterOnlyMesh = makeMesh({
+    name: 'getterOnlyMesh',
+    isInstancedMesh: true,
+    children: [childOfGetterOnly],
+  });
+  Object.defineProperty(getterOnlyMesh, 'material', {
+    get() {
+      return getterOnlyMat;
+    },
+    enumerable: true,
+    configurable: true,
+  });
+
+  const goodMesh = makeMesh({ name: 'goodMesh', isSkinnedMesh: true });
+  const compileErr = new Error('shader compile error');
+
+  const renderer = makeRenderer({
+    initialRT: prevRT,
+    initialFace: 2,
+    initialMip: 1,
+    compile(obj) {
+      if (obj === badCompileMesh) throw compileErr;
+    },
+  });
+
+  const warnings = [];
+  const warn = (...args) => warnings.push(args);
+
+  const m = { attract: false };
+  const game = { match: m, R: { gtao: { enabled: true, normalMaterial: normalMat, normalRenderTarget: normalRT } } };
+  const G = { renderer, camera: {}, scene: makeScene([badCompileMesh, badSetterMesh, getterOnlyMesh, goodMesh]) };
+
+  // Test function shorthand for opts
+  warmGtaoNormalVariants(game, m, { current: () => true }, G, warn);
+
+  assert.equal(warnings.length, 3);
+  assert.equal(warnings[0][0], '[inkwave] GTAO variant warm');
+  assert.equal(warnings[0][1], compileErr);
+  assert.equal(warnings[1][0], '[inkwave] GTAO variant warm');
+  assert.match(warnings[1][1].message, /readonly material/);
+  assert.equal(warnings[2][0], '[inkwave] GTAO variant warm');
+  assert.equal(warnings[2][1] instanceof TypeError, true);
+
+  assert.equal(renderer.compileCalls.some((c) => c.obj === goodMesh), true, 'must continue to remaining representatives');
+  assert.equal(badCompileMesh.material.name, 'origMat');
+  assert.deepEqual(badCompileMesh.children, [childOfBad1]);
+  assert.equal(badSetterMesh.material, origMat2);
+  assert.deepEqual(badSetterMesh.children, [childOfBad2]);
+  assert.equal(getterOnlyMesh.material, getterOnlyMat);
+  assert.deepEqual(getterOnlyMesh.children, [childOfGetterOnly]);
+  assert.equal(goodMesh.material.name, 'origMat');
+  assert.equal(renderer.getRenderTarget(), prevRT);
+  assert.equal(renderer.getActiveCubeFace(), 2);
+  assert.equal(renderer.getActiveMipmapLevel(), 1);
+});
+
+test('warmGtaoNormalVariants: guards gtao.enabled === false, missing camera/geometry, attract, stale, and context-lost', () => {
+  const normalRT = { name: 'normalRT' };
+  const normalMat = { name: 'normalMat' };
+  const m = { attract: false };
+  const mesh = makeMesh();
+
+  // gtao.enabled === false
+  {
+    const r = makeRenderer();
+    warmGtaoNormalVariants(
+      { match: m, R: { gtao: { enabled: false, normalMaterial: normalMat, normalRenderTarget: normalRT } } },
+      m,
+      { current: () => true },
+      { renderer: r, camera: {}, scene: makeScene([mesh]) },
+    );
+    assert.equal(r.compileCalls.length, 0);
+    assert.equal(r.setTargetCalls.length, 0);
+  }
+
+  // !G.camera
+  {
+    const r = makeRenderer();
+    warmGtaoNormalVariants(
+      { match: m, R: { gtao: { enabled: true, normalMaterial: normalMat, normalRenderTarget: normalRT } } },
+      m,
+      { current: () => true },
+      { renderer: r, camera: null, scene: makeScene([mesh]) },
+    );
+    assert.equal(r.compileCalls.length, 0);
+  }
+
+  // !o.geometry only
+  {
+    const prevRT = { name: 'prevRT' };
+    const r = makeRenderer({ initialRT: prevRT });
+    const geomless = makeMesh({ geometry: null });
+    warmGtaoNormalVariants(
+      { match: m, R: { gtao: { enabled: true, normalMaterial: normalMat, normalRenderTarget: normalRT } } },
+      m,
+      { current: () => true },
+      { renderer: r, camera: {}, scene: makeScene([geomless]) },
+    );
+    assert.equal(r.compileCalls.length, 0);
+    assert.equal(r.getRenderTarget(), prevRT);
+  }
+
+  // attract / stale / context-lost
+  for (const [gameOverride, matchOverride, flowOverride, lost] of [
+    [{}, { attract: true }, { current: () => true }, false],
+    [{ match: {} }, m, { current: () => true }, false],
+    [{}, m, { current: () => false }, false],
+    [{}, m, { current: () => true }, true],
+  ]) {
+    const r = makeRenderer({ contextLost: lost });
+    const game = {
+      match: matchOverride,
+      R: { gtao: { enabled: true, normalMaterial: normalMat, normalRenderTarget: normalRT } },
+      ...gameOverride,
+    };
+    warmGtaoNormalVariants(game, matchOverride, flowOverride, { renderer: r, camera: {}, scene: makeScene([mesh]) });
+    assert.equal(r.compileCalls.length, 0);
+    assert.equal(r.setTargetCalls.length, 0);
+  }
+});
+
+test('warmGtaoNormalVariants: stops on time budget, mid-loop context loss, or stale flow and restores prevRT', () => {
+  const prevRT = { name: 'prevRT' };
+  const normalRT = { name: 'normalRT' };
+  const normalMat = { name: 'normalMat' };
+  const m = { attract: false };
+
+  const makeThreeMeshes = () => [
+    makeMesh({ name: 'm1' }),
+    makeMesh({ name: 'm2', receiveShadow: true }),
+    makeMesh({ name: 'm3', isSkinnedMesh: true }),
+  ];
+
+  // Time budget cutoff
+  {
+    let t = 100;
+    const r = makeRenderer({
+      initialRT: prevRT,
+      compile() {
+        t += 60;
+      },
+    });
+    const game = { match: m, R: { gtao: { enabled: true, normalMaterial: normalMat, normalRenderTarget: normalRT } } };
+    warmGtaoNormalVariants(
+      game,
+      m,
+      { current: () => true },
+      { renderer: r, camera: {}, scene: makeScene(makeThreeMeshes()) },
+      { budgetMs: 50, now: () => t },
+    );
+    assert.equal(r.compileCalls.length, 1);
+    assert.equal(r.getRenderTarget(), prevRT);
+  }
+
+  // Mid-loop context loss
+  {
+    const r = makeRenderer({
+      initialRT: prevRT,
+      compile() {
+        r.setContextLost(true);
+      },
+    });
+    const game = { match: m, R: { gtao: { enabled: true, normalMaterial: normalMat, normalRenderTarget: normalRT } } };
+    warmGtaoNormalVariants(
+      game,
+      m,
+      { current: () => true },
+      { renderer: r, camera: {}, scene: makeScene(makeThreeMeshes()) },
+    );
+    assert.equal(r.compileCalls.length, 1);
+    assert.equal(r.getRenderTarget(), prevRT);
+  }
+
+  // Mid-loop stale flow
+  {
+    let active = true;
+    const r = makeRenderer({
+      initialRT: prevRT,
+      compile() {
+        active = false;
+      },
+    });
+    const game = { match: m, R: { gtao: { enabled: true, normalMaterial: normalMat, normalRenderTarget: normalRT } } };
+    warmGtaoNormalVariants(
+      game,
+      m,
+      { current: () => active },
+      { renderer: r, camera: {}, scene: makeScene(makeThreeMeshes()) },
+    );
+    assert.equal(r.compileCalls.length, 1);
+    assert.equal(r.getRenderTarget(), prevRT);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 3. warmProgramLinks
+// ---------------------------------------------------------------------------
+
+test('warmProgramLinks: warms ready programs, skips isReady() === false and invalid entries, returns done', () => {
+  const calls = [];
+  const programs = [
+    { isReady: () => true, getUniforms: () => calls.push('p0') },
+    { isReady: () => false, getUniforms: () => calls.push('p1-should-skip') },
+    { getUniforms: () => calls.push('p2-no-isReady') },
+    null,
+    {},
+    { isReady: () => true, getUniforms: () => calls.push('p5') },
+  ];
+  const renderer = makeRenderer({ programs });
+
+  const result = warmProgramLinks(renderer);
+  assert.deepEqual(result, { warmed: 3, skipped: 3, stoppedReason: 'done' });
+  assert.deepEqual(calls, ['p0', 'p2-no-isReady', 'p5']);
+});
+
+test('warmProgramLinks: stops on budget exhaustion with exact warmed/skipped counts', () => {
+  let t = 1000;
+  const calls = [];
+  const programs = [
+    { isReady: () => false, getUniforms: () => calls.push('skip') },
+    { isReady: () => true, getUniforms: () => { calls.push('p1'); t += 30; } },
+    { isReady: () => true, getUniforms: () => { calls.push('p2'); t += 30; } },
+    { isReady: () => true, getUniforms: () => calls.push('p3-after-budget') },
+    { isReady: () => true, getUniforms: () => calls.push('p4-after-budget') },
+  ];
+  const renderer = makeRenderer({ programs });
+
+  const result = warmProgramLinks(renderer, { budgetMs: 50, now: () => t });
+  assert.deepEqual(result, { warmed: 2, skipped: 3, stoppedReason: 'budget' });
+  assert.deepEqual(calls, ['p1', 'p2']);
+});
+
+test('warmProgramLinks: stops on context-lost (initial and mid-loop)', () => {
+  // Already lost
+  {
+    let called = 0;
+    const programs = [
+      { isReady: () => true, getUniforms: () => called++ },
+      { isReady: () => true, getUniforms: () => called++ },
+    ];
+    const renderer = makeRenderer({ programs, contextLost: true });
+    assert.deepEqual(warmProgramLinks(renderer), { warmed: 0, skipped: 2, stoppedReason: 'context-lost' });
+    assert.equal(called, 0);
+  }
+
+  // Lost mid-loop
+  {
+    const calls = [];
+    const renderer = makeRenderer({
+      programs: [
+        { isReady: () => true, getUniforms: () => { calls.push('p0'); renderer.setContextLost(true); } },
+        { isReady: () => true, getUniforms: () => calls.push('p1') },
+        { isReady: () => true, getUniforms: () => calls.push('p2') },
+      ],
+    });
+    assert.deepEqual(warmProgramLinks(renderer), { warmed: 1, skipped: 2, stoppedReason: 'context-lost' });
+    assert.deepEqual(calls, ['p0']);
+  }
+});
+
+test('warmProgramLinks: stops on stale flow (initial and mid-loop)', () => {
+  // Initially stale
+  {
+    let called = 0;
+    const renderer = makeRenderer({
+      programs: [
+        { isReady: () => true, getUniforms: () => called++ },
+        { isReady: () => true, getUniforms: () => called++ },
+      ],
+    });
+    assert.deepEqual(
+      warmProgramLinks(renderer, { isCurrent: () => false }),
+      { warmed: 0, skipped: 2, stoppedReason: 'stale' },
+    );
+    assert.equal(called, 0);
+  }
+
+  // Stale mid-loop
+  {
+    let current = true;
+    const calls = [];
+    const renderer = makeRenderer({
+      programs: [
+        { isReady: () => true, getUniforms: () => { calls.push('p0'); current = false; } },
+        { isReady: () => true, getUniforms: () => calls.push('p1') },
+        { isReady: () => true, getUniforms: () => calls.push('p2') },
+      ],
+    });
+    assert.deepEqual(
+      warmProgramLinks(renderer, { isCurrent: () => current }),
+      { warmed: 1, skipped: 2, stoppedReason: 'stale' },
+    );
+    assert.deepEqual(calls, ['p0']);
+  }
+});
+
+test('warmProgramLinks: returns unavailable when info.programs is missing or not an array', () => {
+  for (const renderer of [null, undefined, {}, { info: null }, { info: {} }, { info: { programs: null } }, { info: { programs: {} } }]) {
+    assert.deepEqual(warmProgramLinks(renderer), { warmed: 0, skipped: 0, stoppedReason: 'unavailable' });
+  }
+});
+
+test('warmProgramLinks: isolates individual getUniforms() exceptions and continues warming', () => {
+  const err = new Error('link failed');
+  const calls = [];
+  const warnings = [];
+  const renderer = makeRenderer({
+    programs: [
+      { isReady: () => true, getUniforms: () => calls.push('p0') },
+      { isReady: () => true, getUniforms: () => { throw err; } },
+      { isReady: () => true, getUniforms: () => calls.push('p2') },
+    ],
+  });
+
+  const result = warmProgramLinks(renderer, { warn: (...args) => warnings.push(args) });
+  assert.deepEqual(result, { warmed: 2, skipped: 1, stoppedReason: 'done' });
+  assert.deepEqual(calls, ['p0', 'p2']);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0][0], '[inkwave] program link warm');
+  assert.equal(warnings[0][1], err);
+});

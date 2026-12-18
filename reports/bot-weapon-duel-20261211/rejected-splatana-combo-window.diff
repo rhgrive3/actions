@@ -1,0 +1,165 @@
+diff --git a/patches/splatoon3/runtime/bot-ai-splatana.mjs b/patches/splatoon3/runtime/bot-ai-splatana.mjs
+index bcbbe44..5cd51d1 100644
+--- a/patches/splatoon3/runtime/bot-ai-splatana.mjs
++++ b/patches/splatoon3/runtime/bot-ai-splatana.mjs
+@@ -260,6 +260,39 @@ function nextRandSigned(st) {
+   return nextRand01(st) * 2 - 1;
+ }
+ 
++// Combo follow-up window bookkeeping (stable regression ID: DUEL-20261211-SPLATANA-COMBO).
++// The 80+40 cross-slash window used to be a countdown that only ticked inside
++// applySplatanaCombat. In retreat/refill modes neither the combat nor the turf routine runs,
++// so the window froze open and a later fight began with weak horizontal follow-ups instead of a
++// charged slash. It could also be opened by a full-charge paint wave fired at no one.
++// 1v1 depot vs Splattershot, d124d8f, 8 seeds x 2 sides: 24 engagements began in combo_followup
++// more than 1.15 s after the last full release (19 lost); see
++// reports/inkwave-bot-weapon-duel-20261211.md. The window now runs on the Bot's own clock
++// (brain.t, advanced every update in bots.js) and opens only for a charge released while the
++// combat routine had a visible target in range.
++function comboClock(brain) {
++  return Number.isFinite(brain?.t) ? brain.t : null;
++}
++
++function refreshComboWindow(brain, st, safeDt) {
++  if (!(st.comboFollowupT > 0)) return;
++  const now = comboClock(brain);
++  const remaining = now !== null && Number.isFinite(st.comboUntil)
++    ? st.comboUntil - now
++    : st.comboFollowupT - safeDt;
++  st.comboFollowupT = remaining > 0 ? Math.min(remaining, st.comboFollowupT) : 0;
++  if (st.comboFollowupT <= 0) st.comboSlashesLeft = 0;
++}
++
++/** True while a Decavitator/Splatana combo follow-up window is genuinely open (clock-based). */
++export function splatanaComboActive(brain) {
++  const st = brain?._splatanaAI;
++  if (!st || !(st.comboFollowupT > 0)) return false;
++  const now = comboClock(brain);
++  if (now === null || !Number.isFinite(st.comboUntil)) return true;
++  return st.comboUntil > now;
++}
++
+ function initRuntimeFields(st, actorId) {
+   const seed = (Math.imul((actorId | 0) + 1, 2654435761) ^ 0x9e3779b9) >>> 0;
+   st.rng = seed || 0x13579bdf;
+@@ -286,6 +319,8 @@ function initRuntimeFields(st, actorId) {
+ function resetSplatanaTransientState(st) {
+   st.plan = 'idle';
+   st.comboFollowupT = 0;
++  st.comboUntil = NaN;
++  st.chargeAtTarget = false;
+   st.comboSlashesLeft = 0;
+   st.chargeHoldT = 0;
+   st.wasCharging = false;
+@@ -489,6 +524,7 @@ export function applySplatanaTurfPaint(brain, G, actor, dt, move, wantMove, base
+   // Reset combat-only timers when in turf paint mode
+   st.comboFollowupT = 0;
+   st.comboSlashesLeft = 0;
++  st.chargeAtTarget = false;
+   st.chargeHoldT = 0;
+   st.inStepBand = false;
+   st.inHorizBand = false;
+@@ -801,20 +837,19 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
+   const effHorizRange = Math.max(profile.horizRange, range * 0.95);
+   const effVertRange = Math.max(profile.vertRange, range * 1.15);
+ 
+-  // Decay follow-up combo window
+-  if (st.comboFollowupT > 0) {
+-    st.comboFollowupT = Math.max(0, st.comboFollowupT - safeDt);
+-    if (st.comboFollowupT <= 0) st.comboSlashesLeft = 0;
+-  }
++  // Follow-up combo window (clock-based, see refreshComboWindow)
++  refreshComboWindow(brain, st, safeDt);
+   if (st.torpedoPushT > 0) {
+     st.torpedoPushT = Math.max(0, st.torpedoPushT - safeDt);
+   }
+ 
+   // Detect release transitions to drive natural combo flow & refresh per-swing human jitter
+   if (st.wasCharging && !wr.charging) {
+-    if (st.lastCharge >= FULL_CHARGE - 0.05) {
+-      // Full-charge vertical/charged slash released -> open cross-slash follow-up window!
++    if (st.lastCharge >= FULL_CHARGE - 0.05 && st.chargeAtTarget) {
++      // Full-charge vertical/charged slash released at the target -> open cross-slash follow-up window!
+       st.comboFollowupT = profile.comboWindow;
++      const now = comboClock(brain);
++      st.comboUntil = now !== null ? now + profile.comboWindow : NaN;
+       st.comboSlashesLeft = profile.comboMaxSlashes;
+       st.chargeHoldT = 0;
+     } else if (st.plan === 'combo_followup' && st.comboSlashesLeft > 0) {
+@@ -829,6 +864,8 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
+ 
+   const cs = wr.catalogState;
+   const canFight = Boolean(enemyVisible && (brain.react || 0) <= 0.08 && inkFrac > 0.04 && dist <= effVertRange * 1.06);
++  // A charge only counts as aimed at the target while this routine is fighting a visible target.
++  st.chargeAtTarget = Boolean(wr.charging) && canFight;
+   const isCommittedCharge = Boolean(
+     wr.charging &&
+     curCharge >= 0.35 &&
+diff --git a/patches/splatoon3/runtime/bot-weak-weapon-combat.mjs b/patches/splatoon3/runtime/bot-weak-weapon-combat.mjs
+index ddc4759..2bbac69 100644
+--- a/patches/splatoon3/runtime/bot-weak-weapon-combat.mjs
++++ b/patches/splatoon3/runtime/bot-weak-weapon-combat.mjs
+@@ -10,7 +10,7 @@ import { applyChargerCombat, chargerAnchorHoldWanted } from './bot-ai-charger.mj
+ import { applyBlasterCombat } from './bot-ai-blaster.mjs';
+ import { applyRollerCombat } from './bot-ai-roller.mjs';
+ import { applyStringerCombat } from './bot-ai-stringer.mjs';
+-import { applySplatanaCombat } from './bot-ai-splatana.mjs';
++import { applySplatanaCombat, splatanaComboActive } from './bot-ai-splatana.mjs';
+ import { applyBrushCombat } from './bot-ai-brush.mjs';
+ import { applySplatlingCombat } from './bot-ai-splatling.mjs';
+ import { applyBrellaCombat } from './bot-ai-brella.mjs';
+@@ -109,7 +109,8 @@ export function shouldAllowCommonRetreat(brain, actor) {
+   if ((brain._brellaCombatState?.combatFollowT || 0) > 0) return false;
+ 
+   // W5 Splatana Decavitator combo follow-up protection
+-  if (wId === 's3-saber-heavy' && (brain._splatanaAI?.comboFollowupT || 0) > 0) return false;
++  // Clock-based (DUEL-20261211-SPLATANA-COMBO): a stale, frozen window must not block retreat.
++  if (wId === 's3-saber-heavy' && splatanaComboActive(brain)) return false;
+ 
+   // Latest perception tick confirmed LOS (seeTimer > 1) -> safe to check lethal finish range
+   if (hasLosDist) {
+diff --git a/patches/splatoon3/tests/bot-ai-splatana.test.mjs b/patches/splatoon3/tests/bot-ai-splatana.test.mjs
+index 197d21e..f95606f 100644
+--- a/patches/splatoon3/tests/bot-ai-splatana.test.mjs
++++ b/patches/splatoon3/tests/bot-ai-splatana.test.mjs
+@@ -813,3 +813,40 @@ test('m5-leak: #2092 turf falling-edge holdKid block is heavy-only (no leak to l
+   const heavyCtx = runChargingReleaseTick('s3-saber-heavy', 'WeaponSaberHeavy');
+   assert.equal(heavyCtx.holdKid, true, 'heavy splatana keeps #2092 falling-edge holdKid');
+ });
++
++// DUEL-20261211-SPLATANA-COMBO (bot-ai-splatana.mjs refreshComboWindow): the 80+40 follow-up
++// window froze while neither combat nor turf painting ran (retreat/refill), and a full-charge
++// release with no visible target opened it. Both fail on main 7a502bf.
++test('Decavitator combo follow-up window runs on the Bot clock and opens only for a slash at the target', async () => {
++  const { splatanaComboActive } = await import('../runtime/bot-ai-splatana.mjs');
++  const release = (brain, heavy, ctxOverrides) => {
++    heavy.weaponRunner.charging = true;
++    heavy.weaponRunner.charge = 1.0;
++    applySplatanaCombat(brain, {}, heavy, 1 / 60, makeMove(0, 1), makeCombatCtx({ dist: 9, dx: 0, dz: 9, range: 15.0, ...ctxOverrides }));
++    heavy.weaponRunner.charging = false;
++    heavy.weaponRunner.charge = 0;
++  };
++  // 1. Released at a visible target: window opens (control: same as before).
++  const heavy = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy');
++  const brain = { t: 10, react: 0, strafeS: 0.4, seeTimer: 1.2 };
++  release(brain, heavy);
++  brain.t += 1 / 60;
++  applySplatanaCombat(brain, {}, heavy, 1 / 60, makeMove(0, 1), makeCombatCtx({ dist: 9, dx: 0, dz: 9, range: 15.0 }));
++  assert.equal(brain._splatanaAI.plan, 'combo_followup');
++  assert.equal(splatanaComboActive(brain), true);
++  // 2. Two seconds pass in modes that do not call the combat routine (retreat/refill):
++  //    the window is over, so neither the plan nor the retreat gate may treat it as open.
++  brain.t += 2.0;
++  assert.equal(splatanaComboActive(brain), false, 'window closed on the Bot clock');
++  heavy.weaponRunner.cooldown = 0;
++  applySplatanaCombat(brain, {}, heavy, 1 / 60, makeMove(0, 1), makeCombatCtx({ dist: 9, dx: 0, dz: 9, range: 15.0 }));
++  assert.equal(brain._splatanaAI.plan, 'charge_slash', 'main 7a502bf resumed the frozen combo_followup here');
++  // 3. A full charge released while the target is not visible (no one to follow up on).
++  const blind = makeSplatanaActor('s3-saber-heavy', 'WeaponSaberHeavy');
++  const blindBrain = { t: 20, react: 0, strafeS: 0.4, seeTimer: 0.4, lostTimer: 1.0 };
++  release(blindBrain, blind, { enemyVisible: false });
++  blindBrain.t += 1 / 60;
++  blindBrain.seeTimer = 1.2; blindBrain.lostTimer = 0;
++  applySplatanaCombat(blindBrain, {}, blind, 1 / 60, makeMove(0, 1), makeCombatCtx({ dist: 9, dx: 0, dz: 9, range: 15.0 }));
++  assert.notEqual(blindBrain._splatanaAI.plan, 'combo_followup', 'a slash at no visible target does not open the combo');
++});

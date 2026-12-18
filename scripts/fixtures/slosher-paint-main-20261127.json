@@ -1,0 +1,87 @@
+{
+  "runtimeCommit": "dc54bae",
+  "scope": "Slosher silhouette paint receipt after ink-slosh (~2.25 R^2) trim",
+  "cases": {
+    "current": {
+      "paint": {
+        "method": "production CPU scoring grid, cell centres; bounds uncertainty ±half-cell; not cosmetic GPU satellites",
+        "cell": 0.25,
+        "area": 61.0625,
+        "cells": 977,
+        "bounds": {
+          "minX": -3.375,
+          "maxX": 3.875,
+          "minZ": -1.375,
+          "maxZ": 17.375
+        },
+        "centerDensity": 1,
+        "sideDensity": 0.44071429,
+        "densityRegions": "centre |x|<=0.5; sides 0.5<|x|<=3; z from max(0,minPaintZ) to maxPaintZ",
+        "emptyCentreRows": 0,
+        "splatRadius": {
+          "n": 19,
+          "min": 0.15177327822257455,
+          "median": 0.96,
+          "max": 3.942174930230391
+        }
+      },
+      "cellsHash": "00bd422ece4be58bd321a0bae68571cd8a69d760f9cb8bd19f2cba99ac300ddc",
+      "stampsHash": "c512ae644cfa9d0fa26ba78b378042862b0fb50c086eef6981a21d3cc6c35edb",
+      "impactsHash": "395489c5f6ac6b65c5a80e1e18ad3823d409bd9bfd7681db3c085fd6c5b8bbb4"
+    },
+    "legacyScale": {
+      "paint": {
+        "method": "production CPU scoring grid, cell centres; bounds uncertainty ±half-cell; not cosmetic GPU satellites",
+        "cell": 0.25,
+        "area": 12.8125,
+        "cells": 205,
+        "bounds": {
+          "minX": -1.125,
+          "maxX": 1.375,
+          "minZ": -1.375,
+          "maxZ": 14.875
+        },
+        "centerDensity": 0.4125,
+        "sideDensity": 0.04916667,
+        "densityRegions": "centre |x|<=0.5; sides 0.5<|x|<=3; z from max(0,minPaintZ) to maxPaintZ",
+        "emptyCentreRows": 21,
+        "splatRadius": {
+          "n": 19,
+          "min": 0.15177327822257455,
+          "median": 0.3666442822967825,
+          "max": 1.56
+        }
+      },
+      "cellsHash": "f923500ed3dcb922804e4c2dbc3a9e2d66dd390eee09c02f7ece5c060983fa2e",
+      "stampsHash": "e813af9a1858786f19d6ae9214b80971cd6afb2eada085a7de506e3a8d394929",
+      "impactsHash": "395489c5f6ac6b65c5a80e1e18ad3823d409bd9bfd7681db3c085fd6c5b8bbb4"
+    },
+    "legacyDepth": {
+      "paint": {
+        "method": "production CPU scoring grid, cell centres; bounds uncertainty ±half-cell; not cosmetic GPU satellites",
+        "cell": 0.25,
+        "area": 83.375,
+        "cells": 1334,
+        "bounds": {
+          "minX": -3.625,
+          "maxX": 3.875,
+          "minZ": -1.375,
+          "maxZ": 21.375
+        },
+        "centerDensity": 0.99418605,
+        "sideDensity": 0.51511628,
+        "densityRegions": "centre |x|<=0.5; sides 0.5<|x|<=3; z from max(0,minPaintZ) to maxPaintZ",
+        "emptyCentreRows": 0,
+        "splatRadius": {
+          "n": 19,
+          "min": 0.15177327822257455,
+          "median": 0.96,
+          "max": 3.942174930230391
+        }
+      },
+      "cellsHash": "8c757d4e0ceafd4a0f9e8a16b8293f47bdf144cf256808cc2bb26ef7e304744c",
+      "stampsHash": "6e21a25efbdf46312e069921fe86e53c18dc7bcbcd029f1f2f7b8a466563bb28",
+      "impactsHash": "395489c5f6ac6b65c5a80e1e18ad3823d409bd9bfd7681db3c085fd6c5b8bbb4"
+    }
+  }
+}
