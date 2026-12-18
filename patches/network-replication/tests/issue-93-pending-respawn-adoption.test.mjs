@@ -95,15 +95,26 @@ test('#93 keeps Range and non-Turf pending adoption on legacy respawn and leaves
     assert.equal(r.actor.s3.spawnArmor.breakRemaining, null);
   }
 
-  for (const map of ['range', 'cargo']) {
-    const r = await rig({ map, range: map === 'range' });
+  {
+    const r = await rig({ map: 'range', range: true });
     reproducePendingRespawn(r);
     let adoptCalls = 0;
     const adopt = r.nm._adopt;
     r.nm._adopt = function (actor) { adoptCalls++; return adopt.call(this, actor); };
     r.nm.onLeave('departing', false);
-    assert.equal(adoptCalls, 0, `${map} disconnect removes the actor without adoption`);
+    assert.equal(adoptCalls, 0, 'range disconnect removes the actor without adoption');
     assert.deepEqual(r.removed, [r.actor]);
     assert.equal(r.nm.byNid.has(r.actor.nid), false);
+  }
+  {
+    const r = await rig({ map: 'cargo', range: false });
+    reproducePendingRespawn(r);
+    let adoptCalls = 0;
+    const adopt = r.nm._adopt;
+    r.nm._adopt = function (actor) { adoptCalls++; return adopt.call(this, actor); };
+    r.nm.onLeave('departing', false);
+    assert.equal(adoptCalls, 1, 'cargo allows bots and adopts the departing actor');
+    assert.deepEqual(r.removed, []);
+    assert.equal(r.nm.byNid.has(r.actor.nid), true);
   }
 });

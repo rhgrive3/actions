@@ -8,6 +8,7 @@ import { adaptOwnerSfxRecordings } from '../patches/splatoon3/owner-sfx-recordin
 import { adaptChargerReticleSize } from '../patches/splatoon3/charger-reticle-size-adapter.mjs';
 import { adaptCustomMatch } from '../patches/splatoon3/custom-match-adapter.mjs';
 import { adaptSmallTeamModes } from '../patches/splatoon3/small-team-modes-adapter.mjs';
+import { adaptCargoOfflineUnlock } from '../patches/splatoon3/cargo-offline-unlock-adapter.mjs';
 import { adaptBotPaintPitch } from '../patches/splatoon3/bot-paint-pitch-adapter.mjs';
 import { adaptBotTurfPaint, adaptBotFlankEmission } from '../patches/splatoon3/bot-turf-paint-adapter.mjs';
 import { adaptBotWeakWeaponCombat } from '../patches/splatoon3/bot-weak-weapon-combat-adapter.mjs';
@@ -270,6 +271,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.tabletTouchResponsiveness !== false) code = adaptTabletTouchResponsiveness(rel, code, replaceOnce);
   if (options.brushRapidFireUi !== false) code = adaptBrushRapidFireUi(rel, code, replaceOnce);
   if (options.inkCorePerf !== false) code = adaptInkCorePerf(rel, code, replaceOnce);
+  if (options.cargoOfflineUnlock !== false) code = adaptCargoOfflineUnlock(rel, code, replaceOnce);
   code = adaptBobTempleRim(rel, code, replaceOnce);
   if (!frozenShape) {
     code = adaptBobUpperCuff(rel, code, replaceOnce);
