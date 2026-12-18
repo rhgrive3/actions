@@ -196,7 +196,7 @@ test('damage-band height prefilter preserves hits/LOS order and skips distance o
   function run(code,height,radius){
     const hits=[],los=[];let distances=0;const actor={team:0},victims=Array.from({length:61},(_,i)=>({alive:true,team:1,id:i,pos:new THREE.Vector3(i/4-7.5,(i%7-3)*2,1)}));
     const point=new THREE.Vector3(),native=point.distanceTo;point.distanceTo=function(c){distances++;return native.call(this,c);};
-    const f=new Function('specialObjectRadius',code+';return damageBandRadius;')(()=>{});
+    const f=new Function('specialObjectRadius','activeStampActors',code+';return damageBandRadius;')(()=>{},new Set());
     const count=f({api:{G:{actors:victims,projectiles:{applyHit(a,v,n,s){hits.push([v.id,n,s]);}},physics:{los(a,b){los.push(b.toArray());return true;}}}},v6:point},actor,new THREE.Vector3(),[[2,100],[5,40],[20,10]],radius,'test',null,height);
     return {hits,los,count,distances};
   }

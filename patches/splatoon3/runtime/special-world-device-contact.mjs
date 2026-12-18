@@ -207,9 +207,9 @@ export function nativeSpecialWorldDeviceContact({api,system,actor,payload,target
      area(system,actor,target,o.pos,Math.hypot(radius,20),(_d,object)=>inside(object.pos)?37.5:0,true);
     offer(frame,prefix+(active/5),amount);
    }else{
-    from.copy(o.pos);const deviceAge=deviceFrame/FPS,runEnd=1+560/FPS;
-    const moving=Math.max(0,Math.min(deviceAge,runEnd)-Math.max(deviceAge-DT,1));
-    if(moving>0)o.pos.addScaledVector(o.direction,gearCurve(r.ap,.04,.053,.06)*FPS*moving);
+    from.copy(o.pos);const deviceAge=deviceFrame/FPS,runStart=1,runEnd=1+560/FPS;
+    const moveT0=Math.max(deviceAge-DT,runStart),moveT1=Math.min(deviceAge,runEnd);
+    if(moveT1>moveT0){const rampInt=u=>u<=0?0:u<5?u*u/10:u-2.5;o.pos.addScaledVector(o.direction,gearCurve(r.ap,.04,.053,.06)*FPS*(rampInt(moveT1-runStart)-rampInt(moveT0-runStart)));}
     if(frame-previousScreen>=60&&frame/FPS>=recent){
      const intersects=()=>screenContact(o,from,o.pos,target)?40:0;
      const amount=localSpecialTarget(system,actor,target)?intersects():

@@ -89,8 +89,14 @@ test('Reefslider wakes, Vac suction basis and Inkjet ground guard retain every e
       }
       return{rows:h.rows,rng:h.work.rng,word:h.word,ground:h.work.ground};
     });
-    assert.deepEqual(results[1].rows,results[0].rows,`${id} ${hz} ${phase}`);assert.equal(results[1].rng,results[0].rng);assert.equal(results[1].word,results[0].word);
-    if(id==='inkjet'){assert.equal(results[0].ground,hz);assert.equal(results[1].ground,hz/2);}else assert.equal(results[1].ground,results[0].ground);
+    if(id==='reefslider'&&phase==='startup'){
+      assert.equal(results[1].rows.filter(r=>r[0]==='beam').length,2,`${id} ${hz} ${phase} emits 2 rail preview beams`);
+      assert.deepEqual(results[1].rows.filter(r=>r[0]!=='beam'),results[0].rows,`${id} ${hz} ${phase}`);
+    }else assert.deepEqual(results[1].rows,results[0].rows,`${id} ${hz} ${phase}`);
+    assert.equal(results[1].rng,results[0].rng);assert.equal(results[1].word,results[0].word);
+    if(id==='inkjet'){assert.equal(results[0].ground,hz);assert.equal(results[1].ground,hz/2);}
+    else if(id==='reefslider'&&phase==='startup'){assert.equal(results[0].ground,0);assert.equal(results[1].ground,hz);}
+    else assert.equal(results[1].ground,results[0].ground);
   }
 });
 test('Kraken filament sine reuse preserves every ribbon point and timestamp',()=>{

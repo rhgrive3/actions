@@ -9,7 +9,7 @@ function loadout(points,ability){
  throw Error('unrepresentable GP');
 }
 function equip(a,gp,ability){a.s3.loadout=loadout(gp,ability);a.setWeapon(a.weaponId);}
-function throwStorm(f,a){a._startSpecial();assert.equal(a.specialActive.phase,'hold');a.intent.sub=true;updateStormHold(a,DT,f.G);a.intent.sub=false;updateStormHold(a,DT,f.G);assert.equal(a.specialActive.phase,'throw');}
+function throwStorm(f,a){a._startSpecial();assert.equal(a.specialActive.phase,'hold');a.intent.sub=true;updateStormHold(a,DT,f.G);a.intent.sub=false;for(let i=0;i<13;i++)updateStormHold(a,DT,f.G);assert.equal(a.specialActive.phase,'throw');}
 const step=(a,n,input={})=>{for(let i=0;i<n;i++)a.weaponRunner.update(DT,input);};
 
 test('#193: Splat Bomb per-sub Lv2 curve crosses the two-bomb boundary at 35AP, not 34AP',async()=>{

@@ -140,7 +140,7 @@ test('pickup preserves a deployed Ink Vac countershot and Storm object', async (
   f.tick(a); assert.equal(f.inkVacState(a), null);
   const rounds = [...f.G.projectiles.list]; assert.equal(rounds.length, 1, 'native return shot was released');
   activate(f, a, 'storm');
-  a.intent.sub = true; f.tick(a); a.intent.sub = false; f.tick(a);
+  a.intent.sub = true; f.tick(a); a.intent.sub = false; f.tick(a, 13);
   const storm = f.G.projectiles.bombs.find(b => b.owner === a && b.kind === 'storm');
   assert.ok(storm, 'native Storm throw deployed its independent object');
   pickup(f, a);

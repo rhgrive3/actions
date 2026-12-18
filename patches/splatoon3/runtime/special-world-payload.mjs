@@ -8,9 +8,9 @@ const WORLD_KINDS=Object.freeze({
 const LIMITS=Object.freeze({
   screen:{duration:680/60,radius:15,hp:0},
   wave:{duration:390/60,radius:27,hp:480},waveFront:{duration:216/60,radius:27,hp:0},
-  decoy:{duration:318/60,radius:7.2,hp:60},
+  decoy:{duration:366/60,radius:7.2,hp:60},
   marker:{duration:133/60,radius:7.7,hp:0},strike:{duration:51/60,radius:7.7,hp:0},
-  booyahBlast:{duration:80/60,radius:12.6,hp:0},
+  booyahBlast:{duration:120/60,radius:12.6,hp:0},
 });
 const finite=Number.isFinite;
 function optionalRange(event,key,min,max){const value=event[key];return value===undefined||typeof value==='number'&&finite(value)&&value>=min&&value<=max;}

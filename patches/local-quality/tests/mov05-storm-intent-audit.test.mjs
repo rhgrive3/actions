@@ -76,7 +76,7 @@ async function release(useFresh){
   f.G.projectiles.throwStorm=actor=>calls.push(actor===a?'a':'other');
   a.specialActive.subWasDown=true; a.specialActive.subArmed=true;
   a.intent.sub=false;a.intent.fire=true;a.intent.special=true;a.intent.jumpPressed=true;
-  a.update(1/60);b.update(1/60);
+  for(let i=0;i<13;i++)a.update(1/60);b.update(1/60);
   return {calls, phase:a.specialActive?.phase, aForm:a.form,bForm:b.form, prev:[a._prevIntent.fire,a._prevIntent.sub,a._prevIntent.special]};
 }
 test('MOV-05 keeps Storm release and separate actor early-return ownership',async()=>{

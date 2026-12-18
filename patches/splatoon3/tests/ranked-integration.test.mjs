@@ -510,9 +510,9 @@ for (const gear of [false, true]) test('dedicated Rainmaker actor hits retain th
   assert.deepEqual(phases.map(p => [p.raw, p.source, p.cause]), [[60, 'rainmaker', 'Gachihoko_Bullet'], [180, 'rainmaker', 'Gachihoko_BombCore']]);
   for (const phase of phases) assert.ok(Math.abs(phase.armorDebit-phase.raw*(gear?1.1:1))<1e-8, 'Rainmaker source row and Object Shredder apply once to armor');
   assert.equal(before - state.armorHP, (60 + 180) * (gear ? 1.1 : 1)); assert.ok(state.armorHP > 0);
-  // General armor penetration is raw-100, capped at 80, independently of
-  // remaining armor HP: the separate 60 contact is absorbed, 180 penetrates80.
-  assert.deepEqual(phases.map(p => p.bodyDamage), [0, 80]); assert.equal(f.victim.hp, 20);
+  // Intact Nice Ball armor blocks body penetration while armor remains;
+  // both the 60 direct and 180 blast are fully absorbed.
+  assert.deepEqual(phases.map(p => p.bodyDamage), [0, 0]); assert.equal(f.victim.hp, 100);
   assert.equal(f.shooter._s3AllSpecialDamageCause, undefined, 'the ordinary weapon cause is restored');
   f.effects.dispose();
 });
@@ -560,7 +560,7 @@ test('Rainmaker weapon blast reaches native deployed special-device HP through i
 
 async function rainmakerDomeHarness() {
   const f = await rainmakerWallHarness(), owner = f.owner;
-  f.G.projectiles.clear(); owner.pos.set(0, 0, 6);
+  f.G.projectiles.clear(); owner.pos.set(0, 0, 9);
   owner.weapon = { ...owner.weapon, special: 'bubbler', specialCost: 100 }; owner.special = 100;
   owner._startSpecial();
   for (let frame = 0; frame < 60; frame++) { f.G.time += 1 / 60; f.G.projectiles.update(1 / 60); }

@@ -29,7 +29,7 @@ async function rig(layout, {id='slam',extra=.05,barrier=true,angle=0}={}) {
  return {...f,a,pad,R,edge:R+f.PLAYER.radius+.02,paint,hits,impacts,distance,tick,clamps:()=>clamps};
 }
 function throwStorm(h){
- h.a._startSpecial();assert.equal(h.a.specialActive.phase,'hold');h.a.intent.sub=true;h.tick();h.a.intent.sub=false;h.tick();assert.equal(h.a.specialActive.phase,'throw');
+ h.a._startSpecial();assert.equal(h.a.specialActive.phase,'hold');h.a.intent.sub=true;h.tick();h.a.intent.sub=false;for(let i=0;i<13;i++)h.tick();assert.equal(h.a.specialActive.phase,'throw');
 }
 for(const [name,layout] of Object.entries(MAP_LAYOUTS))test(`#582 ${name}: native Slam remains outside spawn through all phases and impact`,async()=>{
  const h=await rig(layout);const victim=h.make('shooter');victim.team=1;victim.pos.copy(h.pad);victim.pos.x+=.2;victim.invuln=0;h.G.actors.push(victim);h.a._startSpecial();let ticks=0;

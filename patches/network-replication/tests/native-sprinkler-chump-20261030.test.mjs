@@ -11,6 +11,17 @@ const source=t=>nativeSprinklerSource(t,{kind:'special',id:'superChump',frames:4
   // independent fixture sequence after that constructor, retaining the same
   // three overlapping native decoys as the Sub/Special regression.
   x.f.setRandomSeed(7);
+  const update=x.f.projectiles.update;
+  let placed=null;
+  x.f.projectiles.update=function(dt){
+   if(x.target.ghost){
+    if(!placed){const decoys=this._s3AllSpecialObjects?.filter(o=>o.owner===x.attacker&&o.kind==='decoy');
+     if(decoys?.length===12){const p2=decoys[2].target,p8=decoys[8].target,p9=decoys[9].target;
+      placed=new x.f.THREE.Vector3(.2*p2.x+.4*p8.x+.4*p9.x,p2.y,.2*p2.z+.4*p8.z+.4*p9.z);}}
+    if(placed)x.target.pos.copy(placed);
+   }
+   return update.call(this,dt);
+  };
  }});
 
 function checkBirths(x){

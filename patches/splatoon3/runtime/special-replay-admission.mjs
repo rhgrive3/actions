@@ -13,7 +13,7 @@ const actions={
  tentaMissiles:'activate target launch impact end',inkjet:'activate shot impact return end',
  booyahBomb:'activate throw deploy active pulse impact destroy expire end',
  ultraStamp:'activate swing jumpSwing swingEnd throw block impact end',
- killerWail:'activate target laser end',zipcaster:'activate zip hookImpact return end',
+ killerWail:'activate target telegraph laserStart laser end',zipcaster:'activate zip hookImpact return end',
  crabTank:'activate shot cannon roll impact end',reefslider:'activate impact end',
  tripleInkstrike:'activate marker deploy active pulse impact destroy expire end',
  superChump:'activate target balloon deploy active impact destroy expire end',

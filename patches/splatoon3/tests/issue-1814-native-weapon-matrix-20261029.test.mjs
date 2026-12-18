@@ -93,7 +93,7 @@ function fireAndContact(f,{name,hz=60,pitch=0,ink=100,gear=false,unit=0,vertical
   const returned=specialTarget?null:system.throwBomb(defender), target=specialTarget||(targetKind==='sprinkler'?system.bombs.at(-1):returned);
   assert.ok(target,`actual deployed ${targetKind} object`);
   if(targetKind==='sprinkler'){target.s3Mode='sprinkling';target.s3DeviceHP=targetHp;}
-  else if(specialTarget){target.hp=targetHp;}
+  else if(specialTarget){target.hp=targetHp;if(targetKind==='superChump')target.phase='active';}
   else{target.phase=targetKind==='torpedo'?'chase':'deployed';target.chasedTarget=targetKind==='torpedo';target.hp=targetHp;}
   target.vel?.set(0,0,0);
   const at=p.pos.clone().addScaledVector(p.vel,DT/2);

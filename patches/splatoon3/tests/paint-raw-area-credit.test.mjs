@@ -75,7 +75,7 @@ test('native projectile and installed Slam callers credit initial body area exac
   if(kind==='shot') f.G.projectiles.inkFlight.paint({owner:a,team:a.team,seed:.37},
    {face:0,point:V(0,0,5),normal:V(0,1,0)}, {radius:1.93,stretch:1.24},V(0,0,1),'shot');
   else a._slamImpact(f.SPECIALS.slam);
-  assert.equal(splats.length,kind==='shot'?1:10,'real native paint caller was exercised');
+  assert.equal(splats.length,kind==='shot'?1:19,'real native paint caller was exercised');
   assert.equal(calls.length,1,'body credit belongs to one caller, not the paint owner wrapper');
   assert.equal(calls[0].method,kind==='shot'?'addTurf':'addTurfNoSpecial');
   const area=splats.reduce((sum,value)=>sum+value,0);assert.ok(area>0);

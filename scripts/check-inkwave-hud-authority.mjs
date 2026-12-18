@@ -198,7 +198,7 @@ export async function checkHudAuthority({ page, evidence, sourceSha = null, cont
     if(!h.sp.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))throw Error('Desktop special gauge is hidden');
     const saved={special:a.special,weapon:a.weaponId},frames=[],negativeControls=[];
     try {
-      for(const [id,held]of [['waveBreaker',true],['tentaMissiles',false]]){
+      for(const [id,held]of [['waveBreaker',true],['tentaMissiles',true],['superChump',false]]){
         const weapon=Object.keys(WEAPONS).find(key=>WEAPONS[key].special===id);
         if(!weapon)throw Error('HUD negative control lacks native '+id+' kit');
         a.setWeapon(weapon);a.special=a.specialCost();a._startSpecial();

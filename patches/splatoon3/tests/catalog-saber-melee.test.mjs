@@ -87,7 +87,7 @@ test('real deployed Splash Wall, Wave Breaker and Super Chump damage routes use 
   spec:f.SUB.splashWall,hp:1150};
  assert.equal(wall.spec.wallWidth,4.2);assert.equal(wall.spec.wallHeight,2.8);
  const wave={id:'waveBreaker',kind:'wave',owner,team:1,pos:new f.THREE.Vector3(2.15,.9,1),hp:480};
- const chump={id:'superChump',kind:'decoy',owner,team:1,pos:new f.THREE.Vector3(-1.95,.9,1),hp:600};
+ const chump={id:'superChump',kind:'decoy',phase:'active',owner,team:1,pos:new f.THREE.Vector3(-1.95,.9,1),hp:600};
  system._s3SubObjects=[wall];system._s3AllSpecialObjects=[wave,chump];
  tick(a,true);tick(a,false,7);
  assert.ok(wall.hp<1150,'wall edge touches slash even though wall centre is outside broad query');

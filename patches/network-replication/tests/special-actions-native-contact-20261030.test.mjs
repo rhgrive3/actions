@@ -13,7 +13,7 @@ const cases={
  inkjet:{frames:30,targetZ:0},
  crabTank:{frames:110,targetZ:1,step:x=>{x.attacker.intent.squid=true;}},
  krakenRoyale:{frames:90,targetZ:1,step:(x,i)=>{x.attacker.intent.jump=i===65;}},
- superChump:{frames:400,targetZ:25,step:x=>{x.attacker.intent.fire=true;},afterStep:x=>{const o=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.kind==='decoy');if(o)x.target.pos.copy(o.target);}},
+ superChump:{frames:400,targetZ:25,step:x=>{x.attacker.intent.fire=true;},afterStep:x=>{const o=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.kind==='decoy'&&o.index===0);if(o)x.target.pos.copy(o.target);}},
  inkVac:{frames:80,targetZ:2,fullActor:true,step:x=>{x.attacker.intent.fire=true;}},
 };
 for(const [id,opts]of Object.entries(cases))test(`${id}: native source actions and object-hit consumer agree`,async t=>{
@@ -59,7 +59,7 @@ for(const [label,step] of [
 
 test('Booyah terrain burst keeps its final source frame without granting early or expired contact',async t=>{
  const x=await specialNativeProducer(t,'booyahBomb',cases.booyahBomb);
- assert.equal(x.claims.length,25,'the native producer retains its independently observed contact span');
+ assert.equal(x.claims.length,75,'the native producer retains its independently observed contact span');
  const early=structuredClone(x.claims[0]),late=structuredClone(x.claims.at(-1));
  early[0]=Math.round((early[0]-1/60)*1000)/1000;early[early.length-2]--;
  early[5].eventSeq+=4000000;
@@ -76,7 +76,7 @@ test('Booyah terrain burst keeps its final source frame without granting early o
  assert.equal(insertedEarly,true);assert.equal(insertedLate,true);
  assert.ok(applied.every(row=>row.event[5]?.eventSeq<4000000),
   'a new sequence cannot move the same blast one source frame early or beyond expiry');
- assert.equal(applied.length,x.claims.length,'every genuine source contact, including frame 80, survives');
+ assert.equal(applied.length,x.claims.length,'every genuine source contact, including frame 120, survives');
  assert.deepEqual(applied.map(row=>row.event[5].eventSeq),x.claims.map(event=>event[5].eventSeq));
 });
 
@@ -92,7 +92,7 @@ test('Booyah body burst preserves its native center and current-tick world clock
   },
  });
  assert.ok(sourceBirth?.pos.y>.3,'the native body collision creates an airborne blast');
- assert.equal(x.claims.length,28);assert.equal(x.claims.at(-1).at(-2)-sourceBirth.tick,80);
+ assert.equal(x.claims.length,78);assert.equal(x.claims.at(-1).at(-2)-sourceBirth.tick,120);
  const frames=[],centers=[],terminals=[],burst=x.f.projectiles.nativeSpecialProjectileBurstContact;
  const area=x.f.projectiles.nativeSubDeviceAreaContact;
  x.f.projectiles.nativeSpecialProjectileBurstContact=function(p,target,at,options){

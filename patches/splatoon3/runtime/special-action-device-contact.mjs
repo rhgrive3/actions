@@ -71,7 +71,7 @@ export function nativeSpecialActionDeviceContact({api,system,actor,payload:p,tar
   // Pair origins are fixed once at native lock, even while the owner moves.
   nativeActor.pos.copy(anchor);const origin=wailSpeakerOrigin(api.THREE,nativeActor,p.index),end=vec(V,p.target);
   if(!end||origin.distanceTo(pos)>.04||Math.abs(end.distanceTo(origin)-1000)>.03)return null;
-  const expectedTick=lock.receipt.tick+p.tick*5;if(Math.abs(receipt.tick-expectedTick)>2)return null;
+  const expectedTick=lock.receipt.tick+20+p.tick*5;if(Math.abs(receipt.tick-expectedTick)>2)return null;
   const named=targetKnownAt(api,lock.payload.targetNid,lock.payload.targetLife),direction=end.clone().sub(origin).normalize();
   let aligned=false;
   if(named&&named.team!==actor.team){
@@ -89,7 +89,8 @@ export function nativeSpecialActionDeviceContact({api,system,actor,payload:p,tar
   // constructor, landing geometry and source frame are still required below.
   const claim=options.payload;
   if(!claim||claim.sourceSpecial!==id||claim.sourceActivation!==p.activation||claim.sourceObject!==p.object||claim.sourceIndex!==p.index||claim.sourceSeed!==p.seed)return null;
-  if(!Number.isSafeInteger(p.index)||p.index<0||p.index>=12||p.object!==p.index+1||p.tick!==1||!nearPose(pos,receipt,1.2)||p.age!==0||Math.abs(p.duration-318/60)>.001)return null;
+  const delayFrames=Number.isSafeInteger(p.index)?(p.index/11)*48:NaN;
+  if(!Number.isSafeInteger(p.index)||p.index<0||p.index>=12||p.object!==p.index+1||p.tick!==1||!nearPose(pos,receipt,1.2)||p.age!==0||Math.abs(p.duration-(318+delayFrames)/60)>.001)return null;
   const plan=sourceRows(options,id,'target').find(r=>r.payload.count===12);if(!plan)return null;
   const origin=vec(V,plan.payload.pos),center=vec(V,plan.payload.target);if(!origin||!center||!nearPose(origin,plan.receipt)||origin.distanceTo(pos.clone().add(new V(0,-1.2,0)))>.05)return null;
   const distance=Math.hypot(center.x-origin.x,center.z-origin.z);if(distance<17.97||distance>35.03||source.ground(center).distanceTo(center)>.03)return null;
@@ -99,7 +100,7 @@ export function nativeSpecialActionDeviceContact({api,system,actor,payload:p,tar
   // Birth is advanced by the world owner on its publication source tick.
   // One adjacent frame covers outer-step boundaries; an old explosion cannot
   // be reused minutes later against a newly arrived local device.
-  if(!Number.isSafeInteger(options.receipt?.tick)||Math.abs(options.receipt.tick-receipt.tick-317)>1)return null;
+  if(!Number.isSafeInteger(options.receipt?.tick)||Math.abs(options.receipt.tick-receipt.tick-(Math.ceil(318+delayFrames)-1))>1)return null;
   const desc=source.description(id,ap);
   return result(actor,area(system,actor,target,at,desc.radius,d=>desc.splashBands.find(([r])=>d<=r)?.[1]||0),'Bomb','special:'+use.seq+':chump:'+p.index);
  }

@@ -47,12 +47,13 @@ test('#1607 real sky/floor rejection and valid wall retry have exact fixed-tick 
       for(let t=0;t<retry;t++)assert.equal(rows[t].moved,0,'failed hook never moves toward empty/near-floor surface');
       if(retry<45){assert.equal(rows[retry].phase,'ready','44F retry remains denied');assert.equal(rows[retry].failed,1,'denied retry is not a new failed hook');}
       else{
-        assert.equal(rows[retry].phase,'hookFlight','45F and later accepts the real near wall');
+        assert.equal(rows[retry].phase,'hookStartup','45F and later accepts the real near wall into 6F hookStartup');
         assert.ok(rows[retry].deltaFuel>2.5,'valid hook spends its separate hook ink');
+        assert.ok(rows.some(r=>r.phase==='hookFlight'),'actual hook flight occurs after 6F hookStartup');
         assert.ok(rows.some(r=>r.phase==='zip'),'actual pull phase occurs');
         const waits=rows.filter(r=>r.phase==='hookWait');assert.ok(waits.length>0,'actual landing wait occurs');
         const last=rows.findIndex((r,t)=>t>retry&&r.phase==='ready');assert.ok(last>retry,'eventual ready state');
-        assert.ok(rows[last].wait>=12/60-1e-8,'existing 12F wait remains separate from failure retry');
+        assert.ok(rows[last].wait>=15/60-1e-8,'existing 15F wait remains separate from failure retry');
       }
     }
   }
@@ -65,7 +66,7 @@ test('holding through a missed hook retries when the recovery expires at each re
     const rows=await trace({f,hz,initial:'miss',retry:45,hold:true});
     assert.equal(rows[0].failed,1);
     assert.equal(rows[44].phase,'ready');
-    assert.equal(rows[45].phase,'hookFlight');
+    assert.equal(rows[45].phase,'hookStartup');
     if(baseline)assert.deepEqual(rows,baseline);else baseline=rows;
   }
 });

@@ -66,8 +66,8 @@ test('#683 actual cloud uses the same growing/fading radius for Player, Boss and
   for(const age of [0,5/60,10/60,29/60,1,7.5])for(const ghost of [false,true]) {
     const {f,p,c,visual,boss}=await storm(age,ghost), {G}=f;
     const actors=[3,4,8,9.5,10.01].map(x=>{const a=f.make();a.team=1;a.pos.set(x,0,0);a.invuln=0;a.hp=100;return a;});G.actors=actors;
-    p._updateClouds(1/60);const r=10*c.group.scale.x;
-    assert.equal(visual[0],r);assert.deepEqual(boss,ghost?[]:[r]);
+    p._updateClouds(1/60);const r=3.4*c.group.scale.x;
+    assert.ok(Math.abs(visual[0]-r)<1e-12,`${visual[0]} != ${r}`);if(ghost)assert.deepEqual(boss,[]);else{assert.equal(boss.length,1);assert.ok(Math.abs(boss[0]-r)<1e-12,`${boss[0]} != ${r}`);}
     actors.forEach(a=>assert.ok(Math.abs(a.hp-(a.pos.x<=r?99.6:100))<1e-9,`age=${age} ghost=${ghost} x=${a.pos.x} radius=${r} hp=${a.hp}`));
   }
 });

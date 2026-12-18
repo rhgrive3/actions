@@ -50,7 +50,8 @@ for (const hz of [30, 60, 120]) {
     tick(a, b);
     assert.equal(a.specialActive?.id, 'tentaMissiles');
     assert.equal(a.stats.specials, 1);
-    assert.equal(a.special, 0);
+    assert.equal(a.special, a.specialCost());
+    assert.equal(a.specialReady(), false);
     assert.equal(a.weaponRunner.aimingSub, false);
     assert.equal(G.projectiles.bombs.length, 0);
     assert.ok(b.bombCd <= 0);

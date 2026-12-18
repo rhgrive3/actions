@@ -146,7 +146,7 @@ test('Zipcaster admits a close solid wall, but cannot hook into empty space beyo
  const block={id:0,solid:true,grate:false,center:new V(0,1.5,2),half:new V(2,2,.1),axes:[new V(1,0,0),new V(0,1,0),new V(0,0,1)],faces:[-1,-1,-1,-1,-1,-1]};
  const level={blocks:[block],faces:[],queryBlocks:(_a,_b,_c,_d,out)=>{out.length=0;out.push(0);return out;}};
  f.G.physics=new f.Physics(level);a.intent.sub=true;a._updateSpecial(DT);
- assert.equal(s.phase,'hookFlight');close(s.zipTarget.z,1.9);assert.ok(s.inkFuel<150-s.inkDrainPerSecond*DT);
+ assert.equal(s.phase,'hookStartup');close(s.zipTarget.z,1.9);assert.ok(s.inkFuel<150-s.inkDrainPerSecond*DT);
 });
 
 test('Line Marker direct player hit terminates instead of rebounding into a second victim',async()=>{

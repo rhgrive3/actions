@@ -54,9 +54,9 @@ test('Inkjet held trigger fires seven shots, sub cannot cancel, squid blocks fir
 
 test('marker and device specials use a sub release, with Triple Inkstrike forbidding squid',async()=>{
  const f=await boot();for(const id of ['tripleInkstrike','waveBreaker','splattercolorScreen']){
-  const a=actor(f,'shooter',id);a._startSpecial();a.intent.fire=true;step(f,a,30);
-  assert.equal((f.G.projectiles._s3AllSpecialObjects||[]).length,0,id+' fire does not deploy');
-  a.intent.fire=false;a.intent.squid=id==='tripleInkstrike';a.intent.sub=true;step(f,a,4);
+  const a=actor(f,'shooter',id);a._startSpecial();
+  if(id!=='tripleInkstrike'){a.intent.fire=true;step(f,a,30);assert.equal((f.G.projectiles._s3AllSpecialObjects||[]).length,0,id+' fire does not deploy');a.intent.fire=false;}else{step(f,a,30);}
+  a.intent.squid=id==='tripleInkstrike';a.intent.sub=true;step(f,a,4);
   assert.equal((f.G.projectiles._s3AllSpecialObjects||[]).length,0,id+' holding aims without releasing');
   if(id==='tripleInkstrike')assert.equal(a.form,'kid');a.intent.sub=false;step(f,a);step(f,a,16);
   assert.ok(f.G.projectiles._s3AllSpecialObjects.some(o=>o.id===id),id+' release authors the device');a.character.dispose();

@@ -557,8 +557,8 @@ class Director {
     if (h.ticks.style.display !== ringVis) h.ticks.style.display = ringVis;
     h.inner.setAttribute('transform', `rotate(${(k * 40) % 360} ${cx} ${cy})`);
     // Wall-through 〔 〕 brackets on opposing enemies outside the lock circle (retail S3).
-    const outCount = launching ? 0 : outside.length;
-    for (let i = 0; i < Math.max(outCount, h.outsideBrackets.length); i++) {
+    const outCount = launching ? 0 : outside.length, outsideBrackets = h.outsideBrackets || (h.outsideBrackets = []);
+    for (let i = 0; i < Math.max(outCount, outsideBrackets.length); i++) {
       let ob = h.outsideBrackets[i];
       if (!ob && i < outCount) {
         ob = h.outsideBrackets[i] = globalThis.document.createElementNS(NS, 'path');

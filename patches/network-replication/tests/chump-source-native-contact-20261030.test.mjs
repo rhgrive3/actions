@@ -4,10 +4,31 @@ import {specialNativeProducer} from './special-native-producer-fixture.mjs';
 
 const fields=['sourceSpecial','sourceActivation','sourceObject','sourceIndex','sourceSeed'];
 const isClaim=e=>e?.[1]==='ac'&&(e[5]?.phase==='objectHit'||e[5]?.action==='objectHit');
+function bestOverlap(decoys){
+ let best=null;
+ for(let k=0;k<8;k++)for(let a=8;a<12;a++)for(let b=a+1;b<12;b++){
+  const o=decoys[k].target,pa=decoys[a].target,pb=decoys[b].target;
+  const ax=o.x,az=o.z,bx=pa.x,bz=pa.z,cx=pb.x,cz=pb.z;
+  const det=2*(ax*(bz-cz)+bx*(cz-az)+cx*(az-bz));
+  const a2=ax*ax+az*az,b2=bx*bx+bz*bz,c2=cx*cx+cz*cz;
+  const cands=[[(bx+cx)/2,(bz+cz)/2]];
+  if(Math.abs(det)>=1e-6)cands.push([(a2*(bz-cz)+b2*(cz-az)+c2*(az-bz))/det,(a2*(cx-bx)+b2*(ax-cx)+c2*(bx-ax))/det]);
+  for(const [ux,uz] of cands){
+   const d=Math.max(Math.hypot(ax-ux,az-uz),Math.hypot(bx-ux,bz-uz),Math.hypot(cx-ux,cz-uz));
+   if(!best||d<best.d)best={d,k,x:ux,y:0,z:uz};
+  }
+ }
+ return best;
+}
+function placeAtOverlap(x){
+ const decoys=x.f.projectiles._s3AllSpecialObjects?.filter(o=>o.owner===x.attacker&&o.kind==='decoy');
+ if(decoys?.length===12){const b=bestOverlap(decoys);x.target.pos.set(b.x,b.y,b.z);return b;}
+ return null;
+}
 async function chumps(t,targetKind='sub'){
  return specialNativeProducer(t,'superChump',{frames:400,targetZ:25,targetKind,randomSeed:7,
   step:x=>{x.attacker.intent.fire=true;},
-  afterStep:x=>{const o=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='decoy');if(o)x.target.pos.copy(o.target);}});
+  afterStep:x=>{placeAtOverlap(x);}});
 }
 function assertSources(x){
  const born=x.events.filter(e=>e[5]?.id==='superChump'&&e[5]?.action==='deploy'),ids=new Set();
@@ -63,7 +84,7 @@ test('Chump: a paid-use label and decoy constructors without the resource-backed
 test('Chump: a second native paid use keeps its own birth labels and cannot spend an earlier use again',async t=>{
  const x=await specialNativeProducer(t,'superChump',{frames:1181,targetZ:25,randomSeed:7,
   step:(x,i)=>{if(i===780){assert.ok(!x.attacker.specialActive);assert.equal(x.f.projectiles._s3AllSpecialObjects.filter(o=>o.owner===x.attacker).length,0);x.attacker.special=190;x.attacker._startSpecial();assert.ok(x.attacker.specialActive);}x.attacker.intent.fire=true;},
-  afterStep:x=>{const o=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='decoy');if(o)x.target.pos.copy(o.target);}});
+  afterStep:x=>{const o=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='decoy'&&o.index===0);if(o)x.target.pos.copy(o.target);}});
  const uses=x.events.filter(e=>e[1]==='ev'&&e[2]==='special:use');assert.equal(uses.length,2,'two real resource-debit producers');
  const groups=new Map();for(const e of x.claims){const key=e[5].sourceActivation;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(e);}
  assert.equal(groups.size,2,'both actual uses make native contacts');
@@ -84,15 +105,15 @@ test('Chump: a second native paid use keeps its own birth labels and cannot spen
  t.diagnostic(JSON.stringify({fixtureSeed:7,paidUses:uses.length,nativeContacts:x.claims.length,accepted:applied.length,activations:[...groups.keys()]}));
 });
 test('Chump: native blast has no fist producer and a forged fist proposal gains no contact authority',async t=>{
- let fists=[],nearAtBlast=false,observations=[];
+ let fists=[],nearAtBlast=false,observations=[],fistIndex=null;
  const x=await specialNativeProducer(t,'superChump',{frames:400,targetZ:25,randomSeed:7,
   configure:x=>{const off=x.f.on('all:sub',e=>{if(e.actor!==x.attacker||e.phase!=='objectHit')return;const center=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='decoy'&&o.index===e.sourceIndex)?.pos;
    observations.push({center:center?.toArray(),fists:fists.map(f=>({age:f.age,pos:f.pos.toArray(),distance:center?f.pos.distanceTo(center):null,hp:f.hp}))});if(center&&fists.some(f=>!f.dead&&f.age-.25<55/60&&f.pos.distanceTo(center)<3.6))nearAtBlast=true;});t.after(off);},
-  step:x=>{x.attacker.intent.fire=true;const decoy=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='decoy'&&o.index===0);if(!fists.length&&decoy&&decoy.dur-decoy.age<=.15){
+  step:x=>{x.attacker.intent.fire=true;const decoy=fistIndex!==null&&x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='decoy'&&o.index===fistIndex);if(!fists.length&&decoy&&decoy.dur-decoy.age<=.15){
    x.owner.remote=false;x.owner.pos.copy(decoy.target);x.owner.weapon={...x.owner.weapon,special:'tripleSplashdown',specialCost:190};x.owner.special=190;x.owner._startSpecial();
    fists=x.f.projectiles._catalogueFists.filter(f=>f.owner===x.owner);assert.equal(fists.length,2);x.owner.remote=true;}},
-  afterStep:x=>{const o=x.f.projectiles._s3AllSpecialObjects?.find(o=>o.owner===x.attacker&&o.kind==='decoy');if(o)x.target.pos.copy(o.target);},
-  stopWhen:()=>observations.length>0});
+  afterStep:x=>{const b=placeAtOverlap(x);if(b&&fistIndex===null)fistIndex=b.k;},
+  stopWhen:()=>observations.length>=3});
  assertSources(x);assert.ok(x.claims.length>=3,'observe the actual native blast before stopping the producer');assert.ok(nearAtBlast,'a real live native fist overlaps the Chump blast while vulnerable: '+JSON.stringify(observations));
  assert.ok(fists.every(f=>!f.dead&&f.age-.25<55/60&&f.hp===100),'the actual native blast does not damage either fist');
  assert.equal(x.events.filter(e=>e[5]?.id==='tripleSplashdown'&&e[5]?.action==='objectHit').length,0,'native producer emits no Chump-to-fist proposal');

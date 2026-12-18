@@ -63,9 +63,10 @@ test('real Inkjet terrain contact cannot damage a distant visible opponent',()=>
  near(victim.hp,1000,'distant opponent remains untouched');
 });
 test('a native Inkjet outer blast spends the fixed 30 band at a real Bubbler interception',()=>{
- const {G,a,victim,p}=world('inkjet'),owner=f.make();owner.team=1;owner.pos.set(6.255,0,-3);
+ const {G,a,victim,p}=world('inkjet'),owner=f.make();owner.team=1;owner.pos.set(9.4,0,0);
  owner.weapon={...owner.weapon,special:'bubbler',specialCost:100};owner.special=100;owner.aimYaw=0;owner._startSpecial();
- const dome=f.bigBubblerDomes().find(d=>d.owner===owner);assert.ok(dome);victim.pos.set(4.5,0,0);
+ for(let i=0;i<15;i++){G.time+=1/60;G.projectiles.update(1/60);}
+ const dome=f.bigBubblerDomes().find(d=>d.owner===owner);assert.ok(dome&&dome.ignited);victim.pos.set(4.5,0,0);
  const at=new f.THREE.Vector3(0,.7,0),end=victim.pos.clone();end.y+=.7;
  const candidate=G.projectiles.kitBarrierCandidate({owner:a,team:0,size:0,damage:0},at,end);
  assert.ok(candidate&&candidate.distance>2.55&&candidate.distance<5,'actual shell entry is in the outer blast band');
