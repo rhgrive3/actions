@@ -1,3 +1,4 @@
+import {visibleBlobBuckets,visibleBlobCount,blobAtPosition} from './visible-projectile-blobs.mjs';
 // Airborne ink silhouette (render only): the per-kind spike/flatten/tail/width
 // look reaches the real instanced renderer, Slosher sheets drop the detached
 // beads, and the shader consumes the attribute. Logic check of the composed
@@ -21,21 +22,33 @@ test('each projectile kind writes its own look; the slosher sheet is narrower an
   const P = f.projectiles;
   P.list = [round(f, 'shot'), round(f, 'drop'), round(f, 'slosh'), round(f, 'blast')];
   P._draw();
-  const look = P.blobInkLook.array, shp = P.blobShape.array;
-  assert.equal(P.blobs.geometry.getAttribute('aInkLook'), P.blobInkLook);
-  // shot: head + 2 beads; drop: head + 2; slosh: head only; blast: head + 2 (satellites when the head is clear of the start)
-  const heads = [0, 3, 6, 7];
-  ['shot', 'drop', 'slosh', 'blast'].forEach((kind, k) => {
-    const i = heads[k], L = INK_LOOK[kind];
-    assert.deepEqual([look[i * 4], look[i * 4 + 1], look[i * 4 + 2]].map(v => +v.toFixed(4)), L.slice(0, 3).map(v => +v.toFixed(4)), kind);
-    const want = kind === 'shot' ? 30 * SHOT_TAIL_FRAMES_DEFAULT / 60 / (0.2 * L[4]) : Math.max(1, 1 + (1 * L[3] - 1) / L[4]);
-    assert.ok(Math.abs(shp[i * 4] - want) < 1e-6, kind + ' tail: ' + shp[i * 4] + ' != ' + want);
-  });
-  assert.equal(P.blobs.count, 10, 'the slosher sheet has no trailing beads');
-  const m = new f.THREE.Matrix4(), s = new f.THREE.Vector3();
-  P.blobs.getMatrixAt(6, m); m.decompose(new f.THREE.Vector3(), new f.THREE.Quaternion(), s);
-  assert.ok(Math.abs(s.x - 0.2 * INK_LOOK.slosh[4]) < 1e-6, 'slosher drawn half-width = DrawSize radius x 0.5');
-  assert.deepEqual([look[4], look[5], look[6]], INK_LOOK.satellite.slice(0, 3), 'beads take the bead look');
+  assert.equal(P.blobs.geometry.getAttribute('aInkLook'),P.blobInkLook);
+  if(P.blobsLow)assert.equal(P.blobsLow.geometry.getAttribute('aInkLook'),P.blobInkLookLow);
+  assert.equal(visibleBlobCount(P),10,'mixed release preserves draw count and bead-free sheet');
+  const kinds=['shot','drop','slosh','blast'];
+  const m=new f.THREE.Matrix4(),scale=new f.THREE.Vector3();
+  for(const kind of kinds){
+    // Separate overlapping heads only for the render fixture; the mixed
+    // count above still validates all kinds in one actual batch.
+    const p=round(f,kind),L=INK_LOOK[kind];
+    P.list=[p];P._draw();
+    const hit=blobAtPosition(P,p.pos,1e-5);assert.ok(hit,kind+' native head has a visible matrix');
+    const {mesh,index:i}=hit;
+    const look=mesh.geometry.getAttribute('aInkLook').array,shp=mesh.geometry.getAttribute('aShape').array;
+    assert.deepEqual([look[i*4],look[i*4+1],look[i*4+2]].map(v=>+v.toFixed(4)),L.slice(0,3).map(v=>+v.toFixed(4)),kind);
+    const want=kind==='shot'?30*SHOT_TAIL_FRAMES_DEFAULT/60/(0.2*L[4]):Math.max(1,1+(1*L[3]-1)/L[4]);
+    assert.ok(Math.abs(shp[i*4]-want)<1e-6,kind+' tail: '+shp[i*4]+' != '+want);
+    assert.equal(visibleBlobCount(P),kind==='slosh'?1:3,kind+' exact body/bead count');
+    if(kind==='slosh'){
+      mesh.getMatrixAt(i,m);scale.setFromMatrixScale(m);
+      assert.ok(Math.abs(scale.x-.2*L[4])<1e-6,'slosher drawn half-width = DrawSize radius x 0.5');
+    }else{
+      for(const [,bucket]of visibleBlobBuckets(P))for(let j=0;j<bucket.count;j++){
+        if(bucket===mesh&&j===i)continue;
+        assert.deepEqual(Array.from(bucket.geometry.getAttribute('aInkLook').array.slice(j*4,j*4+3)),INK_LOOK.satellite.slice(0,3),'beads take the bead look');
+      }
+    }
+  }
 });
 
 test('the blob shader consumes aInkLook (spikes + vertical-thin cross-section)', async () => {

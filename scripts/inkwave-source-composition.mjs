@@ -35,6 +35,7 @@ import { adaptNonWasmWaste } from '../patches/local-quality/nonwasm-waste-adapte
 import { adaptTouchMenuContextStability } from '../patches/local-quality/touch-menu-context-stability-adapter.mjs';
 import { adaptTabletTouchResponsiveness } from '../patches/local-quality/tablet-touch-responsiveness-adapter.mjs';
 import { adaptBrushRapidFireUi } from '../patches/local-quality/brush-rapid-fire-ui-adapter.mjs';
+import { adaptMapOpenStability } from '../patches/local-quality/map-open-stability-adapter.mjs';
 import { adaptQueueWeapons20261031 } from '../patches/local-quality/queue-weapons-20261031-adapter.mjs';
 import { adaptTitleDemoBudget } from '../patches/local-quality/title-demo-budget-adapter.mjs';
 import { adaptTitlePresentation } from '../patches/local-quality/title-presentation-adapter.mjs';
@@ -270,6 +271,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.touchMenuContextStability !== false) code = adaptTouchMenuContextStability(rel, code, replaceOnce);
   if (options.tabletTouchResponsiveness !== false) code = adaptTabletTouchResponsiveness(rel, code, replaceOnce);
   if (options.brushRapidFireUi !== false) code = adaptBrushRapidFireUi(rel, code, replaceOnce);
+  if (options.mapOpenStability !== false) code = adaptMapOpenStability(rel, code, replaceOnce);
   if (options.inkCorePerf !== false) code = adaptInkCorePerf(rel, code, replaceOnce);
   if (options.cargoOfflineUnlock !== false) code = adaptCargoOfflineUnlock(rel, code, replaceOnce);
   code = adaptBobTempleRim(rel, code, replaceOnce);
