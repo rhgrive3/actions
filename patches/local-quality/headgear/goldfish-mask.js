@@ -34,11 +34,13 @@ function improvePanelTriangles(position,index){
  return tris;
 }
 
-export function createGoldfishMask({lod='hero',inkColor=0x20bc91}={}){
+export function createGoldfishMask({lod='hero',inkColor=0x20bc91,quality}={}){
  if(!['hero','game','far'].includes(lod))throw new RangeError('Unknown headgear LOD');
  const root=new THREE.Group();root.name=GOLDFISH_MASK_ID;const d=lod==='hero'?2:lod==='game'?1:0, curves=[5,9,14][d], maxEdge=[.075,.045,.028][d];
- const white=new THREE.MeshPhysicalMaterial({color:0xeeeeda,roughness:.29,metalness:.04,clearcoat:.72,clearcoatRoughness:.17,side:THREE.DoubleSide});
- const gold=new THREE.MeshPhysicalMaterial({color:0xb9a34e,roughness:.32,metalness:.75,clearcoat:.35,clearcoatRoughness:.24,side:THREE.DoubleSide});
+ const q=quality??(typeof globalThis!=='undefined'?(globalThis.__inkwaveQuality??globalThis.G?.settings?.quality):undefined);
+ const lowMed=q==='low'||q==='medium';
+ const white=lowMed?new THREE.MeshStandardMaterial({color:0xeeeeda,roughness:.12,metalness:.04,envMapIntensity:1.15,side:THREE.DoubleSide}):new THREE.MeshPhysicalMaterial({color:0xeeeeda,roughness:.29,metalness:.04,clearcoat:.72,clearcoatRoughness:.17,side:THREE.DoubleSide});
+ const gold=lowMed?new THREE.MeshStandardMaterial({color:0xb9a34e,roughness:.18,metalness:.75,envMapIntensity:1.15,side:THREE.DoubleSide}):new THREE.MeshPhysicalMaterial({color:0xb9a34e,roughness:.32,metalness:.75,clearcoat:.35,clearcoatRoughness:.24,side:THREE.DoubleSide});
  const lining=new THREE.MeshStandardMaterial({color:0x6a695b,roughness:.71,side:THREE.DoubleSide});
  const ribbon=new THREE.MeshStandardMaterial({color:new THREE.Color(inkColor).multiplyScalar(.65),roughness:.78,side:THREE.DoubleSide});
  const mats=[white,gold,lining,ribbon],buckets=mats.map(()=>[]),parts=[];

@@ -578,42 +578,142 @@ export function createVacVortex(color,length,near,far,THREE){return api(THREE).c
 // later instances, built from the same shader text and parameters, resolve to
 // the cached programs. Nothing is added to the scene; like Character.warmAll,
 // the one warm shadow pass is redrawn by the next frame's shadow update.
-let keeperRT=null;
-const programKeepers=new WeakMap(),keeperWarmFrame=new WeakMap();
-export function specialProgramKeepers(THREE){
-  const cached=programKeepers.get(THREE);
-  if(cached)return cached;
-  const f=api(THREE),g=new THREE.Group();g.name='special-program-keepers';
-  const zooka=f.createTrizooka(0xffffff);
-  for(const m of [zooka,f.createInkVac(0xffffff),f.createVacPack(0xffffff),f.createStormDevice(0xffffff),
-    f.createInkFist(0xffffff),f.createBubblerHardware(0xffffff),f.createVacVortex(0xffffff,1,.5,1),f.createStormCloud(0xffffff),
-    f.createTacticooler(0xffffff)])g.add(m);
-  if(zooka.userData.cartridge){
-    const cart=zooka.userData.cartridge.clone();
-    cart.material=zooka.userData.cartridge.material.clone();
-    cart.material.transparent=true;
-    cart.material.opacity=1;
-    cart.name='keeper:zooka-cartridge-transparent';
-    g.add(cart);
+const programKeepers=new WeakMap(),rendererKeeperState=new WeakMap(),rosterStamps=new WeakMap();
+const SPECIAL_KEEPER_ALIAS=Object.freeze({
+  trizooka:'trizooka',zooka:'trizooka',
+  inkVac:'inkVac',vac:'inkVac',
+  storm:'storm',inkStorm:'storm',
+  tripleSplashdown:'splashdown',splashdown:'splashdown',tripleSlam:'splashdown',slam:'splashdown',
+  bigBubbler:'bubbler',bubbler:'bubbler',
+  tacticooler:'tacticooler',cooler:'tacticooler',
+  splattercolorScreen:'screen',screen:'screen',
+  waveBreaker:'wave',wave:'wave',
+  superChump:'chump',chump:'chump',
+  tripleInkstrike:'strike',inkstrike:'strike',strike:'strike',
+  crabTank:'crabTank',crab:'crabTank',
+});
+const WORLD_KEEPER_SPECIAL=Object.freeze({screen:'screen',wave:'wave',waveFront:'wave',decoy:'chump',strike:'strike',crabBall:'crabTank'});
+const SPECIAL_KEEPER_IDS=Object.freeze(['shared','trizooka','inkVac','storm','splashdown','bubbler','tacticooler','screen','wave','chump','strike','crabTank','wetSlash']);
+function resolveSpecialScope(actors,opts){
+  const rawSpecials=opts?.specials;
+  if(!rawSpecials&&(!actors||!actors.length))return null;
+  const specials=new Set();
+  const add=id=>{if(Object.hasOwn(SPECIAL_KEEPER_ALIAS,id))specials.add(SPECIAL_KEEPER_ALIAS[id]);};
+  let sawWeapon=Boolean(rawSpecials),hasSplatana=Boolean(opts?.hasSplatana);
+  if(rawSpecials)for(const id of rawSpecials)add(id);
+  if(actors)for(const a of actors){
+    const w=a?.weapon;
+    if(!w)continue;
+    sawWeapon=true;
+    add(w.special||w.catalogRecord?.special);
+    const fam=w.catalogRecord?.family||w.type;
+    if(fam==='splatana'||fam==='saber')hasSplatana=true;
   }
-  // deployables (Splattercolor Screen, Wave Breaker, Super Chump, Inkstrike, Booyah Bomb, Crab Tank ball)
-  for(const kind of WORLD_MESH_KINDS){const {geometry,material}=worldMeshParts(THREE,kind,0xffffff);const m=new THREE.Mesh(geometry,material);m.name='keeper:'+kind;g.add(m);}
-  // the animated Splattercolor marble sheet (special-models.mjs) is built per deployment
-  {const sheet=buildScreenSheet(THREE,0xffffff,2,2);sheet.name='keeper:screen-sheet';g.add(sheet);}
-  // the per-flight Super Jump arrival gauge (issue-460-gauge.mjs) has the same lifetime problem
-  g.add(arrivalGaugeProgramKeeper(THREE));
-  g.add(crabSplashProgramKeeper(THREE));
-  g.add(wetSlashProgramKeeper(THREE));
-  g.traverse(o=>{o.visible=true;});
-  programKeepers.set(THREE,g);
+  return sawWeapon?{specials,hasSplatana}:null;
+}
+function buildKeeperEntry(THREE,id){
+  const f=api(THREE),out=[];
+  switch(id){
+    case 'shared':out.push(arrivalGaugeProgramKeeper(THREE));break;
+    case 'trizooka':{
+      const zooka=f.createTrizooka(0xffffff);out.push(zooka);
+      if(zooka.userData.cartridge){
+        const cart=zooka.userData.cartridge.clone();
+        cart.material=zooka.userData.cartridge.material.clone();
+        cart.material.transparent=true;
+        cart.material.opacity=1;
+        cart.name='keeper:zooka-cartridge-transparent';
+        out.push(cart);
+      }
+      break;
+    }
+    case 'inkVac':out.push(f.createInkVac(0xffffff),f.createVacPack(0xffffff),f.createVacVortex(0xffffff,1,.5,1));break;
+    case 'storm':out.push(f.createStormDevice(0xffffff),f.createStormCloud(0xffffff));break;
+    case 'splashdown':out.push(f.createInkFist(0xffffff));break;
+    case 'bubbler':out.push(f.createBubblerHardware(0xffffff));break;
+    case 'tacticooler':out.push(f.createTacticooler(0xffffff));break;
+    case 'screen':{
+      const sheet=buildScreenSheet(THREE,0xffffff,2,2);sheet.name='keeper:screen-sheet';out.push(sheet);
+      break;
+    }
+    case 'crabTank':out.push(crabSplashProgramKeeper(THREE));break;
+    case 'wetSlash':out.push(wetSlashProgramKeeper(THREE));break;
+  }
+  for(const kind of WORLD_MESH_KINDS){
+    if(WORLD_KEEPER_SPECIAL[kind]!==id)continue;
+    const {geometry,material}=worldMeshParts(THREE,kind,0xffffff);
+    const m=new THREE.Mesh(geometry,material);m.name='keeper:'+kind;out.push(m);
+  }
+  return out.filter(Boolean).map(o=>{o.traverse(child=>{child.visible=true;});return o;});
+}
+function keeperBank(THREE){
+  let bank=programKeepers.get(THREE);
+  if(!bank){bank={entries:new Map(),full:null};programKeepers.set(THREE,bank);}
+  return bank;
+}
+function keeperEntries(THREE,bank,mask){
+  const entries=[];
+  for(const [i,id] of SPECIAL_KEEPER_IDS.entries()){
+    if(!(mask&(1<<i)))continue;
+    let entry=bank.entries.get(id);
+    if(!entry){entry=buildKeeperEntry(THREE,id);bank.entries.set(id,entry);}
+    entries.push(...entry);
+  }
+  return entries;
+}
+function keeperMask(scope){
+  return SPECIAL_KEEPER_IDS.reduce((mask,id,i)=>!scope||id==='shared'
+    ||(id==='wetSlash'?scope.hasSplatana:scope.specials.has(id))?mask|(1<<i):mask,0);
+}
+export function specialProgramKeepers(THREE){
+  const bank=keeperBank(THREE);
+  if(bank.full)return bank.full;
+  const g=new THREE.Group();g.name='special-program-keepers';
+  g.add(...keeperEntries(THREE,bank,keeperMask(null)));
+  bank.full=g;
   return g;
+}
+function withScopedKeepers(THREE,mask,use){
+  // One bounded bank of meshes/materials per Three namespace. A match builds
+  // only missing special entries, not a retained copy of the entire loadout.
+  const entries=keeperEntries(THREE,keeperBank(THREE),mask);
+  const g=new THREE.Group();g.name='special-program-keepers';
+  const parents=entries.map(o=>o.parent);
+  try{
+    g.add(...entries);
+    // Three compileAsync() captures its material Set synchronously; the
+    // Promise polls programs, not this graph. Shadow warm is synchronous too.
+    return use(g);
+  }finally{
+    for(let i=0;i<entries.length;i++){
+      if(parents[i])parents[i].add(entries[i]);else g.remove(entries[i]);
+    }
+  }
+}
+function rendererKeeperOwner(G,renderer){
+  const actual=G?.renderer;
+  // The character shadow batch supplies one facade per character, but its
+  // compileAsync and render targets all belong to the underlying renderer.
+  return actual&&Object.prototype.isPrototypeOf.call(actual,renderer)?actual:renderer;
+}
+function getRendererKeeperState(THREE,renderer){
+  let state=rendererKeeperState.get(renderer);
+  // Three replaces renderer.info on context restore. The old context already
+  // lost its render target: don't try to delete its handles in the new context.
+  if(!state||state.THREE!==THREE||state.info!==renderer.info){
+    if(state?.info===renderer.info)state?.fallback?.dispose();
+    state={THREE,info:renderer.info,fallback:null,frames:new WeakMap()};
+    rendererKeeperState.set(renderer,state);
+  }
+  return state;
 }
 function compileKeeper(THREE,G,renderer,camera,target,keeper){
   const rt0=renderer.getRenderTarget();
   let p=null;
   try{
+    const state=getRendererKeeperState(THREE,rendererKeeperOwner(G,renderer));
     // the match draws into the composer's HDR target: compile against one (same as Character.warmAll)
-    renderer.setRenderTarget(G.post?.composer?.readBuffer||(keeperRT||(keeperRT=new THREE.WebGLRenderTarget(4,4,{type:THREE.HalfFloatType}))));
+    renderer.setRenderTarget(G.post?.composer?.readBuffer||(state.fallback||(state.fallback=new THREE.WebGLRenderTarget(4,4,{type:THREE.HalfFloatType}))));
     p=renderer.compileAsync(keeper,camera,target);
   }catch(e){console.warn('[inkwave] special program warm',e);}
   finally{renderer.setRenderTarget(rt0);}
@@ -627,26 +727,41 @@ export function warmCanopyPrograms(THREE,G,renderer,camera,target,ch){
   if(!keeper)return null;
   return compileKeeper(THREE,G,renderer,camera,target,keeper)?.catch?.(e=>console.warn('[inkwave] canopy program warm',e))??null;
 }
-export function warmSpecialPrograms(THREE,G,renderer,camera,target){
+export function warmSpecialPrograms(THREE,G,renderer,camera,target,opts=null){
   if(!renderer?.compileAsync||!camera||!target)return null;
-  const frame=renderer.info?.render?.frame;
-  if(keeperWarmFrame.get(target)===frame)return null;   // once per load batch (every kid's warmAll shares the frame)
-  keeperWarmFrame.set(target,frame);
-  const keepers=specialProgramKeepers(THREE);
-  const p=compileKeeper(THREE,G,renderer,camera,target,keepers);
-  // shadow-depth variants (e.g. the instanced storm cloud): one shadow pass of the keepers, as Character.warmAll does
-  const sm=renderer.shadowMap,lights=[];
-  if(sm?.enabled&&typeof sm.render==='function'&&target.traverseVisible)target.traverseVisible(o=>{if(o.isLight&&o.castShadow&&o.shadow)lights.push(o);});
-  if(lights.length){
-    const keepers=specialProgramKeepers(THREE),nu=sm.needsUpdate;keepers.updateMatrixWorld(true);
-    try{sm.needsUpdate=true;sm.render(lights,keepers,camera);}catch(e){console.warn('[inkwave] special shadow warm',e);}
-    finally{sm.needsUpdate=nu;}
-  }
-  // The cooler's transparent double-sided material owns two program variants.
-  // Compile does not populate their uniform/attribute reflection; do it now,
-  // while the match-load fade is still active and the keeper is retained.
-  return p?.then?.(v=>{warmProgramReflection(renderer,keepers.getObjectByName('cooler-glass')?.material);return v;})
-    ?.catch?.(e=>console.warn('[inkwave] special program warm',e))??null;
+  const owner=rendererKeeperOwner(G,renderer);
+  if(owner.getContext?.()?.isContextLost?.())return null;
+  const state=getRendererKeeperState(THREE,owner);
+  const frame=owner.info?.render?.frame;
+  const actors=Array.isArray(opts?.actors)?opts.actors:(Array.isArray(G?.actors)?G.actors:null);
+  const scope=resolveSpecialScope(actors,opts),mask=keeperMask(scope);
+  let roster=null;
+  // Remember identity without keeping the previous match's actors alive.
+  if(actors?.length){roster=rosterStamps.get(actors);if(!roster){roster={};rosterStamps.set(actors,roster);}}
+  const previous=state.frames.get(target);
+  if(Number.isFinite(frame)&&previous?.frame===frame&&previous.roster===roster&&previous.mask===mask)return null;
+  const stamp={frame,roster,mask};
+  state.frames.set(target,stamp);
+  const forget=()=>{if(state.frames.get(target)===stamp)state.frames.delete(target);};
+  const use=keepers=>{
+    const p=compileKeeper(THREE,G,renderer,camera,target,keepers);
+    if(!p){forget();return null;}
+    // Shadow-depth variants (e.g. instanced storm cloud) use the same selected entries.
+    const sm=renderer.shadowMap,lights=[];
+    if(sm?.enabled&&typeof sm.render==='function'&&target.traverseVisible)target.traverseVisible(o=>{if(o.isLight&&o.castShadow&&o.shadow)lights.push(o);});
+    if(lights.length){
+      const nu=sm.needsUpdate;keepers.updateMatrixWorld(true);
+      try{sm.needsUpdate=true;sm.render(lights,keepers,camera);}catch(e){console.warn('[inkwave] special shadow warm',e);}
+      finally{sm.needsUpdate=nu;}
+    }
+    // The cooler's transparent double-sided material owns two program variants.
+    // Retain its reference before relinquishing the temporary group.
+    const coolerMat=keepers.getObjectByName('cooler-glass')?.material;
+    return p.then(v=>{if(coolerMat&&owner.info===state.info)warmProgramReflection(owner,coolerMat);return v;})
+      .catch(e=>{forget();console.warn('[inkwave] special program warm',e);});
+  };
+  try{return scope?withScopedKeepers(THREE,mask,use):use(specialProgramKeepers(THREE));}
+  catch(e){forget();throw e;}
 }
 
 // Observe the final native special owners. This layer never steps gameplay,

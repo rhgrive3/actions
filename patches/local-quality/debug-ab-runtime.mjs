@@ -157,7 +157,9 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     return {status:frames.length>=20?'ok':'too-few-frames',
       frames:frames.length, meta:w.meta, stopReason:w.reason,
       warmupExcludedMs:WARM_MS,
-      frameGapMs:gaps, observedFPS:gaps?.p50>0?round(1000/gaps.p50):null,
+      frameGapMs:gaps,
+      observedFPS:gaps?.mean>0?round(1000/gaps.mean):null,
+      medianFPS:gaps?.p50>0?round(1000/gaps.p50):null,
       gameFrameWorkMs:stats(frames.map(r=>r.workMs)),
       drawCalls:stats(frames.map(r=>r.drawCalls)),
       triangles:stats(frames.map(r=>r.triangles)),
@@ -243,20 +245,22 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     const extra=Object.fromEntries([...scopes].map(k=>[
       k,round((fire.ownerMeanMs[k]||0)-(idle.ownerMeanMs[k]||0))
     ]).sort((a,b)=>b[1]-a[1]));
-    return {status:cautions.some(x=>x.startsWith('Conditions differ')||x.startsWith('Dynamic resolution'))
-      ? 'conditions-differ':'compared',
+    const conditionsDiffer = cautions.some(x=>x.startsWith('Conditions differ')||x.startsWith('Dynamic resolution'));
+    const insufficientFrames = idle.status!=='ok' || fire.status!=='ok';
+    const status = conditionsDiffer ? 'conditions-differ' : (insufficientFrames ? 'too-few-frames' : 'compared');
+    return {status,
       idle,fire,resolutionSweep:resolutionComparison(),
-      delta:{fps:round(fire.observedFPS-idle.observedFPS),
+      delta:status==='compared' ? {fps:round(fire.observedFPS-idle.observedFPS),
         medianFrameGapMs:round((fire.frameGapMs?.p50||0)-(idle.frameGapMs?.p50||0)),
         p95FrameGapMs:round((fire.frameGapMs?.p95||0)-(idle.frameGapMs?.p95||0)),
         avgGameFrameWorkMs:round((fire.gameFrameWorkMs?.mean||0)-(idle.gameFrameWorkMs?.mean||0)),
         avgDrawCalls:round((fire.drawCalls?.mean||0)-(idle.drawCalls?.mean||0)),
         avgTriangles:round((fire.triangles?.mean||0)-(idle.triangles?.mean||0)),
-        ownerExtraMeanMs:extra},
+        ownerExtraMeanMs:extra} : null,
       cautions, limitations:[
         'Inclusive timings overlap (e.g. paint-stamp is inside simulation or projectiles). Never add them.',
         'Browser JS wall times may include WebGL driver waiting. GPU command times require extension support.',
-        'Observed FPS is calculated from requestAnimationFrame start gaps, not photons displayed.',
+        'Observed FPS is calculated from mean requestAnimationFrame start gaps (1000/mean), not photons displayed; medianFPS uses 1000/p50.',
         'Both 6 s trials exclude the first second for input/settling.',
         'Human-fired A/B is observational, not a deterministic camera/physics replay.'
       ]};
@@ -279,10 +283,17 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
         '% | '+sweep.completed+'/4 | '+(idle?.observedFPS??'?')+
         ' → '+(fire?.observedFPS??'?')+' FPS';
     } else if (trials.idle && trials.fire) {
-      const a=summary(trials.idle),b=summary(trials.fire);
-      status.textContent=(ja?'待機 ':'Idle ')+(a?.observedFPS??'?')+' → '+
-        (ja?'連射 ':'Fire ')+(b?.observedFPS??'?')+' FPS | '+
-        round((b?.frameGapMs?.p50||0)-(a?.frameGapMs?.p50||0))+'ms';
+      const c=comparison();
+      if (c.status==='conditions-differ') {
+        status.textContent=ja?'条件不一致（比較無効）':'Conditions differ (invalid)';
+      } else if (c.status==='too-few-frames') {
+        status.textContent=ja?'フレーム不足（比較無効）':'Too few frames (invalid)';
+      } else {
+        const a=c.idle,b=c.fire;
+        status.textContent=(ja?'待機 ':'Idle ')+(a?.observedFPS??'?')+' → '+
+          (ja?'連射 ':'Fire ')+(b?.observedFPS??'?')+' FPS | '+
+          round((b?.frameGapMs?.p50||0)-(a?.frameGapMs?.p50||0))+'ms';
+      }
     } else status.textContent=notice || (ja?'待機→連射の順に各6秒':'Idle then fire, 6 seconds each');
   }
   // A partial DOM (test hosts, embedded/no-document environments) must not

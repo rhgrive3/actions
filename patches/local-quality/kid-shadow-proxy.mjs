@@ -37,24 +37,45 @@ const ungate = (renderer, object, camera, shadowCamera, geometry) => { geometry.
 
 const GAME = 1;
 const cover = (m) => { m.userData.iwShadow = false; m.castShadow = false; };
+const shadowsEnabled = (G) => G?.settings?.shadows !== false && G?.renderer?.shadowMap?.enabled !== false;
+
+function syncProxies(ch, G) {
+  const proxies = ch._shadowProxies;
+  if (!proxies || !proxies.length) return;
+  const vis = shadowsEnabled(G);
+  const farMeshes = ch.lodSets?.[FAR]?.meshes;
+  for (let i = 0; i < proxies.length; i++) {
+    const p = proxies[i];
+    if (p.visible !== vis) p.visible = vis;
+    const key = p.userData.iwShadowProxyKey;
+    const fm = key && farMeshes ? farMeshes[key] : null;
+    if (fm && fm.geometry && p.geometry !== fm.geometry) {
+      p.geometry = fm.geometry;
+      if (fm.boundingSphere) p.boundingSphere = fm.boundingSphere;
+    }
+  }
+}
 
 /** Build this kid's proxies: parts whose game-tier mesh casts and that have a far-tier counterpart. */
-function buildProxies(ch, THREE) {
+function buildProxies(ch, G, THREE) {
   const game = ch.lodSets[GAME], far = ch.lodSets[FAR];
   const keys = new Set();
   for (const key in game.meshes) if (game.meshes[key].userData.iwShadowNative && far.meshes[key]) keys.add(key);
   const proxies = [];
+  const vis = shadowsEnabled(G);
   for (const key of keys) {
     const fm = far.meshes[key];
     const p = new THREE.SkinnedMesh(fm.geometry, ch._matFor(fm.userData.iwMat));
     p.bind(ch.skeleton, fm.bindMatrix);
     p.castShadow = true; p.receiveShadow = false;
+    p.visible = vis;
     p.layers.set(PROXY_LAYER);
     p.boundingSphere = fm.boundingSphere; p.frustumCulled = true;
     // far-owned geometry is gated to 0 during GTAO override passes; the shadow pass always draws it whole
     p.onBeforeShadow = ungate;
     p.name = 'kid:' + key + ':shadow';
     p.userData.iwShadowProxy = true;
+    p.userData.iwShadowProxyKey = key;
     ch.kid.add(p); proxies.push(p);
   }
   ch._shadowProxies = proxies;
@@ -94,16 +115,19 @@ export function installKidShadowProxy(api, G, THREE, enabled = () => false) {
     if (this._shadowProxies) {
       // a tier built after the proxies: its covered parts cast through them too
       if (fresh) for (const key in S.meshes) if (this._shadowProxyKeys.has(key)) cover(S.meshes[key]);
+      syncProxies(this, G);
       return S;
     }
     this._shadowProxyBuilding = true;
-    try { nativeSet(this, GAME); nativeSet(this, FAR); buildProxies(this, THREE); }
+    try { nativeSet(this, GAME); nativeSet(this, FAR); buildProxies(this, G, THREE); }
     finally { this._shadowProxyBuilding = false; }
     return S;
   };
   proto.update = function kidProxyUpdate(dt, s) {
     if (G?.renderer) hookShadowLayer(G.renderer);
-    return update.call(this, dt, s);
+    const out = update.call(this, dt, s);
+    syncProxies(this, G);
+    return out;
   };
   if (typeof warmAll === 'function') {
     proto.warmAll = function kidProxyWarm(renderer = G?.renderer, ...rest) {

@@ -212,6 +212,10 @@ const RIM = `
           totalEmissiveRadiance += vColor.rgb * (0.16 + 0.55 * iwRim);
         }`;
 
+function areShadowsEnabled(G) {
+  return G?.renderer?.shadowMap ? (!!G.renderer.shadowMap.enabled && G?.settings?.shadows !== false) : (G?.settings?.shadows !== false);
+}
+
 function glossy(THREE, key, vertex, rim = RIM) {
   const mat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 1.15 });
   mat.onBeforeCompile = sh => {
@@ -337,7 +341,10 @@ function sparkleMaterial(THREE) {
 
 const MAX_BODY = 160, MAX_SLASH = 16, MAX_SHELL = 96, MAX_CORE = 32, MAX_SPARK = 160;
 
-function createRenderer(THREE, scene) {
+function createRenderer(THREE, scene, G = null) {
+  const shadowsOn = areShadowsEnabled(G);
+  // The game retains this pool across settings and matches. Geometry and
+  // materials must remain valid after a quality switch and for warmup.
   const body = new THREE.InstancedMesh(bodyGeometry(THREE), bodyMaterial(THREE), MAX_BODY);
   const bodyData = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BODY * 4), 4);
   bodyData.setUsage(THREE.DynamicDrawUsage);
@@ -353,7 +360,8 @@ function createRenderer(THREE, scene) {
   });
   const slashH = new THREE.InstancedMesh(crescentGeometry(THREE, S3_SHAPE.slashH), slashMat, MAX_SLASH);
   const slashV = new THREE.InstancedMesh(crescentGeometry(THREE, S3_SHAPE.slashV), slashMat, MAX_SLASH);
-  const shell = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 24, 16), bubbleMaterial(THREE), MAX_SHELL);
+  const bubbleMat = bubbleMaterial(THREE);
+  const shell = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 24, 16), bubbleMat, MAX_SHELL);
   const core = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 20, 14), glossy(THREE, 's3-core-1'), MAX_CORE);
   const sparkGeo = new THREE.BufferGeometry();
   const sparkPos = new THREE.BufferAttribute(new Float32Array(MAX_SPARK * 3), 3).setUsage(THREE.DynamicDrawUsage);
@@ -367,7 +375,7 @@ function createRenderer(THREE, scene) {
     m.setColorAt(0, white); m.instanceColor.setUsage(THREE.DynamicDrawUsage);
     m.frustumCulled = false; m.count = 0; m.visible = false;
   }
-  slashH.castShadow = slashV.castShadow = true;
+  slashH.castShadow = slashV.castShadow = shadowsOn;
   // Override passes (GTAO normal/depth) would draw the raw unit body/sphere
   // instead of the shader-shaped silhouette and stamp false dark occlusion
   // blocks; like the native charger ribbons, these meshes sit those passes out.
@@ -378,7 +386,7 @@ function createRenderer(THREE, scene) {
   sparks.onBeforeRender = (renderer, sc, camera, geometry) => { geometry.drawRange.count = sc.overrideMaterial ? 0 : sparks.userData.count || 0; };
   scene.add(body, slashH, slashV, shell, core, sparks);
   const sheets = createInkSheets(THREE, scene, { nearDither: NEAR_DITHER, rim: RIM });
-  return { body, bodyData, slashH, slashV, shell, core, idleMeshes: [body, slashH, slashV, shell, core], sparks, sparkPos, sparkSize, sheets, sparkleCoefficients: new WeakMap(), fireVolleys: new WeakSet(), lastFire: { owner: null, kind: '', x: 0, y: 0, z: 0, t: -1 },
+  return { body, bodyData, slashH, slashV, shell, shellTrail: null, core, idleMeshes: [body, slashH, slashV, shell, core], sparks, sparkPos, sparkSize, sheets, sparkleCoefficients: new WeakMap(), fireVolleys: new WeakSet(), lastFire: { owner: null, kind: '', x: 0, y: 0, z: 0, t: -1 },
     m: new THREE.Matrix4(), q: new THREE.Quaternion(), q2: new THREE.Quaternion(), s: new THREE.Vector3(),
     v: new THREE.Vector3(), v2: new THREE.Vector3(), f: new THREE.Vector3(), x: new THREE.Vector3(), y: new THREE.Vector3(),
     basis: new THREE.Matrix4(), Z: new THREE.Vector3(0, 0, 1), UP: new THREE.Vector3(0, 1, 0), c: new THREE.Color(),
@@ -389,15 +397,29 @@ function createRenderer(THREE, scene) {
         scene.remove(this.wetSlashV); this.wetSlashV.dispose(); this.wetSlashV.geometry.dispose(); this.wetSlashV.material.dispose();
         this.wetSlashV = null;
       }
+      if (this.shellTrail) {
+        scene.remove(this.shellTrail); this.shellTrail.dispose?.(); this.shellTrail.geometry.dispose();
+        this.shellTrail = null;
+      }
       scene.remove(body, slashH, slashV, shell, core, sparks);
       for (const o of [body, slashH, slashV, shell, core, sparks]) { o.dispose?.(); o.geometry.dispose(); o.material.dispose(); }
     } };
 }
 
+function createShellTrail(THREE, scene, bubbleMat) {
+  const mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), bubbleMat, MAX_SHELL);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.setColorAt(0, new THREE.Color(1, 1, 1)); mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false; mesh.count = 0; mesh.visible = false; mesh.renderOrder = 2;
+  mesh.onBeforeRender = (renderer, sc, camera, geometry) => { geometry.drawRange.count = sc.overrideMaterial ? 0 : Infinity; };
+  scene?.add?.(mesh);
+  return mesh;
+}
+
 // Allocate only when a Normal/Lite charged wave is actually drawn. Actual
 // geometry (not color-pass vertex deformation) keeps shadows and scene normal /
 // depth overrides on the same wet contour. Legacy slash meshes stay untouched.
-function createWetSlash(THREE, scene) {
+function createWetSlash(THREE, scene, G = null) {
   const mat = glossy(THREE, 's3-wet-slash-1', sh => {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vS3Local;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvS3Local = position;');
@@ -413,7 +435,7 @@ function createWetSlash(THREE, scene) {
   const mesh = new THREE.InstancedMesh(wetCrescentGeometry(THREE, S3_SHAPE.slashV), mat, MAX_SLASH);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.setColorAt(0, new THREE.Color(1, 1, 1)); mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
-  mesh.frustumCulled = false; mesh.count = 0; mesh.visible = false; mesh.castShadow = true;
+  mesh.frustumCulled = false; mesh.count = 0; mesh.visible = false; mesh.castShadow = areShadowsEnabled(G);
   scene?.add?.(mesh);
   return mesh;
 }
@@ -562,12 +584,13 @@ export function drawS3Shapes(system, THREE, G, out = null) {
     if (out) { out.body = out.slashH = out.slashV = out.shell = out.core = out.sparkles = out.sheets = out.drills = 0; return out; }
     return { body: 0, slashH: 0, slashV: 0, shell: 0, core: 0, sparkles: 0, sheets: 0, drills: 0 };
   }
-  if (!R) R = system._s3Shapes = createRenderer(THREE, system.scene);
+  if (!R) R = system._s3Shapes = createRenderer(THREE, system.scene, G);
   if (!system.list.length && !R.sheets.bursts.length && !R.sheets.drills.length) {
     for (const mesh of R.idleMeshes) { mesh.count = 0; mesh.visible = false; }
     // Preserve a zero-instance wet mesh until the final owned renderer disposes it.
     // The lazy Normal/Lite charged mesh shares the same retirement boundary.
     if (R.wetSlashV) { R.wetSlashV.count = 0; R.wetSlashV.visible = false; }
+    if (R.shellTrail) { R.shellTrail.count = 0; R.shellTrail.visible = false; }
     R.sparks.visible = false; R.sparks.userData.count = 0; R.sparks.geometry.setDrawRange(0, 0);
     R.sheets.mesh.count = R.sheets.drillMesh.count = 0;
     R.sheets.mesh.visible = R.sheets.drillMesh.visible = false;
@@ -575,8 +598,10 @@ export function drawS3Shapes(system, THREE, G, out = null) {
     return { body: 0, slashH: 0, slashV: 0, shell: 0, core: 0, sparkles: 0, sheets: 0, drills: 0 };
   }
   const { body, bodyData, slashH, slashV, shell, core, sparkPos, sparkSize, m, q, q2, s, v, f, x, y, basis, Z, UP } = R;
+  const shadowsOn = areShadowsEnabled(G);
+  slashH.castShadow = slashV.castShadow = shadowsOn;
   const bd = bodyData.array, cam = G?.camera?.position;
-  let nb = 0, nh = 0, nv = 0, nw = 0, ns = 0, nc = 0, nk = 0;
+  let nb = 0, nh = 0, nv = 0, nw = 0, ns = 0, nst = 0, nc = 0, nk = 0;
   for (const p of system.list) {
     const kind = p.s3Shape;
     if (!kind || p.delay > 0 || !p.owner?.color) continue;
@@ -614,7 +639,7 @@ export function drawS3Shapes(system, THREE, G, out = null) {
     } else if (kind === 'slash-h' || kind === 'slash-v') {
       const wetWave = splatanaWetWave(p, kind);
       if ((kind === 'slash-h' ? nh : nv + nw) >= MAX_SLASH) continue;
-      const mesh = wetWave ? (R.wetSlashV ||= createWetSlash(THREE, system.scene)) : kind === 'slash-h' ? slashH : slashV;
+      const mesh = wetWave ? (R.wetSlashV ||= createWetSlash(THREE, system.scene, G)) : kind === 'slash-h' ? slashH : slashV;
       const n = wetWave ? nw : kind === 'slash-h' ? nh : nv;
       // forward = travel; span horizontal (H) or vertical (V)
       x.crossVectors(UP, f); if (x.lengthSq() < 1e-6) x.set(1, 0, 0); x.normalize();
@@ -656,16 +681,17 @@ export function drawS3Shapes(system, THREE, G, out = null) {
       }
       // tiny empty bubbles drifting behind a young shot (calibration: 0.6 s)
       const fade = 1 - smooth(0.25, 0.6, p.age);
-      if (fade > 0 && p.start && ns < MAX_SHELL) {
+      if (fade > 0 && p.start && nst < MAX_SHELL) {
       const bubbleTravel = p.start.distanceTo(p.pos);
-      for (let i = 0; i < S3_SHAPE.bubble.trailing && ns < MAX_SHELL; i++) {
+      for (let i = 0; i < S3_SHAPE.bubble.trailing && nst < MAX_SHELL; i++) {
         const seed = (p.seed || 0) * 13.1 + i * 7.3;
         const back = (0.35 + 0.45 * i) * r + 0.2;
         if (back > bubbleTravel) break;
         v.copy(p.pos).addScaledVector(f, -back);
         v.x += (hash(seed, 1) - 0.5) * r; v.y += (hash(seed, 2) - 0.3) * r * 0.8 + p.age * 0.3; v.z += (hash(seed, 3) - 0.5) * r;
         m.compose(v, q.identity(), s.setScalar(r * (0.1 + 0.1 * hash(seed, 4)) * fade));
-        shell.setMatrixAt(ns, m); setTrackedInstanceColor(shell, ns, color); ns++;
+        const trail = R.shellTrail || (R.shellTrail = createShellTrail(THREE, system.scene, shell.material));
+        trail.setMatrixAt(nst, m); setTrackedInstanceColor(trail, nst, color); nst++;
       }
       }
     } else if (kind === 'explosher') {
@@ -727,7 +753,8 @@ export function drawS3Shapes(system, THREE, G, out = null) {
   }
   bodyData && nb && markAttributeRange(bodyData, 0, nb * 4);
   upload(body, nb); upload(slashH, nh); upload(slashV, nv); upload(shell, ns); upload(core, nc);
-  if (R.wetSlashV) upload(R.wetSlashV, nw);
+  if (R.shellTrail) upload(R.shellTrail, nst);
+  if (R.wetSlashV) { R.wetSlashV.castShadow = shadowsOn; upload(R.wetSlashV, nw); }
   // SWEPs MuzzleSplash renders at the muzzle attachment every frame
   for (const b of R.sheets.bursts) if (b.owner?.character?.getMuzzle && b.owner.pos) {
     system._muzzle(b.owner, R.v2);
@@ -743,11 +770,11 @@ export function drawS3Shapes(system, THREE, G, out = null) {
     markAttributeRange(sparkSize, 0, nk);
   }
   if (out) {
-    out.body = nb; out.slashH = nh; out.slashV = nv + nw; out.shell = ns;
+    out.body = nb; out.slashH = nh; out.slashV = nv + nw; out.shell = ns + nst;
     out.core = nc; out.sparkles = nk; out.sheets = sheets; out.drills = drills;
     return out;
   }
-  return { body: nb, slashH: nh, slashV: nv + nw, shell: ns, core: nc, sparkles: nk, sheets, drills };
+  return { body: nb, slashH: nh, slashV: nv + nw, shell: ns + nst, core: nc, sparkles: nk, sheets, drills };
 }
 
 // Classify every live projectile before the native pass (which skips
@@ -760,7 +787,7 @@ export function installS3ProjectileShapes(api) {
   Object.defineProperty(P, INSTALLED, { value: true });
   const draw = P._draw, clear = P.clear;
   P.warmS3Shapes = function () {
-    const R = this._s3Shapes || (this._s3Shapes = createRenderer(THREE, this.scene));
+    const R = this._s3Shapes || (this._s3Shapes = createRenderer(THREE, this.scene, G));
     return [R.body, R.slashH, R.slashV, R.shell, R.core, R.sparks, R.sheets.mesh, R.sheets.drillMesh];
   };
   P._draw = function (a, b, c) {
@@ -770,12 +797,15 @@ export function installS3ProjectileShapes(api) {
       : arguments.length === 2 ? draw.call(this, a, b)
       : arguments.length === 3 ? draw.call(this, a, b, c)
       : draw.apply(this, arguments);
-    this.s3ShapeCounts = drawS3Shapes(this, THREE, G);
+    const scratch = G?.renderer
+      ? (this._s3ShapeCountsScratch ||= { body: 0, slashH: 0, slashV: 0, shell: 0, core: 0, sparkles: 0, sheets: 0, drills: 0 })
+      : null;
+    this.s3ShapeCounts = drawS3Shapes(this, THREE, G, scratch);
     return result;
   };
   if (typeof clear === 'function') P.clear = function (...args) {
     const result = clear.apply(this, args);
-    if (this._s3Shapes) { this._s3Shapes.sheets.clear(); drawS3Shapes(this, THREE, G); }
+    if (this._s3Shapes) { this._s3Shapes.sheets.clear(); drawS3Shapes(this, THREE, G, this._s3ShapeCountsScratch || null); }
     return result;
   };
 }

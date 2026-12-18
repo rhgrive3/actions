@@ -124,6 +124,8 @@ const _cW = new THREE.Color(1, 1, 1);
 const _vVH = new THREE.Vector2(), _lodC = new THREE.Vector3(), _lodK = new THREE.Vector3();
 // far-tier triangle targets per part (decimated from the game tier when the builders give no far mesh)
 const FAR_TRIS = { skin: 2600, cloth: 3800, hair: 2000, eyes: 260 };
+const FAR_TRIS_MOBILE = { skin: 1100, cloth: 1600, hair: 800, eyes: 160 };
+const LOD_MEDIUM_FAR_NONLOCAL = Object.freeze({ ...LOD_QUALITY.medium, far: 145 });
 let _warmRT = null;
 // G.env.getSkyColors() builds a new object per call: one shared snapshot, refreshed ~4×/s (its colours are live
 // references anyway; only the sun intensity / night numbers are copied) — no per-kid per-frame allocation
@@ -776,9 +778,13 @@ export class Character {
     if (t === T_FAR) {
       const gp = this._tierParts(T_GAME), byKey = {};
       for (const p of gp) byKey[p.key] = p.geo;
+      const q = G.settings?.quality || 'high';
+      const mobileFar = (q === 'medium' || q === 'low') && G.perfFlags?.charFarDecimate !== false;
+      const targets = mobileFar ? FAR_TRIS_MOBILE : FAR_TRIS;
+      const gate = mobileFar ? 1.15 : 1.5;
       for (const p of parts) {
-        const tgt = FAR_TRIS[p.key] ?? 500, n = p.geo.index ? p.geo.index.count / 3 : p.geo.attributes.position.count / 3;
-        if (p.geo === byKey[p.key] || n > tgt * 1.5) p.geo = farGeometry(p.geo, tgt);
+        const tgt = targets[p.key] ?? 500, n = p.geo.index ? p.geo.index.count / 3 : p.geo.attributes.position.count / 3;
+        if (p.geo === byKey[p.key] || n > tgt * gate) p.geo = farGeometry(p.geo, tgt);
         if (p.key !== 'skin' && p.key !== 'cloth') p.shadow = false;   // far: only the body's bulk casts
       }
     }
@@ -892,16 +898,29 @@ export class Character {
       if (L.f >= 1) this._setTier(L.to);
       return;
     }
-    const Q = LOD_QUALITY[G.settings?.quality] || LOD_QUALITY.high;
+    const Q = LOD_QUALITY[q] || LOD_QUALITY.high;
+    // The display tier also selects lifeLv for breath, pose and shared
+    // recoil RNG. Offline shots read this rig, so the aggressive tier policy
+    // is an explicit diagnostic only, not a default rendering optimization.
+    const mobileLod = (q === 'medium' || q === 'low') && G.perfFlags?.charLodPolicy === true;
     let want;
     const px = L.px = this._screenPx();
     if (L.force >= 0) want = L.force;
     else if (!this.inWorld) want = Q.menu;
     else if (px <= 0) want = L.tier;
-    else want = pickTier(px, L.tier, Q, this.isLocal ? Q.heroLocal : Q.hero);
+    else {
+      // Protect local player, close actors, and currently aimed target from early :far downgrade.
+      const aimPt = !this.isLocal && mobileLod ? G.match?.local?.aimPoint : null;
+      const aimed = !!(aimPt && _lodK.distanceToSquared(aimPt) < 4.84);
+      const qPick = (q === 'medium' && mobileLod && !this.isLocal && !aimed) ? LOD_MEDIUM_FAR_NONLOCAL : Q;
+      want = pickTier(px, L.tier, qPick, this.isLocal ? qPick.heroLocal : qPick.hero);
+    }
     if (want === L.tier) return;
     // not drawn yet, hidden, or out of a match: switch at once (nothing to pop); on screen: cross-fade
-    if (!this._rendered || !this.visible || !this.inWorld || dt <= 0 || L.force >= 0) { this._setTier(want); return; }
+    // On medium/low, switch non-local game <-> far immediately to avoid 0.3s double-draw & discard Early-Z stalls.
+    const skipFade = mobileLod && !this.isLocal &&
+      ((L.tier === T_GAME && want === T_FAR) || (L.tier === T_FAR && want === T_GAME));
+    if (!this._rendered || !this.visible || !this.inWorld || dt <= 0 || L.force >= 0 || skipFade) { this._setTier(want); return; }
     this._startFade(want);
   }
 
@@ -2029,11 +2048,17 @@ export class Character {
   // instance per frame with one reused state object. Near/far LOD by camera distance (far = merged static weapon).
   _animWeapon(dt, s, w) {
     let near = true;
-    if (this.inWorld && !this.isLocal && G.camera) near = G.camera.position.distanceToSquared(this.root.position) < 15 * 15;
+    const wq = G.settings?.quality || 'high';
+    // The composed helper also selects the brush's contact geometry before
+    // solving its pose. Preserve the stock distance except in the diagnostic.
+    const nearDist = (wq === 'medium' || wq === 'low') && G.perfFlags?.charLodPolicy === true ? 10 : 15;
+    if (this.inWorld && !this.isLocal && G.camera) near = G.camera.position.distanceToSquared(this.root.position) < nearDist * nearDist;
     // a far-tier kid holds the merged weapon, decimated like the body (a 4–6k-tri gun on a 60 px kid is all waste)
     const farT = this.lod.tier === T_FAR && this.lod.to < 0;
     if (farT) near = false;
     for (let x = w; x; x = x.left) {
+      const wg = x.off?.userData?.iwWeaponGlass;
+      if (wg && wg.visible === farT) wg.visible = !farT;
       if (x.farDec === farT) continue;
       x.farDec = farT;
       x.bodyFar.geometry = farT ? farGeometry(x.def.body, 700) : x.def.body; x.inkFar.geometry = farT ? farGeometry(x.def.ink, 300) : x.def.ink;

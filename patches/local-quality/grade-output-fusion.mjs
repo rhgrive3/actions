@@ -55,6 +55,11 @@ const OUTPUT_TRANSFER_GLSL = /* glsl */`
       // color space
       #ifdef SRGB_TRANSFER
         gl_FragColor = sRGBTransferOETF( gl_FragColor );
+      #endif
+      #ifdef FXAA_LUMA_ALPHA
+        gl_FragColor.a = dot( gl_FragColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
+      #else
+        gl_FragColor.a = 1.0;
       #endif`;
 
 const INLINE_GRADE_GLSL = /* glsl */`
@@ -71,22 +76,26 @@ uniform float gFlash;
 uniform float gAspect;
 
 vec3 iwApplyGrade(vec3 c, vec2 gUv) {
-  c *= gExposure;
+  if (gExposure != 1.0) c *= gExposure;
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
   float chroma = (mx - mn) / max(mx, 1e-4);
   c = max(mix(vec3(l), c, gSat + gVib * (1.0 - smoothstep(0.1, 0.7, chroma))), 0.0);
-  c = 0.18 * pow(max(c, vec3(1e-6)) / 0.18, vec3(gContrast)) + gLift;
+  if (gContrast != 1.0) c = 0.18 * pow(max(c, vec3(1e-6)) / 0.18, vec3(gContrast)) + gLift;
+  else c = max(c, vec3(1e-6)) + gLift;
   float lt = smoothstep(0.015, 0.55, l);
   c *= mix(vec3(1.0), mix(gShadowTint, gHighTint, lt), 1.0 - 0.85 * smoothstep(0.35, 0.8, chroma));
-  vec2 gq = (gUv - 0.5) * vec2(gAspect, 1.0);
-  float gr = length(gq);
-  float gv = smoothstep(0.55, 1.25, gr);
-  c *= 1.0 - gVignette * gv;
-  float glum = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  c = mix(c, vec3(glum), gHurt * 0.45);
-  c *= 1.0 - gHurt * 0.25 * smoothstep(0.4, 1.2, gr);
-  c += gFlash;
+  if (gVignette > 0.0 || gHurt > 0.0) {
+    vec2 gq = (gUv - 0.5) * vec2(gAspect, 1.0);
+    float gr = length(gq);
+    if (gVignette > 0.0) c *= 1.0 - gVignette * smoothstep(0.55, 1.25, gr);
+    if (gHurt > 0.0) {
+      float glum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c = mix(c, vec3(glum), gHurt * 0.45);
+      c *= 1.0 - gHurt * 0.25 * smoothstep(0.4, 1.2, gr);
+    }
+  }
+  if (gFlash != 0.0) c += gFlash;
   return c;
 }
 `;
@@ -105,7 +114,7 @@ const GRADE_UNIFORM_MAP = [
   ['gAspect', 'uAspect'],
 ];
 
-export function buildOutputDefines(renderer) {
+export function buildOutputDefines(renderer, fxaaEnabled = false) {
   const defines = {};
   const cs = renderer?.outputColorSpace;
   const tm = renderer?.toneMapping;
@@ -119,6 +128,7 @@ export function buildOutputDefines(renderer) {
   else if (tm === THREE.AgXToneMapping) defines.AGX_TONE_MAPPING = '';
   else if (tm === THREE.NeutralToneMapping) defines.NEUTRAL_TONE_MAPPING = '';
   else if (tm === THREE.CustomToneMapping) defines.CUSTOM_TONE_MAPPING = '';
+  if (fxaaEnabled) defines.FXAA_LUMA_ALPHA = '';
   return defines;
 }
 
@@ -250,7 +260,8 @@ function ensureExtraOutputFusion(owner) {
   if (!uniforms.toneMappingExposure) {
     uniforms.toneMappingExposure = { value: owner.renderer.toneMappingExposure ?? 1.0 };
   }
-  const defines = { ...(linearMat.defines || {}), ...buildOutputDefines(owner.renderer) };
+  const fxaaEnabled = !!owner.fxaa?.enabled;
+  const defines = { ...(linearMat.defines || {}), ...buildOutputDefines(owner.renderer, fxaaEnabled) };
   const vertexShader = linearMat.vertexShader || EXTRA_VERTEX_SHADER;
   const fusedMat = new THREE.ShaderMaterial({
     name: 'ScreenFXOutputShader',
@@ -260,6 +271,7 @@ function ensureExtraOutputFusion(owner) {
     fragmentShader: fusedFragment,
     depthTest: false,
     depthWrite: false,
+    blending: THREE.NoBlending,
     toneMapped: false,
   });
   owner._extraOutputMat = fusedMat;
@@ -280,6 +292,7 @@ function ensureExtraOutputFusion(owner) {
       fragmentShader: gradeFusedFragment,
       depthTest: false,
       depthWrite: false,
+      blending: THREE.NoBlending,
       toneMapped: false,
     });
     owner._extraGradeCoversAll = EXTRA_REFRACTION_REPLACEMENTS.every(([, to]) => gradeFusedFragment.includes(to));
@@ -292,6 +305,7 @@ function ensureExtraOutputFusion(owner) {
     outputColorSpace: owner.renderer.outputColorSpace,
     toneMapping: owner.renderer.toneMapping,
     taps: linearMat.defines?.TAPS,
+    fxaaEnabled,
   };
   return true;
 }
@@ -316,10 +330,11 @@ export function setupGradeOutputFusion(owner) {
     owner._syncGradeOutputFusion = null;
     return false;
   }
+  const fxaaEnabled = !!owner.fxaa?.enabled;
   const fusedMat = new THREE.RawShaderMaterial({
     name: 'GradeOutputShader',
     uniforms,
-    defines: buildOutputDefines(owner.renderer),
+    defines: buildOutputDefines(owner.renderer, fxaaEnabled),
     vertexShader: FUSED_VERTEX_SHADER,
     fragmentShader: fusedFragment,
     depthTest: false,
@@ -336,6 +351,7 @@ export function setupGradeOutputFusion(owner) {
   owner._gradeOutputState = {
     outputColorSpace: owner.renderer.outputColorSpace,
     toneMapping: owner.renderer.toneMapping,
+    fxaaEnabled,
   };
   owner._syncGradeOutputFusion = syncGradeOutputFusionMethod;
   if (owner.composer && typeof owner.composer === 'object') {
@@ -379,6 +395,7 @@ export function syncGradeOutputFusion(owner) {
     if (fm.depthWrite !== false) fm.depthWrite = false;
     if (fm.blending !== THREE.NoBlending) fm.blending = THREE.NoBlending;
   }
+  const fxaaEnabled = !!owner.fxaa?.enabled;
   const extraEnabled = !!owner.extraPass?.enabled;
   const fuseGrade = !extraEnabled;
 
@@ -399,12 +416,13 @@ export function syncGradeOutputFusion(owner) {
         }
         const linearDefines = owner._extraLinearMat?.defines;
         const taps = linearDefines?.TAPS;
-        const st = owner._extraOutputState || (owner._extraOutputState = { outputColorSpace: null, toneMapping: null, taps: undefined });
-        if (st.outputColorSpace !== r.outputColorSpace || st.toneMapping !== r.toneMapping || st.taps !== taps) {
+        const st = owner._extraOutputState || (owner._extraOutputState = { outputColorSpace: null, toneMapping: null, taps: undefined, fxaaEnabled: undefined });
+        if (st.outputColorSpace !== r.outputColorSpace || st.toneMapping !== r.toneMapping || st.taps !== taps || st.fxaaEnabled !== fxaaEnabled) {
           st.outputColorSpace = r.outputColorSpace;
           st.toneMapping = r.toneMapping;
           st.taps = taps;
-          const nextDefines = { ...(linearDefines || {}), ...buildOutputDefines(r) };
+          st.fxaaEnabled = fxaaEnabled;
+          const nextDefines = { ...(linearDefines || {}), ...buildOutputDefines(r, fxaaEnabled) };
           owner._extraOutputMat.defines = nextDefines;
           owner._extraOutputMat.needsUpdate = true;
           if (owner._extraGradeOutputMat) {
@@ -435,12 +453,26 @@ export function syncGradeOutputFusion(owner) {
     if (uniforms?.toneMappingExposure) {
       uniforms.toneMappingExposure.value = r.toneMappingExposure;
     }
-    const st = owner._gradeOutputState || (owner._gradeOutputState = { outputColorSpace: null, toneMapping: null });
-    if (st.outputColorSpace !== r.outputColorSpace || st.toneMapping !== r.toneMapping) {
+    const st = owner._gradeOutputState || (owner._gradeOutputState = { outputColorSpace: null, toneMapping: null, fxaaEnabled: undefined });
+    if (st.outputColorSpace !== r.outputColorSpace || st.toneMapping !== r.toneMapping || st.fxaaEnabled !== fxaaEnabled) {
       st.outputColorSpace = r.outputColorSpace;
       st.toneMapping = r.toneMapping;
-      owner._gradeOutputMat.defines = buildOutputDefines(r);
+      st.fxaaEnabled = fxaaEnabled;
+      owner._gradeOutputMat.defines = buildOutputDefines(r, fxaaEnabled);
       owner._gradeOutputMat.needsUpdate = true;
+    }
+  }
+  const fxaaUsesLumaAlpha = !!(fxaaEnabled && (fuseGrade || fuseExtra));
+  if (owner.fxaa?.material) {
+    const fm = owner.fxaa.material;
+    const defines = fm.defines || (fm.defines = {});
+    const hasDefine = Object.prototype.hasOwnProperty.call(defines, 'FXAA_LUMA_ALPHA');
+    if (fxaaUsesLumaAlpha && !hasDefine) {
+      defines.FXAA_LUMA_ALPHA = '';
+      fm.needsUpdate = true;
+    } else if (!fxaaUsesLumaAlpha && hasDefine) {
+      delete defines.FXAA_LUMA_ALPHA;
+      fm.needsUpdate = true;
     }
   }
   const srgb8PostTarget = !!(owner.mobile?.touch && !owner.bloom?.enabled && !owner.gtao?.enabled && owner.fxaa?.enabled && ((fuseGrade && !extraEnabled) || fuseGradeIntoExtra));
@@ -468,6 +500,10 @@ export function disposeGradeOutputFusion(owner, { gradeDisposed = false } = {}) 
   }
   if (owner.composer && typeof owner.composer === 'object') {
     owner.composer._onNativeCreated = null;
+  }
+  if (owner.fxaa?.material?.defines && Object.prototype.hasOwnProperty.call(owner.fxaa.material.defines, 'FXAA_LUMA_ALPHA')) {
+    delete owner.fxaa.material.defines.FXAA_LUMA_ALPHA;
+    owner.fxaa.material.needsUpdate = true;
   }
   if (owner.renderPass?._iwOrigRender) {
     owner.renderPass.render = owner.renderPass._iwOrigRender;

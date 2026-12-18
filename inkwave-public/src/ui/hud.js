@@ -965,13 +965,18 @@ export class HUD {
     T.prevInk = ink;
     T.level += (ink - T.level) * (1 - Math.exp(-dt * 14));
     if (idle && !T.bubbles.length && Math.abs(T.sloshV) < 0.01) return;
+    if (T.lastDrawT != null && !low && !T.bubbles.length && T.wobble < 0.005 && Math.abs(T.sloshV) < 0.01
+        && Math.abs(T.level - T.lastLevel) < 0.002 && Math.abs(T.slosh - T.lastSlosh) < 0.003
+        && T.lastSub === sub && T.lastNosub === nosub && L.tankCol && (T.t - T.lastDrawT) < 0.05) return;
+    T.lastDrawT = T.t; T.lastLevel = T.level; T.lastSlosh = T.slosh; T.lastSub = sub; T.lastNosub = nosub;
     this._drawTank(dt, sub, low, nosub);
   }
 
   _drawTank(dt, sub, low, nosub) {
     const T = this._tank, c = this.tankCtx, cv = this.tankCanvas;
     const dpr = Math.min(2, devicePixelRatio || 1);
-    const cw = cv.clientWidth || 18, chh = cv.clientHeight || 74;
+    let cw = this._tankCw, chh = this._tankCh;
+    if (!cw || !chh) { cw = cv.clientWidth || 18; chh = cv.clientHeight || 74; if (cv.clientWidth && cv.clientHeight) { this._tankCw = cw; this._tankCh = chh; } }
     const W = Math.round(cw * dpr), H = Math.round(chh * dpr);
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
     const L = this._L;
@@ -1008,10 +1013,13 @@ export class HUD {
     c.closePath();
     c.fillStyle = T2.g;
     c.fill();
-    // depth shading toward the bottom
-    const g2 = c.createLinearGradient(0, lvl, 0, H);
-    g2.addColorStop(0, 'rgba(255,255,255,.18)'); g2.addColorStop(0.15, 'rgba(255,255,255,0)'); g2.addColorStop(1, cDeep + '66');
-    c.fillStyle = g2;
+    // depth shading toward the bottom (cached when liquid height changes < 0.5 px)
+    if (!T2.g2 || T2.g2W !== W || T2.g2H !== H || T2.g2Col !== cDeep || Math.abs(lvl - T2.g2Lvl) >= 0.5) {
+      const g2 = c.createLinearGradient(0, lvl, 0, H);
+      g2.addColorStop(0, 'rgba(255,255,255,.18)'); g2.addColorStop(0.15, 'rgba(255,255,255,0)'); g2.addColorStop(1, cDeep + '66');
+      T2.g2 = g2; T2.g2W = W; T2.g2H = H; T2.g2Col = cDeep; T2.g2Lvl = lvl;
+    }
+    c.fillStyle = T2.g2;
     c.fill();
     // bubbles
     c.fillStyle = 'rgba(255,255,255,.6)';
@@ -1427,6 +1435,7 @@ export class HUD {
     const w = Math.max(2, Math.round(innerWidth * s)), hh = Math.max(2, Math.round(innerHeight * s));
     if (this.canvas.width !== w || this.canvas.height !== hh) { this.canvas.width = w; this.canvas.height = hh; }
     this._cs = s;
+    this._tankCw = 0; this._tankCh = 0;
   }
   _spawnSmear(amount, hex, angle = null) {
     const W = this.canvas.width, H = this.canvas.height, m = Math.min(W, H);

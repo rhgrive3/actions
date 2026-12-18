@@ -15,6 +15,82 @@ import { nativeGpuTier,nativeRenderCaps,nativeTextureProfile,nativeCompressedTex
 import {sourceLoadingStatus,showNativeWorldRecovery} from './source-menu.mjs';
 // The WebGL context-loss listener persists across stage changes. It must never
 // close over a single build's World/Level/Physics or its Promise scope.
+
+// Candidate static backdrop exclusion lists. Keep their visibility changes out
+// of the default build until all gameplay and cinematic viewpoints are verified.
+// Explicit A/B: ?nativePerfExperiment=env-profile (no-env-profile wins).
+export const NATIVE_STAGE_ENV_PROFILE = Object.freeze({
+ umami: Object.freeze([
+  'CitySkyline',
+  'Terrain', 'Terrain:q1', 'Terrain:q2', 'Terrain:q3',
+  'Trees', 'Trees:0', 'Trees:1', 'Trees:2', 'Trees:3', 'Trees:4',
+  'Sea',
+  'FarScenery', 'FarScenery:containers',
+  'Sailboats', 'Buoys', 'Gulls', 'FerrisWheel', 'LighthouseBeam',
+ ]),
+ brinewater: Object.freeze([
+  'CitySkyline',
+  'Terrain:q1', 'Terrain:q2', 'Terrain:q3',
+  'Trees:0', 'Trees:2', 'Trees:3', 'Trees:4',
+  'FarScenery', 'FarScenery:containers',
+ ]),
+ eeltail: Object.freeze([
+  'CitySkyline',
+  'Terrain:q3',
+  'Trees:1', 'Trees:3', 'Trees:4',
+ ]),
+ undertow: Object.freeze([
+  'CitySkyline',
+  'Trees', 'Trees:0', 'Trees:1', 'Trees:2', 'Trees:3', 'Trees:4',
+  'FarScenery', 'FarScenery:containers',
+  'Sailboats', 'Buoys', 'Gulls', 'FerrisWheel', 'LighthouseBeam',
+ ]),
+});
+
+function configuredEnvProfile(stageId){
+ if(!Object.hasOwn(NATIVE_STAGE_ENV_PROFILE,stageId))return null;
+ try{
+  const raw=new URLSearchParams(globalThis.location?.search||'').get('nativePerfExperiment')||'';
+  const tokens=raw.split(',').map(value=>value.trim());
+  return tokens.includes('env-profile')&&!tokens.includes('no-env-profile')?NATIVE_STAGE_ENV_PROFILE[stageId]:null;
+ }catch{return null;}
+}
+
+export function clearNativeEnvProfile(env){
+ if(!env)return;
+ const st=env._nativeEnvProfileState;
+ if(st?.saved){
+  for(const [obj,prev] of st.saved){
+   if(obj)obj.visible=prev;
+  }
+  st.saved.clear();
+ }
+ env._nativeEnvProfileState=null;
+ env._clearNativeEnvProfile=null;
+}
+
+export function applyNativeEnvProfile(env,stageId){
+ return applyConfiguredEnvProfile(env,stageId,configuredEnvProfile(stageId));
+}
+function applyConfiguredEnvProfile(env,stageId,names){
+ if(!env||!env.root)return null;
+ clearNativeEnvProfile(env);
+ if(!names||!names.length)return null;
+ env._chunkTreesByIsland?.();
+ const hideSet=new Set(names);
+ const saved=new Map();
+ const hidden=[];
+ env.root.traverse(obj=>{
+  if(!obj||!obj.name||!hideSet.has(obj.name))return;
+  if(!saved.has(obj))saved.set(obj,obj.visible);
+  obj.visible=false;
+  hidden.push(obj.name);
+ });
+ env._nativeEnvProfileState={stageId,saved,hidden};
+ env._clearNativeEnvProfile=()=>clearNativeEnvProfile(env);
+ return {stageId,hiddenCount:hidden.length,hidden};
+}
+
 let ACTIVE_NATIVE_PENDING = null;
 function nativeStageActive(){
  const pending=ACTIVE_NATIVE_PENDING;
@@ -304,13 +380,25 @@ export function buildNativeWorld(game,map,current){
   game.decor={group:display.group,setTeamColors(){},update(){},setNight(){},dispose(){}};
   game.swimWake=wake;game.minimap=minimap;game.nativeWorld=nextWorld;
   if(G.env?.rebuildForArena)G.env.rebuildForArena(level.bounds,game._footprint(level));
+  const envProfile=configuredEnvProfile(map.id);
+  // Resolve experiment eligibility once; a disabled or unrelated profile
+  // must not parse the URL or traverse the Environment in update().
+  if(envProfile)nextWorld.applyEnvProfile=env=>{
+   if(nextWorld.disposed)return null;
+   const m=applyConfiguredEnvProfile(env,map.id,envProfile);
+   if(m)nextWorld.metrics.nativeEnvProfile=m;
+   return m;
+  };
   nextWorld.installEnvCull=env=>{
    if(nextWorld.disposed||!eeltailEnvOccluders)return null;
    const m=installEeltailEnvCull(env,eeltailEnvOccluders,map.id);
    if(m)nextWorld.metrics.eeltailEnvCull=m;
    return m;
   };
-  if(G.env)nextWorld.installEnvCull(G.env);
+  if(G.env){
+   nextWorld.applyEnvProfile?.(G.env);
+   nextWorld.installEnvCull(G.env);
+  }
   game._shadowRoots();if(G.teamColors[0])game._setPalette(game.palette||game._pickPalette());
   if(!current()||signal.aborted)throw new DOMException('Aborted','AbortError');
   minimap.activate();wake.reset();
@@ -334,6 +422,7 @@ export function buildNativeWorld(game,map,current){
     recover(()=>restoreWorld(game,snapshot));
     recover(()=>applyNativeGpuBudget(game,G,snapshot.nativeWorld?.metrics?.gpuBudget||null));
     recover(()=>clearEeltailEnvCull(G.env));
+    recover(()=>clearNativeEnvProfile(G.env));
     recover(()=>{if(snapshot.level?.bounds && G.env?.rebuildForArena)
       G.env.rebuildForArena(snapshot.level.bounds,game._footprint(snapshot.level));});
     recover(()=>game._shadowRoots());
@@ -377,6 +466,7 @@ export function buildNativeWorld(game,map,current){
 export function releaseNativeWorld(game){
  game._nativeAbort?.abort();
  clearEeltailEnvCull(G.env);
+ clearNativeEnvProfile(G.env);
  if(!game.nativeWorld)return;
  applyNativeGpuBudget(game,G,null);
  G.scene?.remove?.(game.levelMesh);

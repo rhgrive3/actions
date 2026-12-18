@@ -86,6 +86,37 @@ export function adaptPaintHotpath(rel, code, replaceOnce) {
       const vi = q * 4 + c;
       this.aLocal[vi * 3 + 2] = dn;`,
     'reuse identical paint quad positions and local coordinates');
+  // Hoist stable _cpuSplat grid/dead/counts references and composed ownership order
+  // outside the inner i/j loop without disturbing downstream distance/native-stages anchors.
+  change('    const cellA = f.cu * f.cv;',
+    '    const grid = this.grid, dead = this.dead, counts = this.counts, isTurf = !!f.turf;\n    const cellA = f.cu * f.cv;',
+    'hoist stable grid, dead, counts and turf flag in _cpuSplat');
+  change('        this.grid[k] = val;',
+    '        grid[k] = val;',
+    'write hoisted grid in _cpuSplat');
+  if (code.includes('if (!this._paintClaimPreparedCell(k, val, orderId || this._paintCurrentOrder, orderState)) continue;')) {
+    change('    const grid = this.grid, dead = this.dead, counts = this.counts, isTurf = !!f.turf;',
+      '    const grid = this.grid, dead = this.dead, counts = this.counts, isTurf = !!f.turf, activeOrder = orderId || this._paintCurrentOrder || 0;',
+      'hoist active paint order outside _cpuSplat cell loop');
+    change('        if (!this._paintClaimPreparedCell(k, val, orderId || this._paintCurrentOrder, orderState)) continue;',
+      '        if (!this._paintClaimPreparedCell(k, val, activeOrder, orderState)) continue;',
+      'pass hoisted active paint order to _paintClaimPreparedCell');
+    change(
+      '        if (this._inkMarkRow) { if (f.turf && !this.dead[k]) { dirtyMin = Math.min(dirtyMin, i); dirtyMax = Math.max(dirtyMax, i); dirtyCount++; } } else if (this._inkMark) this._inkMark(f, i, j);\n' +
+      '        if (f.turf && !this.dead[k]) {\n' +
+      '          claimed += cellA;\n' +
+      '          if (prev) this.counts[prev - 1]--;\n' +
+      '          this.counts[team]++;\n' +
+      '        }',
+      '        const liveTurf = isTurf && !dead[k];\n' +
+      '        if (this._inkMarkRow) { if (liveTurf) { if (i < dirtyMin) dirtyMin = i; if (i > dirtyMax) dirtyMax = i; dirtyCount++; } } else if (this._inkMark) this._inkMark(f, i, j);\n' +
+      '        if (liveTurf) {\n' +
+      '          claimed += cellA;\n' +
+      '          if (prev) counts[prev - 1]--;\n' +
+      '          counts[team]++;\n' +
+      '        }',
+      'deduplicate turf/dead check and hoist counts in composed _cpuSplat');
+  }
   // Exact inner-disc admission: all five sine terms sum to no less
   // than -(0.12+0.08+0.05+0.03+0.018) = -0.298, and the two cos^even
   // spikes are nonnegative. Hence blobWobble >= 0.702 for any seed/angle.

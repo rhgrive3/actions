@@ -352,3 +352,57 @@ test('U9 composer-target-adapter preserves exact round-trip revertComposerTarget
   assert.ok(adapted.includes('setPixelRatioAndSize(ratio, width, height)'));
   assert.equal(revertComposerTarget(adapted), raw);
 });
+
+test('PP-01: Renderer.setDynamicScale early-returns below 0.02 delta and coalesces ratio+size into a single native.setSize', async () => {
+  const win = { devicePixelRatio: 2, innerWidth: 1133, innerHeight: 691, location: { reload() {} } };
+  const { Renderer } = await loadComposedRenderer({ windowObj: win, mobile: { touch: true, ios: true } });
+
+  const nativeSetSizeCalls = [];
+  const rendererSetSizeCalls = [];
+  const lazy = createLazyComposerTarget((size) => ({
+    _pixelRatio: size.pixelRatio,
+    passes: [],
+    addPass(p) { this.passes.push(p); },
+    setPixelRatio(pr) { this._pixelRatio = pr; this.setSize(size.width, size.height); },
+    setSize(w, h) { nativeSetSizeCalls.push({ pr: this._pixelRatio, w, h }); },
+    render() {},
+    dispose() {},
+  }), { width: 1133, height: 691, pixelRatio: 1.0 });
+  lazy.render();
+
+  let rendererPr = 1.0;
+  const fxaaTexel = { x: 0, y: 0, set(x, y) { this.x = x; this.y = y; } };
+  const owner = Object.create(Renderer.prototype);
+  owner.mobile = { touch: true, ios: true };
+  owner.settings = { quality: 'medium', shadows: false, bloom: false };
+  owner.q = { pixelRatio: 1.0, msaa: 0, ao: false, bloom: false };
+  owner.dynScale = 1.0;
+  owner._dpr = 2;
+  owner._w = 1133;
+  owner._h = 691;
+  owner.renderer = {
+    getPixelRatio: () => rendererPr,
+    setPixelRatio: (v) => { rendererPr = v; },
+    setSize: (w, h) => rendererSetSizeCalls.push({ w, h }),
+  };
+  owner.composer = lazy;
+  owner.fxaa = { uniforms: { uTexel: { value: fxaaTexel } } };
+  owner.grade = { uniforms: { uAspect: { value: 1133 / 691 } } };
+  owner.camera = { aspect: 1133 / 691, updateProjectionMatrix() {} };
+
+  // Delta < 0.02 must early-return without touching composer or renderer.
+  owner.setDynamicScale(0.985);
+  assert.equal(owner.dynScale, 1.0);
+  assert.equal(nativeSetSizeCalls.length, 0);
+
+  // Real dynamic-scale drop (1.0 -> 0.6) calls native.setSize at most once.
+  owner.setDynamicScale(0.6);
+  assert.equal(owner.dynScale, 0.6);
+  assert.equal(nativeSetSizeCalls.length, 1);
+  assert.deepEqual(nativeSetSizeCalls[0], { pr: 0.6, w: 1133, h: 691 });
+  // Unchanged logical viewport skips redundant renderer.setSize.
+  assert.equal(rendererSetSizeCalls.length, 0);
+  // FXAA uTexel matches integer-floored drawing buffer (679x414).
+  assert.equal(fxaaTexel.x, 1 / 679);
+  assert.equal(fxaaTexel.y, 1 / 414);
+});

@@ -1,5 +1,56 @@
 const defaultNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
+// warmS3Shapes() tuple order: [0:body, 1:slashH, 2:slashV, 3:shell, 4:core, 5:sparks, 6:sheets.mesh, 7:sheets.drillMesh]
+function resolveMatchWeaponNeeds(m, G) {
+  const actors = Array.isArray(G?.actors) && G.actors.length
+    ? G.actors
+    : (Array.isArray(m?.actors) && m.actors.length ? m.actors : null);
+  if (!actors) return null;
+  const shapeIndices = new Set();
+  let needsBeam = false;
+  let sawWeapon = false;
+  for (const actor of actors) {
+    const w = actor?.weapon;
+    if (!w) continue;
+    sawWeapon = true;
+    const rec = w.catalogRecord;
+    const family = rec?.family || w.type || '';
+    const srcActor = rec?.sourceActor || '';
+    const wid = String(w.id || rec?.id || '').toLowerCase();
+    if (family === 'shooter' || family === 'dualies' || family === 'stringer') {
+      shapeIndices.add(0);
+      shapeIndices.add(6);
+    } else if (family === 'brella' || family === 'shelter') {
+      shapeIndices.add(0);
+    } else if (family === 'splatana' || family === 'saber') {
+      shapeIndices.add(1);
+      shapeIndices.add(2);
+      shapeIndices.add(6);
+    } else if (family === 'slosher') {
+      if (srcActor === 'WeaponSlosherBathtub' || wid.includes('bathtub') || wid.includes('bloblobber')) {
+        shapeIndices.add(3);
+        shapeIndices.add(4);
+      } else if (srcActor === 'WeaponSlosherWashtub' || wid.includes('washtub') || wid.includes('explosher')) {
+        shapeIndices.add(5);
+      } else if (srcActor === 'WeaponSlosherLauncher' || wid.includes('launcher') || wid.includes('machine')) {
+        shapeIndices.add(6);
+        shapeIndices.add(7);
+      } else if (srcActor) {
+        // Standard sloshers (e.g., Slosher, Tri-Slosher, Dread Wringer) use blob path only.
+      } else {
+        for (const i of [3, 4, 5, 6, 7]) shapeIndices.add(i);
+      }
+    } else if (family === 'charger' || wid.includes('charger')) {
+      needsBeam = true;
+    } else if (family === 'roller' || family === 'brush' || family === 'blaster' || family === 'splatling' || family === 'spinner') {
+      // Uses standard projectile blob path; no extra S3 shape or charger beam required.
+    } else {
+      return null;
+    }
+  }
+  return sawWeapon ? { shapeIndices, needsBeam } : null;
+}
+
 export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
   if (!m || m.attract || game?.match !== m || (flow && !flow.current())) {
     return Promise.resolve();
@@ -44,9 +95,19 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
       work.push(renderer.compileAsync(paint.scene, paint.cam));
     }
     if (sceneRT && P && G?.camera && G?.scene) {
+      const needs = resolveMatchWeaponNeeds(m, G);
       const raw = typeof P.warmS3Shapes === 'function' ? P.warmS3Shapes() : null;
-      const objects = Array.isArray(raw) ? [...raw] : [];
-      if (typeof P._beamMesh === 'function' && Array.isArray(P.beamPool)) {
+      let objects = [];
+      if (Array.isArray(raw)) {
+        if (needs && raw.length === 8) {
+          for (let i = 0; i < raw.length; i++) {
+            if (needs.shapeIndices.has(i) && raw[i]) objects.push(raw[i]);
+          }
+        } else {
+          objects = [...raw];
+        }
+      }
+      if ((!needs || needs.needsBeam) && typeof P._beamMesh === 'function' && Array.isArray(P.beamPool)) {
         const beam = P._beamMesh();
         if (beam) {
           beam.visible = false;

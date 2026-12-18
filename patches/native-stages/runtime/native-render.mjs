@@ -1077,7 +1077,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  let liveTextures=textures;
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],bgShadowMeshes=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
- const aliasOpaque=optimization||quality==='low';
+ const aliasOpaque=optimization||quality!=='high';
  const baseMinCullTris=quality==='low'?2048:512;
  const batchIndexLimit=quality==='low'?4096*3:512*3;
  const occlusion=nativePerfExperiment('occlusion'),cacheOrder=nativePerfExperiment('cache');
