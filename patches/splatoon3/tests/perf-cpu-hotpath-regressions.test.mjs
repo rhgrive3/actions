@@ -577,36 +577,23 @@ test('trizooka-collision: installTrizookaPierce reuses scratch safely across re-
 });
 
 // ============================================================================
-// 6. special-vfx.mjs: Reefslider groundBelow 0.05m cache & tentaHud outsideBrackets skip
+// 6. special-vfx.mjs: Reefslider live ground probes & tentaHud outsideBrackets skip
 // ============================================================================
 
-test('special-vfx: cachedGroundBelow reuses result under 0.05m displacement and refreshes at >= 0.05m', () => {
-  let raycastCalls = 0;
-  const cachedGroundBelow = compileFn(vfxFns.get('cachedGroundBelow'), {
-    groundBelow: (_self, a) => {
-      raycastCalls++;
-      return a.pos.y - 1.0;
-    },
-  });
-
-  const actor = { pos: new THREE.Vector3(5, 1.5, 5) };
-  const cache = {};
-  const g1 = cachedGroundBelow({}, actor, cache);
-  assert.equal(raycastCalls, 1);
-  assert.equal(g1, 0.5);
-
-  // Move by 0.02m (< 0.05m): cache hit
-  actor.pos.x = 5.02;
-  const g2 = cachedGroundBelow({}, actor, cache);
-  assert.equal(raycastCalls, 1);
-  assert.equal(g2, 0.5);
-
-  // Move by 0.06m (>= 0.05m): cache miss, recomputes
-  actor.pos.x = 5.08;
-  actor.pos.y = 2.0;
-  const g3 = cachedGroundBelow({}, actor, cache);
-  assert.equal(raycastCalls, 2);
-  assert.equal(g3, 1.0);
+test('special-vfx: Reefslider follows moving surfaces and nearby ledges', () => {
+  const groundBelowPoint = compileFn(vfxFns.get('groundBelowPoint'), {finite: Number.isFinite});
+  const groundBelow = compileFn(vfxFns.get('groundBelow'), {groundBelowPoint});
+  const actor = {pos: new THREE.Vector3(5, 1.5, 5)};
+  let floor = 0.5;
+  const self = {THREE, api: {}, v: Array.from({length:8}, () => new THREE.Vector3()),
+    G:{physics:{raycast(from) {
+      return {hit: true, point: {y: from.x > 5.01 ? -1 : floor}};
+    }}}};
+  assert.equal(groundBelow(self, actor), .5);
+  floor = 1;
+  assert.equal(groundBelow(self, actor), 1);
+  actor.pos.x += .02;
+  assert.equal(groundBelow(self, actor), -1);
 });
 
 test('special-vfx: tentaHud outsideBrackets skips redundant setAttribute("d", ...) when unchanged', () => {
