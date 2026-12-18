@@ -287,27 +287,21 @@ export function installCustomMatchMenus(Menus) {
           if (f && panel.contains(f)) keepVisible(f, scr.el);
           return prevFocus ? prevFocus.call(this, f) : undefined;
         };
-        // The setup screen walks an explicit focus graph (MATCH LENGTH -> START).
-        // Thread the panel into it: LENGTH -> panel header, top row -> LENGTH,
-        // bottom row -> START. Inside the panel left/right adjust and the menu's
-        // spatial search handle the grid.
+        // On touch layouts the dialog owns its own focus chain, including Done.
+        // On desktop use DOM order for vertical movement so neither column of
+        // the roster grid is skipped; left/right still belong to the steppers.
         const prevNav = scr.onNav;
         const byId = id => scr.el.querySelector(`[data-id="${id}"]`);
         scr.onNav = function (dir) {
-          const f = menus._focus;
-          if (f && dir === 'down' && f.dataset.id === 'length') {
-            const head = custom.querySelector('[data-id="cm-head"]');
-            if (head) { menus._moveFocus(head, dir); return true; }
-          }
-          if (f && dir === 'down' && f.dataset.id === 'cm-head') {
-            const first = [...custom.querySelectorAll('.s3-cm-body [data-nav]')].find(e => e.offsetParent !== null);
-            if (first) { menus._moveFocus(first, dir); return true; }
-          }
-          if (f && custom.contains(f) && (dir === 'up' || dir === 'down')) {
-            const fr = f.getBoundingClientRect();
-            const rows = [...custom.querySelectorAll('[data-nav]')].filter(e => e !== f && e.offsetParent !== null).map(e => e.getBoundingClientRect());
-            const more = dir === 'down' ? rows.some(r => r.top >= fr.bottom - 2) : rows.some(r => r.bottom <= fr.top + 2);
-            const target = more ? null : byId(dir === 'down' ? 'start' : 'length');
+          if (!menus._modal && (dir === 'up' || dir === 'down')) {
+            const f = menus._focus;
+            const rows = [...custom.querySelectorAll('[data-nav]')].filter(e => !e.disabled && e.offsetParent !== null);
+            const i = rows.indexOf(f);
+            const down = dir === 'down';
+            const target = i >= 0
+              ? rows[i + (down ? 1 : -1)] ?? byId(down ? 'start' : 'length')
+              : down && f && f === byId('length') ? rows[0]
+              : !down && f && f === byId('start') ? rows.at(-1) : null;
             if (target) { menus._moveFocus(target, dir); return true; }
           }
           return prevNav ? prevNav.call(this, dir) : false;

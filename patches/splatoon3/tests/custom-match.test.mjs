@@ -110,15 +110,48 @@ async function loadPanel() {
     constructor(tag) { this.tagName = tag; this.childNodes = []; this.attrs = {}; this.listeners = {}; this.dataset = {}; const cls = new Set();
       this.classList = { add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c), toggle: (c, on = !cls.has(c)) => (on ? cls.add(c) : cls.delete(c), on) }; }
     get offsetWidth() { return 1; }
-    append(...xs) { for (const x of xs) this.childNodes.push(x instanceof FakeNode ? x : new FakeText(String(x))); }
+    getBoundingClientRect() {
+      const siblings = this.parentElement?.childNodes ?? [];
+      const i = siblings.indexOf(this), top = this.dataset.id === 'cm-head' ? 0 : 20 + 20 * Math.max(0, i);
+      return { top, bottom: top + 20 };
+    }
+    get offsetParent() {
+      for (let n = this; n; n = n.parentElement) {
+        if (n.hidden || (n.hasClass('s3-cm-body') && !n.parentElement?.hasClass('is-open'))) return null;
+      }
+      return this.parentElement ?? null;
+    }
+    append(...xs) {
+      for (let x of xs) {
+        if (!(x instanceof FakeNode)) x = new FakeText(String(x));
+        if (x.parentElement) x.parentElement.childNodes.splice(x.parentElement.childNodes.indexOf(x), 1);
+        x.parentElement = this;
+        this.childNodes.push(x);
+      }
+    }
+    before(x) {
+      const parent = this.parentElement;
+      parent.append(x);
+      parent.childNodes.splice(parent.childNodes.indexOf(this), 0, parent.childNodes.pop());
+    }
     get textContent() { return this.childNodes.map(c => c.textContent).join(''); }
-    set textContent(v) { this.childNodes = v === '' ? [] : [new FakeText(String(v))]; }
+    set textContent(v) { for (const n of this.childNodes) n.parentElement = null; this.childNodes = v === '' ? [] : [new FakeText(String(v))]; }
     setAttribute(k, v) { this.attrs[k] = String(v); }
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
     click() { for (const fn of this.listeners.click || []) fn({ stopPropagation() {}, preventDefault() {} }); }
     all() { const out = []; const walk = n => { for (const c of n.childNodes) { out.push(c); walk(c); } }; walk(this); return out; }
     contains(n) { return n === this || this.all().includes(n); }
-    querySelector(sel) { const m = /^\[data-id="(.+)"\]$/.exec(sel); return m ? this.all().find(n => n.dataset?.id === m[1]) ?? null : null; }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+    querySelectorAll(sel) {
+      const id = /^\[data-id="(.+)"\]$/.exec(sel);
+      if (id) return this.all().filter(n => n.dataset.id === id[1]);
+      if (sel === '.s3-cm-body [data-nav]') return this.querySelector('.s3-cm-body')?.querySelectorAll('[data-nav]') ?? [];
+      if (sel === '[data-nav]') return this.all().filter(n => n.dataset.nav);
+      if (sel === '[data-custom-match]') return this.all().filter(n => Object.hasOwn(n.attrs, 'data-custom-match'));
+      if (sel.startsWith('.')) return this.all().filter(n => n.hasClass(sel.slice(1)));
+      return [];
+    }
+    get isConnected() { return this.parentElement?.isConnected ?? this.connected === true; }
     hasClass(c) { return (this.attrs.class || this.className || '').split(/\s+/).includes(c) || this.classList.contains(c); }
   }
   class FakeText extends FakeNode { constructor(s) { super('#text'); this.data = s; } get textContent() { return this.data; } }
@@ -196,4 +229,94 @@ test('setup panel controls are menu-navigable and adjust saves the setting', () 
   ui.binds.get(dmg).adjust(1);
   assert.ok(rules.readCustomMatch(s).mutators.damage > before, 'damage rule steps up');
   assert.match(panel.customMatchSummary(rules.readCustomMatch(s), false), /ダメージ×/, 'summary names the changed rule');
+}));
+
+async function setupNavigation({ panel, FakeNode }, touch) {
+  const fs = await import('node:fs');
+  let layout = fs.readFileSync(new URL('../runtime/menu-layout.mjs', import.meta.url), 'utf8');
+  layout = layout.replace(/^import .*;$/gm, '').replace(/^export /gm, '');
+  const installLayout = new Function('isJa', 'GLYPHS', layout + '\nreturn installMenuLayout;')(false, {});
+  const native = fs.readFileSync(new URL('../../../inkwave-public/src/ui/menus.js', import.meta.url), 'utf8');
+  const start = native.indexOf('  _nav(dir) {'), end = native.indexOf('\n  }', start);
+  assert.ok(start >= 0 && end > start, 'uses native key/pad dispatcher');
+  const node = cls => Object.assign(new FakeNode('div'), { className: cls });
+  globalThis.document.documentElement = node('');
+  if (touch) globalThis.document.documentElement.classList.add('iw-touch');
+  const Menus = new Function('node', 'touch', `return class Menus {
+    constructor() { this._setup = { mode: 'turf' }; this._binds = new Map(); this.current = 'setup'; this._input = touch ? 'touch' : 'key'; this.starts = 0; }
+    ${native.slice(start, end + 4)}
+    _bind(el, opts) { el.dataset.id = opts.id; el.dataset.nav = opts.type || 'button'; this._binds.set(el, opts); return el; }
+    _btn(opts) { const b = node('button'); b.append(node('iw-btn__label'), node('iw-btn__sub')); return this._bind(b, opts); }
+    _setFocus(el) { this._focus = el; }
+    _press() {}
+    _bump() {}
+    _spatial() { return null; }
+    _moveFocus(el) { this._setFocus(el); return true; }
+    _openModal({ buttons }) {
+      this._modalPrev = this._focus;
+      this._modal = Object.assign(node('iw-modal'), { connected: true });
+      const body = node('iw-modal__btns');
+      body.append(this._btn({ id: 'modal-0', accept: buttons[0].accept }));
+      this._modal.append(body);
+    }
+    _closeModal() { this._modal.connected = false; this._modal = null; this._setFocus(this._modalPrev); }
+    _scr_setup() {
+      const el = Object.assign(node('screen'), { connected: true });
+      const left = node('iw-ss__left'), list = node('iw-ss__list'), match = node('iw-ss__match');
+      list.style = { setProperty() {} };
+      const ticket = this._bind(node('iw-ticket'), { id: 'stage' });
+      list.append(ticket);
+      const diff = this._bind(node('row'), { id: 'difficulty' }), len = this._bind(node('row'), { id: 'length' });
+      const start = this._btn({ id: 'start', accept: () => { this.starts++; } });
+      match.append(diff, len);
+      left.append(list, match);
+      const foot = node('iw-ss__foot');
+      foot.append(this._btn({ id: 'weapon' }), this._btn({ id: 'look' }), start);
+      el.append(left, node('iw-ss__hero'), foot, this._btn({ id: 'time' }));
+      return { el, onNav: dir => {
+        if (this._focus === len && dir === 'down') { this._moveFocus(start, dir); return true; }
+        return false;
+      } };
+    }
+  };`)(node, touch);
+  installLayout({ Menus });
+  panel.installCustomMatchMenus(Menus);
+  const menus = new Menus();
+  menus._scr = menus._scr_setup();
+  const focus = id => menus._setFocus(menus._scr.el.querySelector(`[data-id="${id}"]`));
+  const id = () => menus._focus?.dataset.id;
+  return { menus, focus, id };
+}
+
+test('desktop vertical key/pad navigation reaches all seven roster slots in both directions', () => withFakeDocument(async env => {
+  const { menus, focus, id } = await setupNavigation(env, false);
+  focus('length'); menus._nav('down'); assert.equal(id(), 'cm-head');
+  menus._nav('accept');
+  const slots = ['cm-ally0', 'cm-ally1', 'cm-ally2', 'cm-enemy0', 'cm-enemy1', 'cm-enemy2', 'cm-enemy3'];
+  for (const next of slots) { menus._nav('down'); assert.equal(id(), next); }
+  for (const next of slots.slice(0, -1).reverse()) { menus._nav('up'); assert.equal(id(), next); }
+  menus._nav('up'); assert.equal(id(), 'cm-head');
+  menus._nav('up'); assert.equal(id(), 'length');
+}));
+
+test('mobile Battle settings skips collapsed controls and never navigates to the underlying Start button', () => withFakeDocument(async env => {
+  const { menus, focus, id } = await setupNavigation(env, true);
+  const open = () => {
+    focus('match-options'); menus._nav('accept');
+    assert.ok(menus._modal);
+    menus._nav('down'); assert.equal(id(), 'difficulty');
+    menus._nav('down'); assert.equal(id(), 'length');
+    menus._nav('down'); assert.equal(id(), 'cm-head');
+  };
+  open();
+  menus._nav('down'); assert.equal(id(), 'modal-0');
+  menus._nav('down'); assert.equal(id(), 'modal-0');
+  menus._nav('accept'); assert.equal(menus._modal, null); assert.equal(menus.starts, 0);
+  open(); menus._nav('accept');
+  menus._nav('down'); assert.equal(id(), 'cm-ally0');
+  for (let i = 0; i < 20; i++) menus._nav('down');
+  assert.equal(id(), 'modal-0');
+  menus._nav('up'); assert.equal(id(), 'cm-special');
+  menus._nav('down'); menus._nav('accept'); assert.equal(id(), 'match-options');
+  assert.equal(menus._modal, null); assert.equal(menus.starts, 0);
 }));
