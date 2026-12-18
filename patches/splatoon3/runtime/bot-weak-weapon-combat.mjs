@@ -10,7 +10,7 @@ import { applyChargerCombat, chargerAnchorHoldWanted } from './bot-ai-charger.mj
 import { applyBlasterCombat } from './bot-ai-blaster.mjs';
 import { applyRollerCombat } from './bot-ai-roller.mjs';
 import { applyStringerCombat, triStringerDirectLane, triStringerLaneWatchWanted } from './bot-ai-stringer.mjs';
-import { applySplatanaCombat } from './bot-ai-splatana.mjs';
+import { applySplatanaCombat, suppressForwardStepPreserveDir } from './bot-ai-splatana.mjs';
 import { applyBrushCombat } from './bot-ai-brush.mjs';
 import { applySplatlingCombat } from './bot-ai-splatling.mjs';
 import { applyBrellaCombat } from './bot-ai-brella.mjs';
@@ -417,6 +417,9 @@ export function botWeakWeaponCombat(brain, G, actor, dt, move, ctx) {
     case 'brella':    res = applyBrellaCombat(brain, G, actor, dt, dispatchMove, ctx); break;
     case 'slosher':   res = applySlosherCombat(brain, G, actor, dt, dispatchMove, ctx); break;
     default:          clampMoveInsideAlliedBubbler(actor, move, ctx); return null;
+  }
+  if (navOwnsMove && move && rawFamily === 'splatana' && ctx.suppressSplatanaForwardStep) {
+    suppressForwardStepPreserveDir(move, ctx.suppressSplatanaAimYaw);
   }
   if (navOwnsMove && !isManagedCombat && move && (rawFamily === 'charger' || rawFamily === 'splatling' || rawFamily === 'stringer') &&
       ctx.enemyVisible && (wr.charging || wr.streaming) && ctx.dist <= ctx.range * 1.15) {

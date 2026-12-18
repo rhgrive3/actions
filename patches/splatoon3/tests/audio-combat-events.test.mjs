@@ -214,7 +214,7 @@ test('special phase owners select real installed MP3 events, not nonexistent dod
     ['tripleInkstrike','marker','fire'],
     ['crabTank','cannon','fire_alt'],
     ['waveBreaker','pulse','impact'],
-    ['killerWail','laser','fire'],
+    ['killerWail','laserStart','fire'],
     ['reefslider','impact','explosion'],
     ['tentaMissiles','target','ready'],
     ['killerWail','target','ready'],

@@ -121,9 +121,9 @@ export const SPLATANA_PROFILES = Object.freeze({
     maxFollowYaw: 0.42,
     usePathChargeInTurf: false,
     reserveWindow: 14 / HZ,
-    chargeHoldMax: 0.24,
-    stepHoldMax: 0.14,
-    holdJitter: 0.028,
+    chargeHoldMax: 0.13,
+    stepHoldMax: 0.10,
+    holdJitter: 0.020,
     comboWindow: 0.78,
     comboMaxSlashes: 2,  // 60 + 30 (+ 30) fast skirmish follow-up
     strafeMinT: 0.38,    // Brisk human crab-walk feints
@@ -396,7 +396,7 @@ function setMove2D(move, x, z) {
  * Prevents accidental forward-step lunge (saberStepRequested triggers when dot(move, aimDir) >= 0.9)
  * when we intentionally want a fast stationary/strafing vertical slash.
  */
-function suppressForwardStep(move, aimYaw, strafeSign) {
+export function suppressForwardStep(move, aimYaw, strafeSign) {
   if (!move || typeof move.x !== 'number') return;
   const fx = Math.sin(aimYaw);
   const fz = Math.cos(aimYaw);
@@ -407,6 +407,34 @@ function suppressForwardStep(move, aimYaw, strafeSign) {
     const rz = -Math.sin(aimYaw) * sign;
     // Redirect to mostly lateral crab-walk (dot with aimDir ~ 0.35 << 0.90)
     setMove2D(move, fx * 0.35 + rx * 0.94, fz * 0.35 + rz * 0.94);
+  }
+}
+
+/**
+ * Direction-preserving forward-step suppressor for navOwnsMove paths.
+ * saber-step.mjs evaluates raw dot(move, aimDir) without normalizing move, so
+ * scaling move down in place keeps raw < 0.90 without deflecting off ledges/ramps.
+ */
+export function suppressForwardStepPreserveDir(move, aimYaw) {
+  if (!move || typeof move.x !== 'number') return;
+  const fx = Math.sin(aimYaw);
+  const fz = Math.cos(aimYaw);
+  const dot = move.x * fx + move.z * fz;
+  if (dot >= 0.78) {
+    const scale = 0.75 / dot;
+    const nx = move.x * scale;
+    const nz = move.z * scale;
+    if (typeof move.set === 'function') move.set(nx, 0, nz);
+    else { move.x = nx; move.y = 0; move.z = nz; }
+  }
+}
+
+function requestSuppressForwardStep(move, aimYaw, strafeSign, ctx) {
+  suppressForwardStep(move, aimYaw, strafeSign);
+  if (ctx && !Object.isFrozen(ctx)) {
+    ctx.suppressSplatanaForwardStep = true;
+    ctx.suppressSplatanaAimYaw = aimYaw;
+    ctx.suppressSplatanaStrafeSign = strafeSign;
   }
 }
 
@@ -465,7 +493,9 @@ function driveHorizontalTap(actor, wr, it, reserveWindow) {
     return;
   }
   if (cd <= EPS) {
-    it.fire = !prevFire;
+    // Let an already-released saberReserve replay in 0F on !fire;
+    // otherwise press immediately without a 1F !prevFire skip.
+    it.fire = !(cs?.saberReserve && !cs.saberReserve.held);
     return;
   }
   if (reserveWindow > 0 && cd <= reserveWindow + EPS && !prevFire && !cs?.saberReserve) {
@@ -823,6 +853,9 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
   const it = actor.intent;
   const wr = actor.weaponRunner;
   if (!it || !wr) return null;
+  if (ctx && !Object.isFrozen(ctx)) {
+    ctx.suppressSplatanaForwardStep = false;
+  }
 
   const profile = resolveSplatanaProfile(actor.weapon);
   const st = getSplatanaState(brain, actor.id);
@@ -950,6 +983,13 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
         // Keep brief pre-charge while closing in or reacquiring
         it.fire = curCharge < FULL_CHARGE;
       }
+      if (curCharge >= profile.stepSuppressCharge) {
+        const outAimYaw = Number.isFinite(actor.aimYaw) ? actor.aimYaw : finite(idealYaw, 0);
+        const outStrafeSign = (st.smoothSide ?? st.strafeDir ?? 1) >= 0 ? 1 : -1;
+        requestSuppressForwardStep(move, outAimYaw, outStrafeSign, ctx);
+        setCombatLock(brain, LOCK_NO_ANTIJITTER);
+        setCombatLock(brain, LOCK_NO_MOVE_SMOOTHING);
+      }
     } else if (blindDriveFight) {
       it.fire = false;
       // Intentionally swim even in nominal combat range after losing direct sight:
@@ -991,7 +1031,18 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     !st.inStepBand &&
     ((typeof actor.hp === 'number' && actor.hp < 55) || off >= 0.30)
   );
-  if (!actor.grounded || nearWater || lowInkForCharge || heavyUnsafeStepEntry) {
+  const liteUnderFire = typeof actor.lastDamage === 'number' && actor.lastDamage < 0.65;
+  const liteUnsafeStepEntry = Boolean(
+    profile.archetype === 'lite' &&
+    !wr.charging &&
+    (
+      liteUnderFire ||
+      (typeof actor.hp === 'number' && actor.hp < 75) ||
+      (!aimed && off >= 0.20) ||
+      (wr.cooldown || 0) > profile.reserveWindow + EPS
+    )
+  );
+  if (!actor.grounded || nearWater || lowInkForCharge || heavyUnsafeStepEntry || liteUnsafeStepEntry) {
     st.inStepBand = false;
   } else if (st.inStepBand) {
     st.inStepBand = dist >= stepExitMin && dist <= stepExitMax;
@@ -1057,8 +1108,9 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     // Deliberate forward-step 1-shot lethal vertical/charged slash (180-240 dmg)
     plan = 'step_slash';
   } else if (dist < profile.stepMin) {
-    // Point-blank (< stepMin): stationary non-stepped charged slash (17F 180-dmg 1-shot, avoids stepping past enemy)
-    plan = 'charge_slash';
+    // Point-blank (< stepMin): lite prioritizes fast horizontal slashes;
+    // normal/heavy use stationary non-stepped charged slash (180-dmg 1-shot, avoids stepping past enemy)
+    plan = profile.archetype === 'lite' ? 'horiz_spam' : 'charge_slash';
   } else if (st.inHorizBand) {
     // Splatana Wiper excels at high-speed crab-walk horizontal skirmishing inside 8.8m (exit 9.7m)
     plan = 'horiz_spam';
@@ -1144,7 +1196,9 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
 
   if (plan === 'combo_followup' || plan === 'horiz_spam') {
     st.chargeHoldT = 0;
-    const horizTol = profile.archetype === 'lite' ? Math.max(0.24, Math.atan2(1.0, safeDist)) : 0.24;
+    const horizTol = profile.archetype === 'lite'
+      ? Math.max(0.38, Math.atan2(1.5, safeDist))
+      : Math.max(0.28, Math.atan2(1.1, safeDist));
     if (aimed || (off || 0) < horizTol) {
       // A horizontal plan does not consume an already accepted vertical
       // reservation. Keep its ownership until the runner consumes/replaces it.
@@ -1159,15 +1213,20 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
   } else if (plan === 'charge_slash' || plan === 'step_slash') {
     const baseHoldMax = plan === 'step_slash' ? profile.stepHoldMax : profile.chargeHoldMax;
     const holdMax = Math.max(0.08, baseHoldMax + st.swingJitter * profile.holdJitter);
-    const tightReleaseTol = plan === 'step_slash' ? 0.22 : Math.max(0.08, Math.atan2(0.75, safeDist));
+    const tightReleaseTol = plan === 'step_slash'
+      ? (profile.archetype === 'lite' ? 0.26 : 0.22)
+      : (profile.archetype === 'lite'
+          ? Math.max(0.14, Math.atan2(1.0, safeDist))
+          : Math.max(0.10, Math.atan2(0.85, safeDist)));
 
     // A held reservation is interpreted by the native saber runner as the
     // next charge, whereas a released reservation replays a weak swing.
-    // When a confirmed distant target calls for a vertical slash, keep the
+    // When a confirmed target calls for a vertical or step slash, keep the
     // existing reservation held (or reserve inside the native window).
     // Never touch cooldown, pending melee, paid ink, or player inputs.
     const reserveCharge = actor.weapon?.id === 's3-saber-lite' &&
-      plan === 'charge_slash' && !wr.charging && dist > profile.preferHorizCloseDist + profile.horizHyst &&
+      !wr.charging &&
+      (plan === 'step_slash' || (plan === 'charge_slash' && dist > profile.preferHorizCloseDist + profile.horizHyst)) &&
       brain._perception?.visible === true && (brain.seeTimer || 0) > 1 + EPS &&
       (wr.cooldown || 0) > EPS && (wr.cooldown || 0) <= profile.reserveWindow + EPS;
     if (reserveCharge && trackDriveReserve) {
@@ -1258,7 +1317,7 @@ export function applySplatanaCombat(brain, G, actor, dt, move, ctx) {
     // If about to release a non-stepped charged slash, keep dot(move, aimDir) < 0.80 across the
     // full 5-frame stick window so saberStepRequested() never misfires and adds 10-23F lunge lag.
     if (plan === 'charge_slash' && wr.charging && curCharge >= profile.stepSuppressCharge) {
-      suppressForwardStep(move, aimYawRef, strafeSign);
+      requestSuppressForwardStep(move, aimYawRef, strafeSign, ctx);
       setCombatLock(brain, LOCK_NO_ANTIJITTER);
       setCombatLock(brain, LOCK_NO_MOVE_SMOOTHING);
     }

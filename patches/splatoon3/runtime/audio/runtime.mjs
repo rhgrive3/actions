@@ -143,12 +143,13 @@ export function installWeaponAudioRuntime(api){
     if(a?.remote&&n?._chargerRise){n._chargerRise.stop?.(.04);n._chargerRise=null;}
   });
   listen('splatted',e=>stop(e?.victim?.weaponRunner));
-  listen('match:state',e=>{if(e?.state!=='playing'){for(const r of active)stop(r);for(const r of kitOwners)stopKit(r);}});
+  listen('match:state',e=>{if(e?.state!=='playing'){for(const r of active)stop(r);for(const r of kitOwners)stopKit(r);G.audio?.setSplattercolorMuffle?.(false);}});
   listen('actor:removed',e=>{const r=(e?.actor||e)?.weaponRunner;stop(r);stopKit(r);});
   const oldReset=R.reset;R.reset=function(...args){stop(this);stopKit(this);this._mainAudioState=null;return oldReset.apply(this,args);};
   const oldUpdate=R.update;
   R.update=function(dt,input,...rest){
     const a=this.a,s=stateFor(this),id=mainAudioSourceId(a?.weapon?.id);
+    if(a?.isLocal){const local=G.match?.local;G.audio?.setSplattercolorMuffle?.(!!(local?.alive&&Number.isFinite(local.s3?.splattercolorUntil)&&local.s3.splattercolorUntil>G.time));}
     if(s.id!==id||s.engine!==G.audio){stop(this);s.id=id;s.engine=G.audio;s.preloadedKit=null;G.audio?.prepareWeapon?.(id,{urgent:!!a?.isLocal});if(a?.isLocal&&usesChargerRise(id))G.audio?.prewarmChargerChargeRise?.(id,a.weapon?.chargeTime);}
     // A selected kit may become available only after the user's first gesture
     // starts AudioContext. Preload the actual selected sub/special *events*

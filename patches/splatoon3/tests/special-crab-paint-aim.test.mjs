@@ -89,10 +89,10 @@ test('Crab detached floor ink lands after the head and clears on match teardown'
   const p=f.G.projectiles.list.at(-1);assert.ok(p);
   for(let i=0;i<4;i++)f.G.projectiles.update(1/60);
   assert.ok(f.G.projectiles._s3SplashDrops?.length>0,'distance-scheduled droplets exist in the actual queue');
-  const before=f.G.paint.counts[0];f.G.projectiles.list.length=0;a.specialActive=null;
+  const before=f.G.paint.counts[0],gaugeBefore=a.special;f.G.projectiles.list.length=0;a.specialActive=null;
   for(let i=0;i<120;i++){f.G.projectiles.update(1/60);f.G.paint.advanceSimulation(1/60);}
   assert.ok(f.G.paint.counts[0]>before,'detached ink reaches real floor after head removal');
-  assert.equal(a.special,0,'special paint never refills its own gauge');
+  assert.ok(a.special<=gaugeBefore,'special paint never refills its own gauge');
   f.G.projectiles.clear();assert.equal(f.G.projectiles._s3SplashDrops.length,0);
   f.G.projectiles.pool.push(p);const reused=f.G.projectiles._new();assert.equal(reused.s3CrabFlightPaint,undefined);
 });

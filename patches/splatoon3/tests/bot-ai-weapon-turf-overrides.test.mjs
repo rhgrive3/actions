@@ -51,3 +51,19 @@ test('Swarm 2 overrides: kept target chargers have frozen pure-AI values while q
   const normalBrella = getWeaponTurfOverride({ id: 's3-shelter-normal' });
   assert.deepEqual(normalBrella, { sweepAmp: 0.62, strafe: 0.46 });
 });
+
+test('WS1: Track 10b registers all 7 target blasters including s3-blaster-precision', () => {
+  const track10b = [
+    's3-blaster-light', 's3-blaster-long', 'blaster', 's3-blaster-short',
+    's3-blaster-lightshort', 's3-blaster-lightlong', 's3-blaster-precision',
+  ];
+  for (const id of track10b) {
+    const ov = getWeaponTurfOverride({ id });
+    assert.ok(ov && Object.isFrozen(ov), `${id} must have a frozen Track 10b override`);
+  }
+  assert.deepEqual(getWeaponTurfOverride({ id: 's3-blaster-precision' }), {
+    flatAirburstPitch: 0.005,
+    tileHalfSpan: 0.52,
+    paintStrafe: 0.36,
+  });
+});

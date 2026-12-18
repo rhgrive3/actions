@@ -42,7 +42,9 @@ test('Triple Inkstrike three sub-release throws are separated by 33F (34/67/100)
  assert.equal(events.length,2);
  tick(); // 100
  assert.equal(events.length,3);
- assert.equal(actor.specialActive,null,'third throw ends the weapon usage');
+ assert.equal(actor.specialActive?.phase,'recovery','third throw enters 19F post-throw recovery');
+ for(let i=0;i<19;i++)tick();
+ assert.equal(actor.specialActive,null,'19F post-throw recovery ends the weapon usage');
 });
 test('Triple Inkstrike begins at 82F after terrain contact and applies 11 damage pulses over 51F',async()=>{
  const {f,actor,events,tick,release}=await harness();

@@ -37,6 +37,7 @@ export const SUB_SPECIAL_FIDELITY = Object.freeze({
     dps: 24,
     duration: 8,
     radius: 10,
+    driftSpeed: 4.375,
     rainNumReference: 72,
   }),
 });
@@ -325,6 +326,7 @@ export function installSubSpecialFidelity(api, profile) {
   assertNear(SUB.bomb.fuse, 1, 'bomb.fuse');
   assertNear(profile?.specials?.storm?.duration, SUB_SPECIAL_FIDELITY.storm.duration, 'profile.specials.storm.duration');
   assertNear(profile?.specials?.storm?.radius, SUB_SPECIAL_FIDELITY.storm.radius, 'profile.specials.storm.radius');
+  assertNear(profile?.specials?.storm?.driftSpeed, SUB_SPECIAL_FIDELITY.storm.driftSpeed, 'profile.specials.storm.driftSpeed');
   const blasterKnockback = profile?.weaponsFidelityCompletion?.weapons?.blaster?.BlastParam?.KnockBackParam;
   assertNear(blasterKnockback?.Accel, BLASTER_KNOCKBACK.accel, 'blaster.knockback.accel');
   assertNear(blasterKnockback?.Bias, BLASTER_KNOCKBACK.bias, 'blaster.knockback.bias');
@@ -338,6 +340,7 @@ export function installSubSpecialFidelity(api, profile) {
   Object.assign(SPECIALS.storm, profile.specials.storm, {
     dps: SUB_SPECIAL_FIDELITY.storm.dps,
     throwSpeed: SUB_SPECIAL_FIDELITY.storm.spawnSpeedZ,
+    driftSpeed: SUB_SPECIAL_FIDELITY.storm.driftSpeed,
     rainNumReference: SUB_SPECIAL_FIDELITY.storm.rainNumReference,
   });
 

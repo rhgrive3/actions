@@ -292,9 +292,10 @@ function nativeFistTarget(api,origin,point){
  return target;
 }
 function burst(api,owner,pos,activation,index=-1){
-  const {G,THREE}=api;G.fx?.explosion?.(pos,owner.color,9.6);
-  if(owner.remote)return;
+  const {G,THREE}=api;
   const ap=owner.s3?.abilityPoints?.specialPower||0,scale=gearCurve(ap,1,1.05,1.1),paintRadius=gearCurve(ap,10,11,12);
+  G.fx?.explosion?.(pos,owner.color,9.6*scale);
+  if(owner.remote)return;
   let area=0;for(const s of tripleSlamFistStamps(paintRadius)){
     const at=new THREE.Vector3(Math.round((pos.x+s.dx)*100)/100,Math.round((pos.y+.12)*100)/100,Math.round((pos.z+s.dz)*100)/100);
     if(G.physics?.los&&!G.physics.los(pos,at))continue;
@@ -313,7 +314,7 @@ function burst(api,owner,pos,activation,index=-1){
   net(api,owner,'impact',activation,pos,{index});
 }
 function fistsStep(api,dt){const list=api.G.projectiles?._catalogueFists||[];
-  for(let i=list.length-1;i>=0;i--){const f=list[i];f.age+=dt;
+  for(let i=list.length-1;i>=0;i--){const f=list[i];if(f.legacySlam)continue;f.age+=dt;
     if(f.dead||f.hp<=0||f.age>2.5){remove(f,api.G);list.splice(i,1);continue;}
     const travel=.25,elapsed=f.age-travel;
     if(elapsed<0)f.pos.copy(f.start).lerp(f.target,Math.min(1,f.age/travel));
@@ -326,8 +327,8 @@ function fistsStep(api,dt){const list=api.G.projectiles?._catalogueFists||[];
 }
 function hitFist(api,f,shooter,damage){if(f.dead||f.age-.25>=55/60||shooter.team===f.owner.team||!valid(damage)||damage<=0)return false;
   const amount=damage*(shooter.s3?.modifiers?.objectShredder?1.1:1);
-  if(f.ghost){net(api,shooter,'objectHit',f.activation,f.pos,{ownerNid:f.owner.nid,ownerLife:f.sourceLife,index:f.index,damage:amount});return true;}
-  f.hp-=amount;if(f.hp<=0){f.dead=true;net(api,f.owner,'fistGone',f.activation,f.pos,{index:f.index});}return true;
+  if(f.ghost){if(!f.legacySlam)net(api,shooter,'objectHit',f.activation,f.pos,{ownerNid:f.owner.nid,ownerLife:f.sourceLife,index:f.index,damage:amount});return true;}
+  f.hp-=amount;if(f.hp<=0){f.dead=true;if(!f.legacySlam)net(api,f.owner,'fistGone',f.activation,f.pos,{index:f.index});}return true;
 }
 export function replaySplashdown(api,event){
   if(!event?.actor||event.id!=='tripleSplashdown'||!safe(event.activation)||!Array.isArray(event.pos)||event.pos.length!==3||!event.pos.every(valid))return false;
@@ -343,7 +344,7 @@ export function replaySplashdown(api,event){
     if(list.some(f=>f.owner===actor&&f.activation===event.activation))return false;
     spawnFists(api,actor,pos,event.yaw,event.activation,true);return true;}
   if(event.action==='fistGone'){const f=list.find(f=>f.owner===actor&&f.activation===event.activation&&f.index===event.index);if(f)f.dead=true;return !!f;}
-  if(event.action==='impact'){api.G.fx?.explosion?.(pos,actor.color,9.6);return true;}return false;
+  if(event.action==='impact'){const ap=actor.s3?.abilityPoints?.specialPower||0,scale=gearCurve(ap,1,1.05,1.1);api.G.fx?.explosion?.(pos,actor.color,9.6*scale);return true;}return false;
 }
 const splashdownDeviceContacts=new WeakMap();
 export function installCatalogueSplashdown(api){
@@ -449,7 +450,7 @@ export function installCatalogueSplashdown(api){
     if(!s.superJump&&s.age<1&&this.contacts?.ceiling){
       s.maxRiseY=s.maxRiseY!==undefined?Math.min(s.maxRiseY,this.pos.y):this.pos.y;
     }
-    if(s.phase==='drop'&&(this.grounded||s.age>2.25)){burst(api,this,this.pos,s.activation);this.specialActive=null;this.special=0;this.invuln=Math.max(this.invuln||0,.1);}
+    if(s.phase==='drop'&&(this.grounded||s.age>2.25)){burst(api,this,this.pos,s.activation);this.specialActive=null;this.special=0;this.invuln=Math.max(this.invuln||0,.3);}
   };
   const damage=Actor.prototype.damage;
   Actor.prototype.damage=function(...args){const s=this.specialActive;if(s?.id==='tripleSplashdown'&&(s.superJump||s.age>=50/60))return false;return damage.apply(this,args);};
@@ -478,11 +479,14 @@ export function catalogueVisionFilter(actor,time) {
 export function installCatalogueVision({G,Actor,CameraRig}) {
   const update=CameraRig.prototype.update;
   CameraRig.prototype.update=function(...args){const result=update.apply(this,args);
-    const canvas=G.renderer?.domElement;if(canvas)canvas.style.filter=catalogueVisionFilter(G.match?.local,G.time);
+    const local=G.match?.local;
+    const canvas=G.renderer?.domElement;if(canvas)canvas.style.filter=catalogueVisionFilter(local,G.time);
+    const muffled=!!(local?.alive&&Number.isFinite(local.s3?.splattercolorUntil)&&local.s3.splattercolorUntil>G.time);
+    G.audio?.setSplattercolorMuffle?.(muffled);
     return result;
   };
   const reset=Actor.prototype.reset;
-  Actor.prototype.reset=function(...args){const result=reset.apply(this,args);if(this.s3)this.s3.splattercolorUntil=0;return result;};
+  Actor.prototype.reset=function(...args){const result=reset.apply(this,args);if(this.s3){this.s3.splattercolorUntil=0;this.s3.splattercolorMarkUntil=0;}return result;};
 }
 
 // Reuse both map surfaces and the native keyboard/touch/gamepad destination

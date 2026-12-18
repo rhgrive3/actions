@@ -29,7 +29,7 @@
 // framesToSeconds /60, perFrameVelocityToPerSecond *60,
 // perFrameGravityToPerSecondSquared *3600, rawDamageToHP /10.
 
-import { configureTrizookaNative, kitTrizookaBirth, trizookaBirthLife } from './trizooka-collision.mjs';
+import { configureTrizookaNative, kitTrizookaBirth, trizookaBirthLife, installTrizookaPierce } from './trizooka-collision.mjs';
 import { gearCurve } from './gear.mjs';
 import { withSpecialPresentation } from './special-presentation-owner.mjs';
 
@@ -149,7 +149,7 @@ export function durationFor(ap) {
 // the full 330F duration expires. The table states no such delay: the end frame
 // is when the last shot leaves the barrel, so this is an explicit CALIBRATION,
 // not an extracted value. Set to 0 to hold until the AP duration instead.
-export const TRIZOOKA_END_DELAY = frames(12);
+export const TRIZOOKA_END_DELAY = frames(40);
 export const TRIZOOKA_END_DELAY_STATUS = 'calibration-not-extracted';
 
 export const TRIZOOKA_CARTRIDGE = {
@@ -296,9 +296,10 @@ export function throwVolley(System, actor, descriptor) {
       drag: descriptor.drag,
       vol,
       s3TrizookaVolleyDamage: volleyDamage,
-      trail: -1.5,
-      trailEvery: 1.1,
-      trailRadius: 0.3,
+      trail: 0,
+      trailEvery: 0,
+      trailRadius: 0,
+      s3PierceActors: true,
       seed: (i * 0.37 + 0.11) % 1,
     });
     // the ONLY deviation from the native aim ray is the calibrated lateral lobe
@@ -663,7 +664,7 @@ export function trizookaOrbitOffset(p, dt) {
 export const TRIZOOKA_PROJECTILE_FIELDS = [
   's3SpecialWeapon', 's3Weapon', 's3VolleyIndex', 's3ActionIndex', 'damageOwner', 's3OrbitPhase', 's3Yaw',
   's3Stage', 's3StageFrames', 's3StageTransition', 's3AppliedStage', 's3ActorRadius', 's3WorldRadius', 's3SizeBase',
-  's3OrbitApplied', 's3TrizookaAP', 's3TrizookaVolleyDamage', 's3TrizookaBirthPending', 's3TrizookaBirthLife', 's3TrizookaBirthOwner', 's3TrizookaBirthRemote', 's3TrizookaBirthCancelled',
+  's3OrbitApplied', 's3TrizookaAP', 's3TrizookaVolleyDamage', 's3TrizookaBirthPending', 's3TrizookaBirthLife', 's3TrizookaBirthOwner', 's3TrizookaBirthRemote', 's3TrizookaBirthCancelled', 's3PierceActors', 's3TrizookaPiercedActors',
 ];
 
 export function trizookaClearProjectile(p) {
@@ -894,6 +895,7 @@ export function installKitTrizooka(api, profile) {
   if (!SPECIALS || !Projectiles) throw new Error('INKWAVE trizooka patch needs SPECIALS and Projectiles');
   // the native-pipeline helpers need the real PLAYER radius and the registry
   configureTrizookaNative({ PLAYER, SPECIALS, G: api.G });
+  installTrizookaPierce(Projectiles, api.G, PLAYER);
   const nativeTag = Symbol.for('inkwave.s3.trizooka-native-birth.v1');
   if (!Projectiles.prototype[nativeTag]) {
     Object.defineProperty(Projectiles.prototype, nativeTag, { value: true });

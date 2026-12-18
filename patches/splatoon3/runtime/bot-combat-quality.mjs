@@ -20,6 +20,8 @@
 //    gets a lobbed bomb at its last seen position instead of nothing.
 import { specialAllowsSub } from './bot-special-movement.mjs';
 import { chargerPostShotBlocksSub } from './weapon-gates.mjs';
+import { isSegmentBlockedByEnemyScreen } from './bot-cover-perception.mjs';
+export { isSegmentBlockedByEnemyScreen };
 const finite3 = p => p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z);
 
 // Read-only world sub admission kept decoupled from all-subs.mjs so
@@ -126,9 +128,98 @@ export function botAlertPitch(brain, wantPitch) {
  * Native perception sets seeTimer = 1.2 on a sighting and lowers it by 0.2 on
  * every tick without one, so seeTimer > 1 means the last tick saw the target.
  */
-export function botClearShot(brain, family) {
+const _screenShotFrom = { x: 0, y: 0, z: 0 };
+const _screenShotTo = { x: 0, y: 0, z: 0 };
+const _aimDegradeOut = { yaw: 0, pitch: 0, impaired: false };
+const SCREEN_ACTIVE_START = 1;
+const SCREEN_ACTIVE_END = 1 + 560 / 60;
+
+export function botClearShot(brain, family, G = null, actor = null) {
   if (LOB_FAMILIES.has(family)) return true;
-  return (brain?.seeTimer ?? 0) > 1 + 1e-9;
+  if (!((brain?.seeTimer ?? 0) > 1 + 1e-9)) return false;
+  if (brain?._perception && brain._perception.visible === false && brain._perception.hidden) return false;
+  const a = actor || brain?.a;
+  if (G && a?.pos && brain?.hasLastSeen && finite3(brain.lastSeenPos)) {
+    _screenShotFrom.x = a.pos.x; _screenShotFrom.y = a.pos.y + 1.3; _screenShotFrom.z = a.pos.z;
+    _screenShotTo.x = brain.lastSeenPos.x; _screenShotTo.y = brain.lastSeenPos.y + 0.85; _screenShotTo.z = brain.lastSeenPos.z;
+    if (isSegmentBlockedByEnemyScreen(G, a, _screenShotFrom, _screenShotTo, brain.target)) return false;
+  }
+  return true;
+}
+
+export function botSplattercolorImpaired(actor, time) {
+  const desc = actor ? Object.getOwnPropertyDescriptor(actor, 's3') : null;
+  const until = desc?.value?.splattercolorUntil;
+  return Number.isFinite(until) && Number.isFinite(time) && until > time;
+}
+
+/**
+ * Degrades bot aim/tracking accuracy while affected by Splattercolor Screen
+ * (actor.s3.splattercolorUntil > time) using a smooth deterministic sway.
+ */
+export function botSplattercolorAimDegrade(brain, actor, time, wantYaw, wantPitch, out = _aimDegradeOut) {
+  out.yaw = wantYaw;
+  out.pitch = wantPitch;
+  out.impaired = false;
+  if (!botSplattercolorImpaired(actor, time)) return out;
+  const seed = (Number.isFinite(actor?.slot) ? actor.slot : 0) * 1.9 + (brain?.acqSignY || 0);
+  const yawOff = 0.16 * Math.sin(time * 3.7 + seed);
+  const pitchOff = 0.08 * Math.cos(time * 2.9 + seed * 1.3);
+  out.yaw = wantYaw + yawOff;
+  out.pitch = Math.max(-1.1, Math.min(1.0, wantPitch + pitchOff));
+  out.impaired = true;
+  return out;
+}
+
+/**
+ * Biases bot steering away from walking blindly through active enemy
+ * Splattercolor Screen walls (kind === 'screen', deviceAge in [1, 1 + 560/60]).
+ */
+export function botScreenAvoidSteer(G, actor, move) {
+  const list = G?.projectiles?._s3AllSpecialObjects;
+  if (!Array.isArray(list) || !list.length || !actor?.pos || !move) return false;
+  const team = actor.team;
+  const ap = actor.pos;
+  let adjusted = false;
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    if (!o || o.dead || o.kind !== 'screen' || o.team === team || !o.pos) continue;
+    const deviceAge = (Number.isFinite(o.age) ? o.age : 0) - (Number.isFinite(o.landedAt) ? o.landedAt : 0);
+    if (deviceAge < SCREEN_ACTIVE_START || deviceAge > SCREEN_ACTIVE_END) continue;
+    const height = Number.isFinite(o.height) && o.height > 0 ? o.height : 4.5;
+    if (ap.y + 1.5 < o.pos.y || ap.y > o.pos.y + height) continue;
+    const nx = Number.isFinite(o.normal?.x) ? o.normal.x : 0;
+    const nz = Number.isFinite(o.normal?.z) ? o.normal.z : 1;
+    const nLen = Math.hypot(nx, nz);
+    if (!(nLen > 1e-6)) continue;
+    const ux = nx / nLen, uz = nz / nLen;
+    const tx = Number.isFinite(o.tangent?.x) ? o.tangent.x : -uz;
+    const tz = Number.isFinite(o.tangent?.z) ? o.tangent.z : ux;
+    const relX = ap.x - o.pos.x, relZ = ap.z - o.pos.z;
+    const signedDist = relX * ux + relZ * uz;
+    const absDist = Math.abs(signedDist);
+    const halfW = (Number.isFinite(o.width) && o.width > 0 ? o.width : 12) * 0.5;
+    const across = relX * tx + relZ * tz;
+    if (absDist > 4.5 || Math.abs(across) > halfW + 1.5) continue;
+    const side = signedDist >= 0 ? 1 : -1;
+    const awayX = ux * side, awayZ = uz * side;
+    const moveDotAway = (move.x || 0) * awayX + (move.z || 0) * awayZ;
+    if (moveDotAway < 0.25) {
+      // Remove inward component and bias steering away + laterally around the screen edge.
+      if (moveDotAway < 0) {
+        move.x -= awayX * moveDotAway;
+        move.z -= awayZ * moveDotAway;
+      }
+      const weight = Math.max(0.35, 1 - absDist / 4.5);
+      const latSign = across >= 0 ? 1 : -1;
+      move.x += awayX * (0.75 * weight) + tx * latSign * (0.55 * weight);
+      move.z += awayZ * (0.75 * weight) + tz * latSign * (0.55 * weight);
+      const mag = Math.hypot(move.x, move.z);
+      if (mag > 1) { move.x /= mag; move.z /= mag; }
+      adjusted = true;
+    }
+  }
+  return adjusted;
 }
 
 export function blasterRadius(w) {

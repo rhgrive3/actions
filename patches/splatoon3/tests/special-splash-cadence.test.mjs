@@ -39,8 +39,10 @@ function clone(THREE, Type, seed) {
   for (const key of ['sparks', 'puffs']) { kit[key].p.set(seed[key].p); kit[key].n = seed[key].n; }
   return kit;
 }
-function run(THREE, Type, seed, hz) {
+function run(THREE, Type, seed, hz, onBeforeClone, onAfterClone) {
+  onBeforeClone?.();
   const kit = clone(THREE, Type, seed), snapshots = [], births = kit.puffs.n + kit.sparks.n;
+  onAfterClone?.();
   try {
     for (let frame = 1; frame <= hz * 2; frame++) {
       kit.update(1 / hz);
@@ -64,15 +66,16 @@ test('real inkBlast spray follows the same 60 Hz curve at 30/60/120 Hz, then ret
   G.fx = fx; fx.setCollider(() => null);
   let paint = 0, random = 0;
   fx.onDropletLand = () => { paint++; };
-  f.setRandom(() => { random++; return .5; });
+  const countRandom = () => { random++; return .5; };
+  f.setRandom(countRandom);
   try {
     const d = specialVfxDirector(fx);
     d.inkBlast(new THREE.Vector3(1, .5, 3), [.2, .4, .8], 6, { native: false });
     assert.ok(d.kit.puffs.n > 60, 'actual liquid chunks, petals and mist were emitted');
-    const reference = run(THREE, Kit, d.kit, 60);
+    const reference = run(THREE, Kit, d.kit, 60, f.restoreRandom, () => f.setRandom(countRandom));
     let worst = 0, before = 0, position = 0, velocity = 0, oldPosition = 0, oldVelocity = 0;
     for (const hz of [30, 120]) {
-      const result = run(THREE, Kit, d.kit, hz), old = run(THREE, OldKit, d.kit, hz);
+      const result = run(THREE, Kit, d.kit, hz, f.restoreRandom, () => f.setRandom(countRandom)), old = run(THREE, OldKit, d.kit, hz, f.restoreRandom, () => f.setRandom(countRandom));
       assert.equal(result.births, reference.births, 'no change to emission count');
       result.snapshots.forEach((sample, i) => {
         for (const key of ['puffs', 'sparks']) {

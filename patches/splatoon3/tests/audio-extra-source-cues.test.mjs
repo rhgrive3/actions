@@ -94,7 +94,7 @@ test('only explicit kit routes can consume a named supplemental sound',()=>{
     assert.ok(installed.clips.some(c=>c.id===target&&c.event==='fire'),key+' source file exists in manifest');
     assert.equal(sourceEventRoute(id,event),target);
   }
-  assert.equal(Object.keys(EXTRA_SPECIAL_ACTION_SOURCE).length,10);
+  assert.equal(Object.keys(EXTRA_SPECIAL_ACTION_SOURCE).length,15);
   for(const [key,target] of Object.entries(EXTRA_SPECIAL_ACTION_SOURCE)){
     const sep=key.indexOf(':'),id=key.slice(0,sep),action=key.slice(sep+1);
     assert.ok(SOURCE_EXTRA_AUDIO[target],key+' supplementary source exists');

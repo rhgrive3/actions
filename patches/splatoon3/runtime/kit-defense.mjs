@@ -113,7 +113,7 @@ export function installKitDefense(api) {
       // here and let the existing NetMatch victim/life guard admit actor damage.
       if (p.ghost && p.kind !== 'bomb') return;
       const end = victim.pos.clone(); end.y += .7;
-      const probe = { owner: attacker, team: p.team, damage: 0, size: 0, ghost: !!p.ghost, s3BubblerRow: explosionBubblerRow(p) };
+      const probe = { owner: attacker, team: p.team, damage: 0, size: 0, ghost: !!p.ghost, s3BubblerRow: explosionBubblerRow(p), s3ExplosionShield: true };
       const candidate = this.kitBarrierCandidate?.(probe, context.origin, end);
       if (candidate) {
         if (p.ghost) return; // shield actor damage without spending/proposing dome HP
