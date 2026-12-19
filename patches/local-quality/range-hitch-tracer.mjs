@@ -675,7 +675,7 @@ export function installHitchTracer(game, {
     const rec = { id: ++nextId, frameEntryAt, rebindMs: round(Math.max(0, rebindDoneAt - frameEntryAt)),
       start: rebindDoneAt, cpu: Object.create(null), calls: Object.create(null),
       sourceCallers: null, sourceCallerChains: null, nestedFrameCalls: 0,
-      events: pendingEvents.length ? pendingEvents.splice(0) : emptyFrameEvents, gpuMs: null, gpuPaintMs: null, shadowUpdated: null };
+      events: pendingEvents.length ? pendingEvents.splice(0) : emptyFrameEvents, gpuModeEpoch, gpuMs: null, gpuPaintMs: null, shadowUpdated: null };
     if (!parentFrame) {
       const renderer = syncGpuRenderer();
       rec.gpuFrameId = ++gpuFrameId;
@@ -955,6 +955,7 @@ export function installHitchTracer(game, {
     let noCullMeshes = 0, noCullTris = 0, physicalClearcoatMeshes = 0, physicalClearcoatTris = 0;
     const shadowDynamic = { n: 0, tris: 0 };
     const shadowStatic = { n: 0, tris: 0 };
+    const scDynamic = game.R?.shadowCache?.dynamic || G.shadowCache?.dynamic;
     const byGroup = Object.create(null);
     const byMat = Object.create(null);
     const chars = Object.create(null);
@@ -988,7 +989,8 @@ export function installHitchTracer(game, {
         const { grp, actorChar } = classifyRoot(obj);
         if (obj.castShadow) {
           shadowCasterCandidates++; shadowCandidateTris += tris;
-          const sBucket = (obj.isSkinnedMesh || grp === 'characters') ? shadowDynamic : shadowStatic;
+          const isDynShadow = !!(obj.isSkinnedMesh || obj.customDepthMaterial || obj.morphTargetInfluences || grp === 'characters' || scDynamic?.has?.(obj));
+          const sBucket = isDynShadow ? shadowDynamic : shadowStatic;
           sBucket.n++; sBucket.tris += tris;
         }
         if (obj.isSkinnedMesh) { skinnedMeshes++; skinnedTris += tris; }
@@ -1244,6 +1246,8 @@ export function installHitchTracer(game, {
       const paintStats = activeGpuMode === 'whole-frame'
         ? emptyGpuStats(gpuPaintStatus())
         : (gpuTimer?.stats('paint') || emptyGpuStats());
+      const gpuSample = sample.filter(f => f.gpuModeEpoch === gpuModeEpoch);
+      const gpuSceneVals = gpuSample.map(x => x.gpuMs).filter(Number.isFinite);
       return {
         gpu:gpuStatus(),
         gpuPaint:gpuPaintStatus(),
@@ -1254,18 +1258,17 @@ export function installHitchTracer(game, {
           scene: gpuTimer?.stats('scene') || emptyGpuStats(),
           paint: paintStats,
         },
-        gpuSamples:sample.filter(f=>f.gpuMs!==null).length,
-        gpuPaintSamples:sample.filter(f=>f.gpuPaintMs!==null).length,
+        gpuSamples:gpuSceneVals.length,
+        gpuPaintSamples:activeGpuMode === 'whole-frame' ? 0 : gpuSample.filter(f=>f.gpuPaintMs!==null).length,
         gpuSampleEvery:gpuEvery,
-        latestGPUPaintMs:[...sample].reverse().find(f=>f.gpuPaintMs!==null)?.gpuPaintMs??null,
-        gpuP50Ms:percent('gpuMs',.5),
-        gpuP95Ms:percent('gpuMs',.95),
-        gpuMaxMs:sample.some(r=>Number.isFinite(r.gpuMs))
-          ? Math.max(...sample.filter(r=>Number.isFinite(r.gpuMs)).map(r=>r.gpuMs)) : null,
-        latestGPUCommandsMs: [...sample].reverse().find(f=>f.gpuMs!==null)?.gpuMs??null,
-        gpuPasses: (() => {
+        latestGPUPaintMs:activeGpuMode === 'whole-frame' ? null : ([...gpuSample].reverse().find(f=>f.gpuPaintMs!==null)?.gpuPaintMs??null),
+        gpuP50Ms:percentOf(gpuSceneVals,.5),
+        gpuP95Ms:percentOf(gpuSceneVals,.95),
+        gpuMaxMs:gpuSceneVals.length ? Math.max(...gpuSceneVals) : null,
+        latestGPUCommandsMs: [...gpuSample].reverse().find(f=>f.gpuMs!==null)?.gpuMs??null,
+        gpuPasses: activeGpuMode === 'whole-frame' ? undefined : (() => {
           const buckets = Object.create(null);
-          for (const f of sample) {
+          for (const f of gpuSample) {
             if (f.gpuPasses) {
               for (const [k, v] of Object.entries(f.gpuPasses)) {
                 if (Number.isFinite(v)) (buckets[k] || (buckets[k] = [])).push(v);
@@ -1294,7 +1297,11 @@ export function installHitchTracer(game, {
         hitchWindowFrames:sample.length,
         eventFrameCount:windowEventFrames.length,
         pacing: sample.length ? (() => {
-          const gmw = sample.map(x => Number.isFinite(x.frameGapMs) && Number.isFinite(x.workMs) ? x.frameGapMs - x.workMs : null).filter(Number.isFinite);
+          const gmw = [];
+          for (let i = 1; i < sample.length; i++) {
+            const gap = sample[i].frameGapMs, prevWork = sample[i - 1].workMs;
+            if (Number.isFinite(gap) && Number.isFinite(prevWork)) gmw.push(gap - prevWork);
+          }
           const tks = sample.map(x => x.fixedClock?.ticks).filter(Number.isFinite);
           return {
             gapP50: percent('frameGapMs', .5), gapP95: percent('frameGapMs', .95), gapP99: percent('frameGapMs', .99),

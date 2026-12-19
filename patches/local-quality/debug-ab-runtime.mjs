@@ -33,7 +33,7 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     const g=G(),match=g.match || game?.match,settings=game?.settings || {};
     const renderer=game?.R?.renderer;
     const bots=Array.isArray(match?.actors)
-      ? match.actors.filter(a=>a && !a.isLocal && (a.isBot || !!a.bot)).length : 0;
+      ? match.actors.filter(a=>a && (Boolean(a.bot) || (!a.isLocal && a.isBot === true && !('bot' in a)))).length : 0;
     return {stage:g.level?.layout?.id || g.level?.manifest?.id || game?.mapDef?.id || null,
       weapon:match?.local?.weapon?.id || match?.local?.weaponId || null,
       actors:match?.actors?.length || 0, bots, matchMode:match?.mode || null,
@@ -163,8 +163,12 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     const ticks=stats(frames.map(r=>r.fixedClock?.ticks));
     const bvhQueries=stats(frames.map(r=>r.sourceBVH?.queries));
     const bvhTris=stats(frames.map(r=>r.sourceBVH?.triangleTests));
-    const gapMinusWorkMs=stats(frames.map(r=>
-      Number.isFinite(r.frameGapMs) && Number.isFinite(r.workMs) ? r.frameGapMs - r.workMs : null));
+    const gmwVals=[];
+    for (let i=1;i<frames.length;i++) {
+      const gap=frames[i].frameGapMs, prevWork=frames[i-1].workMs;
+      if (Number.isFinite(gap) && Number.isFinite(prevWork)) gmwVals.push(gap - prevWork);
+    }
+    const gapMinusWorkMs=stats(gmwVals);
     return {status:frames.length>=20?'ok':'too-few-frames',
       frames:frames.length, meta:w.meta, stopReason:w.reason,
       warmupExcludedMs:WARM_MS,
