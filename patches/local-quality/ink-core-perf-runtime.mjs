@@ -331,7 +331,7 @@ export function ensureTurfIndex(paint) {
   return idx;
 }
 
-function accumulateDynamicBlock(b, faces, isNative, dead, grid, x, y, z, radius, r2, own, out) {
+function accumulateDynamicBlock(b, faces, isNative, dead, ignore, grid, x, y, z, radius, r2, own, out) {
   if (!b || !b.faces) return;
   const bFaces = b.faces;
   for (let fi = 0; fi < 6; fi++) {
@@ -359,7 +359,7 @@ function accumulateDynamicBlock(b, faces, isNative, dead, grid, x, y, z, radius,
         const du = (i + 0.5) * cu - lu;
         if (du * du + dv2 > r2) continue;
         const k = row + i;
-        if (dead[k]) continue;
+        if (dead[k] || (ignore && ignore[k])) continue;
         const g = grid[k];
         out.n++;
         if (g === own) out.own++; else if (g) out.enemy++; else out.empty++;
@@ -385,6 +385,7 @@ export function regionStatsFast(paint, x, y, z, radius, team, out) {
   const own = team + 1;
   const r2 = radius * radius;
   const dead = paint.dead;
+  const ignore = paint.turfIgnore;
   const grid = paint.grid;
   const hw = idx.hw;
   const cellOff = idx.cellOff;
@@ -430,7 +431,7 @@ export function regionStatsFast(paint, x, y, z, radius, team, out) {
             const du = (i + 0.5) * cu - lu;
             if (du * du + dv2 > r2) continue;
             const k = row + i;
-            if (dead[k]) continue;
+            if (dead[k] || (ignore && ignore[k])) continue;
             const g = grid[k];
             out.n++;
             if (g === own) out.own++; else if (g) out.enemy++; else out.empty++;
@@ -465,7 +466,7 @@ export function regionStatsFast(paint, x, y, z, radius, team, out) {
           if (bid < 0 || bid >= blocks.length) continue;
           if (dynStamp[bid] === dSt) continue;
           dynStamp[bid] = dSt;
-          accumulateDynamicBlock(blocks[bid], faces, isNative, dead, grid, x, y, z, radius, r2, own, out);
+          accumulateDynamicBlock(blocks[bid], faces, isNative, dead, ignore, grid, x, y, z, radius, r2, own, out);
         }
       }
     }
