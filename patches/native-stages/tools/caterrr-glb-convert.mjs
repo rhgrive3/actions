@@ -540,7 +540,7 @@ function writeChunks(dir, name, typed) {
   return {type: typed.constructor.name, length: typed.length, chunks};
 }
 
-export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextures = false} = {}) {
+export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextures = false, overwrite = false} = {}) {
   const {data, usedImages} = converted;
   const manifest = {...data.manifest};
   if (stageMeta.id !== manifest.id || (stageMeta.glbSha256 != null && stageMeta.glbSha256 !== manifest.sourceSha256) ||
@@ -553,8 +553,13 @@ export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextu
   if (!/^[a-z0-9][a-z0-9_-]*$/i.test(stageMeta.id)) throw Error('Invalid stage id');
   const stageDir = path.join(outDir, stageMeta.id);
   fs.mkdirSync(outDir, {recursive: true});
-  // Never delete an existing stage directory when preparing a trial conversion.
-  fs.mkdirSync(stageDir);
+  // Never delete an existing stage directory when preparing a trial conversion unless explicitly requested.
+  if (overwrite) {
+    fs.rmSync(stageDir, {recursive: true, force: true});
+    fs.mkdirSync(stageDir, {recursive: true});
+  } else {
+    fs.mkdirSync(stageDir);
+  }
 
   const arrays = {}, extra = {};
   for (const [key, value] of Object.entries(payload)) {
@@ -615,13 +620,14 @@ function fetchPinnedGlb(catalog, stage, cacheDir) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  let stageId = null, glbPath = null, outDir = null, keepNpc = false, extractTextures = false;
+  let stageId = null, glbPath = null, outDir = null, keepNpc = false, extractTextures = false, overwrite = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--glb') glbPath = args[++i];
     else if (a === '--out') outDir = args[++i];
     else if (a === '--keep-npc') keepNpc = true;
     else if (a === '--extract-textures') extractTextures = true;
+    else if (a === '--overwrite') overwrite = true;
     else if (!stageId) stageId = a;
     else throw Error('Unknown argument: ' + a);
   }
@@ -656,7 +662,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }, null, 2));
 
   if (outDir) {
-    const res = writeMinimalPrebuilt(path.resolve(outDir), stage, converted, {extractTextures});
+    const res = writeMinimalPrebuilt(path.resolve(outDir), stage, converted, {extractTextures, overwrite});
     console.log('Wrote minimal prebuilt to:', res.stageDir);
   }
 }
