@@ -46,3 +46,18 @@ test('interior props do not shrink a broad zone but a floor probe still rejects 
   const narrow = nativeZone(floor(2, 12), middle, 1, (x, y, z) => Math.abs(x) <= 2);
   assert.ok(narrow.size[0] <= 5);
 });
+
+test('a connected void cannot pass the interior percentage allowance', () => {
+  const contains = ({ center, size }, [x, z]) =>
+    Math.abs(x - center[0]) < size[0] / 2 && Math.abs(z - center[2]) < size[1] / 2;
+  for (const end of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
+    const holes = [[0, 0], end];
+    const nodes = floor(12, 10, (x, z) => !holes.some(([i, j]) => x === i && z === j));
+    const zone = nativeZone(nodes, middle, 1, () => false);
+    assert.ok(zone.size[0] * zone.size[1] > 1);
+    assert.ok(!holes.some(cell => contains(zone, cell)));
+    assert.deepEqual(nativeZone([...nodes].reverse(), middle, 1, () => false), zone);
+  }
+  const isolated = floor(12, 10, (x, z) => x !== 2 || z !== 2);
+  assert.deepEqual(nativeZone(isolated, middle, 1, () => false).size, [19, 17]);
+});
