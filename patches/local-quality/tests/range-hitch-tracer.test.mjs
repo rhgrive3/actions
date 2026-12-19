@@ -992,3 +992,65 @@ test('Wave 3: rebind cost is attributed to workTiming.rebindMs instead of causin
     tracer.dispose();
   }
 });
+
+test('Wave 3b: beginPreFrame/endPreFrame captures simulation-debt drain work, ticks, and scopes without instrumentation timing mismatch', () => {
+  let clock = 1000;
+  const simWorld = { queryCount: 10, triangleTests: 100 };
+  const s3Clock = { ticks: 5, accumulator: 0.01 };
+  const paint = { advanceSimulation() { clock += 40; } };
+  const match = {
+    state: 'playing',
+    update() {
+      s3Clock.ticks += 3;
+      simWorld.queryCount += 120;
+      simWorld.triangleTests += 2400;
+      paint.advanceSimulation();
+      clock += 10;
+    },
+  };
+  const game = {
+    match,
+    s3Clock,
+    R: { render() { clock += 6; } },
+    _frame() {
+      this.R.render();
+    },
+  };
+  const tracer = installHitchTracer(game, { env: { __G: { match, paint, level: { native: true, triangleWorld: simWorld } } }, now: () => clock });
+
+  // Simulate platform-game.mjs: frameStart -> beginPreFrame -> beforeFrame(drain) -> endPreFrame -> _frame -> record
+  const frameStart = clock;
+  tracer.beginPreFrame();
+  match.update(); // 50ms of simulation-debt drain BEFORE _frame
+  tracer.endPreFrame();
+  game._frame(0.016); // 6ms of presentation render
+  const frameEnd = clock;
+  tracer.record(frameStart, frameEnd - frameStart, { frameRateHz: 60, phase: 'battle', scale: 1 });
+
+  const snap = tracer.snapshot();
+  assert.ok(snap.latest);
+  assert.equal(snap.latest.workTiming.consistent, true);
+  assert.equal(snap.latest.workTiming.preFrameMs, 50);
+  assert.equal(snap.latest.workTiming.wrapperStartOffsetMs, 0);
+  assert.equal(snap.latest.workTiming.durationDeltaMs, 0);
+  assert.equal(snap.latest.fixedClock.ticks, 3);
+  assert.equal(snap.latest.sourceBVH.queries, 120);
+  assert.equal(snap.latest.sourceBVH.triangleTests, 2400);
+  assert.notEqual(snap.latest.cause, 'instrumentation timing mismatch');
+  assert.ok(snap.latest.cause.startsWith('CPU / '), `expected CPU cause, got ${snap.latest.cause}`);
+  assert.equal(snap.latest.stages.simulation, 50);
+  assert.equal(snap.latest.stages['paint-simulation'], 40);
+
+  // Also verify abortPreFrame cleanly discards an aborted pre-frame without leaking state
+  tracer.beginPreFrame();
+  tracer.endPreFrame();
+  tracer.abortPreFrame();
+  const nextStart = clock;
+  game._frame(0.016);
+  tracer.record(nextStart, clock - nextStart, { frameRateHz: 60, phase: 'battle', scale: 1 });
+  const snap2 = tracer.snapshot();
+  assert.equal(snap2.latest.workTiming.consistent, true);
+  assert.equal(snap2.latest.workTiming.preFrameMs, undefined);
+
+  tracer.dispose();
+});
