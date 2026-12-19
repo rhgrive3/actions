@@ -32,9 +32,11 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
   const metadata=()=>{
     const g=G(),match=g.match || game?.match,settings=game?.settings || {};
     const renderer=game?.R?.renderer;
+    const bots=Array.isArray(match?.actors)
+      ? match.actors.filter(a=>a && !a.isLocal && (a.isBot || !!a.bot)).length : 0;
     return {stage:g.level?.layout?.id || g.level?.manifest?.id || game?.mapDef?.id || null,
       weapon:match?.local?.weapon?.id || match?.local?.weaponId || null,
-      actors:match?.actors?.length || 0, matchMode:match?.mode || null,
+      actors:match?.actors?.length || 0, bots, matchMode:match?.mode || null,
       quality:settings.quality ?? null, frameRate:settings.frameRate ?? null,
       shadows:settings.shadows ?? null, bloom:game?.R?.q?.bloom != null ? !!(game.R.q.bloom && settings.bloom) : (settings.bloom ?? null),
       viewport:[game?.R?._w ?? null,game?.R?._h ?? null],
@@ -138,10 +140,14 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     if (!w) return null;
     const frames=w.frames;
     const gaps=stats(frames.map(r=>r.frameGapMs));
+    const aliases=new Set();
+    for (const row of frames) {
+      if (row.scopeAliases) for (const key of Object.keys(row.scopeAliases)) aliases.add(key);
+    }
     const ownerKeys=new Set(),callKeys=new Set();
     for (const row of frames) {
-      for (const key of Object.keys(row.cpu||{})) ownerKeys.add(key);
-      for (const key of Object.keys(row.calls||{})) callKeys.add(key);
+      for (const key of Object.keys(row.cpu||{})) if (!aliases.has(key)) ownerKeys.add(key);
+      for (const key of Object.keys(row.calls||{})) if (!aliases.has(key)) callKeys.add(key);
     }
     const ownerMeanMs={}, callsPerFrame={}, ownerP95Ms={};
     for (const key of ownerKeys) {
@@ -154,6 +160,11 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     const scales=frames.map(r=>r.scale).filter(Number.isFinite);
     const gpuScene=stats(frames.map(r=>r.gpuMs));
     const gpuPaint=stats(frames.map(r=>r.gpuPaintMs));
+    const ticks=stats(frames.map(r=>r.fixedClock?.ticks));
+    const bvhQueries=stats(frames.map(r=>r.sourceBVH?.queries));
+    const bvhTris=stats(frames.map(r=>r.sourceBVH?.triangleTests));
+    const gapMinusWorkMs=stats(frames.map(r=>
+      Number.isFinite(r.frameGapMs) && Number.isFinite(r.workMs) ? r.frameGapMs - r.workMs : null));
     return {status:frames.length>=20?'ok':'too-few-frames',
       frames:frames.length, meta:w.meta, stopReason:w.reason,
       warmupExcludedMs:WARM_MS,
@@ -161,6 +172,8 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
       observedFPS:gaps?.mean>0?round(1000/gaps.mean):null,
       medianFPS:gaps?.p50>0?round(1000/gaps.p50):null,
       gameFrameWorkMs:stats(frames.map(r=>r.workMs)),
+      gapMinusWorkMs,
+      ticks, bvhQueries, bvhTris,
       drawCalls:stats(frames.map(r=>r.drawCalls)),
       triangles:stats(frames.map(r=>r.triangles)),
       jsHeapMiB:stats(frames.map(r=>r.jsHeapMiB)),
@@ -241,10 +254,19 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
       cautions.push('GPU scene timer is unsupported or has no settled samples');
     if (!idle.gpuPaintCommandsMs || !fire.gpuPaintCommandsMs)
       cautions.push('GPU paint timer is unsupported or has no settled samples');
+    if ((idle.meta?.bots || 0) > 0)
+      cautions.push('AI bots active (' + idle.meta.bots + '); idle baseline includes bot activity');
+    const diff=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)?round(a-b):null;
     const scopes=new Set([...Object.keys(idle.ownerMeanMs),...Object.keys(fire.ownerMeanMs)]);
     const extra=Object.fromEntries([...scopes].map(k=>[
       k,round((fire.ownerMeanMs[k]||0)-(idle.ownerMeanMs[k]||0))
     ]).sort((a,b)=>b[1]-a[1]));
+    const callKeys=new Set([...Object.keys(idle.callsPerFrame),...Object.keys(fire.callsPerFrame)]);
+    const callsDelta=Object.fromEntries([...callKeys]
+      .map(k=>[k,round((fire.callsPerFrame[k]||0)-(idle.callsPerFrame[k]||0))])
+      .filter(([,v])=>v!==null && v!==0)
+      .sort((a,b)=>Math.abs(b[1])-Math.abs(a[1]))
+      .slice(0,10));
     const conditionsDiffer = cautions.some(x=>x.startsWith('Conditions differ')||x.startsWith('Dynamic resolution'));
     const insufficientFrames = idle.status!=='ok' || fire.status!=='ok';
     const status = conditionsDiffer ? 'conditions-differ' : (insufficientFrames ? 'too-few-frames' : 'compared');
@@ -254,9 +276,16 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
         medianFrameGapMs:round((fire.frameGapMs?.p50||0)-(idle.frameGapMs?.p50||0)),
         p95FrameGapMs:round((fire.frameGapMs?.p95||0)-(idle.frameGapMs?.p95||0)),
         avgGameFrameWorkMs:round((fire.gameFrameWorkMs?.mean||0)-(idle.gameFrameWorkMs?.mean||0)),
+        avgGapMinusWorkMs:diff(fire.gapMinusWorkMs?.mean,idle.gapMinusWorkMs?.mean),
         avgDrawCalls:round((fire.drawCalls?.mean||0)-(idle.drawCalls?.mean||0)),
         avgTriangles:round((fire.triangles?.mean||0)-(idle.triangles?.mean||0)),
-        ownerExtraMeanMs:extra} : null,
+        gpuSceneMeanMs:diff(fire.gpuSceneCommandsMs?.mean,idle.gpuSceneCommandsMs?.mean),
+        gpuSceneP50Ms:diff(fire.gpuSceneCommandsMs?.p50,idle.gpuSceneCommandsMs?.p50),
+        gpuPaintMeanMs:diff(fire.gpuPaintCommandsMs?.mean,idle.gpuPaintCommandsMs?.mean),
+        avgTicks:diff(fire.ticks?.mean,idle.ticks?.mean),
+        avgBvhQueries:diff(fire.bvhQueries?.mean,idle.bvhQueries?.mean),
+        ownerExtraMeanMs:extra,
+        ...(Object.keys(callsDelta).length ? { callsDelta } : {})} : null,
       cautions, limitations:[
         'Inclusive timings overlap (e.g. paint-stamp is inside simulation or projectiles). Never add them.',
         'Browser JS wall times may include WebGL driver waiting. GPU command times require extension support.',
@@ -327,6 +356,31 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
       }
     });
     bar.appendChild(select);
+    if (typeof tracer.setGpuMode === 'function') {
+      const gpuSelect=doc.createElement('select');
+      gpuSelect.id='inkwave-debug-gpu-mode';
+      gpuSelect.setAttribute?.('aria-label',ja?'GPU計測モード':'GPU timing mode');
+      gpuSelect.style.cssText='font:12px sans-serif;padding:7px;background:#20252a;color:#fff;border:1px solid #bbc1c8;border-radius:5px;touch-action:manipulation';
+      for (const [value,label] of [
+        ['whole-frame',ja?'GPU: 全フレーム':'GPU: Whole'],
+        ['pass-rotate',ja?'GPU: パス別':'GPU: Pass-rotate']]) {
+        const option=doc.createElement('option');
+        option.value=value;option.textContent=label;gpuSelect.appendChild(option);
+      }
+      gpuSelect.value=tracer.gpuMode==='pass-rotate'?'pass-rotate':'whole-frame';
+      gpuSelect.addEventListener('change',()=>{
+        const ok=typeof probe.setGpuMode==='function'
+          ? probe.setGpuMode(gpuSelect.value) : tracer.setGpuMode(gpuSelect.value);
+        if (!ok) {
+          gpuSelect.value=tracer.gpuMode==='pass-rotate'?'pass-rotate':'whole-frame';
+          notice=ja?'GPU計測モードを切り替えられませんでした':'GPU timing mode unavailable';
+        } else {
+          notice=(ja?'GPU計測: ':'GPU mode: ')+(gpuSelect.value==='pass-rotate'?(ja?'パス別':'pass-rotate'):(ja?'全フレーム':'whole-frame'));
+        }
+        refresh(true);
+      });
+      bar.appendChild(gpuSelect);
+    }
     for (const [kind,label] of [['idle',ja?'① 待機6秒':'① Idle 6s'],
       ['fire',ja?'② 連射6秒':'② Fire 6s']]) {
       const btn=doc.createElement('button');

@@ -54,3 +54,9 @@
   - `gpuCommandsMs` はHUDと境界付きキャプチャの両方で全体GPUコマンド時間のみを保持し、画面表示間隔（`frameGapMs`）やパス別ローテーション結果（`gpuPasses`）と混同しない。
   - `scene.visibleTris`（シーングラフ上の `visible=true` 三角形総数、フラスタムカリング前）と `scene.submittedGlTris`（`renderer.info.render.triangles` 実提出数）を併記。`shadow.on: false` 時は `shadowCasters: 0` とし候補数を `shadowCasterCandidates` に分離。
   - A/B比較の `observedFPS` は平均フレーム間隔基準 (`1000 / gap.mean`)、中央値基準は `medianFPS` (`1000 / gap.p50`)。`status` が `conditions-differ` または `too-few-frames` の場合は `delta: null` とし、無効な比較値を表示しない。
+- **計測精度とコンパクト出力の拡張**:
+  - `gpuMode` はURLパラメータに加え、デバッグツールバーの `GPU: 全フレーム / パス別` セレクタおよび `probe.setGpuMode(mode)` から実機切替が可能（既定は `whole-frame`）。`gpu` 欄には `p50` と `sampleEvery` を併記。
+  - `pacing` に CPU外待ち時間の代替指標 `gapMinusWorkP50/P95/Max` と固定ステップ数 `ticksP50/P95/Max` を追加。`workTiming` は `rebind()` 所要時間（`rebindMs`）を分離記録し、`rebind()` 遅延による誤った `instrumentation timing mismatch` を防ぐ。
+  - `glPeak` にピーク発生箇所（`atFrameId` / `atScreen` / `atStage`）を記録し、直近240フレームの `glPeakInWindow` を併記。
+  - `scene` に `charsSkinned`、`physicalClearcoat`、`noCull`、`shadowDynamic` / `shadowStatic` を追加（`snapshot()` 時のみ集計）。コンパクト出力では `scene.byMat` を上位16件＋`_other` に集約し、`stages` / A/B集計から `scopeAliases` 重複を除外する。
+  - A/B比較では `medianFps`、`scaleRange`、`heapMiB`、`resDelta`、`ticks`、`bvhQueries`、`bvhTris`、`gapMinusWorkMs`、`callsDelta`、GPU時間差分を出力し、AIボット稼働中（`meta.bots > 0`）の待機計測には情報注意を付与する。
