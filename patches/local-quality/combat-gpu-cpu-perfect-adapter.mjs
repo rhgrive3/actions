@@ -713,23 +713,6 @@ export class SwimWake {`
     );
     code = applyIdempotent(
       code,
-      `        if (f.turf && !this.dead[k]) {
-          claimed += cellA;
-          if (prev) this.counts[prev - 1]--;
-          this.counts[team]++;
-        }`,
-      `        if (f.turf && !this.dead[k]) {
-          claimed += cellA;
-          if (!this.turfIgnore?.[k]) {
-            if (prev) this.counts[prev - 1]--;
-            this.counts[team]++;
-          }
-        }`,
-      replaceOnce,
-      'exclude turfIgnore cells from PaintSystem._cpuSplat counts'
-    );
-    code = applyIdempotent(
-      code,
       `          if (g === own) out.own++; else if (g) out.enemy++; else out.empty++;
         }
       }`,

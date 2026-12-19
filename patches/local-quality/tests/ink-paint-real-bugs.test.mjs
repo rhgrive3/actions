@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+import { fixture } from '../../splatoon3/tests/source-fixture.mjs';
 import { regionStatsFast } from '../ink-core-perf-runtime.mjs';
 
 class Vec3 {
@@ -73,19 +74,49 @@ test('Bug #2: iwPaintLod(uv, 1.0) uses 4-tap 0.5*iwPaintTexel box filter and res
   assert.ok(!after15.includes('iwC00'), 'lod=1.0 path does not mutate iwC00..11');
 });
 
-test('Bug #3: composed paint.js _cpuSplat counts and paint-ownership.mjs exclude turfIgnore', () => {
-  const paintRaw = fs.readFileSync('inkwave-public/src/world/paint.js', 'utf8');
-  const paintAdapted = adaptBuildSource('src/world/paint.js', paintRaw);
-  assert.match(
-    paintAdapted,
-    /if \(f\.turf && !this\.dead\[k\]\) \{\s*claimed \+= cellA;\s*if \(!this\.turfIgnore\?\.\[k\]\) \{\s*if \(prev\) this\.counts\[prev - 1\]--;\s*this\.counts\[team\]\+\+;\s*\}\s*\}/
-  );
+test('direct and ancillary paint exclude only team totals for judge-ignored cells', async () => {
+  const { PaintSystem } = await fixture({ productionComposition: true });
+  const probe = fs.readFileSync(new URL('../../splatoon3/tests/paint-mask-browser-fixture.mjs', import.meta.url), 'utf8');
+  const setup = probe.match(/export function createPaintMaskProbe\(\) \{([\s\S]*?)\n\}/)[1];
+  const makePaint = new Function('PaintSystem', setup);
+  const face = { atlas: { x: 0, y: 0, pad: 2, ppm: 64 }, su: 32, sv: 32, nu: 128, nv: 128,
+    cu: .25, cv: .25, grid: 0, wall: false, turf: true };
 
-  const ownSrc = fs.readFileSync('patches/splatoon3/runtime/paint-ownership.mjs', 'utf8');
-  assert.ok(
-    ownSrc.includes('if(face.turf&&!paint.dead[index]&&!paint.turfIgnore?.[index]){if(previous)paint.counts[previous-1]--;paint.counts[g.team]++;return 7;}'),
-    'paint-ownership.mjs excludes turfIgnore before updating counts and returning 7'
-  );
+  for (const mode of ['direct', 'ancillary']) {
+    const run = ignored => {
+      const paint = makePaint(PaintSystem);
+      if (ignored) paint.turfIgnore = new Uint8Array(paint.grid.length).map((_, i) => i % 2);
+      let marks = 0;
+      paint._inkMark = () => { marks++; };
+      paint._inkMarkRow = null;
+      const apply = team => {
+        const order = paint._paintOrderId({ tick: team + 1, peer: 'judge-mask', seq: team + 1 });
+        if (mode === 'direct') return paint._cpuSplat(face, 16, 20, 2.7, team, .37, .6, .8, 0, 0, order);
+        let personal = 0;
+        const growth = { R: 2.7, seed: .37, kind: 0, team, paintOrder: order, netOrderId: order,
+          entries: [face, 16, 20, 0, .6, .8, 0], dur: 1, dripDur: 0, age: 3,
+          paintOwner: { remote: false, addTurf: value => { personal += value; } } };
+        const area = paint._advanceSplatOwnership(growth);
+        assert.equal(personal, area, 'ancillary area also reaches the personal award path');
+        return area;
+      };
+      const first = apply(0);
+      const firstCounts = [...paint.counts];
+      const second = apply(1);
+      return { paint, marks, first, firstCounts, second };
+    };
+    const baseline = run(false), sample = run(true);
+    assert.ok(sample.first > 0, mode + ': claim must exercise the ink path');
+    assert.ok(sample.marks > 0, mode + ': atlas dirty path was exercised');
+    assert.deepEqual(sample.paint.grid, baseline.paint.grid, mode + ': painted cells unchanged');
+    assert.equal(sample.marks, baseline.marks, mode + ': ink marks unchanged');
+    assert.equal(sample.first, baseline.first, mode + ': initial personal area unchanged');
+    assert.equal(sample.second, baseline.second, mode + ': overwrite personal area unchanged');
+    const n = sample.paint.grid.reduce((count, value, i) => count + Number(value === 2 && !sample.paint.turfIgnore[i]), 0);
+    assert.ok(n > 0 && n < baseline.paint.counts[1]);
+    assert.deepEqual(sample.firstCounts, [n, 0], mode + ': initially credit only judged cells');
+    assert.deepEqual(sample.paint.counts, [0, n], mode + ': decrement/increment only judged cells on overwrite');
+  }
 });
 
 test('Bug #4: composed paint.js regionStats and regionStatsFast (static + dynamic) exclude turfIgnore', () => {

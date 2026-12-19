@@ -101,6 +101,7 @@ export function adaptPaintHotpath(rel, code, replaceOnce) {
     change('        if (!this._paintClaimPreparedCell(k, val, orderId || this._paintCurrentOrder, orderState)) continue;',
       '        if (!this._paintClaimPreparedCell(k, val, activeOrder, orderState)) continue;',
       'pass hoisted active paint order to _paintClaimPreparedCell');
+    // The native judge mask is only for team totals; keep paint and area credit.
     change(
       '        if (this._inkMarkRow) { if (f.turf && !this.dead[k]) { dirtyMin = Math.min(dirtyMin, i); dirtyMax = Math.max(dirtyMax, i); dirtyCount++; } } else if (this._inkMark) this._inkMark(f, i, j);\n' +
       '        if (f.turf && !this.dead[k]) {\n' +
@@ -112,8 +113,10 @@ export function adaptPaintHotpath(rel, code, replaceOnce) {
       '        if (this._inkMarkRow) { if (liveTurf) { if (i < dirtyMin) dirtyMin = i; if (i > dirtyMax) dirtyMax = i; dirtyCount++; } } else if (this._inkMark) this._inkMark(f, i, j);\n' +
       '        if (liveTurf) {\n' +
       '          claimed += cellA;\n' +
-      '          if (prev) counts[prev - 1]--;\n' +
-      '          counts[team]++;\n' +
+      '          if (!this.turfIgnore?.[k]) {\n' +
+      '            if (prev) counts[prev - 1]--;\n' +
+      '            counts[team]++;\n' +
+      '          }\n' +
       '        }',
       'deduplicate turf/dead check and hoist counts in composed _cpuSplat');
   }
