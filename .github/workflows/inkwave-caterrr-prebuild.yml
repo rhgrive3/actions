@@ -148,5 +148,4 @@ jobs:
             --base main \
             --head "${BRANCH}" \
             --title "chore(native-prebuilt): convert caterrr GLB (${INPUT_STAGES})" \
-            --body "Automated conversion from pinned \`caterrr-source-catalog.json\` via \`inkwave-caterrr-prebuild.yml\` (run \`${RUN_ID}\`). Raw GLB files were discarded on the runner; only trial records under \`native-prebuilt/caterrr/\` were committed via Git LFS." \
-            || echo "Branch pushed (${BRANCH}); skipped PR creation (enable Actions PR permission or open manually)."
+            --body "Automated conversion from pinned \`caterrr-source-catalog.json\` via \`inkwave-caterrr-prebuild.yml\` (run \`${RUN_ID}\`). Raw GLB files were discarded on the runner; only trial records under \`native-prebuilt/caterrr/\` were committed via Git LFS."

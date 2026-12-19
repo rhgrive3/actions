@@ -6,7 +6,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {buildSourceBVH, collision} from '../runtime/source-convert.mjs';
 import {PREBUILT_CHUNK_BYTES} from '../runtime/prebuilt-format.mjs';
-import {loadCaterrrCatalog, rebuildCaterrrPaint} from './caterrr-glb-convert.mjs';
+import {loadCaterrrCatalog, rebuildCaterrrPaint, TRIAL_TABLES} from './caterrr-glb-convert.mjs';
 
 const layout = {
   vertices: Float32Array, indices: Uint32Array, triangles: Float32Array, normals: Float32Array,
@@ -19,17 +19,39 @@ const hash = b => createHash('sha256').update(b).digest('hex');
 
 function readArrays(dir, record) {
   const arrays = {}, files = ['stage.json'];
+  let tables;
+  if (record.schema === 'inkwave-caterrr-glb-prep-v2') {
+    const pack = record.tables;
+    assert.equal(pack.file, 'tables.0.bin');
+    assert.ok(pack.bytes <= PREBUILT_CHUNK_BYTES);
+    tables = fs.readFileSync(path.join(dir, pack.file));
+    assert.equal(tables.length, pack.bytes);
+    assert.equal(hash(tables), pack.sha256, pack.file);
+    files.push(pack.file);
+    let end = 0;
+    for (const name of TRIAL_TABLES) {
+      const chunks = record.arrays[name].chunks;
+      assert.equal(chunks.length, 1);
+      assert.equal(chunks[0].file, pack.file);
+      assert.equal(chunks[0].offset, end, name);
+      end += chunks[0].bytes;
+    }
+    assert.equal(end, pack.bytes);
+  }
   assert.deepEqual(Object.keys(record.arrays).sort(), Object.keys(layout).sort());
   for (const [name, Type] of Object.entries(layout)) {
     const a = record.arrays[name];
     assert.equal(a.type, Type.name, name);
     const data = Buffer.concat(a.chunks.map((c, i) => {
-      assert.equal(c.file, name + '.' + i + '.bin');
-      assert.ok(c.bytes <= PREBUILT_CHUNK_BYTES, c.file);
-      const b = fs.readFileSync(path.join(dir, c.file));
+      assert.ok(Number.isSafeInteger(c.bytes) && c.bytes >= 0 && c.bytes <= PREBUILT_CHUNK_BYTES, c.file);
+      const packed = tables && TRIAL_TABLES.includes(name);
+      if (!packed) {
+        assert.equal(c.file, name + '.' + i + '.bin');
+        files.push(c.file);
+      }
+      const b = packed ? tables.subarray(c.offset, c.offset + c.bytes) : fs.readFileSync(path.join(dir, c.file));
       assert.equal(b.length, c.bytes, c.file);
       assert.equal(hash(b), c.sha256, c.file);
-      files.push(c.file);
       return b;
     }));
     assert.equal(data.length, a.length * Type.BYTES_PER_ELEMENT, name);
@@ -89,7 +111,7 @@ export function auditTrial(root, pin) {
   const raw = fs.readFileSync(path.join(dir, 'stage.json'));
   assert.ok(raw.length <= PREBUILT_CHUNK_BYTES);
   const record = JSON.parse(raw), m = record.manifest, g = m.geometry;
-  assert.equal(record.schema, 'inkwave-caterrr-glb-prep-v1');
+  assert.ok(['inkwave-caterrr-glb-prep-v1', 'inkwave-caterrr-glb-prep-v2'].includes(record.schema));
   for (const k of ['id','internal','caterrrSource','glbBytes','glbSha256']) assert.equal(record[k], pin[k], k);
   assert.equal(m.id, pin.id);
   assert.equal(m.sourceSha256, pin.glbSha256);

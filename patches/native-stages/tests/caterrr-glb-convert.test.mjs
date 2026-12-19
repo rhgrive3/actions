@@ -418,3 +418,24 @@ test('offline trial audit verifies hashed bytes and recomputes the mask even aft
   fs.writeFileSync(stageJsonPath, JSON.stringify(record));
   assert.throws(() => auditTrial(tmp, pin), /Rebuild mismatch: mask/);
 });
+
+test('trial table packing preserves every slice and rejects inconsistent offsets', async t => {
+  const {auditTrial} = await import('../tools/audit-caterrr-prebuilt.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-pack-'));
+  t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
+  const glb = buildSyntheticGLB();
+  const pin = {...synthetic, caterrrSource:synthetic.internal,
+    glbSha256:createHash('sha256').update(glb).digest('hex'), glbBytes:glb.length};
+  const input = convertCaterrrGLB(glb, pin);
+  const before = writeMinimalPrebuilt(tmp, pin, input);
+  const stats = auditTrial(tmp, pin);
+  const {stageJsonPath, record} = writeMinimalPrebuilt(tmp, pin, input, {overwrite:true, packTables:true});
+  assert.equal(record.schema, 'inkwave-caterrr-glb-prep-v2');
+  assert.deepEqual(auditTrial(tmp, pin), stats);
+  for (const [key, spec] of Object.entries(before.record.arrays)) {
+    assert.deepEqual(record.arrays[key].chunks.map(c => c.sha256), spec.chunks.map(c => c.sha256));
+  }
+  record.arrays.order.chunks[0].offset += 4;
+  fs.writeFileSync(stageJsonPath, JSON.stringify(record));
+  assert.throws(() => auditTrial(tmp, pin), /order/);
+});

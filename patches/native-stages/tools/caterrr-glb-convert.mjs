@@ -770,7 +770,7 @@ function writeChunks(dir, name, typed) {
   return {type: typed.constructor.name, length: typed.length, chunks};
 }
 
-export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextures = false, overwrite = false} = {}) {
+export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextures = false, overwrite = false, packTables = false} = {}) {
   const {data, usedImages} = converted;
   const manifest = {...data.manifest};
   if (stageMeta.id !== manifest.id || (stageMeta.glbSha256 != null && stageMeta.glbSha256 !== manifest.sourceSha256) ||
@@ -792,6 +792,7 @@ export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextu
   try {
     fs.mkdirSync(next);
     const record = writeTrialFiles(next, stageMeta, data, manifest, extractTextures ? usedImages : []);
+    if (packTables) packTrialTables(next, record);
     if (overwrite && fs.existsSync(stageDir)) fs.renameSync(stageDir, previous);
     try {
       fs.renameSync(next, stageDir);
@@ -805,6 +806,34 @@ export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextu
     // Preserve the backup if the filesystem itself prevented rollback.
     if (!fs.existsSync(previous)) fs.rmSync(temp, {recursive: true, force: true});
   }
+}
+
+// Only call on a private staging directory. Small 32-bit tables share a
+// single file. Keep the byte hash and length of every constituent slice.
+export const TRIAL_TABLES = ['flags', 'objectIds', 'order', 'triangleFace',
+  'faceI32', 'faceTriangleOffsets', 'faceTriangles'];
+
+export function packTrialTables(dir, record) {
+  if (record.schema !== 'inkwave-caterrr-glb-prep-v1') throw Error('Expected unpacked trial record');
+  const parts = [];
+  let offset = 0;
+  for (const name of TRIAL_TABLES) {
+    const chunks = record.arrays[name].chunks;
+    if (chunks.length !== 1 || chunks[0].file !== name + '.0.bin') throw Error('Invalid trial table: ' + name);
+    const chunk = chunks[0];
+    const part = fs.readFileSync(path.join(dir, chunk.file));
+    if (part.length !== chunk.bytes || sha256(part) !== chunk.sha256) throw Error('Trial table mismatch: ' + name);
+    parts.push(part);
+    chunks[0] = {...chunk, file:'tables.0.bin', offset};
+    offset += part.length;
+  }
+  if (offset > PREBUILT_CHUNK_BYTES) throw Error('Trial tables exceed 16 MiB');
+  const data = Buffer.concat(parts);
+  record.schema = 'inkwave-caterrr-glb-prep-v2';
+  record.tables = {file:'tables.0.bin', bytes:data.length, sha256:sha256(data)};
+  fs.writeFileSync(path.join(dir, record.tables.file), data, {flag:'wx'});
+  fs.writeFileSync(path.join(dir, 'stage.json'), JSON.stringify(record));
+  for (const name of TRIAL_TABLES) fs.unlinkSync(path.join(dir, name + '.0.bin'));
 }
 
 function writeTrialFiles(stageDir, stageMeta, data, manifest, usedImages) {
@@ -899,7 +928,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const glbBytes = fs.readFileSync(resolvedGlb);
 
   const converted = convertCaterrrGLB(glbBytes, stage, {excludeNpc: !keepNpc});
-  const result = outDir && writeMinimalPrebuilt(path.resolve(outDir), stage, converted, {extractTextures, overwrite});
+  const result = outDir && writeMinimalPrebuilt(path.resolve(outDir), stage, converted, {extractTextures, overwrite, packTables:true});
   const m = result ? result.record.manifest : converted.data.manifest;
   console.log(JSON.stringify({
     id: stage.id,
