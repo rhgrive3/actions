@@ -22,7 +22,7 @@ export function nativeZone(nodes, middle, step = 1, support = null) {
     if (score <= best.score) continue;
     let supported = true, paintable = 0;
     const total = (2 * rx + 1) * (2 * rz + 1);
-    let unsupportedInterior = 0;
+    const unsupportedInterior = [];
     const maxUnsupportedInterior = support ? Math.floor(total * 0.04) : 0;
     for (let x = -rx; x <= rx && supported; x++) for (let z = -rz; z <= rz; z++) {
       const heights = cells.get(`${center.ix + x}:${center.iz + z}`);
@@ -32,7 +32,13 @@ export function nativeZone(nodes, middle, step = 1, support = null) {
         // Never allow void along the perimeter or when no support probe exists.
         // Allow tiny isolated interior prop footprints (<= 4% of area) on real stages.
         const onEdge = Math.abs(x) === rx || Math.abs(z) === rz;
-        if (onEdge || ++unsupportedInterior > maxUnsupportedInterior) { supported = false; break; }
+        // The percentage cap alone admitted continuous holes on large zones.
+        if (onEdge || unsupportedInterior.length >= maxUnsupportedInterior ||
+            unsupportedInterior.some(p => Math.abs(p.x - x) <= 1 && Math.abs(p.z - z) <= 1)) {
+          supported = false;
+          break;
+        }
+        unsupportedInterior.push({ x, z });
       }
     }
     if (supported && paintable / total >= minPaintRatio)

@@ -1,0 +1,234 @@
+{
+  "schema": 1,
+  "repository": "caterrr/spl3-xiaoyu-resources-pack",
+  "commit": "6dd8010fc29d9eb45f59092072d32b1a0108b57b",
+  "cdnBase": "https://ink-armory-aisaka-1010.cater-dcy.chatgpt.site",
+  "note": "Pinned GLB metadata and SHA-256 hashes only. Contains no third-party geometry or textures.",
+  "stages": [
+    {
+      "id": "airport",
+      "internal": "Vss_Propeller00",
+      "caterrrSource": "Vss_Propeller00",
+      "name": "カジキ空港",
+      "glb": "/library/v1/maps-Vss_Propeller00/a23307a557674a1e.glb",
+      "glbBytes": 117062076,
+      "glbSha256": "a23307a557674a1e525fc1f74bcb24de0d7f8647906ee71a34226a152963b78c"
+    },
+    {
+      "id": "barnacle",
+      "internal": "Vss_Section01",
+      "caterrrSource": "Vss_Section01",
+      "name": "タラポートショッピングパーク",
+      "glb": "/library/v1/maps-Vss_Section01/d7212c0fffde3edd.glb",
+      "glbBytes": 80338860,
+      "glbSha256": "d7212c0fffde3edd698a1431790fe301b4f7eb4b82a5be364951d0033376a407"
+    },
+    {
+      "id": "bluefin",
+      "internal": "Vss_Ruins03",
+      "caterrrSource": "Vss_Ruins03",
+      "name": "ネギトロ炭鉱",
+      "glb": "/library/v1/maps-Vss_Ruins03/8f5128cb7a7623a2.glb",
+      "glbBytes": 44997872,
+      "glbSha256": "8f5128cb7a7623a2e0ab46b9cfedf11c6b952f1cd7877fcdb73cf12fae76704c"
+    },
+    {
+      "id": "brinewater",
+      "internal": "Vss_BigSlope00",
+      "caterrrSource": "Vss_BigSlope00",
+      "name": "クサヤ温泉",
+      "glb": "/library/v1/maps-Vss_BigSlope00/2db62163cb42da17.glb",
+      "glbBytes": 90259604,
+      "glbSha256": "2db62163cb42da17c50e92e2b656cee0c24dc18f7a6f2af5671c4cf4ba02565c"
+    },
+    {
+      "id": "crableg",
+      "internal": "Vss_Spider00",
+      "caterrrSource": "Vss_Spider00",
+      "name": "タカアシ経済特区",
+      "glb": "/library/v1/maps-Vss_Spider00/4281751b7e65c59b.glb",
+      "glbBytes": 69045044,
+      "glbSha256": "4281751b7e65c59bc797e466b8c8beb31dde03c50a86329323548ec017f8989a"
+    },
+    {
+      "id": "eeltail",
+      "internal": "Vss_District00",
+      "caterrrSource": "Vss_District00",
+      "name": "ゴンズイ地区",
+      "glb": "/library/v1/maps-Vss_District00/f70320bf6b5b0581.glb",
+      "glbBytes": 55916076,
+      "glbSha256": "f70320bf6b5b0581bceeda4aaf4074c3f973d1c6bfae1b888353baf4bbf761b5"
+    },
+    {
+      "id": "flounder",
+      "internal": "Vss_Jyoheki03",
+      "caterrrSource": "Vss_Jyoheki03",
+      "name": "ヒラメが丘団地",
+      "glb": "/library/v1/maps-Vss_Jyoheki03/1d1c55cbd0de8459.glb",
+      "glbBytes": 50424392,
+      "glbSha256": "1d1c55cbd0de8459188cbbc59ed15e23b4437ef1f1505bdcf109f0b6f44ab7d6"
+    },
+    {
+      "id": "hagglefish",
+      "internal": "Vss_Yagara",
+      "caterrrSource": "Vss_Yagara",
+      "name": "ヤガラ市場",
+      "glb": "/library/v1/maps-Vss_Yagara/357ac0e670df045d.glb",
+      "glbBytes": 68476432,
+      "glbSha256": "357ac0e670df045d3117d4f39f3b450609358ab91ee991d260d859a7c6f84e8f"
+    },
+    {
+      "id": "hammerhead",
+      "internal": "Vss_Kaisou04",
+      "caterrrSource": "Vss_Kaisou04",
+      "name": "マサバ海峡大橋",
+      "glb": "/library/v1/maps-Vss_Kaisou04/102057b71fdcd01c.glb",
+      "glbBytes": 112696620,
+      "glbSha256": "102057b71fdcd01c169b705eec467e3757b5256d6092b77ad8a9049cb33011f5"
+    },
+    {
+      "id": "humpback",
+      "internal": "Vss_Wave03",
+      "caterrrSource": "Vss_Wave03",
+      "name": "コンブトラック",
+      "glb": "/library/v1/maps-Vss_Wave03/a6282d1a60268fa8.glb",
+      "glbBytes": 44347256,
+      "glbSha256": "a6282d1a60268fa81b3533b4d02dbe602b035319dc6e0ee995519bdcdb7555e8"
+    },
+    {
+      "id": "inkblot",
+      "internal": "Vss_Upland03",
+      "caterrrSource": "Vss_Upland03",
+      "name": "海女美術大学",
+      "glb": "/library/v1/maps-Vss_Upland03/cf2ace99695721e7.glb",
+      "glbBytes": 57761568,
+      "glbSha256": "cf2ace99695721e748af5676041e2a867a0dc088423137311d9c3c415f52314a"
+    },
+    {
+      "id": "lemuria",
+      "internal": "Vss_AutoWalk00",
+      "caterrrSource": "Vss_AutoWalk00",
+      "name": "リュウグウターミナル",
+      "glb": "/library/v1/maps-Vss_AutoWalk00/883af1678bde165b.glb",
+      "glbBytes": 105210028,
+      "glbSha256": "883af1678bde165b371fdd119ea4482b76c3ecd23b28847ae22a994edc5599c7"
+    },
+    {
+      "id": "mahi",
+      "internal": "Vss_Hiagari04",
+      "caterrrSource": "Vss_Hiagari04",
+      "name": "マヒマヒリゾート＆スパ",
+      "glb": "/library/v1/maps-Vss_Hiagari04/1382164014297ace.glb",
+      "glbBytes": 66951312,
+      "glbSha256": "1382164014297ace7b9a2e407cf15ebdd8e1bdd6fb66943767291adb77c37ca7"
+    },
+    {
+      "id": "mako",
+      "internal": "Vss_Line03",
+      "caterrrSource": "Vss_Line03",
+      "name": "ザトウマーケット",
+      "glb": "/library/v1/maps-Vss_Line03/8b15216d77fcb66a.glb",
+      "glbBytes": 52530980,
+      "glbSha256": "8b15216d77fcb66ab62b9fb2d2c8d133a8c65ef9e146ebae7ac6f83001eb8a55"
+    },
+    {
+      "id": "manta",
+      "internal": "Vss_Pillar03",
+      "caterrrSource": "Vss_Pillar03",
+      "name": "マンタマリア号",
+      "glb": "/library/v1/maps-Vss_Pillar03/2397857db67f31c6.glb",
+      "glbBytes": 54472084,
+      "glbSha256": "2397857db67f31c679fd34aaf0df75c7df4b327bdcefcbed17b8be789b202a2a"
+    },
+    {
+      "id": "mincemeat",
+      "internal": "Vss_Scrap01",
+      "caterrrSource": "Vss_Scrap01",
+      "name": "ナメロウ金属",
+      "glb": "/library/v1/maps-Vss_Scrap01/03eab71db5182b23.glb",
+      "glbBytes": 68260772,
+      "glbSha256": "03eab71db5182b23ee19332088abed34fdd7b4f272f6cf86400afd1d4f5b0dc1"
+    },
+    {
+      "id": "museum",
+      "internal": "Vss_Pivot03",
+      "caterrrSource": "Vss_Pivot03",
+      "name": "キンメダイ美術館",
+      "glb": "/library/v1/maps-Vss_Pivot03/10a69173e953cf25.glb",
+      "glbBytes": 49873432,
+      "glbSha256": "10a69173e953cf2575e8a8767b5345652baad8d9c6d15a773e80492f80639aff"
+    },
+    {
+      "id": "robo",
+      "internal": "Vss_Cross00",
+      "caterrrSource": "Vss_Cross00",
+      "name": "バイガイ亭",
+      "glb": "/library/v1/maps-Vss_Cross00/9d13afe9f87237bf.glb",
+      "glbBytes": 53821432,
+      "glbSha256": "9d13afe9f87237bff95f94b7e4d04088dd06742f246f811ef13218c762de54d3"
+    },
+    {
+      "id": "scorch",
+      "internal": "Vss_Yunohana",
+      "caterrrSource": "Vss_Yunohana",
+      "name": "ユノハナ大渓谷",
+      "glb": "/library/v1/maps-Vss_Yunohana/78ab20964255fc4a.glb",
+      "glbBytes": 60663284,
+      "glbSha256": "78ab20964255fc4acab66615a2837e2e34c050717267d5542198f167abe5206c"
+    },
+    {
+      "id": "shipshape",
+      "internal": "Vss_Twist00",
+      "caterrrSource": "Vss_Twist00",
+      "name": "オヒョウ海運",
+      "glb": "/library/v1/maps-Vss_Twist00/6b42d563d3a610fb.glb",
+      "glbBytes": 85155800,
+      "glbSha256": "6b42d563d3a610fba4017c1f6a60d54b3479f4a37f2350188b0f7364101b686d"
+    },
+    {
+      "id": "sturgeon",
+      "internal": "Vss_Nagasaki03",
+      "caterrrSource": "Vss_Nagasaki03",
+      "name": "チョウザメ造船",
+      "glb": "/library/v1/maps-Vss_Nagasaki03/375c41ed345a46ba.glb",
+      "glbBytes": 53139276,
+      "glbSha256": "375c41ed345a46ba8614bb242d54e2f1399378ebc7a0dff12e38e6e3ba28569f"
+    },
+    {
+      "id": "umami",
+      "internal": "Vss_Factory00",
+      "caterrrSource": "Vss_Factory00",
+      "name": "ナンプラー遺跡",
+      "glb": "/library/v1/maps-Vss_Factory00/bb4b1151c2026757.glb",
+      "glbBytes": 93267868,
+      "glbSha256": "bb4b1151c202675767c0e41961d06fcbc1d83a21583755d72dac5ebc02bc6ee5"
+    },
+    {
+      "id": "undertow",
+      "internal": "Vss_Temple01",
+      "caterrrSource": "Vss_Temple01",
+      "name": "マテガイ放水路",
+      "glb": "/library/v1/maps-Vss_Temple01/be4915a3536e4989.glb",
+      "glbBytes": 65918576,
+      "glbSha256": "be4915a3536e49890318bb5404b3fa6ca4bdf38ba4d54d180c58b590f4e60b66"
+    },
+    {
+      "id": "urchin",
+      "internal": "Vss_Crank02",
+      "caterrrSource": "Vss_Crank02",
+      "name": "デカライン高架下",
+      "glb": "/library/v1/maps-Vss_Crank02/00efbec6bc451831.glb",
+      "glbBytes": 71879304,
+      "glbSha256": "00efbec6bc4518314943b8cad05766556a41f73335ece42b3c4510804083060b"
+    },
+    {
+      "id": "wahoo",
+      "internal": "Vss_Carousel03",
+      "caterrrSource": "Vss_Carousel",
+      "name": "スメーシーワールド",
+      "glb": "/library/v1/maps-Vss_Carousel/15122a6009acc0db.glb",
+      "glbBytes": 49555420,
+      "glbSha256": "15122a6009acc0dbb9fd4da864fe9ee147b1e4831c1ed6f525e7a7e44a5782e6"
+    }
+  ]
+}
