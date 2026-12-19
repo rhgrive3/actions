@@ -337,9 +337,12 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       const trackWork = !!(perfNow && frameDt > 0 && frameDt <= 0.25 &&
         game.match?.state === 'playing' && !game.match.attract && !game.match.paused && !env.document?.hidden);
       const frameStart = (probe || trackWork) && perfNow ? perfNow() : 0;
-      const simulation = r.simulation.beforeFrame(dt, elapsed, time);
+      probe?.beginPreFrame?.();
+      let simulation;
+      try { simulation = r.simulation.beforeFrame(dt, elapsed, time); }
+      finally { probe?.endPreFrame?.(); }
       // A debt limit can close this session and synchronously replace Match.
-      if (!ownsPlatformRuntime(game, r)) return;
+      if (!ownsPlatformRuntime(game, r)) { probe?.abortPreFrame?.(); return; }
       game._platformSimulationOptions = simulation;
       try { game._frame(frameDt); }
       finally { game._platformSimulationOptions = null; r.simulation.afterFrame(); }

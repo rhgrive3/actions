@@ -155,3 +155,22 @@ test('Wave 3: compact report compacts byMat, filters alias stages, surfaces rich
   assert.equal(report.ab.delta.ownerExtraMeanMs.scope_14, undefined, 'sub-0.05ms noise trimmed');
   assert.equal(report.ab.delta.callsDelta['source-ray'], 500);
 });
+
+test('Wave 3b: compact report exposes preFrameMs on frames with pre-frame simulation-debt drain while keeping consistent timing omitted', () => {
+  const out = JSON.parse(buildCompactProfilerReport({
+    trace: {
+      latest: {
+        id: 10, mode: 'battle', stage: 'mincemeat', gapMs: 60, workMs: 56,
+        cause: 'CPU / simulation',
+        stages: { simulation: 50, render: 6 },
+        workTiming: { wrapperMeasuredMs: 56, frameOwnerReportedMs: 56, durationDeltaMs: 0, wrapperStartOffsetMs: 0, preFrameMs: 50, nestedFrameCalls: 0, consistent: true },
+        fixedClock: { ticks: 3, queuedAfterSeconds: 0.005 },
+      },
+      recentHitches: [],
+    },
+  }));
+  assert.equal(out.latest.preFrameMs, 50);
+  assert.equal(out.latest.timing, undefined);
+  assert.equal(out.latest.cause, 'CPU / simulation');
+  assert.equal(out.latest.ticks.n, 3);
+});

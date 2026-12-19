@@ -664,16 +664,53 @@ export function installHitchTracer(game, {
     }
   } catch { observer?.disconnect?.(); observer = null; }
 
+  let preFrameRec = null;
+  const beginPreFrame = () => {
+    if (disposed || active) return;
+    const entryAt = now();
+    rebind();
+    const rebindDoneAt = now();
+    const sourceWorld = getWorld().level?.triangleWorld;
+    preFrameRec = {
+      id: ++nextId, frameEntryAt: entryAt, rebindMs: round(Math.max(0, rebindDoneAt - entryAt)),
+      preFrameMs: 0, start: rebindDoneAt, cpu: Object.create(null), calls: Object.create(null),
+      sourceCallers: null, sourceCallerChains: null, nestedFrameCalls: 0,
+      events: pendingEvents.length ? pendingEvents.splice(0) : emptyFrameEvents,
+      gpuModeEpoch, gpuMs: null, gpuPaintMs: null, shadowUpdated: null,
+      _pre: {
+        startedAt: rebindDoneAt, sourceWorld,
+        beforeTicks: game.s3Clock?.ticks || 0,
+        beforeQueued: game.s3Clock?.accumulator || 0,
+        beforeQueries: sourceWorld?.queryCount || 0,
+        beforeTriangles: sourceWorld?.triangleTests || 0,
+      },
+    };
+    active = preFrameRec;
+  };
+  const endPreFrame = () => {
+    if (!preFrameRec) return;
+    preFrameRec.preFrameMs = round(Math.max(0, now() - preFrameRec._pre.startedAt));
+    if (active === preFrameRec) active = null;
+  };
+  const abortPreFrame = () => {
+    if (!preFrameRec) return;
+    if (active === preFrameRec) active = null;
+    preFrameRec = null;
+  };
+
   const wrappedFrame = function (...args) {
     if (disposed) return originalFrame.apply(this, args);
     const frameEntryAt = now();
     rebind();
     const rebindDoneAt = now();
+    const extraRebindMs = Math.max(0, rebindDoneAt - frameEntryAt);
     const parentFrame = active;
     if (parentFrame) parentFrame.nestedFrameCalls = (parentFrame.nestedFrameCalls || 0) + 1;
     const priorActive = active;
-    const rec = { id: ++nextId, frameEntryAt, rebindMs: round(Math.max(0, rebindDoneAt - frameEntryAt)),
-      start: rebindDoneAt, cpu: Object.create(null), calls: Object.create(null),
+    const adopted = !parentFrame ? preFrameRec : null;
+    if (adopted) preFrameRec = null;
+    const rec = adopted || { id: ++nextId, frameEntryAt, rebindMs: round(extraRebindMs),
+      preFrameMs: 0, start: rebindDoneAt, cpu: Object.create(null), calls: Object.create(null),
       sourceCallers: null, sourceCallerChains: null, nestedFrameCalls: 0,
       events: pendingEvents.length ? pendingEvents.splice(0) : emptyFrameEvents, gpuModeEpoch, gpuMs: null, gpuPaintMs: null, shadowUpdated: null };
     if (!parentFrame) {
@@ -690,11 +727,15 @@ export function installHitchTracer(game, {
     // Read the existing ray/sphere-sweep counters in O(1), without graphics sync.
     // Box queries and capsule-distance work are separate opt-in method counters
     // installed above; the capsule wrapper counts calls without per-call timing.
-    const sourceWorld = getWorld().level?.triangleWorld;
-    const beforeTicks = game.s3Clock?.ticks || 0;
-    const beforeQueued = game.s3Clock?.accumulator || 0;
-    const beforeQueries = sourceWorld?.queryCount || 0;
-    const beforeTriangles = sourceWorld?.triangleTests || 0;
+    const pre = adopted?._pre || null;
+    if (adopted) delete adopted._pre;
+    const currentWorld = getWorld().level?.triangleWorld;
+    const sameWorld = pre && pre.sourceWorld === currentWorld;
+    const sourceWorld = currentWorld;
+    const beforeTicks = pre ? pre.beforeTicks : (game.s3Clock?.ticks || 0);
+    const beforeQueued = pre ? pre.beforeQueued : (game.s3Clock?.accumulator || 0);
+    const beforeQueries = sameWorld ? pre.beforeQueries : (sourceWorld?.queryCount || 0);
+    const beforeTriangles = sameWorld ? pre.beforeTriangles : (sourceWorld?.triangleTests || 0);
     const restorePaint = rec.gpuSlot === 'paint' ? wrapPaintGpu(gpuRenderer, gpuTimer, rec) : null;
     active = rec;
     try { return originalFrame.apply(this, args); }
@@ -804,6 +845,7 @@ export function installHitchTracer(game, {
     rec.stamp = stamp; rec.workMs = round(ms); rec.targetHz = data.frameRateHz || 60;
     rec.frameGapMs = previousStamp ? round(stamp - previousStamp) : null;
     const rebindMs = rec.rebindMs ?? 0;
+    const preFrameMs = rec.preFrameMs ?? 0;
     const durationDelta = round(((rec.wrapperWorkMs ?? ms) + rebindMs) - ms);
     const startOffset = round((rec.frameEntryAt ?? rec.start) - stamp);
     const timingTolerance = Math.max(2, Math.abs(ms) * 0.05);
@@ -813,6 +855,7 @@ export function installHitchTracer(game, {
       durationDeltaMs: durationDelta,
       wrapperStartOffsetMs: startOffset,
       ...(rebindMs > 0 ? { rebindMs } : {}),
+      ...(preFrameMs > 0 ? { preFrameMs } : {}),
       nestedFrameCalls: rec.nestedFrameCalls || 0,
       consistent: Number.isFinite(durationDelta) && Number.isFinite(startOffset) &&
         Math.abs(durationDelta) <= timingTolerance && Math.abs(startOffset) <= 2,
@@ -1357,13 +1400,15 @@ export function installHitchTracer(game, {
       capture = null;
       clearGpuTimer();
       gpuPassRotateIndex=0;
-      previousStamp=0;longTasks=0;last=null;
+      previousStamp=0;longTasks=0;last=null;abortPreFrame();
     },
+    beginPreFrame, endPreFrame, abortPreFrame,
     record:frameReport,
     dispose() {
       if (disposed) return;
       finishCapture('disposed');
       disposed=true;
+      abortPreFrame();
       restoreBinding({ owner: game, method: '_frame', wrapper: wrappedFrame,
         original: originalFrame, descriptor: originalFrameDescriptor });
       for(const item of stageState.values()) restoreBinding(item);

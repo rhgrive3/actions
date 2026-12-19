@@ -24,6 +24,7 @@ const compactFrame = row => {
     scopes,
     callers,
     ev:events,
+    preFrameMs:row.workTiming?.preFrameMs > 0 ? row.workTiming.preFrameMs : undefined,
     timing:row.workTiming?.consistent===false ? row.workTiming : undefined,
     ticks:row.fixedClock ? {n:row.fixedClock.ticks,queued:row.fixedClock.queuedAfterSeconds} : undefined,
   };
@@ -223,6 +224,9 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
       if (Number.isFinite(dt) && dt > 0 && dt < 1) cc=insert(callbacks,cc,dt*1000);
     },
     skipped() { skipped++; },
+    beginPreFrame() { tracer?.beginPreFrame?.(); },
+    endPreFrame() { tracer?.endPreFrame?.(); },
+    abortPreFrame() { tracer?.abortPreFrame?.(); },
     record(stamp, duration, {frameRateHz=60, refreshHz=0, scale=1, phase='other', stages=null}={}) {
       if (!Number.isFinite(stamp) || !Number.isFinite(duration)) return;
       cap=frameRateHz||60;displayHz=refreshHz;dynScale=scale;mode=phase;perf=stages;
