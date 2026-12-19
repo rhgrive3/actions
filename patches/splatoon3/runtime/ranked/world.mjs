@@ -1085,7 +1085,7 @@ export class RankedWorld {
       if (!face?.turf || face.n?.y <= 0.7 || !Number.isInteger(face.grid) || face.grid < 0) continue;
       for (let j = 0; j < face.nv; j++) for (let i = 0; i < face.nu; i++) {
         const cell = face.grid + j * face.nu + i;
-        if (dead?.[cell] || turfIgnore?.[cell]) continue;
+        if (dead?.[cell]) continue;
         floorCellCenter(face, i, j, p);
         zoneBounds ||= zones.map(zone => {
           const [cx, cy, cz] = zone.center, [width, depth] = zone.size;
@@ -1099,7 +1099,12 @@ export class RankedWorld {
           // or another storey merely because it overlaps that floor in X/Z.
           if (Math.abs(p.y - bounds.cy) > bounds.height) continue;
           if (p.x < bounds.minX || p.x > bounds.maxX || p.z < bounds.minZ || p.z > bounds.maxZ) continue;
-          builders[index].push(face, cell, face.cu * face.cv, i, j);
+          const builder = builders[index];
+          // An ignored floor chart cannot contribute area, but groundProbe
+          // may still select it for swimming. Capture it without adding it
+          // to the coverage index.
+          if (turfIgnore?.[cell]) (builder.captureOnly ||= []).push({ face, cell, i, j });
+          else builder.push(face, cell, face.cu * face.cv, i, j);
         }
       }
     }
@@ -1196,8 +1201,11 @@ export class RankedWorld {
       }) || 0;
     };
     const packed=ownedZoneCells(this._zoneCells,index);
-    if(packed)for(let n=0;n<packed.cells.length;n++)stamp(packed.faces[packed.faceIds[n]],packed.cells[n],packed.ii[n],packed.jj[n]);
-    else for(const {face,cell,i,j} of this._zoneCells[index]||[])stamp(face,cell,i,j);
+    if (packed) {
+      for (let n = 0; n < packed.cells.length; n++)
+        stamp(packed.faces[packed.faceIds[n]], packed.cells[n], packed.ii[n], packed.jj[n]);
+      if (packed.captureOnly) for (const { face, cell, i, j } of packed.captureOnly) stamp(face, cell, i, j);
+    } else for (const { face, cell, i, j } of this._zoneCells[index] || []) stamp(face, cell, i, j);
     return claimed;
   }
 
