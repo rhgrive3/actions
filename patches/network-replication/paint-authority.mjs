@@ -7,7 +7,6 @@ export const PAINT_AUTHORITY_TAG = 'inkwave-paint-authority-v1';
 export const DEATH_PAINT_SPEC = Object.freeze({ paintRadius: 5, paintOffsetY: .1,
   splashAroundCount: 10, splashAroundPaintRadius: 1 });
 const sessions = new WeakMap();
-const zoneIndexes = new WeakMap();
 const safe = n => Number.isSafeInteger(n) && n >= 0;
 function state(nm) {
   let matches = sessions.get(nm.s);
@@ -91,17 +90,12 @@ function deathPaint(nm, from, e, proof) {
 function zonePaint(nm, from, e, proof) {
   if (proof.length !== 5 || from !== nm.s.hostId || proof[2] !== from
     || !safe(proof[3]) || !safe(proof[4]) || nm.match?.ranked?.mode !== 'zones') return false;
-  const cells = nm.match.rankedWorld?._zoneCells?.[proof[3]];
-  if (!Array.isArray(cells)) return false;
-  let index = zoneIndexes.get(cells);
-  if (!index) { index = new Map(cells.map(entry => [entry.cell, entry])); zoneIndexes.set(cells, index); }
-  const entry = index.get(proof[4]);
-  if (!entry) return false;
-  const {face,center,cell} = entry;
-  const radius = Math.max(.08, Math.min(.42, Math.hypot(face.cu, face.cv)*.72));
+  const stamp = nm.match.rankedWorld?.zoneCaptureStamp?.(proof[3], proof[4]);
+  if (!stamp) return false;
+  const { center, radius, seed, faceId } = stamp;
   return e[2] === center.x && e[3] === center.y && e[4] === center.z && e[5] === radius
-    && e[7] === (((proof[3]+1)*0x9e3779b1+(cell+1)*0x85ebca6b)>>>0)
-    && e[8] === 'blast' && e[9] === 0 && e[10] === 0 && e[11] === 0 && e[12] === 0 && e[13] === face.id && e[14][3] === 1;
+    && e[7] === seed
+    && e[8] === 'blast' && e[9] === 0 && e[10] === 0 && e[11] === 0 && e[12] === 0 && e[13] === faceId && e[14][3] === 1;
 }
 export function admitPaintAuthority(nm, from, e) {
   const proof = e?.[14]?.[4];
