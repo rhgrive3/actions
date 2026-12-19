@@ -355,6 +355,20 @@ test('character.js: FAR_TRIS_MOBILE activates on high quality when G.mobile.touc
     const farMobile = chMobile._tierSet(2);
     const mobCloth = triCount(farMobile.meshes.cloth.geometry);
     const mobSkin = triCount(farMobile.meshes.skin.geometry);
+
+    // The same already-warmed model must restore normal geometry when the
+    // player switches to Ultra, then regain the touch geometry when back.
+    chMobile.setLod('far');
+    chMobile._updateLod(1 / 60);
+    G.settings.quality = 'ultra';
+    chMobile._updateLod(1 / 60);
+    const farUltra = chMobile._tierSet(2);
+    assert.equal(triCount(farUltra.meshes.cloth.geometry), deskCloth);
+    assert.equal(triCount(farUltra.meshes.skin.geometry), deskSkin);
+    G.settings.quality = 'high';
+    chMobile._updateLod(1 / 60);
+    assert.equal(chMobile._tierSet(2).meshes.cloth.geometry, farMobile.meshes.cloth.geometry);
+    assert.equal(chMobile._tierSet(2).meshes.skin.geometry, farMobile.meshes.skin.geometry);
     chMobile.dispose();
 
     assert.ok(mobCloth <= 2000, `expected cloth:far <= 2000 tris on touch+high, got ${mobCloth}`);

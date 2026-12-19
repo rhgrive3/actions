@@ -780,7 +780,7 @@ export class Character {
       for (const p of gp) byKey[p.key] = p.geo;
       const q = G.settings?.quality || 'high';
       const mobile = G.game?.mobile ?? G.mobile;
-      const mobileFar = (q === 'medium' || q === 'low' || !!mobile?.touch) && G.perfFlags?.charFarDecimate !== false;
+      const mobileFar = (q === 'medium' || q === 'low' || (q === 'high' && !!mobile?.touch)) && G.perfFlags?.charFarDecimate !== false;
       const targets = mobileFar ? FAR_TRIS_MOBILE : FAR_TRIS;
       const gate = mobileFar ? 1.15 : 1.5;
       for (const p of parts) {
@@ -1215,9 +1215,8 @@ export class Character {
 
     // ---- inputs ----
     const form = s.form || 'kid';
-    const formChanged = form !== this.form;
     this.grounded = s.grounded ?? true;
-    if (formChanged) {
+    if (form !== this.form) {
       const k0 = this.form === 'kid', k1 = form === 'kid';
       if (k0 !== k1) this._formEnter(form); else { this.form = form; }   // squid ⇄ swim ⇄ climb: same body, no pop
       if (form === 'kid') this.feetValid = false;
@@ -1233,23 +1232,6 @@ export class Character {
     this._updateFormScales(dt);
     if (this.sourceMotion?.active) this.sourceMotion.applyForm();
 
-    // Local player visual-only deferral on intermediate fixed catch-up ticks:
-    // keep clocks, inputs, root tracking, states, sourceMotion and form lifecycle
-    // per tick, and defer pose/feet/squid/materials/LOD until the drawn tick.
-    const clock = G?.game?.s3Clock;
-    const isLocalChar = !!(s.isLocal || this.isLocal || (G.match?.local && s === G.match.local));
-    const combatActive = !!(s.firing || s.subAim || s.rolling || s.charge > 0);
-    if (isLocalChar && !formChanged && !combatActive && clock?.advancing === true && clock.finalTick === false &&
-        this.inWorld && G.match && !G.match.opts?.range && this.s3IntermediateTickBudget !== false) {
-      this._localVisualDeferredDt = (this._localVisualDeferredDt || 0) + dt;
-      return;
-    }
-    const owedVisualDt = this._localVisualDeferredDt || 0;
-    if (owedVisualDt > 0) {
-      this._localVisualDeferredDt = 0;
-      dt = clamp(dt + owedVisualDt, 0, 0.1);
-    }
-
     // an external head turn applied after our last update (the showcase lobby glance): yaw of (now · ours⁻¹)
     if (this._headSet && this.kidForm) {
       _q1.copy(this._headQW).invert().premultiply(this.bones.head.quaternion);
@@ -1262,20 +1244,14 @@ export class Character {
     this.lifeLv = !this.inWorld || lt === T_HERO ? 2 : lt === T_FAR ? 0 : L.px > 0 && L.px < 150 ? 1 : 2;
     // hidden (not drawn): keep the clocks and states, skip the pose; the feet re-plant and the hair re-inits on return
     const shown = this.root.visible && (!this.root.parent || this.root.parent.visible !== false);
-    const tickDt = this._dt;
-    this._dt = dt;
-    try {
-      if (this.kidScale > 0.001 && shown) {
-        if (!this.sourceMotion?.active) this._updateFeet(dt, s);
-        this._buildPose(dt, s);
-        this._applyPose(dt, s);
-      } else { this.feetValid = false; this.headInit = false; this._headSet = false; }
+    if (this.kidScale > 0.001 && shown) {
+      if (!this.sourceMotion?.active) this._updateFeet(dt, s);
+      this._buildPose(dt, s);
+      this._applyPose(dt, s);
+    } else { this.feetValid = false; this.headInit = false; this._headSet = false; }
     if (shown) this._updateSquid(dt, s); else this.sqInit = false;
     this._updateMaterials(dt, s);
-      this._updateLod(dt);
-    } finally {
-      this._dt = tickDt;
-    }
+    this._updateLod(dt);
   }
 
   // Root motion → world velocity/acceleration (+ kid-space versions), turn rate, ground distance while airborne.

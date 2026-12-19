@@ -80,144 +80,69 @@ test('outside the clock, in the range, out of the world or opted out: full per-c
   clock.advancing = false;
 });
 
-test('local player defers visual-only Character sub-steps on intermediate ticks while preserving per-tick state/clocks/form lifecycle', async () => {
-  const { register } = await import('node:module');
-  register(new URL('../../../scripts/composer-target-three-loader.mjs', import.meta.url), import.meta.url);
-  const THREE = await import('../../../inkwave-public/vendor/three/build/three.module.js');
-  const { G } = await import('../../../inkwave-public/src/core/ctx.js');
-  const { Character } = await import('../../../inkwave-public/src/game/character.js');
-
-  const prevScene = G.scene, prevPhysics = G.physics, prevGame = G.game, prevMatch = G.match;
-  try {
-    const scene = new THREE.Scene();
-    G.scene = scene;
-    G.physics = { raycast: () => ({ hit: false }) };
+// Actor.update reads the previous fixed tick's weapon rig before _finishFrame.
+// Driving the real input and recording physical births (not rendered trails)
+// catches stale local bone state that a moving-root-only assertion cannot see.
+test('local main and sub weapon inputs keep pose and physical births identical at 20/30/60 drawn fps', async () => {
+  const { sourceLoadedActorFixture } = await import('../../splatoon3/tests/source-loaded-actor-fixture.mjs');
+  const f = await sourceLoadedActorFixture({ sourceOnly: true, random: () => .41 });
+  const { G } = f;
+  async function replay(hz) {
+    const a = await f.make(), ch = a.character, p = G.projectiles;
     const clock = new FixedClock();
     G.game = { s3Clock: clock };
-    const sLocal = { isLocal: true, isBot: false, form: 'kid', grounded: true, speed: 4, firing: false };
-    G.match = { local: sLocal, opts: {} };
-
-    const ch = new Character({ team: 0, style: { hair: 0, hat: 0, species: 'inkling' }, isLocal: true });
-    scene.add(ch.root);
-    ch.setVisible(true);
-    ch.setWeapon('shooter');
-
-    let buildSeenThisDt = 0;
-    const counts = { track: 0, states: 0, formScales: 0, feet: 0, build: 0, apply: 0, squid: 0, mats: 0, lod: 0 };
-    const lastVdt = { feet: 0, build: 0, apply: 0, squid: 0, mats: 0, lod: 0 };
-    const wrap = (name, key, trackDt = false) => {
-      const orig = ch[name].bind(ch);
-      ch[name] = (dt, s) => { counts[key]++; if (trackDt) lastVdt[key] = dt; if (key === 'build') buildSeenThisDt = ch._dt; return orig(dt, s); };
+    G.match.local = a; G.match.opts = {};
+    G.time = 0; a.invuln = 0; ch.setVisible(true);
+    a.weapon = { ...a.weapon, sub: 'bomb' };
+    const shots = [], bombs = [], throwTicks = [], posedTicks = [], subAimTicks = [];
+    const seen = new Set();
+    let tick = 0;
+    const trigger = ch.trigger.bind(ch), build = ch._buildPose.bind(ch);
+    ch.trigger = function (name, ...args) {
+      if (name === 'throw') throwTicks.push(tick);
+      return trigger(name, ...args);
     };
-    wrap('_trackRoot', 'track');
-    wrap('_updateStates', 'states');
-    wrap('_updateFormScales', 'formScales');
-    wrap('_updateFeet', 'feet', true);
-    wrap('_buildPose', 'build', true);
-    wrap('_applyPose', 'apply', true);
-    wrap('_updateSquid', 'squid', true);
-    wrap('_updateMaterials', 'mats', true);
-    wrap('_updateLod', 'lod', true);
-
-    // Prime one normal tick so muzzle/world matrices exist
-    clock.advancing = true; clock.finalTick = true;
-    ch.update(1 / 60, sLocal);
-    const muzzle0 = ch.getMuzzle(new THREE.Vector3());
-
-    // Reset counters and run 4 intermediate ticks + 1 final tick
-    for (const k of Object.keys(counts)) counts[k] = 0;
-    const t0 = ch.t, formT0 = ch.formT;
-    clock.finalTick = false;
-    for (let i = 0; i < 4; i++) {
-      ch.root.position.x += 0.25;
-      ch.update(1 / 60, sLocal);
-    }
-
-    // Per-tick state/clock/form hooks MUST have run all 4 times
-    assert.equal(counts.track, 4);
-    assert.equal(counts.states, 4);
-    assert.equal(counts.formScales, 4);
-    assert.ok(Math.abs((ch.t - t0) - 4 / 60) < 1e-12);
-    assert.ok(Math.abs((ch.formT - formT0) - 4 / 60) < 1e-12);
-
-    // Visual-only hooks MUST have been skipped on intermediate ticks
-    assert.equal(counts.feet, 0);
-    assert.equal(counts.build, 0);
-    assert.equal(counts.apply, 0);
-    assert.equal(counts.squid, 0);
-    assert.equal(counts.mats, 0);
-    assert.equal(counts.lod, 0);
-    assert.ok(Math.abs(ch._localVisualDeferredDt - 4 / 60) < 1e-12);
-
-    // getMuzzle on an intermediate tick still reflects updated root.position
-    const muzzleMid = ch.getMuzzle(new THREE.Vector3());
-    assert.ok(Math.abs((muzzleMid.x - muzzle0.x) - 1.0) < 1e-4, `expected muzzle x to follow root (+1.0), got ${muzzleMid.x - muzzle0.x}`);
-
-    // Final tick drains accumulated dt once (clamped to <= 0.1)
-    clock.finalTick = true;
-    ch.update(1 / 60, sLocal);
-    assert.equal(counts.track, 5);
-    assert.equal(counts.states, 5);
-    assert.equal(counts.formScales, 5);
-    assert.equal(counts.feet, 1);
-    assert.equal(counts.build, 1);
-    assert.equal(counts.apply, 1);
-    assert.equal(counts.squid, 1);
-    assert.equal(counts.mats, 1);
-    assert.equal(counts.lod, 1);
-    assert.equal(ch._localVisualDeferredDt, 0);
-    assert.ok(Math.abs(lastVdt.build - 5 / 60) < 1e-12);
-    assert.ok(Math.abs(lastVdt.apply - 5 / 60) < 1e-12);
-    assert.ok(Math.abs(lastVdt.lod - 5 / 60) < 1e-12);
-    // this._dt is accumulated during visual steps (for edge triggers) and restored after update()
-    assert.ok(Math.abs(buildSeenThisDt - 5 / 60) < 1e-12);
-    assert.ok(Math.abs(ch._dt - 1 / 60) < 1e-12);
-
-    // Active combat states passed by Actor._finishFrame (firing / subAim / rolling / charge)
-    // flush visual pose immediately so local muzzle origin never drifts with framerate.
-    for (const patch of [{ firing: true }, { subAim: true }, { rolling: true }, { charge: 0.5 }]) {
-      for (const k of Object.keys(counts)) counts[k] = 0;
-      clock.finalTick = false;
-      ch.update(1 / 60, { ...sLocal, ...patch });
-      assert.equal(counts.build, 1, `expected immediate _buildPose for ${JSON.stringify(patch)}`);
-      assert.equal(counts.apply, 1, `expected immediate _applyPose for ${JSON.stringify(patch)}`);
-    }
-
-    // Form change on an intermediate tick flushes visual updates immediately
-    for (const k of Object.keys(counts)) counts[k] = 0;
-    clock.finalTick = false;
-    ch.update(1 / 60, { ...sLocal, form: 'squid' });
-    assert.equal(counts.squid, 1);
-    assert.equal(counts.mats, 1);
-    assert.equal(counts.lod, 1);
-
-    // Huge catch-up clamps visual dt at 0.1s while keeping per-tick clocks (single visual build)
-    clock.finalTick = true;
-    ch.update(1 / 60, sLocal); // return to kid form before starting the 10-tick defer sequence
-    for (const k of Object.keys(counts)) counts[k] = 0;
-    clock.finalTick = false;
-    for (let i = 0; i < 10; i++) ch.update(1 / 60, sLocal);
-    assert.equal(counts.build, 0, 'all 10 intermediate ticks should defer');
-    clock.finalTick = true;
-    ch.update(1 / 60, sLocal);
-    assert.equal(counts.build, 1);
-    assert.equal(counts.apply, 1);
-    assert.equal(ch._localVisualDeferredDt, 0);
-    assert.equal(lastVdt.build, 0.1);
-
-    // Range mode opts out of local visual deferral
-    for (const k of Object.keys(counts)) counts[k] = 0;
-    G.match.opts.range = true;
-    clock.finalTick = false;
-    ch.update(1 / 60, sLocal);
-    assert.equal(counts.build, 1);
-    assert.equal(counts.apply, 1);
-
-    ch.dispose();
-  } finally {
-    G.scene = prevScene;
-    G.physics = prevPhysics;
-    G.game = prevGame;
-    G.match = prevMatch;
+    ch._buildPose = function (dt, state) {
+      posedTicks.push(tick);
+      if (state.subAim) subAimTicks.push(tick);
+      return build(dt, state);
+    };
+    for (let frame = 0; frame < hz * 3; frame++) clock.advance(1 / hz, dt => {
+      tick++;
+      a.aimYaw = .25 * Math.sin(tick * .27);
+      a.aimPitch = .44 * Math.sin(tick * .61);
+      a.aimPoint.set(a.pos.x + Math.sin(a.aimYaw) * 30, a.pos.y + 1.1 + Math.tan(a.aimPitch) * 30, a.pos.z + Math.cos(a.aimYaw) * 30);
+      a.intent.move.set(.75 * Math.cos(tick * .19), 0, .75 * Math.sin(tick * .19));
+      a.intent.fire = (tick >= 24 && tick < 70) || (tick >= 88 && tick < 108) || (tick >= 134 && tick < 165);
+      a.intent.sub = tick >= 111 && tick < 124;
+      f.tick(a, dt);
+      for (const round of p.list) if (round.owner === a && round.type === 'shot' && !seen.has(round)) {
+        seen.add(round);
+        shots.push([tick, ...round.start.toArray(), ...round.prev.toArray(), ...round.vel.toArray(), round.damage, a.ink]);
+      }
+      for (const bomb of p.bombs) if (bomb.owner === a && !seen.has(bomb)) {
+        seen.add(bomb);
+        bombs.push([tick, ...bomb.pos.toArray(), ...bomb.vel.toArray(), a.ink]);
+      }
+    });
+    return {tick, shots, bombs, throwTicks, posedTicks, subAimTicks};
   }
+  try {
+    const baseline = await replay(60);
+    assert.equal(baseline.tick, 180);
+    assert.ok(baseline.shots.length >= 12, 'exercise repeated actual attacks and retrigger after idle');
+    assert.equal(baseline.bombs.length, 1, 'one actual bomb');
+    assert.equal(baseline.throwTicks.length, 1, 'one actual throw animation trigger');
+    assert.ok(baseline.subAimTicks.length >= 8 && baseline.posedTicks.includes(baseline.throwTicks[0]), 'aim, release and same-tick pose exercised');
+    for (const hz of [30, 20]) {
+      f.reset();
+      const candidate = await replay(hz);
+      assert.deepEqual(candidate.shots, baseline.shots, `physical shot births, velocities, damage and ink at ${hz} fps`);
+      assert.deepEqual(candidate.bombs, baseline.bombs, `physical bomb birth, velocity and ink at ${hz} fps`);
+      assert.deepEqual(candidate.throwTicks, baseline.throwTicks, `actual throw trigger at ${hz} fps`);
+      assert.deepEqual(candidate.subAimTicks, baseline.subAimTicks, `actual sub aim at ${hz} fps`);
+      assert.deepEqual(candidate.posedTicks, baseline.posedTicks, `per-tick local pose at ${hz} fps`);
+    }
+    console.log(JSON.stringify({ shots: baseline.shots.length, bombs: baseline.bombs.length, throwTicks: baseline.throwTicks, posedTicks: baseline.posedTicks.length }));
+  } finally { f.reset(); }
 });
