@@ -48,6 +48,7 @@ export async function rangeRealm({productionComposition=false} = {}) {
     export { MAP_LAYOUTS } from './src/world/maps.js';
     export { MAPS, OFFLINE_MAPS, PLAYER, WEAPONS, SPECIALS } from './src/config.js';
     export { on, emit } from './src/core/ctx.js';
+    export { installMatchInsights } from './patches/splatoon3/runtime/match-insights.mjs';
     export { Match } from './src/game/match.js';
     export { Projectiles } from './src/game/weapons.js';
     export { STAGE_SURFACES, STAGE_SLOTS, FIRST_STAGE_SLOT, LAST_STAGE_SLOT } from './src/world/stages/surfaces.js';
