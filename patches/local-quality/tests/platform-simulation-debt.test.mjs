@@ -239,3 +239,50 @@ test('a throwing debt observer cannot stop owed ticks from being rescheduled', (
     assert.equal(observed,4);
   } finally {x.close();}
 });
+
+test('owned RAF drops faulted frame traces through rendering and afterFrame cleanup, then turns profiling off', async () => {
+  const {createFrameTimingProbe} = await import('../range-frame-profiler.mjs');
+  for (const boundary of ['render', 'afterFrame']) {
+    const x = setup(), r = x.game.platform, failure = Error(boundary);
+    let fault = true, afterCalls = 0;
+    const afterFrame = r.simulation.afterFrame;
+    r.simulation.afterFrame = (...args) => {
+      afterCalls++;
+      assert.equal(x.game._platformSimulationOptions, null, 'clear options before calling cleanup');
+      afterFrame.apply(r.simulation, args);
+      if (fault && boundary === 'afterFrame') throw failure;
+    };
+    const frame = x.game._frame;
+    const owner = x.game._frame = function (dt) {
+      assert.ok(this._platformSimulationOptions, 'only the real RAF establishes simulation options');
+      if (fault && boundary === 'render') throw failure;
+      return frame.call(this, dt);
+    };
+    const probe = createFrameTimingProbe({game:x.game,env:x.env,now:()=>x.env.performance.now()});
+    x.game.settings.debugMode = r.profilerEnabled = true;
+    x.game._rangeFrameProbe = probe;
+    try {
+      assert.ok(await probe.ready);
+      assert.throws(() => x.frame(1000/60), error => error === failure);
+      assert.equal(afterCalls, 1);
+      assert.equal(x.game._platformSimulationOptions, null);
+      // The caller never reaches the normal record() after an exception.
+      // A later publication must not claim the abandoned wrapped frame.
+      probe.record(1000/60, 0, {phase:'battle',frameRateHz:60});
+      assert.equal(probe.snapshot().trace.capturedFrames, 0, boundary);
+
+      fault = false;
+      x.frame(2000/60);
+      assert.equal(afterCalls, 2, 'the driver schedules the next callback even on failure');
+      assert.equal(probe.snapshot().trace.capturedFrames, 1);
+      assert.equal(probe.snapshot().trace.latest.workTiming.consistent, true);
+
+      x.game.settings.debugMode = false;
+      x.frame(3000/60);
+      assert.equal(afterCalls, 3);
+      assert.equal(x.game._rangeFrameProbe, null);
+      assert.strictEqual(x.game._frame, owner, 'OFF restores the actual frame method before running it');
+      assert.equal(x.game._platformSimulationOptions, null);
+    } finally {probe.dispose();x.close();}
+  }
+});
