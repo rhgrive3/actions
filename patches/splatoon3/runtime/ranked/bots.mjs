@@ -1680,10 +1680,16 @@ export function installRankedBots(api = {}) {
       // Turf and other non-ranked matches never reached the ranked water-edge
       // brake: a swimming bot (~11 m/s) that turns a path corner beside the
       // sea slid off the deck (halyard). Same guard as the ranked tails.
+      // A native traversal controller (approach, jump-attach, drop, climb,
+      // surge) owns this frame's inputs, and a path jump edge owns its launch
+      // and flight over a gap: leave both to them, as the ranked tails do.
+      const pathEdge = Array.isArray(this.path) && this.pi > 0 && typeof G?.nav?.edgeType === 'function'
+        ? G.nav.edgeType(this.path[this.pi - 1], this.path[this.pi]) : null;
       if (actor?.alive && !actor.superJumpState && !actor.s3?.squidSpawn && actor.intent?.move && G?.level
+        && !this._nativeTraversalHandled && !(pathEdge === 'jump' && !actor.grounded)
         && !(typeof match?.playing === 'function' && !match.playing())) {
         guardWaterEdgeVelocity(actor, actor.intent.move, G.level, finite(api.PLAYER?.fallDeathY, -1.5),
-          { brain: this, nowT: Number.isFinite(this.t) ? this.t : finite(G?.time, 0) });
+          { brain: this, nowT: Number.isFinite(this.t) ? this.t : finite(G?.time, 0), allowJump: Boolean(actor.intent.jump) });
       }
       return result;
     }
