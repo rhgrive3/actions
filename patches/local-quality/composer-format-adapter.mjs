@@ -358,7 +358,12 @@ export function configureComposerColorTargets(THREE, composer, selection) {
   const sceneType = scenePacked ? THREE.UnsignedInt101111Type : THREE.HalfFloatType;
   // This target receives fullscreen color passes only; the forced scene role
   // below keeps all geometry/depth writes on target2, including after swaps.
-  composer.renderTarget1.depthBuffer = false;
+  // Low/medium touch WebKit has a fullscreen varying-interpolation difference on
+  // color-only RGBA8 FBOs. Preserve legacy output by reserving the attachment
+  // for that generation, not allocating/discarding it on each swim transition.
+  const reservedPostDepth = selection?.reservePostDepth === true;
+  composer.renderTarget1.depthBuffer = reservedPostDepth;
+  composer.renderTarget1._iwReservedPostDepth = reservedPostDepth;
   composer.renderTarget1.samples = 0;
   composer.renderTarget1.stencilBuffer = false;
   sceneTarget.stencilBuffer = nativeInkStencil;
@@ -440,7 +445,8 @@ export function configureComposerColorTargets(THREE, composer, selection) {
     const reset = composer.reset;
     composer.reset = function (...args) {
       const value = reset.apply(this, args);
-      this.renderTarget1.depthBuffer = false;
+      this.renderTarget1.depthBuffer = reservedPostDepth;
+      this.renderTarget1._iwReservedPostDepth = reservedPostDepth;
       this.renderTarget1.samples = 0;
       this.renderTarget1.stencilBuffer = false;
       this.renderTarget2.depthBuffer = true;
@@ -512,8 +518,10 @@ const DIRECT_TARGET =
   '    const rt = new THREE.WebGLRenderTarget(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)), composerColorTarget.options);';
 
 const BASELINE_COMPOSER = '    const comp = (this.composer = new EffectComposer(r, rt));';
+const RESERVE_TOUCH_WEBKIT_DEPTH =
+  "composerColorTarget.reservePostDepth = !!(composerColorTarget.canPack && this.mobile.touch && (this.settings?.quality === 'low' || this.settings?.quality === 'medium') && (globalThis.navigator?.vendor === 'Apple Computer, Inc.'));";
 const CONFIGURED_COMPOSER =
-  `${BASELINE_COMPOSER}\n    composerColorTarget.nativeInkStencil = !!this._nativeInkStencil;\n    configureComposerColorTargets(THREE, comp, composerColorTarget);`;
+  `${BASELINE_COMPOSER}\n    composerColorTarget.nativeInkStencil = !!this._nativeInkStencil;\n    ${RESERVE_TOUCH_WEBKIT_DEPTH}\n    configureComposerColorTargets(THREE, comp, composerColorTarget);`;
 
 const LAZY_TARGET =
   '        const composerColorTarget = selectComposerTargetFormat(THREE, r, {\n' +
@@ -526,7 +534,7 @@ const LAZY_TARGET =
   '          composerColorTarget.options);';
 const LAZY_COMPOSER_ANCHOR = '      const composer = new EffectComposer(r, rt);';
 const CONFIGURED_LAZY_COMPOSER =
-  `${LAZY_COMPOSER_ANCHOR}\n      composerColorTarget.nativeInkStencil = !!this._nativeInkStencil;\n      configureComposerColorTargets(THREE, composer, composerColorTarget);`;
+  `${LAZY_COMPOSER_ANCHOR}\n      composerColorTarget.nativeInkStencil = !!this._nativeInkStencil;\n      ${RESERVE_TOUCH_WEBKIT_DEPTH}\n      configureComposerColorTargets(THREE, composer, composerColorTarget);`;
 
 export function adaptComposerFormat(rel, code, once) {
   if (rel !== 'src/core/renderer.js') return code;

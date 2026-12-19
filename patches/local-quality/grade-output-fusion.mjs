@@ -201,7 +201,9 @@ function syncPostTargetSrgb8(owner, useSrgb8) {
   const comp = owner?.composer;
   const rt1 = comp?.renderTarget1;
   const rt2 = comp?.renderTarget2;
-  if (!rt1 || !rt2 || rt1 === rt2 || rt1.depthBuffer) return;
+  // The low/medium WebKit compatibility attachment changes only geometry-irrelevant
+  // depth storage. Keep its stock sRGB8 color precision and fusion policy.
+  if (!rt1 || !rt2 || rt1 === rt2 || (rt1.depthBuffer && !rt1._iwReservedPostDepth)) return;
   if (useSrgb8) {
     if (rt1.texture.type !== THREE.UnsignedByteType || rt1.texture.format !== THREE.RGBAFormat) {
       rt1.dispose?.();
