@@ -17,6 +17,7 @@ import { adaptBotSuperJumpSafety } from '../patches/splatoon3/bot-superjump-safe
 import { adaptTurfPoints } from '../patches/splatoon3/score-hud-adapter.mjs';
 import { adaptDualiesStanceSpread } from '../patches/splatoon3/dualies-stance-spread-adapter.mjs';
 import { adaptBotCombatQuality } from '../patches/splatoon3/bot-combat-quality-adapter.mjs';
+import { adaptBotAimHumanize } from '../patches/splatoon3/bot-aim-humanize-adapter.mjs';
 import { adaptBombBlastForecast } from '../patches/splatoon3/bomb-blast-forecast-adapter.mjs';
 import { adaptPauseModalLifetime } from '../patches/local-quality/pause-modal-lifetime-adapter.mjs';
 import { adaptOnlineAsyncEntry } from '../patches/local-quality/online-async-entry-adapter.mjs';
@@ -281,6 +282,8 @@ export function adaptBuildSource(rel, code, options = {}) {
     code = adaptBobUpperCuff(rel, code, replaceOnce);
     code = adaptKnotVentralSeat(rel, code, replaceOnce);
   }
+  // Normal-difficulty Bot aim humanizing (owner report 2026-12-18), last: anchors are final text.
+  code = adaptBotAimHumanize(rel, code, replaceOnce);
   return code;
 }
 

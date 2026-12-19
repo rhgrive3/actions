@@ -39,6 +39,7 @@ const TURF_LANE_EXTRA_IDS = Object.freeze(new Set(['s3-charger-light', 's3-charg
 // Strict 7-weapon target charger set (excludes s3-charger-quick & s3-charger-keeper)
 export { TARGET_CHARGER_7_IDS } from './bot-charger-targets.mjs';
 import { TARGET_CHARGER_7_IDS, REAL_CHARGER_REACH } from './bot-charger-targets.mjs';
+import { botHoldForReaction } from './bot-aim-humanize.mjs';
 
 // Authentic catalog full-charge horizontal reach (m) for V2 long/scoped chargers
 const _RECENT_PEN_BAMBOO = Object.freeze([9.5, 5.5, 3.8, 2.4]);
@@ -2230,7 +2231,13 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     if (pencilVisible && inThreatRange) {
       const tightTol = Math.max(0.045, Math.atan2(0.55, Math.max(dist, 2.0)));
       const cdReady = (wr.cooldown || 0) <= 1e-6;
-      if (cdReady && (aimed || off <= tightTol * 1.8) && readyPress(actor)) {
+      // Normal difficulty: a loaded round also waits out the reaction to a (re)sighted target; a press
+      // already held is kept held so its falling edge does not fire the round early (bot-aim-humanize.mjs).
+      const reactHold = botHoldForReaction(brain);
+      if (reactHold && actor._prevIntent?.fire && !brain._pencilCombatDischarged) {
+        it.fire = true;
+        it.squid = false;
+      } else if (cdReady && (aimed || off <= tightTol * 1.8) && !reactHold && readyPress(actor)) {
         it.fire = true;
         it.squid = false;
         brain._pencilCombatHoldT = 0;
@@ -2273,8 +2280,9 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
     brain._pencilCombatPaintPoint = null;
     // A loaded R-PEN fires on release. Expiring the short stance hold is
     // not permission to shoot at a remembered point. Keep the trigger
-    // unchanged until reacquisition or a new action owner.
-    if (!pencilVisible) {
+    // unchanged until reacquisition or a new action owner. While a Normal Bot still reacts to a
+    // (re)sighted target out of threat range, a held press stays held too (bot-aim-humanize.mjs).
+    if (!pencilVisible || botHoldForReaction(brain)) {
       it.fire = Boolean(actor._prevIntent?.fire || wr.catalogState?.pressed);
       if ((brain.lostTimer || 0) <= tuning.loadedHoldLostMax) it.squid = false;
     }
@@ -2450,6 +2458,9 @@ export function applyChargerCombat(brain, G, actor, dt, move, ctx) {
           const forceHoldRelease = isTarget6 && brain._weakChargeHold >= maxHold * 1.35;
           releaseNow = off <= tightTol || (brain._weakChargeHold >= maxHold && off <= tightTol * 2.2) || forceHoldRelease;
         }
+        // Normal difficulty: a held charge waits out the Bot's reaction to a (re)sighted target, so a
+        // peek from cover is not answered in the same instant (bot-aim-humanize.mjs).
+        if (releaseNow && botHoldForReaction(brain)) releaseNow = false;
         if (releaseNow) {
           it.fire = false;
           it.squid = false;

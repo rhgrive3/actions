@@ -156,7 +156,8 @@ function decorateStageSettings(menus, scr, match, tickets) {
     if (menus._modal) {
       if (menus._modal !== modal) return false;
       if (dir === 'back') { close(modal); return true; }
-      const fields = [...match.querySelectorAll('[data-nav]'), modal.querySelector('[data-id="modal-0"]')];
+      const fields = [...match.querySelectorAll('[data-nav]'), modal.querySelector('[data-id="modal-0"]')]
+        .filter(el => el && !el.disabled && el.offsetParent !== null);
       const i = fields.indexOf(menus._focus);
       if (['up', 'down', 'tab_prev', 'tab_next'].includes(dir)) {
         const step = dir === 'up' || dir === 'tab_prev' ? -1 : 1;

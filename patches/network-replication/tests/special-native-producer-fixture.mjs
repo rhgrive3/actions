@@ -6,8 +6,8 @@ import {FixedClock} from '../../splatoon3/runtime/clock.mjs';
 // The production actor, special controller, projectiles, event producer,
 // 20 Hz tick packer and consumer are retained. Only rendering, flat terrain,
 // and movement integration are fixture boundaries.
-export async function specialNativeProducer(t,id,{frames=180,targetZ=1,targetY=0,targetKind='sub',configure,step,afterStep,stopWhen,fullActor=false,randomSeed=null,renderElapsed=null}={}){
- const f=await fixture({productionComposition:true,transformSource:exportNativeActorPacker,randomSeed});
+export async function specialNativeProducer(t,id,{frames=180,targetZ=1,targetY=0,targetKind='sub',configure,step,afterStep,stopWhen,fullActor=false,randomSeed=null,includePresentation=false,renderElapsed=null}={}){
+ const f=await fixture({productionComposition:true,transformSource:exportNativeActorPacker,randomSeed,includePresentation});
  class Display{constructor(){this.root=new f.THREE.Group();}_owner(){return this.actor;}trigger(){}update(){}setVisible(){}setHurt(){}setWeapon(){}getMuzzle(out){return out.copy(this.actor.pos).add(new f.THREE.Vector3(0,1.05,.3));}}
  const make=(nid,owner,remote,team)=>{const a=new f.Actor({team,name:owner,weapon:'shooter',CharacterClass:Display});a.character.actor=a;Object.assign(a,{nid,owner,remote,netLife:0,isLocal:!remote,grounded:true});
   a.pos.set(0,0,0);a.aimYaw=0;a.aimPitch=0;a.aimDir.set(0,0,1);a.aimPoint.set(0,0,25);a._integrate=()=>{};a._horizontal=()=>{};a._resolve=()=>{};return a;};

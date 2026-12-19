@@ -1260,3 +1260,60 @@ export function applySplatlingCombat(brain, G, actor, dt, move, ctx) {
 
   return null;
 }
+
+/** Brake only the final movement intent of a grounded, actively charging Turf bot.
+ * Applies to splatlings, long chargers and the full-draw Wellstring V.
+ * Ordinary short-charge variants and already-loaded shots retain their movement.
+ */
+export function brakeTurfPaintChargeAtEnemyInk(brain, G, actor, dt, physics) {
+  const wr = actor?.weaponRunner, it = actor?.intent;
+  if (brain?.mode !== 'paint' || G?.match?.mode !== 'turf' || !wr?.charging ||
+      wr.streaming || wr.catalogState?.pending || (wr.catalogState?.rounds || 0) > 0 ||
+      !it?.fire || it.squid || it.jump || it.sub || it.special ||
+      actor.form !== 'kid' || !actor.grounded || actor.climbing || actor.specialActive ||
+      actor.ground?.grate || (actor.groundTeam !== 0 && actor.groundTeam !== 1)) return false;
+  const w = actor.weapon;
+  const family = w?.catalogRecord?.family ?? w?.behaviorKind ?? w?.kind;
+  const id = w?.catalogRecord?.id ?? w?.id;
+  const protectedCharge = family === 'splatling' ||
+    (family === 'charger' && (id === 's3-charger-long' || id === 's3-charger-longscope' || id === 's3-charger-pencil')) ||
+    (family === 'stringer' && id === 's3-stringer-explosion');
+  if (!protectedCharge || typeof G.paint?.sample !== 'function' || typeof G.physics?.groundProbe !== 'function') return false;
+
+  const move = it.move, pos = actor.pos, vel = actor.vel;
+  if (!move || !vel) return false;
+  const mag = Math.hypot(move.x, move.z);
+  if (!(mag > 0.01)) return false;
+  const vx = vel.x, vz = vel.z;
+  const speed = Math.hypot(vx, vz);
+  const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 1 / 20) : 1 / 60;
+  const minBrake = physics.runDecel * physics.runDecelMin;
+  const reach = Math.min(0.95, 0.13 + speed * step + speed * speed / (2 * minBrake));
+  const mx = move.x / mag, mz = move.z / mag;
+  // Predict the same foot support as the grounded kid, including curbs that
+  // the footprint meets before the centre. Native support also carries paint
+  // ownership through thin trims. Do not overwrite the actor's current ground.
+  const ground = brain._paintChargeGroundProbe ??= { normal: pos.clone() };
+  const ahead = (dx, dz) => {
+    const samples = Math.ceil(reach / 0.13);
+    for (let i = 1; i <= samples; i++) {
+      const d = reach * i / samples;
+      G.physics.groundProbe(pos.x + dx * d, pos.y, pos.z + dz * d,
+        physics.stepUp, physics.stepDown, physics.footRadius, ground, false);
+      if (!ground.hit || ground.grate || ground.face < 0) break;
+      const t = G.paint.sample(ground.face, ground.u, ground.v);
+      if (t === 2 - actor.team) return true;
+    }
+    return false;
+  };
+  const hasMomentum = speed > 0.35;
+  const ux = hasMomentum ? vx / speed : mx, uz = hasMomentum ? vz / speed : mz;
+  if (!ahead(ux, uz) && (!hasMomentum || ux * mx + uz * mz > 0.94 || !ahead(mx, mz))) return false;
+  move.set(0, 0, 0);
+  // Holding at the ink edge is deliberate, not a stuck route. Without this the
+  // next tail may hop (interrupting the charge) or skip the paint waypoint.
+  brain.noProg = 0;
+  brain._trueStuckT = 0;
+  brain.stuck = 0;
+  return true;
+}
