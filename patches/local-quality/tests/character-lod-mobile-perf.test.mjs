@@ -327,3 +327,64 @@ test('hidden-form-matrix-budget.mjs: keeps visible off-screen ch.kid matrixWorld
   assert.equal(kid.matrixWorld.elements[12], 40, 'visible off-screen ch.kid must update matrixWorld so frustum culling sees real position');
   assert.equal(typeof kid.updateMatrixWorld, 'function', 'hidden-form-matrix-budget keeps native visible kid traversal intact');
 });
+
+test('character.js: FAR_TRIS_MOBILE activates on high quality when G.mobile.touch is true (unless charFarDecimate=false)', async () => {
+  const { G } = await import('../../../inkwave-public/src/core/ctx.js');
+  const { Character } = await import('../../../inkwave-public/src/game/character.js');
+
+  const prevSettings = G.settings;
+  const prevMobile = G.mobile;
+  const prevGame = G.game;
+  const prevPerfFlags = G.perfFlags;
+
+  try {
+    G.perfFlags = {};
+    G.settings = { quality: 'high', shadows: true };
+
+    // Desktop high quality keeps FAR_TRIS
+    G.mobile = { touch: false };
+    const chDesktop = new Character({ team: 0, style: { hair: 0, hat: 0, species: 'inkling' }, isLocal: false });
+    const farDesktop = chDesktop._tierSet(2);
+    const deskCloth = triCount(farDesktop.meshes.cloth.geometry);
+    const deskSkin = triCount(farDesktop.meshes.skin.geometry);
+    chDesktop.dispose();
+
+    // Touch mobile high quality uses FAR_TRIS_MOBILE
+    G.mobile = { touch: true };
+    const chMobile = new Character({ team: 0, style: { hair: 0, hat: 0, species: 'inkling' }, isLocal: false });
+    const farMobile = chMobile._tierSet(2);
+    const mobCloth = triCount(farMobile.meshes.cloth.geometry);
+    const mobSkin = triCount(farMobile.meshes.skin.geometry);
+    chMobile.dispose();
+
+    assert.ok(mobCloth <= 2000, `expected cloth:far <= 2000 tris on touch+high, got ${mobCloth}`);
+    assert.ok(mobSkin <= 1300, `expected skin:far <= 1300 tris on touch+high, got ${mobSkin}`);
+    assert.ok(mobCloth <= deskCloth, `expected touch+high cloth (${mobCloth}) <= desktop+high (${deskCloth})`);
+    assert.ok(mobSkin <= deskSkin, `expected touch+high skin (${mobSkin}) <= desktop+high (${deskSkin})`);
+    assert.ok(deskCloth > mobCloth || deskSkin > mobSkin, `expected touch+high to decimate more aggressively than desktop+high (cloth ${mobCloth} vs ${deskCloth}, skin ${mobSkin} vs ${deskSkin})`);
+
+    // G.game.mobile.touch fallback matches local-quality adapters
+    G.mobile = undefined;
+    G.game = { mobile: { touch: true } };
+    const chGameMobile = new Character({ team: 0, style: { hair: 0, hat: 0, species: 'inkling' }, isLocal: false });
+    const farGameMobile = chGameMobile._tierSet(2);
+    assert.equal(triCount(farGameMobile.meshes.cloth.geometry), mobCloth);
+    assert.equal(triCount(farGameMobile.meshes.skin.geometry), mobSkin);
+    chGameMobile.dispose();
+    G.game = prevGame;
+    G.mobile = { touch: true };
+
+    // Explicit opt-out disables mobileFar even on touch devices
+    G.perfFlags = { charFarDecimate: false };
+    const chOptOut = new Character({ team: 0, style: { hair: 0, hat: 0, species: 'inkling' }, isLocal: false });
+    const farOptOut = chOptOut._tierSet(2);
+    assert.equal(triCount(farOptOut.meshes.cloth.geometry), deskCloth);
+    assert.equal(triCount(farOptOut.meshes.skin.geometry), deskSkin);
+    chOptOut.dispose();
+  } finally {
+    G.settings = prevSettings;
+    G.mobile = prevMobile;
+    G.game = prevGame;
+    G.perfFlags = prevPerfFlags;
+  }
+});

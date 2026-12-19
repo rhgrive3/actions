@@ -79,3 +79,129 @@ test('outside the clock, in the range, out of the world or opted out: full per-c
   assert.deepEqual(ch.calls.map((x) => Math.round(x * 600)), [20, 10]);
   clock.advancing = false;
 });
+
+test('local player defers visual-only Character sub-steps on intermediate ticks while preserving per-tick state/clocks/form lifecycle', async () => {
+  const { register } = await import('node:module');
+  register(new URL('../../../scripts/composer-target-three-loader.mjs', import.meta.url), import.meta.url);
+  const THREE = await import('../../../inkwave-public/vendor/three/build/three.module.js');
+  const { G } = await import('../../../inkwave-public/src/core/ctx.js');
+  const { Character } = await import('../../../inkwave-public/src/game/character.js');
+
+  const prevScene = G.scene, prevPhysics = G.physics, prevGame = G.game, prevMatch = G.match;
+  try {
+    const scene = new THREE.Scene();
+    G.scene = scene;
+    G.physics = { raycast: () => ({ hit: false }) };
+    const clock = new FixedClock();
+    G.game = { s3Clock: clock };
+    const sLocal = { isLocal: true, isBot: false, form: 'kid', grounded: true, speed: 4, firing: true };
+    G.match = { local: sLocal, opts: {} };
+
+    const ch = new Character({ team: 0, style: { hair: 0, hat: 0, species: 'inkling' }, isLocal: true });
+    scene.add(ch.root);
+    ch.setVisible(true);
+    ch.setWeapon('shooter');
+
+    let buildSeenThisDt = 0;
+    const counts = { track: 0, states: 0, formScales: 0, feet: 0, build: 0, apply: 0, squid: 0, mats: 0, lod: 0 };
+    const lastVdt = { feet: 0, build: 0, apply: 0, squid: 0, mats: 0, lod: 0 };
+    const wrap = (name, key, trackDt = false) => {
+      const orig = ch[name].bind(ch);
+      ch[name] = (dt, s) => { counts[key]++; if (trackDt) lastVdt[key] = dt; if (key === 'build') buildSeenThisDt = ch._dt; return orig(dt, s); };
+    };
+    wrap('_trackRoot', 'track');
+    wrap('_updateStates', 'states');
+    wrap('_updateFormScales', 'formScales');
+    wrap('_updateFeet', 'feet', true);
+    wrap('_buildPose', 'build', true);
+    wrap('_applyPose', 'apply', true);
+    wrap('_updateSquid', 'squid', true);
+    wrap('_updateMaterials', 'mats', true);
+    wrap('_updateLod', 'lod', true);
+
+    // Prime one normal tick so muzzle/world matrices exist
+    clock.advancing = true; clock.finalTick = true;
+    ch.update(1 / 60, sLocal);
+    const muzzle0 = ch.getMuzzle(new THREE.Vector3());
+
+    // Reset counters and run 4 intermediate ticks + 1 final tick
+    for (const k of Object.keys(counts)) counts[k] = 0;
+    const t0 = ch.t, formT0 = ch.formT;
+    clock.finalTick = false;
+    for (let i = 0; i < 4; i++) {
+      ch.root.position.x += 0.25;
+      ch.update(1 / 60, sLocal);
+    }
+
+    // Per-tick state/clock/form hooks MUST have run all 4 times
+    assert.equal(counts.track, 4);
+    assert.equal(counts.states, 4);
+    assert.equal(counts.formScales, 4);
+    assert.ok(Math.abs((ch.t - t0) - 4 / 60) < 1e-12);
+    assert.ok(Math.abs((ch.formT - formT0) - 4 / 60) < 1e-12);
+
+    // Visual-only hooks MUST have been skipped on intermediate ticks
+    assert.equal(counts.feet, 0);
+    assert.equal(counts.build, 0);
+    assert.equal(counts.apply, 0);
+    assert.equal(counts.squid, 0);
+    assert.equal(counts.mats, 0);
+    assert.equal(counts.lod, 0);
+    assert.ok(Math.abs(ch._localVisualDeferredDt - 4 / 60) < 1e-12);
+
+    // getMuzzle on an intermediate tick still reflects updated root.position
+    const muzzleMid = ch.getMuzzle(new THREE.Vector3());
+    assert.ok(Math.abs((muzzleMid.x - muzzle0.x) - 1.0) < 1e-4, `expected muzzle x to follow root (+1.0), got ${muzzleMid.x - muzzle0.x}`);
+
+    // Final tick drains accumulated dt once (clamped to <= 0.1)
+    clock.finalTick = true;
+    ch.update(1 / 60, sLocal);
+    assert.equal(counts.track, 5);
+    assert.equal(counts.states, 5);
+    assert.equal(counts.formScales, 5);
+    assert.equal(counts.feet, 1);
+    assert.equal(counts.build, 1);
+    assert.equal(counts.apply, 1);
+    assert.equal(counts.squid, 1);
+    assert.equal(counts.mats, 1);
+    assert.equal(counts.lod, 1);
+    assert.equal(ch._localVisualDeferredDt, 0);
+    assert.ok(Math.abs(lastVdt.build - 5 / 60) < 1e-12);
+    assert.ok(Math.abs(lastVdt.apply - 5 / 60) < 1e-12);
+    assert.ok(Math.abs(lastVdt.lod - 5 / 60) < 1e-12);
+    // this._dt is accumulated during visual steps (for edge triggers) and restored after update()
+    assert.ok(Math.abs(buildSeenThisDt - 5 / 60) < 1e-12);
+    assert.ok(Math.abs(ch._dt - 1 / 60) < 1e-12);
+
+    // Form change on an intermediate tick flushes visual updates immediately
+    for (const k of Object.keys(counts)) counts[k] = 0;
+    clock.finalTick = false;
+    ch.update(1 / 60, { ...sLocal, form: 'squid' });
+    assert.equal(counts.squid, 1);
+    assert.equal(counts.mats, 1);
+    assert.equal(counts.lod, 1);
+
+    // Huge catch-up clamps visual dt at 0.1s while keeping per-tick clocks
+    clock.finalTick = false;
+    for (let i = 0; i < 10; i++) ch.update(1 / 60, sLocal);
+    clock.finalTick = true;
+    ch.update(1 / 60, sLocal);
+    assert.equal(ch._localVisualDeferredDt, 0);
+    assert.equal(lastVdt.build, 0.1);
+
+    // Range mode opts out of local visual deferral
+    for (const k of Object.keys(counts)) counts[k] = 0;
+    G.match.opts.range = true;
+    clock.finalTick = false;
+    ch.update(1 / 60, sLocal);
+    assert.equal(counts.build, 1);
+    assert.equal(counts.apply, 1);
+
+    ch.dispose();
+  } finally {
+    G.scene = prevScene;
+    G.physics = prevPhysics;
+    G.game = prevGame;
+    G.match = prevMatch;
+  }
+});
