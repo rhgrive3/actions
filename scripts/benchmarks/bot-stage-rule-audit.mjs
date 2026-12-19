@@ -379,6 +379,15 @@ const mean = (l, f) => (l.length ? sum(l, f) / l.length : 0);
 
 export function analyze(dir) {
   const rows = readRows(dir);
+  // Matches planned for this run (tasks.*.json) with no row: a shard died
+  // before writing them. Record them so a partial run never reads as complete.
+  const planned = [];
+  for (const name of fs.readdirSync(dir).filter((n) => /^tasks\.\d+\.json$/.test(n)).sort()) {
+    try { for (const t of JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))) if (t?.id) planned.push(t.id); }
+    catch { console.error(`[audit] unreadable ${name}`); }
+  }
+  const seen = new Set(rows.map((r) => r.id));
+  const missing = planned.filter((id) => !seen.has(id)).sort();
   const errors = rows.filter((r) => r.error);
   const ok = rows.filter((r) => !r.error);
   const bots = ok.flatMap((r) => r.actors.map((a) => ({ ...a, stage: r.stage, mode: r.mode, match: r.id, sec: r.ticksRun / 60 })));
@@ -482,7 +491,7 @@ export function analyze(dir) {
   outliers(byFamily, 'family', 8);
 
   const summary = {
-    matches: ok.length, errors: errors.map((e) => ({ id: e.id, error: e.error.split('\n')[0] })),
+    matches: ok.length, missing, errors: errors.map((e) => ({ id: e.id, error: e.error.split('\n')[0] })),
     samplerErrors: ok.filter((r) => r.samplerErr).map((r) => ({ id: r.id, err: r.samplerErr.split('\n')[0] })),
     ranked: ok.filter((r) => r.ranked).map((r) => ({ id: r.id, counts: r.ranked.counts, winner: r.ranked.winner, sec: r2(r.ticksRun / 60), presence: r.objective?.presence, own: r.objective?.own, events: r.events })),
     byStage, byMode, byFamily, byWeapon,
@@ -490,7 +499,8 @@ export function analyze(dir) {
   };
   fs.writeFileSync(path.join(dir, 'summary.json'), JSON.stringify(summary, null, 1));
   const md = [];
-  md.push(`# Bot stage x rule audit (${ok.length} matches, ${errors.length} errors)`, '');
+  md.push(`# Bot stage x rule audit (${ok.length} matches, ${errors.length} errors${missing.length ? `, ${missing.length} missing` : ''})`, '');
+  if (missing.length) md.push('## Missing (planned, no row written)', ...missing.map((id) => `- ${id}`), '');
   if (errors.length) md.push('## Errors', ...summary.errors.map((e) => `- ${e.id}: ${e.error}`), '');
   const cols = ['key', 'n', 'kd', 'turf', 'stuckSec', 'homeShare', 'objShare', 'wallPinEvents', 'ledgeStallEvents', 'movementStallTicks', 'wallPushTicks', 'ditherTicks', 'loopTicks', 'idleTicks'];
   const heading = (c) => c === 'stuckSec' ? 'stuckSec (s/match)' : counters.includes(c) || motionKeys.includes(c) ? `${c} (/min)` : c;
