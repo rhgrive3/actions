@@ -168,3 +168,38 @@ test('squid moving toward water below a disconnected native floor survives the r
   assert.equal(cause, null);
   assert.equal(a.alive, true);
 });
+
+test('a hop onto a connected 1.2 m ledge is not turned back in the air', async () => {
+  // The airborne recovery probes from the body, so just after takeoff the
+  // upper floor still reads -Infinity. The ledge proven from the ground keeps
+  // the hop; the disconnected floor above water (previous tests) still brakes.
+  const f = await nativeWaterFixture(), { G, THREE, PLAYER } = f;
+  const level = nativeWaterEdge(f, 'ledge', 1.2);
+  G.level = level;
+  G.physics = new f.NativePhysics(level);
+  G.paint = { sample: () => 1, splat: () => 0 };
+  G.rig = { gameCam: { position: new THREE.Vector3(300, 300, 300) } };
+  G.time = 0;
+  G.actors = [];
+  const a = f.make('shooter');
+  delete a._integrate;
+  a.pos.set(-0.35, 0, 0);
+  a.vel.set(0, 0, 0);
+  a.groundN.set(0, 1, 0);
+  a.form = 'kid';
+  const brain = {};
+  let jumps = 0, turnedBack = 0;
+  for (let i = 0; i < 180 && !(a.grounded && a.pos.y > 1); ++i) {
+    G.time += 1 / 60;
+    a.intent.squid = false;
+    a.intent.move.set(1, 0, 0);
+    a.intent.jump = false;
+    if (a.grounded && f.isLedgeJumpSafe(a, a.intent.move, { x: 0.5, y: 1.2, z: 0 }, level, PLAYER.fallDeathY)) { a.intent.jump = true; jumps++; }
+    f.guardWaterEdgeVelocity(a, a.intent.move, level, PLAYER.fallDeathY, { brain, nowT: G.time, allowJump: a.intent.jump });
+    if (a.intent.move.x < 0) turnedBack++;
+    a.update(1 / 60);
+  }
+  assert.equal(turnedBack, 0);
+  assert.ok(a.grounded && a.pos.y > 1, `lands on the ledge, y=${a.pos.y.toFixed(2)} after ${jumps} jumps`);
+  assert.equal(jumps, 1);
+});

@@ -784,9 +784,11 @@ const WATER_LEDGE_WALL_OPTIONS = { ignoreGrates: true };
 function isConnectedRaisedLedge(level, x, z, refY, actor) {
   // A second down-ray alone cannot distinguish a step from a disconnected
   // bridge above water. Require the solid front of a ledge plus its lower and
-  // upper lips. Airborne recovery cannot use an overhead floor as support.
+  // upper lips. Airborne, the same wall must still rise from a floor the body
+  // left, never from water: a hop onto the step is not turned back while its
+  // top is still above the probe, and an overhead floor is never support.
   const world = level.triangleWorld, p = actor?.pos;
-  if (!actor?.grounded || typeof world?.ray !== 'function' || typeof p?.clone !== 'function') return false;
+  if (!actor || typeof world?.ray !== 'function' || typeof p?.clone !== 'function') return false;
   const raised = level.groundHeight(x, z, refY + WATER_PROBE_RAISED_LEDGE);
   if (!Number.isFinite(raised) || raised <= p.y + 0.6 || raised > p.y + WATER_PROBE_RAISED_LEDGE) return false;
   const dx = x - p.x, dz = z - p.z, dist = Math.hypot(dx, dz);
@@ -802,7 +804,7 @@ function isConnectedRaisedLedge(level, x, z, refY, actor) {
   const sx = wall.point.x, sz = wall.point.z;
   const lipX = ux * WATER_LEDGE_LIP_PROBE, lipZ = uz * WATER_LEDGE_LIP_PROBE;
   const lower = level.groundHeight(sx - lipX, sz - lipZ, p.y + 0.6);
-  if (!Number.isFinite(lower) || Math.abs(lower - p.y) > 0.35) return false;
+  if (!Number.isFinite(lower) || lower > p.y + 0.35 || lower < p.y - (actor.grounded ? 0.35 : WATER_PROBE_RAISED_LEDGE)) return false;
   const upper = level.groundHeight(sx + lipX, sz + lipZ, refY + WATER_PROBE_RAISED_LEDGE);
   return Number.isFinite(upper) && Math.abs(upper - raised) <= 0.25 && upper > p.y + 0.6;
 }
