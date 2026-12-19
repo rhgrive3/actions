@@ -791,11 +791,16 @@ export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextu
   if (stageMeta.id !== manifest.id || (stageMeta.glbSha256 != null && stageMeta.glbSha256 !== manifest.sourceSha256) ||
       (stageMeta.glbBytes != null && stageMeta.glbBytes !== manifest.sourceBytes)) throw Error('Inconsistent GLB source metadata');
   if (!/^[a-z0-9][a-z0-9_-]*$/i.test(stageMeta.id)) throw Error('Invalid stage id');
+  const production = path.resolve(HERE, '../../../native-prebuilt');
+  const checkRoot = dir => {
+    if (dir !== production && !dir.startsWith(production + path.sep)) return;
+    if (dir !== path.join(production, 'caterrr')) throw Error('Trial records cannot replace production native-prebuilt');
+    if (extractTextures) throw Error('Raw textures require an external directory');
+  };
+  checkRoot(path.resolve(outDir));
   fs.mkdirSync(outDir, {recursive: true});
   const root = fs.realpathSync(outDir);
-  const production = path.resolve(HERE, '../../../native-prebuilt');
-  if (root === production) throw Error('Trial records cannot replace production native-prebuilt');
-  if (extractTextures && root.startsWith(production + path.sep)) throw Error('Raw textures require an external directory');
+  checkRoot(root);
   const stageDir = path.join(root, stageMeta.id);
   const stageJsonPath = path.join(stageDir, 'stage.json');
   if (fs.existsSync(stageDir) && !overwrite) throw Object.assign(Error('Stage already exists'), {code: 'EEXIST'});

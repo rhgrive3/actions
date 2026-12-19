@@ -395,7 +395,10 @@ test('failed replacement preserves every previous file and a successful retry re
 test('trial output cannot overwrite production or put raw textures in the LFS tree', () => {
   const production = fileURLToPath(new URL('../../../native-prebuilt/', import.meta.url));
   const data = convertCaterrrGLB(buildSyntheticGLB(), synthetic);
-  assert.throws(() => writeMinimalPrebuilt(production, synthetic, data, {overwrite:true}), /cannot replace production/);
+  for (const dir of [production, path.join(production, 'mako'), path.join(production, 'packs'),
+    path.join(production, 'caterrr', 'mako')]) {
+    assert.throws(() => writeMinimalPrebuilt(dir, synthetic, data, {overwrite:true}), /cannot replace production/);
+  }
   assert.throws(() => writeMinimalPrebuilt(path.join(production, 'caterrr'), synthetic, data,
     {extractTextures:true}), /Raw textures/);
 });

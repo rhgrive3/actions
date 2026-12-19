@@ -59,7 +59,11 @@ jobs:
           import {execFileSync} from 'node:child_process';
           import {loadCaterrrCatalog} from './patches/native-stages/tools/caterrr-glb-convert.mjs';
 
+          import {auditTrial} from './patches/native-stages/tools/audit-caterrr-prebuilt.mjs';
+          import {nativeStageCatalog} from './scripts/lib/inkwave-native-stages.mjs';
+
           const catalog = loadCaterrrCatalog();
+          const pads = new Map(nativeStageCatalog().stages.map(stage => [stage.id, stage.spawnPads]));
           const allIds = catalog.stages.map(s => s.id);
           const raw = (process.env.INPUT_STAGES || '').trim();
           if (!raw) throw Error('stages input must not be empty');
@@ -93,6 +97,9 @@ jobs:
               console.log(out);
               const row = JSON.parse(out);
               if (row.id !== id) throw Error('Stage summary mismatch');
+              // With lfs:false, unrequested stages are pointers. Audit only freshly written records.
+              const pin = catalog.stages.find(stage => stage.id === id);
+              row.audit = auditTrial('native-prebuilt/caterrr', pin, pads.get(id));
               rows.push(row);
             } catch (err) {
               const msg = String(err.stderr || err.message || err).split('\n').filter(Boolean).slice(-6).join(' | ');
