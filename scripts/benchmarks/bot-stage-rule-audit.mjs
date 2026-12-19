@@ -60,7 +60,6 @@ function objectivePoints(ranked) {
 function createSampler(f) {
   const { G } = f;
   let m = null;
-  const id = (a) => a.nid;
 
   function begin() {
     const actors = [...G.actors];
@@ -332,7 +331,8 @@ async function runMain(o) {
   const shards = Array.from({ length: o.workers }, () => []);
   tasks.forEach((t, i) => shards[i % o.workers].push(t));
   const t0 = Date.now();
-  await Promise.all(shards.map((shard, i) => new Promise((resolve, reject) => {
+  // A failed shard (OOM kill, crash) must not discard the other shards' rows.
+  const settled = await Promise.allSettled(shards.map((shard, i) => new Promise((resolve, reject) => {
     if (!shard.length) return resolve();
     const tf = path.join(runDir, `tasks.${i}.json`);
     fs.writeFileSync(tf, JSON.stringify(shard));
@@ -340,8 +340,11 @@ async function runMain(o) {
     p.on('error', reject);
     p.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`shard ${i} exited ${code}`))));
   })));
+  const failed = settled.filter((r) => r.status === 'rejected');
+  for (const r of failed) console.error(`[audit] ${r.reason?.message || r.reason}`);
   console.error(`[audit] ${tasks.length} matches in ${Math.round((Date.now() - t0) / 1000)}s -> ${runDir}`);
   analyze(runDir);
+  if (failed.length) process.exitCode = 1;
 }
 
 // ---------------------------------------------------------------- analyze
@@ -357,7 +360,11 @@ function readRows(dir) {
     }
   }
   for (const {name: f} of shards) {
-    for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) if (line.trim()) rows.push(JSON.parse(line));
+    for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      // A child killed mid-append leaves a truncated last line: skip it.
+      try { rows.push(JSON.parse(line)); } catch { console.error(`[audit] skipped a malformed row in ${f}`); }
+    }
   }
   return rows.sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -423,10 +430,8 @@ export function analyze(dir) {
   // 4. ranked objective engagement / progress
   for (const r of ok.filter((x) => x.ranked)) {
     const prog = r.ranked.counts.map((c) => 100 - c);
-    const ev = Object.keys(r.events || {}).length;
     if (prog[0] === 0 && prog[1] === 0) add('no-progress', `${r.stage} ${r.mode}`, `count stays 100-100 for ${r2(r.ticksRun / 60)}s, events=${JSON.stringify(r.events)}, presence=${JSON.stringify(r.objective?.presence)} (${r.id})`, 20);
     if (r.objective && Math.max(...r.objective.presence) < 0.15) add('objective-ignored', `${r.stage} ${r.mode}`, `teams near objective ${JSON.stringify(r.objective.presence)} of the time (${r.id})`, 15);
-    void ev;
   }
 
   // 5. bots that never engage (no kills, no deaths, little paint)

@@ -1683,7 +1683,7 @@ export function installRankedBots(api = {}) {
       // A native traversal controller (approach, jump-attach, drop, climb,
       // surge) owns this frame's inputs, and a path jump edge owns its launch
       // and flight over a gap: leave both to them, as the ranked tails do.
-      const pathEdge = Array.isArray(this.path) && this.pi > 0 && typeof G?.nav?.edgeType === 'function'
+      const pathEdge = Array.isArray(this.path) && this.pi > 0 && this.pi < this.path.length && typeof G?.nav?.edgeType === 'function'
         ? G.nav.edgeType(this.path[this.pi - 1], this.path[this.pi]) : null;
       if (actor?.alive && !actor.superJumpState && !actor.s3?.squidSpawn && actor.intent?.move && G?.level
         && !this._nativeTraversalHandled && !(pathEdge === 'jump' && !actor.grounded)
