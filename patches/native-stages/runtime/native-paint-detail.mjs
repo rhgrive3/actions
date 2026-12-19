@@ -934,7 +934,9 @@ vec4 iwPaintLod(vec2 uv,float lod){
   iwHasCorners=true;
   return 0.25*(iwC00+iwC10+iwC01+iwC11);
  }
- return iwPaintSample0(uv);
+ if(!iwNearActive)return vec4(0.0);
+ vec2 o=vec2(0.5*iwPaintTexel);
+ return 0.25*(iwPaintSample0(uv-o)+iwPaintSample0(uv+vec2(o.x,-o.y))+iwPaintSample0(uv+vec2(-o.x,o.y))+iwPaintSample0(uv+o));
 }
 vec4 iwPaintGrad(vec2 uv,vec2 dx,vec2 dy){
  if(!iwDetailActive)return textureGrad(uPaint,uv,dx,dy);

@@ -74,3 +74,103 @@ test('Wave 2: compact report emits hitch truncation metadata, null longTasks whe
   assert.match(report.gpu.caveat, /excludes display presentation/);
   assert.equal(report.ab.delta, null, 'compact report strips delta when A/B status is not compared');
 });
+
+test('Wave 3: compact report compacts byMat, filters alias stages, surfaces rich A/B metrics and trims delta noise', () => {
+  const byMat = {};
+  for (let i = 0; i < 20; i++) byMat[`Mat_${i}`] = { n: 1, tris: 1000 - i * 10 };
+  const latestRow = {
+    id: 50, mode: 'battle', stage: 'mincemeat', gapMs: 80, workMs: 40,
+    cause: 'CPU / simulation',
+    methodCalls: { 'world-ray': 100, 'physics-ray': 100, 'paint-stamp': 20, 'paint-splat': 20 },
+    stages: { simulation: 20, 'world-ray': 8, 'physics-ray': 8, 'paint-stamp': 5, 'paint-splat': 5 },
+    scopeAliases: { 'physics-ray': 'world-ray', 'paint-splat': 'paint-stamp' },
+    fixedClock: { ticks: 4, queuedAfterSeconds: 0.002 },
+  };
+  const raw = {
+    gpu: 'sampling', gpuPaint: 'not-selected', gpuMode: 'whole-frame',
+    gpuSamples: 12, gpuPaintSamples: 0, gpuSampleEvery: 7, gpuP50Ms: 22.5, gpuP95Ms: 30, gpuMaxMs: 31,
+    latestGPUCommandsMs: 24, latestGPUPaintMs: null,
+    capturedFrames: 240, hitchCount: 1, hitchWindowFrames: 240,
+    longTaskCount: 0, longTaskObserver: 'unsupported',
+    glPeak: { geo: 500, tex: 150, calls: 6000, tris: 42000000, progs: 155, atStage: 'tidewater', atFrameId: 2 },
+    glPeakInWindow: { geo: 500, tex: 150, calls: 220, tris: 450000, progs: 155 },
+    scene: { visibleTris: 18100, byMat },
+    recentHitches: [latestRow],
+    latest: latestRow,
+  };
+  const ownerExtra = {};
+  for (let i = 0; i < 16; i++) ownerExtra[`scope_${i}`] = i < 14 ? (15 - i) * 0.5 : 0.02;
+  const ab = {
+    status: 'compared',
+    idle: {
+      status: 'ok', frames: 80, observedFPS: 20, medianFPS: 22,
+      frameGapMs: { n: 80, mean: 50, p50: 45, p95: 80, max: 100 },
+      gameFrameWorkMs: { n: 80, mean: 25, p50: 20, p95: 45, max: 60 },
+      gapMinusWorkMs: { n: 80, mean: 25, p50: 25, p95: 35, max: 40 },
+      ticks: { n: 80, mean: 3, p50: 3, p95: 5, max: 6 },
+      bvhQueries: { n: 80, mean: 900, p50: 850, p95: 1400, max: 1600 },
+      bvhTris: { n: 80, mean: 15000, p50: 14000, p95: 22000, max: 25000 },
+      jsHeapMiB: { n: 80, mean: 120, p50: 120, p95: 125, max: 130 },
+      resourcesAtStart: { geometries: 400, textures: 120, programs: 150, liveProjectiles: 2, paintGrowthRecords: 10 },
+      resourcesAtEnd: { geometries: 420, textures: 120, programs: 150, liveProjectiles: 5, paintGrowthRecords: 25 },
+      scaleRange: [0.875, 1],
+      gpuSceneCommandsMs: { n: 12, mean: 22, p50: 21, p95: 29, max: 29 },
+      gpuPaintCommandsMs: null, gpuSceneSamples: 12, gpuPaintSamples: 0,
+      ownerMeanMs: { simulation: 11 }, ownerP95Ms: { simulation: 20 }, callsPerFrame: { 'source-ray': 400 },
+    },
+    fire: {
+      status: 'ok', frames: 70, observedFPS: 15, medianFPS: 16,
+      frameGapMs: { n: 70, mean: 66, p50: 62, p95: 100, max: 130 },
+      gameFrameWorkMs: { n: 70, mean: 35, p50: 30, p95: 60, max: 80 },
+      scaleRange: [1, 1],
+      ownerMeanMs: { simulation: 15 }, callsPerFrame: { 'source-ray': 900 },
+    },
+    delta: {
+      fps: -5, medianFrameGapMs: 17, p95FrameGapMs: 20, avgGameFrameWorkMs: 10,
+      avgGapMinusWorkMs: 6, gpuSceneMeanMs: 4.5, avgTicks: 1.2, avgBvhQueries: 450,
+      ownerExtraMeanMs: ownerExtra,
+      callsDelta: { 'source-ray': 500, 'world-ray': 300 },
+    },
+    cautions: [],
+  };
+  const report = JSON.parse(buildCompactProfilerReport(raw, ab));
+  assert.equal(Object.keys(raw.scene.byMat).length, 20, 'raw scene.byMat is not mutated');
+  assert.equal(Object.keys(report.scene.byMat).length, 17, 'top 16 materials plus _other');
+  assert.deepEqual(report.scene.byMat._other, { n: 4, mats: 4, tris: 840 + 830 + 820 + 810 });
+  assert.equal(report.latest.stages['physics-ray'], undefined, 'alias stripped from compact stages');
+  assert.equal(report.latest.stages['paint-splat'], undefined, 'alias stripped from compact stages');
+  assert.equal(report.latest.stages['world-ray'], 8);
+  assert.equal(report.frames.latestInHitches, true);
+  assert.equal(report.gpu.p50, 22.5);
+  assert.equal(report.gpu.sampleEvery, 7);
+  assert.equal(report.glPeakInWindow.tris, 450000);
+  assert.equal(report.glPeak.atStage, 'tidewater');
+  assert.equal(report.ab.idle.medianFps, 22);
+  assert.deepEqual(report.ab.idle.scaleRange, [0.875, 1]);
+  assert.equal(report.ab.fire.scaleRange, undefined, 'constant 1.0 scaleRange omitted');
+  assert.deepEqual(report.ab.idle.resDelta, { geometries: 20, liveProjectiles: 3, paintGrowthRecords: 15 });
+  assert.equal(report.ab.idle.ticks.p95, 5);
+  assert.equal(report.ab.idle.gapMinusWorkMs.p50, 25);
+  assert.equal(Object.keys(report.ab.delta.ownerExtraMeanMs).length, 12, 'ownerExtraMeanMs capped to top 12 >= 0.05ms');
+  assert.equal(report.ab.delta.ownerExtraMeanMs.scope_14, undefined, 'sub-0.05ms noise trimmed');
+  assert.equal(report.ab.delta.callsDelta['source-ray'], 500);
+});
+
+test('Wave 3b: compact report exposes preFrameMs on frames with pre-frame simulation-debt drain while keeping consistent timing omitted', () => {
+  const out = JSON.parse(buildCompactProfilerReport({
+    trace: {
+      latest: {
+        id: 10, mode: 'battle', stage: 'mincemeat', gapMs: 60, workMs: 56,
+        cause: 'CPU / simulation',
+        stages: { simulation: 50, render: 6 },
+        workTiming: { wrapperMeasuredMs: 56, frameOwnerReportedMs: 56, durationDeltaMs: 0, wrapperStartOffsetMs: 0, preFrameMs: 50, nestedFrameCalls: 0, consistent: true },
+        fixedClock: { ticks: 3, queuedAfterSeconds: 0.005 },
+      },
+      recentHitches: [],
+    },
+  }));
+  assert.equal(out.latest.preFrameMs, 50);
+  assert.equal(out.latest.timing, undefined);
+  assert.equal(out.latest.cause, 'CPU / simulation');
+  assert.equal(out.latest.ticks.n, 3);
+});

@@ -339,3 +339,104 @@ test('Wave 2: observedFPS uses mean gap (with medianFPS additive), and invalid A
     ab.dispose();
   }
 });
+
+test('Wave 3: A/B deduplicates scopeAliases, tracks ticks/BVH/gapMinusWork/callsDelta, flags AI bots, and toggles GPU mode from toolbar', async () => {
+  const { installDebugAB } = await import('../debug-ab-runtime.mjs');
+  let time = 0, latest = null, currentGpuMode = 'whole-frame';
+  const listeners = new Map();
+  const makeEl = tag => {
+    const el = {
+      tag, id: '', value: '', textContent: '', style: {}, dataset: {}, children: [],
+      setAttribute() {},
+      appendChild(c) { this.children.push(c); return c; },
+      addEventListener(ev, fn) { listeners.set(this.id || `${tag}:${ev}`, fn); },
+      remove() {},
+    };
+    return el;
+  };
+  const body = makeEl('body');
+  const doc = { documentElement: { lang: 'en' }, body, createElement: makeEl };
+  const game = {
+    match: {
+      mode: 'turf',
+      local: { isLocal: true, weaponId: 'slosher' },
+      actors: [
+        { isLocal: true, weaponId: 'slosher' },
+        { isLocal: false, isBot: true },
+        { isLocal: false, bot: {} },
+      ],
+    },
+    settings: { quality: 'high', frameRate: 'auto', shadows: true, bloom: false },
+    perf: { calls: 200, tris: 300000 },
+    R: { _w: 1133, _h: 658, dynScale: 1, setDynamicScale(s) { this.dynScale = s; },
+      renderer: { getPixelRatio: () => 1, domElement: { width: 1133, height: 658 } } },
+  };
+  const tracer = {
+    get gpuMode() { return currentGpuMode; },
+    setGpuMode(mode) { if (mode !== 'whole-frame' && mode !== 'pass-rotate') return false; currentGpuMode = mode; return true; },
+    lastFrameMetrics: () => latest,
+    pollGpu() {},
+  };
+  const probe = {
+    setGpuMode: mode => tracer.setGpuMode(mode),
+  };
+  const ab = installDebugAB({ probe, tracer, game, env: { document: doc, __G: { match: game.match } }, now: () => time });
+  try {
+    // Toolbar GPU mode select switches whole-frame -> pass-rotate
+    const gpuSelect = body.children[0].children.find(c => c.id === 'inkwave-debug-gpu-mode');
+    assert.ok(gpuSelect, 'GPU mode selector mounted in toolbar');
+    assert.equal(gpuSelect.value, 'whole-frame');
+    gpuSelect.value = 'pass-rotate';
+    listeners.get('inkwave-debug-gpu-mode')();
+    assert.equal(currentGpuMode, 'pass-rotate');
+
+    const aliases = { 'physics-ray': 'world-ray', 'paint-splat': 'paint-stamp' };
+    ab.start('idle');
+    time += 1000;
+    for (let i = 0; i < 25; i++) {
+      time += 50;
+      latest = {
+        frameGapMs: 50, workMs: 20, scale: 1, gpuMs: 22, gpuPaintMs: null,
+        fixedClock: { ticks: 3 }, sourceBVH: { queries: 500, triangleTests: 8000 },
+        cpu: { simulation: 10, 'world-ray': 2, 'physics-ray': 2, 'paint-stamp': 3, 'paint-splat': 3 },
+        calls: { 'world-ray': 100, 'physics-ray': 100, 'paint-stamp': 10, 'paint-splat': 10 },
+        scopeAliases: aliases,
+      };
+      ab.frame();
+    }
+    time += 6000;
+    ab.frame();
+
+    ab.start('fire');
+    time += 1000;
+    for (let i = 0; i < 25; i++) {
+      time += 70;
+      latest = {
+        frameGapMs: 70, workMs: 32, scale: 1, gpuMs: 27, gpuPaintMs: null,
+        fixedClock: { ticks: 4 }, sourceBVH: { queries: 900, triangleTests: 16000 },
+        cpu: { simulation: 15, 'world-ray': 4, 'physics-ray': 4, 'paint-stamp': 2, 'paint-splat': 2 },
+        calls: { 'world-ray': 300, 'physics-ray': 300, 'paint-stamp': 8, 'paint-splat': 8 },
+        scopeAliases: aliases,
+      };
+      ab.frame();
+    }
+    time += 6000;
+    ab.frame();
+
+    const cmp = ab.comparison();
+    assert.equal(cmp.status, 'compared', 'bot caution is informational and preserves compared status');
+    assert.equal(cmp.idle.meta.bots, 2);
+    assert.ok(cmp.cautions.some(c => /AI bots active \(2\)/.test(c)));
+    assert.equal(cmp.idle.ownerMeanMs['physics-ray'], undefined, 'alias excluded from ownerMeanMs');
+    assert.equal(cmp.idle.callsPerFrame['paint-splat'], undefined, 'alias excluded from callsPerFrame');
+    assert.equal(cmp.delta.ownerExtraMeanMs['physics-ray'], undefined);
+    assert.equal(cmp.delta.gpuSceneMeanMs, 5);
+    assert.equal(cmp.delta.avgTicks, 1);
+    assert.equal(cmp.delta.avgBvhQueries, 400);
+    assert.equal(cmp.delta.avgGapMinusWorkMs, 8);
+    assert.equal(cmp.delta.callsDelta['world-ray'], 200);
+    assert.equal(cmp.delta.callsDelta['physics-ray'], undefined);
+  } finally {
+    ab.dispose();
+  }
+});

@@ -230,7 +230,7 @@ export function installHitchTracer(game, {
   const stageState = new Map();
   const SOURCE_CALLER_SAMPLE_STRIDE = 512;
   let nestedFrameCalls = 0;
-  const readGlStats = () => {
+  const readGlStats = (rec = null) => {
     const r = game.R?.renderer;
     if (!r) return null;
     const info = r.info, dom = r.domElement;
@@ -242,7 +242,16 @@ export function installHitchTracer(game, {
     if (geo > glPeak.geo) glPeak.geo = geo;
     if (tex > glPeak.tex) glPeak.tex = tex;
     if (calls > glPeak.calls) glPeak.calls = calls;
-    if (tris > glPeak.tris) glPeak.tris = tris;
+    if (tris > glPeak.tris) {
+      glPeak.tris = tris;
+      if (rec) {
+        glPeak.atFrameId = rec.id;
+        if (rec.screen != null) glPeak.atScreen = rec.screen;
+        else delete glPeak.atScreen;
+        if (rec.stage != null) glPeak.atStage = rec.stage;
+        else delete glPeak.atStage;
+      }
+    }
     if (progs != null && progs > glPeak.progs) glPeak.progs = progs;
     if (w) glPeak.w = w;
     if (h) glPeak.h = h;
@@ -655,15 +664,55 @@ export function installHitchTracer(game, {
     }
   } catch { observer?.disconnect?.(); observer = null; }
 
+  let preFrameRec = null;
+  const beginPreFrame = () => {
+    if (disposed || active) return;
+    const entryAt = now();
+    rebind();
+    const rebindDoneAt = now();
+    const sourceWorld = getWorld().level?.triangleWorld;
+    preFrameRec = {
+      id: ++nextId, frameEntryAt: entryAt, rebindMs: round(Math.max(0, rebindDoneAt - entryAt)),
+      preFrameMs: 0, start: rebindDoneAt, cpu: Object.create(null), calls: Object.create(null),
+      sourceCallers: null, sourceCallerChains: null, nestedFrameCalls: 0,
+      events: pendingEvents.length ? pendingEvents.splice(0) : emptyFrameEvents,
+      gpuModeEpoch, gpuMs: null, gpuPaintMs: null, shadowUpdated: null,
+      _pre: {
+        startedAt: rebindDoneAt, sourceWorld,
+        beforeTicks: game.s3Clock?.ticks || 0,
+        beforeQueued: game.s3Clock?.accumulator || 0,
+        beforeQueries: sourceWorld?.queryCount || 0,
+        beforeTriangles: sourceWorld?.triangleTests || 0,
+      },
+    };
+    active = preFrameRec;
+  };
+  const endPreFrame = () => {
+    if (!preFrameRec) return;
+    preFrameRec.preFrameMs = round(Math.max(0, now() - preFrameRec._pre.startedAt));
+    if (active === preFrameRec) active = null;
+  };
+  const abortPreFrame = () => {
+    if (!preFrameRec) return;
+    if (active === preFrameRec) active = null;
+    preFrameRec = null;
+  };
+
   const wrappedFrame = function (...args) {
     if (disposed) return originalFrame.apply(this, args);
+    const frameEntryAt = now();
     rebind();
+    const rebindDoneAt = now();
+    const extraRebindMs = Math.max(0, rebindDoneAt - frameEntryAt);
     const parentFrame = active;
     if (parentFrame) parentFrame.nestedFrameCalls = (parentFrame.nestedFrameCalls || 0) + 1;
     const priorActive = active;
-    const rec = { id: ++nextId, start: now(), cpu: Object.create(null), calls: Object.create(null),
+    const adopted = !parentFrame ? preFrameRec : null;
+    if (adopted) preFrameRec = null;
+    const rec = adopted || { id: ++nextId, frameEntryAt, rebindMs: round(extraRebindMs),
+      preFrameMs: 0, start: rebindDoneAt, cpu: Object.create(null), calls: Object.create(null),
       sourceCallers: null, sourceCallerChains: null, nestedFrameCalls: 0,
-      events: pendingEvents.length ? pendingEvents.splice(0) : emptyFrameEvents, gpuMs: null, gpuPaintMs: null, shadowUpdated: null };
+      events: pendingEvents.length ? pendingEvents.splice(0) : emptyFrameEvents, gpuModeEpoch, gpuMs: null, gpuPaintMs: null, shadowUpdated: null };
     if (!parentFrame) {
       const renderer = syncGpuRenderer();
       rec.gpuFrameId = ++gpuFrameId;
@@ -678,11 +727,15 @@ export function installHitchTracer(game, {
     // Read the existing ray/sphere-sweep counters in O(1), without graphics sync.
     // Box queries and capsule-distance work are separate opt-in method counters
     // installed above; the capsule wrapper counts calls without per-call timing.
-    const sourceWorld = getWorld().level?.triangleWorld;
-    const beforeTicks = game.s3Clock?.ticks || 0;
-    const beforeQueued = game.s3Clock?.accumulator || 0;
-    const beforeQueries = sourceWorld?.queryCount || 0;
-    const beforeTriangles = sourceWorld?.triangleTests || 0;
+    const pre = adopted?._pre || null;
+    if (adopted) delete adopted._pre;
+    const currentWorld = getWorld().level?.triangleWorld;
+    const sameWorld = pre && pre.sourceWorld === currentWorld;
+    const sourceWorld = currentWorld;
+    const beforeTicks = pre ? pre.beforeTicks : (game.s3Clock?.ticks || 0);
+    const beforeQueued = pre ? pre.beforeQueued : (game.s3Clock?.accumulator || 0);
+    const beforeQueries = sameWorld ? pre.beforeQueries : (sourceWorld?.queryCount || 0);
+    const beforeTriangles = sameWorld ? pre.beforeTriangles : (sourceWorld?.triangleTests || 0);
     const restorePaint = rec.gpuSlot === 'paint' ? wrapPaintGpu(gpuRenderer, gpuTimer, rec) : null;
     active = rec;
     try { return originalFrame.apply(this, args); }
@@ -715,7 +768,7 @@ export function installHitchTracer(game, {
       lastScreen = curScreen; lastStage = curStage;
       rec.screen = curScreen;
       rec.stage = curStage;
-      rec.gl = readGlStats();
+      rec.gl = readGlStats(rec);
       rec.mem = readMemStats();
       rec.wrapperWorkMs = round(rec.end - rec.start);
       last = rec;
@@ -791,14 +844,18 @@ export function installHitchTracer(game, {
     last = null;
     rec.stamp = stamp; rec.workMs = round(ms); rec.targetHz = data.frameRateHz || 60;
     rec.frameGapMs = previousStamp ? round(stamp - previousStamp) : null;
-    const durationDelta = round((rec.wrapperWorkMs ?? ms) - ms);
-    const startOffset = round(rec.start - stamp);
+    const rebindMs = rec.rebindMs ?? 0;
+    const preFrameMs = rec.preFrameMs ?? 0;
+    const durationDelta = round(((rec.wrapperWorkMs ?? ms) + rebindMs) - ms);
+    const startOffset = round((rec.frameEntryAt ?? rec.start) - stamp);
     const timingTolerance = Math.max(2, Math.abs(ms) * 0.05);
     rec.workTiming = {
       wrapperMeasuredMs: rec.wrapperWorkMs ?? null,
       frameOwnerReportedMs: round(ms),
       durationDeltaMs: durationDelta,
       wrapperStartOffsetMs: startOffset,
+      ...(rebindMs > 0 ? { rebindMs } : {}),
+      ...(preFrameMs > 0 ? { preFrameMs } : {}),
       nestedFrameCalls: rec.nestedFrameCalls || 0,
       consistent: Number.isFinite(durationDelta) && Number.isFinite(startOffset) &&
         Math.abs(durationDelta) <= timingTolerance && Math.abs(startOffset) <= 2,
@@ -938,9 +995,14 @@ export function installHitchTracer(game, {
       return { grp: 'other', actorChar: null };
     };
     let visibleMeshes = 0, visibleTris = 0, shadowCasterCandidates = 0, shadowCandidateTris = 0, skinnedMeshes = 0, skinnedTris = 0;
+    let noCullMeshes = 0, noCullTris = 0, physicalClearcoatMeshes = 0, physicalClearcoatTris = 0;
+    const shadowDynamic = { n: 0, tris: 0 };
+    const shadowStatic = { n: 0, tris: 0 };
+    const scDynamic = game.R?.shadowCache?.dynamic || G.shadowCache?.dynamic;
     const byGroup = Object.create(null);
     const byMat = Object.create(null);
     const chars = Object.create(null);
+    const charsSkinned = Object.create(null);
     const charsUntagged = { n: 0, tris: 0 };
     const items = [];
     const seen = new Set();
@@ -967,13 +1029,21 @@ export function installHitchTracer(game, {
         if (tris <= 0) continue;
         visibleMeshes++;
         visibleTris += tris;
-        if (obj.castShadow) { shadowCasterCandidates++; shadowCandidateTris += tris; }
-        if (obj.isSkinnedMesh) { skinnedMeshes++; skinnedTris += tris; }
         const { grp, actorChar } = classifyRoot(obj);
+        if (obj.castShadow) {
+          shadowCasterCandidates++; shadowCandidateTris += tris;
+          const isDynShadow = !!(obj.isSkinnedMesh || obj.customDepthMaterial || obj.morphTargetInfluences || grp === 'characters' || scDynamic?.has?.(obj));
+          const sBucket = isDynShadow ? shadowDynamic : shadowStatic;
+          sBucket.n++; sBucket.tris += tris;
+        }
+        if (obj.isSkinnedMesh) { skinnedMeshes++; skinnedTris += tris; }
+        if (obj.frustumCulled === false) { noCullMeshes++; noCullTris += tris; }
         byGroup[grp] = (byGroup[grp] || 0) + tris;
+        const hasClearcoat = m => !!(m && (m.isMeshPhysicalMaterial || m.type === 'MeshPhysicalMaterial') && m.clearcoat > 0);
         let itemMatLabel;
         if (Array.isArray(obj.material) && Array.isArray(g.groups) && g.groups.length) {
           const seenMats = new Set();
+          let countedClearcoat = false;
           for (const grpDef of g.groups) {
             const gStart = Math.max(drStart, grpDef.start || 0);
             const gEnd = Math.min(drEnd, (grpDef.start || 0) + Math.max(0, grpDef.count || 0));
@@ -984,12 +1054,17 @@ export function installHitchTracer(game, {
             const bm = byMat[mk] || (byMat[mk] = { n: 0, tris: 0 });
             if (!seenMats.has(mk)) { bm.n++; seenMats.add(mk); }
             bm.tris += gTris;
+            if (hasClearcoat(m)) {
+              if (!countedClearcoat) { physicalClearcoatMeshes++; countedClearcoat = true; }
+              physicalClearcoatTris += gTris;
+            }
           }
           if (seenMats.size === 0) {
             const m = obj.material[0];
             const mk = m?.name || m?.type || 'unknown';
             const bm = byMat[mk] || (byMat[mk] = { n: 0, tris: 0 });
             bm.n++; bm.tris += tris;
+            if (hasClearcoat(m)) { physicalClearcoatMeshes++; physicalClearcoatTris += tris; }
             itemMatLabel = m?.name || m?.type || undefined;
           } else {
             itemMatLabel = seenMats.size === 1 ? [...seenMats][0] : [...seenMats].join('+');
@@ -999,6 +1074,7 @@ export function installHitchTracer(game, {
           const matKey = mat?.name || mat?.type || 'unknown';
           const bm = byMat[matKey] || (byMat[matKey] = { n: 0, tris: 0 });
           bm.n++; bm.tris += tris;
+          if (hasClearcoat(mat)) { physicalClearcoatMeshes++; physicalClearcoatTris += tris; }
           itemMatLabel = mat?.name || mat?.type || undefined;
         }
         if (grp === 'characters') {
@@ -1016,6 +1092,10 @@ export function installHitchTracer(game, {
           }
           const ch = chars[tier] || (chars[tier] = { n: 0, tris: 0 });
           ch.n++; ch.tris += tris;
+          if (obj.isSkinnedMesh) {
+            const sk = charsSkinned[tier] || (charsSkinned[tier] = { n: 0, tris: 0 });
+            sk.n++; sk.tris += tris;
+          }
         }
         items.push({
           name: meshLabel(obj),
@@ -1121,10 +1201,14 @@ export function installHitchTracer(game, {
       shadowCasters: shadowMapEnabled ? shadowCasterCandidates : 0,
       shadowTris: shadowMapEnabled ? shadowCandidateTris : 0,
       shadowCasterCandidates, shadowCandidateTris,
+      ...(shadowMapEnabled && shadowCasterCandidates > 0 ? { shadowDynamic, shadowStatic } : {}),
       skinnedMeshes, skinnedTris,
+      ...(noCullMeshes > 0 ? { noCull: { n: noCullMeshes, tris: noCullTris } } : {}),
+      ...(physicalClearcoatMeshes > 0 ? { physicalClearcoat: { n: physicalClearcoatMeshes, tris: physicalClearcoatTris } } : {}),
       byGroup: Object.fromEntries(Object.entries(byGroup).sort((a, b) => b[1] - a[1])),
       byMat: Object.fromEntries(Object.entries(byMat).sort((a, b) => b[1].tris - a[1].tris)),
       ...(Object.keys(chars).length ? { chars } : {}),
+      ...(Object.keys(charsSkinned).length ? { charsSkinned } : {}),
       ...(charsUntagged.n > 0 ? { charsUntagged } : {}),
       topTris: items.slice(0, 12),
       pipeline,
@@ -1190,10 +1274,11 @@ export function installHitchTracer(game, {
       // no new RAF arrived after the final capture frame.
       attachGpu(true);
       const sample=current.slice(-240);
-      const percent=(key,p)=>{
-        const v=sample.map(x=>x[key]).filter(Number.isFinite).sort((a,b)=>a-b);
+      const percentOf=(values,p)=>{
+        const v=values.filter(Number.isFinite).sort((a,b)=>a-b);
         return v.length?round(v[Math.min(v.length-1,Math.ceil(v.length*p)-1)]):null;
       };
+      const percent=(key,p)=>percentOf(sample.map(x=>x[key]),p);
       const windowHitches = sample.filter(isHitchFrame);
       const windowEventFrames = sample.filter(r => r.events?.length > 0 && !isHitchFrame(r));
       const topHitches = [...windowHitches]
@@ -1204,6 +1289,8 @@ export function installHitchTracer(game, {
       const paintStats = activeGpuMode === 'whole-frame'
         ? emptyGpuStats(gpuPaintStatus())
         : (gpuTimer?.stats('paint') || emptyGpuStats());
+      const gpuSample = sample.filter(f => f.gpuModeEpoch === gpuModeEpoch);
+      const gpuSceneVals = gpuSample.map(x => x.gpuMs).filter(Number.isFinite);
       return {
         gpu:gpuStatus(),
         gpuPaint:gpuPaintStatus(),
@@ -1214,16 +1301,17 @@ export function installHitchTracer(game, {
           scene: gpuTimer?.stats('scene') || emptyGpuStats(),
           paint: paintStats,
         },
-        gpuSamples:sample.filter(f=>f.gpuMs!==null).length,
-        gpuPaintSamples:sample.filter(f=>f.gpuPaintMs!==null).length,
-        latestGPUPaintMs:[...sample].reverse().find(f=>f.gpuPaintMs!==null)?.gpuPaintMs??null,
-        gpuP95Ms:percent('gpuMs',.95),
-        gpuMaxMs:sample.some(r=>Number.isFinite(r.gpuMs))
-          ? Math.max(...sample.filter(r=>Number.isFinite(r.gpuMs)).map(r=>r.gpuMs)) : null,
-        latestGPUCommandsMs: [...sample].reverse().find(f=>f.gpuMs!==null)?.gpuMs??null,
-        gpuPasses: (() => {
+        gpuSamples:gpuSceneVals.length,
+        gpuPaintSamples:activeGpuMode === 'whole-frame' ? 0 : gpuSample.filter(f=>f.gpuPaintMs!==null).length,
+        gpuSampleEvery:gpuEvery,
+        latestGPUPaintMs:activeGpuMode === 'whole-frame' ? null : ([...gpuSample].reverse().find(f=>f.gpuPaintMs!==null)?.gpuPaintMs??null),
+        gpuP50Ms:percentOf(gpuSceneVals,.5),
+        gpuP95Ms:percentOf(gpuSceneVals,.95),
+        gpuMaxMs:gpuSceneVals.length ? Math.max(...gpuSceneVals) : null,
+        latestGPUCommandsMs: [...gpuSample].reverse().find(f=>f.gpuMs!==null)?.gpuMs??null,
+        gpuPasses: activeGpuMode === 'whole-frame' ? undefined : (() => {
           const buckets = Object.create(null);
-          for (const f of sample) {
+          for (const f of gpuSample) {
             if (f.gpuPasses) {
               for (const [k, v] of Object.entries(f.gpuPasses)) {
                 if (Number.isFinite(v)) (buckets[k] || (buckets[k] = [])).push(v);
@@ -1251,11 +1339,45 @@ export function installHitchTracer(game, {
         hitchCount:windowHitches.length,
         hitchWindowFrames:sample.length,
         eventFrameCount:windowEventFrames.length,
-        pacing: sample.length ? {
-          gapP50: percent('frameGapMs', .5), gapP95: percent('frameGapMs', .95), gapP99: percent('frameGapMs', .99),
-          workP50: percent('workMs', .5), workP95: percent('workMs', .95), workP99: percent('workMs', .99),
-        } : undefined,
+        pacing: sample.length ? (() => {
+          const gmw = [];
+          for (let i = 1; i < sample.length; i++) {
+            const gap = sample[i].frameGapMs, prevWork = sample[i - 1].workMs;
+            if (Number.isFinite(gap) && Number.isFinite(prevWork)) gmw.push(gap - prevWork);
+          }
+          const tks = sample.map(x => x.fixedClock?.ticks).filter(Number.isFinite);
+          return {
+            gapP50: percent('frameGapMs', .5), gapP95: percent('frameGapMs', .95), gapP99: percent('frameGapMs', .99),
+            workP50: percent('workMs', .5), workP95: percent('workMs', .95), workP99: percent('workMs', .99),
+            ...(gmw.length ? {
+              gapMinusWorkP50: percentOf(gmw, .5),
+              gapMinusWorkP95: percentOf(gmw, .95),
+              gapMinusWorkMax: round(Math.max(...gmw)),
+            } : {}),
+            ...(tks.length ? {
+              ticksP50: percentOf(tks, .5),
+              ticksP95: percentOf(tks, .95),
+              ticksMax: Math.max(...tks),
+            } : {}),
+          };
+        })() : undefined,
         glPeak: (glPeak.geo || glPeak.tex || glPeak.calls || glPeak.tris) ? { ...glPeak } : undefined,
+        glPeakInWindow: (() => {
+          const wp = { geo: 0, tex: 0, calls: 0, tris: 0, progs: 0, w: 0, h: 0, pr: 0 };
+          for (const f of sample) {
+            const g = f.gl;
+            if (!g) continue;
+            if (g.geo > wp.geo) wp.geo = g.geo;
+            if (g.tex > wp.tex) wp.tex = g.tex;
+            if (g.calls > wp.calls) wp.calls = g.calls;
+            if (g.tris > wp.tris) wp.tris = g.tris;
+            if (g.progs != null && g.progs > wp.progs) wp.progs = g.progs;
+            if (g.w) wp.w = g.w;
+            if (g.h) wp.h = g.h;
+            if (g.pr != null) wp.pr = g.pr;
+          }
+          return (wp.geo || wp.tex || wp.calls || wp.tris) ? wp : undefined;
+        })(),
         scene: (() => { try { return inspectScene(); } catch { return undefined; } })(),
         timeline: timeline.length ? timeline.slice(-24) : undefined,
         recentHitches:topHitches.map(serialize),
@@ -1278,13 +1400,15 @@ export function installHitchTracer(game, {
       capture = null;
       clearGpuTimer();
       gpuPassRotateIndex=0;
-      previousStamp=0;longTasks=0;last=null;
+      previousStamp=0;longTasks=0;last=null;abortPreFrame();
     },
+    beginPreFrame, endPreFrame, abortPreFrame,
     record:frameReport,
     dispose() {
       if (disposed) return;
       finishCapture('disposed');
       disposed=true;
+      abortPreFrame();
       restoreBinding({ owner: game, method: '_frame', wrapper: wrappedFrame,
         original: originalFrame, descriptor: originalFrameDescriptor });
       for(const item of stageState.values()) restoreBinding(item);

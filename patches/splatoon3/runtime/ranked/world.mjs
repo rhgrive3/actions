@@ -633,7 +633,6 @@ export class RankedWorld {
     if (!face || !block) return;
     face.n.copy(block.axes[1]);
     face.v.copy(block.axes[2]);
-    if (face.v.z < 0 && Math.abs(face.v.z) > 0.3) face.v.negate();
     face.u.crossVectors(face.v, face.n).normalize();
     face.origin.copy(block.center)
       .addScaledVector(face.n, block.half.y)

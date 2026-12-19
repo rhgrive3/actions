@@ -959,3 +959,98 @@ test('Pass-rotate retains top-level cadence and keeps pass/paint results out of 
     tracer.dispose();
   }
 });
+
+test('Wave 3: rebind cost is attributed to workTiming.rebindMs instead of causing false instrumentation timing mismatch', () => {
+  let clock = 100;
+  const game = {
+    match: { update() {} },
+    _frame() { clock += 10; },
+  };
+  let rebindSimulated = false;
+  const env = {
+    __G: {
+      get level() {
+        // Simulate a 15ms stall during rebind() on the first frame
+        if (!rebindSimulated) { rebindSimulated = true; clock += 15; }
+        return null;
+      },
+    },
+  };
+  const tracer = installHitchTracer(game, { env, now: () => clock });
+  try {
+    const stamp = clock; // 100
+    game._frame(1 / 60); // rebind takes 15ms (100->115), body takes 10ms (115->125)
+    tracer.record(stamp, clock - stamp, { frameRateHz: 60 }); // reported = 25ms
+    const row = tracer.snapshot().latest;
+    assert.equal(row.workTiming.consistent, true, 'rebind time accounted for; no false timing mismatch');
+    assert.equal(row.workTiming.wrapperStartOffsetMs, 0);
+    assert.equal(row.workTiming.rebindMs, 15);
+    assert.equal(row.workTiming.wrapperMeasuredMs, 10);
+    assert.equal(row.workTiming.frameOwnerReportedMs, 25);
+    assert.notEqual(row.cause, 'instrumentation timing mismatch');
+  } finally {
+    tracer.dispose();
+  }
+});
+
+test('Wave 3b: beginPreFrame/endPreFrame captures simulation-debt drain work, ticks, and scopes without instrumentation timing mismatch', () => {
+  let clock = 1000;
+  const simWorld = { queryCount: 10, triangleTests: 100 };
+  const s3Clock = { ticks: 5, accumulator: 0.01 };
+  const paint = { advanceSimulation() { clock += 40; } };
+  const match = {
+    state: 'playing',
+    update() {
+      s3Clock.ticks += 3;
+      simWorld.queryCount += 120;
+      simWorld.triangleTests += 2400;
+      paint.advanceSimulation();
+      clock += 10;
+    },
+  };
+  const game = {
+    match,
+    s3Clock,
+    R: { render() { clock += 6; } },
+    _frame() {
+      this.R.render();
+    },
+  };
+  const tracer = installHitchTracer(game, { env: { __G: { match, paint, level: { native: true, triangleWorld: simWorld } } }, now: () => clock });
+
+  // Simulate platform-game.mjs: frameStart -> beginPreFrame -> beforeFrame(drain) -> endPreFrame -> _frame -> record
+  const frameStart = clock;
+  tracer.beginPreFrame();
+  match.update(); // 50ms of simulation-debt drain BEFORE _frame
+  tracer.endPreFrame();
+  game._frame(0.016); // 6ms of presentation render
+  const frameEnd = clock;
+  tracer.record(frameStart, frameEnd - frameStart, { frameRateHz: 60, phase: 'battle', scale: 1 });
+
+  const snap = tracer.snapshot();
+  assert.ok(snap.latest);
+  assert.equal(snap.latest.workTiming.consistent, true);
+  assert.equal(snap.latest.workTiming.preFrameMs, 50);
+  assert.equal(snap.latest.workTiming.wrapperStartOffsetMs, 0);
+  assert.equal(snap.latest.workTiming.durationDeltaMs, 0);
+  assert.equal(snap.latest.fixedClock.ticks, 3);
+  assert.equal(snap.latest.sourceBVH.queries, 120);
+  assert.equal(snap.latest.sourceBVH.triangleTests, 2400);
+  assert.notEqual(snap.latest.cause, 'instrumentation timing mismatch');
+  assert.ok(snap.latest.cause.startsWith('CPU / '), `expected CPU cause, got ${snap.latest.cause}`);
+  assert.equal(snap.latest.stages.simulation, 50);
+  assert.equal(snap.latest.stages['paint-simulation'], 40);
+
+  // Also verify abortPreFrame cleanly discards an aborted pre-frame without leaking state
+  tracer.beginPreFrame();
+  tracer.endPreFrame();
+  tracer.abortPreFrame();
+  const nextStart = clock;
+  game._frame(0.016);
+  tracer.record(nextStart, clock - nextStart, { frameRateHz: 60, phase: 'battle', scale: 1 });
+  const snap2 = tracer.snapshot();
+  assert.equal(snap2.latest.workTiming.consistent, true);
+  assert.equal(snap2.latest.workTiming.preFrameMs, undefined);
+
+  tracer.dispose();
+});

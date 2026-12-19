@@ -697,7 +697,7 @@ export class SwimWake {`
         if (i0 > i1) continue;
         const j0 = Math.max(0, Math.floor((lv - radius) / f.cv)), j1 = Math.min(f.nv - 1, Math.floor((lv + radius) / f.cv));
         if (j0 > j1) continue;
-        const r2 = radius * radius, cu = f.cu, cv = f.cv, nu = f.nu, fGrid = f.grid, dead = this.dead, grid = this.grid;
+        const r2 = radius * radius, cu = f.cu, cv = f.cv, nu = f.nu, fGrid = f.grid, dead = this.dead, ignore = this.turfIgnore, grid = this.grid;
         for (let j = j0; j <= j1; j += 2) {
           const dv = (j + 0.5) * cv - lv, dv2 = dv * dv;
           if (dv2 > r2) continue;
@@ -706,7 +706,7 @@ export class SwimWake {`
             const du = (i + 0.5) * cu - lu;
             if (du * du + dv2 > r2) continue;
             const k = row + i;
-            if (dead[k]) continue;
+            if (dead[k] || (ignore && ignore[k])) continue;
             const g = grid[k];`,
       replaceOnce,
       'CPU-01 early bounds rejection and r2 hoist in PaintSystem.regionStats'
