@@ -15,6 +15,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {optimizeStageLossless} from './experimental/optimize-lossless-prebuilt.mjs';
 import {collision, buildSourceBVH} from '../runtime/source-convert.mjs';
 import {PREBUILT_CHUNK_BYTES, FACE_KEYS, FACE_F64, FACE_I32} from '../runtime/prebuilt-format.mjs';
 
@@ -66,7 +67,7 @@ export function parseGLB(buffer) {
   const version = view.getUint32(4, true);
   if (version !== 2) throw Error('Unsupported GLB version: ' + version);
   const totalLength = view.getUint32(8, true);
-  if (totalLength > bytes.byteLength) throw Error(`Truncated GLB: header=${totalLength}, actual=${bytes.byteLength}`);
+  if (totalLength !== bytes.byteLength) throw Error(`Invalid GLB length: header=${totalLength}, actual=${bytes.byteLength}`);
 
   let offset = 12, gltf = null, bin = new Uint8Array(0);
   while (offset + 8 <= totalLength) {
@@ -105,13 +106,16 @@ function readAccessor(gltf, bin, index) {
   const numComp = TYPE_COMPONENTS[acc.type];
   const compSize = COMPONENT_SIZE[acc.componentType];
   if (!numComp || !compSize) throw Error(`Unsupported accessor type=${acc.type} componentType=${acc.componentType}`);
-  const count = acc.count;
+  if (acc.sparse) throw Error('Unsupported sparse accessor: ' + index);
+  const bv = gltf.bufferViews?.[acc.bufferView];
+  if (!bv || bv.buffer !== 0) throw Error('Expected embedded bufferView: ' + index);
+  const count = acc.count, size = numComp * compSize;
+  const start = bv.byteOffset ?? 0, offset = acc.byteOffset ?? 0, stride = bv.byteStride ?? size;
+  if (![start, offset, stride, bv.byteLength, count].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      !count || stride < size || start + bv.byteLength > bin.length ||
+      offset + (count - 1) * stride + size > bv.byteLength) throw Error('Invalid accessor range: ' + index);
+  const baseOffset = start + offset;
   const out = acc.componentType === 5126 || acc.normalized ? new Float32Array(count * numComp) : new Uint32Array(count * numComp);
-  if (acc.bufferView === undefined) return out;
-
-  const bv = gltf.bufferViews[acc.bufferView];
-  const baseOffset = (bv.byteOffset || 0) + (acc.byteOffset || 0);
-  const stride = bv.byteStride || numComp * compSize;
   const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
 
   if (stride === numComp * compSize && !acc.normalized) {
@@ -180,7 +184,7 @@ function normalMatrix3(m) {
   const b21 = a21 * a10 - a11 * a20;
   const det = a00 * b01 + a01 * b11 + a02 * b21;
   if (!Number.isFinite(det) || Math.abs(det) < 1e-12) {
-    return {mat: [1, 0, 0, 0, 1, 0, 0, 0, 1], det: 1};
+    throw Error('Singular or non-finite mesh transform');
   }
   const inv = 1 / det;
   return {
@@ -196,9 +200,11 @@ function normalMatrix3(m) {
 // Normalize caterrr Banc node names so runtime classify() recognizes field
 // objects (e.g. Lft_FldObj_WaveFloor00_... -> FldObj_WaveFloor00_...) while
 // retaining submesh suffixes for decor/layer detection.
+const stripBlenderSuffix = name => name.replace(/(?:\.\d{3,})+$/, '');
+
 export function normalizeCaterrrObjectName(rootName, leafName) {
-  const root = (rootName || '').replace(/\.\d+$/, '');
-  const leaf = (leafName || '').replace(/\.\d+$/, '');
+  const root = stripBlenderSuffix(rootName || '');
+  const leaf = stripBlenderSuffix(leafName || '');
   const normalizedRoot = root.startsWith('Lft_FldObj_') ? root.slice(4) : root;
   if (!normalizedRoot) return leaf || 'Unnamed';
   if (!leaf || leaf === root) return normalizedRoot;
@@ -235,12 +241,15 @@ function extractMaterialsAndImages(gltf, bin) {
   };
 
   const materialNames = [];
-  const materials = {};
+  const materials = Object.create(null);
   const rawMaterials = gltf.materials || [];
   for (let i = 0; i < rawMaterials.length; i++) {
     const m = rawMaterials[i] || {};
-    const baseName = m.name || `Material_${i}`;
-    const matName = materials[baseName] ? `${baseName}__${i}` : baseName;
+    const baseName = stripBlenderSuffix(m.name || '') || `Material_${i}`;
+    // Keep semantic suffixes (_np, _op, _Water, etc.) at the end, including
+    // on the material key later inspected by the renderer and decor policy.
+    let matName = baseName;
+    for (let n = i; Object.hasOwn(materials, matName); n++) matName = `${n}__${baseName}`;
     materialNames[i] = matName;
     const pbr = m.pbrMetallicRoughness || {};
     const maps = {};
@@ -291,6 +300,12 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
     maxPaintableSpan = 200,
   } = options;
 
+  const sourceSha256 = sha256(glbBuffer instanceof ArrayBuffer ? new Uint8Array(glbBuffer) : glbBuffer);
+  const sourceBytes = glbBuffer.byteLength;
+  if ((stageMeta.glbSha256 != null || stageMeta.glbBytes != null) &&
+      (stageMeta.glbBytes !== sourceBytes || stageMeta.glbSha256 !== sourceSha256)) {
+    throw Error(`Pinned GLB mismatch for ${stageMeta.id}: bytes=${sourceBytes}, sha256=${sourceSha256}`);
+  }
   const {gltf, bin} = parseGLB(glbBuffer);
   const {images, materialNames, materials: allMaterials} = extractMaterialsAndImages(gltf, bin);
   const sceneIdx = gltf.scene ?? 0;
@@ -298,11 +313,20 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
   const compiledSemantics = Object.create(null);
 
   const primJobs = [];
+  const visited = new Set();
   let totalVertices = 0, totalIndices = 0, skippedNpcNodes = 0, demotedOversizedBg = 0;
 
   const visit = (nodeIdx, parentMat, rootName) => {
+    if (visited.has(nodeIdx)) throw Error('Repeated or cyclic scene node: ' + nodeIdx);
+    visited.add(nodeIdx);
     const node = gltf.nodes?.[nodeIdx];
-    if (!node) return;
+    if (!node) throw Error('Missing scene node: ' + nodeIdx);
+    if (node.matrix && (node.translation || node.rotation || node.scale)) throw Error('Mixed matrix and TRS on node: ' + nodeIdx);
+    for (const [field, count] of [['matrix', 16], ['rotation', 4], ['translation', 3], ['scale', 3]]) {
+      const tuple = node[field];
+      if (tuple !== undefined && (!Array.isArray(tuple) || tuple.length !== count || !tuple.every(Number.isFinite)))
+        throw Error('Invalid transform on node: ' + nodeIdx);
+    }
     const nodeName = node.name || `Node_${nodeIdx}`;
     const topName = rootName ?? nodeName;
     if (excludeNpc && isNpcNodeName(topName)) {
@@ -321,10 +345,23 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
           const posAcc = gltf.accessors[prim.attributes.POSITION];
           const vc = posAcc.count;
           const ic = prim.indices !== undefined ? gltf.accessors[prim.indices].count : vc;
-          if (!vc || ic < 3) continue;
+          if (!vc || ic < 3 || ic % 3 || posAcc.type !== 'VEC3' || posAcc.componentType !== 5126)
+            throw Error('Invalid triangle primitive: ' + nodeName);
+          for (const [key, type] of [['NORMAL', 'VEC3'], ['TEXCOORD_0', 'VEC2']]) {
+            if (prim.attributes[key] === undefined) continue;
+            const acc = gltf.accessors[prim.attributes[key]];
+            if (acc?.type !== type || acc.count !== vc) throw Error('Invalid ' + key + ': ' + nodeName);
+          }
+          if (prim.indices !== undefined) {
+            const acc = gltf.accessors[prim.indices];
+            if (acc.type !== 'SCALAR' || acc.normalized || ![5121, 5123, 5125].includes(acc.componentType))
+              throw Error('Invalid index accessor: ' + nodeName);
+          }
           const matName = prim.material !== undefined ? (materialNames[prim.material] || 'Default') : 'Default';
-          const objName = normalizeCaterrrObjectName(topName, mesh.primitives.length > 1 ? `${nodeName}_p${pi}` : nodeName);
-          const cls = runtimeClassify(objName, matName, stageMeta.sourceSemantics, compiledSemantics);
+          const objName = normalizeCaterrrObjectName(topName, mesh.primitives.length > 1 ? `${stripBlenderSuffix(nodeName)}_p${pi}` : nodeName);
+          const semanticName = stripBlenderSuffix(gltf.materials?.[prim.material]?.name || matName);
+          const cls = runtimeClassify(objName, semanticName, stageMeta.sourceSemantics, compiledSemantics);
+          if (/NoPaint/i.test(objName + ' ' + semanticName)) cls.paintable = false;
           const keep = !doCompact || cls.active;
           primJobs.push({prim, worldMat, nmat, vc, ic, matName, objName, cls, keep});
           if (keep) {
@@ -356,6 +393,7 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
     const hasUV = prim.attributes.TEXCOORD_0 !== undefined;
     const uv = hasUV ? readAccessor(gltf, bin, prim.attributes.TEXCOORD_0) : null;
 
+    if (![pos, norm, uv].every(a => !a || a.every(Number.isFinite))) throw Error('Non-finite attribute: ' + objName);
     if (keep) {
       const nm = nmat.mat;
       for (let i = 0; i < vc; i++) {
@@ -363,6 +401,7 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
         const wx = F(m[0] * px + m[4] * py + m[8]  * pz + m[12]);
         const wy = F(m[1] * px + m[5] * py + m[9]  * pz + m[13]);
         const wz = F(m[2] * px + m[6] * py + m[10] * pz + m[14]);
+        if (!Number.isFinite(wx + wy + wz)) throw Error('Non-finite vertex: ' + objName);
         if (wx < min[0]) min[0] = wx; if (wx > max[0]) max[0] = wx;
         if (wy < min[1]) min[1] = wy; if (wy > max[1]) max[1] = wy;
         if (wz < min[2]) min[2] = wz; if (wz > max[2]) max[2] = wz;
@@ -370,9 +409,10 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
         let nx = 0, ny = 1, nz = 0;
         if (norm) {
           const sx = norm[i * 3], sy = norm[i * 3 + 1], sz = norm[i * 3 + 2];
-          nx = nm[0] * sx + nm[3] * sy + nm[6] * sz;
-          ny = nm[1] * sx + nm[4] * sy + nm[7] * sz;
-          nz = nm[2] * sx + nm[5] * sy + nm[8] * sz;
+          // nm stores the inverse in column-major order. Multiply by its transpose.
+          nx = nm[0] * sx + nm[1] * sy + nm[2] * sz;
+          ny = nm[3] * sx + nm[4] * sy + nm[5] * sz;
+          nz = nm[6] * sx + nm[7] * sy + nm[8] * sz;
           const len = Math.hypot(nx, ny, nz);
           if (len > 1e-8) { nx = F(nx / len); ny = F(ny / len); nz = F(nz / len); }
           else { nx = 0; ny = 1; nz = 0; }
@@ -398,6 +438,7 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
       const flip = nmat.det < 0;
       if (prim.indices !== undefined) {
         const idx = readAccessor(gltf, bin, prim.indices);
+        if (idx.some(value => value >= vc)) throw Error('Index outside primitive: ' + objName);
         for (let i = 0; i + 2 < ic; i += 3) {
           indices[io + i] = idx[i];
           indices[io + i + 1] = flip ? idx[i + 2] : idx[i + 1];
@@ -424,7 +465,7 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
   const charts = runtimePaintCharts(col, false);
 
   const activeMats = new Set(objects.filter(o => o.active).map(o => o.material));
-  const materials = {};
+  const materials = Object.create(null);
   for (const name of activeMats) {
     materials[name] = allMaterials[name] || {maps: {}, channels: {}, hasAlpha: false, inferSourceChannels: true};
   }
@@ -450,7 +491,8 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
     caterrrSource: stageMeta.caterrrSource || stageMeta.internal,
     name: stageMeta.name || stageMeta.id,
     sourceFormat: 'caterrr-glb',
-    sourceSha256: stageMeta.glbSha256 || null,
+    sourceSha256,
+    sourceBytes,
     version1130Verified: false,
     coordinates: 'glTF 2.0 Y-up meters baked to world float32',
     objects,
@@ -501,14 +543,18 @@ function writeChunks(dir, name, typed) {
 export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextures = false} = {}) {
   const {data, usedImages} = converted;
   const manifest = {...data.manifest};
+  if (stageMeta.id !== manifest.id || (stageMeta.glbSha256 != null && stageMeta.glbSha256 !== manifest.sourceSha256) ||
+      (stageMeta.glbBytes != null && stageMeta.glbBytes !== manifest.sourceBytes)) throw Error('Inconsistent GLB source metadata');
   const packed = packFaces(manifest.faces);
   manifest.faces = null;
   manifest.prebuiltFaces = manifest.geometry.paintFaces;
 
   const payload = {...data, ...packed};
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(stageMeta.id)) throw Error('Invalid stage id');
   const stageDir = path.join(outDir, stageMeta.id);
-  fs.rmSync(stageDir, {recursive: true, force: true});
-  fs.mkdirSync(stageDir, {recursive: true});
+  fs.mkdirSync(outDir, {recursive: true});
+  // Never delete an existing stage directory when preparing a trial conversion.
+  fs.mkdirSync(stageDir);
 
   const arrays = {}, extra = {};
   for (const [key, value] of Object.entries(payload)) {
@@ -530,15 +576,18 @@ export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextu
     id: stageMeta.id,
     internal: stageMeta.internal,
     caterrrSource: stageMeta.caterrrSource || stageMeta.internal,
-    glbSha256: stageMeta.glbSha256 || null,
-    glbBytes: stageMeta.glbBytes || null,
+    glbSha256: manifest.sourceSha256,
+    glbBytes: manifest.sourceBytes,
     arrays,
     extra,
     manifest,
   };
   const stageJsonPath = path.join(stageDir, 'stage.json');
   fs.writeFileSync(stageJsonPath, JSON.stringify(record));
-  return {stageDir, stageJsonPath, record};
+  // Repack only display buffers after collision and chart construction. Use the
+  // recorded bounds and counts of the final welded buffers, not the input.
+  optimizeStageLossless(stageDir);
+  return {stageDir, stageJsonPath, record: JSON.parse(fs.readFileSync(stageJsonPath, 'utf8'))};
 }
 
 function fetchPinnedGlb(catalog, stage, cacheDir) {
@@ -588,8 +637,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const cacheDir = path.join(process.env.INKWAVE_PREBUILT_WORK || path.join(os.tmpdir(), 'inkwave-caterrr'), 'glb');
   const resolvedGlb = glbPath ? path.resolve(glbPath) : fetchPinnedGlb(catalog, stage, cacheDir);
   const glbBytes = fs.readFileSync(resolvedGlb);
-  const actualSha = sha256(glbBytes);
-  if (!glbPath && actualSha !== stage.glbSha256) throw Error(`GLB SHA-256 mismatch: ${actualSha}`);
 
   const converted = convertCaterrrGLB(glbBytes, stage, {excludeNpc: !keepNpc});
   const m = converted.data.manifest;
@@ -597,7 +644,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     id: stage.id,
     caterrrSource: stage.caterrrSource,
     glbBytes: glbBytes.length,
-    glbSha256: actualSha,
+    glbSha256: m.sourceSha256,
     geometry: m.geometry,
     activeObjects: m.objects.filter(o => o.active).length,
     materials: Object.keys(m.materials).length,

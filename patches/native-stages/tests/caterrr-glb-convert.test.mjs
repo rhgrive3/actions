@@ -1,3 +1,6 @@
+import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,7 +15,7 @@ import {
 } from '../tools/caterrr-glb-convert.mjs';
 import {nativeStageCatalog} from '../../../scripts/lib/inkwave-native-stages.mjs';
 
-function buildSyntheticGLB() {
+function buildSyntheticGLB(edit) {
   // 1x1 transparent PNG
   const pngBytes = Buffer.from(
     '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
@@ -100,6 +103,7 @@ function buildSyntheticGLB() {
     buffers: [{byteLength: bin.length}],
   };
 
+  edit?.(gltf, bin);
   let jsonBuf = Buffer.from(JSON.stringify(gltf), 'utf8');
   const jsonPad = (4 - (jsonBuf.length % 4)) % 4;
   if (jsonPad) jsonBuf = Buffer.concat([jsonBuf, Buffer.alloc(jsonPad, 0x20)]);
@@ -193,4 +197,119 @@ test('convertCaterrrGLB converts synthetic GLB into collision, BVH, paintCharts,
   } finally {
     fs.rmSync(tmpDir, {recursive: true, force: true});
   }
+});
+
+const synthetic = {id: 'test', internal: 'Vss_Test00'};
+
+test('nested rotation, nonuniform scale and reflection preserve normals and winding', () => {
+  const glb = buildSyntheticGLB(g => {
+    g.nodes[0].children = [1];
+    g.nodes[0].translation = [7, 3, 1];
+    g.nodes[0].scale = [-2, 4, 3];
+    g.nodes[1].rotation = [0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)];
+  });
+  const {data: {vertices, indices, normals}} = convertCaterrrGLB(glb, synthetic);
+  assert.deepEqual([...vertices.slice(0, 3)], [7, 3, 1]);
+  assert.deepEqual([...indices.slice(0, 6)], [0, 1, 2, 0, 2, 3]);
+  // The reflected diagonal has tangent (-2, 4, 0) and unit normal (2, 1, 0)/sqrt(5).
+  for (const normal of [vertices.subarray(3, 6), normals.subarray(0, 3)]) {
+    assert.ok(Math.abs(normal[0] - 2 / Math.sqrt(5)) < 1e-6);
+    assert.ok(Math.abs(normal[1] - 1 / Math.sqrt(5)) < 1e-6);
+    assert.equal(Math.abs(normal[2]), 0);
+  }
+});
+
+test('same-name materials retain their roles after Blender numbering and key disambiguation', () => {
+  for (const name of ['Ground_np', 'Ground_op', 'Ground_np_cp', 'GroundNoPaint', 'WindowGlass', 'CopperNet', 'Lake_Water']) {
+    const glb = buildSyntheticGLB(g => {
+      g.materials.push({name}, {name: name + '.001'});
+      const primitive = g.meshes[0].primitives[0];
+      g.meshes[0].primitives.push({...primitive, material: 1}, {...primitive, material: 2});
+    });
+    const {objects} = convertCaterrrGLB(glb, synthetic).data.manifest;
+    const [base, first, second] = objects;
+    assert.equal(base.paintable, true);
+    assert.notEqual(first.material, second.material);
+    for (const o of [first, second]) {
+      assert.ok(o.material.endsWith(name));
+      assert.equal(o.paintable, false, name);
+      assert.equal(o.collidable, name !== 'Lake_Water');
+      assert.equal(o.grate, name === 'CopperNet');
+      assert.equal(o.glass, name === 'WindowGlass');
+      assert.ok(!o.name.includes('.001'));
+    }
+  }
+});
+
+test('pinned source verification also covers local files and the recorded metadata', t => {
+  const bytes = buildSyntheticGLB();
+  const pin = {...synthetic, glbBytes: bytes.length, glbSha256: createHash('sha256').update(bytes).digest('hex')};
+  const converted = convertCaterrrGLB(bytes, pin);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'native-glb-pin-'));
+  t.after(() => fs.rmSync(tmp, {recursive: true, force: true}));
+  const file = path.join(tmp, 'test.glb');
+  fs.writeFileSync(file, bytes);
+  const {record} = writeMinimalPrebuilt(tmp, pin, converted);
+  assert.equal(record.glbBytes, bytes.length);
+  assert.equal(record.glbSha256, pin.glbSha256);
+  assert.throws(() => convertCaterrrGLB(bytes, {...pin, glbBytes: bytes.length + 1}), /Pinned GLB mismatch/);
+  const wrong = {...pin, glbSha256: '0'.repeat(64)};
+  assert.throws(() => convertCaterrrGLB(bytes, wrong), /Pinned GLB mismatch/);
+  assert.throws(() => writeMinimalPrebuilt(tmp, wrong, converted), /Inconsistent GLB/);
+  const cli = fileURLToPath(new URL('../tools/caterrr-glb-convert.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [cli, 'airport', '--glb', file, '--out', tmp], {encoding: 'utf8'});
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Pinned GLB mismatch/);
+  assert.equal(fs.existsSync(path.join(tmp, 'airport')), false);
+});
+
+test('rejects invalid geometry before it reaches collision or paint processing', () => {
+  for (const [edit, error] of [
+    [g => {g.nodes[1].scale = [1, 0, 1];}, /Singular/],
+    [g => {g.bufferViews[0].byteLength -= 4;}, /accessor range/],
+    [(g, b) => b.writeFloatLE(NaN, 0), /Non-finite attribute/],
+    [(g, b) => b.writeUInt16LE(4, g.bufferViews[3].byteOffset), /Index outside/],
+    [g => {g.accessors[3].count = 5;}, /triangle primitive/],
+  ]) assert.throws(() => convertCaterrrGLB(buildSyntheticGLB(edit), synthetic), error);
+});
+
+test('preparation removes unused vertices, welds complete tuples and rebuilds display bounds only', t => {
+  const glb = buildSyntheticGLB((g, bin) => {
+    // The second triangle uses a copy of the first. Both index streams remain
+    // present in the collision input, while display welding compacts the quad.
+    for (const [view, bytes] of [[0, 12], [1, 12], [2, 8]]) {
+      const offset = g.bufferViews[view].byteOffset;
+      bin.copy(bin, offset + 3 * bytes, offset, offset + bytes);
+    }
+    const start = g.bufferViews[3].byteOffset;
+    [0, 2, 1, 3, 2, 1].forEach((index, k) => bin.writeUInt16LE(index, start + k * 2));
+  });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'glb-weld-'));
+  t.after(() => fs.rmSync(tmp, {recursive: true, force: true}));
+  const input = convertCaterrrGLB(glb, synthetic);
+  const {record, stageDir, stageJsonPath} = writeMinimalPrebuilt(tmp, synthetic, input);
+  assert.deepEqual(record, JSON.parse(fs.readFileSync(stageJsonPath, 'utf8')));
+  assert.equal(record.manifest.geometry.bakedDedup, true);
+  assert.equal(record.manifest.geometry.vertices, 9);
+  assert.equal(record.manifest.geometry.triangles, 3);
+  assert.equal(record.manifest.geometry.collisionTriangles, input.data.manifest.geometry.collisionTriangles);
+  for (const o of record.manifest.objects) {
+    assert.equal(o.vc, 3);
+    assert.equal(o.ic, 3);
+    assert.ok(o.boundingSphere.radius > 0 && Number.isFinite(o.boundingSphere.radius));
+  }
+  for (const [key, array] of Object.entries(record.arrays)) {
+    const parts = array.chunks.map(chunk => {
+      const bytes = fs.readFileSync(path.join(stageDir, chunk.file));
+      assert.equal(bytes.length, chunk.bytes);
+      assert.ok(bytes.length <= 16 * 1024 * 1024);
+      assert.equal(createHash('sha256').update(bytes).digest('hex'), chunk.sha256);
+      return bytes;
+    });
+    if (!['vertices', 'indices'].includes(key) && ArrayBuffer.isView(input.data[key])) {
+      const a = input.data[key];
+      assert.deepEqual(Buffer.concat(parts), Buffer.from(a.buffer, a.byteOffset, a.byteLength));
+    }
+  }
+  assert.throws(() => writeMinimalPrebuilt(tmp, synthetic, input), {code: 'EEXIST'});
 });

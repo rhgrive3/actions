@@ -6,7 +6,8 @@ const B2B_PLANE_GAP = 0.008;
 const B2B_PUSH = 0.004;
 const MIN_OVERLAP_AREA = 1e-4;
 const MIN_TRI_AREA = 1e-6;
-const DEDUP_COVER_RATIO = 0.35;
+// Keep the original triangle whenever coverage is uncertain or overly complex.
+const MAX_REMAINDERS = 32;
 const B2B_NORM_QUANT = 16;
 const B2B_DIST_QUANT = 1 / 0.015;
 const DEDUP_NORM_QUANT = 16;
@@ -150,6 +151,69 @@ function indexKeepPlanes(tab) {
   return buckets;
 }
 
+function projectedTriangle(tab, t, u, v) {
+  const points = [];
+  for (let j = 0; j < 3; j++) {
+    const at = tab.ib[3 * t + j] * 8;
+    points.push([tab.vb[at + u], tab.vb[at + v]]);
+  }
+  return points;
+}
+
+function side(a, b, p) {
+  return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+}
+
+// Split a convex remainder along each edge. Only the inside part proceeds
+// to the next edge, so outside pieces are disjoint and duplicate covers
+// cannot count the same area twice. No new render vertices are introduced.
+function subtractTriangle(pieces, cover) {
+  const sign = Math.sign(side(cover[0], cover[1], cover[2]));
+  if (!sign) return pieces;
+  const result = [];
+  for (let poly of pieces) {
+    for (let edge = 0; edge < 3 && poly.length >= 3; edge++) {
+      const a = cover[edge], b = cover[(edge + 1) % 3];
+      const inside = [], outside = [];
+      let prev = poly[poly.length - 1], d = sign * side(a, b, prev);
+      for (const point of poly) {
+        const e = sign * side(a, b, point);
+        if ((d < 0) !== (e < 0)) {
+          const f = d / (d - e);
+          const cut = [prev[0] + f * (point[0] - prev[0]), prev[1] + f * (point[1] - prev[1])];
+          inside.push(cut);
+          outside.push(cut);
+        }
+        (e < 0 ? outside : inside).push(point);
+        prev = point;
+        d = e;
+      }
+      if (outside.length >= 3) result.push(outside);
+      if (result.length > MAX_REMAINDERS) return null;
+      poly = inside;
+    }
+  }
+  return result;
+}
+
+function uncoveredArea(pieces) {
+  let twice = 0;
+  for (const p of pieces) {
+    for (let j = 2; j < p.length; j++) twice += Math.abs(side(p[0], p[j - 1], p[j]));
+  }
+  return twice / 2;
+}
+
+function withinPlane(trim, t, keep, k) {
+  for (let j = 0; j < 3; j++) {
+    const i = trim.ib[3 * t + j] * 8;
+    const gap = keep.nx[k] * trim.vb[i] + keep.ny[k] * trim.vb[i + 1] +
+      keep.nz[k] * trim.vb[i + 2] - keep.dist[k];
+    if (Math.abs(gap) > DEDUP_PLANE_GAP) return false;
+  }
+  return true;
+}
+
 /**
  * Trim triangles from `trimTab` that are coplanar and same-winding overlapping
  * with `keepTab` (using pre-indexed `keepBuckets`). Marks dropped triangles in `dropped` (Uint8Array).
@@ -164,15 +228,17 @@ export function markDedupOverlapTriangles(keepTab, keepBuckets, trimTab, dropped
     const qz = Math.round(tnz * DEDUP_NORM_QUANT);
     const qd = Math.round(trimTab.dist[t] * DEDUP_DIST_QUANT);
 
-    let coveredArea = 0;
+    let pieces = null;
+    const ax = Math.abs(tnx), ay = Math.abs(tny), az = Math.abs(tnz);
+    const axis = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2;
+    const u = axis === 0 ? 1 : 0, v = axis === 2 ? 1 : 2;
     let shouldDrop = false;
     const tMinX = trimTab.minX[t] - DEDUP_PLANE_GAP, tMaxX = trimTab.maxX[t] + DEDUP_PLANE_GAP;
     const tMinY = trimTab.minY[t] - DEDUP_PLANE_GAP, tMaxY = trimTab.maxY[t] + DEDUP_PLANE_GAP;
     const tMinZ = trimTab.minZ[t] - DEDUP_PLANE_GAP, tMaxZ = trimTab.maxZ[t] + DEDUP_PLANE_GAP;
-    const tcx = trimTab.cx[t], tcy = trimTab.cy[t], tcz = trimTab.cz[t];
-    const tArea = trimTab.area[t];
+    const tolerance = Math.min(1e-7, trimTab.area[t] * Math.max(ax, ay, az) * 1e-6);
 
-    for (let dd = -1; dd <= 1 && !shouldDrop; dd++) {
+    planes: for (let dd = -1; dd <= 1 && !shouldDrop; dd++) {
       const list = keepBuckets.get(`${qx},${qy},${qz},${qd + dd}`);
       if (!list) continue;
       for (let idx = 0; idx < list.length; idx++) {
@@ -182,15 +248,14 @@ export function markDedupOverlapTriangles(keepTab, keepBuckets, trimTab, dropped
         if (keepTab.maxZ[k] < tMinZ || keepTab.minZ[k] > tMaxZ) continue;
         const dot = keepTab.nx[k] * tnx + keepTab.ny[k] * tny + keepTab.nz[k] * tnz;
         if (dot < NORMAL_DOT_MIN) continue;
-        const gap = Math.abs(keepTab.nx[k] * tcx + keepTab.ny[k] * tcy + keepTab.nz[k] * tcz - keepTab.dist[k]);
-        if (gap > DEDUP_PLANE_GAP) continue;
-        const ov = projectOverlap(trimTab, t, keepTab, k);
-        if (ov > MIN_OVERLAP_AREA) {
-          coveredArea += ov;
-          if (coveredArea >= tArea * DEDUP_COVER_RATIO) {
-            shouldDrop = true;
-            break;
-          }
+        if (!withinPlane(trimTab, t, keepTab, k)) continue;
+        if (projectOverlap(trimTab, t, keepTab, k) <= MIN_OVERLAP_AREA) continue;
+        pieces ??= [projectedTriangle(trimTab, t, u, v)];
+        pieces = subtractTriangle(pieces, projectedTriangle(keepTab, k, u, v));
+        if (!pieces) break planes;
+        if (uncoveredArea(pieces) <= tolerance) {
+          shouldDrop = true;
+          break;
         }
       }
     }
@@ -413,6 +478,12 @@ export function* prepareNativeZFightingPlanSteps(manifest, vertices, indices, ex
     if (!keepName || !trimName || keepName === trimName) continue;
     if (hiddenObjects.has(keepName) || hiddenObjects.has(trimName)) continue;
     if (!objByName.has(keepName) || !objByName.has(trimName)) continue;
+    const keep = objByName.get(keepName);
+    const material = manifest.materials?.[keep.material];
+    // A cutout, moving surface or skipped ghost cannot guarantee coverage.
+    if (keep.glass || keep.grate || keep.movable || keep.animated || keep.dynamic ||
+        keep.inkUnderlayMask || /_Water$/.test(keep.material) || material?.hasAlpha ||
+        material?.maps?.opacity || options?.skipOccluders?.has(keepName)) continue;
     let keeps = dedupByTrim.get(trimName);
     if (!keeps) { keeps = []; dedupByTrim.set(trimName, keeps); }
     keeps.push(keepName);
