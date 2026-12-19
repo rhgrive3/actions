@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installRankedBots, avoidRainmakerShield } from '../runtime/ranked/bots.mjs';
+import { guardWaterEdgeVelocity } from '../runtime/ranked/nav-reachability.mjs';
 
 const vec = (x = 0, y = 0, z = 0) => ({ x, y, z, set(a, b, c) { this.x = a; this.y = b; this.z = c; return this; } });
 
@@ -60,4 +61,22 @@ test('avoidRainmakerShield removes the inward move and steps out on contact', ()
   const far = { alive: true, pos: vec(5, 0, 0), yaw: 0, intent: { move: vec(-1, 0, 0) } };
   assert.equal(avoidRainmakerShield(far, state), false);
   assert.equal(avoidRainmakerShield(a, { pos: [0, 0, 0], barrier: { active: false } }), false);
+});
+
+test('a 1 m ledge ahead is not water: the squid keeps heading for its jump edge', () => {
+  // Native Scorch Gorge: the upper floor (y 3.02) starts at z > -9.2. Below
+  // its top the column is solid, so groundHeight from the bot's knee is -Infinity.
+  const ledge = { groundHeight: (x, z, maxY) => (z > -9.2 ? (maxY >= 3.02 ? 3.02 : -Infinity) : 1.96) };
+  const sea = { groundHeight: (x, z) => (z > -9.2 ? -Infinity : 1.96) };
+  const run = level => {
+    const a = { grounded: true, form: 'squid', pos: vec(-17.7, 1.88, -9.95), vel: vec(0, 0, 0.3), intent: { move: vec(), squid: true, jump: false } };
+    const move = vec(0.18, 0, 0.98);
+    return { braked: guardWaterEdgeVelocity(a, move, level, -1.5, { brain: {}, nowT: 1 }), move };
+  };
+  const onLedge = run(ledge);
+  assert.equal(onLedge.braked, false);
+  assert.ok(onLedge.move.z > 0.9, `keeps heading for the ledge, got ${onLedge.move.z}`);
+  const atSea = run(sea);
+  assert.equal(atSea.braked, true);
+  assert.ok(atSea.move.z < 0.2, `turns away from real water, got ${atSea.move.z}`);
 });

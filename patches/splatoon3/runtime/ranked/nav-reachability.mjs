@@ -776,13 +776,19 @@ export function isDualiesWeapon(actor) {
   return w.kind === 'dualies' || w.behaviorKind === 'dualies' || w.catalogRecord?.family === 'dualies';
 }
 
+const WATER_PROBE_RAISED_LEDGE = 1.45;
 function isWaterHazardAt(level, x, z, refY, fallDeathY) {
   // Hazard only where there is no floor at all, matching actor.js drowning
   // (pos.y < fallDeathY AND groundHeight === -Infinity): a finite low floor
   // (dry dock below the waterline) is supported ground, never sea.
   void fallDeathY;
   const gy = level.groundHeight(x, z, refY + 0.6);
-  return gy === -Infinity;
+  if (gy !== -Infinity) return false;
+  // A raised step whose top is above the probe start (a 1 m native ledge)
+  // also reads -Infinity there: the column is solid, not sea. Count it as
+  // ground when a floor sits within ledge-hop height above the bot.
+  const raised = level.groundHeight(x, z, refY + WATER_PROBE_RAISED_LEDGE);
+  return !(Number.isFinite(raised) && raised > refY);
 }
 
 /**
