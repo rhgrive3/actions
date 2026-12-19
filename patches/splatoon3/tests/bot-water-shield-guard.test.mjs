@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installRankedBots, avoidRainmakerShield } from '../runtime/ranked/bots.mjs';
 import { guardWaterEdgeVelocity } from '../runtime/ranked/nav-reachability.mjs';
+import { fixture } from './source-fixture.mjs';
 
 const vec = (x = 0, y = 0, z = 0) => ({ x, y, z, set(a, b, c) { this.x = a; this.y = b; this.z = c; return this; } });
 
@@ -63,20 +64,107 @@ test('avoidRainmakerShield removes the inward move and steps out on contact', ()
   assert.equal(avoidRainmakerShield(a, { pos: [0, 0, 0], barrier: { active: false } }), false);
 });
 
-test('a 1 m ledge ahead is not water: the squid keeps heading for its jump edge', () => {
-  // Native Scorch Gorge: the upper floor (y 3.02) starts at z > -9.2. Below
-  // its top the column is solid, so groundHeight from the bot's knee is -Infinity.
-  const ledge = { groundHeight: (x, z, maxY) => (z > -9.2 ? (maxY >= 3.02 ? 3.02 : -Infinity) : 1.96) };
-  const sea = { groundHeight: (x, z) => (z > -9.2 ? -Infinity : 1.96) };
-  const run = level => {
-    const a = { grounded: true, form: 'squid', pos: vec(-17.7, 1.88, -9.95), vel: vec(0, 0, 0.3), intent: { move: vec(), squid: true, jump: false } };
-    const move = vec(0.18, 0, 0.98);
-    return { braked: guardWaterEdgeVelocity(a, move, level, -1.5, { brain: {}, nowT: 1 }), move };
-  };
-  const onLedge = run(ledge);
-  assert.equal(onLedge.braked, false);
-  assert.ok(onLedge.move.z > 0.9, `keeps heading for the ledge, got ${onLedge.move.z}`);
-  const atSea = run(sea);
-  assert.equal(atSea.braked, true);
-  assert.ok(atSea.move.z < 0.2, `turns away from real water, got ${atSea.move.z}`);
+// Exercise the actual native BVH probes and capsule collision rather than
+// a groundHeight mock that can never distinguish a ceiling and a ledge.
+let nativeFixture;
+function nativeWaterFixture() {
+  return nativeFixture ||= fixture({
+    fullRuntime: true, productionComposition: true, realProjectiles: true,
+    extraExports: [
+      "export { NativeLevel, NativePhysics } from './patches/native-stages/runtime/engine.mjs';",
+      "export { TriangleWorld } from './patches/native-stages/runtime/triangle-world.mjs';",
+      "export { guardWaterEdgeVelocity, isLedgeJumpSafe } from './patches/splatoon3/runtime/ranked/nav-reachability.mjs';",
+    ].join('\n'),
+  });
+}
+
+function nativeWaterEdge(f, kind, height = 1.1) {
+  const { THREE, TriangleWorld, NativeLevel } = f;
+  const V = (...args) => new THREE.Vector3(...args);
+  const quad = (a, b, c, d) => [[...a, ...b, ...c], [...a, ...c, ...d]];
+  const deck = (lo, hi, y) => quad([lo,y,-20], [lo,y,20], [hi,y,20], [hi,y,-20]);
+  const triangles = deck(-20, 0, 0);
+  if (kind !== 'water') triangles.push(...deck(kind === 'ledge' ? 0 : 0.03, 8, height));
+  if (kind === 'ledge') triangles.push(...quad([0,-2,-20], [0,-2,20], [0,height,20], [0,height,-20]));
+  const normals = triangles.flatMap(t => new THREE.Triangle(V(...t.slice(0,3)), V(...t.slice(3,6)), V(...t.slice(6,9))).getNormal(V()).toArray());
+  const world = new TriangleWorld({
+    triangles: Float64Array.from(triangles.flat()), normals: Float64Array.from(normals),
+    nodes: Float64Array.from([-20, -2, -20, 8, height, 20, -1, triangles.length]),
+    order: Uint32Array.from(triangles.map((_, i) => i)), flags: new Uint32Array(triangles.length).fill(3),
+    objectIds: new Uint32Array(triangles.length),
+  });
+  return Object.assign(Object.create(NativeLevel.prototype), {
+    native: true, triangleWorld: world,
+    _probe: V(), _groundHit: { point: V(), normal: V() }, _groundOptions: { minNormalY: 0.68 },
+    staticBlockCount: 1, blocks: [{}], faces: [{ origin: V(), u: V(1,0,0), v: V(0,0,1) }],
+    data: { triangleFace: new Int32Array(triangles.length) },
+    blockForTriangle: () => 0,
+    queryBlocks(_x0, _z0, _x1, _z1, out) { out.length = 0; return out; },
+    queryDynamicBlocks(_x0, _z0, _x1, _z1, out) { out.length = 0; return out; },
+  });
+}
+
+function probeNativeWater(f, level, grounded, speed, tangent = false) {
+  const V = (...args) => new f.THREE.Vector3(...args);
+  const a = { grounded, form: 'squid', pos: V(-0.55, 0, 0), vel: V(speed, 0, 0), intent: { squid: true, jump: false } };
+  const move = tangent ? V(0, 0, 1) : V(1, 0, 0);
+  const braked = f.guardWaterEdgeVelocity(a, move, level, f.PLAYER.fallDeathY, { brain: {}, nowT: 1 });
+  const canJump = f.isLedgeJumpSafe(a, V(1, 0, 0), { x: 1, y: 0, z: 0 }, level, f.PLAYER.fallDeathY);
+  return { braked, move, canJump, squid: a.intent.squid };
+}
+
+test('connected raised native ledge permits a grounded approach without slowing', async () => {
+  const f = await nativeWaterFixture(), level = nativeWaterEdge(f, 'ledge');
+  assert.equal(level.groundHeight(0.6, 0, 0.6), -Infinity);
+  assert.equal(level.groundHeight(0.6, 0, 1.45), 1.1);
+  const r = probeNativeWater(f, level, true, 0.3);
+  assert.equal(r.braked, false);
+  assert.deepEqual([...r.move.toArray()], [1,0,0]);
+  assert.equal(r.canJump, true);
+});
+
+test('disconnected raised floor does not cancel ground or air water braking', async () => {
+  const f = await nativeWaterFixture();
+  for (const kind of ['water', 'overhang']) {
+    const level = nativeWaterEdge(f, kind);
+    assert.equal(level.groundHeight(0.6, 0, 0.6), -Infinity);
+    if (kind === 'overhang') assert.equal(level.groundHeight(0.6, 0, 1.45), 1.1);
+    for (const grounded of [true, false]) {
+      const r = probeNativeWater(f, level, grounded, 11.2, true);
+      assert.equal(r.braked, true, kind + ' grounded=' + grounded);
+      assert.equal(r.squid, false);
+      assert.ok(r.move.x < -0.8);
+      assert.equal(r.canJump, false);
+    }
+  }
+});
+
+test('squid moving toward water below a disconnected native floor survives the rim turn', async () => {
+  const f = await nativeWaterFixture(), { G, THREE, PLAYER } = f;
+  const level = nativeWaterEdge(f, 'overhang');
+  G.level = level;
+  G.physics = new f.NativePhysics(level);
+  G.paint = { sample: () => 1, splat: () => 0 };
+  G.rig = { gameCam: { position: new THREE.Vector3(300, 300, 300) } };
+  G.time = 0;
+  G.actors = [];
+  const a = f.make('shooter');
+  delete a._integrate; // retain the real Actor/NativePhysics movement path
+  a.pos.set(-0.10, 0, 0);
+  a.vel.set(10, 0, 0);
+  a.groundN.set(0, 1, 0);
+  a.form = 'squid';
+  let cause = null;
+  const splat = a.splat;
+  a.splat = function (attacker, how) { cause = how; return splat.call(this, attacker, how); };
+  const brain = {};
+  for (let i = 0; i < 65 && a.alive; ++i) {
+    G.time += 1 / 60;
+    a.intent.squid = true;
+    a.intent.move.set(0, 0, 1); // safe desired direction; old velocity still points toward water
+    f.guardWaterEdgeVelocity(a, a.intent.move, level, PLAYER.fallDeathY, { brain, nowT: G.time });
+    a.update(1 / 60);
+  }
+  assert.equal(cause, null);
+  assert.equal(a.alive, true);
 });

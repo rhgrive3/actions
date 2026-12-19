@@ -777,18 +777,41 @@ export function isDualiesWeapon(actor) {
 }
 
 const WATER_PROBE_RAISED_LEDGE = 1.45;
-function isWaterHazardAt(level, x, z, refY, fallDeathY) {
-  // Hazard only where there is no floor at all, matching actor.js drowning
-  // (pos.y < fallDeathY AND groundHeight === -Infinity): a finite low floor
-  // (dry dock below the waterline) is supported ground, never sea.
-  void fallDeathY;
-  const gy = level.groundHeight(x, z, refY + 0.6);
-  if (gy !== -Infinity) return false;
-  // A raised step whose top is above the probe start (a 1 m native ledge)
-  // also reads -Infinity there: the column is solid, not sea. Count it as
-  // ground when a floor sits within ledge-hop height above the bot.
+const WATER_LEDGE_LIP_PROBE = 0.06;
+const WATER_LEDGE_RAYS = new WeakMap();
+const WATER_LEDGE_WALL_OPTIONS = { ignoreGrates: true };
+
+function isConnectedRaisedLedge(level, x, z, refY, actor) {
+  // A second down-ray alone cannot distinguish a step from a disconnected
+  // bridge above water. Require the solid front of a ledge plus its lower and
+  // upper lips. Airborne recovery cannot use an overhead floor as support.
+  const world = level.triangleWorld, p = actor?.pos;
+  if (!actor?.grounded || typeof world?.ray !== 'function' || typeof p?.clone !== 'function') return false;
   const raised = level.groundHeight(x, z, refY + WATER_PROBE_RAISED_LEDGE);
-  return !(Number.isFinite(raised) && raised > refY);
+  if (!Number.isFinite(raised) || raised <= p.y + 0.6 || raised > p.y + WATER_PROBE_RAISED_LEDGE) return false;
+  const dx = x - p.x, dz = z - p.z, dist = Math.hypot(dx, dz);
+  if (dist <= WATER_LEDGE_LIP_PROBE) return false;
+  const ux = dx / dist, uz = dz / dist;
+  let q = WATER_LEDGE_RAYS.get(world);
+  if (!q) {
+    q = { origin: p.clone(), dir: p.clone(), hit: { point: p.clone(), normal: p.clone() } };
+    WATER_LEDGE_RAYS.set(world, q);
+  }
+  const wall = world.ray(q.origin.set(p.x, p.y + 0.22, p.z), q.dir.set(ux, 0, uz), dist, WATER_LEDGE_WALL_OPTIONS, q.hit);
+  if (!wall || Math.abs(wall.normal.y) > 0.30) return false;
+  const sx = wall.point.x, sz = wall.point.z;
+  const lipX = ux * WATER_LEDGE_LIP_PROBE, lipZ = uz * WATER_LEDGE_LIP_PROBE;
+  const lower = level.groundHeight(sx - lipX, sz - lipZ, p.y + 0.6);
+  if (!Number.isFinite(lower) || Math.abs(lower - p.y) > 0.35) return false;
+  const upper = level.groundHeight(sx + lipX, sz + lipZ, refY + WATER_PROBE_RAISED_LEDGE);
+  return Number.isFinite(upper) && Math.abs(upper - raised) <= 0.25 && upper > p.y + 0.6;
+}
+
+function isWaterHazardAt(level, x, z, refY, actor) {
+  // Match actor.js drowning: a finite low floor (e.g. a dry dock below the
+  // waterline) is supported ground, never sea.
+  const gy = level.groundHeight(x, z, refY + 0.6);
+  return gy === -Infinity && !isConnectedRaisedLedge(level, x, z, refY, actor);
 }
 
 /**
@@ -823,13 +846,13 @@ export function isLedgeJumpSafe(actor, move, node, level, fallDeathY = -1.5) {
     const spd = Math.hypot(vx, vz);
     if (spd > 0.4) {
       const ux = vx / spd, uz = vz / spd;
-      if (isWaterHazardAt(level, actor.pos.x + ux * 0.9, actor.pos.z + uz * 0.9, refY, fallDeathY)) {
+      if (isWaterHazardAt(level, actor.pos.x + ux * 0.9, actor.pos.z + uz * 0.9, refY, actor)) {
         return false;
       }
     }
     if (ml > 0.05) {
       const ux = move.x / ml, uz = move.z / ml;
-      if (isWaterHazardAt(level, actor.pos.x + ux * 0.85, actor.pos.z + uz * 0.85, refY, fallDeathY)) {
+      if (isWaterHazardAt(level, actor.pos.x + ux * 0.85, actor.pos.z + uz * 0.85, refY, actor)) {
         return false;
       }
     }
@@ -854,7 +877,7 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5, op
   const nowT = Number.isFinite(opts?.nowT) ? opts.nowT : 0;
 
   // Matches actor.js:337 (drowning needs groundHeight === -Infinity; supported low floors are walkable).
-  const isWet = (x, z) => isWaterHazardAt(level, x, z, py, fallDeathY);
+  const isWet = (x, z) => isWaterHazardAt(level, x, z, py, actor);
   const syncWaterSlow = () => {
     if (brain) {
       brain._rkNavWaterSlowUntil = Math.max(finite(brain._rkNavWaterSlowUntil, 0), nowT + 0.55);
