@@ -29,6 +29,7 @@ import { CANONICAL_KITS } from './canonical-kits-data.mjs';
 import { acquireCatalogPiercingRows,catalogPiercingRow,releaseCatalogPiercingRows } from './catalog-piercing-rows.mjs';
 
 import { catalogueAttackRow, withObjectDamageCause } from './sub-resistance.mjs';
+import { withSplatanaMatchAttack } from './match-insights.mjs';
 import { catalogChargerPaintParameters } from './catalog-charger-paint.mjs';
 import { withBlasterSplashHit } from './audio/blaster-hit.mjs';
 import { MAIN_WEAPON_CATALOG } from './main-weapon-catalog-data.mjs';
@@ -2094,8 +2095,10 @@ export function installMainWeaponCatalogRuntime(api, profile) {
         const delay=c+EPS>=1?(stepped?swing.ChargeSwingStepShotBulletFrame:swing.ChargeSwingShotBulletFrame):swing.WeakSwingShotBulletFrame;
         s.saberSwing={serial:(s.saberSwing?.serial||0)+1,key,ordinal:s.saberShotOrdinal,stepped};
         const meleeDelay=c+EPS>=1?(stepped?swing.ChargeSwingStepShotSlashFrame:swing.ChargeSwingShotSlashFrame):swing.WeakSwingShotSlashFrame;
-        s.melee=beginSaberMelee(runner,r,key,finite(meleeDelay,3),s.saberShotOrdinal);
-        beginPending(s,finite(delay,6),()=>{emitSingle(runner,r,key,c);runner.firingT=.35;});
+        const melee=s.melee=beginSaberMelee(runner,r,key,finite(meleeDelay,3),s.saberShotOrdinal);
+        beginPending(s,finite(delay,6),()=>withSplatanaMatchAttack(melee.attack,()=>{
+          emitSingle(runner,r,key,c);runner.firingT=.35;
+        }));
         runner.cooldown=(finite(c+EPS>=1?swing.ChargeSwingFrame:swing.WeakSwingFrame,26)+(stepped?finite(swing.ChargeSwingFrameStepAdd,10):0))/HZ;
         s.saberSwing.duration=runner.cooldown;
         s.stop=(finite(c+EPS>=1?swing.ChargeSwingPostDelayFrame:swing.WeakSwingPostDelayFrame,0)+
@@ -2191,7 +2194,8 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     publishNativeMainMeleeFrame(api,a,melee,melee.ordinal);
     for(const enemy of G.actors||[])if(enemy!==a&&enemy.alive&&enemy.team!==a.team&&
       saberMeleeContact(melee,enemy,enemy.pos,hurtboxRadius(enemy,PLAYER),hurtboxHeight(enemy,PLAYER)))
-      withObjectDamageCause(melee.attack,()=>G.projectiles.applyHit(a,enemy,melee.damage,r.id));
+      withSplatanaMatchAttack(melee.attack,()=>
+        withObjectDamageCause(melee.attack,()=>G.projectiles.applyHit(a,enemy,melee.damage,r.id)));
     // Existing device APIs retain HP authority, object multipliers and network
     // proposals. Their radius query is broad phase only; share the same shape
     // and per-attack ledger across all four collision frames.

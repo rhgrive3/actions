@@ -38,6 +38,7 @@ export async function rangeRealm({productionComposition=false} = {}) {
   const entry = new vm.SourceTextModule(`
     export { install } from './patches/splatoon3/runtime/install.mjs';
     export { RangeSession, REINFLATE_TIME, COMBO_GAP } from './patches/practice-range/runtime/session.mjs';
+    export { SparringBots, SPARRING_RESPAWN } from './patches/practice-range/runtime/sparring.mjs';
     export { TargetDummyCharacter } from './patches/practice-range/runtime/dummy.mjs';
     export * as ZONES from './patches/practice-range/stage/zones.mjs';
     export { LAYOUT } from './patches/practice-range/stage/layout.mjs';
@@ -47,6 +48,7 @@ export async function rangeRealm({productionComposition=false} = {}) {
     export { MAP_LAYOUTS } from './src/world/maps.js';
     export { MAPS, OFFLINE_MAPS, PLAYER, WEAPONS, SPECIALS } from './src/config.js';
     export { on, emit } from './src/core/ctx.js';
+    export { installMatchInsights } from './patches/splatoon3/runtime/match-insights.mjs';
     export { Match } from './src/game/match.js';
     export { Projectiles } from './src/game/weapons.js';
     export { STAGE_SURFACES, STAGE_SLOTS, FIRST_STAGE_SLOT, LAST_STAGE_SLOT } from './src/world/stages/surfaces.js';
