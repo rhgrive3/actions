@@ -636,8 +636,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     process.exit(2);
   }
   const catalog = loadCaterrrCatalog();
-  const stage = catalog.stages.find(s => s.id === stageId);
-  if (!stage) throw Error('Unknown stage id in caterrr catalog: ' + stageId);
+  const baseStage = catalog.stages.find(s => s.id === stageId);
+  if (!baseStage) throw Error('Unknown stage id in caterrr catalog: ' + stageId);
+  const defPath = path.join(HERE, '../definitions', `${stageId}.json`);
+  const def = fs.existsSync(defPath) ? JSON.parse(fs.readFileSync(defPath, 'utf8')) : null;
+  const stage = def?.sourceSemantics ? {...baseStage, sourceSemantics: def.sourceSemantics} : baseStage;
 
   const t0 = Date.now();
   const cacheDir = path.join(process.env.INKWAVE_PREBUILT_WORK || path.join(os.tmpdir(), 'inkwave-caterrr'), 'glb');

@@ -71,6 +71,7 @@ jobs:
           const keepNpc = process.env.INPUT_KEEP_NPC === 'true';
           const workDir = path.join(os.tmpdir(), 'inkwave-caterrr-run');
           const rows = [];
+          const failures = [];
 
           for (const id of requested) {
             fs.rmSync(workDir, {recursive: true, force: true});
@@ -83,30 +84,38 @@ jobs:
               ...(keepNpc ? ['--keep-npc'] : []),
             ];
             console.log(`\n=== Converting ${id} ===`);
-            const out = execFileSync(process.execPath, args, {
-              env: {...process.env, INKWAVE_PREBUILT_WORK: workDir},
-              encoding: 'utf8',
-              maxBuffer: 1 << 25,
-            });
-            console.log(out);
-            const jsonMatch = out.match(/\{[\s\S]*?\n\}/);
-            if (jsonMatch) rows.push(JSON.parse(jsonMatch[0]));
+            try {
+              const out = execFileSync(process.execPath, args, {
+                env: {...process.env, INKWAVE_PREBUILT_WORK: workDir},
+                encoding: 'utf8',
+                maxBuffer: 1 << 25,
+              });
+              console.log(out);
+              const jsonMatch = out.match(/\{[\s\S]*?\n\}/);
+              if (jsonMatch) rows.push(JSON.parse(jsonMatch[0]));
+            } catch (err) {
+              const msg = String(err.stderr || err.message || err).split('\n').filter(Boolean).slice(-6).join(' | ');
+              console.error(`FAILED ${id}: ${msg}`);
+              failures.push({id, error: msg});
+            }
             // Drop raw GLB immediately to keep runner disk usage low across 25 stages.
             fs.rmSync(workDir, {recursive: true, force: true});
           }
 
-          fs.writeFileSync('/tmp/caterrr-convert-summary.json', JSON.stringify(rows, null, 2));
+          fs.writeFileSync('/tmp/caterrr-convert-summary.json', JSON.stringify({passed: rows, failed: failures}, null, 2));
           if (process.env.GITHUB_STEP_SUMMARY) {
             const lines = [
-              '## caterrr GLB Conversion Summary',
+              `## caterrr GLB Conversion Summary (${rows.length}/${requested.length} passed)`,
               '',
               '| Stage | Source | Tris | Collision Tris | Paint Faces | Used Images | Skipped NPC | Demoted BG | Time |',
               '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
               ...rows.map(r => `| ${r.id} | ${r.caterrrSource} | ${r.geometry.triangles.toLocaleString()} | ${r.geometry.collisionTriangles.toLocaleString()} | ${r.geometry.paintFaces.toLocaleString()} | ${r.usedImages} | ${r.skippedNpcNodes} | ${r.demotedOversizedBg} | ${(r.elapsedMs / 1000).toFixed(1)}s |`),
               '',
+              ...(failures.length ? ['### Failed Stages', ...failures.map(f => `- **${f.id}**: \`${f.error}\``), ''] : []),
             ];
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n'));
           }
+          if (!rows.length) throw Error('All stages failed conversion');
           EOF
 
       - uses: actions/upload-artifact@v4
