@@ -24,7 +24,7 @@ function supportedDryTarget(paint) {
     m.blendSrcAlpha===THREE.ZeroFactor&&m.blendDstAlpha===THREE.OneFactor;
 }
 
-function allocate(paint) {
+function allocate(paint,fine) {
   const original=paint.dryMesh?.geometry;
   const p=original?.attributes?.position;
   const m=paint.dryMesh?.material;
@@ -36,7 +36,7 @@ function allocate(paint) {
      order.some((value,i)=>originalIndices[i]!==value))return null;
   for(let i=0;i<4;i++)if(p.getX(i)!==(i===1||i===2?1:-1)||p.getY(i)!==(i<2?-1:top)||p.getZ(i)!==0)return null;
   // Fine-mode cover (see paint-dry-region-grid.mjs): exact, with less fill.
-  const tracker=new PaintDryRegions(paint.size,top,{fine:true});
+  const tracker=new PaintDryRegions(paint.size,top,{fine});
   const capacity=tracker.maxRects??MAX_RECTS;
   const positions=new Float32Array(capacity*12);
   const indices=new Uint16Array(capacity*6);
@@ -78,13 +78,17 @@ function release(paint,retireOriginal=false){
   else if(retireOriginal&&paint.dryMesh?.geometry!==s.original)s.original.dispose();
   s.geometry.dispose();delete paint[KEY];
 }
-export function installPaintDryRegions(PaintSystem) {
+export function installPaintDryRegions(PaintSystem, env = globalThis) {
   const P=PaintSystem.prototype;
   if(Object.hasOwn(P,INSTALLED))return false;
+  // Keep production on the validated coarse tracker until the fine cover
+  // passes emitted RGBA8 parity. Resolve diagnostics once per installation.
+  const search=env.location?.search;
+  const fine=!!search&&new URLSearchParams(search).get('iwPaintDryFine')==='1';
   const init=P._initGPU,draw=P._drawQuads,clear=P.clear,dispose=P.dispose;
   if([init,draw,clear,dispose].some(fn=>typeof fn!=='function'))throw new TypeError('PaintSystem lifecycle required');
   P._initGPU=function(...args){
-    release(this);const result=init.apply(this,args);this[KEY]=allocate(this);return result;
+    release(this);const result=init.apply(this,args);this[KEY]=allocate(this,fine);return result;
   };
   P.clear=function(...args){
     const result=clear.apply(this,args);this[KEY]?.tracker.reset();return result;
@@ -105,7 +109,7 @@ export function installPaintDryRegions(PaintSystem) {
         this.rt.width!==s.tracker.size||this.rt.height!==s.tracker.size;
       const hadWet=s.tracker.live>0;
       release(this,targetChanged);
-      if(!targetChanged||!(s=allocate(this)))return draw.apply(this,args);
+      if(!targetChanged||!(s=allocate(this,fine)))return draw.apply(this,args);
       this[KEY]=s;
       if(hadWet){
         const t=s.tracker;

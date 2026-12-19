@@ -334,8 +334,13 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       game._frameCapAcc = game._frameCapElapsed = 0;
       game.fpsAcc += frameDt; game.fpsN++;
       if (game.fpsAcc > .5) { game.fps = Math.round(game.fpsN / game.fpsAcc); game.fpsAcc = game.fpsN = 0; }
-      // Dynamic resolution waits during a render-first trial (render-first-adapter.mjs).
-      if (!(game._iwRenderFirstAuto?.trial >= 0)) game._dynRes(frameDt);
+      // Blocked callbacks cannot measure render-first. End a trial before
+      // sampling dynamic resolution, even if this callback drains the whole queue.
+      const measuringRenderFirst = game.renderFirstTrialActive?.();
+      const hadPendingPresent = !!game._iwPendingPresent;
+      const debtBlocksRenderFirst = (measuringRenderFirst || hadPendingPresent) && r.simulation.willQueue(time, elapsed);
+      if (measuringRenderFirst && debtBlocksRenderFirst) game.cancelRenderFirstTrial?.();
+      if (!measuringRenderFirst || debtBlocksRenderFirst) game._dynRes(frameDt);
       const perfNow = env.performance && typeof env.performance.now === 'function' ? () => env.performance.now() : null;
       const trackWork = !!(perfNow && frameDt > 0 && frameDt <= 0.25 &&
         game.match?.state === 'playing' && !game.match.attract && !game.match.paused && !env.document?.hidden);
@@ -344,7 +349,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       // presentation, as in the classic order. A callback that drains debt
       // first presents the pending step (its updates, without a draw that this
       // callback's classic presentation replaces) and then stays classic.
-      const debt = !!game._iwPendingPresent && r.simulation.willQueue(time, elapsed);
+      const debt = hadPendingPresent && debtBlocksRenderFirst;
       probe?.beginPreFrame?.();
       let simulation;
       try {
@@ -359,7 +364,8 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       // the GPU, then simulates the next step while the GPU draws.
       // Debt still queued after this frame drains from timers before the next
       // callback, so this callback must not leave a presentation pending.
-      game._iwSplitCall = !debt && !r.simulation.pending && typeof game.renderFirstMode === 'function' &&
+      game._iwSplitCall = !debtBlocksRenderFirst && !r.simulation.pending && !simulation.presentationOnly &&
+        typeof game.renderFirstMode === 'function' &&
         !!game.renderFirstMode(frameDt, cap > 0 ? cap : 60);
       try { game._frame(frameDt); }
       finally { game._iwSplitCall = false; game._platformSimulationOptions = null; r.simulation.afterFrame(); }

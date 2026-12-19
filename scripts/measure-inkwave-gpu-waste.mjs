@@ -17,6 +17,7 @@ import http from 'node:http';
 import os from 'node:os';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {resolveGpuEvidenceAsset,resumeGpuEvidence} from './lib/inkwave-gpu-evidence.mjs';
 
 const option=(name,fallback)=>{const i=process.argv.indexOf(name);return i<0?fallback:process.argv[i+1];};
 const site=fs.realpathSync(option('--site','_site'));
@@ -38,15 +39,18 @@ const legacyIds=['tidewater','kelpline','halyard','cargo'];
 const stageArg=option('--stages','all');
 const stages=stageArg==='all'?[...legacyIds,'range',...nativeIds]:stageArg==='native'?nativeIds:stageArg==='legacy'?[...legacyIds,'range']:stageArg.split(',');
 fs.mkdirSync(out,{recursive:true});
+assert.match(build.contentHash||'',/^[a-f0-9]{64}$/,'missing build content hash');
+const resultFile=path.join(out,`${label}-${device}.json`);
+const redo=process.argv.includes('--redo'),screenshot=process.argv.includes('--screenshot');
+const conditions={contentHash:build.contentHash,device,frames,setupFrames,passProfileFrames,views,screenshot};
+const previousResult=resumeGpuEvidence(resultFile,conditions,redo);
 const browserTemp=path.resolve('.ci-scratch/gw');fs.mkdirSync(browserTemp,{recursive:true});
 for(const name of ['TMPDIR','TMP','TEMP'])process.env[name]=browserTemp;
 const {chromium}=await import('playwright');
 const mime={'.js':'text/javascript','.mjs':'text/javascript','.html':'text/html','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.woff2':'font/woff2','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml','.ktx2':'image/ktx2'};
 const server=http.createServer((req,res)=>{
   try{
-    const rel=decodeURIComponent(new URL(req.url,'http://local').pathname);
-    const file=path.resolve(site,'.'+(rel==='/'?'/index.html':rel));
-    if(!file.startsWith(site+'/')||!fs.statSync(file).isFile())throw Error('Missing');
+    const file=resolveGpuEvidenceAsset(site,req.url);
     res.writeHead(200,{'content-type':mime[path.extname(file)]||'application/octet-stream'});
     fs.createReadStream(file).pipe(res);
   }catch{res.writeHead(404);res.end();}
@@ -60,11 +64,9 @@ const profiles={
     userAgent:'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'},
 };
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/opt/pw-browsers/chromium',args:['--no-sandbox','--disable-dev-shm-usage','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
-const resultFile=path.join(out,`${label}-${device}.json`);
-const result=fs.existsSync(resultFile)?JSON.parse(fs.readFileSync(resultFile,'utf8')):{schema:1,label,device,contentHash:build.contentHash,revision:build.build.revision,
+const result=previousResult||{schema:1,label,device,contentHash:build.contentHash,revision:build.build.revision,conditions,
   environment:{cpu:os.cpus()[0]?.model,cores:os.cpus().length,node:process.version,browser:browser.version(),renderer:'SwiftShader (software)'},
   measurement:'SwiftShader software raster on CPU. drainMs/totalMs are measured software-GPU completion times on this machine, not physical device GPU time.',runs:{}};
-assert.equal(result.contentHash,build.contentHash,'result file belongs to another build');
 const save=()=>{fs.writeFileSync(resultFile+'.pending',JSON.stringify(result,null,1)+'\n');fs.renameSync(resultFile+'.pending',resultFile);};
 
 // Installed before any page script: WebGL counters and allocation tracking.
@@ -135,7 +137,7 @@ function instrument(){
 for(const stage of stages){
   for(const quality of qualities){
     const key=`${stage}|${quality}`;
-    if(result.runs[key]?.status==='passed'&&!process.argv.includes('--redo'))continue;
+    if(result.runs[key]?.status==='passed'&&!redo)continue;
     const run={stage,quality,device,status:'running',errors:[]};result.runs[key]=run;save();
     const context=await browser.newContext(profiles[device]);
     const page=await context.newPage();page.setDefaultTimeout(600000);
@@ -296,7 +298,7 @@ for(const stage of stages){
         (run.views??={})[view]=row;save();
         console.log(`${label} ${device} ${stage} ${quality} ${view}: draws=${row.counters.draws} hidden=${row.visibility.hiddenDraws}/${row.visibility.worldDraws} verts=${row.visibility.worldVerts}+${row.visibility.shadowVerts}s tris=${row.info.triangles} ro=${row.renderOnly.totalMedianMs.toFixed(1)}ms ff=${row.fullFrame.totalMedianMs.toFixed(1)}ms vram=${((row.vram.tex+row.vram.rb+row.vram.buf)/1048576).toFixed(1)}MiB`);
       }
-      if(process.argv.includes('--screenshot'))await page.screenshot({path:path.join(out,`${label}-${device}-${stage}-${quality}.png`)});
+      if(screenshot)await page.screenshot({path:path.join(out,`${label}-${device}-${stage}-${quality}.png`)});
       run.status=run.errors.length?'errors':'passed';
     }catch(error){run.status='failed';run.error=String(error.stack||error).slice(0,2000);console.log(`${label} ${device} ${stage} ${quality}: FAILED ${String(error.message).slice(0,300)}`);}
     finally{save();await context.close();}
