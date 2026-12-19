@@ -1370,6 +1370,11 @@ export function installHitchTracer(game, {
                   baseMs: a.base ? round(a.base * 1000) : null, coolS: a.cool > 0 ? round(a.cool) : 0 } : null,
               } };
             })() : {}),
+            // Early GPU submission (early-flush-adapter.mjs): on/off and flush count.
+            ...(game._iwEarlyFlushQuery !== undefined || typeof game.earlyFlush === 'boolean' ? { earlyFlush: {
+              on: typeof game.earlyFlush === 'boolean' ? game.earlyFlush : !!game._iwEarlyFlushQuery,
+              flushes: game._iwEarlyFlushes || 0,
+            } } : {}),
           };
         })() : undefined,
         glPeak: (glPeak.geo || glPeak.tex || glPeak.calls || glPeak.tris) ? { ...glPeak } : undefined,

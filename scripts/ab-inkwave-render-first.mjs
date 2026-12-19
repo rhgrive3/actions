@@ -42,6 +42,8 @@ const viewport = option('--viewport', '');
 // --b on: B blocks force render-first (game.renderFirst = true).
 // --b auto: B blocks explicitly select the experimental automatic policy
 // (game.renderFirst = 'auto'); A blocks and warmup are always classic.
+// --b flush: render-first stays off; B blocks set game.earlyFlush = true
+// (early-flush-adapter.mjs), A blocks false.
 const bMode = option('--b', 'on');
 if (/^\/(tmp|var\/tmp|dev\/shm)(\/|$)/.test(path.resolve(out))) throw new Error('evidence must not live in a temporary directory');
 fs.mkdirSync(out, { recursive: true });
@@ -152,7 +154,10 @@ async function runStage(stage) {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const order = [];
       for (let b = 0; b < blocks * 2; b++) {
-        mode = b % 2 === 1; g.renderFirst = mode ? (bMode === 'auto' ? 'auto' : true) : false; rec = null;
+        mode = b % 2 === 1; rec = null;
+        // --b flush: both blocks classic; B blocks add the early GPU submission.
+        if (bMode === 'flush') { g.renderFirst = false; g.earlyFlush = mode; }
+        else g.renderFirst = mode ? (bMode === 'auto' ? 'auto' : true) : false;
         waitSim.length = waitNext.length = 0;
         await sleep(500);
         lastSimCb = 0;

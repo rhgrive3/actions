@@ -341,6 +341,47 @@ SharedArrayBuffer には `crossOriginIsolated` が必要で、配信側で `Cros
 - 個別: `render-first.test.mjs` と `platform-render-first.test.mjs`。既定の従来方式、オフラインでの強制・自動実験、オンラインでの試行解除、通常フレームの処理順、負債時のフォールバックを検証した。
 - 実機（iPad Safari、Android Chrome）での A/B と表示遅延は未実施。
 
+## 6b. 遅延を増やさない改善の調査（追加）
+
+描画先行は入力から表示までが1フレーム遅れる仕組みのため、遅延を増やさない方法として次の3つを調べた。
+
+### 射撃時の CPU 処理（実測、CPU プロファイル）
+
+- **スクリプト:** `scripts/profile-inkwave-firing-cpu.mjs`。mincemeat、スロッシャー、高画質、160×93、前進・旋回を続けながら射撃あり／なしで15秒ずつ。DevTools の CPU プロファイラ（0.25 ms 間隔）と Chrome トレースを同時に取る。
+- **結果ファイル:** `.ci-scratch/firing-cpu/firing-cpu-mincemeat-slosher-*.json` / `.cpuprofile`。
+- **射撃による増加（ゲーム1秒あたり、射撃あり − なし）:**
+  - シミュレーション全体: 436 → 497 ms（+14%）。
+  - 塗りの tick 処理（所有権・flush）: +34 ms。うち `claimAncillaryCells` +17 ms。
+  - 弾の更新: +25 ms。ボム・スプリンクラー: 各 +15 ms 前後。
+- **レイ判定:** `ray` は全体の約5%（V8 がインライン展開した本体の時間を `_acquireStack` の行に付けるため、その行の自己時間がレイ判定本体の時間）。呼び出し元は Bot の坂の推定、飛沫の落下、スプリンクラー、足元の接地などに分散し、最大でも全体の1.4%。
+- **判断:** 1か所で大きく削れる処理は見つからなかった。過去の最適化で各処理には厳密性の制約（同じ演算順序、問い合わせ間のキャッシュ禁止など）が付いており、挙動の同一性を保って削れるのは各1〜3%程度と見込む（推定）。今回は実装していない。
+- 端末で射撃時に work が 27 → 95 ms に増えるのは、1 tick あたりの増加（この環境では +14%）より、フレームが遅くなるほど1フレームで進める tick が増える追いつきの連鎖による部分が大きいと考えられる（端末の tick/フレーム p95 は 12）。tick を減らすことはゲーム速度の低下になるため行わない。
+
+### このコンテナの計測上の注意（実測、Chrome トレース）
+
+- メインスレッド時間の約45%が `CommandBufferProxyImpl::WaitForGetOffset` だった。親は `ProxyMain::BeginMainFrame > Commit > LayerTreeHost::DoUpdateLayers > GLES2::ReadPixels`。
+- ヘッドレス Chromium がソフトウェア合成で動き、毎フレーム WebGL 画面を同期で読み戻しているためである。`--enable-gpu-compositing` などのフラグでは解消しなかった。
+- 実機の GPU 合成ではこの読み戻しは起きない。このため、このコンテナでのフレーム時間の A/B（描画先行・早出しを含む）は GPU 待ちの影響を実機と違う形で含む。描画先行の fps 改善の一部も、この読み戻しの前に GPU 処理を進められたことによる可能性がある。
+
+### GPU への早出し（`patches/local-quality/early-flush-adapter.mjs`、既定オフ）
+
+- 世界の描画を出した直後、HUD・メニュー更新の前に `gl.flush()` を呼ぶ。同じコールバックの中なので、表示は遅れず、画像・GL 命令の順序・シミュレーションは変わらない。
+- `?iwEarlyFlush=1` / `game.earlyFlush = true` で有効化。デバッグ出力の `pacing.earlyFlush`（`on`、`flushes`）で確認できる。
+- **A/B（実測、`--b flush`、160×93・low、交互8ブロック×3秒。`.ci-scratch/early-flush/ab-user-160x93-low-flush.json`）:**
+
+| ステージ | 間隔 平均 | fps | JS 遅延近似 平均 |
+|---|---|---|---|
+| 練習場 | 66.7 → 61.1 ms | +9.1% | 81.4 → 83.2 ms |
+| tidewater | 121.8 → 120.1 ms | +1.3% | 150.2 → 137.0 ms |
+| mincemeat | 201.8 → 228.4 ms | −11.7% | 225.8 → 268.1 ms |
+
+- 同時に練習場の同一性検証が動いていたことと、上の読み戻しのため、この環境では効果を判別できない（ばらつきの範囲）。端末での A/B が必要で、既定はオフのまま。
+
+### ポストプロセスの統合
+
+- 色補正と出力は既に1パスに統合済み（`grade-output-fusion.mjs`）。残る FXAA は周囲の画素を参照するため、統合するには各参照点で色補正をやり直す必要があり、タイル型 GPU で得になるかが不確か。今回は変更していない。
+- ネイティブステージの GPU 時間の大半は、表示メッシュとインク表示の二重の陰影処理（`reports/inkwave-gpu-waste-2026-12-18.md`）。削るにはインクを表示メッシュのシェーダへ統合する構造変更が要る。
+
 ## 7. 未確認・残存課題
 
 - 描画先行の端末効果（iPad Safari、Android Chrome）と実入力から物理画面までの遅延。デバッグ出力の `pacing.renderFirst` は前者の診断用で、後者は測定できない。
