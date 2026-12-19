@@ -4,6 +4,8 @@ import { resetPlatformInput } from './platform-input.mjs';
 import { releaseHiddenRankedHost } from './platform-ranked-handoff.mjs';
 import { createPlatformSimulationDebt } from './platform-simulation-debt.mjs';
 import { disposePausedWorldFrame } from './idle-resources.mjs';
+import { withSeparatedPresentationRandomInvoke } from '../splatoon3/runtime/clock.mjs';
+import { terminalRecoveryRequired } from '../splatoon3/runtime/recovery-gate.mjs';
 const INSTALLED = Symbol.for('inkwave.platform.game.v1');
 
 export function rebasePlatformGame(game) {
@@ -332,20 +334,35 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       game._frameCapAcc = game._frameCapElapsed = 0;
       game.fpsAcc += frameDt; game.fpsN++;
       if (game.fpsAcc > .5) { game.fps = Math.round(game.fpsN / game.fpsAcc); game.fpsAcc = game.fpsN = 0; }
-      game._dynRes(frameDt);
+      // Dynamic resolution waits during a render-first trial (render-first-adapter.mjs).
+      if (!(game._iwRenderFirstAuto?.trial >= 0)) game._dynRes(frameDt);
       const perfNow = env.performance && typeof env.performance.now === 'function' ? () => env.performance.now() : null;
       const trackWork = !!(perfNow && frameDt > 0 && frameDt <= 0.25 &&
         game.match?.state === 'playing' && !game.match.attract && !game.match.paused && !env.document?.hidden);
       const frameStart = (probe || trackWork) && perfNow ? perfNow() : 0;
+      // Render-first: queued simulation-debt ticks must run after the pending
+      // presentation, as in the classic order. A callback that drains debt
+      // first presents the pending step (its updates, without a draw that this
+      // callback's classic presentation replaces) and then stays classic.
+      const debt = !!game._iwPendingPresent && r.simulation.willQueue(time, elapsed);
       probe?.beginPreFrame?.();
       let simulation;
-      try { simulation = r.simulation.beforeFrame(dt, elapsed, time); }
-      finally { probe?.endPreFrame?.(); }
+      try {
+        if (debt && !terminalRecoveryRequired(game)) withSeparatedPresentationRandomInvoke(game._iwDrainPending, game, false);
+        simulation = r.simulation.beforeFrame(dt, elapsed, time);
+      } finally { probe?.endPreFrame?.(); }
       // A debt limit can close this session and synchronously replace Match.
       if (!ownsPlatformRuntime(game, r)) { probe?.abortPreFrame?.(); return; }
       game._platformSimulationOptions = simulation;
+      // Render-first (render-first-adapter.mjs): in split mode _frame first
+      // presents the step the previous callback simulated and flushes it to
+      // the GPU, then simulates the next step while the GPU draws.
+      // Debt still queued after this frame drains from timers before the next
+      // callback, so this callback must not leave a presentation pending.
+      game._iwSplitCall = !debt && !r.simulation.pending && typeof game.renderFirstMode === 'function' &&
+        !!game.renderFirstMode(frameDt, cap > 0 ? cap : 60);
       try { game._frame(frameDt); }
-      finally { game._platformSimulationOptions = null; r.simulation.afterFrame(); }
+      finally { game._iwSplitCall = false; game._platformSimulationOptions = null; r.simulation.afterFrame(); }
       const frameEnd = (probe || trackWork) && perfNow ? perfNow() : 0;
       if (trackWork) {
         game._iwWorkAcc = (game._iwWorkAcc || 0) + Math.max(0, frameEnd - frameStart) / 1000;

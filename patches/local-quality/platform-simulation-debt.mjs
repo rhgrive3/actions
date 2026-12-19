@@ -195,6 +195,11 @@ export function createPlatformSimulationDebt(game, G, env, runtime) {
       enqueue(delta,null,dt);drain();schedule();return presentation;
     },
     afterFrame(){bind(Number.isFinite(at)?at:now());if(queue.length)schedule();},
+    // Render-first (platform-game.mjs) must not leave a presentation pending
+    // while queued debt ticks run: would beforeFrame(time) queue or drain?
+    // Over-reporting only costs one classic callback.
+    willQueue(time,elapsed){if(queue.length)return true;const delta=Number.isFinite(time)&&Number.isFinite(at)?Math.max(0,(time-at)/1000):elapsed;return !(delta<=GAP);},
+    get pending(){return queue.length;},
     reset,
     releaseMatch(match){if(saved?.match===match)reset(true);},
     dispose(){reset(true);},
