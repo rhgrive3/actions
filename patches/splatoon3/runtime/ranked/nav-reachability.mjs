@@ -812,11 +812,9 @@ function isConnectedRaisedLedge(level, x, z, refY, actor) {
   const lipX = ux * WATER_LEDGE_LIP_PROBE, lipZ = uz * WATER_LEDGE_LIP_PROBE;
   const lower = level.groundHeight(sx - lipX, sz - lipZ, p.y + 0.6);
   if (!Number.isFinite(lower) || Math.abs(lower - footing) > 0.35) return false;
-  {
-    // Grounded or airborne, compare the strip from the body to the lower lip,
-    // not only the lip at the far wall: a water channel between the bank and
-    // a raised wall is no ledge. A <=0.24 m sampling span is narrower than
-    // the body radius.
+  if (!actor.grounded) {
+    // Compare the strip from the body to the lower lip, not only the lip at
+    // the far wall. A <=0.24 m sampling span is narrower than the body radius.
     const span = Math.hypot(sx - p.x, sz - p.z) - WATER_LEDGE_LIP_PROBE;
     const steps = Math.ceil(span / WATER_LEDGE_FOOTING_STEP);
     for (let i = 1; i < steps; i++) {

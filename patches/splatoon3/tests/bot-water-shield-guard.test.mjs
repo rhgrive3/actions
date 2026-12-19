@@ -73,6 +73,8 @@ function nativeWaterFixture() {
     extraExports: [
       "export { NativeLevel, NativePhysics } from './patches/native-stages/runtime/engine.mjs';",
       "export { TriangleWorld } from './patches/native-stages/runtime/triangle-world.mjs';",
+      "export { BotBrain } from './inkwave-public/src/game/bots.js';",
+      "export { installRankedBots } from './patches/splatoon3/runtime/ranked/bots.mjs';",
       "export { guardWaterEdgeVelocity, isLedgeJumpSafe } from './patches/splatoon3/runtime/ranked/nav-reachability.mjs';",
     ].join('\n'),
   });
@@ -92,16 +94,22 @@ function nativeWaterEdge(f, kind, height = 1.1, bank = null) {
     if (kind !== 'water') triangles.push(...deck(kind === 'ledge' ? 0 : 0.03, 8, height));
     if (kind === 'ledge') triangles.push(...quad([0,-2,-20], [0,-2,20], [0,height,20], [0,height,-20]));
   }
+  const mirror = bank?.mirror === true;
+  if (mirror) for (const tri of triangles) {
+    tri[0] = -tri[0]; tri[3] = -tri[3]; tri[6] = -tri[6];
+    tri.splice(3, 6, ...tri.slice(6), ...tri.slice(3, 6)); // keep the walkable normals upward
+  }
   const normals = triangles.flatMap(t => new THREE.Triangle(V(...t.slice(0,3)), V(...t.slice(3,6)), V(...t.slice(6,9))).getNormal(V()).toArray());
   const world = new TriangleWorld({
     triangles: Float64Array.from(triangles.flat()), normals: Float64Array.from(normals),
-    nodes: Float64Array.from([-20, -2, -20, 8, height, 20, -1, triangles.length]),
+    nodes: Float64Array.from([mirror ? -8 : -20, -2, -20, mirror ? 20 : 8, height, 20, -1, triangles.length]),
     order: Uint32Array.from(triangles.map((_, i) => i)), flags: new Uint32Array(triangles.length).fill(3),
     objectIds: new Uint32Array(triangles.length),
   });
   return Object.assign(Object.create(NativeLevel.prototype), {
     native: true, triangleWorld: world,
     _probe: V(), _groundHit: { point: V(), normal: V() }, _groundOptions: { minNormalY: 0.68 },
+    _supportOptions: { minNormalY: 0.68, anyHit: true, minHitY: -Infinity },
     staticBlockCount: 1, blocks: [{}], faces: [{ origin: V(), u: V(1,0,0), v: V(0,0,1) }],
     data: { triangleFace: new Int32Array(triangles.length) },
     blockForTriangle: () => 0,
@@ -236,16 +244,60 @@ test('rising over a lower bank does not make a separate raised wall a connected 
   assert.equal(a.intent.squid, false);
 });
 
-test('a grounded squid does not treat a raised wall across a water channel as a ledge', async () => {
-  const f = await nativeWaterFixture(), { THREE, PLAYER } = f;
-  // Near bank ends at x=0, water to x=0.59, then a -0.2 m lip and a 1.1 m wall at 0.7.
-  const level = nativeWaterEdge(f, 'bank', 1.1, { wall: 0.7, lipY: -0.2, lipWidth: 0.11 });
-  const a = { grounded: true, form: 'squid', pos: new THREE.Vector3(-0.12, 0, 0),
-    vel: new THREE.Vector3(4, 0, 0), intent: { squid: true, jump: false } };
-  const move = new THREE.Vector3(1, 0, 0);
-  assert.equal(level.groundHeight(0.3, 0, 0.6), -Infinity);
-  assert.equal(f.guardWaterEdgeVelocity(a, move, level, PLAYER.fallDeathY), true);
-  assert.equal(a.intent.squid, false);
+test('grounded squid remain on the near bank through the native edge guard at 4 and 7 m/s', async () => {
+  const f = await nativeWaterFixture(), { G, THREE, PLAYER } = f;
+  G.paint = { sample: () => 1, splat: () => 0 };
+  G.rig = { gameCam: { position: new THREE.Vector3(300, 300, 300) } };
+  G.match = { mode: 'turf', ranked: null, playing: () => true, canRespawn: () => false };
+  for (const mirror of [false, true]) {
+    const sign = mirror ? -1 : 1;
+    // Near bank x<=0, then water to x=0.59, then a lower toe and raised wall.
+    const level = nativeWaterEdge(f, 'bank', 1.1, { wall: 0.7, lipY: -0.2, lipWidth: 0.11, mirror });
+    assert.equal(level.groundHeight(0.3 * sign, 0, 0.6), -Infinity);
+    level.spawnPads = [new THREE.Vector3(-2 * sign, 0, -15), new THREE.Vector3(-2 * sign, 0, 15)];
+    level.spawnBarrier = 0;
+    G.level = level;
+    G.physics = new f.NativePhysics(level);
+    class TowardBankBot extends f.BotBrain {
+      update() {
+        const a = this.a;
+        this.t = G.time;
+        a.intent.squid = true;
+        a.intent.move.set(sign, 0, 0);
+        if (a.grounded) this._edgeGuard(a, a.intent.move);
+      }
+    }
+    const dispose = f.installRankedBots({ G, BotBrain: TowardBankBot, PLAYER });
+    try {
+      for (const speed of [4, 7]) {
+        G.time = 0;
+        G.actors = [];
+        const a = f.make('shooter');
+        delete a._integrate;
+        delete a._spawnBarrier;
+        a.pos.set(-0.12 * sign, 0, 0);
+        a.vel.set(speed * sign, 0, 0);
+        a.groundN.set(0, 1, 0);
+        a.form = 'squid';
+        const brain = new TowardBankBot(a);
+        let cause = null, airborne = 0;
+        const splat = a.splat;
+        a.splat = function (attacker, how) { cause ??= how; return splat.call(this, attacker, how); };
+        for (let i = 0; i < 120 && a.alive && !cause; ++i) {
+          G.time += 1 / 60;
+          brain.update(1 / 60); // production Turf wrapper follows the native desired input guard
+          a.update(1 / 60);
+          if (!a.grounded) airborne++;
+        }
+        const context = speed + 'm/s, mirror=' + mirror;
+        assert.equal(cause, null, context + ': water brake must not cause a water death');
+        assert.equal(a.alive, true, context);
+        assert.equal(airborne, 0, context + ': stays supported on the near bank');
+      }
+    } finally {
+      dispose();
+    }
+  }
 });
 
 test('a squid descending near a remote lower lip does not slide into the sea', async () => {
