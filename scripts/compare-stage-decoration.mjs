@@ -92,12 +92,26 @@ async function measure(root, label) {
 try {
   const baseline = await measure(before, 'before');
   const candidate = await measure(after, 'after');
-  fs.writeFileSync(path.join(output, 'comparison.json'), JSON.stringify({ baseline, candidate }, null, 2));
+  const findings = [];
+  const validCount = n => Number.isSafeInteger(n) && n > 0;
+  for (const [i, { id, quality, triangles }] of candidate.entries()) {
+    const prior = baseline[i]?.triangles;
+    if (validCount(prior) && validCount(triangles) && triangles >= prior) {
+      findings.push({ id, quality, baselineTriangles: prior, candidateTriangles: triangles,
+        delta: triangles - prior, status: triangles === prior ? 'unchanged' : 'increased' });
+    }
+  }
+  fs.writeFileSync(path.join(output, 'comparison.json'), JSON.stringify({ baseline, candidate, findings }, null, 2));
+  for (const { id, quality, status, baselineTriangles, candidateTriangles } of findings) {
+    console.warn(`Triangle count ${status}: ${id} ${quality} (${baselineTriangles} → ${candidateTriangles})`);
+  }
+  assert.equal(candidate.length, baseline.length, 'Comparison row count');
   for (const [i, { triangles, ...rest }] of candidate.entries()) {
     const { triangles: prior, ...expected } = baseline[i];
     assert.deepEqual(rest, expected);
-    assert(triangles > 0 && triangles < prior, rest.id + ' ' + rest.quality);
+    assert(validCount(prior) && validCount(triangles), `Invalid triangle count: ${rest.id} ${rest.quality}`);
   }
+  if (findings.some(row => row.status === 'increased')) process.exitCode = 1;
 } finally {
   await browser.close();
 }

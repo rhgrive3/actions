@@ -47,4 +47,4 @@ CHROMIUM_PATH=/usr/bin/chromium node scripts/compare-stage-decoration.mjs "$BASE
 INKWAVE_AIRPORT_BASE="$BASE_AIRPORT" node --test patches/native-stages/tests/{airport-static,eeltail-experiments}.test.mjs
 ```
 
-比較スクリプトは装飾単体の数値を comparison.json に、固定視点を PNG に保存する。対戦および Airport の視点確認は別途実施した。既存の `scripts/check-inkwave-selected-prop-packs.mjs` は基準・変更後ともに `halyard world parity` で失敗。旧参照データにある未使用 UV が現行の一部の材質では省かれている。診断用にこの差を除くと全ステージの形状・当たり判定・アニメーションの比較を通過し、その後に公開カタログの比較で停止した。既存の判定条件は変更していない。
+比較スクリプトは装飾単体の数値を comparison.json に、固定視点を PNG に保存する。三角形数が同じか増えた条件はすべて `findings` に記録する。同数だけなら成功、増加が1件でもあれば全件の出力後に終了コード1となる。当たり判定などの一致条件は従来どおり必須。対戦および Airport の視点確認は別途実施した。既存の `scripts/check-inkwave-selected-prop-packs.mjs` は基準・変更後ともに `halyard world parity` で失敗。旧参照データにある未使用 UV が現行の一部の材質では省かれている。診断用にこの差を除くと全ステージの形状・当たり判定・アニメーションの比較を通過し、その後に公開カタログの比較で停止した。既存の判定条件は変更していない。
