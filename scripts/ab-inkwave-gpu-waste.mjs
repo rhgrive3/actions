@@ -42,6 +42,21 @@ const hide = option('--hide', '').split(',').filter(Boolean);
 // unlit material with the same blending, depth, polygon-offset and stencil state.
 // The difference to the original isolates what their own shading costs.
 const flat = option('--flat', '').split(',').filter(Boolean);
+// --fs file.mjs: the module exports `targets` (object names) and `transform`
+// (fragmentShader, THREE) => fragmentShader. The "after" variant compiles the
+// targets' materials with the transformed fragment shader, "before" with the
+// original; use with --disable none to compare one candidate shader change.
+// --dump-fs: also write the resolved fragment shaders of both variants.
+const fsFile = option('--fs', '');
+const fsMod = fsFile ? await import(path.resolve(fsFile)) : null;
+const fsSpec = fsMod ? { targets: fsMod.targets, transform: fsMod.transform.toString() } : null;
+const dumpFs = argv.includes('--dump-fs');
+// --ripples N: before timing a view, fill the paint ripple table with N live
+// ripples around the actors (seeded, ages 0.2-1.0 s, long life so the frozen
+// frame keeps them). Live matches keep up to 24; the frozen setup has none.
+const ripples = Number(option('--ripples', '0'));
+// --scene-list: also write the visible meshes (name, material, program key, triangles) per view.
+const sceneList = argv.includes('--scene-list');
 if (/^\/(tmp|var\/tmp|dev\/shm)(\/|$)/.test(path.resolve(out))) throw new Error('evidence must not live in a temporary directory');
 fs.mkdirSync(out, { recursive: true });
 const NATIVE = ['airport', 'barnacle', 'bluefin', 'brinewater', 'crableg', 'eeltail', 'flounder', 'hagglefish', 'hammerhead', 'humpback', 'inkblot', 'mako', 'manta', 'mincemeat', 'museum', 'robo', 'scorch', 'shipshape', 'sturgeon', 'umami', 'undertow', 'urchin', 'wahoo'];
@@ -61,7 +76,7 @@ const { contentHash } = JSON.parse(fs.readFileSync(path.join(root, 'inkwave-buil
 if (!/^[a-f0-9]{64}$/.test(contentHash || '')) throw new Error('Missing build content hash');
 const file = path.join(out, `${label}-${device}-${quality}.json`);
 const redo = argv.includes('--redo');
-const conditions = { contentHash, device, quality, disable, iterations, renders, setupFrames, views, png, hide, flat };
+const conditions = { contentHash, device, quality, disable, iterations, renders, setupFrames, views, png, hide, flat, fs: fsSpec, ripples };
 const report = resumeGpuEvidence(file, conditions, redo) ||
   { site: root, device, quality, disable, iterations, renders, setupFrames, conditions, results: {} };
 const server = http.createServer((req, res) => {
@@ -87,7 +102,7 @@ try {
   for (const stage of stages) {
     if (report.results[stage] && !redo) continue;
     for (let attempt = 1; attempt <= 2; attempt++) {
-      const context = await browser.newContext(profiles[device]);
+      const context = await browser.newContext({ ...profiles[device], ...(fsSpec ? { bypassCSP: true } : {}) }); // --fs evaluates the transform in the page
       const page = await context.newPage(); page.setDefaultTimeout(1800000);
       const errors = [];
       page.on('pageerror', (e) => errors.push(String(e.message).slice(0, 300)));
@@ -134,12 +149,38 @@ try {
             const n = await page.evaluate(() => { __G.game.R.render(); return performance.getEntriesByType('resource').length; });
             if (n === last && i >= 3) break; last = n; await page.waitForTimeout(500);
           }
-          const row = await page.evaluate(async ({ disable, iterations, renders, png, hide, flat }) => {
-            const THREE = flat.length ? await import('three') : null;
+          const row = await page.evaluate(async ({ disable, iterations, renders, png, hide, flat, fsSpec, dumpFs, ripples, sceneList }) => {
+            const THREE = flat.length || fsSpec ? await import('three') : null;
+            const fsT = fsSpec ? (0, eval)('(' + fsSpec.transform + ')') : null;
+            if (fsSpec) {
+              const seen = new Set();
+              __G.scene.traverse((o) => {
+                if (!fsSpec.targets.includes(o.name)) return;
+                for (const m of Array.isArray(o.material) ? o.material : o.material ? [o.material] : []) {
+                  if (seen.has(m) || m._gwFs) continue; seen.add(m); m._gwFs = true;
+                  const ob = m.onBeforeCompile, ck = m.customProgramCacheKey;
+                  m.onBeforeCompile = function (sh, r) { ob?.call(this, sh, r); if (window.gwFsOn) sh.fragmentShader = fsT(sh.fragmentShader, THREE); };
+                  m.customProgramCacheKey = function () { return (ck ? ck.call(this) : '') + (window.gwFsOn ? '-gwfs' : ''); };
+                }
+              });
+              window.gwFsCount = seen.size;
+            }
             const G = __G, g = G.game, r = G.renderer, gl = r.getContext();
             const base = location.pathname;
+            if (ripples > 0 && G.paint?.rip && G.paint?.ripP) {
+              const P = G.paint, actors = (G.actors || []).filter((a) => a.pos);
+              let s = 97531; const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+              P.rip.fill(0); P.ripP.fill(0);
+              for (let i = 0; i < Math.min(ripples, P.rip.length / 4); i++) {
+                const a = actors[i % Math.max(1, actors.length)], o = i * 4;
+                P.rip[o] = (a?.pos.x ?? 0) + (rnd() - 0.5) * 8; P.rip[o + 1] = a?.pos.y ?? 0; P.rip[o + 2] = (a?.pos.z ?? 0) + (rnd() - 0.5) * 8;
+                P.rip[o + 3] = (P.clock || 0) - (0.2 + 0.8 * rnd());
+                P.ripP[o] = 0.006; P.ripP[o + 1] = 0.15; P.ripP[o + 2] = 1.3; P.ripP[o + 3] = 1000;
+              }
+            }
             const mode = (off) => {
-              history.replaceState(null, '', base + (off ? '?iwGpuWasteDisable=' + disable : ''));
+              history.replaceState(null, '', base + (off && disable !== 'none' ? '?iwGpuWasteDisable=' + disable : ''));
+              window.gwFsOn = !!fsSpec && !off;
               G.scene.traverse((o) => { const m = o.material; for (const x of Array.isArray(m) ? m : m ? [m] : []) x.needsUpdate = true; });
               window.dispatchEvent(new Event('iw-gpu-waste-switch'));
               if (flat.length) G.scene.traverse((o) => {
@@ -176,14 +217,42 @@ try {
                 { const ar = r.info.autoReset; r.info.autoReset = false; r.info.reset(); render(); sync(); stats[off ? 'before' : 'after'] = info(); r.info.autoReset = ar; } // one whole frame, all passes
               }
             }
-            mode(true); render(); sync(); const A = capture();
-            mode(false); render(); sync(); const B = capture();
+            const meshes = [];
+            if (sceneList) {
+              const progKey = (m) => { try { return (m.customProgramCacheKey?.() || '').slice(0, 60); } catch { return ''; } };
+              G.scene.traverseVisible((o) => {
+                if (!o.isMesh && !o.isInstancedMesh && !o.isPoints && !o.isLine) return;
+                const geo = o.geometry, idx = geo?.index, pos = geo?.attributes?.position;
+                const tris = Math.round(((idx ? idx.count : pos?.count || 0) / 3) * (o.isInstancedMesh ? o.count : 1));
+                for (const m of Array.isArray(o.material) ? o.material : [o.material]) meshes.push({ name: o.name || o.parent?.name || '', type: m?.type, key: progKey(m), tris, transparent: !!m?.transparent, side: m?.side });
+              });
+            }
+            const fsSources = {};
+            const grabFs = (tag) => {
+              if (!dumpFs) return;
+              for (const p of r.info.programs || []) {
+                if (fsSpec && !/native-ink|inkwave-level/.test(p.cacheKey || '')) continue;
+                const sh = gl.getAttachedShaders(p.program) || [];
+                for (const x of sh) if (gl.getShaderParameter(x, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER) fsSources[tag + ':' + p.name + ':' + (p.cacheKey || '').slice(-60)] = gl.getShaderSource(x);
+              }
+            };
+            mode(true); render(); sync(); grabFs('before'); const A = capture();
+            mode(false); render(); sync(); grabFs('after'); const B = capture();
             let differing = 0, max = 0; const hist = {};
             for (let i = 0; i < A.length; i += 4) { let m = 0; for (let c = 0; c < 3; c++) m = Math.max(m, Math.abs(A[i + c] - B[i + c])); if (m) { differing++; hist[m] = (hist[m] || 0) + 1; if (m > max) max = m; } }
             const med = (a) => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
             const b64 = (p) => { let t = ''; for (let i = 0; i < p.length; i += 0x8000) t += String.fromCharCode.apply(null, p.subarray(i, i + 0x8000)); return btoa(t); };
-            return { times, median: { before: med(times.before), after: med(times.after) }, stats, pixels: { total: A.length / 4, differing, max, hist }, images: png && differing ? { w: gl.drawingBufferWidth, h: gl.drawingBufferHeight, before: b64(A), after: b64(B) } : null };
-          }, { disable, iterations, renders, png, hide, flat });
+            const ripActive = []; G.scene.traverse((o) => { const u = o.material?.userData?.uniforms?.uRipActiveCount; if (u && o.visible) ripActive.push([o.name, u.value]); });
+            return { ripActive: ripples > 0 ? ripActive : undefined, meshes: sceneList ? meshes : undefined, fsMaterials: window.gwFsCount ?? null, fsSources: dumpFs ? fsSources : undefined, times, median: { before: med(times.before), after: med(times.after) }, stats, pixels: { total: A.length / 4, differing, max, hist }, images: png && differing ? { w: gl.drawingBufferWidth, h: gl.drawingBufferHeight, before: b64(A), after: b64(B) } : null };
+          }, { disable, iterations, renders, png, hide, flat, fsSpec, dumpFs, ripples, sceneList });
+          if (row.meshes) {
+            fs.writeFileSync(path.join(out, `${label}-${stage}-${view}-${device}-${quality}-meshes.json`), JSON.stringify(row.meshes, null, 1));
+            delete row.meshes;
+          }
+          if (row.fsSources) {
+            fs.writeFileSync(path.join(out, `${label}-${stage}-${view}-${device}-${quality}-fs.json`), JSON.stringify(row.fsSources, null, 1));
+            delete row.fsSources;
+          }
           if (row.images) {
             const { w, h } = row.images, A = Buffer.from(row.images.before, 'base64'), B = Buffer.from(row.images.after, 'base64'), D = Buffer.alloc(A.length);
             for (let k = 0; k < A.length; k += 4) { const m = Math.max(Math.abs(A[k] - B[k]), Math.abs(A[k + 1] - B[k + 1]), Math.abs(A[k + 2] - B[k + 2])); D[k] = m ? 255 : A[k] >> 2; D[k + 1] = m ? Math.min(255, m * 8) : A[k + 1] >> 2; D[k + 2] = A[k + 2] >> 2; D[k + 3] = 255; }

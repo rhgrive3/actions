@@ -96,6 +96,7 @@ export const BUILD_ONLY_PATCH_MODULES = new Set([
   'patches/local-quality/gpu-waste-20261218-adapter.mjs',
   'patches/local-quality/render-first-adapter.mjs',
   'patches/local-quality/early-flush-adapter.mjs',
+  'patches/local-quality/ink-shading-lite-adapter.mjs',
   'patches/local-quality/ink-volume-adapter.mjs',
   // Source decoding/shape construction belong to the offline bake, not gameplay.
   'patches/local-quality/ink-volume/vtf.mjs',

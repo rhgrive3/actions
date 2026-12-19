@@ -36,6 +36,7 @@ import { adaptNonWasmWaste } from '../patches/local-quality/nonwasm-waste-adapte
 import { adaptGpuWaste20261218 } from '../patches/local-quality/gpu-waste-20261218-adapter.mjs';
 import { adaptRenderFirst } from '../patches/local-quality/render-first-adapter.mjs';
 import { adaptEarlyFlush } from '../patches/local-quality/early-flush-adapter.mjs';
+import { adaptInkShadingLite } from '../patches/local-quality/ink-shading-lite-adapter.mjs';
 import { adaptTouchMenuContextStability } from '../patches/local-quality/touch-menu-context-stability-adapter.mjs';
 import { adaptTabletTouchResponsiveness } from '../patches/local-quality/tablet-touch-responsiveness-adapter.mjs';
 import { adaptBrushRapidFireUi } from '../patches/local-quality/brush-rapid-fire-ui-adapter.mjs';
@@ -290,6 +291,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.renderFirst !== false) code = adaptRenderFirst(rel, code, replaceOnce);
   // Early GPU submission experiment (opt-in): anchors are the final main.js text.
   if (options.earlyFlush !== false) code = adaptEarlyFlush(rel, code, replaceOnce);
+  if (options.inkShadingLite !== false) code = adaptInkShadingLite(rel, code, replaceOnce);
   return code;
 }
 

@@ -3,6 +3,7 @@ import { prepareNativeZFightingPlanSteps } from './native-zfighting.mjs';
 import {consumeNativeWork,consumeNativeWorkAsync} from './native-work.mjs';
 import { createLevelMaterial } from '../../../src/world/levelMaterial.js';
 import { enableNativePaintDetail } from './native-paint-detail.mjs';
+import { inkShadingLiteKey } from '../../local-quality/ink-shading-lite.mjs';
 
 export function specializeNativeSourceAmbient(shader,roughSpecular=false,facingCones=false){
  const height=shader.envMapCubeUVHeight;
@@ -486,7 +487,7 @@ export function nativeInkMaterial(paint, murals, texlib){
  };
  mat.defaultAttributeValues={...mat.defaultAttributeValues,color:[1,1,1],lightUv:[-1,-1]};
  mat.userData.nativeLightingReuse=reuseLighting;
- mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(detail?'-detail':'')+(reuseLighting?'-reuse-lighting':'')+(detail?.vertexPageMask?'-page-mask':'');return mat;
+ mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(detail?'-detail':'')+(reuseLighting?'-reuse-lighting':'')+(detail?.vertexPageMask?'-page-mask':'')+inkShadingLiteKey();return mat;
 }
 
 export function nativeInkGeometry(level,paint){return consumeNativeWork(nativeInkGeometrySteps(level,paint));}

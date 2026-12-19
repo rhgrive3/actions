@@ -1,3 +1,4 @@
+import { rippleReach2 } from './ink-shading-lite.mjs';
 // Presentation-only stable prefix. PaintSystem's circular table/replacement
 // policy stays authoritative and untouched. Evaluate visibility afresh for
 // every draw, including ripples created between reflection/main passes.
@@ -54,6 +55,8 @@ export function updateRippleUniforms(U,P,capacity,camera=U.uRipActiveCount?.came
  const packed=!!count&&count.packed!==false;
  if(!A||!B){if(packed)count.value=0;return;}
  const ra=U.uRip.value,rb=U.uRipP.value,shaderClock=Math.fround(clock);
+ // Squared reach per packed row for the shader's early exit (ink-shading-lite.mjs).
+ const reach=U.uRipR?.value instanceof Float32Array&&U.uRipR.value.length>=capacity?U.uRipR.value:null;
  const cull=packed&&!rippleCullOff&&!!camera&&cameraPlanes(camera);
  let n=0;
  for(let i=0;i<capacity;i++){
@@ -68,7 +71,8 @@ export function updateRippleUniforms(U,P,capacity,camera=U.uRipActiveCount?.came
    if(outsideClipVolume(A[o],A[o+1],A[o+2],Math.sqrt(maxD*maxD+0.32)*1.02+0.1))continue;
   }
   ra[n].set(A[o],A[o+1],A[o+2],A[o+3]);
-  rb[n].set(B[o],B[o+1],B[o+2],B[o+3]);n++;
+  rb[n].set(B[o],B[o+1],B[o+2],B[o+3]);
+  if(reach)reach[n]=rippleReach2(clock,A[o+3],B[o+1],B[o+2],B[o+3]);n++;
  }
  if(count)count.value=n;
 }
