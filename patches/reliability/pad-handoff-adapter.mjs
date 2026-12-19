@@ -32,16 +32,19 @@ export function adaptPadHandoff(rel, code) {
       });
     }
     if (!pad) { this._padTakeoverBlocked.clear(); this._padTakeoverAxes = false; }
-    if (this._padTakeoverAxes && platformPadSticksNeutral(pad.axes)) this._padTakeoverAxes = false;
+    if (this._padTakeoverAxes) this._padTakeoverAxes = releaseCenteredPadAxes(this._padTakeoverAxes, pad.axes);
     this.pad = pad;`, 'pad direct handoff');
     code = replaceOnce(code, '      const was = this.padPrev[i] || false;',
       '      if (!b.pressed) this._padTakeoverBlocked.delete(i);\n      const was = this._padTakeoverBlocked.has(i) || this.padPrev[i] || false;', 'pad takeover release');
-    code = replaceOnce(code, '    const ax = pad.axes;', '    if (this._padTakeoverAxes) return;\n    const ax = pad.axes;', 'pad takeover axis ownership');
+    code = replaceOnce(code,
+      "    if (!touchContact && (Math.abs(ax[0]) > 0.3 || Math.abs(ax[1]) > 0.3 || Math.abs(ax[2]) > 0.3 || Math.abs(ax[3]) > 0.3)) this.lastDevice = 'pad';",
+      "    if (!touchContact && padHasStickActivity(ax, this._padTakeoverAxes, this._platformPadAxes)) this.lastDevice = 'pad';",
+      'pad takeover axis ownership');
     code = replaceOnce(code, '  padButton(i) { ', '  padButton(i) { if (this._padTakeoverBlocked.has(i)) return false; ', 'pad takeover buttons');
     code = replaceOnce(code, '  padValue(i) { ', '  padValue(i) { if (this._padTakeoverBlocked.has(i)) return 0; ', 'pad takeover values');
-    code = replaceOnce(code, '  padAxis(i) {', '  padAxis(i) {\n    if (this._padTakeoverAxes) return 0;', 'pad takeover axes');
-    code = replaceOnce(code, '    out.x = 0; out.y = 0; out.mag = 0;', '    out.x = 0; out.y = 0; out.mag = 0;\n    if (this._padTakeoverAxes) return out;', 'pad takeover sticks');
-    code = "import { platformPadSticksNeutral } from '../../patches/local-quality/platform-input.mjs';\n" + code;
+    code = replaceOnce(code, '  padAxis(i) {', '  padAxis(i) {\n    if (this._padTakeoverAxes && padAxisIsBlocked(this._padTakeoverAxes, i)) return 0;', 'pad takeover axes');
+    code = replaceOnce(code, '    out.x = 0; out.y = 0; out.mag = 0;', '    out.x = 0; out.y = 0; out.mag = 0;\n    if (this._padTakeoverAxes && (padAxisIsBlocked(this._padTakeoverAxes, ix) || padAxisIsBlocked(this._padTakeoverAxes, iy))) return out;', 'pad takeover sticks');
+    code = "import { releaseCenteredPadAxes, padAxisIsBlocked, padHasStickActivity } from '../../patches/local-quality/platform-input.mjs';\n" + code;
   } else if (rel === 'src/game/player.js') {
     code = replaceOnce(code, '    const it = a.intent;', `    const it = a.intent;
     if (this._padInputEpoch !== (inp._padEpoch || 0)) {
