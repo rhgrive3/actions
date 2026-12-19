@@ -245,7 +245,7 @@ function planningBody(source) {
  for(const [start,end] of edits.reverse())source=source.slice(0,start)+source.slice(end);
  return source;
 }
-const loadRankedPlanning = source => new Function('firstThreeFinite','OWNED_RANKED_BLOCKED',planningBody(source)+'\nreturn {rainmakerBarrierApproach,towerApproachPath,clamThrowAim};')(firstThreeFinite,OWNED_RANKED_BLOCKED);
+const loadRankedPlanning = source => new Function('firstThreeFinite','OWNED_RANKED_BLOCKED',planningBody(source)+'\nreturn {rainmakerBarrierApproach,towerApproachPath,clamThrowAim,pending: typeof BARRIER_APPROACH_PENDING === "symbol" ? BARRIER_APPROACH_PENDING : undefined};')(firstThreeFinite,OWNED_RANKED_BLOCKED);
 const planning=[loadRankedPlanning(old('patches/splatoon3/runtime/ranked/bots.mjs')),loadRankedPlanning(current('patches/splatoon3/runtime/ranked/bots.mjs'))];
 test('stable approach heap preserves selected shield node and exact attempted A* order', () => {
  const r=random(491);
@@ -255,7 +255,13 @@ test('stable approach heap preserves selected shield node and exact attempted A*
   for(let i=20;i<30;i++){nodes[i].x=nodes[19].x;nodes[i].z=nodes[19].z;}
   const traces=[[],[]],results=planning.map((p,lane)=>{
    const nav={nodes,validIds:nodes.map(n=>n.id),nearest:()=>0,path(_s,id){traces[lane].push(id);return scene%7!==0&&id%5>0?[0,id]:null;}};
-   return p.rainmakerBarrierApproach({a:{team:0,pos:new THREE.Vector3(-3,0,-4),weapon:{range:12}}},{x:0,y:0,z:0},null,{blocked:()=>false},{nav});
+   const brain={a:{team:0,pos:new THREE.Vector3(-3,0,-4),weapon:{range:12}}};
+   const frame={blocked:()=>false}, G={nav}, goal={x:0,y:0,z:0};
+   for(let step=0;step<=nodes.length;step++){
+    const result=p.rainmakerBarrierApproach(brain,goal,null,frame,G);
+    if(result!==p.pending)return result;
+   }
+   assert.fail('firing-position selection did not finish');
   });
   assert.deepEqual(results[1],results[0]);assert.deepEqual(traces[1],traces[0]);
  }

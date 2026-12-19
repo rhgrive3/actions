@@ -199,6 +199,32 @@ test('local-hair/mount.mjs: far decimation for hair & face, frustumCulled=true, 
     // Switch back to :game (tier 1)
     ch1.setLod('game');
     assert.equal(triCount(hairMesh1.geometry), nearHairTris, 'hair geometry should restore on return to :game');
+    // Also retire inactive tiers, while keeping custom brows shared.
+    ch1._updateLod(0);
+    const retainedBrows = ch1.meshes.hair.geometry;
+    let browDisposals = 0;
+    retainedBrows.addEventListener('dispose', () => ++browDisposals);
+    const staleDisposals = new Map();
+    const watchBody = meshes => {
+      for (const part of ['skin', 'cloth']) {
+        const g = meshes[part].geometry;
+        assert.equal(staleDisposals.has(g), false, 'each mounted fit is a distinct clone');
+        staleDisposals.set(g, 0);
+        g.addEventListener('dispose', () => staleDisposals.set(g, staleDisposals.get(g) + 1));
+      }
+    };
+    watchBody(ch1.lodSets[2].meshes);
+    for (let i = 0; i < 16; i++) {
+      watchBody(ch1.meshes);
+      G.settings.quality = i % 2 === 0 ? 'high' : 'medium';
+      ch1._updateLod(0);
+      assert.ok([...staleDisposals.values()].every(n => n === 1), 'retired fit disposed promptly');
+      assert.equal(staleDisposals.has(ch1.meshes.skin.geometry), false, 'live mesh does not use a disposed clone');
+      assert.equal(ch1.meshes.hair.geometry, retainedBrows);
+      assert.equal(browDisposals, 0, 'shared fitted brows survive the rebuild');
+      assert.equal(ch1.meshes.eyes.visible, false, 'mounted eyes remain the only visible eye draw');
+    }
+    assert.equal(staleDisposals.size, 34);
 
     const m3Face = m3.group.getObjectByName('INKWAVE face and mouth exterior (batched)');
     ch1.setLod('far');
@@ -224,6 +250,8 @@ test('local-hair/mount.mjs: far decimation for hair & face, frustumCulled=true, 
     const faceLayer2 = m2.group.getObjectByName('INKWAVE face and mouth exterior (batched)');
     const sharedFaceTex = faceLayer2.material.map;
     m1.unmount();
+    assert.ok([...staleDisposals.values()].every(n => n === 1), 'unmount does not dispose the obsolete clones twice');
+    assert.equal(browDisposals, 1, 'unmount releases fitted brows once');
     assert.equal(disposedTextures.has(sharedFaceTex), false, 'unmounting one actor must NOT dispose shared cached textures');
 
     assert.equal(disposedTextures.has(hair000), false, 'live same-slot sibling retains its hair');

@@ -188,3 +188,54 @@ test('a stall during the pre-GO opening is dropped instead of leaving the online
     }finally{x.close();}
   }
 });
+
+test('real platform owner reports raw foreground gaps and keeps bounded frame dt and yielded debt distinct', async () => {
+  const x=setup();
+  const update=G.projectiles.update;
+  G.projectiles.update=function(dt){x.setTime(x.env.performance.now()+12);return update.call(this,dt);};
+  const {createFrameTimingProbe}=await import('../range-frame-profiler.mjs');
+  const rendered=[],dyn=[];
+  const frame=x.game._frame;
+  x.game._frame=function(dt){rendered.push(dt);return frame.call(this,dt);};
+  x.game._dynRes=dt=>dyn.push(dt);
+  const probe=createFrameTimingProbe({game:x.game,env:x.env,now:()=>x.env.performance.now()});
+  x.game._rangeFrameProbe=probe;
+  try {
+    assert.ok(await probe.ready);
+    x.frame(900);
+    assert.equal(x.summary().ticks,15);
+    x.drain();
+    assert.equal(x.summary().ticks,54);
+    assert.deepEqual(rendered,[.25],'the presentation/gameplay boundary stays bounded');
+    assert.deepEqual(dyn,[.9],'dynamic resolution sees observed foreground time');
+    assert.equal(x.game.fps,1,'the long observed interval is not clamped out of FPS');
+    const compact=JSON.parse(probe.report());
+    assert.equal(compact.latest.rafGapMs,900);
+    assert.equal(compact.latest.work,180,'only the synchronous slice belongs to frame work');
+    assert.deepEqual(compact.simulationDebt.recent.map(({startMs,workMs})=>[startMs,workMs]),
+      [[900,180],[1080,180],[1260,180],[1440,108]]);
+    assert.deepEqual(compact.simulationDebt.recent.map(({source,ticks})=>[source,ticks]),
+      [['frame',15],['timer',15],['timer',15],['timer',9]]);
+    assert.equal(compact.simulationDebt.recent[0].beforeSeconds,.9);
+    assert.equal(compact.simulationDebt.recent.at(-1).afterSeconds,0);
+    assert.equal(x.game._platformSimulationOptions,null);
+    x.env.document.hidden=true;x.env.document.dispatchEvent(new Event('visibilitychange'));
+    x.setTime(10000);
+    x.env.document.hidden=false;x.env.document.dispatchEvent(new Event('visibilitychange'));
+    x.frame(10000);
+    assert.equal(dyn.at(-1),0,'resume never claims hidden wall time as a foreground sample');
+    assert.equal(x.summary().ticks,54);
+  } finally {probe.dispose();x.close();}
+});
+
+test('a throwing debt observer cannot stop owed ticks from being rescheduled', () => {
+  const x=setup(); let observed=0;
+  x.game._rangeFrameProbe={callback(){},record(){},recordDebtSlice(){observed++;throw Error('probe');}};
+  try {
+    x.frame(900);
+    assert.equal(x.summary().ticks,15);
+    x.drain();
+    assert.equal(x.summary().ticks,54);
+    assert.equal(observed,4);
+  } finally {x.close();}
+});

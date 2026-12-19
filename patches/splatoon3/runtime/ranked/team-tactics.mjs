@@ -153,7 +153,7 @@ function buildNavCache(nav) {
       if (!c || !nodes.length) return null;
       // 0.5m quantized key prevents cache thrashing on moving objectives (Tower/Rainmaker).
       const qx = Math.round(c.x * 2), qy = Math.round(c.y * 2), qz = Math.round(c.z * 2);
-      const baseKey = `${qx}:${qy}:${qz}:${Math.round(minR * 2)}:${Math.round(maxR * 2)}`;
+      const baseKey = `${qx}:${qy}:${qz}:${minR}:${maxR}`;
       let candidates = this._hgRankedCache.get(baseKey);
       if (!candidates) {
         const cx = qx * 0.5, cy = qy * 0.5, cz = qz * 0.5;
@@ -184,9 +184,10 @@ function buildNavCache(nav) {
       for (let pass = 0; pass < passes; pass++) {
         for (let i = 0; i < candidates.length; i++) {
           const n = candidates[i].n;
-          if (hasBack && pass === 0) {
+          if (hasBack) {
             const dot = (n.x - c.x) * preferBackAxis[0] + (n.z - c.z) * preferBackAxis[2];
-            if (dot > 3.0) continue;
+            // A rejected rear candidate cannot win the forward fallback.
+            if ((dot > 3.0) !== (pass === 1)) continue;
           }
           if (isExcluded(n.x, n.z, excludePosList, 12.25)) continue;
           if (canCheckLos) {

@@ -26,7 +26,7 @@ import { applyRankedCoverDefense } from './cover-defense.mjs';
 import { applyRankedNavMovementPaint, clearRankedTransitLatches, ownInkJustAhead } from './nav-movement-paint.mjs';
 import { swimSpeedMultiplier } from '../swim-stealth.mjs';
 import { getWallClimbIndex, findWallClimbCandidate, updateRankedWallClimb, resetRankedWallClimbState } from './nav-wall-climb.mjs';
-import { getNavTopologyCache, consumeAstarBudget, towerApproachPathFast, computeTowerBoardMove, computeTowerPoleOrbit, computeTowerPoleCoverMove, computeAnchorEvadeMove, isDropEdgeProgressSafe, guardWaterEdgeVelocity, isDualiesWeapon, isLedgeJumpSafe } from './nav-reachability.mjs';
+import { getNavTopologyCache, consumeAstarBudget, remainingAstarBudget, towerApproachPathFast, computeTowerBoardMove, computeTowerPoleOrbit, computeTowerPoleCoverMove, computeAnchorEvadeMove, isDropEdgeProgressSafe, guardWaterEdgeVelocity, isDualiesWeapon, isLedgeJumpSafe } from './nav-reachability.mjs';
 const _navBoardScratch = { x: 0, y: 0, z: 0 };
 const _contestFarSide = { x: 0, y: 0, z: 0 };
 const DEFAULT_NAV_FLAGS = Object.freeze({ routes: true, paint: true, climb: true, reachability: true });
@@ -436,63 +436,126 @@ function siftApproach(heap, index) {
   heap[index] = value;
 }
 
-function rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOff = null, safeMin = 0) {
-  const nav = G?.nav, actor = brain.a;
-  if (!nav?.nodes?.length || typeof nav.nearest !== 'function' || typeof nav.path !== 'function') return null;
-  const center = point(shieldAim) || objective;
-  const target = [center.x, center.y + 1, center.z];
-  const rawFamily = typeof botRawWeaponFamily === 'function' ? botRawWeaponFamily(actor.weapon, actor.weapon?.behaviorKind || actor.weapon?.kind || 'shooter') : (actor.weapon?.behaviorKind || actor.weapon?.kind || 'shooter');
-  const rawRange = rawFamily === 'charger' && Number.isFinite(actor.weapon?.rangeMax)
-    ? actor.weapon.rangeMax * 0.9
-    : Number.isFinite(actor.weapon?.range)
-      ? actor.weapon.range
-      : rawFamily === 'roller' ? 6 : 12;
-  const range = Math.max(5, rawRange);
-  const maxApproachR = range * 0.82;
-  const start = nav.nearest(actor.pos, 1.2);
-  if (start < 0) return null;
+const BARRIER_APPROACH_PENDING = Symbol('barrier approach pending');
+const BARRIER_APPROACH_RAY_LIMIT = 32;
+const BARRIER_APPROACH_PATH_LIMIT = 2;
 
-  const candidates = [];
-  const lazyBlocked = typeof frame?.blocked === 'function' && frame[OWNED_RANKED_BLOCKED] === frame.blocked;
-  const standOffDist = standOff ? Math.min(horizontalDistance(standOff, center) - 0.5, range * 0.78) : 1.9;
-  const minDistance = Math.max(safeMin, Math.max(1.9, standOffDist));
-  if (minDistance > maxApproachR) return null;
-  for (const id of nav.validIds || []) {
-    const node = nav.nodes[id];
-    const centerDx=node.x-center.x, centerDz=node.z-center.z;
-    if((Math.abs(centerDx)>maxApproachR || Math.abs(centerDz)>maxApproachR) && Number.isFinite(centerDx) && Number.isFinite(centerDz))continue;
-    const distance = Math.hypot(centerDx,centerDz);
-    // Keep a little room for projectile spread while staying inside this
-    // weapon's actual reach. A point on the live nav graph avoids steering
-    // through the raised center slab to a geometrically convenient point.
-    if (distance < minDistance || distance > maxApproachR) continue;
-    const pitch = Math.atan2(center.y + 1 - (node.y + 1.1), distance);
-    // Source-guided shooter rounds are unreliable at steep downward angles;
-    // prefer a reachable level firing lane when the stage offers one.
-    if (Math.abs(pitch) > 0.55) continue;
-    if (!lazyBlocked && typeof frame?.blocked === 'function') {
-      try {
-        if (frame.blocked([node.x, node.y + 1.1, node.z], target) === true) continue;
-      } catch { continue; }
+// The directed NavGraph blocks entry into the opponent spawn. A cheap small
+// component probe eliminates disconnected candidates without rejecting legal
+// one-way drops. If it would turn into a graph-wide walk, abandon the probe.
+function smallBarrierReachableSet(nav, start, team) {
+  if (typeof nav.withPathMemo !== 'function' || typeof nav._pathUncached !== 'function') return null;
+  const seen = new Set([start]), queue = [start];
+  for (let i = 0; i < queue.length; i++) {
+    for (const edge of nav.nodes[queue[i]].nb) {
+      const n = nav.nodes[edge.to];
+      if ((n.zone >= 0 && n.zone !== team) || seen.has(edge.to)) continue;
+      if (seen.size === 128) return null;
+      seen.add(edge.to);
+      queue.push(edge.to);
     }
-    const travel = Math.hypot(node.x - actor.pos.x, node.z - actor.pos.z);
-    // Favor a close, exposed firing position inside native weapon reach. A
-    // shorter real projectile path reduces spread and flight error; route cost
-    // still breaks ties between equally close reachable positions.
-    const score = travel * 0.35 + (standOff ? horizontalDistance(node,standOff)*5 : distance*5) + Math.abs(node.y - actor.pos.y) * 5;
+  }
+  return seen;
+}
+
+function barrierCandidates(search, standOff, frame, target) {
+  // Custom collision callbacks can be stateful. Preserve their existing
+  // eagerly evaluated order; engine-owned terrain rays are safe to defer.
+  const eagerBlocked = typeof frame?.blocked === 'function' && frame[OWNED_RANKED_BLOCKED] !== frame.blocked;
+  const { nav, center, origin, range, safeMin, reachable } = search;
+  const maxR = range * 0.82;
+  const standOffDist = standOff ? Math.min(horizontalDistance(standOff, center) - 0.5, range * 0.78) : 1.9;
+  const minR = Math.max(safeMin, Math.max(1.9, standOffDist));
+  const candidates = [];
+  if (minR > maxR) return candidates;
+  for (const id of nav.validIds || []) {
+    if (reachable && !reachable.has(id)) continue;
+    const node = nav.nodes[id];
+    const dx = node.x - center.x, dz = node.z - center.z;
+    if (Math.abs(dx) > maxR || Math.abs(dz) > maxR) continue;
+    const distance = Math.hypot(dx, dz);
+    if (distance < minR || distance > maxR) continue;
+    if (Math.abs(Math.atan2(center.y + 1 - (node.y + 1.1), distance)) > 0.55) continue;
+    if (eagerBlocked) {
+      try { if (frame.blocked([node.x, node.y + 1.1, node.z], target) === true) continue; }
+      catch { continue; }
+    }
+    const travel = Math.hypot(node.x - origin.x, node.z - origin.z);
+    const score = travel * 0.35 + (standOff ? horizontalDistance(node, standOff) : distance) * 5
+      + Math.abs(node.y - origin.y) * 5;
     candidates.push({ node, score, order: candidates.length });
   }
   for (let i = (candidates.length >>> 1) - 1; i >= 0; i--) siftApproach(candidates, i);
-  while (candidates.length) {
-    const { node } = candidates[0], last = candidates.pop();
-    if (candidates.length) { candidates[0] = last; siftApproach(candidates, 0); }
-    if (lazyBlocked) {
-      try { if (frame.blocked([node.x,node.y+1.1,node.z],target) === true) continue; }
-      catch { continue; }
-    }
-    if (!nav.path(start, node.id, actor.team)) continue;
-    return { x: node.x, y: node.y, z: node.z, node: node.id };
+  return candidates;
+}
+
+function rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOff = null, safeMin = 0) {
+  const center = point(shieldAim) || objective;
+  const nav = G?.nav, actor = brain.a;
+  const start = typeof nav?.nearest === 'function' ? nav.nearest(actor.pos, 1.2) : -1;
+  if (!nav?.nodes?.[start] || typeof nav.path !== 'function') {
+    brain._rankedBarrierApproachSearch = null;
+    return null;
   }
+  const rawFamily = typeof botRawWeaponFamily === 'function' ? botRawWeaponFamily(actor.weapon, actor.weapon?.behaviorKind || actor.weapon?.kind || 'shooter') : (actor.weapon?.behaviorKind || actor.weapon?.kind || 'shooter');
+  const rawRange = rawFamily === 'charger' && Number.isFinite(actor.weapon?.rangeMax)
+    ? actor.weapon.rangeMax * 0.9 : Number.isFinite(actor.weapon?.range)
+      ? actor.weapon.range : rawFamily === 'roller' ? 6 : 12;
+  const range = Math.max(5, rawRange);
+  let search = brain._rankedBarrierApproachSearch;
+  if (!search || search.nav !== nav || search.start !== start || search.team !== actor.team || search.range !== range
+      || search.safeMin !== safeMin || horizontalDistance(search.center, center) > 0.8 || search.center.y !== center.y
+      || Boolean(search.standOff) !== Boolean(standOff) || (standOff && horizontalDistance(search.standOff, standOff) > 0.8)) {
+    search = { nav, start, team: actor.team, origin: point(actor.pos), center, standOff,
+      range, safeMin, loose: !standOff, candidates: null, failed: new Set(), reachable: null };
+    brain._rankedBarrierApproachSearch = search;
+  }
+  const target = [center.x, center.y + 1, center.z];
+  const lazyBlocked = typeof frame?.blocked === 'function' && frame[OWNED_RANKED_BLOCKED] === frame.blocked;
+  const budgetGated = navTacticsFlags(G).reachability && Number.isFinite(G?.time);
+  // Keep room for an emergency retreat in the very same update. Normal
+  // approach attempts also share the ranked global/per-team A* budget.
+  const pathLimit = safeMin > 0 ? 1 : BARRIER_APPROACH_PATH_LIMIT;
+  let rays = 0, paths = 0;
+  while (true) {
+    const candidates = search.candidates ?? (search.candidates = barrierCandidates(search, search.loose ? null : search.standOff, frame, target));
+    if (!candidates.length) {
+      // The tactical ring is a preference; only enter the loose tier after
+      // exhausting it, never when admission merely deferred our next query.
+      if (search.loose) break;
+      search.loose = true;
+      search.candidates = null;
+      continue;
+    }
+    const { node } = candidates[0];
+    if (!search.failed.has(node.id) && (!search.reachable || search.reachable.has(node.id))) {
+      if (rays >= BARRIER_APPROACH_RAY_LIMIT || paths >= pathLimit) return BARRIER_APPROACH_PENDING;
+      let blocked = false;
+      if (lazyBlocked) {
+        rays++;
+        try { blocked = frame.blocked([node.x, node.y + 1.1, node.z], target) === true; }
+        catch { blocked = true; }
+      }
+      if (!blocked) {
+        // Do not consume the final shared slot before a possible emergency
+        // escape (unless this bot already has one).
+        if (budgetGated && ((safeMin > 0 && !brain._rankedBarrierRetreat && !search.retreatExhausted && remainingAstarBudget(G) <= 1)
+            || !consumeAstarBudget(G, 1, actor.team))) return BARRIER_APPROACH_PENDING;
+        paths++;
+        if (nav.path(start, node.id, actor.team)) {
+          brain._rankedBarrierApproachSearch = null;
+          return { x: node.x, y: node.y, z: node.z, node: node.id };
+        }
+        // Canonical NavGraph is immutable and uses a deterministic A* limit.
+        // Avoid repeating the same failed pair in the looser tier.
+        if (!search.failed.size) search.reachable = smallBarrierReachableSet(nav, start, actor.team);
+        search.failed.add(node.id);
+      }
+    }
+    const last = candidates.pop();
+    if (candidates.length) { candidates[0] = last; siftApproach(candidates, 0); }
+  }
+  brain._rankedBarrierApproachSearch = null;
   return null;
 }
 
@@ -626,20 +689,27 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
         barrierSearchSkip = Number.isInteger(failStart) && failStart >= 0 && failStart === brain._rankedBarrierFailStart;
       }
     }
-    if (!barrierSearchSkip && (standOffChanged || brain._rankedBarrierSafeMin !== safeMin || !brain._rankedBarrierCenter || horizontalDistance(brain._rankedBarrierCenter, objective) > 0.8 || (urgentRetreat && !brain._rankedBarrierApproach && !brain._rankedBarrierRetreat))) {
+    const barrierGoalChanged = standOffChanged || brain._rankedBarrierSafeMin !== safeMin || !brain._rankedBarrierCenter
+      || horizontalDistance(brain._rankedBarrierCenter, objective) > 0.8
+      || brain._rankedBarrierCenter.y !== objective.y;
+    if (barrierGoalChanged) {
+      brain._rankedBarrierApproachSearch = null;
+      brain._rankedBarrierRetreatSearch = null;
+      brain._rankedBarrierRetreat = null;
+    }
+    if (barrierGoalChanged || (!barrierSearchSkip && (brain._rankedBarrierApproachSearch || (urgentRetreat && !brain._rankedBarrierApproach && !brain._rankedBarrierRetreat)))) {
       brain._rankedBarrierCenter = { ...objective };
       const shieldAim = point(goal.aim) || objective;
       brain._rankedBarrierStandOff = standOff;
       brain._rankedBarrierSafeMin = safeMin;
-      brain._rankedBarrierApproach = rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOff, safeMin);
-      // Tactical spacing is a preference, not permission to bypass the native
-      // line-of-sight, weapon-range and reachability checks.
-      if (!brain._rankedBarrierApproach && standOff) {
-        brain._rankedBarrierApproach = rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, null, safeMin);
-      }
-      brain._rankedBarrierRetreat = null;
+      const approach = rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOff, safeMin);
+      const approachPending = approach === BARRIER_APPROACH_PENDING;
+      brain._rankedBarrierApproach = approachPending ? null : approach;
       let budgetBlocked = false;
-      if (!brain._rankedBarrierApproach && urgentRetreat) {
+      // Don't postpone a safe escape merely because firing-position work was
+      // deferred. Keep a valid escape target while the firing search resumes.
+      if (!brain._rankedBarrierApproach && urgentRetreat && !brain._rankedBarrierRetreat
+          && !brain._rankedBarrierApproachSearch?.retreatExhausted) {
         // No legal firing position: cache nearest reachable node outside blast radius (bounded top-8 A*).
         const nav = G?.nav;
         const start = nav?.nearest?.(a.pos, 1.2);
@@ -668,18 +738,24 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
           // be retried after the existing failure TTL.
           const budgetGated = navTacticsFlags(G).reachability && Number.isFinite(G?.time);
           while (pending.next < pending.top.length) {
+            const candidate = pending.top[pending.next];
+            if (brain._rankedBarrierApproachSearch?.failed.has(candidate.id)) { pending.next++; continue; }
             if (budgetGated && consumeAstarBudget(G, 1) === false) { budgetBlocked = true; break; }
-            const candidate = pending.top[pending.next++];
+            pending.next++;
             if (nav.path(start, candidate.id, a.team)) {
               brain._rankedBarrierRetreat = point(nav.nodes[candidate.id]);
               if (brain._rankedBarrierRetreat) break;
             }
           }
-          if (!budgetBlocked) brain._rankedBarrierRetreatSearch = null;
+          if (!budgetBlocked) {
+            brain._rankedBarrierRetreatSearch = null;
+            if (brain._rankedBarrierApproachSearch && !brain._rankedBarrierRetreat)
+              brain._rankedBarrierApproachSearch.retreatExhausted = true;
+          }
         } else {
           brain._rankedBarrierRetreatSearch = null;
         }
-      } else if (!brain._rankedBarrierApproach && !urgentRetreat) {
+      } else if (!brain._rankedBarrierApproach && !urgentRetreat && !approachPending) {
         // If the nav graph has no valid firing node, only use a short radial
         // fallback when native collision confirms that its shot ray is clear.
         const dx = a.pos.x - objective.x, dz = a.pos.z - objective.z;
@@ -695,8 +771,11 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
         }
         if (clear) brain._rankedBarrierApproach = radial;
       }
-      if (!urgentRetreat || brain._rankedBarrierApproach) brain._rankedBarrierRetreatSearch = null;
-      if (urgentRetreat && !brain._rankedBarrierApproach && !brain._rankedBarrierRetreat && !budgetBlocked) {
+      if (!urgentRetreat || brain._rankedBarrierApproach) {
+        brain._rankedBarrierRetreatSearch = null;
+        brain._rankedBarrierRetreat = null;
+      }
+      if (urgentRetreat && !brain._rankedBarrierApproach && !brain._rankedBarrierRetreat && !budgetBlocked && !approachPending) {
         brain._rankedBarrierFailTtl = 0.5;
         const failStart = G?.nav?.nearest?.(a.pos, 1.2);
         brain._rankedBarrierFailStart = Number.isInteger(failStart) ? failStart : -1;
@@ -707,12 +786,13 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     if (urgentRetreat && !brain._rankedBarrierApproach) {
       target = brain._rankedBarrierRetreat || point(a.pos);
       action = 'defend';
-    } else target = brain._rankedBarrierApproach || objective;
+    } else target = brain._rankedBarrierApproach || (brain._rankedBarrierApproachSearch ? point(a.pos) : objective);
     const shieldAim = point(goal.aim) || objective;
     aimGoal = { ...goal, aim: { x: shieldAim.x, y: shieldAim.y + 1, z: shieldAim.z } };
   } else {
     brain._rankedBarrierCenter = null;
     brain._rankedBarrierApproach = null;
+    brain._rankedBarrierApproachSearch = null;
     brain._rankedBarrierRetreat = null;
     brain._rankedBarrierRetreatSearch = null;
     brain._rankedBarrierFailTtl = 0;
@@ -1604,6 +1684,8 @@ export function installRankedBots(api = {}) {
       if(this._nativeTowerBoarding)this._nativeTowerBoarding=null;
       this._rankedBarrierCenter = null;
       this._rankedBarrierApproach = null;
+      this._rankedBarrierApproachSearch = null;
+      this._rankedBarrierRetreat = null;
       this._rankedBarrierRetreatSearch = null;
       this._rankedBarrierFailTtl = 0;
       this._rankedBarrierFailStart = -1;

@@ -10,6 +10,7 @@ const f = await fixture({
     export { map3ArtColliders } from './inkwave-public/src/world/stages/map3-art.js';
     export { LAYOUT as BLOCKOUT_SCORCH } from './patches/splatoon3/stage/scorch-layout.mjs';
     export { createRankedStage, RankedWorld } from './patches/splatoon3/runtime/ranked/world.mjs';
+    export { ZonesRule } from './patches/splatoon3/runtime/ranked/zones.mjs';
   `,
 });
 
@@ -517,4 +518,63 @@ test('tower outer grate lets squids and skipGrates shots pass through while carr
   }
   paint.dispose?.();
   f.G.paint = null;
+});
+
+test('native zone capture excludes duplicate judge cells without changing grid ownership or the floor band',()=>{
+  const {Vector3}=f.THREE;
+  const face=(grid,y=0)=>({turf:true,grid,nu:2,nv:2,cu:.5,cv:.5,
+    origin:new Vector3(0,y,0),n:new Vector3(0,1,0),u:new Vector3(1,0,0),v:new Vector3(0,0,1)});
+  const stage={zones:[{center:[.5,0,.5],size:[1,1],heightTolerance:.3}]};
+  const grid=new Uint8Array([1,1,1,2, 2,2,2,2, 2,2,2,2]);
+  const paint={grid,paintFaces:[face(0),face(4),face(8,3)],version:1,
+    dead:new Uint8Array([0,0,0,1, 0,0,0,0, 0,0,0,0])};
+  const world=Object.assign(Object.create(f.RankedWorld.prototype),{THREE:f.THREE,stage,paint});
+  world._buildZoneIndex();
+  assert.deepEqual([...world.zoneCoverage()[0]],[3/7,4/7],'ordinary map without judge mask is unchanged');
+  paint.turfIgnore=new Uint8Array([0,0,0,0, 1,1,1,1, 0,0,0,0]);
+  const old=grid.slice();
+  world._buildZoneIndex();
+  assert.deepEqual([...world.zoneCoverage()[0]],[1,0]);
+  const rule=new f.ZonesRule({winner:null},stage);
+  rule.update(0,{zoneCoverage:world.zoneCoverage()});
+  assert.equal(rule.state.zones[0].team,0);
+  assert.deepEqual(grid,old,'ignored cells retain their paint ownership');
+});
+
+test('tower atlas fallback returns the first largest square with exact chart clipping', () => {
+  const find = (size, rectangles) => {
+    const result = f.RankedWorld.prototype._findFreePaintSquare(size, rectangles.map(atlas => ({ atlas })));
+    return result && { ...result };
+  };
+  assert.deepEqual(find(7, [{ x: 2, y: 0, w: 3, h: 7 }]), { x: 0, y: 0, size: 2 }, 'ties prefer first row, then leftmost column');
+  assert.deepEqual(find(5, [{ x: 0, y: 0, w: 5, h: 5 }]), null);
+  assert.deepEqual(find(5, []), { x: 0, y: 0, size: 5 });
+  const brute = (n, rectangles) => {
+    for (let side = n; side > 0; side--) {
+      for (let y = 0; y + side <= n; y++) {
+        for (let x = 0; x + side <= n; x++) {
+          if (!rectangles.some(r => x < Math.ceil(r.x + r.w) && y < Math.ceil(r.y + r.h)
+            && x + side > Math.floor(r.x) && y + side > Math.floor(r.y))) return { x, y, size: side };
+        }
+      }
+    }
+    return null;
+  };
+  for (let bits = 0; bits < 512; bits++) {
+    const rectangles = [];
+    for (let p = 0; p < 9; p++) {
+      if (bits & (1 << p)) rectangles.push({ x: p % 3, y: p / 3 | 0, w: 1, h: 1 });
+    }
+    assert.deepEqual(find(3, rectangles), brute(3, rectangles), `3x3 chart mask ${bits}`);
+  }
+  let seed = 42;
+  const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  for (let i = 0; i < 400; i++) {
+    const n = 4 + Math.floor(next() * 15);
+    const rectangles = Array.from({ length: Math.floor(next() * 24) }, () => ({
+      x: -0.75 + next() * n, y: -0.75 + next() * n,
+      w: 1 + next() * n / 2, h: 1 + next() * n / 2,
+    }));
+    assert.deepEqual(find(n, rectangles), brute(n, rectangles), `overlapping rectangles seed case ${i}`);
+  }
 });

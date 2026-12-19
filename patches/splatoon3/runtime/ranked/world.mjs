@@ -567,21 +567,29 @@ export class RankedWorld {
   }
 
   _findFreePaintSquare(size, faces) {
-    const occupied = new Uint8Array(size * size);
+    const rectangles = [];
     for (const face of faces || []) {
       const rect = face?.atlas;
       if (!rect) continue;
       const x0 = Math.max(0, Math.floor(rect.x)), y0 = Math.max(0, Math.floor(rect.y));
       const x1 = Math.min(size, Math.ceil(rect.x + rect.w)), y1 = Math.min(size, Math.ceil(rect.y + rect.h));
-      for (let y = y0; y < y1; y++) occupied.fill(1, y * size + x0, y * size + x1);
+      if (x0 < x1 && y0 < y1) rectangles.push({ x0, y0, x1, y1 });
     }
+    rectangles.sort((a, b) => a.y0 - b.y0);
+    // A column is blocked until the furthest end of a rectangle that has
+    // already started. This avoids a second atlas-sized pixel buffer.
+    const blockedUntil = new Uint32Array(size);
+    let next = 0;
     let previous = new Uint16Array(size + 1), current = new Uint16Array(size + 1);
     let best = 0, bestX = 0, bestY = 0;
     for (let y = 0; y < size; y++) {
       current[0] = 0;
-      const row = y * size;
+      while (next < rectangles.length && rectangles[next].y0 === y) {
+        const { x0, x1, y1 } = rectangles[next++];
+        for (let x = x0; x < x1; x++) if (blockedUntil[x] < y1) blockedUntil[x] = y1;
+      }
       for (let x = 0; x < size; x++) {
-        if (!occupied[row + x]) {
+        if (blockedUntil[x] <= y) {
           const side = 1 + Math.min(previous[x + 1], current[x], previous[x]);
           current[x + 1] = side;
           if (side > best) { best = side; bestX = x + 1 - side; bestY = y + 1 - side; }
@@ -593,10 +601,12 @@ export class RankedWorld {
   }
 
   _extendPaintDryRegion(usedHeight) {
-    const geometry = this.paint?.dryMesh?.geometry;
-    const positions = geometry?.getAttribute?.('position');
-    if (!positions || !Number.isFinite(usedHeight)) return;
-    const yTop = Math.min(1, ((usedHeight + 2) / this.paint.size) * 2 - 1);
+    const paint = this.paint;
+    if (!paint || !Number.isFinite(usedHeight)) return;
+    const yTop = Math.min(1, ((usedHeight + 2) / paint.size) * 2 - 1);
+    if (paint._iwSetDryRegionTop?.(yTop)) return;
+    const positions = paint.dryMesh?.geometry?.getAttribute?.('position');
+    if (!positions) return;
     positions.setY(2, yTop);
     positions.setY(3, yTop);
     positions.needsUpdate = true;
@@ -1068,13 +1078,14 @@ export class RankedWorld {
     const builders=zones.map(()=>new ZoneCellBuilder());
     const p = new this.THREE.Vector3();
     let zoneBounds;
+    const { dead, turfIgnore } = this.paint;
     for (const face of faces) {
-      // PaintSystem includes walls and overhangs in its atlas. Turf ratios use
-      // only exposed, upward paint cells, excluding cells hidden by geometry.
+      // Keep height-band and floor eligibility; the native mask also excludes
+      // duplicate/occluded chart cells from the ranked scoring denominator.
       if (!face?.turf || face.n?.y <= 0.7 || !Number.isInteger(face.grid) || face.grid < 0) continue;
       for (let j = 0; j < face.nv; j++) for (let i = 0; i < face.nu; i++) {
         const cell = face.grid + j * face.nu + i;
-        if (this.paint.dead?.[cell]) continue;
+        if (dead?.[cell] || turfIgnore?.[cell]) continue;
         floorCellCenter(face, i, j, p);
         zoneBounds ||= zones.map(zone => {
           const [cx, cy, cz] = zone.center, [width, depth] = zone.size;
