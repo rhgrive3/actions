@@ -173,9 +173,9 @@ test('local player defers visual-only Character sub-steps on intermediate ticks 
     assert.ok(Math.abs(buildSeenThisDt - 5 / 60) < 1e-12);
     assert.ok(Math.abs(ch._dt - 1 / 60) < 1e-12);
 
-    // Active combat states (firing / subHeld / throwing / charging) flush visual pose immediately
-    // so local muzzle origin never drifts with framerate.
-    for (const patch of [{ firing: true }, { subHeld: true }, { throwing: true }, { charge: 0.5 }]) {
+    // Active combat states passed by Actor._finishFrame (firing / subAim / rolling / charge)
+    // flush visual pose immediately so local muzzle origin never drifts with framerate.
+    for (const patch of [{ firing: true }, { subAim: true }, { rolling: true }, { charge: 0.5 }]) {
       for (const k of Object.keys(counts)) counts[k] = 0;
       clock.finalTick = false;
       ch.update(1 / 60, { ...sLocal, ...patch });
@@ -191,11 +191,17 @@ test('local player defers visual-only Character sub-steps on intermediate ticks 
     assert.equal(counts.mats, 1);
     assert.equal(counts.lod, 1);
 
-    // Huge catch-up clamps visual dt at 0.1s while keeping per-tick clocks
+    // Huge catch-up clamps visual dt at 0.1s while keeping per-tick clocks (single visual build)
+    clock.finalTick = true;
+    ch.update(1 / 60, sLocal); // return to kid form before starting the 10-tick defer sequence
+    for (const k of Object.keys(counts)) counts[k] = 0;
     clock.finalTick = false;
     for (let i = 0; i < 10; i++) ch.update(1 / 60, sLocal);
+    assert.equal(counts.build, 0, 'all 10 intermediate ticks should defer');
     clock.finalTick = true;
     ch.update(1 / 60, sLocal);
+    assert.equal(counts.build, 1);
+    assert.equal(counts.apply, 1);
     assert.equal(ch._localVisualDeferredDt, 0);
     assert.equal(lastVdt.build, 0.1);
 
