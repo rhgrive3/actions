@@ -14,7 +14,7 @@ on:
         default: false
         type: boolean
       open_pr:
-        description: 'Commit converted native-prebuilt/<id> via Git LFS and open a PR'
+        description: 'Commit converted native-prebuilt/caterrr/<id> via Git LFS and open a PR'
         required: false
         default: true
         type: boolean
@@ -59,7 +59,11 @@ jobs:
           import {execFileSync} from 'node:child_process';
           import {loadCaterrrCatalog} from './patches/native-stages/tools/caterrr-glb-convert.mjs';
 
+          import {auditTrial} from './patches/native-stages/tools/audit-caterrr-prebuilt.mjs';
+          import {nativeStageCatalog} from './scripts/lib/inkwave-native-stages.mjs';
+
           const catalog = loadCaterrrCatalog();
+          const pads = new Map(nativeStageCatalog().stages.map(stage => [stage.id, stage.spawnPads]));
           const allIds = catalog.stages.map(s => s.id);
           const raw = (process.env.INPUT_STAGES || '').trim();
           if (!raw) throw Error('stages input must not be empty');
@@ -71,6 +75,7 @@ jobs:
           const keepNpc = process.env.INPUT_KEEP_NPC === 'true';
           const workDir = path.join(os.tmpdir(), 'inkwave-caterrr-run');
           const rows = [];
+          const failures = [];
 
           for (const id of requested) {
             fs.rmSync(workDir, {recursive: true, force: true});
@@ -78,44 +83,58 @@ jobs:
               '--max-old-space-size=8192',
               'patches/native-stages/tools/caterrr-glb-convert.mjs',
               id,
-              '--out', 'native-prebuilt',
+              '--out', 'native-prebuilt/caterrr',
+              '--overwrite',
               ...(keepNpc ? ['--keep-npc'] : []),
             ];
             console.log(`\n=== Converting ${id} ===`);
-            const out = execFileSync(process.execPath, args, {
-              env: {...process.env, INKWAVE_PREBUILT_WORK: workDir},
-              encoding: 'utf8',
-              maxBuffer: 1 << 25,
-            });
-            console.log(out);
-            const jsonMatch = out.match(/\{[\s\S]*?\n\}/);
-            if (jsonMatch) rows.push(JSON.parse(jsonMatch[0]));
+            try {
+              const out = execFileSync(process.execPath, args, {
+                env: {...process.env, INKWAVE_PREBUILT_WORK: workDir},
+                encoding: 'utf8',
+                maxBuffer: 1 << 25,
+              });
+              console.log(out);
+              const row = JSON.parse(out);
+              if (row.id !== id) throw Error('Stage summary mismatch');
+              // With lfs:false, unrequested stages are pointers. Audit only freshly written records.
+              const pin = catalog.stages.find(stage => stage.id === id);
+              row.audit = auditTrial('native-prebuilt/caterrr', pin, pads.get(id));
+              rows.push(row);
+            } catch (err) {
+              const msg = String(err.stderr || err.message || err).split('\n').filter(Boolean).slice(-6).join(' | ');
+              console.error(`FAILED ${id}: ${msg}`);
+              failures.push({id, error: msg});
+            }
             // Drop raw GLB immediately to keep runner disk usage low across 25 stages.
             fs.rmSync(workDir, {recursive: true, force: true});
           }
 
-          fs.writeFileSync('/tmp/caterrr-convert-summary.json', JSON.stringify(rows, null, 2));
+          fs.writeFileSync('/tmp/caterrr-convert-summary.json', JSON.stringify({passed: rows, failed: failures}, null, 2));
           if (process.env.GITHUB_STEP_SUMMARY) {
             const lines = [
-              '## caterrr GLB Conversion Summary',
+              `## caterrr GLB Conversion Summary (${rows.length}/${requested.length} passed)`,
               '',
               '| Stage | Source | Tris | Collision Tris | Paint Faces | Used Images | Skipped NPC | Demoted BG | Time |',
               '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
               ...rows.map(r => `| ${r.id} | ${r.caterrrSource} | ${r.geometry.triangles.toLocaleString()} | ${r.geometry.collisionTriangles.toLocaleString()} | ${r.geometry.paintFaces.toLocaleString()} | ${r.usedImages} | ${r.skippedNpcNodes} | ${r.demotedOversizedBg} | ${(r.elapsedMs / 1000).toFixed(1)}s |`),
               '',
+              ...(failures.length ? ['### Failed Stages', ...failures.map(f => `- **${f.id}**: \`${f.error}\``), ''] : []),
             ];
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n'));
           }
+          if (failures.length || rows.length !== requested.length) throw Error('Incomplete conversion, refusing to publish');
           EOF
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: caterrr-convert-summary-${{ github.run_id }}
           path: /tmp/caterrr-convert-summary.json
           retention-days: 7
 
-      - name: Commit converted native-prebuilt via Git LFS and open PR
-        if: inputs.open_pr == true
+      - name: Commit isolated trial records via Git LFS and open PR
+        if: success() && inputs.open_pr == true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_STAGES: ${{ inputs.stages }}
@@ -125,7 +144,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "${BRANCH}"
-          git add native-prebuilt/
+          git add -- native-prebuilt/caterrr/
           if git diff --cached --quiet; then
             echo "No changes in native-prebuilt/; skipping PR."
             exit 0
@@ -136,4 +155,4 @@ jobs:
             --base main \
             --head "${BRANCH}" \
             --title "chore(native-prebuilt): convert caterrr GLB (${INPUT_STAGES})" \
-            --body "Automated conversion from pinned \`caterrr-source-catalog.json\` via \`inkwave-caterrr-prebuild.yml\` (run \`${RUN_ID}\`). Raw GLB files were discarded on the runner; only chunked \`native-prebuilt/\` payloads were committed via Git LFS."
+            --body "Automated conversion from pinned \`caterrr-source-catalog.json\` via \`inkwave-caterrr-prebuild.yml\` (run \`${RUN_ID}\`). Raw GLB files were discarded on the runner; only trial records under \`native-prebuilt/caterrr/\` were committed via Git LFS."

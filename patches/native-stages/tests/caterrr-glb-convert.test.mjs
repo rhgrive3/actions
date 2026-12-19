@@ -313,3 +313,181 @@ test('preparation removes unused vertices, welds complete tuples and rebuilds di
   }
   assert.throws(() => writeMinimalPrebuilt(tmp, synthetic, input), {code: 'EEXIST'});
 });
+
+test('convertCaterrrGLB splits quantized paintCharts buckets whose vertices exceed 0.005m plane error', () => {
+  // Construct two triangles in the same object and same 8m centroid cell around x=80m.
+  // Triangle 0 lies on y=0 (normal (0,1,0), distance=0).
+  // Triangle 1 is tilted by ~0.00008 rad around Z so nx ~= -0.00008 (rounds to 0 in roundEven(nx*10000))
+  // and passes through (80, 0.0064, 0) so distance = 80*(-0.00008) + 0.0064*1 ~= 0 (same k4=0!).
+  // Standard paintCharts buckets both together and throws maxError (~0.0064) > 0.005.
+  const glb = buildSyntheticGLB((g, bin) => {
+    const posOff = g.bufferViews[0].byteOffset;
+    const normOff = g.bufferViews[1].byteOffset;
+    const idxOff = g.bufferViews[3].byteOffset;
+    // Triangle 0: (80, 0, 0), (80, 0, 2), (82, 0, 0)
+    // Triangle 1: (80, 0.0064, 2), (82, 0.00656, 2), (82, 0.00656, 0) -> slope dy/dx = 0.00008
+    // Wait: make 6 vertices by using 2 separate triangles in mesh 0? buildSyntheticGLB has 4 verts in mesh 0.
+    // Even simpler: use 4 vertices:
+    // v0=(80, 0, 0), v1=(82, 0, 0), v2=(80, 0, 2) -> flat tri0 on y=0, n=(0,1,0), d=0
+    // v3=(82, 0.00656, 2) -> tri1=(v1? no, needs own height). Let's check:
+    // v0=(80, 0, 0), v1=(80, 0, 2), v2=(82, 0, 0), v3=(82, 0.0064, 2)
+    // Tri0 = (v0, v1, v2): y=0 everywhere, n=(0,1,0), d=0.
+    // Tri1 = (v2, v1, v3): edge v2->v1=(-2,0,2), v2->v3=(0,0.0064,2) => n = cross((-2,0,2),(0,0.0064,2))
+    // That has too large a slope (0.0032). Instead, make a wide triangle spanning x=0..80!
+    // v0=(0, 0, 0), v1=(0, 0, 4), v2=(80, 0, 0), v3=(80, 0.0064, 4) -> wait slope is 0.0064/4 = 0.0016.
+    // If v0=(0, 0, 0), v1=(0, 0, 80), v2=(80, 0, 0), v3=(80, 0.0064, 80):
+    // Tri0 = (v0, v1, v2): y=0, n=(0,1,0), d=0, centroid=(26.67, 0, 26.67) -> cell (3,0,3).
+    // Tri1 = (v2, v1, v3): normal = normalize(cross((-80,0,80), (0,0.0064,80))) = normalize((-0.512, 6400, -0.512))
+    // nx = -0.00008, ny = 1, nz = -0.00008! Both round to 0 in roundEven(n*10000)!
+    // distance of Tri1 at v2=(80,0,0): 80*(-0.00008) = -0.0064 -> k4 = -6 != 0.
+    // To make k4 = 0 as well, shift Tri1? No, just put v0=(-80,0,0), v1=(-80,0,80), v2=(0,0,0), v3=(0,0.0064,80)!
+    // Wait: Tri0=(v0,v1,v2): y=0, n=(0,1,0), d=0, centroid=(-53.33, 0, 26.67) -> cell (-7,0,3).
+    // Tri1=(v2,v1,v3): v2=(0,0,0), v1=(-80,0,80), v3=(0,0.0064,80).
+    // centroid=(-26.67, 0, 53.33) -> different cell!
+    // To have SAME 8m cell AND k4=0: shift both so centroids are within 1m of each other!
+    // Tri0=(v0,v1,v2) with v0=(0,0,0), v1=(0,0,100), v2=(100,0,0) -> centroid=(33.3,0,33.3), cell=(4,0,4), d=0, n=(0,1,0).
+    // Wait: Tri1=(v0,v2,v3) with v0=(0,0,0), v2=(100,0,0), v3=(0,0.0064,100) ->
+    // centroid=(33.3, 0.002, 33.3) -> SAME cell=(4,0,4)!
+    // Tri1 normal = normalize(cross((100,0,0), (0,0.0064,100))) = (0, 1, -0.000064)!
+    // Wait: roundEven(-0.000064 * 10000) = roundEven(-0.64) = -1. Use 0.0049? No, use 120m span:
+    // v0=(0,0,0), v1=(0,0,120), v2=(120,0,0), v3=(0,0.0058,120):
+    // nz = -0.0058/120 = -0.00004833 -> roundEven(-0.4833) = 0!!
+    // distance at v0=(0,0,0): d = 0 -> k4 = 0!!
+    // centroid of Tri0 = (40,0,40) -> cell=(5,0,5); centroid of Tri1 = (40,0.0019,40) -> cell=(5,0,5)!!
+    // plane error of v3 against Tri0 plane y=0 is 0.0058 > 0.005!!
+    const pts = [
+      0, 0, 0,
+      0, 0, 120,
+      120, 0, 0,
+      0, 0.0058, 120,
+    ];
+    for (let i = 0; i < pts.length; i++) bin.writeFloatLE(pts[i], posOff + i * 4);
+    for (let i = 0; i < 4; i++) {
+      bin.writeFloatLE(0, normOff + i * 12);
+      bin.writeFloatLE(1, normOff + i * 12 + 4);
+      bin.writeFloatLE(0, normOff + i * 12 + 8);
+    }
+    [0, 1, 2, 0, 3, 2].forEach((idx, k) => bin.writeUInt16LE(idx, idxOff + k * 2));
+  });
+  const res = convertCaterrrGLB(glb, synthetic);
+  assert.ok(res.data.manifest.chartMaxPlaneError < 0.005, `expected < 0.005, got ${res.data.manifest.chartMaxPlaneError}`);
+  assert.ok(res.data.manifest.faces.length >= 2, 'expected split into >= 2 paint faces');
+  assert.ok(res.data.triangleFace.every(f => f >= 0), 'every paintable triangle must remain assigned to a face');
+});
+
+test('failed replacement preserves every previous file and a successful retry replaces the directory', t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-replace-'));
+  t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
+  const data = convertCaterrrGLB(buildSyntheticGLB(), synthetic);
+  const {stageDir} = writeMinimalPrebuilt(tmp, synthetic, data);
+  fs.writeFileSync(path.join(stageDir, 'obsolete.bin'), 'old');
+  const snapshot = () => fs.readdirSync(stageDir).sort().map(f => [f, fs.readFileSync(path.join(stageDir, f))]);
+  const before = snapshot();
+  const invalid = {...data, data:{...data.data, extra:BigInt(1)}};
+  assert.throws(() => writeMinimalPrebuilt(tmp, synthetic, invalid, {overwrite:true}), /BigInt/);
+  assert.deepEqual(snapshot(), before);
+  assert.deepEqual(fs.readdirSync(tmp), [synthetic.id]);
+  writeMinimalPrebuilt(tmp, synthetic, data, {overwrite:true});
+  assert.equal(fs.existsSync(path.join(stageDir, 'obsolete.bin')), false);
+  assert.deepEqual(fs.readdirSync(tmp), [synthetic.id]);
+});
+
+test('trial output cannot overwrite production or put raw textures in the LFS tree', () => {
+  const production = fileURLToPath(new URL('../../../native-prebuilt/', import.meta.url));
+  const data = convertCaterrrGLB(buildSyntheticGLB(), synthetic);
+  for (const dir of [production, path.join(production, 'mako'), path.join(production, 'packs'),
+    path.join(production, 'caterrr', 'mako')]) {
+    assert.throws(() => writeMinimalPrebuilt(dir, synthetic, data, {overwrite:true}), /cannot replace production/);
+  }
+  assert.throws(() => writeMinimalPrebuilt(path.join(production, 'caterrr'), synthetic, data,
+    {extractTextures:true}), /Raw textures/);
+});
+
+test('offline trial audit verifies hashed bytes and recomputes the mask even after rehashing', async t => {
+  const {auditTrial} = await import('../tools/audit-caterrr-prebuilt.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-audit-'));
+  t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
+  const glb = buildSyntheticGLB();
+  const pin = {...synthetic, caterrrSource:synthetic.internal,
+    glbSha256:createHash('sha256').update(glb).digest('hex'), glbBytes:glb.length};
+  const {stageDir, stageJsonPath, record} = writeMinimalPrebuilt(tmp, pin, convertCaterrrGLB(glb, pin));
+  assert.ok(auditTrial(tmp, pin).cells > 0);
+  const chunk = record.arrays.mask.chunks[0], file = path.join(stageDir, chunk.file);
+  const buf = fs.readFileSync(file);
+  buf[0] ^= 1;
+  fs.writeFileSync(file, buf);
+  assert.throws(() => auditTrial(tmp, pin), /mask\.0\.bin/);
+  chunk.sha256 = createHash('sha256').update(buf).digest('hex');
+  fs.writeFileSync(stageJsonPath, JSON.stringify(record));
+  assert.throws(() => auditTrial(tmp, pin), /Rebuild mismatch: mask/);
+});
+
+test('trial table packing preserves every slice and rejects inconsistent offsets', async t => {
+  const {auditTrial} = await import('../tools/audit-caterrr-prebuilt.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-pack-'));
+  t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
+  const glb = buildSyntheticGLB();
+  const pin = {...synthetic, caterrrSource:synthetic.internal,
+    glbSha256:createHash('sha256').update(glb).digest('hex'), glbBytes:glb.length};
+  const input = convertCaterrrGLB(glb, pin);
+  const before = writeMinimalPrebuilt(tmp, pin, input);
+  const stats = auditTrial(tmp, pin);
+  const {stageJsonPath, record} = writeMinimalPrebuilt(tmp, pin, input, {overwrite:true, packTables:true});
+  assert.equal(record.schema, 'inkwave-caterrr-glb-prep-v2');
+  assert.deepEqual(auditTrial(tmp, pin), stats);
+  for (const [key, spec] of Object.entries(before.record.arrays)) {
+    assert.deepEqual(record.arrays[key].chunks.map(c => c.sha256), spec.chunks.map(c => c.sha256));
+  }
+  record.arrays.order.chunks[0].offset += 4;
+  fs.writeFileSync(stageJsonPath, JSON.stringify(record));
+  assert.throws(() => auditTrial(tmp, pin), /order/);
+});
+
+test('long arena floors retain paint and support without admitting unrelated horizon meshes', async t => {
+  const {auditTrial} = await import('../tools/audit-caterrr-prebuilt.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-decks-'));
+  t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
+  for (const [id, root, leaf, scale, translation] of [
+    ['hammerhead','Fld_Kaisou04_123','ConcreteFloorA_08_1__FloorA',[1,1,104],[0,0,-104]],
+    ['urchin','Fld_Crank02_123','Asphalt_1__AsphaltBace',[103.5,1,1],[-103.5,0,0]],
+  ]) {
+    const glb = buildSyntheticGLB(g => {
+      g.nodes[0].name = root;
+      Object.assign(g.nodes[1], {name:leaf, scale, translation});
+    });
+    const pin = {id, internal:root, caterrrSource:root, glbBytes:glb.length,
+      glbSha256:createHash('sha256').update(glb).digest('hex')};
+    const data = convertCaterrrGLB(glb, pin);
+    const [floor, horizon] = data.data.manifest.objects;
+    assert.ok(floor.collidable && floor.paintable && !floor.background);
+    assert.ok(horizon.background && !horizon.collidable);
+    writeMinimalPrebuilt(tmp, pin, data, {packTables:true});
+    const pads = id === 'hammerhead' ? [[1,0,-94],[1,0,94]] : [[90,0,1],[-90,0,1]];
+    assert.equal(auditTrial(tmp, pin, pads).spawnProbes, 2);
+    assert.throws(() => auditTrial(tmp, pin, [[0,25,0]]), /Missing paintable support/);
+  }
+});
+
+test('Wahoo static deck and bridges support players without turning lift decor into floors', () => {
+  for (const [id, actor, material, collidable, paintable] of [
+    ['wahoo', 'CircleFloorMove', 'GroundRotationPlate', true, true],
+    ['wahoo', 'BridgeMoveA', 'PassageFramePlate', true, true],
+    ['wahoo', 'BridgeMoveB', 'EdgePartsSet_np', true, false],
+    ['wahoo', 'BridgeMoveA', 'GraffitiPaintedSet', false, false],
+    ['wahoo', 'SignboardA', 'SignboardBody', false, false],
+    ['airport', 'CircleFloorMove', 'GroundRotationPlate', false, false],
+  ]) {
+    const root = 'Lft_Carousel' + actor + '_123';
+    const glb = buildSyntheticGLB(g => {
+      g.nodes[0].name = root + '.001';
+      g.nodes[1].name = 'deck__' + material;
+      g.materials.push({...g.materials[0], name:material + '.001'});
+      g.meshes.push({primitives:[{...g.meshes[0].primitives[0], material:1}]});
+      g.nodes[1].mesh = 1;
+    });
+    const [o] = convertCaterrrGLB(glb, {id}).data.manifest.objects;
+    assert.equal(o.name, root + '__deck__' + material);
+    assert.equal(o.collidable, collidable);
+    assert.equal(o.paintable, paintable);
+  }
+});

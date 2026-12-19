@@ -8,7 +8,7 @@
 // existing KiTrix runtime or prebuilt converter identities.
 //
 // Usage:
-//   node patches/native-stages/tools/caterrr-glb-convert.mjs <stage-id> [--glb file.glb] [--out dir] [--keep-npc] [--extract-textures]
+//   node patches/native-stages/tools/caterrr-glb-convert.mjs <stage-id> [--glb file.glb] [--out dir] [--keep-npc] [--extract-textures] [--overwrite]
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -28,7 +28,13 @@ const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
 // editing runtime/source-convert.mjs (which would invalidate existing KiTrix
 // prebuiltConverterIdentity hashes).
 const CONVERT_SOURCE = fs.readFileSync(path.join(HERE, '../runtime/source-convert.mjs'), 'utf8');
-const {classify: runtimeClassify, paintCharts: runtimePaintCharts} = (() => {
+const {
+  classify: runtimeClassify,
+  paintCharts: runtimePaintCharts,
+  roundEven: runtimeRoundEven,
+  cross: runtimeCross,
+  sourceTrianglePreparedOverlap: runtimeTriangleOverlap,
+} = (() => {
   const classifySlice = CONVERT_SOURCE.slice(
     CONVERT_SOURCE.indexOf('const any='),
     CONVERT_SOURCE.indexOf('export function parseSourceOBJ')
@@ -37,8 +43,215 @@ const {classify: runtimeClassify, paintCharts: runtimePaintCharts} = (() => {
     CONVERT_SOURCE.indexOf('const roundEven='),
     CONVERT_SOURCE.indexOf('export function parseSourceMaterials')
   );
-  return new Function(`const F=Math.fround;\n${classifySlice}\n${paintSlice}\nreturn {classify, paintCharts};`)();
+  return new Function(
+    `const F=Math.fround;\n${classifySlice}\n${paintSlice}\nreturn {classify, paintCharts, roundEven, cross, sourceTrianglePreparedOverlap};`
+  )();
 })();
+
+// Fallback chart builder when two slightly non-coplanar triangles share the same
+// quantized (normal, distance, 8m-cell) bucket at large world coordinates and
+// exceed paintCharts' 0.005m plane-error invariant. Splits only offending groups
+// into strictly coplanar sub-charts so zero paintable triangles are dropped and
+// chartMaxPlaneError remains < 0.005m.
+function paintChartsWithCoplanarSplit(data, maxPlaneTol = 0.004) {
+  const {triangles: T, normals: N, flags, objectIds, areas} = data;
+  const groups = new Map();
+  const ordered = [];
+  const count = flags.length;
+  const triangleFace = new Int32Array(count).fill(-1);
+
+  for (let i = 0; i < count; i++) {
+    if (!(flags[i] & 2) || N[i * 3 + 1] <= -0.5 || areas[i] <= 0.0004) continue;
+    const j = i * 9, k = i * 3;
+    const nx = N[k], ny = N[k + 1], nz = N[k + 2];
+    const distance = F(F(F(T[j] * nx) + F(T[j + 1] * ny)) + F(T[j + 2] * nz));
+    const k0 = objectIds[i];
+    const k1 = runtimeRoundEven(F(nx * 10000));
+    const k2 = runtimeRoundEven(F(ny * 10000));
+    const k3 = runtimeRoundEven(F(nz * 10000));
+    const k4 = runtimeRoundEven(F(distance * 1000));
+    const k5 = Math.floor(F(F(F(T[j] + T[j + 3]) + T[j + 6]) / 3) / 8);
+    const k6 = Math.floor(F(F(F(T[j + 1] + T[j + 4]) + T[j + 7]) / 3) / 8);
+    const k7 = Math.floor(F(F(F(T[j + 2] + T[j + 5]) + T[j + 8]) / 3) / 8);
+    const hash = (
+      Math.imul(k0, 73856093) ^ Math.imul(k1, 19349663) ^ Math.imul(k2, 83492791) ^
+      Math.imul(k3, 49979687) ^ Math.imul(k4, 86028121) ^ Math.imul(k5, 104395301) ^
+      Math.imul(k6, 122949829) ^ Math.imul(k7, 141650939)
+    ) >>> 0;
+    const bucket = groups.get(hash);
+    let group;
+    if (bucket) {
+      for (const candidate of bucket) {
+        const key = candidate.key;
+        if (key[0] === k0 && key[1] === k1 && key[2] === k2 && key[3] === k3 &&
+            key[4] === k4 && key[5] === k5 && key[6] === k6 && key[7] === k7) {
+          group = candidate;
+          break;
+        }
+      }
+    }
+    if (group) {
+      group.ids.push(i);
+    } else {
+      group = {key: [k0, k1, k2, k3, k4, k5, k6, k7], ids: [i]};
+      if (bucket) bucket.push(group);
+      else groups.set(hash, [group]);
+      ordered.push(group);
+    }
+  }
+  ordered.sort((a, b) => {
+    for (let k = 0; k < a.key.length; k++) {
+      const d = a.key[k] - b.key[k];
+      if (d) return d;
+    }
+    return 0;
+  });
+
+  const triPlaneErr = (triId, ax, ay, az, nx, ny, nz) => {
+    let err = 0;
+    for (let j = 0; j < 3; j++) {
+      const k = triId * 9 + j * 3;
+      const e = Math.abs((T[k] - ax) * nx + (T[k + 1] - ay) * ny + (T[k + 2] - az) * nz);
+      if (e > err) err = e;
+    }
+    return err;
+  };
+
+  const splitOrdered = [];
+  let splitCount = 0;
+  for (const group of ordered) {
+    const ids = group.ids;
+    if (ids.length <= 1) {
+      splitOrdered.push(ids);
+      continue;
+    }
+    const seed = ids[0];
+    const ax = T[seed * 9], ay = T[seed * 9 + 1], az = T[seed * 9 + 2];
+    const nx = N[seed * 3], ny = N[seed * 3 + 1], nz = N[seed * 3 + 2];
+    let needsSplit = false;
+    for (let i = 1; i < ids.length; i++) {
+      if (triPlaneErr(ids[i], ax, ay, az, nx, ny, nz) > maxPlaneTol) {
+        needsSplit = true;
+        break;
+      }
+    }
+    if (!needsSplit) {
+      splitOrdered.push(ids);
+      continue;
+    }
+    splitCount++;
+    const subs = [];
+    for (const id of ids) {
+      let placed = false;
+      for (const sub of subs) {
+        if (triPlaneErr(id, sub.ax, sub.ay, sub.az, sub.nx, sub.ny, sub.nz) <= maxPlaneTol) {
+          sub.ids.push(id);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        subs.push({
+          ax: T[id * 9], ay: T[id * 9 + 1], az: T[id * 9 + 2],
+          nx: N[id * 3], ny: N[id * 3 + 1], nz: N[id * 3 + 2],
+          ids: [id],
+        });
+      }
+    }
+    for (const sub of subs) splitOrdered.push(sub.ids);
+  }
+
+  const faces = [];
+  const projection = new Float64Array(splitOrdered.length * 5);
+  let grid = 0, maxError = 0;
+  for (const ids of splitOrdered) {
+    const n = Array.from(N.subarray(ids[0] * 3, ids[0] * 3 + 3));
+    let u = Math.abs(n[1]) < 0.9 ? runtimeCross([0, 1, 0], n) : [1 - n[0] * n[0], -n[1] * n[0], -n[2] * n[0]];
+    const len = Math.hypot(...u);
+    u = u.map(x => x / len);
+    let v = runtimeCross(n, u);
+    if (Math.abs(n[1]) < 0.3 && v[1] < 0) {
+      u = u.map(x => -x);
+      v = v.map(x => -x);
+    }
+    const original = Array.from(T.subarray(ids[0] * 9, ids[0] * 9 + 3));
+    const lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    let area = 0;
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      area += areas[id];
+      for (let j = 0; j < 3; j++) {
+        const k = id * 9 + j * 3;
+        const px = T[k], py = T[k + 1], pz = T[k + 2];
+        const dx = px - original[0], dy = py - original[1], dz = pz - original[2];
+        const a = dx * u[0] + dy * u[1] + dz * u[2];
+        const b = dx * v[0] + dy * v[1] + dz * v[2];
+        lo[0] = Math.min(lo[0], a); lo[1] = Math.min(lo[1], b);
+        hi[0] = Math.max(hi[0], a); hi[1] = Math.max(hi[1], b);
+        min[0] = Math.min(min[0], px); min[1] = Math.min(min[1], py); min[2] = Math.min(min[2], pz);
+        max[0] = Math.max(max[0], px); max[1] = Math.max(max[1], py); max[2] = Math.max(max[2], pz);
+      }
+    }
+    const origin = original.map((x, k) => x + u[k] * lo[0] + v[k] * lo[1]);
+    const su = hi[0] - lo[0], sv = hi[1] - lo[1];
+    const nu = Math.max(1, Math.ceil(su / 0.25)), nv = Math.max(1, Math.ceil(sv / 0.25));
+    const cu = su / nu, cv = sv / nv;
+    if (nu * nv > 1000000 || !Number.isFinite(su + sv)) throw Error('Unsupported source chart extent');
+    const at = faces.length * 5;
+    projection[at] = original[0]; projection[at + 1] = original[1]; projection[at + 2] = original[2];
+    projection[at + 3] = lo[0]; projection[at + 4] = lo[1];
+    faces.push({origin, u, v, n, su, sv, nu, nv, cu, cv, grid, object: objectIds[ids[0]], triangles: ids, bounds: [min, max], area});
+    grid += nu * nv;
+  }
+  if (!faces.length || grid > 20000000) throw Error('Unsupported source paint charts');
+
+  const mask = new Uint8Array(grid);
+  const xy = new Float64Array(6);
+  const edges = new Float64Array(21);
+  for (let faceIndex = 0; faceIndex < faces.length; faceIndex++) {
+    const face = faces[faceIndex];
+    const {origin, u, v, n, nu, nv, cu, cv, grid: gOff, triangles: ids} = face;
+    const at = faceIndex * 5;
+    for (const id of ids) {
+      triangleFace[id] = faceIndex;
+      for (let j = 0; j < 3; j++) {
+        const k = id * 9 + j * 3;
+        const dx = T[k] - projection[at], dy = T[k + 1] - projection[at + 1], dz = T[k + 2] - projection[at + 2];
+        xy[j * 2] = (dx * u[0] + dy * u[1] + dz * u[2]) - projection[at + 3];
+        xy[j * 2 + 1] = (dx * v[0] + dy * v[1] + dz * v[2]) - projection[at + 4];
+        const ex = T[k] - origin[0], ey = T[k + 1] - origin[1], ez = T[k + 2] - origin[2];
+        maxError = Math.max(maxError, Math.abs(ex * n[0] + ey * n[1] + ez * n[2]));
+      }
+      const ax = xy[0], ay = xy[1], bx = xy[2], by = xy[3], cx = xy[4], cy = xy[5];
+      const den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      if (Math.abs(den) < 1e-12) continue;
+      const minX = Math.min(ax, bx, cx), maxX = Math.max(ax, bx, cx);
+      const minY = Math.min(ay, by, cy), maxY = Math.max(ay, by, cy);
+      const x0 = Math.max(0, Math.trunc(minX / cu)), x1 = Math.min(nu, Math.trunc(maxX / cu) + 1);
+      const y0 = Math.max(0, Math.trunc(minY / cv)), y1 = Math.min(nv, Math.trunc(maxY / cv) + 1);
+      for (let edge = 0; edge < 3; edge++) {
+        const ex = edge === 0 ? bx - ax : edge === 1 ? cx - bx : ax - cx;
+        const ey = edge === 0 ? by - ay : edge === 1 ? cy - by : ay - cy;
+        const enx = -ey, eny = ex, k = edge * 7;
+        const a = ax * enx + ay * eny, b = bx * enx + by * eny, c = cx * enx + cy * eny;
+        edges[k] = enx; edges[k + 1] = eny;
+        edges[k + 2] = Math.max(a, b, c); edges[k + 3] = Math.min(a, b, c);
+        edges[k + 4] = 1e-9 * (Math.abs(enx) + Math.abs(eny));
+        edges[k + 5] = Math.abs(enx); edges[k + 6] = Math.abs(eny);
+      }
+      for (let j = y0; j < y1; j++) {
+        for (let k = x0; k < x1; k++) {
+          if (runtimeTriangleOverlap(minX, maxX, minY, maxY, k * cu, j * cv, (k + 1) * cu, (j + 1) * cv, edges)) {
+            mask[gOff + j * nu + k] = 1;
+          }
+        }
+      }
+    }
+  }
+  if (maxError > 0.005) throw Error('Unsupported source paint charts');
+  return {faces, mask, triangleFace, chartMaxPlaneError: maxError, splitCharts: splitCount};
+}
 
 const WORKER_SOURCE = fs.readFileSync(path.join(HERE, '../runtime/source-worker.mjs'), 'utf8');
 const {compactInactiveDisplay, prepareDisplayTransport} = new Function(
@@ -273,6 +486,23 @@ function extractMaterialsAndImages(gltf, bin) {
   return {images, materialNames, materials};
 }
 
+function buildCaterrrCharts(col) {
+  try {
+    return runtimePaintCharts(col, false);
+  } catch (err) {
+    if (err?.message === 'Unsupported source paint charts') {
+      return paintChartsWithCoplanarSplit(col, 0.004);
+    } else {
+      throw err;
+    }
+  }
+}
+
+export function rebuildCaterrrPaint(col) {
+  const {faces, mask, triangleFace, chartMaxPlaneError} = buildCaterrrCharts(col);
+  return {mask, triangleFace, chartMaxPlaneError, ...packFaces(faces)};
+}
+
 function packFaces(faces) {
   const n = faces.length;
   const f64 = new Float64Array(n * FACE_F64);
@@ -290,6 +520,18 @@ function packFaces(faces) {
     ids.set(f.triangles, offsets[i]);
   });
   return {faceF64: f64, faceI32: i32, faceTriangleOffsets: offsets, faceTriangles: ids};
+}
+
+// The playable decks themselves span 208 m and 207 m respectively. Restrict
+// the exception to the reviewed deck meshes within the local arena bounds.
+// It never turns an inactive or non-collidable object into a solid surface.
+export function isLongArenaFloor(id, name, min, max) {
+  if (id === 'hammerhead') {
+    return /^Fld_Kaisou04_\d+__ConcreteFloor(?:A_08_1__FloorA|A_09_1__FloorPanel|B_14_1__FloorTrim)$/.test(name) &&
+      min[0] >= -30.01 && max[0] <= 30.01 && min[2] >= -104.01 && max[2] <= 104.01;
+  }
+  return id === 'urchin' && /^Fld_Crank02_\d+__Asphalt_1__AsphaltBace$/.test(name) &&
+    min[0] >= -103.51 && max[0] <= 103.51 && min[2] >= -37.82 && max[2] <= 37.82;
 }
 
 export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
@@ -360,7 +602,10 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
           const matName = prim.material !== undefined ? (materialNames[prim.material] || 'Default') : 'Default';
           const objName = normalizeCaterrrObjectName(topName, mesh.primitives.length > 1 ? `${stripBlenderSuffix(nodeName)}_p${pi}` : nodeName);
           const semanticName = stripBlenderSuffix(gltf.materials?.[prim.material]?.name || matName);
-          const cls = runtimeClassify(objName, semanticName, stageMeta.sourceSemantics, compiledSemantics);
+          // Wahoo's central floor and both bridge sections are placed as lifts.
+          // Use their frozen pose for the trial. Keep names and material exclusions.
+          const deck = stageMeta.id === 'wahoo' && /^Lft_Carousel(?:CircleFloorMove|BridgeMove[AB])_\d+__/.test(objName);
+          const cls = runtimeClassify(deck ? 'FldObj_' + objName : objName, semanticName, stageMeta.sourceSemantics, compiledSemantics);
           if (/NoPaint/i.test(objName + ' ' + semanticName)) cls.paintable = false;
           const keep = !doCompact || cls.active;
           primJobs.push({prim, worldMat, nmat, vc, ic, matName, objName, cls, keep});
@@ -428,7 +673,7 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
       // caterrr GLBs can span >200m and would exceed paintCharts' 1M-cell cap.
       // Keep them rendered as background, but exclude from collision/paint.
       const span = Math.max(max[0] - min[0], max[2] - min[2]);
-      if (cls.collidable && span > maxPaintableSpan) {
+      if (cls.collidable && span > maxPaintableSpan && !isLongArenaFloor(stageMeta.id, objName, min, max)) {
         cls.background = true;
         cls.collidable = false;
         cls.paintable = false;
@@ -462,7 +707,7 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
   const geometry = {vertices, indices, objects};
   const col = collision(geometry);
   const bvh = buildSourceBVH(col.triangles, {compactCenters: compactBVHCenters});
-  const charts = runtimePaintCharts(col, false);
+  const charts = buildCaterrrCharts(col);
 
   const activeMats = new Set(objects.filter(o => o.active).map(o => o.material));
   const materials = Object.create(null);
@@ -540,22 +785,82 @@ function writeChunks(dir, name, typed) {
   return {type: typed.constructor.name, length: typed.length, chunks};
 }
 
-export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextures = false} = {}) {
+export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextures = false, overwrite = false, packTables = false} = {}) {
   const {data, usedImages} = converted;
   const manifest = {...data.manifest};
   if (stageMeta.id !== manifest.id || (stageMeta.glbSha256 != null && stageMeta.glbSha256 !== manifest.sourceSha256) ||
       (stageMeta.glbBytes != null && stageMeta.glbBytes !== manifest.sourceBytes)) throw Error('Inconsistent GLB source metadata');
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(stageMeta.id)) throw Error('Invalid stage id');
+  const production = path.resolve(HERE, '../../../native-prebuilt');
+  const checkRoot = dir => {
+    if (dir !== production && !dir.startsWith(production + path.sep)) return;
+    if (dir !== path.join(production, 'caterrr')) throw Error('Trial records cannot replace production native-prebuilt');
+    if (extractTextures) throw Error('Raw textures require an external directory');
+  };
+  checkRoot(path.resolve(outDir));
+  fs.mkdirSync(outDir, {recursive: true});
+  const root = fs.realpathSync(outDir);
+  checkRoot(root);
+  const stageDir = path.join(root, stageMeta.id);
+  const stageJsonPath = path.join(stageDir, 'stage.json');
+  if (fs.existsSync(stageDir) && !overwrite) throw Object.assign(Error('Stage already exists'), {code: 'EEXIST'});
+
+  // Optimize and read back the new record before replacing any previous files.
+  // Use sibling directories so a failed rename can be rolled back on the same volume.
+  const temp = fs.mkdtempSync(path.join(root, '.' + stageMeta.id + '-'));
+  const next = path.join(temp, 'next'), previous = path.join(temp, 'previous');
+  try {
+    fs.mkdirSync(next);
+    const record = writeTrialFiles(next, stageMeta, data, manifest, extractTextures ? usedImages : []);
+    if (packTables) packTrialTables(next, record);
+    if (overwrite && fs.existsSync(stageDir)) fs.renameSync(stageDir, previous);
+    try {
+      fs.renameSync(next, stageDir);
+    } catch (error) {
+      if (fs.existsSync(previous)) fs.renameSync(previous, stageDir);
+      throw error;
+    }
+    fs.rmSync(previous, {recursive: true, force: true});
+    return {stageDir, stageJsonPath, record};
+  } finally {
+    // Preserve the backup if the filesystem itself prevented rollback.
+    if (!fs.existsSync(previous)) fs.rmSync(temp, {recursive: true, force: true});
+  }
+}
+
+// Only call on a private staging directory. Small 32-bit tables share a
+// single file. Keep the byte hash and length of every constituent slice.
+export const TRIAL_TABLES = ['flags', 'objectIds', 'order', 'triangleFace',
+  'faceI32', 'faceTriangleOffsets', 'faceTriangles'];
+
+export function packTrialTables(dir, record) {
+  if (record.schema !== 'inkwave-caterrr-glb-prep-v1') throw Error('Expected unpacked trial record');
+  const parts = [];
+  let offset = 0;
+  for (const name of TRIAL_TABLES) {
+    const chunks = record.arrays[name].chunks;
+    if (chunks.length !== 1 || chunks[0].file !== name + '.0.bin') throw Error('Invalid trial table: ' + name);
+    const chunk = chunks[0];
+    const part = fs.readFileSync(path.join(dir, chunk.file));
+    if (part.length !== chunk.bytes || sha256(part) !== chunk.sha256) throw Error('Trial table mismatch: ' + name);
+    parts.push(part);
+    chunks[0] = {...chunk, file:'tables.0.bin', offset};
+    offset += part.length;
+  }
+  if (offset > PREBUILT_CHUNK_BYTES) throw Error('Trial tables exceed 16 MiB');
+  const data = Buffer.concat(parts);
+  record.schema = 'inkwave-caterrr-glb-prep-v2';
+  record.tables = {file:'tables.0.bin', bytes:data.length, sha256:sha256(data)};
+  fs.writeFileSync(path.join(dir, record.tables.file), data, {flag:'wx'});
+  fs.writeFileSync(path.join(dir, 'stage.json'), JSON.stringify(record));
+  for (const name of TRIAL_TABLES) fs.unlinkSync(path.join(dir, name + '.0.bin'));
+}
+
+function writeTrialFiles(stageDir, stageMeta, data, manifest, usedImages) {
   const packed = packFaces(manifest.faces);
   manifest.faces = null;
   manifest.prebuiltFaces = manifest.geometry.paintFaces;
-
   const payload = {...data, ...packed};
-  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(stageMeta.id)) throw Error('Invalid stage id');
-  const stageDir = path.join(outDir, stageMeta.id);
-  fs.mkdirSync(outDir, {recursive: true});
-  // Never delete an existing stage directory when preparing a trial conversion.
-  fs.mkdirSync(stageDir);
-
   const arrays = {}, extra = {};
   for (const [key, value] of Object.entries(payload)) {
     if (key === 'manifest') continue;
@@ -563,7 +868,7 @@ export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextu
     else extra[key] = value;
   }
 
-  if (extractTextures && usedImages.length) {
+  if (usedImages.length) {
     for (const img of usedImages) {
       const target = path.join(stageDir, img.file);
       fs.mkdirSync(path.dirname(target), {recursive: true});
@@ -587,7 +892,7 @@ export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextu
   // Repack only display buffers after collision and chart construction. Use the
   // recorded bounds and counts of the final welded buffers, not the input.
   optimizeStageLossless(stageDir);
-  return {stageDir, stageJsonPath, record: JSON.parse(fs.readFileSync(stageJsonPath, 'utf8'))};
+  return JSON.parse(fs.readFileSync(stageJsonPath, 'utf8'));
 }
 
 function fetchPinnedGlb(catalog, stage, cacheDir) {
@@ -615,23 +920,27 @@ function fetchPinnedGlb(catalog, stage, cacheDir) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  let stageId = null, glbPath = null, outDir = null, keepNpc = false, extractTextures = false;
+  let stageId = null, glbPath = null, outDir = null, keepNpc = false, extractTextures = false, overwrite = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--glb') glbPath = args[++i];
     else if (a === '--out') outDir = args[++i];
     else if (a === '--keep-npc') keepNpc = true;
     else if (a === '--extract-textures') extractTextures = true;
+    else if (a === '--overwrite') overwrite = true;
     else if (!stageId) stageId = a;
     else throw Error('Unknown argument: ' + a);
   }
   if (!stageId) {
-    console.error('Usage: node patches/native-stages/tools/caterrr-glb-convert.mjs <stage-id> [--glb file.glb] [--out dir] [--keep-npc] [--extract-textures]');
+    console.error('Usage: node patches/native-stages/tools/caterrr-glb-convert.mjs <stage-id> [--glb file.glb] [--out dir] [--keep-npc] [--extract-textures] [--overwrite]');
     process.exit(2);
   }
   const catalog = loadCaterrrCatalog();
-  const stage = catalog.stages.find(s => s.id === stageId);
-  if (!stage) throw Error('Unknown stage id in caterrr catalog: ' + stageId);
+  const baseStage = catalog.stages.find(s => s.id === stageId);
+  if (!baseStage) throw Error('Unknown stage id in caterrr catalog: ' + stageId);
+  const defPath = path.join(HERE, '../definitions', `${stageId}.json`);
+  const def = fs.existsSync(defPath) ? JSON.parse(fs.readFileSync(defPath, 'utf8')) : null;
+  const stage = def?.sourceSemantics ? {...baseStage, sourceSemantics: def.sourceSemantics} : baseStage;
 
   const t0 = Date.now();
   const cacheDir = path.join(process.env.INKWAVE_PREBUILT_WORK || path.join(os.tmpdir(), 'inkwave-caterrr'), 'glb');
@@ -639,7 +948,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const glbBytes = fs.readFileSync(resolvedGlb);
 
   const converted = convertCaterrrGLB(glbBytes, stage, {excludeNpc: !keepNpc});
-  const m = converted.data.manifest;
+  const result = outDir && writeMinimalPrebuilt(path.resolve(outDir), stage, converted, {extractTextures, overwrite, packTables:true});
+  const m = result ? result.record.manifest : converted.data.manifest;
   console.log(JSON.stringify({
     id: stage.id,
     caterrrSource: stage.caterrrSource,
@@ -654,9 +964,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     gridCells: m.gridCells,
     elapsedMs: Date.now() - t0,
   }, null, 2));
-
-  if (outDir) {
-    const res = writeMinimalPrebuilt(path.resolve(outDir), stage, converted, {extractTextures});
-    console.log('Wrote minimal prebuilt to:', res.stageDir);
-  }
 }
