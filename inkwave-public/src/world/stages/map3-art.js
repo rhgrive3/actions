@@ -51,6 +51,9 @@ function releaseTextures() {
 
 const box = new THREE.BoxGeometry(1, 1, 1);
 const cylinder = new THREE.CylinderGeometry(1, 1, 1, 12);
+// Tiny tactile studs, rivets and distant supports keep both caps and the
+// four axial extrema. Larger drums and posts retain their round profile.
+const slimCylinder = new THREE.CylinderGeometry(1, 1, 1, 8);
 const leafCluster = new THREE.SphereGeometry(1, 6, 4);
 const sheet = new THREE.PlaneGeometry(1, 1);
 const unitY = new THREE.Vector3(0, 1, 0);
@@ -105,7 +108,10 @@ class ArtBuilder {
     if (this.owner) { if (!g.boundingBox) g.computeBoundingBox(); this.owner.bounds.union(g.boundingBox); this.owner.parts++; }
   }
   box(mat, col, x, y, z, w, h, d, ry = 0) { this.add(mat, box, col, [x, y, z], [w, h, d], [0, ry, 0]); }
-  cylinder(mat, col, x, y, z, radius, height, rotation = null) { this.add(mat, cylinder, col, [x, y, z], [radius, height, radius], rotation); }
+  cylinder(mat, col, x, y, z, radius, height, rotation = null) {
+    const profile = radius <= 0.05 || (radius <= 0.1 && this.owner?.constraint === 'exterior') ? slimCylinder : cylinder;
+    this.add(mat, profile, col, [x, y, z], [radius, height, radius], rotation);
+  }
   decal(tile, position, width, height, rotation = [0, 0, 0]) {
     const r = MAP3_SIGN_TILES[tile];
     if (!r) throw new Error(`Unknown MAP3 print tile: ${tile}`);
@@ -121,9 +127,9 @@ class ArtBuilder {
     const q = new THREE.Quaternion().setFromUnitVectors(unitY, axis.normalize());
     this.add(mat, box, col, a.map((v, i) => (v + b[i]) / 2), [width, length, depth], q);
   }
-  tube(mat, col, points, radius = 0.065, sides = 6) {
+  tube(mat, col, points, radius = 0.065, sides = 6, segments = Math.max(8, points.length * 3)) {
     const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
-    const g = new THREE.TubeGeometry(curve, Math.max(8, points.length * 3), radius, sides, false);
+    const g = new THREE.TubeGeometry(curve, segments, radius, sides, false);
     this.add(mat, g, col); g.dispose();
   }
   chamfer(mat, col, x, y, z, w, h, d, radius = 0.16) {
@@ -163,7 +169,7 @@ function band(b, o, y, height, color, material = 'metal', inset = 0.16) {
 }
 function roundBadge(b, frame, x, y, radius, color) {
   const p = frame.at(x, y, 0.012), q = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, frame.yaw, 0, 'YXZ'));
-  b.add('metal', cylinder, color, p, [radius, 0.024, radius], q);
+  b.cylinder('metal', color, ...p, radius, 0.024, q);
 }
 
 function tidewaterCover(b, o, index) {
@@ -344,9 +350,8 @@ function exteriorPlanter(b, x, y, z, w = 3.0, d = 1.4) {
     const cx = x + (i % 3 - 1) * w * 0.26, cz = z + (Math.floor(i / 3) - 1) * d * 0.22;
     for (let k = 0; k < 4; k++) {
       const angle = k * TAU / 4 + i * 1.7, length = 0.65 + (i % 3) * 0.17;
-      const leaf = new THREE.SphereGeometry(1, 6, 4);
       const end = [cx + Math.sin(angle) * length * 0.3, y + 1.45 + length * 0.32, cz + Math.cos(angle) * length * 0.3];
-      b.add('foliage', leaf, k % 2 ? p.leaf : '#8e9d70', end, [0.17, length * 0.58, 0.09], [Math.cos(angle) * 0.65, angle, Math.sin(angle) * 0.65]); leaf.dispose();
+      b.add('foliage', leafCluster, k % 2 ? p.leaf : '#8e9d70', end, [0.17, length * 0.58, 0.09], [Math.cos(angle) * 0.65, angle, Math.sin(angle) * 0.65]);
     }
   }
 }
@@ -371,7 +376,8 @@ function canopy(b, x, y, z, w, d, terminal = false, clothColor = b.palette.stone
   for (let j = 0; j <= 4; j++) {
     const zz = z - d / 2 + j * d / 4, points = [];
     for (let i = 0; i <= 8; i++) points.push([x + (i / 8 - 0.5) * w, y + Math.sin(i / 8 * Math.PI) * w * 0.16 + 0.03, zz]);
-    b.tube('metal', j === 0 || j === 4 ? p.accent : p.metal, points, j === 0 || j === 4 ? 0.09 : 0.045);
+    // Sample the ribs at the canopy mesh's own longitudinal resolution.
+    b.tube('metal', j === 0 || j === 4 ? p.accent : p.metal, points, j === 0 || j === 4 ? 0.09 : 0.045, 6, segments);
   }
   for (const xx of [x - w / 2 + 0.18, x + w / 2 - 0.18]) for (const zz of [z - d / 2 + 0.16, z + d / 2 - 0.16]) {
     b.cylinder('metal', p.dark, xx, y - 1.65, zz, 0.09, 3.3);

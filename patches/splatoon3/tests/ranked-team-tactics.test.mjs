@@ -1363,3 +1363,23 @@ test('last surviving bot of an actual ranked squad retains a tactical goal', () 
  assert.ok(result?.goal,'loss of three teammates does not disable team tactics');
  assert.notEqual(brains[0]._rankedRole,undefined);
 });
+
+test('tactical high-ground radius does not inherit another caller’s cache range', () => {
+  const node = { id: 0, x: 10.15, y: 3, z: 0, nb: [] };
+  for (const ranges of [[10.02, 10.24], [10.24, 10.02]]) {
+    const cache = getNavCache({ nodes: [node], validIds: [0] });
+    for (const max of ranges) {
+      assert.deepEqual(cache.findHighGround([0, 0, 0], 4, max), max > node.x ? [node.x, 3, 0] : null);
+    }
+  }
+});
+
+test('tactical high-ground forward fallback does not raycast rejected rear sites again', () => {
+  const nodes = [-8, -4, 8].map((x, id) => ({ id, x, y: 3, z: 0, nb: [] }));
+  const cache = getNavCache({ nodes, validIds: nodes.map(n => n.id) });
+  const calls = [];
+  const frame = { blocked(from) { calls.push(from[0]); return from[0] < 0; } };
+  assert.deepEqual(cache.findHighGround([0, 0, 0], 4, 20, frame, null, [1, 0, 0]), [8, 3, 0]);
+  assert.equal(calls.length, 3);
+  assert.equal(new Set(calls).size, 3);
+});

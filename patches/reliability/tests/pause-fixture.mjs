@@ -40,12 +40,14 @@ function composed(rel, patched=false){let s=adaptTouchLayout(rel,adaptSource(rel
 function section(s,a,b){const at=s.indexOf(a),end=s.indexOf(b,at);assert.ok(at>=0&&end>at,a);return s.slice(at,end);}
 function sources(patched){const main=composed('src/main.js',patched),match=composed('src/game/match.js',patched);
 const methods=[section(main,'  pause() {','\n  async quitToMenu() {'),section(main,'  _padMenus() {','\n  _updateHud(dt) {'),section(main,'  _onKey(e, repeat) {','\n  _onPointerUnlock() {')].join('\n');return {main,match,methods};}
-export async function boot(patched=true,{transform=(_rel,source)=>source}={}){
+export async function boot(patched=true,{transform=(_rel,source)=>source,initiallyFocused}={}){
  const {match,methods}=sources(patched);
  const f=await fixture(), modules=new Map(),listeners=new Map();let pads=[];
  const cls=()=>({add(){},remove(){},toggle(){}});
- const context=vm.createContext({console,performance,AbortController,setTimeout,clearTimeout,screen:{width:1000,height:700,orientation:{angle:0}},innerWidth:1000,innerHeight:700,
- localStorage:{getItem:()=>null},navigator:{userAgent:'resume probe',maxTouchPoints:0,getGamepads:()=>pads},window:{addEventListener(n,fn){listeners.set(n,[...(listeners.get(n)||[]),fn]);}},document:{documentElement:{classList:cls()},addEventListener(){},pointerLockElement:null}});
+ const listen=(n,fn)=>{listeners.set(n,[...(listeners.get(n)||[]),fn]);};
+ const focusEnv=initiallyFocused===undefined?{}:{addEventListener:listen};
+ const context=vm.createContext({...focusEnv,console,performance,AbortController,setTimeout,clearTimeout,screen:{width:1000,height:700,orientation:{angle:0}},innerWidth:1000,innerHeight:700,
+ localStorage:{getItem:()=>null},navigator:{userAgent:'resume probe',maxTouchPoints:0,getGamepads:()=>pads},window:{addEventListener:listen},document:{hasFocus:()=>initiallyFocused??true,documentElement:{classList:cls()},addEventListener(){},pointerLockElement:null}});
  function synthetic(id,v){return new vm.SyntheticModule(Object.keys(v),function(){for(const[n,x]of Object.entries(v))this.setExport(n,x);},{context,identifier:id});}
  function load(file){if(modules.has(file))return modules.get(file);const rel=path.relative(UP,file);let m;
  if(['src/core/ctx.js','src/config.js','src/game/physics.js'].includes(rel))m=synthetic(file,f);

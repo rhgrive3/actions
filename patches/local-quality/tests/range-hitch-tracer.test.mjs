@@ -1054,3 +1054,43 @@ test('Wave 3b: beginPreFrame/endPreFrame captures simulation-debt drain work, ti
 
   tracer.dispose();
 });
+
+test('delayed Long Tasks are attributed to the inter-frame gap even when they finish before the next frame', () => {
+  let clock=100,deliver;
+  class Observer {
+    static supportedEntryTypes=['longtask'];
+    constructor(callback){deliver=callback;}
+    observe(){}
+    disconnect(){}
+  }
+  const game={_frame(){clock+=2;}};
+  const tracer=installHitchTracer(game,{env:{PerformanceObserver:Observer},now:()=>clock});
+  const sample=at=>{clock=at;game._frame();tracer.record(at,2,{frameRateHz:60});};
+  try {
+    sample(100);sample(500);
+    deliver({getEntries:()=>[{startTime:200,duration:150}]});
+    const latest=tracer.snapshot().latest;
+    assert.equal(latest.longTaskMs,0);
+    assert.equal(latest.longTaskGapMs,150);
+    assert.equal(latest.cause,'browser main-thread long task before frame');
+  } finally { tracer.dispose(); }
+});
+test('aborting a wrapped frame clears its synchronous contribution instead of leaking into record()', () => {
+  let clock=100,fail=true;
+  const game={_frame(){clock+=2;if(fail)throw Error('frame failure');}};
+  const tracer=installHitchTracer(game,{env:{},now:()=>clock});
+  try {
+    tracer.beginPreFrame();clock+=8;tracer.endPreFrame();
+    assert.throws(()=>game._frame(),/frame failure/);
+    tracer.abortPreFrame();
+    tracer.record(100,10,{frameRateHz:60});
+    assert.equal(tracer.snapshot().capturedFrames,0);
+    fail=false;clock=200;
+    tracer.beginPreFrame();clock+=1;tracer.endPreFrame();game._frame();
+    tracer.record(200,3,{frameRateHz:60});
+    const latest=tracer.snapshot().latest;
+    assert.equal(tracer.snapshot().capturedFrames,1);
+    assert.equal(latest.workMs,3);
+    assert.equal(latest.workTiming.consistent,true);
+  } finally {tracer.dispose();}
+});

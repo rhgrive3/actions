@@ -1,3 +1,5 @@
+import { consumeAstarBudget } from '../runtime/ranked/nav-reachability.mjs';
+import { OWNED_RANKED_BLOCKED } from '../runtime/ranked/frame-ownership.mjs';
 import { adaptIntegratedBotSource } from '../bot-integration-2099-adapter.mjs';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -1379,4 +1381,154 @@ test('A donor in danger after braking cancels the rendezvous before the throw', 
     assert.equal(run.waits,12);
     assert.deepEqual(run.events,[]);
   }
+});
+
+test('Rainmaker firing-position search resumes the strict ring before the loose ring', () => {
+  const nodes = [11, 12, 16, 17, 18, 19].map((x, id) => ({ id, x, y: 0, z: 0, nb: [] }));
+  const calls = [];
+  const nav = { nodes, validIds: nodes.map(n => n.id), nearest: () => 0,
+    path(_start, end) { calls.push(end); return end === 1 ? [0, 1] : null; } };
+  const { brain, goal, G } = setup('rainmaker', 'barrier', [16, 0, 0],
+    { weapon: { kind: 'shooter', range: 24 }, vel: new Vec3() }, nav, { time: 0 });
+  goal.aim = [0, 0, 0]; goal._tacticalStandOff = true;
+  assert.equal(consumeAstarBudget(G, 4), true);
+  brain.update(1 / 60);
+  assert.deepEqual(calls, [], 'budget denial must not try a lower tier');
+  assert.equal(brain._rankedBarrierApproach, null, 'budget denial must not cache a radial fallback');
+  for (const pair of [[2, 3], [4, 5], [0, 1]]) {
+    const before = calls.length;
+    G.time += 1 / 60;
+    brain.update(1 / 60);
+    assert.deepEqual(calls.slice(before), pair, 'each slice visits the same ordered candidates once');
+  }
+  assert.equal(brain._rankedBarrierApproach?.node, 1);
+  assert.equal(brain._rankedBarrierApproachSearch, null);
+});
+
+for (const startDeferred of [false, true]) {
+  test(`Rainmaker shield growth invalidates a ${startDeferred ? 'pending' : 'selected'} firing position`, () => {
+    const nodes = [0, 2.5, 4].map((x, id) => ({ id, x, y: 0, z: 0, nb: [] }));
+    const nav = { nodes, validIds: nodes.map(n => n.id), nearest: () => 0, path: (_start, end) => [0, end] };
+    const { brain, engine, match, G } = setup('rainmaker', 'barrier', [0, 0, 0],
+      { weapon: { kind: 'shooter', range: 24 }, vel: new Vec3() }, nav, { time: 0 });
+    match.opts = { navTacticsAblation: { routes: false } };
+    engine.rule.state = { pos: [0, 0, 0], barrier: { active: true, team: 0, health: 1000, balance: 0, max: 1000 } };
+    if (startDeferred) assert.equal(consumeAstarBudget(G, 4), true);
+    brain.update(1 / 60);
+    if (startDeferred) {
+      assert.ok(brain._rankedBarrierApproachSearch);
+      assert.equal(brain._rankedBarrierApproach, null);
+    } else assert.equal(brain._rankedBarrierApproach?.node, 1);
+    engine.rule.state.barrier.balance = 1000;
+    G.time += 1 / 60;
+    brain.update(1 / 60);
+    assert.equal(brain._rankedBarrierApproach?.node, 2);
+    assert.equal(brain._rankedBarrierApproachSearch, null);
+  });
+}
+
+test('Rainmaker emergency retreat can start while firing-position search is deferred', () => {
+  const nodes = [9, 10, 11].map((x, id) => ({ id, x, y: 0, z: 0, nb: [] }));
+  const calls = [];
+  const nav = { nodes, validIds: nodes.map(n => n.id), nearest: () => 0,
+    path(_start, end) { calls.push(end); return end === 1 ? [0, 1] : null; } };
+  const { brain, engine, match, G } = setup('rainmaker', 'barrier', [0, 0, 0],
+    { weapon: { kind: 'shooter', range: 24 }, vel: new Vec3() }, nav, { time: 0 });
+  match.opts = { navTacticsAblation: { routes: false } };
+  engine.rule.state = { barrier: { active: true, team: 1, health: 100 } };
+  brain.update(1 / 60);
+  assert.deepEqual(calls, [0, 1], 'the failed firing route is not searched twice');
+  assert.equal(brain._rankedBarrierApproach, null);
+  assert.equal(brain._rankedBarrierRetreat?.x, 10, 'safe retreat starts without waiting a frame');
+  G.time += 1 / 60;
+  brain.update(1 / 60);
+  assert.equal(brain._rankedBarrierApproach?.node, 1, 'firing preference eventually resumes');
+  assert.equal(brain._rankedBarrierRetreat, null);
+});
+
+test('Rainmaker unreachable ring uses real directed A* and keeps the first reachable position', () => {
+  const src = readFileSync(new URL('../../../inkwave-public/src/game/nav.js', import.meta.url), 'utf8')
+    .replace(/^import .*;$/gm, '').replace(/^export /gm, '');
+  const NavGraph = new Function('THREE', src + ';return NavGraph;')({ Vector3: Vec3 });
+  const nav = new NavGraph(null, null, { deferBuild: true });
+  for (let z = -23; z <= 23; z++) for (let x = -23; x <= 23; x++) {
+    nav.nodes.push({ id: nav.nodes.length, x, y: 0, z, nb: [], zone: -1 });
+  }
+  nav.validIds = nav.nodes.map(n => n.id);
+  const start = nav.nodes.find(n => n.x === 0 && n.z === 0);
+  const chosen = nav.nodes.find(n => n.x === 19 && n.z === 0);
+  const otherSpawn = nav.nodes.find(n => n.x === 2 && n.z === 0);
+  otherSpawn.zone = 1;
+  start.nb.push({ to: otherSpawn.id, cost: 2 }, { to: chosen.id, cost: 19 });
+  nav.nearest = () => start.id;
+  const calls = [];
+  const realPath = nav.path;
+  nav.path = function (_start, end, team, ...args) {
+    calls.push(end);
+    return realPath.call(this, _start, end, team, ...args);
+  };
+  const { brain } = setup('rainmaker', 'barrier', [0, 0, 0],
+    { weapon: { kind: 'shooter', range: 30 }, vel: new Vec3() }, nav, { time: 0 });
+  brain.update(1 / 60);
+  assert.ok(calls.length <= 2, 'candidate checks must fit one slice');
+  assert.equal(brain._rankedBarrierApproach?.node, chosen.id);
+  assert.equal(brain._rankedBarrierApproachSearch, null);
+  assert.equal(realPath.call(nav, chosen.id, start.id, 0), null);
+});
+
+test('Rainmaker firing-position search caps blocked rays and resumes the first clear ray', () => {
+  const nodes = Array.from({ length: 80 }, (_, id) => ({ id, x: 3 + id / 10, y: 0, z: 0, nb: [] }));
+  const calls = [];
+  const nav = { nodes, validIds: nodes.map(n => n.id), nearest: () => 0, path(_start, end) { calls.push(end); return [0, end]; } };
+  const { brain, engine, G } = setup('rainmaker', 'barrier', [0, 0, 0],
+    { weapon: { kind: 'shooter', range: 24 }, vel: new Vec3() }, nav, { time: 0 });
+  const rays = [];
+  engine.frame.blocked = (a, b) => {
+    if (a[0] >= 3 && a[1] === 1.1 && b[1] === 1 && b[0] === 0 && b[2] === 0) rays.push(a[0]);
+    return a[0] < 9.4;
+  };
+  engine.frame[OWNED_RANKED_BLOCKED] = engine.frame.blocked;
+  brain.update(1 / 60);
+  assert.equal(rays.length, 32);
+  assert.deepEqual(calls, []);
+  for (let n = 0; n < 2; n++) { G.time += 1 / 60; brain.update(1 / 60); }
+  assert.equal(rays.length, 65);
+  assert.deepEqual(calls, [64]);
+  assert.equal(brain._rankedBarrierApproach?.node, 64);
+});
+
+test('Rainmaker ordinary firing can use the last legal A* slot without reserving retreat', () => {
+  const nodes = [{id:0,x:0,y:0,z:0,zone:-1,nb:[{to:1,cost:4}]},{id:1,x:4,y:0,z:0,zone:-1,nb:[]}];
+  const calls = [];
+  const nav = {nodes,validIds:[0,1],nearest:()=>0,path(a,b,team){calls.push([a,b,team]);return [a,b];}};
+  const {brain,engine,match,G}=setup('rainmaker','barrier',[0,0,0],
+    {weapon:{kind:'shooter',range:24},vel:new Vec3()},nav,{time:0});
+  engine.rule.state={pos:[0,0,0],barrier:{active:true,team:0,health:1000}};
+  match.opts={navTacticsAblation:{routes:false}};
+  for(let t=0;t<5;t++){
+    G.time=t/60;
+    assert.ok(consumeAstarBudget(G,2,1));
+    assert.ok(consumeAstarBudget(G,1,0));
+    brain.update(1/60);
+  }
+  assert.deepEqual(calls,[[0,1,0]]);
+  assert.equal(brain._rankedBarrierApproach?.node,1);
+});
+
+test('Rainmaker stops reserving the last slot after exhausting the emergency retreat candidates', () => {
+  const nodes = [0,9,9.1,9.2,9.3,9.4,9.5,9.6,9.7,20].map((x,id)=>({id,x,y:0,z:0,zone:-1,nb:[]}));
+  const calls=[];
+  const nav={nodes,validIds:nodes.map(n=>n.id),nearest:()=>0,path(a,b,team){calls.push([a,b,team]);return b===9?[a,b]:null;}};
+  const {brain,engine,match,G}=setup('rainmaker','barrier',[0,0,0],
+    {weapon:{kind:'shooter',range:30},vel:new Vec3()},nav,{time:0});
+  engine.rule.state={pos:[0,0,0],barrier:{active:true,team:1,health:100}};
+  match.opts={navTacticsAblation:{routes:false}};
+  for(let t=0;t<24&&!brain._rankedBarrierApproach;t++){
+    G.time=t/60;
+    assert.ok(consumeAstarBudget(G,2,1));
+    assert.ok(consumeAstarBudget(G,1,0));
+    brain.update(1/60);
+  }
+  assert.ok(calls.some(([,end])=>end===9),'last global slot becomes available once retreat is exhausted');
+  assert.equal(brain._rankedBarrierApproach?.node,9);
 });

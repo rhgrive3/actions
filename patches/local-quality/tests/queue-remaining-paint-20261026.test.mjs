@@ -362,3 +362,23 @@ test('paint source adapter is isolated and fail-closed', () => {
   assert.throws(() => adaptRemainingPaint20261026('src/world/paint.js', candidate), /source anchor/);
   assert.doesNotThrow(() => new vm.SourceTextModule(candidate));
 });
+
+test('production paint composition identifies the first failing stage and preserves its exact anchor error', () => {
+  const rawPaint = fs.readFileSync(path.join(SRC, 'src/world/paint.js'), 'utf8');
+  const regionAnchor = `        const i0 = Math.max(0, Math.floor((lu - radius) / f.cu)), i1 = Math.min(f.nu - 1, Math.floor((lu + radius) / f.cu));
+        const j0 = Math.max(0, Math.floor((lv - radius) / f.cv)), j1 = Math.min(f.nv - 1, Math.floor((lv + radius) / f.cv));
+        for (let j = j0; j <= j1; j += 2) for (let i = i0; i <= i1; i += 2) {
+          const du = (i + 0.5) * f.cu - lu, dv = (j + 0.5) * f.cv - lv;
+          if (du * du + dv * dv > radius * radius) continue;
+          const k = f.grid + j * f.nu + i;
+          if (this.dead[k]) continue;
+          const g = this.grid[k];`;
+  assert.equal(rawPaint.split(regionAnchor).length, 2, 'raw region walk has exactly one tested anchor');
+  for (const replacement of ['', regionAnchor + '\n' + regionAnchor]) {
+    assert.throws(() => adaptBuildSource('src/world/paint.js', rawPaint.replace(regionAnchor, replacement)), error => {
+      assert.match(error.message, /^Paint composition at adaptCombatGpuCpuPerfect:/);
+      assert.match(error.cause?.message, /CPU-01.*expected exactly one connection/);
+      return true;
+    });
+  }
+});
