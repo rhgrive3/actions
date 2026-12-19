@@ -606,5 +606,21 @@ test('native ink bounds storage grows only for touched pages and leaves atlas/so
   assert.deepEqual(atlasOrder,selected);
   mesh.selectVisible(camera);
   assert.deepEqual(Array.from(geometry.index.array.subarray(0,geometry.drawRange.count)),expected);
+
+  // A replacement paint owner starts with no pages even though the old
+  // owner still exists (for example while its previous stage tears down).
+  const nextOrder=[];
+  const nextPaint={paintFaces:faces,grid:new Uint8Array(1),_pushQuad(face){nextOrder.push(face.triangles[0]);},clear(){nextOrder.length=0;}};
+  mesh.bindPaint(nextPaint,{knownEmpty:true});
+  assert.equal(snapshotBytes(),0);
+  assert.equal(mesh.selectVisible(camera),0);
+  nextPaint._pushQuad(faces[256],0,1,0,1);
+  assert.equal(snapshotBytes(),19*8,'the new owner allocates only the partial last page');
+  paint.clear();
+  assert.deepEqual(nextOrder,[256],'clearing the retired paint owner cannot clear the new atlas');
+  assert.equal(mesh.selectVisible(camera),1);
+  assert.deepEqual(Array.from(geometry.index.array.subarray(0,geometry.drawRange.count)),[768,769,770]);
+  assert.equal(snapshotBytes(),19*8);
  } finally {mesh.dispose();mesh.material.dispose();}
+ assert.equal(mesh._faceBoundSnap,null,'disposal releases the final replacement page');
 });
