@@ -47,7 +47,8 @@ function archive() {
 async function cli(argv, env, {sampler = false} = {}) {
   const process = {argv:['node', url.fileURLToPath(sourceURL), ...argv], execPath:'node', stderr:{write(){}}};
   const context = vm.createContext({
-    URL, process, setTimeout, clearTimeout,
+    URL, process, performance: env.performance ?? performance,
+    setTimeout: env.setTimeout ?? setTimeout, clearTimeout: env.clearTimeout ?? clearTimeout,
     console:{error:(...args)=>env.logs.push(args.join(' '))},
   });
   function mod(values) {
@@ -301,7 +302,7 @@ test('a wedged shard is killed at its deadline and reported as a failed shard', 
   a.spawn = (_cmd, args) => {
     const proc = new EventEmitter();
     const shard = Number(path.basename(args[4]).split('.')[1]);
-    proc.kill = (sig) => { killed.push([shard, sig]); realSetTimeout(() => proc.emit('exit', null, sig), 0); };
+    proc.kill = (sig) => { killed.push([shard, sig]); realSetTimeout(() => proc.emit('exit', null, sig), 0); return true; };
     if (shard === 0) realSetTimeout(() => proc.emit('exit', 0), 0);
     return proc; // shard 1 never exits on its own
   };
@@ -312,6 +313,65 @@ test('a wedged shard is killed at its deadline and reported as a failed shard', 
   assert.deepEqual(killed, [[1, 'SIGKILL']]);
   assert.equal(a.exit, 1);
   assert.equal(summary.coverage.failedShards.length, 1);
-  assert.match(summary.coverage.failedShards[0].error, /^timed out after/);
+  assert.equal(summary.coverage.failedShards[0].error, 'timed out after 0.05s');
   assert.ok(Date.now() - t0 < 5000, 'does not wait for the wedged shard');
+});
+
+test('shard deadlines never feed Node an overflowing timer, and invalid durations do not spawn', async () => {
+  const max = 2 ** 31 - 1;
+  const args = ['--out','/audit','--stages','tidewater','--modes','tower','--seeds','1','--workers','1'];
+  for (const [duration, wait] of [
+    [['--shard-timeout','2147484'], 2147484000], [['--seconds','214748.4'], 2147604000],
+  ]) {
+    const a = archive();
+    const delays = [], signals = [];
+    let now = 0;
+    a.performance = {now:()=>now};
+    a.setTimeout = (callback, delay) => {
+      delays.push(delay);
+      const handle = {cleared:false};
+      queueMicrotask(() => {
+        if (!handle.cleared) {
+          // What Node would do with an out-of-range delay.
+          now += delay > max ? 1 : delay;
+          callback();
+        }
+      });
+      return handle;
+    };
+    a.clearTimeout = handle => { handle.cleared = true; };
+    a.spawn = () => {
+      const proc = new EventEmitter();
+      proc.kill = signal => { signals.push([signal, now]); queueMicrotask(() => proc.emit('exit',null,signal)); return true; };
+      return proc;
+    };
+    await cli([...args,...duration], a);
+    assert.deepEqual(delays, [max, wait - max], 'the second chunk waits for the actual remainder');
+    assert.deepEqual(signals, [['SIGKILL', wait]]);
+    assert.equal(a.exit, 1);
+  }
+  for (const option of [['--shard-timeout','1e307'],['--shard-timeout','0'],['--seconds','Infinity']]) {
+    const a = archive();
+    a.spawn = () => assert.fail('invalid timeout should not start workers');
+    await assert.rejects(cli([...args,...option], a), new RegExp(option[0]));
+    assert.ok(![...a.dirs].some(d => d.startsWith('/audit/run-')));
+  }
+});
+
+test('a normal exit already pending when the timer fires is not mislabeled a timeout', async () => {
+  const a = archive();
+  let attempted = 0;
+  a.spawn = (_cmd, args) => {
+    const proc = new EventEmitter();
+    const [task] = JSON.parse(a.files.readFileSync(args[4]));
+    a.files.appendFileSync(args[6], JSON.stringify(a.row(task.id, task)) + '\n');
+    proc.kill = () => { attempted++; queueMicrotask(() => proc.emit('exit',0,null)); return false; };
+    return proc;
+  };
+  await cli(['--out','/audit','--stages','tidewater','--modes','tower','--seeds','1','--workers','1','--shard-timeout','0.01'], a);
+  const run = [...a.dirs].find(p => p.startsWith('/audit/run-'));
+  assert.equal(attempted, 1);
+  assert.equal(a.summary(run).matches, 1);
+  assert.equal(a.summary(run).coverage.partial, false);
+  assert.equal(a.exit, 0);
 });

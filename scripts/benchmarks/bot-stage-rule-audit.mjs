@@ -319,17 +319,22 @@ async function buildTasks({ stages, modes, seeds, seconds }) {
 }
 
 async function runMain(o) {
-  fs.mkdirSync(o.out, { recursive: true });
+  const overrideMs = o.shardTimeoutSec === null ? null : checkedDeadlineMs(o.shardTimeoutSec * 1000, '--shard-timeout');
+  if (!Number.isFinite(o.seconds) || o.seconds < 0) throw new RangeError('--seconds must be a finite non-negative number');
   const { tasks, skipped } = await buildTasks(o);
   if (skipped.length) console.error(`[audit] skipped unsupported: ${skipped.join(', ')}`);
-  // An exclusive directory isolates even concurrent invocations and preserves
-  // legacy flat rows and any prior reports in the user-chosen output parent.
-  const runDir = fs.mkdtempSync(path.resolve(o.out, 'run-'));
-  console.error(`[audit] writing this run -> ${runDir}`);
   // Spread heavy native stages across workers.
   tasks.sort((a, b) => a.mode.localeCompare(b.mode) || a.id.localeCompare(b.id));
   const shards = Array.from({ length: o.workers }, () => []);
   tasks.forEach((t, i) => shards[i % o.workers].push(t));
+  const deadlines = shards.map((shard) => shard.length ? overrideMs ?? checkedDeadlineMs(
+    shard.reduce((ms, t) => ms + t.durationSec * SHARD_WALL_PER_SIM_SEC * 1000 + SHARD_TASK_BOOT_MS, 0), 'default shard timeout',
+  ) : 0);
+  // An exclusive directory isolates even concurrent invocations and preserves
+  // legacy flat rows and any prior reports in the user-chosen output parent.
+  fs.mkdirSync(o.out, { recursive: true });
+  const runDir = fs.mkdtempSync(path.resolve(o.out, 'run-'));
+  console.error(`[audit] writing this run -> ${runDir}`);
   const t0 = Date.now();
   // A failed shard (OOM kill, crash) must not discard the other shards' rows.
   const settled = await Promise.allSettled(shards.map((shard, i) => new Promise((resolve, reject) => {
@@ -339,14 +344,13 @@ async function runMain(o) {
     const p = spawn(process.execPath, ['--experimental-vm-modules', '--no-warnings', __filename, '--child', tf, '--child-out', path.join(runDir, `rows.${i}.jsonl`)], { stdio: ['ignore', 'inherit', 'inherit'] });
     // A wedged match must not hold the whole run: give the shard a generous
     // deadline (wall time per simulated second, plus boot), then kill it.
-    const deadlineMs = Number.isFinite(o.shardTimeoutSec) && o.shardTimeoutSec > 0 ? o.shardTimeoutSec * 1000
-      : shard.reduce((ms, t) => ms + (t.durationSec ?? o.seconds) * SHARD_WALL_PER_SIM_SEC * 1000 + SHARD_TASK_BOOT_MS, 0);
+    const deadlineMs = deadlines[i];
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; p.kill('SIGKILL'); }, deadlineMs);
-    p.on('error', (e) => { clearTimeout(timer); reject(e); });
+    const cancelDeadline = scheduleShardDeadline(deadlineMs, () => { timedOut = p.kill('SIGKILL'); });
+    p.on('error', (e) => { cancelDeadline(); reject(e); });
     p.on('exit', (code, signal) => {
-      clearTimeout(timer);
-      if (timedOut) reject(new Error(`timed out after ${Math.round(deadlineMs / 1000)}s`));
+      cancelDeadline();
+      if (timedOut && (signal === 'SIGKILL' || process.platform === 'win32' && code !== 0)) reject(new Error(`timed out after ${deadlineMs / 1000}s`));
       else if (code === 0) resolve();
       else reject(new Error(`exited ${signal || code}`));
     });
@@ -361,6 +365,25 @@ async function runMain(o) {
 // Native 90 s matches take about 60 s of wall time; 10x leaves room for slow CI.
 const SHARD_WALL_PER_SIM_SEC = 10;
 const SHARD_TASK_BOOT_MS = 120000;
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
+function checkedDeadlineMs(ms, label) {
+  if (!(ms > 0 && ms <= Number.MAX_SAFE_INTEGER)) throw new RangeError(`${label} must be positive and fit in a safe number of milliseconds`);
+  return ms;
+}
+
+function scheduleShardDeadline(ms, onTimeout) {
+  const start = performance.now();
+  let timer;
+  const check = () => {
+    const left = ms - (performance.now() - start);
+    if (left <= 0) onTimeout();
+    // Node converts a delay greater than MAX_TIMER_DELAY_MS to 1 ms.
+    else timer = setTimeout(check, Math.min(MAX_TIMER_DELAY_MS, Math.ceil(left)));
+  };
+  check();
+  return () => clearTimeout(timer);
+}
 
 // ---------------------------------------------------------------- analyze
 function taskKey(shard, row) {
