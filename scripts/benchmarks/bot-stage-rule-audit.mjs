@@ -338,21 +338,39 @@ async function runMain(o) {
     fs.writeFileSync(tf, JSON.stringify(shard));
     const p = spawn(process.execPath, ['--experimental-vm-modules', '--no-warnings', __filename, '--child', tf, '--child-out', path.join(runDir, `rows.${i}.jsonl`)], { stdio: ['ignore', 'inherit', 'inherit'] });
     p.on('error', reject);
-    p.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`shard ${i} exited ${code}`))));
+    p.on('exit', (code, signal) => (code === 0 ? resolve() : reject(new Error(`exited ${signal || code}`))));
   })));
-  const failed = settled.filter((r) => r.status === 'rejected');
-  for (const r of failed) console.error(`[audit] ${r.reason?.message || r.reason}`);
-  console.error(`[audit] ${tasks.length} matches in ${Math.round((Date.now() - t0) / 1000)}s -> ${runDir}`);
-  analyze(runDir);
-  if (failed.length) process.exitCode = 1;
+  const failedShards = settled.flatMap((r, shard) => r.status === 'rejected'
+    ? [{ shard, error: String(r.reason?.message || r.reason) }] : []);
+  for (const r of failedShards) console.error(`[audit] shard ${r.shard}: ${r.error}`);
+  console.error(`[audit] ${tasks.length} matches scheduled in ${Math.round((Date.now() - t0) / 1000)}s -> ${runDir}`);
+  if (analyze(runDir, { expected: tasks.length, failedShards }).coverage.partial) process.exitCode = 1;
 }
 
 // ---------------------------------------------------------------- analyze
+function taskKey(shard, row) {
+  return JSON.stringify([shard, row.id, row.seed]);
+}
+
+function validRow(row) {
+  if (!row || typeof row.id !== 'string' || typeof row.stage !== 'string' || typeof row.mode !== 'string') return false;
+  if (row.error != null) return typeof row.error === 'string' && row.error.length > 0;
+  return Number.isFinite(row.ticksRun) && row.ticksRun >= 0
+    && Array.isArray(row.actors) && row.actors.every((actor) => actor
+      && typeof actor.weaponId === 'string' && typeof actor.family === 'string'
+      && (actor.audit?.deaths == null || Array.isArray(actor.audit.deaths) && actor.audit.deaths.every((death) => death)))
+    && (!row.ranked || Array.isArray(row.ranked.counts))
+    && (!row.objective || Array.isArray(row.objective.presence))
+    && (row.samplerErr == null || typeof row.samplerErr === 'string');
+}
+
 function readRows(dir) {
-  const rows = [];
+  const records = [];
+  let malformed = 0, unreadableRowShards = 0;
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   const shards = entries.filter((entry) => !entry.isDirectory() && /^rows\.\d+\.jsonl$/.test(entry.name));
-  if (!shards.length) {
+  const manifests = entries.filter((entry) => !entry.isDirectory() && /^tasks\.\d+\.json$/.test(entry.name));
+  if (!shards.length && !manifests.length) {
     const runs = entries.filter((entry) => entry.isDirectory() && /^run-.+$/.test(entry.name));
     if (runs.length) {
       const shown = runs.map((entry) => path.resolve(dir, entry.name)).sort();
@@ -360,13 +378,28 @@ function readRows(dir) {
     }
   }
   for (const {name: f} of shards) {
-    for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) {
-      if (!line.trim()) continue;
-      // A child killed mid-append leaves a truncated last line: skip it.
-      try { rows.push(JSON.parse(line)); } catch { console.error(`[audit] skipped a malformed row in ${f}`); }
+    const shard = f.split('.')[1];
+    let lines;
+    try {
+      lines = fs.readFileSync(path.join(dir, f), 'utf8').split('\n');
+    } catch {
+      unreadableRowShards++;
+      console.error(`[audit] unreadable result shard ${f}`);
+      continue;
+    }
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].trim()) continue;
+      let row;
+      try { row = JSON.parse(lines[i]); } catch { /* A child can die mid-append. */ }
+      if (!validRow(row)) {
+        malformed++;
+        console.error(`[audit] skipped a malformed row in ${f}:${i + 1}`);
+        continue;
+      }
+      records.push({row, shard, label: `${f}:${i + 1}`});
     }
   }
-  return rows.sort((a, b) => a.id.localeCompare(b.id));
+  return {records, manifests, malformed, unreadableRowShards};
 }
 
 function group(list, keyFn) {
@@ -377,19 +410,60 @@ function group(list, keyFn) {
 const sum = (l, f) => l.reduce((n, x) => n + (Number(f(x)) || 0), 0);
 const mean = (l, f) => (l.length ? sum(l, f) / l.length : 0);
 
-export function analyze(dir) {
-  const rows = readRows(dir);
-  // Matches planned for this run (tasks.*.json) with no row: a shard died
-  // before writing them. Record them so a partial run never reads as complete.
-  const planned = [];
-  for (const name of fs.readdirSync(dir).filter((n) => /^tasks\.\d+\.json$/.test(n)).sort()) {
-    try { for (const t of JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))) if (t?.id) planned.push(t.id); }
-    catch { console.error(`[audit] unreadable ${name}`); }
+export function analyze(dir, {expected = null, failedShards = []} = {}) {
+  const {records, manifests, malformed, unreadableRowShards} = readRows(dir);
+  // Each expected result belongs to one worker, task ID and seed.
+  // Manifest-less legacy archives retain their original behavior.
+  const tasksByKey = new Map(), plannedIds = new Set(), invalidShards = new Set();
+  let planned = 0;
+  for (const {name} of manifests) {
+    const shard = name.split('.')[1];
+    try {
+      const tasks = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+      if (!Array.isArray(tasks) || !tasks.every((t) => typeof t?.id === 'string' && Number.isSafeInteger(t.seed))) throw new TypeError('invalid task list');
+      planned += tasks.length;
+      for (const t of tasks) {
+        const key = taskKey(shard, t), previous = tasksByKey.get(key);
+        tasksByKey.set(key, {id: t.id, remaining: (previous?.remaining || 0) + 1});
+        plannedIds.add(taskKey(null, t));
+      }
+    } catch {
+      invalidShards.add(shard);
+      console.error(`[audit] unreadable ${name}`);
+    }
   }
-  const seen = new Set(rows.map((r) => r.id));
-  const missing = planned.filter((id) => !seen.has(id)).sort();
+  let unexpectedRows = 0;
+  const seen = new Set();
+  const rows = records.flatMap(({row, shard, label}) => {
+    if (!manifests.length) return [row];
+    const id = taskKey(null, row), task = tasksByKey.get(taskKey(shard, row));
+    // Keep salvageable rows from a corrupt manifest, but not rows from an
+    // unplanned shard, or duplicates of receipts tied to a known plan.
+    if (!seen.has(id) && (task?.remaining > 0 || invalidShards.has(shard) && !plannedIds.has(id))) {
+      seen.add(id);
+      if (task) task.remaining--;
+      return [row];
+    }
+    unexpectedRows++;
+    console.error(`[audit] skipped an unplanned or duplicate row in ${label}`);
+    return [];
+  }).sort((a, b) => a.id.localeCompare(b.id));
+  const missing = [];
+  for (const task of tasksByKey.values()) {
+    for (let n = 0; n < task.remaining; n++) missing.push(task.id);
+  }
+  missing.sort();
+  const invalidManifests = invalidShards.size;
   const errors = rows.filter((r) => r.error);
   const ok = rows.filter((r) => !r.error);
+  const samplerErrors = ok.filter((r) => r.samplerErr).map((r) => ({ id: r.id, err: r.samplerErr.split('\n')[0] }));
+  const missingCount = missing.length + (expected === null ? 0 : Math.max(0, expected - planned));
+  const coverage = {
+    expected: expected ?? (manifests.length && invalidManifests === 0 ? planned : null),
+    recorded: rows.length, missing: missingCount, malformed, unexpectedRows, invalidManifests, unreadableRowShards, failedShards,
+    partial: Boolean(missingCount || malformed || unexpectedRows || invalidManifests || unreadableRowShards
+      || failedShards.length || errors.length || samplerErrors.length),
+  };
   const bots = ok.flatMap((r) => r.actors.map((a) => ({ ...a, stage: r.stage, mode: r.mode, match: r.id, sec: r.ticksRun / 60 })));
   const flags = [];
   const add = (kind, where, detail, weight = 1) => flags.push({ kind, where, detail, weight });
@@ -491,17 +565,20 @@ export function analyze(dir) {
   outliers(byFamily, 'family', 8);
 
   const summary = {
-    matches: ok.length, missing, errors: errors.map((e) => ({ id: e.id, error: e.error.split('\n')[0] })),
-    samplerErrors: ok.filter((r) => r.samplerErr).map((r) => ({ id: r.id, err: r.samplerErr.split('\n')[0] })),
+    matches: ok.length, missing, coverage, errors: errors.map((e) => ({ id: e.id, error: e.error.split('\n')[0] })),
+    samplerErrors,
     ranked: ok.filter((r) => r.ranked).map((r) => ({ id: r.id, counts: r.ranked.counts, winner: r.ranked.winner, sec: r2(r.ticksRun / 60), presence: r.objective?.presence, own: r.objective?.own, events: r.events })),
     byStage, byMode, byFamily, byWeapon,
     flags: flags.sort((a, b) => b.weight - a.weight),
   };
   fs.writeFileSync(path.join(dir, 'summary.json'), JSON.stringify(summary, null, 1));
   const md = [];
-  md.push(`# Bot stage x rule audit (${ok.length} matches, ${errors.length} errors${missing.length ? `, ${missing.length} missing` : ''})`, '');
+  md.push(`# Bot stage x rule audit (${ok.length} matches, ${errors.length} errors)${coverage.partial ? ' [PARTIAL]' : ''}`, '',
+    `Coverage: ${coverage.recorded} rows recorded / ${coverage.expected ?? 'unknown'} scheduled; ${coverage.missing} known missing, ${coverage.malformed} malformed rows, ${coverage.unexpectedRows} unplanned or duplicate rows, ${coverage.invalidManifests} unreadable manifests, ${coverage.unreadableRowShards} unreadable result shards.`, '');
+  if (coverage.failedShards.length) md.push('## Failed shards', ...coverage.failedShards.map((r) => `- Shard ${r.shard}: ${r.error}`), '');
   if (missing.length) md.push('## Missing (planned, no row written)', ...missing.map((id) => `- ${id}`), '');
   if (errors.length) md.push('## Errors', ...summary.errors.map((e) => `- ${e.id}: ${e.error}`), '');
+  if (samplerErrors.length) md.push('## Sampler errors', ...samplerErrors.map((e) => `- ${e.id}: ${e.err}`), '');
   const cols = ['key', 'n', 'kd', 'turf', 'stuckSec', 'homeShare', 'objShare', 'wallPinEvents', 'ledgeStallEvents', 'movementStallTicks', 'wallPushTicks', 'ditherTicks', 'loopTicks', 'idleTicks'];
   const heading = (c) => c === 'stuckSec' ? 'stuckSec (s/match)' : counters.includes(c) || motionKeys.includes(c) ? `${c} (/min)` : c;
   for (const [name, tab] of [['By stage', byStage], ['By rule', byMode], ['By family', byFamily]]) {
@@ -511,7 +588,7 @@ export function analyze(dir) {
     ...summary.ranked.map((r) => `| ${r.id} | ${r.counts.join('-')} | ${r.winner} | ${r.sec} | ${r.presence} | ${r.own} |`), '');
   md.push('## Flags (top 60)', ...summary.flags.slice(0, 60).map((x) => `- [${x.kind}] ${x.where}: ${x.detail}`), '');
   fs.writeFileSync(path.join(dir, 'summary.md'), md.join('\n'));
-  console.error(`[audit] summary -> ${path.join(dir, 'summary.md')} (${flags.length} flags)`);
+  console.error(`[audit] summary -> ${path.join(dir, 'summary.md')} (${ok.length} completed, ${flags.length} flags${coverage.partial ? ', partial' : ''})`);
   return summary;
 }
 
@@ -530,7 +607,9 @@ const { values } = parseArgs({
   },
 });
 if (values.child) await runChild(values.child, values['child-out']);
-else if (values.analyze) analyze(values.analyze);
+else if (values.analyze) {
+  if (analyze(values.analyze).coverage.partial) process.exitCode = 1;
+}
 else {
   await runMain({
     stages: values.stages.split(',').filter(Boolean),

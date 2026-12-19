@@ -78,14 +78,20 @@ function nativeWaterFixture() {
   });
 }
 
-function nativeWaterEdge(f, kind, height = 1.1) {
+function nativeWaterEdge(f, kind, height = 1.1, bank = null) {
   const { THREE, TriangleWorld, NativeLevel } = f;
   const V = (...args) => new THREE.Vector3(...args);
   const quad = (a, b, c, d) => [[...a, ...b, ...c], [...a, ...c, ...d]];
   const deck = (lo, hi, y) => quad([lo,y,-20], [lo,y,20], [hi,y,20], [hi,y,-20]);
-  const triangles = deck(-20, 0, 0);
-  if (kind !== 'water') triangles.push(...deck(kind === 'ledge' ? 0 : 0.03, 8, height));
-  if (kind === 'ledge') triangles.push(...quad([0,-2,-20], [0,-2,20], [0,height,20], [0,height,-20]));
+  const triangles = deck(bank?.start ?? -20, bank?.end ?? 0, 0);
+  if (bank) {
+    const { wall, lipY, lipWidth } = bank;
+    triangles.push(...deck(wall - lipWidth, wall, lipY), ...deck(wall, 8, height),
+      ...quad([wall,lipY,-20], [wall,lipY,20], [wall,height,20], [wall,height,-20]));
+  } else {
+    if (kind !== 'water') triangles.push(...deck(kind === 'ledge' ? 0 : 0.03, 8, height));
+    if (kind === 'ledge') triangles.push(...quad([0,-2,-20], [0,-2,20], [0,height,20], [0,height,-20]));
+  }
   const normals = triangles.flatMap(t => new THREE.Triangle(V(...t.slice(0,3)), V(...t.slice(3,6)), V(...t.slice(6,9))).getNormal(V()).toArray());
   const world = new TriangleWorld({
     triangles: Float64Array.from(triangles.flat()), normals: Float64Array.from(normals),
@@ -202,4 +208,61 @@ test('a hop onto a connected 1.2 m ledge is not turned back in the air', async (
   assert.equal(turnedBack, 0);
   assert.ok(a.grounded && a.pos.y > 1, `lands on the ledge, y=${a.pos.y.toFixed(2)} after ${jumps} jumps`);
   assert.equal(jumps, 1);
+});
+
+
+test('a separate raised bank is not an airborne recovery direction', async () => {
+  const f = await nativeWaterFixture(), { THREE, PLAYER } = f;
+  for (const overWater of [true, false]) {
+    const level = nativeWaterEdge(f, 'bank', 1.2, { end: overWater ? -0.55 : -0.35, wall: 0, lipY: -0.2, lipWidth: 0.08 });
+    const dir = overWater ? -1 : 1;
+    const a = { grounded: false, form: 'squid', pos: new THREE.Vector3(-0.4, 0.4, 0),
+      vel: new THREE.Vector3(1.3 * dir, -2, 0), intent: { squid: true, jump: false } };
+    const move = new THREE.Vector3(dir, 0, 0);
+    assert.equal(level.groundHeight(-0.4, 0, 1) === -Infinity, overWater);
+    assert.equal(f.guardWaterEdgeVelocity(a, move, level, PLAYER.fallDeathY), true);
+    assert.ok(move.x < -0.7, 'retreat to the lower bank, not toward the disconnected raised wall');
+  }
+});
+
+test('rising over a lower bank does not make a separate raised wall a connected ledge', async () => {
+  const f = await nativeWaterFixture(), { THREE, PLAYER } = f;
+  const level = nativeWaterEdge(f, 'bank', 1.1, { wall: 0.7, lipY: -0.2, lipWidth: 0.11 });
+  const a = { grounded: false, form: 'squid', pos: new THREE.Vector3(-0.12, 0.12, 0),
+    vel: new THREE.Vector3(4, 2, 0), intent: { squid: true, jump: false } };
+  const move = new THREE.Vector3(1, 0, 0);
+  assert.equal(level.groundHeight(a.pos.x, a.pos.z, a.pos.y + 0.6), 0);
+  assert.equal(f.guardWaterEdgeVelocity(a, move, level, PLAYER.fallDeathY), true);
+  assert.equal(a.intent.squid, false);
+});
+
+test('a squid descending near a remote lower lip does not slide into the sea', async () => {
+  const f = await nativeWaterFixture(), { G, THREE, PLAYER } = f;
+  const level = nativeWaterEdge(f, 'bank', 1.1, { start: -0.58, wall: 0.7, lipY: -1.2, lipWidth: 0.11 });
+  G.level = level;
+  G.physics = new f.NativePhysics(level);
+  G.paint = { sample: () => 1, splat: () => 0 };
+  G.rig = { gameCam: { position: new THREE.Vector3(300, 300, 300) } };
+  G.time = 0;
+  G.actors = [];
+  const a = f.make('shooter');
+  delete a._integrate;
+  a.pos.set(-0.12, 0.12, 0);
+  a.vel.set(4, -2, 0);
+  a.groundN.set(0, 1, 0);
+  a.grounded = false;
+  a.form = 'squid';
+  let cause = null;
+  const splat = a.splat;
+  a.splat = function (attacker, how) { cause = how; return splat.call(this, attacker, how); };
+  for (let i = 0; i < 65 && a.alive; ++i) {
+    G.time += 1 / 60;
+    a.intent.squid = true;
+    a.intent.move.set(1, 0, 0);
+    f.guardWaterEdgeVelocity(a, a.intent.move, level, PLAYER.fallDeathY,
+      { brain: {}, nowT: G.time });
+    a.update(1 / 60);
+  }
+  assert.equal(cause, null);
+  assert.equal(a.alive, true);
 });
