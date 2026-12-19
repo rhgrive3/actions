@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import {PaintDryRegions} from '../paint-dry-region-grid.mjs';
 
-const context=vm.createContext({console});
+const context=vm.createContext({console,URLSearchParams});
 const external=values=>new vm.SyntheticModule(Object.keys(values),function(){for(const[k,v]of Object.entries(values))this.setExport(k,v);},{context});
 const module=new vm.SourceTextModule(fs.readFileSync(new URL('../paint-dry-regions.mjs',import.meta.url),'utf8'),{context});
 await module.link(name=>name==='three'?external(THREE):external({PaintDryRegions}));await module.evaluate();
@@ -15,7 +15,7 @@ function dryGeometry(top=1){
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(new Float32Array([-1,-1,0,1,-1,0,1,top,0,-1,top,0]),3));
  g.setIndex([0,1,2,0,2,3]);return g;
 }
-function make({native=true,size=128,top=1,type=THREE.UnsignedByteType}={}){
+function make({native=true,size=128,top=1,type=THREE.UnsignedByteType,search}={}){
  class Paint {
   constructor(){this.level={native};this.size=size;this.grid=new Uint8Array([1,2,0,2]);this.counts=[1,2];this._initGPU();}
   _initGPU(){
@@ -37,10 +37,29 @@ function make({native=true,size=128,top=1,type=THREE.UnsignedByteType}={}){
   clear(){this.quads=0;this.dryMesh.visible=false;return 7;}
   dispose(){this.rt.dispose();this.dryMesh.geometry.dispose();this.dryMesh.material.dispose();return 9;}
  }
- install(Paint);return new Paint();
+ install(Paint,search===undefined?undefined:{location:{search}});return new Paint();
 }
 function stamp(p){p.aPos.set([-.1,-.1,.1,-.1,.1,.1,-.1,.1]);p.quads=1;p._drawQuads();}
 function dry(p){p.dryMesh.visible=true;return p._drawQuads();}
+
+test('native dry tracker keeps coarse by default and only enables fine with explicit opt-in',()=>{
+ for(const [search,fine,maxRects] of [
+  [undefined,false,256],['?iwPaintDryFine=0',false,256],['?iwPaintDryFine=true',false,256],
+  ['?other=1&iwPaintDryFine=1',true,1024],
+ ]){
+  const p=make({search});
+  try {
+   for(let attempt=0;attempt<2;attempt++){
+    const s=p._iwPaintDryRegions;
+    assert.equal(s.tracker.fine,fine,search);
+    assert.equal(s.tracker.maxRects,maxRects);
+    assert.equal(s.geometry.index.count,maxRects*6);
+    stamp(p);dry(p);assert.equal(p.lastGeometry,s.geometry);
+    if(!attempt)p._initGPU();
+   }
+  } finally {p.dispose();}
+ }
+});
 
 test('native RGBA8 atlases use exact sparse dry geometry without changing ownership',()=>{
  for(const native of [true,false]){

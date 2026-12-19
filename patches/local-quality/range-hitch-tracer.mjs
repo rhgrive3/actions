@@ -1359,6 +1359,17 @@ export function installHitchTracer(game, {
               ticksP95: percentOf(tks, .95),
               ticksMax: Math.max(...tks),
             } : {}),
+            // Render-first (render-first-adapter.mjs): whether a presentation is
+            // pending now, any forced mode, and the measured automatic policy.
+            ...(typeof game.renderFirstMode === 'function' ? (() => {
+              const a = game._iwRenderFirstAuto;
+              return { renderFirst: {
+                split: !!game._iwPendingPresent,
+                forced: typeof game.renderFirst === 'boolean' ? game.renderFirst : (game._iwRenderFirstQuery ?? null),
+                auto: a ? { on: a.on, kept: a.kept, rejected: a.rejected,
+                  baseMs: a.base ? round(a.base * 1000) : null, coolS: a.cool > 0 ? round(a.cool) : 0 } : null,
+              } };
+            })() : {}),
           };
         })() : undefined,
         glPeak: (glPeak.geo || glPeak.tex || glPeak.calls || glPeak.tris) ? { ...glPeak } : undefined,
