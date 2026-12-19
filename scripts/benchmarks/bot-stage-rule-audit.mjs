@@ -73,7 +73,7 @@ function createSampler(f) {
         a, ring: [], alive: a.alive, lastSpawnT: 0, deathsSeen: 0,
         samples: 0, homeSamples: 0, maxAdvance: -Infinity, advSum: 0,
         spawnCamp: 0, stuck: 0, stuckObj: 0, stuckCells: {}, deathRecs: [],
-        objSamples: 0, modes: {}, lastSplat: null,
+        objSamples: 0, modes: {}, lastSplat: null, wallCells: {},
       })),
     };
     // Record who and what splatted each actor (Actor.splat(attacker, cause)).
@@ -161,6 +161,14 @@ function createSampler(f) {
     }
     if (!s.alive && a.alive) { s.lastSpawnT = now; s.ring.length = 0; }
     s.alive = a.alive;
+    // Pushing into a wall (same test as bot-motion-audit wallPushTicks), by spot.
+    if (a.alive && !a.superJumpState && a.contacts?.wall) {
+      const mv = a.intent?.move;
+      if (mv && Math.hypot(mv.x || 0, mv.z || 0) > 0.2 && Math.hypot(a.vel?.x || 0, a.vel?.z || 0) < 0.5) {
+        const key = `${Math.round(a.pos.x / 2) * 2},${Math.round(a.pos.y)},${Math.round(a.pos.z / 2) * 2}|${String(b?.mode || 'none')}`;
+        s.wallCells[key] = (s.wallCells[key] || 0) + 1;
+      }
+    }
     if (tick % SAMPLE_TICKS !== 0 || !a.alive || a.superJumpState) return;
     const mode = String(b?.mode || 'none');
     s.modes[mode] = (s.modes[mode] || 0) + 1;
@@ -227,6 +235,7 @@ function createSampler(f) {
             stuckSec: r2(s.stuck * SAMPLE_TICKS / 60),
             stuckOnObjSec: r2(s.stuckObj * SAMPLE_TICKS / 60),
             stuckCells: s.stuckCells,
+            wallCells: Object.fromEntries(Object.entries(s.wallCells).filter(([, n]) => n >= 30)),
             objShare: s.samples ? r2(s.objSamples / s.samples) : null,
             modes: s.modes,
             deaths,
@@ -363,6 +372,19 @@ export function analyze(dir) {
     if (s.sec >= 8 && s.matches.size >= 2) add('stuck-spot', k, `${r2(s.sec)}s, ${s.bots.size} bots in ${s.matches.size} matches, brain=${JSON.stringify(s.modes)}, weapons=${[...s.weapons].slice(0, 4).join('/')}`, s.sec);
   }
   for (const b of bots) if ((b.audit?.stuckSec || 0) >= 15) add('stuck-bot', `${b.stage} ${b.mode} ${b.weaponId}`, `${b.audit.stuckSec}s not moving off objective (${b.match})`, b.audit.stuckSec);
+
+  // 1b. pushing into the same wall spot in several matches (ticks, >= 0.5 s per bot)
+  const walls = new Map();
+  for (const b of bots) for (const [key, n] of Object.entries(b.audit?.wallCells || {})) {
+    const [cell, mode] = key.split('|');
+    const k = `${b.stage} @${cell}`;
+    const w = walls.get(k) || { sec: 0, matches: new Set(), modes: {}, weapons: new Set() };
+    w.sec += n / 60; w.matches.add(b.match); w.weapons.add(b.weaponId); w.modes[mode] = (w.modes[mode] || 0) + n;
+    walls.set(k, w);
+  }
+  for (const [k, w] of [...walls].sort((x, y) => y[1].sec - x[1].sec).slice(0, 12)) {
+    if (w.sec >= 3 && w.matches.size >= 2) add('wall-spot', k, `${r2(w.sec)}s pushing into a wall in ${w.matches.size} matches, brain=${JSON.stringify(w.modes)}, weapons=${[...w.weapons].slice(0, 4).join('/')}`, w.sec);
+  }
 
   // 2. never leaves home side / camps at spawn
   for (const b of bots) {
