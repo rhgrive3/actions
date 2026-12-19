@@ -1,0 +1,154 @@
+{
+  "barnacle": {
+    "sha256": "9868c639000899d913721f4450b793e156609c502dafef27e0cbaddcb3bff3e9",
+    "simplify": [
+      "Fld_Section01_Hed_HAT01__HAT000",
+      "Fld_Section01_Shs_BOT011_1__BOT011",
+      "Fld_Section01_pCube7563_1__VinylSheet01"
+    ],
+    "duplicates": []
+  },
+  "bluefin": {
+    "sha256": "04426423d4b5b3b4d872e7e348676bfc4dd579493a49be45207d3937cc6c6fe1",
+    "simplify": [
+      "FldObj_Ruins03PntStage_pCylinder3004280_1__RopeSingle",
+      "FldObj_Ruins03PntStage_pCylinder3004455_1__RopeSingle_ol",
+      "Fld_Ruins03_polySurface8362406036__RopeSingle"
+    ],
+    "duplicates": []
+  },
+  "brinewater": {
+    "sha256": "c27ec1bf234fdd19ceaab3d28c069bd47fb5d3cdd4fb1dd9a3390a823763f2b3",
+    "simplify": [
+      "Fld_BigSlope00_Body_low_1__Onigawara00",
+      "Fld_BigSlope00_Lid00_1__Polytank00"
+    ],
+    "duplicates": []
+  },
+  "crableg": {
+    "sha256": "b77fcec33bb7c13fa17c7dd6c9489a9ea337c5c26101fe2769b3d71392baf0fc",
+    "simplify": [],
+    "duplicates": [
+      [
+        "FldBG_MainFieldUnderConcrete_SpiderIronFrameA00_L1_group222236218_TestField2142_1__SpiderIronFrameB00",
+        "FldBG_MainFieldUnderConcreteTcl_SpiderIronFrameA00_L1_group222236218_TestField2142_1__SpiderIronFrameB00"
+      ],
+      [
+        "FldBG_MainFieldUnderConcrete_group222236255_pCube194018__DVMidBuilding_B",
+        "FldBG_MainFieldUnderConcreteTcl_group222236255_pCube194018__DVMidBuilding_B"
+      ]
+    ]
+  },
+  "eeltail": {
+    "sha256": "264a6ed17bac79637224d7caa87a82e27c50af75afd246b070f2cda7ae16576d",
+    "simplify": [
+      "FldBG_District00_brickWall_1__OfficeWall00",
+      "Fld_District00_Code0__WaterTank00_cp"
+    ],
+    "duplicates": []
+  },
+  "mincemeat": {
+    "sha256": "936ce9526e6562a781f151c4efbbf95c990380f19667e6c0b469377f4fb6fb52",
+    "simplify": [
+      "FldObj_Scrap01_Slope_TrashBagLarge_LOD0_157_1__TrashBags",
+      "Fld_Scrap01_TrashBagLarge_LOD0_108_1__TrashBags"
+    ],
+    "duplicates": []
+  },
+  "scorch": {
+    "sha256": "565869f516ae33881ce128e8005ac8da446f508d4309066f4cfbbda7b7a6dbed",
+    "simplify": [
+      "Fld_Yunohana_CorrRoofA1_1__AbandRespawnPlat01_np",
+      "Fld_Yunohana_cloth1_low_1__AbandRespawnPlat01"
+    ],
+    "duplicates": []
+  },
+  "shipshape": {
+    "sha256": "67fd95305288a072c555b5fee87ea02091cb141eb0fc4fb73bd04802d51dbe7d",
+    "simplify": [
+      "Fld_Twist00_DoorHandle_1_1__SideMachine00"
+    ],
+    "duplicates": []
+  },
+  "umami": {
+    "sha256": "2ca0779f28c6e2008e22d380249a767c1abc40500edb2230ae453fc392ffa9c6",
+    "simplify": [
+      "Fld_Factory00_Clt_COP103_low1_1__Props03"
+    ],
+    "duplicates": []
+  },
+  "undertow": {
+    "sha256": "6e968de0f882b0c910ff8018f22ab93f907b27c1cf5839ca820b5cd43dc20cc8",
+    "simplify": [],
+    "duplicates": [
+      [
+        "FldBG_Temple01_Light08_1__CeilingLight00",
+        "Fld_BGTemple01_Light08_1__CeilingLight00"
+      ],
+      [
+        "FldBG_Temple01_group19340_1__WallObject00",
+        "Fld_BGTemple01_group19340_1__WallObject00"
+      ],
+      [
+        "FldBG_Temple01_group19378_1__Ceiling00",
+        "Fld_BGTemple01_group19378_1__Ceiling00"
+      ],
+      [
+        "FldBG_Temple01_group21269_2__Sunflower00",
+        "Fld_BGTemple01_group21269_2__Sunflower00"
+      ],
+      [
+        "FldBG_Temple01_mesh01_low47_10__PillarBanners00",
+        "Fld_BGTemple01_mesh01_low47_10__PillarBanners00"
+      ],
+      [
+        "FldBG_Temple01_mesh01_low_10__PillarBG00",
+        "Fld_BGTemple01_mesh01_low_10__PillarBG00"
+      ],
+      [
+        "FldBG_Temple01_mesh01_low_1__WallScaffold00",
+        "Fld_BGTemple01_mesh01_low_1__WallScaffold00"
+      ],
+      [
+        "FldBG_Temple01_mesh06_low156_1__PillarObject00",
+        "Fld_BGTemple01_mesh06_low156_1__PillarObject00"
+      ],
+      [
+        "FldBG_Temple01_mesh06_low__FloorBGRock00",
+        "Fld_BGTemple01_mesh06_low__FloorBGRock00"
+      ],
+      [
+        "FldBG_Temple01_mesh24_low1_1__WallScaffold01",
+        "Fld_BGTemple01_mesh24_low1_1__WallScaffold01"
+      ],
+      [
+        "FldBG_Temple01_model00__CeilingSun00",
+        "Fld_BGTemple01_model00__CeilingSun00"
+      ],
+      [
+        "FldBG_Temple01_pCube21446_1__PillarUnderBG00",
+        "Fld_BGTemple01_pCube21446_1__PillarUnderBG00"
+      ],
+      [
+        "FldBG_Temple01_pCube21480_1__FloorBGConcrete00",
+        "Fld_BGTemple01_pCube21480_1__FloorBGConcrete00"
+      ],
+      [
+        "FldBG_Temple01_pCylinder15__WallInnermost00",
+        "Fld_BGTemple01_pCylinder15__WallInnermost00"
+      ],
+      [
+        "FldBG_Temple01_pPlane156__FloorBlack00",
+        "Fld_BGTemple01_pPlane156__FloorBlack00"
+      ]
+    ]
+  },
+  "urchin": {
+    "normalWeight": 0.2,
+    "sha256": "9bd22a0ed59e759f06f380de155c424b62d2a1ec0fccbfe86034125199ecd733",
+    "simplify": [
+      "Fld_Crank02_fan00_low14_1__CrankOthers00_np"
+    ],
+    "duplicates": []
+  }
+}

@@ -11,6 +11,7 @@
  * Requires `meshoptimizer` (WASM) installed in the runtime environment.
  * Does NOT modify collision, BVH, or paint-face buffers.
  *
+ * Use --reviewed-static for the additional stages in reviewed-static.json.
  * Airport static-only pass (meshoptimizer@1.3.0, no visibility culler):
  * From this directory, BASE is the hydrated native-prebuilt/airport at 5543770.
  * node optimize-display-mesh-v9.mjs --airport-static --stage-dir "$BASE" --out-dir "$WORK/v9"
@@ -21,6 +22,7 @@
 import fs from 'fs';
 import { createHash } from 'node:crypto';
 import os from 'os';
+import { computeNormalCones } from './optimize-lossless-prebuilt.mjs';
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { pathToFileURL } from 'url';
@@ -34,10 +36,11 @@ function parseArgs(argv) {
     else if (k === '--out-dir') args.outDir = argv[++i];
     else if (k === '--vis-cull-bin') args.visCullBin = argv[++i];
     else if (k === '--airport-static') args.airportStatic = true;
+    else if (k === '--reviewed-static') args.reviewedStatic = true;
     else if (k === '--res') args.res = Number(argv[++i]) || 256;
   }
-  if (!args.stageDir || !args.outDir || Boolean(args.visCullBin) === Boolean(args.airportStatic)) {
-    console.error('Usage: node optimize-display-mesh-v9.mjs --stage-dir <dir> --out-dir <dir> (--vis-cull-bin <path> [--res 256] | --airport-static)');
+  if (!args.stageDir || !args.outDir || [args.visCullBin, args.airportStatic, args.reviewedStatic].filter(Boolean).length !== 1) {
+    console.error('Usage: node optimize-display-mesh-v9.mjs --stage-dir <dir> --out-dir <dir> (--vis-cull-bin <path> [--res 256] | --airport-static | --reviewed-static)');
     process.exit(2);
   }
   return args;
@@ -305,25 +308,96 @@ const stage = JSON.parse(stageBytes);
 // Airport's prebuilt flags every active object as alpha. These four static sandbag
 // assemblies have opaque prebuilt materials, no rule layers or depth fixes.
 // Pin this reviewed input so a later export or a repeated pass fails closed.
-const airportParts = new Set([
-  'Fld_Propeller00_HihgeB_low3_1__SideFloorParts00',
-  'Fld_Propeller00_Prop_ConstructionSandbag_0_10__SandbagRubberMat',
-  'Fld_Propeller00_Prop_Ruins03FireproofMortar_0_10__FireproofMortar',
-  'Fld_Propeller00_sandBag01_low10_1__Props03',
-]);
-if (args.airportStatic) {
+const airport = {
+  sha256: '198ced7192d608850b04a7b68d9e033f012dff38b3bebe0c6767bd46017f08e4',
+  duplicates: [],
+  simplify: [
+    'Fld_Propeller00_HihgeB_low3_1__SideFloorParts00',
+    'Fld_Propeller00_Prop_ConstructionSandbag_0_10__SandbagRubberMat',
+    'Fld_Propeller00_Prop_Ruins03FireproofMortar_0_10__FireproofMortar',
+    'Fld_Propeller00_sandBag01_low10_1__Props03',
+  ],
+};
+const plans = args.reviewedStatic
+  ? JSON.parse(fs.readFileSync(new URL('./reviewed-static.json', import.meta.url), 'utf8')) : {};
+const plan = args.airportStatic ? airport : plans[stage.id];
+const simplify = new Set(plan?.simplify);
+if (args.reviewedStatic && !plan) throw Error('No reviewed static parts for ' + stage.id);
+if (plan) {
   const sha = data => createHash('sha256').update(data).digest('hex');
-  if (sha(stageBytes) !== '198ced7192d608850b04a7b68d9e033f012dff38b3bebe0c6767bd46017f08e4')
-    throw Error('Expected the reviewed Airport prebuilt');
+  if (sha(stageBytes) !== plan.sha256)
+    throw Error('Expected the reviewed ' + (args.airportStatic ? 'Airport' : stage.id) + ' prebuilt');
   for (const array of Object.values(stage.arrays)) for (const chunk of array.chunks) {
     if (sha(fs.readFileSync(path.join(args.stageDir, chunk.file))) !== chunk.sha256)
-      throw Error('Airport payload mismatch: ' + chunk.file);
+      throw Error(stage.id + ' payload mismatch: ' + chunk.file);
   }
 }
 const verts = loadConcatBin(args.stageDir, stage.arrays.vertices);
 const rawIndices = loadConcatBin(args.stageDir, stage.arrays.indices);
 const objects = stage.manifest.objects;
 const bounds = stage.manifest.bounds;
+
+// Compare oriented faces, including authored normals, UVs and the derived
+// shading cone. A second export can have different vertex and face ordering.
+function backgroundRemainder(keep, drop) {
+  function mesh(o) {
+    const vb = verts.subarray(o.vo * 8, (o.vo + o.vc) * 8);
+    const ib = rawIndices.subarray(o.io, o.io + o.ic);
+    const cones = computeNormalCones(vb, ib);
+    const bytes = Buffer.from(vb.buffer, vb.byteOffset, vb.byteLength);
+    const keys = Array.from(cones, (cone, i) => bytes.toString('hex', i * 32, i * 32 + 32) + ':' + cone);
+    const faces = [];
+    for (let i = 0; i < ib.length; i += 3) {
+      const a = keys[ib[i]], b = keys[ib[i + 1]], c = keys[ib[i + 2]];
+      faces.push([a + ',' + b + ',' + c, b + ',' + c + ',' + a, c + ',' + a + ',' + b].sort()[0]);
+    }
+    return { vb, ib, cones, faces };
+  }
+  const known = new Set(mesh(keep).faces);
+  const { vb, ib, cones, faces } = mesh(drop);
+  const rest = ib.filter((_, i) => !known.has(faces[Math.floor(i / 3)]));
+  const next = computeNormalCones(vb, rest);
+  if (rest.length === ib.length || rest.some(v => next[v] !== cones[v]))
+    throw Error('Background overlap or shading changed: ' + drop.name);
+  return rest.map(i => i + drop.vo);
+}
+
+const replacementIndices = new Map();
+if (plan) {
+  const { getNativeZFightingProfile } = await import('../../runtime/native-zfighting-profiles.mjs');
+  const profile = JSON.stringify(getNativeZFightingProfile(stage.id) || {});
+  const material = o => stage.manifest.materials[o.material];
+  function reviewed(name) {
+    const matches = objects.filter(o => o.name === name);
+    const o = matches[0];
+    if (matches.length !== 1 || !o.active || !o.ic || o.dynamic || o.movable || o.animated ||
+        o.ruleLayer || o.grate || o.glass || o.inkUnderlayMask || /_Water$/.test(o.material) ||
+        material(o).hasAlpha || material(o).maps?.opacity || profile.includes(JSON.stringify(name)))
+      throw Error('Unsafe static part: ' + name);
+    return o;
+  }
+  for (const name of simplify) reviewed(name);
+  const paired = new Set();
+  for (const [keep, drop] of plan.duplicates) {
+    const a = reviewed(keep), b = reviewed(drop);
+    if (a === b || [a, b].some(o => paired.has(o.name) || simplify.has(o.name) ||
+        !o.background || o.collidable || o.paintable) ||
+        JSON.stringify(material(a)) !== JSON.stringify(material(b)))
+      throw Error('Mismatched background duplicate: ' + drop);
+    paired.add(keep);
+    paired.add(drop);
+    if (JSON.stringify(a.bounds) !== JSON.stringify(b.bounds))
+      throw Error('Background objects must cover the same bounds: ' + drop);
+    // Keep the few unique faces in the first draw, without welding their
+    // vertices into its normal cones. The object table retains both slots.
+    const rest = backgroundRemainder(a, b);
+    const merged = new Uint32Array(a.ic + rest.length);
+    merged.set(rawIndices.subarray(a.io, a.io + a.ic).map(i => i + a.vo));
+    merged.set(rest, a.ic);
+    replacementIndices.set(keep, merged);
+    replacementIndices.set(drop, new Uint32Array(0));
+  }
+}
 
 const globalIndices = new Uint32Array(rawIndices.length);
 for (const obj of objects) {
@@ -332,7 +406,7 @@ for (const obj of objects) {
   }
 }
 
-const maxPx = args.airportStatic ? null : runVisCull(args.visCullBin, verts, globalIndices, objects,
+const maxPx = plan ? null : runVisCull(args.visCullBin, verts, globalIndices, objects,
   generateGameplayProbes(args.stageDir, stage), args.res);
 
 const newObjects = [];
@@ -342,18 +416,29 @@ let totalOutIndices = 0;
 for (const obj of objects) {
   const triStart = obj.io / 3;
   const triCount = obj.ic / 3;
+  if (replacementIndices.has(obj.name)) {
+    const rest = replacementIndices.get(obj.name);
+    newObjects.push({ ...obj, io: totalOutIndices, ic: rest.length, vo: 0 });
+    outIndicesChunks.push(rest);
+    totalOutIndices += rest.length;
+    continue;
+  }
   if (triCount === 0) {
     newObjects.push({ ...obj, io: totalOutIndices, ic: 0, vo: 0, vc: 0 });
     continue;
   }
 
   const objGlobalIdx = globalIndices.subarray(obj.io, obj.io + obj.ic);
-  if (args.airportStatic && !airportParts.has(obj.name)) {
+  if (plan && !simplify.has(obj.name)) {
     newObjects.push({ ...obj, io: totalOutIndices, vo: 0 });
     outIndicesChunks.push(objGlobalIdx);
     totalOutIndices += obj.ic;
     continue;
   }
+  // Crossing native-render's 512/2048 triangle culling thresholds can
+  // make a smaller mesh submit more faces. Keep its batching class too.
+  const floor = args.reviewedStatic ? [4096, 2048, 512].find(n => n <= triCount) || 0 : 0;
+  const targetRatio = Math.max(0.55, floor * 1.02 / triCount);
   const comps = splitComponents(verts, objGlobalIdx);
   const objOut = [];
 
@@ -382,7 +467,7 @@ for (const obj of objects) {
     else if (dist > 22) zone = 'mid';
     else if (dist > 2) zone = 'near';
 
-    if (!args.airportStatic && !obj.collidable && !obj.paintable) {
+    if (!plan && !obj.collidable && !obj.paintable) {
       if ((zone === 'far' && (maxDim < 1.5 || compMaxPx <= 1)) ||
           (zone === 'mid' && (maxDim < 0.7 || compMaxPx <= 1))) {
         continue;
@@ -390,7 +475,7 @@ for (const obj of objects) {
     }
 
     let keptLocalTris;
-    if (args.airportStatic) {
+    if (plan) {
       keptLocalTris = comp;
     } else if (zone === 'in' && comp.length <= 14) {
       if (compMaxPx === 0) continue;
@@ -415,10 +500,10 @@ for (const obj of objects) {
     let result = compIndices;
     const isSpecial = (obj.alpha || obj.grate || obj.glass);
 
-    if (args.airportStatic) {
+    if (plan) {
       if (keptLocalTris.length > 14 && minDim >= 0.03) {
         result = simplifyComponent(verts, compIndices, {
-          targetRatio: 0.55, maxError: 0.015, normalWeight: 0.045, lockBorder: true, maxDrift: 0.015, strict: true
+          targetRatio, maxError: 0.015, normalWeight: plan.normalWeight ?? 0.045, lockBorder: true, maxDrift: 0.015, strict: true
         });
       }
     } else if (zone === 'in') {
@@ -450,6 +535,8 @@ for (const obj of objects) {
 
   let objIc = 0;
   for (const c of objOut) objIc += c.length;
+  if (args.reviewedStatic && (objIc >= obj.ic || objIc < floor * 3))
+    throw Error('No reduction within culling and batching limits: ' + obj.name);
   if (objIc === 0 && obj.collidable && objGlobalIdx.length > 0) {
     objOut.push(objGlobalIdx);
     objIc = objGlobalIdx.length;
