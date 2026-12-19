@@ -313,3 +313,64 @@ test('preparation removes unused vertices, welds complete tuples and rebuilds di
   }
   assert.throws(() => writeMinimalPrebuilt(tmp, synthetic, input), {code: 'EEXIST'});
 });
+
+test('convertCaterrrGLB splits quantized paintCharts buckets whose vertices exceed 0.005m plane error', () => {
+  // Construct two triangles in the same object and same 8m centroid cell around x=80m.
+  // Triangle 0 lies on y=0 (normal (0,1,0), distance=0).
+  // Triangle 1 is tilted by ~0.00008 rad around Z so nx ~= -0.00008 (rounds to 0 in roundEven(nx*10000))
+  // and passes through (80, 0.0064, 0) so distance = 80*(-0.00008) + 0.0064*1 ~= 0 (same k4=0!).
+  // Standard paintCharts buckets both together and throws maxError (~0.0064) > 0.005.
+  const glb = buildSyntheticGLB((g, bin) => {
+    const posOff = g.bufferViews[0].byteOffset;
+    const normOff = g.bufferViews[1].byteOffset;
+    const idxOff = g.bufferViews[3].byteOffset;
+    // Triangle 0: (80, 0, 0), (80, 0, 2), (82, 0, 0)
+    // Triangle 1: (80, 0.0064, 2), (82, 0.00656, 2), (82, 0.00656, 0) -> slope dy/dx = 0.00008
+    // Wait: make 6 vertices by using 2 separate triangles in mesh 0? buildSyntheticGLB has 4 verts in mesh 0.
+    // Even simpler: use 4 vertices:
+    // v0=(80, 0, 0), v1=(82, 0, 0), v2=(80, 0, 2) -> flat tri0 on y=0, n=(0,1,0), d=0
+    // v3=(82, 0.00656, 2) -> tri1=(v1? no, needs own height). Let's check:
+    // v0=(80, 0, 0), v1=(80, 0, 2), v2=(82, 0, 0), v3=(82, 0.0064, 2)
+    // Tri0 = (v0, v1, v2): y=0 everywhere, n=(0,1,0), d=0.
+    // Tri1 = (v2, v1, v3): edge v2->v1=(-2,0,2), v2->v3=(0,0.0064,2) => n = cross((-2,0,2),(0,0.0064,2))
+    // That has too large a slope (0.0032). Instead, make a wide triangle spanning x=0..80!
+    // v0=(0, 0, 0), v1=(0, 0, 4), v2=(80, 0, 0), v3=(80, 0.0064, 4) -> wait slope is 0.0064/4 = 0.0016.
+    // If v0=(0, 0, 0), v1=(0, 0, 80), v2=(80, 0, 0), v3=(80, 0.0064, 80):
+    // Tri0 = (v0, v1, v2): y=0, n=(0,1,0), d=0, centroid=(26.67, 0, 26.67) -> cell (3,0,3).
+    // Tri1 = (v2, v1, v3): normal = normalize(cross((-80,0,80), (0,0.0064,80))) = normalize((-0.512, 6400, -0.512))
+    // nx = -0.00008, ny = 1, nz = -0.00008! Both round to 0 in roundEven(n*10000)!
+    // distance of Tri1 at v2=(80,0,0): 80*(-0.00008) = -0.0064 -> k4 = -6 != 0.
+    // To make k4 = 0 as well, shift Tri1? No, just put v0=(-80,0,0), v1=(-80,0,80), v2=(0,0,0), v3=(0,0.0064,80)!
+    // Wait: Tri0=(v0,v1,v2): y=0, n=(0,1,0), d=0, centroid=(-53.33, 0, 26.67) -> cell (-7,0,3).
+    // Tri1=(v2,v1,v3): v2=(0,0,0), v1=(-80,0,80), v3=(0,0.0064,80).
+    // centroid=(-26.67, 0, 53.33) -> different cell!
+    // To have SAME 8m cell AND k4=0: shift both so centroids are within 1m of each other!
+    // Tri0=(v0,v1,v2) with v0=(0,0,0), v1=(0,0,100), v2=(100,0,0) -> centroid=(33.3,0,33.3), cell=(4,0,4), d=0, n=(0,1,0).
+    // Wait: Tri1=(v0,v2,v3) with v0=(0,0,0), v2=(100,0,0), v3=(0,0.0064,100) ->
+    // centroid=(33.3, 0.002, 33.3) -> SAME cell=(4,0,4)!
+    // Tri1 normal = normalize(cross((100,0,0), (0,0.0064,100))) = (0, 1, -0.000064)!
+    // Wait: roundEven(-0.000064 * 10000) = roundEven(-0.64) = -1. Use 0.0049? No, use 120m span:
+    // v0=(0,0,0), v1=(0,0,120), v2=(120,0,0), v3=(0,0.0058,120):
+    // nz = -0.0058/120 = -0.00004833 -> roundEven(-0.4833) = 0!!
+    // distance at v0=(0,0,0): d = 0 -> k4 = 0!!
+    // centroid of Tri0 = (40,0,40) -> cell=(5,0,5); centroid of Tri1 = (40,0.0019,40) -> cell=(5,0,5)!!
+    // plane error of v3 against Tri0 plane y=0 is 0.0058 > 0.005!!
+    const pts = [
+      0, 0, 0,
+      0, 0, 120,
+      120, 0, 0,
+      0, 0.0058, 120,
+    ];
+    for (let i = 0; i < pts.length; i++) bin.writeFloatLE(pts[i], posOff + i * 4);
+    for (let i = 0; i < 4; i++) {
+      bin.writeFloatLE(0, normOff + i * 12);
+      bin.writeFloatLE(1, normOff + i * 12 + 4);
+      bin.writeFloatLE(0, normOff + i * 12 + 8);
+    }
+    [0, 1, 2, 0, 3, 2].forEach((idx, k) => bin.writeUInt16LE(idx, idxOff + k * 2));
+  });
+  const res = convertCaterrrGLB(glb, synthetic);
+  assert.ok(res.data.manifest.chartMaxPlaneError < 0.005, `expected < 0.005, got ${res.data.manifest.chartMaxPlaneError}`);
+  assert.ok(res.data.manifest.faces.length >= 2, 'expected split into >= 2 paint faces');
+  assert.ok(res.data.triangleFace.every(f => f >= 0), 'every paintable triangle must remain assigned to a face');
+});

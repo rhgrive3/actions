@@ -28,7 +28,13 @@ const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
 // editing runtime/source-convert.mjs (which would invalidate existing KiTrix
 // prebuiltConverterIdentity hashes).
 const CONVERT_SOURCE = fs.readFileSync(path.join(HERE, '../runtime/source-convert.mjs'), 'utf8');
-const {classify: runtimeClassify, paintCharts: runtimePaintCharts} = (() => {
+const {
+  classify: runtimeClassify,
+  paintCharts: runtimePaintCharts,
+  roundEven: runtimeRoundEven,
+  cross: runtimeCross,
+  sourceTrianglePreparedOverlap: runtimeTriangleOverlap,
+} = (() => {
   const classifySlice = CONVERT_SOURCE.slice(
     CONVERT_SOURCE.indexOf('const any='),
     CONVERT_SOURCE.indexOf('export function parseSourceOBJ')
@@ -37,8 +43,215 @@ const {classify: runtimeClassify, paintCharts: runtimePaintCharts} = (() => {
     CONVERT_SOURCE.indexOf('const roundEven='),
     CONVERT_SOURCE.indexOf('export function parseSourceMaterials')
   );
-  return new Function(`const F=Math.fround;\n${classifySlice}\n${paintSlice}\nreturn {classify, paintCharts};`)();
+  return new Function(
+    `const F=Math.fround;\n${classifySlice}\n${paintSlice}\nreturn {classify, paintCharts, roundEven, cross, sourceTrianglePreparedOverlap};`
+  )();
 })();
+
+// Fallback chart builder when two slightly non-coplanar triangles share the same
+// quantized (normal, distance, 8m-cell) bucket at large world coordinates and
+// exceed paintCharts' 0.005m plane-error invariant. Splits only offending groups
+// into strictly coplanar sub-charts so zero paintable triangles are dropped and
+// chartMaxPlaneError remains < 0.005m.
+function paintChartsWithCoplanarSplit(data, maxPlaneTol = 0.004) {
+  const {triangles: T, normals: N, flags, objectIds, areas} = data;
+  const groups = new Map();
+  const ordered = [];
+  const count = flags.length;
+  const triangleFace = new Int32Array(count).fill(-1);
+
+  for (let i = 0; i < count; i++) {
+    if (!(flags[i] & 2) || N[i * 3 + 1] <= -0.5 || areas[i] <= 0.0004) continue;
+    const j = i * 9, k = i * 3;
+    const nx = N[k], ny = N[k + 1], nz = N[k + 2];
+    const distance = F(F(F(T[j] * nx) + F(T[j + 1] * ny)) + F(T[j + 2] * nz));
+    const k0 = objectIds[i];
+    const k1 = runtimeRoundEven(F(nx * 10000));
+    const k2 = runtimeRoundEven(F(ny * 10000));
+    const k3 = runtimeRoundEven(F(nz * 10000));
+    const k4 = runtimeRoundEven(F(distance * 1000));
+    const k5 = Math.floor(F(F(F(T[j] + T[j + 3]) + T[j + 6]) / 3) / 8);
+    const k6 = Math.floor(F(F(F(T[j + 1] + T[j + 4]) + T[j + 7]) / 3) / 8);
+    const k7 = Math.floor(F(F(F(T[j + 2] + T[j + 5]) + T[j + 8]) / 3) / 8);
+    const hash = (
+      Math.imul(k0, 73856093) ^ Math.imul(k1, 19349663) ^ Math.imul(k2, 83492791) ^
+      Math.imul(k3, 49979687) ^ Math.imul(k4, 86028121) ^ Math.imul(k5, 104395301) ^
+      Math.imul(k6, 122949829) ^ Math.imul(k7, 141650939)
+    ) >>> 0;
+    const bucket = groups.get(hash);
+    let group;
+    if (bucket) {
+      for (const candidate of bucket) {
+        const key = candidate.key;
+        if (key[0] === k0 && key[1] === k1 && key[2] === k2 && key[3] === k3 &&
+            key[4] === k4 && key[5] === k5 && key[6] === k6 && key[7] === k7) {
+          group = candidate;
+          break;
+        }
+      }
+    }
+    if (group) {
+      group.ids.push(i);
+    } else {
+      group = {key: [k0, k1, k2, k3, k4, k5, k6, k7], ids: [i]};
+      if (bucket) bucket.push(group);
+      else groups.set(hash, [group]);
+      ordered.push(group);
+    }
+  }
+  ordered.sort((a, b) => {
+    for (let k = 0; k < a.key.length; k++) {
+      const d = a.key[k] - b.key[k];
+      if (d) return d;
+    }
+    return 0;
+  });
+
+  const triPlaneErr = (triId, ax, ay, az, nx, ny, nz) => {
+    let err = 0;
+    for (let j = 0; j < 3; j++) {
+      const k = triId * 9 + j * 3;
+      const e = Math.abs((T[k] - ax) * nx + (T[k + 1] - ay) * ny + (T[k + 2] - az) * nz);
+      if (e > err) err = e;
+    }
+    return err;
+  };
+
+  const splitOrdered = [];
+  let splitCount = 0;
+  for (const group of ordered) {
+    const ids = group.ids;
+    if (ids.length <= 1) {
+      splitOrdered.push(ids);
+      continue;
+    }
+    const seed = ids[0];
+    const ax = T[seed * 9], ay = T[seed * 9 + 1], az = T[seed * 9 + 2];
+    const nx = N[seed * 3], ny = N[seed * 3 + 1], nz = N[seed * 3 + 2];
+    let needsSplit = false;
+    for (let i = 1; i < ids.length; i++) {
+      if (triPlaneErr(ids[i], ax, ay, az, nx, ny, nz) > maxPlaneTol) {
+        needsSplit = true;
+        break;
+      }
+    }
+    if (!needsSplit) {
+      splitOrdered.push(ids);
+      continue;
+    }
+    splitCount++;
+    const subs = [];
+    for (const id of ids) {
+      let placed = false;
+      for (const sub of subs) {
+        if (triPlaneErr(id, sub.ax, sub.ay, sub.az, sub.nx, sub.ny, sub.nz) <= maxPlaneTol) {
+          sub.ids.push(id);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        subs.push({
+          ax: T[id * 9], ay: T[id * 9 + 1], az: T[id * 9 + 2],
+          nx: N[id * 3], ny: N[id * 3 + 1], nz: N[id * 3 + 2],
+          ids: [id],
+        });
+      }
+    }
+    for (const sub of subs) splitOrdered.push(sub.ids);
+  }
+
+  const faces = [];
+  const projection = new Float64Array(splitOrdered.length * 5);
+  let grid = 0, maxError = 0;
+  for (const ids of splitOrdered) {
+    const n = Array.from(N.subarray(ids[0] * 3, ids[0] * 3 + 3));
+    let u = Math.abs(n[1]) < 0.9 ? runtimeCross([0, 1, 0], n) : [1 - n[0] * n[0], -n[1] * n[0], -n[2] * n[0]];
+    const len = Math.hypot(...u);
+    u = u.map(x => x / len);
+    let v = runtimeCross(n, u);
+    if (Math.abs(n[1]) < 0.3 && v[1] < 0) {
+      u = u.map(x => -x);
+      v = v.map(x => -x);
+    }
+    const original = Array.from(T.subarray(ids[0] * 9, ids[0] * 9 + 3));
+    const lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    let area = 0;
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      area += areas[id];
+      for (let j = 0; j < 3; j++) {
+        const k = id * 9 + j * 3;
+        const px = T[k], py = T[k + 1], pz = T[k + 2];
+        const dx = px - original[0], dy = py - original[1], dz = pz - original[2];
+        const a = dx * u[0] + dy * u[1] + dz * u[2];
+        const b = dx * v[0] + dy * v[1] + dz * v[2];
+        lo[0] = Math.min(lo[0], a); lo[1] = Math.min(lo[1], b);
+        hi[0] = Math.max(hi[0], a); hi[1] = Math.max(hi[1], b);
+        min[0] = Math.min(min[0], px); min[1] = Math.min(min[1], py); min[2] = Math.min(min[2], pz);
+        max[0] = Math.max(max[0], px); max[1] = Math.max(max[1], py); max[2] = Math.max(max[2], pz);
+      }
+    }
+    const origin = original.map((x, k) => x + u[k] * lo[0] + v[k] * lo[1]);
+    const su = hi[0] - lo[0], sv = hi[1] - lo[1];
+    const nu = Math.max(1, Math.ceil(su / 0.25)), nv = Math.max(1, Math.ceil(sv / 0.25));
+    const cu = su / nu, cv = sv / nv;
+    if (nu * nv > 1000000 || !Number.isFinite(su + sv)) throw Error('Unsupported source chart extent');
+    const at = faces.length * 5;
+    projection[at] = original[0]; projection[at + 1] = original[1]; projection[at + 2] = original[2];
+    projection[at + 3] = lo[0]; projection[at + 4] = lo[1];
+    faces.push({origin, u, v, n, su, sv, nu, nv, cu, cv, grid, object: objectIds[ids[0]], triangles: ids, bounds: [min, max], area});
+    grid += nu * nv;
+  }
+  if (!faces.length || grid > 20000000) throw Error('Unsupported source paint charts');
+
+  const mask = new Uint8Array(grid);
+  const xy = new Float64Array(6);
+  const edges = new Float64Array(21);
+  for (let faceIndex = 0; faceIndex < faces.length; faceIndex++) {
+    const face = faces[faceIndex];
+    const {origin, u, v, n, nu, nv, cu, cv, grid: gOff, triangles: ids} = face;
+    const at = faceIndex * 5;
+    for (const id of ids) {
+      triangleFace[id] = faceIndex;
+      for (let j = 0; j < 3; j++) {
+        const k = id * 9 + j * 3;
+        const dx = T[k] - projection[at], dy = T[k + 1] - projection[at + 1], dz = T[k + 2] - projection[at + 2];
+        xy[j * 2] = (dx * u[0] + dy * u[1] + dz * u[2]) - projection[at + 3];
+        xy[j * 2 + 1] = (dx * v[0] + dy * v[1] + dz * v[2]) - projection[at + 4];
+        const ex = T[k] - origin[0], ey = T[k + 1] - origin[1], ez = T[k + 2] - origin[2];
+        maxError = Math.max(maxError, Math.abs(ex * n[0] + ey * n[1] + ez * n[2]));
+      }
+      const ax = xy[0], ay = xy[1], bx = xy[2], by = xy[3], cx = xy[4], cy = xy[5];
+      const den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      if (Math.abs(den) < 1e-12) continue;
+      const minX = Math.min(ax, bx, cx), maxX = Math.max(ax, bx, cx);
+      const minY = Math.min(ay, by, cy), maxY = Math.max(ay, by, cy);
+      const x0 = Math.max(0, Math.trunc(minX / cu)), x1 = Math.min(nu, Math.trunc(maxX / cu) + 1);
+      const y0 = Math.max(0, Math.trunc(minY / cv)), y1 = Math.min(nv, Math.trunc(maxY / cv) + 1);
+      for (let edge = 0; edge < 3; edge++) {
+        const ex = edge === 0 ? bx - ax : edge === 1 ? cx - bx : ax - cx;
+        const ey = edge === 0 ? by - ay : edge === 1 ? cy - by : ay - cy;
+        const enx = -ey, eny = ex, k = edge * 7;
+        const a = ax * enx + ay * eny, b = bx * enx + by * eny, c = cx * enx + cy * eny;
+        edges[k] = enx; edges[k + 1] = eny;
+        edges[k + 2] = Math.max(a, b, c); edges[k + 3] = Math.min(a, b, c);
+        edges[k + 4] = 1e-9 * (Math.abs(enx) + Math.abs(eny));
+        edges[k + 5] = Math.abs(enx); edges[k + 6] = Math.abs(eny);
+      }
+      for (let j = y0; j < y1; j++) {
+        for (let k = x0; k < x1; k++) {
+          if (runtimeTriangleOverlap(minX, maxX, minY, maxY, k * cu, j * cv, (k + 1) * cu, (j + 1) * cv, edges)) {
+            mask[gOff + j * nu + k] = 1;
+          }
+        }
+      }
+    }
+  }
+  if (maxError > 0.005) throw Error('Unsupported source paint charts');
+  return {faces, mask, triangleFace, chartMaxPlaneError: maxError, splitCharts: splitCount};
+}
 
 const WORKER_SOURCE = fs.readFileSync(path.join(HERE, '../runtime/source-worker.mjs'), 'utf8');
 const {compactInactiveDisplay, prepareDisplayTransport} = new Function(
@@ -462,7 +675,16 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
   const geometry = {vertices, indices, objects};
   const col = collision(geometry);
   const bvh = buildSourceBVH(col.triangles, {compactCenters: compactBVHCenters});
-  const charts = runtimePaintCharts(col, false);
+  let charts;
+  try {
+    charts = runtimePaintCharts(col, false);
+  } catch (err) {
+    if (err?.message === 'Unsupported source paint charts') {
+      charts = paintChartsWithCoplanarSplit(col, 0.004);
+    } else {
+      throw err;
+    }
+  }
 
   const activeMats = new Set(objects.filter(o => o.active).map(o => o.material));
   const materials = Object.create(null);
