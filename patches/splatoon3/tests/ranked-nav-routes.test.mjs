@@ -601,6 +601,17 @@ test('native Ranked planning reuses admitted stock-shooter paths without weakeni
       }
     });
     assert.equal(nav._stamp - startStamp, searches, 'real NavGraph A* count');
+    // Rainmaker preserves main’s per-search acceptance callback and therefore
+    // the original fresh A* path decision in a certified native graph.
+    const rainmakerStart = nav._stamp || 0;
+    nav.withPathMemo(() => {
+      for (let i = 0; i < 2; i++) {
+        const brain = { a, t: 2 };
+        assert.equal(f.composedSelect(brain, target, goal, { mode: 'rainmaker' }, {}, G), true);
+        assert.deepEqual([...brain.path], expected, 'native eligibility matches the main rule');
+      }
+    });
+    assert.equal(nav._stamp - rainmakerStart, 2, 'Rainmaker keeps main’s uncached route checks');
   }
   // A held native jump must still be discarded if the actor changes to a
   // loadout whose movement was not certified for that pre-baked edge.

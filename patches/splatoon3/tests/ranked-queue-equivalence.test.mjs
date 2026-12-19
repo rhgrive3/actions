@@ -246,7 +246,7 @@ function planningBody(source) {
  for(const [start,end] of edits.reverse())source=source.slice(0,start)+source.slice(end);
  return source;
 }
-const loadRankedPlanning = source => new Function('firstThreeFinite','OWNED_RANKED_BLOCKED','rainmakerShieldSphere',planningBody(source)+'\nreturn {rainmakerBarrierApproach,towerApproachPath,clamThrowAim,pending: typeof BARRIER_APPROACH_PENDING === "symbol" ? BARRIER_APPROACH_PENDING : undefined};')(firstThreeFinite,OWNED_RANKED_BLOCKED,rainmakerShieldSphere);
+const loadRankedPlanning = source => new Function('firstThreeFinite','OWNED_RANKED_BLOCKED','rainmakerShieldSphere',planningBody(source)+'\nreturn {rainmakerBarrierApproach,towerApproachPath,clamThrowAim};')(firstThreeFinite,OWNED_RANKED_BLOCKED,rainmakerShieldSphere);
 const planning=[loadRankedPlanning(old('patches/splatoon3/runtime/ranked/bots.mjs')),loadRankedPlanning(current('patches/splatoon3/runtime/ranked/bots.mjs'))];
 test('stable approach heap preserves selected shield node and exact attempted A* order', () => {
  const r=random(491);
@@ -256,56 +256,10 @@ test('stable approach heap preserves selected shield node and exact attempted A*
   for(let i=20;i<30;i++){nodes[i].x=nodes[19].x;nodes[i].z=nodes[19].z;}
   const traces=[[],[]],results=planning.map((p,lane)=>{
    const nav={nodes,validIds:nodes.map(n=>n.id),nearest:()=>0,path(_s,id){traces[lane].push(id);return scene%7!==0&&id%5>0?[0,id]:null;}};
-   const brain={a:{team:0,pos:new THREE.Vector3(-3,0,-4),weapon:{range:12}}};
-   const frame={blocked:()=>false}, G={nav}, goal={x:0,y:0,z:0};
-   for(let step=0;step<=nodes.length;step++){
-    const result=p.rainmakerBarrierApproach(brain,goal,null,frame,G);
-    if(result!==p.pending)return result;
-   }
-   assert.fail('firing-position selection did not finish');
+   return p.rainmakerBarrierApproach({a:{team:0,pos:new THREE.Vector3(-3,0,-4),weapon:{range:12}}},{x:0,y:0,z:0},null,{blocked:()=>false},{nav});
   });
   assert.deepEqual(results[1],results[0]);assert.deepEqual(traces[1],traces[0]);
  }
-});
-test('a resumed Rainmaker heap re-admits closer nodes when the live shield shrinks', () => {
- const nodes=[0,2.5,3.5,4,5].map((x,id)=>({id,x,y:0,z:0,nb:[]}));
- const attempts=[];
- const nav={nodes,validIds:nodes.map(n=>n.id),nearest:()=>0,path(_start,id){
-  attempts.push(id);
-  return id===1||id===4?[0,id]:null;
- }};
- const brain={a:{team:0,pos:new THREE.Vector3(),weapon:{range:24}}};
- const blocked=()=>false,frame={blocked,[OWNED_RANKED_BLOCKED]:blocked};
- const goal={x:0,y:0,z:0};
- const state={pos:[0,0,0],barrier:{active:true,balance:1000,max:1000}};
- const G={nav,match:{ranked:{rule:{state}}}};
- const plan=planning[1];
- assert.equal(plan.rainmakerBarrierApproach(brain,goal,null,frame,G),plan.pending);
- assert.deepEqual(attempts,[2,3]);
- const search=brain._rankedBarrierApproachSearch;
- state.barrier.balance=0;
- assert.equal(plan.rainmakerBarrierApproach(brain,goal,null,frame,G)?.node,1);
- assert.deepEqual(attempts,[2,3,1],'failed A* pairs are not repeated after shrinkage');
- assert.equal(brain._rankedBarrierApproachSearch,null);
- assert.ok(search.shieldDeferred.length===0,'the closer candidate was reinserted');
-});
-test('a resumed Rainmaker search refreshes mutable custom LOS in eager order', () => {
- const nodes=[0,2,2.2,2.5,4].map((x,id)=>({id,x,y:0,z:0,nb:[]}));
- const attempts=[],rays=[];
- const nav={nodes,validIds:nodes.map(n=>n.id),nearest:()=>0,path(_start,id){
-  attempts.push(id);
-  return id>=3?[0,id]:null;
- }};
- const brain={a:{team:0,pos:new THREE.Vector3(),weapon:{range:24}}};
- let closed=false;
- const frame={blocked([x]){rays.push(x);return closed&&x===2.5;}},goal={x:0,y:0,z:0},G={nav};
- const plan=planning[1];
- assert.equal(plan.rainmakerBarrierApproach(brain,goal,null,frame,G),plan.pending);
- assert.deepEqual(attempts,[1,2]);
- closed=true;
- assert.equal(plan.rainmakerBarrierApproach(brain,goal,null,frame,G)?.node,4);
- assert.deepEqual(rays,[2,2.2,2.5,4,2,2.2,2.5,4]);
- assert.deepEqual(attempts,[1,2,4],'already failed path checks are not repeated');
 });
 test('tower admissible zero-cost bound preserves reachable choice and respects negative custom graphs', () => {
  for(const negative of [false,true]){
