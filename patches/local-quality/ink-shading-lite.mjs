@@ -22,9 +22,12 @@
 // [0.43, 1.03], normalised. A tap whose raw weight is below 1/2458 of the
 // largest therefore ends below 2.4/2458 < 1/1024 of the blend; it is skipped
 // and the remaining weights renormalised. Every blended channel is in [0, 1]
-// (normals in [-1, 1]), so the result moves by less than 2/1024 of full scale.
-// Textures are read with explicit gradients, so skipping a tap in a divergent
-// branch leaves every other lookup unchanged.
+// (normals in [-1, 1]), so each blended value (albedo, ORM, normal, normal
+// length) moves by less than 2/1024 of full scale. The steps after the blend
+// are not linear: the Toksvig roughness widening and the normal normalisation
+// can enlarge that on glossy, bumpy texels (a review simulation found up to
+// about 9/1024 of roughness). Textures are read with explicit gradients, so
+// skipping a tap in a divergent branch leaves every other lookup unchanged.
 
 const INK_GEL_FROM = 'vec3 gn = textureGrad(tNormal, vec3(gp, uGel), gx, gy).xyz * 2.0 - 1.0;';
 const INK_GEL_TO = [
@@ -96,11 +99,12 @@ export function inkShadingLiteKey() {
 
 // Applied to a level material's final fragment shader. A transform whose text
 // is missing (or not unique) leaves the shader as it is.
-export function applyInkShadingLite(fragmentShader, applied = null) {
+// `skip` names transforms the caller cannot support (ripReach needs uRipR).
+export function applyInkShadingLite(fragmentShader, applied = null, skip = null) {
   if (typeof fragmentShader !== 'string') return fragmentShader;
   let out = fragmentShader;
   for (const t of SHADING_LITE_TRANSFORMS) {
-    if (inkShadingLiteDisabled(t.name)) continue;
+    if (inkShadingLiteDisabled(t.name) || skip?.includes(t.name)) continue;
     const parts = out.split(t.from);
     if (parts.length !== 2) continue;
     if (t.decl && out.split(t.decl[0]).length !== 2) continue;
@@ -122,8 +126,11 @@ export function installInkShadingLite(mat) {
   mat.onBeforeCompile = (shader, renderer) => {
     compile?.call(mat, shader, renderer);
     const applied = [];
-    shader.fragmentShader = applyInkShadingLite(shader.fragmentShader, applied);
-    if (applied.includes('ripReach') && shader.uniforms && U?.uRipR) shader.uniforms.uRipR = U.uRipR;
+    // Without the reach rows the early exit would read zeros and drop every
+    // ripple: leave the ripple loop as it is then.
+    const canReach = !!(shader.uniforms && U?.uRipR);
+    shader.fragmentShader = applyInkShadingLite(shader.fragmentShader, applied, canReach ? null : ['ripReach']);
+    if (applied.includes('ripReach')) shader.uniforms.uRipR = U.uRipR;
     mat.userData.iwShadingLite = applied;
   };
   mat.customProgramCacheKey = () => (key ? key.call(mat) : '') + inkShadingLiteKey();

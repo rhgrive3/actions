@@ -156,3 +156,22 @@ test('ripple reach transform keeps the original statements after the early exit 
   assert.equal(ink.split(t.from).length, 2);
   assert.equal(ink.split('uniform vec4 uRipP[${INK_RIPPLES}];').length, 2);
 });
+
+test('ripReach is left out when the material cannot pass its reach rows', () => {
+  const t = T.ripReach;
+  const base = `uniform vec4 uRipP[24];\nvoid main(){\n${t.from}\n}`;
+  const noRows = { userData: {}, onBeforeCompile(sh) { sh.fragmentShader = base; } };
+  installInkShadingLite(noRows);
+  const a = { uniforms: {}, fragmentShader: '' };
+  noRows.onBeforeCompile(a);
+  assert.equal(a.fragmentShader, base);
+  assert.equal(a.uniforms.uRipR, undefined);
+  const withRows = { userData: { uniforms: { uRip: { value: [] } } }, onBeforeCompile(sh) { sh.fragmentShader = base; } };
+  installInkShadingLite(withRows);
+  const b = { uniforms: {}, fragmentShader: '' };
+  withRows.onBeforeCompile(b);
+  assert.ok(b.fragmentShader.includes('uniform vec4 uRipR[6];'));
+  assert.equal(b.uniforms.uRipR, withRows.userData.uniforms.uRipR);
+  assert.equal(b.uniforms.uRipR.value.length, 24);
+  assert.deepEqual(withRows.userData.iwShadingLite, ['ripReach']);
+});
