@@ -1270,7 +1270,7 @@ export class Character {
         this._applyPose(dt, s);
       } else { this.feetValid = false; this.headInit = false; this._headSet = false; }
     if (shown) this._updateSquid(dt, s); else this.sqInit = false;
-      this._updateMaterials(dt, s);
+    this._updateMaterials(dt, s);
       this._updateLod(dt);
     } finally {
       this._dt = tickDt;
