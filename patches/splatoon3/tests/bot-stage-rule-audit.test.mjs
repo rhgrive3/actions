@@ -47,7 +47,7 @@ function archive() {
 async function cli(argv, env, {sampler = false} = {}) {
   const process = {argv:['node', url.fileURLToPath(sourceURL), ...argv], execPath:'node', stderr:{write(){}}};
   const context = vm.createContext({
-    URL, process,
+    URL, process, setTimeout, clearTimeout,
     console:{error:(...args)=>env.logs.push(args.join(' '))},
   });
   function mod(values) {
@@ -292,4 +292,26 @@ test('unreadable result shards do not abort other reports; failed sampling keeps
   assert.deepEqual(sampler.samplerErrors,[{id:'played',err:'failed sampling'}]);
   assert.equal(sampler.coverage.partial,true);
   assert.match(a.data.get('/sampler/summary.md'),/Sampler errors\n- played: failed sampling/);
+});
+
+test('a wedged shard is killed at its deadline and reported as a failed shard', async () => {
+  const a = archive();
+  const killed = [];
+  const realSetTimeout = setTimeout;
+  a.spawn = (_cmd, args) => {
+    const proc = new EventEmitter();
+    const shard = Number(path.basename(args[4]).split('.')[1]);
+    proc.kill = (sig) => { killed.push([shard, sig]); realSetTimeout(() => proc.emit('exit', null, sig), 0); };
+    if (shard === 0) realSetTimeout(() => proc.emit('exit', 0), 0);
+    return proc; // shard 1 never exits on its own
+  };
+  const t0 = Date.now();
+  await cli(['--out','/audit','--stages','tidewater','--modes','tower','--seeds','2','--workers','2','--shard-timeout','0.05'], a);
+  const run = [...a.dirs].find(p => p.startsWith('/audit/run-'));
+  const summary = a.summary(run);
+  assert.deepEqual(killed, [[1, 'SIGKILL']]);
+  assert.equal(a.exit, 1);
+  assert.equal(summary.coverage.failedShards.length, 1);
+  assert.match(summary.coverage.failedShards[0].error, /^timed out after/);
+  assert.ok(Date.now() - t0 < 5000, 'does not wait for the wedged shard');
 });

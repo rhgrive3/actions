@@ -337,8 +337,19 @@ async function runMain(o) {
     const tf = path.join(runDir, `tasks.${i}.json`);
     fs.writeFileSync(tf, JSON.stringify(shard));
     const p = spawn(process.execPath, ['--experimental-vm-modules', '--no-warnings', __filename, '--child', tf, '--child-out', path.join(runDir, `rows.${i}.jsonl`)], { stdio: ['ignore', 'inherit', 'inherit'] });
-    p.on('error', reject);
-    p.on('exit', (code, signal) => (code === 0 ? resolve() : reject(new Error(`exited ${signal || code}`))));
+    // A wedged match must not hold the whole run: give the shard a generous
+    // deadline (wall time per simulated second, plus boot), then kill it.
+    const deadlineMs = Number.isFinite(o.shardTimeoutSec) && o.shardTimeoutSec > 0 ? o.shardTimeoutSec * 1000
+      : shard.reduce((ms, t) => ms + (t.durationSec ?? o.seconds) * SHARD_WALL_PER_SIM_SEC * 1000 + SHARD_TASK_BOOT_MS, 0);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; p.kill('SIGKILL'); }, deadlineMs);
+    p.on('error', (e) => { clearTimeout(timer); reject(e); });
+    p.on('exit', (code, signal) => {
+      clearTimeout(timer);
+      if (timedOut) reject(new Error(`timed out after ${Math.round(deadlineMs / 1000)}s`));
+      else if (code === 0) resolve();
+      else reject(new Error(`exited ${signal || code}`));
+    });
   })));
   const failedShards = settled.flatMap((r, shard) => r.status === 'rejected'
     ? [{ shard, error: String(r.reason?.message || r.reason) }] : []);
@@ -346,6 +357,10 @@ async function runMain(o) {
   console.error(`[audit] ${tasks.length} matches scheduled in ${Math.round((Date.now() - t0) / 1000)}s -> ${runDir}`);
   if (analyze(runDir, { expected: tasks.length, failedShards }).coverage.partial) process.exitCode = 1;
 }
+
+// Native 90 s matches take about 60 s of wall time; 10x leaves room for slow CI.
+const SHARD_WALL_PER_SIM_SEC = 10;
+const SHARD_TASK_BOOT_MS = 120000;
 
 // ---------------------------------------------------------------- analyze
 function taskKey(shard, row) {
@@ -604,6 +619,8 @@ const { values } = parseArgs({
     analyze: { type: 'string', default: '' },
     child: { type: 'string', default: '' },
     'child-out': { type: 'string', default: '' },
+    // Seconds before a shard is killed; default scales with its matches.
+    'shard-timeout': { type: 'string', default: '' },
   },
 });
 if (values.child) await runChild(values.child, values['child-out']);
@@ -618,5 +635,6 @@ else {
     seconds: Number(values.seconds),
     workers: Number(values.workers),
     out: values.out,
+    shardTimeoutSec: values['shard-timeout'] ? Number(values['shard-timeout']) : null,
   });
 }
