@@ -8,6 +8,7 @@ import { RankedEngine } from '../runtime/ranked/engine.mjs';
 import { ClamsRule } from '../runtime/ranked/clams.mjs';
 import { firstThreeFinite } from '../runtime/ranked/coordinates.mjs';
 import { OWNED_RANKED_BLOCKED } from '../runtime/ranked/frame-ownership.mjs';
+import { rainmakerShieldSphere } from '../runtime/ranked/rainmaker-shield-contact.mjs';
 import { sphereEntry, sphereEntryComponents } from '../runtime/ranked/combat.mjs';
 import { nativePaintGoalIds } from '../../native-stages/runtime/native-bots.mjs';
 const frozen = JSON.parse(fs.readFileSync(new URL('./fixtures/ranked-queue-baseline-c0938a3f.json', import.meta.url)));
@@ -245,7 +246,7 @@ function planningBody(source) {
  for(const [start,end] of edits.reverse())source=source.slice(0,start)+source.slice(end);
  return source;
 }
-const loadRankedPlanning = source => new Function('firstThreeFinite','OWNED_RANKED_BLOCKED',planningBody(source)+'\nreturn {rainmakerBarrierApproach,towerApproachPath,clamThrowAim};')(firstThreeFinite,OWNED_RANKED_BLOCKED);
+const loadRankedPlanning = source => new Function('firstThreeFinite','OWNED_RANKED_BLOCKED','rainmakerShieldSphere',planningBody(source)+'\nreturn {rainmakerBarrierApproach,towerApproachPath,clamThrowAim};')(firstThreeFinite,OWNED_RANKED_BLOCKED,rainmakerShieldSphere);
 const planning=[loadRankedPlanning(old('patches/splatoon3/runtime/ranked/bots.mjs')),loadRankedPlanning(current('patches/splatoon3/runtime/ranked/bots.mjs'))];
 test('stable approach heap preserves selected shield node and exact attempted A* order', () => {
  const r=random(491);
