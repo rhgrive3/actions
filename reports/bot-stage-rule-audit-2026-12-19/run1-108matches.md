@@ -1,5 +1,7 @@
 # Bot stage x rule audit (108 matches, 0 errors)
 
+> Historical output from the original `5543770` gameplay audit. The generated tables and flags below are unchanged. Per-minute rates with less than 60 seconds of match/controllable time and the derived outliers are uncorrected; any `/min` on `stuckSec` means seconds per bot per match. Clam Blitz `objShare`/off-objective stalls used only the defending goal; `undefined` for Clam Blitz `near obj` is missing data, not zero. See the [audit README](README.md) for scope and limitations.
+
 ## By stage
 | key | n | kd | turf | stuckSec | homeShare | objShare | wallPinEvents | ledgeStallEvents | movementStallTicks | wallPushTicks | ditherTicks | loopTicks | idleTicks |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|

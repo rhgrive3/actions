@@ -12,7 +12,9 @@
 // Usage:
 //   node scripts/benchmarks/bot-stage-rule-audit.mjs --stages tidewater,native:scorch \
 //     --modes turf,zones,tower,rainmaker,clams --seeds 2 --seconds 90 --workers 4 --out /tmp/audit
-//   node scripts/benchmarks/bot-stage-rule-audit.mjs --analyze /tmp/audit
+//   node scripts/benchmarks/bot-stage-rule-audit.mjs --analyze /tmp/audit/run-XXXXXX
+// Each measurement writes a new run folder below --out; --analyze also accepts
+// an older, flat output directory containing its original rows.*.jsonl files.
 // Native stages need `git lfs pull --include="native-prebuilt/<id>/*"` first.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -140,17 +142,18 @@ function createSampler(f) {
       }
       return false;
     }
-    for (const o of objectivePoints(m.ranked)) if (Math.hypot(a.pos.x - o.x, a.pos.z - o.z) < OBJ_RADIUS) return true;
     if (m.ranked?.mode === 'clams') {
-      const st = m.ranked.rule?.state;
-      // Both baskets: the one this team attacks (_goal(team)) and the one it defends.
+      // Both attack and defense can legitimately wait near a basket. This
+      // classifies the individual bot; match-level control stays unsupported.
       for (const team of [a.team, 1 - a.team]) {
         const goal = m.ranked.rule?._goal?.(team);
         const g = xyz(goal?.pos || goal?.position || goal);
-        if (g && Number.isFinite(g.x) && Math.hypot(a.pos.x - g.x, a.pos.z - g.z) < OBJ_RADIUS) return true;
+        if (g && Number.isFinite(g.x) && Number.isFinite(g.z) &&
+            Math.hypot(a.pos.x - g.x, a.pos.z - g.z) < OBJ_RADIUS) return true;
       }
-      void st;
+      return false;
     }
+    for (const o of objectivePoints(m.ranked)) if (Math.hypot(a.pos.x - o.x, a.pos.z - o.z) < OBJ_RADIUS) return true;
     return false;
   }
 
@@ -318,10 +321,12 @@ async function buildTasks({ stages, modes, seeds, seconds }) {
 
 async function runMain(o) {
   fs.mkdirSync(o.out, { recursive: true });
-  // A new run reports only its own matches (--analyze still re-reads a directory).
-  for (const f of fs.readdirSync(o.out)) if (/^(rows|tasks)\.\d+\.(jsonl|json)$/.test(f)) fs.rmSync(path.join(o.out, f));
   const { tasks, skipped } = await buildTasks(o);
   if (skipped.length) console.error(`[audit] skipped unsupported: ${skipped.join(', ')}`);
+  // An exclusive directory isolates even concurrent invocations and preserves
+  // legacy flat rows and any prior reports in the user-chosen output parent.
+  const runDir = fs.mkdtempSync(path.resolve(o.out, 'run-'));
+  console.error(`[audit] writing this run -> ${runDir}`);
   // Spread heavy native stages across workers.
   tasks.sort((a, b) => a.mode.localeCompare(b.mode) || a.id.localeCompare(b.id));
   const shards = Array.from({ length: o.workers }, () => []);
@@ -329,19 +334,29 @@ async function runMain(o) {
   const t0 = Date.now();
   await Promise.all(shards.map((shard, i) => new Promise((resolve, reject) => {
     if (!shard.length) return resolve();
-    const tf = path.join(o.out, `tasks.${i}.json`);
+    const tf = path.join(runDir, `tasks.${i}.json`);
     fs.writeFileSync(tf, JSON.stringify(shard));
-    const p = spawn(process.execPath, ['--experimental-vm-modules', '--no-warnings', __filename, '--child', tf, '--child-out', path.join(o.out, `rows.${i}.jsonl`)], { stdio: ['ignore', 'inherit', 'inherit'] });
+    const p = spawn(process.execPath, ['--experimental-vm-modules', '--no-warnings', __filename, '--child', tf, '--child-out', path.join(runDir, `rows.${i}.jsonl`)], { stdio: ['ignore', 'inherit', 'inherit'] });
+    p.on('error', reject);
     p.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`shard ${i} exited ${code}`))));
   })));
-  console.error(`[audit] ${tasks.length} matches in ${Math.round((Date.now() - t0) / 1000)}s -> ${o.out}`);
-  analyze(o.out);
+  console.error(`[audit] ${tasks.length} matches in ${Math.round((Date.now() - t0) / 1000)}s -> ${runDir}`);
+  analyze(runDir);
 }
 
 // ---------------------------------------------------------------- analyze
 function readRows(dir) {
   const rows = [];
-  for (const f of fs.readdirSync(dir).filter((x) => /^rows\.\d+\.jsonl$/.test(x))) {
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  const shards = entries.filter((entry) => !entry.isDirectory() && /^rows\.\d+\.jsonl$/.test(entry.name));
+  if (!shards.length) {
+    const runs = entries.filter((entry) => entry.isDirectory() && /^run-.+$/.test(entry.name));
+    if (runs.length) {
+      const shown = runs.map((entry) => path.resolve(dir, entry.name)).sort();
+      throw new Error(`No direct rows in ${dir}; use --analyze with one exact run directory: ${shown.slice(0, 8).join(', ')}${shown.length > 8 ? ', …' : ''}`);
+    }
+  }
+  for (const {name: f} of shards) {
     for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) if (line.trim()) rows.push(JSON.parse(line));
   }
   return rows.sort((a, b) => a.id.localeCompare(b.id));
@@ -418,16 +433,25 @@ export function analyze(dir) {
   for (const b of bots) if (b.splats === 0 && b.deaths === 0 && b.turf < 150 && b.sec > 60) add('passive-bot', `${b.stage} ${b.mode} ${b.weaponId}`, `0K/0D, turf ${b.turf} (${b.match})`, 5);
 
   // 6. trace counters normalised per minute, outliers by stage and by family
-  const per = (b, k) => (b.sec > 0 ? (b.ev?.[k] || 0) / (b.sec / 60) : 0);
+  const rate = (n, minutes) => Number.isFinite(minutes) && minutes > 0 ? (n || 0) / minutes : null;
+  const per = (b, k) => rate(b.ev?.[k], b.sec / 60);
   const counters = ['wallPinEvents', 'ledgeStallEvents', 'refillStallEvents', 'movementStallTicks', 'modeThrashEvents', 'targetThrashEvents', 'dryFireTicks', 'outOfRangeFireCount'];
   const motionKeys = ['ditherTicks', 'loopTicks', 'idleTicks', 'wallPushTicks', 'spinTicks', 'flatJumps', 'squidFlickers'];
-  const mper = (b, k) => ((b.motion?.controllableTicks || 0) > 0 ? (b.motion?.[k] || 0) / (b.motion.controllableTicks / 3600) : 0);
+  const mper = (b, k) => rate(b.motion?.[k], b.motion?.controllableTicks / 3600);
+  const rateMean = (list, f) => {
+    let total = 0, count = 0;
+    for (const b of list) {
+      const value = f(b);
+      if (Number.isFinite(value)) { total += value; count++; }
+    }
+    return count ? r2(total / count) : null;
+  };
   const table = (keyFn) => {
     const out = [];
     for (const [k, list] of group(bots, keyFn)) {
       const row = { key: k, n: list.length, kd: r2(sum(list, (b) => b.splats) / Math.max(1, sum(list, (b) => b.deaths))), turf: Math.round(mean(list, (b) => b.turf)) };
-      for (const c of counters) row[c] = r2(mean(list, (b) => per(b, c)));
-      for (const c of motionKeys) row[c] = r2(mean(list, (b) => mper(b, c)));
+      for (const c of counters) row[c] = rateMean(list, (b) => per(b, c));
+      for (const c of motionKeys) row[c] = rateMean(list, (b) => mper(b, c));
       row.stuckSec = r2(mean(list, (b) => b.audit?.stuckSec || 0));
       row.homeShare = r2(mean(list, (b) => b.audit?.homeShare || 0));
       row.objShare = r2(mean(list, (b) => b.audit?.objShare || 0));
@@ -441,11 +465,12 @@ export function analyze(dir) {
   const byWeapon = table((b) => b.weaponId);
   const outliers = (tab, label, minN) => {
     for (const c of [...counters, ...motionKeys, 'stuckSec']) {
-      const vals = tab.filter((r) => r.n >= minN).map((r) => r[c]);
-      if (vals.length < 3) continue;
-      const sorted = [...vals].sort((a, b) => a - b);
+      const observed = tab.filter((r) => r.n >= minN && Number.isFinite(r[c]));
+      if (observed.length < 3) continue;
+      const sorted = observed.map((r) => r[c]).sort((a, b) => a - b);
       const med = sorted[Math.floor(sorted.length / 2)];
-      for (const r of tab) if (r.n >= minN && r[c] > Math.max(3 * med, med + 1) && r[c] >= 1) add(`${label}-outlier`, `${r.key} ${c}`, `${r[c]} ${c === 'stuckSec' ? 's per bot-match' : '/min'} vs median ${med} (n=${r.n})`, r[c] / Math.max(0.5, med));
+      const unit = c === 'stuckSec' ? 's/match' : '/min';
+      for (const r of observed) if (r[c] > Math.max(3 * med, med + 1) && r[c] >= 1) add(`${label}-outlier`, `${r.key} ${c}`, `${r[c]} ${unit} vs median ${med} (n=${r.n})`, r[c] / Math.max(0.5, med));
     }
   };
   outliers(byStage, 'stage', 8);
@@ -463,8 +488,9 @@ export function analyze(dir) {
   md.push(`# Bot stage x rule audit (${ok.length} matches, ${errors.length} errors)`, '');
   if (errors.length) md.push('## Errors', ...summary.errors.map((e) => `- ${e.id}: ${e.error}`), '');
   const cols = ['key', 'n', 'kd', 'turf', 'stuckSec', 'homeShare', 'objShare', 'wallPinEvents', 'ledgeStallEvents', 'movementStallTicks', 'wallPushTicks', 'ditherTicks', 'loopTicks', 'idleTicks'];
+  const heading = (c) => c === 'stuckSec' ? 'stuckSec (s/match)' : counters.includes(c) || motionKeys.includes(c) ? `${c} (/min)` : c;
   for (const [name, tab] of [['By stage', byStage], ['By rule', byMode], ['By family', byFamily]]) {
-    md.push(`## ${name}`, `| ${cols.join(' | ')} |`, `|${cols.map(() => '---').join('|')}|`, ...tab.map((r) => `| ${cols.map((c) => r[c]).join(' | ')} |`), '');
+    md.push(`## ${name}`, `| ${cols.map(heading).join(' | ')} |`, `|${cols.map(() => '---').join('|')}|`, ...tab.map((r) => `| ${cols.map((c) => r[c] ?? '—').join(' | ')} |`), '');
   }
   md.push('## Ranked matches', '| match | counts | winner | sec | near obj (t0,t1) | holding (t0,t1) |', '|---|---|---|---|---|---|',
     ...summary.ranked.map((r) => `| ${r.id} | ${r.counts.join('-')} | ${r.winner} | ${r.sec} | ${r.presence} | ${r.own} |`), '');
