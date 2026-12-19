@@ -538,7 +538,11 @@ function visitAncillaryCell(paint,g,face,mask,visit,stamp,value,order,index,x,y,
  if(!claimPaintCell(paint,index,value,order))return 1;
  paint.grid[index]=value;
  if(paint._inkMark){const cell=index-face.grid,j=Math.floor(cell/face.nu);paint._inkMark(face,cell-j*face.nu,j);}
- if(face.turf&&!paint.dead[index]&&!paint.turfIgnore?.[index]){if(previous)paint.counts[previous-1]--;paint.counts[g.team]++;return 7;}
+ if(face.turf&&!paint.dead[index]){
+  // Match the direct stamp: judge eligibility does not change personal area.
+  if(!paint.turfIgnore?.[index]){if(previous)paint.counts[previous-1]--;paint.counts[g.team]++;}
+  return 7;
+ }
  return 3;
 }
 
