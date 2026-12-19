@@ -37,9 +37,18 @@ const cameras = () => {
 
 test('ripple cull: dropped ripples cannot reach the clip volume, survivors keep their order', () => {
   const r = rng(7);
-  let culled = 0, total = 0;
+  let culled = 0, total = 0, sampled = 0;
   for (const camera of cameras()) {
     const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    // Choose clip-space points independently of any ripple's influence sphere.
+    const points = Array.from({ length: 24 }, () => new THREE.Vector3(
+      r() * 1.98 - 0.99, r() * 1.98 - 0.99, r() * 1.98 - 0.99,
+    ).unproject(camera));
+    const normals = points.map((_, i) => new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize().multiplyScalar(i % 2 ? 1 : 0.5));
+    for (const p of points) assert.equal(frustum.containsPoint(p), true);
+    // Positive control: an active wave centred on an interior fragment does contribute.
+    const p = points[0];
+    assert.equal(touches([p.x, p.y, p.z, 4.5, 0.02, 0.2, 1, 1], 5, p, normals[0]), true);
     for (let scene = 0; scene < 400; scene++) {
       const P = { clock: 5 + r() * 50, rip: new Float32Array(96), ripP: new Float32Array(96) };
       for (let i = 0; i < 24; i++) {
@@ -61,17 +70,15 @@ test('ripple cull: dropped ripples cannot reach the clip volume, survivors keep 
         const maxD = Math.max(0, row[6] * age + row[5] * 0.8 * 3);
         const reach = Math.sqrt(maxD * maxD + 2 * 0.4 * 0.4);
         assert.equal(frustum.intersectsSphere(new THREE.Sphere(new THREE.Vector3(row[0], row[1], row[2]), reach)), false, 'culled ripple sphere intersects the frustum');
-        // Brute force: no point/normal of the clip volume near the ripple is touched by it.
-        for (let s = 0; s < 40; s++) {
-          const dir = new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize();
-          const p = new THREE.Vector3(row[0], row[1], row[2]).addScaledVector(dir, r() * reach);
-          if (!frustum.containsPoint(p)) continue;
-          assert.equal(touches(row, P.clock, p, new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize()), false);
+        for (let i = 0; i < points.length; i++) {
+          sampled++;
+          assert.equal(touches(row, P.clock, points[i], normals[i]), false);
         }
       }
     }
   }
   assert.ok(culled > total * 0.2 && culled < total, `cull rate ${culled}/${total}`);
+  assert.equal(sampled, culled * 24, 'every culled ripple reaches the independent shader-gate checks');
 });
 
 test('ripple cull: no camera, unusable camera or the full-table variant keep the original table', () => {

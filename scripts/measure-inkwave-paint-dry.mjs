@@ -5,14 +5,15 @@
 // Reports per stage: dry passes (sparse/full), dried pixels vs the full atlas,
 // the wet pixels actually present at the end (atlas readback), the CPU ms
 // spent in the tracker (mark/expire/rebuild, measured with the real clock),
-// and a hash of the final atlas so two builds can be compared byte for byte.
+// and a 32-bit checksum of the final atlas for a smoke comparison, not byte parity.
 //
 //   node scripts/measure-inkwave-paint-dry.mjs --site _site-native-rf --stages mincemeat,robo \
-//     --frames 3600 --out .ci-scratch/render-first --label fine
+//     --frames 3600 --out .ci-scratch/render-first --fine --label fine
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { createRequire } from 'node:module';
+import { resolveGpuEvidenceAsset } from './lib/inkwave-gpu-evidence.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -25,15 +26,14 @@ const quality = option('--quality', 'high');
 const label = option('--label', path.basename(site));
 const out = option('--out', '.ci-scratch/render-first');
 const traceFile = option('--trace', '');
+const fineRequested = argv.includes('--fine');
 if (/^\/(tmp|var\/tmp|dev\/shm)(\/|$)/.test(path.resolve(out))) throw new Error('evidence must not live in a temporary directory');
 fs.mkdirSync(out, { recursive: true });
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
 const root = fs.realpathSync(site);
 const server = http.createServer((req, res) => {
   try {
-    const rel = decodeURIComponent(new URL(req.url, 'http://l').pathname);
-    const file = path.resolve(root, '.' + (rel === '/' ? '/index.html' : rel));
-    if (!file.startsWith(root) || !fs.statSync(file).isFile()) throw new Error('missing');
+    const file = resolveGpuEvidenceAsset(root, req.url);
     res.writeHead(200, { 'content-type': mime[path.extname(file)] || 'application/octet-stream' });
     fs.createReadStream(file).pipe(res);
   } catch { res.writeHead(404); res.end(); }
@@ -41,7 +41,7 @@ const server = http.createServer((req, res) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH || '/opt/pw-browsers/chromium',
   args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-const report = { site, label, frames, quality, date: new Date().toISOString(), stages: {} };
+const report = { site, label, frames, quality, requestedDryMode: fineRequested ? 'fine' : 'default', date: new Date().toISOString(), stages: {} };
 try {
   for (const stage of stages) {
     const context = await browser.newContext({ viewport: { width: 1133, height: 658 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true,
@@ -56,7 +56,7 @@ try {
       let seed = 13579; window.pdSeed = (step) => { seed = (13579 + Math.imul(step, 2654435761)) >>> 0; };
       Math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
     }, { quality });
-    await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`http://127.0.0.1:${server.address().port}/${fineRequested ? '?iwPaintDryFine=1' : ''}`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__G?.game?.menus && __G.mode !== 'boot', null, { timeout: 900000 });
     const row = await page.evaluate(async ({ stage, frames, trace }) => {
       const G = __G, g = G.game; g.debug.freeze(); g._skipRender = true; g.menus.wipe?.cancel?.();
@@ -103,6 +103,7 @@ try {
         trackerCpuMsPerSecond: +((cpu.mark + cpu.expire + cpu.rebuild) / (frames / 60)).toFixed(3),
         fineMode: !!t?.fine, maxRects: t?.maxRects ?? 256, top: t?.top, ops };
     }, { stage, frames, trace: !!traceFile });
+    if (fineRequested && !row.fineMode) throw new Error(`${stage}: fine dry tracker was requested but not installed`);
     if (traceFile) fs.writeFileSync(traceFile.replace('{stage}', stage), JSON.stringify({ stage, size: row.atlas, top: row.top, ops: row.ops }));
     delete row.ops;
     report.stages[stage] = { ...row, errors };

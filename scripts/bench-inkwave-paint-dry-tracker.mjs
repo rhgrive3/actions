@@ -16,7 +16,9 @@ const baselineIndex = process.argv.indexOf('--baseline');
 const Baseline = baselineIndex > 0 ? (await import(pathToFileURL(path.resolve(process.argv[baselineIndex + 1])).href)).PaintDryRegions : null;
 
 const files = process.argv.slice(2).filter((a, i, all) => !a.startsWith('--') && !(all[i - 1] || '').startsWith('--'));
-const repeats = Number(process.argv[process.argv.indexOf('--repeats') + 1] || 7);
+const repeatsIndex = process.argv.indexOf('--repeats');
+const repeats = repeatsIndex < 0 ? 7 : Number(process.argv[repeatsIndex + 1]);
+if (!Number.isSafeInteger(repeats) || repeats < 1) throw new Error('--repeats must be a positive integer');
 const results = [];
 for (const file of files) {
   const trace = JSON.parse(fs.readFileSync(file, 'utf8'));

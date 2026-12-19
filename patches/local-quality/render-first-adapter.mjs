@@ -1,22 +1,20 @@
 // Render-first frame pipelining (2026-12-19).
 //
 // A game frame is `simulation(dt)` followed by `presentation(dt)` (camera, FX,
-// paint atlas, uniforms, the world draw and the HUD). WebGL commands reach the
-// GPU only after the JavaScript that issues them, so with the draw at the end
-// of the frame the GPU idles while the CPU simulates and the CPU then waits for
-// the GPU: on a phone measured at CPU 26 ms + GPU 25 ms the frame took 55 ms.
+// paint atlas, uniforms, the world draw and the HUD). The draw is submitted
+// after simulation in the classic order. Earlier submission could overlap CPU
+// simulation with GPU drawing, but any gain depends on the driver and device.
 //
 // In render-first mode one requestAnimationFrame callback runs the previous
 // frame's presentation first, flushes it to the GPU, and then simulates the
 // next frame while the GPU draws. The sequence of operations is unchanged
-// (sim 1, present 1, sim 2, present 2, ...); only the callback boundary moves,
-// so simulation steps, game speed, hit tests and every drawn image are the same
-// as in the classic order for the same dt sequence. The cost is that a frame is
-// shown one callback later than it was simulated.
+// (sim 1, present 1, sim 2, present 2, ...) is preserved for ordinary matched
+// callbacks; a frame draw is issued one callback after its simulation.
 //
-// Mode: ?renderFirst=1 forces it on, ?renderFirst=0 forces it off; otherwise
-// the automatic policy below decides. `game.renderFirst` (true/false/null)
-// overrides at run time for paired A/B measurements.
+// Classic is the shipping default. Offline only: ?renderFirst=1 forces it on,
+// ?renderFirst=0 forces it off, and ?renderFirst=auto runs the experimental
+// policy. `game.renderFirst` (true/false/'auto') overrides the query at run time;
+// null restores the query or shipping default.
 //
 // Production frames come from PlatformFrameDriver (platform-game.mjs), which
 // runs the pending presentation and sets the split flag around game._frame;
@@ -45,23 +43,23 @@
 //     or shader-compile hitch does not inflate it);
 //   - trial: render-first runs 1.75 s; the median gap after a 0.25 s warm-up
 //     must be at most 0.58x the baseline, else classic returns and the next
-//     trial waits 10 s, doubling to 120 s. The bound keeps input latency from
-//     growing: input-to-display latency measured ~1.4 gaps in the classic
-//     order and ~2.4 gaps in render-first (the image waits one more callback),
-//     so render-first is no slower to show an input only when
-//     2.4 * gap_rf <= 1.4 * gap_classic (A/B runs in the report). A phone whose
-//     CPU and GPU run one after the other (27 + 30 ms -> 65 ms gaps) and
-//     overlap to ~33 ms passes; a device where they share the limit does not.
+//     trial waits 10 s, doubling to 120 s. The 0.58 ratio is an experimental
+//     threshold motivated by callback latency proxies (not a display/input
+//     guarantee); the trial compares callback gaps, not physical latency.
 //     Dynamic resolution waits during a trial (the loop checks s.trial);
 //   - kept: every 60 s classic returns to re-measure the baseline under the
 //     current load (firing, more actors, another view, a device that became
 //     fast). Each mode switch costs one callback without a new image, so the
 //     policy switches rarely.
-// Callbacks over 0.25 s (paused tabs, loading) change nothing.
+// Long gaps and active platform debt are not trial measurements. An interrupted
+// trial returns to classic and uses the usual rejection cooldown.
 export const RENDER_FIRST_AUTO_SOURCE = String.raw`
 function iwRenderFirstMedian(a, n) {
   const v = a.slice(0, Math.min(n, a.length)).sort();
   return v.length ? v[v.length >> 1] : 0;
+}
+function iwRejectRenderFirstTrial(s) {
+  s.trial = -1; s.on = false; s.cool = s.retry; s.retry = Math.min(120, s.retry * 2); s.rejected++;
 }
 function iwRenderFirstAuto(s, dt, hz) {
   if (!(dt > 0) || dt > 0.25) return s.on;
@@ -82,7 +80,7 @@ function iwRenderFirstAuto(s, dt, hz) {
     if (s.trial < 1.75) return true;
     s.trial = -1;
     if (s.tn && iwRenderFirstMedian(s.tri, s.tn) <= s.base * 0.58) { s.retry = 10; s.kept++; return true; }
-    s.on = false; s.cool = s.retry; s.retry = Math.min(120, s.retry * 2); s.rejected++;
+    iwRejectRenderFirstTrial(s);
     return false;
   }
   s.age += dt;
@@ -99,13 +97,12 @@ const IW_RENDER_FIRST_AUTO = __AUTO__;
 ${RENDER_FIRST_AUTO_SOURCE}
 function iwRenderFirstQuery() {
   const v = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('renderFirst') : null;
-  return v === '1' ? true : v === '0' ? false : null;
+  return v === '1' ? true : v === '0' ? false : v === 'auto' ? 'auto' : null;
 }
 `;
 
-// Default of the automatic policy (decided from the A/B measurements in
-// reports/inkwave-render-first-2026-12-19.md).
-export const RENDER_FIRST_AUTO_DEFAULT = true;
+// Keep the pipeline opt-in until device performance and input latency are validated.
+export const RENDER_FIRST_AUTO_DEFAULT = false;
 
 export function adaptRenderFirst(rel, code, replaceOnce, { auto = RENDER_FIRST_AUTO_DEFAULT } = {}) {
   if (rel !== 'src/main.js') return code;
@@ -169,20 +166,37 @@ export function adaptRenderFirst(rel, code, replaceOnce, { auto = RENDER_FIRST_A
   // change is not credited to render-first.
   code = replaceOnce(code,
     '    this._dynRes(dt);\n    const frameStart = this._rangeFrameProbe ? performance.now() : 0;\n    this._frame(dt);\n',
-    '    if (!(this._iwRenderFirstAuto?.trial >= 0)) this._dynRes(dt);\n' +
+    '    const trialInterrupted = dt > 0.25 && this.cancelRenderFirstTrial();\n' +
+    '    if (!this.renderFirstTrialActive()) this._dynRes(dt);\n' +
     '    const frameStart = this._rangeFrameProbe ? performance.now() : 0;\n' +
-    '    this._iwSplitCall = this.renderFirstMode(dt, capHz || this._iwRefreshProbe?.rate || 60);\n' +
+    '    this._iwSplitCall = !trialInterrupted && this.renderFirstMode(dt, capHz || this._iwRefreshProbe?.rate || 60);\n' +
     '    try { this._frame(dt); } finally { this._iwSplitCall = false; }\n',
     'render-first: RAF loop sets the split flag');
   code = replaceOnce(code,
     '  _frame(dt) {\n',
-    '  renderFirstMode(dt = 0, hz = 60) {\n' +
-    '    if (typeof this.renderFirst === \'boolean\') return this.renderFirst;\n' +
+    '  _iwRenderFirstOverride() {\n' +
+    '    if (typeof this.renderFirst === \'boolean\' || this.renderFirst === \'auto\') return this.renderFirst;\n' +
     '    if (this._iwRenderFirstQuery === undefined) this._iwRenderFirstQuery = iwRenderFirstQuery();\n' +
-    '    if (this._iwRenderFirstQuery !== null) return this._iwRenderFirstQuery;\n' +
-    '    // Online matches keep the classic order: relay messages handled between\n' +
-    '    // the two halves have not been verified against host/guest replication.\n' +
-    '    if (!IW_RENDER_FIRST_AUTO || G.netm || G.net?.state === \'match\') return false;\n' +
+    '    return this._iwRenderFirstQuery;\n' +
+    '  }\n\n' +
+    '  renderFirstTrialActive() {\n' +
+    '    if (!(this._iwRenderFirstAuto?.trial >= 0) || G.netm || G.net?.state === \'match\') return false;\n' +
+    '    const mode = this._iwRenderFirstOverride();\n' +
+    '    return mode === \'auto\' || (mode === null && IW_RENDER_FIRST_AUTO);\n' +
+    '  }\n\n' +
+    '  cancelRenderFirstTrial() {\n' +
+    '    if (!this.renderFirstTrialActive()) return false;\n' +
+    '    iwRejectRenderFirstTrial(this._iwRenderFirstAuto);\n' +
+    '    return true;\n' +
+    '  }\n\n' +
+    '  renderFirstMode(dt = 0, hz = 60) {\n' +
+    '    // Live relay events between frame halves have not been validated, even for a forced offline diagnostic.\n' +
+    '    if (G.netm || G.net?.state === \'match\') { this._iwRenderFirstAuto = null; return false; }\n' +
+    '    const mode = this._iwRenderFirstOverride();\n' +
+    '    if (mode !== \'auto\' && !(mode === null && IW_RENDER_FIRST_AUTO)) {\n' +
+    '      this._iwRenderFirstAuto = null;\n' +
+    '      return mode === true;\n' +
+    '    }\n' +
     '    return iwRenderFirstAuto(this._iwRenderFirstAuto || (this._iwRenderFirstAuto = iwRenderFirstAutoState()), dt, hz);\n' +
     '  }\n\n' +
     '  _frame(dt) {\n',

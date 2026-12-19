@@ -38,11 +38,11 @@ class Game {
   }
 }
 `;
-const build = () => {
+const build = (search = '') => {
   const code = adaptRenderFirst('src/main.js', FAKE, replaceOnce);
   const log = [], reported = [];
   const performance = { now: () => 0 };
-  const { Game, G } = new Function('log', 'performance', 'queueMicrotask', `${code}\nreturn { Game, G };`)(log, performance, (fn) => { try { fn(); } catch (e) { reported.push(e.message); } });
+  const { Game, G } = new Function('log', 'performance', 'queueMicrotask', 'location', `${code}\nreturn { Game, G };`)(log, performance, (fn) => { try { fn(); } catch (e) { reported.push(e.message); } }, { search });
   const game = new Game();
   game.match = { id: 'A' };
   return { game, G, log, reported };
@@ -116,25 +116,79 @@ test('a throwing presentation is reported and the simulation keeps its rate', ()
   assert.deepEqual(log.slice(next), ['present2:A:' + (1 / 60), 'flush', 'sim3']);
 });
 
-test('dynamic resolution waits while the automatic policy runs a trial', () => {
+test('the shipped default stays classic even in a sustained slow match', () => {
+  for (const query of ['', '?renderFirst=invalid', '?renderFirst=0']) {
+    const { game, log } = build(query);
+    for (let i = 0; i < 160; i++) game._loop(.065);
+    assert.equal(game.dynN, 160, query);
+    assert.equal(game._iwPendingPresent, undefined, query);
+    assert.ok(!log.includes('flush'), query);
+    assert.ok(game._iwRenderFirstAuto == null, query);
+  }
+});
+
+test('offline force and automatic experiment require explicit query or runtime opt-in', () => {
+  const query = build('?renderFirst=1');
+  const runtime = build('?renderFirst=0');
+  runtime.game.renderFirst = true;
+  for (const { game, log } of [query, runtime]) {
+    game._loop(1 / 60); game._loop(1 / 60);
+    assert.deepEqual(log, ['sim1', 'present1:A:' + (1 / 60), 'flush', 'sim2']);
+    assert.ok(game._iwRenderFirstAuto == null);
+  }
+  const autoRuntime = build('?renderFirst=0');
+  autoRuntime.game.renderFirst = 'auto';
+  for (const { game, log } of [build('?renderFirst=auto'), autoRuntime]) {
+    for (let i = 0; i < 17; i++) game._loop(.065);
+    assert.ok(game.renderFirstTrialActive());
+    assert.ok(log.includes('flush'));
+    game.renderFirst = false;
+    game._loop(.065);
+    assert.equal(game._iwRenderFirstAuto, null);
+    assert.equal(game.renderFirstTrialActive(), false);
+  }
+});
+
+test('dynamic resolution waits while the opted-in automatic policy runs a trial', () => {
   const { game, log } = build();
   game.renderFirst = false; game._loop(1 / 60);
   assert.equal(game.dynN, 1);
-  game._iwRenderFirstAuto = { trial: 0.5 }; game._loop(1 / 60);
-  assert.equal(game.dynN, 1, 'no resolution step during a trial');
-  game._iwRenderFirstAuto = { trial: -1 }; game._loop(1 / 60);
-  assert.equal(game.dynN, 2);
+  game.renderFirst = 'auto';
+  game._iwRenderFirstAuto = { on: true, trial: 0.1 }; game._loop(1 / 60);
+  assert.equal(game.dynN, 1, 'no resolution step during an active trial');
+  game.renderFirst = false; game._loop(1 / 60);
+  assert.equal(game.dynN, 2, 'forcing classic unfreezes resolution immediately');
 });
 
-test('composed src/main.js carries the render-first split with the automatic policy', () => {
+test('a sustained source-loop gap interrupts an opted-in trial and reopens dynamic resolution', () => {
+  const { game, log } = build('?renderFirst=auto');
+  for (let i = 0; i < 17; i++) game._loop(.065);
+  assert.equal(game.renderFirstTrialActive(), true);
+  const before = game.dynN, at = log.length;
+  for (let i = 0; i < 80; i++) game._loop(.4);
+  assert.equal(game.dynN - before, 80, 'dynamic resolution sampled every classic callback');
+  assert.equal(game.renderFirstTrialActive(), false);
+  assert.equal(game._iwRenderFirstAuto.rejected, 1);
+  assert.equal(game._iwRenderFirstAuto.tn, 0, 'long gaps were not samples');
+  assert.equal(game._iwPendingPresent, null);
+  assert.match(log[at], /^present.*:nodraw$/);
+  assert.ok(!log.slice(at).includes('flush'));
+  for (let i = 0; i < 10; i++) game._loop(.065);
+  assert.equal(game.renderFirstTrialActive(), false, 'no immediate retry after the stall');
+  for (let i = 0; i < 160 && !game.renderFirstTrialActive(); i++) game._loop(.065);
+  assert.equal(game.renderFirstTrialActive(), true, 'explicit auto can start a fresh trial later');
+  assert.equal(game._iwRenderFirstAuto.tn, 0, 'the new trial starts with a new sample window');
+});
+
+test('composed src/main.js carries the opt-in render-first split with auto default off', () => {
   const main = fs.readFileSync(new URL('../../../inkwave-public/src/main.js', import.meta.url), 'utf8');
   const code = adaptBuildSource('src/main.js', main);
   for (const needle of ['_iwRunPendingPresent() {', '_iwDrainPending(split) {', '_iwPresent(dt, titleDemo, tA, m, setUp, measureCPU) {',
-    'this._iwSplitCall = this.renderFirstMode(dt, capHz || this._iwRefreshProbe?.rate || 60);', 'function iwRenderFirstQuery()',
+    'this._iwSplitCall = !trialInterrupted && this.renderFirstMode(dt, capHz || this._iwRefreshProbe?.rate || 60);', 'function iwRenderFirstQuery()',
     'if (p.match !== this.match || p.level !== G.level) return false;', '    G.renderer.info.reset && !this._iwPresented && G.renderer.info.reset();',
-    'if (!(this._iwRenderFirstAuto?.trial >= 0)) this._dynRes(dt);'])
+    'if (!this.renderFirstTrialActive()) this._dynRes(dt);'])
     assert.equal(code.split(needle).length - 1, 1, needle);
-  assert.match(code, /const IW_RENDER_FIRST_AUTO = true;/);
+  assert.match(code, /const IW_RENDER_FIRST_AUTO = false;/);
   assert.equal(adaptBuildSource('src/main.js', main, { renderFirst: false }).includes('_iwPresent('), false);
 });
 
@@ -206,4 +260,30 @@ test('automatic policy: tries render-first only on slow frames and keeps it only
   assert.deepEqual(s, before);
   const edge = fresh(); edge.slow = 0.99; edge.wn = 1; edge.win[0] = 0.02;
   assert.equal(auto(edge, 1 / 100, 0), false, 'uncapped rate uses a 60 Hz target');
+});
+
+test('online handoff discards a previous auto trial even with offline force enabled', () => {
+  for (const [gate, override] of [['session', 'auto'], ['match', 'auto'], ['session', true], ['match', true]]) {
+    const { game, G, log } = build();
+    game.renderFirst = 'auto';
+    game._iwRenderFirstAuto = { on: true, trial: .1 };
+    game._loop(1 / 60);
+    assert.equal(game.dynN, undefined, 'offline active trial suppresses dynamic scaling');
+    const at = log.length;
+    if (gate === 'session') G.net = { state: 'match' }; else G.netm = {};
+    game.renderFirst = override;
+    game._loop(1 / 60);
+    assert.equal(game.dynN, 1, 'online dynamic resolution proceeds on the first callback');
+    assert.equal(game._iwRenderFirstAuto, null);
+    assert.deepEqual(log.slice(at), ['present1:A:' + (1 / 60) + ':nodraw', 'sim2', 'present2:A:' + (1 / 60)]);
+    game.renderFirst = null;
+    G.net = G.netm = null;
+    assert.equal(game.renderFirstMode(1 / 60), false, 'the stale offline trial does not resume');
+  }
+  for (const query of ['?renderFirst=1', '?renderFirst=auto']) {
+    const { game, G } = build(query);
+    G.netm = {};
+    assert.equal(game.renderFirstMode(.065), false, 'the URL cannot enable online splitting');
+    assert.equal(game.renderFirstTrialActive(), false);
+  }
 });

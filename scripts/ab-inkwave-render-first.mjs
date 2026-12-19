@@ -8,10 +8,10 @@
 //   - callback gap (ms between requestAnimationFrame callbacks that simulate),
 //     callback work (main-thread ms) and the resulting frame rate;
 //   - game speed: game time advanced per wall-clock second, and simulation steps;
-//   - input latency: a key event dispatched from a task between frames, to the end
-//     of the presentation of the first simulation that consumed it ("issued"), and
-//     to the next requestAnimationFrame callback after that ("next frame", the
-//     earliest the browser can show the image).
+//   - JS latency proxies: from a key event between frames to the end of the
+//     first matching, non-skipped presentation callback ("issued"), then to the
+//     next frame callback ("next"). These do not prove that a simulation tick
+//     consumed the input, or measure physical display time.
 // Dynamic resolution is held at 1 so both modes draw the same pixels.
 // Results are headless Chromium on SwiftShader: a software GPU on the same CPU
 // cores, so they show the order of work, not a phone's absolute frame times.
@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { createRequire } from 'node:module';
+import { resolveGpuEvidenceAsset } from './lib/inkwave-gpu-evidence.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -39,8 +40,8 @@ const tag = option('--tag', '');
 // SwiftShader this sets the GPU:CPU balance; it does not model a phone GPU.
 const viewport = option('--viewport', '');
 // --b on: B blocks force render-first (game.renderFirst = true).
-// --b auto: B blocks run the shipped automatic policy (game.renderFirst = null,
-// no URL override); A blocks are always classic.
+// --b auto: B blocks explicitly select the experimental automatic policy
+// (game.renderFirst = 'auto'); A blocks and warmup are always classic.
 const bMode = option('--b', 'on');
 if (/^\/(tmp|var\/tmp|dev\/shm)(\/|$)/.test(path.resolve(out))) throw new Error('evidence must not live in a temporary directory');
 fs.mkdirSync(out, { recursive: true });
@@ -57,9 +58,7 @@ const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'te
 const root = fs.realpathSync(site);
 const server = http.createServer((req, res) => {
   try {
-    const rel = decodeURIComponent(new URL(req.url, 'http://l').pathname);
-    const file = path.resolve(root, '.' + (rel === '/' ? '/index.html' : rel));
-    if (!file.startsWith(root) || !fs.statSync(file).isFile()) throw new Error('missing');
+    const file = resolveGpuEvidenceAsset(root, req.url);
     res.writeHead(200, { 'content-type': mime[path.extname(file)] || 'application/octet-stream' });
     fs.createReadStream(file).pipe(res);
   } catch { res.writeHead(404); res.end(); }
@@ -83,7 +82,7 @@ async function runStage(stage) {
       Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5 });
       localStorage.setItem('inkwave.settings', JSON.stringify({ quality, shadows: true, bloom: true, minimap: true, master: 0, music: 0, sfx: 0, frameRate: 60 }));
     }, { quality, device });
-    await page.goto(`http://127.0.0.1:${server.address().port}/${bMode === 'auto' ? '' : '?renderFirst=0'}`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`http://127.0.0.1:${server.address().port}/?renderFirst=0`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__G?.game?.menus && __G.mode !== 'boot', null, { timeout: 900000 });
     await page.evaluate(async ({ stage }) => {
       const G = __G, g = G.game; g.menus.wipe?.cancel?.();
@@ -132,7 +131,10 @@ async function runStage(stage) {
         const t = now(), seq = presentSeq++; diag.presents++;
         for (let i = waitSim.length - 1; i >= 0; i--) {
           const w = waitSim[i];
-          if (w.sim != null && w.sim <= seq) { if (rec) log[w.mode].issued.push(t - w.tIn); waitSim.splice(i, 1); waitNext.push(w); }
+          if (!this._skipRender && w.sim != null && w.sim <= seq) {
+            if (rec) log[w.mode].issued.push(t - w.tIn);
+            waitSim.splice(i, 1); waitNext.push(w);
+          }
         }
         return r;
       };
@@ -143,15 +145,17 @@ async function runStage(stage) {
         keyDown = !keyDown;
         const tIn = now();
         window.dispatchEvent(new KeyboardEvent(keyDown ? 'keydown' : 'keyup', { code: 'KeyE', key: 'e' }));
-        waitSim.push({ tIn, mode, sim: null });
+        if (rec) waitSim.push({ tIn, mode, sim: null });
         setTimeout(poke, 180 + Math.random() * 240);
       };
       setTimeout(poke, 50);
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const order = [];
       for (let b = 0; b < blocks * 2; b++) {
-        mode = b % 2 === 1; g.renderFirst = mode ? (bMode === 'auto' ? null : true) : false; rec = null; lastSimCb = 0;
+        mode = b % 2 === 1; g.renderFirst = mode ? (bMode === 'auto' ? 'auto' : true) : false; rec = null;
+        waitSim.length = waitNext.length = 0;
         await sleep(500);
+        lastSimCb = 0;
         const w0 = now(), gt0 = G.time; rec = true; order.push(mode);
         await sleep(blockMs);
         // Game time advanced over the block, wherever the ticks ran (frame or debt slices).
@@ -171,7 +175,7 @@ async function runStage(stage) {
         callbacks: l.cb.length, gapP50: q(l.cb, 0.5), gapP95: q(l.cb, 0.95), gapMean: mean(l.cb), fps: l.cb.length ? +(1000 / mean(l.cb)).toFixed(2) : null,
         workP50: q(l.work, 0.5), workMean: mean(l.work),
         gameSpeed: l.wall ? +(l.gt / l.wall).toFixed(4) : null, simsPerSec: l.wall ? +(l.sims / l.wall).toFixed(2) : null,
-        splitShare: l.splitN ? +(l.split / l.splitN).toFixed(3) : null,
+        splitShare: l.splitN ? +((l.split || 0) / l.splitN).toFixed(3) : null,
         latencyIssuedP50: q(l.issued, 0.5), latencyIssuedMean: mean(l.issued), latencyNextP50: q(l.next, 0.5), latencyNextMean: mean(l.next), inputs: l.issued.length,
       };
     }
@@ -183,7 +187,9 @@ async function runStage(stage) {
   } finally { await context.close(); }
 }
 
-const report = { site, device, viewport: viewport || null, bMode, quality, blocks, blockMs, date: new Date().toISOString(), stages: [] };
+const report = { site, device, viewport: viewport || null, bMode, quality, blocks, blockMs,
+  latencyMetric: 'JS callback/presentation proxies; neither input consumption nor physical display is measured',
+  date: new Date().toISOString(), stages: [] };
 const file = path.join(out, `ab-${device}${viewport ? '-' + viewport : ''}-${quality}-${bMode}${tag ? '-' + tag : ''}.json`);
 try {
   for (const stage of stages) {

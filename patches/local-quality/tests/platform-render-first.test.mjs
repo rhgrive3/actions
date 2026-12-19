@@ -146,3 +146,57 @@ test('a callback that drains simulation debt presents the pending step first and
   assert.equal(ops.includes('flush'), false);
   game.disposePlatform();
 });
+
+test('the frame owner pauses dynamic resolution only if the active trial owns this frame', () => {
+  const env = makeEnv(), { game } = makeGame(env);
+  let active = true, dynFrames = 0;
+  game._dynRes = () => dynFrames++;
+  game._iwRenderFirstAuto = { trial: 0.1 };
+  game.renderFirstTrialActive = () => active;
+  game._loop();
+  env.step(0);
+  assert.equal(dynFrames, 0);
+  active = false; // An offline trial can no longer own the current frame after an Online handoff.
+  env.step(1000 / 60);
+  assert.equal(dynFrames, 1, 'a stale timer in an inactive trial must not block dynres');
+  game.disposePlatform();
+});
+
+test('sustained simulation debt ends the opted-in trial and samples dynres before the first debt slice', () => {
+  const env = makeEnv(), { game, ops } = makeGame(env);
+  let dynFrames = 0, debtTicks = 0, canceled = 0, modeCalls = 0;
+  game.renderFirst = 'auto';
+  game._iwRenderFirstAuto = { trial: 0.1 };
+  game.renderFirstMode = () => { modeCalls++; return game.renderFirstTrialActive(); };
+  game.renderFirstTrialActive = () => game.renderFirst === 'auto' && game._iwRenderFirstAuto.trial >= 0;
+  game.cancelRenderFirstTrial = () => { canceled++; game._iwRenderFirstAuto.trial = -1; };
+  game._dynRes = () => { dynFrames++; ops.push('dynres'); };
+  game.s3Clock = {
+    accumulator: 0, ticks: 0,
+    runSimulation(_game, _dt, options) {
+      if (options.sampleOnly) return;
+      ops.push(`debt${++debtTicks}`);
+      this.ticks += options.budget;
+      this.accumulator = options.elapsed > .25 ? .05 : 0;
+    },
+  };
+  game._loop();
+  env.step(0); env.step(65);
+  assert.equal(dynFrames, 0);
+  assert.ok(game._iwPendingPresent, 'the explicit trial was split before the stall');
+  ops.length = 0;
+  const beforeModeCalls = modeCalls;
+  env.step(465);
+  assert.equal(dynFrames, 1, 'dynres resumes on the very first debt callback');
+  assert.deepEqual(ops.slice(0, 3), ['dynres', 'present2:nodraw', 'debt1']);
+  for (let i = 1; i < 80; i++) env.step(465 + 400 * i);
+  assert.equal(canceled, 1);
+  assert.equal(dynFrames, 80);
+  assert.equal(modeCalls, beforeModeCalls, 'no debt callback feeds the experimental policy');
+  assert.equal(game._iwPendingPresent, null);
+  assert.ok(!ops.includes('flush'));
+  env.step(465 + 400 * 79 + 65);
+  assert.equal(dynFrames, 81, 'normal callbacks continue to sample resolution');
+  assert.ok(modeCalls > beforeModeCalls, 'normal callbacks can evaluate the explicit mode again');
+  game.disposePlatform();
+});

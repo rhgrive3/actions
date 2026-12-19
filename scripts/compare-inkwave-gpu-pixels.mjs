@@ -16,6 +16,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
+import { resolveGpuEvidenceAsset } from './lib/inkwave-gpu-evidence.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -45,9 +46,7 @@ function serve(dir) {
   const root = fs.realpathSync(dir);
   const server = http.createServer((req, res) => {
     try {
-      const rel = decodeURIComponent(new URL(req.url, 'http://l').pathname);
-      const file = path.resolve(root, '.' + (rel === '/' ? '/index.html' : rel));
-      if (!file.startsWith(root) || !fs.statSync(file).isFile()) throw new Error('missing');
+      const file = resolveGpuEvidenceAsset(root, req.url);
       res.writeHead(200, { 'content-type': mime[path.extname(file)] || 'application/octet-stream' });
       fs.createReadStream(file).pipe(res);
     } catch { res.writeHead(404); res.end(); }

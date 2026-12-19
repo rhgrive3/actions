@@ -16,6 +16,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import zlib from 'node:zlib';
+import { resolveGpuEvidenceAsset, resumeGpuEvidence } from './lib/inkwave-gpu-evidence.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -48,11 +49,16 @@ const profiles = {
 };
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const root = fs.realpathSync(site);
+const { contentHash } = JSON.parse(fs.readFileSync(path.join(root, 'inkwave-build.json'), 'utf8'));
+if (!/^[a-f0-9]{64}$/.test(contentHash || '')) throw new Error('Missing build content hash');
+const file = path.join(out, `${label}-${device}-${quality}.json`);
+const redo = argv.includes('--redo');
+const conditions = { contentHash, device, quality, disable, iterations, renders, setupFrames, views, png };
+const report = resumeGpuEvidence(file, conditions, redo) ||
+  { site: root, device, quality, disable, iterations, renders, setupFrames, conditions, results: {} };
 const server = http.createServer((req, res) => {
   try {
-    const rel = decodeURIComponent(new URL(req.url, 'http://l').pathname);
-    const file = path.resolve(root, '.' + (rel === '/' ? '/index.html' : rel));
-    if (!file.startsWith(root) || !fs.statSync(file).isFile()) throw new Error('missing');
+    const file = resolveGpuEvidenceAsset(root, req.url);
     res.writeHead(200, { 'content-type': mime[path.extname(file)] || 'application/octet-stream' });
     fs.createReadStream(file).pipe(res);
   } catch { res.writeHead(404); res.end(); }
@@ -69,12 +75,9 @@ function writePng(file, rgba, w, h) {
 }
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH || '/opt/pw-browsers/chromium',
   args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-const file = path.join(out, `${label}-${device}-${quality}.json`);
-const report = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { site, device, quality, disable, iterations, renders, setupFrames, results: {} };
-
 try {
   for (const stage of stages) {
-    if (report.results[stage] && !argv.includes('--redo')) continue;
+    if (report.results[stage] && !redo) continue;
     for (let attempt = 1; attempt <= 2; attempt++) {
       const context = await browser.newContext(profiles[device]);
       const page = await context.newPage(); page.setDefaultTimeout(1800000);
