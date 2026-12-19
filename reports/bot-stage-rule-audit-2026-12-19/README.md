@@ -11,7 +11,7 @@ main 5543770 で 4v4 Bot 戦を回し、動きと戦績のログから異常を�
 
 ## バグ
 
-1. **ヤグラ経路が短すぎる（本家形式 hammerhead / museum / undertow）**: 経路全長は hammerhead 21 m、museum 22.5 m、undertow 11.4 m（内蔵は 42〜125 m）、チェックポイントは片側 1 つ（progress 0.6, count 5。内蔵は 2 つ）。6 試合すべてが 26〜50 秒でノックアウト、負け側は 100 のまま。経路は `patches/native-stages/runtime/native-ranked.mjs` の `nativeTowerRoute`（安全な経路が見つかった短い区間を採用しているとみられる）。本家ではヤグラは中央から敵陣奥のゴールまで長く進む。
+1. **ヤグラ経路が短すぎる（本家形式 hammerhead / museum / undertow）**: 経路全長は hammerhead 21 m、museum 22.5 m、undertow 11.4 m（内蔵は 42〜125 m）、チェックポイントは片側 1 つ（progress 0.6, count 5。内蔵は 2 つ）。6 試合すべてが 26〜50 秒でノックアウト（うち 3 試合は負け側が 100 のまま）。経路は `patches/native-stages/runtime/native-ranked.mjs` の `nativeTowerRoute`（安全な経路が見つかった短い区間を採用しているとみられる）。本家ではヤグラは中央から敵陣奥のゴールまで長く進む。
 2. **内蔵 scorch のヤグラに誰も乗らない**: 4 試合中 2 試合でカウント 100-100、イベントなし、ヤグラ 6 m 以内にいた時間 3〜14%。OBJECTIVE_PRIMARY の Bot はヤグラ横 (-2.5, -0.5) への経路を持っているが、z=-10〜-22 の範囲を回り続けて近づけない（ヤグラ (-4, 4.2, 0) は床より約 4 m 高い）。
 3. **ガチホコのバリアに自分から触れて死ぬ**: `rainmaker-shield-contact.mjs` の接触ダメージ（10 / 3F）による死亡が、実行2のホコの死亡 207 件中 12 件（halyard 7、scorch 3、native:mincemeat 2）。実行1でも敵キルの付かない死亡がホコだけ多い（547 中 31）。ホコでは「進もうとして進めない」時間（`movementStallTicks`）が他ルールの 3〜9 倍（85/分 vs 9〜27）、特にローラー・筆。バリアに押し返されている可能性が高い（推定）。
 4. **毎回同じ場所で水に落ちる**: native:scorch の両リス近く (±7.2, -1.5, ±69.8) で 2 回の実行で計 7 回（アサリ・ヤグラ）。内蔵 halyard でも (8.4, -27)、(-18, -20)、(4.9, 20.3) 付近で落下（ナワバリ・ホコ）。どれも直前の Bot モードは paint。

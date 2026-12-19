@@ -143,9 +143,12 @@ function createSampler(f) {
     for (const o of objectivePoints(m.ranked)) if (Math.hypot(a.pos.x - o.x, a.pos.z - o.z) < OBJ_RADIUS) return true;
     if (m.ranked?.mode === 'clams') {
       const st = m.ranked.rule?.state;
-      const goal = m.ranked.rule?._goal?.(1 - a.team);
-      const g = xyz(goal?.pos || goal?.position || goal);
-      if (g && Number.isFinite(g.x) && Math.hypot(a.pos.x - g.x, a.pos.z - g.z) < OBJ_RADIUS) return true;
+      // Both baskets: the one this team attacks (_goal(team)) and the one it defends.
+      for (const team of [a.team, 1 - a.team]) {
+        const goal = m.ranked.rule?._goal?.(team);
+        const g = xyz(goal?.pos || goal?.position || goal);
+        if (g && Number.isFinite(g.x) && Math.hypot(a.pos.x - g.x, a.pos.z - g.z) < OBJ_RADIUS) return true;
+      }
       void st;
     }
     return false;
@@ -315,6 +318,8 @@ async function buildTasks({ stages, modes, seeds, seconds }) {
 
 async function runMain(o) {
   fs.mkdirSync(o.out, { recursive: true });
+  // A new run reports only its own matches (--analyze still re-reads a directory).
+  for (const f of fs.readdirSync(o.out)) if (/^(rows|tasks)\.\d+\.(jsonl|json)$/.test(f)) fs.rmSync(path.join(o.out, f));
   const { tasks, skipped } = await buildTasks(o);
   if (skipped.length) console.error(`[audit] skipped unsupported: ${skipped.join(', ')}`);
   // Spread heavy native stages across workers.
@@ -413,10 +418,10 @@ export function analyze(dir) {
   for (const b of bots) if (b.splats === 0 && b.deaths === 0 && b.turf < 150 && b.sec > 60) add('passive-bot', `${b.stage} ${b.mode} ${b.weaponId}`, `0K/0D, turf ${b.turf} (${b.match})`, 5);
 
   // 6. trace counters normalised per minute, outliers by stage and by family
-  const per = (b, k) => (b.ev?.[k] || 0) / Math.max(1, b.sec / 60);
+  const per = (b, k) => (b.sec > 0 ? (b.ev?.[k] || 0) / (b.sec / 60) : 0);
   const counters = ['wallPinEvents', 'ledgeStallEvents', 'refillStallEvents', 'movementStallTicks', 'modeThrashEvents', 'targetThrashEvents', 'dryFireTicks', 'outOfRangeFireCount'];
   const motionKeys = ['ditherTicks', 'loopTicks', 'idleTicks', 'wallPushTicks', 'spinTicks', 'flatJumps', 'squidFlickers'];
-  const mper = (b, k) => (b.motion?.[k] || 0) / Math.max(1, (b.motion?.controllableTicks || 0) / 3600);
+  const mper = (b, k) => ((b.motion?.controllableTicks || 0) > 0 ? (b.motion?.[k] || 0) / (b.motion.controllableTicks / 3600) : 0);
   const table = (keyFn) => {
     const out = [];
     for (const [k, list] of group(bots, keyFn)) {
@@ -440,7 +445,7 @@ export function analyze(dir) {
       if (vals.length < 3) continue;
       const sorted = [...vals].sort((a, b) => a - b);
       const med = sorted[Math.floor(sorted.length / 2)];
-      for (const r of tab) if (r.n >= minN && r[c] > Math.max(3 * med, med + 1) && r[c] >= 1) add(`${label}-outlier`, `${r.key} ${c}`, `${r[c]} /min vs median ${med} (n=${r.n})`, r[c] / Math.max(0.5, med));
+      for (const r of tab) if (r.n >= minN && r[c] > Math.max(3 * med, med + 1) && r[c] >= 1) add(`${label}-outlier`, `${r.key} ${c}`, `${r[c]} ${c === 'stuckSec' ? 's per bot-match' : '/min'} vs median ${med} (n=${r.n})`, r[c] / Math.max(0.5, med));
     }
   };
   outliers(byStage, 'stage', 8);
