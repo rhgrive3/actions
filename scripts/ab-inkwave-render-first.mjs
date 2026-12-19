@@ -152,12 +152,18 @@ async function runStage(stage) {
       };
       setTimeout(poke, 50);
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      const order = [];
+      const order = [], autoBlocks = [];
+      let lastAutoState = null;
       for (let b = 0; b < blocks * 2; b++) {
         mode = b % 2 === 1; rec = null;
         // --b flush: both blocks classic; B blocks add the early GPU submission.
         if (bMode === 'flush') { g.renderFirst = false; g.earlyFlush = mode; }
         else g.renderFirst = mode ? (bMode === 'auto' ? 'auto' : true) : false;
+        // A normally clears this in RAF. If no RAF ran in A, do not count
+        // the previous B's decisions again when the same state survives.
+        const autoBlock = mode && bMode === 'auto';
+        const priorAuto = autoBlock ? g._iwRenderFirstAuto : null;
+        const priorKept = priorAuto?.kept ?? 0, priorRejected = priorAuto?.rejected ?? 0;
         waitSim.length = waitNext.length = 0;
         await sleep(500);
         lastSimCb = 0;
@@ -165,11 +171,26 @@ async function runStage(stage) {
         await sleep(blockMs);
         // Game time advanced over the block, wherever the ticks ran (frame or debt slices).
         log[mode].gt += G.time - gt0; log[mode].wall += (now() - w0) / 1000; rec = null;
+        // Snapshot before the next A can clear the policy. Include the
+        // block's warmup decisions, even though frame metrics discard warmup.
+        if (autoBlock) {
+          const state = g._iwRenderFirstAuto, same = !!state && state === priorAuto;
+          autoBlocks.push({ block: (b + 1) / 2,
+            kept: (state?.kept ?? 0) - (same ? priorKept : 0),
+            rejected: (state?.rejected ?? 0) - (same ? priorRejected : 0) });
+          lastAutoState = state ? (({ on, base, trial, age, cool, retry, kept, rejected }) => ({ on, base, trial, age, cool, retry, kept, rejected }))(state) : null;
+        }
       }
       inputOn = false; clearInterval(turn);
-      loopHost[loopKey] = loop; g._frame = frame; g._iwPresent = present; g.renderFirst = null;
+      loopHost[loopKey] = loop; g._frame = frame; g._iwPresent = present; g.renderFirst = null; g.earlyFlush = null;
       g.debug.key('KeyW', false); g.debug.fire(false);
-      Object.assign(diag, { autoState: g._iwRenderFirstAuto ? (({ on, base, trial, age, cool, retry, kept, rejected }) => ({ on, base, trial, age, cool, retry, kept, rejected }))(g._iwRenderFirstAuto) : null, driver: loopKey, platform: g.platform?.snapshot?.() ?? null, wall: now() - diag.t0, time1: G.time, frozenEnd: !!g.frozen, stateEnd: G.match?.state ?? null, paused: !!(g.paused || G.paused) });
+      const autoState = bMode === 'auto' ? {
+        scope: 'all-b-blocks-including-warmup', blocks: autoBlocks,
+        kept: autoBlocks.reduce((n, block) => n + block.kept, 0),
+        rejected: autoBlocks.reduce((n, block) => n + block.rejected, 0),
+        lastBlockState: lastAutoState,
+      } : null;
+      Object.assign(diag, { autoState, driver: loopKey, platform: g.platform?.snapshot?.() ?? null, wall: now() - diag.t0, time1: G.time, frozenEnd: !!g.frozen, stateEnd: G.match?.state ?? null, paused: !!(g.paused || G.paused) });
       return { diag, log, order, actors: (G.actors || []).length, native: !!G.level?.native, scale: g.R?.dynScale ?? 1,
         dpr: G.renderer.getPixelRatio(), buffer: [G.renderer.getContext().drawingBufferWidth, G.renderer.getContext().drawingBufferHeight] };
     }, { blocks, blockMs, bMode });
