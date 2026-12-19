@@ -188,3 +188,101 @@ test('a stall during the pre-GO opening is dropped instead of leaving the online
     }finally{x.close();}
   }
 });
+
+test('real platform owner reports raw foreground gaps and keeps bounded frame dt and yielded debt distinct', async () => {
+  const x=setup();
+  const update=G.projectiles.update;
+  G.projectiles.update=function(dt){x.setTime(x.env.performance.now()+12);return update.call(this,dt);};
+  const {createFrameTimingProbe}=await import('../range-frame-profiler.mjs');
+  const rendered=[],dyn=[];
+  const frame=x.game._frame;
+  x.game._frame=function(dt){rendered.push(dt);return frame.call(this,dt);};
+  x.game._dynRes=dt=>dyn.push(dt);
+  const probe=createFrameTimingProbe({game:x.game,env:x.env,now:()=>x.env.performance.now()});
+  x.game._rangeFrameProbe=probe;
+  try {
+    assert.ok(await probe.ready);
+    x.frame(900);
+    assert.equal(x.summary().ticks,15);
+    x.drain();
+    assert.equal(x.summary().ticks,54);
+    assert.deepEqual(rendered,[.25],'the presentation/gameplay boundary stays bounded');
+    assert.deepEqual(dyn,[.9],'dynamic resolution sees observed foreground time');
+    assert.equal(x.game.fps,1,'the long observed interval is not clamped out of FPS');
+    const compact=JSON.parse(probe.report());
+    assert.equal(compact.latest.rafGapMs,900);
+    assert.equal(compact.latest.work,180,'only the synchronous slice belongs to frame work');
+    assert.deepEqual(compact.simulationDebt.recent.map(({startMs,workMs})=>[startMs,workMs]),
+      [[900,180],[1080,180],[1260,180],[1440,108]]);
+    assert.deepEqual(compact.simulationDebt.recent.map(({source,ticks})=>[source,ticks]),
+      [['frame',15],['timer',15],['timer',15],['timer',9]]);
+    assert.equal(compact.simulationDebt.recent[0].beforeSeconds,.9);
+    assert.equal(compact.simulationDebt.recent.at(-1).afterSeconds,0);
+    assert.equal(x.game._platformSimulationOptions,null);
+    x.env.document.hidden=true;x.env.document.dispatchEvent(new Event('visibilitychange'));
+    x.setTime(10000);
+    x.env.document.hidden=false;x.env.document.dispatchEvent(new Event('visibilitychange'));
+    x.frame(10000);
+    assert.equal(dyn.at(-1),0,'resume never claims hidden wall time as a foreground sample');
+    assert.equal(x.summary().ticks,54);
+  } finally {probe.dispose();x.close();}
+});
+
+test('a throwing debt observer cannot stop owed ticks from being rescheduled', () => {
+  const x=setup(); let observed=0;
+  x.game._rangeFrameProbe={callback(){},record(){},recordDebtSlice(){observed++;throw Error('probe');}};
+  try {
+    x.frame(900);
+    assert.equal(x.summary().ticks,15);
+    x.drain();
+    assert.equal(x.summary().ticks,54);
+    assert.equal(observed,4);
+  } finally {x.close();}
+});
+
+test('owned RAF drops faulted frame traces through rendering and afterFrame cleanup, then turns profiling off', async () => {
+  const {createFrameTimingProbe} = await import('../range-frame-profiler.mjs');
+  for (const boundary of ['render', 'afterFrame']) {
+    const x = setup(), r = x.game.platform, failure = Error(boundary);
+    let fault = true, afterCalls = 0;
+    const afterFrame = r.simulation.afterFrame;
+    r.simulation.afterFrame = (...args) => {
+      afterCalls++;
+      assert.equal(x.game._platformSimulationOptions, null, 'clear options before calling cleanup');
+      afterFrame.apply(r.simulation, args);
+      if (fault && boundary === 'afterFrame') throw failure;
+    };
+    const frame = x.game._frame;
+    const owner = x.game._frame = function (dt) {
+      assert.ok(this._platformSimulationOptions, 'only the real RAF establishes simulation options');
+      if (fault && boundary === 'render') throw failure;
+      return frame.call(this, dt);
+    };
+    const probe = createFrameTimingProbe({game:x.game,env:x.env,now:()=>x.env.performance.now()});
+    x.game.settings.debugMode = r.profilerEnabled = true;
+    x.game._rangeFrameProbe = probe;
+    try {
+      assert.ok(await probe.ready);
+      assert.throws(() => x.frame(1000/60), error => error === failure);
+      assert.equal(afterCalls, 1);
+      assert.equal(x.game._platformSimulationOptions, null);
+      // The caller never reaches the normal record() after an exception.
+      // A later publication must not claim the abandoned wrapped frame.
+      probe.record(1000/60, 0, {phase:'battle',frameRateHz:60});
+      assert.equal(probe.snapshot().trace.capturedFrames, 0, boundary);
+
+      fault = false;
+      x.frame(2000/60);
+      assert.equal(afterCalls, 2, 'the driver schedules the next callback even on failure');
+      assert.equal(probe.snapshot().trace.capturedFrames, 1);
+      assert.equal(probe.snapshot().trace.latest.workTiming.consistent, true);
+
+      x.game.settings.debugMode = false;
+      x.frame(3000/60);
+      assert.equal(afterCalls, 3);
+      assert.equal(x.game._rangeFrameProbe, null);
+      assert.strictEqual(x.game._frame, owner, 'OFF restores the actual frame method before running it');
+      assert.equal(x.game._platformSimulationOptions, null);
+    } finally {probe.dispose();x.close();}
+  }
+});

@@ -402,7 +402,7 @@ test('single-chunk painted faces hit O(1) _faceBoundChunk guard, invalidate on m
  mesh.bindPaint(paint);
  assert.equal(mesh.chunks.length,2);
  assert.equal(mesh._faceBoundChunk?.length,2);
- assert.equal(mesh._faceBoundSnap?.length,2*19);
+ assert.equal(mesh._faceBoundSnap?.length,0,'a fresh binding allocates no bounds pages');
  assert.deepEqual(Array.from(mesh._faceBoundChunk),[-1,-1]);
 
  let faceChunkCalls=0;
@@ -414,6 +414,7 @@ test('single-chunk painted faces hit O(1) _faceBoundChunk guard, invalidate on m
  assert.equal(faceChunkCalls,1);
  assert.equal(mesh._paintedCount,1);
  const chunkA=mesh._faceBoundChunk[0];
+ assert.equal(mesh._faceBoundSnap[0].length,2*19,'the last page has only its existing chart slots');
  assert.ok(chunkA>=0&&mesh._painted[chunkA]===1);
 
  mesh._lastViewValid=true;
@@ -447,8 +448,9 @@ test('single-chunk painted faces hit O(1) _faceBoundChunk guard, invalidate on m
  assert.equal(faceChunkCalls,beforeMove+1,'moving origin into another chunk must invalidate _faceBoundChunk');
  assert.equal(mesh._paintedCount,2);
 
- // 3. clearPainted() resets _faceBoundChunk to -1.
+ // 3. clearPainted() resets slots and releases backing storage.
  paint.clear();
+ assert.equal(mesh._faceBoundSnap?.length,0);
  assert.deepEqual(Array.from(mesh._faceBoundChunk),[-1,-1]);
  assert.equal(mesh._paintedCount,0);
  A.origin.set(0,0,0);
@@ -473,7 +475,7 @@ test('single-chunk painted faces hit O(1) _faceBoundChunk guard, invalidate on m
  assert.equal(mesh._faceBoundSnap,null);
  mesh.bindPaint(paint);
  assert.equal(mesh._faceBoundChunk?.length,2);
- assert.equal(mesh._faceBoundSnap?.length,2*19);
+ assert.equal(mesh._faceBoundSnap?.length,0,'a fresh binding allocates no bounds pages');
  mesh.dispose();
  assert.equal(mesh._faceBoundChunk,null);
  assert.equal(mesh._faceBoundSnap,null);
@@ -566,4 +568,59 @@ test('high-cov-stencil-bypass is OFF by default and bypasses stencil only when o
  assert.equal(exp.mesh._stencilMask.material.visible,false,'experiment hides stencil mask at >= 72%');
  assert.equal(exp.mesh.material.stencilWrite,false,'experiment disables stencilWrite at >= 72%');
  exp.mesh.dispose();exp.mesh.material.dispose();
+});
+
+
+test('native ink bounds storage grows only for touched pages and leaves atlas/source order intact', async () => {
+ const f=await nativeFixture({renderOnly:true}),{THREE}=f,geometry=new THREE.BufferGeometry(),count=257;
+ const positions=new Float32Array(count*9),faces=[];
+ const u=new THREE.Vector3(1,0,0),v=new THREE.Vector3(0,0,1),atlas={pad:1,ppm:2};
+ for(let i=0;i<count;i++){
+  const x=i*32;
+  positions.set([x,0,0,x+1,0,0,x,0,1],i*9);
+  faces.push({atlas,triangles:[i],su:2,sv:2,origin:new THREE.Vector3(x,0,0),u,v});
+ }
+ geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));
+ const mesh=new f.NativeInkMesh(geometry,new THREE.MeshBasicMaterial(),16,{willBindPaint:true});
+ const atlasOrder=[],paint={paintFaces:faces,grid:new Uint8Array(1),_pushQuad(face){atlasOrder.push(face.triangles[0]);},clear(){atlasOrder.length=0;}};
+ const snapshotBytes=()=>{
+  const cache=mesh._faceBoundSnap;
+  return ArrayBuffer.isView(cache)?cache.byteLength:cache?.reduce((sum,page)=>sum+(page?.byteLength||0),0)||0;
+ };
+ const camera=new THREE.OrthographicCamera(-10000,10000,100,-100,.1,500);
+ camera.position.set(0,70,15);camera.lookAt(0,0,0);camera.updateMatrixWorld();mesh.updateMatrixWorld();
+ const selected=[256,0,66,17,255],expected=selected.slice().sort((a,b)=>a-b).flatMap(i=>[i*3,i*3+1,i*3+2]);
+ try {
+  mesh.bindPaint(paint,{knownEmpty:true});
+  assert.equal(snapshotBytes(),0);
+  assert.equal(mesh.selectVisible(camera),0);
+  for(const id of selected)paint._pushQuad(faces[id],0,1,0,1);
+  assert.deepEqual(atlasOrder,selected,'atlas calls pass through in insertion order');
+  assert.equal(snapshotBytes(),(64*3+1)*19*8);
+  assert.equal(mesh.selectVisible(camera),selected.length);
+  assert.deepEqual(Array.from(geometry.index.array.subarray(0,geometry.drawRange.count)),expected,'transparent draw remains in source order');
+  paint.clear();
+  assert.equal(snapshotBytes(),0);
+  assert.equal(mesh.selectVisible(camera),0);
+  for(const id of selected)paint._pushQuad(faces[id],0,1,0,1);
+  assert.deepEqual(atlasOrder,selected);
+  mesh.selectVisible(camera);
+  assert.deepEqual(Array.from(geometry.index.array.subarray(0,geometry.drawRange.count)),expected);
+
+  // A replacement paint owner starts with no pages even though the old
+  // owner still exists (for example while its previous stage tears down).
+  const nextOrder=[];
+  const nextPaint={paintFaces:faces,grid:new Uint8Array(1),_pushQuad(face){nextOrder.push(face.triangles[0]);},clear(){nextOrder.length=0;}};
+  mesh.bindPaint(nextPaint,{knownEmpty:true});
+  assert.equal(snapshotBytes(),0);
+  assert.equal(mesh.selectVisible(camera),0);
+  nextPaint._pushQuad(faces[256],0,1,0,1);
+  assert.equal(snapshotBytes(),19*8,'the new owner allocates only the partial last page');
+  paint.clear();
+  assert.deepEqual(nextOrder,[256],'clearing the retired paint owner cannot clear the new atlas');
+  assert.equal(mesh.selectVisible(camera),1);
+  assert.deepEqual(Array.from(geometry.index.array.subarray(0,geometry.drawRange.count)),[768,769,770]);
+  assert.equal(snapshotBytes(),19*8);
+ } finally {mesh.dispose();mesh.material.dispose();}
+ assert.equal(mesh._faceBoundSnap,null,'disposal releases the final replacement page');
 });

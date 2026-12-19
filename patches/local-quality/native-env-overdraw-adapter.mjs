@@ -24,11 +24,24 @@ export function adaptNativeEnvOverdrawSource(rel, code, replace) {
     '  prepareReflection(renderer, scene, camera) {\n' +
     '    if (!this._marina || !this.sea?.visible || !renderer || !scene || !camera) return;\n' +
     '    camera.updateMatrixWorld();\n' +
-    '    scene.updateMatrixWorld();\n' +
-    '    this._renderReflection(renderer, scene, camera);\n' +
+    '    const sea = this.sea, root = sea.parent;\n' +
+    '    // Standard marina hierarchy: refresh the tiny sea path for visibility; the\n' +
+    '    // scene traversal is only needed once reflection admission succeeds.\n' +
+    '    if (root?.parent === scene && scene.matrixAutoUpdate && scene.matrixWorldAutoUpdate && root.matrixAutoUpdate && sea.matrixAutoUpdate) {\n' +
+    '      sea.updateWorldMatrix(true, false);\n' +
+    '      this._renderReflection(renderer, scene, camera, true);\n' +
+    '    } else {\n' +
+    '      scene.updateMatrixWorld();\n' +
+    '      this._renderReflection(renderer, scene, camera);\n' +
+    '    }\n' +
     '  }\n\n' +
-    '  _renderReflection(renderer, scene, camera) {',
+    '  _renderReflection(renderer, scene, camera, deferredWorldUpdate = false) {',
     'add prepareReflection for pre-RenderPass marina planar reflection',
+  );
+  patch(
+    '    const rt = this._reflRT, rc = this._reflCam;',
+    '    if (deferredWorldUpdate) scene.updateMatrixWorld();\n    const rt = this._reflRT, rc = this._reflCam;',
+    'update the scene only for an admitted pre-RenderPass reflection',
   );
 
   patch(

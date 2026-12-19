@@ -31,7 +31,7 @@ for(const extra of [-1,1])test(`#681 unused non-standard axis ${extra} cannot ho
 });
 for(const mapping of ['standard',''])for(const axis of [0,1,2,3])test(`#681 ${mapping||'raw'} held gameplay axis ${axis} remains gated until neutral`,async()=>{
  const h=await rig(),axes=[0,0,0,0,-1];axes[axis]=.9;resetPlatformInput(h.input,h.controller);h.setPads(device(axes,mapping));
- for(let i=0;i<5;i++){h.input.pollPad();assert.equal(h.input._platformPadAxes,true);assert.equal(h.input.padAxis(axis),0);const out={};h.input.padStick(2,3,out);assert.equal(out.mag,0);}
+ for(let i=0;i<5;i++){h.input.pollPad();assert.equal(h.input.padAxis(axis),0);const out={},first=axis&~1;h.input.padStick(first,first+1,out);assert.equal(out.mag,0);}
  axes[axis]=0;h.input.pollPad();assert.equal(h.input._platformPadAxes,false);axes[axis]=.9;h.input.pollPad();assert.ok(h.input.padAxis(axis)>0);
 });
 test('#681 unused axes may change while centered sticks and button rebase keep their owners',async()=>{

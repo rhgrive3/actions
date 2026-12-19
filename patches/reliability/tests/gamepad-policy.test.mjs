@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {boot,pad,STEP} from './pause-fixture.mjs';
+import { fixture as controlsFixture } from './controls-fixture.mjs';
 const envOf=h=>h.input.constructor.constructor('return globalThis')();
 const blocked=h=>{const env=envOf(h),original=env.navigator.getGamepads;env.navigator.getGamepads=()=>{const e=new Error('Gamepad policy');e.name='SecurityError';throw e;};return()=>{env.navigator.getGamepads=original;};};
 const classes=()=>({add(){},remove(){},toggle(){}});
@@ -46,4 +47,51 @@ test('mouse and allowed/absent gamepad still work, unrelated controller errors p
  envOf(h).navigator.getGamepads=undefined;assert.doesNotThrow(()=>h.frame(STEP));
  blocked(h);const error=new Error('controller bug');h.controller.update=()=>{throw error;};
  assert.throws(()=>h.frame(STEP),e=>e===error);
+});
+
+test('repeated denied polls retire one pad lifetime without replaying the held trigger', async () => {
+  const f = await controlsFixture({ production: true });
+  const input = new f.Input({}), actor = f.make('shooter');
+  const rig = { yaw: 0, pitch: 0, mode: 'follow', target: actor };
+  const controller = new f.PlayerController(actor, rig, input);
+  controller.computeAim = () => {};
+  Object.assign(f.G, { settings: { ...f.DEFAULT_SETTINGS, aimAssist: 0 }, rig, actors: [actor] });
+  const env = envOf({ input }), restore = blocked({ input });
+  const held = pad([7])[0];
+  Object.assign(held, { index: 0, id: 'held test controller' });
+  f.setPads([held]);
+  try {
+    // The real production-composed poll still tries the browser. Before any
+    // device acquired authority, rejection cannot retire a device.
+    for (let i = 0; i < 4; i++) input.pollPad();
+    const coldEpoch = input._padEpoch;
+    restore();
+    input.pollPad(); controller.update(STEP);
+    assert.equal(actor.intent.fire, true);
+    const before = input._padEpoch;
+
+    blocked({ input });
+    input.pollPad(); controller.update(STEP);
+    const retiredEpoch = input._padEpoch;
+    for (let i = 0; i < 600; i++) {
+      input.pollPad(); controller.update(STEP);
+      assert.equal(actor.intent.fire, false);
+      assert.equal(input.pad, null);
+    }
+    assert.equal(retiredEpoch - before, 1, 'retire the active device once');
+    assert.equal(input._padEpoch - retiredEpoch, 0, '600 further failures must not retire the same device again');
+    assert.equal(controller._padInputEpoch, input._padEpoch);
+
+    restore();
+    input.pollPad(); controller.update(STEP);
+    assert.equal(actor.intent.fire, false, 'same trigger held on API recovery stays blocked');
+    assert.equal(input.padPressed.size, 0);
+    held.buttons[7] = { pressed: false, value: 0 };
+    input.pollPad(); controller.update(STEP);
+    held.buttons[7] = { pressed: true, value: 1 };
+    input.pollPad(); controller.update(STEP);
+    assert.equal(input.padPressed.has(7), true);
+    assert.equal(actor.intent.fire, true, 'a new press acquires the reconnected controller');
+    assert.equal(coldEpoch, 0, 'cold denied polls do not change owner epoch');
+  } finally { restore(); }
 });

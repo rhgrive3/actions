@@ -407,9 +407,9 @@ export function registerMarinaVessels(D, H) {
   // Returns the point where the rope leaves the splice (local coords).
   function ringBolt(B, x, y, z, rope = true) {
     noShadow(B, () => {
-    B.box('metal', C.steelDk, 0.24, 0.24, 0.03, x, y, z + 0.015, { round: true, r: 0.02 });
+    bx(B, 'metal', C.steelDk, 0.24, 0.24, 0.03, x, y, z + 0.015);
     for (const [qx, qy] of [[-0.08, -0.08], [0.08, 0.08]]) cy(B, 'metal', '#50555c', 0.018, 0.02, x + qx, y + qy, z + 0.035, { rx: HP });
-    B.box('metal', C.steelDk, 0.07, 0.09, 0.08, x, y + 0.02, z + 0.07, { r: 0.02 });
+    bx(B, 'metal', C.steelDk, 0.07, 0.09, 0.08, x, y + 0.02, z + 0.07);
     B.tor('metal', C.steel, 0.1, 0.022, x, y - 0.1, z + 0.1, { rx: 0.25, rs: 5, ts: 12 });
     if (rope) B.tor('rubber', C.ropeDk, 0.07, 0.026, x, y - 0.2, z + 0.13, { ry: HP, rs: 4, ts: 10 });
     });
@@ -478,7 +478,7 @@ export function registerMarinaVessels(D, H) {
       // --- hawse pipes + stowed anchors near both ends, rust weeping below the pockets
       for (const cx of [-14.2, 14.2]) {
         B.push(cx, 0.36, FZ, PI);
-        B.box('paint', C.hullDk, 0.72, 1.38, 0.03, 0, -0.56, 0.015, { round: true, r: 0.05 });
+        bx(B, 'paint', C.hullDk, 0.72, 1.38, 0.03, 0, -0.56, 0.015);
         B.tor('metal', C.steelDk, 0.17, 0.045, 0, 0.05, 0.03, { rs: 6, ts: 18 });
         B.cyl('paint', C.black, 0.15, 0.01, 0, 0.05, 0.032, { rx: HP, seg: 14 });
         B.push(0, -0.06, 0.02); anchor(B, '#4a4e55'); B.pop();
@@ -504,8 +504,8 @@ export function registerMarinaVessels(D, H) {
       // freeing ports along the bulwark foot, hinged flaps, wet streaks weeping down the hull below
       for (let x = -13.5; x <= 13.6; x += 3.0) {
         if (Math.abs(x) < 5) continue;
-        B.box('paint', C.black, 0.5, 0.15, 0.012, x, 1.38, FZ - 0.006, { r: 0.02 });
-        B.box('paint', C.hullDk, 0.54, 0.17, 0.02, x, 1.39, FZ - 0.022, { rx: 0.18, r: 0.02 });
+        bx(B, 'paint', C.black, 0.5, 0.15, 0.012, x, 1.38, FZ - 0.006);
+        bx(B, 'paint', C.hullDk, 0.54, 0.17, 0.02, x, 1.39, FZ - 0.022, { rx: 0.18 });
         B.cyl('metal', C.steelDk, 0.012, 0.6, x, 1.47, FZ - 0.025, { rz: HP, seg: 6 });
         streak(B, x + 0.06, 0.6, FZ - 0.002, 0.34, 0.9, wet, C.hull, PI);
       }
@@ -518,7 +518,7 @@ export function registerMarinaVessels(D, H) {
       B.box('metal', C.steelDk, 0.08, 0.22, RW + 0.2, FX + 0.04, 1.02, 0, { r: 0.02 });
       B.push(FX + 0.08, 1.14, 0, 0, 0, phi);
       B.box('metal', mixc(C.steel, C.hull, 0.35), 0.16, RL, RW - 0.04, 0.08, -RL / 2, 0, { r: 0.04 });
-      for (let s = 0.22; s < RL - 0.2; s += 0.19) B.box('metal', C.steel, 0.035, 0.03, RW - 0.34, 0.175, -s, 0, { r: 0.01 });
+      for (let s = 0.22; s < RL - 0.2; s += 0.19) bx(B, 'metal', C.steel, 0.035, 0.03, RW - 0.34, 0.175, -s, 0);
       for (const zs of [-1, 1]) {
         B.box('metal', C.steelDk, 0.26, RL, 0.1, 0.02, -RL / 2, zs * (RW / 2 - 0.05), { r: 0.03 });
         B.decal('hazard', RL - 0.1, 0.16, 0.06, -RL / 2, zs * (RW / 2 + 0.003), { ry: zs > 0 ? 0 : PI, rz: HP, tint: C.hazard });
@@ -526,7 +526,7 @@ export function registerMarinaVessels(D, H) {
       for (let k = 0; k < 6; k++) {
         const z = -RW / 2 + 0.45 + k * ((RW - 0.9) / 5);
         B.push(0.1, -RL, z, 0, 0, 0.35);
-        B.box('metal', C.steel, 0.05, 0.42, 0.66, 0, -0.21, 0, { r: 0.015 });
+        bx(B, 'metal', C.steel, 0.05, 0.42, 0.66, 0, -0.21, 0);
         B.pop();
         B.cyl('metal', C.steelDk, 0.04, 0.68, 0.1, -RL + 0.02, z, { rx: HP, seg: 8 });
       }
@@ -574,37 +574,37 @@ export function registerMarinaVessels(D, H) {
   // ------------------------------------------------------------------------------------------------ ferry superstructure
   // Steel weathertight door on a wall (local plane z = 0, facing +Z), sill on y = 0: frame, leaf, porthole, dogs, hinges.
   function shipDoor(B, x, w = 0.84, h = 1.98, c = C.whiteDk, hingeSide = -1) {
-    B.box('gloss', shade(c, 0.9), w + 0.16, h + 0.1, 0.03, x, (h + 0.1) / 2, 0.015, { round: true, r: 0.07 });   // frame
-    B.box('gloss', c, w, h - 0.12, 0.035, x, 0.12 + (h - 0.12) / 2, 0.045, { round: true, r: 0.09 });           // leaf
-    B.box('gloss', shade(c, 0.94), w - 0.18, 0.05, 0.012, x, 0.62, 0.068, { r: 0.01 });                       // kick rib
-    B.box('metal', C.steelDk, w + 0.14, 0.1, 0.07, x, 0.05, 0.035, { r: 0.02 });                              // coaming sill
+    bx(B, 'gloss', shade(c, 0.9), w + 0.16, h + 0.1, 0.03, x, (h + 0.1) / 2, 0.015);   // frame
+    bx(B, 'gloss', c, w, h - 0.12, 0.035, x, 0.12 + (h - 0.12) / 2, 0.045);           // leaf
+    bx(B, 'gloss', shade(c, 0.94), w - 0.18, 0.05, 0.012, x, 0.62, 0.068);                       // kick rib
+    bx(B, 'metal', C.steelDk, w + 0.14, 0.1, 0.07, x, 0.05, 0.035);                              // coaming sill
     // porthole: rim, dark glass, dogs
     const py = h - 0.52;
     B.tor('metal', C.steel, 0.15, 0.03, x, py, 0.07, { rs: 6, ts: 20 });
     B.cyl('gloss', C.glass, 0.14, 0.012, x, py, 0.066, { rx: HP, seg: 18 });
-    for (let k = 0; k < 4; k++) { const a = PI / 4 + k * HP; B.box('metal', C.steelDk, 0.035, 0.05, 0.03, x + Math.cos(a) * 0.2, py + Math.sin(a) * 0.2, 0.07, { rz: a, r: 0.008 }); }
+    for (let k = 0; k < 4; k++) { const a = PI / 4 + k * HP; bx(B, 'metal', C.steelDk, 0.035, 0.05, 0.03, x + Math.cos(a) * 0.2, py + Math.sin(a) * 0.2, 0.07, { rz: a }); }
     // lever handle + dogs down the free edge, hinges on the other
     const fx = x - hingeSide * (w / 2 - 0.09);
-    B.box('metal', C.steelDk, 0.05, 0.12, 0.05, fx, 1.02, 0.075, { r: 0.012 });
-    B.box('metal', C.steel, 0.2, 0.035, 0.035, fx + hingeSide * 0.08, 1.02, 0.1, { r: 0.012 });
-    for (const y of [0.35, h - 0.35]) B.box('metal', C.steelDk, 0.07, 0.04, 0.045, fx, y, 0.07, { r: 0.01 });
+    bx(B, 'metal', C.steelDk, 0.05, 0.12, 0.05, fx, 1.02, 0.075);
+    bx(B, 'metal', C.steel, 0.2, 0.035, 0.035, fx + hingeSide * 0.08, 1.02, 0.1);
+    for (const y of [0.35, h - 0.35]) bx(B, 'metal', C.steelDk, 0.07, 0.04, 0.045, fx, y, 0.07);
     for (const y of [0.34, h / 2 + 0.05, h - 0.3]) B.cyl('metal', C.steelDk, 0.028, 0.16, x + hingeSide * (w / 2 + 0.03), y, 0.06, { seg: 8 });
   }
   // Continuous glazed band (dark glass, thin light mullions, frame strips) on a wall plane z = 0 facing +Z.
   function glazing(B, x0, x1, y0, y1, n, o = {}) {
     noShadow(B, () => {
     const w = x1 - x0, xm = (x0 + x1) / 2, h = y1 - y0, ym = (y0 + y1) / 2, fc = o.frame ?? C.frameDk;
-    B.box('gloss', C.glass, w, h, 0.02, xm, ym, 0.01, { r: 0.03 });
-    B.box('gloss', fc, w + 0.08, 0.06, 0.04, xm, y1 + 0.02, 0.02, { r: 0.018 });
-    B.box('gloss', fc, w + 0.08, 0.07, 0.05, xm, y0 - 0.025, 0.025, { r: 0.02 });
-    for (let i = 0; i <= n; i++) B.box('gloss', fc, 0.07, h, 0.035, x0 + (i / n) * w, ym, 0.018, { r: 0.014 });
+    bx(B, 'gloss', C.glass, w, h, 0.02, xm, ym, 0.01);
+    bx(B, 'gloss', fc, w + 0.08, 0.06, 0.04, xm, y1 + 0.02, 0.02);
+    bx(B, 'gloss', fc, w + 0.08, 0.07, 0.05, xm, y0 - 0.025, 0.025);
+    for (let i = 0; i <= n; i++) bx(B, 'gloss', fc, 0.07, h, 0.035, x0 + (i / n) * w, ym, 0.018);
     // faint sky sheen near the top of each pane
-    for (let i = 0; i < n; i++) B.box('gloss', C.glassLt, w / n - 0.14, h * 0.18, 0.004, x0 + ((i + 0.5) / n) * w, y1 - h * 0.16, 0.022, { r: 0.003 });
+    for (let i = 0; i < n; i++) bx(B, 'gloss', C.glassLt, w / n - 0.14, h * 0.18, 0.004, x0 + ((i + 0.5) / n) * w, y1 - h * 0.16, 0.022);
     });
   }
   // Life-raft canister stowed in a wall recess (local plane z = 0, facing +Z), lying along X.
   function raftCanister(B, x, y, L = 1.2, R = 0.2) {
-    B.box('paint', shade(C.whiteDk, 0.7), L + 0.16, 2 * R + 0.1, 0.012, x, y, 0.006, { round: true, r: 0.08 });
+    bx(B, 'paint', shade(C.whiteDk, 0.7), L + 0.16, 2 * R + 0.1, 0.012, x, y, 0.006);
     B.push(x, y, 0.12 - R, 0, 0, HP);
     const half = L / 2;
     B.lathe('gloss', C.white, [[0, -half], [R * 0.55, -half + 0.01], [R * 0.9, -half + 0.06], [R, -half + 0.16], [R, half - 0.16], [R * 0.9, half - 0.06], [R * 0.55, half - 0.01], [0, half]], 0, 0, 0, { seg: 18 });
@@ -625,7 +625,7 @@ export function registerMarinaVessels(D, H) {
       B.push(0, DECK, -2.9, PI);
       glazing(B, -5.6, 5.6, 1.0, 1.9, 7);
       B.cyl('metal', C.galv, 0.02, 11.6, 0, 0.89, 0.075, { rz: HP, seg: 8 });                         // handrail under the sills
-      for (let x = -5.6; x <= 5.61; x += 1.6) { B.box('metal', C.galv, 0.03, 0.03, 0.07, x, 0.89, 0.036, { r: 0.008 }); B.cyl('metal', C.galv, 0.03, 0.01, x, 0.89, 0.005, { rx: HP, seg: 8 }); }
+      for (let x = -5.6; x <= 5.61; x += 1.6) { bx(B, 'metal', C.galv, 0.03, 0.03, 0.07, x, 0.89, 0.036); B.cyl('metal', C.galv, 0.03, 0.01, x, 0.89, 0.005, { rx: HP, seg: 8 }); }
       raftCanister(B, -3.0, 2.18);
       raftCanister(B, 3.0, 2.18);
       B.pop();
@@ -720,7 +720,7 @@ export function registerMarinaVessels(D, H) {
       for (const s of [-1, 1]) B.tube('metal', C.galv, [P3(endX(0.1) + 0.02, FB + 0.1, s * 0.17), P3(endX(0.2) + 0.09, FB + 0.2, s * 0.17), P3(endX(FH) + 0.09, FB + FH + 0.25, s * 0.17), P3(endX(FH) - 0.05, FB + FH + 0.42, s * 0.17)], 0.018, { radial: 6 });
       B.push(-endX(1.15) - 0.005, FB + 1.15, 0, -HP, -tilt);
       B.box('paint', '#2b2e34', 0.5, 0.56, 0.02, 0, 0, 0.01, { r: 0.03 });
-      for (let k = 0; k < 7; k++) B.box('paint', shade(C.mustard, 0.85), 0.46, 0.035, 0.035, 0, -0.24 + k * 0.08, 0.025, { rx: -0.55, r: 0.008 });
+      for (let k = 0; k < 7; k++) bx(B, 'paint', shade(C.mustard, 0.85), 0.46, 0.035, 0.035, 0, -0.24 + k * 0.08, 0.025, { rx: -0.55 });
       B.pop();
       // --- mast: tapered pole rising from the funnel top, radar bracket (twin scanners), yard, lights, antennas
       const m0 = topY, mTop = 7.4;
@@ -775,14 +775,14 @@ export function registerMarinaVessels(D, H) {
         const z = s * 0.63;
         B.box('paint', '#5b616a', 2.44, 0.08, 1.14, 0, 0.04, z, { r: 0.02 });                       // plinth rail
         B.box('gloss', body, 2.4, 0.9, 1.1, 0, 0.08 + 0.45, z, { round: true, r: 0.06 });
-        for (let k = 0; k < 4; k++) B.box('gloss', shade(body, 0.95), 0.05, 0.66, 0.02, -0.9 + k * 0.6, 0.53, z + s * 0.555, { r: 0.012 });   // moulded ribs
+        for (let k = 0; k < 4; k++) bx(B, 'gloss', shade(body, 0.95), 0.05, 0.66, 0.02, -0.9 + k * 0.6, 0.53, z + s * 0.555);   // moulded ribs
         B.box('gloss', lid, 2.5, 0.12, 1.2, 0, 1.04, z, { round: true, r: 0.05 });
         B.box('gloss', shade(lid, 0.88), 2.44, 0.03, 1.16, 0, 0.965, z, { r: 0.012 });                // rain lip shadow line
         B.cyl('metal', C.galv, 0.02, 2.2, 0, 0.99, z - s * 0.56, { rz: HP, seg: 8 });                 // piano hinge (inboard)
         B.box('paint', C.hazard, 2.36, 0.05, 0.006, 0, 0.2, z + s * 0.553, { r: 0.002 });           // reflective tape
         for (const hx of [-0.7, 0.7]) {                                                              // hasps + padlocks
-          B.box('metal', C.steel, 0.08, 0.16, 0.03, hx, 0.9, z + s * 0.565, { r: 0.01 });
-          B.box('metal', '#9a8a4a', 0.07, 0.07, 0.03, hx, 0.8, z + s * 0.585, { r: 0.012 });
+          bx(B, 'metal', C.steel, 0.08, 0.16, 0.03, hx, 0.9, z + s * 0.565);
+          bx(B, 'metal', '#9a8a4a', 0.07, 0.07, 0.03, hx, 0.8, z + s * 0.585);
           B.tor('metal', C.steel, 0.022, 0.006, hx, 0.85, z + s * 0.585, { rs: 4, ts: 10, arc: PI });
         }
         text(B, 'LIFEJACKETS', 0.17, C.navy, 0.08, 0.5, z + s * 0.552, { ry: s > 0 ? 0 : PI, weight: 0.18, depth: 0.006 });
@@ -792,7 +792,7 @@ export function registerMarinaVessels(D, H) {
       for (const s of [-1, 1]) {
         B.push(s * 1.203, 0.55, 0, s * HP);
         B.box('paint', C.white, 0.8, 0.5, 0.006, 0, 0, 0.003, { r: 0.01 });
-        for (const side of [-1, 1]) B.box('paint', '#e07a3a', 0.16, 0.34, 0.006, side * 0.11, -0.02, 0.008, { r: 0.04 });
+        for (const side of [-1, 1]) bx(B, 'paint', '#e07a3a', 0.16, 0.34, 0.006, side * 0.11, -0.02, 0.008);
         B.box('paint', '#e07a3a', 0.12, 0.1, 0.006, 0, 0.14, 0.008, { r: 0.03 });
         B.box('paint', C.white, 0.05, 0.08, 0.006, 0, 0.1, 0.011, { r: 0.01 });
         B.box('paint', C.navy, 0.3, 0.02, 0.006, 0, -0.08, 0.011, { r: 0.004 });
@@ -806,9 +806,9 @@ export function registerMarinaVessels(D, H) {
   // Custom-size timber pallet (deck boards along X) at the current frame's origin.
   function palletXZ(B, L, W) {
     const nb = Math.max(3, Math.round(W / 0.19));
-    for (const z of [-W / 2 + 0.05, 0, W / 2 - 0.05]) B.box('wood', shade(C.teak, B.r(0.95, 1.05)), L, 0.09, 0.1, 0, 0.065, z, { r: 0.012 });
-    for (const z of [-W / 2 + 0.05, 0, W / 2 - 0.05]) B.box('wood', shade(C.teakDk, B.r(0.95, 1.05)), L, 0.02, 0.1, 0, 0.01, z, { r: 0.005 });
-    for (let i = 0; i < nb; i++) B.box('wood', shade('#d2b082', B.r(0.9, 1.05)), 0.12, 0.022, W, -L / 2 + 0.06 + (i / (nb - 1)) * (L - 0.12), 0.121, 0, { r: 0.006 });
+    for (const z of [-W / 2 + 0.05, 0, W / 2 - 0.05]) bx(B, 'wood', shade(C.teak, B.r(0.95, 1.05)), L, 0.09, 0.1, 0, 0.065, z);
+    for (const z of [-W / 2 + 0.05, 0, W / 2 - 0.05]) bx(B, 'wood', shade(C.teakDk, B.r(0.95, 1.05)), L, 0.02, 0.1, 0, 0.01, z);
+    for (let i = 0; i < nb; i++) bx(B, 'wood', shade('#d2b082', B.r(0.9, 1.05)), 0.12, 0.022, W, -L / 2 + 0.06 + (i / (nb - 1)) * (L - 0.12), 0.121, 0);
   }
   D.ferry_cargo = {
     desc: 'Deck cargo on the ferry car deck (cover, stepped collider 2 × 2 × 0.9 / 1.4): a galvanised mesh stillage of spare fenders, buoys and rope on one pallet, a strapped stack of KRAKEN LINES cartons on the other, ratchet straps to deck rings, a sack truck.',
@@ -818,22 +818,22 @@ export function registerMarinaVessels(D, H) {
       B.push(0.5, 0, 0); palletXZ(B, 0.98, 1.98); B.pop();
       for (let i = 0; i < 2; i++) for (let j = 0; j < 3; j++) {
         const y = 0.145 + i * 0.37, z = -0.64 + j * 0.64;
-        B.box('paint', shade('#c8a177', B.r(0.9, 1.04)), 0.9, 0.36, 0.62, 0.5, y + 0.18, z, { r: 0.015 });
-        B.box('paint', '#e7dcc4', 0.9, 0.004, 0.08, 0.5, y + 0.362, z, { r: 0.001 });                  // tape
+        bx(B, 'paint', shade('#c8a177', B.r(0.9, 1.04)), 0.9, 0.36, 0.62, 0.5, y + 0.18, z);
+        bx(B, 'paint', '#e7dcc4', 0.9, 0.004, 0.08, 0.5, y + 0.362, z);                  // tape
         B.decal('stencil', 0.4, 0.2, 0.95 + 0.002, y + 0.2, z, { ry: HP, tint: C.navy });
       }
       for (const z of [-0.35, 0.35]) {                                                                // ratchet straps
         B.box('paint', '#e0a33a', 0.92, 0.012, 0.05, 0.5, 0.892, z, { r: 0.003 });
-        for (const s of [-1, 1]) B.box('paint', '#e0a33a', 0.012, 0.86, 0.05, 0.5 + s * 0.456, 0.46, z, { r: 0.003 });
+        for (const s of [-1, 1]) bx(B, 'paint', '#e0a33a', 0.012, 0.86, 0.05, 0.5 + s * 0.456, 0.46, z);
         B.box('metal', C.steel, 0.1, 0.06, 0.06, 0.956, 0.62, z, { r: 0.015 });
       }
       // high half (-X): galvanised stillage cage to 1.4 m with marine spares inside
       B.push(-0.5, 0, 0); palletXZ(B, 0.98, 1.98); B.pop();
       const x0 = -0.98, x1 = -0.02, y0 = 0.145, y1 = 1.4, z0 = -0.98, z1 = 0.98;
-      for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) B.box('metal', C.galv, 0.045, y1 - y0, 0.045, x, (y0 + y1) / 2, z, { r: 0.01 });
+      for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) bx(B, 'metal', C.galv, 0.045, y1 - y0, 0.045, x, (y0 + y1) / 2, z);
       for (const y of [y0 + 0.02, y1 - 0.02]) {
-        for (const z of [z0, z1]) B.box('metal', C.galv, x1 - x0, 0.04, 0.04, (x0 + x1) / 2, y, z, { r: 0.008 });
-        for (const x of [x0, x1]) B.box('metal', C.galv, 0.04, 0.04, z1 - z0, x, y, 0, { r: 0.008 });
+        for (const z of [z0, z1]) bx(B, 'metal', C.galv, x1 - x0, 0.04, 0.04, (x0 + x1) / 2, y, z);
+        for (const x of [x0, x1]) bx(B, 'metal', C.galv, 0.04, 0.04, z1 - z0, x, y, 0);
       }
       const hH = y1 - y0 - 0.06, yM = (y0 + y1) / 2;
       for (const [w, x, z, ry] of [[x1 - x0, (x0 + x1) / 2, z1, 0], [x1 - x0, (x0 + x1) / 2, z0, 0], [z1 - z0, x0, 0, HP], [z1 - z0, x1, 0, HP]]) B.add('fence', cached('pl|' + w.toFixed(2) + '|' + hH.toFixed(2), () => new THREE.PlaneGeometry(w - 0.05, hH)), C.galv, x, yM, z, { ry, uvs: [(w - 0.05) / 0.09, hH / 0.09] });
@@ -1053,8 +1053,8 @@ export function registerMarinaVessels(D, H) {
     const cz = -0.12, dy = kayakTop(L, H, cz);
     B.cyl('gloss', C.black, W * 0.3, 0.03, 0, dy - 0.005, cz, { sz: 1.9, seg: 16 });                  // cockpit well
     B.tor('gloss', shade(c, 0.7), W * 0.31, 0.02, 0, dy + 0.012, cz, { rx: HP, sy: 1.9, rs: 5, ts: 20 });
-    for (const zz of [0.62, 0.9, -0.8]) B.box('rubber', C.black, W * 0.5 * Math.pow(Math.sin((zz / L + 0.5) * PI), 0.62), 0.012, 0.014, 0, kayakTop(L, H, zz) + 0.004, zz, { r: 0.004 });
-    B.box('gloss', C.black, 0.018, 0.012, 0.9, 0, kayakTop(L, H, 0.95) + 0.006, 0.95, { r: 0.004 });   // deck line
+    for (const zz of [0.62, 0.9, -0.8]) bx(B, 'rubber', C.black, W * 0.5 * Math.pow(Math.sin((zz / L + 0.5) * PI), 0.62), 0.012, 0.014, 0, kayakTop(L, H, zz) + 0.004, zz);
+    bx(B, 'gloss', C.black, 0.018, 0.012, 0.9, 0, kayakTop(L, H, 0.95) + 0.006, 0.95);   // deck line
     for (const zz of [L / 2 - 0.08, -L / 2 + 0.08]) B.tor('rubber', C.black, 0.035, 0.008, 0, kayakTop(L, H, zz) - 0.04, zz, { rs: 3, ts: 8 });
     B.pop();
   }
@@ -1066,9 +1066,9 @@ export function registerMarinaVessels(D, H) {
     B.push(0, 0, -0.06 * s, 0, -tilt);
     B.box('metal', C.steelDk, 0.12 * s, 0.22 * s, 0.1 * s, 0, 0.02 * s, 0.04 * s, { r: 0.02 });                 // clamp bracket
     B.box('gloss', c, 0.34 * s, 0.36 * s, 0.5 * s, 0, 0.26 * s, -0.2 * s, { round: true, r: 0.1 * s });          // cowling
-    B.box('gloss', shade(c, 1.4), 0.345 * s, 0.03 * s, 0.505 * s, 0, 0.14 * s, -0.2 * s, { r: 0.01 });
+    bx(B, 'gloss', shade(c, 1.4), 0.345 * s, 0.03 * s, 0.505 * s, 0, 0.14 * s, -0.2 * s);
     B.box('gloss', c, 0.16 * s, 0.62 * s, 0.2 * s, 0, -0.26 * s, -0.16 * s, { round: true, r: 0.05 * s });      // midsection + leg
-    B.box('gloss', c, 0.36 * s, 0.03 * s, 0.34 * s, 0, -0.5 * s, -0.2 * s, { r: 0.01 });                         // cavitation plate
+    bx(B, 'gloss', c, 0.36 * s, 0.03 * s, 0.34 * s, 0, -0.5 * s, -0.2 * s);                         // cavitation plate
     B.box('gloss', c, 0.1 * s, 0.14 * s, 0.26 * s, 0, -0.6 * s, -0.16 * s, { round: true, r: 0.04 * s });       // gearcase
     for (let k = 0; k < 3; k++) bx(B, 'metal', C.steel, 0.02 * s, 0.14 * s, 0.05 * s, 0, -0.6 * s, -0.3 * s, { rz: k * TAU / 3 + 0.3 });
     B.pop();
@@ -1148,7 +1148,7 @@ export function registerMarinaVessels(D, H) {
     for (const sd of [-1, 1]) B.tube('wood', C.teak, [P3(sd * wC * 0.34, yC + 0.21, zc - len * 0.35), P3(sd * wC * 0.34, yC + 0.27, zc - len * 0.3), P3(sd * wC * 0.34, yC + 0.27, zc + len * 0.3), P3(sd * wC * 0.34, yC + 0.21, zc + len * 0.35)], 0.016, { radial: 4 });
     // cockpit coamings, sole, wheel or tiller, and a spray dodger over the companionway
     const tc0 = 0.07, tc1 = 0.33, zcc = (zt(tc0) + zt(tc1)) / 2, lc = zt(tc1) - zt(tc0), wc = h.hb(0.2) * 1.2, yT = h.top(0.2);
-    for (const sd of [-1, 1]) B.box('gloss', '#f1eee6', 0.08, 0.26, lc, sd * wc / 2, yT + 0.1, zcc, { r: 0.03 });
+    for (const sd of [-1, 1]) bx(B, 'gloss', '#f1eee6', 0.08, 0.26, lc, sd * wc / 2, yT + 0.1, zcc);
     bx(B, 'wood', C.teakDk, wc - 0.1, 0.02, lc - 0.1, 0, yT + 0.001, zcc);
     if (L >= 9.5) {
       const wz = zt(0.12);
@@ -1351,7 +1351,7 @@ export function registerMarinaVessels(D, H) {
   // Blocks: tug-hull x 14.5…20.5, z -24…-13, deck y 2.6; tug-house x 15.8…19.2, z -20.4…-17.4, top 4.3; the ramp lands on
   // the stern (+Z end, x 16.4…18.6). Placed at the hull centre (17.5, 0, -18.5): local hull x ±3, z ±5.5, bow at -Z.
   // Tyre hung flat against a wall: `axis` = the wall normal axis ('x' | 'z').
-  const TYRE = [[0.33, -0.05], [0.315, -0.088], [0.28, -0.103], [0.2, -0.1], [0.17, -0.06], [0.17, 0.06], [0.2, 0.1], [0.28, 0.103], [0.315, 0.088], [0.33, 0.05]];
+  const TYRE = [[0.33, -0.05], [0.28, -0.103], [0.2, -0.1], [0.17, -0.06], [0.17, 0.06], [0.2, 0.1], [0.28, 0.103], [0.33, 0.05]];
   function tyre(B, x, y, z, axis, s = 0.9, c = '#202227') {
     B.lathe('rubber', c, TYRE, x, y, z, { seg: 12, closed: true, s, ...(axis === 'x' ? { rz: HP } : { rx: HP }) });
   }
@@ -1379,8 +1379,8 @@ export function registerMarinaVessels(D, H) {
     cy(B, 'metal', '#5f7d84', 0.05, 0.18, hub[0], hub[1], hub[2], { seg: 8 });
     B.tube('metal', C.galv, [P3(...hub), P3(pad[0], pad[1] - 0.05, pad[2] + 0.12)], 0.022, { radial: 6 });
     cy(B, 'metal', C.galv, 0.012, 0.3, hub[0], hub[1] + 0.12, hub[2], { rz: HP });                       // tommy bar
-    B.box('rubber', C.rubber, 0.22, 0.3, 0.05, pad[0], pad[1], pad[2], { r: 0.015 });
-    B.box('metal', '#5f7d84', 0.14, 0.18, 0.06, pad[0], pad[1] - 0.02, pad[2] + 0.05, { r: 0.015 });
+    bx(B, 'rubber', C.rubber, 0.22, 0.3, 0.05, pad[0], pad[1], pad[2]);
+    bx(B, 'metal', '#5f7d84', 0.14, 0.18, 0.06, pad[0], pad[1] - 0.02, pad[2] + 0.05);
   }
   // Timber cribbing stack under the hull edge (local plane z = 0 is the hull wall, blocks poke out toward +Z).
   function cribbing(B, x, layers, out) {
@@ -1566,7 +1566,7 @@ export function registerMarinaVessels(D, H) {
       B.lathe('gloss', buff, [[0, HT], [0.08, HT], [0.07, HT + 0.12], [0.05, mTop], [0, mTop + 0.01]], mx, 0, mz, { seg: 12 });
       for (let k = 0; k < 9; k++) B.cyl(ns(B, 'metal'), C.galv, 0.012, 0.18, mx + (k % 2 ? 0.1 : -0.1), HT + 0.45 + k * 0.38, mz, { rz: HP, seg: 5 });
       for (const [y, c] of [[7.35, '#fff4dc'], [7.75, '#fff4dc'], [8.15, '#fff4dc']]) {
-        B.box('metal', C.steelDk, 0.06, 0.04, 0.16, mx, y - 0.06, mz - 0.1, { r: 0.01 });
+        bx(B, 'metal', C.steelDk, 0.06, 0.04, 0.16, mx, y - 0.06, mz - 0.1);
         B.cyl('paint', C.black, 0.055, 0.1, mx, y, mz - 0.17, { seg: 10 });
         B.blink(c, mx, y, mz - 0.17, { size: 0.045, rate: 0.13, lo: 2.2, hi: 2.6 });
       }
@@ -1622,13 +1622,13 @@ export function registerMarinaVessels(D, H) {
   // Timber-framed cottage window on a wall (plane z = 0, facing +Z): frame, cross mullions, glass, curtains, sill.
   function cottageWindow(B, x, y, w, h, curtain = '#e5b94d', box = false) {
     noShadow(B, () => {
-    B.box('gloss', C.white, w + 0.14, h + 0.14, 0.05, x, y, 0.025, { r: 0.025 });
+    bx(B, 'gloss', C.white, w + 0.14, h + 0.14, 0.05, x, y, 0.025);
     bx(B, 'gloss', C.glass, w, h, 0.02, x, y, 0.045);
     for (const s of [-1, 1]) bx(B, 'paint', curtain, w * 0.26, h - 0.04, 0.012, x + s * (w / 2 - w * 0.13), y, 0.058);
     bx(B, 'paint', shade(curtain, 0.85), w - 0.02, 0.07, 0.014, x, y + h / 2 - 0.05, 0.06);                  // valance
     bx(B, 'gloss', C.white, 0.04, h, 0.035, x, y, 0.07);
     bx(B, 'gloss', C.white, w, 0.04, 0.035, x, y + h * 0.1, 0.07);
-    B.box('wood', C.teak, w + 0.24, 0.05, 0.1, x, y - h / 2 - 0.1, 0.05, { r: 0.015 });                  // sill
+    bx(B, 'wood', C.teak, w + 0.24, 0.05, 0.1, x, y - h / 2 - 0.1, 0.05);                  // sill
     if (box) {
       B.box('wood', shade(C.teak, 0.9), w + 0.1, 0.16, 0.12, x, y - h / 2 - 0.22, 0.06, { r: 0.02 });
       plantBed(B, x, y - h / 2 - 0.21, 0.07, w + 0.02, 0.1, Math.round(x * 10 + y * 7) & 7, undefined, 0);
@@ -1694,7 +1694,7 @@ export function registerMarinaVessels(D, H) {
       for (let y = -1.35; y < 0.4; y += 0.3) B.cyl('metal', C.galv, 0.016, 0.44, 0, y, 0.12, { rz: HP, seg: 6 });
       B.pop();
       // --- fenders hung off hull-side cleats; mooring lines to the pier cleats (docks stream, Long Pier inner run)
-      const sideCleat = (x, y, z, ry) => { B.push(x, y, z, ry); B.box('metal', C.galv, 0.2, 0.04, 0.05, 0, 0, 0.03, { r: 0.012 }); for (const q of [-1, 1]) B.cyl('metal', C.galv, 0.015, 0.05, q * 0.06, 0, 0.02, { rx: HP, seg: 6 }); B.pop(); };
+      const sideCleat = (x, y, z, ry) => { B.push(x, y, z, ry); bx(B, 'metal', C.galv, 0.2, 0.04, 0.05, 0, 0, 0.03); for (const q of [-1, 1]) B.cyl('metal', C.galv, 0.015, 0.05, q * 0.06, 0, 0.02, { rx: HP, seg: 6 }); B.pop(); };
       const hangFender = (x, z, ry, c = C.navy) => {
         B.push(x, 0, z, ry);
         sideCleat(0, 0.58, 0.035, 0);
@@ -1738,7 +1738,7 @@ export function registerMarinaVessels(D, H) {
       const dz = 0.1;
       B.box('wood', C.white, 1.02, 2.08, 0.06, dz, DK + 1.04, 0.03, { round: true, r: 0.03 });
       B.box('gloss', C.tealDk, 0.84, 1.96, 0.05, dz, DK + 0.98, 0.07, { round: true, r: 0.03 });
-      for (const [py, ph] of [[0.55, 0.62], [1.35, 0.5]]) B.box('gloss', shade(C.tealDk, 1.12), 0.64, ph, 0.02, dz, DK + py, 0.1, { round: true, r: 0.02 });
+      for (const [py, ph] of [[0.55, 0.62], [1.35, 0.5]]) bx(B, 'gloss', shade(C.tealDk, 1.12), 0.64, ph, 0.02, dz, DK + py, 0.1);
       B.tor('metal', '#b58a4a', 0.13, 0.025, dz, DK + 1.58, 0.11, { rs: 6, ts: 18 });
       B.cyl('gloss', C.glass, 0.12, 0.01, dz, DK + 1.58, 0.1, { rx: HP, seg: 16 });
       B.sph('metal', '#b58a4a', 0.04, dz + 0.32, DK + 1.0, 0.12, { ws: 8, hs: 6 });
@@ -1762,7 +1762,7 @@ export function registerMarinaVessels(D, H) {
       posts.push([px, HZ - 0.12]);
       for (const zs of [-1, 1]) for (const x of [px - 0.6, px - 1.2]) posts.push([x, zs * (HZ - 0.12)]);
       for (const [x, z] of posts) {
-        B.box('wood', C.white, 0.08, railH, 0.08, x, DK + railH / 2, z, { r: 0.02 });
+        bx(B, 'wood', C.white, 0.08, railH, 0.08, x, DK + railH / 2, z);
         bx(B, 'wood', C.white, 0.1, 0.04, 0.1, x, DK + railH + 0.02, z);
       }
       B.box('wood', wood, 0.12, 0.05, 2 * HZ - 0.12, px, DK + railH + 0.05, 0, { r: 0.02 });
@@ -1780,7 +1780,7 @@ export function registerMarinaVessels(D, H) {
       const lpts = ropePts(l0, l1, 0.08, 60);
       cloth.forEach(([c, w, h], k) => {
         const p = lpts[Math.round(((k + 0.8) / (cloth.length + 0.6)) * 60)];
-        B.box('foliage', c, 0.012, h, w, p[0] + 0.01, p[1] - h / 2 + 0.01, p[2], { rx: (k % 2 ? 0.05 : -0.04), r: 0.004 });
+        bx(B, 'foliage', c, 0.012, h, w, p[0] + 0.01, p[1] - h / 2 + 0.01, p[2], { rx: (k % 2 ? 0.05 : -0.04) });
         for (const q of [-1, 1]) bx(B, 'wood', '#ddb987', 0.02, 0.05, 0.015, p[0] + 0.012, p[1] + 0.005, p[2] + q * w * 0.35);
       });
       // bike leaning on the back (north) wall of the cabin
@@ -1792,7 +1792,7 @@ export function registerMarinaVessels(D, H) {
       // planter trough
       const tz = 2.18, tW = 2.3, tD = 0.5, tH = 0.42, tx = -0.35;
       B.box('wood', wood, tW, tH, tD, tx, RF + tH / 2, tz, { r: 0.03 });
-      for (let k = 0; k < 3; k++) B.box('wood', shade(wood, 0.92), tW + 0.02, 0.02, tD + 0.02, tx, RF + 0.1 + k * 0.13, tz, { r: 0.006 });
+      for (let k = 0; k < 3; k++) bx(B, 'wood', shade(wood, 0.92), tW + 0.02, 0.02, tD + 0.02, tx, RF + 0.1 + k * 0.13, tz);
       B.box('paint', '#5a4535', tW - 0.1, 0.04, tD - 0.1, tx, RF + tH - 0.03, tz, { r: 0.01 });
       plantBed(B, tx, RF + tH - 0.04, tz, tW - 0.2, tD - 0.12, 3);
       B.col(tx - tW / 2, RF, tz - tD / 2, tx + tW / 2, RF + tH, tz + tD / 2);
@@ -1810,13 +1810,13 @@ export function registerMarinaVessels(D, H) {
         for (let k = 1; k < 6; k++) bx(B, 'gloss', '#3a4a6a', 0.01, 0.004, 0.86, -0.69 + k * 0.23, 0.037, 0);
         for (let k = 1; k < 4; k++) bx(B, 'gloss', '#3a4a6a', 1.36, 0.004, 0.01, 0, 0.037, -0.44 + k * 0.22);
         B.pop();
-        for (const [dz, h] of [[-0.42, 0.18], [0.42, 0.44]]) B.box('metal', C.galv, 0.04, h, 0.04, x, RF + h / 2, -1.98 + dz, { r: 0.01 });
+        for (const [dz, h] of [[-0.42, 0.18], [0.42, 0.44]]) bx(B, 'metal', C.galv, 0.04, h, 0.04, x, RF + h / 2, -1.98 + dz);
       }
       B.col(-1.55, RF, -2.46, 1.55, RF + 0.48, -1.5);
       // kayak on a low roof rack along the east edge
       for (const z of [-0.8, 1.1]) {
         B.box('metal', C.steelDk, 0.44, 0.04, 0.06, 1.33, RF + 0.3, z, { r: 0.012 });
-        for (const x of [1.16, 1.5]) B.box('metal', C.steelDk, 0.04, 0.3, 0.04, x, RF + 0.15, z, { r: 0.01 });
+        for (const x of [1.16, 1.5]) bx(B, 'metal', C.steelDk, 0.04, 0.3, 0.04, x, RF + 0.15, z);
         B.box('rubber', C.black, 0.12, 0.03, 0.08, 1.33, RF + 0.335, z, { r: 0.01 });
       }
       kayakMesh(B, 1.33, RF + 0.36, 0.15, 3.1, 0.58, 0.3, C.coral, 0);

@@ -249,11 +249,13 @@ export function register(D, H) {
       if (!def) return { geo: null, adv: SPACE };
       const [w, ...strokes] = def;
       strokes.forEach((st, si) => {
+        // Flat strokes keep their tiny depth offsets without extruding side walls.
         const d = dep > 0 ? dep - si * 0.006 : si * 0.0004;
+        const base = dep > 0 ? 0 : d;
         const closed = !Array.isArray(st);
         let pts = (closed ? st.c : st).map(T);
         pts = pts.filter((p, i) => i === 0 || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 1e-4);
-        if (closed) { ribbon(g, pts, true, hw, b, d, 0); return; }
+        if (closed) { ribbon(g, pts, true, hw, b, d, base); return; }
         let cur = [pts[0]];
         const joints = [pts[0], pts[pts.length - 1]];
         for (let i = 1; i < pts.length; i++) {
@@ -262,13 +264,13 @@ export function register(D, H) {
             const a = pts[i - 1], p = pts[i], c = pts[i + 1];
             const t1 = Math.atan2(p[1] - a[1], p[0] - a[0]), t2 = Math.atan2(c[1] - p[1], c[0] - p[0]);
             let dt = Math.abs(t2 - t1); if (dt > PI) dt = TAU - dt;
-            if (dt > 0.6) { ribbon(g, cur, false, hw, b, d, 0); cur = [pts[i]]; joints.push(pts[i]); }
+            if (dt > 0.6) { ribbon(g, cur, false, hw, b, d, base); cur = [pts[i]]; joints.push(pts[i]); }
           }
         }
-        if (cur.length > 1) ribbon(g, cur, false, hw, b, d, 0);
-        const endCap = (p, q) => { const a = Math.atan2(p[1] - q[1], p[0] - q[0]); disc(g, p[0], p[1], hw, b, d, 0, Math.max(3, Math.round(ds / 2)), a - HP, a + HP); };
+        if (cur.length > 1) ribbon(g, cur, false, hw, b, d, base);
+        const endCap = (p, q) => { const a = Math.atan2(p[1] - q[1], p[0] - q[0]); disc(g, p[0], p[1], hw, b, d, base, Math.max(3, Math.round(ds / 2)), a - HP, a + HP); };
         endCap(pts[0], pts[1]); endCap(pts[pts.length - 1], pts[pts.length - 2]);
-        for (const p of joints.slice(2)) disc(g, p[0], p[1], hw, b, d, 0, ds);
+        for (const p of joints.slice(2)) disc(g, p[0], p[1], hw, b, d, base, ds);
       });
       return { geo: g.geo(), adv: w * s + wt };
     });
@@ -337,7 +339,7 @@ export function register(D, H) {
           pbox(B, NS('paint'), K.charcoal, 0.86, 0.1, 3.0, x, 0.28, z + bz);
           for (let k = 0; k < 4; k++) {
             const wz = z + bz - 1.14 + k * 0.76;
-            B.cyl('metal', K.greyDk, 0.33, 0.24, x, 0.33, wz, { rz: HP, seg: 14 });
+            B.cyl('metal', K.greyDk, 0.33, 0.24, x, 0.33, wz, { rz: HP, seg: 10 });
             B.cyl(NS('metal'), K.galvDk, 0.12, 0.9, x, 0.33, wz, { rz: HP, seg: 8 });
           }
           // drive motor + gearbox on the outside of each frame
@@ -476,7 +478,7 @@ export function register(D, H) {
       B.box('paint', cd, 1.2, 0.55, 2.6, TX, SY + 0.35, 0, { r: 0.06 });
       for (const sz of [-1, 1]) {
         pbox(B, 'paint', cd, 2.6, 0.3, 0.4, TX, SY + 0.16, sz * 5.9);
-        for (const sx of [-1, 1]) { B.box(NS('paint'), K.ink, 0.35, 0.5, 0.35, TX + sx * 1.12, SY + 0.0, sz * 6.0, { r: 0.03 }); }
+        for (const sx of [-1, 1]) { pbox(B, NS('paint'), K.ink, 0.35, 0.5, 0.35, TX + sx * 1.12, SY + 0.0, sz * 6.0); }
         B.cyl(NS('paint'), K.ink, 0.1, 1.6, TX, SY + 0.5, sz * 2.4, { seg: 8, rx: HP });
       }
       // the hanging box (full modelled container, see containerBody), along Z
@@ -589,12 +591,12 @@ export function register(D, H) {
         }
         for (const bo of [-0.3, 0.3]) {
           const bx = lx + bo * lw * 0.9;
-          B.cyl(NS('metal'), K.galv, 0.019, Hh - 0.32, bx, Hh / 2, 0.07, { seg: 6 });
+          B.cyl(NS('metal'), K.galv, 0.019, Hh - 0.32, bx, Hh / 2, 0.07, { seg: 5 });
           for (const yy of [0.24, Hh - 0.3]) pbox(B, NS('metal'), K.galvDk, 0.08, 0.08, 0.05, bx, yy, 0.065);
           pbox(B, NS('metal'), K.galvDk, 0.07, 0.05, 0.05, bx, 1.35, 0.075);
           B.push(bx, 1.22, 0.09, 0, 0, -sx * HP * 0.9); pbox(B, NS('metal'), K.galv, 0.028, 0.36, 0.024, 0, -0.18, 0); B.pop();
         }
-        for (let k = 0; k < 4; k++) B.cyl(NS('metal'), K.galvDk, 0.026, 0.13, sx * (W / 2 - 0.13), 0.42 + k * (Hh - 0.84) / 3, 0.045, { seg: 6 });
+        for (let k = 0; k < 4; k++) B.cyl(NS('metal'), K.galvDk, 0.026, 0.13, sx * (W / 2 - 0.13), 0.42 + k * (Hh - 0.84) / 3, 0.045, { seg: 5 });
       }
       pbox(B, NS('paint'), K.galv, 0.2, 0.13, 0.008, -0.42, 1.62, 0.05);
       if (o.code) letters(B, o.code, { h: 0.09, x: 0.6, y: Hh - 0.52, z: 0.052, c: shade(c, 1) === c ? K.white : K.white, flat: true, wt: 0.22 });
@@ -613,7 +615,7 @@ export function register(D, H) {
       pbox(B, NS('glow'), '#8fe39a', 0.16, 0.06, 0.01, 0.55, 1.18, 0.155, { glow: 1.3 });
       pbox(B, NS('paint'), K.ink, 0.3, 0.12, 0.01, 0.55, 0.98, 0.155);
       B.tube(NS('paint'), '#2c2d31', [P3(0.72, 0.55, 0.1), P3(0.9, 0.3, 0.2), P3(0.95, 0.12, 0.35), P3(1.05, 0.05, 0.6)], 0.028, { radial: 5 });
-      B.box(NS('paint'), '#e2b531', 0.12, 0.09, 0.2, 1.08, 0.05, 0.72, { r: 0.02 });
+      pbox(B, NS('paint'), '#e2b531', 0.12, 0.09, 0.2, 1.08, 0.05, 0.72);
       B.pop();
     };
     if (o.reefer) { reeferEnd(o.doorAt > 0 ? -1 : 1); doorEnd(o.doorAt > 0 ? 1 : -1); } else doorEnd(o.doorAt ?? 1);
@@ -705,7 +707,7 @@ export function register(D, H) {
         pbox(B, NS('paint'), '#46607a', 0.9, 2.0, 0.03, dx, 1.02, 0.07);
         pbox(B, NS('gloss'), glass, 0.5, 0.9, 0.02, dx, 1.45, 0.09);
         pbox(B, NS('metal'), K.galv, 0.05, 0.2, 0.05, dx + sx * -0.32, 1.05, 0.1);
-        B.box('paint', K.white, 1.5, 0.08, 0.7, dx, 2.25, 0.35, { r: 0.02 });
+        pbox(B, 'paint', K.white, 1.5, 0.08, 0.7, dx, 2.25, 0.35);
         B.pop();
       }
       // ---- side facades (faces x = ±HX): window pair, fire exit, AC unit, downpipe, TERMINAL OPS sign
@@ -734,7 +736,7 @@ export function register(D, H) {
         // CCTV pole
         B.cyl('metal', K.galvDk, 0.06, 3.2, sx * 8.6, HB + 0.2 + 1.6, 0.5, { seg: 8 });
         B.col(sx * 8.6 - 0.07, HB + 0.2, 0.43, sx * 8.6 + 0.07, HB + 3.45, 0.57, { roof: true });
-        B.box('paint', K.white, 0.18, 0.16, 0.42, sx * 8.6, HB + 3.35, 0.72, { r: 0.03, rx: 0.3 });
+        pbox(B, 'paint', K.white, 0.18, 0.16, 0.42, sx * 8.6, HB + 3.35, 0.72, { rx: 0.3 });
         pbox(B, NS('gloss'), K.ink, 0.1, 0.08, 0.02, sx * 8.6, HB + 3.3, 0.94, { rx: 0.3 });
       }
       // ---- CARGO TERMINAL channel letters on the parapets (face z = D0 + 0.6 − 0.6, parapets from x ±3.4 to ±9)
@@ -815,7 +817,7 @@ export function register(D, H) {
         // top cross beam + catwalk cross member + lamp under the catwalk
         pbox(B, 'paint', bl, W, 0.22, 0.16, 0, YT - 0.11, z);
         pbox(B, NS('paint'), bd, W - 0.2, 0.14, 0.1, 0, YC - 0.22, z);
-        B.box(NS('paint'), K.charcoal, 0.5, 0.08, 0.18, 0, YC - 0.34, z + 0.4, { r: 0.02 });
+        pbox(B, NS('paint'), K.charcoal, 0.5, 0.08, 0.18, 0, YC - 0.34, z + 0.4);
         pbox(B, NS('glow'), K.lampCool, 0.44, 0.012, 0.12, 0, YC - 0.385, z + 0.4, { glow: 3.2 });
       }
       // catwalk stringers along both edges + intermediate cross members every 1.2 m
@@ -835,7 +837,7 @@ export function register(D, H) {
       for (let i = 0; i < n; i += 2) for (const sx of [-1, 1]) flood(B, sx * 0.4, YT + 0.35, cz(i), { rx: 0, glow: 1.5 });
       for (const sz of [-1, 1]) {
         B.push(0, YT - 0.6, sz * (L / 2 + 0.02), sz > 0 ? 0 : PI);
-        B.box('paint', K.white, 1.4, 0.6, 0.05, 0, 0, 0, { r: 0.03 });
+        pbox(B, 'paint', K.white, 1.4, 0.6, 0.05, 0, 0, 0);
         letters(B, 'REEFER ' + (o.name ?? 'R2'), { h: 0.2, x: 0, y: -0.1, z: 0.03, c: bd, flat: true, wt: 0.22 });
         B.pop();
       }
@@ -857,7 +859,7 @@ export function register(D, H) {
         pbox(B, 'paint', dk, len + 0.04, 0.1, 0.04, 0, 0.05, 0.02);
         pbox(B, NS('paint'), K.rubber, len - 0.1, 0.06, 0.035, 0, h - 0.06, 0.0175);
         for (let x = -len / 2 + 0.4; x < len / 2 - 0.2; x += 0.8) pbox(B, NS('paint'), shade(c, 0.9), 0.06, h - 0.2, 0.03, x, h / 2 - 0.02, 0.015);
-        for (let x = -len / 2 + 1.0; x < len / 2 - 0.6; x += 2.2) { B.box(NS('metal'), K.greyDk, 0.14, 0.18, 0.08, x, 0.24, 0.04, { r: 0.02 }); }
+        for (let x = -len / 2 + 1.0; x < len / 2 - 0.6; x += 2.2) { pbox(B, NS('metal'), K.greyDk, 0.14, 0.18, 0.08, x, 0.24, 0.04); }
         if (label) letters(B, label, { h: Math.min(0.5, h * 0.4), x: 0, y: h * 0.32, z: 0.032, c: K.white, flat: true, wt: 0.2, track: 0.14 });
         // (hazard corner markers: narrow, so ink on the side shows — the side is the inkable block face)
         for (const sx of [-1, 1]) { B.push(sx * (len / 2 - 0.13), h * 0.5, 0.034); hazard(B, 0.22, h - 0.25, 0, 0, 0, { pitch: 0.22 }); B.pop(); }
@@ -913,7 +915,7 @@ export function register(D, H) {
         B.sph(NS('glow'), '#ff5a3c', 0.08, 0, 0.15, 0.1, { ws: 8, hs: 6, glow: 1.3 });
         B.sph(NS('glow'), '#63e08a', 0.08, 0, -0.15, 0.1, { ws: 8, hs: 6, glow: 1.6 });
         B.pop();
-        for (const sx of [-1, 1]) { B.box(NS('paint'), K.white, 0.18, 0.16, 0.4, ix + sx * 1.3, YC - 0.3, 1.4, { r: 0.03, rx: 0.35 }); }
+        for (const sx of [-1, 1]) { pbox(B, NS('paint'), K.white, 0.18, 0.16, 0.4, ix + sx * 1.3, YC - 0.3, 1.4, { rx: 0.35 }); }
       }
       // canopy slab + fascia with GATE 4 letters (both faces), soffit lights, height gauge bar
       const cw = 14.0, cd = 5.0, cc = -0.4;
@@ -937,8 +939,10 @@ export function register(D, H) {
   };
 
   // ================================================================================================ vehicles
+  // Use the endpoints of each quarter-round, retaining the tread and hub diameters.
+  const tyreProfile = TIRE?.filter((_, i) => i % 3 !== 1);
   const tyre = (B, x, y, z, R, w) => {
-    B.lathe('paint', '#25272c', TIRE.map(([r, yy]) => [r * (R / 0.33), yy * (w / 0.2)]), x, y, z, { seg: 12, closed: true, rz: HP });
+    B.lathe('paint', '#25272c', tyreProfile.map(([r, yy]) => [r * (R / 0.33), yy * (w / 0.2)]), x, y, z, { seg: 12, closed: true, rz: HP });
     B.cyl('metal', K.greyDk, R * 0.55, w * 0.92, x, y, z, { rz: HP, seg: 10 });
     B.cyl(NS('metal'), K.galv, R * 0.22, w * 1.02, x, y, z, { rz: HP, seg: 8 });
   };

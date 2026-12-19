@@ -1,6 +1,24 @@
 // Only boundary resets and held-pad suppression. No action buffering changes.
 import { getPlatformLifecycle } from './platform-lifecycle.mjs';
 const INSTALLED = Symbol.for('inkwave.platform.input.v1');
+// Axis gates use true for "waiting on both", 1 for move only, 2 for look
+// only, and false once every held stick has returned to its own deadzone.
+const padAxesMask = held => held === true ? 3 : held | 0;
+export function releaseCenteredPadAxes(held, axes) {
+  let mask = padAxesMask(held);
+  if ((mask & 1) && Math.hypot(axes[0] || 0, axes[1] || 0) <= .14) mask &= ~1;
+  if ((mask & 2) && Math.hypot(axes[2] || 0, axes[3] || 0) <= .11) mask &= ~2;
+  return mask === 3 ? true : mask || false;
+}
+export function padAxisIsBlocked(held, i) {
+  const bit = i === 0 || i === 1 ? 1 : i === 2 || i === 3 ? 2 : 0;
+  return !!(padAxesMask(held) & bit);
+}
+export function padHasStickActivity(axes, takeover, platform) {
+  const blocked = padAxesMask(takeover) | padAxesMask(platform);
+  return (!(blocked & 1) && (Math.abs(axes[0]) > .3 || Math.abs(axes[1]) > .3)) ||
+    (!(blocked & 2) && (Math.abs(axes[2]) > .3 || Math.abs(axes[3]) > .3));
+}
 export function resetPlatformInput(input, controller) {
   if (!input) return;
   input.keys?.clear(); input.pressed?.clear(); input.padPressed?.clear(); input.padMenuPressed?.clear();
@@ -108,7 +126,7 @@ export function installInputPlatform(Input, env = globalThis) {
     if (heldTriggers) for (const i of heldTriggers) {
       if (!(this.pad?.buttons?.[i]?.value > 0.3)) this._platformPadHeldTriggers.delete(i);
     }
-    if (this._platformPadAxes && (!this.pad || this.pad.axes.every((value, i) => i >= 4 || Math.abs(value || 0) <= .14))) this._platformPadAxes = false;
+    if (this._platformPadAxes) this._platformPadAxes = this.pad ? releaseCenteredPadAxes(this._platformPadAxes, this.pad.axes) : false;
     return result;
   };
   P.padButton = function (i) {
@@ -119,9 +137,9 @@ export function installInputPlatform(Input, env = globalThis) {
     if ((i === 6 || i === 7) && this._platformPadHeldTriggers?.has(i)) return 0;
     return value.call(this, i);
   };
-  P.padAxis = function (...args) { return this._platformPadAxes ? 0 : axis.apply(this, args); };
+  P.padAxis = function (i) { return this._platformPadAxes && padAxisIsBlocked(this._platformPadAxes, i) ? 0 : axis.call(this, i); };
   P.padStick = function (x, y, out, ...args) {
-    if (this._platformPadAxes) { out.x = out.y = out.mag = 0; return out; }
+    if (this._platformPadAxes && (padAxisIsBlocked(this._platformPadAxes, x) || padAxisIsBlocked(this._platformPadAxes, y))) { out.x = out.y = out.mag = 0; return out; }
     return stick.call(this, x, y, out, ...args);
   };
 }
