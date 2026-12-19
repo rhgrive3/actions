@@ -94,7 +94,7 @@ test('local player defers visual-only Character sub-steps on intermediate ticks 
     G.physics = { raycast: () => ({ hit: false }) };
     const clock = new FixedClock();
     G.game = { s3Clock: clock };
-    const sLocal = { isLocal: true, isBot: false, form: 'kid', grounded: true, speed: 4, firing: true };
+    const sLocal = { isLocal: true, isBot: false, form: 'kid', grounded: true, speed: 4, firing: false };
     G.match = { local: sLocal, opts: {} };
 
     const ch = new Character({ team: 0, style: { hair: 0, hat: 0, species: 'inkling' }, isLocal: true });
@@ -172,6 +172,16 @@ test('local player defers visual-only Character sub-steps on intermediate ticks 
     // this._dt is accumulated during visual steps (for edge triggers) and restored after update()
     assert.ok(Math.abs(buildSeenThisDt - 5 / 60) < 1e-12);
     assert.ok(Math.abs(ch._dt - 1 / 60) < 1e-12);
+
+    // Active combat states (firing / subHeld / throwing / charging) flush visual pose immediately
+    // so local muzzle origin never drifts with framerate.
+    for (const patch of [{ firing: true }, { subHeld: true }, { throwing: true }, { charge: 0.5 }]) {
+      for (const k of Object.keys(counts)) counts[k] = 0;
+      clock.finalTick = false;
+      ch.update(1 / 60, { ...sLocal, ...patch });
+      assert.equal(counts.build, 1, `expected immediate _buildPose for ${JSON.stringify(patch)}`);
+      assert.equal(counts.apply, 1, `expected immediate _applyPose for ${JSON.stringify(patch)}`);
+    }
 
     // Form change on an intermediate tick flushes visual updates immediately
     for (const k of Object.keys(counts)) counts[k] = 0;

@@ -1238,7 +1238,8 @@ export class Character {
     // per tick, and defer pose/feet/squid/materials/LOD until the drawn tick.
     const clock = G?.game?.s3Clock;
     const isLocalChar = !!(s.isLocal || this.isLocal || (G.match?.local && s === G.match.local));
-    if (isLocalChar && !formChanged && clock?.advancing === true && clock.finalTick === false &&
+    const combatActive = !!(s.firing || s.subHeld || s.throwing || s.charge > 0);
+    if (isLocalChar && !formChanged && !combatActive && clock?.advancing === true && clock.finalTick === false &&
         this.inWorld && G.match && !G.match.opts?.range && this.s3IntermediateTickBudget !== false) {
       this._localVisualDeferredDt = (this._localVisualDeferredDt || 0) + dt;
       return;
