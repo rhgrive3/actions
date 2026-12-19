@@ -236,6 +236,18 @@ test('rising over a lower bank does not make a separate raised wall a connected 
   assert.equal(a.intent.squid, false);
 });
 
+test('a grounded squid does not treat a raised wall across a water channel as a ledge', async () => {
+  const f = await nativeWaterFixture(), { THREE, PLAYER } = f;
+  // Near bank ends at x=0, water to x=0.59, then a -0.2 m lip and a 1.1 m wall at 0.7.
+  const level = nativeWaterEdge(f, 'bank', 1.1, { wall: 0.7, lipY: -0.2, lipWidth: 0.11 });
+  const a = { grounded: true, form: 'squid', pos: new THREE.Vector3(-0.12, 0, 0),
+    vel: new THREE.Vector3(4, 0, 0), intent: { squid: true, jump: false } };
+  const move = new THREE.Vector3(1, 0, 0);
+  assert.equal(level.groundHeight(0.3, 0, 0.6), -Infinity);
+  assert.equal(f.guardWaterEdgeVelocity(a, move, level, PLAYER.fallDeathY), true);
+  assert.equal(a.intent.squid, false);
+});
+
 test('a squid descending near a remote lower lip does not slide into the sea', async () => {
   const f = await nativeWaterFixture(), { G, THREE, PLAYER } = f;
   const level = nativeWaterEdge(f, 'bank', 1.1, { start: -0.58, wall: 0.7, lipY: -1.2, lipWidth: 0.11 });
