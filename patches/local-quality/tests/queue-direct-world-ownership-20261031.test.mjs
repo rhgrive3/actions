@@ -12,6 +12,8 @@ const paths = ['src/world/props-core.js', 'src/world/props-marina-vessels.js'];
 // Box3.expandByPoint read back, and the out-of-bounds plaza backdrop prop is new.
 const reviewedLaterOwners = Object.freeze({
   'src/world/props-core.js': '52dab30705cf8435374d74e5774bf453c68357ba9e7f42c130da0c94a8425f45',
+  // Halyard vessel bevel/profile reduction; see docs/stage-decoration-cost.md.
+  'src/world/props-marina-vessels.js': '5ca4b59c41a2de708051b067671ac326065e163e3326fca5dd29c464ebdd734a',
 });
 
 for (const rel of paths) test('direct owner keeps the previously emitted bytes and immutable old control: ' + rel, () => {

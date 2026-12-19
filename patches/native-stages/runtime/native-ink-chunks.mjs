@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {consumeNativeWork,consumeNativeWorkAsync} from './native-work.mjs';
 
 const HIGH_COV_STENCIL_BYPASS_THRESHOLD = 0.72;
+const FACE_BOUNDS_VALUES = 19, FACE_BOUNDS_PAGE = 64;
 function isNativePerfExperimentEnabled(name) {
   const search = globalThis.location?.search;
   return typeof search === 'string' && new URLSearchParams(search).get('nativePerfExperiment')?.split(',').includes(name) === true;
@@ -300,6 +301,7 @@ export class NativeInkMesh extends THREE.Mesh {
     this._painted.fill(0);
     this._paintedCount = 0;
     this._facePainted?.fill(0);this._paintedFaceWords?.fill(0);this._faceBoundChunk?.fill(-1);
+    if (this._faceBoundSnap) this._faceBoundSnap.length = 0;
     this._faceDirty = true;
     this._lastViewValid = false;
     this._visible.fill(255);
@@ -334,8 +336,9 @@ export class NativeInkMesh extends THREE.Mesh {
     if (id >= 0 && boundChunk) {
       const c = boundChunk[id];
       if (c >= 0 && this._painted[c] === 1) {
-        const a = face.atlas, s = this._faceBoundSnap, off = id * 19;
-        if (a &&
+        const page = Math.floor(id / FACE_BOUNDS_PAGE);
+        const a = face.atlas, s = this._faceBoundSnap[page], off = (id % FACE_BOUNDS_PAGE) * FACE_BOUNDS_VALUES;
+        if (a && s &&
             o.x === s[off] && o.y === s[off + 1] && o.z === s[off + 2] &&
             u.x === s[off + 3] && u.y === s[off + 4] && u.z === s[off + 5] &&
             v.x === s[off + 6] && v.y === s[off + 7] && v.z === s[off + 8] &&
@@ -368,7 +371,11 @@ export class NativeInkMesh extends THREE.Mesh {
     if (intersectsSource && id >= 0 && boundChunk && list && list.length === 1) {
       const c = list[0], a = face.atlas;
       if (a && this._painted[c] === 1) {
-        const b = this.chunks[c].boundingBox, s = this._faceBoundSnap, off = id * 19;
+        const b = this.chunks[c].boundingBox, page = Math.floor(id / FACE_BOUNDS_PAGE);
+        const off = (id % FACE_BOUNDS_PAGE) * FACE_BOUNDS_VALUES;
+        const s = this._faceBoundSnap[page] ||= new Float64Array(
+          Math.min(FACE_BOUNDS_PAGE, boundChunk.length - page * FACE_BOUNDS_PAGE) * FACE_BOUNDS_VALUES
+        );
         s[off] = o.x; s[off + 1] = o.y; s[off + 2] = o.z;
         s[off + 3] = u.x; s[off + 4] = u.y; s[off + 5] = u.z;
         s[off + 6] = v.x; s[off + 7] = v.y; s[off + 8] = v.z;
@@ -440,7 +447,9 @@ export class NativeInkMesh extends THREE.Mesh {
     this._facePainted = new Uint8Array(index.size);
     this._paintedFaceWords = new Uint32Array(Math.ceil(index.size/32));
     this._faceBoundChunk = new Int32Array(index.size).fill(-1);
-    this._faceBoundSnap = new Float64Array(index.size * 19);
+    // Only previously stamped single-tile charts can use a bounds snapshot.
+    // Do not reserve 19 doubles for every chart in a fresh stage.
+    this._faceBoundSnap = [];
     // A chart entirely inside one render tile needs one visibility lookup.
     // Mixed charts retain the per-triangle path and original source order.
     const single=this._faceSingleTile=new Int32Array(index.size),tileOf=this._triangleTile;

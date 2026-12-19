@@ -69,9 +69,9 @@ export function adaptInput(rel, code) {
     '    let pads = [];\n' +
     '    try { pads = navigator.getGamepads ? navigator.getGamepads() : []; }\n' +
     '    catch {\n' +
-    '      // Optional browser input may be policy-blocked. Retire buffered pad\n' +
-    '      // edges/filter ownership, then run the ordinary no-pad cleanup below.\n' +
-    '      this._padEpoch = (this._padEpoch || 0) + 1;\n' +
+    '      // Retire existing pad ownership once. Repeated denial still follows\n' +
+    '      // the no-pad path without falsely starting a new input epoch.\n' +
+    '      if (this.pad || this._padIdentity) this._padEpoch = (this._padEpoch || 0) + 1;\n' +
     '    }', 'optional gamepad capability boundary');
   code = replaceOnce(code, BLUR_BEFORE, BLUR_AFTER, 'blur focus reset');
   code = code.includes(S3_NOPAD_BEFORE)

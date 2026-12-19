@@ -190,18 +190,24 @@ test('Lane 7 (render): 2-hit camera slots (max 4), static shadow fullIndex + laz
   const renderer = { isWebGLRenderer: true };
   const camA = mkCam(0), camB = mkCam(100), shadowCam = mkCam(-100);
 
-  // Hit 1 for camA & camB uses primary; Hit 2 promotes each to its own slot
-  mesh.onBeforeRender(renderer, null, camA);
   const primaryIdx = g.index;
   mesh.onBeforeRender(renderer, null, camA);
+  assert.equal(g.index, primaryIdx);
+  const firstVersion = primaryIdx.version;
+  const firstRanges = Array.from(primaryIdx.updateRanges, range => [range.start, range.count]);
+  mesh.onBeforeRender(renderer, null, camA);
   const slotAIdx = g.index;
-  assert.notEqual(slotAIdx, primaryIdx, '2nd hit promotes camA to a dedicated slot');
+  assert.equal(slotAIdx, primaryIdx, 'stable main camera keeps its first BufferAttribute');
+  assert.equal(slotAIdx.version, firstVersion);
+  assert.deepEqual(Array.from(slotAIdx.updateRanges, range => [range.start, range.count]), firstRanges, 'promotion preserves pending uploads');
+  assert.deepEqual([...slotAIdx.array.slice(0, g.drawRange.count)], [3, 4, 5]);
 
   mesh.onBeforeRender(renderer, null, camB);
-  mesh.onBeforeRender(renderer, null, camB);
   const slotBIdx = g.index;
-  assert.notEqual(slotBIdx, primaryIdx);
   assert.notEqual(slotBIdx, slotAIdx);
+  mesh.onBeforeRender(renderer, null, camB);
+  assert.equal(g.index, slotBIdx, 'secondary camera also promotes without a new full index');
+  assert.deepEqual([...slotBIdx.array.slice(0, g.drawRange.count)], [6, 7, 8]);
 
   // Alternating stationary camA <-> camB causes 0 bufferSubData updates
   slotAIdx.clearUpdateRanges();
@@ -230,13 +236,20 @@ test('Lane 7 (render): 2-hit camera slots (max 4), static shadow fullIndex + laz
   assert.equal(g.drawRange.count, 3);
 
   // Max 4 camera slots cap
-  const extraCams = [mkCam(-100), mkCam(0), mkCam(100)];
-  for (const c of extraCams) {
+  const extraCams = [mkCam(-100), mkCam(0), mkCam(100), mkCam(-100)];
+  const extraIndices = extraCams.map(c => {
     mesh.onBeforeRender(renderer, null, c);
+    const first = g.index;
     mesh.onBeforeRender(renderer, null, c);
-  }
-  const slot5Idx = g.index;
-  assert.equal(slot5Idx, primaryIdx, '5th camera must not exceed 4-slot cap and falls back to primary');
+    assert.equal(g.index, first);
+    return first;
+  });
+  assert.equal(new Set([slotAIdx, slotBIdx, ...extraIndices]).size, 5);
+  assert.equal(extraIndices[2], extraIndices[3], 'fifth and sixth cameras reuse the one overflow slot');
+  assert.notEqual(extraIndices[2], slotAIdx, 'an overflow camera cannot overwrite the steady main view');
+  mesh.onBeforeRender(null, null, camA);
+  assert.equal(g.index, slotAIdx, 'diagnostic selection of known camera requires no new buffer');
+  assert.deepEqual([...slotAIdx.array.slice(0, g.drawRange.count)], [3, 4, 5]);
 
   // g.dispose() must expose every sub-buffer in attributes during dispose event so WebGLAttributes frees all of them
   const disposedAttrs = new Set();
@@ -246,7 +259,7 @@ test('Lane 7 (render): 2-hit camera slots (max 4), static shadow fullIndex + laz
   });
   culler.dispose();
   g.dispose();
-  for (const attr of [primaryIdx, slotAIdx, slotBIdx, fullIdx, shadowSlotIdx]) {
+  for (const attr of [slotAIdx, slotBIdx, fullIdx, shadowSlotIdx, ...extraIndices]) {
     assert.ok(disposedAttrs.has(attr), 'g.dispose() must include every sub-buffer for WebGL cleanup');
   }
   mesh.material.dispose();

@@ -558,6 +558,16 @@ export class PlayerController {`, 'one shared map target picker with controller-
       'make measurement-only GPU readback opt-in');
   }
   if (rel === 'src/game/showcase.js') {
+    patch('      if (this.lob !== L) { set.dispose(); return; }',
+      '      if (this.lob !== L) return; // _lobRelease already disposed the published set.',
+      'leave retired lobby font continuation without a second disposal');
+    patch(
+      '      warm.root.position.copy(set.hubSpot.pos);\n      L.kids.add(warm.root);\n      warm.update(1 / 30, this._anim());\n      if (warm.kid) warm.kid.visible = true;\n      if (warm.squidRoot) warm.squidRoot.visible = true;\n      const C = set.camera;\n      this._placeLook(L.cam, C.pos, C.target, C.fov, innerWidth / 2, innerHeight / 2, innerWidth, innerHeight);\n      this._lobEnv(L);\n      try { if (this.r.compileAsync) await this.r.compileAsync(L.scene, L.cam); else this.r.compile(L.scene, L.cam); } catch (e) { console.warn(\'[showcase] lobby set warm-up\', e); }\n      L.kids.remove(warm.root); warm.dispose?.();',
+      '      L.dropWarmCharacter = () => {\n        L.dropWarmCharacter = null;\n        L.kids.remove(warm.root);\n        warm.dispose?.();\n      };\n      try {\n        warm.root.position.copy(set.hubSpot.pos);\n        L.kids.add(warm.root);\n        warm.update(1 / 30, this._anim());\n        if (warm.kid) warm.kid.visible = true;\n        if (warm.squidRoot) warm.squidRoot.visible = true;\n        const C = set.camera;\n        this._placeLook(L.cam, C.pos, C.target, C.fov, innerWidth / 2, innerHeight / 2, innerWidth, innerHeight);\n        this._lobEnv(L);\n        try { if (this.r.compileAsync) await this.r.compileAsync(L.scene, L.cam); else this.r.compile(L.scene, L.cam); }\n        catch (e) { if (this.lob === L) console.warn(\'[showcase] lobby set warm-up\', e); }\n      } finally { L.dropWarmCharacter?.(); }',
+      'track temporary lobby character through compile and failures');
+    patch('    this.lob = null;\n    for (const M of L.members.values())',
+      '    this.lob = null;\n    // Three compileAsync submits synchronously and stops polling disposed materials.\n    // Do not keep a Character in the live registry until the old shader poll settles.\n    L.dropWarmCharacter?.();\n    L.scene.environment = null;\n    for (const M of L.members.values())',
+      'release lobby warm ownership immediately rather than waiting for an obsolete render');
     patch('  update(dt) {\n    dt = Math.min(dt || 0, 0.1);',
       '  update(dt) {\n    dt = Math.min(dt || 0, 0.1);\n    this._fdt = dt;', 'showcase framing uses the actual bounded presentation dt');
     patch('    this._fdt = 1 / 60;\n', '', 'render does not override presentation elapsed time');

@@ -79,3 +79,70 @@ test('outside the clock, in the range, out of the world or opted out: full per-c
   assert.deepEqual(ch.calls.map((x) => Math.round(x * 600)), [20, 10]);
   clock.advancing = false;
 });
+
+// Actor.update reads the previous fixed tick's weapon rig before _finishFrame.
+// Driving the real input and recording physical births (not rendered trails)
+// catches stale local bone state that a moving-root-only assertion cannot see.
+test('local main and sub weapon inputs keep pose and physical births identical at 20/30/60 drawn fps', async () => {
+  const { sourceLoadedActorFixture } = await import('../../splatoon3/tests/source-loaded-actor-fixture.mjs');
+  const f = await sourceLoadedActorFixture({ sourceOnly: true, random: () => .41 });
+  const { G } = f;
+  async function replay(hz) {
+    const a = await f.make(), ch = a.character, p = G.projectiles;
+    const clock = new FixedClock();
+    G.game = { s3Clock: clock };
+    G.match.local = a; G.match.opts = {};
+    G.time = 0; a.invuln = 0; ch.setVisible(true);
+    a.weapon = { ...a.weapon, sub: 'bomb' };
+    const shots = [], bombs = [], throwTicks = [], posedTicks = [], subAimTicks = [];
+    const seen = new Set();
+    let tick = 0;
+    const trigger = ch.trigger.bind(ch), build = ch._buildPose.bind(ch);
+    ch.trigger = function (name, ...args) {
+      if (name === 'throw') throwTicks.push(tick);
+      return trigger(name, ...args);
+    };
+    ch._buildPose = function (dt, state) {
+      posedTicks.push(tick);
+      if (state.subAim) subAimTicks.push(tick);
+      return build(dt, state);
+    };
+    for (let frame = 0; frame < hz * 3; frame++) clock.advance(1 / hz, dt => {
+      tick++;
+      a.aimYaw = .25 * Math.sin(tick * .27);
+      a.aimPitch = .44 * Math.sin(tick * .61);
+      a.aimPoint.set(a.pos.x + Math.sin(a.aimYaw) * 30, a.pos.y + 1.1 + Math.tan(a.aimPitch) * 30, a.pos.z + Math.cos(a.aimYaw) * 30);
+      a.intent.move.set(.75 * Math.cos(tick * .19), 0, .75 * Math.sin(tick * .19));
+      a.intent.fire = (tick >= 24 && tick < 70) || (tick >= 88 && tick < 108) || (tick >= 134 && tick < 165);
+      a.intent.sub = tick >= 111 && tick < 124;
+      f.tick(a, dt);
+      for (const round of p.list) if (round.owner === a && round.type === 'shot' && !seen.has(round)) {
+        seen.add(round);
+        shots.push([tick, ...round.start.toArray(), ...round.prev.toArray(), ...round.vel.toArray(), round.damage, a.ink]);
+      }
+      for (const bomb of p.bombs) if (bomb.owner === a && !seen.has(bomb)) {
+        seen.add(bomb);
+        bombs.push([tick, ...bomb.pos.toArray(), ...bomb.vel.toArray(), a.ink]);
+      }
+    });
+    return {tick, shots, bombs, throwTicks, posedTicks, subAimTicks};
+  }
+  try {
+    const baseline = await replay(60);
+    assert.equal(baseline.tick, 180);
+    assert.ok(baseline.shots.length >= 12, 'exercise repeated actual attacks and retrigger after idle');
+    assert.equal(baseline.bombs.length, 1, 'one actual bomb');
+    assert.equal(baseline.throwTicks.length, 1, 'one actual throw animation trigger');
+    assert.ok(baseline.subAimTicks.length >= 8 && baseline.posedTicks.includes(baseline.throwTicks[0]), 'aim, release and same-tick pose exercised');
+    for (const hz of [30, 20]) {
+      f.reset();
+      const candidate = await replay(hz);
+      assert.deepEqual(candidate.shots, baseline.shots, `physical shot births, velocities, damage and ink at ${hz} fps`);
+      assert.deepEqual(candidate.bombs, baseline.bombs, `physical bomb birth, velocity and ink at ${hz} fps`);
+      assert.deepEqual(candidate.throwTicks, baseline.throwTicks, `actual throw trigger at ${hz} fps`);
+      assert.deepEqual(candidate.subAimTicks, baseline.subAimTicks, `actual sub aim at ${hz} fps`);
+      assert.deepEqual(candidate.posedTicks, baseline.posedTicks, `per-tick local pose at ${hz} fps`);
+    }
+    console.log(JSON.stringify({ shots: baseline.shots.length, bombs: baseline.bombs.length, throwTicks: baseline.throwTicks, posedTicks: baseline.posedTicks.length }));
+  } finally { f.reset(); }
+});

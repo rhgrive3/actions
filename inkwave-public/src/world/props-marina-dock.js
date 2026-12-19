@@ -209,10 +209,12 @@ export function registerMarinaDock(D, H) {
       const [w, ...strokes] = def;
       strokes.forEach((st, si) => {
         const d = dep > 0 ? dep - si * 0.006 : si * 0.0004;
+        // Flat strokes use depth offsets only to separate their faces. Keep them wall-free.
+        const base = dep > 0 ? 0 : d;
         const closed = !Array.isArray(st);
         let pts = (closed ? st.c : st).map(T);
         pts = pts.filter((p, i) => i === 0 || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 1e-4);
-        if (closed) { ribbon(g, pts, true, hw, b, d, 0); return; }
+        if (closed) { ribbon(g, pts, true, hw, b, d, base); return; }
         // split at sharp turns (round join discs there), round caps at both ends
         let cur = [pts[0]];
         const joints = [pts[0], pts[pts.length - 1]];
@@ -222,14 +224,14 @@ export function registerMarinaDock(D, H) {
             const a = pts[i - 1], p = pts[i], c = pts[i + 1];
             const t1 = Math.atan2(p[1] - a[1], p[0] - a[0]), t2 = Math.atan2(c[1] - p[1], c[0] - p[0]);
             let dt = Math.abs(t2 - t1); if (dt > PI) dt = TAU - dt;
-            if (dt > 0.6) { ribbon(g, cur, false, hw, b, d, 0); cur = [pts[i]]; joints.push(pts[i]); }
+            if (dt > 0.6) { ribbon(g, cur, false, hw, b, d, base); cur = [pts[i]]; joints.push(pts[i]); }
           }
         }
-        if (cur.length > 1) ribbon(g, cur, false, hw, b, d, 0);
+        if (cur.length > 1) ribbon(g, cur, false, hw, b, d, base);
         // half-disc caps at the two open ends (facing outward), full discs at the sharp joints
-        const endCap = (p, q) => { const a = Math.atan2(p[1] - q[1], p[0] - q[0]); disc(g, p[0], p[1], hw, b, d, 0, Math.max(3, Math.round(ds / 2)), a - HP, a + HP); };
+        const endCap = (p, q) => { const a = Math.atan2(p[1] - q[1], p[0] - q[0]); disc(g, p[0], p[1], hw, b, d, base, Math.max(3, Math.round(ds / 2)), a - HP, a + HP); };
         endCap(pts[0], pts[1]); endCap(pts[pts.length - 1], pts[pts.length - 2]);
-        for (const p of joints.slice(2)) disc(g, p[0], p[1], hw, b, d, 0, ds);
+        for (const p of joints.slice(2)) disc(g, p[0], p[1], hw, b, d, base, ds);
       });
       return { geo: g.geo(), adv: w * s + wt };
     });
@@ -442,7 +444,7 @@ export function registerMarinaDock(D, H) {
         const len = rb - ra, nb = Math.max(1, Math.round(len / 4.2));
         for (let k = 0; k < nb; k++) {
           const x0 = ra + (len * k) / nb, x1 = ra + (len * (k + 1)) / nb, w = x1 - x0 - (k < nb - 1 ? 0.012 : 0);
-          B.box(NS('wood'), mixc(K.whaler, K.whalerDk, B.r(0, 0.6)), w, 0.28, 0.1, x0 + w / 2, -0.2, 0.05, { r: 0.018 });
+          pbox(B, NS('wood'), mixc(K.whaler, K.whalerDk, B.r(0, 0.6)), w, 0.28, 0.1, x0 + w / 2, -0.2, 0.05);
         }
       }
       // rubber D-fender strips on the whaler, between the piles
@@ -451,7 +453,7 @@ export function registerMarinaDock(D, H) {
         for (let k = 0; k + 1 < stops.length; k += 2) {
           const x0 = stops[k] + 0.04, x1 = stops[k + 1] - 0.04;
           if (x1 - x0 < 0.3 || inSkip(x0, x1)) continue;
-          B.box(NS('rubber'), K.fender, x1 - x0, 0.15, 0.075, (x0 + x1) / 2, -0.19, 0.137, { r: 0.032 });
+          pbox(B, NS('rubber'), K.fender, x1 - x0, 0.15, 0.075, (x0 + x1) / 2, -0.19, 0.137);
         }
       }
       // hung / fixed hardware never clips a pile: slide it to the nearest clear gap
@@ -479,8 +481,8 @@ export function registerMarinaDock(D, H) {
   function nozzle(B, x, y, z, side, grip) {
     // pistol nozzle resting in its boot: grip + trigger guard + curved spout down into the boot
     B.push(x, y, z, 0, 0, side * -0.25);
-    B.box('gloss', grip, 0.038, 0.15, 0.055, 0, 0.02, 0, { r: 0.016 });
-    B.box('rubber', 'charcoal', 0.03, 0.05, 0.05, 0, 0.11, 0, { r: 0.01 });
+    pbox(B, 'gloss', grip, 0.038, 0.15, 0.055, 0, 0.02, 0);
+    pbox(B, 'rubber', 'charcoal', 0.03, 0.05, 0.05, 0, 0.11, 0);
     B.tube('metal', K.stainless, [P3(0, -0.06, 0), P3(side * 0.035, -0.1, 0), P3(side * 0.055, -0.16, 0)], 0.012, { radial: 6 });
     B.tube('metal', K.galvDk, [P3(-side * 0.02, 0.07, 0), P3(-side * 0.055, 0.02, 0), P3(-side * 0.04, -0.06, 0)], 0.006, { radial: 4 });
     B.pop();
@@ -498,7 +500,7 @@ export function registerMarinaDock(D, H) {
       B.box('gloss', blue, 0.6, 0.64, 0.46, 0, 0.43, 0, { round: true, r: 0.03 });
       for (const sz of [-1, 1]) {
         B.push(0, 0, sz * 0.232, sz > 0 ? 0 : PI);
-        B.box('gloss', shade(blue, 1.08), 0.5, 0.5, 0.012, 0, 0.42, 0, { r: 0.008 });
+        pbox(B, 'gloss', shade(blue, 1.08), 0.5, 0.5, 0.012, 0, 0.42, 0);
         for (let i = 0; i < 5; i++) pbox(B, 'paint', shade(blue, 0.62), 0.3, 0.012, 0.012, -0.06, 0.24 + i * 0.03, 0.008);
         B.cyl('metal', K.stainless, 0.014, 0.012, 0.19, 0.5, 0.01, { rx: HP, seg: 8 });
         letters(B, 'FUEL', { h: 0.085, x: 0, y: 0.52, z: 0.008, c: white, flat: true, wt: 0.22 });
@@ -511,8 +513,8 @@ export function registerMarinaDock(D, H) {
       B.box('gloss', blue, 0.7, 0.035, 0.56, 0, 1.232, 0, { r: 0.016 });
       for (const sz of [-1, 1]) {
         B.push(0, 0, sz * 0.26, sz > 0 ? 0 : PI);
-        B.box('gloss', K.glass, 0.52, 0.24, 0.012, 0, 1.06, 0.002, { r: 0.01 });
-        B.box('paint', shade(K.glass, 0.5), 0.46, 0.2, 0.004, 0, 1.06, 0.009);
+        pbox(B, 'gloss', K.glass, 0.52, 0.24, 0.012, 0, 1.06, 0.002);
+        pbox(B, 'paint', shade(K.glass, 0.5), 0.46, 0.2, 0.004, 0, 1.06, 0.009);
         ledText(B, o.price ?? '1.89', -0.2, 1.09, 0.0115, 0.07, K.led);
         ledText(B, '42.60', -0.2, 0.99, 0.0115, 0.045, K.fuelYel, 1.8);
         pbox(B, 'glow', K.ledG, 0.014, 0.014, 0.004, 0.19, 1.14, 0.012, { glow: 2 });
@@ -526,7 +528,7 @@ export function registerMarinaDock(D, H) {
       // boots + nozzles + hoses on ±X
       for (const sx of [-1, 1]) {
         const grip = sx > 0 ? K.fuelYel : '#4f9a57';
-        B.box('rubber', 'charcoal', 0.05, 0.14, 0.1, sx * 0.355, 0.95, -0.06, { r: 0.018 });
+        pbox(B, 'rubber', 'charcoal', 0.05, 0.14, 0.1, sx * 0.355, 0.95, -0.06);
         nozzle(B, sx * 0.36, 1.02, -0.06, sx, grip);
         B.cyl('metal', K.galvDk, 0.03, 0.04, sx * 0.3, 1.2, 0.12, { rz: HP, seg: 8 });
         const hose = [P3(sx * 0.33, 1.2, 0.12), P3(sx * 0.37, 1.17, 0.14), P3(sx * 0.395, 1.0, 0.15), P3(sx * 0.4, 0.62, 0.12), P3(sx * 0.395, 0.4, 0.06), P3(sx * 0.39, 0.36, -0.02), P3(sx * 0.392, 0.45, -0.07), P3(sx * 0.39, 0.72, -0.09), P3(sx * 0.37, 0.93, -0.07), P3(sx * 0.36, 1.07, -0.06)];
@@ -630,7 +632,7 @@ export function registerMarinaDock(D, H) {
       B.box('metal', K.galvDk, 0.05, 0.05, 0.14, 0, 0.44, 0.1, { r: 0.012 });
       B.pop();
       // front barrier: posts + rails + a chain gate (the whole footprint is solid)
-      for (const x of [-W / 2 + 0.05, -0.05, W / 2 - 0.05]) B.box('metal', K.fuelYel, 0.07, 1.05, 0.07, x, 0.62, Dd / 2 - 0.05, { r: 0.02 });
+      for (const x of [-W / 2 + 0.05, -0.05, W / 2 - 0.05]) pbox(B, 'metal', K.fuelYel, 0.07, 1.05, 0.07, x, 0.62, Dd / 2 - 0.05);
       for (const yy of [0.62, 1.1]) B.cyl('metal', K.fuelYel, 0.022, W / 2 - 0.1, -W / 4 - 0.02, yy, Dd / 2 - 0.05, { rz: HP, seg: 6 });
       B.tube('metal', K.galvDk, arcPts(0.37, 1.02, Dd / 2 - 0.05, 0.37, PI, TAU, 8).map((p, i, a) => P3(p[0], 1.02 - Math.sin((i / (a.length - 1)) * PI) * 0.12, p[2])), 0.01, { radial: 3 });
       B.decal('lb6', 0.3, 0.075, -0.4, 0.86, Dd / 2 - 0.01);
@@ -688,13 +690,13 @@ export function registerMarinaDock(D, H) {
   function crate(B, x, y, z, w, h, d, ry, tone) {
     B.push(x, y, z, ry);
     const wc = shade('woodlight', tone), dk = shade('wooddark', tone * 0.95);
-    B.box('wood', wc, w - 0.03, h - 0.02, d - 0.03, 0, h / 2, 0, { r: 0.015 });
+    pbox(B, 'wood', wc, w - 0.03, h - 0.02, d - 0.03, 0, h / 2, 0);
     // planks read through dark seams; frame battens + corner posts + diagonal brace per face
     for (let k = 1; k < 5; k++) { const yy = (k * h) / 5; pbox(B, 'wood', shade(wc, 0.72), w - 0.05, 0.008, d - 0.02, 0, yy, 0); pbox(B, 'wood', shade(wc, 0.72), w - 0.02, 0.008, d - 0.05, 0, yy, 0); }
     for (const yy of [0.05, h - 0.05]) { pbox(B, 'wood', dk, w, 0.09, 0.05, 0, yy, d / 2 - 0.025); pbox(B, 'wood', dk, w, 0.09, 0.05, 0, yy, -d / 2 + 0.025); pbox(B, 'wood', dk, 0.05, 0.09, d - 0.1, w / 2 - 0.025, yy, 0); pbox(B, 'wood', dk, 0.05, 0.09, d - 0.1, -w / 2 + 0.025, yy, 0); }
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) pbox(B, 'wood', dk, 0.07, h - 0.16, 0.07, sx * (w / 2 - 0.035), h / 2, sz * (d / 2 - 0.035));
     for (const sz of [-1, 1]) { B.push(0, h / 2, sz * (d / 2 - 0.005), 0, 0, Math.atan2(h - 0.2, w - 0.2) * sz); pbox(B, 'wood', dk, Math.hypot(w - 0.2, h - 0.2), 0.08, 0.03, 0, 0, 0); B.pop(); }
-    B.box('wood', shade(wc, 1.04), w - 0.06, 0.03, d - 0.06, 0, h + 0.005, 0, { r: 0.01 });
+    pbox(B, 'wood', shade(wc, 1.04), w - 0.06, 0.03, d - 0.06, 0, h + 0.005, 0);
     B.pop();
   }
   D.quaycrates = {
@@ -772,7 +774,7 @@ export function registerMarinaDock(D, H) {
   // rolled-in awning: cassette box + striped scalloped valance (projects 0.13 m)
   function awningRolled(B, x, y, W, cA = K.fuelBlue, cB = K.white) {
     B.box('gloss', mixc(cA, K.white, 0.1), W + 0.06, 0.13, 0.12, x, y, 0.06, { round: true, r: 0.04 });
-    for (const sx of [-1, 1]) B.box('metal', K.galvDk, 0.03, 0.18, 0.05, x + sx * (W / 2 + 0.05), y - 0.02, 0.025, { r: 0.01 });
+    for (const sx of [-1, 1]) pbox(B, 'metal', K.galvDk, 0.03, 0.18, 0.05, x + sx * (W / 2 + 0.05), y - 0.02, 0.025);
     B.add('foliage', valanceGeo(W, cA, cB), 'white', x, y - 0.055, 0.125, {});
     B.cyl('metal', K.galv, 0.012, W, x, y - 0.06, 0.1, { rz: HP, seg: 6 });
   }
@@ -787,7 +789,7 @@ export function registerMarinaDock(D, H) {
     const nm = o.mull ?? (w > 1.1 ? Math.round(w / 0.8) - 1 : 0);
     for (let i = 1; i <= nm; i++) pbox(B, NS('paint'), fc, 0.04, h, 0.035, x - w / 2 + (i * w) / (nm + 1), y + h / 2, 0.035);
     if (o.transom) pbox(B, NS('paint'), fc, w, 0.04, 0.035, x, y + h * o.transom, 0.035);
-    if (o.sill !== false) B.box(P, o.sillC ?? mixc(fc, K.concreteDk, 0.35), w + t * 2 + 0.08, 0.05, dz + 0.05, x, y - t * 0.8 - 0.025, (dz + 0.05) / 2, { r: 0.012 });
+    if (o.sill !== false) pbox(B, P, o.sillC ?? mixc(fc, K.concreteDk, 0.35), w + t * 2 + 0.08, 0.05, dz + 0.05, x, y - t * 0.8 - 0.025, (dz + 0.05) / 2);
     if (o.blind) pbox(B, NS(o.lit ? 'glow' : 'paint'), o.lit ? '#ffdca0' : o.blind, w - 0.02, h * 0.34, 0.006, x, y + h * 0.83, 0.024, o.lit ? { glow: o.lit } : {});
     if (o.shutters) for (const sx of [-1, 1]) {
       const sw = w / 2 + 0.02, sxp = x + sx * (w / 2 + t + sw / 2 + 0.02);
@@ -804,7 +806,7 @@ export function registerMarinaDock(D, H) {
     const nl = dbl ? 2 : 1, lw = w / nl;
     for (let i = 0; i < nl; i++) {
       const lx = x - w / 2 + lw * (i + 0.5);
-      B.box('paint', leaf, lw - 0.01, h - 0.01, 0.045, lx, h / 2, 0.022, { r: 0.012 });
+      pbox(B, 'paint', leaf, lw - 0.01, h - 0.01, 0.045, lx, h / 2, 0.022);
       pbox(B, 'gloss', gl, lw - 0.16, h * (o.glassH ?? 0.62), 0.012, lx, h * 0.6, 0.047);
       pbox(B, 'metal', K.stainless, lw - 0.1, 0.16, 0.008, lx, 0.1, 0.048);
       const hx = dbl ? lx + (i ? -1 : 1) * (lw / 2 - 0.08) : lx + lw / 2 - 0.09;
@@ -842,9 +844,9 @@ export function registerMarinaDock(D, H) {
       };
       // roof trim + gutters, corner beads
       for (let side = 0; side < 4; side++) face(side, (L) => {
-        B.box('paint', K.fuelBlue, L + 0.12, 0.2, 0.06, 0, Hh - 0.02, 0.03, { r: 0.02 });
-        B.box('paint', K.white, L + 0.13, 0.035, 0.07, 0, Hh + 0.09, 0.03, { r: 0.012 });
-        B.box('paint', mixc(K.white, K.concreteDk, 0.3), L + 0.02, 0.1, 0.04, 0, 0.05, 0.02, { r: 0.012 });
+        pbox(B, 'paint', K.fuelBlue, L + 0.12, 0.2, 0.06, 0, Hh - 0.02, 0.03);
+        pbox(B, 'paint', K.white, L + 0.13, 0.035, 0.07, 0, Hh + 0.09, 0.03);
+        pbox(B, 'paint', mixc(K.white, K.concreteDk, 0.3), L + 0.02, 0.1, 0.04, 0, 0.05, 0.02);
       });
       // -Z (spawn side): door with rolled awning, window, extinguisher, plates
       face(2, (L) => {
@@ -872,9 +874,9 @@ export function registerMarinaDock(D, H) {
         letters(B, 'FUEL PRICES', { h: 0.085, x: 0, y: 1.857, z: 0.059, c: K.fuelBlueDk, flat: true, wt: 0.22, track: 0.1 });
         for (const [row, name, price, cc] of [[0, 'DIESEL', o.diesel ?? '1.89', K.fuelYel], [1, 'UNLEADED', o.unleaded ?? '2.14', '#4f9a57']]) {
           const yy = 1.58 - row * 0.3;
-          B.box('paint', cc, 0.05, 0.2, 0.01, -0.56, yy, 0.052, { r: 0.006 });
+          pbox(B, 'paint', cc, 0.05, 0.2, 0.01, -0.56, yy, 0.052);
           letters(B, name, { h: 0.06, x: -0.5, y: yy - 0.03, z: 0.052, c: K.white, flat: true, wt: 0.22, align: 'left' });
-          B.box('gloss', '#15181d', 0.46, 0.22, 0.012, 0.3, yy, 0.052, { r: 0.008 });
+          pbox(B, 'gloss', '#15181d', 0.46, 0.22, 0.012, 0.3, yy, 0.052);
           ledText(B, price, 0.13, yy - 0.075, 0.059, 0.15, K.led, 2.6);
         }
         B.pop();
@@ -885,7 +887,7 @@ export function registerMarinaDock(D, H) {
       });
       // roof: double-sided FUEL · ICE · BAIT sign on posts (collides), AC unit + vent (sub-props, collide)
       const sy = Hh, sz = -0.55;
-      for (const sx of [-1.3, 1.3]) { B.box('metal', K.galvDk, 0.08, 0.36, 0.08, sx, sy + 0.18, sz, { r: 0.02 }); B.box('metal', K.galvDk, 0.2, 0.02, 0.2, sx, sy + 0.01, sz, { r: 0.006 }); }
+      for (const sx of [-1.3, 1.3]) { pbox(B, 'metal', K.galvDk, 0.08, 0.36, 0.08, sx, sy + 0.18, sz); pbox(B, 'metal', K.galvDk, 0.2, 0.02, 0.2, sx, sy + 0.01, sz); }
       B.box('gloss', K.fuelBlue, 3.2, 0.6, 0.1, 0, sy + 0.62, sz, { round: true, r: 0.04 });
       B.box('paint', K.fuelYel, 3.2, 0.05, 0.11, 0, sy + 0.36, sz, { r: 0.015 });
       for (const f of [1, -1]) {
@@ -948,7 +950,7 @@ export function registerMarinaDock(D, H) {
   // wall lantern (wall z = 0): bracket, carriage lantern with a warm glowing glass
   // flush marine bulkhead light (wall z = 0, 0.11 m proud): cast back plate, glowing half-dome lens, cage bars
   function lantern(B, x, y) {
-    B.box('metal', K.club, 0.2, 0.2, 0.03, x, y, 0.015, { r: 0.012 });
+    pbox(B, 'metal', K.club, 0.2, 0.2, 0.03, x, y, 0.015);
     B.cyl('metal', K.club, 0.085, 0.03, x, y, 0.035, { rx: HP, seg: 10 });
     B.sph('glow', K.lamp, 0.07, x, y, 0.045, { ws: 10, hs: 4, half: true, rx: HP, glow: 1.7 });
     for (const a of [0, HP]) pbox(B, 'metal', K.club, 0.15, 0.014, 0.014, x, y, 0.1, { rz: a });
@@ -963,7 +965,7 @@ export function registerMarinaDock(D, H) {
       B.box('paint', rc, L + ov * 2, t, sl, 0, t / 2 + 0.01, s * (ov / 2 - 0.0), { r: 0.03 });
       if (o.seams) for (let x = -L / 2 + 0.3; x < L / 2 - 0.1; x += o.seams) pbox(B, 'paint', shade(rc, 1.12), 0.035, 0.03, sl - 0.06, x, t + 0.02, 0);
       B.pop();
-      B.box('metal', K.galvDk, L + ov * 2, 0.08, 0.1, cx, yE - 0.02, cz + s * (d / 2 + ov * 0.7), { r: 0.03 });
+      pbox(B, 'metal', K.galvDk, L + ov * 2, 0.08, 0.1, cx, yE - 0.02, cz + s * (d / 2 + ov * 0.7));
     }
     B.box('paint', shade(rc, 0.8), L + ov * 2, 0.1, 0.22, cx, yE + r + 0.07, cz, { r: 0.04 });
   }
@@ -1122,7 +1124,7 @@ export function registerMarinaDock(D, H) {
   // roof edge trim + corner beads + skirt for a flat-roofed block (W × Dd × Hh)
   function blockTrim(B, W, Dd, Hh, c, sides = [0, 1, 2, 3]) {
     for (const side of sides) onFace(B, W, Dd, side, (L) => {
-      B.box('paint', c, L + 0.1, 0.16, 0.05, 0, Hh - 0.02, 0.025, { r: 0.015 });
+      pbox(B, 'paint', c, L + 0.1, 0.16, 0.05, 0, Hh - 0.02, 0.025);
       pbox(B, 'paint', shade(c, 1.12), L + 0.12, 0.04, 0.06, 0, Hh + 0.07, 0.025);
       pbox(B, 'paint', mixc(c, K.concreteDk, 0.5), L + 0.02, 0.12, 0.035, 0, 0.06, 0.017);
     });
@@ -1130,7 +1132,7 @@ export function registerMarinaDock(D, H) {
   function downpipe(B, x, Hh, c) {
     B.cyl('paint', c, 0.045, Hh - 0.3, x, (Hh - 0.3) / 2 + 0.08, 0.07, { seg: 8 });
     B.cyl('paint', c, 0.055, 0.14, x, 0.08, 0.12, { rx: 0.95, seg: 8 });
-    B.box('paint', c, 0.16, 0.08, 0.14, x, Hh - 0.16, 0.07, { r: 0.02 });
+    pbox(B, 'paint', c, 0.16, 0.08, 0.14, x, Hh - 0.16, 0.07);
     for (const yy of [0.8, Hh - 0.8]) pbox(B, 'metal', K.galvDk, 0.12, 0.03, 0.08, x, yy, 0.04);
   }
 
@@ -1250,7 +1252,7 @@ export function registerMarinaDock(D, H) {
   function bistroChair(B, x, z, ry, c) {
     B.push(x, 0, z, ry);
     for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) B.tube('metal', c, [P3(sx * 0.19, 0, sz * 0.19), P3(sx * 0.17, 0.45, sz * 0.17)], 0.013, { radial: 5 });
-    B.box('wood', 'woodlight', 0.42, 0.035, 0.4, 0, 0.465, 0, { r: 0.012 });
+    pbox(B, 'wood', 'woodlight', 0.42, 0.035, 0.4, 0, 0.465, 0);
     for (let k = 0; k < 3; k++) pbox(B, 'wood', shade('woodlight', 0.93), 0.4, 0.06, 0.02, 0, 0.58 + k * 0.1, -0.2);
     for (const sx of [-1, 1]) B.tube('metal', c, [P3(sx * 0.17, 0.45, -0.19), P3(sx * 0.18, 0.86, -0.22)], 0.012, { radial: 5 });
     B.pop();
@@ -1277,7 +1279,7 @@ export function registerMarinaDock(D, H) {
     params: {}, variants: 1, mount: 'ground',
     build(B, o) {
       const W = 1.5, Hb = 1.0, y0 = 1.0;
-      for (const sx of [-1, 1]) { B.box('metal', K.galv, 0.07, y0 + Hb + 0.2, 0.07, sx * (W / 2 + 0.02), (y0 + Hb + 0.2) / 2, 0, { r: 0.015 }); B.box('paint', K.concrete, 0.22, 0.08, 0.22, sx * (W / 2 + 0.02), 0.04, 0, { r: 0.02 }); }
+      for (const sx of [-1, 1]) { pbox(B, 'metal', K.galv, 0.07, y0 + Hb + 0.2, 0.07, sx * (W / 2 + 0.02), (y0 + Hb + 0.2) / 2, 0); pbox(B, 'paint', K.concrete, 0.22, 0.08, 0.22, sx * (W / 2 + 0.02), 0.04, 0); }
       B.box('gloss', K.club, W + 0.08, Hb + 0.08, 0.06, 0, y0 + Hb / 2, 0.02, { r: 0.02 });
       pbox(B, 'paint', '#3f79a3', W - 0.06, Hb - 0.26, 0.006, 0, y0 + Hb / 2 - 0.1, 0.053);
       for (let i = 0; i < 5; i++) pbox(B, 'paint', '#4f8ab3', W - 0.08, 0.006, 0.002, 0, y0 + 0.2 + i * 0.13, 0.057);
@@ -1326,14 +1328,14 @@ export function registerMarinaDock(D, H) {
       const L = 3.4, c = K.galv;
       for (const x of [-1.0, 1.0]) {
         for (const sz of [-1, 1]) B.tube('metal', c, [P3(x, 0.02, sz * 0.32), P3(x, 1.6, sz * 0.06)], 0.025, { radial: 6 });
-        for (const yy of [0.45, 0.95, 1.45]) { pbox(B, 'metal', c, 0.05, 0.05, 0.9, x, yy, 0.05); B.box('rubber', 'charcoal', 0.08, 0.06, 0.34, x, yy + 0.05, 0.28, { r: 0.02 }); }
+        for (const yy of [0.45, 0.95, 1.45]) { pbox(B, 'metal', c, 0.05, 0.05, 0.9, x, yy, 0.05); pbox(B, 'rubber', 'charcoal', 0.08, 0.06, 0.34, x, yy + 0.05, 0.28); }
         B.box('metal', K.galvDk, 0.1, 0.03, 0.7, x, 0.015, 0, { r: 0.01 });
       }
       [['#e36a4a', 0.5], ['#e3b23c', 1.0], ['#3f8fb0', 1.5]].forEach(([kc, yy], i) => {
         B.add('gloss', kayakGeo(L - 0.1 * i, 0.72, kc), 'white', 0.05 * (i - 1), yy + 0.12, 0.22, { ry: 0.02 * (i - 1) });
-        B.box('rubber', 'charcoal', 0.5, 0.02, 0.36, -0.1, yy + 0.17, 0.22, { r: 0.01 });
+        pbox(B, 'rubber', 'charcoal', 0.5, 0.02, 0.36, -0.1, yy + 0.17, 0.22);
       });
-      for (let k = 0; k < 2; k++) { B.push(1.55 + k * 0.12, 0, 0.2 - k * 0.1, 0, 0, 0.1); B.cyl('metal', '#2b2f36', 0.017, 2.1, 0, 1.05, 0, { seg: 6 }); for (const s of [-1, 1]) B.box('gloss', k ? '#e3b23c' : '#3f8fb0', 0.03, 0.4, 0.16, 0, 1.05 + s * 0.95, 0, { r: 0.012 }); B.pop(); }
+      for (let k = 0; k < 2; k++) { B.push(1.55 + k * 0.12, 0, 0.2 - k * 0.1, 0, 0, 0.1); B.cyl('metal', '#2b2f36', 0.017, 2.1, 0, 1.05, 0, { seg: 6 }); for (const s of [-1, 1]) pbox(B, 'gloss', k ? '#e3b23c' : '#3f8fb0', 0.03, 0.4, 0.16, 0, 1.05 + s * 0.95, 0); B.pop(); }
       B.col(-1.3, 0, -0.4, 1.85, 1.75, 0.6);
     },
   };
@@ -1406,7 +1408,7 @@ export function registerMarinaDock(D, H) {
         const x = sx * W / 2, z = sz * L / 2;
         // bogie: frame + two big tyres
         B.box('metal', yel, 0.5, 0.5, 1.3, x, 0.8, z, { r: 0.04 });
-        B.box('metal', shade(yel, 0.85), 0.56, 0.08, 1.36, x, 1.07, z, { r: 0.02 });
+        pbox(B, 'metal', shade(yel, 0.85), 0.56, 0.08, 1.36, x, 1.07, z);
         for (const dz of [-0.42, 0.42]) yardWheel(B, x + sx * 0.02, 0.42, z + dz, 0.42, 0.3);
         // leg column with a flare into the beam, hazard band at the foot
         B.box('metal', blue, 0.42, BY - 1.05, 0.52, x, 1.05 + (BY - 1.05) / 2, z, { r: 0.03 });
@@ -1492,7 +1494,7 @@ export function registerMarinaDock(D, H) {
         // screw pads meet the topsides (hull section height at |z| = 0.52 from the loft formula)
         const hs = hullLoft(L, Bm, Dp).secs[Math.round(((sx / L) + 0.5) * 14)];
         const padY = cy + 0.1 + hs.chine + (hs.keel - hs.chine) * Math.max(0, (hs.bw * 0.9 - 0.52) / (hs.bw * 0.9)) + 0.01;
-        for (const sz of [-1, 1]) { B.tube('metal', K.galv, [P3(sx, 0.2, sz * 0.66), P3(sx, padY - 0.06, sz * 0.56)], 0.025, { radial: 5 }); B.box('rubber', 'charcoal', 0.16, 0.05, 0.14, sx, padY - 0.02, sz * 0.54, { r: 0.012, rx: -sz * 0.75 }); }
+        for (const sz of [-1, 1]) { B.tube('metal', K.galv, [P3(sx, 0.2, sz * 0.66), P3(sx, padY - 0.06, sz * 0.56)], 0.025, { radial: 5 }); pbox(B, 'rubber', 'charcoal', 0.16, 0.05, 0.14, sx, padY - 0.02, sz * 0.54, { rx: -sz * 0.75 }); }
         const kY = cy + 0.1 + hs.keel;
         pbox(B, 'wood', '#9c7a52', 0.24, kY - 0.2, 0.26, sx, 0.2 + (kY - 0.2) / 2, 0);
       }
@@ -1623,8 +1625,8 @@ export function registerMarinaDock(D, H) {
       const S = o.s ?? 2.4, Hh = o.h ?? 2.4, red = o.color ?? K.red, white = K.white, rail = K.galv;
       // red band round the block top + corner guards, daymark + plate on +X and -X
       for (let side = 0; side < 4; side++) onFace(B, S, S, side, (Lf) => {
-        B.box('paint', red, Lf + 0.06, 0.34, 0.04, 0, Hh - 0.2, 0.02, { r: 0.012 });
-        B.box('paint', white, Lf + 0.06, 0.06, 0.045, 0, Hh - 0.4, 0.022, { r: 0.01 });
+        pbox(B, 'paint', red, Lf + 0.06, 0.34, 0.04, 0, Hh - 0.2, 0.02);
+        pbox(B, 'paint', white, Lf + 0.06, 0.06, 0.045, 0, Hh - 0.4, 0.022);
       });
       for (const side of [1, 3]) onFace(B, S, S, side, () => {
         B.box('paint', white, 0.9, 0.9, 0.04, 0, 1.2, 0.02, { r: 0.02 });
@@ -1770,7 +1772,7 @@ export function registerMarinaDock(D, H) {
         const x = sx * xo;
         // bottom chord along the slope: covers the plank's side, stands 0.08 proud of the walking surface as a kick plate
         B.push(x, rise / 2, run / 2, 0, -pitch);
-        B.box('metal', alu, 0.06, th + 0.12, L + 0.04, 0, 0.08 - (th + 0.12) / 2, 0, { r: 0.012 });
+        pbox(B, 'metal', alu, 0.06, th + 0.12, L + 0.04, 0, 0.08 - (th + 0.12) / 2, 0);
         pbox(B, NS('metal'), aluDk, 0.062, 0.02, L + 0.02, 0, 0.075, 0);
         B.pop();
         // stanchions (vertical) + rails
@@ -1793,7 +1795,7 @@ export function registerMarinaDock(D, H) {
           B.tube(NS('metal'), aluDk, [P3(x, slopeY(rise, run, t0) + 0.1, t0), P3(x, slopeY(rise, run, t1) + MR - 0.03, t1)], 0.01, { radial: 4 });
         }
         // hinge at the pier end: base plate + bracket cheek outside the walking width, pin through the chord
-        B.box('metal', K.galvDk, 0.2, 0.02, 0.34, sx * (W / 2 + 0.14), 0.01, -0.02, { r: 0.006 });
+        pbox(B, 'metal', K.galvDk, 0.2, 0.02, 0.34, sx * (W / 2 + 0.14), 0.01, -0.02);
         for (const bz of [-0.13, 0.09]) B.cyl(NS('metal'), K.galv, 0.012, 0.012, sx * (W / 2 + 0.2), 0.024, bz, { seg: 5 });
         pbox(B, 'metal', K.galvDk, 0.025, 0.2, 0.24, sx * (W / 2 + 0.095), 0.1, 0.0);
         B.cyl('metal', K.stainless, 0.03, 0.14, sx * (W / 2 + 0.07), 0.1, 0.02, { rz: HP, seg: 8 });
@@ -1839,7 +1841,7 @@ export function registerMarinaDock(D, H) {
         const newel = (t, y0, hN, lamp) => {
           const cx = sx * (W / 2 + 0.14);
           B.box('paint', render, 0.28, hN, 0.28, cx, y0 + hN / 2, t, { r: 0.03 });
-          B.box('paint', stone, 0.36, 0.08, 0.36, cx, y0 + hN + 0.04, t, { r: 0.02 });
+          pbox(B, 'paint', stone, 0.36, 0.08, 0.36, cx, y0 + hN + 0.04, t);
           B.box('paint', stone, 0.34, 0.1, 0.34, cx, y0 + 0.05, t, { r: 0.02 });
           if (lamp) {
             B.lathe('metal', navy, [[0.09, 0], [0.07, 0.04], [0.05, 0.05], [0, 0.05]], cx, y0 + hN + 0.08, t, { seg: 8 });

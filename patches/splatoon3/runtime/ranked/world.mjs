@@ -36,6 +36,49 @@ function floorCellCenter(face, i, j, out) {
     .addScaledVector(face.n, 0.06);
 }
 
+function zoneCaptureBand(zone) {
+  return finite(zone?.heightTolerance) ? Math.max(0, zone.heightTolerance) + EPSILON : Infinity;
+}
+function zoneCaptureRadius(face) {
+  return Math.max(0.08, Math.min(0.42, Math.hypot(face.cu, face.cv) * 0.72));
+}
+function zoneCaptureSeed(index, cell) {
+  return ((index + 1) * 0x9e3779b1 + (cell + 1) * 0x85ebca6b) >>> 0;
+}
+function zoneCaptureGeometry(face, i, j, zone, band, radius, center) {
+  floorCellCenter(face, i, j, center);
+  let stampRadius = radius;
+  if (band !== Infinity && (face.u.y || face.v.y)) {
+    // A single sloped face can cross the height band. A face-restricted
+    // splat can still reach adjacent cells on that face, so constrain only
+    // stamps near an excluded cell. Blast splats include ancillary drops
+    // out to 2.7 times the radius, beyond the main blob. Leave room for
+    // the network's centimetre rounding of the
+    // position and radius as well as floating point error.
+    const reach = radius * 2.7 + 0.03;
+    const diMax = Math.ceil(reach / face.cu + 0.5), djMax = Math.ceil(reach / face.cv + 0.5);
+    let nearest = Infinity;
+    for (let dj = Math.max(-djMax, -j); dj <= Math.min(djMax, face.nv - 1 - j); dj++) {
+      for (let di = Math.max(-diMax, -i); di <= Math.min(diMax, face.nu - 1 - i); di++) {
+        if (!di && !dj) continue;
+        const du = di * face.cu, dv = dj * face.cv;
+        // Ancillary droplets can claim a cell by touching its interior,
+        // even when its centre is outside the splat.
+        const distance = Math.hypot(Math.max(0, Math.abs(du) - face.cu / 2), Math.max(0, Math.abs(dv) - face.cv / 2));
+        if (distance >= nearest || distance > reach) continue;
+        if (Math.abs(center.y + du * face.u.y + dv * face.v.y - zone.center[1]) > band) nearest = distance;
+      }
+    }
+    if (nearest < Infinity) {
+      stampRadius = Math.min(radius, Math.max(0, (nearest - 0.03) / 2.7));
+      // Keep a small stamp effective on the actual plane instead of losing
+      // most of its radius to the normal offset used for indexing.
+      center.addScaledVector(face.n, -0.06);
+    }
+  }
+  return stampRadius;
+}
+
 // Debug inspection retains `center` without one persistent Vector3 per cell.
 const zoneAreaTotals = new WeakMap();
 class RankedZoneCell {
@@ -49,6 +92,14 @@ function ownedZoneCells(lists,index){
   // `defineProperty`/delete bypass the normal setter, so validate the exact
   // accessor before using the private representation as authoritative input.
   return Object.getOwnPropertyDescriptor(lists,index)?.get===record.getView?record:null;
+}
+const zoneCaptureLookups = new WeakMap();
+function visitZoneCaptureCells(packed, cells, visit) {
+  if (packed) {
+    for (let n = 0; n < packed.cells.length; n++)
+      visit(packed.faces[packed.faceIds[n]], packed.cells[n], packed.ii[n], packed.jj[n]);
+    if (packed.captureOnly) for (const { face, cell, i, j } of packed.captureOnly) visit(face, cell, i, j);
+  } else for (const { face, cell, i, j } of cells || []) visit(face, cell, i, j);
 }
 class ZoneCellBuilder {
   constructor(){this.cells=[];this.areas=[];this.ii=[];this.jj=[];this.faceIds=[];this.faces=[];this.faceMap=new Map();this.total=0;this.compatible=true;}
@@ -567,21 +618,29 @@ export class RankedWorld {
   }
 
   _findFreePaintSquare(size, faces) {
-    const occupied = new Uint8Array(size * size);
+    const rectangles = [];
     for (const face of faces || []) {
       const rect = face?.atlas;
       if (!rect) continue;
       const x0 = Math.max(0, Math.floor(rect.x)), y0 = Math.max(0, Math.floor(rect.y));
       const x1 = Math.min(size, Math.ceil(rect.x + rect.w)), y1 = Math.min(size, Math.ceil(rect.y + rect.h));
-      for (let y = y0; y < y1; y++) occupied.fill(1, y * size + x0, y * size + x1);
+      if (x0 < x1 && y0 < y1) rectangles.push({ x0, y0, x1, y1 });
     }
+    rectangles.sort((a, b) => a.y0 - b.y0);
+    // A column is blocked until the furthest end of a rectangle that has
+    // already started. This avoids a second atlas-sized pixel buffer.
+    const blockedUntil = new Uint32Array(size);
+    let next = 0;
     let previous = new Uint16Array(size + 1), current = new Uint16Array(size + 1);
     let best = 0, bestX = 0, bestY = 0;
     for (let y = 0; y < size; y++) {
       current[0] = 0;
-      const row = y * size;
+      while (next < rectangles.length && rectangles[next].y0 === y) {
+        const { x0, x1, y1 } = rectangles[next++];
+        for (let x = x0; x < x1; x++) if (blockedUntil[x] < y1) blockedUntil[x] = y1;
+      }
       for (let x = 0; x < size; x++) {
-        if (!occupied[row + x]) {
+        if (blockedUntil[x] <= y) {
           const side = 1 + Math.min(previous[x + 1], current[x], previous[x]);
           current[x + 1] = side;
           if (side > best) { best = side; bestX = x + 1 - side; bestY = y + 1 - side; }
@@ -593,10 +652,12 @@ export class RankedWorld {
   }
 
   _extendPaintDryRegion(usedHeight) {
-    const geometry = this.paint?.dryMesh?.geometry;
-    const positions = geometry?.getAttribute?.('position');
-    if (!positions || !Number.isFinite(usedHeight)) return;
-    const yTop = Math.min(1, ((usedHeight + 2) / this.paint.size) * 2 - 1);
+    const paint = this.paint;
+    if (!paint || !Number.isFinite(usedHeight)) return;
+    const yTop = Math.min(1, ((usedHeight + 2) / paint.size) * 2 - 1);
+    if (paint._iwSetDryRegionTop?.(yTop)) return;
+    const positions = paint.dryMesh?.geometry?.getAttribute?.('position');
+    if (!positions) return;
     positions.setY(2, yTop);
     positions.setY(3, yTop);
     positions.needsUpdate = true;
@@ -1068,13 +1129,14 @@ export class RankedWorld {
     const builders=zones.map(()=>new ZoneCellBuilder());
     const p = new this.THREE.Vector3();
     let zoneBounds;
+    const { dead, turfIgnore } = this.paint;
     for (const face of faces) {
-      // PaintSystem includes walls and overhangs in its atlas. Turf ratios use
-      // only exposed, upward paint cells, excluding cells hidden by geometry.
+      // Keep height-band and floor eligibility; the native mask also excludes
+      // duplicate/occluded chart cells from the ranked scoring denominator.
       if (!face?.turf || face.n?.y <= 0.7 || !Number.isInteger(face.grid) || face.grid < 0) continue;
       for (let j = 0; j < face.nv; j++) for (let i = 0; i < face.nu; i++) {
         const cell = face.grid + j * face.nu + i;
-        if (this.paint.dead?.[cell]) continue;
+        if (dead?.[cell]) continue;
         floorCellCenter(face, i, j, p);
         zoneBounds ||= zones.map(zone => {
           const [cx, cy, cz] = zone.center, [width, depth] = zone.size;
@@ -1088,7 +1150,12 @@ export class RankedWorld {
           // or another storey merely because it overlaps that floor in X/Z.
           if (Math.abs(p.y - bounds.cy) > bounds.height) continue;
           if (p.x < bounds.minX || p.x > bounds.maxX || p.z < bounds.minZ || p.z > bounds.maxZ) continue;
-          builders[index].push(face, cell, face.cu * face.cv, i, j);
+          const builder = builders[index];
+          // An ignored floor chart cannot contribute area, but groundProbe
+          // may still select it for swimming. Capture it without adding it
+          // to the coverage index.
+          if (turfIgnore?.[cell]) (builder.captureOnly ||= []).push({ face, cell, i, j });
+          else builder.push(face, cell, face.cu * face.cv, i, j);
         }
       }
     }
@@ -1136,57 +1203,50 @@ export class RankedWorld {
     return value;
   }
 
+  zoneCaptureStamp(index, cell) {
+    const packed = ownedZoneCells(this._zoneCells, index);
+    let entry;
+    if (packed) {
+      let lookup = zoneCaptureLookups.get(packed);
+      if (!lookup) {
+        lookup = new Map();
+        visitZoneCaptureCells(packed, null, (face, id, i, j) => lookup.set(id, { face, i, j }));
+        zoneCaptureLookups.set(packed, lookup);
+      }
+      entry = lookup.get(cell);
+    } else {
+      const cells = this._zoneCells?.[index];
+      if (Array.isArray(cells)) entry = cells.findLast(row => row.cell === cell);
+    }
+    if (!entry || this.paint?.dead?.[cell]) return null;
+    const { face, i, j } = entry, zone = this.stage?.zones?.[index];
+    const stamp = this._zoneCaptureVerify || (this._zoneCaptureVerify = { center: new this.THREE.Vector3() });
+    stamp.radius = zoneCaptureGeometry(face, i, j, zone, zoneCaptureBand(zone), zoneCaptureRadius(face), stamp.center);
+    stamp.seed = zoneCaptureSeed(index, cell);
+    stamp.faceId = face.id;
+    return stamp;
+  }
+
   captureZone(index, team) {
     if (!validTeam(team) || typeof this.paint?.splat !== 'function') return 0;
-    const zone = this.stage?.zones?.[index];
-    const band = finite(zone?.heightTolerance) ? Math.max(0, zone.heightTolerance) + EPSILON : Infinity;
+    const zone = this.stage?.zones?.[index], band = zoneCaptureBand(zone);
     let claimed = 0, lastFace = null, radius = 0;
-    const stamp=(face,cell,i,j)=>{
-      const center = floorCellCenter(face, i, j, this._zoneCapturePoint || (this._zoneCapturePoint = new this.THREE.Vector3()));
-      // Use the native splat path (CPU grid, ink atlas, and online splat
-      // recording) restricted to each live turf face. Each exposed cell gets a
-      // centered stamp, so capture never reaches walls or a hidden floor.
+    const stamp = (face, cell, i, j) => {
+      if (this.paint.dead?.[cell]) return;
+      const center = this._zoneCapturePoint || (this._zoneCapturePoint = new this.THREE.Vector3());
       if (face !== lastFace) {
-        radius = Math.max(0.08, Math.min(0.42, Math.hypot(face.cu, face.cv) * 0.72));
+        radius = zoneCaptureRadius(face);
         lastFace = face;
       }
-      let stampRadius = radius;
-      if (band !== Infinity && (face.u.y || face.v.y)) {
-        // A single sloped face can cross the height band. A face-restricted
-        // splat can still reach adjacent cells on that face, so constrain only
-        // stamps near an excluded cell. Blast splats include ancillary drops
-        // out to 2.7 times the radius, beyond the main blob. Leave room for
-        // the network's centimetre rounding of the
-        // position and radius as well as floating point error.
-        const reach = radius * 2.7 + 0.03;
-        const diMax = Math.ceil(reach / face.cu + 0.5), djMax = Math.ceil(reach / face.cv + 0.5);
-        let nearest = Infinity;
-        for (let dj = Math.max(-djMax, -j); dj <= Math.min(djMax, face.nv - 1 - j); dj++) {
-          for (let di = Math.max(-diMax, -i); di <= Math.min(diMax, face.nu - 1 - i); di++) {
-            if (!di && !dj) continue;
-            const du = di * face.cu, dv = dj * face.cv;
-            // Ancillary droplets can claim a cell by touching its interior,
-            // even when its centre is outside the splat.
-            const distance = Math.hypot(Math.max(0, Math.abs(du) - face.cu / 2), Math.max(0, Math.abs(dv) - face.cv / 2));
-            if (distance >= nearest || distance > reach) continue;
-            if (Math.abs(center.y + du * face.u.y + dv * face.v.y - zone.center[1]) > band) nearest = distance;
-          }
-        }
-        if (nearest < Infinity) {
-          stampRadius = Math.min(radius, Math.max(0, (nearest - 0.03) / 2.7));
-          // Keep a small stamp effective on the actual plane instead of losing
-          // most of its radius to the normal offset used for indexing.
-          center.addScaledVector(face.n, -0.06);
-        }
-      }
+      const stampRadius = zoneCaptureGeometry(face, i, j, zone, band, radius, center);
+      // Use the production paint owner for the grid, atlas, and online stamp.
       claimed += this.paint.splat(center, stampRadius, team, {
-        seed: ((index + 1) * 0x9e3779b1 + (cell + 1) * 0x85ebca6b) >>> 0,
+        seed: zoneCaptureSeed(index, cell),
         kind: 'blast', instant: true, face: face.id,
       }) || 0;
     };
-    const packed=ownedZoneCells(this._zoneCells,index);
-    if(packed)for(let n=0;n<packed.cells.length;n++)stamp(packed.faces[packed.faceIds[n]],packed.cells[n],packed.ii[n],packed.jj[n]);
-    else for(const {face,cell,i,j} of this._zoneCells[index]||[])stamp(face,cell,i,j);
+    const packed = ownedZoneCells(this._zoneCells, index);
+    visitZoneCaptureCells(packed, packed ? null : this._zoneCells?.[index], stamp);
     return claimed;
   }
 

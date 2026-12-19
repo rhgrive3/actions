@@ -80,7 +80,9 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
  });
  const ownedGeo=new Set(),ownedMat=new Set(),ownedTex=new Set();
  const release=()=>{
-  ownedGeo.forEach(g=>g.dispose());ownedMat.forEach(m=>m.dispose());ownedTex.forEach(t=>t.dispose());
+  ownedGeo.forEach(g=>g.dispose());ownedGeo.clear();
+  ownedMat.forEach(m=>m.dispose());ownedMat.clear();
+  ownedTex.forEach(t=>t.dispose());ownedTex.clear();
   hairLease.release();faceLease.release();
  };
  let rollback=null;
@@ -401,7 +403,26 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
  const originalApply=ch._applyFace,originalUpdateLOD=ch._updateLod,originalDispose=ch.dispose,
    originalSetTier=ch._setTier,originalStartFade=ch._startFade;
  const entries=new Map();
- entries.set(ch.lodSets[0],{eyes,snapshots});
+ entries.set(ch.lodSets[0],{eyes,snapshots,geometries:[sg,null,brows,cg]});
+ // Recycled meshes may already point at fresh stock geometry on a quality
+ // change. Do not restore a stale snapshot over it or dispose shared brows.
+ let tierSets=ch.lodSets;
+ function retireEntry(entry,restoreVisibility){
+  for(let i=0;i<entry.snapshots.length;i++){
+   const [mesh,stock,visible]=entry.snapshots[i],g=entry.geometries[i];
+   if(g&&mesh.geometry===g)mesh.geometry=stock;
+   if(restoreVisibility)mesh.visible=visible;
+   if(g&&g!==brows&&ownedGeo.delete(g))g.dispose();
+  }
+ }
+ function pruneRetiredTiers(){
+  if(tierSets===ch.lodSets)return;
+  tierSets=ch.lodSets;
+  for(const [tier,entry] of entries)if(!tierSets.includes(tier)){
+   entries.delete(tier);
+   retireEntry(entry,false);
+  }
+ }
  const farTone=mat({map:faceTex,roughness:.74,side:T.DoubleSide});
  const farHair=mat({map:hairMap,color:!packedHair&&slot==='007'&&!octoling?teem:0xffffff,roughness:.43});
  applyHairGloss(farHair);
@@ -418,13 +439,14 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
    const skinGeo=fittedSkin(skin.geometry),clothGeo=clone(cloth.geometry);
    form(clothGeo,'collar');
    const hairGeo=hatId>=1&&hatId<=3?fittedNativeHair(hair.geometry,['hero','game','far'][i]):brows;
-   e={eyes,snapshots:saved};entries.set(TIER,e);
+   e={eyes,snapshots:saved,geometries:[skinGeo,null,hairGeo,clothGeo]};entries.set(TIER,e);
    skin.geometry=skinGeo;cloth.geometry=clothGeo;hair.geometry=hairGeo;
   }
   e.eyes.visible=false;
   return e;
  }
  function retier(){
+  pruneRetiredTiers();
   const L=ch.lod;prepTier(L.tier);if(L.to>=0)prepTier(L.to);
   activeTier=L.to>=0&&L.f>=.5?L.to:L.tier;
   const low=activeTier===2;
@@ -495,7 +517,9 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
  ch._updateLod=function(...a){const r=originalUpdateLOD.apply(this,a);refresh(true);return r};
  function unmount(){
   if(detached)return;detached=true;installed.delete(ch);ch._applyFace=originalApply;ch._updateLod=originalUpdateLOD;ch._setTier=originalSetTier;ch._startFade=originalStartFade;ch.dispose=originalDispose;
-  group.removeFromParent();for(const e of entries.values())for(const [o,g,v] of e.snapshots){o.geometry=g;o.visible=v;}entries.clear();
+  group.removeFromParent();pruneRetiredTiers();
+  for(const e of entries.values())retireEntry(e,true);
+  entries.clear();
   release();
   ch.setLod(priorForce>=0?priorForce:priorTier);if(priorForce<0)ch.setLod(null);
  }
