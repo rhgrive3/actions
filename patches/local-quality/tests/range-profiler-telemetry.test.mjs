@@ -310,3 +310,92 @@ test('Wave 2: inspectScene splits multi-material groups, resolves character LOD 
     tracer.dispose();
   }
 });
+
+test('Wave 3: inspectScene reports charsSkinned, physicalClearcoat, noCull, shadowDynamic/Static; snapshot reports gapMinusWork, ticks, glPeakInWindow', () => {
+  let t = 0;
+  let glCalls = 5000, glTris = 40000000;
+  const charRoot = { name: 'squidkid', visible: true, children: [] };
+  const farSkinned = {
+    name: 'kid:cloth:far', isMesh: true, isSkinnedMesh: true, visible: true, castShadow: true, parent: charRoot,
+    geometry: { index: { count: 900 } }, // 300 tris
+    material: { name: 'ClothPhys', isMeshPhysicalMaterial: true, clearcoat: 1 },
+  };
+  const seaMesh = {
+    name: 'Environment/Sea', isMesh: true, visible: true, castShadow: false, frustumCulled: false,
+    geometry: { index: { count: 600 } }, // 200 tris
+    material: { name: 'SeaMat', type: 'ShaderMaterial' },
+  };
+  const propMesh = {
+    name: 'Crate', isMesh: true, visible: true, castShadow: true,
+    geometry: { index: { count: 300 } }, // 100 tris
+    material: { name: 'CrateMat', type: 'MeshStandardMaterial' },
+  };
+  charRoot.children = [farSkinned];
+  const scene = { isScene: true, visible: true, children: [charRoot, seaMesh, propMesh] };
+  seaMesh.parent = propMesh.parent = charRoot.parent = scene;
+  const game = {
+    menus: { current: 'title' },
+    s3Clock: { ticks: 0, accumulator: 0 },
+    R: {
+      scene, dynScale: 1,
+      renderer: {
+        info: {
+          get render() { return { calls: glCalls, triangles: glTris }; },
+          memory: { geometries: 10, textures: 5 },
+          programs: [1, 2],
+        },
+        domElement: { width: 800, height: 600 },
+        getPixelRatio: () => 1,
+        shadowMap: { enabled: true, autoUpdate: false },
+      },
+      render() {},
+    },
+    _frame() { this.s3Clock.ticks += 2; t += 10; },
+  };
+  const env = {
+    __G: {
+      scene,
+      level: { manifest: { id: 'mincemeat' } },
+      match: { actors: [{ character: { root: charRoot, lodTier: 'far' } }] },
+    },
+  };
+  const tracer = installHitchTracer(game, { env, now: () => t, maxFrames: 30 });
+  try {
+    // Frame 1: huge lifetime peak on title screen
+    t = 100;
+    game._frame(1 / 60);
+    tracer.record(100, 10, { frameRateHz: 60 });
+
+    // Switch to normal battle frames to roll the window or verify glPeak context
+    game.menus.current = null;
+    glCalls = 200; glTris = 300000;
+    for (let i = 0; i < 3; i++) {
+      const start = 150 + i * 50;
+      t = start;
+      game._frame(1 / 60);
+      tracer.record(start, 10, { frameRateHz: 60 });
+    }
+    const snap = tracer.snapshot();
+    assert.equal(snap.glPeak.tris, 40000000);
+    assert.equal(snap.glPeak.atScreen, 'title');
+    assert.equal(snap.glPeak.atStage, 'mincemeat');
+    assert.equal(snap.glPeak.atFrameId, 1);
+    assert.equal(snap.glPeakInWindow.tris, 40000000); // still in 240-frame window
+    assert.equal(snap.gpuSampleEvery, 7);
+    assert.equal(snap.pacing.gapMinusWorkP50, 40);
+    assert.equal(snap.pacing.ticksP50, 2);
+    assert.equal(snap.pacing.ticksMax, 2);
+
+    const sc = snap.scene;
+    assert.deepEqual(sc.chars.far, { n: 1, tris: 300 }, 'chars[tier] shape preserved');
+    assert.deepEqual(sc.charsSkinned.far, { n: 1, tris: 300 });
+    assert.deepEqual(sc.physicalClearcoat, { n: 1, tris: 300 });
+    assert.deepEqual(sc.noCull, { n: 1, tris: 200 });
+    assert.deepEqual(sc.shadowDynamic, { n: 1, tris: 300 });
+    assert.deepEqual(sc.shadowStatic, { n: 1, tris: 100 });
+    assert.equal(sc.shadowDynamic.n + sc.shadowStatic.n, sc.shadowCasterCandidates);
+    assert.equal(sc.shadowDynamic.tris + sc.shadowStatic.tris, sc.shadowCandidateTris);
+  } finally {
+    tracer.dispose();
+  }
+});

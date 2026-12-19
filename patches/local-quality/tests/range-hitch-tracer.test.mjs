@@ -959,3 +959,36 @@ test('Pass-rotate retains top-level cadence and keeps pass/paint results out of 
     tracer.dispose();
   }
 });
+
+test('Wave 3: rebind cost is attributed to workTiming.rebindMs instead of causing false instrumentation timing mismatch', () => {
+  let clock = 100;
+  const game = {
+    match: { update() {} },
+    _frame() { clock += 10; },
+  };
+  let rebindSimulated = false;
+  const env = {
+    __G: {
+      get level() {
+        // Simulate a 15ms stall during rebind() on the first frame
+        if (!rebindSimulated) { rebindSimulated = true; clock += 15; }
+        return null;
+      },
+    },
+  };
+  const tracer = installHitchTracer(game, { env, now: () => clock });
+  try {
+    const stamp = clock; // 100
+    game._frame(1 / 60); // rebind takes 15ms (100->115), body takes 10ms (115->125)
+    tracer.record(stamp, clock - stamp, { frameRateHz: 60 }); // reported = 25ms
+    const row = tracer.snapshot().latest;
+    assert.equal(row.workTiming.consistent, true, 'rebind time accounted for; no false timing mismatch');
+    assert.equal(row.workTiming.wrapperStartOffsetMs, 0);
+    assert.equal(row.workTiming.rebindMs, 15);
+    assert.equal(row.workTiming.wrapperMeasuredMs, 10);
+    assert.equal(row.workTiming.frameOwnerReportedMs, 25);
+    assert.notEqual(row.cause, 'instrumentation timing mismatch');
+  } finally {
+    tracer.dispose();
+  }
+});

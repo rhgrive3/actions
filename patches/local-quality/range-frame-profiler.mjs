@@ -9,7 +9,7 @@ const TRIVIAL_ONCE_CALLS = new Set(['simulation','projectiles','paint','environm
 const nonEmptyObj = obj => obj && Object.keys(obj).length ? obj : undefined;
 const compactFrame = row => {
   const calls = Object.fromEntries(Object.entries(row.methodCalls || {}).filter(([key,v])=>v && !row.scopeAliases?.[key] && !(v === 1 && TRIVIAL_ONCE_CALLS.has(key))));
-  const stages = Object.fromEntries(Object.entries(row.stages || {}).filter(([,v])=>Number.isFinite(v) && v > 0).sort((a,b)=>b[1]-a[1]).slice(0,8));
+  const stages = Object.fromEntries(Object.entries(row.stages || {}).filter(([key,v])=>!row.scopeAliases?.[key] && Number.isFinite(v) && v > 0).sort((a,b)=>b[1]-a[1]).slice(0,8));
   const scopes = row.topNativeScopes?.length ? row.topNativeScopes.slice(0,5) : undefined;
   const callers = nonEmptyObj(row.sourceCallers);
   const events = row.events?.length ? row.events : undefined;
@@ -28,15 +28,65 @@ const compactFrame = row => {
     ticks:row.fixedClock ? {n:row.fixedClock.ticks,queued:row.fixedClock.queuedAfterSeconds} : undefined,
   };
 };
-const compactTrial = trial => trial ? ({
-  status:trial.status, frames:trial.frames, fps:trial.observedFPS,
-  gap:trial.frameGapMs, work:trial.gameFrameWorkMs,
-  draw:trial.drawCalls, tris:trial.triangles,
-  meta:trial.meta,
-  gpuScene:trial.gpuSceneCommandsMs, gpuPaint:trial.gpuPaintCommandsMs,
-  owners:topEntries(trial.ownerMeanMs),
-  calls:topEntries(trial.callsPerFrame),
+const RES_DELTA_KEYS = ['geometries','textures','programs','liveProjectiles','paintGrowthRecords'];
+const resourceDelta = (start, end) => {
+  if (!start || !end) return undefined;
+  const out = {};
+  for (const k of RES_DELTA_KEYS) {
+    if (Number.isFinite(start[k]) && Number.isFinite(end[k])) {
+      const d = end[k] - start[k];
+      if (d !== 0) out[k] = d;
+    }
+  }
+  return nonEmptyObj(out);
+};
+const compactByMat = (byMat, limit = 16) => {
+  if (!byMat) return undefined;
+  const entries = Object.entries(byMat);
+  if (entries.length <= limit) return byMat;
+  const kept = entries.slice(0, limit);
+  let restN = 0, restTris = 0;
+  for (let i = limit; i < entries.length; i++) {
+    restN += entries[i][1]?.n || 0;
+    restTris += entries[i][1]?.tris || 0;
+  }
+  return Object.fromEntries([...kept, ['_other', { n: restN, mats: entries.length - limit, tris: restTris }]]);
+};
+const compactOwnerDelta = obj => nonEmptyObj(Object.fromEntries(
+  Object.entries(obj || {})
+    .filter(([,n]) => Number.isFinite(n) && Math.abs(n) >= 0.05)
+    .sort((a,b) => Math.abs(b[1]) - Math.abs(a[1]))
+    .slice(0, 12)));
+const compactDelta = delta => delta ? ({
+  ...delta,
+  ownerExtraMeanMs: compactOwnerDelta(delta.ownerExtraMeanMs),
+  ...(delta.callsDelta ? { callsDelta: nonEmptyObj(topEntries(delta.callsDelta, 10)) } : {}),
 }) : null;
+const compactTrial = trial => {
+  if (!trial) return null;
+  const sr = trial.scaleRange;
+  const resDelta = resourceDelta(trial.resourcesAtStart, trial.resourcesAtEnd);
+  return {
+    status:trial.status, frames:trial.frames, fps:trial.observedFPS,
+    ...(trial.medianFPS != null ? { medianFps: trial.medianFPS } : {}),
+    gap:trial.frameGapMs, work:trial.gameFrameWorkMs,
+    draw:trial.drawCalls, tris:trial.triangles,
+    meta:trial.meta,
+    ...(sr && (sr[0] !== sr[1] || sr[0] !== 1) ? { scaleRange: sr } : {}),
+    ...(trial.jsHeapMiB ? { heapMiB: trial.jsHeapMiB } : {}),
+    ...(resDelta ? { resDelta } : {}),
+    gpuScene:trial.gpuSceneCommandsMs, gpuPaint:trial.gpuPaintCommandsMs,
+    ...(trial.gpuSceneSamples != null || trial.gpuPaintSamples != null
+      ? { gpuSamples: { scene: trial.gpuSceneSamples ?? 0, paint: trial.gpuPaintSamples ?? 0 } } : {}),
+    ...(trial.ticks ? { ticks: trial.ticks } : {}),
+    ...(trial.bvhQueries ? { bvhQueries: trial.bvhQueries } : {}),
+    ...(trial.bvhTris ? { bvhTris: trial.bvhTris } : {}),
+    ...(trial.gapMinusWorkMs ? { gapMinusWorkMs: trial.gapMinusWorkMs } : {}),
+    owners:topEntries(trial.ownerMeanMs),
+    ...(nonEmptyObj(topEntries(trial.ownerP95Ms, 8)) ? { ownersP95: topEntries(trial.ownerP95Ms, 8) } : {}),
+    calls:topEntries(trial.callsPerFrame),
+  };
+};
 
 // Share/export format: retain diagnostic evidence, remove repeated aliases,
 // empty counters, verbose prose and the duplicate full per-frame capture.
@@ -51,7 +101,10 @@ export function buildCompactProfilerReport(raw, shooterAB = null) {
   const gStats = src?.gpuStats, timerStats = gStats?.shared ?? gStats?.scene;
   const gpu = src ? {
     scene:src.gpu, paint:src.gpuPaint, samples:src.gpuSamples,
-    paintSamples:src.gpuPaintSamples, p95:src.gpuP95Ms,
+    paintSamples:src.gpuPaintSamples,
+    ...(src.gpuSampleEvery != null ? { sampleEvery: src.gpuSampleEvery } : {}),
+    ...(src.gpuP50Ms !== undefined ? { p50: src.gpuP50Ms } : {}),
+    p95:src.gpuP95Ms,
     max:src.gpuMaxMs, latest:src.latestGPUCommandsMs,
     latestPaint:src.latestGPUPaintMs,
     ...(src.gpuMode ? { mode: src.gpuMode } : {}),
@@ -71,6 +124,8 @@ export function buildCompactProfilerReport(raw, shooterAB = null) {
   const totalHitches = frameSrc?.hitchCount ?? hitches.length;
   const hitchesShown = chosen.length;
   const hitchesOmitted = Math.max(0, totalHitches - hitchesShown);
+  const latest = raw?.latest || raw?.trace?.latest;
+  const latestInHitches = latest != null && chosen.some(r => r.id === latest.id);
   const frameStats = frameSrc ? {
     captured:frameSrc.capturedFrames,
     hitches:frameSrc.hitchCount,
@@ -78,26 +133,28 @@ export function buildCompactProfilerReport(raw, shooterAB = null) {
     hitchesInWindow:totalHitches,
     hitchesShown,
     hitchesOmitted,
+    ...(latestInHitches ? { latestInHitches: true } : {}),
     ...(frameSrc.eventFrameCount != null ? { eventFrames: frameSrc.eventFrameCount } : {}),
     longTasks:frameSrc.longTaskObserver === 'unsupported' ? null : frameSrc.longTaskCount,
     observer:frameSrc.longTaskObserver,
   } : undefined;
-  const latest = raw?.latest || raw?.trace?.latest;
   const ab = shooterAB || raw?.shooterAB;
   const pacing = raw?.pacing || raw?.trace?.pacing || undefined;
   const glPeak = raw?.glPeak || raw?.trace?.glPeak || undefined;
-  const scene = raw?.scene || raw?.trace?.scene || undefined;
+  const glPeakInWindow = raw?.glPeakInWindow || raw?.trace?.glPeakInWindow || undefined;
+  const rawScene = raw?.scene || raw?.trace?.scene || undefined;
+  const scene = rawScene ? (rawScene.byMat ? { ...rawScene, byMat: compactByMat(rawScene.byMat) } : rawScene) : undefined;
   const timeline = raw?.timeline || raw?.trace?.timeline || undefined;
   const out = {
     v:1, schema:"inkwave-v1",
-    gpu, pacing, glPeak, scene, frames:frameStats,
+    gpu, pacing, glPeak, ...(glPeakInWindow ? { glPeakInWindow } : {}), scene, frames:frameStats,
     latest:latest ? compactFrame(latest) : undefined,
     hitches:chosen.map(compactFrame),
     timeline:timeline?.length ? timeline.slice(-24) : undefined,
     ab:ab ? (ab.status === 'unavailable' ? { status: ab.status } : {
       status:ab.status,
       idle:compactTrial(ab.idle), fire:compactTrial(ab.fire),
-      delta:ab.status === 'compared' ? ab.delta : null,
+      delta:ab.status === 'compared' ? compactDelta(ab.delta) : null,
       resolution:ab.resolutionSweep ? {
         status:ab.resolutionSweep.status,
         completed:ab.resolutionSweep.completed,
@@ -198,6 +255,8 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
     },
     reset() { dc=cc=nc=0; prev=0; skipped=0; lastText=0; tracer?.reset(); },
     snapshot,
+    getGpuMode() { return tracer?.gpuMode ?? null; },
+    setGpuMode(mode) { return tracer?.setGpuMode?.(mode) ?? false; },
     beginTrial(kind) { return ab?.start(kind) || false; },
     comparison() { return ab?.comparison() || {status:'unavailable'}; },
     report() {
