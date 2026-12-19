@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fixture } from './source-fixture.mjs';
 import { selectRankedRoute, resetRankedRouteState } from '../runtime/ranked/nav-routes.mjs';
 
 // Builds a deterministic 3-corridor diamond NavGraph (center x=0, left x=+10, right x=-10)
@@ -566,4 +567,64 @@ test('ext10-4869779102: finite low floor beside the center spine is not water ri
   const seaOk = selectRankedRoute(seaBrain, target, { pos: [0, 0, 40], action: 'paint' }, { mode: 'zones', time: 200 }, {}, seaG);
   assert.equal(seaOk, true);
   assert.equal(seaBrain._rankedAltRoute, true, 'floorless sea beside the spine must still divert the route');
+});
+
+test('native Ranked planning reuses admitted stock-shooter paths without weakening restricted edges', async () => {
+  const f = await fixture({ productionComposition: true, fullRuntime: true, extraExports: `
+    export { NavGraph } from './inkwave-public/src/game/nav.js';
+    export { selectRankedRoute as composedSelect } from './patches/splatoon3/runtime/ranked/nav-routes.mjs';
+  ` });
+  const level = { native: true, manifest: { sourceNavigation: { wallApproach: true } } };
+  const nav = new f.NavGraph(level, null, { deferBuild: true });
+  const edge = { to: 1, cost: 2, type: 'jump', climb: { kind: 'gap-jump' } };
+  nav.nodes = [
+    { id: 0, x: 0, y: 0, z: 0, zone: -1, nb: [edge, { to: 2, cost: 2, type: 'walk' }] },
+    { id: 1, x: 2, y: 0, z: 0, zone: -1, nb: [] },
+    { id: 2, x: 1, y: 0, z: 1, zone: -1, nb: [{ to: 1, cost: 2, type: 'walk' }] },
+  ];
+  nav.nearest = pos => pos.x === 0 ? 0 : 1;
+  const G = { nav, level, time: 2 };
+  const target = { x: 2, y: 0, z: 0 }, goal = { action: 'defend' }, engine = { mode: 'zones' };
+  for (const [weaponId, abilityPoints, expected, searches] of [
+    ['shooter', {}, [0, 1], 1],
+    ['shooter', { runSpeed: 0 }, [0, 1], 1],
+    ['shooter', { runSpeed: 1 }, [0, 2, 1], 2],
+    ['dualies', {}, [0, 2, 1], 2],
+  ]) {
+    const a = { pos: { x: 0, y: 0, z: 0 }, team: 0, weaponId, s3: { abilityPoints } };
+    const startStamp = nav._stamp || 0;
+    nav.withPathMemo(() => {
+      for (let i = 0; i < 2; i++) {
+        const brain = { a, t: 2 };
+        assert.equal(f.composedSelect(brain, target, goal, engine, {}, G), true);
+        assert.deepEqual([...brain.path], expected);
+      }
+    });
+    assert.equal(nav._stamp - startStamp, searches, 'real NavGraph A* count');
+  }
+  // A held native jump must still be discarded if the actor changes to a
+  // loadout whose movement was not certified for that pre-baked edge.
+  const brain = { a: { pos: { x: 0, y: 0, z: 0 }, team: 0, weaponId: 'shooter' }, t: 2 };
+  assert.equal(f.composedSelect(brain, target, goal, engine, {}, G), true);
+  brain.a.weaponId = 'dualies';
+  brain.t += 1 / 60;
+  assert.equal(f.composedSelect(brain, target, goal, engine, {}, G), true);
+  assert.deepEqual([...brain.path], [0, 2, 1]);
+  // An expired route never wins hysteresis and must not touch its old edges.
+  let staleReads = 0;
+  nav.nodes.push({ id: 3, get nb() { staleReads++; return [{ to: 4 }]; } }, { id: 4, nb: [] });
+  brain.path = [3, 4];
+  brain.pi = 1;
+  brain.t = brain._rankedRouteHoldUntil + 1;
+  assert.equal(f.composedSelect(brain, target, goal, engine, {}, G), true);
+  assert.deepEqual([...brain.path], [0, 2, 1]);
+  assert.equal(staleReads, 0, 'the expired route was not scanned');
+  // An eligible loadout still may not hold a stale route disconnected from
+  // this navigation graph (for example, a stale path after graph replacement).
+  brain.a.weaponId = 'shooter';
+  brain.path = brain._rankedPathRef = [0, 3];
+  brain.pi = 1;
+  brain.t += 1 / 60;
+  assert.equal(f.composedSelect(brain, target, goal, engine, {}, G), true);
+  assert.deepEqual([...brain.path], [0, 1]);
 });

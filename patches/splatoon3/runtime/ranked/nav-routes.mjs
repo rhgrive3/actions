@@ -4,8 +4,9 @@
 // short-distance & urgency short-circuiting, legal-only multi-factor scoring,
 // global per-tick A* budget compliance, and route-switching hysteresis.
 
-function nativeApproachEdgeAllowed(actor, edge) {
-  if (edge.climb?.kind !== 'approach' && edge.climb?.kind !== 'gap-jump') return true;
+const ordinaryNativeEdge = edge => edge.climb?.kind !== 'approach' && edge.climb?.kind !== 'gap-jump';
+
+function canTraverseNativeApproach(actor) {
   if (actor?.weaponId !== 'shooter') return false;
   const points = actor.s3?.abilityPoints;
   if (!points) return true;
@@ -743,10 +744,11 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
   }
 
   const nativeApproach = Boolean(G.level?.native && G.level?.manifest?.sourceNavigation?.wallApproach);
-  const acceptEdge = nativeApproach ? edge => nativeApproachEdgeAllowed(actor, edge) : null;
+  // The certified loadout can use every graph edge. Passing an always-true
+  // callback both walks it per edge and opts out of NavGraph's path memo.
+  const acceptEdge = nativeApproach && !canTraverseNativeApproach(actor) ? ordinaryNativeEdge : null;
   const routeMaxIter = nav.defaultMaxIter || G.level?.manifest?.sourceNavigation?.pathMaxIter || undefined;
   const findPath = (from, to, limit = routeMaxIter) => nav.path(from, to, actor.team, limit, acceptEdge);
-  const heldPathAllowed = !acceptEdge || !Array.isArray(brain.path) || brain.path.slice(Math.max(0,(brain.pi || 0)-1)).every((id,i,ids) => i === 0 || nav.nodes[ids[i-1]]?.nb?.some(e => e.to === id && acceptEdge(e)));
   const targetPt = readPoint(target, { x: 0, y: 0, z: 0 }) || readPoint(goal?.pos, { x: 0, y: 0, z: 0 });
   if (!targetPt) return false;
 
@@ -770,12 +772,22 @@ export function selectRankedRoute(brain, target, goal, engine, frame, G, opts = 
 
   const holdMoveLimit = routeActionKey === 'collect' ? 0.25 : (routeActionKey === 'pass' ? 0.8 : HOLD_GOAL_MOVE_LIMIT);
   const holdNoProgLimit = (routeActionKey === 'collect' || routeActionKey === 'pass') ? 0.35 : 0.6;
-  if (heldPathAllowed && isHolding && brain._rankedRouteAction === routeActionKey && urgency < URGENCY_CUTOFF
+  if (isHolding && brain._rankedRouteAction === routeActionKey && urgency < URGENCY_CUTOFF
     && goalMoved < holdMoveLimit && goalMovedY <= 0.6
     && Array.isArray(brain.path) && brain.path.length >= 2
     && (!brain._rankedPathRef || brain.path === brain._rankedPathRef)
     && brain.pi < brain.path.length && finite(brain.noProg, 0) < holdNoProgLimit) {
-    return true;
+    // Inspect old edges only when all other hold conditions pass.
+    let heldPathAllowed = true;
+    if (nativeApproach) {
+      for (let i = Math.max(1, Math.trunc(brain.pi || 0)); i < brain.path.length; i++) {
+        if (!nav.nodes[brain.path[i - 1]]?.nb?.some(e => e.to === brain.path[i] && (!acceptEdge || acceptEdge(e)))) {
+          heldPathAllowed = false;
+          break;
+        }
+      }
+    }
+    if (heldPathAllowed) return true;
   }
 
   const startId = nav.nearest(actor.pos, 1.2);

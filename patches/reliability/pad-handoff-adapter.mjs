@@ -32,7 +32,7 @@ export function adaptPadHandoff(rel, code) {
       });
     }
     if (!pad) { this._padTakeoverBlocked.clear(); this._padTakeoverAxes = false; }
-    if (this._padTakeoverAxes && pad.axes.every((v, i) => i >= 4 || Math.abs(v || 0) <= 0.14)) this._padTakeoverAxes = false;
+    if (this._padTakeoverAxes && platformPadSticksNeutral(pad.axes)) this._padTakeoverAxes = false;
     this.pad = pad;`, 'pad direct handoff');
     code = replaceOnce(code, '      const was = this.padPrev[i] || false;',
       '      if (!b.pressed) this._padTakeoverBlocked.delete(i);\n      const was = this._padTakeoverBlocked.has(i) || this.padPrev[i] || false;', 'pad takeover release');
@@ -41,6 +41,7 @@ export function adaptPadHandoff(rel, code) {
     code = replaceOnce(code, '  padValue(i) { ', '  padValue(i) { if (this._padTakeoverBlocked.has(i)) return 0; ', 'pad takeover values');
     code = replaceOnce(code, '  padAxis(i) {', '  padAxis(i) {\n    if (this._padTakeoverAxes) return 0;', 'pad takeover axes');
     code = replaceOnce(code, '    out.x = 0; out.y = 0; out.mag = 0;', '    out.x = 0; out.y = 0; out.mag = 0;\n    if (this._padTakeoverAxes) return out;', 'pad takeover sticks');
+    code = "import { platformPadSticksNeutral } from '../../patches/local-quality/platform-input.mjs';\n" + code;
   } else if (rel === 'src/game/player.js') {
     code = replaceOnce(code, '    const it = a.intent;', `    const it = a.intent;
     if (this._padInputEpoch !== (inp._padEpoch || 0)) {

@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { boot, pad, STEP } from './pause-fixture.mjs';
-import { installInputPlatform } from '../../local-quality/platform-input.mjs';
+import { installInputPlatform, resetPlatformInput } from '../../local-quality/platform-input.mjs';
 const device = (index, buttons = [], mapping = 'standard', id = 'pad' + index) => Object.assign(pad(buttons)[0], { index, id, mapping });
 
 for (const mapping of ['standard', '']) test(`direct ${mapping || 'raw'} handoff blocks held actions until a fresh press`, async () => {
@@ -106,3 +109,46 @@ for (const hz of [30, 60, 120]) test(`${hz}Hz takeover cannot spend a ready spec
   b.buttons[11] = { pressed: true, value: 1 }; h.input.pollPad(); h.frame(STEP);
   assert.notEqual(h.actor.specialActive, null); assert.equal(h.actor.specialReady(), false);
 });
+
+const composedStickInput = (rel, src) => {
+  if (!['src/core/input.js', 'src/game/player.js'].includes(rel)) return src;
+  const raw = process.env.INKWAVE_UPSTREAM_SOURCE
+    ? resolve(process.env.INKWAVE_UPSTREAM_SOURCE, rel)
+    : new URL('../../../inkwave-public/' + rel, import.meta.url);
+  return adaptBuildSource(rel, readFileSync(raw, 'utf8'));
+};
+for (const mode of ['handoff','resume']) for (const mapping of ['standard',''])
+  test(`composed ${mode}/${mapping || 'raw'}: four radial holds require neutral before fresh motion`, async () => {
+    const h = await boot(true,{transform:composedStickInput});
+    const poll = () => { h.input.pollPad(); h.controller.update(STEP); h.input.endFrame(); };
+    let id = 0;
+    for (const axes of [[.11,.11,.09,.09],[0,0,.12,0],[.1,.1,0,0],[.7,-.5,.7,.55]]) {
+      resetPlatformInput(h.input,h.controller);
+      const old = device(id++,[],mapping), next = device(id++,[],mapping);
+      h.setPads([old]);poll();old.buttons[0]={pressed:true,value:1};poll();
+      assert.equal(h.input.lastDevice,'pad');h.rig.yaw=h.rig.pitch=0;
+      const active = mode === 'handoff' ? next : old;
+      active.axes=[...axes,-1];
+      if (mode==='handoff') h.setPads([next]); else resetPlatformInput(h.input,h.controller);
+      active.buttons[0]={pressed:true,value:1};
+      for (const i of [6,7]) active.buttons[i]={pressed:false,value:.4};
+      let maxMove=0, maxTrigger=0, jumpTicks=0;
+      for(let i=0;i<120;i++){
+        poll();maxMove=Math.max(maxMove,h.actor.intent.move.length());
+        maxTrigger=Math.max(maxTrigger,h.input.padValue(6),h.input.padValue(7));
+        jumpTicks+=Number(h.actor.intent.jump);
+      }
+      assert.deepEqual([maxMove,h.rig.yaw,h.rig.pitch,maxTrigger,jumpTicks],[0,0,0,0,0]);
+      active.axes=[.14,0,.11,0,-1];poll();
+      const gate=mode==='handoff'?'_padTakeoverAxes':'_platformPadAxes';
+      assert.equal(h.input[gate],false,'unused fifth axis does not prevent neutral');
+      assert.equal(h.input.padValue(6),0);assert.equal(h.input.padValue(7),0);
+      active.buttons[0]={pressed:false,value:0};
+      for(const i of [6,7]) active.buttons[i]={pressed:false,value:.3};
+      poll();active.axes=[...axes,-1];active.buttons[0]={pressed:true,value:1};
+      for(const i of [6,7]) active.buttons[i]={pressed:false,value:.31};
+      h.input.pollPad();h.controller.update(STEP);
+      assert.ok(h.actor.intent.move.length() || h.rig.yaw || h.rig.pitch,'a real fresh motion was not swallowed');
+      assert.deepEqual([h.input.padValue(6),h.input.padValue(7),h.input.padPressed.has(0),h.input.padPressed.has(7)],[.31,.31,true,true]);
+    }
+  });

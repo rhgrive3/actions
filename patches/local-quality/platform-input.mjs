@@ -1,6 +1,12 @@
 // Only boundary resets and held-pad suppression. No action buffering changes.
 import { getPlatformLifecycle } from './platform-lifecycle.mjs';
 const INSTALLED = Symbol.for('inkwave.platform.input.v1');
+// Match PlayerController's radial deadzones for movement and aim. Extra
+// axes on non-standard controllers do not contribute to those two sticks.
+export function platformPadSticksNeutral(axes) {
+  return Math.hypot(axes?.[0] || 0, axes?.[1] || 0) <= .14 &&
+    Math.hypot(axes?.[2] || 0, axes?.[3] || 0) <= .11;
+}
 export function resetPlatformInput(input, controller) {
   if (!input) return;
   input.keys?.clear(); input.pressed?.clear(); input.padPressed?.clear(); input.padMenuPressed?.clear();
@@ -108,7 +114,7 @@ export function installInputPlatform(Input, env = globalThis) {
     if (heldTriggers) for (const i of heldTriggers) {
       if (!(this.pad?.buttons?.[i]?.value > 0.3)) this._platformPadHeldTriggers.delete(i);
     }
-    if (this._platformPadAxes && (!this.pad || this.pad.axes.every((value, i) => i >= 4 || Math.abs(value || 0) <= .14))) this._platformPadAxes = false;
+    if (this._platformPadAxes && (!this.pad || platformPadSticksNeutral(this.pad.axes))) this._platformPadAxes = false;
     return result;
   };
   P.padButton = function (i) {
