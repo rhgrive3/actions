@@ -602,7 +602,10 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
           const matName = prim.material !== undefined ? (materialNames[prim.material] || 'Default') : 'Default';
           const objName = normalizeCaterrrObjectName(topName, mesh.primitives.length > 1 ? `${stripBlenderSuffix(nodeName)}_p${pi}` : nodeName);
           const semanticName = stripBlenderSuffix(gltf.materials?.[prim.material]?.name || matName);
-          const cls = runtimeClassify(objName, semanticName, stageMeta.sourceSemantics, compiledSemantics);
+          // Wahoo's central floor and both bridge sections are placed as lifts.
+          // Use their frozen pose for the trial. Keep names and material exclusions.
+          const deck = stageMeta.id === 'wahoo' && /^Lft_Carousel(?:CircleFloorMove|BridgeMove[AB])_\d+__/.test(objName);
+          const cls = runtimeClassify(deck ? 'FldObj_' + objName : objName, semanticName, stageMeta.sourceSemantics, compiledSemantics);
           if (/NoPaint/i.test(objName + ' ' + semanticName)) cls.paintable = false;
           const keep = !doCompact || cls.active;
           primJobs.push({prim, worldMat, nmat, vc, ic, matName, objName, cls, keep});

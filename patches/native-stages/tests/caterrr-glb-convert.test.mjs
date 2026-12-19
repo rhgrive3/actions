@@ -464,3 +464,27 @@ test('long arena floors retain paint and support without admitting unrelated hor
     assert.throws(() => auditTrial(tmp, pin, [[0,25,0]]), /Missing paintable support/);
   }
 });
+
+test('Wahoo static deck and bridges support players without turning lift decor into floors', () => {
+  for (const [id, actor, material, collidable, paintable] of [
+    ['wahoo', 'CircleFloorMove', 'GroundRotationPlate', true, true],
+    ['wahoo', 'BridgeMoveA', 'PassageFramePlate', true, true],
+    ['wahoo', 'BridgeMoveB', 'EdgePartsSet_np', true, false],
+    ['wahoo', 'BridgeMoveA', 'GraffitiPaintedSet', false, false],
+    ['wahoo', 'SignboardA', 'SignboardBody', false, false],
+    ['airport', 'CircleFloorMove', 'GroundRotationPlate', false, false],
+  ]) {
+    const root = 'Lft_Carousel' + actor + '_123';
+    const glb = buildSyntheticGLB(g => {
+      g.nodes[0].name = root + '.001';
+      g.nodes[1].name = 'deck__' + material;
+      g.materials.push({...g.materials[0], name:material + '.001'});
+      g.meshes.push({primitives:[{...g.meshes[0].primitives[0], material:1}]});
+      g.nodes[1].mesh = 1;
+    });
+    const [o] = convertCaterrrGLB(glb, {id}).data.manifest.objects;
+    assert.equal(o.name, root + '__deck__' + material);
+    assert.equal(o.collidable, collidable);
+    assert.equal(o.paintable, paintable);
+  }
+});
