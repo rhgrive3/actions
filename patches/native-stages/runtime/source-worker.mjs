@@ -71,7 +71,12 @@ self.onmessage=async({data:{id,runtimeSha256,constrainedClient=false,verifiedInv
     [obj,{mtl,files}]=await Promise.all([
      sourceBytes(id,sourceURL(stage,stage.internal+'.obj'),objectPin,abort?.signal,constrained?undefined:p=>self.postMessage({progress:'download',id,...p})),
      (verifiedInventory?.id===id&&verifiedInventory.runtimeSha256===runtimeSha256&&verifiedInventory.recipe===SOURCE_RECIPE&&verifiedInventory.tree===stage.tree&&verifiedInventory.inventory?.sha===stage.tree&&verifiedInventory.inventory.truncated===false&&Array.isArray(verifiedInventory.inventory.tree)
-      ?Promise.resolve(verifiedInventory.inventory):sourceTree(id,stage.tree,abort?.signal).then(tree=>{self.postMessage({sourceInventory:{id,runtimeSha256,recipe:SOURCE_RECIPE,tree:stage.tree,inventory:tree}});return tree;})).then(async tree=>{
+      ?Promise.resolve(verifiedInventory.inventory):sourceTree(id,stage.tree,abort?.signal).then(tree=>{
+       // Constrained loaders never retain this metadata; keep the real tree
+       // in this worker instead of structured-cloning an unused main-thread copy.
+       if(!constrained)self.postMessage({sourceInventory:{id,runtimeSha256,recipe:SOURCE_RECIPE,tree:stage.tree,inventory:tree}});
+       return tree;
+      })).then(async tree=>{
       const files={};for(const f of tree.tree)if(f.type==='blob'){
        if(typeof f.path!=='string'||f.path.startsWith('/')||f.path.includes('\\')||f.path.includes('\0')||f.path.split('/').some(p=>p==='..'||p==='.'||p===''))throw Error('Unsafe source path');
        if(!Number.isSafeInteger(f.size)||f.size<0||typeof f.sha!=='string'||!/^[a-f0-9]{40}$/.test(f.sha))throw Error('Invalid source file metadata');

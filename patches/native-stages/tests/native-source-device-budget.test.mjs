@@ -15,8 +15,12 @@ if (!vm.SourceTextModule) {
     for(const [key,value] of Object.entries(values))this.setExport(key,value);
   },{context});
 
-  async function workerCase({constrainedClient,ua='Macintosh',maxTouchPoints,memory=undefined}){
-    let derivedReads=0,derivedWrites=0,conversions=0;
+  async function workerCase({constrainedClient,ua='Macintosh',maxTouchPoints,memory=undefined,reuseInventory=false}){
+    let derivedReads=0,derivedWrites=0,conversions=0,inventoryReads=0;
+    const stageTree='f'.repeat(40),inventory={sha:stageTree,truncated:false,tree:[
+      {type:'blob',path:'Vss_Test.mtl',size:4,sha:'a'.repeat(40)},
+    ]};
+    const verifiedInventory={id:'stage',runtimeSha256:'checksum',recipe:'v4',tree:stageTree,inventory};
     const messages=[];
     const context=vm.createContext({
       console,TextDecoder,performance:{now:()=>100},
@@ -29,15 +33,18 @@ if (!vm.SourceTextModule) {
     const data=()=>Object.assign(Object.fromEntries(arrays.map(name=>[name,new Float32Array(2)])),{manifest:{id:'stage'}});
     const links={
       './source-catalog.mjs':moduleFrom(context,{
-        sourceObjectBytes:()=>undefined,SOURCE_RECIPE:'v4',SOURCE_STAGES:[{id:'stage',internal:'Vss_Test',sourceSha256:'fixture'}],
+        sourceObjectBytes:()=>undefined,SOURCE_RECIPE:'v4',SOURCE_STAGES:[{id:'stage',internal:'Vss_Test',sourceSha256:'fixture',tree:stageTree}],
         sourceURL(_stage,file){return file;}
       }),
       './source-convert.mjs':moduleFrom(context,{
         convertSource(){conversions++;return data();}
       }),
       './source-cache.mjs':moduleFrom(context,{
-        async sourceBytes(){return new Uint8Array([118,32,48,10]);},
-        async sourceTree(){return {tree:[{type:'blob',path:'Vss_Test.mtl',size:4,sha:'a'.repeat(40)}]};},
+        async sourceBytes(_id,url,pin){
+          if(url==='Vss_Test.mtl')assert.equal(pin.gitSha1,inventory.tree[0].sha,'the worker still uses the authenticated material inventory');
+          return new Uint8Array([118,32,48,10]);
+        },
+        async sourceTree(){inventoryReads++;return inventory;},
         async readDerived(){derivedReads++;return null;},
         async beginDerivedWrite(){derivedWrites++;return null;}
       })
@@ -46,27 +53,34 @@ if (!vm.SourceTextModule) {
     const worker=new vm.SourceTextModule(source,{context});
     await worker.link(spec=>{assert(links[spec],spec);return links[spec];});
     await worker.evaluate();
-    await context.self.onmessage({data:{id:'stage',runtimeSha256:'checksum',constrainedClient}});
+    await context.self.onmessage({data:{id:'stage',runtimeSha256:'checksum',constrainedClient,verifiedInventory:reuseInventory?verifiedInventory:undefined}});
     assert.equal(messages.at(-1)?.value?.result?.manifest?.id,'stage');
     assert.equal(messages.at(-1)?.transfers?.length,arrays.length);
-    return {derivedReads,derivedWrites,conversions};
+    const inventoryPosts=messages.filter(message=>message.value.sourceInventory);
+    for(const {value} of inventoryPosts)assert.deepEqual(JSON.parse(JSON.stringify(value.sourceInventory)),verifiedInventory);
+    assert(messages.some(x=>x.value.progress==='download'&&x.value.total===4),'keep final load progress');
+    return {derivedReads,derivedWrites,conversions,inventoryReads,inventoryPosts:inventoryPosts.length};
   }
 
   test('iPadOS Macintosh Worker skips large IndexedDB clones when main thread identifies touch',async()=>{
     const seen=await workerCase({constrainedClient:true,ua:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15'});
-    assert.deepEqual(seen,{derivedReads:0,derivedWrites:0,conversions:1});
+    assert.deepEqual(seen,{derivedReads:0,derivedWrites:0,conversions:1,inventoryReads:1,inventoryPosts:0});
   });
   test('WorkerNavigator without touch signal still recognizes iPadOS maxTouchPoints when exposed',async()=>{
     const seen=await workerCase({constrainedClient:false,ua:'Macintosh',maxTouchPoints:5});
-    assert.deepEqual(seen,{derivedReads:0,derivedWrites:0,conversions:1});
+    assert.deepEqual(seen,{derivedReads:0,derivedWrites:0,conversions:1,inventoryReads:1,inventoryPosts:0});
   });
   test('desktop with enough RAM retains derived cache read/write',async()=>{
     const seen=await workerCase({constrainedClient:false,ua:'Macintosh',maxTouchPoints:0,memory:16});
-    assert.deepEqual(seen,{derivedReads:1,derivedWrites:1,conversions:1});
+    assert.deepEqual(seen,{derivedReads:1,derivedWrites:1,conversions:1,inventoryReads:1,inventoryPosts:1});
+  });
+  test('desktop reuses verified inventory without reading or reposting it',async()=>{
+    const seen=await workerCase({constrainedClient:false,ua:'Macintosh',memory:16,reuseInventory:true});
+    assert.deepEqual(seen,{derivedReads:1,derivedWrites:1,conversions:1,inventoryReads:0,inventoryPosts:0});
   });
   test('low-memory desktop and Android continue skipping derived clones',async()=>{
     for(const options of [{constrainedClient:false,ua:'Macintosh',memory:2},{constrainedClient:false,ua:'Android',memory:8}])
-      assert.deepEqual(await workerCase(options),{derivedReads:0,derivedWrites:0,conversions:1});
+      assert.deepEqual(await workerCase(options),{derivedReads:0,derivedWrites:0,conversions:1,inventoryReads:1,inventoryPosts:0});
   });
   test('loader forwards touch constraint through the Worker message',async()=>{
     let posted,terminated=0;

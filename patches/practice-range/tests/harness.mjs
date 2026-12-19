@@ -38,6 +38,7 @@ export async function rangeRealm({productionComposition=false} = {}) {
   const entry = new vm.SourceTextModule(`
     export { install } from './patches/splatoon3/runtime/install.mjs';
     export { RangeSession, REINFLATE_TIME, COMBO_GAP } from './patches/practice-range/runtime/session.mjs';
+    export { SparringBots, SPARRING_RESPAWN } from './patches/practice-range/runtime/sparring.mjs';
     export { TargetDummyCharacter } from './patches/practice-range/runtime/dummy.mjs';
     export * as ZONES from './patches/practice-range/stage/zones.mjs';
     export { LAYOUT } from './patches/practice-range/stage/layout.mjs';

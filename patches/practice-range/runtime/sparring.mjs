@@ -111,17 +111,19 @@ export class SparringBots {
       else c.last = this.s.time;
     } else if (this.bots.includes(attacker) && victim === this.s.local) this.stats.damageToPlayer += amount;
   }
-  onSplatted({ victim }) {
+  onSplatted({ victim, attacker, cause }) {
     if (!this.bots.includes(victim)) return;
-    this.stats.splats++;
-    const c = this._combo.get(victim);
-    if (c) {
-      const ttk = this.s.time - c.t0;
-      this.stats.lastTtk = ttk;
-      this.stats.bestTtk = this.stats.bestTtk == null ? ttk : Math.min(this.stats.bestTtk, ttk);
-      this._combo.delete(victim);
-    }
     victim.respawnTimer = SPARRING_RESPAWN;
+    const c = this._combo.get(victim);
+    this._combo.delete(victim);
+    if (attacker !== this.s.local) return;
+    this.stats.splats++;
+    // A fall can credit the player for a recent hit, but isn't a measured
+    // weapon finish. It must not overwrite the last or best weapon TTK.
+    if (!c || cause === 'water') return;
+    const ttk = this.s.time - c.t0;
+    this.stats.lastTtk = ttk;
+    this.stats.bestTtk = this.stats.bestTtk == null ? ttk : Math.min(this.stats.bestTtk, ttk);
   }
   /** Player-side numbers since the last spawn / reset. */
   readout(light = false) {
