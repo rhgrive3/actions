@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {nativeStageCatalog} from '../../../scripts/lib/inkwave-native-stages.mjs';
 import {buildSourceBVH, collision} from '../runtime/source-convert.mjs';
 import {PREBUILT_CHUNK_BYTES} from '../runtime/prebuilt-format.mjs';
 import {loadCaterrrCatalog, rebuildCaterrrPaint, TRIAL_TABLES} from './caterrr-glb-convert.mjs';
@@ -106,7 +107,25 @@ function compareSurfaces(m, a) {
   return areas;
 }
 
-export function auditTrial(root, pin) {
+// Probe the existing local pad locations independently of the renderer.
+// A matching collision table alone cannot catch a whole missing floor.
+function hasPadSupport([x,y,z], {triangles:t, normals, triangleFace}) {
+  for (let i = 0; i < triangleFace.length; i++) {
+    if (triangleFace[i] < 0 || normals[3*i+1] <= .68) continue;
+    const j = 9*i, dx = x-t[j], dz = z-t[j+2];
+    const bx = t[j+3]-t[j], bz = t[j+5]-t[j+2];
+    const cx = t[j+6]-t[j], cz = t[j+8]-t[j+2];
+    const det = bx*cz - bz*cx;
+    if (Math.abs(det) < 1e-9) continue;
+    const u = (dx*cz - dz*cx)/det, v = (dz*bx - dx*bz)/det;
+    if (u < -1e-6 || v < -1e-6 || u+v > 1.000001) continue;
+    const height = t[j+1] + u*(t[j+4]-t[j+1]) + v*(t[j+7]-t[j+1]);
+    if (Math.abs(height-y) < .12) return true;
+  }
+  return false;
+}
+
+export function auditTrial(root, pin, pads = []) {
   const dir = path.join(root, pin.id);
   const raw = fs.readFileSync(path.join(dir, 'stage.json'));
   assert.ok(raw.length <= PREBUILT_CHUNK_BYTES);
@@ -144,14 +163,16 @@ export function auditTrial(root, pin) {
   for (const [k, expected] of Object.entries({...buildSourceBVH(a.triangles), ...paint})) {
     assert.ok(bytes(a[k]).equals(bytes(expected)), 'Rebuild mismatch: ' + k);
   }
-  return {id:m.id, display:g.triangles, collision:g.collisionTriangles, faces:g.paintFaces,
+  for (const pad of pads) assert.ok(hasPadSupport(pad, a), 'Missing paintable support at ' + pad);
+  return {id:m.id, spawnProbes:pads.length, display:g.triangles, collision:g.collisionTriangles, faces:g.paintFaces,
     cells:a.mask.reduce((s,x)=>s+x,0), chartMaxPlaneError};
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = path.resolve(process.argv[2] || 'native-prebuilt/caterrr');
+  const pads = new Map(nativeStageCatalog().stages.map(stage => [stage.id, stage.spawnPads]));
   for (const pin of loadCaterrrCatalog().stages) {
-    try { console.log(JSON.stringify(auditTrial(root, pin))); }
+    try { console.log(JSON.stringify(auditTrial(root, pin, pads.get(pin.id)))); }
     catch (error) { console.error(pin.id, error.message); process.exitCode = 1; }
   }
 }

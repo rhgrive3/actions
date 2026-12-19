@@ -522,6 +522,18 @@ function packFaces(faces) {
   return {faceF64: f64, faceI32: i32, faceTriangleOffsets: offsets, faceTriangles: ids};
 }
 
+// The playable decks themselves span 208 m and 207 m respectively. Restrict
+// the exception to the reviewed deck meshes within the local arena bounds.
+// It never turns an inactive or non-collidable object into a solid surface.
+export function isLongArenaFloor(id, name, min, max) {
+  if (id === 'hammerhead') {
+    return /^Fld_Kaisou04_\d+__ConcreteFloor(?:A_08_1__FloorA|A_09_1__FloorPanel|B_14_1__FloorTrim)$/.test(name) &&
+      min[0] >= -30.01 && max[0] <= 30.01 && min[2] >= -104.01 && max[2] <= 104.01;
+  }
+  return id === 'urchin' && /^Fld_Crank02_\d+__Asphalt_1__AsphaltBace$/.test(name) &&
+    min[0] >= -103.51 && max[0] <= 103.51 && min[2] >= -37.82 && max[2] <= 37.82;
+}
+
 export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
   const {
     excludeNpc = true,
@@ -658,7 +670,7 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
       // caterrr GLBs can span >200m and would exceed paintCharts' 1M-cell cap.
       // Keep them rendered as background, but exclude from collision/paint.
       const span = Math.max(max[0] - min[0], max[2] - min[2]);
-      if (cls.collidable && span > maxPaintableSpan) {
+      if (cls.collidable && span > maxPaintableSpan && !isLongArenaFloor(stageMeta.id, objName, min, max)) {
         cls.background = true;
         cls.collidable = false;
         cls.paintable = false;

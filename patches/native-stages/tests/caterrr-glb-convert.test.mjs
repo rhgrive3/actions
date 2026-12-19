@@ -439,3 +439,28 @@ test('trial table packing preserves every slice and rejects inconsistent offsets
   fs.writeFileSync(stageJsonPath, JSON.stringify(record));
   assert.throws(() => auditTrial(tmp, pin), /order/);
 });
+
+test('long arena floors retain paint and support without admitting unrelated horizon meshes', async t => {
+  const {auditTrial} = await import('../tools/audit-caterrr-prebuilt.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-decks-'));
+  t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
+  for (const [id, root, leaf, scale, translation] of [
+    ['hammerhead','Fld_Kaisou04_123','ConcreteFloorA_08_1__FloorA',[1,1,104],[0,0,-104]],
+    ['urchin','Fld_Crank02_123','Asphalt_1__AsphaltBace',[103.5,1,1],[-103.5,0,0]],
+  ]) {
+    const glb = buildSyntheticGLB(g => {
+      g.nodes[0].name = root;
+      Object.assign(g.nodes[1], {name:leaf, scale, translation});
+    });
+    const pin = {id, internal:root, caterrrSource:root, glbBytes:glb.length,
+      glbSha256:createHash('sha256').update(glb).digest('hex')};
+    const data = convertCaterrrGLB(glb, pin);
+    const [floor, horizon] = data.data.manifest.objects;
+    assert.ok(floor.collidable && floor.paintable && !floor.background);
+    assert.ok(horizon.background && !horizon.collidable);
+    writeMinimalPrebuilt(tmp, pin, data, {packTables:true});
+    const pads = id === 'hammerhead' ? [[1,0,-94],[1,0,94]] : [[90,0,1],[-90,0,1]];
+    assert.equal(auditTrial(tmp, pin, pads).spawnProbes, 2);
+    assert.throws(() => auditTrial(tmp, pin, [[0,25,0]]), /Missing paintable support/);
+  }
+});
