@@ -42,7 +42,7 @@ export class StandDriver {
 }
 
 export function blankSparringStats() {
-  return { damageTaken: 0, hitsTaken: 0, splats: 0, lastTtk: null, bestTtk: null, damageToPlayer: 0, attacks0: 0, landed0: 0 };
+  return { damageTaken: 0, hitsTaken: 0, splats: 0, lastTtk: null, bestTtk: null, damageToPlayer: 0, serial0: 0, lastLandedTotal: 0, windowLanded: 0 };
 }
 
 export class SparringBots {
@@ -99,7 +99,10 @@ export class SparringBots {
   resetStats() {
     this.stats = blankSparringStats();
     const ins = insightsOf(this.s.local);
-    if (ins) { this.stats.attacks0 = ins.attacks; this.stats.landed0 = ins.landed; }
+    if (ins) {
+      this.stats.serial0 = ins.serial;
+      this.stats.lastLandedTotal = ins.landed;
+    }
     this._combo.clear();
   }
   onDamage({ victim, attacker, amount }) {
@@ -128,7 +131,21 @@ export class SparringBots {
   /** Player-side numbers since the last spawn / reset. */
   readout(light = false) {
     const ins = insightsOf(this.s.local);
-    const attacks = ins ? ins.attacks - this.stats.attacks0 : 0, landed = ins ? ins.landed - this.stats.landed0 : 0;
+    const { stats } = this;
+    const attacks = ins ? ins.serial - stats.serial0 : 0;
+    if (ins && stats.lastLandedTotal !== ins.landed) {
+      // Filter by launch time, not impact time: an earlier shot can land
+      // after a reset and must not count in this window's numerator.
+      stats.lastLandedTotal = ins.landed;
+      let landed = 0, mask = 0xff << (stats.serial0 % 8);
+      const bits = ins.landedBits;
+      for (let byte = Math.floor(stats.serial0 / 8); bits && byte < bits.length; byte++) {
+        for (let active = bits[byte] & mask; active; active &= active - 1) landed++;
+        mask = 0xff;
+      }
+      stats.windowLanded = landed;
+    }
+    const landed = stats.windowLanded;
     const accuracy = attacks > 0 ? landed / attacks : null;
     const damage = Math.round(this.stats.damageTaken);
     const damageTaken = Math.round(this.stats.damageToPlayer);

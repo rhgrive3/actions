@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { installMatchInsights, recordAttack, recordHit, resetInsights, summarizeInsights } from '../runtime/match-insights.mjs';
 
+import { fixture } from './source-fixture.mjs';
+
 const enemy = { team: 1 }, otherEnemy = { team: 1 };
 const player = () => ({ team: 0, weaponId: 'shooter', stats: {} });
 
@@ -90,3 +92,66 @@ test('the first two native-order launches own distinct serials, including a dela
   system._push(first);
   assert.equal(first.s3ShotSerial, 0, 'a recycled round cannot retain its previous owner’s shot tag');
 });
+
+let sharedSaberFixture;
+const saberFixture = async (id) => {
+  const f = await (sharedSaberFixture ??= fixture({
+    fullRuntime: true, productionComposition: true, realProjectiles: true,
+    extraExports: "export { installMatchInsights, resetInsights } from './patches/splatoon3/runtime/match-insights.mjs';",
+  }));
+  f.installMatchInsights(f);
+  f.G.physics.segment = (_a, _b, h) => { h.hit = false; return h; };
+  f.G.projectiles.clear(); f.G.actors.length = 0;
+  const a = f.make(id), victim = f.make('shooter');
+  a.form = 'kid'; a.aimDir.set(0, 0, 1);
+  victim.team = 1; victim.pos.set(0, 0, 1.2); victim.invuln = 0;
+  f.resetInsights([a, victim]);
+  return { f, a, victim };
+};
+const runSaberFixture = async (id, run) => {
+  const { f, a, victim } = await saberFixture(id);
+  const accepted = [];
+  const offHit = f.on('hit', e => { if (e.attacker === a && e.victim === victim && e.damage > 0) accepted.push(e.damage); });
+  try {
+    return await run({ f, a, victim, accepted, tick });
+  } finally { offHit(); }
+  function tick(fire, count = 1) {
+    for (let i = 0; i < count; i++) a.weaponRunner.update(1/60, { fire, firePressed: fire && i === 0 });
+  }
+};
+
+for (const id of ['s3-saber-lite', 's3-saber-normal', 's3-saber-heavy']) {
+  for (const charged of [false, true]) test(`${id}: blade before the wave lands one ${charged ? 'charged' : 'weak'} attack`, () => runSaberFixture(id, ({ f, a, accepted, tick }) => {
+    const swing = a.weapon.catalogRecord.parameters.spl__WeaponSaberParam.SwingParam;
+    let fireEvents = 0;
+    const offFire = f.on('weapon:fire', ({ actor }) => { if (actor === a) fireEvents++; });
+    tick(true, charged ? 75 : 1);
+    tick(false);
+    const blade = charged ? swing.ChargeSwingShotSlashFrame : swing.WeakSwingShotSlashFrame;
+    const wave = charged ? swing.ChargeSwingShotBulletFrame : swing.WeakSwingShotBulletFrame;
+    tick(false, blade);
+    assert.equal(accepted.length, 1, 'one accepted hit from production blade collision');
+    assert.equal(f.G.projectiles.list.length, 0, 'the blade hit precedes wave creation');
+    assert.equal(fireEvents, 0);
+    const usedDamage = accepted[0];
+    tick(false, wave - blade);
+    offFire();
+    assert.equal(fireEvents, 1);
+    assert.equal(f.G.projectiles.list.length, 1);
+    assert.equal(f.G.projectiles.list[0].s3ShotSerial, 1, 'wave reuses the blade attack');
+    const row = summarizeInsights(a);
+    assert.deepEqual([row.attacks, row.landed, row.hits, row.damage, row.accuracy], [1, 1, 1, Math.round(usedDamage), 1]);
+  }));
+}
+
+for (const contact of [false, true]) test(`canceling a Splatana wave keeps only actual blade hits (contact=${contact})`, () => runSaberFixture('s3-saber-lite', ({ f, a, victim, accepted, tick }) => {
+  if (!contact) victim.pos.x = 20;
+  tick(true); tick(false);
+  tick(false, a.weapon.catalogRecord.parameters.spl__WeaponSaberParam.SwingParam.WeakSwingShotSlashFrame);
+  a.form = 'squid';
+  tick(false, 16);
+  assert.equal(accepted.length, contact ? 1 : 0);
+  assert.equal(f.G.projectiles.list.length, 0);
+  const row = summarizeInsights(a);
+  assert.deepEqual([row.attacks, row.landed, row.hits], contact ? [1, 1, 1] : [0, 0, 0]);
+}));

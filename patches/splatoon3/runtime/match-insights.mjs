@@ -3,12 +3,13 @@
 //
 //  attacks  - main-weapon attacks: one per 'weapon:fire' (a Brella volley, a
 //             Blaster shell, a Charger release, a Roller flick each count 1).
+//             An accepted Splatana blade hit may admit its swing before the wave.
 //  landed   - attacks that produced at least one accepted damaging hit on an
 //             enemy player. Projectile hits are attributed to the exact shot
 //             that pushed the projectile (serial tagged at Projectiles._push,
 //             read while that projectile is stepped or bursts). Non-projectile
-//             main hits (Roller rolling, Splatana melee) count for the latest
-//             attack of that actor.
+//             contact hits (e.g. Roller rolling) count for the latest attack.
+//             Splatana blade and wave share an attack even if the blade hits first.
 //  hits     - accepted damaging main-weapon hits on enemy players (one shell
 //             hitting two players is 2 hits, 1 landed attack).
 //  damage   - accepted damage dealt to enemy players by any source.
@@ -19,6 +20,27 @@
 // simulated on their owner's client, so their fields are reported as null.
 
 const INSTALLED = Symbol.for('inkwave.match-insights.v1');
+const splatanaSerials = new WeakMap();
+let splatanaAttack = null;
+
+// This per-swing owner is shared only while dealing the blade hit or
+// emitting the associated wave. Damage delivery is still owned by combat.
+export function withSplatanaMatchAttack(attack, callback) {
+  const previous = splatanaAttack;
+  splatanaAttack = attack;
+  try { return callback(); } finally { splatanaAttack = previous; }
+}
+
+function splatanaSerial(actor, admit = false) {
+  if (!actor || !splatanaAttack || splatanaAttack.owner !== actor) return 0;
+  const ledger = actor.s3Insights;
+  const recorded = splatanaSerials.get(splatanaAttack);
+  if (recorded && recorded.ledger === ledger) return recorded.serial;
+  if (!admit) return 0;
+  const serial = recordAttack(actor);
+  if (serial) splatanaSerials.set(splatanaAttack, { ledger: actor.s3Insights, serial });
+  return serial;
+}
 
 export function blankInsights() {
   return { attacks: 0, landed: 0, hits: 0, damage: 0, subs: 0, serial: 0, landedBits: null };
@@ -94,7 +116,7 @@ export function installMatchInsights({ Projectiles, Match, on }) {
     // The wrapped enqueue completes the native weapon ID first. Both native
     // and catalog launches emit weapon:fire after queuing the full volley.
     if (p) p.s3ShotSerial = o && !p.ghost && !o.remote && !p.s3SpecialWeapon && p.wid === o.weaponId
-      ? (o.s3Insights?.serial ?? 0) + 1 : 0;
+      ? splatanaSerial(o) || (o.s3Insights?.serial ?? 0) + 1 : 0;
     return result;
   };
   for (const name of ['_step', '_blastBurst']) {
@@ -105,13 +127,16 @@ export function installMatchInsights({ Projectiles, Match, on }) {
       try { return native.call(this, p, ...rest); } finally { current = previous; }
     };
   }
-  on('weapon:fire', e => recordAttack(e?.actor));
+  on('weapon:fire', e => { if (!splatanaSerial(e?.actor, true)) recordAttack(e?.actor); });
   on('bomb:throw', e => recordSub(e?.actor));
   on('all:sub', e => { if (e?.phase === 'spawn' && !e.replay) recordSub(e.actor); });
   on('hit', e => {
     const a = e?.attacker;
-    const serial = current && !current.ghost && current.owner === a && current.s3ShotSerial > 0 ? current.s3ShotSerial : 0;
-    recordHit(a, e?.victim, e?.damage, e?.weaponId, serial);
+    let serial = current && !current.ghost && current.owner === a && current.s3ShotSerial > 0 ? current.s3ShotSerial : 0;
+    const victim = e?.victim;
+    if (!serial && a && e.weaponId === a.weaponId && victim && victim.team !== a.team && e.damage > 0)
+      serial = splatanaSerial(a, true);
+    recordHit(a, victim, e?.damage, e?.weaponId, serial);
   });
   const setup = Match?.prototype?.setup;
   if (typeof setup === 'function') Match.prototype.setup = function (...args) {
