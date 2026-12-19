@@ -18,6 +18,7 @@ import {fileURLToPath} from 'node:url';
 import {optimizeStageLossless} from './experimental/optimize-lossless-prebuilt.mjs';
 import {collision, buildSourceBVH} from '../runtime/source-convert.mjs';
 import {PREBUILT_CHUNK_BYTES, FACE_KEYS, FACE_F64, FACE_I32} from '../runtime/prebuilt-format.mjs';
+import {resolveStageMetadata, attachPlayableMetadata, encodeKtx2ForStage, buildProductionRecord} from './caterrr-ktx2-pack.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const CATERRR_CATALOG_PATH = path.join(HERE, 'caterrr-source-catalog.json');
@@ -745,6 +746,7 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
     triangleFace: charts.triangleFace,
     manifest,
   };
+  attachPlayableMetadata(manifest, stageMeta, charts.faces);
   data = prepareDisplayTransport(compactInactiveDisplay(data));
   return {data, usedImages};
 }
@@ -762,7 +764,7 @@ function writeChunks(dir, name, typed) {
   return {type: typed.constructor.name, length: typed.length, chunks};
 }
 
-export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextures = false, overwrite = false} = {}) {
+export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextures = false, overwrite = false, productionRecord = false} = {}) {
   const {data, usedImages} = converted;
   const manifest = {...data.manifest};
   if (stageMeta.id !== manifest.id || (stageMeta.glbSha256 != null && stageMeta.glbSha256 !== manifest.sourceSha256) ||
@@ -798,17 +800,19 @@ export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextu
     }
   }
 
-  const record = {
-    schema: 'inkwave-caterrr-glb-prep-v1',
-    id: stageMeta.id,
-    internal: stageMeta.internal,
-    caterrrSource: stageMeta.caterrrSource || stageMeta.internal,
-    glbSha256: manifest.sourceSha256,
-    glbBytes: manifest.sourceBytes,
-    arrays,
-    extra,
-    manifest,
-  };
+  const record = productionRecord
+    ? buildProductionRecord(stageMeta, manifest, arrays, extra)
+    : {
+      schema: 'inkwave-caterrr-glb-prep-v1',
+      id: stageMeta.id,
+      internal: stageMeta.internal,
+      caterrrSource: stageMeta.caterrrSource || stageMeta.internal,
+      glbSha256: manifest.sourceSha256,
+      glbBytes: manifest.sourceBytes,
+      arrays,
+      extra,
+      manifest,
+    };
   const stageJsonPath = path.join(stageDir, 'stage.json');
   fs.writeFileSync(stageJsonPath, JSON.stringify(record));
   // Repack only display buffers after collision and chart construction. Use the
@@ -842,44 +846,51 @@ function fetchPinnedGlb(catalog, stage, cacheDir) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  let stageId = null, glbPath = null, outDir = null, keepNpc = false, extractTextures = false, overwrite = false;
+  let stageId = null, glbPath = null, outDir = null, keepNpc = false, extractTextures = false, overwrite = false, encodeKtx2 = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--glb') glbPath = args[++i];
     else if (a === '--out') outDir = args[++i];
     else if (a === '--keep-npc') keepNpc = true;
     else if (a === '--extract-textures') extractTextures = true;
+    else if (a === '--encode-ktx2') encodeKtx2 = true;
     else if (a === '--overwrite') overwrite = true;
     else if (!stageId) stageId = a;
     else throw Error('Unknown argument: ' + a);
   }
   if (!stageId) {
-    console.error('Usage: node patches/native-stages/tools/caterrr-glb-convert.mjs <stage-id> [--glb file.glb] [--out dir] [--keep-npc] [--extract-textures]');
+    console.error('Usage: node patches/native-stages/tools/caterrr-glb-convert.mjs <stage-id> [--glb file.glb] [--out dir] [--keep-npc] [--extract-textures] [--encode-ktx2] [--overwrite]');
     process.exit(2);
   }
   const catalog = loadCaterrrCatalog();
   const baseStage = catalog.stages.find(s => s.id === stageId);
   if (!baseStage) throw Error('Unknown stage id in caterrr catalog: ' + stageId);
-  const defPath = path.join(HERE, '../definitions', `${stageId}.json`);
-  const def = fs.existsSync(defPath) ? JSON.parse(fs.readFileSync(defPath, 'utf8')) : null;
-  const stage = def?.sourceSemantics ? {...baseStage, sourceSemantics: def.sourceSemantics} : baseStage;
+  const stage = resolveStageMetadata(baseStage);
 
   const t0 = Date.now();
-  const cacheDir = path.join(process.env.INKWAVE_PREBUILT_WORK || path.join(os.tmpdir(), 'inkwave-caterrr'), 'glb');
+  const workDir = process.env.INKWAVE_PREBUILT_WORK || path.join(os.tmpdir(), 'inkwave-caterrr');
+  const cacheDir = path.join(workDir, 'glb');
   const resolvedGlb = glbPath ? path.resolve(glbPath) : fetchPinnedGlb(catalog, stage, cacheDir);
   const glbBytes = fs.readFileSync(resolvedGlb);
 
   const converted = convertCaterrrGLB(glbBytes, stage, {excludeNpc: !keepNpc});
   const m = converted.data.manifest;
+  let ktx2Stats = null;
+  if (encodeKtx2 && outDir) {
+    ktx2Stats = await encodeKtx2ForStage(path.resolve(outDir), stage.id, m, converted.usedImages, {workDir});
+  }
   console.log(JSON.stringify({
     id: stage.id,
     caterrrSource: stage.caterrrSource,
     glbBytes: glbBytes.length,
     glbSha256: m.sourceSha256,
     geometry: m.geometry,
+    bounds: m.bounds,
+    spawnPads: m.spawnPads,
     activeObjects: m.objects.filter(o => o.active).length,
     materials: Object.keys(m.materials).length,
     usedImages: converted.usedImages.length,
+    ktx2: ktx2Stats,
     skippedNpcNodes: m.skippedNpcNodes,
     demotedOversizedBg: m.demotedOversizedBg,
     gridCells: m.gridCells,
@@ -887,7 +898,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }, null, 2));
 
   if (outDir) {
-    const res = writeMinimalPrebuilt(path.resolve(outDir), stage, converted, {extractTextures, overwrite});
-    console.log('Wrote minimal prebuilt to:', res.stageDir);
+    const res = writeMinimalPrebuilt(path.resolve(outDir), stage, converted, {
+      extractTextures,
+      overwrite,
+      productionRecord: encodeKtx2,
+    });
+    console.log('Wrote prebuilt to:', res.stageDir);
   }
 }
