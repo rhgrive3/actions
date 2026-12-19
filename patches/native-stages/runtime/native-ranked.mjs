@@ -98,7 +98,12 @@ export function nativeTowerRoute(G,common,paintable,middle,ends,mx,mz,dz){
   const approaches=ids.map((id,i)=>boarding.find(id,path[i]));if(approaches.some(p=>!p))return null;
   return {path,arenaSpan:{origin:[mx,mz],forward:[basis.forward.x,basis.forward.z],endpointProjection:[projected(first),projected(last)],minimumHalfDepth:clearance.radius,bothHalvesVerified:true},centerIndex:nativeTowerStartIndex(path),halfSize:clearance.halfSize,localLift:lift,boarding:{maxJumpHeight:boarding.maxJumpHeight,metrics:{...boarding.metrics},approaches,assurance:boarding.assurance},sourceClearance:{...clearance.metrics,radius:clearance.radius,height:clearance.height,assurance:clearance.assurance}};
  };
- const original=route(N,middle.id,ends[0].id,ends[1].id,3.3);if(original)return original;
+ // A route that only crosses the centre line by a deck width ends the match in
+ // seconds (hammerhead 21 m, undertow 11 m). Accept a candidate once both ends
+ // reach MIN_TOWER_SPAN of the intended +-dz, otherwise keep the widest span.
+ const MIN_TOWER_SPAN=.6,span=r=>Math.min(-r.arenaSpan.endpointProjection[0],r.arenaSpan.endpointProjection[1]);
+ let widest=null;const keep=r=>{if(r&&(!widest||span(r)>span(widest)))widest=r;return !!r&&span(r)>=dz*MIN_TOWER_SPAN;};
+ const original=route(N,middle.id,ends[0].id,ends[1].id,3.3);if(keep(original))return original;
  const attempts=[];
  for(const [halfSize,lift] of [[1.2,3.3],[1.2,1.2],[1.2,.4],[.8,3.3],[.8,1.2],[.8,.4]]){
   clearance=nativeTowerClearance(G.level,G.physics.actorBody,halfSize);boarding=nativeTowerBoarding(G,common,G.physics.actorBody,halfSize);
@@ -116,8 +121,13 @@ export function nativeTowerRoute(G,common,paintable,middle,ends,mx,mz,dz){
   let selected;try{selected=nativeRankedComponent(graph,paintable.filter(id=>allowed[id]),[],oppositeHalves);}catch{attempts.push({halfSize,lift,allowed:graph.validIds.length,component:0});continue;}
   graph.valid.fill(0);for(const id of selected.common)graph.valid[id]=1;graph.validIds=selected.common;
   const center=nearest(selected.paintable,mx,mz),first=nearest(selected.common,...point(-dz)),last=nearest(selected.common,...point(dz));
-  const calibrated=route(graph,center,first,last,lift);if(calibrated)return calibrated;
+  const calibrated=route(graph,center,first,last,lift);if(keep(calibrated))return calibrated;
+  // The clear corridor can bend away from the arena axis (museum): also try the
+  // component's farthest nodes on each side, capped at +-dz.
+  let far0=-1,far1=-1;for(const id of selected.common){if(N.nodes[id].zone>=0)continue;const s=Math.max(-dz,Math.min(dz,projected(id)));if(far0<0||s<Math.max(-dz,projected(far0)))far0=id;if(far1<0||s>Math.min(dz,projected(far1)))far1=id;}
+  if(far0>=0&&far1>=0&&(far0!==first||far1!==last)){const bent=route(graph,center,far0,far1,lift);if(keep(bent))return bent;}
   attempts.push({halfSize,lift,allowed:common.filter(id=>allowed[id]).length,component:selected.common.length,center,first,last});
  }
+ if(widest)return widest;
  const error=new Error('Native ranked source has no clear supported tower route spanning opposing arena halves: '+JSON.stringify(attempts));error.code='NATIVE_TOWER_SOURCE_CLEARANCE_UNSUPPORTED';throw error;
 }

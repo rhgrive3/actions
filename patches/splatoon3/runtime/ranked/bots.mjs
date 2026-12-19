@@ -25,6 +25,7 @@ import { selectRankedRoute, resetRankedRouteState } from './nav-routes.mjs';
 import { applyRankedCoverDefense } from './cover-defense.mjs';
 import { applyRankedNavMovementPaint, clearRankedTransitLatches, ownInkJustAhead } from './nav-movement-paint.mjs';
 import { swimSpeedMultiplier } from '../swim-stealth.mjs';
+import { rainmakerShieldSphere } from './rainmaker-shield-contact.mjs';
 import { getWallClimbIndex, findWallClimbCandidate, updateRankedWallClimb, resetRankedWallClimbState } from './nav-wall-climb.mjs';
 import { getNavTopologyCache, consumeAstarBudget, towerApproachPathFast, computeTowerBoardMove, computeTowerPoleOrbit, computeTowerPoleCoverMove, computeAnchorEvadeMove, isDropEdgeProgressSafe, guardWaterEdgeVelocity, isDualiesWeapon, isLedgeJumpSafe } from './nav-reachability.mjs';
 const _navBoardScratch = { x: 0, y: 0, z: 0 };
@@ -436,6 +437,7 @@ function siftApproach(heap, index) {
   heap[index] = value;
 }
 
+
 function rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOff = null, safeMin = 0) {
   const nav = G?.nav, actor = brain.a;
   if (!nav?.nodes?.length || typeof nav.nearest !== 'function' || typeof nav.path !== 'function') return null;
@@ -455,7 +457,15 @@ function rainmakerBarrierApproach(brain, objective, shieldAim, frame, G, standOf
   const candidates = [];
   const lazyBlocked = typeof frame?.blocked === 'function' && frame[OWNED_RANKED_BLOCKED] === frame.blocked;
   const standOffDist = standOff ? Math.min(horizontalDistance(standOff, center) - 0.5, range * 0.78) : 1.9;
-  const minDistance = Math.max(safeMin, Math.max(1.9, standOffDist));
+  // The active shield damages a body that touches it (10 per 3 frames,
+  // rainmaker-shield-contact.mjs) and grows to 1.5 + 1.2 m as it is shot.
+  // A firing spot at 1.9 m stood inside that sphere: stay clear of its
+  // current radius plus the body radius, but never so far that no firing spot
+  // remains inside a short weapon's reach (avoidRainmakerShield keeps the
+  // body out of the sphere as it grows).
+  const liveShield = rainmakerShieldSphere(G?.match?.ranked?.rule?.state);
+  const shieldClear = Math.min(maxApproachR - 0.4, liveShield ? liveShield.radius + SHIELD_BODY_RADIUS + 0.3 : 0);
+  const minDistance = Math.max(safeMin, Math.max(1.9, standOffDist, shieldClear));
   if (minDistance > maxApproachR) return null;
   for (const id of nav.validIds || []) {
     const node = nav.nodes[id];
@@ -1591,6 +1601,33 @@ function retreatHpThreshold(actor) {
   return 0.34;
 }
 
+// Every steering layer (routes, duels, paint) treated the active Rainmaker
+// shield as open floor: paths through the center ran into it, and a duel move
+// kept pressing into it while the contact pushed the bot back and dealt
+// 10 damage every 3 frames until it was splatted. Drop the inward part of the
+// final move inside a margin around the shield and step out when touching.
+const SHIELD_BODY_RADIUS = 0.38, SHIELD_AVOID_MARGIN = 0.7, SHIELD_BODY_HEIGHT = 1.45;
+export function avoidRainmakerShield(actor, state) {
+  const move = actor?.intent?.move;
+  if (!actor?.alive || actor.remote || !move || !actor.pos) return false;
+  const s = rainmakerShieldSphere(state);
+  if (!s) return false;
+  if (actor.pos.y > s.y + s.radius || actor.pos.y + SHIELD_BODY_HEIGHT < s.y - s.radius) return false;
+  const dx = actor.pos.x - s.x, dz = actor.pos.z - s.z, d = Math.hypot(dx, dz);
+  const touch = s.radius + SHIELD_BODY_RADIUS;
+  if (d >= touch + SHIELD_AVOID_MARGIN) return false;
+  const nx = d > 1e-6 ? dx / d : Math.sin(actor.yaw || 0), nz = d > 1e-6 ? dz / d : Math.cos(actor.yaw || 0);
+  const len = Math.hypot(move.x || 0, move.z || 0);
+  const inward = (move.x || 0) * nx + (move.z || 0) * nz;
+  let x = move.x || 0, z = move.z || 0;
+  if (inward < 0) { x -= nx * inward; z -= nz * inward; }
+  if (d < touch + 0.25) { x += nx * 0.6; z += nz * 0.6; }
+  const out = Math.hypot(x, z), cap = Math.max(len, 0.6);
+  if (out > cap && out > 1e-6) { x *= cap / out; z *= cap / out; }
+  move.set(x, move.y || 0, z);
+  return true;
+}
+
 export function installRankedBots(api = {}) {
   const { G, BotBrain } = api;
   const proto = BotBrain?.prototype;
@@ -1639,7 +1676,22 @@ export function installRankedBots(api = {}) {
         resetRankedWallClimbState(this);
       }
       if (!actor?.alive || actor.superJumpState || actor.s3?.squidSpawn) botCoverResetSteerState(this);
-      return update.call(this, dt);
+      const result = update.call(this, dt);
+      // Turf and other non-ranked matches never reached the ranked water-edge
+      // brake: a swimming bot (~11 m/s) that turns a path corner beside the
+      // sea slid off the deck (halyard). Same guard as the ranked tails.
+      // A native traversal controller (approach, jump-attach, drop, climb,
+      // surge) owns this frame's inputs, and a path jump edge owns its launch
+      // and flight over a gap: leave both to them, as the ranked tails do.
+      const pathEdge = Array.isArray(this.path) && this.pi > 0 && this.pi < this.path.length && typeof G?.nav?.edgeType === 'function'
+        ? G.nav.edgeType(this.path[this.pi - 1], this.path[this.pi]) : null;
+      if (actor?.alive && !actor.superJumpState && !actor.s3?.squidSpawn && actor.intent?.move && G?.level
+        && !this._nativeTraversalHandled && !(pathEdge === 'jump' && !actor.grounded)
+        && !(typeof match?.playing === 'function' && !match.playing())) {
+        guardWaterEdgeVelocity(actor, actor.intent.move, G.level, finite(api.PLAYER?.fallDeathY, -1.5),
+          { brain: this, nowT: Number.isFinite(this.t) ? this.t : finite(G?.time, 0), allowJump: Boolean(actor.intent.jump) });
+      }
+      return result;
     }
     // Expire rejected Ink Vac edges once per ranked tick, including native-tail replay.
     if (this._nvBlocked) {
@@ -2126,10 +2178,11 @@ export function installRankedBots(api = {}) {
   };
   proto.update = function (dt) {
     const nav = G?.nav, engine = G?.match?.ranked;
-    if (engine && RANKED_MODES.has(engine.mode) && typeof nav?.withPathMemo === 'function') {
-      return nav.withPathMemo(rankedUpdate, this, dt);
-    }
-    return rankedUpdate.call(this, dt);
+    const result = engine && RANKED_MODES.has(engine.mode) && typeof nav?.withPathMemo === 'function'
+      ? nav.withPathMemo(rankedUpdate, this, dt)
+      : rankedUpdate.call(this, dt);
+    if (engine?.mode === 'rainmaker') avoidRainmakerShield(this.a, engine.rule?.state);
+    return result;
   };
   return () => { proto.update = update; delete proto._rankedBotWrapped; };
 }
