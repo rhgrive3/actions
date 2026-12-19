@@ -374,3 +374,47 @@ test('convertCaterrrGLB splits quantized paintCharts buckets whose vertices exce
   assert.ok(res.data.manifest.faces.length >= 2, 'expected split into >= 2 paint faces');
   assert.ok(res.data.triangleFace.every(f => f >= 0), 'every paintable triangle must remain assigned to a face');
 });
+
+test('failed replacement preserves every previous file and a successful retry replaces the directory', t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-replace-'));
+  t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
+  const data = convertCaterrrGLB(buildSyntheticGLB(), synthetic);
+  const {stageDir} = writeMinimalPrebuilt(tmp, synthetic, data);
+  fs.writeFileSync(path.join(stageDir, 'obsolete.bin'), 'old');
+  const snapshot = () => fs.readdirSync(stageDir).sort().map(f => [f, fs.readFileSync(path.join(stageDir, f))]);
+  const before = snapshot();
+  const invalid = {...data, data:{...data.data, extra:BigInt(1)}};
+  assert.throws(() => writeMinimalPrebuilt(tmp, synthetic, invalid, {overwrite:true}), /BigInt/);
+  assert.deepEqual(snapshot(), before);
+  assert.deepEqual(fs.readdirSync(tmp), [synthetic.id]);
+  writeMinimalPrebuilt(tmp, synthetic, data, {overwrite:true});
+  assert.equal(fs.existsSync(path.join(stageDir, 'obsolete.bin')), false);
+  assert.deepEqual(fs.readdirSync(tmp), [synthetic.id]);
+});
+
+test('trial output cannot overwrite production or put raw textures in the LFS tree', () => {
+  const production = fileURLToPath(new URL('../../../native-prebuilt/', import.meta.url));
+  const data = convertCaterrrGLB(buildSyntheticGLB(), synthetic);
+  assert.throws(() => writeMinimalPrebuilt(production, synthetic, data, {overwrite:true}), /cannot replace production/);
+  assert.throws(() => writeMinimalPrebuilt(path.join(production, 'caterrr'), synthetic, data,
+    {extractTextures:true}), /Raw textures/);
+});
+
+test('offline trial audit verifies hashed bytes and recomputes the mask even after rehashing', async t => {
+  const {auditTrial} = await import('../tools/audit-caterrr-prebuilt.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-audit-'));
+  t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
+  const glb = buildSyntheticGLB();
+  const pin = {...synthetic, caterrrSource:synthetic.internal,
+    glbSha256:createHash('sha256').update(glb).digest('hex'), glbBytes:glb.length};
+  const {stageDir, stageJsonPath, record} = writeMinimalPrebuilt(tmp, pin, convertCaterrrGLB(glb, pin));
+  assert.ok(auditTrial(tmp, pin).cells > 0);
+  const chunk = record.arrays.mask.chunks[0], file = path.join(stageDir, chunk.file);
+  const buf = fs.readFileSync(file);
+  buf[0] ^= 1;
+  fs.writeFileSync(file, buf);
+  assert.throws(() => auditTrial(tmp, pin), /mask\.0\.bin/);
+  chunk.sha256 = createHash('sha256').update(buf).digest('hex');
+  fs.writeFileSync(stageJsonPath, JSON.stringify(record));
+  assert.throws(() => auditTrial(tmp, pin), /Rebuild mismatch: mask/);
+});

@@ -8,7 +8,7 @@
 // existing KiTrix runtime or prebuilt converter identities.
 //
 // Usage:
-//   node patches/native-stages/tools/caterrr-glb-convert.mjs <stage-id> [--glb file.glb] [--out dir] [--keep-npc] [--extract-textures]
+//   node patches/native-stages/tools/caterrr-glb-convert.mjs <stage-id> [--glb file.glb] [--out dir] [--keep-npc] [--extract-textures] [--overwrite]
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -486,6 +486,23 @@ function extractMaterialsAndImages(gltf, bin) {
   return {images, materialNames, materials};
 }
 
+function buildCaterrrCharts(col) {
+  try {
+    return runtimePaintCharts(col, false);
+  } catch (err) {
+    if (err?.message === 'Unsupported source paint charts') {
+      return paintChartsWithCoplanarSplit(col, 0.004);
+    } else {
+      throw err;
+    }
+  }
+}
+
+export function rebuildCaterrrPaint(col) {
+  const {faces, mask, triangleFace, chartMaxPlaneError} = buildCaterrrCharts(col);
+  return {mask, triangleFace, chartMaxPlaneError, ...packFaces(faces)};
+}
+
 function packFaces(faces) {
   const n = faces.length;
   const f64 = new Float64Array(n * FACE_F64);
@@ -675,16 +692,7 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
   const geometry = {vertices, indices, objects};
   const col = collision(geometry);
   const bvh = buildSourceBVH(col.triangles, {compactCenters: compactBVHCenters});
-  let charts;
-  try {
-    charts = runtimePaintCharts(col, false);
-  } catch (err) {
-    if (err?.message === 'Unsupported source paint charts') {
-      charts = paintChartsWithCoplanarSplit(col, 0.004);
-    } else {
-      throw err;
-    }
-  }
+  const charts = buildCaterrrCharts(col);
 
   const activeMats = new Set(objects.filter(o => o.active).map(o => o.material));
   const materials = Object.create(null);
@@ -767,22 +775,43 @@ export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextu
   const manifest = {...data.manifest};
   if (stageMeta.id !== manifest.id || (stageMeta.glbSha256 != null && stageMeta.glbSha256 !== manifest.sourceSha256) ||
       (stageMeta.glbBytes != null && stageMeta.glbBytes !== manifest.sourceBytes)) throw Error('Inconsistent GLB source metadata');
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(stageMeta.id)) throw Error('Invalid stage id');
+  fs.mkdirSync(outDir, {recursive: true});
+  const root = fs.realpathSync(outDir);
+  const production = path.resolve(HERE, '../../../native-prebuilt');
+  if (root === production) throw Error('Trial records cannot replace production native-prebuilt');
+  if (extractTextures && root.startsWith(production + path.sep)) throw Error('Raw textures require an external directory');
+  const stageDir = path.join(root, stageMeta.id);
+  const stageJsonPath = path.join(stageDir, 'stage.json');
+  if (fs.existsSync(stageDir) && !overwrite) throw Object.assign(Error('Stage already exists'), {code: 'EEXIST'});
+
+  // Optimize and read back the new record before replacing any previous files.
+  // Use sibling directories so a failed rename can be rolled back on the same volume.
+  const temp = fs.mkdtempSync(path.join(root, '.' + stageMeta.id + '-'));
+  const next = path.join(temp, 'next'), previous = path.join(temp, 'previous');
+  try {
+    fs.mkdirSync(next);
+    const record = writeTrialFiles(next, stageMeta, data, manifest, extractTextures ? usedImages : []);
+    if (overwrite && fs.existsSync(stageDir)) fs.renameSync(stageDir, previous);
+    try {
+      fs.renameSync(next, stageDir);
+    } catch (error) {
+      if (fs.existsSync(previous)) fs.renameSync(previous, stageDir);
+      throw error;
+    }
+    fs.rmSync(previous, {recursive: true, force: true});
+    return {stageDir, stageJsonPath, record};
+  } finally {
+    // Preserve the backup if the filesystem itself prevented rollback.
+    if (!fs.existsSync(previous)) fs.rmSync(temp, {recursive: true, force: true});
+  }
+}
+
+function writeTrialFiles(stageDir, stageMeta, data, manifest, usedImages) {
   const packed = packFaces(manifest.faces);
   manifest.faces = null;
   manifest.prebuiltFaces = manifest.geometry.paintFaces;
-
   const payload = {...data, ...packed};
-  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(stageMeta.id)) throw Error('Invalid stage id');
-  const stageDir = path.join(outDir, stageMeta.id);
-  fs.mkdirSync(outDir, {recursive: true});
-  // Never delete an existing stage directory when preparing a trial conversion unless explicitly requested.
-  if (overwrite) {
-    fs.rmSync(stageDir, {recursive: true, force: true});
-    fs.mkdirSync(stageDir, {recursive: true});
-  } else {
-    fs.mkdirSync(stageDir);
-  }
-
   const arrays = {}, extra = {};
   for (const [key, value] of Object.entries(payload)) {
     if (key === 'manifest') continue;
@@ -790,7 +819,7 @@ export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextu
     else extra[key] = value;
   }
 
-  if (extractTextures && usedImages.length) {
+  if (usedImages.length) {
     for (const img of usedImages) {
       const target = path.join(stageDir, img.file);
       fs.mkdirSync(path.dirname(target), {recursive: true});
@@ -814,7 +843,7 @@ export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextu
   // Repack only display buffers after collision and chart construction. Use the
   // recorded bounds and counts of the final welded buffers, not the input.
   optimizeStageLossless(stageDir);
-  return {stageDir, stageJsonPath, record: JSON.parse(fs.readFileSync(stageJsonPath, 'utf8'))};
+  return JSON.parse(fs.readFileSync(stageJsonPath, 'utf8'));
 }
 
 function fetchPinnedGlb(catalog, stage, cacheDir) {
@@ -854,7 +883,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     else throw Error('Unknown argument: ' + a);
   }
   if (!stageId) {
-    console.error('Usage: node patches/native-stages/tools/caterrr-glb-convert.mjs <stage-id> [--glb file.glb] [--out dir] [--keep-npc] [--extract-textures]');
+    console.error('Usage: node patches/native-stages/tools/caterrr-glb-convert.mjs <stage-id> [--glb file.glb] [--out dir] [--keep-npc] [--extract-textures] [--overwrite]');
     process.exit(2);
   }
   const catalog = loadCaterrrCatalog();
@@ -870,7 +899,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const glbBytes = fs.readFileSync(resolvedGlb);
 
   const converted = convertCaterrrGLB(glbBytes, stage, {excludeNpc: !keepNpc});
-  const m = converted.data.manifest;
+  const result = outDir && writeMinimalPrebuilt(path.resolve(outDir), stage, converted, {extractTextures, overwrite});
+  const m = result ? result.record.manifest : converted.data.manifest;
   console.log(JSON.stringify({
     id: stage.id,
     caterrrSource: stage.caterrrSource,
@@ -885,9 +915,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     gridCells: m.gridCells,
     elapsedMs: Date.now() - t0,
   }, null, 2));
-
-  if (outDir) {
-    const res = writeMinimalPrebuilt(path.resolve(outDir), stage, converted, {extractTextures, overwrite});
-    console.log('Wrote minimal prebuilt to:', res.stageDir);
-  }
 }

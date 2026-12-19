@@ -14,7 +14,7 @@ on:
         default: false
         type: boolean
       open_pr:
-        description: 'Commit converted native-prebuilt/<id> via Git LFS and open a PR'
+        description: 'Commit converted native-prebuilt/caterrr/<id> via Git LFS and open a PR'
         required: false
         default: true
         type: boolean
@@ -79,7 +79,7 @@ jobs:
               '--max-old-space-size=8192',
               'patches/native-stages/tools/caterrr-glb-convert.mjs',
               id,
-              '--out', 'native-prebuilt',
+              '--out', 'native-prebuilt/caterrr',
               '--overwrite',
               ...(keepNpc ? ['--keep-npc'] : []),
             ];
@@ -91,8 +91,9 @@ jobs:
                 maxBuffer: 1 << 25,
               });
               console.log(out);
-              const jsonMatch = out.match(/\{[\s\S]*?\n\}/);
-              if (jsonMatch) rows.push(JSON.parse(jsonMatch[0]));
+              const row = JSON.parse(out);
+              if (row.id !== id) throw Error('Stage summary mismatch');
+              rows.push(row);
             } catch (err) {
               const msg = String(err.stderr || err.message || err).split('\n').filter(Boolean).slice(-6).join(' | ');
               console.error(`FAILED ${id}: ${msg}`);
@@ -115,17 +116,18 @@ jobs:
             ];
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n'));
           }
-          if (!rows.length) throw Error('All stages failed conversion');
+          if (failures.length || rows.length !== requested.length) throw Error('Incomplete conversion, refusing to publish');
           EOF
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: caterrr-convert-summary-${{ github.run_id }}
           path: /tmp/caterrr-convert-summary.json
           retention-days: 7
 
-      - name: Commit converted native-prebuilt via Git LFS and open PR
-        if: inputs.open_pr == true
+      - name: Commit isolated trial records via Git LFS and open PR
+        if: success() && inputs.open_pr == true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_STAGES: ${{ inputs.stages }}
@@ -135,7 +137,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "${BRANCH}"
-          git add native-prebuilt/
+          git add -- native-prebuilt/caterrr/
           if git diff --cached --quiet; then
             echo "No changes in native-prebuilt/; skipping PR."
             exit 0
@@ -146,5 +148,5 @@ jobs:
             --base main \
             --head "${BRANCH}" \
             --title "chore(native-prebuilt): convert caterrr GLB (${INPUT_STAGES})" \
-            --body "Automated conversion from pinned \`caterrr-source-catalog.json\` via \`inkwave-caterrr-prebuild.yml\` (run \`${RUN_ID}\`). Raw GLB files were discarded on the runner; only chunked \`native-prebuilt/\` payloads were committed via Git LFS." \
+            --body "Automated conversion from pinned \`caterrr-source-catalog.json\` via \`inkwave-caterrr-prebuild.yml\` (run \`${RUN_ID}\`). Raw GLB files were discarded on the runner; only trial records under \`native-prebuilt/caterrr/\` were committed via Git LFS." \
             || echo "Branch pushed (${BRANCH}); skipped PR creation (enable Actions PR permission or open manually)."
