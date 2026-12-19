@@ -34,6 +34,14 @@ const views = option('--views', 'spawn,mid').split(',').filter(Boolean);
 const out = option('--out', '.ci-scratch/gpu-ab');
 const label = option('--label', 'ab');
 const png = argv.includes('--png');
+// --hide a,b: in the "before" variant, also hide scene objects with these names
+// (e.g. native-game-ink: the native ink overlay and its stencil mask). Used to
+// bound what removing a whole draw layer could save; it changes the image.
+const hide = option('--hide', '').split(',').filter(Boolean);
+// --flat a,b: in the "before" variant, give objects with these names a minimal
+// unlit material with the same blending, depth, polygon-offset and stencil state.
+// The difference to the original isolates what their own shading costs.
+const flat = option('--flat', '').split(',').filter(Boolean);
 if (/^\/(tmp|var\/tmp|dev\/shm)(\/|$)/.test(path.resolve(out))) throw new Error('evidence must not live in a temporary directory');
 fs.mkdirSync(out, { recursive: true });
 const NATIVE = ['airport', 'barnacle', 'bluefin', 'brinewater', 'crableg', 'eeltail', 'flounder', 'hagglefish', 'hammerhead', 'humpback', 'inkblot', 'mako', 'manta', 'mincemeat', 'museum', 'robo', 'scorch', 'shipshape', 'sturgeon', 'umami', 'undertow', 'urchin', 'wahoo'];
@@ -53,7 +61,7 @@ const { contentHash } = JSON.parse(fs.readFileSync(path.join(root, 'inkwave-buil
 if (!/^[a-f0-9]{64}$/.test(contentHash || '')) throw new Error('Missing build content hash');
 const file = path.join(out, `${label}-${device}-${quality}.json`);
 const redo = argv.includes('--redo');
-const conditions = { contentHash, device, quality, disable, iterations, renders, setupFrames, views, png };
+const conditions = { contentHash, device, quality, disable, iterations, renders, setupFrames, views, png, hide, flat };
 const report = resumeGpuEvidence(file, conditions, redo) ||
   { site: root, device, quality, disable, iterations, renders, setupFrames, conditions, results: {} };
 const server = http.createServer((req, res) => {
@@ -126,13 +134,25 @@ try {
             const n = await page.evaluate(() => { __G.game.R.render(); return performance.getEntriesByType('resource').length; });
             if (n === last && i >= 3) break; last = n; await page.waitForTimeout(500);
           }
-          const row = await page.evaluate(async ({ disable, iterations, renders, png }) => {
+          const row = await page.evaluate(async ({ disable, iterations, renders, png, hide, flat }) => {
+            const THREE = flat.length ? await import('three') : null;
             const G = __G, g = G.game, r = G.renderer, gl = r.getContext();
             const base = location.pathname;
             const mode = (off) => {
               history.replaceState(null, '', base + (off ? '?iwGpuWasteDisable=' + disable : ''));
               G.scene.traverse((o) => { const m = o.material; for (const x of Array.isArray(m) ? m : m ? [m] : []) x.needsUpdate = true; });
               window.dispatchEvent(new Event('iw-gpu-waste-switch'));
+              if (flat.length) G.scene.traverse((o) => {
+                if (!flat.includes(o.name) || !o.material || Array.isArray(o.material)) return;
+                if (!o._gwMaterial) {
+                  const m = o.material, b = new THREE.MeshBasicMaterial({ color: 0x808080, transparent: m.transparent, opacity: 0.5, side: m.side,
+                    depthWrite: m.depthWrite, depthTest: m.depthTest, polygonOffset: m.polygonOffset, polygonOffsetFactor: m.polygonOffsetFactor, polygonOffsetUnits: m.polygonOffsetUnits });
+                  for (const k of ['stencilWrite', 'stencilWriteMask', 'stencilFunc', 'stencilRef', 'stencilFuncMask', 'stencilFail', 'stencilZFail', 'stencilZPass', 'blending', 'colorWrite']) b[k] = m[k];
+                  b.userData = m.userData; o._gwMaterial = m; o._gwFlat = b;
+                }
+                o.material = off ? o._gwFlat : o._gwMaterial;
+              });
+              if (hide.length) G.scene.traverse((o) => { if (hide.includes(o.name)) { if (o._gwVisible === undefined) o._gwVisible = o.visible; o.visible = off ? false : o._gwVisible; } });
             };
             if (!window.gwSyncFbo) {
               const f = gl.createFramebuffer(), t = gl.createTexture(), pd = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), pr = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), pu = gl.getParameter(gl.ACTIVE_TEXTURE);
@@ -163,7 +183,7 @@ try {
             const med = (a) => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
             const b64 = (p) => { let t = ''; for (let i = 0; i < p.length; i += 0x8000) t += String.fromCharCode.apply(null, p.subarray(i, i + 0x8000)); return btoa(t); };
             return { times, median: { before: med(times.before), after: med(times.after) }, stats, pixels: { total: A.length / 4, differing, max, hist }, images: png && differing ? { w: gl.drawingBufferWidth, h: gl.drawingBufferHeight, before: b64(A), after: b64(B) } : null };
-          }, { disable, iterations, renders, png });
+          }, { disable, iterations, renders, png, hide, flat });
           if (row.images) {
             const { w, h } = row.images, A = Buffer.from(row.images.before, 'base64'), B = Buffer.from(row.images.after, 'base64'), D = Buffer.alloc(A.length);
             for (let k = 0; k < A.length; k += 4) { const m = Math.max(Math.abs(A[k] - B[k]), Math.abs(A[k + 1] - B[k + 1]), Math.abs(A[k + 2] - B[k + 2])); D[k] = m ? 255 : A[k] >> 2; D[k + 1] = m ? Math.min(255, m * 8) : A[k + 1] >> 2; D[k + 2] = A[k + 2] >> 2; D[k + 3] = 255; }
