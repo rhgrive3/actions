@@ -10,9 +10,16 @@
  *
  * Requires `meshoptimizer` (WASM) installed in the runtime environment.
  * Does NOT modify collision, BVH, or paint-face buffers.
+ *
+ * Airport static-only pass (meshoptimizer@1.3.0, no visibility culler):
+ * From this directory, BASE is the hydrated native-prebuilt/airport at 5543770.
+ * node optimize-display-mesh-v9.mjs --airport-static --stage-dir "$BASE" --out-dir "$WORK/v9"
+ * node emit-prebuilt-eeltail-v9.mjs --base-dir "$BASE" --v9-dir "$WORK/v9" --out-dir "$WORK/airport"
+ * INKWAVE_AIRPORT_BASE="$BASE" node --test ../../tests/airport-static.test.mjs
  */
 
 import fs from 'fs';
+import { createHash } from 'node:crypto';
 import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
@@ -26,10 +33,11 @@ function parseArgs(argv) {
     if (k === '--stage-dir') args.stageDir = argv[++i];
     else if (k === '--out-dir') args.outDir = argv[++i];
     else if (k === '--vis-cull-bin') args.visCullBin = argv[++i];
+    else if (k === '--airport-static') args.airportStatic = true;
     else if (k === '--res') args.res = Number(argv[++i]) || 256;
   }
-  if (!args.stageDir || !args.outDir || !args.visCullBin) {
-    console.error('Usage: node optimize-display-mesh-v9.mjs --stage-dir <dir> --out-dir <dir> --vis-cull-bin <path> [--res 256]');
+  if (!args.stageDir || !args.outDir || Boolean(args.visCullBin) === Boolean(args.airportStatic)) {
+    console.error('Usage: node optimize-display-mesh-v9.mjs --stage-dir <dir> --out-dir <dir> (--vis-cull-bin <path> [--res 256] | --airport-static)');
     process.exit(2);
   }
   return args;
@@ -216,7 +224,7 @@ function splitComponents(verts, triGlobalIndices) {
   return [...groups.values()];
 }
 
-function simplifyComponent(verts, compGlobalIdx, { targetRatio, maxError, normalWeight, lockBorder, maxDrift }) {
+function simplifyComponent(verts, compGlobalIdx, { targetRatio, maxError, normalWeight, lockBorder, maxDrift, strict = false }) {
   const numTris = compGlobalIdx.length / 3;
   if (numTris <= 4) return compGlobalIdx;
 
@@ -257,12 +265,13 @@ function simplifyComponent(verts, compGlobalIdx, { targetRatio, maxError, normal
   }
 
   const targetIndices = Math.max(6, Math.floor((compGlobalIdx.length * targetRatio) / 3) * 3);
-  const flags = ['Permissive', 'ErrorAbsolute'];
+  const flags = strict ? ['ErrorAbsolute'] : ['Permissive', 'ErrorAbsolute'];
   if (lockBorder) flags.push('LockBorder');
 
+  const uvWeight = strict ? 0.2 : 0.02;
   const [resIdx] = MeshoptSimplifier.simplifyWithAttributes(
     localIdx, pos, 3, attrs, 5,
-    [normalWeight, normalWeight, normalWeight, 0.02, 0.02],
+    [normalWeight, normalWeight, normalWeight, uvWeight, uvWeight],
     null, targetIndices, maxError, flags
   );
 
@@ -291,7 +300,26 @@ function simplifyComponent(verts, compGlobalIdx, { targetRatio, maxError, normal
 
 await MeshoptSimplifier.ready;
 const args = parseArgs(process.argv);
-const stage = JSON.parse(fs.readFileSync(path.join(args.stageDir, 'stage.json'), 'utf8'));
+const stageBytes = fs.readFileSync(path.join(args.stageDir, 'stage.json'));
+const stage = JSON.parse(stageBytes);
+// Airport's prebuilt flags every active object as alpha. These four static sandbag
+// assemblies have opaque prebuilt materials, no rule layers or depth fixes.
+// Pin this reviewed input so a later export or a repeated pass fails closed.
+const airportParts = new Set([
+  'Fld_Propeller00_HihgeB_low3_1__SideFloorParts00',
+  'Fld_Propeller00_Prop_ConstructionSandbag_0_10__SandbagRubberMat',
+  'Fld_Propeller00_Prop_Ruins03FireproofMortar_0_10__FireproofMortar',
+  'Fld_Propeller00_sandBag01_low10_1__Props03',
+]);
+if (args.airportStatic) {
+  const sha = data => createHash('sha256').update(data).digest('hex');
+  if (sha(stageBytes) !== '198ced7192d608850b04a7b68d9e033f012dff38b3bebe0c6767bd46017f08e4')
+    throw Error('Expected the reviewed Airport prebuilt');
+  for (const array of Object.values(stage.arrays)) for (const chunk of array.chunks) {
+    if (sha(fs.readFileSync(path.join(args.stageDir, chunk.file))) !== chunk.sha256)
+      throw Error('Airport payload mismatch: ' + chunk.file);
+  }
+}
 const verts = loadConcatBin(args.stageDir, stage.arrays.vertices);
 const rawIndices = loadConcatBin(args.stageDir, stage.arrays.indices);
 const objects = stage.manifest.objects;
@@ -304,8 +332,8 @@ for (const obj of objects) {
   }
 }
 
-const probes = generateGameplayProbes(args.stageDir, stage);
-const maxPx = runVisCull(args.visCullBin, verts, globalIndices, objects, probes, args.res);
+const maxPx = args.airportStatic ? null : runVisCull(args.visCullBin, verts, globalIndices, objects,
+  generateGameplayProbes(args.stageDir, stage), args.res);
 
 const newObjects = [];
 const outIndicesChunks = [];
@@ -320,6 +348,12 @@ for (const obj of objects) {
   }
 
   const objGlobalIdx = globalIndices.subarray(obj.io, obj.io + obj.ic);
+  if (args.airportStatic && !airportParts.has(obj.name)) {
+    newObjects.push({ ...obj, io: totalOutIndices, vo: 0 });
+    outIndicesChunks.push(objGlobalIdx);
+    totalOutIndices += obj.ic;
+    continue;
+  }
   const comps = splitComponents(verts, objGlobalIdx);
   const objOut = [];
 
@@ -328,7 +362,7 @@ for (const obj of objects) {
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     let compMaxPx = 0;
     for (const localT of comp) {
-      const px = maxPx[triStart + localT];
+      const px = maxPx?.[triStart + localT] ?? 0;
       if (px > compMaxPx) compMaxPx = px;
       for (let k = 0; k < 3; k++) {
         const vi = objGlobalIdx[localT * 3 + k];
@@ -348,7 +382,7 @@ for (const obj of objects) {
     else if (dist > 22) zone = 'mid';
     else if (dist > 2) zone = 'near';
 
-    if (!obj.collidable && !obj.paintable) {
+    if (!args.airportStatic && !obj.collidable && !obj.paintable) {
       if ((zone === 'far' && (maxDim < 1.5 || compMaxPx <= 1)) ||
           (zone === 'mid' && (maxDim < 0.7 || compMaxPx <= 1))) {
         continue;
@@ -356,7 +390,9 @@ for (const obj of objects) {
     }
 
     let keptLocalTris;
-    if (zone === 'in' && comp.length <= 14) {
+    if (args.airportStatic) {
+      keptLocalTris = comp;
+    } else if (zone === 'in' && comp.length <= 14) {
       if (compMaxPx === 0) continue;
       keptLocalTris = comp;
     } else {
@@ -379,7 +415,13 @@ for (const obj of objects) {
     let result = compIndices;
     const isSpecial = (obj.alpha || obj.grate || obj.glass);
 
-    if (zone === 'in') {
+    if (args.airportStatic) {
+      if (keptLocalTris.length > 14 && minDim >= 0.03) {
+        result = simplifyComponent(verts, compIndices, {
+          targetRatio: 0.55, maxError: 0.015, normalWeight: 0.045, lockBorder: true, maxDrift: 0.015, strict: true
+        });
+      }
+    } else if (zone === 'in') {
       if (keptLocalTris.length > 14 && minDim >= 0.03 && !isSpecial) {
         result = simplifyComponent(verts, compIndices, obj.paintable
           ? { targetRatio: 0.55, maxError: 0.020, normalWeight: 0.06, lockBorder: false, maxDrift: 0.025 }
