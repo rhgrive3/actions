@@ -361,15 +361,16 @@ const musicParameterizedCases = [
   ["for (const pending of [false,true]) test(", 2],
   ["for(const action of ['explicit-menu','hidden-resume','rollback']) test(", 3],
   ["for(const state of ['failed','paused','ended','error']) test(", 4],
+  ["for (const oldResult of ['resolve', 'reject']) test(", 2],
 ];
 function streamedMusicRegistrationContract(source) {
   const standalone = [...source.matchAll(/^test\('([^']+)'/gm)].map(match => match[1]);
   assert.deepEqual(standalone, musicStandaloneCases, 'all seven standalone cases remain registered');
   const groups = source.match(/^for\s*\(.* test\(/gm) || [];
   assert.deepEqual(groups, musicParameterizedCases.map(([registration]) => registration),
-    'all six parameterized groups remain registered, including both preload groups');
+    'all seven parameterized groups remain registered, including both preload groups and retiring rearm');
   assert.equal(standalone.length + musicParameterizedCases.reduce((sum, [, count]) => sum + count, 0),
-    23, 'seven standalone plus 2 + 3 + 2 + 2 + 3 + 4 parameterized cases');
+    25, 'seven standalone plus 2 + 3 + 2 + 2 + 3 + 4 + 2 parameterized cases');
 }
 
 test('streamed music registration contract rejects each missing standalone or parameterized group', () => {
@@ -384,7 +385,7 @@ test('streamed music registration contract rejects each missing standalone or pa
   }
 });
 
-test('emitted streamed music gate runs all twenty-three cases on the built runtime', () => {
+test('emitted streamed music gate runs all twenty-five cases on the built runtime', () => {
   const match = /      - name: Verify emitted streamed music teardown and suspended recovery\n([\s\S]*?)(?=      - (?:name:|uses:)|$)/.exec(workflow);
   assert.ok(match, 'emitted streamed music step remains registered');
   const step = match[1];
