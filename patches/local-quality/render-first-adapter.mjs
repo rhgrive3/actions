@@ -135,6 +135,15 @@ export function adaptRenderFirst(rel, code, replaceOnce, { auto = RENDER_FIRST_A
     '    }\n' +
     '    this._iwPresent(dt, titleDemo, tA, m, setUp, measureCPU);\n' +
     '  }\n\n' +
+    '  renderFirstMode(dt = 0, hz = 60) {\n' +
+    '    if (typeof this.renderFirst === \'boolean\') return this.renderFirst;\n' +
+    '    if (this._iwRenderFirstQuery === undefined) this._iwRenderFirstQuery = iwRenderFirstQuery();\n' +
+    '    if (this._iwRenderFirstQuery !== null) return this._iwRenderFirstQuery;\n' +
+    '    // Online matches keep the classic order: relay messages handled between\n' +
+    '    // the two halves have not been verified against host/guest replication.\n' +
+    '    if (!IW_RENDER_FIRST_AUTO || G.netm || G.net?.state === \'match\') return false;\n' +
+    '    return iwRenderFirstAuto(this._iwRenderFirstAuto || (this._iwRenderFirstAuto = iwRenderFirstAutoState()), dt, hz);\n' +
+    '  }\n\n' +
     '  _iwDrainPending(split) {\n' +
     '    // Split: draw the pending step and hand it to the GPU before simulating.\n' +
     '    // Classic (a mode switch, a debt drain, a direct call): run its updates\n' +
@@ -174,18 +183,5 @@ export function adaptRenderFirst(rel, code, replaceOnce, { auto = RENDER_FIRST_A
     '    this._iwSplitCall = this.renderFirstMode(dt, capHz || this._iwRefreshProbe?.rate || 60);\n' +
     '    try { this._frame(dt); } finally { this._iwSplitCall = false; }\n',
     'render-first: RAF loop sets the split flag');
-  code = replaceOnce(code,
-    '  _frame(dt) {\n',
-    '  renderFirstMode(dt = 0, hz = 60) {\n' +
-    '    if (typeof this.renderFirst === \'boolean\') return this.renderFirst;\n' +
-    '    if (this._iwRenderFirstQuery === undefined) this._iwRenderFirstQuery = iwRenderFirstQuery();\n' +
-    '    if (this._iwRenderFirstQuery !== null) return this._iwRenderFirstQuery;\n' +
-    '    // Online matches keep the classic order: relay messages handled between\n' +
-    '    // the two halves have not been verified against host/guest replication.\n' +
-    '    if (!IW_RENDER_FIRST_AUTO || G.netm || G.net?.state === \'match\') return false;\n' +
-    '    return iwRenderFirstAuto(this._iwRenderFirstAuto || (this._iwRenderFirstAuto = iwRenderFirstAutoState()), dt, hz);\n' +
-    '  }\n\n' +
-    '  _frame(dt) {\n',
-    'render-first: mode selection');
   return code + RENDER_FIRST_HELPERS.replace('__AUTO__', auto ? 'true' : 'false');
 }
