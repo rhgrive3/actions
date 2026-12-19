@@ -89,7 +89,7 @@ test('ranked pose stops floor probing after support and rejects stale time witho
  assert.equal(admitRankedPose(other,row,actor,1,noFloor),true);assert.equal(probes,5);assert.equal(other.last.grounded,false);
 });
 test('native branded Rainmaker LOS is lazy after score ordering; selected lane and path attempts are unchanged',async()=>{
- const module=await actualModule('patches/splatoon3/runtime/ranked/bots.mjs',{extra:'export {rainmakerBarrierApproach, BARRIER_APPROACH_PENDING};'}),fn=module.api.rainmakerBarrierApproach;
+ const module=await actualModule('patches/splatoon3/runtime/ranked/bots.mjs',{extra:'export {rainmakerBarrierApproach};'}),fn=module.api.rainmakerBarrierApproach;
  let skipped=0;
  for(let seed=0;seed<200;seed++){
   function run(branded,replace=false){
@@ -99,11 +99,7 @@ test('native branded Rainmaker LOS is lazy after score ordering; selected lane a
    if(branded)frame[OWNED_RANKED_BLOCKED]=frame.blocked;
    if(replace){const original=frame.blocked;frame.blocked=(...args)=>original(...args);}
    const G={nav:{nodes,validIds:nodes.map(x=>x.id),nearest:()=>0,path(_s,id){paths.push(id);return(id+seed)%4===0;}}};
-   for(let step=0;step<=nodes.length;step++){
-    const result=fn(brain,{x:0,y:0,z:0},null,frame,G);
-    if(result!==module.api.BARRIER_APPROACH_PENDING)return{result:result&&{...result},calls,paths};
-   }
-   assert.fail('firing-position selection did not finish');
+   const result=fn(brain,{x:0,y:0,z:0},null,frame,G);return{result:result&&{...result},calls,paths};
   }
   const a=run(false),b=run(true);assert.deepEqual(b.result,a.result);assert.deepEqual(b.paths,a.paths);assert.ok(b.calls.length<=a.calls.length);skipped+=a.calls.length-b.calls.length;
   const custom=run(true,true);assert.deepEqual(custom,a,'replaced callbacks restore original evaluation order');
