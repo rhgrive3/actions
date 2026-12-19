@@ -1,6 +1,6 @@
 # ステージ装飾の描画量比較
 
-基準は `5543770`、ステージ変更後は `590dcf0`。Halyard で小さな面取りとタイヤ断面を簡略化し、平面文字の重なり防止用オフセットから生じた側面を省いた。Cargo でも平面文字、車輪、細い金具を整理した。MAP3 は細い円柱を12角から8角にし、屋根の骨組みの分割数を屋根に合わせた。いずれも装飾の生成時に適用する。毎フレームの判定処理は追加していない。
+基準は `5543770`、自作4ステージの変更後は `590dcf0`。Halyard で小さな面取りとタイヤ断面を簡略化し、平面文字の重なり防止用オフセットから生じた側面を省いた。Cargo でも平面文字、車輪、細い金具を整理した。MAP3 は細い円柱を12角から8角にし、屋根の骨組みの分割数を屋根に合わせた。いずれも装飾の生成時に適用する。毎フレームの判定処理は追加していない。
 
 ## 製品ビルドの装飾だけを比較
 
@@ -33,18 +33,48 @@ Turf、昼、easy、960×540、low、影とブルーム無効。デバッグ機�
 
 基準の変換済みデータに限定した `--airport-static` を使用。静的な4部品で境界を固定し、遠景や視点による除外は行わない。表示メッシュ全体で159,365 → 154,029三角形（3.35%減）、193,296 → 189,958頂点。ほかの物体の表示データ、衝突・BVH・塗りを含む表示以外の12チャンクはバイト単位で一致した。変換後の3ファイルは別の Git LFS 保存先に再取得し、ハッシュと製品ビルドへの採用を確認した。ブラウザで元データから再変換する経路には適用されない。
 
-テクスチャなしの nativeDisplay、low、800×450、固定照明の8視点で三角形数は各772〜3,792枚減少。透明物の見え方、テクスチャ付きのプレイ画面、全ルールでの確認は残る。他のネイティブ22ステージには適用していない。
+テクスチャなしの nativeDisplay、low、800×450、固定照明の8視点で三角形数は各772〜3,792枚減少。透明物の見え方、テクスチャ付きのプレイ画面、全ルールでの確認は残る。
+
+## Airport 以外のネイティブ22ステージ
+
+`5543770` の変換済みモデルを調べ、`9f2a31c` で11ステージを更新。22ステージ合計で表示用の三角形を3,603,096枚から3,572,813枚へ30,283枚（0.84%）、頂点を45,864個削減した。変更した11ステージでは三角形が1.52%減少。各ステージを単独で読み込むため、合計の削減率から対戦中の速度は推定できない。
+
+| ステージ | 表示三角形 変更前 | 変更後 | 削減数 | 削減率 | 視点数 | 描画時の削減数の範囲 |
+|---|---:|---:|---:|---:|---:|---:|
+| Barnacle | 141,408 | 140,838 | 570 | 0.40% | 12 | 500〜570 |
+| Bluefin | 140,126 | 139,118 | 1,008 | 0.72% | 12 | 48〜1,008 |
+| Brinewater | 193,837 | 193,649 | 188 | 0.10% | 11 | 42〜188 |
+| Crableg | 209,353 | 202,888 | 6,465 | 3.09% | 13 | 0〜5,788 |
+| Eeltail | 230,045 | 229,625 | 420 | 0.18% | 11 | 0〜414 |
+| Mincemeat | 156,992 | 156,510 | 482 | 0.31% | 11 | 22〜320 |
+| Scorch | 212,077 | 211,517 | 560 | 0.26% | 11 | 0〜560 |
+| Shipshape | 208,768 | 208,509 | 259 | 0.12% | 10 | 0〜130 |
+| Umami | 223,078 | 222,768 | 310 | 0.14% | 10 | 0〜274 |
+| Undertow | 105,184 | 85,243 | 19,941 | 18.96% | 17 | −400〜12,749 |
+| Urchin | 167,991 | 167,911 | 80 | 0.05% | 10 | 0〜80 |
+
+Undertow と Crableg では、材質と境界が同じ不透明な背景で、位置、法線、UV、面の向き、法線コーンが一致する重複面を除去した。片方にしかない面は残した。残り9ステージは選定した静的部品の境界を固定して簡略化し、描画時の分割条件が変わらないようにした。Scorch は削りすぎると一部視点で描画量が増えたので削減を抑え、Urchin は操作盤の陰影を保つため法線の重みを上げた。
+
+Flounder、Hagglefish、Hammerhead、Humpback、Inkblot、Mako、Manta、Museum、Robo、Sturgeon、Wahoo は据え置き。可動部、透過材質、重なり対策の対象、広い床などを除外したうえで、見た目への影響に見合う削減候補が残らなかった。
+
+### 描画の確認
+
+[視点別の結果とカメラ位置](native-stage-views.csv) は Chromium + SwiftShader、640×360、垂直画角60°、アンチエイリアス有効、固定の平行光と半球光で測定した。両方に同じ KTX2 テクスチャを読み込み、`nativeDisplay` の low、`prebuilt: true, optimization: false` でステージだけを描画。プレイヤー、HUD、影は含まない。右端は Three.js の `renderer.info.render.triangles` の変更前から変更後を引いた値。画面外の除外や複数回の描画により、モデルの削減数とは異なる。
+
+128視点中114視点で描画三角形が減り、13視点で同数。Undertow の地面の下からの1視点（view 6）で400枚増えた。描画呼び出しは Undertow と Crableg の全視点で各1回減り、他は同数。RGB いずれかの差が16/255を超える画素の割合は最大0.0525%（Bluefin）。対戦中の FPS や実機での見え方は未確認。
+
+変更は変換済みモデルの `stage.json`、`vertices.0.bin`、`indices.0.bin` のみ。衝突、塗り、BVH を含む表示以外の配列はバイト単位で一致した。Git LFS から33ファイルを別の保存先に再取得してハッシュを照合し、製品ビルドで全23ステージの採用と変更したファイルの一致を確認した。ブラウザでの再変換経路には適用されない。
 
 ## 再現
 
-基準の worktree でビルドした出力を BASE_SITE に指定し、変更後のルートで実行する。Airport の再生成手順は `patches/native-stages/tools/experimental/optimize-display-mesh-v9.mjs` 冒頭にある。Airport のテストには基準の LFS 取得済みディレクトリと meshoptimizer@1.3.0 が必要。
+基準の worktree でビルドした出力を BASE_SITE に指定し、変更後のルートで実行する。Airport の再生成手順は `patches/native-stages/tools/experimental/optimize-display-mesh-v9.mjs` 冒頭にある。ネイティブのテストには meshoptimizer@1.3.0 と、基準の Git LFS 取得済み native-prebuilt ディレクトリ（BASE_NATIVE）が必要。追加11ステージのテストは reviewed-static.json に記録した基準版から --reviewed-static で一時ディレクトリに再生成する。
 
 ```sh
 node scripts/build-inkwave.mjs inkwave-public _site
 node scripts/check-inkwave-startup-budget.mjs _site
 INKWAVE_BUILT_SITE=_site node --test scripts/tests/inkwave-selected-prop-pack-contracts.test.mjs
 CHROMIUM_PATH=/usr/bin/chromium node scripts/compare-stage-decoration.mjs "$BASE_SITE" _site .browser-evidence/stage-compare
-INKWAVE_AIRPORT_BASE="$BASE_AIRPORT" node --test patches/native-stages/tests/{airport-static,eeltail-experiments}.test.mjs
+INKWAVE_NATIVE_STATIC_BASE="$BASE_NATIVE" INKWAVE_AIRPORT_BASE="$BASE_NATIVE/airport" node --test patches/native-stages/tests/{reviewed-static,airport-static,eeltail-experiments}.test.mjs
 ```
 
 比較スクリプトは装飾単体の数値を comparison.json に、固定視点を PNG に保存する。三角形数が同じか増えた条件はすべて `findings` に記録する。同数だけなら成功、増加が1件でもあれば全件の出力後に終了コード1となる。当たり判定などの一致条件は従来どおり必須。対戦および Airport の視点確認は別途実施した。既存の `scripts/check-inkwave-selected-prop-packs.mjs` は基準・変更後ともに `halyard world parity` で失敗。旧参照データにある未使用 UV が現行の一部の材質では省かれている。診断用にこの差を除くと全ステージの形状・当たり判定・アニメーションの比較を通過し、その後に公開カタログの比較で停止した。既存の判定条件は変更していない。
