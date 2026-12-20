@@ -122,3 +122,43 @@ for (const fractional of [false, true]) {
     }
   });
 }
+
+test('Turf cutoff counts installed guest growth, not growth before a queued stamp is applied', async () => {
+  const options = { productionComposition: true, fullRuntime: true, realProjectiles: true,
+    vmPerformance: { now: () => 1000 },
+    extraExports: "export {Match} from './inkwave-public/src/game/match.js';" };
+  for (const played of [true, false]) {
+    const host = makePeer(await fixture(options), 'a'), guest = makePeer(await fixture(options), 'b');
+    try {
+      host.match.time = 7 * step; host.G.time = 180 - host.match.time;
+      guest.G.time = host.G.time;
+      splat(guest, 1, 13, 3, 1, .375, { kind: 'bomb', claimOwner: guest.actor });
+      assert.deepEqual(counts(guest), [0, 479], 'a non-instant stamp initially paints only its core');
+      const event = JSON.parse(JSON.stringify(guest.net.out.at(-1)));
+      host.net.onMessage('b', { k: 't', ts: event[0], r: 2, u: event.at(-2), e: [event, [...event]] });
+      const peer = host.net.peers.get('b');
+      assert.deepEqual(Array.from(peer.events, row => [row._netSeq, row._deadlineEligible]), [[1, true]]);
+      if (played) {
+        peer.tr = event[0] + .001;
+        host.net._playEvents();
+        assert.equal(peer.events.length, 0);
+      }
+      for (let i = 0; i < 6; i++) host.step();
+      assert.deepEqual(counts(host), [0, played ? 483 : 0]);
+      host.step();
+      const frozen = [0, played ? 489 : 479];
+      assert.deepEqual(counts(host), frozen);
+      assert.deepEqual(host.map, [frozen]);
+      const packet = host.wire.find(d => d.k === 'st' && d.s === 'finish');
+      assert.ok(packet);
+      guest.net.onMessage('a', packet);
+      assert.deepEqual(Array.from(guest.match.s3FinishCoverage, x => Math.round(x * host.paint.turfTotal)), frozen);
+      assert.equal(guest.match.s3FinishMapDataUrl, host.match.s3FinishMapDataUrl);
+      assert.equal(host.net.commitDeadlinePaint(), 0);
+      assert.equal(host.paint.growing.length, 1, 'the admitted stamp creates exactly one growth record');
+      assert.equal(host.net._paintClockState.applied.get('b'), 1);
+    } finally {
+      host.close(); guest.close();
+    }
+  }
+});
