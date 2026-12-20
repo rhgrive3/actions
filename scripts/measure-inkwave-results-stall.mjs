@@ -70,10 +70,12 @@ try {
     // their link waits would be lost.
     if (typeof g.debug?.freeze !== 'function') throw Error('debug.freeze unavailable');
     g.debug.freeze();
-    if (noHold) {
-      if (!g.showcase) throw Error('showcase unavailable');
-      Object.defineProperty(g.showcase, '_iwWarmHold', { configurable: true, get: () => null, set: () => {} });
-    }
+    if (!g.showcase) throw Error('showcase unavailable');
+    if (noHold) Object.defineProperty(g.showcase, '_iwWarmHold', { configurable: true, get: () => null, set: () => {} });
+    // Count the results draws that the warm hold actually skips: the hold is
+    // decided when render() is called, not at the end of the frame.
+    const sc = g.showcase, render = sc.render; window.__heldDraws = 0;
+    sc.render = function (...a) { if (this.mode === 'results' && this._iwWarmHold && performance.now() < this._iwWarmHold.until) window.__heldDraws++; return render.apply(this, a); };
   }, { stage, duration, noHold });
   // Play the match without drawing until shortly before its end.
   await page.evaluate(async () => {
@@ -107,6 +109,7 @@ try {
     const row = await page.evaluate(async () => {
       const G = __G, g = G.game, info = G.renderer.info;
       if (window.__glT) { window.__glT = {}; window.__glP = []; }
+      window.__heldDraws = 0;
       const t0 = performance.now();
       g._frame(1 / 60);
       const ms = performance.now() - t0;
@@ -117,7 +120,7 @@ try {
       const names = new Map((G.renderer.info.programs || []).map((p) => [p.program, p.name + ':' + String(p.cacheKey).length + ':' + (p.cacheKey.match(/(?:^|,)(true|false),/)?.[1] ?? '')]));
       const waits = (window.__glP || []).map(([p, e, pname]) => [names.get(p) || '?', Math.round(e), pname]);
       const gt = window.__glT ? Object.entries(window.__glT).filter(([, v]) => v[0] >= 5).sort((a, b) => b[1][0] - a[1][0]).slice(0, 8).map(([k, v]) => [k, Math.round(v[0]), v[1]]) : undefined;
-      return { ms, wall, gt, waits, held: !!g.showcase?._iwWarmHold, screen: g.menus?.current ?? null, state: G.match?.state ?? null, mode: G.mode, calls: info.render.calls, tris: info.render.triangles,
+      return { ms, wall, gt, waits, heldDraws: window.__heldDraws, screen: g.menus?.current ?? null, state: G.match?.state ?? null, mode: G.mode, calls: info.render.calls, tris: info.render.triangles,
         programs: info.programs?.length ?? null, geometries: info.memory.geometries, textures: info.memory.textures };
     });
     if (profiling && sinceResults >= 8) {
@@ -145,7 +148,7 @@ report.summary = {
   transitionTop: [...report.rows].sort((a, b) => b.ms - a.ms).slice(0, 8).map((r) => ({ i: r.i, sinceResults: r.sinceResults, ms: Math.round(r.ms), wall: Math.round(r.wall), screen: r.screen, state: r.state, programs: r.programs, calls: r.calls })),
   programs: { start: report.rows[0]?.programs, end: report.rows.at(-1)?.programs },
   frozen: report.frozen,
-  heldFrames: report.rows.filter((r) => r.held).length,
+  heldDraws: report.rows.reduce((a, r) => a + r.heldDraws, 0),
   // Link waits from the results entry on; the first drawn battle frame
   // compiles the battle programs and is reported separately.
   resultsLinkWaitMs: glTime ? rs.reduce((a, r) => a + r.waits.reduce((b, w) => b + w[1], 0), 0) : null,
