@@ -10,7 +10,7 @@ import {NATIVE_ZFIGHTING_PROFILES as current} from '../../runtime/native-zfighti
 
 const file = new URL('../../runtime/native-zfighting-profiles.mjs', import.meta.url);
 const root = 'native-prebuilt';
-const ids = fs.readdirSync(root).filter(id=>id!=='packs').sort();
+const ids = fs.readdirSync(root).filter(id=>id!=='packs'&&id!=='caterrr').sort();
 assert.equal(ids.length, 25);
 for (const id of Object.keys(current)) assert(ids.includes(id), id);
 

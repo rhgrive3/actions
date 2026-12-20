@@ -84,7 +84,7 @@ function* classifyInkUnderlays(level, data, reuseHit=false) {
 //  - the surface is covered within TURF_COVER by a surface facing the same way
 //    (a slab laid over the floor), or the cell lies inside a closed source
 //    solid (its up and horizontal rays all leave through back faces);
-//  - its centre lies outside the arena bounds or at/below the fall-death height.
+//  - its centre lies outside the arena bounds or at/below the water surface.
 const TURF_COVER = 0.08, TURF_INSIDE_REACH = 24, TURF_PROBE = 0.06;
 const TURF_RAY = Object.freeze({});
 const TURF_SIDES = [[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]];
@@ -92,7 +92,7 @@ function* classifyTurfCells(level){
  const world=level.triangleWorld,mask=level.mask,faces=level.faces;
  const ignore=new Uint8Array(mask?.length||0);level.turfIgnore=ignore;
  if(!world||!mask||!faces?.length||!(world.triangleCount>0)||typeof world.ray!=='function')return 0;
- const B=level.bounds,fallY=Number.isFinite(PLAYER?.fallDeathY)?PLAYER.fallDeathY:-Infinity,normals=world.normals;
+ const B=level.bounds,waterY=level.nativeWaterY,normals=world.normals;
  const P=new THREE.Vector3(),O=new THREE.Vector3(),D=new THREE.Vector3(),hit={point:new THREE.Vector3(),normal:new THREE.Vector3()};
  const backFace=(origin,dir,far)=>{
   const h=world.ray(origin,dir,far,TURF_RAY,hit);if(!h)return -1;
@@ -116,7 +116,7 @@ function* classifyTurfCells(level){
    if(++work%256===0)yield;
    const local=k-f.grid,i=local%f.nu,j=(local-i)/f.nu,u=(i+.5)*f.cu,v=(j+.5)*f.cv;
    P.copy(f.origin).addScaledVector(f.u,u).addScaledVector(f.v,v);
-   let out=!(P.x>=B.minX&&P.x<=B.maxX&&P.z>=B.minZ&&P.z<=B.maxZ)||P.y<=fallY||!level.containsFaceUV(f,u,v);
+   let out=!(P.x>=B.minX&&P.x<=B.maxX&&P.z>=B.minZ&&P.z<=B.maxZ)||P.y<=waterY||!level.containsFaceUV(f,u,v);
    if(!out&&plane){
     const list=columns.get(column(P.x,P.z));
     if(list)for(const g of list){
@@ -164,6 +164,9 @@ export class NativeLevel extends Level {
  *_initialize(data) {
   const m=data.manifest;
   this.native=true;this.manifest=m;this.data=data;this.layout.nativeSource=true;
+  // Actor death checks also require missing support. Dry tiles on Barnacle
+  // and Robo sit at -1.5, between the sea (-1.6) and that check (-1.45).
+  this.nativeWaterY=Number.isFinite(PLAYER.waterY)?PLAYER.waterY:-Infinity;
   this.homeSuperJumpPoints=this.spawnPads.map(p=>p.clone());
   let nonCollidableDecor=null,worldData=data;
   const mats=m?.materials;
@@ -550,7 +553,7 @@ export function layoutNativePaint(paint,maxDensity){
   if(Array.isArray(pads))for(const p of pads){const y=Array.isArray(p)?p[1]:p?.y;if(Number.isFinite(y)&&y>maxSpawnY)maxSpawnY=y;}
   if(Number.isFinite(maxSpawnY))yCap=maxSpawnY+14;
  }
- const yFloor=-1.45,xzMargin=6;
+ const yFloor=paint.level.nativeWaterY??-Infinity,xzMargin=6;
  const rects=[];
  for(let index=0;index<paint.paintFaces.length;index++){
   const f=paint.paintFaces[index];

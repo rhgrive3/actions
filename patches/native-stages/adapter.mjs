@@ -307,7 +307,12 @@ const game = new Game();`);
   // other fields are compared without building a string per entry.
   // A settled entry keeps its non-drip pieces across ticks and re-runs
   // prepareAncillary with drip counts only; pieces keep the original order.
-  once('    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract);', `    if (isNative && !nativeSlot) {
+  // Local Splashdown records settle once, then only wall drips change.
+  // Consume the scratch mask in place and filter its pieces without mutating
+  // the shared pool or cloning thousands of masks for one settlement pass.
+  once('      if (floorSettled && piece.type !== 3) continue;', `      if (floorSettled && piece.type !== 3) continue;
+      if (localSlam && !nativePieceHasInterior(mask, piece, true)) continue;`);
+  once('    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract);', `    if (isNative && !localSlam && !nativeSlot) {
       const pool = paint._nativeMaskPool || (paint._nativeMaskPool = []);
       nativeSlot = pool[nativeDepth] || (pool[nativeDepth] = {
         map: new Map(), buckets: [], bucketCount: 0,
