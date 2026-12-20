@@ -106,9 +106,14 @@ export const RENDER_FIRST_AUTO_DEFAULT = false;
 
 export function adaptRenderFirst(rel, code, replaceOnce, { auto = RENDER_FIRST_AUTO_DEFAULT } = {}) {
   if (rel !== 'src/main.js') return code;
+  // The native-stage fence (#1723) stays the first statement of _frame: while
+  // an outgoing GPU world is disposed nothing may draw. A step left pending
+  // there is dropped by _iwRunPendingPresent once the new level is published.
+  const fenced = code.match(/  _frame\(dt\) \{\n    if \(this\._nativeStageSwitchPending\) \{\n[\s\S]*?\n      return;\n    \}\n/);
+  const frameHead = fenced ? fenced[0] : '  _frame(dt) {\n';
   code = replaceOnce(code,
-    '  _frame(dt) {\n',
-    '  _frame(dt) {\n' +
+    frameHead,
+    frameHead +
     '    // Render-first: present the step the previous call simulated, inside this\n' +
     '    // frame (the presentation random stream, the recovery guard, profilers\n' +
     '    // and GPU timers all wrap _frame), then simulate.\n' +
