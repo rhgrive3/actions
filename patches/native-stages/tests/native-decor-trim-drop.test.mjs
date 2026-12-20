@@ -172,6 +172,12 @@ test('Native decor preserves structural terrain across all 25 pinned prebuilt st
         for (const [role,file] of Object.entries({albedo:material.albedo,...material.maps}))
           if (file) assert.ok(stage.manifest.prebuiltTextures[file][role], dir+'/'+file);
       }
+      if (dir==='wahoo') {
+        const deck = parts.filter(o=>o.name.startsWith('FldObj_CarouselRespawn_'));
+        assert.equal(deck.length,24);
+        assert.equal(deck.reduce((n,o)=>n+o.ic/3,0),6324);
+        assert.ok(deck.some(o=>o.collidable && o.material.endsWith('_GroundWoodDeckDark')));
+      }
       if (dir==='inkblot') {
         const display = parts.filter(o=>/^(Lft_UplandPartition|DObj_UplandSekko)_/.test(o.name));
         assert.equal(display.reduce((n,o)=>n+o.ic/3,0),3149);

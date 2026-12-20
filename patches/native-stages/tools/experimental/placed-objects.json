@@ -90,7 +90,11 @@
         "TentGeneral00_np",
         "SlopeA",
         "ConcreteWall",
-        "WoodPanel_np"
+        "WoodPanel_np",
+        "FloorCrack",
+        "FloorTileCrack",
+        "FloorCrack_np",
+        "FloorTileCrack_np"
       ]
     }
   },
@@ -117,8 +121,28 @@
       "FldObj_WaveWall00",
       "FldObj_WaveSideTower00",
       "Lft_GeneralCube15x15x15AP",
-      "DObj_Bunker01"
-    ]
+      "DObj_Bunker01",
+      "FldObj_WaveRightPnt"
+    ],
+    "materials": {
+      "FldObj_WaveRightPnt": [
+        "GroundRoughWood",
+        "WallMetalFenceSet_np",
+        "GroundCementLightGrey_np",
+        "WallMetalFenceSet",
+        "WallVinylCover_Black",
+        "Glass",
+        "GroundCementGrey",
+        "GroundCementGrey_np",
+        "GroundConcreteGrey",
+        "GroundPlywood",
+        "GroundPlywood_Multi",
+        "GroundPlywoodBrown",
+        "GroundPlywoodBrown_np",
+        "Plywood",
+        "ShopIronWood"
+      ]
+    }
   },
   "inkblot": {
     "base": "b905dc7da418a1540dd4fc57224de91b5a1d3f93bd8658ad749330b7a72fa4a2",
@@ -147,7 +171,8 @@
       "Lft_GeneralCube15x15x15AP",
       "Lft_GeneralCube30x15x15AP",
       "DObj_BunkerCliff01",
-      "DObj_BunkerCliff02"
+      "DObj_BunkerCliff02",
+      "FldObj_LineRespawnfield"
     ]
   },
   "manta": {
@@ -171,7 +196,12 @@
         "WoodenDeckDoor",
         "SlopeMetalPlate",
         "WoodPlate_np",
-        "WoodPlate_op"
+        "WoodPlate_op",
+        "SteelFrameBlack",
+        "RepeatWall_cp",
+        "MetalFrameSet",
+        "SheetVinyl",
+        "Preview_WoodPlateSG"
       ]
     }
   },
@@ -319,7 +349,8 @@
       "FldObj_CarouselPillar00",
       "Lft_CarouselBridgeMoveA",
       "Lft_CarouselBridgeMoveB",
-      "DObj_BunkerWall02"
+      "DObj_BunkerWall02",
+      "FldObj_CarouselRespawn"
     ]
   }
 }
