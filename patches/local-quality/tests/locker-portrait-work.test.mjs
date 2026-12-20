@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installPortraitWork } from '../portrait-work.mjs';
 
-test('locker portraits wait for each exact pack style, cancel safely, and fall back per actor', async (t) => {
+test('locker and menu portraits use the selected pack head and keep their separate fallback policies', async (t) => {
   const tasks = new Map(), characters = [], draws = [], finished = [];
   const requestIdle = globalThis.requestIdleCallback, cancelIdle = globalThis.cancelIdleCallback;
   t.after(() => { globalThis.requestIdleCallback = requestIdle; globalThis.cancelIdleCallback = cancelIdle; });
@@ -52,8 +52,9 @@ test('locker portraits wait for each exact pack style, cancel safely, and fall b
   }
   installPortraitWork(Showcase, {}, canvas => canvas, new Set(['locker']));
   const showcase = new Showcase();
-  const enqueue = (slot) => {
-    const job = { key: slot, req: { locker: true, size: 320, kind: 'head', style: { species: 'octoling', referenceHair: slot } },
+  const enqueue = (slot, profile = false) => {
+    const intent = profile ? { referenceHead: true, size: 128 } : { locker: true, size: 320 };
+    const job = { key: slot, req: { ...intent, kind: 'head', style: { species: 'octoling', referenceHair: slot } },
       cbs: [canvas => finished.push(canvas)] };
     showcase._pq.push(job);
     showcase._portraitStep();
@@ -92,4 +93,24 @@ test('locker portraits wait for each exact pack style, cancel safely, and fall b
   assert.equal(draws[1][0].style.referenceHair, '007');
   assert.equal(characters[2].disposed, 1);
   assert.equal(finished.length, 2);
+
+  showcase.mode = 'menu';
+  enqueue('010', true);
+  assert.equal(draws.length, 2, 'wait for the mounted menu head rather than drawing the pooled substitute');
+  assert.equal(characters[3].tier, 'game');
+  assert.equal(characters[3]._lockerPreview, undefined);
+  characters[3].resolve({ mounted: true });
+  await flush(); drain(); await flush();
+  assert.equal(draws[2][0], characters[3]);
+  assert.equal(draws[2][0].style.referenceHair, '010');
+  assert.equal(characters[3].disposed, 1);
+  assert.deepEqual(finished[2], { width: 128, height: 128 });
+
+  enqueue('011', true);
+  characters[4].reject(new Error('Optional pack unavailable'));
+  await flush(); drain(); await flush();
+  assert.equal(draws.length, 3, 'leave the profile glyph instead of drawing the old head');
+  assert.equal(finished[3], null);
+  assert.equal(showcase._pcache.has('011'), false);
+  assert.equal(characters[4].disposed, 1);
 });
