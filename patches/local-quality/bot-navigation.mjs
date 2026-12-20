@@ -82,6 +82,9 @@ const NATIVE_SWIM_SPECIALS = new Set([
 
 export function botTravelForm(brain) {
   const a = brain.a, it = a.intent, nav = G.nav, L = G.level;
+  // Ranked replays the native steering tail; a superseded tail cannot leave
+  // behind an urgent form transition for its replacement intent.
+  if (a._s3BotTerrainExit) a._s3BotTerrainExit = false;
   // A sub-hold cancel (bot-cover-ballistics.mjs) marks its squid tap for this
   // update only. Off the grate itself it must survive, or the held sub is
   // released as a throw.
@@ -107,7 +110,17 @@ export function botTravelForm(brain) {
       const h = G.physics.raycast(probe.origin.set(n.x, n.y + 0.1, n.z), probe.dir.set(0, -1, 0), 0.25, probe.hit);
       grates[n.id] = h.hit && L.blocks[h.block]?.grate ? 1 : -1;
     }
-    if (grates[n.id] === 1) { it.squid = false; return; }
+    if (grates[n.id] === 1) {
+      it.squid = false;
+      const prev = brain.path[k - 1];
+      const forward = (n.x - a.pos.x) * it.move.x + (n.z - a.pos.z) * it.move.z;
+      // A confirmed walk onto the grate cannot wait out the ordinary form
+      // hold: a swimming body does not collide with that deck. Leave the
+      // filter alone for past/adjacent grates and for a committed jump.
+      if (a.form === 'squid' && !it.jump && k >= brain.pi && forward > 0.05 &&
+          prev != null && nav.edgeType?.(prev, n.id) === 'walk') a._s3BotTerrainExit = true;
+      return;
+    }
   }
   const next = nav.nodes[brain.path?.[brain.pi]];
   if (!next || (next.y - a.pos.y <= 0.4 && brain.noProg < 0.2)) return;

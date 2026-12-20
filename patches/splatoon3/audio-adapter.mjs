@@ -169,6 +169,12 @@ export function adaptWeaponAudio(rel,code){
       "G.audio.play('ink_hit_body', { pos: _vh, volume: (victim.isLocal ? 0.3 : 0.4) + Math.min(0.45, dmg / 260), pitch: dmg >= 60 ? 0.8 : 1.05 });",
       'do not double-play authored body hit over source Charger cue');
   }
+  if(rel==='src/game/match.js'){
+    code=once(code,
+      "    emit('match:dispose', { match: this });",
+      "    G.audio?.retireMatchWeaponOneShots?.(this);\n    emit('match:dispose', { match: this });",
+      'retire match-owned combat one-shots before replacing the match');
+  }
   if(rel==='src/main.js'){
     code=once(code,
       "    const hs = alive ? Math.hypot(a.vel.x, a.vel.z) : 0;\n    want('swim', alive && a.anim.form === 'swim' && hs > 0.5, Math.min(0.6, hs / 11.8 * 0.6 + 0.08), 0.6 + Math.min(1, hs / 11.8));",
@@ -246,11 +252,11 @@ export function adaptWeaponAudio(rel,code){
       "const chargerCue=sourceChargerHitCue(weaponId,hitMeta?.chargerDirect===true?hitMeta.charge:null); " +
       "const directBlaster=blasterHitCueKind(attacker,weaponId,damage)==='direct'; " +
       "const recordedCue=(chargerCue==='combat:critical'||directBlaster)?'combat:critical':'combat:damage'; " +
-      "G.audio?.playWeapon?.(recordedCue,'fire',{volume:.76,priority:95});",
+      "G.audio?.playWeapon?.(recordedCue,'fire',{volume:.76,priority:95,matchAudioOwner:this.match});",
       'source-verified combat recordings by actual hit and charge classification');
     code=once(code,
       "G.audio?.play('splat_enemy', { volume: 0.9 });",
-      "G.audio?.playWeapon?.('combat:splat','fire',{volume:.82,priority:96});",
+      "G.audio?.playWeapon?.('combat:splat','fire',{volume:.82,priority:96,matchAudioOwner:this.match});",
       'source verified Charger splat splash only');
     // Native projectile code also played its old INKWAVE synthesized ink
     // body contact sound, even when the exact Charger MP3 is now used by HUD.

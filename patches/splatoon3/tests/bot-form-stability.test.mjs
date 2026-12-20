@@ -80,3 +80,20 @@ test('sub aim and sub release force kid form so squid intent cannot swallow the 
   stabilizeBotForm(a, BOT_FORM_HOLD + 0.05);
   assert.equal(a.intent.squid, true);
 });
+
+test('the forced terrain exit is one directional, expires this tick, and requires solid footing without a jump', () => {
+  const actor = () => ({ ...bot(), grounded: true, form: 'squid', _s3BotForm: { t: 0, squid: true } });
+  const a = actor(); a._s3BotTerrainExit = true;
+  stabilizeBotForm(a, 1/60);
+  assert.equal(a.intent.squid, false);
+  assert.equal(a._s3BotTerrainExit, false);
+  a.intent.squid = true; stabilizeBotForm(a, 1/60);
+  assert.equal(a.intent.squid, false, 'no bypass for a dive');
+  for (const setup of [b => { b.grounded = false; }, b => { b.intent.jump = true; },
+    b => { b.form = 'kid'; }]) {
+    const b = actor(); setup(b); b._s3BotTerrainExit = true;
+    stabilizeBotForm(b, 1/60);
+    assert.equal(b.intent.squid, true, 'ordinary hold still owns this transition');
+    assert.equal(b._s3BotTerrainExit, false);
+  }
+});

@@ -43,6 +43,9 @@ const auditedBuildExports = new Map([
   ['patches/local-quality/queue-historical-source-motion-20261026-adapter.mjs', ['restoreHistoricalSourceMotion20261026']],
   ['patches/local-quality/static-menu-adapter.mjs', ['deferPrimaryWeaponIcon']],
   ['patches/local-quality/ink-volume/vtf.mjs', ['decodeVTF']],
+  // Build-time only: the policy source string spliced into main.js and its default.
+  ['patches/local-quality/render-first-adapter.mjs', ['RENDER_FIRST_AUTO_SOURCE', 'RENDER_FIRST_AUTO_DEFAULT']],
+  ['patches/local-quality/early-flush-adapter.mjs', ['EARLY_FLUSH_DEFAULT']],
   ['patches/local-quality/ink-volume/mesh.mjs', ['VOLUME_SHAPE', 'buildInkMesh']],
   ['patches/local-quality/audio-listener-adapter.mjs', ['AUDIO_LISTENER_SOURCE']],
   ['patches/local-quality/finish-tape-adapter.mjs', ['replaceOnceFinish']],

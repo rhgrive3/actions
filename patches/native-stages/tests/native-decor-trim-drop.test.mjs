@@ -1,7 +1,10 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { nativeStageCatalog, placedNativeStage } from '../../../scripts/lib/inkwave-native-stages.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { getNativeZFightingProfile } from '../runtime/native-zfighting-profiles.mjs';
 import { nativeFixture } from './fixture.mjs';
 import { isNativeNonCollidableDecor, classifyNativeDecorPolicy } from '../runtime/native-decor.mjs';
 import { buildSourceBVH } from '../runtime/source-convert.mjs';
@@ -129,7 +132,7 @@ test('isNativeNonCollidableDecor classifies foliage/decals and preserves structu
 
 });
 
-test('Native decor preserves structural terrain across all 23 pinned prebuilt stages', (ctx) => {
+test('Native decor preserves structural terrain across all 25 pinned prebuilt stages', (ctx) => {
   const hydratedRoot = process.env.INKWAVE_PREBUILT_STAGE_MANIFESTS;
   const prebuiltDir = path.resolve(hydratedRoot || 'native-prebuilt');
   if (!hydratedRoot && !fs.existsSync(prebuiltDir)) {
@@ -137,15 +140,79 @@ test('Native decor preserves structural terrain across all 23 pinned prebuilt st
   }
   const stages = fs.readdirSync(prebuiltDir)
     .filter(dir => fs.existsSync(path.join(prebuiltDir, dir, 'stage.json'))).sort();
-  assert.equal(stages.length, 23, 'expected exactly one manifest for each prebuilt stage');
+  assert.equal(stages.length, 25, 'expected exactly one manifest for each prebuilt stage');
   const rows = stages.map(dir => [dir, fs.readFileSync(path.join(prebuiltDir, dir, 'stage.json'), 'utf8')]);
   const pointerCount = rows.filter(([, content]) => content.startsWith('version https://git-lfs.github.com/spec/v1')).length;
   if (!hydratedRoot && pointerCount === rows.length) {
-    return ctx.skip('only Git LFS pointers checked out; asset-enabled CI requires all 23 manifests');
+    return ctx.skip('only Git LFS pointers checked out; asset-enabled CI requires all 25 manifests');
   }
   assert.equal(pointerCount, 0, 'missing verified stage manifest contents (Git LFS pointers are not JSON)');
+  const repairs = JSON.parse(fs.readFileSync(new URL('../tools/experimental/display-repairs.json', import.meta.url)));
+  const additions = JSON.parse(fs.readFileSync(new URL('../tools/experimental/placed-objects.json', import.meta.url)));
+  assert.equal(Object.keys(additions).length, 22);
+  const placed = nativeStageCatalog().unavailableStages.map(placedNativeStage).filter(Boolean);
   for (const [dir, content] of rows) {
     const stage = JSON.parse(content);
+    const targets = getNativeZFightingProfile(dir).backToBackObjects;
+    assert.ok(targets.length > 0, dir);
+    assert.equal(new Set(targets).size, targets.length, dir);
+    for (const name of targets) {
+      assert.equal(stage.manifest.objects.filter(o=>o.name===name).length,1,dir+'/'+name);
+    }
+    const pin = placed.find(s=>s.id===dir);
+    if (pin) {
+      assert.equal(createHash('sha256').update(content).digest('hex'), pin.stageSha256);
+      assert.deepEqual(stage.manifest.spawnPads, pin.spawnPads);
+      assert.equal(stage.extra.displayOptimization.method, 'v9-background-only');
+    }
+    const addition = additions[dir];
+    if (addition) {
+      const {objectCount,triangles,collisionTriangles,...pins} = stage.extra.placedObjects;
+      assert.deepEqual(pins, addition);
+      const parts = stage.manifest.objects.slice(-objectCount);
+      assert.equal(parts.reduce((n,o)=>n+o.ic/3,0),triangles);
+      assert.ok(collisionTriangles > 0 && collisionTriangles <= triangles);
+      assert.deepEqual(new Set(parts.map(o=>o.name.split(/_\d{8,}__/)[0])),new Set(addition.roots));
+      for (const o of parts) {
+        assert.ok(o.active && !o.background && o.ic > 0);
+        const material = stage.manifest.materials[o.material];
+        for (const [role,file] of Object.entries({albedo:material.albedo,...material.maps}))
+          if (file) assert.ok(stage.manifest.prebuiltTextures[file][role], dir+'/'+file);
+      }
+      if (dir==='crableg') {
+        const hidden = stage.manifest.objects.filter(o=>o.name.startsWith('FldObj_Spider00_VlfElevator_'));
+        assert.equal(hidden.length,2);
+        assert.ok(hidden.every(o=>!o.active && !o.ic && !o.vc && !o.paintable && !o.collidable));
+        const lifts = stage.manifest.objects.filter(o=>o.active && o.material.endsWith('_Elevator00'));
+        assert.equal(lifts.length,2);
+        assert.deepEqual(lifts.map(o=>Math.sign(o.bounds[0][0])).sort(),[-1,1]);
+        assert.ok(lifts.every(o=>o.paintable && o.collidable));
+      }
+      if (dir==='shipshape' || dir==='sturgeon') {
+        const root = dir==='shipshape'?'FldObj_Twist_AreaBridge_':'FldObj_Nagasaki03Area_';
+        const surface = dir==='shipshape'?'_Floor00':'_GroundSteelPlate02';
+        const deck = parts.find(o=>o.name.startsWith(root) && o.material.endsWith(surface));
+        assert.ok(deck?.collidable && deck.paintable,dir+' missing elevated floor');
+      }
+      if (dir==='wahoo') {
+        const deck = parts.filter(o=>o.name.startsWith('FldObj_CarouselRespawn_'));
+        assert.equal(deck.length,24);
+        assert.equal(deck.filter(o=>targets.includes(o.name)).length,2);
+        assert.equal(deck.reduce((n,o)=>n+o.ic/3,0),6324);
+        assert.ok(deck.some(o=>o.collidable && o.material.endsWith('_GroundWoodDeckDark')));
+      }
+      if (dir==='inkblot') {
+        const display = parts.filter(o=>/^(Lft_UplandPartition|DObj_UplandSekko)_/.test(o.name));
+        assert.equal(display.reduce((n,o)=>n+o.ic/3,0),3149);
+        assert.ok(display.every(o=>o.collidable));
+        assert.equal(display.filter(o=>o.paintable).length,1);
+        assert.ok(display.find(o=>o.material.endsWith('_UplandPartition')).paintable);
+      }
+    }
+    const plan = repairs[dir];
+    if (plan) assert.deepEqual(stage.extra.displayRepair, {
+      baseStageSha256:plan.base, placedStageSha256:plan.source, faces:plan.faces.length,
+    });
     assert.equal(stage.manifest?.id, dir, 'manifest must identify the expected stage');
     assertSourceTerrainObjects(stage.manifest);
     const mats = stage.manifest.materials || {};

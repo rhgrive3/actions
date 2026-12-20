@@ -12,6 +12,11 @@ const read=p=>fs.readFileSync(new URL(p,import.meta.url),'utf8');
 const adapter=read('../weapon-queue-20261024-adapter.mjs'),node=parse(adapter,{ecmaVersion:'latest',sourceType:'module'}).body.find(n=>n.type==='VariableDeclaration').declarations[0].init;
 const patches=JSON.parse(adapter.slice(node.start,node.end));
 const replaceOnce=(s,a,b,label)=>{assert.equal(s.indexOf(a),s.lastIndexOf(a),label+' unique');assert.ok(s.includes(a),label+' present');return s.replace(a,b);};
+// The later Undertow adapter changes the selected paint chart without changing
+// the hit. Keep its resolved face in both arms; isolate only the pooling.
+const composedLease=patches.find(p=>p.label==='lease synchronous ink-flight paint options');
+const leaseBefore=replaceOnce(composedLease.before,'face: hit.face,','face,','unpooled chart');
+const leaseAfter=replaceOnce(composedLease.after,'options.face=hit.face;','options.face=face;','pooled chart');
 // The test runs before or after the central composer registers this adapter.
 // Undo only these exact transformations to construct the same composed control.
 function baseline(rel,raw){
@@ -26,10 +31,14 @@ function baseline(rel,raw){
   const prefix=helper.after.slice(0,-helper.before.length);
   if(s.includes(prefix)){assert.equal(s.split(prefix).length,2,'one authentic scalar helper block');s=s.replace(prefix,'');}
  }
- for(const p of patches.filter(p=>p.rel===rel).reverse())if(s.includes(p.after))s=replaceOnce(s,p.after,p.before,p.label);
+ for(const p of patches.filter(p=>p.rel===rel).reverse()){
+  if(p===composedLease) s=replaceOnce(s,leaseAfter,leaseBefore,p.label);
+  else if(s.includes(p.after)) s=replaceOnce(s,p.after,p.before,p.label);
+ }
  return s;
 }
-const candidate=(rel,raw)=>adaptWeaponQueue20261024(rel,baseline(rel,raw),replaceOnce);
+const candidate=(rel,raw)=>adaptWeaponQueue20261024(rel,baseline(rel,raw),(s,a,b,label)=>
+ label===composedLease.label ? replaceOnce(s,leaseBefore,leaseAfter,label) : replaceOnce(s,a,b,label));
 function method(source,cls,key,bindings={}){const ast=parse(source,{ecmaVersion:'latest',sourceType:'module'}),c=ast.body.map(n=>n.declaration||n).find(n=>n.type==='ClassDeclaration'&&n.id.name===cls),m=c.body.body.find(n=>n.key.name===key);return new Function(...Object.keys(bindings),'return ({'+source.slice(m.start,m.end)+'})['+JSON.stringify(key)+'];')(...Object.values(bindings));}
 function declaration(source,name){let found;function walk(n){if(!n||typeof n!=='object')return;if(n.type==='FunctionDeclaration'&&n.id.name===name)found=source.slice(n.start,n.end);for(const v of Object.values(n))if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object')walk(v);}walk(parse(source,{ecmaVersion:'latest',sourceType:'module'}));return found;}
 
@@ -59,12 +68,18 @@ test('composed scalar native births preserve pooled flight records and RNG throu
 
 test('ink-flight options leases preserve synchronous nested splat values and clear owner references after exceptions',()=>{
  const rel='src/game/inkFlightRuntime.js',raw=read('../../../inkwave-public/'+rel);
- function run(source,throwing){const rows=[],owner={addTurf:n=>rows.push(['area',n])},p={seed:.2,inkKey:'roller',owner,team:0},hit={face:0,point:new T.Vector3(1,2,3),normal:new T.Vector3(0,1,0)},shape={radius:.5,stretch:.3,centreBack:.2};let nested=false,fn;
-  const self={point:new T.Vector3(),heading:new T.Vector3()},bindings={EPS:1e-9,sourceFlightInkKind:k=>k,mainInkFootprint:k=>k,G:{paint:{splat(at,r,team,opts){rows.push(['splat',...at.toArray(),r,team,opts.seed,opts.kind,opts.footprint,opts.face,opts.claimOwner===owner,opts.stretch?opts.stretch.toArray():null,opts.stretchAmt]);if(!nested){nested=true;fn.call(self,{...p,seed:.7},hit,shape,new T.Vector3(1,0,0),'child');}if(throwing)throw Error('stop');return 1;}}}};
-  fn=method(source,'InkFlightRuntime','paint',bindings);if(throwing)assert.throws(()=>fn.call(self,p,hit,shape,new T.Vector3(0,0,1),'parent'),/stop/);else fn.call(self,p,hit,shape,new T.Vector3(0,0,1),'parent');
+ const unpooled=baseline(rel,raw),pooled=candidate(rel,raw);
+ assert.equal(pooled,adaptBuildSource(rel,raw,{queueWeapons20261031:false}),'pooling arm executes exact production composition');
+ function run(source,throwing,coincident){const rows=[],owner={addTurf:n=>rows.push(['area',n])},p={seed:.2,inkKey:coincident?'shooter':'roller',owner,team:0},hit={face:coincident?-1:0,point:new T.Vector3(1,2,3),normal:new T.Vector3(0,1,0)},shape={radius:.5,stretch:.3,centreBack:.2};let nested=false,fn;
+  const kind=coincident?'shot':'parent';
+  const self={point:new T.Vector3(),heading:new T.Vector3()},bindings={EPS:1e-9,sourceFlightInkKind:k=>k,mainInkFootprint:k=>k,G:{level:{paintFaceForCoincidentShot(candidate){assert.equal(candidate,hit);return 7;}},paint:{splat(at,r,team,opts){rows.push(['splat',...at.toArray(),r,team,opts.seed,opts.kind,opts.footprint,opts.face,opts.claimOwner===owner,opts.stretch?opts.stretch.toArray():null,opts.stretchAmt]);if(!nested){nested=true;fn.call(self,{...p,seed:.7},hit,shape,new T.Vector3(1,0,0),coincident?'shot':'child');}if(throwing)throw Error('stop');return 1;}}}};
+  fn=method(source,'InkFlightRuntime','paint',bindings);if(throwing)assert.throws(()=>fn.call(self,p,hit,shape,new T.Vector3(0,0,1),kind),/stop/);else fn.call(self,p,hit,shape,new T.Vector3(0,0,1),kind);
   if(self._paintOptionsLeases){assert.equal(self._paintOptionsDepth,0);for(const row of self._paintOptionsLeases){assert.equal(row.claimOwner,null);assert.equal(row.stretch,undefined);}}
+  assert.equal(hit.face,coincident?-1:0,'collision chart remains unchanged');
+  assert.deepEqual(rows.filter(row=>row[0]==='splat').map(row=>row[9]),[coincident?7:0,coincident?7:0]);
   return rows;}
- for(const throwing of [false,true])assert.deepEqual(run(candidate(rel,raw),throwing),run(baseline(rel,raw),throwing));
+ for(const throwing of [false,true])for(const coincident of [false,true])
+  assert.deepEqual(run(pooled,throwing,coincident),run(unpooled,throwing,coincident));
 });
 
 test('climb/bubble/sizzle gate fragments preserve reviewed frame-by-frame clocks, not normalized FPS counts',()=>{

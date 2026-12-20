@@ -491,3 +491,78 @@ test('Wahoo static deck and bridges support players without turning lift decor i
     assert.equal(o.paintable, paintable);
   }
 });
+
+test('full caterrr records have their own GLB identity and two bounded local spawns', async () => {
+  const {resolveStageMetadata, buildProductionRecord, caterrrStageIntegrity} =
+    await import('../tools/caterrr-ktx2-pack.mjs');
+  const catalog = loadCaterrrCatalog();
+  for (const pin of catalog.stages) {
+    const meta = resolveStageMetadata(pin);
+    const m = {id:pin.id, sourceSha256:pin.glbSha256, sourceBytes:pin.glbBytes};
+    const record = buildProductionRecord(meta, m, {}, {});
+    assert.equal(record.sourceSha256, pin.glbSha256);
+    assert.equal(record.sourceCommit, catalog.commit);
+    assert.notEqual(record.stageIntegritySha256, caterrrStageIntegrity({...meta, spawnPads:[]}));
+    assert.throws(() => buildProductionRecord(meta, {...m, sourceBytes:0}, {}, {}), /Invalid caterrr/);
+    assert.equal(meta.spawnPads.length, 2);
+    const b = meta.bounds;
+    for (const [x,y,z] of meta.spawnPads) {
+      assert.ok(x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ && Number.isFinite(y), pin.id);
+    }
+  }
+});
+
+test('KTX2 output checks the target before encoding or writing shared packs', async t => {
+  const {encodeKtx2ForStage} = await import('../tools/caterrr-ktx2-pack.mjs');
+  const production = fileURLToPath(new URL('../../../native-prebuilt/', import.meta.url));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caterrr-path-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  const link = path.join(dir, 'link');
+  fs.symlinkSync(production, link, 'dir');
+  for (const p of [production, link, path.join(link, 'unexpected')]) {
+    await assert.rejects(encodeKtx2ForStage(p, 'synthetic', {}, []), /cannot replace production/);
+  }
+});
+
+test('full audit rejects missing texture variants, corrupt packs and invalid KTX2 payloads', async t => {
+  const {auditKtx2} = await import('../tools/audit-caterrr-prebuilt.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caterrr-pack-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  fs.mkdirSync(path.join(dir, 'packs'));
+  const bytes = Buffer.alloc(160);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const file = 'packs/' + sha256.slice(0,32) + '.bin';
+  const m = {objects:[{active:true, material:'m'}], materials:{m:{albedo:'a'}}, textureIntegrity:{a:{}},
+    prebuiltTextures:{}, prebuiltTexturePacks:[{group:'color',file,sha256,bytes:bytes.length}]};
+  fs.writeFileSync(path.join(dir, file), bytes);
+  assert.throws(() => auditKtx2(dir, m), /a albedo/);
+  m.prebuiltTextures.a = {albedo:{pack:file, offset:0, bytes:bytes.length, sha256}};
+  assert.throws(() => auditKtx2(dir, m), /ab4b5458203230bb0d0a1a0a/);
+  bytes[0]++;
+  fs.writeFileSync(path.join(dir, file), bytes);
+  assert.throws(() => auditKtx2(dir, m), /packs\//);
+});
+
+test('offline trial audit validates all extracted textures and rejects unexpected files', async t => {
+  const {auditTrial} = await import('../tools/audit-caterrr-prebuilt.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-textures-'));
+  t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
+  const glb = buildSyntheticGLB();
+  const pin = {...synthetic, caterrrSource:synthetic.internal,
+    glbSha256:createHash('sha256').update(glb).digest('hex'), glbBytes:glb.length};
+  for (const packTables of [false, true]) {
+    const data = convertCaterrrGLB(glb, pin);
+    const {stageDir} = writeMinimalPrebuilt(tmp, pin, data, {extractTextures:true, packTables, overwrite:true});
+    assert.ok(auditTrial(tmp, pin).cells > 0);
+    const file = path.join(stageDir, data.usedImages[0].file);
+    fs.writeFileSync(file + '.extra', 'unexpected');
+    assert.throws(() => auditTrial(tmp, pin), /extra/);
+    fs.unlinkSync(file + '.extra');
+    const pixels = fs.readFileSync(file);
+    pixels[0] ^= 1;
+    fs.writeFileSync(file, pixels);
+    assert.throws(() => auditTrial(tmp, pin), /textures\//);
+    fs.writeFileSync(file, pixels.subarray(1));
+    assert.throws(() => auditTrial(tmp, pin), /textures\//);
+  }
+});

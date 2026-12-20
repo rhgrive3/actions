@@ -18,6 +18,20 @@ export function adaptPause(rel, code) {
     code = replaceOnce(code, '  padValue(i) { return this.pad && this.pad.buttons[i] ? this.pad.buttons[i].value : 0; }',
       '  padValue(i) { return !this.padMenuBlocked.has(i) && this.pad && this.pad.buttons[i] ? this.pad.buttons[i].value : 0; }', 'mask menu-owned pad values');
   } else if (rel === 'src/main.js') {
+    const gameplayKeyRoute = "    if (G.mode === 'match' && this.match && !this.match.paused && !this.menus?.current) {";
+    code = replaceOnce(code, gameplayKeyRoute, gameplayKeyRoute + `
+      // Holding the previous pause key must not reopen pause after Resume.
+      if ((repeat || e.repeat) && (e.code === 'Escape' || e.code === 'KeyP')) return true;`,
+      'pause keyboard requires a new press');
+    code = replaceOnce(code,
+      '    if (this.menus && this.menus.current) return this.menus.handleKey(e) || false;\n    return false;',
+      `    // F is not a menu shortcut, but a press that starts in the pause
+    // stack cannot arm the gameplay special. Keep existing menu routing and
+    // do not prevent the browser from delivering text to an input field.
+    const menuOwnsSpecial = G.mode === 'match' && e.code === 'KeyF' &&
+      !!(this.match?.paused || this.match?.controller?.menuBlocked);
+    if (this.menus && this.menus.current) return this.menus.handleKey(e) || menuOwnsSpecial;
+    return menuOwnsSpecial;`, 'pause stack owns menu-only special presses');
     code = replaceOnce(code, '    this.match.paused = true;',
       '    this.match.controller?.cancelForMenuTakeover?.();\n    this.match.paused = true;', 'offline pause cancels interrupted actions before simulation freezes');
     code = replaceOnce(code, '      if (this.match.controller) this.match.controller.enabled = false;',

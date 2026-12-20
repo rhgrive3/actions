@@ -1,3 +1,4 @@
+import { isRollerContactWeapon, isRollerMatchContact, withRollerMatchContact } from '../../splatoon3/runtime/match-insights.mjs';
 import { beginOwnerClock, retireOwnerClock, closeOwnerClock, handleOwnerClockMessage } from '../owner-clock.mjs';
 import { splashdownProtected } from '../../splatoon3/runtime/splashdown-network.mjs';
 import { transferPaintOwner } from '../paint-authority.mjs';
@@ -118,6 +119,7 @@ function makeWorld(id, { omitBossHandoffCleanup = false } = {}) {
     'WEAPONS', 'validDamageGroup', 'clearRemoteRollerPresentation', 'clearRemoteRollerSuspension', 'C1088_SURGE_TAG',
     'retireDisconnectedMainProjectiles', 'clearRemoteDodgeClock', 'KIT_FORWARD', 'acceptPaintTick', 'forgetPaintPeer', 'transferPaintOwner',
     'beginOwnerClock', 'closeOwnerClock', 'handleOwnerClockMessage', 'retireOwnerClock',
+    'isRollerContactWeapon', 'isRollerMatchContact', 'withRollerMatchContact',
     `${helpers}\n${ghostHelper}\n${dropCleanup}\n${hitLimits}\n${hitAuthoritySource}\n${forwardList}\nreturn class NetMatchHarness {
 ${methods}
   _setupActor() {}
@@ -136,6 +138,7 @@ ${methods}
     WEAPONS, validDamageGroup, clearRemoteRollerPresentation, clearRemoteRollerSuspension, C1088_SURGE_TAG,
     retireDisconnectedMainProjectiles, clearRemoteDodgeClock, KIT_FORWARD, acceptPaintTick, forgetPaintPeer, transferPaintOwner,
     beginOwnerClock, closeOwnerClock, handleOwnerClockMessage, retireOwnerClock,
+    isRollerContactWeapon, isRollerMatchContact, withRollerMatchContact,
   );
   const net = new NetMatchHarness();
   Object.assign(net, {

@@ -44,6 +44,8 @@ test('a real sparring projectile already airborne at spawn reset never improves 
   };
   try {
     local.spawnAt(new THREE.Vector3(6,.05,2),0);
+    // This fixture verifies hit attribution, not randomized weapon spread.
+    local.weapon = { ...local.weapon, spreadGround: 0, spreadAir: 0 };
     // The harness cannot lazy-import VM modules. Prime the actual class once;
     // both bot adds go through RangeSession and its native spawn/reset call.
     s.sparring = new R.SparringBots(s);
@@ -54,10 +56,16 @@ test('a real sparring projectile already airborne at spawn reset never improves 
     assert.deepEqual(shotStats(), {attacks:1,landed:0,accuracy:0});
     const old = G.projectiles.list.find(p => p.owner === local);
     assert.ok(old); assert.equal(hits.length,0);
-    await s.addSparringBot({behavior:'static', weapon:'shooter'});
+    const resetBot = await s.addSparringBot({behavior:'static', weapon:'shooter'});
+    // The second bot exists to reset the statistics window, not to intercept
+    // the airborne shot. Its spawn uses the player's now-changed aim yaw.
+    assert.ok(resetBot && resetBot !== victim);
+    resetBot.sparring.anchor.set(local.pos.x + 12, local.pos.y, local.pos.z);
+    resetBot.respawn();
     assert.ok(G.projectiles.list.includes(old),'native reset does not retire in-flight damage');
     tick(15);
-    assert.equal(hits.length,1); assert.equal(hits[0].victim,victim);
+    assert.equal(hits.length,1);
+    assert.ok(hits[0].victim === victim, `airborne shot reached slot ${hits[0].victim?.slot}, expected original slot ${victim.slot}`);
     assert.equal(hits[0].damage,local.weapon.damage);
     assert.ok(hits[0].t > fireTicks[0],'a real impact arrives after the reset');
     assert.deepEqual(shotStats(), {attacks:0,landed:0,accuracy:null});

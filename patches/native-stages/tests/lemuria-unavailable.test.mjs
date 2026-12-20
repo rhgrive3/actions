@@ -32,8 +32,8 @@ function observeResultsTimer(sandbox,game){
 }
 
 
-test('Lemuria is roster-confirmed but has no invented geometry, placement or playable build entry',()=>{
- const build=prepareNativeStageBuild(null).config;
+test('Lemuria without its validated GLB cannot use invented geometry or an OBJ fallback',()=>{
+ const build=prepareNativeStageBuild(null,{},new URL('../source-inventories/',import.meta.url).pathname).config;
  assert.equal(definition.internal,'Vss_AutoWalk00');
  assert.equal(definition.version1130Verified,false);
  assert.equal(definition.availability,'source-unavailable');

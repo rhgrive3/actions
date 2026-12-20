@@ -291,7 +291,29 @@ export function installWeaponAudioEngine(Engine){
     }
     // Deferred one-shot LOS: resolved only once the recording is admitted.
     options[RESOLVE_OCCLUSION]?.(options);
-    return this.play(name,{...options,priority:options.priority??(options.actor?.isLocal?88:64)});
+    const voice = this.play(name,{...options,priority:options.priority??(options.actor?.isLocal?88:64)});
+    const match = options.matchAudioOwner, v = voice?.v;
+    if (match && typeof match === 'object' && v && !v.dead) {
+      const byMatch = this._matchWeaponOneShots ||= new WeakMap();
+      let voices = byMatch.get(match);
+      if (!voices) byMatch.set(match, voices = new Set());
+      voices.add(v);
+      const dispose = v.ondispose;
+      v.ondispose = function () {
+        voices.delete(v);
+        dispose?.call(this);
+      };
+    }
+    return voice;
+  };
+
+  p.retireMatchWeaponOneShots=function(match){
+    const byMatch = this._matchWeaponOneShots, voices = byMatch?.get(match);
+    if (!voices) return;
+    byMatch.delete(match);
+    // Immediate graph disposal, not an envelope on the frozen audio clock.
+    // This also covers a tracked voice removed from the mixer by voice stealing.
+    for (const voice of voices) voice.dispose();
   };
   p.loopWeapon=function(id,event,options={}){
     id=borrowedRecordedMainId(mainAudioSourceId(id));

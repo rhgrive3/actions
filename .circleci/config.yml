@@ -18,6 +18,7 @@ workflows:
           mapping: |
             inkwave-public/.* run-inkwave true
             patches/.* run-inkwave true
+            native-prebuilt/.* run-inkwave true
             tests/.* run-inkwave true
             server/.* run-inkwave true
             account/.* run-inkwave true

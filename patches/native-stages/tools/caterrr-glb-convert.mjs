@@ -8,7 +8,7 @@
 // existing KiTrix runtime or prebuilt converter identities.
 //
 // Usage:
-//   node patches/native-stages/tools/caterrr-glb-convert.mjs <stage-id> [--glb file.glb] [--out dir] [--keep-npc] [--extract-textures] [--overwrite]
+//   node patches/native-stages/tools/caterrr-glb-convert.mjs <stage-id> [--glb file.glb] [--out dir] [--keep-npc] [--extract-textures]
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -18,6 +18,7 @@ import {fileURLToPath} from 'node:url';
 import {optimizeStageLossless} from './experimental/optimize-lossless-prebuilt.mjs';
 import {collision, buildSourceBVH} from '../runtime/source-convert.mjs';
 import {PREBUILT_CHUNK_BYTES, FACE_KEYS, FACE_F64, FACE_I32} from '../runtime/prebuilt-format.mjs';
+import {assertOutputRoot, resolveStageMetadata, attachPlayableMetadata, encodeKtx2ForStage, buildProductionRecord} from './caterrr-ktx2-pack.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const CATERRR_CATALOG_PATH = path.join(HERE, 'caterrr-source-catalog.json');
@@ -768,6 +769,7 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
     triangleFace: charts.triangleFace,
     manifest,
   };
+  attachPlayableMetadata(manifest, stageMeta, charts.faces);
   data = prepareDisplayTransport(compactInactiveDisplay(data));
   return {data, usedImages};
 }
@@ -785,22 +787,15 @@ function writeChunks(dir, name, typed) {
   return {type: typed.constructor.name, length: typed.length, chunks};
 }
 
-export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextures = false, overwrite = false, packTables = false} = {}) {
+export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextures = false, overwrite = false, productionRecord = false, packTables = false} = {}) {
   const {data, usedImages} = converted;
   const manifest = {...data.manifest};
   if (stageMeta.id !== manifest.id || (stageMeta.glbSha256 != null && stageMeta.glbSha256 !== manifest.sourceSha256) ||
       (stageMeta.glbBytes != null && stageMeta.glbBytes !== manifest.sourceBytes)) throw Error('Inconsistent GLB source metadata');
   if (!/^[a-z0-9][a-z0-9_-]*$/i.test(stageMeta.id)) throw Error('Invalid stage id');
-  const production = path.resolve(HERE, '../../../native-prebuilt');
-  const checkRoot = dir => {
-    if (dir !== production && !dir.startsWith(production + path.sep)) return;
-    if (dir !== path.join(production, 'caterrr')) throw Error('Trial records cannot replace production native-prebuilt');
-    if (extractTextures) throw Error('Raw textures require an external directory');
-  };
-  checkRoot(path.resolve(outDir));
-  fs.mkdirSync(outDir, {recursive: true});
-  const root = fs.realpathSync(outDir);
-  checkRoot(root);
+  if (productionRecord && (packTables || extractTextures || !manifest.prebuiltTexturePacks?.length))
+    throw Error('Full output needs KTX2 packs and separate array chunks');
+  const root = assertOutputRoot(outDir, {productionRecord, extractTextures});
   const stageDir = path.join(root, stageMeta.id);
   const stageJsonPath = path.join(stageDir, 'stage.json');
   if (fs.existsSync(stageDir) && !overwrite) throw Object.assign(Error('Stage already exists'), {code: 'EEXIST'});
@@ -811,7 +806,7 @@ export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextu
   const next = path.join(temp, 'next'), previous = path.join(temp, 'previous');
   try {
     fs.mkdirSync(next);
-    const record = writeTrialFiles(next, stageMeta, data, manifest, extractTextures ? usedImages : []);
+    const record = writeTrialFiles(next, stageMeta, data, manifest, extractTextures ? usedImages : [], productionRecord);
     if (packTables) packTrialTables(next, record);
     if (overwrite && fs.existsSync(stageDir)) fs.renameSync(stageDir, previous);
     try {
@@ -856,7 +851,7 @@ export function packTrialTables(dir, record) {
   for (const name of TRIAL_TABLES) fs.unlinkSync(path.join(dir, name + '.0.bin'));
 }
 
-function writeTrialFiles(stageDir, stageMeta, data, manifest, usedImages) {
+function writeTrialFiles(stageDir, stageMeta, data, manifest, usedImages, productionRecord) {
   const packed = packFaces(manifest.faces);
   manifest.faces = null;
   manifest.prebuiltFaces = manifest.geometry.paintFaces;
@@ -876,7 +871,7 @@ function writeTrialFiles(stageDir, stageMeta, data, manifest, usedImages) {
     }
   }
 
-  const record = {
+  const record = productionRecord ? buildProductionRecord(stageMeta, manifest, arrays, extra) : {
     schema: 'inkwave-caterrr-glb-prep-v1',
     id: stageMeta.id,
     internal: stageMeta.internal,
@@ -920,45 +915,58 @@ function fetchPinnedGlb(catalog, stage, cacheDir) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  let stageId = null, glbPath = null, outDir = null, keepNpc = false, extractTextures = false, overwrite = false;
+  let stageId = null, glbPath = null, outDir = null, keepNpc = false, extractTextures = false, overwrite = false, encodeKtx2 = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--glb') glbPath = args[++i];
     else if (a === '--out') outDir = args[++i];
     else if (a === '--keep-npc') keepNpc = true;
     else if (a === '--extract-textures') extractTextures = true;
+    else if (a === '--encode-ktx2') encodeKtx2 = true;
     else if (a === '--overwrite') overwrite = true;
     else if (!stageId) stageId = a;
     else throw Error('Unknown argument: ' + a);
   }
   if (!stageId) {
-    console.error('Usage: node patches/native-stages/tools/caterrr-glb-convert.mjs <stage-id> [--glb file.glb] [--out dir] [--keep-npc] [--extract-textures] [--overwrite]');
+    console.error('Usage: node patches/native-stages/tools/caterrr-glb-convert.mjs <stage-id> [--glb file.glb] [--out dir] [--keep-npc] [--extract-textures] [--encode-ktx2] [--overwrite]');
     process.exit(2);
   }
   const catalog = loadCaterrrCatalog();
   const baseStage = catalog.stages.find(s => s.id === stageId);
   if (!baseStage) throw Error('Unknown stage id in caterrr catalog: ' + stageId);
-  const defPath = path.join(HERE, '../definitions', `${stageId}.json`);
-  const def = fs.existsSync(defPath) ? JSON.parse(fs.readFileSync(defPath, 'utf8')) : null;
-  const stage = def?.sourceSemantics ? {...baseStage, sourceSemantics: def.sourceSemantics} : baseStage;
+  if (outDir) assertOutputRoot(outDir, {productionRecord:encodeKtx2, extractTextures});
+  const stage = resolveStageMetadata(baseStage);
 
   const t0 = Date.now();
-  const cacheDir = path.join(process.env.INKWAVE_PREBUILT_WORK || path.join(os.tmpdir(), 'inkwave-caterrr'), 'glb');
+  const workDir = process.env.INKWAVE_PREBUILT_WORK || path.join(os.tmpdir(), 'inkwave-caterrr');
+  const cacheDir = path.join(workDir, 'glb');
   const resolvedGlb = glbPath ? path.resolve(glbPath) : fetchPinnedGlb(catalog, stage, cacheDir);
   const glbBytes = fs.readFileSync(resolvedGlb);
 
   const converted = convertCaterrrGLB(glbBytes, stage, {excludeNpc: !keepNpc});
-  const result = outDir && writeMinimalPrebuilt(path.resolve(outDir), stage, converted, {extractTextures, overwrite, packTables:true});
-  const m = result ? result.record.manifest : converted.data.manifest;
+  let m = converted.data.manifest;
+  let ktx2Stats = null;
+  if (encodeKtx2 && outDir) {
+    ktx2Stats = await encodeKtx2ForStage(path.resolve(outDir), stage.id, m, converted.usedImages, {workDir});
+  }
+  if (outDir) {
+    const result = writeMinimalPrebuilt(path.resolve(outDir), stage, converted, {
+      extractTextures, overwrite, productionRecord:encodeKtx2,
+    });
+    m = result.record.manifest;
+  }
   console.log(JSON.stringify({
     id: stage.id,
     caterrrSource: stage.caterrrSource,
     glbBytes: glbBytes.length,
     glbSha256: m.sourceSha256,
     geometry: m.geometry,
+    bounds: m.bounds,
+    spawnPads: m.spawnPads,
     activeObjects: m.objects.filter(o => o.active).length,
     materials: Object.keys(m.materials).length,
     usedImages: converted.usedImages.length,
+    ktx2: ktx2Stats,
     skippedNpcNodes: m.skippedNpcNodes,
     demotedOversizedBg: m.demotedOversizedBg,
     gridCells: m.gridCells,

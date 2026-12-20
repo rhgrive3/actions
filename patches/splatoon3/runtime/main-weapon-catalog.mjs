@@ -29,7 +29,7 @@ import { CANONICAL_KITS } from './canonical-kits-data.mjs';
 import { acquireCatalogPiercingRows,catalogPiercingRow,releaseCatalogPiercingRows } from './catalog-piercing-rows.mjs';
 
 import { catalogueAttackRow, withObjectDamageCause } from './sub-resistance.mjs';
-import { withSplatanaMatchAttack } from './match-insights.mjs';
+import { withRollerMatchContact, withSplatanaMatchAttack } from './match-insights.mjs';
 import { catalogChargerPaintParameters } from './catalog-charger-paint.mjs';
 import { withBlasterSplashHit } from './audio/blaster-hit.mjs';
 import { MAIN_WEAPON_CATALOG } from './main-weapon-catalog-data.mjs';
@@ -1968,7 +1968,9 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     const eye=rollerContactEye.set(at.x,a.pos.y+.35,at.z);
     for(const enemy of G.actors||[])if(enemy.alive&&enemy.team!==a.team&&enemy.pos.distanceTo(at)<bodyRadius+PLAYER.radius&&
       G.time-(s.contactTimes.get(enemy)??-Infinity)>=.4&&G.physics.los(eye,rollerTargetCentre.set(enemy.pos.x,enemy.pos.y+(enemy.form==='squid'?PLAYER.squidHeight:PLAYER.height)*.5,enemy.pos.z))){
-      withObjectDamageCause({owner:a,type:r.family==='brush'?'brush-body':'roller',catalog:{r}},()=>G.projectiles.applyHit(a,enemy,finite(body.Damage,250)/10,r.id));s.contactTimes.set(enemy,G.time);
+      withRollerMatchContact(a, () =>
+        withObjectDamageCause({owner:a,type:r.family==='brush'?'brush-body':'roller',catalog:{r}},()=>G.projectiles.applyHit(a,enemy,finite(body.Damage,250)/10,r.id)));
+      s.contactTimes.set(enemy,G.time);
     }
   }
   function beginPending(s,frames,fire){s.pending={remaining:frames/HZ,fire};}

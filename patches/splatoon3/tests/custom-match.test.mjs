@@ -26,9 +26,9 @@ test('settings persist and presets save / load the roster only', () => {
   const s = store();
   let c = writeCustomMatch({ allies: ['charger'], enemies: ['roller', 'roller'], mutators: { damage: 2 } }, s);
   assert.deepEqual(readCustomMatch(s), c);
-  c = savePreset(c, 'Rollers');
+  c = savePreset(c, 1);
   c.allies[0] = null; c.enemies = [null, null, null, null];
-  c = loadPreset(c, 'Rollers');
+  c = loadPreset(c, 1);
   assert.equal(c.allies[0], 'charger'); assert.deepEqual(c.enemies.slice(0, 2), ['roller', 'roller']);
   assert.equal(c.mutators.damage, 2);
   assert.ok(s.m.has(CUSTOM_MATCH_KEY));
@@ -102,7 +102,7 @@ test('insights: exact shot attribution, landed attacks never exceed attacks, rem
 // ---- setup panel (DOM). The production module is linked against stub
 // dependencies; the fake DOM follows the DOM spec where it matters here:
 // Element.append turns a non-Node argument into a Text node (String(arg)).
-async function loadPanel() {
+async function loadPanel(ja = true) {
   const vm = await import('node:vm');
   const fs = await import('node:fs');
   if (typeof vm.SourceTextModule !== 'function') assert.fail('run with --experimental-vm-modules (patch suite default)');
@@ -161,7 +161,7 @@ async function loadPanel() {
     '../../../src/core/ctx.js': { G: {} },
     '../../../src/config.js': { WEAPONS: { shooter: { name: 'Shooter' }, roller: { name: 'Roller' } }, WEAPON_ORDER: ['shooter', 'roller'] },
     './gear.mjs': { addGearFinalizer() {} },
-    '../../../src/i18n.js': { isJa: true },
+    '../../../src/i18n.js': { isJa: ja },
     './custom-match-rules.mjs': rules,
   };
   const mod = new vm.SourceTextModule(fs.readFileSync(url, 'utf8'), { identifier: url.href });
@@ -174,9 +174,9 @@ async function loadPanel() {
   await mod.evaluate();
   return { panel: mod.namespace, FakeNode, FakeText, rules };
 }
-async function withFakeDocument(fn) {
+async function withFakeDocument(fn, ja = true) {
   const prev = globalThis.document;
-  const env = await loadPanel();
+  const env = await loadPanel(ja);
   globalThis.document = { createElement: t => new env.FakeNode(t), getElementById: () => null, head: new env.FakeNode('head') };
   try { return await fn(env); } finally { if (prev === undefined) delete globalThis.document; else globalThis.document = prev; }
 }
@@ -217,7 +217,8 @@ test('setup panel controls are menu-navigable and adjust saves the setting', () 
   ui.focus(head); ui.binds.get(head).accept('key');
   assert.equal(ui.focused?.dataset.id, 'cm-head', 'focus stays on the header after it re-renders');
   const controls = root.all().filter(n => n.tagName !== '#text' && /\bs3-cm-(row|btn|head)\b/.test(n.attrs.class || n.className || ''));
-  assert.equal(controls.length, 1 + 7 + 4 + 2, 'header, 7 Bot slots, 4 rules, 2 actions');
+  assert.equal(controls.length, 1 + 7 + 4 + 1 + 3, 'header, 7 Bot slots, 4 rules, preset selector and 3 actions');
+  assert.ok(root.querySelector('[data-id="cm-preset-load"]').disabled, 'empty-slot load cannot receive menu focus');
   for (const c of controls) assert.ok(ui.binds.has(c) && c.dataset.nav, `bound: ${c.dataset.id ?? c.attrs.class}`);
   const ally = root.querySelector('[data-id="cm-ally0"]');
   ui.binds.get(ally).adjust(1);
@@ -333,3 +334,95 @@ test('desktop Start keeps the native route back to the time picker', () => withF
     menus._nav('up'); assert.equal(id(), 'time');
   }
 }));
+
+test('stored rosters migrate to four stable slot numbers without losing mixed-language duplicates', () => {
+  const s = store();
+  s.setItem(CUSTOM_MATCH_KEY, JSON.stringify({ presets: [
+    { name: 'Preset 2', allies: ['shooter'] },
+    { name: 'プリセット 2', allies: ['roller'] },
+    { slot: 4, name: 'old four', allies: ['blaster'] },
+    { name: 'My old roster', allies: ['charger'] },
+  ], bossSquad: 4, mutators: { damage: 2 } }));
+  let cfg = readCustomMatch(s);
+  assert.deepEqual(cfg.presets.map(p => [p.slot, p.allies[0]]), [[1, 'roller'], [2, 'shooter'], [3, 'charger'], [4, 'blaster']]);
+  assert.deepEqual(cfg.presets.map(p => p.name), ['プリセット 2', 'Preset 2', 'My old roster', 'old four']);
+  assert.deepEqual(readCustomMatch(s), cfg, 'migrating twice is stable and reads do not discard legacy records');
+  cfg = writeCustomMatch(cfg, s);
+  assert.deepEqual(readCustomMatch(s), cfg, 'storage roundtrip preserves stable slot identity');
+  cfg = loadPreset(cfg, 3);
+  assert.equal(cfg.allies[0], 'charger');
+  assert.equal(cfg.bossSquad, 4, 'roster presets do not store boss count or rules');
+  assert.equal(cfg.mutators.damage, 2);
+  cfg.allies[0] = 'shooter';
+  cfg = savePreset(cfg, 3);
+  assert.deepEqual(cfg.presets.map(p => [p.slot, p.allies[0]]), [[1, 'roller'], [2, 'shooter'], [3, 'shooter'], [4, 'blaster']]);
+  assert.deepEqual(savePreset(cfg, 5), cfg, 'there is no fifth slot');
+});
+
+test('setup panel saves into the visible chosen slot, localizes labels and cannot load an empty slot', async () => {
+  const s = store(), roster = () => readCustomMatch(s).presets;
+  await withFakeDocument(({ panel }) => {
+    const ui = recordingUi(), root = panel.buildCustomMatchMenuPanel('turf', s, ui);
+    const node = id => root.querySelector(`[data-id="cm-${id}"]`);
+    const action = id => ui.binds.get(node(id)).accept('pad');
+    const adjust = (id, d = 1) => ui.binds.get(node(id)).adjust(d);
+    const slot = () => node('preset').querySelector('.s3-cm-step__val').textContent;
+    action('head');
+    assert.match(slot(), /プリセット 1.*空き/);
+    assert.equal(node('preset-load').disabled, true);
+    action('preset-load');
+    assert.equal(roster().length, 0);
+    for (const [i, weapon] of ['shooter', 'roller', null, 'shooter'].entries()) {
+      adjust('ally0');
+      if (i === 3) adjust('ally1');
+      action('preset-save');
+      assert.equal(roster()[i].slot, i + 1);
+      assert.equal(roster()[i].allies[0], weapon);
+      if (i < 3) assert.match(slot(), new RegExp(`プリセット ${i + 2}.*空き`));
+    }
+    assert.equal(slot(), 'プリセット 4');
+    adjust('preset', -1);
+    assert.equal(slot(), 'プリセット 3');
+    assert.match(node('preset-save').textContent, /上書き/);
+    adjust('ally0');
+    action('preset-save');
+    assert.equal(slot(), 'プリセット 3', 'editing a full slot keeps it selected');
+    assert.equal(readCustomMatch(s).presetSlot, 3, 'selected numeric id survives a menu remount');
+    assert.deepEqual(roster().map(p => [p.slot, ...p.allies.slice(0, 2)]), [[1, 'shooter', null], [2, 'roller', null], [3, 'roller', 'shooter'], [4, 'shooter', 'shooter']]);
+  });
+  await withFakeDocument(({ panel }) => {
+    const ui = recordingUi(), root = panel.buildCustomMatchMenuPanel('turf', s, ui);
+    const node = id => root.querySelector(`[data-id="cm-${id}"]`);
+    const action = id => ui.binds.get(node(id)).accept('pad');
+    action('head');
+    assert.equal(node('preset').querySelector('.s3-cm-step__val').textContent, 'Preset 3');
+    assert.equal(node('preset-save').textContent, 'Overwrite preset', 'occupied-slot overwrite is visible in both locales');
+    ui.binds.get(node('preset')).adjust(-1);
+    action('preset-load');
+    assert.equal(readCustomMatch(s).allies[0], 'roller');
+    assert.deepEqual(roster().map(p => p.slot), [1, 2, 3, 4]);
+  }, false);
+});
+
+test('preset selection uses the native menu keyboard/pad dispatcher and ordinary button taps', async () => {
+  await withFakeDocument(async env => {
+    const { menus, focus, id } = await setupNavigation(env, false);
+    focus('cm-head'); menus._nav('accept');
+    focus('cm-preset'); menus._nav('right');
+    assert.equal(id(), 'cm-preset');
+    const readSlot = () => menus._scr.el.querySelector('[data-id="cm-preset"]').querySelector('.s3-cm-step__val').textContent;
+    assert.match(readSlot(), /プリセット 2.*空き/);
+    focus('cm-preset-save'); menus._nav('accept');
+    focus('cm-preset'); menus._nav('right');
+    assert.equal(readSlot(), 'プリセット 2');
+  });
+  await withFakeDocument(({ panel }) => {
+    const s = store(), root = panel.buildCustomMatchMenuPanel('turf', s);
+    root.querySelector('.s3-cm-head').click();
+    const row = () => root.querySelectorAll('.s3-cm-row').find(n => n.attrs['aria-label'] === 'プリセット枠');
+    row().querySelectorAll('.s3-cm-step__btn')[1].click();
+    assert.match(row().querySelector('.s3-cm-step__val').textContent, /プリセット 2.*空き/);
+    root.querySelectorAll('.s3-cm-btn').find(n => n.textContent === 'プリセット保存').click();
+    assert.deepEqual(readCustomMatch(s).presets.map(p => p.slot), [2]);
+  });
+});

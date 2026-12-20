@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {nativeRenderCaps, nativeTextureProfile, capQuality, setNativeRenderBudget} from '../runtime/native-gpu-budget.mjs';
 import {nativeStageTextureCaps} from '../runtime/native-texture-budget.mjs';
-import {nativeStageCatalog} from '../../../scripts/lib/inkwave-native-stages.mjs';
+import {nativeStageCatalog, placedNativeStage} from '../../../scripts/lib/inkwave-native-stages.mjs';
 
-const {stages} = nativeStageCatalog();
+const catalog = nativeStageCatalog();
+const stages = [...catalog.stages, ...catalog.unavailableStages.map(placedNativeStage).filter(Boolean)];
 const high = Object.freeze({pixelRatio: 1.35, shadowSize: 2048, msaa: 0, bloom: false, ao: false,
   paintAtlas: 2048, particles: .7, reflectionScale: .2, reflectionInterval: 2, reflectionActors: false});
 const low = Object.freeze({...high, pixelRatio: .75, shadowSize: 1024, reflectionScale: 0});
@@ -14,7 +15,7 @@ const denseManifest = {geometry: {vertices: 250000}, materials: Object.fromEntri
 const stageCaps = quality => nativeStageTextureCaps(denseManifest, quality, {mobile: true, maxTextureSize: 4096});
 
 test('every available native stage uses the mobile render and texture budget', () => {
-  assert.equal(stages.length, 23);
+  assert.equal(stages.length, 25);
   for (const stage of stages) {
     assert.ok(stage.sourceSha256, stage.id);
     const q = capQuality(high, nativeRenderCaps({mobile: true}));
