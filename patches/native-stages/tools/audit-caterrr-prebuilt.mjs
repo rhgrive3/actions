@@ -262,9 +262,14 @@ export function auditCaterrr(root, pin) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const root = path.resolve(process.argv[2] || 'native-prebuilt-caterrr');
+  const trial = process.argv[2] === '--trial';
+  const root = trial ? path.resolve(process.argv[3] || 'native-prebuilt/caterrr')
+                     : path.resolve(process.argv[2] || 'native-prebuilt-caterrr');
   for (const pin of loadCaterrrCatalog().stages) {
-    try { console.log(JSON.stringify(auditCaterrr(root, pin))); }
+    try {
+      const result = trial ? auditTrial(root, pin, resolveStageMetadata(pin).spawnPads) : auditCaterrr(root, pin);
+      console.log(JSON.stringify(result));
+    }
     catch (error) { console.error(pin.id, error.message); process.exitCode = 1; }
   }
 }
