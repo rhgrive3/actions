@@ -116,7 +116,9 @@ export function applyInkShadingLite(fragmentShader, applied = null, skip = null)
 }
 
 // Wraps a material's compile hook and program key. Materials that later
-// replace the key (the native ink overlay) append inkShadingLiteKey() there.
+// replace the key (the native ink overlay) append userData.iwInkShadingLiteKey()
+// there, so that runtime module needs no import of this file (its tests link
+// it against fixed dependency maps).
 export function installInkShadingLite(mat) {
   if (!mat || mat.userData?.iwInkShadingLite) return mat;
   const compile = mat.onBeforeCompile, key = mat.customProgramCacheKey;
@@ -135,6 +137,7 @@ export function installInkShadingLite(mat) {
   };
   mat.customProgramCacheKey = () => (key ? key.call(mat) : '') + inkShadingLiteKey();
   mat.userData.iwInkShadingLite = true;
+  mat.userData.iwInkShadingLiteKey = inkShadingLiteKey;
   return mat;
 }
 

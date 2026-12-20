@@ -84,7 +84,9 @@ test('composed level material installs the hook last; the native overlay key fol
   assert.ok(code.lastIndexOf('mat.customProgramCacheKey =', at) > 0 && code.lastIndexOf('mat.onBeforeCompile =', at) > 0);
   assert.equal(adaptBuildSource('src/world/levelMaterial.js', read('src/world/levelMaterial.js'), { inkShadingLite: false }).includes('installInkShadingLite'), false);
   const native = fs.readFileSync(new URL('../../native-stages/runtime/native-render.mjs', import.meta.url), 'utf8');
-  assert.match(native, /mat\.customProgramCacheKey=\(\)=> 'native-ink-overlay-v12'[^\n]*\+inkShadingLiteKey\(\);return mat;/);
+  assert.match(native, /mat\.customProgramCacheKey=\(\)=> 'native-ink-overlay-v12'[^\n]*\+\(mat\.userData\?\.iwInkShadingLiteKey\?\.\(\)\|\|''\);return mat;/);
+  // Runtime tests link native-render.mjs against fixed dependency maps.
+  assert.doesNotMatch(native, /ink-shading-lite\.mjs/);
 });
 
 test('installed hooks work unbound, keep the original hook first and record what applied', () => {
@@ -92,6 +94,7 @@ test('installed hooks work unbound, keep the original hook first and record what
   const mat = { userData: {}, onBeforeCompile(sh) { calls.push(this === mat); sh.fragmentShader += `\n${T.inkGel.from}`; }, customProgramCacheKey() { return 'k:' + (this === mat); } };
   installInkShadingLite(mat);
   assert.equal(installInkShadingLite(mat), mat);
+  assert.equal(mat.userData.iwInkShadingLiteKey, inkShadingLiteKey);
   const { onBeforeCompile, customProgramCacheKey } = mat;
   const sh = { fragmentShader: 'void main(){}' };
   onBeforeCompile(sh);
