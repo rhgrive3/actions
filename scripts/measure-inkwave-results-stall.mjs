@@ -6,7 +6,10 @@
 //
 // node scripts/measure-inkwave-results-stall.mjs --site _site --stage inkblot
 //   [--device ipad|android] [--quality high] [--duration 12] [--after 240]
-//   [--out .ci-scratch/results-stall] [--label base]
+//   [--out .ci-scratch/results-stall] [--label base] [--gl-time] [--no-hold]
+// The game's own requestAnimationFrame loop is frozen (debug.freeze) so only
+// the timed _frame calls run. --no-hold disables the results warm hold of
+// showcase-shader-warm.mjs, to separate its effect from the compile target.
 // Headless Chromium with SwiftShader: timings show where the stall is and
 // how it changes between builds, not device milliseconds.
 import fs from 'node:fs';
@@ -29,6 +32,7 @@ const label = option('--label', 'run');
 const query = option('--query', '');
 const profile = argv.includes('--profile'); // CPU profile of the first results frame
 const glTime = argv.includes('--gl-time'); // time spent in each WebGL call per frame
+const noHold = argv.includes('--no-hold');
 fs.mkdirSync(out, { recursive: true });
 
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
@@ -46,7 +50,7 @@ const profiles = {
   android: { viewport: { width: 915, height: 412 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36' },
 };
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH || '/opt/pw-browsers/chromium', args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-const report = { site: root, stage, device, quality, duration, after, query, contentHash: null, rows: [], errors: [] };
+const report = { site: root, stage, device, quality, duration, after, query, noHold, contentHash: null, rows: [], errors: [] };
 try {
   const context = await browser.newContext(profiles[device]);
   const page = await context.newPage(); page.setDefaultTimeout(1800000);
@@ -59,10 +63,18 @@ try {
   await page.goto(`http://127.0.0.1:${server.address().port}/${query ? '?' + query : ''}`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__G?.game?.menus && __G.mode !== 'boot', null, { timeout: 900000 });
   report.contentHash = await page.evaluate(() => fetch('inkwave-build.json').then((r) => r.json()).then((j) => j.contentHash).catch(() => null));
-  await page.evaluate(async ({ stage, duration }) => {
+  await page.evaluate(async ({ stage, duration, noHold }) => {
     const G = __G, g = G.game; g.menus.wipe?.cancel?.(); g._skipRender = true;
     await g.startMatch({ mapId: stage, mode: 'turf', difficulty: 'normal', duration });
-  }, { stage, duration });
+    // Stop the rAF loop: its frames would interleave with the timed ones and
+    // their link waits would be lost.
+    if (typeof g.debug?.freeze !== 'function') throw Error('debug.freeze unavailable');
+    g.debug.freeze();
+    if (noHold) {
+      if (!g.showcase) throw Error('showcase unavailable');
+      Object.defineProperty(g.showcase, '_iwWarmHold', { configurable: true, get: () => null, set: () => {} });
+    }
+  }, { stage, duration, noHold });
   // Play the match without drawing until shortly before its end.
   await page.evaluate(async () => {
     const G = __G, g = G.game;
@@ -84,6 +96,7 @@ try {
     r.render = function (...a) { const t = performance.now(); try { return render.apply(this, a); } finally { const o = __glT['<renderer.render>'] || (__glT['<renderer.render>'] = [0, 0]); o[0] += performance.now() - t; o[1]++; } };
     r.compileAsync = function (...a) { const t = performance.now(); try { return compile.apply(this, a); } finally { const o = __glT['<renderer.compileAsync sync part>'] || (__glT['<renderer.compileAsync sync part>'] = [0, 0]); o[0] += performance.now() - t; o[1]++; } };
   });
+  report.frozen = await page.evaluate(() => __G.game.frozen === true);
   const cdp = profile ? await context.newCDPSession(page) : null;
   if (cdp) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 200 }); }
   // One profile from the last battle frames through the first results
@@ -131,6 +144,13 @@ report.summary = {
   resultsFramesOver100ms: rs.filter((r) => r.ms > 100).length,
   transitionTop: [...report.rows].sort((a, b) => b.ms - a.ms).slice(0, 8).map((r) => ({ i: r.i, sinceResults: r.sinceResults, ms: Math.round(r.ms), wall: Math.round(r.wall), screen: r.screen, state: r.state, programs: r.programs, calls: r.calls })),
   programs: { start: report.rows[0]?.programs, end: report.rows.at(-1)?.programs },
+  frozen: report.frozen,
+  heldFrames: report.rows.filter((r) => r.held).length,
+  // Link waits from the results entry on; the first drawn battle frame
+  // compiles the battle programs and is reported separately.
+  resultsLinkWaitMs: glTime ? rs.reduce((a, r) => a + r.waits.reduce((b, w) => b + w[1], 0), 0) : null,
+  resultsLinkWaitMaxMs: glTime ? Math.max(0, ...rs.flatMap((r) => r.waits.map((w) => w[1]))) : null,
+  allLinkWaitMs: glTime ? report.rows.reduce((a, r) => a + r.waits.reduce((b, w) => b + w[1], 0), 0) : null,
 };
 const file = path.join(out, `${label}-${stage}-${device}-${quality}.json`);
 fs.writeFileSync(file, JSON.stringify(report, null, 1));

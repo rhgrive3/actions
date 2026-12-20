@@ -25,9 +25,9 @@
 // frame, is not drawn. The lobby set, the results UI and the rest of the
 // frame keep running. When the programs are ready the podium starts from
 // t = 0 with the same schedule as before (drop-in, confetti, camera), only
-// later by the link time. Without KHR_parallel_shader_compile three resolves
-// compileAsync at once, so nothing is held and the first draw behaves as
-// before.
+// later by the link time. Without KHR_parallel_shader_compile three cannot
+// poll the link status and resolves compileAsync after its 10 ms timer, so
+// the podium is held for about one frame and then links on its first draw.
 
 export const HOLD_MAX_MS = 2000;
 
