@@ -8,11 +8,6 @@ on:
         required: true
         default: 'all'
         type: string
-      out_dir:
-        description: 'Output directory (default keeps existing native-prebuilt/ untouched)'
-        required: false
-        default: 'native-prebuilt-caterrr'
-        type: string
       encode_ktx2:
         description: 'Run prebuild_textures.py + basisu KTX2 UASTC pack encoding'
         required: false
@@ -40,7 +35,7 @@ concurrency:
 jobs:
   convert:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,7 +70,6 @@ jobs:
       - name: Convert caterrr GLB stage(s)
         env:
           INPUT_STAGES: ${{ inputs.stages }}
-          INPUT_OUT_DIR: ${{ inputs.out_dir }}
           INPUT_ENCODE_KTX2: ${{ inputs.encode_ktx2 }}
           INPUT_KEEP_NPC: ${{ inputs.keep_npc }}
           INKWAVE_PREBUILT_JOBS: '4'
@@ -87,6 +81,8 @@ jobs:
           import {execFileSync} from 'node:child_process';
           import {loadCaterrrCatalog} from './patches/native-stages/tools/caterrr-glb-convert.mjs';
 
+          import {auditCaterrr, auditTrial} from './patches/native-stages/tools/audit-caterrr-prebuilt.mjs';
+
           const catalog = loadCaterrrCatalog();
           const allIds = catalog.stages.map(s => s.id);
           const raw = (process.env.INPUT_STAGES || '').trim();
@@ -96,10 +92,10 @@ jobs:
             if (!allIds.includes(id)) throw Error('Unknown stage id: ' + id);
           }
 
-          const outDir = (process.env.INPUT_OUT_DIR || 'native-prebuilt-caterrr').trim();
           const encodeKtx2 = process.env.INPUT_ENCODE_KTX2 !== 'false';
           const keepNpc = process.env.INPUT_KEEP_NPC === 'true';
           const workDir = path.join(os.tmpdir(), 'inkwave-caterrr-run');
+          const outDir = encodeKtx2 ? 'native-prebuilt-caterrr' : path.join(workDir, 'trial');
           const rows = [];
           const failures = [];
 
@@ -123,8 +119,12 @@ jobs:
                 maxBuffer: 1 << 25,
               });
               console.log(out);
-              const jsonMatch = out.match(/\{[\s\S]*?\n\}/);
-              if (jsonMatch) rows.push(JSON.parse(jsonMatch[0]));
+              const row = JSON.parse(out);
+              if (row.id !== id) throw Error('Mismatched converter output');
+              const pin = catalog.stages.find(s => s.id === id);
+              if (encodeKtx2) auditCaterrr(outDir, pin);
+              else auditTrial(outDir, pin);
+              rows.push(row);
             } catch (err) {
               const msg = String(err.stderr || err.message || err).split('\n').filter(Boolean).slice(-6).join(' | ');
               console.error(`FAILED ${id}: ${msg}`);
@@ -148,30 +148,30 @@ jobs:
             ];
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n'));
           }
-          if (!rows.length) throw Error('All stages failed conversion');
+          if (failures.length || rows.length !== requested.length) throw Error('Incomplete conversion or audit');
           EOF
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: caterrr-convert-summary-${{ github.run_id }}
           path: /tmp/caterrr-convert-summary.json
           retention-days: 7
 
       - name: Commit converted output via Git LFS and open PR
-        if: inputs.open_pr == true
+        if: success() && inputs.open_pr && inputs.encode_ktx2
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_STAGES: ${{ inputs.stages }}
-          INPUT_OUT_DIR: ${{ inputs.out_dir }}
           RUN_ID: ${{ github.run_id }}
         run: |
           BRANCH="caterrr-prebuilt/full-run-${RUN_ID}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "${BRANCH}"
-          git add "${INPUT_OUT_DIR}/"
+          git add -- native-prebuilt-caterrr/
           if git diff --cached --quiet; then
-            echo "No changes in ${INPUT_OUT_DIR}/; skipping PR."
+            echo "No changes in native-prebuilt-caterrr/; skipping PR."
             exit 0
           fi
           git commit -m "chore(native-prebuilt-caterrr): full KTX2 convert (${INPUT_STAGES})"
@@ -180,5 +180,4 @@ jobs:
             --base main \
             --head "${BRANCH}" \
             --title "chore(native-prebuilt-caterrr): full KTX2 convert (${INPUT_STAGES})" \
-            --body "Automated full conversion (geometry + collision + BVH + paintCharts + bounds/spawnPads + KTX2 UASTC texture packs) from pinned \`caterrr-source-catalog.json\` via \`inkwave-caterrr-prebuild.yml\` (run \`${RUN_ID}\`). Output written to \`${INPUT_OUT_DIR}/\` so existing \`native-prebuilt/\` stages remain untouched." \
-            || echo "Branch pushed (${BRANCH}); skipped PR creation (enable Actions PR permission or open manually)."
+            --body "Automated full conversion (geometry + collision + BVH + paintCharts + bounds/spawnPads + KTX2 UASTC texture packs) from pinned \`caterrr-source-catalog.json\` via \`inkwave-caterrr-prebuild.yml\` (run \`${RUN_ID}\`). Output written to \`native-prebuilt-caterrr/\` so existing \`native-prebuilt/\` stages remain untouched."

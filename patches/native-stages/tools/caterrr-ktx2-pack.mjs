@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import {execFileSync, spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {PREBUILT_SCHEMA, PREBUILT_CHUNK_BYTES} from '../runtime/prebuilt-format.mjs';
-import {nativeStageCatalog, nativeBrowserStageIntegrity} from '../../../scripts/lib/inkwave-native-stages.mjs';
+import {nativeStageCatalog} from '../../../scripts/lib/inkwave-native-stages.mjs';
 import {prebuiltConverterIdentity} from '../../../scripts/lib/inkwave-native-prebuilt.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -20,81 +20,57 @@ const KTX2_ENCODE = {
   roughness: ['-uastc_level', '3', '-linear', '-mip_linear'],
   normal: ['-uastc_level', '3', '-normal_map', '-mip_linear'],
 };
-const KTX2_GROUP = {albedo: 'color', opacity: 'color', normal: 'detail', roughness: 'detail', emissive: 'detail'};
+export const KTX2_GROUP = {albedo: 'color', opacity: 'color', normal: 'detail', roughness: 'detail', emissive: 'detail'};
 const PIXEL_PY_SHA = sha256(fs.readFileSync(PIXEL_PY_PATH));
 const ktx2EncodeTag = role => sha256(JSON.stringify([KTX2_ENCODE[role], PIXEL_PY_SHA, '-ktx2_zstandard_level 18 -mipmap'])).slice(0, 10);
 
+// Local static poses for the pinned export. Do not carry over the OBJ identity
+// or infer spawns from extrema of background geometry.
+const localPlacement = {
+  lemuria: {
+    bounds: {minX:-41, maxX:49, minZ:-49, maxZ:49},
+    spawnPads: [[2,3.83,-46],[2,3.83,46]],
+    sourceNavigation: {wallClimb:true, highDrops:true},
+  },
+  mahi: {
+    bounds: {minX:-77, maxX:77, minZ:-36, maxZ:36},
+    spawnPads: [[-64,19.58,-25],[64,19.58,25]],
+  },
+  flounder: {bounds:{minX:-44, maxX:44, minZ:-82.45, maxZ:82.45}},
+  inkblot: {spawnPads:[[17.5,15.08,-55.5],[-17.5,15.08,55.5]]},
+  wahoo: {bounds:{minX:-119.75, maxX:119.75, minZ:-46.5, maxZ:46.5}},
+};
+
 export function resolveStageMetadata(baseStage) {
-  const {stages: nativeStages} = nativeStageCatalog();
-  const nativeStage = nativeStages.find(s => s.id === baseStage.id) || null;
-  const defPath = path.join(HERE, '../definitions', `${baseStage.id}.json`);
-  const def = fs.existsSync(defPath) ? JSON.parse(fs.readFileSync(defPath, 'utf8')) : null;
+  const {stages, unavailableStages} = nativeStageCatalog();
+  const def = [...stages, ...unavailableStages].find(s => s.id === baseStage.id);
+  if (!def || def.internal !== baseStage.internal) throw Error('Unknown native stage ' + baseStage.id);
+  const local = localPlacement[baseStage.id];
   return {
-    ...baseStage,
-    ...(nativeStage ? {
-      name: nativeStage.name,
-      bounds: nativeStage.bounds,
-      spawnPads: nativeStage.spawnPads,
-      spawnBarrier: nativeStage.spawnBarrier,
-      sourceSemantics: nativeStage.sourceSemantics,
-      version1130Verified: nativeStage.version1130Verified,
-      sourceSha256: nativeStage.sourceSha256,
-      integritySha256: nativeBrowserStageIntegrity(nativeStage),
-    } : {}),
-    ...(def ? {
-      name: def.name || nativeStage?.name || baseStage.name,
-      bounds: def.bounds || nativeStage?.bounds,
-      spawnPads: def.spawnPads || nativeStage?.spawnPads,
-      spawnBarrier: def.spawnBarrier ?? nativeStage?.spawnBarrier,
-      sourceSemantics: def.sourceSemantics || nativeStage?.sourceSemantics,
-    } : {}),
+    ...baseStage, name:def.name, sourceSha256:baseStage.glbSha256, version1130Verified:false,
+    bounds:def.bounds, spawnPads:def.spawnPads, spawnBarrier:def.spawnBarrier ?? 2.5,
+    sourceSemantics:def.sourceSemantics, sourceNavigation:def.sourceNavigation,
+    ...local,
   };
 }
 
-export function attachPlayableMetadata(manifest, stageMeta, faces) {
-  if (stageMeta.bounds) {
-    manifest.bounds = stageMeta.bounds;
-    if (stageMeta.boundsStatus) manifest.boundsStatus = stageMeta.boundsStatus;
-  } else if (faces && faces.length) {
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const f of faces) {
-      if (f.bounds[0][0] < minX) minX = f.bounds[0][0];
-      if (f.bounds[1][0] > maxX) maxX = f.bounds[1][0];
-      if (f.bounds[0][2] < minZ) minZ = f.bounds[0][2];
-      if (f.bounds[1][2] > maxZ) maxZ = f.bounds[1][2];
-    }
-    const halfX = Math.max(20, Math.min(130, Math.ceil(Math.max(Math.abs(minX), Math.abs(maxX)))));
-    const halfZ = Math.max(20, Math.min(130, Math.ceil(Math.max(Math.abs(minZ), Math.abs(maxZ)))));
-    manifest.bounds = {minX: -halfX, minZ: -halfZ, maxX: halfX, maxZ: halfZ};
-    manifest.boundsStatus = 'inferred from caterrr paintable geometry';
-  }
-  if (stageMeta.spawnPads) {
-    manifest.spawnPads = stageMeta.spawnPads;
-    if (stageMeta.spawnStatus) manifest.spawnStatus = stageMeta.spawnStatus;
-  } else if (manifest.bounds) {
-    const b = manifest.bounds;
-    const alongZ = (b.maxZ - b.minZ) >= (b.maxX - b.minX);
-    let bestY = 12;
-    let bestDist = Infinity;
-    const targetX = alongZ ? 0 : b.minX * 0.85;
-    const targetZ = alongZ ? b.minZ * 0.85 : 0;
-    for (const f of faces || []) {
-      if (f.n[1] < 0.85) continue;
-      const cx = (f.bounds[0][0] + f.bounds[1][0]) * 0.5;
-      const cy = (f.bounds[0][1] + f.bounds[1][1]) * 0.5;
-      const cz = (f.bounds[0][2] + f.bounds[1][2]) * 0.5;
-      const d = Math.hypot(cx - targetX, cz - targetZ);
-      if (d < bestDist) { bestDist = d; bestY = Math.round((cy + 0.5) * 100) / 100; }
-    }
-    const px = alongZ ? 0 : Math.round(b.minX * 0.85 * 100) / 100;
-    const pz = alongZ ? Math.round(b.minZ * 0.85 * 100) / 100 : 0;
-    manifest.spawnPads = [[px, bestY, pz], [-px, bestY, -pz]];
-    manifest.spawnStatus = 'inferred from caterrr paintable geometry';
-  }
+export function attachPlayableMetadata(manifest, stageMeta) {
+  if (!stageMeta.bounds || !stageMeta.spawnPads) return;
+  manifest.bounds = stageMeta.bounds;
+  manifest.spawnPads = stageMeta.spawnPads;
   manifest.spawnBarrier = stageMeta.spawnBarrier ?? 2.5;
+  manifest.boundsStatus = manifest.spawnStatus = 'local static GLB placement, retail unverified';
+  if (stageMeta.sourceNavigation) manifest.sourceNavigation = stageMeta.sourceNavigation;
 }
 
-function collectTextureJobs(manifest) {
+const catalog = JSON.parse(fs.readFileSync(path.join(HERE, 'caterrr-source-catalog.json')));
+export function caterrrStageIntegrity(meta) {
+  return sha256(JSON.stringify(['caterrr-glb-v1', catalog.commit, meta.id, meta.internal,
+    meta.glbSha256, meta.glbBytes, meta.sourceSemantics, meta.sourceNavigation,
+    meta.bounds, meta.spawnPads, meta.spawnBarrier]));
+}
+
+export function collectTextureJobs(manifest) {
   const active = new Set(manifest.objects.filter(o => o?.active).map(o => o.material));
   const materials = Object.entries(manifest.materials).filter(([name]) => active.has(name)).map(([, m]) => m);
   const jobs = new Map(), uses = new Map();
@@ -141,6 +117,7 @@ function runBasisu(basisuBin, png, role, out) {
     const child = spawn(basisuBin, args, {stdio: ['ignore', 'ignore', 'pipe']});
     let err = '';
     child.stderr.on('data', d => { err += d; });
+    child.on('error', reject);
     child.on('close', code => (code === 0 && fs.existsSync(out) ? resolve() : reject(Error('basisu failed for ' + png + ': ' + err.slice(-400)))));
   });
 }
@@ -162,6 +139,7 @@ function writeKtx2Packs(outDir, cacheDir, encoded) {
     };
     for (const name of [...encoded.keys()].filter(n => encoded.get(n) === group).sort()) {
       const bytes = fs.readFileSync(path.join(cacheDir, name));
+      if (!bytes.length || bytes.length > PREBUILT_CHUNK_BYTES) throw Error('Invalid KTX2 size: ' + name);
       if (size && size + bytes.length > PREBUILT_CHUNK_BYTES) flush();
       placed.set(name, {offset: size, bytes: bytes.length, sha256: sha256(bytes)});
       parts.push({name, bytes});
@@ -172,7 +150,33 @@ function writeKtx2Packs(outDir, cacheDir, encoded) {
   return {placed, packs};
 }
 
+export function assertOutputRoot(outDir, {productionRecord, extractTextures}) {
+  const production = path.resolve(HERE, '../../../native-prebuilt');
+  const checkRoot = dir => {
+    const full = production + '-caterrr';
+    if (dir === full || dir.startsWith(full + path.sep)) {
+      if (extractTextures) throw Error('Raw textures require an external directory');
+      if (dir !== full || !productionRecord) throw Error('Full caterrr output requires KTX2');
+      return;
+    }
+    if (dir !== production && !dir.startsWith(production + path.sep)) return;
+    if (productionRecord || dir !== path.join(production, 'caterrr')) throw Error('Trial records cannot replace production native-prebuilt');
+    if (extractTextures) throw Error('Raw textures require an external directory');
+  };
+  const target = path.resolve(outDir);
+  checkRoot(target);
+  // Check the existing parent before creating any missing directories via a symlink.
+  let parent = target;
+  while (!fs.existsSync(parent)) parent = path.dirname(parent);
+  checkRoot(path.resolve(fs.realpathSync(parent), path.relative(parent, target)));
+  fs.mkdirSync(target, {recursive:true});
+  return fs.realpathSync(target);
+}
+
 export async function encodeKtx2ForStage(outDir, stageId, manifest, usedImages, {workDir, basisu = process.env.BASISU || 'basisu', jobs = Math.max(1, Number(process.env.INKWAVE_PREBUILT_JOBS) || 4)} = {}) {
+  outDir = assertOutputRoot(outDir, {productionRecord:true});
+  const packDir = path.join(outDir, 'packs');
+  if (fs.existsSync(packDir) && fs.realpathSync(packDir) !== packDir) throw Error('Unexpected KTX2 pack symlink');
   try { execFileSync(basisu, ['-version'], {stdio: 'ignore'}); }
   catch { throw Error('basisu not found (set BASISU or install basis_universal)'); }
 
@@ -187,7 +191,7 @@ export async function encodeKtx2ForStage(outDir, stageId, manifest, usedImages, 
   const nonPngToConvert = [];
   for (const [file, roles] of uses) {
     const img = byFile.get(file);
-    if (!img) continue;
+    if (!img) throw Error('Missing texture input: ' + file);
     const key = img.sha256;
     const existing = byHash.get(key);
     if (existing) {
@@ -218,7 +222,7 @@ export async function encodeKtx2ForStage(outDir, stageId, manifest, usedImages, 
 
   for (const [file, role] of roleJobs) {
     const img = byFile.get(file);
-    if (!img) continue;
+    if (!img) throw Error('Missing texture input: ' + file);
     const info = byKey.get(img.sha256)?.roles?.[role];
     if (!info) continue;
     for (const m of matched.get(file) || []) {
@@ -233,9 +237,9 @@ export async function encodeKtx2ForStage(outDir, stageId, manifest, usedImages, 
   const prebuiltTextures = {}, encodeTasks = [], encoded = new Map();
   for (const [file, roles] of uses) {
     const img = byFile.get(file);
-    if (!img) continue;
+    if (!img) throw Error('Missing texture input: ' + file);
     const entry = byKey.get(img.sha256);
-    if (!entry) continue;
+    if (!entry) throw Error('Missing pixel metadata: ' + file);
     prebuiltTextures[file] = {};
     for (const role of roles) {
       const name = `${img.sha256}.${role}.${ktx2EncodeTag(role)}.ktx2`;
@@ -264,13 +268,17 @@ export async function encodeKtx2ForStage(outDir, stageId, manifest, usedImages, 
 }
 
 export function buildProductionRecord(stageMeta, manifest, arrays, extra) {
+  if (!stageMeta.glbSha256 || stageMeta.glbSha256 !== manifest.sourceSha256 ||
+      stageMeta.glbBytes !== manifest.sourceBytes || stageMeta.id !== manifest.id ||
+      !stageMeta.bounds || stageMeta.spawnPads?.length !== 2) throw Error('Invalid caterrr source or placement');
   return {
     schema: PREBUILT_SCHEMA,
     id: stageMeta.id,
     internal: stageMeta.internal,
     caterrrSource: stageMeta.caterrrSource || stageMeta.internal,
-    sourceSha256: stageMeta.sourceSha256 || manifest.sourceSha256,
-    stageIntegritySha256: stageMeta.integritySha256 || null,
+    sourceSha256: manifest.sourceSha256,
+    sourceCommit: catalog.commit,
+    stageIntegritySha256: caterrrStageIntegrity(stageMeta),
     glbSha256: manifest.sourceSha256,
     glbBytes: manifest.sourceBytes,
     converter: prebuiltConverterIdentity(),

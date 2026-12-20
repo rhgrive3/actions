@@ -374,3 +374,171 @@ test('convertCaterrrGLB splits quantized paintCharts buckets whose vertices exce
   assert.ok(res.data.manifest.faces.length >= 2, 'expected split into >= 2 paint faces');
   assert.ok(res.data.triangleFace.every(f => f >= 0), 'every paintable triangle must remain assigned to a face');
 });
+
+test('failed replacement preserves every previous file and a successful retry replaces the directory', t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-replace-'));
+  t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
+  const data = convertCaterrrGLB(buildSyntheticGLB(), synthetic);
+  const {stageDir} = writeMinimalPrebuilt(tmp, synthetic, data);
+  fs.writeFileSync(path.join(stageDir, 'obsolete.bin'), 'old');
+  const snapshot = () => fs.readdirSync(stageDir).sort().map(f => [f, fs.readFileSync(path.join(stageDir, f))]);
+  const before = snapshot();
+  const invalid = {...data, data:{...data.data, extra:BigInt(1)}};
+  assert.throws(() => writeMinimalPrebuilt(tmp, synthetic, invalid, {overwrite:true}), /BigInt/);
+  assert.deepEqual(snapshot(), before);
+  assert.deepEqual(fs.readdirSync(tmp), [synthetic.id]);
+  writeMinimalPrebuilt(tmp, synthetic, data, {overwrite:true});
+  assert.equal(fs.existsSync(path.join(stageDir, 'obsolete.bin')), false);
+  assert.deepEqual(fs.readdirSync(tmp), [synthetic.id]);
+});
+
+test('trial output cannot overwrite production or put raw textures in the LFS tree', () => {
+  const production = fileURLToPath(new URL('../../../native-prebuilt/', import.meta.url));
+  const data = convertCaterrrGLB(buildSyntheticGLB(), synthetic);
+  for (const dir of [production, path.join(production, 'mako'), path.join(production, 'packs'),
+    path.join(production, 'caterrr', 'mako')]) {
+    assert.throws(() => writeMinimalPrebuilt(dir, synthetic, data, {overwrite:true}), /cannot replace production/);
+  }
+  assert.throws(() => writeMinimalPrebuilt(path.join(production, 'caterrr'), synthetic, data,
+    {extractTextures:true}), /Raw textures/);
+});
+
+test('offline trial audit verifies hashed bytes and recomputes the mask even after rehashing', async t => {
+  const {auditTrial} = await import('../tools/audit-caterrr-prebuilt.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-audit-'));
+  t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
+  const glb = buildSyntheticGLB();
+  const pin = {...synthetic, caterrrSource:synthetic.internal,
+    glbSha256:createHash('sha256').update(glb).digest('hex'), glbBytes:glb.length};
+  const {stageDir, stageJsonPath, record} = writeMinimalPrebuilt(tmp, pin, convertCaterrrGLB(glb, pin));
+  assert.ok(auditTrial(tmp, pin).cells > 0);
+  const chunk = record.arrays.mask.chunks[0], file = path.join(stageDir, chunk.file);
+  const buf = fs.readFileSync(file);
+  buf[0] ^= 1;
+  fs.writeFileSync(file, buf);
+  assert.throws(() => auditTrial(tmp, pin), /mask\.0\.bin/);
+  chunk.sha256 = createHash('sha256').update(buf).digest('hex');
+  fs.writeFileSync(stageJsonPath, JSON.stringify(record));
+  assert.throws(() => auditTrial(tmp, pin), /Rebuild mismatch: mask/);
+});
+
+test('trial table packing preserves every slice and rejects inconsistent offsets', async t => {
+  const {auditTrial} = await import('../tools/audit-caterrr-prebuilt.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-pack-'));
+  t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
+  const glb = buildSyntheticGLB();
+  const pin = {...synthetic, caterrrSource:synthetic.internal,
+    glbSha256:createHash('sha256').update(glb).digest('hex'), glbBytes:glb.length};
+  const input = convertCaterrrGLB(glb, pin);
+  const before = writeMinimalPrebuilt(tmp, pin, input);
+  const stats = auditTrial(tmp, pin);
+  const {stageJsonPath, record} = writeMinimalPrebuilt(tmp, pin, input, {overwrite:true, packTables:true});
+  assert.equal(record.schema, 'inkwave-caterrr-glb-prep-v2');
+  assert.deepEqual(auditTrial(tmp, pin), stats);
+  for (const [key, spec] of Object.entries(before.record.arrays)) {
+    assert.deepEqual(record.arrays[key].chunks.map(c => c.sha256), spec.chunks.map(c => c.sha256));
+  }
+  record.arrays.order.chunks[0].offset += 4;
+  fs.writeFileSync(stageJsonPath, JSON.stringify(record));
+  assert.throws(() => auditTrial(tmp, pin), /order/);
+});
+
+test('long arena floors retain paint and support without admitting unrelated horizon meshes', async t => {
+  const {auditTrial} = await import('../tools/audit-caterrr-prebuilt.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-decks-'));
+  t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
+  for (const [id, root, leaf, scale, translation] of [
+    ['hammerhead','Fld_Kaisou04_123','ConcreteFloorA_08_1__FloorA',[1,1,104],[0,0,-104]],
+    ['urchin','Fld_Crank02_123','Asphalt_1__AsphaltBace',[103.5,1,1],[-103.5,0,0]],
+  ]) {
+    const glb = buildSyntheticGLB(g => {
+      g.nodes[0].name = root;
+      Object.assign(g.nodes[1], {name:leaf, scale, translation});
+    });
+    const pin = {id, internal:root, caterrrSource:root, glbBytes:glb.length,
+      glbSha256:createHash('sha256').update(glb).digest('hex')};
+    const data = convertCaterrrGLB(glb, pin);
+    const [floor, horizon] = data.data.manifest.objects;
+    assert.ok(floor.collidable && floor.paintable && !floor.background);
+    assert.ok(horizon.background && !horizon.collidable);
+    writeMinimalPrebuilt(tmp, pin, data, {packTables:true});
+    const pads = id === 'hammerhead' ? [[1,0,-94],[1,0,94]] : [[90,0,1],[-90,0,1]];
+    assert.equal(auditTrial(tmp, pin, pads).spawnProbes, 2);
+    assert.throws(() => auditTrial(tmp, pin, [[0,25,0]]), /Missing paintable support/);
+  }
+});
+
+test('Wahoo static deck and bridges support players without turning lift decor into floors', () => {
+  for (const [id, actor, material, collidable, paintable] of [
+    ['wahoo', 'CircleFloorMove', 'GroundRotationPlate', true, true],
+    ['wahoo', 'BridgeMoveA', 'PassageFramePlate', true, true],
+    ['wahoo', 'BridgeMoveB', 'EdgePartsSet_np', true, false],
+    ['wahoo', 'BridgeMoveA', 'GraffitiPaintedSet', false, false],
+    ['wahoo', 'SignboardA', 'SignboardBody', false, false],
+    ['airport', 'CircleFloorMove', 'GroundRotationPlate', false, false],
+  ]) {
+    const root = 'Lft_Carousel' + actor + '_123';
+    const glb = buildSyntheticGLB(g => {
+      g.nodes[0].name = root + '.001';
+      g.nodes[1].name = 'deck__' + material;
+      g.materials.push({...g.materials[0], name:material + '.001'});
+      g.meshes.push({primitives:[{...g.meshes[0].primitives[0], material:1}]});
+      g.nodes[1].mesh = 1;
+    });
+    const [o] = convertCaterrrGLB(glb, {id}).data.manifest.objects;
+    assert.equal(o.name, root + '__deck__' + material);
+    assert.equal(o.collidable, collidable);
+    assert.equal(o.paintable, paintable);
+  }
+});
+
+test('full caterrr records have their own GLB identity and two bounded local spawns', async () => {
+  const {resolveStageMetadata, buildProductionRecord, caterrrStageIntegrity} =
+    await import('../tools/caterrr-ktx2-pack.mjs');
+  const catalog = loadCaterrrCatalog();
+  for (const pin of catalog.stages) {
+    const meta = resolveStageMetadata(pin);
+    const m = {id:pin.id, sourceSha256:pin.glbSha256, sourceBytes:pin.glbBytes};
+    const record = buildProductionRecord(meta, m, {}, {});
+    assert.equal(record.sourceSha256, pin.glbSha256);
+    assert.equal(record.sourceCommit, catalog.commit);
+    assert.notEqual(record.stageIntegritySha256, caterrrStageIntegrity({...meta, spawnPads:[]}));
+    assert.throws(() => buildProductionRecord(meta, {...m, sourceBytes:0}, {}, {}), /Invalid caterrr/);
+    assert.equal(meta.spawnPads.length, 2);
+    const b = meta.bounds;
+    for (const [x,y,z] of meta.spawnPads) {
+      assert.ok(x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ && Number.isFinite(y), pin.id);
+    }
+  }
+});
+
+test('KTX2 output checks the target before encoding or writing shared packs', async t => {
+  const {encodeKtx2ForStage} = await import('../tools/caterrr-ktx2-pack.mjs');
+  const production = fileURLToPath(new URL('../../../native-prebuilt/', import.meta.url));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caterrr-path-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  const link = path.join(dir, 'link');
+  fs.symlinkSync(production, link, 'dir');
+  for (const p of [production, link, path.join(link, 'unexpected')]) {
+    await assert.rejects(encodeKtx2ForStage(p, 'synthetic', {}, []), /cannot replace production/);
+  }
+});
+
+test('full audit rejects missing texture variants, corrupt packs and invalid KTX2 payloads', async t => {
+  const {auditKtx2} = await import('../tools/audit-caterrr-prebuilt.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caterrr-pack-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  fs.mkdirSync(path.join(dir, 'packs'));
+  const bytes = Buffer.alloc(160);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const file = 'packs/' + sha256.slice(0,32) + '.bin';
+  const m = {objects:[{active:true, material:'m'}], materials:{m:{albedo:'a'}}, textureIntegrity:{a:{}},
+    prebuiltTextures:{}, prebuiltTexturePacks:[{group:'color',file,sha256,bytes:bytes.length}]};
+  fs.writeFileSync(path.join(dir, file), bytes);
+  assert.throws(() => auditKtx2(dir, m), /a albedo/);
+  m.prebuiltTextures.a = {albedo:{pack:file, offset:0, bytes:bytes.length, sha256}};
+  assert.throws(() => auditKtx2(dir, m), /ab4b5458203230bb0d0a1a0a/);
+  bytes[0]++;
+  fs.writeFileSync(path.join(dir, file), bytes);
+  assert.throws(() => auditKtx2(dir, m), /packs\//);
+});

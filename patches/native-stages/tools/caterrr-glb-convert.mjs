@@ -18,7 +18,7 @@ import {fileURLToPath} from 'node:url';
 import {optimizeStageLossless} from './experimental/optimize-lossless-prebuilt.mjs';
 import {collision, buildSourceBVH} from '../runtime/source-convert.mjs';
 import {PREBUILT_CHUNK_BYTES, FACE_KEYS, FACE_F64, FACE_I32} from '../runtime/prebuilt-format.mjs';
-import {resolveStageMetadata, attachPlayableMetadata, encodeKtx2ForStage, buildProductionRecord} from './caterrr-ktx2-pack.mjs';
+import {assertOutputRoot, resolveStageMetadata, attachPlayableMetadata, encodeKtx2ForStage, buildProductionRecord} from './caterrr-ktx2-pack.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const CATERRR_CATALOG_PATH = path.join(HERE, 'caterrr-source-catalog.json');
@@ -487,6 +487,23 @@ function extractMaterialsAndImages(gltf, bin) {
   return {images, materialNames, materials};
 }
 
+function buildCaterrrCharts(col) {
+  try {
+    return runtimePaintCharts(col, false);
+  } catch (err) {
+    if (err?.message === 'Unsupported source paint charts') {
+      return paintChartsWithCoplanarSplit(col, 0.004);
+    } else {
+      throw err;
+    }
+  }
+}
+
+export function rebuildCaterrrPaint(col) {
+  const {faces, mask, triangleFace, chartMaxPlaneError} = buildCaterrrCharts(col);
+  return {mask, triangleFace, chartMaxPlaneError, ...packFaces(faces)};
+}
+
 function packFaces(faces) {
   const n = faces.length;
   const f64 = new Float64Array(n * FACE_F64);
@@ -504,6 +521,18 @@ function packFaces(faces) {
     ids.set(f.triangles, offsets[i]);
   });
   return {faceF64: f64, faceI32: i32, faceTriangleOffsets: offsets, faceTriangles: ids};
+}
+
+// The playable decks themselves span 208 m and 207 m respectively. Restrict
+// the exception to the reviewed deck meshes within the local arena bounds.
+// It never turns an inactive or non-collidable object into a solid surface.
+export function isLongArenaFloor(id, name, min, max) {
+  if (id === 'hammerhead') {
+    return /^Fld_Kaisou04_\d+__ConcreteFloor(?:A_08_1__FloorA|A_09_1__FloorPanel|B_14_1__FloorTrim)$/.test(name) &&
+      min[0] >= -30.01 && max[0] <= 30.01 && min[2] >= -104.01 && max[2] <= 104.01;
+  }
+  return id === 'urchin' && /^Fld_Crank02_\d+__Asphalt_1__AsphaltBace$/.test(name) &&
+    min[0] >= -103.51 && max[0] <= 103.51 && min[2] >= -37.82 && max[2] <= 37.82;
 }
 
 export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
@@ -574,7 +603,10 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
           const matName = prim.material !== undefined ? (materialNames[prim.material] || 'Default') : 'Default';
           const objName = normalizeCaterrrObjectName(topName, mesh.primitives.length > 1 ? `${stripBlenderSuffix(nodeName)}_p${pi}` : nodeName);
           const semanticName = stripBlenderSuffix(gltf.materials?.[prim.material]?.name || matName);
-          const cls = runtimeClassify(objName, semanticName, stageMeta.sourceSemantics, compiledSemantics);
+          // Wahoo's central floor and both bridge sections are placed as lifts.
+          // Use their frozen pose for the trial. Keep names and material exclusions.
+          const deck = stageMeta.id === 'wahoo' && /^Lft_Carousel(?:CircleFloorMove|BridgeMove[AB])_\d+__/.test(objName);
+          const cls = runtimeClassify(deck ? 'FldObj_' + objName : objName, semanticName, stageMeta.sourceSemantics, compiledSemantics);
           if (/NoPaint/i.test(objName + ' ' + semanticName)) cls.paintable = false;
           const keep = !doCompact || cls.active;
           primJobs.push({prim, worldMat, nmat, vc, ic, matName, objName, cls, keep});
@@ -642,7 +674,7 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
       // caterrr GLBs can span >200m and would exceed paintCharts' 1M-cell cap.
       // Keep them rendered as background, but exclude from collision/paint.
       const span = Math.max(max[0] - min[0], max[2] - min[2]);
-      if (cls.collidable && span > maxPaintableSpan) {
+      if (cls.collidable && span > maxPaintableSpan && !isLongArenaFloor(stageMeta.id, objName, min, max)) {
         cls.background = true;
         cls.collidable = false;
         cls.paintable = false;
@@ -676,16 +708,7 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
   const geometry = {vertices, indices, objects};
   const col = collision(geometry);
   const bvh = buildSourceBVH(col.triangles, {compactCenters: compactBVHCenters});
-  let charts;
-  try {
-    charts = runtimePaintCharts(col, false);
-  } catch (err) {
-    if (err?.message === 'Unsupported source paint charts') {
-      charts = paintChartsWithCoplanarSplit(col, 0.004);
-    } else {
-      throw err;
-    }
-  }
+  const charts = buildCaterrrCharts(col);
 
   const activeMats = new Set(objects.filter(o => o.active).map(o => o.material));
   const materials = Object.create(null);
@@ -764,27 +787,75 @@ function writeChunks(dir, name, typed) {
   return {type: typed.constructor.name, length: typed.length, chunks};
 }
 
-export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextures = false, overwrite = false, productionRecord = false} = {}) {
+export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextures = false, overwrite = false, productionRecord = false, packTables = false} = {}) {
   const {data, usedImages} = converted;
   const manifest = {...data.manifest};
   if (stageMeta.id !== manifest.id || (stageMeta.glbSha256 != null && stageMeta.glbSha256 !== manifest.sourceSha256) ||
       (stageMeta.glbBytes != null && stageMeta.glbBytes !== manifest.sourceBytes)) throw Error('Inconsistent GLB source metadata');
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(stageMeta.id)) throw Error('Invalid stage id');
+  if (productionRecord && (packTables || extractTextures || !manifest.prebuiltTexturePacks?.length))
+    throw Error('Full output needs KTX2 packs and separate array chunks');
+  const root = assertOutputRoot(outDir, {productionRecord, extractTextures});
+  const stageDir = path.join(root, stageMeta.id);
+  const stageJsonPath = path.join(stageDir, 'stage.json');
+  if (fs.existsSync(stageDir) && !overwrite) throw Object.assign(Error('Stage already exists'), {code: 'EEXIST'});
+
+  // Optimize and read back the new record before replacing any previous files.
+  // Use sibling directories so a failed rename can be rolled back on the same volume.
+  const temp = fs.mkdtempSync(path.join(root, '.' + stageMeta.id + '-'));
+  const next = path.join(temp, 'next'), previous = path.join(temp, 'previous');
+  try {
+    fs.mkdirSync(next);
+    const record = writeTrialFiles(next, stageMeta, data, manifest, extractTextures ? usedImages : [], productionRecord);
+    if (packTables) packTrialTables(next, record);
+    if (overwrite && fs.existsSync(stageDir)) fs.renameSync(stageDir, previous);
+    try {
+      fs.renameSync(next, stageDir);
+    } catch (error) {
+      if (fs.existsSync(previous)) fs.renameSync(previous, stageDir);
+      throw error;
+    }
+    fs.rmSync(previous, {recursive: true, force: true});
+    return {stageDir, stageJsonPath, record};
+  } finally {
+    // Preserve the backup if the filesystem itself prevented rollback.
+    if (!fs.existsSync(previous)) fs.rmSync(temp, {recursive: true, force: true});
+  }
+}
+
+// Only call on a private staging directory. Small 32-bit tables share a
+// single file. Keep the byte hash and length of every constituent slice.
+export const TRIAL_TABLES = ['flags', 'objectIds', 'order', 'triangleFace',
+  'faceI32', 'faceTriangleOffsets', 'faceTriangles'];
+
+export function packTrialTables(dir, record) {
+  if (record.schema !== 'inkwave-caterrr-glb-prep-v1') throw Error('Expected unpacked trial record');
+  const parts = [];
+  let offset = 0;
+  for (const name of TRIAL_TABLES) {
+    const chunks = record.arrays[name].chunks;
+    if (chunks.length !== 1 || chunks[0].file !== name + '.0.bin') throw Error('Invalid trial table: ' + name);
+    const chunk = chunks[0];
+    const part = fs.readFileSync(path.join(dir, chunk.file));
+    if (part.length !== chunk.bytes || sha256(part) !== chunk.sha256) throw Error('Trial table mismatch: ' + name);
+    parts.push(part);
+    chunks[0] = {...chunk, file:'tables.0.bin', offset};
+    offset += part.length;
+  }
+  if (offset > PREBUILT_CHUNK_BYTES) throw Error('Trial tables exceed 16 MiB');
+  const data = Buffer.concat(parts);
+  record.schema = 'inkwave-caterrr-glb-prep-v2';
+  record.tables = {file:'tables.0.bin', bytes:data.length, sha256:sha256(data)};
+  fs.writeFileSync(path.join(dir, record.tables.file), data, {flag:'wx'});
+  fs.writeFileSync(path.join(dir, 'stage.json'), JSON.stringify(record));
+  for (const name of TRIAL_TABLES) fs.unlinkSync(path.join(dir, name + '.0.bin'));
+}
+
+function writeTrialFiles(stageDir, stageMeta, data, manifest, usedImages, productionRecord) {
   const packed = packFaces(manifest.faces);
   manifest.faces = null;
   manifest.prebuiltFaces = manifest.geometry.paintFaces;
-
   const payload = {...data, ...packed};
-  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(stageMeta.id)) throw Error('Invalid stage id');
-  const stageDir = path.join(outDir, stageMeta.id);
-  fs.mkdirSync(outDir, {recursive: true});
-  // Never delete an existing stage directory when preparing a trial conversion unless explicitly requested.
-  if (overwrite) {
-    fs.rmSync(stageDir, {recursive: true, force: true});
-    fs.mkdirSync(stageDir, {recursive: true});
-  } else {
-    fs.mkdirSync(stageDir);
-  }
-
   const arrays = {}, extra = {};
   for (const [key, value] of Object.entries(payload)) {
     if (key === 'manifest') continue;
@@ -792,7 +863,7 @@ export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextu
     else extra[key] = value;
   }
 
-  if (extractTextures && usedImages.length) {
+  if (usedImages.length) {
     for (const img of usedImages) {
       const target = path.join(stageDir, img.file);
       fs.mkdirSync(path.dirname(target), {recursive: true});
@@ -800,25 +871,23 @@ export function writeMinimalPrebuilt(outDir, stageMeta, converted, {extractTextu
     }
   }
 
-  const record = productionRecord
-    ? buildProductionRecord(stageMeta, manifest, arrays, extra)
-    : {
-      schema: 'inkwave-caterrr-glb-prep-v1',
-      id: stageMeta.id,
-      internal: stageMeta.internal,
-      caterrrSource: stageMeta.caterrrSource || stageMeta.internal,
-      glbSha256: manifest.sourceSha256,
-      glbBytes: manifest.sourceBytes,
-      arrays,
-      extra,
-      manifest,
-    };
+  const record = productionRecord ? buildProductionRecord(stageMeta, manifest, arrays, extra) : {
+    schema: 'inkwave-caterrr-glb-prep-v1',
+    id: stageMeta.id,
+    internal: stageMeta.internal,
+    caterrrSource: stageMeta.caterrrSource || stageMeta.internal,
+    glbSha256: manifest.sourceSha256,
+    glbBytes: manifest.sourceBytes,
+    arrays,
+    extra,
+    manifest,
+  };
   const stageJsonPath = path.join(stageDir, 'stage.json');
   fs.writeFileSync(stageJsonPath, JSON.stringify(record));
   // Repack only display buffers after collision and chart construction. Use the
   // recorded bounds and counts of the final welded buffers, not the input.
   optimizeStageLossless(stageDir);
-  return {stageDir, stageJsonPath, record: JSON.parse(fs.readFileSync(stageJsonPath, 'utf8'))};
+  return JSON.parse(fs.readFileSync(stageJsonPath, 'utf8'));
 }
 
 function fetchPinnedGlb(catalog, stage, cacheDir) {
@@ -865,6 +934,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const catalog = loadCaterrrCatalog();
   const baseStage = catalog.stages.find(s => s.id === stageId);
   if (!baseStage) throw Error('Unknown stage id in caterrr catalog: ' + stageId);
+  if (outDir) assertOutputRoot(outDir, {productionRecord:encodeKtx2, extractTextures});
   const stage = resolveStageMetadata(baseStage);
 
   const t0 = Date.now();
@@ -874,10 +944,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const glbBytes = fs.readFileSync(resolvedGlb);
 
   const converted = convertCaterrrGLB(glbBytes, stage, {excludeNpc: !keepNpc});
-  const m = converted.data.manifest;
+  let m = converted.data.manifest;
   let ktx2Stats = null;
   if (encodeKtx2 && outDir) {
     ktx2Stats = await encodeKtx2ForStage(path.resolve(outDir), stage.id, m, converted.usedImages, {workDir});
+  }
+  if (outDir) {
+    const result = writeMinimalPrebuilt(path.resolve(outDir), stage, converted, {
+      extractTextures, overwrite, productionRecord:encodeKtx2,
+    });
+    m = result.record.manifest;
   }
   console.log(JSON.stringify({
     id: stage.id,
@@ -896,13 +972,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     gridCells: m.gridCells,
     elapsedMs: Date.now() - t0,
   }, null, 2));
-
-  if (outDir) {
-    const res = writeMinimalPrebuilt(path.resolve(outDir), stage, converted, {
-      extractTextures,
-      overwrite,
-      productionRecord: encodeKtx2,
-    });
-    console.log('Wrote prebuilt to:', res.stageDir);
-  }
 }
