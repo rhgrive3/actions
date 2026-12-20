@@ -29,6 +29,7 @@ on:
       - "patches/loading-cache/**"
       - "patches/practice-range/**"
       - "patches/native-stages/**"
+      - "native-prebuilt/**"
       - "scripts/*inkwave*.mjs"
       - 'scripts/inkwave-menu-focus-pins.json'
       - "scripts/run-logged-test-process.mjs"
@@ -70,6 +71,7 @@ on:
       - "patches/loading-cache/**"
       - "patches/practice-range/**"
       - "patches/native-stages/**"
+      - "native-prebuilt/**"
       - "scripts/*inkwave*.mjs"
       - 'scripts/inkwave-menu-focus-pins.json'
       - "scripts/run-logged-test-process.mjs"

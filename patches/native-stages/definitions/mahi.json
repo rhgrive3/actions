@@ -33,5 +33,31 @@
     "placementTransformsAvailable": false,
     "waterStateAvailable": false,
     "verificationReport": "reports/native-stages/mahi-verification.json"
+  },
+  "placedPrebuilt": {
+    "sourceCommit": "6dd8010fc29d9eb45f59092072d32b1a0108b57b",
+    "sourceSha256": "1382164014297ace7b9a2e407cf15ebdd8e1bdd6fb66943767291adb77c37ca7",
+    "sourceBytes": 66951312,
+    "stageSha256": "5a165db3abaf8f23f74db37c797bb0c66982e5e2767a8270c37ef40932fefff3",
+    "integritySha256": "531a504ed87a767386d89c2792a0a4d63831d25777f2508a152e66418393379b",
+    "bounds": {
+      "minX": -77,
+      "maxX": 77,
+      "minZ": -36,
+      "maxZ": 36
+    },
+    "spawnPads": [
+      [
+        -64,
+        19.58,
+        -25
+      ],
+      [
+        64,
+        19.58,
+        25
+      ]
+    ],
+    "spawnBarrier": 2.5
   }
 }

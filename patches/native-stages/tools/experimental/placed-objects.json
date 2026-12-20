@@ -1,0 +1,526 @@
+{
+  "airport": {
+    "base": "198ced7192d608850b04a7b68d9e033f012dff38b3bebe0c6767bd46017f08e4",
+    "placed": "20588620c2d1618569105f70fd158ccf40b92eabbad7329a6b58df9b5c3340f3",
+    "roots": [
+      "FldObj_Propeller_Lift01",
+      "DObj_Bunker01",
+      "FldObj_Propeller_Lift02",
+      "FldObj_Propeller_Lift"
+    ]
+  },
+  "bluefin": {
+    "base": "b821456fcbd4bf3643b00204adb22cdfd3ec497992c6fe58575f20183888b643",
+    "placed": "694130470ca8193368417e7cff31631869f76a4af55320fc326e0d42aa2938a7",
+    "roots": [
+      "DObj_BunkerWall01",
+      "DObj_Bunker01",
+      "DObj_BunkerCliff02"
+    ]
+  },
+  "brinewater": {
+    "base": "b23c6bf1ac91486f7a5b99e531f53f3743c71e23aa53dbfa95f6d5ab28e28b93",
+    "placed": "a8f97fe91d24d7a9e62f9650c42f46b97a7533043f707af15e5664962f6ce8a2",
+    "roots": [
+      "DObj_BunkerCliff02"
+    ]
+  },
+  "crableg": {
+    "base": "4b3ada737821c7068071b1612899f86aa5df8870a34a260afdebc75d9439c3b0",
+    "placed": "0775f9b0e72c89550240cb8ad77049a0346d491d33e1de8c18dda5091720b80b",
+    "roots": [
+      "Lft_GeneralCube30x15x30AP",
+      "DObj_Bunker02",
+      "DObj_Bunker01",
+      "DObj_FldObj_Spider00_Elevator"
+    ],
+    "instances": {
+      "DObj_FldObj_Spider00_Elevator": "3962425332269247009"
+    },
+    "removeHiddenElevator": [
+      "FldObj_Spider00_VlfElevator_Bake_elevatorFence00_GP_elevatorFence00_L_pCube193934__elevatorFence00",
+      "FldObj_Spider00_VlfElevator_RedFrame_461__Elevator00"
+    ]
+  },
+  "eeltail": {
+    "base": "eb73065fb03b550e0f3fae95bcd5af4083055ff3a3183454cbc2fa5bbefe8b76",
+    "placed": "a62389ae24c6c5a31f34843624dd43c8838b04a435241a2e20e37837f650224d",
+    "roots": [
+      "DObj_Bunker02",
+      "DObj_Bunker01",
+      "DObj_BunkerWall02",
+      "DObj_BunkerWall01"
+    ]
+  },
+  "flounder": {
+    "base": "5068c96564c0a768cdc50072bd295a5d14ef90bb46018679a4558e4d7d8475c7",
+    "placed": "fc5cae18bd036696a030893db40e375876c55b9146f615db0eb9bbfc1d762606",
+    "roots": [
+      "DObj_Bunker01",
+      "DObj_BunkerCliff02",
+      "DObj_BunkerWall01",
+      "Lft_GeneralCube15x15x15NP",
+      "Lft_GeneralCube30x15x15NP"
+    ]
+  },
+  "hagglefish": {
+    "base": "986c894e87283f87fdad7111f6aa4101ef1165da1ce8468d2673b168c3c2d654",
+    "placed": "31aa11c2dd32b74cae15519e552d17df2b867759a20c39437368c0bf60535de7",
+    "roots": [
+      "DObj_Bunker01",
+      "FldObj_Yagara_PackPnt"
+    ],
+    "materials": {
+      "FldObj_Yagara_PackPnt": [
+        "MetalBoards",
+        "TentGeneral01",
+        "Grating",
+        "ConcreteB_np",
+        "Boundaries01",
+        "Boundaries02",
+        "ConcreteB",
+        "FloorTile",
+        "CargoCrate",
+        "WoodPanel",
+        "SlopeB",
+        "TarpLarge",
+        "M_FenceVinyl",
+        "WavyTiles",
+        "GrassFloor00",
+        "SlopeB_np",
+        "Vinyl",
+        "FenceNet_cp",
+        "Boundaries00",
+        "Boundaries03",
+        "ConcreteWall_np",
+        "TentGeneral01_np",
+        "TentGeneral00",
+        "TentGeneral00_np",
+        "SlopeA",
+        "ConcreteWall",
+        "WoodPanel_np",
+        "FloorCrack",
+        "FloorTileCrack",
+        "FloorCrack_np",
+        "FloorTileCrack_np",
+        "FruitBox00",
+        "FruitBox01_np",
+        "FruitBox02_np",
+        "YagaraPropsUDIM02",
+        "SnackItems00",
+        "KomonoPaper",
+        "DecoPropsB01",
+        "FruitBox01",
+        "FishItems01"
+      ]
+    },
+    "triangleRanges": {
+      "FldObj_Yagara_PackPnt_15035380849629488942__CardboardFlatClosed22__FruitBox00": [
+        [12, 114]
+      ],
+      "FldObj_Yagara_PackPnt_15035380849629488942__CardboardFlatClosed18__FruitBox01": [
+        [18, 30],
+        [42, 64],
+        [96, 276],
+        [432, 452],
+        [466, 475],
+        [481, 484]
+      ]
+    }
+  },
+  "hammerhead": {
+    "base": "937b8b43e15e49e71cf96fa001226a27b5fb7dd5979c1bbe88e9277afc3e1c33",
+    "placed": "d5d63aa674f7a7813aa12bae643709a9112c19edc7fb94b51d44908a357c05f9",
+    "roots": [
+      "FldObj_GeneralBoxNoPaintDither15x15x15",
+      "Lft_GeneralCube15x15x15NP",
+      "Lft_GeneralCube30x30x45AP",
+      "Lft_GeneralCube30x15x15NP",
+      "DObj_BunkerWall02",
+      "DObj_BunkerWall01",
+      "DObj_Bunker01",
+      "Lft_GeneralCube30x45x15AP",
+      "FldObj_Kaisou04Pnt"
+    ]
+  },
+  "humpback": {
+    "base": "3a5a6e6b0a32644bb508f6dfa11b698c90461c8d831074311a04ad382c2e59b9",
+    "placed": "aaabc3e6bc8d75344be5a541f0c3a95a446ce5557af4c13ba5f4b8c30950dd0f",
+    "roots": [
+      "FldObj_WaveFloor00",
+      "FldObj_WaveWall00",
+      "FldObj_WaveSideTower00",
+      "Lft_GeneralCube15x15x15AP",
+      "DObj_Bunker01",
+      "FldObj_WaveRightPnt"
+    ],
+    "materials": {
+      "FldObj_WaveRightPnt": [
+        "GroundRoughWood",
+        "WallMetalFenceSet_np",
+        "GroundCementLightGrey_np",
+        "WallMetalFenceSet",
+        "WallVinylCover_Black",
+        "Glass",
+        "GroundCementGrey",
+        "GroundCementGrey_np",
+        "GroundConcreteGrey",
+        "GroundPlywood",
+        "GroundPlywood_Multi",
+        "GroundPlywoodBrown",
+        "GroundPlywoodBrown_np",
+        "Plywood",
+        "ShopIronWood"
+      ]
+    }
+  },
+  "inkblot": {
+    "base": "b905dc7da418a1540dd4fc57224de91b5a1d3f93bd8658ad749330b7a72fa4a2",
+    "placed": "e285f4975c72280108f8806fab97c2b77c5477d6bbbc7c87a8e980d796841cac",
+    "roots": [
+      "DObj_UplandSekko",
+      "Lft_UplandPartition",
+      "FldObj_UplandWallBlockSet",
+      "Lft_UplandNet",
+      "Lft_UplandSculpture",
+      "FldObj_UplandArtY_base",
+      "Lft_GeneralCube30x30x30AP",
+      "FldObj_UplandArtY_top",
+      "FldObj_UplandNoBR"
+    ],
+    "materials": {
+      "FldObj_UplandNoBR": [
+        "WallBulleten_NP",
+        "KomonoMatome01_NP",
+        "KomonoMatome00_NP",
+        "KomonoMatome02_NP"
+      ]
+    },
+    "triangleRanges": {
+      "FldObj_UplandNoBR_6547841811512024049__Glass_1__WallBulleten_NP": [
+        [48, 104],
+        [110, 162]
+      ]
+    }
+  },
+  "mako": {
+    "base": "75aa574b45c9072863668b7579ca65409ab728216604e294fc96a459431f277a",
+    "placed": "959c42ffa27b449cf6c0425aad84bba480cd6283a92075809d6d4fbd27bd9645",
+    "roots": [
+      "Lft_LineCircleHangingSign",
+      "Lft_GeneralCube30x30x30AP",
+      "FldObj_LineCenterField1",
+      "FldObj_LineSideBox",
+      "FldObj_Line_Board",
+      "DObj_Bunker01",
+      "Lft_GeneralCube15x15x15AP",
+      "Lft_GeneralCube30x15x15AP",
+      "DObj_BunkerCliff01",
+      "DObj_BunkerCliff02",
+      "FldObj_LineRespawnfield"
+    ]
+  },
+  "manta": {
+    "base": "ef93ce40c8cb5f301365866bb43d5b29b5671e6cb52c2c0276842a72bc5551bb",
+    "placed": "f57e0c8f7df3ce08e2efcd94b76d994a980326507493e488f07a118d2a69df9c",
+    "roots": [
+      "DObj_Bunker01",
+      "FldObj_Pillar00_PackPnt"
+    ],
+    "materials": {
+      "FldObj_Pillar00_PackPnt": [
+        "MastPartsB",
+        "MastPartsA",
+        "MastPole",
+        "MastPole_ol",
+        "MainWire",
+        "RopeSingle",
+        "WoodGround",
+        "WoodGround_np",
+        "GroundRoof",
+        "WoodenDeckDoor",
+        "SlopeMetalPlate",
+        "WoodPlate_np",
+        "WoodPlate_op",
+        "SteelFrameBlack",
+        "RepeatWall_cp",
+        "MetalFrameSet",
+        "SheetVinyl",
+        "Preview_WoodPlateSG",
+        "Trunkcase",
+        "FenceOrange",
+        "LifeBoatBase"
+      ]
+    },
+    "triangleRanges": {
+      "FldObj_Pillar00_PackPnt_5417902316363523352__Mesh4497__LifeBoatBase": [
+        [8873, 8874],
+        [8880, 8881],
+        [9010, 9036],
+        [9400, 9404],
+        [9442, 9446],
+        [9546, 9550],
+        [9562, 9574],
+        [9578, 9580],
+        [9584, 9588],
+        [9590, 9594],
+        [9604, 9606],
+        [9629, 9635],
+        [10023, 10029],
+        [10105, 10109],
+        [10173, 10175],
+        [10237, 10241],
+        [10260, 10262],
+        [10264, 10266],
+        [10458, 10462],
+        [10494, 10500],
+        [10684, 10686],
+        [10688, 10690],
+        [12996, 13000],
+        [15496, 15504],
+        [15804, 15808],
+        [15852, 15856],
+        [19089, 19090],
+        [19102, 19103],
+        [19246, 19272],
+        [21430, 21434],
+        [21478, 21480],
+        [21745, 21749],
+        [21751, 21757],
+        [21759, 21761],
+        [21771, 21773],
+        [21815, 21817],
+        [21877, 21879],
+        [21881, 21893],
+        [21901, 21903],
+        [21907, 21911],
+        [22031, 22033],
+        [22188, 22192],
+        [22200, 22204],
+        [22206, 22210],
+        [22212, 22214],
+        [22294, 22298],
+        [22308, 22312],
+        [22372, 22376],
+        [22388, 22390],
+        [22490, 22492],
+        [22622, 22624],
+        [24928, 24932],
+        [26830, 26838],
+        [26924, 26932]
+      ]
+    }
+  },
+  "mincemeat": {
+    "base": "99a923d44309c19cdc2224234d0dfdf0ea3e49f151192af76ac7be962417dfd6",
+    "placed": "4f251e39e44eec584090ff8c8560874c0340ca3aa5d24a6b6985cfed6380f10f",
+    "roots": [
+      "Lft_GeneralCube30x30x15AP",
+      "DObj_Bunker01",
+      "DObj_Bunker02",
+      "DObj_BunkerWall01"
+    ]
+  },
+  "museum": {
+    "base": "ff7652daffd946d1dc9c62d293cacc454dc742db2fc03039370ad4a9a1771fca",
+    "placed": "777a2a85e66d682e76612293f905457d54119ce58ce2afc76587738a9deaa8fe",
+    "roots": [
+      "Lft_PivotDoor03",
+      "DObj_Bunker01",
+      "DObj_BunkerCliff02",
+      "DObj_BunkerCliff01",
+      "FldObj_PivotDoorPnt"
+    ]
+  },
+  "robo": {
+    "base": "39d1e12d01266f0e9336aaa1235999dd03bca6aac62ca2613c35d7d40bc1ee8f",
+    "placed": "b2a7b85117953cfcf70a74eec00c731a96a436aea008c17c4690afb4be801fa2",
+    "roots": [
+      "DObj_Bunker01",
+      "DObj_BunkerWall01",
+      "Lft_GeneralCube30x15x30AP",
+      "Lft_GeneralCube30x15x15AP"
+    ]
+  },
+  "scorch": {
+    "base": "99915763efe8ca260d842d28580e8eec5a4898c6487df7348e7d3eb9106cf5cc",
+    "placed": "5e0f2d2a0115da03b608060d1f0529ed335edbeb0338d9433ce0ac4055429eb5",
+    "roots": [
+      "Lft_GeneralCube30x15x30AP",
+      "Lft_GeneralCube30x15x15NP",
+      "Lft_GeneralCube30x30x15NP",
+      "DObj_BunkerWall02",
+      "Lft_GeneralCube15x15x15NP",
+      "FldObj_Yunohana_PackPnt"
+    ]
+  },
+  "shipshape": {
+    "base": "856406c0645d6e66928b16a8545baa7bce6f179f7428021a9971a6cff46d6dab",
+    "placed": "c6f9a96abc2f155517302a7a6cb2aa743057039505dd1353352f900233a3ce3a",
+    "roots": [
+      "DObj_Bunker01",
+      "Lft_GeneralCube15x15x15AP",
+      "Lft_GeneralCube15x30x15NP",
+      "Lft_GeneralCube15x15x15NP",
+      "Lft_GeneralCube30x15x15AP",
+      "FldObj_Twist_PaintBridge",
+      "FldObj_Twist_PaintSlope",
+      "FldObj_Twist_AreaBridge",
+      "FldObj_Twist_AreaMushroom",
+      "FldObj_Twist_AreaSide"
+    ],
+    "materials": {
+      "FldObj_Twist_AreaBridge": [
+        "PlatformPipe00",
+        "Barrier00",
+        "WallsTrim00_np",
+        "Walls01",
+        "Floor00",
+        "FloorMetalGrate",
+        "Floor01",
+        "FloorTrim00",
+        "FloorTrim00_np",
+        "FloorTrim01",
+        "GlassWindows",
+        "Grating02",
+        "Grating00_np",
+        "Walls02",
+        "Walls00",
+        "SlopeBarrier02",
+        "WallsTile01",
+        "WallsTile00"
+      ],
+      "FldObj_Twist_AreaMushroom": [
+        "WallsTile00",
+        "FloorMetalGrate",
+        "Grating02",
+        "Grating00_np",
+        "WallsTrim00_np",
+        "FloorTrim00"
+      ],
+      "FldObj_Twist_AreaSide": [
+        "WallsTrim00_np",
+        "FloorMetalGrate",
+        "Floor00",
+        "Floor01",
+        "FloorTrim00",
+        "FloorTrim01",
+        "PlatformTrim00",
+        "Walls00",
+        "PlatformPipe00",
+        "WallsCorrugatedPlates",
+        "WallsTile00"
+      ]
+    }
+  },
+  "sturgeon": {
+    "base": "e2fb83342a1e5215f60c212d0858aeae03d6e6945876224842d40e60a6c85c6e",
+    "placed": "d7afa2707501599c3c13663927eb594dfec2edd9ba7dc6bf6eb414cca36eb13d",
+    "roots": [
+      "FldObj_Nagasaki03BridgeSide",
+      "Lft_CaviarCan",
+      "DObj_Bunker02",
+      "Lft_GeneralCube30x15x15AP",
+      "Lft_Bridge",
+      "FldObj_GeneralBoxNoPaintDither15x15x15",
+      "Lft_GeneralCube30x15x15NP",
+      "Lft_GeneralCube15x15x15NP",
+      "FldObj_Nagasaki03NoTcl",
+      "FldObj_Nagasaki03Area",
+      "FldObj_Nagasaki03NoBR"
+    ],
+    "materials": {
+      "FldObj_Nagasaki03NoTcl": [
+        "PalletBox",
+        "PalletBox_np",
+        "FenceGray",
+        "Wallshipmetal04_cp",
+        "FenceVinylA_Grey",
+        "GroundSteelPlate01",
+        "GroundSteelPlate02",
+        "MetalFrameSet",
+        "MetalFrameSet_np",
+        "GoundRoughWood",
+        "WoodBoard_np",
+        "WoodBoard",
+        "GoundRoughWood_np",
+        "Glass",
+        "PlateSteelGrey",
+        "PlateSteelGrey2",
+        "Wallshipmetal03",
+        "ScaffoldSet_np",
+        "ShipVinylSheet",
+        "FenceVinylA_cp",
+        "FenceVinylA",
+        "VinylClear",
+        "Wallshipmetal01",
+        "Wallshipmetal04_np",
+        "Wallshipmetal05",
+        "Wallshipmetal06",
+        "ConstructionObject",
+        "BalloonLightMaterial"
+      ],
+      "FldObj_Nagasaki03Area": [
+        "GroundSteelPlate01",
+        "GroundSteelPlate02",
+        "Wallshipmetal01",
+        "Wallshipmetal04_np",
+        "MetalFrameSet",
+        "ShipVinylSheet",
+        "VinylClear",
+        "Wallshipmetal06",
+        "WoodBoard_np"
+      ],
+      "FldObj_Nagasaki03NoBR": [
+        "PalletBox"
+      ]
+    }
+  },
+  "umami": {
+    "base": "f62efc3f5f0ba6e0aa475055c6ccabd1465a1b36a811db0f052c7313123ef496",
+    "placed": "8ebbe56f54558dbc6274262fb5aed4e3dabd22af2ab7f81f6943adf6226d679d",
+    "roots": [
+      "DObj_Bunker02",
+      "DObj_BunkerWall01",
+      "DObj_Bunker01"
+    ]
+  },
+  "undertow": {
+    "base": "b30fa9daffc962af1a852d9a3c1a733c30dbf7fcfc14ec40ef13631739a4229c",
+    "placed": "e4a561d805b80f8f9caba06ceda663057fc72e7064a1082a385c41338dabd165",
+    "roots": [
+      "DObj_Bunker01",
+      "DObj_BunkerCliff01"
+    ]
+  },
+  "urchin": {
+    "base": "5d0bdcab265bcff04f6e5ef73756fdc88cef48aa860d03a4633911b379383191",
+    "placed": "0dabd8bc2b5345c9a87537a2bf7002e44a76deb2ab638a8ee49490f7ad7b4065",
+    "roots": [
+      "DObj_VendingMachineBlue",
+      "DObj_VendingMachineRed",
+      "DObj_Bunker01",
+      "DObj_BunkerWall01",
+      "DObj_BunkerCliff01"
+    ]
+  },
+  "wahoo": {
+    "base": "d4ae31c3e5c51126f57b329b29975f19f9605808f02111466dfef4bc396893ec",
+    "placed": "4613e4df4a78e392a3940a975ee1c566e8a2f056906e688381ff7cc6454c167f",
+    "roots": [
+      "Lft_GeneralCube30x15x15AP",
+      "Lft_CarouselCircleFloorMove",
+      "FldObj_CarouselWallCenter",
+      "Lft_CarouselWallSide",
+      "Lft_CarouselProtectA",
+      "Lft_CarouselWallRight",
+      "Lft_CarouselProtectB",
+      "Lft_CarouselWallLeft",
+      "FldObj_CarouselPillar00",
+      "Lft_CarouselBridgeMoveA",
+      "Lft_CarouselBridgeMoveB",
+      "DObj_BunkerWall02",
+      "FldObj_CarouselRespawn"
+    ]
+  }
+}

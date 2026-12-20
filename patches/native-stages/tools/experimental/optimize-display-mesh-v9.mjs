@@ -37,10 +37,12 @@ function parseArgs(argv) {
     else if (k === '--vis-cull-bin') args.visCullBin = argv[++i];
     else if (k === '--airport-static') args.airportStatic = true;
     else if (k === '--reviewed-static') args.reviewedStatic = true;
+    else if (k === '--background-only') args.backgroundOnly = true;
     else if (k === '--res') args.res = Number(argv[++i]) || 256;
   }
-  if (!args.stageDir || !args.outDir || [args.visCullBin, args.airportStatic, args.reviewedStatic].filter(Boolean).length !== 1) {
-    console.error('Usage: node optimize-display-mesh-v9.mjs --stage-dir <dir> --out-dir <dir> (--vis-cull-bin <path> [--res 256] | --airport-static | --reviewed-static)');
+  if (!args.stageDir || !args.outDir || (args.backgroundOnly && !args.visCullBin) ||
+      [args.visCullBin, args.airportStatic, args.reviewedStatic].filter(Boolean).length !== 1) {
+    console.error('Usage: node optimize-display-mesh-v9.mjs --stage-dir <dir> --out-dir <dir> (--vis-cull-bin <path> [--res 256] [--background-only] | --airport-static | --reviewed-static)');
     process.exit(2);
   }
   return args;
@@ -100,9 +102,10 @@ function generateGameplayProbes(stageDir, stage) {
     if (idx % 2 === 0) probes.push([e.x, e.maxY + 5.5, e.z]);
     idx++;
   }
+    const pos = Array.isArray(sp) ? sp : sp.pos;
 
   for (const sp of stage.manifest.spawnPads || []) {
-    if (Array.isArray(sp.pos) && sp.pos.length === 3) {
+    if (Array.isArray(pos) && pos.length === 3) {
       probes.push([sp.pos[0], sp.pos[1] + 2.0, sp.pos[2]]);
       probes.push([sp.pos[0], sp.pos[1] + 10.0, sp.pos[2]]);
     }
@@ -429,7 +432,9 @@ for (const obj of objects) {
   }
 
   const objGlobalIdx = globalIndices.subarray(obj.io, obj.io + obj.ic);
-  if (plan && !simplify.has(obj.name)) {
+  // Foreground stays in the visibility probes but its triangles are preserved.
+  const protectedObject = args.backgroundOnly && (!obj.background || obj.collidable || obj.paintable);
+  if (protectedObject || (plan && !simplify.has(obj.name))) {
     newObjects.push({ ...obj, io: totalOutIndices, vo: 0 });
     outIndicesChunks.push(objGlobalIdx);
     totalOutIndices += obj.ic;

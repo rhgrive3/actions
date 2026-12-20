@@ -1,4 +1,4 @@
-name: INKWAVE caterrr GLB prebuild (minimal)
+name: INKWAVE caterrr GLB prebuild (full KTX2)
 
 on:
   workflow_dispatch:
@@ -6,15 +6,20 @@ on:
       stages:
         description: 'Space-separated stage IDs (e.g. "lemuria mahi") or "all"'
         required: true
-        default: 'lemuria'
+        default: 'all'
         type: string
+      encode_ktx2:
+        description: 'Run prebuild_textures.py + basisu KTX2 UASTC pack encoding'
+        required: false
+        default: true
+        type: boolean
       keep_npc:
         description: 'Keep spectator NpcVs* nodes'
         required: false
         default: false
         type: boolean
       open_pr:
-        description: 'Commit converted native-prebuilt/<id> via Git LFS and open a PR'
+        description: 'Commit converted output via Git LFS and open a PR'
         required: false
         default: true
         type: boolean
@@ -30,7 +35,7 @@ concurrency:
 jobs:
   convert:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,8 +46,23 @@ jobs:
         with:
           node-version: '22'
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Enable Git LFS filters
         run: git lfs install
+
+      - name: Install texture encoding tools (Pillow, NumPy, basisu v1.16.4)
+        if: inputs.encode_ktx2 == true
+        run: |
+          python3 -m pip install --quiet numpy pillow
+          mkdir -p /tmp/basisu-tool
+          npm install --no-save --prefix /tmp/basisu-tool basis_universal@1.16.4-1
+          BASISU_BIN="/tmp/basisu-tool/node_modules/basis_universal/bin/basisu"
+          chmod +x "${BASISU_BIN}"
+          "${BASISU_BIN}" -version
+          echo "BASISU=${BASISU_BIN}" >> "$GITHUB_ENV"
 
       - name: Run converter unit tests
         run: node --test patches/native-stages/tests/caterrr-glb-convert.test.mjs
@@ -50,7 +70,9 @@ jobs:
       - name: Convert caterrr GLB stage(s)
         env:
           INPUT_STAGES: ${{ inputs.stages }}
+          INPUT_ENCODE_KTX2: ${{ inputs.encode_ktx2 }}
           INPUT_KEEP_NPC: ${{ inputs.keep_npc }}
+          INKWAVE_PREBUILT_JOBS: '4'
         run: |
           node --input-type=module - << 'EOF'
           import fs from 'node:fs';
@@ -58,6 +80,8 @@ jobs:
           import os from 'node:os';
           import {execFileSync} from 'node:child_process';
           import {loadCaterrrCatalog} from './patches/native-stages/tools/caterrr-glb-convert.mjs';
+
+          import {auditCaterrr, auditTrial} from './patches/native-stages/tools/audit-caterrr-prebuilt.mjs';
 
           const catalog = loadCaterrrCatalog();
           const allIds = catalog.stages.map(s => s.id);
@@ -68,72 +92,92 @@ jobs:
             if (!allIds.includes(id)) throw Error('Unknown stage id: ' + id);
           }
 
+          const encodeKtx2 = process.env.INPUT_ENCODE_KTX2 !== 'false';
           const keepNpc = process.env.INPUT_KEEP_NPC === 'true';
           const workDir = path.join(os.tmpdir(), 'inkwave-caterrr-run');
+          const outDir = encodeKtx2 ? 'native-prebuilt-caterrr' : path.join(workDir, 'trial');
           const rows = [];
+          const failures = [];
 
           for (const id of requested) {
-            fs.rmSync(workDir, {recursive: true, force: true});
+            fs.rmSync(path.join(workDir, 'glb'), {recursive: true, force: true});
+            fs.rmSync(path.join(workDir, 'pixels'), {recursive: true, force: true});
             const args = [
               '--max-old-space-size=8192',
               'patches/native-stages/tools/caterrr-glb-convert.mjs',
               id,
-              '--out', 'native-prebuilt',
+              '--out', outDir,
+              '--overwrite',
+              ...(encodeKtx2 ? ['--encode-ktx2'] : []),
               ...(keepNpc ? ['--keep-npc'] : []),
             ];
             console.log(`\n=== Converting ${id} ===`);
-            const out = execFileSync(process.execPath, args, {
-              env: {...process.env, INKWAVE_PREBUILT_WORK: workDir},
-              encoding: 'utf8',
-              maxBuffer: 1 << 25,
-            });
-            console.log(out);
-            const jsonMatch = out.match(/\{[\s\S]*?\n\}/);
-            if (jsonMatch) rows.push(JSON.parse(jsonMatch[0]));
-            // Drop raw GLB immediately to keep runner disk usage low across 25 stages.
-            fs.rmSync(workDir, {recursive: true, force: true});
+            try {
+              const out = execFileSync(process.execPath, args, {
+                env: {...process.env, INKWAVE_PREBUILT_WORK: workDir},
+                encoding: 'utf8',
+                maxBuffer: 1 << 25,
+              });
+              console.log(out);
+              const row = JSON.parse(out);
+              if (row.id !== id) throw Error('Mismatched converter output');
+              const pin = catalog.stages.find(s => s.id === id);
+              if (encodeKtx2) auditCaterrr(outDir, pin);
+              else auditTrial(outDir, pin);
+              rows.push(row);
+            } catch (err) {
+              const msg = String(err.stderr || err.message || err).split('\n').filter(Boolean).slice(-6).join(' | ');
+              console.error(`FAILED ${id}: ${msg}`);
+              failures.push({id, error: msg});
+            }
+            // Drop raw GLB and scratch pixels immediately; keep shared ktx2 cache across stages.
+            fs.rmSync(path.join(workDir, 'glb'), {recursive: true, force: true});
+            fs.rmSync(path.join(workDir, 'pixels'), {recursive: true, force: true});
           }
 
-          fs.writeFileSync('/tmp/caterrr-convert-summary.json', JSON.stringify(rows, null, 2));
+          fs.writeFileSync('/tmp/caterrr-convert-summary.json', JSON.stringify({passed: rows, failed: failures}, null, 2));
           if (process.env.GITHUB_STEP_SUMMARY) {
             const lines = [
-              '## caterrr GLB Conversion Summary',
+              `## caterrr GLB Conversion Summary (${rows.length}/${requested.length} passed)`,
               '',
-              '| Stage | Source | Tris | Collision Tris | Paint Faces | Used Images | Skipped NPC | Demoted BG | Time |',
+              '| Stage | Source | Tris | Collision Tris | Paint Faces | Used Images | KTX2 New/Total | Packs | Time |',
               '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
-              ...rows.map(r => `| ${r.id} | ${r.caterrrSource} | ${r.geometry.triangles.toLocaleString()} | ${r.geometry.collisionTriangles.toLocaleString()} | ${r.geometry.paintFaces.toLocaleString()} | ${r.usedImages} | ${r.skippedNpcNodes} | ${r.demotedOversizedBg} | ${(r.elapsedMs / 1000).toFixed(1)}s |`),
+              ...rows.map(r => `| ${r.id} | ${r.caterrrSource} | ${r.geometry.triangles.toLocaleString()} | ${r.geometry.collisionTriangles.toLocaleString()} | ${r.geometry.paintFaces.toLocaleString()} | ${r.usedImages} | ${r.ktx2 ? `${r.ktx2.encodedCount}/${r.ktx2.variantCount}` : '-'} | ${r.ktx2 ? r.ktx2.packs : 0} | ${(r.elapsedMs / 1000).toFixed(1)}s |`),
               '',
+              ...(failures.length ? ['### Failed Stages', ...failures.map(f => `- **${f.id}**: \`${f.error}\``), ''] : []),
             ];
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n'));
           }
+          if (failures.length || rows.length !== requested.length) throw Error('Incomplete conversion or audit');
           EOF
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: caterrr-convert-summary-${{ github.run_id }}
           path: /tmp/caterrr-convert-summary.json
           retention-days: 7
 
-      - name: Commit converted native-prebuilt via Git LFS and open PR
-        if: inputs.open_pr == true
+      - name: Commit converted output via Git LFS and open PR
+        if: success() && inputs.open_pr && inputs.encode_ktx2
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_STAGES: ${{ inputs.stages }}
           RUN_ID: ${{ github.run_id }}
         run: |
-          BRANCH="caterrr-prebuilt/run-${RUN_ID}"
+          BRANCH="caterrr-prebuilt/full-run-${RUN_ID}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "${BRANCH}"
-          git add native-prebuilt/
+          git add -- native-prebuilt-caterrr/
           if git diff --cached --quiet; then
-            echo "No changes in native-prebuilt/; skipping PR."
+            echo "No changes in native-prebuilt-caterrr/; skipping PR."
             exit 0
           fi
-          git commit -m "chore(native-prebuilt): convert caterrr GLB (${INPUT_STAGES})"
+          git commit -m "chore(native-prebuilt-caterrr): full KTX2 convert (${INPUT_STAGES})"
           git push -u origin "${BRANCH}"
           gh pr create \
             --base main \
             --head "${BRANCH}" \
-            --title "chore(native-prebuilt): convert caterrr GLB (${INPUT_STAGES})" \
-            --body "Automated conversion from pinned \`caterrr-source-catalog.json\` via \`inkwave-caterrr-prebuild.yml\` (run \`${RUN_ID}\`). Raw GLB files were discarded on the runner; only chunked \`native-prebuilt/\` payloads were committed via Git LFS."
+            --title "chore(native-prebuilt-caterrr): full KTX2 convert (${INPUT_STAGES})" \
+            --body "Automated full conversion (geometry + collision + BVH + paintCharts + bounds/spawnPads + KTX2 UASTC texture packs) from pinned \`caterrr-source-catalog.json\` via \`inkwave-caterrr-prebuild.yml\` (run \`${RUN_ID}\`). Output written to \`native-prebuilt-caterrr/\` so existing \`native-prebuilt/\` stages remain untouched."
