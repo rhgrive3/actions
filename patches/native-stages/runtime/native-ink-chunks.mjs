@@ -205,8 +205,16 @@ export class NativeInkMesh extends THREE.Mesh {
     this._colourDrawCount = 0;
   }
 
+  /** A quality repack replaces geometry and copies the atlas for the same
+   * PaintSystem. Remember visual occupancy; cosmetic ink has no CPU grid cells. */
+  capturePaintCoverage(paint) {
+    if (this._paintBinding?.paint !== paint) return null;
+    return { paint, chunks: this.chunks, tiles: this._painted, triangleTiles: this._triangleTile,
+      faces: this._faceIndex, starts: this._faceStart, faceBits: this._facePainted, words: this._paintedFaceWords };
+  }
+
   /** Bind only this native world's paint instance, never global prototypes. */
-  bindPaint(paint, { knownEmpty = false } = {}) {
+  bindPaint(paint, { knownEmpty = false, coverage = null } = {}) {
     this._detachPaint();
     if (!paint || typeof paint._pushQuad !== 'function' || typeof paint.clear !== 'function')
       throw new TypeError('Native ink paint binding requires a paint system');
@@ -214,11 +222,39 @@ export class NativeInkMesh extends THREE.Mesh {
     this._painted = new Uint8Array(this.chunks.length);
     this._paintedCount = 0;
     this._bindFaces(paint);
-    // Binding an already painted atlas must not hide previously stored ink.
-    if (!knownEmpty && paint.grid?.some?.(value => value !== 0)) {
+    // A repaint from a different layout must be conservative, not infer that
+    // the atlas is empty from the CPU grid. The normal resize keeps tile/chart
+    // order, so retain the existing culling rather than exposing every chart.
+    let marked=0;
+    if (!knownEmpty && coverage?.paint === paint) for (const bit of coverage.tiles) marked += bit;
+    let sameFaces = marked > 0 && !coverage.faces && !this._faceIndex;
+    if (marked && this._faceIndex && coverage.faces?.size === this._faceIndex.size &&
+        this._faceStart.every((start,i) => start === coverage.starts[i])) {
+      sameFaces = true;
+      for (const [face,id] of this._faceIndex) {
+        if (coverage.faces.get(face) !== id) { sameFaces = false; break; }
+      }
+    }
+    // Equal tile keys and AABBs are not sufficient: an interior triangle can
+    // move to an already occupied tile without changing either bounding box.
+    if (sameFaces && coverage.tiles.length === this.chunks.length &&
+        this.chunks.every((c,i) => c.userData.nativeTile === coverage.chunks[i].userData.nativeTile &&
+          c.boundingBox.equals(coverage.chunks[i].boundingBox)) &&
+        coverage.triangleTiles.length === this._triangleTile.length &&
+        this._triangleTile.every((tile,i) => tile === coverage.triangleTiles[i])) {
+      this._painted.set(coverage.tiles);
+      this._paintedCount = marked;
+    } else if (!knownEmpty && (marked || paint.grid?.some?.(value => value !== 0))) {
       this._painted.fill(1);
       this._paintedCount = this._painted.length;
-      this._facePainted?.fill(1);this._paintedFaceWords?.fill(0xffffffff);
+    }
+    if (this._paintedCount && this._faceIndex) {
+      if (sameFaces) {
+        this._facePainted.set(coverage.faceBits);
+        this._paintedFaceWords.set(coverage.words);
+      } else {
+        this._facePainted.fill(1);this._paintedFaceWords.fill(0xffffffff);
+      }
     }
     this._lastViewValid = false;
     this._visible.fill(255);

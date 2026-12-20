@@ -7,6 +7,9 @@ import { classifyNativeDecorPolicy } from './native-decor.mjs';
 import { nativeDetailPlanes } from './native-paint-detail.mjs';
 import { PLAYER } from '../../../src/config.js';
 const DOWN = new THREE.Vector3(0,-1,0);
+const UNDERTOW_SHOT_TRIM='FldObj_Temple01_PntSet_pCube22110_1__PillarBase00';
+const UNDERTOW_SHOT_FLOOR='FldObj_Temple01_PntSet_mesh01_low143_1__Object00';
+const SHOT_COINCIDENCE=0.001;
 // Source face tints are immutable; dynamic object colors retain separate owners.
 const SOURCE_NEUTRAL_COLOR = Object.freeze(new THREE.Color('#bfc3c6'));
 
@@ -345,6 +348,42 @@ export class NativeLevel extends Level {
   }
   return face._uvIndex={verts,len:n,uv,grid};
  }
+ /** Source audit: this Undertow pillar trim can win a coincident sphere
+  * contact where the visible walkable floor is a different source triangle.
+  * Return only an ink chart; never reclassify the collision or reduce its
+  * blocking volume. Other objects, walls, and detached droplets stay unchanged. */
+ paintFaceForCoincidentShot(hit){
+  if(this.layout.id!=='undertow'||!hit?.hit||hit.face!==-1||!Number.isInteger(hit.triangle)||
+     hit.triangle<0||!(hit.normal?.y>.9999))return -1;
+  const world=this.triangleWorld,objects=this.manifest.objects,point=hit.point;
+  const object=objects[world.objectIds[hit.triangle]];
+  if(object?.name!==UNDERTOW_SHOT_TRIM||object.glass||
+     (world.flags[hit.triangle]&15)!==3||!(Math.abs(world.normals[hit.triangle*3+1])>.9999))return -1;
+  const x=point.x,y=point.y,z=point.z,eps=SHOT_COINCIDENCE;
+  if(!Number.isFinite(x+y+z))return -1;
+  const s=this._shotPaintScratch||=( {min:new THREE.Vector3(),max:new THREE.Vector3(),closest:new THREE.Vector3()} );
+  let best=-1,bestDistance=Infinity,bestTriangle=Infinity;
+  world.queryBox(s.min.set(x-eps,y-eps,z-eps),s.max.set(x+eps,y+eps,z+eps),id=>{
+   const faceId=this.data.triangleFace[id],f=this.faces[faceId];
+   if(faceId<0||!f?.paintable||!f.atlas||!f.turf||(world.flags[id]&15)!==3||
+      world.normals[id*3+1]<=.9999||objects[world.objectIds[id]]?.name!==UNDERTOW_SHOT_FLOOR)return;
+   // Check the triangle itself, not only the paint chart bounding rectangle.
+   // Do not permit sideways transfer at an exposed edge.
+   const c=world.triangle(id).closestPointToPoint(point,s.closest);
+   const distance=Math.abs(c.y-y);
+   if(Math.abs(c.x-x)>1e-6||Math.abs(c.z-z)>1e-6||distance>eps||
+      distance>bestDistance||distance===bestDistance&&id>=bestTriangle)return;
+   const dx=c.x-f.origin.x,dy=c.y-f.origin.y,dz=c.z-f.origin.z;
+   const i=Math.floor((dx*f.u.x+dy*f.u.y+dz*f.u.z)/f.cu);
+   const j=Math.floor((dx*f.v.x+dy*f.v.y+dz*f.v.z)/f.cv);
+   if(i<0||i>=f.nu||j<0||j>=f.nv)return;
+   const cell=f.grid+j*f.nu+i;
+   if(!this.mask[cell]||this.turfIgnore?.[cell])return;
+   best=faceId;bestDistance=distance;bestTriangle=id;
+  });
+  return best;
+ }
+
  containsOnFace(face,p,tolerance=.002){
   const rx=p.x-face.origin.x,ry=p.y-face.origin.y,rz=p.z-face.origin.z;
   const a=rx*face.u.x+ry*face.u.y+rz*face.u.z,b=rx*face.v.x+ry*face.v.y+rz*face.v.z;

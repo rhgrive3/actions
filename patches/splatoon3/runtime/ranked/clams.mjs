@@ -326,6 +326,20 @@ export class ClamsRule {
     return 3;
   }
 
+  _newSmallDrop(frame, pos, offset, centerGrounded) {
+    const x = pos[0] + offset;
+    let y = pos[1], grounded = centerGrounded;
+    // Spread positions do not share the owner's floor. Resolve only nearby
+    // support, so a clam over a lower deck or void enters the existing flight
+    // and loss loop rather than landing remotely or floating at the old height.
+    if (offset !== 0 && typeof frame?.floorAt === 'function') {
+      const floor = this._floorAt(frame, x, pos[2], y + 0.25);
+      grounded = floor !== null && Math.abs(floor - y) <= 0.25;
+      if (grounded) y = floor;
+    }
+    this._newClam('small', null, [x, y, pos[2]], { grounded, expiresIn: CLAM_LIFETIME });
+  }
+
   _dropInventory(id, position, team = this.state.actorTeams[id], frame = null) {
     const inv = this.state.inventories[id];
     if (!inv || (!inv.small && !inv.power)) return;
@@ -338,10 +352,7 @@ export class ClamsRule {
     }
     const smallDrop = this._smallDeathDropCount(inv.small);
     for (let i = 0; i < smallDrop; i++) {
-      this._newClam('small', null, [pos[0] + (i - (smallDrop - 1) / 2) * 0.18, pos[1], pos[2]], {
-        grounded,
-        expiresIn: CLAM_LIFETIME,
-      });
+      this._newSmallDrop(frame, pos, (i - (smallDrop - 1) / 2) * 0.18, grounded);
     }
     if (smallDrop) this._event('clam-drop', { actor: id, team, kind: 'small', count: smallDrop, pos: [...pos] });
     if (inv.power) {
@@ -430,7 +441,7 @@ export class ClamsRule {
     }
     const count = inv.small;
     for (let i = 0; i < count; i++) {
-      this._newClam('small', null, [pos[0] + (i - (count - 1) / 2) * 0.16, pos[1], pos[2]], { grounded, expiresIn: CLAM_LIFETIME });
+      this._newSmallDrop(frame, pos, (i - (count - 1) / 2) * 0.16, grounded);
     }
     inv.small = 0;
     this._event('clam-drop', { actor: id, team, kind: 'small', count, pos: [...pos] });

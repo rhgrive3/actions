@@ -12,6 +12,7 @@ export { BotBrain } from './inkwave-public/src/game/bots.js';
 export { NavGraph } from './inkwave-public/src/game/nav.js';
 export { MAP_LAYOUTS } from './inkwave-public/src/world/maps.js';
 export { map3ArtColliders } from './inkwave-public/src/world/stages/map3-art.js';
+export { stabilizeBotForm } from './patches/splatoon3/runtime/bot-form-stability.mjs';
 export { botTravelForm, botGoalAllowed, rememberBotGoalFailure } from './patches/local-quality/bot-navigation.mjs';`;
 async function world(layout = 'kelpline') {
   const f = await fixture({ fullRuntime: true, realProjectiles: true, productionComposition: true, adaptRuntime: adaptBuildSource, extraExports: exports });
@@ -294,4 +295,40 @@ test('only the same live jump edge can consume a deferred navigation hop', async
     G.nav = nav;
     queue(); b.reset(); assert.equal(b._needJump, false);
   }
+});
+
+test('a real authored walk onto a grate may request immediate surfacing, but not on a jump', async () => {
+  const f = await world('tidewater'), { G, PLAYER, THREE } = f, a = f.bot('splatling');
+  const from = G.nav.nodes[4397], to = G.nav.nodes[4455];
+  assert.equal(G.nav.edgeType(from.id, to.id), 'walk');
+  const ray = n => G.physics.raycast(new THREE.Vector3(n.x, n.y + .1, n.z), new THREE.Vector3(0, -1, 0), .25, new f.Hit());
+  const terrain = n => G.level.blocks[ray(n).block];
+  assert.equal(Boolean(terrain(from)?.grate), false);
+  assert.equal(Boolean(terrain(to)?.grate), true);
+  const reset = () => {
+    a.spawnAt(new THREE.Vector3(from.x, from.y, from.z), 0);
+    a._probeGround();
+    assert.equal(a.grounded, true);
+    a.form = 'squid';
+    a._s3BotForm = { squid: true, t: 0 };
+    a.bot.path = [from.id, to.id]; a.bot.pi = 1;
+    a.intent.squid = true; a.intent.fire = a.intent.sub = a.intent.special = false;
+    a.intent.move.set(to.x - from.x, 0, to.z - from.z);
+  };
+  reset();
+  f.botTravelForm(a.bot);
+  assert.equal(a.intent.squid, false, 'actual route probe asks the bot to surface');
+  f.stabilizeBotForm(a, 1 / 60);
+  assert.equal(a.intent.squid, false, 'a real grate exit is not delayed 0.3 seconds');
+  a.intent.squid = true; f.stabilizeBotForm(a, 1 / 60);
+  assert.equal(a.intent.squid, false, 'the immediate re-dive stays latched out');
+
+  reset(); a.intent.jump = true;
+  f.botTravelForm(a.bot); f.stabilizeBotForm(a, 1 / 60);
+  assert.equal(a.intent.jump, true, 'the existing jump owner keeps its input');
+  assert.equal(a.intent.squid, true, 'an intentional jump is not a guaranteed walking contact');
+
+  reset(); a.intent.jump = false; a.intent.move.multiplyScalar(-1);
+  f.botTravelForm(a.bot); f.stabilizeBotForm(a, 1 / 60);
+  assert.equal(a.intent.squid, true, 'a route-adjacent grate cannot force surfacing when moving away');
 });

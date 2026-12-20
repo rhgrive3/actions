@@ -11,8 +11,8 @@ const T = {
   kills: ['Splats', 'キル'], assists: ['Assists', 'アシスト'], deaths: ['Deaths', 'デス'], turf: ['Turf', '塗り'],
   attacks: ['Attacks', '攻撃回数'], accuracy: ['Accuracy', '命中率'], hits: ['Hits', '命中数'], damage: ['Damage', '与ダメージ'],
   subs: ['Subs', 'サブ使用'], specials: ['Specials', 'SP使用'],
-  note: ['Accuracy = attacks that hit an opponent at least once ÷ attacks. "—": simulated on another player\'s device.',
-    '命中率＝相手に1回以上当たった攻撃 ÷ 攻撃回数。「—」は他の端末で処理された値です。'],
+  note: ['Accuracy = attacks that hit an opponent at least once ÷ attacks. Roller and Brush rolling contact counts toward hits and damage only. "—": no attacks counted or simulated on another device.',
+    '命中率＝相手に1回以上当たった攻撃 ÷ 攻撃回数。ローラー・フデの塗り進みでの接触は命中数と与ダメージにのみ含まれます。「—」は集計対象の攻撃なし、または他の端末で処理された値です。'],
 };
 const tr = k => T[k][deps.isJa ? 1 : 0];
 

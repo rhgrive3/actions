@@ -80,10 +80,25 @@ function beforeVerticalLegMotion(source) {
     'vertical leg motion inverse preserves the previously pinned roller input');
   return source;
 }
+// #2204 scopes admitted roller-body hits for result statistics. Reverse only
+// these two edits for the provenance check; the VM still executes live source.
+const RESULT_CONTACT_SHA256 = '29d14b64ace039a7e5f7d8cd5e5c4ce1409face127b40bb7c1d5dd0321a48d91';
+const RESULT_CONTACT_REVERSE = Object.freeze([
+  ["import { withRollerMatchContact } from './match-insights.mjs';\n", "", "result-contact-import"],
+  ["        const bodyContact = attacker === a && args[1] === 'roller';\n        const admission = bodyContact\n          ? withRollerMatchContact(a, () => applyHit.call(this, attacker, victim, ...args))\n          : applyHit.call(this, attacker, victim, ...args);\n        if (bodyContact) {\n", "        const admission = applyHit.call(this, attacker, victim, ...args);\n        if (attacker === a && args[1] === 'roller') {\n", "result-contact-scope"],
+]);
+function beforeResultContact(source) {
+  for (const [after, before, name] of RESULT_CONTACT_REVERSE)
+    source = exactFault(source, after, before, name);
+  assert.equal(createHash('sha256').update(source).digest('hex'), VERTICAL_LEG_MOTION_SHA256,
+    'result contact inverse preserves the previously pinned roller input');
+  return source;
+}
 function verifiedRollerContactEpoch(raw) {
   const actual = createHash('sha256').update(raw).digest('hex');
   // Exact pre-#2068 branch builds remain valid while the PR is rebased.
   if (actual === COUNTERFACTUAL_INPUT_SHA256[ROLLER_RUNTIME_PATH]) return raw;
+  if (actual === RESULT_CONTACT_SHA256) return beforeVerticalLegMotion(beforeResultContact(raw));
   assert.equal(actual, VERTICAL_LEG_MOTION_SHA256, 'counterfactual input '+ROLLER_RUNTIME_PATH);
   return beforeVerticalLegMotion(raw);
 }
@@ -465,13 +480,23 @@ test('847 rejects missing or modified fault inputs before VM linking and keeps e
   assert.throws(() => exactFault('anchor anchor', 'anchor', '', 'duplicate'), /counterfactual anchor/);
   assert.throws(() => exactFault('other', 'anchor', '', 'missing'), /counterfactual anchor/);
   const rawRoller = inputs.get(ROLLER_RUNTIME_PATH);
+  const hasResultContact = createHash('sha256').update(rawRoller).digest('hex') === RESULT_CONTACT_SHA256;
+  const verticalSource = hasResultContact ? beforeResultContact(rawRoller) : rawRoller;
+  if (hasResultContact) {
+    for (const [after, , name] of RESULT_CONTACT_REVERSE) {
+      assert.throws(() => beforeResultContact(rawRoller.replace(after, '')), /counterfactual anchor/, 'missing ' + name);
+      assert.throws(() => beforeResultContact(rawRoller + after), /counterfactual anchor/, 'duplicate ' + name);
+    }
+    assert.throws(() => beforeResultContact(rawRoller + ' '), /previously pinned roller input/);
+    assert.equal(verifiedRollerContactEpoch(verticalSource), beforeVerticalLegMotion(verticalSource));
+  }
   const current = verifiedRollerContactEpoch(rawRoller);
   if (current !== rawRoller) {
     for (const [after, , name] of VERTICAL_LEG_MOTION_REVERSE) {
-      assert.throws(() => beforeVerticalLegMotion(rawRoller.replace(after, '')), /counterfactual anchor/, 'missing ' + name);
-      assert.throws(() => beforeVerticalLegMotion(rawRoller + after), /counterfactual anchor/, 'duplicate ' + name);
+      assert.throws(() => beforeVerticalLegMotion(verticalSource.replace(after, '')), /counterfactual anchor/, 'missing ' + name);
+      assert.throws(() => beforeVerticalLegMotion(verticalSource + after), /counterfactual anchor/, 'duplicate ' + name);
     }
-    assert.throws(() => beforeVerticalLegMotion(rawRoller + ' '), /previously pinned roller input/);
+    assert.throws(() => beforeVerticalLegMotion(verticalSource + ' '), /previously pinned roller input/);
     assert.equal(verifiedRollerContactEpoch(current), current, 'exact predecessor is still admitted');
   }
   for (const [after, , name] of ROLLER_CONTACT_NORMAL_AND_SOLVER_REVERSE) {
@@ -509,6 +534,9 @@ test('847 rejects missing or modified fault inputs before VM linking and keeps e
   if (current !== rawRoller)
     for (const [after, , name] of VERTICAL_LEG_MOTION_REVERSE)
       assert.equal(faults.get(ROLLER_RUNTIME_PATH).split(after).length, 2, 'fault fixture still executes #2068 ' + name);
+  if (hasResultContact)
+    for (const [after, , name] of RESULT_CONTACT_REVERSE)
+      assert.equal(faults.get(ROLLER_RUNTIME_PATH).split(after).length, 2, 'fault fixture still executes #2204 ' + name);
 });
 
 test('847 explicit current-source admission faults expose the guarded regressions', async () => {

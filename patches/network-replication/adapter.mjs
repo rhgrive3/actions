@@ -2714,9 +2714,15 @@ function canAllocateNetworkGhost(projectiles, actor) {
     patch('    const wr = a.weaponRunner;', "    const wr = a.weaponRunner;\n    if ((a.weapon?.behaviorKind || a.weapon?.kind) === 'dualies' && Number.isFinite(dt) && dt > 0) { wr.sinceHand[0] += dt; wr.sinceHand[1] += dt; }", 'remote dualies presentation clocks');
   }
   if (rel === 'src/net/netmatch.js') {
+    code = "import { isRollerContactWeapon, isRollerMatchContact, withRollerMatchContact } from '../../patches/splatoon3/runtime/match-insights.mjs';\n" + code;
+    patch('  _onLocalEvent(name, e) {',
+      "  _onLocalEvent(name, e) {\n    if (name === 'hit' && isRollerMatchContact(e.attacker)) e = { ...e, resultRollContact: true };",
+      'preserve accepted roller body provenance for result statistics');
     patch('    const sent = this.s.tr?.sendTo(victim.owner, message) === true;',
       `    const hitGeometry = G.projectiles?.s3HitGeometry;
     if (Array.isArray(hitGeometry) && hitGeometry.length === 7 && hitGeometry.every(n => Number.isFinite(n) && Math.abs(n) <= 100000) && hitGeometry[6] >= 0 && hitGeometry[6] <= 10) message.bg = hitGeometry.slice();
+    // Optional metadata, never used for combat admission or damage.
+    if (isRollerMatchContact(attacker) && isRollerContactWeapon(WEAPONS[wid])) message.resultRollContact = true;
     const sent = this.s.tr?.sendTo(victim.owner, message) === true;`, 'record bounded actual projectile segment on retryable hit');
     patch('  _hit(d, from) {', `  _hit(d, from) {
     if (d?.bg !== undefined && (!Array.isArray(d.bg) || d.bg.length !== 7 || !d.bg.every(n => Number.isFinite(n) && Math.abs(n) <= 100000) || d.bg[6] < 0 || d.bg[6] > 10)) return;`, 'validate hit segment before receipt or HP mutation');
@@ -2724,7 +2730,12 @@ function canAllocateNetworkGhost(projectiles, actor) {
       `const hitAdmission = (() => {
       const system = G.projectiles, oldGeometry = system?.s3IncomingHitGeometry;
       if (system) system.s3IncomingHitGeometry = d.bg;
-      try { return d.d > 0 ? system?.applyHit(atk, v, d.d, d.w, d.g) : 'accepted'; }
+      try {
+        if (!(d.d > 0)) return 'accepted';
+        if (d.resultRollContact === true && isRollerContactWeapon(WEAPONS[d.w]))
+          return withRollerMatchContact(atk, () => system?.applyHit(atk, v, d.d, d.w, d.g));
+        return system?.applyHit(atk, v, d.d, d.w, d.g);
+      }
       finally { if (system) system.s3IncomingHitGeometry = oldGeometry; }
     })();`, 'scope authenticated hit trajectory through owner defense');
   }

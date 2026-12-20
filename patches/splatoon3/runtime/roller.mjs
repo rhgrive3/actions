@@ -1,4 +1,5 @@
 import { traceRollingFloor } from './rolling-floor.mjs';
+import { withRollerMatchContact } from './match-insights.mjs';
 import { spawnMotionAllowsAction } from './spawn-pose-motion.mjs';
 import { specialMotionAllowsAction, specialAllowsMainWeapon } from './action-admission.mjs';
 import { createVerticalShaftReturn } from './roller-vertical-shaft-return.mjs';
@@ -661,8 +662,11 @@ export function installRollerLogic({ WeaponRunner, Actor, G, on, THREE, Hit }, _
     if (typeof applyHit === 'function' && (this.rolling || state?.rolling || !!fireIn.fire)) {
       const runner = this;
       const admittedHit = function (attacker, victim, ...args) {
-        const admission = applyHit.call(this, attacker, victim, ...args);
-        if (attacker === a && args[1] === 'roller') {
+        const bodyContact = attacker === a && args[1] === 'roller';
+        const admission = bodyContact
+          ? withRollerMatchContact(a, () => applyHit.call(this, attacker, victim, ...args))
+          : applyHit.call(this, attacker, victim, ...args);
+        if (bodyContact) {
           if (admission === 'rejected') {
             if (runner.s3PendingRollHits.has(victim)) runner.s3RollHitConfirmDisabled.add(victim);
             runner.s3PendingRollHits.delete(victim);
