@@ -6,7 +6,7 @@ const step = 1 / 60;
 const renderer = { capabilities: { getMaxAnisotropy: () => 1 }, getRenderTarget: () => null, setRenderTarget() {},
   getClearColor: c => c, getClearAlpha: () => 1, setClearColor() {}, clear() {}, render() {} };
 
-test('offline Turf last legal paint growth is counted before score/map freeze and never twice', async () => {
+test('Turf result owner counts final legal paint growth before freezing score and map', async () => {
   const f = await fixture({ productionComposition: true, fullRuntime: true, realProjectiles: true,
     extraExports: "export {Match} from './inkwave-public/src/game/match.js';" });
   const { G, THREE: T } = f;
@@ -58,7 +58,7 @@ test('offline Turf last legal paint growth is counted before score/map freeze an
         assert.deepEqual([finish, map, commit], [[], [], []]);
         continue;
       }
-      const frozen = fractional || online ? [488, 483] : [488, 489];
+      const frozen = fractional ? [488, 483] : [488, 489];
       assert.equal(m.state, 'finish');
       assert.deepEqual(finish, [frozen], scenario + ' finish listener');
       assert.deepEqual(map, [frozen], scenario + ' captured minimap');
@@ -69,7 +69,7 @@ test('offline Turf last legal paint growth is counted before score/map freeze an
         assert.ok(calls.every(c => Math.abs(c[1] - step / 2) < 1e-10));
       } else {
         assert.equal(calls.length, 1);
-        assert.equal(calls[0][0], online ? 'finish' : 'playing');
+        assert.equal(calls[0][0], 'playing');
       }
       if (!online) {
         for (let i = 0; i < 190; i++) tick();

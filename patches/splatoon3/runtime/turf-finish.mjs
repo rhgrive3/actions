@@ -154,10 +154,10 @@ export function simulateMatchInterval(match, dt, G, aim = true, controller = tru
   finally { match.s3DeadlineStep = false; }
   // Floating-point subtraction can leave a sub-epsilon remainder at 180 s.
   match.time = 0;
-  // Offline Turf's final legal growth belongs to the frozen count/map, just
-  // like the projectile updates above. Keep online deadline admission and
-  // direct callers unchanged. The outer clock consumes only the remainder.
-  const legalPaint = ownsPaintClock && !G.netm && !match.follower && match.state === 'playing' ? legal : 0;
+  // The result owner advances the final legal growth before freezing Turf.
+  // Finish capture then commits already-admitted peer paint. Do not advance
+  // a follower or change network deadlines. The clock only runs the remainder.
+  const legalPaint = ownsPaintClock && (!G.netm || G.netm.isHost) && !match.follower && match.state === 'playing' ? legal : 0;
   if (legalPaint > 0) G.paint?.advanceSimulation?.(legalPaint);
   if (!match.follower && match.state === 'playing') match.setState('finish');
   else if (match.follower) blockExpiredGuestInput(match);
