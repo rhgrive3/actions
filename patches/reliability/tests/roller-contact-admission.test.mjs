@@ -306,3 +306,72 @@ test('reset keeps stale-ACK suppression without strongly retaining prior victims
     assert.equal(r.s3PendingRollHits.size,0);assert.equal(r.s3RollHitEpochs.size,0);
   } finally {f.dispose();}
 });
+
+
+for (const weapon of ['s3-brush-normal', 's3-roller-compact']) {
+  test(`catalog body contact preserves a missed swing online: ${weapon}`, async () => {
+    const sender = await combatWorld('A', { network: true, catalog: true });
+    const receiver = await combatWorld('B', { network: true, catalog: true });
+    try {
+      for (const world of [sender, receiver]) {
+        world.attacker.setWeapon(weapon);
+        world.attacker.pos.set(0, 0, 0);
+        world.attacker.yaw = 0; world.attacker.aimDir.set(0, 0, 1);
+        world.attacker.grounded = true;
+        world.victim.pos.set(0, 0, .8);
+        useProductionTransport(world);
+      }
+      const hits = [];
+      sender.installMatchInsights(sender);
+      sender.on('hit', event => hits.push(event));
+      // Emit one real catalog flick, but keep its projectiles out of the
+      // simulation: only the subsequent body contact should deal damage.
+      const a = sender.attacker, dt = 1 / 60;
+      a.weaponRunner.update(dt, { fire: true, firePressed: true });
+      for (let frame = 0; frame < 75; frame++) {
+        sender.G.time += dt;
+        a.weaponRunner.update(dt, { fire: false, firePressed: false });
+      }
+      assert.equal(a.s3Insights.attacks, 1);
+      assert.equal(a.s3Insights.landed, 0);
+      sender.net._sendTick();
+      receiver.deliver('A', sender.wire.at(-1).data);
+      a.vel.set(0, 0, 2);
+      a.intent.move.set(0, 0, 1);
+      a.weaponRunner.update(1/60, { fire: true, firePressed: false });
+      const contact = sender.wire.at(-1).data;
+      assert.equal(contact.k, 'hit');
+      assert.equal(contact.w, weapon);
+      receiver.deliver('A', contact);
+      assert.ok(receiver.victim.hp < 100 && receiver.victim.hp > 0, 'contact was admitted, nonlethal');
+      receiver.net._sendTick();
+      sender.deliver('B', receiver.wire.at(-1).data);
+      assert.equal(hits.length, 1);
+      assert.equal(a.s3Insights.landed, 0, 'the prior flick is still a miss');
+      assert.equal(hits[0].resultRollContact, true);
+      assert.equal(a.s3Insights.hits, 1);
+      assert.equal(a.s3Insights.damage, contact.d);
+      assert.equal(contact.resultRollContact, true);
+
+      // An ordinary accepted hit for the same catalog weapon, even while
+      // rolling, must still credit the swing; no contact metadata is sent.
+      receiver.victim.hp = 500;
+      sender.G.projectiles.applyHit(a, sender.victim, contact.d, weapon);
+      const normal = sender.wire.at(-1).data;
+      assert.notEqual(normal.seq, contact.seq);
+      assert.equal(normal.resultRollContact, undefined);
+      receiver.deliver('A', normal);
+      assert.equal(receiver.victim.hp, 500 - contact.d);
+      receiver.advance();
+      receiver.net._sendTick();
+      sender.deliver('B', receiver.wire.at(-1).data);
+      assert.equal(hits.length, 2);
+      assert.equal(hits[1].resultRollContact, undefined);
+      assert.equal(a.s3Insights.landed, 1);
+      assert.equal(a.s3Insights.hits, 2);
+      assert.equal(a.s3Insights.damage, 2 * contact.d);
+    } finally {
+      sender.dispose(); receiver.dispose();
+    }
+  });
+}

@@ -31,6 +31,13 @@ export function isRollerMatchContact(actor) {
   return actor != null && rollContactOwner === actor;
 }
 
+// The native Roller and ordinary catalog entries (including alternate kits)
+// share the body-contact statistic. Other catalog hits remain ordinary hits.
+export function isRollerContactWeapon(weapon) {
+  return weapon?.kind === 'roller' || (weapon?.kind === 'catalog'
+    && (weapon.behaviorKind === 'roller' || weapon.behaviorKind === 'brush'));
+}
+
 export function withRollerMatchContact(actor, callback) {
   const previous = rollContactOwner;
   rollContactOwner = actor;
@@ -148,7 +155,7 @@ export function installMatchInsights({ Projectiles, Match, on }) {
   on('hit', e => {
     const a = e?.attacker;
     const bodyContact = isRollerMatchContact(a)
-      || (e?.victim?.remote === true && e.resultRollContact === true && a?.weapon?.kind === 'roller');
+      || (e?.victim?.remote === true && e.resultRollContact === true && isRollerContactWeapon(a?.weapon));
     let serial = bodyContact ? null
       : current && !current.ghost && current.owner === a && current.s3ShotSerial > 0 ? current.s3ShotSerial : 0;
     const victim = e?.victim;
