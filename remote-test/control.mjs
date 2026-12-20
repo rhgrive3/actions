@@ -21,7 +21,9 @@ function qaRoot() {
 
 async function selectedBuild(value) {
   if (value === 'latest') {
-    const response = await fetch(new URL('latest-qa.json', qaRoot()), {cache: 'no-store', signal: AbortSignal.timeout(5000)});
+    const pointer = new URL('latest-qa.json', qaRoot());
+    pointer.searchParams.set('refresh', crypto.randomUUID());
+    const response = await fetch(pointer, {cache: 'no-store', signal: AbortSignal.timeout(5000)});
     if (!response.ok) throw Error('Latest build pointer unavailable');
     value = (await response.json()).build;
   }
@@ -98,6 +100,16 @@ async function switchBuild(request, build) {
 
 async function trial(request, scenario, dir, options) {
   mkdirSync(dir, {recursive: true});
+  let status = await request('browser', 'status');
+  if (status.audioRequired && status.audioState !== 'running') {
+    console.error('Tap “Tap to enable QA audio” in the foreground QA tab. Waiting up to 45 seconds.');
+    const until = Date.now() + 45_000;
+    while (status.audioState !== 'running' && Date.now() < until) {
+      await pause(500);
+      status = await request('browser', 'status');
+    }
+    if (status.audioState !== 'running') throw Error('QA audio activation timed out');
+  }
   const prepared = await request('browser', 'prepare', scenario.match);
   if (options.android && !/Android.*Chrome\//.test(prepared.environment.userAgent)) {
     throw Error('Run Android diagnostics in a room with an Android Chrome QA tab');

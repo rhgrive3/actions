@@ -1,3 +1,4 @@
+import {matchIdentity, startScenarioMatch} from './match.mjs';
 import {buildPattern, credentials, endpoint, errorText, keys, pause, serve} from './protocol.mjs';
 
 const here = new URL(location.href);
@@ -45,7 +46,38 @@ async function connect() {
   badge.type = 'button';
   badge.style.cssText = 'position:fixed;bottom:0;left:0;z-index:2147483647;font:12px sans-serif;padding:4px';
   badge.textContent = 'Remote QA · connecting · Stop';
-  document.body.append(badge);
+  const enableAudio = document.createElement('button');
+  enableAudio.type = 'button';
+  enableAudio.textContent = 'Tap to enable QA audio';
+  enableAudio.style.cssText = 'position:fixed;top:0;left:0;z-index:2147483647;min-height:44px;font:13px sans-serif;padding:8px';
+  const audioState = () => globalThis.__G?.audio?.ctx?.state ?? null;
+  const audioRequired = () => typeof globalThis.__G?.audio?.requireRecordedMainShot === 'function';
+  const refreshAudio = () => { enableAudio.hidden = audioState() === 'running'; };
+  let audioContext;
+  enableAudio.onclick = () => {
+    const audio = globalThis.__G?.audio;
+    if (!audio) {
+      enableAudio.textContent = 'Game loading · tap again when ready';
+      return;
+    }
+    try {
+      // Safari requires a real gesture in this document. Start resume within
+      // the click handler, before any await or WebSocket round trip.
+      audio.init();
+      const context = audio.ctx;
+      if (context && context !== audioContext) {
+        audioContext?.removeEventListener('statechange', refreshAudio);
+        audioContext = context;
+        context.addEventListener('statechange', refreshAudio);
+      }
+      context?.resume()?.then(refreshAudio, refreshAudio);
+    } catch (error) { record('warn', error); }
+    enableAudio.textContent = 'Tap to enable QA audio';
+    refreshAudio();
+  };
+  document.body.append(badge, enableAudio);
+  document.addEventListener('visibilitychange', refreshAudio);
+  refreshAudio();
   let active;
   badge.onclick = () => {
     sessionStorage.removeItem(storageKey);
@@ -54,7 +86,7 @@ async function connect() {
   };
 
   const status = () => ({
-    ...manifest, boot, ready: !!globalThis.__inkwave?.debug, visible: !document.hidden,
+    ...manifest, boot, audioState: audioState(), audioRequired: audioRequired(), ready: !!globalThis.__inkwave?.debug, visible: !document.hidden,
     environment: {
       installation, userAgent: navigator.userAgent, platform: navigator.platform,
       hardwareConcurrency: navigator.hardwareConcurrency ?? null, deviceMemoryGiB: navigator.deviceMemory ?? null,
@@ -87,25 +119,20 @@ async function connect() {
       resetRandom?.();
       const {DEFAULT_SETTINGS} = await import(new URL('src/config.js', document.baseURI).href);
       const config = normalizeConfig(args, game, DEFAULT_SETTINGS);
+      const G = globalThis.__G;
+      if (audioRequired() && audioState() !== 'running') {
+        refreshAudio();
+        throw Error('Audio is not running (' + (audioState() ?? 'uninitialized') + '). Tap “Tap to enable QA audio” in the foreground QA tab, then retry.');
+      }
       const restoreRandom = resetRandom = seedRandom(config.seed);
       try {
         game.api.setSettings(config.settings);
         game.api.setLoadout({weapon: config.weapon});
         game.menus?.wipe?.cancel();
         game.R.setDynamicScale?.(1);
-        await game.api.startMatch(config);
-        ensureForeground(signal);
-        const match = game.match;
-        game.debug.freeze();
-        try { await advanceIntro(game, match, signal); }
-        catch (error) { game.debug.unfreeze(); throw error; }
-        if (game.mapDef.id !== config.mapId || match.local.weaponId !== config.weapon || match.mode !== config.mode) {
-          game.debug.unfreeze();
-          throw Error('Game selected a fallback stage, weapon or mode');
-        }
-        if (!config.bots) game.debug.freezeBots();
+        const {match, actual} = await startScenarioMatch(game, G, config, signal);
         prepared = {config, match, game};
-        return {config, actors: match.actors.length, ...status()};
+        return {config, actual, actors: actual.actors, ...status()};
       } catch (error) { if (resetRandom === restoreRandom) { restoreRandom(); resetRandom = null; } throw error; }
     }
     if (action === 'run') {
@@ -117,7 +144,7 @@ async function connect() {
       try {
         const previousErrors = errors;
         const result = await run(game, match, args, signal);
-        return {...result, ...status(), config, errorCount: errors - previousErrors};
+        return {...result, ...status(), config, actual: matchIdentity(game, globalThis.__G), errorCount: errors - previousErrors};
       } finally {
         badge.hidden = false;
         resetRandom?.();
@@ -181,20 +208,6 @@ async function verifyBuild(page, expected) {
   return manifest;
 }
 
-async function advanceIntro(game, match, signal) {
-  const previous = game._skipRender;
-  game._skipRender = true;
-  try {
-    for (let step = 0; step < 1800 && match.state === 'intro'; step++) {
-      if (step % 30 === 0) { ensureForeground(signal); await pause(0); }
-      game._frame(1 / 60);
-    }
-    if (match.state !== 'playing' || match.paused || !match.local?.alive) {
-      throw Error('Match intro did not reach play: ' + match.state);
-    }
-  } finally { game._skipRender = previous; }
-}
-
 function seedRandom(seed) {
   const original = Math.random;
   Math.random = () => {
@@ -251,12 +264,13 @@ async function waitPhase(ms, signal) {
 
 async function waitFor(check, signal, timeout, label) {
   const until = performance.now() + timeout;
-  while (performance.now() < until) {
+  do {
     ensureForeground(signal);
     const result = check();
     if (result) return result;
-    await pause(80);
-  }
+    if (performance.now() >= until) break;
+    await waitPhase(80, signal);
+  } while (true);
   throw Error(label + ' timed out');
 }
 
@@ -346,9 +360,10 @@ async function run(game, match, args, signal) {
     }
   }
   const renderCpu = [];
-  let previous, inputAt;
+  let previous, inputAt, renderCount = 0;
   restorers.push(wrap(game.R, 'render', call => {
     const begin = performance.now();
+    renderCount++;
     if (previous !== undefined) frames.push(begin - previous);
     previous = begin;
     minInk = Math.min(minInk, actor.ink);
@@ -374,17 +389,24 @@ async function run(game, match, args, signal) {
     game.debug.fire(false);
   };
   signal.addEventListener('abort', release, {once: true});
-  const phaseTimingMs = [];
+  const phaseTimingMs = [], phaseRenderCounts = [];
+  const renderDeadline = performance.now() + duration + 30_000;
   try {
-    for (const phase of phases) {
+    for (const [index, phase] of phases.entries()) {
       ensureForeground(signal);
       release();
       const phaseStart = performance.now();
+      const firstRender = renderCount;
       if (phase.keys.length || phase.fire) inputAt = phaseStart;
       for (const key of phase.keys) game.debug.key(key, true);
       game.debug.fire(phase.fire);
       await waitPhase(phase.ms, signal);
+      // With render-first the first submission may show work prepared before
+      // this input. Keep the input through a second submission on slow devices.
+      await waitFor(() => renderCount >= firstRender + 2,
+        signal, renderDeadline - performance.now(), 'Render observation for input phase ' + (index + 1));
       phaseTimingMs.push(performance.now() - phaseStart);
+      phaseRenderCounts.push(renderCount - firstRender);
       ensureForeground(signal);
       if (match !== game.match || !(match.state === 'playing' && !match.paused) || gl.isContextLost()) throw Error('Game or renderer stopped during scenario');
     }
@@ -399,7 +421,7 @@ async function run(game, match, args, signal) {
   const distance = actor.pos.distanceTo(start);
   const inkSpent = startInk - minInk;
   return {
-    scenario: {phases, detail, warmupMs, minDistance, minInkSpent}, phaseTimingMs,
+    scenario: {phases, detail, warmupMs, minDistance, minInkSpent}, phaseTimingMs, phaseRenderCounts,
     checks: {passed: distance >= minDistance && inkSpent >= minInkSpent, distance, inkSpent, alive: actor.alive},
     metrics: {renderFps: 1000 / frameMs.mean, renderFrameMs: frameMs,
       cpuScopeWallMs: detail ? {...Object.fromEntries(Object.entries(scopes).map(([key, values]) => [key, summarize(values)])),
@@ -428,7 +450,7 @@ async function captureNextRender(game, signal) {
     return result;
   });
   try {
-    await waitFor(() => image, signal, 3000, 'Canvas screenshot');
+    await waitFor(() => image, signal, 12_000, 'Canvas screenshot');
     return {mediaType: 'image/jpeg', scope: 'game-canvas', base64: image};
   } finally { restore(); }
 }

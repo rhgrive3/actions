@@ -16,7 +16,9 @@ try {
   const htmlPath = join(output, 'index.html');
   const html = readFileSync(htmlPath, 'utf8');
   if (!buildPattern.test(manifest.build.revision) || !html.includes('</head>')) throw Error('Unexpected built artifact');
-  const files = ['browser.mjs', 'protocol.mjs'];
+  const files = ['browser.mjs', 'match.mjs', 'protocol.mjs'];
+  const harness = join('_versions', manifest.build.revision, 'remote-test');
+  mkdirSync(join(output, harness), {recursive: true});
   if (existsSync(join(output, '_native-reference-assets'))) {
     throw Error('Local-only extracted assets cannot be published in a remote QA build');
   }
@@ -33,16 +35,23 @@ try {
   for (const file of files) {
     const source = new URL(file, import.meta.url);
     digest.update(readFileSync(source));
-    copyFileSync(source, join(output, file));
+    copyFileSync(source, join(output, harness, file));
   }
   digest.update(readFileSync(fileURLToPath(import.meta.url)));
   const build = digest.digest('hex');
-  const remoteEntry = '<script type="module" src="../../browser.mjs"></script>';
+  const remoteEntry = '<script type="module" src="./remote-test/browser.mjs"></script>';
   writeFileSync(join(output, 'qa.html'), html.replace('</head>', remoteEntry + '\n</head>'));
   writeFileSync(join(output, 'remote-build.json'), JSON.stringify({build, gameRevision: manifest.build.revision, contentHash: manifest.contentHash}));
   const destination = join(root, build);
   if (!existsSync(destination)) renameSync(output, destination);
-  else if (JSON.parse(readFileSync(join(destination, 'remote-build.json'), 'utf8')).build !== build) throw Error('Build directory collision');
+  else {
+    for (const relative of ['qa.html', 'remote-build.json', ...files.map(file => join(harness, file))]) {
+      const existing = join(destination, relative);
+      if (!existsSync(existing) || !readFileSync(existing).equals(readFileSync(join(output, relative)))) {
+        throw Error('Existing QA build differs: ' + relative + '. Build into a fresh output root.');
+      }
+    }
+  }
   const latest = join(temporary, 'latest-qa.json');
   writeFileSync(latest, JSON.stringify({build}) + '\n');
   renameSync(latest, join(root, 'latest-qa.json'));
