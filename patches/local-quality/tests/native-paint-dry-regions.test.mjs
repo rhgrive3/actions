@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import {PaintDryRegions} from '../paint-dry-region-grid.mjs';
+import {RankedWorld} from '../../splatoon3/runtime/ranked/world.mjs';
 
 const context=vm.createContext({console,URLSearchParams});
 const external=values=>new vm.SyntheticModule(Object.keys(values),function(){for(const[k,v]of Object.entries(values))this.setExport(k,v);},{context});
@@ -136,5 +137,42 @@ test('coarsened sparse dry grid flips to single full quad when covered >= 60% or
  assert.equal(p.lastGeometry,s.original,'full fallback uses canonical single quad');
  assert.equal(s.attribute.version,vBefore,'full fallback skips dynamic vertex upload');
  assert.equal(s.counters.fullPasses,1);
+ p.dispose();
+});
+
+test('tower growth and restoration resize the canonical dry quad even after a sparse pass',()=>{
+ const p=make({top:0}),s=p._iwPaintDryRegions;
+ const tower=Object.assign(Object.create(RankedWorld.prototype),{paint:p});
+ function wetAt(y){
+  p.aPos.set([-.08,y-.03,.08,y-.03,.08,y+.03,-.08,y+.03]);p.quads=1;p._drawQuads();
+ }
+ function covers(y){
+  const g=p.lastGeometry,a=g.attributes.position;
+  const count=Math.min(g.drawRange.count,g.index.count);
+  for(let i=g.drawRange.start;i<count;i+=6){
+   const lo=g.index.array[i],hi=g.index.array[i+2];
+   if(a.getX(lo)<=0&&a.getX(hi)>=0&&a.getY(lo)<=y&&a.getY(hi)>=y)return true;
+  }
+  return false;
+ }
+ wetAt(-.65);dry(p);
+ assert.equal(p.lastGeometry,s.geometry,'must exercise bound sparse scratch geometry');
+ assert.equal(covers(-.65),true);
+ const scratch=s.positions.slice();
+ tower._extendPaintDryRegion(110); // 128 atlas: canonical top .75
+ assert.equal(s.original.attributes.position.getY(2),.75);
+ assert.equal(s.original.attributes.position.getY(3),.75);
+ assert.equal(s.tracker.top,.75);
+ assert.deepEqual(s.positions,scratch,'never corrupt an existing scratch rectangle');
+ wetAt(.55);dry(p);
+ assert.equal(covers(.55),true,'new tower floor pixels must dry');
+ assert.equal(covers(-.65),true,'preexisting floor wetness is still tracked');
+ tower._extendPaintDryRegion(62);dry(p);
+ assert.equal(s.tracker.top,0);
+ assert.equal(covers(.55),false,'restoring atlas height clips the dry quad');
+ assert.equal(covers(-.65),true);
+ tower._extendPaintDryRegion(110);dry(p);
+ assert.equal(covers(.55),true,'resize itself must not forget wet tiles');
+ assert.equal(p._iwPaintDryRegions,s,'no tracker allocation during resize');
  p.dispose();
 });

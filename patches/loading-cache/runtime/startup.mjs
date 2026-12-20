@@ -230,10 +230,12 @@ await new Promise(resolve => {
   const timer = setTimeout(done, 100);
   requestAnimationFrame(() => requestAnimationFrame(done));
 });
-mark('bootstrap-import-start');
 try {
+  mark('optional-model-wait-start');
   try { (await optionalModels)?.installGameModelPack(); }
   catch (error) { console.warn('[inkwave] using native character models', error); }
+  mark('optional-model-wait-end');
+  mark('bootstrap-import-start');
   await import('../../splatoon3/bootstrap.mjs');
   mark('bootstrap-import-end'); // Module evaluation is not engine/battle readiness.
 } catch (error) {

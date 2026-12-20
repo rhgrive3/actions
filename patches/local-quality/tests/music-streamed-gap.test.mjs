@@ -196,3 +196,41 @@ test('stream-only BGM keeps the procedural clock parked and later synthesized mu
     assert.equal(clockCount(), 1);
   } finally { f.music.dispose(); }
 });
+
+
+for (const oldResult of ['resolve', 'reject']) test(`retiring BGM rearm cannot block its replacement (${oldResult})`, async () => {
+  const f = await rig();
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const interrupt = (player) => {
+    const element = player.element, attempts = [];
+    element.paused = true;
+    element.play = () => {
+      element.paused = false;
+      return new Promise((resolve, reject) => attempts.push({resolve, reject}));
+    };
+    return attempts;
+  };
+  try {
+    const old = f.music.current, oldAttempts = interrupt(old);
+    f.music.play('battle');
+    assert.equal(oldAttempts.length, 1, 'old stream really has a pending rearm');
+    f.music.play('menu', {fade: 1});
+    const next = f.music.current, nextAttempts = interrupt(next);
+    assert.equal(old.disposed, false, 'a fading old stream can still own a pending promise');
+    f.music.play('menu');
+    assert.equal(nextAttempts.length, 1, 'the next stream recovers before the old promise settles');
+    oldAttempts[0][oldResult](Object.assign(new Error('stale play'), {name: 'NotAllowedError'}));
+    await flush();
+    assert.equal(f.music.current, next);
+    assert.equal(f.music._platformMusic.mediaBlocked, false, 'old errors cannot block the next stream');
+
+    next.element.paused = true;
+    f.music.play('menu');
+    assert.equal(nextAttempts.length, 1, 'the old promise cannot clear the next stream’s in-flight dedupe');
+    nextAttempts[0].resolve();
+    await flush();
+    f.music.play('menu');
+    assert.equal(nextAttempts.length, 2, 'the next stream can rearm after its own attempt settles');
+    nextAttempts[1].resolve();
+  } finally { f.music.dispose(); }
+});

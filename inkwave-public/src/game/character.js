@@ -779,7 +779,8 @@ export class Character {
       const gp = this._tierParts(T_GAME), byKey = {};
       for (const p of gp) byKey[p.key] = p.geo;
       const q = G.settings?.quality || 'high';
-      const mobileFar = (q === 'medium' || q === 'low') && G.perfFlags?.charFarDecimate !== false;
+      const mobile = G.game?.mobile ?? G.mobile;
+      const mobileFar = (q === 'medium' || q === 'low' || (q === 'high' && !!mobile?.touch)) && G.perfFlags?.charFarDecimate !== false;
       const targets = mobileFar ? FAR_TRIS_MOBILE : FAR_TRIS;
       const gate = mobileFar ? 1.15 : 1.5;
       for (const p of parts) {

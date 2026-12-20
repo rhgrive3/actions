@@ -450,6 +450,19 @@ test('platform-game: guards _iwLastCap=60 when frameRate()===0 and accumulates _
   tick(164);
   assert.equal(game._iwWorkN,2);
   assert.ok(Math.abs(game._iwWorkAcc-0.015)<1e-6);
+  G.level={native:true};
+  G.mode='lobby'; // Do not queue simulation debt in this renderer-only fixture.
+  game._dynRes=fn(true,{now:()=>now,document,G});
+  tick(180); // establish a live evidence window
+  const nativeWork=game._iwWorkN;
+  for(const t of [480,780,1080])tick(t);
+  assert.equal(game._nativeSlowFrames?.count,3,'the real dynamic controller rejects isolated/initial >250ms gaps');
+  assert.equal(game._iwWorkN,nativeWork,'ignored samples cannot become CPU-bound evidence');
+  tick(1380);
+  assert.equal(game._nativeSlowFrames?.count,4);
+  assert.equal(game._iwWorkN,nativeWork+1,'on the sustained fourth gap the actual work sample is tracked');
+  assert.ok(Math.abs(game._dyn._dts.at(-1)-.3)<1e-9,'uses the observed gap, not the simulation clamp');
+
 
   game.disposePlatform();
 });

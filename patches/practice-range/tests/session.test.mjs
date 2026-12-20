@@ -30,8 +30,8 @@ test('range roster rejects missing legacy mains, missing scope and unknown repla
   assert.throws(() => assertRangeRoster(expected, {charger_scope:{id:'charger_scope',kind:'charger',scoped:false}}));
 });
 
-async function world() {
-  const R = await rangeRealm();
+async function world({ productionComposition = false } = {}) {
+  const R = await rangeRealm({ productionComposition });
   const { G, Actor, Character, RangeSession, THREE } = R;
   const { splats } = rangeWorld(R);
   const local = new Actor({ team: 0, name: 'tester', weapon: 'shooter', isLocal: true, CharacterClass: Character, style: { hair: 0, skin: 0, outfit: 0, eyes: 0 } });
@@ -215,5 +215,47 @@ test('catalog expansion keeps hub pads separate and every main switchable', asyn
       if (base.catalogRecord)
         assert.strictEqual(local.weapon.catalogRecord, base.catalogRecord, id + ': sourced catalog record');
     }
+  } finally { w.done(); }
+});
+
+test('sparring water deaths keep native credit and never produce a weapon TTK', async () => {
+  const w = await world({ productionComposition: true });
+  try {
+    const { R, s, local, tick } = w;
+    w.m.opts.CharacterClass = R.Character;
+    s.sparring = new R.SparringBots(s);
+    const bot = s.sparring.spawn({ behavior: 'move', weapon: 'shooter' });
+    const fall = () => {
+      bot.pos.set(R.LAYOUT.bounds.maxX + 10, R.PLAYER.fallDeathY - 1, 0);
+      bot.grounded = false;
+      tick(1);
+      assert.equal(bot.alive, false, 'real Actor water check');
+      assert.equal(bot.respawnTimer, R.SPARRING_RESPAWN, 'all deaths still use training respawn');
+    };
+
+    const startSplats = local.stats.splats;
+    fall();
+    assert.equal(local.stats.splats, startSplats, 'unassisted death has no native credit');
+    assert.equal(s.sparring.readout().splats, 0, 'an unassisted fall is not a player splat');
+    assert.equal(s.sparring.readout().lastTtk, null);
+    bot.respawn();
+
+    bot.damage(20, local, 'shooter');
+    tick(15);
+    fall();
+    assert.equal(local.stats.splats, startSplats + 1, 'water retains ordinary recent-hit credit');
+    assert.equal(s.sparring.readout().splats, 1, 'range credit follows the player splat');
+    assert.equal(s.sparring.readout().lastTtk, null, 'fall is not a measured shot combo');
+    assert.equal(s.sparring.readout().bestTtk, null);
+    bot.respawn();
+
+    bot.damage(55, local, 'shooter');
+    tick(20);
+    bot.damage(55, local, 'shooter');
+    tick(1);
+    assert.equal(bot.alive, false, 'weapon damage really splatted the bot');
+    assert.equal(s.sparring.readout().splats, 2);
+    assert.ok(Math.abs(s.sparring.readout().lastTtk - 20 / 60) < 1e-8, 'new life has a fresh combo');
+    assert.equal(s.sparring.readout().bestTtk, s.sparring.readout().lastTtk);
   } finally { w.done(); }
 });

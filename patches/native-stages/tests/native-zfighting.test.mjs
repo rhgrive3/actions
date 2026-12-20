@@ -219,3 +219,43 @@ test('prepareNativeZFightingPlanSteps yields incrementally and produces results 
     assert.deepEqual(genPlan.overrideByObject.get(k).ib, v.ib);
   }
 });
+
+function coveragePlan(points, keepIndices, keepFlags = {}, options = {}) {
+  const trim = [[0, 0, 0], [0, 0, 10], [10, 0, 0]];
+  const objects = [
+    { name: 'cover', material: 'm', active: true, vo: 0, vc: points.length, io: 0, ic: keepIndices.length, ...keepFlags },
+    { name: 'floor', active: true, vo: points.length, vc: 3, io: keepIndices.length, ic: 3 },
+  ];
+  return prepareNativeZFightingPlan({ objects, materials: { cutout: { hasAlpha: true } } },
+    new Float32Array([...points, ...trim].flatMap(p => [...p, 0, 1, 0, 0, 0])),
+    new Uint32Array([...keepIndices, 0, 1, 2]),
+    { dedupPairs: [['cover', 'floor']], backToBackSeparate: false }, options);
+}
+
+test('partial, repeated and almost complete overlap leave the uncovered floor intact', () => {
+  for (const [width, repeats] of [[3.6, 1], [1.8, 6], [9.99, 1]]) {
+    const p = coveragePlan([[0, 0, 0], [0, 0, 10], [width, 0, 0]], Array(repeats).fill([0, 1, 2]).flat());
+    assert.equal(p.stats.dedupTrianglesRemoved, 0);
+    assert.equal(p.hiddenObjects.has('floor'), false);
+    assert.equal(p.overrideByObject.has('floor'), false);
+    assert.equal(p.biasByObject.has('floor'), false);
+  }
+});
+
+test('disjoint halves can cover the floor but overlapping halves cannot hide a gap', () => {
+  const vertices = [[0, 0, 0], [0, 0, 10], [10, 0, 0], [5, 0, 5], [4, 0, 6]];
+  const full = coveragePlan(vertices, [0, 1, 3, 0, 3, 2]);
+  assert.equal(full.stats.dedupTrianglesRemoved, 1);
+  assert.ok(full.hiddenObjects.has('floor'));
+  const partial = coveragePlan(vertices, [0, 1, 3, 0, 1, 4, 0, 1, 4]);
+  assert.equal(partial.stats.dedupTrianglesRemoved, 0);
+});
+
+test('cutouts, ghost objects and sloping surfaces are not proof of coverage', () => {
+  const tri = [[0, 0, 0], [0, 0, 10], [10, 0, 0]];
+  for (const flags of [{ material: 'cutout' }, { glass: true }, { dynamic: true }, { grate: true }]) {
+    assert.equal(coveragePlan(tri, [0, 1, 2], flags).stats.dedupTrianglesRemoved, 0);
+  }
+  assert.equal(coveragePlan(tri, [0, 1, 2], {}, { skipOccluders: new Set(['cover']) }).stats.dedupTrianglesRemoved, 0);
+  assert.equal(coveragePlan([[0, 0, 0], [0, 0, 10], [10, 0.03, 0]], [0, 1, 2]).stats.dedupTrianglesRemoved, 0);
+});

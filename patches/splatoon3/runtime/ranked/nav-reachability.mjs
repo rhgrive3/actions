@@ -776,13 +776,62 @@ export function isDualiesWeapon(actor) {
   return w.kind === 'dualies' || w.behaviorKind === 'dualies' || w.catalogRecord?.family === 'dualies';
 }
 
-function isWaterHazardAt(level, x, z, refY, fallDeathY) {
-  // Hazard only where there is no floor at all, matching actor.js drowning
-  // (pos.y < fallDeathY AND groundHeight === -Infinity): a finite low floor
-  // (dry dock below the waterline) is supported ground, never sea.
-  void fallDeathY;
+const WATER_PROBE_RAISED_LEDGE = 1.45;
+const WATER_LEDGE_LIP_PROBE = 0.06;
+const WATER_LEDGE_FOOTING_STEP = 0.24;
+const WATER_LEDGE_RAYS = new WeakMap();
+const WATER_LEDGE_WALL_OPTIONS = { ignoreGrates: true };
+
+function isConnectedRaisedLedge(level, x, z, refY, actor) {
+  // A second down-ray alone cannot distinguish a step from a disconnected
+  // bridge above water. Require the solid front of a ledge plus its lower and
+  // upper lips. In the air, accept only a rising hop over the same lower
+  // footing toward the ledge. A different bank across water cannot be used
+  // as proof of the launch surface.
+  const world = level.triangleWorld, p = actor?.pos;
+  if (!actor || typeof world?.ray !== 'function' || typeof p?.clone !== 'function') return false;
+  let footing = p.y;
+  if (!actor.grounded) {
+    if (!(actor.vel?.y > 0)) return false;
+    footing = level.groundHeight(p.x, p.z, p.y + 0.6);
+    if (!Number.isFinite(footing) || footing > p.y + 0.1 || footing < p.y - WATER_PROBE_RAISED_LEDGE) return false;
+  }
+  const raised = level.groundHeight(x, z, refY + WATER_PROBE_RAISED_LEDGE);
+  if (!Number.isFinite(raised) || raised <= p.y + 0.6 || raised > p.y + WATER_PROBE_RAISED_LEDGE) return false;
+  const dx = x - p.x, dz = z - p.z, dist = Math.hypot(dx, dz);
+  if (dist <= WATER_LEDGE_LIP_PROBE) return false;
+  const ux = dx / dist, uz = dz / dist;
+  let q = WATER_LEDGE_RAYS.get(world);
+  if (!q) {
+    q = { origin: p.clone(), dir: p.clone(), hit: { point: p.clone(), normal: p.clone() } };
+    WATER_LEDGE_RAYS.set(world, q);
+  }
+  const wall = world.ray(q.origin.set(p.x, p.y + 0.22, p.z), q.dir.set(ux, 0, uz), dist, WATER_LEDGE_WALL_OPTIONS, q.hit);
+  if (!wall || Math.abs(wall.normal.y) > 0.30) return false;
+  const sx = wall.point.x, sz = wall.point.z;
+  const lipX = ux * WATER_LEDGE_LIP_PROBE, lipZ = uz * WATER_LEDGE_LIP_PROBE;
+  const lower = level.groundHeight(sx - lipX, sz - lipZ, p.y + 0.6);
+  if (!Number.isFinite(lower) || Math.abs(lower - footing) > 0.35) return false;
+  if (!actor.grounded) {
+    // Compare the strip from the body to the lower lip, not only the lip at
+    // the far wall. A <=0.24 m sampling span is narrower than the body radius.
+    const span = Math.hypot(sx - p.x, sz - p.z) - WATER_LEDGE_LIP_PROBE;
+    const steps = Math.ceil(span / WATER_LEDGE_FOOTING_STEP);
+    for (let i = 1; i < steps; i++) {
+      const u = span * (i / steps);
+      const under = level.groundHeight(p.x + u * ux, p.z + u * uz, p.y + 0.6);
+      if (!Number.isFinite(under) || Math.abs(under - footing) > 0.35) return false;
+    }
+  }
+  const upper = level.groundHeight(sx + lipX, sz + lipZ, refY + WATER_PROBE_RAISED_LEDGE);
+  return Number.isFinite(upper) && Math.abs(upper - raised) <= 0.25 && upper > p.y + 0.6;
+}
+
+function isWaterHazardAt(level, x, z, refY, actor) {
+  // Match actor.js drowning: a finite low floor (e.g. a dry dock below the
+  // waterline) is supported ground, never sea.
   const gy = level.groundHeight(x, z, refY + 0.6);
-  return gy === -Infinity;
+  return gy === -Infinity && !isConnectedRaisedLedge(level, x, z, refY, actor);
 }
 
 /**
@@ -817,13 +866,13 @@ export function isLedgeJumpSafe(actor, move, node, level, fallDeathY = -1.5) {
     const spd = Math.hypot(vx, vz);
     if (spd > 0.4) {
       const ux = vx / spd, uz = vz / spd;
-      if (isWaterHazardAt(level, actor.pos.x + ux * 0.9, actor.pos.z + uz * 0.9, refY, fallDeathY)) {
+      if (isWaterHazardAt(level, actor.pos.x + ux * 0.9, actor.pos.z + uz * 0.9, refY, actor)) {
         return false;
       }
     }
     if (ml > 0.05) {
       const ux = move.x / ml, uz = move.z / ml;
-      if (isWaterHazardAt(level, actor.pos.x + ux * 0.85, actor.pos.z + uz * 0.85, refY, fallDeathY)) {
+      if (isWaterHazardAt(level, actor.pos.x + ux * 0.85, actor.pos.z + uz * 0.85, refY, actor)) {
         return false;
       }
     }
@@ -848,7 +897,7 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5, op
   const nowT = Number.isFinite(opts?.nowT) ? opts.nowT : 0;
 
   // Matches actor.js:337 (drowning needs groundHeight === -Infinity; supported low floors are walkable).
-  const isWet = (x, z) => isWaterHazardAt(level, x, z, py, fallDeathY);
+  const isWet = (x, z) => isWaterHazardAt(level, x, z, py, actor);
   const syncWaterSlow = () => {
     if (brain) {
       brain._rkNavWaterSlowUntil = Math.max(finite(brain._rkNavWaterSlowUntil, 0), nowT + 0.55);
@@ -861,16 +910,20 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5, op
   // Airborne water-edge recovery: prevent mid-air strafe or inertia from carrying the bot off a cliff.
   if (!actor.grounded) {
     const ml = Math.hypot(move.x || 0, move.z || 0);
-    const overWaterNow = isWet(px, pz);
+    // Escape destinations must be real floor below the body; the raised
+    // exception is only for tracking an ongoing hop toward a proven ledge.
+    const isWaterColumn = (x, z) => level.groundHeight(x, z, py + 0.6) === -Infinity;
+    const overWaterNow = isWaterColumn(px, pz);
+    const isAirWet = overWaterNow ? isWaterColumn : isWet;
     let velOverWater = false;
     if (speed >= 1.2) {
       const ux = vx / speed, uz = vz / speed;
-      velOverWater = isWet(px + ux * 0.75, pz + uz * 0.75) || isWet(px + ux * 1.35, pz + uz * 1.35);
+      velOverWater = isAirWet(px + ux * 0.75, pz + uz * 0.75) || isAirWet(px + ux * 1.35, pz + uz * 1.35);
     }
     let moveOverWater = false;
     if (ml > 0.1) {
       const mx = move.x / ml, mz = move.z / ml;
-      moveOverWater = isWet(px + mx * 0.75, pz + mz * 0.75) || isWet(px + mx * 1.3, pz + mz * 1.3);
+      moveOverWater = isAirWet(px + mx * 0.75, pz + mz * 0.75) || isAirWet(px + mx * 1.3, pz + mz * 1.3);
     }
     if (!overWaterNow && !velOverWater && !moveOverWater) return false;
     if (actor.intent) actor.intent.squid = false;
@@ -882,7 +935,7 @@ export function guardWaterEdgeVelocity(actor, move, level, fallDeathY = -1.5, op
     for (let i = 0; i < _AIR_RECOVERY_DIRS.length; i++) {
       const dx = _AIR_RECOVERY_DIRS[i][0];
       const dz = _AIR_RECOVERY_DIRS[i][1];
-      if (!isWet(px + dx * 0.9, pz + dz * 0.9) && !isWet(px + dx * 1.6, pz + dz * 1.6)) {
+      if (!isWaterColumn(px + dx * 0.9, pz + dz * 0.9) && !isWaterColumn(px + dx * 1.6, pz + dz * 1.6)) {
         const sc = dx * prefX + dz * prefZ;
         if (sc > bestScore) { bestScore = sc; bestX = dx; bestZ = dz; }
       }

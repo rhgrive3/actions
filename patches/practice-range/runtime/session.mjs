@@ -115,8 +115,9 @@ export class RangeSession {
     if (this.log.length > 64) this.log.shift();
     this.hud.damageNumber(victim, amount, false);
   }
-  onSplatted({ victim }) {
-    this.sparring?.onSplatted({ victim });
+  onSplatted(event) {
+    this.sparring?.onSplatted(event);
+    const { victim } = event;
     const t = victim && victim.rangeTarget;
     if (!t || !this.targets.includes(victim)) return;
     t.deaths++;

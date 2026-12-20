@@ -5,7 +5,9 @@ import { fixture } from '../../splatoon3/tests/source-fixture.mjs';
 let f;
 before(async () => { f = await fixture({ productionComposition: true, extraExports: `
   export { RangeHud } from './patches/practice-range/runtime/hud.mjs';
-  export { RangeSession } from './patches/practice-range/runtime/session.mjs';` }); });
+  export { RangeSession } from './patches/practice-range/runtime/session.mjs';
+  export { SparringBots } from './patches/practice-range/runtime/sparring.mjs';
+  export { recordAttack, recordHit } from './patches/splatoon3/runtime/match-insights.mjs';` }); });
 function node() {
   const classes = new Set();
   return { removed: false, style: {},
@@ -90,4 +92,31 @@ test('target card writes only changed text and HP while restoring external DOM c
   r.hud.clearTargetFeedback();
   const hidden = [textWrites, styleWrites]; r.hud.update(0);
   assert.deepEqual([textWrites, styleWrites], hidden); assert.equal(r.hud.card.classList.contains('is-on'), false);
+});
+
+test('sparring HUD counts only post-reset launches, even when older shots land later', () => {
+  const actor = { team: 0, weaponId: 'shooter' }, victim = { team: 1 };
+  const { hud, session } = rig();
+  const sparring = session.sparring = new f.SparringBots({ local: actor });
+  sparring.bots.push({ sparring: { behavior: 'static' }, weaponId: 'shooter' });
+  hud.spar = { hidden: true, textContent: '' };
+  for (let n = 0; n < 9; n++) f.recordAttack(actor); // Reset inside a byte.
+  sparring.resetStats();
+  const current = f.recordAttack(actor);
+  const read = () => {
+    hud._updSparring();
+    assert.equal(hud.spar.hidden, false);
+    return hud.spar.textContent;
+  };
+  f.recordHit(actor, victim, 20, 'shooter', 9);
+  assert.match(read(), /0% \(0\/1\)/, 'a pre-reset hit cannot make a current miss count');
+  f.recordHit(actor, victim, 20, 'shooter', current);
+  assert.match(read(), /100% \(1\/1\)/);
+  f.recordHit(actor, victim, 20, 'shooter', current);
+  assert.match(read(), /100% \(1\/1\)/, 'repeat hits count as one attack');
+  for (let n = 0; n < 9; n++) f.recordAttack(actor);
+  f.recordHit(actor, victim, 20, 'shooter', current + 9);
+  assert.match(read(), /20% \(2\/10\)/, 'shots across byte boundaries count normally');
+  sparring.resetStats();
+  assert.match(read(), /— \(0\/0\)/);
 });

@@ -16,7 +16,8 @@ const compactFrame = row => {
   return {
     id:row.id, mode:row.mode || undefined, screen:row.screen || undefined, stage:row.stage || undefined,
     scale:row.scale != null && row.scale !== 1 ? row.scale : undefined,
-    gap:row.gapMs, work:row.workMs, cause:row.cause,
+    longTaskGapMs:row.longTaskGapMs > 0 ? row.longTaskGapMs : undefined,
+    gap:row.gapMs, rafGapMs:row.rafGapMs ?? undefined, startMs:row.startMs ?? undefined, work:row.workMs, cause:row.cause,
     gl:row.gl || undefined, mem:row.mem || undefined,
     bvh:row.sourceBVH || undefined,
     calls:nonEmptyObj(calls),
@@ -150,6 +151,7 @@ export function buildCompactProfilerReport(raw, shooterAB = null) {
     v:1, schema:"inkwave-v1",
     gpu, pacing, glPeak, ...(glPeakInWindow ? { glPeakInWindow } : {}), scene, frames:frameStats,
     latest:latest ? compactFrame(latest) : undefined,
+    simulationDebt:raw?.simulationDebt || raw?.trace?.simulationDebt || undefined,
     hitches:chosen.map(compactFrame),
     timeline:timeline?.length ? timeline.slice(-24) : undefined,
     ab:ab ? (ab.status === 'unavailable' ? { status: ab.status } : {
@@ -221,19 +223,20 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
   };
   const probe = {
     callback(dt) {
-      if (Number.isFinite(dt) && dt > 0 && dt < 1) cc=insert(callbacks,cc,dt*1000);
+      if (Number.isFinite(dt) && dt > 0) cc=insert(callbacks,cc,dt*1000);
     },
     skipped() { skipped++; },
     beginPreFrame() { tracer?.beginPreFrame?.(); },
     endPreFrame() { tracer?.endPreFrame?.(); },
     abortPreFrame() { tracer?.abortPreFrame?.(); },
-    record(stamp, duration, {frameRateHz=60, refreshHz=0, scale=1, phase='other', stages=null}={}) {
+    recordDebtSlice(...args) { tracer?.recordDebtSlice(...args); },
+    record(stamp, duration, {frameRateHz=60, refreshHz=0, scale=1, phase='other', stages=null, rafGapSeconds=null}={}) {
       if (!Number.isFinite(stamp) || !Number.isFinite(duration)) return;
       cap=frameRateHz||60;displayHz=refreshHz;dynScale=scale;mode=phase;perf=stages;
       if (prev>0 && stamp>=prev && stamp-prev<1000) dc=insert(delivered,dc,stamp-prev);
       prev=stamp;
       nc=insert(cpu,nc,Math.max(0,duration));
-      tracer?.record(stamp,duration,{frameRateHz:cap,phase:mode,scale:dynScale});
+      tracer?.record(stamp,duration,{frameRateHz:cap,phase:mode,scale:dynScale,rafGapSeconds});
       ab?.frame();
       if (label && stamp-lastText>=1000) {
         lastText=stamp;

@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { LayoutSample } from '../../local-quality/layout-sample.mjs';
 import { installGyroQuality } from '../../local-quality/gyro.mjs';
+import { padHasStickActivity, releaseCenteredPadAxes } from '../../local-quality/platform-input.mjs';
 
 const readUpstream = (rel) =>
   fs.readFileSync(new URL(`../../../inkwave-public/${rel}`, import.meta.url), 'utf8');
@@ -185,6 +186,8 @@ test('IN-3: pollPad evaluates _liveTouchContact once and blocks padPressed/padMe
     navigator: { getGamepads: () => [pad] },
     inkwaveIsJoyCon: () => false,
     inkwaveJoyConPair: () => { throw new Error('unused'); },
+    padHasStickActivity,
+    releaseCenteredPadAxes,
   };
   const { pollPad } = vm.runInNewContext('({' + composed.slice(start, end) + '})', sandbox);
 

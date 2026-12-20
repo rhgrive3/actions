@@ -93,6 +93,20 @@ export function installPaintDryRegions(PaintSystem, env = globalThis) {
   P.clear=function(...args){
     const result=clear.apply(this,args);this[KEY]?.tracker.reset();return result;
   };
+  // The sparse scratch mesh can still be bound between draws. Resize the
+  // canonical quad and its tracker together; never edit a scratch rectangle
+  // or discard already tracked wet tiles when the tower changes atlas height.
+  P._iwSetDryRegionTop=function(top){
+    const s=this[KEY], geometry=this.dryMesh?.geometry;
+    if(!s||(geometry!==s.original&&geometry!==s.geometry)||!Number.isFinite(top))return false;
+    const p=s.original.attributes.position;
+    const next=Math.fround(Math.max(-1,Math.min(1,top)));
+    if(p.getY(2)!==next || p.getY(3)!==next){
+      p.setY(2,next);p.setY(3,next);p.needsUpdate=true;
+    }
+    if(s.tracker.top!==next){s.tracker.top=next;s.tracker.dirty=true;}
+    return true;
+  };
   P._drawQuads=function(...args){
     let s=this[KEY];
     if(!s || globalThis.document?.hidden || (!this.quads&&!this.dryMesh.visible))return draw.apply(this,args);

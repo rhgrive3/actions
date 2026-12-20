@@ -729,8 +729,8 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512,occlusion=
    drawCount:Infinity,
   };
  };
- const primary=createSlot();
- g.setIndex(primary.index);
+ let scratch=createSlot();
+ g.setIndex(scratch.index);
  const view=new THREE.Matrix4(),frustum=new THREE.Frustum();
  const activePlaneNx=new Float64Array(6),activePlaneNy=new Float64Array(6),activePlaneNz=new Float64Array(6),activePlaneC=new Float64Array(6);
  let disposed=false;
@@ -836,19 +836,20 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512,occlusion=
   }
   return true;
  };
- const select=camera=>{
-  if(disposed)return;
-  if(g.index!==primary.index)g.index=primary.index;
-  selectIntoSlot(primary,camera);
-  g.setDrawRange(0,primary.drawCount);
- };
  const MAX_CAMERA_SLOTS=4;
  const cameraHits=new WeakMap(),cameraSlots=new Map();
+ const select=camera=>{
+  if(disposed)return;
+  const slot=cameraSlots.get(camera)||(scratch??=createSlot());
+  if(g.index!==slot.index)g.index=slot.index;
+  selectIntoSlot(slot,camera);
+  g.setDrawRange(0,slot.drawCount);
+ };
  let fullIndex=null,shadowSlot=null,shadowHits=0,shadowCoordSys,shadowRevDepth;
  const lastShadowView=new Float64Array(16);
  const origDispose=g.dispose;
  g.dispose=function(){
-  const extras=[primary.index];
+  const extras=scratch?[scratch.index]:[];
   if(fullIndex)extras.push(fullIndex);
   if(shadowSlot)extras.push(shadowSlot.index);
   for(const slot of cameraSlots.values())extras.push(slot.index);
@@ -864,7 +865,7 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512,occlusion=
   try{return origDispose.call(this);}
   finally{
    for(const name of tempNames)delete g.attributes[name];
-   cameraSlots.clear();shadowSlot=null;fullIndex=null;
+   cameraSlots.clear();scratch=null;shadowSlot=null;fullIndex=null;
    g.dispose=origDispose;
   }
  };
@@ -873,16 +874,20 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512,occlusion=
   if(!r){
    select(c);
   }else{
-   let slot=cameraSlots.get(c);
-   if(!slot){
-    const hits=(cameraHits.get(c)||0)+1;
-    cameraHits.set(c,hits);
-    if(hits>=2&&cameraSlots.size<MAX_CAMERA_SLOTS){
-     slot=createSlot();
-     cameraSlots.set(c,slot);
+   let activeSlot=cameraSlots.get(c);
+   if(!activeSlot){
+    activeSlot=(scratch??=createSlot());
+    if(cameraSlots.size<MAX_CAMERA_SLOTS){
+     const hits=(cameraHits.get(c)||0)+1;
+     cameraHits.set(c,hits);
+     if(hits>=2){
+      // Keep the existing index, CPU contents and any pending WebGL upload.
+      // Only another uncached view needs a new scratch buffer.
+      cameraSlots.set(c,activeSlot);
+      scratch=null;
+     }
     }
    }
-   const activeSlot=slot||primary;
    selectIntoSlot(activeSlot,c,mesh.userData.nativeOcclusionQuery?.(r,s,c)||null);
    if(activeSlot.occludedIndices&&mesh.userData.nativeOcclusionMetrics)mesh.userData.nativeOcclusionMetrics.activeOccludedIndices+=activeSlot.occludedIndices;
    if(g.index!==activeSlot.index)g.index=activeSlot.index;
@@ -1088,7 +1093,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  const metrics=group.userData.nativePerfMetrics={occlusion,cacheOrder,dedupOpaque,dedupAlpha,dedupRemovedTriangles:0,dedupOpaqueRemoved:0,dedupAlphaRemoved:0,dedupMeshesTouched:0,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
  const ghostObjects=new Set();
  for(const o of m.objects)if(o.active&&isNativeGhostVisual(o,m.materials[o.material]))ghostObjects.add(o.name);
- const zfPlan=nativePerfDisabled('native-zfighting')?{active:false,hiddenObjects:new Set(),biasByObject:new Map(),overrideByObject:new Map(),stats:{hiddenObjects:0,dedupPairsChecked:0,dedupTrianglesRemoved:0,backToBackTrianglesSeparated:0,biasedObjects:0}}:yield* prepareNativeZFightingPlanSteps(m,vertices,indices,null,{skipBackToBack:ghostObjects});
+ const zfPlan=nativePerfDisabled('native-zfighting')?{active:false,hiddenObjects:new Set(),biasByObject:new Map(),overrideByObject:new Map(),stats:{hiddenObjects:0,dedupPairsChecked:0,dedupTrianglesRemoved:0,backToBackTrianglesSeparated:0,biasedObjects:0}}:yield* prepareNativeZFightingPlanSteps(m,vertices,indices,null,{skipBackToBack:ghostObjects,skipOccluders:ghostObjects});
  group.userData.nativeZFightingMetrics=zfPlan.stats;
  const optimizeIndex=function*(g,allowed){
   if(!cacheOrder||!allowed)return;

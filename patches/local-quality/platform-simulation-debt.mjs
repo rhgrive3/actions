@@ -151,12 +151,18 @@ export function createPlatformSimulationDebt(game, G, env, runtime) {
   function schedule(){
     if(timer!==null||!queue.length||!owns()||typeof env.setTimeout!=='function')return;
     const epoch=generation;
-    timer=env.setTimeout(()=>{if(epoch!==generation)return;timer=null;drain();},0);
+    timer=env.setTimeout(()=>{if(epoch!==generation)return;timer=null;drain('timer');},0);
   }
-  function drain(){
+  function drain(source){
     if(draining)return;
     if(!owns()){reset(true);return;}
     if(!game.s3Clock?.runSimulation)return;
+    const probe = game._rangeFrameProbe;
+    const trace = probe?.recordDebtSlice;
+    const started = trace ? now() : null;
+    const clockAtStart = trace ? game.s3Clock : null;
+    const before = trace ? unstarted + (clockAtStart.accumulator || 0) : null;
+    const ticksBefore = clockAtStart?.ticks ?? 0;
     draining=true;let ticks=0,actions=0;
     try {
       while(queue.length&&ticks<PLATFORM_DEBT_TICK_BUDGET&&actions<32&&owns()){
@@ -179,7 +185,20 @@ export function createPlatformSimulationDebt(game, G, env, runtime) {
         if(job.resume){messages--;job.resume();if(owns())saved.session?.update?.(0);}
         if(job.sampleDt!==null&&owns())game.s3Clock.runSimulation(game,job.sampleDt,{elapsed:0,budget:0,sampleOnly:true,skipNetwork:true});
       }
-    } finally {draining=false;metrics.slices++;metrics.maxTicks=Math.max(metrics.maxTicks,ticks);}
+    } finally {
+      draining=false;metrics.slices++;metrics.maxTicks=Math.max(metrics.maxTicks,ticks);
+      // Sample only once per slice. Never subtract counters from a new owner.
+      if (trace && game._rangeFrameProbe === probe) {
+        // Profiling is optional: it may neither strand the yielded queue nor
+        // mask an exception from runSimulation.
+        try {
+          const stillOwned = owns() && game.s3Clock === clockAtStart;
+          trace.call(probe, source, started, now(),
+            stillOwned ? Math.max(0, clockAtStart.ticks - ticksBefore) : ticks,
+            before, stillOwned ? unstarted + (game.s3Clock.accumulator || 0) : null);
+        } catch {}
+      }
+    }
     if(!owns()){reset(true);return;}
     if(queue.length)schedule();else cancelTimer();
   }
@@ -192,7 +211,7 @@ export function createPlatformSimulationDebt(game, G, env, runtime) {
       if(!queue.length&&delta<=GAP){ordinary.elapsed=delta;return ordinary;}
       if(opening()){ordinary.elapsed=GAP;return ordinary;}
       if(tooMuch(delta)){disconnect();return presentation;}
-      enqueue(delta,null,dt);drain();schedule();return presentation;
+      enqueue(delta,null,dt);drain('frame');schedule();return presentation;
     },
     afterFrame(){bind(Number.isFinite(at)?at:now());if(queue.length)schedule();},
     // Render-first (platform-game.mjs) must not leave a presentation pending

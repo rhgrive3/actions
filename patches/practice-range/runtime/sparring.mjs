@@ -42,7 +42,7 @@ export class StandDriver {
 }
 
 export function blankSparringStats() {
-  return { damageTaken: 0, hitsTaken: 0, splats: 0, lastTtk: null, bestTtk: null, damageToPlayer: 0, attacks0: 0, landed0: 0 };
+  return { damageTaken: 0, hitsTaken: 0, splats: 0, lastTtk: null, bestTtk: null, damageToPlayer: 0, serial0: 0, lastLandedTotal: 0, windowLanded: 0 };
 }
 
 export class SparringBots {
@@ -99,7 +99,10 @@ export class SparringBots {
   resetStats() {
     this.stats = blankSparringStats();
     const ins = insightsOf(this.s.local);
-    if (ins) { this.stats.attacks0 = ins.attacks; this.stats.landed0 = ins.landed; }
+    if (ins) {
+      this.stats.serial0 = ins.serial;
+      this.stats.lastLandedTotal = ins.landed;
+    }
     this._combo.clear();
   }
   onDamage({ victim, attacker, amount }) {
@@ -111,22 +114,38 @@ export class SparringBots {
       else c.last = this.s.time;
     } else if (this.bots.includes(attacker) && victim === this.s.local) this.stats.damageToPlayer += amount;
   }
-  onSplatted({ victim }) {
+  onSplatted({ victim, attacker, cause }) {
     if (!this.bots.includes(victim)) return;
-    this.stats.splats++;
-    const c = this._combo.get(victim);
-    if (c) {
-      const ttk = this.s.time - c.t0;
-      this.stats.lastTtk = ttk;
-      this.stats.bestTtk = this.stats.bestTtk == null ? ttk : Math.min(this.stats.bestTtk, ttk);
-      this._combo.delete(victim);
-    }
     victim.respawnTimer = SPARRING_RESPAWN;
+    const c = this._combo.get(victim);
+    this._combo.delete(victim);
+    if (attacker !== this.s.local) return;
+    this.stats.splats++;
+    // A fall can credit the player for a recent hit, but isn't a measured
+    // weapon finish. It must not overwrite the last or best weapon TTK.
+    if (!c || cause === 'water') return;
+    const ttk = this.s.time - c.t0;
+    this.stats.lastTtk = ttk;
+    this.stats.bestTtk = this.stats.bestTtk == null ? ttk : Math.min(this.stats.bestTtk, ttk);
   }
   /** Player-side numbers since the last spawn / reset. */
   readout(light = false) {
     const ins = insightsOf(this.s.local);
-    const attacks = ins ? ins.attacks - this.stats.attacks0 : 0, landed = ins ? ins.landed - this.stats.landed0 : 0;
+    const { stats } = this;
+    const attacks = ins ? ins.serial - stats.serial0 : 0;
+    if (ins && stats.lastLandedTotal !== ins.landed) {
+      // Filter by launch time, not impact time: an earlier shot can land
+      // after a reset and must not count in this window's numerator.
+      stats.lastLandedTotal = ins.landed;
+      let landed = 0, mask = 0xff << (stats.serial0 % 8);
+      const bits = ins.landedBits;
+      for (let byte = Math.floor(stats.serial0 / 8); bits && byte < bits.length; byte++) {
+        for (let active = bits[byte] & mask; active; active &= active - 1) landed++;
+        mask = 0xff;
+      }
+      stats.windowLanded = landed;
+    }
+    const landed = stats.windowLanded;
     const accuracy = attacks > 0 ? landed / attacks : null;
     const damage = Math.round(this.stats.damageTaken);
     const damageTaken = Math.round(this.stats.damageToPlayer);

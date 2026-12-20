@@ -217,6 +217,13 @@ export function installHitchTracer(game, {
   const originalFrameDescriptor = Object.getOwnPropertyDescriptor(game, '_frame');
   let active = null, last = null, previousStamp = 0, nextId = 0, disposed = false;
   let longTasks = 0, longTaskSupported = false, observer = null;
+  const debtSlices = [];
+  const recordDebtSlice = (source, start, end, ticks, before, after) => {
+    if (disposed || !Number.isFinite(start) || !Number.isFinite(end) || end < start) return;
+    debtSlices.push({ source, startMs:round(start), workMs:round(end - start), ticks,
+      beforeSeconds:round(before), afterSeconds:after === null ? null : round(after) });
+    if (debtSlices.length > 24) debtSlices.shift();
+  };
   let gpuTimer = null, gpuFrameId = 0, gpuPassRotateIndex = 0, gpuContextLost = false, gpuModeEpoch = 0;
   let gpuRenderer = null, removeGpuListeners = null, gpuSceneOwner = null, gpuSceneSample = null;
   let activeGpuMode = gpuMode === 'pass-rotate' ? 'pass-rotate' : 'whole-frame';
@@ -640,6 +647,15 @@ export function installHitchTracer(game, {
     }
   };
 
+  // Existing longTaskMs remains the duration of a task starting in a frame.
+  const applyLongTask = (rec, task) => {
+    if (task.at >= rec.start - 2 && task.at <= rec.end + 2)
+      rec.longTaskMs = Math.max(rec.longTaskMs, task.ms);
+    if (rec.previousFrameEnd != null) {
+      const overlap = Math.min(rec.stamp, task.at + task.ms) - Math.max(rec.previousFrameEnd, task.at);
+      rec.longTaskGapMs = Math.max(rec.longTaskGapMs, overlap);
+    }
+  };
   // PerformanceObserver entries can be delivered one or more frames late.
   try {
     const Observer = env?.PerformanceObserver;
@@ -647,15 +663,17 @@ export function installHitchTracer(game, {
       Observer.supportedEntryTypes.includes('longtask'))) {
       observer = new Observer((list) => {
         for (const item of list.getEntries()) {
+          if (!Number.isFinite(item.startTime) || !Number.isFinite(item.duration) || item.duration < 0) continue;
           longTasks++;
-          recentTasks.push({ at: item.startTime, ms: item.duration });
+          const task = { at: item.startTime, ms: item.duration };
+          recentTasks.push(task);
           if (recentTasks.length > 60) recentTasks.shift();
           // Browser longtask observations are asynchronous; attach them to
           // already-recorded frames too, not only the next callback.
           for (const rec of current) {
-            if (item.startTime < rec.start - 2 || item.startTime > rec.end + 2) continue;
-            rec.longTaskMs = Math.max(rec.longTaskMs || 0, item.duration);
-            rec.cause = classify(rec);
+            const before = rec.longTaskMs, beforeGap = rec.longTaskGapMs;
+            applyLongTask(rec, task);
+            if (before !== rec.longTaskMs || beforeGap !== rec.longTaskGapMs) rec.cause = classify(rec);
           }
         }
       });
@@ -693,9 +711,9 @@ export function installHitchTracer(game, {
     if (active === preFrameRec) active = null;
   };
   const abortPreFrame = () => {
-    if (!preFrameRec) return;
     if (active === preFrameRec) active = null;
     preFrameRec = null;
+    last = null;
   };
 
   const wrappedFrame = function (...args) {
@@ -796,6 +814,7 @@ export function installHitchTracer(game, {
     if (rec.gpuPaintMs !== null && rec.gpuPaintMs > budget * 0.85) return 'GPU paint atlas (sampled)';
     if (rec.gpuMs !== null && rec.gpuMs > budget * 0.85) return 'GPU scene/compositor (sampled)';
     if (rec.longTaskMs != null && rec.longTaskMs >= 50) return 'browser main-thread long task';
+    if (rec.longTaskGapMs != null && rec.longTaskGapMs >= 50) return 'browser main-thread long task before frame';
     if (rec.frameGapMs > Math.max(34, budget * 1.6)) return 'GPU / compositor / scheduling (undetermined)';
     return 'within budget';
   };
@@ -843,6 +862,9 @@ export function installHitchTracer(game, {
     const rec = last;
     last = null;
     rec.stamp = stamp; rec.workMs = round(ms); rec.targetHz = data.frameRateHz || 60;
+    rec.rafGapMs = Number.isFinite(data.rafGapSeconds) && data.rafGapSeconds > 0 ? round(data.rafGapSeconds * 1000) : null;
+    const previous = current.at(-1);
+    rec.previousFrameEnd = previous ? previous.stamp + previous.workMs : null;
     rec.frameGapMs = previousStamp ? round(stamp - previousStamp) : null;
     const rebindMs = rec.rebindMs ?? 0;
     const preFrameMs = rec.preFrameMs ?? 0;
@@ -864,12 +886,8 @@ export function installHitchTracer(game, {
     rec.scale = round(data.scale ?? game.R?.dynScale ?? 1);
     rec.mode = data.phase || 'unknown';
     rec.longTaskMs = longTaskSupported ? 0 : null;
-    if (longTaskSupported) {
-      for (const task of recentTasks) {
-        if (task.at >= rec.start - 2 && task.at <= rec.end + 2)
-          rec.longTaskMs = Math.max(rec.longTaskMs || 0, task.ms);
-      }
-    }
+    rec.longTaskGapMs = longTaskSupported && rec.previousFrameEnd != null ? 0 : null;
+    if (longTaskSupported) for (const task of recentTasks) applyLongTask(rec, task);
     rec.cause = classify(rec);
     current.push(rec);
     if (current.length > maxFrames) current.shift();
@@ -926,10 +944,11 @@ export function installHitchTracer(game, {
   };
   const serialize = (rec) => ({
     id:rec.id, mode:rec.mode, screen:rec.screen ?? null, stage:rec.stage ?? null, gapMs:round(rec.frameGapMs),
-    workMs:round(rec.workMs), targetHz:rec.targetHz, scale:rec.scale,
+    workMs:round(rec.workMs), startMs:round(rec.stamp), rafGapMs:rec.rafGapMs, targetHz:rec.targetHz, scale:rec.scale,
     gpuCommandsMs:rec.gpuMs, gpuPaintCommandsMs:rec.gpuPaintMs,
     ...(rec.gpuPasses ? { gpuPasses: { ...rec.gpuPasses } } : {}),
     shadowUpdated:rec.shadowUpdated, longTaskMs:rec.longTaskMs != null ? round(rec.longTaskMs) : null,
+    longTaskGapMs:rec.longTaskGapMs != null ? round(rec.longTaskGapMs) : null,
     stages:Object.fromEntries(Object.entries(rec.cpu).map(([k,v])=>[k,round(v)])),
     sourceBVH: rec.sourceBVH || null,
     sourceCallers: Object.fromEntries(Object.entries(rec.sourceCallers || {}).map(([method, callers]) => [
@@ -1339,6 +1358,10 @@ export function installHitchTracer(game, {
         hitchCount:windowHitches.length,
         hitchWindowFrames:sample.length,
         eventFrameCount:windowEventFrames.length,
+        simulationDebt: debtSlices.length ? {
+          note:'frame slices already count toward frame work; timer slices are separate; compare monotonic startMs',
+          recent: debtSlices.map(row => ({ ...row })),
+        } : undefined,
         pacing: sample.length ? (() => {
           const gmw = [];
           for (let i = 1; i < sample.length; i++) {
@@ -1410,7 +1433,7 @@ export function installHitchTracer(game, {
       return full ? summary.slice(0, -2) + ',\n  "capture": ' + full + '\n}' : summary;
     },
     reset() {
-      current.length=0; hitches.length=0; recentTasks.length=0; pendingEvents.length=0;
+      current.length=0; hitches.length=0; recentTasks.length=0; pendingEvents.length=0; debtSlices.length=0;
       timeline.length=0; lastScreen=undefined; lastStage=undefined; rebindValid=false; rebindSig.length=nextRebindSig.length=0;
       glPeak={ geo: 0, tex: 0, calls: 0, tris: 0, progs: 0, w: 0, h: 0, pr: 0 };
       capture = null;
@@ -1418,7 +1441,7 @@ export function installHitchTracer(game, {
       gpuPassRotateIndex=0;
       previousStamp=0;longTasks=0;last=null;abortPreFrame();
     },
-    beginPreFrame, endPreFrame, abortPreFrame,
+    beginPreFrame, endPreFrame, abortPreFrame, recordDebtSlice,
     record:frameReport,
     dispose() {
       if (disposed) return;

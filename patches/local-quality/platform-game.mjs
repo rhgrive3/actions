@@ -248,7 +248,6 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       if (reason === 'timer-gap') {
         game.timer?.update?.();
         game._frameCapAcc = game._frameCapElapsed = 0;
-        game.fpsAcc = game.fpsN = 0;
         game._stickT = 0;
         return;
       }
@@ -323,7 +322,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
         return;
       }
       const probe = r.syncProfiler();
-      probe?.callback(dt);
+      probe?.callback(elapsed);
       if (watchGuestMatchEnd(game, G, env, r) || game.frozen) { r.simulation.reset(); return; }
       const cap = frameRate();
       game._iwLastCap = cap > 0 ? cap : 60;
@@ -332,7 +331,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       // timer compensation and recreate uneven pacing.
       const frameDt = dt;
       game._frameCapAcc = game._frameCapElapsed = 0;
-      game.fpsAcc += frameDt; game.fpsN++;
+      if (elapsed > 0) { game.fpsAcc += elapsed; game.fpsN++; }
       if (game.fpsAcc > .5) { game.fps = Math.round(game.fpsN / game.fpsAcc); game.fpsAcc = game.fpsN = 0; }
       // Blocked callbacks cannot measure render-first. End a trial before
       // sampling dynamic resolution, even if this callback drains the whole queue.
@@ -340,9 +339,9 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       const hadPendingPresent = !!game._iwPendingPresent;
       const debtBlocksRenderFirst = (measuringRenderFirst || hadPendingPresent) && r.simulation.willQueue(time, elapsed);
       if (measuringRenderFirst && debtBlocksRenderFirst) game.cancelRenderFirstTrial?.();
-      if (!measuringRenderFirst || debtBlocksRenderFirst) game._dynRes(frameDt);
+      if (!measuringRenderFirst || debtBlocksRenderFirst) game._dynRes(elapsed);
       const perfNow = env.performance && typeof env.performance.now === 'function' ? () => env.performance.now() : null;
-      const trackWork = !!(perfNow && frameDt > 0 && frameDt <= 0.25 &&
+      const trackWork = !!(perfNow && elapsed > 0 && (elapsed <= 0.25 || game._nativeSlowFrames?.count >= 4) &&
         game.match?.state === 'playing' && !game.match.attract && !game.match.paused && !env.document?.hidden);
       const frameStart = (probe || trackWork) && perfNow ? perfNow() : 0;
       // Render-first: queued simulation-debt ticks must run after the pending
@@ -351,24 +350,27 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       // callback's classic presentation replaces) and then stays classic.
       const debt = hadPendingPresent && debtBlocksRenderFirst;
       probe?.beginPreFrame?.();
-      let simulation;
       try {
         if (debt && !terminalRecoveryRequired(game)) withSeparatedPresentationRandomInvoke(game._iwDrainPending, game, false);
-        simulation = r.simulation.beforeFrame(dt, elapsed, time);
-      } finally { probe?.endPreFrame?.(); }
-      // A debt limit can close this session and synchronously replace Match.
-      if (!ownsPlatformRuntime(game, r)) { probe?.abortPreFrame?.(); return; }
-      game._platformSimulationOptions = simulation;
-      // Render-first (render-first-adapter.mjs): in split mode _frame first
-      // presents the step the previous callback simulated and flushes it to
-      // the GPU, then simulates the next step while the GPU draws.
-      // Debt still queued after this frame drains from timers before the next
-      // callback, so this callback must not leave a presentation pending.
-      game._iwSplitCall = !debtBlocksRenderFirst && !r.simulation.pending && !simulation.presentationOnly &&
-        typeof game.renderFirstMode === 'function' &&
-        !!game.renderFirstMode(frameDt, cap > 0 ? cap : 60);
-      try { game._frame(frameDt); }
-      finally { game._iwSplitCall = false; game._platformSimulationOptions = null; r.simulation.afterFrame(); }
+        const simulation = r.simulation.beforeFrame(dt, elapsed, time);
+        probe?.endPreFrame?.();
+        // A debt limit can close this session and synchronously replace Match.
+        if (!ownsPlatformRuntime(game, r)) { probe?.abortPreFrame?.(); return; }
+        game._platformSimulationOptions = simulation;
+        // Render-first (render-first-adapter.mjs): in split mode _frame first
+        // presents the step the previous callback simulated and flushes it to
+        // the GPU, then simulates the next step while the GPU draws.
+        // Debt still queued after this frame drains from timers before the next
+        // callback, so this callback must not leave a presentation pending.
+        game._iwSplitCall = !debtBlocksRenderFirst && !r.simulation.pending && !simulation.presentationOnly &&
+          typeof game.renderFirstMode === 'function' &&
+          !!game.renderFirstMode(frameDt, cap > 0 ? cap : 60);
+        try { game._frame(frameDt); }
+        finally { game._iwSplitCall = false; game._platformSimulationOptions = null; r.simulation.afterFrame(); }
+      } catch (error) {
+        probe?.abortPreFrame?.();
+        throw error;
+      }
       const frameEnd = (probe || trackWork) && perfNow ? perfNow() : 0;
       if (trackWork) {
         game._iwWorkAcc = (game._iwWorkAcc || 0) + Math.max(0, frameEnd - frameStart) / 1000;
@@ -376,6 +378,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       }
       if (probe) probe.record(frameStart, frameEnd - frameStart, {
         frameRateHz: cap || 60,
+        rafGapSeconds: elapsed,
         refreshHz: 0, // The platform's capped RAF cannot measure raw panel refresh.
         scale: game.R?.dynScale || 1,
         phase: game.match?.range || game.match?.opts?.range ? 'practice' :

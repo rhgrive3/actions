@@ -125,9 +125,13 @@ export function installMusicPlatform(MusicEngine, env = globalThis) {
   }
   function rearm(m,r,trusted=false){
     bindContext(m,r);
-    const current=m.current,media=current?.element;
+    const current=m.current,media=current?.element,ctx=m.ctx;
+    // A retiring recording can leave an unresolved play() while fading out.
+    // It must not keep a different player or context from recovering.
+    const pending=r.mediaPending;
+    if(pending&&(pending.player!==current||pending.context!==ctx))r.mediaPending=null;
     if(trusted)r.mediaBlocked=false;
-    const ctxState=m.ctx?.state;
+    const ctxState=ctx?.state;
     const ctxReady=ctxState==='running'||(trusted&&!!m.ctx&&ctxState!=='closed');
     if(r.mediaBlocked||r.mediaPending||!lifecycle.active||m.offline||!ctxReady||
        m._desiredTrack!==current?.id||!media||current.disposed||current.failed||current.stopAt!==Infinity||
@@ -135,15 +139,16 @@ export function installMusicPlatform(MusicEngine, env = globalThis) {
     if(trusted&&ctxState!=='running'&&typeof m.ctx.resume==='function'){
       try { Promise.resolve(m.ctx.resume()).catch(()=>{}); } catch {}
     }
+    const attempt={player:current,context:ctx};
+    const clear=()=>{if(r.mediaPending===attempt)r.mediaPending=null;};
     const failed=error=>{
-      if(m._platformMusic!==r||m.current!==current||current.disposed)return;
+      if(m._platformMusic!==r||r.mediaPending!==attempt||m.current!==current||m.ctx!==ctx||current.disposed)return;
       if(error?.name==='NotAllowedError')r.mediaBlocked=true;
       else current._fail?.(error);
     };
-    try {
-      const pending=Promise.resolve(media.play());r.mediaPending=pending;
-      pending.catch(failed).finally(()=>{if(r.mediaPending===pending)r.mediaPending=null;});
-    } catch(error) {failed(error);}
+    r.mediaPending=attempt;
+    try { Promise.resolve(media.play()).catch(failed).finally(clear); }
+    catch(error) {try {failed(error);} finally {clear();}}
   }
   function ensure(m) {
     if (m._platformMusic) return m._platformMusic;
