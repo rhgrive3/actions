@@ -1,15 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './source-fixture.mjs';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+import { convertSource } from '../../native-stages/runtime/source-convert.mjs';
 
 const f = await fixture({
   fullRuntime: true,
   productionComposition: true,
+  adaptRuntime: adaptBuildSource,
   extraExports: `
     export { MAP_LAYOUTS } from './inkwave-public/src/world/maps.js';
     export { map3ArtColliders } from './inkwave-public/src/world/stages/map3-art.js';
     export { LAYOUT as BLOCKOUT_SCORCH } from './patches/splatoon3/stage/scorch-layout.mjs';
     export { createRankedStage, RankedWorld } from './patches/splatoon3/runtime/ranked/world.mjs';
+    export { NativeLevel, NativePhysics } from './patches/native-stages/runtime/engine.mjs';
+    export { Match } from './inkwave-public/src/game/match.js';
+    export { installRanked } from './patches/splatoon3/runtime/ranked/install.mjs';
+    export { RankedEngine } from './patches/splatoon3/runtime/ranked/engine.mjs';
+    export { ZonesRule } from './patches/splatoon3/runtime/ranked/zones.mjs';
   `,
 });
 
@@ -517,4 +525,240 @@ test('tower outer grate lets squids and skipGrates shots pass through while carr
   }
   paint.dispose?.();
   f.G.paint = null;
+});
+
+test('native zone capture excludes duplicate judge cells without changing grid ownership or the floor band',()=>{
+  const {Vector3}=f.THREE;
+  const face=(grid,y=0)=>({turf:true,grid,nu:2,nv:2,cu:.5,cv:.5,
+    origin:new Vector3(0,y,0),n:new Vector3(0,1,0),u:new Vector3(1,0,0),v:new Vector3(0,0,1)});
+  const stage={zones:[{center:[.5,0,.5],size:[1,1],heightTolerance:.3}]};
+  const grid=new Uint8Array([1,1,1,2, 2,2,2,2, 2,2,2,2]);
+  const paint={grid,paintFaces:[face(0),face(4),face(8,3)],version:1,
+    dead:new Uint8Array([0,0,0,1, 0,0,0,0, 0,0,0,0])};
+  const world=Object.assign(Object.create(f.RankedWorld.prototype),{THREE:f.THREE,stage,paint});
+  world._buildZoneIndex();
+  assert.deepEqual([...world.zoneCoverage()[0]],[3/7,4/7],'ordinary map without judge mask is unchanged');
+  paint.turfIgnore=new Uint8Array([0,0,0,0, 1,1,1,1, 0,0,0,0]);
+  const old=grid.slice();
+  world._buildZoneIndex();
+  assert.deepEqual([...world.zoneCoverage()[0]],[1,0]);
+  const rule=new f.ZonesRule({winner:null},stage);
+  rule.update(0,{zoneCoverage:world.zoneCoverage()});
+  assert.equal(rule.state.zones[0].team,0);
+  assert.deepEqual(grid,old,'ignored cells retain their paint ownership');
+});
+
+test('tower atlas fallback returns the first largest square with exact chart clipping', () => {
+  const find = (size, rectangles) => {
+    const result = f.RankedWorld.prototype._findFreePaintSquare(size, rectangles.map(atlas => ({ atlas })));
+    return result && { ...result };
+  };
+  assert.deepEqual(find(7, [{ x: 2, y: 0, w: 3, h: 7 }]), { x: 0, y: 0, size: 2 }, 'ties prefer first row, then leftmost column');
+  assert.deepEqual(find(5, [{ x: 0, y: 0, w: 5, h: 5 }]), null);
+  assert.deepEqual(find(5, []), { x: 0, y: 0, size: 5 });
+  const brute = (n, rectangles) => {
+    for (let side = n; side > 0; side--) {
+      for (let y = 0; y + side <= n; y++) {
+        for (let x = 0; x + side <= n; x++) {
+          if (!rectangles.some(r => x < Math.ceil(r.x + r.w) && y < Math.ceil(r.y + r.h)
+            && x + side > Math.floor(r.x) && y + side > Math.floor(r.y))) return { x, y, size: side };
+        }
+      }
+    }
+    return null;
+  };
+  for (let bits = 0; bits < 512; bits++) {
+    const rectangles = [];
+    for (let p = 0; p < 9; p++) {
+      if (bits & (1 << p)) rectangles.push({ x: p % 3, y: p / 3 | 0, w: 1, h: 1 });
+    }
+    assert.deepEqual(find(3, rectangles), brute(3, rectangles), `3x3 chart mask ${bits}`);
+  }
+  let seed = 42;
+  const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  for (let i = 0; i < 400; i++) {
+    const n = 4 + Math.floor(next() * 15);
+    const rectangles = Array.from({ length: Math.floor(next() * 24) }, () => ({
+      x: -0.75 + next() * n, y: -0.75 + next() * n,
+      w: 1 + next() * n / 2, h: 1 + next() * n / 2,
+    }));
+    assert.deepEqual(find(n, rectangles), brute(n, rectangles), `overlapping rectangles seed case ${i}`);
+  }
+});
+
+function makeNativeDuplicateZone() {
+  const { G, THREE } = f, rows = [], floors = [
+    ['Fld_Base', 0], ['Fld_Duplicate', .001], ['Fld_UpperFloor', 1.5],
+  ];
+  for (const [n, [name, y]] of floors.entries()) {
+    const a = 4 * n + 1, b = a + 1, c = a + 2, d = a + 3;
+    rows.push(`o ${name}`, 'usemtl Concrete00',
+      `v -2 ${y} -2`, `v -2 ${y} 2`, `v 2 ${y} -2`, `v 2 ${y} 2`,
+      'vn 0 1 0', 'vn 0 1 0', 'vn 0 1 0', 'vn 0 1 0', `f ${a}//${a} ${b}//${b} ${c}//${c}`,
+      `f ${c}//${c} ${b}//${b} ${d}//${d}`);
+  }
+  const data = convertSource({ id: 'zone-duplicate-test', internal: 'Vss_Test',
+    bounds: { minX: -4, maxX: 4, minZ: -4, maxZ: 4 },
+    spawnPads: [[-1, .08, -1], [1, .08, 1]], spawnBarrier: 0 },
+  rows.join('\n'), 'newmtl Concrete00\nKd 1 1 1\n', {});
+  const level = new f.NativeLevel(data), physics = new f.NativePhysics(level);
+  Object.assign(G, { level, physics, scene: new THREE.Scene(), time: 0, netm: null, actors: [] });
+  const paint = G.paint = new f.PaintSystem(paintRenderer(THREE), level, { atlasSize: 512, cell: .25 });
+  const stage = { zones: [{ center: [0, .06, 0], size: [4, 4], heightTolerance: .4 }] };  return { level, physics, paint, stage };
+}
+
+test('ordinary native zone capture paints the duplicate floor selected by groundProbe without counting it', () => {
+  const { G, THREE } = f;
+  const { level, physics, paint, stage } = makeNativeDuplicateZone();
+  const facesOf = name => paint.paintFaces.filter(face => level.manifest.objects[face.object]?.name === name);
+  const duplicate = facesOf('Fld_Duplicate'), upper = facesOf('Fld_UpperFloor');
+  assert.ok(duplicate.length && upper.length, 'converted source supplies both separate floor charts');
+  const excluded = duplicate.flatMap(face => Array.from({ length: face.nu * face.nv }, (_, i) => face.grid + i))
+    .filter(i => paint.turfIgnore[i] && !paint.dead[i]);
+  assert.ok(excluded.length > 100, 'native judge really excludes the duplicate, not the physical floor');
+  const deadCell = excluded[0];
+  paint.dead[deadCell] = 1;
+  f.context.structuredClone = structuredClone;
+  f.installRanked({ ...f.installedRuntime, G, structuredClone });
+  const events = [];
+  const match = G.match = Object.assign(Object.create(f.Match.prototype), {
+    mode: 'zones', state: 'playing', actors: [], rankedBarrierHits: [], rankedGains: [0, 0],
+    rankedEffects: { event(event) { events.push(event.kind); }, update() {} },
+    ranked: new f.RankedEngine('zones', stage),
+  });
+  const world = match.rankedWorld = new f.RankedWorld({ G, THREE, Hit: f.Hit }, match, stage);
+  const surface = f.make(), update = () => match.advanceRanked(1 / 60);
+  const cells = world._zoneCells[0];
+  assert.ok(cells.length > 100 && cells.every(e => !duplicate.includes(e.face) && !upper.includes(e.face) && !paint.dead[e.cell]));
+  const points = [];
+  for (let x = -1.25; x <= 1.25; x += .5) for (let z = -1.25; z <= 1.25; z += .5) points.push([x, z]);
+  const sample = ([x, z]) => {
+    surface.pos.set(x, .08, z);
+    surface._probeGround();
+    assert.ok(duplicate.some(face => face.id === surface.ground.face), 'native contact selects the upper duplicate');
+    return paint.sample(surface.ground.face, surface.ground.u, surface.ground.v);
+  };
+  try {
+    const filled = Math.floor(cells.length * .85);
+    for (let n = 0; n < filled; n++) paint.grid[cells[n].cell] = 1;
+    const before = world.zoneCoverage()[0];
+    assert.ok(Math.abs(before[0] - filled / cells.length) < 1e-8 && before[1] === 0, 'duplicate is absent from the denominator');
+    assert.ok(points.map(sample).every(owner => owner === 0), 'the selected duplicate starts dry');
+    update();
+    assert.equal(match.ranked.rule.state.zones[0].team, 0);
+    assert.equal(events.filter(kind => kind === 'zone-capture').length, 1);
+    const owners = points.map(sample);
+    assert.deepEqual(owners, points.map(() => 1), 'capturing repaints every tested actual support point');
+    assert.equal(surface.groundTeam, 1, 'the actor now recognizes the support as swimmable own ink');
+    assert.deepEqual([...world.zoneCoverage()[0]], [1, 0]);
+    assert.equal(paint.grid[deadCell], 0, 'dead duplicate cell remains unpainted');
+    assert.ok(upper.every(face => paint.grid.slice(face.grid, face.grid + face.nu * face.nv).every(v => v === 0)), 'floor outside the height band remains unpainted');
+
+    // A normal opponent splat can still change the duplicate without counting
+    // toward neutralization. The next genuine takeover recolors both charts.
+    const hitPos = new THREE.Vector3();
+    surface.pos.set(.25, .08, .25); surface._probeGround();
+    hitPos.set(.25, surface.ground.y + .06, .25);
+    paint.splat(hitPos, .35, 1, { face: surface.ground.face, kind: 'blast', seed: .5, instant: true });
+    assert.equal(sample([.25, .25]), 2, 'ordinary enemy paint still applies to the duplicate');
+    assert.deepEqual([...world.zoneCoverage()[0]], [1, 0], 'duplicate enemy paint is not counted');
+    update();
+    assert.equal(match.ranked.rule.state.zones[0].team, 0);
+    for (const e of cells) paint.grid[e.cell] = 2;
+    paint.version++;
+    update(); update();
+    assert.equal(match.ranked.rule.state.zones[0].team, 1);
+    assert.equal(events.filter(kind => kind === 'zone-capture').length, 2);
+    assert.ok(points.map(sample).every(owner => owner === 2), 'recapture colors the support for the other team');
+    assert.equal(surface.groundTeam, 2);
+    assert.deepEqual([...world.zoneCoverage()[0]], [0, 1]);
+    assert.equal(paint.grid[deadCell], 0);
+
+    const retained = paint.grid.slice();
+    for (let n = 0; n < Math.ceil(cells.length / 2); n++) paint.grid[cells[n].cell] = 1;
+    paint.version++; update();
+    assert.equal(match.ranked.rule.state.zones[0].team, -1);
+    for (const e of cells) paint.grid[e.cell] = 2;
+    paint.version++; update();
+    assert.equal(match.ranked.rule.state.zones[0].team, 1);
+    assert.equal(events.filter(kind => kind === 'zone-capture').length, 3);
+    assert.deepEqual(paint.grid, retained, 'recapturing for the same team leaves identical ownership');
+
+    stage.zones = [{ center: [20, .06, 20], size: [1, 1], heightTolerance: .4 }];
+    world._buildZoneIndex();
+    world.captureZone(0, 0);
+    assert.deepEqual(paint.grid, retained, 'a rebuilt empty zone cannot use the previous capture targets');
+    assert.deepEqual([...world.zoneCoverage()[0]], [0, 0]);
+  } finally {
+    world.dispose(); paint.dispose();
+  }
+});
+
+test('online native zone capture replays legitimate duplicate support paint for the guest', () => {
+  const { G, THREE } = f;
+  f.context.structuredClone = structuredClone;
+  f.installRanked({ ...f.installedRuntime, G, structuredClone });
+  const roster = [['host', 'Host'], ['guest', 'Guest'], ['member', 'Member']];
+  function makePeer(id) {
+    const { level, physics, paint, stage } = makeNativeDuplicateZone();
+    const side = Object.assign(Object.create(f.Match.prototype), {
+      mode: 'zones', state: 'playing', follower: id !== 'host', actors: [],
+      rankedBarrierHits: [], rankedGains: [0, 0],
+      rankedEffects: { event() {}, update() {} },
+      ranked: new f.RankedEngine('zones', stage),
+    });
+    const net = new f.NetMatch({
+      myId: id, hostId: 'host', isHost: id === 'host', _members: new Map(roster),
+      tr: { sendTo() {}, broadcast() {} },
+    }, { id: 'native-zone-duplicate-online', map: level.layout.id, difficulty: 'normal' });
+    function activate() { Object.assign(G, { level, physics, paint, match: side, netm: net, time: 0 }); }
+    activate();
+    net.match = side;
+    side.rankedWorld = new f.RankedWorld({ G, THREE, Hit: f.Hit }, side, stage);
+    const score = side.rankedWorld._zoneCells[0], filled = Math.floor(score.length * .85);
+    for (let i = 0; i < filled; i++) paint.grid[score[i].cell] = 1;
+    const duplicateCells = new Set();
+    for (const face of paint.paintFaces) if (level.manifest.objects[face.object]?.name === 'Fld_Duplicate') {
+      for (let i = face.grid; i < face.grid + face.nu * face.nv; i++)
+        if (paint.turfIgnore[i] && !paint.dead[i]) duplicateCells.add(i);
+    }
+    return { side, paint, net, activate, duplicateCells };
+  }
+  const host = makePeer('host'), guest = makePeer('guest');
+  const receive = (from, row) => {
+    const event = JSON.parse(JSON.stringify(row));
+    event._netTick = event.at(-2); event._netSeq = event.at(-1);
+    guest.net._peer(from); guest.net._play(from, event);
+  };
+  const packets = [], record = host.net._rec;
+  host.net._rec = function (event) {
+    const row = record.call(this, event);
+    // Observe the real row before the production outbound queue hands it to transport.
+    if (row?.[1] === 's') packets.push(row);
+    return row;
+  };
+  try {
+    host.activate(); host.side.advanceRanked(1 / 60);
+    assert.equal(host.side.ranked.rule.state.zones[0].team, 0);
+    const duplicatePacket = packets.find(row => host.duplicateCells.has(row[14]?.[4]?.[4]));
+    assert.ok(duplicatePacket, 'real host capture records supplemental duplicate stamps');
+
+    guest.activate();
+    const dry = guest.paint.grid.slice(), clock = guest.net._paintClockState.clock;
+    receive('member', duplicatePacket);
+    assert.deepEqual(guest.paint.grid, dry, 'non-host member does not apply a host-owned stamp');
+    assert.equal(guest.net._paintClockState.clock, clock, 'non-host does not reserve a paint timestamp');
+    for (const row of packets) receive('host', row);
+    const actor = f.make();
+    for (let x = -1.25; x <= 1.25; x += .5) for (let z = -1.25; z <= 1.25; z += .5) {
+      actor.pos.set(x, .08, z); actor._probeGround();
+      assert.ok(actor.ground.hit);
+      assert.equal(actor.groundTeam, 1, 'guest uses the duplicate support as own ink after host capture');
+    }
+    assert.deepEqual(guest.paint.grid, host.paint.grid, 'host and guest retain byte-identical paint grids');
+    assert.deepEqual([...guest.side.rankedWorld.zoneCoverage()[0]], [1, 0], 'scoring still excludes duplicate cells');
+  } finally {
+    host.side.rankedWorld.dispose(); guest.side.rankedWorld.dispose();
+    host.paint.dispose(); guest.paint.dispose();
+  }
 });

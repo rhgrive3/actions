@@ -130,6 +130,42 @@ function adaptRollerBandParity(rel, code) {
   return replaceOnce(code, old, next, 'Roller rotated GPU core stays in CPU scan bounds');
 }
 
+// Preserve the source adapter's fail-closed check and label its boundary when
+// paint rewrites drift. Leave all other modules' errors untouched.
+function applyPaintStage(adapter, rel, code, ...args) {
+  if (rel !== 'src/world/paint.js') return adapter(rel, code, ...args);
+  try {
+    return adapter(rel, code, ...args);
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(`Paint composition at ${adapter.name}: ${reason}`, { cause });
+  }
+}
+
+// Earlier adaptQualitySource -> adaptPaintHotpath owns prepared _cpuSplat
+// writes, personal credit and team counts. Extend that owner, not its old
+// upstream text from a downstream pass. The sequence here owns the later
+// growth, region query/render, and native-contact connections in existing order.
+// Historical projections and intervening non-paint calls keep their position.
+function composeWorldAndPaintSequence(rel, code) {
+  code = adaptRemainingWorld20261026(rel, code);
+  code = applyPaintStage(adaptRemainingPaint20261026, rel, code);
+  code = adaptHistoricalSourceMotion20261026(rel, code);
+  code = adaptHistoricalCharacter20261026(rel, code);
+  code = adaptRemainingVisualQueue20261027(rel, code);
+  code = adaptQueueAudioBuild20261027(rel, code);
+  code = applyPaintStage(adaptCombatWorldQueue20261027, rel, code);
+  code = adaptQueueNetwork20261027(rel, code, replaceOnce);
+  code = applyPaintStage(adaptCombatGpuCpuPerfect, rel, code, replaceOnce);
+  code = adaptRenderTransfers(rel, code, replaceOnce);
+  code = adaptQueueUiInput20261029(rel, code);
+  code = applyPaintStage(adaptWorldNative20261029, rel, code);
+  code = adaptQueueCombatNetwork20261029(rel, code);
+  code = adaptQueueAudio20261029(rel, code);
+  code = applyPaintStage(adaptPaintRenderRegions, rel, code, replaceOnce);
+  return adaptLockOptionRecovery(rel, code);
+}
+
 // Keep the tested source path identical to the production build's adapters.
 export function adaptBuildSource(rel, code, options = {}) {
   // The sealed text-only character test projects the pre-Bob/Knot raw shape.
@@ -189,21 +225,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   code = adaptRemainingGameplay20261026(rel, code);
   code = adaptRemainingInkFlight20261026(rel, code);
   code = adaptQueueRemainingUiNetwork20261026(rel, code);
-  code = adaptRemainingWorld20261026(rel, code);
-  code = adaptRemainingPaint20261026(rel, code);
-  code = adaptHistoricalSourceMotion20261026(rel, code);
-  code = adaptHistoricalCharacter20261026(rel, code);
-  code = adaptRemainingVisualQueue20261027(rel, code);
-  code = adaptQueueAudioBuild20261027(rel, code);
-  code = adaptCombatWorldQueue20261027(rel, code);
-  code = adaptQueueNetwork20261027(rel, code, replaceOnce);
-  code = adaptCombatGpuCpuPerfect(rel, code, replaceOnce);
-  code = adaptRenderTransfers(rel, code, replaceOnce);
-  code = adaptQueueUiInput20261029(rel, code);
-  code = adaptWorldNative20261029(rel, code);
-  code = adaptQueueCombatNetwork20261029(rel, code);
-  code = adaptQueueAudio20261029(rel, code);
-  code = adaptLockOptionRecovery(rel, adaptPaintRenderRegions(rel, code, replaceOnce));
+  code = composeWorldAndPaintSequence(rel, code);
   code = adaptQueueUiContinuation20261029(rel, code);
   code = adaptQueueVisualContinuation20261029(rel, code);
   code = adaptLateRoot20261029(rel, code);
@@ -266,14 +288,14 @@ export function adaptBuildSource(rel, code, options = {}) {
   code = adaptBombBlastForecast(rel, code, replaceOnce);
   // Every per-frame window.innerWidth/innerHeight read answers from one cached pair.
   code = adaptViewportCache(rel, code);
-  if (options.reviewedHotpaths20261107 !== false) code = adaptReviewedHotpaths20261107(rel, code, replaceOnce);
-  if (options.auditFixes20261122 !== false) code = adaptAuditFixes20261122(rel, code, replaceOnce);
+  if (options.reviewedHotpaths20261107 !== false) code = applyPaintStage(adaptReviewedHotpaths20261107, rel, code, replaceOnce);
+  if (options.auditFixes20261122 !== false) code = applyPaintStage(adaptAuditFixes20261122, rel, code, replaceOnce);
   if (options.nonWasmWaste !== false) code = adaptNonWasmWaste(rel, code, replaceOnce);
   if (options.touchMenuContextStability !== false) code = adaptTouchMenuContextStability(rel, code, replaceOnce);
   if (options.tabletTouchResponsiveness !== false) code = adaptTabletTouchResponsiveness(rel, code, replaceOnce);
   if (options.brushRapidFireUi !== false) code = adaptBrushRapidFireUi(rel, code, replaceOnce);
   if (options.mapOpenStability !== false) code = adaptMapOpenStability(rel, code, replaceOnce);
-  if (options.inkCorePerf !== false) code = adaptInkCorePerf(rel, code, replaceOnce);
+  if (options.inkCorePerf !== false) code = applyPaintStage(adaptInkCorePerf, rel, code, replaceOnce);
   if (options.cargoOfflineUnlock !== false) code = adaptCargoOfflineUnlock(rel, code, replaceOnce);
   code = adaptBobTempleRim(rel, code, replaceOnce);
   if (!frozenShape) {

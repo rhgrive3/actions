@@ -31,7 +31,7 @@ function fbits(x) {
 }
 
 // Exact mirror of nativeNormalConeSteps() in patches/native-stages/runtime/native-render.mjs
-function computeNormalCones(vb, ib) {
+export function computeNormalCones(vb, ib) {
   const count = vb.length / 8;
   const bounds = new Float32Array(count);
   const seen = new Uint8Array(count);

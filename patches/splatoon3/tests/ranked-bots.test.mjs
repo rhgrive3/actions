@@ -1,3 +1,4 @@
+import { consumeAstarBudget, remainingAstarBudget } from '../runtime/ranked/nav-reachability.mjs';
 import { adaptIntegratedBotSource } from '../bot-integration-2099-adapter.mjs';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -1379,4 +1380,34 @@ test('A donor in danger after braking cancels the rendezvous before the throw', 
     assert.equal(run.waits,12);
     assert.deepEqual(run.events,[]);
   }
+});
+
+// Cargo's opening replay regressed when the third Bot on a team deferred a
+// valid, already-known firing position behind the shared A* quota. Keep the
+// main Rainmaker decision AND its shield clearance even when that quota is full.
+test('Rainmaker selects and moves toward a legal firing spot in the first frame despite a spent shared quota', () => {
+  const nodes = [0, 2.5, 4].map((x, id) => ({ id, x, y: 0, z: 0, nb: [] }));
+  const calls = [];
+  const nav = { nodes, validIds: nodes.map(n => n.id), nearest: () => 0,
+    path(start, end, team) { calls.push([start, end, team]); return [start, end]; } };
+  const { actor, brain, engine, match, G } = setup('rainmaker', 'barrier', [0, 0, 0],
+    { weapon: { kind: 'shooter', range: 24 }, pos: new Vec3(-6, 0, 0), vel: new Vec3() }, nav, { time: 0 });
+  // FakeBot's default steering is zero. Expose its recorded routed direction
+  // so this test can also check that the real ranked wrapper forwards it.
+  brain._steer = () => {
+    const target = brain.pathCalls.at(-1)?.target;
+    if (!target) return new Vec3();
+    const move = new Vec3(target.x - actor.pos.x, 0, target.z - actor.pos.z);
+    return move.multiplyScalar(1 / (move.length() || 1));
+  };
+  engine.rule.state = { pos: [0, 0, 0], barrier: { active: true, team: 0, health: 1000, balance: 1000, max: 1000 } };
+  match.opts = { navTacticsAblation: { routes: false } };
+  assert.ok(consumeAstarBudget(G, 2, 0));
+  assert.equal(remainingAstarBudget(G), 2, 'the team owns no slots even with spare global slots');
+  brain.update(1 / 60);
+  assert.deepEqual(calls, [[0, 2, 0]], 'skip the 2.5m point inside the grown shield clearance');
+  assert.deepEqual(brain._rankedBarrierApproach, { x: 4, y: 0, z: 0, node: 2 });
+  assert.deepEqual(brain.pathCalls[0].target, { x: 4, y: 0, z: 0 });
+  assert.ok(actor.intent.move.x > 0, 'the first-frame objective movement is not deferred');
+  assert.equal(remainingAstarBudget(G), 2, 'this established Rainmaker path does not borrow the shared route budget');
 });

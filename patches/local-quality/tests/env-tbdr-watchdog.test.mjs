@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+import { reflectionDue } from '../resource-budget.mjs';
 
 const rawEnv = fs.readFileSync(
   new URL('../../../inkwave-public/src/world/environment.js', import.meta.url),
@@ -230,4 +231,56 @@ test('_bakeClouds flushes GL context after each strip on touch mobile and skips 
   const failEvents = runBake(makeBakeWithG({ mobile: { touch: true } }), { failStrip: 4 });
   assert.equal(failEvents.filter((e) => e === 'render').length, 4);
   assert.equal(failEvents.filter((e) => e === 'flush').length, 4);
+});
+
+test('standard marina traverses the scene only on due draws and preserves reflection state', () => {
+  const G = { settings: {}, level: null, game: null, actors: [] };
+  const policy = { reflectionScale: 0, reflectionInterval: 4, reflectionActors: true };
+  const methods = ['prepareReflection', '_iwSeaOutsideView', '_renderReflection']
+    .map(name => extractMethod(composedEnv, name)).join('\n');
+  const Env = new Function('THREE','G','WATER_Y','_rv','_rv2','_rPlane','_rv4','_rCol','effectiveQuality','reflectionDue',
+    'return class {\n' + methods + '\n};')(THREE,G,-1.6,
+    Array.from({ length: 4 }, () => new THREE.Vector3()),new THREE.Vector2(),
+    new THREE.Plane(),[new THREE.Vector4(),new THREE.Vector4()],new THREE.Color(),() => policy,reflectionDue);
+  const scene = new THREE.Scene(), root = new THREE.Group(), sea = new THREE.Mesh(), prop = new THREE.Group();
+  scene.add(root, prop); root.add(sea); sea.position.y = -1.6;
+  const env = new Env();
+  Object.assign(env, { _marina: true, reflections: true, sea, U: {
+    uReflOn: { value: 0 }, uReflTex: { value: null }, uReflMat: { value: new THREE.Matrix4() },
+  } });
+  let visits = 0, draws = 0, width = 800, target = null, alpha = .5;
+  const clear = new THREE.Color(0x123456), originalUpdate = prop.updateMatrixWorld;
+  prop.updateMatrixWorld = function (...args) { visits++; return originalUpdate.apply(this,args); };
+  const cam = new THREE.PerspectiveCamera(60,1,.1,500);
+  cam.position.set(0,4,10); cam.lookAt(0,-1.6,0);
+  const renderer = {
+    xr: { enabled: true }, shadowMap: { autoUpdate: true, needsUpdate: true },
+    getDrawingBufferSize(out) { return out.set(width,600); },
+    getRenderTarget() { return target; }, setRenderTarget(next) { target=next; },
+    getClearColor(out) { return out.copy(clear); }, getClearAlpha() { return alpha; },
+    setClearColor(color, a) { clear.set(color); alpha=a; }, clear() {},
+    render(s, reflectionCamera) {
+      draws++;
+      assert.equal(s,scene); assert.equal(sea.visible,false);
+      assert.ok(reflectionCamera.projectionMatrix.elements.every(Number.isFinite));
+      assert.equal(prop.matrixWorld.elements[13],prop.position.y,'due render sees refreshed props');
+    },
+  };
+  const frame = (id, want) => {
+    env._frameId=id; visits=draws=0; env.prepareReflection(renderer,scene,cam);
+    assert.deepEqual([visits,draws],want,'matrix traversal and draw counts at frame '+id);
+    assert.equal(target,null); assert.equal(sea.visible,true);
+    assert.equal(renderer.xr.enabled,true); assert.equal(renderer.shadowMap.autoUpdate,true); assert.equal(alpha,.5);
+  };
+  frame(1,[0,0]);
+  policy.reflectionScale=.4; frame(2,[1,1]);
+  const oldMat=env.U.uReflMat.value.clone(), oldTex=env.U.uReflTex.value;
+  prop.position.y=4; frame(3,[0,0]);
+  assert.deepEqual(env.U.uReflMat.value.elements,oldMat.elements);
+  assert.equal(env.U.uReflTex.value,oldTex);
+  width=1000; frame(4,[1,1]); assert.equal(env._reflRT.width,400);
+  cam.position.y=-2; frame(5,[0,0]); assert.equal(env.U.uReflOn.value,0);
+  cam.position.y=4; cam.rotation.x=Math.PI/2; frame(6,[0,0]);
+  scene.matrixAutoUpdate=false; frame(7,[1,0]);
+  env._reflRT.dispose();
 });
