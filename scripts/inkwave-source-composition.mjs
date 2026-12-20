@@ -33,6 +33,10 @@ import { adaptReviewedHotpaths20261107 } from '../patches/local-quality/reviewed
 import { adaptInkCorePerf } from '../patches/local-quality/ink-core-perf-adapter.mjs';
 import { adaptAuditFixes20261122 } from '../patches/local-quality/audit-fixes-20261122-adapter.mjs';
 import { adaptNonWasmWaste } from '../patches/local-quality/nonwasm-waste-adapter.mjs';
+import { adaptGpuWaste20261218 } from '../patches/local-quality/gpu-waste-20261218-adapter.mjs';
+import { adaptRenderFirst } from '../patches/local-quality/render-first-adapter.mjs';
+import { adaptEarlyFlush } from '../patches/local-quality/early-flush-adapter.mjs';
+import { adaptInkShadingLite } from '../patches/local-quality/ink-shading-lite-adapter.mjs';
 import { adaptTouchMenuContextStability } from '../patches/local-quality/touch-menu-context-stability-adapter.mjs';
 import { adaptTabletTouchResponsiveness } from '../patches/local-quality/tablet-touch-responsiveness-adapter.mjs';
 import { adaptBrushRapidFireUi } from '../patches/local-quality/brush-rapid-fire-ui-adapter.mjs';
@@ -296,6 +300,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.brushRapidFireUi !== false) code = adaptBrushRapidFireUi(rel, code, replaceOnce);
   if (options.mapOpenStability !== false) code = adaptMapOpenStability(rel, code, replaceOnce);
   if (options.inkCorePerf !== false) code = applyPaintStage(adaptInkCorePerf, rel, code, replaceOnce);
+  if (options.gpuWaste20261218 !== false) code = adaptGpuWaste20261218(rel, code, replaceOnce);
   if (options.cargoOfflineUnlock !== false) code = adaptCargoOfflineUnlock(rel, code, replaceOnce);
   code = adaptBobTempleRim(rel, code, replaceOnce);
   if (!frozenShape) {
@@ -304,6 +309,11 @@ export function adaptBuildSource(rel, code, options = {}) {
   }
   // Normal-difficulty Bot aim humanizing (owner report 2026-12-18), last: anchors are final text.
   code = adaptBotAimHumanize(rel, code, replaceOnce);
+  // Render-first frame pipelining: anchors are the final main.js text.
+  if (options.renderFirst !== false) code = adaptRenderFirst(rel, code, replaceOnce);
+  // Early GPU submission experiment (opt-in): anchors are the final main.js text.
+  if (options.earlyFlush !== false) code = adaptEarlyFlush(rel, code, replaceOnce);
+  if (options.inkShadingLite !== false) code = adaptInkShadingLite(rel, code, replaceOnce);
   return code;
 }
 

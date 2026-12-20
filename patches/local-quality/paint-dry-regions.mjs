@@ -24,7 +24,7 @@ function supportedDryTarget(paint) {
     m.blendSrcAlpha===THREE.ZeroFactor&&m.blendDstAlpha===THREE.OneFactor;
 }
 
-function allocate(paint) {
+function allocate(paint,fine) {
   const original=paint.dryMesh?.geometry;
   const p=original?.attributes?.position;
   const m=paint.dryMesh?.material;
@@ -35,10 +35,12 @@ function allocate(paint) {
   if(p.count!==4||p.itemSize!==3||originalIndices?.length!==6||!Number.isFinite(top)||top< -1||top>1||
      order.some((value,i)=>originalIndices[i]!==value))return null;
   for(let i=0;i<4;i++)if(p.getX(i)!==(i===1||i===2?1:-1)||p.getY(i)!==(i<2?-1:top)||p.getZ(i)!==0)return null;
-  const tracker=new PaintDryRegions(paint.size,top);
-  const positions=new Float32Array(MAX_RECTS*12);
-  const indices=new Uint16Array(MAX_RECTS*6);
-  for(let i=0;i<MAX_RECTS;i++){
+  // Fine-mode cover (see paint-dry-region-grid.mjs): exact, with less fill.
+  const tracker=new PaintDryRegions(paint.size,top,{fine});
+  const capacity=tracker.maxRects??MAX_RECTS;
+  const positions=new Float32Array(capacity*12);
+  const indices=new Uint16Array(capacity*6);
+  for(let i=0;i<capacity;i++){
     const v=i*4,k=i*6;indices[k]=v;indices[k+1]=v+1;indices[k+2]=v+2;
     indices[k+3]=v;indices[k+4]=v+2;indices[k+5]=v+3;
   }
@@ -76,13 +78,17 @@ function release(paint,retireOriginal=false){
   else if(retireOriginal&&paint.dryMesh?.geometry!==s.original)s.original.dispose();
   s.geometry.dispose();delete paint[KEY];
 }
-export function installPaintDryRegions(PaintSystem) {
+export function installPaintDryRegions(PaintSystem, env = globalThis) {
   const P=PaintSystem.prototype;
   if(Object.hasOwn(P,INSTALLED))return false;
+  // Keep production on the validated coarse tracker until the fine cover
+  // passes emitted RGBA8 parity. Resolve diagnostics once per installation.
+  const search=env.location?.search;
+  const fine=!!search&&new URLSearchParams(search).get('iwPaintDryFine')==='1';
   const init=P._initGPU,draw=P._drawQuads,clear=P.clear,dispose=P.dispose;
   if([init,draw,clear,dispose].some(fn=>typeof fn!=='function'))throw new TypeError('PaintSystem lifecycle required');
   P._initGPU=function(...args){
-    release(this);const result=init.apply(this,args);this[KEY]=allocate(this);return result;
+    release(this);const result=init.apply(this,args);this[KEY]=allocate(this,fine);return result;
   };
   P.clear=function(...args){
     const result=clear.apply(this,args);this[KEY]?.tracker.reset();return result;
@@ -117,7 +123,7 @@ export function installPaintDryRegions(PaintSystem) {
         this.rt.width!==s.tracker.size||this.rt.height!==s.tracker.size;
       const hadWet=s.tracker.live>0;
       release(this,targetChanged);
-      if(!targetChanged||!(s=allocate(this)))return draw.apply(this,args);
+      if(!targetChanged||!(s=allocate(this,fine)))return draw.apply(this,args);
       this[KEY]=s;
       if(hadWet){
         const t=s.tracker;
@@ -139,7 +145,9 @@ export function installPaintDryRegions(PaintSystem) {
       selectDryGeometry(this,s);
       const c=s.counters;c.dryPasses++;t.full?c.fullPasses++:c.sparsePasses++;
       c.baselinePixels+=t.size*t.size*(t.top+1)*.5;
-      if(t.full)c.coveredPixels+=t.size*t.size*(t.top+1)*.5;
+      // Cached per rebuild: the diagnostic counter costs nothing per pass.
+      if(typeof t.coveredPixels==='function')c.coveredPixels+=t.coveredPixels();
+      else if(t.full)c.coveredPixels+=t.size*t.size*(t.top+1)*.5;
       else for(let i=0;i<t.count;i++){const k=i*4;
         c.coveredPixels+=(t.rects[k+2]-t.rects[k])*t.tile*Math.max(0,Math.min((t.top+1)*.5*t.size,t.rects[k+3]*t.tile)-t.rects[k+1]*t.tile);}
     }
