@@ -7,7 +7,7 @@ import {parseSourceOBJ} from '../runtime/source-convert.mjs';
 
 const definition=JSON.parse(fs.readFileSync(path.join(NATIVE_ROOT,'definitions/mahi.json')));
 
-test('revised Mahi is source-identified but excluded from playable catalogs until placements exist',()=>{
+test('Mahi stays unavailable with only the disconnected KiTrix OBJ',()=>{
  const catalog=nativeStageCatalog(),blocked=catalog.unavailableStages.find(s=>s.id==='mahi');
  assert.deepEqual(blocked,definition);assert(!catalog.stages.some(s=>s.id==='mahi'));
  assert.equal(blocked.internal,'Vss_Hiagari04');assert.equal(blocked.availability,'placement-unavailable');
@@ -18,7 +18,7 @@ test('revised Mahi is source-identified but excluded from playable catalogs unti
  assert.deepEqual(blocked.sourceEvidence.sceneInfoPreloadResources,['Model/FldObj_Hiagari04.bfres','Model/Fld_Hiagari04.bfres']);
  assert.equal(blocked.version1130Verified,false);assert.equal(blocked.sourceEvidence.waterStateAvailable,false);
  assert.equal(blocked.bounds,undefined);assert.equal(blocked.spawnPads,undefined);
- const build=prepareNativeStageBuild(null);assert(!build.config.stages.some(s=>s.id==='mahi'));
+ const build=prepareNativeStageBuild(null,{},path.join(NATIVE_ROOT,'source-inventories'));assert(!build.config.stages.some(s=>s.id==='mahi'));
  assert.equal(build.config.unavailableStages.find(s=>s.id==='mahi').reason,definition.reason);
 });
 

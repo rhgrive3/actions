@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { nativeStageCatalog, placedNativeStage } from '../../../scripts/lib/inkwave-native-stages.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -129,7 +131,7 @@ test('isNativeNonCollidableDecor classifies foliage/decals and preserves structu
 
 });
 
-test('Native decor preserves structural terrain across all 23 pinned prebuilt stages', (ctx) => {
+test('Native decor preserves structural terrain across all 25 pinned prebuilt stages', (ctx) => {
   const hydratedRoot = process.env.INKWAVE_PREBUILT_STAGE_MANIFESTS;
   const prebuiltDir = path.resolve(hydratedRoot || 'native-prebuilt');
   if (!hydratedRoot && !fs.existsSync(prebuiltDir)) {
@@ -137,15 +139,27 @@ test('Native decor preserves structural terrain across all 23 pinned prebuilt st
   }
   const stages = fs.readdirSync(prebuiltDir)
     .filter(dir => fs.existsSync(path.join(prebuiltDir, dir, 'stage.json'))).sort();
-  assert.equal(stages.length, 23, 'expected exactly one manifest for each prebuilt stage');
+  assert.equal(stages.length, 25, 'expected exactly one manifest for each prebuilt stage');
   const rows = stages.map(dir => [dir, fs.readFileSync(path.join(prebuiltDir, dir, 'stage.json'), 'utf8')]);
   const pointerCount = rows.filter(([, content]) => content.startsWith('version https://git-lfs.github.com/spec/v1')).length;
   if (!hydratedRoot && pointerCount === rows.length) {
-    return ctx.skip('only Git LFS pointers checked out; asset-enabled CI requires all 23 manifests');
+    return ctx.skip('only Git LFS pointers checked out; asset-enabled CI requires all 25 manifests');
   }
   assert.equal(pointerCount, 0, 'missing verified stage manifest contents (Git LFS pointers are not JSON)');
+  const repairs = JSON.parse(fs.readFileSync(new URL('../tools/experimental/display-repairs.json', import.meta.url)));
+  const placed = nativeStageCatalog().unavailableStages.map(placedNativeStage).filter(Boolean);
   for (const [dir, content] of rows) {
     const stage = JSON.parse(content);
+    const pin = placed.find(s=>s.id===dir);
+    if (pin) {
+      assert.equal(createHash('sha256').update(content).digest('hex'), pin.stageSha256);
+      assert.deepEqual(stage.manifest.spawnPads, pin.spawnPads);
+      assert.equal(stage.extra.displayOptimization.method, 'v9-background-only');
+    }
+    const plan = repairs[dir];
+    if (plan) assert.deepEqual(stage.extra.displayRepair, {
+      baseStageSha256:plan.base, placedStageSha256:plan.source, faces:plan.faces.length,
+    });
     assert.equal(stage.manifest?.id, dir, 'manifest must identify the expected stage');
     assertSourceTerrainObjects(stage.manifest);
     const mats = stage.manifest.materials || {};

@@ -34,9 +34,11 @@ export async function fetchVerified(file, expected, signal) {
 export async function fetchVerifiedInto(file,expected,signal,target){
  throwIfAborted(signal);
  if(target.byteLength!==expected.bytes)throw Error('Prebuilt target size mismatch');
- const response=await fetch(prebuiltURL(file),{signal});
+ const compressed=nativeStageBuild?.prebuilt?.deflateArrays===true;
+ const response=await fetch(prebuiltURL(compressed ? file+'.deflate' : file),{signal});
  if(!response.ok)throw Error('Prebuilt asset '+response.status+': '+file);
- const reader=response.body?.getReader?.();
+ const stream=compressed ? response.body.pipeThrough(new DecompressionStream('deflate')) : response.body;
+ const reader=stream?.getReader?.();
  if(reader){let offset=0;try{while(true){
   if(signal?.aborted)throw new DOMException('Aborted','AbortError');
   const {done,value}=await reader.read();if(done)break;

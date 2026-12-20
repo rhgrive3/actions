@@ -37,6 +37,16 @@ export function admitPrebuiltStages(stages, root = PREBUILT_ROOT) {
     const record = JSON.parse(bytes);
     if (record.schema !== PREBUILT_SCHEMA || record.id !== s.id || record.sourceSha256 !== s.sourceSha256 ||
         record.stageIntegritySha256 !== s.integritySha256 || record.converter?.sha256 !== converter.sha256) { stale.push(s.id); continue; }
+    if (s.prebuiltOnly) {
+      const m = record.manifest;
+      if (sha256(bytes) !== s.stageSha256 || record.internal !== s.internal || record.sourceCommit !== s.sourceCommit ||
+          record.glbSha256 !== s.sourceSha256 || record.glbBytes !== s.sourceBytes || m?.sourceFormat !== 'caterrr-glb' ||
+          m.id !== s.id || m.sourceSha256 !== s.sourceSha256 || !m.prebuiltTexturePacks?.length ||
+          ['bounds','spawnPads','spawnBarrier','sourceNavigation'].some(k => JSON.stringify(m[k]) !== JSON.stringify(s[k]))) {
+        stale.push(s.id);
+        continue;
+      }
+    }
     // Every payload the runtime will verify must already match here.
     const packs = new Map((record.manifest.prebuiltTexturePacks || []).map(p => [p.file, p]));
     const payload = [...Object.values(record.arrays).flatMap(a => a.chunks.map(c => [path.join(root, s.id, c.file), c])),

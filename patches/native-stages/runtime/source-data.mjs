@@ -5,10 +5,12 @@ import {SOURCE_RECIPE,SOURCE_STAGES} from './source-catalog.mjs';
 const verifiedInventories=new Map();
 export async function loadBrowserSource(id,signal,options={}){
  if(signal?.aborted)throw new DOMException('Aborted','AbortError');
- // Prebuilt records are the same conversion; a failed fetch falls back to it.
+ // Placed GLBs have no matching OBJ. Preserve the original integrity or network error.
+ const prebuiltOnly=SOURCE_STAGES.find(stage=>stage.id===id)?.prebuiltOnly;
+ if(prebuiltOnly&&!nativeStageBuild?.prebuilt?.stages?.[id])throw Error('Missing placed prebuilt: '+id);
  if(nativeStageBuild?.prebuilt?.stages?.[id]){
   try{const {loadPrebuiltSource}=await import('./prebuilt-load.mjs');if(signal?.aborted)throw new DOMException('Aborted','AbortError');return await loadPrebuiltSource(id,signal,{displayOnly:options.displayOnly===true});}
-  catch(error){if(error?.name==='AbortError'||signal?.aborted)throw error;console.warn('[native] prebuilt stage unavailable, converting source: '+error.message);}
+  catch(error){if(prebuiltOnly||error?.name==='AbortError'||signal?.aborted)throw error;console.warn('[native] prebuilt stage unavailable, converting source: '+error.message);}
  }
  const data=await convertBrowserSource(id,signal,options);
  // A stale geometry record can still supply GPU-compressed colour textures.

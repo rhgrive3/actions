@@ -12,7 +12,7 @@ export const NATIVE_LAYOUTS = Object.fromEntries((nativeStageBuild?.stages || []
  single:[],half:[],decor:{},
 }]));
 export function nativeStageURL(id, file) {
- if (!nativeStageEnabled || !NATIVE_IDS.includes(id)) throw new RangeError('Native stage unavailable: '+id);
+ if (!nativeStageEnabled || !NATIVE_IDS.includes(id) || SOURCE_STAGES.find(s=>s.id===id)?.prebuiltOnly) throw new RangeError('Native stage unavailable: '+id);
  if(nativeStageBuild.mode==='browser-direct')return sourceURL(SOURCE_STAGES.find(s=>s.id===id),file);
  return new URL(nativeStageBuild.baseURL + id + '/' + file, document.baseURI).href;
 }

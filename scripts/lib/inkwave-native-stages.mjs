@@ -1,3 +1,4 @@
+import {deflateSync} from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -57,6 +58,22 @@ function checkedPreparedFiles(root,id,pinned,onFile){
  }
  return {raw,manifest};
 }
+// These definitions also describe why their old OBJ cannot be used. Never feed
+// a placed GLB to the OBJ worker or advertise it without its complete payload.
+export function placedNativeStage(definition) {
+ const {placedPrebuilt:pin,id,name,internal}=definition;
+ if(!pin)return null;
+ const {stageSha256,sourceSha256,sourceCommit,sourceBytes,integritySha256,bounds,spawnPads,spawnBarrier,sourceNavigation}=pin;
+ if(![stageSha256,sourceSha256,integritySha256].every(h=>/^[a-f0-9]{64}$/.test(h))||
+    !/^[a-f0-9]{40}$/.test(sourceCommit)||!Number.isSafeInteger(sourceBytes)||sourceBytes<=0||
+    !bounds||!Number.isFinite(spawnBarrier)||spawnBarrier<0||spawnPads?.length!==2||
+    !spawnPads.every(p=>p.length===3&&p.every(Number.isFinite)&&p[0]>=bounds.minX&&p[0]<=bounds.maxX&&p[2]>=bounds.minZ&&p[2]<=bounds.maxZ))
+  throw Error('Invalid placed native stage: '+id);
+ return {id,name,internal,prebuiltOnly:true,sourceFormat:'caterrr-glb',stageSha256,sourceSha256,sourceCommit,
+  sourceBytes,integritySha256,bounds,spawnPads,spawnBarrier,sourceNavigation,version1130Verified:false,
+  placementStatus:'Local static supports on the pinned placed GLB; retail routes and moving objects unverified'};
+}
+
 export function prepareNativeStageBuild(assetPath,sourceIdentity=nativeStageIdentity(),prebuiltRoot=PREBUILT_ROOT){
  const available=nativeStageCatalog(),runtimeSha256=hash(JSON.stringify(sourceIdentity));
  if(!assetPath){
@@ -64,8 +81,11 @@ export function prepareNativeStageBuild(assetPath,sourceIdentity=nativeStageIden
   const config={schema:1,mode:'browser-direct',runtimeSha256,unavailableStages:available.unavailableStages,stages};
   // Prebuilt records of the same conversion, served from this origin outside
   // the revision/PWA snapshot. Stale or missing stages convert in the browser.
-  const prebuilt=process.env.INKWAVE_NATIVE_PREBUILT==='0'?null:admitPrebuiltStages(stages,prebuiltRoot);
-  if(prebuilt?.missing.length)console.warn('native prebuilt: payload absent or unverified for '+prebuilt.missing.join(', ')+' (git lfs pull?) — browser conversion is used');
+  const placed=available.unavailableStages.map(placedNativeStage).filter(Boolean);
+  const prebuilt=process.env.INKWAVE_NATIVE_PREBUILT==='0'?null:admitPrebuiltStages([...stages,...placed],prebuiltRoot);
+  for(const stage of placed)if(prebuilt?.admitted[stage.id])stages.push(stage);
+  config.unavailableStages=available.unavailableStages.filter(s=>!prebuilt?.admitted[s.id]);
+  if(prebuilt?.missing.length)console.warn('native prebuilt: payload absent or unverified for '+prebuilt.missing.join(', ')+' (git lfs pull?) — OBJ stages fall back to browser conversion; GLB-only stages remain unavailable');
   if(prebuilt?.stale.length)console.warn('native prebuilt: stale records ignored for '+prebuilt.stale.join(', ')+' (re-run patches/native-stages/tools/prebuild-native.mjs)');
   if(prebuilt&&Object.keys(prebuilt.admitted).length)config.prebuilt={baseURL:'../../native-prebuilt/',converterSha256:prebuilt.converter.sha256,stages:prebuilt.admitted};
   // Stale geometry records can still supply GPU-compressed colour textures.
@@ -75,6 +95,12 @@ export function prepareNativeStageBuild(assetPath,sourceIdentity=nativeStageIden
    config.prebuilt||={baseURL:'../../native-prebuilt/',converterSha256:prebuilt.converter.sha256,stages:{}};
    config.prebuilt.textures=Object.fromEntries(Object.entries(textures.textures).map(([id,t])=>[id,{file:t.file,bytes:t.bytes,sha256:t.sha256}]));
    textureFiles=textures.textures;
+  }
+  if(process.env.INKWAVE_PAGES_NATIVE==='1'){
+   const repairs=JSON.parse(fs.readFileSync(new URL('../../patches/native-stages/tools/experimental/display-repairs.json',import.meta.url)));
+   for(const id of [...placed.map(s=>s.id),...Object.keys(repairs)])
+    if(!prebuilt?.admitted[id])throw Error('Required Pages stage missing or stale: '+id);
+   config.prebuilt.deflateArrays=true;
   }
   return {root:null,prebuiltRoot,config,textureFiles};
  }
@@ -103,7 +129,20 @@ export function copyPrebuiltNativeAssets(build,prepared){
  for(const id of Object.keys(stages)){
   const dir=path.join(prepared.prebuiltRoot,id),record=JSON.parse(fs.readFileSync(path.join(dir,'stage.json')));
   fs.mkdirSync(path.join(target,id),{recursive:true});
-  for(const file of ['stage.json',...Object.values(record.arrays).flatMap(a=>a.chunks.map(c=>c.file))]){fs.copyFileSync(path.join(dir,file),path.join(target,id,file));bytes+=fs.statSync(path.join(dir,file)).size;files++;}
+  // Only Pages has a 1 GiB whole-site limit. Preserve the original digests:
+  // the streaming reader checks uncompressed bytes before publishing an array.
+  for(const file of ['stage.json',...Object.values(record.arrays).flatMap(a=>a.chunks.map(c=>c.file))]){
+   const src=path.join(dir,file),dest=path.join(target,id,file);
+   if(prepared.config.prebuilt.deflateArrays && file!=='stage.json'){
+    const compressed=deflateSync(fs.readFileSync(src),{level:3});
+    fs.writeFileSync(dest+'.deflate',compressed);
+    bytes+=compressed.length;
+   }else{
+    fs.copyFileSync(src,dest);
+    bytes+=fs.statSync(src).size;
+   }
+   files++;
+  }
   for(const p of record.manifest.prebuiltTexturePacks||[])packs.add(p.file);
  }
  for(const file of packs){fs.mkdirSync(path.dirname(path.join(target,file)),{recursive:true});fs.copyFileSync(path.join(prepared.prebuiltRoot,file),path.join(target,file));bytes+=fs.statSync(path.join(target,file)).size;files++;}
