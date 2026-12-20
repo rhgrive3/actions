@@ -645,6 +645,10 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
           if (!late) { resume(model); return; }
           if (lateProfileWaits.get(this) !== late) return;
           if (!model || !hasLiveProfileRequest(job)) { clearLateProfileWait(this, late); return; }
+          // The deadline bounds loading. A hidden tab can defer the next
+          // portrait frame indefinitely after the model is already mounted.
+          clearTimeout(late.timer);
+          late.timer = null;
           late.ready = true;
           const duplicate = this._pq.find(x => x.key === job.key);
           if (duplicate) {

@@ -138,6 +138,9 @@ test('locker and menu portraits use the selected pack head and keep their separa
   assert.equal(draws.at(-1)[1], other.req, 'unrelated work did not wait for the slow model');
   characters[5].resolve({ mounted: true });
   await flush();
+  // Background tabs may run timers long before the next rendering frame.
+  if ([...timers.values()].some(item => item.delay === 6800)) tick(6800);
+  assert.equal(characters[5].disposed, 0, 'a mounted head survives the load deadline until drawing resumes');
   assert.deepEqual(showcase._pq, [healthy]);
   showcase._portraitStep();
   drain(); await flush();
@@ -164,11 +167,27 @@ test('locker and menu portraits use the selected pack head and keep their separa
   assert.equal(characters[8].disposed, 1, 'bound abandoned loads');
   assert.equal(showcase._pq.length, 0);
 
+  const stale = enqueue('017', true);
+  let visible = true;
+  stale.cbs[0].profilePortraitCurrent = () => visible;
+  tick(1200);
+  const loaded = characters.at(-1);
+  loaded.resolve({ mounted: true });
+  await flush();
+  assert.deepEqual(showcase._pq, [stale]);
+  visible = false;
+  showcase._portraitStep();
+  drain(); await flush();
+  assert.equal(loaded.disposed, 1, 'leaving the screen still retires a queued mounted head');
+  assert.equal(showcase._pcache.has('017'), false);
+  assert.equal(showcase._pq.length, 0);
+
   enqueue('016', true);
+  const pending = characters.at(-1);
   tick(1200);
   showcase.dispose();
-  characters[9].resolve({ mounted: true });
+  pending.resolve({ mounted: true });
   await flush(); drain();
-  assert.equal(characters[9].disposed, 1, 'disposing the showcase also retires late loads');
+  assert.equal(pending.disposed, 1, 'disposing the showcase also retires late loads');
   assert.equal(showcase._pq.length, 0);
 });
