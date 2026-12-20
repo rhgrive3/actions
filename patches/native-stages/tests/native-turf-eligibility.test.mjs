@@ -139,3 +139,66 @@ test('release derived UV indices after setup, then reproduce exact face predicat
  assert.deepEqual(candidate.mask,mask);
  assert.deepEqual(candidate.turfIgnore,baseline.turfIgnore);
 });
+
+test('supported tiles above water still take ink and score below the airborne death threshold', async () => {
+  const { f, area, paint, kept } = await judge([
+    { name: 'Fld_DryTile', floor: [0, 8, 0, 8, -1.5] },
+    { name: 'Fld_Submerged', floor: [8, 16, 0, 8, -1.625] },
+  ]);
+  assert.ok(f.PLAYER.waterY < -1.5 && -1.5 < f.PLAYER.fallDeathY);
+  const dry = [...kept.keys()].find(face => face.origin.y === -1.5);
+  const wet = [...kept.keys()].find(face => face.origin.y === -1.625);
+  assert.ok(dry.atlas && !dry.nativeEmpty);
+  assert.ok(!wet.atlas && wet.nativeEmpty);
+  near(area, 64, 1e-6, 'only the tile above water counts');
+  const p = new f.THREE.Vector3(4, -1.46, 4);
+  const hit = f.G.physics.raycast(p, new f.THREE.Vector3(0, -1, 0), .1);
+  assert.equal(hit.face, dry.id);
+  for (const team of [1, 0]) {
+    paint.splat(p, 1, team, { seed: .123, instant: true });
+    assert.equal(paint.sample(hit.face, hit.u, hit.v), team + 1);
+  }
+});
+
+test('preparing a Splashdown stamp preserves live ownership, coverage and growth on native floors and walls', async () => {
+  async function exercise(prepare) {
+    const { f, level, paint } = await judge([
+      { name: 'Fld_Base', floor: [0, 16, 0, 8, 0] },
+      { name: 'Fld_Step', box: [6, 9, 0, 2.5, 2, 6] },
+    ]);
+    const point = (x, y, z) => new f.THREE.Vector3(x, y, z);
+    let queries = 0;
+    const query = level.queryBlocksBand;
+    level.queryBlocksBand = function (...args) { queries++; return query.apply(this, args); };
+    paint.splat(point(4, .1, 4), 1, 0, {seed:.1});
+    const areas = [];
+    const snapshot = () => ({
+      grid: [...paint.grid], order: [...paint._paintOwnershipOrder],
+      counts: [...paint.counts], dirty: {...paint.inkDirty}, areas: [...areas],
+      entries: Array.from(paint.growing, g => [g.paintOrder, g.dripDur,
+        ...Array.from(g.entries, (v, i) => i % 8 ? v : v.id)]),
+    });
+    for (let i = 0; i < 12; i++) {
+      const center = point(3+i*.5, i % 2 ? .12 : 2.62, 3);
+      let seed = i/12;
+      const before = snapshot();
+      if (prepare) paint._prepareSlamStamp(center, seed);
+      assert.deepEqual(snapshot(), before, 'no early ink, area or growth');
+      // The opponent paints after preparation, before impact.
+      paint.splat(point(4, .12, 3), 1, 1, {seed:.5});
+      if (i === 1) center.x += .01;
+      if (i === 2) seed += .02;
+      if (i === 3) paint._layoutVersion++;
+      if (i === 4) level.hash = level.hash.slice();
+      if (i === 5) level.blocks.push({});
+      const prior = queries;
+      areas.push(paint.splat(center, 3.74, 0, {seed,claimMode:'no-special'}));
+      assert.equal(queries - prior, prepare && (i === 0 || i > 5) ? 0 : 1, 'fallback at step '+i);
+      if (i === 5) level.blocks.pop();
+    }
+    const instant = snapshot();
+    for (const g of paint.growing) paint._advanceSplatOwnership(g, .12, .04);
+    return [instant, snapshot()];
+  }
+  assert.deepEqual(await exercise(true), await exercise(false));
+});

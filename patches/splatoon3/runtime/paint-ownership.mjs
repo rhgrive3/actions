@@ -490,6 +490,7 @@ function cellCacheSlot(paint, g, n, n2, tn, dT, face, piece) {
   // can no longer change ray/bead/satellite shapes; drip ticks re-use them.
   if (!paint.level?.native || tn < 1.45 || !face.wall || !g.dripDur || piece.type === 3) return null;
   if (dT >= 1) return null;
+  if (isLocalSlam(g)) return null;
   const entryStride = g.entryStride === 8 ? 8 : 7, slot = n / entryStride;
   const byEntry = g._s3AncillaryCells || (g._s3AncillaryCells = []);
   const pieces = byEntry[slot] || (byEntry[slot] = []);
@@ -551,9 +552,9 @@ function visitAncillaryCell(paint,g,face,mask,visit,stamp,value,order,index,x,y,
 // claimPaintCell rejects the same order and any older order. Inspect the live
 // owner/dead arrays for every face, before preparing masks and piece boxes.
 // Large charts keep the existing sparse piece walk instead of a full scan.
-function nativeAncillaryRectBlocked(paint,face,order,i0,i1,j0,j1){
+function nativeAncillaryRectBlocked(paint,face,order,i0,i1,j0,j1,limit=64){
   const count=(i1-i0+1)*(j1-j0+1);
-  if(!order||!Number.isSafeInteger(count)||count<1||count>64)return false;
+  if(!order||!Number.isSafeInteger(count)||count<1||count>limit)return false;
   const owners=paint._paintOwnershipOrder,dead=paint.dead;
   if(!owners||!dead)return false;
   for(let j=j0;j<=j1;j++){
@@ -581,6 +582,12 @@ function dripOnlyContract(contract) {
   return entry.value;
 }
 
+// Same local K_BOMB stamp as catalogue.burst. Replicated stamps retain
+// their original mask caching and order checks.
+function isLocalSlam(g) {
+  return g.paintOrder > 0 && !g.netOrderId && g.kind === 3 && g.R === 3.74;
+}
+
 function claimAncillaryCells(paint, g, tn, dT, contract) {
   const E = g.entries;
   if (g.R <= 0.02 || !Array.isArray(E) || !E.length || g.kind === contract.kind.speck) return 0;
@@ -594,6 +601,10 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
   const floorSettled = order > 0 && tn >= settleTn && E.length === g._ancillaryFloorEntries && g.R === g._ancillaryFloorRadius && g._ancillaryFloorDone === order && g.age >= g._ancillaryFloorDoneAge && g._ancillaryFloorSeed === g.seed && g._ancillaryFloorKind === g.kind && g._ancillaryFloorTeam === g.team && g._ancillaryFloorDripDur === g.dripDur && g._ancillaryFloorNative === isNative;
   const dripOffsets = floorSettled && Array.isArray(g._ancillaryDripOffsets) ? g._ancillaryDripOffsets : null;
   const nextDripOffsets = !floorSettled && order > 0 && tn >= settleTn && g.dripDur > 0 && sh[3] > 0 ? [] : null;
+  const localSlam = isNative && isLocalSlam(g);
+  // For any drip, w <= r * (.042 + .04) * (.75 + .35). The widest
+  // point of a stream or bulb still needs to exceed the pixel margin.
+  const dripDepth = localSlam && floorSettled ? .0902 * Math.max(1, 1.55 * (.6 + .4 * dT)) : 0;
   const activeContract = floorSettled ? dripOnlyContract(contract) : contract;
   let claimed = 0, changed = false, dripIdx = 0;
   const entryStride = g.entryStride === 8 ? 8 : 7;
@@ -614,6 +625,11 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     const j0 = Math.max(0, Math.floor((lv - (ext > down ? ext : down)) / face.cv)), j1 = Math.min(face.nv - 1, Math.floor((lv + ext) / face.cv));
     if (i1 < i0 || j1 < j0) continue;
     if (nextDripOffsets && face.wall && (r / Math.max(g.R, 1e-3)) > 0.3) nextDripOffsets.push(n);
+    if (localSlam) {
+      if (floorSettled && r * dripDepth + 1e-10 < 1.5 / Math.max(face.atlas.ppm || 1, 1)) continue;
+      // Overlapping stamps frequently own even the larger charts.
+      if ((i1-i0+1)*(j1-j0+1) > 64 && nativeAncillaryRectBlocked(paint,face,order,i0,i1,j0,j1,4096)) continue;
+    }
     if (paint.level?.native && order && nativeAncillaryRectBlocked(paint,face,order,i0,i1,j0,j1)) continue;
     const cellArea = face.cu * face.cv;
     const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract);
@@ -623,11 +639,19 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     const stamp = nextVisitStamp(paint);
     const visit = paint._paintVisitStamp;
     const cu = face.cu, cv = face.cv, nu = face.nu, fGrid = face.grid, hcu = cu * 0.5, hcv = cv * 0.5;
-    const pad = (cu > cv ? cu : cv) * 0.5 + mask.margin * (1 + (sa > 0 ? sa : 0)) + 1e-9;
+    const basePad = (cu > cv ? cu : cv) * 0.5 + mask.margin * (1 + (sa > 0 ? sa : 0)) + 1e-9;
     const yLo = -(ext > down ? ext : down);
     for (let n2 = 0; n2 < mask.pieces.length; n2++) {
       const piece = mask.pieces[n2];
       if (floorSettled && piece.type !== 3) continue;
+      // For an unstretched bead all fixed samples lie inside the cell.
+      // The dot witness has the larger opaque radius, so cells farther
+      // away than that radius plus half a cell cannot pass either test.
+      // Keep a numerical guard and let the original predicates decide ties.
+      const dot = localSlam && piece.type === 1 && sa === 0;
+      const pad = dot
+        ? Math.max(hcu, hcv) - Math.min(mask.margin, piece.radius * .5) + 1e-8
+        : basePad;
       const box = pieceCellBox(mask, piece, pad);
       const bi0 = Math.max(i0, Math.ceil((box[0] + lu) / cu - 0.5)), bi1 = Math.min(i1, Math.floor((box[1] + lu) / cu - 0.5));
       const bj0 = Math.max(j0, Math.ceil((box[2] + lv) / cv - 0.5)), bj1 = Math.min(j1, Math.floor((box[3] + lv) / cv - 0.5));

@@ -54,6 +54,15 @@ export function resolveStageMetadata(baseStage) {
   };
 }
 
+// Both the full comparison archive and the small trial archive keep raw
+// GLB coordinates. Only the low-tide release builds opt into this transform.
+export function resolveDeckMetadata(baseStage) {
+  const meta=resolveStageMetadata(baseStage);
+  const dy=meta.id==='lemuria'?3:meta.id==='mahi'?-10:0;
+  if (!dy) throw Error('No deck placement for '+meta.id);
+  return {...meta,worldOffsetY:dy,spawnPads:meta.spawnPads.map(([x,y,z])=>[x,Math.round((y+dy)*100)/100,z])};
+}
+
 export function attachPlayableMetadata(manifest, stageMeta) {
   if (!stageMeta.bounds || !stageMeta.spawnPads) return;
   manifest.bounds = stageMeta.bounds;
@@ -67,7 +76,7 @@ const catalog = JSON.parse(fs.readFileSync(path.join(HERE, 'caterrr-source-catal
 export function caterrrStageIntegrity(meta) {
   return sha256(JSON.stringify(['caterrr-glb-v1', catalog.commit, meta.id, meta.internal,
     meta.glbSha256, meta.glbBytes, meta.sourceSemantics, meta.sourceNavigation,
-    meta.bounds, meta.spawnPads, meta.spawnBarrier]));
+    meta.bounds, meta.spawnPads, meta.spawnBarrier, ...(meta.worldOffsetY ? [meta.worldOffsetY] : [])]));
 }
 
 export function collectTextureJobs(manifest) {

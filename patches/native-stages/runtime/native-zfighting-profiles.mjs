@@ -1892,6 +1892,7 @@ export const NATIVE_ZFIGHTING_PROFILES = Object.freeze({
       "Fld_AutoWalk00_7924516346491925994__aCHangingHW_01__DVAerialCorridor00_ol",
       "Fld_AutoWalk00_7924516346491925994__CafeFrame17_1__DVPlatformWall02",
       "Fld_AutoWalk00_7924516346491925994__Prop_AutoWalkVendingMachineB_0__AutoWalkVendingMachineB",
+      "Fld_AutoWalk00_7924516346491925994__Tower001__DVEiffelTower00",
       "Fld_AutoWalk00_7924516346491925994__EscalatorFlameA_low1_1__DVGuidePlateUG00",
       "Fld_AutoWalk00_7924516346491925994__polySurface836246689__DVFloorTileLightBrownUG00",
       "Fld_AutoWalk00_7924516346491925994__JerryMannequin1__M_Backpack",

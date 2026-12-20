@@ -38,8 +38,8 @@
     "sourceCommit": "6dd8010fc29d9eb45f59092072d32b1a0108b57b",
     "sourceSha256": "1382164014297ace7b9a2e407cf15ebdd8e1bdd6fb66943767291adb77c37ca7",
     "sourceBytes": 66951312,
-    "stageSha256": "5a165db3abaf8f23f74db37c797bb0c66982e5e2767a8270c37ef40932fefff3",
-    "integritySha256": "531a504ed87a767386d89c2792a0a4d63831d25777f2508a152e66418393379b",
+    "stageSha256": "aaacc60fc4ed2414b9d5d6cd5da5e9aefa0d21d9dea422859a806aa371e76eb0",
+    "integritySha256": "e32d850a009246f9fa2f9b115ec2135720b0ea088a3a3ee4733bc5d399e3fc98",
     "bounds": {
       "minX": -77,
       "maxX": 77,
@@ -49,12 +49,12 @@
     "spawnPads": [
       [
         -64,
-        19.58,
+        9.58,
         -25
       ],
       [
         64,
-        19.58,
+        9.58,
         25
       ]
     ],

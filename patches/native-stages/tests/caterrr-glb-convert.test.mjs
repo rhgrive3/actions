@@ -566,3 +566,39 @@ test('offline trial audit validates all extracted textures and rejects unexpecte
     assert.throws(() => auditTrial(tmp, pin), /textures\//);
   }
 });
+
+test('static deck elevation translates display, collision, BVH and paint charts exactly once', () => {
+  const glb=buildSyntheticGLB();
+  const base=convertCaterrrGLB(glb,synthetic).data;
+  for(const dy of [3,-10]){
+    const current=convertCaterrrGLB(glb,{...synthetic,worldOffsetY:dy}).data;
+    for(const [key,stride,yColumns] of [['vertices',8,[1]],['triangles',3,[1]],['nodes',8,[1,4]]]){
+      const expected=base[key].map((v,i)=>yColumns.includes(i%stride)?v+dy:v);
+      assert.deepEqual(current[key],expected,key);
+    }
+    for(const key of ['normals','indices','triangleFace','mask','order'])assert.deepEqual(current[key],base[key]);
+    for(const list of ['faces','objects']){
+      for(const [i,before] of base.manifest[list].entries()){
+        const after=current.manifest[list][i];
+        for(const attr of ['bounds','origin']){
+          if(!before[attr])continue;
+          const moved=v=>[v[0],v[1]+dy,v[2]];
+          assert.deepEqual(after[attr],attr==='bounds'?before.bounds.map(moved):moved(before.origin));
+        }
+      }
+    }
+  }
+});
+
+test('archived trials and full comparison records retain source-height pads independently of deployed decks', async () => {
+  const {resolveStageMetadata,resolveDeckMetadata,caterrrStageIntegrity}=await import('../tools/caterrr-ktx2-pack.mjs');
+  for(const [id,sourceY,deckY] of [['lemuria',3.83,6.83],['mahi',19.58,9.58]]){
+    const pin=loadCaterrrCatalog().stages.find(s=>s.id===id);
+    const archive=resolveStageMetadata(pin), deck=resolveDeckMetadata(pin);
+    assert.equal(archive.worldOffsetY,undefined);
+    assert.deepEqual(archive.spawnPads.map(p=>p[1]),[sourceY,sourceY]);
+    assert.deepEqual(deck.spawnPads.map(p=>p[1]),[deckY,deckY]);
+    assert.notEqual(caterrrStageIntegrity(archive),caterrrStageIntegrity(deck));
+    assert.deepEqual(resolveStageMetadata(pin),archive);
+  }
+});

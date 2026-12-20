@@ -142,6 +142,31 @@ export function adaptInkCorePerf(rel, code, replaceOnce) {
       'ink-core-perf CPU #2 packed Float64Array splat filter',
     );
 
+    // Only the unmodified, local Splashdown stamp is eligible. A miss
+    // traverses the usual block list and still uses the same growth path.
+    code = "import { prepareSlamStamp, takeSlamStamp, applySlamStamp } from '../../patches/local-quality/ink-core-perf-runtime.mjs';\n" + code;
+    code = replaceOnce(code, '  splat(center, radius, team, opts = {}) {',
+      `  _prepareSlamStamp(center, seed) {
+    if (typeof outsideLargeBlob !== 'function' || WOB_MAX !== 1.5) return;
+    prepareSlamStamp(this, center, seed, 3.74, REACH[K_BOMB], DRIP_REACH, outsideLargeBlob);
+  }
+
+  splat(center, radius, team, opts = {}) {`, 'prepare stationary splashdown');
+    code = replaceOnce(code, '    const ids = faceIds ||',
+      `    const slam = radius === 3.74 && kind === K_BOMB && !cosmetic && !st &&
+      opts.face == null && !nm && this.level.native && takeSlamStamp(this, center, seed);
+    const ids = slam ? null : faceIds ||`, 'consume stationary splashdown');
+    code = replaceOnce(code, '    let entries = this._takeSplatEntries();',
+      '    let entries = slam ? slam.entries : this._takeSplatEntries();', 'preserve splashdown growth entries');
+    code = replaceOnce(code, '      const _sIdx = ensureSplatIndex(this);',
+      `      if (slam) {
+        wall = slam.wall;
+        claimed = applySlamStamp(this, slam, team, ownerOrder, orderState, notePaintMutation);
+      } else {
+      const _sIdx = ensureSplatIndex(this);`, 'apply splashdown at impact');
+    code = replaceOnce(code, '      if (entries.length) {\n        // an older splat',
+      '      }\n      if (entries.length) {\n        // an older splat', 'resume normal splat growth');
+
     // CPU #7: Strict early-zero guard in paint.sample() before containsFaceUV().
     code = replaceOnce(
       code,

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import {addPartitionTop} from './partition-top.mjs';
 import {collision, buildSourceBVH} from '../../runtime/source-convert.mjs';
 import {PREBUILT_CHUNK_BYTES, FACE_I32, FACE_F64} from '../../runtime/prebuilt-format.mjs';
 import {rebuildCaterrrPaint} from '../caterrr-glb-convert.mjs';
@@ -210,6 +211,7 @@ function add(id,plan) {
     if (subset && !subset.includes(o.material.replace(/^(?:\d+__)?\d+_/,''))) continue;
     assert(!o.background && !dest.objects.some(x=>x.name.startsWith(root+'_')));
     selected.add(root);
+    // PegBoard receives top-only charts after the append to preserve all existing IDs.
     // Only explicitly reviewed lift/prop families become solid in this static
     // layout. Keep glass, grates, NP boxes, display pieces and soft cover dry.
     const part = {...o,vo:vc,io:ic};
@@ -258,7 +260,6 @@ function add(id,plan) {
   Object.assign(data,buildSourceBVH(data.triangles));
   const out = path.join(output,id);
   fs.mkdirSync(out);
-  for (const key of Object.keys(old.record.arrays)) old.record.arrays[key]=writeArray(out,data[key],key);
   for (const o of objects) {
     o.vo+=g.vertices; o.io+=g.triangles*3;
     dest.objects.push(o);
@@ -268,6 +269,8 @@ function add(id,plan) {
   dest.prebuiltFaces=data.faceI32.length/FACE_I32;
   Object.assign(g,{vertices:data.vertices.length/8,triangles:data.indices.length/3,
     collisionTriangles:data.flags.length,paintFaces:dest.prebuiltFaces,bvhNodes:data.nodes.length/8});
+  if (id==='inkblot') addPartitionTop(data,dest);
+  for (const key of Object.keys(old.record.arrays)) old.record.arrays[key]=writeArray(out,data[key],key);
   copyTextures(dest,src,materials);
   old.record.extra.placedObjects = {...plan,objectCount:objects.length,triangles:ic/3,collisionTriangles:col.flags.length};
   fs.writeFileSync(path.join(out,'stage.json'),JSON.stringify(old.record));
