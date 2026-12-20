@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {alignStaticDeck, rebuildCaterrrPaint} from '../caterrr-glb-convert.mjs';
 import {resolveDeckMetadata, caterrrStageIntegrity, attachPlayableMetadata} from '../caterrr-ktx2-pack.mjs';
-import {addPartitionTop} from './partition-top.mjs';
+import {addPartitionPaint} from './partition-paint.mjs';
 import {buildSourceBVH} from '../../runtime/source-convert.mjs';
 import {PREBUILT_CHUNK_BYTES, FACE_I32} from '../../runtime/prebuilt-format.mjs';
 
@@ -32,7 +32,7 @@ for(const [id,pin] of Object.entries(base)){
     }));
     data[name]=new globalThis[spec.type](bytes.buffer,bytes.byteOffset,spec.length);
   }
-  if(id==='inkblot')addPartitionTop(data,m);
+  if(id==='inkblot')addPartitionPaint(data,m);
   else{
     const meta=resolveDeckMetadata(record);
     alignStaticDeck(data,meta);

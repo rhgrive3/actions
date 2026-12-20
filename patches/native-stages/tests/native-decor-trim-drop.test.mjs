@@ -212,7 +212,9 @@ test('Native decor preserves structural terrain across all 25 pinned prebuilt st
         assert.ok(display.every(o=>o.collidable));
         assert.equal(display.filter(o=>o.paintable).length,2);
         assert.ok(display.find(o=>o.material.endsWith('_PegBoard')).paintable);
-        assert.equal(stage.manifest.geometry.paintFaces,30092);
+        assert.equal(stage.manifest.geometry.paintFaces,30108);
+        assert.equal(stage.arrays.faceTriangles.length,41747);
+        assert.equal(stage.manifest.gridCells,2236871);
         assert.ok(display.find(o=>o.material.endsWith('_UplandPartition')).paintable);
       }
     }
