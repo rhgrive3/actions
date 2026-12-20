@@ -8,6 +8,17 @@ function once(code, before, after, label) {
 
 export function adaptRemainingInkFlight20261026(rel, code) {
   if (rel !== 'src/game/inkFlightRuntime.js' || code.includes(MARKER)) return code;
+  // This pass runs after paint-option pooling. Only the reviewed native
+  // shot chart is allowed to override the paint recipient, never the hit.
+  code = once(code,
+    '    if (p.ghost || !Number.isInteger(hit.face) || hit.face < 0) return;',
+    `    if (p.ghost) return;
+    const face = hit.face === -1 && kind === 'shot' && p.inkKey === 'shooter'
+      ? G.level?.paintFaceForCoincidentShot?.(hit) ?? -1 : hit.face;
+    if (!Number.isInteger(face) || face < 0) return;`,
+    'reviewed native coincident shot chart');
+  code = once(code, 'options.face=hit.face;options.claimOwner=', 'options.face=face;options.claimOwner=',
+    'native shot changes paint owner only');
   code = once(code,
     '    const plan = p.inkPlan, end = p.inkTravel + length * stop;\n    while',
     '    const plan = p.inkPlan, end = p.inkTravel + length * stop;\n    let headingReady = false, headingX, headingZ;\n    while',

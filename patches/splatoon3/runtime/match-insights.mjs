@@ -7,9 +7,10 @@
 //  landed   - attacks that produced at least one accepted damaging hit on an
 //             enemy player. Projectile hits are attributed to the exact shot
 //             that pushed the projectile (serial tagged at Projectiles._push,
-//             read while that projectile is stepped or bursts). Non-projectile
-//             contact hits (e.g. Roller rolling) count for the latest attack.
-//             Splatana blade and wave share an attack even if the blade hits first.
+//             read while that projectile is stepped or bursts). Roller/Brush
+//             rolling contact has no weapon:fire event and adds hits and damage,
+//             not accuracy for an unrelated flick. Splatana blade and wave still
+//             share an attack even if the blade hits first.
 //  hits     - accepted damaging main-weapon hits on enemy players (one shell
 //             hitting two players is 2 hits, 1 landed attack).
 //  damage   - accepted damage dealt to enemy players by any source.
@@ -22,6 +23,15 @@
 const INSTALLED = Symbol.for('inkwave.match-insights.v1');
 const splatanaSerials = new WeakMap();
 let splatanaAttack = null;
+let rollContactOwner = null;
+
+// Scope only the actual contact call, never the actor's general rolling
+// stance: a live flick projectile may hit while its owner is now rolling.
+export function withRollerMatchContact(actor, callback) {
+  const previous = rollContactOwner;
+  rollContactOwner = actor;
+  try { return callback(); } finally { rollContactOwner = previous; }
+}
 
 // This per-swing owner is shared only while dealing the blade hit or
 // emitting the associated wave. Damage delivery is still owned by combat.
@@ -62,13 +72,14 @@ export function recordSub(actor) {
   const s = insightsOf(actor);
   if (s) s.subs++;
 }
-/** One accepted damaging hit. `serial` is the attack it came from (0 = unknown -> latest). */
+/** Accepted damage: 0 uses the legacy latest fallback; null is untracked body contact. */
 export function recordHit(attacker, victim, damage, weaponId, serial = 0) {
   const s = insightsOf(attacker);
   if (!s || !victim || victim.team === attacker.team || !(damage > 0)) return false;
   s.damage += damage;
   if (weaponId !== attacker.weaponId) return true;
   s.hits++;
+  if (serial === null) return true;
   const shot = serial > 0 ? serial : s.serial;
   if (Number.isSafeInteger(shot) && shot > 0 && shot <= s.serial) {
     // Slow projectiles may hit again after many newer attacks have landed.
@@ -132,9 +143,11 @@ export function installMatchInsights({ Projectiles, Match, on }) {
   on('all:sub', e => { if (e?.phase === 'spawn' && !e.replay) recordSub(e.actor); });
   on('hit', e => {
     const a = e?.attacker;
-    let serial = current && !current.ghost && current.owner === a && current.s3ShotSerial > 0 ? current.s3ShotSerial : 0;
+    const bodyContact = a != null && rollContactOwner === a;
+    let serial = bodyContact ? null
+      : current && !current.ghost && current.owner === a && current.s3ShotSerial > 0 ? current.s3ShotSerial : 0;
     const victim = e?.victim;
-    if (!serial && a && e.weaponId === a.weaponId && victim && victim.team !== a.team && e.damage > 0)
+    if (serial === 0 && a && e.weaponId === a.weaponId && victim && victim.team !== a.team && e.damage > 0)
       serial = splatanaSerial(a, true);
     recordHit(a, victim, e?.damage, e?.weaponId, serial);
   });

@@ -10,32 +10,36 @@ export function adaptRespawnNavigation(rel, code) {
     const priorNavigationDevice = this.navigationDevice;
     if (v !== 'pad' || !this._navigationPolling || this.padPressed.size ||
         this.pad?.index !== this._navigationPadIndex || this.pad?.id !== this._navigationPadId ||
-        navigationAxesChanged(this.pad, this._navigationAxisZones)) this._navigationDevice = v;
+        navigationAxesChanged(this, this._navigationAxisZones)) this._navigationDevice = v;
     // A held-axis repoll may change presentation owner without deliberate input.
     // Only a fresh navigation owner can retire the touch-specific map latch.
     if (this.navigationDevice !== priorNavigationDevice && this.navigationDevice !== 'touch' && this.mobile?.mapOpen) this.mobile.setMap(false);`, 'explicit navigation owner');
+    code = "import { padAxisIsBlocked as navigationPadAxisBlocked } from '../../patches/local-quality/platform-input.mjs';\n" + code;
     code += `
-function navigationAxisZone(pad, i) {
-  const axis = pad?.axes?.[i] || 0;
+function navigationAxisZone(input, i) {
+  // Compare the same physical axes admitted by pollPad. Public padAxis also
+  // checks presentation ownership, which can still be touch here.
+  if (navigationPadAxisBlocked(input._padTakeoverAxes, i) || navigationPadAxisBlocked(input._platformPadAxes, i)) return 0;
+  const axis = input.pad?.axes?.[i] || 0;
   return Math.abs(axis) > 0.3 ? Math.sign(axis) : 0;
 }
-function navigationAxesChanged(pad, previous) {
-  for (let i = 0; i < 4; i++) if (navigationAxisZone(pad, i) !== previous?.[i]) return true;
+function navigationAxesChanged(input, previous) {
+  for (let i = 0; i < 4; i++) if (navigationAxisZone(input, i) !== previous?.[i]) return true;
   return false;
 }
-function navigationAxisZones(pad, out = [0, 0, 0, 0]) {
-  for (let i = 0; i < 4; i++) out[i] = navigationAxisZone(pad, i);
+function navigationAxisZones(input, out = [0, 0, 0, 0]) {
+  for (let i = 0; i < 4; i++) out[i] = navigationAxisZone(input, i);
   return out;
 }
 const navigationPollPad = Input.prototype.pollPad;
 Input.prototype.pollPad = function (...args) {
-  // The same threshold as native acquisition, without changing axis filtering.
+  // Snapshot the same admitted zones used when deciding a navigation change.
   this._navigationPolling = true;
   try { return navigationPollPad.apply(this, args); }
   finally {
     this._navigationPolling = false;
     this._navigationPadIndex = this.pad?.index; this._navigationPadId = this.pad?.id;
-    this._navigationAxisZones = navigationAxisZones(this.pad, this._navigationAxisZones);
+    this._navigationAxisZones = navigationAxisZones(this, this._navigationAxisZones);
   }
 };
 `;

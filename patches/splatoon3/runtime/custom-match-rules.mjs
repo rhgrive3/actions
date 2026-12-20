@@ -21,12 +21,33 @@ const validWeapon = id => typeof id === 'string' && Object.hasOwn(weaponTable, i
 const step = (list, v) => list.includes(v) ? v : 1;
 const slots = (raw, n) => Array.from({ length: n }, (_, i) => validWeapon(raw?.[i]) ? raw[i] : null);
 
+const validPresetSlot = slot => Number.isInteger(slot) && slot >= 1 && slot <= MAX_PRESETS;
+const presetSlots = Array.from({ length: MAX_PRESETS }, (_, i) => i + 1);
+
+function normalizePresets(raw) {
+  if (!Array.isArray(raw)) return [];
+  const rows = raw.slice(0, MAX_PRESETS).filter(p => p && typeof p === 'object' && !Array.isArray(p))
+    .map(p => ({ p, slot: null, name: typeof p.name === 'string' ? p.name.trim().slice(0, 24) : '' }));
+  const used = new Set();
+  function claim(row, slot) {
+    if (row.slot !== null || !validPresetSlot(slot) || used.has(slot)) return;
+    row.slot = slot;
+    used.add(slot);
+  }
+  // Keep explicit slots first, then import slot numbers used by the old menu.
+  // Duplicate localized names and custom legacy names still retain a roster.
+  for (const row of rows) claim(row, row.p.slot);
+  for (const row of rows) claim(row, Number(/^(?:Preset|プリセット)\s+([1-4])$/i.exec(row.name)?.[1]));
+  for (const row of rows) if (row.slot === null) claim(row, presetSlots.find(slot => !used.has(slot)));
+  return rows.sort((a, b) => a.slot - b.slot).map(({ p, slot, name }) => ({
+    slot, name: name || `Preset ${slot}`,
+    allies: slots(p.allies, MAX_ALLY_SLOTS), enemies: slots(p.enemies, ENEMY_SLOTS),
+  }));
+}
+
 export function normalizeCustomMatch(raw = {}) {
   const m = raw?.mutators || {};
-  const presets = Array.isArray(raw?.presets) ? raw.presets.slice(0, MAX_PRESETS).map((p, i) => ({
-    name: typeof p?.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 24) : `Preset ${i + 1}`,
-    allies: slots(p?.allies, MAX_ALLY_SLOTS), enemies: slots(p?.enemies, ENEMY_SLOTS),
-  })) : [];
+  const presets = normalizePresets(raw?.presets);
   const squad = Math.round(Number(raw?.bossSquad));
   return {
     allies: slots(raw?.allies, MAX_ALLY_SLOTS), enemies: slots(raw?.enemies, ENEMY_SLOTS),
@@ -34,6 +55,7 @@ export function normalizeCustomMatch(raw = {}) {
       speed: step(MUTATOR_STEPS.speed, m.speed), special: step(MUTATOR_STEPS.special, m.special) },
     bossSquad: Number.isFinite(squad) ? Math.max(1, Math.min(8, squad)) : 8,
     presets,
+    presetSlot: validPresetSlot(raw?.presetSlot) ? raw.presetSlot : null,
   };
 }
 function defaultStorage() {
@@ -48,13 +70,19 @@ export function writeCustomMatch(cfg, storage = defaultStorage()) {
   try { storage?.setItem(CUSTOM_MATCH_KEY, JSON.stringify(value)); } catch { /* private mode: keep in memory only */ }
   return value;
 }
-export function savePreset(cfg, name) {
+export function savePreset(cfg, slot) {
   const next = normalizeCustomMatch(cfg);
-  next.presets = [...next.presets.filter(p => p.name !== name), { name, allies: [...next.allies], enemies: [...next.enemies] }].slice(-MAX_PRESETS);
-  return normalizeCustomMatch(next);
+  if (!validPresetSlot(slot)) return next;
+  const previous = next.presets.find(p => p.slot === slot);
+  const preset = {
+    slot, name: previous?.name ?? `Preset ${slot}`,
+    allies: [...next.allies], enemies: [...next.enemies],
+  };
+  next.presets = [...next.presets.filter(p => p.slot !== slot), preset].sort((a, b) => a.slot - b.slot);
+  return next;
 }
-export function loadPreset(cfg, name) {
-  const next = normalizeCustomMatch(cfg), p = next.presets.find(x => x.name === name);
+export function loadPreset(cfg, slot) {
+  const next = normalizeCustomMatch(cfg), p = next.presets.find(x => x.slot === slot);
   if (p) { next.allies = [...p.allies]; next.enemies = [...p.enemies]; }
   return next;
 }

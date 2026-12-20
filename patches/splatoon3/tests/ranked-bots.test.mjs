@@ -250,6 +250,57 @@ test('Clam bots collect and throw on a dedicated edge without triggering bombs',
   assert.equal(thrower.actor.intent.sub, false);
 });
 
+test('authored Halyard: a ready Clam throw walks the real near drop without altering throw aim', async () => {
+  const { fixture } = await import('./source-fixture.mjs');
+  const f = await fixture({ extraExports: `
+    export { NavGraph } from './inkwave-public/src/game/nav.js';
+    export { MAP_LAYOUTS } from './inkwave-public/src/world/maps.js';
+    export { map3ArtColliders } from './inkwave-public/src/world/stages/map3-art.js';
+  ` });
+  const layout = f.MAP_LAYOUTS.halyard;
+  const level = new f.Level(layout, f.map3ArtColliders(layout));
+  const nav = new f.NavGraph(level, new f.Physics(level));
+  const from = nav.nodes[1352], landing = nav.nodes[1353];
+  assert.equal(nav.edgeType(from.id, landing.id), 'drop');
+  assert.equal(from.y - landing.y, 2.6);
+  assert.equal(Math.hypot(from.x - landing.x, from.z - landing.z), nav.step);
+  const edgeMove = new Vec3((landing.x - from.x) / nav.step, 0, (landing.z - from.z) / nav.step);
+  const dt = 1/60;
+  function drive({ jump = false, grounded = true, native = false, far = false, otherFloor = false,
+    reverse = false, disabled = false, cooldown = false } = {}) {
+    const p = new Vec3(from.x - (far ? nav.step * 2.2 : 0), from.y + (otherFloor ? 0.75 : 0), from.z);
+    const { actor, brain, engine, match } = setup('clams', 'throw', [22,0,-20],
+      { pos: p, grounded, form: 'squid', groundTeam: 1, vel: new Vec3() },
+      nav, { level: native ? Object.assign(Object.create(level), { native: true }) : level });
+    match.opts = { navTacticsAblation: { routes: false, paint: false, climb: false, reachability: !disabled } };
+    brain._rankedThrowCd = cooldown ? 0.45 : 0;
+    engine.rule.state = { inventories: { '0:1': { small: 1, power: false } } };
+    brain._pathTo = function () {
+      this.path = [from.id, landing.id]; this.pi = 1; this.repath = 1;
+      return true;
+    };
+    brain._steer = () => new Vec3(edgeMove.x * (reverse ? -1 : 1), 0, edgeMove.z);
+    const tail = brain._tail;
+    brain._tail = function (...args) { tail.apply(this, args); if (jump) this.a.intent.jump = true; };
+    brain.update(dt);
+    assert.equal(actor.intent.throw, !cooldown, 'the real aim/deadline admission still owns the throw');
+    assert.equal(actor.intent.jump, jump);
+    assert.deepEqual(actor.vel, new Vec3(), 'the input controller never edits velocity');
+    return { magnitude: actor.intent.move.length(), surface: Boolean(actor._s3BotTerrainExit),
+      yaw: brain.tailCalls.at(-1).yaw, pitch: brain.tailCalls.at(-1).pitch };
+  }
+  const real = drive();
+  assert.equal(real.magnitude, .5);
+  assert.equal(real.surface, true);
+  for (const opts of [{ jump: true }, { grounded: false }, { native: true }, { far: true }, { reverse: true },
+    { disabled: true }, { cooldown: true }, { otherFloor: true }]) {
+    const control = drive(opts);
+    assert.equal(control.magnitude, 1, JSON.stringify(opts));
+    assert.equal(control.surface, false, JSON.stringify(opts));
+    if (!opts.far && !opts.otherFloor) assert.deepEqual([control.yaw,control.pitch],[real.yaw,real.pitch], 'unchanged throw aim');
+  }
+});
+
 test('Clam bots hold the power throw until the native aim spring reaches the target', () => {
   const { actor, brain } = setup('clams', 'throw', [4, 0, 0]);
   brain.aimYaw = 1.3;

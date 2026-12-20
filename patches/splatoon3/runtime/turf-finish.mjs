@@ -134,7 +134,7 @@ function advanceMatchInterval(match, G, aim, span, controller = true) {
   if (!match.paused) G.projectiles.update(span);
   if (!match.paused) match.advanceRanked?.(span);
 }
-export function simulateMatchInterval(match, dt, G, aim = true, controller = true) {
+export function simulateMatchInterval(match, dt, G, aim = true, controller = true, ownsPaintClock = false) {
   const turf = !match.bossMode && !match.attract && (match.mode == null || match.mode === 'turf');
   if (match.ranked && !match.paused && match.state === 'playing' && !match.ranked.overtime && match.ranked.time <= dt + 1e-10) {
     const legal = Math.max(0, Math.min(dt, match.ranked.time));
@@ -154,10 +154,16 @@ export function simulateMatchInterval(match, dt, G, aim = true, controller = tru
   finally { match.s3DeadlineStep = false; }
   // Floating-point subtraction can leave a sub-epsilon remainder at 180 s.
   match.time = 0;
+  // Offline Turf's final legal growth belongs to the frozen count/map, just
+  // like the projectile updates above. Keep online deadline admission and
+  // direct callers unchanged. The outer clock consumes only the remainder.
+  const legalPaint = ownsPaintClock && !G.netm && !match.follower && match.state === 'playing' ? legal : 0;
+  if (legalPaint > 0) G.paint?.advanceSimulation?.(legalPaint);
   if (!match.follower && match.state === 'playing') match.setState('finish');
   else if (match.follower) blockExpiredGuestInput(match);
   match.s3FinishPending = false;
   G.time = endTime;
   // Visual effects may use the remainder; score and combat authority have ended.
   advanceMatchInterval(match, G, aim, Math.max(0, dt - legal), false);
+  return legalPaint;
 }

@@ -1476,6 +1476,29 @@ function steerRanked(brain, dt, goal, engine, frame, G, PLAYER, nativeTower, tea
     if (!a.grounded || !allowWaterJump) a.intent.jump = false;
   }
   if (alreadyRiding && !contestSearch) holdGroundedTowerRider(brain, a);
+  // A reachable throw exempts its aim/arrival from water deflection above.
+  // It can still approach an authored long drop at full swimming speed,
+  // overshooting the valid landing node before the airborne guard can help.
+  // Walk the last grounded approach with half input. Do not modify velocity,
+  // a jump, the airborne fall, or any of the actual throw-admission inputs.
+  if (navFlags.reachability && engine.mode === 'clams' && throwReady && !G.level?.native &&
+      a.grounded && !it.jump && specialAllowsMain(a) && it.move.lengthSq() > 0.01) {
+    const nav = G.nav, pi = brain.pi, path = brain.path;
+    const from = path?.[pi - 1], to = path?.[pi];
+    const takeoff = nav?.nodes?.[from], landing = nav?.nodes?.[to];
+    const dx = landing ? landing.x - a.pos.x : 0, dz = landing ? landing.z - a.pos.z : 0;
+    const sx = takeoff ? takeoff.x - a.pos.x : 0, sz = takeoff ? takeoff.z - a.pos.z : 0;
+    // A cardinal authored drop is one grid step wide. Allow steering slack
+    // for the actor, but don't brake for a remote, stale or reversed waypoint.
+    const step = finite(nav?.step, 1), stepSq = step * step;
+    if (takeoff && landing && a.pos.y - landing.y > 0.8 && Math.abs(a.pos.y - takeoff.y) <= 0.5 &&
+        sx * sx + sz * sz <= stepSq && dx * dx + dz * dz <= 4 * stepSq && nav.edgeType?.(from, to) === 'drop' &&
+        dx * it.move.x + dz * it.move.z > 0.05) {
+      it.squid = false;
+      if (a.form === 'squid') a._s3BotTerrainExit = true;
+      it.move.multiplyScalar(0.5);
+    }
+  }
   const committedFamily = a.weapon?.catalogRecord?.family;
   if ((committedFamily === 'splatana' || committedFamily === 'stringer') &&
       a.weaponRunner?.catalogState?.pending && !it.special && !it.sub && !throwReady && !waterBraked) {
