@@ -1,12 +1,24 @@
 import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 import {buildPattern, credentials, endpoint, errorText, pause, serve} from './protocol.mjs';
 
-const relay = endpoint(process.env.INKWAVE_RELAY, process.env.INKWAVE_ROOM);
-const protocols = credentials('android', process.env.INKWAVE_ANDROID_TOKEN);
-const root = new URL(process.env.INKWAVE_QA_ROOT);
-if (root.protocol !== 'https:' || !root.pathname.endsWith('/') || root.username || root.password || root.search || root.hash) {
-  throw Error('INKWAVE_QA_ROOT must be the HTTPS build parent URL ending in /');
+const [option, connectionPath, check] = process.argv.slice(2);
+let connection = {
+  relay: process.env.INKWAVE_RELAY, room: process.env.INKWAVE_ROOM,
+  token: process.env.INKWAVE_ANDROID_TOKEN, root: process.env.INKWAVE_QA_ROOT,
+};
+if (option === '--config') {
+  try { connection = JSON.parse(readFileSync(connectionPath, 'utf8')); }
+  catch { throw Error('接続設定を読み込めません。クラウドが表示した JSON の1行を貼り付けてください。'); }
+} else if (option) throw Error('Usage: node android.mjs [--config FILE [--check]]');
+const relay = endpoint(connection?.relay, connection?.room);
+const protocols = credentials('android', connection.token);
+const root = new URL(connection.root);
+if (root.protocol !== 'https:' || (option === '--config' && !relay.startsWith('wss:')) ||
+    !root.pathname.endsWith('/') || root.username || root.password || root.search || root.hash) {
+  throw Error('Android setup requires an HTTPS QA root ending in / and a WSS relay');
 }
+if (check === '--check') process.exit(0);
 const serial = process.env.ANDROID_SERIAL;
 const adb = (...args) => execFileSync('adb', [...(serial ? ['-s', serial] : []), ...args],
   {encoding: 'utf8', timeout: 5000, maxBuffer: 512 * 1024}).trim();

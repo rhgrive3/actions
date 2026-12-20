@@ -63,36 +63,33 @@ node remote-test/control.mjs run remote-test/scenario.json "$RUN_DIR"
 
 配信時の `build.mjs` 出力、`switch latest` の応答、`run.json` の三つの `build` が一致し、`actual` の `mapId`、`weapon`、`mode` が `tidewater`、`shooter`、`turf` であることを確認します。完走時は `checks.passed: true`、`errorCount: 0` で、`evidence.json` と `screenshot.jpg` も保存されます。開始失敗時は期待した選択値、現在の試合・選手の状態、ゲームが返したエラーを CLI に表示します。
 
-## Android
+## Android のかんたんセットアップ
 
-`INKWAVE_ROOM=android-1 node remote-test/control.mjs url "$BUILD"` が出す URL を Chrome で 1 タブだけ開きます。ゲーム操作のみなら、この時点で接続できます。詳細計測には Android 11 以降の開発者向けオプションでワイヤレスデバッグを有効化し、同じ Android の Termux を分割画面で使って接続します。
+1. Worker と QA ビルドを設定済みのクラウドで、次のコマンドを実行します。表示された URL を Android の **Chrome** で1タブだけ開きます。通常のゲーム操作だけならここまでで接続できます。
 
-```sh
-pkg update
-pkg install -y android-tools nodejs curl
-adb pair <設定の端末IP>:<ペア設定ポート>
-adb connect <設定の端末IP>:<デバッグ接続ポート>
-adb devices
-```
+   ```sh
+   export INKWAVE_ROOM=android-1
+   node remote-test/control.mjs android-setup latest
+   ```
 
-ペア設定ポートと接続ポートは設定画面の別の欄に表示されます。ワイヤレスデバッグと同一端末のペア設定を許可するかは Android／メーカーの実装に依存します。Termux の Node.js は 22.12 以上を使います。複数端末が `adb devices` に出る場合は `ANDROID_SERIAL` を接続先の値に設定します。
+2. CPU プロファイルなどを取る場合は、Android 11 以降で **設定 → 開発者向けオプション → ワイヤレスデバッグ** を有効にします。Termux で次の1行を実行し、クラウドが表示した「接続設定」を1行貼り付けます。初回は設定アプリと Termux を分割画面にすると、ペア設定画面を開いたまま操作できます。
 
-```sh
-export INKWAVE_RELAY='wss://inkwave-remote.<アカウント>.workers.dev'
-export INKWAVE_QA_ROOT='https://QAホスト/'
-export INKWAVE_ROOM=android-1
-read -rsp 'Android token: ' INKWAVE_ANDROID_TOKEN
-export INKWAVE_ANDROID_TOKEN
-printf '\n'
-mkdir -p ~/inkwave-qa
-cd ~/inkwave-qa
-SRC='https://raw.githubusercontent.com/rhgrive3/actions/codex/inkwave-remote-tests/remote-test'
-curl -fSsO "$SRC/android.mjs"
-curl -fSsO "$SRC/protocol.mjs"
-node android.mjs
-```
+   ```sh
+   pkg install -y curl && curl -fsSL https://raw.githubusercontent.com/rhgrive3/actions/codex/inkwave-remote-tests/remote-test/termux.sh -o ~/inkwave-setup.sh && bash ~/inkwave-setup.sh
+   ```
 
-試合の計測中は Chrome を前面に戻します。Termux が OS に停止される端末では、必要に応じて Termux のバッテリー制限を外してください。CDP のフォワードは診断時だけ割り当て、Chrome の QA ページに限定します。試験終了後は Termux を Ctrl+C で止め、ワイヤレスデバッグを切れます。
+   アシスタントが必要なパッケージを入れ、ADB 未接続時だけ入力を求めます。初回は **ペア設定コードによるデバイスのペア設定** に表示される `IP:ポート` と6桁のコードを入力します。自動でつながらない場合はワイヤレスデバッグのメイン画面に戻り、そちらに表示される **接続用の IP とポート** を入力します。同じ端末からのペア設定の可否は Android やメーカーの実装に依存します。
+
+3. Termux に `Android diagnostics connected` と出たら Chrome を前面に戻します。ゲーム側に **Tap to enable QA audio** が表示されたらタップします。クラウドから疎通を確認し、CPU プロファイルを採取できます。
+
+   ```sh
+   node remote-test/control.mjs status android
+   node remote-test/control.mjs run remote-test/scenario.json ".ci-scratch/android-$(date +%Y%m%d-%H%M%S)" cpu
+   ```
+
+次回は Termux で `bash ~/inkwave-setup.sh` を実行します。接続設定は Termux の非公開ディレクトリ `~/inkwave-qa/connection.json` に保存されます。部屋、ホスト、トークンを変更した場合は `bash ~/inkwave-setup.sh --configure` で更新します。接続設定と Chrome 用 URL はそれぞれの接続トークンを含みます。
+
+試験終了時は Ctrl+C で Termux の診断を止められます。機種によって Chrome に戻った際に Termux が停止する場合は、Termux のバッテリー制限を確認します。パッケージインストールに失敗した場合は、`pkg update` の後に起動コマンドを再実行します。
 
 ## 操作、比較、計測負荷
 

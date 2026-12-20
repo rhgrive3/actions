@@ -246,18 +246,29 @@ async function iterate(request, plan, output) {
 }
 
 async function main() {
-  if (command === 'url') {
-    const page = new URL(await selectedBuild(args[0]) + '/qa.html', qaRoot());
+  if (command === 'url' || command === 'android-setup') {
+    const root = qaRoot();
+    const {INKWAVE_RELAY: relay, INKWAVE_ROOM: room, INKWAVE_ANDROID_TOKEN: token} = process.env;
+    if (command === 'android-setup') {
+      if (root.protocol !== 'https:' || new URL(relay).protocol !== 'wss:') throw Error('Android setup requires HTTPS and WSS');
+      credentials('android', token);
+    }
+    const page = new URL(await selectedBuild(args[0] ?? (command === 'android-setup' ? 'latest' : undefined)) + '/qa.html', root);
     endpoint(process.env.INKWAVE_RELAY, process.env.INKWAVE_ROOM);
     credentials('browser', process.env.INKWAVE_BROWSER_TOKEN);
     page.hash = new URLSearchParams({relay: process.env.INKWAVE_RELAY, room: process.env.INKWAVE_ROOM,
       token: process.env.INKWAVE_BROWSER_TOKEN}).toString();
-    console.log(page.href);
+    if (command === 'android-setup') {
+      console.log('Android の Chrome で開く URL');
+      console.log(page.href);
+      console.log('Termux の「接続設定」に貼り付ける1行');
+      console.log(JSON.stringify({relay, room, token, root: root.href}));
+    } else console.log(page.href);
     return;
   }
   if (command === 'compare') { console.log(JSON.stringify(compare(read(args[0]), read(args[1])), null, 2)); return; }
   if (!['status', 'switch', 'reload', 'run', 'ab', 'overhead', 'iterate'].includes(command)) {
-    throw Error('Commands: url BUILD | status [android] | switch BUILD | reload | run SCENARIO OUT [android|cpu|heap] | ab SCENARIO OUT BASE CANDIDATE [REPEAT] [android] | overhead SCENARIO OUT BUILD [REPEAT] [android] | compare A B | iterate PLAN OUT');
+    throw Error('Commands: url BUILD | android-setup [BUILD] | status [android] | switch BUILD | reload | run SCENARIO OUT [android|cpu|heap] | ab SCENARIO OUT BASE CANDIDATE [REPEAT] [android] | overhead SCENARIO OUT BUILD [REPEAT] [android] | compare A B | iterate PLAN OUT');
   }
   const client = await controller();
   const {request} = client;
