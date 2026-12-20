@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {admitPrebuiltStages, prebuiltConverterIdentity} from '../../../scripts/lib/inkwave-native-prebuilt.mjs';
-import {nativeStageCatalog, placedNativeStage} from '../../../scripts/lib/inkwave-native-stages.mjs';
+import {nativeStageCatalog, pagesStageRecord, placedNativeStage} from '../../../scripts/lib/inkwave-native-stages.mjs';
 import {PREBUILT_SCHEMA} from '../runtime/prebuilt-format.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -48,4 +48,18 @@ test('placed admission rejects changed spawn, changed digest, missing pack and c
   assert.deepEqual(check({...s,stageSha256:sha('other')}).stale,[s.id]);
   fs.writeFileSync(payload,Buffer.alloc(4));
   assert.deepEqual(check().missing,[s.id]);
+});
+
+test('Pages keeps all placed maps and only defers OBJ details with verified PNG metadata', () => {
+  const legacy = {albedo:{pack:'color'},normal:{pack:'detail'}};
+  const added = {normal:{pack:'placed'},roughness:{pack:'placed'}};
+  const raw = pagesStageRecord({
+    manifest:{prebuiltTexturePacks:['color','detail','placed'].map(file=>({file})),
+      prebuiltTextures:{legacy,added}},
+    extra:{integrity:{legacy:{gitSha1:'a'.repeat(40),bytes:120}}},
+  });
+  const m = JSON.parse(raw).manifest;
+  assert.deepEqual(m.prebuiltTextures.legacy,{albedo:{pack:'color'}});
+  assert.deepEqual(m.prebuiltTextures.added,{normal:{pack:'placed'},roughness:{pack:'placed'}});
+  assert.deepEqual(m.prebuiltTexturePacks.map(p=>p.file),['color','placed']);
 });

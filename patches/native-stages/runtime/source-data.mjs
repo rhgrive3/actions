@@ -10,7 +10,7 @@ export async function loadBrowserSource(id,signal,options={}){
  if(prebuiltOnly&&!nativeStageBuild?.prebuilt?.stages?.[id])throw Error('Missing placed prebuilt: '+id);
  if(nativeStageBuild?.prebuilt?.stages?.[id]){
   try{const {loadPrebuiltSource}=await import('./prebuilt-load.mjs');if(signal?.aborted)throw new DOMException('Aborted','AbortError');return await loadPrebuiltSource(id,signal,{displayOnly:options.displayOnly===true});}
-  catch(error){if(prebuiltOnly||error?.name==='AbortError'||signal?.aborted)throw error;console.warn('[native] prebuilt stage unavailable, converting source: '+error.message);}
+  catch(error){if(prebuiltOnly||nativeStageBuild.prebuilt.stages[id].placedGeometry||error?.name==='AbortError'||signal?.aborted)throw error;console.warn('[native] prebuilt stage unavailable, converting source: '+error.message);}
  }
  const data=await convertBrowserSource(id,signal,options);
  // A stale geometry record can still supply GPU-compressed colour textures.

@@ -74,6 +74,25 @@ export function placedNativeStage(definition) {
   placementStatus:'Local static supports on the pinned placed GLB; retail routes and moving objects unverified'};
 }
 
+// GitHub Pages previously served only colour packs for OBJ stages. Preserve
+// verified PNG lookup for their original high-quality detail maps. Materials
+// from placed objects have no OBJ counterpart and always keep their KTX2s.
+export function pagesStageRecord(record) {
+ const m=record.manifest;
+ const needed=new Set();
+ for(const [file,roles] of Object.entries(m.prebuiltTextures)){
+  const fallback=record.extra?.integrity?.[file];
+  for(const [role,tex] of Object.entries(roles)){
+   if(['normal','roughness','emissive'].includes(role)&&/^[0-9a-f]{40}$/.test(fallback?.gitSha1)&&fallback.bytes>0)
+    delete roles[role];
+   else needed.add(tex.pack);
+  }
+  if(!Object.keys(roles).length)delete m.prebuiltTextures[file];
+ }
+ m.prebuiltTexturePacks=m.prebuiltTexturePacks.filter(p=>needed.has(p.file));
+ return Buffer.from(JSON.stringify(record));
+}
+
 export function prepareNativeStageBuild(assetPath,sourceIdentity=nativeStageIdentity(),prebuiltRoot=PREBUILT_ROOT){
  const available=nativeStageCatalog(),runtimeSha256=hash(JSON.stringify(sourceIdentity));
  if(!assetPath){
@@ -96,13 +115,33 @@ export function prepareNativeStageBuild(assetPath,sourceIdentity=nativeStageIden
    config.prebuilt.textures=Object.fromEntries(Object.entries(textures.textures).map(([id,t])=>[id,{file:t.file,bytes:t.bytes,sha256:t.sha256}]));
    textureFiles=textures.textures;
   }
-  if(process.env.INKWAVE_PAGES_NATIVE==='1'){
-   const repairs=JSON.parse(fs.readFileSync(new URL('../../patches/native-stages/tools/experimental/display-repairs.json',import.meta.url)));
-   for(const id of [...placed.map(s=>s.id),...Object.keys(repairs)])
-    if(!prebuilt?.admitted[id])throw Error('Required Pages stage missing or stale: '+id);
+  const pages=process.env.INKWAVE_PAGES_NATIVE==='1';
+  const pagesRecords=new Map();
+  for(const [id,entry] of Object.entries(prebuilt?.admitted||{})){
+   const raw=fs.readFileSync(path.join(prebuiltRoot,id,'stage.json'));
+   if(hash(raw)!==entry.stageSha256)throw Error('Prebuilt changed during admission: '+id);
+   const record=JSON.parse(raw);
+   if(!record.extra?.placedObjects)continue;
+   // Different collision and paint IDs must never share a multiplayer room
+   // with the OBJ fallback. Both delivery modes share this geometry identity.
+   const stage=stages.find(s=>s.id===id);
+   stage.integritySha256=hash(JSON.stringify([stage.integritySha256,record.arrays]));
+   entry.placedGeometry=true;
+   if(pages){
+    const data=pagesStageRecord(record);
+    entry.bytes=data.length;
+    entry.stageSha256=hash(data);
+    pagesRecords.set(id,data);
+   }
+  }
+  if(pages){
+   const plans=JSON.parse(fs.readFileSync(new URL('../../patches/native-stages/tools/experimental/placed-objects.json',import.meta.url)));
+   for(const id of Object.keys(plans))
+    if(!prebuilt?.admitted[id]?.placedGeometry)throw Error('Missing placed objects: '+id);
+   if(stages.length!==25||stages.some(s=>!prebuilt?.admitted[s.id]))throw Error('Incomplete Pages stage payload');
    config.prebuilt.deflateArrays=true;
   }
-  return {root:null,prebuiltRoot,config,textureFiles};
+  return {root:null,prebuiltRoot,config,textureFiles,pagesRecords};
  }
  const root=fs.realpathSync(path.resolve(assetPath)),catalog=JSON.parse(fs.readFileSync(path.join(root,'catalog.json')));
  if(catalog.schema!==1||catalog.sourceCommit!==SOURCE_COMMIT||!Array.isArray(catalog.stages)||!catalog.stages.length||new Set(catalog.stages.map(s=>s.id)).size!==catalog.stages.length)throw Error('Native build requires unique pinned stage conversions');
@@ -127,14 +166,19 @@ export function copyPrebuiltNativeAssets(build,prepared){
   for(const p of t.packs)packs.add(p);
  }
  for(const id of Object.keys(stages)){
-  const dir=path.join(prepared.prebuiltRoot,id),record=JSON.parse(fs.readFileSync(path.join(dir,'stage.json')));
+  const dir=path.join(prepared.prebuiltRoot,id);
+  const raw=prepared.pagesRecords?.get(id)??fs.readFileSync(path.join(dir,'stage.json'));
+  const record=JSON.parse(raw);
   fs.mkdirSync(path.join(target,id),{recursive:true});
   // Only Pages has a 1 GiB whole-site limit. Preserve the original digests:
   // the streaming reader checks uncompressed bytes before publishing an array.
   for(const file of ['stage.json',...Object.values(record.arrays).flatMap(a=>a.chunks.map(c=>c.file))]){
    const src=path.join(dir,file),dest=path.join(target,id,file);
-   if(prepared.config.prebuilt.deflateArrays && file!=='stage.json'){
-    const compressed=deflateSync(fs.readFileSync(src),{level:3});
+   if(file==='stage.json'){
+    fs.writeFileSync(dest,raw);
+    bytes+=raw.length;
+   }else if(prepared.config.prebuilt.deflateArrays){
+    const compressed=deflateSync(fs.readFileSync(src),{level:6});
     fs.writeFileSync(dest+'.deflate',compressed);
     bytes+=compressed.length;
    }else{

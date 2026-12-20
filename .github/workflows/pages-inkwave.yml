@@ -62,7 +62,7 @@ jobs:
             reports/ink-volume/source
             native-prebuilt
 
-      # Full payloads for repaired and placed stages, colour only for the rest.
+      # Verify all payloads before selecting the Pages texture subset.
       - name: Restore native texture LFS cache
         uses: actions/cache@v4
         with:
@@ -74,9 +74,7 @@ jobs:
         run: |
           set -euo pipefail
           git lfs install --local
-          git lfs pull --include="native-prebuilt/*/stage.json"
-          files=$(node scripts/lib/inkwave-pages-native-files.mjs)
-          git lfs pull --include="$files"
+          git lfs pull --include="native-prebuilt/**"
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

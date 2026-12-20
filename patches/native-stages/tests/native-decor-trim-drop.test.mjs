@@ -147,6 +147,8 @@ test('Native decor preserves structural terrain across all 25 pinned prebuilt st
   }
   assert.equal(pointerCount, 0, 'missing verified stage manifest contents (Git LFS pointers are not JSON)');
   const repairs = JSON.parse(fs.readFileSync(new URL('../tools/experimental/display-repairs.json', import.meta.url)));
+  const additions = JSON.parse(fs.readFileSync(new URL('../tools/experimental/placed-objects.json', import.meta.url)));
+  assert.equal(Object.keys(additions).length, 22);
   const placed = nativeStageCatalog().unavailableStages.map(placedNativeStage).filter(Boolean);
   for (const [dir, content] of rows) {
     const stage = JSON.parse(content);
@@ -155,6 +157,28 @@ test('Native decor preserves structural terrain across all 25 pinned prebuilt st
       assert.equal(createHash('sha256').update(content).digest('hex'), pin.stageSha256);
       assert.deepEqual(stage.manifest.spawnPads, pin.spawnPads);
       assert.equal(stage.extra.displayOptimization.method, 'v9-background-only');
+    }
+    const addition = additions[dir];
+    if (addition) {
+      const {objectCount,triangles,collisionTriangles,...pins} = stage.extra.placedObjects;
+      assert.deepEqual(pins, addition);
+      const parts = stage.manifest.objects.slice(-objectCount);
+      assert.equal(parts.reduce((n,o)=>n+o.ic/3,0),triangles);
+      assert.ok(collisionTriangles > 0 && collisionTriangles <= triangles);
+      assert.deepEqual(new Set(parts.map(o=>o.name.split(/_\d{8,}__/)[0])),new Set(addition.roots));
+      for (const o of parts) {
+        assert.ok(o.active && !o.background && o.ic > 0);
+        const material = stage.manifest.materials[o.material];
+        for (const [role,file] of Object.entries({albedo:material.albedo,...material.maps}))
+          if (file) assert.ok(stage.manifest.prebuiltTextures[file][role], dir+'/'+file);
+      }
+      if (dir==='inkblot') {
+        const display = parts.filter(o=>/^(Lft_UplandPartition|DObj_UplandSekko)_/.test(o.name));
+        assert.equal(display.reduce((n,o)=>n+o.ic/3,0),3149);
+        assert.ok(display.every(o=>o.collidable));
+        assert.equal(display.filter(o=>o.paintable).length,1);
+        assert.ok(display.find(o=>o.material.endsWith('_UplandPartition')).paintable);
+      }
     }
     const plan = repairs[dir];
     if (plan) assert.deepEqual(stage.extra.displayRepair, {

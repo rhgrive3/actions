@@ -45,10 +45,10 @@ test('Airport keeps known gameplay bounds and base display assets out of the enc
   assert.equal(plans.airport, undefined);
   // A prior display-only trial accidentally changed collidable cover bounds.
   // Accept both a source checkout with pointers and a hydrated build checkout.
-  for (const [file, size, oid] of [
-    ['stage.json', 262909, '198ced7192d608850b04a7b68d9e033f012dff38b3bebe0c6767bd46017f08e4'],
-    ['indices.0.bin', 1912380, 'c914d7f77a9cf2653c62333044c859e99dc92db0790ed33013d0002179249369'],
-    ['vertices.0.bin', 6185472, '63fc809ffe9ed51eb35e42fda9cf33e823185015e83c02724e5d4e48a51f09fe'],
+  for (const [file, size, oid, baseSize, baseOid] of [
+    ['stage.json', 301514, '0ce6c86d2c25051dee5e10c7cb47f1cb44ec88deb5ff751d79a8651096fc49fb', 262909, '198ced7192d608850b04a7b68d9e033f012dff38b3bebe0c6767bd46017f08e4'],
+    ['indices.0.bin', 2127132, '3ac41fbd25a8fb3fb40b039e59791f6564ae51129d36df00314eda84502e8ee7', 1912380, 'c914d7f77a9cf2653c62333044c859e99dc92db0790ed33013d0002179249369'],
+    ['vertices.0.bin', 6972864, '19a0935bc24c16a2b6d91fbc195a4e821be7683b43eb71b3c86278c173a1261b', 6185472, '63fc809ffe9ed51eb35e42fda9cf33e823185015e83c02724e5d4e48a51f09fe'],
   ]) {
     const asset = `native-prebuilt/airport/${file}`;
     const repo = new URL('../../../', import.meta.url);
@@ -64,6 +64,16 @@ test('Airport keeps known gameplay bounds and base display assets out of the enc
     if (data.length < 200) {
       assert.equal(data.toString(), `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${size}\n`, file);
     } else {
+      // The placed propellers and cover are appended after the entire original mesh.
+      if (file === 'stage.json') {
+        const {manifest, extra} = JSON.parse(data);
+        assert.equal(extra.placedObjects.base, baseOid);
+        const original = manifest.objects.slice(0, 239);
+        const bounds = JSON.stringify([manifest.bounds, manifest.spawnPads, original]);
+        assert.equal(createHash('sha256').update(bounds).digest('hex'), 'cd5b83341d807f08be1a432bcd665055d87d72325050d394d4d08f70ce8c30ea');
+      } else {
+        assert.equal(createHash('sha256').update(data.subarray(0, baseSize)).digest('hex'), baseOid);
+      }
       assert.equal(data.length, size, file);
       assert.equal(createHash('sha256').update(data).digest('hex'), oid, file);
     }
