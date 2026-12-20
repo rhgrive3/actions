@@ -57,7 +57,7 @@ function makeButtonEl(id) {
   return el;
 }
 
-async function loadComposedMobile(viewport = { w: 1024, h: 768 }) {
+async function loadComposedMobile(viewport = { w: 1024, h: 768 }, storage = null) {
   const composed = adaptBuildSource('src/core/mobile.js', readUpstream('src/core/mobile.js'));
   const doc = {
     documentElement: { lang: 'ja', classList: makeClassList() },
@@ -79,7 +79,7 @@ async function loadComposedMobile(viewport = { w: 1024, h: 768 }) {
     document: doc,
     screen: {},
     navigator: {},
-    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    localStorage: storage || { getItem: () => null, setItem() {}, removeItem() {} },
   });
   const mod = new vm.SourceTextModule(composed, { context, identifier: 'composed-mobile-brush.js' });
   const stubExports = {
@@ -115,30 +115,64 @@ async function loadComposedMobile(viewport = { w: 1024, h: 768 }) {
   return { MobileInput: mod.namespace.MobileInput, CONTROLS: mod.namespace.CONTROLS };
 }
 
-test('brushFire defaults to top-left at 160% scale with zero overlap across iPad and phone viewports', async () => {
-  for (const vp of [{ w: 1024, h: 768 }, { w: 1180, h: 820 }, { w: 844, h: 390 }, { w: 667, h: 375 }]) {
+test('both presets keep the brush swing button beside the firing hand and clear of every control', async () => {
+  for (const vp of [{w:1024,h:768}, {w:1180,h:820}, {w:844,h:390}, {w:667,h:375}, {w:568,h:320}]) {
     const { MobileInput, CONTROLS } = await loadComposedMobile(vp);
-    assert.ok(CONTROLS.brushFire, 'CONTROLS.brushFire should exist');
-    assert.equal(CONTROLS.brushFire.ax, 'l');
-    assert.equal(CONTROLS.brushFire.ay, 't');
-    assert.equal(CONTROLS.brushFire.s, 1.6);
-    assert.equal(CONTROLS.brushFire.hold, true);
-    assert.equal(CONTROLS.brushFire.aim, true);
-    const mob = new MobileInput({}, { lastDevice: 'touch' });
-    mob._safeBox = { l: 8, r: 8, t: 6, b: 6 };
-    assert.equal(mob._cfg('brushFire').s, 1.6, 'default scale in _cfg should be 160% (1.6)');
-    const brushBox = mob._box('brushFire');
-    assert.ok(brushBox.x < vp.w / 2 && brushBox.y < vp.h / 2, `${vp.w}x${vp.h}: brushFire should sit in top-left quadrant`);
-    assert.ok(brushBox.x - brushBox.d / 2 >= mob._safeBox.l, `${vp.w}x${vp.h}: brushFire should stay inside left safe edge`);
-    assert.ok(brushBox.y - brushBox.d / 2 >= mob._safeBox.t, `${vp.w}x${vp.h}: brushFire should stay inside top safe edge`);
-    for (const id of Object.keys(CONTROLS)) {
-      if (id === 'brushFire') continue;
-      const other = mob._box(id);
-      const dist = Math.hypot(brushBox.x - other.x, brushBox.y - other.y);
-      const minDist = (brushBox.d + other.d) / 2;
-      assert.ok(dist > minDist, `${vp.w}x${vp.h}: brushFire overlaps ${id} (dist=${dist.toFixed(1)}, min=${minDist.toFixed(1)})`);
+    assert.equal(CONTROLS.brushFire.hold,true);
+    assert.equal(CONTROLS.brushFire.aim,true);
+    const mob = new MobileInput({}, {lastDevice:'touch'});
+    mob._safeBox = {l:8,r:8,t:6,b:6};
+    for (const preset of ['two','three']) {
+      mob.layout = {preset};
+      for (const key of ['fire','brushFire']) {
+        const c = mob._cfg(key), b = mob._box(key);
+        assert.equal(c.ax,preset==='two'?'r':'l');
+        assert.equal(c.ay,preset==='two'?'b':'t');
+        assert.equal(c.s,1);
+        assert.equal(b.x<vp.w/2,preset==='three');
+        assert.equal(b.y<vp.h/2,preset==='three');
+        assert.ok(b.x-b.d/2>=8 && b.y-b.d/2>=6 && b.x+b.d/2<=vp.w-8 && b.y+b.d/2<=vp.h-6);
+        for (const id of Object.keys(CONTROLS)) {
+          if (key===id) continue;
+          const other=mob._box(id);
+          assert.ok(Math.hypot(b.x-other.x,b.y-other.y)>(b.d+other.d)/2, vp.w+' '+preset+' '+key+' overlaps '+id);
+        }
+      }
     }
+    mob.layout.fire={ax:'r',ay:'t',dx:.6,dy:.2,s:1.25};
+    assert.equal(mob._cfg('fire').ax,'r');
+    assert.equal(mob._cfg('fire').s,1.25);
   }
+});
+
+test('touch preset choice survives a reload and never replaces a saved layout', async () => {
+  let stored = null;
+  const {MobileInput} = await loadComposedMobile(undefined, {
+    getItem: key => key==='inkwave.touchLayout' ? stored : null,
+    setItem(key,value) { assert.equal(key,'inkwave.touchLayout'); stored=value; },
+  });
+  const make=()=>new MobileInput({}, {lastDevice:'touch'});
+  const menu = {
+    _openModal(opts) { this.choices=opts.buttons; },
+    _closeModal() { this.choices=null; },
+  };
+  for (const [i,preset] of ['two','three'].entries()) {
+    stored=null;
+    const m=make();
+    m.offerLayout(menu);
+    assert.deepEqual(Array.from(menu.choices,b=>b.label),['2本指　右下','3本指　左上']);
+    menu.choices[i].accept();
+    assert.equal(JSON.parse(stored).preset,preset);
+    const next=make();
+    next.offerLayout(menu);
+    assert.equal(menu.choices,null);
+    assert.equal(next._cfg('fire').ax,i?'l':'r');
+  }
+  stored=JSON.stringify({fire:{ax:'l',ay:'b',dx:.61,dy:.2,s:1.2}});
+  const legacy=make();
+  legacy.offerLayout(menu);
+  assert.equal(menu.choices,null);
+  assert.equal(legacy._cfg('fire').dx,.61);
 });
 
 test('brushFire button visibility tracks equipped brush weapon, layout editor, ink ring, and releases cleanly on weapon switch', async () => {
