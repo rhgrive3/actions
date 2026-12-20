@@ -42,6 +42,7 @@ export async function combatWorld(owner, { emitted = process.env.INKWAVE_COMBAT_
     export * from './patches/splatoon3/runtime/movement.mjs';
     export * from './patches/splatoon3/runtime/weapons.mjs';
     export * from './patches/splatoon3/runtime/gear.mjs';
+    export { installMatchInsights } from './patches/splatoon3/runtime/match-insights.mjs';
     export * from './patches/splatoon3/runtime/flow.mjs';
     export * from './patches/splatoon3/runtime/resources.mjs';
   `, { context, identifier: path.join(SRC, 'integration-fixture.mjs') });

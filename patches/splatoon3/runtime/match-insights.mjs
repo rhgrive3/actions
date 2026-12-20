@@ -27,6 +27,10 @@ let rollContactOwner = null;
 
 // Scope only the actual contact call, never the actor's general rolling
 // stance: a live flick projectile may hit while its owner is now rolling.
+export function isRollerMatchContact(actor) {
+  return actor != null && rollContactOwner === actor;
+}
+
 export function withRollerMatchContact(actor, callback) {
   const previous = rollContactOwner;
   rollContactOwner = actor;
@@ -143,7 +147,8 @@ export function installMatchInsights({ Projectiles, Match, on }) {
   on('all:sub', e => { if (e?.phase === 'spawn' && !e.replay) recordSub(e.actor); });
   on('hit', e => {
     const a = e?.attacker;
-    const bodyContact = a != null && rollContactOwner === a;
+    const bodyContact = isRollerMatchContact(a)
+      || (e?.victim?.remote === true && e.resultRollContact === true && a?.weapon?.kind === 'roller');
     let serial = bodyContact ? null
       : current && !current.ghost && current.owner === a && current.s3ShotSerial > 0 ? current.s3ShotSerial : 0;
     const victim = e?.victim;
