@@ -80,6 +80,8 @@ for (const [id,x,y,z] of [
 // Exercise actual drops, not just the downward ray. A clearance rejection by
 // non-solid foliage used to lose the already crossed floor on the next tick.
 for (const [id, samples] of [
+  ['barnacle', [[-3.17,-1.5,28.87],[2.83,-1.5,-25.63]]],
+  ['robo', [[-11.17,-1.5,26.87],[10.83,-1.5,-26.63]]],
   ['lemuria', [[-14.375,.75,-11.875],[-12.875,.75,12.625]]],
   ['mahi', [[-3.875,0,-22.375],[-3.875,0,26.625]]],
   ['inkblot', [[0,4,-12],[0,4,12],[0,11,0],[3,9.5,4]]],

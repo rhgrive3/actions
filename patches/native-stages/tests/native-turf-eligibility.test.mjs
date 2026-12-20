@@ -139,3 +139,23 @@ test('release derived UV indices after setup, then reproduce exact face predicat
  assert.deepEqual(candidate.mask,mask);
  assert.deepEqual(candidate.turfIgnore,baseline.turfIgnore);
 });
+
+test('supported tiles above water still take ink and score below the airborne death threshold', async () => {
+  const { f, area, paint, kept } = await judge([
+    { name: 'Fld_DryTile', floor: [0, 8, 0, 8, -1.5] },
+    { name: 'Fld_Submerged', floor: [8, 16, 0, 8, -1.625] },
+  ]);
+  assert.ok(f.PLAYER.waterY < -1.5 && -1.5 < f.PLAYER.fallDeathY);
+  const dry = [...kept.keys()].find(face => face.origin.y === -1.5);
+  const wet = [...kept.keys()].find(face => face.origin.y === -1.625);
+  assert.ok(dry.atlas && !dry.nativeEmpty);
+  assert.ok(!wet.atlas && wet.nativeEmpty);
+  near(area, 64, 1e-6, 'only the tile above water counts');
+  const p = new f.THREE.Vector3(4, -1.46, 4);
+  const hit = f.G.physics.raycast(p, new f.THREE.Vector3(0, -1, 0), .1);
+  assert.equal(hit.face, dry.id);
+  for (const team of [1, 0]) {
+    paint.splat(p, 1, team, { seed: .123, instant: true });
+    assert.equal(paint.sample(hit.face, hit.u, hit.v), team + 1);
+  }
+});
