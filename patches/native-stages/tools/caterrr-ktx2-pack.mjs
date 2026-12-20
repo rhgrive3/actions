@@ -29,12 +29,14 @@ const ktx2EncodeTag = role => sha256(JSON.stringify([KTX2_ENCODE[role], PIXEL_PY
 const localPlacement = {
   lemuria: {
     bounds: {minX:-41, maxX:49, minZ:-49, maxZ:49},
-    spawnPads: [[2,3.83,-46],[2,3.83,46]],
+    spawnPads: [[2,6.83,-46],[2,6.83,46]],
+    worldOffsetY: 3,
     sourceNavigation: {wallClimb:true, highDrops:true},
   },
   mahi: {
     bounds: {minX:-77, maxX:77, minZ:-36, maxZ:36},
-    spawnPads: [[-64,19.58,-25],[64,19.58,25]],
+    spawnPads: [[-64,9.58,-25],[64,9.58,25]],
+    worldOffsetY: -10,
   },
   flounder: {bounds:{minX:-44, maxX:44, minZ:-82.45, maxZ:82.45}},
   inkblot: {spawnPads:[[17.5,15.08,-55.5],[-17.5,15.08,55.5]]},
@@ -67,7 +69,7 @@ const catalog = JSON.parse(fs.readFileSync(path.join(HERE, 'caterrr-source-catal
 export function caterrrStageIntegrity(meta) {
   return sha256(JSON.stringify(['caterrr-glb-v1', catalog.commit, meta.id, meta.internal,
     meta.glbSha256, meta.glbBytes, meta.sourceSemantics, meta.sourceNavigation,
-    meta.bounds, meta.spawnPads, meta.spawnBarrier]));
+    meta.bounds, meta.spawnPads, meta.spawnBarrier, ...(meta.worldOffsetY ? [meta.worldOffsetY] : [])]));
 }
 
 export function collectTextureJobs(manifest) {

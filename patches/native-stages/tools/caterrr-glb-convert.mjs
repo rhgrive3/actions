@@ -504,7 +504,7 @@ export function rebuildCaterrrPaint(col) {
   return {mask, triangleFace, chartMaxPlaneError, ...packFaces(faces)};
 }
 
-function packFaces(faces) {
+export function packFaces(faces) {
   const n = faces.length;
   const f64 = new Float64Array(n * FACE_F64);
   const i32 = new Int32Array(n * FACE_I32);
@@ -533,6 +533,41 @@ export function isLongArenaFloor(id, name, min, max) {
   }
   return id === 'urchin' && /^Fld_Crank02_\d+__Asphalt_1__AsphaltBace$/.test(name) &&
     min[0] >= -103.51 && max[0] <= 103.51 && min[2] >= -37.82 && max[2] <= 37.82;
+}
+
+// Keep the original chart grouping and BVH traversal order. Apply the same
+// translation to display, physics, spatial queries and ink before packaging.
+export function alignStaticDeck(data, meta) {
+  const {manifest:m, vertices, triangles, nodes} = data;
+  const dy = meta.worldOffsetY;
+  if (!Number.isFinite(dy) || m.worldOffsetY != null || m.id !== meta.id) throw Error('Invalid deck translation');
+  m.worldOffsetY = dy;
+  for (let i=1; i<vertices.length; i+=8) vertices[i]+=dy;
+  for (let i=1; i<triangles.length; i+=3) triangles[i]+=dy;
+  for (let i=0; i<nodes.length; i+=8) { nodes[i+1]+=dy; nodes[i+4]+=dy; }
+  for (const f of m.faces) {
+    f.origin[1]+=dy;
+    for (const v of f.bounds) v[1]+=dy;
+  }
+  for (const o of m.objects) {
+    for (const v of o.bounds) v[1]=Math.fround(v[1]+dy);
+    if (o.boundingSphere) {
+      const center = o.boundingSphere.center;
+      center[1]+=dy;
+      let r2=0;
+      for (let i=o.vo*8; i<(o.vo+o.vc)*8; i+=8) {
+        r2=Math.max(r2,(vertices[i]-center[0])**2+(vertices[i+1]-center[1])**2+(vertices[i+2]-center[2])**2);
+      }
+      o.boundingSphere.radius=Math.sqrt(r2);
+    }
+  }
+  // Mahi is the static low-tide layout. The separate high-tide sheet at
+  // source Y=12 covers its playable Y=10 deck. Use the game's own sea.
+  if (m.id==='mahi') {
+    const sheet=m.objects.filter(o=>/^FldObj_HiagariWater_\d+__FldObj_HiagariWater__Water$/.test(o.name));
+    if (sheet.length!==1 || sheet[0].collidable) throw Error('Unexpected Mahi water sheet');
+    sheet[0].active=false;
+  }
 }
 
 export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
@@ -769,6 +804,7 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
     triangleFace: charts.triangleFace,
     manifest,
   };
+  if (stageMeta.worldOffsetY) alignStaticDeck(data, stageMeta);
   attachPlayableMetadata(manifest, stageMeta, charts.faces);
   data = prepareDisplayTransport(compactInactiveDisplay(data));
   return {data, usedImages};

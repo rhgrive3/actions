@@ -270,7 +270,7 @@ export class NativePhysics extends Physics {
    state=this._fitState={w:null,s0:null,s1:null,pad:0,limit:0,skipGrates:false,fits:true,boundsReady:false,x0:0,y0:0,z0:0,x1:0,y1:0,z1:0,cb:null};
    state.cb=id=>{
     const st=state,world=st.w;
-    if(!st.fits||(st.skipGrates&&(world.flags[id]&4)))return;
+    if(!st.fits||!(world.flags[id]&1)||(st.skipGrates&&(world.flags[id]&4)))return;
     if(!st.boundsReady){
      const a=st.s0,b=st.s1,p=st.pad;
      st.x0=(a.x<b.x?a.x:b.x)-p;st.y0=(a.y<b.y?a.y:b.y)-p;st.z0=(a.z<b.z?a.z:b.z)-p;

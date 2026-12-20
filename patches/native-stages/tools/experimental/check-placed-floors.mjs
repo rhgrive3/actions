@@ -76,3 +76,39 @@ for (const [id,x,y,z] of [
     }
   }
 }
+
+// Exercise actual drops, not just the downward ray. A clearance rejection by
+// non-solid foliage used to lose the already crossed floor on the next tick.
+for (const [id, samples] of [
+  ['lemuria', [[-14.375,.75,-11.875],[-12.875,.75,12.625]]],
+  ['mahi', [[-3.875,0,-22.375],[-3.875,0,26.625]]],
+  ['inkblot', [[0,4,-12],[0,4,12],[0,11,0],[3,9.5,4]]],
+]) {
+  const group=load(id);
+  for (const [x,y,z] of samples) {
+    const from=new THREE.Vector3(x,y+.25,z);
+    const hit=G.physics.raycast(from,down,.4);
+    assert(hit.hit && hit.face>=0 && Math.abs(hit.point.y-y)<.02,id+' missing paint surface');
+    const {face,u,v}=hit;
+    const visible=new THREE.Raycaster(from,down,0,.4).intersectObject(group,true);
+    assert(visible.some(h=>Math.abs(h.point.y-y)<.02),id+' missing visible floor');
+    for (const team of [1,0]) {
+      G.paint.splat(new THREE.Vector3(x,y+.04,z),1,team,{seed:.123,instant:true});
+      assert.equal(G.paint.sample(face,u,v),team+1,id+' could not repaint');
+    }
+    for (const hz of [30,60,120]) {
+      const actor=f.make();
+      actor._integrate=f.Actor.prototype._integrate;
+      actor.spawnAt(new THREE.Vector3(x,y+(id==='inkblot' && y===4?4.5:1.5),z),0);
+      actor.intent.fire=false;
+      actor.intent.move.set(0,0,0);
+      for (let tick=0;tick<2*hz;tick++) {
+        G.time+=1/hz;
+        actor.update(1/hz);
+        assert(actor.alive,id+' lost the floor at '+hz);
+      }
+      assert(actor.grounded && Math.abs(actor.pos.y-y)<.02,id+' landing '+actor.pos.y+' at '+hz);
+    }
+    console.log(id,'paint + landing',x,y,z);
+  }
+}
