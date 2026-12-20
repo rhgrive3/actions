@@ -758,6 +758,11 @@ export class RankedWorld {
       && footY >= top - 0.32 && footY <= top + (allowAir ? 3.0 : 0.28);
   }
 
+  riderAfterActors(actor) {
+    return actor.alive !== false && (this._riderOnBlock(actor)
+      || (!actor.grounded && !!actor._rankedOnTower && this._inTowerVolume(actor, true)));
+  }
+
   _refreshRideLatches() {
     for (const actor of this.match?.actors || []) {
       if (!actor || actor.alive === false) { if (actor) actor._rankedOnTower = false; continue; }

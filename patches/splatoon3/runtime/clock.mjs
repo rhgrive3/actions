@@ -123,6 +123,7 @@ export function runSimulation(game, dt, options = game._platformSimulationOption
     const gameplayPaused = !!(m && m.paused && !m.attract);
     const offlinePaused = gameplayPaused && !G.netm;
     if (!gameplayPaused) G.time += step;
+    let paintStep = step;
     if (m && !(covered && m.attract)) {
       // The menu budget limits drawing, never the physical integration step.
       // Aggregating three ticks into 50 ms also coarsened collision, facing,
@@ -154,7 +155,7 @@ export function runSimulation(game, dt, options = game._platformSimulationOption
             m.local.intent.jumpPressed = false;
             m.local.intent.throw = false;
           }
-          simulateMatchInterval(m, simDt, G, !offlinePaused, !frozenTickInput);
+          paintStep -= simulateMatchInterval(m, simDt, G, !offlinePaused, !frozenTickInput, true) ?? 0;
         }
         if (m.attract && !m.paused) game._updateAttract(simDt);
         else if (m.state === 'playing' && m.local?.alive && (game.rig.mode !== 'follow' || game.rig.target !== m.local)) game.rig.follow(m.local, true);
@@ -162,7 +163,7 @@ export function runSimulation(game, dt, options = game._platformSimulationOption
     }
     // Delayed paint owns turf/special credit, so it shares gameplay time.
     // Consume paused clock ticks without accumulating paint debt for resume.
-    if (!gameplayPaused && !(covered && m?.attract)) G.paint?.advanceSimulation?.(step);
+    if (paintStep > 0 && !gameplayPaused && !(covered && m?.attract)) G.paint?.advanceSimulation?.(paintStep);
     advanceIntroPresentation(game);
     clock._committedDebtCommand = null;
     if (!frozenTickInput) {

@@ -88,7 +88,8 @@ export function applyBossDamageMutator(boss, k = 1) {
 const LABEL = {
   title: ['BOTS & RULES', 'Bot編成・ルール'], allies: ['Allies', '味方'], enemies: ['Opponents', '相手'],
   random: ['Random', 'ランダム'], allRandom: ['All random', '全員ランダム'], save: ['Save preset', 'プリセット保存'],
-  load: ['Load preset', 'プリセット読込'], none: ['—', '—'], rules: ['Rules (offline only)', 'ルール（オフラインのみ）'],
+  load: ['Load preset', 'プリセット読込'], overwritePreset: ['Overwrite preset', 'プリセット上書き保存'],
+  presetSlot: ['Preset slot', 'プリセット枠'], presetName: ['Preset', 'プリセット'], presetEmpty: [' (empty)', '（空き）'], none: ['—', '—'], rules: ['Rules (offline only)', 'ルール（オフラインのみ）'],
   ink: ['Ink use', 'インク消費'], damage: ['Damage', 'ダメージ'], speed: ['Move speed', '移動速度'], special: ['Special charge', 'スペシャル増加'],
   squad: ['Boss squad', 'ボス戦の人数'], note: ['Applies to you and every Bot alike.', 'あなたと全Botに同じく適用されます。'],
   open: ['Edit', 'へんしゅう'], close: ['Close', 'とじる'], standard: ['Standard rules', '標準ルール'], custom: ['Custom rules', 'カスタムルール'],
@@ -119,7 +120,8 @@ export const CUSTOM_MATCH_CSS = `
 .s3-cm-step__btn:hover { background: rgba(255,255,255,.2); }
 .s3-cm-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 4px 6px; }
 .s3-cm-btn { min-height: 36px; padding: 4px 10px; border: 0; border-radius: 10px; font: 700 13px/1.2 inherit; color: #fff; background: rgba(255,255,255,.12); box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); cursor: pointer; }
-.s3-cm-btn:hover { background: rgba(255,255,255,.2); }
+.s3-cm-btn:not(:disabled):hover { background: rgba(255,255,255,.2); }
+.s3-cm-btn:disabled { opacity: .45; cursor: default; }
 .s3-custom .is-focus { background: rgba(255,255,255,.16); box-shadow: inset 0 0 0 2px var(--a, #ff8a14); }
 .s3-cm-note { margin: 2px 2px 0; font-size: 12px; color: #9fb0c2; }
 .s3-stage-settings .iw-modal__card { max-height: min(92vh, 100%); overflow-y: auto; }
@@ -201,6 +203,9 @@ function buildMenuPanel(mode, storage, ui) {
   if (!globalThis.document) return null;
   if (!document.getElementById('s3-custom-css')) document.head.append(el('style', { id: 's3-custom-css', text: CUSTOM_MATCH_CSS }));
   let cfg = readCustomMatch(storage);
+  const presetSlots = Array.from({ length: MAX_PRESETS }, (_, i) => i + 1);
+  const firstEmptyPreset = () => presetSlots.find(slot => !cfg.presets.some(p => p.slot === slot));
+  let presetPick = cfg.presetSlot ?? firstEmptyPreset() ?? 1;
   let open = false;
   const boss = mode === 'boss';
   const root = el('div', { class: 's3-custom', 'data-custom-match': '' });
@@ -227,14 +232,31 @@ function buildMenuPanel(mode, storage, ui) {
       value: cfg.bossSquad, ui, isDefault: () => false, onChange: v => { cfg.bossSquad = v; save(); render(); } }) : null;
     const rules = ['ink', 'damage', 'speed', 'special'].map(key => stepper({ id: key, label: t(key), options: stepOptions(MUTATOR_STEPS[key]),
       value: cfg.mutators[key], ui, isDefault: v => v === 1, onChange: v => { cfg.mutators[key] = v; save(); } }));
-    let presetPick = cfg.presets[0]?.name ?? null;
-    const preset = cfg.presets.length ? stepper({ id: 'preset', label: t('load'), options: cfg.presets.map(p => [p.name, p.name]),
-      value: presetPick, ui, isDefault: () => false, onChange: v => { presetPick = v; } }) : null;
-    const loadBtn = preset ? action({ id: 'preset-load', label: t('load'), ui, run: () => { cfg = loadPreset(cfg, presetPick); save(); render(); } }) : null;
+    const occupied = slot => cfg.presets.some(p => p.slot === slot);
+    const loadBtn = action({ id: 'preset-load', label: t('load'), ui, run: () => {
+      if (!occupied(presetPick)) return;
+      cfg = loadPreset(cfg, presetPick); save(); render();
+    } });
+    const saveBtn = action({ id: 'preset-save', label: t('save'), ui, run: () => {
+      const wasOccupied = occupied(presetPick);
+      cfg = savePreset(cfg, presetPick);
+      if (!wasOccupied) presetPick = firstEmptyPreset() ?? presetPick;
+      cfg.presetSlot = presetPick;
+      save(); render();
+    } });
+    const refreshPresetActions = () => {
+      const saved = occupied(presetPick);
+      loadBtn.disabled = !saved;
+      saveBtn.textContent = t(saved ? 'overwritePreset' : 'save');
+    };
+    const preset = stepper({ id: 'preset', label: t('presetSlot'),
+      options: presetSlots.map(slot => [slot, `${t('presetName')} ${slot}${occupied(slot) ? '' : t('presetEmpty')}`]),
+      value: presetPick, ui, isDefault: slot => !occupied(slot),
+      onChange: slot => { cfg.presetSlot = presetPick = slot; save(); refreshPresetActions(); } });
+    refreshPresetActions();
     const actions = el('div', { class: 's3-cm-actions' },
       action({ id: 'all-random', label: t('allRandom'), ui, run: () => { cfg.allies = cfg.allies.map(() => null); cfg.enemies = cfg.enemies.map(() => null); save(); render(); } }),
-      action({ id: 'preset-save', label: t('save'), ui, run: () => { cfg = savePreset(cfg, `${ja() ? 'プリセット' : 'Preset'} ${cfg.presets.length % MAX_PRESETS + 1}`); save(); render(); } }),
-      loadBtn);
+      saveBtn, loadBtn);
     const body = el('div', { class: 's3-cm-body' },
       squad,
       el('div', { class: 's3-cm-sec', text: `${t('allies')} / ${t('enemies')}` }),

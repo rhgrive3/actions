@@ -50,6 +50,8 @@ export function stabilizeBotForm(actor, dt, traversal = false, G = null) {
   if (coverCancel) actor._s3BotCoverCancel = null;
   const tacticalBypass = !!actor?._s3BotFormIntentBypass;
   if (actor && '_s3BotFormIntentBypass' in actor) actor._s3BotFormIntentBypass = false;
+  const terrainExit = !!actor?._s3BotTerrainExit;
+  if (terrainExit) actor._s3BotTerrainExit = false;
   const chargeCancel = !!actor?._s3BotChargeCancel;
   if (actor && '_s3BotChargeCancel' in actor) actor._s3BotChargeCancel = false;
   if (!it) return;
@@ -90,7 +92,8 @@ export function stabilizeBotForm(actor, dt, traversal = false, G = null) {
   const grateStand = !want && actor.grounded !== false && !!actor.ground?.grate;
   const zipState = actor._s3AllSpecialState?.id === 'zipcaster' ? actor._s3AllSpecialState : actor.specialActive;
   const zipHookAim = !want && actor.specialActive?.id === 'zipcaster' && (zipState?.phase == null || zipState.phase === 'ready');
-  if (action || cancelCharge || grateStand || zipHookAim || s.t >= BOT_FORM_HOLD ||
+  const requiredTerrainExit = terrainExit && !want && !it.jump && actor.grounded && actor.form === 'squid';
+  if (action || cancelCharge || grateStand || requiredTerrainExit || zipHookAim || s.t >= BOT_FORM_HOLD ||
       (s.t >= BOT_FORM_BYPASS_COOLDOWN && (tacticalBypass || (want && safeOwnInkEntry(actor, it))))) {
     s.squid = want; s.t = 0; return;
   }

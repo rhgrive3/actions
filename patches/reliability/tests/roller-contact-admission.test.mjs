@@ -197,6 +197,7 @@ test('remote Roller contact waits for owner acceptance, retries after rejection,
     const feedback = [];
     sender.G.audio = { play: (...args) => feedback.push(args), loop: () => ({ set(){}, stop(){} }) };
     const hits = [], rejected = [];
+    sender.installMatchInsights(sender);
     sender.on('hit', event => hits.push(event));
     sender.on('hit:rejected', event => rejected.push(event));
 
@@ -233,7 +234,8 @@ test('remote Roller contact waits for owner acceptance, retries after rejection,
     assert.equal(sender.wire.length, 2, 'the rejection acknowledgement admits a retry without starting the configured 0.4-second debounce');
     assert.equal(runner.rollHits.get(victim), sender.G.time);
     // #1185: the hit wire carries its creating match id (m) beside the existing fields.
-    assert.deepEqual(Object.keys(sender.wire[1].data).sort(), ['a', 'd', 'h', 'k', 'l', 'm', 'os', 'rp', 'seq', 'v', 'w']);
+    assert.deepEqual(Object.keys(sender.wire[1].data).sort(), ['a', 'd', 'h', 'k', 'l', 'm', 'os', 'resultRollContact', 'rp', 'seq', 'v', 'w']);
+    assert.equal(sender.wire[1].data.resultRollContact, true);
     assert.equal(sender.wire[1].data.rp, false, 'ordinary contact carries the accepted equipment flag without inventing Punisher');
     assert.equal(sender.wire[1].data.os, false, 'ordinary contact does not invent Object Shredder equipment');
 
@@ -251,9 +253,17 @@ test('remote Roller contact waits for owner acceptance, retries after rejection,
     const confirmation = receiver.wire.at(-1).data;
     assert.ok(confirmation.e?.some(event => event[1] === 'ev' && event[2] === 'hit'),
       'the victim owner reports accepted nonlethal damage through the existing event schema');
+    // Count an unrelated earlier flick without introducing a transport event.
+    sender.attacker.s3Insights = { attacks: 1, serial: 1, landed: 0, hits: 0, damage: 0, subs: 0, landedBits: null };
     sender.deliver('B', confirmation);
     assert.equal(hits.length, 1);
     assert.equal(hits[0].damage, 125);
+    assert.equal(hits[0].resultRollContact, true);
+    const { attacks, hits: mainHits, landed, damage } = sender.attacker.s3Insights;
+    assert.deepEqual({ attacks, mainHits, landed, damage }, { attacks: 1, mainHits: 1, landed: 0, damage: 125 });
+    sender.deliver('B', confirmation);
+    assert.equal(sender.attacker.s3Insights.hits, 1, 'replayed event never double-counts');
+
     assert.equal(hits[0].killed, false);
     runner._roller(1 / 60, { fire: true, firePressed: false }, sender.WEAPONS.roller);
     assert.equal(sender.wire.length, 2, 'the owner acknowledgement turns acceptance into the existing contact cooldown');
@@ -261,6 +271,22 @@ test('remote Roller contact waits for owner acceptance, retries after rejection,
     assert.equal(runner.rollHits.get(victim), sender.G.time);
     assert.equal(feedback.filter(args => args[0] === 'ink_hit_body').length, 0,
       'predicted body audio stays suppressed; accepted hit feedback arrives as the owner event');
+    // Same attacker, victim, weapon and admitted amount; the ordinary hit is
+    // dispatched outside the body-contact scope while the runner is rolling.
+    receiver.victim.hp = 500;
+    receiver.victim.specialActive = null;
+    assert.equal(sender.G.projectiles.applyHit(sender.attacker, victim, 125, 'roller'), 'pending');
+    assert.equal(sender.wire[2].data.resultRollContact, undefined);
+    receiver.deliver('A', sender.wire[2].data);
+    assert.equal(receiver.victim.hp, 375);
+    receiver.advance(); receiver.net._sendTick();
+    sender.deliver('B', receiver.wire.at(-1).data);
+    assert.equal(hits.length, 2);
+    assert.equal(hits[1].resultRollContact, undefined);
+    assert.equal(sender.attacker.s3Insights.landed, 1);
+    assert.equal(sender.attacker.s3Insights.hits, 2);
+    assert.equal(sender.attacker.s3Insights.damage, 250);
+
   } finally {
     sender.dispose(); receiver.dispose();
   }
@@ -280,3 +306,72 @@ test('reset keeps stale-ACK suppression without strongly retaining prior victims
     assert.equal(r.s3PendingRollHits.size,0);assert.equal(r.s3RollHitEpochs.size,0);
   } finally {f.dispose();}
 });
+
+
+for (const weapon of ['s3-brush-normal', 's3-roller-compact']) {
+  test(`catalog body contact preserves a missed swing online: ${weapon}`, async () => {
+    const sender = await combatWorld('A', { network: true, catalog: true });
+    const receiver = await combatWorld('B', { network: true, catalog: true });
+    try {
+      for (const world of [sender, receiver]) {
+        world.attacker.setWeapon(weapon);
+        world.attacker.pos.set(0, 0, 0);
+        world.attacker.yaw = 0; world.attacker.aimDir.set(0, 0, 1);
+        world.attacker.grounded = true;
+        world.victim.pos.set(0, 0, .8);
+        useProductionTransport(world);
+      }
+      const hits = [];
+      sender.installMatchInsights(sender);
+      sender.on('hit', event => hits.push(event));
+      // Emit one real catalog flick, but keep its projectiles out of the
+      // simulation: only the subsequent body contact should deal damage.
+      const a = sender.attacker, dt = 1 / 60;
+      a.weaponRunner.update(dt, { fire: true, firePressed: true });
+      for (let frame = 0; frame < 75; frame++) {
+        sender.G.time += dt;
+        a.weaponRunner.update(dt, { fire: false, firePressed: false });
+      }
+      assert.equal(a.s3Insights.attacks, 1);
+      assert.equal(a.s3Insights.landed, 0);
+      sender.net._sendTick();
+      receiver.deliver('A', sender.wire.at(-1).data);
+      a.vel.set(0, 0, 2);
+      a.intent.move.set(0, 0, 1);
+      a.weaponRunner.update(1/60, { fire: true, firePressed: false });
+      const contact = sender.wire.at(-1).data;
+      assert.equal(contact.k, 'hit');
+      assert.equal(contact.w, weapon);
+      receiver.deliver('A', contact);
+      assert.ok(receiver.victim.hp < 100 && receiver.victim.hp > 0, 'contact was admitted, nonlethal');
+      receiver.net._sendTick();
+      sender.deliver('B', receiver.wire.at(-1).data);
+      assert.equal(hits.length, 1);
+      assert.equal(a.s3Insights.landed, 0, 'the prior flick is still a miss');
+      assert.equal(hits[0].resultRollContact, true);
+      assert.equal(a.s3Insights.hits, 1);
+      assert.equal(a.s3Insights.damage, contact.d);
+      assert.equal(contact.resultRollContact, true);
+
+      // An ordinary accepted hit for the same catalog weapon, even while
+      // rolling, must still credit the swing; no contact metadata is sent.
+      receiver.victim.hp = 500;
+      sender.G.projectiles.applyHit(a, sender.victim, contact.d, weapon);
+      const normal = sender.wire.at(-1).data;
+      assert.notEqual(normal.seq, contact.seq);
+      assert.equal(normal.resultRollContact, undefined);
+      receiver.deliver('A', normal);
+      assert.equal(receiver.victim.hp, 500 - contact.d);
+      receiver.advance();
+      receiver.net._sendTick();
+      sender.deliver('B', receiver.wire.at(-1).data);
+      assert.equal(hits.length, 2);
+      assert.equal(hits[1].resultRollContact, undefined);
+      assert.equal(a.s3Insights.landed, 1);
+      assert.equal(a.s3Insights.hits, 2);
+      assert.equal(a.s3Insights.damage, 2 * contact.d);
+    } finally {
+      sender.dispose(); receiver.dispose();
+    }
+  });
+}
