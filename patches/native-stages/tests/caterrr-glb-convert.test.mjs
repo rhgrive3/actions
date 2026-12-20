@@ -542,3 +542,27 @@ test('full audit rejects missing texture variants, corrupt packs and invalid KTX
   fs.writeFileSync(path.join(dir, file), bytes);
   assert.throws(() => auditKtx2(dir, m), /packs\//);
 });
+
+test('offline trial audit validates all extracted textures and rejects unexpected files', async t => {
+  const {auditTrial} = await import('../tools/audit-caterrr-prebuilt.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-textures-'));
+  t.after(() => fs.rmSync(tmp, {recursive:true, force:true}));
+  const glb = buildSyntheticGLB();
+  const pin = {...synthetic, caterrrSource:synthetic.internal,
+    glbSha256:createHash('sha256').update(glb).digest('hex'), glbBytes:glb.length};
+  for (const packTables of [false, true]) {
+    const data = convertCaterrrGLB(glb, pin);
+    const {stageDir} = writeMinimalPrebuilt(tmp, pin, data, {extractTextures:true, packTables, overwrite:true});
+    assert.ok(auditTrial(tmp, pin).cells > 0);
+    const file = path.join(stageDir, data.usedImages[0].file);
+    fs.writeFileSync(file + '.extra', 'unexpected');
+    assert.throws(() => auditTrial(tmp, pin), /extra/);
+    fs.unlinkSync(file + '.extra');
+    const pixels = fs.readFileSync(file);
+    pixels[0] ^= 1;
+    fs.writeFileSync(file, pixels);
+    assert.throws(() => auditTrial(tmp, pin), /textures\//);
+    fs.writeFileSync(file, pixels.subarray(1));
+    assert.throws(() => auditTrial(tmp, pin), /textures\//);
+  }
+});

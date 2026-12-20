@@ -1,4 +1,4 @@
-// Offline audit of the trial records. Requires hydrated LFS files, never source GLBs.
+// Offline audit of full KTX2 and local trial records. Requires hydrated LFS files, never source GLBs.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs';
@@ -58,6 +58,26 @@ function readArrays(dir, record) {
     assert.equal(data.length, a.length * Type.BYTES_PER_ELEMENT, name);
     arrays[name] = new Type(data.buffer, data.byteOffset, a.length);
     if (Type === Float32Array || Type === Float64Array) assert.ok(arrays[name].every(Number.isFinite), name);
+  }
+  const textures = path.join(dir, 'textures');
+  if (record.schema !== PREBUILT_SCHEMA && fs.existsSync(textures)) {
+    // Optional for external trials only. Keep full LFS records free of source pixels.
+    assert.ok(fs.lstatSync(textures).isDirectory());
+    const entries = Object.entries(record.manifest.textureIntegrity);
+    assert.ok(entries.length);
+    const names = [];
+    for (const [file, info] of entries) {
+      assert.match(file, /^textures\/[a-f0-9]{24}\.(png|jpg|webp)$/);
+      assert.ok(file.startsWith('textures/' + info.sha256.slice(0, 24) + '.'));
+      const target = path.join(dir, file);
+      assert.ok(fs.lstatSync(target).isFile(), file);
+      const data = fs.readFileSync(target);
+      assert.equal(data.length, info.bytes, file);
+      assert.equal(hash(data), info.sha256, file);
+      names.push(path.basename(file));
+    }
+    assert.deepEqual(fs.readdirSync(textures).sort(), names.sort());
+    files.push('textures');
   }
   assert.deepEqual(fs.readdirSync(dir).sort(), files.sort());
   return arrays;
