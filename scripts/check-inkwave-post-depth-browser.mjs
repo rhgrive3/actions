@@ -35,7 +35,7 @@ try{
  const result=await page.evaluate(async ({base,engine})=>{
   const THREE=await import('three'),{Renderer}=await import(base+'src/core/renderer.js'),{ScreenFX}=await import(base+'src/fx/screenfx.js'),{G}=await import(base+'src/core/ctx.js');
   let width=320,height=180;Object.defineProperty(window,'innerWidth',{configurable:true,get:()=>width});Object.defineProperty(window,'innerHeight',{configurable:true,get:()=>height});
-  const rows=[],lifecycle=[],contextRecovery=[];let negativeControl=false,frameCount=0;
+  const rows=[],lifecycle=[],contextRecovery=[];const expectedReserve=q=>engine==='webkit'&&(q==='low'||q==='medium');let negativeControl=false,frameCount=0;
   const make=(quality,baseline,touch=true,rejectPacked=false)=>{
    G.mobile={touch,ios:touch};G.settings={quality,shadows:false,bloom:false};G.env={grade:{uLift:0}};
    const R=new Renderer(document.querySelector('#host'),G.settings),r=R.renderer,gl=r.getContext(),live=new Set();let created=0,deleted=0,sceneDraws=0;
@@ -46,7 +46,7 @@ try{
    const frontMat=new THREE.MeshBasicMaterial({color:0xf32b19}),backMat=new THREE.MeshBasicMaterial({color:0x1769ed}),frontGeo=new THREE.PlaneGeometry(1.4,1.4),backGeo=new THREE.PlaneGeometry(5,4),front=new THREE.Mesh(frontGeo,frontMat),back=new THREE.Mesh(backGeo,backMat);
    front.position.z=1;back.renderOrder=1;scene.add(front,back);R.setScene(scene,camera);const fx=new ScreenFX(R,G);
    const render=r.render;r.render=function(s,...a){if(s===scene){sceneDraws++;if(R._composerPackedCapable&&r.getRenderTarget()!==R.composer.renderTarget2)throw Error('Scene drew into the color-only target');}return render.call(this,s,...a);};
-   const flags=()=>({post:R.composer.renderTarget1.depthBuffer,scene:R.composer.renderTarget2.depthBuffer,packed:R._composerUsesPackedTarget,canPack:R._composerPackedCapable,fxaa:!!R.fxaa?.enabled,srgb8:!!R._composerPostTargetSrgb8,wantSrgb8:!!R._composerWantPostTargetSrgb8,active:fx.pass.enabled,postType:R.composer.renderTarget1.texture.type,sceneType:R.composer.renderTarget2.texture.type,live:live.size,size:[R.composer.renderTarget1.width,R.composer.renderTarget1.height],created,deleted,sceneDraws});
+   const flags=()=>({quality,reserved:!!R.composer.renderTarget1._iwReservedPostDepth,post:R.composer.renderTarget1.depthBuffer,scene:R.composer.renderTarget2.depthBuffer,packed:R._composerUsesPackedTarget,canPack:R._composerPackedCapable,fxaa:!!R.fxaa?.enabled,srgb8:!!R._composerPostTargetSrgb8,wantSrgb8:!!R._composerWantPostTargetSrgb8,active:fx.pass.enabled,postType:R.composer.renderTarget1.texture.type,sceneType:R.composer.renderTarget2.texture.type,live:live.size,size:[R.composer.renderTarget1.width,R.composer.renderTarget1.height],created,deleted,sceneDraws});
    return {R,r,gl,fx,scene,camera,front,live,flags,dispose(){fx.dispose();R._disposeComposer();frontGeo.dispose();backGeo.dispose();frontMat.dispose();backMat.dispose();if(live.size)throw Error('Retained renderbuffers after disposal: '+live.size);r.dispose();/* Retire owned test contexts instead of depending on GC to stay below the browser context limit. */R._contextLost=true;r.forceContextLoss();r.domElement.remove();}};
   };
   const effects=[null,'damage','heart','swim','aura','flood','reveal','splat'];
@@ -61,10 +61,11 @@ try{
   };
   const compare=(a,b,label)=>{if(a.pixels.length!==b.pixels.length)throw Error(label+' pixel lengths');const allowSrgb8Lsb=engine==='webkit'&&a.flags.srgb8&&b.flags.srgb8&&a.flags.post!==b.flags.post;const maxChanged=allowSrgb8Lsb?Math.max(16,Math.floor(a.pixels.length*.0005)):0;let nonblank=0,changed=0,maxDiff=0,alphaDiff=0,first=null;for(let i=0;i<a.pixels.length;i++){const d=Math.abs(a.pixels[i]-b.pixels[i]);if(d){changed++;if(d>maxDiff)maxDiff=d;if(i%4===3)alphaDiff++;if(!first)first=[i,a.pixels[i],b.pixels[i]];}if(i%4!==3&&a.pixels[i]>24)nonblank++;}if(alphaDiff||maxDiff>(allowSrgb8Lsb?2:0)||changed>maxChanged)throw Error(label+' changed channel '+first[0]+' ('+first[1]+' vs '+first[2]+', changed='+changed+', maxDiff='+maxDiff+', alphaDiff='+alphaDiff+', a='+JSON.stringify(a.flags)+', b='+JSON.stringify(b.flags)+')');if(nonblank<100)throw Error(label+' blank frame');return {changedChannels:changed,maxDiff};};
   const mobileRoles=(a,b,label,gl)=>{
+   const reserved=expectedReserve(b.flags.quality);if(b.flags.reserved!==reserved)throw Error(label+' wrong WebKit depth compatibility scope: '+JSON.stringify(b.flags));
    const expectedPacked=!b.flags.active&&(G.env?.grade?.uLift??0)>=0;
    const expectedSrgb8=b.flags.fxaa;
    const expectedPostType=expectedSrgb8?THREE.UnsignedByteType:(expectedPacked?THREE.UnsignedInt101111Type:THREE.HalfFloatType);
-   if(!a.flags.canPack||!b.flags.canPack||a.flags.packed!==expectedPacked||b.flags.packed!==expectedPacked||a.flags.srgb8!==expectedSrgb8||b.flags.srgb8!==expectedSrgb8||a.flags.wantSrgb8!==expectedSrgb8||b.flags.wantSrgb8!==expectedSrgb8||a.flags.postType!==expectedPostType||a.flags.live!==2||b.flags.live!==1||b.flags.post!==false||b.flags.scene!==true||b.depth[0]!==gl.NONE||b.depth[1]!==gl.RENDERBUFFER||a.depth[0]!==gl.RENDERBUFFER||a.depth[1]!==gl.RENDERBUFFER||b.flags.sceneType!==THREE.HalfFloatType||b.flags.postType!==expectedPostType)throw Error(label+' unexpected mobile precision/depth roles');
+   if(!a.flags.canPack||!b.flags.canPack||a.flags.packed!==expectedPacked||b.flags.packed!==expectedPacked||a.flags.srgb8!==expectedSrgb8||b.flags.srgb8!==expectedSrgb8||a.flags.wantSrgb8!==expectedSrgb8||b.flags.wantSrgb8!==expectedSrgb8||a.flags.postType!==expectedPostType||a.flags.live!==2||b.flags.live!==(reserved?2:1)||b.flags.post!==reserved||b.flags.scene!==true||b.depth[0]!==(reserved?gl.RENDERBUFFER:gl.NONE)||b.depth[1]!==gl.RENDERBUFFER||a.depth[0]!==gl.RENDERBUFFER||a.depth[1]!==gl.RENDERBUFFER||b.flags.sceneType!==THREE.HalfFloatType||b.flags.postType!==expectedPostType)throw Error(label+' unexpected mobile precision/depth roles');
   };
   const digest=async pixels=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',pixels)),v=>v.toString(16).padStart(2,'0')).join('');
   for(const quality of ['low','medium','high']){
@@ -79,6 +80,16 @@ try{
       rows.push({quality,width:w,height:h,scale,effect:effect||'idle',pixelHash:await digest(b.pixels),before:a.flags,after:b.flags,...diff,depthBefore:a.depth,depthAfter:b.depth});
      }
     }
+    if(expectedReserve(quality)){
+     const before=pair[1].flags();
+     for(const effect of [null,'swim',null,'swim',null]){
+      pair.forEach(p=>prepare(p,effect));const [a,b]=pair.map(capture);
+      compare(a,b,'same-size depth reservation '+effect);
+      mobileRoles(a,b,'same-size depth reservation '+effect,pair[1].gl);
+      if(b.flags.created!==before.created||b.flags.deleted!==before.deleted)throw Error('Swim/idle transition reallocated post depth');
+     }
+     lifecycle.push({quality,postDepthStableAcrossSwimIdle:true,before,after:pair[1].flags()});
+    }
     for(const effect of [null,'damage']){
      pair.forEach(p=>{p.R.fxaa.enabled=false;prepare(p,effect);});const a=capture(pair[0]),b=capture(pair[1]);const diff=compare(a,b,'FXAA disabled '+effect);mobileRoles(a,b,'FXAA disabled '+effect,pair[1].gl);
      rows.push({quality,fxaa:false,effect:effect||'idle',pixelHash:await digest(b.pixels),before:a.flags,after:b.flags,...diff});
@@ -92,10 +103,10 @@ try{
     Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});document.dispatchEvent(new Event('visibilitychange'));
     if(pair.some(p=>p.live.size||p.R.composer.renderTarget1))throw Error('Hidden composer retained its depth attachments');
     delete document.visibilityState;document.dispatchEvent(new Event('visibilitychange'));pair.forEach(p=>prepare(p,null));
-    const resumed=pair.map(capture);compare(resumed[0],resumed[1],'visible reconstruction');if(resumed[1].flags.live!==1||resumed[0].flags.live!==2)throw Error('Rebuilt composer lost depth roles');
+    const resumed=pair.map(capture);compare(resumed[0],resumed[1],'visible reconstruction');if(resumed[1].flags.live!==(expectedReserve(quality)?2:1)||resumed[0].flags.live!==2)throw Error('Rebuilt composer lost depth roles');
     lifecycle.push({quality,visibility:'hidden release / visible rebuild',before:resumed[0].flags,after:resumed[1].flags});
     pair.forEach(p=>p.R.composer.reset());
-    const resetFrames=pair.map(capture);compare(resetFrames[0],resetFrames[1],'native composer reset');compare(resumed[1],resetFrames[1],'reset output continuity');if(resetFrames[1].flags.live!==1||resetFrames[0].flags.live!==2)throw Error('Reset cloned away the scene/post depth roles');
+    const resetFrames=pair.map(capture);compare(resetFrames[0],resetFrames[1],'native composer reset');compare(resumed[1],resetFrames[1],'reset output continuity');if(resetFrames[1].flags.live!==(expectedReserve(quality)?2:1)||resetFrames[0].flags.live!==2)throw Error('Reset cloned away the scene/post depth roles');
     lifecycle.push({quality,operation:'native composer reset',before:resetFrames[0].flags,after:resetFrames[1].flags});
     Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});document.dispatchEvent(new Event('visibilitychange'));
     if(pair.some(p=>p.live.size||p.R.composer.renderTarget1))throw Error('Hidden composer retained active reconstruction attachments');
@@ -145,7 +156,8 @@ try{
    }finally{G.match=savedMatch;G.net=savedNet;p.R._contextRecoveryOverlay?.remove();p.dispose();}
    const fresh=make(quality,baseline);
    try{prepare(fresh,null);const after=capture(fresh);const diff=compare(before,after,quality+' clean reconstruction after context loss');
-    if(after.flags.live!==(baseline?2:1)||after.flags.post!==baseline||!after.flags.scene)throw Error('Clean renderer lost scene/post depth policy');
+    const needsPostDepth=baseline||expectedReserve(quality);
+    if(after.flags.live!==(needsPostDepth?2:1)||after.flags.post!==needsPostDepth||!after.flags.scene)throw Error('Clean renderer lost scene/post depth policy');
     Object.assign(contextRecovery.at(-1),{cleanReconstructionChangedChannels:diff.changedChannels,cleanReconstructionMaxDiff:diff.maxDiff,cleanDepth:after.depth,cleanFlags:after.flags});
    }finally{fresh.dispose();}
   }
