@@ -5,6 +5,7 @@ import { parse } from '../../loading-cache/vendor/acorn.mjs';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { installPortraitWork } from '../portrait-work.mjs';
+import { compileForTarget, holdResultsUntilLinked, resultsHeld } from '../showcase-shader-warm.mjs';
 
 const rawShowcase = fs.readFileSync(new URL('../../../inkwave-public/src/game/showcase.js', import.meta.url), 'utf8');
 const composedShowcase = adaptBuildSource('src/game/showcase.js', rawShowcase);
@@ -72,13 +73,13 @@ function buildComposedShowcaseClass(G, copyCanvas) {
 
   const Showcase = new Function(
     'THREE', 'G', 'SLOTS', 'CHAR_H', 'OVERLAY', 'PEDESTAL', 'ZERO_M', 'copyCanvas',
-    'cachePortrait', 'releasePortrait', 'innerWidth', 'innerHeight',
+    'cachePortrait', 'releasePortrait', 'innerWidth', 'innerHeight', 'holdResultsUntilLinked', 'compileForTarget',
     `class Showcase {\n${methods}\n}\n${protoAssignMatch[0]}\nreturn Showcase;`,
   )(
     THREE, G, SLOTS, 1.62, OVERLAY, PEDESTAL, ZERO_M, copyCanvas,
     (sc, key, cv) => { sc._pcache.set(key, cv); return true; },
     () => {},
-    1280, 720,
+    1280, 720, holdResultsUntilLinked, compileForTarget,
   );
   return { Showcase, OVERLAY };
 }
@@ -383,8 +384,13 @@ test('showResults() asynchronously warms hidden characters and instanced FX via 
   const { sc } = createComposedFixture(G);
 
   const observed = [];
+  const screen = null;
+  let current = screen;
+  sc.r.getRenderTarget = () => current;
+  sc.r.setRenderTarget = (target) => { current = target; };
   sc.r.compileAsync = (scene, camera) => {
     observed.push({
+      target: current,
       sceneMatch: scene === sc.scene,
       cameraMatch: camera === sc.camera,
       charVis: sc.chars.map((c) => c.root.visible),
@@ -410,6 +416,15 @@ test('showResults() asynchronously warms hidden characters and instanced FX via 
   sc.showResults(0, true, new THREE.Color(0xff8a14), styles);
 
   assert.equal(observed.length, 1, 'compileAsync invoked once on showResults');
+  // Programs are keyed by the render target: render() draws the podium into
+  // an HDR target, so the warm-up must compile against a target, not the
+  // screen, and leave the caller's target as it was.
+  assert.ok(observed[0].target?.isWebGLRenderTarget, 'compiled against a render target');
+  assert.equal(observed[0].target.texture.type, THREE.HalfFloatType);
+  assert.equal(current, screen, 'previous render target restored');
+  assert.ok(resultsHeld(sc), 'podium held while the programs link');
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(resultsHeld(sc), false, 'released once compileAsync resolves');
   assert.equal(observed[0].sceneMatch, true);
   assert.equal(observed[0].cameraMatch, true);
   assert.deepEqual(observed[0].charVis, [true, true, true, true], 'all 4 chars temporarily visible during compileAsync');
