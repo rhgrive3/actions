@@ -29,14 +29,12 @@ const ktx2EncodeTag = role => sha256(JSON.stringify([KTX2_ENCODE[role], PIXEL_PY
 const localPlacement = {
   lemuria: {
     bounds: {minX:-41, maxX:49, minZ:-49, maxZ:49},
-    spawnPads: [[2,6.83,-46],[2,6.83,46]],
-    worldOffsetY: 3,
+    spawnPads: [[2,3.83,-46],[2,3.83,46]],
     sourceNavigation: {wallClimb:true, highDrops:true},
   },
   mahi: {
     bounds: {minX:-77, maxX:77, minZ:-36, maxZ:36},
-    spawnPads: [[-64,9.58,-25],[64,9.58,25]],
-    worldOffsetY: -10,
+    spawnPads: [[-64,19.58,-25],[64,19.58,25]],
   },
   flounder: {bounds:{minX:-44, maxX:44, minZ:-82.45, maxZ:82.45}},
   inkblot: {spawnPads:[[17.5,15.08,-55.5],[-17.5,15.08,55.5]]},
@@ -54,6 +52,15 @@ export function resolveStageMetadata(baseStage) {
     sourceSemantics:def.sourceSemantics, sourceNavigation:def.sourceNavigation,
     ...local,
   };
+}
+
+// Both the full comparison archive and the small trial archive keep raw
+// GLB coordinates. Only the low-tide release builds opt into this transform.
+export function resolveDeckMetadata(baseStage) {
+  const meta=resolveStageMetadata(baseStage);
+  const dy=meta.id==='lemuria'?3:meta.id==='mahi'?-10:0;
+  if (!dy) throw Error('No deck placement for '+meta.id);
+  return {...meta,worldOffsetY:dy,spawnPads:meta.spawnPads.map(([x,y,z])=>[x,Math.round((y+dy)*100)/100,z])};
 }
 
 export function attachPlayableMetadata(manifest, stageMeta) {

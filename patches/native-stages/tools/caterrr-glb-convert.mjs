@@ -504,7 +504,7 @@ export function rebuildCaterrrPaint(col) {
   return {mask, triangleFace, chartMaxPlaneError, ...packFaces(faces)};
 }
 
-export function packFaces(faces) {
+function packFaces(faces) {
   const n = faces.length;
   const f64 = new Float64Array(n * FACE_F64);
   const i32 = new Int32Array(n * FACE_I32);
@@ -535,19 +535,24 @@ export function isLongArenaFloor(id, name, min, max) {
     min[0] >= -103.51 && max[0] <= 103.51 && min[2] >= -37.82 && max[2] <= 37.82;
 }
 
-// Keep the original chart grouping and BVH traversal order. Apply the same
-// translation to display, physics, spatial queries and ink before packaging.
+// Shift before building charts and spatial indices. Preserve the original
+// collision triangle order and normals, including cyclic display duplicates.
 export function alignStaticDeck(data, meta) {
-  const {manifest:m, vertices, triangles, nodes} = data;
+  const {manifest:m, vertices, triangles} = data;
   const dy = meta.worldOffsetY;
   if (!Number.isFinite(dy) || m.worldOffsetY != null || m.id !== meta.id) throw Error('Invalid deck translation');
   m.worldOffsetY = dy;
   for (let i=1; i<vertices.length; i+=8) vertices[i]+=dy;
   for (let i=1; i<triangles.length; i+=3) triangles[i]+=dy;
-  for (let i=0; i<nodes.length; i+=8) { nodes[i+1]+=dy; nodes[i+4]+=dy; }
-  for (const f of m.faces) {
-    f.origin[1]+=dy;
-    for (const v of f.bounds) v[1]+=dy;
+  // Float32 translation can slightly change the area of small triangles.
+  // Match the corner order and rounding of collision() in source-convert.
+  const f=Math.fround, t=triangles;
+  const areas=data.areas=new Float32Array(t.length/9);
+  for (let i=0; i<t.length; i+=9) {
+    const x=f(t[i+3]-t[i]), y=f(t[i+4]-t[i+1]), z=f(t[i+5]-t[i+2]);
+    const u=f(t[i+6]-t[i]), v=f(t[i+7]-t[i+1]), w=f(t[i+8]-t[i+2]);
+    const a=f(f(y*w)-f(z*v)), b=f(f(z*u)-f(x*w)), c=f(f(x*v)-f(y*u));
+    areas[i/9]=f(Math.sqrt(f(f(f(a*a)+f(b*b))+f(c*c))))*.5;
   }
   for (const o of m.objects) {
     for (const v of o.bounds) v[1]=Math.fround(v[1]+dy);
@@ -742,6 +747,12 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
 
   const geometry = {vertices, indices, objects};
   const col = collision(geometry);
+  const placement={id:stageMeta.id,objects};
+  if (stageMeta.worldOffsetY) {
+    const source={manifest:placement,vertices,triangles:col.triangles};
+    alignStaticDeck(source,stageMeta);
+    col.areas=source.areas;
+  }
   const bvh = buildSourceBVH(col.triangles, {compactCenters: compactBVHCenters});
   const charts = buildCaterrrCharts(col);
 
@@ -776,6 +787,7 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
     sourceBytes,
     version1130Verified: false,
     coordinates: 'glTF 2.0 Y-up meters baked to world float32',
+    ...(placement.worldOffsetY ? {worldOffsetY:placement.worldOffsetY} : {}),
     objects,
     materials,
     faces: charts.faces,
@@ -804,7 +816,6 @@ export function convertCaterrrGLB(glbBuffer, stageMeta, options = {}) {
     triangleFace: charts.triangleFace,
     manifest,
   };
-  if (stageMeta.worldOffsetY) alignStaticDeck(data, stageMeta);
   attachPlayableMetadata(manifest, stageMeta, charts.faces);
   data = prepareDisplayTransport(compactInactiveDisplay(data));
   return {data, usedImages};

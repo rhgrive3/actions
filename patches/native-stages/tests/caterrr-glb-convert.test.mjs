@@ -589,3 +589,16 @@ test('static deck elevation translates display, collision, BVH and paint charts 
     }
   }
 });
+
+test('archived trials and full comparison records retain source-height pads independently of deployed decks', async () => {
+  const {resolveStageMetadata,resolveDeckMetadata,caterrrStageIntegrity}=await import('../tools/caterrr-ktx2-pack.mjs');
+  for(const [id,sourceY,deckY] of [['lemuria',3.83,6.83],['mahi',19.58,9.58]]){
+    const pin=loadCaterrrCatalog().stages.find(s=>s.id===id);
+    const archive=resolveStageMetadata(pin), deck=resolveDeckMetadata(pin);
+    assert.equal(archive.worldOffsetY,undefined);
+    assert.deepEqual(archive.spawnPads.map(p=>p[1]),[sourceY,sourceY]);
+    assert.deepEqual(deck.spawnPads.map(p=>p[1]),[deckY,deckY]);
+    assert.notEqual(caterrrStageIntegrity(archive),caterrrStageIntegrity(deck));
+    assert.deepEqual(resolveStageMetadata(pin),archive);
+  }
+});

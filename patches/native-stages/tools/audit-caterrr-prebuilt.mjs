@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {buildSourceBVH, collision} from '../runtime/source-convert.mjs';
-import {KTX2_GROUP, caterrrStageIntegrity, collectTextureJobs, resolveStageMetadata} from './caterrr-ktx2-pack.mjs';
+import {KTX2_GROUP, caterrrStageIntegrity, collectTextureJobs, resolveDeckMetadata, resolveStageMetadata} from './caterrr-ktx2-pack.mjs';
 import {PREBUILT_SCHEMA, PREBUILT_CHUNK_BYTES} from '../runtime/prebuilt-format.mjs';
 import {loadCaterrrCatalog, rebuildCaterrrPaint, TRIAL_TABLES} from './caterrr-glb-convert.mjs';
 
@@ -248,7 +248,9 @@ export function auditCaterrr(root, pin) {
   assert.equal(record.internal, pin.internal);
   assert.equal(record.glbSha256, pin.glbSha256);
   assert.equal(record.glbBytes, pin.glbBytes);
-  const meta = resolveStageMetadata(pin), m = record.manifest;
+  const m = record.manifest;
+  const meta = m.worldOffsetY === undefined ? resolveStageMetadata(pin) : resolveDeckMetadata(pin);
+  assert.equal(m.worldOffsetY,meta.worldOffsetY);
   assert.equal(m.sourceFormat, 'caterrr-glb');
   assert.equal(record.sourceSha256, pin.glbSha256);
   assert.equal(record.stageIntegritySha256, caterrrStageIntegrity(meta));

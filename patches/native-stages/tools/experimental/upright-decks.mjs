@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import {alignStaticDeck, packFaces} from '../caterrr-glb-convert.mjs';
-import {resolveStageMetadata, caterrrStageIntegrity, attachPlayableMetadata} from '../caterrr-ktx2-pack.mjs';
+import {alignStaticDeck, rebuildCaterrrPaint} from '../caterrr-glb-convert.mjs';
+import {resolveDeckMetadata, caterrrStageIntegrity, attachPlayableMetadata} from '../caterrr-ktx2-pack.mjs';
 import {addPartitionTop} from './partition-top.mjs';
-import {PREBUILT_CHUNK_BYTES, unpackFaces} from '../../runtime/prebuilt-format.mjs';
+import {buildSourceBVH} from '../../runtime/source-convert.mjs';
+import {PREBUILT_CHUNK_BYTES, FACE_I32} from '../../runtime/prebuilt-format.mjs';
 
 const base={
   lemuria:'928a776320e7f2834130dd9bae5e5b2fe64a8c9edfd4ecb7c1e2924e30d77a80',
@@ -33,11 +34,14 @@ for(const [id,pin] of Object.entries(base)){
   }
   if(id==='inkblot')addPartitionTop(data,m);
   else{
-    const meta=resolveStageMetadata(record);
-    m.faces=unpackFaces(data.faceF64,data.faceI32,data.faceTriangleOffsets,data.faceTriangles);
+    const meta=resolveDeckMetadata(record);
     alignStaticDeck(data,meta);
-    data.faceF64=packFaces(m.faces).faceF64;
-    m.faces=[];
+    const {chartMaxPlaneError,...paint}=rebuildCaterrrPaint(data);
+    Object.assign(data,paint,buildSourceBVH(data.triangles));
+    m.chartMaxPlaneError=chartMaxPlaneError;
+    m.gridCells=data.mask.length;
+    m.geometry.bvhNodes=data.nodes.length/8;
+    m.prebuiltFaces=m.geometry.paintFaces=data.faceI32.length/FACE_I32;
     attachPlayableMetadata(m,meta);
     record.stageIntegritySha256=caterrrStageIntegrity(meta);
   }
