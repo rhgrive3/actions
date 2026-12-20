@@ -8,9 +8,9 @@ import {
   applyNormalBiasToVertices,
 } from '../runtime/native-zfighting.mjs';
 
-const ALL_23_STAGES = [
+const ALL_25_STAGES = [
   'airport', 'barnacle', 'bluefin', 'brinewater', 'crableg', 'eeltail',
-  'flounder', 'hagglefish', 'hammerhead', 'humpback', 'inkblot', 'mako',
+  'flounder', 'hagglefish', 'hammerhead', 'humpback', 'inkblot', 'lemuria', 'mahi', 'mako',
   'manta', 'mincemeat', 'museum', 'robo', 'scorch', 'shipshape',
   'sturgeon', 'umami', 'undertow', 'urchin', 'wahoo',
 ];
@@ -27,9 +27,9 @@ function makeQuad(x0, z0, x1, z1, y, flip = false) {
   return { verts, idx };
 }
 
-test('all 23 native stages have valid frozen Z-fighting profiles', () => {
-  assert.equal(Object.keys(NATIVE_ZFIGHTING_PROFILES).length, 23);
-  for (const id of ALL_23_STAGES) {
+test('all 25 native stages have valid frozen Z-fighting profiles', () => {
+  assert.equal(Object.keys(NATIVE_ZFIGHTING_PROFILES).length, 25);
+  for (const id of ALL_25_STAGES) {
     const p = getNativeZFightingProfile(id);
     assert.ok(p, `missing profile for ${id}`);
     assert.ok(Array.isArray(p.hideObjects));

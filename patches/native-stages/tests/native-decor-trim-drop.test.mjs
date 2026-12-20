@@ -4,6 +4,7 @@ import { nativeStageCatalog, placedNativeStage } from '../../../scripts/lib/inkw
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { getNativeZFightingProfile } from '../runtime/native-zfighting-profiles.mjs';
 import { nativeFixture } from './fixture.mjs';
 import { isNativeNonCollidableDecor, classifyNativeDecorPolicy } from '../runtime/native-decor.mjs';
 import { buildSourceBVH } from '../runtime/source-convert.mjs';
@@ -152,6 +153,12 @@ test('Native decor preserves structural terrain across all 25 pinned prebuilt st
   const placed = nativeStageCatalog().unavailableStages.map(placedNativeStage).filter(Boolean);
   for (const [dir, content] of rows) {
     const stage = JSON.parse(content);
+    const targets = getNativeZFightingProfile(dir).backToBackObjects;
+    assert.ok(targets.length > 0, dir);
+    assert.equal(new Set(targets).size, targets.length, dir);
+    for (const name of targets) {
+      assert.equal(stage.manifest.objects.filter(o=>o.name===name).length,1,dir+'/'+name);
+    }
     const pin = placed.find(s=>s.id===dir);
     if (pin) {
       assert.equal(createHash('sha256').update(content).digest('hex'), pin.stageSha256);
@@ -175,6 +182,7 @@ test('Native decor preserves structural terrain across all 25 pinned prebuilt st
       if (dir==='wahoo') {
         const deck = parts.filter(o=>o.name.startsWith('FldObj_CarouselRespawn_'));
         assert.equal(deck.length,24);
+        assert.equal(deck.filter(o=>targets.includes(o.name)).length,2);
         assert.equal(deck.reduce((n,o)=>n+o.ic/3,0),6324);
         assert.ok(deck.some(o=>o.collidable && o.material.endsWith('_GroundWoodDeckDark')));
       }
