@@ -291,15 +291,45 @@ function nativeFistTarget(api,origin,point){
  const floor=api.G.physics?.raycast?.(probe,new api.THREE.Vector3(0,-1,0),20,new api.Hit());if(floor?.hit)target.y=floor.point.y;
  return target;
 }
-function burst(api,owner,pos,activation,index=-1){
+// A plan contains only projected static faces and geometry. Prepare one
+// stamp per simulation tick, staggered between the body and the two fists.
+// No LOS, damage, random numbers, ownership or ink is committed in flight.
+const slamPreparation = new WeakMap();
+function stampPosition(THREE,pos,s) {
+  return new THREE.Vector3(Math.round((pos.x+s.dx)*100)/100,Math.round((pos.y+.12)*100)/100,Math.round((pos.z+s.dz)*100)/100);
+}
+function stampSeed(activation,index,s) {
+  return ((activation*31+(index+2)*101+Math.round(s.dx*100)+Math.round(s.dz*100))>>>0)%1000/1000;
+}
+function prepareBurst(api,owner,flight,pos,index) {
+  const {G,THREE}=api;
+  if(owner.remote||G.netm||!G.level?.native||!G.paint?._prepareSlamStamp||
+      G.level.blocks.length!==G.level.staticBlockCount)return;
+  let plan=slamPreparation.get(flight);
+  if(!plan){
+    const radius=gearCurve(owner.s3?.abilityPoints?.specialPower||0,10,11,12);
+    plan={radius,stamps:tripleSlamFistStamps(radius),points:[]};
+    slamPreparation.set(flight,plan);
+  }
+  const s=plan.stamps[plan.points.length];
+  if(!s)return;
+  const at=stampPosition(THREE,pos,s);
+  plan.points.push(at);
+  G.paint._prepareSlamStamp(at,stampSeed(flight.activation,index,s));
+}
+function burst(api,owner,pos,activation,index=-1,flight){
   const {G,THREE}=api;
   const ap=owner.s3?.abilityPoints?.specialPower||0,scale=gearCurve(ap,1,1.05,1.1),paintRadius=gearCurve(ap,10,11,12);
   G.fx?.explosion?.(pos,owner.color,9.6*scale);
   if(owner.remote)return;
-  let area=0;for(const s of tripleSlamFistStamps(paintRadius)){
-    const at=new THREE.Vector3(Math.round((pos.x+s.dx)*100)/100,Math.round((pos.y+.12)*100)/100,Math.round((pos.z+s.dz)*100)/100);
+  const plan=slamPreparation.get(flight);
+  const stamps=plan?.radius===paintRadius?plan.stamps:tripleSlamFistStamps(paintRadius);
+  let area=0;
+  for(let i=0;i<stamps.length;i++){
+    const s=stamps[i],actual=stampPosition(THREE,pos,s),prepared=plan?.points[i];
+    const at=prepared&&prepared.x===actual.x&&prepared.y===actual.y&&prepared.z===actual.z?prepared:actual;
     if(G.physics?.los&&!G.physics.los(pos,at))continue;
-    const seed=((activation*31+(index+2)*101+Math.round(s.dx*100)+Math.round(s.dz*100))>>>0)%1000/1000;
+    const seed=stampSeed(activation,index,s);
     area+=G.paint?.splat?.(at,3.74,owner.team,{seed,claimOwner:owner,claimMode:'no-special'})||0;
   }
   owner.addTurfNoSpecial?.(area);
@@ -319,10 +349,11 @@ function fistsStep(api,dt){const list=api.G.projectiles?._catalogueFists||[];
     const travel=.25,elapsed=f.age-travel;
     if(elapsed<0)f.pos.copy(f.start).lerp(f.target,Math.min(1,f.age/travel));
     else{const y=elapsed<1?6.5*Math.sin(Math.min(1,elapsed)*Math.PI/2):Math.max(0,6.5-39*(elapsed-1));f.pos.copy(f.target);f.pos.y+=y+1;}
+    if(!f.ghost&&f.age>=.48+.36*f.index&&f.age<FIST_FLAT_IMPACT)prepareBurst(api,f.owner,f,f.target,f.index);
     poseFist(f,api.G.time);
     // 87F is the published flat-ground observation, not an extracted falling
     // law. Keep the attack and its visible model on the same bounded clock.
-    if(f.age+1e-10>=FIST_FLAT_IMPACT){if(!f.ghost)burst(api,f.owner,f.target,f.activation,f.index);remove(f,api.G);list.splice(i,1);}
+    if(f.age+1e-10>=FIST_FLAT_IMPACT){if(!f.ghost)burst(api,f.owner,f.target,f.activation,f.index,f);remove(f,api.G);list.splice(i,1);}
   }
 }
 function hitFist(api,f,shooter,damage){if(f.dead||f.age-.25>=55/60||shooter.team===f.owner.team||!valid(damage)||damage<=0)return false;
@@ -406,6 +437,7 @@ export function installCatalogueSplashdown(api){
     // Retain a gauge remainder while vulnerable, so native Special Saver can
     // operate on a cancelled activation. No turf from these blasts refills it.
     this.special=this.specialCost()*Math.max(0,1-s.age/(70/60));
+    if(!s.superJump&&s.age>=.1&&s.age<1)prepareBurst(api,this,s,s.origin,-1);
     if(!s.superJump&&s.age<1){
       const wantY=s.origin.y+6.5*Math.sin(s.age*Math.PI/2);
       let targetY=s.maxRiseY!==undefined?Math.min(wantY,s.maxRiseY):wantY;
@@ -450,7 +482,7 @@ export function installCatalogueSplashdown(api){
     if(!s.superJump&&s.age<1&&this.contacts?.ceiling){
       s.maxRiseY=s.maxRiseY!==undefined?Math.min(s.maxRiseY,this.pos.y):this.pos.y;
     }
-    if(s.phase==='drop'&&(this.grounded||s.age>2.25)){burst(api,this,this.pos,s.activation);this.specialActive=null;this.special=0;this.invuln=Math.max(this.invuln||0,.3);}
+    if(s.phase==='drop'&&(this.grounded||s.age>2.25)){burst(api,this,this.pos,s.activation,-1,s);this.specialActive=null;this.special=0;this.invuln=Math.max(this.invuln||0,.3);}
   };
   const damage=Actor.prototype.damage;
   Actor.prototype.damage=function(...args){const s=this.specialActive;if(s?.id==='tripleSplashdown'&&(s.superJump||s.age>=50/60))return false;return damage.apply(this,args);};

@@ -489,3 +489,131 @@ export function regionStatsFast(paint, x, y, z, radius, team, out) {
   if (out.n) { out.own /= out.n; out.enemy /= out.n; out.empty /= out.n; }
   return out;
 }
+
+// Splashdown knows the stationary launch pad and fist targets well before
+// impact. Cache only geometry, never visibility, ownership or the paint grid.
+// Keys are private stamp vectors, so cancelling a slam releases unfinished work.
+const slamPlans = new WeakMap();
+
+export function prepareSlamStamp(paint, center, seed, radius, reachK, dripReach, outside) {
+  const level = paint.level;
+  if (!level?.native || !level.triangleWorld || !level.mask || !level.queryBlocksBand ||
+      !paint._splatIdx || level.blocks.length !== level.staticBlockCount) return;
+  const idx = paint._splatIdx;
+  // Do not build or refresh a whole index on the flight tick.
+  if (idx.level !== level || idx.hashRef !== level.hash || idx.blocksRef !== level.blocks ||
+      idx.facesRef !== level.faces || idx.layoutVer !== (paint._layoutVersion || 0) ||
+      idx.staticLimit !== level.staticBlockCount) return;
+  const { x, y, z } = center;
+  const mask = level.mask;
+  const reach = radius * Math.max(3.2, reachK + .3);
+  const ids = level.queryBlocksBand(x-reach, z-reach, x+reach, z+reach, [], y, reach, 0);
+  if (ids.length > 8192) return;
+  const entries = [], spans = [], ends = [];
+  const { blockAabb: box, blockFaceOff, blockFaceCnt, faceGeom: geom, faceRef } = idx;
+  let wall = false, work = 0;
+  for (let b = 0; b < ids.length; b++) {
+    const id = ids[b], count = blockFaceCnt[id];
+    if (count === 255 || id >= idx.staticLimit) return;
+    if (!count) continue;
+    const a = id * 6;
+    if (x < box[a]-reach || x > box[a+3]+reach || y < box[a+1]-reach ||
+        y > box[a+4]+reach || z < box[a+2]-reach || z > box[a+5]+reach) continue;
+    for (let p = blockFaceOff[id], end = p+count; p < end; p++) {
+      const k = p*14, dx = x-geom[k], dy = y-geom[k+1], dz = z-geom[k+2];
+      const dn = dx*geom[k+3] + dy*geom[k+4] + dz*geom[k+5];
+      if (dn > radius || dn < -.12) continue;
+      const u = dx*geom[k+6] + dy*geom[k+7] + dz*geom[k+8];
+      const v = dx*geom[k+9] + dy*geom[k+10] + dz*geom[k+11];
+      const r = Math.sqrt(Math.max(0, radius*radius - dn*dn)), ext = r*reachK;
+      const f = faceRef[p];
+      if (u < -ext || u > geom[k+12]+ext || v < -ext-(f.wall ? r*dripReach : 0) || v > geom[k+13]+ext) continue;
+      if (f.wall && r > radius*.3) wall = true;
+      // Keep every growth entry, even for a face with no body pixels.
+      entries.push(f, u, v, dn, 0, 0, 0, r);
+      const bound = r*1.5;
+      const outer = bound*(1+1e-12), inner = r*(.68-1e-12);
+      const outer2 = outer*outer, inner2 = inner*inner;
+      const i0 = Math.max(0, Math.floor((u-bound)/f.cu)), i1 = Math.min(f.nu-1, Math.floor((u+bound)/f.cu));
+      const j0 = Math.max(0, Math.floor((v-bound)/f.cv)), j1 = Math.min(f.nv-1, Math.floor((v+bound)/f.cv));
+      if (r > .02 && i0 <= i1 && j0 <= j1) {
+        work += (i1-i0+1)*(j1-j0+1);
+        if (work > 65536) return;
+        for (let j = j0; j <= j1; j++) {
+          const py = (j+.5)*f.cv-v, py2 = py*py, row = f.grid+j*f.nu;
+          if (py2 > outer2) continue;
+          let start = -1;
+          for (let i = i0; i <= i1; i++) {
+            // Only omit holes in the immutable source mask. Current paint,
+            // temporary dead cells and judge eligibility are read at impact.
+            const px = (i+.5)*f.cu-u, d2 = px*px+py2;
+            if (mask[row+i] && d2 <= outer2 && (d2 < inner2 || !outside(px, py, r, seed))) {
+              if (start < 0) start = i;
+            } else if (start >= 0) {
+              spans.push(j, start, i-1);
+              start = -1;
+            }
+          }
+          if (start >= 0) spans.push(j, start, i1);
+        }
+      }
+      ends.push(spans.length);
+    }
+  }
+  slamPlans.set(center, { x, y, z, seed, idx, mask, query:level.queryBlocksBand, entries, spans, ends, wall });
+}
+
+export function takeSlamStamp(paint, center, seed) {
+  const plan = slamPlans.get(center);
+  if (!plan) return null;
+  slamPlans.delete(center);
+  const l = paint.level;
+  return plan.x === center.x && plan.y === center.y && plan.z === center.z && plan.seed === seed &&
+    plan.mask === l.mask && plan.query === l.queryBlocksBand && l.blocks.length === l.staticBlockCount &&
+    plan.idx === ensureSplatIndex(paint) ? plan : null;
+}
+
+// Preserve row order and per-face floating point accumulation. A same-colour
+// cell must still acquire the new order. Read dead and turfIgnore at impact.
+export function applySlamStamp(paint, plan, team, order, state, noteMutation) {
+  const {entries, spans, ends} = plan, val = team+1;
+  const {grid, dead, counts} = paint;
+  paint._preparePaintOwnership();
+  let total = 0;
+  for (let n = 0; n < ends.length; n++) {
+    const f = entries[n*8];
+    if (f.nativeEmpty) continue;
+    if (entries[n*8+7] <= .02) { if (state) state.accepted = true; continue; }
+    const cellA = f.cu*f.cv, end = ends[n];
+    let changed = false, claimed = 0, at = n ? ends[n-1] : 0;
+    while (at < end) {
+      const j = spans[at], row = f.grid + j*f.nu;
+      let first = -1, last = -1, dirty = 0;
+      do {
+        for (let i = spans[at+1], right = spans[at+2]; i <= right; i++) {
+          const k = row+i;
+          if (dead[k]) continue;
+          const prev = grid[k];
+          if (!paint._paintClaimPreparedCell(k, val, order, state) || prev === val) continue;
+          grid[k] = val;
+          changed = true;
+          if (!paint._inkMarkRow) paint._inkMark?.(f, i, j);
+          if (!f.turf) continue;
+          if (first < 0) first = i;
+          last = i;
+          dirty++;
+          claimed += cellA;
+          if (!paint.turfIgnore?.[k]) {
+            if (prev) counts[prev-1]--;
+            counts[team]++;
+          }
+        }
+        at += 3;
+      } while (at < end && spans[at] === j);
+      if (dirty) paint._inkMarkRow?.(f, first, last, j, dirty);
+    }
+    if (changed) noteMutation(paint, claimed > 0);
+    total += claimed;
+  }
+  return total;
+}
