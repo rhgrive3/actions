@@ -179,6 +179,21 @@ test('Native decor preserves structural terrain across all 25 pinned prebuilt st
         for (const [role,file] of Object.entries({albedo:material.albedo,...material.maps}))
           if (file) assert.ok(stage.manifest.prebuiltTextures[file][role], dir+'/'+file);
       }
+      if (dir==='crableg') {
+        const hidden = stage.manifest.objects.filter(o=>o.name.startsWith('FldObj_Spider00_VlfElevator_'));
+        assert.equal(hidden.length,2);
+        assert.ok(hidden.every(o=>!o.active && !o.ic && !o.vc && !o.paintable && !o.collidable));
+        const lifts = stage.manifest.objects.filter(o=>o.active && o.material.endsWith('_Elevator00'));
+        assert.equal(lifts.length,2);
+        assert.deepEqual(lifts.map(o=>Math.sign(o.bounds[0][0])).sort(),[-1,1]);
+        assert.ok(lifts.every(o=>o.paintable && o.collidable));
+      }
+      if (dir==='shipshape' || dir==='sturgeon') {
+        const root = dir==='shipshape'?'FldObj_Twist_AreaBridge_':'FldObj_Nagasaki03Area_';
+        const surface = dir==='shipshape'?'_Floor00':'_GroundSteelPlate02';
+        const deck = parts.find(o=>o.name.startsWith(root) && o.material.endsWith(surface));
+        assert.ok(deck?.collidable && deck.paintable,dir+' missing elevated floor');
+      }
       if (dir==='wahoo') {
         const deck = parts.filter(o=>o.name.startsWith('FldObj_CarouselRespawn_'));
         assert.equal(deck.length,24);

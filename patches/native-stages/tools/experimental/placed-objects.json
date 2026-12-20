@@ -31,7 +31,15 @@
     "roots": [
       "Lft_GeneralCube30x15x30AP",
       "DObj_Bunker02",
-      "DObj_Bunker01"
+      "DObj_Bunker01",
+      "DObj_FldObj_Spider00_Elevator"
+    ],
+    "instances": {
+      "DObj_FldObj_Spider00_Elevator": "3962425332269247009"
+    },
+    "removeHiddenElevator": [
+      "FldObj_Spider00_VlfElevator_Bake_elevatorFence00_GP_elevatorFence00_L_pCube193934__elevatorFence00",
+      "FldObj_Spider00_VlfElevator_RedFrame_461__Elevator00"
     ]
   },
   "eeltail": {
@@ -94,7 +102,29 @@
         "FloorCrack",
         "FloorTileCrack",
         "FloorCrack_np",
-        "FloorTileCrack_np"
+        "FloorTileCrack_np",
+        "FruitBox00",
+        "FruitBox01_np",
+        "FruitBox02_np",
+        "YagaraPropsUDIM02",
+        "SnackItems00",
+        "KomonoPaper",
+        "DecoPropsB01",
+        "FruitBox01",
+        "FishItems01"
+      ]
+    },
+    "triangleRanges": {
+      "FldObj_Yagara_PackPnt_15035380849629488942__CardboardFlatClosed22__FruitBox00": [
+        [12, 114]
+      ],
+      "FldObj_Yagara_PackPnt_15035380849629488942__CardboardFlatClosed18__FruitBox01": [
+        [18, 30],
+        [42, 64],
+        [96, 276],
+        [432, 452],
+        [466, 475],
+        [481, 484]
       ]
     }
   },
@@ -155,8 +185,23 @@
       "Lft_UplandSculpture",
       "FldObj_UplandArtY_base",
       "Lft_GeneralCube30x30x30AP",
-      "FldObj_UplandArtY_top"
-    ]
+      "FldObj_UplandArtY_top",
+      "FldObj_UplandNoBR"
+    ],
+    "materials": {
+      "FldObj_UplandNoBR": [
+        "WallBulleten_NP",
+        "KomonoMatome01_NP",
+        "KomonoMatome00_NP",
+        "KomonoMatome02_NP"
+      ]
+    },
+    "triangleRanges": {
+      "FldObj_UplandNoBR_6547841811512024049__Glass_1__WallBulleten_NP": [
+        [48, 104],
+        [110, 162]
+      ]
+    }
   },
   "mako": {
     "base": "75aa574b45c9072863668b7579ca65409ab728216604e294fc96a459431f277a",
@@ -201,7 +246,68 @@
         "RepeatWall_cp",
         "MetalFrameSet",
         "SheetVinyl",
-        "Preview_WoodPlateSG"
+        "Preview_WoodPlateSG",
+        "Trunkcase",
+        "FenceOrange",
+        "LifeBoatBase"
+      ]
+    },
+    "triangleRanges": {
+      "FldObj_Pillar00_PackPnt_5417902316363523352__Mesh4497__LifeBoatBase": [
+        [8873, 8874],
+        [8880, 8881],
+        [9010, 9036],
+        [9400, 9404],
+        [9442, 9446],
+        [9546, 9550],
+        [9562, 9574],
+        [9578, 9580],
+        [9584, 9588],
+        [9590, 9594],
+        [9604, 9606],
+        [9629, 9635],
+        [10023, 10029],
+        [10105, 10109],
+        [10173, 10175],
+        [10237, 10241],
+        [10260, 10262],
+        [10264, 10266],
+        [10458, 10462],
+        [10494, 10500],
+        [10684, 10686],
+        [10688, 10690],
+        [12996, 13000],
+        [15496, 15504],
+        [15804, 15808],
+        [15852, 15856],
+        [19089, 19090],
+        [19102, 19103],
+        [19246, 19272],
+        [21430, 21434],
+        [21478, 21480],
+        [21745, 21749],
+        [21751, 21757],
+        [21759, 21761],
+        [21771, 21773],
+        [21815, 21817],
+        [21877, 21879],
+        [21881, 21893],
+        [21901, 21903],
+        [21907, 21911],
+        [22031, 22033],
+        [22188, 22192],
+        [22200, 22204],
+        [22206, 22210],
+        [22212, 22214],
+        [22294, 22298],
+        [22308, 22312],
+        [22372, 22376],
+        [22388, 22390],
+        [22490, 22492],
+        [22622, 22624],
+        [24928, 24932],
+        [26830, 26838],
+        [26924, 26932]
       ]
     }
   },
@@ -258,8 +364,54 @@
       "Lft_GeneralCube15x15x15NP",
       "Lft_GeneralCube30x15x15AP",
       "FldObj_Twist_PaintBridge",
-      "FldObj_Twist_PaintSlope"
-    ]
+      "FldObj_Twist_PaintSlope",
+      "FldObj_Twist_AreaBridge",
+      "FldObj_Twist_AreaMushroom",
+      "FldObj_Twist_AreaSide"
+    ],
+    "materials": {
+      "FldObj_Twist_AreaBridge": [
+        "PlatformPipe00",
+        "Barrier00",
+        "WallsTrim00_np",
+        "Walls01",
+        "Floor00",
+        "FloorMetalGrate",
+        "Floor01",
+        "FloorTrim00",
+        "FloorTrim00_np",
+        "FloorTrim01",
+        "GlassWindows",
+        "Grating02",
+        "Grating00_np",
+        "Walls02",
+        "Walls00",
+        "SlopeBarrier02",
+        "WallsTile01",
+        "WallsTile00"
+      ],
+      "FldObj_Twist_AreaMushroom": [
+        "WallsTile00",
+        "FloorMetalGrate",
+        "Grating02",
+        "Grating00_np",
+        "WallsTrim00_np",
+        "FloorTrim00"
+      ],
+      "FldObj_Twist_AreaSide": [
+        "WallsTrim00_np",
+        "FloorMetalGrate",
+        "Floor00",
+        "Floor01",
+        "FloorTrim00",
+        "FloorTrim01",
+        "PlatformTrim00",
+        "Walls00",
+        "PlatformPipe00",
+        "WallsCorrugatedPlates",
+        "WallsTile00"
+      ]
+    }
   },
   "sturgeon": {
     "base": "e2fb83342a1e5215f60c212d0858aeae03d6e6945876224842d40e60a6c85c6e",
@@ -273,7 +425,9 @@
       "FldObj_GeneralBoxNoPaintDither15x15x15",
       "Lft_GeneralCube30x15x15NP",
       "Lft_GeneralCube15x15x15NP",
-      "FldObj_Nagasaki03NoTcl"
+      "FldObj_Nagasaki03NoTcl",
+      "FldObj_Nagasaki03Area",
+      "FldObj_Nagasaki03NoBR"
     ],
     "materials": {
       "FldObj_Nagasaki03NoTcl": [
@@ -302,7 +456,23 @@
         "Wallshipmetal01",
         "Wallshipmetal04_np",
         "Wallshipmetal05",
-        "Wallshipmetal06"
+        "Wallshipmetal06",
+        "ConstructionObject",
+        "BalloonLightMaterial"
+      ],
+      "FldObj_Nagasaki03Area": [
+        "GroundSteelPlate01",
+        "GroundSteelPlate02",
+        "Wallshipmetal01",
+        "Wallshipmetal04_np",
+        "MetalFrameSet",
+        "ShipVinylSheet",
+        "VinylClear",
+        "Wallshipmetal06",
+        "WoodBoard_np"
+      ],
+      "FldObj_Nagasaki03NoBR": [
+        "PalletBox"
       ]
     }
   },

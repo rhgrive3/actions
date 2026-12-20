@@ -1,12 +1,12 @@
 // node add-placed-objects.mjs <hydrated lightweight root> <placed root> <fresh output root> [ids...]
-// Append a reviewed static pose. Never reclassify existing geometry or reassign
-// its triangle / paint IDs. Only the acceleration structure spans both sets.
+// Append a reviewed static pose. Preserve legacy triangle / paint IDs except
+// when explicitly removing a hidden, collidable rule variant before the append.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {collision, buildSourceBVH} from '../../runtime/source-convert.mjs';
-import {PREBUILT_CHUNK_BYTES, FACE_I32} from '../../runtime/prebuilt-format.mjs';
+import {PREBUILT_CHUNK_BYTES, FACE_I32, FACE_F64} from '../../runtime/prebuilt-format.mjs';
 import {rebuildCaterrrPaint} from '../caterrr-glb-convert.mjs';
 
 const plans = JSON.parse(fs.readFileSync(new URL('./placed-objects.json', import.meta.url)));
@@ -97,8 +97,105 @@ function copyTextures(dest, source, materials) {
   }
 }
 
+// Crableg had a second elevator overlapping the left one. The renderer hid it,
+// but its old BVH, paint charts and nav support were still live. Remove its
+// contiguous ranges together. Rebuilding collision from the optimized display
+// would lose collision-only triangles on unrelated meshes.
+function removeHiddenElevator(old, names) {
+  const m = old.record.manifest;
+  assert.equal(m.id,'crableg');
+  const ids = names.map(name=>m.objects.findIndex(o=>o.name===name));
+  assert.equal(ids.length,2);
+  assert(ids[0]>=0 && ids[1]===ids[0]+1);
+  const [first,last] = ids.map(i=>m.objects[i]);
+  assert.equal(first.vo+first.vc,last.vo);
+  assert.equal(first.io+first.ic,last.io);
+  const data = Object.fromEntries(Object.keys(old.record.arrays).map(k=>[k,old.array(k)]));
+  const {faceI32,faceTriangleOffsets:offsets,objectIds} = data;
+  const start = objectIds.indexOf(ids[0]), end = objectIds.lastIndexOf(ids[1])+1;
+  const faceObjects = faceI32.filter((_,i)=>i%FACE_I32===3);
+  const lo = faceObjects.indexOf(ids[0]), hi = faceObjects.lastIndexOf(ids[1])+1;
+  for (const [objects,a,b] of [[objectIds,start,end],[faceObjects,lo,hi]]) {
+    assert(a>=0 && b>a);
+    assert(objects.every((o,j)=>ids.includes(o)===(j>=a && j<b)));
+  }
+  const cut = (key,a,b,stride=1)=>{
+    const values = data[key];
+    data[key] = append(values.subarray(0,a*stride),values.subarray(b*stride));
+  };
+  const released = offsets[hi]-offsets[lo];
+  const gridStart = faceI32[lo*FACE_I32+2], gridEnd = faceI32[hi*FACE_I32+2];
+  assert(gridEnd>gridStart);
+  cut('mask',gridStart,gridEnd);
+  cut('faceTriangles',offsets[lo],offsets[hi]);
+  cut('faceTriangleOffsets',lo,hi);
+  cut('faceF64',lo,hi,FACE_F64);
+  cut('faceI32',lo,hi,FACE_I32);
+  for(let i=lo;i<data.faceTriangleOffsets.length;i++)data.faceTriangleOffsets[i]-=released;
+  for(let i=lo*FACE_I32+2;i<data.faceI32.length;i+=FACE_I32)data.faceI32[i]-=gridEnd-gridStart;
+  for(const [key,stride] of Object.entries({triangles:9,normals:3,flags:1,objectIds:1,triangleFace:1}))
+    cut(key,start,end,stride);
+  const remap = (list,a,b)=>{
+    for(let i=0;i<list.length;i++){
+      assert(list[i]<a || list[i]>=b);
+      if(list[i]>=b)list[i]-=b-a;
+    }
+  };
+  remap(data.triangleFace,lo,hi);
+  remap(data.faceTriangles,start,end);
+  cut('vertices',first.vo,last.vo+last.vc,8);
+  cut('indices',first.io,last.io+last.ic);
+  const vc = first.vc+last.vc, ic = first.ic+last.ic;
+  for(const o of m.objects.slice(ids[1]+1)){o.vo-=vc;o.io-=ic;}
+  for(const o of [first,last]){
+    assert(o.name.startsWith('FldObj_Spider00_VlfElevator_'));
+    Object.assign(o,{active:false,collidable:false,paintable:false,vo:first.vo,io:first.io,ic:0,vc:0});
+  }
+  Object.assign(m.geometry,{triangles:data.indices.length/3,vertices:data.vertices.length/8,
+    collisionTriangles:data.objectIds.length,paintFaces:data.faceI32.length/FACE_I32});
+  m.gridCells=data.mask.length;
+  old.record.arrays.faceTriangles.length=data.faceTriangles.length;
+  old.array = key=>data[key];
+}
+
+// A single GLB primitive can contain distant copies (including boards at the
+// spawn pads). The plan identifies complete islands by half-open triangle
+// ranges in the pinned input. Retain only used vertices with their original UVs.
+function subsetMesh(part, vb, ib, ranges) {
+  if (!ranges) return [vb,ib];
+  const vertices = [], indices = [], remap = new Map();
+  const min = [Infinity,Infinity,Infinity], max = [-Infinity,-Infinity,-Infinity];
+  let previous = 0;
+  for (const [start,end] of ranges) {
+    assert(Number.isInteger(start) && Number.isInteger(end) &&
+      start>=previous && start<end && end*3<=ib.length);
+    previous = end;
+    for(let i=start*3;i<end*3;i++){
+      const index = ib[i];
+      assert(index*8+8<=vb.length);
+      if (!remap.has(index)) {
+        remap.set(index,remap.size);
+        vertices.push(...vb.subarray(index*8,index*8+8));
+        for (let j=0;j<3;j++) {
+          min[j]=Math.min(min[j],vb[index*8+j]);
+          max[j]=Math.max(max[j],vb[index*8+j]);
+        }
+      }
+      indices.push(remap.get(index));
+    }
+  }
+  assert(indices.length);
+  const center = min.map((x,j)=>(x+max[j])/2);
+  let radius = 0;
+  for(let i=0;i<vertices.length;i+=8)
+    radius=Math.max(radius,Math.hypot(vertices[i]-center[0],vertices[i+1]-center[1],vertices[i+2]-center[2]));
+  Object.assign(part,{vc:remap.size,ic:indices.length,bounds:[min,max],boundingSphere:[...center,radius]});
+  return [Float32Array.from(vertices),Uint32Array.from(indices)];
+}
+
 function add(id,plan) {
   const old = read(base,id,plan.base), glb = read(placed,id,plan.placed);
+  if(plan.removeHiddenElevator)removeHiddenElevator(old,plan.removeHiddenElevator);
   const dest = old.record.manifest, src = glb.record.manifest;
   const objects = [], materials = new Set(), roots = new Set(plan.roots);
   const selected = new Set(), vv = [], ii = [];
@@ -107,6 +204,8 @@ function add(id,plan) {
   for (const o of src.objects) {
     const root = o.name.split(/_\d{8,}__/)[0];
     if (!roots.has(root) || !o.active || !o.ic) continue;
+    const placement = plan.instances?.[root];
+    if (placement && !o.name.startsWith(root+'_'+placement+'__')) continue;
     const subset = plan.materials?.[root];
     if (subset && !subset.includes(o.material.replace(/^(?:\d+__)?\d+_/,''))) continue;
     assert(!o.background && !dest.objects.some(x=>x.name.startsWith(root+'_')));
@@ -120,13 +219,22 @@ function add(id,plan) {
       part.paintable = !part.glass && !part.grate && !/DObj_|NP$|Sculpture|HangingSign/.test(root) &&
         !/(_np$|NoPaint|NotPaint|Glass|Net|PegBoard)/i.test(o.material);
     }
+    // The matching left-hand lift uses a solid paintable static pose.
+    if (root==='DObj_FldObj_Spider00_Elevator') {
+      assert(part.bounds[0][0]>0);
+      part.paintable=true;
+    }
     materials.add(o.material);
     objects.push(part);
-    vv.push(vertices.subarray(o.vo*8,(o.vo+o.vc)*8));
-    ii.push(indices.subarray(o.io,o.io+o.ic));
-    vc+=o.vc; ic+=o.ic;
+    const [vb,ib] = subsetMesh(part,vertices.subarray(o.vo*8,(o.vo+o.vc)*8),
+      indices.subarray(o.io,o.io+o.ic),plan.triangleRanges?.[o.name]);
+    vv.push(vb);
+    ii.push(ib);
+    vc+=part.vc; ic+=part.ic;
   }
   assert.deepEqual(selected,roots);
+  for(const key of Object.keys(plan.triangleRanges || {}))
+    assert.equal(objects.filter(o=>o.name===key).length,1,key);
   const mesh = {objects,vertices:new Float32Array(vc*8),indices:new Uint32Array(ic)};
   objects.forEach((o,j)=>{mesh.vertices.set(vv[j],o.vo*8);mesh.indices.set(ii[j],o.io);});
   const col = collision(mesh);

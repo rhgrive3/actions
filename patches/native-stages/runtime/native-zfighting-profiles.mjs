@@ -896,7 +896,8 @@ export const NATIVE_ZFIGHTING_PROFILES = Object.freeze({
       "Fld_Spider00_polySurface8362404871__BaseHeliportOrange",
       "Fld_Spider00_polySurface836242353_10__MetalPlateAshiba00",
       "Fld_Spider00_polySurface836253543_1__BaseHeliport",
-      "Fld_Spider00_polySurface836255276_1__TarpSheet_ol"
+      "Fld_Spider00_polySurface836255276_1__TarpSheet_ol",
+      "DObj_FldObj_Spider00_Elevator_3962425332269247009__Bake_elevatorFence00_GP_elevatorFence00_L_pCube193934__elevator"
     ],
     "selfDedup": true
   },
@@ -1427,7 +1428,10 @@ export const NATIVE_ZFIGHTING_PROFILES = Object.freeze({
       "Fld_Yagara_nrt_1__FenceNet_cp",
       "Fld_Yagara_pallet11__WoodPanel_np",
       "Fld_Yagara_plank11__WoodPanel",
+      "FldObj_Yagara_PackPnt_15035380849629488942__BasketSq_Blue_1__YagaraPropsUDIM02",
+      "FldObj_Yagara_PackPnt_15035380849629488942__BlueTray10__FishItems01",
       "FldObj_Yagara_PackPnt_15035380849629488942__bolts10_1__Grating",
+      "FldObj_Yagara_PackPnt_15035380849629488942__Box783__SnackItems00",
       "FldObj_Yagara_PackPnt_15035380849629488942__CrateBase3_1__WoodPanel",
       "FldObj_Yagara_PackPnt_15035380849629488942__FBX_TarpLarge12_1__TarpLarge",
       "FldObj_Yagara_PackPnt_15035380849629488942__Grass48_1__GrassFloor00",
@@ -1845,6 +1849,15 @@ export const NATIVE_ZFIGHTING_PROFILES = Object.freeze({
       "Fld_Upland03_pCube191097_1__DV_StreetLight",
       "Fld_Upland03_pCube1_1__Bike00",
       "Fld_Upland03_polySurface836239068_1__OverLook_Glass",
+      "FldObj_UplandNoBR_6547841811512024049__Box_1__KomonoMatome02_NP",
+      "FldObj_UplandNoBR_6547841811512024049__Glass_1__WallBulleten_NP",
+      "FldObj_UplandNoBR_6547841811512024049__pCube189638_low68_1__KomonoMatome02_NP",
+      "FldObj_UplandNoBR_6547841811512024049__pCube189638_low68__KomonoMatome02_NP",
+      "FldObj_UplandNoBR_6547841811512024049__pCube189658_low_1__KomonoMatome01_NP",
+      "FldObj_UplandNoBR_6547841811512024049__pCube189658_low__KomonoMatome01_NP",
+      "FldObj_UplandNoBR_6547841811512024049__pCube190389_1__KomonoMatome00_NP",
+      "FldObj_UplandNoBR_6547841811512024049__pCube190389__KomonoMatome00_NP",
+      "FldObj_UplandNoBR_6547841811512024049__Pencil3_1__KomonoMatome00_NP",
       "Lft_UplandPartition_17489653454497578966__Caption1__UplandPartition",
       "Lft_UplandPartition_17489653454497578966__DactRail_1__UplandPartition_NP",
       "Lft_UplandPartition_17489653454497578966__MPlate_1__PegBoard",
@@ -2220,8 +2233,10 @@ export const NATIVE_ZFIGHTING_PROFILES = Object.freeze({
       "Fld_Pillar03_pCube190365_3__MetalDoor_np",
       "Fld_Pillar03_pPipe18__FenceOrange_ol",
       "FldObj_Pillar00_PackPnt_5417902316363523352__Mesh3303__MastPartsB",
+      "FldObj_Pillar00_PackPnt_5417902316363523352__Mesh3472__FenceOrange",
       "FldObj_Pillar00_PackPnt_5417902316363523352__Mesh4944__SteelFrameBlack",
-      "FldObj_Pillar00_PackPnt_5417902316363523352__Mesh4998__MetalFrameSet"
+      "FldObj_Pillar00_PackPnt_5417902316363523352__Mesh4998__MetalFrameSet",
+      "FldObj_Pillar00_PackPnt_5417902316363523352__Mesh5060__Trunkcase"
     ],
     "selfDedup": true
   },
@@ -3308,8 +3323,13 @@ export const NATIVE_ZFIGHTING_PROFILES = Object.freeze({
       "Fld_Twist00_containerB01_low1__Containers",
       "Fld_Twist00_crossbeam1_1__PlatformTrim00",
       "Fld_Twist00_darkrimn1__PlatformPipe00_ol",
+      "FldObj_Twist_AreaBridge_1400595905506524740__BeamA_low37_1__WallsTrim00_np",
+      "FldObj_Twist_AreaBridge_1400595905506524740__FloorTrim00_mesh1_1__FloorTrim00",
+      "FldObj_Twist_AreaMushroom_7123945473917460015__GrateConnect_2_1__Grating02",
       "FldObj_Twist_PaintBridge_17735837822075758322__BeamA_low18_1__WallsTrim00_np",
-      "FldObj_Twist_PaintBridge_17735837822075758322__BoltedWalls_15_1__Walls01"
+      "FldObj_Twist_PaintBridge_17735837822075758322__BoltedWalls_15_1__Walls01",
+      "FldObj_Twist_AreaSide_4075379011917412480__pCube2527_1__PlatformTrim00",
+      "FldObj_Twist_AreaSide_4075379011917412480__PillarBigBeams_low_1__Walls00"
     ],
     "selfDedup": true
   },
@@ -3433,11 +3453,15 @@ export const NATIVE_ZFIGHTING_PROFILES = Object.freeze({
       "FldObj_Nagasaki03NoTcl_14587326562464531949__MetalFrameSet_A_01__MetalFrameSet",
       "FldObj_Nagasaki03NoTcl_14587326562464531949__MetalFrameSet_NpA_NoTcl_03__MetalFrameSet_np",
       "FldObj_Nagasaki03NoTcl_14587326562464531949__pCube20047_1__WoodBoard",
+      "FldObj_Nagasaki03NoTcl_14587326562464531949__Prop_BalloonLight_1__BalloonLightMaterial",
       "FldObj_Nagasaki03NoTcl_14587326562464531949__Wallshipmetal01_A_01_1__Wallshipmetal01",
       "FldObj_Nagasaki03NoTcl_14587326562464531949__Wallshipmetal04_01_1__Wallshipmetal04_np",
+      "FldObj_Nagasaki03Area_11539004498563765714__pCube20021_1__Wallshipmetal04_np",
       "FldObj_Nagasaki03BridgeSide_4852816430872609114__pCube19692_1__ConstructionObject_np",
       "FldObj_Nagasaki03BridgeSide_4852816430872609114__tarp1_1__DVFenceVinylGreen",
-      "Lft_CaviarCan_8420122602227660483__mesh00_low__Obj_CaviarCan"
+      "Lft_CaviarCan_8420122602227660483__mesh00_low__Obj_CaviarCan",
+      "FldObj_Nagasaki03NoBR_10881890116916378159__pCube19918_1__PalletBox",
+      "FldObj_Nagasaki03NoBR_13375166787160171809__pCube19918_1__PalletBox"
     ],
     "selfDedup": true
   },
