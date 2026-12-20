@@ -113,4 +113,62 @@ test('locker and menu portraits use the selected pack head and keep their separa
   assert.equal(finished[3], null);
   assert.equal(showcase._pcache.has('011'), false);
   assert.equal(characters[4].disposed, 1);
+
+  const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+  const timers = new Map();
+  globalThis.setTimeout = (fn, delay) => {
+    const token = 'manual-' + ++id;
+    timers.set(token, { fn, delay });
+    return token;
+  };
+  globalThis.clearTimeout = token => timers.delete(token) || realClear(token);
+  t.after(() => { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; });
+  const tick = delay => {
+    const entry = Array.from(timers).find(([, item]) => item.delay === delay);
+    assert.ok(entry, 'expected timer: ' + delay);
+    timers.delete(entry[0]); entry[1].fn();
+  };
+  const healthy = enqueue('012', true);
+  tick(1200);
+  assert.equal(showcase._portraitJob, null, 'slow profile releases the ordinary queue');
+  assert.equal(characters[5].disposed, 0, 'still loading the requested model');
+  const other = enqueue('013');
+  characters[6].resolve({ mounted: true });
+  await flush(); drain(); await flush();
+  assert.equal(draws.at(-1)[1], other.req, 'unrelated work did not wait for the slow model');
+  characters[5].resolve({ mounted: true });
+  await flush();
+  assert.deepEqual(showcase._pq, [healthy]);
+  showcase._portraitStep();
+  drain(); await flush();
+  assert.equal(draws.at(-1)[0], characters[5], 'render the same mounted model once');
+  assert.equal(showcase._pcache.has('012'), true);
+  assert.equal(characters[5].disposed, 1);
+  assert.equal(characters.length, 7);
+
+  const retired = enqueue('014', true);
+  let current = true;
+  retired.cbs[0].profilePortraitCurrent = () => current;
+  tick(1200);
+  current = false;
+  characters[7].resolve({ mounted: true });
+  await flush(); drain();
+  assert.equal(showcase._pq.length, 0, 'do not redraw a retired screen');
+  assert.equal(characters[7].disposed, 1);
+  assert.equal(showcase._pcache.has('014'), false);
+
+  enqueue('015', true);
+  tick(1200); tick(6800);
+  characters[8].resolve({ mounted: true });
+  await flush(); drain();
+  assert.equal(characters[8].disposed, 1, 'bound abandoned loads');
+  assert.equal(showcase._pq.length, 0);
+
+  enqueue('016', true);
+  tick(1200);
+  showcase.dispose();
+  characters[9].resolve({ mounted: true });
+  await flush(); drain();
+  assert.equal(characters[9].disposed, 1, 'disposing the showcase also retires late loads');
+  assert.equal(showcase._pq.length, 0);
 });
