@@ -33,8 +33,9 @@ class QACharacter extends Character{
  update(...args){if(failUpdate)throw failUpdate;return super.update(...args);}
  dispose(){++this.disposeCount;return super.dispose();}
 }
-const TestShowcase=new Function('G','THREE','loadLobbySet','resolveLobbyQualityName','innerWidth','innerHeight','console','return class { '+open.replace("import('./lobbySet.js')","loadLobbySet()")+'\n'+release+'\n'+setup+'\n}')(
- G,THREE,()=>Promise.resolve({LobbySet:FakeSet}),v=>v,800,500,{warn:(...args)=>warnings.push(args),error:(...args)=>errors.push(args)});
+const {compileForTarget}=await import('../showcase-shader-warm.mjs');
+const TestShowcase=new Function('G','THREE','loadLobbySet','resolveLobbyQualityName','innerWidth','innerHeight','console','compileForTarget','return class { '+open.replace("import('./lobbySet.js')","loadLobbySet()")+'\n'+release+'\n'+setup+'\n}')(
+ G,THREE,()=>Promise.resolve({LobbySet:FakeSet}),v=>v,800,500,{warn:(...args)=>warnings.push(args),error:(...args)=>errors.push(args)},compileForTarget);
 const show=new TestShowcase();
 show.CharacterClass=QACharacter;
 show._profileStyle=()=>({hair:0,skin:1});

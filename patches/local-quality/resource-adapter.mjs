@@ -26,7 +26,7 @@ export function adaptResourceSource(rel, code, replace) {
     patch('    this.unsubs?.forEach((u) => u());', '    this.unsubs?.forEach((u) => u());\n    this.events.length = 0;', 'history lifetime');
   }
   if (rel === 'src/game/showcase.js') {
-    code = "import { cachePortrait, releasePortrait, installPortraitBudget } from '../../patches/local-quality/resource-budget.mjs';\nimport { installPortraitWork } from '../../patches/local-quality/portrait-work.mjs';\n" + code;
+    code = "import { cachePortrait, releasePortrait, installPortraitBudget } from '../../patches/local-quality/resource-budget.mjs';\nimport { installPortraitWork } from '../../patches/local-quality/portrait-work.mjs';\nimport { compileForTarget, holdResultsUntilLinked, installResultsWarmHold } from '../../patches/local-quality/showcase-shader-warm.mjs';\n" + code;
     patch(
       "    this.events = { cannon: 0, bombs: 0 };\n    this._aimLights(this._tgt.set(0.55, 1.25, 0), 2.6, this.won ? 'win' : 'lose');\n    this.ui.next = 0;",
       "    this.events = { cannon: 0, bombs: 0 };\n    this._aimLights(this._tgt.set(0.55, 1.25, 0), 2.6, this.won ? 'win' : 'lose');\n    this.ui.next = 0;\n" +
@@ -40,9 +40,14 @@ export function adaptResourceSource(rel, code, replace) {
       "        mesh.visible = true;\n" +
       "        if (mesh.count === 0) mesh.count = 1;\n" +
       "      }\n" +
+      "      // render() draws the podium into an HDR target: compile for a target\n" +
+      "      // (showcase-shader-warm.mjs). The first update moves menu-tier kids to\n" +
+      "      // their menu LOD tier; do it now so the drawn tier is the one compiled.\n" +
+      "      for (const c of this.chars) c?._updateLod?.(0);\n" +
       "      try {\n" +
-      "        const p = this.r.compileAsync(this.scene, this.camera);\n" +
+      "        const p = compileForTarget(this.r, this.scene, this.camera, THREE);\n" +
       "        p?.catch?.(() => {});\n" +
+      "        holdResultsUntilLinked(this, p);\n" +
       "      } finally {\n" +
       "        for (const root of hiddenRoots) root.visible = false;\n" +
       "        for (const [mesh, visible, count] of savedMeshes) { mesh.visible = visible; mesh.count = count; }\n" +
@@ -86,6 +91,7 @@ export function adaptResourceSource(rel, code, replace) {
       "};\n";
     code += '\ninstallPortraitBudget(Showcase, G);\n';
     code += '\ninstallPortraitWork(Showcase, G, copyCanvas, OVERLAY);\n';
+    code += '\ninstallResultsWarmHold(Showcase);\n';
   }
   if (rel === 'src/config.js') {
     for (const [name, scale] of [['low', 0], ['medium', .28], ['high', .4], ['ultra', .5]]) {
