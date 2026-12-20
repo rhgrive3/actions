@@ -486,7 +486,7 @@ export function nativeInkMaterial(paint, murals, texlib){
  };
  mat.defaultAttributeValues={...mat.defaultAttributeValues,color:[1,1,1],lightUv:[-1,-1]};
  mat.userData.nativeLightingReuse=reuseLighting;
- mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(detail?'-detail':'')+(reuseLighting?'-reuse-lighting':'')+(detail?.vertexPageMask?'-page-mask':'');return mat;
+ mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(detail?'-detail':'')+(reuseLighting?'-reuse-lighting':'')+(detail?.vertexPageMask?'-page-mask':'')+(mat.userData?.iwInkShadingLiteKey?.()||'');return mat;
 }
 
 export function nativeInkGeometry(level,paint){return consumeNativeWork(nativeInkGeometrySteps(level,paint));}
