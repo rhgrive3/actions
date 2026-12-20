@@ -39,19 +39,28 @@ function installTouchLayout(MobileInput, controls) {
   const originalCfg = proto._cfg;
   proto._cfg = function (id) {
     const cfg = originalCfg.call(this, id);
-    if (this.layout[id] || (id !== 'fire' && id !== 'brushFire')) return cfg;
+    // On compact landscape screens fit both hands in the safe width.
+    // Preserve legacy layouts, explicit positions and camera sensitivity.
+    const unit = layoutUnit(), left = this._safeBox?.l ?? 8;
+    const width = innerWidth - left - (this._safeBox?.r ?? 8);
+    const fit = this.layout.preset && innerWidth > innerHeight
+      ? Math.min(1, width / (1.72 * unit)) : 1;
+    cfg.d *= fit;
+    if (this.layout[id]) return cfg;
+    cfg.dx *= fit;
+    cfg.dy *= fit;
+    if (id !== 'fire' && id !== 'brushFire') return cfg;
     const scale = clamp(+this.s.touchScale || 1, .5, 1.6);
     if (this.layout.preset !== 'three') {
       // Give an enlarged brush room next to Jump and Squid.
-      if (id === 'brushFire') cfg.dx += .30 * Math.max(0, scale - 1);
+      if (id === 'brushFire') cfg.dx += .30 * fit * Math.max(0, scale - 1);
       return cfg;
     }
     // HUD._updMap fits the corner map inside a 14.5u square. Reserve
     // its full width even when a particular stage has a narrow map.
-    const unit = layoutUnit(), left = this._safeBox?.l ?? 8;
     const u = Math.min(innerWidth, innerHeight * 1.7778) / 100;
     const mapRight = Math.max(2.2 * u, left + 4) + 14.5 * u;
-    const radius = controls.fire.d * scale / 2;
+    const radius = controls.fire.d * fit * scale / 2;
     cfg.ax = 'l'; cfg.ay = 't';
     cfg.dx = (mapRight + 6 - left) / unit + radius * 1.14;
     // Align the ink rings below the roster, clear of the central reticle.

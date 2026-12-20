@@ -146,7 +146,10 @@ test('both presets keep the brush swing button beside the firing hand and clear 
 });
 
 test('corner map and brush taps stay distinct across the button size slider', async () => {
-  for (const vp of [{w:1024,h:768}, {w:1180,h:820}, {w:844,h:390,l:47}, {w:667,h:375}, {w:568,h:320}]) {
+  for (const vp of [
+    {w:1024,h:768}, {w:1180,h:820}, {w:600,h:450}, {w:400,h:300},
+    {w:720,h:460}, {w:844,h:390,l:47}, {w:667,h:375}, {w:568,h:320},
+  ]) {
     const {MobileInput, CONTROLS} = await loadComposedMobile(vp);
     const mob = new MobileInput({}, {lastDevice:'touch'});
     const left = vp.l ?? 8;
@@ -164,6 +167,11 @@ test('corner map and brush taps stay distinct across the button size slider', as
         mob.layout = {preset};
         const fire = mob._box('fire'), brush = mob._box('brushFire');
         const label = [vp.w,preset,pct].join(' ');
+        for (const id of ['stick','special','jump','squid','sub','map','cameraReset','gyro','pause']) {
+          const b = mob._box(id);
+          assert.ok(Math.hypot(b.x-brush.x,b.y-brush.y) > (b.d+brush.d)*.5, label+' '+id);
+          assert.equal(mob._hitButton(b.x,b.y), id==='stick' ? null : id, label+' '+id);
+        }
         const distance = Math.hypot(fire.x-brush.x, fire.y-brush.y);
         assert.ok(distance > (fire.d+brush.d)*.57, label);
         if (preset==='three') {
