@@ -35,6 +35,20 @@ const STATIC_MENU_SCREENS = Object.freeze([
 
 // This is build-only: it runs last in production composition after all palette source transforms.
 export function adaptStaticMenuArt(rel, code, replaceOnce) {
+  if (rel === 'src/game/showcase.js') {
+    code = replaceOnce(code,
+      "req.locker === true ? this._lockerPortraitKey(req) : '', req.kind",
+      "req.locker === true ? this._lockerPortraitKey(req) : req.referenceHead === true ? 'profile-reference-head' : '', req.kind",
+      'profile reference head portrait cache key');
+  }
+  if (rel === 'src/ui/menus.js') {
+    code = replaceOnce(code, 'export class Menus {',
+      'const menuPortraitRequests = new WeakMap();\n\nexport class Menus {', 'profile portrait request ownership');
+    code = replaceOnce(code,
+      "    safeCall(() => sc.portrait({ style: look, color: a, weaponOpponentColor: G.teamColors?.[1], kind, size, weapon: this._loadout().weapon }, (cv) => {\n      if (!cv || !host.isConnected) return;\n      const img = h('span', { class: 'iw-portrait' });\n      img.appendChild(cv);\n      const old = host.querySelector('.iw-portrait');\n      if (old) old.remove();\n      host.appendChild(img);\n      host.classList.add('has-portrait');\n    }));",
+      "    const request = {};\n    menuPortraitRequests.set(host, request);\n    const screen = this.el.dataset.screen;\n    const referenceHead = screen === 'main' || screen === 'setup';\n    const useReferenceHead = referenceHead && hasLocalReferenceHeadInstaller(look.species);\n    const requestIsCurrent = () => host.isConnected && menuPortraitRequests.get(host) === request && G.game?.showcase === sc\n      && (!referenceHead || this._scr?.el?.contains(host));\n    const receivePortrait = (cv) => {\n      if (!cv) return;\n      // A cache hit calls back synchronously while the new screen is still detached.\n      queueMicrotask(() => {\n        if (!requestIsCurrent()) return;\n        const img = h('span', { class: 'iw-portrait' });\n        img.appendChild(cv);\n        const old = host.querySelector('.iw-portrait');\n        if (old) old.remove();\n        host.appendChild(img);\n        host.classList.add('has-portrait');\n      });\n    };\n    if (useReferenceHead) receivePortrait.profilePortraitCurrent = requestIsCurrent;\n    safeCall(() => sc.portrait({ style: look, color: a, weaponOpponentColor: G.teamColors?.[1], kind, size, weapon: this._loadout().weapon,\n      ...(useReferenceHead ? { referenceHead: true } : {}),\n    }, receivePortrait));",
+      'profile portrait with mounted head and deferred cache hit');
+  }
   if (rel === 'src/main.js') {
     // Avoid restarting a full 8-bot attract simulation, repainting the world,
     // or submitting composer/shadow passes behind a *fully opaque* menu image.
@@ -288,6 +302,8 @@ export function adaptStaticMenuArt(rel, code, replaceOnce) {
     contain-intrinsic-size: auto 116px;
   }
 }
+/* The fallback glyph is visible only until a portrait is attached. */
+.iw-profile__avatar.has-portrait .iw-profile__squid { opacity: 0; }
 /* The art under these panels is still, so a backdrop blur only re-filters it
    (and the locker's live canvas) each frame: on phones that GPU work alone made
    SETTINGS lose its WebGL context. The panels are already ~90% opaque. */

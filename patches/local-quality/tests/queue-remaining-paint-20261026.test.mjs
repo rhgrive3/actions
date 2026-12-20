@@ -304,6 +304,25 @@ function replayRound2Paint(source, reverse = false) {
   return source;
 }
 
+// Verify the full helper independently of the adapter, then replay the two
+// exact edits on top of the existing prepared-cell loop.
+function largeBlobEdits(current) {
+  const regional = '// INKWAVE exact regional paint rendering v2';
+  const start = current.indexOf('// Large explosion stamps');
+  const helper = current.slice(start, current.indexOf(regional, start));
+  assert.equal(sha(helper), 'cd87c38e8afa87459b134f954a6d41ca6d9c175c4ecc94c73342796338a2195c', 'reviewed large-blob contour helper');
+  const open = '          if (!(d2 < inner2)) {';
+  const close = '          }\n          }\n        }\n        const k = f.grid + j * f.nu + i;';
+  return [
+    [open, open + `
+            if (!sourced && r >= 1.5 && r <= 4 && seed >= 0 && seed <= 1 && typeof seed === 'number') {
+              if (outsideLargeBlob(px, py, r, seed)) continue;
+            } else {`],
+    [close, close.replace('}\n', '}\n            }\n')],
+    [regional, helper + regional],
+  ];
+}
+
 test('paint source adapter is isolated and fail-closed', () => {
   // Remaining-paint owns this intermediate. Later production owners alter
   // the terminal bytes; verify their exact ordered composition rather than
@@ -331,11 +350,24 @@ test('paint source adapter is isolated and fail-closed', () => {
   const contact = replayNativeContact(final);
   const stretch = replayPooledGrowthStretch(contact);
   const legacyCurrent=replayPaintRenderRecovery(stretch);
-  assert.equal(current,replayRound2Paint(legacyCurrent),'production composition includes earlier paint owners plus exact prepared-cell hoists and judge-count guard');
-  assert.equal(replayRound2Paint(current,true),legacyCurrent,'prepared-cell change reverses without changing any other paint bytes');
+  const edits = largeBlobEdits(current);
+  const replayBlob = (source, reverse = false) => {
+    for (const [before, after] of edits) source = reverse
+      ? replaceOnce(source, after, before, 'reverse large-blob contour')
+      : replaceOnce(source, before, after, 'large-blob contour');
+    return source;
+  };
+  const prepared = replayBlob(current, true);
+  assert.equal(replayBlob(replayRound2Paint(legacyCurrent)), current, 'all contour edits match production');
+  for (const [before, after] of edits) {
+    assert.throws(() => replayBlob(prepared.replace(before, '')), /expected exactly one/);
+    assert.throws(() => replayBlob(current + after, true), /expected exactly one/);
+  }
+  assert.equal(prepared,replayRound2Paint(legacyCurrent),'production composition includes earlier paint owners plus exact prepared-cell hoists and judge-count guard');
+  assert.equal(replayRound2Paint(prepared,true),legacyCurrent,'prepared-cell change reverses without changing any other paint bytes');
   for(const [before,after] of round2PaintOwners){
     assert.throws(()=>replayRound2Paint(legacyCurrent.replace(before,'')),/expected exactly one/);
-    assert.throws(()=>replayRound2Paint(current+after,true),/expected exactly one/);
+    assert.throws(()=>replayRound2Paint(prepared+after,true),/expected exactly one/);
   }
   for(const [before,after] of paintRenderRecoveryOwners) {
     assert.throws(()=>replayPaintRenderRecovery(stretch.replace(before,'')),/expected exactly one/);
@@ -346,7 +378,7 @@ test('paint source adapter is isolated and fail-closed', () => {
     assert.throws(()=>replayPooledGrowthStretch(contact.replace(before,'')),/expected exactly one/);
     assert.throws(()=>replayPooledGrowthStretch(current+after,true),/expected exactly one/);
   }
-  let restored=replayNativeContact(replayPooledGrowthStretch(replayPaintRenderRecovery(replayRound2Paint(current,true),true),true),true);
+  let restored=replayNativeContact(replayPooledGrowthStretch(replayPaintRenderRecovery(replayRound2Paint(prepared,true),true),true),true);
   for(const {before,after,label} of [...owners].reverse())restored=replaceOnce(restored,after,before,'reverse '+label);
   assert.equal(restored,terminal,'current paint source reverses to the complete independently composed older chain');
   for(const {before,after,label} of owners){

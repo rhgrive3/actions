@@ -163,6 +163,11 @@ test('Native decor preserves structural terrain across all 25 pinned prebuilt st
     if (pin) {
       assert.equal(createHash('sha256').update(content).digest('hex'), pin.stageSha256);
       assert.deepEqual(stage.manifest.spawnPads, pin.spawnPads);
+      assert.equal(stage.manifest.worldOffsetY,dir==='lemuria'?3:-10);
+      if (dir==='mahi') {
+        const water=stage.manifest.objects.find(o=>o.name.startsWith('FldObj_HiagariWater_'));
+        assert.ok(water && !water.active && !water.collidable);
+      }
       assert.equal(stage.extra.displayOptimization.method, 'v9-background-only');
     }
     const addition = additions[dir];
@@ -205,7 +210,9 @@ test('Native decor preserves structural terrain across all 25 pinned prebuilt st
         const display = parts.filter(o=>/^(Lft_UplandPartition|DObj_UplandSekko)_/.test(o.name));
         assert.equal(display.reduce((n,o)=>n+o.ic/3,0),3149);
         assert.ok(display.every(o=>o.collidable));
-        assert.equal(display.filter(o=>o.paintable).length,1);
+        assert.equal(display.filter(o=>o.paintable).length,2);
+        assert.ok(display.find(o=>o.material.endsWith('_PegBoard')).paintable);
+        assert.equal(stage.manifest.geometry.paintFaces,30092);
         assert.ok(display.find(o=>o.material.endsWith('_UplandPartition')).paintable);
       }
     }
@@ -690,4 +697,27 @@ test('buildNativeNav preserves shallow 0.52m drops and rejects 2-cell drops thro
   const grateEdge = Ng.nodes.filter(n => Ng.valid[n.id] && Math.abs(n.y - 5.0) < 0.2 && Math.abs(n.x - 0.5) < 0.1);
   const throughGrateDrops = grateEdge.flatMap(n => n.nb.filter(e => e.type === 'drop'));
   assert.equal(throughGrateDrops.length, 0, '2-cell drop must not pass through a chainlink grate fence');
+});
+
+test('body clearance ignores the same grass blades as the landing probe but rejects a solid overhang', async () => {
+  const f = await nativeFixture({includeCharacter:false});
+  const {THREE} = f;
+  const position = new THREE.Vector3(0,4,0);
+  for (const solid of [false,true]) {
+    const material = solid ? 'Concrete' : 'Fld_Upland03_GroundSealNukiSet_cp';
+    const data = buildSyntheticStage([
+      {name:'Fld_Floor',material:'GroundGrassBase',tris:makeQuad(-4,-4,4,4,4),
+       bounds:[[-4,4,-4],[4,4,4]],paintable:true,face:{origin:[-4,4,-4],su:8,sv:8}},
+      {name:'Fld_Upland03_grass3_1__'+material,material,tris:makeQuad(-1,-1,1,1,4.6),
+       bounds:[[-1,4.6,-1],[1,4.6,1]]},
+    ],{spawnPads:[[-3,4,0],[3,4,0]],bounds:{minX:-4,maxX:4,minZ:-4,maxZ:4}});
+    data.manifest.materials = {[material]:{hasAlpha:true}};
+    const level = new f.NativeLevel(data), physics = new f.NativePhysics(level);
+    assert.equal(physics.bodyFits(position,.35,.35,1.45),!solid);
+    if (!solid) {
+      const hit = physics.groundProbe(0,3.82,0,.625,.02,.24,physics.createGroundHit(),false);
+      assert.equal(hit.hit,true);
+      assert.equal(hit.y,4);
+    }
+  }
 });

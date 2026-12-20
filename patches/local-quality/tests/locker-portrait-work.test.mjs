@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installPortraitWork } from '../portrait-work.mjs';
 
-test('locker portraits wait for each exact pack style, cancel safely, and fall back per actor', async (t) => {
+test('locker and menu portraits use the selected pack head and keep their separate fallback policies', async (t) => {
   const tasks = new Map(), characters = [], draws = [], finished = [];
   const requestIdle = globalThis.requestIdleCallback, cancelIdle = globalThis.cancelIdleCallback;
   t.after(() => { globalThis.requestIdleCallback = requestIdle; globalThis.cancelIdleCallback = cancelIdle; });
@@ -52,8 +52,9 @@ test('locker portraits wait for each exact pack style, cancel safely, and fall b
   }
   installPortraitWork(Showcase, {}, canvas => canvas, new Set(['locker']));
   const showcase = new Showcase();
-  const enqueue = (slot) => {
-    const job = { key: slot, req: { locker: true, size: 320, kind: 'head', style: { species: 'octoling', referenceHair: slot } },
+  const enqueue = (slot, profile = false) => {
+    const intent = profile ? { referenceHead: true, size: 128 } : { locker: true, size: 320 };
+    const job = { key: slot, req: { ...intent, kind: 'head', style: { species: 'octoling', referenceHair: slot } },
       cbs: [canvas => finished.push(canvas)] };
     showcase._pq.push(job);
     showcase._portraitStep();
@@ -92,4 +93,101 @@ test('locker portraits wait for each exact pack style, cancel safely, and fall b
   assert.equal(draws[1][0].style.referenceHair, '007');
   assert.equal(characters[2].disposed, 1);
   assert.equal(finished.length, 2);
+
+  showcase.mode = 'menu';
+  enqueue('010', true);
+  assert.equal(draws.length, 2, 'wait for the mounted menu head rather than drawing the pooled substitute');
+  assert.equal(characters[3].tier, 'game');
+  assert.equal(characters[3]._lockerPreview, undefined);
+  characters[3].resolve({ mounted: true });
+  await flush(); drain(); await flush();
+  assert.equal(draws[2][0], characters[3]);
+  assert.equal(draws[2][0].style.referenceHair, '010');
+  assert.equal(characters[3].disposed, 1);
+  assert.deepEqual(finished[2], { width: 128, height: 128 });
+
+  enqueue('011', true);
+  characters[4].reject(new Error('Optional pack unavailable'));
+  await flush(); drain(); await flush();
+  assert.equal(draws.length, 3, 'leave the profile glyph instead of drawing the old head');
+  assert.equal(finished[3], null);
+  assert.equal(showcase._pcache.has('011'), false);
+  assert.equal(characters[4].disposed, 1);
+
+  const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+  const timers = new Map();
+  globalThis.setTimeout = (fn, delay) => {
+    const token = 'manual-' + ++id;
+    timers.set(token, { fn, delay });
+    return token;
+  };
+  globalThis.clearTimeout = token => timers.delete(token) || realClear(token);
+  t.after(() => { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; });
+  const tick = delay => {
+    const entry = Array.from(timers).find(([, item]) => item.delay === delay);
+    assert.ok(entry, 'expected timer: ' + delay);
+    timers.delete(entry[0]); entry[1].fn();
+  };
+  const healthy = enqueue('012', true);
+  tick(1200);
+  assert.equal(showcase._portraitJob, null, 'slow profile releases the ordinary queue');
+  assert.equal(characters[5].disposed, 0, 'still loading the requested model');
+  const other = enqueue('013');
+  characters[6].resolve({ mounted: true });
+  await flush(); drain(); await flush();
+  assert.equal(draws.at(-1)[1], other.req, 'unrelated work did not wait for the slow model');
+  characters[5].resolve({ mounted: true });
+  await flush();
+  // Background tabs may run timers long before the next rendering frame.
+  if ([...timers.values()].some(item => item.delay === 6800)) tick(6800);
+  assert.equal(characters[5].disposed, 0, 'a mounted head survives the load deadline until drawing resumes');
+  assert.deepEqual(showcase._pq, [healthy]);
+  showcase._portraitStep();
+  drain(); await flush();
+  assert.equal(draws.at(-1)[0], characters[5], 'render the same mounted model once');
+  assert.equal(showcase._pcache.has('012'), true);
+  assert.equal(characters[5].disposed, 1);
+  assert.equal(characters.length, 7);
+
+  const retired = enqueue('014', true);
+  let current = true;
+  retired.cbs[0].profilePortraitCurrent = () => current;
+  tick(1200);
+  current = false;
+  characters[7].resolve({ mounted: true });
+  await flush(); drain();
+  assert.equal(showcase._pq.length, 0, 'do not redraw a retired screen');
+  assert.equal(characters[7].disposed, 1);
+  assert.equal(showcase._pcache.has('014'), false);
+
+  enqueue('015', true);
+  tick(1200); tick(6800);
+  characters[8].resolve({ mounted: true });
+  await flush(); drain();
+  assert.equal(characters[8].disposed, 1, 'bound abandoned loads');
+  assert.equal(showcase._pq.length, 0);
+
+  const stale = enqueue('017', true);
+  let visible = true;
+  stale.cbs[0].profilePortraitCurrent = () => visible;
+  tick(1200);
+  const loaded = characters.at(-1);
+  loaded.resolve({ mounted: true });
+  await flush();
+  assert.deepEqual(showcase._pq, [stale]);
+  visible = false;
+  showcase._portraitStep();
+  drain(); await flush();
+  assert.equal(loaded.disposed, 1, 'leaving the screen still retires a queued mounted head');
+  assert.equal(showcase._pcache.has('017'), false);
+  assert.equal(showcase._pq.length, 0);
+
+  enqueue('016', true);
+  const pending = characters.at(-1);
+  tick(1200);
+  showcase.dispose();
+  pending.resolve({ mounted: true });
+  await flush(); drain();
+  assert.equal(pending.disposed, 1, 'disposing the showcase also retires late loads');
+  assert.equal(showcase._pq.length, 0);
 });

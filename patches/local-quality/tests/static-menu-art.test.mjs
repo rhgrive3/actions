@@ -205,3 +205,131 @@ test('source transform is strict, idempotence fails closed, and unrelated source
   assert.throws(() => adaptStaticMenuArt('styles/ui.css', changedStyle, replaceOnce), /applied twice/);
   assert.equal(adaptStaticMenuArt('src/game/match.js', 'match=1;', replaceOnce), 'match=1;');
 });
+
+
+test('composed main and stage-select portraits keep warm, cold and retired DOM ownership', () => {
+  const slice=(a,b)=>{
+    const lo = menus.indexOf(a), hi = menus.indexOf(b, lo + a.length);
+    assert.ok(lo>=0&&hi>lo);
+    return menus.slice(lo, hi).trimEnd();
+  };
+  const portrait=slice('  _portraitInto(host,','\n  /** The player\'s look');
+  const swap=slice('  _swap(name, opts) {','\n  /** mode:');
+  const main=slice('  _scr_main() {','\n  _scr_mode() {');
+  const setup=slice('  _scr_setup() {','  _portraitInto(host,');
+  assert.match(main,/this\._portraitInto\(avatar, \{ kind: 'head', size: 160/);
+  assert.match(setup,/this\._portraitInto\(lookAv, \{ kind: 'head', size: 128/);
+  const configs = { main: { kind: 'head', size: 160 }, setup: { kind: 'head', size: 128 } };
+  function portraitNode(tag,cls='') {
+    const children=[],classes=new Set(cls.split(' ').filter(Boolean));
+    const n={tag,children,parent:null,connectedRoot:false,dataset:{},addEventListener(){},classList:{
+      add(...args){for(const x of args)classes.add(x);},contains:(x)=>classes.has(x),toggle(k,v){v?classes.add(k):classes.delete(k);},
+    }};
+    Object.defineProperty(n,'isConnected',{get:()=>n.connectedRoot||!!n.parent?.isConnected});
+    n.contains=(host)=>{for(let p=host;p;p=p.parent)if(p===n)return true;return false;};
+    n.closest=(s)=>{for(let p=n;p;p=p.parent)if(p.classList.contains(s.slice(1)))return p;return null;};
+    n.appendChild=(x)=>{children.push(x); x.parent=n; return x;};n.prepend=(x)=>n.appendChild(x);
+    n.remove=()=>{if(n.parent){n.parent.children.splice(n.parent.children.indexOf(n),1); n.parent=null;}};
+    n.querySelectorAll=(s)=>children.flatMap(c=>s[0]==='.'&&c.classList.contains(s.slice(1))?[c,...c.querySelectorAll(s)]:c.querySelectorAll(s));
+    n.querySelector=(s)=>n.querySelectorAll(s)[0]??null;
+    return n;
+  }
+  function menuPortraitFixture({hasInstaller=true,behavior='async',touch=false}={}) {
+    const requests=[],pending=[],timers=[],micro=[],counters=[];
+    const showcase={portrait(req,cb){requests.push(req);
+      if(behavior==='sync')cb(Object.assign(portraitNode('canvas'),{token:requests.length}));
+      else if(behavior==='async')pending.push(cb);
+      else cb(null);
+    }};
+    const teamColor={isColor:true}, G={game:{showcase},teamColors:[null,teamColor]};
+    const document={documentElement:portraitNode('html',touch?'iw-touch':'')};
+    const make=new Function('G','safeCall','h','queueMicrotask','setTimeout','document','hasLocalReferenceHeadInstaller','menuPortraitRequests',
+      `return { ${portrait}, ${swap} };`);
+    const self=Object.assign(make(G,(fn)=>fn(),(t,a)=>portraitNode(t,a.class),(fn)=>micro.push(fn),(fn)=>timers.push(fn),document,
+      (species)=>{counters.push(species);return hasInstaller;},new WeakMap()),{
+      _stack:[],_focusMem:{},_news:{maybeShow(){}},_setFocus(){},
+      el:portraitNode('menus'),layer:portraitNode('layer'),makeStyle:{species:'octoling',hair:19,eye:7},
+      _style(){return this.makeStyle;},_accent(){return ['#abc','#def'];},_loadout(){return {weapon:'roller'};},
+      _scr_main(){return this.screen('main');},_scr_setup(){return this.screen('setup');},
+      screen(name){const el=portraitNode('screen'),host=portraitNode('host',name==='main'?'iw-profile__avatar':'iw-lchip__av');
+        el.appendChild(host); this._portraitInto(host,configs[name]); return {el,host};},
+    });
+    self.layer.connectedRoot=true;
+    return {self, requests,pending,timers,counters,G,teamColor,micro,drain:()=>{while(micro.length)micro.shift()();},
+      open:mode=>{self._swap(mode,{});return self._scr.host;}};
+  }
+  for(const screen of ['main','setup']) {
+    const f=menuPortraitFixture({behavior:'sync'});
+    const host=f.open(screen);
+    f.drain();
+    assert.ok(host.classList.contains('has-portrait'),screen+' cached portrait accepted after mount');
+    assert.equal(host.querySelector('.iw-portrait')?.children[0]?.token,1,screen);
+    assert.equal(f.requests[0].referenceHead,true,screen+' uses mounted reference head when installer exists');
+    assert.deepEqual(f.requests[0].style,{species:'octoling',hair:19,eye:7});
+    assert.equal(f.requests[0].color,'#abc');
+    assert.equal(f.requests[0].weapon,'roller');
+    assert.equal(f.requests[0].weaponOpponentColor,f.teamColor);
+    assert.equal(f.requests[0].size,configs[screen].size);
+  }
+  {
+    const f=menuPortraitFixture({hasInstaller:false,behavior:'sync'}), host=f.open('main');
+    f.drain();
+    assert.equal(f.requests[0].referenceHead,undefined,'no installer keeps normal render path');
+    assert.ok(host.classList.contains('has-portrait'),'no installer still shows native portrait');
+  }
+  {
+    const f=menuPortraitFixture({behavior:'bad'}),host=f.open('main'); f.drain();
+    assert.equal(host.querySelector('.iw-portrait'),null,'null delivery keeps glyph');
+  }
+  for (const touch of [false,true]) {
+    const f=menuPortraitFixture({touch}), oldHost=f.open('main'), newHost=f.open('setup');
+    assert.ok(oldHost.parent.classList.contains('is-leaving'),'outgoing screen is retired before delivery');
+    assert.equal(oldHost.isConnected,!touch,'desktop retains fading DOM; heavy touch transition removes it');
+    f.pending[0](Object.assign(portraitNode('canvas'),{token:1}));
+    f.pending[1](Object.assign(portraitNode('canvas'),{token:2}));f.drain();
+    assert.equal(oldHost.querySelector('.iw-portrait'),null,'retiring screen must ignore stale mounts');
+    assert.equal(newHost.querySelector('.iw-portrait').children[0].token,2);
+  }
+  {
+    const f=menuPortraitFixture(), host=f.open('main');
+    f.self.makeStyle={species:'inkling',hair:7,eye:3};f.self._portraitInto(host,configs.main);
+    f.pending[1](Object.assign(portraitNode('canvas'),{token:2}));
+    f.pending[0](Object.assign(portraitNode('canvas'),{token:1}));f.drain();
+    assert.equal(host.querySelector('.iw-portrait').children[0].token,2,'latest request wins same-host callback race');
+  }
+  {
+    const f = menuPortraitFixture({ behavior: 'sync' });
+    const host = f.open('main');
+    f.self.el.dataset.screen = 'lobby';
+    f.self._portraitInto(host, configs.main);
+    f.drain();
+    assert.equal(f.requests[1].referenceHead, undefined, 'unrelated screens keep their normal portrait path');
+  }
+  assert.match(css, /\.iw-profile__avatar\.has-portrait \.iw-profile__squid \{ opacity: 0; \}/);
+});
+
+test('mounted profile, native and locker portrait requests cannot share a cached head', () => {
+  const code = adaptBuildSource('src/game/showcase.js', fromRepo('inkwave-public/src/game/showcase.js'));
+  const from = code.indexOf('  portrait(req, cb) {'), to = code.indexOf('  _portraitStep()', from);
+  assert.ok(from >= 0 && to > from);
+  const methods = new Function('copyCanvas', 'return {' + code.slice(from, to).trim() + '}')(cv => ({ ...cv }));
+  const sc = Object.assign(methods, {
+    CharacterClass: { requireWeaponOpponentPalette: () => false }, _lockerPortraitKey: () => 'locker:look',
+    _c2: { set: () => ({ getHexString: () => 'abcabc' }) }, _pcache: new Map(), _pq: [],
+  });
+  const req = { style: { species: 'octoling', hair: 7, eye: 3 }, size: 128, weapon: 'roller' };
+  sc.portrait(req, () => {});
+  const nativeKey = sc._pq.shift().key;
+  sc._pcache.set(nativeKey, { owner: 'native' });
+  const draws = [];
+  const record = cv => draws.push(cv.owner);
+  sc.portrait({ ...req, referenceHead: true }, record);
+  sc.portrait({ ...req, referenceHead: true }, record);
+  sc.portrait({ ...req, locker: true }, record);
+  assert.deepEqual(draws, [], 'warm native canvas must not satisfy either mounted request');
+  assert.equal(sc._pq.length, 2, 'same mounted mode deduplicates, but Locker is distinct');
+  assert.deepEqual(sc._pq.map(x => x.cbs.length), [2, 1]);
+  assert.equal(new Set([nativeKey, ...sc._pq.map(x => x.key)]).size, 3);
+  sc.portrait(req, record);
+  assert.deepEqual(draws, ['native'], 'native always keeps its own cache hit');
+});

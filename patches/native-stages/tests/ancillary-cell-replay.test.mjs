@@ -59,3 +59,52 @@ test('replay is limited to settled wall pieces of native drip growth',()=>{
  assert.match(current,/!paint\.level\?\.native \|\| tn < 1\.45 \|\| !face\.wall \|\| !g\.dripDur \|\| piece\.type === 3/);
  assert.doesNotMatch(current,/join\('\/'\)/,'mask cache no longer formats a String key per entry');
 });
+
+test('local Splashdown matches the full native walk through growth, forced completion and wall drips', async () => {
+  const full = await load(current.replace('const localSlam = isNative && isLocalSlam(g);', 'const localSlam = false;')
+    .replace('if (isLocalSlam(g)) return null;', '') + exports);
+  for (const hz of [30, 60, 120]) {
+    const a = paint(full), b = paint(subject), charts = faces().slice(0, 6);
+    const entries = [], R = 3.74;
+    for (const [i, face] of charts.entries()) {
+      face.atlas.ppm = [2, 3.27, 4, 8, 12, 5][i];
+      const dn = i % 2 ? .12 : 1.25;
+      entries.push(face, 5.125, 7.875, dn, 0, 0, 0, Math.sqrt(R * R - dn * dn));
+    }
+    const make = () => ({entries, R, entryStride: 8, team: 0, paintOrder: 2,
+      seed: .733, kind: 3, dur: .305, dripDur: 3.3, age: 0});
+    const marks = [[], []];
+    for (const [index, p] of [a,b].entries()) {
+      p._paintOrderRecords.push(1, 2, 3);
+      p._inkMark = (face, i, j) => marks[index].push(face.grid + j * face.nu + i);
+      p._paintOwnershipOrder.fill(3, 0, CELLS);
+      p.grid.fill(2, 0, CELLS);
+      p.counts[1] = CELLS;
+    }
+    function step(ga, gb, phase, drip) {
+      const label = hz + 'Hz ' + ga.age;
+      assert.equal(subject.claimAncillaryCells(b,gb,phase,drip,contract),
+        full.claimAncillaryCells(a,ga,phase,drip,contract),label);
+      same(a,b,label);
+      assert.deepEqual(marks[1], marks[0]);
+      marks[0].length = marks[1].length = 0;
+    }
+    const ga = make(), gb = make();
+    for (let i = 1; i <= Math.ceil(3.3 * hz); i++) {
+      ga.age = gb.age = i / hz;
+      if (i === 4) for (const p of [a,b]) {
+        p.grid.fill(2, CELLS, CELLS * 2);
+        p._paintOwnershipOrder.fill(3, CELLS, CELLS * 2);
+      }
+      if (i === hz) charts[2].atlas = {ppm: 16};
+      step(ga,gb,Math.min(3,ga.age/ga.dur),1-Math.pow(1-Math.min(1,ga.age/ga.dripDur),2.2));
+    }
+    assert.ok(b.grid.includes(1));
+    // An opposing shot can finish a fresh record before the body has settled.
+    const first = make(), second = make();
+    step(first,second,3,1);
+    assert.ok(first._s3SettledAncillary?.length, 'control reached the cloning path');
+    assert.equal(second._s3SettledAncillary, undefined);
+    assert.equal(second._s3AncillaryCells, undefined);
+  }
+});

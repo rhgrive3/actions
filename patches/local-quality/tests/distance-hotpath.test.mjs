@@ -67,3 +67,24 @@ test('circle/wobble boundaries retain original hypot; extreme radii and nonfinit
   counter.reset();owner._cpuSplat({grid:0,nu:1,nv:1,cu:1,cv:1,turf:true},.5-px,.5,1,0,.3,1,0,0,8);assert.equal(counter.get(),expected,'hypot at source circle x='+px);
  }}finally{counter.restore();}
 });
+
+test('large explosion contour agrees with the original predicate at the rim, spikes, and changing seeds',()=>{
+ const code=adaptBuildSource('src/world/paint.js',read('src/world/paint.js'));
+ const start=code.indexOf('export function blobWobble(');
+ const wobble=code.slice(start,code.indexOf('\n}',start)+2).replace('export ','');
+ const helper=code.indexOf('let phaseSeed = NaN;');
+ assert.ok(start>=0&&helper>=0);
+ const source=code.slice(helper,code.indexOf('\n}',helper)+2);
+ const {outsideLargeBlob,blobWobble}=vm.runInNewContext('const WOB_MAX=1.5;'+wobble+'\n'+source+'\n;({outsideLargeBlob,blobWobble})');
+ const rand=randomStream(129864);
+ for(let i=0;i<2500;i++){
+  const seed=i%11===0?0:i%7===0?1:rand(),r=i%3===0?3.74:1.5+2.5*rand();
+  const a=i%4===0?seed*37.7:i%4===1?seed*53.3+2.1:rand()*Math.PI*2;
+  const rim=blobWobble(Math.atan2(Math.sin(a),Math.cos(a)),seed);
+  for(const scale of [.68,1.5,rim,rim-1e-10,rim+1e-10,rand()*1.6]){
+   const x=r*scale*Math.cos(a),y=r*scale*Math.sin(a),d=Math.hypot(x,y);
+   const expected=d>r*1.5||(d>=r*.68&&d/(r*blobWobble(Math.atan2(y,x),seed))>1);
+   assert.equal(outsideLargeBlob(x,y,r,seed),expected);
+  }
+ }
+});

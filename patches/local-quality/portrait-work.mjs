@@ -350,6 +350,25 @@ function clearPortraitPointers(showcase) {
   }
 }
 
+// A slow profile pack can finish after the normal queue wait. Retain at most
+// one detached load per Showcase, without blocking other portrait requests.
+const lateProfileWaits = new WeakMap();
+
+function hasLiveProfileRequest(job) {
+  return job.cbs.some(cb => !cb.profilePortraitCurrent || cb.profilePortraitCurrent());
+}
+
+function clearLateProfileWait(showcase, wait = lateProfileWaits.get(showcase), dispose = true) {
+  if (!wait || lateProfileWaits.get(showcase) !== wait) return;
+  lateProfileWaits.delete(showcase);
+  clearTimeout(wait.timer);
+  if (dispose) {
+    const index = showcase._pq.indexOf(wait.job);
+    if (index !== -1) showcase._pq.splice(index, 1);
+    wait.character.dispose?.();
+  }
+}
+
 function releasePendingPortraitTargets(showcase) {
   if (showcase._portraitReleasePending) showcase._releasePortraitTargets?.(false);
 }
@@ -416,6 +435,8 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
   }
   const nativePortraitStep = Showcase.prototype._portraitStep;
   Showcase.prototype._portraitStep = function stagedPortraitStep() {
+    const late = lateProfileWaits.get(this);
+    if (late && !hasLiveProfileRequest(late.job)) clearLateProfileWait(this, late);
     if (suspendPortraitTask(this, overlayModes, G)) return;
     if (!this._portraitCharacter && this._warmState === 'done' && typeof this._createPortraitCharacter === 'function') {
       this._portraitCharacter = this._createPortraitCharacter();
@@ -425,7 +446,10 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
       if (waiting.cbs.length) return;
       requeuePortraitJob(this, waiting);
     }
-    if (!this._portraitCharacter && !this._portraitJob?.req?.locker && !this._pq[0]?.req?.locker) return nativePortraitStep.call(this);
+    const needsMountedHead = (req) => req?.locker === true || req?.referenceHead === true;
+    if (!this._portraitCharacter && !needsMountedHead(this._portraitJob?.req) && !needsMountedHead(this._pq[0]?.req)) {
+      return nativePortraitStep.call(this);
+    }
     const maxInFlight = (G.game?.mobile?.touch || G.mobile?.touch) ? 1 : 2;
     if (this._warmState !== 'done' || (this._pflight || 0) >= maxInFlight || this._portraitTask) return;
     if (!this._portraitJob) {
@@ -537,10 +561,25 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
       run(update);
     };
     run(() => {
-      if (job.req.locker === true) {
-        // The appearance preference can change while this job waits for idle.
+      const locker = job.req.locker === true;
+      const profileHead = !locker && job.req.referenceHead === true;
+      if (profileHead) {
+        const wait = lateProfileWaits.get(this);
+        if (wait?.job === job && wait.ready) {
+          clearLateProfileWait(this, wait, !hasLiveProfileRequest(job));
+          if (!hasLiveProfileRequest(job)) { finish(null); return; }
+          character = wait.character;
+          this._lockerPortraitCharacter = character;
+          prepare();
+          return;
+        }
+        clearLateProfileWait(this, wait);
+        if (!hasLiveProfileRequest(job)) { finish(null); return; }
+      }
+      if (locker || profileHead) {
+        // The locker's weapon appearance preference can change while this job waits for idle.
         // Never draw a different appearance under the previous cache key.
-        if (this._lockerPortraitKey && !job.key.startsWith(this._lockerPortraitKey(job.req) + '|')) {
+        if (locker && this._lockerPortraitKey && !job.key.startsWith(this._lockerPortraitKey(job.req) + '|')) {
           this._portraitJob = null;
           clearPortraitPointers(this);
           finish(null);
@@ -552,14 +591,21 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
           color: this._c2.set(job.req.color || this.color).clone(),
           weapon: job.req.weapon || 'shooter', weaponOpponentColor: job.req.weaponOpponentColor,
           style: { ...job.req.style }, name: 'portrait', isLocal: false,
-          weaponAppearancePreview: true, sourceMotion: false,
+          weaponAppearancePreview: locker, sourceMotion: false,
         });
         this._lockerPortraitCharacter = character;
-        character._lockerPreview = true;
-        character.setLod?.('hero');
+        if (locker) character._lockerPreview = true;
+        character.setLod?.(locker ? 'hero' : 'game');
         character.setDance(job.req.kind === 'body' ? 'lobby_pose' : 'menu_idle');
         const ready = character._localOctolingHeadReady;
-        if (!ready) { prepare(); return; }
+        if (!ready) {
+          if (profileHead) {
+            // Keep the menu glyph, not a stale native head under this profile key.
+            clearPortraitPointers(this);
+            finish(null);
+          } else prepare();
+          return;
+        }
         const ticket = { job, timer: null };
         this._lockerPortraitWait = ticket;
         const resume = (model) => {
@@ -573,13 +619,46 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
           // A provisional native image can satisfy this caller but cannot
           // poison the exact pack key or be replaced under the renderer.
           if (!model) {
+            if (profileHead) {
+              clearPortraitPointers(this);
+              finish(null);
+              return;
+            }
             cacheable = false;
             character._skipLocalReferenceHead = true;
           }
           run(prepare);
         };
-        ticket.timer = setTimeout(() => resume(null), 1200);
-        Promise.resolve(ready).then(resume, () => resume(null));
+        let late;
+        ticket.timer = setTimeout(() => {
+          if (!profileHead || !hasLiveProfileRequest(job)) { resume(null); return; }
+          if (this._lockerPortraitWait !== ticket || this._portraitJob !== job) return;
+          this._lockerPortraitWait = null;
+          this._lockerPortraitCharacter = null;
+          this._portraitJob = null;
+          late = { job, character, ready: false, timer: null };
+          lateProfileWaits.set(this, late);
+          late.timer = setTimeout(() => clearLateProfileWait(this, late), 6800);
+          releasePendingPortraitTargets(this);
+        }, 1200);
+        Promise.resolve(ready).then(model => {
+          if (!late) { resume(model); return; }
+          if (lateProfileWaits.get(this) !== late) return;
+          if (!model || !hasLiveProfileRequest(job)) { clearLateProfileWait(this, late); return; }
+          // The deadline bounds loading. A hidden tab can defer the next
+          // portrait frame indefinitely after the model is already mounted.
+          clearTimeout(late.timer);
+          late.timer = null;
+          late.ready = true;
+          const duplicate = this._pq.find(x => x.key === job.key);
+          if (duplicate) {
+            job.cbs.push(...duplicate.cbs);
+            this._pq.splice(this._pq.indexOf(duplicate), 1, job);
+          } else this._pq.push(job);
+        }, () => {
+          if (late) clearLateProfileWait(this, late);
+          else resume(null);
+        });
         return;
       }
       character = portraitCharacterFor(this, job.req);
@@ -600,6 +679,7 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
   Showcase.prototype.dispose = function disposePortraitPool() {
     cancelIdle(this._portraitTask); this._portraitTask = null; this._portraitJob = null;
     this._portraitInFlight?.clear();
+    clearLateProfileWait(this);
     clearPortraitPointers(this);
     for (const key of ['_portraitCharacter', '_portraitOtherCharacter']) {
       const character = this[key];
