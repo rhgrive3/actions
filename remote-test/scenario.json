@@ -1,0 +1,21 @@
+{
+  "match": {
+    "mapId": "tidewater",
+    "weapon": "shooter",
+    "difficulty": "easy",
+    "mode": "turf",
+    "seed": 20261004,
+    "bots": false,
+    "settings": {"quality": "low", "frameRate": 60, "shadows": false, "bloom": false}
+  },
+  "input": {
+    "warmupMs": 1000,
+    "minDistance": 0.5,
+    "minInkSpent": 0.01,
+    "phases": [
+      {"ms": 1700, "keys": ["KeyW"], "fire": false},
+      {"ms": 1400, "keys": ["KeyD"], "fire": true},
+      {"ms": 1400, "keys": [], "fire": true}
+    ]
+  }
+}

@@ -1,0 +1,19 @@
+name = "inkwave-remote"
+main = "worker.mjs"
+compatibility_date = "2025-05-01"
+workers_dev = true
+
+[observability]
+enabled = false
+
+[vars]
+# Replace before deployment. A comma-separated list admits additional test hosts.
+BROWSER_ORIGINS = "https://replace.example"
+
+[[durable_objects.bindings]]
+name = "SESSIONS"
+class_name = "Session"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Session"]
