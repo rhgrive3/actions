@@ -145,6 +145,46 @@ test('both presets keep the brush swing button beside the firing hand and clear 
   }
 });
 
+test('corner map and brush taps stay distinct across the button size slider', async () => {
+  for (const vp of [{w:1024,h:768}, {w:1180,h:820}, {w:844,h:390,l:47}, {w:667,h:375}, {w:568,h:320}]) {
+    const {MobileInput, CONTROLS} = await loadComposedMobile(vp);
+    const mob = new MobileInput({}, {lastDevice:'touch'});
+    const left = vp.l ?? 8;
+    mob._safeBox = {l:left,r:left,t:6,b:6};
+    mob.visible = true;
+    mob.root = {classList:makeClassList(['is-active'])};
+    mob.els = Object.fromEntries(Object.keys(CONTROLS).map(id=>[id,makeButtonEl(id)]));
+    mob.els.brushFire.hidden = false;
+    mob.els.brushFire.classList.remove('is-hidden');
+    const u = Math.min(vp.w, vp.h * 1.7778) / 100;
+    const rightEdge = Math.max(2.2*u,left+4) + 14.5*u;
+    for (let pct=70; pct<=140; pct+=5) {
+      mob.s.touchScale = pct/100;
+      for (const preset of ['two','three']) {
+        mob.layout = {preset};
+        const fire = mob._box('fire'), brush = mob._box('brushFire');
+        const label = [vp.w,preset,pct].join(' ');
+        const distance = Math.hypot(fire.x-brush.x, fire.y-brush.y);
+        assert.ok(distance > (fire.d+brush.d)*.57, label);
+        if (preset==='three') {
+          for (const b of [fire,brush]) {
+            assert.ok(b.y-b.d/2-7>5.5*u, label+' roster');
+            assert.ok(Math.hypot(b.x-vp.w/2,b.y-vp.h/2)>b.d*.57, label+' aim');
+          }
+          assert.ok(fire.x-fire.d*.57 > rightEdge, label);
+          assert.ok(brush.x-brush.d*.57 > rightEdge, label);
+          assert.equal(mob._hitButton(rightEdge-1,Math.max(1.6*u,10)+7.25*u),null,label);
+        }
+        // Sample the entire visible rim, including the edge nearest Fire.
+        for (let i=0; i<32; i++) {
+          const angle=i*Math.PI/16;
+          assert.equal(mob._hitButton(brush.x+brush.d*.5*Math.cos(angle),brush.y+brush.d*.5*Math.sin(angle)), 'brushFire', label);
+        }
+      }
+    }
+  }
+});
+
 test('touch preset choice survives a reload and never replaces a saved layout', async () => {
   let stored = null;
   const {MobileInput} = await loadComposedMobile(undefined, {

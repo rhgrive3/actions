@@ -37,13 +37,29 @@ function installTouchLayout(MobileInput, controls) {
   // A preset supplies defaults. Per-button edits always win, including
   // on devices with a custom layout from before the first-run chooser.
   const originalCfg = proto._cfg;
-  const leftIndex = {
-    fire: { ax: 'l', ay: 't', dx: .23, dy: .18 },
-    brushFire: { ax: 'l', ay: 't', dx: .53, dy: .18 },
-  };
   proto._cfg = function (id) {
     const cfg = originalCfg.call(this, id);
-    if (this.layout.preset === 'three' && !this.layout[id] && leftIndex[id]) Object.assign(cfg, leftIndex[id]);
+    if (this.layout[id] || (id !== 'fire' && id !== 'brushFire')) return cfg;
+    const scale = clamp(+this.s.touchScale || 1, .5, 1.6);
+    if (this.layout.preset !== 'three') {
+      // Give an enlarged brush room next to Jump and Squid.
+      if (id === 'brushFire') cfg.dx += .30 * Math.max(0, scale - 1);
+      return cfg;
+    }
+    // HUD._updMap fits the corner map inside a 14.5u square. Reserve
+    // its full width even when a particular stage has a narrow map.
+    const unit = layoutUnit(), left = this._safeBox?.l ?? 8;
+    const u = Math.min(innerWidth, innerHeight * 1.7778) / 100;
+    const mapRight = Math.max(2.2 * u, left + 4) + 14.5 * u;
+    const radius = controls.fire.d * scale / 2;
+    cfg.ax = 'l'; cfg.ay = 't';
+    cfg.dx = (mapRight + 6 - left) / unit + radius * 1.14;
+    // Align the ink rings below the roster, clear of the central reticle.
+    cfg.dy = Math.max(.18, (5.5 * u + 8) / unit + cfg.d * scale / 2);
+    if (id === 'brushFire') {
+      // _hitButton extends each radius by 14% beyond the visible disc.
+      cfg.dx += (radius + cfg.d * scale / 2) * 1.14 + .015;
+    }
     return cfg;
   };
   proto.offerLayout = function (menus) {
