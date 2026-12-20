@@ -206,6 +206,20 @@ test('Native decor preserves structural terrain across all 25 pinned prebuilt st
         assert.equal(deck.reduce((n,o)=>n+o.ic/3,0),6324);
         assert.ok(deck.some(o=>o.collidable && o.material.endsWith('_GroundWoodDeckDark')));
       }
+      if (dir==='wahoo') {
+        const {objects,geometry}=stage.manifest;
+        const floor=objects.find(o=>o.name==='Fld_Carousel03_CenterDisk');
+        const signs=objects.find(o=>o.name==='Fld_Carousel03_M_Graffiti3DKanbanSet02__Graffiti3DKanbanSet03');
+        assert.ok(floor.active && floor.collidable && floor.paintable);
+        assert.ok(signs.active && !signs.collidable && !signs.paintable);
+        assert.equal(floor.material,signs.material);
+        assert.equal(floor.ic,40*3);
+        assert.equal(floor.ic+signs.ic,1812*3);
+        assert.equal(floor.bounds[0][1],13);
+        assert.equal(floor.bounds[1][1],13);
+        assert.equal(geometry.collisionTriangles,130884+40);
+        assert.equal(geometry.paintFaces,52407+4);
+      }
       if (dir==='inkblot') {
         const display = parts.filter(o=>/^(Lft_UplandPartition|DObj_UplandSekko)_/.test(o.name));
         assert.equal(display.reduce((n,o)=>n+o.ic/3,0),3149);
