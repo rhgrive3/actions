@@ -257,3 +257,18 @@ test('nativeSourceGroundedForm: flat fast-path, narrow curb switching, and quant
   assert.equal(nativeSourceGroundedForm(brain, G), false);
   assert.ok(stats().probeCalls >= 1, 'dynamic blocks bypass memo cache');
 });
+
+test('平らな踏み面から2段下るときは足の中間位置で接地を再確認する', () => {
+  for (const drop of [0.30, 0.60]) {
+    const L = makeBaseLevel();
+    const {P} = makeDeckPhysics(L, (x,y,z,up,down,radius) => {
+      const rear = x - radius;
+      const floor = 6 - (rear <= -0.1 ? 0 : rear <= 0.15 ? drop : 2*drop);
+      return y - floor <= down ? {y:floor,ny:1} : null;
+    });
+    for (const mode of ['fight','retreat']) {
+      const brain = {mode,a:makeActor([0,6,0])};
+      assert.equal(nativeCombatWet(brain,{level:L,physics:P},0.45,0,6),drop>PLAYER.stepDown);
+    }
+  }
+});

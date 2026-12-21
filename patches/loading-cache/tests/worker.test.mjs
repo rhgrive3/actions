@@ -156,7 +156,13 @@ test('budget checks reject oversize revisions before network or storage writes',
 test('old worker fixture really refetches/rewrites warm scripts and bypasses JSON',{skip:!process.env.INKWAVE_BASELINE_SITE},async()=>{
  const oldPath=process.env.INKWAVE_BASELINE_SITE;if(!oldPath)return;
  const world=new World(),build=makeBuild();world.serve(build);const old=world.worker(build,fs.readFileSync(oldPath+'/sw.js','utf8'));await old.install();await old.activate();
- await get(old,asset(REV_A),{destination:'script'});world.resetStats();await get(old,asset(REV_A),{destination:'script'});
+ // The legacy worker does not include cache.put in respondWith or waitUntil.
+ const readScript=async()=>{
+  await get(old,asset(REV_A),{destination:'script'});
+  await new Promise(resolve=>setImmediate(resolve));
+ };
+ await readScript();assert.equal(world.puts.at(-1).url,world.url(asset(REV_A)));
+ world.resetStats();await readScript();
  assert.equal(world.fetches.length,1);assert.equal(world.puts.length,1);
  const result=await old.request(asset(REV_A,'profile.json'));assert.equal(result.handled,false);
 });

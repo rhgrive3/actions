@@ -201,8 +201,8 @@ export function stormThrowPosition(a, out) {
 }
 // A forecast may be requested during release recovery as well as while held.
 // Sample the same release pose without writing the live releasePosition record.
+// Forecast callers settle deferred pose work before entering this shared sampler.
 export function bombPredictionPosition(a, out) {
-  a?.character?._itbFlush?.();
   const ch=a?.character,value=ch&&stateMap(ch).get(ch);
   if(!a?.weaponRunner?.aimingSub&&!value?.throwing)return out;
   return sampleRelease(a,out);

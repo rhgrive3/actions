@@ -1,4 +1,4 @@
-import { resolveWorkerImports } from './match-worker-build.mjs';
+import { stageMatchWorker } from './match-worker-build.mjs';
 // Post-minification startup adapter. No upstream/gameplay source is overwritten.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -231,6 +231,7 @@ export function prepareLoading(build, preloads, options = {}) {
   const adapted=adaptCompiledMain(fs.readFileSync(main,'utf8'));fs.writeFileSync(main,adapted.code);
   // Template enters the deterministic revision input; only the root worker is stamped after versioning.
   fs.copyFileSync(path.join(LOADING_ROOT,'sw.js'),path.join(build,'sw.js'));
+  stageMatchWorker(build);
   const assets={};
   for(const file of filesIn(build)) {
     const rel=path.relative(build,file).split(path.sep).join('/');
@@ -241,11 +242,6 @@ export function prepareLoading(build, preloads, options = {}) {
     // Hair model pack is fetched on demand from the revisioned tree, not
     // counted in the cold PWA revision budget.
     if(rel.startsWith('local-hair/'))continue;
-    if (/^(src|patches|vendor\/three)\/.*\.m?js$/.test(rel)) {
-      const original = fs.readFileSync(file, 'utf8');
-      const resolved = resolveWorkerImports(rel, original);
-      if (resolved !== original) fs.writeFileSync(file, resolved);
-    }
     const bytes=fs.readFileSync(file);assets[rel]=[bytes.length,hash(bytes)];
   }
   const css=Object.keys(assets).filter(rel=>rel.endsWith('.css')); // Includes @import HUD CSS and non-./ HTML hrefs.

@@ -131,3 +131,30 @@ test('pre-optimization oracle is immutable', () => {
     '9f38008a6b2e693eafe03c123a820dc46c93b8e3dbb6d0ece947674b098dcff4'
   );
 });
+
+test('通信順序付きの壁ドリップは本体の下まで成長し、後から塗った相手のセルを守る',()=>{
+  const p=paint(), f=face(true);
+  const drip={...contract,shapes:[[0,0,0,5]],reach:[1]};
+  const g={R:3,seed:.5,kind:0,team:0,paintOrder:1,netOrderId:1,entries:[f,12,16,0,0,0,0],age:1,dripDur:3};
+  candidate.claimAncillaryCells(p,g,1.6,.1,drip);
+  const first=p.grid.slice();
+  g.age=2;
+  candidate.claimAncillaryCells(p,g,2,.9,drip);
+  const index=p.grid.findIndex((v,i)=>v===1&&!first[i]&&i<52*96);
+  assert.ok(index>=0,'new area below the body');
+  assert.equal(p._paintOwnershipOrder[index],1);
+  class Paint { splat(){} flush(){} _emitGrowth(){} }
+  candidate.installIssue264PaintOwnership(Paint,drip);
+  const u=(index%f.nu)*f.cu, v=Math.floor(index/f.nu)*f.cv;
+  const visible=order=>Paint.prototype._paintOrderRuns.call(p,f,order,u,u+f.cu,v,v+f.cv);
+  assert.equal(visible(1),1);
+  p.grid[index]=2;
+  p._paintOwnershipOrder[index]=2;
+  g.age=3;
+  candidate.claimAncillaryCells(p,g,3,1,drip);
+  assert.equal(p.grid[index],2);
+  assert.equal(p._paintOwnershipOrder[index],2);
+  assert.equal(visible(1),0);
+  assert.equal(visible(2),1);
+  assert.deepEqual(p.counts,[0,0]);
+});

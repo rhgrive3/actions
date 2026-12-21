@@ -44,6 +44,9 @@ export function sampleInput(input, consumeGyro) {
     _padEpoch: input._padEpoch,
     _s3PadCanceled: input._s3PadCanceled,
     pad: p && {
+      index: p.index,
+      id: p.id,
+      connected: p.connected,
       mapping: p.mapping,
       axes: Array.from(p.axes),
       buttons: Array.from(p.buttons, (b) => ({ value: b.value, pressed: b.pressed })),
@@ -69,8 +72,77 @@ export function sampleInput(input, consumeGyro) {
   };
 }
 
+// HID lives on the page. A rate can be sampled over multiple fixed steps,
+// but an integrated report belongs to exactly one controller update.
+export function capturePadMotion(input, sample, controller, mapK, run) {
+  const reader = input.s3ControllerMotionReader;
+  if (!reader || !sample) return run?.();
+  const values = (sample.motion = []);
+  if (run) {
+    // Verification records the actual reader calls without consuming an
+    // extra report, even when a single frame advances several ticks.
+    input.s3ControllerMotionReader = Object.assign((...args) => {
+      const value = reader(...args);
+      values.push(value && fields(value));
+      return value;
+    }, reader);
+    try {
+      return run();
+    } finally {
+      input.s3ControllerMotionReader = reader;
+    }
+  }
+  if (
+    !sample.pad?.connected ||
+    sample._dev !== 'pad' ||
+    !controller?.enabled ||
+    controller.menuBlocked ||
+    controller.orientationBlocked ||
+    controller.mapHeld ||
+    mapK > 0.05
+  ) {
+    try {
+      if (reader.suspend) reader.suspend();
+      else reader.discard?.();
+    } catch {}
+    return;
+  }
+  try {
+    reader.resume?.();
+    const value = reader(input.pad, 1 / 60);
+    if (value) values.push(fields(value));
+    // The controller resets the packet copy during this tick. Discard
+    // the live sensor rate too, so it cannot reappear in the next packet.
+    if (
+      sample.pressed?.has('KeyV') ||
+      sample.mobile?.pressed?.has('cameraReset') ||
+      (sample.pad.mapping === 'standard' && sample.padPressed?.has(2))
+    ) {
+      if (reader.recenter) reader.recenter();
+      else reader.reset?.();
+    }
+  } catch {
+    /* A disconnected sensor supplies no sample. */
+  }
+}
+
 export function installInput(input, sample) {
   Object.assign(input, sample);
+  const motion = sample.motion;
+  input.s3ControllerMotionReader = null;
+  if (motion) {
+    const discard = () => {
+      motion.length = 0;
+    };
+    input.s3ControllerMotionReader = Object.assign(
+      () => {
+        const v = motion[0];
+        if (motion.length > 1 || v?.sampleSeconds !== undefined) motion.shift();
+        return v;
+      },
+      { suspend: discard, discard, recenter: discard }
+    );
+  }
   const m = input.mobile;
   if (!m) return;
   let gyro = m.gyro;
@@ -380,16 +452,29 @@ export function replayPaint(paint, q) {
 
 // Map pins and Escape call the controller directly, outside the input poll.
 // Keep local UI feedback immediate, but only the simulation can start a jump.
-export function forwardMap(m) {
+export function forwardMap(m, verify = false, checking = () => false) {
   const c = m.controller;
   if (!c) return;
   const { setTurfMap, requestMapJump, requestMapBubblerJump } = c;
   const queue = [];
   c.setTurfMap = function (open, owner = this.input.navigationDevice) {
-    if (this.mapHeld !== !!open) queue.push({ open: !!open, owner });
+    if (!checking() && this.mapHeld !== !!open) queue.push({ open: !!open, owner });
     return setTurfMap.call(this, open, owner);
   };
-  c.requestMapJump = c.requestMapBubblerJump = function (target) {
+  function wrap(request) {
+    return function (target) {
+      if (checking()) return request.call(this, target);
+      const start = queue.length;
+      const ok = record.call(this, target);
+      if (!verify) return ok;
+      const accepted = request.call(this, target);
+      if (ok && !accepted) queue.splice(start, 1);
+      return accepted;
+    };
+  }
+  c.requestMapJump = wrap(requestMapJump);
+  c.requestMapBubblerJump = wrap(requestMapBubblerJump);
+  function record(target) {
     if (!this.canRequestMapJump() || !this.validMapJumpTarget(target)) return false;
     if (target.kind === 'bubbler') {
       const { id, serial, team } = target;
@@ -401,7 +486,7 @@ export function forwardMap(m) {
       queue.push({ actor: m.actors.indexOf(target), life });
     }
     return true;
-  };
+  }
   return {
     queue,
     close() {
@@ -421,4 +506,26 @@ export function applyMap(m, commands) {
       if (target && c.mapJumpTargetLife(target) === cmd.life) c.requestMapJump(target);
     }
   }
+}
+
+// The HUD queries the same API as the controller. The simulation still
+// validates each chosen id and generation against the live objects.
+export function mirrorTargets(G, m) {
+  const original = Object.getOwnPropertyDescriptor(G, 'bigBubblerJumpTargets');
+  Object.defineProperty(G, 'bigBubblerJumpTargets', {
+    configurable: true,
+    value: (team) => (team === m.local.team ? m._workerTargets || [] : []),
+  });
+  return () => {
+    if (original) Object.defineProperty(G, 'bigBubblerJumpTargets', original);
+    else delete G.bigBubblerJumpTargets;
+    delete m._workerTargets;
+  };
+}
+
+export function signalInput(a, consume) {
+  if (!a._signalUpPending && !a._catalogueCheerPending && !a._workerNice) return;
+  const signals = { up: !!a._signalUpPending, cheer: !!a._catalogueCheerPending, nice: !!a._workerNice };
+  if (consume) a._signalUpPending = a._catalogueCheerPending = a._workerNice = false;
+  return signals;
 }

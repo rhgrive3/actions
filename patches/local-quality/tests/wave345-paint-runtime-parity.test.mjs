@@ -125,6 +125,15 @@ test('ownership keeps floor growth parity, nested mark ordering, and removes leg
       const a=ownershipRun(before,{...config,skipEarlySettle}), b=ownershipRun(after,{...config,skipEarlySettle});
       if(config.nested){
         assert.ok(b.nested&&b.calls>0,`actual reentrant mark case ${i}`);
+        const owned = b.trace[0].orders.flatMap((order,c)=>order===2?[c]:[]);
+        assert.ok(owned.length>0,`nested team must acquire cells in case ${i}`);
+        for(const row of b.trace){
+          for(const c of owned){
+            assert.equal(row.orders[c],2);
+            assert.equal(row.grid[c],2);
+          }
+          assert.deepEqual(row.counts,[1,2].map(team=>row.grid.filter(v=>v===team).length));
+        }
         nested++;
       }
       assert.equal(b.cacheEntries,0,`legacy _s3AncillaryCells cache removed case ${i}`);

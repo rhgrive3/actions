@@ -2,6 +2,9 @@ import { characterThrottleSlot } from '../../local-quality/distance-offscreen-th
 import { on } from '../../../src/core/ctx.js';
 import { runSimulation } from './clock.mjs';
 import {
+  capturePadMotion,
+  mirrorTargets,
+  signalInput,
   forwardMap,
   compareProof,
   createMailbox,
@@ -103,6 +106,7 @@ export function prepare(game, G, m, flow, mode) {
       checking = false,
       timeout;
     let map,
+      restoreTargets,
       lastMapPacket = 0;
     const pending = new Map();
     const paint = G.paint;
@@ -112,6 +116,7 @@ export function prepare(game, G, m, flow, mode) {
       if (disposed) return;
       disposed = true;
       map?.close();
+      restoreTargets?.();
       mailbox.close();
       clearTimeout(timeout);
       worker?.terminate();
@@ -174,10 +179,8 @@ export function prepare(game, G, m, flow, mode) {
             orientationBlocked: m.controller?.orientationBlocked,
             input: freeze ? null : sampleInput(game.input, consume),
           };
-          if (consume && map?.queue.length) {
-            packet.mapCommands = map.queue.splice(0);
-            lastMapPacket = packet.id;
-          }
+          if (consume || (verify && !freeze)) packet.signals = signalInput(m.local, consume);
+          if (consume) capturePadMotion(game.input, packet.input, m.controller, G.rig?.mapK);
           if (verify) {
             // Run the unchanged owner too, only under the explicit comparison flag.
             packet.random = [];
@@ -203,7 +206,9 @@ export function prepare(game, G, m, flow, mode) {
             };
             try {
               packet.input = structuredClone(packet.input);
-              runSimulation(game, dt, { ...options, continuation: true });
+              capturePadMotion(game.input, packet.input, m.controller, G.rig?.mapK, () =>
+                runSimulation(game, dt, { ...options, continuation: true })
+              );
             } finally {
               checking = false;
               clock.advance = advance;
@@ -213,6 +218,10 @@ export function prepare(game, G, m, flow, mode) {
           }
           packet.count = clock.ticks - before;
           if (!packet.count && !sample) return true;
+          if ((consume || (verify && !freeze)) && map?.queue.length) {
+            packet.mapCommands = map.queue.splice(0);
+            lastMapPacket = packet.id;
+          }
           const id = ++stats.sent;
           pending.set(id, { sent: performance.now(), proof: verify ? proof(G) : null });
           stats.maxPending = Math.max(stats.maxPending, pending.size);
@@ -236,7 +245,10 @@ export function prepare(game, G, m, flow, mode) {
     };
     try {
       m._simulationOwner = owner;
-      worker = new Worker(new URL('../bootstrap.mjs', import.meta.url), { type: 'module', name: 'inkwave-match' });
+      worker = new Worker(new URL('../../../match-worker/patches/splatoon3/bootstrap.mjs', import.meta.url), {
+        type: 'module',
+        name: 'inkwave-match',
+      });
       timeout = setTimeout(() => fail('Worker startup timeout'), 60000);
       worker.onerror = (e) => fail(e.message + ' ' + e.filename + ':' + e.lineno);
       worker.onmessageerror = () => fail('Worker message decode failed');
@@ -251,7 +263,8 @@ export function prepare(game, G, m, flow, mode) {
           }
           if (data.type === 'ready') {
             clearTimeout(timeout);
-            if (!verify) map = forwardMap(m);
+            map = forwardMap(m, verify, () => checking);
+            if (!verify) restoreTargets = mirrorTargets(G, m);
             started = true;
             stats.state = verify ? 'verifying' : 'running';
             m._simulationOwner = owner;

@@ -7,6 +7,9 @@ import {
   compareProof,
   replayPaint,
   trackShots,
+  capturePadMotion,
+  signalInput,
+  mirrorTargets,
   forwardMap,
   applyMap,
   createMailbox,
@@ -193,7 +196,7 @@ function hostFixture(controller) {
   class Thread {
     messages = [];
     constructor(url, options) {
-      assert.equal(url.pathname, '/patches/splatoon3/bootstrap.mjs');
+      assert.equal(url.pathname, '/match-worker/patches/splatoon3/bootstrap.mjs');
       assert.equal(options.type, 'module');
       worker = this;
     }
@@ -219,6 +222,9 @@ function hostFixture(controller) {
     performance,
     structuredClone,
     createMailbox,
+    capturePadMotion,
+    signalInput,
+    mirrorTargets,
     forwardMap,
     sampleInput,
     cameraSample: () => ({}),
@@ -495,4 +501,159 @@ test('変更セルの記録順だけが違う場合は一致し、同じ総数�
   assert.equal(compareProof(a, proof(G), {}), null);
   G.paint.grid = [0, 2, 1];
   assert.match(compareProof(a, proof(G), {}).path, /^cells/);
+});
+
+test('パッドの接続先とジャイロの積分値を1回だけ渡し、リセットとマップ中の停止を反映する', () => {
+  let reads = 0,
+    resets = 0,
+    stops = 0;
+  const reader = Object.assign(
+    () => {
+      reads++;
+      return {
+        padIndex: 3,
+        yawRate: 0.25,
+        pitchRate: 0.5,
+        sampleSeconds: 0.02,
+        yawDelta: 0.005,
+        pitchDelta: 0.01,
+      };
+    },
+    {
+      suspend() {
+        stops++;
+      },
+      recenter() {
+        resets++;
+      },
+    }
+  );
+  const input = {
+    lastDevice: 'pad',
+    pad: { connected: true, id: 'test-pad', index: 3, mapping: 'standard', buttons: [], axes: [] },
+    padPressed: new Set([2]),
+    s3ControllerMotionReader: reader,
+  };
+  const packet = sampleInput(input, false);
+  capturePadMotion(input, packet, { enabled: true }, 0);
+  const worker = {};
+  installInput(worker, structuredClone(packet));
+  assert.deepEqual(worker.pad, input.pad);
+  assert.equal(worker.s3ControllerMotionReader().yawDelta, 0.005);
+  assert.equal(worker.s3ControllerMotionReader(), undefined);
+  assert.equal(resets, 1);
+  capturePadMotion(input, packet, { enabled: true, mapHeld: true }, 0);
+  assert.deepEqual(packet.motion, []);
+  assert.equal(reads, 1);
+  assert.equal(stops, 1);
+  capturePadMotion(input, packet, null, 0, () => {
+    input.s3ControllerMotionReader();
+    input.s3ControllerMotionReader();
+  });
+  assert.equal(input.s3ControllerMotionReader, reader);
+  assert.equal(reads, 3);
+  assert.equal(packet.motion.length, 2);
+  installInput(worker, structuredClone(packet));
+  worker.s3ControllerMotionReader.recenter();
+  assert.equal(worker.s3ControllerMotionReader(), undefined);
+  installInput(worker, {});
+  assert.equal(worker.s3ControllerMotionReader, null);
+});
+
+test('マップ照合では外部の選択を本体と Worker で一度ずつ実行し、固定段内部の操作は重ねない', () => {
+  const ally = { life: 2 };
+  let inTick = false,
+    main = 0,
+    remote = 0;
+  const c = {
+    input: { navigationDevice: 'touch' },
+    mapHeld: false,
+    setTurfMap(open) {
+      this.mapHeld = open;
+    },
+    requestMapJump() {
+      main++;
+      return true;
+    },
+    canRequestMapJump() {
+      return true;
+    },
+    validMapJumpTarget: (t) => t === ally,
+    mapJumpTargetLife: (a) => a.life,
+  };
+  const m = { controller: c, actors: [ally] };
+  const map = forwardMap(m, true, () => inTick);
+  c.setTurfMap(true);
+  assert(c.requestMapJump(ally));
+  c.setTurfMap(false, 'kbm');
+  assert.equal(main, 1);
+  inTick = true;
+  c.setTurfMap(true);
+  c.requestMapJump(ally);
+  assert.equal(map.queue.length, 3);
+  const worker = {
+    ...c,
+    setTurfMap(open) {
+      this.mapHeld = open;
+    },
+    requestMapJump(t) {
+      assert.equal(t, ally);
+      remote++;
+    },
+  };
+  applyMap({ controller: worker, actors: [ally] }, structuredClone(map.queue));
+  assert.equal(worker.mapHeld, false);
+  assert.equal(remote, 1);
+  map.close();
+});
+
+test('合図は新しい入力でだけ消費し、設置物の表示は味方と試合をまたがない', () => {
+  const a = { team: 0, _signalUpPending: true, _catalogueCheerPending: true };
+  const expected = { up: true, cheer: true, nice: false };
+  assert.deepEqual(signalInput(a, false), expected);
+  assert.deepEqual(signalInput(a, true), expected);
+  assert.equal(signalInput(a, true), undefined);
+  const prior = () => [];
+  const G = {};
+  Object.defineProperty(G, 'bigBubblerJumpTargets', { value: prior, configurable: true });
+  const m = {
+    local: a,
+    _workerTargets: [
+      { kind: 'bubbler', id: 'd', serial: 2, team: 0 },
+      { kind: 'bubbler', id: 'beakon:a', serial: 3, team: 0, beakon: true },
+    ],
+  };
+  const close = mirrorTargets(G, m);
+  assert.deepEqual(
+    G.bigBubblerJumpTargets(0).map((d) => d.id),
+    ['d', 'beakon:a']
+  );
+  assert.deepEqual(G.bigBubblerJumpTargets(1), []);
+  m._workerTargets = [];
+  assert.deepEqual(G.bigBubblerJumpTargets(0), []);
+  close();
+  assert.equal(G.bigBubblerJumpTargets, prior);
+});
+
+test('Worker 専用モジュールの相対参照、動的読込、アセットの基準位置を保つ', () => {
+  const file = 'src/a.js';
+  const code =
+    "import './b.js'; export const load=()=>import('./shared.js'); export const pic=new URL('./asset',import.meta.url)";
+  const resolved = resolveWorkerImports(file, code, new Set([file, 'src/b.js']));
+  assert.match(resolved, /import "\.\/b.js"/);
+  assert.match(resolved, /import\("\.\.\/\.\.\/src\/shared.js"\)/);
+  assert.match(resolved, /new URL\("\.\.\/\.\.\/src\/a.js",import.meta.url\).href/);
+});
+
+test('キャラの動的 import の定数も依存先まで辿り、解決できない場合はビルドを止める', () => {
+  const file = 'src/game/character.js';
+  const code = "const path='./motion/source-controller.js'; import(path)";
+  const result = resolveWorkerImports(file, code, new Set([file]));
+  assert.match(result, /import\("\.\.\/\.\.\/\.\.\/src\/game\/motion\/source-controller\.js"\)/);
+  const raw = code.replace('./motion/', "./motion/' + '");
+  assert.equal(
+    resolveWorkerImports(file, raw, new Set([file])),
+    result.replace(code.split(';')[0], raw.split(';')[0])
+  );
+  assert.throws(() => resolveWorkerImports(file, 'import(unknown)'), /Unknown Worker import/);
 });

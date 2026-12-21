@@ -135,21 +135,26 @@ try {
     await wait();
     g._skipRender = true;
     const sample = { ...stats };
-    if (mode === '1') {
+    {
       const c = m.controller,
         team = m.local.team;
       const home = G.level.homeSuperJumpPoints?.[team] || G.level.spawnPads[team];
       g.debug.fire(false);
       jumpSounds = 0;
+      m.local._signalUpPending = true;
+      await frames(1, 60);
+      if (!G.teamSignals.list.some((rec) => rec.actor === m.local && rec.kind === 'thisWay'))
+        throw Error('Missing touch signal');
+      sample.signalClock = G.teamSignals.clock;
       c.setTurfMap(true, 'touch');
       await frames(1, 60);
-      if (!c.mapHeld || !c.requestMapJump(home.clone()) || m.local.superJumpState)
+      if (!c.mapHeld || !c.requestMapJump(home.clone()) || (mode === '1' && m.local.superJumpState))
         throw Error('Map command ran locally or was rejected');
       c.setTurfMap(false, 'touch');
       await frames(1, 60);
       if (c.mapHeld || m.local.superJumpState?.phase !== 'charge') throw Error('Worker missed map jump');
       sample.homeJump = m.local.superJumpState.phase;
-      if (!jumpSounds) throw Error('Missing jump sound');
+      if (mode === '1' && !jumpSounds) throw Error('Missing jump sound');
     }
     for (let i = 0; i < 20 && m.state !== 'judge'; i++) await frames(10, 20);
     if (!m.result || !m.s3FinishCoverage || m._simulationOwner) throw Error('Result handoff failed');

@@ -19,7 +19,7 @@ const SENSOR_LAUNCH = Object.freeze({ ...SUB_SPECIAL_FIDELITY.bomb,
 
 export function pointSensorLaunch(actor, THREE, preview = false) {
   const origin=actor.pos.clone().add(new THREE.Vector3(0,1.35,0));
-  if(preview)bombPredictionPosition(actor,origin);
+  if(preview){ actor.character?._itbFlush?.(); bombPredictionPosition(actor,origin); }
   else bombPreviewPosition(actor,bombReleasePosition(actor,origin));
   const velocity=fidelityThrowVelocity(actor,'bomb',new THREE.Vector3(),
     pointSensorThrowSpeed(actor.s3?.abilityPoints?.subPower,gearCurve),SENSOR_LAUNCH);

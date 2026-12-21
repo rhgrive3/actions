@@ -5,7 +5,7 @@ import {GroundHit} from '../../../src/game/physics.js';
 // and resolves real ground support. Flying/kinematic specials keep ownership.
 const groundedMoveIntent=a=>!a.specialActive||a.specialActive.id==='trizooka'&&a.specialActive.phase==='charge'&&a.s3Trizooka?.active===true&&a.form==='kid';
 
-const COARSE_STEP=0.48,SLOPE_REFINE_NY=0.78,DROP_REFINE_NY=0.82,HEIGHT_REFINE_DY=0.30;
+const COARSE_STEP=0.48,SLOPE_REFINE_NY=0.78,HEIGHT_REFINE_DY=0.30;
 const isSafeHit=(L,hit)=>!!(hit.hit&&hit.block>=0&&L.blocks[hit.block]?.solid&&Number.isFinite(hit.y));
 
 /** A lower display hull is not a supported combat walk from an upper deck.
@@ -59,25 +59,10 @@ export function nativeCombatWet(brain,G,x,z,y){
   const t=startT+(1-startT)*(i/count),segLen=distance*(t-prevT);
   G.physics.groundProbe(ax+dx*t,prevH,az+dz*t,up,down,foot,hit,squid);
   const safe=isSafeHit(G.level,hit),hy=hit.y,ny=hit.normal?.y??0;
-  if(!safe){
-   if(segLen>foot+0.01&&prevNy<DROP_REFINE_NY){
-    const subCount=Math.max(2,Math.ceil(segLen/foot));
-    let subH=prevH;
-    for(let j=1;j<subCount;j++){
-     const st=prevT+(t-prevT)*(j/subCount);
-     G.physics.groundProbe(ax+dx*st,subH,az+dz*st,up,down,foot,hit,squid);
-     if(!isSafeHit(G.level,hit))return true;
-     subH=hit.y;
-    }
-    G.physics.groundProbe(ax+dx*t,subH,az+dz*t,up,down,foot,hit,squid);
-    if(!isSafeHit(G.level,hit))return true;
-    prevH=hit.y;prevNy=hit.normal?.y??0;prevT=t;
-    continue;
-   }
-   return true;
-  }
-  if(segLen>foot+0.01&&(Math.abs(hy-prevH)>HEIGHT_REFINE_DY||ny<SLOPE_REFINE_NY||prevNy<SLOPE_REFINE_NY)){
-   const subCount=Math.max(2,Math.ceil(segLen/foot));
+  // A flat tread can hide the next step. Retry a missed endpoint
+  // from each intermediate support, even when the last normal was vertical.
+  if(segLen>foot&&(!safe||Math.abs(hy-prevH)>HEIGHT_REFINE_DY||ny<SLOPE_REFINE_NY||prevNy<SLOPE_REFINE_NY)){
+   const subCount=Math.ceil(segLen/foot);
    let subH=prevH;
    for(let j=1;j<subCount;j++){
     const st=prevT+(t-prevT)*(j/subCount);
@@ -85,7 +70,13 @@ export function nativeCombatWet(brain,G,x,z,y){
     if(!isSafeHit(G.level,hit))return true;
     subH=hit.y;
    }
-  }
+   if(!safe){
+    G.physics.groundProbe(ax+dx*t,subH,az+dz*t,up,down,foot,hit,squid);
+    if(!isSafeHit(G.level,hit))return true;
+    prevH=hit.y;prevNy=hit.normal?.y??0;prevT=t;
+    continue;
+   }
+  }else if(!safe)return true;
   prevH=hy;prevNy=ny;prevT=t;
  }
  if(cache?.active&&distance>0.01){

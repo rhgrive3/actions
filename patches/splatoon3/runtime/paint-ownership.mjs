@@ -187,9 +187,24 @@ function prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract) {
     p1.minX = x - rad; p1.maxX = x + rad; p1.minY = y - rad; p1.maxY = y + rad;
   }
 
-  // Wall drips (type === 3, original w = r * (0.042 + 0.04 * h3) * ...) are purely
-  // cosmetic vertical streaks: GPU shaders still render them unchanged, while CPU
-  // ownership skips them (no turf impact, avoids 100+ drip ticks).
+  // Network draw rectangles are clipped to owned cells, including drips.
+  // Local games draw the full mask without needing drip ownership.
+  if (g.netOrderId && face.wall && fall > 0.3 && dripCount > 0) {
+    const nD = Math.min(6, dripCount + Math.floor(R * 1.2));
+    for (let k = 0; k < nD; k++) {
+      const h1 = T.drips[k * 3], h2 = T.drips[k * 3 + 1], h3 = T.drips[k * 3 + 2];
+      if (k > 1 && h3 < 0.3) continue;
+      const x0 = (h1 * 2 - 1) * r * 0.72;
+      const c = Math.sqrt(Math.max(1 - (x0 / r) * (x0 / r), 0));
+      const yTop = -c * r * 0.7;
+      const len = c * r * 0.25 + r * (0.3 + 2.3 * h2 * h2) * fall * dT;
+      const w = r * (0.042 + 0.04 * h3) * (0.75 + 0.35 * fall);
+      const p3 = allocPiece(pIdx++);
+      p3.type = 3; p3.x0 = x0; p3.yTop = yTop; p3.len = len; p3.w = w; p3.h2 = h2; p3.k = k; p3.r = r;
+      p3.bulbR = w * (1.2 + 0.35 * h2) * (0.6 + 0.4 * dT);
+      p3.minX = x0 - w * 2; p3.maxX = x0 + w * 2; p3.minY = yTop - len - w * 2; p3.maxY = yTop + w * 2;
+    }
+  }
   // Retain V8 elements capacity while exposing only the current live prefix.
   _ancillaryPieces.length = pIdx;
   if (!pIdx) return null;
@@ -305,7 +320,16 @@ export function paintDotCellWitness(mask, face, x, y, piece) {
 }
 
 function cellIsSolidlyVisible(mask, face, x, y, piece) {
-  if (piece.type === 3) return false;
+  if (piece.type === 3) {
+    const dx = face.cu * 0.32, dy = face.cv * 0.32;
+    if (x + dx < piece.minX || x - dx > piece.maxX || y + dy < piece.minY || y - dy > piece.maxY) return false;
+    for (let i = 0; i < 5; i++) {
+      const sx = x + (i === 1 || i === 3 ? -dx : i > 1 ? dx : 0);
+      const sy = y + (i === 1 || i === 2 ? -dy : i > 2 ? dy : 0);
+      if (pointInsideAncillary(mask, sx, sy, mask.seed, piece)) return true;
+    }
+    return false;
+  }
   let sx = x, sy = y;
   if (mask.sa > 0) {
     const along = x * mask.sdu + y * mask.sdv;
@@ -525,7 +549,7 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
   if (order > 0 && tn >= settleTn && settledGeometry && g._ancillaryAllDone === order && g.age >= g._ancillaryDoneAge && g._ancillaryDoneSeed === g.seed && g._ancillaryDoneKind === g.kind && g._ancillaryDoneTeam === g.team && g._ancillaryDoneDripDur === g.dripDur && g._ancillaryDoneNative === isNative) return 0;
   const floorSettled = order > 0 && tn >= settleTn && E.length === g._ancillaryFloorEntries && g.R === g._ancillaryFloorRadius && g._ancillaryFloorDone === order && g.age >= g._ancillaryFloorDoneAge && g._ancillaryFloorSeed === g.seed && g._ancillaryFloorKind === g.kind && g._ancillaryFloorTeam === g.team && g._ancillaryFloorDripDur === g.dripDur && g._ancillaryFloorNative === isNative;
   const dripOffsets = floorSettled && Array.isArray(g._ancillaryDripOffsets) ? g._ancillaryDripOffsets : null;
-  const nextDripOffsets = null;
+  const nextDripOffsets = g.netOrderId && !floorSettled && order > 0 && tn >= settleTn && g.dripDur > 0 && sh[3] > 0 ? [] : null;
   const localSlam = isNative && isLocalSlam(g);
   // For any drip, w <= r * (.042 + .04) * (.75 + .35). The widest
   // point of a stream or bulb still needs to exceed the pixel margin.
@@ -545,7 +569,7 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     if (r <= 0.02) continue;
     const reach = contract.reach[g.kind] || 1;
     const ext = r * (reach + 1.4 * sa);
-    const down = 0;
+    const down = g.netOrderId && face.wall && g.dripDur ? r * contract.dripReach : 0;
     const i0 = Math.max(0, Math.floor((lu - ext) / face.cu)), i1 = Math.min(face.nu - 1, Math.floor((lu + ext) / face.cu));
     const j0 = Math.max(0, Math.floor((lv - (ext > down ? ext : down)) / face.cv)), j1 = Math.min(face.nv - 1, Math.floor((lv + ext) / face.cv));
     if (i1 < i0 || j1 < j0) continue;

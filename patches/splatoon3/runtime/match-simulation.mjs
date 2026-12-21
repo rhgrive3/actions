@@ -161,6 +161,7 @@ async function init(d) {
   await Promise.all(m.actors.map((a) => a.character._sourceMotionLoader));
   if (!verify)
     for (const name of [
+      'team:signal',
       'match:count',
       'match:oneminute',
       'splatted',
@@ -267,14 +268,9 @@ function step(d) {
     installInput(input, d.input);
     if (input.mobile && m.controller) input.mobile.onMapChange = (open) => m.controller.setTurfMap(open);
     if (d.mapCommands) applyMap(m, d.mapCommands);
-    if (
-      verify &&
-      input.mobile &&
-      m.controller &&
-      input.mobile.mapOpen !== m.controller.mapHeld &&
-      input.lastDevice === 'touch'
-    )
-      m.controller.setTurfMap(input.mobile.mapOpen);
+    if (d.signals?.up) m.local._signalUpPending = true;
+    if (d.signals?.cheer) m.local._catalogueCheerPending = true;
+    if (d.signals?.nice) G.teamSignals?.send(m.local, 'nice');
   }
   camera(d.camera, d.id === 1);
   const run = () =>
@@ -287,6 +283,15 @@ function step(d) {
     });
   if (d.random) replay(d.random, run);
   else run();
+}
+
+function actorFields(a) {
+  const body = fields(a);
+  // A late response must not clear a touch waiting for its input sample.
+  delete body._catalogueCheerPending;
+  delete body._signalUpPending;
+  delete body._workerNice;
+  return body;
 }
 
 function buffer(Type, old, size) {
@@ -321,6 +326,9 @@ function frame(frames, buffers = []) {
       result: m.result,
       yaw: G.rig.yaw,
       pitch: G.rig.pitch,
+      enabled: m.controller?.enabled,
+      signalClock: G.teamSignals?.clock,
+      targets: (G.bigBubblerJumpTargets?.(m.local.team) || []).map(fields),
       mapHeld: m.controller?.mapHeld,
       mapOwner: G.input.mobile?._mapOwner,
       navigationEnabled: m.controller?.navigationEnabled,
@@ -330,7 +338,7 @@ function frame(frames, buffers = []) {
       version: paint.version,
       counts: paint.counts,
       actors: m.actors.map((a) => ({
-        body: fields(a),
+        body: actorFields(a),
         jump: a.superJumpState && fields(a.superJumpState),
         anim: fields(a.anim),
         stats: fields(a.stats),

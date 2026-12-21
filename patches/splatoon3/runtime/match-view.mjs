@@ -98,6 +98,7 @@ function projectiles(G, d) {
   }
   for (const shot of old.values()) p.projectileVisuals.release(shot);
   p.inkFlight.time = d.flight;
+  p._syncChargingSights();
   p._draw();
 }
 
@@ -136,8 +137,15 @@ export function present(G, m, d, syncMap) {
   m.result = d.result;
   G.rig.yaw = d.yaw;
   G.rig.pitch = d.pitch;
+  m._workerTargets = d.targets.map((row) => {
+    const target = {};
+    restore(target, row, THREE);
+    return target;
+  });
+  if (G.teamSignals) G.teamSignals.clock = d.signalClock;
   if (m.controller && syncMap) {
     const c = m.controller;
+    c.enabled = d.enabled;
     c.navigationEnabled = d.navigationEnabled;
     c._respawnNavigationActive = d.respawnNavigation;
     c.padJumpIndex = d.padJumpIndex;
@@ -192,6 +200,12 @@ export function present(G, m, d, syncMap) {
       const payload = {};
       restore(payload, value.body, THREE);
       for (const [key, index] of Object.entries(value.refs)) payload[key] = m.actors[index];
+      if (kind === 'team:signal' && G.teamSignals) {
+        const { list, last } = G.teamSignals;
+        last.set(payload.actor, payload);
+        list.push(payload);
+        if (list.length > 16) list.shift();
+      }
       emit(kind, payload);
     }
   }

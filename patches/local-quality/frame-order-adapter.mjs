@@ -23,6 +23,8 @@ export function adaptFrameOrder(rel, code) {
     if (at < 0 || end < 0 || code.indexOf(SIGHT_START, at + 1) >= 0) throw new Error('INKWAVE quality patch conflict (charger sight placement): expected exactly one connection');
     const body = code.slice(at, end + SIGHT_END.length);
     code = code.slice(0, at) + '        this._placeSight(a, s);\n' + code.slice(end + SIGHT_END.length);
+    const sightLoop = '    // charger laser sights (every charging actor, so you can read where enemy snipers are aiming)';
+    code = replaceOnce(code, sightLoop, '    this._syncChargingSights();\n  }\n\n  _syncChargingSights() {\n' + sightLoop, 'separate charger sight lifecycle');
     const method = body.split('\n').map((line) => line.startsWith('    ') ? line.slice(4) : line).join('\n');
     code = "import { syncChargerSights } from '../../patches/local-quality/charger-sight.mjs';\n" + code;
     return replaceOnce(code,
