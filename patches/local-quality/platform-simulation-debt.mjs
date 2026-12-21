@@ -172,8 +172,14 @@ export function createPlatformSimulationDebt(game, G, env, runtime) {
         const match=saved.match,paused=match?.paused,pauseWrites=pauseOwner?.writes;
         const pauseScoped=pauseOwner?.match===match&&!match.s3NoContestFinished&&match.state!=='results';
         if(pauseScoped){temporaryPause=true;match.paused=job.paused;temporaryPause=false;}
-        try{clock.runSimulation(game,0,{elapsed,continuation:true,freezeInput:true,budget:PLATFORM_DEBT_TICK_BUDGET-ticks,canAdvance:owns});}
-        finally{if(pauseScoped&&pauseOwner?.match===match&&pauseOwner.writes===pauseWrites){temporaryPause=true;match.paused=paused;temporaryPause=false;}}
+        // A timer slice that leaves debt behind is never drawn: the next draw
+        // comes from a later frame slice or ordinary frame, which updates bot
+        // visuals itself (intermediate-tick-budget.mjs, user decision 2026-12-21).
+        const budget=PLATFORM_DEBT_TICK_BUDGET-ticks;
+        game._iwDebtUndrawnSlice=source==='timer'&&
+          !(queue.length===1&&Math.floor(((clock.accumulator||0)+elapsed)/STEP+1e-10)<=budget);
+        try{clock.runSimulation(game,0,{elapsed,continuation:true,freezeInput:true,budget,canAdvance:owns});}
+        finally{game._iwDebtUndrawnSlice=false;if(pauseScoped&&pauseOwner?.match===match&&pauseOwner.writes===pauseWrites){temporaryPause=true;match.paused=paused;temporaryPause=false;}}
         ticks+=clock.ticks-start;
         if(!owns())break;
         if(clock.accumulator+1e-10>=STEP)break;

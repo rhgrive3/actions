@@ -21,16 +21,28 @@
 // spring/smoothing integration takes one summed step instead of two or three.
 // The local player, the Practice Range, menus/showcase and anything outside the
 // clock's advance keep the full per-tick update.
+//
+// Bots on a slow device (user decision 2026-12-21, measured on an Android phone
+// at 2-3 drawn fps with 7 bots, where bot visuals were ~36 % of the update step):
+// - a platform debt slice that is never drawn (platform-simulation-debt.mjs sets
+//   game._iwDebtUndrawnSlice) defers their visuals on its last tick as well;
+// - owed visual time is paid with one native update of at most the native 0.1 s
+//   clamp instead of 0.1 s slices, so a draw gap above 0.1 s costs one update
+//   per bot. The excess is dropped (counted in _itbDroppedDt): the bot's
+//   animation clock runs late by it, its arm pose (muzzle) and foot events may
+//   lag further. Ordinary frames at or below 0.1 s are unchanged.
+// Network replicas keep the conserved 0.1 s slices.
 const INSTALLED = Symbol.for('inkwave.local-quality.intermediate-tick-budget.v1');
 
 /** true when this Character.update may be deferred to the clock's final tick. */
 export function intermediateTickDeferred(ch, s, G) {
   if (!ch || !s || ch.s3IntermediateTickBudget === false) return false;
   const clock = G?.game?.s3Clock;
-  if (!clock || clock.advancing !== true || clock.finalTick !== false) return false;
+  if (!clock || clock.advancing !== true) return false;
   if (s.isLocal || ch.isLocal) return false;
   if (G.match?.local && s === G.match.local) return false;
   if (s.isBot !== true && s.remote !== true) return false;
+  if (clock.finalTick !== false && !(s.isBot === true && G.game._iwDebtUndrawnSlice === true)) return false;
   if (!G.match || G.match.opts?.range) return false;
   if (!ch.inWorld) return false;
   return true;
@@ -43,6 +55,7 @@ export function installIntermediateTickBudget(api, G) {
   const nativeUpdate = proto.update;
   proto._itbDeferredDt = 0;
   proto._itbDeferred = 0;   // observability only
+  proto._itbDroppedDt = 0;  // bot visual time dropped above the 0.1 s clamp (observability)
   proto.update = function _itbUpdate(dt, s) {
     if (intermediateTickDeferred(this, s, G)) {
       this._itbDeferredDt += Number.isFinite(dt) && dt > 0 ? dt : 0;
@@ -50,7 +63,11 @@ export function installIntermediateTickBudget(api, G) {
       return undefined;
     }
     const owed = this._itbDeferredDt;
-    if (owed > 0) {
+    if (owed > 0 && s?.isBot === true) {
+      // One update per draw for bots: pay at most the native clamp.
+      this._itbDeferredDt = 0; dt = (Number.isFinite(dt) && dt > 0 ? dt : 0) + owed;
+      if (dt > 0.1) { this._itbDroppedDt += dt - 0.1; dt = 0.1; }
+    } else if (owed > 0) {
       this._itbDeferredDt = 0; dt = (Number.isFinite(dt) && dt > 0 ? dt : 0) + owed;
       // Character's 0.1 s stability clamp must not erase accumulated fixed
       // ticks after a long foreground frame. Ordinary frames remain one call.

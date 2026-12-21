@@ -286,3 +286,23 @@ test('owned RAF drops faulted frame traces through rendering and afterFrame clea
     } finally {probe.dispose();x.close();}
   }
 });
+
+// User decision 2026-12-21 (intermediate-tick-budget.mjs): a timer debt slice
+// that leaves debt behind is never drawn, so it is marked for the bot visual
+// budget; the frame slice (drawn right after) and the last timer slice are not.
+test('timer debt slices that leave debt behind are marked undrawn; the frame slice and the final slice are not',()=>{
+  const x=setup();
+  const update=G.projectiles.update,slices=[];let ticks=0;
+  G.projectiles.update=function(dt){ticks++;if(x.game.s3Clock.finalTick)slices.push(x.game._iwDebtUndrawnSlice===true);return update.call(this,dt);};
+  try{
+    x.frame(1000/60);ticks=0;slices.length=0;
+    x.frame(1000/60+2000);
+    assert.deepEqual(slices,[false],'the frame slice is drawn right after');
+    x.drain();
+    assert.equal(ticks,120,'every owed fixed tick still runs');
+    assert.ok(slices.length>=8);
+    assert.equal(slices.at(-1),false,'the slice that clears the debt is not marked');
+    assert.ok(slices.slice(1,-1).every(Boolean),'intermediate timer slices are marked');
+    assert.equal(x.game._iwDebtUndrawnSlice,false,'cleared after each slice');
+  }finally{G.projectiles.update=update;x.close();}
+});
