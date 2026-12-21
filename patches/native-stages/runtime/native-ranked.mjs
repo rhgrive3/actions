@@ -1,6 +1,5 @@
 import {nativeZone} from './native-zone.mjs';
-/** Explicit local objectives derived from reachable nav nodes. Never retail coordinates.
- * The inferred source display/common selection is shared by all rules until original placement data exists. */
+import {referenceZones, referenceTower} from './native-objectives.mjs';
 import {nativeTowerClearance} from './native-tower-clearance.mjs';
 import {nativeArenaBasis} from './native-spawn.mjs';
 import {nativeTowerBoarding} from './native-tower-boarding.mjs';
@@ -62,7 +61,11 @@ export function nativeRankedStage(G,requiredMode=null){
  const pick=(along,lateral=0)=>nearest(common,...point(along,lateral)),ends=[pick(-dz),pick(dz)];
  const configured=nativeStageRuleStatus(L.layout.id,'tower');let tower;
  if(configured?.supported===false)tower={...configured,path:[]};
- else try{tower={supported:true,...nativeTowerRoute(G,playable.reachable,playable.reachablePaintable,middle,ends,mx,mz,dz)};}catch(error){
+ else try{
+  const route=referenceTower(G,playable.reachable) ??
+   nativeTowerRoute(G,playable.reachable,playable.reachablePaintable,middle,ends,mx,mz,dz);
+  tower={supported:true,...route};
+ }catch(error){
   if(error.code!=='NATIVE_TOWER_SOURCE_CLEARANCE_UNSUPPORTED')throw error;
   tower={supported:false,status:'source-route-unverified',reason:'安全なヤグラ経路を確認できないため、このルールは利用できません。',evidence:error.message,path:[]};
  }
@@ -70,12 +73,12 @@ export function nativeRankedStage(G,requiredMode=null){
  const clams=[-1,1].flatMap(s=>[-1,0,1].map(t=>v(pick(s*dz*.6,t*6))));
  const projectedOrigin=mx*axis.x+mz*axis.z;
  const zoneProbe=L.spawnPads[0].clone(),zoneDown=zoneProbe.clone().set(0,-1,0);
- const zone=nativeZone(playable.paintable.map(id=>N.nodes[id]),middle,N.step,
-  (x,y,z)=>!!L.triangleWorld.ray(zoneProbe.set(x,y+.55,z),zoneDown,1.1,{minNormalY:.7}));
- const stage={id:L.layout.id,ruleAvailability:{tower:{supported:tower.supported,status:tower.status||'source-clear-local',reason:tower.reason||null}},zones:[zone],
-  tower:{...tower,speed:1.2,checkpoints:[[{progress:.6,count:5}],[{progress:.6,count:5}]]},
+ const zones=referenceZones(L.layout.id) ?? [nativeZone(playable.paintable.map(id=>N.nodes[id]),middle,N.step,
+  (x,y,z)=>!!L.triangleWorld.ray(zoneProbe.set(x,y+.55,z),zoneDown,1.1,{minNormalY:.7}))];
+ const stage={id:L.layout.id,ruleAvailability:{tower:{supported:tower.supported,status:tower.status||'source-clear-local',reason:tower.reason||null}},zones,
+  tower:{speed:1.2,checkpoints:[[{progress:.6,count:5}],[{progress:.6,count:5}]],...tower},
   rainmaker:{center:v(middle),goals,checkpoints,retreatZ:[projectedOrigin-dz*1.7,projectedOrigin+dz*1.7],nativeRetreatAxis:[axis.x,axis.z]},clams:{spawns:clams,goals},
-  calibration:'LOCAL reachable-nav calibration on inferred source display/common selection. 11.3.0 ranked geometry, zones, routes, checkpoints and goals UNVERIFIED.',version1130Verified:false};
+  calibration:'Reference SZ/TC adapted to local collision where available. Other placements use reachable navigation. 11.3.0 ranked geometry, zones, routes, checkpoints and goals UNVERIFIED.',version1130Verified:false};
  sourceStageCache.set(N,{level:L,mask:L.data.mask,bodyKey,stage});return requireMode(stage,requiredMode);
 }
 

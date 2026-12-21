@@ -58,6 +58,11 @@
 }
 
 /* Issue #673: Splatoon 3 battle-start Splashtag intro presentation */
+/* Keep faces and player tags clear until the rear spawn shot. The roster
+   node is also removed on cancellation. Pause and the layout editor stay usable. */
+body:has(.iw-lineup--camera) #iw-mobile-controls:not(.is-editing) :is(.iwm-stick, .iwm-toast, .iwm-b:not(.iwm-b--pause)) {
+  visibility: hidden;
+}
 .iw-lineup.iw-lineup--stags.iw-lineup--camera {
   left: 3%; right: 3%; bottom: 3%; gap: 0;
 }

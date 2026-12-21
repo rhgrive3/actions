@@ -229,3 +229,17 @@ test('v11.3.0 parity: Ink Storm 13F throw startup delays release until frame 13 
   assert.equal(p.bombs.length, 0, 'splat during 13F startup cancels throw cleanly');
   p.clear();
 });
+
+test('Storm accepts a fresh fire press after activation and never duplicates a simultaneous sub release', async () => {
+  for (const sub of [false, true]) {
+    const f = await fixture(), p = system(f), a = chargeActor(f);
+    a.intent.fire = true; a._startSpecial(); f.tick(a, 15);
+    a.intent.fire = false; a.intent.sub = sub; f.tick(a, 15);
+    assert.equal(p.bombs.length, 0);
+    a.intent.fire = true; a.intent.sub = false; f.tick(a, 12);
+    assert.equal(p.bombs.length, 0);
+    f.tick(a); assert.equal(p.bombs.length, 1);
+    f.tick(a, 10); assert.equal(p.bombs.length, 1);
+    p.clear();
+  }
+});

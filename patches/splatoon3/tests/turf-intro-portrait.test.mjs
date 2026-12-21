@@ -256,3 +256,18 @@ test('rear name tags clip to the visible battle frame only until the first playi
   }
   match.state='playing';assert.ok(show(0,-2));
 });
+
+test('native Scorch Zones shows both pod lineups and restores the real launch pads', () => {
+  const { G, match, root, frame, actors } = setup();
+  G.level.native = true;
+  G.level.layout = { id: 'scorch' };
+  match.mode = 'zones';
+  for (const [n, team] of [[155, 0], [345, 1]]) {
+    frame(n);
+    const pods = root.children.filter(c => c.name === 's3Spawner' && c.visible);
+    assert.equal(pods.length, 4);
+    for (const a of actors) assert.equal(a.character.model.visible, a.team === team);
+  }
+  frame(456);
+  for (const a of actors) assert.equal(a.character.model.visible, true);
+});

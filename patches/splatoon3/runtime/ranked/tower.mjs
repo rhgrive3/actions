@@ -83,8 +83,21 @@ function checkpoints(stage, team) {
     .map(checkpoint => ({
       progress: Math.max(0, Math.min(1, checkpoint.progress)),
       count: Math.max(0, finite(checkpoint.count)),
+      travelCount: checkpoint.travelCount,
     }))
     .sort((a, b) => a.progress - b.progress);
+}
+
+function railCount(progress, budget, stops) {
+  if (!Number.isFinite(stops[0]?.travelCount)) return progress * budget;
+  let start = 0, earned = 0;
+  for (const stop of stops) {
+    if (progress <= stop.progress)
+      return earned + (stop.travelCount - earned) * (progress - start) / (stop.progress - start);
+    start = stop.progress;
+    earned = stop.travelCount;
+  }
+  return earned + (budget - earned) * (progress - start) / (1 - start);
 }
 
 function leaderLoss(engine) {
@@ -234,7 +247,7 @@ export class TowerRule {
 
   _advanceWithRiders(team, riderCount, dt, metrics) {
     let remaining = dt;
-    const speed = Math.max(0, finite(this.stage?.tower?.speed, 0));
+    const speed = Math.max(0, finite(this.stage?.tower?.speeds?.[team] ?? this.stage?.tower?.speed, 0));
     const direction = team === 0 ? 1 : -1;
     if (speed <= 0 || remaining <= 0) return;
 
@@ -381,7 +394,7 @@ export class TowerRule {
         ? this.state.pathDistance >= metrics.end - EPSILON
         : this.state.pathDistance <= metrics.start + EPSILON;
       const countProgress = atGoal ? 100 : Math.max(0, Math.min(100,
-        progress * distanceBudget + checkpointSeconds * COUNT_PER_SECOND));
+        railCount(progress, distanceBudget, this.checkpointData[team]) + checkpointSeconds * COUNT_PER_SECOND));
       this.state.countProgress[team] = countProgress;
       this.state.bestProgress[team] = Math.max(this.state.bestProgress[team], countProgress / 100);
       const count = atGoal ? 0 : Math.max(1, Math.ceil(100 - countProgress - EPSILON));

@@ -259,6 +259,14 @@ if (!vm.SourceTextModule) {
         engine: eng2,
       },
     };
+    // A one-node approach must brake before it requests a jump, even when
+    // the path is rebuilt each tick. The repaint timer starts at takeoff.
+    brain2._nativeTowerBoarding.phase = 'approach';
+    actor.pos.x = 2.5;
+    assert.equal(updateNativeTowerBoarding(brain2, G2, eng2, 1/60), true);
+    assert.ok(actor.intent.move.x < 0 && actor.intent.move.length() < .5);
+    assert.equal(actor.intent.jump, false);
+    actor.pos.x = 2;
     // Tick 4 times at 0.5s (= 2.0s total): still active, seconds reset to 0 each tick, totalSeconds accumulates
     for (let i = 0; i < 4; i++) {
       assert.equal(updateNativeTowerBoarding(brain2, G2, eng2, 0.5), true);

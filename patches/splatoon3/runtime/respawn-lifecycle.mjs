@@ -4,6 +4,13 @@ import { holdSpawnPose } from './spawn-pose-motion.mjs';
 const EPS = 1e-10, KEYS = ['fire', 'jump', 'sub', 'special', 'squid'];
 const INSTALL = Symbol.for('inkwave.s3.respawn-lifecycle.v1');
 let beginInitialImpl = null, syncRemoteInitialImpl = null;
+// The opening portrait, local respawn and network adoption must agree on
+// whether a participant owns a launch. Keep practice and boss spawns separate.
+export function usesSquidSpawn(match, level) {
+  if (!match || match.opts?.range || match.bossMode) return false;
+  return match.mode === 'turf' || (!!level?.native &&
+    ['zones', 'tower', 'rainmaker', 'clams'].includes(match.mode));
+}
 export function beginInitialSquidSpawn(actor) { return beginInitialImpl?.(actor) ?? false; }
 // #512: follows an owner-replicated opening Squid Spawn on a remote human proxy.
 export function syncRemoteInitialSquidSpawn(actor, adoption) { return syncRemoteInitialImpl?.(actor, adoption) ?? false; }
@@ -173,7 +180,7 @@ export function installRespawnLifecycle(api, profile) {
     return true;
   }
   function begin(actor, initial = false) {
-    if (!actor || G.match?.mode !== 'turf' || G.match?.opts?.range) return false;
+    if (!actor || !usesSquidSpawn(G.match, G.level)) return false;
     const wasDead = !actor.alive, special = actor.special,
       quickRespawnHistory = actor.s3?.quickRespawnHistory, splatsThisLife = actor.s3?.splatsThisLife,
       p = slotPoint(actor), yaw = actor.team === 0 ? 0 : Math.PI;
@@ -252,7 +259,7 @@ export function installRespawnLifecycle(api, profile) {
     return result;
   };
   A.respawn = function (...args) {
-    if (!this.alive && G.match?.mode === 'turf' && !G.match?.opts?.range) return begin(this, false);
+    if (!this.alive && usesSquidSpawn(G.match, G.level)) return begin(this, false);
     this._respawnLifecycle = { wasDead: !this.alive, special: this.special };
     try {
       const result = respawn.apply(this, args);

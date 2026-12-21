@@ -47,7 +47,7 @@ export function startStormCloudGauge(a, cloud, game) {
   a.stormGaugeLock=cloud.dur;a.stormGaugeDuration=cloud.dur;
 }
 export function startStormHold(a) {
-  a.specialActive = { id: 'storm', t: 0, phase: 'hold', armor: false, subWasDown: !!a.intent.sub, subArmed: false };
+  a.specialActive = { id: 'storm', t: 0, phase: 'hold', armor: false, subWasDown: !!a.intent.sub, subArmed: false, fireWasDown: !!a.intent.fire };
   a.fireBuffer = 0; a.weaponRunner.reset();
 }
 export function cancelStormPendingInput(a) {
@@ -72,7 +72,9 @@ export function updateStormHold(a, dt, G) {
   }
   const down = !!a.intent.sub;
   if (down && !s.subWasDown) s.subArmed = true;
-  if (!down && s.subWasDown && s.subArmed) {
+  const firePressed = !!a.intent.fire && !s.fireWasDown;
+  s.fireWasDown = !!a.intent.fire;
+  if (firePressed || (!down && s.subWasDown && s.subArmed)) {
     // 13F throw startup before releasing the Ink Storm canister; splatting during
     // startup cancels cleanly via the !a.alive guard above.
     s.throwing = true; s.startupT = dt;

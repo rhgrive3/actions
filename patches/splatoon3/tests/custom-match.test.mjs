@@ -88,14 +88,18 @@ test('insights: exact shot attribution, landed attacks never exceed attacks, rem
   const row = summarizeInsights(me);
   assert.deepEqual({ attacks: row.attacks, landed: row.landed, hits: row.hits, damage: row.damage, subs: row.subs }, { attacks: 3, landed: 1, hits: 2, damage: 110, subs: 1 });
   assert.equal(row.accuracy, 1 / 3);
-  assert.equal(row.turf, 413); assert.equal(row.splats, 2);
+  assert.equal(row.turf, 123); assert.equal(row.splats, 2);
   const remote = summarizeInsights({ remote: true, stats: { splats: 1 } });
   assert.equal(remote.measured, false); assert.equal(remote.attacks, null); assert.equal(remote.splats, 1);
   const data = { players: [{ name: 'me', team: 0, weapon: 'shooter' }, { name: 'r', team: 1, weapon: 'roller' }] };
   attachResultDetails(data, { actors: [{ ...me, name: 'me' }, { name: 'r', team: 1, remote: true, stats: {} }] });
   const cells = detailCells(data.players[0], WEAPONS);
   assert.equal(cells[1], WEAPONS.shooter.name);
-  assert.deepEqual(cells.slice(2), ['2', '1', '3', '413', '3', '33%', '2', '110', '1', '1']);
+  assert.deepEqual(cells.slice(2), ['2', '1', '3', '123', '3', '33%', '2', '110', '1', '1']);
+  for (const turf of [0, 126]) {
+    data.players[0].turf = turf;
+    assert.equal(detailCells(data.players[0])[5], String(turf), 'final scoreboard takes precedence over local samples');
+  }
   assert.deepEqual(detailCells(data.players[1]).slice(6, 11), ['—', '—', '—', '—', '—']);
 });
 
