@@ -1,0 +1,265 @@
+// Weapon screen art (design refresh 2026-12-21).
+//
+// 1. Weapon thumbnails: each grid tile shows that weapon's own 3D model instead of the
+//    per-class glyph, so 161 weapons are told apart at a glance. One weapon is drawn per
+//    animation frame, side-on with an orthographic camera, into a small offscreen target of
+//    the shared renderer; the pixels come back asynchronously and are kept as image URLs
+//    for the rest of the session. No character is built and no scene other than a
+//    two-mesh studio is drawn. Any failure leaves the glyph in place.
+// 2. Hero portrait: the right side of the weapon screen shows the player's own squidkid
+//    holding the weapon under focus, through the existing showcase portrait queue.
+import * as THREE from 'three';
+import { G } from '../../src/core/ctx.js';
+import { getWeaponDef } from '../../src/game/character-weapons.js';
+import { getPlasticMaterial, getInkMaterial } from '../../src/game/character-mats.js';
+
+const W = 192, H = 128;
+const urls = new Map();       // key -> object URL (or '' after a failure)
+const waiting = new Map();    // key -> Set of callbacks
+const pending = [];           // keys in request order
+let studio = null, frame = 0, inFlight = false, idleTimer = 0;
+
+const keyOf = (id, hex) => id + '|' + hex;
+
+function inkColor() {
+  const c = G.teamColors && G.teamColors[0];
+  return c && c.isColor ? c : new THREE.Color(0xff8a14);
+}
+
+function buildStudio() {
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x3a2f4a, 1.35));
+  const key = new THREE.DirectionalLight(0xffffff, 2.1); key.position.set(-0.6, 1.2, 0.9); scene.add(key);
+  const rim = new THREE.DirectionalLight(0xffffff, 1.1); rim.position.set(0.8, 0.5, -1); scene.add(rim);
+  const group = new THREE.Group(); scene.add(group);
+  const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 20);
+  const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 });
+  const rt8 = new THREE.WebGLRenderTarget(W, H, { depthBuffer: false });
+  const pres = new THREE.ShaderMaterial({
+    uniforms: { tMap: { value: null }, uExposure: { value: 1 } },
+    vertexShader: 'varying vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `
+      uniform sampler2D tMap; uniform float uExposure; varying vec2 vUv;
+      vec3 neutral(vec3 color) {
+        const float S0 = 0.8 - 0.04; const float D = 0.15;
+        color *= uExposure;
+        float x = min(color.r, min(color.g, color.b));
+        float off = x < 0.08 ? x - 6.25 * x * x : 0.04;
+        color -= off;
+        float peak = max(color.r, max(color.g, color.b));
+        if (peak < S0) return color;
+        float d = 1. - S0;
+        float np = 1. - d * d / (peak + d - S0);
+        color *= np / peak;
+        float g = 1. - 1. / (D * (peak - np) + 1.);
+        return mix(color, vec3(np), g);
+      }
+      vec3 srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+      void main() {
+        vec4 t = texture2D(tMap, vUv);
+        float a = clamp(t.a, 0.0, 1.0);
+        vec3 c = max(t.rgb, 0.0) / max(t.a, 1e-4);
+        gl_FragColor = vec4(clamp(srgb(neutral(c)), 0.0, 1.0), a);
+      }`,
+    depthTest: false, depthWrite: false, blending: THREE.NoBlending,
+  });
+  const presScene = new THREE.Scene();
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), pres); quad.frustumCulled = false; presScene.add(quad);
+  const presCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  return { scene, group, cam, rt, rt8, pres, presScene, presCam, quad, box: new THREE.Box3(), v: new THREE.Vector3(), p: new THREE.Vector3(), m: new THREE.Matrix4(), clr: new THREE.Color() };
+}
+
+function disposeStudio() {
+  if (!studio) return;
+  studio.rt.dispose(); studio.rt8.dispose(); studio.pres.dispose(); studio.quad.geometry.dispose();
+  studio = null;
+}
+
+// Fit the model into the W x H frame. Long weapons (chargers, rollers, brushes) may tilt up to
+// the right instead of shrinking to a thin line, the way weapon icons are usually drawn.
+function frameWeapon(S, d) {
+  const box = S.box.makeEmpty();
+  for (const g of [d.body, d.ink]) {
+    if (!g) continue;
+    if (!g.boundingBox) g.computeBoundingBox();
+    box.union(g.boundingBox);
+  }
+  if (box.isEmpty()) return false;
+  const c = box.getCenter(S.v);
+  // Viewed from -x, a little above and toward the muzzle: the muzzle points to the screen's right,
+  // like the class glyphs it replaces.
+  const cam = S.cam;
+  cam.position.set(c.x - 3, c.y + 0.9, c.z + 0.55);
+  cam.up.set(0, 1, 0);
+  cam.lookAt(c);
+  cam.updateMatrixWorld(true);
+  const inv = S.m.copy(cam.matrixWorld).invert(), p = S.p, xy = [];
+  for (const g of [d.body, d.ink]) {
+    const pos = g && g.attributes && g.attributes.position;
+    if (!pos) continue;
+    const step = Math.max(1, Math.floor(pos.count / 2500));
+    for (let i = 0; i < pos.count; i += step) { p.fromBufferAttribute(pos, i).applyMatrix4(inv); xy.push(p.x, p.y); }
+  }
+  if (!xy.length) return false;
+  let best = null;
+  for (const deg of [0, 14, 24, 34]) {
+    const a = (deg * Math.PI) / 180, cs = Math.cos(a), sn = Math.sin(a);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < xy.length; i += 2) {
+      const rx = xy[i] * cs - xy[i + 1] * sn, ry = xy[i] * sn + xy[i + 1] * cs;
+      if (rx < x0) x0 = rx; if (rx > x1) x1 = rx; if (ry < y0) y0 = ry; if (ry > y1) y1 = ry;
+    }
+    const scale = Math.max((x1 - x0) / W, (y1 - y0) / H);
+    const score = scale * (deg ? 1.15 : 1);   // tilt only when it clearly enlarges the weapon
+    if (!best || score < best.score) best = { a, scale, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, score };
+  }
+  cam.rotateZ(-best.a);
+  const hw = (best.scale * W) / 2 * 1.08 + 0.003, hh = (best.scale * H) / 2 * 1.08 + 0.003;
+  cam.left = best.cx - hw; cam.right = best.cx + hw; cam.top = best.cy + hh; cam.bottom = best.cy - hh;
+  cam.near = 0.01; cam.far = 8; cam.updateProjectionMatrix();
+  return true;
+}
+
+function finish(key, url) {
+  urls.set(key, url);
+  const cbs = waiting.get(key); waiting.delete(key);
+  if (cbs) for (const cb of cbs) { try { cb(url || null); } catch (e) { console.error('[weapon art] callback', e); } }
+}
+
+function renderOne(key) {
+  const r = G.renderer;
+  const [id] = key.split('|');
+  if (!r || !r.readRenderTargetPixelsAsync) { finish(key, ''); return null; }
+  if (!studio) studio = buildStudio();
+  const S = studio;
+  let d;
+  try { d = getWeaponDef(id); } catch (e) { console.warn('[weapon art] model', id, e); finish(key, ''); return null; }
+  if (!d || !frameWeapon(S, d)) { finish(key, ''); return null; }
+  const body = new THREE.Mesh(d.body, getPlasticMaterial());
+  const ink = new THREE.Mesh(d.ink, getInkMaterial(inkColor()));
+  S.group.add(body, ink);
+  S.scene.environment = G.env?.envMap || null;
+  const prevRT = r.getRenderTarget(), prevAuto = r.autoClear, prevAlpha = r.getClearAlpha();
+  r.getClearColor(S.clr);
+  let read = null;
+  try {
+    r.autoClear = false;
+    r.setRenderTarget(S.rt);
+    r.setClearColor(0x000000, 0);
+    r.clear(true, true, false);
+    r.render(S.scene, S.cam);
+    S.pres.uniforms.tMap.value = S.rt.texture;
+    S.pres.uniforms.uExposure.value = r.toneMappingExposure;
+    r.setRenderTarget(S.rt8);
+    r.render(S.presScene, S.presCam);
+    const buf = new Uint8Array(W * H * 4);
+    read = r.readRenderTargetPixelsAsync(S.rt8, 0, 0, W, H, buf).then(() => buf);
+  } finally {
+    S.pres.uniforms.tMap.value = null;
+    r.setRenderTarget(prevRT);
+    r.setClearColor(S.clr, prevAlpha);
+    r.autoClear = prevAuto;
+    S.group.remove(body, ink);
+  }
+  return read.then((buf) => new Promise((resolve) => {
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d');
+    const img = ctx.createImageData(W, H);
+    const row = W * 4;
+    for (let y = 0; y < H; y++) img.data.set(buf.subarray((H - 1 - y) * row, (H - y) * row), y * row);
+    ctx.putImageData(img, 0, 0);
+    cv.toBlob((blob) => { cv.width = cv.height = 0; resolve(blob ? URL.createObjectURL(blob) : ''); }, 'image/png');
+  })).then((url) => finish(key, url), (e) => { console.warn('[weapon art] read', e); finish(key, ''); });
+}
+
+function pump() {
+  frame = 0;
+  if (inFlight) { frame = requestAnimationFrame(pump); return; }
+  while (pending.length && !waiting.get(pending[0])?.size) { waiting.delete(pending[0]); pending.shift(); }
+  const key = pending.shift();
+  if (!key) { clearTimeout(idleTimer); idleTimer = setTimeout(disposeStudio, 4000); return; }
+  clearTimeout(idleTimer);
+  let p = null;
+  try { p = renderOne(key); } catch (e) { console.warn('[weapon art] render', e); finish(key, ''); }
+  if (p) { inFlight = true; p.finally(() => { inFlight = false; }); }
+  frame = requestAnimationFrame(pump);
+}
+
+/** Ask for a weapon's thumbnail. cb(url|null) may run synchronously on a cache hit. Returns a cancel function. */
+export function requestWeaponThumb(id, cb) {
+  const key = keyOf(id, '#' + inkColor().getHexString());
+  if (urls.has(key)) { cb(urls.get(key) || null); return () => {}; }
+  let set = waiting.get(key);
+  if (!set) { set = new Set(); waiting.set(key, set); }
+  set.add(cb);
+  if (!pending.includes(key)) pending.push(key);
+  if (!frame) frame = requestAnimationFrame(pump);
+  return () => { set.delete(cb); };
+}
+
+/** Swap each weapon tile's glyph for its model render as the tile scrolls into view. */
+export function attachWeaponThumbs(root, cards) {
+  if (typeof IntersectionObserver === 'undefined' || !cards?.length) return () => {};
+  const cancels = new Map();
+  const apply = (card, url) => {
+    if (!url || !card.isConnected) return;
+    const slot = card.querySelector('.iw-wcard__icon');
+    if (!slot || slot.querySelector('.iw-wthumb')) return;
+    const img = new Image();
+    img.className = 'iw-wthumb';
+    img.alt = '';
+    img.decoding = 'async';
+    img.src = url;
+    img.onload = () => { slot.classList.add('has-thumb'); };
+    slot.appendChild(img);
+  };
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      const card = e.target, id = card._wid;
+      if (!id) continue;
+      if (e.isIntersecting) {
+        if (!cancels.has(card)) cancels.set(card, requestWeaponThumb(id, (url) => apply(card, url)));
+        io.unobserve(card);
+      }
+    }
+  }, { root, rootMargin: '240px 0px' });
+  for (const c of cards) io.observe(c);
+  return () => { io.disconnect(); for (const cancel of cancels.values()) cancel(); cancels.clear(); };
+}
+
+/** The squidkid holding the weapon under focus, on the right side of the weapon screen. */
+export function showLoadoutHero(menus, id) {
+  clearTimeout(menus._heroTimer);
+  menus._heroTimer = setTimeout(() => {
+    const screen = menus.el?.querySelector('.iw-loadout');
+    const sc = G.game && G.game.showcase;
+    if (!screen || !sc || !sc.portrait) return;
+    // Touch layouts scroll the grid over the whole screen: no room for the figure, and no portrait work.
+    if (document.documentElement.classList.contains('iw-touch') || menus.el?.classList.contains('is-touch')) return;
+    let host = screen.querySelector('.iw-loadout__hero');
+    if (!host) {
+      host = document.createElement('div');
+      host.className = 'iw-loadout__hero';
+      host.setAttribute('aria-hidden', 'true');
+      screen.insertBefore(host, screen.querySelector('.iw-loadout__body'));
+    }
+    if (host.dataset.weapon === id) return;
+    host.dataset.weapon = id;
+    menus._heroCancel?.cancel?.();
+    const [a] = menus._accent();
+    let style = {};
+    try { style = menus._style(); } catch {}
+    menus._heroCancel = sc.portrait({ style, color: a, weaponOpponentColor: G.teamColors?.[1], kind: 'body', size: 512, weapon: id }, (cv) => {
+      if (!cv) return;
+      queueMicrotask(() => {
+        if (!host.isConnected || host.dataset.weapon !== id) return;
+        cv.className = 'iw-loadout__herocv';
+        const old = host.querySelector('.iw-loadout__herocv');
+        host.appendChild(cv);
+        if (old) { old.classList.add('is-out'); setTimeout(() => old.remove(), 260); }
+        host.classList.add('has-hero');
+      });
+    });
+  }, menus._heroTimer === undefined ? 0 : 200);
+}
