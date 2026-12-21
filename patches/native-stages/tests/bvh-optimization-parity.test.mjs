@@ -98,21 +98,23 @@ function legacySweepSphere(world, from, to, radius, {ignoreGrates = false, endRa
         world.triangleTests++;
         if (best < 1 && !world.triangleOverlapsBounds(id, curMinX, curMinY, curMinZ, curMaxX, curMaxY, curMaxZ)) continue;
         const tri = world.triangle(id);
-        let time = sphereTriangleEntry(tri, from, delta, radius, change, probe, normal, lengthSquared, best < 1 ? best + 1e-7 : 1);
+        const time = sphereTriangleEntry(tri, from, delta, radius, change, probe, normal, lengthSquared, best < 1 ? best + 1e-7 : 1);
         if (time === Infinity) continue;
-        const analyticTime = time;
+        // _sphereDistanceEntry was removed; tie-breaks now prefer the face most
+        // opposed to delta, then the lower triangle ID deterministically.
         if (bestTriangle >= 0 && Math.abs(time - best) <= 1e-9) {
-          if (bestReference === null) bestReference = world._sphereDistanceEntry(from, to, delta, radius, change, world.triangle(bestTriangle), probe);
-          const reference = world._sphereDistanceEntry(from, to, delta, radius, change, world.triangle(id), probe);
-          if (reference === Infinity || reference > bestReference || reference === bestReference && id > bestTriangle) continue;
-          time = reference; bestReference = reference;
-        } else { if (time > best) continue; bestReference = null; }
+          const n = world.normals, i3 = id * 3, b3 = bestTriangle * 3;
+          const dNew = n[i3] * delta.x + n[i3 + 1] * delta.y + n[i3 + 2] * delta.z;
+          const dBest = n[b3] * delta.x + n[b3 + 1] * delta.y + n[b3 + 2] * delta.z;
+          if (dNew > dBest + 1e-9 || (Math.abs(dNew - dBest) <= 1e-9 && id >= bestTriangle)) continue;
+        } else if (time > best) continue;
         probe.copy(from).addScaledVector(delta, time);
         world._capsuleDistance(probe, probe, world.triangle(id));
         normal.subVectors(probe, world._bestp);
         if (normal.lengthSq() < 1e-20) { normal.fromArray(world.normals, id * 3); if (normal.dot(delta) > 0) normal.negate(); }
         else normal.normalize();
-        best = analyticTime; bestTriangle = id; bestTime = time;
+        if (time < best) best = time;
+        bestTriangle = id; bestTime = time;
         px = world._bestp.x; py = world._bestp.y; pz = world._bestp.z;
         nx = normal.x; ny = normal.y; nz = normal.z;
         if (best < 1) {
@@ -311,4 +313,18 @@ test('sweepSphere matches legacy bitwise across multi-hit, tie-break, and degene
     `expected fewer _capsuleDistance calls: opt=${optCalls} vs base=${baseCalls}`,
   );
   console.log(JSON.stringify({capsuleDistanceCallsLegacy: baseCalls, capsuleDistanceCallsOpt: optCalls}));
+});
+
+test('sweepSphere tie-break rejects NaN degenerate normals in favor of finite faces', () => {
+  const data = makeWorldData(
+    [-2, 0, -2, -2, 0, 2, 2, 0, 2,  -2, 0, -2, -2, 0, 2, 2, 0, 2],
+    [0, 1, 0,  NaN, NaN, NaN],
+    [1, 1],
+    [0, 0]
+  );
+  const world = new NativeLevel(data).triangleWorld;
+  const hit = world.sweepSphere(V(0, 2, 0), V(0, -1, 0), 0.25, 0.25);
+  assert.ok(hit);
+  assert.equal(hit.triangle, 0, 'finite normal face must beat NaN normal face');
+  assert.ok(Number.isFinite(hit.normal.x) && Number.isFinite(hit.normal.y) && Number.isFinite(hit.normal.z));
 });

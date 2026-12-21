@@ -222,10 +222,10 @@ export class TriangleWorld {
   const maxRadius=radius>endRadius?radius:endRadius,change=endRadius-radius,bPad=maxRadius+1e-9;
   let curMinX=(from.x<to.x?from.x:to.x)-bPad,curMinY=(from.y<to.y?from.y:to.y)-bPad,curMinZ=(from.z<to.z?from.z:to.z)-bPad;
   let curMaxX=(from.x>to.x?from.x:to.x)+bPad,curMaxY=(from.y>to.y?from.y:to.y)+bPad,curMaxZ=(from.z>to.z?from.z:to.z)+bPad;
-  let best=Infinity,bestReference=null,bestTriangle=-1,bestTime=0;this.queryCount++;
+  let best=Infinity,bestTriangle=-1,bestTime=0;this.queryCount++;
   const pad=maxRadius+1e-6;
   const bMinX=curMinX,bMinY=curMinY,bMinZ=curMinZ,bMaxX=curMaxX,bMaxY=curMaxY,bMaxZ=curMaxZ;
-  const a=this.nodes,flags=this.flags,order=this.order,stack=this._acquireStack();let top=1;
+  const a=this.nodes,flags=this.flags,order=this.order,normals=this.normals,stack=this._acquireStack();let top=1;
   try{
    while(top){
     const n=stack[--top]*8;
@@ -240,19 +240,20 @@ export class TriangleWorld {
      this.triangleTests++;
      if(best<1&&!this.triangleOverlapsBounds(id,curMinX,curMinY,curMinZ,curMaxX,curMaxY,curMaxZ))continue;
      const tri=this.triangle(id);
-     let time=sphereTriangleEntry(tri,from,delta,radius,change,probe,normal,lengthSquared,best<1?best+1e-7:1);
+     const time=sphereTriangleEntry(tri,from,delta,radius,change,probe,normal,lengthSquared,best<1?best+1e-7:1);
      if(time===Infinity)continue;
-     const analyticTime=time;
      if(bestTriangle>=0&&Math.abs(time-best)<=1e-9){
-      // Original distance searches quantise almost simultaneous source contacts.
-      // Preserve their selected triangle/material only for these ambiguous hits;
-      // far-away candidates never incur the old per-triangle search cost.
-      if(bestReference===null)bestReference=this._sphereDistanceEntry(from,to,delta,radius,change,this.triangle(bestTriangle),probe);
-      const reference=this._sphereDistanceEntry(from,to,delta,radius,change,this.triangle(id),probe);
-      if(reference===Infinity||reference>bestReference||reference===bestReference&&id>bestTriangle)continue;
-      time=reference;bestReference=reference;
-     }else {if(time>best)continue;bestReference=null;}
-     best=analyticTime;bestTriangle=id;bestTime=time;
+      // Prefer the outward face most opposed to movement on nearly simultaneous hits
+      // (rejecting non-finite degenerate normals), then break remaining ties by ID.
+      const i3=id*3,b3=bestTriangle*3;
+      const dNew=normals[i3]*delta.x+normals[i3+1]*delta.y+normals[i3+2]*delta.z;
+      const dBest=normals[b3]*delta.x+normals[b3+1]*delta.y+normals[b3+2]*delta.z;
+      const fNew=Number.isFinite(dNew),fBest=Number.isFinite(dBest);
+      if(!fNew){if(fBest||id>=bestTriangle)continue;}
+      else if(fBest&&(dNew>dBest+1e-9||(Math.abs(dNew-dBest)<=1e-9&&id>=bestTriangle)))continue;
+     }else if(time>best)continue;
+     if(time<best)best=time;
+     bestTriangle=id;bestTime=time;
      if(best<1){
       const tb=best+1e-6<1?best+1e-6:1,tx=from.x+delta.x*tb,ty=from.y+delta.y*tb,tz=from.z+delta.z*tb;
       curMinX=(from.x<tx?from.x:tx)-pad;curMaxX=(from.x>tx?from.x:tx)+pad;
@@ -271,33 +272,6 @@ export class TriangleWorld {
   if(!out)return {triangle:bestTriangle,time:bestTime,distance:bestTime*length,point:new THREE.Vector3(px,py,pz),normal:new THREE.Vector3(nx,ny,nz),flags:this.flags[bestTriangle],object:this.objectIds[bestTriangle]};
   out.triangle=bestTriangle;out.time=bestTime;out.distance=bestTime*length;
   out.point.set(px,py,pz);out.normal.set(nx,ny,nz);out.flags=this.flags[bestTriangle];out.object=this.objectIds[bestTriangle];return out;
- }
- // The previous source entry equation is retained solely to resolve
- // sub-nanosegment contact ordering, with its original brackets/iterations.
- _sphereDistanceEntry(from,to,delta,radius,change,tri,probe){
-  const lengthSquared=delta.lengthSq(),maxRadius=Math.max(radius,radius+change);
-  if(this._capsuleDistance(from,to,tri)>maxRadius+1e-10)return Infinity;
-  const closest=lengthSquared?clamp(probe.copy(this._bests).sub(from).dot(delta)/lengthSquared,0,1):0;
-  if(this._capsuleDistance(from,from,tri)<=radius+1e-10)return 0;
-  let hi=closest;
-  if(change!==0){
-   const gap=t=>{probe.copy(from).addScaledVector(delta,t);return this._capsuleDistance(probe,probe,tri)-radius-change*t;};
-   if(gap(1)<=1e-10)hi=1;
-   else {
-    const ratio=(Math.sqrt(5)-1)*.5;let lo=0,high=1,a=high-ratio*(high-lo),b=lo+ratio*(high-lo),fa=gap(a),fb=gap(b);
-    for(let i=0;i<64;i++){
-     if(fa<=fb){high=b;b=a;fb=fa;a=high-ratio*(high-lo);fa=gap(a);}
-     else {lo=a;a=b;fa=fb;b=lo+ratio*(high-lo);fb=gap(b);}
-    }
-    hi=fa<=fb?a:b;if(Math.min(fa,fb)>1e-10)return Infinity;
-   }
-  }else if(!lengthSquared||!closest)return Infinity;
-  let lo=0;
-  for(let i=0;i<36;i++){
-   const mid=(lo+hi)*.5;probe.copy(from).addScaledVector(delta,mid);
-   if(this._capsuleDistance(probe,probe,tri)<=radius+change*mid+1e-10)hi=mid;else lo=mid;
-  }
-  return hi;
  }
  triangle(id,out=this._triangle){const i=id*9,a=this.triangles;out.a.x=a[i];out.a.y=a[i+1];out.a.z=a[i+2];out.b.x=a[i+3];out.b.y=a[i+4];out.b.z=a[i+5];out.c.x=a[i+6];out.c.y=a[i+7];out.c.z=a[i+8];return out;}
  ground(x,y,z,up=.35,down=.5,squid=false){return this.ray(_groundOrigin.set(x,y+up,z),_groundDown,up+down,{ignoreGrates:squid,minNormalY:.62});}
