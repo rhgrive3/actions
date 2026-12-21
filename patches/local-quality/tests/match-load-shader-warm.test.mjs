@@ -1094,3 +1094,44 @@ test('warmProgramLinks (wait): stops at the budget, on a stale match, and on con
   }
   assert.deepEqual(await warmProgramLinks({}, { wait: async () => {} }), { warmed: 0, skipped: 0, stoppedReason: 'unavailable' });
 });
+
+test('読み込み中は詳細塗りと有効な後処理だけを実際の出力先で準備し、描画状態を戻す', async () => {
+  const renderer = makeRenderer(), prev = renderer.getRenderTarget();
+  const m = { state: 'init' };
+  const pass = () => {
+    const mesh = makeMesh();
+    return { enabled: true, material: mesh.material, _fsQuad: { _mesh: mesh }, render: assert.fail };
+  };
+  const grade = pass(), fxaa = pass(), extraPass = pass();
+  extraPass.enabled = false;
+  const composer = { passes: [pass(), grade, extraPass, fxaa], renderToScreen: true, renderTarget1: {}, renderTarget2: {} };
+  const game = { match: m, R: { composer, grade, extraPass, fxaa } };
+  const detail = { target: {}, scene: {}, _dryScene: {}, camera: {}, flush: assert.fail };
+  const G = { renderer, camera: {}, paint: { nativeDetail: detail, flush: assert.fail } };
+  const before = JSON.stringify({ game, detail });
+  await warmFirstUseMatchPrograms(game, m, null, G);
+  assert.deepEqual(renderer.compileCalls.map(c => [c.obj,c.cam,c.rt]), [
+    [detail.scene,detail.camera,detail.target], [detail._dryScene,detail.camera,detail.target],
+    [grade._fsQuad._mesh,G.camera,composer.renderTarget1], [fxaa._fsQuad._mesh,G.camera,null],
+  ]);
+  assert.equal(JSON.stringify({ game, detail }),before);
+  assert.equal(renderer.getRenderTarget(),prev);
+  assert.equal(renderer.getActiveCubeFace(),2);
+  assert.equal(renderer.getActiveMipmapLevel(),1);
+  m.state = 'playing';
+  await warmFirstUseMatchPrograms(game, m, null, G);
+  assert.equal(renderer.compileCalls.length,4);
+});
+
+test('詳細塗りの準備失敗でも元の描画先を保持する', () => {
+  const renderer = makeRenderer({
+    compileAsync() { return Promise.reject(Error('earlier paint job')); },
+    compile() { throw Error('detail'); },
+  });
+  const prev = renderer.getRenderTarget(), m = {state:'init'};
+  const paint = { rt: {}, scene: {}, cam: {}, nativeDetail: { target: {}, scene: {}, camera: {} } };
+  assert.throws(() => warmFirstUseMatchPrograms({ match:m }, m, null, { renderer, paint }), /detail/);
+  assert.equal(renderer.getRenderTarget(),prev);
+  assert.equal(renderer.getActiveCubeFace(),2);
+  assert.equal(renderer.getActiveMipmapLevel(),1);
+});

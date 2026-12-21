@@ -173,7 +173,32 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
         }
       }
     }
+    // Queue only existing draw variants. warmProgramLinks polls the programs
+    // together with the character jobs. Never render a pass or flush paint here.
+    if (typeof renderer.compile === 'function' && current()) {
+      const detail = paint?.nativeDetail;
+      if (detail?.target && detail.scene && detail.camera) {
+        renderer.setRenderTarget(detail.target);
+        renderer.compile(detail.scene, detail.camera);
+        if (detail._dryScene) renderer.compile(detail._dryScene, detail.camera);
+      }
+      if (actualTarget && G.camera && Array.isArray(comp?.passes)) {
+        const active = comp.passes.filter(pass => pass.enabled);
+        for (const pass of active) {
+          // ShaderPass uses its own unlit quad. OutputPass builds defines
+          // at render time and multi-stage passes swap materials internally.
+          if (pass !== game.R?.grade && pass !== game.R?.fxaa && pass !== game.R?.extraPass) continue;
+          const mesh = pass._fsQuad?._mesh;
+          if (!mesh?.material || mesh.material !== pass.material) continue;
+          const screen = comp.renderToScreen && pass === active.at(-1);
+          renderer.setRenderTarget(screen ? null : comp.renderTarget1 || sceneRT);
+          renderer.compile(mesh, G.camera);
+        }
+      }
+    }
   } catch (e) {
+    // A synchronous compile failure must not orphan earlier async jobs.
+    if (work.length) void Promise.allSettled(work);
     tempRT?.dispose?.();
     throw e;
   } finally {
