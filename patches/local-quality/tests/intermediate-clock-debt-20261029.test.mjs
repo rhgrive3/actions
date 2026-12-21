@@ -18,8 +18,16 @@ test('an undrawn platform debt slice defers bot visuals on its last tick too; re
  f.G.game._iwDebtUndrawnSlice=false;f.ch.update(1/60,f.s);assert.equal(f.calls.length,1,'the drawn slice pays it');assert.ok(Math.abs(f.calls[0][0]-2/60)<1e-12);
  clock.advancing=false;f.G.game._iwDebtUndrawnSlice=true;f.ch.update(1/60,f.s);assert.equal(f.calls.length,2,'outside the clock nothing is deferred');
 });
-test('local and range characters retain original per-tick native dispatch',()=>{
- for(const mode of ['local','range']){const f=fixture();if(mode==='local')f.s.isLocal=true;else f.G.match.opts.range=true;f.ch.update(.2,f.s);assert.equal(f.calls.length,1);assert.equal(f.calls[0][0],.2);assert.equal(f.ch._itbDeferredDt,0);}
+test('range characters retain original per-tick native dispatch',()=>{
+ const f=fixture();f.G.match.opts.range=true;f.ch.update(.2,f.s);assert.equal(f.calls.length,1);assert.equal(f.calls[0][0],.2);assert.equal(f.ch._itbDeferredDt,0);
+});
+// 2026-12-21: the local player's visuals also wait for the drawn tick (or a
+// gameplay pose read); its owed time is conserved like a replica's.
+test('the local player defers undrawn ticks, including an undrawn debt slice, and conserves its visual time',()=>{
+ for(const ticks of [1,2,30]){const f=fixture();f.s={isLocal:true};for(let i=0;i<ticks;i++)f.ch.update(1/60,f.s);assert.equal(f.calls.length,0);
+  f.G.game.s3Clock.finalTick=true;f.G.game._iwDebtUndrawnSlice=true;f.ch.update(1/60,f.s);assert.equal(f.calls.length,0,'undrawn debt slice');
+  f.G.game._iwDebtUndrawnSlice=false;f.ch.update(1/60,f.s);assert.ok(f.calls.every(([dt])=>dt<=.1&&dt>0));
+  assert.ok(Math.abs(f.ch.elapsed+f.ch._itbDeferredDt-(ticks+2)/60)<1e-12);assert.equal(f.ch._itbDroppedDt,0);if(ticks<=2)assert.equal(f.calls.length,1);}
 });
 
 test('real source-loaded Character debt replay matches explicit native steps without extra actor events, RNG or gameplay mutation (replica: conserved 0.1 s steps; bot: one 0.1 s step)',async()=>{

@@ -10,6 +10,7 @@ import { installMenuQuality } from './menu.mjs';
 import { installOffscreenVisualBudget } from './offscreen-visual-budget.mjs';
 import { installOfflineOffscreenBudget, installAttractBotBudget } from './offline-offscreen-budget.mjs';
 import { installIntermediateTickBudget } from './intermediate-tick-budget.mjs';
+import { installUndrawnTickPresentation } from './undrawn-tick-presentation.mjs';
 import { installDistanceOffscreenThrottle } from './distance-offscreen-throttle.mjs';
 import { installKidShadowProxy } from './kid-shadow-proxy.mjs';
 import { installHiddenFormMatrixBudget } from './hidden-form-matrix-budget.mjs';
@@ -34,6 +35,8 @@ export function installQuality(profile){
   installDistanceOffscreenThrottle(api,G);
   // Outermost Character.update wrapper: bots/replicas skip visual work on fixed ticks that are never drawn.
   installIntermediateTickBudget(api,G);
+  // Projectile instance buffers and charger sight placement only on drawn ticks.
+  installUndrawnTickPresentation(api,G);
   // Touch devices (sun map capped at 2048²): kids cast their shadow from the far-tier body.
   installKidShadowProxy(api,G,THREE,()=>touchPrimary);
   if (!THREE.Scene.prototype._iwSceneMatrixDedupInstalled) {

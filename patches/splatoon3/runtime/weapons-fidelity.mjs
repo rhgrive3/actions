@@ -1,4 +1,5 @@
 import { withProjectileHitGeometry } from './brella-physics.mjs';
+import { undrawnFixedTick } from './clock.mjs';
 import { withMainDirectDamage } from './private-tracking.mjs';
 import { VARIANT_BASE_WEAPON } from './alternate-weapon-kits-data.mjs';
 import { configureRollerVerticalPaint, paintRollerVerticalFlight } from './roller-vertical-paint.mjs';
@@ -2955,8 +2956,12 @@ export function computeShotGuide(actor) {
 // The result is copied into a per-controller record: computeShotGuide hands back a
 // shared scratch, so publishing that reference would let another owner's guide
 // overwrite this one (lab rigs and spectate both build a second controller).
+// A tick that is never drawn keeps the previous guide: the frame's own
+// computeAim after its camera update recomputes it before the HUD reads it, so
+// the muzzle ray (and a deferred local pose) is not resolved for nothing.
 export function updateShotGuide(controller) {
   if (!controller) return null;
+  if (undrawnFixedTick(guideApi?.G?.game)) return controller.shotGuide ?? null;
   if (!controller.enabled || controller.a?.alive === false) { controller.shotGuide = null; return null; }
   const computed = computeShotGuide(controller.a);
   if (!computed) { controller.shotGuide = null; return null; }

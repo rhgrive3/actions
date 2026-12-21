@@ -29,6 +29,7 @@ export function rainmakerShotOwnerMatches(p, actor) {
 // followers replay the transmitted snapshot rather than resampling their rig.
 export function captureRainmakerShotOrigin(THREE, actor, id, pos, aim) {
   const ch = actor.character;
+  ch?._itbFlush?.(); // pose owed from undrawn ticks (intermediate-tick-budget.mjs)
   if (!actor.alive || !ch?._rainmakerPose || !ch.weapon?.pivot?.getWorldPosition
       || !Number.isFinite(ch._rainmakerPitch) || !vector(pos) || !vector(aim)) return null;
   const dir = new THREE.Vector3(...aim);

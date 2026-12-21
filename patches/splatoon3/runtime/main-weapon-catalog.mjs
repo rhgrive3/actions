@@ -1881,6 +1881,8 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     const radius=stroke.radius;
     const contactDepth=physical?stroke.depth:0;
     if(physical){
+      // A local player's pose may be owed from undrawn ticks (intermediate-tick-budget.mjs).
+      a.character._itbFlush?.();
       const drum=a.character.weapon.drum,geo=a.character.weapon.def.drum;
       if(!geo.boundingBox)geo.computeBoundingBox();
       const bounds=geo.boundingBox;

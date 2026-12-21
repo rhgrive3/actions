@@ -177,7 +177,10 @@ function sampleRelease(a, out) {
 // Exact adapter hooks call these after constructing the legacy candidate
 // origin and before native mesh/network/event/arc creation. Unsupported or
 // explicitly disabled previews keep that supplied origin unchanged.
+// A local player's pose and throw state may be owed from undrawn ticks
+// (intermediate-tick-budget.mjs): pay them before reading either.
 export function bombReleasePosition(a, out) {
+  a?.character?._itbFlush?.();
   const ch = a?.character, value = ch && stateMap(ch).get(ch);
   if (!value?.throwing) return out;
   sampleRelease(a, out);
@@ -185,6 +188,7 @@ export function bombReleasePosition(a, out) {
   return out;
 }
 export function bombPreviewPosition(a, out) {
+  a?.character?._itbFlush?.();
   if (!a?.weaponRunner?.aimingSub) return out;
   return sampleRelease(a, out);
 }
@@ -198,6 +202,7 @@ export function stormThrowPosition(a, out) {
 // A forecast may be requested during release recovery as well as while held.
 // Sample the same release pose without writing the live releasePosition record.
 export function bombPredictionPosition(a, out) {
+  a?.character?._itbFlush?.();
   const ch=a?.character,value=ch&&stateMap(ch).get(ch);
   if(!a?.weaponRunner?.aimingSub&&!value?.throwing)return out;
   return sampleRelease(a,out);

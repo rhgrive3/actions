@@ -68,6 +68,15 @@ export class FixedClock {
 let context;
 let hiddenGuestListenerInstalled = false;
 export function installClock(api) { context = api; }
+/** true on a fixed tick whose result the screen never shows: a non-final tick
+ *  of an advance, or the last tick of a platform debt slice that is not drawn
+ *  (patches/local-quality/platform-simulation-debt.mjs). Presentation-only work
+ *  may wait for the drawn tick. */
+export function undrawnFixedTick(game) {
+  const clock = game?.s3Clock;
+  if (!clock || clock.advancing !== true) return false;
+  return clock.finalTick === false || game._iwDebtUndrawnSlice === true;
+}
 export function runSimulation(game, dt, options = game._platformSimulationOptions) {
   if (options?.presentationOnly) return;
   if (terminalRecoveryRequired(game)) { game.s3Clock?.reset(); return; }
