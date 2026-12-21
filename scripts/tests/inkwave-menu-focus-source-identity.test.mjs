@@ -59,7 +59,8 @@ test('each reviewed menu owner site is exact once; drop, duplicate and semantic 
 const oldInstaller=fs.readFileSync(new URL('../fixtures/inkwave-menu-installer-before-icons-1915.mjs.txt',import.meta.url),'utf8');
 const iconInstaller=fs.readFileSync(new URL('../fixtures/inkwave-menu-installer-before-squidroll-20261029.mjs.txt',import.meta.url),'utf8');
 const squidrollInstaller=fs.readFileSync(new URL('../fixtures/inkwave-menu-installer-before-throw-prediction-20261031.mjs.txt',import.meta.url),'utf8');
-const currentInstaller=fs.readFileSync(new URL('../../patches/splatoon3/runtime/install.mjs',import.meta.url),'utf8');
+const gearInstaller=fs.readFileSync(new URL('../../patches/splatoon3/runtime/install.mjs',import.meta.url),'utf8');
+const currentInstaller=identity.restoreGearWorkbenchMenuInstaller(gearInstaller);
 const throwPredictionInstaller=identity.restoreDeduplicatedChargerMenuInstaller(currentInstaller);
 const iconInputs=Object.fromEntries(Object.entries(MENU_ICON_INPUT_SHA256).map(([key,digest])=>{
  const file=key.replace(/^patch\//,'../../patches/splatoon3/');
@@ -216,12 +217,107 @@ test('actual browser-checker preflight loads the new predecessor and selects eve
  const pins=JSON.parse(fs.readFileSync(new URL('../inkwave-menu-focus-pins.json',import.meta.url)));
  const files={...pins.inputs,...MENU_ICON_INPUT_SHA256,...SQUIDROLL_MENU_INPUT_SHA256,...THROW_PREDICTION_MENU_INPUT_SHA256,
   'patch/runtime/menu-layout.mjs':identity.CUSTOM_MATCH_MENU_LAYOUT_SHA256,'patch/runtime/install.mjs':identity.DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256};
- const run=files=>vm.runInNewContext(preflight,{...identity,fs,path,hash,pins,manifest:{files},repo,scriptURL,URL,assert});
+ // Exercise the actual checker preflight against the exact independently
+ // reconstructed previous installer, retaining all predecessor checks.
+ const previousFS={...fs,readFileSync(file,...rest){
+  return file===path.join(repo,'patches/splatoon3/runtime/install.mjs')?currentInstaller:fs.readFileSync(file,...rest);
+ }};
+ const run=files=>vm.runInNewContext(preflight,{...identity,fs:previousFS,path,hash,pins,manifest:{files},repo,scriptURL,URL,assert});
  const receipt=run(files);
  assert.equal(receipt.menuInstallerEpoch.epoch,'catalogue-kit-icons-squidroll-effects-and-throw-prediction');
  for(const key of Object.keys(allInputs))assert(receipt.files.includes(key.replace(/^patch\//,'patches/splatoon3/')),'real emitted artifact digest is checked: '+key);
  for(const key of Object.keys(THROW_PREDICTION_MENU_INPUT_SHA256)){
   const missing={...files};delete missing[key];
   assert.throws(()=>run(missing),/Emitted throw prediction input/);
+ }
+});
+
+const gearInputs=Object.fromEntries(Object.entries(identity.GEAR_WORKBENCH_MENU_INPUT_SHA256).map(([key,digest])=>{
+ const file=key.replace(/^patch\//,'../../patches/splatoon3/');
+ return [key,{source:fs.readFileSync(new URL(file,import.meta.url),'utf8'),manifestDigest:digest}];
+}));
+const gearAllInputs={...allInputs,...gearInputs};
+const verifyGear=(source=gearInstaller,inputs=gearAllInputs,manifestDigest=hash(source),historical=HISTORICAL_MENU_INSTALLER_SHA256,frozen=oldInstaller)=>verifyMenuInstallerSourceIdentity(source,manifestDigest,historical,frozen,inputs,iconInstaller,squidrollInstaller);
+
+test('gear workbench installer is a separately sealed exact two-site successor of the single-charger epoch',()=>{
+ assert.equal(hash(gearInstaller),identity.GEAR_WORKBENCH_MENU_INSTALLER_SHA256);
+ assert.equal(hash(currentInstaller),identity.DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256);
+ assert.equal(identity.projectGearWorkbenchMenuInstaller(currentInstaller),gearInstaller);
+ assert.equal(identity.restoreGearWorkbenchMenuInstaller(gearInstaller),currentInstaller);
+ assert.equal(identity.restoreDeduplicatedChargerMenuInstaller(identity.restoreGearWorkbenchMenuInstaller(gearInstaller)),throwPredictionInstaller);
+ assert.equal(restoreThrowPredictionMenuInstaller(throwPredictionInstaller,squidrollInstaller),squidrollInstaller);
+ assert.equal(restoreSquidrollMenuInstaller(squidrollInstaller,iconInstaller),iconInstaller);
+ assert.equal(restoreReviewedMenuInstaller(iconInstaller,oldInstaller),oldInstaller);
+ const verified=verifyGear();
+ assert.equal(verified.epoch,'catalogue-kit-icons-squidroll-effects-throw-prediction-and-gear-workbench');
+ assert.equal(verified.sourceSha256,hash(gearInstaller));
+ assert.equal(verified.historicalSha256,HISTORICAL_MENU_INSTALLER_SHA256);
+ assert.deepEqual(verified.gearInputs,identity.GEAR_WORKBENCH_MENU_INPUT_SHA256);
+ assert.deepEqual(verified.iconInputs,MENU_ICON_INPUT_SHA256);
+ assert.deepEqual(verified.effectInputs,SQUIDROLL_MENU_INPUT_SHA256);
+ assert.deepEqual(verified.predictionInputs,THROW_PREDICTION_MENU_INPUT_SHA256);
+ assert.deepEqual(verifyThrow(currentInstaller).gearInputs,{},'previous exact installer needs no new gear modules');
+});
+test('gear workbench import and wrapper sites cannot be dropped, duplicated, moved or semantically edited',()=>{
+ for(const anchor of [
+  "import { createGearLayout } from './gear-layout.mjs';\n",
+  "          bindGearInteraction(layout, { menus: this, screen, abilityPoints });\n",
+ ]){
+  assert.equal(gearInstaller.split(anchor).length,2);
+  for(const changed of [gearInstaller.replace(anchor,''),gearInstaller.replace(anchor,anchor+anchor),gearInstaller.replace(anchor,anchor.replace(/Gear/,'TamperedGear'))]){
+   assert.throws(()=>identity.restoreGearWorkbenchMenuInstaller(changed),/Reviewed gear-workbench menu installer epoch/);
+   assert.throws(()=>verifyGear(changed),/Reviewed Squid Roll menu installer epoch/);
+  }
+ }
+ const moved=gearInstaller.replace('  installMenuLayout(api);\n','').replace('  installCatalogueVision(api);\n','  installMenuLayout(api);\n  installCatalogueVision(api);\n');
+ assert.throws(()=>identity.restoreGearWorkbenchMenuInstaller(moved),/Reviewed gear-workbench menu installer epoch/);
+ assert.throws(()=>identity.restoreGearWorkbenchMenuInstaller(gearInstaller+'\n'),/Reviewed gear-workbench menu installer epoch/);
+ assert.throws(()=>identity.projectGearWorkbenchMenuInstaller(currentInstaller+'\n'),/Reviewed single charger installer epoch/);
+ assert.throws(()=>verifyGear(gearInstaller,gearAllInputs,hash(currentInstaller)),/actual repository source bytes/);
+ assert.throws(()=>verifyGear(gearInstaller,gearAllInputs,hash(gearInstaller),hash(currentInstaller)),/Original menu installer pin/);
+ assert.throws(()=>verifyGear(gearInstaller,gearAllInputs,hash(gearInstaller),HISTORICAL_MENU_INSTALLER_SHA256,oldInstaller+'\n'),/Frozen menu installer epoch/);
+});
+test('gear successor requires exact source and emitted manifest identities for new AND every previous dependency',()=>{
+ for(const [key,input] of Object.entries(gearAllInputs)){
+  const missing={...gearAllInputs};delete missing[key];
+  assert.throws(()=>verifyGear(gearInstaller,missing),/Required (menu icon|Squid Roll effect|throw prediction|gear-workbench) source/);
+  assert.throws(()=>verifyGear(gearInstaller,{...gearAllInputs,[key]:{...input,source:input.source+'\n'}}),/Reviewed (menu icon|Squid Roll effect|throw prediction|gear-workbench) source/);
+  for(const manifestDigest of [undefined,'0'.repeat(64)])assert.throws(()=>verifyGear(gearInstaller,{...gearAllInputs,[key]:{...input,manifestDigest}}),/Emitted (menu icon|Squid Roll effect|throw prediction|gear-workbench) input/);
+ }
+ assert.deepEqual(Object.keys(gearInputs).sort(),[
+  'patch/runtime/gear-ability-icon.mjs','patch/runtime/gear-interaction.mjs','patch/runtime/gear-layout.mjs','patch/runtime/gear-ui-details.mjs',
+ ]);
+ // The new presentation owners may import only one another or the two
+ // existing canonical ability modules; no additional newly added file can
+ // fall outside the four identities above.
+ const knownExisting=new Set(['patch/runtime/clothing-gear.mjs','patch/runtime/conditional-gear.mjs']);
+ const pending=['patch/runtime/gear-layout.mjs','patch/runtime/gear-interaction.mjs'], visited=new Set();
+ while(pending.length){
+  const key=pending.pop();if(visited.has(key))continue;visited.add(key);
+  const input=gearInputs[key];assert(input,'Every new gear presentation dependency has an independent pin: '+key);
+  for(const [,specifier] of input.source.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)['"]([^'"]+)['"]/g)){
+   assert(specifier.startsWith('./'),'Gear presentation imports remain local reviewed dependencies');
+   const dep=path.posix.normalize(path.posix.join(path.posix.dirname(key),specifier));
+   if(!knownExisting.has(dep))pending.push(dep);
+  }
+ }
+ assert.deepEqual([...visited].sort(),Object.keys(gearInputs).sort());
+});
+test('actual browser-checker preflight selects every new gear input and emitted artifact as well as old dependencies',()=>{
+ const repo=fileURLToPath(new URL('../../',import.meta.url)),scriptURL=new URL('../check-inkwave-menu-focus.mjs',import.meta.url).href;
+ const checker=fs.readFileSync(new URL(scriptURL),'utf8');
+ const start=checker.indexOf('const menuLayoutEpoch='),end=checker.indexOf('const emitted =',start);
+ assert(start>0&&end>start);
+ const preflight=checker.slice(start,end).replaceAll('import.meta.url','scriptURL')+'\n({menuInstallerEpoch,files});';
+ const pins=JSON.parse(fs.readFileSync(new URL('../inkwave-menu-focus-pins.json',import.meta.url)));
+ const files={...pins.inputs,...MENU_ICON_INPUT_SHA256,...SQUIDROLL_MENU_INPUT_SHA256,...THROW_PREDICTION_MENU_INPUT_SHA256,...identity.GEAR_WORKBENCH_MENU_INPUT_SHA256,
+  'patch/runtime/menu-layout.mjs':identity.CUSTOM_MATCH_MENU_LAYOUT_SHA256,'patch/runtime/install.mjs':identity.GEAR_WORKBENCH_MENU_INSTALLER_SHA256};
+ const run=files=>vm.runInNewContext(preflight,{...identity,fs,path,hash,pins,manifest:{files},repo,scriptURL,URL,assert});
+ const receipt=run(files);
+ assert.equal(receipt.menuInstallerEpoch.epoch,'catalogue-kit-icons-squidroll-effects-throw-prediction-and-gear-workbench');
+ for(const key of Object.keys(gearAllInputs))assert(receipt.files.includes(key.replace(/^patch\//,'patches/splatoon3/')),'real emitted artifact digest is checked: '+key);
+ for(const key of Object.keys(gearAllInputs)){
+  const missing={...files};delete missing[key];
+  assert.throws(()=>run(missing),/Emitted (menu icon|Squid Roll effect|throw prediction|gear-workbench) input/);
  }
 });

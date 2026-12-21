@@ -31,6 +31,8 @@ export const BUILD_ONLY_PATCH_MODULES = new Set([
   'patches/local-quality/online-async-entry-adapter.mjs',
   'patches/local-quality/landscape-practice-weapons-adapter.mjs',
   'patches/local-quality/landscape-gear-native-keys-adapter.mjs',
+  'patches/local-quality/locker-gear-catalog-adapter.mjs',
+  'patches/local-quality/locker-gear-catalog-style.mjs',
   'patches/local-quality/landscape-weapon-drawer-adapter.mjs',
   'patches/local-quality/landscape-home-adapter.mjs',
   'patches/local-quality/landscape-weapons-adapter.mjs',

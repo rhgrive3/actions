@@ -179,9 +179,25 @@ export async function checkCoreMenus({ page, entry, config, engineName, evidence
       const tab = page.locator('.iw-locker .iw-tab').nth(i);
       await tab.scrollIntoViewIfNeeded(); await tab.tap();
       entry.screens['locker-tab-' + i] = await geometry(page, '.iw-locker .iw-ltile', 'locker-tab-' + i);
-      const tile = page.locator('.iw-locker .iw-ltile').last();
-      await tile.scrollIntoViewIfNeeded(); await tile.tap();
-      assert(await tile.evaluate((el) => el.classList.contains('is-on')));
+      const gearTab = await tab.evaluate(el => ['ltab-hat', 'ltab-outfit'].includes(el.dataset.id));
+      const tile = page.locator(gearTab ? '.iw-locker .iw-ltile:not(.is-on)' : '.iw-locker .iw-ltile').last();
+      if (gearTab) {
+        // Cosmetic gear focus/touch previews must not save or change the
+        // equipped marker until the intentional equipment action.
+        const before = await page.evaluate(() => JSON.stringify(menuState().profile.style ?? null));
+        const target = await tile.evaluate(el => el.dataset.id);
+        assert(target, 'un-equipped cosmetic gear card must have a stable ID');
+        await tile.scrollIntoViewIfNeeded(); await tile.tap();
+        const preview = page.locator('.iw-locker .iw-ltile[data-id="'+target+'"]');
+        assert(!(await preview.evaluate(el => el.classList.contains('is-on'))), 'preview does not mark an item equipped');
+        assert.equal(await page.evaluate(() => JSON.stringify(menuState().profile.style ?? null)), before, 'preview does not save cosmetics');
+        await tap(page, '.iw-lgear-equip');
+        assert(await preview.evaluate(el => el.classList.contains('is-on')), 'equip confirms the previewed cosmetic');
+        assert.notEqual(await page.evaluate(() => JSON.stringify(menuState().profile.style ?? null)), before, 'equip saves cosmetics');
+      } else {
+        await tile.scrollIntoViewIfNeeded(); await tile.tap();
+        assert(await tile.evaluate((el) => el.classList.contains('is-on')));
+      }
     }
     await page.locator('.iw-locker .iw-name__input').fill('Mobile Squidkid');
     await page.locator('.iw-locker .iw-name__input').blur();
