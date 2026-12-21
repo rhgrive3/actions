@@ -222,7 +222,7 @@ export class TriangleWorld {
   const maxRadius=radius>endRadius?radius:endRadius,change=endRadius-radius,bPad=maxRadius+1e-9;
   let curMinX=(from.x<to.x?from.x:to.x)-bPad,curMinY=(from.y<to.y?from.y:to.y)-bPad,curMinZ=(from.z<to.z?from.z:to.z)-bPad;
   let curMaxX=(from.x>to.x?from.x:to.x)+bPad,curMaxY=(from.y>to.y?from.y:to.y)+bPad,curMaxZ=(from.z>to.z?from.z:to.z)+bPad;
-  let best=Infinity,bestReference=null,bestTriangle=-1,bestTime=0,px=0,py=0,pz=0,nx=0,ny=0,nz=0;this.queryCount++;
+  let best=Infinity,bestReference=null,bestTriangle=-1,bestTime=0;this.queryCount++;
   const pad=maxRadius+1e-6;
   const bMinX=curMinX,bMinY=curMinY,bMinZ=curMinZ,bMaxX=curMaxX,bMaxY=curMaxY,bMaxZ=curMaxZ;
   const a=this.nodes,flags=this.flags,order=this.order,stack=this._acquireStack();let top=1;
@@ -252,11 +252,7 @@ export class TriangleWorld {
       if(reference===Infinity||reference>bestReference||reference===bestReference&&id>bestTriangle)continue;
       time=reference;bestReference=reference;
      }else {if(time>best)continue;bestReference=null;}
-     probe.copy(from).addScaledVector(delta,time);this._capsuleDistance(probe,probe,this.triangle(id));
-     normal.subVectors(probe,this._bestp);
-     if(normal.lengthSq()<1e-20){normal.fromArray(this.normals,id*3);if(normal.dot(delta)>0)normal.negate();}
-     else normal.normalize();
-     best=analyticTime;bestTriangle=id;bestTime=time;px=this._bestp.x;py=this._bestp.y;pz=this._bestp.z;nx=normal.x;ny=normal.y;nz=normal.z;
+     best=analyticTime;bestTriangle=id;bestTime=time;
      if(best<1){
       const tb=best+1e-6<1?best+1e-6:1,tx=from.x+delta.x*tb,ty=from.y+delta.y*tb,tz=from.z+delta.z*tb;
       curMinX=(from.x<tx?from.x:tx)-pad;curMaxX=(from.x>tx?from.x:tx)+pad;
@@ -267,6 +263,11 @@ export class TriangleWorld {
    }
   }finally{this._releaseStack(stack);}
   if(bestTriangle<0)return null;
+  probe.copy(from).addScaledVector(delta,bestTime);this._capsuleDistance(probe,probe,this.triangle(bestTriangle));
+  normal.subVectors(probe,this._bestp);
+  if(normal.lengthSq()<1e-20){normal.fromArray(this.normals,bestTriangle*3);if(normal.dot(delta)>0)normal.negate();}
+  else normal.normalize();
+  const px=this._bestp.x,py=this._bestp.y,pz=this._bestp.z,nx=normal.x,ny=normal.y,nz=normal.z;
   if(!out)return {triangle:bestTriangle,time:bestTime,distance:bestTime*length,point:new THREE.Vector3(px,py,pz),normal:new THREE.Vector3(nx,ny,nz),flags:this.flags[bestTriangle],object:this.objectIds[bestTriangle]};
   out.triangle=bestTriangle;out.time=bestTime;out.distance=bestTime*length;
   out.point.set(px,py,pz);out.normal.set(nx,ny,nz);out.flags=this.flags[bestTriangle];out.object=this.objectIds[bestTriangle];return out;

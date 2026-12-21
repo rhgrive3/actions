@@ -61,6 +61,11 @@ export function adaptInkCorePerf(rel, code, replaceOnce) {
       const _isRollFloor = opts.kind === 'rollFloor';
       const _filterFaceOnly = !contactFace && !lockFace && faceOnly >= 0;
       const _extMult = numericStretch ? faceExtentFactor : reachK + 1.4 * (kind === 14 ? Math.max(0, sAmt) : sAmt);
+      const _isRollKind = kind === K_ROLL;
+      const _isStencilKind = kind >= 10 && kind <= 19;
+      const _bodyMultBase = _isRollKind
+        ? Math.hypot(BAND_L + BAND_R, BAND_W + BAND_R + 0.12)
+        : (_isStencilKind ? 1.42 : WOB_MAX);
       const _stX = st ? st.x : 0, _stY = st ? st.y : 0, _stZ = st ? st.z : 0;
       const _ba = _sIdx ? _sIdx.blockAabb : null;
       const _bfOff = _sIdx ? _sIdx.blockFaceOff : null;
@@ -101,7 +106,12 @@ export function adaptInkCorePerf(rel, code, replaceOnce) {
                 const l = Math.hypot(sdu, sdv);
                 if (l > 0.2) { sdu /= l; sdv /= l; sa = sAmt * l; } else if (kind === K_ROLL) { sdu = 1; sdv = 0; } else { sdu = sdv = 0; }
               }
-              if (!cosmetic && (!this.level.native || !f.nativeEmpty)) claimed += this._cpuSplat(f, lu, lv, rr, team, seed, sdu, sdv, sa, kind, ownerOrder, orderState);
+              if (!cosmetic && (!this.level.native || !f.nativeEmpty)) {
+                const _bodyExt = rr * (_isRollKind ? _bodyMultBase : (_isStencilKind ? Math.max(1, 1 + sa) * _bodyMultBase : (1 + sa) * _bodyMultBase));
+                if (rr > 0.02 ? (lu >= -_bodyExt && lu <= _fg[o + 12] + _bodyExt && lv >= -_bodyExt && lv <= _fg[o + 13] + _bodyExt) : !!orderState) {
+                  claimed += this._cpuSplat(f, lu, lv, rr, team, seed, sdu, sdv, sa, kind, ownerOrder, orderState);
+                }
+              }
               entries.push(f, lu, lv, dn, sdu, sdv, sa, rr);
               if (isWall && rr > radius * 0.3) wall = true;
             }
@@ -134,7 +144,12 @@ export function adaptInkCorePerf(rel, code, replaceOnce) {
             const l = Math.hypot(sdu, sdv);
             if (l > 0.2) { sdu /= l; sdv /= l; sa = sAmt * l; } else if (kind === K_ROLL) { sdu = 1; sdv = 0; } else { sdu = sdv = 0; }
           }
-          if (!cosmetic && (!this.level.native || !f.nativeEmpty)) claimed += this._cpuSplat(f, lu, lv, rr, team, seed, sdu, sdv, sa, kind, ownerOrder, orderState);
+          if (!cosmetic && (!this.level.native || !f.nativeEmpty)) {
+            const _bodyExt = rr * (_isRollKind ? _bodyMultBase : (_isStencilKind ? Math.max(1, 1 + sa) * _bodyMultBase : (1 + sa) * _bodyMultBase));
+            if (rr > 0.02 ? (lu >= -_bodyExt && lu <= f.su + _bodyExt && lv >= -_bodyExt && lv <= f.sv + _bodyExt) : !!orderState) {
+              claimed += this._cpuSplat(f, lu, lv, rr, team, seed, sdu, sdv, sa, kind, ownerOrder, orderState);
+            }
+          }
           entries.push(f, lu, lv, dn, sdu, sdv, sa, rr); // Ancillary ink can hit cells even when the body hits none.
           if (f.wall && rr > radius * 0.3) wall = true;
         }
