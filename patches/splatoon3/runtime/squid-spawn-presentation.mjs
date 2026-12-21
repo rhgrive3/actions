@@ -222,12 +222,12 @@ export function installSquidSpawnPresentation({ Actor, NetMatch, THREE, G, LANG,
     if (!prompt) {
       if (!text) return;
       prompt = doc.createElement('div'); prompt.id = 's3-squid-spawn-prompt'; prompt.setAttribute('role', 'status');
-      Object.assign(prompt.style, { position: 'fixed', left: '50%', top: '17%', transform: 'translateX(-50%)', zIndex: '6',
+      Object.assign(prompt.style, { position: 'fixed', left: '50%', top: '17%', transform: 'translateX(-50%)', zIndex: '12',
         pointerEvents: 'none', font: '800 clamp(16px,2.6vw,26px)/1.2 system-ui,sans-serif', color: '#fff',
-        textShadow: '0 2px 0 #000,0 0 6px #000', padding: '.35em .9em', borderRadius: '999px', background: 'rgba(0,0,0,.35)' });
+        textShadow: '0 2px 0 #000,0 0 6px #000', padding: '.35em .9em', borderRadius: '999px', background: 'rgba(12,13,24,.94)' });
       doc.body.appendChild(prompt);
     }
-    if (text && text !== promptText) prompt.style.top = ranked ? '63%' : '17%';
+    if (text && text !== promptText) prompt.style.top = ranked ? '70%' : '17%';
     if (text !== promptText) { promptText = text; prompt.textContent = text; prompt.style.display = text ? '' : 'none'; }
   };
   const sync = (actor, dt) => {
