@@ -1,5 +1,4 @@
 import { withProjectileHitGeometry } from './brella-physics.mjs';
-import { undrawnFixedTick } from './clock.mjs';
 import { withMainDirectDamage } from './private-tracking.mjs';
 import { VARIANT_BASE_WEAPON } from './alternate-weapon-kits-data.mjs';
 import { configureRollerVerticalPaint, paintRollerVerticalFlight } from './roller-vertical-paint.mjs';
@@ -2959,9 +2958,15 @@ export function computeShotGuide(actor) {
 // A tick that is never drawn keeps the previous guide: the frame's own
 // computeAim after its camera update recomputes it before the HUD reads it, so
 // the muzzle ray (and a deferred local pose) is not resolved for nothing.
+// Undrawn: a non-final tick of the fixed clock's advance, or the last tick of
+// an undrawn platform debt slice (local-quality/undrawn-tick-presentation.mjs).
+function undrawnGuideTick(game) {
+  const clock = game?.s3Clock;
+  return !!clock && clock.advancing === true && (clock.finalTick === false || game._iwDebtUndrawnSlice === true);
+}
 export function updateShotGuide(controller) {
   if (!controller) return null;
-  if (undrawnFixedTick(guideApi?.G?.game)) return controller.shotGuide ?? null;
+  if (undrawnGuideTick(guideApi?.G?.game)) return controller.shotGuide ?? null;
   if (!controller.enabled || controller.a?.alive === false) { controller.shotGuide = null; return null; }
   const computed = computeShotGuide(controller.a);
   if (!computed) { controller.shotGuide = null; return null; }

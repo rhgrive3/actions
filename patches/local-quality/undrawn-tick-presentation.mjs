@@ -17,11 +17,16 @@
 // sight ribbon's transform wait for the tick that is drawn. Outside the clock
 // (menus, tests, the 60 fps path) every call runs as before.
 // The HUD shot guide follows the same rule (weapons-fidelity.mjs updateShotGuide).
-import { undrawnFixedTick } from '../splatoon3/runtime/clock.mjs';
 const INSTALLED = Symbol.for('inkwave.local-quality.undrawn-tick-presentation.v1');
 
-/** true on a fixed tick whose result the screen never shows. */
-export const undrawnTick = (G) => undrawnFixedTick(G?.game);
+/** true on a fixed tick whose result the screen never shows: a non-final tick
+ *  of the fixed clock's advance, or the last tick of a platform debt slice
+ *  that is not drawn (platform-simulation-debt.mjs). */
+export function undrawnTick(G) {
+  const clock = G?.game?.s3Clock;
+  if (!clock || clock.advancing !== true) return false;
+  return clock.finalTick === false || G.game._iwDebtUndrawnSlice === true;
+}
 
 export function installUndrawnTickPresentation(api, G) {
   const P = api?.Projectiles?.prototype;
