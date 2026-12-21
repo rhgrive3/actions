@@ -339,7 +339,7 @@ test('neutral look skips exponential work while preserving exact baseline arithm
 
 test('スーパージャンプの自動旋回は Worker と通常表示で一致し、表示時に二重適用しない', async () => {
   const { G, a, rig, CameraRig, THREE } = await world();
-  for (const hz of [60, 30, 20]) {
+  for (const hz of [120, 90, 60, 30, 20]) {
     const worker = new CameraRig(new THREE.PerspectiveCamera());
     const dt = 1 / hz;
     rig.pitch = worker.pitch = -0.45;

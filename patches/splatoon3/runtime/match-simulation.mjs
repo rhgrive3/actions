@@ -264,6 +264,11 @@ function step(d) {
   });
   if (m.controller)
     Object.assign(m.controller, { menuBlocked: d.menuBlocked, orientationBlocked: d.orientationBlocked });
+  // Use the previous jump phase before applying a new map command or input.
+  if (d.beforeAim) {
+    const jump = m.local.superJumpState;
+    for (const dt of d.beforeAim) G.rig._advanceJumpAim(jump, jump?.phase === 'flight', dt);
+  }
   if (d.input) {
     installInput(input, d.input);
     if (input.mobile && m.controller) input.mobile.onMapChange = (open) => m.controller.setTurfMap(open);

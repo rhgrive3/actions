@@ -156,6 +156,11 @@ try {
       sample.homeJump = m.local.superJumpState.phase;
       if (mode === '1' && !jumpSounds) throw Error('Missing jump sound');
     }
+    // Each alternate display interval has no tick and must still turn the camera.
+    const beforeFlight = stats.ticks;
+    await frames(240, 120);
+    sample.flightTicks = stats.ticks - beforeFlight;
+    if (sample.flightTicks !== 120) throw Error('Lost tick during high refresh jump');
     for (let i = 0; i < 20 && m.state !== 'judge'; i++) await frames(10, 20);
     if (!m.result || !m.s3FinishCoverage || m._simulationOwner) throw Error('Result handoff failed');
     if (m.result.coverage.some((x, i) => x !== m.s3FinishCoverage[i])) throw Error('Incorrect turf deadline');

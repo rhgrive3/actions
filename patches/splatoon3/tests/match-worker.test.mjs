@@ -657,3 +657,21 @@ test('キャラの動的 import の定数も依存先まで辿り、解決でき
   );
   assert.throws(() => resolveWorkerImports(file, 'import(unknown)'), /Unknown Worker import/);
 });
+
+test('固定段のない表示間隔を次の入力より前に一度ずつ渡す', async () => {
+  const h = hostFixture();
+  h.G.rig = { mode: 'follow' };
+  h.worker.receive({ type: 'ready' });
+  await h.ready;
+  h.step(1 / 240);
+  h.step(1 / 180);
+  assert.equal(h.clock.ticks, 0);
+  assert.equal(h.worker.messages.length, 0);
+  h.step(1 / 120);
+  assert.equal(h.clock.ticks, 1);
+  const first = h.worker.messages[0].frames[0];
+  assert.deepEqual(first.beforeAim, [1 / 240, 1 / 180]);
+  h.step(1 / 60);
+  assert.equal(h.worker.messages[1].frames[0].beforeAim, undefined);
+  h.dispose();
+});

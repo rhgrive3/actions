@@ -144,6 +144,13 @@ export function prepare(game, G, m, flow, mode) {
         m.paused = true;
       }
     }
+    // At 90/120 Hz a displayed frame may precede the next fixed tick.
+    // Preserve each interval separately, including the landing threshold.
+    let betweenTicks;
+    function rememberAim(host, dt) {
+      if (!host._iwDebtUndrawnSlice && G.rig?.mode === 'follow' && dt > 0) (betweenTicks ??= []).push(dt);
+      return true;
+    }
     const owner = {
       ownsJumpAim: !verify,
       advance(host, dt, options = {}, clock) {
@@ -158,7 +165,7 @@ export function prepare(game, G, m, flow, mode) {
             clock._committedDebtCommand?.match === m && clock._committedDebtCommand.actor === m.local;
           if (!verify && !sample) {
             game._s3Ticked = clock.advance(options.elapsed ?? dt, () => {}, options.budget, options.canAdvance);
-            if (!game._s3Ticked) return true;
+            if (!game._s3Ticked) return rememberAim(host, dt);
           }
           // The first tick following a debt sample already owns its input.
           // A new press must survive if that is the only tick in the packet.
@@ -218,7 +225,11 @@ export function prepare(game, G, m, flow, mode) {
             clock._committedDebtCommand = sample ? { match: m, actor: m.local } : null;
           }
           packet.count = clock.ticks - before;
-          if (!packet.count && !sample) return true;
+          if (!packet.count && !sample) return rememberAim(host, dt);
+          if (betweenTicks) {
+            packet.beforeAim = betweenTicks;
+            betweenTicks = undefined;
+          }
           if ((consume || (verify && !freeze)) && map?.queue.length) {
             packet.mapCommands = map.queue.splice(0);
             lastMapPacket = packet.id;
