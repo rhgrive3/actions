@@ -24,10 +24,15 @@ try {
   installIssueEightFollowup(context);
   installMainWeaponCatalogRuntime(context, profile);
   installWeaponAudioRuntime(context);
-  await import('../../src/main.js');
+  if (typeof DedicatedWorkerGlobalScope !== 'undefined' && globalThis instanceof DedicatedWorkerGlobalScope) {
+    const { listen } = await import('./runtime/match-simulation.mjs');
+    listen();
+  } else {
+    await import('../../src/main.js');
+  }
 } catch (error) {
   console.error('[INKWAVE patches]', error);
-  const target = document.getElementById('boot-error');
+  const target = globalThis.document?.getElementById('boot-error');
   if (target) { target.textContent = 'ゲームの互換パッチを読み込めませんでした。' + error.message; target.style.display = 'block'; }
   throw error;
 }

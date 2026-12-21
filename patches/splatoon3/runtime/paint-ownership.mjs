@@ -410,6 +410,7 @@ function claimPaintCell(paint, index, value, orderId, orderState = null) {
   if (current && previous === current) return false;
   if (current && previous && !paintOrderComesAfter(paint, current, previous)) return false;
   if (current) paint._paintOwnershipOrder[index] = current;
+  paint._workerDirty?.add(index);
   if (orderState) orderState.accepted = true;
   return true;
 }
@@ -685,6 +686,7 @@ export function installIssue264PaintOwnership(PaintSystem, contract) {
     if(current&&previous===current)return false;
     if(current&&previous&&!paintOrderComesAfter(this,current,previous))return false;
     if(current)owners[index]=current;
+    this._workerDirty?.add(index);
     if(orderState)orderState.accepted=true;
     return true;
   };

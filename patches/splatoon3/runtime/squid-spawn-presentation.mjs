@@ -289,6 +289,8 @@ export function installSquidSpawnPresentation({ Actor, NetMatch, THREE, G, LANG,
     } else if (s?.phase !== 'flight') rec.launchFx = false;
     if (!s && !rec.pod.visible) drop(actor, rec);
   };
+  A.rewindSpawnPortrait = function () { portraits.rewind(this); };
+  A.presentSpawn = function (dt) { sync(this, dt); };
   const update = A.update;
   A.update = function (dt) {
     portraits.rewind(this);
