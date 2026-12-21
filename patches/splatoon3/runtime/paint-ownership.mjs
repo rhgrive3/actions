@@ -314,19 +314,22 @@ function cellIsSolidlyVisible(mask, face, x, y, piece) {
     sx = x + mask.sdu * delta;
     sy = y + mask.sdv * delta;
   }
-  const margin = mask.margin;
-  if (sx < piece.minX - margin || sx > piece.maxX + margin || sy < piece.minY - margin || sy > piece.maxY + margin) return false;
+  const margin = mask.margin, hcu = face.cu * 0.5, hcv = face.cv * 0.5;
   if (piece.type === 1) {
+    if (sx + hcu < piece.minX - margin || sx - hcu > piece.maxX + margin || sy + hcv < piece.minY - margin || sy - hcv > piece.maxY + margin) return false;
     const effR = piece.radius - (margin < piece.radius * 0.5 ? margin : piece.radius * 0.5);
     if (!(effR > 0)) return false;
-    const dx = sx - piece.x, dy = sy - piece.y;
-    const r = effR + (face.cu + face.cv) * 0.25;
-    return dx * dx + dy * dy <= r * r;
+    const cx = piece.x < sx - hcu ? sx - hcu : (piece.x > sx + hcu ? sx + hcu : piece.x);
+    const cy = piece.y < sy - hcv ? sy - hcv : (piece.y > sy + hcv ? sy + hcv : piece.y);
+    const dx = piece.x - cx, dy = piece.y - cy;
+    return dx * dx + dy * dy < effR * effR;
   }
   if (piece.type === 2) {
+    if (sx + hcu < piece.minX - margin || sx - hcu > piece.maxX + margin || sy + hcv < piece.minY - margin || sy - hcv > piece.maxY + margin) return false;
     const effR = piece.radius - (margin < piece.radius * 0.5 ? margin : piece.radius * 0.5);
     if (!(effR > 0)) return false;
     let qx = sx - piece.x, qy = sy - piece.y;
+    if (Math.abs(qx) <= hcu && Math.abs(qy) <= hcv) return true;
     const along = qx * piece.ux + qy * piece.uy;
     qx -= piece.ux * along * (1 - 1 / piece.el);
     qy -= piece.uy * along * (1 - 1 / piece.el);
@@ -334,7 +337,8 @@ function cellIsSolidlyVisible(mask, face, x, y, piece) {
     return qx * qx + qy * qy <= r * r;
   }
   if (piece.type === 0) {
-    return sdRay(sx, sy, piece.ax, piece.ay, piece.bx, piece.by, piece.ra, piece.rb) < -margin * 0.5;
+    if (sx + hcu < piece.minX - margin || sx - hcu > piece.maxX + margin || sy + hcv < piece.minY - margin || sy - hcv > piece.maxY + margin) return false;
+    return sdRay(sx, sy, piece.ax, piece.ay, piece.bx, piece.by, piece.ra, piece.rb) < (face.cu + face.cv) * 0.12 - margin;
   }
   return false;
 }
