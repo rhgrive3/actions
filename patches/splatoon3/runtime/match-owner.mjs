@@ -145,6 +145,7 @@ export function prepare(game, G, m, flow, mode) {
       }
     }
     const owner = {
+      ownsJumpAim: !verify,
       advance(host, dt, options = {}, clock) {
         if (!started) return true;
         if (checking || (verify && (m.state === 'judge' || m.state === 'results'))) return false;

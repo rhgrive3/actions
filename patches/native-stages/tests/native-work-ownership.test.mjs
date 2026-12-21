@@ -48,8 +48,9 @@ test('an already cancelled native work request allocates no display resources',a
 });
 
 test('ステージ初期化はタイマーのない描画環境でも処理順と中断を保つ',async()=>{
- const {nativeFixture}=await import('./fixture.mjs');
- const {NativeLevel,context}=await nativeFixture();
+ const {fixture}=await import('../../splatoon3/tests/source-fixture.mjs');
+ const {NativeLevel,context}=await fixture({fullRuntime:true,productionComposition:true,realProjectiles:true,
+  extraExports:"export {NativeLevel} from './patches/native-stages/runtime/engine.mjs';"});
  const order=[];
  class Stage {
   *_initialize(){order.push('start');yield;order.push('end');}

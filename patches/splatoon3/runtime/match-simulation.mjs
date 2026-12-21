@@ -283,6 +283,10 @@ function step(d) {
     });
   if (d.random) replay(d.random, run);
   else run();
+  if (!d.sample && !d.undrawn && d.camera.mode === 'follow') {
+    const jump = m.local.superJumpState;
+    G.rig._advanceJumpAim(jump, jump?.phase === 'flight', d.dt);
+  }
 }
 
 function actorFields(a) {
