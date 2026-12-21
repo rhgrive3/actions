@@ -33,6 +33,7 @@ export function sampleInput(input, consumeGyro) {
     pressed: input.pressed,
     mouse: fields(input.mouse),
     _dev: input.lastDevice,
+    _navigationDevice: input.navigationDevice,
     enabled: input.enabled,
     locked: input.locked,
     padPressed: input.padPressed,
@@ -60,6 +61,7 @@ export function sampleInput(input, consumeGyro) {
           mapOpen: m.mapOpen,
           jumpTarget: m.jumpTarget,
           pressed: m.pressed,
+          _cancelled: m._cancelled,
           gyro,
           held: ['fire', 'jump', 'squid', 'sub', 'special', 'brushFire'].filter((k) => m.down(k)),
         }
@@ -88,15 +90,19 @@ export function installInput(input, sample) {
   m.consumeJumpTarget = () => {
     const target = m.jumpTarget;
     m.jumpTarget = -1;
+    if (target >= 0) m.setMap(false);
     return target;
   };
   m.down = (k) => m.held.includes(k);
+  m.wasCancelled = (k) => !!m._cancelled?.has(k);
   m.wasPressed = (k) => m.pressed.has(k);
   m.setMap = (open) => {
     m.mapOpen = open;
+    m.onMapChange?.(open);
   };
   m.endFrame = () => {
     m.pressed.clear();
+    m._cancelled?.clear();
     m.lookDX = m.lookDY = 0;
   };
 }
@@ -140,6 +146,19 @@ export function cameraSample(G) {
   };
 }
 
+// Check the actual owner of each touched cell, even if the two teams'
+// totals happen to balance. The grid starts clear on both sides.
+export function dirtyCells(paint, old, indices = paint._workerDirty) {
+  const size = paint._workerDirty.size * 2;
+  const cells = old && old.byteLength >= size * 4 ? new Uint32Array(old, 0, size) : new Uint32Array(size);
+  let j = 0;
+  for (const index of indices) {
+    cells[j++] = index;
+    cells[j++] = paint.grid[index];
+  }
+  return cells;
+}
+
 export function proof(G) {
   return [
     G.time,
@@ -172,6 +191,13 @@ export function proof(G) {
       G.actors.indexOf(p.owner),
     ]),
     G.match.result && [G.match.result.winner, ...G.match.result.coverage],
+    // A Set preserves insertion order, but ownership is keyed by cell.
+    dirtyCells(
+      G.paint,
+      null,
+      [...G.paint._workerDirty].sort((a, b) => a - b)
+    ),
+    G.match.events.map((e) => [e.t, G.actors.indexOf(e.victim), G.actors.indexOf(e.attacker), e.cause]),
   ];
 }
 
@@ -179,6 +205,14 @@ export function proof(G) {
 // into null and compare positive and negative zero as equal.
 export function difference(expected, actual, path = 'tick') {
   if (Object.is(expected, actual)) return null;
+  if (expected instanceof Uint32Array && actual instanceof Uint32Array) {
+    if (expected.length !== actual.length)
+      return { path: path + '.length', expected: expected.length, actual: actual.length };
+    for (let i = 0; i < expected.length; i++)
+      if (expected[i] !== actual[i])
+        return { path: path + '[' + i + ']', expected: expected[i], actual: actual[i] };
+    return null;
+  }
   if (!Array.isArray(expected) || !Array.isArray(actual)) return { path, expected, actual };
   if (expected.length !== actual.length)
     return { path: path + '.length', expected: expected.length, actual: actual.length };
@@ -186,6 +220,55 @@ export function difference(expected, actual, path = 'tick') {
     const found = difference(expected[i], actual[i], path + '[' + i + ']');
     if (found) return found;
   }
+  return null;
+}
+
+// QA tolerance is limited to finite projectile coordinates and velocities.
+// Never round simulation inputs or let an earlier tiny error hide a later hit.
+const MAX_POSITION_M = 1e-4,
+  MAX_VELOCITY_MPS = 1e-4;
+export function compareProof(expected, actual, stats) {
+  const labels = [
+    'time',
+    'state',
+    'remaining',
+    'stateT',
+    'team0',
+    'team1',
+    'actors',
+    'shots',
+    'result',
+    'cells',
+    'splats',
+  ];
+  for (let i = 0; i < labels.length; i++) {
+    if (labels[i] === 'shots') continue;
+    const mismatch = difference(expected[i], actual[i], labels[i]);
+    if (mismatch) return mismatch;
+  }
+  const a = expected[7],
+    b = actual[7];
+  if (a.length !== b.length) return { path: 'shots.length', expected: a.length, actual: b.length };
+  let minor = false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].length !== b[i].length)
+      return { path: 'shots[' + i + '].length', expected: a[i].length, actual: b[i].length };
+    for (let j = 0; j < a[i].length; j++) {
+      const x = a[i][j],
+        y = b[i][j],
+        path = 'shots[' + i + '][' + j + ']';
+      if (Object.is(x, y)) continue;
+      if ((j !== 3 && j !== 4) || x?.length !== 3 || y?.length !== 3) return { path, expected: x, actual: y };
+      if (!x.every(Number.isFinite) || !y.every(Number.isFinite)) return { path, expected: x, actual: y };
+      const distance = Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+      const metric = j === 3 ? 'maxPositionM' : 'maxVelocityMps';
+      stats[metric] = Math.max(stats[metric] || 0, distance);
+      if (!(distance <= (j === 3 ? MAX_POSITION_M : MAX_VELOCITY_MPS)))
+        return { path, expected: x, actual: y, distance };
+      minor ||= distance > 0;
+    }
+  }
+  if (minor) stats.withinTolerance++;
   return null;
 }
 
@@ -255,4 +338,87 @@ export function createMailbox(send) {
       return queue.length;
     },
   };
+}
+
+// The projectile pool can return the same object to a different weapon
+// before the next snapshot. A trail belongs to one flight only.
+export function trackShots(system) {
+  const ids = new WeakMap(),
+    recycle = system._recycle;
+  let serial = 0;
+  system._recycle = function (p) {
+    ids.delete(p);
+    return recycle.call(this, p);
+  };
+  return (p) => {
+    if (!ids.has(p)) ids.set(p, ++serial);
+    return ids.get(p);
+  };
+}
+
+// Same 17 double-precision arguments as PaintSystem._pushQuad. Reuse
+// one argument list per reply, including when the renderer queues a draw.
+export function replayPaint(paint, q) {
+  const args = new Array(17);
+  for (let i = 0; i < q.length;) {
+    const id = q[i++];
+    if (id === -1) {
+      const dry = q[i++];
+      paint.dryMesh.visible = dry > 0;
+      paint._dryU.uDry.value = dry;
+      try {
+        paint._drawQuads();
+      } finally {
+        paint.dryMesh.visible = false;
+      }
+      continue;
+    }
+    for (let j = 0; j < args.length; j++) args[j] = q[i++];
+    paint._pushQuad(paint.level.faces[id], ...args);
+  }
+}
+
+// Map pins and Escape call the controller directly, outside the input poll.
+// Keep local UI feedback immediate, but only the simulation can start a jump.
+export function forwardMap(m) {
+  const c = m.controller;
+  if (!c) return;
+  const { setTurfMap, requestMapJump, requestMapBubblerJump } = c;
+  const queue = [];
+  c.setTurfMap = function (open, owner = this.input.navigationDevice) {
+    if (this.mapHeld !== !!open) queue.push({ open: !!open, owner });
+    return setTurfMap.call(this, open, owner);
+  };
+  c.requestMapJump = c.requestMapBubblerJump = function (target) {
+    if (!this.canRequestMapJump() || !this.validMapJumpTarget(target)) return false;
+    if (target.kind === 'bubbler') {
+      const { id, serial, team } = target;
+      queue.push({ bubbler: { kind: 'bubbler', id, serial, team } });
+    } else if (target.isVector3) queue.push({ point: target.toArray() });
+    else {
+      const life = this.mapJumpTargetLife(target);
+      if (life === null) return false;
+      queue.push({ actor: m.actors.indexOf(target), life });
+    }
+    return true;
+  };
+  return {
+    queue,
+    close() {
+      Object.assign(c, { setTurfMap, requestMapJump, requestMapBubblerJump });
+    },
+  };
+}
+
+export function applyMap(m, commands) {
+  const c = m.controller;
+  for (const cmd of commands) {
+    if (cmd.open !== undefined) c.setTurfMap(cmd.open, cmd.owner);
+    else if (cmd.bubbler) c.requestMapBubblerJump(cmd.bubbler);
+    else if (cmd.point) c.requestMapJump(m.local.pos.clone().fromArray(cmd.point));
+    else {
+      const target = m.actors[cmd.actor];
+      if (target && c.mapJumpTargetLife(target) === cmd.life) c.requestMapJump(target);
+    }
+  }
 }

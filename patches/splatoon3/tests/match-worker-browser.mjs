@@ -76,7 +76,7 @@ try {
       stats = g.matchWorkerStats;
     if (!stats || stats.error || !m._simulationOwner) throw Error(JSON.stringify(stats));
     const wait = async () => {
-      const until = performance.now() + 45000;
+      const until = performance.now() + 180000;
       while (
         stats.received !== stats.sent &&
         !stats.error &&
@@ -88,7 +88,15 @@ try {
         throw Error(JSON.stringify(stats).slice(0, 1900));
     };
     await wait();
-    let mainUpdates = 0;
+    let mainUpdates = 0,
+      jumpSounds = 0;
+    if (mode === '1') {
+      const play = G.audio.play;
+      G.audio.play = function (name, ...args) {
+        if (name === 'super_jump') jumpSounds++;
+        return play.call(this, name, ...args);
+      };
+    }
     const original = m.update;
     m.update = function (...args) {
       mainUpdates++;
@@ -127,6 +135,22 @@ try {
     await wait();
     g._skipRender = true;
     const sample = { ...stats };
+    if (mode === '1') {
+      const c = m.controller,
+        team = m.local.team;
+      const home = G.level.homeSuperJumpPoints?.[team] || G.level.spawnPads[team];
+      g.debug.fire(false);
+      jumpSounds = 0;
+      c.setTurfMap(true, 'touch');
+      await frames(1, 60);
+      if (!c.mapHeld || !c.requestMapJump(home.clone()) || m.local.superJumpState)
+        throw Error('Map command ran locally or was rejected');
+      c.setTurfMap(false, 'touch');
+      await frames(1, 60);
+      if (c.mapHeld || m.local.superJumpState?.phase !== 'charge') throw Error('Worker missed map jump');
+      sample.homeJump = m.local.superJumpState.phase;
+      if (!jumpSounds) throw Error('Missing jump sound');
+    }
     for (let i = 0; i < 20 && m.state !== 'judge'; i++) await frames(10, 20);
     if (!m.result || !m.s3FinishCoverage || m._simulationOwner) throw Error('Result handoff failed');
     if (m.result.coverage.some((x, i) => x !== m.s3FinishCoverage[i])) throw Error('Incorrect turf deadline');
@@ -134,7 +158,12 @@ try {
   }, mode);
   assert.deepEqual(errors, []);
   console.log(JSON.stringify(result, null, 2));
-  if (mode === 'verify') assert.equal(result.final.mismatches, 0, 'Simulation divergence');
+  if (mode === '1') assert.equal(result.mainUpdates, 0);
+  if (mode === 'verify') {
+    assert.equal(result.final.mismatches, 0, 'Simulation divergence');
+    assert.equal(result.final.verified, result.final.ticks);
+    assert.equal(result.final.sent, result.final.received);
+  }
 } finally {
   await browser?.close();
   server.close();

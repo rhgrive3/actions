@@ -2,7 +2,8 @@ import { characterThrottleSlot } from '../../local-quality/distance-offscreen-th
 import { on } from '../../../src/core/ctx.js';
 import { runSimulation } from './clock.mjs';
 import {
-  difference,
+  forwardMap,
+  compareProof,
   createMailbox,
   cameraSample,
   sampleInput,
@@ -87,9 +88,12 @@ export function prepare(game, G, m, flow, mode) {
     maxAckMs: 0,
     maxBatch: 0,
     maxPaintBytes: 0,
+    paintBytes: 0,
     compared: 0,
     mismatches: 0,
-    maxDelta: 0,
+    withinTolerance: 0,
+    maxPositionM: 0,
+    maxVelocityMps: 0,
   });
   const verify = mode === 'verify';
   return new Promise((resolve) => {
@@ -98,16 +102,22 @@ export function prepare(game, G, m, flow, mode) {
       started = false,
       checking = false,
       timeout;
+    let map,
+      lastMapPacket = 0;
     const pending = new Map();
+    const paint = G.paint;
+    if (verify) paint._workerDirty = new Set();
     const mailbox = createMailbox((message, buffers) => worker.postMessage(message, buffers));
     function close() {
       if (disposed) return;
       disposed = true;
+      map?.close();
       mailbox.close();
       clearTimeout(timeout);
       worker?.terminate();
       off();
       pending.clear();
+      if (verify) delete paint._workerDirty;
       if (m._simulationOwner === owner) delete m._simulationOwner;
       if (stats.state !== 'error') stats.state = 'closed';
       resolve();
@@ -164,6 +174,10 @@ export function prepare(game, G, m, flow, mode) {
             orientationBlocked: m.controller?.orientationBlocked,
             input: freeze ? null : sampleInput(game.input, consume),
           };
+          if (consume && map?.queue.length) {
+            packet.mapCommands = map.queue.splice(0);
+            lastMapPacket = packet.id;
+          }
           if (verify) {
             // Run the unchanged owner too, only under the explicit comparison flag.
             packet.random = [];
@@ -202,8 +216,10 @@ export function prepare(game, G, m, flow, mode) {
           const id = ++stats.sent;
           pending.set(id, { sent: performance.now(), proof: verify ? proof(G) : null });
           stats.maxPending = Math.max(stats.maxPending, pending.size);
-          if (verify) worker.postMessage(packet);
-          else mailbox.put(packet);
+          if (verify) {
+            paint._workerDirty.clear();
+            worker.postMessage(packet);
+          } else mailbox.put(packet);
           if (consume) {
             game.input.endFrame();
             if (!sample) game.input._s3PadCanceled = false;
@@ -230,11 +246,12 @@ export function prepare(game, G, m, flow, mode) {
         try {
           if (data.type === 'error') throw Error(data.message + ' ' + data.stack);
           if (data.type === 'boot') {
-            worker.postMessage(initial(G, m, game));
+            worker.postMessage({ ...initial(G, m, game), verify });
             return;
           }
           if (data.type === 'ready') {
             clearTimeout(timeout);
+            if (!verify) map = forwardMap(m);
             started = true;
             stats.state = verify ? 'verifying' : 'running';
             m._simulationOwner = owner;
@@ -249,27 +266,17 @@ export function prepare(game, G, m, flow, mode) {
           stats.maxBatch = Math.max(stats.maxBatch, data.id - first + 1);
           if (verify) {
             const expected = pending.get(data.id).proof;
-            const mismatch = difference(expected, data.proof);
+            const mismatch = compareProof(expected, data.proof, stats);
             stats.compared += data.count;
             if (mismatch) {
               stats.difference ??= { tick: stats.ticks, ...mismatch };
               stats.mismatches++;
-              for (let i = 0; i < expected.length; i++) {
-                const diff = difference(expected[i], data.proof[i]);
-                if (!diff) continue;
-                if (i === 4 || i === 5) stats.paintDifference ??= stats.ticks;
-                if (i === 6) stats.actorDifference ??= stats.ticks;
-                if (i === 8) stats.resultDifference ??= stats.ticks;
-                if (typeof diff.actual === 'number' && typeof diff.expected === 'number')
-                  stats.maxDelta = Math.max(stats.maxDelta, Math.abs(diff.actual - diff.expected));
-              }
             } else stats.verified += data.count;
           } else if (m.state !== 'results') {
-            stats.maxPaintBytes = Math.max(
-              stats.maxPaintBytes,
-              data.cells.byteLength + data.atlas.byteLength + (data.deadline?.cells.byteLength || 0)
-            );
-            present(G, m, data);
+            const bytes = data.cells.byteLength + data.atlas.byteLength + (data.deadline?.cells.byteLength || 0);
+            stats.paintBytes += bytes;
+            stats.maxPaintBytes = Math.max(stats.maxPaintBytes, bytes);
+            present(G, m, data, !map?.queue.length && data.id >= lastMapPacket);
           }
           for (let id = first; id <= data.id; id++) pending.delete(id);
           if (!verify && m.state !== 'judge' && m.state !== 'results')

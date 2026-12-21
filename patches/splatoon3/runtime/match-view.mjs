@@ -4,7 +4,7 @@ import { holdSpawnPose } from './spawn-pose-motion.mjs';
 import { emit } from '../../../src/core/ctx.js';
 import { captureFinishMapSnapshot } from './turf-finish.mjs';
 import { advanceIntroPresentation } from './intro-presentation.mjs';
-import { restore, withRandom } from './match-bridge.mjs';
+import { replayPaint, restore, withRandom } from './match-bridge.mjs';
 
 // Each record is an existing PaintSystem._pushQuad call or a draw/dry
 // boundary. No body stamp, growth or turf credit may run twice.
@@ -30,23 +30,7 @@ function applyPaint(paint, d) {
     }
     paint.inkDirty = d.dirty;
   }
-  const q = d.atlas;
-  for (let i = 0; i < q.length;) {
-    const face = q[i++];
-    if (face === -1) {
-      const dry = q[i++];
-      paint.dryMesh.visible = dry > 0;
-      paint._dryU.uDry.value = dry;
-      try {
-        paint._drawQuads();
-      } finally {
-        paint.dryMesh.visible = false;
-      }
-    } else {
-      paint._pushQuad(paint.level.faces[face], ...q.subarray(i, i + 17));
-      i += 17;
-    }
-  }
+  replayPaint(paint, d.atlas);
 }
 
 function actors(m, d) {
@@ -62,13 +46,14 @@ function actors(m, d) {
       [a.weaponRunner, row.runner],
     ])
       restore(obj, values, THREE);
+    if (row.jump) restore((a.superJumpState ??= {}), row.jump, THREE);
+    else a.superJumpState = null;
     a.s3.spawnArmor = row.armor;
     if (row.spawn) Object.assign((a.s3.squidSpawn ??= {}), row.spawn);
     else delete a.s3.squidSpawn;
     Object.assign(a.anim.localMove, row.move);
     ch.root.position.fromArray(row.root);
     ch.root.quaternion.fromArray(row.rotation);
-    if (ch.visible !== row.visible) ch.setVisible(row.visible);
   });
 }
 
@@ -132,6 +117,7 @@ function bombs(G, d) {
     restore(b, row.body, THREE);
     b.owner = G.actors[row.owner];
     b.mesh.position.copy(b.pos);
+    if (row.meshScale) b.mesh.scale.fromArray(row.meshScale);
     if (row.rotation) b.mesh.quaternion.fromArray(row.rotation);
     if (row.modelRotation) b.s3Model.root.quaternion.fromArray(row.modelRotation);
     if (row.offset) b.s3Model.root.position.fromArray(row.offset);
@@ -139,13 +125,10 @@ function bombs(G, d) {
     if (row.intensity != null) b.body.material.emissiveIntensity = row.intensity;
     system.bombs.push(b);
   }
-  for (const b of old.values()) {
-    G.scene.remove(b.mesh);
-    b.mesh.traverse((node) => node.material?.dispose?.());
-  }
+  for (const b of old.values()) system._releaseBomb(b);
 }
 
-export function present(G, m, d) {
+export function present(G, m, d, syncMap) {
   G.time = d.time;
   m.time = d.remaining;
   m.state = d.state;
@@ -153,7 +136,20 @@ export function present(G, m, d) {
   m.result = d.result;
   G.rig.yaw = d.yaw;
   G.rig.pitch = d.pitch;
-  if (m.controller) m.controller.mapHeld = d.mapHeld;
+  if (m.controller && syncMap) {
+    const c = m.controller;
+    c.navigationEnabled = d.navigationEnabled;
+    c._respawnNavigationActive = d.respawnNavigation;
+    c.padJumpIndex = d.padJumpIndex;
+    if (c.mapHeld !== d.mapHeld) {
+      c._turfMapEpoch = (c._turfMapEpoch ?? 0) + 1;
+      c.mapHeld = c.padMapOpen = d.mapHeld;
+      if (c.input.mobile) {
+        c.input.mobile._mapOwner = d.mapOwner;
+        c.input.mobile.setMap(d.mapHeld);
+      }
+    }
+  }
   if (d.deadline) {
     m.s3FinishCoverage = d.deadline.coverage;
     applyCells(G.paint, d.deadline);
@@ -165,15 +161,20 @@ export function present(G, m, d) {
   projectiles(G, d);
   bombs(G, d);
   advanceIntroPresentation(G.game);
-  for (const [kind, value, drops] of d.events) {
+  for (const [kind, value, extra] of d.events) {
     if (kind === 'state') {
       const announce = () => emit('match:state', { match: m, state: value });
-      if (drops) {
+      if (extra) {
         let i = 0;
         const random = Math.random;
-        withRandom(() => drops[i++] ?? random(), announce);
+        withRandom(() => extra[i++] ?? random(), announce);
       } else announce();
-    } else if (kind === 'fx') {
+    } else if (kind === 'sound') {
+      const options = {};
+      restore(options, extra, THREE);
+      G.audio?.play(value, options);
+    } else if (kind === 'rumble') G.input.rumble?.(...value);
+    else if (kind === 'fx') {
       const args = value.values.map((v) => {
         if (v?.xyz) return new THREE.Vector3().fromArray(v.xyz);
         if (v?.rgb) return new THREE.Color().fromArray(v.rgb);
@@ -194,5 +195,11 @@ export function present(G, m, d) {
       emit(kind, payload);
     }
   }
-  if (d.count && !d.paused) for (const a of m.actors) a.presentSpawn?.(d.count / 60);
+  // A splat can follow the last pose within a batch. The final snapshot
+  // owns visibility even when there was no further animation tick.
+  d.actors.forEach((row, i) => {
+    const a = m.actors[i];
+    if (a.character.visible !== row.visible) a.character.setVisible(row.visible);
+    if (d.count && !d.paused) a.presentSpawn?.(d.count / 60);
+  });
 }

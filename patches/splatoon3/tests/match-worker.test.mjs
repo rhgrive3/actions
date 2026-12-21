@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import { resolveWorkerImports } from '../../loading-cache/match-worker-build.mjs';
 import {
   difference,
+  proof,
+  compareProof,
+  replayPaint,
+  trackShots,
+  forwardMap,
+  applyMap,
   createMailbox,
   installInput,
   sampleInput,
@@ -50,6 +56,8 @@ test('タッチ、スティック、キーと単発入力を独立したメッ�
     moveX: 0.1,
     moveY: 0.5,
     pressed: new Set(['fire']),
+    _cancelled: new Set(['sub']),
+    mapOpen: true,
     down: (k) => k === 'jump',
     jumpTarget: 2,
     gyro: { enabled: true, consume: () => ({ yaw: 0.2, pitch: -0.1 }) },
@@ -68,10 +76,13 @@ test('タッチ、スティック、キーと単発入力を独立したメッ�
   assert(received.pressed.has('Space') && received.mobile.wasPressed('fire'));
   assert(received.mobile.down('jump'));
   assert.equal(received.mobile.consumeJumpTarget(), 2);
+  assert(!received.mobile.mapOpen);
+  assert(received.mobile.wasCancelled('sub'));
   assert.equal(received.mobile.consumeJumpTarget(), -1);
   assert.deepEqual(received.mobile.gyro.consume({}), { yaw: 0.2, pitch: -0.1 });
   assert.deepEqual(received.mobile.gyro.consume({}), { yaw: 0, pitch: 0 });
   received.mobile.endFrame();
+  assert(!received.mobile.wasCancelled('sub'));
   assert(!received.mobile.wasPressed('fire'));
   assert.deepEqual(received.pad.axes, [0.1, -0.4]);
 });
@@ -173,7 +184,8 @@ test('照合モードはメインのジャイロ入力を消費しない', () =>
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-function hostFixture() {
+function hostFixture(controller) {
+  const mapSync = [];
   let disposed,
     worker,
     ends = 0,
@@ -207,9 +219,13 @@ function hostFixture() {
     performance,
     structuredClone,
     createMailbox,
+    forwardMap,
     sampleInput,
     cameraSample: () => ({}),
-    present: () => shows++,
+    present: (G, m, data, sync) => {
+      shows++;
+      mapSync.push(sync);
+    },
     on(name, fn) {
       assert.equal(name, 'match:dispose');
       disposed = fn;
@@ -219,7 +235,7 @@ function hostFixture() {
     },
     console: { warn() {} },
   });
-  const match = { local: {}, actors: [], state: 'playing', paused: false };
+  const match = { controller, local: {}, actors: [], state: 'playing', paused: false };
   const game = {
     match,
     input: {
@@ -242,6 +258,7 @@ function hostFixture() {
     ready,
     clock,
     step: (dt, options) => match._simulationOwner.advance(game, dt, options, clock),
+    mapSync,
     counts: () => [ends, shows],
     dispose: () => disposed({ match }),
   };
@@ -291,4 +308,191 @@ test('別の試合に切り替わった時点で古い応答を表示せずに�
   assert.equal(h.match._simulationOwner, undefined);
   assert.deepEqual(h.counts(), [1, 0]);
   assert(h.worker.stopped);
+});
+
+test('弾の位置と速度だけに距離の許容幅を設け、後続の被弾や塗りの差は隠さない', () => {
+  const shot = () => ['slosher', 0, 70, [0, 0, 0], [0, 0, 0], 0];
+  const base = [
+    1,
+    'playing',
+    15,
+    2,
+    50,
+    60,
+    [[90]],
+    [shot(), shot()],
+    [1, 0.45, 0.55],
+    new Uint32Array([3, 1, 9, 2]),
+    [[1, 0, 1, 'shot']],
+  ];
+  const stats = { withinTolerance: 0 };
+  const tiny = structuredClone(base);
+  tiny[7][0][3][0] = 1e-4;
+  tiny[7][1][4][1] = -0.00001;
+  assert.equal(compareProof(base, tiny, stats), null);
+  assert.equal(stats.withinTolerance, 1);
+  assert.equal(stats.maxPositionM, 0.0001);
+  assert.equal(stats.maxVelocityMps, 0.00001);
+  for (const change of [
+    (b) => (b[7][1][3] = [8e-5, 8e-5, 0]),
+    (b) => (b[7][1][4][0] = 1.1e-4),
+    (b) => (b[7][1][3][1] = NaN),
+    (b) => (b[7][1][3][1] = null),
+    (b) => (b[7][1][2] += 1e-8),
+    (b) => b[7][1][5]++,
+    (b) => b[7].pop(),
+    (b) => (b[6][0][0] -= 1e-8),
+    (b) => (b[8][0] = 0),
+    (b) => b[9].set([3, 2, 9, 1]),
+    (b) => b[10][0][2]++,
+  ]) {
+    const bad = structuredClone(tiny);
+    change(bad);
+    assert(compareProof(base, bad, stats)?.path);
+  }
+  assert.equal(stats.withinTolerance, 1);
+});
+
+test('弾のプールが同じ入れ物を再利用しても別の軌跡として扱う', () => {
+  const system = {
+    pool: [],
+    _recycle(p) {
+      this.pool.push(p);
+    },
+  };
+  const id = trackShots(system),
+    shot = {};
+  const first = id(shot);
+  assert.equal(id(shot), first);
+  system._recycle(shot);
+  assert.notEqual(id(system.pool.pop()), first);
+  assert.equal(system.pool.length, 0);
+});
+
+test('塗りの全引数、面、描画と乾燥の順を変えない', () => {
+  const calls = [];
+  const paint = {
+    level: { faces: ['floor', 'wall'] },
+    dryMesh: { visible: false },
+    _dryU: { uDry: { value: 0 } },
+    _pushQuad(...args) {
+      calls.push(args);
+    },
+    _drawQuads() {
+      calls.push([this.dryMesh.visible, this._dryU.uDry.value]);
+    },
+  };
+  const a = Array.from({ length: 17 }, (_, i) => -i * 0.123456789);
+  const b = a.map((v) => v + 10);
+  replayPaint(paint, new Float64Array([0, ...a, 1, ...b, -1, 0, 1, ...a, -1, 0.003]));
+  assert.deepEqual(calls, [
+    ['floor', ...a],
+    ['wall', ...b],
+    [false, 0],
+    ['wall', ...a],
+    [true, 0.003],
+  ]);
+  assert(!paint.dryMesh.visible);
+});
+
+test('マップを開いて選択して閉じる操作を一度だけ転送し、復活後の別の味方には飛ばない', () => {
+  const received = [];
+  const ally = { life: 1 },
+    old = { life: 2 };
+  const c = {
+    mapHeld: false,
+    input: { navigationDevice: 'touch' },
+    canRequestMapJump() {
+      return this.mapHeld;
+    },
+    validMapJumpTarget: (t) => !!t,
+    mapJumpTargetLife: (t) => t.life,
+    setTurfMap(open) {
+      this.mapHeld = open;
+    },
+    requestMapJump(t) {
+      received.push(t);
+    },
+    requestMapBubblerJump(t) {
+      received.push(t);
+    },
+  };
+  const worker = {
+    ...c,
+    setTurfMap(open, owner) {
+      received.push([open, owner]);
+    },
+  };
+  const m = { controller: c, actors: [ally, old] };
+  const bridge = forwardMap(m);
+  assert(!c.requestMapJump(ally));
+  c.setTurfMap(true);
+  c.setTurfMap(true);
+  assert(c.requestMapJump(ally));
+  assert(c.requestMapJump(old));
+  assert(c.requestMapJump({ isVector3: true, toArray: () => [1, 2, 3] }));
+  const pin = { kind: 'bubbler', team: 0, id: 9, serial: 2 };
+  assert(c.requestMapBubblerJump(pin));
+  c.setTurfMap(false, 'kbm');
+  assert.deepEqual(received, []);
+  old.life++;
+  applyMap(
+    { ...m, controller: worker, local: { pos: { clone: () => ({ fromArray: (a) => a }) } } },
+    structuredClone(bridge.queue)
+  );
+  assert.deepEqual(received, [[true, 'touch'], ally, [1, 2, 3], pin, [false, 'kbm']]);
+  bridge.close();
+  assert.equal(c.requestMapJump, worker.requestMapJump);
+});
+
+test('古い応答はマップの操作を巻き戻さず、操作は次の新しい入力と一度だけ渡す', async () => {
+  const c = {
+    input: { navigationDevice: 'touch' },
+    mapHeld: false,
+    setTurfMap(open) {
+      this.mapHeld = open;
+    },
+  };
+  const original = c.setTurfMap;
+  const h = hostFixture(c);
+  h.worker.receive({ type: 'ready' });
+  await h.ready;
+  h.step(1 / 60);
+  c.setTurfMap(true);
+  h.step(1 / 60, { freezeInput: true });
+  const ack = (id) =>
+    h.worker.receive({
+      type: 'frame',
+      first: id,
+      id,
+      count: 1,
+      cells: new Uint32Array(),
+      atlas: new Float64Array(),
+    });
+  ack(1);
+  h.step(1 / 60);
+  ack(2);
+  ack(3);
+  assert.deepEqual(h.mapSync, [false, false, true]);
+  assert.deepEqual(
+    h.worker.messages.map((d) => d.frames[0].mapCommands),
+    [undefined, undefined, [{ open: true, owner: 'touch' }]]
+  );
+  h.dispose();
+  assert.equal(c.setTurfMap, original);
+});
+
+test('変更セルの記録順だけが違う場合は一致し、同じ総数でも所有者が異なれば失敗する', () => {
+  const G = {
+    time: 1,
+    actors: [],
+    projectiles: { list: [] },
+    match: { events: [] },
+    paint: { counts: [1, 1], grid: [0, 1, 2], _workerDirty: new Set([2, 1]) },
+  };
+  const a = proof(G);
+  G.paint._workerDirty = new Set([1, 2]);
+  assert.equal(compareProof(a, proof(G), {}), null);
+  G.paint.grid = [0, 2, 1];
+  assert.match(compareProof(a, proof(G), {}).path, /^cells/);
 });

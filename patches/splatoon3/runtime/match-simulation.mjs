@@ -10,29 +10,20 @@ import { Input } from '../../../src/core/input.js';
 import * as THREE from 'three';
 import { FixedClock, runSimulation } from './clock.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
-import { fields, installInput, proof, replay } from './match-bridge.mjs';
+import { applyMap, trackShots, dirtyCells, fields, installInput, proof, replay } from './match-bridge.mjs';
 
 const quads = [],
   events = [];
 // The round can end partway through an input batch. Snapshot the legal
 // changes before finish effects can overwrite cells in that same batch.
-let deadline;
-function dirtyCells(paint, old) {
-  const dirty = paint._workerDirty;
-  const cells = buffer(Uint32Array, old, dirty.size * 2);
-  let j = 0;
-  for (const index of dirty) {
-    cells[j++] = index;
-    cells[j++] = paint.grid[index];
-  }
-  return cells;
-}
+let deadline, verify, shotId;
 // Direct FX calls outside the game bus use pooled scratch vectors. Capture
 // their values now, before the next projectile reuses them.
 function fxCommands() {
   const fx = {};
   for (const method of ['burst', 'ring', 'rain', 'explosion', 'muzzle', 'wake', 'spawnFlash', 'splatted']) {
     fx[method] = (...args) => {
+      if (verify) return;
       const values = args.map((v) =>
         v?.isVector3
           ? { xyz: v.toArray() }
@@ -56,10 +47,11 @@ class SimulationPaint extends PaintSystem {
   }
   _pushQuad(face, ...args) {
     this.quads++;
-    quads.push(face.id, ...args);
+    if (!verify) quads.push(face.id, ...args);
   }
   _drawQuads() {
-    if (this.quads || this.dryMesh.visible) quads.push(-1, this.dryMesh.visible ? this._dryU.uDry.value : 0);
+    if (!verify && (this.quads || this.dryMesh.visible))
+      quads.push(-1, this.dryMesh.visible ? this._dryU.uDry.value : 0);
     this.quads = 0;
   }
 }
@@ -79,7 +71,8 @@ function camera(c, first) {
   applyCamera(G.camera, c);
   G.camera.userData.s3ReferenceVerticalFov = c.referenceFov;
   applyCamera(r.gameCam, c.optical);
-  if (first || r.mode === 'turfIntro') {
+  // Subsequent snapshots may still show an older intro aim.
+  if (first) {
     r.yaw = c.yaw;
     r.pitch = c.pitch;
   }
@@ -96,6 +89,7 @@ function camera(c, first) {
 }
 
 async function init(d) {
+  verify = d.verify;
   const input = Object.create(Input.prototype);
   Object.assign(input, {
     keys: new Set(),
@@ -106,7 +100,9 @@ async function init(d) {
     _padTakeoverAxes: new Set(),
     mouse: {},
     _dev: 'kbm',
-    rumble() {},
+    rumble(...args) {
+      if (!verify) events.push(['rumble', args]);
+    },
   });
   const cam = new THREE.PerspectiveCamera(),
     rig = new CameraRig(cam);
@@ -146,56 +142,68 @@ async function init(d) {
   if (G.paint.grid.length !== d.grid || G.paint.turfTotal !== d.turfTotal)
     throw Error('Paint grid layout mismatch');
   G.projectiles = new Projectiles(G.scene);
+  if (!verify) shotId = trackShots(G.projectiles);
   G.fx = fxCommands();
+  // Direct one-shots have no bus event. Weapon fire/impact still uses
+  // the normal audio listeners on the presentation side.
+  G.audio = {
+    play(name, options) {
+      if (!verify) events.push(['sound', name, fields(options)]);
+    },
+    loop() {},
+    weaponBank: () => ({ realOnly: true }),
+  };
   G.projectiles._draw = () => {}; // instanced draw buffers live on the main thread
   const m = (game.match = G.match = new Match({ ...d.opts, CharacterClass: Character, input, rig }));
   replay(d.random, () => m.setup());
   if (m.actors.length !== d.weapons.length || m.actors.some((a, i) => a.weaponId !== d.weapons[i]))
     throw Error('Roster mismatch');
   await Promise.all(m.actors.map((a) => a.character._sourceMotionLoader));
-  for (const name of [
-    'match:count',
-    'match:oneminute',
-    'splatted',
-    'respawn',
-    'squidspawn:launch',
-    'squidspawn:land',
-    'weapon:fire',
-    'weapon:impact',
-    'weapon:dodge',
-    'bomb:throw',
-    'bomb:explode',
-    'recoil',
-    'storm:start',
-    'special:ready',
-    'special:slam',
-    'superjump',
-    'superjump:land',
-    'actor:climb',
-    'actor:jump',
-    'actor:land',
-    'hit',
-    'damage',
-    'shake',
-    'actor:form',
-    'actor:dive',
-    'actor:emerge',
-    'actor:enemyInk',
-    'turf',
-    'lowink',
-    'special:use',
-  ]) {
-    on(name, (payload) => {
-      const refs = {};
-      for (const key of ['actor', 'attacker', 'victim', 'source', 'target']) {
-        const index = m.actors.indexOf(payload?.[key]);
-        if (index >= 0) refs[key] = index;
-      }
-      events.push([name, { body: fields(payload), refs }]);
-    });
-  }
+  if (!verify)
+    for (const name of [
+      'match:count',
+      'match:oneminute',
+      'splatted',
+      'respawn',
+      'squidspawn:launch',
+      'squidspawn:land',
+      'weapon:fire',
+      'weapon:impact',
+      'weapon:dodge',
+      'bomb:throw',
+      'bomb:explode',
+      'recoil',
+      'storm:start',
+      'special:ready',
+      'special:slam',
+      'superjump',
+      'superjump:land',
+      'actor:climb',
+      'actor:jump',
+      'actor:land',
+      'hit',
+      'damage',
+      'shake',
+      'actor:form',
+      'actor:dive',
+      'actor:emerge',
+      'actor:enemyInk',
+      'turf',
+      'lowink',
+      'special:use',
+    ]) {
+      on(name, (payload) => {
+        const refs = {};
+        for (const key of ['actor', 'attacker', 'victim', 'source', 'target']) {
+          const index = m.actors.indexOf(payload?.[key]);
+          if (index >= 0) refs[key] = index;
+        }
+        events.push([name, { body: fields(payload), refs }]);
+      });
+    }
   m.actors.forEach(({ character: ch }, index) => {
     ch._dotSlot = d.slots[index];
+    if (verify) return;
     // A reply may cover several render intervals. Keep the actual pose
     // calls and their order relative to triggers, including deferred ticks.
     const update = ch.update;
@@ -232,20 +240,14 @@ async function init(d) {
     // HUD.banner('go') draws angle, distance and scale for ten droplets
     // synchronously during this gameplay tick. Preserve that stream position.
     const drops = state === 'playing' ? Array.from({ length: 30 }, () => Math.random()) : null;
-    if (state === 'finish')
+    if (!verify && state === 'finish')
       deadline = { cells: dirtyCells(G.paint), coverage: m.s3FinishCoverage, version: G.paint.version };
-    events.push(['state', state, drops]);
+    if (!verify) events.push(['state', state, drops]);
     if (state === 'playing') rig.follow(m.local, true);
   });
   self.postMessage({ type: 'ready' });
 }
 
-const shots = new WeakMap();
-let serial = 0;
-function shotId(p) {
-  if (!shots.has(p)) shots.set(p, ++serial);
-  return shots.get(p);
-}
 function step(d) {
   const { game, match: m, input } = G;
   if (d.id === 1) {
@@ -263,7 +265,10 @@ function step(d) {
     Object.assign(m.controller, { menuBlocked: d.menuBlocked, orientationBlocked: d.orientationBlocked });
   if (d.input) {
     installInput(input, d.input);
+    if (input.mobile && m.controller) input.mobile.onMapChange = (open) => m.controller.setTurfMap(open);
+    if (d.mapCommands) applyMap(m, d.mapCommands);
     if (
+      verify &&
       input.mobile &&
       m.controller &&
       input.mobile.mapOpen !== m.controller.mapHeld &&
@@ -317,11 +322,16 @@ function frame(frames, buffers = []) {
       yaw: G.rig.yaw,
       pitch: G.rig.pitch,
       mapHeld: m.controller?.mapHeld,
+      mapOwner: G.input.mobile?._mapOwner,
+      navigationEnabled: m.controller?.navigationEnabled,
+      respawnNavigation: m.controller?._respawnNavigationActive,
+      padJumpIndex: m.controller?.padJumpIndex,
       paintTime: paint.clock,
       version: paint.version,
       counts: paint.counts,
       actors: m.actors.map((a) => ({
         body: fields(a),
+        jump: a.superJumpState && fields(a.superJumpState),
         anim: fields(a.anim),
         stats: fields(a.stats),
         intent: fields(a.intent),
@@ -339,6 +349,7 @@ function frame(frames, buffers = []) {
         body: fields(b),
         owner: m.actors.indexOf(b.owner),
         model: b.s3Model?.id || 'bomb',
+        meshScale: b.mesh?.scale.toArray(),
         rotation: b.mesh?.quaternion.toArray(),
         modelRotation: b.s3Model?.root.quaternion.toArray(),
         offset: b.s3Model?.root.position.toArray(),
@@ -353,7 +364,8 @@ function frame(frames, buffers = []) {
     Object.assign(paint.inkDirty, { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity, full: false });
   deadline = null;
   paint._workerDirty.clear();
-  quads.length = events.length = 0;
+  quads.length = 0;
+  events.length = 0;
 }
 
 export function listen() {
