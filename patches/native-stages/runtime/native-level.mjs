@@ -289,9 +289,11 @@ export class NativeLevel extends Level {
   }
   if(!this.triangleWorld?.nodes||this.triangleWorld.nodes.length<8)return false;
   const yMin=this.triangleWorld.nodes[1]-1;
-  if(yMax<yMin)return false;
+  const floorY=Number.isFinite(minimumY)?Math.max(yMin,minimumY-1e-3):yMin;
+  if(yMax<floorY)return false;
+  const far=Number.isFinite(minimumY)?yMax-floorY+0.002:yMax-yMin+1;
   this._supportOptions.minHitY=minimumY;
-  return !!this.triangleWorld.ray(this._probe.set(x,yMax+.001,z),DOWN,yMax-yMin+1,this._supportOptions);
+  return !!this.triangleWorld.ray(this._probe.set(x,yMax+.001,z),DOWN,far,this._supportOptions);
  }
  // These indices are pure derived data. Any later gameplay query rebuilds
  // the identical cache lazily; release only after all stage setup consumers.

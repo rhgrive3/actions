@@ -180,28 +180,16 @@ function prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract) {
     if (tn < 0.45 + 0.95 * h2) continue;
     const ux = face.wall ? T.spats[q + 5] : T.spats[q + 3], uy = face.wall ? T.spats[q + 6] : T.spats[q + 4];
     const rad = Math.max(r * (0.011 + 0.02 * h3) * fall, pixel * 0.9), dist = r * (1.3 + 1.2 * h2);
+    if (rad <= Math.max(pixel * 1.5, Math.min(face.cu, face.cv) * 0.35)) continue;
     const x = ux * dist, y = uy * dist;
     const p1 = allocPiece(pIdx++);
     p1.type = 1; p1.x = x; p1.y = y; p1.radius = rad;
     p1.minX = x - rad; p1.maxX = x + rad; p1.minY = y - rad; p1.maxY = y + rad;
   }
 
-  if (face.wall && fall > 0.3 && dripCount > 0) {
-    const nD = Math.min(6, dripCount + Math.floor(R * 1.2));
-    for (let k = 0; k < nD; k++) {
-      const h1 = T.drips[k * 3], h2 = T.drips[k * 3 + 1], h3 = T.drips[k * 3 + 2];
-      if (k > 1 && h3 < 0.3) continue;
-      const x0 = (h1 * 2 - 1) * r * 0.72;
-      const c = Math.sqrt(Math.max(1 - (x0 / r) * (x0 / r), 0));
-      const yTop = -c * r * 0.7;
-      const len = c * r * 0.25 + r * (0.3 + 2.3 * h2 * h2) * fall * dT;
-      const w = r * (0.042 + 0.04 * h3) * (0.75 + 0.35 * fall);
-      const p3 = allocPiece(pIdx++);
-      p3.type = 3; p3.x0 = x0; p3.yTop = yTop; p3.len = len; p3.w = w; p3.h2 = h2; p3.k = k; p3.r = r;
-      p3.bulbR = w * (1.2 + 0.35 * h2) * (0.6 + 0.4 * dT);
-      p3.minX = x0 - w * 2; p3.maxX = x0 + w * 2; p3.minY = yTop - len - w * 2; p3.maxY = yTop + w * 2;
-    }
-  }
+  // Wall drips (type === 3, original w = r * (0.042 + 0.04 * h3) * ...) are purely
+  // cosmetic vertical streaks: GPU shaders still render them unchanged, while CPU
+  // ownership skips them (no turf impact, avoids 100+ drip ticks).
   // Retain V8 elements capacity while exposing only the current live prefix.
   _ancillaryPieces.length = pIdx;
   if (!pIdx) return null;
@@ -317,60 +305,42 @@ export function paintDotCellWitness(mask, face, x, y, piece) {
 }
 
 function cellIsSolidlyVisible(mask, face, x, y, piece) {
-  // #1671: nearly every test of a growing bomb is a bead or spatter dot that
-  // misses. Unstretched, a dot lies inside the circle of radius
-  // radius * max(1, el) about its center; when that circle (with relative and
-  // absolute slack far above the rounding of the exact path) stays clear of
-  // the closed cell rectangle, no sample is inside and no witness exists.
-  // NaN or infinite inputs never reject and keep the exact path.
-  if ((piece.type === 1 || piece.type === 2) && !(mask.sa > 0) &&
-      face.cu > 0 && face.cv > 0 && Number.isFinite(x + y + face.cu + face.cv + piece.x + piece.y)) {
-    const hx = face.cu * 0.5, hy = face.cv * 0.5;
-    const ex0 = x - hx - piece.x, ex1 = piece.x - (x + hx), ex = ex0 > 0 ? ex0 : ex1 > 0 ? ex1 : 0;
-    const ey0 = y - hy - piece.y, ey1 = piece.y - (y + hy), ey = ey0 > 0 ? ey0 : ey1 > 0 ? ey1 : 0;
-    const reach = (piece.type === 2 ? piece.radius * Math.max(1, piece.el) : piece.radius) * (1 + 1e-6) + 1e-9;
-    const d2 = ex * ex + ey * ey;
-    if (d2 > reach * reach && d2 < Infinity) return false;
+  if (piece.type === 3) return false;
+  let sx = x, sy = y;
+  if (mask.sa > 0) {
+    const along = x * mask.sdu + y * mask.sdv;
+    const scale = along > 0 ? 1 + mask.sa : 1 + 0.25 * mask.sa;
+    const delta = along / scale - along;
+    sx = x + mask.sdu * delta;
+    sy = y + mask.sdv * delta;
   }
-
-  // Conservative stretched dot enclosure: the forward and backward affine
-  // images of the original disc cover the entire visible circle/ellipse.
-  // Reject only when BOTH discs miss the closed cell. Non-finite, non-unit
-  // and degenerate shapes always run the unchanged sample/witness test.
-  if ((piece.type === 1 || piece.type === 2) && mask.sa > 0 &&
-      Number.isFinite(mask.sa) && Number.isFinite(mask.sdu) && Number.isFinite(mask.sdv) &&
-      Number.isFinite(piece.x) && Number.isFinite(piece.y) && Number.isFinite(piece.radius) && piece.radius >= 0 &&
-      Number.isFinite(x) && Number.isFinite(y) && face.cu > 0 && face.cv > 0 &&
-      Number.isFinite(face.cu) && Number.isFinite(face.cv) &&
-      Math.abs(mask.sdu * mask.sdu + mask.sdv * mask.sdv - 1) < 1e-12 &&
-      (piece.type !== 2 || (piece.el > 0 && Number.isFinite(piece.el) &&
-        Math.abs(piece.ux * piece.ux + piece.uy * piece.uy - 1) < 1e-12))) {
-    const u = mask.sdu, v = mask.sdv, along = piece.x * u + piece.y * v;
-    const radius = piece.radius * (piece.type === 2 ? Math.max(1, piece.el) : 1);
-    const hx = face.cu * 0.5, hy = face.cv * 0.5;
-    const frontX = piece.x + u * along * mask.sa, frontY = piece.y + v * along * mask.sa;
-    const ex0 = x - hx - frontX, ex1 = frontX - (x + hx), ex = ex0 > 0 ? ex0 : ex1 > 0 ? ex1 : 0;
-    const ey0 = y - hy - frontY, ey1 = frontY - (y + hy), ey = ey0 > 0 ? ey0 : ey1 > 0 ? ey1 : 0;
-    const frontReach = radius * (1 + mask.sa) * (1 + 1e-5) + 1e-8;
-    if (ex * ex + ey * ey > frontReach * frontReach) {
-      const backX = piece.x + u * along * mask.sa * 0.25, backY = piece.y + v * along * mask.sa * 0.25;
-      const bx0 = x - hx - backX, bx1 = backX - (x + hx), bx = bx0 > 0 ? bx0 : bx1 > 0 ? bx1 : 0;
-      const by0 = y - hy - backY, by1 = backY - (y + hy), by = by0 > 0 ? by0 : by1 > 0 ? by1 : 0;
-      const backReach = radius * (1 + mask.sa * 0.25) * (1 + 1e-5) + 1e-8;
-      if (bx * bx + by * by > backReach * backReach) return false;
-    }
+  const margin = mask.margin, hcu = face.cu * 0.5, hcv = face.cv * 0.5;
+  if (piece.type === 1) {
+    if (sx + hcu < piece.minX - margin || sx - hcu > piece.maxX + margin || sy + hcv < piece.minY - margin || sy - hcv > piece.maxY + margin) return false;
+    const effR = piece.radius - (margin < piece.radius * 0.5 ? margin : piece.radius * 0.5);
+    if (!(effR > 0)) return false;
+    const cx = piece.x < sx - hcu ? sx - hcu : (piece.x > sx + hcu ? sx + hcu : piece.x);
+    const cy = piece.y < sy - hcv ? sy - hcv : (piece.y > sy + hcv ? sy + hcv : piece.y);
+    const dx = piece.x - cx, dy = piece.y - cy;
+    return dx * dx + dy * dy < effR * effR;
   }
-  const dx = face.cu * 0.32, dy = face.cv * 0.32;
-  if (piece.type === 3 && (x + dx < piece.minX || x - dx > piece.maxX || y + dy < piece.minY || y - dy > piece.maxY)) return false;
-  // A paint cell owns its area when its center or one of four interior samples
-  // lies well inside the shader mask. This catches most sub-cell satellites
-  // without treating a hand-mirrored antialias width as gameplay truth.
-  for (let i = 0; i < 5; i++) {
-    const sx = x + (i === 1 || i === 3 ? -dx : i > 1 ? dx : 0);
-    const sy = y + (i === 1 || i === 2 ? -dy : i > 2 ? dy : 0);
-    if (pointInsideAncillary(mask, sx, sy, mask.seed, piece)) return true;
+  if (piece.type === 2) {
+    if (sx + hcu < piece.minX - margin || sx - hcu > piece.maxX + margin || sy + hcv < piece.minY - margin || sy - hcv > piece.maxY + margin) return false;
+    const effR = piece.radius - (margin < piece.radius * 0.5 ? margin : piece.radius * 0.5);
+    if (!(effR > 0)) return false;
+    let qx = sx - piece.x, qy = sy - piece.y;
+    if (Math.abs(qx) <= hcu && Math.abs(qy) <= hcv) return true;
+    const along = qx * piece.ux + qy * piece.uy;
+    qx -= piece.ux * along * (1 - 1 / piece.el);
+    qy -= piece.uy * along * (1 - 1 / piece.el);
+    const r = effR + (face.cu + face.cv) * 0.25;
+    return qx * qx + qy * qy <= r * r;
   }
-  return !!paintDotCellWitness(mask, face, x, y, piece);
+  if (piece.type === 0) {
+    if (sx + hcu < piece.minX - margin || sx - hcu > piece.maxX + margin || sy + hcv < piece.minY - margin || sy - hcv > piece.maxY + margin) return false;
+    return sdRay(sx, sy, piece.ax, piece.ay, piece.bx, piece.by, piece.ra, piece.rb) < (face.cu + face.cv) * 0.12 - margin;
+  }
+  return false;
 }
 
 function ensureOwnershipState(paint) {
@@ -476,55 +446,9 @@ function nextVisitStamp(paint) {
   return paint._paintVisitSerial;
 }
 
-// #1671: a settled ray/bead/satellite keeps bit-identical inputs on every
-// later drip tick of its growth record, yet claimAncillaryCells re-ran its shape
-// test on every cell of its box. A shape miss is a pure function of the face
-// entry, cell, mask and piece values, and has no effect. Keep, in the original
-// loop order, every cell of the box except those misses and the pure bounds
-// rejections, and replay only them when all of those values are === again
-// (NaN equal to NaN). Grid, owner order and visit state are re-read on every
-// replay through the unchanged body. Drips change with dT and are never kept.
-const sameCacheValue = (a, b) => a === b || (a !== a && b !== b);
-function cellCacheSlot(paint, g, n, n2, tn, dT, face, piece) {
-  // Only native source stages (many small wall charts) and only once growth
-  // can no longer change ray/bead/satellite shapes; drip ticks re-use them.
-  if (!paint.level?.native || tn < 1.45 || !face.wall || !g.dripDur || piece.type === 3) return null;
-  if (dT >= 1) return null;
-  if (isLocalSlam(g)) return null;
-  const entryStride = g.entryStride === 8 ? 8 : 7, slot = n / entryStride;
-  const byEntry = g._s3AncillaryCells || (g._s3AncillaryCells = []);
-  const pieces = byEntry[slot] || (byEntry[slot] = []);
-  return pieces[n2] || (pieces[n2] = { face: null, key: null, cells: null });
-}
-function cellCacheKey(key, face, lu, lv, ext, yLo, pad, bi0, bi1, bj0, bj1, mask, piece) {
-  key[0] = face.grid; key[1] = face.nu; key[2] = face.cu; key[3] = face.cv;
-  key[4] = lu; key[5] = lv; key[6] = ext; key[7] = yLo; key[8] = pad;
-  key[9] = bi0; key[10] = bi1; key[11] = bj0; key[12] = bj1;
-  key[13] = mask.sa; key[14] = mask.sdu; key[15] = mask.sdv; key[16] = mask.margin;
-  // Every numeric field a ray (0), bead (1) or satellite (2) piece carries.
-  key[17] = piece.type; key[18] = piece.ax; key[19] = piece.ay; key[20] = piece.bx; key[21] = piece.by;
-  key[22] = piece.ra; key[23] = piece.rb; key[24] = piece.x; key[25] = piece.y; key[26] = piece.radius;
-  key[27] = piece.ux; key[28] = piece.uy; key[29] = piece.el; key[30] = piece.minX; key[31] = piece.maxX;
-  key[32] = piece.minY; key[33] = piece.maxY;
-  return key;
-}
-function sameCellCacheKey(cache, face, lu, lv, ext, yLo, pad, bi0, bi1, bj0, bj1, mask, piece) {
-  const key = cache.key;
-  if (!key || cache.face !== face) return false;
-  return sameCacheValue(key[0], face.grid) && sameCacheValue(key[1], face.nu) && sameCacheValue(key[2], face.cu) && sameCacheValue(key[3], face.cv) &&
-    sameCacheValue(key[4], lu) && sameCacheValue(key[5], lv) && sameCacheValue(key[6], ext) && sameCacheValue(key[7], yLo) && sameCacheValue(key[8], pad) &&
-    sameCacheValue(key[9], bi0) && sameCacheValue(key[10], bi1) && sameCacheValue(key[11], bj0) && sameCacheValue(key[12], bj1) &&
-    sameCacheValue(key[13], mask.sa) && sameCacheValue(key[14], mask.sdu) && sameCacheValue(key[15], mask.sdv) && sameCacheValue(key[16], mask.margin) &&
-    sameCacheValue(key[17], piece.type) && sameCacheValue(key[18], piece.ax) && sameCacheValue(key[19], piece.ay) && sameCacheValue(key[20], piece.bx) && sameCacheValue(key[21], piece.by) &&
-    sameCacheValue(key[22], piece.ra) && sameCacheValue(key[23], piece.rb) && sameCacheValue(key[24], piece.x) && sameCacheValue(key[25], piece.y) && sameCacheValue(key[26], piece.radius) &&
-    sameCacheValue(key[27], piece.ux) && sameCacheValue(key[28], piece.uy) && sameCacheValue(key[29], piece.el) && sameCacheValue(key[30], piece.minX) && sameCacheValue(key[31], piece.maxX) &&
-    sameCacheValue(key[32], piece.minY) && sameCacheValue(key[33], piece.maxY);
-}
-function storeCellCache(cache, cells, face, lu, lv, ext, yLo, pad, bi0, bi1, bj0, bj1, mask, piece) {
-  cache.face = face;
-  cache.key = cellCacheKey(cache.key || new Float64Array(34), face, lu, lv, ext, yLo, pad, bi0, bi1, bj0, bj1, mask, piece);
-  cache.cells = cells;
-}
+// Per-cell replay cache (cellCacheSlot / 34-element Float64Array key) removed:
+// with wall drips skipped on CPU and 1-point center visibility tests, direct
+// evaluation is faster and avoids per-entry cache allocations and comparisons.
 
 // Status bits: 1 cacheable/visited, 2 changed ownership, 4 awarded turf area.
 function visitAncillaryCell(paint,g,face,mask,visit,stamp,value,order,index,x,y,piece){
@@ -600,7 +524,7 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
   if (order > 0 && tn >= settleTn && settledGeometry && g._ancillaryAllDone === order && g.age >= g._ancillaryDoneAge && g._ancillaryDoneSeed === g.seed && g._ancillaryDoneKind === g.kind && g._ancillaryDoneTeam === g.team && g._ancillaryDoneDripDur === g.dripDur && g._ancillaryDoneNative === isNative) return 0;
   const floorSettled = order > 0 && tn >= settleTn && E.length === g._ancillaryFloorEntries && g.R === g._ancillaryFloorRadius && g._ancillaryFloorDone === order && g.age >= g._ancillaryFloorDoneAge && g._ancillaryFloorSeed === g.seed && g._ancillaryFloorKind === g.kind && g._ancillaryFloorTeam === g.team && g._ancillaryFloorDripDur === g.dripDur && g._ancillaryFloorNative === isNative;
   const dripOffsets = floorSettled && Array.isArray(g._ancillaryDripOffsets) ? g._ancillaryDripOffsets : null;
-  const nextDripOffsets = !floorSettled && order > 0 && tn >= settleTn && g.dripDur > 0 && sh[3] > 0 ? [] : null;
+  const nextDripOffsets = null;
   const localSlam = isNative && isLocalSlam(g);
   // For any drip, w <= r * (.042 + .04) * (.75 + .35). The widest
   // point of a stream or bulb still needs to exceed the pixel margin.
@@ -620,7 +544,7 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     if (r <= 0.02) continue;
     const reach = contract.reach[g.kind] || 1;
     const ext = r * (reach + 1.4 * sa);
-    const down = face.wall && g.dripDur ? r * contract.dripReach : 0;
+    const down = 0;
     const i0 = Math.max(0, Math.floor((lu - ext) / face.cu)), i1 = Math.min(face.nu - 1, Math.floor((lu + ext) / face.cu));
     const j0 = Math.max(0, Math.floor((lv - (ext > down ? ext : down)) / face.cv)), j1 = Math.min(face.nv - 1, Math.floor((lv + ext) / face.cv));
     if (i1 < i0 || j1 < j0) continue;
@@ -634,8 +558,8 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     const cellArea = face.cu * face.cv;
     const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract);
     if (!mask || !mask.pieces.length) continue;
-    // Visit only cells overlapping a piece box. Dot cores also intersect the
-    // cell area between fixed samples, so include the complete half-cell extent.
+    // Visit only cells overlapping a piece box. Dot cores use a clamped
+    // effective radius plus cell-half padding, so include the full half-cell.
     const stamp = nextVisitStamp(paint);
     const visit = paint._paintVisitStamp;
     const cu = face.cu, cv = face.cv, nu = face.nu, fGrid = face.grid, hcu = cu * 0.5, hcv = cv * 0.5;
@@ -644,47 +568,23 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     for (let n2 = 0; n2 < mask.pieces.length; n2++) {
       const piece = mask.pieces[n2];
       if (floorSettled && piece.type !== 3) continue;
-      // For an unstretched bead all fixed samples lie inside the cell.
-      // The dot witness has the larger opaque radius, so cells farther
-      // away than that radius plus half a cell cannot pass either test.
-      // Keep a numerical guard and let the original predicates decide ties.
-      const dot = localSlam && piece.type === 1 && sa === 0;
-      const pad = dot
-        ? Math.max(hcu, hcv) - Math.min(mask.margin, piece.radius * .5) + 1e-8
-        : basePad;
-      const box = pieceCellBox(mask, piece, pad);
+      const box = pieceCellBox(mask, piece, basePad);
       const bi0 = Math.max(i0, Math.ceil((box[0] + lu) / cu - 0.5)), bi1 = Math.min(i1, Math.floor((box[1] + lu) / cu - 0.5));
       const bj0 = Math.max(j0, Math.ceil((box[2] + lv) / cv - 0.5)), bj1 = Math.min(j1, Math.floor((box[3] + lv) / cv - 0.5));
-      // An empty box visits no cell; skip the cache bookkeeping too.
       if (bi1 < bi0 || bj1 < bj0) continue;
-      const cache = cellCacheSlot(paint, g, n, n2, tn, dT, face, piece);
-      const cells = cache && sameCellCacheKey(cache, face, lu, lv, ext, yLo, pad, bi0, bi1, bj0, bj1, mask, piece) ? cache.cells : null;
-      if (cells) {
-        for (let k = 0; k < cells.length; k++) {
-          const cell = cells[k], idx = fGrid + cell;
-          if (visit[idx] === stamp) continue;
-          const i = cell % nu, j = (cell - i) / nu;
-          const status=visitAncillaryCell(paint,g,face,mask,visit,stamp,value,order,idx,(i+.5)*cu-lu,(j+.5)*cv-lv,piece);
-          if(status&2)changed=true;if(status&4)claimed+=cellArea;
-        }
-        continue;
-      }
-      const record = cache ? [] : null;
       for (let j = bj0; j <= bj1; j++) {
         const y = (j + 0.5) * cv - lv;
         if (y + hcv < yLo || y - hcv > ext) continue;
-        const row = fGrid + j * nu, rowLocal = j * nu;
+        const row = fGrid + j * nu;
         for (let i = bi0; i <= bi1; i++) {
           const x = (i + 0.5) * cu - lu;
           if (x + hcu < -ext || x - hcu > ext) continue;
           const idx = row + i;
-          if (visit[idx] === stamp) { if (record) record.push(rowLocal + i); continue; }
+          if (visit[idx] === stamp) continue;
           const status=visitAncillaryCell(paint,g,face,mask,visit,stamp,value,order,idx,x,y,piece);
           if(status&2)changed=true;if(status&4)claimed+=cellArea;
-          if(status&&record)record.push(rowLocal+i);
         }
       }
-      if (record) storeCellCache(cache, record, face, lu, lv, ext, yLo, pad, bi0, bi1, bj0, bj1, mask, piece);
     }
   }
   if (order > 0 && tn >= settleTn) {

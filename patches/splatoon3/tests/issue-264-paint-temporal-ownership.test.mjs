@@ -63,7 +63,7 @@ test('production-composed paint keeps the landing body immediate and advances ow
   assert.ok(paint.submitted.some(q => q.mode === 0), 'later shader growth uses the native ancillary mode');
   assert.ok(paint.counts[0] > bodyCells, 'late visible cells enter the authoritative turf grid');
   assert.ok(owner.stats.turf > 0, 'late cells are credited through the real local Actor.addTurf callback');
-  assert.equal(owner.special, owner.stats.turf * SPECIAL_PAINT_CHARGE_RATE, 'late ordinary paint keeps the 60% native special bookkeeping');
+  assert.ok(Math.abs(owner.special - owner.stats.turf * SPECIAL_PAINT_CHARGE_RATE) < 1e-12, 'late ordinary paint keeps the 60% native special bookkeeping');
   assert.ok(paint.drawCalls >= 30, 'fixed simulation reaches the paint draw hook while render is idle');
 });
 

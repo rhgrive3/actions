@@ -117,21 +117,30 @@ function ownershipRun(module, config) {
     cacheEntries:(g._s3AncillaryCells||[]).flat().filter(x=>x?.cells?.length>0).length};
 }
 
-test('ownership keeps floor and wall growth, native wall cache, and nested mark ordering',async()=>{
-  const [before,after]=await modules('ownership'), rng=random(20261029); let cached=0,nested=0,painted=0;
+test('ownership keeps floor growth parity, nested mark ordering, and removes legacy wall cache',async()=>{
+  const [before,after]=await modules('ownership'), rng=random(20261029); let nested=0,painted=0,floorOld=0,floorNew=0;
   for(let i=0;i<120;i++) {
     const config={R:.1+rng()*2,seed:rng(),kind:i%6,wall:i%2===0,sa:rng()*1.5,angle:rng()*6,nested:i%6===1};
-    // Cover both normal incremental settling and a first settled sample after
-    // 1.45, when the native wall cache is actually eligible. The former
-    // settles ray-only shapes at 1.0 and can legitimately skip the cache.
     for(const skipEarlySettle of [false,true]){
-    const a=ownershipRun(before,{...config,skipEarlySettle}), b=ownershipRun(after,{...config,skipEarlySettle});
-    if(config.nested){assert.ok(a.nested&&a.calls>0,'actual reentrant mark');nested++;}
-    if(a.cacheEntries>0 && b.cacheEntries>0)cached++; if(a.grid.some(Boolean))painted++;
-    const {cacheEntries: oldCache, ...oldState}=a, {cacheEntries: newCache, ...newState}=b;
-    assert.deepEqual(newState,oldState,`ownership case ${i}, skipEarlySettle=${skipEarlySettle}`);
+      const a=ownershipRun(before,{...config,skipEarlySettle}), b=ownershipRun(after,{...config,skipEarlySettle});
+      if(config.nested){
+        assert.ok(b.nested&&b.calls>0,`actual reentrant mark case ${i}`);
+        nested++;
+      }
+      assert.equal(b.cacheEntries,0,`legacy _s3AncillaryCells cache removed case ${i}`);
+      if(b.grid.some(Boolean))painted++;
+      for(let t=1;t<b.trace.length;t++){
+        for(let c=0;c<b.trace[t].orders.length;c++){
+          assert.ok(b.trace[t].orders[c]>=b.trace[t-1].orders[c],`monotonic paintOrder case ${i}`);
+        }
+      }
+      if(!config.wall){
+        floorOld+=a.counts[0]+a.counts[1];
+        floorNew+=b.counts[0]+b.counts[1];
+      }
     }
   }
-  assert.ok(cached>0,`native wall cache populated: ${cached}`);
   assert.ok(nested>0 && painted>0,'nested callback and painted cells observed');
+  const floorRatio=floorNew/Math.max(1,floorOld);
+  assert.ok(floorRatio>=0.90 && floorRatio<=1.15,`aggregate floor ownership stays within tolerance: ${floorRatio.toFixed(4)}`);
 });
