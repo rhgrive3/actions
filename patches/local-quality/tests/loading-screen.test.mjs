@@ -41,7 +41,7 @@ test('loading stylesheet is appended once and only animates compositor propertie
   assert.ok(out.startsWith(raw));
   assert.throws(() => adaptLoadingScreen('styles/ui.css', out), /applied twice/);
   const added = out.slice(raw.length);
-  for (const [, body] of added.matchAll(/@keyframes iw-zl-[\w-]+ \{([^@]*?)\}\n/g)) {
+  for (const [, body] of added.matchAll(/@keyframes iw-(?:zl|stage)-[\w-]+ \{([^@]*?)\}\n/g)) {
     for (const [, prop] of body.matchAll(/([a-z-]+):/g)) assert.ok(['transform', 'opacity'].includes(prop), prop);
   }
   assert.match(added, /prefers-reduced-motion: reduce/);
@@ -100,4 +100,59 @@ test('native loading progress coalesces authored and serialized values and repai
   const guard='fill._iwMeterTransform !== transform || fill.style.transform !== fill._iwMeterActual';
   assert.equal(scr.split(guard).length,2,'unique actual progress write guard');
   assert.throws(()=>assertProgressCoalesced(scr.replace(guard,'true'),identity),/unchanged progress must not write again/);
+});
+
+test('stage screen follows the selected map, skips cached steps and detaches on close', () => {
+  const source = read('patches/native-stages/runtime/source-menu.mjs')
+    .replace(/^import [^;]+;/, '').replaceAll('export function', 'function');
+  const create = new Function('nativeStageBuild', 'document', 'globalThis', source + '\nreturn sourceLoadingStatus;');
+  const stage = { id: 'inkblot', name: '海女美術大学' };
+  const build = { mode: 'browser-direct', stages: [stage] };
+  const nodes = [];
+  function createElement() {
+    const node = {
+      attrs: {}, children: [], textContent: '',
+      setAttribute(key, value) { this.attrs[key] = value; },
+      append(...children) { this.children.push(...children); },
+      remove() { this.removed = true; },
+    };
+    nodes.push(node);
+    return node;
+  }
+  const doc = { body: createElement(), createElement };
+  const events = new EventTarget();
+  const progress = detail => events.dispatchEvent(new CustomEvent('inkwave:native-source-progress', { detail }));
+  const part = name => nodes.find(node => node.className === 'iw-stage-load__' + name);
+  create(build, undefined, events)(stage.name).close();
+  create(null, doc, events)(stage.name).close();
+  assert.equal(doc.body.children.length, 0);
+
+  const load = create(build, doc, events);
+  const status = load(stage.name);
+  const root = doc.body.children[0];
+  assert.equal(root.attrs.role, 'status');
+  assert.equal(root.attrs['aria-live'], 'polite');
+  assert.equal(part('word').textContent, stage.name);
+  progress({ id: 'other', phase: 'ready' });
+  assert.equal(part('count').textContent, '01');
+  progress({ id: stage.id, phase: 'download', bytes: 1572864 });
+  assert.equal(part('size').textContent, '1.5 MB');
+  progress({ id: stage.id, phase: 'download', bytes: 1572864, total: 3145728 });
+  assert.equal(part('size').textContent, '1.5 / 3.0 MB');
+  progress({ id: stage.id, phase: 'BVH' });
+  assert.equal(part('size').textContent, '');
+  assert.equal(part('label').textContent, '地形を準備しています');
+  progress({ id: stage.id, phase: 'ready' });
+  assert.equal(part('label').textContent, '画像を読み込んでいます');
+  status.update('navigation');
+  assert.equal(part('label').textContent, '対戦を準備しています');
+  assert.deepEqual(part('track').children.map(node => node.attrs['data-state']), ['done', 'done', 'done', 'active']);
+  status.close();
+  assert.ok(root.removed);
+  const cached = load(stage.name);
+  cached.update('textures');
+  assert.equal(nodes.findLast(node => node.className === 'iw-stage-load__count').textContent, '03');
+  progress({ id: stage.id, phase: 'download' });
+  assert.equal(part('count').textContent, '04', 'closed screen ignores later events');
+  cached.close();
 });
