@@ -17,6 +17,8 @@ const STATE = new WeakMap();
 const clamp = n => Math.max(0, Math.min(1, n));
 const smooth = n => { n = clamp(n); return n * n * (3 - 2 * n); };
 const KEY = '|iwLocalAimFade1';
+const LOCAL_HEAD_WARM_WAIT_MS = 15000;
+const BOUND = Symbol('bound');
 const UNIFORM = 'uIwLocalAimOpacity';
 const DISCARD = `
   if (uIwLocalAimOpacity < 1.0) {
@@ -335,13 +337,19 @@ export function installSelfOcclusion({ THREE, Character, CameraRig, PlayerContro
       : SELF_OCCLUSION_CALIBRATION.normalOmitOpacity);
   };
   const warm = C.warmAll, update = C.update, visible = C.setVisible, destroy = C.dispose;
-  C.warmAll = function (...args) {
+  C.warmAll = function selfOcclusionWarm(...args) {
+    // The local reference head is installed asynchronously after construction (headless it landed up to ~15 s
+    // after the warm began). When it lands after the warm, its parts and their faded clones compiled on first sight
+    // mid-match (0.5–0.85 s each). Do not hold the warm for it: when it lands, compile the kid again (plain and
+    // faded; programs already built are cache hits). Bounded so a slow or failed download never holds the load;
+    // the match loader also caps the whole warm.
+    const head = this.isLocal && !this._warmed ? this._localOctolingHeadReady : null;
     prepare(this, THREE);
     const res = warm.apply(this, args);
-    const warmFaded = (v) => {
+    const warmFaded = (v, again = false) => {
       if (v === false) return;
       const s = prepare(this, THREE);
-      if (!s || s.disposed || this.disposed || s.fadedWarmed || !this.root) return;
+      if (!s || s.disposed || this.disposed || (s.fadedWarmed && !again) || !this.root) return;
       const renderer = args[0] ?? G?.renderer, camera = args[1] ?? G?.camera, target = args[2] ?? G?.scene;
       if (!renderer || !camera || !target || typeof renderer.compileAsync !== 'function') return;
       s.fadedWarmed = true;
@@ -349,12 +357,35 @@ export function installSelfOcclusion({ THREE, Character, CameraRig, PlayerContro
       let rt0, warmRT = null, p;
       try {
         this.root.traverse?.((o) => { vis.push(o, o.visible); o.visible = true; });
-        s.forceFaded = true;
         rt0 = renderer.getRenderTarget?.();
         warmRT = G?.post?.composer?.readBuffer ||
           (THREE?.WebGLRenderTarget ? (_fadedWarmRT || (_fadedWarmRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }))) : null);
         if (warmRT) renderer.setRenderTarget?.(warmRT);
+        // A late head: its plain materials too (the native warm ran before it existed).
+        const plain = again ? renderer.compileAsync(this.root, camera, target) : null;
+        s.forceFaded = true;
         p = renderer.compileAsync(this.root, camera, target);
+        if (plain) p = Promise.all([plain, p]);
+        // While a tier change cross-fades, every tier mesh draws a ditherMaterial twin. Its faded clone is made
+        // only when the camera first overlaps mid-transition, and then compiled in the match (headless: 0.16–0.52 s
+        // each for the far tier). Make and compile those clones here too: one pass per fade side.
+        if (typeof this._ditherMat === 'function' && this.lodSets) {
+          const all = [p];
+          for (let side = 0; side < 2; side++) {
+            const back = [];
+            try {
+              for (let t = 0; t < 3; t++) for (const m of this.lodSets[t]?.list || []) {
+                if (!m?.userData?.iwMat) continue;
+                back.push(m, m.material);
+                m.material = this._ditherMat(m.userData.iwMat, side);
+              }
+              all.push(renderer.compileAsync(this.root, camera, target));
+            } finally {
+              for (let i = back.length - 2; i >= 0; i -= 2) back[i].material = back[i + 1];
+            }
+          }
+          p = Promise.all(all);
+        }
       } finally {
         for (let i = 0; i < vis.length; i += 2) vis[i].visible = vis[i + 1];
         if (warmRT) renderer.setRenderTarget?.(rt0);
@@ -362,11 +393,21 @@ export function installSelfOcclusion({ THREE, Character, CameraRig, PlayerContro
       }
       return p;
     };
+    const lateHead = (v) => {
+      if (v === false || !head || typeof head.then !== 'function') return;
+      let timer;
+      const bound = new Promise((r) => { timer = setTimeout(() => r(BOUND), LOCAL_HEAD_WARM_WAIT_MS); });
+      return Promise.race([head.then(() => null, () => BOUND), bound]).then((why) => {
+        clearTimeout(timer);
+        if (why !== BOUND && !this.disposed && !this._sourceMotionDisposed) return warmFaded(v, true);
+      });
+    };
     if (res && typeof res.then === 'function') {
-      return res.then(async (v) => { await warmFaded(v); return v; });
+      return res.then(async (v) => { await warmFaded(v); await lateHead(v); return v; });
     }
     warmFaded(res);
-    return res;
+    const late = lateHead(res);
+    return late ? late.then(() => res) : res;
   };
   Object.defineProperty(C.warmAll, Symbol.for('inkwave.characterWarmParent'), { value: warm });
   C.update = function (dt, input) { if (this.isLocal) prepare(this, THREE); return update.call(this, dt, input); };

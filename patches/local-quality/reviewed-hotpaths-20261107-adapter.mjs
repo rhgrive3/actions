@@ -389,13 +389,28 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
     if (jobs.length) Promise.all(jobs).then(() => { warmAllDone = true; }, () => { warmAllDone = true; });
     try {
       if (jobs.length) { let warmupTimer; try { await Promise.race([Promise.all(jobs), new Promise((r) => { warmupTimer = setTimeout(r, 8000); })]); } finally { clearTimeout(warmupTimer); } }
-    } finally {
-      shadowBatch.flush();
-      if (warmAllDone && !m.attract && this.match === m && (!flow || flow.current())) {
-        try { warmGtaoNormalVariants(this, m, flow, G); } catch (e) { console.warn('[inkwave] GTAO variant warm', e); }
-        try { warmProgramLinks(G.renderer, { isCurrent: () => this.match === m && (!flow || flow.current()) }); } catch (e) { console.warn('[inkwave] program link warm', e); }
-      }
-    }   // never hang a load`,
+    } finally { shadowBatch.flush(); }   // never hang a load
+    // A real match then waits up to 12 s more for an unfinished warm: headless the character warm alone took ~14 s,
+    // and programs it created after the 8 s cut were never linked here, so they compiled mid-match.
+    if (!warmAllDone && !m.attract && this.match === m && (!flow || flow.current())) {
+      let lateTimer;
+      try { await Promise.race([Promise.all(jobs), new Promise((r) => { lateTimer = setTimeout(r, 12000); })]); } finally { clearTimeout(lateTimer); }
+    }
+    if (warmAllDone && !m.attract && this.match === m && (!flow || flow.current())) {
+      try { warmGtaoNormalVariants(this, m, flow, G); } catch (e) { console.warn('[inkwave] GTAO variant warm', e); }
+    }
+    // Without parallel shader compile, compileAsync resolves before the driver has finished; the first draw's
+    // getUniforms() then waits (0.4–0.8 s per program measured headless), and a wait inside the match feeds the
+    // catch-up loop. Finish every link here, inside the loading fade, yielding between programs; capped at 12 s.
+    if (!m.attract && this.match === m && (!flow || flow.current())) {
+      try {
+        await warmProgramLinks(G.renderer, {
+          isCurrent: () => this.match === m && (!flow || flow.current()),
+          budgetMs: 12000, sliceMs: 12,
+          wait: () => new Promise((r) => setTimeout(r, 0)),
+        });
+      } catch (e) { console.warn('[inkwave] program link warm', e); }
+    }`,
       'main _warmCharacters first-use shader compile, GTAO normal variants, and program link prewarm');
   }
   // The Wave 345 ink owner already guards the tint arithmetic. Do not guard

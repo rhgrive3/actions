@@ -1036,3 +1036,61 @@ test('visible match prewarms against the exact lazy scene target, without drawin
   await abandoned;
   assert.deepEqual(seen,['droplet','puff','puffBack'],'do not reflect after hiding the document');
 });
+
+// ---------------------------------------------------------------------------
+// warmProgramLinks waiting mode (opts.wait): finish every link inside the load
+// ---------------------------------------------------------------------------
+
+test('warmProgramLinks (wait): links every program, yields after each slice, and picks up programs added meanwhile', async () => {
+  let t = 0;
+  const calls = [];
+  const programs = [];
+  const mk = (name, cost) => ({ isReady: () => true, getUniforms: () => { calls.push(name); t += cost; } });
+  programs.push(mk('a', 10), mk('b', 10), mk('c', 1));
+  let waits = 0;
+  const renderer = { info: { programs }, getContext: () => ({ isContextLost: () => false }) };
+  const result = await warmProgramLinks(renderer, {
+    now: () => t, sliceMs: 12, budgetMs: 1000,
+    wait: async () => { waits++; if (waits === 1) programs.push(mk('late', 1)); },
+  });
+  assert.deepEqual(result, { warmed: 4, skipped: 0, stoppedReason: 'done' });
+  assert.deepEqual(calls.sort(), ['a', 'b', 'c', 'late']);
+  assert.ok(waits >= 1, 'yields to the page between slow programs');
+});
+
+test('warmProgramLinks (wait): waits for programs still compiling (parallel compile) instead of stalling on them', async () => {
+  let t = 0, readyAfter = 3, waits = 0;
+  const calls = [];
+  const programs = [
+    { isReady: () => waits >= readyAfter, getUniforms: () => calls.push('slow') },
+    { isReady: () => true, getUniforms: () => calls.push('fast') },
+  ];
+  const renderer = { info: { programs }, getContext: () => ({ isContextLost: () => false }) };
+  const result = await warmProgramLinks(renderer, { now: () => t, wait: async () => { waits++; t += 16; } });
+  assert.deepEqual(result, { warmed: 2, skipped: 0, stoppedReason: 'done' });
+  assert.deepEqual(calls, ['fast', 'slow'], 'never calls getUniforms on an unfinished program');
+});
+
+test('warmProgramLinks (wait): stops at the budget, on a stale match, and on context loss', async () => {
+  const never = { isReady: () => false, getUniforms: () => assert.fail('must not link an unfinished program') };
+  {
+    let t = 0;
+    const renderer = { info: { programs: [never] }, getContext: () => ({ isContextLost: () => false }) };
+    const r = await warmProgramLinks(renderer, { now: () => t, budgetMs: 100, wait: async () => { t += 30; } });
+    assert.equal(r.stoppedReason, 'budget');
+    assert.equal(r.warmed, 0);
+  }
+  {
+    let current = true;
+    const renderer = { info: { programs: [never] }, getContext: () => ({ isContextLost: () => false }) };
+    const r = await warmProgramLinks(renderer, { isCurrent: () => current, wait: async () => { current = false; } });
+    assert.equal(r.stoppedReason, 'stale');
+  }
+  {
+    let lost = false;
+    const renderer = { info: { programs: [never] }, getContext: () => ({ isContextLost: () => lost }) };
+    const r = await warmProgramLinks(renderer, { wait: async () => { lost = true; } });
+    assert.equal(r.stoppedReason, 'context-lost');
+  }
+  assert.deepEqual(await warmProgramLinks({}, { wait: async () => {} }), { warmed: 0, skipped: 0, stoppedReason: 'unavailable' });
+});
