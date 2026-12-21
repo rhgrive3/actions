@@ -143,6 +143,13 @@ function* classifyTurfCells(level){
  return excluded;
 }
 
+function yieldLevelBuild(){
+ return new Promise(resolve=>{
+  if(typeof setTimeout==='function')setTimeout(resolve,0);
+  else requestAnimationFrame(resolve);
+ });
+}
+
 /** Compatibility with the original Level's face/grid and dynamic box contracts.
  * Static collision remains exact triangles; chart rectangles are NEVER colliders. */
 export class NativeLevel extends Level {
@@ -153,7 +160,7 @@ export class NativeLevel extends Level {
   this._nativeOptimization=optimization;
   if(!deferBuild)for(const _ of this._initialize(data)){}
  }
- static async create(data,{signal,current=()=>true,optimization=false,budgetMilliseconds=4,yieldTask=()=>new Promise(resolve=>setTimeout(resolve,0))}={}) {
+ static async create(data,{signal,current=()=>true,optimization=false,budgetMilliseconds=4,yieldTask=yieldLevelBuild}={}) {
   const check=()=>{if(signal?.aborted||!current())throw Object.assign(new Error('Aborted'),{name:'AbortError'});};
   check();const level=new this(data,{deferBuild:true,optimization}),steps=level._initialize(data);
   let deadline=performance.now()+budgetMilliseconds;
