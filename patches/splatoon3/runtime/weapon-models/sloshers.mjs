@@ -4,7 +4,7 @@
 // lying on the silhouette's top edge above the opening (kept level by animateWeapon), and the native pitcher
 // handle, its thumb lever and the native right-hand grip are kept at the origin. Scale is an estimate (see the
 // reference doc). Everything is procedural geometry.
-import { THREE, Pieces, M, V, box, sphere, slab, part, rebuild, pipe, pipeR, cyl, ring, zlathe, ylathe, rotateAbout, sweep } from './kit.mjs';
+import { THREE, Pieces, M, V, box, sphere, slab, topSlab, part, rebuild, pipe, pipeR, cyl, ring, zlathe, ylathe, rotateAbout, sweep } from './kit.mjs';
 
 // Reference pixel -> weapon space for a side render: (gx, gy) = origin in the image, s = metres/pixel.
 // Returns [z, y], the layout slab() takes directly (muzzle toward +Z, up = +Y).
@@ -237,130 +237,153 @@ function explosher(d) {
   return def;
 }
 
-// Front-facing rounded rectangle loft. Its lip tilts upwards without rotating
-// the held weapon: +Z stays forward for the native grips and firing sockets.
-function wringerChute(sections,slope) {
-  const pos=[],tri=[],n=28;
-  for(const [w,h,y,z] of sections)for(let j=0;j<n;j++){
-    const a=j/n*Math.PI*2,c=Math.cos(a),s=Math.sin(a);
-    const v=h*Math.sign(s)*Math.pow(Math.abs(s),.55);
-    pos.push(w*Math.sign(c)*Math.pow(Math.abs(c),.55),y+v,z+slope*v);
+// Front elevation: a single injection-moulded hood above an open platen.
+// Sections run rear→lip→inside. The crest is bowed across X; its thin side
+// returns and thicker brow are not a concentric elliptical pipe.
+function wringerHood() {
+  const right=[[0,-1],[.76,-1],[.84,-.97],[.90,-.84],[.98,.27],[1,.51],
+    [.98,.62],[.91,.70],[.74,.84],[.50,.94],[.26,.988],[0,1]];
+  const curve=right.concat(right.slice(1,-1).reverse().map(([x,y])=>[-x,y]));
+  // Half width, lower/upper elevation, lip depth at mid-height, rake.
+  const rings=[
+    [.042,.000,.048,.036,-.18],[.061,.003,.066,.065,-.21],
+    [.070,.003,.065,.127,-.28],[.071,.009,.071,.188,-.39],
+    [.074,.014,.079,.219,-.57],[.078,.017,.100,.237,-.68],
+    [.082,.019,.111,.261,-.71],[.084,.021,.113,.275,-.72],
+    [.084,.021,.114,.279,-.72],[.081,.022,.112,.281,-.72],
+    [.071,.030,.092,.282,-.72],[.068,.032,.090,.280,-.72],
+    [.064,.027,.080,.245,-.54],[.056,.021,.060,.170,-.34],
+    [.044,.021,.048,.101,-.20],[.035,.023,.044,.081,-.18],
+  ];
+  const pos=[],idx=[],n=curve.length;
+  for(const [w,lo,hi,z,rake] of rings)for(const [u,v] of curve){
+    const half=(hi-lo)/2;pos.push(w*u,lo+half*(1+v),z+rake*half*v);
   }
-  for(let k=0;k<sections.length-1;k++)for(let j=0;j<n;j++){
-    const a=k*n+j,b=k*n+(j+1)%n;tri.push(a,b,a+n,b,b+n,a+n);
+  for(let k=0;k<rings.length-1;k++)for(let j=0;j<n;j++){
+    const a=k*n+j,b=k*n+(j+1)%n;idx.push(a,b,a+n,b,b+n,a+n);
   }
-  // Back and inner floor are closed separately; the mouth stays visibly open.
-  for(const k of [0,sections.length-1]){
-    const [,,y,z]=sections[k],c=pos.length/3;pos.push(0,y,z);
-    for(let j=0;j<n;j++){
-      const a=k*n+j,b=k*n+(j+1)%n;
-      if(k===0)tri.push(b,a,c);else tri.push(a,b,c);
-    }
+  for(const k of [0,rings.length-1]){
+    const [ ,lo,hi,z]=rings[k],c=pos.length/3;pos.push(0,(lo+hi)/2,z);
+    for(let j=0;j<n;j++){const a=k*n+j,b=k*n+(j+1)%n;k===0?idx.push(b,a,c):idx.push(a,b,c);}
   }
-  const g=new THREE.BufferGeometry();
-  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
-  g.setIndex(tri);g.computeVertexNormals();return g;
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setIndex(idx);g.computeVertexNormals();return g;
 }
 
 const WRINGER_TOP_GRIP=[.030,.102,.258];
 
 function dreadWringer(d) {
-  const C={yellow:'#e4d21c',lip:'#e5d21c',grey:'#7d8086',greyD:'#5c5f65',rubber:'#1d1e22',
-    bridge:'#35373c',tray:'#9a9da2',rail:'#777a80',runner:'#26282c',bolt:'#a7a7a0'};
-  const cy=BY-.03,cz=BZ+.03,body=new Pieces(),ink=new Pieces();
-  const side=(p,t,x,e=.001)=>slab(p.map(([z,y])=>[z+cz,y+cy]),t,x,e);
-  const chutes=(rings,tilt)=>wringerChute(rings.map(([w,h,y,z])=>[w,h,cy+y,cz+z]),tilt);
-  // Long straight metal rails are separate from the short feet and the
-  // thinner colored underframe. Keep outside edges inside the carry envelope.
-  body.add(box(.142,.010,.279,0,cy-.064,cz-.004,.20),C.tray,M.satin);
-  body.add(box(.129,.010,.270,0,cy-.073,cz-.007,.25),C.runner,M.rubber);
+  const C={bucket:'#e4d21c',lip:'#e5d21c',frame:'#777a80',arm:'#5c5f65',band:'#58595a',
+    platen:'#9a9da2',rubber:'#222224',shoe:'#77787a',liner:'#414142',sole:'#26282c',
+    axle:'#35373c',pin:'#a7a7a0'};
+  const body=new Pieces(), ink=new Pieces();
+  const side=(outline,t,x=0,b=.001)=>slab(outline,t,x,b);
+  const bolt=(x,y,z,sx,r=.0048)=>{
+    body.add(cyl(r,[sx*(x-.002),y,z],[sx*x,y,z],8),C.pin,M.metal);
+  };
+  // One broad, downturned sole with a pressed, full-length pan resting on it.
+  body.add(side([[.015,-.054],[.029,-.052],[.310,-.052],[.332,-.055],
+    [.326,-.073],[.305,-.076],[.029,-.076],[.016,-.067]],.147,0,.002),C.sole,M.rubber);
+  body.add(side([[.020,-.045],[.055,-.039],[.300,-.039],[.334,-.047],
+    [.331,-.063],[.042,-.063],[.020,-.059]],.158,0,.002),C.platen,M.satin);
+  // The lower opening has two cheeks and an unroofed spillway. Each cheek
+  // grows out of the long drawn sidewall, instead of surrounding a second tube.
+  const cheek=[[.042,-.041],[.044,-.021],[.054,-.010],[.071,-.005],
+    [.181,-.004],[.201,-.002],[.213,.005],[.227,.015],[.237,.020],[.246,.021],
+    [.254,.019],[.264,.013],[.276,.002],[.289,-.014],[.305,-.032],[.319,-.041],[.326,-.043],[.328,-.052],[.043,-.052]];
   for(const sx of [-1,1]){
-    const rail=side([[-.150,-.068],[-.148,-.055],[-.123,-.050],
-      [.133,-.050],[.146,-.055],[.146,-.071],[-.144,-.071]],.011,sx*.077);
+    body.add(side(cheek,.017,sx*.069,.0021),C.platen,M.satin);
+    body.add(side([[.044,-.045],[.050,-.040],[.184,-.040],[.198,-.036],
+      [.302,-.039],[.313,-.045],[.055,-.048]],.006,sx*.079,.0007),C.shoe,M.satin);
+    // Straight-sided outer crash bar, its face and machined bolt heads
+    // continuous past the low front drum; shallow toe taper clears the leg.
+    const rail=side([[.009,-.049],[.017,-.043],[.310,-.043],[.334,-.045],
+      [.337,-.048],[.335,-.067],[.023,-.069],[.009,-.064]],.014,sx*.088,.0016);
     const pos=rail.attributes.position;
-    // Tuck the toe inward where it sweeps past the leg in the held pose.
     for(let i=0;i<pos.count;i++){
-      const taper=Math.max(0,Math.min(1,(pos.getZ(i)-cz-.016)/.081));
-      pos.setX(i,pos.getX(i)-sx*.014*taper);
+      const z=pos.getZ(i),mid=Math.max(0,Math.min(1,(z-.083)/.080)),toe=Math.max(0,Math.min(1,(z-.211)/.082));
+      pos.setX(i,pos.getX(i)-sx*(.006*mid+.003*toe));
     }
-    rail.computeVertexNormals();body.add(rail,C.rail,M.satin);
-    body.add(cyl(.0036,[sx*.080,cy-.058,cz-.126],[sx*.0826,cy-.058,cz-.126],10),C.bolt,M.satin);
+    rail.computeVertexNormals();body.add(rail,C.frame,M.satin);
+    for(const [z,x] of [[.032,.096],[.166,.090],[.305,.087]])bolt(x,-.055,z,sx,.0043);
   }
-  // Low pressed pedestal with a tapered waist, not a box under the bucket.
-  body.add(side([[-.119,-.054],[-.110,-.035],[-.094,-.027],[-.073,-.019],
-    [.019,-.020],[.053,-.033],[.093,-.048],[.105,-.051],[.097,-.055]],.124,0,.004),
-    C.grey,M.satin);
-  body.add(box(.127,.011,.159,0,cy-.014,cz-.036,.30),C.tray,M.satin);
-  // Thick upper scoop: low narrow back, rising cheeks, slanted arch at the mouth.
-  body.add(chutes([
-    [.047,.024,.047,-.102],[.063,.038,.060,-.052],[.071,.048,.076,.038],
-    [.075,.052,.079,.099],[.074,.051,.079,.103],[.064,.042,.079,.103],
-    [.059,.039,.075,.075],[.050,.027,.054,-.046],[.039,.019,.049,-.081],
-  ],-.55),C.lip,M.gloss);
-  // The arched rear closes down onto the saddle, rather than floating above it.
-  body.add(side([[-.118,.031],[-.107,.049],[-.081,.052],[-.035,.051],
-    [.015,.032],[.030,.019],[.013,.008],[-.049,.005],[-.087,.015]],.109,0,.003),
-    C.yellow,M.gloss);
-  // The yellow side sweep is attached to the upper bucket, not two floating bars.
+  // Rear of the spillway is closed, but the lip is open. Set the shallow
+  // pooled ink *behind* its front incline, not in a glowing rectangular tank.
+  body.add(side([[.038,-.044],[.040,-.012],[.063,.000],[.163,.002],
+    [.186,-.005],[.203,-.025],[.200,-.040]],.119,0,.0025),C.platen,M.satin);
+  // A pressed radius sweeps from the dark throat into the shallow pan.
+  // It is slightly dished across the width; a planar back wall reads like a lid.
+  const apronProfile=[[.182,-.040],[.183,.009],[.191,.019],[.205,.023],[.217,.021],
+    [.230,.014],[.242,.003],[.252,-.011],[.261,-.023],[.272,-.032],
+    [.283,-.038],[.296,-.041],[.308,-.040],[.318,-.036],[.323,-.038],[.322,-.046],[.193,-.046]];
+  const apronPos=[],apronIdx=[],n=apronProfile.length;
+  for(let k=0;k<=8;k++)for(const [z,y] of apronProfile){
+    const u=(k-4)/4,near=Math.min(1,Math.max(0,(.312-z)/.037));
+    apronPos.push(.064*u,y+near*.003*u*u,z+near*(.023*u*u-.011*u));
+  }
+  for(let k=0;k<8;k++)for(let i=0;i<n;i++){
+    const a=k*n+i,b=k*n+(i+1)%n;apronIdx.push(a,b,a+n,b,b+n,a+n);
+  }
+  // Close the two ends along their actual dished contours. At the highest
+  // shoulder these can be seen from above the sidewall.
+  for(const [a,b,c] of THREE.ShapeUtils.triangulateShape(apronProfile.map(([z,y])=>new THREE.Vector2(z,y)),[])){
+    apronIdx.push(a,b,c,8*n+c,8*n+b,8*n+a);
+  }
+  const apron=new THREE.BufferGeometry();apron.setAttribute('position',new THREE.Float32BufferAttribute(apronPos,3));
+  apron.setIndex(apronIdx);apron.computeVertexNormals();body.add(apron,C.liner,M.satin);
+  // Wide molded hood with its brow swept backward. It sinks directly into
+  // the yellow rear carrier, leaving the upper throat clear to its back wall.
+  body.add(wringerHood(),C.lip,M.gloss);
+  body.add(side([[.030,.006],[.040,.031],[.063,.044],[.093,.045],
+    [.158,.032],[.220,.018],[.245,.013],[.230,.005],[.187,.002],
+    [.179,-.005],[.072,-.006],[.064,.002]],.116,0,.0025),C.bucket,M.gloss);
+  // Black rolling faces have actual longitudinal flutes cut in the round.
+  const drum=(y,z,r,width)=>{
+    const poly=[];for(let i=0;i<60;i++){const a=i*Math.PI/30,
+      rr=r*([1,.975,.89,.89,.975][i%5]);poly.push([z+rr*Math.sin(a),y+rr*Math.cos(a)]);}
+    body.add(side(poly,width,0,.0003),C.rubber,M.rubber);
+  };
+  drum(.022,.308,.012,.123);drum(-.048,.332,.015,.149);
+  // The rear is a bent metal strap, not another handle floating above the
+  // bucket. Its short upright ears and long pressed links share real pivots.
   for(const sx of [-1,1]){
-    body.add(side([[-.123,.037],[-.106,.052],[-.075,.062],[-.039,.063],
-      [.041,.038],[.065,.023],[.037,.009],[-.034,.011],[-.095,.024]],.007,sx*.062),
-      C.yellow,M.gloss);
+    body.add(side([[.036,.076],[.050,.089],[.110,.071],[.237,.029],[.250,.022],
+      [.250,.011],[.242,.005],[.228,.008],[.102,.049],[.049,.065]],.012,sx*.078,.0015),C.arm,M.satin);
+    body.add(side([[.087,.100],[.107,.098],[.130,.054],[.127,.042],[.113,.041],
+      [.106,.051],[.086,.089]],.014,sx*.077,.0013),C.band,M.satin);
+    body.add(side([[.228,.019],[.244,.022],[.255,.009],[.275,-.040],[.273,-.046],
+      [.262,-.045],[.243,-.001],[.231,.005]],.010,sx*.075,.0011),C.shoe,M.satin);
+    bolt(.086,.014,.240,sx,.0062);bolt(.086,.055,.114,sx,.0048);
+    body.add(cyl(.022,[sx*.052,.036,.027],[sx*.075,.036,.027],22),C.rubber,M.rubber);
+    body.add(cyl(.014,[sx*.074,.036,.027],[sx*.078,.036,.027],16),C.axle,M.satin);
+    bolt(.080,.036,.027,sx,.0054);
   }
-  body.add(chutes([
-    [.052,.022,-.021,.030],[.065,.031,-.009,.084],[.073,.035,-.006,.135],
-    [.072,.033,-.006,.142],[.063,.025,-.005,.140],[.058,.021,-.010,.103],
-    [.046,.014,-.015,.052],
-  ],-.53),C.grey,M.satin);
-  // Two black working bars at different heights. Each has longitudinal ribs.
-  for(const [y,z,r,w] of [[cy+.035,cz+.118,.011,.125],[cy-.031,cz+.143,.010,.132]]){
-    body.add(cyl(r,[-w/2,y,z],[w/2,y,z],18),C.rubber,M.rubber);
-    for(let j=0;j<11;j++){
-      const a=j*Math.PI*2/11,yy=y+r*.91*Math.cos(a),zz=z+r*.91*Math.sin(a);
-      body.add(cyl(.0016,[-w/2,yy,zz],[w/2,yy,zz],6),C.rubber,M.rubber);
-    }
-  }
-  // The back of the wringer has a wide curved press bridge and twin wheels.
-  body.add(side([[-.121,.047],[-.116,.064],[-.103,.081],[-.083,.086],
-    [-.072,.080],[-.084,.067],[-.099,.041]],.129,0,.002),C.bridge,M.satin);
-  body.add(pipe([[-.066,cy+.058,cz-.091],[-.066,cy+.081,cz-.088],
-    [-.052,cy+.089,cz-.096],[.052,cy+.089,cz-.096],[.066,cy+.081,cz-.088],
-    [.066,cy+.058,cz-.091]],.007,20,8),C.bridge,M.satin);
-  for(const sx of [-1,1]){
-    body.add(side([[-.134,.055],[-.113,.072],[-.080,.059],[-.096,.039],[-.123,.031]],.010,sx*.072),
-      C.bridge,M.satin);
-    body.add(side([[-.115,.057],[-.105,.077],[-.078,.069],[.079,.029],[.089,.008],
-      [.075,.001],[.044,.011],[-.063,.040]],.009,sx*.076),
-      C.greyD,M.satin);
-    body.add(side([[-.087,.081],[-.070,.086],[-.047,.044],[-.054,.033],[-.066,.038]],
-      .010,sx*.077),C.grey,M.satin);
-    const brace=side([[.068,.008],[.081,.012],[.110,-.052],[.092,-.052]],.008,sx*.074);
-    const bracePosition=brace.attributes.position;
-    for(let i=0;i<bracePosition.count;i++){
-      const foot=Math.max(0,Math.min(1,(cy+.009-bracePosition.getY(i))/.061));
-      bracePosition.setX(i,bracePosition.getX(i)-sx*.017*foot);
-    }
-    brace.computeVertexNormals();body.add(brace,C.grey,M.satin);
-    for(const [y,z,r] of [[.009,.079,.006],[.054,-.066,.005]]){
-      body.add(cyl(r,[sx*.078,cy+y,cz+z],[sx*.084,cy+y,cz+z],10),C.bolt,M.metal);
-    }
-    body.add(cyl(.017,[sx*.064,cy+.032,cz-.130],[sx*.083,cy+.032,cz-.130],18),C.rubber,M.rubber);
-    body.add(cyl(.009,[sx*.083,cy+.032,cz-.130],[sx*.087,cy+.032,cz-.130],12),C.grey,M.metal);
-    body.add(cyl(.0035,[sx*.087,cy+.032,cz-.130],[sx*.088,cy+.032,cz-.130],8),C.bolt,M.metal);
-  }
-  wireHandle(body,cz-.145,C.greyD);
-  // Two short grab points on the lip frame. The positive-X one occupies the
-  // existing left carry grip, leaving the middle of the scoop open.
-  const [grabX,grabY,grabZ]=WRINGER_TOP_GRIP;
-  for(const sx of [-1,1]){
-    body.add(cyl(.006,[sx*(grabX-.012),grabY,grabZ],[sx*.070,grabY,grabZ],14),C.bridge,M.satin);
-    body.add(cyl(.008,[sx*.070,grabY,grabZ],[sx*.074,grabY-.018,grabZ-.011],12),C.grey,M.satin);
-  }
-  // Static ink below a surface that still sloshes at runtime; both share the
-  // same center so no idle liquid sheet is suspended above the chamber.
-  const fillY=cy-.008,fillZ=cz+.037;
-  ink.add(box(.095,.018,.108,0,fillY-.010,fillZ,.24));
-  return rebuild(d,{body,ink,parts:{surface:inkRect(.088,.096,fillY,fillZ)}});
+  // A single U of sheet metal wraps round the rear in plan view. The
+  // longitudinal rubber handle runs forward from that band into the hood.
+  const strap=[[.079,.121],[.081,.082],[.077,.062],[.065,.044],[.044,.033],
+    [.021,.028],[0,.027],[-.021,.028],[-.044,.033],[-.065,.044],[-.077,.062],
+    [-.081,.082],[-.079,.121],[-.071,.120],[-.073,.083],[-.070,.066],
+    [-.060,.052],[-.041,.041],[-.019,.036],[0,.035],[.019,.036],
+    [.041,.041],[.060,.052],[.070,.066],[.073,.083],[.071,.120]];
+  const band=topSlab(strap,.024,.078,.0014),bp=band.attributes.position;
+  for(let i=0;i<bp.count;i++)bp.setY(i,bp.getY(i)+(bp.getZ(i)-.070)*.145);
+  band.computeVertexNormals();body.add(band,C.band,M.satin);
+  body.add(pipe([[0,.080,.031],[0,.097,.061],[0,.097,.124],[0,.096,.191],
+    [0,.092,.212],[0,.084,.224]],.0039,24,8),C.pin,M.metal);
+  body.add(cyl(.008,[0,.096,.114],[0,.096,.207],18),C.axle,M.rubber);
+  for(const z of [.120,.126,.193,.199])body.add(cyl(.0087,[0,.096,z],[0,.096,z+.0024],16),C.axle,M.rubber);
+  // Compact native right-hand palm grip recessed between the rear wheels.
+  body.add(pipe([[0,.039,.048],[0,.040,.018],[0,.033,.001],[0,-.028,.001],
+    [0,-.041,.019],[0,-.041,.055]],.005,22,8),C.axle,M.satin);
+  body.add(cyl(.011,[0,-.030,.001],[0,.032,.001],16),C.axle,M.rubber);
+  // The rolled yellow brow itself is the front handhold. A second rubber
+  // bar here would pierce the crest in front view.
+  const fillY=-.0325,fillZ=.291;
+  const pool=[[-.055,.301],[-.050,.292],[-.028,.284],[.008,.278],[.035,.277],
+    [.049,.280],[.055,.290],[.057,.306],[.053,.312],[.035,.314],[.009,.313],[-.032,.308]];
+  ink.add(topSlab(pool,.0016,fillY-.0009,.0003));
+  const skin=new Pieces().add(topSlab(pool,.00045,fillY,.00013),'#ffffff',M.satin);
+  return rebuild(d,{body,ink,parts:{surface:part(skin,[0,fillY,fillZ],'ink')}});
 }
 // ------------------------------------------------------------------------------------- Slosher (Bucket)
 // Wmn_Slosher_StrongT (Splatoon 3): a black round pail lying on its side, its open mouth cut on a slant so it

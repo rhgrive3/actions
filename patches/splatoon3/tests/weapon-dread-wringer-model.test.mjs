@@ -32,16 +32,38 @@ export {getWeaponDef} from './inkwave-public/src/game/character-weapons.js';`});
     const liquid=model.inkStatic.boundingBox,surface=model.parts.surface.pivot;
     assert.ok(Math.abs(surface.y-liquid.max.y)<.006,'liquid surface sits on its fill volume');
     assert.ok(surface.z>liquid.min.z&&surface.z<liquid.max.z,'liquid surface stays inside the tray');
-    const grip=model.s3CarryGrip.L.pos, points=fixed(model.body,'#35373c');
-    assert.ok(points.some(([x,y,z])=>Math.hypot(x-grip.x,y-grip.y,z-grip.z)<.023),
-      'native left-hand position has a physical cross grip');
+    // Grip the integral brow, not a detached black bar. Measure distance
+    // to actual fixed-color surface triangles rather than tessellation vertices.
+    const browHex=model===hornz?'#a5a39a':'#e5d21c',brow=new f.THREE.Color(browHex);
+    const {position,color}=model.body.attributes,indices=model.body.index.array;
+    const tri=new f.THREE.Triangle(),nearest=new f.THREE.Vector3(),grip=model.s3CarryGrip.L.pos;
+    let gap=Infinity;
+    for(let i=0;i<indices.length;i+=3){
+      const j=indices[i];
+      if(Math.abs(color.getX(j)-brow.r)>1e-5||Math.abs(color.getY(j)-brow.g)>1e-5||Math.abs(color.getZ(j)-brow.b)>1e-5)continue;
+      tri.a.fromBufferAttribute(position,j);tri.b.fromBufferAttribute(position,indices[i+1]);tri.c.fromBufferAttribute(position,indices[i+2]);
+      tri.closestPointToPoint(grip,nearest);gap=Math.min(gap,nearest.distanceTo(grip));
+    }
+    assert.ok(gap<.012,'rolled brow lies at the native carry grip, gap '+gap);
+    const roller=fixed(model.body,'#222224').filter(([x,y,z])=>z>.45);
+    const span=points=>Math.max(...points.map(p=>p[0]))-Math.min(...points.map(p=>p[0]));
+    const upperDrum=roller.filter(p=>p[1]>0),lowerDrum=roller.filter(p=>p[1]<0);
+    assert.ok(span(lowerDrum)>span(upperDrum)*1.15,'broad lower roller and narrower upper roller');
+    assert.ok(Math.max(...upperDrum.map(p=>p[2]))+.025<Math.max(...lowerDrum.map(p=>p[2])),
+      'lower apron projects forward beyond upper outlet');
+    assert.ok(liquid.max.y-liquid.min.y<.009,'only a shallow pool occupies the lower spillway');
+
   }
   assert.ok(fixed(base.body,'#e5d21c').length>50,'base yellow fixed upper mouth');
   assert.ok(fixed(d.body,'#e5d21c').length>50,'D preserves gold upper mouth');
   assert.ok(fixed(d.body,'#77604b').length>10,'D fixed bronze press arms');
   const upper=fixed(hornz.body,'#a5a39a'), lower=fixed(hornz.body,'#d34983');
   assert.ok(upper.length>50 && lower.length>10,'Hornz has gray scoop and separate pink low tray');
-  assert.ok(Math.max(...lower.map(v=>v[1]))<Math.min(...upper.map(v=>v[1])));
+  assert.ok(Math.max(...lower.map(v=>v[1]))<.046 && Math.max(...upper.map(v=>v[1]))>.15,
+    'Hornz has pink sidewalls and sole below the gray brow');
+  assert.ok(lower.some(([x,y,z])=>Math.abs(x)>.104&&y<0&&z>.47),'pink reaches the lower nose, not only a thin foot');
+  assert.ok(fixed(hornz.body,'#332632').some(([x,y])=>Math.abs(x)>.12&&y<0),'Hornz fork markings on the low cheeks');
+  assert.ok(fixed(d.body,'#dfddd1').some(([x,y])=>Math.abs(x)>.12&&y<0),'D stencil lies on the dark sidewall');
   assert.equal(fixed(hornz.body,'#e5d21c').length,0);
   const rail=(model,hex)=>{
     const v=fixed(model.body,hex), depths=v.map(p=>p[2]);
