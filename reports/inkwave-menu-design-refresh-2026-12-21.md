@@ -15,8 +15,8 @@
 | パネル・ボタンの地 | `--z-ink #1b1526`（イカスミ色の不透明な地）と `--z-well #2a2238` |
 | 縁取り・影 | 黒い縁取り `--z-ol` と、ずらした硬い影 `--z-sh` / `--z-sh-lg`。すりガラス（backdrop-filter）は使わない |
 | 選択・主要操作 | チームインク `--a` で塗り、文字は `--a-ink`（`ui-util.js inkOn` の輝度計算）。ブキの札だけは、ブキ自体のインク色を読ませるため白い札にしてインク色の線を付ける |
-| 本文フォント | Rubik → `IW JP Round`（M PLUS Rounded 1c Bold の943字サブセット、150 KB、OFL。`fonts/OFL-RoundedMplus1c.txt`）。以前は端末ごとに違うシステム書体に落ちていた |
-| 見出しフォント | Titan One → `IW JP Display`（既存）。1ウェイトしかないため `font-synthesis-weight: none` で疑似太字のにじみを止めた |
+| 本文フォント（2026-12-22 に差し替え済み。下記「フォントを替える」） | Rubik → `IW JP Round`（M PLUS Rounded 1c Bold の943字サブセット、150 KB、OFL。`fonts/OFL-RoundedMplus1c.txt`）。以前は端末ごとに違うシステム書体に落ちていた |
+| 見出しフォント（同上） | Titan One → `IW JP Display`（既存）。1ウェイトしかないため `font-synthesis-weight: none` で疑似太字のにじみを止めた |
 
 ## 画面ごとの変更
 
@@ -131,6 +131,24 @@
 - タイトル画面で変えたのは、ロゴと、その上下の間隔だけ。背景、ボタン、文言は変えていない。左上の小さな Z の印もそのまま。
 - 実装は `patches/local-quality/zevant-logo.mjs`（ビルド専用）。
 
+## 2026-12-22：フォントを替える
+
+所有者の指摘「フォントがまだゲームっぽくない」を受けた。見出しは横に広い Dela Gothic、本文は丸ゴシック、英数字は Titan One と Rubik で、4書体が混ざっていた。特に本文の丸ゴシックがアプリの文字に見えていた。
+
+- 1つの書体から2種類を作り、日本語と英数字をそろえた。元は RocknRoll One（フォントワークス、SIL OFL 1.1）。スプラトゥーンの書体は使っていない。
+  - `ZV Display`：見出し、ボタン、数字。線を大きく太らせ、少し縦長にし、1字ごとに角度・大きさ・高さをわずかにずらした（切り絵のような不ぞろい）。
+  - `ZV Text`：説明文、項目名。少しだけ太らせ、傾けない。
+- 画数の多い漢字と濁点は太らせる量を減らし、小さくてもつぶれないようにした。数字の幅はそろえた。
+- 対象はメニュー、試合中の表示、タイトル、読み込み中の文字。試合の残り時間の数字は従来の専用書体のまま。
+- ステージの看板は Titan One と Rubik で描いているので、この2書体の名前とファイルは変えていない。
+- 収録は1123字（UI の文にある字）。プレイヤー名などで収録外の漢字を使うと、その字だけ別の書体になる。
+- 作り方は `scripts/build-inkwave-ui-fonts.py`、組み込みは `patches/local-quality/ui-fonts-adapter.mjs`。クレジットに RocknRoll One を追加した。
+- 容量は `zv-display.woff2` と `zv-text.woff2` で約300KB。置き換えた丸ゴシック（150KB）は削除した。
+
+確認（この変更を入れた版）：`node --test` 255ファイル、画面サイズ別の検査7種、横持ちの検査4幅、`mobile-menus`、`menu-focus`、`settings-ui`、`patches --quick`、起動容量はすべて成功。タイトルの検査は、前から失敗する1項目を外して成功。試合中の表示は 844×390 と 800×450 で目視した。実機と Safari は未確認。
+
+見つけたが直していないこと：試合開始前の名札は、小さい画面で称号・名前・番号が重なる。この変更より前の版でも同じ。
+
 ## 実装
 
 - `patches/local-quality/design-refresh-adapter.mjs`（ビルド専用）
@@ -140,7 +158,7 @@
   - 適用済みのコードに再適用すると例外を投げる。
 - `patches/local-quality/resource-budget.mjs`：全身表示（1024px）のキャッシュは直近の2枚だけにし、ロッカーなどの小さな画像を追い出さないようにした。
 - CSS はすべて `#ui-root` 配下に限定した。PC専用の配置は `html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch)` に限定し、タッチ端末には入れない。タッチ端末専用の配置は `:is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch)` に限定する。
-- ビルド入力は SHA で追跡する（`adapter.mjs` の `IDENTITY_FILES`）。対象は上記アダプタと、`menu-weapon-art.mjs`、`weapon-gauges.mjs`、`weapon-sort.mjs`、`weapon-board.mjs`、`fonts/iw-jp-round.woff2`、`zevant-logo.mjs`。
+- ビルド入力は SHA で追跡する（`adapter.mjs` の `IDENTITY_FILES`）。対象は上記アダプタと、`menu-weapon-art.mjs`、`weapon-gauges.mjs`、`weapon-sort.mjs`、`weapon-board.mjs`、`zevant-logo.mjs`。
 
 ## 確認（コミット 55fc5a90 の作業ツリー、2026-12-21、Chromium）
 
