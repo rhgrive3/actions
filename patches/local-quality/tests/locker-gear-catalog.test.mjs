@@ -26,9 +26,15 @@ test('gear catalogue is reachable from the real composed locker, not the immutab
   // These are exact fail-closed replacements, not a second parallel menu.
   assert.equal((locker.match(/let gearPage =/g)||[]).length,1);
   assert.equal((locker.match(/this\._saveStyle\(style\)/g)||[]).length,1);
-  assert.equal((locker.match(/gearPreviewRequested = true/g)||[]).length,1);
-  assert.match(locker,/sc\.setStyle\(resolve\(selectedStyle\(t\)\), 'gear-preview'\)/);
-  assert.match(locker,/clearGearPreview\(same\(next, style\)\)/);
+  assert.doesNotMatch(locker,/gearPreviewRequested|gearPreviewTimer|'gear-preview'/);
+  assert.match(locker,/gearPreviewArt.innerHTML = fallbackArt\(t._sec, t._i\)/);
+  assert.match(locker,/icon.innerHTML = fallbackArt\(sec, style\[key\] \| 0\)/);
+  assert.match(locker,/if \(gearSlot\(tabs\[tabIdx\].id\)\) return;\n      const col = teamColor/);
+  assert.match(locker,/if \(sc.mode != null && sc.hide\) safeCall\(\(\) => sc.hide\(\)\)/);
+  assert.match(locker,/else if \(sc.mode !== 'locker' && sc.showLocker\)/);
+  assert.match(locker,/spinHint.hidden = isGear/);
+  assert.match(locker,/if \(!gearSlot\(tabs\[tabIdx\].id\) && sc && sc.setStyle\) safeCall\(\(\) => sc.setStyle\(style, cause\)\)/);
+  assert.match(locker,/if \(!same\(next, style\)\) clearGearPreview\(\);/);
   assert.match(locker,/gearTouchArmed !== t && !isOn\(t\)/);
   assert.match(locker,/e.pointerType === 'touch' \|\| e.pointerType === 'pen'/);
   assert.match(locker,/pointercancel'.*gearTouchArmed = null/);
@@ -39,10 +45,10 @@ test('gear catalogue is reachable from the real composed locker, not the immutab
   assert.match(locker,/destroy: \(\) => \{\n        clearGearPreview\(\);/);
 });
 
-test('gear-only head camera and packaged stylesheet preserve other screens and source identity', () => {
+test('gear-only 2D view and packaged stylesheet preserve showcase code and source identity', () => {
   const code=adaptBuildSource('src/game/showcase.js',raw('src/game/showcase.js'));
-  assert.match(code,/gearHead = locker && this\._iwLockerGearCategory === 'hat'/);
-  assert.match(code,/W >= H \* 1\.25 && freeW >= W \* 0\.29/);
+  assert.doesNotMatch(code,/_iwLockerGearCategory/);
+  assert.equal(adaptLockerGearCatalog('src/game/showcase.js',raw('src/game/showcase.js')),raw('src/game/showcase.js'));
   const css=adaptBuildSource('styles/ui.css',raw('styles/ui.css'));
   assert.match(css,/Locker gear catalogue: apparel-specific presentation/);
   assert.match(css,/\.iw-locker--gear-catalogue \.iw-lgrid/);

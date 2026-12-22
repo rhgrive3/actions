@@ -23,15 +23,13 @@ function adaptLockerMenu(code) {
     const gearLabel = key => key === 'hat' ? (LANG === 'ja' ? 'アタマ' : 'HEADGEAR')
       : (LANG === 'ja' ? 'フク・クツ（セット）' : 'CLOTHES & SHOES (SET)');
     const gearPageSize = 12;
-    let gearPage = 0, gearCandidate = null, gearPreviewTimer = null, gearTouchArmed = null;
-    let gearPreviewRequested = false;
+    let gearPage = 0, gearCandidate = null, gearTouchArmed = null;
     const initialSlot = tabs[tabIdx].id;
     if (gearSlot(initialSlot)) gearPage = Math.floor((style[initialSlot] | 0) / gearPageSize);`, 'local state');
   change("h('span', null, t.label));",
     "h('span', null, gearSlot(t.id) ? gearLabel(t.id) : t.label));", 'truthful category labels');
 
-  // Real candidate portrait reuses the old asynchronous canvas, never a fake asset or
-  // a new GPU render. Desktop still has the live 3D pedestal.
+  // A deterministic 2D equipment card: no portrait canvas or live Character required.
   change("    const panel = this._panel('iw-lpanel iw-in', gridWrap, info);",
     `    const gearPreviewArt = h('span', { class: 'iw-lgear-preview-art', 'aria-hidden': 'true' });
     const gearPreviewName = h('strong'), gearPreviewState = h('small');
@@ -52,15 +50,15 @@ function adaptLockerMenu(code) {
     `    const sheet = h('div', { class: 'iw-lsheet' });
     const gearDockCards = new Map();
     for (const key of ['hat', 'outfit']) {
-      const name = h('strong');
+      const name = h('strong'), icon = h('span', { class: 'iw-lgear-dock-icon', 'aria-hidden': 'true' });
       const card = h('button', { class: 'iw-lgear-dock-card' },
-        h('span', { class: 'iw-lgear-dock-icon', html: GLYPHS[key === 'hat' ? 'users' : 'shirt'] }),
+        icon,
         h('span', { class: 'iw-lgear-dock-copy' }, h('small', null, gearLabel(key)), name));
       this._bind(card, { id: 'locker-gear-dock-' + key, accept: () => {
         const i = tabs.findIndex(tab => tab.id === key);
         if (i >= 0 && selectTab(i, true)) this._setFocus(equippedTile(), { snap: false });
       } });
-      gearDockCards.set(key, { card, name });
+      gearDockCards.set(key, { card, name, icon });
     }
     const gearDock = h('div', { class: 'iw-lgear-dock', 'aria-label': LANG === 'ja' ? '装備中' : 'Current equipment' },
       h('span', { class: 'iw-lgear-dock-title' }, LANG === 'ja' ? '装備中' : 'EQUIPPED'), ...Array.from(gearDockCards.values(), v => v.card));`, 'equipped dock');
@@ -117,7 +115,8 @@ function adaptLockerMenu(code) {
       el.classList.toggle('iw-locker--gear-catalogue', isGear);
       el.dataset.gearCategory = isGear ? tab.id : '';
       gearActions.hidden = gearPreview.hidden = gearDock.hidden = !isGear;
-      if (sc) { sc._iwLockerGearCategory = isGear ? tab.id : null; if (sc.ui) sc.ui.next = 0; }
+      spinHint.hidden = isGear;
+      if (el.isConnected) syncLockerShowcase();
       gridWrap.classList.toggle('iw-lgrids--character', tab.id === 'hair');`, 'category layout');
   change("        for (let i = 0; i < sec.count; i++) { const t = makeTile(sec, i, tiles.length); tiles.push(t); grid.appendChild(t); }",
     `        const pageCount = Math.max(1, Math.ceil(sec.count / gearPageSize));
@@ -136,60 +135,48 @@ function adaptLockerMenu(code) {
     "        if (t._sec.key === 'species' || gearSlot(t._sec.key)) t.setAttribute('aria-pressed', String(selected));", 'equipment accessibility');
   change("      if (this._focus && this._focus._sec) showInfo(this._focus);\n      renderSheet();",
     "      if (tiles.includes(this._focus)) showInfo(this._focus);\n      renderSheet();\n      renderGearDock();\n      if (gearCandidate) paintGearPreview(gearCandidate);", 'confirmed dock updates');
-  change("          if (old) setTimeout(() => old.remove(), 260);",
-    "          if (old) setTimeout(() => old.remove(), 260);\n          if (t === gearCandidate) paintGearPreview(t, cv);", 'candidate art arrival');
+  change("      const col = teamColor();", "      if (gearSlot(tabs[tabIdx].id)) return;\n      const col = teamColor();", 'gear catalogue has no portrait requests');
   change("    // ---- actions\n    const apply = (next, cause, fromEl) => {",
     `    // Preview state is independent of the committed LOOK indices. Focus never saves.
-    // Cancel pending work before tab changes, commits, leaving the screen, or a new focus.
+    // The showcase stays off on gear tabs; non-equipment tabs retain the original 3D screen.
+    const syncLockerShowcase = () => {
+      if (!sc) return;
+      if (gearSlot(tabs[tabIdx].id)) {
+        if (sc.mode != null && sc.hide) safeCall(() => sc.hide());
+      } else if (sc.mode !== 'locker' && sc.showLocker) {
+        safeCall(() => sc.showLocker(style, teamColor(), this._loadout().weapon, G.teamColors?.[1]));
+      }
+    };
     const renderGearDock = () => {
-      for (const [key, { card, name }] of gearDockCards) {
+      for (const [key, { card, name, icon }] of gearDockCards) {
         const sec = slots[key];
         const label = optName(sec, style[key] | 0);
         name.textContent = label;
+        icon.innerHTML = fallbackArt(sec, style[key] | 0);
         card.classList.toggle('is-current', tabs[tabIdx].id === key);
         card.setAttribute('aria-pressed', String(tabs[tabIdx].id === key));
       }
     };
-    const paintGearPreview = (t, cv = t.querySelector('.iw-ltile__pic:last-child canvas')) => {
+    const paintGearPreview = t => {
       if (!gearSlot(t._sec.key)) return;
       const committed = isOn(t);
       gearPreviewName.textContent = optName(t._sec, t._i);
-      gearPreviewState.textContent = committed ? (LANG === 'ja' ? '装備中' : 'EQUIPPED') : (LANG === 'ja' ? '試着中・未装備' : 'TRYING ON · NOT EQUIPPED');
+      gearPreviewState.textContent = committed ? (LANG === 'ja' ? '装備中' : 'EQUIPPED') : (LANG === 'ja' ? '選択中・未装備' : 'SELECTED · NOT EQUIPPED');
       gearPreview.classList.toggle('is-equipped', committed);
       gearEquip.disabled = committed;
-      if (cv && cv.width && cv.height) {
-        const pic = document.createElement('canvas');
-        pic.width = cv.width; pic.height = cv.height;
-        safeCall(() => pic.getContext('2d')?.drawImage(cv, 0, 0));
-        gearPreviewArt.replaceChildren(pic);
-      } else gearPreviewArt.innerHTML = fallbackArt(t._sec, t._i);
+      gearPreviewArt.innerHTML = fallbackArt(t._sec, t._i);
     };
-    const clearGearPreview = (restore = true) => {
-      if (gearPreviewTimer !== null) { clearTimeout(gearPreviewTimer); gearPreviewTimer = null; }
-      const hadPreview = gearPreviewRequested;
-      gearPreviewRequested = false;
+    const clearGearPreview = () => {
       gearCandidate?.classList.remove('is-preview');
       gearCandidate = gearTouchArmed = null;
-      if (restore && hadPreview && sc && sc.mode === 'locker' && sc.setStyle) safeCall(() => sc.setStyle(style, 'gear-preview'));
     };
     const previewGear = t => {
       if (!gearSlot(t._sec.key) || !tiles.includes(t)) return;
       if (gearCandidate === t) { paintGearPreview(t); return; }
-      if (gearPreviewTimer !== null) clearTimeout(gearPreviewTimer);
       gearCandidate?.classList.remove('is-preview');
       gearCandidate = t; gearTouchArmed = null;
       t.classList.add('is-preview');
       paintGearPreview(t);
-      // Fast navigation can sweep several cards in one frame. Do not rebuild a
-      // live Character for each intermediate focus; the latest settled card wins.
-      gearPreviewTimer = setTimeout(() => {
-        gearPreviewTimer = null;
-        if (gearCandidate !== t || !el.isConnected || sc?.mode !== 'locker') return;
-        if (sc.setStyle) {
-          gearPreviewRequested = true;
-          safeCall(() => sc.setStyle(resolve(selectedStyle(t)), 'gear-preview'));
-        }
-      }, reduced ? 0 : 100);
     };
     const changeGearPage = delta => {
       const sec = slots[tabs[tabIdx].id];
@@ -203,7 +190,11 @@ function adaptLockerMenu(code) {
     // ---- actions
     const apply = (next, cause, fromEl) => {`, 'separate candidate lifecycle');
   change("      next = resolve(next);\n      if (same(next, style))",
-    "      next = resolve(next);\n      clearGearPreview(same(next, style));\n      if (same(next, style))", 'commit clears pending previews');
+    "      next = resolve(next);\n      if (!same(next, style)) clearGearPreview();\n      if (same(next, style))", 'commit clears pending previews');
+  // A hidden showcase can retain a fading Character for a quick return.
+  // Do not mark its unmodified look as current; reopening passes the saved style.
+  change("      if (sc && sc.setStyle) safeCall(() => sc.setStyle(style, cause));",
+    "      if (!gearSlot(tabs[tabIdx].id) && sc && sc.setStyle) safeCall(() => sc.setStyle(style, cause));", 'preserve actual hidden showcase style');
   change("        if (cause !== 'hair' || tabs[tabIdx].id !== 'hair') requestPortraits();",
     `        if (cause !== 'hair' || tabs[tabIdx].id !== 'hair') requestPortraits();
         if (gearSlot(tabs[tabIdx].id)) {
@@ -216,7 +207,7 @@ function adaptLockerMenu(code) {
       if (src === 'mouse' && t._gearCanceled) { t._gearCanceled = false; return false; }
       const touch = src === 'mouse' && t._gearTouch;
       t._gearTouch = false;
-      // A first tap selects / tries on. A second tap or explicit Equip confirms.
+      // A first tap selects an equipment card. A second tap or explicit Equip confirms.
       // Mouse click and keyboard/gamepad Accept remain the usual single confirmation.
       if (touch && gearTouchArmed !== t && !isOn(t)) {
         previewGear(t); gearTouchArmed = t; this._sfx('ui_click'); return false;
@@ -227,28 +218,14 @@ function adaptLockerMenu(code) {
     "      if (i === tabIdx && tiles.length) return false;\n      clearGearPreview();\n      gearPage = gearSlot(tabs[i].id) ? Math.floor((style[tabs[i].id] | 0) / gearPageSize) : 0;\n      const dirSign", 'category change restores actual wear');
   change("        showInfo(f);\n        if (gridWrap.scrollHeight",
     "        showInfo(f);\n        if (gearSlot(f._sec.key)) previewGear(f);\n        if (gridWrap.scrollHeight", 'focus previews');
+  change("        if (sc && sc.showLocker) safeCall(() => sc.showLocker(style, teamColor(), this._loadout().weapon, G.teamColors?.[1]));",
+    "        syncLockerShowcase();", 'gear entry bypasses live character');
   change("      destroy: () => {\n        gen++;",
-    "      destroy: () => {\n        clearGearPreview();\n        if (sc) { sc._iwLockerGearCategory = null; if (sc.ui) sc.ui.next = 0; }\n        gen++;", 'leaving restores actual wear');
+    "      destroy: () => {\n        clearGearPreview();\n        gen++;", 'leaving restores actual wear');
   return code.slice(0, start) + locker + code.slice(end);
-}
-
-function adaptLockerCamera(code) {
-  // The existing camera already chooses the real free space to the right of
-  // the panel. Zoom only for headgear and only when there is a wide layout.
-  return once(code,
-    '    const fy = locker ? 0.86 : LOAD_FOCUS_Y;\n    const kV = ((locker ? 0.56 : hub ? 0.5 : 0.6) * H) / CHAR_H, kW = ((locker ? 0.98 : 0.84) * freeW) / (2 * (PED.R + PED.flange.out));\n    const k = Math.min(kV, kW);\n    let dist = H / (2 * k * tanH);\n    const sx = (freeL + freeR) * 0.5, sy = (locker ? 0.8 : hub ? 0.68 : 0.735) * H - fy * k;',
-    `    const gearHead = locker && this._iwLockerGearCategory === 'hat' && W >= H * 1.25 && freeW >= W * 0.29;
-    const fy = gearHead ? 1.20 : locker ? 0.86 : LOAD_FOCUS_Y;
-    const kV = ((gearHead ? 0.59 / 0.82 : locker ? 0.56 / CHAR_H : (hub ? 0.5 : 0.6) / CHAR_H) * H);
-    const kW = ((locker ? 0.98 : 0.84) * freeW) / (gearHead ? 0.90 : 2 * (PED.R + PED.flange.out));
-    const k = Math.min(kV, kW);
-    let dist = H / (2 * k * tanH);
-    const sx = (freeL + freeR) * 0.5, sy = gearHead ? H * 0.48 : (locker ? 0.8 : hub ? 0.68 : 0.735) * H - fy * k;`,
-    'headgear framing');
 }
 
 export function adaptLockerGearCatalog(rel, code) {
   if (rel === 'src/ui/menus.js') return adaptLockerMenu(code);
-  if (rel === 'src/game/showcase.js') return adaptLockerCamera(code);
   return adaptLockerGearCatalogStyle(rel, code);
 }

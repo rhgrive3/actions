@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Acceptance through the real emitted game's index.html, native locker and
-// live Character showcase. Chromium emulation only, not mobile hardware.
+// 2D equipment cards and non-gear Character showcase. Chromium emulation only.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -46,7 +46,7 @@ G.renderer.domElement.style.cssText='position:fixed;inset:0;width:100%;height:10
 document.body.prepend(G.renderer.domElement);G.renderer.outputColorSpace=THREE.SRGBColorSpace;
 G.renderer.toneMapping=THREE.ACESFilmicToneMapping;G.renderer.toneMappingExposure=.94;
 G.teamColors=[new THREE.Color('#a3e437'),new THREE.Color('#ad42df')];
-const showcase=new Showcase(G.renderer,Character);`:`const showcase={mode:null,chars:[],showLocker(st){this.mode='locker';this.chars=[{style:{...st}}];},setStyle(st){this.chars=[{style:{...st}}];},hide(){this.mode=null;this.chars=[];}};`}
+const showcase=new Showcase(G.renderer,Character);`:`const showcase={mode:null,chars:[],showLocker(st){this.mode='locker';this.chars=[{style:{...st}}];},setStyle(st){this.style={...st};if(this.mode==='locker')this.chars=[{style:{...st}}];},hide(){this.mode=null;this.chars=[];}};`}
 
 G.game={profile,api,showcase};G.game.menus=new Menus(document.getElementById('ui-root'),api);
 ${component?'G.env={envMap:null};showcase._warmup();window.lockerComponentRender=()=>renderLockerStage(G.game,G,1/30);':''}
@@ -69,6 +69,7 @@ const base='http://127.0.0.1:'+server.address().port+(fixture?'/__locker-fixture
 const cases=[
  ['desktop',{viewport:{width:1440,height:900},hasTouch:false}],
  ['phone-portrait',{...devices['iPhone 13'],viewport:{width:390,height:844}}],
+ ['phone-landscape',{...devices['iPhone 13 landscape'],viewport:{width:844,height:390}}],
  ['tablet-landscape',{...devices['iPad Mini landscape'],viewport:{width:1024,height:768}}],
 ];
 const selected=(arg('--cases')||'').split(',').filter(Boolean);
@@ -112,7 +113,8 @@ try{
    const screen=page.locator('.iw-locker:not(.is-leaving)');
    const tab=key=>screen.locator('[data-id="ltab-'+key+'"]');
    const tile=(key,i)=>screen.locator('[data-id="lt-'+key+'-'+i+'"]');
-   const candidate=()=>page.evaluate(()=>lockerGearG.game.showcase.chars[0]?.style||null);
+   const candidate=()=>page.evaluate(()=>document.querySelector('.iw-lgear-card.is-preview')?.dataset.id||null);
+   const noGear3D=()=>page.evaluate(()=>({mode:lockerGearG.game.showcase.mode,canvases:document.querySelectorAll('.iw-locker--gear-catalogue .iw-lgear-card canvas,.iw-locker--gear-catalogue .iw-lgear-preview canvas').length}));
    const actual=()=>page.evaluate(()=>({profile:lockerGearG.game.api.getProfile().style,saved:JSON.parse(localStorage.getItem('inkwave.profile')).style}));
    await click(tab('hat'));stage('headgear tab');
    await page.waitForSelector('.iw-locker--gear-catalogue[data-gear-category="hat"]');
@@ -120,29 +122,27 @@ try{
    const grid=await screen.locator('.iw-lgrid').evaluate(el=>({columns:getComputedStyle(el).gridTemplateColumns.split(' ').length,width:el.getBoundingClientRect().width}));
    assert.equal(grid.columns,4,'headgear grid has four columns');
    row.checks.push({kind:'native-catalogue',cards:12,columns:grid.columns});
-   if(!fixture){
-    await page.waitForFunction(()=>document.querySelectorAll('.iw-lgear-card .iw-ltile__pic canvas').length>=2,null,{timeout:90000});
-    const art=await screen.locator('.iw-lgear-card .iw-ltile__pic canvas').evaluateAll(nodes=>nodes.map(c=>({width:c.width,height:c.height,id:c.closest('.iw-lgear-card').dataset.id,data:c.toDataURL('image/png')})));
-    assert(art.every(x=>x.width>0&&x.height>0));
-    assert(new Set(art.map(x=>x.data)).size>=2,'real hat portraits distinguish at least two items');
-    row.checks.push({kind:'real-thumbnails',items:art.map(({data,...item})=>item)});
-   }
-   const advanceComponent=async()=>{
-    if(!component)return;
-    await page.waitForTimeout(200);
-    await page.evaluate(()=>{
-     const sc=lockerGearG.game.showcase;
-     for(let i=0;i<24;i++)sc.update(.1);
-     window.lockerComponentRender();
-    });
-   };
-   if(component){
-    await advanceComponent();
-    const live=await page.evaluate(()=>{const sc=lockerGearG.game.showcase;return{mode:sc.mode,phase:sc.phase,warm:sc._warmState,style:sc.chars[0]?.style,object:!!sc.chars[0]?.root?.isObject3D,contextLost:lockerGearG.renderer.getContext().isContextLost(),portraits:document.querySelectorAll('.iw-lgear-card .iw-ltile__pic canvas').length}});
-    assert(live.mode==='locker'&&live.object&&!live.contextLost,'actual Character and live WebGL context');
-    row.checks.push({kind:'real-component-initial',...live});write();stage('initial real Character rendered');
-    await page.screenshot({path:path.join(evidence,name+'-real-component-initial.png')});
-   }
+   const layout=await screen.evaluate(el=>{
+    const bounds=sel=>{
+     const {left,right,top,bottom,width,height}=el.querySelector(sel).getBoundingClientRect();
+     return {left,right,top,bottom,width,height};
+    };
+    const paper=getComputedStyle(el).backgroundColor;
+    return {paper, shelf:bounds('.iw-lpanel'), detail:bounds('.iw-lgear-preview'), art:bounds('.iw-lgear-preview-art'),
+     dock:bounds('.iw-lgear-dock'), card:bounds('.iw-lgear-card')};
+   });
+   assert.equal(layout.paper,'rgb(238, 237, 227)','light paper backdrop');
+   assert(layout.art.width>=44&&layout.art.height>=44,'2D art is visible');
+   assert(layout.card.width>=44&&layout.card.height>=44,'equipment card hit area is at least 44 px');
+   if(config.viewport.width>config.viewport.height)
+    assert(layout.detail.left>=layout.shelf.right,'wide mode keeps 2D preview to the right of the shelf');
+   assert(layout.dock.left>=0&&layout.dock.right<=config.viewport.width,'equipment dock stays within the viewport');
+   row.checks.push({kind:'flat-equipment-layout',...layout});
+
+   assert.deepEqual(await noGear3D(),{mode:null,canvases:0},'equipment tab disables showcase and canvas portraits');
+   const art=await screen.locator('.iw-lgear-card .iw-ltile__art').evaluateAll(nodes=>nodes.map(n=>n.innerHTML));
+   assert(new Set(art).size===12,'native hat pictograms differ');
+   row.checks.push({kind:'2d-equipment-only',distinct: new Set(art).size});
    const original=await actual();
    const first=tile('hat',1);
    assert.equal(original.profile.hat,0);
@@ -153,22 +153,26 @@ try{
    }
    stage('try hat');
    await page.waitForFunction(()=>document.querySelector('.iw-lgear-card.is-preview')?.dataset.id==='lt-hat-1');
-   await advanceComponent();
-   await page.waitForFunction(()=>lockerGearG.game.showcase.chars[0]?.style?.hat===1,null,{timeout:45000});stage('hat preview shown');
+   assert.deepEqual(await noGear3D(),{mode:null,canvases:0});stage('hat candidate shown');
    assert.deepEqual(await actual(),original,'try-on never updates profile or storage');
    assert(await tile('hat',0).evaluate(e=>e.classList.contains('is-on')));
    assert(!await tile('hat',1).evaluate(e=>e.classList.contains('is-on')));
-   row.checks.push({kind:'live-try-on',style:await candidate(),saved:original.saved.hat,dock:await screen.locator('[data-id="locker-gear-dock-hat"]').innerText()});
-   if(component){
-    const art=await screen.locator('.iw-lgear-card .iw-ltile__pic canvas').evaluateAll(nodes=>nodes.map(c=>({width:c.width,height:c.height,id:c.closest('.iw-lgear-card').dataset.id,data:c.toDataURL('image/png')})));
-    row.checks.push({kind:'observed-component-thumbnails',count:art.length,distinct:new Set(art.map(x=>x.data)).size,items:art.map(({data,...item})=>item)});
-   }
+   row.checks.push({kind:'2d-candidate',candidate:await candidate(),saved:original.saved.hat,dock:await screen.locator('[data-id="locker-gear-dock-hat"]').innerText()});
    await page.screenshot({path:path.join(evidence,name+'-hat-preview.png')});
    await click(screen.locator('.iw-lgear-equip'));
    await page.waitForFunction(()=>lockerGearG.game.api.getProfile()?.style?.hat===1);
    assert.equal((await actual()).saved.hat,1);
    assert(await tile('hat',1).evaluate(e=>e.classList.contains('is-on')));
    row.checks.push({kind:'explicit-equip',profile:await actual()});
+   if(component){
+    await click(tab('hair'));
+    await page.waitForFunction(()=>lockerGearG.game.showcase.mode==='locker'&&lockerGearG.game.showcase.chars[0]?.style.hat===1);
+    await click(tab('hat'));
+    await page.waitForFunction(()=>lockerGearG.game.showcase.mode==null);
+    assert.deepEqual(await noGear3D(),{mode:null,canvases:0});
+    row.checks.push({kind:'confirmed-hat-visible-after-return-to-character'});
+   }
+
    let confirmedHat=1;
    if(fixture&&!component){
     // Simulate stylus pointer delivery through the real menu bindings.
@@ -206,12 +210,11 @@ try{
     await page.mouse.move(box.x-6,box.y+box.height/2);await page.mouse.move(box.x+box.width/2,box.y+box.height/2,{steps:5});
    }
    await page.waitForFunction(()=>document.querySelector('.iw-lgear-card.is-preview')?.dataset.id==='lt-outfit-1');
-   await advanceComponent();
-   await page.waitForFunction(()=>lockerGearG.game.showcase.chars[0]?.style?.outfit===1,null,{timeout:45000});
+   assert.deepEqual(await noGear3D(),{mode:null,canvases:0});
    assert.equal((await actual()).saved.outfit,0);
    await page.screenshot({path:path.join(evidence,name+'-outfit-preview.png')});
    // Discard an unconfirmed choice when navigating away; re-enter and check both
-   // real saved model indices and the visual Character restored from them.
+   // real saved indices and equipped 2D card selection.
    await click(screen.locator('.iw-backbtn').first());await waitScreen('main');stage('left locker');
    const exited=await actual();assert.equal(exited.saved.hat,confirmedHat);assert.equal(exited.saved.outfit,0);
    await page.waitForTimeout(220);await click(active().locator('[data-id="locker"]').first());await waitScreen('locker');
@@ -221,11 +224,28 @@ try{
    if(!config.hasTouch)await page.mouse.move(config.viewport.width-5,config.viewport.height-5);
    row.checks.push({kind:'reentry-before-restore-wait',profile:await actual(),showcase:await candidate(),
     preview:await screen.locator('.iw-lgear-preview-text').innerText()});write();
-   await advanceComponent();
-   await page.waitForFunction(hat=>lockerGearG.game.showcase.chars[0]?.style?.hat===hat&&lockerGearG.game.showcase.chars[0].style.outfit===0,confirmedHat,{timeout:45000});
+   await page.waitForFunction(()=>document.querySelector('.iw-lgear-card.is-preview')?.dataset.id==='lt-outfit-0');
+   assert.deepEqual(await noGear3D(),{mode:null,canvases:0});
    const after=await actual();assert.equal(after.saved.hat,confirmedHat);assert.equal(after.saved.outfit,0);
    row.checks.push({kind:'exit-discards-candidate',profile:after.profile,showcase:await candidate()});
    await page.screenshot({path:path.join(evidence,name+'-restored.png')});
+   // The gear-only bypass must not affect the character editor.
+   await click(tab('hair'));
+   await page.waitForFunction(()=>lockerGearG.game.showcase.mode==='locker');
+   assert(!await screen.evaluate(e=>e.classList.contains('iw-locker--gear-catalogue')));
+   assert(await screen.locator('.iw-lgear-preview').isHidden());
+   assert(await screen.locator('.iw-lgear-dock').isHidden());
+   await click(tab('hat'));
+   await page.waitForFunction(()=>lockerGearG.game.showcase.mode==null);
+   assert.deepEqual(await noGear3D(),{mode:null,canvases:0});
+   await click(tab('face'));
+   await page.waitForFunction(()=>lockerGearG.game.showcase.mode==='locker');
+   assert(!await screen.evaluate(e=>e.classList.contains('iw-locker--gear-catalogue')));
+   assert(await screen.locator('.iw-lgear-preview').isHidden());
+   await click(tab('outfit'));
+   await page.waitForFunction(()=>lockerGearG.game.showcase.mode==null);
+   assert.deepEqual(await noGear3D(),{mode:null,canvases:0});
+   row.checks.push({kind:'character-and-face-editors-still-use-showcase'});
    assert.deepEqual(row.errors,[],'browser runtime errors');row.status='passed';
   }catch(e){row.status='failed';row.error=e.stack||String(e);try{await page.screenshot({path:path.join(evidence,name+'-failed.png')});}catch{};}
   finally{await ctx.close();write();console.log(name,row.status,row.error||'');}
