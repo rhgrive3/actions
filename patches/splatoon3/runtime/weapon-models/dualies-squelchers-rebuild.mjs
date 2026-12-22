@@ -20,7 +20,7 @@ function zebra(p, g, phase = 0) {
   const read=i=>[a.getX(i),a.getY(i),a.getZ(i),n.getX(i),n.getY(i),n.getZ(i)];
   const mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
   const field=([x,y,z])=>z + .45*y + .046*Math.abs(x) + .006*Math.sin(79*y+19*z+phase)
-    + .004*Math.cos(51*z-44*y) + .002*Math.sin(119*y+51*z);
+    + .005*Math.cos(67*z-54*y+.4*phase) + .0035*Math.sin(119*y+73*z+phase);
   function clip(poly,cut,above) {
     const out=[];
     for(let j=0;j<poly.length;j++){
@@ -47,7 +47,7 @@ function zebra(p, g, phase = 0) {
     const poly=tri.map(v=>[...v,field(v)]), ts=poly.map(v=>v[6]), lo=Math.min(...ts), hi=Math.max(...ts);
     // Alternating narrow/broad irregular bands; changing width follows the tapered shell.
     const L=.036;
-    for(let k=Math.floor(lo/L);k<=Math.floor(hi/L);k++){const t=k*L, mid=t+L*(.49+.12*Math.sin(k*1.73+.6));
+    for(let k=Math.floor(lo/L);k<=Math.floor(hi/L);k++){const t=k*L, mid=t+L*(.46+.19*Math.sin(k*1.73+.6)+.07*Math.cos(k*2.33+phase));
       const band=clip(clip(poly,t,true),t+L,false);
       emit(clip(band,mid,false),black);emit(clip(band,mid,true),white);}
   }
@@ -92,12 +92,12 @@ function glyphs(p,x,z,y,s,col,dir=1){
   }
 }
 const outlineA=[[-.098,.053],[-.103,.072],[-.100,.109],[-.091,.119],[-.007,.118],
-  [.006,.113],[.048,.110],[.057,.106],[.113,.099],[.118,.093],[.116,.067],
-  [.095,.060],[.070,.059],[.057,.043],[.019,.044],[-.007,.055],[-.045,.067]];
+  [.006,.113],[.048,.110],[.057,.106],[.113,.089],[.118,.085],[.116,.069],
+  [.095,.061],[.070,.059],[.057,.043],[.019,.044],[-.007,.055],[-.045,.067]];
 const outlineB=[[-.100,.044],[-.104,.053],[-.110,.055],[-.111,.063],[-.103,.066],
   [-.096,.071],[-.094,.091],[-.100,.104],[-.111,.106],[-.109,.112],[-.100,.113],
-  [-.099,.121],[-.023,.121],[-.013,.123],[.003,.117],[.019,.113],[.101,.101],
-  [.117,.097],[.118,.085],[.084,.082],[.064,.084],[.046,.080],[.009,.048],[-.010,.045]];
+  [-.099,.121],[-.023,.121],[-.013,.123],[.003,.117],[.019,.113],[.101,.094],
+  [.117,.090],[.118,.083],[.084,.081],[.064,.084],[.046,.080],[.009,.048],[-.010,.045]];
 const lowerA=[[-.101,.084],[-.092,.097],[.099,.095],[.113,.078],[.099,.065],
   [.070,.061],[.058,.044],[.021,.040],[-.011,.048],[-.071,.033],[-.085,.040]];
 const lowerB=[[-.086,.097],[.108,.095],[.120,.081],[.117,.061],[.053,.050],
@@ -177,7 +177,15 @@ export function buildSquelchers(d,kit='base',hand='right') {
   }
   // A short ribbed collar steps down to the slender stem then up to a broad, shouldered cap.
   const stem=[[0,.111],[.012,.111],[.013,.118]];
-  for(let k=0;k<4;k++){const z=.119+k*.009;stem.push([.0135-k*.0006,z],[.0134-k*.0006,z+.0027],[.010-k*.0006,z+.0065]);}
+  if(custom){
+    // Wide stepped shoulder gives way to two narrow raised rings and a longer plain neck.
+    stem.push([.014,.119],[.014,.126],[.011,.128],[.011,.132],
+      [.0126,.133],[.0126,.136],[.011,.137],[.011,.141],
+      [.0118,.142],[.0118,.145],[.009,.147]);
+  } else for(let k=0;k<4;k++){
+    const z=.119+k*.009;
+    stem.push([.0135-k*.0006,z],[.0134-k*.0006,z+.0027],[.010-k*.0006,z+.0065]);
+  }
   stem.push([.009,.157],[.0073,.165],[.0073,.188],[.009,.193],[0,.193]);
   body.add(zlathe(stem,0,.068,0,16),C.rubber,M.rubber);
   const tip=zlathe([[0,.187],[.009,.187],[.0115,.190],[.012,.194],[.016,.197],

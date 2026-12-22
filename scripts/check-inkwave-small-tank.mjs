@@ -36,7 +36,7 @@ try {
   page.on('pageerror',e=>errors.push(String(e)));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
   const bootStarted=Date.now();
   const startup={dpr,elapsedMs:null,entry:null};result.startups.push(startup);
-  const entry=await enterRangeFromMenu(page,'http://127.0.0.1:'+server.address().port,{touch:useWebkit,timeout:240000,onProgress:receipt=>{startup.entry=receipt;save();}});
+  const entry=await enterRangeFromMenu(page,'http://127.0.0.1:'+server.address().port,{touch:useWebkit,firstRunTouchPreset:useWebkit,timeout:240000,onProgress:receipt=>{startup.entry=receipt;save();}});
   await page.evaluate(()=>{window.__inkwave.debug.freeze();window.__inkwave.debug.freezeBots();});
   Object.assign(startup,{elapsedMs:Date.now()-bootStarted,entry});save();console.log('startup',JSON.stringify(result.startups.at(-1)));
   for(const [width,height] of [[320,568],[360,800],[390,844],[960,640],[320,200],[844,390],[960,640]]) {

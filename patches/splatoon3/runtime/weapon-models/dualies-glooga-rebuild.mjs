@@ -91,7 +91,12 @@ export function buildGlooga(d,deco=false) {
   // Faceted, perforated-looking tip around the separate dark outlet, its end
   // coincident with the existing muzzle. A patterned collar replaces a flat disk.
   turned([[0,.125],[.023,.125],[.026,.129],[.026,.139],[.023,.144],[0,.144]],C.collar,20,.070);
-  turned([[.011,.139],[.024,.139],[.024,.144],[.019,.153],[.015,.159],[.012,.161],[.006,.161],[.006,.154]],C.rim,18,.070);
+  // Machined shoulder and inset outlet: the standard is visibly planar;
+  // Deco adds a dark-bronze step around the socket rather than a smooth dome.
+  const shoulder=[[.012,.139],[.024,.139],[.024,.144],[.021,.149],[.016,.153],[.016,.157]];
+  const socket=[[.016,.157],[.014,.158],[.011,.158],[.010,.161],[.006,.161],[.006,.153],[.012,.153]];
+  turned(shoulder.concat(socket.slice(1)),C.rim,deco?16:8,.070);
+  if(deco)turned([[.011,.154],[.0163,.154],[.017,.155],[.017,.157],[.016,.1585],[.013,.1585],[.011,.157]],C.collar,16,.070);
   for(let j=0;j<14;j++){
     const a=j*Math.PI/7, x=Math.cos(a)*.0258,y=.070+Math.sin(a)*.0258;
     add(cyl(.0014,[x*.974,.070+(y-.070)*.974,.130],[x,y,.139],6),C.drum,M.metal);

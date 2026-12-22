@@ -84,17 +84,27 @@ export function buildDouser(d, custom=false) {
     ink.add(zlathe([[0,.2685],[r*.36,.2685],[r*.37,.2689],[0,.2690]],x,y,0,10));
   }
 
-  // Separate bell-shaped red tank, silver neck, protective dark foot and
-  // curved rear label. Its long axis points diagonally down and back.
+  // The tilted bottle has a broad protective foot, enamel barrel and a stepped
+  // metal shoulder. Both finishes use the same casting and attachment transform.
   const bottle=new Pieces();
-  bottle.add(ylathe([[0,-.090],[.026,-.090],[.0313,-.084],[.0313,-.077],[0,-.077]],0,0,0,24),rubber,M.rubber);
-  bottle.add(ylathe([[.0295,-.082],[.032,-.078],[.032,-.037],[.031,-.033],
-    [.030,-.030],[.027,-.025],[.019,-.019],[.016,-.015],[.015,-.012]],0,0,0,24),enamel,M.gloss);
-  for(const [a,bnd,c] of [[1.95,4.47,'#e9bf40'],[2.15,2.23,dark],[2.34,2.41,dark],[2.5,2.63,dark]]){
-    const mark=c===dark;bottle.add(labelArc(mark?.03233:.03218,mark?-.066:-.074,mark?-.053:-.045,a,bnd,mark?2:16),c,M.satin);
+  const ring=(profile,colour,mat,n=24)=>bottle.add(ylathe(profile,0,0,0,n),colour,mat);
+  ring([[0,-.090],[.029,-.090],[.0328,-.088],[.0350,-.084],
+    [.0354,-.081],[.0354,-.077],[.0346,-.074],[.032,-.072]],rubber,M.rubber);
+  ring([[.032,-.072],[.0326,-.069],[.0326,-.043],[.0320,-.038],
+    [.0320,-.035]],enamel,M.gloss);
+  // A narrow enamel lip separates the shoulder band from the label.
+  ring([[.0320,-.038],[.0330,-.0365],[.0331,-.034],
+    [.0329,-.032],[.032,-.031]],enamel,M.satin);
+  ring([[.032,-.031],[.0321,-.028],[.0311,-.0265],[.0291,-.025],
+    [.029,-.022],[.026,-.020],[.023,-.019]],silver,M.metal);
+  ring([[.023,-.019],[.0235,-.016],[.021,-.014],[.018,-.013],
+    [.018,-.006],[.023,-.004],[.023,.006],[.019,.010],
+    [.013,.011],[.013,.021],[0,.021]],shaded,M.satin);
+  // Wide fixed yellow label with restrained, original marks. This remains a
+  // distinct finish on the yellow custom bottle and is not team ink.
+  for(const [a,bnd,c] of [[1.38,4.63,'#e9bf40'],[2.15,2.23,dark],[2.34,2.41,dark],[2.5,2.63,dark]]){
+    const mark=c===dark;bottle.add(labelArc(mark?.03302:.03285,mark?-.062:-.067,mark?-.049:-.044,a,bnd,mark?2:20),c,M.satin);
   }
-  bottle.add(ylathe([[.015,-.017],[.018,-.015],[.018,-.006],[.023,-.004],[.023,.006],
-    [.019,.010],[.013,.011],[.013,.021],[0,.021]],0,0,0,12),silver,M.satin);
   b.merge(bottle.transform(g=>g.rotateX(.58).translate(0,-.066,-.018)));
 
   // One visibly connected, bent hose. It departs the metal elbow, bows

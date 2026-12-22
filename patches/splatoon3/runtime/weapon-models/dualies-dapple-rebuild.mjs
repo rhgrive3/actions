@@ -16,6 +16,12 @@ const toeWindows = [[[-.087,-.083],[-.055,-.087],[-.054,-.094],[-.085,-.09]],
 // Existing reviewed side-ray contours are shared by the three frame moulds, including NOC-T.
 const up = smoothOutline(upper,32), holes = windows.map(h=>smoothOutline(h,12));
 const foot = smoothOutline(skid,20), footHoles = toeWindows.map(h=>smoothOutline(h,8));
+// Classic and Nouveau use the same thicker skid webs. Shrink each opening
+// around its own centre, leaving a genuine opening above/below the recessed rib.
+const classicFootHoles = footHoles.map(h=>{
+  const zc=h.reduce((a,p)=>a+p[0],0)/h.length, yc=h.reduce((a,p)=>a+p[1],0)/h.length;
+  return h.map(([z,y])=>[zc+(z-zc)*.82,yc+(y-yc)*.80]);
+});
 // Standard and Nouveau have a broad arched top band OVER a smaller, inset perforated
 // bracket. A single slab from shoulder to muzzle hides this crucial thickness step.
 const band=smoothOutline([[-.041,.111],[-.035,.124],[-.019,.125],[.024,.118],[.065,.105],
@@ -43,9 +49,9 @@ function frame(body, ink, frameColor, night) {
   }else{
     body.add(slab(band,.038,0,.0037),frameColor,M.gloss);
     body.add(slab(saddle,.027,0,.0022,saddleHoles),frameColor,M.satin);
-    body.add(slab(foot,.031,0,.0024,footHoles),frameColor,M.gloss);
+    body.add(slab(foot,.031,0,.0024,classicFootHoles),frameColor,M.gloss);
     // Narrow recessed ribs catch light inside the skid pockets rather than reading as slashes.
-    for(const pts of footHoles){
+    for(const pts of classicFootHoles){
       const cy=pts.reduce((a,p)=>a+p[1],0)/pts.length;
       body.add(slab(pts.map(([z,y])=>[z,cy+(y-cy)*.68]),.006,0,.0003),frameColor,M.satin);
     }
@@ -137,16 +143,16 @@ function nozzle(body) {
 
 function owlLamp(body) {
   // Distinct from the small circular muzzle: the NOC-T alone wears the large cup optic and bracket.
-  body.add(pipe([[0,.082,.065],[0,.110,.070],[0,.120,.063],[0,.137,.075]],.0034,12,6),'#737d7c',M.metal);
-  body.add(box(.021,.007,.026,0,.135,.075,.28,8,5),dark,M.satin);
+  body.add(pipe([[0,.082,.065],[0,.110,.070],[0,.116,.063],[0,.130,.075]],.0034,12,6),'#737d7c',M.metal);
+  body.add(box(.021,.007,.026,0,.128,.075,.28,8,5),dark,M.satin);
   body.add(zlathe([[0,.053],[.016,.053],[.031,.064],[.041,.079],[.044,.111],[.043,.122],
-    [.040,.126],[.036,.126],[.035,.119],[0,.119]],0,.174,0,26),dark,M.satin);
-  body.add(sphere(.035,.035,.006,0,.174,.119,20,9),'#c8d171',M.lens);
-  body.add(ring(.0385,.0022,0,.174,.124,'z',5,26),'#4b5149',M.satin);
-  body.add(box(.014,.009,.034,0,.217,.081,.24,8,5),dark,M.satin);
+    [.040,.126],[.036,.126],[.035,.119],[0,.119]],0,.167,0,26),dark,M.satin);
+  body.add(sphere(.035,.035,.006,0,.167,.119,20,9),'#c8d171',M.lens);
+  body.add(ring(.0385,.0022,0,.167,.124,'z',5,26),'#4b5149',M.satin);
+  body.add(box(.014,.009,.034,0,.210,.081,.24,8,5),dark,M.satin);
   for(const s of [-1,1]){
-    body.add(slab([[.073,.172],[.094,.184],[.107,.178],[.082,.164]],.001,s*.0415,0),'#e86636',M.print);
-    body.add(slab([[.079,.173],[.097,.179],[.093,.174],[.103,.176]],.001,s*.0422,0),enamel,M.print);
+    body.add(slab([[.073,.165],[.094,.177],[.107,.171],[.082,.157]],.001,s*.0415,0),'#e86636',M.print);
+    body.add(slab([[.079,.166],[.097,.172],[.093,.167],[.103,.169]],.001,s*.0422,0),enamel,M.print);
   }
 }
 

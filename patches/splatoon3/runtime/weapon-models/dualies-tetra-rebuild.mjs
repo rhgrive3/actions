@@ -103,9 +103,9 @@ export function buildTetra(d,{light=false}={}) {
     [.040,-.074],[.048,-.062],[.066,-.051],[.088,-.023],[.109,.009],[.112,.046]];
   body.add(shell(leg,.031,.002,28),C.black,M.satin);
   const face=[[.120,.103],[.130,.102],[.129,.076],[.130,.045],[.125,.008],[.110,-.015],[.091,-.040],
-    [.074,-.058],[.054,-.067],[.049,-.064],[.054,-.055],[.074,-.039],[.099,-.006],[.115,.014],[.116,.064]];
+    [.082,-.064],[.059,-.072],[.047,-.070],[.048,-.062],[.071,-.046],[.091,-.024],[.110,.006],[.114,.065]];
   for(const sx of[-1,1]){
-    body.add(shell(face,.004,.0015,28).translate(sx*.016,0,0),C.white,M.satin);
+    body.add(shell(face,.006,.0017,28).translate(sx*.016,0,0),C.white,M.satin);
     const joint=[[.063,-.070],[.070,-.054],[.082,-.044],[.093,-.041],[.103,-.048],
       [.105,-.056],[.094,-.064],[.079,-.072]];
     body.add(shell(joint,.007,.002,18).translate(sx*.023,0,0),C.white,M.satin);
@@ -143,6 +143,25 @@ export function buildTetra(d,{light=false}={}) {
     const bridge=rocker(fore),v=bridge.attributes.position;
     for(let i=0;i<v.count;i++){const z=v.getZ(i);v.setX(i,v.getX(i)+sx*(.016+(z-.014)*.12));}
     bridge.computeVertexNormals();body.add(bridge,C.rubber,M.rubber);
+    // The silver skid follows the outside of each split rocker.
+    const skid=[[.057,-.077],[.072,-.073],[.092,-.061],[.107,-.056],
+      [.125,-.048],[.145,-.038],[.151,-.039],[.146,-.048],[.123,-.064],
+      [.102,-.077],[.080,-.087],[.060,-.088]];
+    const insert=[[.074,-.079],[.095,-.066],[.110,-.059],[.132,-.049],
+      [.142,-.044],[.139,-.051],[.120,-.061],[.099,-.073],[.079,-.082]];
+    const follow=(g)=>{
+      const a=g.attributes.position;
+      for(let i=0;i<a.count;i++){
+        const z=a.getZ(i);
+        let j=1;while(j<fore.length-1&&fore[j][0]<z)j++;
+        const [za,,wa]=fore[j-1],[zb,,wb]=fore[j];
+        const edge=wa+(wb-wa)*(z-za)/(zb-za);
+        a.setX(i,a.getX(i)+sx*(.017+(z-.014)*.12+edge));
+      }
+      g.computeVertexNormals();return g;
+    };
+    body.add(follow(slab(skid,.005,0,.001)),C.silver,M.satin);
+    ink.add(follow(slab(insert,.0012,sx*.0029,.00025)),C.white,M.satin);
   }
   // Transverse paired elastomer bellows are sandwiched between upper and
   // lower sole. In profile the front pair leans forward along the toe curve.
@@ -175,8 +194,8 @@ export function buildTetra(d,{light=false}={}) {
     for(let q=0;q<rows.length;q++){const alpha=Math.max(0,Math.min(1,(rows[q]+.018)/.021)),yaw=sx*(.52-.32*alpha),co=Math.cos(yaw),si=Math.sin(yaw);
       for(let k=0;k<4;k++){const i=q*4+k,xx=bv.getX(i),zz=bv.getZ(i);bv.setXYZ(i,xx*co+zz*si,bv.getY(i),zz*co-xx*si);}}
     blade.computeVertexNormals();body.add(blade.translate(x,y,z),C.black,M.rubber);
-    col.add(zlathe([[0,.0054],[.014,.0054],[.0155,.0069],[.0142,.0088],[0,.0088]],0,0,0,18));
-    foot.add(ring(.007,.0007,0,0,.0095,'z',4,12),C.grey,M.satin);
+    foot.add(zlathe([[0,.0048],[.017,.0048],[.020,.0061],[.019,.0082],[.016,.009],[0,.009]],0,0,0,18),C.grey,M.satin);
+    col.add(zlathe([[0,.0088],[.015,.0088],[.017,.0095],[.016,.011],[0,.011]],0,0,0,18));
     const face=g=>g.rotateX(-.45).rotateY(sx*.20).translate(x,y,z);
     body.merge(foot.transform(face));ink.merge(col.transform(face));
   }

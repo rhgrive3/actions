@@ -39,6 +39,18 @@ function triangularBody(body,C){
   body.add(taper(core),C.rim,M.satin);
   const inset=[[-.030,.059],[-.012,.073],[.017,.083],[.059,.090],[.097,.094],[.097,.056],[.084,.052],[.055,.040],[.034,.026],[.025,.023],[.015,.029],[.001,.029],[-.009,.025],[-.016,.019],[-.029,.019]];
   for(const s of[-1,1])body.add(taper(shell(inset,.0015,s*.0119,.00045)),C.panel,M.satin);
+  if(C===BASE){
+    // Shallow molded rails, confined to the existing side silhouette.
+    const brow=[[-.026,.060],[-.013,.073],[.017,.084],[.060,.091],[.096,.096],
+      [.096,.092],[.059,.087],[.017,.080],[-.011,.069],[-.026,.056]];
+    const cheek=[[-.022,.023],[-.007,.027],[.009,.029],[.023,.024],[.033,.027],
+      [.063,.041],[.085,.051],[.087,.048],[.063,.038],[.033,.023],[.023,.020],
+      [.009,.025],[-.007,.023],[-.022,.019]];
+    for(const s of [-1,1]){
+      body.add(taper(shell(brow,.0016,s*.0128,.00035)),'#3b3a3d',M.satin);
+      body.add(taper(shell(cheek,.0014,s*.0128,.00030)),'#343438',M.satin);
+    }
+  }
   body.add(shell([[-.108,.027],[-.088,.027],[-.078,.030],[-.081,.034],[-.108,.033]],.009,0,.0005),C.frame,M.satin);
   for(const s of[-1,1])segment(body,.0112,[s*.009,.029,.001],[s*.014,.029,.001],C.frame,M.satin,14);
 }
@@ -71,8 +83,8 @@ function footTank(body,ink,C,gold,coral,hand) {
   // behind; neck and long sleeve toward the hand. Earlier horizontal hose floated short of this neck.
   const Tc=[0,-.080,-.078],pitch=-.36;
   const tank=(bag,p,color,mat,seg=20)=>bag.add(zlathe(p,0,0,0,seg).rotateX(pitch).translate(...Tc),color,mat);
-  tank(coral?body:ink,[[0,-.048],[.029,-.048],[.0335,-.044],[.034,-.037],[.034,.027],[.033,.034],[.026,.042],[.016,.046],[0,.046]],coral?'#bfc6cc':'#ffffff',coral?M.metal:M.gloss);
-  tank(body,[[.012,-.049],[.011,-.053],[.013,-.055],[.029,-.055],[.034,-.052],[.035,-.047],[.0345,-.041],[.032,-.039],[.030,-.043],[.012,-.049]],C.cap,coral?M.gloss:M.satin);
+  tank(coral?body:ink,[[0,-.048],[.029,-.048],[.0335,-.044],[.034,-.037],[.034,.027],[.033,.034],[.026,.042],[.016,.046],[0,.046]],coral?'#bac2bc':'#ffffff',coral?M.satin:M.gloss,coral?10:20);
+  tank(body,[[.012,-.049],[.011,-.053],[.013,-.055],[.029,-.055],[.034,-.052],[.035,-.047],[.0345,-.041],[.032,-.039],[.030,-.043],[.012,-.049]],C.cap,coral?M.gloss:M.satin,coral?10:20);
   tank(body,[[0,-.049],[.008,-.049],[.008,-.0525],[.0125,-.054],[.013,-.053],[.011,-.050]],gold?'#847b59':'#54534c',M.metal,8);
   const p=[0,-.073,-.044],q=[0,-.047,.039],front=[0,.042,.103],start=[0,-.009,.101];
   segment(body,.0125,p,point(p,q,.18),dark,M.satin);
@@ -88,9 +100,14 @@ function footTank(body,ink,C,gold,coral,hand) {
     const s=hand==='left'?1:-1;
     const g=(pts,t,x,col,mat=M.satin,b=.0008)=>body.add(shell(pts,t,0,b).rotateX(pitch).translate(s*x,Tc[1],Tc[2]),col,mat);
     const oval=(cz,cy,w,h)=>[[cz-w*.63,cy-h],[cz+w*.48,cy-h],[cz+w*.91,cy-h*.68],[cz+w,cy-h*.26],[cz+w*.87,cy+h*.56],[cz+w*.41,cy+h],[cz-w*.55,cy+h],[cz-w*.93,cy+h*.63],[cz-w,cy-h*.41]];
-    g(oval(-.011,0,.037,.030),.009,.031,'#a9a495',M.metal);
-    g(oval(-.011,0,.032,.025),.004,.0377,'#78796f',M.satin);
-    g(oval(-.016,0,.018,.019),.002,.0402,'#b3aaa0',M.metal,.00045);
+    // Satin silver perimeter reads as a solid cast bezel under the game lighting, not black chrome.
+    g(oval(-.011,0,.037,.030),.009,.031,'#c2c8bd',M.satin,.00145);
+    g(oval(-.011,0,.032,.025),.004,.0377,'#707b72',M.satin);
+    g(oval(-.016,0,.018,.019),.002,.0402,'#c4cbbf',M.satin,.00045);
+    // Tiny cast markings near the display, following the same outward face on both hands.
+    for(const y of [-.010,-.004,.002]){
+      g([[.006,y],[.018,y+.002],[.018,y+.004],[.006,y+.002]],.00045,.04005,'#c8d1c4',M.print,0);
+    }
     g(oval(-.016,0,.014,.014),.001,.042,'#a4dbbf',M.lens,.0002);
     g([[-.025,.003],[-.020,.007],[-.013,.002],[-.009,.005],[-.010,0],[-.014,-.001],[-.020,.002],[-.024,-.001]],.0006,.043,'#526e63',M.print,0);
     for(const [z,y] of [[-.025,-.020],[.011,-.015],[-.028,.018],[.009,.017]]){
