@@ -19,6 +19,7 @@ function stage(f) {
     spawnPads: [[0, 2.2, 0], [0, 2.2, 18]], spawnBarrier: 4.2,
     single: [{ kind: 'box', min: [-6, -1, -12], max: [6, 0, 12] }], half: [],
   });
+  f.G.actors = [];
   f.G.level = level;
   f.G.physics = new f.Physics(level);
   f.G.projectiles = { list: [], bombs: [], clouds: [], beams: [], beamPool: [], sights: new Map(), scene: { remove() {} },
@@ -40,8 +41,8 @@ async function timedPeer(originMillis) {
 }
 
 // Owner peer: the human is local, so its aim is driven by its own input.
-async function ownerPeer(hz) {
-  const { f, advance, clock } = await timedPeer(1000);
+async function ownerPeer(hz, realm) {
+  const { f, advance, clock } = realm || await timedPeer(1000);
   stage(f);
   const actor = f.make('shooter');
   actor.nid = 7; actor.owner = 'p2'; actor.team = 0; actor.slot = 0; actor.isLocal = true;
@@ -58,8 +59,8 @@ async function ownerPeer(hz) {
 }
 
 // Receiver peer: the same human is a remote proxy that only sees owner snapshots.
-async function receiverPeer(hz) {
-  const { f, advance, clock } = await timedPeer(25000);
+async function receiverPeer(hz, realm) {
+  const { f, advance, clock } = realm || await timedPeer(25000);
   stage(f);
   const remote = f.make('shooter');
   remote.nid = 7; remote.owner = 'p2'; remote.team = 0; remote.slot = 0; remote.isLocal = false;
@@ -222,9 +223,29 @@ for (const hz of HZ) {
   });
 }
 
+// The new opening matrix uses identical source and separate owner/receiver
+// realms. Create a new actor, stage and NetMatch for every case but don't
+// retain a new V8 module graph per case. Top-level tests here run serially.
+let openingRealms;
+async function openingPeers(t, hz) {
+  const [ownerRealm, receiverRealm] = await (openingRealms ??= Promise.all([
+    timedPeer(1000), timedPeer(25000),
+  ]));
+  const owner = await ownerPeer(hz, ownerRealm);
+  const receiver = await receiverPeer(hz, receiverRealm);
+  t.after(() => {
+    for (const {f,netm} of [owner,receiver]) {
+      netm.dispose();
+      f.G.actors = [];
+      f.G.match = f.G.level = f.G.physics = f.G.projectiles = null;
+    }
+  });
+  return {owner, receiver};
+}
+
 for (const mode of ['tower','boss']) {
-  test(`${mode} legacy opening reaches the guest only through its owner's accepted launch snapshot`, async()=>{
-    const hz=60, dt=1/hz, owner=await ownerPeer(hz), receiver=await receiverPeer(hz);
+  test(`${mode} legacy opening reaches the guest only through its owner's accepted launch snapshot`, async t=>{
+    const hz=60, dt=1/hz, {owner,receiver}=await openingPeers(t,hz);
     const matches=[owner.f.G.match,receiver.f.G.match];
     for (const m of matches) Object.assign(m,{mode,state:'intro',turfIntroFrames:578,bossCfg:{squad:8}});
     owner.actor.slot=receiver.remote.slot=mode==='boss'?7:0;
@@ -232,7 +253,7 @@ for (const mode of ['tower','boss']) {
     assert.equal(owner.f.beginInitialSquidSpawn(owner.actor),true);
     assert.equal(receiver.f.beginInitialSquidSpawn(receiver.remote),true);
     const launches=[];
-    receiver.f.on('squidspawn:launch', e=>launches.push(e));
+    t.after(receiver.f.on('squidspawn:launch', e=>launches.push(e)));
     for (let i=0;i<30;i++) {
       step(owner,dt); receive(receiver,publish(owner),dt);
       assert.equal(receiver.remote.s3.squidSpawn?.phase,'aim');
@@ -254,8 +275,8 @@ for (const mode of ['tower','boss']) {
 }
 
 for (const mode of ['tower','boss']) for (const phase of ['before first packet','after accepted aim packet','after final packet']) {
- test(`${mode}: promotion recovers ${phase}`, async()=>{
-    const hz=60, dt=1/hz, owner=await ownerPeer(hz), receiver=await receiverPeer(hz);
+ test(`${mode}: promotion recovers ${phase}`, async t=>{
+    const hz=60, dt=1/hz, {owner,receiver}=await openingPeers(t,hz);
     const matches=[owner.f.G.match,receiver.f.G.match];
     for (const m of matches) Object.assign(m,{mode,state:'intro',turfIntroFrames:578,bossCfg:{squad:8}});
     owner.actor.slot=receiver.remote.slot=mode==='boss'?7:0;
@@ -280,7 +301,7 @@ for (const mode of ['tower','boss']) for (const phase of ['before first packet',
       assert.ok(receiver.remote.s3.squidSpawn,'interpolated proxy still sees the older flight');
     }
     const launches=[];
-    receiver.f.on('squidspawn:launch', event=>launches.push(event));
+    t.after(receiver.f.on('squidspawn:launch', event=>launches.push(event)));
     receiver.netm.onLeave('p2',false);
     assert.equal(receiver.remote.remote,false,'host adopted proxy');
     if (phase!=='after final packet') {
