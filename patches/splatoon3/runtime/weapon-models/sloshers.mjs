@@ -237,25 +237,68 @@ function explosher(d) {
   return def;
 }
 
+// Open, rounded-rectangular chute with a tapered throat and separately finished rim.
+// Registers y/z surfaces in the existing held orientation (+Z forward).
+function wringerChute(w,h,y,z,depth,thickness) {
+  const pos=[],tri=[],n=24;
+  const ringAt=(sx,sy,yy,zz)=>{
+    for(let j=0;j<n;j++){
+      const a=j/n*Math.PI*2,c=Math.cos(a),s=Math.sin(a);
+      pos.push(sx*Math.sign(c)*Math.pow(Math.abs(c),.55),
+        yy+sy*Math.sign(s)*Math.pow(Math.abs(s),.55),
+        zz+.22*sy*Math.sign(s)*Math.pow(Math.abs(s),.55));
+    }
+  };
+  ringAt(w*.72,h*.52,y-h*.28,z-depth);
+  ringAt(w,h,y,z-.004);
+  ringAt(w-.002,h-.002,y,z);
+  ringAt(w-thickness,h-thickness,y,z-.001);
+  ringAt(w*.65,h*.43,y-h*.28,z-depth+.008);
+  for(let k=0;k<4;k++) for(let j=0;j<n;j++){
+    const a=k*n+j,b=k*n+(j+1)%n; tri.push(a,b,a+n,b,b+n,a+n);
+  }
+  // Close the deep end only, leaving the front lip and throat genuinely open.
+  const floor=pos.length/3;
+  pos.push(0,y-h*.28,z-depth+.008);
+  for(let j=0;j<n;j++)tri.push(4*n+j,4*n+(j+1)%n,floor);
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setIndex(tri);g.computeVertexNormals();
+  return g;
+}
+
 function dreadWringer(d) {
-  // Wmn_Slosher_Double: a low wide mop bucket — yellow open tub at the front, a grey metal wringer housing
-  // at the back with two black rubber rollers and a long grey press lever hinged over it, a flat grey base
-  // tray and two small rear wheels.
-  const C = { yellow: '#e4d21c', grey: '#7d8086', greyD: '#5c5f65', black: '#1d1e22', tray: '#9a9da2' };
-  const cy = BY - 0.03, cz = BZ + 0.03;
-  const body = new Pieces(), ink = new Pieces();
-  body.add(box(0.17, 0.02, 0.31, 0, cy - 0.06, cz, 0.3), C.tray, M.satin);                                       // base tray
-  openBox(body, 0.15, 0.15, 0.17, 0.008, cy + 0.02, cz + 0.06, C.yellow);                                                 // yellow tub (front)
-  body.add(box(0.15, 0.13, 0.12, 0, cy + 0.012, cz - 0.085, 0.25), C.grey, M.satin);                             // wringer housing (back)
-  for (const z of [-0.06, -0.025]) body.add(cyl(0.018, [-0.065, cy + 0.09, cz + z], [0.065, cy + 0.09, cz + z], 16), C.black, M.rubber); // rollers
-  for (const sx of [-1, 1]) body.add(box(0.012, 0.05, 0.08, sx * 0.072, cy + 0.08, cz - 0.045, 0.3), C.greyD, M.satin);         // roller cheeks
-  // press lever: two grey bars from the back hinge rising over the tub, joined by a cross bar
-  for (const sx of [-1, 1]) body.add(pipe([[sx * 0.06, cy + 0.09, cz - 0.13], [sx * 0.06, cy + 0.135, cz - 0.04], [sx * 0.055, cy + 0.12, cz + 0.08]], 0.007, 20, 6), C.greyD, M.satin);
-  body.add(cyl(0.009, [-0.06, cy + 0.12, cz + 0.08], [0.06, cy + 0.12, cz + 0.08], 12), C.greyD, M.satin);
-  for (const sx of [-1, 1]) body.add(cyl(0.016, [sx * 0.075, cy - 0.06, cz - 0.13], [sx * 0.09, cy - 0.06, cz - 0.13], 14), C.black, M.rubber); // wheels
-  wireHandle(body, cz - 0.145, C.greyD);
-  ink.add(box(0.13, 0.08, 0.15, 0, cy - 0.005, cz + 0.06, 0.2));                                                  // ink in the tub
-  return rebuild(d, { body, ink, parts: { surface: inkRect(0.12, 0.13, cy + 0.035, cz + 0.06) } });
+  // Retail turntable: two vertically stacked mouths, inclined flat press
+  // side arms, ribbed rollers, and a low metal foot with rear wheels.
+  const C={yellow:'#e4d21c',lip:'#e5d21c',grey:'#7d8086',greyD:'#5c5f65',black:'#1d1e22',tray:'#9a9da2',bolt:'#a7a7a0'};
+  const cy=BY-.03,cz=BZ+.03;
+  const body=new Pieces(),ink=new Pieces();
+  body.add(box(.173,.018,.307,0,cy-.063,cz,.26),C.tray,M.satin);
+  body.add(box(.133,.042,.111,0,cy-.034,cz-.074,.30),C.grey,M.satin);
+  body.add(wringerChute(.073,.048,cy+.088,cz+.091,.158,.007),C.lip,M.gloss);
+  body.add(wringerChute(.070,.035,cy+.005,cz+.137,.095,.006),C.grey,M.satin);
+  for(const [y,z,r] of [[cy+.051,cz+.094,.012],[cy-.023,cz+.141,.011]]){
+    body.add(cyl(r,[-.065,y,z],[.065,y,z],18),C.black,M.rubber);
+    for(let j=0;j<9;j++){
+      const a=j*Math.PI*2/9,yy=y+r*.91*Math.cos(a),zz=z+r*.91*Math.sin(a);
+      body.add(cyl(.002,[-.064,yy,zz],[.064,yy,zz],6),C.black,M.rubber);
+    }
+  }
+  for(const sx of [-1,1]){
+    body.add(slab([[-.130,.052],[-.122,.083],[.090,.037],[.095,.017],[.076,.010],[-.035,.041]]
+      .map(([z,y])=>[z+cz,y+cy]),.010,sx*.079,.001),C.greyD,M.satin);
+    body.add(slab([[-.130,.057],[-.115,.087],[-.100,.082],[-.090,.035],[-.105,.029]]
+      .map(([z,y])=>[z+cz,y+cy]),.012,sx*.079,.001),C.grey,M.satin);
+    for(const [y,z,r] of [[.024,.075,.007],[.052,-.107,.006]]){
+      body.add(cyl(r,[sx*.083,cy+y,cz+z],[sx*.094,cy+y,cz+z],6),C.bolt,M.metal);
+    }
+    body.add(cyl(.016,[sx*.075,cy+.034,cz-.133],[sx*.091,cy+.034,cz-.133],16),C.black,M.rubber);
+    body.add(cyl(.007,[sx*.091,cy+.034,cz-.133],[sx*.094,cy+.034,cz-.133],10),C.grey,M.metal);
+    body.add(box(.010,.033,.119,sx*.071,cy+.036,cz-.019,.22),C.yellow,M.gloss);
+  }
+  wireHandle(body,cz-.145,C.greyD);
+  // Recess the visible ink into the lower trough. Keep the animated surface and its pivot.
+  ink.add(box(.108,.026,.111,0,cy-.017,cz+.034,.24));
+  return rebuild(d,{body,ink,parts:{surface:inkRect(.12,.13,cy+.035,cz+.06)}});
 }
 // ------------------------------------------------------------------------------------- Slosher (Bucket)
 // Wmn_Slosher_StrongT (Splatoon 3): a black round pail lying on its side, its open mouth cut on a slant so it
