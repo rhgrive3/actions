@@ -329,7 +329,9 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.showcaseStance !== false) code = adaptShowcaseStance(rel, code, replaceOnce);
   // Menu design refresh: CSS layer last in the cascade; weapon screen hooks on the final menus.js text.
   if (options.designRefresh !== false) code = adaptDesignRefresh(rel, code, replaceOnce);
-  if (options.matchUi !== false) code = adaptMatchUi(rel, adaptJudgeStage(rel, code, replaceOnce), replaceOnce);
+  // The judgement scene is its own stage, so the paint owner chain can be replayed up to it.
+  if (options.matchUi !== false && options.judgeStage !== false) code = adaptJudgeStage(rel, code, replaceOnce);
+  if (options.matchUi !== false) code = adaptMatchUi(rel, code, replaceOnce);
   // UI fonts: after every CSS layer, so all font stacks are covered.
   if (options.weaponIcons !== false) code = rel === 'src/ui/menus.js' ? adaptSwimmerMenus(code) : adaptWeaponIcons(rel, code);
   if (options.uiFonts !== false) code = adaptUiFonts(rel, code, replaceOnce);
