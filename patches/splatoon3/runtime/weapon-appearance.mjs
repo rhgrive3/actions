@@ -1,6 +1,6 @@
 import { ALTERNATE_WEAPON_KITS } from './alternate-weapon-kits-data.mjs';
 // Device-local visual preference; gameplay kit IDs and network packets stay intact.
-import { registeredWeaponVariants, registeredWeaponCosmetics, weaponAppearanceKey, weaponVariantSpec, weaponBaseModelId, weaponDefaultAppearance, weaponModelSpec } from './weapon-models/registry.mjs';
+import { registeredWeaponVariants, weaponAppearanceKey, weaponVariantSpec, weaponBaseModelId, weaponDefaultAppearance, weaponModelSpec } from './weapon-models/registry.mjs';
 export const WEAPON_APPEARANCE_STORAGE_KEY = 'inkwave.weapon-appearances.v1';
 let session = Object.create(null);
 const failedWrites = new WeakMap();
@@ -38,8 +38,5 @@ export function weaponAppearanceOptions(id, language = 'ja') {
   const ja = language === 'ja';
   const base = weaponBaseModelId(id);
   return [{ id: '', name: ja ? 'キット標準' : 'Kit default' }, { id: base, name: ja ? '基本モデル' : 'Base' },
-    ...registeredWeaponVariants(base).map(key => ({ id: key, name: ALTERNATE_WEAPON_KITS.find(kit => kit.main === key)?.names?.[ja ? 'ja' : 'en'] || weaponVariantSpec(key).name })),
-    ...registeredWeaponCosmetics(base).map(key => {
-      const spec=weaponVariantSpec(key); return {id:key,name:ja && spec.nameJa ? spec.nameJa : spec.name};
-    })];
+    ...registeredWeaponVariants(base).map(key => ({ id: key, name: ALTERNATE_WEAPON_KITS.find(kit => kit.main === key)?.names?.[ja ? 'ja' : 'en'] || weaponVariantSpec(key).name }))];
 }

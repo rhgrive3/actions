@@ -40,9 +40,3 @@ export const FOLLOWUP_MODELS = Object.freeze({
   Maneuver_Stepper_01: appearance('Maneuver_Stepper_01','s3-maneuver-stepper','Light Tetra Dualies',d=>buildTetra(d,{light:true})),
   Maneuver_Long_01: appearance('Maneuver_Long_01','s3-maneuver-long','Custom Douser Dualies FF',d=>buildDouser(d,true)),
 });
-
-// Side Order replica is appearance only. Do not add a match weapon/kit row.
-export const COSMETIC_MODELS = Object.freeze({
-  Maneuver_Normal_O: Object.freeze({ ...appearance('Maneuver_Normal_O','dualies','Order Dualie Replicas',d=>buildSplatDualies(d,'Maneuver_Normal_O'),null,null),
-    nameJa:'オーダーマニューバー レプリカ' }),
-});

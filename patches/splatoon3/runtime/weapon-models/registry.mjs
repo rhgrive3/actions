@@ -93,7 +93,7 @@ for (const [family, mod] of FAMILIES) {
 // Alternate appearance IDs never enter the gameplay catalogue. Only implemented
 // rows are selectable; retain base IDs for direct family animation table lookups.
 const VARIANTS = new Map();
-for (const group of [SHOOTER_VARIANTS, MELEE_VARIANTS, RANGED_VARIANTS, PATTERNZ_VARIANTS, DUALIES.COSMETIC_MODELS]) {
+for (const group of [SHOOTER_VARIANTS, MELEE_VARIANTS, RANGED_VARIANTS, PATTERNZ_VARIANTS]) {
   for (const [id, spec] of Object.entries(group)) {
     if (SPECS.has(id) || VARIANTS.has(id)) throw new Error(`Duplicate weapon appearance ${id}`);
     const base = SPECS.get(spec.baseId);
@@ -134,14 +134,7 @@ export function weaponDefaultAppearance(id) {
 }
 export function weaponVariantSpec(id) { return VARIANTS.get(id) ?? null; }
 export function registeredWeaponVariants(baseId) {
-  const base = baseId === undefined ? undefined : weaponBaseModelId(baseId);
-  return [...VARIANTS.keys()].filter(id => !Object.hasOwn(DUALIES.COSMETIC_MODELS,id)
-    && (base === undefined || VARIANTS.get(id).baseId === base));
-}
-/** Optional looks without independent catalogue or kit rows. */
-export function registeredWeaponCosmetics(baseId) {
-  const base = baseId === undefined ? undefined : weaponBaseModelId(baseId);
-  return Object.keys(DUALIES.COSMETIC_MODELS).filter(id => base === undefined || VARIANTS.get(id).baseId === base);
+  return [...VARIANTS.keys()].filter(id => baseId === undefined || VARIANTS.get(id).baseId === weaponBaseModelId(baseId));
 }
 export function weaponAppearanceKey(baseId, variantId) {
   baseId = weaponBaseModelId(baseId);

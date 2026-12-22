@@ -1,6 +1,5 @@
 // Procedural Splat Dualies skins. +Z is the muzzle, +Y is up; art never moves the two native grip sockets.
 // Side, rear, and oblique reference: archived S3 Normal turntable and the S3 Enperry / Twinklez turntables.
-// Order uses the distinctly different one-piece profile in the SplatNet Order Dualie Replicas render.
 import { Pieces, M, THREE, box, zlathe, cyl, pipe, slab, part, TRIGGER_PIVOT, rebuild } from './kit.mjs';
 
 const BASE = Object.freeze({ frame:'#1d1e22', rim:'#303035', panel:'#29282b', grip:'#2f8a3a', band:'#c02a8e', joint:'#c02a8e', trigger:'#339139', sleeve:'#232327', hose:'#888b87', cap:'#292a2f', hole:'#302532' });
@@ -43,21 +42,14 @@ function triangularBody(body,C){
   body.add(shell([[-.108,.027],[-.088,.027],[-.078,.030],[-.081,.034],[-.108,.033]],.009,0,.0005),C.frame,M.satin);
   for(const s of[-1,1])segment(body,.0112,[s*.009,.029,.001],[s*.014,.029,.001],C.frame,M.satin,14);
 }
-function collarAndHorn(body,ink,C,order=false){
+function collarAndHorn(body,ink,C){
   // Recessed face: the ink button ends behind the rolled front lip. Open horn profile has both outer wall
   // and an inset inside face, so front/oblique views do not read as a solid disk.
-  const oz=order?.100:.101;
-  body.add(zlathe(capProfile(.0145,oz,.124),0,Y,0,20),order?'#99958f':C.band,order?M.metal:M.gloss);
-  body.add(zlathe([[.008,.119],[.014,.119],[.017,.124],[.020,.137],[.025,.154],[.0304,.174],[.031,.179],[.030,.182],[.0275,.1833],[.024,.1825],[.0225,.178],[.019,.169],[.014,.163],[.007,.163],[.007,.160],[.008,.119]],0,Y,0,24),order?'#8d8c86':C.grip,order?M.metal:M.gloss);
-  // Owner ink remains on the tip, not the fixed lip/junction. Order's SplatNet horn has a silver face
-  // so only the recessed small centre takes paint (there is no coloured wrap on its bottle).
-  if(order){
-    body.add(zlathe([[.0058,.165],[.018,.169],[.022,.175],[.0225,.179],[.017,.1805],[.009,.177],[.0058,.176]],0,Y,0,20),'#787874',M.metal);
-    ink.add(zlathe(capProfile(.0058,.167,.174),0,Y,0,14));
-  }else{
-    body.add(zlathe([[.0064,.163],[.020,.168],[.023,.174],[.024,.178],[.022,.180],[.016,.1796],[.011,.1775],[.0064,.173]],0,Y,0,22),C.band,M.gloss);
-    ink.add(zlathe([[0,.1755],[.006,.176],[.0125,.1775],[.0138,.1795],[.0122,.1812],[.006,.1817],[0,.1817]],0,Y,0,18));
-  }
+  body.add(zlathe(capProfile(.0145,.101,.124),0,Y,0,20),C.band,M.gloss);
+  body.add(zlathe([[.008,.119],[.014,.119],[.017,.124],[.020,.137],[.025,.154],[.0304,.174],[.031,.179],[.030,.182],[.0275,.1833],[.024,.1825],[.0225,.178],[.019,.169],[.014,.163],[.007,.163],[.007,.160],[.008,.119]],0,Y,0,24),C.grip,M.gloss);
+  // Owner ink remains on the tip, not the fixed lip/junction.
+  body.add(zlathe([[.0064,.163],[.020,.168],[.023,.174],[.024,.178],[.022,.180],[.016,.1796],[.011,.1775],[.0064,.173]],0,Y,0,22),C.band,M.gloss);
+  ink.add(zlathe([[0,.1755],[.006,.176],[.0125,.1775],[.0138,.1795],[.0122,.1812],[.006,.1817],[0,.1817]],0,Y,0,18));
 }
 function crown(body,s){
   // Independent, small geometric brand mark. Neither a Nintendo decal nor an extracted texture.
@@ -118,41 +110,7 @@ function classic(d,row,hand){
   footTank(body,ink,C,gold,coral,hand);
   return rebuild(d,{body,ink,parts:{trigger:part(trigger,TRIGGER_PIVOT)},muzzle:[0,Y,Z]});
 }
-// Order has neither the conventional triangular pin, thin upper cover, extruded ink-colored heel nor
-// exposed coloured grip. Its ivory casting joins a horned rear, handgrip and pendant forward prong.
-function order(d){
-  const body=new Pieces(),ink=new Pieces(),trigger=new Pieces();
-  // Single continuous concave shell outline (no membrane in the central opening). Broader round front
-  // and deep grip, narrowed/tapered at the two hollow-looking horn tips.
-  const outline=[[-.100,.072],[-.091,.076],[-.069,.067],[-.050,.068],[-.021,.080],[.012,.098],[.043,.105],[.077,.105],[.092,.103],[.099,.096],[.098,.085],[.094,.080],[.097,.061],[.104,.046],[.113,.027],[.119,.006],[.118,-.011],[.113,-.027],[.102,-.047],[.098,-.060],[.101,-.067],[.099,-.076],[.094,-.079],[.087,-.075],[.082,-.065],[.079,-.051],[.083,-.033],[.091,-.007],[.092,.009],[.087,.028],[.078,.046],[.067,.060],[.058,.064],[.046,.062],[.033,.051],[.018,.035],[.002,.023],[-.001,.009],[-.004,-.012],[-.009,-.030],[-.011,-.048],[-.010,-.058],[-.014,-.064],[-.025,-.066],[-.035,-.063],[-.039,-.057],[-.039,-.046],[-.031,-.015],[-.028,.006],[-.030,.025],[-.039,.038],[-.054,.045],[-.070,.051],[-.090,.061],[-.100,.067]];
-  const ivory='#e8d8c4';
-  const g=shell(outline,.030,0,.0034);
-  // Organic edges dome in three dimensions. In particular the rear tip and forward tail thin along X.
-  const p=g.attributes.position;
-  for(let i=0;i<p.count;i++){const z=p.getZ(i),y=p.getY(i),rear=Math.max(.26,Math.min(1,(z+.110)/.063)),front=y<.01&&z>.070?Math.max(.45,Math.min(1,(y+.090)/.058)):1;p.setX(i,p.getX(i)*Math.min(rear,front));}
-  g.computeVertexNormals();body.add(g,ivory,M.gloss);
-  // The very shallow round casting marks are ivory, not high-contrast screws.
-  for(const s of[-1,1])for(const [y,z,r] of [[.061,-.024,.0058],[.086,.047,.006],[.062,.079,.0048]]){
-    segment(body,r,[s*.0155,y,z],[s*.0164,y,z],'#d8c7b6',M.satin);
-    segment(body,r*.81,[s*.0164,y,z],[s*.0169,y,z],'#dfcfbd',M.gloss);
-  }
-  collarAndHorn(body,ink,BASE,true);
-  const tc=[0,-.082,-.056],ang=-.66;
-  const bottle=(prof,col,mat,seg=20)=>body.add(zlathe(prof,0,0,0,seg).rotateX(ang).translate(...tc),col,mat);
-  bottle([[0,-.058],[.028,-.058],[.030,-.055],[.031,-.049],[.028,.012],[.025,.017],[.019,.020],[.016,.020],[0,.018]],'#93918a',M.metal);
-  bottle([[.019,.015],[.025,.016],[.027,.020],[.025,.023],[.014,.025],[.013,.022],[.019,.020]],'#c0b9ad',M.metal);
-  bottle([[0,.020],[.013,.020],[.014,.024],[.011,.030],[.005,.032],[0,.031]],'#817e76',M.metal,14);
-  bottle([[.005,.028],[.009,.030],[.009,.041],[.007,.043],[0,.043]],'#a59b8f',M.metal,14);
-  const lineStart=[0,-.065,-.035],lineEnd=[0,-.052,.087];
-  body.add(pipe([lineStart,[0,-.082,-.018],[0,-.085,.006],[0,-.079,.030],[0,-.065,.052],lineEnd],.0036,18,8),'#777772',M.metal);
-  segment(body,.0115,[0,-.052,.057],[0,-.052,.084],'#9d9b93',M.metal);
-  segment(body,.0060,[0,-.052,.084],[0,-.052,.105],'#b0aaa0',M.metal);
-  // The little warm-grey moving ridge sits behind the shell; it still animates on the native hinge.
-  trigger.add(shell([[.014,.030],[.027,.035],[.034,.029],[.035,.020],[.030,.012],[.023,.015],[.025,.021]],.010,0,.001),'#ccc0b4',M.satin);
-  return rebuild(d,{body,ink,parts:{trigger:part(trigger,TRIGGER_PIVOT)},muzzle:[0,Y,Z]});
-}
 export function buildSplatDualies(d,row='Maneuver_Normal_00',hand='right'){
-  if(row==='Maneuver_Normal_O')return order(d);
   if(!['Maneuver_Normal_00','Maneuver_Normal_01','Maneuver_Normal_02'].includes(row))throw new RangeError('Unknown Splat Dualies appearance: '+row);
   return classic(d,row,hand);
 }

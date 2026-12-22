@@ -10,8 +10,7 @@ const muzzle = new Map(Object.entries({
   's3-maneuver-stepper': [0,.065,.147], 's3-maneuver-long': [0,.070,.274],
 }));
 const kits = ALTERNATE_WEAPON_KITS.filter(k => muzzle.has(k.baseId));
-const rows = [...[...muzzle.keys()].map(id=>({id,base:id})), ...kits.map(k=>({id:k.id,base:k.baseId,row:k.main})),
-  { id:'Maneuver_Normal_O',base:'dualies',row:'Maneuver_Normal_O' }];
+const rows = [...[...muzzle.keys()].map(id=>({id,base:id})), ...kits.map(k=>({id:k.id,base:k.baseId,row:k.main}))];
 let promise;
 const runtime=()=>promise??=fixture({fullRuntime:true,includeCharacter:true,productionComposition:true,
   extraExports:`export {getWeaponDef} from './inkwave-public/src/game/character-weapons.js';
@@ -38,7 +37,7 @@ function verifyMesh(d,id){
   return tris;
 }
 
-test('all six base definitions, nine alternate kits and Order appearance resolve to distinct valid real models',async()=>{
+test('all six base definitions, nine alternate kits resolve to distinct valid real models',async()=>{
   const f=await runtime();assert.equal(kits.length,9);
   const hashes=new Set();
   for(const {id,base,row} of rows){
@@ -71,15 +70,22 @@ test('all six base definitions, nine alternate kits and Order appearance resolve
     }else assert.equal(left,d,id+' symmetric definition is shared');
     console.log(JSON.stringify({id,base,row,triangles,left:left!==d}));
   }
-  assert.equal(hashes.size,16);
-  assert(!kits.some(k=>k.main==='Maneuver_Normal_O'),'Order look is cosmetic, not a new kit');
-  assert(!f.registry.registeredWeaponVariants().includes('Maneuver_Normal_O'));
-  assert.deepEqual([...f.registry.registeredWeaponCosmetics('dualies')],['Maneuver_Normal_O']);
-  assert(f.appearance.weaponAppearanceOptions('dualies','ja').some(o=>o.id==='Maneuver_Normal_O'&&o.name==='オーダーマニューバー レプリカ'));
-  assert(!f.appearance.weaponAppearanceOptions('shooter','ja').some(o=>o.id==='Maneuver_Normal_O'));
-  assert.equal(f.appearance.setWeaponAppearance('dualies','Maneuver_Normal_O'), 'Maneuver_Normal_O');
-  assert.equal(f.appearance.selectedWeaponAppearance('dualies'), 'Maneuver_Normal_O');
-  f.appearance.setWeaponAppearance('dualies','');
+  assert.equal(hashes.size,15);
+});
+
+test('the removed replica is not selectable and a stale saved preference is ignored',async()=>{
+  const f=await runtime(), removed='Maneuver_Normal_O';
+  assert(!ALTERNATE_WEAPON_KITS.some(k=>k.main===removed));
+  assert.equal(f.registry.weaponVariantSpec(removed),null);
+  assert.deepEqual(
+    Array.from(f.appearance.weaponAppearanceOptions('dualies','ja'),o=>o.id).sort(),
+    ['', 'dualies', ...kits.filter(k=>k.baseId==='dualies').map(k=>k.main)].sort(),
+  );
+  let saved=JSON.stringify({dualies:removed});
+  const storage={getItem:()=>saved,setItem:(_key,value)=>{saved=value;}};
+  assert.equal(f.appearance.selectedWeaponAppearance('dualies',storage),'dualies');
+  assert.equal(f.appearance.setWeaponAppearance('dualies',removed,storage),'dualies');
+  assert(!Object.hasOwn(JSON.parse(saved),'dualies'));
 });
 
 test('production Character uses the correct cached visual in both hands, without changing the shot socket',async()=>{
