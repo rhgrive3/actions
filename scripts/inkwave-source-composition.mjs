@@ -23,6 +23,7 @@ import { adaptPauseModalLifetime } from '../patches/local-quality/pause-modal-li
 import { adaptOnlineAsyncEntry } from '../patches/local-quality/online-async-entry-adapter.mjs';
 import { adaptLandscapePracticeWeapons } from '../patches/local-quality/landscape-practice-weapons-adapter.mjs';
 import { adaptLandscapeGearNativeKeys } from '../patches/local-quality/landscape-gear-native-keys-adapter.mjs';
+import { adaptLockerGearCatalog } from '../patches/local-quality/locker-gear-catalog-adapter.mjs';
 import { adaptCharacterVisualStability } from '../patches/local-quality/character-visual-stability-adapter.mjs';
 import { adaptFxShaderStability } from '../patches/local-quality/fx-shader-stability-adapter.mjs';
 import { adaptMenuCardLayout } from '../patches/local-quality/menu-card-layout-adapter.mjs';
@@ -37,6 +38,10 @@ import { adaptGpuWaste20261218 } from '../patches/local-quality/gpu-waste-202612
 import { adaptRenderFirst } from '../patches/local-quality/render-first-adapter.mjs';
 import { adaptEarlyFlush } from '../patches/local-quality/early-flush-adapter.mjs';
 import { adaptInkShadingLite } from '../patches/local-quality/ink-shading-lite-adapter.mjs';
+import { adaptShowcaseShaderWarm } from '../patches/local-quality/showcase-shader-warm-adapter.mjs';
+import { adaptDesignRefresh } from '../patches/local-quality/design-refresh-adapter.mjs';
+import { adaptUiFonts } from '../patches/local-quality/ui-fonts-adapter.mjs';
+import { adaptWeaponIcons } from '../patches/local-quality/weapon-icons-adapter.mjs';
 import { adaptTouchMenuContextStability } from '../patches/local-quality/touch-menu-context-stability-adapter.mjs';
 import { adaptTabletTouchResponsiveness } from '../patches/local-quality/tablet-touch-responsiveness-adapter.mjs';
 import { adaptBrushRapidFireUi } from '../patches/local-quality/brush-rapid-fire-ui-adapter.mjs';
@@ -314,6 +319,13 @@ export function adaptBuildSource(rel, code, options = {}) {
   // Early GPU submission experiment (opt-in): anchors are the final main.js text.
   if (options.earlyFlush !== false) code = adaptEarlyFlush(rel, code, replaceOnce);
   if (options.inkShadingLite !== false) code = adaptInkShadingLite(rel, code, replaceOnce);
+  if (options.showcaseShaderWarm !== false) code = adaptShowcaseShaderWarm(rel, code, replaceOnce);
+  code = adaptLockerGearCatalog(rel, code);
+  // Menu design refresh: CSS layer last in the cascade; weapon screen hooks on the final menus.js text.
+  if (options.designRefresh !== false) code = adaptDesignRefresh(rel, code, replaceOnce);
+  // UI fonts: after every CSS layer, so all font stacks are covered.
+  if (options.weaponIcons !== false) code = adaptWeaponIcons(rel, code);
+  if (options.uiFonts !== false) code = adaptUiFonts(rel, code, replaceOnce);
   return code;
 }
 

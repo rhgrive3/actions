@@ -899,3 +899,286 @@ html:not(.iw-touch) .iw-ui:not(.is-touch) .iw-results > .iw-prompts { top: calc(
 @font-face { font-family: 'IW JP Display'; src: url('../local-quality/fonts/iw-jp-display.woff2') format('woff2');
   font-weight: 400; font-style: normal; font-display: swap;
   unicode-range: U+3000-3003, U+3005-3012, U+3014-3019, U+301C-301D, U+301F, U+3031-3035, U+303B-303D, U+3041-3094, U+3099-309A, U+309D-309E, U+30A0-30FE, U+4E00-4E01, U+4E07, U+4E0A-4E0B, U+4E0D-4E0E, U+4E18, U+4E21, U+4E26, U+4E2D, U+4E45, U+4E57, U+4E59, U+4E71, U+4E7E, U+4E86, U+4E88, U+4E8C, U+4E92, U+4EA4, U+4EAD, U+4EBA, U+4ECA, U+4ED5-4ED6, U+4ED8, U+4EE3, U+4EE5, U+4EF2, U+4EF6, U+4EFB, U+4F11, U+4F1D, U+4F38, U+4F4D-4F4F, U+4F53, U+4F5C, U+4F75, U+4F7F, U+4FDD, U+4FE1, U+4FEE, U+5009, U+500B, U+500D, U+5012, U+5024, U+505C, U+5074, U+5098-5099, U+50BE, U+50CF, U+512A, U+5143, U+5145-5146, U+5148-5149, U+5165, U+5168, U+516C, U+5171, U+5178, U+5185-5186, U+518D, U+51A5, U+51E6, U+51FA, U+5206-5207, U+521D, U+5225, U+5229, U+5236, U+524A, U+524D, U+5263, U+5272, U+529B, U+52A0, U+52A3, U+52A9, U+52B9, U+52D5, U+52DD, U+52E2, U+5316, U+533A, U+5341, U+534A, U+5354, U+5358, U+539F, U+53C2, U+53CD-53CE, U+53D6-53D7, U+53E4, U+53E9, U+53EF-53F0, U+53F3, U+53F7, U+5404, U+5408, U+540C-540D, U+5411, U+5426, U+542B, U+5438, U+5468, U+5473, U+547D, U+54E1, U+55B6, U+5668, U+56DE, U+56E3, U+56F2-56F3, U+56FA, U+5727-5728, U+5730, U+5742, U+5747, U+578B, U+57E0, U+57FA, U+5831, U+5834, U+5857, U+587E, U+5883, U+5897, U+58C1, U+58CA, U+58F0, U+5909, U+5915-5916, U+591A, U+5927, U+592A, U+592E, U+5931, U+5947-5948, U+5965, U+5973, U+597D, U+59A8, U+59CB, U+59FF, U+5B57-5B58, U+5B66, U+5B88-5B89, U+5B8C, U+5B9A, U+5B9F, U+5BB3, U+5BB6, U+5BFE, U+5C01-5C02, U+5C04, U+5C0F, U+5C11, U+5C4A-5C4B, U+5C5E, U+5C64, U+5C71, U+5CE1, U+5DE5-5DE6, U+5DE8, U+5DEE, U+5DFB, U+5E02, U+5E2F, U+5E38, U+5E3D, U+5E73-5E74, U+5E83, U+5E8A, U+5E8F, U+5E95, U+5EA6-5EA7, U+5EAB, U+5EF6, U+5F0F, U+5F15, U+5F31, U+5F35, U+5F37, U+5F3E, U+5F53, U+5F57, U+5F62, U+5F69, U+5F70-5F71, U+5F79, U+5F84-5F85, U+5F8C, U+5F93, U+5F97, U+5FA9, U+5FAE, U+5FB4, U+5FC5, U+5FDC, U+6012, U+6027, U+60C5, U+60D1, U+60F3, U+610F, U+611F, U+614B, U+6163, U+6210, U+6226, U+623B, U+6240, U+624B, U+6253, U+6280, U+6291, U+6295, U+6298, U+629E, U+62BC, U+62C5, U+62D2, U+62E1, U+62F3, U+62FE, U+6301, U+6307, U+6311, U+6319, U+632F, U+634C, U+63A2, U+63A5, U+63A8, U+63CF, U+63DA-63DB, U+63F4, U+63FA, U+643A, U+6483, U+64CD, U+6539, U+653B, U+653E, U+6557, U+6559, U+6563, U+6570, U+6574-6575, U+6587, U+6589, U+65AC-65AD, U+65B0, U+65B9, U+65BD, U+65CB, U+65E5, U+65E7, U+65E9, U+6607, U+660E, U+6620, U+663C, U+6642, U+66AB, U+66F2, U+66F4, U+66FF-6700, U+6709, U+671F, U+672A-672C, U+6761, U+6765, U+677F, U+679C, U+67A0, U+67B6, U+6821, U+683C, U+685F, U+691C, U+697D, U+69CB, U+69D8, U+6A19, U+6A29-6A2A, U+6A4B, U+6A5F, U+6B21, U+6B62-6B63, U+6B66, U+6B69, U+6B8B, U+6BB5, U+6BBB, U+6BD4, U+6C17, U+6C34, U+6C42, U+6C60, U+6C7A, U+6C88, U+6CAB, U+6CBB, U+6CC1, U+6CC9, U+6CD5, U+6CE2, U+6CE8, U+6CF3, U+6D3B, U+6D41, U+6D6E, U+6D77, U+6D88, U+6DF1, U+6E08, U+6E13, U+6E1B, U+6E29, U+6E2C, U+6E2F, U+6E80, U+6E90, U+6E96, U+6E9C-6E9D, U+6EC5, U+6F14, U+6F6E, U+6FC3, U+706F, U+70AD, U+70B9, U+70C8, U+7121, U+714C, U+7167, U+71B1, U+71C8, U+7206, U+722A, U+7248, U+7269, U+7279, U+727D, U+72B6, U+72D9, U+7372, U+7387, U+73FE, U+7403, U+7406, U+74B0, U+751F, U+7528, U+7531-7532, U+753B, U+754C, U+756A, U+7570, U+767A-767B, U+7684, U+76DB, U+76E4, U+76EE, U+76F4, U+76F8, U+771F, U+7740, U+77E2, U+77E5, U+77ED, U+7832, U+7834, U+786C, U+78BA, U+793A, U+7981, U+79D2, U+79F0, U+79FB, U+7A0B, U+7A2E, U+7A4D, U+7A7A, U+7A81, U+7A93, U+7ACB, U+7ADC, U+7AEF, U+7AF9, U+7B2C, U+7B49, U+7B52, U+7B54, U+7B94, U+7BA1, U+7BC4, U+7CBE, U+7CFB, U+7D04, U+7D30, U+7D42, U+7D4C, U+7D50, U+7D66, U+7D71, U+7D99-7D9A, U+7DAD, U+7DB2, U+7DBA, U+7DCF, U+7DDA, U+7DE8, U+7DF4, U+7E26, U+7E2E, U+7E3E, U+7E5A, U+7F6E, U+7F8E, U+7FD2, U+8000, U+8005, U+8010, U+805E, U+808C, U+80FD, U+8155, U+8179, U+81EA, U+8239, U+8272, U+8276, U+82F1, U+8377, U+843D, U+8457, U+84BC, U+853D, U+884C, U+8853, U+885B, U+885D, U+8861, U+8868, U+88AB, U+88C5, U+88CF, U+88DC, U+8972, U+8981, U+898B, U+8996, U+899A, U+89A7, U+89AA, U+89D2, U+89E3, U+89E6, U+8A00, U+8A08, U+8A18, U+8A2D, U+8A31, U+8A3A, U+8A3C, U+8A66, U+8A73, U+8A8D, U+8A9E, U+8AAC-8AAD, U+8AB0, U+8ABF, U+8C37, U+8CA0, U+8CAB, U+8CBB-8CBC, U+8CDE, U+8CEA, U+8D70, U+8D77, U+8D85, U+8D8A, U+8DB3, U+8DDD, U+8DE1, U+8DEF, U+8DF3, U+8E0F, U+8E44, U+8E8D, U+8EAB, U+8EE2, U+8EFD, U+8F03, U+8FBC, U+8FD1, U+8FD4, U+8FF7, U+8FFD, U+9000-9001, U+9003, U+9006, U+900F, U+901A, U+901F-9020, U+9023, U+9032, U+9045, U+904A-904B, U+904E, U+9053-9054, U+9060, U+9069, U+906E, U+9078, U+907A, U+907F, U+90E8, U+914D, U+91CD-91CF, U+91D1, U+9244, U+9271, U+9283, U+9332, U+9375, U+9577, U+9589, U+958B, U+9593, U+95D8, U+9632, U+963B, U+964D, U+9650, U+9663-9664, U+9670, U+9678, U+967D, U+968E, U+9694, U+9699, U+969B-969C, U+96A0, U+96A3, U+96C6, U+96E2-96E3, U+96E8, U+96F2, U+96FB, U+9752, U+9759, U+975E, U+9762, U+97F3, U+97FF, U+9806, U+982D, U+98A8, U+98DB, U+9928, U+9AA8, U+9AD8, U+9AEA, U+9E97, U+9EC4, U+FF01-FF0A, U+FF0C-FF3D, U+FF3F, U+FF41-FF5E; }
+
+/* Gear-power workbench: in-game equipment catalogue grammar, not an owned-item catalogue.
+   The weapon kit form and native selects retain their original state/validation paths. */
+.iw-loadout > .s3-gear[open] {
+  width: min(60rem, 76vw);
+  max-height: calc(100% - var(--u) * 12 - var(--sat) - var(--sab));
+  background: #211d2e;
+}
+.s3-gear__workspace {
+  --gear-accent: #82cedb;
+  min-width: 0;
+  margin: .65rem .75rem;
+  padding: .6rem;
+  color: #171722;
+  border-radius: 1.15rem .6rem 1.15rem .6rem;
+  background:
+    repeating-linear-gradient(135deg, transparent 0 14px, #1b1b2510 14px 16px, transparent 16px 32px),
+    repeating-linear-gradient(90deg, #deddd6 0 3px, #e9e8e1 3px 23px);
+  border: 2px solid #171722;
+}
+.s3-gear__workspace[data-piece="1"] { --gear-accent: #81e0bf; }
+.s3-gear__workspace[data-piece="2"] { --gear-accent: #f4b05f; }
+.s3-gear__workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: .55rem;
+  align-items: start;
+}
+.s3-gear__shelf, .s3-gear__detail {
+  min-width: 0;
+  color: #fff;
+  background: #15141e;
+  border: 2px solid #282633;
+  border-radius: .9rem .45rem .9rem .45rem;
+  padding: .55rem;
+}
+.s3-gear__shelf-title {
+  margin: 0 0 .5rem;
+  color: #181824;
+  background: var(--gear-accent);
+  border-radius: .65rem .2rem .55rem .2rem;
+  padding: .3rem .6rem;
+  font-weight: 900;
+}
+.s3-gear__choices {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .35rem;
+  max-height: min(46vh, 22rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: .2rem;
+  align-content: start;
+}
+.s3-gear__choice {
+  display: grid;
+  grid-template-rows: minmax(2.2rem, auto) minmax(1.9em, auto);
+  justify-items: center;
+  align-content: center;
+  gap: .23rem;
+  width: 100%;
+  min-width: 0;
+  min-height: 4.5rem;
+  border: 2px solid #ffffff30;
+  border-radius: .55rem .25rem .6rem .3rem;
+  padding: .3rem .15rem;
+  color: #fff;
+  cursor: pointer;
+  background: linear-gradient(155deg, #ffffff20, #ffffff07 65%), #34333e;
+  box-shadow: inset 0 0 0 1px #101018, 0 2px 0 #08080d;
+  font: 800 .72rem/1.15 'Rubik', 'IW JP Body', sans-serif;
+  text-align: center;
+  position: relative;
+}
+.s3-gear__choice-icon {
+  display: grid;
+  place-content: center;
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+  border-radius: 50%;
+  background: #101018;
+  box-shadow: 0 0 0 2px #ffffff4d;
+  font-size: 1rem;
+}
+.s3-gear__choice-label {
+  overflow-wrap: anywhere;
+  display: block;
+  max-width: 100%;
+}
+.s3-gear__choice.is-equipped { border-color: #b4ea55; background-color: #444d25; }
+.s3-gear__choice.is-equipped::after {
+  content: '✓';
+  position: absolute;
+  top: .12rem;
+  right: .14rem;
+  color: #172015;
+  background: #b4ea55;
+  border-radius: 50%;
+  width: 1.15rem;
+  height: 1.15rem;
+  display: grid;
+  place-items: center;
+  font-size: .8rem;
+}
+.s3-gear__choice.is-preview, .s3-gear__choice:focus-visible {
+  outline: 2px solid #f8ec57;
+  outline-offset: -1px;
+  box-shadow: 0 0 0 2px #202020;
+}
+.s3-gear__detail-name {
+  display: block;
+  margin: 0 0 .35rem;
+  color: #161622;
+  background: var(--gear-accent);
+  border-radius: .55rem .25rem .55rem .2rem;
+  padding: .35rem .55rem;
+  font-weight: 900;
+  overflow-wrap: anywhere;
+}
+.s3-gear__detail-ap { color: #f4ebdb; font-weight: 800; }
+.s3-gear__actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem; }
+.s3-gear__actions > button {
+  min-height: 44px;
+  border: 2px solid #ffffff44;
+  border-radius: .55rem .25rem .55rem .2rem;
+  color: #fff;
+  background: #41404d;
+  font: 800 .82rem/1.15 'Rubik', 'IW JP Body', sans-serif;
+  padding: .35rem .65rem;
+  cursor: pointer;
+}
+.s3-gear__actions > .s3-gear__confirm { color: #15151d; background: #d8ec56; border-color: #d8ec56; }
+.s3-gear__actions > button:disabled { opacity: .45; cursor: default; }
+.s3-gear__tabs { display: flex; gap: .35rem; margin-top: .55rem; align-items: stretch; }
+.s3-gear__tab {
+  --dock-color: #74b8e3;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 64px;
+  color: #101017;
+  background: var(--dock-color);
+  border: 2px solid #181820;
+  border-radius: .65rem .3rem .65rem .3rem;
+  padding: .3rem .25rem;
+  display: grid;
+  grid-template-columns: 1fr;
+  justify-items: center;
+  gap: .2rem;
+  font: 900 .78rem/1.15 'Rubik', 'IW JP Body', sans-serif;
+  text-align: center;
+  cursor: pointer;
+}
+.s3-gear__tab[data-piece="1"] { --dock-color: #80d6b4; }
+.s3-gear__tab[data-piece="2"] { --dock-color: #b7a1e8; }
+.s3-gear__tab[aria-selected="true"] {
+  border-color: #fff35b;
+  outline: 2px solid #26232c;
+  translate: 0 -.15rem;
+  box-shadow: 0 .2rem 0 #201d294d;
+}
+.s3-gear__tab-powers { display: flex; gap: .15rem; align-items: center; justify-content: center; max-width: 100%; }
+.s3-gear__tab-power {
+  display: inline-grid;
+  place-items: center;
+  width: .95rem;
+  height: .95rem;
+  border-radius: 50%;
+  color: #fff;
+  background: #25232e;
+  font-size: .65rem;
+  overflow: hidden;
+  flex: none;
+}
+.s3-gear__tab-power[data-slot="0"] { width: 1.3rem; height: 1.3rem; font-size: .8rem; }
+.s3-gear__status { min-height: 1.35em; margin: .45rem 0 0; color: #282634; font-size: .76rem; font-weight: 800; overflow-wrap: anywhere; }
+.s3-gear .s3-gear__slot-group[hidden] { display: none !important; }
+.s3-gear__workspace button:focus-visible { outline: 3px solid #f6ef5e; outline-offset: 2px; }
+@media (max-width: 650px) {
+  .s3-gear__workbench { grid-template-columns: minmax(0, 1fr); }
+  .s3-gear__choices { max-height: 16rem; }
+  .s3-gear__choice { min-height: 4.6rem; }
+}
+@media (max-width: 400px) {
+  .s3-gear__workspace { margin: .4rem; padding: .4rem; }
+  .s3-gear__choices { gap: .25rem; }
+  .s3-gear__choice { font-size: .68rem; padding-inline: .1rem; }
+  .s3-gear__tab { padding-inline: .12rem; }
+  .s3-gear__tab-power { width: .84rem; height: .84rem; }
+}
+:is(html.iw-touch .iw-ui, .iw-ui.is-touch) .iw-loadout > .s3-gear[open] {
+  width: auto;
+  max-height: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .s3-gear__workspace * { transition: none; }
+}
+/* Original compact part pictograms and colour-coded ability markers. */
+.s3-gear__piece-icon {
+  display: block;
+  width: 1.8rem;
+  height: 1.25rem;
+  background: #1a1825;
+}
+.s3-gear__piece-icon[data-piece-kind="head"] {
+  clip-path: polygon(10% 65%, 10% 47%, 25% 14%, 61% 8%, 78% 24%, 85% 60%, 100% 72%, 100% 88%, 0 88%, 0 71%);
+}
+.s3-gear__piece-icon[data-piece-kind="clothes"] {
+  clip-path: polygon(22% 0, 37% 5%, 50% 23%, 63% 5%, 78% 0, 100% 32%, 82% 58%, 72% 45%, 72% 100%, 28% 100%, 28% 45%, 18% 58%, 0 32%);
+}
+.s3-gear__piece-icon[data-piece-kind="shoes"] {
+  clip-path: polygon(7% 10%, 40% 10%, 52% 46%, 74% 55%, 95% 67%, 100% 91%, 0 91%, 0 68%);
+}
+.s3-gear__choice-icon[data-group="ink"], .s3-gear__tab-power[data-group="ink"] { color: #9feaa5; }
+.s3-gear__choice-icon[data-group="move"], .s3-gear__tab-power[data-group="move"] { color: #9de0ff; }
+.s3-gear__choice-icon[data-group="special"], .s3-gear__tab-power[data-group="special"] { color: #fde17d; }
+.s3-gear__choice-icon[data-group="fixed"], .s3-gear__tab-power[data-group="fixed"] { color: #f4c0ff; }
+.s3-gear__tab-power { width: 1.3rem; height: 1.3rem; font-size: .53rem; }
+.s3-gear__tab-power[data-slot="0"] { width: 1.55rem; height: 1.55rem; font-size: .65rem; }
+@media (max-width: 400px) {
+  .s3-gear__tab-power { width: 1rem; height: 1rem; font-size: .44rem; }
+  .s3-gear__tab-power[data-slot="0"] { width: 1.2rem; height: 1.2rem; font-size: .52rem; }
+}
+
+/* A power marker is a two-character sigil, not a second wrapped label.
+   The complete ability name remains on the card, native select and ARIA. */
+.s3-gear__choice-icon,
+.s3-gear__tab-power,
+.s3-gear-detail-card__disk { white-space: nowrap; line-height: 1; }
+.s3-gear__choice-icon { font-size: .80rem; }
+
+/* Keep the shelf and preview simultaneously visible on short wide screens.
+   Only the shelf scrolls internally; the full labels and 44px controls remain
+   available rather than hiding content or forcing tiny tap targets. */
+@media (orientation: landscape) and (min-width: 651px) and (max-height: 440px) {
+  .s3-gear__workspace { margin: .3rem .5rem; padding: .35rem; }
+  .s3-gear__workbench { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: .35rem; }
+  .s3-gear__shelf, .s3-gear__detail { padding: .35rem; }
+  .s3-gear__shelf-title { margin: 0 0 .25rem; padding: .2rem .4rem; font-size: .85rem; line-height: 1.2; }
+  .s3-gear__choices { max-height: min(48vh, 13rem); gap: .25rem; }
+  .s3-gear__choice { min-height: 3.5rem; grid-template-rows: auto auto; gap: .12rem; padding-block: .2rem; }
+  .s3-gear__choice-icon { width: 1.65rem; height: 1.65rem; font-size: .68rem; }
+  .s3-gear__workspace .s3-gear-detail-card { gap: .2rem; padding: .25rem; }
+  .s3-gear__workspace .s3-gear-detail-card__heading { padding: .18rem .35rem; }
+  .s3-gear__workspace .s3-gear-detail-card__slots { gap: .15rem; padding: .2rem; }
+  .s3-gear__workspace .s3-gear-detail-card__slot { gap: .12rem; padding: .12rem .05rem; }
+  .s3-gear__workspace .s3-gear-detail-card__disk { width: min(100%, 1.9rem); }
+  .s3-gear__workspace .s3-gear-detail-card__slot.is-primary .s3-gear-detail-card__disk { width: min(100%, 2.2rem); }
+  .s3-gear__workspace .s3-gear-detail-card__name { line-height: 1.15; }
+  .s3-gear__workspace .s3-gear-detail-card__focus { padding: .1rem .15rem; font-size: .73rem; }
+  .s3-gear__workspace .s3-gear-detail-card__focus small { margin-top: .05rem; }
+  .s3-gear__detail-name { margin: .15rem 0; padding: .18rem .35rem; font-size: .8rem; }
+  .s3-gear__detail-ap { font-size: .72rem; }
+  .s3-gear__actions { gap: .25rem; margin-top: .2rem; }
+  .s3-gear__tabs { margin-top: .3rem; gap: .3rem; }
+  .s3-gear__tab {
+    min-height: 44px; grid-template-columns: auto auto minmax(0, 1fr);
+    align-items: center; justify-items: center; gap: .25rem; padding: .2rem .3rem;
+  }
+  .s3-gear__piece-icon { width: 1.2rem; height: .92rem; }
+  .s3-gear__tab-power { width: 1.05rem; height: 1.05rem; font-size: .48rem; }
+  .s3-gear__tab-power[data-slot="0"] { width: 1.25rem; height: 1.25rem; font-size: .56rem; }
+  .s3-gear__status { margin-top: .2rem; }
+}
+
+/* Shared original ability pictograms; the surrounding controls expose full names.
+   Absolute sizing is relative to the full disk; an auto-sized grid track would
+   resolve the SVG percentage against its smaller intrinsic track. */
+.s3-gear-ability-icon {
+  display: block;
+  position: absolute;
+  inset: 10%;
+  width: 80%;
+  height: 80%;
+  pointer-events: none;
+  overflow: hidden;
+}
+.s3-gear__choice-icon, .s3-gear__tab-power, .s3-gear-detail-card__disk {
+  position: relative;
+  place-items: center;
+  place-content: center;
+}

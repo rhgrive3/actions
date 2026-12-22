@@ -10,6 +10,14 @@ export const SQUIDROLL_MENU_INSTALLER_SHA256='897584395e2e3e070e5d499d1e579c7fd2
 export const THROW_PREDICTION_MENU_INSTALLER_SHA256='3628cf5e2435cbd6b28d7f011f1e7d551594cc3a0198b351367203423bdd1966';
 // Exact successor removes only the redundant, already guarded charger install.
 export const DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256='ce1124f81097b21af94e3e28fc1133e3b5b0b33a5c8a705043355217a12d5b11';
+// Exact gear-workbench successor, independently sealed over the single-charger installer.
+export const GEAR_WORKBENCH_MENU_INSTALLER_SHA256='43953d28e28159fa339924f5a77a1edd8ac02e72587efedd0f8d4f661a274709';
+export const GEAR_WORKBENCH_MENU_INPUT_SHA256=Object.freeze({
+ 'patch/runtime/gear-layout.mjs':'bf58b027448eec671886a5013c2e9861903f0271fa2f535d78c2a5f5f402466a',
+ 'patch/runtime/gear-interaction.mjs':'6fe900c8535d6285c9251eb9cce37e98fddff35005b6d8e04b83fc1321a9e2fc',
+ 'patch/runtime/gear-ui-details.mjs':'f6f6e144b896dca51865cb8ed44598b2e8809c4b3ea58555b2e77d3df8d19563',
+ 'patch/runtime/gear-ability-icon.mjs':'3a60ee33b66da5d2d496eb6572cc88ffd6276466a8fb11dc827efc82a57db264',
+});
 export const isThrowPredictionMenuInstallerHash=hash=>hash===THROW_PREDICTION_MENU_INSTALLER_SHA256||hash===DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256;
 export const MENU_ICON_INPUT_SHA256=Object.freeze({
  'patch/runtime/ui-kit-icons.mjs':'d4196644a1867263f6ba22814d7d0174426ec838031c5b3df51e6360d47e2e08',
@@ -198,6 +206,28 @@ export function restoreDeduplicatedChargerMenuInstaller(source){
  assert.equal(hash(prior),THROW_PREDICTION_MENU_INSTALLER_SHA256,'Complete previous throw prediction installer epoch');
  return prior;
 }
+
+// The gear workbench is a separate two-site successor: both the imports and
+// the outermost loadout wrapper reverse exactly to the complete charger epoch.
+// The newly owned modules are separately sealed against source AND manifest.
+const gearWorkbenchInstallerChanges=Object.freeze([
+ ["import { installGear } from './gear.mjs';\n",
+  "import { installGear, abilityPoints } from './gear.mjs';\nimport { createGearLayout } from './gear-layout.mjs';\nimport { bindGearInteraction } from './gear-interaction.mjs';\n"],
+ ["  installMenuLayout(api);\n",
+  "  installMenuLayout(api);\n  // Apply the gear workbench outside both the catalogue and menu-navigation\n  // decorators. Native selects remain the only loadout/storage authority.\n  if (api.Menus) {\n    const loadout = api.Menus.prototype._scr_loadout;\n    api.Menus.prototype._scr_loadout = function (...args) {\n      const screen = loadout.apply(this, args);\n      const panel = screen?.el?.querySelector('details.s3-gear');\n      if (panel?.ownerDocument?.defaultView) {\n        const fields = Array.from(panel.children).filter(el => el.tagName === 'FIELDSET' && !el.classList.contains('s3-catalogue'));\n        if (fields.length === 3) {\n          const layout = createGearLayout(panel.ownerDocument, { fields });\n          panel.insertBefore(layout.root, fields[0]);\n          bindGearInteraction(layout, { menus: this, screen, abilityPoints });\n        }\n      }\n      return screen;\n    };\n  }\n"],
+]);
+export function projectGearWorkbenchMenuInstaller(source){
+ assert.equal(hash(source),DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256,'Reviewed single charger installer epoch');
+ for(const [before,after] of gearWorkbenchInstallerChanges)source=once(source,before,after);
+ assert.equal(hash(source),GEAR_WORKBENCH_MENU_INSTALLER_SHA256,'Reviewed gear-workbench menu installer epoch');
+ return source;
+}
+export function restoreGearWorkbenchMenuInstaller(source){
+ assert.equal(hash(source),GEAR_WORKBENCH_MENU_INSTALLER_SHA256,'Reviewed gear-workbench menu installer epoch');
+ for(const [before,after] of [...gearWorkbenchInstallerChanges].reverse())source=once(source,after,before);
+ assert.equal(hash(source),DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256,'Complete single charger predecessor for gear workbench');
+ return source;
+}
 export function verifyMenuInstallerSourceIdentity(source,manifestDigest,historicalDigest,frozen,iconInputs={},frozenIcon,frozenSquidroll){
  assert.equal(historicalDigest,HISTORICAL_MENU_INSTALLER_SHA256,'Original menu installer pin');
  assert.equal(hash(frozen),HISTORICAL_MENU_INSTALLER_SHA256,'Frozen menu installer epoch');
@@ -205,19 +235,22 @@ export function verifyMenuInstallerSourceIdentity(source,manifestDigest,historic
  assert.equal(manifestDigest,observed,'Emitted menu installer input matches actual repository source bytes');
  if(observed===HISTORICAL_MENU_INSTALLER_SHA256){
   assertHistoricalInstaller(source,frozen);
-  return {epoch:'historical-installer',sourceSha256:observed,historicalSha256:observed,iconInputs:{},effectInputs:{},predictionInputs:{}};
+  return {epoch:'historical-installer',sourceSha256:observed,historicalSha256:observed,iconInputs:{},effectInputs:{},predictionInputs:{},gearInputs:{}};
  }
+ const gearWorkbench=observed===GEAR_WORKBENCH_MENU_INSTALLER_SHA256;
+ const predecessor=gearWorkbench?restoreGearWorkbenchMenuInstaller(source):source;
+ const predecessorHash=gearWorkbench?DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256:observed;
  let epoch;
- if(observed===ICON_MENU_INSTALLER_SHA256){
-  restoreReviewedMenuInstaller(source,frozen);epoch='catalogue-kit-icons';
+ if(predecessorHash===ICON_MENU_INSTALLER_SHA256){
+  restoreReviewedMenuInstaller(predecessor,frozen);epoch='catalogue-kit-icons';
  }else{
-  let squidrollInstaller=source;
-  if(isThrowPredictionMenuInstallerHash(observed)){
-   const prior=observed===DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256?restoreDeduplicatedChargerMenuInstaller(source):source;
+  let squidrollInstaller=predecessor;
+  if(isThrowPredictionMenuInstallerHash(predecessorHash)){
+   const prior=predecessorHash===DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256?restoreDeduplicatedChargerMenuInstaller(predecessor):predecessor;
    squidrollInstaller=restoreThrowPredictionMenuInstaller(prior,frozenSquidroll);
-   epoch='catalogue-kit-icons-squidroll-effects-and-throw-prediction';
+   epoch=gearWorkbench?'catalogue-kit-icons-squidroll-effects-throw-prediction-and-gear-workbench':'catalogue-kit-icons-squidroll-effects-and-throw-prediction';
   }else{
-   assert.equal(observed,SQUIDROLL_MENU_INSTALLER_SHA256,'Reviewed Squid Roll menu installer epoch');
+   assert.equal(predecessorHash,SQUIDROLL_MENU_INSTALLER_SHA256,'Reviewed Squid Roll menu installer epoch');
    epoch='catalogue-kit-icons-and-squidroll-effects';
   }
   const iconInstaller=restoreSquidrollMenuInstaller(squidrollInstaller,frozenIcon);
@@ -233,7 +266,7 @@ export function verifyMenuInstallerSourceIdentity(source,manifestDigest,historic
   iconHashes[key]=actual;
  }
  const effectHashes={};
- if(observed===SQUIDROLL_MENU_INSTALLER_SHA256||isThrowPredictionMenuInstallerHash(observed))for(const [key,expected] of Object.entries(SQUIDROLL_MENU_INPUT_SHA256)){
+ if(predecessorHash===SQUIDROLL_MENU_INSTALLER_SHA256||isThrowPredictionMenuInstallerHash(predecessorHash))for(const [key,expected] of Object.entries(SQUIDROLL_MENU_INPUT_SHA256)){
   const input=iconInputs[key];
   assert.ok(input&&typeof input.source==='string','Required Squid Roll effect source: '+key);
   const actual=hash(input.source);
@@ -248,7 +281,7 @@ export function verifyMenuInstallerSourceIdentity(source,manifestDigest,historic
   effectHashes[key]=actual;
  }
  const predictionHashes={};
- if(isThrowPredictionMenuInstallerHash(observed))for(const [key,expected] of Object.entries(THROW_PREDICTION_MENU_INPUT_SHA256)){
+ if(isThrowPredictionMenuInstallerHash(predecessorHash))for(const [key,expected] of Object.entries(THROW_PREDICTION_MENU_INPUT_SHA256)){
   const input=iconInputs[key];
   assert.ok(input&&typeof input.source==='string','Required throw prediction source: '+key);
   const actual=hash(input.source);
@@ -257,5 +290,14 @@ export function verifyMenuInstallerSourceIdentity(source,manifestDigest,historic
   assert.equal(input.manifestDigest,actual,'Emitted throw prediction input matches actual repository source: '+key);
   predictionHashes[key]=actual;
  }
- return {epoch,sourceSha256:observed,historicalSha256:HISTORICAL_MENU_INSTALLER_SHA256,iconInputs:iconHashes,effectInputs:effectHashes,predictionInputs:predictionHashes};
+ const gearHashes={};
+ if(gearWorkbench)for(const [key,expected] of Object.entries(GEAR_WORKBENCH_MENU_INPUT_SHA256)){
+  const input=iconInputs[key];
+  assert.ok(input&&typeof input.source==='string','Required gear-workbench source: '+key);
+  const actual=hash(input.source);
+  assert.equal(actual,expected,'Reviewed gear-workbench source: '+key);
+  assert.equal(input.manifestDigest,actual,'Emitted gear-workbench input matches actual repository source: '+key);
+  gearHashes[key]=actual;
+ }
+ return {epoch,sourceSha256:observed,historicalSha256:HISTORICAL_MENU_INSTALLER_SHA256,iconInputs:iconHashes,effectInputs:effectHashes,predictionInputs:predictionHashes,gearInputs:gearHashes};
 }

@@ -131,6 +131,7 @@ const IDENTITY_FILES = [
   'landscape-weapon-drawer-adapter.mjs',
   'landscape-home-adapter.mjs',
   'landscape-weapons-adapter.mjs',
+  'locker-gear-catalog-adapter.mjs', 'locker-gear-catalog-style.mjs',
   'landscape-online-adapter.mjs',
   'landscape-settings-adapter.mjs',
   'offscreen-hair-target-adapter.mjs',
@@ -192,7 +193,7 @@ const IDENTITY_FILES = [
   'score-reticle-adapter.mjs', 'map-teammate-status-adapter.mjs',
   'issue-461-sfx-mute.mjs', 'issue-480-camera-shake-fidelity.mjs',
   'audio-listener-adapter.mjs', 'runtime/audio-listener.mjs',
-  'resource-adapter.mjs', 'shadow-visibility-pass.mjs', 'resource-budget.mjs', 'gtao-budget.mjs', 'grade-output-fusion.mjs', 'portrait-work.mjs', 'depth-cache.mjs',
+  'resource-adapter.mjs', 'shadow-visibility-pass.mjs', 'resource-budget.mjs', 'gtao-budget.mjs', 'grade-output-fusion.mjs', 'portrait-work.mjs', 'showcase-shader-warm.mjs', 'showcase-shader-warm-adapter.mjs', 'depth-cache.mjs',
   'aim-profile-adapter.mjs', 'aim-profile.mjs', 'medal-adapter.mjs',
   'ui-actor-lifetime-adapter.mjs',
   'tenacity-adapter.mjs', 'tenacity.mjs',
@@ -233,6 +234,7 @@ const IDENTITY_FILES = [
   'queue-world-20261024-adapter.mjs', 'showcase-idle-pools-adapter.mjs',
   'touch-menu-context-stability-adapter.mjs',
   'tablet-touch-responsiveness-adapter.mjs', 'brush-rapid-fire-ui-adapter.mjs', 'map-open-stability-adapter.mjs',
+  'design-refresh-adapter.mjs', 'menu-weapon-art.mjs', 'weapon-gauges.mjs', 'weapon-sort.mjs', 'weapon-board.mjs', 'zevant-logo.mjs', 'ui-fonts-adapter.mjs', 'weapon-icons-adapter.mjs', 'fonts/zv-display.woff2', 'fonts/zv-text.woff2',
 ];
 
 export function replaceOnce(code, before, after, label) {

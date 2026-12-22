@@ -276,7 +276,7 @@ export function installPortraitCharacterReuse(Character, api) {
     this.bl.next = 0.6 + random() * 2.5; this.att.t = 0.3 + random() * 0.8; this.mxT = 2 + random() * 4;
     this.sighT = 4 + random() * 5; this.gripT = 4 + random() * 5; this.lookT = 0.5 + random(); this.earT = 3 + random() * 4;
     this.rng = random;
-    this.setDance(request.kind === 'body' ? 'lobby_pose' : 'menu_idle');
+    this.setDance(request.kind === 'body' || request.kind === 'heroRoller' ? 'lobby_pose' : 'menu_idle');
     return this;
   };
 
@@ -307,7 +307,8 @@ function cancelIdle(task) {
 const PORTRAIT_WORK_INSTALLED = Symbol.for('inkwave.local-quality.portrait-work.v1');
 
 function portraitTargetSize(req) {
-  return Math.max(32, Math.min(512, (req?.size | 0) || 128));
+  // Full-figure menu art is shown at up to two thirds of the screen height; every other tile stays within 512.
+  return Math.max(32, Math.min(req?.kind?.startsWith('hero') ? 1024 : 512, (req?.size | 0) || 128));
 }
 
 export function liveMatchPortraitProtected(G) {
@@ -596,7 +597,7 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
         this._lockerPortraitCharacter = character;
         if (locker) character._lockerPreview = true;
         character.setLod?.(locker ? 'hero' : 'game');
-        character.setDance(job.req.kind === 'body' ? 'lobby_pose' : 'menu_idle');
+        character.setDance(job.req.kind === 'body' || job.req.kind === 'heroRoller' ? 'lobby_pose' : 'menu_idle');
         const ready = character._localOctolingHeadReady;
         if (!ready) {
           if (profileHead) {
