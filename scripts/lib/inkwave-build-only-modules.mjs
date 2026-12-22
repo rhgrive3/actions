@@ -39,6 +39,7 @@ export const BUILD_ONLY_PATCH_MODULES = new Set([
   'patches/local-quality/landscape-online-adapter.mjs',
   'patches/local-quality/landscape-settings-adapter.mjs',
   'patches/local-quality/design-refresh-adapter.mjs',
+  'patches/local-quality/multiplayer-design-adapter.mjs',
   'patches/local-quality/zevant-logo.mjs',
   'patches/local-quality/ui-fonts-adapter.mjs',
   'patches/local-quality/weapon-icons-adapter.mjs',
