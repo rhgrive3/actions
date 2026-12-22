@@ -18,6 +18,12 @@ PR 2209 の統合後、`82f033d0` を起点に公開用の起動処理を変更�
 
 試合中の `window.__G.game.matchWorkerStats?.state` が `running` なら Worker で更新中。`fallback` は起動失敗によりメインに戻った状態で、`error` フィールドに理由を残す。対象外または明示的に無効にした場合は統計が `null` になる。空文字や未知の指定は無効として扱う。試合開始後に Worker が停止した場合は完全な状態を復元できないため、従来どおり一時停止して再試合を案内する。
 
+### 公開用ビルドのローカル検証
+
+実装 `139e51e9` から Pages と同じ `INKWAVE_PAGES_NATIVE=1` で作成。`contentHash` は `24b9acc775dac646a80ea6ef41649f198bfa60f4b3e316c59f727d3f34139e82`。関連テスト206件、起動容量検査、パッチ確認、移行監査に合格した。
+
+Chromium と SwiftShader で URL 指定なし、海女美術大学、ナワバリ10秒、スロッシャー、通常ボット7体、低画質で判定まで実行した。Worker が1,352段を処理し、メイン側の Match.update は0回。60・30・20 Hz 相当の移動・射撃で各2秒120段、120 Hz 相当のジャンプで2秒120段を確認。最終の塗り比率は終了時点と一致した。塗りの有効転送量は累計62,037,568バイト、最古の入力から応答処理開始まで最長約17.4秒。ソフトウェア描画での機能試験であり、端末の入力遅れや性能改善を示す値ではない。証拠は `.ci-scratch/worker-public/` に保存した。
+
 ### 何をどこで実行するか
 
 - `patches/reliability/start-adapter.mjs` と `patches/splatoon3/bootstrap.mjs` が起動を分岐する。Worker は HTML の import map を引き継がないので、`patches/loading-cache/` で Worker 用に出力するモジュールの Three 参照をハッシュ算出前に相対 URL に解決する。通常版も同じ版の資材を使う。`inkwave-public/` は無変更。
