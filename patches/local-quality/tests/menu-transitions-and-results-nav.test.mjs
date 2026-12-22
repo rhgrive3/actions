@@ -557,6 +557,7 @@ test('_scr_lobby openLoadout lazily hydrates offscreen weapon SVGs and disconnec
     SPECIALS: { sp0: { id: 'sp0', name: 'Inkstorm' } },
     STAT_LABELS: [['range', 'Range'], ['damage', 'Damage']],
     STAT_ICONS: { range: '<svg/>', damage: '<svg/>' },
+    zevantGauges: () => [{ key: 'range', label: 'Range', value: 0.5 }, { key: 'power', label: 'Damage', value: 0.5 }, { key: 'blaze', label: 'Fire rate', value: 0.5 }],
     KIND_LABEL: { shooter: 'Shooter' },
     weaponIcon: (id) => { iconRenderCount++; return `<svg data-w="${id}"/>`; },
     specialIcon: () => '<svg/>',

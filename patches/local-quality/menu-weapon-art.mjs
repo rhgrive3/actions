@@ -11,15 +11,28 @@
 import * as THREE from 'three';
 import { G } from '../../src/core/ctx.js';
 import { getWeaponDef } from '../../src/game/character-weapons.js';
+import { installWeaponSort } from './weapon-sort.mjs';
+import { installWeaponBoard } from './weapon-board.mjs';
+import { ALTERNATE_WEAPON_KITS } from '../splatoon3/runtime/alternate-weapon-kits-data.mjs';
+import { selectedWeaponAppearance } from '../splatoon3/runtime/weapon-appearance.mjs';
+import { weaponBaseModelId, weaponDefaultAppearance } from '../splatoon3/runtime/weapon-models/registry.mjs';
 import { getPlasticMaterial, getInkMaterial } from '../../src/game/character-mats.js';
 
-const W = 192, H = 128;
+const W = 192, H = 128;       // grid tile; the equipped-weapon card asks for twice this
 const urls = new Map();       // key -> object URL (or '' after a failure)
 const waiting = new Map();    // key -> Set of callbacks
-const pending = [];           // keys in request order
+const pending = [];           // keys, next one first
 let studio = null, frame = 0, inFlight = false, idleTimer = 0;
 
-const keyOf = (id, hex) => id + '|' + hex;
+const keyOf = (id, hex, scale) => id + '|' + hex + '|' + scale;
+// The weapon whose stock model looks like this one with the player's appearance choice applied.
+function shownModelId(id) {
+  const chosen = selectedWeaponAppearance(id);
+  if (chosen === weaponDefaultAppearance(id)) return id;
+  const kit = ALTERNATE_WEAPON_KITS.find((k) => k.main === chosen);
+  return kit ? kit.id : chosen === weaponBaseModelId(id) ? chosen : id;
+}
+const figureKind = (id) => (/^(s3-)?roller(-|$)/.test(id) ? 'heroRoller' : 'hero');   // a roller stands on the floor
 
 function inkColor() {
   const c = G.teamColors && G.teamColors[0];
@@ -66,7 +79,7 @@ function buildStudio() {
   const presScene = new THREE.Scene();
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), pres); quad.frustumCulled = false; presScene.add(quad);
   const presCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  return { scene, group, cam, rt, rt8, pres, presScene, presCam, quad, box: new THREE.Box3(), v: new THREE.Vector3(), p: new THREE.Vector3(), m: new THREE.Matrix4(), clr: new THREE.Color() };
+  return { scene, group, cam, rt, rt8, pres, presScene, presCam, quad, box: new THREE.Box3(), b: new THREE.Box3(), v: new THREE.Vector3(), p: new THREE.Vector3(), m: new THREE.Matrix4(), clr: new THREE.Color() };
 }
 
 function disposeStudio() {
@@ -75,30 +88,41 @@ function disposeStudio() {
   studio = null;
 }
 
+// Everything the held weapon is built from (character.js _weaponInstance): shell and ink, plus the
+// roller's separate spinning drum and the charger's coil.
+function weaponPieces(d) {
+  return [
+    { geo: d.body }, { geo: d.ink, ink: true }, { geo: d.glow, ink: true },
+    { geo: d.drum, ink: true, at: d.drumAt }, { geo: d.drumCaps, at: d.drumAt },
+  ].filter((x) => x.geo);
+}
+
 // Fit the model into the W x H frame. Long weapons (chargers, rollers, brushes) may tilt up to
 // the right instead of shrinking to a thin line, the way weapon icons are usually drawn.
 function frameWeapon(S, d) {
-  const box = S.box.makeEmpty();
-  for (const g of [d.body, d.ink]) {
-    if (!g) continue;
+  const box = S.box.makeEmpty(), pieces = weaponPieces(d);
+  for (const { geo: g, at } of pieces) {
     if (!g.boundingBox) g.computeBoundingBox();
-    box.union(g.boundingBox);
+    const b = S.b.copy(g.boundingBox);
+    box.union(at ? b.translate(at) : b);
   }
   if (box.isEmpty()) return false;
   const c = box.getCenter(S.v);
   // Viewed from -x, a little above and toward the muzzle: the muzzle points to the screen's right,
   // like the class glyphs it replaces.
   const cam = S.cam;
-  cam.position.set(c.x - 3, c.y + 0.9, c.z + 0.55);
+  // A roller is seen from nearer its front, so the drum shows its width and not just its end cap.
+  if (d.drum) cam.position.set(c.x - 2.2, c.y + 1.3, c.z + 2);
+  else cam.position.set(c.x - 3, c.y + 0.9, c.z + 0.55);
   cam.up.set(0, 1, 0);
   cam.lookAt(c);
   cam.updateMatrixWorld(true);
   const inv = S.m.copy(cam.matrixWorld).invert(), p = S.p, xy = [];
-  for (const g of [d.body, d.ink]) {
-    const pos = g && g.attributes && g.attributes.position;
+  for (const { geo: g, at } of pieces) {
+    const pos = g.attributes && g.attributes.position;
     if (!pos) continue;
     const step = Math.max(1, Math.floor(pos.count / 2500));
-    for (let i = 0; i < pos.count; i += step) { p.fromBufferAttribute(pos, i).applyMatrix4(inv); xy.push(p.x, p.y); }
+    for (let i = 0; i < pos.count; i += step) { p.fromBufferAttribute(pos, i); if (at) p.add(at); p.applyMatrix4(inv); xy.push(p.x, p.y); }
   }
   if (!xy.length) return false;
   let best = null;
@@ -128,16 +152,21 @@ function finish(key, url) {
 
 function renderOne(key) {
   const r = G.renderer;
-  const [id] = key.split('|');
+  const [id, , scale] = key.split('|');
+  const w = W * scale, h = H * scale;
   if (!r || !r.readRenderTargetPixelsAsync) { finish(key, ''); return null; }
   if (!studio) studio = buildStudio();
   const S = studio;
+  if (S.rt.width !== w) { S.rt.setSize(w, h); S.rt8.setSize(w, h); }
   let d;
   try { d = getWeaponDef(id); } catch (e) { console.warn('[weapon art] model', id, e); finish(key, ''); return null; }
   if (!d || !frameWeapon(S, d)) { finish(key, ''); return null; }
-  const body = new THREE.Mesh(d.body, getPlasticMaterial());
-  const ink = new THREE.Mesh(d.ink, getInkMaterial(inkColor()));
-  S.group.add(body, ink);
+  const meshes = weaponPieces(d).map(({ geo, ink, at }) => {
+    const m = new THREE.Mesh(geo, ink ? getInkMaterial(inkColor()) : getPlasticMaterial());
+    if (at) m.position.copy(at);
+    return m;
+  });
+  S.group.add(...meshes);
   S.scene.environment = G.env?.envMap || null;
   const prevRT = r.getRenderTarget(), prevAuto = r.autoClear, prevAlpha = r.getClearAlpha();
   r.getClearColor(S.clr);
@@ -152,22 +181,22 @@ function renderOne(key) {
     S.pres.uniforms.uExposure.value = r.toneMappingExposure;
     r.setRenderTarget(S.rt8);
     r.render(S.presScene, S.presCam);
-    const buf = new Uint8Array(W * H * 4);
-    read = r.readRenderTargetPixelsAsync(S.rt8, 0, 0, W, H, buf).then(() => buf);
+    const buf = new Uint8Array(w * h * 4);
+    read = r.readRenderTargetPixelsAsync(S.rt8, 0, 0, w, h, buf).then(() => buf);
   } finally {
     S.pres.uniforms.tMap.value = null;
     r.setRenderTarget(prevRT);
     r.setClearColor(S.clr, prevAlpha);
     r.autoClear = prevAuto;
-    S.group.remove(body, ink);
+    S.group.remove(...meshes);
   }
   return read.then((buf) => new Promise((resolve) => {
     const cv = document.createElement('canvas');
-    cv.width = W; cv.height = H;
+    cv.width = w; cv.height = h;
     const ctx = cv.getContext('2d');
-    const img = ctx.createImageData(W, H);
-    const row = W * 4;
-    for (let y = 0; y < H; y++) img.data.set(buf.subarray((H - 1 - y) * row, (H - y) * row), y * row);
+    const img = ctx.createImageData(w, h);
+    const row = w * 4;
+    for (let y = 0; y < h; y++) img.data.set(buf.subarray((h - 1 - y) * row, (h - y) * row), y * row);
     ctx.putImageData(img, 0, 0);
     cv.toBlob((blob) => { cv.width = cv.height = 0; resolve(blob ? URL.createObjectURL(blob) : ''); }, 'image/png');
   })).then((url) => finish(key, url), (e) => { console.warn('[weapon art] read', e); finish(key, ''); });
@@ -187,19 +216,19 @@ function pump() {
 }
 
 /** Ask for a weapon's thumbnail. cb(url|null) may run synchronously on a cache hit. Returns a cancel function. */
-export function requestWeaponThumb(id, cb) {
-  const key = keyOf(id, '#' + inkColor().getHexString());
+export function requestWeaponThumb(id, cb, scale = 1) {
+  const key = keyOf(shownModelId(id), '#' + inkColor().getHexString(), scale);
   if (urls.has(key)) { cb(urls.get(key) || null); return () => {}; }
   let set = waiting.get(key);
   if (!set) { set = new Set(); waiting.set(key, set); }
   set.add(cb);
-  if (!pending.includes(key)) pending.push(key);
+  if (!pending.includes(key)) pending.unshift(key);   // what was asked for last is what is on screen now
   if (!frame) frame = requestAnimationFrame(pump);
   return () => { set.delete(cb); };
 }
 
 /** Swap each weapon tile's glyph for its model render as the tile scrolls into view. */
-export function attachWeaponThumbs(root, cards) {
+function attachWeaponThumbs(root, cards) {
   if (typeof IntersectionObserver === 'undefined' || !cards?.length) return () => {};
   const cancels = new Map();
   const apply = (card, url) => {
@@ -215,7 +244,7 @@ export function attachWeaponThumbs(root, cards) {
     slot.appendChild(img);
   };
   const io = new IntersectionObserver((entries) => {
-    for (const e of entries) {
+    for (const e of entries.reverse()) {   // the queue serves the latest request first: keep reading order
       const card = e.target, id = card._wid;
       if (!id) continue;
       if (e.isIntersecting) {
@@ -228,15 +257,36 @@ export function attachWeaponThumbs(root, cards) {
   return () => { io.disconnect(); for (const cancel of cancels.values()) cancel(); cancels.clear(); };
 }
 
+/** Weapon screen mounted: tile pictures, sort order, board layout and the figure. The screen's own destroy also ends them. */
+export function mountWeaponScreen(menus, cards, weapons, id) {
+  const scr = menus._scr, stop = attachWeaponThumbs(null, cards), destroy = scr.destroy;
+  installWeaponSort(menus, scr, weapons);
+  const unboard = installWeaponBoard(menus, scr, weapons, { requestThumb: requestWeaponThumb });
+  scr.destroy = (...args) => { stop(); unboard?.(); clearTimeout(menus._heroTimer); menus._heroCancel?.cancel?.(); return destroy?.apply(scr, args); };
+  scr._zevantEquipped = unboard?.showEquipped;
+  showLoadoutHero(menus, id);
+}
+
+/** The player changed how a weapon looks: redraw its pictures and the figure. */
+export function refreshWeaponArt(menus, id) {
+  const base = weaponBaseModelId(id), scr = menus._scr;
+  for (const c of scr?.el.querySelectorAll('.iw-wcard') || []) {
+    const img = c._wid && weaponBaseModelId(c._wid) === base && c.querySelector('.iw-wthumb');
+    if (img) requestWeaponThumb(c._wid, (url) => { if (url) img.src = url; });
+  }
+  scr?._zevantEquipped?.(true);
+  showLoadoutHero(menus, id);
+}
+
 /** The squidkid holding the weapon under focus, on the right side of the weapon screen. */
 export function showLoadoutHero(menus, id) {
   clearTimeout(menus._heroTimer);
   menus._heroTimer = setTimeout(() => {
-    const screen = menus.el?.querySelector('.iw-loadout');
+    // the outgoing screen can still be in the document while it fades: always the current one
+    const screen = menus._scr?.el?.matches?.('.iw-loadout') ? menus._scr.el : null;
     const sc = G.game && G.game.showcase;
-    if (!screen || !sc || !sc.portrait) return;
     // Touch layouts scroll the grid over the whole screen: no room for the figure, and no portrait work.
-    if (document.documentElement.classList.contains('iw-touch') || menus.el?.classList.contains('is-touch')) return;
+    if (!screen || !sc || !sc.portrait || isTouch(menus)) return;
     let host = screen.querySelector('.iw-loadout__hero');
     if (!host) {
       host = document.createElement('div');
@@ -244,16 +294,19 @@ export function showLoadoutHero(menus, id) {
       host.setAttribute('aria-hidden', 'true');
       screen.insertBefore(host, screen.querySelector('.iw-loadout__body'));
     }
-    if (host.dataset.weapon === id) return;
-    host.dataset.weapon = id;
+    const model = shownModelId(id);
+    if (host.dataset.weapon === model) return;
+    host.dataset.weapon = model;
+    host.classList.toggle('is-wide', figureKind(id) === 'heroRoller');
     menus._heroCancel?.cancel?.();
     const [a] = menus._accent();
     let style = {};
     try { style = menus._style(); } catch {}
-    menus._heroCancel = sc.portrait({ style, color: a, weaponOpponentColor: G.teamColors?.[1], kind: 'body', size: 512, weapon: id }, (cv) => {
+    menus._heroCancel = sc.portrait({ style, color: a, weaponOpponentColor: G.teamColors?.[1], kind: figureKind(id), size: 1024, weapon: model }, (cv) => {
+      sc._releasePortraitTargets?.(false);
       if (!cv) return;
       queueMicrotask(() => {
-        if (!host.isConnected || host.dataset.weapon !== id) return;
+        if (!host.isConnected || host.dataset.weapon !== model) return;
         cv.className = 'iw-loadout__herocv';
         const old = host.querySelector('.iw-loadout__herocv');
         host.appendChild(cv);
@@ -262,4 +315,47 @@ export function showLoadoutHero(menus, id) {
       });
     });
   }, menus._heroTimer === undefined ? 0 : 200);
+}
+
+const isTouch = (menus) => document.documentElement.classList.contains('iw-touch') || menus.el?.classList.contains('is-touch');
+
+/**
+ * Home: the player's squidkid with the equipped weapon, standing in the plaza between the menu and
+ * the side cards. One cached figure render (the same one the weapon screen shows), desktop only.
+ */
+export function showHomeHero(menus, screen, id) {
+  setTimeout(() => {
+    const sc = G.game && G.game.showcase;
+    if (!screen.isConnected || !sc || !sc.portrait || isTouch(menus)) return;
+    const host = document.createElement('div');
+    host.className = 'iw-main__hero';
+    host.setAttribute('aria-hidden', 'true');
+    screen.insertBefore(host, screen.querySelector('.iw-main__menu'));
+    const [a] = menus._accent();
+    let style = {};
+    try { style = menus._style(); } catch {}
+    const model = shownModelId(id);
+    const request = sc.portrait({ style, color: a, weaponOpponentColor: G.teamColors?.[1], kind: figureKind(id), size: 1024, weapon: model }, (cv) => {
+      sc._releasePortraitTargets?.(false);   // do not carry the large targets into a match
+      if (!cv || !host.isConnected) return;
+      cv.className = 'iw-main__herocv';
+      host.appendChild(cv);
+    });
+    const scr = menus._scr, destroy = scr?.el === screen ? scr.destroy : null;
+    if (scr?.el === screen) scr.destroy = (...args) => { request?.cancel?.(); return destroy?.apply(scr, args); };
+  }, 0);
+}
+
+/** Home "current weapon" card: the weapon's model render in place of its class glyph. */
+export function kitWeaponThumb(icon, id) {
+  requestWeaponThumb(id, (url) => {
+    if (!url) return;   // a cached picture arrives before the card is in the document: fill it anyway
+    const img = new Image();
+    img.className = 'iw-wthumb';
+    img.alt = '';
+    img.decoding = 'async';
+    img.onload = () => icon.classList.add('has-thumb');
+    img.src = url;
+    icon.appendChild(img);
+  });
 }
