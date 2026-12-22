@@ -12,7 +12,7 @@ import {
   SPAWN_RAMP, NORTH_FACE_Z, LANE_STAND, X, SWIM,
 } from './zones.mjs';
 import { MURAL } from './layout.mjs';
-import { SQUID_PATH } from '../../../src/ui/ui-icons.js';
+import { SQUID_PATH } from './emblem.mjs';
 
 const PI = Math.PI;
 // light marks on the dark court floors; `tone` is a zone's own colour at a given strength

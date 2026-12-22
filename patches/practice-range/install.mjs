@@ -10,6 +10,7 @@ import { installRangeMenus } from './runtime/menu.mjs';
 import { RangeSignage } from './runtime/signage.mjs';
 import { RangeWallArt } from './runtime/wall-art.mjs';
 import { registerRangeTheme } from './stage/light.mjs';
+import { HALL } from './stage/zones.mjs';
 import { RANGE_ID } from './range-map.mjs';
 
 let installed = false;
@@ -18,6 +19,15 @@ export const isRangeMatch = (m) => !!(m && !m.attract && m.opts && m.opts.range)
 // 180 s), and Match.update() counts `time` down to 'finish' → judge → results; an unbounded clock keeps the range out
 // of that state machine until the player leaves it (pause → exit). Turf War / Boss / online matches keep their own.
 export const RANGE_MATCH_TIME = Infinity;
+
+// The map view looks down from above the hall: the roof, trusses, lamps and ducts step aside while the camera is up there.
+export function showRoofFromBelow(props, camera) {
+  if (!props?.group || !camera) return;
+  const below = camera.position.y < HALL.roof - 1.6;
+  if (props._rangeRoofBelow === below) return;
+  props._rangeRoofBelow = below;
+  for (const mesh of props.group.children) if (mesh.name.endsWith('~roof')) mesh.visible = below;
+}
 
 export function installPracticeRange(Game) {
   if (installed) throw new Error('INKWAVE practice range already installed');
@@ -71,7 +81,7 @@ export function installPracticeRange(Game) {
   const updateHud = Game.prototype._updateHud;
   Game.prototype._updateHud = function (dt) {
     const r = updateHud.call(this, dt);
-    if (this.match?.range) this.match.range.updateHud(dt);
+    if (this.match?.range) { this.match.range.updateHud(dt); showRoofFromBelow(this.props, this.rig?.camera); }
     return r;
   };
 

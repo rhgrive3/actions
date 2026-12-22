@@ -4,7 +4,7 @@
 // All drawings are this project's own; the squid is the menu emblem (src/ui/ui-icons.js).
 import * as THREE from 'three';
 import { HALL, WALL_ART, ZONES } from '../stage/zones.mjs';
-import { SQUID_PATH } from '../../../src/ui/ui-icons.js';
+import { SQUID_PATH } from '../stage/emblem.mjs';
 import { isJa } from './strings.mjs';
 
 const W = 2048, H = 1024, PPM = 42, GAP = 4;

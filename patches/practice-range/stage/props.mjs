@@ -37,29 +37,30 @@ export function register(D, H) {
         }
         // crane rail and a round duct below the roof
         B.box('paint~ns', amber, 0.34, 0.42, lenZ, x + s * 0.4, 10.55, midZ);
-        B.cyl('metal~ns', galv, 0.5, lenZ - 2, x + s * 2.6, 10.6, midZ, { rx: P / 2, seg: 14 });
-        for (let z = south + 4; z < north; z += 6) B.cyl('metal~ns', dark, 0.55, 0.16, x + s * 2.6, 10.6, z, { rx: P / 2, seg: 14 });
+        B.cyl('metal~ns~roof', galv, 0.5, lenZ - 2, x + s * 2.6, 10.6, midZ, { rx: P / 2, seg: 14 });
+        for (let z = south + 4; z < north; z += 6) B.cyl('metal~ns~roof', dark, 0.55, 0.16, x + s * 2.6, 10.6, z, { rx: P / 2, seg: 14 });
       }
       // ---- north wall: dark, with an amber rail; the lab emblem hangs over the lane
       B.box('paint~ns', dark, lenX, roof + 0.25, 0.3, midX, roof / 2 + 0.125, north + 0.15);
       B.box('paint~ns', amber, lenX, 0.3, 0.3, midX, 10.55, north - 0.15);
       for (const x of [-27, -21.5, 17.5, 23, 28.5]) B.box('glow', window, 4.4, 1.7, 0.05, x, 8.95, north - 0.05, { glow: 1.45 });
       for (const x of [-32, -16.6, 12.6, 33.4]) B.box('paint~ns', deep, 0.6, roof, 0.4, x, roof / 2, north - 0.2);
-      // ---- roof: dark deck, long roof lights, amber box trusses, two lines of lamps per bay
-      B.box('paint~ns', deep, lenX + 0.6, 0.35, lenZ + 0.4, midX, roof + 0.35, midZ);
+      // ---- roof: dark deck, long roof lights, amber box trusses, two lines of lamps per bay. Everything overhead
+      // goes into '~roof' meshes, which install.mjs hides while the camera is above them (the map view).
+      B.box('paint~ns~roof', deep, lenX + 0.6, 0.35, lenZ + 0.4, midX, roof + 0.35, midZ);
       for (const x of [-26.5, -2, 23]) {
-        B.box('paint~ns', '#4a5361', 5.2, 0.2, lenZ - 3, x, roof + 0.1, midZ);
-        for (let z = south + 4.5; z < north - 1; z += 6) B.box('glow', '#e6f3fb', 4.6, 0.06, 5.5, x, roof - 0.03, z, { glow: 1.75 });
+        B.box('paint~ns~roof', '#4a5361', 5.2, 0.2, lenZ - 3, x, roof + 0.1, midZ);
+        for (let z = south + 4.5; z < north - 1; z += 6) B.box('glow~ns~roof', '#e6f3fb', 4.6, 0.06, 5.5, x, roof - 0.03, z, { glow: 1.75 });
       }
       for (let z = south + 1.5; z <= north - 1; z += 12) {
-        for (const y of [roof - 0.25, roof - 1.45]) for (const dz of [-0.35, 0.35]) B.box('paint~ns', amber, lenX - 1, 0.16, 0.16, midX, y, z + dz);
+        for (const y of [roof - 0.25, roof - 1.45]) for (const dz of [-0.35, 0.35]) B.box('paint~ns~roof', amber, lenX - 1, 0.16, 0.16, midX, y, z + dz);
         const n = 28, w = (lenX - 1) / n, L = Math.hypot(w, 1.2), a = Math.atan2(1.2, w);
-        for (let i = 0; i < n; i++) for (const dz of [-0.35, 0.35]) B.cyl('paint~ns', amber, 0.06, L, west + 0.5 + (i + 0.5) * w, roof - 0.85, z + dz, { rz: P / 2 + (i % 2 ? a : -a), seg: 4, open: true });   // 8 triangles a bar
+        for (let i = 0; i < n; i++) for (const dz of [-0.35, 0.35]) B.cyl('paint~ns~roof', amber, 0.06, L, west + 0.5 + (i + 0.5) * w, roof - 0.85, z + dz, { rz: P / 2 + (i % 2 ? a : -a), seg: 4, open: true });   // 8 triangles a bar
       }
       for (let z = south + 7.5; z <= north - 1; z += 6) for (const x of [-32, -14.2, 10.2, 30]) {
-        for (const dx of [-1.6, 1.6]) B.box('metal~ns', dark, 0.04, 1.2, 0.04, x + dx, roof - 0.7, z);
-        B.box('metal~ns', dark, 4.2, 0.16, 0.42, x, roof - 1.35, z);
-        B.box('glow', lamp, 4.0, 0.05, 0.3, x, roof - 1.45, z, { glow: 2.4 });
+        for (const dx of [-1.6, 1.6]) B.box('metal~ns~roof', dark, 0.04, 1.2, 0.04, x + dx, roof - 0.7, z);
+        B.box('metal~ns~roof', dark, 4.2, 0.16, 0.42, x, roof - 1.35, z);
+        B.box('glow~ns~roof', lamp, 4.0, 0.05, 0.3, x, roof - 1.45, z, { glow: 2.4 });
       }
       // ---- zone borders: a painted edge line on the rubber frames, just outside the test floors
       for (const id of ZONE_ORDER) {

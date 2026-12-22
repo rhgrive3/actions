@@ -17,7 +17,6 @@ async function wallArt() {
   const entry = load(path.join(ROOT, 'patches/practice-range/runtime/wall-art.mjs'));
   await entry.link((spec, from) => {
     if (spec === './strings.mjs') return synthetic(spec, { isJa: true });
-    if (spec.endsWith('/ui-icons.js')) return synthetic(spec, { SQUID_PATH: 'M0 0Z' });
     return load(spec === 'three' ? path.join(SRC, 'vendor/three/build/three.module.js') : path.resolve(path.dirname(from.identifier), spec));
   });
   await entry.evaluate();
@@ -45,6 +44,11 @@ test('wall graphics: every panel has its own atlas cell, faces into the hall and
   high.dispose(); assert.equal(disposed, 3); assert.equal(high.mesh.parent, null); low.dispose();
 });
 
+test('the emblem is the squid of the menus', async () => {
+  const art = await import('../../local-quality/squid-art.mjs'), emblem = await import('../stage/emblem.mjs');
+  assert.equal(emblem.SQUID_PATH, art.SQUID_BODY);
+});
+
 test('the hall is visual only and its walls stay outside every test floor', async () => {
   const R = await rangeRealm(), { HALL, WALL_ART, ZONES, NORTH_FACE_Z } = R.ZONES;
   const kit = new R.PropKit(null, { headless: true });
@@ -55,6 +59,23 @@ test('the hall is visual only and its walls stay outside every test floor', asyn
     const [, , z0, z1] = ZONES[a.zone].rect;
     assert.ok(a.from <= z0 + 0.2 && a.to >= Math.min(z1, NORTH_FACE_Z) - 0.2, a.zone + ' panel spans its own zone');
   }
+});
+
+test('everything overhead steps aside for the map view and only then', async () => {
+  const R = await rangeRealm(), { HALL } = R.ZONES, kit = new R.PropKit(null, { headless: true });
+  kit.add('range_hall', { type: 'range_hall', pos: [0, 0, 0], mirror: false });
+  const buckets = [...kit._buckets], over = buckets.filter(([k]) => k.endsWith('~roof'));
+  assert.ok(over.length >= 3);
+  const box = (parts) => parts.flatMap((p) => { p.g.computeBoundingBox(); const b = p.g.boundingBox.clone().applyMatrix4(p.m); return [b.min.y, b.max.y]; });
+  assert.ok(Math.min(...over.flatMap(([, parts]) => box(parts))) > 9.5, 'no wall, panel or floor line is hidden with the roof');
+  assert.ok(Math.max(...buckets.filter(([k]) => !k.endsWith('~roof')).flatMap(([, parts]) => box(parts))) <= HALL.roof + 0.3, 'nothing above the walls is left behind');
+  const src = fs.readFileSync(new URL('../install.mjs', import.meta.url), 'utf8');
+  const fn = new Function('HALL', src.slice(src.indexOf('export function showRoofFromBelow'), src.indexOf('export function installPracticeRange')).replace('export ', '') + 'return showRoofFromBelow;')(HALL);
+  const props = { group: { children: [{ name: 'props:paint~ns~roof', visible: true }, { name: 'props:paint~ns', visible: true }] } }, see = () => props.group.children.map((m) => m.visible);
+  fn(props, { position: { y: 3 } }); assert.deepEqual(see(), [true, true]);
+  fn(props, { position: { y: 70 } }); assert.deepEqual(see(), [false, true]);
+  fn(props, { position: { y: 3 } }); assert.deepEqual(see(), [true, true]);
+  fn(null, null);
 });
 
 test('range light: its own theme, derived from day; the shared themes are left alone', async () => {
