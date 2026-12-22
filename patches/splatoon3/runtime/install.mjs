@@ -50,7 +50,9 @@ import { registerSupportKit, installSupportGameplay } from './kit-support.mjs';
 import { installKitTrizooka } from './kit-trizooka.mjs';
 import { composeKits, registerKitMetadata } from './kit-composition.mjs';
 import { installCatalogueKitIcons } from './ui-kit-icons.mjs';
-import { installGear } from './gear.mjs';
+import { installGear, abilityPoints } from './gear.mjs';
+import { createGearLayout } from './gear-layout.mjs';
+import { bindGearInteraction } from './gear-interaction.mjs';
 import { installHealthBarHud } from './health-bars.mjs';
 import { installFlow } from './flow.mjs';
 import { installResources } from './resources.mjs';
@@ -238,6 +240,24 @@ export function install(profile) {
   installCatalogueLoadout(api);
   // after the gear and catalogue panels: menu layout for 26 stages / 160 weapons
   installMenuLayout(api);
+  // Apply the gear workbench outside both the catalogue and menu-navigation
+  // decorators. Native selects remain the only loadout/storage authority.
+  if (api.Menus) {
+    const loadout = api.Menus.prototype._scr_loadout;
+    api.Menus.prototype._scr_loadout = function (...args) {
+      const screen = loadout.apply(this, args);
+      const panel = screen?.el?.querySelector('details.s3-gear');
+      if (panel?.ownerDocument?.defaultView) {
+        const fields = Array.from(panel.children).filter(el => el.tagName === 'FIELDSET' && !el.classList.contains('s3-catalogue'));
+        if (fields.length === 3) {
+          const layout = createGearLayout(panel.ownerDocument, { fields });
+          panel.insertBefore(layout.root, fields[0]);
+          bindGearInteraction(layout, { menus: this, screen, abilityPoints });
+        }
+      }
+      return screen;
+    };
+  }
   installCatalogueVision(api);
   installCatalogueBeakonJumps(api);
   installCatalogueControls(api);

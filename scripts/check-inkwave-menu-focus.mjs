@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { createResponsiveAssetServer } from './lib/inkwave-responsive-server.mjs';
 import { clippingVisibility } from './check-inkwave-landscape-fixes.mjs';
-import { ICON_MENU_INSTALLER_SHA256, SQUIDROLL_MENU_INSTALLER_SHA256, isThrowPredictionMenuInstallerHash, MENU_ICON_INPUT_SHA256, SQUIDROLL_MENU_INPUT_SHA256, THROW_PREDICTION_MENU_INPUT_SHA256, verifyMenuInstallerSourceIdentity, verifyMenuLayoutSourceIdentity } from './lib/inkwave-menu-focus-source-identity.mjs';
+import { ICON_MENU_INSTALLER_SHA256, SQUIDROLL_MENU_INSTALLER_SHA256, isThrowPredictionMenuInstallerHash, MENU_ICON_INPUT_SHA256, SQUIDROLL_MENU_INPUT_SHA256, THROW_PREDICTION_MENU_INPUT_SHA256, GEAR_WORKBENCH_MENU_INSTALLER_SHA256, GEAR_WORKBENCH_MENU_INPUT_SHA256, verifyMenuInstallerSourceIdentity, verifyMenuLayoutSourceIdentity } from './lib/inkwave-menu-focus-source-identity.mjs';
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const arg = name => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
 const source = path.resolve(arg('--source') || path.join(repo, '.built-site/_site'));
@@ -24,19 +24,21 @@ const menuLayoutEpoch=verifyMenuLayoutSourceIdentity(fs.readFileSync(path.join(r
 const installerSource=fs.readFileSync(path.join(repo,'patches/splatoon3/runtime/install.mjs'),'utf8');
 const frozenInstaller=fs.readFileSync(new URL('./fixtures/inkwave-menu-installer-before-icons-1915.mjs.txt',import.meta.url),'utf8');
 const installerHash=hash(installerSource),iconInputs={};
-const hasThrowPrediction=isThrowPredictionMenuInstallerHash(installerHash);
+const hasGearWorkbench=installerHash===GEAR_WORKBENCH_MENU_INSTALLER_SHA256;
+const hasThrowPrediction=hasGearWorkbench||isThrowPredictionMenuInstallerHash(installerHash);
 const hasSquidroll=hasThrowPrediction||installerHash===SQUIDROLL_MENU_INSTALLER_SHA256;
 const frozenIconInstaller=hasSquidroll?fs.readFileSync(new URL('./fixtures/inkwave-menu-installer-before-squidroll-20261029.mjs.txt',import.meta.url),'utf8'):undefined;
 const frozenSquidrollInstaller=hasThrowPrediction?fs.readFileSync(new URL('./fixtures/inkwave-menu-installer-before-throw-prediction-20261031.mjs.txt',import.meta.url),'utf8'):undefined;
 const requiredInputs=hasThrowPrediction?{...MENU_ICON_INPUT_SHA256,...SQUIDROLL_MENU_INPUT_SHA256,...THROW_PREDICTION_MENU_INPUT_SHA256}:hasSquidroll?{...MENU_ICON_INPUT_SHA256,...SQUIDROLL_MENU_INPUT_SHA256}:installerHash===ICON_MENU_INSTALLER_SHA256?MENU_ICON_INPUT_SHA256:{};
-for(const key of Object.keys(requiredInputs)){
+const epochInputs=hasGearWorkbench?{...requiredInputs,...GEAR_WORKBENCH_MENU_INPUT_SHA256}:requiredInputs;
+for(const key of Object.keys(epochInputs)){
  const file=key.replace(/^patch\//,'patches/splatoon3/');
  iconInputs[key]={source:fs.readFileSync(path.join(repo,file),'utf8'),manifestDigest:manifest.files[key]};
 }
 const menuInstallerEpoch=verifyMenuInstallerSourceIdentity(installerSource,manifest.files['patch/runtime/install.mjs'],pins.inputs['patch/runtime/install.mjs'],frozenInstaller,iconInputs,frozenIconInstaller,frozenSquidrollInstaller);
 for (const [key, digest] of Object.entries(pins.inputs)) assert.equal(manifest.files[key],key==='patch/runtime/menu-layout.mjs'?menuLayoutEpoch.sourceSha256:key==='patch/runtime/install.mjs'?menuInstallerEpoch.sourceSha256:digest, `Pinned composed UI input: ${key}`);
 const files = ['src/ui/menus.js', 'patches/splatoon3/runtime/menu-layout.mjs', 'patches/splatoon3/runtime/install.mjs', 'patches/splatoon3/profile.json'];
-for(const key of [...Object.keys(menuInstallerEpoch.iconInputs),...Object.keys(menuInstallerEpoch.effectInputs),...Object.keys(menuInstallerEpoch.predictionInputs)])files.push(key.replace(/^patch\//,'patches/splatoon3/'));
+for(const key of [...Object.keys(menuInstallerEpoch.iconInputs),...Object.keys(menuInstallerEpoch.effectInputs),...Object.keys(menuInstallerEpoch.predictionInputs),...Object.keys(menuInstallerEpoch.gearInputs)])files.push(key.replace(/^patch\//,'patches/splatoon3/'));
 const emitted = Object.fromEntries(files.map(file => {
   const digest = hash(fs.readFileSync(path.join(source, file)));
   assert.equal(manifest.artifacts[file], digest, `Emitted artifact: ${file}`);
@@ -563,7 +565,16 @@ async function assertBrowserGearPractice(page) {
       assert(await page.evaluate(() => !JSON.parse(localStorage.getItem('inkwave.catalogue-kit.v1') || '{}')[menuState().loadout.weapon]), 'native reset must remove custom kit');
     }
     await press(reset, 'Tab');
-    check(await page.evaluate(() => document.activeElement?.matches('select') && document.activeElement.closest('details.s3-gear') && __gearPracticeAudit.loadouts === 0 && __gearPracticeAudit.keys.every(e => !e.prevented)), 'reset Enter/Space/Tab retain native action/focus without background equip');
+    check(await page.evaluate(() => document.activeElement?.matches('select,.s3-gear__tab,.s3-gear__choice,.s3-gear-detail-card__slot,.s3-gear__confirm') && document.activeElement.closest('details.s3-gear') && __gearPracticeAudit.loadouts === 0 && __gearPracticeAudit.keys.every(e => !e.prevented)), 'reset Enter/Space/Tab retain native action/focus without background equip');
+    // Category radios/buttons are real controls, not another route to the
+    // underlying focused weapon card. Enter and Space must keep native default.
+    const gearTabs = page.locator('details.s3-gear .s3-gear__tab');
+    assert.equal(await gearTabs.count(), 3);
+    await press(gearTabs.nth(1), 'Enter');
+    assert(await page.locator('details.s3-gear > fieldset:not(.s3-catalogue)').nth(1).isVisible(), 'Enter activates clothing gear tab');
+    await press(gearTabs.nth(2), 'Space');
+    assert(await page.locator('details.s3-gear > fieldset:not(.s3-catalogue)').nth(2).isVisible(), 'Space activates shoes gear tab');
+    check(await page.evaluate(() => __gearPracticeAudit.loadouts === 0 && __gearPracticeAudit.keys.every(e => !e.prevented)), 'category keyboard activation does not equip background weapon or cancel defaults');
 
     await page.evaluate(async () => {
       const href = '/patches/practice-range/styles/range.css';

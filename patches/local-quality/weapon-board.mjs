@@ -155,7 +155,12 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb }) {
     closeGear();
     openPiece = piece; gear.open = true;
     button.classList.add('is-open');
-    fields.forEach((f, i) => f?.classList.toggle('is-otherpiece', i !== piece));
+    if (scr._openGearPiece) {
+      gear.classList.toggle('is-kit-only', piece === 0);
+      scr._openGearPiece(piece - 1);
+    } else {
+      fields.forEach((f, i) => f?.classList.toggle('is-otherpiece', i !== piece));
+    }
     gear.scrollTop = 0;
     menus._sfx?.('ui_click');
     fields[piece]?.querySelector('select')?.focus({ preventScroll: true });

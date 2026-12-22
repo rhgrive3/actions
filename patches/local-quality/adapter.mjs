@@ -131,6 +131,7 @@ const IDENTITY_FILES = [
   'landscape-weapon-drawer-adapter.mjs',
   'landscape-home-adapter.mjs',
   'landscape-weapons-adapter.mjs',
+  'locker-gear-catalog-adapter.mjs', 'locker-gear-catalog-style.mjs',
   'landscape-online-adapter.mjs',
   'landscape-settings-adapter.mjs',
   'offscreen-hair-target-adapter.mjs',

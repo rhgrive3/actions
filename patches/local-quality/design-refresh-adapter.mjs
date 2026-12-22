@@ -412,6 +412,11 @@ html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-loadout .iw-wd > small { 
 /* gear drawer: opened from the row, one piece at a time */
 html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-loadout .s3-gear:not([open]) { display: none; }
 html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-loadout .s3-gear { position: absolute; z-index: 6; inset: auto; left: calc(var(--x) + var(--u) * 66); right: auto; top: auto; bottom: calc(var(--u) * 16.4); width: calc(var(--u) * 32); max-height: calc(var(--u) * 37); margin: 0; background: #17151b; border-radius: calc(var(--u) * .5); }
+html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-loadout.has-board .s3-gear:has(.s3-gear__workspace):not(.is-kit-only) {
+  left: 50%; translate: -50% 0; width: min(60rem, 76vw); max-height: calc(100% - var(--u) * 19); overflow-y: auto;
+}
+html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-loadout.has-board .s3-gear.is-kit-only > :is(.s3-gear__workspace, .s3-gear__slot-group),
+html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-loadout.has-board .s3-gear:has(.s3-gear__workspace):not(.is-kit-only) > .s3-catalogue,
 html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-loadout .s3-gear fieldset.is-otherpiece { display: none; }
 @media (prefers-reduced-motion: reduce) { #ui-root .iw-loadout .iw-wsplat { animation: none; } #ui-root .iw-loadout .iw-loadout__hero { transition: none; } }
 
