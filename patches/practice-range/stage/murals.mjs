@@ -9,10 +9,9 @@
 import {
   ZONES, FIRE_Z, GALLERY_TARGETS, GALLERY_BACKSTOP, LANE_BOARDS, BOMB_TARGET, BOMB_RINGS, BOMB_STAND, SPECIAL_CENTER, SPECIAL_RINGS,
   SPECIAL_TARGETS, DODGE_STAND, DODGE_TARGET, DODGE_RAIL, ROLL_STRIP, ROLL_STAND, FLICK_STAND, CAROUSEL,
-  SPAWN_RAMP, NORTH_FACE_Z, LANE_STAND, X, SWIM,
+  SPAWN_RAMP, NORTH_FACE_Z, LANE_STAND, X, SWIM, SQUID_PATH,
 } from './zones.mjs';
 import { MURAL } from './layout.mjs';
-import { SQUID_PATH } from './emblem.mjs';
 
 const PI = Math.PI;
 // light marks on the dark court floors; `tone` is a zone's own colour at a given strength

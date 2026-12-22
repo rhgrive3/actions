@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { rangeRealm, ROOT, SRC } from './harness.mjs';
-import { rangeTheme, registerRangeTheme, RANGE_THEME } from '../stage/light.mjs';
 
 async function wallArt() {
   const texts = [], images = [];
@@ -14,9 +13,9 @@ async function wallArt() {
   const mods = new Map();
   const synthetic = (key, values) => { if (!mods.has(key)) mods.set(key, new vm.SyntheticModule(Object.keys(values), function () { for (const [k, v] of Object.entries(values)) this.setExport(k, v); }, { context: ctx })); return mods.get(key); };
   const load = (file) => { if (!mods.has(file)) mods.set(file, new vm.SourceTextModule(fs.readFileSync(file, 'utf8'), { context: ctx, identifier: file })); return mods.get(file); };
-  const entry = load(path.join(ROOT, 'patches/practice-range/runtime/wall-art.mjs'));
+  const entry = load(path.join(ROOT, 'patches/practice-range/runtime/signage.mjs'));
   await entry.link((spec, from) => {
-    if (spec === './strings.mjs') return synthetic(spec, { isJa: true });
+    if (spec === './strings.mjs') return synthetic(spec, { isJa: true, L: (s) => s });
     return load(spec === 'three' ? path.join(SRC, 'vendor/three/build/three.module.js') : path.resolve(path.dirname(from.identifier), spec));
   });
   await entry.evaluate();
@@ -45,7 +44,7 @@ test('wall graphics: every panel has its own atlas cell, faces into the hall and
 });
 
 test('the emblem is the squid of the menus', async () => {
-  const art = await import('../../local-quality/squid-art.mjs'), emblem = await import('../stage/emblem.mjs');
+  const art = await import('../../local-quality/squid-art.mjs'), emblem = await import('../stage/zones.mjs');
   assert.equal(emblem.SQUID_PATH, art.SQUID_BODY);
 });
 
@@ -79,6 +78,7 @@ test('everything overhead steps aside for the map view and only then', async () 
 });
 
 test('range light: its own theme, derived from day; the shared themes are left alone', async () => {
+  const { rangeTheme, registerRangeTheme, RANGE_THEME } = await rangeRealm();
   const day = { sunEl: 39, sunAz: 222, sunIntensity: 3.3, zenith: '#1d6fdc', night: 0, fog: [25, 900], grade: { uExposure: 0.9, uLift: 0 } };
   const themes = { day, sunset: {} }, before = JSON.stringify(day);
   assert.equal(registerRangeTheme(themes), true); const made = themes[RANGE_THEME]; registerRangeTheme(themes);

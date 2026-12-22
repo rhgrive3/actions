@@ -7,11 +7,9 @@ import { Menus } from '../../src/ui/menus.js';
 import { HUD } from '../../src/ui/hud.js';
 import { RangeSession } from './runtime/session.mjs';
 import { installRangeMenus } from './runtime/menu.mjs';
-import { RangeSignage } from './runtime/signage.mjs';
-import { RangeWallArt } from './runtime/wall-art.mjs';
-import { registerRangeTheme } from './stage/light.mjs';
+import { RangeSignage, RangeWallArt } from './runtime/signage.mjs';
 import { HALL } from './stage/zones.mjs';
-import { RANGE_ID } from './range-map.mjs';
+import { RANGE_ID, registerRangeTheme } from './range-map.mjs';
 
 let installed = false;
 export const isRangeMatch = (m) => !!(m && !m.attract && m.opts && m.opts.range);

@@ -17,7 +17,7 @@ export function register(D, H) {
     build(B) {
       const wall = '#c9ccca', dark = '#2a303b', deep = '#1f242d', amber = '#f5b82e', galv = '#8d979e', window = '#bfe2f7', lamp = '#fff6e4';
       const { west, east, north, south, roof } = HALL, midX = (west + east) / 2, midZ = (south + north) / 2, lenZ = north - south, lenX = east - west;
-      // ---- side walls. The zone panels (runtime/wall-art.mjs) hang between y 1.7 and 7.1.
+      // ---- side walls. The zone panels (runtime/signage.mjs) hang between y 1.7 and 7.1.
       for (const [x, s] of [[west, 1], [east, -1]]) {
         const zones = WALL_ART.filter((a) => a.wall === (s > 0 ? 'west' : 'east'));
         B.box('paint~ns', wall, 0.3, roof + 0.25, lenZ, x - s * 0.15, roof / 2 + 0.125, midZ);
