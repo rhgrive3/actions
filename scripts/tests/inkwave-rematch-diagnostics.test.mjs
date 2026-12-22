@@ -161,12 +161,12 @@ test('browser evaluation rejection still fails and cleans up, rather than becomi
 test('strict wait retains its snapshot, budget, input sequence, and single observation read',()=>{
  const poll=source.slice(source.indexOf('const alignedFocusSnapshot ='),source.indexOf('const check ='));
  assert.equal((poll.match(/await snap\(\)/g)||[]).length,1);
- assert.match(poll,/if \(last.ringOn && last.ringVisible && last.ringOnFocus === true\) return last;/);
+ assert.match(poll,/if \(last.ringOn && last.ringOnFocus === true && last.ringVisible === \(phase !== 'touch-owned menu'\)\) return last;/);
  assert.match(poll,/while \(Date.now\(\) - start < 30000\)/);
  assert.match(source,/ringStyle.visibility === 'visible' && ringStyle.display !== 'none' && \+ringStyle.opacity > 0.6/);
  assert.doesNotMatch(poll,/screenshot|keyboard|\.style|cancelAnimationFrame|\.finish\(|\.play\(/);
  const touch=source.indexOf("const menu = (round.menu = await alignedFocusSnapshot('touch-owned menu'));");
- const check=source.indexOf("'touch-owned main-menu button has its native visible focus-aligned selection ring', menu);",touch);
+ const check=source.indexOf("'touch-owned main-menu button keeps a focus-aligned selection ring that is not drawn', menu);",touch);
  const key=source.indexOf("await page.keyboard.press('ArrowDown');",check);
  assert(touch>=0&&check>touch&&key>check);
 });

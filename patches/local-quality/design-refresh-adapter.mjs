@@ -859,9 +859,22 @@ html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-settings .iw-head__title 
 #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > :is([data-id="settings"], [data-id="howto"], [data-id="credits"]) .iw-btn__icon { width: calc(var(--s) * .42); height: calc(var(--s) * .42); margin-top: calc(var(--s) * .24); }
 #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > :is([data-id="settings"], [data-id="howto"], [data-id="credits"]) .iw-btn__text { position: absolute; bottom: 0; left: 50%; translate: -50% 0; }
 #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > :is([data-id="settings"], [data-id="howto"], [data-id="credits"]) .iw-btn__label { font: 800 max(10px, calc(var(--v) * 1.7)) / 1.2 var(--z-body); letter-spacing: 0; text-shadow: 0 1px 3px #000, 0 0 2px #000; }
+html:lang(en) #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > :is([data-id="settings"], [data-id="howto"], [data-id="credits"]) .iw-btn__text { bottom: auto; top: calc(var(--s) * 1.02); width: calc(var(--s) * 1.12); text-align: center; }
+html:lang(en) #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > :is([data-id="settings"], [data-id="howto"], [data-id="credits"]) .iw-btn__label { display: block; white-space: normal; font-size: max(10px, calc(var(--s) * .19)); line-height: 1.05; }
 #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > [data-id="credits"] { right: calc(var(--sar) + var(--side) * .8); }
 #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > [data-id="howto"] { right: calc(var(--sar) + var(--side) * .8 + var(--s) * 1.16); }
 #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > [data-id="settings"] { right: calc(var(--sar) + var(--side) * .8 + var(--s) * 2.32); }
+
+/* the account, one more round sticker beside the options (production build only) */
+#ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__side > .zva-chip.iw-panel { --s: max(48px, calc(var(--v) * 9)); display: block; top: calc(var(--sat) + var(--v) * 3.2); right: calc(var(--sar) + var(--side) * .8 + var(--s) * 3.48); width: var(--s); height: calc(var(--s) * 1.24); min-height: 0; margin: 0; padding: 0; z-index: 3; color: #fff; pointer-events: auto; translate: none; background: none; transition: none; }
+#ui-root .iw-ui .iw-screen.iw-main.iw-main .zva-chip .zva-chip__av { display: block; position: absolute; left: 7%; top: calc(var(--s) * .02); width: 86%; height: calc(var(--s) * .86); border-radius: 50%; background: #17121f; overflow: hidden; }
+#ui-root .iw-ui .iw-screen.iw-main.iw-main .zva-chip .zva-chip__av svg { position: absolute; inset: 6%; width: 88%; height: 88%; margin: 0; filter: none; }
+#ui-root .iw-ui .iw-screen.iw-main.iw-main .zva-chip .zva-chip__off { position: absolute; inset: 0; width: 100%; height: 100%; background: none; }
+#ui-root .iw-ui .iw-screen.iw-main.iw-main .zva-chip .zva-chip__off svg { inset: 25%; width: 50%; height: 50%; }
+#ui-root .iw-ui .iw-screen.iw-main.iw-main .zva-chip :is(.zva-chip__txt, .zva-chip__cta) { position: absolute; bottom: 0; left: 50%; translate: -50% 0; display: block; width: max-content; max-width: calc(var(--s) * 1.12); text-align: center; }
+#ui-root .iw-ui .iw-screen.iw-main.iw-main .zva-chip :is(.zva-chip__name, .zva-chip__cta span) { display: block; overflow: hidden; text-overflow: ellipsis; padding: 0; background: none; box-shadow: none; border-radius: 0; color: #fff; font: 800 max(10px, calc(var(--v) * 1.7)) / 1.2 var(--z-body); letter-spacing: 0; text-shadow: 0 1px 3px #000, 0 0 2px #000; }
+#ui-root .iw-ui .iw-screen.iw-main.iw-main .zva-chip .zva-chip__sub, #ui-root .iw-ui .iw-screen.iw-main.iw-main .zva-chip:is([data-state="guest"], [data-state="loading"]) .zva-chip__txt, #ui-root .iw-ui .iw-screen.iw-main.iw-main .zva-chip:is([data-state="user"], [data-state="offline"]) .zva-chip__cta { display: none; }
+html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-screen.iw-main.iw-main .zva-chip:is(.is-focus, .is-hover, :hover) .zva-chip__av { background: var(--a); box-shadow: 0 0 0 max(2px, calc(var(--v) * .4)) #fff; }
 
 /* the player, printed straight on the scene */
 #ui-root .iw-ui .iw-screen.iw-main.iw-main > .iw-main__side { display: contents; }
@@ -916,6 +929,7 @@ html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-screen.iw-main.iw-main > 
   #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-profile.iw-panel { top: calc(var(--sat) + var(--v) * 11 + 24px); bottom: auto; width: max(180px, calc(var(--v) * 28)); }
   #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-profile__name { font-size: max(24px, calc(var(--v) * 4)); }
   #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-kitcard.iw-panel { display: none; }
+  #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__side > .zva-chip.iw-panel { --s: max(48px, calc(var(--v) * 6.6)); top: calc(var(--sat) + 22px + var(--s) * 1.24); right: calc(var(--sar) + var(--side) * .8); }
 }
 @media (orientation: portrait) and (max-width: 360px) { #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-profile__xpnum { display: none; } #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-profile.iw-panel { width: 130px; } }
 @media (prefers-reduced-motion: reduce) { #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__herocv { animation: none; } #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > .iw-btn--menu { transition: none; } }
@@ -1014,7 +1028,7 @@ html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-screen.iw-main.iw-main > 
 #ui-root .iw-ui .iw-screen.iw-modesel.iw-modesel .iw-mode__new { position: absolute; z-index: 4; left: auto; right: calc(var(--cutx) * .5); top: calc(var(--top) + var(--v) * 20); bottom: auto; margin: 0; font-size: max(11px, calc(var(--v) * 2)); }
 #ui-root .iw-ui .iw-screen.iw-modesel.iw-modesel .iw-mode__tape { position: absolute; z-index: 3; left: 47%; right: auto; top: auto; bottom: calc(var(--sab) + var(--v) * 5); width: auto; height: auto; max-width: none; margin: 0; padding: 0; translate: -50% 0; rotate: none; transform: none; background: none; border: 0; box-shadow: none; clip-path: none; overflow: visible; }
 #ui-root .iw-ui .iw-screen.iw-modesel.iw-modesel .iw-mode__tape::before, #ui-root .iw-ui .iw-screen.iw-modesel.iw-modesel .iw-mode__tape::after { content: none; }
-#ui-root .iw-ui .iw-screen.iw-modesel.iw-modesel .iw-mode__tape .iw-display { display: block; writing-mode: vertical-rl; text-orientation: upright; font: 400 min(calc(var(--v) * 6.6), 5.4vw) / 1 var(--z-disp); letter-spacing: -.15em; color: #fff; white-space: nowrap; -webkit-text-stroke: 0; text-shadow: calc(var(--v) * .35) calc(var(--v) * .45) 0 rgba(13, 9, 20, .75); transform: skewX(-4deg); transition: font-size .2s; }
+#ui-root .iw-ui .iw-screen.iw-modesel.iw-modesel .iw-mode__tape .iw-display { display: block; writing-mode: vertical-rl; text-orientation: upright; font: 400 min(calc(var(--v) * 6.1), 5vw) / 1 var(--z-disp); letter-spacing: .035em; color: #fff; white-space: nowrap; -webkit-text-stroke: 0; text-shadow: calc(var(--v) * .35) calc(var(--v) * .45) 0 rgba(13, 9, 20, .75); transform: skewX(-4deg); transition: font-size .2s; }
 html:lang(en) #ui-root .iw-ui .iw-screen.iw-modesel.iw-modesel .iw-mode__tape .iw-display { text-orientation: mixed; }
 #ui-root .iw-ui .iw-screen.iw-modesel.iw-modesel :is(.iw-mode__chips, .iw-mode__go) { display: none; }
 
@@ -1344,6 +1358,13 @@ ${t} .s3-wgrid .iw-wcard:not(.is-focus).is-equipped {
 }
 ${t} .s3-wgrid .iw-wcard .iw-wcard__icon { flex: none; width: auto; }
 ${t} .s3-wgrid .iw-wcard .iw-wcard__icon svg { height: 100%; width: 100%; }
+/* until its photo is drawn, the class picture stays clear of the sub and special below it */
+${t} .s3-wgrid .iw-wcard .iw-wcard__icon:not(.has-thumb) > svg.iw-wico { height: 74%; margin-bottom: auto; }
+/* back from the results: one line in a narrow button */
+${t} [data-id="continue-with-gear"].iw-btn { padding: 0 6px; gap: 5px; justify-content: center; border-radius: 0; border: 0; box-shadow: none; clip-path: polygon(0 6%, 100% 0, 97% 100%, 2% 96%); }
+${t} [data-id="continue-with-gear"] .iw-btn__text { min-width: 0; flex: 0 1 auto; }
+${t} [data-id="continue-with-gear"] .iw-btn__label { white-space: nowrap; writing-mode: horizontal-tb; font-size: min(11.5px, 3.2vw); letter-spacing: -.02em; }
+${t} [data-id="continue-with-gear"] .iw-btn__icon { display: none; }
 ${t} .s3-wgrid .iw-wcard .iw-wcard__name { min-height: 0; padding: 0; }
 ${t} .iw-loadout__body .s3-wgrid .s3-wkit i { width: calc(var(--u) * 2.3); height: calc(var(--u) * 2.3); }
 ${t} .iw-wcard__eq { width: max(12px, calc(var(--u) * 1.8)); height: max(12px, calc(var(--u) * 1.8)); }

@@ -1,4 +1,13 @@
 const canonicalWarmMethods = new WeakSet();
+// three restores the caller's render target only when its shadow pass runs to
+// the end. A draw that throws leaves the shadow map bound, the composer then
+// carries that target from frame to frame, and the first screen drawn without
+// the composer (the results podium on touch) goes into it instead of the canvas.
+function rememberTarget(renderer) {
+  if (typeof renderer?.getRenderTarget !== 'function' || typeof renderer.setRenderTarget !== 'function') return () => {};
+  const target = renderer.getRenderTarget(), face = renderer.getActiveCubeFace?.() ?? 0, mip = renderer.getActiveMipmapLevel?.() ?? 0;
+  return () => { if (renderer.getRenderTarget() !== target) renderer.setRenderTarget(target, face, mip); };
+}
 const WARM_PARENT = Symbol.for('inkwave.characterWarmParent');
 function canonicalWarm(method) {
   for (let depth = 0; typeof method === 'function' && depth < 8; depth++) {
@@ -15,9 +24,9 @@ export function createCharacterShadowBatch(renderer, makeGroup, current = () => 
   const entries = [], facades = new WeakMap();
   let closed = false;
   const direct = (lights, root, camera) => {
-    const previous = sm.needsUpdate;
+    const previous = sm.needsUpdate, restoreTarget = rememberTarget(renderer);
     try { sm.needsUpdate = true; return sm.render(lights, root, camera); }
-    finally { sm.needsUpdate = previous; }
+    finally { sm.needsUpdate = previous; restoreTarget(); }
   };
   const batch = {
     warm(character, camera, target) {
@@ -53,7 +62,7 @@ export function createCharacterShadowBatch(renderer, makeGroup, current = () => 
       if (!entries.length) return;
       const visibility = [], attached = [], restoredGroups = [], prepared = [], draw = makeGroup();
       let attempted = false;
-      const previous = sm.needsUpdate;
+      const previous = sm.needsUpdate, restoreTarget = rememberTarget(renderer);
       try {
         if (!current() || !sm.enabled) return;
         for (const entry of entries) {
@@ -85,16 +94,18 @@ export function createCharacterShadowBatch(renderer, makeGroup, current = () => 
         sm.render(prepared[0].lights, draw, prepared[0].camera);
       } catch (error) {
         warn('[character] shadow warm', error);
+        restoreTarget();
         // A combined pass must not suppress otherwise healthy actors when one
         // native draw fails. Keep their prepared visibility and retry separately.
         if (attempted && current()) for (const entry of prepared) {
           if (entry.character._sourceMotionDisposed || entry.character.root !== entry.root || entry.character.kid !== entry.parent || entry.root.parent !== entry.rootParent) continue;
           try { sm.needsUpdate = true; sm.render(entry.lights, entry.root, entry.camera); }
-          catch (failure) { warn('[character] shadow warm', failure); }
+          catch (failure) { warn('[character] shadow warm', failure); restoreTarget(); }
         }
       }
       finally {
         sm.needsUpdate = previous;
+        restoreTarget();
         for (let i = visibility.length - 2; i >= 0; i -= 2) visibility[i].visible = visibility[i + 1];
         for (const entry of attached) { if (entry.group.parent === entry.parent) entry.parent.remove(entry.group); }
         for (const group of restoredGroups) group.clear();

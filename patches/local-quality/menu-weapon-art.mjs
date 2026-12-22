@@ -9,7 +9,7 @@
 // 2. Hero portrait: the right side of the weapon screen shows the player's own squidkid
 //    holding the weapon under focus, through the existing showcase portrait queue.
 import * as THREE from 'three';
-import { G } from '../../src/core/ctx.js';
+import { G, on } from '../../src/core/ctx.js';
 import { hasLocalReferenceHeadInstaller } from '../../src/game/octoling-local-model.js';
 import { getWeaponDef } from '../../src/game/character-weapons.js';
 import { installWeaponSort } from './weapon-sort.mjs';
@@ -369,6 +369,20 @@ const isTouch = (menus) => document.documentElement.classList.contains('iw-touch
  * Home: the player's squidkid with the equipped weapon, standing in the plaza behind the two big
  * slabs. Desktop shares the weapon screen's cached figure; phones get a smaller one, freed on leaving.
  */
+// The home figure is drawn once and kept: every way back to the home screen shows it in the
+// same frame. Phones used to redraw the whole character on each return and left the splat
+// empty for seconds; a drawing that came back empty left it empty for good.
+let homeFigure = null;          // { key, canvas }
+const HOME_RETRIES = 3;
+const freeCanvas = cv => { if (cv) cv.width = cv.height = 0; };
+export function releaseHomeFigure() {
+  const kept = homeFigure; homeFigure = null;
+  if (kept && !kept.canvas.isConnected) freeCanvas(kept.canvas);
+}
+on('match:state', ({ match }) => { if (match && !match.attract) releaseHomeFigure(); });   // nothing kept during a match
+const homeFigureKey = req => [req.kind, req.size, req.weapon, req.color?.getHexString?.() || req.color,
+  req.weaponOpponentColor?.getHexString?.() || '', JSON.stringify(Object.entries(req.style || {}).sort())].join('|');
+
 export function showHomeHero(menus, screen, id) {
   setTimeout(() => {
     const sc = G.game && G.game.showcase;
@@ -381,18 +395,40 @@ export function showHomeHero(menus, screen, id) {
     let style = {};
     try { style = menus._style(); } catch {}
     const model = shownModelId(id);
-    const request = sc.portrait({ style, color: a, weaponOpponentColor: G.teamColors?.[1], kind: figureKind(id), size: isTouch(menus) ? 640 : 1024, weapon: model }, (cv) => {
-      sc._releasePortraitTargets?.(false);   // do not carry the large targets into a match
-      if (!cv || !host.isConnected) return;
-      cv.className = 'iw-main__herocv';
-      host.appendChild(cv);
-    });
+    const wanted = { style, color: a, weaponOpponentColor: G.teamColors?.[1], kind: figureKind(id), size: isTouch(menus) ? 640 : 1024, weapon: model };
+    const key = homeFigureKey(wanted);
+    const put = (cv, still) => {
+      cv.className = 'iw-main__herocv' + (still ? ' is-kept' : '');
+      host.replaceChildren(cv);
+    };
+    // Same look as last time: done. Another look: the last figure stands in until the new one is ready.
+    if (homeFigure) put(homeFigure.canvas, true);
+    if (homeFigure?.key === key) return;
+    let request = null, timer = 0, tries = 0, over = false;
+    const draw = () => {
+      let settled = false;
+      const attempt = ++tries;
+      const again = () => {
+        if (over || settled || attempt !== tries) return;
+        settled = true; clearTimeout(timer); request?.cancel?.();
+        if (tries <= HOME_RETRIES && host.isConnected) timer = setTimeout(draw, 350 * tries);
+      };
+      timer = setTimeout(again, 15000);   // a queue that never answered
+      request = sc.portrait(wanted, (cv) => {
+        sc._releasePortraitTargets?.(false);   // do not carry the large targets into a match
+        if (over || settled || attempt !== tries) return;
+        if (!cv) { again(); return; }
+        settled = true; clearTimeout(timer);
+        const old = homeFigure;
+        homeFigure = { key, canvas: cv };
+        if (host.isConnected) put(cv, !!old);
+        if (old && old.canvas !== cv && ![...(sc._pcache?.values() || [])].includes(old.canvas)) freeCanvas(old.canvas);
+      });
+    };
+    draw();
     const scr = menus._scr, destroy = scr?.el === screen ? scr.destroy : null;
     if (scr?.el === screen) scr.destroy = (...args) => {
-      request?.cancel?.();
-      // Phones do not cache this picture, so nobody else would free it.
-      const cv = host.querySelector('canvas');
-      if (cv && ![...(sc._pcache?.values() || [])].includes(cv)) setTimeout(() => { cv.width = cv.height = 0; }, 1500);   // after the leaving animation
+      over = true; clearTimeout(timer); request?.cancel?.();
       return destroy?.apply(scr, args);
     };
   }, 0);

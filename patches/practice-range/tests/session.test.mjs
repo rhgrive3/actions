@@ -8,7 +8,7 @@ import { MAIN_WEAPON_CATALOG } from '../../splatoon3/runtime/main-weapon-catalog
 import { ALTERNATE_WEAPON_KITS } from '../../splatoon3/runtime/alternate-weapon-kits-data.mjs';
 
 // #1651 adds one native scope outside the pinned 65+95 catalog; training
-// retains its separate support kit and all seven original physical hub pads.
+// retains its separate support kit and one physical hub pad per weapon class.
 function assertRangeRoster(ids, weapons) {
   const canonical = [...MAIN_WEAPON_CATALOG.records.map(r => r.id), ...ALTERNATE_WEAPON_KITS.map(r => r.id)];
   assert.equal(canonical.length, 160);
@@ -167,9 +167,9 @@ test('catalog expansion keeps hub pads separate and every main switchable', asyn
   try {
     const { s, local, R } = w;
     const pads = s.pads.defs.filter(p => p.kind === 'weapon');
-    assert.equal(s.pads.defs.length, 14);
-    assert.equal(pads.length, 7);
-    assert.deepEqual(Array.from(pads, p => p.weapon), ['shooter', 'dualies', 'splatling', 'roller', 'slosher', 'charger', 'blaster']);
+    assert.equal(s.pads.defs.length, 18);
+    assert.equal(pads.length, 11);
+    assert.deepEqual(Array.from(pads, p => p.weapon), ['shooter', 'roller', 'charger', 'slosher', 'splatling', 'dualies', 's3-shelter-normal', 'blaster', 's3-brush-normal', 's3-stringer-normal', 's3-saber-normal']);
     for (let i = 0; i < pads.length; i++) {
       for (const other of pads.slice(i + 1)) {
         assert.ok(Math.hypot(pads[i].x - other.x, pads[i].z - other.z) >= 2 * R.ZONES.PAD_R, 'no overlapping activation regions');

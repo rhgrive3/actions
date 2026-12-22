@@ -25,6 +25,20 @@ const PROMPT = {
   ja: { kbm: 'クリックでとびだす', pad: 'ZRでとびだす', touch: '発射ボタンでとびだす' },
   en: { kbm: 'Click to launch', pad: 'ZR to launch', touch: 'Tap FIRE to launch' },
 };
+// A torn strip of team ink on black with a shot of white behind it, like the calls of the match.
+const PROMPT_CSS = `
+#s3-squid-spawn-prompt { position: fixed; left: 50%; top: 17%; white-space: nowrap;
+  translate: -50% 0; rotate: -2.2deg; padding: .5em 1.7em .56em 1.5em; color: #fff; isolation: isolate;
+  font: 400 clamp(17px, min(2.7vw, 5.4vh), 32px)/1.1 'ZV Display', 'Titan One', 'IW S3 JP', 'IW JP Display', system-ui, sans-serif; letter-spacing: .02em;
+  text-shadow: 0 .07em 0 rgba(0, 0, 0, .55); animation: s3-launch-in .34s cubic-bezier(.2, 1.5, .4, 1) both; }
+#s3-squid-spawn-prompt::before, #s3-squid-spawn-prompt::after { content: ''; position: absolute; z-index: -1; }
+#s3-squid-spawn-prompt::before { inset: 0; background: linear-gradient(90deg, var(--ink, #ff8a14) .62em, #15111d .62em calc(100% - .34em), var(--ink, #ff8a14) 0);
+  clip-path: polygon(.5em 0, 100% 6%, calc(100% - .55em) 100%, 0 94%); }
+#s3-squid-spawn-prompt::after { z-index: -2; inset: -.13em -.16em; background: #fff; clip-path: polygon(.5em 0, 100% 6%, calc(100% - .55em) 100%, 0 94%); animation: s3-launch-beat 1s ease-in-out infinite; }
+@keyframes s3-launch-in { from { opacity: 0; scale: 1.5; rotate: 5deg; } }
+@keyframes s3-launch-beat { 50% { background: var(--ink, #ff8a14); } }
+@media (prefers-reduced-motion: reduce) { #s3-squid-spawn-prompt, #s3-squid-spawn-prompt::after { animation: none; } }
+`;
 export function squidSpawnPrompt(lang, mode) {
   const table = PROMPT[lang === 'en' ? 'en' : 'ja'];
   return table[mode] || table.kbm;
@@ -150,18 +164,93 @@ export function buildSpawnerGeometry(THREE) {
   return Object.fromEntries(Object.entries(buckets).map(([name,list])=>[name,merge(list)]));
 }
 
-// Squid-shaped arrow lying on the ground: a pointed mantle with two fins,
-// tapering to the tip that marks the landing point (local +Z is "ahead").
+// Squid-shaped arrow lying on the ground. The mantle tip is the arrow head and points the way the
+// player is travelling (local +Z is "ahead"); the arms trail behind. INKWAVE outline, right half of a
+// 64-unit drawing (x from the centre line, y down from the tip), mirrored for the left half.
+const MARKER_HALF = [
+  [1.9, 0, 3.2, 1.2, 4.6, 2.9], [11.4, 11, 20, 18.6, 26.4, 27.6], [28.6, 30.9, 26.9, 34.4, 23.2, 34.3],
+  [20.4, 34.2, 17.8, 33.6, 15.2, 33.4], [15.6, 36, 15.4, 38.8, 14.8, 41.2], [15.4, 43.4, 16.8, 45, 18.4, 46.6],
+  [22.6, 50, 23.8, 54.6, 21.3, 59.2], [20.7, 60.3, 19.5, 60.4, 18.6, 59.6], [14.6, 56.2, 12.4, 52.4, 12.6, 48.2],
+  [11.9, 47.2, 11.4, 46.4, 10.8, 45.8], [11.6, 49.4, 11.2, 52.2, 9.4, 54.2], [7.6, 55.6, 5.6, 53.4, 5.3, 49.2],
+  [5.3, 53, 4.6, 55.6, 2.9, 56.6], [1.2, 57.2, 0.2, 54.2, 0, 50.4],
+];
+export function squidMarkerShape(Shape, scale) {
+  const half = [[0, 0], ...MARKER_HALF.flatMap(([a, b, c, d, e, f]) => [[a, b], [c, d], [e, f]])];
+  const pt = ([x, y], side) => [side * x * scale, (30 - y) * scale];
+  const s = new Shape();
+  s.moveTo(...pt(half[0], 1));
+  for (let i = 1; i < half.length; i += 3) s.bezierCurveTo(...pt(half[i], 1), ...pt(half[i + 1], 1), ...pt(half[i + 2], 1));
+  for (let i = half.length - 1; i >= 3; i -= 3) s.bezierCurveTo(...pt(half[i - 1], -1), ...pt(half[i - 2], -1), ...pt(half[i - 3], -1));
+  s.closePath();
+  return s;
+}
+const RIM = [1, 1, 1], LINE = [.045, .035, .07];
+/** Lay the picture on the floor it is over: tilted with a ramp and lifted clear of a crease, so
+ *  half of it never sinks into the slope behind the landing point. */
+export function markerLay(level, target, yaw, reach = SPAWNER_LOOK.markerRadius * 1.3) {
+  const sin = Math.sin(yaw), cos = Math.cos(yaw);
+  const at = (side, ahead) => {
+    const h = level?.groundHeight?.(target.x + cos * side + sin * ahead, target.z - sin * side + cos * ahead, target.y + reach);
+    // An edge or a wall is not a slope: ignore anything steeper than the picture could lie on.
+    return Number.isFinite(h) && Math.abs(h - target.y) < reach * .8 ? h - target.y : 0;
+  };
+  const front = at(0, reach), back = at(0, -reach), right = at(reach, 0), left = at(-reach, 0);
+  const ahead = (front - back) / (2 * reach), side = (right - left) / (2 * reach);
+  const lift = Math.max(0, front - ahead * reach, back + ahead * reach, right - side * reach, left + side * reach);
+  return { pitch: -Math.atan(ahead), roll: Math.atan(side), lift };
+}
 function buildMarkerGeometry(THREE) {
-  const r = SPAWNER_LOOK.markerRadius, s = new THREE.Shape();
-  s.moveTo(0, r * 1.15);
-  s.lineTo(r * 0.36, r * 0.55); s.lineTo(r * 0.78, r * 0.32); s.lineTo(r * 0.36, r * 0.16);
-  s.lineTo(r * 0.3, -r * 0.55); s.lineTo(0, -r * 0.82); s.lineTo(-r * 0.3, -r * 0.55);
-  s.lineTo(-r * 0.36, r * 0.16); s.lineTo(-r * 0.78, r * 0.32); s.lineTo(-r * 0.36, r * 0.55);
-  s.lineTo(0, r * 1.15);
-  const fill = new THREE.ShapeGeometry(s).rotateX(-Math.PI / 2);
-  const rim = new THREE.ShapeGeometry(s).rotateX(-Math.PI / 2).scale(1.18, 1, 1.18).translate(0, -0.002, 0);
-  return { fill, rim };
+  const unit = SPAWNER_LOOK.markerRadius * 2.6 / 62;
+  // Everything is drawn in XY facing +Z, then laid on the floor face up with the tip towards +Z.
+  const finish = (pos, col) => {
+    const g = new THREE.BufferGeometry(), normal = new Float32Array(pos.length);
+    for (let i = 2; i < normal.length; i += 3) normal[i] = 1;
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+    if (col) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
+    return g.rotateX(-Math.PI / 2).rotateY(Math.PI);
+  };
+  const body = squidMarkerShape(THREE.Shape, unit);
+  const outline = body.getPoints(7), pos = [], col = [];
+  const tri = (a, b, c, tint) => { for (const p of [a, b, c]) { pos.push(p[0], p[1], 0); col.push(...tint); } };
+  const disc = (x, y, rx, ry, tint, n = 14) => {
+    for (let i = 0; i < n; i++) {
+      const at = k => [x + rx * Math.cos(k / n * Math.PI * 2), y + ry * Math.sin(k / n * Math.PI * 2)];
+      tri([x, y], at(i), at(i + 1), tint);
+    }
+  };
+  // An edge of constant width all the way round (a scaled copy vanished at the waist and between
+  // the arms): a dark line for pale floors, then white for ink floors.
+  for (const [width, tint] of [[5, LINE], [3.4, RIM]]) {
+    const w = width * unit;
+    for (let i = 0; i < outline.length - 1; i++) {
+      const a = outline[i], b = outline[i + 1], len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len < 1e-6) continue;
+      const nx = (b.y - a.y) / len * w, ny = -(b.x - a.x) / len * w;
+      tri([a.x + nx, a.y + ny], [b.x + nx, b.y + ny], [b.x - nx, b.y - ny], tint);
+      tri([a.x + nx, a.y + ny], [b.x - nx, b.y - ny], [a.x - nx, a.y - ny], tint);
+      disc(b.x, b.y, w, w, tint, 8);
+    }
+  }
+  // One dark band joins both eyes, as on the swim form: a window in the body with the eyes in it.
+  const at = (x, y) => [x * unit, y * unit], band = new THREE.Path();
+  const EYE = -4.8, ring = [], turn = 18;
+  for (let i = 0; i <= turn; i++) {       // right half of the band, notch to notch; the left half mirrors it
+    const a = Math.PI * (.76 - 1.52 * i / turn);
+    ring.push(at(6.7 + 7.6 * Math.cos(a), EYE + 7.8 * Math.sin(a)));
+  }
+  const loop = [...ring, ...ring.map(([x, y]) => [-x, y]).reverse()];
+  loop.forEach(([x, y], i) => (i ? band.lineTo(x, y) : band.moveTo(x, y))); band.closePath();
+  body.holes.push(band);
+  for (let i = 0; i < loop.length; i++) tri([0, EYE * unit], loop[(i + 1) % loop.length], loop[i], LINE);
+  for (const side of [-1, 1]) {
+    disc(side * 7 * unit, EYE * unit, 5.6 * unit, 6 * unit, RIM);
+    disc(side * 6.2 * unit, (EYE + .6) * unit, 2.9 * unit, 3.8 * unit, LINE);
+  }
+  const shape = new THREE.ShapeGeometry(body, 7), flat = shape.toNonIndexed();
+  const fill = finish(flat.attributes.position.array);
+  shape.dispose(); flat.dispose();
+  return { fill, rim: finish(pos, col).translate(0, -0.002, 0) };
 }
 
 export function installSquidSpawnPresentation({ Actor, NetMatch, THREE, G, LANG, TXT }) {
@@ -175,7 +264,7 @@ export function installSquidSpawnPresentation({ Actor, NetMatch, THREE, G, LANG,
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x30353a, metalness: 0.25, roughness: 0.48, vertexColors: true });
   const gaugeMat = new THREE.MeshStandardMaterial({ color: 0xf2f2ea, roughness: 0.4 });
   const teamMats = new Map(), markerMats = new Map();
-  const rimMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthWrite: false });
+  const rimMat = new THREE.MeshBasicMaterial({ vertexColors: true, color: 0xffffff, transparent: true, opacity: 0.95, depthWrite: false });
   const records = new Map(), trailAt = new THREE.Vector3();
   const teamColor = team => G.teamColors?.[team] || new THREE.Color(0xffffff);
   const teamMat = team => {
@@ -222,13 +311,18 @@ export function installSquidSpawnPresentation({ Actor, NetMatch, THREE, G, LANG,
     if (!prompt) {
       if (!text) return;
       prompt = doc.createElement('div'); prompt.id = 's3-squid-spawn-prompt'; prompt.setAttribute('role', 'status');
-      Object.assign(prompt.style, { position: 'fixed', left: '50%', top: '17%', transform: 'translateX(-50%)', zIndex: '12',
-        pointerEvents: 'none', font: '800 clamp(16px,2.6vw,26px)/1.2 system-ui,sans-serif', color: '#fff',
-        textShadow: '0 2px 0 #000,0 0 6px #000', padding: '.35em .9em', borderRadius: '999px', background: 'rgba(12,13,24,.94)' });
+      if (doc.head && !doc.getElementById?.('s3-squid-spawn-prompt-style')) {
+        const css = doc.createElement('style'); css.id = 's3-squid-spawn-prompt-style'; css.textContent = PROMPT_CSS; doc.head.appendChild(css);
+      }
+      prompt.style.zIndex = '12'; prompt.style.pointerEvents = 'none';
       doc.body.appendChild(prompt);
     }
     if (text && text !== promptText) prompt.style.top = ranked ? '70%' : '17%';
-    if (text !== promptText) { promptText = text; prompt.textContent = text; prompt.style.display = text ? '' : 'none'; }
+    if (text !== promptText) {
+      promptText = text; prompt.textContent = text; prompt.style.display = text ? '' : 'none';
+      const team = teamColor((G.local || {}).team ?? 0);
+      if (text && team?.getHexString) prompt.style.setProperty?.('--ink', '#' + team.getHexString());
+    }
   };
   const sync = (actor, dt) => {
     const s = actor.s3?.squidSpawn;
@@ -268,8 +362,9 @@ export function installSquidSpawnPresentation({ Actor, NetMatch, THREE, G, LANG,
     rec.marker.visible = !!target && friendly && actor.alive !== false;
     if (rec.marker.visible) {
       const origin = s.from || actor.pos;
-      rec.marker.position.set(target.x, target.y + SPAWNER_LOOK.markerLift, target.z);
-      rec.marker.rotation.y = Math.atan2(target.x - origin.x, target.z - origin.z);
+      const yaw = Math.atan2(target.x - origin.x, target.z - origin.z), lay = markerLay(G.level, target, yaw);
+      rec.marker.position.set(target.x, target.y + lay.lift + SPAWNER_LOOK.markerLift, target.z);
+      rec.marker.rotation.set(lay.pitch, yaw, lay.roll, 'YXZ');
       rec.marker.scale.setScalar(1 + 0.08 * Math.sin(time * 7));
     }
     // Ejected squid trails ink: two strands winding round the flight path

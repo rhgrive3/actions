@@ -72,3 +72,10 @@ test('late callbacks from a disposed character never use the immediate native fa
  const f=fixture(1),b=createCharacterShadowBatch(f.renderer,()=>new THREE.Group());b.flush();nativeDispose(f.chars[0]);
  await b.warm(f.chars[0],f.camera,f.target);assert.equal(f.draws.length,0);assert.equal(f.compiled.length,0);
 });
+test('a shadow draw that dies with its map bound hands the render target back',async()=>{
+ const f=fixture(2),errors=[],shadowMap={},b=createCharacterShadowBatch(f.renderer,()=>new THREE.Group(),()=>true,(...args)=>errors.push(args));
+ await Promise.all(f.chars.map(c=>b.warm(c,f.camera,f.target)));
+ f.renderer.shadowMap.render=()=>{f.renderer.setRenderTarget(shadowMap);throw Error('draw');};
+ b.flush();
+ assert.equal(errors.length,3);assert.equal(f.state.target,f.oldTarget);
+});
