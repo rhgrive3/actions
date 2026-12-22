@@ -24,6 +24,18 @@ const PIECES = [
   { id: 'kit', name: L('Kit', 'セット'), piece: 0, art: art('<circle cx="22" cy="26" r="12"/><path d="M22 14V8h8M40 12l4 9 10 1-7 7 2 10-9-5-9 5"/>') },
 ];
 
+/** Class tabs carry the class picture; the chosen one also shows its name. All devices. */
+export function installClassPictures(root, weapons) {
+  const cards = [...root.querySelectorAll('.iw-wgrid .iw-wcard')];
+  for (const t of root.querySelectorAll('.s3-wfilter__tab[data-cat]')) {
+    const sample = t.dataset.cat !== 'all' && cards.find((c) => c.dataset.cat === t.dataset.cat);
+    if (!sample) continue;
+    const i = document.createElement('i'); i.innerHTML = weaponIcon(weapons[sample._wid]?.id || sample._wid);
+    t.prepend(i); t.classList.add('has-icon'); t.title = t.querySelector('span')?.textContent || '';
+    t.setAttribute('aria-label', t.title);
+  }
+}
+
 export function installWeaponBoard(menus, scr, weapons, { requestThumb }) {
   const root = scr.el, grid = root.querySelector('.iw-wgrid'), body = root.querySelector('.iw-loadout__body');
   if (!grid || !body || document.documentElement.classList.contains('iw-touch')) return null;
@@ -169,15 +181,6 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb }) {
   window.addEventListener('keydown', onKey);
   const side = el('div', 'iw-wside', el('span', 'iw-wside__hint', menus._hint('Enter', 'A', L('Equip', 'そうび'))), statsButton);
   root.querySelector('.iw-backbtn')?.append(el('span', 'iw-wback', L('Back', 'もどる')));
-
-  // ---- class tabs: pictures, like the sub and special tabs
-  for (const t of root.querySelectorAll('.s3-wfilter__tab[data-cat]')) {
-    const sample = t.dataset.cat !== 'all' && cards.find((c) => c.dataset.cat === t.dataset.cat);
-    if (!sample) continue;
-    const i = el('i'); i.innerHTML = weaponIcon(weapons[sample._wid]?.id || sample._wid);
-    t.prepend(i); t.classList.add('has-icon'); t.title = t.querySelector('span')?.textContent || '';
-    t.setAttribute('aria-label', t.title);
-  }
 
   // turning a page or sorting would replay every pack's staggered entrance
   for (const c of cards) c.classList.remove('iw-in', 'iw-in--pop');

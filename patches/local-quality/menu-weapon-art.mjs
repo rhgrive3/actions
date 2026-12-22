@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { G } from '../../src/core/ctx.js';
 import { getWeaponDef } from '../../src/game/character-weapons.js';
 import { installWeaponSort } from './weapon-sort.mjs';
-import { installWeaponBoard } from './weapon-board.mjs';
+import { installClassPictures, installWeaponBoard } from './weapon-board.mjs';
 import { ALTERNATE_WEAPON_KITS } from '../splatoon3/runtime/alternate-weapon-kits-data.mjs';
 import { selectedWeaponAppearance } from '../splatoon3/runtime/weapon-appearance.mjs';
 import { weaponBaseModelId, weaponDefaultAppearance } from '../splatoon3/runtime/weapon-models/registry.mjs';
@@ -260,6 +260,7 @@ function attachWeaponThumbs(root, cards) {
 /** Weapon screen mounted: tile pictures, sort order, board layout and the figure. The screen's own destroy also ends them. */
 export function mountWeaponScreen(menus, cards, weapons, id) {
   const scr = menus._scr, stop = attachWeaponThumbs(null, cards), destroy = scr.destroy;
+  installClassPictures(scr.el, weapons);
   installWeaponSort(menus, scr, weapons);
   const unboard = installWeaponBoard(menus, scr, weapons, { requestThumb: requestWeaponThumb });
   scr.destroy = (...args) => { stop(); unboard?.(); clearTimeout(menus._heroTimer); menus._heroCancel?.cancel?.(); return destroy?.apply(scr, args); };

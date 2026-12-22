@@ -85,7 +85,8 @@ for(const [width,visualCols] of [[320,1],[480,1],[720,2],[1000,3]])test('touch-s
 test('touch route follows observed focus when graph was built at another viewport',async()=>{
   const h=fakePage({}, {touch:true,width:844,graphWidth:1000,visualCols:2,initial:6,useComposedGraph:true});
   await startProjectileThroughMenu(h.page,h.options);
-  assert.deepEqual(h.keys.slice(0,4),['ArrowLeft','ArrowUp','ArrowUp','ArrowLeft']);
+  // The composed graph is one line of panels: Up steps to the previous one.
+  assert.deepEqual(h.keys.slice(0,4),['ArrowLeft','ArrowUp','ArrowUp','ArrowUp']);
   assert.equal(h.keys.at(-1),'Enter');assert.equal(h.events.find(e=>e.event==='native-turf-focused').focus.button,'mode-turf');
 });
 test('composed graph remains navigable after different viewport sizes from every initial owner',async()=>{
@@ -100,7 +101,7 @@ test('composed graph remains navigable after different viewport sizes from every
 test('deadline closes the page if the post-bump native key hangs',async()=>{
   const h=fakePage({}, {touch:true,width:844,graphWidth:1000,visualCols:2,initial:6,useComposedGraph:true,hangAt:4});h.options.remainingMs=()=>20;
   await assert.rejects(startProjectileThroughMenu(h.page,h.options),/deadline exceeded/);
-  assert.deepEqual(h.keys,['ArrowLeft','ArrowUp','ArrowUp','ArrowLeft']);
+  assert.deepEqual(h.keys,['ArrowLeft','ArrowUp','ArrowUp','ArrowUp']);
   assert.equal(h.closeCalls,1);assert.equal(h.keys.includes('Enter'),false);
   assert.equal(h.clicks.some(s=>s.includes('mode-turf')||s.includes('"start"')),false);
   assert.equal(h.events.filter(e=>e.event==='native-action-timeout'&&e.pageCloseRequested).length,1);

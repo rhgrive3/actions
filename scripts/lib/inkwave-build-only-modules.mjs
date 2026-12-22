@@ -39,6 +39,7 @@ export const BUILD_ONLY_PATCH_MODULES = new Set([
   'patches/local-quality/design-refresh-adapter.mjs',
   'patches/local-quality/zevant-logo.mjs',
   'patches/local-quality/ui-fonts-adapter.mjs',
+  'patches/local-quality/weapon-icons-adapter.mjs',
   'patches/splatoon3/turf-intro-camera-adapter.mjs',
   'patches/splatoon3/boss-storm-volume-adapter.mjs',
   'patches/splatoon3/boss-storm-cover-adapter.mjs',

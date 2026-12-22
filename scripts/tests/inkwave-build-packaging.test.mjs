@@ -52,6 +52,7 @@ const auditedBuildExports = new Map([
   ['patches/local-quality/loading-screen-adapter.mjs', ['zevantWordmark']],
   ['patches/local-quality/zevant-logo.mjs', ['LOGO_VIEWBOX', 'zevantLogoArt', 'LOGO_MASK', 'zevantLogoSVG', 'LOGO_CSS']],
   ['patches/local-quality/ui-fonts-adapter.mjs', ['UI_FONT_RANGE', 'frontUiFonts']],
+  ['patches/local-quality/weapon-icons-adapter.mjs', ['WEAPON_CLASS_ICONS']],
   ['patches/local-quality/hud-authority-adapter.mjs', ['SPECIAL_SEGMENTS', 'TOOTH_PITCH_DEG', 'GAUGE_GEN', 'specialGaugeSVG', 'touchRingSVG']],
   ['patches/local-quality/issue-190-adapter.mjs', ['MIP_POLICY', 'shouldRebuildMipmaps', 'replaceOnce']],
   ['patches/local-quality/issue-418-adapter.mjs', ['replaceExact', 'replaceOnce']],
