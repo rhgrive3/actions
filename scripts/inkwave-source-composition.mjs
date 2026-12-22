@@ -42,6 +42,7 @@ import { adaptShowcaseShaderWarm } from '../patches/local-quality/showcase-shade
 import { adaptDesignRefresh } from '../patches/local-quality/design-refresh-adapter.mjs';
 import { adaptShowcaseStance } from '../patches/local-quality/showcase-stance-adapter.mjs';
 import { adaptUiFonts } from '../patches/local-quality/ui-fonts-adapter.mjs';
+import { adaptJudgeStage } from '../patches/local-quality/judge-stage-adapter.mjs';
 import { adaptMatchUi } from '../patches/local-quality/match-ui-adapter.mjs';
 import { adaptWeaponIcons } from '../patches/local-quality/weapon-icons-adapter.mjs';
 import { adaptSwimmerMenus } from '../patches/local-quality/squid-art.mjs';
@@ -328,7 +329,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.showcaseStance !== false) code = adaptShowcaseStance(rel, code, replaceOnce);
   // Menu design refresh: CSS layer last in the cascade; weapon screen hooks on the final menus.js text.
   if (options.designRefresh !== false) code = adaptDesignRefresh(rel, code, replaceOnce);
-  if (options.matchUi !== false) code = adaptMatchUi(rel, code, replaceOnce);
+  if (options.matchUi !== false) code = adaptMatchUi(rel, adaptJudgeStage(rel, code, replaceOnce), replaceOnce);
   // UI fonts: after every CSS layer, so all font stacks are covered.
   if (options.weaponIcons !== false) code = rel === 'src/ui/menus.js' ? adaptSwimmerMenus(code) : adaptWeaponIcons(rel, code);
   if (options.uiFonts !== false) code = adaptUiFonts(rel, code, replaceOnce);

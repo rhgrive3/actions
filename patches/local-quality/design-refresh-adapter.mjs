@@ -859,6 +859,8 @@ html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-settings .iw-head__title 
 #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > :is([data-id="settings"], [data-id="howto"], [data-id="credits"]) .iw-btn__icon { width: calc(var(--s) * .42); height: calc(var(--s) * .42); margin-top: calc(var(--s) * .24); }
 #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > :is([data-id="settings"], [data-id="howto"], [data-id="credits"]) .iw-btn__text { position: absolute; bottom: 0; left: 50%; translate: -50% 0; }
 #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > :is([data-id="settings"], [data-id="howto"], [data-id="credits"]) .iw-btn__label { font: 800 max(10px, calc(var(--v) * 1.7)) / 1.2 var(--z-body); letter-spacing: 0; text-shadow: 0 1px 3px #000, 0 0 2px #000; }
+html:lang(en) #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > :is([data-id="settings"], [data-id="howto"], [data-id="credits"]) .iw-btn__text { bottom: auto; top: calc(var(--s) * 1.02); width: calc(var(--s) * 1.12); text-align: center; }
+html:lang(en) #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > :is([data-id="settings"], [data-id="howto"], [data-id="credits"]) .iw-btn__label { display: block; white-space: normal; font-size: max(10px, calc(var(--s) * .19)); line-height: 1.05; }
 #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > [data-id="credits"] { right: calc(var(--sar) + var(--side) * .8); }
 #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > [data-id="howto"] { right: calc(var(--sar) + var(--side) * .8 + var(--s) * 1.16); }
 #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > [data-id="settings"] { right: calc(var(--sar) + var(--side) * .8 + var(--s) * 2.32); }

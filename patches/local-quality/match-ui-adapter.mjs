@@ -6,6 +6,8 @@
 const U = '#ui-root .iw-ui .iw-screen';
 const R = U + '.iw-results.iw-results';
 const P = U + '.iw-pause.iw-pause';
+import { SQUID_PICTURE } from './squid-art.mjs';
+const FLAG_SQUID = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" color="#fff" style="--k:#fff">${SQUID_PICTURE}</svg>`).replaceAll("'", '%27');
 const DOTS = 'radial-gradient(rgba(0, 0, 0, .16) 1.1px, transparent 1.5px) 0 0 / 8px 8px';
 const DOTSW = 'radial-gradient(rgba(255, 255, 255, .06) 1.1px, transparent 1.5px) 0 0 / 8px 8px';
 
@@ -329,57 +331,84 @@ body:has(#ui-root :is(.iw-bn--finish, .iw-jd)) #iw-mobile-controls { opacity: 0 
 @keyframes iw-fin-b { from { translate: 110vw -50%; } }
 @keyframes iw-fin-w { from { scale: 1.9; opacity: 0; } }
 
-/* ================================================================ the judgement: the screen itself is the bar */
-${O} .iw-jd { --v: min(1vh, .56vw); --ink: #15111d; --edge: 50%; overflow: hidden; }
-${O} .iw-jd__bg { inset: 0 -1vw; background: var(--ink); }
-${O} .iw-jd__bg::before, ${O} .iw-jd__bg::after { content: ''; position: absolute; inset: 0; transition: clip-path .5s cubic-bezier(.2, 1.3, .4, 1), filter .3s; }
-${O} .iw-jd__bg::before { background: ${DOTS}, var(--ja); clip-path: polygon(0 0, calc(var(--edge) + 5vw) 0, calc(var(--edge) - 5vw) 100%, 0 100%); }
-${O} .iw-jd__bg::after { background: ${DOTS}, var(--jb); clip-path: polygon(calc(var(--edge) + 5vw + var(--v) * 1.2) 0, 100% 0, 100% 100%, calc(var(--edge) - 5vw + var(--v) * 1.2) 100%); }
-${O} .iw-jd.is-drum .iw-jd__bg { animation: iw-jd-shiver .09s linear infinite alternate; }
-@keyframes iw-jd-shiver { from { translate: -.35vw 0; } to { translate: .35vw 0; } }
-${O} .iw-jd.is-win-a { --edge: 72%; } ${O} .iw-jd.is-win-b { --edge: 28%; }
-${O} .iw-jd.is-win-a .iw-jd__bg::after, ${O} .iw-jd.is-win-b .iw-jd__bg::before { filter: saturate(.45) brightness(.5); }
-${O} .iw-jd .iw-jd__title { left: 50%; top: calc(var(--sat, 0px) + var(--v) * 4); padding: .3em 1.1em .34em; background: var(--ink); color: #fff; font: 400 calc(var(--v) * 5) / 1 'ZV Display', 'Titan One', 'IW JP Display', sans-serif; -webkit-text-stroke: 0; text-shadow: none; rotate: -2deg; z-index: 3; clip-path: polygon(.35em 0, 100% 6%, calc(100% - .4em) 100%, 0 94%); }
-/* the stage from above, pinned in the middle like a photograph */
-${O} .iw-jd .iw-jd__stage { left: 50%; right: auto; top: 51%; width: min(34vw, calc(var(--v) * 56)); height: calc(var(--v) * 66); min-height: 0; translate: -50% -50%; rotate: 2deg; padding: 0; border: 0; border-radius: 0; background: ${DOTSW}, var(--ink); box-shadow: 0 0 0 calc(var(--v) * 1.1) #fff, calc(var(--v) * 1.6) calc(var(--v) * 2) 0 calc(var(--v) * 1.1) rgba(0, 0, 0, .4); overflow: visible; }
-${O} .iw-jd .iw-jd__map-snapshot { opacity: 1; inset: calc(var(--v) * 1.6); width: calc(100% - var(--v) * 3.2); height: calc(100% - var(--v) * 3.2); }
-${O} .iw-jd .iw-jd__arena { position: absolute; inset: 0; display: block; padding: 0; translate: none; rotate: -2deg; }
-${O} .iw-jd .iw-jd__labels { position: absolute; inset: 0; display: block; }
-${O} .iw-jd .iw-jd__side { position: absolute; top: 58%; display: flex; flex-direction: column; align-items: center; gap: calc(var(--v) * 1.4); width: 31vw; padding: 0; background: none; border-radius: 0; opacity: 1; }
-${O} .iw-jd .iw-jd__side.a { right: calc(100% + 1vw); } ${O} .iw-jd .iw-jd__side.b { left: calc(100% + 1vw); flex-direction: column-reverse; }
-${O} .iw-jd .iw-jd__side .iw-jd__name { padding: .24em .8em .28em; border-radius: 0; background: var(--ink); color: #fff; font: 400 calc(var(--v) * 4) / 1 'ZV Display', 'Titan One', 'IW JP Display', sans-serif; letter-spacing: 0; clip-path: polygon(.25em 0, 100% 0, calc(100% - .25em) 100%, 0 100%); }
-${O} .iw-jd .iw-jd__side .iw-jd__num { min-width: 0; min-height: 1em; font: 400 min(calc(var(--v) * 15), 8.6vw) / 1 'ZV Display', 'Titan One', 'IW JP Display', sans-serif; letter-spacing: -.03em; color: #fff; text-align: center; -webkit-text-stroke: calc(var(--v) * 2) var(--ink); paint-order: stroke fill; text-shadow: 0 calc(var(--v) * .9) 0 var(--ink); }
-${O} .iw-jd.is-winner .iw-jd__side { transition: scale .35s cubic-bezier(.2, 1.7, .4, 1); transform-origin: center; }
-${O} .iw-jd.is-win-a .iw-jd__side.a, ${O} .iw-jd.is-win-b .iw-jd__side.b { scale: 1.16; }
-${O} .iw-jd.is-win-a .iw-jd__side.b, ${O} .iw-jd.is-win-b .iw-jd__side.a { scale: .82; opacity: 1; }
-/* the two referees stand on their team's ink */
-${O} .iw-jd .iw-jd__ref { top: 37%; width: 31vw; gap: calc(var(--v) * 1); } ${O} .iw-jd .iw-jd__ref.a { left: calc(50% - min(17vw, var(--v) * 28) - 32vw); } ${O} .iw-jd .iw-jd__ref.b { right: calc(50% - min(17vw, var(--v) * 28) - 32vw); }
-${O} .iw-jd .iw-jd__figure { width: calc(var(--v) * 27); }
-${O} .iw-jd .iw-jd__refname { display: none; }
-${O} .iw-jd .iw-jd__flag { left: calc(50% - var(--v) * 17); scale: -1 1; top: calc(var(--v) * -3); width: calc(var(--v) * 12); height: calc(var(--v) * 20); }
-${O} .iw-jd .iw-jd__ref.b .iw-jd__flag { left: calc(50% + var(--v) * 14); scale: 1; }
-${O} .iw-jd .iw-jd__pole { width: calc(var(--v) * 1.1); box-shadow: 0 0 0 calc(var(--v) * .5) var(--ink); background: #fff; }
-${O} .iw-jd .iw-jd__cloth { width: 90%; height: 38%; border-radius: 0; box-shadow: 0 0 0 calc(var(--v) * .5) var(--ink); clip-path: none; background: #fff; }
-/* pole and cloth move as one flag: raised outwards for the winner, dropped for the loser */
-${O} .iw-jd .iw-jd__flag { transition: rotate .22s cubic-bezier(.2, 1.6, .4, 1); }
-${O} .iw-jd .iw-jd__flag:is(.is-up, .is-down) .iw-jd__cloth { rotate: -4deg; translate: 0 0; }
-${O} .iw-jd .iw-jd__ref.a .iw-jd__flag.is-up { rotate: -14deg; } ${O} .iw-jd .iw-jd__ref.b .iw-jd__flag.is-up { rotate: 14deg; }
-${O} .iw-jd .iw-jd__ref.a .iw-jd__flag.is-down { rotate: -74deg; } ${O} .iw-jd .iw-jd__ref.b .iw-jd__flag.is-down { rotate: 74deg; }
-/* the call */
-${O} .iw-jd .iw-jd__win, ${O} .iw-jd .iw-jd__win:is(.is-a, .is-b) { left: 50%; top: 88%; z-index: 4; }
-${O} .iw-jd .iw-jd__winsplat { display: none; }
-${O} .iw-jd .iw-jd__wintext { padding: .22em 1em .28em; background: var(--ink); color: var(--jw); font: 400 min(calc(var(--v) * 11), 8vw) / 1 'ZV Display', 'Titan One', 'IW JP Display', sans-serif; letter-spacing: -.02em; -webkit-text-stroke: 0; text-shadow: none; rotate: -3deg; clip-path: polygon(.3em 0, 100% 5%, calc(100% - .35em) 100%, 0 95%); }
-${O} .iw-jd .iw-jd__win.is-tie .iw-jd__wintext { color: #fff; }
+/* ================================================================ the judgement: the real stage from above, two referees, a tank of ink */
+${O} .iw-jd { --v: min(1vh, .5625vw); --ink: #15111d; --own: var(--ja); --own-d: var(--ja-dark); --own-l: var(--ja-light); --oth: var(--jb); --oth-d: var(--jb-dark); --oth-l: var(--jb-light); --gx: calc(var(--sal, 0px) + 3.2vw); --gb: calc(var(--sab, 0px) + var(--v) * 5); --gh: calc(var(--v) * 17); overflow: hidden; }
+${O} .iw-jd.is-flip { --own: var(--jb); --own-d: var(--jb-dark); --own-l: var(--jb-light); --oth: var(--ja); --oth-d: var(--ja-dark); --oth-l: var(--ja-light); }
+#ui-root:has(> .iw-hud-over .iw-jd) > .iw-hud, ${O}:has(.iw-jd) > :not(.iw-jd) { opacity: 0 !important; }
+${O} .iw-jd .iw-jd__bg { inset: 0; background: ${DOTSW}, var(--ink); animation: none; } ${O} .iw-jd .iw-jd__bg::before, ${O} .iw-jd .iw-jd__bg::after { display: none; }
+${O} .iw-jd.is-live .iw-jd__bg { background: linear-gradient(0deg, rgba(8, 6, 14, .62), rgba(8, 6, 14, 0) 34%); }
+${O} .iw-jd .iw-jd__title { display: none; }
+/* without a stage to look at (a late guest), the picture kept at time up */
+${O} .iw-jd .iw-jd__stage { inset: 0; left: 0; right: 0; top: 0; width: auto; height: auto; min-height: 0; z-index: 4; translate: none; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; animation: none; overflow: visible; }
+${O} .iw-jd .iw-jd__stagemap { position: absolute; inset: 4vh 18vw calc(var(--gb) + var(--gh) + var(--v) * 4); width: auto; height: auto; } ${O} .iw-jd .iw-jd__map-snapshot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 1; }
+${O} .iw-jd.is-live .iw-jd__stagemap { display: none; }
+${O} .iw-jd .iw-jd__arena { position: absolute; inset: 0; display: block; padding: 0; margin: 0; translate: none; background: none; }
+${O} .iw-jd .iw-jd__labels { position: absolute; inset: 0; display: block; margin: 0; }
+/* the tank */
+${O} .iw-jg { position: absolute; z-index: 2; left: var(--gx); right: var(--gx); bottom: var(--gb); height: var(--gh); animation: iw-jg-in .4s cubic-bezier(.2, 1.3, .4, 1) both; }
+@keyframes iw-jg-in { from { translate: 0 calc(var(--gh) * 1.9); } }
+${O} .iw-jg__tank { --a: 0%; --b: 0%; position: absolute; inset: 0; overflow: hidden; border-radius: 99vh; background: linear-gradient(180deg, rgba(6, 4, 12, .94), rgba(18, 14, 28, .86)); box-shadow: 0 calc(var(--v) * .7) calc(var(--v) * 2) rgba(0, 0, 0, .45); }
+${O} .iw-jg__ink { position: absolute; inset: 0; } ${O} .iw-jg__ink.a { --c: var(--own); --d: var(--own-d); --l: var(--own-l); clip-path: polygon(0 0, calc(var(--a) + var(--v) * 2.20) 0%, calc(var(--a) + var(--v) * 2.08) 4%, calc(var(--a) + var(--v) * 1.81) 8%, calc(var(--a) + var(--v) * 1.62) 12%, calc(var(--a) + var(--v) * 1.45) 17%, calc(var(--a) + var(--v) * 0.71) 21%, calc(var(--a) - var(--v) * 0.19) 25%, calc(var(--a) - var(--v) * 0.68) 29%, calc(var(--a) - var(--v) * 0.74) 33%, calc(var(--a) - var(--v) * 0.88) 38%, calc(var(--a) - var(--v) * 1.03) 42%, calc(var(--a) - var(--v) * 1.10) 46%, calc(var(--a) - var(--v) * 0.80) 50%, calc(var(--a) - var(--v) * 0.09) 54%, calc(var(--a) + var(--v) * 0.44) 58%, calc(var(--a) + var(--v) * 0.58) 62%, calc(var(--a) + var(--v) * 0.96) 67%, calc(var(--a) + var(--v) * 1.38) 71%, calc(var(--a) + var(--v) * 1.49) 75%, calc(var(--a) + var(--v) * 1.23) 79%, calc(var(--a) + var(--v) * 0.83) 83%, calc(var(--a) + var(--v) * 0.60) 88%, calc(var(--a) + var(--v) * 0.34) 92%, calc(var(--a) - var(--v) * 0.28) 96%, calc(var(--a) - var(--v) * 0.60) 100%, 0 100%); } ${O} .iw-jg__ink.b { --c: var(--oth); --d: var(--oth-d); --l: var(--oth-l); clip-path: polygon(100% 0, calc(100% - var(--b) - var(--v) * 2.20) 0%, calc(100% - var(--b) - var(--v) * 2.08) 4%, calc(100% - var(--b) - var(--v) * 1.81) 8%, calc(100% - var(--b) - var(--v) * 1.62) 12%, calc(100% - var(--b) - var(--v) * 1.45) 17%, calc(100% - var(--b) - var(--v) * 0.71) 21%, calc(100% - var(--b) + var(--v) * 0.19) 25%, calc(100% - var(--b) + var(--v) * 0.68) 29%, calc(100% - var(--b) + var(--v) * 0.74) 33%, calc(100% - var(--b) + var(--v) * 0.88) 38%, calc(100% - var(--b) + var(--v) * 1.03) 42%, calc(100% - var(--b) + var(--v) * 1.10) 46%, calc(100% - var(--b) + var(--v) * 0.80) 50%, calc(100% - var(--b) + var(--v) * 0.09) 54%, calc(100% - var(--b) - var(--v) * 0.44) 58%, calc(100% - var(--b) - var(--v) * 0.58) 62%, calc(100% - var(--b) - var(--v) * 0.96) 67%, calc(100% - var(--b) - var(--v) * 1.38) 71%, calc(100% - var(--b) - var(--v) * 1.49) 75%, calc(100% - var(--b) - var(--v) * 1.23) 79%, calc(100% - var(--b) - var(--v) * 0.83) 83%, calc(100% - var(--b) - var(--v) * 0.60) 88%, calc(100% - var(--b) - var(--v) * 0.34) 92%, calc(100% - var(--b) + var(--v) * 0.28) 96%, calc(100% - var(--b) + var(--v) * 0.60) 100%, 100% 100%); }
+${O} .iw-jg__w { position: absolute; left: 0; bottom: 0; width: 200%; height: 96%; } ${O} .iw-jg__w.back { fill: color-mix(in srgb, var(--c), #fff 34%); animation: iw-jg-flow 5.2s linear infinite; } ${O} .iw-jg__w.front { fill: var(--c); animation: iw-jg-flow 3.6s linear infinite reverse; }
+@keyframes iw-jg-flow { to { translate: -25% 0; } }
+${O} .iw-jg__ink::after { content: ''; position: absolute; inset: 46% 0 0; background: linear-gradient(180deg, transparent, var(--d)); opacity: .5; }
+${O} .is-reveal .iw-jg__ink.b { clip-path: none; }
+${O} .is-drum .iw-jg { animation: iw-jd-shiver .08s linear infinite alternate; }
+@keyframes iw-jd-shiver { from { translate: -.22vw 0; } to { translate: .22vw 0; } }
+/* names, percentages, points */
+${O} .iw-jd .iw-jd__side, ${O} .iw-jd .iw-jd__side.a, ${O} .iw-jd .iw-jd__side.b { position: absolute; z-index: 4; top: auto; left: auto; right: auto; bottom: var(--gb); width: auto; height: var(--gh); padding: 0; margin: 0; display: grid; align-content: center; gap: 0; background: none; border-radius: 0; box-shadow: none; opacity: 1; scale: 1; }
+${O} .iw-jd:not(.is-flip) .iw-jd__side.a, ${O} .iw-jd.is-flip .iw-jd__side.b { left: calc(var(--gx) + var(--v) * 9); justify-items: start; text-align: left; } ${O} .iw-jd:not(.is-flip) .iw-jd__side.b, ${O} .iw-jd.is-flip .iw-jd__side.a { right: calc(var(--gx) + var(--v) * 9); justify-items: end; text-align: right; }
+${O} .iw-jd .iw-jd__side .iw-jd__name { position: absolute; bottom: calc(100% + var(--v) * 1.2); padding: 0; background: none; clip-path: none; white-space: nowrap; font: 400 calc(var(--v) * 4.6) / 1 'ZV Display', 'Titan One', 'IW JP Display', sans-serif; letter-spacing: 0; color: var(--own); -webkit-text-stroke: calc(var(--v) * .9) rgba(10, 8, 16, .82); paint-order: stroke fill; text-shadow: none; }
+${O} .iw-jd:not(.is-flip) .iw-jd__side.b .iw-jd__name, ${O} .iw-jd.is-flip .iw-jd__side.a .iw-jd__name { color: color-mix(in srgb, var(--oth), #fff 24%); }
+${O} .iw-jd .iw-jd__side .iw-jd__num { order: 1; min-width: 0; min-height: 1em; padding: 0; background: none; font: 400 calc(var(--v) * 8.8) / 1 'ZV Display', 'Titan One', 'IW JP Display', sans-serif; letter-spacing: -.01em; color: #fff; -webkit-text-stroke: 0; text-shadow: 0 calc(var(--v) * .5) 0 rgba(0, 0, 0, .42); }
+${O} .iw-jd .iw-jd__pts { order: 2; font: 700 calc(var(--v) * 4) / 1.15 'ZV Text', 'Rubik', 'IW JP Body', sans-serif; color: #fff; text-shadow: 0 calc(var(--v) * .3) 0 rgba(0, 0, 0, .42); opacity: 0; transition: opacity .2s .15s; } ${O} .iw-jd.is-reveal .iw-jd__pts { opacity: 1; }
+${O} .iw-jd.is-reveal .iw-jd__num { animation: iw-jd-num .4s cubic-bezier(.2, 1.8, .4, 1) both; } @keyframes iw-jd-num { from { scale: 1.7; } }
+/* the referees: large on the player's side, small on the other */
+${O} .iw-jd .iw-jd__refs { z-index: 3; }
+${O} .iw-jd .iw-jd__ref, ${O} .iw-jd .iw-jd__ref.a, ${O} .iw-jd .iw-jd__ref.b { --s: calc(var(--v) * 66); position: absolute; left: auto; right: auto; top: auto; bottom: calc(var(--gb) + var(--gh) + var(--v) * 5 - var(--s) * .168); width: var(--s); height: var(--s); translate: none; display: block; gap: 0; }
+${O} .iw-jd .iw-jd__ref.is-judd { left: calc(var(--gx) - var(--s) * .1); transform-origin: 45% 83%; animation: iw-jc-in .5s .05s cubic-bezier(.2, 1.4, .4, 1) both; }
+${O} .iw-jd .iw-jd__ref.is-liljudd { --s: calc(var(--v) * 44); right: calc(var(--gx) - var(--s) * .08); scale: -1 1; transform-origin: 45% 82%; animation: iw-jc-in .5s .14s cubic-bezier(.2, 1.4, .4, 1) both; }
+@keyframes iw-jc-in { from { translate: 0 calc(var(--v) * 80); } }
+${O} .iw-jd .iw-jd__refname, ${O} .iw-jd .has-cat .iw-jd__cat { display: none; }
+${O} .iw-jd .iw-jd__figure { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; scale: 1; translate: none; filter: none; transform-origin: 45% 83%; animation: none; }
+${O} .iw-jd .iw-jc { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; filter: drop-shadow(0 calc(var(--v) * .8) calc(var(--v) * 1) rgba(0, 0, 0, .42)); } ${O} .iw-jd .iw-jc.is-wait { opacity: 1; }
+${O} .iw-jd .is-win .iw-jc, ${O} .iw-jd .is-lose .iw-jc { opacity: 0; } ${O} .iw-jd .is-win .iw-jc.is-win, ${O} .iw-jd .is-lose .iw-jc.is-lose { opacity: 1; }
+${O} .iw-jd.is-racing .iw-jd__figure { animation: iw-jc-sway .56s ease-in-out infinite alternate; } ${O} .iw-jd.is-racing .is-liljudd .iw-jd__figure { animation-delay: -.28s; }
+@keyframes iw-jc-sway { from { rotate: -2.4deg; scale: 1.015 .985; } to { rotate: 2.4deg; scale: .99 1.015; } }
+${O} .iw-jd.is-drum .iw-jd__figure { animation: iw-jc-tense .1s linear infinite alternate; } @keyframes iw-jc-tense { from { translate: -.18vw 0; scale: 1.03 .965; } to { translate: .18vw 0; scale: 1.03 .965; } }
+${O} .iw-jd.is-reveal .iw-jd__figure { animation: none; }
+${O} .iw-jd .iw-jd__ref.is-win .iw-jd__figure { filter: none; animation: iw-jc-win .5s cubic-bezier(.2, 1.5, .4, 1) both, iw-jc-cheer .42s .5s ease-in-out infinite alternate; }
+@keyframes iw-jc-win { from { scale: 1.18 .72; } 45% { scale: .94 1.12; translate: 0 calc(var(--v) * -7); } } @keyframes iw-jc-cheer { from { rotate: -1.6deg; } to { rotate: 1.6deg; translate: 0 calc(var(--v) * -1.4); } }
+${O} .iw-jd .iw-jd__ref.is-lose .iw-jd__figure { filter: none; translate: none; animation: iw-jc-lose .42s cubic-bezier(.3, 1.5, .5, 1) both; } @keyframes iw-jc-lose { from { translate: 0 calc(var(--v) * -14); scale: .9 1.15; } 55% { translate: 0 0; scale: 1.12 .84; } }
+${O} .iw-jd .iw-jd__ref.is-liljudd.is-win { --s: calc(var(--v) * 56); }
+/* the winner's flag, held in the raised paw */
+${O} .iw-jd .iw-jd__flag { left: 74.6%; top: auto; bottom: 64%; width: calc(var(--s) * .34); height: calc(var(--s) * .36); translate: none; scale: 1; transform-origin: 0 100%; opacity: 0; rotate: -50deg; transition: rotate .34s .06s cubic-bezier(.2, 1.7, .4, 1), opacity .05s; } ${O} .iw-jd .is-liljudd .iw-jd__flag { left: 76%; bottom: 59%; }
+${O} .iw-jd .iw-jd__flag.is-up { opacity: 1; rotate: 9deg; }
+${O} .iw-jd .iw-jd__pole { left: calc(var(--s) * -.008); top: 0; width: calc(var(--s) * .016); height: 122%; border-radius: 9px; background: linear-gradient(90deg, #fff, #b9b4c4); box-shadow: none; }
+${O} .iw-jd .iw-jd__cloth, ${O} .iw-jd .iw-jd__flag:is(.is-up, .is-down) .iw-jd__cloth { left: 0; top: 2%; width: 100%; height: 66%; border-radius: 0; box-shadow: none; background: url("${FLAG_SQUID}") 50% 48% / auto 70% no-repeat, linear-gradient(90deg, rgba(0, 0, 0, .22), transparent 22% 46%, rgba(0, 0, 0, .16) 64%, transparent 82%), var(--own); rotate: none; translate: none; clip-path: polygon(0 0, 25% 5%, 50% 1%, 75% -3%, 100% 4%, 96% 50%, 100% 100%, 75% 94%, 50% 99%, 25% 104%, 0 98%); transform-origin: 0 50%; animation: iw-jd-cloth .36s ease-in-out infinite alternate; }
+${O} .iw-jd .is-liljudd .iw-jd__cloth, ${O} .iw-jd .is-liljudd .iw-jd__flag:is(.is-up, .is-down) .iw-jd__cloth { background-color: var(--oth); }
+@keyframes iw-jd-cloth { from { transform: skewY(-3deg) scaleX(1); } to { transform: skewY(4deg) scaleX(.94); } }
+/* the call: a blot in the corner, ink and stickers over the top edge */
+${O} .iw-jd .iw-jd__win { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+${O} .iw-jcall { position: absolute; z-index: 6; left: calc(var(--sal, 0px) + var(--v) * -9); top: calc(var(--v) * -15); width: calc(var(--v) * 54); height: calc(var(--v) * 46); opacity: 0; } ${O} .is-winner .iw-jcall { opacity: 1; animation: iw-jcall .36s cubic-bezier(.2, 1.7, .4, 1) both; } @keyframes iw-jcall { from { scale: .1; rotate: -24deg; } }
+${O} .iw-jcall__blot, ${O} .iw-jcall__blot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+${O} .iw-jcall b { position: absolute; left: 53%; top: 55%; translate: -50% -50%; white-space: nowrap; font: 400 calc(var(--v) * 11) / 1 'ZV Display', 'Titan One', 'IW JP Display', sans-serif; letter-spacing: -.01em; color: #fff; -webkit-text-stroke: calc(var(--v) * 2.2) #0b0910; paint-order: stroke fill; } ${O} .iw-jcall:is(.is-lost, .is-tie) b { font-size: calc(var(--v) * 8.4); color: #d9d5e6; }
+${O} .iw-js { position: absolute; z-index: 5; inset: 0; pointer-events: none; }
+${O} .iw-js__ink { position: absolute; left: -1vw; top: 0; width: 102vw; height: calc(var(--v) * 27); fill: var(--jw); filter: drop-shadow(0 calc(var(--v) * .5) 0 rgba(0, 0, 0, .28)); translate: 0 -110%; } ${O} .is-winner .iw-js__ink { translate: none; transition: translate .42s cubic-bezier(.3, 1.25, .5, 1); }
+${O} .iw-js__s { --w: 24; --y: 0; --t: 0deg; --n: 0; position: absolute; left: var(--x); top: calc(var(--v) * var(--y)); width: calc(var(--v) * var(--w)); overflow: visible; rotate: var(--t); filter: drop-shadow(0 calc(var(--v) * .5) calc(var(--v) * .35) rgba(0, 0, 0, .4)); opacity: 0; }
+${O} .is-winner .iw-js__s { opacity: 1; animation: iw-js-slap .3s calc(var(--n) * 28ms) cubic-bezier(.3, 1.35, .5, 1) both; } @keyframes iw-js-slap { from { translate: 0 -60vh; rotate: calc(var(--t) + 38deg); opacity: 1; } }
+${O} .iw-js__s.s10 { --x: 19%; --y: -4; --w: 34; --t: 7deg; --n: 0; } ${O} .iw-js__s.s1 { --x: 35%; --y: 1; --w: 29; --t: -4deg; --n: 2; } ${O} .iw-js__s.s6 { --x: 29.5%; --y: 14; --w: 20; --t: -5deg; --n: 5; } ${O} .iw-js__s.s2 { --x: 46%; --y: 5; --w: 20; --t: 10deg; --n: 3; } ${O} .iw-js__s.s3 { --x: 54.5%; --y: -6; --w: 33; --t: 13deg; --n: 6; }
+${O} .iw-js__s.s8 { --x: 67%; --y: 15; --w: 30; --t: -15deg; --n: 7; } ${O} .iw-js__s.s9 { --x: 73.5%; --y: 1; --w: 18; --t: -9deg; --n: 4; } ${O} .iw-js__s.s5 { --x: 85.5%; --y: 0; --w: 25; --t: 12deg; --n: 8; } ${O} .iw-js__s.s4 { --x: 1%; --y: 28; --w: 15; --t: -8deg; --n: 5; } ${O} .iw-js__s.s7 { --x: 90.5%; --y: 31; --w: 16; --t: 9deg; --n: 9; }
+${O} .iw-js__c { position: absolute; left: calc(var(--x) * 1%); top: -4vh; width: calc(var(--v) * 1.5); height: calc(var(--v) * 1.2); background: var(--jw); opacity: 0; } ${O} .iw-js__c:nth-of-type(3n) { background: #fff; } ${O} .iw-js__c:nth-of-type(4n) { width: calc(var(--v) * .7); height: calc(var(--v) * 3.4); background: #ff5fae; }
+${O} .is-winner .iw-js__c { opacity: 1; animation: iw-js-fall 1.5s calc(var(--i) * 37ms) linear both; } @keyframes iw-js-fall { from { rotate: var(--r); translate: 0 0; } to { rotate: calc(var(--r) + 420deg); translate: 3vw 110vh; } }
 @media (orientation: portrait) {
-  ${O} .iw-jd { --v: min(1vh, 2.1vw); }
-  ${O} .iw-jd .iw-jd__stage { width: 58vw; height: 42vh; top: 50%; }
-  ${O} .iw-jd .iw-jd__side { top: calc(100% + var(--v) * 5); width: 46vw; } ${O} .iw-jd .iw-jd__side.a { right: 50%; } ${O} .iw-jd .iw-jd__side.b { left: 50%; }
-  ${O} .iw-jd .iw-jd__side .iw-jd__num { font-size: calc(var(--v) * 7); } ${O} .iw-jd .iw-jd__side .iw-jd__name { font-size: calc(var(--v) * 2.4); }
-  ${O} .iw-jd .iw-jd__ref { top: 19%; width: 46vw; } ${O} .iw-jd .iw-jd__ref.a { left: 2vw; } ${O} .iw-jd .iw-jd__ref.b { right: 2vw; }
-  ${O} .iw-jd .iw-jd__figure { width: calc(var(--v) * 13); } ${O} .iw-jd .iw-jd__flag { left: calc(50% - var(--v) * 9); width: calc(var(--v) * 7); height: calc(var(--v) * 11); }
-  ${O} .iw-jd .iw-jd__ref.b .iw-jd__flag { left: calc(50% + var(--v) * 7); }
-  ${O} .iw-jd .iw-jd__win, ${O} .iw-jd .iw-jd__win:is(.is-a, .is-b) { top: 91%; } ${O} .iw-jd .iw-jd__wintext { font-size: min(calc(var(--v) * 6), 8.4vw); }
+  ${O} .iw-jd { --v: min(1vh, 1.25vw); --gh: calc(var(--v) * 15); --gb: calc(var(--sab, 0px) + 12vh); }
+  ${O} .iw-jd .iw-jd__ref { --s: calc(var(--v) * 52) !important; } ${O} .iw-jd .iw-jd__ref.is-liljudd { --s: calc(var(--v) * 34) !important; }
+  ${O} .iw-jd:not(.is-flip) .iw-jd__side.a, ${O} .iw-jd.is-flip .iw-jd__side.b { left: calc(var(--gx) + var(--v) * 5); } ${O} .iw-jd:not(.is-flip) .iw-jd__side.b, ${O} .iw-jd.is-flip .iw-jd__side.a { right: calc(var(--gx) + var(--v) * 5); }
+  ${O} .iw-jd .iw-jd__side .iw-jd__num { font-size: calc(var(--v) * 7.4); }
+  ${O} .iw-js__s:is(.s10, .s6, .s8, .s2, .s9) { display: none; } ${O} .iw-js__s.s1 { --x: 42%; }
 }
+@media (prefers-reduced-motion: reduce) { ${O} .iw-jd *, ${O} .iw-jd { animation: none !important; transition: none !important; } ${O} .iw-js__c { display: none; } }
 /* ================================================================ the stage map (seen from above) and its super-jump pins */
 #ui-root .iw-dio { --v: min(1vh, .56vw); --ink: #15111d; }
 #ui-root .iw-dio .iw-dio__vig { background: radial-gradient(ellipse 72% 78% at 50% 52%, transparent 58%, rgba(10, 8, 18, .72) 100%); }

@@ -23,7 +23,7 @@ test('match screens: the CSS is balanced, reaches the build and stays inside its
     }
   }
   assert.ok(built('styles/ui.css').includes("match screens: pause"));
-  assert.ok(built('styles/hud.css').includes('the screen itself is the bar'));
+  assert.ok(built('styles/hud.css').includes('the real stage from above, two referees, a tank of ink'));
 });
 
 test('match screens: a source that lost an anchor fails the build instead of shipping half a screen', () => {

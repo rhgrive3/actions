@@ -45,6 +45,7 @@ export const BUILD_ONLY_PATCH_MODULES = new Set([
   'patches/local-quality/weapon-icons-adapter.mjs',
   'patches/local-quality/squid-art.mjs',
   'patches/local-quality/match-ui-adapter.mjs',
+  'patches/local-quality/judge-stage-adapter.mjs',
   'patches/splatoon3/turf-intro-camera-adapter.mjs',
   'patches/splatoon3/boss-storm-volume-adapter.mjs',
   'patches/splatoon3/boss-storm-cover-adapter.mjs',
