@@ -180,6 +180,10 @@ function fillRest(mesh) {
   rest = { bottom, top, y: rest?.y ?? mesh.position.y, scaleY: rest?.scaleY ?? mesh.scale.y, geometry: g, start, end };
   fills.set(mesh, rest); return rest;
 }
+function fillDepthLimit(mesh) {
+  const r = fillRest(mesh);
+  return r && r.top > r.bottom ? (r.top - r.bottom) * .5 * r.scaleY : 0;
+}
 function lowerFill(mesh, depth) {
   const r = fillRest(mesh);
   if (!r || !(r.top > r.bottom)) return;
@@ -555,11 +559,17 @@ export function installWeaponDetailMotion({ Character, WeaponRunner, Projectiles
     const m = track(this), r = this._runner(s), parts = w.parts || {};
     if (w.def.kind === 'slosher') {
       const a = m.slosh, drain = a && this.kidForm ? bucketDrain(a.releaseAge, a.recovery) : 0;
-      const depth = WEAPON_DETAIL_CALIBRATION.bucketDepth * drain;
+      const shallowPool = w.def.modelId === 's3-slosher-double';
+      const maxDepth = WEAPON_DETAIL_CALIBRATION.bucketDepth;
+      // The Wringer's thin tray cannot use the deep bucket's draw. Scale the
+      // whole curve by the shared drawable range, not individual frame dips.
+      const depth = (shallowPool ? Math.min(maxDepth, fillDepthLimit(w.ink), fillDepthLimit(w.inkFar)) : maxDepth) * drain;
       if (parts.surface) {
         parts.surface.position.y = parts.surface.userData.rest.y - depth;
         parts.surface.scale.set(1 - .025 * drain, 1, 1 - .025 * drain);
-        const tilt = WEAPON_DETAIL_CALIBRATION.bucketTiltLimit;
+        // The tray is a shallow film: a tilted skin would cut through the
+        // flat fill even after the vertical displacement is synchronized.
+        const tilt = shallowPool ? 0 : WEAPON_DETAIL_CALIBRATION.bucketTiltLimit;
         parts.surface.rotation.x = clamp(parts.surface.rotation.x, -tilt, tilt);
         parts.surface.rotation.z = clamp(parts.surface.rotation.z, -tilt, tilt);
       }

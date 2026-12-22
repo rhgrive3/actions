@@ -106,3 +106,80 @@ export {getWeaponDef} from './inkwave-public/src/game/character-weapons.js';`});
   }
 
 });
+
+test('firing all three Dread Wringers keeps the shallow surface on the fill through near/far recovery', async t => {
+  const f = await fixture({ fullRuntime: true, productionComposition: true, realProjectiles: true,
+    includeCharacter: true, extraExports: `
+export {weaponDetailMotionSnapshot} from './patches/splatoon3/runtime/weapon-detail-motion.mjs';` });
+  const { G, THREE } = f;
+  G.scene = new THREE.Scene(); G.camera = new THREE.PerspectiveCamera(45, 1, .1, 100);
+  G.physics.segment = (_a, _b, hit) => { hit.hit = false; return hit; };
+  G.camera.position.set(0, 10, 4);
+  const point = new THREE.Vector3();
+  const range = (mesh, off) => {
+    const g = mesh.geometry, p = g.getAttribute('position'), ix = g.index;
+    const end = Math.min(ix?.count ?? p.count, g.drawRange.start + g.drawRange.count);
+    assert.ok(end > g.drawRange.start);
+    let bottom = Infinity, top = -Infinity;
+    for (let i = g.drawRange.start; i < end; i++) {
+      point.fromBufferAttribute(p, ix ? ix.getX(i) : i);
+      off.worldToLocal(mesh.localToWorld(point));
+      bottom = Math.min(bottom, point.y); top = Math.max(top, point.y);
+    }
+    return { bottom, top };
+  };
+  const close = (actual, expected, what) =>
+    assert.ok(Math.abs(actual - expected) < 1e-7, `${what}: got ${actual}, expected ${expected}`);
+  for (const id of ['s3-slosher-double', 's3-slosher-double-01', 's3-slosher-double-02']) await t.test(id, () => {
+    G.projectiles.clear(); G.time = 0;
+    const a = new f.Actor({ team: 0, name: id, weapon: id, CharacterClass: f.Character });
+    const ch = a.character;
+    ch.actor = a; ch.onEvent = null; a._integrate = () => {}; a._spawnBarrier = () => {};
+    a.pos.set(0, 10, 0); a.grounded = a.ground.hit = true;
+    a.aimDir.set(0, 0, 1); a.aimPoint.set(0, 11.05, 60);
+    G.actors = [a]; G.scene.add(ch.root);
+    const step = (fire = false) => { a.intent.fire = fire; G.time += 1 / 60; a.update(1 / 60); };
+    try {
+      ch.setLod('game');
+      for (let i = 0; i < 3; i++) step();
+      const w = ch.weapon, skin = w.parts.surface;
+      assert.equal(w.def.modelId, 's3-slosher-double');
+      assert.equal(w.near, true);
+      const near = range(w.ink, w.off), far = range(w.inkFar, w.off);
+      const allowed = (near.top - near.bottom) / 2;
+      assert.ok(allowed > 0 && allowed < .002, 'the shallow pool remains thin');
+      const baseY = skin.userData.rest.y;
+      for (let i = 0; !G.projectiles.list.length && i < 60; i++) {
+        close(skin.position.y, baseY, 'untouched before actual shot');
+        step(i === 0);
+      }
+      assert.equal(G.projectiles.list.length, 16, 'actual two-stream release');
+      let peak = 0;
+      for (let i = 0; i < 40; i++) {
+        const farTier = i >= 2 && i < 12;
+        ch.setLod(farTier ? 'far' : 'game');
+        step();
+        assert.equal(w.near, !farTier); assert.equal(w.ink.visible, !farTier);
+        assert.equal(w.inkFar.visible, farTier); assert.equal(skin.visible, !farTier);
+        const { bucketDrain } = f.weaponDetailMotionSnapshot(ch);
+        const nf = range(w.ink, w.off), ff = range(w.inkFar, w.off);
+        const drop = near.top - nf.top;
+        peak = Math.max(peak, drop);
+        close(baseY - skin.position.y, drop, 'surface dip matches drawn near fill top');
+        close(far.top - ff.top, drop, 'merged far fill dips by the same amount');
+        close(nf.bottom, near.bottom, 'near fill base is anchored');
+        close(ff.bottom, far.bottom, 'far fill base is anchored');
+        close(drop, allowed * bucketDrain, 'shallow draw and recovery curve');
+        if (!farTier) {
+          const surface = range(skin.userData.mesh, w.off);
+          assert.ok(surface.bottom > nf.bottom && surface.bottom < nf.top && surface.top > nf.top,
+            'visible skin overlaps the fill top without passing through its bottom');
+        }
+      }
+      assert.ok(peak > .9 * allowed, 'measurable drain, not a frozen surface');
+      assert.equal(f.weaponDetailMotionSnapshot(ch).bucketDrain, 0);
+      close(skin.position.y, baseY, 'fully refilled');
+      t.diagnostic(`${id}: peak ${peak.toFixed(6)} m, 40 release-to-recovery frames incl. both LODs`);
+    } finally { G.scene.remove(ch.root); ch.dispose(); }
+  });
+});
