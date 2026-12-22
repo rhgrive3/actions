@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { horizontalRollerPose, verticalRollerPose, ROLLER_POSE } from '../runtime/roller.mjs';
-import { dualiesTurnFraction, DUALIES_MOTION_CALIBRATION } from '../runtime/dualies-motion.mjs';
+import { sampleSlideRoll, SLIDE_ROLL_FRAMES } from '../runtime/dualies-slide-pose.mjs';
 
 // Pose keys are host grip-space calibrations. Only the authoritative Runner
 // interval/windup/release clocks come from game-state. This suite deliberately
@@ -68,11 +68,8 @@ test('Roller C1 gate rejects tangent and position jumps without rejecting contin
     /position jump/, 'a real 0.001 rad position jump must fail');
 });
 test('dualies dodge roll has continuous, monotonic angular velocity and no spin jump at recovery', () => {
-  const c = DUALIES_MOTION_CALIBRATION, f = dualiesTurnFraction;
+  const f = u => sampleSlideRoll(u * SLIDE_ROLL_FRAMES)[0] / 360;
   near(f(0), 0, 1e-12, 'start');
-  near(f(c.turnStart), 0, 1e-12, 'tuck');
-  near(f(c.turnCruise), c.turnAtCruise, 1e-12, 'cruise');
-  near(f(c.turnEnd), 1, 1e-12, 'landing');
   near(f(1), 1, 1e-12, 'complete');
   let previous = 0;
   for (let i = 1; i <= 1000; i++) {
@@ -80,8 +77,10 @@ test('dualies dodge roll has continuous, monotonic angular velocity and no spin 
     assert.ok(Number.isFinite(v) && v >= previous - 1e-10);
     previous = v;
   }
-  const e = 1e-5, at = c.turnCruise;
-  near((f(at) - f(at - e)) / e, (f(at + e) - f(at)) / e, .002, 'continuous cruise speed');
-  assert.ok(derivative(f, at) > 0.01, 'the body keeps turning through its mid-roll pose');
-  assert.ok(f(c.turnEnd - .001) > .999, 'rotation finishes before the planted shot');
+  const e = 1e-5;
+  for (let k = 1; k < SLIDE_ROLL_FRAMES; k++) {
+    const at = k / SLIDE_ROLL_FRAMES;
+    near((f(at) - f(at - e)) / e, (f(at + e) - f(at)) / e, .002, 'continuous speed at key ' + k);
+    assert.ok(derivative(f, at) > .5, 'the body keeps turning at key ' + k);
+  }
 });

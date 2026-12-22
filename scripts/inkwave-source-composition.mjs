@@ -18,6 +18,7 @@ import { adaptTurfPoints } from '../patches/splatoon3/score-hud-adapter.mjs';
 import { adaptDualiesStanceSpread } from '../patches/splatoon3/dualies-stance-spread-adapter.mjs';
 import { adaptBotCombatQuality } from '../patches/splatoon3/bot-combat-quality-adapter.mjs';
 import { adaptBotAimHumanize } from '../patches/splatoon3/bot-aim-humanize-adapter.mjs';
+import { adaptDualiesSlideFx } from '../patches/splatoon3/dualies-slide-fx-adapter.mjs';
 import { adaptBombBlastForecast } from '../patches/splatoon3/bomb-blast-forecast-adapter.mjs';
 import { adaptPauseModalLifetime } from '../patches/local-quality/pause-modal-lifetime-adapter.mjs';
 import { adaptOnlineAsyncEntry } from '../patches/local-quality/online-async-entry-adapter.mjs';
@@ -293,6 +294,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   // Frozen pre-request evidence (native action corpus, historical Character
   // owner) may compose without this pass and replay it explicitly.
   if (options.dualiesStanceSpread !== false) code = adaptDualiesStanceSpread(rel, code, replaceOnce);
+  code = adaptDualiesSlideFx(rel, code, replaceOnce);
   // No bomb blast-radius forecast rings (owner request).
   code = adaptBombBlastForecast(rel, code, replaceOnce);
   // Every per-frame window.innerWidth/innerHeight read answers from one cached pair.
