@@ -1845,7 +1845,14 @@ export function botApplyTurfPaintMechanics(brain, G, actor, dt, move, wantMove, 
     (wantPaintNow && !it.squid &&
       (rawFamily === 'brush' || rawFamily === 'splatana' || rawFamily === 'roller' ||
        rawFamily === 'charger' || rawFamily === 'stringer' || rawFamily === 'blaster' || rawFamily === 'slosher') &&
-      (it.fire || wr?.charging || wr?.catalogState?.pending || (wr?.cooldown || 0) > 1e-6 || (wr?.catalogState?.rounds || 0) > 0))
+      (it.fire || wr?.charging || wr?.catalogState?.pending || (wr?.cooldown || 0) > 1e-6 || (wr?.catalogState?.rounds || 0) > 0)) ||
+    // A tap that was pressed last tick and has not fired yet (the weapon is
+    // ready and nothing is pending) must stay in kid form: swimming on the
+    // release tick delays the shot after emerging, and the press, release and
+    // swim then repeat every frame with no shot (brellas, roller flicks).
+    // Blasters keep their own post-shot swim timing.
+    (wantPaintNow && !it.squid && rawFamily !== 'blaster' && actor._prevIntent?.fire === true && (wr?.cooldown || 0) <= 1e-6 &&
+      !wr?.catalogState?.pending && !wr?.charging && actor.form === 'kid')
   );
 
   // 3. Rapid goal cycling: if the bot is close to its paint goal and the area ahead is already >=72% (or earlyAdvanceOwn) own ink,
