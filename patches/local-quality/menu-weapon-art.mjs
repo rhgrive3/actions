@@ -369,14 +369,15 @@ const isTouch = (menus) => document.documentElement.classList.contains('iw-touch
  * Home: the player's squidkid with the equipped weapon, standing in the plaza behind the two big
  * slabs. Desktop shares the weapon screen's cached figure; phones get a smaller one, freed on leaving.
  */
-export function showHomeHero(menus, screen, id) {
+export function showHomeHero(menus, screen, id, { cls = 'iw-main__hero', before = '.iw-main__menu', touch = true } = {}) {
+  if (!touch && isTouch(menus)) return;   // no room for the figure there: do not draw it
   setTimeout(() => {
     const sc = G.game && G.game.showcase;
     if (!screen.isConnected || !sc || !sc.portrait) return;
     const host = document.createElement('div');
-    host.className = 'iw-main__hero';
+    host.className = cls;
     host.setAttribute('aria-hidden', 'true');
-    screen.insertBefore(host, screen.querySelector('.iw-main__menu'));
+    screen.insertBefore(host, screen.querySelector(before));
     const [a] = menus._accent();
     let style = {};
     try { style = menus._style(); } catch {}
