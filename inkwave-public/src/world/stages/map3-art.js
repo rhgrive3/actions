@@ -10,6 +10,7 @@ import { dressTidewaterLife, arcadeClerestorySide } from './map3-tidewater-life.
 import { dressKelplineLife, drawKelplinePortalMember, drawKelplineQuayDeck } from './map3-kelpline-life.js';
 import { washstandFrame, washstandPlanter, civicBays } from './tidewater/map3-civic-fronts.js';
 import { marketArchRib, marketDeckEdge } from './tidewater/map3-gallery-frame.js';
+import { drawKelplineStructure } from './kelpline/map3-structure.js';
 import { drawFreightYard } from './kelpline/map3-freight-yard.js';
 import { dressFreightFace, kelplineFreightWall } from './kelpline/map3-freight-facades.js';
 import { drawWaterfrontRow } from './map3-waterfront-row.js';
@@ -315,7 +316,8 @@ function floorArt(b, floor) {
       { a: [x0 - 0.012, z0 + 0.06], b: [x0 - 0.012, z1 - 0.06], yaw: Math.PI / 2 },
       { a: [x1 + 0.012, z0 + 0.06], b: [x1 + 0.012, z1 - 0.06], yaw: Math.PI / 2 },
     ];
-    for (const f of faces) {
+    // Kelpline's edges are real channel beams (kelpline/map3-structure.js).
+    if (b.stage.id !== 'kelpline') for (const f of faces) {
       const length = Math.hypot(f.b[0] - f.a[0], f.b[1] - f.a[1]), cx = (f.a[0] + f.b[0]) / 2, cz = (f.a[1] + f.b[1]) / 2;
       const point = (t, h) => [f.a[0] + (f.b[0] - f.a[0]) * t, h, f.a[1] + (f.b[1] - f.a[1]) * t];
       // Non-inkable safety trim on every ledge lip: it stays readable over
@@ -339,7 +341,7 @@ function floorArt(b, floor) {
         for (let t = 0.08; t < 0.98; t += Math.max(1.8 / length, 0.05)) b.box('stone', p.stone, ...point(t, y - 0.38), 0.08, 0.35, 0.022, f.yaw);
       }
     }
-    if (raised) {
+    if (raised && b.stage.id !== 'kelpline') {
       // The opaque underside is not a paint target. Steel bay framing gives the
       // real slab a structural underside without lowering available headroom.
       b.box('metal', p.dark, (x0 + x1) / 2, bottom - 0.001, (z0 + z1) / 2, x1 - x0 - 0.07, 0.002, z1 - z0 - 0.07);
@@ -772,7 +774,7 @@ function builtSpaceArt(b, layout) {
         if (!tide && f.width >= 5.5 && h >= 2.8) pierDressing(b, wall, f, h, side, wall.id.length);
         // A few full-height piers establish a building's bays. Their flush
         // projection stays inside MAP3_ART_SKIN_EPSILON and cannot snag actors.
-        for (let x = -f.width / 2 + .16; x <= f.width / 2 - .15; x += Math.max(3.8, (f.width - .32) / Math.ceil(f.width / 5))) {
+        if (tide) for (let x = -f.width / 2 + .16; x <= f.width / 2 - .15; x += Math.max(3.8, (f.width - .32) / Math.ceil(f.width / 5))) {
           f.panel(tide ? 'stone' : 'metal', tide ? p.warm : p.dark, x, h / 2, .10, h - .32);
         }
         if (h < 3 || f.width < 5) return;
@@ -823,7 +825,7 @@ export function createMap3Art(scene, level, { castShadow = true, quality } = {})
       b.scope(floor.id, 'civic-terrace-skin', () =>
         faceFrame(b, face, floor.id.startsWith('A_') ? 0 : 2, f => civicBays(b, f, false)));
     }
-    if (stage.id === 'tidewater') tidewaterExterior(b); else { kelplineExterior(b); drawFreightYard(b); }
+    if (stage.id === 'tidewater') tidewaterExterior(b); else { drawKelplineStructure(b, level.layout); kelplineExterior(b); drawFreightYard(b); }
     if (stage.id === 'tidewater') dressTidewaterLife(b, level.layout); else dressKelplineLife(b, level.layout);
     b.finish(group, materials, castShadow); scene.add(group);
   } catch (error) {

@@ -113,6 +113,20 @@ for (const id of ['tidewater', 'kelpline']) {
             assert.ok(seat.every((v,i) => r.min[i] <= v && v <= r.max[i]), 'bridge reaches support at ' + seat);
           }
         }
+      } else if (r.constraint === 'kelpline-relief' || r.constraint === 'kelpline-quay-relief') {
+        assert.equal(id, 'kelpline');
+        const key = r.id.replace(/:(structure|quay-fittings)$/, ''), quay = r.constraint === 'kelpline-quay-relief';
+        const play = layout.map3Playable, reach = quay ? .30 : .16;
+        const o = [...play.floors, ...play.ramps, ...layout.map3Architecture.walls, ...layout.map3Obstacles].find(o => o.id === key);
+        assert.ok(o, r.id);
+        // Proud of a face by far less than an actor's radius, and never above
+        // the surface people stand on: structure cannot act as fake cover.
+        const top = o.y1 !== undefined ? Math.max(o.y0, o.y1) : o.y;
+        // Ends of the island ramp's rotated bars and mitred octagon corners.
+        const slack = o.shape ? .12 : 0;
+        for (const [lo, hi, k] of [[o.rect[0], o.rect[1], 0], [o.rect[2], o.rect[3], 2]])
+          assert.ok(r.min[k] >= lo - reach - slack && r.max[k] <= hi + reach + slack, `${r.id}: relief ${r.min} ${r.max}`);
+        assert.ok(r.max[1] <= top + .035 + (o.shape?.kind === 'octramp' ? .11 : 0), `${r.id}: top ${r.max[1]} > ${top}`);
       } else if (r.constraint === 'tidewater-high-rig') {
         assert.equal(id,'tidewater'); assert.equal(r.id,'market-festoon');
         inside(r,[-16.15,6.52,-1.20],[16.15,7.98,1.20]);
@@ -432,7 +446,7 @@ test('material textures are shared by live stages and are released once after la
 });
 for (const id of ['tidewater', 'kelpline']) test(`${id}: waterfront row is lean, outward-facing and point-symmetric`, async () => {
   const layout = MAP3_LAYOUTS[id], art = createMap3Art(new THREE.Scene(), { layout });
-  const total = id === 'tidewater' ? 128000 : 112500;
+  const total = id === 'tidewater' ? 128000 : 135000;
   assert.ok(art.stats.triangles < total, `lighter than the previous office row: ${art.stats.triangles}`);
   // Straight down over each building: the first surface must be a front face
   // that sheds rain, so reversed roof windings cannot vanish or shade inside out.
@@ -456,6 +470,27 @@ test('waterfront row is built per building, never as one quay-long part', () => 
     drawWaterfrontRow(b, sign, 67, 1.4);
     assert.ok(spans.length > 50 && Math.max(...spans) < 22, `${id}: longest part ${Math.max(...spans)}`);
   }
+});
+test('Kelpline decks carry real edge beams, only on open edges, and the same ones for both teams', () => {
+  const layout = MAP3_LAYOUTS.kelpline, art = createMap3Art(new THREE.Scene(), { layout }), ray = new THREE.Raycaster();
+  // Depth of the structure standing proud of a face, seen from outside it.
+  const proud = (at, n) => {
+    ray.set(new THREE.Vector3(...at).addScaledVector(n, .5), n.clone().negate()); ray.far = .6;
+    return .5 - (ray.intersectObjects(art.group.children, false)[0]?.distance ?? .5);
+  };
+  const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
+  for (const s of [1, -1]) {
+    // Boarding deck over the central plaza: flange, recessed web, flange.
+    const edge = y => proud([-9.35 * s, y, -10 * s], Z.clone().multiplyScalar(s));
+    assert.ok(Math.abs(edge(3.55) - .14) < .01 && Math.abs(edge(3.05) - .14) < .01, 'flanges');
+    assert.ok(edge(3.3) > .02 && edge(3.3) < .06, 'web sits back between them');
+    // Joined decks of one height keep a clean floor line.
+    assert.ok(proud([-3 * s, 3.55, -32 * s], Z.clone().multiplyScalar(s)) < .01, 'no beam across a joined deck');
+    // Brick warehouse: coping overhangs the wall, whose middle stays open to ink.
+    assert.ok(proud([-36.6 * s, 9.5, -43 * s], X.clone().multiplyScalar(s)) > .12, 'coping');
+    assert.ok(proud([-36.6 * s, 8.2, -43 * s], X.clone().multiplyScalar(s)) < .035, 'open wall');
+  }
+  art.dispose();
 });
 test('Kelpline freight stays outside the arena, clear of the older quay buildings, and mirrors by a half-turn', () => {
   const art = createMap3Art(new THREE.Scene(), { layout: MAP3_LAYOUTS.kelpline }), ray = new THREE.Raycaster();
