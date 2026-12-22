@@ -1356,6 +1356,13 @@ ${t} .s3-wgrid .iw-wcard:not(.is-focus).is-equipped {
 }
 ${t} .s3-wgrid .iw-wcard .iw-wcard__icon { flex: none; width: auto; }
 ${t} .s3-wgrid .iw-wcard .iw-wcard__icon svg { height: 100%; width: 100%; }
+/* until its photo is drawn, the class picture stays clear of the sub and special below it */
+${t} .s3-wgrid .iw-wcard .iw-wcard__icon:not(.has-thumb) > svg.iw-wico { height: 74%; margin-bottom: auto; }
+/* back from the results: one line in a narrow button */
+${t} [data-id="continue-with-gear"].iw-btn { padding: 0 6px; gap: 5px; justify-content: center; border-radius: 0; border: 0; box-shadow: none; clip-path: polygon(0 6%, 100% 0, 97% 100%, 2% 96%); }
+${t} [data-id="continue-with-gear"] .iw-btn__text { min-width: 0; flex: 0 1 auto; }
+${t} [data-id="continue-with-gear"] .iw-btn__label { white-space: nowrap; writing-mode: horizontal-tb; font-size: min(11.5px, 3.2vw); letter-spacing: -.02em; }
+${t} [data-id="continue-with-gear"] .iw-btn__icon { display: none; }
 ${t} .s3-wgrid .iw-wcard .iw-wcard__name { min-height: 0; padding: 0; }
 ${t} .iw-loadout__body .s3-wgrid .s3-wkit i { width: calc(var(--u) * 2.3); height: calc(var(--u) * 2.3); }
 ${t} .iw-wcard__eq { width: max(12px, calc(var(--u) * 1.8)); height: max(12px, calc(var(--u) * 1.8)); }

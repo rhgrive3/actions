@@ -112,7 +112,7 @@ ${R} .iw-xpbar i { border-radius: 0; background: var(--self); clip-path: inset(0
 
 /* next: three slabs on the bottom edge */
 ${R} .iw-res__foot { display: contents; }
-${R} .iw-res__btns { position: absolute; z-index: 4; left: calc(var(--split) + var(--v) * 5); right: 0; bottom: 0; max-width: none; margin: 0; padding: 0; display: flex; align-items: stretch; gap: 0; width: auto; height: calc(var(--sab) + var(--v) * 12); }
+${R} .iw-res__btns { position: absolute; z-index: 4; left: calc(var(--split) + var(--v) * 5); right: 0; bottom: 0; max-width: none; margin: 0; padding: 0; display: flex; align-items: stretch; gap: 0; width: auto; height: calc(var(--sab) + max(44px, var(--v) * 12)); }
 ${R} .iw-res__body .iw-res__btns { left: calc(var(--v) * 5); }
 ${R} .iw-res__btns > .iw-btn, ${R} .iw-res__btns > .iw-btn--wide { --face: #2c2738; flex: 1 1 0; width: auto; min-width: 0; min-height: 0; height: auto; margin: 0 0 0 calc(var(--v) * -1.6); padding: 0 calc(var(--v) * 3) var(--sab) calc(var(--v) * 4); border-radius: 0; background: var(--face); color: #fff; box-shadow: none; transform: none; rotate: none; scale: 1; clip-path: polygon(calc(var(--v) * 2.2) 0, 100% 0, calc(100% - var(--v) * 2.2) 100%, 0 100%); justify-content: center; font: 400 calc(var(--v) * 3) / 1.1 var(--z-disp); order: 0; grid-column: auto; }
 ${R} .iw-res__btns > .iw-btn:last-child { clip-path: polygon(calc(var(--v) * 2.2) 0, 100% 0, 100% 100%, 0 100%); padding-right: calc(var(--sar) + var(--v) * 2); }
@@ -125,6 +125,13 @@ ${R} .iw-res__btns .iw-btn__icon { width: 1.25em; height: 1.25em; }
 ${R} .iw-res__btns > .iw-res__lobby { flex: 1 1 0; height: auto; margin: 0; border-radius: 0; box-shadow: none; background: #fff; color: var(--ink); rotate: none; clip-path: polygon(calc(var(--v) * 2.2) 0, 100% 0, calc(100% - var(--v) * 2.2) 100%, 0 100%); padding: 0 calc(var(--v) * 3) var(--sab) calc(var(--v) * 4); }
 html:not(.iw-touch) ${R} > .iw-prompts { top: auto; bottom: calc(var(--v) * 12.6); right: calc(var(--v) * 4); left: auto; }
 
+/* the smallest phones held sideways: text has a floor in px, so the left column gives up its small print */
+@media (orientation: landscape) and (max-height: 345px) {
+  ${R} .iw-res__meta { display: flex; align-items: center; gap: .5em; font-size: 10px; white-space: nowrap; }
+  ${R} .iw-res__meta i { flex: none; }
+  ${R} .iw-medal__val { display: none; }
+  ${R} .iw-res__medals { bottom: calc(var(--sab) + 72px); }
+}
 @media (orientation: portrait) {
   ${R} { --v: min(1vh, 2.1vw); --split: 100vw; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
   ${R} .s3-results-scroll { display: block; overflow: hidden auto; padding: 0; }
@@ -136,21 +143,21 @@ html:not(.iw-touch) ${R} > .iw-prompts { top: auto; bottom: calc(var(--v) * 12.6
   ${R} .iw-res__body::after { inset: 0; clip-path: polygon(0 calc(var(--v) * 1.2), 100% 0, 100% calc(var(--v) * 1.4), 0 calc(var(--v) * 3.2)); }
   ${R} :is(.iw-res__cover:not(.iw-res__boss), .iw-ttable:first-child, .iw-ranked-result) { margin-left: 0; }
   ${R} .iw-cover { height: calc(var(--v) * 7.4); }
-  ${R} .iw-cover__names { font-size: calc(var(--v) * 1.7); padding: 0 calc(var(--v) * 1.6); }
-  ${R} .iw-cover__names b, ${R} .iw-cover__names span:not(.is-win) b { font-size: calc(var(--v) * 4); }
+  ${R} .iw-cover__names { font-size: calc(var(--v) * 1.4); padding: 0 calc(var(--v) * 1.2); }
+  ${R} .iw-cover__names b, ${R} .iw-cover__names span:not(.is-win) b { font-size: calc(var(--v) * 3.3); }
   ${R} .iw-ttable { --cols: calc(var(--v) * 6) minmax(0, 1fr) calc(var(--v) * 8.4) repeat(3, calc(var(--v) * 5)); }
   ${R} .iw-ttable--boss { --cols: calc(var(--v) * 5.4) minmax(0, 1fr) calc(var(--v) * 7) repeat(3, calc(var(--v) * 4)) calc(var(--v) * 7); }
-  ${R} .iw-ttable .iw-ttable__team { font-size: calc(var(--v) * 2.2); }
+  ${R} .iw-ttable .iw-ttable__team { font-size: calc(var(--v) * 1.9); white-space: nowrap; padding-left: calc(var(--v) * 1.4); }
   ${R} .iw-ttable .iw-prow, ${R} .iw-ttable.is-lose .iw-prow { height: calc(var(--v) * 5.4); }
   ${R} .iw-ttable .iw-prow__w { width: calc(var(--v) * 4.4); height: calc(var(--v) * 4.4); }
   ${R} .iw-ttable .iw-prow__name { font-size: calc(var(--v) * 1.9); }
   ${R} .iw-ttable .iw-prow :is(.iw-prow__turf, .iw-prow__n) { font-size: calc(var(--v) * 2.1); }
   ${R} .iw-prow__aw { display: none; }
   ${R} :is(.iw-res__medals, .iw-res__body .iw-res__medals, .iw-xp) { --ox: 0px; position: relative; inset: auto; width: auto; }
-  ${R} .iw-res__btns { position: relative; left: 0; height: auto; display: grid; grid-template-columns: 1fr 1fr; background: var(--ink); padding-bottom: var(--sab); }
-  ${R} .iw-res__btns > .iw-btn { min-height: calc(var(--v) * 7.4); margin: 0; padding: 0 12px; font-size: calc(var(--v) * 2); }
+  ${R} .iw-res__btns { position: relative; left: 0; height: auto; display: flex; flex-wrap: wrap; background: var(--ink); padding-bottom: var(--sab); }
+  ${R} .iw-res__btns > .iw-btn { flex: 1 1 30%; min-height: max(44px, calc(var(--v) * 7.4)); margin: 0; padding: 0 12px; font-size: calc(var(--v) * 2); }
   ${R} .iw-res__btns > .iw-btn, ${R} .iw-res__btns > .iw-btn:last-child { clip-path: none; }
-  ${R} .iw-res__btns > :is(.iw-btn--primary, .iw-res__lobby) { grid-column: 1 / -1; font-size: calc(var(--v) * 2.8); min-height: calc(var(--v) * 8); }
+  ${R} .iw-res__btns > :is(.iw-btn--primary, .iw-res__lobby) { flex: 1 0 100%; order: -1; font-size: calc(var(--v) * 2.8); min-height: calc(var(--v) * 8); }
 }
 
 /* ================================================================ match screens: pause (battle and practice range) */
@@ -281,9 +288,12 @@ ${P} :is(.iwr-wchip, .iwr-zbtn):is(.is-focus, .is-hover) small { color: #4b455a;
   ${P} .iw-pause__menu .iw-btn__icon { width: calc(var(--v) * 3); height: calc(var(--v) * 3); }
   ${P} :is(.iw-pmatch, .iwr-pause).iw-panel { position: relative; left: 0; justify-content: flex-start; padding: calc(var(--v) * 7) 14px calc(var(--sab) + 12px); min-height: 0; overflow: hidden auto; gap: calc(var(--v) * 1.8); }
   ${P}.iwr-pausescr .iwr-pause.iw-panel { overflow: hidden; padding-top: calc(var(--v) * 5); }
-  ${P} .iw-pmatch__map { font-size: calc(var(--v) * 2.6); } ${P} .iw-pmatch__tag { font-size: calc(var(--v) * 1.9); }
+  ${P} .iw-pmatch__map { font-size: calc(var(--v) * 2.3); white-space: nowrap; } ${P} .iw-pmatch__tag { font-size: calc(var(--v) * 1.6); }
+  ${P} :is(.iw-pmatch__tag, .iw-pmatch__diff) { white-space: nowrap; }
+  ${P} .iw-pclock__txt small { display: none; }
   ${P} .iw-pclock__num { font-size: calc(var(--v) * 5.4); }
   ${P} .iw-pstat { height: calc(var(--v) * 8.4); padding: 0 calc(var(--v) * 1); } ${P} .iw-pstat > b { font-size: calc(var(--v) * 3.4); }
+  ${P} .iw-pstat > i { display: none; } ${P} .iw-pstat > small { grid-column: 1 / -1; justify-self: center; white-space: nowrap; }
   ${P} .iw-pteams { gap: 8px; }
   ${P} .iw-roster__head { font-size: calc(var(--v) * 1.7); }
   ${P} .iw-rrow { grid-template-columns: calc(var(--v) * 4) minmax(0, 1fr) auto; height: calc(var(--v) * 5); font-size: calc(var(--v) * 1.6); } ${P} .iw-rrow__w { height: calc(var(--v) * 3.8); }
@@ -312,7 +322,7 @@ export const MATCH_HUD_CSS = `
 #ui-root .iw-bn--finish .iw-bn__tape::before { content: attr(data-word) '\\2003' attr(data-word) '\\2003' attr(data-word) '\\2003' attr(data-word) '\\2003' attr(data-word) '\\2003' attr(data-word) '\\2003' attr(data-word) '\\2003' attr(data-word); position: absolute; z-index: -2; left: -10vw; right: -10vw; top: 50%; translate: 0 -50%; rotate: 15deg; padding: calc(var(--f) * 2) 0; background: #fff; color: #15111d; white-space: nowrap; overflow: hidden; font: 400 calc(var(--f) * 5.4) / 1 'ZV Display', 'Titan One', 'IW JP Display', sans-serif; animation: iw-fin-b .5s .08s cubic-bezier(.16, 1, .3, 1) both; }
 #ui-root .iw-bn--finish .iw-bn__tape::after { content: ''; position: absolute; z-index: -1; inset: 0; background: radial-gradient(rgba(255, 255, 255, .07) 1.2px, transparent 1.7px) 0 0 / 9px 9px, #15111d; box-shadow: 0 calc(var(--f) * -1.5) 0 #fff, 0 calc(var(--f) * 1.5) 0 #fff; }
 /* the thumbs are done: no controls over the call */
-body:has(#ui-root .iw-bn--finish) #iw-mobile-controls { opacity: 0 !important; pointer-events: none !important; transition: opacity .15s; }
+body:has(#ui-root :is(.iw-bn--finish, .iw-jd)) #iw-mobile-controls { opacity: 0 !important; pointer-events: none !important; transition: opacity .15s; }
 #ui-root :has(> .iw-bn--finish) > .iw-bn:not(.iw-bn--finish) { opacity: 0 !important; }
 #ui-root .iw-bn--finish .iw-bn__fin-text { font-size: min(calc(var(--f) * 25), 15.5vw); line-height: 1; letter-spacing: -.03em; color: #fff; -webkit-text-stroke: 0; white-space: nowrap; text-shadow: none; animation: iw-fin-w .42s .16s cubic-bezier(.2, 1.5, .4, 1) both; }
 @keyframes iw-fin-a { from { translate: -110vw -50%; } }
@@ -350,6 +360,11 @@ ${O} .iw-jd .iw-jd__flag { left: calc(50% - var(--v) * 17); scale: -1 1; top: ca
 ${O} .iw-jd .iw-jd__ref.b .iw-jd__flag { left: calc(50% + var(--v) * 14); scale: 1; }
 ${O} .iw-jd .iw-jd__pole { width: calc(var(--v) * 1.1); box-shadow: 0 0 0 calc(var(--v) * .5) var(--ink); background: #fff; }
 ${O} .iw-jd .iw-jd__cloth { width: 90%; height: 38%; border-radius: 0; box-shadow: 0 0 0 calc(var(--v) * .5) var(--ink); clip-path: none; background: #fff; }
+/* pole and cloth move as one flag: raised outwards for the winner, dropped for the loser */
+${O} .iw-jd .iw-jd__flag { transition: rotate .22s cubic-bezier(.2, 1.6, .4, 1); }
+${O} .iw-jd .iw-jd__flag:is(.is-up, .is-down) .iw-jd__cloth { rotate: -4deg; translate: 0 0; }
+${O} .iw-jd .iw-jd__ref.a .iw-jd__flag.is-up { rotate: -14deg; } ${O} .iw-jd .iw-jd__ref.b .iw-jd__flag.is-up { rotate: 14deg; }
+${O} .iw-jd .iw-jd__ref.a .iw-jd__flag.is-down { rotate: -74deg; } ${O} .iw-jd .iw-jd__ref.b .iw-jd__flag.is-down { rotate: 74deg; }
 /* the call */
 ${O} .iw-jd .iw-jd__win, ${O} .iw-jd .iw-jd__win:is(.is-a, .is-b) { left: 50%; top: 88%; z-index: 4; }
 ${O} .iw-jd .iw-jd__winsplat { display: none; }
