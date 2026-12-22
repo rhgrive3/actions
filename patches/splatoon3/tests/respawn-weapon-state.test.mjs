@@ -122,3 +122,55 @@ test('spawn rearm observes physical release through filtered intent; disabled pr
  assert.ok(ch.tr[f.CHARACTER_TIMERS.T_SPAWN]<1.4);
  assert.ok(Math.abs(ch.P[f.CHARACTER_CHANNELS.ANCR]-.8)<1e-6,'disabled addon uses its native spawn gate');
 });
+
+test('opening Squid Spawn consumes held Roller FIRE until release across mouse, pad and touch',async()=>{
+ const f=await fixture();
+ const dt=1/60, mode='turf';
+ for(const [device,holdAtStart,tapAtTouchdown=false] of [['mouse',false],['mouse',true],['pad',true],['touch',true],['touch',false,true]]){
+  f.reset();
+  let fire=holdAtStart,tap=false,walk=false,paint=0;
+  const input={
+   mouse:{get left(){return device==='mouse'&&fire;},leftPressed:false,dx:0,dy:0,right:false},
+   lastDevice:device,pad:device==='pad'?{mapping:'standard'}:null,padPressed:new Set(),
+   down(key){return device==='mouse'&&walk&&key==='KeyW';},wasPressed(){return false;},
+   padButton(){return false;},padValue(n){return device==='pad'&&n===7&&fire?1:0;},
+   padStick(x,_y,out){Object.assign(out,{x:0,y:x===0&&walk?-1:0,mag:x===0&&walk?1:0});},
+   mobile:device==='touch'?{
+    active:true,root:{},lookDX:0,lookDY:0,moveX:0,get moveY(){return walk?1:0;},
+    pressed:new Set(),down(key){return key==='fire'&&fire;},wasPressed(key){return key==='fire'&&tap;},
+    gyro:{enabled:false,discard(){}}
+   }:null
+  };
+  const rig={yaw:0,pitch:0,gameCam:{}};
+  f.G.rig=rig;f.G.paint.splat=()=>{paint++;return 1;};
+  const m=new f.Match({mode,noBots:true,weapon:'roller',CharacterClass:f.Character,input,rig});
+  f.G.match=m;m.setup();m.start();
+  try{
+   const a=m.local,r=a.weaponRunner;
+   const step=(n=1)=>{for(let i=0;i<n;i++){f.G.time+=dt;m.updateController(dt);m.update(dt);}};
+   assert.equal(a.s3.squidSpawn?.phase,'aim','production Match.setup placed the Roller on an opening pod');
+   // Begin just before the existing settled-camera reveal; exercise the native
+   // intro→GO transition and full flight, without simulating the earlier cuts.
+   m.stateT=(m.turfIntroFrames-122)/60;
+   step(121);assert.equal(m.state,'intro');assert.equal(r.rolling,false);assert.equal(a.character.wRoll,0);
+   step();assert.equal(m.state,'playing');assert.equal(a.s3.squidSpawn?.phase,'flight');
+   step(59);
+   if(tapAtTouchdown){
+    tap=true;f.G.time+=dt;m.updateController(dt);m.update(dt);
+    // One controller sample can drive two fixed ticks (e.g. 30 Hz render).
+    f.G.time+=dt;m.update(dt);tap=false;
+    assert.equal(a.intent.fire,false,'the opening consumes a touch edge sampled by its final tick');
+   }else step();
+   assert.equal(a.s3.squidSpawn,undefined,'opening flight completes on native support');
+   assert.ok(a.grounded&&a.ground.hit);
+   walk=true;step(24);
+   assert.deepEqual([r.rolling,r.flick,a.character.wRoll,a.ink,a.stats.turf,paint],[false,-1,0,100,0,0],
+    `${device}, held=${holdAtStart}: no carried attack, roll pose, or stripe while walking`);
+   ready(f,a.character);
+   fire=false;step();fire=true;step();
+   assert.ok(r.flick>=0,`${device}: first post-landing press is a normal flick`);
+   step(65);
+   assert.ok(r.rolling&&paint>0,`${device}: deliberate hold still rolls and paints after the flick`);
+  }finally{m.dispose();f.G.rig=null;}
+ }
+});

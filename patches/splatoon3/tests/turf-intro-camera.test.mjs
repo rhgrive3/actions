@@ -97,8 +97,9 @@ test('native Match enables pre-GO controller only in the settled spawn view and 
   const enabled=[];m.controller={update(){enabled.push(this.enabled);}};m.state='intro';
   for(const frame of [0,399,455,456,577]){m.stateT=frame/60;m.updateController(1/60);}
   m.paused=true;m.updateController(1/60);
-  m.paused=false;m.bossMode={};m.updateController(1/60);
-  assert.deepEqual(enabled,[false,false,false,true,true,false,false]);
+  m.paused=false;m.mode='boss';m.bossMode={};m.updateController(1/60);
+  m.local.s3.squidSpawn=null;m.updateController(1/60);
+  assert.deepEqual(enabled,[false,false,false,true,true,false,true,false]);
 });
 
 test('native controller publishes a last-frame pre-GO turn before computing the launch target',async()=>{
