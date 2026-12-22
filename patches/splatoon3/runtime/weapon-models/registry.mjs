@@ -23,7 +23,7 @@ import { ALTERNATE_WEAPON_KITS, VARIANT_BASE_WEAPON } from '../alternate-weapon-
 import * as SHOOTERS from './shooters.mjs';
 import * as SHOOTERS_B from './shooters-b.mjs';
 import * as BLASTERS from './blasters.mjs';
-import * as DUALIES from './dualies.mjs';
+import * as DUALIES from './dualies-rebuild-registry.mjs';
 import * as ROLLERS from './rollers.mjs';
 import * as BRUSHES from './brushes.mjs';
 import * as CHARGERS from './chargers.mjs';
@@ -37,7 +37,6 @@ import { VARIANT_MODELS as MELEE_VARIANTS } from './variants-melee.mjs';
 import { VARIANT_MODELS as RANGED_VARIANTS } from './variants-ranged-defense.mjs';
 import { FOLLOWUP_MODELS as BULBZ_VARIANTS } from './variants-bulbz-followup.mjs';
 import { FOLLOWUP_MODELS as SQUIFFER_VARIANTS } from './variants-squiffer-v4-followup.mjs';
-import { FOLLOWUP_MODELS as NOCT_VARIANTS } from './variants-dapple-noct-followup.mjs';
 import { FOLLOWUP_MODELS as MILK_VARIANTS } from './variants-milk-followup.mjs';
 import { FOLLOWUP_MODELS as SORELLA_VARIANTS } from './variants-sorella-followup.mjs';
 import { FOLLOWUP_MODELS as EXPLOSHER_VARIANTS } from './custom-explosher-finish.mjs';
@@ -54,9 +53,7 @@ import { FOLLOWUP_MODELS as THIRD_RUST } from './variants-wiper-rust-followup.mj
 import { FOLLOWUP_MODELS as THIRD_STICKERZ } from './variants-stickerz-followup.mjs';
 import { FOLLOWUP_MODELS as THIRD_C } from './variants-c-third-followup.mjs';
 import { FOLLOWUP_MODELS as FOURTH_NOZZLE } from './variants-nozzlenose-d-finish.mjs';
-import { FOLLOWUP_MODELS as FOURTH_DUALIE_FIXED } from './variants-dualie-fixed-finish.mjs';
 import { FOLLOWUP_MODELS as FOURTH_BLASTER_FIXED } from './variants-blaster-fixed-finish.mjs';
-import { FOLLOWUP_MODELS as FOURTH_DUALIE_LIGHT } from './variants-dualie-light-finish.mjs';
 import { FOLLOWUP_MODELS as FOURTH_BLASTER_DECO } from './variants-blaster-deco-finish.mjs';
 import { FOLLOWUP_MODELS as NEXT_C } from './variants-c-next-followup.mjs';
 import { FOLLOWUP_MODELS as FIFTH_CHARGERS } from './variants-charger-followups.mjs';
@@ -96,7 +93,7 @@ for (const [family, mod] of FAMILIES) {
 // Alternate appearance IDs never enter the gameplay catalogue. Only implemented
 // rows are selectable; retain base IDs for direct family animation table lookups.
 const VARIANTS = new Map();
-for (const group of [SHOOTER_VARIANTS, MELEE_VARIANTS, RANGED_VARIANTS, PATTERNZ_VARIANTS]) {
+for (const group of [SHOOTER_VARIANTS, MELEE_VARIANTS, RANGED_VARIANTS, PATTERNZ_VARIANTS, DUALIES.COSMETIC_MODELS]) {
   for (const [id, spec] of Object.entries(group)) {
     if (SPECS.has(id) || VARIANTS.has(id)) throw new Error(`Duplicate weapon appearance ${id}`);
     const base = SPECS.get(spec.baseId);
@@ -106,8 +103,10 @@ for (const group of [SHOOTER_VARIANTS, MELEE_VARIANTS, RANGED_VARIANTS, PATTERNZ
 }
 const VARIANT_SPECS = new Map(), VARIANT_KITS = new Map(), VARIANT_KEYS = new Map();
 const KITS_BY_ROW = new Map(ALTERNATE_WEAPON_KITS.map(kit => [kit.main, kit]));
-for (const mod of [PATTERNZ_VARIANTS, ACCEPTED_ROLLER_THREE, ACCEPTED_BRUSH_TWO, ACCEPTED_STARZ_HORNZ, ACCEPTED_BLASTER_NEXT, ACCEPTED_BASIC_SHOOTERS, ACCEPTED_GAL, ACCEPTED_SABER_LITE, ACCEPTED_BRUSH_MINI, COLORZ_THREE, BULBZ_VARIANTS, SQUIFFER_VARIANTS, NOCT_VARIANTS, MILK_VARIANTS, SORELLA_VARIANTS, EXPLOSHER_VARIANTS, SECOND_BRELLA, SECOND_REEF, SECOND_INKLINE, SECOND_WELLSTRING, SECOND_C, THIRD_SHOOTERS, THIRD_NEO, THIRD_CHARCOAL, THIRD_NOUVEAU, THIRD_RUST, THIRD_STICKERZ, THIRD_C, FOURTH_NOZZLE, FOURTH_DUALIE_FIXED, FOURTH_BLASTER_FIXED, FOURTH_DUALIE_LIGHT, FOURTH_BLASTER_DECO, FIFTH_CHARGERS, NEXT_C, ACCEPTED_SPINNER, ACCEPTED_SHOOTER, ACCEPTED_RANGED, ACCEPTED_HEAVY02, MINI_VARIANTS, ACCEPTED_MANUAL_THREE, ACCEPTED_BRUSH_SLOSHER, ACCEPTED_A4, LUNA_VARIANTS, ACCEPTED_CARBON, ACCEPTED_LIGHTLONG]) {
+for (const mod of [PATTERNZ_VARIANTS, ACCEPTED_ROLLER_THREE, ACCEPTED_BRUSH_TWO, ACCEPTED_STARZ_HORNZ, ACCEPTED_BLASTER_NEXT, ACCEPTED_BASIC_SHOOTERS, ACCEPTED_GAL, ACCEPTED_SABER_LITE, ACCEPTED_BRUSH_MINI, COLORZ_THREE, BULBZ_VARIANTS, SQUIFFER_VARIANTS, MILK_VARIANTS, SORELLA_VARIANTS, EXPLOSHER_VARIANTS, SECOND_BRELLA, SECOND_REEF, SECOND_INKLINE, SECOND_WELLSTRING, SECOND_C, THIRD_SHOOTERS, THIRD_NEO, THIRD_CHARCOAL, THIRD_NOUVEAU, THIRD_RUST, THIRD_STICKERZ, THIRD_C, FOURTH_NOZZLE, FOURTH_BLASTER_FIXED, FOURTH_BLASTER_DECO, FIFTH_CHARGERS, NEXT_C, ACCEPTED_SPINNER, ACCEPTED_SHOOTER, ACCEPTED_RANGED, ACCEPTED_HEAVY02, MINI_VARIANTS, ACCEPTED_MANUAL_THREE, ACCEPTED_BRUSH_SLOSHER, ACCEPTED_A4, LUNA_VARIANTS, ACCEPTED_CARBON, ACCEPTED_LIGHTLONG, DUALIES.FOLLOWUP_MODELS]) {
   for (const [key, spec] of Object.entries(mod)) {
+    // Retire the obsolete broad recolors of these nine official kits.
+    if (mod !== DUALIES.FOLLOWUP_MODELS && Object.hasOwn(DUALIES.FOLLOWUP_MODELS, key)) continue;
     const kit = KITS_BY_ROW.get(key), record = kit && RECORDS.get(kit.baseId);
     if (!kit || !record || spec.sourceRow !== key || spec.baseId !== kit.baseId)
       throw new Error(`Variant model ${key} does not match its official kit`);
@@ -135,7 +134,14 @@ export function weaponDefaultAppearance(id) {
 }
 export function weaponVariantSpec(id) { return VARIANTS.get(id) ?? null; }
 export function registeredWeaponVariants(baseId) {
-  return [...VARIANTS.keys()].filter(id => baseId === undefined || VARIANTS.get(id).baseId === weaponBaseModelId(baseId));
+  const base = baseId === undefined ? undefined : weaponBaseModelId(baseId);
+  return [...VARIANTS.keys()].filter(id => !Object.hasOwn(DUALIES.COSMETIC_MODELS,id)
+    && (base === undefined || VARIANTS.get(id).baseId === base));
+}
+/** Optional looks without independent catalogue or kit rows. */
+export function registeredWeaponCosmetics(baseId) {
+  const base = baseId === undefined ? undefined : weaponBaseModelId(baseId);
+  return Object.keys(DUALIES.COSMETIC_MODELS).filter(id => base === undefined || VARIANTS.get(id).baseId === base);
 }
 export function weaponAppearanceKey(baseId, variantId) {
   baseId = weaponBaseModelId(baseId);
@@ -155,13 +161,16 @@ export function weaponBehaviorFamily(id) { return RECORDS.get(weaponBaseModelId(
 export function weaponModelKey(id) { const selected = variantKey(id); if (selected) return selected; const base = weaponBaseModelId(id); return VARIANTS.has(id) ? id : SPECS.has(base) ? base : weaponModelFamily(base); }
 export function weaponModelSpec(id) { return ownSpec(id) ?? null; }
 export function registeredWeaponModels() { return [...SPECS.keys()]; }
+/** Only an explicitly asymmetric cosmetic model gets a separate cached left definition. */
+export function weaponHasDistinctLeft(key) { return typeof ownSpec(key)?.buildLeft === 'function'; }
 
 /** Apply the weapon's own model to a freshly built family def (before finishParts). */
-export function buildWeaponModel(key, base) {
+export function buildWeaponModel(key, base, left = false) {
   const spec = ownSpec(key), scale = FAMILY_MODEL_SCALE[weaponBehaviorFamily(key)] ?? 1;
   if (!spec) return scaleWeaponDef(base, scale);
   const family = base.kind;
-  const d = spec.build(base) || base;
+  const build = left && typeof spec.buildLeft === 'function' ? spec.buildLeft : spec.build;
+  const d = build(base) || base;
   const baseId = weaponBaseModelId(key);
   d.kind = family; d.modelId = baseId; d.referenceWeapon = RECORDS.get(baseId).names.en;
   const selected = variantKey(key) ?? (VARIANTS.has(key) ? key : null);
