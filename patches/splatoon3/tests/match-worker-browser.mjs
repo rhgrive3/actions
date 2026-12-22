@@ -1,4 +1,4 @@
-// Usage: node patches/splatoon3/tests/match-worker-browser.mjs <built-site> [1|verify]
+// Usage: node patches/splatoon3/tests/match-worker-browser.mjs <built-site> [default|0|1|verify|blocked]
 // Chromium + SwiftShader checks the real module Worker, not phone performance.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,8 +8,12 @@ import { chromium } from 'playwright';
 import { resolveGpuEvidenceAsset } from '../../../scripts/lib/inkwave-gpu-evidence.mjs';
 
 const root = fs.realpathSync(process.argv[2]),
-  mode = process.argv[3] || '1';
-assert(['1', 'verify'].includes(mode));
+  scenario = process.argv[3] || '1';
+assert(['default', '0', '1', 'verify', 'blocked'].includes(scenario));
+const qa = JSON.parse(fs.readFileSync(path.join(root, 'inkwave-build.json'))).build.qaMatchWorker === true;
+const implicit = scenario === 'default' || scenario === 'blocked';
+const mode = implicit ? (qa ? '1' : '0') : scenario;
+if (scenario === 'blocked') assert(qa, 'blocked requires the worker QA build');
 const mime = {
   '.js': 'text/javascript',
   '.mjs': 'text/javascript',
@@ -57,12 +61,22 @@ try {
       JSON.stringify({ quality: 'low', master: 0, music: 0, sfx: 0, frameRate: 60 })
     );
   });
-  await page.goto('http://127.0.0.1:' + server.address().port + '/?renderFirst=0&matchWorker=' + mode, {
+  // Leave stage conversion workers alone. Only the match worker is denied.
+  if (scenario === 'blocked') await page.addInitScript(() => {
+    window.Worker = new Proxy(window.Worker, {
+      construct(target, args) {
+        if (args[1]?.name === 'inkwave-match') throw new DOMException('QA blocked worker', 'SecurityError');
+        return Reflect.construct(target, args);
+      },
+    });
+  });
+  const query = implicit ? '' : '?matchWorker=' + mode;
+  await page.goto('http://127.0.0.1:' + server.address().port + '/' + query, {
     waitUntil: 'domcontentloaded',
   });
   await page.waitForFunction(() => window.__G?.game?.menus && __G.mode !== 'boot');
   console.error('メニューの起動を確認');
-  const result = await page.evaluate(async (mode) => {
+  const result = await page.evaluate(async ({mode, scenario}) => {
     const G = window.__G,
       g = G.game;
     let seed = 1321;
@@ -74,6 +88,17 @@ try {
     g.frozen = true;
     const m = G.match,
       stats = g.matchWorkerStats;
+    if (mode === '0' || scenario === 'blocked') {
+      if (m._simulationOwner || m.paused) throw Error('Main thread did not take over');
+      if (scenario === 'blocked' ? stats?.state !== 'fallback' || !stats.error.includes('QA blocked worker') : stats != null)
+        throw Error('Unexpected startup state: ' + JSON.stringify(stats));
+      for (let i = 0; m.state === 'intro' && i < 210; i++) g._frame(1 / 20);
+      if (m.state !== 'playing') throw Error('Failed to start on main thread');
+      const before = m.time;
+      for (let i = 0; i < 30; i++) g._frame(1 / 30);
+      if (Math.abs(before - m.time - 1) > 1e-6) throw Error('Wrong main thread clock');
+      return { scenario, state: stats?.state ?? 'main', elapsed: before - m.time };
+    }
     if (!stats || stats.error || !m._simulationOwner) throw Error(JSON.stringify(stats));
     const wait = async () => {
       const until = performance.now() + 180000;
@@ -165,10 +190,10 @@ try {
     if (!m.result || !m.s3FinishCoverage || m._simulationOwner) throw Error('Result handoff failed');
     if (m.result.coverage.some((x, i) => x !== m.s3FinishCoverage[i])) throw Error('Incorrect turf deadline');
     return { mainUpdates, sample, phases, result: m.result, final: stats };
-  }, mode);
+  }, { mode, scenario });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify(result, null, 2));
-  if (mode === '1') assert.equal(result.mainUpdates, 0);
+  if (mode === '1' && scenario !== 'blocked') assert.equal(result.mainUpdates, 0);
   if (mode === 'verify') {
     assert.equal(result.final.mismatches, 0, 'Simulation divergence');
     assert.equal(result.final.verified, result.final.ticks);

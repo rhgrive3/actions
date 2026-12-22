@@ -67,6 +67,8 @@ const WEAPON_MODEL_FAMILY = new RegExp(`^runtime/weapon-models/(${WEAPON_MODEL_F
 const contains = (parent, child) => parent === child || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
 if (contains(OUT, projectRoot) || contains(OUT, SRC) || contains(SRC, OUT) || contains(PATCH_ROOT, OUT) || contains(RELIABILITY_ROOT, OUT) || contains(QUALITY_ROOT, OUT) || contains(NETWORK_ROOT, OUT) || contains(LOADING_ROOT, OUT) || contains(RANGE_ROOT, OUT)) throw new Error('Build output must be separate from upstream source and patch files');
 checkCompatibility(SRC);
+// Only the explicit device QA build opts in. A normal publish stays on the main thread.
+const qaMatchWorker = process.env.INKWAVE_QA_MATCH_WORKER === '1';
 const unminified = process.env.INKWAVE_BUILD_UNMINIFIED === '1';
 // An explicit offline diagnostic build follows the SAME source adapters, asset
 // staging, revisioning, module graph and service worker. Only optimization is
@@ -94,7 +96,7 @@ const compactEsm = (code, file) => {
 
 const dependencySpecs = new Map(), composedOwners = new Map();
 function composeSource(rel, source) {
-  let code=adaptBuildSource(rel,source);
+  let code=adaptBuildSource(rel,source,{qaMatchWorker});
   const specs=[];
   if (/\.m?js$/.test(rel)) {
     for(const m of code.matchAll(/(?:^|[;\n}])\s*(?:import|export)\s+(?:[\w*{}\s,$]+\s+from\s+)?['"]([^'"]+)['"]/g)) specs.push(m[1]);
@@ -719,7 +721,7 @@ if (fs.existsSync(path.join(BUILD,'local-hair','gallery.html'))) {
 }
 const loadingSummary = finalizeLoadingWorker(BUILD, revision, loadingPlan,
   source => unminified ? source : compactLoadingWorkerTemplate(source, esbuild.transformSync));
-const identity = writeBuildIdentity(SRC, BUILD, PATCH_ROOT, { esbuild:esbuild?.version ?? null, optimization:unminified ? 'none-offline' : 'esbuild-minify', revision, script:sha256(fs.readFileSync(new URL(import.meta.url))), touchLayout:touchLayoutIdentity(), reliability:reliabilityIdentity(), quality:qualityIdentity(), network:networkIdentity(), range:rangeIdentity(), loadingCache:{ source:loadingIdentity(), ...loadingSummary } });
+const identity = writeBuildIdentity(SRC, BUILD, PATCH_ROOT, { qaMatchWorker, esbuild:esbuild?.version ?? null, optimization:unminified ? 'none-offline' : 'esbuild-minify', revision, script:sha256(fs.readFileSync(new URL(import.meta.url))), touchLayout:touchLayoutIdentity(), reliability:reliabilityIdentity(), quality:qualityIdentity(), network:networkIdentity(), range:rangeIdentity(), loadingCache:{ source:loadingIdentity(), ...loadingSummary } });
 // Include the independent editor in exact-source verification, not only artifact hashing.
 for (const [file, hash] of Object.entries(identity.build.touchLayout)) identity.files['touch-layout/' + file] = hash;
 for (const [file, hash] of Object.entries(identity.build.reliability)) identity.files['reliability/' + file] = hash;

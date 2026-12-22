@@ -784,3 +784,53 @@ for (const phaseName of ['world','warm']) test('result rematch recovers '+phaseN
 test('late failed rematch cannot overwrite newer successful retry',async()=>{const h=resultRig('warm'),toasts=[];h.game.menus.toast=x=>toasts.push(x);const pending=rematch(h),caught=pending.catch(e=>e);await h.reached.warm.promise;const old=h.gates.warm;h.gates.warm=deferred();h.gates.warm.resolve();await rematch(h);const before=h.snapshot(),at=h.calls.length;old.reject(Error('old'));await caught;assert.deepEqual(h.snapshot(),before);assert.deepEqual(h.calls.slice(at),[]);assert.equal(toasts.length,0);});
 test('direct core start still rejects instead of consuming caller error',async()=>{const h=resultRig('world');const pending=h.game.startMatch(h.game.lastMatchOpts);const caught=assert.rejects(pending,/core failure/);await h.reached.world.promise;h.gates.world.reject(Error('core failure'));await caught;assert.equal(h.game.menus.current,null);});
 test('real rematch API preserves exact last options and returned promise',()=>{const line=PRODUCTION.match(/^      rematch: \(\) => self\.[^\n]+/m)?.[0];for(const opts of [{mapId:'a',duration:90,mode:'turf'},{mapId:'b',mode:'boss'},undefined]){const marker=Promise.resolve('normal'),calls=[],self={lastMatchOpts:opts,startMatch(o){calls.push(o);return marker;},_startMenuMatch(o){calls.push(o);return marker;}};const api=vm.runInNewContext(`({${line}})`,{self});assert.equal(api.rematch(),marker);assert.equal(calls.length,1);if(opts)assert.equal(calls[0],opts);else assert.equal(Object.keys(calls[0]).length,0);}});
+
+test('試合 Worker の既定値は QA の原典ステージのオフラインナワバリに限定し、URL 指定を優先する', async () => {
+  const qa = adaptBuildSource('src/main.js', RAW, { qaMatchWorker: true });
+  const run = async (source, { query = '', mode = 'turf', native = true, online, range, unavailable, reject } = {}) => {
+    const load = "import('../patches/splatoon3/runtime/match-owner.mjs')";
+    assert.equal(source.split(load).length, 2);
+    const h = boot(source.replace(load, 'loadMatchWorker()'));
+    h.game.matchWorkerStats = { state: 'closed' };
+    h.G.level.native = native;
+    h.context.nativeSpawnYaw = () => 0;
+    h.context.params = new URLSearchParams(query);
+    if (range) h.context.isRangeMap = () => true;
+    if (!unavailable) h.context.Worker = class {};
+    let imports = 0, prepared = null;
+    h.context.loadMatchWorker = async () => {
+      imports++;
+      if (reject) throw Error('offline chunk unavailable');
+      return {
+        setup(m) { m.setup(); },
+        prepare(game, G, m, flow, selected) {
+          assert.equal(flow.current(), true);
+          assert.equal(m._simulationOwner, undefined);
+          prepared = selected;
+        },
+      };
+    };
+    if (online) await h.game.startNetMatch({ ...h.cfg, mode, map: 'old', roster: [{ nid: 1, team: 0, slot: 0, owner: 'me', bot: false, weapon: 'shooter' }] }, h.nm);
+    else await h.game.startMatch({ mapId: 'old', mode });
+    assert.equal(h.game.match._simulationOwner, undefined);
+    assert.equal(h.count('setup'), 1);
+    assert.equal(h.count(online ? 'bind' : 'start'), 1);
+    assert.equal(h.G.mode, 'match');
+    return { imports, prepared, state: h.game.matchWorkerStats?.state };
+  };
+  const main = { imports: 0, prepared: null, state: undefined };
+  const worker = { imports: 1, prepared: '1', state: undefined };
+  assert.deepEqual(await run(PRODUCTION), main);
+  assert.deepEqual(await run(PRODUCTION, {query:'matchWorker=1'}), worker);
+  assert.deepEqual(await run(qa), worker);
+  for (const source of [PRODUCTION, qa]) {
+    for (const value of ['0', '', 'false', 'bad']) assert.deepEqual(await run(source, {query:'matchWorker='+value}), main);
+    assert.deepEqual(await run(source, {query:'matchWorker=verify'}), {...worker, prepared:'verify'});
+  }
+  for (const options of [{online:true}, {range:true}, {native:false}, ...['tower','zones','rainmaker','clams','boss'].map(mode => ({mode}))]) {
+    assert.deepEqual(await run(qa, options), main, JSON.stringify(options));
+    assert.deepEqual(await run(qa, {...options, query:'matchWorker=1'}), main, JSON.stringify(options));
+  }
+  assert.deepEqual(await run(qa, {unavailable:true}), {...main, state:'fallback'});
+  assert.deepEqual(await run(qa, {reject:true}), {...main, imports:1, state:'fallback'});
+});

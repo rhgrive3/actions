@@ -124,7 +124,7 @@ export function prepare(game, G, m, flow, mode) {
       pending.clear();
       if (verify) delete paint._workerDirty;
       if (m._simulationOwner === owner) delete m._simulationOwner;
-      if (stats.state !== 'error') stats.state = 'closed';
+      if (stats.state !== 'error' && stats.state !== 'fallback') stats.state = 'closed';
       resolve();
     }
     const off = on('match:dispose', (e) => {
@@ -132,7 +132,7 @@ export function prepare(game, G, m, flow, mode) {
     });
     function fail(error) {
       if (disposed) return;
-      stats.state = 'error';
+      stats.state = started ? 'error' : 'fallback';
       stats.error = String(error?.stack || error);
       console.warn('[INKWAVE match thread]', stats.error);
       close();

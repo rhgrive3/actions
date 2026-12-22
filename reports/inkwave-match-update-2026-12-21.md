@@ -4,13 +4,25 @@
 
 当初の最適化は同じ段の同じ坂の再照会を省くことと、後処理・詳細塗りのシェーダの事前準備。ボットが同じ場所を調べ直す割合は高かったが、実機の更新全体に対する短縮見込みは **約0.05 ms/段**。この見積もりを新ビルドの実測値として扱わない。
 
-## 追記　試合更新を専用 Worker 1本に分離した QA 版
+## 2026-12-22　実機 QA 版だけ試合 Worker を既定で使用
 
-PR 2209 の作業ブランチ `perf/trim-overengineered-native-cpu`、統合点 `5268b3ec` からの変更。**現時点では検証用。標準設定は従来経路を維持する。** 第1章以降の端末値は Worker 導入前。今回の結果から端末での短縮時間や到達 fps は判断できない。
+`main` の統合点 `82f033d0` から変更。実機 QA 版を作る時は次のコマンドを使う。対象は原典ステージのオフラインのナワバリ。公開用ビルドには環境変数を付けない。配信設定と描画優先処理の既定値は維持する。
+
+```sh
+INKWAVE_QA_MATCH_WORKER=1 node scripts/build-inkwave.mjs inkwave-public .ci-scratch/worker-default/qa
+node scripts/check-inkwave-startup-budget.mjs .ci-scratch/worker-default/qa
+```
+
+`inkwave-build.json` の `build.qaMatchWorker` が QA 版は `true`、通常版は `false`。URL の指定を優先し、空欄や未知の値ならメインで実行する。Worker 非対応、モジュール取得失敗、生成失敗、初期化中のエラーやタイムアウトでは、試合を二重に作らずにメインで開始する。試合中の `window.__G.game.matchWorkerStats` が `null` なら対象外または明示的な無効化、`state` が `fallback` なら起動時に通常処理へ戻った。次の試合では前回の状態を消す。試合開始後の障害時は完全な復元に必要な状態がないため、従来どおり停止して再試合を案内する。
+
+## 試合更新を専用 Worker 1本に分離した経緯
+
+PR 2209 の作業ブランチ `perf/trim-overengineered-native-cpu`、統合点 `5268b3ec` からの変更。**当初の試験版と現在の公開用ビルドは、指定なしでメインスレッドを使う。** 第1章以降の端末値は Worker 導入前。今回の結果から端末での短縮時間や到達 fps は判断できない。
 
 |URL の指定|更新を実行する場所|使い方|
 |---|---|---|
-|指定なし、または `?matchWorker=0`|従来のメインスレッド|同じビルドで比較する基準|
+|指定なし|新しい QA 版は対象試合で専用 Worker 1本、通常版はメインスレッド|ビルドの既定値を使う|
+|`?matchWorker=0`|従来のメインスレッド|同じビルドで比較する基準|
 |`?matchWorker=1`|試合専用の module Worker 1本|原典ステージのオフラインのナワバリ。メニューで試合を開始する。既存のクエリがあれば `&matchWorker=1` を追記|
 |`?matchWorker=verify`|従来の更新が正。Worker は同じ入力と記録した乱数で照合|差の調査専用。二重に計算するので性能比較には使わない|
 
@@ -136,8 +148,8 @@ node patches/splatoon3/tests/match-worker-browser.mjs .ci-scratch/mw/check verif
 
 ### 端末での比較手順
 
-1. 配置した同じ QA 版を、指定なしと `matchWorker=1` でそれぞれ新しく開く。両方で `renderFirst` をそろえる。海女美術大学、スロッシャー、高画質、通常ボット7体のナワバリ。読み込み直後と再戦を分ける。端末の配置・計測は利用者側。
-2. `window.__G.game.matchWorkerStats.state` が試合中に `running` なのを確認する。`error` や起動不能は性能比較から除外する。メインと Worker の CPU 記録を別々に取り、同じ時間軸の描画間隔、Worker の完了段数の推移、入力から最初に画面に出るまでの遅れ、メモリのピークと再戦後の残量を比べる。片方のスレッドだけから総 CPU 時間は求められない。
+1. 配置した同じ QA 版を、指定なし（Worker）と `?matchWorker=0`（メイン）で交互に新しく開く。両方で `renderFirst` をそろえる。海女美術大学、スロッシャー、高画質、通常ボット7体のナワバリ。読み込み直後と再戦を分ける。端末の配置・計測は利用者側。
+2. 指定なしの試合中に `window.__G.game.matchWorkerStats?.state` が `running`、OFF 側では統計が `null` なのを確認する。`fallback` と `error` は性能比較から除外して件数と理由を残す。メインと Worker の CPU 記録を別々に取り、同じ時間軸の描画間隔、Worker の完了段数の推移、入力から最初に画面に出るまでの遅れ、メモリのピークと再戦後の残量を比べる。片方のスレッドだけから総 CPU 時間は求められない。
 3. `sent - received` は未反映の入力メッセージ数。`maxPending` はその最大値で、送信済みと送信前の両方を含む。`maxBatch` は1応答で処理したメッセージ数の最大値、`maxAckMs` は一番古い入力の保管から応答処理開始までの最大時間。モニターに出るまでの時間は含まない。`maxPaintBytes` は1応答に含む塗りの有効バイト数の最大値、`paintBytes` はその累計。転送全体の大きさやヒープ使用量とは異なる。
 4. `matchWorker=verify` は別に走らせる。`difference` は最初に不一致を検出した応答の終端段と項目、`mismatches` は不一致の応答数。`withinTolerance` は許容幅内の弾の差だけを含んだ応答数。`maxPositionM` と `maxVelocityMps` はそれぞれ調べた位置差と速度差の最大値。不一致時はその応答の最初の不一致で比較を打ち切る。エラーや未返信があれば途中までの照合となる。
 

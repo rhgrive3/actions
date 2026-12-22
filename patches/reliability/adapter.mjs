@@ -43,8 +43,8 @@ import { adaptMenuRaf } from './menu-raf-adapter.mjs';
 export const RELIABILITY_ROOT = fileURLToPath(new URL('./', import.meta.url));
 // adaptMapLook runs after the shared reliability stack so mapUp ownership composes with input/pause adapters.
 const adapters = [adaptInput, adaptJoyConPair, adaptNet, adaptResults, adaptMobile, adaptTouchEdges, adaptIntro, adaptStart, adaptAttract, adaptHud, adaptGyro, adaptGyroInvert, adaptPause, adaptCombatLife, adaptCombatCredit, adaptInputOwnership, adaptControls, adaptNavigation, adaptRespawnNavigation, adaptMapGyro, adaptSubAction, adaptSpecialBarrier, adaptSpecialWater, adaptTouchPointerLock, adaptTouchGyroOwner, adaptPadHandoff, adaptIssue464, adaptNetHitPayload, adaptHoldCancel, adaptPinTap, adaptMapLook, adaptSixFollowup, adaptEightFollowup, adaptMapToggle, adaptSuperJumpChain, adaptHomeJump, adaptMenuRaf];
-export function adaptReliability(rel, code) {
-  for (const adapt of adapters) code = adapt(rel, code);
+export function adaptReliability(rel, code, options) {
+  for (const adapt of adapters) code = adapt(rel, code, options);
   return code;
 }
 export function reliabilityIdentity() {
