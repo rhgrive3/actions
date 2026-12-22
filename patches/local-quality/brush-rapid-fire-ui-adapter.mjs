@@ -18,7 +18,7 @@ export function adaptBrushRapidFireUi(rel, code, replaceOnce) {
       code,
       "  fire:    { ax: 'r', ay: 'b', dx: 0.21, dy: 0.25, d: 0.30, label: 'Fire', hold: true, aim: true },",
       "  fire:    { ax: 'r', ay: 'b', dx: 0.21, dy: 0.25, d: 0.30, label: 'Fire', hold: true, aim: true },\n" +
-      "  brushFire: { ax: 'l', ay: 't', dx: 0.34, dy: 0.22, d: 0.22, s: 1.6, label: 'Brush', hold: true, aim: true },",
+      "  brushFire: { ax: 'r', ay: 'b', dx: 0.70, dy: 0.32, d: 0.22, s: 1, label: 'Brush', hold: true, aim: true },",
       'brush rapid-fire touch control default geometry',
     );
     code = replaceOnce(

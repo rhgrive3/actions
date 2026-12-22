@@ -13,6 +13,8 @@ function connect(code, before, after, label) {
 
 export function adaptTouchLayout(rel, code) {
   if (rel === 'src/main.js') {
+    const edit = '      editTouchLayout: () => self.input.mobile?.openEditor?.(),';
+    code = connect(code, edit, edit + '\n      offerTouchLayout: menus => self.input.mobile?.offerLayout?.(menus),', 'first touch layout');
     code = connect(code, '  _padMenus() {\n    const inp = this.input;', `  _padMenus() {
     const inp = this.input;
     let layoutOwnsPoll = false;
@@ -56,6 +58,8 @@ export function adaptTouchLayout(rel, code) {
     return "import { t as tr } from '../i18n.js';\nimport { gyroTurnDeg, touchSensMul } from '../core/gyro.js';\n" + code;
   }
   if (rel === 'src/ui/menus.js') {
+    code = connect(code, "    if (name === 'main') this._news.maybeShow();",
+      "    if (name === 'main' && this.api?.offerTouchLayout && (touchPrimary || (touchCapable && this._input === 'touch'))) this.api.offerTouchLayout(this);", 'replace launch cards');
     const row = "  { key: '_layout', label: 'Edit button layout', type: 'link', linkLabel: 'EDIT', help: 'Drag buttons where you want them and resize them. Saved per device.' },\n";
     code = connect(code, row, '', 'layout entry');
     return connect(code, "const TOUCH_TAB = { id: 'touch', label: 'Touch', icon: 'hand', rows: [\n",

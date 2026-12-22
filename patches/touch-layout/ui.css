@@ -85,3 +85,23 @@
   min-width: 4ch;
   white-space: nowrap;
 }
+
+/* First run. Show the firing position in the button itself. */
+.iw-touch-preset .iw-modal__splat { display: none; }
+.iw-ui:has(.iw-touch-preset) .iw-cursor { visibility: hidden; }
+.iw-touch-preset .iw-modal__card { width: min(90vw, 510px); padding: clamp(20px, 5vh, 40px) 16px 20px; }
+.iw-touch-preset .iw-modal__title { font-size: clamp(21px, 5.2vmin, 32px); }
+.iw-touch-preset .iw-modal__text { margin: 10px auto 18px; font-size: clamp(12px, 2.6vmin, 16px); }
+.iw-touch-preset .iw-modal__btns { gap: 12px; }
+.iw-touch-preset .iw-btn--modal { flex: 1; flex-direction: column; justify-content: center; border-radius: 20px; padding: 14px 4px; gap: 10px; font-size: clamp(13px, 3.4vmin, 18px); }
+.iw-touch-preset .iw-btn__text::before {
+  content: ''; display: block; margin: 0 auto 10px; width: clamp(78px, 22vmin, 118px); aspect-ratio: 1.86; border: 3px solid currentColor; border-radius: 10px;
+  background: radial-gradient(circle at var(--shot-x) var(--shot-y), #fbff36 0 10%, #181526 11% 14%, transparent 15%),
+    radial-gradient(circle at 19% 73%, #ffffff50 0 9%, #ffffff9c 10% 11%, transparent 12%),
+    radial-gradient(circle at 73% 76%, #ffffff80 0 5%, transparent 6%), linear-gradient(145deg, #514290, #211e38);
+}
+.iw-touch-preset .iw-preset-two { --shot-x: 83%; --shot-y: 70%; }
+.iw-touch-preset .iw-preset-three { --shot-x: 17%; --shot-y: 28%; }
+@media (max-width: 480px) {
+  #iw-mobile-controls .iwm-layout-actions { display: grid; grid-template-columns: 1fr 1fr; }
+}
