@@ -45,9 +45,14 @@ export {getWeaponDef} from './inkwave-public/src/game/character-weapons.js';`});
       tri.closestPointToPoint(grip,nearest);gap=Math.min(gap,nearest.distanceTo(grip));
     }
     assert.ok(gap<.012,'rolled brow lies at the native carry grip, gap '+gap);
-    const roller=fixed(model.body,'#222224').filter(([x,y,z])=>z>.45);
+    // getWeaponDef returns the finished mesh after the 1.6x slosher family
+    // scale, not the slab's authoring coordinates. This cutoff excludes the
+    // rear wheels, which share the rollers' rubber color.
+    const rollers=fixed(model.body,'#222224').filter(([, , z])=>z>.45);
     const span=points=>Math.max(...points.map(p=>p[0]))-Math.min(...points.map(p=>p[0]));
-    const upperDrum=roller.filter(p=>p[1]>0),lowerDrum=roller.filter(p=>p[1]<0);
+    const upperDrum=rollers.filter(p=>p[1]>0),lowerDrum=rollers.filter(p=>p[1]<0);
+    assert.ok(upperDrum.length>0,`${id}: finished upper roller has rubber vertices in front of z=.45`);
+    assert.ok(lowerDrum.length>0,`${id}: finished lower roller has rubber vertices in front of z=.45`);
     assert.ok(span(lowerDrum)>span(upperDrum)*1.15,'broad lower roller and narrower upper roller');
     assert.ok(Math.max(...upperDrum.map(p=>p[2]))+.025<Math.max(...lowerDrum.map(p=>p[2])),
       'lower apron projects forward beyond upper outlet');
