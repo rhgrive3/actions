@@ -7,8 +7,9 @@ import { Menus } from '../../src/ui/menus.js';
 import { HUD } from '../../src/ui/hud.js';
 import { RangeSession } from './runtime/session.mjs';
 import { installRangeMenus } from './runtime/menu.mjs';
-import { RangeSignage } from './runtime/signage.mjs';
-import { RANGE_ID } from './range-map.mjs';
+import { RangeSignage, RangeWallArt } from './runtime/signage.mjs';
+import { HALL } from './stage/zones.mjs';
+import { RANGE_ID, registerRangeTheme } from './range-map.mjs';
 
 let installed = false;
 export const isRangeMatch = (m) => !!(m && !m.attract && m.opts && m.opts.range);
@@ -16,6 +17,15 @@ export const isRangeMatch = (m) => !!(m && !m.attract && m.opts && m.opts.range)
 // 180 s), and Match.update() counts `time` down to 'finish' → judge → results; an unbounded clock keeps the range out
 // of that state machine until the player leaves it (pause → exit). Turf War / Boss / online matches keep their own.
 export const RANGE_MATCH_TIME = Infinity;
+
+// The map view looks down from above the hall: the roof, trusses, lamps and ducts step aside while the camera is up there.
+export function showRoofFromBelow(props, camera) {
+  if (!props?.group || !camera) return;
+  const below = camera.position.y < HALL.roof - 1.6;
+  if (props._rangeRoofBelow === below) return;
+  props._rangeRoofBelow = below;
+  for (const mesh of props.group.children) if (mesh.name.endsWith('~roof')) mesh.visible = below;
+}
 
 export function installPracticeRange(Game) {
   if (installed) throw new Error('INKWAVE practice range already installed');
@@ -53,13 +63,15 @@ export function installPracticeRange(Game) {
     return updTimer.call(this, time);
   };
 
-  // ---- world: the signage boards exist while the range stage is the loaded world
+  // ---- world: the signage boards and the wall graphics exist while the range stage is the loaded world
   const buildWorld = Game.prototype._buildWorld;
   Game.prototype._buildWorld = async function (map, ...rest) {
+    registerRangeTheme(G.env?.constructor?.THEMES);   // the range's own light, before the theme name is looked up
     const r = await buildWorld.call(this, map, ...rest);
     const want = this.layoutId === RANGE_ID;
-    if (want && !this.rangeSignage) this.rangeSignage = new RangeSignage(G.scene, this.settings || G.settings || {}, this.mobile || G.mobile || {});
-    else if (!want && this.rangeSignage) { this.rangeSignage.dispose(); this.rangeSignage = null; }
+    const display = [G.scene, this.settings || G.settings || {}, this.mobile || G.mobile || {}];
+    if (want && !this.rangeSignage) { this.rangeSignage = new RangeSignage(...display); this.rangeWallArt = new RangeWallArt(...display); }
+    else if (!want && this.rangeSignage) { this.rangeSignage.dispose(); this.rangeWallArt.dispose(); this.rangeSignage = this.rangeWallArt = null; }
     return r;
   };
 
@@ -67,7 +79,7 @@ export function installPracticeRange(Game) {
   const updateHud = Game.prototype._updateHud;
   Game.prototype._updateHud = function (dt) {
     const r = updateHud.call(this, dt);
-    if (this.match?.range) this.match.range.updateHud(dt);
+    if (this.match?.range) { this.match.range.updateHud(dt); showRoofFromBelow(this.props, this.rig?.camera); }
     return r;
   };
 

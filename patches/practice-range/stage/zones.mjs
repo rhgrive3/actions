@@ -43,19 +43,33 @@ export const Z = {
 
 // ---- zones (interior floor rectangles: x0, x1, z0, z1). `letter` is the signage code, `accent` the zone colour.
 export const ZONES = {
-  hub:     { letter: '',  name: 'Hub',            ja: 'ハブ',             rect: [-16, 12, -20, 0],  floor: '#e7e2d6', accent: '#35405a' },
-  lane:    { letter: 'A', name: 'Long Lane',      ja: 'ロングレーン',       rect: [0, 12, 0, 50],    floor: '#dde4e8', accent: '#3f6f9a' },
-  gallery: { letter: 'B', name: 'Target Gallery', ja: 'ターゲットギャラリー', rect: [-16, 0, 0, 34],   floor: '#ebe0cb', accent: '#b5523f' },
-  paint:   { letter: 'C', name: 'Paint Test',     ja: '塗りテスト',         rect: [13, 33, -20, 0],  floor: '#f3f2ee', accent: '#2f8f86' },
-  roller:  { letter: 'D', name: 'Roller Court',   ja: 'ローラーコート',     rect: [-36, -17, 1, 33], floor: '#e3ddef', accent: '#6e5fb6' },
-  dualies: { letter: 'E', name: 'Dodge Pad',      ja: 'スライドパッド',     rect: [13, 33, 1, 21],   floor: '#d9ece4', accent: '#3d8a63' },
-  squid:   { letter: 'F', name: 'Swim Course',    ja: 'スイムコース',       rect: [-36, -17, -20, 0], floor: '#d4e6e9', accent: '#2c7f91' },
-  wall:    { letter: 'G', name: 'Wall Lab',       ja: 'カベラボ',           rect: [-36, -17, 34, 50], floor: '#eee0d4', accent: '#b8693c' },
-  bomb:    { letter: 'H', name: 'Bomb Pit',       ja: 'ボムピット',         rect: [-16, 0, 35, 50],  floor: '#ece3c4', accent: '#a9822a' },
-  special: { letter: 'I', name: 'Special Arena',  ja: 'スペシャルアリーナ', rect: [13, 33, 22, 50],  floor: '#f0dcd8', accent: '#b54b62' },
+  hub:     { letter: '',  name: 'Hub',            ja: 'ハブ',             rect: [-16, 12, -20, 0],  floor: '#666d79', accent: '#35405a' },
+  lane:    { letter: 'A', name: 'Long Lane',      ja: 'ロングレーン',       rect: [0, 12, 0, 50],    floor: '#5b6675', accent: '#2b78d0' },
+  gallery: { letter: 'B', name: 'Target Gallery', ja: 'ターゲットギャラリー', rect: [-16, 0, 0, 34],   floor: '#69615f', accent: '#e0502c' },
+  paint:   { letter: 'C', name: 'Paint Test',     ja: '塗りテスト',         rect: [13, 33, -20, 0],  floor: '#6f757a', accent: '#12988a' },
+  roller:  { letter: 'D', name: 'Roller Court',   ja: 'ローラーコート',     rect: [-36, -17, 1, 33], floor: '#625e76', accent: '#7a58de' },
+  dualies: { letter: 'E', name: 'Dodge Pad',      ja: 'スライドパッド',     rect: [13, 33, 1, 21],   floor: '#546a61', accent: '#1f9d58' },
+  squid:   { letter: 'F', name: 'Swim Course',    ja: 'スイムコース',       rect: [-36, -17, -20, 0], floor: '#4f656d', accent: '#1296b4' },
+  wall:    { letter: 'G', name: 'Wall Lab',       ja: 'カベラボ',           rect: [-36, -17, 34, 50], floor: '#6b6057', accent: '#e27416' },
+  bomb:    { letter: 'H', name: 'Bomb Pit',       ja: 'ボムピット',         rect: [-16, 0, 35, 50],  floor: '#67614e', accent: '#bd8a00' },
+  special: { letter: 'I', name: 'Special Arena',  ja: 'スペシャルアリーナ', rect: [13, 33, 22, 50],  floor: '#6a5a60', accent: '#d8345f' },
 };
-export const FRAME_COLOR = '#4a5263';
+export const FRAME_COLOR = '#343b48';
 export const ZONE_ORDER = ['lane', 'gallery', 'paint', 'roller', 'dualies', 'squid', 'wall', 'bomb', 'special'];
+
+// ---- the hall shell (visual only: props.mjs range_hall): inner wall faces and the painted zone panels on them.
+// Panels sit above the 1.2 m perimeter parapet; the north one clears the 5 m lane backstop.
+export const HALL = { west: -37, east: 34, north: 51, south: -21, roof: 12 };
+export const WALL_ART_Y = [1.7, 7.1];
+export const WALL_ART = [
+  { wall: 'west', zone: 'squid', from: -20.6, to: 0.1, y: WALL_ART_Y },
+  { wall: 'west', zone: 'roller', from: 0.9, to: 33.1, y: WALL_ART_Y },
+  { wall: 'west', zone: 'wall', from: 33.9, to: 50.6, y: WALL_ART_Y },
+  { wall: 'east', zone: 'paint', from: -20.6, to: 0.1, y: WALL_ART_Y },
+  { wall: 'east', zone: 'dualies', from: 0.9, to: 21.1, y: WALL_ART_Y },
+  { wall: 'east', zone: 'special', from: 21.9, to: 50.6, y: WALL_ART_Y },
+  { wall: 'north', zone: null, from: -16, to: 12, y: [5.3, 9.3] },
+];
 
 // ---- spawn + hub
 export const SPAWN_DECK = { x: [-6, 6], z: [-20, -15], h: 1.0 };            // raised 1 m: the first view looks down the lanes
@@ -66,14 +80,19 @@ export const SPAWN = [0, SPAWN_DECK.h, -17.6];                                 /
 export const BRAVO_PAD = [0, -40, 210];
 export const LAB = { x: [-16, 12], z: [-26, -20], h: 7.2 };                   // the lab building behind the spawn deck
 
-// weapon carousel (stand on a pad to switch): 7 pads on a ring around the WEAPONS tower
-export const CAROUSEL = { center: [-8.5, -9], r: 3.6, pad: 0.95 };
+// weapon carousel (stand on a pad to switch): one pad per weapon class on a ring around the WEAPONS tower
+export const CAROUSEL = { center: [-8.5, -9], r: 3.9, pad: 0.95 };
+// class key → the standard main its pad hands out, clockwise from the pad nearest the spawn ramp
+export const CLASS_PADS = [
+  ['shooter', 'shooter'], ['roller', 'roller'], ['charger', 'charger'], ['slosher', 'slosher'], ['splatling', 'splatling'], ['dualies', 'dualies'],
+  ['brella', 's3-shelter-normal'], ['blaster', 'blaster'], ['brush', 's3-brush-normal'], ['stringer', 's3-stringer-normal'], ['splatana', 's3-saber-normal'],
+];
 // training console pads (hub, right of the ramp as you face the lanes)
 export const CONSOLE = [
-  { id: 'resetPaint',  pos: [5.6, -11.6], color: '#2f8f86' },
-  { id: 'resetDummies', pos: [9.0, -11.6], color: '#b5523f' },
-  { id: 'inkCourse',   pos: [5.6, -8.2], color: '#2c7f91' },
-  { id: 'resupply',    pos: [9.0, -8.2], color: '#a9822a' },
+  { id: 'resetPaint',  pos: [5.6, -11.6], color: '#12988a' },
+  { id: 'resetDummies', pos: [9.0, -11.6], color: '#e0502c' },
+  { id: 'inkCourse',   pos: [5.6, -8.2], color: '#1296b4' },
+  { id: 'resupply',    pos: [9.0, -8.2], color: '#bd8a00' },
 ];
 export const PAD_R = 0.95;            // action-pad radius (m); standing inside for PAD_DWELL seconds triggers it
 export const PAD_DWELL = 0.55;
@@ -172,7 +191,7 @@ export function zoneAt(x, z) {
 // face n: '+x' '-x' '+z' '-z' (the side the artwork faces). art: what is drawn (signage.mjs ART).
 const board = (x0, x1, y0, y1, z0, z1, faces, extra = {}) => ({ box: [x0, x1, y0, y1, z0, z1], faces, ...extra });
 const pylon = (x, z, faces, art, h = 3.4) => [
-  { box: [x - 0.12, x + 0.12, 0, h - 0.6, z - 0.12, z + 0.12], faces: [], post: true },
+  { box: [x - 0.12, x + 0.12, 0, h - 1.1, z - 0.12, z + 0.12], faces: [], post: true },   // ends under the board: a taller post would stand in front of the artwork
   board(x - (faces.some((f) => f.endsWith('z')) ? 0.85 : 0.06), x + (faces.some((f) => f.endsWith('z')) ? 0.85 : 0.06), h - 1.1, h, z - (faces.some((f) => f.endsWith('x')) ? 0.85 : 0.06), z + (faces.some((f) => f.endsWith('x')) ? 0.85 : 0.06), faces.map((n) => ({ n, art }))),
 ];
 export const SIGNS = [
@@ -222,3 +241,8 @@ export const SIGNS = [
   board(-36.4, -36.3, 1.2, 1.85, -11.0, -10.0, [{ n: '+x', art: { kind: 'slope', deg: Math.atan2(SWIM.rampGentle.h, SWIM.rampGentle.zHigh - SWIM.rampGentle.zLow) * 180 / Math.PI } }]),
   board(-36.4, -36.3, 1.2, 1.85, -4.0, -3.0, [{ n: '+x', art: { kind: 'slope', deg: Math.atan2(SWIM.rampSteep.h, Math.abs(SWIM.rampSteep.zLow - SWIM.rampSteep.zHigh)) * 180 / Math.PI } }]),
 ];
+
+// The lab's squid emblem (floor and north wall): the one-colour outline of the menus' squid, in a 64 box. Plain data,
+// so the stage does not load the whole UI icon module for one path; tests/hall.test.mjs holds it equal to SQUID_BODY
+// in patches/local-quality/squid-art.mjs.
+export const SQUID_PATH = 'M32 2C33.9 2 35.2 3.2 36.6 4.9C43.4 13 52 20.6 58.4 29.6C60.6 32.9 58.9 36.4 55.2 36.3C52.4 36.2 49.8 35.6 47.2 35.4C47.6 38 47.4 40.8 46.8 43.2C47.4 45.4 48.8 47 50.4 48.6C54.6 52 55.8 56.6 53.3 61.2C52.7 62.3 51.5 62.4 50.6 61.6C46.6 58.2 44.4 54.4 44.6 50.2C43.9 49.2 43.4 48.4 42.8 47.8C43.6 51.4 43.2 54.2 41.4 56.2C39.6 57.6 37.6 55.4 37.3 51.2C37.3 55 36.6 57.6 34.9 58.6C33.2 59.2 32.2 56.2 32 52.4C31.8 56.2 30.8 59.2 29.1 58.6C27.4 57.6 26.7 55 26.7 51.2C26.4 55.4 24.4 57.6 22.6 56.2C20.8 54.2 20.4 51.4 21.2 47.8C20.6 48.4 20.1 49.2 19.4 50.2C19.6 54.4 17.4 58.2 13.4 61.6C12.5 62.4 11.3 62.3 10.7 61.2C8.2 56.6 9.4 52 13.6 48.6C15.2 47 16.6 45.4 17.2 43.2C16.6 40.8 16.4 38 16.8 35.4C14.2 35.6 11.6 36.2 8.8 36.3C5.1 36.4 3.4 32.9 5.6 29.6C12 20.6 20.6 13 27.4 4.9C28.8 3.2 30.1 2 32 2Z';

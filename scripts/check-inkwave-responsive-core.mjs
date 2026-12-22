@@ -152,7 +152,12 @@ export async function checkCoreMenus({ page, entry, config, engineName, evidence
     await geometry(page, '.s3-catalogue select, .s3-catalogue button', 'catalogue-controls');
     await tap(page, '.s3-catalogue button');
     if (board) {
-      if (await page.locator('.s3-gear').evaluate(el=>el.open)) await tap(page, '[data-id="eq-kit"]');
+      if (await page.locator('.s3-gear').evaluate(el=>el.open)) {
+        // On touch the panel is a sheet over the whole screen, so it closes with its own header.
+        const covered = await page.locator('[data-id="eq-kit"]').first().evaluate(el=>{const r=el.getBoundingClientRect();return !el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));});
+        await tap(page, covered ? '.s3-gear > summary' : '[data-id="eq-kit"]');
+        assert(!await page.locator('.s3-gear').evaluate(el=>el.open), 'the kit panel closes again');
+      }
       await openPowers();
     }
     for (const id of ['lastDitchEffort', 'comeback', 'openingGambit']) {
@@ -174,7 +179,9 @@ export async function checkCoreMenus({ page, entry, config, engineName, evidence
     await tap(page, '.s3-gear summary');
     assert.equal(await page.locator('.s3-gear').evaluate(el => el.open), false, 'gear panel closes before returning to weapon selection');
     if (board) {
-      const picked = page.locator('[data-id^="cosmetic-head-"]:not(.is-equipped)').first();
+      // Hold the card itself: "the first one not worn" is another card once this one is equipped.
+      const pickedId = await page.locator('[data-id^="cosmetic-head-"]:not(.is-equipped)').first().getAttribute('data-id');
+      const picked = page.locator(`[data-id="${pickedId}"]`);
       const old = await page.evaluate(() => JSON.stringify(menuState().profile.style ?? null));
       await picked.tap();
       assert.equal(await page.evaluate(() => JSON.stringify(menuState().profile.style ?? null)), old, 'cosmetic preview does not save');

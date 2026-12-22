@@ -7,9 +7,11 @@
 // scoring, special charge, timers, input or network state; touch hit areas keep the
 // layout-editor geometry (only colours and the gauge artwork change on the SP button).
 
-// Squid icon silhouette of the S3 roster (64 box): pointed mantle, side fins at ~48%
-// height, straight body and a wavy tentacle edge.
-export const S3_SQUID_BADGE = 'M32 2 C34 2 36 3.4 37.8 5.4 L59.6 28 C61.6 30.2 60.6 31.9 58 32.1 L53 32.6 L53 54.5 C53 60 47.4 61 45.4 57 C43.4 61.6 38.2 62 36.6 57.6 C35 62.2 29 62.2 27.4 57.6 C25.8 62 20.6 61.6 18.6 57 C16.6 61 11 60 11 54.5 L11 32.6 L6 32.1 C3.4 31.9 2.4 30.2 4.4 28 L26.2 5.4 C28 3.4 30 2 32 2 Z';
+import { SQUID_BADGE } from './squid-art.mjs';
+
+// Squid icon silhouette of the roster (64 box): pointed mantle, side fins at ~48% height, straight body
+// and a wavy tentacle edge, as in the S3 roster; the outline itself is INKWAVE's (squid-art.mjs).
+export const S3_SQUID_BADGE = SQUID_BADGE;
 // The badge silhouette ships once as hud/s3-squid-badge.svg (loaded on demand, outside the startup precache)
 // instead of a data URI inside the precached HUD stylesheet.
 export const S3_BADGE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="${S3_SQUID_BADGE}"/></svg>\n`;

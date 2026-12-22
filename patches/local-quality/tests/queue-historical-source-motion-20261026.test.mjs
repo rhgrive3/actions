@@ -9,6 +9,7 @@ import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs'
 import {adaptQueueVisualWorld20261031} from '../queue-visual-world-20261031-adapter.mjs';
 import {adaptReviewedHotpaths20261107} from '../reviewed-hotpaths-20261107-adapter.mjs';
 import {adaptNonWasmWaste} from '../nonwasm-waste-adapter.mjs';
+import {adaptShowcaseStance} from '../showcase-stance-adapter.mjs';
 import {adaptHistoricalSourceMotion20261026,restoreHistoricalSourceMotion20261026} from '../queue-historical-source-motion-20261026-adapter.mjs';
 import {adaptWorldNative20261029} from '../queue-world-native-20261029-adapter.mjs';
 import {adaptWalkPresentation} from '../walk-presentation-adapter.mjs';
@@ -172,15 +173,17 @@ test('pinned source-controller reconstructs the walk owner and historical queue 
  assert.equal(historicalBlob,'111747a0ab4141af1cb3c58258e6ca24b88716f2','the separately reviewed historical controller remains exact');
  // The later visual-world owner (submerged-eye visibility) is a separate final
  // epoch: it must be the only difference before the reviewed render owner.
- const composedCurrent=adaptBuildSource(REL,rawCurrent),beforeVisualWorld=adaptBuildSource(REL,rawCurrent,{queueVisualWorld20261031:false,reviewedHotpaths20261107:false,nonWasmWaste:false});
+ const composedCurrent=adaptBuildSource(REL,rawCurrent),beforeVisualWorld=adaptBuildSource(REL,rawCurrent,{queueVisualWorld20261031:false,reviewedHotpaths20261107:false,nonWasmWaste:false,showcaseStance:false});
  assert.notEqual(beforeVisualWorld,composedCurrent,'the later visual-world owner is exercised');
- assert.equal(adaptNonWasmWaste(REL,adaptReviewedHotpaths20261107(REL,adaptQueueVisualWorld20261031(REL,beforeVisualWorld),replaceOnce),replaceOnce),composedCurrent,'only the reviewed visual-world, hotpath and non-wasm owners follow the render owner');
+ const beforeStance=adaptNonWasmWaste(REL,adaptReviewedHotpaths20261107(REL,adaptQueueVisualWorld20261031(REL,beforeVisualWorld),replaceOnce),replaceOnce);
+ assert.notEqual(beforeStance,composedCurrent,'the menu-stance owner is exercised');
+ assert.equal(adaptShowcaseStance(REL,beforeStance,replaceOnce),composedCurrent,'only the reviewed visual-world, hotpath, non-wasm and menu-stance owners follow the render owner');
  // Only the textual epoch replay uses the authenticated preceding raw owner;
  // the real source-loaded pose case below still exercises the current owner.
  assert.equal(replaceOnce(pinnedRaw,
   'if(!this.active||this.character.sqScale<=0.001)return false;',
   'if(!this.active||!this.squidRig||this.character.sqScale<=0.001)return false;','replay reviewed optional rig guard'),rawCurrent);
- const precedingOptions={queueVisualWorld20261031:false,reviewedHotpaths20261107:false,nonWasmWaste:false,dualiesStanceSpread:false};
+ const precedingOptions={queueVisualWorld20261031:false,reviewedHotpaths20261107:false,nonWasmWaste:false,dualiesStanceSpread:false,showcaseStance:false};
  const beforeDualies=adaptBuildSource(REL,rawCurrent,precedingOptions);
  assert.notEqual(beforeDualies,beforeVisualWorld,'the independently reviewed Dualies pass is exercised');
  assert.equal(adaptDualiesStanceSpread(REL,beforeDualies,replaceOnce),beforeVisualWorld,'the Dualies pass replays the exact emitted owner');

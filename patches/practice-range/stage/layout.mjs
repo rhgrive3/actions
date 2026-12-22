@@ -16,7 +16,7 @@ import {
 export const MURAL = { lane: 4, gallery: 5, hub: 6, special: 7, bomb: 8, roller: 9, dualies: 10, squid: 11 };
 
 const C = {
-  frame: FRAME_COLOR, wall: '#e8e4dc', wallWarm: '#efe7da', trim: '#3b4456', steel: '#8f9aa6', lab: '#f2efe8', labBase: '#3b4456',
+  frame: FRAME_COLOR, wall: '#d3d7d8', wallWarm: '#dcd9d2', trim: '#2f3643', steel: '#8f9aa6', lab: '#f2efe8', labBase: '#3b4456',
   deck: '#ebe8e1', planter: '#b9ad9a', post: '#2f3646', plinth: '#3b4456', board: '#283042', backstop: '#e4e0d8',
 };
 const floor = (zone, o = {}) => {
@@ -107,7 +107,7 @@ const single = [
   B(LAB.x[0] - 0.2, LAB.x[1] - 6, LAB.h, LAB.h + 0.35, LAB.z[0] - 0.2, LAB.z[1] + 0.2, { color: C.trim, pattern: PATTERN.metal, paint: false, roof: true, tag: 'lab-cornice' }),
   B(LAB.x[0] + 0.6, LAB.x[1] - 6.6, 1.3, 3.1, LAB.z[1], LAB.z[1] + 0.06, { color: '#22304a', pattern: PATTERN.glasstile, paint: false, tag: 'lab-glazing' }),
   B(SPAWN_DECK.x[0], SPAWN_DECK.x[1], 0, SPAWN_DECK.h, SPAWN_DECK.z[0], SPAWN_DECK.z[1], { color: C.deck, pattern: PATTERN.spawn, tag: 'spawn-deck', noPaint: [[1, 0, 0], [-1, 0, 0]] }),
-  R([SPAWN_RAMP.x, 0, SPAWN_RAMP.zLow], [SPAWN_RAMP.x, SPAWN_DECK.h, SPAWN_RAMP.zHigh], SPAWN_RAMP.w, { color: '#cfd5da', pattern: PATTERN.hazard, tag: 'spawn-ramp' }),
+  R([SPAWN_RAMP.x, 0, SPAWN_RAMP.zLow], [SPAWN_RAMP.x, SPAWN_DECK.h, SPAWN_RAMP.zHigh], SPAWN_RAMP.w, { color: '#8b929c', pattern: PATTERN.hazard, tag: 'spawn-ramp' }),
 
   // ================= B: target gallery — backstop, the 1.2 m plinth plates under each target (not inkable, 2 cm)
   B(X.gallery[0], X.gallery[1], 0, GALLERY_BACKSTOP.h, GALLERY_BACKSTOP.z[0], GALLERY_BACKSTOP.z[1], { color: C.backstop, pattern: SURF.panel, roof: true, tag: 'gallery-backstop' }),
@@ -121,20 +121,20 @@ const single = [
 
   // ================= F: swim course — planted island (south nose 10 cm lower), ramps + plateau, chicane kerbs
   B(SWIM.island.x[0], SWIM.island.x[1], 0, SWIM.island.h, SWIM.island.z[0], SWIM.island.z[1], { color: C.planter, pattern: PATTERN.planter, paint: false, tag: 'swim-island' }),
-  R([-33, 0, SWIM.rampGentle.zLow], [-33, SWIM.rampGentle.h, SWIM.rampGentle.zHigh], 6, { color: '#cfe0e3', pattern: SURF.court, tag: 'swim-ramp-gentle' }),
-  B(-36, -30, 0, SWIM.plateau.h, SWIM.plateau.z[0], SWIM.plateau.z[1], { color: '#cfe0e3', pattern: SURF.court, tag: 'swim-plateau' }),
-  R([-33, 0, SWIM.rampSteep.zLow], [-33, SWIM.rampSteep.h, SWIM.rampSteep.zHigh], 6, { color: '#cfe0e3', pattern: SURF.court, tag: 'swim-ramp-steep' }),
+  R([-33, 0, SWIM.rampGentle.zLow], [-33, SWIM.rampGentle.h, SWIM.rampGentle.zHigh], 6, { color: '#5f8590', pattern: SURF.court, tag: 'swim-ramp-gentle' }),
+  B(-36, -30, 0, SWIM.plateau.h, SWIM.plateau.z[0], SWIM.plateau.z[1], { color: '#5f8590', pattern: SURF.court, tag: 'swim-plateau' }),
+  R([-33, 0, SWIM.rampSteep.zLow], [-33, SWIM.rampSteep.h, SWIM.rampSteep.zHigh], 6, { color: '#5f8590', pattern: SURF.court, tag: 'swim-ramp-steep' }),
   // chicane: a kerb from the island's north end toward the straight leaves a 1.8 m gap, a second kerb closes the
   // outside so the line must snake (narrow turn); the south end is the wide turn around the island's nose
   ...SWIM.kerbs.map((k) => B(k.x[0], k.x[1], 0, 0.5, k.z[0], k.z[1], { color: C.planter, pattern: PATTERN.planter, paint: false, tag: 'swim-kerb' })),
 
   // ================= G: wall lab — climb block (inkable faces, standable top) + 1 m / 2 m step blocks
-  B(CLIMB_BLOCK.x[0], CLIMB_BLOCK.x[1], 0, CLIMB_BLOCK.h, CLIMB_BLOCK.z[0], CLIMB_BLOCK.z[1], { color: '#e9d2c2', pattern: SURF.panel, tag: 'climb-block' }),
-  ...STEP_BLOCKS.map((s) => B(s.x[0], s.x[1], 0, s.h, s.z[0], s.z[1], { color: '#e9d2c2', pattern: SURF.panel, tag: 'step-block' })),
+  B(CLIMB_BLOCK.x[0], CLIMB_BLOCK.x[1], 0, CLIMB_BLOCK.h, CLIMB_BLOCK.z[0], CLIMB_BLOCK.z[1], { color: '#e2a06a', pattern: SURF.panel, tag: 'climb-block' }),
+  ...STEP_BLOCKS.map((s) => B(s.x[0], s.x[1], 0, s.h, s.z[0], s.z[1], { color: '#e2a06a', pattern: SURF.panel, tag: 'step-block' })),
 
   // ================= H: bomb pit — 30° bank wedge on the lane side, a bounce block
-  R([(BOMB_SLOPE.x[0] + BOMB_SLOPE.x[1]) / 2, 0, BOMB_SLOPE.zLow], [(BOMB_SLOPE.x[0] + BOMB_SLOPE.x[1]) / 2, BOMB_SLOPE.h, BOMB_SLOPE.zLow + BOMB_SLOPE.h / Math.tan(Math.PI / 6)], BOMB_SLOPE.x[1] - BOMB_SLOPE.x[0], { color: '#e3d6a8', pattern: SURF.court, tag: 'bomb-slope' }),
-  B(BOMB_BLOCK.x[0], BOMB_BLOCK.x[1], 0, BOMB_BLOCK.h, BOMB_BLOCK.z[0], BOMB_BLOCK.z[1], { color: '#e3d6a8', pattern: SURF.panel, tag: 'bomb-block' }),
+  R([(BOMB_SLOPE.x[0] + BOMB_SLOPE.x[1]) / 2, 0, BOMB_SLOPE.zLow], [(BOMB_SLOPE.x[0] + BOMB_SLOPE.x[1]) / 2, BOMB_SLOPE.h, BOMB_SLOPE.zLow + BOMB_SLOPE.h / Math.tan(Math.PI / 6)], BOMB_SLOPE.x[1] - BOMB_SLOPE.x[0], { color: '#c9b56a', pattern: SURF.court, tag: 'bomb-slope' }),
+  B(BOMB_BLOCK.x[0], BOMB_BLOCK.x[1], 0, BOMB_BLOCK.h, BOMB_BLOCK.z[0], BOMB_BLOCK.z[1], { color: '#c9b56a', pattern: SURF.panel, tag: 'bomb-block' }),
 ];
 
 // bounds: the facility's AABB + 1 m
