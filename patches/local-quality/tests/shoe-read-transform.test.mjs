@@ -20,7 +20,7 @@ const fixture = fs.readFileSync(new URL('./fixtures/shoe-add-before-read-transfo
 function outfit(legacy) {
   let code = source;
   if (legacy) {
-    const start = code.indexOf('function addShoes(B, lv) {'), end = code.indexOf('\n// ---', start);
+    const start = code.indexOf('function addShoes(B, lv, kind = null) {'), end = code.indexOf('\n// ---', start);
     code = code.slice(0, start) + fixture + code.slice(end);
   }
   return new Function('THREE', 'CS', 'MC', 'PART', 'K', 'G', code.replace(/^import .*;$/gm, '').replaceAll('export ', '') + '\nreturn {shoeParts,addShoes};')(THREE, CS, MC, PART, K, G);

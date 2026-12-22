@@ -96,7 +96,7 @@ async function buildFixture({ apply477 = true, applyNetwork = apply477 } = {}) {
 
   const entry = new vm.SourceTextModule(`
     export { install } from './patches/splatoon3/runtime/install.mjs';
-    export { installDualiesMotion, dualiesMotionSnapshot, DUALIES_MOTION_CALIBRATION } from './patches/splatoon3/runtime/dualies-motion.mjs';
+    export { installDualiesMotion, dualiesMotionSnapshot } from './patches/splatoon3/runtime/dualies-motion.mjs';
     export { FixedClock } from './patches/splatoon3/runtime/clock.mjs';
     export { NetMatch } from './src/net/netmatch.js';
     export { Transport } from './src/net/transport.js';
