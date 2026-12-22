@@ -25,6 +25,7 @@ const CEND = { x: 1264, y: 1696, w: 557, h: 240, m: [5.8, 2.5] };      // ferry-
 // the stage region (ids 4…11) and the stages that draw their own decals into it
 const STAGE_R = { x: 0, y: 1040, w: 2048, h: 1008 };
 const stageMural = (id) => STAGES[id]?.drawMurals;
+const stageStrips = (id) => STAGES[id]?.stripPlacements || [];
 const heightForStage = (id) => id === 'halyard' ? FULL_H
   : stageMural(id) ? (STAGES[id].compactMuralAtlas ? COMPACT_H : FULL_H)
   : RH * ROWS;
@@ -91,6 +92,8 @@ export async function createMuralTexture(stageId = 'tidewater') {
     const region = { ...STAGE_R, h: Math.max(0, H - STAGE_R.y) };
     g.clearRect(region.x, region.y, region.w, region.h);
     const murals = [0, 1, 2, 3].map((k) => ({ rect: [0, 1, 1 - (k + 1) * RH / H, RH / H], place: [0, -8, 0, 0], fx: [0, 0] }));
+    // A stage may place one crop of a shared strip instead of repeating it.
+    for (const m of stageStrips(key)) murals[m.id] = { rect: rect(m), place: m.place, fx: m.fx || [0, 0] };
     let list = [];
     g.save();
     try {

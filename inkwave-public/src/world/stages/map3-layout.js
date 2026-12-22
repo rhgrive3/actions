@@ -20,6 +20,8 @@ const WALL_LOOKS = {
   parapet: () => ({ color: '#d9d1bd', pattern: PATTERN.render, bevel: .06 }),
   board: () => ({ color: '#56656e', pattern: PATTERN.metalpanel, bevel: .05 }),
   stone: () => ({ color: '#c7c2b8', pattern: PATTERN.brick, bevel: .1 }),
+  // Rounded walls are several boxes; outlining each top drew an H on them.
+  round: () => map3FloorFinish('continuous'),
   // v5 Kelpline centre: the transfer island and its ramps. Plain poured
   // concrete; the perforated deck-plate print read as speckle at range.
   island: () => ({ color: '#b3b0a8', pattern: PATTERN.concrete, ...map3FloorFinish('freight') }),
@@ -52,7 +54,7 @@ function obstacleLook(stage, obstacle, palette) {
 // Use the existing finishes as materials, not as zone colours. The boarded
 // gangway reads as one assembly (both slopes and its landing); uninterrupted
 // passenger concrete retains the same tint across the underlying boxes.
-const KELPLINE_PASSENGER_CONCRETE = '#c8b8a3';
+const KELPLINE_PASSENGER_CONCRETE = '#cdc9ba';
 const KELPLINE_GANGWAY_STEEL = '#99a2a5';
 const KELPLINE_FREIGHT_PAVEMENT = '#989fa1';
 const KELPLINE_SERVICE_PAVEMENT = '#a0a5a2';
@@ -256,6 +258,10 @@ export function createMap3Layout(stageOrId) {
       tag: w.id, paint: true, bevel: .04,
       color: stage.id === 'tidewater' ? '#dcd5bf' : '#c9d2c9',
       pattern: stage.id === 'tidewater' ? PATTERN.render : PATTERN.concrete,
+      // Harbour warehouses are brick and the passenger front is cream, so the
+      // two upper routes are told apart by their buildings.
+      ...(stage.id === 'kelpline' && /_gantry_warehouse_side$/.test(w.id) ? { color: '#c98a70', pattern: PATTERN.brick } : {}),
+      ...(stage.id === 'kelpline' && /_concourse_approach_facade$/.test(w.id) ? { color: '#e2d3ad' } : {}),
       ...wallLook(w.style, PALETTES[stage.id] || {}),
       ...(stage.id === 'kelpline' ? freightWallFinish(w.id, PATTERN) : {}),
       // Use the original wall material path under ink, not a second facade.

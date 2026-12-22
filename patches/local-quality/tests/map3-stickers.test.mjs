@@ -6,11 +6,11 @@ const api = fixture({ productionComposition: true, fullRuntime: true, extraExpor
   export { MAP_LAYOUTS } from './inkwave-public/src/world/maps.js';
   export { map3ArtColliders } from './inkwave-public/src/world/stages/map3-art.js';
   export { drawTidewaterStickers } from './inkwave-public/src/world/stages/tidewater/map3-stickers.js';
-  export { drawKelplineStickers } from './inkwave-public/src/world/stages/kelpline/map3-stickers.js';
+  export { drawKelplineStickers, kelplineStripPlacements } from './inkwave-public/src/world/stages/kelpline/map3-stickers.js';
 ` });
 
 test('MAP3 artwork is assigned only to its paired real inkable surfaces and stays within every face', async () => {
-  const { Level, Physics, Hit, MAP_LAYOUTS, map3ArtColliders, drawTidewaterStickers, drawKelplineStickers } = await api;
+  const { Level, Physics, Hit, MAP_LAYOUTS, map3ArtColliders, drawTidewaterStickers, drawKelplineStickers, kelplineStripPlacements } = await api;
   // Canvas artwork is sampled on the real browser; this verifies the atlas
   // table and authored placement against the runtime faces without a GPU.
   const ctx = new Proxy({}, {get: () => () => {}});
@@ -58,6 +58,23 @@ test('MAP3 artwork is assigned only to its paired real inkable surfaces and stay
     if (id === 'tidewater') ids.unshift(0,3);
     assert.deepEqual(Array.from(rows, x => x.id).sort((a,b) => a-b), ids);
     seenIds.set(id, level.faces.filter(f => f.mural === 12 || f.mural === 13).map(f => f.mural));
+  }
+  // The freight wordmark is one whole crop of shared atlas row 3, on wall that
+  // the departure ramp does not cover, for both faces of both terraces.
+  const layout = MAP_LAYOUTS.kelpline, level = new Level(layout, map3ArtColliders(layout)), physics = new Physics(level);
+  assert.equal(kelplineStripPlacements.length, 1);
+  const [{ id, x, y, w, h, place: [u, len, v, high] }] = kelplineStripPlacements;
+  assert.equal(id, 3); assert.ok(x >= 0 && x + w <= 1024 && y >= 768 && y + h <= 1024);
+  assert.ok(Math.abs(w / h - len / high) < .02, 'wordmark keeps its aspect');
+  const walls = level.faces.filter(f => f.mural === 3);
+  assert.equal(walls.length, 4);
+  for (const f of walls) {
+    assert.ok(u > .1 && u + len < f.su - .1 && v > .1 && v + high < f.sv - .1);
+    for (const a of [0, .25, .5, .75, 1]) for (const c of [0, .5, 1]) {
+      const p = f.origin.clone().addScaledVector(f.u, u + len * a).addScaledVector(f.v, v + high * c);
+      const hit = physics.raycast(p.addScaledVector(f.n, .65), f.n.clone().negate(), .72, new Hit());
+      assert.ok(hit.hit && hit.face === f.id, 'terrain hides the wordmark');
+    }
   }
   assert.deepEqual(Array.from(seenIds.get('tidewater')), [13]);
   assert.deepEqual(Array.from(seenIds.get('kelpline')), [12,12]);
