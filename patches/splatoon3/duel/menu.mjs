@@ -62,10 +62,10 @@ function decorateMode(menus, scr) {
   const onNav = scr.onNav;
   scr.onNav = (dir) => {
     const f = menus._focus;
-    if (f === range && dir === 'right') { menus._moveFocus(card, dir); return true; }
+    if (f === range && (dir === 'right' || dir === 'down')) { menus._moveFocus(card, dir); return true; }
     if (f === card) {
-      if (dir === 'left') { menus._moveFocus(range, dir); return true; }
-      if (dir === 'right' || dir === 'up' || dir === 'down') { menus._bump(card, dir); return true; }
+      if (dir === 'left' || dir === 'up') { menus._moveFocus(range, dir); return true; }
+      if (dir === 'right' || dir === 'down') { menus._bump(card, dir); return true; }
     }
     return onNav?.(dir);
   };

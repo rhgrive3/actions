@@ -47,7 +47,11 @@ test('MAP3 rule targets retain authored storeys and use the opposing home for ea
     assert.ok(Math.abs(stage.tower.path[stage.tower.centerIndex][0]) < 1e-8);
     assert.ok(Math.abs(stage.tower.path[stage.tower.centerIndex][2]) < 1e-8);
     const maximum = Math.max(...stage.tower.path.map(p => p[1]));
-    assert.ok(maximum <= Math.max(...rules.tower.path.map(p => p[1])) + .400001,
+    assert.equal(stage.tower.pedestalHeight, 1);
+    const route = rules.tower.path;
+    const centerFloor = (route[Math.floor((route.length - 1) / 2)][1] + route[Math.floor(route.length / 2)][1]) / 2;
+    assert.ok(Math.abs(stage.tower.path[stage.tower.centerIndex][1] - centerFloor - 1.15) < 1e-6, id);
+    assert.ok(maximum <= Math.max(...rules.tower.path.map(p => p[1])) + 1.150001,
       `${id} tower must stay on its authored route under overhead art; got y=${maximum}`);
   }
 });

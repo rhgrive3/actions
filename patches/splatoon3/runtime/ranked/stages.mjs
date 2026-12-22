@@ -89,7 +89,7 @@ function buildTowerPath(level, id, spec, local, halfSize) {
     const floor = spec.floorAt ? spec.floorAt(x, z, nominalY, clearanceRadius) : pathHeight(level, x, z, clearanceRadius);
     if (floor === null) throw new Error(`Ranked ${id} tower path ${sourceIndex} is not over live floor (${x.toFixed(2)}, ${z.toFixed(2)})`);
     // Keep the whole pedestal above the swept floor and the deck within jump reach.
-    path.push([x, floor + 1.35, z]);
+    path.push([x, floor + 1.15, z]);
     if (sourceIndex === spec.centerIndex) centerIndex = path.length - 1;
   };
   pushAt(mapped[0][0], mapped[0][1], 0, spec.heights?.[0]);
@@ -126,7 +126,7 @@ function normalizeStage(level, id, spec, mode) {
     id,
     zones,
     tower: {
-      pedestalHeight: 1.2,
+      pedestalHeight: 1.0,
       get path() { return getTowerPath().path; }, set path(value) { getTowerPath().path = value; },
       get centerIndex() { return getTowerPath().centerIndex; }, set centerIndex(value) { getTowerPath().centerIndex = value; },
       checkpoints: [[{ progress: 0.42, count: 5 }, { progress: 0.78, count: 5 }],
@@ -222,7 +222,7 @@ function normalizeMap3Stage(level, mode) {
   return {
     id, zones,
     tower: {
-      pedestalHeight: 1.2,
+      pedestalHeight: 1.0,
       get path() { return getTowerPath().path; }, set path(value) { getTowerPath().path = value; },
       get centerIndex() { return getTowerPath().centerIndex; }, set centerIndex(value) { getTowerPath().centerIndex = value; },
       checkpoints: [[{ progress: 0.42, count: 5 }, { progress: 0.78, count: 5 }],

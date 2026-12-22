@@ -18,6 +18,7 @@ function installTouchLayout(MobileInput, controls) {
   // Stored data is user-controlled and may have come from an older device/layout.
   const clean = layout => {
     const result = {};
+    if (layout?.preset === 'two' || layout?.preset === 'three') result.preset = layout.preset;
     for (const id of Object.keys(controls)) {
       const v = layout?.[id];
       if (!v || typeof v !== 'object') continue;
@@ -33,6 +34,69 @@ function installTouchLayout(MobileInput, controls) {
     return result;
   };
 
+  // A preset supplies defaults. Per-button edits always win, including
+  // on devices with a custom layout from before the first-run chooser.
+  const originalCfg = proto._cfg;
+  proto._cfg = function (id) {
+    const cfg = originalCfg.call(this, id);
+    // On compact landscape screens fit both hands in the safe width.
+    // Preserve legacy layouts, explicit positions and camera sensitivity.
+    const unit = layoutUnit(), left = this._safeBox?.l ?? 8;
+    const width = innerWidth - left - (this._safeBox?.r ?? 8);
+    const fit = this.layout.preset && innerWidth > innerHeight
+      ? Math.min(1, width / (1.72 * unit)) : 1;
+    cfg.d *= fit;
+    if (this.layout[id]) return cfg;
+    cfg.dx *= fit;
+    cfg.dy *= fit;
+    if (id !== 'fire' && id !== 'brushFire') return cfg;
+    const scale = clamp(+this.s.touchScale || 1, .5, 1.6);
+    if (this.layout.preset !== 'three') {
+      // Give an enlarged brush room next to Jump and Squid.
+      if (id === 'brushFire') cfg.dx += .30 * fit * Math.max(0, scale - 1);
+      return cfg;
+    }
+    // HUD._updMap fits the corner map inside a 14.5u square. Reserve
+    // its full width even when a particular stage has a narrow map.
+    const u = Math.min(innerWidth, innerHeight * 1.7778) / 100;
+    const mapRight = Math.max(2.2 * u, left + 4) + 14.5 * u;
+    const radius = controls.fire.d * fit * scale / 2;
+    cfg.ax = 'l'; cfg.ay = 't';
+    cfg.dx = (mapRight + 6 - left) / unit + radius * 1.14;
+    // Align the ink rings below the roster, clear of the central reticle.
+    cfg.dy = Math.max(.18, (5.5 * u + 8) / unit + cfg.d * scale / 2);
+    if (id === 'brushFire') {
+      // _hitButton extends each radius by 14% beyond the visible disc.
+      cfg.dx += (radius + cfg.d * scale / 2) * 1.14 + .015;
+    }
+    return cfg;
+  };
+  proto.offerLayout = function (menus) {
+    if (menus._modal || this.editing || Object.keys(clean(this.layout)).length) return;
+    const choose = preset => {
+      this.layout = { preset };
+      saveLayout(this.layout);
+      this._layoutAll();
+      menus._closeModal(true);
+    };
+    menus._openModal({
+      title: text('射撃ボタンの位置', 'Fire button'),
+      text: text('あとで「オプション」→「タッチ」から変更できます。', 'Change it anytime in Options → Touch.'),
+      buttons: [
+        { cls: 'iw-preset-two', label: text('2本指　右下', '2 fingers · Right'), accept: () => choose('two') },
+        { cls: 'iw-preset-three', label: text('3本指　左上', '3 fingers · Left'), accept: () => choose('three') },
+      ],
+    });
+    if (menus._modal) {
+      menus._modal.classList.add('iw-touch-preset');
+      menus._modal.setAttribute('role','dialog');
+      menus._modal.setAttribute('aria-modal','true');
+      menus._modal.setAttribute('aria-label',text('射撃ボタンの位置','Fire button'));
+    }
+  };
+  const presetLabel = mobile => mobile.layout.preset === 'three'
+    ? text('2本指に変更', 'Use 2 fingers') : text('3本指に変更', 'Use 3 fingers');
+
   proto._install = function () {
     this.layout = clean(this.layout);
     originalInstall.call(this);
@@ -43,7 +107,7 @@ function installTouchLayout(MobileInput, controls) {
     editor.innerHTML = `
       <div class="iwm-edit__bar">
         <div class="iwm-layout-heading"><b class="iwm-edit__title" id="iwm-layout-title"></b><span class="iwm-edit__hint"></span></div>
-        <div class="iwm-layout-actions"><button type="button" class="iwm-eb" data-e="reset"></button><button type="button" class="iwm-eb" data-e="cancel"></button><button type="button" class="iwm-eb is-primary" data-e="save"></button></div>
+        <div class="iwm-layout-actions"><button type="button" class="iwm-eb" data-e="preset"></button><button type="button" class="iwm-eb" data-e="reset"></button><button type="button" class="iwm-eb" data-e="cancel"></button><button type="button" class="iwm-eb is-primary" data-e="save"></button></div>
       </div>
       <div class="iwm-edit__sel">
         <div class="iwm-layout-selection"><label class="iwm-layout-select-label" for="iwm-layout-control"></label><select id="iwm-layout-control" class="iwm-layout-control"></select><button type="button" class="iwm-eb" data-e="one"></button></div>
@@ -140,6 +204,17 @@ function installTouchLayout(MobileInput, controls) {
     // Native select/range/click events can arrive after Save or Cancel closed
     // their editor. Only the active draft owns selection, reset and resize.
     if (!this.editing) return;
+    if (action === 'preset' || (action === 'reset' && this.layout.preset)) {
+      if (action === 'preset') {
+        this.layout.preset = this.layout.preset === 'three' ? 'two' : 'three';
+        delete this.layout.fire;
+        delete this.layout.brushFire;
+      } else this.layout = { preset: this.layout.preset };
+      this.root.querySelector('[data-e="preset"]').textContent = presetLabel(this);
+      this._layoutAll();
+      this._selectEdit(this._sel || 'fire');
+      return;
+    }
     originalEditAction.call(this, action);
   };
   proto.openEditor = function (onClose) {
@@ -156,6 +231,7 @@ function installTouchLayout(MobileInput, controls) {
     const accent = ui && getComputedStyle(ui).getPropertyValue('--a').trim();
     if (accent) this.root.style.setProperty('--iwm-editor-accent', accent);
     const editor = this.root.querySelector('.iwm-edit');
+    editor.querySelector('[data-e="preset"]').textContent = presetLabel(this);
     editor.querySelector('.iwm-edit__title').textContent = text('ボタン配置の編集', 'Edit button layout');
     editor.querySelector('.iwm-edit__hint').textContent = text('ドラッグで移動 · ピンチで大きさ変更', 'Drag to move · pinch to resize');
     for (const [action, words] of Object.entries({ reset: ['全体をリセット', 'Reset all'], cancel: ['キャンセル', 'Cancel'], save: ['保存', 'Save'], one: ['このボタンをリセット', 'Reset selected'] })) {

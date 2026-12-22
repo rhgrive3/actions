@@ -22,7 +22,7 @@ export function adaptNativeStages(rel,code){
  }
  if(rel==='styles/ui.css')code+='\n/* Long stage lists stay inside their column and scroll above match settings. */\n.iw-ss__list{overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scroll-padding-block:calc(var(--u)*.8);padding-left:calc(var(--u)*.9);margin-left:calc(var(--u)*-.9);}\n.iw-native-unavailable{display:flex;flex-direction:column;gap:.35em;flex-shrink:0;padding:1em;text-align:left;color:var(--text,#fff);background:rgba(20,23,35,.8);border:1px solid rgba(255,255,255,.25);border-radius:.5em;cursor:not-allowed;opacity:.7;font:inherit}.iw-native-unavailable strong{font-size:1.05em}.iw-native-unavailable small{line-height:1.5;white-space:normal}\n';
  if(rel==='src/ui/menus.js'){
-  code="import { UNAVAILABLE_NATIVE_STAGES } from '../../patches/native-stages/runtime/registry.mjs';\nimport { nativeStageArt } from '../../patches/native-stages/runtime/engine.mjs';\n"+code;
+  code="import { UNAVAILABLE_NATIVE_STAGES } from '../../patches/native-stages/runtime/registry.mjs';\nimport { nativeStageArt, stagePhotoFallback } from '../../patches/native-stages/runtime/engine.mjs';\n"+code;
   once('const stageArt = (id, time, small) => `${STAGE_DIR}', 'const stageArt = (id, time, small) => nativeStageArt(id, time, small, STAGE_DIR) || `${STAGE_DIR}');
   // Keep off-screen tickets small. High-density displays and the lobby can
   // use the same detailed panorama as the selected stage.
@@ -30,6 +30,10 @@ export function adaptNativeStages(rel,code){
           im.srcset = stageArt(m.id, t, true) + ' 1x, ' + stageArt(m.id, t) + ' 2x';
         im.src = stageArt(m.id, t, true);`);
   once('img.src = stageArt(m.id, time, true);', 'img.src = stageArt(m.id, time);');
+  for (const [image,args] of [['img','id, time'],['im','m.id, t, true'],['img','m.id, time']]) {
+    const assign = image + '.src = stageArt(' + args + ');';
+    once(assign, 'stagePhotoFallback(' + image + ', ' + args.replace(/, true$/, '') + '); ' + assign);
+  }
   once("const sc = next.closest('.iw-rows, .iw-lob__roster');", "const sc = next.closest('.iw-rows, .iw-lob__roster, .iw-ss__list');");
   once("const sc = f.closest('.iw-rows');", "const sc = f.closest('.iw-rows, .iw-ss__list');");
   once("    const listEl = h('div', { class: 'iw-ss__list' }, tickets);", `    const unavailableTickets = UNAVAILABLE_NATIVE_STAGES.map(stage => h('button', {

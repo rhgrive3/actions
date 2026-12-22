@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import {addPartitionTop} from './partition-top.mjs';
+import {addPartitionPaint} from './partition-paint.mjs';
 import {collision, buildSourceBVH} from '../../runtime/source-convert.mjs';
 import {PREBUILT_CHUNK_BYTES, FACE_I32, FACE_F64} from '../../runtime/prebuilt-format.mjs';
 import {rebuildCaterrrPaint} from '../caterrr-glb-convert.mjs';
@@ -194,6 +194,44 @@ function subsetMesh(part, vb, ib, ranges) {
   return [Float32Array.from(vertices),Uint32Array.from(indices)];
 }
 
+// Wahoo's solid centre disk shares its draw object with signs all over the
+// stage. Split just its fan into the last lightweight object, before the GLB
+// additions. Keep all existing base IDs and reuse the original UVs and paint.
+function splitCarouselFloor(old) {
+  const m=old.record.manifest, list=m.objects;
+  const source=list.find(o=>o.name==='Fld_Carousel03_M_Graffiti3DKanbanSet02__Graffiti3DKanbanSet03');
+  assert(source?.active && !source.collidable && source.ic===1812*3);
+  const vertices=old.array('vertices'), indices=old.array('indices');
+  const {vo,vc,io,ic}=source;
+  const vb=vertices.slice(vo*8,(vo+vc)*8), ib=indices.slice(io,io+ic);
+  const floor={...source,name:'Fld_Carousel03_CenterDisk',collidable:true,paintable:true};
+  const [fv,fi]=subsetMesh(floor,vb,ib,[[624,664]]);
+  const [sv,si]=subsetMesh(source,vb,ib,[[0,624],[664,ic/3]]);
+  assert.equal(floor.vc,41);
+  assert.equal(floor.vc+source.vc,vc);
+  for(let i=0;i<fv.length;i+=8){
+    assert.equal(fv[i+1],13);
+    assert(Math.hypot(fv[i],fv[i+2])<5.16);
+  }
+  vertices.set(sv,vo*8);
+  indices.set(si,io);
+  vertices.copyWithin((vo+source.vc)*8,(vo+vc)*8);
+  indices.copyWithin(io+source.ic,io+ic);
+  for(const o of list.slice(list.indexOf(source)+1)){o.vo-=floor.vc;o.io-=floor.ic;}
+  floor.vo=vertices.length/8-floor.vc;
+  floor.io=indices.length-floor.ic;
+  vertices.set(fv,floor.vo*8);
+  indices.set(fi,floor.io);
+  const id=list.push(floor)-1;
+  const read=old.array;
+  old.array=k=>k==='vertices'?vertices:k==='indices'?indices:read(k);
+  const col=collision({objects:[floor],vertices,indices});
+  assert.equal(col.flags.length,40);
+  assert(col.areas.every((area,t)=>area>2 && area<2.1 && col.normals[3*t+1]>.999));
+  col.objectIds.fill(id);
+  return col;
+}
+
 function add(id,plan) {
   const old = read(base,id,plan.base), glb = read(placed,id,plan.placed);
   if(plan.removeHiddenElevator)removeHiddenElevator(old,plan.removeHiddenElevator);
@@ -211,7 +249,7 @@ function add(id,plan) {
     if (subset && !subset.includes(o.material.replace(/^(?:\d+__)?\d+_/,''))) continue;
     assert(!o.background && !dest.objects.some(x=>x.name.startsWith(root+'_')));
     selected.add(root);
-    // PegBoard receives top-only charts after the append to preserve all existing IDs.
+    // Append PegBoard top and wall charts last to preserve existing face IDs.
     // Only explicitly reviewed lift/prop families become solid in this static
     // layout. Keep glass, grates, NP boxes, display pieces and soft cover dry.
     const part = {...o,vo:vc,io:ic};
@@ -239,8 +277,11 @@ function add(id,plan) {
     assert.equal(objects.filter(o=>o.name===key).length,1,key);
   const mesh = {objects,vertices:new Float32Array(vc*8),indices:new Uint32Array(ic)};
   objects.forEach((o,j)=>{mesh.vertices.set(vv[j],o.vo*8);mesh.indices.set(ii[j],o.io);});
+  const disk = id==='wahoo' ? splitCarouselFloor(old) : null;
   const col = collision(mesh);
   for (let i=0;i<col.objectIds.length;i++) col.objectIds[i]+=dest.objects.length;
+  const placedCollisionCount=col.flags.length;
+  if (disk) for (const key of Object.keys(disk)) col[key]=append(col[key],disk[key]);
   const g = dest.geometry;
   const paint = col.flags.some(f=>f&2) ? rebuildCaterrrPaint(col) : {
     triangleFace:new Int32Array(col.flags.length).fill(-1), mask:new Uint8Array(),
@@ -269,10 +310,10 @@ function add(id,plan) {
   dest.prebuiltFaces=data.faceI32.length/FACE_I32;
   Object.assign(g,{vertices:data.vertices.length/8,triangles:data.indices.length/3,
     collisionTriangles:data.flags.length,paintFaces:dest.prebuiltFaces,bvhNodes:data.nodes.length/8});
-  if (id==='inkblot') addPartitionTop(data,dest);
+  if (id==='inkblot') addPartitionPaint(data,dest);
   for (const key of Object.keys(old.record.arrays)) old.record.arrays[key]=writeArray(out,data[key],key);
   copyTextures(dest,src,materials);
-  old.record.extra.placedObjects = {...plan,objectCount:objects.length,triangles:ic/3,collisionTriangles:col.flags.length};
+  old.record.extra.placedObjects = {...plan,objectCount:objects.length,triangles:ic/3,collisionTriangles:placedCollisionCount};
   fs.writeFileSync(path.join(out,'stage.json'),JSON.stringify(old.record));
   console.log(id,objects.length,ic/3,col.flags.length,paint.faceI32.length/FACE_I32,dest.chartMaxPlaneError);
 }

@@ -104,7 +104,7 @@ test('native loading progress coalesces authored and serialized values and repai
 
 test('stage screen follows the selected map, skips cached steps and detaches on close', () => {
   const source = read('patches/native-stages/runtime/source-menu.mjs')
-    .replace(/^import [^;]+;/, '').replaceAll('export function', 'function');
+    .replace(/^import [^;]+;/gm, '').replaceAll('export function', 'function');
   const create = new Function('nativeStageBuild', 'document', 'globalThis', source + '\nreturn sourceLoadingStatus;');
   const stage = { id: 'inkblot', name: '海女美術大学' };
   const build = { mode: 'browser-direct', stages: [stage] };
@@ -155,4 +155,14 @@ test('stage screen follows the selected map, skips cached steps and detaches on 
   progress({ id: stage.id, phase: 'download' });
   assert.equal(part('count').textContent, '04', 'closed screen ignores later events');
   cached.close();
+});
+
+test('home, credits, title and loading draw one ZEVANT logo', async () => {
+  const { zevantLogoSVG, zevantLogoArt } = await import('../zevant-logo.mjs');
+  const icons = adaptBuildSource('src/ui/ui-icons.js', read('inkwave-public/src/ui/ui-icons.js'));
+  assert.ok(icons.includes(zevantLogoSVG));
+  assert.match(icons, /iw-logo--mark notranslate" translate="no" role="img" aria-label="ZEVANT"/);
+  const letters = (svg) => [...svg.matchAll(/ d="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(letters(zevantWordmark('zvs')), letters(zevantLogoSVG));
+  assert.ok(adaptBuildSource('patches/splatoon3/ui.css', read('patches/splatoon3/ui.css')).includes(encodeURIComponent(zevantLogoArt({ ink: '#d4fb50' }))));
 });

@@ -57,18 +57,33 @@ const stageFixture=id=>{let ground=0,queries=0;const G={level:{layout:{id},block
 // tidewater and kelpline are MAP3 layouts (layout.map3) and take the MAP3 builder,
 // so the legacy SPECS equivalence below does not apply to them; they are covered by
 // patches/local-quality/tests/map3-ranked.test.mjs.
-test('four legacy stage builders defer unused Tower work and lazily retain the exact route',()=>{
+test('legacy stage builders defer unused Tower work and retain the route with a raised deck',()=>{
  for(const id of ['halyard','cargo','scorch']){
   const a=stageFixture(id),b=stageFixture(id),c=stageFixture(id);
   const stripZoneTuning=s=>({...s,zones:s.zones.map(z=>({center:z.center}))});
   const baseline=oldStage(a.G),legacy=createRankedStage(b.G),tower=createRankedStage(c.G,'tower');
-  assert.deepEqual(stripZoneTuning(legacy),stripZoneTuning(baseline));assert.deepEqual(stripZoneTuning(tower),stripZoneTuning(baseline));assert.deepEqual(b.counts(),a.counts());assert.deepEqual(c.counts(),a.counts());
+  // Only the foot clearance changed. Keep every old sample, order and floor delta.
+  const checkPath=path=>{
+   assert.equal(path.length,baseline.tower.path.length);
+   path.forEach(([x,y,z],i)=>{
+    const [bx,by,bz]=baseline.tower.path[i];
+    assert.equal(x,bx);assert.equal(z,bz);
+    assert.ok(Math.abs(y-by-(1.15-.40))<1e-12);
+   });
+  };
+  for(const stage of [legacy,tower]){
+   assert.equal(stage.tower.pedestalHeight,1);
+   checkPath(stage.tower.path);
+   const {pedestalHeight,...rest}=stage.tower;
+   assert.deepEqual(stripZoneTuning({...stage,tower:{...rest,path:baseline.tower.path}}),stripZoneTuning(baseline));
+  }
+  assert.deepEqual(b.counts(),a.counts());assert.deepEqual(c.counts(),a.counts());
   for(const mode of ['zones','rainmaker','clams']){
    const h=stageFixture(id),lazy=createRankedStage(h.G,mode),before=h.counts();
    assert.equal(before.queries,0);assert.ok(before.ground<a.counts().ground);
    assert.deepEqual(lazy.zones,legacy.zones);
    for(const key of ['rainmaker','clams'])assert.deepEqual(lazy[key],baseline[key]);
-   const path=lazy.tower.path;assert.deepEqual(path,baseline.tower.path);const count=h.counts();assert.equal(lazy.tower.path,path);assert.deepEqual(h.counts(),count);
+   const path=lazy.tower.path;checkPath(path);const count=h.counts();assert.equal(lazy.tower.path,path);assert.deepEqual(h.counts(),count);
    lazy.tower.path=[[0,1,2]];lazy.tower.centerIndex=0;assert.deepEqual(lazy.tower.path,[[0,1,2]]);assert.equal(lazy.tower.centerIndex,0);
   }
  }

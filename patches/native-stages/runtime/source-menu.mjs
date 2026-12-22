@@ -1,5 +1,15 @@
+import {stagePoster} from './stage-posters.mjs';
 import {nativeStageBuild} from './build-config.mjs';
 const IDs=nativeStageBuild?.stages.map(s=>s.id)||[];
+export function stagePhotoFallback(image, id, time) {
+  image.onerror = () => {
+    image.onerror = null;
+    const svg = stagePoster(id, time);
+    if (!svg) return;
+    image.removeAttribute('srcset');
+    image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  };
+}
 // Scorch has full-size day/dusk images in the original stage directory.
 export function nativeStageArt(id, time, small, stageDir) {
   if (id === 'scorch' || !IDs.includes(id)) return null;

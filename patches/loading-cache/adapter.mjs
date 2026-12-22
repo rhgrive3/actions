@@ -11,6 +11,13 @@ import { parse } from './vendor/acorn.mjs';
 export const PRECACHE_BUDGET_BYTES = 24 * 1024 * 1024;
 export const REVISION_BUDGET_BYTES = 48 * 1024 * 1024;
 export const WORKER_BUDGET_BYTES = 192 * 1024;
+export function loadingBudget(diagnosticUnminified = false) {
+  // Production and diagnostic builds have independent, explicitly bounded sizes.
+  // Diagnostic builds have no minifier/tree shaking and therefore get more room.
+  return diagnosticUnminified
+    ? { mode: 'diagnostic-unminified', precache: 32 * 1024 * 1024, revision: 64 * 1024 * 1024, worker: 256 * 1024 }
+    : { mode: 'production', precache: PRECACHE_BUDGET_BYTES, revision: REVISION_BUDGET_BYTES, worker: WORKER_BUDGET_BYTES };
+}
 export const INITIAL_JS_BUDGET_BYTES = 6 * 1024 * 1024;
 export const RANGE_PRELOAD_BUDGET_BYTES = 384 * 1024;
 export const STARTUP_ENTRY_BUDGET_BYTES = 24 * 1024;
@@ -201,11 +208,7 @@ export function prepareLoading(build, preloads, options = {}) {
   const compactRuntime = typeof options === 'function' ? options : options.compactRuntime ?? (source => source);
   if (typeof compactRuntime !== 'function') throw new TypeError('loading-cache: invalid startup runtime compactor');
   const diagnosticUnminified = typeof options === 'function' ? false : !!options.diagnosticUnminified;
-  // Production and diagnostic builds have independent, explicitly bounded sizes.
-  // Diagnostic builds have no minifier/tree shaking and therefore get more room.
-  const budget = diagnosticUnminified
-    ? { mode: 'diagnostic-unminified', precache: 32 * 1024 * 1024, revision: 64 * 1024 * 1024, worker: 256 * 1024 }
-    : { mode: 'production', precache: PRECACHE_BUDGET_BYTES, revision: REVISION_BUDGET_BYTES, worker: WORKER_BUDGET_BYTES };
+  const budget = loadingBudget(diagnosticUnminified);
   let html=fs.readFileSync(path.join(build,'index.html'),'utf8');
   if(/<base\s/i.test(html)||html.includes('inkwave-startup-shell'))throw new Error('loading-cache requires one unversioned staging tree');
   if(preloads.length!==new Set(preloads).size)throw new Error('loading-cache: duplicate preload inputs');
