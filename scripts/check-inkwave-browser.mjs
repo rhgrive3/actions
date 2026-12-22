@@ -215,7 +215,10 @@ try {
   await page.locator('.iw-loadout:not(.is-leaving) [data-id="w-'+kitMenu.original+'"]').click();
   result.gearSelects = await page.locator('.s3-gear > fieldset:not(.s3-catalogue) select').count();
   if (result.gearSelects !== 12) throw new Error('Gear slots did not render');
-  await page.locator('.s3-gear summary').click();
+  if (await page.locator('[data-id="cosmetic-abilities"]').count()) {
+    await page.locator('[data-id="eq-head"]').click();
+    await page.locator('[data-id="cosmetic-abilities"]').click();
+  } else await page.locator('.s3-gear summary').click();
   await page.locator('.s3-gear > fieldset:not(.s3-catalogue) select').first().focus(); await page.keyboard.press('Home'); await page.keyboard.press('ArrowDown');
   await page.locator('.s3-gear > fieldset:not(.s3-catalogue) select').first().selectOption('runSpeed');
   result.savedGear = await page.evaluate(() => JSON.parse(localStorage.getItem('inkwave.splatoon3.gear.v1')));

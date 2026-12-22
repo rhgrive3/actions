@@ -1,8 +1,9 @@
-// Weapon screen layout (desktop): a paged board of weapon packs on the left, the squidkid under a name
+// Shared weapon screen layout: a paged board of weapon packs on the left, the squidkid under a name
 // tape on the right, equipment cards along the bottom. Presentation only: the packs, their focus ids,
 // equipping, the class filter, the gear drawer and the locker chip stay with their native owners.
-// Everything it adds is hidden by CSS outside the desktop layout.
-import { isJa } from '../../src/i18n.js';
+// Cosmetic equipment reuses the board without replacing the weapon selection state.
+import { gearArt } from './loadout-gear-art.mjs';
+import { t as tr, isJa } from '../../src/i18n.js';
 import { splatSVG } from '../../src/ui/ui-util.js';
 import { weaponIcon } from '../../src/ui/ui-icons.js';
 
@@ -50,11 +51,11 @@ function equippedMarks(card, choice) {
   return kit;
 }
 
-export function installWeaponBoard(menus, scr, weapons, { requestThumb }) {
+export function installWeaponBoard(menus, scr, weapons, { requestThumb, refreshHero }) {
   const root = scr.el, grid = root.querySelector('.iw-wgrid'), body = root.querySelector('.iw-loadout__body');
-  if (!grid || !body || document.documentElement.classList.contains('iw-touch')) return null;
+  if (!grid || !body) return null;
   const cards = [...grid.querySelectorAll('.iw-wcard')].filter((c) => c._wid);
-  const isTouch = () => !!menus.el?.classList.contains('is-touch');
+  const isTouch = () => document.documentElement.classList.contains('iw-touch') || !!menus.el?.classList.contains('is-touch');
   let page = 0, pages = 1, equipped = null, lastCard = null;
 
   // ---- pages of packs
@@ -128,7 +129,7 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb }) {
     menus._bind(b, { id: 'eq-' + id, accept });
     return Object.assign(b, { pic, foot });
   };
-  const main = card('main', L('Weapon', 'ブキ'), () => { const c = cards.find((x) => x._wid === equipped); if (c && !c.hidden) menus._setFocus(c); });
+  const main = card('main', L('Weapon', 'ブキ'), () => { if (cosmetic) { leaveCosmetic(); return; } const c = cards.find((x) => x._wid === equipped); if (c && !c.hidden) menus._setFocus(c); });
   const showEquipped = (force = false) => {
     const c = cards.find((x) => x.classList.contains('is-equipped'));
     if (!c || (c._wid === equipped && !force)) return;
@@ -148,7 +149,7 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb }) {
   const closeGear = () => {
     if (openPiece < 0) return;
     openPiece = -1; gear.open = false;
-    for (const b of pieceCards) b.classList.remove('is-open');
+    for (const b of [...pieceCards, abilities]) b.classList.remove('is-open');
   };
   const openGear = (piece, button) => {
     if (openPiece === piece) { closeGear(); return; }
@@ -165,22 +166,123 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb }) {
     menus._sfx?.('ui_click');
     fields[piece]?.querySelector('select')?.focus({ preventScroll: true });
   };
-  const pieceCards = gear ? PIECES.filter((p) => fields[p.piece]).map((p) => {
-    const b = card(p.id, p.name, () => openGear(p.piece, b));
-    b.pic.innerHTML = p.art;
+  const slots = menus._lockerSlots();
+  const cosmeticKey = (p) => p.piece === 1 ? 'hat' : 'outfit';
+  const cosmeticName = (p, i) => tr(slots[cosmeticKey(p)].names[i] || String(i + 1));
+  let cosmetic = null, selected = 0, cosmeticTiles = [], restoreFocus = null, styleChanged = false;
+  const originalHidden = new Map();
+  let hiddenWeapons = [];
+  const gearGrid = el('div', 'iw-wgrid s3-wgrid iw-cosmetic-grid');
+  const heading = el('span', 'iw-cosmetic-heading');
+  const previewArt = el('span', 'iw-cosmetic-preview-art'), previewState = el('small');
+  const preview = el('div', 'iw-cosmetic-preview', previewArt, previewState);
+  preview.setAttribute('aria-live', 'polite');
+  const equipGear = el('button', 'iw-wside__btn', L('Equip', 'そうび'));
+  const abilities = el('button', 'iw-wside__btn', L('Abilities', 'ギアパワー'));
+  const cosmeticOnly = [gearGrid, heading, preview, equipGear, abilities];
+  cosmeticOnly.forEach(n => { n.dataset.cosmeticOnly = ''; n.hidden = true; });
+  const weaponOnly = [grid, ...body.querySelectorAll(':scope > :is(.s3-wfilter, .iw-seclabel, .iw-wd)'), prev, next, dots];
+  const setCategory = (p) => {
+    const start = !cosmetic;
+    closeGear(); if (gear) gear.open = false;
+    if (start) {
+      restoreFocus = lastCard;
+      hiddenWeapons = [...new Set([...weaponOnly, ...body.querySelectorAll(':scope > .s3-wfilter')])];
+      for (const n of hiddenWeapons) originalHidden.set(n, n.hidden);
+    }
+    cosmetic = p;
+    root.classList.add('is-gear-board');
+    for (const n of hiddenWeapons) { n.dataset.weaponOnly = ''; n.hidden = true; }
+    for (const n of cosmeticOnly) n.hidden = false;
+    abilities.hidden = !fields[p.piece];
+    pieceCards.forEach(b => b.classList.toggle('is-cosmetic-active', b.dataset.id === 'eq-' + p.id));
+    heading.textContent = p.name;
+    const key = cosmeticKey(p);
+    selected = menus._style()[key];
+    cosmeticTiles = Array.from({ length: slots[key].count }, (_, i) => {
+      const icon = el('span', 'iw-wcard__icon');
+      icon.innerHTML = gearArt(p.id, i);
+      const n = el('button', 'iw-wcard', icon, el('span', 'iw-cosmetic-label', cosmeticName(p, i)), el('span', 'iw-wcard__eq', '✓'));
+      n._cosmeticIndex = i;
+      n.setAttribute('aria-label', cosmeticName(p, i));
+      menus._bind(n, { id: 'cosmetic-' + p.id + '-' + i, accept: () => previewGear(i) });
+      return n;
+    });
+    gearGrid.replaceChildren(...cosmeticTiles);
+    previewGear(selected);
+    menus._setFocus(cosmeticTiles[selected]);
+    menus._sfx?.('ui_click');
+  };
+  const previewGear = (index) => {
+    if (!cosmetic || !cosmeticTiles[index]) return;
+    selected = index;
+    const on = menus._style()[cosmeticKey(cosmetic)];
+    for (const [i, n] of cosmeticTiles.entries()) {
+      n.classList.toggle('is-equipped', i === on);
+      n.querySelector('.iw-wcard__eq').style.visibility = i === on ? '' : 'hidden';
+      n.setAttribute('aria-pressed', String(i === selected));
+    }
+    cosmeticTiles[index].prepend(splat);
+    tapeName.textContent = cosmeticName(cosmetic, index);
+    tape.style.setProperty('--len', String(Math.max(9, [...tapeName.textContent].reduce((n, c) => n + (c.charCodeAt(0) < 256 ? .6 : 1), 0))));
+    tapeIcon.innerHTML = cosmetic.art;
+    previewArt.innerHTML = gearArt(cosmetic.id, index);
+    const status = index === on ? L('Equipped', 'そうび中') : L('Preview', 'プレビュー');
+    previewState.textContent = cosmetic.piece === 1 ? status : status + L(' · Clothes + shoes set', '・フクとクツはセット');
+    equipGear.disabled = index === on;
+  };
+  const leaveCosmetic = () => {
+    if (!cosmetic) return false;
+    closeGear(); if (gear) gear.open = false;
+    cosmetic = null;
+    root.classList.remove('is-gear-board');
+    for (const n of hiddenWeapons) n.hidden = originalHidden.get(n);
+    originalHidden.clear(); hiddenWeapons = [];
+    for (const n of cosmeticOnly) n.hidden = true;
+    gearGrid.replaceChildren(); cosmeticTiles = [];
+    pieceCards.forEach(b => b.classList.remove('is-cosmetic-active'));
+    const back = restoreFocus?.isConnected && !restoreFocus.hidden ? restoreFocus : listed()[0];
+    if (back) menus._setFocus(back);
+    if (styleChanged) {
+      styleChanged = false;
+      const hero = root.querySelector('.iw-loadout__hero');
+      if (hero) {
+        delete hero.dataset.weapon;
+        for (const canvas of hero.querySelectorAll('canvas')) { canvas.remove(); canvas.width = canvas.height = 0; }
+      }
+      refreshHero?.(back?._wid || equipped);
+    }
+    return true;
+  };
+  menus._bind(equipGear, { id: 'cosmetic-equip', accept: () => {
+    if (!cosmetic || equipGear.disabled) return;
+    const style = menus._style(), key = cosmeticKey(cosmetic);
+    if (style[key] === selected) return;
+    menus._saveStyle({ ...style, [key]: selected });
+    styleChanged = true;
+    pieceCards.forEach(b => b._label());
+    previewGear(selected); menus._setFocus(cosmeticTiles[selected]); menus._sfx?.('ui_confirm');
+  } });
+  menus._bind(abilities, { id: 'cosmetic-abilities', accept: () => { if (cosmetic) openGear(cosmetic.piece, abilities); } });
+  const pieceCards = PIECES.filter(p => p.piece ? slots[cosmeticKey(p)]?.count : fields[0]).map((p) => {
+    const b = card(p.id, p.name, () => {
+      if (p.piece) setCategory(p); else { leaveCosmetic(); openGear(p.piece, b); }
+    });
     b._label = () => {
-      const s = fields[p.piece].querySelector('select'), text = p.piece ? s?.selectedOptions?.[0]?.textContent || '' : L('Sub / special', 'サブ・SP');
-      b.foot.textContent = text;
-      b.setAttribute('aria-label', p.name + (text ? L(': ', '：') + text : ''));
+      const i = p.piece ? menus._style()[cosmeticKey(p)] : 0;
+      const text = p.piece ? cosmeticName(p, i) : L('Sub / special', 'サブ・SP');
+      b.pic.innerHTML = p.piece ? gearArt(p.id, i) : p.art;
+      b.foot.replaceChildren(...(p.piece ? [el('span', 'iw-cosmetic-dock-label', text)] : [text]));
+      b.setAttribute('aria-label', p.name + L(': ', '：') + text);
     };
     b._label();
     return b;
-  }) : [];
+  });
   if (gear) {
     gear.addEventListener('change', () => { for (const b of pieceCards) b._label(); });
     // the lists keep their own arrow keys; Escape closes the drawer and hands the keys back to the menu
     gear.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || isTouch() || openPiece < 0) return;
+      if (e.key !== 'Escape' || openPiece < 0) return;
       e.preventDefault(); e.stopPropagation();
       document.activeElement?.blur?.();
       closeGear();
@@ -196,25 +298,35 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb }) {
   };
   menus._bind(statsButton, { id: 'weapon-stats', accept: () => { setStats(!statsOpen); menus._sfx?.('ui_toggle'); } });
   const onKey = (e) => {
-    if (e.code !== 'KeyV' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || menus._scr !== scr || menus._modal || isTouch()) return;
+    if (cosmetic || e.code !== 'KeyV' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || menus._scr !== scr || menus._modal || isTouch()) return;
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target?.tagName || '')) return;
     setStats(!statsOpen); menus._sfx?.('ui_toggle');
   };
   window.addEventListener('keydown', onKey);
   const side = el('div', 'iw-wside', el('span', 'iw-wside__hint', menus._hint('Enter', 'A', L('Equip', 'そうび'))), statsButton);
-  root.querySelector('.iw-backbtn')?.append(el('span', 'iw-wback', L('Back', 'もどる')));
+  const backButton = root.querySelector('.iw-backbtn');
+  backButton?.append(el('span', 'iw-wback', L('Back', 'もどる')));
+  backButton?.addEventListener('click', e => {
+    if (openPiece < 0 && !cosmetic) return;
+    e.stopImmediatePropagation();
+    if (openPiece >= 0) closeGear(); else leaveCosmetic();
+  }, true);
+  weaponOnly.push(...side.children);
+  side.append(equipGear, abilities);
 
   // turning a page or sorting would replay every pack's staggered entrance
   for (const c of cards) c.classList.remove('iw-in', 'iw-in--pop');
   // and so would opening the stats panel: menu.mjs drops clicks on parts that are still fading in
   const panel = root.querySelector('.iw-wd');
   for (const n of panel ? [panel, ...panel.querySelectorAll('.iw-in')] : []) n.classList.remove('iw-in', 'iw-in--pop', 'iw-in--left', 'iw-in--right', 'iw-in--up');
-  body.append(prev, next, dots);
+  body.append(prev, next, dots, gearGrid, heading);
+  root.append(preview);
   root.append(tape, el('div', 'iw-eqrow', main, ...pieceCards), side);
 
   // ---- follow the native owners
   const onFocus = scr.onFocus;
   scr.onFocus = (f) => {
+    if (cosmetic && f?._cosmeticIndex != null) { previewGear(f._cosmeticIndex); return; }
     onFocus?.(f);
     if (!f?._wid) return;
     lastCard = f;
@@ -223,6 +335,9 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb }) {
   const onNav = scr.onNav;
   scr.onNav = (dir) => {
     const f = menus._focus;
+    if (dir === 'back' && openPiece >= 0) { closeGear(); return true; }
+    if (dir === 'back' && cosmetic) return leaveCosmetic();
+    if (cosmetic) return onNav?.(dir) || false;
     if (!isTouch() && f?._wid && ['left', 'right', 'up', 'down'].includes(dir)) {
       const list = listed(), i = list.indexOf(f), slot = i % PAGE, col = slot % COLS, row = Math.floor(slot / COLS);
       const last = Math.min(list.length, (page + 1) * PAGE) - 1;
@@ -236,7 +351,6 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb }) {
       return true;
     }
     if (!isTouch() && dir === 'up' && f?.closest?.('.iw-eqrow, .iw-loadout__look') && lastCard?.isConnected && !lastCard.hidden) { menus._moveFocus(lastCard, dir); return true; }
-    if (dir === 'back' && openPiece >= 0 && !isTouch()) { closeGear(); return true; }
     return onNav ? onNav(dir) : false;
   };
   const watch = new MutationObserver((records) => {

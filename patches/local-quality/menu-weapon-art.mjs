@@ -262,8 +262,20 @@ export function mountWeaponScreen(menus, cards, weapons, id) {
   const scr = menus._scr, stop = attachWeaponThumbs(null, cards), destroy = scr.destroy;
   installClassPictures(scr.el, weapons);
   installWeaponSort(menus, scr, weapons);
-  const unboard = installWeaponBoard(menus, scr, weapons, { requestThumb: requestWeaponThumb });
-  scr.destroy = (...args) => { stop(); unboard?.(); clearTimeout(menus._heroTimer); menus._heroCancel?.cancel?.(); return destroy?.apply(scr, args); };
+  const unboard = installWeaponBoard(menus, scr, weapons, { requestThumb: requestWeaponThumb, refreshHero: id => showLoadoutHero(menus, id) });
+  scr.destroy = (...args) => {
+    stop(); unboard?.(); clearTimeout(menus._heroTimer); menus._heroCancel?.cancel?.();
+    if (isTouch(menus)) {
+      const host = scr.el.querySelector('.iw-loadout__hero');
+      if (host) {
+        host._heroRequest = (host._heroRequest || 0) + 1;
+        // The portrait API returns an independent canvas copy. Keep the
+        // outgoing animation intact, then explicitly free its pixel buffer.
+        setTimeout(() => { for (const cv of host.querySelectorAll('canvas')) cv.width = cv.height = 0; }, 400);
+      }
+    }
+    return destroy?.apply(scr, args);
+  };
   scr._zevantEquipped = unboard?.showEquipped;
   showLoadoutHero(menus, id);
 }
@@ -286,8 +298,10 @@ export function showLoadoutHero(menus, id) {
     // the outgoing screen can still be in the document while it fades: always the current one
     const screen = menus._scr?.el?.matches?.('.iw-loadout') ? menus._scr.el : null;
     const sc = G.game && G.game.showcase;
-    // Touch layouts scroll the grid over the whole screen: no room for the figure, and no portrait work.
-    if (!screen || !sc || !sc.portrait || isTouch(menus)) return;
+    if (!screen || !sc || !sc.portrait) return;
+    const touch = isTouch(menus);
+    // Use the same full-body camera/pose on touch; cap the independent readback
+    // at the already-supported mobile home-figure size (desktop stays 1024).
     let host = screen.querySelector('.iw-loadout__hero');
     if (!host) {
       host = document.createElement('div');
@@ -298,20 +312,36 @@ export function showLoadoutHero(menus, id) {
     const model = shownModelId(id);
     if (host.dataset.weapon === model) return;
     host.dataset.weapon = model;
+    const generation = host._heroRequest = (host._heroRequest || 0) + 1;
     host.classList.toggle('is-wide', figureKind(id) === 'heroRoller');
     menus._heroCancel?.cancel?.();
     const [a] = menus._accent();
     let style = {};
     try { style = menus._style(); } catch {}
-    menus._heroCancel = sc.portrait({ style, color: a, weaponOpponentColor: G.teamColors?.[1], kind: figureKind(id), size: 1024, weapon: model }, (cv) => {
+    menus._heroCancel = sc.portrait({ style, color: a, weaponOpponentColor: G.teamColors?.[1], kind: figureKind(id), size: touch ? 640 : 1024, weapon: model }, (cv) => {
       sc._releasePortraitTargets?.(false);
-      if (!cv) return;
+      if (!cv) {
+        if (host._heroRequest === generation && host.dataset.weapon === model) delete host.dataset.weapon;
+        return;
+      }
       queueMicrotask(() => {
-        if (!host.isConnected || host.dataset.weapon !== model) return;
+        if (!host.isConnected || menus._scr?.el !== screen || host.dataset.weapon !== model || host._heroRequest !== generation) {
+          if (touch) cv.width = cv.height = 0;
+          return;
+        }
         cv.className = 'iw-loadout__herocv';
+        if (touch) {
+          // Rapid browsing cannot accumulate a stack of expired readbacks.
+          for (const stale of host.querySelectorAll('.iw-loadout__herocv.is-out')) {
+            stale.remove(); stale.width = stale.height = 0;
+          }
+        }
         const old = host.querySelector('.iw-loadout__herocv');
         host.appendChild(cv);
-        if (old) { old.classList.add('is-out'); setTimeout(() => old.remove(), 260); }
+        if (old) {
+          old.classList.add('is-out');
+          setTimeout(() => { old.remove(); if (touch) old.width = old.height = 0; }, 260);
+        }
         host.classList.add('has-hero');
       });
     });

@@ -7,56 +7,37 @@ import {BUILD_ONLY_PATCH_MODULES} from '../../../scripts/lib/inkwave-build-only-
 import {qualityIdentity} from '../adapter.mjs';
 
 const root = new URL('../../../', import.meta.url);
-const raw = file => readFileSync(new URL('inkwave-public/' + file, root),'utf8');
+const read = file => readFileSync(new URL(file, root),'utf8');
 
-test('gear catalogue is reachable from the real composed locker, not the immutable upstream or ability editor', () => {
-  const rel='src/ui/menus.js', original=raw(rel), code=adaptBuildSource(rel, original);
-  assert.doesNotMatch(original,/iw-lgear-dock/);
+test('character-only locker retains the real gear catalogue and never overwrites a choice on shuffle or preset', () => {
+  const rel='src/ui/menus.js', original=read('inkwave-public/'+rel), code=adaptBuildSource(rel,original);
   const start=code.indexOf('  _scr_locker() {'), end=code.indexOf('  // ================================================================ SCREEN: loadout',start);
   const locker=code.slice(start,end);
-  assert.match(locker,/const gearPageSize = 12/);
-  assert.match(locker,/gearSlot\(sec.key\) \? 4/);
-  assert.match(locker,/const first = isGear \? gearPage \* gearPageSize : 0/);
-  assert.match(locker,/const last = isGear \? Math.min\(sec.count, first \+ gearPageSize\) : sec.count/);
-  assert.match(locker,/silhouettes\[LOOK.HATS\[i\]\]/);
-  assert.match(locker,/class="iw-lgear-silhouette"/);
-  assert.match(locker,/gearSlot = key => key === 'hat' \|\| key === 'outfit'/);
-  assert.match(locker,/CLOTHES & SHOES \(SET\)/);
-  assert.doesNotMatch(code.slice(end),/iw-lgear-dock/);
-  // These are exact fail-closed replacements, not a second parallel menu.
-  assert.equal((locker.match(/let gearPage =/g)||[]).length,1);
-  assert.equal((locker.match(/this\._saveStyle\(style\)/g)||[]).length,1);
-  assert.doesNotMatch(locker,/gearPreviewRequested|gearPreviewTimer|'gear-preview'/);
-  assert.match(locker,/gearPreviewArt.innerHTML = fallbackArt\(t._sec, t._i\)/);
-  assert.match(locker,/icon.innerHTML = fallbackArt\(sec, style\[key\] \| 0\)/);
-  assert.match(locker,/if \(gearSlot\(tabs\[tabIdx\].id\)\) return;\n      const col = teamColor/);
-  assert.match(locker,/if \(sc.mode != null && sc.hide\) safeCall\(\(\) => sc.hide\(\)\)/);
-  assert.match(locker,/else if \(sc.mode !== 'locker' && sc.showLocker\)/);
-  assert.match(locker,/spinHint.hidden = isGear/);
-  assert.match(locker,/if \(!gearSlot\(tabs\[tabIdx\].id\) && sc && sc.setStyle\) safeCall\(\(\) => sc.setStyle\(style, cause\)\)/);
-  assert.match(locker,/if \(!same\(next, style\)\) clearGearPreview\(\);/);
-  assert.match(locker,/gearTouchArmed !== t && !isOn\(t\)/);
-  assert.match(locker,/e.pointerType === 'touch' \|\| e.pointerType === 'pen'/);
-  assert.match(locker,/pointercancel'.*gearTouchArmed = null/);
-  assert.match(locker,/src === 'mouse' && t._gearCanceled/);
-  assert.match(locker,/pointerenter', e => e.stopImmediatePropagation\(\), \{ capture: true \}/);
-  assert.match(locker,/pointermove'.*[\s\S]*?e.pointerType === 'mouse' && this._scr\?\.el === el && this._focus !== t/);
-  assert.match(locker,/clearGearPreview\(\);\n      gearPage = gearSlot/);
-  assert.match(locker,/destroy: \(\) => \{\n        clearGearPreview\(\);/);
+  assert.match(locker,/LOCKER_TABS\.filter\(t => t.id !== 'hat' && t.id !== 'outfit'\)/);
+  assert.match(locker,/const presetStyle = .*hat: style.hat, outfit: style.outfit/);
+  assert.match(locker,/const roll = .*hat: style.hat, outfit: style.outfit/);
+  assert.match(locker,/sc\.showLocker\(style/);
+  assert.match(code,/hat: \{ key: 'hat'.*names: L.HAT_NAMES/);
+  assert.match(code,/outfit: \{ key: 'outfit'.*names: L.OUTFIT_NAMES/);
+  assert.doesNotMatch(locker,/iw-lgear|gearCandidate/);
 });
 
-test('gear-only 2D view and packaged stylesheet preserve showcase code and source identity', () => {
-  const code=adaptBuildSource('src/game/showcase.js',raw('src/game/showcase.js'));
-  assert.doesNotMatch(code,/_iwLockerGearCategory/);
-  assert.equal(adaptLockerGearCatalog('src/game/showcase.js',raw('src/game/showcase.js')),raw('src/game/showcase.js'));
-  const css=adaptBuildSource('styles/ui.css',raw('styles/ui.css'));
-  assert.match(css,/Locker gear catalogue: apparel-specific presentation/);
-  assert.match(css,/\.iw-locker--gear-catalogue \.iw-lgrid/);
-  assert.match(css,/\.iw-lgear-preview-art :is\(canvas,svg\)/);
+test('gear is built into the weapon board and only explicit confirmation saves cosmetic state', () => {
+  const board=read('patches/local-quality/weapon-board.mjs');
+  assert.match(board,/p\.piece === 1 \? 'hat' : 'outfit'/);
+  assert.match(board,/iw-wgrid s3-wgrid iw-cosmetic-grid/);
+  assert.match(board,/accept: \(\) => previewGear\(i\)/);
+  assert.match(board,/id: 'cosmetic-equip'[\s\S]*?menus\._saveStyle\(\{ \.\.\.style, \[key\]: selected \}\)/);
+  assert.equal((board.match(/menus\._saveStyle\(/g)||[]).length,1);
+  assert.match(board,/id: 'cosmetic-abilities'/);
+  assert.match(board,/originalHidden/);
+  const css=adaptBuildSource('styles/ui.css',read('inkwave-public/styles/ui.css'));
+  assert.match(css,/Loadout cosmetic catalogue/);
+  assert.match(css,/\.is-gear-board \.iw-loadout__hero \{ display: none/);
+  assert.equal(adaptLockerGearCatalog('src/game/showcase.js','untouched'),'untouched');
   const identity=qualityIdentity();
   for(const basename of ['locker-gear-catalog-adapter.mjs','locker-gear-catalog-style.mjs']){
     assert(BUILD_ONLY_PATCH_MODULES.has('patches/local-quality/'+basename));
     assert.match(identity[basename],/^[a-f0-9]{64}$/);
   }
-  assert.equal(adaptLockerGearCatalog('src/game/player.js','untouched'),'untouched');
 });

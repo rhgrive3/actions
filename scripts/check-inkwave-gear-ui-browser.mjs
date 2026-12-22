@@ -110,6 +110,12 @@ try {
   const writeCount=()=>page.evaluate(()=>gearWrites.length);
   const panel=()=>page.locator('.iw-screen:not(.is-leaving) details.s3-gear');
   const summary=()=>panel().locator('summary').first();
+  const board=()=>page.locator('.iw-loadout.has-board:not(.is-leaving)');
+  const cosmetic=id=>board().locator('[data-id="'+id+'"]');
+  const migrated=async()=>await cosmetic('cosmetic-abilities').count()>0;
+  const leaveCosmetic=async()=> {
+   if (await migrated() && await board().evaluate(el=>el.classList.contains('is-gear-board'))) await action(cosmetic('eq-main'),'return to weapons');
+  };
   const tabs=()=>panel().locator('.s3-gear__tab');
   const fields=()=>panel().locator('fieldset:not(.s3-catalogue)');
   const field=piece=>fields().nth(piece);
@@ -136,7 +142,10 @@ try {
    if(await panel().evaluate(el=>el.open))return;
    const piece=Number(await panel().locator('.s3-gear__workspace').getAttribute('data-piece'));
    const card=page.locator('.iw-screen:not(.is-leaving) .iw-eqcard.is-'+['head','clothes','shoes'][piece]);
-   await action(await card.isVisible()?card:summary(),label,{large:true});
+   if(await migrated()){
+    if(!await card.evaluate(el=>el.classList.contains('is-cosmetic-active'))) await action(card,label+' catalogue',{large:true});
+    await action(cosmetic('cosmetic-abilities'),label,{large:true});
+   } else await action(await card.isVisible()?card:summary(),label,{large:true});
   };
   const boot=async()=>{await page.goto(url);await page.waitForFunction(()=>window.menuReady);await page.evaluate(()=>document.fonts.ready);};
   const enter=async()=>{
@@ -313,10 +322,15 @@ try {
    assert.deepEqual(await runtime(),{loadout:expected,points:{runSpeed:10,inkSaverMain:3,swimSpeed:6,stealthJump:10}});
    check('installed runtime reads canonical stored equipment and AP including doubled sub');
    await action(summary(),'close gear',{large:true});assert(!await panel().evaluate(el=>el.open),'summary collapses gear');
+   const movedCosmetics=await migrated();
+   await leaveCosmetic();
    const appearance=page.locator('.iw-screen:not(.is-leaving) .iw-loadout__look button');
    await action(appearance,'appearance entry',{large:true});await page.waitForFunction(()=>menus.current==='locker');
    await settle();
-   if(!abilityOnly){
+   if(movedCosmetics){
+    assert.equal(await page.locator('.iw-locker [data-id="ltab-hat"],.iw-locker [data-id="ltab-outfit"]').count(),0);
+    check('cosmetics live on the equipment board, not in the character locker');
+   }else if(!abilityOnly){
     const cosmeticIDs={};
     for(const [tab,slotName] of [['ltab-hat','hat'],['ltab-outfit','outfit']]){
      await action(page.locator('.iw-locker [data-id="'+tab+'"]'),'locker '+slotName,{large:true});
@@ -380,7 +394,7 @@ try {
    await action(candidate('swimSpeed'),'continuation second tap confirms',{large:true});
    assert.equal((await stored())[2].subs[0],'swimSpeed');
    assert.deepEqual(await page.evaluate(()=>continuationCalls),[],'changing gear cannot launch a match');
-   await action(summary(),'close continuation gear',{large:true});
+   await action(summary(),'close continuation gear',{large:true});await leaveCosmetic();
    await action(page.locator('[data-id="continue-with-gear"]'),'continue with saved gear',{large:true});
    assert.deepEqual(await page.evaluate(()=>continuationCalls),['prepare','rematch']);
    check('continuation gear save and explicit start');
