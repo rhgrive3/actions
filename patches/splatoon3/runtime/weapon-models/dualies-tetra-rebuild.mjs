@@ -25,6 +25,21 @@ function rocker(rows,xoff=0) {
   return buffer(p,ix);
 }
 
+// Collapsing a lathe pole in finalize() makes one indexed triangle per slice
+// repeat the pole vertex. Trim those zero-area faces without touching vertex
+// data, normals, draw groups, or the order of any rendered triangles.
+function trimPoleFaces(g) {
+  const ix=g.index.array;let kept=0;
+  for(let i=0;i<ix.length;i+=3)if(ix[i]!==ix[i+1]&&ix[i]!==ix[i+2]&&ix[i+1]!==ix[i+2])kept+=3;
+  if(kept===ix.length)return;
+  const out=new ix.constructor(kept);let n=0;
+  for(let i=0;i<ix.length;i+=3){
+    const a=ix[i],b=ix[i+1],c=ix[i+2];
+    if(a!==b&&a!==c&&b!==c){out[n++]=a;out[n++]=b;out[n++]=c;}
+  }
+  g.setIndex(new THREE.BufferAttribute(out,1));
+}
+
 export function buildTetra(d,{light=false}={}) {
   const C={white:'#e8e8e1',silver:'#a8a8a2',black:'#202328',rubber:'#18191c',grey:'#80817d',
     rear:light?'#e5e5df':'#202328',pad:light?'#303033':'#81847e',stripe:light?'#a61d34':'#702891'};
@@ -199,5 +214,7 @@ export function buildTetra(d,{light=false}={}) {
     const face=g=>g.rotateX(-.45).rotateY(sx*.20).translate(x,y,z);
     body.merge(foot.transform(face));ink.merge(col.transform(face));
   }
-  return rebuild(d,{body,ink,parts:{trigger:part(trig,TRIGGER_PIVOT)},muzzle:[0,.065,.147]});
+  const def=rebuild(d,{body,ink,parts:{trigger:part(trig,TRIGGER_PIVOT)},muzzle:[0,.065,.147]});
+  trimPoleFaces(def.body);trimPoleFaces(def.ink);
+  return def;
 }

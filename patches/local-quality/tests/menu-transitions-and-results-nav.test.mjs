@@ -6,6 +6,7 @@ import {
   augmentContinuationLoadout,
   restoreResultShowcase,
 } from '../result-continuation.mjs';
+import { stagePhotoFallback } from '../../native-stages/runtime/source-menu.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 
 const rawMenus = fs.readFileSync('inkwave-public/src/ui/menus.js', 'utf8');
@@ -382,6 +383,7 @@ test('_scr_setup showArt/setBg and _scr_mode setBg cancel superseded transitions
     isRankedMode: () => false,
     playModeName: (m) => String(m || 'turf').toUpperCase(),
     TIME_INFO: { day: { label: 'DAY', text: 'Day' }, dusk: { label: 'DUSK', text: 'Dusk' } },
+    stagePhotoFallback,
     stageArt: (id, time, sm) => `stages/${id}-${time}${sm ? '-sm' : ''}.webp`,
     durLabel: (s) => `${s}s`,
     t: (s) => s,
@@ -584,6 +586,7 @@ test('_scr_lobby openLoadout lazily hydrates offscreen weapon SVGs and disconnec
     mapBossOk: () => true,
     bossFallbackMap: (id) => id,
     noBotsStartBlock: () => null,
+    stagePhotoFallback,
     stageArt: () => 'stage.webp',
     durLabel: (s) => `${s}s`,
     tr: (s) => s,
@@ -720,6 +723,7 @@ test('_scr_mode and _scr_setup setBg rapid same-frame switching preserve visible
     isRankedMode: () => false,
     playModeName: (m) => String(m || 'turf').toUpperCase(),
     TIME_INFO: { day: { label: 'DAY', text: 'Day' }, dusk: { label: 'DUSK', text: 'Dusk' } },
+    stagePhotoFallback,
     stageArt: (id, time, sm) => `stages/${id}-${time}${sm ? '-sm' : ''}.webp`,
     durLabel: (s) => `${s}s`,
     t: (s) => s,
