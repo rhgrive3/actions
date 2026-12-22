@@ -36,6 +36,20 @@ export function installClassPictures(root, weapons) {
   }
 }
 
+function equippedMarks(card, choice) {
+  const kit = card.querySelector('.s3-wkit')?.cloneNode(true);
+  if (kit && choice?.id === card._wid) {
+    const { api, sub, special } = choice;
+    const update = (selector, icon, label) => {
+      const mark = kit.querySelector(selector);
+      if (mark && icon) { mark.innerHTML = icon; mark.title = label || ''; }
+    };
+    update('.s3-wkit__sub', api.SUB_ICONS?.[sub], api.SUB?.[sub]?.name);
+    update('.s3-wkit__sp', api.SPECIAL_ICONS?.[special], api.SPECIALS?.[special]?.name);
+  }
+  return kit;
+}
+
 export function installWeaponBoard(menus, scr, weapons, { requestThumb }) {
   const root = scr.el, grid = root.querySelector('.iw-wgrid'), body = root.querySelector('.iw-loadout__body');
   if (!grid || !body || document.documentElement.classList.contains('iw-touch')) return null;
@@ -119,8 +133,8 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb }) {
     const c = cards.find((x) => x.classList.contains('is-equipped'));
     if (!c || (c._wid === equipped && !force)) return;
     const id = equipped = c._wid;
-    const kit = c.querySelector('.s3-wkit');
-    main.foot.replaceChildren(...(kit ? [kit.cloneNode(true)] : []));
+    const kit = equippedMarks(c, scr._equippedKit);
+    main.foot.replaceChildren(...(kit ? [kit] : []));
     main.setAttribute('aria-label', L('Weapon: ', 'ブキ：') + (weapons[id]?.name || ''));
     requestThumb(id, (url) => {
       if (!url || equipped !== id) return;
@@ -171,7 +185,10 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb }) {
 
   // ---- stats panel switch
   const statsButton = el('button', 'iw-wside__btn', menus._hint('V', null), el('span', '', L('Stats', '性能を見る')));
-  const setStats = (on) => { statsOpen = on; root.classList.toggle('has-stats', on); statsButton.setAttribute('aria-pressed', on ? 'true' : 'false'); };
+  const setStats = (on) => {
+    if (!on && menus._focus && panel?.contains(menus._focus)) menus._setFocus(statsButton);
+    statsOpen = on; root.classList.toggle('has-stats', on); statsButton.setAttribute('aria-pressed', on ? 'true' : 'false');
+  };
   menus._bind(statsButton, { id: 'weapon-stats', accept: () => { setStats(!statsOpen); menus._sfx?.('ui_toggle'); } });
   const onKey = (e) => {
     if (e.code !== 'KeyV' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || menus._scr !== scr || menus._modal || isTouch()) return;

@@ -31,3 +31,36 @@ test('values are 0-1, variants share the base row, unknown ids stay empty', asyn
     for (const g of gauges) assert(g.value >= 0 && g.value <= 1, id + ' ' + g.key);
   }
 });
+
+const board = fs.readFileSync(new URL('../weapon-board.mjs', import.meta.url), 'utf8');
+test('装備札だけが選択中のカスタムセットに追随する', () => {
+  const marks = Function(board.slice(board.indexOf('function equippedMarks'), board.indexOf('export function installWeaponBoard')) + 'return equippedMarks')();
+  const card = { _wid: 'a', querySelector: () => ({ cloneNode: () => ({
+    sub: {}, sp: {}, querySelector(s) { return this[s.split('__')[1]]; },
+  }) }) };
+  const choice = { id: 'a', sub: 'x', special: 'y', api: { SUB_ICONS: { x: 'sub' }, SPECIAL_ICONS: { y: 'sp' } } };
+  assert.equal(marks(card, choice).sub.innerHTML, 'sub');
+  assert.equal(marks(card, choice).sp.innerHTML, 'sp');
+  assert.equal(marks(card, { ...choice, id: 'b' }).sub.innerHTML, undefined);
+});
+
+test('性能を閉じた時だけパネル内の決定先を表示中のボタンへ移す', () => {
+  const toggle = Function('menus','panel','statsButton','root', 'let statsOpen; ' +
+    board.slice(board.indexOf('const setStats ='), board.indexOf('menus._bind(statsButton')) + 'return setStats');
+  const button = {setAttribute(){}}, menus = { _focus: 1, _setFocus(f) { this._focus = f; } };
+  const set = toggle(menus, {contains: f => f === 1}, button, {classList:{toggle(){}}});
+  set(true); assert.equal(menus._focus, 1);
+  set(false); assert.equal(menus._focus, button);
+  menus._focus = 2; set(false); assert.equal(menus._focus, 2);
+});
+
+test('同名項目のない比較はブキ画面・ロビーともに差をゼロにする', () => {
+  const adapter = fs.readFileSync(new URL('../design-refresh-adapter.mjs', import.meta.url), 'utf8');
+  const expressions = [...adapter.matchAll(/g = (eqGauges\.find[^;]+);/g)];
+  assert.equal(expressions.length, 2);
+  for (const [, expr] of expressions) {
+    const compare = Function('eqGauges','gauge','v','return ' + expr);
+    assert.equal(compare([], {key:'speed'}, .45), .45);
+    assert.equal(compare([{key:'speed', value:0}], {key:'speed'}, .45), 0);
+  }
+});

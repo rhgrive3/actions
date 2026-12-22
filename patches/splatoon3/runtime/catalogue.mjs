@@ -101,6 +101,11 @@ export function installCatalogueLoadout(api) {
       if(chips[0]?.querySelector('b'))chips[0].querySelector('b').textContent=sub?.name||'';
       if(chips[1]?.querySelector('b'))chips[1].querySelector('b').textContent=sp?.name||'';
       syncCatalogueKitIcons(chips, selectors.sub.value, selectors.special.value, api);
+      const previous=screen._equippedKit;
+      if(previous?.id!==id||previous.sub!==selectors.sub.value||previous.special!==selectors.special.value){
+        screen._equippedKit={id,sub:selectors.sub.value,special:selectors.special.value,api};
+        screen._zevantEquipped?.(true);
+      }
       note.textContent=(choice?'カスタムセット':'本家標準セット（Ver.11.3.0）')+' / 必要スペシャルポイント: '+base.specialCost+'p。技の挙動には未検証部分があります。';
       help.textContent=(sub?.blurb||'サブボタンを押して構え、離すと使用。')+' '+(CATALOGUE_HELP[selectors.special.value]||sp?.blurb||'ゲージが満タンでスペシャルボタン。');
     }

@@ -1386,7 +1386,7 @@ export function adaptDesignRefresh(rel, code, replaceOnce) {
     'design refresh: gauge row');
   code = replaceOnce(code,
     "      for (const s of statEls) {\n        const v = clamp((w.stats && w.stats[s.k]) || 0);\n        const g = clamp((eqW.stats && eqW.stats[s.k]) || 0);\n        s.target",
-    "      const gauges = zevantGauges(id), eqGauges = zevantGauges(equipped);\n      for (const s of statEls) {\n        const gauge = gauges[s.k], v = gauge ? gauge.value : 0;\n        const g = eqGauges.find((x) => x.key === gauge?.key)?.value || 0;\n        s.row.hidden = !gauge; s.label.textContent = gauge ? gauge.label : '';\n        s.target",
+    "      const gauges = zevantGauges(id), eqGauges = zevantGauges(equipped);\n      for (const s of statEls) {\n        const gauge = gauges[s.k], v = gauge ? gauge.value : 0;\n        const g = eqGauges.find((x) => x.key === gauge?.key)?.value ?? v;\n        s.row.hidden = !gauge; s.label.textContent = gauge ? gauge.label : '';\n        s.target",
     'design refresh: gauge values');
   code = replaceOnce(code,
     "      const statEls = STAT_LABELS.map(([k, label], i) => {\n        const bar",
@@ -1398,7 +1398,7 @@ export function adaptDesignRefresh(rel, code, replaceOnce) {
     'design refresh: lobby gauge row');
   code = replaceOnce(code,
     "        for (const s of statEls) {\n          const v = clamp((w.stats && w.stats[s.k]) || 0), g = clamp((eqW.stats && eqW.stats[s.k]) || 0);\n",
-    "        const gauges = zevantGauges(id), eqGauges = zevantGauges(equipped);\n        for (const s of statEls) {\n          const gauge = gauges[s.k], v = gauge ? gauge.value : 0, g = eqGauges.find((x) => x.key === gauge?.key)?.value || 0;\n          s.row.hidden = !gauge; s.label.textContent = gauge ? gauge.label : '';\n",
+    "        const gauges = zevantGauges(id), eqGauges = zevantGauges(equipped);\n        for (const s of statEls) {\n          const gauge = gauges[s.k], v = gauge ? gauge.value : 0, g = eqGauges.find((x) => x.key === gauge?.key)?.value ?? v;\n          s.row.hidden = !gauge; s.label.textContent = gauge ? gauge.label : '';\n",
     'design refresh: lobby gauge values');
   return code;
 }
