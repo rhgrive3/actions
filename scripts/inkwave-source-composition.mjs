@@ -40,8 +40,11 @@ import { adaptEarlyFlush } from '../patches/local-quality/early-flush-adapter.mj
 import { adaptInkShadingLite } from '../patches/local-quality/ink-shading-lite-adapter.mjs';
 import { adaptShowcaseShaderWarm } from '../patches/local-quality/showcase-shader-warm-adapter.mjs';
 import { adaptDesignRefresh } from '../patches/local-quality/design-refresh-adapter.mjs';
+import { adaptShowcaseStance } from '../patches/local-quality/showcase-stance-adapter.mjs';
 import { adaptUiFonts } from '../patches/local-quality/ui-fonts-adapter.mjs';
+import { adaptMatchUi } from '../patches/local-quality/match-ui-adapter.mjs';
 import { adaptWeaponIcons } from '../patches/local-quality/weapon-icons-adapter.mjs';
+import { adaptSwimmerMenus } from '../patches/local-quality/squid-art.mjs';
 import { adaptTouchMenuContextStability } from '../patches/local-quality/touch-menu-context-stability-adapter.mjs';
 import { adaptTabletTouchResponsiveness } from '../patches/local-quality/tablet-touch-responsiveness-adapter.mjs';
 import { adaptBrushRapidFireUi } from '../patches/local-quality/brush-rapid-fire-ui-adapter.mjs';
@@ -321,10 +324,13 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.inkShadingLite !== false) code = adaptInkShadingLite(rel, code, replaceOnce);
   if (options.showcaseShaderWarm !== false) code = adaptShowcaseShaderWarm(rel, code, replaceOnce);
   code = adaptLockerGearCatalog(rel, code);
+  // Menu stages: authored two-footed stances instead of the in-match weapon wait.
+  if (options.showcaseStance !== false) code = adaptShowcaseStance(rel, code, replaceOnce);
   // Menu design refresh: CSS layer last in the cascade; weapon screen hooks on the final menus.js text.
   if (options.designRefresh !== false) code = adaptDesignRefresh(rel, code, replaceOnce);
+  if (options.matchUi !== false) code = adaptMatchUi(rel, code, replaceOnce);
   // UI fonts: after every CSS layer, so all font stacks are covered.
-  if (options.weaponIcons !== false) code = adaptWeaponIcons(rel, code);
+  if (options.weaponIcons !== false) code = rel === 'src/ui/menus.js' ? adaptSwimmerMenus(code) : adaptWeaponIcons(rel, code);
   if (options.uiFonts !== false) code = adaptUiFonts(rel, code, replaceOnce);
   return code;
 }
