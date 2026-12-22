@@ -352,6 +352,11 @@ export function bindGearInteraction(layout, { menus, screen, abilityPoints } = {
   });
 
   if (menus && screen) {
+    screen._openGearPiece = index => {
+      if (!active()) return;
+      if (preview !== null) cancelPreview();
+      if (within(index, 3)) selectPiece(index);
+    };
     const onFocus = screen.onFocus, onNav = screen.onNav, destroy = screen.destroy;
     screen.onFocus = el => {
       onFocus?.(el);

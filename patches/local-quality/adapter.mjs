@@ -234,6 +234,7 @@ const IDENTITY_FILES = [
   'queue-world-20261024-adapter.mjs', 'showcase-idle-pools-adapter.mjs',
   'touch-menu-context-stability-adapter.mjs',
   'tablet-touch-responsiveness-adapter.mjs', 'brush-rapid-fire-ui-adapter.mjs', 'map-open-stability-adapter.mjs',
+  'design-refresh-adapter.mjs', 'menu-weapon-art.mjs', 'weapon-gauges.mjs', 'weapon-sort.mjs', 'weapon-board.mjs', 'zevant-logo.mjs', 'ui-fonts-adapter.mjs', 'weapon-icons-adapter.mjs', 'fonts/zv-display.woff2', 'fonts/zv-text.woff2',
 ];
 
 export function replaceOnce(code, before, after, label) {

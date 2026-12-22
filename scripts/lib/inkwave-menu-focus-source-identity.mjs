@@ -14,7 +14,7 @@ export const DEDUPLICATED_CHARGER_MENU_INSTALLER_SHA256='ce1124f81097b21af94e3e2
 export const GEAR_WORKBENCH_MENU_INSTALLER_SHA256='43953d28e28159fa339924f5a77a1edd8ac02e72587efedd0f8d4f661a274709';
 export const GEAR_WORKBENCH_MENU_INPUT_SHA256=Object.freeze({
  'patch/runtime/gear-layout.mjs':'bf58b027448eec671886a5013c2e9861903f0271fa2f535d78c2a5f5f402466a',
- 'patch/runtime/gear-interaction.mjs':'1abf8f1185ec598f41084ee629dcf7daa819f3095819dd1852e0eb34a810eea3',
+ 'patch/runtime/gear-interaction.mjs':'6fe900c8535d6285c9251eb9cce37e98fddff35005b6d8e04b83fc1321a9e2fc',
  'patch/runtime/gear-ui-details.mjs':'f6f6e144b896dca51865cb8ed44598b2e8809c4b3ea58555b2e77d3df8d19563',
  'patch/runtime/gear-ability-icon.mjs':'3a60ee33b66da5d2d496eb6572cc88ffd6276466a8fb11dc827efc82a57db264',
 });

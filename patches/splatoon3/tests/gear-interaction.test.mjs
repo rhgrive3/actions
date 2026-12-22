@@ -313,3 +313,15 @@ test('only trusted portrait touch summary opening reveals the workbench after la
   callbacks.shift()();
   assert.equal(reveals.length, 1, 'destroyed screen never scrolls');
 });
+
+test('装備札から別部位やセットに移ると未確定の候補を破棄し部位の表示を同期する', () => {
+  const f = fixture(menuFixture());
+  f.card('runSpeed').click();
+  f.screen._openGearPiece(2);
+  assert.deepEqual(f.fields.map(field => field.hidden), [true, true, false]);
+  assert.equal(f.controller.getState().preview, null);
+  f.card('runSpeed').click();
+  f.screen._openGearPiece(-1);
+  assert.equal(f.controller.getState().preview, null);
+  assert.deepEqual(f.writes, []);
+});

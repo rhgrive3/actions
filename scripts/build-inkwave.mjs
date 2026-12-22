@@ -475,6 +475,7 @@ const deferredIntegrationPreloads = new Set([
   'patches/splatoon3/runtime/audio/reverb-worker.mjs',
   'patches/native-stages/runtime/native-world.mjs',
   'patches/native-stages/runtime/source-menu.mjs',
+  'patches/native-stages/runtime/stage-posters.mjs',
   'patches/native-stages/runtime/source-worker.mjs',
   // The catalogue and native ink collision solvers import this small standalone module.
   // Include it in the immutable offline graph, not as an eager startup request.
