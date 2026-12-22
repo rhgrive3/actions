@@ -320,13 +320,13 @@ export function showLoadoutHero(menus, id) {
 const isTouch = (menus) => document.documentElement.classList.contains('iw-touch') || menus.el?.classList.contains('is-touch');
 
 /**
- * Home: the player's squidkid with the equipped weapon, standing in the plaza between the menu and
- * the side cards. One cached figure render (the same one the weapon screen shows), desktop only.
+ * Home: the player's squidkid with the equipped weapon, standing in the plaza behind the two big
+ * slabs. Desktop shares the weapon screen's cached figure; phones get a smaller one, freed on leaving.
  */
 export function showHomeHero(menus, screen, id) {
   setTimeout(() => {
     const sc = G.game && G.game.showcase;
-    if (!screen.isConnected || !sc || !sc.portrait || isTouch(menus)) return;
+    if (!screen.isConnected || !sc || !sc.portrait) return;
     const host = document.createElement('div');
     host.className = 'iw-main__hero';
     host.setAttribute('aria-hidden', 'true');
@@ -335,14 +335,20 @@ export function showHomeHero(menus, screen, id) {
     let style = {};
     try { style = menus._style(); } catch {}
     const model = shownModelId(id);
-    const request = sc.portrait({ style, color: a, weaponOpponentColor: G.teamColors?.[1], kind: figureKind(id), size: 1024, weapon: model }, (cv) => {
+    const request = sc.portrait({ style, color: a, weaponOpponentColor: G.teamColors?.[1], kind: figureKind(id), size: isTouch(menus) ? 640 : 1024, weapon: model }, (cv) => {
       sc._releasePortraitTargets?.(false);   // do not carry the large targets into a match
       if (!cv || !host.isConnected) return;
       cv.className = 'iw-main__herocv';
       host.appendChild(cv);
     });
     const scr = menus._scr, destroy = scr?.el === screen ? scr.destroy : null;
-    if (scr?.el === screen) scr.destroy = (...args) => { request?.cancel?.(); return destroy?.apply(scr, args); };
+    if (scr?.el === screen) scr.destroy = (...args) => {
+      request?.cancel?.();
+      // Phones do not cache this picture, so nobody else would free it.
+      const cv = host.querySelector('canvas');
+      if (cv && ![...(sc._pcache?.values() || [])].includes(cv)) setTimeout(() => { cv.width = cv.height = 0; }, 1500);   // after the leaving animation
+      return destroy?.apply(scr, args);
+    };
   }, 0);
 }
 

@@ -2,27 +2,14 @@
 // uses the same markup classes, so the boot shell and the native loading screen read as one scene.
 // Only transform/opacity animate: boot work holds the main thread, the compositor does not.
 import { replaceOnce } from './adapter.mjs';
+import { LOGO_MASK, LOGO_VIEWBOX, zevantLogoArt } from './zevant-logo.mjs';
 
-// Angular ZEVANT wordmark, 100 units tall, sheared by the outer group.
-const WORDMARK_PATH = 'M0 0H80V18L26 82H80V100H0V82L54 18H0Z' +
-  'M94 0H164V18H114V41H154V59H114V82H164V100H94Z' +
-  'M178 0H199L221 74L243 0H264L232 100H210Z' +
-  'M310 0H332L364 100H343L321 28L299 100H278Z' +
-  'M378 0H398L436 64V0H456V100H436L398 36V100H378Z' +
-  'M470 0H546V18H518V100H498V18H470Z';
-export const WORDMARK_VIEWBOX = '0 0 568 100';
-const WORDMARK_SHEAR = 'translate(21 0) skewX(-12)';
-
-/** Inline wordmark; `id` keeps gradient ids unique between the shell and the native screen. */
+/** The shared mark with metal-lit letters; `id` keeps gradient ids unique between the shell and the native screen. */
 export function zevantWordmark(id) {
-  return `<svg viewBox="${WORDMARK_VIEWBOX}" aria-hidden="true"><defs>` +
-    `<linearGradient id="${id}-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#dfe4f0"/><stop offset="1" stop-color="#8e98b2"/></linearGradient></defs>` +
-    `<g transform="${WORDMARK_SHEAR}"><path d="${WORDMARK_PATH}" transform="translate(-3 0)" style="fill:var(--a)" opacity=".8"/>` +
-    `<path d="${WORDMARK_PATH}" transform="translate(3 0)" style="fill:var(--b)" opacity=".8"/>` +
-    `<path d="${WORDMARK_PATH}" fill="url(#${id}-g)"/></g></svg><span class="iw-zl__shine"></span>`;
+  return `<svg viewBox="${LOGO_VIEWBOX}" aria-hidden="true"><defs>` +
+    `<linearGradient id="${id}-g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="100"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#eef1f8"/><stop offset="1" stop-color="#b4bdd3"/></linearGradient></defs>` +
+    `${zevantLogoArt({ face: `url(#${id}-g)` })}</svg><span class="iw-zl__shine"></span>`;
 }
-const WORDMARK_MASK = `url("data:image/svg+xml,${encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${WORDMARK_VIEWBOX}" preserveAspectRatio="none"><path transform="${WORDMARK_SHEAR}" d="${WORDMARK_PATH}"/></svg>`)}")`;
 
 const LOADING_CSS = `
 /* ZEVANT loading screen: native .iw-loading.iw-zl and the static startup shell (.iw-load-shell.iw-zl). */
@@ -54,7 +41,7 @@ const LOADING_CSS = `
 .iw-zl__mark { position: relative; margin: 0; font-size: inherit; line-height: 0; }
 .iw-zl__mark svg { display: block; width: 100%; height: auto; overflow: visible; filter: drop-shadow(0 calc(var(--u) * .5) calc(var(--u) * 1.4) rgba(0, 0, 0, .55)); }
 .iw-zl__shine { position: absolute; inset: 0; overflow: hidden; pointer-events: none;
-  -webkit-mask: ${WORDMARK_MASK} 0 0 / 100% 100% no-repeat; mask: ${WORDMARK_MASK} 0 0 / 100% 100% no-repeat; }
+  -webkit-mask: ${LOGO_MASK} 0 0 / 100% 100% no-repeat; mask: ${LOGO_MASK} 0 0 / 100% 100% no-repeat; }
 .iw-zl__shine::before { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 28%;
   background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .95) 50%, transparent);
   transform: translateX(-110%); animation: iw-zl-shine 4.2s cubic-bezier(.5, 0, .3, 1) infinite 1.1s; will-change: transform; }

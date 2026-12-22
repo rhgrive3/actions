@@ -101,3 +101,13 @@ test('native loading progress coalesces authored and serialized values and repai
   assert.equal(scr.split(guard).length,2,'unique actual progress write guard');
   assert.throws(()=>assertProgressCoalesced(scr.replace(guard,'true'),identity),/unchanged progress must not write again/);
 });
+
+test('home, credits, title and loading draw one ZEVANT logo', async () => {
+  const { zevantLogoSVG, zevantLogoArt } = await import('../zevant-logo.mjs');
+  const icons = adaptBuildSource('src/ui/ui-icons.js', read('inkwave-public/src/ui/ui-icons.js'));
+  assert.ok(icons.includes(zevantLogoSVG));
+  assert.match(icons, /iw-logo--mark notranslate" translate="no" role="img" aria-label="ZEVANT"/);
+  const letters = (svg) => [...svg.matchAll(/ d="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(letters(zevantWordmark('zvs')), letters(zevantLogoSVG));
+  assert.ok(adaptBuildSource('patches/splatoon3/ui.css', read('patches/splatoon3/ui.css')).includes(encodeURIComponent(zevantLogoArt({ ink: '#d4fb50' }))));
+});

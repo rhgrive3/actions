@@ -44,7 +44,8 @@ export async function assertLandscapeWeaponHeader(page, viewport) {
   if (viewport.height <= 500) {
     const inside = r => r.left>=-1 && r.top>=-1 && r.right<=viewport.width+1 && r.bottom<=viewport.height+1;
     const overlaps = (a,b) => Math.min(a.right,b.right)-Math.max(a.left,b.left)>.5 && Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>.5;
-    assert(m.section && m.count && m.back && m.titleText.length && m.subtitleText.length, 'short weapon header lost content');
+    // The app-style bar has no room for the subtitle; where one is shown it must still fit.
+    assert(m.section && m.count && m.back && m.titleText.length, 'short weapon header lost content');
     assert(/^\s*\d+\s*\/\s*\d+\s*$/.test(m.count.text), 'active/total weapon count missing');
     assert(inside(m.section) && inside(m.count.rect), 'weapon section/count outside viewport');
     assert(inside(m.back.rect) && m.back.rect.width>=43 && m.back.rect.height>=43 && m.back.hit, 'back target obscured/small');
