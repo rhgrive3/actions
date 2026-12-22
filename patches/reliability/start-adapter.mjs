@@ -63,26 +63,36 @@ function startup(source, online) {
     'startup world');
   const palette = online ? '    this._setPalette(this.settings.colorblind ? COLORBLIND_PALETTE : TEAM_PALETTES[cfg.palette] || TEAM_PALETTES[0]);' : '    this._setPalette(this._pickPalette());';
   source = replaceOnce(source, palette, palette + '\n    if (!flow.current()) return;', 'startup palette reentry');
-  source = replaceOnce(source, '    m.setup();', '    flow.match = m;\n    m.setup();\n    if (!flow.current()) return;', 'intentional match ownership');
+  source = replaceOnce(source, '    m.setup();', '    this.matchWorkerStats = null;\n    flow.match = m;\n    m.setup();\n    if (!flow.current()) return;', 'intentional match ownership');
   source = replaceOnce(source, '    await this._warmCharacters(m);', '    await this._warmCharacters(m, flow);\n    if (!flow.current()) return;', 'startup character warm');
   if (!online) {
     source = replaceOnce(source, '    flow.match = m;\n    m.setup();', `    flow.match = m;
     let matchThread;
-    if (m.mode === 'turf' && !m.opts.range && !G.netm && G.level?.native &&
-        typeof Worker === 'function' && /^(1|verify)$/.test(params.get('matchWorker'))) {
-      // Do not integrate the half-built match while assets and the second
-      // realm load. No battle clock or input command exists before start().
-      m._simulationOwner = { advance: () => true };
-      try { matchThread = await import('../patches/splatoon3/runtime/match-owner.mjs'); }
-      catch (error) { delete m._simulationOwner; console.warn('[INKWAVE] match worker unavailable', error); }
-      if (!flow.current()) return;
+    // Ranked modes can still look like turf on m.mode before setup().
+    const workerMode = m.opts.mode === 'turf' && !m.opts.range && !m.attract && !G.netm && G.level?.native
+      ? (params.get('matchWorker') ?? '1') : '0';
+    if (workerMode === '1' || workerMode === 'verify') {
+      if (typeof Worker !== 'function') {
+        this.matchWorkerStats = { state: 'fallback', error: 'Worker unavailable' };
+      } else {
+        // No battle clock or input command exists before start().
+        m._simulationOwner = { advance: () => true };
+        try { matchThread = await import('../patches/splatoon3/runtime/match-owner.mjs'); }
+        catch (error) {
+          delete m._simulationOwner;
+          if (!flow.current()) return;
+          this.matchWorkerStats = { state: 'fallback', error: String(error) };
+          console.warn('[INKWAVE] match worker unavailable', error);
+        }
+        if (!flow.current()) return;
+      }
     }
     if (matchThread) matchThread.setup(m); else m.setup();`, 'offline worker setup');
     source = replaceOnce(source, '    await this._warmCharacters(m, flow);',
       `    await this._warmCharacters(m, flow);
     if (matchThread && flow.current()) {
       delete m._simulationOwner;
-      if (!m.ranked) await matchThread.prepare(this, G, m, flow, params.get('matchWorker'));
+      if (!m.ranked) await matchThread.prepare(this, G, m, flow, workerMode);
     }`, 'offline worker admission');
   }
   if (online) {
