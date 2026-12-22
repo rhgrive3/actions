@@ -1285,10 +1285,185 @@ html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-loadout .s3-wfilter__tab 
 }
 `;
 
+// Share the desktop printing/pack/figure/dock declarations instead of
+// maintaining a second visual design. Only matching PC-scoped declarations
+// are respecified for the active touch board, after the old mobile grid.
+const PC_BOARD = 'html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-loadout';
+const TOUCH_BOARD = ':is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-screen.iw-loadout.has-board';
+function touchWeaponBoardCSS() {
+  const start = DESIGN_CSS.indexOf('/* ================================================================ WEAPON SCREEN, DESKTOP LAYOUT');
+  const end = DESIGN_CSS.indexOf('@media (prefers-reduced-motion: reduce) { #ui-root .iw-loadout .iw-wsplat', start);
+  if (start < 0 || end < start) throw new Error('design refresh: desktop board CSS range not found');
+  const shared = [...DESIGN_CSS.slice(start, end).matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, selector]) => selector.includes(PC_BOARD))
+    .map(([, selector, declarations]) => selector.replaceAll(PC_BOARD, TOUCH_BOARD) + '{' + declarations + '}')
+    .join('\n');
+  if (!shared.includes('.iw-wcard.is-offpage') || !shared.includes('.iw-loadout__hero')) throw new Error('design refresh: incomplete shared board styles');
+  const t = TOUCH_BOARD;
+  return '\n/* Touch uses the same paged, printed weapon board as desktop. */\n' + shared + String.raw`
+${t} {
+  --u: min(calc((100vw - var(--sal) - var(--sar)) / 100), calc((100dvh - var(--sat) - var(--sab)) / 56.25));
+  --x: calc(50% - var(--u) * 50);
+  display: block; position: absolute; inset: var(--sat) var(--sar) var(--sab) var(--sal); width: auto; height: auto;
+  padding: 0; overflow: hidden; gap: 0; touch-action: none;
+}
+${t} > .iw-head {
+  right: auto; width: max-content; height: auto; min-height: 0; padding: 0; background: none; box-sizing: border-box;
+}
+${t} > .iw-head .iw-backbtn { min-width: 44px; width: auto; min-height: 44px; padding: 0 8px; margin: 0; justify-content: center; }
+${t} .iw-wback { font-size: max(10px, calc(var(--u) * 1.35)); }
+${t} .iw-loadout__body > .iw-seclabel { right: auto; min-height: 0; }
+${t} .iw-loadout__body > .s3-wfilter {
+  right: auto; height: 44px; min-height: 44px; padding: 0; gap: 2px; background: none;
+  justify-content: flex-start; flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: thin; scrollbar-color: #b8b6ac #302e36; touch-action: pan-x;
+  -webkit-mask-image: none; mask-image: none;
+}
+${t} .s3-wfilter::-webkit-scrollbar { height: 4px; }
+${t} .s3-wfilter::-webkit-scrollbar-thumb { background: #b8b6ac; border-radius: 999px; }
+${t} .s3-wfilter:has(> .s3-wfilter__tab[data-cat])::after {
+  content: '↔'; position: sticky; right: 0; width: 18px; flex: 0 0 18px; align-self: stretch;
+  display: grid; place-items: center; pointer-events: none; z-index: 1;
+  color: #fff; background: linear-gradient(90deg, transparent, #17151b 52%); font: 800 13px / 1 var(--z-body);
+}
+${t} .s3-wfilter__tab { flex: none; height: 44px; min-height: 44px; min-width: 44px; border-radius: max(4px, calc(var(--u) * .5)); }
+${t} .s3-wfilter__tab.has-icon[data-cat] { padding: 0 5px; }
+${t} .s3-wfilter__tab.has-icon[data-cat] span { display: none; }
+${t} .s3-wfilter__tab.has-icon[data-cat] i { width: min(32px, calc(var(--u) * 3)); height: min(32px, calc(var(--u) * 3)); }
+${t} .s3-wfilter__tab.has-icon:not(.is-sel) :is(span, small), ${t} .s3-wfilter__tab small { display: none; }
+${t} .s3-wfilter__tab.has-icon:not(.is-sel) { background: none; }
+${t} .s3-wsort { gap: 4px; }
+${t} .s3-wsort > :not(.s3-wsort__btn) { display: none; }
+${t} .s3-wsort__btn { min-height: 44px; min-width: 44px; font-size: max(11px, calc(var(--u) * .95)); padding: 0 5px; }
+${t} .iw-loadout__body > .iw-wgrid.s3-wgrid { min-height: 0; grid-auto-rows: auto; touch-action: none; scroll-padding: 0; }
+${t} .s3-wgrid .iw-wcard { min-width: 0; min-height: 44px; touch-action: manipulation; }
+${t} .s3-wgrid .iw-wcard.is-offpage { display: none; }
+${t} .s3-wgrid .iw-wcard.is-focus { transform: rotate(-2deg) scale(1.04); }
+${t} .s3-wgrid .iw-wcard:not(.is-focus).is-equipped {
+  background: linear-gradient(0deg, var(--a) calc(var(--u) * 2.9), #c9c7c1 calc(var(--u) * 2.9));
+  box-shadow: 0 0 0 max(1px, calc(var(--u) * .1)) #8d8b86, inset 0 0 0 max(1px, calc(var(--u) * .12)) rgba(255, 255, 255, .28);
+}
+${t} .s3-wgrid .iw-wcard .iw-wcard__icon { flex: none; width: auto; }
+${t} .s3-wgrid .iw-wcard .iw-wcard__icon svg { height: 100%; width: 100%; }
+${t} .s3-wgrid .iw-wcard .iw-wcard__name { min-height: 0; padding: 0; }
+${t} .iw-loadout__body .s3-wgrid .s3-wkit i { width: calc(var(--u) * 2.3); height: calc(var(--u) * 2.3); }
+${t} .iw-wcard__eq { width: max(12px, calc(var(--u) * 1.8)); height: max(12px, calc(var(--u) * 1.8)); }
+${t} .iw-wboard__flip { min-width: 44px; min-height: 44px; touch-action: manipulation; }
+${t} .iw-wboard__dots { pointer-events: none; }
+${t} .iw-wboard__dots i { pointer-events: auto; }
+${t} .iw-wtape i { opacity: 1; }
+${t} .iw-loadout__look { padding: 0; width: auto; }
+${t} .iw-loadout__look .iw-lchip { max-width: none; justify-content: initial; min-height: 0; }
+${t} .iw-lchip > :first-child { flex: 1; width: calc(var(--u) * 7); height: auto; }
+${t} .iw-lchip .iw-wchip__text small { display: grid; }
+${t} .iw-lchip .iw-wchip__text b { display: flex; color: #fff; }
+${t} .iw-wside__hint { display: none; }
+${t} .iw-wside__btn { min-height: 44px; font-size: max(11px, calc(var(--u) * 1.15)); justify-content: center; }
+${t}.has-stats .iw-loadout__body > .iw-wd { margin: 0; min-height: 0; overflow: auto; touch-action: pan-y; overscroll-behavior: contain; }
+${t}.has-stats .iw-wd [data-id="weapon-appearance"] { min-height: 44px; }
+${t} .s3-gear:not([open]) { display: none; }
+${t} .s3-gear[open], ${t} .s3-gear[open]:has(.s3-gear__workspace):not(.is-kit-only) {
+  position: fixed; z-index: 20; inset: 0 0 0 auto; width: min(760px, 100vw); max-height: none; translate: none;
+  padding: calc(var(--sat) + 8px) calc(var(--sar) + 14px) calc(var(--sab) + 14px) 14px;
+  border-radius: 16px 0 0 16px; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .5);
+  overflow: hidden auto; touch-action: pan-y; overscroll-behavior: contain;
+}
+@media (orientation: landscape) {
+  ${t} .iw-loadout__body > .s3-wfilter {
+    left: calc(var(--x) + var(--u) * 6.4); top: max(1px, calc(var(--u) * .6));
+    width: calc(var(--u) * 41);
+  }
+  ${t} .iw-loadout__body > .iw-seclabel { top: max(1px, calc(var(--u) * .6)); }
+  ${t} .iw-loadout__body:has(.s3-wsort) > .s3-wfilter { width: calc(var(--u) * 25); }
+  ${t} .iw-loadout__body > .iw-wgrid.s3-wgrid { top: max(48px, calc(var(--u) * 6)); }
+  ${t} .iw-wboard__dots { top: calc(max(48px, var(--u) * 6) + var(--u) * 31 + 3px); }
+  ${t} .iw-wboard__flip.is-prev { left: max(0px, calc(var(--x) + var(--u) * 6.4 - 46px)); }
+  ${t} .iw-wboard__flip.is-next { left: calc(var(--x) + var(--u) * 47.4 + 4px); }
+  ${t} > .iw-head { left: max(2px, calc(var(--x) + var(--u) * 1.4)); bottom: calc(var(--u) * 9.6); top: auto; }
+  ${t} .iw-wtape { height: max(30px, calc(var(--u) * 4)); }
+  ${t} .iw-wside { width: max(62px, calc(var(--u) * 12.6)); }
+  ${t} .iw-loadout__look > .iw-btn { min-height: 44px; }
+}
+/* A portrait phone still uses a full 4-by-3 pack page, now below a central
+   full-body figure; the dock stays across the bottom, not a separate form. */
+@media (orientation: portrait), (max-width: 649px) {
+  ${t} {
+    --u: clamp(6px, 1.9vw, 11px);
+    --hero-block: clamp(92px, 23dvh, 240px);
+    --board-top: calc(42px + var(--hero-block));
+    --pack-h: clamp(44px, calc((100dvh - var(--sat) - var(--sab) - var(--board-top) - 160px) / 3), 113px);
+    --dock-h: clamp(66px, 11dvh, 106px);
+    --dock-step: calc((100% - 12px) / 6);
+    --hero-size: min(51vw, calc(var(--hero-block) - 12px));
+  }
+  ${t} > .iw-head { inset: 0 auto auto 4px; }
+  ${t} > .iw-head .iw-backbtn { width: 44px; min-width: 44px; margin: 0; padding: 0; }
+  ${t} .iw-wback { display: none; }
+  ${t} .iw-wside { top: 0; right: 4px; left: auto; bottom: auto; width: 80px; }
+  ${t} .iw-wside__btn { font-size: 12px; }
+  ${t} .iw-wtape { left: 54px; right: 90px; top: 7px; width: auto; height: 30px; }
+  ${t} .iw-wtape b { font-size: min(18px, max(10px, calc((100vw - 158px) / var(--len, 9)))); }
+  ${t} .iw-wtape i { display: none; }
+  ${t} .iw-loadout__hero, ${t} .iw-loadout__hero.is-wide {
+    left: calc(50% - var(--hero-size) / 2); top: 45px; bottom: auto; right: auto; width: var(--hero-size);
+  }
+  ${t}.has-stats .iw-loadout__hero { translate: none; }
+  ${t} .iw-loadout__body::before { left: 4px; right: 4px; top: var(--board-top); width: auto; height: calc(62px + var(--pack-h) * 3 + var(--u) * 1.4); }
+  ${t} .iw-loadout__body::after { display: none; }
+  ${t} .iw-loadout__body > .s3-wfilter {
+    left: 10px; right: 10px; top: calc(var(--board-top) + 2px); width: auto;
+  }
+  ${t} .iw-loadout__body > .iw-seclabel { left: auto; right: 10px; top: calc(var(--board-top) + 2px); width: 78px; }
+  ${t} .iw-loadout__body:has(.s3-wsort) > .s3-wfilter { right: 92px; }
+  ${t} .iw-loadout__body > .iw-wgrid.s3-wgrid {
+    left: 46px; right: 46px; top: calc(var(--board-top) + 48px); width: auto; height: auto;
+    grid-template: repeat(3, var(--pack-h)) / repeat(4, minmax(0, 1fr)); gap: calc(var(--u) * .65) calc(var(--u) * .6);
+  }
+  ${t} .s3-wgrid .iw-wcard { min-width: 0; background: linear-gradient(0deg, var(--a) 29%, #c9c7c1 29%); }
+  ${t} .s3-wgrid .iw-wcard:not(.is-focus).is-equipped { background: linear-gradient(0deg, var(--a) 29%, #c9c7c1 29%); }
+  ${t} .s3-wgrid .iw-wcard::before { top: 5%; height: 61%; }
+  ${t} .s3-wgrid .iw-wcard .iw-wcard__icon { top: 1%; height: 69%; }
+  ${t} .iw-loadout__body .s3-wgrid .s3-wkit { bottom: 3%; gap: 3px; }
+  ${t} .iw-loadout__body .s3-wgrid .s3-wkit i { width: min(24px, calc(var(--pack-h) * .225)); height: min(24px, calc(var(--pack-h) * .225)); }
+  ${t} .iw-wboard__flip { top: calc(var(--board-top) + 48px + var(--pack-h) * 1.5 - 22px); }
+  ${t} .iw-wboard__flip.is-prev { left: 0; }
+  ${t} .iw-wboard__flip.is-next { left: auto; right: 0; }
+  ${t} .iw-wboard__dots {
+    left: 46px; right: 46px; top: calc(var(--board-top) + 51px + var(--pack-h) * 3 + var(--u) * 1.3); width: auto; gap: 5px;
+  }
+  ${t} :is(.iw-eqcard, .iw-lchip), ${t} .iw-eqcard.is-main {
+    width: calc(var(--dock-step) - 4px); height: var(--dock-h); bottom: 8px; padding-top: 21px; rotate: none;
+  }
+  ${t} :is(.iw-eqcard__name, .iw-lchip .iw-wchip__text small), ${t} .iw-eqcard.is-main .iw-eqcard__name { height: 20px; font-size: 12px; }
+  ${t} :is(.iw-eqcard__foot, .iw-lchip .iw-wchip__text b), ${t} .iw-eqcard.is-main .iw-eqcard__foot { height: 23px; font-size: 10px; padding: 0 2px; }
+  ${t} .iw-eqcard.is-main .s3-wkit { gap: 3px; }
+  ${t} .iw-eqcard.is-main .s3-wkit i { width: 16px; height: 16px; }
+  ${t} .iw-eqcard.is-main { left: 6px; }
+  ${t} .iw-eqcard.is-head { left: calc(6px + var(--dock-step)); }
+  ${t} .iw-eqcard.is-clothes { left: calc(6px + var(--dock-step) * 2); }
+  ${t} .iw-eqcard.is-shoes { left: calc(6px + var(--dock-step) * 3); }
+  ${t} .iw-eqcard.is-kit { left: calc(6px + var(--dock-step) * 4); }
+  ${t} .iw-lchip { left: calc(6px + var(--dock-step) * 5); }
+  ${t} .iw-lchip > :first-child { width: 74%; }
+  ${t} .iw-eqcard__pic img { max-height: min(58px, calc(var(--dock-h) - 44px)); }
+  ${t} .iw-loadout__look > .iw-btn { left: auto; right: 6px; top: calc(42px + var(--hero-block) - 48px); bottom: auto; width: 96px; min-height: 44px; }
+  ${t}.has-stats .iw-loadout__body > .iw-wd {
+    z-index: 5; inset: 46px 8px calc(var(--dock-h) + 16px); width: auto; height: auto; max-height: none;
+    padding: 12px; rotate: none;
+  }
+}
+/* The native hidden state is authoritative when switching board owners. */
+${t} .iw-loadout__body > .iw-wgrid[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  ${t} .iw-loadout__hero { transition: none; }
+}
+`;
+}
+const TOUCH_BOARD_CSS = touchWeaponBoardCSS();
+
 export function adaptDesignRefresh(rel, code, replaceOnce) {
   if (rel === 'patches/splatoon3/ui.css') {
     if (code.includes(MARKER)) throw new Error('ZEVANT design refresh: CSS applied twice');
-    return code + '\n' + MARKER + '\n' + DESIGN_CSS + LOGO_CSS;
+    return code + '\n' + MARKER + '\n' + DESIGN_CSS + LOGO_CSS + TOUCH_BOARD_CSS;
   }
   if (rel === 'src/ui/ui-icons.js') {
     return replaceOnce(code,

@@ -70,7 +70,11 @@ try{
    const press=async(page,selector)=>{mark(engine+' touch='+touch+' press '+selector);await settle(page);const e=page.locator(selector).first();await e.scrollIntoViewIfNeeded();await (touch?e.tap():e.click());};
    await press(pages[0],'[data-id="keep-going"]');await pump();assert.equal(await pages[0].evaluate(()=>ended),0);
    await press(pages[1],'[data-id="change-gear-continue"]');await pump();await pages[1].waitForFunction(()=>menus.current==='loadout');
-   const gear=pages[1].locator('.s3-gear > fieldset:not(.s3-catalogue) select').first();await pages[1].locator('.s3-gear summary').click();await gear.selectOption('swimSpeed');
+   const gear=pages[1].locator('.s3-gear > fieldset:not(.s3-catalogue) select').first();const hasBoard=await pages[1].locator('[data-id="cosmetic-abilities"]').count()>0;
+   if(hasBoard){await press(pages[1],'[data-id="eq-head"]');await press(pages[1],'[data-id="cosmetic-abilities"]');}
+   else await pages[1].locator('.s3-gear summary').click();
+   await gear.selectOption('swimSpeed');
+   if(hasBoard){await press(pages[1],'.s3-gear summary');await press(pages[1],'[data-id="eq-main"]');}
    await press(pages[1],'[data-id="w-roller"]');assert.equal(await pages[1].evaluate(()=>account.weapon),'roller');
    await press(pages[1],'.iw-loadout .iw-backbtn');await pages[1].waitForFunction(()=>menus.current==='results');await pump();assert.equal(await pages[0].evaluate(()=>ended),0);
    assert(await pages[1].evaluate(()=>JSON.stringify(menus._results)===resultBefore),'old result identity/data');

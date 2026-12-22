@@ -10,6 +10,7 @@
 //    holding the weapon under focus, through the existing showcase portrait queue.
 import * as THREE from 'three';
 import { G } from '../../src/core/ctx.js';
+import { hasLocalReferenceHeadInstaller } from '../../src/game/octoling-local-model.js';
 import { getWeaponDef } from '../../src/game/character-weapons.js';
 import { installWeaponSort } from './weapon-sort.mjs';
 import { installClassPictures, installWeaponBoard } from './weapon-board.mjs';
@@ -262,8 +263,20 @@ export function mountWeaponScreen(menus, cards, weapons, id) {
   const scr = menus._scr, stop = attachWeaponThumbs(null, cards), destroy = scr.destroy;
   installClassPictures(scr.el, weapons);
   installWeaponSort(menus, scr, weapons);
-  const unboard = installWeaponBoard(menus, scr, weapons, { requestThumb: requestWeaponThumb });
-  scr.destroy = (...args) => { stop(); unboard?.(); clearTimeout(menus._heroTimer); menus._heroCancel?.cancel?.(); return destroy?.apply(scr, args); };
+  const unboard = installWeaponBoard(menus, scr, weapons, { requestThumb: requestWeaponThumb, refreshHero: id => showLoadoutHero(menus, id) });
+  scr.destroy = (...args) => {
+    stop(); unboard?.(); clearTimeout(menus._heroTimer); menus._heroCancel?.cancel?.();
+    if (isTouch(menus)) {
+      const host = scr.el.querySelector('.iw-loadout__hero');
+      if (host) {
+        host._heroRequest = (host._heroRequest || 0) + 1;
+        // The portrait API returns an independent canvas copy. Keep the
+        // outgoing animation intact, then explicitly free its pixel buffer.
+        setTimeout(() => { for (const cv of host.querySelectorAll('canvas')) cv.width = cv.height = 0; }, 400);
+      }
+    }
+    return destroy?.apply(scr, args);
+  };
   scr._zevantEquipped = unboard?.showEquipped;
   showLoadoutHero(menus, id);
 }
@@ -279,42 +292,74 @@ export function refreshWeaponArt(menus, id) {
   showLoadoutHero(menus, id);
 }
 
-/** The squidkid holding the weapon under focus, on the right side of the weapon screen. */
+// Startup bounds its wait for this optional module. A loadout request can finish
+// that same setup on demand, but it must never substitute the stock portrait.
+let loadoutPack;
+function ensureLoadoutPack(species) {
+  if (hasLocalReferenceHeadInstaller(species)) return Promise.resolve(true);
+  loadoutPack ??= import('../../local-hair/game-models.mjs').then(pack => {
+    if (!hasLocalReferenceHeadInstaller(species)) pack.installGameModelPack();
+  }).catch(() => {});
+  return loadoutPack.then(() => hasLocalReferenceHeadInstaller(species));
+}
+
+/** Only the player's mounted reference model may appear on the weapon sheet. */
 export function showLoadoutHero(menus, id) {
+  const screen = menus._scr?.el?.matches?.('.iw-loadout') ? menus._scr.el : null;
+  if (!screen || screen.classList.contains('is-gear-board')) return;
+  const sc = G.game?.showcase;
+  if (!sc?.portrait) return;
+  const touch = isTouch(menus);
+  let host = screen.querySelector('.iw-loadout__hero');
+  if (!host) {
+    host = document.createElement('div');
+    host.className = 'iw-loadout__hero';
+    host.setAttribute('aria-hidden', 'true');
+    screen.insertBefore(host, screen.querySelector('.iw-loadout__body'));
+  }
+  let style;
+  try { style = menus._style(); } catch {}
+  const [color] = menus._accent();
+  const model = shownModelId(id), kind = figureKind(id);
+  const key = style ? JSON.stringify([model, kind, color, touch, Object.entries(style).sort()]) : null;
+  if (key && host._heroKey === key && host.dataset.weapon === model) return;
+  const generation = host._heroRequest = (host._heroRequest || 0) + 1;
+  host._heroKey = key;
+  if (model) host.dataset.weapon = model;
+  host.classList.remove('has-hero');
+  host.classList.toggle('is-wide', kind === 'heroRoller');
+  for (const stale of host.querySelectorAll('canvas')) {
+    stale.remove(); stale.width = stale.height = 0;
+  }
   clearTimeout(menus._heroTimer);
-  menus._heroTimer = setTimeout(() => {
-    // the outgoing screen can still be in the document while it fades: always the current one
-    const screen = menus._scr?.el?.matches?.('.iw-loadout') ? menus._scr.el : null;
-    const sc = G.game && G.game.showcase;
-    // Touch layouts scroll the grid over the whole screen: no room for the figure, and no portrait work.
-    if (!screen || !sc || !sc.portrait || isTouch(menus)) return;
-    let host = screen.querySelector('.iw-loadout__hero');
-    if (!host) {
-      host = document.createElement('div');
-      host.className = 'iw-loadout__hero';
-      host.setAttribute('aria-hidden', 'true');
-      screen.insertBefore(host, screen.querySelector('.iw-loadout__body'));
+  menus._heroCancel?.cancel?.();
+  if (!model || (style?.species !== 'inkling' && style?.species !== 'octoling')) return;
+  const isCurrent = () => host.isConnected && menus._scr?.el === screen && G.game?.showcase === sc
+    && host._heroRequest === generation && !screen.classList.contains('is-gear-board');
+  menus._heroTimer = setTimeout(async () => {
+    const supported = await ensureLoadoutPack(style.species);
+    if (!isCurrent() || !supported) {
+      if (host._heroRequest === generation) delete host.dataset.weapon;
+      return;
     }
-    const model = shownModelId(id);
-    if (host.dataset.weapon === model) return;
-    host.dataset.weapon = model;
-    host.classList.toggle('is-wide', figureKind(id) === 'heroRoller');
-    menus._heroCancel?.cancel?.();
-    const [a] = menus._accent();
-    let style = {};
-    try { style = menus._style(); } catch {}
-    menus._heroCancel = sc.portrait({ style, color: a, weaponOpponentColor: G.teamColors?.[1], kind: figureKind(id), size: 1024, weapon: model }, (cv) => {
+    const receive = cv => {
       sc._releasePortraitTargets?.(false);
-      if (!cv) return;
+      if (!cv) {
+        if (host._heroRequest === generation) delete host.dataset.weapon;
+        return;
+      }
       queueMicrotask(() => {
-        if (!host.isConnected || host.dataset.weapon !== model) return;
+        if (!isCurrent()) { cv.width = cv.height = 0; return; }
         cv.className = 'iw-loadout__herocv';
-        const old = host.querySelector('.iw-loadout__herocv');
         host.appendChild(cv);
-        if (old) { old.classList.add('is-out'); setTimeout(() => old.remove(), 260); }
         host.classList.add('has-hero');
       });
-    });
+    };
+    receive.profilePortraitCurrent = isCurrent;
+    menus._heroCancel = sc.portrait({
+      style, color, weaponOpponentColor: G.teamColors?.[1], kind, size: touch ? 640 : 1024,
+      weapon: model, referenceHead: true,
+    }, receive);
   }, menus._heroTimer === undefined ? 0 : 200);
 }
 

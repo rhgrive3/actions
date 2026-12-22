@@ -243,6 +243,29 @@ async function candidateChecks(page,screen,v,initial){
   const requests=await page.evaluate(()=>fixtureRequests);assert.equal(requests.length,6,'duplicate room handlers');assert(requests.every(r=>r.state==='rejected'),'unsettled mock error');out.repeatNavigation='passed';
  }
  if(screen==='loadout'){
+  const board=page.locator(ACTIVE+'.has-board');
+  if(await board.count()){
+   const packs=()=>board.locator('.iw-wgrid:not(.iw-cosmetic-grid) .iw-wcard:visible');
+   assert.equal(await packs().count(),12,'full three-row weapon page');
+   assert.equal(await board.locator('.iw-wgrid:not(.iw-cosmetic-grid)').evaluate(el=>getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).length),4);
+   const id=await packs().first().evaluate(el=>el._wid);
+   await tap(page,ACTIVE+' .iw-wboard__flip.is-next');
+   assert.notEqual(await packs().first().evaluate(el=>el._wid),id,'page control changes weapons');
+   const pack=packs().last();
+   await reachable(pack,page,v,'last pack on the next page');
+   const selected=await pack.evaluate(el=>el._wid);
+   await pack.tap();await settle(page);
+   assert.equal(await page.evaluate(()=>menuState().loadout.weapon),selected);
+   const filters=board.locator('.s3-wfilter__tab');
+   assert(await filters.count()>=10,'class rail preserves all categories');
+   const lastFilter=filters.last();await reachable(lastFilter,page,v,'last class');
+   await lastFilter.tap();await settle(page);
+   assert.equal(await lastFilter.getAttribute('aria-selected'),'true');
+   assert(await packs().count()>0,'last class is selectable');
+   out.board={columns:4,pageSize:12,selected};
+   if([844,1133].includes(v.width))out.drawer=await drawerAcceptance(page,v,true);
+   return out;
+  }
   out.header=await assertLandscapeWeaponHeader(page,v);
   const grid=initial.grid;assert(grid,'production catalogue decorator missing');const columns=grid.columns.split(/\s+/).map(parseFloat);assert(columns.every(n=>n>=135),'136px grid defeated by later sheet');assert(initial.visibleNames.length>=columns.length,'less than one complete initially useful name row');out.initialRows=initial.visibleNames.length/columns.length;out.names=[];
   out.names=await observeLongNames(page,v,true);

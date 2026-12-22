@@ -1623,7 +1623,7 @@ export class Showcase {
       if (this.lob !== L) { set.dispose(); return; }
       this._lobDecks(L);
       this._lobColors();
-      const warm = new this.CharacterClass({ color: L.colors[0].clone(), weapon: 'shooter', style: this._profileStyle(), name: 'warm', isLocal: false });
+      const warm = new this.CharacterClass({ color: L.colors[0].clone(), weapon: 'shooter', style: G.menus?._style?.() ?? this._profileStyle(), name: 'warm', isLocal: false });
       warm.root.position.copy(set.hubSpot.pos);
       L.kids.add(warm.root);
       warm.update(1 / 30, this._anim());
@@ -3022,7 +3022,7 @@ export class Showcase {
       if (!this.stageL) this.stageL = this._buildLoadoutStage();
       const stageWas = this.stageL.group.visible;
       this.stageL.group.visible = true;
-      const c = (this._warmChar = new this.CharacterClass({ color: this.color.clone(), weapon: 'shooter', style: this._profileStyle(), name: 'warm', isLocal: false }));
+      const c = (this._warmChar = new this.CharacterClass({ color: this.color.clone(), weapon: 'shooter', style: G.menus?._style?.() ?? this._profileStyle(), name: 'warm', isLocal: false }));
       this.scene.add(c.root);
       this._aimLights(this._tgt.set(0, 0.8, 0), 1, 'loadout');
       this.scene.environment = G.env?.envMap || null;

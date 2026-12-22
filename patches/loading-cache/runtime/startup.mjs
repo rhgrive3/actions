@@ -215,7 +215,7 @@ const inlineMark = performance.getEntriesByName('inkwave:shell-script')[0];
 if (inlineMark) marks['shell-script'] = inlineMark.startTime;
 requestAnimationFrame(() => mark('shell-frame-proxy'));
 // Optional pack code lives beside this build revision, not in the offline core.
-// The module has no asset I/O or registration side effects until explicitly installed.
+// The module has no asset I/O or registration side effects until explicitly invoked.
 const modelSetup = import('../../../local-hair/game-models.mjs').catch(() => null);
 let modelSetupTimer;
 const optionalModels = Promise.race([
@@ -232,9 +232,24 @@ await new Promise(resolve => {
 });
 try {
   mark('optional-model-wait-start');
-  try { (await optionalModels)?.installGameModelPack(); }
-  catch (error) { console.warn('[inkwave] using native character models', error); }
+  let models;
+  try {
+    models = await optionalModels;
+    models?.installGameModelPack();
+  } catch (error) {
+    models = null;
+    console.warn('[inkwave] using native character models', error);
+  }
   mark('optional-model-wait-end');
+  if (typeof models?.preloadProfileModelPack === 'function') {
+    mark('startup-model-data-start');
+    // Bootstrap proceeds immediately. A character mount joins the same in-flight
+    // data load, so neither a slow response nor a failed decoder blocks the title.
+    Promise.resolve().then(() => models.preloadProfileModelPack()).then(
+      ready => mark(ready ? 'startup-model-data-ready' : 'startup-model-data-unavailable'),
+      () => mark('startup-model-data-unavailable'),
+    );
+  }
   mark('bootstrap-import-start');
   await import('../../splatoon3/bootstrap.mjs');
   mark('bootstrap-import-end'); // Module evaluation is not engine/battle readiness.

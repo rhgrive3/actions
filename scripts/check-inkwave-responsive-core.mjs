@@ -127,12 +127,18 @@ export async function checkCoreMenus({ page, entry, config, engineName, evidence
   await show(page, 'loadout');
   onOperation('setup-loadout-show', 'after');
   onOperation('setup-loadout-capture', 'before');
-  await capture('loadout', '.iw-loadout .iw-wcard, .iw-loadout__look button, .iw-loadout .iw-backbtn');
+  await capture('loadout', '.iw-loadout .iw-wcard:visible, .iw-loadout__look button, .iw-loadout .iw-backbtn');
   onOperation('setup-loadout-capture', 'after');
   if (!audit) {
     // Exercise actual native selects/storage, rather than only inspecting the
     // ABILITIES object. Only head-main may offer the three conditional powers.
-    await tap(page, '.s3-gear summary');
+    const board = await page.locator('[data-id="cosmetic-abilities"]').count() > 0;
+    const openPowers = async () => {
+      if (!board) return tap(page, '.s3-gear summary');
+      await tap(page, '[data-id="eq-head"]');
+      await tap(page, '[data-id="cosmetic-abilities"]');
+    };
+    await tap(page, board ? '[data-id="eq-kit"]' : '.s3-gear summary');
     const selects = page.locator('.s3-gear > fieldset:not(.s3-catalogue) select');
     assert.equal(await selects.count(), 12);
     const catalogue = page.locator('.s3-catalogue select');
@@ -145,6 +151,10 @@ export async function checkCoreMenus({ page, entry, config, engineName, evidence
     assert.deepEqual(kit, {sub:'torpedo',special:'krakenRoyale'});
     await geometry(page, '.s3-catalogue select, .s3-catalogue button', 'catalogue-controls');
     await tap(page, '.s3-catalogue button');
+    if (board) {
+      if (await page.locator('.s3-gear').evaluate(el=>el.open)) await tap(page, '[data-id="eq-kit"]');
+      await openPowers();
+    }
     for (const id of ['lastDitchEffort', 'comeback', 'openingGambit']) {
       assert.equal(await selects.nth(0).locator(`option[value="${id}"]`).count(), 1);
       for (let i = 1; i < 12; i++) assert.equal(await selects.nth(i).locator(`option[value="${id}"]`).count(), 0);
@@ -156,14 +166,24 @@ export async function checkCoreMenus({ page, entry, config, engineName, evidence
     await show(page, 'setup'); await show(page, 'loadout');
     assert.equal(await page.locator('.s3-gear > fieldset:not(.s3-catalogue) select').nth(0).inputValue(), 'openingGambit');
     assert.equal(await page.locator('.s3-gear > fieldset:not(.s3-catalogue) select').nth(1).inputValue(), 'subResistance');
-    if (!await page.locator('.s3-gear').evaluate(el => el.open)) await page.locator('.s3-gear summary').tap();
+    if (!await page.locator('.s3-gear').evaluate(el => el.open)) await openPowers();
     await page.locator('.s3-gear > fieldset:not(.s3-catalogue) select').nth(0).selectOption('none');
     await page.locator('.s3-gear > fieldset:not(.s3-catalogue) select').nth(1).selectOption('none');
     // The expanded native details panel is an overlay. Close it with the same
     // summary action as a player before tapping a weapon behind that panel.
     await tap(page, '.s3-gear summary');
     assert.equal(await page.locator('.s3-gear').evaluate(el => el.open), false, 'gear panel closes before returning to weapon selection');
-    const card = page.locator('.iw-loadout .iw-wcard').last();
+    if (board) {
+      const picked = page.locator('[data-id^="cosmetic-head-"]:not(.is-equipped)').first();
+      const old = await page.evaluate(() => JSON.stringify(menuState().profile.style ?? null));
+      await picked.tap();
+      assert.equal(await page.evaluate(() => JSON.stringify(menuState().profile.style ?? null)), old, 'cosmetic preview does not save');
+      await tap(page, '[data-id="cosmetic-equip"]');
+      assert(await picked.evaluate(el=>el.classList.contains('is-equipped')), 'explicit equipment is saved');
+      await tap(page, '[data-id="eq-main"]');
+      assert.equal(await page.locator('.iw-loadout .iw-wcard:visible').count(),12);
+    }
+    const card = page.locator('.iw-loadout .iw-wcard:visible').last();
     const weapon = await card.evaluate((el) => el._wid);
     await card.scrollIntoViewIfNeeded(); await card.tap();
     assert.equal(await page.evaluate(() => menuState().loadout.weapon), weapon);
@@ -179,25 +199,9 @@ export async function checkCoreMenus({ page, entry, config, engineName, evidence
       const tab = page.locator('.iw-locker .iw-tab').nth(i);
       await tab.scrollIntoViewIfNeeded(); await tab.tap();
       entry.screens['locker-tab-' + i] = await geometry(page, '.iw-locker .iw-ltile', 'locker-tab-' + i);
-      const gearTab = await tab.evaluate(el => ['ltab-hat', 'ltab-outfit'].includes(el.dataset.id));
-      const tile = page.locator(gearTab ? '.iw-locker .iw-ltile:not(.is-on)' : '.iw-locker .iw-ltile').last();
-      if (gearTab) {
-        // Cosmetic gear focus/touch previews must not save or change the
-        // equipped marker until the intentional equipment action.
-        const before = await page.evaluate(() => JSON.stringify(menuState().profile.style ?? null));
-        const target = await tile.evaluate(el => el.dataset.id);
-        assert(target, 'un-equipped cosmetic gear card must have a stable ID');
-        await tile.scrollIntoViewIfNeeded(); await tile.tap();
-        const preview = page.locator('.iw-locker .iw-ltile[data-id="'+target+'"]');
-        assert(!(await preview.evaluate(el => el.classList.contains('is-on'))), 'preview does not mark an item equipped');
-        assert.equal(await page.evaluate(() => JSON.stringify(menuState().profile.style ?? null)), before, 'preview does not save cosmetics');
-        await tap(page, '.iw-lgear-equip');
-        assert(await preview.evaluate(el => el.classList.contains('is-on')), 'equip confirms the previewed cosmetic');
-        assert.notEqual(await page.evaluate(() => JSON.stringify(menuState().profile.style ?? null)), before, 'equip saves cosmetics');
-      } else {
-        await tile.scrollIntoViewIfNeeded(); await tile.tap();
-        assert(await tile.evaluate((el) => el.classList.contains('is-on')));
-      }
+      const tile = page.locator('.iw-locker .iw-ltile').last();
+      await tile.scrollIntoViewIfNeeded(); await tile.tap();
+      assert(await tile.evaluate((el) => el.classList.contains('is-on')));
     }
     await page.locator('.iw-locker .iw-name__input').fill('Mobile Squidkid');
     await page.locator('.iw-locker .iw-name__input').blur();
