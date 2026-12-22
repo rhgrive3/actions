@@ -8,6 +8,8 @@ import { HUD } from '../../src/ui/hud.js';
 import { RangeSession } from './runtime/session.mjs';
 import { installRangeMenus } from './runtime/menu.mjs';
 import { RangeSignage } from './runtime/signage.mjs';
+import { RangeWallArt } from './runtime/wall-art.mjs';
+import { registerRangeTheme } from './stage/light.mjs';
 import { RANGE_ID } from './range-map.mjs';
 
 let installed = false;
@@ -53,13 +55,15 @@ export function installPracticeRange(Game) {
     return updTimer.call(this, time);
   };
 
-  // ---- world: the signage boards exist while the range stage is the loaded world
+  // ---- world: the signage boards and the wall graphics exist while the range stage is the loaded world
   const buildWorld = Game.prototype._buildWorld;
   Game.prototype._buildWorld = async function (map, ...rest) {
+    registerRangeTheme(G.env?.constructor?.THEMES);   // the range's own light, before the theme name is looked up
     const r = await buildWorld.call(this, map, ...rest);
     const want = this.layoutId === RANGE_ID;
-    if (want && !this.rangeSignage) this.rangeSignage = new RangeSignage(G.scene, this.settings || G.settings || {}, this.mobile || G.mobile || {});
-    else if (!want && this.rangeSignage) { this.rangeSignage.dispose(); this.rangeSignage = null; }
+    const display = [G.scene, this.settings || G.settings || {}, this.mobile || G.mobile || {}];
+    if (want && !this.rangeSignage) { this.rangeSignage = new RangeSignage(...display); this.rangeWallArt = new RangeWallArt(...display); }
+    else if (!want && this.rangeSignage) { this.rangeSignage.dispose(); this.rangeWallArt.dispose(); this.rangeSignage = this.rangeWallArt = null; }
     return r;
   };
 

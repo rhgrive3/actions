@@ -53,7 +53,7 @@ test('rematch samples the native cursor after a browser frame and waits through 
  const entering={ringOn:true,ringVisible:false,ringOnFocus:true,focusConnected:true};
  const visible={ringOn:true,ringVisible:true,ringOnFocus:true,focusConnected:true};
  const {read,counts}=ringRig([entering,visible]);
- assert.equal(await read('touch'),visible);
+ assert.equal(await read('keyboard handoff'),visible);
  assert.deepEqual(counts(),{reads:2,frames:2,waits:2,cleared:2,maxWait:1000});
  assert.deepEqual(visible.focusHistory.samples.map(s=>[s.winner,s.ringVisible]),[['frame',false],['frame',true]]);
  assert.match(source,/ringStyle\.visibility === 'visible' && ringStyle\.display !== 'none' && \+ringStyle\.opacity > 0\.6/);
@@ -64,21 +64,31 @@ test('the frame poll keeps every visible and aligned ring condition strict throu
   const snapshot={ringOn:true,ringVisible:true,ringOnFocus:true,focusConnected:true};
   snapshot[key]=false;
   const {read}=ringRig([snapshot]);
-  const observed=await read('touch');
+  const observed=await read('keyboard handoff');
   assert.equal(observed[key],false,'an unmet gate is preserved for the assertion: '+key);
  }
 });
 test('a suspended browser frame falls back within one second and preserves the 30 second strict gate',async()=>{
  const invisible={ringOn:true,ringVisible:false,ringOnFocus:true,focusConnected:true};
  const {read,counts}=ringRig([invisible],{stalledFrames:true});
- const observed=await read('touch');
+ const observed=await read('keyboard handoff');
  assert.equal(observed.ringVisible,false,'a missing browser frame cannot satisfy visible-ring acceptance');
  assert.deepEqual(counts(),{reads:30,frames:0,waits:30,cleared:30,maxWait:1000});
  assert.equal(observed.focusHistory.timeoutWins,30);
  assert.equal(observed.focusHistory.samples.at(-1).snapshotEndedMs,30000);
 });
-test('touch return and keyboard handoff retain the same strict atomic ring acceptance',()=>{
+test('the touch phase accepts only an aligned ring that is not drawn',async()=>{
+ const undrawn={ringOn:true,ringVisible:false,ringOnFocus:true,focusConnected:true};
+ const drawn={...undrawn,ringVisible:true};
+ const settling=ringRig([drawn,undrawn]);
+ assert.equal(await settling.read('touch-owned menu'),undrawn,'a ring still fading out is waited for');
+ assert.equal(settling.counts().reads,2);
+ assert.equal((await ringRig([drawn]).read('touch-owned menu')).ringVisible,true,'a ring that stays drawn reaches the assertion');
+ assert.equal((await ringRig([{...undrawn,ringOnFocus:false}]).read('touch-owned menu')).ringOnFocus,false);
+});
+test('touch return and keyboard handoff retain the same atomic snapshot, with their own visibility',()=>{
  assert.match(source,/alignedFocusSnapshot\('touch-owned menu'\)/);
  assert.match(source,/alignedFocusSnapshot\('keyboard handoff'\)/);
- assert.match(source,/menu\.focusConnected === true && menu\.ringOn && menu\.ringVisible && menu\.ringOnFocus === true/);
+ assert.match(source,/menu\.focusConnected === true && menu\.ringOn && !menu\.ringVisible && menu\.ringOnFocus === true/);
+ assert.match(source,/keyboardMenu\.ringOn && keyboardMenu\.ringVisible && keyboardMenu\.ringOnFocus === true/);
 });

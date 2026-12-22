@@ -7,9 +7,9 @@ import { SIGNS, ZONES } from '../stage/zones.mjs';
 import { L, isJa } from './strings.mjs';
 
 const W = 2048, H = 2048, MARGIN = 0.035;
-const NAVY = '#232b3d', NAVY2 = '#2d364c', CREAM = '#f6f2e8', MUTED = '#a9b1c2';
-const TITAN = (px) => `${px}px "Titan One", "Arial Black", sans-serif`;
-const RUBIK = (px, w = 800) => `${w} ${px}px Rubik, "Arial Black", sans-serif`;
+const NAVY = '#20252f', NAVY2 = '#2d364c', CREAM = '#f6f2e8', MUTED = '#a9b1c2';
+const TITAN = (px) => `${px}px "ZV Display", "Titan One", "Arial Black", sans-serif`;
+const RUBIK = (px, w = 800) => `${w} ${px}px "ZV Text", Rubik, "Arial Black", sans-serif`;
 const SUBTITLE = {
   lane: 'Paint distance · long shots · bomb throw', gallery: 'Range · damage at distance', paint: '400 m² floor · paint coverage',
   roller: 'Rolling · flicks · curves', dualies: 'Dodge rolls · fire after rolling', squid: 'Swim speed · turns · slopes',
@@ -58,13 +58,13 @@ const ART = {
   },
   banner(g, w, h) {
     g.fillStyle = NAVY; rr(g, 0, 0, w, h, w * 0.08); g.fill();
-    const cols = ['#e9836c', '#e5b94d', '#47aea3', '#7fc0df', '#a79be0'];
+    const cols = ['#e9836c', '#f5b82e', '#47aea3', '#7fc0df', '#a79be0'];
     cols.forEach((c, i) => { g.fillStyle = c; g.fillRect(w * 0.1 + i * w * 0.16, h * 0.04, w * 0.1, h * 0.06); });
     g.save(); g.translate(w / 2, h * 0.55); g.rotate(-Math.PI / 2);
     g.fillStyle = CREAM; g.textAlign = 'center'; g.textBaseline = 'middle';
     fit(g, 'INK LAB', TITAN, h * 0.72, Math.round(w * 0.6)); g.fillText('INK LAB', 0, 0);
     g.restore();
-    g.fillStyle = '#e5b94d'; g.textAlign = 'center'; g.font = RUBIK(Math.round(w * 0.1), 900); g.fillText(isJa ? '試し撃ち' : 'RANGE', w / 2, h * 0.95);
+    g.fillStyle = '#f5b82e'; g.textAlign = 'center'; g.font = RUBIK(Math.round(w * 0.1), 900); g.fillText(isJa ? '試し撃ち' : 'RANGE', w / 2, h * 0.95);
   },
   stand(g, w, h, a) {
     g.fillStyle = a.color || NAVY; rr(g, 0, 0, w, h, w * 0.12); g.fill();
@@ -74,7 +74,7 @@ const ART = {
     g.font = RUBIK(Math.round(h * 0.13), 900); g.fillText(isJa ? 'm（壁から）' : 'm FROM WALL', w * 0.5, h * 0.85);
   },
   zero(g, w, h) {
-    g.fillStyle = '#e5b94d'; rr(g, 0, 0, w, h, h * 0.14); g.fill();
+    g.fillStyle = '#f5b82e'; rr(g, 0, 0, w, h, h * 0.14); g.fill();
     g.fillStyle = NAVY; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.font = TITAN(Math.round(h * 0.62)); g.fillText('0', w * 0.36, h * 0.54);
     g.font = RUBIK(Math.round(h * 0.2), 900); g.fillText('m', w * 0.6, h * 0.62);
@@ -102,7 +102,7 @@ const ART = {
   },
   tower(g, w, h) {
     g.fillStyle = NAVY; g.fillRect(0, 0, w, h);
-    const cols = ['#e9836c', '#e5b94d', '#a1d7b7', '#7fc0df', '#a79be0', '#eea0bf', '#47aea3'];
+    const cols = ['#e9836c', '#f5b82e', '#a1d7b7', '#7fc0df', '#a79be0', '#eea0bf', '#47aea3'];
     cols.forEach((c, i) => { g.fillStyle = c; g.fillRect(0, h * 0.08 + i * h * 0.025, w, h * 0.016); });
     g.save(); g.translate(w / 2, h * 0.62); g.rotate(-Math.PI / 2);
     g.fillStyle = CREAM; g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -116,7 +116,7 @@ const ART = {
     g.fillStyle = NAVY; rr(g, 0, 0, w, h, h * 0.08); g.fill();
     g.fillStyle = CREAM; g.textAlign = 'center'; g.textBaseline = 'middle';
     fit(g, isJa ? 'コントロール' : 'CONTROL', TITAN, w * 0.9, Math.round(h * 0.2)); g.fillText(isJa ? 'コントロール' : 'CONTROL', w / 2, h * 0.17);
-    const rows = [['#2f8f86', 'RESET PAINT'], ['#b5523f', 'RESET TARGETS'], ['#2c7f91', 'INK COURSE'], ['#a9822a', 'REFILL']];
+    const rows = [['#12988a', 'RESET PAINT'], ['#e0502c', 'RESET TARGETS'], ['#1296b4', 'INK COURSE'], ['#bd8a00', 'REFILL']];
     // pads are laid out as a 2 × 2 grid: front row (nearer the lanes) first — legend in the same order as seen from here
     rows.forEach(([c, t], i) => {
       const y = h * (0.38 + i * 0.155);
@@ -126,14 +126,14 @@ const ART = {
   },
   lab(g, w, h) {
     g.fillStyle = NAVY; rr(g, 0, 0, w, h, h * 0.12); g.fill();
-    const stripes = ['#e9836c', '#e5b94d', '#47aea3', '#7fc0df', '#a79be0'];
+    const stripes = ['#e9836c', '#f5b82e', '#47aea3', '#7fc0df', '#a79be0'];
     stripes.forEach((c, i) => { g.fillStyle = c; g.fillRect(w * 0.015 + i * h * 0.12, h * 0.15, h * 0.08, h * 0.7); });
     g.fillStyle = CREAM; g.textAlign = 'left'; g.textBaseline = 'middle';
     const x0 = w * 0.015 + stripes.length * h * 0.12 + h * 0.18;
     fit(g, 'ZEVANT INK LAB', TITAN, w * 0.6, Math.round(h * 0.46)); g.fillText('ZEVANT INK LAB', x0, h * 0.42);
-    g.fillStyle = '#e5b94d'; fit(g, isJa ? '試し撃ちラボ ・ PRACTICE RANGE' : 'PRACTICE RANGE · TEST FACILITY', (p) => RUBIK(p, 800), w * 0.55, Math.round(h * 0.2));
+    g.fillStyle = '#f5b82e'; fit(g, isJa ? '試し撃ちラボ ・ PRACTICE RANGE' : 'PRACTICE RANGE · TEST FACILITY', (p) => RUBIK(p, 800), w * 0.42, Math.round(h * 0.2));
     g.fillText(isJa ? '試し撃ちラボ ・ PRACTICE RANGE' : 'PRACTICE RANGE · TEST FACILITY', x0, h * 0.78);
-    g.fillStyle = MUTED; g.textAlign = 'right'; g.font = RUBIK(Math.round(h * 0.13), 600);
+    g.fillStyle = MUTED; g.textAlign = 'right'; fit(g, isJa ? '目盛り＝ワールド座標 (1 m = 1.000)' : 'ALL MARKS = WORLD COORDINATES (1 m = 1.000)', (p) => RUBIK(p, 600), w * 0.36, Math.round(h * 0.13));
     g.fillText(isJa ? '目盛り＝ワールド座標 (1 m = 1.000)' : 'ALL MARKS = WORLD COORDINATES (1 m = 1.000)', w * 0.98, h * 0.84);
   },
   gauge(g, w, h, a) {
@@ -154,14 +154,14 @@ const ART = {
     }
   },
   gate(g, w, h, a) {
-    g.fillStyle = '#2c7f91'; rr(g, 0, 0, w, h, h * 0.12); g.fill();
+    g.fillStyle = '#1296b4'; rr(g, 0, 0, w, h, h * 0.12); g.fill();
     g.fillStyle = CREAM; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.font = TITAN(Math.round(h * 0.5)); g.fillText(`${a.value}`, w * 0.45, h * 0.52);
     g.font = RUBIK(Math.round(h * 0.2)); g.fillText('m', w * 0.8, h * 0.62);
   },
   slope(g, w, h, a) {
     g.fillStyle = NAVY; rr(g, 0, 0, w, h, h * 0.12); g.fill();
-    g.fillStyle = '#2c7f91'; g.beginPath(); g.moveTo(w * 0.08, h * 0.8); g.lineTo(w * 0.4, h * 0.8); g.lineTo(w * 0.4, h * (0.8 - 0.5 * Math.tan(a.deg * Math.PI / 180) * 0.64)); g.closePath(); g.fill();
+    g.fillStyle = '#1296b4'; g.beginPath(); g.moveTo(w * 0.08, h * 0.8); g.lineTo(w * 0.4, h * 0.8); g.lineTo(w * 0.4, h * (0.8 - 0.5 * Math.tan(a.deg * Math.PI / 180) * 0.64)); g.closePath(); g.fill();
     g.fillStyle = CREAM; g.textAlign = 'left'; g.textBaseline = 'middle'; g.font = TITAN(Math.round(h * 0.36));
     g.fillText(`${a.deg.toFixed(1)}°`, w * 0.45, h * 0.52);
   },
@@ -178,8 +178,8 @@ export class RangeSignage {
     this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 8;
     this.cells = this._layout();
     this._draw();
-    const fonts = ['120px "Titan One"', '800 100px Rubik'];
-    if (document.fonts?.load && !fonts.every(font => document.fonts.check?.(font))) Promise.all(fonts.map(font => document.fonts.load(font))).then(() => { if (!this.disposed) this._draw(); }).catch(() => {});
+    const fonts = ['120px "ZV Display", "Titan One"', '800 100px "ZV Text", Rubik'], text = 'Aあアー' + Object.values(ZONES).map((z) => z.ja).join('');
+    if (document.fonts?.load && !fonts.every(font => document.fonts.check?.(font, text))) Promise.all(fonts.map(font => document.fonts.load(font, text))).then(() => { if (!this.disposed) this._draw(); }).catch(() => {});
     this.mat = new THREE.MeshStandardMaterial({ map: this.tex, roughness: 0.55, metalness: 0, emissive: 0xffffff, emissiveMap: this.tex, emissiveIntensity: 0.22 });
     this.mesh = new THREE.Mesh(this._geometry(), this.mat);
     this.mesh.name = 'range:signage'; this.mesh.receiveShadow = true; this.mesh.castShadow = false; this.mesh.matrixAutoUpdate = false;
