@@ -1,3 +1,5 @@
+import { turfPoints } from './special-paint-rate.mjs';
+
 // Detailed result statistics (2026-11-05). Counts what this client actually
 // simulates; nothing here changes gameplay.
 //
@@ -115,7 +117,7 @@ export function summarizeInsights(actor) {
   const st = actor?.stats || {};
   const base = {
     splats: st.splats || 0, assists: st.assists || 0, deaths: st.deaths || 0,
-    specials: st.specials || 0, turf: Math.round(st.turf || 0),
+    specials: st.specials || 0, turf: turfPoints(st.turf || 0),
   };
   const s = actor && !actor.remote ? actor.s3Insights : null;
   if (!s) return { ...base, measured: false, attacks: null, landed: null, accuracy: null, hits: null, damage: null, subs: null };

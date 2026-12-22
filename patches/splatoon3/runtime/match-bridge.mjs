@@ -1,0 +1,531 @@
+// The wire format never contains a scene graph, mutable input owner or DOM node.
+export function fields(source) {
+  const out = {};
+  for (const key of Object.keys(source || {})) {
+    const v = source[key];
+    if (v === null || ['number', 'string', 'boolean'].includes(typeof v)) out[key] = v;
+    else if (v?.isVector3) out[key] = { xyz: v.toArray() };
+  }
+  return out;
+}
+
+export function restore(target, data, THREE) {
+  for (const [k, v] of Object.entries(data)) {
+    if (v?.xyz) {
+      if (!target[k]?.isVector3) target[k] = new THREE.Vector3();
+      target[k].fromArray(v.xyz);
+    } else target[k] = v;
+  }
+}
+
+export function sampleInput(input, consumeGyro) {
+  const { mobile: m, pad: p } = input;
+  const touch = m?.active && m.root;
+  // The comparison path must leave the original controller's gyro intact.
+  const gyro =
+    touch && m.gyro?.enabled
+      ? consumeGyro
+        ? m.gyro.consume({ yaw: 0, pitch: 0 })
+        : { yaw: m.gyro.dYaw, pitch: m.gyro.dPitch }
+      : null;
+  return {
+    keys: input.keys,
+    pressed: input.pressed,
+    mouse: fields(input.mouse),
+    _dev: input.lastDevice,
+    _navigationDevice: input.navigationDevice,
+    enabled: input.enabled,
+    locked: input.locked,
+    padPressed: input.padPressed,
+    padMenuBlocked: input.padMenuBlocked,
+    _padTakeoverBlocked: input._padTakeoverBlocked,
+    _padTakeoverAxes: input._padTakeoverAxes,
+    _holdCancelled: input._holdCancelled,
+    _padEpoch: input._padEpoch,
+    _s3PadCanceled: input._s3PadCanceled,
+    pad: p && {
+      index: p.index,
+      id: p.id,
+      connected: p.connected,
+      mapping: p.mapping,
+      axes: Array.from(p.axes),
+      buttons: Array.from(p.buttons, (b) => ({ value: b.value, pressed: b.pressed })),
+    },
+    mobile: touch
+      ? {
+          active: true,
+          root: true,
+          moveX: m.moveX,
+          moveY: m.moveY,
+          lookDX: m.lookDX,
+          lookDY: m.lookDY,
+          _gyroOwnerResetSerial: m._gyroOwnerResetSerial,
+          _gyroOwnerAtReset: m._gyroOwnerAtReset,
+          mapOpen: m.mapOpen,
+          jumpTarget: m.jumpTarget,
+          pressed: m.pressed,
+          _cancelled: m._cancelled,
+          gyro,
+          held: ['fire', 'jump', 'squid', 'sub', 'special', 'brushFire'].filter((k) => m.down(k)),
+        }
+      : null,
+  };
+}
+
+// HID lives on the page. A rate can be sampled over multiple fixed steps,
+// but an integrated report belongs to exactly one controller update.
+export function capturePadMotion(input, sample, controller, mapK, run) {
+  const reader = input.s3ControllerMotionReader;
+  if (!reader || !sample) return run?.();
+  const values = (sample.motion = []);
+  if (run) {
+    // Verification records the actual reader calls without consuming an
+    // extra report, even when a single frame advances several ticks.
+    input.s3ControllerMotionReader = Object.assign((...args) => {
+      const value = reader(...args);
+      values.push(value && fields(value));
+      return value;
+    }, reader);
+    try {
+      return run();
+    } finally {
+      input.s3ControllerMotionReader = reader;
+    }
+  }
+  if (
+    !sample.pad?.connected ||
+    sample._dev !== 'pad' ||
+    !controller?.enabled ||
+    controller.menuBlocked ||
+    controller.orientationBlocked ||
+    controller.mapHeld ||
+    mapK > 0.05
+  ) {
+    try {
+      if (reader.suspend) reader.suspend();
+      else reader.discard?.();
+    } catch {}
+    return;
+  }
+  try {
+    reader.resume?.();
+    const value = reader(input.pad, 1 / 60);
+    if (value) values.push(fields(value));
+    // The controller resets the packet copy during this tick. Discard
+    // the live sensor rate too, so it cannot reappear in the next packet.
+    if (
+      sample.pressed?.has('KeyV') ||
+      sample.mobile?.pressed?.has('cameraReset') ||
+      (sample.pad.mapping === 'standard' && sample.padPressed?.has(2))
+    ) {
+      if (reader.recenter) reader.recenter();
+      else reader.reset?.();
+    }
+  } catch {
+    /* A disconnected sensor supplies no sample. */
+  }
+}
+
+export function installInput(input, sample) {
+  Object.assign(input, sample);
+  const motion = sample.motion;
+  input.s3ControllerMotionReader = null;
+  if (motion) {
+    const discard = () => {
+      motion.length = 0;
+    };
+    input.s3ControllerMotionReader = Object.assign(
+      () => {
+        const v = motion[0];
+        if (motion.length > 1 || v?.sampleSeconds !== undefined) motion.shift();
+        return v;
+      },
+      { suspend: discard, discard, recenter: discard }
+    );
+  }
+  const m = input.mobile;
+  if (!m) return;
+  let gyro = m.gyro;
+  m.gyro = {
+    enabled: !!gyro,
+    discard() {
+      gyro = null;
+    },
+    resync() {},
+    consume(out) {
+      out.yaw = gyro?.yaw || 0;
+      out.pitch = gyro?.pitch || 0;
+      gyro = null;
+      return out;
+    },
+  };
+  m.consumeJumpTarget = () => {
+    const target = m.jumpTarget;
+    m.jumpTarget = -1;
+    if (target >= 0) m.setMap(false);
+    return target;
+  };
+  m.down = (k) => m.held.includes(k);
+  m.wasCancelled = (k) => !!m._cancelled?.has(k);
+  m.wasPressed = (k) => m.pressed.has(k);
+  m.setMap = (open) => {
+    m.mapOpen = open;
+    m.onMapChange?.(open);
+  };
+  m.endFrame = () => {
+    m.pressed.clear();
+    m._cancelled?.clear();
+    m.lookDX = m.lookDY = 0;
+  };
+}
+
+export function cameraSample(G) {
+  const c = G.camera,
+    r = G.rig,
+    f = r._s3AimFrame,
+    g = r.gameCam;
+  const optical = {
+    pos: g.position.toArray(),
+    q: g.quaternion.toArray(),
+    fov: g.fov,
+    aspect: g.aspect,
+    near: g.near,
+    far: g.far,
+    projection: g.projectionMatrix.toArray(),
+  };
+  return {
+    width: globalThis.innerWidth,
+    height: globalThis.innerHeight,
+    pos: c.position.toArray(),
+    q: c.quaternion.toArray(),
+    fov: c.fov,
+    aspect: c.aspect,
+    near: c.near,
+    far: c.far,
+    projection: c.projectionMatrix.toArray(),
+    optical,
+    referenceFov: c.userData.s3ReferenceVerticalFov,
+    mode: r.mode,
+    mapK: r.mapK,
+    yaw: r.yaw,
+    pitch: r.pitch,
+    pivot: r.pivot.toArray(),
+    frame: f?.target === G.local && {
+      pivot: f.pivot.toArray(),
+      actor: f.actorPos.toArray(),
+      q: f.inverseBase.toArray(),
+    },
+  };
+}
+
+// Check the actual owner of each touched cell, even if the two teams'
+// totals happen to balance. The grid starts clear on both sides.
+export function dirtyCells(paint, old, indices = paint._workerDirty) {
+  const size = paint._workerDirty.size * 2;
+  const cells = old && old.byteLength >= size * 4 ? new Uint32Array(old, 0, size) : new Uint32Array(size);
+  let j = 0;
+  for (const index of indices) {
+    cells[j++] = index;
+    cells[j++] = paint.grid[index];
+  }
+  return cells;
+}
+
+export function proof(G) {
+  return [
+    G.time,
+    G.match.state,
+    G.match.time,
+    G.match.stateT,
+    ...G.paint.counts,
+    G.actors.map((a) => [
+      ...a.pos.toArray(),
+      ...a.vel.toArray(),
+      a.yaw,
+      a.aimPitch,
+      a.hp,
+      a.ink,
+      a.alive,
+      a.form,
+      a.grounded,
+      a.stats.turf,
+      a.bot?.mode,
+      ...a.intent.move.toArray(),
+      a.intent.fire,
+      a.intent.squid,
+    ]),
+    G.projectiles.list.map((p) => [
+      p.wid,
+      p.team,
+      p.damage,
+      p.pos?.toArray(),
+      p.vel?.toArray(),
+      G.actors.indexOf(p.owner),
+    ]),
+    G.match.result && [G.match.result.winner, ...G.match.result.coverage],
+    // A Set preserves insertion order, but ownership is keyed by cell.
+    dirtyCells(
+      G.paint,
+      null,
+      [...G.paint._workerDirty].sort((a, b) => a - b)
+    ),
+    G.match.events.map((e) => [e.t, G.actors.indexOf(e.victim), G.actors.indexOf(e.attacker), e.cause]),
+  ];
+}
+
+// Return the first differing path. JSON would drop undefined, collapse NaN
+// into null and compare positive and negative zero as equal.
+export function difference(expected, actual, path = 'tick') {
+  if (Object.is(expected, actual)) return null;
+  if (expected instanceof Uint32Array && actual instanceof Uint32Array) {
+    if (expected.length !== actual.length)
+      return { path: path + '.length', expected: expected.length, actual: actual.length };
+    for (let i = 0; i < expected.length; i++)
+      if (expected[i] !== actual[i])
+        return { path: path + '[' + i + ']', expected: expected[i], actual: actual[i] };
+    return null;
+  }
+  if (!Array.isArray(expected) || !Array.isArray(actual)) return { path, expected, actual };
+  if (expected.length !== actual.length)
+    return { path: path + '.length', expected: expected.length, actual: actual.length };
+  for (let i = 0; i < expected.length; i++) {
+    const found = difference(expected[i], actual[i], path + '[' + i + ']');
+    if (found) return found;
+  }
+  return null;
+}
+
+// QA tolerance is limited to finite projectile coordinates and velocities.
+// Never round simulation inputs or let an earlier tiny error hide a later hit.
+const MAX_POSITION_M = 1e-4,
+  MAX_VELOCITY_MPS = 1e-4;
+export function compareProof(expected, actual, stats) {
+  const labels = [
+    'time',
+    'state',
+    'remaining',
+    'stateT',
+    'team0',
+    'team1',
+    'actors',
+    'shots',
+    'result',
+    'cells',
+    'splats',
+  ];
+  for (let i = 0; i < labels.length; i++) {
+    if (labels[i] === 'shots') continue;
+    const mismatch = difference(expected[i], actual[i], labels[i]);
+    if (mismatch) return mismatch;
+  }
+  const a = expected[7],
+    b = actual[7];
+  if (a.length !== b.length) return { path: 'shots.length', expected: a.length, actual: b.length };
+  let minor = false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].length !== b[i].length)
+      return { path: 'shots[' + i + '].length', expected: a[i].length, actual: b[i].length };
+    for (let j = 0; j < a[i].length; j++) {
+      const x = a[i][j],
+        y = b[i][j],
+        path = 'shots[' + i + '][' + j + ']';
+      if (Object.is(x, y)) continue;
+      if ((j !== 3 && j !== 4) || x?.length !== 3 || y?.length !== 3) return { path, expected: x, actual: y };
+      if (!x.every(Number.isFinite) || !y.every(Number.isFinite)) return { path, expected: x, actual: y };
+      const distance = Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+      const metric = j === 3 ? 'maxPositionM' : 'maxVelocityMps';
+      stats[metric] = Math.max(stats[metric] || 0, distance);
+      if (!(distance <= (j === 3 ? MAX_POSITION_M : MAX_VELOCITY_MPS)))
+        return { path, expected: x, actual: y, distance };
+      minor ||= distance > 0;
+    }
+  }
+  if (minor) stats.withinTolerance++;
+  return null;
+}
+
+// Borrow only during synchronous setup/ticks. No await with a substituted RNG.
+export function withRandom(random, fn) {
+  const saved = Math.random;
+  Math.random = random;
+  try {
+    return fn();
+  } finally {
+    Math.random = saved;
+  }
+}
+
+export function replay(values, fn) {
+  let n = 0;
+  const result = withRandom(() => {
+    if (n === values.length) throw new Error('Unexpected random draw ' + n);
+    return values[n++];
+  }, fn);
+  if (n !== values.length) throw new Error('Random draws ' + n + ' / ' + values.length);
+  return result;
+}
+
+// Bound concurrent snapshots. If presentation stalls, keep the original
+// input samples and fixed-step boundaries, including sample-only commands.
+// A batch shares a return envelope, not a combined integration interval.
+export function createMailbox(send) {
+  let completed = 0,
+    disposed = false;
+  const inFlight = [];
+  const queue = [],
+    recycled = [];
+  function pump() {
+    while (!disposed && inFlight.length < 2 && queue.length) {
+      let end = 1,
+        ticks = queue[0].count;
+      while (end < queue.length && end < 15 && ticks + queue[end].count <= 15) ticks += queue[end++].count;
+      const frames = queue.splice(0, end);
+      const buffers = recycled.pop() || [];
+      inFlight.push(frames.at(-1).id);
+      send({ type: 'steps', frames, buffers }, buffers);
+    }
+  }
+  return {
+    put(packet) {
+      if (disposed) return;
+      // postMessage clones immediately, the waiting queue must do the same.
+      queue.push(inFlight.length < 2 ? packet : structuredClone(packet));
+      pump();
+    },
+    complete(first, last, buffers) {
+      if (disposed) return false;
+      if (!inFlight.length || first !== completed + 1 || last < first || last !== inFlight[0])
+        throw Error('Out-of-order match snapshot');
+      completed = last;
+      inFlight.shift();
+      if (buffers.length) recycled.push(buffers);
+      pump();
+      return true;
+    },
+    close() {
+      disposed = true;
+      inFlight.length = queue.length = recycled.length = 0;
+    },
+    get queued() {
+      return queue.length;
+    },
+  };
+}
+
+// The projectile pool can return the same object to a different weapon
+// before the next snapshot. A trail belongs to one flight only.
+export function trackShots(system) {
+  const ids = new WeakMap(),
+    recycle = system._recycle;
+  let serial = 0;
+  system._recycle = function (p) {
+    ids.delete(p);
+    return recycle.call(this, p);
+  };
+  return (p) => {
+    if (!ids.has(p)) ids.set(p, ++serial);
+    return ids.get(p);
+  };
+}
+
+// Same 17 double-precision arguments as PaintSystem._pushQuad. Reuse
+// one argument list per reply, including when the renderer queues a draw.
+export function replayPaint(paint, q) {
+  const args = new Array(17);
+  for (let i = 0; i < q.length;) {
+    const id = q[i++];
+    if (id === -1) {
+      const dry = q[i++];
+      paint.dryMesh.visible = dry > 0;
+      paint._dryU.uDry.value = dry;
+      try {
+        paint._drawQuads();
+      } finally {
+        paint.dryMesh.visible = false;
+      }
+      continue;
+    }
+    for (let j = 0; j < args.length; j++) args[j] = q[i++];
+    paint._pushQuad(paint.level.faces[id], ...args);
+  }
+}
+
+// Map pins and Escape call the controller directly, outside the input poll.
+// Keep local UI feedback immediate, but only the simulation can start a jump.
+export function forwardMap(m, verify = false, checking = () => false) {
+  const c = m.controller;
+  if (!c) return;
+  const { setTurfMap, requestMapJump, requestMapBubblerJump } = c;
+  const queue = [];
+  c.setTurfMap = function (open, owner = this.input.navigationDevice) {
+    if (!checking() && this.mapHeld !== !!open) queue.push({ open: !!open, owner });
+    return setTurfMap.call(this, open, owner);
+  };
+  function wrap(request) {
+    return function (target) {
+      if (checking()) return request.call(this, target);
+      const start = queue.length;
+      const ok = record.call(this, target);
+      if (!verify) return ok;
+      const accepted = request.call(this, target);
+      if (ok && !accepted) queue.splice(start, 1);
+      return accepted;
+    };
+  }
+  c.requestMapJump = wrap(requestMapJump);
+  c.requestMapBubblerJump = wrap(requestMapBubblerJump);
+  function record(target) {
+    if (!this.canRequestMapJump() || !this.validMapJumpTarget(target)) return false;
+    if (target.kind === 'bubbler') {
+      const { id, serial, team } = target;
+      queue.push({ bubbler: { kind: 'bubbler', id, serial, team } });
+    } else if (target.isVector3) queue.push({ point: target.toArray() });
+    else {
+      const life = this.mapJumpTargetLife(target);
+      if (life === null) return false;
+      queue.push({ actor: m.actors.indexOf(target), life });
+    }
+    return true;
+  }
+  return {
+    queue,
+    close() {
+      Object.assign(c, { setTurfMap, requestMapJump, requestMapBubblerJump });
+    },
+  };
+}
+
+export function applyMap(m, commands) {
+  const c = m.controller;
+  for (const cmd of commands) {
+    if (cmd.open !== undefined) c.setTurfMap(cmd.open, cmd.owner);
+    else if (cmd.bubbler) c.requestMapBubblerJump(cmd.bubbler);
+    else if (cmd.point) c.requestMapJump(m.local.pos.clone().fromArray(cmd.point));
+    else {
+      const target = m.actors[cmd.actor];
+      if (target && c.mapJumpTargetLife(target) === cmd.life) c.requestMapJump(target);
+    }
+  }
+}
+
+// The HUD queries the same API as the controller. The simulation still
+// validates each chosen id and generation against the live objects.
+export function mirrorTargets(G, m) {
+  const original = Object.getOwnPropertyDescriptor(G, 'bigBubblerJumpTargets');
+  Object.defineProperty(G, 'bigBubblerJumpTargets', {
+    configurable: true,
+    value: (team) => (team === m.local.team ? m._workerTargets || [] : []),
+  });
+  return () => {
+    if (original) Object.defineProperty(G, 'bigBubblerJumpTargets', original);
+    else delete G.bigBubblerJumpTargets;
+    delete m._workerTargets;
+  };
+}
+
+export function signalInput(a, consume) {
+  if (!a._signalUpPending && !a._catalogueCheerPending && !a._workerNice) return;
+  const signals = { up: !!a._signalUpPending, cheer: !!a._catalogueCheerPending, nice: !!a._workerNice };
+  if (consume) a._signalUpPending = a._catalogueCheerPending = a._workerNice = false;
+  return signals;
+}

@@ -205,7 +205,7 @@ export function installIntroRoster(G, THREE, records, make, teamMat, drop) {
     const reveal = spawn && camera && center && match.state === 'intro' &&
       shot.progress > 1e-8 && shot.progress < 1 && match.local?.alive &&
       match.local.s3?.squidSpawn?.initial && match.local.s3.squidSpawn.phase === 'aim';
-    const eligible = shot && (!spawn || reveal) && match.mode === 'turf' && !match.bossMode && !match.opts?.range;
+    const eligible = shot && (!spawn || reveal) && (match.mode === 'turf' || match.local?.s3?.squidSpawn?.initial) && !match.bossMode && !match.opts?.range;
     if (activeMatch && (activeMatch !== match || !eligible || rear !== spawn)) clear();
     if (!eligible) return;
     activeMatch=match;

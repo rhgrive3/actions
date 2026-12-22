@@ -23,6 +23,16 @@ export function adaptCameraAimControls(rel, input) {
       replace("const charging = a.weapon?.kind === 'charger' && a.weaponRunner?.charging ? a.weaponRunner.charge : 0;\n    this.zoom = damp(this.zoom, charging > 0.99 ? 14 : charging * 6, 8, dt);",
         'const charging = updateScopeZoom(this, a, dt);', 'scope capability after reliability pass');
     }
+    // The automatic turn changes the aim used by the next simulation tick.
+    // Keep the original formula in one method, once per presentation interval.
+    const turn = code.indexOf('    if (flying) {\n      const dx = sj.to.x');
+    const fov = code.indexOf('    // ---- FOV:', turn);
+    if (turn < 0 || fov < 0) throw new Error('camera-aim-controls: missing super jump turn');
+    const body = code.slice(turn, fov);
+    replace(body, '    if (!G.match?._simulationOwner?.ownsJumpAim) this._advanceJumpAim(sj, flying, dt);\n',
+      'super jump aim owner');
+    replace('  _follow(dt) {', '  _advanceJumpAim(sj, flying, dt) {\n' + body + '  }\n  _follow(dt) {',
+      'shared super jump aim');
     replace('    _back.copy(fwd).negate();',
       '    // Super-jump yaw/pitch may have changed since the pivot calculation.\n    this.forward(fwd);\n    _right.set(-Math.cos(this.yaw), 0, Math.sin(this.yaw));\n    _back.copy(fwd).negate();', 'same-frame automated aim');
     replace('    if (this.boom.x > _probe.hard + 1.6) { this.boom.x = _probe.hard + 1.6; this.boom.v = Math.min(this.boom.v, 0); }\n    if (_probe.floor && this.boom.x > _probe.hard) { this.boom.x = _probe.hard; this.boom.v = Math.min(this.boom.v, 0); }\n    if (this.boom.x < 0.45) { this.boom.x = 0.45; this.boom.v = Math.max(0, this.boom.v); }',

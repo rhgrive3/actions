@@ -25,3 +25,14 @@ test('stages without a poster fall back to the menu', () => {
   assert.equal(stagePoster('tidewater', 'day'), null);
   assert.equal(stagePoster('constructor', 'day'), null);
 });
+
+test('写真を優先し、取得に失敗したときだけ同じステージのポスターを使う', async () => {
+  const { stagePhotoFallback } = await import('../runtime/source-menu.mjs');
+  const image = { src: 'photo.webp', srcset: 'photo.webp 2x', removeAttribute(key) { delete this[key]; } };
+  stagePhotoFallback(image, 'inkblot', 'dusk');
+  assert.equal(image.src, 'photo.webp');
+  image.onerror();
+  assert.equal(image.onerror, null);
+  assert.equal(image.srcset, undefined);
+  assert.equal(decodeURIComponent(image.src.split(',')[1]), stagePoster('inkblot', 'dusk'));
+});

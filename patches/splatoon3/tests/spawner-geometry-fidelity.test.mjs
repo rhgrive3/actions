@@ -105,3 +105,30 @@ for (const hz of [30,60,120]) test(`remote actors draw and retire their spawners
   for(const a of G.actors)net.applyRemote(a,1/hz);
   assert.equal(root.children.filter(o=>o.name==='s3Spawner').length,0);
 });
+
+test('復活の射出案内は味方の名前より手前に出し、ガチのカウント欄を避ける', () => {
+  const previous = globalThis.document;
+  let prompt;
+  globalThis.document = {
+    createElement: () => ({ style: {}, setAttribute() {} }),
+    body: { appendChild(el) { prompt = el; } },
+  };
+  try {
+    const { G } = runtime();
+    const actor = G.local, spawn = actor.s3.squidSpawn;
+    assert.equal(prompt.style.top, '17%');
+    actor.s3.squidSpawn = null;
+    actor.update(1/60);
+    assert.equal(prompt.style.display, 'none');
+    G.match.ranked = { mode: 'zones' };
+    actor.s3.squidSpawn = spawn;
+    actor.update(1/60);
+    assert.equal(prompt.style.display, '');
+    assert.ok(parseInt(prompt.style.top) > 50);
+    assert.ok(Number(prompt.style.zIndex) > 10 && Number(prompt.style.zIndex) < 20);
+    assert.equal(prompt.style.pointerEvents, 'none');
+  } finally {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  }
+});

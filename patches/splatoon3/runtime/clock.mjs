@@ -99,6 +99,7 @@ export function runSimulation(game, dt, options = game._platformSimulationOption
   if (!options?.skipNetwork) G.net?.update?.(dt);
   }
   const m = game.match, covered = !!game.showcase?.fullFrame;
+  if (m?._simulationOwner?.advance(game, dt, options, clock)) return;
   if (options?.sampleOnly) {
     // This sample belongs to the completed present boundary, never the older
     // debt just drained. Preserve its one-shot intent until one physical tick.

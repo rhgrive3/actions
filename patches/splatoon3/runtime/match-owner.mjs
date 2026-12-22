@@ -1,0 +1,318 @@
+import { characterThrottleSlot } from '../../local-quality/distance-offscreen-throttle.mjs';
+import { on } from '../../../src/core/ctx.js';
+import { runSimulation } from './clock.mjs';
+import {
+  capturePadMotion,
+  mirrorTargets,
+  signalInput,
+  forwardMap,
+  compareProof,
+  createMailbox,
+  cameraSample,
+  sampleInput,
+  fields,
+  withRandom,
+  proof,
+} from './match-bridge.mjs';
+import { present } from './match-view.mjs';
+
+const setups = new WeakMap();
+export function setup(m) {
+  const values = [],
+    random = Math.random;
+  withRandom(
+    () => {
+      const v = random();
+      values.push(v);
+      return v;
+    },
+    () => m.setup()
+  );
+  setups.set(m, values);
+}
+
+function initial(G, m, game) {
+  const { duration, difficulty, weapon, playerName, style, noBots, autopilot, teamSize } = m.opts;
+  const opts = { duration, difficulty, weapon, playerName, style, noBots, autopilot, teamSize, mode: 'turf' };
+  // The published world has already released manifest.faces and the GPU
+  // vertex/index arrays. Project only the live chart inputs, never a mesh.
+  const faces = G.level.faces.map((f) => ({
+    origin: f.origin.toArray(),
+    u: f.u.toArray(),
+    v: f.v.toArray(),
+    n: f.n.toArray(),
+    su: f.su,
+    sv: f.sv,
+    nu: f.nu,
+    nv: f.nv,
+    cu: f.cu,
+    cv: f.cv,
+    grid: f.grid,
+    object: f.object,
+    triangles: f.triangles,
+    bounds: f.bounds,
+    area: f.area,
+  }));
+  const nav = {};
+  for (const key of ['step', 'x0', 'z0', 'nx', 'nz', 'cells', 'nodes', 'valid', 'validIds', 'nativeSpawnNodeIds'])
+    nav[key] = G.nav[key];
+  const level = { ...G.level.data, manifest: { ...G.level.manifest, faces } };
+  return {
+    type: 'init',
+    opts,
+    nav,
+    random: setups.get(m),
+    time: G.time,
+    settings: G.settings,
+    mobile: fields(game.mobile),
+    profile: game.profile,
+    teamHex: G.teamHex,
+    quality: fields(G.quality),
+    level,
+    optimization: G.level._nativeOptimization,
+    size: G.paint.size,
+    cell: G.paint.cell,
+    camera: cameraSample(G),
+    slots: m.actors.map((a) => characterThrottleSlot(a.character)),
+    weapons: m.actors.map((a) => a.weaponId),
+    grid: G.paint.grid.length,
+    turfTotal: G.paint.turfTotal,
+  };
+}
+
+export function prepare(game, G, m, flow, mode) {
+  const stats = (game.matchWorkerStats = {
+    state: 'loading',
+    sent: 0,
+    received: 0,
+    ticks: 0,
+    verified: 0,
+    maxPending: 0,
+    maxAckMs: 0,
+    maxBatch: 0,
+    maxPaintBytes: 0,
+    paintBytes: 0,
+    compared: 0,
+    mismatches: 0,
+    withinTolerance: 0,
+    maxPositionM: 0,
+    maxVelocityMps: 0,
+  });
+  const verify = mode === 'verify';
+  return new Promise((resolve) => {
+    let worker,
+      disposed = false,
+      started = false,
+      checking = false,
+      timeout;
+    let map,
+      restoreTargets,
+      lastMapPacket = 0;
+    const pending = new Map();
+    const paint = G.paint;
+    if (verify) paint._workerDirty = new Set();
+    const mailbox = createMailbox((message, buffers) => worker.postMessage(message, buffers));
+    function close() {
+      if (disposed) return;
+      disposed = true;
+      map?.close();
+      restoreTargets?.();
+      mailbox.close();
+      clearTimeout(timeout);
+      worker?.terminate();
+      off();
+      pending.clear();
+      if (verify) delete paint._workerDirty;
+      if (m._simulationOwner === owner) delete m._simulationOwner;
+      if (stats.state !== 'error') stats.state = 'closed';
+      resolve();
+    }
+    const off = on('match:dispose', (e) => {
+      if (e.match === m) close();
+    });
+    function fail(error) {
+      if (disposed) return;
+      stats.state = 'error';
+      stats.error = String(error?.stack || error);
+      console.warn('[INKWAVE match thread]', stats.error);
+      close();
+      // A snapshot is not a checkpoint. Never resume stale bot/physics state.
+      if (started && !verify && game.match === m) {
+        m._simulationOwner = { advance: () => true };
+        game.menus?.toast?.('試合の更新が停止しました。メニューから再試合してください。');
+        game.pause?.();
+        m.paused = true;
+      }
+    }
+    // At 90/120 Hz a displayed frame may precede the next fixed tick.
+    // Preserve each interval separately, including the landing threshold.
+    let betweenTicks;
+    function rememberAim(host, dt) {
+      if (!host._iwDebtUndrawnSlice && G.rig?.mode === 'follow' && dt > 0) (betweenTicks ??= []).push(dt);
+      return true;
+    }
+    const owner = {
+      ownsJumpAim: !verify,
+      advance(host, dt, options = {}, clock) {
+        if (!started) return true;
+        if (checking || (verify && (m.state === 'judge' || m.state === 'results'))) return false;
+        options ??= {};
+        try {
+          const sample = !!options.sampleOnly;
+          const freeze = !!options.freezeInput;
+          const before = clock.ticks;
+          const committed =
+            clock._committedDebtCommand?.match === m && clock._committedDebtCommand.actor === m.local;
+          if (!verify && !sample) {
+            game._s3Ticked = clock.advance(options.elapsed ?? dt, () => {}, options.budget, options.canAdvance);
+            if (!game._s3Ticked) return rememberAim(host, dt);
+          }
+          // The first tick following a debt sample already owns its input.
+          // A new press must survive if that is the only tick in the packet.
+          const consume = !verify && !freeze && (sample || clock.ticks - before > Number(committed));
+          const packet = {
+            type: 'frame',
+            committed,
+            id: stats.sent + 1,
+            time: G.time,
+            baseTick: before,
+            paused: m.paused,
+            rendered: m.actors.map((a) => a.character._rendered),
+            undrawn: !!host._iwDebtUndrawnSlice,
+            freeze,
+            sample,
+            dt,
+            camera: cameraSample(G),
+            menuBlocked: m.controller?.menuBlocked,
+            orientationBlocked: m.controller?.orientationBlocked,
+            input: freeze ? null : sampleInput(game.input, consume),
+          };
+          if (consume || (verify && !freeze)) packet.signals = signalInput(m.local, consume);
+          if (consume) capturePadMotion(game.input, packet.input, m.controller, G.rig?.mapK);
+          if (verify) {
+            // Run the unchanged owner too, only under the explicit comparison flag.
+            packet.random = [];
+            const advance = clock.advance;
+            checking = true;
+            clock.advance = function (elapsed, tick, ...rest) {
+              return advance.call(
+                this,
+                elapsed,
+                (step) => {
+                  const random = Math.random;
+                  return withRandom(
+                    () => {
+                      const v = random();
+                      packet.random.push(v);
+                      return v;
+                    },
+                    () => tick(step)
+                  );
+                },
+                ...rest
+              );
+            };
+            try {
+              packet.input = structuredClone(packet.input);
+              capturePadMotion(game.input, packet.input, m.controller, G.rig?.mapK, () =>
+                runSimulation(game, dt, { ...options, continuation: true })
+              );
+            } finally {
+              checking = false;
+              clock.advance = advance;
+            }
+          } else {
+            clock._committedDebtCommand = sample ? { match: m, actor: m.local } : null;
+          }
+          packet.count = clock.ticks - before;
+          if (!packet.count && !sample) return rememberAim(host, dt);
+          if (betweenTicks) {
+            packet.beforeAim = betweenTicks;
+            betweenTicks = undefined;
+          }
+          if ((consume || (verify && !freeze)) && map?.queue.length) {
+            packet.mapCommands = map.queue.splice(0);
+            lastMapPacket = packet.id;
+          }
+          const id = ++stats.sent;
+          pending.set(id, { sent: performance.now(), proof: verify ? proof(G) : null });
+          stats.maxPending = Math.max(stats.maxPending, pending.size);
+          if (verify) {
+            paint._workerDirty.clear();
+            worker.postMessage(packet);
+          } else mailbox.put(packet);
+          if (consume) {
+            game.input.endFrame();
+            if (!sample) game.input._s3PadCanceled = false;
+            game.input.mobile?.consumeJumpTarget?.();
+            if (game.input.mobile) game.input.mobile.lookDX = game.input.mobile.lookDY = 0;
+            game.input.padPressed.clear();
+          }
+          return true;
+        } catch (error) {
+          fail(error);
+          return true;
+        }
+      },
+    };
+    try {
+      m._simulationOwner = owner;
+      worker = new Worker(new URL('../../../match-worker/patches/splatoon3/bootstrap.mjs', import.meta.url), {
+        type: 'module',
+        name: 'inkwave-match',
+      });
+      timeout = setTimeout(() => fail('Worker startup timeout'), 60000);
+      worker.onerror = (e) => fail(e.message + ' ' + e.filename + ':' + e.lineno);
+      worker.onmessageerror = () => fail('Worker message decode failed');
+      worker.onmessage = ({ data }) => {
+        if (disposed) return;
+        if (game.match !== m || G.match !== m || G.netm || !flow.current()) return close();
+        try {
+          if (data.type === 'error') throw Error(data.message + ' ' + data.stack);
+          if (data.type === 'boot') {
+            worker.postMessage({ ...initial(G, m, game), verify });
+            return;
+          }
+          if (data.type === 'ready') {
+            clearTimeout(timeout);
+            map = forwardMap(m, verify, () => checking);
+            if (!verify) restoreTargets = mirrorTargets(G, m);
+            started = true;
+            stats.state = verify ? 'verifying' : 'running';
+            m._simulationOwner = owner;
+            resolve();
+            return;
+          }
+          const first = data.first ?? data.id;
+          if (first !== stats.received + 1 || !pending.has(data.id)) throw Error('Worker sequence');
+          stats.received = data.id;
+          stats.ticks += data.count;
+          stats.maxAckMs = Math.max(stats.maxAckMs, performance.now() - pending.get(first).sent);
+          stats.maxBatch = Math.max(stats.maxBatch, data.id - first + 1);
+          if (verify) {
+            const expected = pending.get(data.id).proof;
+            const mismatch = compareProof(expected, data.proof, stats);
+            stats.compared += data.count;
+            if (mismatch) {
+              stats.difference ??= { tick: stats.ticks, ...mismatch };
+              stats.mismatches++;
+            } else stats.verified += data.count;
+          } else if (m.state !== 'results') {
+            const bytes = data.cells.byteLength + data.atlas.byteLength + (data.deadline?.cells.byteLength || 0);
+            stats.paintBytes += bytes;
+            stats.maxPaintBytes = Math.max(stats.maxPaintBytes, bytes);
+            present(G, m, data, !map?.queue.length && data.id >= lastMapPacket);
+          }
+          for (let id = first; id <= data.id; id++) pending.delete(id);
+          if (!verify && m.state !== 'judge' && m.state !== 'results')
+            mailbox.complete(first, data.id, [data.cells.buffer, data.atlas.buffer]);
+          if (verify ? data.proof[1] === 'judge' : m.state === 'judge' || m.state === 'results') close();
+        } catch (error) {
+          fail(error);
+        }
+      };
+    } catch (error) {
+      fail(error);
+    }
+  });
+}

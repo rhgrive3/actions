@@ -143,6 +143,13 @@ function* classifyTurfCells(level){
  return excluded;
 }
 
+function yieldLevelBuild(){
+ return new Promise(resolve=>{
+  if(typeof setTimeout==='function')setTimeout(resolve,0);
+  else requestAnimationFrame(resolve);
+ });
+}
+
 /** Compatibility with the original Level's face/grid and dynamic box contracts.
  * Static collision remains exact triangles; chart rectangles are NEVER colliders. */
 export class NativeLevel extends Level {
@@ -153,7 +160,7 @@ export class NativeLevel extends Level {
   this._nativeOptimization=optimization;
   if(!deferBuild)for(const _ of this._initialize(data)){}
  }
- static async create(data,{signal,current=()=>true,optimization=false,budgetMilliseconds=4,yieldTask=()=>new Promise(resolve=>setTimeout(resolve,0))}={}) {
+ static async create(data,{signal,current=()=>true,optimization=false,budgetMilliseconds=4,yieldTask=yieldLevelBuild}={}) {
   const check=()=>{if(signal?.aborted||!current())throw Object.assign(new Error('Aborted'),{name:'AbortError'});};
   check();const level=new this(data,{deferBuild:true,optimization}),steps=level._initialize(data);
   let deadline=performance.now()+budgetMilliseconds;
@@ -289,9 +296,11 @@ export class NativeLevel extends Level {
   }
   if(!this.triangleWorld?.nodes||this.triangleWorld.nodes.length<8)return false;
   const yMin=this.triangleWorld.nodes[1]-1;
-  if(yMax<yMin)return false;
+  const floorY=Number.isFinite(minimumY)?Math.max(yMin,minimumY-1e-3):yMin;
+  if(yMax<floorY)return false;
+  const far=Number.isFinite(minimumY)?yMax-floorY+0.002:yMax-yMin+1;
   this._supportOptions.minHitY=minimumY;
-  return !!this.triangleWorld.ray(this._probe.set(x,yMax+.001,z),DOWN,yMax-yMin+1,this._supportOptions);
+  return !!this.triangleWorld.ray(this._probe.set(x,yMax+.001,z),DOWN,far,this._supportOptions);
  }
  // These indices are pure derived data. Any later gameplay query rebuilds
  // the identical cache lazily; release only after all stage setup consumers.

@@ -208,7 +208,7 @@ export function installSquidSpawnPresentation({ Actor, NetMatch, THREE, G, LANG,
     // The portrait can allocate these before the first native Actor.update.
     // Keep a safe resting pose even if the cut is skipped. Only sync owns aim.
     marker.visible = false;
-    pod.position.copy(actor.pos); pod.rotation.y = actor.team === 0 ? 0 : Math.PI;
+    pod.position.copy(actor.pos); pod.rotation.y = G.level?.native && Number.isFinite(actor.yaw) ? actor.yaw : (actor.team === 0 ? 0 : Math.PI);
     const rec = { pod, marker, launchedAt: -1, phase: null };
     ensureRoot()?.add(pod, marker);
     records.set(actor, rec);
@@ -216,17 +216,18 @@ export function installSquidSpawnPresentation({ Actor, NetMatch, THREE, G, LANG,
   };
   const drop = (actor, rec) => { portraits.release(rec); rec.pod.removeFromParent(); rec.marker.removeFromParent(); records.delete(actor); };
   const portraits = installIntroRoster(G, THREE, records, make, teamMat, drop);
-  const showPrompt = text => {
+  const showPrompt = (text, ranked) => {
     const doc = globalThis.document;
     if (!doc?.body) return;
     if (!prompt) {
       if (!text) return;
       prompt = doc.createElement('div'); prompt.id = 's3-squid-spawn-prompt'; prompt.setAttribute('role', 'status');
-      Object.assign(prompt.style, { position: 'fixed', left: '50%', top: '17%', transform: 'translateX(-50%)', zIndex: '6',
+      Object.assign(prompt.style, { position: 'fixed', left: '50%', top: '17%', transform: 'translateX(-50%)', zIndex: '12',
         pointerEvents: 'none', font: '800 clamp(16px,2.6vw,26px)/1.2 system-ui,sans-serif', color: '#fff',
-        textShadow: '0 2px 0 #000,0 0 6px #000', padding: '.35em .9em', borderRadius: '999px', background: 'rgba(0,0,0,.35)' });
+        textShadow: '0 2px 0 #000,0 0 6px #000', padding: '.35em .9em', borderRadius: '999px', background: 'rgba(12,13,24,.94)' });
       doc.body.appendChild(prompt);
     }
+    if (text && text !== promptText) prompt.style.top = ranked ? '70%' : '17%';
     if (text !== promptText) { promptText = text; prompt.textContent = text; prompt.style.display = text ? '' : 'none'; }
   };
   const sync = (actor, dt) => {
@@ -237,7 +238,7 @@ export function installSquidSpawnPresentation({ Actor, NetMatch, THREE, G, LANG,
       // Sweep records of actors that left the match (or a previous match).
       for (const [a, r] of records) if (!G.actors?.includes(a)) drop(a, r);
       const aiming = !!s && s.phase === 'aim' && actor.alive && G.match?.state === 'playing';
-      showPrompt(aiming ? squidSpawnPrompt(LANG, TXT?.mode) : '');
+      showPrompt(aiming ? squidSpawnPrompt(LANG, TXT?.mode) : '', G.match?.ranked);
     }
     if (!s && !rec) return;
     if (s && !rec) rec = make(actor);
@@ -253,7 +254,7 @@ export function installSquidSpawnPresentation({ Actor, NetMatch, THREE, G, LANG,
         rec.camWait = s; rig.pitch = Math.min(rig.pitch, SPAWNER_LOOK.aimPitch);
       }
       rec.launchedAt = -1; rec.pod.visible = true; rec.pod.scale.setScalar(1);
-      rec.pod.position.copy(actor.pos); rec.pod.rotation.y = actor.team === 0 ? 0 : Math.PI;
+      rec.pod.position.copy(actor.pos); rec.pod.rotation.y = G.level?.native && Number.isFinite(actor.yaw) ? actor.yaw : (actor.team === 0 ? 0 : Math.PI);
     } else if (rec.launchedAt < 0 && (s?.phase === 'flight' || s?.phase === 'landing' || !s)) rec.launchedAt = time;
     if (rec.launchedAt >= 0) {
       // Left behind, then gone "a few seconds" later (shrinks away).
@@ -289,6 +290,8 @@ export function installSquidSpawnPresentation({ Actor, NetMatch, THREE, G, LANG,
     } else if (s?.phase !== 'flight') rec.launchFx = false;
     if (!s && !rec.pod.visible) drop(actor, rec);
   };
+  A.rewindSpawnPortrait = function () { portraits.rewind(this); };
+  A.presentSpawn = function (dt) { sync(this, dt); };
   const update = A.update;
   A.update = function (dt) {
     portraits.rewind(this);

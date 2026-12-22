@@ -1120,6 +1120,7 @@ export function predictKitSub(api, projectiles, actor, options = {}) {
   const resolved=storm?null:id===actor.weapon?.sub?resolveSubForThrow(actor,held,SUB)
     :override?resolveSubAtCharge(actorSubSpec(actor,override),override.chargeable?curlingChargeFraction(held,override):0):null;
   if(!storm&&!resolved)return null;
+  if(!storm)actor.character?._itbFlush?.();
   const origin=storm?stormThrowPosition(actor,new THREE.Vector3())
     :bombPredictionPosition(actor,actor.pos.clone().add(new THREE.Vector3(0,1.35,0)));
   const velocity=new THREE.Vector3();

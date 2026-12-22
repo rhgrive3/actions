@@ -230,7 +230,7 @@ function finiteRemoteSample(s) {
   return true;
 }
 function unpackActor(s, ts) {`, 'validate owner numeric actor rows and bounded remote samples');
-    code = "import { syncRemoteInitialSquidSpawn } from '../../patches/splatoon3/runtime/respawn-lifecycle.mjs';\n" + code;
+    code = "import { syncRemoteInitialSquidSpawn, usesSquidSpawn } from '../../patches/splatoon3/runtime/respawn-lifecycle.mjs';\n" + code;
     patch('const TICK = 1 / 20;', 'const HIT_DELIVERY_LIMIT = 64;\nconst HIT_RECEIPT_LIMIT = 120;\nconst HIT_SEQUENCE_WINDOW = 65536;\nconst BOMB_BUDGET_WAIT = Symbol("bomb-budget-wait");\nconst NET_SWIM_VISIBILITY = Object.freeze([Object.freeze({ trail: true, splash: true }), Object.freeze({ trail: false, splash: true }), Object.freeze({ trail: true, splash: false }), Object.freeze({ trail: false, splash: false })]);\nconst ROLLER_FOLD_ATTACK = Object.freeze([Object.freeze({ vertical: false }), Object.freeze({ vertical: true })]);\nconst TICK = 1 / 20;', 'bounded hit transaction limits');
     code = "import { isPaintOrderClock, nextPaintOrderClock, paintClockComesAfter } from '../../patches/splatoon3/runtime/paint-ownership.mjs';\n" + code;
     patch('  if (a.invuln > 0) f |= F.invuln;', '  if (a.invuln > 0 || slamProtected(a) || splashdownProtected(a)) f |= F.invuln;', 'Slam authoritative invulnerability wire flag');
@@ -703,7 +703,7 @@ function unpackActor(s, ts) {`, 'validate owner numeric actor rows and bounded r
       // _remoteRespawn has already made this proxy alive. Let the installed
       // post-death respawn wrapper see the pending Turf event as a death-to-life
       // transition so an adopted bot enters Squid Spawn and keeps its final gauge.
-      if (G.match?.mode === 'turf' && !G.match?.opts?.range) a.alive = false;
+      if (usesSquidSpawn(G.match, G.level)) a.alive = false;
       a.respawn();
     } else if (a.alive && adoptionTransfer?.latest?.squidSpawn) {
       // The first post-respawn owner snapshot already contains the lifecycle;
@@ -1243,7 +1243,7 @@ function hasNativeSpawnSupport(actor, point) {
   if (!actor?.pos?.clone || !actor?.vel?.clone || typeof actor._resolve !== 'function'
     || typeof G.physics?.collideBody !== 'function' || typeof G.level?.groundHeight !== 'function') return false;
   const [x, y, z] = point || [];
-  const floor = G.level.groundHeight(x, z);
+  const floor = G.level.native ? G.level.groundHeight(x, z, y + .05) : G.level.groundHeight(x, z);
   if (!Number.isFinite(floor) || !Number.isFinite(y)) return false;
   const probe = Object.assign(Object.create(Object.getPrototypeOf(actor)), actor);
   probe.pos = actor.pos.clone().set(x, floor, z);
@@ -1262,7 +1262,7 @@ function hasNativeSpawnSupport(actor, point) {
 function packSquidSpawnState(actor) {
   const state = actor.s3?.squidSpawn;
   if (!state || !actor.alive) return null;
-  if (G.match?.mode !== 'turf' || G.match?.opts?.range) return null;
+  if (!usesSquidSpawn(G.match, G.level)) return null;
   const phase = state.phase === 'aim' ? 0 : state.phase === 'flight' ? 1 : state.phase === 'landing' ? 2 : -1;
   const target = phase === 0 ? spawnPointRow(state.target)
     : phase === 1 ? spawnPointRow(state.to || state.target) : null;
@@ -1274,7 +1274,7 @@ function readSquidSpawnState(row, actor, flags, tick, ownerTick, protection) {
   if (row === null) return null;
   if (!Array.isArray(row) || row.length !== 6 || row[0] !== SQUID_SPAWN_TAG
     || !actor || !(flags & F.alive) || !Number.isSafeInteger(ownerTick) || ownerTick !== tick
-    || G.match?.mode !== 'turf' || G.match?.opts?.range
+    || !usesSquidSpawn(G.match, G.level)
     || !Number.isSafeInteger(row[1]) || row[1] < 0 || row[1] > 2
     || !Number.isFinite(row[2]) || row[2] < 0 || row[2] > SQUID_SPAWN_FLIGHT_DURATION
     || !Number.isFinite(row[4]) || row[4] < 0

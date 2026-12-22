@@ -149,14 +149,22 @@ test('real _warmCharacters skips warmGtaoNormalVariants and warmProgramLinks whe
   const [{ fn: fireTimeout, ms }] = [...timers.values()];
   assert.equal(ms, 8000);
   fireTimeout();
+  // A real match then waits a bounded 12 s more for the unfinished warm.
+  const late = () => [...timers.values()].filter((t) => t.ms !== 8000);
+  for (let i = 0; i < 20 && late().length === 0; i++) await Promise.resolve();
+  assert.equal(late().length, 1, 'one bounded late-warm wait follows the 8 s cut');
+  const [{ fn: fireLate, ms: lateMs }] = late();
+  assert.equal(lateMs, 12000);
+  fireLate();
 
   await pending;
 
-  assert.equal(timers.size, 0, 'timeout timer is cleaned up after firing');
+  assert.equal(timers.size, 0, 'timeout timers are cleaned up after firing');
   assert.ok(events.includes('warmFirstUseMatchPrograms'));
   assert.ok(events.includes('shadowBatch.flush'));
-  assert.equal(events.includes('warmGtaoNormalVariants'), false, 'GTAO sync warm must be skipped on 8s timeout');
-  assert.equal(events.includes('warmProgramLinks'), false, 'program link warm must be skipped on 8s timeout');
+  assert.equal(events.includes('warmGtaoNormalVariants'), false, 'GTAO sync warm must be skipped while the warm is unfinished');
+  // Linking touches only programs that already exist, so it still runs: without it they link mid-match.
+  assert.equal(events.filter((e) => e === 'warmProgramLinks').length, 1, 'program links still finish inside the load');
 });
 
 test('real _warmCharacters skips all shader prewarm helpers during attract mode', async () => {

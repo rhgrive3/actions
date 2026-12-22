@@ -107,3 +107,20 @@ test('fire-only cancellation preserves the independently held R special throw', 
   a.intent.sub = false; tick(a, 60, 60);
   assert.equal(count(a), 1);
 });
+
+for (const hz of [60, 30, 20]) for (const id of ['storm', 'tacticooler', 'waveBreaker', 'splattercolorScreen']) {
+  test(`${id}: one fresh fire press throws once across ${hz} Hz display frames`, () => {
+    const a = start(id);
+    const frame = () => tick(a, 60, 60 / hz);
+    frame();
+    assert.equal(count(a), 0);
+    a.intent.fire = true;
+    frame();
+    a.intent.fire = false;
+    for (let i = 0; i < hz; i++) frame();
+    const devices = f.G.projectiles._s3AllSpecialObjects || [];
+    const deployed = id === 'waveBreaker' || id === 'splattercolorScreen'
+      ? devices.filter(o => o.owner === a && o.id === id).length : count(a);
+    assert.equal(deployed, 1);
+  });
+}

@@ -481,3 +481,72 @@ test('install is idempotent and disposal removes shared-source listeners and rel
   assert.equal(f.shared._listeners?.dispose?.length || 0, 0);
   assert.equal(selfOcclusionSnapshot(f.ch).disposed, true);
 });
+
+// Shader preparation inside the match loading fade (2026-12-21): the faded clones a local kid can draw mid-match
+// must exist and be compiled before the match, including LOD cross-fade twins and a reference head that lands late.
+function warmFixture({ head = null } = {}) {
+  const f = fixture();
+  const compiled = [];
+  const renderer = {
+    compileAsync(root) {
+      const mats = new Set();
+      root.traverse((o) => { if (o.isMesh && o.visible) for (const m of [].concat(o.material)) mats.add(m); });
+      compiled.push(mats);
+      return Promise.resolve();
+    },
+    getRenderTarget() { return null; }, setRenderTarget() {},
+  };
+  const camera = new THREE.PerspectiveCamera(), scene = new THREE.Scene();
+  const C = f.Character.prototype, native = Object.getOwnPropertyDescriptor(C.warmAll, Symbol.for('inkwave.characterWarmParent')).value;
+  assert.equal(typeof native, 'function');
+  // LOD tier meshes (hidden) and their dither twins, as Character._tierSet/_ditherMat provide them.
+  const tierMat = new THREE.MeshPhysicalMaterial({ color: '#335577' }), ditherMats = [new THREE.MeshPhysicalMaterial(), new THREE.MeshPhysicalMaterial()];
+  const tierMesh = new THREE.Mesh(new THREE.BoxGeometry(), tierMat); tierMesh.visible = false; tierMesh.userData.iwMat = 'skin';
+  f.ch.root.add(tierMesh);
+  f.ch.lodSets = [{ list: [tierMesh] }, null, null];
+  f.ch._ditherMat = (k, side) => { assert.equal(k, 'skin'); return ditherMats[side]; };
+  f.ch._localOctolingHeadReady = head;
+  return { ...f, renderer, camera, scene, compiled, tierMesh, tierMat, ditherMats };
+}
+
+test('local warm compiles faded clones of LOD cross-fade twins and restores tier materials', async () => {
+  const f2 = warmFixture();
+  const res = await f2.Character.prototype.warmAll.call(f2.ch, f2.renderer, f2.camera, f2.scene);
+  assert.equal(res, 17);
+  const all = new Set(f2.compiled.flatMap((s) => [...s]));
+  const keys = [...all].map((m) => m.customProgramCacheKey?.() || '');
+  assert(keys.filter((k) => k.includes('iwLocalAimFade1')).length >= 3, 'faded plain tier and both dither twins compile');
+  assert.equal(f2.tierMesh.material, f2.tierMat, 'tier mesh keeps its plain material');
+  assert.equal(f2.tierMesh.visible, false, 'tier visibility restored');
+  for (const d of f2.ditherMats) assert([...all].some((m) => m !== d && m.customProgramCacheKey?.().includes('iwLocalAimFade1') && m.color?.equals(d.color)), 'faded dither twin compiled');
+});
+
+test('a reference head that lands after the warm is compiled plain and faded before the warm resolves', async () => {
+  let land;
+  const head = new Promise((r) => { land = r; });
+  const w = warmFixture({ head });
+  const pending = w.Character.prototype.warmAll.call(w.ch, w.renderer, w.camera, w.scene);
+  await new Promise((r) => setTimeout(r, 0));
+  const before = w.compiled.length;
+  const headMat = new THREE.MeshStandardMaterial({ color: '#123456' });
+  const headMesh = new THREE.Mesh(new THREE.BoxGeometry(), headMat); headMesh.visible = false;
+  w.ch.bones.chest.add(headMesh);
+  land();
+  assert.equal(await pending, 17);
+  const after = w.compiled.slice(before);
+  assert(after.some((s) => s.has(headMat)), 'late head compiled plain');
+  assert(after.some((s) => [...s].some((m) => m !== headMat && m.customProgramCacheKey?.().includes('iwLocalAimFade1') && m.color?.equals(headMat.color))), 'late head compiled faded');
+  assert.equal(headMesh.visible, false);
+  assert.equal(headMesh.material, headMat);
+});
+
+test('a reference head that never lands does not hold the warm past its bound', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const w = warmFixture({ head: new Promise(() => {}) });
+  let done = false;
+  const pending = w.Character.prototype.warmAll.call(w.ch, w.renderer, w.camera, w.scene).then((v) => { done = true; return v; });
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.equal(done, false);
+  t.mock.timers.tick(15000);
+  assert.equal(await pending, 17);
+});

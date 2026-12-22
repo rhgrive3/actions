@@ -336,3 +336,29 @@ test('neutral look skips exponential work while preserving exact baseline arithm
  const f=await world(),baseline=(state,axis,target,dt,rate=60)=>{if(!(Number.isFinite(dt)&&dt>0))return 0;target=Math.max(-1,Math.min(1,Number.isFinite(target)?target:0));const old=Number.isFinite(state[axis])?state[axis]:0;if(!(Number.isFinite(rate)&&rate>0)){state[axis]=target;return target*dt;}const k=-Math.expm1(-rate*dt);state[axis]=old+(target-old)*k;return target*dt+(old-target)*k/rate;};
  for(const old of [0,-0,NaN,Infinity,-1e-30,1e-30,.5,-1])for(const target of [0,-0,NaN,Infinity,1e-20,1,-2])for(const dt of [0,-1,NaN,Infinity,Number.MIN_VALUE,1/120,1/60,.25,4])for(const rate of [0,-1,NaN,Infinity,1e-30,60]){const a={x:old},b={x:old},expected=baseline(a,'x',target,dt,rate),actual=f.integrateLookAxis(b,'x',target,dt,rate);assert(Object.is(actual,expected),`${old}/${target}/${dt}/${rate} displacement`);assert(Object.is(a.x,b.x),'state');}
 });
+
+test('スーパージャンプの自動旋回は Worker と通常表示で一致し、表示時に二重適用しない', async () => {
+  const { G, a, rig, CameraRig, THREE } = await world();
+  for (const hz of [120, 90, 60, 30, 20]) {
+    const worker = new CameraRig(new THREE.PerspectiveCamera());
+    const dt = 1 / hz;
+    rig.pitch = worker.pitch = -0.45;
+    rig.yaw = worker.yaw = 0;
+    rig._sjLandT = 99;
+    for (let i = 0; i < 2 * hz; i++) {
+      const jump = a.superJumpState = i < hz ? {
+        phase: 'flight', from: new THREE.Vector3(), to: new THREE.Vector3(8, 0, 5), t: i * dt, dur: 1
+      } : null;
+      G.match = { _simulationOwner: { ownsJumpAim: false } };
+      rig.update(dt);
+      worker._advanceJumpAim(jump, !!jump, dt);
+      assert.equal(worker.pitch, rig.pitch);
+      assert.equal(worker.yaw, rig.yaw);
+      G.match._simulationOwner.ownsJumpAim = true;
+      rig.update(dt);
+      assert.equal(worker.pitch, rig.pitch);
+      assert.equal(worker.yaw, rig.yaw);
+      if (!i) close(rig.pitch, -0.3 - 0.15 * Math.exp(-4 * dt));
+    }
+  }
+});

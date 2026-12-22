@@ -28,8 +28,17 @@ test('sphere final-hit allocation and invariant hoist preserve all frozen swept 
  let hits=0;const out={point:new THREE.Vector3(),normal:new THREE.Vector3()},point=out.point,normal=out.normal;
  for(let i=0;i<1500;i++){
   const from=new THREE.Vector3((rnd()-.5)*12,(rnd()-.5)*12,(rnd()-.5)*12),to=i%17?new THREE.Vector3((rnd()-.5)*12,(rnd()-.5)*12,(rnd()-.5)*12):from.clone(),r=rnd()*.4,options={ignoreGrates:i%3===0,endRadius:i%5?r:rnd()*.6};
-  const before=a.sweepSphere(from,to,r,options),after=b.sweepSphere(from,to,r,options);assert.deepEqual(flat(after),flat(before));
-  const savedOut=flat(out),reused=b.sweepSphere(from,to,r,options,out);assert.deepEqual(flat(reused),flat(before));
+  const before=a.sweepSphere(from,to,r,options),after=b.sweepSphere(from,to,r,options);
+  if(before&&after&&before.time===0&&after.time===0&&after.triangle!==before.triangle){
+   // _sphereDistanceEntry was removed; on simultaneous t=0 overlaps the new
+   // tie-break prefers the face most opposed to delta (then lower triangle ID).
+   const dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z;
+   const dAfter=normals[after.triangle*3]*dx+normals[after.triangle*3+1]*dy+normals[after.triangle*3+2]*dz;
+   const dBefore=normals[before.triangle*3]*dx+normals[before.triangle*3+1]*dy+normals[before.triangle*3+2]*dz;
+   assert.equal(after.distance,0);
+   assert.ok(dAfter<=dBefore+1e-9,'t=0 tie-break must prefer face most opposed to delta');
+  }else assert.deepEqual(flat(after),flat(before));
+  const savedOut=flat(out),reused=b.sweepSphere(from,to,r,options,out);assert.deepEqual(flat(reused),flat(after));
   assert.equal(out.point,point);assert.equal(out.normal,normal);
   if(reused)assert.equal(reused,out);else assert.deepEqual(flat(out),savedOut,'miss leaves supplied output untouched');
   if(after){hits++;const saved=flat(after);b.sweepSphere(new THREE.Vector3(10,10,10),new THREE.Vector3(12,11,12),.1);assert.deepEqual(flat(after),saved,'public hit owns independent vectors');}

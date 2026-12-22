@@ -43,7 +43,9 @@ const SUB_RELEASE_MEMO = `  if (!inp?.sub && !inp?.subReleased && hold === 0 && 
 const sha = source => createHash('sha256').update(source).digest('hex');
 function previousRuntime(rel, source) {
   if (rel !== TARGET) return source;
-  assert.equal(sha(source), CURRENT_SHA, 'whole current source epoch');
+  assert.equal(sha(source), 'bc65f4bc4809d299ecd982ef2cafba07b203ab06b89b15acee7e8303ae97ac84', 'deferred pose flush epoch');
+  source = source.replace('  if(!storm)actor.character?._itbFlush?.();\n', '');
+  assert.equal(sha(source), CURRENT_SHA, 'whole pre-flush source epoch');
   assert.equal(source.split(SUB_RELEASE_MEMO).length, 2, 'only the reviewed idle sub-release memo is reversed first');
   const prior = source.replace(SUB_RELEASE_MEMO, '');
   assert.equal(sha(prior), CANDIDATE_SHA, 'whole candidate source epoch');

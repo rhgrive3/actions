@@ -1372,42 +1372,58 @@ export function botEvaluateTurfPaint(brain, G, actor, move, wantMove, baseYaw, a
  * - Smoothly biases yaw sweep toward unpainted flanks and damps sweep jitter during weapon post-shot lock.
  */
 
-function probeUphillTerrainSlope(G, actor, yaw) {
-  const gh = G?.level?.groundHeight;
+// Turf aim and the movement tail often look up the same ramp in one tick.
+// Only the native immutable triangle query is reusable. Keep custom ground
+// providers (including instance overrides) observable on every call.
+const slopeProbes = new WeakMap();
+
+function probeUphillTerrainSlope(brain, G, actor, yaw) {
+  const level = G?.level, gh = level?.groundHeight;
   const pos = actor?.pos;
   if (typeof gh !== 'function' || !pos || !Number.isFinite(yaw)) return 0;
+  const clock = G.game?.s3Clock;
+  const world = level.triangleWorld;
+  const reusable = brain && clock?.advancing && level.native &&
+    gh === level.constructor?.prototype?.groundHeight && world?.hasCanonicalRay?.();
+  let memo;
+  if (reusable) {
+    memo = slopeProbes.get(brain);
+    if (memo && memo.clock === clock && memo.tick === clock.ticks &&
+        memo.actor === actor && memo.level === level && memo.world === world &&
+        memo.revision === level.collisionRevision && memo.gh === gh &&
+        Object.is(memo.x, pos.x) && Object.is(memo.y, pos.y) &&
+        Object.is(memo.z, pos.z) && Object.is(memo.yaw, yaw)) return memo.best;
+  }
+
   const sy = Math.sin(yaw);
   const cy = Math.cos(yaw);
-  const baseY = pos.y;
   const STEP = 0.8;
-  // Probe 4 consecutive walkable steps ahead so continuous ramps/stairs are detected
-  // while sheer box walls, thin barriers, and flat raised ledges are rejected.
-  let prevY = baseY;
-  const ys = [baseY, 0, 0, 0, 0];
-  const valid = [true, false, false, false, false];
+  // Keep the previous height as the next ray's ceiling reference. A rise
+  // needs at least two consecutive steps, with the original strict bounds.
+  let prevY = pos.y, startY = prevY, steps = 0, best = 0;
   for (let i = 1; i <= 4; i++) {
     const d = STEP * i;
-    const y = gh.call(G.level, pos.x + sy * d, pos.z + cy * d, prevY + 0.90);
+    const y = gh.call(level, pos.x + sy * d, pos.z + cy * d, prevY + 0.90);
     if (!Number.isFinite(y)) break;
-    ys[i] = y;
-    valid[i] = true;
-    prevY = y;
-  }
-  let runStart = -1;
-  let best = 0;
-  for (let i = 1; i <= 4; i++) {
-    const dy = valid[i] && valid[i - 1] ? ys[i] - ys[i - 1] : -1;
-    const isWalkableRise = dy > 0.06 && dy < 0.78;
-    if (isWalkableRise) {
-      if (runStart < 0) runStart = i - 1;
-      const steps = i - runStart;
-      if (steps >= 2) {
-        const slope = Math.atan2(ys[i] - ys[runStart], steps * STEP);
+    const dy = y - prevY;
+    if (dy > 0.06 && dy < 0.78) {
+      if (!steps) startY = prevY;
+      if (++steps >= 2) {
+        const slope = Math.atan2(y - startY, steps * STEP);
         if (slope > best) best = slope;
       }
     } else {
-      runStart = -1;
+      steps = 0;
     }
+    prevY = y;
+  }
+  if (reusable) {
+    if (!memo) slopeProbes.set(brain, memo = {});
+    memo.clock = clock; memo.tick = clock.ticks;
+    memo.actor = actor; memo.level = level; memo.world = world;
+    memo.revision = level.collisionRevision; memo.gh = gh;
+    memo.x = pos.x; memo.y = pos.y; memo.z = pos.z;
+    memo.yaw = yaw; memo.best = best;
   }
   return best;
 }
@@ -1432,7 +1448,7 @@ export function botClimbSlopePitch(brain, G, actor, wantYaw, wantPitch, move = n
   } else if (actor.vel && Number.isFinite(actor.vel.x) && Number.isFinite(actor.vel.z) && (actor.vel.x * actor.vel.x + actor.vel.z * actor.vel.z) > 0.25) {
     probeYaw = Math.atan2(actor.vel.x, actor.vel.z);
   }
-  let upSlope = probeUphillTerrainSlope(G, actor, probeYaw);
+  let upSlope = probeUphillTerrainSlope(brain, G, actor, probeYaw);
   if (actor.vel && Number.isFinite(actor.vel.y) && actor.vel.y > 0.35) {
     const hs = Math.hypot(actor.vel.x || 0, actor.vel.z || 0);
     if (hs > 0.5) {
@@ -1524,7 +1540,7 @@ export function botStabilizeTurfAim(brain, G, actor, family, baseYaw, currentWan
         }
       }
     }
-    const terrainUpSlope = probeUphillTerrainSlope(G, actor, baseYaw);
+    const terrainUpSlope = probeUphillTerrainSlope(brain, G, actor, baseYaw);
     const upSlope = Math.max(navUpSlope, terrainUpSlope);
     if (upSlope > 0.08) {
       pitch = clampVal(Math.max(pitch + upSlope * 0.95, upSlope * 0.75), -0.45, 0.65);

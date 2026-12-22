@@ -802,3 +802,143 @@ test('CPU #2/#5: ranked-tower-grate is treated as dynamic and Float32Array block
   assert.equal(oEdge, bEdge, 'fractional AABB boundary splat claimed parity');
   assert.deepEqual(optH.cpuSplatCalls, baseH.cpuSplatCalls, 'fractional AABB boundary splat _cpuSplat parity');
 });
+
+test('CPU #2: bodyExt pre-filter skips _cpuSplat outside body bounds in packed & fallback paths while preserving grid, claimed, orderState, and entries parity', async () => {
+  const [base, opt] = await Promise.all([
+    loadComposedPaint({ inkCorePerf: false }),
+    loadComposedPaint({ inkCorePerf: true }),
+  ]);
+
+  const makeWallAndFloorStage = (V3, { dynamic = false } = {}) => {
+    const level = new MockSpatialLevel(V3, { native: false });
+    let off = 0;
+    const alloc = (nu, nv) => { const g = off; off += nu * nv; return g; };
+    // Face 0: wall at z=0 facing +z, spanning u in [0,6], v (y) in [0,4]
+    level.addBlock({
+      aabbMin: [-2, -2, -2],
+      aabbMax: [8, 6, 2],
+      dynamic,
+      faceSpecs: [
+        { origin: [0, 0, 0], n: [0, 0, 1], u: [1, 0, 0], v: [0, 1, 0], su: 6, sv: 4, nu: 12, nv: 8, cu: 0.5, cv: 0.5, turf: false, wall: true, grid: alloc(12, 8) },
+      ],
+    });
+    // Face 1: horizontal floor at y=0, spanning u (x) in [0,6], v (z) in [0,6]
+    level.addBlock({
+      aabbMin: [-2, -1, -2],
+      aabbMax: [8, 1, 8],
+      dynamic,
+      faceSpecs: [
+        { origin: [0, 0, 0], n: [0, 1, 0], u: [1, 0, 0], v: [0, 0, 1], su: 6, sv: 6, nu: 12, nv: 12, cu: 0.5, cv: 0.5, turf: true, wall: false, grid: alloc(12, 12) },
+      ],
+    });
+    const grid = new Uint8Array(off);
+    const dead = new Uint8Array(off);
+    return { level, grid, dead };
+  };
+
+  const makeRealCpuPaint = (ns, level, grid, dead) => {
+    const noopDispose = { dispose() {} };
+    const cpuSplatCalls = [];
+    const origCpuSplat = ns.PaintSystem.prototype._cpuSplat;
+    const paint = Object.assign(Object.create(ns.PaintSystem.prototype), {
+      level,
+      grid,
+      dead,
+      counts: [0, 0],
+      version: 0,
+      growing: [],
+      _splatEntryPool: [],
+      _growthTeams: [0, 0],
+      _growthTrackedCount: 0,
+      _growthUnknownCount: 0,
+      _splatGrowthPool: [],
+      _splatPoolsDisposed: false,
+      _splatPoolStats: { entryArraysCreated: 0, entryArraysReused: 0, growthRecordsCreated: 0, growthRecordsReused: 0 },
+      _wetUntil: 0,
+      clock: 0,
+      _layoutVersion: 1,
+      rt: noopDispose,
+      geo: noopDispose,
+      mat: noopDispose,
+      dryMesh: { geometry: noopDispose, material: noopDispose },
+      _paintCurrentOrder: 0,
+      _preparePaintOwnership() {},
+      _paintClaimPreparedCell() { return true; },
+      _markDryDirty() {},
+      _rippledNear: () => true,
+      _emitGrowth: () => {},
+      _kind(opts, r, st, sAmt) {
+        if (typeof opts.kind === 'number') return opts.kind;
+        return ns.PaintSystem.prototype._kind.call(this, opts, r, st, sAmt);
+      },
+      ripple() { throw new Error('unexpected ripple'); },
+      _cpuSplat(...args) {
+        cpuSplatCalls.push([args[0].id, args[1], args[2], args[3], args[9]]);
+        return origCpuSplat.apply(this, args);
+      },
+    });
+    return { paint, cpuSplatCalls };
+  };
+
+  // Both packed (dynamic=false) and fallback (dynamic=true) paths
+  for (const dynamic of [false, true]) {
+    const mode = dynamic ? 'fallback' : 'packed';
+    const cases = [
+      // 1. Wall DRIP_REACH zone: center at y = -2.2, radius = 1.0, dn = 0.0 -> rr = 1.0
+      //    bodyExt = 1.0 * 1.5 = 1.5 -> lv = -2.2 < -1.5 (skip _cpuSplat)
+      //    broad ext + DRIP_REACH = 1.0 * (REACH + 3.9) -> inside entries!
+      { name: 'wall drip-only skip', center: [3, -2.2, 0.0], radius: 1.0, team: 0, opts: { seed: 0.25 }, expectSkipFace: 0 },
+      // 2. Floor outer-ancillary zone: center at x = -1.7, radius = 1.0, dn = 0.1 -> rr = sqrt(0.99) ≈ 0.995
+      //    bodyExt ≈ 1.492 -> lu = -1.7 < -1.492 (skip _cpuSplat on floor face 1), while inside broad ext
+      { name: 'floor ancillary-only skip', center: [-1.7, 0.1, 3.0], radius: 1.0, team: 1, opts: { seed: 0.42 }, expectSkipFace: 1 },
+      // 3. K_ROLL just inside composed bodyExt (Math.hypot(0.65, 0.84) ≈ 1.0621) but outside upstream (0.9788)
+      { name: 'roll composed bodyExt boundary include', center: [-1.02, 0.0, 3.0], radius: 1.0, team: 0, opts: { seed: 0.3, kind: 'roll', stretch: [0, 0, 1] }, expectHitFace: 1 },
+      // 4. Stencil kind 14 with negative stretchAmt: center inside Math.max(1,1+sa)*1.42*rr
+      { name: 'stencil kind 14 negative stretch', center: [-1.3, 0.0, 3.0], radius: 1.0, team: 0, opts: { seed: 0.5, kind: 14, stretch: [1, 0, 0], stretchAmt: -0.5 }, expectHitFace: 1 },
+    ];
+
+    for (const tc of cases) {
+      const bSt = makeWallAndFloorStage(base.exports.THREE.Vector3, { dynamic });
+      const oSt = makeWallAndFloorStage(opt.exports.THREE.Vector3, { dynamic });
+      const bH = makeRealCpuPaint(base.exports, bSt.level, bSt.grid, bSt.dead);
+      const oH = makeRealCpuPaint(opt.exports, oSt.level, oSt.grid, oSt.dead);
+      const mkOpts = (V3) => {
+        const o = { ...tc.opts };
+        if (o.stretch) o.stretch = new V3(...o.stretch);
+        return o;
+      };
+      const bc = base.exports.PaintSystem.prototype.splat.call(bH.paint, new base.exports.THREE.Vector3(...tc.center), tc.radius, tc.team, mkOpts(base.exports.THREE.Vector3));
+      const oc = opt.exports.PaintSystem.prototype.splat.call(oH.paint, new opt.exports.THREE.Vector3(...tc.center), tc.radius, tc.team, mkOpts(opt.exports.THREE.Vector3));
+
+      assert.equal(oc, bc, `${mode} ${tc.name}: claimed mismatch`);
+      assert.deepEqual(oSt.grid, bSt.grid, `${mode} ${tc.name}: grid mismatch`);
+      assert.deepEqual(oH.paint.counts, bH.paint.counts, `${mode} ${tc.name}: counts mismatch`);
+      assert.equal(oH.paint.version, bH.paint.version, `${mode} ${tc.name}: version mismatch`);
+      assert.deepEqual(normalizeEntries(oH.paint.growing), normalizeEntries(bH.paint.growing), `${mode} ${tc.name}: entries mismatch`);
+
+      if (tc.expectSkipFace !== undefined) {
+        assert.ok(bH.cpuSplatCalls.some((c) => c[0] === tc.expectSkipFace), `${mode} ${tc.name}: baseline should have called _cpuSplat on face ${tc.expectSkipFace}`);
+        assert.ok(!oH.cpuSplatCalls.some((c) => c[0] === tc.expectSkipFace), `${mode} ${tc.name}: optimized must skip _cpuSplat on face ${tc.expectSkipFace}`);
+        assert.ok(normalizeEntries(oH.paint.growing).some((arr) => arr.some((e) => e[0] === tc.expectSkipFace)), `${mode} ${tc.name}: entries must still include face ${tc.expectSkipFace}`);
+      }
+      if (tc.expectHitFace !== undefined) {
+        assert.ok(oH.cpuSplatCalls.some((c) => c[0] === tc.expectHitFace), `${mode} ${tc.name}: optimized must still call _cpuSplat on face ${tc.expectHitFace}`);
+      }
+    }
+  }
+
+  // Verify rr <= 0.02 WITH active orderState still marks orderState.accepted = true
+  const oStOrder = makeWallAndFloorStage(opt.exports.THREE.Vector3, { dynamic: false });
+  const oHOrder = makeRealCpuPaint(opt.exports, oStOrder.level, oStOrder.grid, oStOrder.dead);
+  oHOrder.paint._paintCurrentOrder = 42;
+  let capturedAccepted = null;
+  const origFn = oHOrder.paint._cpuSplat;
+  oHOrder.paint._cpuSplat = function (...args) {
+    const r = origFn.apply(this, args);
+    if (args[11]) capturedAccepted = args[11].accepted;
+    return r;
+  };
+  const cOrder = opt.exports.PaintSystem.prototype.splat.call(oHOrder.paint, new opt.exports.THREE.Vector3(3.0, 0.9999, 3.0), 1.0, 0, { seed: 0.1 });
+  assert.equal(cOrder, 0);
+  assert.equal(capturedAccepted, true, 'rr <= 0.02 with active orderState must still call _cpuSplat and set orderState.accepted = true');
+});

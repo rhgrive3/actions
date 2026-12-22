@@ -65,6 +65,26 @@ function startup(source, online) {
   source = replaceOnce(source, palette, palette + '\n    if (!flow.current()) return;', 'startup palette reentry');
   source = replaceOnce(source, '    m.setup();', '    flow.match = m;\n    m.setup();\n    if (!flow.current()) return;', 'intentional match ownership');
   source = replaceOnce(source, '    await this._warmCharacters(m);', '    await this._warmCharacters(m, flow);\n    if (!flow.current()) return;', 'startup character warm');
+  if (!online) {
+    source = replaceOnce(source, '    flow.match = m;\n    m.setup();', `    flow.match = m;
+    let matchThread;
+    if (m.mode === 'turf' && !m.opts.range && !G.netm && G.level?.native &&
+        typeof Worker === 'function' && /^(1|verify)$/.test(params.get('matchWorker'))) {
+      // Do not integrate the half-built match while assets and the second
+      // realm load. No battle clock or input command exists before start().
+      m._simulationOwner = { advance: () => true };
+      try { matchThread = await import('../patches/splatoon3/runtime/match-owner.mjs'); }
+      catch (error) { delete m._simulationOwner; console.warn('[INKWAVE] match worker unavailable', error); }
+      if (!flow.current()) return;
+    }
+    if (matchThread) matchThread.setup(m); else m.setup();`, 'offline worker setup');
+    source = replaceOnce(source, '    await this._warmCharacters(m, flow);',
+      `    await this._warmCharacters(m, flow);
+    if (matchThread && flow.current()) {
+      delete m._simulationOwner;
+      if (!m.ranked) await matchThread.prepare(this, G, m, flow, params.get('matchWorker'));
+    }`, 'offline worker admission');
+  }
   if (online) {
     source = replaceOnce(source, '    nm.bind(m);',
       '    nm.bind(m);\n    if (this._matchFlow !== flow || this.match !== m || G.net !== flow.net || G.net?.tr !== flow.room || G.net?.match !== flow.sessionMatch || G.netm !== nm) return;\n    flow.netm = nm;\n    if (!flow.current()) return;',

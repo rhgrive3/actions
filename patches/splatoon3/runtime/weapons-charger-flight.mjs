@@ -189,6 +189,7 @@ export function installChargerFlight(api,completion) {
   const keepCalibrationMuzzle = new THREE.Vector3(0, 0.058, 0.686);
   const keepBody = new THREE.Vector3();
   function resolveKeepOrigin(actor, out) {
+    actor.character?._itbFlush?.(); // pose owed from undrawn ticks (intermediate-tick-budget.mjs)
     const gun = actor.character?.weapon;
     if (!gun?.off?.localToWorld ||
         !storedChargerModelMuzzle(keepMuzzle, keepCalibrationMuzzle, out)) return false;

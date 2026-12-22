@@ -326,10 +326,10 @@ export function installSupportGameplay(api) {
     const state=this.specialActive;state.t+=dt;
     const enemy=!!this.onEnemy;
     if(state.phase==='hold'){
-      const released=(state.subHeld&&!this.intent.sub)||(state.fireHeld&&!this.intent.fire);
+      const throwRequested=(state.subHeld&&!this.intent.sub)||(!state.fireHeld&&this.intent.fire);
       state.subHeld=!!this.intent.sub;state.fireHeld=!!this.intent.fire;
       this.form=this.intent.squid?'squid':'kid';this._horizontal?.(dt,this.form==='squid',enemy);this._integrate?.(dt,this.form==='squid',enemy);
-      if(released){state.phase='throw';state.t=0;this.form='kid';this.character?.trigger?.('throw');}
+      if(throwRequested){state.phase='throw';state.t=0;this.form='kid';this.character?.trigger?.('throw');}
     }else{
       this.form='kid';this._horizontal?.(dt,false,enemy);this._integrate?.(dt,false,enemy);
       if(state.t+1e-9>=TACTICOOLER.windupSeconds){throwCooler(this,G.projectiles,G,THREE,Hit);this.specialActive=null;}

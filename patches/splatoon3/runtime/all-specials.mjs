@@ -2391,7 +2391,7 @@ function activeStep(rt,actor,dt) {
       state.stampHolding=false;state.stampCount=0;state.jumpStampAt=null;state.stampHasJumpSwing=false;
     }
     state.phase=throwing?'aimThrow':'active';s.phase=state.phase;
-    if(edges.subUp)queueSubThrow(state,42,throwStamp);
+    if(edges.subUp || (throwing && edges.fire))queueSubThrow(state,42,throwStamp);
     else if(elapsed+1e-8>=state.duration)endSpecial(rt,actor,'duration');
     return;
   }
@@ -2782,11 +2782,12 @@ function activeStep(rt,actor,dt) {
   }
   if(state.id==='splattercolorScreen'){
     moveActor(rt,actor,dt,state,{squid:true});
-    if(edges.subUp){queueSubThrow(state,13,deployScreen);return;}return;
+    if(edges.subUp || edges.fire)queueSubThrow(state,13,deployScreen);
+    return;
   }
   if(state.id==='waveBreaker'){
     moveActor(rt,actor,dt,state,{squid:true});
-    if(edges.subUp)queueSubThrow(state,actor.weapon.sub==='inkMine'?16:5,deployWave);
+    if(edges.subUp || edges.fire)queueSubThrow(state,actor.weapon.sub==='inkMine'?16:5,deployWave);
     return;
   }
 }

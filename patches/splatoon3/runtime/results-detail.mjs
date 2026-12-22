@@ -31,7 +31,7 @@ const dash = v => v === null || v === undefined ? '—' : String(v);
 export function detailCells(p, weapons = deps.WEAPONS) {
   const d = p.detail || {};
   return [p.name, weapons?.[p.weapon]?.name || p.weapon || '', dash(d.splats ?? p.directSplats ?? p.splats), dash(d.assists ?? p.assists), dash(d.deaths ?? p.deaths),
-    dash(d.turf ?? p.turf), dash(d.attacks), d.accuracy == null ? '—' : `${Math.round(d.accuracy * 100)}%`, dash(d.hits), dash(d.damage), dash(d.subs), dash(d.specials ?? p.specials)];
+    dash(p.turf ?? d.turf), dash(d.attacks), d.accuracy == null ? '—' : `${Math.round(d.accuracy * 100)}%`, dash(d.hits), dash(d.damage), dash(d.subs), dash(d.specials ?? p.specials)];
 }
 export const DETAIL_COLUMNS = ['player', 'weapon', 'kills', 'assists', 'deaths', 'turf', 'attacks', 'accuracy', 'hits', 'damage', 'subs', 'specials'];
 

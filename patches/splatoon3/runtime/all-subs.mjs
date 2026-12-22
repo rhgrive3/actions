@@ -2176,6 +2176,7 @@ export function predictCatalogueSub(api, projectiles, actor, options = {}) {
     sensorRadius: gearCurve(ap, ...base.sensorRadiusTiers),
   } : base;
   const placed = id === 'inkMine' || id === 'beakon';
+  if (!placed) actor.character?._itbFlush?.();
   const pos = placed ? actor.pos.clone() : bombPredictionPosition(actor, actor.pos.clone().add(new api.THREE.Vector3(0,1.35,0)));
   const velocity = placed ? new api.THREE.Vector3() : launchVelocity(api,projectiles,actor,spec);
   const result = createThrowPrediction(id,pos,velocity,options);

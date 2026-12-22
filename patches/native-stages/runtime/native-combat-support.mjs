@@ -5,41 +5,83 @@ import {GroundHit} from '../../../src/game/physics.js';
 // and resolves real ground support. Flying/kinematic specials keep ownership.
 const groundedMoveIntent=a=>!a.specialActive||a.specialActive.id==='trizooka'&&a.specialActive.phase==='charge'&&a.s3Trizooka?.active===true&&a.form==='kid';
 
+const COARSE_STEP=0.48,SLOPE_REFINE_NY=0.78,HEIGHT_REFINE_DY=0.30;
+const isSafeHit=(L,hit)=>!!(hit.hit&&hit.block>=0&&L.blocks[hit.block]?.solid&&Number.isFinite(hit.y));
+
 /** A lower display hull is not a supported combat walk from an upper deck.
  * Probe successive real foot placements with the installed step dimensions,
- * so continuous ramps remain legal and unqualified cliff drops do not. */
+ * stepping coarsely (0.48 m = 2*footRadius) on flat decks and refining to
+ * footRadius on steep slopes or large height deltas so continuous ramps stay
+ * legal and unqualified cliff drops do not. */
 export function nativeCombatWet(brain,G,x,z,y){
  const a=brain.a;
  if(!G.level?.native||G.physics?.level!==G.level||!a?.alive||!a.grounded||(brain.mode!=='fight'&&brain.mode!=='retreat')||a.climbing||!groundedMoveIntent(a)||a.superJumpState||a.s3?.squidSpawn)return null;
  const distance=Math.hypot(x-a.pos.x,z-a.pos.z);
  if(!Number.isFinite(distance)||!Number.isFinite(y))return true;
  const hit=brain._nativeCombatGround||(brain._nativeCombatGround=new GroundHit());
- const squid=a.form==='squid',up=squid?PLAYER.squidStepUp:PLAYER.stepUp;
- const count=Math.max(1,Math.ceil(distance/PLAYER.footRadius));let height=y;
- // Edge steering calls this repeatedly for the same actor position and form.
- // The starting foot-ring is identical in every direction. Reuse only inside
- // one synchronous _edgeGuard call (see native-stages/adapter.mjs), never for
- // another tick, move, world, form or physics owner. Every subsequent sample
- // retains the original installed 9-ray groundProbe, order and thresholds.
+ const squid=a.form==='squid',up=squid?PLAYER.squidStepUp:PLAYER.stepUp,down=PLAYER.stepDown,foot=PLAYER.footRadius;
+ const ax=a.pos.x,az=a.pos.z,dx=x-ax,dz=z-az;
+ // Edge steering calls this repeatedly for the same actor position and form,
+ // first at 0.45 m and then at lookahead along the same ray. Reuse both the
+ // starting foot ring and the last safe endpoint along the same direction
+ // strictly inside one synchronous _edgeGuard call (never across ticks).
  const cache=brain._nativeCombatEdgeProbe;
- for(let i=0;i<=count;i++){
-  if(i===0&&cache?.active&&cache.ready&&cache.actor===a&&
-      cache.level===G.level&&cache.physics===G.physics&&
-      cache.x===a.pos.x&&cache.y===y&&cache.z===a.pos.z&&cache.squid===squid){
-   if(!cache.safe)return true;
-   height=cache.height;
-   continue;
-  }
-  const t=i/count;
-  G.physics.groundProbe(a.pos.x+(x-a.pos.x)*t,height,a.pos.z+(z-a.pos.z)*t,up,PLAYER.stepDown,PLAYER.footRadius,hit,squid);
-  const safe=!!(hit.hit&&hit.block>=0&&G.level.blocks[hit.block]?.solid&&Number.isFinite(hit.y));
-  if(i===0&&cache?.active){
+ const sameScope=!!(cache?.active&&cache.ready&&cache.actor===a&&
+  cache.level===G.level&&cache.physics===G.physics&&
+  cache.x===ax&&cache.y===y&&cache.z===az&&cache.squid===squid);
+ let h0=y,ny0=1;
+ if(sameScope){
+  if(!cache.safe)return true;
+  h0=cache.height;ny0=cache.ny??1;
+ }else{
+  G.physics.groundProbe(ax,y,az,up,down,foot,hit,squid);
+  const safe=isSafeHit(G.level,hit),ny=hit.normal?.y??0;
+  if(cache?.active){
    cache.actor=a;cache.level=G.level;cache.physics=G.physics;
-   cache.x=a.pos.x;cache.y=y;cache.z=a.pos.z;cache.squid=squid;
-   cache.height=hit.y;cache.safe=safe;cache.ready=true;
+   cache.x=ax;cache.y=y;cache.z=az;cache.squid=squid;
+   cache.height=hit.y;cache.ny=ny;cache.safe=safe;cache.ready=true;
+   cache.lastDist=0;
   }
   if(!safe)return true;
-  height=hit.y;
+  h0=hit.y;ny0=ny;
+ }
+ let startT=0,prevH=h0,prevNy=ny0;
+ if(sameScope&&distance>cache.lastDist&&cache.lastDist>0.01){
+  const ux=dx/distance,uz=dz/distance;
+  if(Math.abs(ux*cache.lastUz-uz*cache.lastUx)<0.03&&ux*cache.lastUx+uz*cache.lastUz>0.99){
+   startT=cache.lastDist/distance;prevH=cache.lastH;prevNy=cache.lastNy;
+  }
+ }
+ const remDist=distance*(1-startT);
+ const count=Math.max(1,Math.ceil(remDist/COARSE_STEP));
+ let prevT=startT;
+ for(let i=1;i<=count;i++){
+  const t=startT+(1-startT)*(i/count),segLen=distance*(t-prevT);
+  G.physics.groundProbe(ax+dx*t,prevH,az+dz*t,up,down,foot,hit,squid);
+  const safe=isSafeHit(G.level,hit),hy=hit.y,ny=hit.normal?.y??0;
+  // A flat tread can hide the next step. Retry a missed endpoint
+  // from each intermediate support, even when the last normal was vertical.
+  if(segLen>foot&&(!safe||Math.abs(hy-prevH)>HEIGHT_REFINE_DY||ny<SLOPE_REFINE_NY||prevNy<SLOPE_REFINE_NY)){
+   const subCount=Math.ceil(segLen/foot);
+   let subH=prevH;
+   for(let j=1;j<subCount;j++){
+    const st=prevT+(t-prevT)*(j/subCount);
+    G.physics.groundProbe(ax+dx*st,subH,az+dz*st,up,down,foot,hit,squid);
+    if(!isSafeHit(G.level,hit))return true;
+    subH=hit.y;
+   }
+   if(!safe){
+    G.physics.groundProbe(ax+dx*t,subH,az+dz*t,up,down,foot,hit,squid);
+    if(!isSafeHit(G.level,hit))return true;
+    prevH=hit.y;prevNy=hit.normal?.y??0;prevT=t;
+    continue;
+   }
+  }else if(!safe)return true;
+  prevH=hy;prevNy=ny;prevT=t;
+ }
+ if(cache?.active&&distance>0.01){
+  cache.lastUx=dx/distance;cache.lastUz=dz/distance;
+  cache.lastDist=distance;cache.lastH=prevH;cache.lastNy=prevNy;
  }
  return false;
 }

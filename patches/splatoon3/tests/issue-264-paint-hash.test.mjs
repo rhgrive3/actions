@@ -93,7 +93,7 @@ test('the real browser probe acquires the composed shader and produces all CPU m
   assert.ok(paint.mat.fragmentShader.includes(PAINT_SHAPE_HASH_GLSL));
   const face = { atlas: { x: 0, y: 0, pad: 2, ppm: 64 }, su: 32, sv: 32, nu: 128, nv: 128, cu: 0.25, cv: 0.25,
     grid: 0, wall: false, turf: true };
-  let rows = 0, cells = 0;
+  let rows = 0, cells = 0, floorCells = 0, wallCells = 0;
   for (const wall of [false, true]) for (const kind of [0, 1, 2, 3, 4, 5]) for (const seed of [0.37, 0.72, 0.99999]) for (const tn of [0.6, 1.1, 3]) {
     paint.clear(); face.wall = wall;
     const order = paint._paintOrderId({ tick: 1, peer: 'mask-probe', seq: 1 });
@@ -103,7 +103,12 @@ test('the real browser probe acquires the composed shader and produces all CPU m
     const claimed = paint.grid.filter(Boolean).length;
     assert.ok(claimed > 0, `probe needs real ancillary cells: ${JSON.stringify({ wall, kind, seed, tn })}`);
     cells += claimed; rows++;
+    if (wall) wallCells += claimed; else floorCells += claimed;
   }
   assert.equal(rows, 108);
-  assert.ok(cells > 10000);
+  // Wall drips (type === 3) are skipped on CPU while GPU shaders stay unchanged,
+  // and 1-point center clamping replaces 5-point + witness sampling (3864 cells).
+  assert.ok(floorCells > 1500, `expected meaningful floor ancillary cells, got ${floorCells}`);
+  assert.ok(wallCells > 1500, `expected meaningful wall ancillary cells, got ${wallCells}`);
+  assert.ok(cells > 3000, `expected > 3000 total ancillary cells, got ${cells}`);
 });

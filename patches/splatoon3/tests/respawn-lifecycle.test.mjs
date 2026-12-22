@@ -410,3 +410,25 @@ test('#512 human opening choice is still aim-owned and invalid bot landings fail
   assert.equal(bot.s3.squidSpawn?.phase,'aim','no invalid launch into unsupported ground');
   assert.equal(bot.s3.squidSpawn?.target,null);
 });
+
+test('native ranked launch waits through the intro and respawn waits for fresh fire', async () => {
+  const f = await setup();
+  installLandingStage(f);
+  f.G.level.native = true;
+  for (const mode of ['zones', 'tower', 'rainmaker', 'clams']) {
+    const a = f.make();
+    Object.assign(f.G.match, { mode, opts: {}, state: 'intro', turfIntroFrames: 578 });
+    assert.equal(beginInitialSquidSpawn(a), true);
+    f.tick(a, 3);
+    assert.equal(a.s3.squidSpawn.phase, 'aim');
+    f.G.match.state = 'playing';
+    f.tick(a);
+    assert.equal(a.s3.squidSpawn.phase, 'flight');
+    f.tick(a, 90);
+    assert.equal(a.s3.squidSpawn, undefined);
+    a.splat(null); a.respawn(); f.tick(a, 10);
+    assert.equal(a.s3.squidSpawn.phase, 'aim');
+    a.intent.fire = true; f.tick(a);
+    assert.equal(a.s3.squidSpawn.phase, 'flight');
+  }
+});

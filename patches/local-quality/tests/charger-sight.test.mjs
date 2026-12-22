@@ -113,3 +113,19 @@ test('the released shot converges on the last sight target across the release ga
   assert.equal(sight().visible, false, 'the presentation pass never revives a released sight');
   void THREE;
 });
+
+test('Worker の表示は弾の時間を進めず、チャージ状態から照準線を生成・更新・非表示にする', async () => {
+  const {a,P,aimAt,sight,shotDir,sightDir} = await setup();
+  a.weaponRunner.charging=true;
+  a.weaponRunner.charge=.7;
+  aimAt(.2);
+  assert.equal(sight(),undefined);
+  P._syncChargingSights();
+  assert(sight().visible);
+  aimAt(.8);
+  P.syncSights();
+  assert.ok(shotDir().distanceTo(sightDir()) < 1e-6);
+  a.weaponRunner.charging=false;
+  P._syncChargingSights();
+  assert.equal(sight().visible,false);
+});

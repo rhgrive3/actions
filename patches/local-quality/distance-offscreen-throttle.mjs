@@ -26,6 +26,14 @@ const OFFSCREEN_COMBAT_STRIDE = 2; // 30 Hz
 const FAR_STRIDE = 2;              // 30 Hz
 
 let nextSlot = 0;
+
+// A fresh Worker has no preceding menu characters. Reserve the same slot
+// in both realms before the first update so the bot's muzzle uses the same pose.
+export function characterThrottleSlot(ch) {
+  if (ch._dotSlot === undefined) ch._dotSlot = nextSlot++;
+  return ch._dotSlot;
+}
+
 const scratchOut = { hasDistSq: false, distSq: -2, cam: null };
 let outBusy = false;
 
@@ -100,7 +108,7 @@ export function installDistanceOffscreenThrottle(api, G) {
   proto._dotSkipped = 0;
 
   proto.update = function _dotUpdate(dt, s) {
-    if (this._dotSlot === undefined) this._dotSlot = nextSlot++;
+    if (this._dotSlot === undefined) characterThrottleSlot(this);
     const tick = (this._dotTick = (this._dotTick + 1) | 0);
     const out = outBusy ? { hasDistSq: false, distSq: -2, cam: null } : scratchOut;
     const ownedScratch = out === scratchOut;

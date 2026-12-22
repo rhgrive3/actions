@@ -46,3 +46,28 @@ test('an already cancelled native work request allocates no display resources',a
  assert.equal(f.geometries.length,0);assert.equal(f.materials.length,0);assert.deepEqual(f.textureCounts(),[0,0]);
  f.texture.image.close();f.texture.dispose();f.textures.clear();
 });
+
+test('ステージ初期化はタイマーのない描画環境でも処理順と中断を保つ',async()=>{
+ const {fixture}=await import('../../splatoon3/tests/source-fixture.mjs');
+ const {NativeLevel,context}=await fixture({fullRuntime:true,productionComposition:true,realProjectiles:true,
+  extraExports:"export {NativeLevel} from './patches/native-stages/runtime/engine.mjs';"});
+ const order=[];
+ class Stage {
+  *_initialize(){order.push('start');yield;order.push('end');}
+ }
+ const create=options=>NativeLevel.create.call(Stage,{}, {budgetMilliseconds:0,...options});
+ const resume=cb=>{order.push('frame');cb();};
+ context.requestAnimationFrame=resume;
+ context.setTimeout=cb=>{order.push('timer');cb();};
+ await create();
+ assert.deepEqual(order,['start','timer','end']);
+ delete context.setTimeout;
+ order.length=0;
+ await create();
+ assert.deepEqual(order,['start','frame','end']);
+ const controller=new AbortController();
+ context.requestAnimationFrame=cb=>{controller.abort();resume(cb);};
+ order.length=0;
+ await assert.rejects(create({signal:controller.signal}),{name:'AbortError'});
+ assert.deepEqual(order,['start','frame']);
+});

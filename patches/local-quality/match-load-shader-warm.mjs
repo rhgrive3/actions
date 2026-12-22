@@ -173,7 +173,32 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
         }
       }
     }
+    // Queue only existing draw variants. warmProgramLinks polls the programs
+    // together with the character jobs. Never render a pass or flush paint here.
+    if (typeof renderer.compile === 'function' && current()) {
+      const detail = paint?.nativeDetail;
+      if (detail?.target && detail.scene && detail.camera) {
+        renderer.setRenderTarget(detail.target);
+        renderer.compile(detail.scene, detail.camera);
+        if (detail._dryScene) renderer.compile(detail._dryScene, detail.camera);
+      }
+      if (actualTarget && G.camera && Array.isArray(comp?.passes)) {
+        const active = comp.passes.filter(pass => pass.enabled);
+        for (const pass of active) {
+          // ShaderPass uses its own unlit quad. OutputPass builds defines
+          // at render time and multi-stage passes swap materials internally.
+          if (pass !== game.R?.grade && pass !== game.R?.fxaa && pass !== game.R?.extraPass) continue;
+          const mesh = pass._fsQuad?._mesh;
+          if (!mesh?.material || mesh.material !== pass.material) continue;
+          const screen = comp.renderToScreen && pass === active.at(-1);
+          renderer.setRenderTarget(screen ? null : comp.renderTarget1 || sceneRT);
+          renderer.compile(mesh, G.camera);
+        }
+      }
+    }
   } catch (e) {
+    // A synchronous compile failure must not orphan earlier async jobs.
+    if (work.length) void Promise.allSettled(work);
     tempRT?.dispose?.();
     throw e;
   } finally {
@@ -264,7 +289,54 @@ export function warmGtaoNormalVariants(game, m, flow, G, opts = {}) {
   }
 }
 
+// 待ち合わせ版（opts.wait を渡したとき）。並行準備の無い端末では compileAsync が
+// 完成を確かめずに終わり、最初の描画の getUniforms() で完成待ちが起きる。試合中の
+// この待ちは追いつき処理を連鎖させるため、読み込み画面のうちに全プログラムの完成待ちを
+// 済ませる（利用者の判断: 読み込みが長くなってよい）。1回の待ちが長い端末でも読み込み
+// 画面が動くよう、sliceMs ごとに wait() で描画へ譲る。並行準備のある端末では、まだ
+// 完成していないものを止まらずに待ち、budgetMs で必ず打ち切る（読み込みを止めない）。
+async function linkProgramsYielding(renderer, opts) {
+  const {
+    budgetMs = 12000,
+    sliceMs = 12,
+    isCurrent = () => true,
+    now = defaultNow,
+    warn = console.warn,
+    wait,
+  } = opts;
+  const programs = renderer?.info?.programs;
+  if (!Array.isArray(programs)) return { warmed: 0, skipped: 0, stoppedReason: 'unavailable' };
+  const gl = renderer?.getContext?.();
+  const start = now();
+  const done = new Set();
+  let warmed = 0, failed = 0, sliceStart = now();
+  for (;;) {
+    let pending = 0;
+    // info.programs は待っている間に増減する。毎周の写しで回る。
+    for (const p of programs.slice()) {
+      if (done.has(p)) continue;
+      if (gl?.isContextLost?.()) return { warmed, skipped: failed + pending, stoppedReason: 'context-lost' };
+      if (!isCurrent()) return { warmed, skipped: failed + pending, stoppedReason: 'stale' };
+      if (now() - start >= budgetMs) return { warmed, skipped: failed + pending, stoppedReason: 'budget' };
+      if (!p || typeof p.getUniforms !== 'function') { done.add(p); continue; }
+      if (typeof p.isReady === 'function' && !p.isReady()) { pending++; continue; }
+      try { p.getUniforms(); warmed++; } catch (e) { failed++; warn('[inkwave] program link warm', e); }
+      done.add(p);
+      if (now() - sliceStart >= sliceMs) {
+        await wait();
+        sliceStart = now();
+      }
+    }
+    // Programs created while this pass yielded are picked up by the next pass.
+    if (!pending && programs.every((p) => done.has(p))) return { warmed, skipped: failed, stoppedReason: 'done' };
+    if (!pending) continue;
+    await wait();
+    sliceStart = now();
+  }
+}
+
 export function warmProgramLinks(renderer, opts = {}) {
+  if (typeof opts?.wait === 'function') return linkProgramsYielding(renderer, opts);
   const {
     budgetMs = 1500,
     isCurrent = () => true,

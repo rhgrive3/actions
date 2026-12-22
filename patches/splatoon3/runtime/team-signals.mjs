@@ -38,6 +38,7 @@ export function installTeamSignals({ G, PlayerController, HUD, on, emit }) {
 
   const update = PlayerController.prototype.update;
   PlayerController.prototype.update = function (dt, ...rest) {
+    if(this.a?._workerNice){this.a._workerNice=false;send(this.a,'nice');}
     const result = update.call(this, dt, ...rest), a = this.a, input = this.input;
     const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
     state.clock += step;
@@ -152,7 +153,9 @@ function touchButtons(hud, G) {
     };
     hud._signalTouchUp = make('カモン', 'カモン（やられ中はやられた）', (a) => { a._signalUpPending = true; });
     // Same owner as N / D-pad down: also cheers a teammate's Booyah Bomb.
-    hud._signalTouchNice = make('ナイス', 'ナイス', (a) => { if (a.alive === false) G.teamSignals?.send?.(a, 'nice'); else a._catalogueCheerPending = true; });
+    hud._signalTouchNice = make('ナイス', 'ナイス', (a) => { if (a.alive !== false) a._catalogueCheerPending = true;
+      else if (G.match?._simulationOwner) a._workerNice = true;
+      else G.teamSignals?.send?.(a, 'nice'); });
     hud._signalTouch = box;
   }
   const box = hud._signalTouch;

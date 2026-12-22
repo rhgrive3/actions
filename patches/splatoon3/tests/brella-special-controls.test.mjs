@@ -58,12 +58,6 @@ test('marker and device specials honor their trigger and throw boundaries',async
   const a=actor(f,'shooter',id),active=()=> (f.G.projectiles._s3AllSpecialObjects||[]).filter(o=>o.owner===a&&o.id===id);
   a._startSpecial();step(f,a,30);
   assert.equal(active().length,0,id+' does not deploy without input');
-  // Wave and Screen require a sub release. The marker also accepts a
-  // fresh main press, so don't queue a marker while testing sub control.
-  if(id!=='tripleInkstrike'){
-   a.intent.fire=true;step(f,a,30);assert.equal(active().length,0,id+' ignores main fire');
-   a.intent.fire=false;
-  }
   a.intent.squid=id==='tripleInkstrike';a.intent.sub=true;step(f,a,4);
   assert.equal(active().length,0,id+' holding aims without releasing');
   if(id==='tripleInkstrike')assert.equal(a.form,'kid');
@@ -116,7 +110,7 @@ test('Ink Vac suction obeys held fire and restarts expansion after squid interru
 });
 test('Tacticooler holds without auto-placement and serves only after a released throw lands',async()=>{
  const f=await boot(),a=actor(f,'shooter','tacticooler');a._startSpecial();step(f,a,30);assert.equal((f.G.projectiles._s3SupportCoolers||[]).length,0);
- a.intent.fire=true;step(f,a,10);assert.equal((f.G.projectiles._s3SupportCoolers||[]).length,0);a.intent.fire=false;a.aimDir.set(0,-1,0);
+ a.aimDir.set(0,-1,0);
  releaseSub(f,a);step(f,a,12);assert.equal((f.G.projectiles._s3SupportCoolers||[]).length,0,'windup finishes before a stand appears');step(f,a);
  const device=f.G.projectiles._s3SupportCoolerThrows[0];assert.ok(device);for(let i=0;i<10;i++){f.G.time+=1/60;f.G.projectiles.update(1/60);}assert.equal(f.G.projectiles._s3SupportCoolers.length,1);a.character.dispose();
 });
@@ -134,5 +128,24 @@ test('Ink Vac gates17F activation then12F human or18F squid intake, including mi
   a.intent.squid=true;advance(1);assert.equal(state.length,0);assert.equal(a.form,'squid');
   a.intent.squid=false;advance(18);assert.equal(state.length,0);advance(1);assert.ok(Math.abs(state.length-.3334)<1e-8,'squid intake opens on19th frame');
   a.reset();
+ }
+});
+
+test('fresh fire throws held devices once, keeping the sub windup and ignoring fire held at activation',async()=>{
+ const f=await boot();
+ for(const [id,frames] of [['waveBreaker',5],['splattercolorScreen',13],['tacticooler',13],['ultraStamp',42]]){
+  const a=actor(f,'shooter',id),p=f.G.projectiles;
+  const count=()=>id==='tacticooler'?p._s3SupportCoolerThrows?.length||0:
+    id==='ultraStamp'?p.list.filter(o=>o.s3AllSpecial===id).length:
+    (p._s3AllSpecialObjects||[]).filter(o=>o.owner===a&&o.id===id).length;
+  a.intent.fire=a._prevIntent.fire=true;
+  a._startSpecial();step(f,a,20);a.intent.fire=false;step(f,a,20);
+  assert.equal(count(),0,id);
+  if(id==='ultraStamp'){a.intent.sub=true;step(f,a);}
+  a.intent.fire=true;step(f,a);
+  a.intent.sub=false;step(f,a,frames-1);assert.equal(count(),0,id+' windup');
+  step(f,a);assert.equal(count(),1,id+' fire press');
+  step(f,a,30);assert.equal(count(),1,id+' sustained fire');
+  a.character.dispose();
  }
 });

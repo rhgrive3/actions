@@ -16,7 +16,7 @@ export function turfIntroAiming(match) {
 export function turfIntroMarkerVisible(rig, match, v, width, height) {
   const r = rig?._turfIntro;
   if (match.state !== 'intro' || r?.match !== match || r.shot.name !== 'spawn' ||
-      match.mode !== 'turf' || match.bossMode || match.opts?.range) return true;
+      (match.mode !== 'turf' && !match.local?.s3?.squidSpawn?.initial) || match.bossMode || match.opts?.range) return true;
   // Same 16:9 centre crop as battleFrame; keep the HUD's 20px inset.
   return v.z >= -1 && v.z <= 1 &&
     Math.abs(v.x) * width < Math.min(width, height * BATTLE_ASPECT) - 40 &&
@@ -140,7 +140,7 @@ export function updateTurfIntroCamera(rig, G, THREE, recordAimPose) {
     // Rear reveal: drop to a shallow row, hold briefly, then pass above it.
     // Return to the unchanged aim eye with zero velocity at settle.
     const frame = shot.progress * (TURF_INTRO_FRAMES.settle - TURF_INTRO_FRAMES.spawn);
-    const staged = match.mode === 'turf' && !match.bossMode && !match.opts?.range &&
+    const staged = !match.bossMode && !match.opts?.range &&
       local?.alive && local.s3?.squidSpawn?.initial && local.s3.squidSpawn.phase === 'aim';
     const reveal = staged ? 1 - smooth(frame / 13) : 0;
     const e = staged ? smooth((frame - 21) / 36) : smooth(shot.progress);
