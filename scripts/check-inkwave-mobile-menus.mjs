@@ -103,13 +103,15 @@ try {
     await show('mode');await capture('mode','.iw-mode');
     if (touch) {
       check(entry.screens.mode.every(r=>r.x>=-1&&r.x+r.width<=width+1),'mode cards fit screen');
-      check(entry.screens.mode.every(r=>r.height<=Math.max(290,height-110)),'mode cards fit short screens');
+      // Full-height panels sit under the header, so the whole card must be on screen, not merely be short.
+      check(entry.screens.mode.every(r=>r.inViewport),'mode cards fit short screens');
       if(landscapePhone)check(entry.screens.mode.length===6&&entry.screens.mode.every(r=>r.inViewport),'all six modes visible together in landscape');
     }
     if(!audit&&touch) {
       const expected = await page.locator('.iw-mode').evaluateAll(els=>{
         const cols=getComputedStyle(els[0].parentElement).gridTemplateColumns.trim().split(/\s+/).length;
-        return els[cols]?.dataset.id;
+        // One row of panels has nothing below: the focus must stay where it is.
+        return (els[cols]||menus._focus)?.dataset.id;
       });
       await page.keyboard.press('ArrowDown');
       check(await page.evaluate(()=>menus._focus?.dataset.id)===expected,'keyboard follows the visible mode rows');

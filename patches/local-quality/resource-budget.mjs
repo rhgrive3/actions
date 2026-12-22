@@ -1,5 +1,6 @@
 // INKWAVE resource policy, not a claimed Nintendo/Switch memory budget.
 export const PORTRAIT_PIXELS = Object.freeze({ touch: 512 * 1024, desktop: 96 * 224 * 224 });
+const FIGURE_PIXELS = 512 * 512;
 export const portraitPixels = cache => [...cache.values()].reduce((n, cv) => n + cv.width * cv.height, 0);
 export function releasePortrait(cv) { if (cv) { cv.width = 0; cv.height = 0; } }
 export function clearPortraitCache(owner) {
@@ -13,7 +14,14 @@ export function cachePortrait(owner, key, cv, touch, epoch) {
   if (!Number.isFinite(pixels) || pixels <= 0 || pixels > cap) return false;
   const previous = owner._pcache.get(key);
   if (previous && previous !== cv) releasePortrait(previous);
-  owner._pcache.delete(key); owner._pcache.set(key, cv);
+  owner._pcache.delete(key);
+  // Full-figure menu art (over 512 px): keep the latest two, or a walk through the weapon list
+  // would push every profile and locker tile out.
+  if (pixels > FIGURE_PIXELS) {
+    const figures = [...owner._pcache].filter(([, c]) => c.width * c.height > FIGURE_PIXELS);
+    for (const [k, c] of figures.slice(0, Math.max(0, figures.length - 1))) { releasePortrait(c); owner._pcache.delete(k); }
+  }
+  owner._pcache.set(key, cv);
   while (owner._pcache.size > 96 || portraitPixels(owner._pcache) > cap) {
     const oldest = owner._pcache.keys().next().value;
     releasePortrait(owner._pcache.get(oldest)); owner._pcache.delete(oldest);
