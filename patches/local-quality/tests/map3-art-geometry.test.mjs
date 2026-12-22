@@ -432,7 +432,7 @@ test('material textures are shared by live stages and are released once after la
 });
 for (const id of ['tidewater', 'kelpline']) test(`${id}: waterfront row is lean, outward-facing and point-symmetric`, async () => {
   const layout = MAP3_LAYOUTS[id], art = createMap3Art(new THREE.Scene(), { layout });
-  const total = id === 'tidewater' ? 128000 : 113000;
+  const total = id === 'tidewater' ? 128000 : 112500;
   assert.ok(art.stats.triangles < total, `lighter than the previous office row: ${art.stats.triangles}`);
   // Straight down over each building: the first surface must be a front face
   // that sheds rain, so reversed roof windings cannot vanish or shade inside out.
@@ -464,7 +464,7 @@ test('Kelpline freight stays outside the arena, clear of the older quay building
   assert.ok(records.every(r => r.constraint === 'exterior'));
   const top = (x, z) => { ray.set(new THREE.Vector3(x, 60, z), new THREE.Vector3(0, -1, 0));
     return 60 - (ray.intersectObjects(art.group.children, false)[0]?.distance ?? 99); };
-  for (const [x, z, y] of [[61.8, -70.5, 10.32], [59.5, -1.3, 10.32], [61.4, 32, 10.32], [58.6, 39, 5.12], [-9.6, 99.35, 12.5]]) {
+  for (const [x, z, y] of [[61.8, -70.5, 10.27], [59.5, -1.3, 10.27], [61.4, 32, 10.27], [58.6, 39, 5.07], [-9.6, 99.35, 12.5]]) {
     assert.ok(Math.abs(top(x, z) - y) < .06, `${x},${z}: ${top(x, z)}`);
     assert.ok(Math.abs(top(-x, -z) - top(x, z)) < .06, `half-turn ${x},${z}`);
   }

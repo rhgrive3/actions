@@ -787,8 +787,11 @@ float gWake = 0.0;`)
       vec2 q = wp.y < 0.0 ? wp : -wp;
       if (!slope && abs(vWPos.y - 3.6) < 0.05 && q.y > -42.0 && q.y < -12.5) {
         float off = abs(q.x + 7.0), aa = fw.x;
-        base = mix(base, vec3(.33,.53,.47), (1.0 - smoothstep(1.0 - aa, 1.0 + aa, off)) * .72 * wear);
+        // Muted slate, not a team hue: fresh ink must be the only colour here.
+        base = mix(base, vec3(.45,.50,.49), (1.0 - smoothstep(1.0 - aa, 1.0 + aa, off)) * .55 * wear);
         base = mix(base, vec3(.90,.89,.80), (1.0 - smoothstep(.06, .06 + aa, abs(off - 1.12))) * .85 * wear);
+        float stop = (1.0 - smoothstep(.13, .13 + fw.y, abs(q.y + 12.68))) * (1.0 - smoothstep(1.18, 1.18 + aa, off));
+        base = mix(base, vec3(.90,.89,.80), stop * .85 * wear);
       }
     } else {
       // Freight apron: worn loading bays and expansion joints at the world
@@ -810,6 +813,7 @@ float gWake = 0.0;`)
         stripe = 0.0;
         float row = abs(fract((bay.y + 6.6) / 3.3 + 0.5) - 0.5) * 3.3;
         float line = 1.0 - smoothstep(0.07, 0.07 + aa, min(abs(rim.x), row));
+        line *= smoothstep(-0.07 - aa, -0.07, min(rim.x, rim.y)); // square corners
         base = mix(base, vec3(.88,.87,.79), line * .85 * wear);
       }
       base = mix(base, vec3(0.76, 0.69, 0.51), stripe * (0.56 * wear));

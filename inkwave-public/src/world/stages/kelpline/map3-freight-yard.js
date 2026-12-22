@@ -53,7 +53,7 @@ const YARD = [
 ];
 
 function yard(b, sign) {
-  const ground = 2.52;
+  const ground = 2.49; // each box is inset .02 above its slot; quay top is 2.5
   b.scope(`kelpline-container-yard-${sign}`, 'exterior', () => {
     for (const [x, z, along, tones] of YARD)
       tones.forEach((tone, i) => container(b, sign * x, ground + i * H, sign * z, along, tone));
