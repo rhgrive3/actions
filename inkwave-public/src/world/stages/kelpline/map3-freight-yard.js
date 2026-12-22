@@ -98,6 +98,27 @@ function feederShip(b, sign) {
   });
 }
 
+// The sea wall opposite the arena: coping, piers, tyre fenders and ladders, in
+// lengths short enough for the production build's culling regions.
+function seaWall(b, sign, tyre) {
+  const face = 46.5, top = 2.5, out = d => sign * (face - d / 2 + .02);
+  b.scope(`kelpline-sea-wall-${sign}`, 'exterior', () => {
+    for (let i = 0; i < 8; i++) {
+      const z = sign * (-69.125 + i * 19.75);
+      b.box('stone', '#c3c6bd', out(.30), top - .20, z, .34, .38, 19.75);
+      b.box('metal', '#43525a', out(.12), top - .62, z, .16, .22, 19.75);
+      for (const dz of [-6.6, 3.3]) b.box('stone', '#a7aba4', out(.22), -.2, z + sign * dz, .26, 4.4, .9);
+      b.add('rubber', tyre, '#2d3437', [sign * (face - .14), .55, z - sign * 1.7], [1, 1, 1], [0, Math.PI / 2, 0]);
+      if (i % 2) continue;
+      for (const dz of [-.26, .26]) b.box('metal', '#d29b2f', out(.40), .7, z + sign * 7.6 + dz, .07, 3.8, .07);
+      for (let k = 0; k < 7; k++) b.box('metal', '#d29b2f', out(.40), -.9 + k * .5, z + sign * 7.6, .05, .05, .5);
+    }
+  });
+}
+
 export function drawFreightYard(b) {
+  const tyre = new THREE.TorusGeometry(.55, .17, 5, 10);
+  for (const sign of [-1, 1]) seaWall(b, sign, tyre);
+  tyre.dispose();
   for (const sign of [-1, 1]) { yard(b, sign); feederShip(b, sign); }
 }

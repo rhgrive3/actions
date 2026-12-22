@@ -590,12 +590,11 @@ const SPRAY = ['#f0419a', '#2fc6e0', '#9bd63a', '#8f5cf0', '#ffb21f'];
 // Kelpline's working-pier street dressing on real facade faces: a framed
 // chain-link screen, a run of yellow/black barrier tape and loose spray
 // squiggles (original strokes, no lettering). All of it is flush skin.
-function pierDressing(b, wall, f, h, side, seed) {
-  const p = b.palette;
+function pierDressing(b, f, h, side, seed) {
   // Chain-link screen in the middle third of the face, clear of the end
   // shutters and the upper print.
   const sw = Math.min(3.2, f.width * 0.34), sh = Math.min(1.5, h * 0.4);
-  const cx = (seed % 2 ? 1 : -1) * Math.min(f.width * 0.16, 1.4), x0 = cx - sw / 2, x1 = cx + sw / 2, y0 = 0.34, y1 = y0 + sh;
+  const cx = (side < 2 ? 1 : -1) * Math.min(f.width * 0.16, 1.4), x0 = cx - sw / 2, x1 = cx + sw / 2, y0 = 0.34, y1 = y0 + sh;
   for (const [ax, ay, bx, by] of [[x0, y0, x1, y0], [x0, y1, x1, y1], [x0, y0, x0, y1], [x1, y0, x1, y1]])
     faceStrip(b, f, 'metal', '#4a5257', ax, ay, bx, by, 0.06, 0.02);
   for (let k = -1; k <= 1; k += 2) {
@@ -629,7 +628,6 @@ function pierDressing(b, wall, f, h, side, seed) {
     }
     faceStrip(b, f, 'metal', '#f4f1e6', x - 0.45, base - 0.28, x + 0.38, base - 0.2, 0.03, 0.02);
   }
-  void p;
 }
 
 // Four existing masonry abutments carry the two market spans. A punched
@@ -769,16 +767,18 @@ function builtSpaceArt(b, layout) {
       const longSides = wall.rect[1] - wall.rect[0] >= wall.rect[3] - wall.rect[2] ? [0, 2] : [1, 3];
       for (const side of longSides) faceFrame(b, wall, side, f => {
         if (f.width < 1.2 || h < 1.8) return;
+        // Kelpline's two halves carry the same dressing on the same hand.
+        const half = tide || wall.id.startsWith('A_') ? side : (side + 2) % 4;
         if (tide && /_inner_market_party_wall$/.test(wall.id) && side === (wall.id.startsWith('A_') ? 1 : 3))
           return civicBays(b, f, true);
-        if (!tide && f.width >= 5.5 && h >= 2.8) pierDressing(b, wall, f, h, side, wall.id.length);
+        if (!tide && f.width >= 5.5 && h >= 2.8) pierDressing(b, f, h, half, wall.id.length);
         // A few full-height piers establish a building's bays. Their flush
         // projection stays inside MAP3_ART_SKIN_EPSILON and cannot snag actors.
         if (tide) for (let x = -f.width / 2 + .16; x <= f.width / 2 - .15; x += Math.max(3.8, (f.width - .32) / Math.ceil(f.width / 5))) {
           f.panel(tide ? 'stone' : 'metal', tide ? p.warm : p.dark, x, h / 2, .10, h - .32);
         }
         if (h < 3 || f.width < 5) return;
-        const end = side < 2 ? -1 : 1, x = end * (f.width / 2 - .80);
+        const end = half < 2 ? -1 : 1, x = end * (f.width / 2 - .80);
         // Closed service shutter, explicitly on a solid face. No doorway or
         // recess is represented as traversable without matching physics.
         f.panel('metal', p.dark, x, 1.05, .78, 1.55);

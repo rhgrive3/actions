@@ -14,10 +14,10 @@ function load(file) {
   if (cache.has(file)) return cache.get(file);
   const m = new vm.SourceTextModule(fs.readFileSync(file, 'utf8'), { context, identifier: file }); cache.set(file, m); return m;
 }
-const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js'; export { KELPLINE_QUAY_FRAME_DEPTH, drawKelplineQuayDeck } from './src/world/stages/map3-kelpline-life.js'; export { drawWaterfrontRow } from './src/world/stages/map3-waterfront-row.js'; export { washstandPlanter } from './src/world/stages/tidewater/map3-civic-fronts.js'; export { MARKET_COFFER_DEPTH, bridgeTransferFrame } from './src/world/stages/tidewater/map3-gallery-frame.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
+const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js'; export { KELPLINE_QUAY_FRAME_DEPTH, drawKelplineQuayDeck } from './src/world/stages/map3-kelpline-life.js'; export { kelplineSite, openEdges } from './src/world/stages/kelpline/map3-structure.js'; export { drawWaterfrontRow } from './src/world/stages/map3-waterfront-row.js'; export { washstandPlanter } from './src/world/stages/tidewater/map3-civic-fronts.js'; export { MARKET_COFFER_DEPTH, bridgeTransferFrame } from './src/world/stages/tidewater/map3-gallery-frame.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
 await entry.link((specifier, importer) => load(specifier === 'three' ? path.join(publicRoot, 'vendor/three/build/three.module.js') : specifier.startsWith('three/addons/') ? path.join(publicRoot, 'vendor/three/jsm', specifier.slice('three/addons/'.length)) : path.resolve(path.dirname(importer.identifier), specifier).replace('/inkwave-public/patches/', '/patches/')));
 await entry.evaluate();
-const { THREE, Level, MAP3_LAYOUTS, MAP3_ART_SKIN_EPSILON, MARKET_COFFER_DEPTH, KELPLINE_QUAY_FRAME_DEPTH, createMap3Art, map3ArtColliders, drawWaterfrontRow, MAP3_ART_PALETTES } = entry.namespace;
+const { THREE, Level, MAP3_LAYOUTS, MAP3_ART_SKIN_EPSILON, MARKET_COFFER_DEPTH, KELPLINE_QUAY_FRAME_DEPTH, createMap3Art, map3ArtColliders, drawWaterfrontRow, kelplineSite, openEdges, MAP3_ART_PALETTES } = entry.namespace;
 const tolerance = MAP3_ART_SKIN_EPSILON + 2e-5;
 function inside(record, min, max) {
   for (let axis = 0; axis < 3; axis++) {
@@ -122,6 +122,7 @@ for (const id of ['tidewater', 'kelpline']) {
         // Proud of a face by far less than an actor's radius, and never above
         // the surface people stand on: structure cannot act as fake cover.
         const top = o.y1 !== undefined ? Math.max(o.y0, o.y1) : o.y;
+        if (o.y !== undefined && o.bottom > 0 && !/signal_walk|terrace/.test(o.id)) assert.ok(r.min[1] >= o.bottom - .101, `${r.id}: headroom`);
         // Ends of the island ramp's rotated bars and mitred octagon corners.
         const slack = o.shape ? .12 : 0;
         for (const [lo, hi, k] of [[o.rect[0], o.rect[1], 0], [o.rect[2], o.rect[3], 2]])
@@ -446,7 +447,7 @@ test('material textures are shared by live stages and are released once after la
 });
 for (const id of ['tidewater', 'kelpline']) test(`${id}: waterfront row is lean, outward-facing and point-symmetric`, async () => {
   const layout = MAP3_LAYOUTS[id], art = createMap3Art(new THREE.Scene(), { layout });
-  const total = id === 'tidewater' ? 128000 : 135000;
+  const total = id === 'tidewater' ? 128000 : 139000;
   assert.ok(art.stats.triangles < total, `lighter than the previous office row: ${art.stats.triangles}`);
   // Straight down over each building: the first surface must be a front face
   // that sheds rain, so reversed roof windings cannot vanish or shade inside out.
@@ -484,6 +485,9 @@ test('Kelpline decks carry real edge beams, only on open edges, and the same one
     const edge = y => proud([-9.35 * s, y, -10 * s], Z.clone().multiplyScalar(s));
     assert.ok(Math.abs(edge(3.55) - .14) < .01 && Math.abs(edge(3.05) - .14) < .01, 'flanges');
     assert.ok(edge(3.3) > .02 && edge(3.3) < .06, 'web sits back between them');
+    // The bay piers leave the warehouse sign whole on both teams' sides.
+    for (let u = -1.1; u <= 1.11; u += .2)
+      assert.ok(proud([-36.6 * s, 8.3, (-44.7 + u) * s], X.clone().multiplyScalar(s)) < .035, 'pier over the sign at ' + u);
     // Joined decks of one height keep a clean floor line.
     assert.ok(proud([-3 * s, 3.55, -32 * s], Z.clone().multiplyScalar(s)) < .01, 'no beam across a joined deck');
     // Brick warehouse: coping overhangs the wall, whose middle stays open to ink.
@@ -491,6 +495,19 @@ test('Kelpline decks carry real edge beams, only on open edges, and the same one
     assert.ok(proud([-36.6 * s, 8.2, -43 * s], X.clone().multiplyScalar(s)) < .035, 'open wall');
   }
   art.dispose();
+});
+test('Kelpline open edges are found identically for both teams', () => {
+  const layout = MAP3_LAYOUTS.kelpline, site = kelplineSite(layout), n = v => (Math.round(v * 1000) / 1000 + 0).toFixed(3);
+  const list = (floor, s) => openEdges(site, floor).map(e => {
+    const [a, c] = s > 0 ? [e.u0, e.u1] : [-e.u1, -e.u0];
+    return [e.alongX, e.n * s, n(e.plane * s), n(a), n(c), n(e.low), n(e.high)].join();
+  }).sort();
+  let count = 0;
+  for (const a of site.floors.filter(f => f.id.startsWith('A_'))) {
+    const mine = list(a, 1); count += mine.length;
+    assert.deepEqual(mine, list(site.floors.find(f => f.id === a.id.replace('A_', 'B_')), -1), a.id);
+  }
+  assert.ok(count > 20);
 });
 test('Kelpline freight stays outside the arena, clear of the older quay buildings, and mirrors by a half-turn', () => {
   const art = createMap3Art(new THREE.Scene(), { layout: MAP3_LAYOUTS.kelpline }), ray = new THREE.Raycaster();

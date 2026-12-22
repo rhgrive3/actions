@@ -66,6 +66,14 @@ function bar(mat, color, s, u0, u1, v0, v1, out, faces = FULL) {
     quad([[u0, v0, w], [u0, v0, d], [u0, v1, d], [u0, v1, w]], rise);
   }
 }
+// One upright plate with sloping edges, on the same side frame as `bar`.
+function slopedPlate(color, s, u0, u1, l0, l1, h0, h1, out) {
+  const key = `metal|${color}`;
+  if (!pending.has(key)) pending.set(key, { mat: 'metal', color, position: [], uv: [], index: [] });
+  const g = pending.get(key), d = s.plane + s.n * out, first = g.position.length / 3;
+  for (const [u, v] of [[u0, l0], [u1, l1], [u1, h1], [u0, h0]]) { g.position.push(...(s.alongX ? [u, v, d] : [d, v, u])); g.uv.push(u / 4, v / 4); }
+  for (const t of (s.alongX ? s.n < 0 : s.n > 0) ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3]) g.index.push(first + t);
+}
 function flushBars(b) {
   for (const s of pending.values()) {
     const g = new THREE.BufferGeometry();
@@ -80,48 +88,66 @@ const spread = (a, b, pitch) => {
   return Array.from({ length: n + 1 }, (_, i) => a + (b - a) * i / n);
 };
 
-/** Open stretches of a floor edge, each with a constant height below it. */
-export function openEdges(site, floor) {
+// Consecutive samples of `probe` along a floor's sides. A slope stays one run;
+// only a real step (or a gap) starts a new one, whichever way it is scanned.
+function edgeRuns(floor, probeAt) {
   const out = [];
   for (const s of sides(floor.rect)) {
     const n = Math.round((s.b - s.a) / STEP), step = (s.b - s.a) / n;
-    const probe = u => {
-      const across = s.plane + s.n * .12;
-      const base = s.alongX ? openBelow(site, u, across, floor.y) : openBelow(site, across, u, floor.y);
-      return base === null || floor.y - base < .55 ? null : base;
-    };
+    const probe = u => s.alongX ? probeAt(u, s.plane + s.n * .12) : probeAt(s.plane + s.n * .12, u);
     let run = null;
     for (let i = 0; i < n; i++) {
       const u = s.a + (i + .5) * step, base = probe(u);
       if (base === null) { run = null; continue; }
-      if (run && Math.abs(run.base - base) < .5) { run.u1 = u + step / 2; run.low = Math.min(run.low, base); run.high = Math.max(run.high, base); }
-      else out.push(run = { ...s, u0: u - step / 2, u1: u + step / 2, base, low: base, high: base, probe });
+      if (run && Math.abs(run.last - base) < .5) { run.u1 = u + step / 2; run.last = base; run.low = Math.min(run.low, base); run.high = Math.max(run.high, base); }
+      else out.push(run = { ...s, u0: u - step / 2, u1: u + step / 2, last: base, low: base, high: base, probe });
     }
   }
   return out.filter(e => e.u1 - e.u0 > .45);
 }
+/** Open stretches of a floor edge, with what lies below them. */
+export const openEdges = (site, floor) => edgeRuns(floor, (x, z) => {
+  const base = openBelow(site, x, z, floor.y);
+  return base === null || floor.y - base < .55 ? null : base;
+});
+// A solid quay whose top joins a thin deck still shows its wall underneath.
+const deckAt = (site, x, z, y) => site.floors.find(f => within(f.rect, x, z) && f.bottom > 0 && f.bottom < y - .05 && f.y >= y - .3);
+const coveredWalls = (site, floor) => floor.bottom > 0 ? [] : edgeRuns(floor, (x, z) => {
+  const deck = deckAt(site, x, z, floor.y), base = deck ? openBelow(site, x, z, deck.bottom) : null;
+  return base === null || deck.bottom - base < 1.4 ? null : base;
+});
+
+function pier(e, u, base, top, color, bracket) {
+  bar('metal', color, e, u - .17, u + .17, base, top, .10, POST);
+  bar('metal', DARK, e, u - .20, u + .20, base, base + .34, .125, LEDGE);
+  if (bracket) bar('metal', color, e, Math.max(e.u0, u - .36), Math.min(e.u1, u + .36), top - .16, top, .125, 'fbe');
+}
+const pierRow = (e, ends) => ends || e.u1 - e.u0 < 3 ? [e.u0 + .2, e.u1 - .2] : spread(e.u0 + .2, e.u1 - .2, 4.2);
+const baseAt = (e, u) => e.probe(Math.min(Math.max(u, e.u0 + .13), e.u1 - .13)) ?? e.low;
 
 function deckEdge(b, floor, e, color, corners, { printed, web }) {
-  const y = floor.y, slab = Math.min(.6, y - Math.max(floor.bottom, e.high));
+  const y = floor.y, slab = Math.min(.6, y - floor.bottom), under = y - slab;
   // Flanges turn an open corner; elsewhere they stop at the joining deck.
   const u0 = e.u0 - (corners(e, 0) ? RELIEF - .01 : 0), u1 = e.u1 + (corners(e, 1) ? RELIEF - .01 : 0);
   bar('metal', b.palette.trim, e, u0, u1, y - .11, y - .012, RELIEF - .01);
-  if (web) bar('metal', color, e, e.u0, e.u1, y - slab + .1, y - .11, .04, PLATE);
-  bar('metal', color, e, u0, u1, y - slab, y - slab + .1, RELIEF - .01);
-  const length = e.u1 - e.u0;
-  if (length > 1.4) for (const u of spread(e.u0 + .1, e.u1 - .1, 1.9)) bar('metal', color, e, u - .045, u + .045, y - slab + .1, y - .11, .12, POST);
+  if (web) bar('metal', color, e, e.u0, e.u1, under + .1, y - .11, .04, PLATE);
+  bar('metal', color, e, u0, u1, under, under + .1, RELIEF - .01);
+  if (e.u1 - e.u0 > 1.4) for (const u of spread(e.u0 + .1, e.u1 - .1, 1.9)) bar('metal', color, e, u - .045, u + .045, under + .1, y - .11, .12, POST);
   // A solid quay carries the beam on piers standing on a plinth.
-  const solid = floor.bottom <= e.low + .3, wet = e.high <= b.stage.waterY + .01;
-  if (!solid || y - slab - e.high < .55) return;
-  const foot = wet ? e.low - .5 : e.low;
-  if (!wet && e.high - e.low < .05) bar('stone', DARK, e, e.u0, e.u1, foot, foot + .24, .07, LEDGE);
-  const piers = printed || length < 3 ? [e.u0 + .2, e.u1 - .2] : spread(e.u0 + .2, e.u1 - .2, 4.2);
-  for (const u of piers) {
-    const base = wet ? foot : e.probe(Math.min(Math.max(u, e.u0 + .13), e.u1 - .13)) ?? e.low;
-    bar('metal', color, e, u - .17, u + .17, base, y - slab, .10, POST);
-    bar('metal', DARK, e, u - .17, u + .17, base, base + .34, .125, LEDGE);
-    if (!printed) bar('metal', color, e, Math.max(e.u0, u - .36), Math.min(e.u1, u + .36), y - slab - .16, y - slab, .125, 'fbe');
+  const wet = e.high <= b.stage.waterY + .01;
+  if (!wet && e.high - e.low < .05 && floor.bottom <= e.low + .3 && under - e.high >= .55)
+    bar('stone', DARK, e, e.u0, e.u1, e.low, e.low + .24, .07, LEDGE);
+  for (const u of pierRow(e, printed)) {
+    const base = baseAt(e, u);
+    if (floor.bottom <= base + .3 && under - base >= .55) pier(e, u, wet ? base - .5 : base, under, color, !printed);
   }
+}
+function coveredWall(site, e, color) {
+  const mid = (e.u0 + e.u1) / 2, across = e.plane + e.n * .12;
+  const deck = e.alongX ? deckAt(site, mid, across, e.top) : deckAt(site, across, mid, e.top);
+  if (!deck) return;
+  if (e.high - e.low < .05 && e.low > site.waterY + .01) bar('stone', DARK, e, e.u0, e.u1, e.low, e.low + .24, .07, LEDGE);
+  for (const u of pierRow(e)) if (deck.bottom - baseAt(e, u) > .9) pier(e, u, baseAt(e, u), deck.bottom, color, true);
 }
 
 // Service pipes and tyre fenders on the walls that drop straight into water.
@@ -137,11 +163,20 @@ function quayFittings(b, e, y, tyre) {
   }
 }
 
-function deckGirders(b, floor) {
+// Lines of one world grid (a half-turn maps it onto itself), so girders run on
+// from deck to deck.
+const gridLines = (a, b, pitch) => {
+  const out = [];
+  for (let k = Math.ceil((a + .3) / pitch); k * pitch <= b - .3; k++) out.push(k * pitch);
+  return out;
+};
+function deckGirders(b, site, floor) {
   if (floor.bottom <= 0 || floor.y - floor.bottom < .3) return;
-  const [x0, x1, z0, z1] = floor.rect, y = floor.bottom - GIRDER_DEPTH / 2, w = x1 - x0, d = z1 - z0;
-  for (const z of spread(z0 + .5, z1 - .5, 2.6)) b.box('metal', NAVY, (x0 + x1) / 2, y, z, w - .1, GIRDER_DEPTH, .24);
-  for (const x of spread(x0 + .5, x1 - .5, 4.4)) b.box('metal', OXIDE, x, y + .012, (z0 + z1) / 2, .18, GIRDER_DEPTH - .024, d - .1);
+  const [x0, x1, z0, z1] = floor.rect, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, w = x1 - x0, d = z1 - z0;
+  if (site.floors.some(f => f !== floor && within(f.rect, cx, cz) && Math.abs(f.y - floor.bottom) < .05 || f !== floor && within(f.rect, cx, cz) && f.y > floor.bottom && f.y < floor.y)) return;
+  const y = floor.bottom - GIRDER_DEPTH / 2;
+  for (const z of gridLines(z0, z1, 2.6)) b.box('metal', NAVY, cx, y, z, w - .1, GIRDER_DEPTH, .24);
+  for (const x of gridLines(x0, x1, 4.4)) b.box('metal', OXIDE, x, y + .012, cz, .18, GIRDER_DEPTH - .024, d - .1);
 }
 
 // A straight bar following a slope from (u0, y0) to (u1, y1).
@@ -154,44 +189,95 @@ const UNIT = new THREE.BoxGeometry(1, 1, 1);
 
 function rampStringers(b, site, ramp, color) {
   const [x0, x1, z0, z1] = ramp.rect, alongX = ramp.axis === 'x';
-  const [a, c] = alongX ? [x0, x1] : [z0, z1];
-  for (const [plane, n] of alongX ? [[z0, -1], [z1, 1]] : [[x0, -1], [x1, 1]]) {
-    const count = Math.round((c - a) / STEP), step = (c - a) / count;
+  const [a, c] = alongX ? [x0, x1] : [z0, z1], at = u => ramp.y0 + (ramp.y1 - ramp.y0) * (u - a) / (c - a);
+  const count = Math.round((c - a) / STEP), step = (c - a) / count;
+  for (const s of sides(ramp.rect).filter(e => e.alongX === alongX)) {
     let run = null; const runs = [];
     for (let i = 0; i < count; i++) {
-      const u = a + (i + .5) * step, p = plane + n * .12, top = ramp.y0 + (ramp.y1 - ramp.y0) * (u - a) / (c - a);
-      const base = alongX ? openBelow(site, u, p, top) : openBelow(site, p, u, top);
-      if (base === null || top - base < .5) { run = null; continue; }
-      if (run) run[1] = u + step / 2; else runs.push(run = [u - step / 2, u + step / 2]);
+      const u = a + (i + .5) * step, p = s.plane + s.n * .12, top = at(u);
+      // Near the foot the floor itself is within the .3 joining band.
+      const base = lowSide(site, alongX ? u : p, alongX ? p : u, top);
+      if (base === null) { run = null; continue; }
+      const piece = { u0: u - step / 2, u1: u + step / 2, base };
+      if (run) run.push(piece); else runs.push(run = [piece]);
     }
-    const at = u => ramp.y0 + (ramp.y1 - ramp.y0) * (u - a) / (c - a);
-    for (const [u0, u1] of runs) if (u1 - u0 > .7) {
-      const out = d => plane + n * (d - EPS) / 2;
-      slopeBar(b, b.palette.trim, alongX, out(RELIEF - .015), RELIEF - .015 + EPS, u0, at(u0) - .09, u1, at(u1) - .09, .12);
-      slopeBar(b, color, alongX, out(.08), .08 + EPS, u0, at(u0) - .32, u1, at(u1) - .32, .36);
-      slopeBar(b, color, alongX, out(RELIEF - .015), RELIEF - .015 + EPS, u0, at(u0) - .53, u1, at(u1) - .53, .09);
+    for (const run of runs) {
+      const u0 = run[0].u0, u1 = run[run.length - 1].u1;
+      if (u1 - u0 < .7) continue;
+      const out = d => s.plane + s.n * (d - EPS) / 2, wide = RELIEF - .015;
+      slopeBar(b, b.palette.trim, alongX, out(wide), wide + EPS, u0, at(u0) - .07, u1, at(u1) - .07, .10);
+      // The web tapers into the floor; the lower flange stops where it lands.
+      let low = null;
+      const flange = () => { if (low && low[1] - low[0] > .3) slopeBar(b, color, alongX, out(wide), wide + EPS, low[0], at(low[0]) - .53, low[1], at(low[1]) - .53, .09); low = null; };
+      // Straight stretches (all clear of the floor, or all standing on the same
+      // level) become one plate.
+      const kind = q => Math.min(at(q.u0), at(q.u1)) - .53 >= q.base ? 'clear' : Math.max(at(q.u0), at(q.u1)) - .53 <= q.base ? q.base.toFixed(3) : NaN;
+      const merged = [];
+      for (const q of run) {
+        const prev = merged[merged.length - 1], k = kind(q);
+        if (prev && prev.kind === k) prev.u1 = q.u1; else merged.push({ ...q, kind: k });
+      }
+      for (const { u0: l, u1: r, base } of merged) {
+        const foot = u => Math.min(Math.max(at(u) - .53, base), at(u) - .02);
+        slopedPlate(color, s, l, r, foot(l), foot(r), at(l) - .02, at(r) - .02, .08);
+        if (Math.min(at(l), at(r)) - .575 > base) { if (low) low[1] = r; else low = [l, r]; } else flange();
+      }
+      flange();
     }
   }
+  // Cross ribs carry the open underside of a suspended ramp.
+  if (ramp.solid) return;
+  const width = (alongX ? z1 - z0 : x1 - x0) - .12, mid = alongX ? (z0 + z1) / 2 : (x0 + x1) / 2;
+  for (const u of spread(a + .7, c - .7, 2)) {
+    const under = at(u) - .62, clear = [-.4, 0, .4].every(k => {
+      const x = alongX ? u : mid + k * width, z = alongX ? mid + k * width : u;
+      return under - surfaceBelow(site, x, z, under, ramp) > 1.1;
+    });
+    if (clear) slopeBar(b, NAVY, alongX, mid, width, u - .1, at(u - .1) - .63, u + .1, at(u + .1) - .63, .10);
+  }
+}
+const lowSide = (site, x, z, top) => {
+  const under = surfaceBelow(site, x, z, top);
+  if (top - under < .12) return null;
+  // Anything rising to the slope hides its side; a floor just below does not.
+  if (site.solids.some(o => within(o.rect, x, z) && o.y0 < top - .3 && o.y1 > top - .3)) return null;
+  if (site.floors.some(f => within(f.rect, x, z) && f.y >= top - .06 && f.bottom < top - .05)) return null;
+  if (site.ramps.some(r => { const t = within(r.rect, x, z) ? rampTop(r, x, z) : -99; return t >= top - .12 && t - .6 < top; })) return null;
+  return under;
+};
+// Highest walkable surface under `y`; solid ground hides everything below it.
+function surfaceBelow(site, x, z, y, skip) {
+  let base = site.waterY;
+  for (const f of site.floors) if (within(f.rect, x, z) && f.y < y) base = Math.max(base, f.y);
+  for (const r of site.ramps) if (r !== skip && within(r.rect, x, z)) { const t = rampTop(r, x, z); if (t < y) base = Math.max(base, t); }
+  return base;
 }
 
 // Building walls: corner piers, bay piers, a coping that overhangs and a plinth.
-function wallStructure(b, wall, { pier, cap, plinth, bays = true, coping = true }) {
+function wallStructure(wall, { pier, cap, plinth, bays = null, coping = true }) {
   const { rect, y0, y1 } = wall, top = coping ? y1 - .2 : y1;
   for (const s of sides(rect)) {
-    const long = s.b - s.a > 2.4;
     bar('stone', plinth, s, s.a - .08, s.b + .08, y0, y0 + .32, .08, LEDGE);
     if (coping) {
       bar('stone', cap, s, s.a - RELIEF + .01, s.b + RELIEF - .01, y1 - .2, y1 - .012, RELIEF - .01);
       bar('metal', pier, s, s.a - .06, s.b + .06, y1 - .34, y1 - .2, .07, 'fbe');
     }
     for (const [u, k] of [[s.a, 1], [s.b, -1]]) bar('metal', pier, s, Math.min(u - k * .11, u + k * .28), Math.max(u - k * .11, u + k * .28), y0 + .32, top, .11, POST);
-    if (!long || !bays) continue;
-    const width = s.b - s.a, pitch = Math.max(3.8, (width - .32) / Math.ceil(width / 5));
-    for (let u = s.a + .16 + pitch; u < s.b - .4; u += pitch) {
+    if (!bays || s.b - s.a < 5) continue;
+    for (const u of bays(s)) {
       bar('metal', pier, s, u - .15, u + .15, y0 + .32, top, .11, POST);
       bar('metal', pier, s, u - .30, u + .30, top - .34, top - .14, .135, FULL);
     }
   }
+}
+// Bay piers of the brick warehouse. Its sign, screen and tape share the middle
+// of each long face, on the same hand as map3-art.js puts them.
+function warehouseBays(wall) {
+  const team = wall.id.startsWith('A_') ? 1 : -1;
+  return s => {
+    const inner = s.n === team, hand = inner ? 1 : -1, mid = (s.a + s.b) / 2;
+    return [-2.15, 4.4].map(x => mid - s.n * hand * x);
+  };
 }
 // Sills under the high transoms of the freight sheds, one per existing bay.
 function transomSills(b, wall) {
@@ -241,11 +327,16 @@ function islandRampStringers(b, wall) {
   }
 }
 
+/** The terrain records that decide which edges are open. */
+export function kelplineSite(layout) {
+  const play = layout.map3Playable;
+  return { floors: play.floors.filter(f => !f.shape), ramps: play.ramps, waterY: layout.map3.waterY,
+    solids: [...layout.map3Architecture.walls.filter(w => !w.shape), ...(layout.map3Obstacles || layout.map3.obstacles)] };
+}
+
 export function drawKelplineStructure(b, layout) {
-  const play = layout.map3Playable, walls = layout.map3Architecture.walls;
+  const play = layout.map3Playable, walls = layout.map3Architecture.walls, site = kelplineSite(layout);
   const floors = play.floors.filter(f => !f.shape && f.material !== 'grate');
-  const site = { floors: play.floors.filter(f => !f.shape), ramps: play.ramps, waterY: b.stage.waterY,
-    solids: [...walls.filter(w => !w.shape), ...(layout.map3Obstacles || layout.map3.obstacles)] };
   const relief = (id, run) => b.scope(`${id}:structure`, 'kelpline-relief', () => { run(); flushBars(b); });
   const passenger = /boarding|departure|high_gantry|concourse_approach/;
   const tyre = new THREE.TorusGeometry(.30, .10, 5, 9);
@@ -261,7 +352,8 @@ export function drawKelplineStructure(b, layout) {
       };
       for (const e of edges) deckEdge(b, floor, e, color, corners,
         { printed: /departure_terrace$/.test(floor.id), web: e.alongX || !/_high_gantry$/.test(floor.id) });
-      deckGirders(b, floor);
+      for (const e of coveredWalls(site, floor)) coveredWall(site, { ...e, top: floor.y }, color);
+      deckGirders(b, site, floor);
     });
     for (const floor of floors) b.scope(`${floor.id}:quay-fittings`, 'kelpline-quay-relief', () => {
       if (floor.bottom > b.stage.waterY || floor.y > 2.5) return;
@@ -271,15 +363,15 @@ export function drawKelplineStructure(b, layout) {
     for (const ramp of play.ramps) relief(ramp.id, () =>
       rampStringers(b, site, ramp, /boarding|gantry|departure|main_descent|concourse/.test(ramp.id) ? OXIDE : NAVY));
     for (const wall of walls) relief(wall.id, () => {
-      if (/_gantry_warehouse_side$/.test(wall.id)) wallStructure(b, wall, { pier: DARK, cap: '#d9ddd3', plinth: '#8c908c' });
-      else if (/_concourse_approach_facade$/.test(wall.id)) wallStructure(b, wall, { pier: OXIDE, cap: '#d9ddd3', plinth: DARK, bays: false });
+      if (/_gantry_warehouse_side$/.test(wall.id)) wallStructure(wall, { pier: DARK, cap: '#d9ddd3', plinth: '#8c908c', bays: warehouseBays(wall) });
+      else if (/_concourse_approach_facade$/.test(wall.id)) wallStructure(wall, { pier: OXIDE, cap: '#d9ddd3', plinth: DARK });
       else if (/_cargo_warehouse_(side|return)$/.test(wall.id)) {
-        wallStructure(b, wall, { pier: NAVY, cap: DARK, plinth: '#8c908c', bays: false }); transomSills(b, wall);
-      } else if (/_terminal_ground_wall_|_service_kiosk_pier$/.test(wall.id)) wallStructure(b, wall, { pier: NAVY, plinth: DARK, coping: false, bays: false });
+        wallStructure(wall, { pier: NAVY, cap: DARK, plinth: '#8c908c' }); transomSills(b, wall);
+      } else if (/_terminal_ground_wall_|_service_kiosk_pier$/.test(wall.id)) wallStructure(wall, { pier: NAVY, plinth: DARK, coping: false });
       else if (wall.shape?.kind === 'octagon') octagonFrame(b, wall, wall.walkable ? { color: OXIDE, skip: [3, 7], cap: .26 } : { color: NAVY, cap: .12, drop: .1 });
       else if (wall.shape?.kind === 'octramp') islandRampStringers(b, wall);
     });
     for (const o of layout.map3Obstacles || layout.map3.obstacles) if (/_(gantry_cargo|quay_cargo|cargo_stack)$/.test(o.id))
       relief(o.id, () => containerFrame(b, o));
-  } finally { tyre.dispose(); }
+  } finally { tyre.dispose(); pending = new Map(); }
 }
