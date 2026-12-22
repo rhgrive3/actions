@@ -25,7 +25,9 @@ export function adaptJudgeStage(rel, code, replaceOnce) {
   if (rel === 'src/world/paint.js') {
     // #1092: the scene shows the real floor, so ink that lands after the coverage was taken must not appear on it.
     patch('  splat(center, radius, team, opts = {}) {\n', '  splat(center, radius, team, opts = {}) {\n    if (this.s3Sealed && this.s3Sealed === G.match) return 0;\n', 'floor of the deadline');
-    patch('  clear() {\n', '  clear() {\n    this.s3Sealed = null;\n', 'a new floor');
+    // After the #190 error reset, which stays the first statement of clear().
+    const clear = '  clear() {\n    this._paintRenderError = null;\n    const r = this.renderer;\n    const prev = r.getRenderTarget();\n';
+    patch(clear, clear + '    this.s3Sealed = null;\n', 'a new floor');
   }
   return code;
 }
