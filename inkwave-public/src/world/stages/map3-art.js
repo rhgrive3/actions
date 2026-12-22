@@ -10,6 +10,7 @@ import { dressTidewaterLife, arcadeClerestorySide } from './map3-tidewater-life.
 import { dressKelplineLife, drawKelplinePortalMember, drawKelplineQuayDeck } from './map3-kelpline-life.js';
 import { washstandFrame, washstandPlanter, civicBays } from './tidewater/map3-civic-fronts.js';
 import { marketArchRib, marketDeckEdge } from './tidewater/map3-gallery-frame.js';
+import { drawFreightYard } from './kelpline/map3-freight-yard.js';
 import { dressFreightFace, kelplineFreightWall } from './kelpline/map3-freight-facades.js';
 import { drawWaterfrontRow } from './map3-waterfront-row.js';
 import { G } from '../../core/ctx.js';
@@ -703,12 +704,13 @@ function roundWallJoinery(b, wall, tide) {
       const point = i => { const a = (i + .5) * Math.PI / 4; return [cx + radius * Math.cos(a), cz + radius * Math.sin(a)]; };
       // Diagonal corner slabs sit .10 lower than the four cardinal arms.
       for (let i = 0; i < 8; i++) course(point(i + 1), point(i), i % 2 ? y1 : y1 - .1);
-      // The four .10 steps between arms and slabs baked to black: face them.
+      // The .10 steps between arms and slabs bake almost black. Pale risers
+      // soften them; the ones facing away from the sun still read as a line.
       const A = radius * Math.cos(Math.PI / 8), hs = radius * Math.sin(Math.PI / 8);
       for (let q = 0; q < 4; q++) {
         const co = Math.cos(q * Math.PI / 2), si = Math.sin(q * Math.PI / 2), at = (x, z) => [cx + x * co - z * si, cz + x * si + z * co];
-        strip('stone', p.stone, at(hs, A), at(hs, hs), y1 - .1, y1, .008);
-        strip('stone', p.stone, at(hs, hs), at(A, hs), y1 - .1, y1, .008);
+        strip('stone', '#fffaf0', at(hs, A), at(hs, hs), y1 - .1, y1, .008);
+        strip('stone', '#fffaf0', at(hs, hs), at(A, hs), y1 - .1, y1, .008);
       }
       return;
     }
@@ -821,7 +823,7 @@ export function createMap3Art(scene, level, { castShadow = true, quality } = {})
       b.scope(floor.id, 'civic-terrace-skin', () =>
         faceFrame(b, face, floor.id.startsWith('A_') ? 0 : 2, f => civicBays(b, f, false)));
     }
-    if (stage.id === 'tidewater') tidewaterExterior(b); else kelplineExterior(b);
+    if (stage.id === 'tidewater') tidewaterExterior(b); else { kelplineExterior(b); drawFreightYard(b); }
     if (stage.id === 'tidewater') dressTidewaterLife(b, level.layout); else dressKelplineLife(b, level.layout);
     b.finish(group, materials, castShadow); scene.add(group);
   } catch (error) {
@@ -1035,7 +1037,7 @@ function waterfrontQuays(b) {
       for (const z of [-22.8, 13.5]) b.box('stone', p.stone, sign * 60, 0.5, sign * z, 22, 2.0, 5.6);
       b.box('stone', p.stone, sign * 73, -0.4, 0, 18, 3.6, 158);
     } else b.box('stone', p.stone, sign * 74, 0.5, 0, 22, 4.0, 158);
-    drawWaterfrontRow(b, sign, tide ? 67 : 69, top);
+    drawWaterfrontRow(b, sign, tide ? 67 : 70, top);
     if (tide) for (const z of [-65, -15, 35]) exteriorPlanter(b, sign * 64.8, top, z, 2.6, 2.3);
   });
 }

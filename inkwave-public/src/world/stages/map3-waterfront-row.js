@@ -89,7 +89,7 @@ function townhouse(b, sheets, sign, x, top, z, width, depthX, spec) {
     slab(sign > 0 ? front : front.reverse()); slab(sign > 0 ? back.reverse() : back);
     for (const nz of [-1, 1]) wallFrame(sheets, x, z + nz * width / 2, 0, nz)
       .poly('stone', spec.wall, [[-depthX / 2, eaves], [depthX / 2, eaves], [0, ridge]], 0);
-    b.box('stone', PLINTH, x - sign * 1.6, ridge + .1, z + width * .28, 1.0, 2.2, 1.3);
+    b.box('stone', PLINTH, x - sign * 1.6, ridge + .1, z + sign * width * .28, 1.0, 2.2, 1.3);
   }
   // Upper windows: one pale surround, one pane, one glazing bar.
   const bays = Math.max(2, Math.round(width / 3)), pitch = width / bays;
@@ -186,8 +186,11 @@ function siloStore(b, sheets, sign, x, top, z, width, depthX, { wall, accent, da
 /** One side of the row. `front` is |x| of the facades; `sign` picks the bank. */
 export function drawWaterfrontRow(b, sign, front, top) {
   const p = b.palette, tide = b.stage.id === 'tidewater', depthX = 11;
-  const sheets = new Sheets(), x = sign * (front + depthX / 2);
+  const x = sign * (front + depthX / 2);
   for (let i = 0; i < 6; i++) {
+    // One set per building: the production build sorts parts into culling
+    // regions by their centre, so a part must not span the whole quay.
+    const sheets = new Sheets();
     const z = sign * (-65 + i * 25), width = 17 + i % 2 * 3;
     if (tide) {
       let edge = -width / 2;
@@ -199,10 +202,10 @@ export function drawWaterfrontRow(b, sign, front, top) {
     } else {
       const colors = { wall: p.stone, accent: p.accent, dark: p.dark };
       if (i % 3 === 0) freightShed(b, sheets, sign, x, top, z, width, depthX,
-        i ? { wall: '#a9bab8', band: p.warm, roof: '#5d7178' } : { wall: '#c9cfc6', band: p.accent, roof: '#4c636b' });
+        i ? { wall: '#6f9793', band: p.warm, roof: '#4c636b' } : { wall: '#b06a50', band: '#e0d2ae', roof: '#5d4a47' });
       else if (i % 3 === 1) harbourOffice(b, sheets, sign, x, top, z, width, depthX, colors);
       else siloStore(b, sheets, sign, x, top, z, width, depthX, colors);
     }
+    sheets.flush(b);
   }
-  sheets.flush(b);
 }

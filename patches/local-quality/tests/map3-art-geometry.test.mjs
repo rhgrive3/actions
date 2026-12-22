@@ -14,10 +14,10 @@ function load(file) {
   if (cache.has(file)) return cache.get(file);
   const m = new vm.SourceTextModule(fs.readFileSync(file, 'utf8'), { context, identifier: file }); cache.set(file, m); return m;
 }
-const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js'; export { KELPLINE_QUAY_FRAME_DEPTH, drawKelplineQuayDeck } from './src/world/stages/map3-kelpline-life.js'; export { washstandPlanter } from './src/world/stages/tidewater/map3-civic-fronts.js'; export { MARKET_COFFER_DEPTH, bridgeTransferFrame } from './src/world/stages/tidewater/map3-gallery-frame.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
+const entry = new vm.SourceTextModule(`export * as THREE from 'three'; export {Level} from './src/world/level.js'; export * from './src/world/stages/map3-art.js'; export * from './src/world/stages/map3-layout.js'; export { KELPLINE_QUAY_FRAME_DEPTH, drawKelplineQuayDeck } from './src/world/stages/map3-kelpline-life.js'; export { drawWaterfrontRow } from './src/world/stages/map3-waterfront-row.js'; export { washstandPlanter } from './src/world/stages/tidewater/map3-civic-fronts.js'; export { MARKET_COFFER_DEPTH, bridgeTransferFrame } from './src/world/stages/tidewater/map3-gallery-frame.js';`, { context, identifier: path.join(publicRoot, 'map3-art-entry.js') });
 await entry.link((specifier, importer) => load(specifier === 'three' ? path.join(publicRoot, 'vendor/three/build/three.module.js') : specifier.startsWith('three/addons/') ? path.join(publicRoot, 'vendor/three/jsm', specifier.slice('three/addons/'.length)) : path.resolve(path.dirname(importer.identifier), specifier).replace('/inkwave-public/patches/', '/patches/')));
 await entry.evaluate();
-const { THREE, Level, MAP3_LAYOUTS, MAP3_ART_SKIN_EPSILON, MARKET_COFFER_DEPTH, KELPLINE_QUAY_FRAME_DEPTH, createMap3Art, map3ArtColliders } = entry.namespace;
+const { THREE, Level, MAP3_LAYOUTS, MAP3_ART_SKIN_EPSILON, MARKET_COFFER_DEPTH, KELPLINE_QUAY_FRAME_DEPTH, createMap3Art, map3ArtColliders, drawWaterfrontRow, MAP3_ART_PALETTES } = entry.namespace;
 const tolerance = MAP3_ART_SKIN_EPSILON + 2e-5;
 function inside(record, min, max) {
   for (let axis = 0; axis < 3; axis++) {
@@ -32,7 +32,7 @@ for (const id of ['tidewater', 'kelpline']) {
     assert.equal(JSON.stringify(layout), snapshot, 'dressing must not change terrain/colliders');
     for (const r of art.group.userData.map3Art.records) {
       if (r.constraint === 'exterior') {
-        assert.ok((r.id === 'north-fish-auction-quay' && id === 'tidewater' ? r.min[2] > layout.bounds.maxZ + 14 : r.max[0] < layout.bounds.minX - 0.5 || r.min[0] > layout.bounds.maxX + 0.5), `${r.id}: exterior geometry entered playable bounds`);
+        assert.ok((r.id === 'north-fish-auction-quay' && id === 'tidewater' ? r.min[2] > layout.bounds.maxZ + 14 : /^kelpline-feeder-/.test(r.id) ? Math.min(Math.abs(r.min[2]), Math.abs(r.max[2])) > layout.bounds.maxZ + 14 && r.min[2] * r.max[2] > 0 : r.max[0] < layout.bounds.minX - 0.5 || r.min[0] > layout.bounds.maxX + 0.5), `${r.id}: exterior geometry entered playable bounds`);
       } else if (r.constraint === 'tidewater-underdeck-rig') {
         assert.equal(id,'tidewater');
         const f=layout.map3Floors.find(f=>r.id===f.id+':power'&&/_market_bridge$/.test(f.id));
@@ -432,12 +432,12 @@ test('material textures are shared by live stages and are released once after la
 });
 for (const id of ['tidewater', 'kelpline']) test(`${id}: waterfront row is lean, outward-facing and point-symmetric`, async () => {
   const layout = MAP3_LAYOUTS[id], art = createMap3Art(new THREE.Scene(), { layout });
-  const total = id === 'tidewater' ? 128000 : 106000;
+  const total = id === 'tidewater' ? 128000 : 113000;
   assert.ok(art.stats.triangles < total, `lighter than the previous office row: ${art.stats.triangles}`);
   // Straight down over each building: the first surface must be a front face
   // that sheds rain, so reversed roof windings cannot vanish or shade inside out.
-  const front = id === 'tidewater' ? 67 : 69, ray = new THREE.Raycaster();
-  for (const sign of [-1, 1]) for (let i = 0; i < 6; i++) for (const dx of [.6, 2.2, 8.5]) for (const dz of [-6, -2.1, 3.3, 7]) {
+  const front = id === 'tidewater' ? 67 : 70, ray = new THREE.Raycaster();
+  for (const sign of [-1, 1]) for (let i = 0; i < 6; i++) for (const dx of [.6, 2.2, 3.9, 8.5]) for (const dz of [-6, -2.1, 0, 3.3, 5.5, 7]) {
     const at = s => { ray.set(new THREE.Vector3(s * (front + dx), 60, s * (-65 + i * 25 + dz)), new THREE.Vector3(0, -1, 0));
       return ray.intersectObjects(art.group.children, false)[0]; };
     const hit = at(sign);
@@ -445,6 +445,28 @@ for (const id of ['tidewater', 'kelpline']) test(`${id}: waterfront row is lean,
     // A culled shed roof would expose the flat box top at the eaves (9.7).
     if (id === 'kelpline' && i % 3 === 0) assert.ok(60 - hit.distance > 9.8, `pitched shed roof ${i}/${dz}`);
     assert.ok(Math.abs(hit.distance - at(-sign).distance) < 1e-3, 'opposite banks match');
+  }
+  art.dispose();
+});
+test('waterfront row is built per building, never as one quay-long part', () => {
+  for (const id of ['tidewater', 'kelpline']) for (const sign of [-1, 1]) {
+    const spans = [], b = { palette: MAP3_ART_PALETTES[id], stage: { id },
+      add(material, g) { g.computeBoundingBox(); spans.push(g.boundingBox.max.z - g.boundingBox.min.z); },
+      box(...a) { spans.push(a[7]); }, cylinder(...a) { spans.push(a[5] * 2); } };
+    drawWaterfrontRow(b, sign, 67, 1.4);
+    assert.ok(spans.length > 50 && Math.max(...spans) < 22, `${id}: longest part ${Math.max(...spans)}`);
+  }
+});
+test('Kelpline freight stays outside the arena, clear of the older quay buildings, and mirrors by a half-turn', () => {
+  const art = createMap3Art(new THREE.Scene(), { layout: MAP3_LAYOUTS.kelpline }), ray = new THREE.Raycaster();
+  const records = art.group.userData.map3Art.records.filter(r => /^kelpline-(container-yard|feeder)-/.test(r.id));
+  assert.equal(records.length, 4);
+  assert.ok(records.every(r => r.constraint === 'exterior'));
+  const top = (x, z) => { ray.set(new THREE.Vector3(x, 60, z), new THREE.Vector3(0, -1, 0));
+    return 60 - (ray.intersectObjects(art.group.children, false)[0]?.distance ?? 99); };
+  for (const [x, z, y] of [[61.8, -70.5, 10.32], [59.5, -1.3, 10.32], [61.4, 32, 10.32], [58.6, 39, 5.12], [-9.6, 99.35, 12.5]]) {
+    assert.ok(Math.abs(top(x, z) - y) < .06, `${x},${z}: ${top(x, z)}`);
+    assert.ok(Math.abs(top(-x, -z) - top(x, z)) < .06, `half-turn ${x},${z}`);
   }
   art.dispose();
 });

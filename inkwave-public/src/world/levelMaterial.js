@@ -782,6 +782,14 @@ float gWake = 0.0;`)
       float ribs = smoothstep(.08,.15,phase) * (1.0-smoothstep(.65,.76,phase));
       float cut = smoothstep(.84,1.06,sideDistance) * smoothstep(4.0,7.0,widthLane);
       base = mix(base, vec3(.85,.62,.25), swath * cut * (.33 + .49*ribs) * wear);
+      // Marked pedestrian way across the boarding deck, clear of the kiosk and
+      // the departure terrace. Both teams have the same one (half-turn).
+      vec2 q = wp.y < 0.0 ? wp : -wp;
+      if (!slope && abs(vWPos.y - 3.6) < 0.05 && q.y > -42.0 && q.y < -12.5) {
+        float off = abs(q.x + 7.0), aa = fw.x;
+        base = mix(base, vec3(.33,.53,.47), (1.0 - smoothstep(1.0 - aa, 1.0 + aa, off)) * .72 * wear);
+        base = mix(base, vec3(.90,.89,.80), (1.0 - smoothstep(.06, .06 + aa, abs(off - 1.12))) * .85 * wear);
+      }
     } else {
       // Freight apron: worn loading bays and expansion joints at the world
       // grid instead of each individual slab starting a new tile sequence.
@@ -791,7 +799,29 @@ float gWake = 0.0;`)
       float stripe = (1.0 - smoothstep(0.04, 0.04 + fw.x, distance.x)) *
                      (1.0 - smoothstep(0.58, 0.65, distance.y));
       base *= 1.0 - 0.15 * joint;
+      // Working marks painted where the work happens (half-turn pairs):
+      // four container bays, one of them holding the stack that is there, and
+      // a hatched keep-clear box under each pair of transfer-hoist legs.
+      vec2 q = wp.y < 0.0 ? wp : -wp;
+      float aa = max(fw.x, fw.y);
+      vec2 bay = q - vec2(31.0, -38.15);
+      vec2 rim = vec2(3.45, 6.6) - abs(bay);
+      if (abs(vWPos.y - 2.4) < 0.05 && min(rim.x, rim.y) > -0.3) {
+        stripe = 0.0;
+        float row = abs(fract((bay.y + 6.6) / 3.3 + 0.5) - 0.5) * 3.3;
+        float line = 1.0 - smoothstep(0.07, 0.07 + aa, min(abs(rim.x), row));
+        base = mix(base, vec3(.88,.87,.79), line * .85 * wear);
+      }
       base = mix(base, vec3(0.76, 0.69, 0.51), stripe * (0.56 * wear));
+      if (abs(vWPos.y) < 0.05) {
+        vec2 box = vec2(1.15, 2.7) - abs(vec2(abs(wp.x) - 9.0, wp.y));
+        float into = min(box.x, box.y);
+        float inside = smoothstep(-aa, aa, into);
+        float frame = inside * (1.0 - smoothstep(0.13, 0.13 + aa, into));
+        float hatch = abs(fract((wp.x + wp.y) / 0.9) - 0.5) * 0.9;
+        float bars = inside * (1.0 - smoothstep(0.11 - aa, 0.11 + aa, hatch));
+        base = mix(base, vec3(.86,.64,.20), max(frame, bars * .85) * .85 * wear);
+      }
     }
   }
   // crisp modelled edges: thin bright chamfer + soft inner shadow
