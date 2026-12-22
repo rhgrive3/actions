@@ -237,68 +237,130 @@ function explosher(d) {
   return def;
 }
 
-// Open, rounded-rectangular chute with a tapered throat and separately finished rim.
-// Registers y/z surfaces in the existing held orientation (+Z forward).
-function wringerChute(w,h,y,z,depth,thickness) {
-  const pos=[],tri=[],n=24;
-  const ringAt=(sx,sy,yy,zz)=>{
-    for(let j=0;j<n;j++){
-      const a=j/n*Math.PI*2,c=Math.cos(a),s=Math.sin(a);
-      pos.push(sx*Math.sign(c)*Math.pow(Math.abs(c),.55),
-        yy+sy*Math.sign(s)*Math.pow(Math.abs(s),.55),
-        zz+.22*sy*Math.sign(s)*Math.pow(Math.abs(s),.55));
-    }
-  };
-  ringAt(w*.72,h*.52,y-h*.28,z-depth);
-  ringAt(w,h,y,z-.004);
-  ringAt(w-.002,h-.002,y,z);
-  ringAt(w-thickness,h-thickness,y,z-.001);
-  ringAt(w*.65,h*.43,y-h*.28,z-depth+.008);
-  for(let k=0;k<4;k++) for(let j=0;j<n;j++){
-    const a=k*n+j,b=k*n+(j+1)%n; tri.push(a,b,a+n,b,b+n,a+n);
+// Front-facing rounded rectangle loft. Its lip tilts upwards without rotating
+// the held weapon: +Z stays forward for the native grips and firing sockets.
+function wringerChute(sections,slope) {
+  const pos=[],tri=[],n=28;
+  for(const [w,h,y,z] of sections)for(let j=0;j<n;j++){
+    const a=j/n*Math.PI*2,c=Math.cos(a),s=Math.sin(a);
+    const v=h*Math.sign(s)*Math.pow(Math.abs(s),.55);
+    pos.push(w*Math.sign(c)*Math.pow(Math.abs(c),.55),y+v,z+slope*v);
   }
-  // Close the deep end only, leaving the front lip and throat genuinely open.
-  const floor=pos.length/3;
-  pos.push(0,y-h*.28,z-depth+.008);
-  for(let j=0;j<n;j++)tri.push(4*n+j,4*n+(j+1)%n,floor);
+  for(let k=0;k<sections.length-1;k++)for(let j=0;j<n;j++){
+    const a=k*n+j,b=k*n+(j+1)%n;tri.push(a,b,a+n,b,b+n,a+n);
+  }
+  // Back and inner floor are closed separately; the mouth stays visibly open.
+  for(const k of [0,sections.length-1]){
+    const [,,y,z]=sections[k],c=pos.length/3;pos.push(0,y,z);
+    for(let j=0;j<n;j++){
+      const a=k*n+j,b=k*n+(j+1)%n;
+      if(k===0)tri.push(b,a,c);else tri.push(a,b,c);
+    }
+  }
   const g=new THREE.BufferGeometry();
-  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setIndex(tri);g.computeVertexNormals();
-  return g;
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setIndex(tri);g.computeVertexNormals();return g;
 }
 
+const WRINGER_TOP_GRIP=[.030,.102,.258];
+
 function dreadWringer(d) {
-  // Retail turntable: two vertically stacked mouths, inclined flat press
-  // side arms, ribbed rollers, and a low metal foot with rear wheels.
-  const C={yellow:'#e4d21c',lip:'#e5d21c',grey:'#7d8086',greyD:'#5c5f65',black:'#1d1e22',tray:'#9a9da2',bolt:'#a7a7a0'};
-  const cy=BY-.03,cz=BZ+.03;
-  const body=new Pieces(),ink=new Pieces();
-  body.add(box(.173,.018,.307,0,cy-.063,cz,.26),C.tray,M.satin);
-  body.add(box(.133,.042,.111,0,cy-.034,cz-.074,.30),C.grey,M.satin);
-  body.add(wringerChute(.073,.048,cy+.088,cz+.091,.158,.007),C.lip,M.gloss);
-  body.add(wringerChute(.070,.035,cy+.005,cz+.137,.095,.006),C.grey,M.satin);
-  for(const [y,z,r] of [[cy+.051,cz+.094,.012],[cy-.023,cz+.141,.011]]){
-    body.add(cyl(r,[-.065,y,z],[.065,y,z],18),C.black,M.rubber);
-    for(let j=0;j<9;j++){
-      const a=j*Math.PI*2/9,yy=y+r*.91*Math.cos(a),zz=z+r*.91*Math.sin(a);
-      body.add(cyl(.002,[-.064,yy,zz],[.064,yy,zz],6),C.black,M.rubber);
+  const C={yellow:'#e4d21c',lip:'#e5d21c',grey:'#7d8086',greyD:'#5c5f65',rubber:'#1d1e22',
+    bridge:'#35373c',tray:'#9a9da2',rail:'#777a80',runner:'#26282c',bolt:'#a7a7a0'};
+  const cy=BY-.03,cz=BZ+.03,body=new Pieces(),ink=new Pieces();
+  const side=(p,t,x,e=.001)=>slab(p.map(([z,y])=>[z+cz,y+cy]),t,x,e);
+  const chutes=(rings,tilt)=>wringerChute(rings.map(([w,h,y,z])=>[w,h,cy+y,cz+z]),tilt);
+  // Long straight metal rails are separate from the short feet and the
+  // thinner colored underframe. Keep outside edges inside the carry envelope.
+  body.add(box(.142,.010,.279,0,cy-.064,cz-.004,.20),C.tray,M.satin);
+  body.add(box(.129,.010,.270,0,cy-.073,cz-.007,.25),C.runner,M.rubber);
+  for(const sx of [-1,1]){
+    const rail=side([[-.150,-.068],[-.148,-.055],[-.123,-.050],
+      [.133,-.050],[.146,-.055],[.146,-.071],[-.144,-.071]],.011,sx*.077);
+    const pos=rail.attributes.position;
+    // Tuck the toe inward where it sweeps past the leg in the held pose.
+    for(let i=0;i<pos.count;i++){
+      const taper=Math.max(0,Math.min(1,(pos.getZ(i)-cz-.016)/.081));
+      pos.setX(i,pos.getX(i)-sx*.014*taper);
+    }
+    rail.computeVertexNormals();body.add(rail,C.rail,M.satin);
+    body.add(cyl(.0036,[sx*.080,cy-.058,cz-.126],[sx*.0826,cy-.058,cz-.126],10),C.bolt,M.satin);
+  }
+  // Low pressed pedestal with a tapered waist, not a box under the bucket.
+  body.add(side([[-.119,-.054],[-.110,-.035],[-.094,-.027],[-.073,-.019],
+    [.019,-.020],[.053,-.033],[.093,-.048],[.105,-.051],[.097,-.055]],.124,0,.004),
+    C.grey,M.satin);
+  body.add(box(.127,.011,.159,0,cy-.014,cz-.036,.30),C.tray,M.satin);
+  // Thick upper scoop: low narrow back, rising cheeks, slanted arch at the mouth.
+  body.add(chutes([
+    [.047,.024,.047,-.102],[.063,.038,.060,-.052],[.071,.048,.076,.038],
+    [.075,.052,.079,.099],[.074,.051,.079,.103],[.064,.042,.079,.103],
+    [.059,.039,.075,.075],[.050,.027,.054,-.046],[.039,.019,.049,-.081],
+  ],-.55),C.lip,M.gloss);
+  // The arched rear closes down onto the saddle, rather than floating above it.
+  body.add(side([[-.118,.031],[-.107,.049],[-.081,.052],[-.035,.051],
+    [.015,.032],[.030,.019],[.013,.008],[-.049,.005],[-.087,.015]],.109,0,.003),
+    C.yellow,M.gloss);
+  // The yellow side sweep is attached to the upper bucket, not two floating bars.
+  for(const sx of [-1,1]){
+    body.add(side([[-.123,.037],[-.106,.052],[-.075,.062],[-.039,.063],
+      [.041,.038],[.065,.023],[.037,.009],[-.034,.011],[-.095,.024]],.007,sx*.062),
+      C.yellow,M.gloss);
+  }
+  body.add(chutes([
+    [.052,.022,-.021,.030],[.065,.031,-.009,.084],[.073,.035,-.006,.135],
+    [.072,.033,-.006,.142],[.063,.025,-.005,.140],[.058,.021,-.010,.103],
+    [.046,.014,-.015,.052],
+  ],-.53),C.grey,M.satin);
+  // Two black working bars at different heights. Each has longitudinal ribs.
+  for(const [y,z,r,w] of [[cy+.035,cz+.118,.011,.125],[cy-.031,cz+.143,.010,.132]]){
+    body.add(cyl(r,[-w/2,y,z],[w/2,y,z],18),C.rubber,M.rubber);
+    for(let j=0;j<11;j++){
+      const a=j*Math.PI*2/11,yy=y+r*.91*Math.cos(a),zz=z+r*.91*Math.sin(a);
+      body.add(cyl(.0016,[-w/2,yy,zz],[w/2,yy,zz],6),C.rubber,M.rubber);
     }
   }
+  // The back of the wringer has a wide curved press bridge and twin wheels.
+  body.add(side([[-.121,.047],[-.116,.064],[-.103,.081],[-.083,.086],
+    [-.072,.080],[-.084,.067],[-.099,.041]],.129,0,.002),C.bridge,M.satin);
+  body.add(pipe([[-.066,cy+.058,cz-.091],[-.066,cy+.081,cz-.088],
+    [-.052,cy+.089,cz-.096],[.052,cy+.089,cz-.096],[.066,cy+.081,cz-.088],
+    [.066,cy+.058,cz-.091]],.007,20,8),C.bridge,M.satin);
   for(const sx of [-1,1]){
-    body.add(slab([[-.130,.052],[-.122,.083],[.090,.037],[.095,.017],[.076,.010],[-.035,.041]]
-      .map(([z,y])=>[z+cz,y+cy]),.010,sx*.079,.001),C.greyD,M.satin);
-    body.add(slab([[-.130,.057],[-.115,.087],[-.100,.082],[-.090,.035],[-.105,.029]]
-      .map(([z,y])=>[z+cz,y+cy]),.012,sx*.079,.001),C.grey,M.satin);
-    for(const [y,z,r] of [[.024,.075,.007],[.052,-.107,.006]]){
-      body.add(cyl(r,[sx*.083,cy+y,cz+z],[sx*.094,cy+y,cz+z],6),C.bolt,M.metal);
+    body.add(side([[-.134,.055],[-.113,.072],[-.080,.059],[-.096,.039],[-.123,.031]],.010,sx*.072),
+      C.bridge,M.satin);
+    body.add(side([[-.115,.057],[-.105,.077],[-.078,.069],[.079,.029],[.089,.008],
+      [.075,.001],[.044,.011],[-.063,.040]],.009,sx*.076),
+      C.greyD,M.satin);
+    body.add(side([[-.087,.081],[-.070,.086],[-.047,.044],[-.054,.033],[-.066,.038]],
+      .010,sx*.077),C.grey,M.satin);
+    const brace=side([[.068,.008],[.081,.012],[.110,-.052],[.092,-.052]],.008,sx*.074);
+    const bracePosition=brace.attributes.position;
+    for(let i=0;i<bracePosition.count;i++){
+      const foot=Math.max(0,Math.min(1,(cy+.009-bracePosition.getY(i))/.061));
+      bracePosition.setX(i,bracePosition.getX(i)-sx*.017*foot);
     }
-    body.add(cyl(.016,[sx*.075,cy+.034,cz-.133],[sx*.091,cy+.034,cz-.133],16),C.black,M.rubber);
-    body.add(cyl(.007,[sx*.091,cy+.034,cz-.133],[sx*.094,cy+.034,cz-.133],10),C.grey,M.metal);
-    body.add(box(.010,.033,.119,sx*.071,cy+.036,cz-.019,.22),C.yellow,M.gloss);
+    brace.computeVertexNormals();body.add(brace,C.grey,M.satin);
+    for(const [y,z,r] of [[.009,.079,.006],[.054,-.066,.005]]){
+      body.add(cyl(r,[sx*.078,cy+y,cz+z],[sx*.084,cy+y,cz+z],10),C.bolt,M.metal);
+    }
+    body.add(cyl(.017,[sx*.064,cy+.032,cz-.130],[sx*.083,cy+.032,cz-.130],18),C.rubber,M.rubber);
+    body.add(cyl(.009,[sx*.083,cy+.032,cz-.130],[sx*.087,cy+.032,cz-.130],12),C.grey,M.metal);
+    body.add(cyl(.0035,[sx*.087,cy+.032,cz-.130],[sx*.088,cy+.032,cz-.130],8),C.bolt,M.metal);
   }
   wireHandle(body,cz-.145,C.greyD);
-  // Recess the visible ink into the lower trough. Keep the animated surface and its pivot.
-  ink.add(box(.108,.026,.111,0,cy-.017,cz+.034,.24));
-  return rebuild(d,{body,ink,parts:{surface:inkRect(.12,.13,cy+.035,cz+.06)}});
+  // Two short grab points on the lip frame. The positive-X one occupies the
+  // existing left carry grip, leaving the middle of the scoop open.
+  const [grabX,grabY,grabZ]=WRINGER_TOP_GRIP;
+  for(const sx of [-1,1]){
+    body.add(cyl(.006,[sx*(grabX-.012),grabY,grabZ],[sx*.070,grabY,grabZ],14),C.bridge,M.satin);
+    body.add(cyl(.008,[sx*.070,grabY,grabZ],[sx*.074,grabY-.018,grabZ-.011],12),C.grey,M.satin);
+  }
+  // Static ink below a surface that still sloshes at runtime; both share the
+  // same center so no idle liquid sheet is suspended above the chamber.
+  const fillY=cy-.008,fillZ=cz+.037;
+  ink.add(box(.095,.018,.108,0,fillY-.010,fillZ,.24));
+  return rebuild(d,{body,ink,parts:{surface:inkRect(.088,.096,fillY,fillZ)}});
 }
 // ------------------------------------------------------------------------------------- Slosher (Bucket)
 // Wmn_Slosher_StrongT (Splatoon 3): a black round pail lying on its side, its open mouth cut on a slant so it
@@ -566,7 +628,7 @@ const CARRY_GRIP = {
   's3-slosher-launcher': { pos: V(0.012, 0.15, 0.19), handZ: V(0, 0, 1), handY: V(0.6, 0.5, -0.6) },
   's3-slosher-bathtub': { pos: V(0.063, 0.083, 0.273), handZ: V(-0.6, 0, 0.8), handY: V(0.6, 0.5, -0.6) },
   's3-slosher-washtub': acrossBar(0.03, 0.152, 0.094),
-  's3-slosher-double': acrossBar(0.03, 0.102, 0.258),
+  's3-slosher-double': acrossBar(...WRINGER_TOP_GRIP),
 };
 // Two-handed carry placement per slosher (weapon-origin anchor at rest / walking / full-tilt walk), for
 // the 1.6x family model scale. INKWAVE calibration: on the right side, searched for no leg or torso

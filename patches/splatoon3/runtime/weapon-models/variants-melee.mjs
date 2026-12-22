@@ -85,8 +85,8 @@ const rows = [
  ['Slosher_Launcher_01','s3-slosher-launcher','Sloshing Machine Neo',{'#e4d9bd':'#27282c','#b9b6ab':'#34353a'},'machine'],
  ['Slosher_Bathtub_01','s3-slosher-bathtub','Bloblobber Deco',{'#1c1d21':'#e6c739'},'blob'],
  ['Slosher_Washtub_01','s3-slosher-washtub','Custom Explosher',{'#5f6a2c':'#c3b38d','#4b5523':'#978762'},'explo'],
- ['Slosher_Double_01','s3-slosher-double','Dread Wringer D',{'#9a9da2':'#24242a','#7d8086':'#353238','#5c5f65':'#77604b'},'dread'],
- ['Slosher_Double_02','s3-slosher-double','Hornz Dread Wringer',{'#e4d21c':'#e878b7','#e5d21c':'#a5a39a','#7d8086':'#929399','#5c5f65':'#28272d','#9a9da2':'#d34983'},'hornz'],
+ ['Slosher_Double_01','s3-slosher-double','Dread Wringer D',{'#9a9da2':'#24242a','#7d8086':'#353238','#5c5f65':'#77604b','#777a80':'#70563b'},'dread'],
+ ['Slosher_Double_02','s3-slosher-double','Hornz Dread Wringer',{'#e4d21c':'#e878b7','#e5d21c':'#a5a39a','#7d8086':'#929399','#5c5f65':'#28272d','#9a9da2':'#d34983','#777a80':'#27292a','#26282c':'#a3316b'},'hornz'],
  ['Saber_Normal_01','s3-saber-normal','Splatana Stamper Nouveau',{'#26346f':'#eeeae1','#1a1a1d':'#4d9460'},'stamper'],
  ['Saber_Normal_02','s3-saber-normal','Stickerz Splatana Stamper',{'#26346f':'#dbe94a','#6f737b':'#28272d','#ecebe6':'#24242b'},'stickerz'],
  ['Saber_Lite_01','s3-saber-lite','Splatana Wiper Deco',{'#1a1a1d':'#d8d9d5'},'wiper'],
@@ -115,8 +115,8 @@ function detail(d, type) {
     case 'machine': badge(p,.07,.06,.19,'#e1ddd3',.02);break;
     case 'blob': chevrons(p,.1,0,.17,'#283d75',.01);break;
     case 'explo': badge(p,.103,0,.18,'#eee6cc',.023);break;
-    case 'dread': badge(p,.078,.018,.17,'#dfddd1',.019);break;
-    case 'hornz': for(const sx of [-1,1])for(let i=0;i<3;i++){const g=zlathe([[0,0],[.009,.003],[0,.010]],0,0,0,6).rotateY(sx*Math.PI/2).translate(sx*.085,.025-i*.006,.17+i*.027);p.add(g,'#a2a3a7',M.metal);}break;
+    case 'dread': badge(p,.067,.016,.129,'#dfddd1',.019);break;
+    case 'hornz': for(const sx of [-1,1])for(let i=0;i<3;i++){const g=zlathe([[0,0],[.009,.003],[0,.010]],0,0,0,6).rotateY(sx*Math.PI/2).translate(sx*.078,.033-i*.006,.13+i*.029);p.add(g,'#a2a3a7',M.metal);}break;
     case 'stamper': p.add(box(.003,.012,.07,.018,0,-.005),'#4d9460',M.print);badge(p,.014,.006,.20,'#dedccf',.015);break;
     case 'stickerz': for(let i=0;i<4;i++)badge(p,.014,0,.12+i*.052,['#85b9e0','#c89ed4','#78ccb4','#e5bf77'][i],.016);break;
     case 'wiper': chevrons(p,.009,.005,.18,'#405b85',.009);chevrons(p,0,.052,.12,'#e9dd9b',.006);break;
