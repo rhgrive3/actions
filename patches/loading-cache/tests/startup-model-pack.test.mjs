@@ -19,7 +19,7 @@ test('the optional pack is registration only, with no circular boot or eager ass
 async function boot(mode) {
   const events = [];
   const timers = new Map();
-  let releaseModel, calls = 0, now = 0, actualBootAt;
+  let releaseModel, settleData, failData, calls = 0, now = 0, actualBootAt;
   const optionalPath = '../../../local-hair/game-models.mjs';
   const bootstrapPath = '../../splatoon3/bootstrap.mjs';
   const install = () => {
@@ -32,7 +32,13 @@ async function boot(mode) {
     events.push('request optional module');
     if (mode === 'offline') throw Error('offline optional module');
     if (mode === 'timeout') return new Promise(resolve => { releaseModel = () => resolve({installGameModelPack:install}); });
-    return { installGameModelPack: install };
+    return { installGameModelPack: install,
+      ...(mode.startsWith('data-') ? { preloadProfileModelPack() {
+        events.push('preload');
+        if (mode === 'data-missing') return false;
+        return new Promise((resolve, reject) => { settleData = resolve; failData = reject; });
+      } } : {}),
+    };
   };
   const context = {
     URLSearchParams, location: {search:''}, navigator: {}, window: {},
@@ -56,6 +62,21 @@ async function boot(mode) {
     timer.cb();
   }
   await task;
+  if (mode.startsWith('data-')) {
+    await new Promise(setImmediate);
+    const { marks } = context.window.__inkwaveStartup.report;
+    assert.equal(timers.size, 0, 'model data cannot add a startup deadline');
+    assert.ok(marks['startup-model-data-start'] <= marks['bootstrap-import-start']);
+    if (mode !== 'data-missing') {
+      assert.equal(marks['startup-model-data-ready'], undefined);
+      assert.equal(marks['startup-model-data-unavailable'], undefined);
+      now += 80;
+      if (mode === 'data-ready') settleData(true); else failData(Error('late asset failure'));
+      await new Promise(setImmediate);
+      const verdict = mode === 'data-ready' ? 'ready' : 'unavailable';
+      assert.ok(marks['startup-model-data-' + verdict] > marks['bootstrap-import-start']);
+    } else assert.ok('startup-model-data-unavailable' in marks);
+  }
   releaseModel?.();
   await Promise.resolve();
   const {marks, errors} = context.window.__inkwaveStartup.report;
@@ -75,6 +96,49 @@ test('offline, a slow import, and installer errors cannot block native boot', as
   for (const scenario of ['offline', 'timeout', 'installer error']) {
     const want = ['request optional module', ...(scenario === 'installer error' ? ['register'] : []), 'boot'];
     assert.deepEqual(await boot(scenario), want);
+  }
+});
+
+test('selected data never gates or restarts bootstrap, even when late or rejected', { timeout: 1000 }, async () => {
+  for (const mode of ['data-ready', 'data-error', 'data-missing']) {
+    const ev = await boot(mode);
+    assert.deepEqual(ev.slice(0, 2), ['request optional module', 'register']);
+    assert.deepEqual(ev.slice(2).sort(), ['boot', 'preload']);
+  }
+});
+
+test('startup prefetch picks one saved pack and coalesces repeated calls', async () => {
+  const { resolveStyle } = await import('../../../inkwave-public/src/game/character-style.js');
+  const { hasLocalReferenceHair } = await import('../../../inkwave-public/src/game/octoling-local-model.js');
+  const { NATIVE_PACK_HAIR_SLOTS } = await import('../../../inkwave-public/src/game/player-look-labels.js');
+  for (const [style, species, slot] of [
+    [{ species:'octoling',hair:3,referenceHairSpecies:'octoling',referenceHair:'007',referenceHairFallback:3 }, 'oct', '007'],
+    [{ species:'inkling',hair:5,referenceHairSpecies:'octoling',referenceHair:'007' }, 'ink', '011'],
+    [{ species:'octoling',hair:3,referenceHairSpecies:'octoling',referenceHair:'007',referenceHairFallback:2 }, 'oct', '004'],
+  ]) {
+    let finish, reads = 0;
+    const held = new Promise(r => { finish = r; }), T = {}, called = [], specs = [];
+    const Import = async spec => {
+      specs.push(spec);
+      if (spec === 'three') return T;
+      if (spec === '../src/game/character-style.js') return { resolveStyle };
+      assert.equal(spec, './mount.mjs');
+      return { async preloadInkWaveModelData(three, opts) {
+        assert.equal(three, T);
+        called.push([opts.slot,opts.assetRoot.pathname,opts.packedHair]);
+        await held;
+      } };
+    };
+    const localStorage = { getItem(k) { reads++; assert.equal(k,'inkwave.profile'); return JSON.stringify({ name:'Player',style }); } };
+    const url = new URL(packPath, root);
+    const body = read(packPath).replace(/^import .+\n/gm, '').replaceAll('import.meta.url','url.href').replaceAll('import(','Import(').replace(/^export /gm,'');
+    const preload = new Function('url','localStorage','Import','NATIVE_PACK_HAIR_SLOTS','hasLocalReferenceHair',body+'\nreturn preloadProfileModelPack;')(url,localStorage,Import,NATIVE_PACK_HAIR_SLOTS,hasLocalReferenceHair);
+    const first = preload(); assert.equal(preload(), first);
+    await new Promise(setImmediate);
+    assert.equal(reads, 1);
+    assert.deepEqual(specs, ['../src/game/character-style.js','three','./mount.mjs']);
+    assert.deepEqual(called, [[slot,new URL('./'+species+'/',url).pathname,true]]);
+    finish(); assert.equal(await first, true); assert.equal(preload(), first);
   }
 });
 

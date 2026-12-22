@@ -6,26 +6,41 @@ export const MODEL_STYLES = Object.freeze({tide:'000',bob:'001',swoop:'003',twin
 export const NATIVE_HAIR = Object.freeze({tide:0,slick:1,twin:2,bob:3,knot:6,swoop:7});
 const installed=new WeakSet();
 const sharedPacksByThree=new WeakMap();
-function acquireSharedPack(T,key,loadFn){
+function releasePackGeometry(pack){
+ const geos=new Set([...pack.baseGeos.values(),...pack.farGeos.values()]);
+ pack.baseGeos.clear();pack.farGeos.clear();
+ geos.forEach(g=>g.dispose());
+}
+function acquireSharedPack(T,key,loadFn,dataOnly=false){
  let byKey=sharedPacksByThree.get(T);
  if(!byKey){byKey=new Map();sharedPacksByThree.set(T,byKey);}
  let entry=byKey.get(key);
  if(!entry){
-  entry={refs:0,pending:Promise.resolve().then(loadFn)};
+  entry={refs:0,mounts:0,pending:Promise.resolve().then(loadFn)};
   byKey.set(key,entry);
  }
  entry.refs++;
+ if(!dataOnly)entry.mounts++;
  let released=false;
  return {pending:entry.pending,release(){
   if(released)return;
   released=true;
+  if(!dataOnly&&--entry.mounts===0&&entry.refs>1){
+   // A startup data pin can outlive an actor, but must not pin its geometry.
+   entry.pending.then(pack=>{
+    if(entry.mounts||!entry.refs)return;
+    releasePackGeometry(pack);
+    // Drop renderer allocations, not the decoded images. TextureLoader textures keep
+    // their source and version after dispose, so the next actor can upload normally.
+    pack.textures.forEach(t=>t.dispose());
+   },()=>{});
+  }
   if(--entry.refs!==0)return;
   byKey.delete(key);
   // A mount can fail while the other half of its pack is still loading.
   // Dispose on fulfillment even if it arrives after the last consumer left.
   entry.pending.then(pack=>{
-   const geos=new Set([...pack.baseGeos.values(),...pack.farGeos.values()]);
-   geos.forEach(g=>g.dispose());
+   releasePackGeometry(pack);
    pack.textures.forEach(t=>t.dispose());
   },()=>{});
  }};
@@ -36,6 +51,37 @@ async function loadPackParts(data, textures){
  const failure=rows.find(r=>r.status==='rejected');
  if(failure){loaded.forEach(t=>t.dispose());throw failure.reason;}
  return {data:rows[0].value,textures:loaded,baseGeos:new Map(),farGeos:new Map()};
+}
+function acquireModelData(T,{assetRoot,slot,packedHair,octoling},dataOnly=false){
+ const root=new URL(assetRoot,import.meta.url),path=(p)=>new URL(p,root).href;
+ const loader=new T.TextureLoader(),loadTexture=(p)=>loader.loadAsync(path(p));
+ const read=async(p)=>{const r=await fetch(path(p));if(!r.ok)throw new Error('Model data unavailable: '+p);return r.json()};
+ const hp='hair/'+slot+'/';
+ const faceLease=acquireSharedPack(T,`face|${root.href}`,async()=>{
+  const texNames=['face','eye-teal','lid-fold',...Array.from({length:6},(_,i)=>'lid'+i)].map(n=>n+'.png');
+  const pack=await loadPackParts(read('face.json'),texNames.map(loadTexture));
+  for(const t of pack.textures.slice(0,3))t.colorSpace=T.SRGBColorSpace;
+  pack.textures.forEach(t=>{t.anisotropy=4;});
+  return pack;
+ },dataOnly);
+ const hairLease=acquireSharedPack(T,`hair|${root.href}|${slot}|${packedHair?'p':octoling?'o':'i'}`,async()=>{
+  const texNames=[hp+(packedHair?'hair-pattern.png':octoling?'hair-albedo-original.png':slot==='007'?'hair-detail.png':'hair-color.png'),...(octoling&&!packedHair?[hp+'hair-team-coverage.png']:[])];
+  const pack=await loadPackParts(read(hp+'mesh.json'),texNames.map(loadTexture));
+  pack.textures[0].colorSpace=T.SRGBColorSpace;
+  pack.textures.forEach(t=>{t.anisotropy=4;});
+  return pack;
+ },dataOnly);
+ return {faceLease,hairLease,loadTexture};
+}
+// The startup lease holds one face+hair pair for initial menu entry, not for the
+// session. Active mounts hold their own leases and keep sharing any in-flight load.
+const STARTUP_DATA_LEASE_MS=120000;
+export async function preloadInkWaveModelData(T,options){
+ const {faceLease,hairLease}=acquireModelData(T,options,true);
+ const release=()=>{hairLease.release();faceLease.release();};
+ const expiry=setTimeout(release,STARTUP_DATA_LEASE_MS);
+ try { await Promise.all([faceLease.pending,hairLease.pending]); }
+ catch(error){clearTimeout(expiry);release();throw error;}
 }
 function buildMergedFarFace(T,baseSkin,mouth00,targetTris=450){
  const nM=mouth00.attributes.position.count,nB=baseSkin.attributes.position.count,total=nM+nB;
@@ -60,24 +106,7 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
  if(installed.has(ch))throw new Error('Unmount the previous local model first.');
  const slot=slotOverride??(octoling?null:MODEL_STYLES[style]);
  if(!(octoling?/^00[0-7]$/:/^0(?:0[0-9]|1[0-5])$/).test(slot??''))throw new RangeError('Invalid local hairstyle slot');
- const root=new URL(assetRoot,import.meta.url),path=(p)=>new URL(p,root).href;
- const loader=new T.TextureLoader(),loadTexture=(p)=>loader.loadAsync(path(p));
- const read=async(p)=>{const r=await fetch(path(p));if(!r.ok)throw new Error('Model data unavailable: '+p);return r.json()};
- const hp='hair/'+slot+'/';
- const faceLease=acquireSharedPack(T,`face|${root.href}`,async()=>{
-  const texNames=['face','eye-teal','lid-fold',...Array.from({length:6},(_,i)=>'lid'+i)].map(n=>n+'.png');
-  const pack=await loadPackParts(read('face.json'),texNames.map(loadTexture));
-  for(const t of pack.textures.slice(0,3))t.colorSpace=T.SRGBColorSpace;
-  pack.textures.forEach(t=>{t.anisotropy=4;});
-  return pack;
- });
- const hairLease=acquireSharedPack(T,`hair|${root.href}|${slot}|${packedHair?'p':octoling?'o':'i'}`,async()=>{
-  const texNames=[hp+(packedHair?'hair-pattern.png':octoling?'hair-albedo-original.png':slot==='007'?'hair-detail.png':'hair-color.png'),...(octoling&&!packedHair?[hp+'hair-team-coverage.png']:[])];
-  const pack=await loadPackParts(read(hp+'mesh.json'),texNames.map(loadTexture));
-  pack.textures[0].colorSpace=T.SRGBColorSpace;
-  pack.textures.forEach(t=>{t.anisotropy=4;});
-  return pack;
- });
+ const {faceLease,hairLease,loadTexture}=acquireModelData(T,{assetRoot,slot,packedHair,octoling});
  const ownedGeo=new Set(),ownedMat=new Set(),ownedTex=new Set();
  const release=()=>{
   ownedGeo.forEach(g=>g.dispose());ownedGeo.clear();
