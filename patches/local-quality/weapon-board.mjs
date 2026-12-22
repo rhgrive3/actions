@@ -243,9 +243,9 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb, refreshH
     pieceCards.forEach(b => b.classList.remove('is-cosmetic-active'));
     const back = restoreFocus?.isConnected && !restoreFocus.hidden ? restoreFocus : listed()[0];
     if (back) menus._setFocus(back);
-    if (styleChanged) {
+    const hero = root.querySelector('.iw-loadout__hero');
+    if (styleChanged || !hero?.querySelector('canvas')) {
       styleChanged = false;
-      const hero = root.querySelector('.iw-loadout__hero');
       if (hero) {
         delete hero.dataset.weapon;
         for (const canvas of hero.querySelectorAll('canvas')) { canvas.remove(); canvas.width = canvas.height = 0; }

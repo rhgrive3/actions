@@ -18,6 +18,8 @@ for(const rel of ['src/ui/menus.js','src/game/showcase.js','styles/ui.css','styl
   assert.equal(digest(fs.readFileSync(path.join(source,rel))),manifest.artifacts[rel],rel);
 const component = process.argv.includes('--component');
 const fixture = process.argv.includes('--fixture') || component;
+const missingReference = process.argv.includes('--missing-reference');
+assert(!missingReference || component, '--missing-reference requires --component');
 const fixtureHTML = `<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="/styles/ui.css"><link rel="stylesheet" href="/styles/mobile.css"><link rel="stylesheet" href="/patches/splatoon3/ui.css">
 <style>html,body{margin:0;overflow:hidden;background:#151822}#ui-root{position:fixed;inset:0}</style>
@@ -86,13 +88,17 @@ try{
   const row={name,viewport:config.viewport,touch:!!config.hasTouch,status:'running',checks:[],errors:[]};report.cases.push(row);write();
   const ctx=await browser.newContext({...config,deviceScaleFactor:1,reducedMotion:'reduce'});
   const page=await ctx.newPage();page.setDefaultTimeout(45000);
+  const modelAsset = '/local-hair/ink/hair/005/mesh.json';
+  const modelResponses = [];
+  page.on('response', r=> { if (new URL(r.url()).pathname === modelAsset) modelResponses.push(r.status()); });
+  if (missingReference) await page.route('**'+modelAsset, route=>route.fulfill({status:404,body:'missing test asset'}));
   page.on('pageerror',e=>row.errors.push(e.message));
   const stage=s=>{row.stage=s;write();console.log(name,s);};
   try{
    await page.addInitScript(()=>{
     if(localStorage.getItem('inkwave.profile'))return;
     localStorage.setItem('inkwave.settings',JSON.stringify({quality:'low',lang:'ja',shadows:false,bloom:false,minimap:false}));
-    localStorage.setItem('inkwave.profile',JSON.stringify({name:'Locker Proof',level:1,xp:0,weapon:'shooter',style:{species:'inkling',hair:0,skin:0,eyes:0,brows:0,hat:0,outfit:0}}));
+    localStorage.setItem('inkwave.profile',JSON.stringify({name:'プレイヤー',level:1,xp:0,weapon:'shooter',style:{species:'inkling',hair:2,referenceHair:'005',referenceHairSpecies:'inkling',referenceHairFallback:2,skin:0,eyes:0,brows:0,hat:0,outfit:0}}));
    });
    stage('navigating');
    await page.goto(base,{waitUntil:'domcontentloaded',timeout:60000});
@@ -144,7 +150,20 @@ try{
    await screen.locator('.iw-wcard:visible').last().waitFor();
    assert.equal(await columns(wgrid),4,'both devices use four weapon columns');
    assert.equal((await pageState()).length,12,'both devices use twelve visible weapon packs');
-   if(component||!fixture)await page.waitForFunction(()=>!!document.querySelector('.iw-loadout__hero canvas'),null,{timeout:45000});
+   if(missingReference) {
+    await page.waitForFunction(()=>{const hero=document.querySelector('.iw-loadout__hero');return !!hero&&!hero.dataset.weapon;},null,{timeout:45000});
+    assert.deepEqual(modelResponses,[404],'exact selected pack was requested and failed');
+    assert.equal(await screen.locator('.iw-loadout__hero canvas').count(),0,'no stock character on missing assets');
+    assert.equal(await screen.locator('.iw-lchip .iw-portrait canvas').count(),0,'no stock portrait in character card');
+    await capture('missing-reference');
+    row.checks.push({kind:'missing-reference-no-substitute',asset:modelAsset,status:404});
+    row.status='passed'; continue;
+   }
+   if(component||!fixture){
+    await page.waitForFunction(()=>!!document.querySelector('.iw-loadout__hero canvas'),null,{timeout:45000});
+    assert(modelResponses.includes(200),'real build must actually request the selected reference pack');
+    row.checks.push({kind:'exact-reference-asset-confirmed',asset:modelAsset,status:200});
+   }
    await capture('weapons');
    const next=screen.locator('.iw-wboard__flip.is-next');
    assert(await hit(next),'paging arrow reachable');
