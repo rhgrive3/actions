@@ -20,6 +20,8 @@ const WALL_LOOKS = {
   parapet: () => ({ color: '#d9d1bd', pattern: PATTERN.render, bevel: .06 }),
   board: () => ({ color: '#56656e', pattern: PATTERN.metalpanel, bevel: .05 }),
   stone: () => ({ color: '#c7c2b8', pattern: PATTERN.brick, bevel: .1 }),
+  // Rounded walls are several boxes; outlining each top drew an H on them.
+  round: () => map3FloorFinish('continuous'),
   // v5 Kelpline centre: the transfer island and its ramps. Plain poured
   // concrete; the perforated deck-plate print read as speckle at range.
   island: () => ({ color: '#b3b0a8', pattern: PATTERN.concrete, ...map3FloorFinish('freight') }),

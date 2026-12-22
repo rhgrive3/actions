@@ -430,6 +430,49 @@ test('material textures are shared by live stages and are released once after la
   assert.equal(next.image.width, 512); assert.equal(next.image.height, 512);
   assert.equal(next.image.data.length, 512 * 512 * 4); rebuilt.dispose();
 });
+for (const id of ['tidewater', 'kelpline']) test(`${id}: waterfront row is lean, outward-facing and point-symmetric`, async () => {
+  const layout = MAP3_LAYOUTS[id], art = createMap3Art(new THREE.Scene(), { layout });
+  const total = id === 'tidewater' ? 128000 : 106000;
+  assert.ok(art.stats.triangles < total, `lighter than the previous office row: ${art.stats.triangles}`);
+  // Straight down over each building: the first surface must be a front face
+  // that sheds rain, so reversed roof windings cannot vanish or shade inside out.
+  const front = id === 'tidewater' ? 67 : 69, ray = new THREE.Raycaster();
+  for (const sign of [-1, 1]) for (let i = 0; i < 6; i++) for (const dx of [.6, 2.2, 8.5]) for (const dz of [-6, -2.1, 3.3, 7]) {
+    const at = s => { ray.set(new THREE.Vector3(s * (front + dx), 60, s * (-65 + i * 25 + dz)), new THREE.Vector3(0, -1, 0));
+      return ray.intersectObjects(art.group.children, false)[0]; };
+    const hit = at(sign);
+    assert.ok(hit && hit.face.normal.y > .1, `roof at ${sign}/${i}/${dx}/${dz}`);
+    // A culled shed roof would expose the flat box top at the eaves (9.7).
+    if (id === 'kelpline' && i % 3 === 0) assert.ok(60 - hit.distance > 9.8, `pitched shed roof ${i}/${dz}`);
+    assert.ok(Math.abs(hit.distance - at(-sign).distance) < 1e-3, 'opposite banks match');
+  }
+  art.dispose();
+});
+test('rounded walls: coping faces outward and the arc joints are closed', () => {
+  for (const id of ['tidewater', 'kelpline']) {
+    const layout = MAP3_LAYOUTS[id], art = createMap3Art(new THREE.Scene(), { layout }), ray = new THREE.Raycaster();
+    const hit = (from, to) => { const a = new THREE.Vector3(...from), d = new THREE.Vector3(...to).sub(a);
+      ray.set(a, d.clone().normalize()); ray.far = d.length(); return ray.intersectObjects(art.group.children, false).length; };
+    for (const w of layout.map3Architecture.walls.filter(w => w.style === 'round')) {
+      const { kind, center: [x, z], radius, r, t, a0, a1, n } = w.shape, y = w.y1 - (kind === 'octagon' ? .18 : .13);
+      const ringY = kind === 'octagon' ? w.y0 + .1 : y;
+      const count = kind === 'octagon' ? 8 : n;
+      for (let i = 0; i < count; i++) {
+        const a = kind === 'octagon' ? i * Math.PI / 4 : (a0 + (i + .5) * (a1 - a0) / n) * Math.PI / 180;
+        const at = (q, yy, b = a) => [x + q * Math.cos(b), yy, z + q * Math.sin(b)];
+        const R = kind === 'octagon' ? radius * Math.cos(Math.PI / 8) : r + t / 2;
+        assert.ok(hit(at(R + .05, ringY), at(R - .02, ringY)), `${w.id}: outer course ${i}`);
+        if (kind !== 'arc') continue;
+        assert.ok(hit(at(r - t / 2 - .05, y), at(r - t / 2 + .02, y)), `${w.id}: inner course ${i}`);
+        if (i === n - 1) continue;
+        const joint = a + (a1 - a0) / n * Math.PI / 360, mid = (w.y0 + w.y1) / 2;
+        assert.ok(hit(at(R + .1, mid, joint), at(r, mid, joint)), `${w.id}: open joint ${i}`);
+        assert.ok(hit(at(R - .08, w.y1 + .1, joint), at(R - .08, w.y1 - .05, joint)), `${w.id}: open cap ${i}`);
+      }
+    }
+    art.dispose();
+  }
+});
 test('unrelated stages receive neither colliders nor a visual root', () => {
   const scene = new THREE.Scene(); assert.equal(createMap3Art(scene, { layout: { id: 'halyard' } }), null);
   assert.equal(map3ArtColliders({ id: 'halyard' }).length, 0); assert.equal(scene.children.length, 0);
