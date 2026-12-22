@@ -132,13 +132,19 @@ try {
    if(config.hasTouch)await locator.tap();else await locator.click();
   };
   const check=(label)=>row.checks.push(label);
+  const openGear=async label=>{
+   if(await panel().evaluate(el=>el.open))return;
+   const piece=Number(await panel().locator('.s3-gear__workspace').getAttribute('data-piece'));
+   const card=page.locator('.iw-screen:not(.is-leaving) .iw-eqcard.is-'+['head','clothes','shoes'][piece]);
+   await action(await card.isVisible()?card:summary(),label,{large:true});
+  };
   const boot=async()=>{await page.goto(url);await page.waitForFunction(()=>window.menuReady);await page.evaluate(()=>document.fonts.ready);};
   const enter=async()=>{
    await show('setup');
    await action(page.locator('.iw-screen:not(.is-leaving) .iw-ss__foot [data-id="weapon"]'),'setup to loadout',{large:true});
    await page.waitForFunction(()=>menus.current==='loadout');await settle();
    assert.equal(await panel().count(),1,'one live gear owner');
-   if(!await panel().evaluate(el=>el.open))await action(summary(),'open gear',{large:true});
+   await openGear('open gear');
    assert(await panel().evaluate(el=>el.open),'gear panel open');
    assert.equal(await tabs().count(),3);
    assert.deepEqual(await tabs().evaluateAll(xs=>xs.map(x=>x.dataset.piece)),['0','1','2']);
@@ -284,7 +290,7 @@ try {
    await action(summary(),'fold preview',{large:true});
    assert(!await panel().evaluate(el=>el.open),'gear fold closes owner');
    await page.waitForFunction(()=>document.querySelector('.iw-screen:not(.is-leaving) details.s3-gear .s3-gear__confirm')?.disabled);
-   await action(summary(),'reopen folded preview',{large:true});
+   await openGear('reopen folded preview');
    assert.equal(await readStorage(),preSwitch,'folded preview cannot save');
    assert(await confirm().isDisabled(),'reopening does not retain stale preview');
    assert.equal(await panel().locator('.s3-gear__choice.is-preview').count(),0);
@@ -365,7 +371,7 @@ try {
    await action(page.locator('[data-id="change-gear-continue"]'),'change gear after results',{large:true});
    await page.waitForFunction(()=>menus.current==='loadout');await settle();
    assert.equal(await panel().count(),1,'continuation uses one gear owner');
-   if(!await panel().evaluate(el=>el.open))await action(summary(),'open continuation gear',{large:true});
+   await openGear('open continuation gear');
    await switchPiece(2);await chooseSlot(2,1);
    assert.equal(await candidate('swimSpeed').count(),1);
    const continuationBefore=await readStorage();

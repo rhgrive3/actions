@@ -668,8 +668,9 @@ html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-settings .iw-head__title 
 :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-loadout > .s3-gear:not([open]) > summary::before { width: 18px; height: 18px; flex: none; }
 :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-loadout > .s3-gear:not([open]) > summary::after { display: none; }
 /* the gear list slides in as a sheet */
-:is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-loadout > .s3-gear[open] {
-  position: fixed; z-index: 20; inset: 0 0 0 auto; width: min(420px, 78vw); max-height: none; box-sizing: border-box; padding: calc(var(--sat) + 8px) calc(var(--sar) + 14px) calc(var(--sab) + 14px) 14px; overflow: hidden auto; touch-action: pan-y; overscroll-behavior: contain;
+:is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-loadout .s3-gear__actions > button { min-height: 46px; }
+:is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-loadout .s3-gear[open] {
+  position: fixed; z-index: 20; inset: 0 0 0 auto; width: min(760px, 100vw); max-height: none; box-sizing: border-box; padding: calc(var(--sat) + 8px) calc(var(--sar) + 14px) calc(var(--sab) + 14px) 14px; overflow: hidden auto; touch-action: pan-y; overscroll-behavior: contain;
   border: 0; border-radius: 16px 0 0 16px; background: #17151b; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .5); animation: z-sheet .22s cubic-bezier(.2, .8, .3, 1);
 }
 @keyframes z-sheet { from { translate: 100% 0; } }
@@ -777,7 +778,7 @@ html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-settings .iw-head__title 
   :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-locker .iw-lpanel { grid-area: 4 / 1; }
   :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-locker .iw-lfoot { grid-area: 5 / 1; }
 }
-@media (prefers-reduced-motion: reduce) { :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-loadout > .s3-gear[open] { animation: none; } }
+@media (prefers-reduced-motion: reduce) { :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-loadout .s3-gear[open] { animation: none; } }
 
 /* reading screens keep the same bar while the text scrolls under it */
 :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-screen:is(.iw-howto, .iw-credits, .iw-online) { padding-top: 0 !important; }
