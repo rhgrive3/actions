@@ -7,6 +7,8 @@ import vm from 'node:vm';
 import {deflateSync} from 'node:zlib';
 import {createHash,webcrypto} from 'node:crypto';
 import {readTurfPack,turfRulesSha} from '../../../scripts/lib/inkwave-turf-precompute.mjs';
+import {packTurfLevel,turfPlaneColumns} from '../runtime/turf-precompute.mjs';
+import {Vector3} from '../../../inkwave-public/vendor/three/build/three.module.js';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const source=file=>fs.readFileSync(new URL('../runtime/'+file,import.meta.url),'utf8');
 
@@ -15,11 +17,11 @@ const record=Buffer.from(JSON.stringify({
  schema:2,id:'reviewed',extra:{},manifest:{faces:[{}],prebuiltFaces:1},
  arrays:{mask:{type:'Uint8Array',length:4,chunks:[{file:'mask.0.bin',bytes:4,sha256:sha(mask)}]}},
 }));
-const packed=Buffer.from([3,1]),compressed=deflateSync(packed);
+const packed=Buffer.from([3,1,1,0,0]),compressed=deflateSync(packed);
 const digest=sha(record),rule='1'.repeat(64);
 const spec={
- schema:1,id:'reviewed',stageSha256:digest,sourceStageSha256:digest,rulesSha256:rule,waterY:-1.6,
- cells:4,faces:1,bytes:packed.length,sha256:sha(packed),assetBytes:compressed.length,assetSha256:sha(compressed),
+ schema:2,id:'reviewed',stageSha256:digest,sourceStageSha256:digest,rulesSha256:rule,waterY:-1.6,
+ cells:4,faces:1,planes:1,bytes:packed.length,sha256:sha(packed),assetBytes:compressed.length,assetSha256:sha(compressed),
 };
 
 test('build admits only the exact stage/rule version and both exact sidecar payloads',()=>{
@@ -30,7 +32,7 @@ test('build admits only the exact stage/rule version and both exact sidecar payl
   assert.deepEqual(readTurfPack('reviewed',digest,'2'.repeat(64),rule,root),{data:compressed,spec:{...spec,stageSha256:'2'.repeat(64)}});
   assert.equal(readTurfPack('reviewed','3'.repeat(64),digest,rule,root),null);
   assert.equal(readTurfPack('reviewed',digest,digest,'3'.repeat(64),root),null);
-  for(const change of [{schema:0},{id:'edited'},{assetBytes:999},{sha256:'4'.repeat(64)},{assetSha256:'4'.repeat(64)}]){
+  for(const change of [{schema:1},{planes:2},{planes:-1},{planes:0},{id:'edited'},{assetBytes:999},{sha256:'4'.repeat(64)},{assetSha256:'4'.repeat(64)}]){
    put({...spec,...change});assert.equal(readTurfPack('reviewed',digest,digest,rule,root),null);
   }
   fs.unlinkSync(path.join(root,'reviewed.bin'));assert.equal(readTurfPack('reviewed',digest,digest,rule,root),null);
@@ -120,4 +122,79 @@ test('a pre-aborted or display-only load issues no Turf request',async()=>{
  await assert.rejects(f.load('reviewed',ctrl.signal),{name:'AbortError'});
  await assert.rejects(f.load('reviewed',undefined,{displayOnly:true}),/display arrays incomplete/);
  assert.equal(f.requests.length,0);
+});
+
+
+async function detailFixture(){
+ const context=vm.createContext({});
+ const detail=new vm.SourceTextModule(source('native-paint-detail.mjs'),{context});
+ const synthetic=values=>new vm.SyntheticModule(Object.keys(values),function(){
+  for(const [k,v] of Object.entries(values))this.setExport(k,v);
+ },{context});
+ await detail.link(name=>{
+  if(name==='three')return synthetic({Vector3});
+  if(name==='../../../src/core/ctx.js')return synthetic({G:{}});
+  if(name==='../../splatoon3/runtime/paint-ownership.mjs')return synthetic({paintShapeSeed(){}});
+  throw Error('Unexpected detail-plane dependency: '+name);
+ });
+ await detail.evaluate();
+ return detail.namespace;
+}
+function planeLevel(){
+ const v=(...xyz)=>new Vector3(...xyz);
+ const face=(id,origin,n,bounds,triangles=[0],turf=true)=>({
+  id,origin:v(...origin),n:v(...n),u:v(1,0,0),v:v(0,0,-1),bounds,triangles,turf,
+ });
+ const bounds=[[1,0,1],[2,1,2]],far=[[20,0,20],[21,1,21]];
+ return {turfIgnore:new Uint8Array([0,1,0,0,1]),data:{
+  triangles:new Float32Array([1,0,1,1,0,2,2,0,1, 20,0,20,20,0,21,21,0,20]),
+ },faces:[
+  face(0,[-0,-0,-0],[0,1,0],bounds),face(1,[1,0,1],[0,1,0],bounds),
+  face(2,[1,1,1],[0,.86,.51],bounds),face(3,[1,1,1],[0,.87,.49],bounds),
+  face(4,[20,4,20],[0,.86,.51],far,[1]),face(5,[20,4,20],[0,.87,.49],far,[1]),
+  face(6,[1,0,1],[0,1,0],bounds,[],false),
+ ]};
+}
+test('Turf detail table preserves map order, group identity, exact bases and signed zero',async()=>{
+ const {nativeDetailPlanes,restoreNativeDetailPlanes}=await detailFixture();
+ const graph=planeLevel(),old=nativeDetailPlanes(graph);
+ assert.deepEqual([...old.values()].map(p=>p.id),[1,1,2,2,3,3]);
+ assert.ok(Object.is(old.get(graph.faces[0]).d,-0));
+ const {packed,planes}=packTurfLevel(graph,old),columns=turfPlaneColumns({cells:graph.turfIgnore.length,faces:graph.faces.length},packed);
+ // Test a nonzero and unaligned parent byte offset as well.
+ const wrapped=new Uint8Array(packed.length+1);wrapped.set(packed,1);
+ const clone=planeLevel(),offsetColumns=turfPlaneColumns({cells:clone.turfIgnore.length,faces:clone.faces.length},wrapped.subarray(1));
+ assert.deepEqual([...columns.horizontal],[6]);
+ assert.equal(restoreNativeDetailPlanes(clone,offsetColumns,planes),true);
+ const replay=nativeDetailPlanes(clone);
+ assert.deepEqual([...replay.keys()].map(f=>f.id),[...old.keys()].map(f=>f.id));
+ for(const [f,p] of old){
+  const q=replay.get(clone.faces[f.id]);
+  assert.deepEqual(q,p);
+  assert.equal(q.u===clone.faces[f.id].u,p.u===f.u);
+  assert.equal(q.n===clone.faces[f.id].n,p.n===f.n);
+  assert.equal(q.v===clone.faces[f.id].v,p.v===f.v);
+ }
+ const [a,b,c,d,e,f]=replay.values();
+ assert.equal(a,b);assert.equal(c,d);assert.equal(e,f);assert.notEqual(c,e);
+ assert.equal(c.n,e.n);assert.equal(c.u,e.u);assert.equal(c.v,e.v);
+ assert.ok(Object.is(a.d,-0));
+ assert.equal(nativeDetailPlanes(clone),replay);
+});
+
+test('bad Turf detail membership cannot partially replace the original grouper',async()=>{
+ const {nativeDetailPlanes,restoreNativeDetailPlanes}=await detailFixture();
+ const graph=planeLevel(),old=nativeDetailPlanes(graph);
+ const {packed,planes}=packTurfLevel(graph,old);
+ const spec={cells:graph.turfIgnore.length,faces:graph.faces.length};
+ for(const [index,id] of [[0,2],[1,0],[3,65535],[6,3]]){
+  const mutated=packed.slice(),columns=turfPlaneColumns(spec,mutated),clone=planeLevel();
+  columns.membership.setUint16(index*2,id,true);
+  assert.equal(restoreNativeDetailPlanes(clone,columns,planes),false);
+  assert.deepEqual([...nativeDetailPlanes(clone).values()],[...old.values()]);
+ }
+ const wrongOrder=planeLevel(),columns=turfPlaneColumns(spec,packed);
+ wrongOrder.faces[2].id=3;
+ assert.equal(restoreNativeDetailPlanes(wrongOrder,columns,planes),false);
+ assert.equal(restoreNativeDetailPlanes(planeLevel(),columns,planes+1),false);
 });

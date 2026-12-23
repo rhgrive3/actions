@@ -6,8 +6,8 @@ import { assertSourceTerrainObjects } from './source-terrain-contract.mjs';
 import { classifyNativeDecorPolicy } from './native-decor.mjs';
 import { restoreSolidPlates } from './native-solid-plates.mjs';
 import { THIN_TRIM_PAINT_DEPTH } from './native-physics.mjs';
-import { nativeDetailPlanes } from './native-paint-detail.mjs';
-import { bitAt, bitBytes, takeTurfPack } from './turf-precompute.mjs';
+import { nativeDetailPlanes, restoreNativeDetailPlanes } from './native-paint-detail.mjs';
+import { bitAt, bitBytes, takeTurfPack, turfPlaneColumns } from './turf-precompute.mjs';
 import { PLAYER } from '../../../src/config.js';
 const DOWN = new THREE.Vector3(0,-1,0);
 const UNDERTOW_SHOT_TRIM='FldObj_Temple01_PntSet_pCube22110_1__PillarBase00';
@@ -166,9 +166,12 @@ function* classifyTurfCells(level){
 }
 
 function* restoreTurfCells(level, {spec, packed}) {
- // The classifier also warms these pure caches. Preserve that timing so the
- // first shot cannot pay for cache work that stage admission used to perform.
- nativeDetailPlanes(level);
+ // Preserve both warmed caches before the first shot. An ill-shaped derived
+ // table is not valid input for this level; run the complete old classifier.
+ if(!restoreNativeDetailPlanes(level,turfPlaneColumns(spec,packed),spec.planes)){
+  yield* classifyTurfCells(level);
+  return;
+ }
  yield;
  const ignore = new Uint8Array(spec.cells), offset = bitBytes(spec.cells);
  for (let i = 0; i < ignore.length; i++) {
