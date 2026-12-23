@@ -316,6 +316,26 @@ test('emitted worker keeps the complete runtime graph, installs, and replays ver
     const result = await worker.request(`_versions/${config.revision}/${file}`);
     assert.deepEqual(Buffer.from(await result.response.arrayBuffer()), bodies[file], file);
   }
+  // A thumbnail is never downloaded during install. It remains hash-checked
+  // on demand at its shorter versioned URL and then works offline.
+  const thumb = 'assets/wp/shooter.png';
+  const thumbUrl = `_versions/${config.revision}/${thumb}`;
+  assert(!world.fetches.some(row => row.url.endsWith(thumbUrl)));
+  await assert.rejects(worker.request(thumbUrl, { destination: 'image' }), /Network offline/);
+  world.offline = false;
+  world.route(thumbUrl, Buffer.alloc(bodies[thumb].length), 200, { 'Content-Type': 'image/png' });
+  await assert.rejects(worker.request(thumbUrl, { destination: 'image' }), /Asset integrity mismatch/);
+  assert(!world.puts.some(row => row.url.endsWith(thumbUrl)));
+  world.route(thumbUrl, bodies[thumb], 200, { 'Content-Type': 'image/png' });
+  const fetchedThumb = await worker.request(thumbUrl, { destination: 'image' });
+  assert(fetchedThumb.handled);
+  assert.deepEqual(Buffer.from(await fetchedThumb.response.arrayBuffer()), bodies[thumb]);
+  world.offline = true;
+  world.resetStats();
+  const cachedThumb = await worker.request(thumbUrl, { destination: 'image' });
+  assert.deepEqual(Buffer.from(await cachedThumb.response.arrayBuffer()), bodies[thumb]);
+  assert.equal(world.fetches.length, 0);
+
   const corrupt = new World(); corrupt.serve(build);
   corrupt.route(`_versions/${config.revision}/src/main.js`, 'tampered');
   const candidate = corrupt.worker(build, workerSource);

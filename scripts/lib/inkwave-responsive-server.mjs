@@ -4,7 +4,7 @@ import path from 'node:path';
 
 const mime = {
   '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
-  '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2',
 };
 const baselineOverrides = new Set(['styles/mobile.css', 'src/ui/menus.js', 'src/ui/news.js']);
 

@@ -230,7 +230,11 @@ for (const file of walk(QUALITY_ROOT)) {
   const rel = path.relative(QUALITY_ROOT, file);
   // Exclude only audited transformers; mixed runtime/adapter helpers remain shipped.
   if (rel.startsWith('tests/') || rel.startsWith('rust/') || rel.endsWith('.md') || rel === 'adapter.mjs' || BUILD_ONLY_PATCH_MODULES.has('patches/local-quality/' + rel.split(path.sep).join('/'))) continue;
-  const dst = path.join(BUILD, 'patches/local-quality', rel);
+  // The service worker declares every thumbnail individually. Keep the
+  // audited source directory intact, but don't repeat its long path on wire.
+  const thumb = /^assets\/weapon-thumbnails\/([a-z0-9_-]+\.png)$/.exec(rel.split(path.sep).join('/'))?.[1];
+  const dst = thumb ? path.join(BUILD, 'assets', 'wp', thumb) : path.join(BUILD, 'patches/local-quality', rel);
+  if (thumb && fs.existsSync(dst)) throw new Error('INKWAVE build: weapon thumbnail path collision: ' + thumb);
   fs.mkdirSync(path.dirname(dst), { recursive: true });
   if (/\.(m?js|css)$/.test(rel)) {
     const patchRel = 'patches/local-quality/' + rel.split(path.sep).join('/');
