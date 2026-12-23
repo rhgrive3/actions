@@ -3,7 +3,7 @@ import { observeStreamedMusic } from './lib/inkwave-streamed-music-diagnostics.m
 import { classifyRetiredMenuAudioAbort } from './lib/inkwave-browser-media-admission.mjs';
 import { checkAcceptedDefaultConsumption } from './lib/inkwave-accepted-default-probe.mjs';
 import { checkWeaponAppearancePicker } from './lib/inkwave-weapon-appearance-probe.mjs';
-import { clickNativeKitCard,turnToKitCard} from './lib/inkwave-canonical-kit-input.mjs';
+import { clickNativeKitCard, turnToKitCard } from './lib/inkwave-canonical-kit-input.mjs';
 import { runQualityBrowserProbe } from '../patches/local-quality/quality-probe.mjs';
 import { runPaintMipmapBrowserProbe } from '../patches/local-quality/paint-mipmap-probe.mjs';
 import { checkHudAuthority, checkUiVisualProbes } from './check-inkwave-hud-authority.mjs';

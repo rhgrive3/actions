@@ -87,6 +87,7 @@ export async function checkWinnerPodium({page,evidence,sourceSha,contentHash}) {
     const receipt=await page.evaluate(async()=>{
       const {G}=await import(new URL('src/core/ctx.js',document.baseURI).href);
       const {restoreOfflineResultShowcase}=await import(new URL('patches/local-quality/result-continuation.mjs',document.baseURI).href);
+      const {resultsHeld}=await import(new URL('patches/local-quality/showcase-shader-warm.mjs',document.baseURI).href);
       const THREE=await import('three'),live=G.game,s=globalThis.__winnerPodiumProbe.showcase,r=s.r;
       const initialProfile=JSON.stringify(live.profile),savedProfile=localStorage.getItem('inkwave.profile');
       const actorsSnapshot=()=>JSON.stringify(live.match.actors.map(a=>({team:a.team,alive:a.alive,weapon:a.weaponId,pos:a.pos.toArray(),stats:a.stats})));
@@ -97,8 +98,10 @@ export async function checkWinnerPodium({page,evidence,sourceSha,contentHash}) {
       const trace=globalThis.__winnerPodiumProbe.trace={states,phase:'setup',selected:null};
       const originalShow=s.showResults;
       s.showResults=function(team,won,color,styles){selected={team,won,color:color.getHexString(),names:styles.map(a=>a.name),weapons:styles.map(a=>a.weapon)};trace.selected=selected;return originalShow.call(this,team,won,color,styles);};
-      const capture=(name,winner,expectedNames)=>{
+      const capture=async(name,winner,expectedNames)=>{
         trace.phase=name;trace.expectedNames=expectedNames;
+        // The podium holds its first frame until its shaders link; its clock starts after that.
+        while(resultsHeld(s))await new Promise(done=>timeout(done,10));
         for(let frame=0;frame<180;frame++)s.update(1/60);
         if(s.mode!=='results'||!s.won||s.chars.length!==4||s.chars.some(c=>!c.root.visible||!c._landed||c.dance!=='victory'))throw Error('winner podium native choreography regression');
         if(selected.team!==winner||!selected.won||selected.color!==G.teamColors[winner].getHexString()||JSON.stringify(selected.names)!==JSON.stringify(expectedNames))throw Error('winner podium roster/color regression');
@@ -113,7 +116,7 @@ export async function checkWinnerPodium({page,evidence,sourceSha,contentHash}) {
         images.push({name,png:r.domElement.toDataURL('image/png')});return{...selected,characters,paintedPixels:changed,width:w,height:h};
       };
       try {
-        globalThis.setTimeout=(fn,ms)=>{timers.push({fn,ms});return -timers.length;};G.audio={play:name=>sounds.push(name)};
+        globalThis.setTimeout=(fn,ms,...args)=>{if(ms===10)return timeout(fn,ms,...args);timers.push({fn,ms});return -timers.length;};G.audio={play:name=>sounds.push(name)};
         for(const winner of [0,1]){
           const localTeam=1-winner,actors=live.match.actors.map(a=>({...a,isLocal:false,stats:{...a.stats},character:{style:{...a.character.style}}}));
           if(actors.filter(a=>a.team===winner).length!==4)throw Error('winner podium requires complete team');
@@ -125,11 +128,11 @@ export async function checkWinnerPodium({page,evidence,sourceSha,contentHash}) {
           await receiver._judge();
           if(result?.win!==false||receiver.profile.wins!==live.profile.wins||result.players.find(a=>a.isSelf)?.team!==localTeam)throw Error('winner podium changed local loss perspective');
           const expectedNames=actors.filter(a=>a.team===winner).map(a=>a.name);
-          const initial=capture(`winner-podium-${winner}-loss`,winner,expectedNames),xp=receiver.profile.xp;
+          const initial=await capture(`winner-podium-${winner}-loss`,winner,expectedNames),xp=receiver.profile.xp;
           s.showLoadout('roller',G.teamColors[localTeam],local.character.style);for(let frame=0;frame<30;frame++)s.update(1/60);
           if(s.mode!=='loadout')throw Error('winner podium gear preview did not open');
           restoreOfflineResultShowcase(receiver,G,'results');
-          const restored=capture(`winner-podium-${winner}-back`,winner,expectedNames);
+          const restored=await capture(`winner-podium-${winner}-back`,winner,expectedNames);
           if(receiver.profile.xp!==xp)throw Error('winner podium Back awarded XP twice');
           states.push({winner,localTeam,localWin:result.win,xpGained:result.xp.gained,initial,restored});
         }
