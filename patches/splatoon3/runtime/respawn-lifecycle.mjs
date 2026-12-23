@@ -4,12 +4,17 @@ import { holdSpawnPose } from './spawn-pose-motion.mjs';
 const EPS = 1e-10, KEYS = ['fire', 'jump', 'sub', 'special', 'squid'];
 const INSTALL = Symbol.for('inkwave.s3.respawn-lifecycle.v1');
 let beginInitialImpl = null, syncRemoteInitialImpl = null;
-// The opening portrait, local respawn and network adoption must agree on
-// whether a participant owns a launch. Keep practice and boss spawns separate.
+const RANKED_OPENING = ['zones', 'tower', 'rainmaker', 'clams'];
+// Normal respawns retain their existing stage/rule policy. The match opening
+// is separate: authored legacy maps can use the same support probe as Turf,
+// and Boss uses pods only for its initial deployment.
 export function usesSquidSpawn(match, level) {
-  if (!match || match.opts?.range || match.bossMode) return false;
-  return match.mode === 'turf' || (!!level?.native &&
-    ['zones', 'tower', 'rainmaker', 'clams'].includes(match.mode));
+  if (!match || match.opts?.range || match.bossMode || match.mode === 'boss') return false;
+  return match.mode === 'turf' || (!!level?.native && RANKED_OPENING.includes(match.mode));
+}
+export function usesInitialSquidSpawn(match) {
+  if (!match || match.opts?.range) return false;
+  return match.mode === 'turf' || match.mode === 'boss' || RANKED_OPENING.includes(match.mode);
 }
 export function beginInitialSquidSpawn(actor) { return beginInitialImpl?.(actor) ?? false; }
 // #512: follows an owner-replicated opening Squid Spawn on a remote human proxy.
@@ -102,9 +107,10 @@ export function installRespawnLifecycle(api, profile) {
   const cfg = profile.spawnArmor, reset = A.reset, spawnAt = A.spawnAt, respawn = A.respawn, update = A.update, splat = A.splat;
   const flightDuration = SQUID_SPAWN_FLIGHT_DURATION, steerSpeed = 4.5, minRange = 2.5, maxRange = 12;
   const slotPoint = actor => {
-    const pad = G.level.spawnPads[actor.team], count = G.match?.mode === 'boss' ? (G.match?.bossCfg?.squad || 4) : 4;
+    const pad = G.level.spawnPads[actor.team], boss = G.match?.mode === 'boss';
+    const count = boss ? (G.match.bossCfg?.squad || 8) : 4, radius = boss ? 1.7 : 1.1;
     const ang = (actor.slot / count) * Math.PI * 2 + 0.6;
-    return { pad, x: pad.x + Math.cos(ang) * 1.1, y: pad.y + 4.5, z: pad.z + Math.sin(ang) * 1.1 };
+    return { pad, x: pad.x + Math.cos(ang) * radius, y: pad.y + 4.5, z: pad.z + Math.sin(ang) * radius };
   };
   const supportedTarget = (actor, x, z) => {
     const y = G.level.groundHeight?.(x, z);
@@ -144,8 +150,9 @@ export function installRespawnLifecycle(api, profile) {
   // still rejects void, steep tops and blocked collision geometry.
   const initialBotTarget = actor => {
     const { pad } = slotPoint(actor);
-    const slot = Number.isSafeInteger(actor.slot) ? ((actor.slot % 4) + 4) % 4 : 0;
-    const angle = (actor.team === 0 ? 0 : Math.PI) + (slot - 1.5) * 0.3;
+    const count = G.match?.mode === 'boss' ? (G.match.bossCfg?.squad || 8) : 4;
+    const slot = Number.isSafeInteger(actor.slot) ? ((actor.slot % count) + count) % count : 0;
+    const angle = (actor.team === 0 ? 0 : Math.PI) + (slot - (count - 1) / 2) * (count === 4 ? .3 : .18);
     for (const distance of [7.5, 5, 2.5]) {
       const target = supportedTarget(actor,
         pad.x + Math.sin(angle) * distance,
@@ -160,6 +167,17 @@ export function installRespawnLifecycle(api, profile) {
     actor.vel.set(0,0,0); actor.grounded = true; actor.form = 'kid';
     actor.invuln = 0;
     actor.character.root.position.copy(actor.pos);
+    const weaponFamily = actor.weapon?.behaviorKind || actor.weapon?.kind;
+    if (actor.s3.squidSpawn.initial && actor.isLocal && !actor.isBot && !actor.remote && weaponFamily === 'roller') {
+      // FIRE is owned by the opening spawner through touchdown. Its held
+      // level must not reach Roller as an edge-less request to lower the drum.
+      const held = actor.s3.physicalRespawnHeld?.fire ?? actor.intent.fire;
+      if (held) (actor.s3.respawnRearm ||= new Set()).add('fire');
+      // An edge latched by the controller for this render may still be set on
+      // a second fixed tick, even when the physical trigger is already up.
+      actor.intent.fire = actor._prevIntent.fire = false;
+      actor.fireBuffer = 0;
+    }
     delete actor.s3.squidSpawn;
     emit?.('squidspawn:land',{actor});
   }
@@ -180,7 +198,7 @@ export function installRespawnLifecycle(api, profile) {
     return true;
   }
   function begin(actor, initial = false) {
-    if (!actor || !usesSquidSpawn(G.match, G.level)) return false;
+    if (!actor || !(initial ? usesInitialSquidSpawn(G.match) : usesSquidSpawn(G.match, G.level))) return false;
     const wasDead = !actor.alive, special = actor.special,
       quickRespawnHistory = actor.s3?.quickRespawnHistory, splatsThisLife = actor.s3?.splatsThisLife,
       p = slotPoint(actor), yaw = actor.team === 0 ? 0 : Math.PI;
@@ -299,14 +317,12 @@ export function installRespawnLifecycle(api, profile) {
         if (mapLaunch) spawn.mapLaunch = false;
         if (!this.intent.fire) spawn.fireArmed = true;
         const pressed = (spawn.fireArmed && this.intent.fire && !this._prevIntent.fire) || mapLaunch;
-        // The filmed Turf intro now provides aim time before GO. Its initial
-        // spawners launch on the first playing tick (observed reference 578F),
-        // without the old extra second. Older/Boss intros retain their delay;
-        // ordinary respawns keep their existing ZR-owned launch.
+        // The shared Turf-style opening includes aim time before GO. Initial
+        // spawners launch on the first playing tick, without the old extra
+        // second; ordinary respawns keep their existing ZR-owned launch.
         if (spawn.initial && !spawn.ownerReplicated && G.match?.state === 'playing') spawn.playWait = (spawn.playWait || 0) + (dt > 0 ? dt : 0);
         const initialReady = !spawn.ownerReplicated && G.match?.state === 'playing';
-        const initialDelay = G.match?.turfIntroFrames > 0 && !G.match.bossMode && !G.match.boss
-          ? 0 : SQUID_SPAWN_PRESENTATION.initialAutoLaunch;
+        const initialDelay = G.match?.turfIntroFrames > 0 ? 0 : SQUID_SPAWN_PRESENTATION.initialAutoLaunch;
         const auto = spawn.initial
           ? initialReady && (spawn.playWait || 0) + EPS >= initialDelay
           : this.isBot || this.remote;

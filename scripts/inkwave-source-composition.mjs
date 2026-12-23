@@ -62,7 +62,7 @@ import { adaptLandscapeHome } from '../patches/local-quality/landscape-home-adap
 import { adaptLandscapeWeapons } from '../patches/local-quality/landscape-weapons-adapter.mjs';
 import { adaptLandscapeOnline } from '../patches/local-quality/landscape-online-adapter.mjs';
 import { adaptLandscapeSettings } from '../patches/local-quality/landscape-settings-adapter.mjs';
-import { adaptTurfIntroCamera } from '../patches/splatoon3/turf-intro-camera-adapter.mjs';
+import { adaptTurfIntroCamera, adaptBossTurfReveal } from '../patches/splatoon3/turf-intro-camera-adapter.mjs';
 import { adaptQueueNetwork20261030 } from '../patches/network-replication/queue-network-20261030-adapter.mjs';
 import { adaptQueueBots20261030 } from '../patches/local-quality/queue-bots-20261030-adapter.mjs';
 import { adaptQueueUiAudio20261030 } from '../patches/local-quality/queue-ui-audio-20261030-adapter.mjs';
@@ -310,6 +310,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   code = adaptViewportCache(rel, code);
   if (options.reviewedHotpaths20261107 !== false) code = applyPaintStage(adaptReviewedHotpaths20261107, rel, code, replaceOnce);
   if (options.auditFixes20261122 !== false) code = applyPaintStage(adaptAuditFixes20261122, rel, code, replaceOnce);
+  code = adaptBossTurfReveal(rel, code);
   if (options.nonWasmWaste !== false) code = adaptNonWasmWaste(rel, code, replaceOnce);
   if (options.touchMenuContextStability !== false) code = adaptTouchMenuContextStability(rel, code, replaceOnce);
   if (options.tabletTouchResponsiveness !== false) code = adaptTabletTouchResponsiveness(rel, code, replaceOnce);
