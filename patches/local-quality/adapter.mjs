@@ -721,6 +721,23 @@ function adaptQualityLayer(rel, code) {
 
   if (rel === 'src/world/inkShading.js') {
     code = adaptInkMicroSurface(rel, code, replaceOnce);
+    // Splats of one team step over each other wherever fire overlaps. The 20mm
+    // film below suits the outer rim, but on these steps it folded the turf into
+    // dark creases that jumped to a new place with every shot. A step stays
+    // closed while either side of it has just landed and rises, lower than the
+    // rim, over the next ~0.6 s (wetness falls 40/255 per second).
+    code = replaceOnce(code, '    vec2 gTn = vec2(0.0);\n',
+      '    vec2 gTn = vec2(0.0); float gTw = wet;\n', 'splat overlap wetness');
+    code = replaceOnce(code,
+      't3.b / max(t3.a, 1e-3)) * (near / 3.0);\n',
+      't3.b / max(t3.a, 1e-3)) * (near / 3.0);\n' +
+      '      gTw = max(gTw, max(max(t0.g / max(t0.a, 1e-3), t1.g / max(t1.a, 1e-3)),\n' +
+      '                         max(t2.g / max(t2.a, 1e-3), t3.g / max(t3.a, 1e-3))));\n',
+      'splat overlap wetness on both sides');
+    code = replaceOnce(code,
+      'gInkD += gTn / (gTnl + 0.05) * 2.4 *',
+      'gInkD += gTn / (gTnl + 0.05) * 0.6 * (1.0 - smoothstep(0.88, 0.985, gTw)) * 2.4 *',
+      'same-team splat overlap step height');
     return replaceOnce(code,
       '    vec3 team = mix(uTeamA, uTeamB, tm);',
       '    // Convert per-texel derivatives to the slope of a 20mm world-space film (by-eye calibration; 4mm read as flat paint).\n' +
