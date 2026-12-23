@@ -83,7 +83,8 @@ for(const online of [false,true])test(`${online?'online':'offline'} composed STA
     const nm={bind(){G.netm=nm;}},map={id:'test'};
     const G={music,audio:{init:noop,requireRecordedMainShot:async()=>{if(outcome==='audio-failure')throw Error('recording unavailable');}},net:{myId:'self',match:nm,tr:{},isHost:true},projectiles:{clear:noop},fx:{clear:noop},paint:{clear:noop},env:{theme:'day'},scene:{},mode:'menu'};
     const flow={current:()=>current,match:null,net:G.net,room:G.net.tr,sessionMatch:nm};
-    class Match{constructor(){this.actors=[];this.local=null;}setup(){}start(){}}
+    // The composed offline worker admission reads the same constructor fields as a real Match.
+    class Match{constructor(opts){this.opts=opts;this.attract=!!opts.attract;this.actors=[];this.local=null;}setup(){}start(){}}
     const context={G,clearTimeout,claimPreloadedMusic,cancelPreloadedMusic,nativeStageEnabled:false,UNAVAILABLE_NATIVE_STAGES:[],validStartRoster:()=>true,isRankedMode:()=>false,WEAPONS:{},MAPS:[map],mapOfflineOk:()=>true,mapBossOk:()=>true,mapNoBots:()=>false,isRangeMap:()=>false,NATIVE_IDS:[],mapTheme:()=> 'day',MATCH:{defaultDuration:180},Match,safeWeaponId:x=>x,params:{has:()=>false},TEAM_PALETTES:[{}],COLORBLIND_PALETTE:{}};
     const method=vm.runInNewContext('({'+built.slice(lo,hi)+'}).'+name,context);
     const game={_matchFlow:flow,mapDef:map,layoutId:map.id,_builtQuality:'medium',settings:{quality:'medium'},profile:{weapon:'shooter'},time:'day',theme:'day',match:null,
