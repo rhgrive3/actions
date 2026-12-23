@@ -18,6 +18,8 @@ import { adaptTurfPoints } from '../patches/splatoon3/score-hud-adapter.mjs';
 import { adaptDualiesStanceSpread } from '../patches/splatoon3/dualies-stance-spread-adapter.mjs';
 import { adaptBotCombatQuality } from '../patches/splatoon3/bot-combat-quality-adapter.mjs';
 import { adaptBotAimHumanize } from '../patches/splatoon3/bot-aim-humanize-adapter.mjs';
+import { adaptDualiesSlideFx } from '../patches/splatoon3/dualies-slide-fx-adapter.mjs';
+import { adaptWardrobe } from '../patches/splatoon3/wardrobe-adapter.mjs';
 import { adaptBombBlastForecast } from '../patches/splatoon3/bomb-blast-forecast-adapter.mjs';
 import { adaptPauseModalLifetime } from '../patches/local-quality/pause-modal-lifetime-adapter.mjs';
 import { adaptOnlineAsyncEntry } from '../patches/local-quality/online-async-entry-adapter.mjs';
@@ -40,6 +42,7 @@ import { adaptEarlyFlush } from '../patches/local-quality/early-flush-adapter.mj
 import { adaptInkShadingLite } from '../patches/local-quality/ink-shading-lite-adapter.mjs';
 import { adaptShowcaseShaderWarm } from '../patches/local-quality/showcase-shader-warm-adapter.mjs';
 import { adaptDesignRefresh } from '../patches/local-quality/design-refresh-adapter.mjs';
+import { adaptMultiplayerDesign } from '../patches/local-quality/multiplayer-design-adapter.mjs';
 import { adaptShowcaseStance } from '../patches/local-quality/showcase-stance-adapter.mjs';
 import { adaptUiFonts } from '../patches/local-quality/ui-fonts-adapter.mjs';
 import { adaptJudgeStage } from '../patches/local-quality/judge-stage-adapter.mjs';
@@ -297,6 +300,10 @@ export function adaptBuildSource(rel, code, options = {}) {
   // Frozen pre-request evidence (native action corpus, historical Character
   // owner) may compose without this pass and replay it explicitly.
   if (options.dualiesStanceSpread !== false) code = adaptDualiesStanceSpread(rel, code, replaceOnce);
+  code = adaptDualiesSlideFx(rel, code, replaceOnce);
+  // Outfit silhouettes and shoe constructions (shared mesh → one per outfit).
+  // Frozen character evidence compares the shared cloth mesh and composes without it.
+  if (options.wardrobe !== false) code = adaptWardrobe(rel, code, replaceOnce);
   // No bomb blast-radius forecast rings (owner request).
   code = adaptBombBlastForecast(rel, code, replaceOnce);
   // Every per-frame window.innerWidth/innerHeight read answers from one cached pair.
@@ -330,6 +337,8 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.showcaseStance !== false) code = adaptShowcaseStance(rel, code, replaceOnce);
   // Menu design refresh: CSS layer last in the cascade; weapon screen hooks on the final menus.js text.
   if (options.designRefresh !== false) code = adaptDesignRefresh(rel, code, replaceOnce);
+  // Online hub and lobby: after the menu layer it builds on.
+  if (options.designRefresh !== false && options.multiplayerDesign !== false) code = adaptMultiplayerDesign(rel, code, replaceOnce);
   // The judgement scene is its own stage, so the paint owner chain can be replayed up to it.
   if (options.matchUi !== false && options.judgeStage !== false) code = adaptJudgeStage(rel, code, replaceOnce);
   if (options.matchUi !== false) code = adaptMatchUi(rel, code, replaceOnce);

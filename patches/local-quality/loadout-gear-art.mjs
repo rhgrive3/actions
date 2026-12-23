@@ -1,5 +1,5 @@
 import { HATS, OUTFITS } from '../../src/game/character-style.js';
-import { outfitIcon } from '../../src/ui/menu-art.js';
+import { outfitIcon, shoeIcon } from '../../src/ui/menu-art.js';
 
 // Original 2D catalogue drawings; no portrait or live character rendering.
 const silhouettes = {
@@ -18,9 +18,6 @@ const silhouettes = {
 };
 export function gearArt(category, index) {
   if (category === 'clothes') return outfitIcon(OUTFITS[index]);
-  if (category === 'shoes') {
-    const o = OUTFITS[index];
-    return `<svg viewBox="0 0 64 50" aria-hidden="true" stroke="#151819" stroke-width="2.5" stroke-linejoin="round"><path d="M9 9h15l6 16 20 5c5 1 9 6 9 11H7c-3-8-2-21 2-32Z" fill="${o.shoe}"/><path d="M7 39h52v6H7z" fill="${o.sole}"/><path d="m28 22-5 3m10 0-5 3m10 0-5 3" stroke="var(--a)" fill="none"/></svg>`;
-  }
+  if (category === 'shoes') return shoeIcon(OUTFITS[index]);
   return `<svg viewBox="0 0 64 50" aria-hidden="true" fill="#343740" stroke="#151819" stroke-width="2.5" stroke-linejoin="round">${silhouettes[HATS[index]] || silhouettes.none}</svg>`;
 }
