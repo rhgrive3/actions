@@ -99,6 +99,9 @@ const configurations = [
 const show = async (page, name) => {
   await page.evaluate((screen) => { menus.wipe.cancel(); menus.show(screen, { wipe: false, light: false, force: true }); }, name);
   await settle(page);
+  // The outgoing screen is removed by its own timer; it is not part of the
+  // screen under test, so wait for it instead of racing the capture.
+  await page.waitForFunction(() => !document.querySelector('.iw-screen.is-leaving'), null, { timeout: 5000 });
 };
 const settle = async (page, observe = false) => page.evaluate(settleResponsiveAnimationsInPage, observe);
 const geometry = async (page, selector, label) => {

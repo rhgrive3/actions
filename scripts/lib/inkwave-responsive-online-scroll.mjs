@@ -111,7 +111,10 @@ export async function checkResponsiveOnlineScroll(page,{settle,errorOnly=false}=
   for(const [ownerSelector,targetSelector,readable]of targets){
     const beforeReveal=await page.evaluate(readOnlineScroll);
     const locator=page.locator('.iw-online:not(.is-leaving) '+targetSelector).first();
-    await locator.scrollIntoViewIfNeeded();await page.mouse.move(0,0);if(settle)await settle(page);
+    await locator.scrollIntoViewIfNeeded();
+    // A tap leaves :hover on the back button; its hover state must fit too.
+    if(targetSelector==='.iw-backbtn')await locator.hover();else await page.mouse.move(0,0);
+    if(settle)await settle(page);
     let snapshot=await page.evaluate(readOnlineScroll,{ownerSelector,targetSelector});assertOnlineScrollLayout(snapshot);assertOnlineTarget(snapshot,targetSelector,{readable});
     if(!readable&&targetSelector!=='.iw-hub__steps')await locator.tap({trial:true});
     snapshot=await page.evaluate(readOnlineScroll,{ownerSelector,targetSelector});assertOnlineScrollLayout(snapshot);assertOnlineTarget(snapshot,targetSelector,{readable});

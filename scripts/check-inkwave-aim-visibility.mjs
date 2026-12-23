@@ -101,7 +101,7 @@ try {
       localStorage.setItem('inkwave.settings', JSON.stringify({ quality: 'low', lang: 'en', shadows: false, bloom: false, minimap: false, musicVolume: 0 }));
     });
     console.log(viewport.name, 'entering production menu');
-    scenario.entry = await enterRangeFromMenu(page, base, { touch: viewport.touch, timeout: 240000, onProgress: state => console.log(viewport.name, state.route.join('/')) });
+    scenario.entry = await enterRangeFromMenu(page, base, { touch: viewport.touch, firstRunTouchPreset: viewport.touch, timeout: 240000, onProgress: state => console.log(viewport.name, state.route.join('/')) });
     await page.evaluate(async () => {
       const G = window.__G, game = window.__inkwave, actor = G.match.local;
       game.debug.freeze(); game.debug.freezeBots(); game.debug.fire(false);
