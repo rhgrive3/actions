@@ -48,8 +48,21 @@ function alignAudioHandoff(source) {
   assert.equal(hash(prior),intro.currentSha256,'audio handoff changes only');
   return prior;
 }
+// #2212 moved the gear-power entry point. Reverse exactly that navigation
+// hunk before checking the independently sealed audio and intro epochs.
+const gearNavigationCurrent = [
+  '  if (await page.locator(\'[data-id="cosmetic-abilities"]\').count()) {',
+  '    await page.locator(\'[data-id="eq-head"]\').click();',
+  '    await page.locator(\'[data-id="cosmetic-abilities"]\').click();',
+  "  } else await page.locator('.s3-gear summary').click();"
+].join('\n');
+const gearNavigationPrior = "  await page.locator('.s3-gear summary').click();";
+function alignGearNavigation(source) {
+  assert.equal(source.split(gearNavigationCurrent).length,2,'one exact reviewed gear-navigation hunk');
+  return source.replace(gearNavigationCurrent,gearNavigationPrior);
+}
 function alignIntro(source) {
-  const aligned=alignAudioHandoff(source);
+  const aligned=alignAudioHandoff(alignGearNavigation(source));
   assert.equal(aligned.split(intro.current).length,2,'one reviewed intro method');
   const prior=aligned.replace(intro.current,intro.prior);
   assert.equal(hash(prior),intro.priorSha256,'all non-intro bytes retain the independent header epoch');
@@ -74,7 +87,7 @@ const sources=epoch.files.map(row=>{
 test('intro alignment rejects unrelated, incomplete, duplicate and no-op source changes',()=>{
   const raw=fs.readFileSync(new URL(intro.path,root),'utf8');
   assert.equal(hash(alignIntro(raw)),epoch.files[0].currentSha256);
-  for(const source of ['',raw+'\n',raw.replace(intro.current,intro.prior),raw.replace(intro.current,intro.current+intro.current),raw.replace('no-cache, max-age=0, must-revalidate','no-store')])
+  for(const source of ['',raw+'\n',raw.replace(gearNavigationCurrent,gearNavigationPrior),raw.replace(gearNavigationCurrent,gearNavigationCurrent+'\n'+gearNavigationCurrent),raw.replace(gearNavigationCurrent,gearNavigationCurrent.replace('eq-head','eq-shoes')),raw.replace(intro.current,intro.prior),raw.replace(intro.current,intro.current+intro.current),raw.replace('no-cache, max-age=0, must-revalidate','no-store')])
     assert.throws(()=>alignIntro(source));
 });
 

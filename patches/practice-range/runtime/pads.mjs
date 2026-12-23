@@ -1,13 +1,16 @@
 // Practice Range action pads: flat discs you stand on to switch weapon, reset, ink the swim course or resupply.
-// Rendering: one instanced base (team-neutral rubber + coloured rim), one merged label mesh (canvas atlas: an icon and
-// a word per pad, lying flat), one dwell ring that sweeps round the pad you stand on. Four draws for every pad.
+// Weapon pads carry the class pictures of the menus on a light face, action pads a white symbol on their own colour.
+// Rendering: one instanced base (dark rubber + coloured rim), one merged face mesh (canvas atlas: a disc with an icon
+// and a word per pad, lying flat), one dwell ring that sweeps round the pad you stand on. Four draws for every pad.
 import * as THREE from 'three';
 import { WEAPONS } from '../../../src/config.js';
 import { weaponIcon } from '../../../src/ui/ui-icons.js';
 import { PAD_R } from '../stage/zones.mjs';
 import { L } from './strings.mjs';
 
-const CELL = 192, COLS = 8;
+const CELL = 256, COLS = 8;
+const FACE = '#eceade', BAND = '#20262f', AMBER = '#f5b82e';
+const FONT = (px) => `${px}px "ZV Display", "Titan One", "Arial Black", sans-serif`;
 const LABEL = { resetPaint: 'RESET PAINT', resetDummies: 'RESET TARGETS', inkCourse: 'INK COURSE', resupply: 'REFILL' };
 const Y = 0.012;   // pads sit just proud of the floor (they are devices: ink never covers them)
 
@@ -37,6 +40,8 @@ function drawIcon(g, kind, cx, cy, r, color) {
   g.restore();
 }
 
+const labelOf = (d) => d.kind === 'weapon' ? (WEAPONS[d.weapon].class || d.weapon).toUpperCase() : L(LABEL[d.kind] || d.kind);
+
 export class RangePads {
   constructor(scene, defs) {
     this.defs = defs;
@@ -47,7 +52,7 @@ export class RangePads {
     const base = new THREE.CylinderGeometry(PAD_R, PAD_R * 1.04, 0.03, 40);
     this.baseMat = new THREE.MeshStandardMaterial({ color: 0x2b3142, roughness: 0.8, metalness: 0 });
     this.base = new THREE.InstancedMesh(base, this.baseMat, n);
-    const rim = new THREE.TorusGeometry(PAD_R * 0.93, 0.045, 6, 48); rim.rotateX(Math.PI / 2);
+    const rim = new THREE.TorusGeometry(PAD_R * 0.945, 0.05, 6, 48); rim.rotateX(Math.PI / 2);
     this.rimMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, emissive: 0xffffff, emissiveIntensity: 0.0 });
     this.rim = new THREE.InstancedMesh(rim, this.rimMat, n);
     const m = new THREE.Matrix4();
@@ -62,11 +67,12 @@ export class RangePads {
     this.canvas = document.createElement('canvas'); this.canvas.width = CELL * COLS; this.canvas.height = CELL * Math.ceil(n / COLS);
     this.tex = new THREE.CanvasTexture(this.canvas); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 8;
     this._icons = {};
-    for (const d of defs) if (d.kind === 'weapon') this._icons[d.weapon] = svgImage(weaponIcon(WEAPONS[d.weapon].kind || d.weapon), '#f6f2e8');
+    for (const d of defs) if (d.kind === 'weapon') this._icons[d.weapon] = svgImage(weaponIcon(d.cls || WEAPONS[d.weapon].kind || d.weapon), AMBER);
     this._draw();
     for (const img of Object.values(this._icons)) img.onload = () => { if (!this.disposed) this._atlasDirty = true; };
+    globalThis.document?.fonts?.load?.(FONT(40), 'Aあア' + defs.map(labelOf).join('')).then(() => { if (!this.disposed) this._atlasDirty = true; }, () => {});
     const pos = [], uv = [], nor = [];
-    const H = this.canvas.height, Wc = this.canvas.width, s = PAD_R * 0.78;
+    const H = this.canvas.height, Wc = this.canvas.width, s = PAD_R * 0.9;
     defs.forEach((d, i) => {
       const cx = (i % COLS) * CELL, cy = Math.floor(i / COLS) * CELL;
       const u0 = cx / Wc, u1 = (cx + CELL) / Wc, v0 = 1 - (cy + CELL) / H, v1 = 1 - cy / H;
@@ -100,18 +106,23 @@ export class RangePads {
     this.defs.forEach((d, i) => {
       const cx = (i % COLS) * CELL, cy = Math.floor(i / COLS) * CELL;
       g.save(); g.translate(cx, cy);
-      const label = d.kind === 'weapon' ? (WEAPONS[d.weapon].class || d.weapon).toUpperCase() : L(LABEL[d.kind] || d.kind);
-      const img = d.kind === 'weapon' && this._icons[d.weapon];
-      if (img && img.complete && img.naturalWidth) g.drawImage(img, CELL * 0.27, CELL * 0.1, CELL * 0.46, CELL * 0.46);
-      else drawIcon(g, d.kind, CELL / 2, CELL * 0.36, CELL * 0.22, '#f6f2e8');
-      g.fillStyle = '#f6f2e8'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      let px = 30; g.font = `800 ${px}px Rubik, "Arial Black", sans-serif`;
-      while (px > 12 && g.measureText(label).width > CELL * 0.86) { px -= 2; g.font = `800 ${px}px Rubik, "Arial Black", sans-serif`; }
-      g.fillText(label, CELL / 2, CELL * 0.74);
+      const label = L(labelOf(d)), weapon = d.kind === 'weapon', img = weapon && this._icons[d.weapon], c = CELL / 2, r = c - 3;
+      g.beginPath(); g.arc(c, c, r, 0, Math.PI * 2); g.clip();
+      g.fillStyle = weapon ? FACE : d.color; g.fillRect(0, 0, CELL, CELL);
+      if (!weapon) { g.fillStyle = 'rgba(0,0,0,0.13)'; g.beginPath(); g.moveTo(CELL, 0); g.lineTo(CELL, CELL); g.lineTo(CELL * 0.3, CELL); g.closePath(); g.fill(); }
+      g.fillStyle = BAND; g.fillRect(0, CELL * 0.67, CELL, CELL);
+      if (img && img.complete && img.naturalWidth) g.drawImage(img, CELL * 0.21, CELL * 0.07, CELL * 0.58, CELL * 0.58);
+      else if (!weapon) drawIcon(g, d.kind, c, CELL * 0.37, CELL * 0.25, '#ffffff');
+      g.fillStyle = '#ffffff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      let px = 38; g.font = FONT(px);
+      while (px > 14 && g.measureText(label).width > CELL * 0.74) { px -= 1; g.font = FONT(px); }
+      g.fillText(label, c, CELL * 0.785);
       g.restore();
     });
     this.tex.needsUpdate = true;
   }
+
+  _classOf(id) { const w = WEAPONS[id]; return w ? w.behaviorKind || w.kind : null; }
 
   // on = the pad the player stands on (or null), k = dwell progress 0…1, weapon = the equipped weapon id
   update(dt, on, k, weapon) {
@@ -121,11 +132,13 @@ export class RangePads {
     if (on !== this._lastOn || weapon !== this._lastWeapon) {
       this._lastOn = on;
       this._lastWeapon = weapon;
+      const held = this._classOf?.(weapon) ?? null;
       for (let i = 0; i < this.defs.length; i++) {
         const d = this.defs[i];
-        const equipped = d.kind === 'weapon' && d.weapon === weapon;
+        // the pad of the class in hand lights up, whichever main of that class it is
+        const equipped = d.kind === 'weapon' && (d.weapon === weapon || (held && d.cls === held));
         const c = equipped ? _gold : this._col[i];
-        this.rim.setColorAt(i, _tmp.copy(c).multiplyScalar(d === on ? 1.6 : equipped ? 1.3 : 1));
+        this.rim.setColorAt(i, _tmp.copy(c).multiplyScalar(d === on ? 1.6 : equipped ? 1.5 : 1));
       }
       this.rim.instanceColor.needsUpdate = true;
     }
@@ -166,4 +179,4 @@ export class RangePads {
     this.base.dispose(); this.rim.dispose();
   }
 }
-const _gold = new THREE.Color('#e5b94d'), _tmp = new THREE.Color();
+const _gold = new THREE.Color(AMBER), _tmp = new THREE.Color();

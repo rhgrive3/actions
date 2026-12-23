@@ -9,9 +9,9 @@ const production=()=>loaded??=(async()=>{
  if(process.env.INKWAVE_BUILT_SITE){
   const site=path.resolve(process.env.INKWAVE_BUILT_SITE),manifest=JSON.parse(fs.readFileSync(path.join(site,'inkwave-build.json'),'utf8'));
   const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
-  const sourceHash=sha(fs.readFileSync(new URL('../runtime/weapon-models/variants-dapple-noct-followup.mjs',import.meta.url)));
+  const sourceHash=sha(fs.readFileSync(new URL('../runtime/weapon-models/dualies-dapple-rebuild.mjs',import.meta.url)));
   const registryHash=sha(fs.readFileSync(path.join(site,'patches/splatoon3/runtime/weapon-models/registry.mjs')));
-  assert.equal(manifest.files['patch/runtime/weapon-models/variants-dapple-noct-followup.mjs'],sourceHash);
+  assert.equal(manifest.files['patch/runtime/weapon-models/dualies-dapple-rebuild.mjs'],sourceHash);
   assert.equal(manifest.artifacts['patches/splatoon3/runtime/weapon-models/registry.mjs'],registryHash);
   console.log('NOCT_EMITTED_REGISTRY_RECEIPT',JSON.stringify({contentHash:manifest.contentHash,inputHash:manifest.inputHash,sourceHash,registryHash}));
  }

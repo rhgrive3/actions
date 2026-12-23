@@ -22,6 +22,27 @@ for(const touch of [false,true])test('range uses actual '+(touch?'touch':'click'
  assert.deepEqual(f.calls,[['goto','http://127.0.0.1:1234/?skipTitle'],[touch?'tap':'click','.iw-ui [data-id="play"]'],[touch?'tap':'click','.iw-ui [data-id="mode-range"]']]);
  assert.deepEqual(r.route,['main','mode','range']);assert.equal(r.gestures.length,2);assert(r.gestures.every(x=>x.trusted));assert.equal(f.listeners.size,0);
 });
+test('fresh mobile QA selects the real two-finger preset before tapping Play',async()=>{
+ const f=fixture(),ordinary=f.page.locator;
+ let open=true;
+ f.page.locator=selector=>{
+  if(selector!=='.iw-touch-preset'){
+   assert.equal(open,false,'Play is blocked until the preset is picked');
+   return ordinary(selector);
+  }
+  return {
+   locator(choice){
+    assert.equal(choice,'.iw-preset-two');
+    return {async tap(opts){assert.deepEqual(opts,{timeout:240000});f.calls.push(['tap',selector+' '+choice]);open=false;}};
+   },
+   async waitFor(opts){assert.deepEqual(opts,{state:'hidden',timeout:240000});assert.equal(open,false);}
+  };
+ };
+ const receipt=await enterRangeFromMenu(f.page,'http://127.0.0.1:1234',{touch:true,firstRunTouchPreset:true});
+ assert.deepEqual(f.calls.slice(1,3),[['tap','.iw-touch-preset .iw-preset-two'],['tap','.iw-ui [data-id="play"]']]);
+ assert.deepEqual(receipt.route,['main','mode','range']);
+ assert.equal(receipt.gestures.length,2);
+});
 test('untrusted input, wrong mode and denied admission remain failures',async()=>{
  for(const opts of [{trusted:false},{wrongMode:true},{denyAudio:true}]){let receipt;await assert.rejects(enterRangeFromMenu(fixture(opts).page,'http://127.0.0.1:1234',{onProgress:r=>{receipt=r;}}));assert(receipt);if(opts.denyAudio){assert.equal(receipt.gestures.length,2);assert.deepEqual(receipt.route,['main','mode']);}}
 });

@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {fixture} from './source-fixture.mjs';
 let THREE,modelSpec,buildWeaponModel,scaleWeaponDef;test.before(async()=>{const f=await fixture({extraExports:`export {weaponModelSpec,buildWeaponModel} from './patches/splatoon3/runtime/weapon-models/registry.mjs';export {scaleWeaponDef} from './patches/splatoon3/runtime/weapon-models/kit.mjs';`});THREE=f.THREE;modelSpec=f.weaponModelSpec;buildWeaponModel=f.buildWeaponModel;scaleWeaponDef=f.scaleWeaponDef;});
 const fresh=()=>({kind:'dualies',dual:true,parts:{}}),geos=d=>[d.body,d.ink,...Object.values(d.parts).map(p=>p.src)];
-const palette={"Maneuver_Short_01": {"#a01a5c": "#26438b"}, "Maneuver_Normal_01": {"#2f8a3a": "#d3ab33", "#c02a8e": "#ecebe6"}};
+const palette={"Maneuver_Short_01": {"#a01a5c": "#26438b"}};
 const bytes=a=>Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength);
 function verifyGeometryAndPalette(row,b,d){
  const bg=geos(b),dg=geos(d);assert.equal(dg.length,bg.length);
@@ -31,7 +31,7 @@ function verifyGeometryAndPalette(row,b,d){
  return {row,triangles:candidateTriangles,baseGeometryBytes:baseBytes,candidateGeometryBytes:candidateBytes,deltaTriangles:candidateTriangles-baseTriangles,deltaGeometryBytes:candidateBytes-baseBytes,deltaChannels:dg.length-bg.length,changedVertices:changed};
 }
 
-const rows=['Maneuver_Short_01','Maneuver_Normal_01'];
+const rows=['Maneuver_Short_01'];
 function equalGeometry(a,b){assert.equal(geos(a).length,geos(b).length);for(let i=0;i<geos(a).length;i++){const x=geos(a)[i],y=geos(b)[i];assert.deepEqual(Object.keys(x.attributes),Object.keys(y.attributes));for(const k of Object.keys(x.attributes))assert.deepEqual(bytes(x.attributes[k]),bytes(y.attributes[k]));assert.deepEqual(bytes(x.index),bytes(y.index));}}
 function contract(d){const r={};for(const [k,v] of Object.entries(d))if(!['body','ink','parts','variantSourceRow','baseModelId'].includes(k))r[k]=v;r.parts=Object.fromEntries(Object.entries(d.parts).map(([k,v])=>[k,Object.fromEntries(Object.entries(v).filter(([x])=>x!=='src'))]));return r;}
 for(const row of rows){
@@ -39,3 +39,17 @@ for(const row of rows){
  test(row+' rebuild isolation and native trigger/can channels remain unchanged',()=>{const spec=modelSpec(row),base=modelSpec(spec.baseId),before=base.build(fresh());const d=spec.build(fresh());const after=base.build(fresh());equalGeometry(before,after);for(const [name,part]of Object.entries(d.parts)){assert.deepEqual(contract(d).parts[name],contract(before).parts[name]);assert.notEqual(part.src,before.parts[name].src);}const again=spec.build(fresh());equalGeometry(d,again);d.body.attributes.color.setX(0,.123456);equalGeometry(before,after);equalGeometry(again,spec.build(fresh()));assert.equal(spec.animate,undefined,'both bases rely on unchanged shared native animation');assert.equal(spec.pose,undefined);});
  test(row+' rejects wrong color, geometry corruption, missing attributes and a base-only fallback',()=>{const spec=modelSpec(row),base=modelSpec(spec.baseId);for(const corrupt of [d=>d.body.attributes.color.setX(0,.123456),d=>d.body.attributes.position.setX(0,123),d=>d.body.deleteAttribute('normal')]){const b=base.build(fresh()),d=spec.build(fresh());corrupt(d);assert.throws(()=>verifyGeometryAndPalette(row,b,d));}assert.throws(()=>verifyGeometryAndPalette(row,base.build(fresh()),base.build(fresh())));});
 }
+
+test('Enperry uses its own dark shell, gold grip and ivory band, not a base fallback',()=>{
+ const spec=modelSpec('Maneuver_Normal_01'),base=modelSpec('dualies');
+ const d=spec.build(fresh()), stock=base.build(fresh()), c=d.body.attributes.color;
+ assert.equal(spec.baseId,'dualies');
+ assert.equal(buildWeaponModel('Maneuver_Normal_01',fresh()).modelVariantId,'Maneuver_Normal_01');
+ assert.deepEqual(d.muzzle.toArray(),stock.muzzle.toArray());
+ assert.equal(d.dual,true);
+ for(const hex of ['#191d30','#d3ab33','#ecebe6']){
+  const want=new THREE.Color(hex);let hits=0;
+  for(let i=0;i<c.count;i++)if(Math.abs(c.getX(i)-want.r)<1e-6&&Math.abs(c.getY(i)-want.g)<1e-6&&Math.abs(c.getZ(i)-want.b)<1e-6)hits++;
+  assert(hits>8,'fixed Enperry surface '+hex);
+ }
+});

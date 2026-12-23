@@ -4,12 +4,22 @@
 // Every icon is one dark silhouette with a white cut line around it, so it reads on dark sheets and on
 // team ink alike, with the parts laid on top and a gap of the silhouette left between them. The ink
 // part is currentColor with its own light and shade.
+import { adaptSquidArt } from './squid-art.mjs';
+
 const K = '#15121c', METAL = '#dfe4ee', STEEL = '#98a1b8', GRIP = '#544e6b';
 const p = (d, fill) => `<path d="${d}" fill="${fill}"/>`;
 const ink = d => p(d, 'currentColor'), lit = d => `<path d="${d}" fill="#fff" fill-opacity=".62"/>`, shade = d => `<path d="${d}" fill="${K}" fill-opacity=".3"/>`;
 const icon = (turn, silhouette, parts, lines = []) => {
   const under = (color, grow) => `<g fill="${color}" stroke="${color}" stroke-width="${grow}" stroke-linejoin="round" stroke-linecap="round"><path d="${silhouette}"/>${lines.map(([d, w]) => `<path d="${d}" fill="none" stroke-width="${w + grow}"/>`).join('')}</g>`;
   return `<svg class="iw-ico iw-wico" viewBox="0 0 64 64" aria-hidden="true"><g transform="translate(32 32) scale(.9) rotate(${turn}) translate(-32 -32)">${under('#fff', 5.6)}${under(K, 1.6)}${parts.join('')}</g></svg>`;
+};
+
+// one short pistol, its slide starting at (x, y): dark outline, then the parts on it
+const pistol = (x, y) => `M${x + 9.600} ${y + 5.600}V${y + 3}q0-3.200 3.400-3.200h8q3.400 0 3.400 3.200v2.600zM${x + 1} ${y + 4}h30l1.600-1.600h6.400v13h-6.400L${x + 31} ${y + 15.200}H${x + 1}zM${x + 4.200} ${y + 14.400}h16.400l-3 6.200h-3.800L${x + 9.400} ${y + 30.600}H${x - .4}z`;
+const pistolParts = (x, y) => {
+  const at = body => `<g transform="translate(${x} ${y})">${body}</g>`;
+  return [at(ink('M11.400 5.600V4.200q0-2.600 2.800-2.600h5.600q2.800 0 2.800 2.600v1.400z') + ink('M2.600 5.600h27v7.800h-27z') + lit('M4.200 6.800h24v1.800h-24z') + shade('M2.600 11.200h27v2.200h-27z')
+    + p('M31.600 5.400l1.600-1.200h4.400v9.400h-4.400l-1.600-1.200z', METAL) + p('M35.600 4.200h2v9.400h-2z', STEEL) + p('M5.600 16h6.800L8 28.800H1.600z', GRIP) + p('M15.200 16h4l-1.600 2.800h-3.200z', STEEL))];
 };
 
 export const WEAPON_CLASS_ICONS = {
@@ -31,14 +41,13 @@ export const WEAPON_CLASS_ICONS = {
     p('M42.4 30.200h16.400v4.600H42.400z', METAL), p('M42.4 32.800h16.400v2H42.400z', STEEL), ink('M46 29.400h3v6.200h-3zM51.6 29.400h3v6.200h-3z'),
     p('M23 18.400h14.500q1.4 0 1.4 1.400t-1.4 1.400H23q-1.4 0-1.4-1.400t1.4-1.400z', METAL), p('M27 22.600h7v3.600h-7z', STEEL), p('M21.4 38.600H27l-2.8 9h-4.800z', GRIP)]),
   // round chamber and a flared bell
-  blaster: icon(-14, 'M4 28Q4 12 20 12q8 0 13 5l8-1 9-7h7q3 0 3 3v32q0 3-3 3h-7l-9-7-8-1-3 1-4 15q-1 3-4 3h-8q-3 0-2-3l4-15Q4 38 4 28z', [
-    ink('M20 14.600a13.4 13.4 0 1 0 .01 0z'), lit('M11.5 21q3.5-4.6 9-4.2 1 .2.4 1.2-4.5.4-7.2 4.6-1.7 1.2-2.2-1.600z'), shade('M7.4 32q12.6 4.6 25.2 0a13.4 13.4 0 0 1-25.2 0z'),
-    p('M35 19.400l5-.8v18.800l-5-.8z', STEEL), p('M42 18l9.4-6.800v33.600L42 38z', METAL), shade('M42 32l9.4 4v8.800L42 38z'), ink('M53.6 11.400h3q1 0 1 1v31.200q0 1-1 1h-3z'),
-    p('M17.6 43h6.400l-3.2 11.600h-6.400z', GRIP)]),
-  // the pair: one behind the other
-  dualies: icon(-14, 'M15 8h25l3-2h9q3 0 3 3v9q0 3-3 3h-3l7 3h3q3 0 3 3v10q0 3-3 3H45l-3 2h-4l-4 12q-1 3-3 3h-7q-3 0-2-3l4-13H14l-4 9q-1 2-3 2H4q-3 0-2-3l5-13q-1-1-1-3v-6q0-7 9-9z', [
-    ink('M8.6 18q0-7 7-7h24.800v9.600H8.600z'), lit('M14 12.600h25v2.200H12z'), shade('M8.6 18h31.800v2.600H8.600z'), p('M42.6 9.600h9v7.800h-9z', METAL), p('M49 9.600h2.600v7.800H49z', STEEL), p('M9.6 23h7l-6.6 14.400H4.600z', GRIP),
-    ink('M21 31q0-6 6-6h21v10.400H21z'), lit('M26 26.600h21v2.200H24.400z'), shade('M21 32.600h27v2.800H21z'), p('M50.2 26.400h8.600v8.200h-8.600z', METAL), p('M56.2 26.400h2.600v8.200h-2.600z', STEEL), p('M29.4 37.800h6.200L30.4 53h-6z', GRIP)]),
+  blaster: icon(-14, 'M4 27q0-3 3-3h3V15q0-6 6-6h12q6 0 6 6v3h4l4-3h3q0-5 5-5h5q5 0 5 5v27q0 5-5 5h-5q-5 0-5-5h-3l-4-3h-3l-3 4h-6l-4 13q-1 3-4 3H9q-4 0-3-4l4-14H7q-3 0-3-3z', [
+    ink('M13 22.600V16q0-4 4-4h10q4 0 4 4v6.600z'), lit('M16 15.400q.4-1.200 1.800-1.200h2.400v7h-4.200z'), shade('M13 19.400h18v3.200H13z'),
+    p('M7 27h34.600l3.400-3v14.600l-3.400-2.600H7z', METAL), p('M7 32.600h34.600L45 35v3.600L41.600 36H7z', STEEL), ink('M12 27h15v9H12z'), shade('M12 32.600h15V36H12z'),
+    ink('M48 17q0-3 3-3h3.600q3 0 3 3v24.400q0 3-3 3H51q-3 0-3-3z'), lit('M50.400 17.400q0-1.400 1.400-1.400h1.200v12h-2.600z'), shade('M48 35h9.600v6.400q0 3-3 3H51q-3 0-3-3z'),
+    p('M13.4 39h8.200l-4.200 14.200h-8z', GRIP), p('M25 39h5l-2.6 3.400h-3.400z', STEEL)]),
+  // the pair: the same pistol twice, one ahead of the other
+  dualies: icon(-12, pistol(4, 3) + pistol(24, 28), [...pistolParts(4, 3), ...pistolParts(24, 28)]),
   // tipped bucket, ink leaving over the rim
   slosher: icon(12, 'M7 22Q6 14 14 13q9-1 15-7 7-5 15-1 6 3 12 0 4-1 3 3-2 8-9 11l-1 8-4 27q-.6 4-4 4H20q-3.4 0-4-4L12 27Q8 26 7 22z', [
     p('M14.8 27.600h31l-3.6 25.600q-.3 2-2.4 2H21q-2 0-2.4-2z', METAL), shade('M38 27.600h7.800l-3.6 25.600q-.3 2-2.4 2H35z'), ink('M15.8 33.800h29.200l-1.2 9H17.200z'), lit('M20 33.800h4l1 9h-4z'),
@@ -80,6 +89,7 @@ const once = (code, before, after) => {
 /** Replaces the class pictures in ui-icons.js; the class lookup itself is left alone. */
 export function adaptWeaponIcons(rel, code) {
   if (rel !== 'src/ui/ui-icons.js') return code;
+  code = adaptSquidArt(code);
   return once(code, 'export const weaponIcon = (idOrKind) =>',
     '// weapon class pictures (weapon-icons-adapter)\nObject.assign(WEAPON_ICONS, ' + JSON.stringify(WEAPON_CLASS_ICONS) + ');\nexport const weaponIcon = (idOrKind) =>');
 }

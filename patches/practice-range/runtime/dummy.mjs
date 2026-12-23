@@ -1,8 +1,10 @@
 // Practice Range target dummy: the visual half of a target. The target itself is an ordinary Actor (team Bravo) — it is
 // hit, damaged, splatted and healed by exactly the code that does it to a player (weapons.js applyHit → Actor.damage,
 // the patched resources/regen, the projectile capsule test against PLAYER.radius / PLAYER.height). Only its look is
-// different: a weighted inflatable target whose silhouette IS that hit capsule (radius PLAYER.radius, PLAYER.height
-// tall from the feet), so what you see is exactly what can be hit.
+// different: an inflatable squid in the ink of the side you shoot at, one glossy colour, like the balloons of a test
+// range. The balloon is as tall and as wide as the hit capsule (radius PLAYER.radius, PLAYER.height tall from the feet)
+// and stays inside it; the pointed top is slimmer than the capsule's dome, and only the two fins and the flat feet
+// reach past it. Shape and face are this project's own.
 //
 // Implements the Character contract the Actor uses (root, update, trigger, setHurt, setVisible, setColor, setWeapon,
 // getHeadPosition, warmAll, dispose). Cost: two draws per target (body + team-ink parts) plus their shadow casts.
@@ -12,7 +14,7 @@ import { PLAYER } from '../../../src/config.js';
 import { G } from '../../../src/core/ctx.js';
 
 const TAU = Math.PI * 2;
-let SHARED = null;   // geometries / textures shared by every dummy (built once, kept for the session)
+let SHARED = null;        // geometries / material shared by every dummy (built once, kept for the session)
 
 function paint(g, color) {
   const c = new THREE.Color(color), n = g.attributes.position.count, a = new Float32Array(n * 3);
@@ -23,57 +25,69 @@ function paint(g, color) {
 const clean = (g) => { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k); if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); return g; };
 const at = (g, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'YXZ')), new THREE.Vector3(sx, sy, sz)));
 
-function bullseyeTexture() {
-  if (typeof document === 'undefined') return null;   // headless (node tests): geometry only
-  const S = 128, cv = document.createElement('canvas'); cv.width = cv.height = S;
-  const x = cv.getContext('2d');
-  x.fillStyle = '#ffffff'; x.fillRect(0, 0, S, S);
-  const rings = [[0.5, '#ffffff'], [0.4, '#262b38'], [0.3, '#ffffff'], [0.2, '#262b38'], [0.1, '#ffffff']];
-  for (const [r, c] of rings) { x.fillStyle = c; x.beginPath(); x.arc(S / 2, S / 2, r * S * 0.96, 0, TAU); x.fill(); }
-  const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  return t;
+// the balloon: a lathe pinched into eight gores, so the light breaks on it like on welded vinyl
+const GORES = 8;
+const PROFILE = [[0.075, 0.0], [0.075, 0.27], [0.1, 0.33], [0.16, 0.365], [0.28, 0.38], [0.45, 0.378], [0.62, 0.366], [0.78, 0.345], [0.92, 0.318], [1.04, 0.284], [1.15, 0.24], [1.25, 0.188], [1.33, 0.132], [1.39, 0.083], [1.43, 0.043], [1.45, 0]];
+function balloon(kR, kH) {
+  const curve = new THREE.SplineCurve(PROFILE.map(([y, r]) => new THREE.Vector2(r * kR, y * kH))), pts = curve.getPoints(30).map((v) => new THREE.Vector2(Math.max(0, v.x), v.y));
+  const g = new THREE.LatheGeometry(pts, GORES * 6), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const a = Math.atan2(p.getX(i), p.getZ(i)), dip = Math.pow(1 - Math.abs(Math.sin(a * GORES / 2)), 6);   // 1 on a weld, 0 between two
+    const k = 1 - 0.035 * dip; p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k);
+  }
+  g.computeVertexNormals();
+  return g;
 }
+const radiusAt = (y) => { for (let i = 1; i < PROFILE.length; i++) if (y <= PROFILE[i][0]) { const [y0, r0] = PROFILE[i - 1], [y1, r1] = PROFILE[i]; return y1 > y0 ? r0 + (r1 - r0) * (y - y0) / (y1 - y0) : r1; } return 0; };
 
 function buildShared() {
-  const R = PLAYER.radius, H = PLAYER.height;
-  const base = 0.07;
-  // body: the hit capsule (feet → H), cream vinyl, a darker seam band and two cartoon eyes on the dome
-  const capLen = Math.max(0.01, H - base - 2 * R);
-  const body = [];
-  body.push(paint(at(new THREE.CapsuleGeometry(R * 0.995, capLen, 6, 20), 0, base + R + capLen / 2, 0), '#f3efe6'));
-  body.push(paint(at(new THREE.CylinderGeometry(0.43, 0.46, base, 28), 0, base / 2, 0), '#2c3140'));      // weighted foot
-  body.push(paint(at(new THREE.TorusGeometry(R * 1.0, 0.018, 6, 32), 0, base + R + capLen * 0.02, 0, Math.PI / 2), '#c8c2b5'));   // seam
-  for (const s of [-1, 1]) {
-    body.push(paint(at(new THREE.SphereGeometry(0.075, 12, 8), s * 0.13, H - 0.33, R * 0.9, 0, 0, 0, 1, 1.35, 0.5), '#1d2230'));
-    body.push(paint(at(new THREE.SphereGeometry(0.026, 8, 6), s * 0.13 + 0.02, H - 0.29, R * 0.95), '#ffffff'));
+  const kR = PLAYER.radius / 0.38, kH = PLAYER.height / 1.45;   // the profile above is drawn for the current capsule
+  const onBody = (yaw, y, lift) => { const r = radiusAt(y) * lift; return [Math.sin(yaw) * r * kR, y * kH, Math.cos(yaw) * r * kR]; };
+  // ---- balloon parts (white vertices × the material's ink colour)
+  const body = [paint(balloon(kR, kH), '#ffffff')];
+  // fins: a puffed triangle on each side of the head
+  const fin = new THREE.Shape();
+  fin.moveTo(0.06, 1.35); fin.quadraticCurveTo(0.3, 1.3, 0.475, 1.075); fin.quadraticCurveTo(0.5, 1.03, 0.45, 1.01); fin.quadraticCurveTo(0.33, 0.985, 0.22, 0.86); fin.lineTo(0.06, 1.35);
+  const finGeo = new THREE.ExtrudeGeometry(fin, { depth: 0.03, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.022, bevelSegments: 4, curveSegments: 10 });
+  finGeo.translate(0, 0, -0.03);
+  for (const s of [1, -1]) { const f = finGeo.clone(); if (s < 0) f.rotateY(Math.PI); f.scale(kR, kH, 1); body.push(paint(f, '#f4f4f4')); }
+  // feet: ten flat pointed lobes, splayed on the floor
+  for (let i = 0; i < 10; i++) {
+    const a = ((i + 0.5) / 10) * TAU, lobe = new THREE.SphereGeometry(1, 12, 8), q = lobe.attributes.position;
+    for (let j = 0; j < q.count; j++) { const z = q.getZ(j); if (z > 0) q.setX(j, q.getX(j) * (1 - 0.55 * z)); }   // narrower toward the tip
+    lobe.computeVertexNormals();
+    body.push(paint(at(lobe, Math.sin(a) * 0.32 * kR, 0.045, Math.cos(a) * 0.32 * kR, 0.1, a, 0, 0.085, 0.045, 0.15), '#e6e6e6'));
   }
   const bodyGeo = mergeGeometries(body.map(clean), false);
-  // team-ink parts: the bullseye on the chest (a curved patch on the capsule) + two little fins on the dome
-  const team = [];
-  const patch = new THREE.CylinderGeometry(R * 1.012, R * 1.012, 0.5, 18, 1, true, -0.62, 1.24);
-  team.push(at(patch, 0, base + R + capLen * 0.5 - 0.02, 0));
-  // (cylinder uvs run 0..1 around the arc and up the height: the bullseye texture is mapped across the patch)
-  for (const s of [-1, 1]) {
-    const fin = new THREE.ConeGeometry(0.12, 0.26, 3);
-    // fins: sample the white centre of the bullseye texture → pure team colour
-    const uv = fin.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5, 0.5);
-    team.push(at(fin, s * 0.2, H - 0.06, -0.05, 0, 0, -s * 0.9, 1, 1, 0.45));
+  // ---- fixed-colour parts: chest ribs, eyes, valve, weight
+  const detail = [];
+  for (const y of [0.42, 0.52, 0.62, 0.72]) {
+    const r = radiusAt(y) * 1.004, half = 0.52 - (y - 0.42) * 0.35;
+    detail.push(paint(at(new THREE.TorusGeometry(r * kR, 0.013, 6, 18, half * 2), 0, y * kH, 0, Math.PI / 2, 0, Math.PI / 2 - half), '#fbf6ea'));
   }
-  const teamGeo = mergeGeometries(team.map((g) => { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k); return g; }), false);
-  return { bodyGeo, teamGeo, bull: bullseyeTexture(), teamMat: new THREE.MeshStandardMaterial({ map: null, roughness: 0.45, metalness: 0 }) };
+  for (const s of [-1, 1]) {   // the oval eyes of the menu emblem
+    const e = onBody(s * 0.42, 0.97, 0.995);
+    detail.push(paint(at(new THREE.SphereGeometry(0.062, 16, 12), e[0], e[1], e[2], -0.24, s * 0.42, 0, 0.82, 1.2, 0.26), '#1b202b'));
+    const h = onBody(s * 0.42 + 0.045, 1.0, 1.04);
+    detail.push(paint(at(new THREE.SphereGeometry(0.017, 10, 8), h[0], h[1], h[2]), '#ffffff'));
+  }
+  detail.push(paint(at(new THREE.CylinderGeometry(0.032, 0.042, 0.05, 14), 0, 0.24 * kH, -radiusAt(0.24) * kR * 0.99, Math.PI / 2), '#1b202b'));
+  detail.push(paint(at(new THREE.CylinderGeometry(0.3, 0.33, 0.06, 28), 0, 0.03, 0), '#1b202b'));
+  const detailGeo = mergeGeometries(detail.map(clean), false);
+  return { bodyGeo, detailGeo, detailMat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0 }) };
 }
 
 export class TargetDummyCharacter {
   constructor({ color }) {
-    if (!SHARED) { SHARED = buildShared(); SHARED.teamMat.map = SHARED.bull; }
+    if (!SHARED) SHARED = buildShared();
     this.root = new THREE.Group(); this.root.name = 'range:dummy';
-    this.bodyMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.32, metalness: 0, clearcoat: 0.6, clearcoatRoughness: 0.25, emissive: 0x000000 });
+    this.bodyMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.3, metalness: 0, clearcoat: 0.8, clearcoatRoughness: 0.18, emissive: 0x000000 });
     this.body = new THREE.Mesh(SHARED.bodyGeo, this.bodyMat);
-    this.team = new THREE.Mesh(SHARED.teamGeo, SHARED.teamMat);
-    for (const m of [this.body, this.team]) { m.castShadow = true; m.receiveShadow = true; }
+    this.detail = new THREE.Mesh(SHARED.detailGeo, SHARED.detailMat);
+    this.body.castShadow = true; this.detail.castShadow = false;
+    this.body.receiveShadow = this.detail.receiveShadow = true;
     this.pivot = new THREE.Group();
-    this.pivot.add(this.body, this.team);
+    this.pivot.add(this.body, this.detail);
     this.root.add(this.pivot);
     this.style = null;
     this.onEvent = null;
@@ -83,8 +97,8 @@ export class TargetDummyCharacter {
     this._grow = 1; this._growV = 0; this._hurt = 0;
     if (color) this.setColor(color);
   }
-  // team colour of the target's own ink parts (Bravo — the side the range player shoots at)
-  setColor(c) { if (c) SHARED.teamMat.color.copy(c); }
+  // the ink of the target's own side (Bravo — the side the range player shoots at)
+  setColor(c) { if (c) this.bodyMat.color.copy(c); }
   setWeapon() {}
   setVisible(v) { this.root.visible = !!v; }
   setHurt(k, color) {
@@ -128,6 +142,3 @@ export class TargetDummyCharacter {
   warmAll() { return G.renderer?.compileAsync ? G.renderer.compileAsync(this.root, G.camera, G.scene).catch(() => {}) : null; }
   dispose() { this.bodyMat.dispose(); this.root.removeFromParent(); }
 }
-
-// the shared team-part material follows the Bravo ink (called when the palette changes)
-export function dummyTeamColor(c) { if (SHARED && c) SHARED.teamMat.color.copy(c); }

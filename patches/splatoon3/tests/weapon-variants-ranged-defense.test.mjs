@@ -67,17 +67,41 @@ test('Heavy Edit Nouveau transfers only ammo-box triangles to native team ink, c
  assert.deepEqual(signature(b),before);assert.deepEqual(signature(spec.build(fresh())),signature(v));
 });
 
-test('Twinklez silver tanks leave native ink while nozzle tips retain team ownership',async()=>{
- const f=await production(),spec=f.VARIANT_MODELS.Maneuver_Normal_02,base=f.DU.MODELS.dualies;
- const fresh=()=>({kind:'dualies',parts:{},dual:true});
- const b=base.build(fresh()),v=spec.build(fresh()),before=signature(b);
- assert.deepEqual([...triangles(b.body),...triangles(b.ink)].sort(),[...triangles(v.body),...triangles(v.ink)].sort());
- assert.equal(v.body.index.count+v.ink.index.count,b.body.index.count+b.ink.index.count);
- assert.ok(v.ink.index.count<b.ink.index.count);assert.ok(v.ink.index.count>0);
- for(let i=0;i<v.ink.attributes.position.count;i++)assert.ok(v.ink.attributes.position.getY(i)>.035,'only nozzle remains team ink');
- assert.equal(v.dual,true);assert.deepEqual(v.muzzle.toArray(),b.muzzle.toArray());
- assert.equal(spec.animate,base.animate);assert.deepEqual(signature(b),before);
- assert.deepEqual(signature(spec.build(fresh())),signature(v));
+test('production Twinklez has fixed silver tanks and team-ink nozzle tips in both hands',async()=>{
+ const f=await fixture({fullRuntime:true,includeCharacter:true,productionComposition:true,extraExports:`
+export {getWeaponDef} from './inkwave-public/src/game/character-weapons.js';`});
+ const base=f.getWeaponDef('dualies'), right=f.getWeaponDef('Maneuver_Normal_02'), left=f.getWeaponDef('Maneuver_Normal_02',true);
+ assert.notEqual(left,right);
+ const silver=new f.THREE.Color('#bac2bc'), display=new f.THREE.Color('#a4dbbf');
+ const hasColor=(attr,i,c)=>Math.abs(attr.getX(i)-c.r)<1e-5 && Math.abs(attr.getY(i)-c.g)<1e-5 && Math.abs(attr.getZ(i)-c.b)<1e-5;
+ for(const [d,sign] of [[right,-1],[left,1]]){
+  assert.equal(d.modelVariantId,'Maneuver_Normal_02');
+  assert.equal(d.dual,true);
+  assert.ok(d.muzzle.distanceTo(base.muzzle)<1e-8);
+  const tip=d.ink.attributes.position;
+  assert.ok(tip.count>0 && tip.count<base.ink.attributes.position.count);
+  const index=d.ink.index.array;
+  let paintedTriangles=0;
+  for(let n=0;n<index.length;n+=3){
+   const ids=[index[n],index[n+1],index[n+2]];
+   // The native renderer appends an invisible zero-area part at the origin.
+   if(ids.every(i=>tip.getX(i)===0 && tip.getY(i)===0 && tip.getZ(i)===0))continue;
+   paintedTriangles++;
+   assert.ok(ids.every(i=>tip.getY(i)>.035 && tip.getZ(i)>.20),'only the nozzle tip remains team ink');
+  }
+  assert.ok(paintedTriangles>0);
+  const {position,color}=d.body.attributes;
+  let tankVertices=0, displayVertices=0;
+  for(let i=0;i<position.count;i++){
+   if(position.getY(i)<-.05 && position.getZ(i)<-.04 && hasColor(color,i,silver))tankVertices++;
+   if(hasColor(color,i,display)){
+    displayVertices++;
+    assert.ok(sign*position.getX(i)>.045,'display faces the outside of its hand');
+   }
+  }
+  assert.ok(tankVertices>0,'silver tank uses a fixed body surface');
+  assert.ok(displayVertices>0,'outward display is present');
+ }
 });
 
 test('MIL-K fixed red strings keep bow animation and all geometry unchanged',async()=>{

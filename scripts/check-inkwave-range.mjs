@@ -80,6 +80,8 @@ for (const run of RUNS) {
     page.on('pageerror', (e) => out.errors.push(String(e.message).slice(0, 400)));
     page.on('response', (r) => { if (r.status() >= 400) out.missing.push(r.status() + ' ' + r.url()); });
     await page.addInitScript(() => localStorage.setItem('inkwave.settings', JSON.stringify({ quality: 'low', lang: 'en' })));
+    // A returning touch player: the one-time fire-button chooser would otherwise cover the menu this check taps.
+    if (run.touch) await page.addInitScript(() => localStorage.setItem('inkwave.touchLayout', JSON.stringify({ preset: 'two' })));
     // Enter through native trusted input so prepareMatch owns audio activation.
     // Retain the original range-playing admission timeout and all checks below.
     const entryConsoleErrors=[];
@@ -116,7 +118,7 @@ for (const run of RUNS) {
       };
     });
     const st = out.checks.stage;
-    if (st.layout !== 'range' || st.lightmap !== rangeLightmapAvailable || !st.signage || st.targets !== 11 || st.pads !== 14 || st.weaponPads !== 7 || st.separation < 1.9 || st.bots !== 0 || !st.rosterHidden || !st.telemetry) throw new Error('stage check ' + JSON.stringify(st));
+    if (st.layout !== 'range' || st.lightmap !== rangeLightmapAvailable || !st.signage || st.targets !== 11 || st.pads !== 18 || st.weaponPads !== 11 || st.separation < 1.9 || st.bots !== 0 || !st.rosterHidden || !st.telemetry) throw new Error('stage check ' + JSON.stringify(st));
     // #589: inspect the real constrained atlas and a separate desktop-HIGH instance.
     const signageEvidence=await page.evaluate(async desktop=>{
       const G=window.__G,g=window.__inkwave;
@@ -203,6 +205,11 @@ for (const run of RUNS) {
       const hpBefore = target?.hp;
       s.last = null;
       let hit = null;
+      // A slow renderer enters the range with wall time still queued in the fixed clock, and input is held neutral
+      // while that queue drains (platform-simulation-debt). Fire once it has: the 30 s limit below times the shot.
+      const queued = () => g.s3Clock?.accumulator || 0, debt = { before: queued(), after: 0, waitedMs: 0 }, d0 = performance.now();
+      while (queued() > 0.5 && performance.now() - d0 < 240000) await new Promise((r) => setTimeout(r, 250));
+      debt.after = queued(); debt.waitedMs = Math.round(performance.now() - d0);
       try {
         g.debug.fire(true); const t0 = performance.now();
         while (performance.now() - t0 < 30000) {
@@ -214,9 +221,9 @@ for (const run of RUNS) {
         if (push) G.projectiles._push = push;
         g.debug.fire(false);
       }
-      if (hit) return { target: hit.target.name, amount: hit.amount, dist: hit.dist, card: document.querySelector('.iwr-card')?.classList.contains('is-on') };
+      if (hit) return { target: hit.target.name, amount: hit.amount, dist: hit.dist, debt, card: document.querySelector('.iwr-card')?.classList.contains('is-on') };
       return {
-        miss: true,
+        miss: true, debt,
         actor: {
           pos: a.pos.toArray(), vel: a.vel.toArray(), yaw: a.yaw, aimYaw: a.aimYaw, aimPitch: a.aimPitch,
           weaponId: a.weaponId, alive: a.alive, ink: a.ink, remote: !!a.remote, isLocal: !!a.isLocal,

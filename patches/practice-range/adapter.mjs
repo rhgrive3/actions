@@ -65,8 +65,8 @@ export function adaptRange(rel, code) {
       '    if (pid == 31 && isTop) {\n' +
       '      float mn = max(rangeLine(vWPos.x, 1.0, 0.011), rangeLine(vWPos.z, 1.0, 0.011));\n' +
       `      float mj = max(rangeLine(vWPos.x, ${WORLD_UNITS_PER_RANGE_LINE.toFixed(1)}, 0.04), rangeLine(vWPos.z, ${WORLD_UNITS_PER_RANGE_LINE.toFixed(1)}, 0.04));\n` +
-      '      base = mix(base, base * 0.6, mn * 0.8);\n' +
-      '      base = mix(base, base * 0.34, mj);\n' +
+      '      base = mix(base, base * 1.45 + 0.012, mn * 0.75);\n' +
+      '      base = mix(base, base * 2.6 + 0.05, mj * 0.85);\n' +
       '    }\n' +
       '    // practice range height lines (walls): every 0.5 m of world height, bold on every metre\n' +
       '    if (pid == 32 && isWall) {\n' +

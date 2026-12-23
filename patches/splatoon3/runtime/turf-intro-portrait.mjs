@@ -13,6 +13,27 @@ const clamp = x => Math.max(0, Math.min(1, x));
 function ease(a, b, x) { const t = clamp((x-a)/(b-a)); return t*t*(3-2*t); }
 function beat(a, b, c, x) { return ease(a,b,x)*(1-ease(b,c,x)); }
 
+// Squid -> kid as ONE jump. The squid leaves the pad on the jet, the jet falls
+// away under it, it curls into a ball of ink on the way down and the kid opens
+// out of that same ball, at the same place, still turning, and lands. Both
+// figures ride `centre`; earlier the squid stayed on top of the column while a
+// tiny kid grew somewhere below it, so two bodies were on screen at once.
+// Frames are INKWAVE choreography inside the window seen in the official clip.
+const APEX = 25, SWAP = 39, BODY = .62;
+function centre(age, contact) {
+  if (age <= APEX) { const t = 1 - clamp(age/APEX); return 1.52 - 1.40*t*t; }
+  const t = clamp((age-APEX)/(contact-APEX));
+  return 1.52 - (1.52-BODY)*t*t;
+}
+function springOpen(t) {
+  if (t <= 0) return .42;
+  if (t >= 1) return 1;
+  const u = t-1;                       // overshoots a little, then settles at exactly 1
+  return .42 + .58*(1 + 2.9*u*u*u + 1.9*u*u);
+}
+
+function weaponOut(t) { const u = clamp(t)-1; return t <= 0 ? 0 : 1 + 2.4*u*u*u + 1.4*u*u; }
+
 // Absolute sampling: no particle simulation clock, no calls to gameplay RNG.
 // This also makes a repeated paused render and a jump across a cut idempotent.
 export function samplePortrait(frame, slot, away, kind, p = {}) {
@@ -23,11 +44,12 @@ export function samplePortrait(frame, slot, away, kind, p = {}) {
   const sweep = kind === 'slosher' || kind === 'brush' || heavy;
   const contact = 51 + LAND[slot] + (heavy ? 4 : 0);
   const arrival = ease(-41, -3, age);
-  const rise = ease(0, 16, age), descent = ease(25, contact, age);
+  const at = centre(age, contact);
   const fold = beat(contact-10, contact+2, contact+18, age);
   const lift = beat(contact+6, contact+17, contact+36, age);
   const turn = beat(15, 31, contact+9, age);
-  const opening = ease(29, 50, age);
+  const opening = springOpen((age-SWAP+3)/15);
+  const curl = ease(30, SWAP+1, age);
   const settle = ease(contact+5, contact+30, age);
   const arc = 1-arrival;
   // Different holds, not the same idle with time offsets: a rolling deck,
@@ -50,17 +72,26 @@ export function samplePortrait(frame, slot, away, kind, p = {}) {
   p.pitch = sway*.85 - .17*fold - arc*1.4;
   p.yaw = sign*(arc*3.35 + .18) + sway*.9;
   p.ink = age >= 0 && age < contact+16;
-  p.squid = age >= 0 && age < 49;
-  p.kid = age > 29;
+  p.squid = age >= 0 && age < SWAP+1.5;
+  p.kid = age > SWAP-2;
   p.open = opening;
-  p.squidHeight = .14 + rise*1.12 - .22*descent + .07*Math.sin(age*.19);
-  p.squidScale = (.72+.72*ease(0,7,age))*(1-ease(34,49,age));
-  p.squidStretch = .48+.6*ease(0,5,age)+.34*beat(3,10,17,age);
-  p.kidLift = (1-ease(29,contact,age))*(1.08-.6*opening) + .055*lift;
+  p.centre = at;
+  p.squidHeight = at - .30*(1-curl);
+  p.squidScale = (.72+.72*ease(0,7,age))*(1-.52*curl);
+  p.squidStretch = .48+.6*ease(0,5,age)+.34*beat(3,10,24,age)-.30*curl;
+  // One unbroken turn: the squid winds up, the kid finishes it as the feet come down.
+  p.squidSpin = sign*Math.PI*1.35*ease(18,SWAP+4,age)**2;
+  p.kidSpin = -sign*1.9*(1-ease(SWAP-2,contact+3,age));
+  // Ink ball that closes over the exchange and bursts as the kid opens.
+  p.ball = beat(30,SWAP-1,SWAP+7,age);
+  // The weapon only comes out once the kid has: big ones used to stick out of the ball.
+  p.arm = weaponOut((age-SWAP-2)/13);
+  p.kidStretch = .17*beat(SWAP-2,SWAP+3,contact-1,age);
+  p.kidLift = Math.max(0, at - BODY*opening)*(1-ease(contact-1,contact,age)) + .03*lift;
   p.turn = sign*(.36*turn+.09*lift) + TURN[slot] + (forward ? .19 : 0)
     + (kind==='roller' ? sign*.51*settle : 0);
-  p.compression = .045*fold + .026*(1-settle);
-  p.drop = .09*fold + .145*brace + .052*settle*(slot===0);
+  p.compression = .085*fold + .026*(1-settle);
+  p.drop = .115*fold + .145*brace + .052*settle*(slot===0);
   p.bow = .43*fold - (sweep ? .35 : .18)*lift + (heavy ? .08 : 0)
     + (slot===0 ? .16-.12*check : slot===1 ? -.14-.11*pop : slot===2 ? .16+.15*brace : -.07+.14*look);
   p.twist = sign*(.42*turn - (sweep ? .55 : .26)*lift + .15) + (forward ? -.20 : 0);
@@ -93,29 +124,42 @@ function paintInk(fx, p, slot, tmp) {
     tmp.rotation.set(0,turn,roll,'YXZ');
     tmp.updateMatrix(); fx.setMatrixAt(count++,tmp.matrix);
   }
-  const age = p.age, pull = ease(0,11,age)*(1-ease(35,52,age));
-  const height = p.squidHeight*(1-ease(35,54,age));
+  // The jet: a tapering strand that carries the squid up, thins and drops back.
+  const age = p.age, fall = ease(APEX-6,SWAP-3,age), pull = ease(0,8,age)*(1-fall);
+  // It ends between the arms; it used to run up over the squid's face.
+  const height = Math.max(.02,p.squidHeight-.20)*(1-.86*fall);
   for (let i=0; i<8; i++) {
-    const t = i/8, r = pull*(.055+.35*(t-.34)**2+.085*ease(.3,.9,t));
-    bead(.105*pull*Math.sin(6*t+slot+age*.13),height*t,0,r,height*.18+.035,.28*Math.cos(age*.13+t*6));
+    const t = i/7, r = pull*(.125-.06*t+.05*(1-t)**4+.035*t**3);
+    bead(.06*pull*Math.sin(5*t+slot+age*.11)*t,height*t,0,r,height*.15+.03,.12*Math.cos(age*.11+t*5));
   }
-  // Spreading skirts and torn rims break the silhouette of the rising jet.
-  const cap = (1-ease(0,6,age));
-  bead(0,.07,0,.22*cap,.16*cap,0,.28*cap);
+  // Opening cap of ink on the pad, later the ball that closes over the exchange.
+  const cap = 1-ease(0,6,age);
+  if (cap > 0) bead(0,.07,0,.22*cap,.16*cap,0,.28*cap);
+  else if (p.ball > .01) {
+    // Not a round ball: a tumbling clot of seven lobes, drawn out along the way it moves.
+    const b = p.ball;
+    bead(0,p.centre,0,.36*b,.40*b*(1-.10*Math.cos(age*.5)),0);
+    if (pull < .001) for (let i=0; i<7; i++) {
+      const a = i*2.4+age*.13, up = Math.sin(i*1.9+slot), d = (.20+.05*(i%3))*b;
+      bead(d*Math.cos(a),p.centre+up*.27*b,-d*Math.sin(a),(.13+.035*(i%3))*b,(.20+.05*(i%2))*b,-.9*up*Math.cos(a),(.13+.035*(i%3))*b,a);
+    }
+  }
+  // Petals: a crown round the pad at the start, then the ball's bursting skin.
+  const open = beat(0,7,20,age), burst = beat(SWAP-3,SWAP+5,SWAP+17,age);
+  const out = ease(SWAP-3,SWAP+15,age);
   for (let i=0; i<7; i++) {
-    const a = i*2.4+slot*1.24+age*.026;
-    const spread = beat(0,8+i,32+i,age) + .75*beat(30,39+i,62,age);
-    const d = spread*(.19+.046*(i%4));
-    const y = height*(.53+i%3*.092)+.10+spread*.13;
-    bead(d*Math.cos(a),y,-d*Math.sin(a),.043*spread,
-      (.265+(i%3)*.062)*spread,-.88-.44*Math.sin(i+age*.15),.083*spread,a);
+    const a = i*2.4+slot*1.24, size = open > 0 ? open : burst;
+    const d = open > 0 ? .10+.14*ease(0,16,age) : .16+.62*out, tilt = Math.sin(a*1.7);
+    const y = open > 0 ? .10+.16*open : p.centre+tilt*(.12+.34*out)-.30*out*out;
+    bead(d*Math.cos(a),y,-d*Math.sin(a),.05*size,
+      (open > 0 ? .17 : .11+(i%3)*.03)*size,open > 0 ? -.62 : -1.15*tilt-.3,.07*size,a);
   }
   for (let i=0; i<16; i++) {
     const phase = (i*7+slot*3)%16;
-    const t = clamp((age - (i%2 ? 32 : 2) - phase*.56)/31);
+    const t = clamp((age - (i%2 ? SWAP-2 : 2) - phase*(i%2 ? .3 : .56))/29);
     const a = i*2.4+slot*1.24, d = (.34 + phase*.033)*Math.sqrt(t);
     const r = (.033+.021*(i%3))*Math.sin(Math.PI*t)**.6;
-    bead(Math.cos(a)*d, .05+(i%2 ? .94 : .51)*(1-t)+4*t*(1-t)*(1.12+phase*.044),
+    bead(Math.cos(a)*d, .05+(i%2 ? 1.02 : .51)*(1-t)+4*t*(1-t)*(1.12+phase*.044),
       Math.sin(a)*d, r, r*(1.72+Math.abs(.5-t)*2), Math.cos(a)*(t-.47)*2.5);
   }
   fx.count = count;
@@ -129,12 +173,14 @@ function snapshot(ch, pod) {
   const sq = ch.squid;
   const nodes = [pod,ch.model,ch.kid,ch.squidRoot,sq.pivot,ch.bones.spine,ch.bones.chest,ch.bones.head];
   const bones=ch.bones;
+  const arms = [ch.weapon?.pivot, ch.weapon?.left?.pivot].filter(o => o?.scale);   // only what is saved here is scaled
+  nodes.push(...arms);
   if (ch.limbs?.legL && ch.limbs.legR && ch._solveLimb && ch._kidXform && ch.ikErr && bones.hips) {
     nodes.push(bones.hips);
     for (const l of [ch.limbs.legL,ch.limbs.legR]) nodes.push(l.up,l.lo,l.end);
   }
   const flash=ch.u?.uFlash?.value;
-  return { ch, podEuler:pod.rotation.clone(), flash:flash?.isColor ? flash.clone() : null, pose: {}, nodes: nodes.map(o=>({o, pos:o.position.clone(), rot:o.quaternion.clone(),
+  return { ch, arms, podEuler:pod.rotation.clone(), flash:flash?.isColor ? flash.clone() : null, pose: {}, nodes: nodes.map(o=>({o, pos:o.position.clone(), rot:o.quaternion.clone(),
     scale:o.scale.clone(), visible:o.visible})), active:false, fx:null };
 }
 function restore(r) {
@@ -284,7 +330,7 @@ export function installIntroRoster(G, THREE, records, make, teamMat, drop) {
       // Turn about the *deck normal*, not world Y, so the planted soles
       // and the deck still share a plane even at the peak of the bank.
       ch.model.quaternion.copy(pod.quaternion).premultiply(q);
-      ch.model.rotateY(p.turn-p.yaw);
+      ch.model.rotateY(p.turn-p.yaw+(p.kid ? p.kidSpin : 0)*(p.squid ? 0 : 1));
       // The waiting actor is invulnerable, but the six-Hz white gameplay
       // flash obscures the portrait. Return its exact value on rewind.
       if (r.flash) ch.u.uFlash.value.setRGB(0,0,0);
@@ -296,14 +342,16 @@ export function installIntroRoster(G, THREE, records, make, teamMat, drop) {
         ch.squid.pivot.position.set(0,0,0);
         // Host squid meshes face the trailing camera in play. The portrait
         // looks at the actors from the opposite side.
-        tmp.rotation.set(.15+.12*Math.sin(p.age*.16),Math.PI,-p.lean,'YXZ');
+        tmp.rotation.set(.15+.12*Math.sin(p.age*.16),Math.PI+p.squidSpin,-p.lean,'YXZ');
         ch.squid.pivot.quaternion.copy(tmp.quaternion);
         ch.squid.pivot.scale.set(1,p.squidStretch,1);
       }
       if (p.kid) {
         ch.kid.scale.multiplyScalar(Math.max(.001,p.open));
-        ch.kid.scale.y*=1-p.compression;
+        ch.kid.scale.y*=(1-p.compression)*(1+p.kidStretch);
+        ch.kid.scale.x*=1-p.kidStretch*.5; ch.kid.scale.z*=1-p.kidStretch*.5;
         ch.kid.position.y+=p.kidLift;
+        for (const o of r.arms) o.scale.multiplyScalar(Math.max(.001,p.arm));
         brace(ch,p.drop);
         const spine=ch.bones.spine, head=ch.bones.head;
         spine.rotateX(p.bow); spine.rotateY(p.twist); spine.rotateZ(p.lean);
@@ -313,7 +361,7 @@ export function installIntroRoster(G, THREE, records, make, teamMat, drop) {
       }
       if (p.ink) {
         if (!r.fx) {
-          geo ||= new THREE.SphereGeometry(1,8,6);
+          geo ||= new THREE.SphereGeometry(1,14,10);
           r.fx=new THREE.InstancedMesh(geo,teamMat(actor.team),32);
           r.fx.name='iwIntroInk'; r.fx.frustumCulled=false;
           pod.add(r.fx);

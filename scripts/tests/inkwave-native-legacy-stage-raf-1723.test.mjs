@@ -14,7 +14,13 @@ test('#1723 recovery UI ships through the native bundle, never an omitted source
  assert.ok(!bootImports.some(line=>line.includes('/native-stages/runtime/source-menu.mjs')),
    'source-menu is build-only in minified native builds');
  const engine=fs.readFileSync(new URL('../../patches/native-stages/runtime/engine.mjs',import.meta.url),'utf8');
- assert.match(engine,/export \{ nativeStageArt, showNativeWorldRecovery \} from '\.\/source-menu\.mjs'/);
+ const reexports=parse(engine,{sourceType:'module',ecmaVersion:'latest'}).body
+   .filter(node=>node.type==='ExportNamedDeclaration'&&node.source?.value==='./source-menu.mjs')
+   .flatMap(node=>node.specifiers);
+ for(const name of ['nativeStageArt','showNativeWorldRecovery']){
+   assert.ok(reexports.some(spec=>spec.local.name===name&&spec.exported.name===name),
+     `engine re-exports ${name} unchanged from source-menu`);
+ }
 });
 const anchor='const nativeStageBuild = Game.prototype._buildWorld;';
 const singleton='const game = new Game();';
