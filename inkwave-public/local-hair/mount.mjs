@@ -215,7 +215,7 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
  const tooth=mat({color:0xeed7c4,roughness:.65,side:T.DoubleSide});
  const cavity=mat({color:0x5c2136,roughness:.84,side:T.DoubleSide});
  const rest=ch.rest.head,pivot=[0,1.215,.175],hs=.954,hy=.0103;
- const clone=(g)=>{const v=g.clone();ownedGeo.add(v);return v;},faceMoves=[],eyeMeshes=[],skinParts=new Map();
+ const clone=(g)=>{const v=g.clone();ownedGeo.add(v);return v;},faceMoves=[],mouthMoves=new Map(),eyeMeshes=[],skinParts=new Map();
  const hatId=Number(ch.style?.hat)||0;
  const hairKey=[ch.style?.hair,hatId,ch.style?.brows].map(v=>Math.round(Number(v)||0)).join('.')+'.';
  const nativeHairEntry=tier=>{
@@ -274,9 +274,14 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
   if(m.mode==='hair'||m.mode==='hairsub')tuckPackedHair(g);
   return g;
  };
+ const stableBase=v=>Number.isFinite(v)&&!Object.is(v,-0);
  const parts=[...face,...hairData];
  for(let i=0;i<parts.length;i++){
   const m=parts[i],pack=i<face.length?facePack:hairPack;
+  // Only 00/01/02 can be selected. Do not materialize the two reference-only
+  // mouth exteriors and cavities; leave the shared pack data intact.
+  if(pack===facePack&&((m.mode==='skin'&&/^Mouth0[34]_Model__M_Face$/.test(m.name))||
+    (m.mode==='mouth'&&/^Mouth0[34]_Model__M_TeamColor$/.test(m.name))))continue;
   if(octoling && m.mode==='brow' && m.octBrowSlots && !m.octBrowSlots.includes(slot))continue;
   const dynamic=!!(m.jaw?.length);
   const gKey=`${m.name}|${m.mode==='hair'||m.mode==='hairsub'?hatId:0}|${restKey}`;
@@ -314,7 +319,21 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
     hairLodMeshes.push([o,g,farGeo]);
    }
   }
-  if(dynamic)faceMoves.push([g,g.attributes.position.array.slice(),m.jaw]);
+  if(dynamic){
+   const P=g.attributes.position,B=P.array.slice(),w=m.jaw,ids=[];
+   for(let i=0;i<P.count;i++){
+    const k=3*i;
+    // Retain the original arithmetic even for unusual base data (e.g. -0).
+    if(w[2*i]!==0||w[2*i+1]!==0||
+      !stableBase(B[k])||!stableBase(B[k+1])||!stableBase(B[k+2]))ids.push(i);
+   }
+   const move={P,B,w,ids:Uint32Array.from(ids),dense:false};
+   const state=/^Mouth(0[0-2])/.exec(m.name)?.[1];
+   if(state){
+    if(!mouthMoves.has(state))mouthMoves.set(state,[]);
+    mouthMoves.get(state).push(move);
+   }else faceMoves.push(move);
+  }
  }
  // One skin draw for the continuous face and the current mouth exterior.
  // Keep the original part order (mouth first) so coincident depth ties stay stable.
@@ -488,23 +507,38 @@ export async function mountInkWaveModel(ch,{THREE:T,BONE_INDEX,style='slick',len
    prevM='';prevL=-1;prevOpen=-1;prevSmile=-1;
   }
  }
+ function deformFace(moves,op,sm,cos,sin,cy,cz,dense){
+  if(!moves)return;
+  for(const move of moves){
+   const {P,B,w,ids}=move,A=P.array;
+   const restored=move.dense&&!dense;
+   if(restored)A.set(B);
+   move.dense=dense;
+   const n=dense?P.count:ids.length;
+   for(let t=0;t<n;t++){
+    const i=dense?t:ids[t],k=3*i,jaw=w[2*i],corner=w[2*i+1],y=B[k+1]-cy,z=B[k+2]-cz;
+    A[k]=B[k]+Math.sign(B[k])*.007*corner*sm;A[k+1]=B[k+1]+jaw*(y*(cos-1)-z*sin)+.012*corner*sm;A[k+2]=B[k+2]+jaw*(y*sin+z*(cos-1));
+   }
+   if(n||restored)P.needsUpdate=true;
+  }
+ }
  let prevM='',prevL=-1,prevOpen=-1,prevSmile=-1,detached=false;
  function sync(){
   const F=ch.face,op=lite?0:T.MathUtils.clamp(F.open??0,0,1),sm=lite?0:T.MathUtils.clamp(F.smile??0,0,1),m=op>.32?'02':sm>.4?'01':'00';
   const mouthChanged=m!==prevM;
   if(mouthChanged){for(const o of group.children)if(o.name.startsWith('Mouth'))o.visible=o.name.startsWith('Mouth'+m)&&(!lite||o.material!==cavity);prevM=m;}
   const poseChanged=op!==prevOpen||sm!==prevSmile;
-  if(poseChanged){
+  if(mouthChanged||poseChanged){
    const ang=.86*op,cos=Math.cos(ang),sin=Math.sin(ang),cy=1.166-rest.y,cz=.116-rest.z;
-   for(const [g,B,w] of faceMoves){const P=g.attributes.position,A=P.array;
-    for(let i=0;i<P.count;i++){
-     const k=3*i,jaw=w[2*i],corner=w[2*i+1],y=B[k+1]-cy,z=B[k+2]-cz;
-     A[k]=B[k]+Math.sign(B[k])*.007*corner*sm;A[k+1]=B[k+1]+jaw*(y*(cos-1)-z*sin)+.012*corner*sm;A[k+2]=B[k+2]+jaw*(y*sin+z*(cos-1));
-    }P.needsUpdate=true;
-   }
+   const dense=!(Number.isFinite(op)&&Number.isFinite(sm)&&Number.isFinite(cy)&&Number.isFinite(cz));
+   if(poseChanged)deformFace(faceMoves,op,sm,cos,sin,cy,cz,dense);
+   // The current mouth may have been hidden since it was mounted (or since a
+   // different expression); write its current shape before copying the batch.
+   deformFace(mouthMoves.get(m),op,sm,cos,sin,cy,cz,dense);
+   if(skinGeo&&m!=='00'&&!skinMouth(m))deformFace(mouthMoves.get('00'),op,sm,cos,sin,cy,cz,dense);
    prevOpen=op;prevSmile=sm;
+   if(!(lite&&farFaceGeo))copyFaceBuffers(m,mouthChanged);
   }
-  if((mouthChanged||poseChanged)&&!(lite&&farFaceGeo))copyFaceBuffers(m,mouthChanged);
   const L=lite?0:F.blinkL??0,R=lite?0:F.blinkR??0,l=L>.78&&R>.78?3:L>.78?5:R>.78?4:Math.max(L,R)>.45?2:Math.max(L,R)>.12?1:0;
   if(l!==prevL){lidMesh.visible=l!==0;lid.alphaMap=lids[l];lid.map=l>=3?lidFold:null;lid.color.set(l>=3?0xffffff:0xcc9274);lid.needsUpdate=true;prevL=l;}
   const gx=T.MathUtils.clamp((F.gazeX??0)*.17,-.104,.104),gy=T.MathUtils.clamp((F.gazeY??0)*.14,-.1,.1);

@@ -8,18 +8,21 @@ import {adaptAuditFixes20261122} from '../audit-fixes-20261122-adapter.mjs';
 import {adaptNonWasmWaste} from '../nonwasm-waste-adapter.mjs';
 import {adaptTabletTouchResponsiveness} from '../tablet-touch-responsiveness-adapter.mjs';
 import {adaptBrushRapidFireUi} from '../brush-rapid-fire-ui-adapter.mjs';
+import {adaptSparseMinimap} from '../minimap-sparse-adapter.mjs';
 import {replaceOnce} from '../adapter.mjs';
 const read=rel=>fs.readFileSync(new URL('../../../inkwave-public/'+rel,import.meta.url),'utf8');
 const current=rel=>adaptBuildSource(rel,read(rel));
-// Isolate the pre-audit owner boundary where captureMapGyro still carries this
-// batch's exact text, while proving later passes replay to exact production bytes.
+// Isolate the owner boundary for exact reversal of this batch's gyro and
+// minimap text, then prove later passes replay to exact production bytes.
 function prior(rel){
  const mobile=rel==='src/core/mobile.js';
- const code=adaptBuildSource(rel,read(rel),{auditFixes20261122:false,nonWasmWaste:false,
+ const code=adaptBuildSource(rel,read(rel),{auditFixes20261122:false,nonWasmWaste:false,sparseMinimap:false,
   ...(mobile?{tabletTouchResponsiveness:false,brushRapidFireUi:false}:{})});
  let replay=adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,code,replaceOnce),replaceOnce);
  // Later mobile passes require the audit-owned hit-box and input boundaries.
  if(mobile){replay=adaptTabletTouchResponsiveness(rel,replay,replaceOnce);replay=adaptBrushRapidFireUi(rel,replay,replaceOnce);}
+ // Production runs sparse minimap after the remaining UI passes.
+ replay=adaptSparseMinimap(rel,replay,replaceOnce);
  assert.equal(replay,current(rel),rel+' later passes replay to default production composition');
  return code;
 }

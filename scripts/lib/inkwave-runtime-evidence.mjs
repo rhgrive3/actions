@@ -1,3 +1,4 @@
+import {validTurfPack} from '../../patches/native-stages/runtime/turf-precompute.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -108,6 +109,12 @@ export function indexPrebuiltRuntimeAssets(site, manifest) {
   if (bytes.length !== sealed.bytes || hash(bytes) !== sealed.stageSha256)
    throw Error('Prebuilt stage record changed: ' + id);
   add(name, {bytes: sealed.bytes, sha256: sealed.stageSha256});
+  if(sealed.turf){
+   const turf=sealed.turf;
+   if(!validTurfPack(turf)||turf.stageSha256!==sealed.stageSha256||turf.id!==id)
+    throw Error('Invalid prebuilt Turf receipt: '+id);
+   add(prefix+'turf-'+turf.assetSha256+'.bin',{bytes:turf.assetBytes,sha256:turf.assetSha256});
+  }
   const record = JSON.parse(bytes);
   if (record.id !== id) throw Error('Prebuilt stage identity mismatch: ' + id);
   for (const array of Object.values(record.arrays || {})) for (const chunk of array.chunks || []) {
