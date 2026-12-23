@@ -114,11 +114,11 @@ try {
         driedMpix: c.coveredPixels ? +(c.coveredPixels / 1e6).toFixed(1) : null,
         trackerCpuMs: Object.fromEntries(Object.entries(cpu).map(([k, v]) => [k, +v.toFixed(2)])),
         trackerCpuMsPerSecond: +((cpu.mark + cpu.expire + cpu.rebuild) / (frames / 60)).toFixed(3),
-        fineMode: !!t?.fine, maxRects: t?.maxRects ?? 256, top: t?.top, snapshots, ops };
+        trackerInstalled: !!t, fineMode: !!t?.fine, maxRects: t?.maxRects ?? 256, top: t?.top, snapshots, ops };
     }, { stage, frames, trace: !!traceFile, mode, snapshotEvery });
     if (!(row.time > 0)) throw new Error(`${stage}: the match clock never advanced`);
     if (fineRequested && !row.fineMode) throw new Error(`${stage}: fine dry tracker was requested but not installed`);
-    if (coarseRequested && row.fineMode) throw new Error(`${stage}: coarse dry tracker was requested but not installed`);
+    if (coarseRequested && (!row.trackerInstalled || row.fineMode)) throw new Error(`${stage}: coarse dry tracker was requested but not installed`);
     if (traceFile) fs.writeFileSync(traceFile.replace('{stage}', stage), JSON.stringify({ stage, size: row.atlas, top: row.top, ops: row.ops }));
     delete row.ops;
     report.stages[stage] = { ...row, errors };

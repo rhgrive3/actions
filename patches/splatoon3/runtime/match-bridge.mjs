@@ -428,10 +428,8 @@ export function trackShots(system) {
   };
 }
 
-// Same 17 double-precision arguments as PaintSystem._pushQuad. Reuse
-// one argument list per reply, including when the renderer queues a draw.
+// The wire order is the existing 17 double-precision _pushQuad arguments.
 export function replayPaint(paint, q) {
-  const args = new Array(17);
   for (let i = 0; i < q.length;) {
     const id = q[i++];
     if (id === -1) {
@@ -445,8 +443,12 @@ export function replayPaint(paint, q) {
       }
       continue;
     }
-    for (let j = 0; j < args.length; j++) args[j] = q[i++];
-    paint._pushQuad(paint.level.faces[id], ...args);
+    paint._pushQuad(
+      paint.level.faces[id], q[i], q[i + 1], q[i + 2], q[i + 3], q[i + 4], q[i + 5],
+      q[i + 6], q[i + 7], q[i + 8], q[i + 9], q[i + 10], q[i + 11], q[i + 12],
+      q[i + 13], q[i + 14], q[i + 15], q[i + 16]
+    );
+    i += 17;
   }
 }
 

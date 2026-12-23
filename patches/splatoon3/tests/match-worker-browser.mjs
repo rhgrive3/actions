@@ -128,7 +128,8 @@ try {
     const frames = async (n, hz) => {
       for (let frame = 0; frame < n; frame++) {
         g._frame(1 / hz);
-        if (frame % 10 === 9) await wait();
+        // Stay below the owner's 12 outstanding steps: this test counts every one.
+        if (frame % 3 === 2) await wait();
       }
       await wait();
     };

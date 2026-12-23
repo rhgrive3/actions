@@ -13,8 +13,45 @@ import { FixedClock, runSimulation } from './clock.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
 import { applyMap, trackShots, dirtyCells, fields, installInput, proof, replay } from './match-bridge.mjs';
 
-const quads = [],
-  events = [];
+const events = [];
+// A fitting returned atlas is the write target. When we must grow, keep the
+// completed spans rather than copying a growing contiguous buffer repeatedly.
+// Only the final exact-sized atlas crosses the Worker boundary.
+const atlasSpans = [];
+let atlasReturned = null, atlasPage = null, atlasUsed = 0, atlasStaged = 0;
+function beginAtlas(old) {
+  atlasReturned = old ? new Float64Array(old) : null;
+  // Initialization may have emitted paint before the first input batch.
+  if (!atlasStaged && !atlasUsed) atlasPage = atlasReturned;
+}
+function reserveAtlas(words) {
+  if (atlasPage && atlasUsed + words <= atlasPage.length) return;
+  if (atlasUsed) {
+    atlasSpans.push(atlasPage.subarray(0, atlasUsed));
+    atlasStaged += atlasUsed;
+  }
+  // Allocate only on a miss: 256 B for the first commands, at most 64 KiB
+  // per spill page. Growth never recopies the earlier pages.
+  const previous = atlasPage === atlasReturned ? 0 : atlasPage?.length || 0;
+  atlasPage = new Float64Array(Math.min(8192, Math.max(32, previous * 4)));
+  atlasUsed = 0;
+}
+function finishAtlas() {
+  const length = atlasStaged + atlasUsed;
+  if (atlasReturned && atlasReturned === atlasPage && !atlasStaged) return atlasReturned.subarray(0, length);
+  const out = atlasReturned && length <= atlasReturned.length ? atlasReturned.subarray(0, length) : new Float64Array(length);
+  let pos = 0;
+  for (const span of atlasSpans) {
+    out.set(span, pos);
+    pos += span.length;
+  }
+  if (atlasUsed) out.set(atlasPage.subarray(0, atlasUsed), pos);
+  return out;
+}
+function resetAtlas() {
+  atlasReturned = atlasPage = null;
+  atlasUsed = atlasStaged = atlasSpans.length = 0;
+}
 // The round can end partway through an input batch. Snapshot the legal
 // changes before finish effects can overwrite cells in that same batch.
 let deadline, verify, shotId;
@@ -46,13 +83,37 @@ class SimulationPaint extends PaintSystem {
     this.dryMesh = { visible: false };
     this._dryU = { uDry: { value: 0 } };
   }
-  _pushQuad(face, ...args) {
+  _pushQuad(face, u0, u1, v0, v1, lu, lv, dn, r, team, seed, kind, sdu, sdv, sa, tn, dt, dripOnly) {
     this.quads++;
-    if (!verify) quads.push(face.id, ...args);
+    if (verify) return;
+    reserveAtlas(18);
+    const a = atlasPage, i = atlasUsed;
+    a[i] = face.id;
+    a[i + 1] = u0;
+    a[i + 2] = u1;
+    a[i + 3] = v0;
+    a[i + 4] = v1;
+    a[i + 5] = lu;
+    a[i + 6] = lv;
+    a[i + 7] = dn;
+    a[i + 8] = r;
+    a[i + 9] = team;
+    a[i + 10] = seed;
+    a[i + 11] = kind;
+    a[i + 12] = sdu;
+    a[i + 13] = sdv;
+    a[i + 14] = sa;
+    a[i + 15] = tn;
+    a[i + 16] = dt;
+    a[i + 17] = dripOnly;
+    atlasUsed = i + 18;
   }
   _drawQuads() {
-    if (!verify && (this.quads || this.dryMesh.visible))
-      quads.push(-1, this.dryMesh.visible ? this._dryU.uDry.value : 0);
+    if (!verify && (this.quads || this.dryMesh.visible)) {
+      reserveAtlas(2);
+      atlasPage[atlasUsed++] = -1;
+      atlasPage[atlasUsed++] = this.dryMesh.visible ? this._dryU.uDry.value : 0;
+    }
     this.quads = 0;
   }
 }
@@ -251,7 +312,7 @@ async function init(d) {
   self.postMessage({ type: 'ready', turfPack: NativeLevel.usedTurfPack(level) });
 }
 
-function step(d) {
+function step(d, hidden = false) {
   const { game, match: m, input } = G;
   if (d.id === 1) {
     G.time = d.time;
@@ -259,7 +320,8 @@ function step(d) {
   }
   if (d.baseTick != null && game.s3Clock.ticks !== d.baseTick) throw Error('Worker clock out of sync');
   if (!d.committed) game.s3Clock._committedDebtCommand = null;
-  game._iwDebtUndrawnSlice = d.undrawn;
+  // Catching up: a later packet of this batch is the one that gets drawn.
+  game._iwDebtUndrawnSlice = d.undrawn || hidden;
   m.paused = d.paused;
   d.rendered?.forEach((rendered, i) => {
     m.actors[i].character._rendered = rendered;
@@ -305,23 +367,21 @@ function actorFields(a) {
   return body;
 }
 
-function buffer(Type, old, size) {
-  return old && old.byteLength >= size * Type.BYTES_PER_ELEMENT ? new Type(old, 0, size) : new Type(size);
-}
 function frame(frames, buffers = []) {
+  beginAtlas(buffers[1]);
   let count = 0;
-  for (const entry of frames) {
-    step(entry);
+  const lastTick = frames.findLastIndex((entry) => entry.count > 0);
+  frames.forEach((entry, i) => {
+    step(entry, i < lastTick);
     count += entry.count;
-  }
+  });
   const { match: m, paint } = G;
   const d = frames.at(-1);
   const result = { type: 'frame', first: frames[0].id, id: d.id, count };
   if (d.random) result.proof = proof(G);
   else {
     const cells = dirtyCells(paint, buffers[0]);
-    const atlas = buffer(Float64Array, buffers[1], quads.length);
-    atlas.set(quads);
+    const atlas = finishAtlas();
     Object.assign(result, {
       cells,
       atlas,
@@ -383,7 +443,7 @@ function frame(frames, buffers = []) {
     Object.assign(paint.inkDirty, { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity, full: false });
   deadline = null;
   paint._workerDirty.clear();
-  quads.length = 0;
+  resetAtlas();
   events.length = 0;
 }
 

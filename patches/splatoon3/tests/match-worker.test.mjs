@@ -20,6 +20,15 @@ import {
 } from '../runtime/match-bridge.mjs';
 import { FixedClock } from '../runtime/clock.mjs';
 
+const { deferHiddenPoses } = await import(
+  'data:text/javascript,' +
+    encodeURIComponent(
+      readFileSync(new URL('../runtime/match-view.mjs', import.meta.url), 'utf8').match(
+        /export function deferHiddenPoses[\s\S]*?\n}\n/
+      )[0]
+    )
+);
+
 test('専用 Worker でも同じ版の Three とアドオンを読み込める', () => {
   const file = 'patches/splatoon3/runtime/match-view.mjs';
   const code = `import * as T from 'three';export { A } from "three/addons/a.js";const s="three";`;
@@ -215,6 +224,7 @@ function hostFixture(controller, options, turfTest) {
   const code = readFileSync(new URL('../runtime/match-owner.mjs', import.meta.url), 'utf8')
     .replace(/^import [^;]+;/gm, '')
     .replaceAll('export function', 'function')
+    .replaceAll('export const', 'const')
     .replace('import.meta.url', JSON.stringify('https://example.org/patches/splatoon3/runtime/match-owner.mjs'));
   const prepare = vm.runInNewContext(code + '\nprepare', {
     Worker: Thread,
@@ -434,6 +444,28 @@ test('塗りの全引数、面、描画と乾燥の順を変えない', () => {
     [true, 0.003],
   ]);
   assert(!paint.dryMesh.visible);
+});
+
+test('乾燥描画が失敗しても表示フラグを戻し、残りの塗り命令を消費しない', () => {
+  const failure = new Error('paint draw failed');
+  const paint = {
+    level: { faces: ['floor'] },
+    dryMesh: { visible: false },
+    _dryU: { uDry: { value: 0 } },
+    _pushQuad() {
+      assert.fail('the quad after the failed dry boundary must not replay');
+    },
+    _drawQuads() {
+      assert.equal(this.dryMesh.visible, true);
+      assert.equal(this._dryU.uDry.value, 0.125);
+      throw failure;
+    },
+  };
+  const q = new Float64Array([-1, 0.125, 0, ...Array(17).fill(1)]);
+  const before = q.slice();
+  assert.throws(() => replayPaint(paint, q), error => error === failure);
+  assert.equal(paint.dryMesh.visible, false);
+  assert.deepEqual(q, before);
 });
 
 test('マップを開いて選択して閉じる操作を一度だけ転送し、復活後の別の味方には飛ばない', () => {
@@ -708,5 +740,95 @@ test('固定段のない表示間隔を次の入力より前に一度ずつ渡�
   assert.deepEqual(first.beforeAim, [1 / 240, 1 / 180]);
   h.step(1 / 60);
   assert.equal(h.worker.messages[1].frames[0].beforeAim, undefined);
+  h.dispose();
+});
+
+const reply = (id, count, events = [], extra = {}) => ({
+  type: 'frame', id, first: id, count, events, state: 'playing',
+  cells: new Uint32Array(0), atlas: new Float64Array(0), ...extra,
+});
+
+test('更新が止まっても未処理は12段までで、入力の遅れを溜めず、応答後は新しい入力から再開する', async () => {
+  const h = hostFixture();
+  h.worker.receive({ type: 'ready' });
+  await h.ready;
+  for (let i = 0; i < 600; i++) h.step(1 / 60);
+  const stats = h.game.matchWorkerStats;
+  assert.equal(stats.sentTicks, 12);
+  assert.equal(h.clock.ticks, 12);
+  assert(h.clock.accumulator < 1 / 60 + 1e-9);
+  assert(Math.abs(stats.droppedSeconds - 588 / 60) < 0.02);
+  // A press made while the queue is full waits for the next accepted step.
+  const ends = h.counts()[0];
+  h.game.input.pressed.add('KeyF');
+  h.step(1 / 60);
+  assert.equal(h.counts()[0], ends);
+  assert(h.game.input.pressed.has('KeyF'));
+  h.worker.receive(reply(1, 1));
+  h.step(1 / 60);
+  assert.equal(stats.sentTicks, 13);
+  assert(!h.game.input.pressed.has('KeyF'));
+  h.dispose();
+});
+
+test('まとめて届いた段では、各キャラの最後の姿勢だけを表示用に計算する', () => {
+  const pose = (index) => ['pose', { index, advancing: false, finalTick: true }];
+  const events = [pose(0), ['trigger', { index: 0 }], pose(1), pose(0), pose(0)];
+  deferHiddenPoses(events);
+  assert.deepEqual(
+    events.filter((e) => e[0] === 'pose').map((e) => e[1].finalTick),
+    [false, true, false, true]
+  );
+  assert.deepEqual(events[1], ['trigger', { index: 0 }]);
+});
+
+const longFrame = (h) => {
+  h.step(0, { elapsed: 0.3, continuation: true, freezeInput: true, budget: 15 });
+  h.step(0.3, { elapsed: 0, budget: 0, sampleOnly: true });
+};
+
+test('応答がないまま長いフレームが続いても、未使用の押下を後の入力で上書きしない', async () => {
+  const h = hostFixture();
+  h.worker.receive({ type: 'ready' });
+  await h.ready;
+  const { pressed } = h.game.input;
+  pressed.add('Space');
+  longFrame(h);
+  const stats = h.game.matchWorkerStats;
+  assert.equal(stats.sentTicks, 12);
+  assert.equal(stats.sent, 2);
+  assert.equal(pressed.size, 0);
+  // No step has seen Space yet. The next press waits instead of replacing it.
+  pressed.add('KeyF');
+  longFrame(h);
+  assert.equal(stats.sent, 2);
+  assert(pressed.has('KeyF'));
+  h.worker.receive(reply(1, 12));
+  h.worker.receive(reply(2, 0));
+  longFrame(h);
+  const sent = h.worker.messages.flatMap((d) => d.frames || []);
+  assert.deepEqual(sent.map((f) => [f.count, !!f.sample, f.input && [...f.input.pressed].join()]), [
+    [12, false, null],
+    [0, true, 'Space'],
+    [12, false, null],
+    [0, true, 'KeyF'],
+  ]);
+  h.dispose();
+});
+
+test('長いフレームが続いても、応答が届いていれば毎フレームの操作を渡す', async () => {
+  const h = hostFixture();
+  h.worker.receive({ type: 'ready' });
+  await h.ready;
+  const seen = [];
+  for (let i = 0; i < 6; i++) {
+    h.game.input.keys = new Set(i % 2 ? ['KeyW'] : []);
+    longFrame(h);
+    const frames = h.worker.messages.flatMap((d) => d.frames || []);
+    seen.push([...frames.at(-1).input.keys].join());
+    h.worker.receive(reply(2 * i + 1, 12));
+    h.worker.receive(reply(2 * i + 2, 0));
+  }
+  assert.deepEqual(seen, ['', 'KeyW', '', 'KeyW', '', 'KeyW']);
   h.dispose();
 });
