@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './source-fixture.mjs';
 import { SPLASH_LOOP, noteShooterFire, nextSplash, trackShotTail, shotTailPoint, s3ShapeKind, bodyParams, crescentGeometry, S3_SHAPE, BODY_KIND, splatanaHorizontalSweep, wetSlashProgramKeeper } from '../runtime/s3-projectile-shapes.mjs';
+import { FIRE_INK } from '../runtime/s3-ink-sheets.mjs';
 
 const snapshot = p => JSON.stringify([p.wid, p.type, p.age, p.delay, p.damage, p.life, p.radius, p.size, p.grav, p.drag,
   p.pos.toArray(), p.vel.toArray(), p.seed, p.catalog?.travel ?? null, p.catalog?.bounces ?? null]);
@@ -36,6 +37,7 @@ const CASES = [
   // alternate kits share their base weapon's rounds
   ['shooter-01', 'shot', 3], ['s3-shelter-wide-01', 'pellet', 3], ['s3-stringer-explosion-01', 'arrow', 80],
   ['s3-saber-lite-01', 'slash-h', 2], ['s3-slosher-bathtub-01', 'bubble', 3],
+  ['splatling', 'spinner', 70], ['s3-spinner-quick', 'spinner', 75],
 ];
 
 test('real births of the owned families draw S3 silhouettes, skip the generic teardrop and stay read-only', async () => {
@@ -52,6 +54,8 @@ test('real births of the owned families draw S3 silhouettes, skip the generic te
     const live = system.list.filter(p => p.delay <= 0);
     assert(live.length, id + ' live round');
     assert(live.every(p => f.vmShapeKind(p) === kind && s3ShapeKind(p) === kind), `${id} classifies as ${kind}: ${live.map(f.vmShapeKind)}`);
+    // The Dualies splash opens a little after its round.
+    if (kind === 'dualies') system._draw(), f.G.time += FIRE_INK.dualies.delay;
     const before = system.list.map(snapshot);
     system._draw();
     assert.deepEqual(system.list.map(snapshot), before, id + ' drawing never changes gameplay state');
@@ -64,14 +68,14 @@ test('real births of the owned families draw S3 silhouettes, skip the generic te
       assert(live.every(p => at.distanceTo(p.pos) > 1e-6), id + ' generic teardrop skipped');
     }
     const c = system.s3ShapeCounts;
-    if (kind === 'shot' || kind === 'dualies' || kind === 'pellet' || kind === 'arrow') assert.equal(c.body, live.length, id + ' body per round');
+    if (kind === 'shot' || kind === 'dualies' || kind === 'spinner' || kind === 'pellet' || kind === 'arrow') assert.equal(c.body, live.length, id + ' body per round');
     // leading slab plus the thinner layer peeling off behind it
     if (kind === 'slash-h') assert.equal(c.slashH, 2 * live.length);
     if (kind === 'slash-v') assert.equal(c.slashV, 2 * live.length);
     // one firing-ink burst per shot or volley, drawn as torn sheets
     const firing = ['dualies', 'shot', 'pellet', 'arrow', 'slash-h', 'slash-v'].includes(kind);
     assert.equal(system._s3Shapes.sheets.bursts.length, firing ? 1 : 0, id + ' firing ink burst');
-    if (kind === 'shot') f.G.time += 1 / 60, system._draw();
+    if (kind === 'shot' || kind === 'dualies') f.G.time += 1 / 60, system._draw();
     if (firing) assert(c.sheets > 0, id + ' firing ink sheets drawn');
     if (kind === 'bubble') { assert(c.shell >= live.length, 'clear shell per bubble'); assert.equal(c.core, live.length, 'round ink core per bubble'); }
     if (kind === 'machine') {
@@ -84,8 +88,8 @@ test('real births of the owned families draw S3 silhouettes, skip the generic te
 
 test('unowned families keep their existing renderer and pooled reuse never inherits a shape', async () => {
   const f = await api(), system = f.G.projectiles;
-  for (const id of ['splatling', 'slosher', 's3-slosher-diffusion', 'roller', 'blaster']) {
-    fire(f, id, id === 'splatling' ? 70 : 3);
+  for (const id of ['slosher', 's3-slosher-diffusion', 'roller', 'blaster']) {
+    fire(f, id, 3);
     for (let i = 0; i < 2; i++) system.update(1 / 60);
     system._draw();
     assert(system.list.filter(p => p.delay <= 0).every(p => !p.s3Shape), id + ' not claimed');
@@ -99,15 +103,15 @@ test('unowned families keep their existing renderer and pooled reuse never inher
 
 const vec = (x, y, z) => ({ x, y, z, distanceTo(o) { return Math.hypot(x - o.x, y - o.y, z - o.z); } });
 
-test('Shooter rod: full width and smooth from its first frame, tail end three frames behind along the real path', () => {
+for (const kind of ['shot', 'dualies', 'spinner']) test(kind + ' rod: full width and smooth from its first frame, tail end three frames behind along the real path', () => {
   // A braking, falling path sampled at several display rates: units per frame.
   const at = f => { let z = 0, y = 0; const speeds = [2.2, 2.2, 2.2, 2.2, 0.9, 0.6, 0.4, 0.3, 0.25, 0.25, 0.25, 0.25];
     for (let i = 0; i < f; i++) { const k = Math.min(1, f - i); z += speeds[i] * k; if (i > 4) y -= 0.1 * k; } return vec(0, y, z); };
   for (const hz of [30, 60, 120, 240]) {
-    const p = { type: 'shot', wid: 'shooter', vis: 0.1, age: 0, seed: .4, start: vec(0, 0, 0), pos: vec(0, 0, 0) };
+    const p = { type: 'shot', vis: 0.1, age: 0, seed: .4, start: vec(0, 0, 0), pos: vec(0, 0, 0) };
     for (let i = 1; i <= hz / 6; i++) {
       p.age = i / hz; p.pos = at(p.age * 60); trackShotTail(p);
-      const b = bodyParams(p, 'shot', 999), frames = p.age * 60, want = at(Math.max(0, frames - 3));
+      const b = bodyParams(p, kind, 999), frames = p.age * 60, want = at(Math.max(0, frames - 3));
       assert.equal(b.kind, BODY_KIND.shot); assert.equal(b.R, 0.1); assert.equal(b.rag, 0);
       assert.equal(b.attached, frames <= 3 + 1e-6, `${hz}Hz ${frames}F joined to the launch point only for frames 1-3`);
       // 30 Hz samples are two frames apart, so the brake corner is interpolated.
@@ -153,15 +157,26 @@ test('Shooter muzzle splash repeats on its own cycle while firing and stops afte
   assert(Number.isNaN(nextSplash(loops, dead, loop, 1.2))); assert.equal(loops.size, 0);
 });
 
-test('Dualies ink attaches for the first frame and separates before the shooter tail', () => {
-  const p = { wid: 'dualies', vis: .088, age: 1/60, start: { distanceTo: () => p.age * 120 } };
-  const birth = bodyParams(p, 'dualies', 120);
-  assert.equal(birth.kind, BODY_KIND.dualies);
-  assert.equal(birth.attached, true);
-  p.age = 2/60;
-  const released = bodyParams(p, 'dualies', 120);
-  assert.equal(released.attached, false);
-  assert(released.L * released.R < 3);
+test('Dualies splash waits its delay, opens at the hand that fired and never outlives its owner clock', async () => {
+  const f = await api(), system = f.G.projectiles;
+  fire(f, 'dualies', 3);
+  system._s3Shapes?.sheets.clear();
+  for (const p of system.list) p.s3FireSeed = undefined;
+  const p = system.list[0], birth = f.G.time - p.age;
+  system._draw();
+  const sheets = system._s3Shapes.sheets, burst = sheets.bursts.find(b => b.seed === p.seed) || sheets.bursts[0];
+  assert(Math.abs(burst.t0 - birth - FIRE_INK.dualies.delay) < 1e-9);
+  assert(burst.at.distanceTo(p.start) < 0.6, 'at its own barrel');
+  for (const hz of [30, 60, 120]) {
+    let drawn = 0;
+    f.G.time = birth; const all = sheets.bursts.length;
+    system._draw(); assert.equal(sheets.bursts.length, all, 'waiting splashes are kept');
+    assert.equal(system.s3ShapeCounts.sheets, 0, hz + 'Hz nothing before the delay');
+    f.G.time = burst.t0 + 1 / hz; system._draw(); drawn = system.s3ShapeCounts.sheets;
+    assert(drawn > 0, hz + 'Hz open');
+  }
+  f.G.time = birth - 1; system._draw();
+  assert.equal(sheets.bursts.length, 0, 'a clock that jumped back drops it');
 });
 
 test('Splatana crescents use the sourced collider span and lead with the convex edge', async () => {

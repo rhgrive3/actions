@@ -35,13 +35,13 @@ export function adaptDualiesStanceSpread(rel, code, replaceOnce) {
       birth.begin(a, hand, m);
       birth.attach(p, m);
     }
-    const wantFx = a.isLocal || a._nearCamera();
-    const deferFlash = birth && birth.commit(a, m, dir, a.color, 'shooter', wantFx);
+    const wantFx = a.isLocal || a._nearCamera(), muzzleKind = w.kind === 'dualies' ? 'shooter-rod' : 'shooter';
+    const deferFlash = birth && birth.commit(a, m, dir, a.color, muzzleKind, wantFx);
     if (wantFx) {`,
       'join dualies shot to displayed pistol');
     return "import { POSE_BIRTH_TAG } from '../../patches/splatoon3/runtime/catalog-pose-birth.mjs';\n" +
       code.slice(0, start) + replaceOnce(block, "G.fx?.muzzle(m, dir, a.color, 'shooter');",
-        "if (!deferFlash) G.fx?.muzzle(m, dir, a.color, 'shooter');", 'dualies single muzzle flash') + code.slice(end);
+        "if (!deferFlash) G.fx?.muzzle(m, dir, a.color, muzzleKind);", 'dualies single muzzle flash') + code.slice(end);
   }
   return code;
 }

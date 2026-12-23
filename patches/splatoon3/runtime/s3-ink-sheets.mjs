@@ -38,8 +38,10 @@ export const FIRE_INK = Object.freeze({
   // narrow forward cone (spread about 0.85 head widths, SWEPs' own 2.6) of
   // about the same length. By-eye calibration on one Splattershot clip.
   shot: Object.freeze({ style: 0, life: 7, radius: 11.25 * HU, length: 50 * HU, minLength: 3 * HU, layers: 2, specks: 0, thick: true }),
-  // Short independent bursts leave room for the next alternating barrel.
-  dualies: Object.freeze({ style: 0, life: 5, radius: .39, length: .58, minLength: .055, layers: 2, specks: 3 }),
+  // Dualies: one splash per shot at the hand that fired. In 60 fps Douser
+  // Dualies FF footage it shows from the round's second frame for about six
+  // frames and opens a little wider than the Splattershot's. Fitted by eye.
+  dualies: Object.freeze({ style: 0, life: 10, delay: 1 / 60, radius: 14 * HU, length: 50 * HU, minLength: 3 * HU, layers: 2, specks: 0, thick: true }),
   // Brella has no SWEPs counterpart: same splash, sized to the canopy bloom in footage
   pellet: Object.freeze({ style: 0, life: 11, radius: 0.75, length: 1.8, minLength: 3 * HU, layers: 2, specks: 8, drip: true }),
   // tiles: inkring repeats along the sweep; solid: the wave stays whole and
@@ -394,6 +396,8 @@ export function createInkSheets(THREE, scene, { nearDither, rim }) {
       let n = 0;
       for (let i = bursts.length - 1; i >= 0; i--) {
         const burst = bursts[i], cfg = burst.cfg, age = (time - burst.t0) * 60 / cfg.life;
+        // a delayed splash (cfg.delay) waits; a clock that jumped back drops it
+        if (age < 0 && burst.t0 - time <= (cfg.delay || 0) + 1e-6) continue;
         if (!(age >= 0) || age >= 1) { bursts.splice(i, 1); releaseBurst(burst); continue; }
         if (cam && cam.distanceToSquared(burst.at) > 1600) continue;
         const d = burst.dir;

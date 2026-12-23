@@ -48,16 +48,20 @@ const fract = x => x - Math.floor(x);
 const hash = (a, b = 0) => fract(Math.sin(a * 127.1 + b * 311.7) * 43758.5453);
 
 // Body kinds (shader branch) and calibration.
-export const BODY_KIND = Object.freeze({ dualies: -1, shot: 0, pellet: 1, arrow: 2 });
+export const BODY_KIND = Object.freeze({ shot: 0, pellet: 1, arrow: 2 });
 export const S3_SHAPE = Object.freeze({
   // Head radius = existing drawn ink radius x width. The rod body starts at
   // 0.86 of the head and narrows to ~0.6 at the tail (blunt bulb and taper in
   // the 60 fps Splattershot side frames).
-  // Visual fit only. A short, tapered pulse separates alternating shots.
-  dualies: Object.freeze({ width: 1.08, tailFrames: 1.35, raggedFrames: 2 }),
   // tailFrames: read off 60 fps footage (calibration). The sparse Shooter
   // tables carry no MaxLengthFrame; the Splatling family's sourced one is 3.
   shot: Object.freeze({ width: 1.0, tailFrames: 3 }),
+  // Dualies and Splatling rounds are the same rod in 60 fps match footage
+  // (Douser Dualies FF; Heavy Splatling Deco): full width from the first frame,
+  // attached for about three frames, then thinning. On screen both are 14-17 px
+  // wide while attached, so neither gets a width of its own.
+  dualies: Object.freeze({ width: 1.0, tailFrames: 3 }),
+  spinner: Object.freeze({ width: 1.0, tailFrames: 3 }),
   // Pellet head radius from the player collider; streak covers 1.5 frames of
   // travel (calibration: Splat Brella side frames 1.5-1.9 s).
   pellet: Object.freeze({ radiusOfCollider: 0.3, frames: 2, minLengthRadii: 4 }),
@@ -80,6 +84,7 @@ export function s3ShapeKind(p) {
   switch (r.family) {
     case 'shooter': return 'shot';
     case 'dualies': return 'dualies';
+    case 'splatling': return 'spinner';
     case 'brella': return key === 'pellet' ? 'pellet' : null;
     case 'stringer': return key === 'arrow' ? 'arrow' : null;
     case 'splatana': return key === 'saber-horizontal' ? 'slash-h' : key === 'saber-vertical' ? 'slash-v' : null;
@@ -480,6 +485,8 @@ function drawRadius(p) { return p.vis || p.size || 0.1; }
 // Shooter drawn width is not published; the player collider is a hitbox.
 // Native rounds keep their drawn radius, catalog Shooters share 0.1.
 function shotRadius(p) { return p.catalog ? 0.1 : p.vis || 0.1; }
+// Rounds drawn as a rod back to where they were `tailFrames` frames ago.
+const isRod = kind => kind === 'shot' || kind === 'dualies' || kind === 'spinner';
 
 // The Shooter tail end follows the round's own path, so a few recent drawn
 // positions are kept per pooled round (render only, no allocation after the
@@ -523,13 +530,13 @@ export function shotTailPoint(p, frames, out) {
   return out;
 }
 
-// World tail end of the last 'shot' bodyParams() call, for the caller to aim at.
+// World tail end of the last rod bodyParams() call, for the caller to aim at.
 const SHOT_TAIL_END = { x: 0, y: 0, z: 0 };
 
 export function bodyParams(p, kind, sp, out = {}) {
   out.attached = false;
-  if (kind === 'shot') {
-    const cfg = S3_SHAPE.shot, R = shotRadius(p) * cfg.width, tail = SHOT_TAIL_END;
+  if (isRod(kind)) {
+    const cfg = S3_SHAPE[kind], R = shotRadius(p) * cfg.width, tail = SHOT_TAIL_END;
     shotTailPoint(p, cfg.tailFrames, tail);
     const length = Math.hypot(p.pos.x - tail.x, p.pos.y - tail.y, p.pos.z - tail.z);
     out.attached = p.age * 60 <= cfg.tailFrames + 1e-6;
@@ -537,16 +544,6 @@ export function bodyParams(p, kind, sp, out = {}) {
   }
   const travel = p.start ? p.start.distanceTo(p.pos) : Infinity;
   const grow = clamp(p.age * 20, 0.15, 1);
-  if (kind === 'dualies') {
-    const cfg = S3_SHAPE.dualies;
-    const R = shotRadius(p) * cfg.width * grow * (grow === 1 ? 1 : 1 + 0.3 * Math.sin(grow * Math.PI));
-    const reach = sp * cfg.tailFrames / 60;
-    const length = Math.max(0, Math.min(travel, reach) - R);
-    out.attached = travel <= reach + 1e-6;
-    const frames = p.age * 60;
-    const rag = clamp(1 - (frames - 1) / cfg.raggedFrames, 0, 1);
-    out.R=R;out.L=length/Math.max(R,1e-4);out.kind=BODY_KIND[kind];out.rag=rag;return out;
-  }
   const c = p.catalog?.descriptor?.c;
   const collider = finite(c?.InitRadiusForPlayer, finite(p.size, 0.2));
   const cfg = S3_SHAPE[kind];
@@ -660,10 +657,11 @@ function fireInk(R, p, kind, f, G, system) {
   let at = p.start, t0 = time - p.age, follow = null;
   const cfg = FIRE_INK[kind];
   if (kind === 'dualies') {
-    // One fixed burst at the firing hand. Following _muzzle would move
-    // every left-hand shot across the player's body to the right pistol.
+    // One fixed burst at the firing hand, opening one frame after the round.
+    // Following _muzzle would move every left-hand shot across the player's body to the right pistol.
     const o = poseBirthOffset(p, 0);
     if (o) at = R.v.set(p.start.x + o.x, p.start.y + o.y, p.start.z + o.z);
+    t0 += cfg.delay;
   } else if (cfg.pivotY != null && p.owner?.pos) {
     // the swing wave hangs around the player, already mid-sweep at bullet birth
     at = R.v.copy(p.owner.pos); at.y += cfg.pivotY; t0 -= 4 / 60;
@@ -715,8 +713,9 @@ export function drawS3Shapes(system, THREE, G, out = null) {
       const travel = p.start ? p.start.distanceTo(p.pos) : MACHINE_DRILL.length;
       R.sheets.drill(p.pos, f, color, p.seed || 0, (Number.isFinite(G?.time) ? G.time : 0), Math.min(MACHINE_DRILL.length, travel));
     }
-    if (kind === 'shot' || kind === 'dualies' || kind === 'pellet' || kind === 'arrow') {
-      if (kind === 'shot') trackShotTail(p);
+    const rod = isRod(kind);
+    if (rod || kind === 'pellet' || kind === 'arrow') {
+      if (rod) trackShotTail(p);
       if (nb >= MAX_BODY) continue;
       const b = bodyParams(p, kind, sp, R.bodyScratch||=( {} ));
       if (!(b.R > 0)) continue;
@@ -732,8 +731,8 @@ export function drawS3Shapes(system, THREE, G, out = null) {
           b.L = Math.max(0, len / b.R - 1);
         }
       }
-      // A Shooter rod points from its tail end, so it leans along its own path.
-      if (kind === 'shot') {
+      // A rod points from its tail end, so it leans along its own path.
+      if (rod && !offset) {
         v.copy(p.pos).sub(SHOT_TAIL_END);
         const len = v.length();
         if (len > 1e-4) f.copy(v).multiplyScalar(1 / len);

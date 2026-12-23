@@ -1,4 +1,4 @@
-// Small independent 3D muzzle beads for Splatling and Dualies. Shooters have
+// Small independent 3D muzzle beads for Splatlings. Shooters and Dualies have
 // none: beads left behind while strafing do not appear in S3 footage.
 // Existing muzzle flashes and the Splatling's compact projectile body stay intact.
 // Fixed reusable CPU records + existing glossy blob mesh; no physics, paint,
@@ -22,7 +22,7 @@ export class ShooterMuzzleDroplets{
  clear(){for(const b of this.pool)b.owner=null;this.next=this.count=this.drawn=this.emitted=0;this._mayHaveLive=false;}
  observe(p,time,system,camera){
   const family=muzzleDropletFamily(p);
-  if(!family||family==='shooter'||p.delay>0||p._iwShooterMuzzleSeen||!p.owner?.color||!(p.age>=0&&p.age<4/60)||!p.start)return;
+  if(family!=='splatling'||p.delay>0||p._iwShooterMuzzleSeen||!p.owner?.color||!(p.age>=0&&p.age<4/60)||!p.start)return;
   p._iwShooterMuzzleSeen=true;
   if(camera&&camera.distanceToSquared(p.start)>900)return;
   const b=this.pool[this.next];this.next=(this.next+1)%this.pool.length;
