@@ -368,6 +368,9 @@ export async function checkHudAuthority({ page, evidence, sourceSha = null, cont
   // the page's own timers: a busy main thread delays both, never only the removal.
   await page.evaluate(()=>new Promise(done=>setTimeout(done,800)));
   if(await page.locator('.iw-jd').count())throw Error('Judd overlay survived completed cleanup');
+  // The HUD is transparent under the overlay and fades back afterwards. It must
+  // return, and the next probes must not sample the first frame of that fade.
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.iw-hud')).opacity==='1',null,{timeout:5000});
   // Isolated display probe: uses native HUD callout + production WIPEOUT
   // presentation, never changes the live actors, scores or Match state.
   result.teamWipeoutFlow=await page.evaluate(async()=>{

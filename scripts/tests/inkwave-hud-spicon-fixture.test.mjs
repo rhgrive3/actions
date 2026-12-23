@@ -14,9 +14,10 @@ const previous=source.replace(privateIcon,'');
 // and the native Tenta launch used by the separate desktop gauge checker.
 // Re-pinned 2026-12-23: only the winner podium probe changed; it now waits for
 // the shader hold (showcase-shader-warm.mjs) before stepping the podium clock.
-// The Judd cleanup wait (800 ms) also moved from the runner's clock to the page's.
+// The Judd cleanup wait (800 ms) also moved from the runner's clock to the page's,
+// and the HUD must have faded back in before the following probes.
 // The counterfactual is unchanged: the same file minus the private spIcon.
-assert.equal(crypto.createHash('sha256').update(previous).digest('hex'),'dcc374aa4bc86121e2686e372bd9173609e056b3356bc94e79261bcb78af14ac','complete failed 39c collector is the negative counterfactual');
+assert.equal(crypto.createHash('sha256').update(previous).digest('hex'),'b15f7bb398ce57fbfb6933f5aa43d66519e86bfbb34d13ee7a9c524e01a76b1a','complete failed 39c collector is the negative counterfactual');
 function collectorInitialization(code){
  const sites=[];
  function visit(node){
