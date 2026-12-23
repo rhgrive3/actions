@@ -785,7 +785,7 @@ test('late failed rematch cannot overwrite newer successful retry',async()=>{con
 test('direct core start still rejects instead of consuming caller error',async()=>{const h=resultRig('world');const pending=h.game.startMatch(h.game.lastMatchOpts);const caught=assert.rejects(pending,/core failure/);await h.reached.world.promise;h.gates.world.reject(Error('core failure'));await caught;assert.equal(h.game.menus.current,null);});
 test('real rematch API preserves exact last options and returned promise',()=>{const line=PRODUCTION.match(/^      rematch: \(\) => self\.[^\n]+/m)?.[0];for(const opts of [{mapId:'a',duration:90,mode:'turf'},{mapId:'b',mode:'boss'},undefined]){const marker=Promise.resolve('normal'),calls=[],self={lastMatchOpts:opts,startMatch(o){calls.push(o);return marker;},_startMenuMatch(o){calls.push(o);return marker;}};const api=vm.runInNewContext(`({${line}})`,{self});assert.equal(api.rematch(),marker);assert.equal(calls.length,1);if(opts)assert.equal(calls[0],opts);else assert.equal(Object.keys(calls[0]).length,0);}});
 
-test('試合 Worker は既定で使わず、URL で指定した原典ステージのオフラインナワバリだけで動かす', async () => {
+test('試合 Worker の既定値は 公開版の原典ステージのオフラインナワバリに限定し、URL 指定を優先する', async () => {
   const run = async ({ query = '', mode = 'turf', native = true, online, range, unavailable, reject } = {}) => {
     const load = "import('../patches/splatoon3/runtime/match-owner.mjs')";
     assert.equal(PRODUCTION.split(load).length, 2);
@@ -819,7 +819,7 @@ test('試合 Worker は既定で使わず、URL で指定した原典ステー�
   };
   const main = { imports: 0, prepared: null, state: undefined };
   const worker = { imports: 1, prepared: '1', state: undefined };
-  assert.deepEqual(await run(), main);
+  assert.deepEqual(await run(), worker);
   assert.deepEqual(await run({query:'matchWorker=1'}), worker);
   for (const value of ['0', '', 'false', 'bad']) assert.deepEqual(await run({query:'matchWorker='+value}), main);
   assert.deepEqual(await run({query:'matchWorker=verify'}), {...worker, prepared:'verify'});
@@ -827,6 +827,6 @@ test('試合 Worker は既定で使わず、URL で指定した原典ステー�
     assert.deepEqual(await run(options), main, JSON.stringify(options));
     assert.deepEqual(await run({...options, query:'matchWorker=1'}), main, JSON.stringify(options));
   }
-  assert.deepEqual(await run({unavailable:true, query:'matchWorker=1'}), {...main, state:'fallback'});
-  assert.deepEqual(await run({reject:true, query:'matchWorker=1'}), {...main, imports:1, state:'fallback'});
+  assert.deepEqual(await run({unavailable:true}), {...main, state:'fallback'});
+  assert.deepEqual(await run({reject:true}), {...main, imports:1, state:'fallback'});
 });

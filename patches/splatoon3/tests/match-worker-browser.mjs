@@ -10,8 +10,8 @@ import { resolveGpuEvidenceAsset } from '../../../scripts/lib/inkwave-gpu-eviden
 const root = fs.realpathSync(process.argv[2]),
   scenario = process.argv[3] || 'default';
 assert(['default', '0', '1', 'verify', 'blocked'].includes(scenario));
-// The worker is opt-in: no URL flag means the main thread owns the match.
-const mode = scenario === 'default' ? '0' : scenario === 'blocked' ? '1' : scenario;
+const implicit = scenario === 'default' || scenario === 'blocked';
+const mode = implicit ? '1' : scenario;
 const mime = {
   '.js': 'text/javascript',
   '.mjs': 'text/javascript',
@@ -68,7 +68,7 @@ try {
       },
     });
   });
-  const query = scenario === 'default' ? '' : '?matchWorker=' + mode;
+  const query = implicit ? '' : '?matchWorker=' + mode;
   await page.goto('http://127.0.0.1:' + server.address().port + '/' + query, {
     waitUntil: 'domcontentloaded',
   });
@@ -128,7 +128,8 @@ try {
     const frames = async (n, hz) => {
       for (let frame = 0; frame < n; frame++) {
         g._frame(1 / hz);
-        if (frame % 10 === 9) await wait();
+        // Stay below the owner's 12 outstanding steps: this test counts every one.
+        if (frame % 3 === 2) await wait();
       }
       await wait();
     };

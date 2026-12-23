@@ -19,6 +19,11 @@ import { NativeLevel } from '../../native-stages/runtime/engine.mjs';
 import { nativeStageBuild } from '../../native-stages/runtime/build-config.mjs';
 
 const setups = new WeakMap();
+const TICK = 1 / 60;
+// Fixed steps sent but not yet answered. A device that cannot keep up plays
+// in slow motion past this point; without a limit every input waits behind an
+// ever longer queue. 12 steps are 0.2 s of game time.
+export const MAX_OUTSTANDING_TICKS = 12;
 export function setup(m) {
   const values = [],
     random = Math.random;
@@ -88,6 +93,8 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     sent: 0,
     received: 0,
     ticks: 0,
+    sentTicks: 0,
+    droppedSeconds: 0,
     verified: 0,
     maxPending: 0,
     maxAckMs: 0,
@@ -168,7 +175,16 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           const committed =
             clock._committedDebtCommand?.match === m && clock._committedDebtCommand.actor === m.local;
           if (!verify && !sample) {
-            game._s3Ticked = clock.advance(options.elapsed ?? dt, () => {}, options.budget, options.canAdvance);
+            const room = MAX_OUTSTANDING_TICKS - (stats.sentTicks - stats.ticks);
+            game._s3Ticked = clock.advance(options.elapsed ?? dt, () => {}, Math.min(options.budget ?? 240, Math.max(0, room)), options.canAdvance);
+            if (game._s3Ticked >= room) {
+              // Drop whole steps only. The remainder still paces the next one.
+              const dropped = Math.floor(clock.accumulator / TICK + 1e-10) * TICK;
+              if (dropped) {
+                clock.accumulator = Math.max(0, clock.accumulator - dropped);
+                stats.droppedSeconds += dropped;
+              }
+            }
             if (!game._s3Ticked) return rememberAim(host, dt);
           }
           // The first tick following a debt sample already owns its input.
@@ -239,6 +255,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             lastMapPacket = packet.id;
           }
           const id = ++stats.sent;
+          stats.sentTicks += packet.count;
           pending.set(id, { sent: performance.now(), proof: verify ? proof(G) : null });
           stats.maxPending = Math.max(stats.maxPending, pending.size);
           if (verify) {

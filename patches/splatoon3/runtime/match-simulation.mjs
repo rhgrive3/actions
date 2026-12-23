@@ -251,7 +251,7 @@ async function init(d) {
   self.postMessage({ type: 'ready', turfPack: NativeLevel.usedTurfPack(level) });
 }
 
-function step(d) {
+function step(d, hidden = false) {
   const { game, match: m, input } = G;
   if (d.id === 1) {
     G.time = d.time;
@@ -259,7 +259,8 @@ function step(d) {
   }
   if (d.baseTick != null && game.s3Clock.ticks !== d.baseTick) throw Error('Worker clock out of sync');
   if (!d.committed) game.s3Clock._committedDebtCommand = null;
-  game._iwDebtUndrawnSlice = d.undrawn;
+  // Catching up: a later packet of this batch is the one that gets drawn.
+  game._iwDebtUndrawnSlice = d.undrawn || hidden;
   m.paused = d.paused;
   d.rendered?.forEach((rendered, i) => {
     m.actors[i].character._rendered = rendered;
@@ -310,10 +311,11 @@ function buffer(Type, old, size) {
 }
 function frame(frames, buffers = []) {
   let count = 0;
-  for (const entry of frames) {
-    step(entry);
+  const lastTick = frames.findLastIndex((entry) => entry.count > 0);
+  frames.forEach((entry, i) => {
+    step(entry, i < lastTick);
     count += entry.count;
-  }
+  });
   const { match: m, paint } = G;
   const d = frames.at(-1);
   const result = { type: 'frame', first: frames[0].id, id: d.id, count };

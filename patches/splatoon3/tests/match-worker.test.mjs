@@ -20,6 +20,15 @@ import {
 } from '../runtime/match-bridge.mjs';
 import { FixedClock } from '../runtime/clock.mjs';
 
+const { deferHiddenPoses } = await import(
+  'data:text/javascript,' +
+    encodeURIComponent(
+      readFileSync(new URL('../runtime/match-view.mjs', import.meta.url), 'utf8').match(
+        /export function deferHiddenPoses[\s\S]*?\n}\n/
+      )[0]
+    )
+);
+
 test('専用 Worker でも同じ版の Three とアドオンを読み込める', () => {
   const file = 'patches/splatoon3/runtime/match-view.mjs';
   const code = `import * as T from 'three';export { A } from "three/addons/a.js";const s="three";`;
@@ -215,6 +224,7 @@ function hostFixture(controller, options, turfTest) {
   const code = readFileSync(new URL('../runtime/match-owner.mjs', import.meta.url), 'utf8')
     .replace(/^import [^;]+;/gm, '')
     .replaceAll('export function', 'function')
+    .replaceAll('export const', 'const')
     .replace('import.meta.url', JSON.stringify('https://example.org/patches/splatoon3/runtime/match-owner.mjs'));
   const prepare = vm.runInNewContext(code + '\nprepare', {
     Worker: Thread,
@@ -731,4 +741,43 @@ test('固定段のない表示間隔を次の入力より前に一度ずつ渡�
   h.step(1 / 60);
   assert.equal(h.worker.messages[1].frames[0].beforeAim, undefined);
   h.dispose();
+});
+
+const reply = (id, count, events = [], extra = {}) => ({
+  type: 'frame', id, first: id, count, events, state: 'playing',
+  cells: new Uint32Array(0), atlas: new Float64Array(0), ...extra,
+});
+
+test('更新が止まっても未処理は12段までで、入力の遅れを溜めず、応答後は新しい入力から再開する', async () => {
+  const h = hostFixture();
+  h.worker.receive({ type: 'ready' });
+  await h.ready;
+  for (let i = 0; i < 600; i++) h.step(1 / 60);
+  const stats = h.game.matchWorkerStats;
+  assert.equal(stats.sentTicks, 12);
+  assert.equal(h.clock.ticks, 12);
+  assert(h.clock.accumulator < 1 / 60 + 1e-9);
+  assert(Math.abs(stats.droppedSeconds - 588 / 60) < 0.02);
+  // A press made while the queue is full waits for the next accepted step.
+  const ends = h.counts()[0];
+  h.game.input.pressed.add('KeyF');
+  h.step(1 / 60);
+  assert.equal(h.counts()[0], ends);
+  assert(h.game.input.pressed.has('KeyF'));
+  h.worker.receive(reply(1, 1));
+  h.step(1 / 60);
+  assert.equal(stats.sentTicks, 13);
+  assert(!h.game.input.pressed.has('KeyF'));
+  h.dispose();
+});
+
+test('まとめて届いた段では、各キャラの最後の姿勢だけを表示用に計算する', () => {
+  const pose = (index) => ['pose', { index, advancing: false, finalTick: true }];
+  const events = [pose(0), ['trigger', { index: 0 }], pose(1), pose(0), pose(0)];
+  deferHiddenPoses(events);
+  assert.deepEqual(
+    events.filter((e) => e[0] === 'pose').map((e) => e[1].finalTick),
+    [false, true, false, true]
+  );
+  assert.deepEqual(events[1], ['trigger', { index: 0 }]);
 });

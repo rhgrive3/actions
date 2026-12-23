@@ -129,7 +129,23 @@ function bombs(G, d) {
   for (const b of old.values()) system._releaseBomb(b);
 }
 
+// A reply can cover several steps but only its end is drawn. Mark every earlier
+// pose as a non-final step: Character then carries its time to the last one
+// (intermediate-tick-budget.mjs) instead of posing a body nobody sees.
+export function deferHiddenPoses(events) {
+  const drawn = new Set();
+  for (let i = events.length - 1; i >= 0; i--) {
+    const [kind, row] = events[i];
+    if (kind !== 'pose') continue;
+    if (drawn.has(row.index)) {
+      row.advancing = true;
+      row.finalTick = false;
+    } else drawn.add(row.index);
+  }
+}
+
 export function present(G, m, d, syncMap) {
+  deferHiddenPoses(d.events);
   G.time = d.time;
   m.time = d.remaining;
   m.state = d.state;
