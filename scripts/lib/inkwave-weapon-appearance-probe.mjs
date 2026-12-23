@@ -1,6 +1,7 @@
 // Runs inside the existing real-browser loadout gate, against its verified PR build.
 // Pointer/keyboard are trusted Playwright input. Pad accept exercises the native
 // menu API; this does not claim physical-controller or retail-render parity.
+import { turnToKitCard } from './inkwave-canonical-kit-input.mjs';
 export async function checkWeaponAppearancePicker({ page, evidence }) {
   const initial = await page.evaluate(async () => {
     const AP = await import(new URL('patches/splatoon3/runtime/weapon-appearance.mjs',document.baseURI).href);
@@ -24,7 +25,13 @@ export async function checkWeaponAppearancePicker({ page, evidence }) {
     return AP.weaponAppearancePreference(id)===value;
   },{id:initial.id,value});
   const assert = (ok,label) => { if(!ok) throw Error('Appearance picker: '+label); };
+  // The weapon board keeps the appearance action inside its Stats panel.
+  const openStats = async () => {
+    const stats=page.locator('.iw-loadout:not(.is-leaving) [data-id="weapon-stats"]');
+    if(await stats.count()&&await stats.getAttribute('aria-pressed')!=='true')await stats.click();
+  };
   try {
+    await turnToKitCard(page,initial.id);
     const card=page.locator('.iw-loadout:not(.is-leaving) [data-id="w-'+initial.id+'"]');
     // The live Menus owner rejects input while the newly mounted panel is
     // still fading in. Visible DOM does not imply that the menu admits clicks.
@@ -44,6 +51,7 @@ export async function checkWeaponAppearancePicker({ page, evidence }) {
     // successful pointer dispatch means the menu accepted the event.
     await page.waitForFunction(id => globalThis.s3ProbeG.game.menus.api.getLoadout().weapon===id,
       initial.id, {timeout:15000});
+    await openStats();
     const button=page.locator(selector);await button.waitFor({state:'visible'});
     const before=await read();
     assert(before.kit===initial.id&&before.selected===initial.defaultId,
@@ -57,12 +65,12 @@ export async function checkWeaponAppearancePicker({ page, evidence }) {
       const hit=rect && document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
       return {control:rect && {x:rect.x,y:rect.y,width:rect.width,height:rect.height},
         viewport:[innerWidth,innerHeight],gridClientHeight:grid?.clientHeight,
-        gridScrollHeight:grid?.scrollHeight,hitId:hit?.closest?.('[data-id]')?.dataset.id,
+        gridScrollHeight:grid?.scrollHeight,paged:!!root?.querySelector('.iw-wboard__flip'),hitId:hit?.closest?.('[data-id]')?.dataset.id,
         actualHit:b&&(hit===b||b.contains(hit)),nativeButton:!!m._binds.get(b)?.accept};
     });
     assert(layout.control?.width>0&&layout.control.y>=0&&
       layout.control.y+layout.control.height<=layout.viewport[1]&&
-      layout.actualHit&&layout.nativeButton&&layout.gridScrollHeight>layout.gridClientHeight,
+      layout.actualHit&&layout.nativeButton&&(layout.paged||layout.gridScrollHeight>layout.gridClientHeight),
       'scroll-bounded accessible appearance action '+JSON.stringify(layout));
     // Pointer focus is an event-time property: subsequent hover/navigation can
     // legitimately move the focus before the async storage read completes.
@@ -116,7 +124,7 @@ export async function checkWeaponAppearancePicker({ page, evidence }) {
     await waitPreference(initial.options[3]?.id??null);const pad=await read();
     for(const state of [pointer,keyboard,pad])for(const key of ['kit','sub','special','cost'])assert(state[key]===before[key],key+' unchanged by appearance selection');
     await page.evaluate(()=>globalThis.s3ProbeG.game.menus.show('loadout',{force:true,wipe:false,light:false}));
-    await page.locator(selector).waitFor({state:'visible'});const reopened=await read();
+    await openStats();await page.locator(selector).waitFor({state:'visible'});const reopened=await read();
     assert(reopened.selected===pad.selected&&reopened.preference===pad.preference,'preference survives reopening');
     if(evidence)await page.screenshot({path:evidence+'/weapon-appearance-picker.png',animations:'disabled',timeout:90000});
     return {before,pointer,keyboard,pad,reopened,physicalController:false};
