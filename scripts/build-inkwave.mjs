@@ -125,7 +125,7 @@ async function finishTransforms() {
 
 // Build as a transaction: only a fully patched, validated tree replaces OUT.
 const nativeSourceIdentity=nativeStageIdentity();
-const nativePrepared = prepareNativeStageBuild(process.env.INKWAVE_NATIVE_STAGE_ASSETS,nativeSourceIdentity);
+const nativePrepared = prepareNativeStageBuild(process.env.INKWAVE_NATIVE_STAGE_ASSETS,nativeSourceIdentity,undefined,SRC);
 const BUILD = OUT + '.building';
 fs.rmSync(BUILD, { recursive: true, force: true });
 let rawJs = 0, minJs = 0, gzRaw = 0, gzMin = 0, rawCss = 0, minCss = 0;
@@ -740,6 +740,7 @@ identity.build.volumePackaging=volumePackaging;
 identity.files['build-script/lib/inkwave-native-stages.mjs'] = sha256(fs.readFileSync(new URL('lib/inkwave-native-stages.mjs', import.meta.url)));
 // Decides which prebuilt payloads are admitted and copied.
 identity.files['build-script/lib/inkwave-native-prebuilt.mjs'] = sha256(fs.readFileSync(new URL('lib/inkwave-native-prebuilt.mjs', import.meta.url)));
+identity.files['build-script/lib/inkwave-turf-precompute.mjs'] = sha256(fs.readFileSync(new URL('lib/inkwave-turf-precompute.mjs', import.meta.url)));
 if (accountBundle) identity.build.account = accountBundle;
 assertNetworkArtifactSourceBinding(identity);
 identity.inputHash = sha256(JSON.stringify(identity.files));

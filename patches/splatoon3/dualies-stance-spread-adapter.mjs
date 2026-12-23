@@ -19,8 +19,10 @@ export function adaptDualiesStanceSpread(rel, code, replaceOnce) {
   if (rel === 'src/game/motion/source-controller.js') {
     // The generic WaitShoot_Nrml legs otherwise replace the held crouch
     // as soon as the short dodge animation timer expires.
-    return replaceOnce(code, 'if(this.time<this.dodgeUntil||this.time<this.specialUntil)',
-      'if(c.s3DualiesPlanted||this.time<this.dodgeUntil||this.time<this.specialUntil)',
+    // On the way out it blends from the drawn low stance: without rearming its
+    // activation pose, walking off stood the body up .3 units in one frame.
+    return replaceOnce(code, 'if(this.time<this.dodgeUntil||this.time<this.specialUntil){',
+      'if(c.s3DualiesPlanted){this.activationTime=0;this.activationPose=null;}\n  if(c.s3DualiesPlanted||this.time<this.dodgeUntil||this.time<this.specialUntil){',
       'retain dualies planted legs throughout turret fire');
   }
   if (rel === 'src/game/weapons.js') {

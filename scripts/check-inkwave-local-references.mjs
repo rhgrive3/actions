@@ -139,7 +139,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "target": "patches/splatoon3/runtime/weapon-appearance.mjs",
     "inputKey": "patch/runtime/weapon-appearance.mjs",
     "sourceInputKey": "upstream/src/game/showcase.js",
-    "sourceSha256": "bbb56bdc55587f799c1a2effe331cc96e546ecddc667b9919a66d0f1d4d1d435",
+    "sourceSha256": "6b14a68d47f2bce2f538b45b5ca1ad2e3bdb6c8496f4bf2c8362ef640739417b",
     "targetSha256": "4fef8568c3735a8e26d375a0d0c184cfdd22fcbf42937704c5dc4a2417b18bfc"
   }
 ]);

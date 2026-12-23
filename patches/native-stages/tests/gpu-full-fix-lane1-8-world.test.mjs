@@ -74,13 +74,18 @@ if (!vm.SourceTextModule) {
       },
     });
     const make = values => new vm.SyntheticModule(Object.keys(values), function () { for (const [k, v] of Object.entries(values)) this.setExport(k, v); }, {context});
-    const format = new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/prebuilt-format.mjs', import.meta.url), 'utf8'), {context});
-    await format.link(() => { throw Error('unexpected'); });
-    await format.evaluate();
-    const prebuiltLoad = new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/prebuilt-load.mjs', import.meta.url), 'utf8'), {context});
-    await prebuiltLoad.link(spec => spec === './prebuilt-format.mjs'
-      ? format
-      : make({nativeStageBuild: {prebuilt: {baseURL: '../../native-prebuilt/', textures: {stage: {file: entry.file, bytes: entry.bytes, sha256: entry.sha256}}}}}));
+    const runtimeModule = name => new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/' + name, import.meta.url), 'utf8'), {context, identifier: name});
+    const prebuiltLoad = runtimeModule('prebuilt-load.mjs');
+    await prebuiltLoad.link((spec, importer) => {
+      if (importer === prebuiltLoad) {
+        if (spec === './prebuilt-format.mjs') return runtimeModule('prebuilt-format.mjs');
+        if (spec === './turf-precompute.mjs') return runtimeModule('turf-precompute.mjs');
+        if (spec === './build-config.mjs') {
+          return make({nativeStageBuild: {prebuilt: {baseURL: '../../native-prebuilt/', textures: {stage: {file: entry.file, bytes: entry.bytes, sha256: entry.sha256}}}}});
+        }
+      }
+      throw new Error(`Unexpected import ${spec} from ${importer.identifier}`);
+    });
     await prebuiltLoad.evaluate();
 
     const data = {manifest: {sourceSha256: 'src-sha', materials: {}}};

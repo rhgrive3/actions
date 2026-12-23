@@ -9,6 +9,7 @@ import {
   h, clamp, lerp, easeInOutCubic, easeOutBack, easeOutCubic, rng, splatShape, splatSVG, shade, fmtInt, safeCall,
 } from './ui-util.js';
 import { SQUID, SQUID_PATH, GLYPHS, WEAPON_ICONS, SPLAT_ICON, SPECIAL_ICONS, mouseGlyph, padGlyph, keycap } from './ui-icons.js';
+import { wardrobeCut } from '../game/wardrobe-cuts.js';
 
 const K = '#15121c';
 const TAU = Math.PI * 2;
@@ -1080,22 +1081,75 @@ export function irisSwatch(pair) {
 }
 /** Outfit icon (fallback when no 3D portrait): tee + shorts + sneakers in the outfit's colours; team trims use --a. */
 export function outfitIcon(o = {}) {
-  const shirt = o.shirt || '#f4f2ec', shorts = o.shorts || '#27304a', shoe = o.shoe || '#272b34', sole = o.sole || '#f4f2ec', sock = o.sock || '#f7f7f4';
-  const p = o.pattern | 0;
-  const ol = `stroke="${K}" stroke-width="2.6" stroke-linejoin="round"`;
-  const tee = 'M22 6 L13 9.5 L6 19 L12.5 23.5 L16 20 L16 38 L40 38 L40 20 L43.5 23.5 L50 19 L43 9.5 L34 6 Q31.5 11 28 11 Q24.5 11 22 6 Z';
+  const shirt = o.shirt || '#f4f2ec', shorts = o.shorts || '#27304a', shoe = o.shoe || '#272b34', sole = o.sole || '#f4f2ec', sock = o.sock || '#f7f7f4', strap = o.strap || '#30343d';
+  const p = o.pattern | 0, cut = wardrobeCut(p);
+  const ol = `stroke="${K}" stroke-width="2.6" stroke-linejoin="round"`, thin = `stroke="${K}" stroke-width="1.8" stroke-linejoin="round"`;
+  // ---- the cut (wardrobe-cuts.js): hem length and width, sleeve length, collar, closure
+  const wide = 24 + (cut.hem?.wide || 0) * 26, hem = 36.5 + (cut.hem?.drop || 0) * 85, x0 = 28 - wide / 2, x1 = 28 + wide / 2;
+  const body = `M22 6 L13.5 9.5 L16 20 L${f1(x0)} ${f1(hem)} L${f1(x1)} ${f1(hem)} L40 20 L42.5 9.5 L34 6 Q31.5 11 28 11 Q24.5 11 22 6 Z`;
+  const reach = cut.sleeve ? cut.sleeve.end : 0.24, long = reach > 0.6;
+  const sleeveD = (k, fat) => { const y = 15 + 24 * k, x = 7.5 - 4 * k; return `M14.5 9 Q8.5 11 ${f1(x)} ${f1(y - 2)} L${f1(x + 7.5 + fat)} ${f1(y + 1.5)} L16.5 20 Z`; };
+  const mirror = (d) => `<g transform="translate(56 0) scale(-1 1)">${d}</g>`;
+  const both = (d) => d + mirror(d);
+  const sleeveFill = p === 2 ? 'var(--a)' : shirt;
+  let sleeves = '';
+  if (cut.under) sleeves += both(`<path d="${sleeveD(cut.under.end, -1.5)}" fill="${sock}" ${ol}/>`);
+  sleeves += both(`<path d="${sleeveD(reach, long ? 0 : 1)}" fill="${sleeveFill}" ${ol}/>`);
+  const cuffY = 15 + 24 * reach, cuffX = 7.5 - 4 * reach;
+  if (p === 0 || p === 3 || p === 7 || p === 8 || p === 9) sleeves += both(`<path d="M${f1(cuffX + 1.3)} ${f1(cuffY - 3)} L${f1(cuffX + 6.6)} ${f1(cuffY - 0.4)}" stroke="var(--a)" stroke-width="2.6"/>`);
+  if (p === 4) sleeves += both([0.3, 0.5, 0.7].map((k) => `<path d="M${f1(8.4 - 4 * k)} ${f1(14 + 24 * k)} L${f1(14.6 - 4 * k)} ${f1(16.6 + 24 * k)}" stroke="var(--a)" stroke-width="1.7"/>`).join(''));
+  if (p === 9) sleeves += both(`<path d="M11.6 13 L${f1(cuffX + 2.6)} ${f1(cuffY - 5)}" stroke="#f4f2ec" stroke-width="1.5"/>`);
+  // ---- the print
+  const clip = `iwof${p}`;
   let deco = '';
-  if (p === 0) deco = `<path d="M22 6 Q25 11.5 28 11.5 Q31 11.5 34 6" fill="none" stroke="var(--a)" stroke-width="2.4"/><circle cx="28" cy="21" r="5" class="iw-fa" ${ol} stroke-width="1.8"/>`;
-  else if (p === 1) deco = `<path d="M16 17 L40 17 M16 20.5 L40 20.5" stroke="var(--a)" stroke-width="1.7"/>`;
-  else if (p === 2) deco = `<path d="M13 9.5 L22 6 L20 20 L16 20 Z M43 9.5 L34 6 L36 20 L40 20 Z" fill="${shade(shirt, -0.3)}"/><path d="M16 26 L19 26 L19 38 L16 38 Z M40 26 L37 26 L37 38 L40 38 Z" fill="var(--a)"/>`;
-  else deco = `<path d="M17 16 L28 22 L39 16" fill="none" stroke="var(--a)" stroke-width="2.6" stroke-linejoin="round"/><path d="M16 34.5 L40 34.5" stroke="var(--a)" stroke-width="2"/>`;
-  const stripe = p === 1 || p === 2 ? `<path d="M18.5 40 L18.5 49 M37.5 40 L37.5 49" stroke="var(--a)" stroke-width="2"/>` : '';
+  if (p === 0) deco = `<circle cx="28" cy="22" r="5.2" class="iw-fa" ${thin}/>`;
+  else if (p === 1) deco = `<path d="M12 16.5 H44 M12 20.5 H44" stroke="var(--a)" stroke-width="1.7"/>`;
+  else if (p === 2) deco = `<path d="M13 9 L22 6 L20 20 L12 22 Z M43 9 L34 6 L36 20 L44 22 Z" fill="var(--a)"/><circle cx="28" cy="24" r="4" class="iw-fa"/>`;
+  else if (p === 3) deco = `<path d="M14 21 L28 14 L42 21" fill="none" stroke="var(--a)" stroke-width="2.8"/><circle cx="28" cy="26.5" r="3.6" class="iw-fa"/><path d="M10 33.5 H46" stroke="var(--a)" stroke-width="2"/>`;
+  else if (p === 4) deco = [15, 19, 23, 27, 31].map((y) => `<path d="M12 ${y} H44" stroke="var(--a)" stroke-width="1.7"/>`).join('');
+  else if (p === 5) deco = `<path d="M33 9 Q39 11 37 16 Q38 22 36 26 Q35 20 33 19 Q28 18 29 13 Z" fill="var(--a)"/><g fill="var(--a)"><circle cx="21" cy="30" r="2.6"/><circle cx="25" cy="34" r="1.3"/><circle cx="19" cy="21" r="1.2"/><circle cx="35" cy="33" r="1.7"/></g>`;
+  else if (p === 6) deco = `<g fill="${shade(shirt, -0.4)}"><path d="M13 14 Q19 11 21 17 Q17 22 13 20 Z M31 24 Q38 21 40 27 Q36 32 31 30 Z M18 32 Q23 29 25 35 L17 37 Z"/></g><g fill="${shade(shirt, 0.45)}"><path d="M32 12 Q38 11 38 16 Q34 19 31 16 Z M17 24 Q22 23 22 28 Q19 30 16 28 Z"/></g><path d="M37 17 Q42 18 41 23 Q37 23 37 17 Z" fill="var(--a)"/>`;
+  else if (p === 7) deco = `<path d="M8 27 Q14 24.5 20 27 T32 27 T48 26 V46 H8 Z" fill="var(--a)" opacity=".5"/><path d="M8 32 Q14 29.5 20 32 T32 32 T48 31 V46 H8 Z" fill="var(--a)"/><circle cx="28" cy="18" r="3.8" class="iw-fa"/>`;
+  else if (p === 8) deco = `<path d="M13 9 L22 6 Q24.5 13 28 14 Q31.5 13 34 6 L43 9 V12 H13 Z M12 12 H18 L17.5 46 H10 Z M44 12 H38 L38.5 46 H46 Z" fill="var(--a)"/><path d="M23.2 18.5 V24 H27 M27 18.5 V30 M29.4 18.5 V24 H33.2 M33.2 18.5 V30" fill="none" stroke="${K}" stroke-width="2.4"/>`;
+  else deco = `<path d="M13 9 L22 6 L34 6 L43 9 L42 12.5 H14 Z" fill="var(--a)"/><path d="M13 13 H43" stroke="#f4f2ec" stroke-width="1.2"/>`;
+  // ---- collar, closure, pockets, band
+  let top = '';
+  if (!cut.collar) top = `<path d="M22 6 Q24.5 11.6 28 11.6 Q31.5 11.6 34 6" fill="none" stroke="${p === 2 || p === 6 ? shade(shirt, -0.35) : p === 7 ? shirt : 'var(--a)'}" stroke-width="2.6"/>`;
+  if (cut.front) top += `<path d="M28 11 V${f1(hem)}" stroke="${cut.front === 'zip' ? '#c9ced8' : shade(shirt, -0.45)}" stroke-width="${cut.front === 'zip' ? 1.8 : 1.4}"/>`;
+  if (cut.front === 'buttons') top += [16, 22, 28, 34].map((y) => `<circle cx="28" cy="${y}" r="1.25" fill="#f4f2ec"/>`).join('');
+  if (p === 9) top += `<path d="M28 9 V${f1(hem)}" stroke="#c9ced8" stroke-width="1.6"/>`;
+  if (cut.pockets) top += `<path d="M18 29.5 H25 V35.5 H18 Z M31 29.5 H38 V35.5 H31 Z" fill="${shirt}" ${thin}/><path d="M17.4 28.4 H25.6 V31 H17.4 Z M30.4 28.4 H38.6 V31 H30.4 Z" fill="${shade(shirt, -0.35)}" ${thin}/>`;
+  if (cut.collar === 'camp') top += both(`<path d="M22 5 L28 9.5 L23.5 14.5 L18.5 7.5 Z" fill="${shirt}" ${thin}/>`);
+  if (cut.collar === 'stand') top += `<path d="M22.5 3.5 Q28 6 33.5 3.5 L34.5 8 Q31 10.5 28 10.5 Q25 10.5 21.5 8 Z" fill="var(--a)" ${thin}/>`;
+  if (cut.collar === 'hood') top += `<path d="M17.5 8.5 Q18 2 28 2 Q38 2 38.5 8.5 Q34 12.5 28 12.5 Q22 12.5 17.5 8.5 Z" fill="${shirt}" ${thin}/><path d="M22 7 Q28 3.6 34 7 Q31.5 10 28 10 Q24.5 10 22 7 Z" fill="${shade(shirt, -0.5)}"/><path d="M25.6 11.5 V18 M30.4 11.5 V18" stroke="#f4f2ec" stroke-width="1.3"/>`;
+  if (cut.hem?.band) top += `<path d="M${f1(x0 + 0.6)} ${f1(hem - 2.6)} H${f1(x1 - 0.6)} V${f1(hem + 0.6)} H${f1(x0 + 0.6)} Z" fill="var(--a)" ${thin}/>`;
+  // ---- legs: base layer, shorts, socks, shoes
+  const len = { short: 50, bike: 49, long: 54, cargo: 52.5 }[cut.legs] || 50, fat = { short: 1.4, bike: 0, long: 2, cargo: 2 }[cut.legs] ?? 1.4;
+  const y0 = Math.min(38, hem);
+  const pants = `M${f1(16.8 - fat * 0.2)} ${f1(y0)} L${f1(39.2 + fat * 0.2)} ${f1(y0)} L${f1(39.6 + fat)} ${len} L${f1(30.6 - fat * 0.3)} ${len} L28 44.5 L${f1(25.4 + fat * 0.3)} ${len} L${f1(16.4 - fat)} ${len} Z`;
+  const team = cut.legs === 'short' ? both(`<path d="M${f1(16.6 - fat)} ${len - 1.4} L${f1(25.2 + fat * 0.3)} ${len - 1.4}" stroke="var(--a)" stroke-width="2.4"/>`)
+    : p === 2 || p === 8 ? both(`<path d="M18.6 41 L${f1(18 - fat)} ${len - 1}" stroke="var(--a)" stroke-width="2"/>`)
+      : p === 9 ? both(`<path d="M18.8 41 L18 ${len - 1}" stroke="#f4f2ec" stroke-width="1.6"/>`) : '';
+  const tights = cut.tights ? both(`<path d="M17.6 47 H25 V${f1(51 + 5 * cut.tights)} H17.8 Z" fill="${strap}" ${thin}/>`) : '';
+  const socks = both(`<path d="M18.4 ${cut.sock ? 51.5 : 53} H24 V58 H18.4 Z" fill="${sock}" ${thin}/>`);
+  const tall = cut.shoe === 'hi' ? 3 : cut.shoe === 'boot' ? 4.5 : 0;
+  const shoes = both(`<path d="M11 60 Q10.8 56.4 15 56 L17.6 ${f1(55.4 - tall)} H24.6 L25.4 60 Z" fill="${shoe}" ${thin}/>${tall ? `<path d="M17.8 ${f1(56.2 - tall)} H24.6" stroke="var(--a)" stroke-width="1.6"/>` : `<path d="M16 58 L23 56.6" stroke="var(--a)" stroke-width="1.6"/>`}<path d="M10.4 60.6 H25.6" stroke="${K}" stroke-width="5" stroke-linecap="round"/><path d="M10.6 60.6 H25.4" stroke="${cut.shoe === 'boot' ? '#7b7d84' : sole}" stroke-width="2.7" stroke-linecap="round"/>`);
   return `<svg viewBox="0 0 56 64" aria-hidden="true">
-    <path d="${tee}" fill="${shirt}" ${ol}/>${deco}<path d="${tee}" fill="none" ${ol}/>
-    <path d="M16.5 38 L39.5 38 L41 50.5 L30.5 50.5 L28 44 L25.5 50.5 L15 50.5 Z" fill="${shorts}" ${ol}/>${stripe}
-    <rect x="18" y="51" width="6" height="4" fill="${sock}" ${ol} stroke-width="2"/><rect x="32" y="51" width="6" height="4" fill="${sock}" ${ol} stroke-width="2"/>
-    <path d="M12 55 Q12 52 16 52 L24.5 52 L25 59 L12 59 Z" fill="${shoe}" ${ol}/><path d="M31 52 L40 52 Q44 52 44 55 L44 59 L31 59 Z" fill="${shoe}" ${ol}/>
-    <path d="M11.5 59 L25.5 59 M30.5 59 L44.5 59" stroke="${sole}" stroke-width="3" stroke-linecap="round"/></svg>`;
+    ${tights}${socks}${shoes}<path d="${pants}" fill="${shorts}" ${ol}/>${team}
+    ${sleeves}<clipPath id="${clip}"><path d="${body}"/></clipPath><path d="${body}" fill="${shirt}" ${ol}/><g clip-path="url(#${clip})">${deco}</g><path d="${body}" fill="none" ${ol}/>${top}</svg>`;
+}
+/** Side view of an outfit's shoe, one drawing per construction (character-outfit.js SHOES). */
+export function shoeIcon(o = {}) {
+  const kind = wardrobeCut(o.pattern | 0).shoe, shoe = o.shoe || '#272b34', sole = o.sole || '#f4f2ec', strap = o.strap || '#30343d', dark = shade(shoe, -0.35);
+  const laces = (pts) => `<path d="${pts.map(([x, y]) => `M${x - 3.4} ${y + 1.6} L${x + 3.4} ${y - 1.6}`).join(' ')}" stroke="#f4f2ec" stroke-width="2.2" fill="none"/>`;
+  const art = {
+    court: () => `<path d="M8 16 Q14 19 22 15 L30 22 Q40 27 52 28 Q59 30 59 38 H7 Q5 26 8 16 Z" fill="${shoe}"/><path d="M45 26 Q59 26 59.5 38 H42 Q41 31 45 26 Z" fill="${sole}"/><path d="M10 22 Q18 34 36 34 L34 30 Q20 30 13 20 Z" fill="var(--a)" stroke-width="1.6"/>${laces([[29, 22], [34, 25], [39, 27]])}<path d="M6 37 H60 V42 Q60 45 56 45 H10 Q6 45 6 41 Z" fill="${sole}"/>`,
+    slip: () => `<path d="M8 17 Q15 21 25 16 Q36 20 48 25 Q58 28 58 36 H7 Q5 26 8 17 Z" fill="${shoe}"/><path d="M20 18 L27 17 L27 28 Q23 29 21 26 Z" fill="var(--a)" stroke-width="1.6"/><path d="M34 21 Q32 29 40 34" fill="none" stroke="${dark}" stroke-width="1.8"/><path d="M5 35 H60 V42 Q60 46 55 46 H10 Q5 46 5 42 Z" fill="${sole}"/><path d="M8 41 H57" stroke="${shade(sole, -0.3)}" stroke-width="1.6" stroke-dasharray="1.6 2"/>`,
+    runner: () => `<path d="M7 13 Q13 17 21 13 L30 20 Q42 25 54 27 Q60 29 60 35 L7 35 Q4 24 7 13 Z" fill="${shoe}"/><path d="M8 19 Q18 32 50 31 L49 35 Q18 37 9 27 Z" fill="var(--a)" stroke-width="1.6"/>${laces([[28, 20], [33, 23], [38, 25]])}<path d="M4 33 Q20 38 61 33.5 Q63 39 58 40.5 H7 Q3 40 4 33 Z" fill="${sole}"/><path d="M3 40 H60 Q61 46 55 46 H8 Q3 46 3 40 Z" fill="${shade(sole, -0.16)}"/>`,
+    hi: () => `<path d="M10 5 Q17 8 26 5 L30 19 Q41 26 52 27 Q59 29 59 38 H8 Q5 25 10 14 Z" fill="${shoe}"/><path d="M45 26 Q59 26 59.5 38 H42 Q41 31 45 26 Z" fill="${sole}"/><path d="M9 20 Q17 33 36 34 L35 30 Q20 28 13 14 Z" fill="var(--a)" stroke-width="1.6"/><circle cx="17" cy="13" r="3" fill="#f4f2ec" stroke-width="1.6"/>${laces([[27, 10], [28, 15], [31, 20], [36, 24], [41, 26]])}<path d="M6 37 H60 V42 Q60 45 56 45 H10 Q6 45 6 41 Z" fill="${sole}"/>`,
+    boot: () => `<path d="M10 4 H31 L32 18 Q36 22 48 23 Q60 25 60 37 H8 Q6 28 10 20 Z" fill="${shoe}"/><path d="M9.5 3 H31.6 V9 H9.5 Z" fill="var(--a)"/><path d="M46 23 Q60 24 60 37 H43 Q42 28 46 23 Z" fill="${shade(shoe, 0.18)}"/><path d="M9.6 14 H31.8 V18 H9 Z M8.6 23 L37 21 L42 24 L8 28 Z" fill="${strap}" stroke-width="1.6"/><path d="M25 13 H30 V19 H25 Z M30 20 H35 V26 H30 Z" fill="#c9ced8" stroke-width="1.6"/><path d="M5 36 H61 V41 L58 46 H52 L50 44 H44 L42 46 H34 L32 44 H26 L24 46 H16 L14 44 H9 L6 46 Z" fill="#7b7d84"/>`,
+  }[kind]();
+  return `<svg viewBox="0 0 64 50" aria-hidden="true" stroke="#151819" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">${art}</svg>`;
 }
 
 // ================================================================================== online: splashtags, ink band, drips

@@ -39,8 +39,11 @@ test('standing dualies and spinners brace across a burst with the source bank lo
       assert.equal(a.weaponRunner.tryDodge(new THREE.Vector3(1,0,0)), true);
       advance(90, true);
       assert.ok(c.s3DualiesPlanted && !c.sourceMotion.active);
-      assert.ok(at(b.footL).z > at(b.footR).z + .15, id + ' forward foot');
-      assert.ok(at(b.hips).y > .38 && at(b.hips).y < heights[0] - .045);
+      // Nintendo clip 0000865 f113-f161: after a sideways slide the kid stays on
+      // one low knee, the leg on the slide side stretched out beside the body.
+      assert.ok(at(b.footR).z > at(b.footL).z + .15, id + ' forward foot');
+      assert.ok(at(b.footL).x > .25, id + ' stretched leg on the slide side');
+      assert.ok(at(b.hips).y > .22 && at(b.hips).y < .34, id + ' low turret stance');
       advance(60, false);
       assert.ok(!c.s3DualiesPlanted && c.sourceMotion.active);
     } else {

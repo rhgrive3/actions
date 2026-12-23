@@ -16,12 +16,12 @@ import { G } from '../core/ctx.js';
 
 const V3 = THREE.Vector3;
 const TAU = Math.PI * 2;
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const lerp = (a, b, t) => a + (b - a) * t;
-const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-const gauss = (x, s) => Math.exp(-((x / s) ** 2));
+export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+export const lerp = (a, b, t) => a + (b - a) * t;
+export const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+export const gauss = (x, s) => Math.exp(-((x / s) ** 2));
 const spow = (v, e) => Math.sign(v) * Math.pow(Math.abs(v), e);
-const pos = (v) => (v > 0 ? v : 0);
+export const pos = (v) => (v > 0 ? v : 0);
 const cl = (part, cls, param = 0) => [part, cls, param];
 /** Catmull-Rom through a keyed table (non-uniform keys, clamped ends). */
 function table(keys, vals, x) {
@@ -36,7 +36,7 @@ function table(keys, vals, x) {
 }
 const tab = (pairs) => { const k = pairs.map((p) => p[0]), v = pairs.map((p) => p[1]); return (x) => table(k, v, x); };
 /** Cheap deterministic value noise on a line (fold phase jitter), period-free. */
-function n1(x, seed = 0) { const i = Math.floor(x), f = x - i; const h = (k) => { const s = Math.sin((k + seed * 17.13) * 127.1) * 43758.5453; return s - Math.floor(s); }; const u = f * f * (3 - 2 * f); return lerp(h(i), h(i + 1), u) * 2 - 1; }
+export function n1(x, seed = 0) { const i = Math.floor(x), f = x - i; const h = (k) => { const s = Math.sin((k + seed * 17.13) * 127.1) * 43758.5453; return s - Math.floor(s); }; const u = f * f * (3 - 2 * f); return lerp(h(i), h(i + 1), u) * 2 - 1; }
 
 // ------------------------------------------------------------------------------------------------
 // Detail ladder
@@ -283,10 +283,10 @@ const TT = {
   n: [2.3, 2.3, 2.35, 2.4, 2.5, 2.6, 2.7, 2.8, 2.8, 2.6, 2.4, 2.2, 2.05, 2.0],
   zc: [-0.012, -0.012, -0.012, -0.012, -0.011, -0.011, -0.011, -0.012, -0.012, -0.012, -0.011, -0.01, -0.009, -0.008],
 };
-const ttA = (y) => table(TT.y, TT.a, y), ttB = (y) => table(TT.y, TT.b, y), ttN = (y) => table(TT.y, TT.n, y), ttZ = (y) => table(TT.y, TT.zc, y);
-const LOBE_R = tab([[0.868, 0], [0.88, 0.023], [0.893, 0.0412], [0.91, 0.0487], [0.932, 0.0494], [0.95, 0.0458], [0.963, 0.0378], [0.974, 0.0266], [0.983, 0.0132], [0.989, 0]]);
+export const ttA = (y) => table(TT.y, TT.a, y), ttB = (y) => table(TT.y, TT.b, y), ttN = (y) => table(TT.y, TT.n, y), ttZ = (y) => table(TT.y, TT.zc, y);
+export const LOBE_R = tab([[0.868, 0], [0.88, 0.023], [0.893, 0.0412], [0.91, 0.0487], [0.932, 0.0494], [0.95, 0.0458], [0.963, 0.0378], [0.974, 0.0266], [0.983, 0.0132], [0.989, 0]]);
 /** Upper-arm axis at height y (rest pose), bent inward above the joint so the lobe caps round toward the neck. */
-function lobeCenter(y, sx, out) {
+export function lobeCenter(y, sx, out) {
   const d = 0.946 - y;
   // the lobe grows out of the torso side (never a separate blob), then follows the arm axis
   const inK = 0.045 * (1 - sstep(0.866, 0.912, y));
@@ -358,7 +358,7 @@ function teeRing(y, m, N = 168) {
   return out;
 }
 /** Tee surface normal (3D: the shoulder top faces up) from the section SDF gradient. */
-function teeNormal(x, z, y, out) {
+export function teeNormal(x, z, y, out) {
   const h = 2e-4;
   const section = secParams(y);
   const gx = sdSec(x + h, z, section) - sdSec(x - h, z, section), gz = sdSec(x, z + h, section) - sdSec(x, z - h, section);
@@ -366,12 +366,12 @@ function teeNormal(x, z, y, out) {
   const l = Math.hypot(gx, gy, gz) || 1; return out.set(gx / l, gy / l, gz / l);
 }
 /** Point on the (undisplaced) tee at ray angle al (0 = front, +pi/2 = +X) and height y. */
-function teeBase(al, y, out) {
+export function teeBase(al, y, out) {
   const zc = ttZ(y), dx = Math.sin(al), dz = Math.cos(al);
   const r = rayHit(dx, dz, zc, y); return out.set(dx * r, y, zc + dz * r);
 }
 const NECK_DIP = 0.015;
-const neckDip = (y, frontK) => NECK_DIP * frontK * sstep(TEE_TOP - 0.034, TEE_TOP, y);
+export const neckDip = (y, frontK) => NECK_DIP * frontK * sstep(TEE_TOP - 0.034, TEE_TOP, y);
 
 // ---- harness strap paths on the tee (shared by the tee's compression field and the harness itself) -----------------
 // (ray angle, y) waypoints: back plate top → over the shoulder → down the front → under the arm at the waist → plate
@@ -494,7 +494,7 @@ const FOLDS_BACK = [
   [0.048, 0.742, 0.058, 0.698, 0.012, 0.0026], [0.092, 0.752, 0.105, 0.698, 0.012, 0.0028], [0.0, 0.745, 0.004, 0.7, 0.012, 0.0018],
 ];
 /** Fold / compression displacement (metres, + = outward) at a tee surface point p (base position). */
-function teeFold(p, lvF, micro) {
+export function teeFold(p, lvF, micro) {
   const y = p.y, ax = Math.abs(p.x), zc = ttZ(y);
   const zr = p.z - zc, front = sstep(-0.025, 0.035, zr), back = sstep(0.025, -0.035, zr);
   const al = Math.atan2(p.x, p.z - zc);                   // around, 0 = front
@@ -532,7 +532,7 @@ function teeFold(p, lvF, micro) {
   return D;
 }
 
-function addTee(B, lv) {
+function addTee(B, lv, cut = null) {
   const R = RES[lv];
   const [nTh, nRows] = R.tee;
   const lvF = R.fold, micro = R.micro;
@@ -571,16 +571,16 @@ function addTee(B, lv) {
   }
   for (const y of ys) { rows.push(ringAt(y, 0)); rowY.push(y); }
   const g = K.gridGeo(rows, { wrapU: true, outward: (p, out) => out.set(0, p.y, ttZ(p.y)), uv: (i, j) => [i / nTh, rowY[j]] });
-  B.add(g, {
+  if (!cut?.bare) B.add(g, {
     ex: CS.shirt, uv: true, v3: cl(PART.tee, MC.jersey, TEE_HEM),
     weights: (p) => teeWeights(p),
   });
-  addTeeCollar(B, lv, ringAt);
-  for (const s of ['L', 'R']) addSleeve(B, lv, s);
+  if (!cut?.collar) addTeeCollar(B, lv, ringAt);
+  if (!cut?.sleeve) for (const s of ['L', 'R']) addSleeve(B, lv, s);
 }
 
 /** Weight field of the tee body (also used by the sleeve tops so they stay hidden inside the lobes). */
-function teeWeights(p) {
+export function teeWeights(p) {
   const y = p.y, ax = Math.abs(p.x), sd = p.x > 0 ? 'L' : 'R';
   const a = sstep(0.715, 0.8, y), b = sstep(0.8, 0.9, y);
   let w = [['hips', 1 - a], ['spine', a * (1 - b)], ['chest', b]];
@@ -630,7 +630,7 @@ function addTeeCollar(B, lv, ringAt) {
 }
 
 // ---- sleeves ------------------------------------------------------------------------------------------------------
-const SLEEVE = { s0: -0.03, L: 0.098 };
+export const SLEEVE = { s0: -0.03, L: 0.098 };
 function addSleeve(B, lv, s) {
   const [nTh, nS] = RES[lv].sleeve;
   const R = K.REST;
@@ -778,7 +778,7 @@ function onTeeWeights(p) {
   return weights;
 }
 
-function addHarness(B, lv) {
+export function addHarness(B, lv) {
   const R = RES[lv];
   const lvF = R.fold, micro = R.micro;
   const hi = R.tank >= 2;
@@ -846,13 +846,13 @@ function addHarness(B, lv) {
 // sculpted; crotch whiskers + seat drag folds + hem ripple; a turned-up team cuff with real thickness; gathered
 // elastic waistband under the tee; drawcords with aglets.
 // ------------------------------------------------------------------------------------------------
-const SHX = { yc: 0.573, hipY: 0.622, yHem: 0.466, top: 0.782, k: 0.02 };
+export const SHX = { yc: 0.573, hipY: 0.622, yHem: 0.466, top: 0.782, k: 0.02 };
 const SH_A = tab([[0.573, 0.03], [0.582, 0.074], [0.595, 0.104], [0.613, 0.1185], [0.635, 0.1245], [0.66, 0.1235], [0.685, 0.118], [0.705, 0.1125], [0.725, 0.1075], [0.75, 0.1035], [0.782, 0.1005]]);
 const SH_B = tab([[0.58, 0.044], [0.595, 0.068], [0.613, 0.0795], [0.635, 0.0848], [0.66, 0.0845], [0.685, 0.0818], [0.705, 0.0785], [0.725, 0.0765], [0.75, 0.0745], [0.782, 0.0725]]);
 const SH_Z = tab([[0.573, -0.004], [0.595, -0.005], [0.613, -0.006], [0.635, -0.007], [0.66, -0.008], [0.685, -0.01], [0.705, -0.011], [0.782, -0.011]]);
 const shB = (y) => (y < 0.58 ? 0.044 * Math.sqrt(clamp((y - SHX.yc) / (0.58 - SHX.yc), 0, 1)) : SH_B(y));
 /** Leg lobe / leg tube: centre on the (rest) thigh axis, flaring outward toward the hem; radius grows (A-line). */
-function shLegC(y, sx, out) { const t = (SHX.hipY - y) / 0.275; return out.set(sx * (0.078 + 0.003 * t + 0.0085 * sstep(0.6, SHX.yHem, y)), y, 0.012 * t - 0.004); }
+export function shLegC(y, sx, out) { const t = (SHX.hipY - y) / 0.275; return out.set(sx * (0.078 + 0.003 * t + 0.0085 * sstep(0.6, SHX.yHem, y)), y, 0.012 * t - 0.004); }
 const shLegR = (y) => (y > 0.6 ? lerp(0.0605, 0.0, sstep(0.605, 0.69, y)) : lerp(0.0605, 0.0728, sstep(0.6, SHX.yHem, y)));
 function shSec(y) {
   const S = { a: SH_A(y), b: shB(y), n: 2.3, zc: SH_Z(y), lr: shLegR(y), lx: 0, lz: 0 };
@@ -969,7 +969,7 @@ function shortsLegFold(psi, y, sx, lvF, basis = shortsLegBasis(psi, sx)) {
   return D * lvF;
 }
 
-function addShorts(B, lv) {
+export function addShorts(B, lv) {
   const R = RES[lv];
   let [nTh, nRows] = R.shorts; nTh = Math.round(nTh / 8) * 8;
   const lvF = R.fold;
@@ -1079,15 +1079,15 @@ function addShorts(B, lv) {
 // SOCKS — the leg surface offset by the knit's thickness (so they can never clip the skin: same section, same weights),
 // with a slouch of soft rings above the ankle and a rolled double-layer cuff at the top.
 // ------------------------------------------------------------------------------------------------
-const SOCK = { top: 0.2065, off: 0.0024 };
-function addSocks(B, lv) {
+export const SOCK = { top: 0.2065, off: 0.0024 };
+export function addSocks(B, lv, top = SOCK.top) {
   const [nTh, nS] = RES[lv].sock;
   const lvF = RES[lv].fold;
   for (const s of ['L', 'R']) {
     const Lg = legSpec2(s);
     const fr = {};
     // arc length where the leg path crosses the sock top
-    let sTop = Lg.sK; for (let q = Lg.sK; q < Lg.sA; q += 0.0005) { Lg.path.at(q, fr); if (fr.C.y < SOCK.top) { sTop = q; break; } }
+    let sTop = Lg.sK; for (let q = Lg.sK; q < Lg.sA; q += 0.0005) { Lg.path.at(q, fr); if (fr.C.y < top) { sTop = q; break; } }
     const sBot = Lg.sA + 0.028;
     const sockR = (th, s2, extra) => {
       const [a, b] = Lg.sec(th, s2); const r = Math.hypot(a, b) || 1e-6;
@@ -1123,25 +1123,62 @@ function addSocks(B, lv) {
 //   padded collar + lining · heel pull loop. Rubber wear / stitching / textures are in the cloth shader.
 // ------------------------------------------------------------------------------------------------
 const SK = { L: 0.125, cz: 0.05 };
-const skSpring = (zl) => 0.018 * sstep(0.05, 0.125, zl) ** 2 + 0.004 * sstep(-0.09, -0.125, zl) ** 2;
+/**
+ * Shoe lasts. One loft, five constructions (which outfit wears which: wardrobe-cuts.js). Lengths in metres.
+ *   L half length · heel / fore half widths · arch waist · mid [sole height, heel lift, toe bumper] · flare / groove of
+ *   the sidewall · spring at the toe · collar [lateral, forward radius, height] · crown (height of the vamp's control
+ *   point) · top (shaft height, null = low cut) · shaftR (radius at the top) · the overlays the pattern is cut with.
+ */
+const SHOE_BASE = { L: 0.125, heel: 0.0445, fore: 0.0535, arch: 0.0072, mid: [0.027, 0.008, 0.0085], flare: 0, groove: 0, spring: 0.018, collar: [0.0405, 0.051, 0.093], crown: 0.066, top: null, shaftR: 0,
+  laces: true, tongue: 0.024, guard: true, counter: true, side: 'wave', loop: true, straps: 0, capEx: null, soleEx: null, soleMc: null };
+const SHOES = {
+  // low cupsole sneaker: rubber shell toe, thick flat sole
+  court: { L: 0.141, heel: 0.0525, fore: 0.0635, arch: 0.005, mid: [0.036, 0.005, 0.0115], flare: 0.0012, collar: [0.043, 0.054, 0.1], crown: 0.077, tongue: 0.03, capEx: CS.sole },
+  // laceless deck shoe on a tall crepe sole, elastic gores at the ankle
+  slip: { L: 0.139, heel: 0.0525, fore: 0.0625, arch: 0.004, mid: [0.042, 0.002, 0.003], flare: 0.003, spring: 0.013, collar: [0.0425, 0.056, 0.097], crown: 0.079, laces: false, tongue: 0, counter: false, side: 'gore', capEx: CS.shoe2, soleMc: MC.rubber },
+  // trail runner: two-layer flared midsole with a high heel, sweeping side panel
+  runner: { L: 0.149, heel: 0.0575, fore: 0.0645, arch: 0.006, mid: [0.038, 0.017, 0.004], flare: 0.0062, groove: 0.0036, spring: 0.027, collar: [0.0435, 0.055, 0.108], crown: 0.082, tongue: 0.034, side: 'sweep' },
+  // basketball high top: laced over the ankle, padded collar, ankle panel
+  hi: { L: 0.141, heel: 0.0525, fore: 0.0635, arch: 0.005, mid: [0.035, 0.006, 0.0105], flare: 0.0014, collar: [0.0435, 0.055, 0.104], crown: 0.08, top: 0.17, shaftR: 0.0415, tongue: 0.022, side: 'ankle', capEx: CS.sole },
+  // rubber work boot: lugged platform, wide shaft, two buckled straps
+  boot: { L: 0.147, heel: 0.0575, fore: 0.0665, arch: 0.004, mid: [0.038, 0.008, 0.006], flare: 0.0035, groove: 0.0016, spring: 0.017, collar: [0.0465, 0.057, 0.108], crown: 0.086, top: 0.214, shaftR: 0.0475, laces: false, tongue: 0, side: null, straps: 2, soleEx: CS.outsole, soleMc: MC.rubber },
+};
+for (const k of Object.keys(SHOES)) SHOES[k] = { ...SHOE_BASE, ...SHOES[k] };
+export const SHOE_KINDS = Object.keys(SHOES);
+let SH = SHOE_BASE; // the last the loft functions below read; set by shoeParts for the duration of one build
+const skTop = () => (SH.top ? 2 : 1);
+const skSpring = (zl0) => { const zl = zl0 * (SK.L / SH.L); return SH.spring * sstep(0.05, 0.125, zl) ** 2 + 0.004 * sstep(-0.09, -0.125, zl) ** 2; };
 /** Footprint outline point at phi (0 toe, pi/2 lateral, pi heel, 3pi/2 medial), grown by `inset`. */
 function skOutline(phi, inset, out) {
   const c = Math.cos(phi), sn = Math.sin(phi);
   const zN = spow(c, 2 / 2.25);
   const zl = SK.L * zN;
-  let w = lerp(0.0445, 0.0535, sstep(-0.1, 0.06, zl)) - 0.004 * sstep(0.09, 0.125, zl);
-  if (sn < 0) w -= 0.0072 * gauss(zl + 0.004, 0.034);                          // medial arch
-  return out.set((w + inset) * spow(sn, 2 / 2.7), 0, SK.cz + (SK.L + inset * 0.9) * zN);
+  let w = lerp(SH.heel, SH.fore, sstep(-0.1, 0.06, zl)) - 0.004 * sstep(0.09, 0.125, zl);
+  if (sn < 0) w -= SH.arch * gauss(zl + 0.004, 0.034);                          // medial arch
+  return out.set((w + inset) * spow(sn, 2 / 2.7), 0, SK.cz + (SH.L + inset * 0.9) * zN);
 }
 /** Midsole top height above the ground line (heel-to-toe drop, bumper climbing up the toe). */
-const skMid = (zl) => 0.027 + 0.008 * sstep(0.01, -0.07, zl) + 0.0085 * sstep(0.098, 0.124, zl);
+const skMid = (zl0) => { const zl = zl0 * (SK.L / SH.L); return SH.mid[0] + SH.mid[1] * sstep(0.01, -0.07, zl) + SH.mid[2] * sstep(0.098, 0.124, zl); };
 /** Collar ring (ankle opening) point at phi. */
 function skCollar(phi, out) {
   const c = Math.cos(phi), sn = Math.sin(phi), back = pos(-c), front = pos(c);
-  return out.set(0.0405 * sn, 0.093 + 0.016 * back * back + 0.005 * front * front - 0.003 * sn * sn, -0.004 + 0.051 * c);
+  return out.set(SH.collar[0] * sn, SH.collar[2] + 0.016 * back * back + 0.005 * front * front - 0.003 * sn * sn, -0.004 + SH.collar[1] * c);
 }
-/** Upper loft: phi around, t 0 (sole line) → 1 (collar). */
+/** Shaft of a high cut: t 1 (ankle collar) → 2 (top line), an oval tube leaning with the shin. */
+function skShaft(phi, t, out) {
+  const u = t - 1, c = Math.cos(phi), sn = Math.sin(phi), back = pos(-c), front = pos(c);
+  const a = skCollar(phi, out), ax = a.x, ay = a.y, az = a.z;
+  const ty = SH.top + 0.007 * front * front - 0.007 * back * back;
+  const lean = 0.084 * (SH.top - 0.085);
+  const k = u * u * (3 - 2 * u);
+  const y = lerp(ay, ty, u);
+  // slack at the ankle: the shaft folds a little where the foot bends
+  const slack = 0.0022 * gauss(u - 0.22, 0.12) - 0.0012 * gauss(u - 0.42, 0.1);
+  return out.set(lerp(ax, SH.shaftR * sn, k) + slack * sn, y, lerp(az, lean + SH.shaftR * 1.04 * c, k) + slack * c);
+}
+/** Upper loft: phi around, t 0 (sole line) → 1 (collar) → 2 (top of a high cut). */
 function skUpper(phi, t, out) {
+  if (t > 1 && SH.top) return skShaft(phi, Math.min(t, 2), out);
   const b = skOutline(phi, -0.0042, new V3()); const zl = b.z - SK.cz;
   b.y = skMid(zl) - 0.0022 + skSpring(zl);
   const c = skCollar(phi, new V3());
@@ -1149,16 +1186,16 @@ function skUpper(phi, t, out) {
   let k = lerp(0.35, 0.1, cf * cf); k = lerp(k, 0.14, cb * cb);
   const m = b.clone().lerp(c, k);
   m.x += Math.sign(b.x) * 0.0062 * sn * sn;
-  m.y = 0.066 + 0.005 * sn * sn + 0.028 * cb * cb + skSpring(zl) * 0.6 + 0.004 * cf;
+  m.y = SH.crown + 0.005 * sn * sn + 0.028 * cb * cb + skSpring(zl) * 0.6 + 0.004 * cf;
   m.z += 0.004 * cb;
   const u = 1 - t;
   return out.set(u * u * b.x + 2 * u * t * m.x + t * t * c.x, u * u * b.y + 2 * u * t * m.y + t * t * c.y, u * u * b.z + 2 * u * t * m.z + t * t * c.z);
 }
 function skUpperN(phi, t, out, baseP) {
-  const p = baseP || skUpper(phi, t, new V3()), a = skUpper(phi + 0.003, t, new V3()), b = skUpper(phi, Math.min(1, t + 0.003), new V3());
-  if (t + 0.003 > 1) b.subVectors(p, skUpper(phi, t - 0.003, new V3())).add(p);
+  const p = baseP || skUpper(phi, t, new V3()), a = skUpper(phi + 0.003, t, new V3()), b = skUpper(phi, Math.min(skTop(), t + 0.003), new V3());
+  if (t + 0.003 > skTop()) b.subVectors(p, skUpper(phi, t - 0.003, new V3())).add(p);
   out.crossVectors(a.sub(p), b.sub(p)).normalize();
-  if (out.x * (p.x - 0) + out.y * (p.y - 0.045) + out.z * (p.z - SK.cz) < 0) out.negate();
+  if (t > 1 ? out.x * p.x + out.z * (p.z - 0.004) < 0 : out.x * (p.x - 0) + out.y * (p.y - 0.045) + out.z * (p.z - SK.cz) < 0) out.negate();
   return out;
 }
 // throat: the lace opening along the top of the vamp (phi ≈ 0), eyestays either side
@@ -1169,15 +1206,20 @@ function skUpperD(phi, t, lvF) {
   const a = Math.atan2(Math.sin(phi), Math.cos(phi)), aa = Math.abs(a);
   let D = 0;
   const inThroat = sstep(SK_THROAT.t0 - 0.03, SK_THROAT.t0 + 0.04, t) * (1 - sstep(throatHalf(t) - 0.03, throatHalf(t) + 0.02, aa));
-  D -= 0.0022 * inThroat;
+  if (SH.laces) D -= 0.0022 * inThroat * (t > 1 ? 0.6 : 1);
   D += 0.0007 * lvF * Math.sin(t * 58 + a * 3) * sstep(0.25, 0.4, t) * sstep(0.62, 0.5, t) * sstep(0.9, 0.3, aa); // vamp flex creases
   D += 0.001 * gauss(aa - Math.PI, 0.5) * sstep(0.2, 0.5, t) * sstep(1.0, 0.8, t);                                // heel counter pad
   return D;
 }
 
 let _shoeCache = new Map();
-function shoeParts(lv) {
-  if (_shoeCache.has(lv)) return _shoeCache.get(lv);
+function shoeParts(lv, kind = null) {
+  const cacheKey = kind ? kind + '|' + lv : lv;
+  if (_shoeCache.has(cacheKey)) return _shoeCache.get(cacheKey);
+  SH = SHOES[kind] || SHOE_BASE;
+  try { const parts = buildShoeParts(lv); _shoeCache.set(cacheKey, parts); return parts; } finally { SH = SHOE_BASE; }
+}
+function buildShoeParts(lv) {
   const q = RES[lv].shoe, lvF = RES[lv].fold, SR = SHOE_RES[lv];
   const nP = SR.nP;
   const pr = (n) => Math.max(1, Math.round(n * SR.pk));
@@ -1187,12 +1229,12 @@ function shoeParts(lv) {
   // ---- outsole: bottom plate + lugged rubber wall
   {
     const rows = [];
-    for (const k of [0.4, 0.78, 0.95]) rows.push(phis.map((ph) => { const o = skOutline(ph, -0.0024, new V3()); const p = new V3(o.x * k, 0, SK.cz + (o.z - SK.cz) * k); p.y = skSpring(p.z - SK.cz); return p; }));
+    for (const k of [0.4, 0.78, 0.95]) rows.push(phis.map((ph) => { const o = skOutline(ph, -0.0024 + SH.flare, new V3()); const p = new V3(o.x * k, 0, SK.cz + (o.z - SK.cz) * k); p.y = skSpring(p.z - SK.cz); return p; }));
     const g = K.gridGeo(rows, { wrapU: true, poles: { start: new V3(0, skSpring(0), SK.cz) }, outward: (p, out) => out.set(p.x, p.y + 1, p.z), uv: (i, j) => { const p = rows[j][i % nP]; return [p.x, p.z - SK.cz]; }, poleUv: { start: [0, 0] } });
     parts.push({ geo: g, ex: CS.outsole, v3: cl(PART.outsole, MC.rubber, 0), uv: true });
     const lug = (ph) => { const z = skOutline(ph, 0, tmp).z; const per = 0.0094; const f = (Math.abs(z * 1000 + Math.sin(ph) * 3) / (per * 1000)) % 1; return q >= 1 ? 0.0011 * sstep(0.3, 0.45, f) * sstep(0.95, 0.8, f) : 0; };
     const wr = [];
-    for (const [y, inset, lugK] of (q >= 2 ? [[0.0, -0.0024, 0.4], [0.0016, -0.0004, 1], [0.0048, 0.0006, 1], [0.0062, 0.0004, 0.6], [0.0072, -0.0006, 0]] : [[0.0, -0.0024, 0], [0.0032, 0.0004, 0], [0.0072, -0.0006, 0]])) wr.push(phis.map((ph) => { const p = skOutline(ph, inset + lug(ph) * lugK, new V3()); p.y = y + skSpring(p.z - SK.cz); return p; }));
+    for (const [y, inset, lugK] of (q >= 2 ? [[0.0, -0.0024, 0.4], [0.0016, -0.0004, 1], [0.0048, 0.0006, 1], [0.0062, 0.0004, 0.6], [0.0072, -0.0006, 0]] : [[0.0, -0.0024, 0], [0.0032, 0.0004, 0], [0.0072, -0.0006, 0]])) wr.push(phis.map((ph) => { const p = skOutline(ph, inset + SH.flare + lug(ph) * lugK, new V3()); p.y = y + skSpring(p.z - SK.cz); return p; }));
     const wg = K.gridGeo(wr, { wrapU: true, outward: (p, out) => out.set(0, p.y, SK.cz), uv: (i, j) => { const p = wr[j][i % nP]; return [p.x, p.z - SK.cz]; } });
     parts.push({ geo: wg, ex: CS.outsole, v3: cl(PART.outsole, MC.rubber, 1), uv: true });
   }
@@ -1210,22 +1252,24 @@ function shoeParts(lv) {
         const channel = -0.0009 * gauss(f - 0.64, 0.05) * (q >= 1 ? 1 : 0);
         const side = Math.abs(Math.sin(ph));
         const flex = q >= 2 ? -0.0008 * Math.pow(pos(Math.cos((zl0 - 0.06) / 0.0105 * Math.PI * 2)), 8) * sstep(0.02, 0.05, zl0) * sstep(0.12, 0.1, zl0) * side * sstep(0.15, 0.3, f) * sstep(0.62, 0.5, f) : 0;
-        const p = skOutline(ph, 0.0006 + bulge + channel + flex, new V3());
+        const p = skOutline(ph, 0.0006 + bulge + channel + flex + SH.flare * (1 - f) - SH.groove * gauss(f - 0.44, 0.09) * (0.35 + 0.65 * side), new V3());
         p.y = y + skSpring(p.z - SK.cz);
         return p;
       }));
     }
     const g = K.gridGeo(rows, { wrapU: true, outward: (p, out) => out.set(0, p.y, SK.cz), uv: (i, j) => [i / nP, j / nH] });
-    parts.push({ geo: g, ex: CS.sole, v3: cl(PART.midsole, MC.foam), uv: true });
+    parts.push({ geo: g, ex: SH.soleEx ?? CS.sole, v3: SH.soleMc === null ? cl(PART.midsole, MC.foam) : cl(SH.soleEx === null ? PART.midsole : PART.none, SH.soleMc), uv: true });
   }
   // ---- upper
   const nT = SR.nT;
   {
+    const tE = skTop();
     const ts = K.densitySamples(nT, 0, 1, (t) => 1 + 0.8 * gauss(t, 0.1) + 1.2 * gauss(t - 1, 0.08) + 0.5 * gauss(t - 0.6, 0.1));
+    if (tE > 1) { const n = Math.max(2, Math.round(nT * 0.6)); for (let k = 1; k <= n; k++) ts.push(1 + k / n); }
     const rows = ts.map((t) => phis.map((ph) => { const p = skUpper(ph, t, new V3()); skUpperN(ph, t, nn, p); return p.addScaledVector(nn, skUpperD(ph, t, lvF)); }));
-    const tv = ts.slice();
+    const tv = ts.map((t) => t / tE);
     // lining folding inside the collar
-    for (const [dy, k] of [[-0.0024, 0.9], [-0.018, 0.84]]) { rows.push(phis.map((ph) => { const c = skCollar(ph, new V3()); return new V3(c.x * k, c.y + dy, -0.004 + (c.z + 0.004) * k); })); tv.push(1 + (1 - k)); }
+    for (const [dy, k] of [[-0.0024, 0.9], [-0.018, 0.84]]) { rows.push(phis.map((ph) => { const c = skUpper(ph, tE, new V3()), z0 = tE > 1 ? 0.084 * (SH.top - 0.085) : -0.004; return new V3(c.x * k, c.y + dy, z0 + (c.z - z0) * k); })); tv.push(1 + (1 - k)); }
     const g = K.gridGeo(rows, { wrapU: true, outward: (p, out) => out.set(0, 0.03, SK.cz - 0.03), uv: (i, j) => [i / nP, tv[j]] });
     parts.push({ geo: g, ex: (p, i, uvA) => (uvA.getY(i) > 1.001 ? CS.teamDark : CS.shoe), v3: cl(PART.upper, MC.leather, 1), uv: true });
   }
@@ -1248,25 +1292,47 @@ function shoeParts(lv) {
     const wg = K.gridGeo([bot, top], { wrapU: true, outward: (p, out) => { out.set(0, 0.03, SK.cz); }, uv: (i, j) => [i / loop.length, 0.02 + j * 0.001] });
     parts.push({ geo: wg, ex, v3, uv: true });
   };
-  const H = 0.0011;
+  const H = SH !== SHOE_BASE && lv < 3 ? 0.002 : 0.0011;   // coarse lofts of the bigger lasts need more overlay clearance
   if (q >= 1) {
     // mudguard / toe cap: around the toe, top edge scalloped up toward the vamp
-    patch(pr(26), pr(3), (u, v) => { const ph = lerp(-1.05, 1.05, u); const tTop = 0.34 + 0.12 * Math.cos(ph * 1.5) ** 2; return [ph, lerp(0.0, tTop, v)]; }, H, CS.shoe2, cl(PART.toeCap, MC.leather, 0));
+    if (SH.guard) patch(pr(26), pr(3), (u, v) => { const ph = lerp(-1.05, 1.05, u); const tTop = 0.34 + 0.12 * Math.cos(ph * 1.5) ** 2; return [ph, lerp(0.0, tTop, v)]; }, SH.capEx === CS.sole ? H * 1.7 : H, SH.capEx ?? CS.shoe2, cl(PART.toeCap, SH.capEx === CS.sole ? MC.foam : MC.leather, 0));
     // heel counter
-    patch(pr(22), pr(3), (u, v) => { const ph = lerp(Math.PI - 1.2, Math.PI + 1.2, u); const d = Math.abs(ph - Math.PI); const tTop = 0.78 - 0.34 * sstep(0.35, 1.2, d); return [ph, lerp(0.0, tTop, v)]; }, H, CS.shoe2, cl(PART.toeCap, MC.leather, 1));
+    if (SH.counter) patch(pr(22), pr(3), (u, v) => { const ph = lerp(Math.PI - 1.2, Math.PI + 1.2, u); const d = Math.abs(ph - Math.PI); const tTop = 0.78 - 0.34 * sstep(0.35, 1.2, d); return [ph, lerp(0.0, tTop, v)]; }, H, CS.shoe2, cl(PART.toeCap, MC.leather, 1));
     // eyestays (lateral + medial), eyelet strips along the throat
-    if (q >= 2) for (const sd of [1, -1]) patch(pr(4), pr(11), (u, v) => { const t = lerp(SK_THROAT.t0 - 0.02, 1.0, v); const a0 = throatHalf(t) - 0.02, a1 = a0 + 0.3 + 0.06 * (1 - v); return [sd * lerp(a0, a1, u), t]; }, H * 1.1, CS.shoe2, cl(PART.toeCap, MC.leather, 2));
+    if (q >= 2 && SH.laces) for (const sd of [1, -1]) patch(pr(4), pr(SH.top ? 18 : 11), (u, v) => { const t = lerp(SK_THROAT.t0 - 0.02, SH.top ? 1.92 : 1.0, v); const a0 = throatHalf(t) - 0.02, a1 = a0 + 0.3 + 0.06 * (1 - v); return [sd * lerp(a0, a1, u), t]; }, H * 1.1, CS.shoe2, cl(PART.toeCap, MC.leather, 2));
     // side wave panel (team) on both sides: a swept band from the midfoot up to the heel
-    for (const sd of [1, -1]) patch(pr(22), pr(3), (u, v) => { const ph = sd * lerp(0.95, 2.28, u); const mid = 0.2 + 0.4 * Math.pow(u, 1.25); const w = 0.085 * Math.sin(Math.PI * Math.pow(u, 0.62)) + 0.006; return [ph, lerp(mid - w, mid + w, v)]; }, H * 1.25, CS.team, cl(PART.toeCap, MC.leather, 3));
+    if (SH.side === 'wave') for (const sd of [1, -1]) patch(pr(22), pr(3), (u, v) => { const ph = sd * lerp(0.95, 2.28, u); const mid = 0.2 + 0.4 * Math.pow(u, 1.25); const w = 0.085 * Math.sin(Math.PI * Math.pow(u, 0.62)) + 0.006; return [ph, lerp(mid - w, mid + w, v)]; }, H * 1.25, CS.team, cl(PART.toeCap, MC.leather, 3));
+    // elastic gore (slip-on): a team wedge let into the collar on both sides
+    if (SH.side === 'gore') for (const sd of [1, -1]) patch(pr(10), pr(5), (u, v) => [sd * (1.5 + lerp(-0.34, 0.34, u) * lerp(0.35, 1, v)), lerp(0.42, 0.985, v)], H * 0.8, CS.team, cl(PART.toeCap, MC.rib, 1));
+    // runner: a broad panel rising from the forefoot to the heel, with a second stripe riding above it
+    if (SH.side === 'sweep') for (const sd of [1, -1]) {
+      patch(pr(24), pr(3), (u, v) => { const ph = sd * lerp(0.72, 2.62, u); const mid = 0.16 + 0.42 * u * u; const w = 0.05 + 0.07 * u; return [ph, lerp(Math.max(0.02, mid - w), mid + w, v)]; }, H * 1.25, CS.team, cl(PART.toeCap, MC.leather, 3));
+      patch(pr(18), 1, (u, v) => { const ph = sd * lerp(1.0, 2.1, u); const mid = 0.4 + 0.3 * u; return [ph, lerp(mid - 0.026, mid + 0.026, v)]; }, H * 1.25, CS.white, cl(PART.toeCap, MC.leather, 3));
+    }
+    // high top: heel-to-ankle panel plus a round ankle patch
+    if (SH.side === 'ankle') for (const sd of [1, -1]) {
+      patch(pr(18), pr(4), (u, v) => { const ph = sd * lerp(1.15, 2.7, u); const lo = 0.3 + 0.25 * u, hi = lo + 0.2 + 0.5 * u * u; return [ph, lerp(lo, hi, v)]; }, H * 1.25, CS.team, cl(PART.toeCap, MC.leather, 3));
+      patch(pr(8), pr(8), (u, v) => { const x = u * 2 - 1, y = v * 2 - 1, sx = x * Math.sqrt(1 - y * y / 2), sy = y * Math.sqrt(1 - x * x / 2); return [sd * (1.72 + 0.3 * sx), 1.44 + 0.24 * sy]; }, H * 1.6, CS.white, cl(PART.toeCap, MC.leather, 3));
+    }
+    // boot: heel guard is the counter above; a rubber foxing line and a team top band finish the shaft
+    if (SH.top && !SH.laces) for (const sd of [1, -1]) patch(pr(22), pr(2), (u, v) => [sd * lerp(0.0, Math.PI, u), lerp(1.8, 1.96, v)], H * 1.2, CS.team, cl(PART.toeCap, MC.rubber, 3), { skipEnds: true });
+    // buckled straps across the instep and the ankle
+    for (let k = 0; k < SH.straps; k++) {
+      const t0 = [0.84, 1.42][k], half = [0.055, 0.075][k];
+      for (const sd of [1, -1]) patch(pr(18), 1, (u, v) => [sd * lerp(0.0, 2.5, u), lerp(t0 - half, t0 + half, v) + 0.12 * u * (k ? 0.2 : 1)], H * 2, CS.strap, cl(PART.toeCap, MC.leather, 3));
+      const ph = 0.95, p = skUpper(ph, t0 + 0.05, new V3()); skUpperN(ph, t0 + 0.05, nn, p); p.addScaledVector(nn, H * 2 + 0.002);
+      const bk = K.superEllipsoid(0.0095, 0.0085, 0.0026, 0.4, 0.45, q >= 2 ? 12 : 8, q >= 2 ? 6 : 4); bk.lookAt(nn); bk.translate(p.x, p.y, p.z);
+      parts.push({ geo: bk, ex: CS.metal, v3: cl(PART.none, MC.metal) });
+    }
   }
   // ---- padded collar roll
   {
     const [nC, nPsi] = SR.collar;
     const collarBasis = Array.from({ length: nC }, (_, i) => {
-      const ph = (i / nC) * TAU, c = skCollar(ph, new V3());
+      const ph = (i / nC) * TAU, c = skUpper(ph, skTop(), new V3());
       const sin = Math.sin(ph), cos = Math.cos(ph);
-      return { c, n: new V3(sin / 0.0405, 0, cos / 0.051).normalize(),
-        rp: 0.0068 + 0.0014 * pos(-cos) - 0.001 * pos(cos) };
+      return { c, n: (SH.top ? new V3(sin, 0, cos) : new V3(sin / SH.collar[0], 0, cos / SH.collar[1])).normalize(),
+        rp: (SH.top && !SH.laces ? 0.7 : 1) * (0.0068 + 0.0014 * pos(-cos) - 0.001 * pos(cos)) };
     });
     const rows = [];
     for (let j = 0; j <= nPsi; j++) {
@@ -1277,10 +1343,10 @@ function shoeParts(lv) {
       }));
     }
     const g = K.gridGeo(rows, { wrapU: true, outward: (p, out) => out.set(0, p.y, -0.004), uv: (i, j) => [i / nC, j / nPsi] });
-    parts.push({ geo: g, ex: CS.shoe2, v3: cl(PART.collarPad, MC.padding), uv: true });
+    parts.push({ geo: g, ex: SH.top && !SH.laces ? CS.outsole : CS.shoe2, v3: cl(PART.collarPad, MC.padding), uv: true });
   }
   // ---- tongue: padded slab in the throat, rising above the collar with a woven team tab
-  {
+  if (SH.tongue) {
     const [nu, nv] = SR.tongue;
     const rows = [];
     const T0 = SK_THROAT.t0 - 0.04;
@@ -1290,10 +1356,10 @@ function shoeParts(lv) {
       for (let i = 0; i <= nu; i++) {
         const u = i / nu, w = lerp(-1, 1, u);
         // lower part follows the vamp inside the throat; top 30 % rises free above the collar and leans forward
-        const t = lerp(T0, 1.0, Math.min(1, v / 0.72));
+        const t = lerp(T0, skTop(), Math.min(1, v / 0.72));
         const p = skUpper(w * 0.16, t, new V3()); skUpperN(w * 0.16, t, nn, p);
         const up = Math.max(0, v - 0.72) / 0.28;
-        p.addScaledVector(nn, -0.0006 + 0.0048 * (1 - w * w) ** 0.5).add(new V3(0, 0.024 * up, 0.006 * up * up));
+        p.addScaledVector(nn, -0.0006 + 0.0048 * (1 - w * w) ** 0.5).add(new V3(0, SH.tongue * up, 0.006 * up * up));
         row.push(p);
       }
       rows.push(row);
@@ -1310,21 +1376,21 @@ function shoeParts(lv) {
     parts.push({ geo: rg, ex: CS.shoe2, v3: cl(PART.none, MC.padding), uv: true });
   }
   // ---- eyelets + laces
-  const eyeT = [0.64, 0.72, 0.8, 0.88, 0.955];
+  const eyeT = SH.top ? [0.64, 0.74, 0.84, 0.94, 1.22, 1.52, 1.82] : [0.64, 0.72, 0.8, 0.88, 0.955];
   const eyeAt = (sd, t) => { const ph = sd * (throatHalf(t) + 0.075); const p = skUpper(ph, t, new V3()); skUpperN(ph, t, nn, p); return { p: p.addScaledVector(nn, skUpperD(ph, t, lvF) + H * 1.1 + 0.0004), n: nn.clone() }; };
   const laceFlat = (pts, nSeg) => {
     const sw = K.sweep(pts, { seg: Math.max(2, Math.round(nSeg * SR.pk * 0.8)), radial: lv >= 4 ? 5 : 4, capSteps: 1, radius: () => 0.0024, flat: 0.42, outward: (P, o) => { o.set(P.x * 0.3, 1, (P.z - SK.cz) * 0.2).normalize(); } });
     const len = sw.curve.getLength(); const tA = sw.t, cA = sw.cs;
     parts.push({ geo: sw.geo, ex: CS.lace, v3: cl(PART.cord, MC.lace), uvFn: (i) => [tA[i] * len, cA[i]] });
   };
-  if (q >= 1) {
+  if (q >= 1 && SH.laces) {
     if (q >= 2) for (const sd of [1, -1]) for (const t of eyeT) {
       const e = eyeAt(sd, t);
       const ring = K.torus(0.0034, 0.0011, lv >= 4 ? 4 : 3, lv >= 4 ? 8 : 6);
       ring.lookAt(e.n); ring.translate(e.p.x, e.p.y, e.p.z);
       parts.push({ geo: ring, ex: CS.metal, v3: cl(PART.none, MC.metal) });
     }
-    const lift = (a, b, k) => { const m = a.clone().lerp(b, 0.5); m.addScaledVector(a.clone().add(b).multiplyScalar(0.5).sub(new V3(0, 0.02, SK.cz)).normalize(), k); return m; };
+    const lift = (a, b, k) => { const m = a.clone().lerp(b, 0.5); m.addScaledVector(a.clone().add(b).multiplyScalar(0.5).sub(new V3(0, 0.02, SK.cz)).normalize(), k); if (SH.top && m.y > 0.12) m.z += k; return m; };
     if (q >= 2) {
       // criss-cross: bottom bar, then diagonals alternating over/under at the crossing
       const E = eyeT.map((t) => [eyeAt(1, t).p, eyeAt(-1, t).p]);
@@ -1335,7 +1401,7 @@ function shoeParts(lv) {
         laceFlat([E[r][1], lift(E[r][1], E[r + 1][0], r % 2 === 0 ? 0.0048 : 0.0072), E[r + 1][0]], 7);
       }
     } else {
-      for (const t of eyeT.slice(0, 4)) { const a = eyeAt(1, t).p, b = eyeAt(-1, t).p; laceFlat([a, lift(a, b, 0.005), b], 4); }
+      for (const t of eyeT.slice(0, SH.top ? 6 : 4)) { const a = eyeAt(1, t).p, b = eyeAt(-1, t).p; laceFlat([a, lift(a, b, 0.005), b], 4); }
     }
     // bow at the top lace: two loops + two tails with aglets
     const A = eyeAt(1, eyeT[eyeT.length - 1]).p, Bm = eyeAt(-1, eyeT[eyeT.length - 1]).p;
@@ -1352,19 +1418,18 @@ function shoeParts(lv) {
     }
   }
   // ---- heel pull loop (webbing)
-  if (lv >= 1) {
-    const c = skCollar(Math.PI, new V3());
+  if (lv >= 1 && SH.loop) {
+    const c = skUpper(Math.PI, skTop(), new V3());
     const pts = [new V3(-0.0075, c.y - 0.012, c.z - 0.0045), new V3(-0.0078, c.y + 0.008, c.z - 0.0075), new V3(0, c.y + 0.0185, c.z - 0.0105), new V3(0.0078, c.y + 0.008, c.z - 0.0075), new V3(0.0075, c.y - 0.012, c.z - 0.0045)];
     const sw = K.sweep(pts, { seg: q >= 2 ? 12 : 6, radial: 6, capSteps: 2, radius: () => 0.0042, flat: 0.28, outward: (P, o) => o.set(0, 0, -1) });
     const len = sw.curve.getLength(); const tA = sw.t, cA = sw.cs;
     parts.push({ geo: sw.geo, ex: CS.team, v3: cl(PART.heelTab, MC.webbing), uvFn: (i) => [tA[i] * len, cA[i]] });
   }
-  _shoeCache.set(lv, parts);
   return parts;
 }
 
-function addShoes(B, lv) {
-  const parts = shoeParts(lv);
+export function addShoes(B, lv, kind = null) {
+  const parts = shoeParts(lv, kind), shaft = !!SHOES[kind]?.top;
   for (const [s, sx] of [['L', 1], ['R', -1]]) {
     const F = K.REST['foot' + s];
     const move = new THREE.Matrix4().makeTranslation(F.x, 0, F.z);
@@ -1391,7 +1456,7 @@ function addShoes(B, lv) {
         ex: typeof pt.ex === 'function' ? (p, i) => pt.ex(p, i, uvA) : pt.ex,
         uv: pt.uvFn ? (i) => pt.uvFn(i) : !!pt.uv,
         v3: pt.v3,
-        weights: (p) => { const zl = p.z - F.z; const w = sstep(0.056, 0.092, zl) * sstep(0.1, 0.06, p.y); return [['toe' + s, w], ['foot' + s, 1 - w]]; },
+        weights: (p) => { const zl = p.z - F.z; const w = sstep(0.056, 0.092, zl) * sstep(0.1, 0.06, p.y); if (!shaft) return [['toe' + s, w], ['foot' + s, 1 - w]]; const up = sstep(0.098, 0.146, p.y); return [['toe' + s, w * (1 - up)], ['foot' + s, (1 - w) * (1 - up)], ['shin' + s, up]]; },
       });
     }
   }
@@ -1419,7 +1484,7 @@ export function tankGlass(level = 3) {
   const f = K.lathe(K.smoothProfile([[0, 0.0], [0.05, 0.0], [0.0598, 0.006], [0.0614, 0.03], [0.0614, 0.972], [0.0616, 0.996], [0.0605, 1.004], [0.054, 0.992], [0.036, 0.986], [0, 0.985]], lv >= 3 ? 14 : 8), T.seg);
   return { glass: g, fill: f };
 }
-function addTank(B, lv) {
+export function addTank(B, lv) {
   const T = TK_RES[lv], seg = T.seg;
   const TKN = K.TANK;
   const M = new THREE.Matrix4().makeRotationX(TKN.tilt).setPosition(TKN.center);
@@ -1498,12 +1563,28 @@ function addTank(B, lv) {
 /** Garments of the cloth mesh (tee, …) at a detail level. */
 export function addOutfit(B, level = 3) {
   const lv = clamp(level | 0, 0, 4);
-  addTee(B, lv);
-  addHarness(B, lv);
-  addShorts(B, lv);
-  addSocks(B, lv);
+  addTeeParts(B, lv);
+  replay(B, 'harness|' + lv, (R) => addHarness(R, lv));
+  replay(B, 'shorts|' + lv, (R) => addShorts(R, lv));
+  replay(B, 'socks' + SOCK.top + '|' + lv, (R) => addSocks(R, lv));
   addShoes(B, lv);
-  addTank(B, lv);
+  replay(B, 'tank|' + lv, (R) => addTank(R, lv));
+}
+/**
+ * The shared builders cost far more than placing their result, and most outfits use the same ones: record what a builder
+ * hands to the Builder once per body level, then replay it into each outfit.
+ */
+const recorded = new Map();
+export function replay(B, key, build) {
+  let parts = recorded.get(key);
+  if (!parts) { parts = []; build({ add(g, o) { parts.push([g, o]); return this; } }); recorded.set(key, parts); }
+  for (const [g, o] of parts) B.add(g, o);
+}
+/** The tee, its crew collar and its short sleeves, from the recordings. */
+export function addTeeParts(B, lv, { crew = true, sleeves = true } = {}) {
+  replay(B, 'tee|' + lv, (R) => addTee(R, lv, { collar: true, sleeve: true }));
+  if (crew) replay(B, 'crew|' + lv, (R) => addTee(R, lv, { bare: true, sleeve: true }));
+  if (sleeves) for (const s of ['L', 'R']) replay(B, 'sleeve' + s + '|' + lv, (R) => addSleeve(R, lv, s));
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1527,9 +1608,9 @@ function smoothOnMesh(g, v, iters, mask = null) {
     for (let i = 0; i < n; i++) if (cnt[i] > 0 && (!mask || mask[i])) v[i] = 0.5 * v[i] + 0.5 * acc[i] / cnt[i];
   }
 }
-export function bakeBodyAO(skin, cloth, level = 3) {
+export function bakeBodyAO(skin, cloth, level = 3, clothOnly = false) {
   const lv = clamp(level | 0, 0, 4);
-  const cell = [0.016, 0.012, 0.0105, 0.0088, 0.0078][lv];
+  const cell = [0.016, 0.012, 0.0105, 0.0088, 0.0078][clothOnly ? Math.min(lv, 2) : lv];   // one bake per outfit: coarser occluders
   const RAD = 0.04, R2 = RAD * RAD, GC = RAD / 2;
   // ---- emitter clusters (grid cell × dominant normal axis so thin shells keep both faces)
   const cmap = new Map();
@@ -1612,7 +1693,7 @@ export function bakeBodyAO(skin, cloth, level = 3) {
     smoothOnMesh(cloth, ao, 3);
     cloth.setAttribute('aOcc', new THREE.BufferAttribute(ao, 1));
   }
-  {
+  if (!clothOnly) {
     const P = skin.attributes.position, N = skin.attributes.normal, C = skin.attributes.color, H = skin.attributes.aHead;
     const occ = new Float32Array(P.count), use = new Uint8Array(P.count);
     for (let i = 0; i < P.count; i++) {
