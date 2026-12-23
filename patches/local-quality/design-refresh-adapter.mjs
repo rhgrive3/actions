@@ -786,6 +786,8 @@ html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-settings .iw-head__title 
   position: sticky; z-index: 5; top: 0; min-height: 48px; margin: 0 calc((var(--sar) + var(--menu-gap)) * -1) 16px calc((var(--sal) + var(--menu-gap)) * -1); padding: var(--sat) calc(var(--sar) + 14px) 0 calc(var(--sal) + 4px); gap: 4px; background: #17151b; animation: none;
 }
 :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) :is(.iw-howto, .iw-credits, .iw-online) > .iw-head :is(.iw-head__blob, .iw-head__sub) { display: none; }
+/* a tap leaves :hover behind; the mouse nudge would push the button past the screen edge */
+:is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-backbtn:hover { transform: none; }
 :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) :is(.iw-howto, .iw-credits, .iw-online) > .iw-head .iw-backbtn { width: 44px; min-width: 44px; height: 44px; padding: 0; justify-content: center; background: none; color: #fff; box-shadow: none; }
 :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) :is(.iw-howto, .iw-credits, .iw-online) > .iw-head .iw-backbtn__arrow { width: 24px; height: 24px; margin: 0; background: none; color: #fff; box-shadow: none; }
 :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) :is(.iw-howto, .iw-credits, .iw-online) > .iw-head .iw-backbtn__arrow svg { width: 22px; height: 22px; }

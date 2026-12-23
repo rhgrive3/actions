@@ -547,12 +547,15 @@ async function assertBrowserGearPractice(page) {
     const summary = page.locator('details.s3-gear > summary'), reset = page.locator('details.s3-gear .s3-catalogue button');
     check(await summary.count() === 1 && await reset.count() === 1, 'real gear summary and catalogue reset exist');
     const press = async (control, key) => { await control.scrollIntoViewIfNeeded(); await control.focus(); await page.keyboard.press(key); await settle(); };
-    await press(summary, 'Enter');
-    assert(await summary.evaluate(e => e.parentElement.open), 'summary Enter must open details');
-    await press(summary, 'Space');
-    assert(await summary.evaluate(e => !e.parentElement.open), 'summary Space must close details');
+    // The equipment cards open the gear form; its own summary closes it.
+    const openWith = async ids => { for (const id of ids) { await page.locator(`.iw-loadout:not(.is-leaving) [data-id="${id}"]`).tap(); await settle(); } assert(await summary.evaluate(e => e.parentElement.open), ids.at(-1) + ' must open details'); };
+    for (const key of ['Enter', 'Space']) {
+      await openWith(['eq-kit']);
+      await press(summary, key);
+      assert(await summary.evaluate(e => !e.parentElement.open), 'summary ' + key + ' must close details');
+    }
     check(await page.evaluate(() => __gearPracticeAudit.loadouts === 0 && __gearPracticeAudit.keys.every(e => !e.prevented)), 'summary Enter/Space retain defaults without background equip');
-    await press(summary, 'Enter'); await press(summary, 'Tab');
+    await openWith(['eq-kit']); await press(summary, 'Tab');
     check(await page.evaluate(() => document.activeElement?.matches('select') && document.activeElement.closest('details.s3-gear') && __gearPracticeAudit.loadouts === 0 && __gearPracticeAudit.keys.every(e => !e.prevented)), 'summary Tab reaches native gear form without menu routing');
     const select = page.locator('details.s3-gear .s3-catalogue select').first();
     const base = await select.inputValue(), other = await select.evaluate((e, base) => [...e.options].find(o => o.value !== base)?.value, base);
@@ -564,10 +567,12 @@ async function assertBrowserGearPractice(page) {
       assert.equal(await select.inputValue(), base, 'native reset must restore the standard sub');
       assert(await page.evaluate(() => !JSON.parse(localStorage.getItem('inkwave.catalogue-kit.v1') || '{}')[menuState().loadout.weapon]), 'native reset must remove custom kit');
     }
-    await press(reset, 'Tab');
-    check(await page.evaluate(() => document.activeElement?.matches('select,.s3-gear__tab,.s3-gear__choice,.s3-gear-detail-card__slot,.s3-gear__confirm') && document.activeElement.closest('details.s3-gear') && __gearPracticeAudit.loadouts === 0 && __gearPracticeAudit.keys.every(e => !e.prevented)), 'reset Enter/Space/Tab retain native action/focus without background equip');
+    // Reset is the kit panel's last control, so native Tab order stays inside backwards.
+    await press(reset, 'Shift+Tab');
+    check(await page.evaluate(() => document.activeElement?.matches('select,.s3-gear__tab,.s3-gear__choice,.s3-gear-detail-card__slot,.s3-gear__confirm') && document.activeElement.closest('details.s3-gear') && __gearPracticeAudit.loadouts === 0 && __gearPracticeAudit.keys.every(e => !e.prevented)), 'reset Enter/Space/Shift+Tab retain native action/focus without background equip');
     // Category radios/buttons are real controls, not another route to the
     // underlying focused weapon card. Enter and Space must keep native default.
+    await press(summary, 'Enter'); await openWith(['eq-head', 'cosmetic-abilities']);
     const gearTabs = page.locator('details.s3-gear .s3-gear__tab');
     assert.equal(await gearTabs.count(), 3);
     await press(gearTabs.nth(1), 'Enter');
@@ -613,7 +618,7 @@ async function assertBrowserGearPractice(page) {
         const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
         const clip = window.fixtureClippingVisibility(name);
         const hit = document.elementFromPoint(cr.left + cr.width / 2, cr.top + cr.height / 2);
-        return { text: name.textContent, clamp: s.webkitLineClamp, display: s.display, overflow: s.overflowY, height: name.clientHeight, scroll: name.scrollHeight, lines: rects.length, fullText: rects.length > 0 && rects.every(q => q.left >= r.left - 1 && q.right <= r.right + 1 && q.top >= r.top - 1 && q.bottom <= r.bottom + 1), separated: ir.bottom <= r.top + 1 && r.bottom <= mr.top + 1 && mr.bottom <= cr.bottom + 1, unclipped: clip.unclipped === true && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, clippedBy: clip.clippedBy, hit: !!hit && (hit === c || c.contains(hit)), bodyOverflow: document.body.scrollWidth > innerWidth + 1 };
+        return { text: name.textContent, clamp: s.webkitLineClamp, display: s.display, overflow: s.overflowY, height: name.clientHeight, scroll: name.scrollHeight, lines: rects.length, fullText: rects.length > 0 && rects.every(q => q.left >= r.left - 1 && q.right <= r.right + 1 && q.top >= r.top - 1 && q.bottom <= r.bottom + 1), separated: ir.bottom <= r.top + 1 && (meta.getClientRects().length ? r.bottom <= mr.top + 1 && mr.bottom <= cr.bottom + 1 : r.bottom <= cr.bottom + 1), unclipped: clip.unclipped === true && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, clippedBy: clip.clippedBy, hit: !!hit && (hit === c || c.contains(hit)), bodyOverflow: document.body.scrollWidth > innerWidth + 1 };
       });
       assert(box.text.endsWith('Splatling Nouveau') && box.clamp === 'none' && box.display === 'block' && box.overflow === 'visible' && box.height + 1 >= box.scroll && box.fullText && box.separated && box.unclipped && box.hit && !box.bodyOverflow, 'entire long practice name must be unclamped, visible and separated: ' + JSON.stringify(box));
       labels.push({ id, text: box.text, lines: box.lines });

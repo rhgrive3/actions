@@ -3,7 +3,7 @@ import { observeStreamedMusic } from './lib/inkwave-streamed-music-diagnostics.m
 import { classifyRetiredMenuAudioAbort } from './lib/inkwave-browser-media-admission.mjs';
 import { checkAcceptedDefaultConsumption } from './lib/inkwave-accepted-default-probe.mjs';
 import { checkWeaponAppearancePicker } from './lib/inkwave-weapon-appearance-probe.mjs';
-import { clickNativeKitCard } from './lib/inkwave-canonical-kit-input.mjs';
+import { clickNativeKitCard, turnToKitCard } from './lib/inkwave-canonical-kit-input.mjs';
 import { runQualityBrowserProbe } from '../patches/local-quality/quality-probe.mjs';
 import { runPaintMipmapBrowserProbe } from '../patches/local-quality/paint-mipmap-probe.mjs';
 import { checkHudAuthority, checkUiVisualProbes } from './check-inkwave-hud-authority.mjs';
@@ -152,7 +152,7 @@ try {
   result.idleLobby = await page.evaluate(() => ({ mode:globalThis.s3ProbeG.mode, allocated:!!globalThis.s3ProbeG.game.showcase.lob }));
   if (result.idleLobby.mode !== 'menu' || result.idleLobby.allocated) throw new Error('Idle menu allocated unused Online LobbySet');
   await page.evaluate(async () => { const { G } = await import(new URL('src/core/ctx.js',document.baseURI).href); G.game.debug.freeze(); G.game.menus.wipe.cancel(); G.game.menus.show('loadout', {wipe:false,light:false}); for(let i=0;i<90;i++)G.game.menus.update(1/60); });
-  await page.waitForSelector('.s3-gear');
+  await page.waitForSelector('.s3-gear', { state: 'attached' });
   // Wait for the real current screen, then use trusted browser pointer input.
   // DOM presence alone can include an old leaving screen and unopened panels.
   await page.waitForFunction(()=>{
@@ -178,6 +178,7 @@ try {
     },true);
   });
   for(const [id,k]of Object.entries(kitMenu.kits)){
+    await turnToKitCard(page,id);
     // Restore the real viewport after the appearance probe recreated loadout.
     // Scroll before waiting for the selected card's entrance/hit admission.
     await page.locator('.iw-loadout:not(.is-leaving) [data-id="w-'+id+'"]').evaluate(c=>c.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));
@@ -212,6 +213,7 @@ try {
     if(result.canonicalLoadout.length%10===0)console.error('active browser: canonical kits '+result.canonicalLoadout.length+'/'+Object.keys(kitMenu.kits).length);
   }
   await page.screenshot({path:path.join(evidence,'canonical-65-loadout.png'),animations:'disabled',timeout:90000});
+  await turnToKitCard(page,kitMenu.original);
   await page.locator('.iw-loadout:not(.is-leaving) [data-id="w-'+kitMenu.original+'"]').click();
   result.gearSelects = await page.locator('.s3-gear > fieldset:not(.s3-catalogue) select').count();
   if (result.gearSelects !== 12) throw new Error('Gear slots did not render');
