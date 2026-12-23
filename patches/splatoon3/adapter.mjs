@@ -523,6 +523,10 @@ export function adaptSource(rel, code) {
     code = replaceOnce(code, 'this.growing.push(g);', 'this.growing.push(g);', 'paint deferred growth record');
   }
   if (rel === 'src/game/character.js') {
+    code = replaceOnce(code,
+      'if (d.dual && d.inHandL) w.left = this._weaponInstance(d, true);',
+      'if (d.dual && d.inHandL) w.left = this._weaponInstance(getWeaponDef(kind, true), true);',
+      'use the matching left visual for asymmetric dualies');
     // Share the native weapon LOD decision before contact poses run. Move its
     // existing selection/geometry preparation; do not copy its distance rule.
     code = replaceOnce(code, '  _animWeapon(dt, s, w) {',
@@ -1716,13 +1720,16 @@ export function animateWeapon(w, st) {`, 'Slosher liquid paired spring coefficie
     code = replaceOnce(code,
       '      sprE(ps, 6, _av2.x * a, 2.2, 0.16, dt); sprE(ps, 8, _av2.z * a, 2.2, 0.16, dt);',
       '      sprELiquidPair(ps,_av2.x*a,_av2.z*a,dt);', 'Slosher liquid paired state updates');
-    code = replaceOnce(code, 'export function getWeaponDef(kind) {\n  if (!_cache.has(kind)) {', 'export function getWeaponDef(kind) {\n  kind = weaponModelKey(kind); // weapon ID → its own model, else the shared family model\n  if (!_cache.has(kind)) {', 'per-weapon model cache key');
-    code = replaceOnce(code, 'const d = finishParts((BUILDERS[kind] || buildShooter)());', 'const d = finishParts(buildWeaponModel(kind, referenceWeaponModel((BUILDERS[weaponModelFamily(kind)] || buildShooter)())));', 'base weapon reference silhouettes and per-weapon models');
+    code = replaceOnce(code, 'export function getWeaponDef(kind) {\n  if (!_cache.has(kind)) {',
+      'const leftWeaponDefs = new Map();\nexport function getWeaponDef(kind, left = false) {\n  kind = weaponModelKey(kind);\n  const distinctLeft = left === true && weaponHasDistinctLeft(kind);\n  const cache = distinctLeft ? leftWeaponDefs : _cache;\n  if (!cache.has(kind)) {', 'per-weapon model cache key including distinct left visual');
+    code = replaceOnce(code, 'const d = finishParts((BUILDERS[kind] || buildShooter)());',
+      'const d = finishParts(buildWeaponModel(kind, referenceWeaponModel((BUILDERS[weaponModelFamily(kind)] || buildShooter)()), distinctLeft));', 'base weapon reference silhouettes and per-weapon models');
+    code = replaceOnce(code, '    _cache.set(kind, d);\n  }\n  return _cache.get(kind);', '    cache.set(kind, d);\n  }\n  return cache.get(kind);', 'cache the corresponding held weapon definition');
     code = replaceOnce(code, 'export function animateWeapon(w, st) {', 'export function animateWeapon(w, st) {\n  const pose = w.def.parts?.canopy ? { ...st, near: true } : st;\n  animateNativeWeapon(w, pose);\n  if (w.def.animate && pose.near !== false) w.def.animate(w, pose);\n}\nfunction animateNativeWeapon(w, st) {', 'per-weapon part animation after the native family channels');
     code = replaceOnce(code, '    if (ft >= 0.15 && ft - dt < 0.15) w.drumW += 34;', '    const release = st.flickReleaseTime ?? 0.15;\n    if (ft >= release && ft - dt < release) w.drumW += 34;', 'roller drum release impulse');
     code = replaceOnce(code, 'const BUILDERS = { shooter: buildShooter, roller: buildRoller,', 'const BUILDERS = { shooter: buildShooter, roller: () => rollerFoldModel(rollerModel(buildRoller())),', 'roller drum proportions and articulated middle hinge');
     code = replaceOnce(code, 'blaster: buildBlaster,', 'blaster: () => blasterMechanism(buildBlaster()),', 'blaster S3 lever/spring-front mechanism channels');
-    return "import { referenceWeaponModel } from '../../patches/splatoon3/runtime/weapon-reference-models.mjs';\nimport { buildWeaponModel, weaponModelKey, weaponModelFamily } from '../../patches/splatoon3/runtime/weapon-models/registry.mjs';\nimport { rollerModel } from '../../patches/splatoon3/runtime/roller-model.mjs';\nimport { rollerFoldModel } from '../../patches/splatoon3/runtime/roller-fold.mjs';\nimport { blasterMechanism } from '../../patches/splatoon3/runtime/blaster-mechanism-model.mjs';\n" + code;
+    return "import { referenceWeaponModel } from '../../patches/splatoon3/runtime/weapon-reference-models.mjs';\nimport { buildWeaponModel, weaponHasDistinctLeft, weaponModelKey, weaponModelFamily } from '../../patches/splatoon3/runtime/weapon-models/registry.mjs';\nimport { rollerModel } from '../../patches/splatoon3/runtime/roller-model.mjs';\nimport { rollerFoldModel } from '../../patches/splatoon3/runtime/roller-fold.mjs';\nimport { blasterMechanism } from '../../patches/splatoon3/runtime/blaster-mechanism-model.mjs';\n" + code;
   }
   if (rel === 'src/audio/music.js') {
     // Match-start Opening cue (issue #605): an original short sting for the pre-GO intro.

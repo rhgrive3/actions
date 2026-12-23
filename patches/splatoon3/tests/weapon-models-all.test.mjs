@@ -61,6 +61,12 @@ test('every main weapon model keeps finite geometry, grips, muzzle socket and na
     const m = new THREE.Matrix4().compose(d.handR.pos, d.handR.quat, V).multiply(new THREE.Matrix4().compose(d.inHand.pos, d.inHand.quat, V));
     assert.ok(m.elements.every((n, i) => Math.abs(n - (i % 5 === 0 ? 1 : 0)) < 1e-6), id + ' attachment roundtrip');
     d.body.computeBoundingBox(); const box = d.body.boundingBox.clone();
+    // Team-tinted nozzle meshes can extend beyond the fixed-color housing.
+    // Check the socket against the whole visible weapon, not just its paint layer.
+    for (const geo of [d.ink, d.glass, d.glow]) {
+      if (!geo) continue;
+      geo.computeBoundingBox(); if (!geo.boundingBox.isEmpty()) box.union(geo.boundingBox);
+    }
     if (d.drum) { d.drum.computeBoundingBox(); box.union(d.drum.boundingBox.clone().translate(d.drumAt)); }
     for (const p of Object.values(d.parts)) { p.geo.computeBoundingBox(); if (!p.geo.boundingBox.isEmpty()) box.union(p.geo.boundingBox.clone().translate(p.pivot)); }
     assert.ok(box.expandByScalar(0.06).containsPoint(d.muzzle), id + ' muzzle socket on the model');

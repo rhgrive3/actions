@@ -23,4 +23,5 @@ node scripts/check-map3-liveliness.mjs --site _site \
   --evidence-dir /tmp/map3-channel --check-channel-prints
 ```
 Capture the same views at the previous revision with `--check-sticker-atlas`
-in place of `--check-channel-prints`. Kelpline is an unchanged control.
+in place of `--check-channel-prints`. Kelpline remaps only slot 3, for its single
+fitted KRAKEN mark (see `waterfront-row-pass.md`).

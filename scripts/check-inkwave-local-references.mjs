@@ -14,7 +14,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "native-stages/runtime/engine.mjs",
     "sourceInputKey": "upstream/src/game/nav.js",
     "sourceSha256": "c74024c814873f4287e80a9c8032f62ad2f511350d7b7db63e85a4c7e8b8a2cd",
-    "targetSha256": "7bf0190e65a7d84167ebf71c863071142033653c48f402e6b18715505798db26"
+    "targetSha256": "0dc171a349bf134015d26bd314de1a40e76f80654db7db9284037bfbb3399b4c"
   },
   {
     "source": "inkwave-public/src/world/maps.js",
@@ -23,7 +23,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "practice-range/stage/layout.mjs",
     "sourceInputKey": "upstream/src/world/maps.js",
     "sourceSha256": "13a5f9649819036bd896ca665541aaf7c2615980a707401f99ec1680696d1519",
-    "targetSha256": "8903cb70167972cac2388dbb5f92f7b70ed2abb032a6971df8b7c84c84014acb"
+    "targetSha256": "020d45e10967e00270b2dfe10e29de0c61a9e5e80ef8ce01a5c16a78249a0eb2"
   },
   {
     "source": "inkwave-public/src/world/maps.js",
@@ -59,7 +59,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "practice-range/stage/props.mjs",
     "sourceInputKey": "upstream/src/world/stages/index.js",
     "sourceSha256": "28db2307f3df512fa28b9b2c13d4b29143c933823437bd7646b23f520e619574",
-    "targetSha256": "3e25e26649a3360fae11c5a3992e335c4bf47b759d56907f864c7ed58565ed85"
+    "targetSha256": "7e2f44a39a28683c5e51b411ad0f9f31d77b765fb94fa921f408aee33d169674"
   },
   {
     "source": "inkwave-public/src/world/stages/index.js",
@@ -77,7 +77,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "practice-range/stage/layout.mjs",
     "sourceInputKey": "upstream/src/world/stages/index.js",
     "sourceSha256": "28db2307f3df512fa28b9b2c13d4b29143c933823437bd7646b23f520e619574",
-    "targetSha256": "8903cb70167972cac2388dbb5f92f7b70ed2abb032a6971df8b7c84c84014acb"
+    "targetSha256": "020d45e10967e00270b2dfe10e29de0c61a9e5e80ef8ce01a5c16a78249a0eb2"
   },
   {
     "source": "inkwave-public/src/world/stages/index.js",
@@ -86,7 +86,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "practice-range/stage/murals.mjs",
     "sourceInputKey": "upstream/src/world/stages/index.js",
     "sourceSha256": "28db2307f3df512fa28b9b2c13d4b29143c933823437bd7646b23f520e619574",
-    "targetSha256": "5541174932dcdc23b272f1afac24b3e761f67ee4c73113415bfa65d079bd38b2"
+    "targetSha256": "fd228b4b15569278271cf9b180cb424f457bbe347db7cfa2d395e64c802ac2e5"
   },
   {
     "source": "inkwave-public/src/world/stages/range-data.js",
@@ -95,7 +95,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "practice-range/stage/layout.mjs",
     "sourceInputKey": "upstream/src/world/stages/range-data.js",
     "sourceSha256": "659cc654b16f1defa8cc83fe5dd53195e39936f3c8fd99161c829e6206ca0d46",
-    "targetSha256": "8903cb70167972cac2388dbb5f92f7b70ed2abb032a6971df8b7c84c84014acb"
+    "targetSha256": "020d45e10967e00270b2dfe10e29de0c61a9e5e80ef8ce01a5c16a78249a0eb2"
   },
   {
     "source": "inkwave-public/src/world/stages/range-data.js",
@@ -104,7 +104,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "practice-range/stage/props.mjs",
     "sourceInputKey": "upstream/src/world/stages/range-data.js",
     "sourceSha256": "659cc654b16f1defa8cc83fe5dd53195e39936f3c8fd99161c829e6206ca0d46",
-    "targetSha256": "3e25e26649a3360fae11c5a3992e335c4bf47b759d56907f864c7ed58565ed85"
+    "targetSha256": "7e2f44a39a28683c5e51b411ad0f9f31d77b765fb94fa921f408aee33d169674"
   },
   {
     "source": "inkwave-public/src/world/stages/range-data.js",
@@ -122,7 +122,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "practice-range/stage/murals.mjs",
     "sourceInputKey": "upstream/src/world/stages/range-data.js",
     "sourceSha256": "659cc654b16f1defa8cc83fe5dd53195e39936f3c8fd99161c829e6206ca0d46",
-    "targetSha256": "5541174932dcdc23b272f1afac24b3e761f67ee4c73113415bfa65d079bd38b2"
+    "targetSha256": "fd228b4b15569278271cf9b180cb424f457bbe347db7cfa2d395e64c802ac2e5"
   },
   {
     "source": "inkwave-public/local-hair/game-boot.mjs",
@@ -131,7 +131,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "loading-cache/runtime/startup.mjs",
     "sourceInputKey": "upstream/local-hair/game-boot.mjs",
     "sourceSha256": "15fade306572486eecea4c2998dd4309888b5656659b4f2ebffb93f14f979ae7",
-    "targetSha256": "54d4d843091807d7016ccc372b882e8dcc088ac4bd96091114b3dfccbda9392c"
+    "targetSha256": "e0f7330d6b38f5ebedec7da6c5f509e1b07762bf0cde120575cffe148b3037a4"
   },
   {
     "source": "inkwave-public/src/game/showcase.js",
@@ -139,7 +139,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "target": "patches/splatoon3/runtime/weapon-appearance.mjs",
     "inputKey": "patch/runtime/weapon-appearance.mjs",
     "sourceInputKey": "upstream/src/game/showcase.js",
-    "sourceSha256": "2ec5a7a3906e96e4f17997d443a3f0a1ffec51f3afba117ff20590e303d20004",
+    "sourceSha256": "6b14a68d47f2bce2f538b45b5ca1ad2e3bdb6c8496f4bf2c8362ef640739417b",
     "targetSha256": "4fef8568c3735a8e26d375a0d0c184cfdd22fcbf42937704c5dc4a2417b18bfc"
   }
 ]);
