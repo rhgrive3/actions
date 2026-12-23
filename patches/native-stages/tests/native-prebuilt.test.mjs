@@ -101,7 +101,8 @@ if (!vm.SourceTextModule) {
   }
   async function load(env, stages, id, options, signal) {
     const m = new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/prebuilt-load.mjs', import.meta.url), 'utf8'), {context: env.context});
-    await m.link(spec => spec === './prebuilt-format.mjs' ? env.format : env.make({nativeStageBuild: {prebuilt: {baseURL: '../../native-prebuilt/', stages}}}));
+    const turf=new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/turf-precompute.mjs',import.meta.url),'utf8'),{context:env.context});
+    await m.link(spec => spec === './prebuilt-format.mjs' ? env.format : spec === './turf-precompute.mjs' ? turf : env.make({nativeStageBuild: {prebuilt: {baseURL: '../../native-prebuilt/', stages}}}));
     await m.evaluate();
     return m.namespace.loadPrebuiltSource(id, signal, options);
   }

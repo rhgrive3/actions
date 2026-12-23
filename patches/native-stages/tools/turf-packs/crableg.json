@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "crableg",
+  "sourceStageSha256": "5aaeddb66da91fbec83ae438012b07447122dfa888c53f89191d94d8bab1d8f1",
+  "rulesSha256": "c6963d2dc8f20ba22e07e9d9198c9992883c6a49087c38f3ffd7be8fe1551bd2",
+  "cells": 3340757,
+  "faces": 50752,
+  "waterY": -1.6,
+  "bytes": 423939,
+  "sha256": "5414e783702e89366a29258a8ef18548115d8044995ac6936701c2a3059a28b7",
+  "assetBytes": 37322,
+  "assetSha256": "0808a5e405e027046bd479b4618e584de8117ad835a44d5ec662f677de2f0e6d"
+}

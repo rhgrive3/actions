@@ -3,60 +3,12 @@
 // authoritative; gameplay state is only read here.
 import { specialMotionAllowsAction, bombMotionAllowsAction, specialAllowsMainWeapon } from './action-admission.mjs';
 import { clearRemoteDodgeClock, remoteDodgePresentation } from './remote-dodge-clock.mjs';
+import { SLIDE_CHANNELS, SLIDE_RISE_FRAMES, SLIDE_ROLL_FRAMES, SLIDE_SEAT, SLIDE_TURN_BACK, applySlideKey, sampleSlideRoll,
+  slideCoilWeight, slideHeadingWeight, slideKneelKey, slideKneelWeight } from './dualies-slide-pose.mjs';
 const INSTALL = Symbol.for('inkwave.splatoon3.dualies-motion.v1');
 const clamp01 = x => Math.max(0, Math.min(1, x));
-// A single smoothstep over a roll goes almost motionless halfway through,
- // then snaps its remaining turn into the feet-plant. The native action clock
- // stays authoritative. Integrate a C1 rotation curve through the real roll.
-export function dualiesTurnFraction(progress, calibration = DUALIES_MOTION_CALIBRATION) {
-  const { turnStart: start, turnCruise: cruise, turnAtCruise: at, turnEnd: end } = calibration;
-  const u = clamp01(progress);
-  if (u <= start) return 0;
-  if (u >= end) return 1;
-  const h0 = cruise - start, h1 = end - cruise;
-  if (!(h0 > 0 && h1 > 0 && at > 0 && at < 1)) return clamp01((u - start) / Math.max(1e-6, end - start));
-  const a = at / h0, b = (1 - at) / h1;
-  const tangent = (h0 + h1) / (h0 / a + h1 / b);
-  const first = u <= cruise;
-  const lo = first ? start : cruise, h = first ? h0 : h1;
-  const v = (u - lo) / h, v2 = v * v, v3 = v2 * v;
-  const startValue = first ? 0 : at, endValue = first ? at : 1;
-  const m0 = first ? 0 : tangent, m1 = first ? tangent : 0;
-  return Math.max(0, Math.min(1,
-    (2 * v3 - 3 * v2 + 1) * startValue + (v3 - 2 * v2 + v) * h * m0
-    + (-2 * v3 + 3 * v2) * endValue + (v3 - v2) * h * m1));
-}
-
-// Fraction of the roll's ground distance covered at progress u, for the same
-// profile that moves the actor: geometric per-frame retention `kd` when the
-// weapon sources MoveStepKd (catalogue Dualies), otherwise the cubic default
-// 1.5u - .5u^3 shared by movement-physics and catalog-dualies-motion.
-export function dualiesRollTravelFraction(progress, kd = null, durationSeconds = 0) {
-  const u = clamp01(progress);
-  if (kd > 0 && kd < 1 && durationSeconds > 0) {
-    const log = Math.log(kd) * durationSeconds * 60;
-    return clamp01(Math.expm1(log * u) / Math.expm1(log));
-  }
-  return clamp01(1.5 * u - .5 * u * u * u);
-}
-
-// Roll turn driven by distance, not by a separate clock: the tucked body turns
-// in step with the ground it covers (fast at the push-off, slowing with the
-// braking), completes one turn when 96 % of the distance is covered, and eases
-// the last 15 % of the turn into the landing (C1, no snap at either end).
-// INKWAVE calibration; no Nintendo joint curve is published.
-export const DUALIES_ROLL_TURN = Object.freeze({ completeAtTravel: .96, landingEase: .15 });
-export function dualiesRollTurnFraction(progress, motion = null) {
-  const travel = dualiesRollTravelFraction(progress, motion?.kd, motion?.dur);
-  const t = clamp01(travel / DUALIES_ROLL_TURN.completeAtTravel), e = DUALIES_ROLL_TURN.landingEase;
-  if (t <= 1 - e) return t;
-  const x = (t - (1 - e)) / e;
-  return (1 - e) + e * (-x * x * x + x * x + x);
-}
-
-// Startup (sourced ChargeFrame / legacy 4F) leans into the tuck progressively
-// instead of snapping into it on the first frame, and drops the body by the
-// same amount the roll starts with, so the roll does not jump down 0.26.
+// Startup (sourced ChargeFrame / legacy 4F): eased share of the effort face and
+// squash the native pose adds while the body coils.
 export function dualiesStartupProgress(dodge) {
   const total = dodge?.startupDur;
   if (!(total > 0)) return 1;
@@ -64,13 +16,6 @@ export function dualiesStartupProgress(dodge) {
   const p = clamp01(1 - remaining / total);
   return p * p * (3 - 2 * p);
 }
-export const DUALIES_ROLL_DROP = .26; // native tumbleDrop at full tuck
-
-export const DUALIES_MOTION_CALIBRATION = Object.freeze({
-  status: 'visual calibration on the public INKWAVE rig; not Nintendo joint data',
-  turnStart: .12, turnCruise: .62, turnAtCruise: .76, turnEnd: .94,
-});
-
 export function dualiesMotionSnapshot(ch) {
   const installation = ch?.constructor?.prototype?.[INSTALL];
   const s = installation?.states.get(ch);
@@ -86,12 +31,16 @@ export function installDualiesMotion({ Character, WeaponRunner, CHARACTER_CHANNE
   const states = new WeakMap(), disposed = new WeakSet();
   Object.defineProperty(proto, INSTALL, { value: { states, disposed, admission } });
   const updateStates = proto._updateStates, buildPose = proto._buildPose, dodge = proto._poseDodge;
-  const poseLook = proto._poseLook;
+  const poseLook = proto._poseLook, hair = proto._updateHair;
   const poseWeapon = proto._poseWeapon, setWeapon = proto.setWeapon, dispose = proto.dispose;
   const setVisible = proto.setVisible;
   function state(ch) {
     let s = states.get(ch);
-    if (!s) { s = { phase: null, progress: 0, x: 0, z: 1, blockedRoll: null }; states.set(ch, s); }
+    if (!s) {
+      s = { phase: null, progress: 0, x: 0, z: 1, blockedRoll: null, coil: 0, frame: 0, heading: 0, action: null,
+        low: 0, sink: 0, back: 0, lowFrame: 0, lowHeading: 0, lateral: 0, rearLeft: false, landed: false };
+      states.set(ch, s);
+    }
     return s;
   }
   function enabled(ch) { return ch.s3DualiesMotionEnabled !== false && !disposed.has(ch) && ch.dual && ch.weaponKind === 'dualies'; }
@@ -166,6 +115,58 @@ export function installDualiesMotion({ Character, WeaponRunner, CHARACTER_CHANNE
     return { lock: s.phase === 'plant' || s.phase === 'roll' && s.progress > .55,
       foot: s.phase !== 'roll' || s.progress > .86 };
   }
+  const wrap = x => x - Math.PI * 2 * Math.round(x / (Math.PI * 2));
+  const key = new Float64Array(SLIDE_CHANNELS), kneel = new Float64Array(SLIDE_CHANNELS);
+  // Presentation clock of the slide: frames since the push-off, the heading the
+  // body turns to, and how much of the low stance is still held. The runner (or
+  // the remote epoch) stays the owner of every phase; this only follows it.
+  function track(ch, s, dt) {
+    const acting = s.phase === 'startup' || s.phase === 'roll';
+    if (acting) {
+      const token = s.remoteClock || s.runner?.dodge || ch, yaw = Math.atan2(s.x, s.z);
+      if (s.action !== token) { s.action = token; s.heading = Math.abs(yaw) > Math.PI - 1e-6 ? Math.PI : yaw; }
+      else s.heading += wrap(yaw - s.heading);
+      const clock = s.remoteClock, d = clock ? null : s.runner?.dodge;
+      s.coil = s.phase === 'roll' ? 1 : clock ? clamp01((clock.playbackTime - clock.epoch) / clock.startupDur)
+        : d?.startupDur > 0 ? clamp01(1 - d.startup / d.startupDur) : 1;
+      s.frame = s.phase === 'roll' ? s.progress * SLIDE_ROLL_FRAMES : 0;
+      s.landed = false;
+    } else if (s.phase === 'plant') {
+      if (!s.landed) {
+        s.landed = true; s.lateral = s.action ? Math.abs(Math.sin(s.heading)) : 0;
+        s.rearLeft = s.lateral > .4 && Math.sin(s.heading) > 0;
+        // A stance entered without its slide (late join, recycled actor) starts settled.
+        s.lowFrame = s.action ? SLIDE_ROLL_FRAMES : SLIDE_ROLL_FRAMES * 3;
+        s.lowHeading = s.action ? s.heading : 0;
+      } else s.lowFrame += dt * 60;
+      s.low = 1;
+    } else {
+      s.action = null; s.landed = false;
+      s.low = ch.kidForm && ch.grounded && !ch.dance ? Math.max(0, s.low - dt * 60 / SLIDE_RISE_FRAMES) : 0;
+    }
+  }
+  function poseLow(ch, s, P) {
+    s.sink = s.back = 0;
+    if (!(s.low > 0)) return;
+    const height = P[C.MODEL + 1] + P[C.HIPS_P + 1];
+    const settle = slideKneelWeight(s.lowFrame, s.lateral), hands = 1 - clamp01((s.lowFrame - SLIDE_ROLL_FRAMES) / 4);
+    slideKneelKey(s.lateral, s.rearLeft, kneel);
+    for (let i = 0; i < SLIDE_CHANNELS; i++) key[i] = SLIDE_SEAT[i] + (kneel[i] - SLIDE_SEAT[i]) * settle;
+    const w = s.low * s.low * (3 - 2 * s.low), grip = w * hands * hands * (3 - 2 * hands);
+    applySlideKey(P, C, key, w, grip, (s.lowFrame - SLIDE_TURN_BACK.from) / (SLIDE_TURN_BACK.to - SLIDE_TURN_BACK.from));
+    // The pistols ride down with the chest; shot queries do not (see shotOrigin).
+    // Sitting back also swings them up and back about the hips, by about .3 per rad.
+    s.back = -key[1] * .3 * w;
+    s.sink = P[C.MODEL + 1] + P[C.HIPS_P + 1] - height + s.back;
+    // Leaning back must not lift the aim: take the lean out of both pistols.
+    P[C.ANCR] -= key[1] * (w - grip); P[C.ANLR] -= key[1] * (w - grip);
+    turnBody(P, s.lowHeading * slideHeadingWeight(s.lowFrame) * w, 1);
+  }
+  // Turn the whole body, while the face goes ahead of it to the aim.
+  function turnBody(P, yaw, look) {
+    P[C.MODELR + 1] += yaw;
+    P[C.HLY] += Math.max(-1, Math.min(1, -yaw)) * look;
+  }
   proto._updateStates = function (dt, input) {
     this.s3DualiesPlanted = false;
     const before = this.lockW;
@@ -195,8 +196,21 @@ export function installDualiesMotion({ Character, WeaponRunner, CHARACTER_CHANNE
     const target = s.phase === 'plant' ? 1 : s.phase === 'roll' && s.progress > .55 ? 1 : 0;
     this.lockW = active ? before + (target - before) * (1 - Math.exp(-(target ? 18 : 7) * dt)) : 0;
     if (s.phase !== 'roll') this.tumble = this.tumbleDrop = 0;
+    track(this, s, dt);
+    // Standing up in place is still part of the stance; walking off hands the
+    // legs back to the locomotion at once and only blends the joints over.
+    if (!s.phase && s.low > .02 && !(this.gv > .3)) this.s3DualiesPlanted = true;
     return result;
   };
+  function poseCoil(ch, s, P) {
+    // Out of a held turret stance, coil from that stance and not from standing.
+    const before = P[C.MODELR + 1];
+    if (s.low > 0) poseLow(ch, s, P);
+    const w = slideCoilWeight(s.coil), held = P[C.MODELR + 1] - before;
+    applySlideKey(P, C, sampleSlideRoll(0, key), w, w, 1);
+    turnBody(P, (s.heading - held) * w, 0);
+    ch.tumble = ch.tumbleDrop = 0;
+  }
   proto._poseDodge = function (P, elapsed) {
     if (!enabled(this) || states.get(this)?.nativeFallback) return dodge.call(this, P, elapsed);
     const s = states.get(this);
@@ -207,17 +221,30 @@ export function installDualiesMotion({ Character, WeaponRunner, CHARACTER_CHANNE
       this.tumble = this.tumbleDrop = 0;
       return;
     }
-    // A roll that had a startup is already tucked: start the native pose at
-    // its full-tuck point instead of un-tucking for one frame.
+    // The native pose still supplies the effort face, ears and squash. The body
+    // itself follows the frame table: heading first, then a forward somersault
+    // about (up x slide direction). The root-local axis is reprojected from the
+    // fixed world direction above, so camera yaw does not rotate the tumble.
     const motion = s.remoteClock ? null : s.runner?.dodge;
     const tucked = motion?.startupDur > 0 ? Math.max(s.progress, .1) : s.progress;
     const result = dodge.call(this, P, tucked * this.dodgeDur);
-    // Keep original native tuck, weapon grips and IK. The turn follows the
-    // roll's own distance profile (see dualiesRollTurnFraction). Root-local
-    // axis is reprojected from the fixed world dodge direction above, so
-    // camera yaw does not rotate the physical tumble.
-    this.tumble = s.progress < 1 ? 2 * Math.PI * dualiesRollTurnFraction(s.progress, motion) : 0;
+    sampleSlideRoll(s.frame, key);
+    applySlideKey(P, C, key, 1, 1, (s.frame - SLIDE_TURN_BACK.from) / (SLIDE_TURN_BACK.to - SLIDE_TURN_BACK.from));
+    turnBody(P, s.heading * slideHeadingWeight(s.frame), clamp01((s.frame - 7) / 2));
+    this.tumble = s.progress < 1 ? key[0] * Math.PI / 180 : 0;
+    this.tumbleDrop = 0;
     this.tumbleX = s.z; this.tumbleZ = -s.x;
+    s.low = 0;
+    return result;
+  };
+  // A 360 degree turn in 0.2 s winds the strand springs up to their limits, and
+  // they then ring for over a second. In the footage the tentacles trail the
+  // landing for about ten frames and hang again, so bleed off that extra swing.
+  proto._updateHair = function (dt, ...rest) {
+    const result = hair.call(this, dt, ...rest), s = states.get(this);
+    if (!s || !this.hv || !(dt > 0)) return result;
+    const calm = s.phase === 'roll' ? 9 : s.low > 0 && s.lowFrame < 34 ? 16 : 0;
+    if (calm) { const k = Math.exp(-calm * dt); for (const v of [this.hv, this.tipV]) if (v) for (let i = 0; i < v.length; i++) v[i] *= k; }
     return result;
   };
   proto._buildPose = function (dt, input) {
@@ -232,6 +259,7 @@ export function installDualiesMotion({ Character, WeaponRunner, CHARACTER_CHANNE
     // Keep the fallback at the native boundary before gaze/face/dance/life.
     // Applying it after _buildPose delayed effort and changed head composition.
     if (enabled(this) && s?.phase === 'roll' && !s.posed) this._poseDodge(this.P, 0);
+    else if (enabled(this) && s && s.phase !== 'startup') poseLow(this, s, this.P);
     return poseLook.call(this, dt, input);
   };
   proto._poseWeapon = function (dt, input) {
@@ -267,7 +295,23 @@ export function installDualiesMotion({ Character, WeaponRunner, CHARACTER_CHANNE
   // so turning, pitch and the kid scale are respected without allocations.
   function shotOrigin(ch, out, left) {
     const s = states.get(ch);
-    if (!s || !(s.dx || s.dy || s.dz) || ch.form !== 'kid' || !ch.weapon?.left) return out;
+    if (s && (s.phase === 'startup' || s.phase === 'roll') && ch.form === 'kid' && ch.weapon?.left) {
+      // Some Dualies fire inside the slide. The tumbling pistols pass through the
+      // floor and behind the back there, so rounds leave from the turret-stance
+      // hands instead; the muzzle FX is still connected to the drawn barrels.
+      const m = ch.root.matrixWorld.elements, p = Math.max(-.8, Math.min(1, ch.aimP));
+      const x = left ? .1 : -.1, y = .76 + .55 * Math.sin(p), z = .6 * Math.cos(p);
+      return out.set(m[0]*x + m[4]*y + m[8]*z + m[12], m[1]*x + m[5]*y + m[9]*z + m[13], m[2]*x + m[6]*y + m[10]*z + m[14]);
+    }
+    if (!s || !(s.dx || s.dy || s.dz || s.sink) || ch.form !== 'kid' || !ch.weapon?.left) return out;
+    // The low stance is a picture only: rounds leave from the height they always did.
+    if (s.low > 0) {
+      // Walking off, the locomotion rig takes the chest back up on its own .12 s blend.
+      const m = ch.sourceMotion, k = m?.active ? 1 - clamp01(m.activationTime / .12) : 1;
+      const w = k * k * (3 - 2 * k), yaw = ch.root.rotation.y;
+      out.x += Math.sin(yaw) * s.back * w; out.y -= s.sink * w; out.z += Math.cos(yaw) * s.back * w;
+    }
+    if (!(s.dx || s.dy || s.dz)) return out;
     const m = ch.kid.matrixWorld.elements, x = left ? -s.dx : s.dx;
     out.x -= m[0]*x + m[4]*s.dy + m[8]*s.dz;
     out.y -= m[1]*x + m[5]*s.dy + m[9]*s.dz;

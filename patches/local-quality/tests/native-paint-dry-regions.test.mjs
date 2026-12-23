@@ -43,10 +43,10 @@ function make({native=true,size=128,top=1,type=THREE.UnsignedByteType,search}={}
 function stamp(p){p.aPos.set([-.1,-.1,.1,-.1,.1,.1,-.1,.1]);p.quads=1;p._drawQuads();}
 function dry(p){p.dryMesh.visible=true;return p._drawQuads();}
 
-test('native dry tracker keeps coarse by default and only enables fine with explicit opt-in',()=>{
+test('native dry tracker uses the fine cover by default and coarse only with explicit opt-out',()=>{
  for(const [search,fine,maxRects] of [
-  [undefined,false,256],['?iwPaintDryFine=0',false,256],['?iwPaintDryFine=true',false,256],
-  ['?other=1&iwPaintDryFine=1',true,1024],
+  [undefined,true,1024],['?iwPaintDryFine=1',true,1024],['?other=1',true,1024],
+  ['?other=1&iwPaintDryFine=0',false,256],
  ]){
   const p=make({search});
   try {

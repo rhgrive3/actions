@@ -62,6 +62,8 @@ const WEAPON_MODEL_FAMILIES = Object.freeze([
   'variants-accepted-basic-shooters-followup', 'variants-accepted-roller-three-followup',
   'variants-accepted-brush-two-followup', 'variants-accepted-starz-hornz-followup',
   'variants-patternz-followup',
+  'dualies-rebuild-registry', 'dualies-splat-rebuild', 'dualies-dapple-rebuild', 'dualies-glooga-rebuild',
+  'dualies-squelchers-rebuild', 'dualies-tetra-rebuild', 'dualies-douser-rebuild',
 ]);
 const WEAPON_MODEL_FAMILY = new RegExp(`^runtime/weapon-models/(${WEAPON_MODEL_FAMILIES.join('|')})\\.mjs$`);
 const contains = (parent, child) => parent === child || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
@@ -123,7 +125,7 @@ async function finishTransforms() {
 
 // Build as a transaction: only a fully patched, validated tree replaces OUT.
 const nativeSourceIdentity=nativeStageIdentity();
-const nativePrepared = prepareNativeStageBuild(process.env.INKWAVE_NATIVE_STAGE_ASSETS,nativeSourceIdentity);
+const nativePrepared = prepareNativeStageBuild(process.env.INKWAVE_NATIVE_STAGE_ASSETS,nativeSourceIdentity,undefined,SRC);
 const BUILD = OUT + '.building';
 fs.rmSync(BUILD, { recursive: true, force: true });
 let rawJs = 0, minJs = 0, gzRaw = 0, gzMin = 0, rawCss = 0, minCss = 0;
@@ -738,6 +740,7 @@ identity.build.volumePackaging=volumePackaging;
 identity.files['build-script/lib/inkwave-native-stages.mjs'] = sha256(fs.readFileSync(new URL('lib/inkwave-native-stages.mjs', import.meta.url)));
 // Decides which prebuilt payloads are admitted and copied.
 identity.files['build-script/lib/inkwave-native-prebuilt.mjs'] = sha256(fs.readFileSync(new URL('lib/inkwave-native-prebuilt.mjs', import.meta.url)));
+identity.files['build-script/lib/inkwave-turf-precompute.mjs'] = sha256(fs.readFileSync(new URL('lib/inkwave-turf-precompute.mjs', import.meta.url)));
 if (accountBundle) identity.build.account = accountBundle;
 assertNetworkArtifactSourceBinding(identity);
 identity.inputHash = sha256(JSON.stringify(identity.files));

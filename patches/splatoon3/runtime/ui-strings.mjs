@@ -26,7 +26,8 @@ export const UI_JA = Object.freeze({
   'ROOM CODE':'部屋のコード','PASTE':'貼り付け','JOIN':'参加','GOT A CODE?':'コードを持っている？','JOIN A ROOM':'部屋に参加',
   'Create or join':'部屋を選ぶ','Share the code':'コード共有','Ready up & ink!':'準備して開始','LOOK':'見た目','YOUR SPLASHTAG':'あなたのネームプレート',
   'Private rooms · 4 v 4 · up to 8 squidkids':'プライベートルーム・4対4・最大8人','CANCEL':'キャンセル',
-  'Locker':'ロッカー',
+  'Locker':'ロッカー','The host picks the teams':'チームはホストが決めます',
+  'Ready':'準備OK','Emote':'エモート','Team':'チーム','Leave':'退出','Type':'入力','Letter':'文字を選ぶ','Join':'参加','Cancel':'キャンセル','Clear':'消す',
   // update news cards (src/ui/news.js)
   'What’s new':'お知らせ','INTRODUCING':'新登場','THE MULTIPLAYER':'マルチプレイ','EXPANSION':'アップデート',
   'Grab your crew — the harbour just got a whole lot louder!':'仲間を集めよう。港がもっとにぎやかになったぞ！',

@@ -3,6 +3,7 @@
 // chunk by chunk. Returns the object source-worker.mjs would post.
 import {nativeStageBuild} from './build-config.mjs';
 import {PREBUILT_SCHEMA, unpackFacesAsync} from './prebuilt-format.mjs';
+import {rememberTurfPack, validTurfPack} from './turf-precompute.mjs';
 
 const TYPES = {Float32Array, Float64Array, Uint32Array, Int32Array, Uint8Array};
 const hex = b => Array.from(new Uint8Array(b), v => v.toString(16).padStart(2, '0')).join('');
@@ -31,6 +32,25 @@ export async function fetchVerified(file, expected, signal) {
 
 // Stream into an unpublished final-array range, then authenticate that range.
 // A failed length/hash never exposes partially trusted data to a stage owner.
+async function verifiedStreamInto(stream, file, expected, signal, target) {
+ const reader=stream?.getReader?.();
+ if(!reader)throw Error('Missing prebuilt asset body: '+file);
+ let offset=0;
+ try{
+  while(true){
+   throwIfAborted(signal);
+   const {done,value}=await reader.read();if(done)break;
+   if(offset+value.byteLength>target.byteLength)throw Error('Prebuilt integrity mismatch: '+file);
+   target.set(value,offset);offset+=value.byteLength;
+  }
+  if(offset!==target.byteLength)throw Error('Prebuilt integrity mismatch: '+file);
+ }catch(error){await reader.cancel().catch(()=>{});throw error;}finally{reader.releaseLock();}
+ throwIfAborted(signal);
+ const digest=hex(await crypto.subtle.digest('SHA-256',target));
+ throwIfAborted(signal);
+ if(digest!==expected.sha256)throw Error('Prebuilt integrity mismatch: '+file);
+}
+
 export async function fetchVerifiedInto(file,expected,signal,target){
  throwIfAborted(signal);
  if(target.byteLength!==expected.bytes)throw Error('Prebuilt target size mismatch');
@@ -38,19 +58,37 @@ export async function fetchVerifiedInto(file,expected,signal,target){
  const response=await fetch(prebuiltURL(compressed ? file+'.deflate' : file),{signal});
  if(!response.ok)throw Error('Prebuilt asset '+response.status+': '+file);
  const stream=compressed ? response.body.pipeThrough(new DecompressionStream('deflate')) : response.body;
- const reader=stream?.getReader?.();
- if(reader){let offset=0;try{while(true){
-  if(signal?.aborted)throw new DOMException('Aborted','AbortError');
-  const {done,value}=await reader.read();if(done)break;
-  if(offset+value.byteLength>target.byteLength)throw Error('Prebuilt integrity mismatch: '+file);
-  target.set(value,offset);offset+=value.byteLength;
- }if(offset!==target.byteLength)throw Error('Prebuilt integrity mismatch: '+file);
- }catch(error){await reader.cancel().catch(()=>{});throw error;}finally{reader.releaseLock();}}
- else {const bytes=await response.arrayBuffer();if(bytes.byteLength!==target.byteLength)throw Error('Prebuilt integrity mismatch: '+file);target.set(new Uint8Array(bytes));}
+ if(stream?.getReader)return verifiedStreamInto(stream,file,expected,signal,target);
+ // Some local fixtures emulate Response with an arrayBuffer only.
+ const bytes=await response.arrayBuffer();
+ if(bytes.byteLength!==target.byteLength)throw Error('Prebuilt integrity mismatch: '+file);
+ target.set(new Uint8Array(bytes));
  throwIfAborted(signal);
  const digest=hex(await crypto.subtle.digest('SHA-256',target));
  throwIfAborted(signal);
  if(digest!==expected.sha256)throw Error('Prebuilt integrity mismatch: '+file);
+}
+
+async function loadTurfPack(id, entry, signal) {
+ const spec=entry.turf;
+ // The parent record is already authenticated. Stage and rule identities
+ // are admitted by the build, not asserted by a response from the network.
+ if(!validTurfPack(spec)||spec.stageSha256!==entry.stageSha256||typeof DecompressionStream!=='function')return null;
+ const controller=new AbortController(),abort=()=>controller.abort(signal?.reason),wait=2000;
+ if(signal?.aborted)abort();else signal?.addEventListener?.('abort',abort,{once:true});
+ const timer=setTimeout(()=>controller.abort(),wait);
+ try{
+  throwIfAborted(controller.signal);
+  const file=id+'/turf-'+spec.assetSha256+'.bin';
+  const response=await fetch(prebuiltURL(file),{signal:controller.signal});
+  if(!response.ok)return null;
+  const compressed=new Uint8Array(spec.assetBytes);
+  await verifiedStreamInto(response.body,file,{sha256:spec.assetSha256},controller.signal,compressed);
+  const packed=new Uint8Array(spec.bytes);
+  await verifiedStreamInto(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate')),
+    file,spec,controller.signal,packed);
+  return {spec,packed};
+ }catch{return null;}finally{clearTimeout(timer);signal?.removeEventListener?.('abort',abort);}
 }
 
 async function loadArray(id, spec, signal) {
@@ -80,36 +118,46 @@ export async function loadPrebuiltSource(id, signal, {displayOnly = false} = {})
   // requested chunk authenticated, without fetching live collision/paint again.
   if (displayOnly && (record.arrays?.vertices?.type !== 'Float32Array' || record.arrays?.indices?.type !== 'Uint32Array'))
     throw Error('Prebuilt display arrays incomplete: ' + id);
-  const entries=displayOnly ? ['vertices','indices'].map(name=>[name,record.arrays[name]]) : Object.entries(record.arrays),smallBudget=8*1024*1024;
-  const peakChunk=spec=>spec.chunks.reduce((max,chunk)=>Math.max(max,chunk.bytes),0);
-  for(let at=0;at<entries.length;){
-    const wave=[entries[at++]];let bytes=peakChunk(wave[0][1]);
-    if(at<entries.length&&bytes+peakChunk(entries[at][1])<=smallBudget)wave.push(entries[at++]);
-    const controller=new AbortController(),abort=()=>controller.abort(signal?.reason);
-    if(signal?.aborted)abort();else signal?.addEventListener?.('abort',abort,{once:true});
-    let firstError;
-    try{
-      const results=await Promise.allSettled(wave.map(async([,spec])=>{
-        try{return await loadArray(id,spec,controller.signal);}catch(error){firstError??=error;controller.abort(error);throw error;}
-      }));
-      const failed=results.find(row=>row.status==='rejected');if(failed)throw firstError||failed.reason;
-      for(let i=0;i<wave.length;i++)data[wave[i][0]]=results[i].value;
-    }finally{signal?.removeEventListener?.('abort',abort);}
-  }
-  throwIfAborted(signal);
-  if (displayOnly) {
-    data.sourceMetrics = {cached: false, prebuilt: true, recipe: record.sourceRecipe, displayOnly: true};
-    progress('ready');
-    return data;
-  }
-  if (data.faceF64) {
-    data.manifest.faces = await unpackFacesAsync(data.faceF64, data.faceI32, data.faceTriangleOffsets, data.faceTriangles,{signal});
-    for (const name of FACE_ARRAYS) delete data[name];
-  }
-  if (data.manifest.faces?.length !== data.manifest.prebuiltFaces) throw Error('Prebuilt paint faces incomplete: ' + id);
-  data.sourceMetrics = {cached: false, prebuilt: true, recipe: record.sourceRecipe};
-  progress('ready');
-  return data;
+  const turfControl=new AbortController(),abortTurf=()=>turfControl.abort(signal?.reason);
+  if(signal?.aborted)abortTurf();else signal?.addEventListener?.('abort',abortTurf,{once:true});
+  let turf=null;
+  // The optional optimization never extends the authoritative geometry wait.
+  // A slow/invalid optional response simply uses the original classifier.
+  if(!displayOnly&&entry.turf)void loadTurfPack(id,entry,turfControl.signal).then(pack=>{turf=pack;});
+  try{
+   const entries=displayOnly ? ['vertices','indices'].map(name=>[name,record.arrays[name]]) : Object.entries(record.arrays),smallBudget=8*1024*1024;
+   const peakChunk=spec=>spec.chunks.reduce((max,chunk)=>Math.max(max,chunk.bytes),0);
+   for(let at=0;at<entries.length;){
+     const wave=[entries[at++]];let bytes=peakChunk(wave[0][1]);
+     if(at<entries.length&&bytes+peakChunk(entries[at][1])<=smallBudget)wave.push(entries[at++]);
+     const controller=new AbortController(),abort=()=>controller.abort(signal?.reason);
+     if(signal?.aborted)abort();else signal?.addEventListener?.('abort',abort,{once:true});
+     let firstError;
+     try{
+       const results=await Promise.allSettled(wave.map(async([,spec])=>{
+         try{return await loadArray(id,spec,controller.signal);}catch(error){firstError??=error;controller.abort(error);throw error;}
+       }));
+       const failed=results.find(row=>row.status==='rejected');if(failed)throw firstError||failed.reason;
+       for(let i=0;i<wave.length;i++)data[wave[i][0]]=results[i].value;
+     }finally{signal?.removeEventListener?.('abort',abort);}
+   }
+   throwIfAborted(signal);
+   if (displayOnly) {
+     data.sourceMetrics = {cached: false, prebuilt: true, recipe: record.sourceRecipe, displayOnly: true};
+     progress('ready');
+     return data;
+   }
+   if (data.faceF64) {
+     data.manifest.faces = await unpackFacesAsync(data.faceF64, data.faceI32, data.faceTriangleOffsets, data.faceTriangles,{signal});
+     for (const name of FACE_ARRAYS) delete data[name];
+   }
+   if (data.manifest.faces?.length !== data.manifest.prebuiltFaces) throw Error('Prebuilt paint faces incomplete: ' + id);
+   throwIfAborted(signal);
+   if(turf)rememberTurfPack(data,turf.spec,turf.packed);
+   data.sourceMetrics = {cached: false, prebuilt: true, recipe: record.sourceRecipe};
+   progress('ready');
+   return data;
+  }finally{abortTurf();signal?.removeEventListener?.('abort',abortTurf);}
 }
 
 /** Texture-only table for a browser-converted stage (colour packs only). */

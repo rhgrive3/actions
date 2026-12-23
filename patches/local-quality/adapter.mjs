@@ -235,8 +235,8 @@ const IDENTITY_FILES = [
   'ink-ripple-presentation-adapter.mjs', 'perf-readout-adapter.mjs',
   'queue-world-20261024-adapter.mjs', 'showcase-idle-pools-adapter.mjs',
   'touch-menu-context-stability-adapter.mjs',
-  'tablet-touch-responsiveness-adapter.mjs', 'brush-rapid-fire-ui-adapter.mjs', 'map-open-stability-adapter.mjs',
-  'design-refresh-adapter.mjs', 'menu-weapon-art.mjs', 'weapon-gauges.mjs', 'weapon-sort.mjs', 'weapon-board.mjs', 'loadout-gear-art.mjs', 'zevant-logo.mjs', 'ui-fonts-adapter.mjs', 'weapon-icons-adapter.mjs', 'squid-art.mjs', 'match-ui-adapter.mjs', 'judge-stage-adapter.mjs', 'judge-stage.mjs', 'judge-stage-layout.mjs',
+  'tablet-touch-responsiveness-adapter.mjs', 'brush-rapid-fire-ui-adapter.mjs', 'map-open-stability-adapter.mjs', 'minimap-sparse-adapter.mjs',
+  'design-refresh-adapter.mjs', 'multiplayer-design-adapter.mjs', 'menu-weapon-art.mjs', 'weapon-gauges.mjs', 'weapon-sort.mjs', 'weapon-board.mjs', 'loadout-gear-art.mjs', 'zevant-logo.mjs', 'ui-fonts-adapter.mjs', 'weapon-icons-adapter.mjs', 'squid-art.mjs', 'match-ui-adapter.mjs', 'judge-stage-adapter.mjs', 'judge-stage.mjs', 'judge-stage-layout.mjs',
   ...['big', 'small'].flatMap(who => ['wait', 'win', 'lose'].map(pose => `assets/judge/${who}-${pose}.webp`)), 'showcase-stance-adapter.mjs', 'fonts/zv-display.woff2', 'fonts/zv-text.woff2',
 ];
 

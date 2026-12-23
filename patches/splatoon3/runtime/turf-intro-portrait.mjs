@@ -251,7 +251,7 @@ export function installIntroRoster(G, THREE, records, make, teamMat, drop) {
     const reveal = spawn && camera && center && match.state === 'intro' &&
       shot.progress > 1e-8 && shot.progress < 1 && match.local?.alive &&
       match.local.s3?.squidSpawn?.initial && match.local.s3.squidSpawn.phase === 'aim';
-    const eligible = shot && (!spawn || reveal) && (match.mode === 'turf' || match.local?.s3?.squidSpawn?.initial) && !match.bossMode && !match.opts?.range;
+    const eligible = shot && (!spawn || reveal) && (match.mode === 'turf' || match.local?.s3?.squidSpawn?.initial) && !match.opts?.range;
     if (activeMatch && (activeMatch !== match || !eligible || rear !== spawn)) clear();
     if (!eligible) return;
     activeMatch=match;
@@ -264,10 +264,11 @@ export function installIntroRoster(G, THREE, records, make, teamMat, drop) {
       else restore(rec.portrait);
     }
     // Compact short-handed rosters without changing the slot's entry clock.
+    const slots=match.boss ? 8 : 4;
     let occupied=0;
-    for (const a of match.actors) if (a?.team===shot.team && a.alive!==false && a.slot>=0 && a.slot<4)
+    for (const a of match.actors) if (a?.team===shot.team && a.alive!==false && a.slot>=0 && a.slot<slots)
       occupied |= 1 << a.slot;
-    const count = bits => (bits&1)+((bits>>1)&1)+((bits>>2)&1)+((bits>>3)&1);
+    const count = bits => { let n=0; for (;bits;bits&=bits-1) n++; return n; };
     const width = count(occupied);
     const away = shot.name === 'opponent';
     // In the rear shot camera is the horizontal, pad-to-pad view axis.
@@ -277,7 +278,7 @@ export function installIntroRoster(G, THREE, records, make, teamMat, drop) {
       const ch=actor?.character, state=actor?.s3?.squidSpawn;
       if (!ch?.model || !ch.root || !ch.kid || !ch.squidRoot || !ch.squid?.pivot || !ch.bones?.spine || !ch.bones?.chest || !ch.bones?.head ||
           !state?.initial || state.phase !== 'aim' || actor.alive===false ||
-          !Number.isInteger(actor.slot) || actor.slot<0 || actor.slot>3) continue;
+          !Number.isInteger(actor.slot) || actor.slot<0 || actor.slot>=slots) continue;
       if (spawn && actor.team !== shot.team) continue;
       const rec=records.get(actor) || make(actor), pod=rec.pod;
       rec.owner=match;
@@ -304,12 +305,17 @@ export function installIntroRoster(G, THREE, records, make, teamMat, drop) {
         }
         continue;
       }
-      const p=samplePortrait(match.stateT*60+1e-8,actor.slot,away,actor.weapon?.behaviorKind || ch.weaponKind,r.pose);
-      if (width<4) {
-        const rank=count(occupied & ((1<<actor.slot)-1));
-        p.x += (rank-actor.slot+(4-width)/2)*1.405;
-        if (width===1) p.z=.98;
+      const slot=actor.slot%4, row=actor.slot-slot;
+      const rowMask=(occupied >> row)&15, rowWidth=count(rowMask);
+      const p=samplePortrait(match.stateT*60+1e-8-row,slot,away,actor.weapon?.behaviorKind || ch.weaponKind,r.pose);
+      if (rowWidth<4) {
+        const rank=count(rowMask & ((1<<slot)-1));
+        p.x += (rank-slot+(4-rowWidth)/2)*1.405;
+        if (rowWidth===1) p.z=.98;
       }
+      // Eight-person Boss squad: the second four share the local poses,
+      // offset into a staggered back row in presentation space only.
+      if (row) { p.x+=.45; p.y+=.40; p.z-=1.55; }
       pod.visible=actor.team===shot.team && p.pod && ch.root.visible && ch.model.visible;
       ch.model.visible=pod.visible && (p.kid || p.squid);
       if (!pod.visible) continue;

@@ -18,9 +18,17 @@ export function rangeMenuControlReady({selector,menu}) {
 
 // Browser QA enters through the same trusted menu input as a player. This lets
 // the shipped prepareMatch handler own audio activation and admission.
-export async function enterRangeFromMenu(page, base, {touch=false, timeout=240000,onProgress=()=>{}}={}) {
+export async function enterRangeFromMenu(page, base, {touch=false, firstRunTouchPreset=false, timeout=240000,onProgress=()=>{}}={}) {
   await page.goto(base+'/?skipTitle');
   await page.waitForFunction(()=>window.__inkwave?.menus?.current==='main',null,{timeout});
+  if(firstRunTouchPreset) {
+    // Fresh mobile contexts are held by the production first-run selection.
+    // Use real touch input rather than preseeded settings or a forced Play.
+    if(!touch)throw Error('First-run touch preset requires touch input');
+    const chooser=page.locator('.iw-touch-preset');
+    await chooser.locator('.iw-preset-two').tap({timeout});
+    await chooser.waitFor({state:'hidden',timeout});
+  }
   const gestures=[];
   const receipt={route:['main'],gestures};onProgress(receipt);
   for(const [id,menu] of [['play','mode'],['mode-range',null]]) {

@@ -18,6 +18,8 @@ import { adaptTurfPoints } from '../patches/splatoon3/score-hud-adapter.mjs';
 import { adaptDualiesStanceSpread } from '../patches/splatoon3/dualies-stance-spread-adapter.mjs';
 import { adaptBotCombatQuality } from '../patches/splatoon3/bot-combat-quality-adapter.mjs';
 import { adaptBotAimHumanize } from '../patches/splatoon3/bot-aim-humanize-adapter.mjs';
+import { adaptDualiesSlideFx } from '../patches/splatoon3/dualies-slide-fx-adapter.mjs';
+import { adaptWardrobe } from '../patches/splatoon3/wardrobe-adapter.mjs';
 import { adaptBombBlastForecast } from '../patches/splatoon3/bomb-blast-forecast-adapter.mjs';
 import { adaptPauseModalLifetime } from '../patches/local-quality/pause-modal-lifetime-adapter.mjs';
 import { adaptOnlineAsyncEntry } from '../patches/local-quality/online-async-entry-adapter.mjs';
@@ -40,6 +42,7 @@ import { adaptEarlyFlush } from '../patches/local-quality/early-flush-adapter.mj
 import { adaptInkShadingLite } from '../patches/local-quality/ink-shading-lite-adapter.mjs';
 import { adaptShowcaseShaderWarm } from '../patches/local-quality/showcase-shader-warm-adapter.mjs';
 import { adaptDesignRefresh } from '../patches/local-quality/design-refresh-adapter.mjs';
+import { adaptMultiplayerDesign } from '../patches/local-quality/multiplayer-design-adapter.mjs';
 import { adaptShowcaseStance } from '../patches/local-quality/showcase-stance-adapter.mjs';
 import { adaptUiFonts } from '../patches/local-quality/ui-fonts-adapter.mjs';
 import { adaptJudgeStage } from '../patches/local-quality/judge-stage-adapter.mjs';
@@ -50,6 +53,7 @@ import { adaptTouchMenuContextStability } from '../patches/local-quality/touch-m
 import { adaptTabletTouchResponsiveness } from '../patches/local-quality/tablet-touch-responsiveness-adapter.mjs';
 import { adaptBrushRapidFireUi } from '../patches/local-quality/brush-rapid-fire-ui-adapter.mjs';
 import { adaptMapOpenStability } from '../patches/local-quality/map-open-stability-adapter.mjs';
+import { adaptSparseMinimap } from '../patches/local-quality/minimap-sparse-adapter.mjs';
 import { adaptQueueWeapons20261031 } from '../patches/local-quality/queue-weapons-20261031-adapter.mjs';
 import { adaptTitleDemoBudget } from '../patches/local-quality/title-demo-budget-adapter.mjs';
 import { adaptTitlePresentation } from '../patches/local-quality/title-presentation-adapter.mjs';
@@ -59,7 +63,7 @@ import { adaptLandscapeHome } from '../patches/local-quality/landscape-home-adap
 import { adaptLandscapeWeapons } from '../patches/local-quality/landscape-weapons-adapter.mjs';
 import { adaptLandscapeOnline } from '../patches/local-quality/landscape-online-adapter.mjs';
 import { adaptLandscapeSettings } from '../patches/local-quality/landscape-settings-adapter.mjs';
-import { adaptTurfIntroCamera } from '../patches/splatoon3/turf-intro-camera-adapter.mjs';
+import { adaptTurfIntroCamera, adaptBossTurfReveal } from '../patches/splatoon3/turf-intro-camera-adapter.mjs';
 import { adaptQueueNetwork20261030 } from '../patches/network-replication/queue-network-20261030-adapter.mjs';
 import { adaptQueueBots20261030 } from '../patches/local-quality/queue-bots-20261030-adapter.mjs';
 import { adaptQueueUiAudio20261030 } from '../patches/local-quality/queue-ui-audio-20261030-adapter.mjs';
@@ -297,12 +301,17 @@ export function adaptBuildSource(rel, code, options = {}) {
   // Frozen pre-request evidence (native action corpus, historical Character
   // owner) may compose without this pass and replay it explicitly.
   if (options.dualiesStanceSpread !== false) code = adaptDualiesStanceSpread(rel, code, replaceOnce);
+  code = adaptDualiesSlideFx(rel, code, replaceOnce);
+  // Outfit silhouettes and shoe constructions (shared mesh → one per outfit).
+  // Frozen character evidence compares the shared cloth mesh and composes without it.
+  if (options.wardrobe !== false) code = adaptWardrobe(rel, code, replaceOnce);
   // No bomb blast-radius forecast rings (owner request).
   code = adaptBombBlastForecast(rel, code, replaceOnce);
   // Every per-frame window.innerWidth/innerHeight read answers from one cached pair.
   code = adaptViewportCache(rel, code);
   if (options.reviewedHotpaths20261107 !== false) code = applyPaintStage(adaptReviewedHotpaths20261107, rel, code, replaceOnce);
   if (options.auditFixes20261122 !== false) code = applyPaintStage(adaptAuditFixes20261122, rel, code, replaceOnce);
+  code = adaptBossTurfReveal(rel, code);
   if (options.nonWasmWaste !== false) code = adaptNonWasmWaste(rel, code, replaceOnce);
   if (options.touchMenuContextStability !== false) code = adaptTouchMenuContextStability(rel, code, replaceOnce);
   if (options.tabletTouchResponsiveness !== false) code = adaptTabletTouchResponsiveness(rel, code, replaceOnce);
@@ -329,12 +338,15 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.showcaseStance !== false) code = adaptShowcaseStance(rel, code, replaceOnce);
   // Menu design refresh: CSS layer last in the cascade; weapon screen hooks on the final menus.js text.
   if (options.designRefresh !== false) code = adaptDesignRefresh(rel, code, replaceOnce);
+  // Online hub and lobby: after the menu layer it builds on.
+  if (options.designRefresh !== false && options.multiplayerDesign !== false) code = adaptMultiplayerDesign(rel, code, replaceOnce);
   // The judgement scene is its own stage, so the paint owner chain can be replayed up to it.
   if (options.matchUi !== false && options.judgeStage !== false) code = adaptJudgeStage(rel, code, replaceOnce);
   if (options.matchUi !== false) code = adaptMatchUi(rel, code, replaceOnce);
   // UI fonts: after every CSS layer, so all font stacks are covered.
   if (options.weaponIcons !== false) code = rel === 'src/ui/menus.js' ? adaptSwimmerMenus(code) : adaptWeaponIcons(rel, code);
   if (options.uiFonts !== false) code = adaptUiFonts(rel, code, replaceOnce);
+  if (options.sparseMinimap !== false) code = adaptSparseMinimap(rel, code, replaceOnce);
   return code;
 }
 

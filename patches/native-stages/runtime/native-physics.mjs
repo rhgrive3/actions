@@ -6,18 +6,22 @@ const SOURCE_CONTACT_EPSILON=1e-4;
 // Source floor seams and bevels below this rise are not curbs (m).
 const SOURCE_SEAM_STEP=.05;
 // Thin non-paintable floor trims / tactile paving (<= 6.5 cm) inherit paintable floor below.
-const THIN_TRIM_PAINT_DEPTH=.065;
+export const THIN_TRIM_PAINT_DEPTH=.065;
 const FOOT_RING=Array.from({length:8},(_,i)=>[Math.cos(i/8*Math.PI*2),Math.sin(i/8*Math.PI*2)]);
 const DOWN=new THREE.Vector3(0,-1,0);
 const FOOT_SUPPORT_KEYS=Object.freeze(['block','face','u','v','center','grate']);
 const PROFILER_ORIG=Symbol.for('inkwave.profilerWrappedOriginal');
 const unwrapProfiler=fn=>fn?.[PROFILER_ORIG]||fn;
+const CANONICAL_DYNAMIC_RAYCAST=Physics.prototype.raycast;
+const CANONICAL_FILL_GROUND=Physics.prototype._fillGround;
+
 /** Preserve the live controller's ground, lifted-body, step and camera APIs. */
 export class NativePhysics extends Physics {
- constructor(level){
+ constructor(level,{dynamicGroundFootprint=null}={}){
   super(level);this.world=level.triangleWorld;this.actorBody=PLAYER;
-  this.dynamic=new Physics({blocks:level.blocks,faces:level.faces,
-   queryBlocks:(...a)=>level.queryDynamicBlocks(...a)});
+  this._dynamicQuery=(...a)=>level.queryDynamicBlocks(...a);
+  this.dynamic=new Physics({blocks:level.blocks,faces:level.faces,queryBlocks:this._dynamicQuery});
+  this._dynamicOwner=level;this._dynamicGroundFootprint=typeof dynamicGroundFootprint==='function'?dynamicGroundFootprint:null;
   this.dynamicHit=new Hit();
   // This result is copied into the caller-owned Hit before the next raycast.
   this._nativeRayHit={point:new THREE.Vector3(),normal:new THREE.Vector3()};
@@ -66,7 +70,17 @@ export class NativePhysics extends Physics {
   }
   const state=this._groundBatch||(this._groundBatch={origins:Array.from({length:9},()=>new THREE.Vector3()),ringOrigins:null,ringHits:null,hits:Array.from({length:9},()=>new Hit()),options:{ignoreGrates:false}});
   const {origins,hits,options}=state;options.ignoreGrates=skipGrates;
-  const oy=y+up,moving=this.level.blocks.length>this.level.staticBlockCount;
+  const {level,world}=this,oy=y+up;
+  let moving=level.blocks.length>level.staticBlockCount;
+  // The live bounds are valid only for this synchronous call. Keep custom
+  // dispatch (including profilers/hooks) on the original per-ray path.
+  if(moving&&this._dynamicGroundFootprint&&level===this._dynamicOwner&&this.dynamic.level.queryBlocks===this._dynamicQuery
+   &&this.dynamic.level.blocks===level.blocks&&this.dynamic.level.faces===level.faces
+   &&this.raycast===CANONICAL_NATIVE_RAYCAST&&this.dynamic.raycast===CANONICAL_DYNAMIC_RAYCAST
+   &&this._fillGround===CANONICAL_FILL_GROUND
+   &&foot>=0&&stepMin>=0&&Number.isFinite(foot)&&Number.isFinite(stepMin)&&Number.isFinite(x)&&Number.isFinite(z)
+   &&Number.isFinite(x+oy+z+foot+stepMin)
+   &&this._dynamicGroundFootprint(level,world,x,z,foot)===false)moving=false;
   if(!moving&&this.world.hasWalkableInBox&&Number.isFinite(x+oy+z+foot+stepMin)){
    out.hit=false;out.center=false;let have=false,by=-Infinity,hitGlass=false,hitTri=-1;
    origins[0].set(x,oy,z);

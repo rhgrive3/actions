@@ -383,14 +383,15 @@ on('match:state', ({ match }) => { if (match && !match.attract) releaseHomeFigur
 const homeFigureKey = req => [req.kind, req.size, req.weapon, req.color?.getHexString?.() || req.color,
   req.weaponOpponentColor?.getHexString?.() || '', JSON.stringify(Object.entries(req.style || {}).sort())].join('|');
 
-export function showHomeHero(menus, screen, id) {
+export function showHomeHero(menus, screen, id, { cls = 'iw-main__hero', before = '.iw-main__menu', touch = true } = {}) {
+  if (!touch && isTouch(menus)) return;   // no room for the figure there: do not draw it
   setTimeout(() => {
     const sc = G.game && G.game.showcase;
     if (!screen.isConnected || !sc || !sc.portrait) return;
     const host = document.createElement('div');
-    host.className = 'iw-main__hero';
+    host.className = cls;
     host.setAttribute('aria-hidden', 'true');
-    screen.insertBefore(host, screen.querySelector('.iw-main__menu'));
+    screen.insertBefore(host, screen.querySelector(before));
     const [a] = menus._accent();
     let style = {};
     try { style = menus._style(); } catch {}

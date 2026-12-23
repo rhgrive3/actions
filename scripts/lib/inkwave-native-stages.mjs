@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import {BASE_SOURCE_STAGES,SOURCE_RECIPE,SOURCE_COMMIT} from '../../patches/native-stages/runtime/source-catalog.mjs';
 import {assertSourceTerrainObjects} from '../../patches/native-stages/runtime/source-terrain-contract.mjs';
 import {PREBUILT_ROOT,admitPrebuiltStages,admitPrebuiltTextures} from './inkwave-native-prebuilt.mjs';
+import {TURF_PACK_ROOT,readTurfPack,turfFile,turfRulesSha} from './inkwave-turf-precompute.mjs';
 export const NATIVE_ROOT=path.resolve((import.meta.dirname || fileURLToPath(new URL(".", import.meta.url))),'../../patches/native-stages');
 // Stateful ordinary movement stays the already-installed browser singleton.
 export const NATIVE_RUNTIME_EXTERNALS=['three','../../../src/*','../../../vendor/*','./registry.mjs','./build-config.mjs','../../splatoon3/runtime/movement.mjs','../../splatoon3/runtime/clock.mjs'];
@@ -93,7 +94,7 @@ export function pagesStageRecord(record) {
  return Buffer.from(JSON.stringify(record));
 }
 
-export function prepareNativeStageBuild(assetPath,sourceIdentity=nativeStageIdentity(),prebuiltRoot=PREBUILT_ROOT){
+export function prepareNativeStageBuild(assetPath,sourceIdentity=nativeStageIdentity(),prebuiltRoot=PREBUILT_ROOT,sourceRoot){
  const available=nativeStageCatalog(),runtimeSha256=hash(JSON.stringify(sourceIdentity));
  if(!assetPath){
   const stages=available.stages.map(s=>({...s,integritySha256:nativeBrowserStageIntegrity(s)}));
@@ -116,22 +117,28 @@ export function prepareNativeStageBuild(assetPath,sourceIdentity=nativeStageIden
    textureFiles=textures.textures;
   }
   const pages=process.env.INKWAVE_PAGES_NATIVE==='1';
-  const pagesRecords=new Map();
+  const pagesRecords=new Map(),turfPacks=new Map();
+  let turfRules;
   for(const [id,entry] of Object.entries(prebuilt?.admitted||{})){
    const raw=fs.readFileSync(path.join(prebuiltRoot,id,'stage.json'));
    if(hash(raw)!==entry.stageSha256)throw Error('Prebuilt changed during admission: '+id);
-   const record=JSON.parse(raw);
-   if(!record.extra?.placedObjects)continue;
-   // Different collision and paint IDs must never share a multiplayer room
-   // with the OBJ fallback. Both delivery modes share this geometry identity.
-   const stage=stages.find(s=>s.id===id);
-   stage.integritySha256=hash(JSON.stringify([stage.integritySha256,record.arrays]));
-   entry.placedGeometry=true;
-   if(pages){
-    const data=pagesStageRecord(record);
-    entry.bytes=data.length;
-    entry.stageSha256=hash(data);
-    pagesRecords.set(id,data);
+   const record=JSON.parse(raw),sourceStageSha256=entry.stageSha256;
+   if(record.extra?.placedObjects){
+    // Different collision and paint IDs must never share a multiplayer room
+    // with the OBJ fallback. Both delivery modes share this geometry identity.
+    const stage=stages.find(s=>s.id===id);
+    stage.integritySha256=hash(JSON.stringify([stage.integritySha256,record.arrays]));
+    entry.placedGeometry=true;
+    if(pages){
+     const data=pagesStageRecord(record);
+     entry.bytes=data.length;
+     entry.stageSha256=hash(data);
+     pagesRecords.set(id,data);
+    }
+   }
+   if(fs.existsSync(path.join(TURF_PACK_ROOT,id+'.json'))){
+    const pack=readTurfPack(id,sourceStageSha256,entry.stageSha256,turfRules??=turfRulesSha(sourceRoot));
+    if(pack){entry.turf=pack.spec;turfPacks.set(id,pack.data);}
    }
   }
   if(pages){
@@ -141,7 +148,7 @@ export function prepareNativeStageBuild(assetPath,sourceIdentity=nativeStageIden
    if(stages.length!==25||stages.some(s=>!prebuilt?.admitted[s.id]))throw Error('Incomplete Pages stage payload');
    config.prebuilt.deflateArrays=true;
   }
-  return {root:null,prebuiltRoot,config,textureFiles,pagesRecords};
+  return {root:null,prebuiltRoot,config,textureFiles,pagesRecords,turfPacks};
  }
  const root=fs.realpathSync(path.resolve(assetPath)),catalog=JSON.parse(fs.readFileSync(path.join(root,'catalog.json')));
  if(catalog.schema!==1||catalog.sourceCommit!==SOURCE_COMMIT||!Array.isArray(catalog.stages)||!catalog.stages.length||new Set(catalog.stages.map(s=>s.id)).size!==catalog.stages.length)throw Error('Native build requires unique pinned stage conversions');
@@ -186,6 +193,11 @@ export function copyPrebuiltNativeAssets(build,prepared){
     bytes+=fs.statSync(src).size;
    }
    files++;
+  }
+  const turf=prepared.turfPacks?.get(id);
+  if(turf){
+   fs.writeFileSync(path.join(target,id,turfFile(stages[id].turf.assetSha256)),turf);
+   bytes+=turf.length;files++;
   }
   for(const p of record.manifest.prebuiltTexturePacks||[])packs.add(p.file);
  }

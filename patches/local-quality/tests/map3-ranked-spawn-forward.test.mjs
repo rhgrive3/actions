@@ -12,6 +12,7 @@ const api = () => cached ||= fixture({
   fullRuntime: true, productionComposition: true,
   extraExports: `
     export { installRanked } from './patches/splatoon3/runtime/ranked/install.mjs';
+    export { TURF_INTRO_FRAMES } from './patches/splatoon3/runtime/turf-intro-camera.mjs';
     export { Match } from './inkwave-public/src/game/match.js';
     export { MAP_LAYOUTS } from './inkwave-public/src/world/maps.js';
     export { map3ArtColliders } from './inkwave-public/src/world/stages/map3-art.js';
@@ -20,7 +21,7 @@ const api = () => cached ||= fixture({
 
 for (const [id, { forbidden, runway }] of Object.entries(breach)) {
   test(`${id}: composed ranked Match lets every starting slot walk straight down its opening route`, async t => {
-    const { G, THREE, Level, Physics, Match, MAP_LAYOUTS, map3ArtColliders, make } = await api();
+    const { G, Level, Physics, Match, MAP_LAYOUTS, map3ArtColliders, make, TURF_INTRO_FRAMES, on } = await api();
     const layout = MAP_LAYOUTS[id];
     G.level = new Level(layout, map3ArtColliders(layout));
     G.physics = new Physics(G.level);
@@ -36,13 +37,46 @@ for (const [id, { forbidden, runway }] of Object.entries(breach)) {
         assert.equal(m.mode, mode);
         assert.equal(m.ranked?.mode, mode, 'real ranked rules installed');
         assert.equal(m.actors.length, 8);
-        m.setState('playing');
         for (const a of m.actors) {
-          // Same real actor, untouched initial slot, body resolution, support
-          // and map data as the shipped build. Retain real facing/yaw; skip
-          // only the animation and rendering continuation of _finishFrame.
+          // Retain real facing and body resolution; skip only rendering and
+          // AI steering so we can give every slot the same fixed route input.
           delete a._integrate;
           a._finishFrame = dt => a._face(dt, a.form === 'squid', Math.hypot(a.vel.x, a.vel.z));
+          if (a.bot) a.bot.update = () => {};
+        }
+
+        // The shipped Match starts ranked actors on raised pods. Enter via
+        // start/update rather than injecting 'playing' and walking in flight;
+        // the lateral flight arc is not a correction to the ground route.
+        const launch = [], land = [];
+        const offLaunch = on('squidspawn:launch', ({ actor, initial }) => {
+          if (initial) launch.push(actor);
+        });
+        const offLand = on('squidspawn:land', ({ actor }) => land.push(actor));
+        const dt = 1 / hz, step = () => { G.time += dt; m.update(dt); };
+        const go = Math.ceil(TURF_INTRO_FRAMES.go * hz / 60);
+        const when = `${id}/${mode}/${hz}Hz`;
+        try {
+          m.start();
+          assert.equal(m.state, 'intro', when);
+          for (let frame = 1; frame < go; frame++) step();
+          assert.equal(m.state, 'intro', when);
+          assert.equal(launch.length, 0, `${when}: no launch before GO`);
+          assert.ok(m.actors.every(a => a.s3?.squidSpawn?.phase === 'aim'), when);
+          step();
+          assert.equal(m.state, 'playing', when);
+          assert.ok(m.actors.every(a => launch.includes(a) && a.s3?.squidSpawn?.phase === 'flight'),
+            `${when}: every slot launches at GO`);
+          assert.equal(land.length, 0, `${when}: no slot teleports through its flight`);
+          for (let i = 0; i < 2 * hz && land.length < m.actors.length; i++) step();
+          assert.equal(launch.length, m.actors.length, `${when}: exactly one launch per slot`);
+          assert.equal(land.length, m.actors.length, `${when}: exactly one landing per slot`);
+          assert.ok(m.actors.every(a => land.includes(a)), `${when}: every slot lands`);
+        } finally { offLaunch(); offLand(); }
+
+        for (const a of m.actors) {
+          assert.ok(a.alive && a.grounded && a.ground.hit && !a.s3?.squidSpawn,
+            `${when} team${a.team} slot${a.slot}: not grounded after opening at ${a.pos.toArray()}`);
           G.actors = [a];
           G.paint.sample = () => a.team + 1;
           const side = a.team === 0 ? 1 : -1, x0 = a.pos.x;
@@ -61,6 +95,6 @@ for (const [id, { forbidden, runway }] of Object.entries(breach)) {
         }
       } finally { m.dispose(); }
     }
-    t.diagnostic(`${traversals} actual Actor spawn-to-route traversals (${runway} WU forward from pad)`);
+    t.diagnostic(`${traversals} actual Actor GO/landing-to-route traversals (${runway} WU forward from pad)`);
   });
 }

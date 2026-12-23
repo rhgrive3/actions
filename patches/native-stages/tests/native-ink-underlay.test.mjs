@@ -36,12 +36,17 @@ test('display-only decals on paintable surfaces are drawn under the ink overlay;
   assert.ok(['WarningTape', 'Graffiti'].every(k => marked.some(o => o.name.includes(k))), 'tape and graffiti decals are found: ' + marked.map(o => o.name));
   // Physical covers standing off their surface keep their opaque pass.
   for (const name of ['YunohanaLight_cp']) assert.ok(!marked.some(o => o.name.includes(name)), name);
-  for (const o of objects) if (o.collidable || o.background || o.glass) assert.equal(o.inkUnderlayMask ?? null, null, 'collision/background/glass objects keep their pass');
+  for (const o of objects) if ((o.collidable && o.paintable) || o.background || o.glass) assert.equal(o.inkUnderlayMask ?? null, null, 'paintable/background/glass objects keep their pass');
+  // Thin non-paintable floor plates: physics lets players swim over them, so the ink below must cover them.
+  const trims = marked.filter(o => o.collidable);
+  assert.ok(trims.some(o => /MetalPlatform_np/i.test(o.material)), 'the spawn-side steel trims take the ink overlay: ' + trims.map(o => o.material));
   // Each marked triangle lies within 1.5 cm in front of a paintable, same-facing source triangle.
   const V = data.vertices, I = data.indices, w = level.triangleWorld, T = f.THREE;
   let checked = 0, area = 0;
+  const trimTriangles = [];
   for (const o of marked) for (let t = 0; t < o.inkUnderlayMask.length && checked < 400; t++) {
     if (!o.inkUnderlayMask[t]) continue;
+    if (o.collidable) { trimTriangles.push([o, t]); continue; }
     const p = k => new T.Vector3(V[(o.vo + I[o.io + t * 3 + k]) * 8], V[(o.vo + I[o.io + t * 3 + k]) * 8 + 1], V[(o.vo + I[o.io + t * 3 + k]) * 8 + 2]);
     const a = p(0), b = p(1), c = p(2), n = new T.Vector3().crossVectors(b.clone().sub(a), c.clone().sub(a));
     area += n.length() / 2; n.normalize();
@@ -49,6 +54,17 @@ test('display-only decals on paintable surfaces are drawn under the ink overlay;
     const hits = [1, -1].map(s => w.ray(centre.clone().addScaledVector(n, .002 * s), n.clone().multiplyScalar(-s), .017)).filter(h => h && data.triangleFace[h.triangle] >= 0);
     assert.ok(hits.length > 0, 'a paintable surface lies just behind'); checked++;
   }
+  // Every marked trim triangle faces up and has an inkable floor within the swim depth.
+  const down = new T.Vector3(0, -1, 0), samples = [[1/3, 1/3, 1/3], [2/3, 1/6, 1/6], [1/6, 2/3, 1/6], [1/6, 1/6, 2/3]];
+  for (const [o, t] of trimTriangles) {
+    const at = k => (o.vo + I[o.io + t * 3 + k]) * 8, hit = samples.some(w3 => {
+      const q = new T.Vector3(); for (let k = 0; k < 3; k++) q.add(new T.Vector3(V[at(k)], V[at(k) + 1], V[at(k) + 2]).multiplyScalar(w3[k]));
+      const h = w.ray(q.setY(q.y - .001), down, .066, { minNormalY: .68 }); return h && data.triangleFace[h.triangle] >= 0;
+    });
+    assert.ok(hit, `${o.material} triangle ${t} has paint within 6.5 cm`);
+    assert.ok(V[at(0) + 4] + V[at(1) + 4] + V[at(2) + 4] > 0, 'undersides keep their pass');
+  }
+  assert.ok(trimTriangles.length > 0);
   const display = f.nativeDisplay(data, new Map(), 'balanced');
   try {
     let under = 0, total = 0;
@@ -57,7 +73,8 @@ test('display-only decals on paintable surfaces are drawn under the ink overlay;
       total += count;
       if (mesh.userData.nativeInkUnderlay) {
         under += count;
-        assert.equal(mesh.material.depthWrite, false); assert.equal(mesh.renderOrder, 1); assert.equal(mesh.castShadow, false);
+        assert.equal(mesh.material.depthWrite, false); assert.equal(mesh.renderOrder, 1); // Flat decals cast nothing; a physical plate keeps its shadow.
+        if (!mesh.userData.nativeObject.collidable) assert.equal(mesh.castShadow, false);
       } else assert.equal(mesh.renderOrder, 0);
     }
     const zfRemoved = (display.group.userData.nativeZFightingMetrics?.dedupTrianglesRemoved || 0) * 3;

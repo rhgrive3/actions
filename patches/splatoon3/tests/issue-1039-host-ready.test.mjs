@@ -155,7 +155,7 @@ test('#1039 host Turf exposes a Ready button and navigation reaches Confirm, Rea
     const startHint = {style:{}};
     const ids = { wChip:'weapon',lChip:'look',teamRow:'team',emoteBtn:'emote',confirmTeamsBtn:{style:{}},readyBtn:{style:{}},startBtn:{querySelector:()=>startHint} };
     const assignment = {id:'assignment'};
-    const env = { tu:value=>value, ...ids, teamAssignButtons:[assignment], isHost:()=>host, bossMode:()=>boss, lob:{teamsConfirmed:true}, el:{classList:{toggle(){}}} };
+    const env = { tu:value=>value, ...ids, teamAssignButtons:[assignment], isHost:()=>host, bossMode:()=>boss, lob:{teamsConfirmed:true}, net:{confirmTeams(){}}, el:{classList:{toggle(){}}} };
     const bar = section('    const barItems = () =>', '    const hostRows =');
     const items = vm.runInNewContext(`${bar}\nbarItems()`, env);
     assert.equal(items.includes(assignment), host && !boss);
@@ -207,7 +207,7 @@ test('#1039 roster joins/leaves invalidate final readiness, and mode return keep
 test('#1039 live roster bindings survive team rerender, retire old controls and preserve focus by player identity', () => {
   const players = [{id:'host',name:'Host',team:0,weapon:'shooter'}, {id:'guest',name:'Guest',team:1,weapon:'shooter'}];
   let host = true, boss = false, state;
-  const make = (tag, attrs = {}, ...children) => ({tag, dataset:{...attrs?.data}, children:children.flat(Infinity), attrs,
+  const make = (tag, attrs = {}, ...children) => ({tag, dataset:{...attrs?.data}, children:children.flat(Infinity), attrs, style:{setProperty(){}},
     appendChild(child) { this.children.push(child); }, replaceChildren(...next) { this.children = next; }});
   const roster = make('div'), confirm = make('button'), ready = make('button'), start = make('button');
   const ui = { _binds:new Map(), _focus:null,
@@ -215,7 +215,7 @@ test('#1039 live roster bindings survive team rerender, retire old controls and 
     _setFocus(button) { this._focus=button; } };
   const code = section("    let rosterSignature = '';", '    const confirmTeamsBtn =');
   const factory = vm.runInNewContext(`(function(){${code}\nreturn {render:renderTouchRoster,buttons:teamAssignButtons};})`, {
-    tu:value=>value, h:make, Ws:{shooter:{kind:'shooter',name:'Shooter'}}, weaponIcon:()=>'', GLYPHS:{crown:'c',check:'y',clock:'t'},
+    tu:value=>value, h:make, Ws:{shooter:{kind:'shooter',name:'Shooter'}}, weaponIcon:()=>'', GLYPHS:{crown:'c',check:'y',clock:'t'}, SQUID:'', TEAM_LABEL:['ALPHA','BRAVO'],
     isHost:()=>host, bossMode:()=>boss, players:()=>players, teamOf:p=>p.team, touchRoster:roster,
     lob:{teamsConfirmed:false}, S:{launching:false}, safeCall:fn=>fn(),
     net:{assignTeam(id,team) { players.find(p=>p.id===id).team=team; state.render(); }},
