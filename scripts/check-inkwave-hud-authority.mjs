@@ -364,7 +364,9 @@ export async function checkHudAuthority({ page, evidence, sourceSha = null, cont
     } finally {h.paused=paused;}
     return rows;
   });
-  await page.waitForTimeout(800);
+  // The overlay removes itself on a 650 ms page timer. Measure the same 800 ms on
+  // the page's own timers: a busy main thread delays both, never only the removal.
+  await page.evaluate(()=>new Promise(done=>setTimeout(done,800)));
   if(await page.locator('.iw-jd').count())throw Error('Judd overlay survived completed cleanup');
   // Isolated display probe: uses native HUD callout + production WIPEOUT
   // presentation, never changes the live actors, scores or Match state.
