@@ -167,7 +167,8 @@ export function installRespawnLifecycle(api, profile) {
     actor.vel.set(0,0,0); actor.grounded = true; actor.form = 'kid';
     actor.invuln = 0;
     actor.character.root.position.copy(actor.pos);
-    if (actor.s3.squidSpawn.initial && actor.isLocal && !actor.isBot && !actor.remote && actor.weapon?.kind === 'roller') {
+    const weaponFamily = actor.weapon?.behaviorKind || actor.weapon?.kind;
+    if (actor.s3.squidSpawn.initial && actor.isLocal && !actor.isBot && !actor.remote && weaponFamily === 'roller') {
       // FIRE is owned by the opening spawner through touchdown. Its held
       // level must not reach Roller as an edge-less request to lower the drum.
       const held = actor.s3.physicalRespawnHeld?.fire ?? actor.intent.fire;
