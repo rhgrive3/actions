@@ -723,8 +723,8 @@ function adaptQualityLayer(rel, code) {
     code = adaptInkMicroSurface(rel, code, replaceOnce);
     return replaceOnce(code,
       '    vec3 team = mix(uTeamA, uTeamB, tm);',
-      '    // Convert per-texel derivatives to the slope of a 4mm world-space film.\n' +
-      '    gInkD *= uPpm * 0.004 / 1.9;\n    vec3 team = mix(uTeamA, uTeamB, tm);',
+      '    // Convert per-texel derivatives to the slope of a 20mm world-space film (by-eye calibration; 4mm read as flat paint).\n' +
+      '    gInkD *= uPpm * 0.02 / 1.9;\n    vec3 team = mix(uTeamA, uTeamB, tm);',
       'ink derivative units');
   }
 

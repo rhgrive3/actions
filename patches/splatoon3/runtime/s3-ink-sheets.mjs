@@ -31,10 +31,17 @@ const HU = 0.1 / (0.1 * 3.28084 * 16 * (1.00965 / 1.5)); // metres per Hammer un
 
 export const SHEET_STYLE = Object.freeze({ splash: 0, arc: 1 });
 export const FIRE_INK = Object.freeze({
-  // SWEPs shooter: a, s, r = 7, 2, 25 (MinLength 3)
-  shot: Object.freeze({ style: 0, life: 7, radius: 25 * HU, length: 50 * HU, minLength: 3 * HU, layers: 2, specks: 5 }),
-  // Short independent bursts leave room for the next alternating barrel.
-  dualies: Object.freeze({ style: 0, life: 5, radius: .39, length: .58, minLength: .055, layers: 2, specks: 3 }),
+  // SWEPs shooter: a, s, r = 7, 2, 25 (MinLength 3). No detached specks: S3
+  // footage shows only the splash itself around the nozzle. `thick` rounds the
+  // sheet's lips: S3 ink has body, a bare sheet reads as a paper cut-out.
+  // Radius is 0.45 of the SWEPs value: seen from the side the S3 splash is a
+  // narrow forward cone (spread about 0.85 head widths, SWEPs' own 2.6) of
+  // about the same length. By-eye calibration on one Splattershot clip.
+  shot: Object.freeze({ style: 0, life: 7, radius: 11.25 * HU, length: 50 * HU, minLength: 3 * HU, layers: 2, specks: 0, thick: true }),
+  // Dualies: one splash per shot at the hand that fired. In 60 fps Douser
+  // Dualies FF footage it shows from the round's second frame for about six
+  // frames and opens a little wider than the Splattershot's. Fitted by eye.
+  dualies: Object.freeze({ style: 0, life: 10, delay: 1 / 60, radius: 14 * HU, length: 50 * HU, minLength: 3 * HU, layers: 2, specks: 0, thick: true }),
   // Brella has no SWEPs counterpart: same splash, sized to the canopy bloom in footage
   pellet: Object.freeze({ style: 0, life: 11, radius: 0.75, length: 1.8, minLength: 3 * HU, layers: 2, specks: 8, drip: true }),
   // tiles: inkring repeats along the sweep; solid: the wave stays whole and
@@ -89,7 +96,7 @@ const NOISE = `
   float s3n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(s3h(i), s3h(i + vec2(1.0, 0.0)), f.x), mix(s3h(i + vec2(0.0, 1.0)), s3h(i + vec2(1.0, 1.0)), f.x), f.y); }`;
 
-// aSheetA: (0 = splash | arc tiles (+0.25 = solid, +0.5 = wet wave), age 0..1, seed, length)
+// aSheetA: (0 = splash, -0.75 = splash with rounded lips (fract stays clear of the wave flag) | arc tiles (+0.25 = solid, +0.5 = wet wave), age 0..1, seed, length)
 // aSheetB: (radius, width, arc0, arc1)
 const SHEET_VERTEX = `
   attribute vec4 aSheetA;
@@ -136,27 +143,52 @@ const BUMP = `
     vec3 r1 = cross(sy, n), r2 = cross(n, sx);
     float det = dot(sx, r1) * face;
     return normalize(abs(det) * n - sign(det) * (dh.x * r1 + dh.y * r2));
+  }
+  // Same construction in world units: dH is a height in metres per pixel, so
+  // the lip keeps its shape at any distance and resolution.
+  vec3 s3Lip(vec3 surfPos, vec3 n, vec2 dH, float face) {
+    vec3 sx = dFdx(surfPos), sy = dFdy(surfPos);
+    vec3 r1 = cross(sy, n), r2 = cross(n, sx);
+    float det = dot(sx, r1) * face;
+    vec3 v = abs(det) * n - sign(det) * (dH.x * r1 + dH.y * r2);
+    return dot(v, v) > 1e-20 ? normalize(v) : n;
   }`;
-const FRAGMENT_STATE = '\nfloat vS3Streak = 1.0; vec2 vS3Dh = vec2(0.0);';
+const FRAGMENT_STATE = '\nfloat vS3Streak = 1.0; vec2 vS3Dh = vec2(0.0); float vS3Thick = 0.0;';
+// Height of a thick splash (metres) and the height range it rounds over: a
+// calibration by eye against footage, not a published value.
+const LIP_HEIGHT = 0.05, LIP_RANGE = 0.4;
 
 const SHEET_FRAGMENT = `
   varying vec2 vS3Uv;
   varying vec4 vS3A;
   uniform sampler2D s3Splash;
   uniform sampler2D s3Ring;
+  float s3LipH(float over) {
+    float t = 1.0 - clamp(over / ${LIP_RANGE.toFixed(2)}, 0.0, 1.0);
+    return ${LIP_HEIGHT.toFixed(3)} * (1.0 - t * t);
+  }
   ${BUMP}`;
 
 // Holes and edges come from the SWEPs textures by a rising alpha-test reference.
 const SHEET_CUT = `
   {
     float age = vS3A.y, seed = vS3A.z, h, ref;
+    vec2 lipD = vec2(0.0);
     vec2 uv = vS3Uv;
     if (vS3A.x < 0.5) {
       // square mapping of the rim angle (SWEPs MuzzleSplash u/v table)
       float th = uv.x * 6.2831853;
       vec2 d = vec2(cos(th), sin(th));
-      h = texture2D(s3Splash, 0.5 + 0.5 * uv.y * d / max(abs(d.x), abs(d.y))).r;
+      vec2 p = 0.5 + 0.5 * uv.y * d / max(abs(d.x), abs(d.y));
+      h = texture2D(s3Splash, p).r;
       ref = mix(0.1, 0.9, age);
+      if (vS3A.x < -0.5) {
+        // one tap per screen axis: dFdx(h) is shared by 2x2 pixels and would
+        // facet the lip into visible blocks
+        vS3Thick = 1.0;
+        lipD = vec2(texture2D(s3Splash, p + dFdx(p)).r, texture2D(s3Splash, p + dFdy(p)).r);
+        lipD = vec2(s3LipH(lipD.x - ref), s3LipH(lipD.y - ref)) - s3LipH(h - ref);
+      }
     } else {
       // inkring membrane laid along the sweep (texture V), across = texture U
       h = texture2D(s3Ring, vec2(uv.y, uv.x * floor(vS3A.x) + seed * 0.37)).r;
@@ -169,6 +201,7 @@ const SHEET_CUT = `
     // parallel ribs across a solid charged wave's broad glossy body.
     float wetBody = fract(vS3A.x) > 0.4 ? 1.0 - smoothstep(0.55, 0.95, uv.y) : 0.0;
     vS3Dh = vec2(dFdx(h), dFdy(h)) * mix(2.5, 0.45, wetBody);
+    if (vS3Thick > 0.5) vS3Dh = lipD;
     if (h < ref) discard;
     vS3Streak = mix(0.8 + 0.3 * h, 0.97 + 0.06 * h, wetBody);
   }`;
@@ -227,7 +260,7 @@ function inkMaterial(THREE, key, nearDither, rim, uniforms, { vertexHead, vertex
       .replace('#include <common>', '#include <common>' + fragmentHead + FRAGMENT_STATE)
       .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>' + cut + nearDither)
       .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vS3Streak;')
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n normal = s3Bump(-vViewPosition, normal, vS3Dh, faceDirection);')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n normal = vS3Thick > 0.5 ? s3Lip(-vViewPosition, normal, vS3Dh, faceDirection) : s3Bump(-vViewPosition, normal, vS3Dh, faceDirection);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + rim);
   };
   mat.customProgramCacheKey = () => key;
@@ -363,6 +396,8 @@ export function createInkSheets(THREE, scene, { nearDither, rim }) {
       let n = 0;
       for (let i = bursts.length - 1; i >= 0; i--) {
         const burst = bursts[i], cfg = burst.cfg, age = (time - burst.t0) * 60 / cfg.life;
+        // a delayed splash (cfg.delay) waits; a clock that jumped back drops it
+        if (age < 0 && burst.t0 - time <= (cfg.delay || 0) + 1e-6) continue;
         if (!(age >= 0) || age >= 1) { bursts.splice(i, 1); releaseBurst(burst); continue; }
         if (cam && cam.distanceToSquared(burst.at) > 1600) continue;
         const d = burst.dir;
@@ -381,7 +416,7 @@ export function createInkSheets(THREE, scene, { nearDither, rim }) {
             const cone = splashCone(cfg, age, layer, coneScratch);
             q.copy(coneBase); q2.setFromAxisAngle(Z, (ls * 7.31 % 1) * 6.2832); q.multiply(q2);
             m.compose(burst.at, q, s.setScalar(1));
-            A[o] = 0; A[o + 3] = cone.length; B[o] = cone.radius;
+            A[o] = cfg.thick ? -0.75 : 0; A[o + 3] = cone.length; B[o] = cone.radius;
           } else {
             // sweep plane: X = forward, Y = up (vertical) or right (horizontal)
             if (burst.kind === 'arrow' && !burst.horizontalSweep) {

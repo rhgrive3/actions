@@ -8,9 +8,13 @@ import { markAttributeRange, setTrackedInstanceColor, uploadTrackedInstanceColor
 // several angles (side, behind, front, top). Sources and the per-weapon
 // observations are recorded in reports/inkwave-s3-projectile-shapes-2026-10-15.md.
 //
-// - Shooter: one long smooth rod with a blunt, slightly fatter rounded head and
-//   a gently tapering body; while its tail is still joined to the muzzle the
-//   back end tears into flat ragged sheets (S3 About video 05, Splattershot).
+// - Shooter: one long smooth rod with a blunt rounded head and a gently
+//   tapering body, at full width from its first frame. The tail end is where
+//   the round was three frames earlier: joined to the launch point for frames
+//   1-3, loose from frame 4, shortening gradually after the brake. The torn
+//   sheets near the nozzle belong to the muzzle splash, not to the rod
+//   (frame-by-frame reading of S3 About video 05 and of retail footage,
+//   reports/inkwave-splatoon3-behavior-2026-10-02.md, 2026-12-23).
 // - Brella pellet: thin double-pointed spindles in a diverging cone
 //   (S3 About video 04, Splat Brella).
 // - Stringer arrow: very thin needle with a small pointed head whose back
@@ -28,7 +32,6 @@ import { markAttributeRange, setTrackedInstanceColor, uploadTrackedInstanceColor
 import { MAIN_WEAPON_CATALOG } from './main-weapon-catalog-data.mjs';
 import { ALTERNATE_WEAPON_KITS } from './alternate-weapon-kits-data.mjs';
 import { poseBirthOffset } from './catalog-pose-birth.mjs';
-import { shotTailFrames } from './weapons-fidelity.mjs';
 import { createInkSheets, FIRE_INK, MACHINE_DRILL } from './s3-ink-sheets.mjs';
 
 const INSTALLED = Symbol.for('inkwave.s3.projectile-shapes.v1');
@@ -45,14 +48,20 @@ const fract = x => x - Math.floor(x);
 const hash = (a, b = 0) => fract(Math.sin(a * 127.1 + b * 311.7) * 43758.5453);
 
 // Body kinds (shader branch) and calibration.
-export const BODY_KIND = Object.freeze({ dualies: -1, shot: 0, pellet: 1, arrow: 2 });
+export const BODY_KIND = Object.freeze({ shot: 0, pellet: 1, arrow: 2 });
 export const S3_SHAPE = Object.freeze({
   // Head radius = existing drawn ink radius x width. The rod body starts at
   // 0.86 of the head and narrows to ~0.6 at the tail (blunt bulb and taper in
   // the 60 fps Splattershot side frames).
-  // Visual fit only. A short, tapered pulse separates alternating shots.
-  dualies: Object.freeze({ width: 1.08, tailFrames: 1.35, raggedFrames: 2 }),
-  shot: Object.freeze({ width: 1.0, raggedFrames: 4 }),
+  // tailFrames: read off 60 fps footage (calibration). The sparse Shooter
+  // tables carry no MaxLengthFrame; the Splatling family's sourced one is 3.
+  shot: Object.freeze({ width: 1.0, tailFrames: 3 }),
+  // Dualies and Splatling rounds are the same rod in 60 fps match footage
+  // (Douser Dualies FF; Heavy Splatling Deco): full width from the first frame,
+  // attached for about three frames, then thinning. On screen both are 14-17 px
+  // wide while attached, so neither gets a width of its own.
+  dualies: Object.freeze({ width: 1.0, tailFrames: 3 }),
+  spinner: Object.freeze({ width: 1.0, tailFrames: 3 }),
   // Pellet head radius from the player collider; streak covers 1.5 frames of
   // travel (calibration: Splat Brella side frames 1.5-1.9 s).
   pellet: Object.freeze({ radiusOfCollider: 0.3, frames: 2, minLengthRadii: 4 }),
@@ -75,6 +84,7 @@ export function s3ShapeKind(p) {
   switch (r.family) {
     case 'shooter': return 'shot';
     case 'dualies': return 'dualies';
+    case 'splatling': return 'spinner';
     case 'brella': return key === 'pellet' ? 'pellet' : null;
     case 'stringer': return key === 'arrow' ? 'arrow' : null;
     case 'splatana': return key === 'saber-horizontal' ? 'slash-h' : key === 'saber-vertical' ? 'slash-v' : null;
@@ -386,12 +396,13 @@ function createRenderer(THREE, scene, G = null) {
   sparks.onBeforeRender = (renderer, sc, camera, geometry) => { geometry.drawRange.count = sc.overrideMaterial ? 0 : sparks.userData.count || 0; };
   scene.add(body, slashH, slashV, shell, core, sparks);
   const sheets = createInkSheets(THREE, scene, { nearDither: NEAR_DITHER, rim: RIM });
-  return { body, bodyData, slashH, slashV, shell, shellTrail: null, core, idleMeshes: [body, slashH, slashV, shell, core], sparks, sparkPos, sparkSize, sheets, sparkleCoefficients: new WeakMap(), fireVolleys: new WeakSet(), lastFire: { owner: null, kind: '', x: 0, y: 0, z: 0, t: -1 },
+  return { body, bodyData, slashH, slashV, shell, shellTrail: null, core, idleMeshes: [body, slashH, slashV, shell, core], sparks, sparkPos, sparkSize, sheets, sparkleCoefficients: new WeakMap(), fireVolleys: new WeakSet(), splashLoops: new Map(), splashDir: new THREE.Vector3(), lastFire: { owner: null, kind: '', x: 0, y: 0, z: 0, t: -1 },
     m: new THREE.Matrix4(), q: new THREE.Quaternion(), q2: new THREE.Quaternion(), s: new THREE.Vector3(),
     v: new THREE.Vector3(), v2: new THREE.Vector3(), f: new THREE.Vector3(), x: new THREE.Vector3(), y: new THREE.Vector3(),
     basis: new THREE.Matrix4(), Z: new THREE.Vector3(0, 0, 1), UP: new THREE.Vector3(0, 1, 0), c: new THREE.Color(),
     wetSlashV: null,
     dispose() {
+      this.splashLoops.clear();
       sheets.dispose();
       if (this.wetSlashV) {
         scene.remove(this.wetSlashV); this.wetSlashV.dispose(); this.wetSlashV.geometry.dispose(); this.wetSlashV.material.dispose();
@@ -474,21 +485,65 @@ function drawRadius(p) { return p.vis || p.size || 0.1; }
 // Shooter drawn width is not published; the player collider is a hitbox.
 // Native rounds keep their drawn radius, catalog Shooters share 0.1.
 function shotRadius(p) { return p.catalog ? 0.1 : p.vis || 0.1; }
+// Rounds drawn as a rod back to where they were `tailFrames` frames ago.
+const isRod = kind => kind === 'shot' || kind === 'dualies' || kind === 'spinner';
+
+// The Shooter tail end follows the round's own path, so a few recent drawn
+// positions are kept per pooled round (render only, no allocation after the
+// first use). Samples closer than half a frame overwrite the newest one, which
+// keeps the window longer than tailFrames at any display rate.
+const TAIL_SAMPLES = 10, TAIL_STEP = 0.5 / 60, TAIL_EPS = 1e-6;
+export function trackShotTail(p) {
+  const t = p.s3Tail ||= { n: 0, head: 0, seed: NaN, data: new Float64Array(TAIL_SAMPLES * 4) };
+  const d = t.data;
+  if (t.n && (t.seed !== p.seed || p.age < d[t.head * 4] - TAIL_EPS)) t.n = 0; // pooled reuse
+  t.seed = p.seed;
+  if (!t.n) t.head = 0;
+  else {
+    const before = t.n > 1 ? d[(t.head + TAIL_SAMPLES - 1) % TAIL_SAMPLES * 4] : 0;
+    if (p.age > d[t.head * 4] + TAIL_EPS && d[t.head * 4] - before >= TAIL_STEP - TAIL_EPS)
+      t.head = (t.head + 1) % TAIL_SAMPLES;
+    else t.n--;
+  }
+  const o = t.head * 4;
+  d[o] = p.age; d[o + 1] = p.pos.x; d[o + 2] = p.pos.y; d[o + 3] = p.pos.z;
+  t.n = Math.min(TAIL_SAMPLES, t.n + 1);
+  return t;
+}
+// Where the round was `frames` frames ago; its launch point while younger.
+export function shotTailPoint(p, frames, out) {
+  const want = p.age - frames / 60, t = p.s3Tail, s = p.start || p.pos;
+  if (!(want > TAIL_EPS)) { out.x = s.x; out.y = s.y; out.z = s.z; return out; }
+  let a1 = p.age, x1 = p.pos.x, y1 = p.pos.y, z1 = p.pos.z;
+  for (let i = 0, k = t ? t.head : 0; t && i < t.n; i++, k = (k + TAIL_SAMPLES - 1) % TAIL_SAMPLES) {
+    const o = k * 4, a = t.data[o];
+    if (a <= want) {
+      const f = a1 > a ? (want - a) / (a1 - a) : 0;
+      out.x = t.data[o + 1] + (x1 - t.data[o + 1]) * f; out.y = t.data[o + 2] + (y1 - t.data[o + 2]) * f; out.z = t.data[o + 3] + (z1 - t.data[o + 3]) * f;
+      return out;
+    }
+    a1 = a; x1 = t.data[o + 1]; y1 = t.data[o + 2]; z1 = t.data[o + 3];
+  }
+  // older than every sample: between the launch point (age 0) and the oldest
+  const f = a1 > 0 ? want / a1 : 0;
+  out.x = s.x + (x1 - s.x) * f; out.y = s.y + (y1 - s.y) * f; out.z = s.z + (z1 - s.z) * f;
+  return out;
+}
+
+// World tail end of the last rod bodyParams() call, for the caller to aim at.
+const SHOT_TAIL_END = { x: 0, y: 0, z: 0 };
 
 export function bodyParams(p, kind, sp, out = {}) {
   out.attached = false;
+  if (isRod(kind)) {
+    const cfg = S3_SHAPE[kind], R = shotRadius(p) * cfg.width, tail = SHOT_TAIL_END;
+    shotTailPoint(p, cfg.tailFrames, tail);
+    const length = Math.hypot(p.pos.x - tail.x, p.pos.y - tail.y, p.pos.z - tail.z);
+    out.attached = p.age * 60 <= cfg.tailFrames + 1e-6;
+    out.R = R; out.L = Math.max(0, length - R) / Math.max(R, 1e-4); out.kind = BODY_KIND.shot; out.rag = 0; return out;
+  }
   const travel = p.start ? p.start.distanceTo(p.pos) : Infinity;
   const grow = clamp(p.age * 20, 0.15, 1);
-  if (kind === 'shot' || kind === 'dualies') {
-    const cfg = S3_SHAPE[kind];
-    const R = shotRadius(p) * cfg.width * grow * (grow === 1 ? 1 : 1 + 0.3 * Math.sin(grow * Math.PI));
-    const reach = sp * (cfg.tailFrames ?? shotTailFrames(p)) / 60;
-    const length = Math.max(0, Math.min(travel, reach) - R);
-    out.attached = travel <= reach + 1e-6;
-    const frames = p.age * 60;
-    const rag = clamp(1 - (frames - 1) / cfg.raggedFrames, 0, 1);
-    out.R=R;out.L=length/Math.max(R,1e-4);out.kind=BODY_KIND[kind];out.rag=rag;return out;
-  }
   const c = p.catalog?.descriptor?.c;
   const collider = finite(c?.InitRadiusForPlayer, finite(p.size, 0.2));
   const cfg = S3_SHAPE[kind];
@@ -532,9 +587,52 @@ export function appendS3ShapeBlobs(system, B, shp, inkLook, petals, count, capac
   return count;
 }
 
+// Shooter muzzle splash. In Splatoon 3 footage it repeats on its own ~7-frame
+// cycle while the trigger is held, so against the 6-frame Splattershot shots
+// every round meets a different stage of it. It first opens about 3 frames
+// after the first round (both counts are calibration from 60 fps footage).
+export const SPLASH_LOOP = Object.freeze({ delay: 3 / 60, life: FIRE_INK.shot.life / 60, maxHold: 10 / 60 });
+const SPLASH_EPS = 1e-4;
+export function noteShooterFire(loops, owner, at, seed, color, dir, start) {
+  let loop = loops.get(owner);
+  if (loop && Math.abs(at - loop.fired) > 1) { loops.delete(owner); loop = null; }
+  if (!loop) loops.set(owner, loop = { fired: at, next: at + SPLASH_LOOP.delay, hold: SPLASH_LOOP.life, seed: 0, color: null, dir: { x: 0, y: 0, z: 1 }, start: { x: 0, y: 0, z: 0 } });
+  if (at > loop.fired) { loop.hold = clamp(at - loop.fired + 1 / 60, SPLASH_LOOP.life, SPLASH_LOOP.maxHold); loop.fired = at; }
+  loop.seed = seed; loop.color = color;
+  loop.dir.x = dir.x; loop.dir.y = dir.y; loop.dir.z = dir.z;
+  loop.start.x = start.x; loop.start.y = start.y; loop.start.z = start.z;
+  return loop;
+}
+// Birth time of the splash due now, or NaN. A cycle begins only while the
+// owner is still firing (a round within `hold`: one cycle, or the weapon's own
+// interval when that is a little longer); otherwise the loop ends and the next
+// trigger pull starts a fresh one.
+export function nextSplash(loops, owner, loop, time) {
+  if (owner.alive === false || time < loop.fired - 1) { loops.delete(owner); return NaN; }
+  let due = NaN;
+  while (loop.next <= time + SPLASH_EPS) {
+    if (loop.next - loop.fired >= loop.hold - SPLASH_EPS) { loops.delete(owner); break; }
+    due = loop.next; loop.next += SPLASH_LOOP.life;
+  }
+  return time - due < SPLASH_LOOP.life ? Math.min(due, time) : NaN;
+}
+function drawShooterSplashes(R, system, time) {
+  for (const [owner, loop] of R.splashLoops) {
+    const t0 = nextSplash(R.splashLoops, owner, loop, time);
+    if (!(t0 >= 0 || t0 < 0)) continue;
+    let follow = null;
+    R.v.copy(loop.start);
+    if (typeof system._muzzle === 'function' && owner.character?.getMuzzle && owner.pos) {
+      system._muzzle(owner, R.v2);
+      if (R.v2.distanceToSquared(R.v) < 4) { R.v.copy(R.v2); follow = owner; }
+    }
+    R.sheets.add('shot', R.v, R.splashDir.copy(loop.dir), loop.color, fract(loop.seed + loop.next * 7.31), t0, follow);
+  }
+}
+
 // One firing-ink burst per shot (one per Brella/Stringer volley), only for a
 // round seen within its first frames, so pooled reuse or a late first draw
-// never replays an old firing.
+// never replays an old firing. Shooters only feed their splash loop here.
 function fireInk(R, p, kind, f, G, system) {
   p.s3FireSeed = p.seed;
   if (!(p.age < 4 / 60) || !p.start) return;
@@ -555,13 +653,15 @@ function fireInk(R, p, kind, f, G, system) {
   }
   const cam = G?.camera?.position;
   if (cam && cam.distanceToSquared(p.start) > 1600) return;
+  if (kind === 'shot') { noteShooterFire(R.splashLoops, p.owner, time - p.age, p.seed || 0, p.owner.color, f, p.start); return; }
   let at = p.start, t0 = time - p.age, follow = null;
   const cfg = FIRE_INK[kind];
   if (kind === 'dualies') {
-    // One fixed burst at the firing hand. Following _muzzle would move
-    // every left-hand shot across the player's body to the right pistol.
+    // One fixed burst at the firing hand, opening one frame after the round.
+    // Following _muzzle would move every left-hand shot across the player's body to the right pistol.
     const o = poseBirthOffset(p, 0);
     if (o) at = R.v.set(p.start.x + o.x, p.start.y + o.y, p.start.z + o.z);
+    t0 += cfg.delay;
   } else if (cfg.pivotY != null && p.owner?.pos) {
     // the swing wave hangs around the player, already mid-sweep at bullet birth
     at = R.v.copy(p.owner.pos); at.y += cfg.pivotY; t0 -= 4 / 60;
@@ -585,7 +685,7 @@ export function drawS3Shapes(system, THREE, G, out = null) {
     return { body: 0, slashH: 0, slashV: 0, shell: 0, core: 0, sparkles: 0, sheets: 0, drills: 0 };
   }
   if (!R) R = system._s3Shapes = createRenderer(THREE, system.scene, G);
-  if (!system.list.length && !R.sheets.bursts.length && !R.sheets.drills.length) {
+  if (!system.list.length && !R.sheets.bursts.length && !R.sheets.drills.length && !R.splashLoops.size) {
     for (const mesh of R.idleMeshes) { mesh.count = 0; mesh.visible = false; }
     // Preserve a zero-instance wet mesh until the final owned renderer disposes it.
     // The lazy Normal/Lite charged mesh shares the same retirement boundary.
@@ -613,7 +713,9 @@ export function drawS3Shapes(system, THREE, G, out = null) {
       const travel = p.start ? p.start.distanceTo(p.pos) : MACHINE_DRILL.length;
       R.sheets.drill(p.pos, f, color, p.seed || 0, (Number.isFinite(G?.time) ? G.time : 0), Math.min(MACHINE_DRILL.length, travel));
     }
-    if (kind === 'shot' || kind === 'dualies' || kind === 'pellet' || kind === 'arrow') {
+    const rod = isRod(kind);
+    if (rod || kind === 'pellet' || kind === 'arrow') {
+      if (rod) trackShotTail(p);
       if (nb >= MAX_BODY) continue;
       const b = bodyParams(p, kind, sp, R.bodyScratch||=( {} ));
       if (!(b.R > 0)) continue;
@@ -628,6 +730,12 @@ export function drawS3Shapes(system, THREE, G, out = null) {
           f.copy(v).multiplyScalar(1 / len);
           b.L = Math.max(0, len / b.R - 1);
         }
+      }
+      // A rod points from its tail end, so it leans along its own path.
+      if (rod && !offset) {
+        v.copy(p.pos).sub(SHOT_TAIL_END);
+        const len = v.length();
+        if (len > 1e-4) f.copy(v).multiplyScalar(1 / len);
       }
       q.setFromUnitVectors(Z, f);
       // roll the cross-section with the seed so torn tails differ per round
@@ -755,6 +863,7 @@ export function drawS3Shapes(system, THREE, G, out = null) {
   upload(body, nb); upload(slashH, nh); upload(slashV, nv); upload(shell, ns); upload(core, nc);
   if (R.shellTrail) upload(R.shellTrail, nst);
   if (R.wetSlashV) { R.wetSlashV.castShadow = shadowsOn; upload(R.wetSlashV, nw); }
+  if (R.splashLoops.size) drawShooterSplashes(R, system, Number.isFinite(G?.time) ? G.time : 0);
   // SWEPs MuzzleSplash renders at the muzzle attachment every frame
   for (const b of R.sheets.bursts) if (b.owner?.character?.getMuzzle && b.owner.pos) {
     system._muzzle(b.owner, R.v2);
@@ -805,7 +914,7 @@ export function installS3ProjectileShapes(api) {
   };
   if (typeof clear === 'function') P.clear = function (...args) {
     const result = clear.apply(this, args);
-    if (this._s3Shapes) { this._s3Shapes.sheets.clear(); drawS3Shapes(this, THREE, G, this._s3ShapeCountsScratch || null); }
+    if (this._s3Shapes) { this._s3Shapes.sheets.clear(); this._s3Shapes.splashLoops.clear(); drawS3Shapes(this, THREE, G, this._s3ShapeCountsScratch || null); }
     return result;
   };
 }

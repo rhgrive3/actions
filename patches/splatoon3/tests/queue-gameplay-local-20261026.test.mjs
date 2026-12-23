@@ -19,7 +19,7 @@ function dropletsRun(Type, hz) {
     const time = frame / hz;
     if (frame < 3 || frame % 9 === 0) for (let birth = 0; birth < 35; birth++) {
       const seed = (frame * 17 + birth * 31) % 997 / 997;
-      drops.observe({ type: 'shot', wid: 'shooter', owner, age: 0, seed, start: new THREE.Vector3(seed, 1, seed * 2),
+      drops.observe({ type: 'shot', wid: 'splatling', owner, age: 0, seed, start: new THREE.Vector3(seed, 1, seed * 2),
         vel: new THREE.Vector3(birth % 2 ? 0 : 9, birth % 3 ? 2 : 0, birth % 5) }, time, null, null);
     }
     const cap = [0, 1, 2, 3, 17, 96][frame % 6], shape = new Float32Array(384), look = new Float32Array(384), petals = new Float32Array(192);

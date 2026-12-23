@@ -1227,10 +1227,9 @@ export const INK_LOOK=Object.freeze({
 // own straight/brake/free path MaxLengthFrame frames behind it. INKWAVE draws
 // that as a straight rod whose back reaches the distance the round covers in
 // MaxLengthFrame frames at its current speed, never behind the launch point.
-// The Shooter/Dualies default is absent from the sparse tables: 2 frames is
-// measured from the 60 fps Splattershot clip (joined to the muzzle for two
-// frames, its back one frame of travel past the muzzle on the third), not a
-// sourced value.
+// The default is absent from the sparse tables; 2 frames is INKWAVE's value,
+// not a sourced one. Shooter rounds do not use it: s3-projectile-shapes.mjs
+// draws them with a 3-frame tail read frame by frame off 60 fps footage.
 export const SHOT_TAIL_FRAMES_DEFAULT=2;
 export function shotTailFrames(p) {
   const id=p?.wid;

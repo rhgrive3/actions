@@ -63,11 +63,11 @@ test('ranked online triggers include both actual relay dependencies and keep REA
 });
 test('muzzle occupancy gate preserves matrices/colors and revives after expiry, clear, overwritten ring and capacity zero',async()=>{
  const A=(await load('shooter-muzzle-droplets',true)).ShooterMuzzleDroplets,B=(await load('shooter-muzzle-droplets')).ShooterMuzzleDroplets;
- const a=new A(T),b=new B(T),owner={alive:true,weapon:{id:'shooter'},color:new T.Color(.2,.4,.7)};
+ const a=new A(T),b=new B(T),owner={alive:true,weapon:{id:'splatling'},color:new T.Color(.2,.4,.7)}; // Shooters emit no beads since 2026-12-23
  function append(p,time,cap){const rows=[],mesh={setMatrixAt(i,m){rows.push(['m',i,...m.elements]);},setColorAt(i,c){rows.push(['c',i,c.r,c.g,c.b]);}},sh=new Float32Array(300),look=new Float32Array(300),pet=new Float32Array(150);
  const n=p.append(time,mesh,sh,look,pet,0,cap,new T.Matrix4(),new T.Quaternion(),new T.Vector3(),new T.Vector3(),new T.Vector3(),new T.Vector3(0,0,1));return {n,rows,sh,look,pet,count:p.count,drawn:p.drawn};}
  for(const hz of [30,60,120]){a.clear();b.clear();for(let i=0;i<hz;i++){
-  if(i===5||i===Math.floor(hz/2))for(let j=0;j<40;j++)for(const p of [a,b])p.observe({type:'shot',wid:'shooter',owner,start:new T.Vector3(j*.01,1,0),vel:new T.Vector3(0,0,10),age:0,seed:j*.03},i/hz);
+  if(i===5||i===Math.floor(hz/2))for(let j=0;j<40;j++)for(const p of [a,b])p.observe({type:'shot',wid:'splatling',owner,start:new T.Vector3(j*.01,1,0),vel:new T.Vector3(0,0,10),age:0,seed:j*.03},i/hz);
   if(i===Math.floor(hz*.7)){a.clear();b.clear();}
   assert.deepEqual(append(b,i/hz,i%5?60:0),append(a,i/hz,i%5?60:0));
  }}

@@ -5,7 +5,7 @@ import * as T from '../../../inkwave-public/vendor/three/build/three.module.js';
 import { parse } from '../../loading-cache/vendor/acorn.mjs';
 import { MUZZLE_SPLASH, INK_RING } from '../runtime/s3-sweps-assets.mjs';
 import { S3_SHAPE } from '../runtime/s3-projectile-shapes.mjs';
-import { createInkSheets } from '../runtime/s3-ink-sheets.mjs';
+import { setTrackedInstanceColor, uploadTrackedInstanceColors } from '../runtime/instance-color-upload.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 
 const read = rel => fs.readFileSync(new URL(rel,import.meta.url),'utf8');
@@ -97,6 +97,12 @@ test('Zipcaster refreshes only paired mesh branches, preserving coat transforms,
 test('restored ink-sheet basis sharing and drill slots retain all Float32 matrices/attributes and release prior frame owners',()=>{
   const oldSource=frozen.inkSheets.replace(/^import .*;\n/m,'').replace(/^export /gm,'');
   const Old=new Function('MUZZLE_SPLASH','INK_RING',oldSource+';return createInkSheets;')(MUZZLE_SPLASH,INK_RING);
+  // The shooter splash row is deliberately recalibrated; run the current code on
+  // the baseline's row so every other byte is still compared exactly.
+  const shotRow=/^  shot: Object\.freeze\(.*\),$/m,current=read('../runtime/s3-ink-sheets.mjs');
+  assert.match(oldSource,shotRow);assert.match(current,shotRow);
+  const createInkSheets=new Function('MUZZLE_SPLASH','INK_RING','setTrackedInstanceColor','uploadTrackedInstanceColors',
+    current.replace(shotRow,()=>oldSource.match(shotRow)[0]).replace(/^import .*;$/gm,'').replace(/^export /gm,'')+';return createInkSheets;')(MUZZLE_SPLASH,INK_RING,setTrackedInstanceColor,uploadTrackedInstanceColors);
   const old=Old(T,new T.Scene(),{}),next=createInkSheets(T,new T.Scene(),{}),direction=new T.Vector3(),slots=[];
   const types=['shot','pellet','arrow','slash-v','slash-h'];
   for(let frame=0;frame<180;frame++){
