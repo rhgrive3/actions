@@ -99,7 +99,13 @@ async function runTask(repo, task) {
   // Where the paint lands: every team-0 gameplay splat (solo, so all are this bot's), binned by distance from the bot.
   const BINS = [3, 8, 13, Infinity]; const splatBins = BINS.map(() => ({ n: 0, claimed: 0, wasted: 0 }));
   const splat = G.paint.splat;
+  // Overpaint: share of the turf cells under each gameplay splat that were
+  // already this team's colour just before it landed (read-only sample).
+  const over = { own: 0, n: 0 }; const _rs = { own: 0, enemy: 0, empty: 0, n: 0 };
   G.paint.splat = function (center, radius, team, opts = {}) {
+    if (team === 0 && !opts.cosmetic && radius >= 0.3 && typeof this.regionStats === 'function') {
+      this.regionStats(center.x, center.y, center.z, radius, team, _rs); over.own += _rs.own; over.n += _rs.n;
+    }
     const claimed = splat.call(this, center, radius, team, opts);
     if (team === 0 && !opts.cosmetic && radius >= 0.3) {
       const d = Math.hypot(center.x - a.pos.x, center.z - a.pos.z);
@@ -109,6 +115,7 @@ async function runTask(repo, task) {
     }
     return claimed;
   };
+  let formFlips = 0, prevForm = a.form;
   let moved = 0, squidT = 0, prev = a.pos.clone(), chargeMax = 0, releases = [];
   let wasCharging = false, lastCharge = 0; const idle = {}; const relLog = [];
   const ticks = Math.round(task.seconds * 60);
@@ -135,6 +142,7 @@ async function runTask(repo, task) {
     }
     moved += Math.hypot(a.pos.x - prev.x, a.pos.z - prev.z); prev.copy(a.pos);
     if (a.form === 'squid') squidT += STEP;
+    if (a.form !== prevForm) { formFlips++; prevForm = a.form; }
     const wr = a.weaponRunner;
     if (wr?.charging) { lastCharge = wr.charge ?? 0; chargeMax = Math.max(chargeMax, lastCharge); }
     if (wasCharging && !wr?.charging) {
@@ -158,6 +166,8 @@ async function runTask(repo, task) {
     idleReadyS: Object.fromEntries(Object.entries(idle).map(([k, v]) => [k, +v.toFixed(1)])),
     ...(process.env.REL_LOG ? { relLog: relLog.map(r => ({ ...r, claimed: Math.round(r.claimed) })) } : {}),
     moved: Math.round(moved), squidS: +squidT.toFixed(1), inkEnd: Math.round(a.ink),
+    formFlipsPerSec: +(formFlips / task.seconds).toFixed(2),
+    overpaintShare: over.n ? +(over.own / over.n).toFixed(3) : null, overpaintSamples: over.n,
   };
 }
 

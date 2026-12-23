@@ -15,7 +15,10 @@ const ROOT=fileURLToPath(new URL('../../../',import.meta.url));
 const source=path.join(ROOT,'inkwave-public');
 const esbuild=await import(process.env.ESBUILD_MODULE?pathToFileURL(process.env.ESBUILD_MODULE).href:'esbuild');
 const bundle=await esbuild.build({
- entryPoints:[fileURLToPath(new URL('../runtime/native-level.mjs',import.meta.url))],
+ stdin:{resolveDir:path.join(ROOT,'patches/native-stages/runtime'),contents:`
+  export {NativeLevel} from './native-level.mjs';
+  export {nativeDetailPlanes} from './native-paint-detail.mjs';
+ `},
  platform:'node',format:'esm',bundle:true,write:false,
  plugins:[{name:'composed-game',setup(build){
   build.onResolve({filter:/^three$/},()=>({path:path.join(source,'vendor/three/build/three.module.js')}));
@@ -32,7 +35,7 @@ const bundle=await esbuild.build({
   });
  }}],
 });
-const {NativeLevel}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+const {NativeLevel,nativeDetailPlanes}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 const types={Float32Array,Float64Array,Uint32Array,Int32Array,Uint8Array};
 const rulesSha256=turfRulesSha(source);
 const ids=process.argv.slice(2);
@@ -62,9 +65,9 @@ for(const id of ids){
  data.manifest.faces=unpackFaces(data.faceF64,data.faceI32,data.faceTriangleOffsets,data.faceTriangles);
  if(data.manifest.faces.length!==data.manifest.prebuiltFaces)throw Error('Incorrect face count: '+id);
  for(const field of ['faceF64','faceI32','faceTriangleOffsets','faceTriangles'])delete data[field];
- const level=new NativeLevel(data),packed=packTurfLevel(level),asset=deflateSync(packed,{level:6});
+ const level=new NativeLevel(data),{packed,planes}=packTurfLevel(level,nativeDetailPlanes(level)),asset=deflateSync(packed,{level:6});
  const spec={schema:TURF_PACK_SCHEMA,id,sourceStageSha256:contentSha(stage),rulesSha256,
-   cells:level.mask.length,faces:level.faces.length,waterY:level.nativeWaterY,
+   cells:level.mask.length,faces:level.faces.length,planes,waterY:level.nativeWaterY,
    bytes:packed.length,sha256:contentSha(packed),assetBytes:asset.length,assetSha256:contentSha(asset)};
  if(!validTurfPack(spec))throw Error('Oversized or invalid turf pack: '+id);
  fs.writeFileSync(path.join(TURF_PACK_ROOT,id+'.bin'),asset);
