@@ -12,8 +12,10 @@ const previous=source.replace(privateIcon,'');
 // Re-pinned 2026-11-10: unrelated sections of the checker were brought up to
 // the owner wipeout cue (2129e29), the shared Splatling ring (c8e82aa),
 // and the native Tenta launch used by the separate desktop gauge checker.
+// Re-pinned 2026-12-23: only the winner podium probe changed; it now waits for
+// the shader hold (showcase-shader-warm.mjs) before stepping the podium clock.
 // The counterfactual is unchanged: the same file minus the private spIcon.
-assert.equal(crypto.createHash('sha256').update(previous).digest('hex'),'a0b57e111735e5a2dce5b253de39cc3fdd57cd3443e10829fbe5cbca490d65ee','complete failed 39c collector is the negative counterfactual');
+assert.equal(crypto.createHash('sha256').update(previous).digest('hex'),'5297f5f43ed478b8d8a2f5fd8c6003d9874210edb451dc604dadb173c89a4ac5','complete failed 39c collector is the negative counterfactual');
 function collectorInitialization(code){
  const sites=[];
  function visit(node){
