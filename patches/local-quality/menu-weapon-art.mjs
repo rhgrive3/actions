@@ -1,11 +1,8 @@
 // Weapon screen art (design refresh 2026-12-21).
 //
-// 1. Weapon thumbnails: each grid tile shows that weapon's own 3D model instead of the
-//    per-class glyph, so 161 weapons are told apart at a glance. One weapon is drawn per
-//    animation frame, side-on with an orthographic camera, into a small offscreen target of
-//    the shared renderer; the pixels come back asynchronously and are kept as image URLs
-//    for the rest of the session. No character is built and no scene other than a
-//    two-mesh studio is drawn. Any failure leaves the glyph in place.
+// 1. Small weapon grid tiles use pre-rendered transparent PNGs of the selected
+//    appearance. The large equipped/home images still use the live ink color
+//    and the original asynchronous offscreen studio.
 // 2. Hero portrait: the right side of the weapon screen shows the player's own squidkid
 //    holding the weapon under focus, through the existing showcase portrait queue.
 import * as THREE from 'three';
@@ -19,7 +16,8 @@ import { selectedWeaponAppearance } from '../splatoon3/runtime/weapon-appearance
 import { weaponBaseModelId, weaponDefaultAppearance } from '../splatoon3/runtime/weapon-models/registry.mjs';
 import { getPlasticMaterial, getInkMaterial } from '../../src/game/character-mats.js';
 
-const W = 192, H = 128;       // grid tile; the equipped-weapon card asks for twice this
+const W = 192, H = 128;       // studio reference; the equipped-weapon card asks for twice this
+const STOCK_INK = 0xff8a14;
 const urls = new Map();       // key -> object URL (or '' after a failure)
 const waiting = new Map();    // key -> Set of callbacks
 const pending = [];           // keys, next one first
@@ -37,7 +35,7 @@ const figureKind = (id) => (/^(s3-)?roller(-|$)/.test(id) ? 'heroRoller' : 'hero
 
 function inkColor() {
   const c = G.teamColors && G.teamColors[0];
-  return c && c.isColor ? c : new THREE.Color(0xff8a14);
+  return c && c.isColor ? c : new THREE.Color(STOCK_INK);
 }
 
 function buildStudio() {
@@ -83,9 +81,13 @@ function buildStudio() {
   return { scene, group, cam, rt, rt8, pres, presScene, presCam, quad, box: new THREE.Box3(), b: new THREE.Box3(), v: new THREE.Vector3(), p: new THREE.Vector3(), m: new THREE.Matrix4(), clr: new THREE.Color() };
 }
 
+function releaseStudio(S) {
+  S.rt.dispose(); S.rt8.dispose(); S.pres.dispose(); S.quad.geometry.dispose();
+}
+
 function disposeStudio() {
   if (!studio) return;
-  studio.rt.dispose(); studio.rt8.dispose(); studio.pres.dispose(); studio.quad.geometry.dispose();
+  releaseStudio(studio);
   studio = null;
 }
 
@@ -151,24 +153,19 @@ function finish(key, url) {
   if (cbs) for (const cb of cbs) { try { cb(url || null); } catch (e) { console.error('[weapon art] callback', e); } }
 }
 
-function renderOne(key) {
-  const r = G.renderer;
-  const [id, , scale] = key.split('|');
+function renderWeaponPng(S, r, id, scale, color, environment) {
   const w = W * scale, h = H * scale;
-  if (!r || !r.readRenderTargetPixelsAsync) { finish(key, ''); return null; }
-  if (!studio) studio = buildStudio();
-  const S = studio;
   if (S.rt.width !== w) { S.rt.setSize(w, h); S.rt8.setSize(w, h); }
   let d;
-  try { d = getWeaponDef(id); } catch (e) { console.warn('[weapon art] model', id, e); finish(key, ''); return null; }
-  if (!d || !frameWeapon(S, d)) { finish(key, ''); return null; }
+  try { d = getWeaponDef(id); } catch (e) { console.warn('[weapon art] model', id, e); return null; }
+  if (!d || !frameWeapon(S, d)) return null;
   const meshes = weaponPieces(d).map(({ geo, ink, at }) => {
-    const m = new THREE.Mesh(geo, ink ? getInkMaterial(inkColor()) : getPlasticMaterial());
+    const m = new THREE.Mesh(geo, ink ? getInkMaterial(color) : getPlasticMaterial());
     if (at) m.position.copy(at);
     return m;
   });
   S.group.add(...meshes);
-  S.scene.environment = G.env?.envMap || null;
+  S.scene.environment = environment;
   const prevRT = r.getRenderTarget(), prevAuto = r.autoClear, prevAlpha = r.getClearAlpha();
   r.getClearColor(S.clr);
   let read = null;
@@ -199,8 +196,33 @@ function renderOne(key) {
     const row = w * 4;
     for (let y = 0; y < h; y++) img.data.set(buf.subarray((h - 1 - y) * row, (h - y) * row), y * row);
     ctx.putImageData(img, 0, 0);
-    cv.toBlob((blob) => { cv.width = cv.height = 0; resolve(blob ? URL.createObjectURL(blob) : ''); }, 'image/png');
-  })).then((url) => finish(key, url), (e) => { console.warn('[weapon art] read', e); finish(key, ''); });
+    cv.toBlob((blob) => { cv.width = cv.height = 0; resolve(blob); }, 'image/png');
+  }));
+}
+
+// Used only by the offline bake script, against the composed browser build.
+// A private studio leaves the live equipped/home queue and cache untouched.
+export function createStockWeaponThumbnailBaker() {
+  const renderer = G.renderer;
+  const environment = G.env?.envMap;
+  if (!renderer?.readRenderTargetPixelsAsync || !environment) throw new Error('Weapon thumbnail studio needs the initialized game renderer');
+  const S = buildStudio();
+  const color = new THREE.Color(STOCK_INK);
+  return {
+    png: (id, scale = 2) => renderWeaponPng(S, renderer, id, scale, color, environment),
+    dispose: () => releaseStudio(S),
+  };
+}
+
+function renderOne(key) {
+  const r = G.renderer;
+  const [id, , scale] = key.split('|');
+  if (!r?.readRenderTargetPixelsAsync) { finish(key, ''); return null; }
+  if (!studio) studio = buildStudio();
+  const png = renderWeaponPng(studio, r, id, scale, inkColor(), G.env?.envMap || null);
+  if (!png) { finish(key, ''); return null; }
+  return png.then((blob) => finish(key, blob ? URL.createObjectURL(blob) : ''),
+    (e) => { console.warn('[weapon art] read', e); finish(key, ''); });
 }
 
 function pump() {
@@ -228,44 +250,47 @@ export function requestWeaponThumb(id, cb, scale = 1) {
   return () => { set.delete(cb); };
 }
 
-/** Swap each weapon tile's glyph for its model render as the tile scrolls into view. */
-function attachWeaponThumbs(root, cards) {
-  if (typeof IntersectionObserver === 'undefined' || !cards?.length) return () => {};
-  const cancels = new Map();
-  const apply = (card, url) => {
-    if (!url || !card.isConnected) return;
-    const slot = card.querySelector('.iw-wcard__icon');
-    if (!slot || slot.querySelector('.iw-wthumb')) return;
-    const img = new Image();
-    img.className = 'iw-wthumb';
-    img.alt = '';
-    img.decoding = 'async';
-    img.src = url;
-    img.onload = () => { slot.classList.add('has-thumb'); };
-    slot.appendChild(img);
-  };
-  const io = new IntersectionObserver((entries) => {
-    for (const e of entries.reverse()) {   // the queue serves the latest request first: keep reading order
-      const card = e.target, id = card._wid;
-      if (!id) continue;
-      if (e.isIntersecting) {
-        if (!cancels.has(card)) cancels.set(card, requestWeaponThumb(id, (url) => apply(card, url)));
-        io.unobserve(card);
-      }
-    }
-  }, { root, rootMargin: '240px 0px' });
-  for (const c of cards) io.observe(c);
-  return () => { io.disconnect(); for (const cancel of cancels.values()) cancel(); cancels.clear(); };
+// The original scoped Charger remains a separate catalog tile but has no
+// standalone legacy geometry; use the existing matching scoped model here only.
+export function stockWeaponThumbnailId(id) {
+  const model = shownModelId(id);
+  return model === 'charger_scope' ? 's3-charger-normalscope' : model;
+}
+
+// The board requests the active page even if a mobile scroll/clip hides part
+// of that page. A stale, missing or corrupt image never hides the class glyph.
+function refreshTileThumb(card, lazy = false) {
+  const slot = card.querySelector('.iw-wcard__icon');
+  const id = stockWeaponThumbnailId(card._wid);
+  if (!slot || !/^[a-z0-9_-]+$/.test(id ?? '')) return;
+  const url = new URL(`./assets/weapon-thumbnails/${id}.png`, import.meta.url).href;
+  const old = slot.querySelector('.iw-wthumb');
+  if (old?.src === url) return;
+  old?.remove();
+  slot.classList.remove('has-thumb');
+  const img = new Image();
+  img.className = 'iw-wthumb';
+  img.alt = '';
+  img.decoding = 'async';
+  if (lazy) img.loading = 'lazy';
+  img.onload = () => { if (img.parentNode === slot) slot.classList.add('has-thumb'); };
+  // Do not replace a failed PNG with a GPU bake or let it hide the glyph.
+  img.onerror = () => { if (img.parentNode === slot) slot.classList.remove('has-thumb'); };
+  slot.appendChild(img);
+  img.src = url;
 }
 
 /** Weapon screen mounted: tile pictures, sort order, board layout and the figure. The screen's own destroy also ends them. */
 export function mountWeaponScreen(menus, cards, weapons, id) {
-  const scr = menus._scr, stop = attachWeaponThumbs(null, cards), destroy = scr.destroy;
+  const scr = menus._scr, destroy = scr.destroy;
   installClassPictures(scr.el, weapons);
   installWeaponSort(menus, scr, weapons);
-  const unboard = installWeaponBoard(menus, scr, weapons, { requestThumb: requestWeaponThumb, refreshHero: id => showLoadoutHero(menus, id) });
+  const unboard = installWeaponBoard(menus, scr, weapons, {
+    requestThumb: requestWeaponThumb, refreshHero: id => showLoadoutHero(menus, id), showTile: refreshTileThumb,
+  });
+  if (!unboard) for (const card of cards || []) refreshTileThumb(card, true);
   scr.destroy = (...args) => {
-    stop(); unboard?.(); clearTimeout(menus._heroTimer); menus._heroCancel?.cancel?.();
+    unboard?.(); clearTimeout(menus._heroTimer); menus._heroCancel?.cancel?.();
     if (isTouch(menus)) {
       const host = scr.el.querySelector('.iw-loadout__hero');
       if (host) {
@@ -285,8 +310,8 @@ export function mountWeaponScreen(menus, cards, weapons, id) {
 export function refreshWeaponArt(menus, id) {
   const base = weaponBaseModelId(id), scr = menus._scr;
   for (const c of scr?.el.querySelectorAll('.iw-wcard') || []) {
-    const img = c._wid && weaponBaseModelId(c._wid) === base && c.querySelector('.iw-wthumb');
-    if (img) requestWeaponThumb(c._wid, (url) => { if (url) img.src = url; });
+    if (c._wid && !c.hidden && !c.classList.contains('is-offpage') && weaponBaseModelId(c._wid) === base &&
+        c.querySelector('.iw-wthumb')) refreshTileThumb(c);
   }
   scr?._zevantEquipped?.(true);
   showLoadoutHero(menus, id);

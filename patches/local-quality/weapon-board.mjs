@@ -51,7 +51,7 @@ function equippedMarks(card, choice) {
   return kit;
 }
 
-export function installWeaponBoard(menus, scr, weapons, { requestThumb, refreshHero }) {
+export function installWeaponBoard(menus, scr, weapons, { requestThumb, refreshHero, showTile }) {
   const root = scr.el, grid = root.querySelector('.iw-wgrid'), body = root.querySelector('.iw-loadout__body');
   if (!grid || !body) return null;
   const cards = [...grid.querySelectorAll('.iw-wcard')].filter((c) => c._wid);
@@ -83,7 +83,7 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb, refreshH
     }
     [...dots.children].forEach((d, i) => d.classList.toggle('is-on', i === page));
     prev.disabled = page === 0; next.disabled = page === pages - 1;
-    for (const c of list.slice(from + PAGE, from + PAGE * 2)) requestThumb(c._wid, () => {});   // have the next page's pictures ready
+    for (let i = from; i < Math.min(from + PAGE, list.length); i++) showTile(list[i]);
   };
   const follow = (card) => {
     const i = listed().indexOf(card);

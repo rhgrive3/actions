@@ -46,6 +46,19 @@ test('full production deferred icon matches eager catalogue id and fallback', ()
   const changed = card('old-id'); changed._wid = 'kit'; run(changed);
   assert.equal(changed.parts['.iw-wcard__icon'].innerHTML, 'icon:canonical-kit', 'read current card ownership at hydration');
 });
+test('late fallback hydration inserts the glyph once without replacing a mounted PNG', () => {
+  const c = card('kit'), slot = c.parts['.iw-wcard__icon'];
+  const thumbnail = slot.firstChild, insertions = [];
+  slot.querySelector = selector => selector === '.iw-wthumb' ? slot.firstChild : null;
+  slot.insertAdjacentHTML = (position, value) => insertions.push([position, value]);
+  const run = hydrate({ kit: { id: 'canonical-kit' } }, weaponIcon, () => assert.fail('unequipped'));
+  run(c); run(c);
+  assert.deepEqual(insertions, [['afterbegin', 'icon:canonical-kit']]);
+  assert.equal(slot.firstChild, thumbnail, 'the already loaded node and its handlers are untouched');
+  assert.equal(slot.writes, 0, 'no destructive innerHTML assignment while the PNG is present');
+  assert.equal(c._artDeferred, false);
+});
+
 test('equipped deferred and eager cards draw only a missing decoration and preserve its node', () => {
   for (const deferred of [true, false]) {
     for (const blobHTML of ['', '<svg>existing</svg>']) {

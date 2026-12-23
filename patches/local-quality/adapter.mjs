@@ -173,6 +173,8 @@ const IDENTITY_FILES = [
   'assets/menu/weapon.webp', 'assets/menu/lobby.webp', 'assets/menu/locker.webp',
   ...fs.readdirSync(new URL('./assets/stage-photos/', import.meta.url)).filter(name => name.endsWith('.webp')).sort()
     .map(name => 'assets/stage-photos/' + name),
+  ...fs.readdirSync(new URL('./assets/weapon-thumbnails/', import.meta.url)).filter(name => name.endsWith('.png')).sort()
+    .map(name => 'assets/weapon-thumbnails/' + name),
   'loading-screen-adapter.mjs', 'assets/loading/arena.webp',
   'mural-atlas-adapter.mjs',
   'bot-paint-observation-adapter.mjs',
