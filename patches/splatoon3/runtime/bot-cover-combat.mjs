@@ -492,6 +492,15 @@ export function botCoverPreTailClearance(brain, G, actor, dt, move, it, explicit
   if (brain._coverBomb && brain._coverBomb.phase !== 'release' && !it.sub) {
     cancelCoverBombHold(brain, actor, it, dt);
   }
+  // A Splatoon 3 shooter retires its stream on a squid/sub/release edge and
+  // fires again only on a fresh press. A bot that keeps fire held through
+  // that edge never shoots again, so let go for this tick: the next tick is a
+  // new press, as a player would re-press ZR.
+  const wrCancel = actor.weaponRunner;
+  if (it.fire && wrCancel?.s3ShooterCancelMain && !wrCancel.s3ShooterInterruptJustArmed &&
+      actor.weapon?.kind === 'shooter') {
+    it.fire = false;
+  }
   const mode = brain.mode;
   if (mode === 'paint' || mode === 'refill') return;
   const flags = trackBFlags();
