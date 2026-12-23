@@ -21,6 +21,22 @@ test('all five production Roller models use independently measured indexed sourc
   }
 });
 
+test('every production Roller drum and its end caps stay at the independently measured source radius', async () => {
+  const radius = JSON.parse(fs.readFileSync(new URL('../reference/roller-source-radius-2026-12-23.json', import.meta.url)));
+  const { Character } = await realCharacter();
+  const reach = g => { const p = g.getAttribute('position'); let r = 0;
+    for (let i = 0; i < p.count; i++) r = Math.max(r, Math.hypot(p.getY(i), p.getZ(i))); return r; };
+  for (const rec of radius.records) {
+    assert.equal(rec.sha256, reference.records.find(r => r.id === rec.id).sha256, rec.id + ' same source mesh');
+    const ch = new Character({ weapon: rec.id }), d = ch.weapon.def, target = rec.drumRadius * ROLLER_MODEL_WORLD_SCALE;
+    const drum = reach(d.drum), caps = reach(d.drumCaps);
+    assert.ok(Math.abs(Math.max(drum, caps) - target) < 1e-5, `${rec.id} outer radius ${Math.max(drum, caps)} vs ${target}`);
+    assert.ok(drum > target * 0.98, rec.id + ' only a thin rim lip stands above the drum');
+    assert.ok(d.drumR > target * 0.9 && d.drumR <= target, rec.id + ' floor contact radius follows the drum');
+    ch.dispose();
+  }
+});
+
 test('range lines, paint endpoints and source model coordinates share one distance convention', () => {
   const profile = JSON.parse(fs.readFileSync(new URL('../profile.json', import.meta.url)));
   assert.equal(SOURCE_UNITS_PER_RANGE_LINE, 5);
