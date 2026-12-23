@@ -319,17 +319,31 @@ export function paintDotCellWitness(mask, face, x, y, piece) {
   return null;
 }
 
+// The shader-visible rule: the center or one of four interior samples lies
+// inside the drawn mask, or a sub-cell dot has a real opaque point in the cell.
+function cellHasVisibleInk(mask, face, x, y, piece) {
+  const dx = face.cu * 0.32, dy = face.cv * 0.32;
+  for (let i = 0; i < 5; i++) {
+    const sx = x + (i === 1 || i === 3 ? -dx : i > 1 ? dx : 0);
+    const sy = y + (i === 1 || i === 2 ? -dy : i > 2 ? dy : 0);
+    if (pointInsideAncillary(mask, sx, sy, mask.seed, piece)) return true;
+  }
+  return !!paintDotCellWitness(mask, face, x, y, piece);
+}
+
 function cellIsSolidlyVisible(mask, face, x, y, piece) {
   if (piece.type === 3) {
     const dx = face.cu * 0.32, dy = face.cv * 0.32;
     if (x + dx < piece.minX || x - dx > piece.maxX || y + dy < piece.minY || y - dy > piece.maxY) return false;
-    for (let i = 0; i < 5; i++) {
-      const sx = x + (i === 1 || i === 3 ? -dx : i > 1 ? dx : 0);
-      const sy = y + (i === 1 || i === 2 ? -dy : i > 2 ? dy : 0);
-      if (pointInsideAncillary(mask, sx, sy, mask.seed, piece)) return true;
-    }
-    return false;
+    return cellHasVisibleInk(mask, face, x, y, piece);
   }
+  // The padded single-point test rejects nearly every cell cheaply, but its
+  // half-cell padding also admits cells with no visible ink. Only its few hits
+  // pay for the exact rule, so the score never counts turf that looks unpainted.
+  return cellMayBeVisible(mask, face, x, y, piece) && cellHasVisibleInk(mask, face, x, y, piece);
+}
+
+function cellMayBeVisible(mask, face, x, y, piece) {
   let sx = x, sy = y;
   if (mask.sa > 0) {
     const along = x * mask.sdu + y * mask.sdv;

@@ -408,6 +408,10 @@ for (const run of RUNS) {
       // the entire snapshot in the one successful poll (no navigation race).
       let profilerHandle;
       try {
+        // This navigation boots the whole game again (menu backdrop, then the range).
+        // On a software renderer that boot alone can take over 90 s, so admit it with
+        // the same limit as the first entry; the tracer keeps its own 90 s below.
+        await page.waitForFunction(() => !!window.__G?.match?.range && window.__G.match.state === 'playing', null, { timeout: 420000 });
         profilerHandle = await page.waitForFunction(profileRangeAcceptanceSnapshot, null, { timeout: 90000 });
       } catch (error) {
         // Preserve full acceptance. Diagnose why the real second-session

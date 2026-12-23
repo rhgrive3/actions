@@ -22,3 +22,21 @@ export async function clickNativeKitCard(page,id){
  for(const type of ['pointerdown','pointerup','click'])if(!events.some(e=>e.type===type&&e.id==='w-'+id&&e.trust===true))throw Error('Native kit pointer receipt missing '+type+': '+id);
  return{point,trustedEvents:events.filter(e=>e.id==='w-'+id&&e.trust===true).map(e=>e.type)};
 }
+
+// The weapon board shows one page of packs at a time. Turn to the wanted pack
+// with the board's own buttons, exactly as a player does.
+export async function turnToKitCard(page,id){
+ for(let turns=0;turns<40;turns++){
+  const direction=await page.evaluate(id=>{
+   const root=globalThis.s3ProbeG.game.menus._scr.el,card=root.querySelector('[data-id="w-'+id+'"]');
+   if(!card)throw Error('Kit card is missing: '+id);
+   if(card.getClientRects().length)return null;
+   const shown=[...root.querySelectorAll('.iw-wcard')].find(c=>c._wid&&c.getClientRects().length);
+   if(!shown)throw Error('Weapon board shows no pack');
+   return shown.compareDocumentPosition(card)&Node.DOCUMENT_POSITION_FOLLOWING?'next':'prev';
+  },id);
+  if(!direction)return turns;
+  await page.locator('.iw-loadout:not(.is-leaving) .iw-wboard__flip.is-'+direction).click();
+ }
+ throw Error('Weapon board never reached the kit card: '+id);
+}

@@ -143,6 +143,9 @@ function pixels(p, label, visible) {
   if (p.pixels !== 960 * 720 || !Number.isInteger(p.changedPixels) || p.changedPixels < 0 || p.changedPixels > p.pixels || p.totalRgbDifference < 0 || p.maxChannelDifference < 0 || p.maxChannelDifference > 255) fail('pixel denominator ' + label);
   if (visible === true && p.changedPixels < 16 || visible === false && p.changedPixels !== 0) fail('not rendered / hidden pixels ' + label);
 }
+// The match Worker ships its own copy of the runtime graph. The catalog never
+// starts that Worker, so its copies are neither duplicates nor missing modules.
+const isMatchWorkerCopy = file => /^(?:_versions\/[^/]+\/)?match-worker\//.test(file);
 export function validateCatalogReceipts(manifest, receipts) {
   if (!/^[a-f0-9]{64}$/.test(manifest?.contentHash || '') || !manifest.artifacts || !Array.isArray(receipts)) fail('manifest/loaded denominator');
   if (crypto.createHash('sha256').update(JSON.stringify(manifest.artifacts)).digest('hex') !== manifest.contentHash) fail('immutable manifest content hash');
@@ -153,7 +156,7 @@ export function validateCatalogReceipts(manifest, receipts) {
     'patches/splatoon3/runtime/install.mjs', 'patches/splatoon3/runtime/render.mjs', 'patches/splatoon3/runtime/walk.mjs',
     'src/game/actor.js', 'src/game/character.js', 'src/game/weapons.js', 'src/game/physics.js', 'src/game/match.js'];
   for (const suffix of required) {
-    const keys = Object.keys(manifest.artifacts).filter(k => k.endsWith('/' + suffix));
+    const keys = Object.keys(manifest.artifacts).filter(k => k.endsWith('/' + suffix) && !isMatchWorkerCopy(k));
     if (keys.length !== 1) fail('missing-module manifest ' + suffix);
     // Build artifacts are minified. Input identity is verified separately by
     // verifyWallBuild / validateCatalogInputReceipts; here compare loaded bytes
@@ -169,7 +172,7 @@ export function validateCatalogReceipts(manifest, receipts) {
     const workerOutput=workerInput.replace(/\.mjs$/,'.js');
     if(!manifest.artifacts[workerOutput]||!receipts.some(r=>r.file===workerOutput&&r.sha256===manifest.artifacts[workerOutput]&&r.bytes>0))fail('missing-module generated audio worker '+workerOutput);
   }
-  for (const file of Object.keys(manifest.artifacts).filter(k => k.startsWith('_versions/') && /\/patches\/splatoon3\/runtime\/.*\.mjs$/.test(k))) {
+  for (const file of Object.keys(manifest.artifacts).filter(k => k.startsWith('_versions/') && !isMatchWorkerCopy(k) && /\/patches\/splatoon3\/runtime\/.*\.mjs$/.test(k))) {
     // death-camera.mjs is a shipped compatibility re-export, not an imported
     // core module. The implementation and install edge are required above via
     // render.mjs and install.mjs.
@@ -528,6 +531,11 @@ async function runCatalog({ prefix, scenarios, modules, contentHash, footLayout,
   const { splatCardText } = await import(prefix + 'patches/splatoon3/runtime/death-card.mjs');
   const deathCardProbe = splatCardText('water', null, value => value);
   if (deathCardProbe?.cause !== 'the sea' || deathCardProbe?.who !== null) throw Error('Installed death-card helper mismatch');
+  // Offline matches load the match owner (with its view and bridge) on demand and
+  // run match-simulation in the Worker; load the emitted modules here as well.
+  const matchOwner = await import(prefix + 'patches/splatoon3/runtime/match-owner.mjs');
+  const matchSimulation = await import(prefix + 'patches/splatoon3/runtime/match-simulation.mjs');
+  if (typeof matchOwner.prepare !== 'function' || typeof matchSimulation.listen !== 'function') throw Error('Installed match Worker entry mismatch');
   const { FIST_OFFSET, GRIP_HOLE_L } = await import(prefix + 'src/game/character-weapons.js');
   const methods = [Character, Actor, api.WeaponRunner].flatMap(Type => Reflect.ownKeys(Type.prototype).filter(k => typeof Object.getOwnPropertyDescriptor(Type.prototype, k).value === 'function').map(key => [Type.prototype, key, Type.prototype[key]]));
   const iframe = document.createElement('iframe'); iframe.src = '/motion-catalog'; document.body.appendChild(iframe);

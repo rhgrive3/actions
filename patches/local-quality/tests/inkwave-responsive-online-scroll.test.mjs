@@ -35,7 +35,7 @@ function pageFixture({wheelWorks=true,crossScroll=false,clipped=false,allFit=fal
  if(allFit)for(const o of s.owners)o.scrollHeight=o.clientHeight;
  const page={context:()=>({browser:()=>({browserType:()=>({name:()=>engine})})}),keyboard:{press:async key=>{calls.push(['key',panel,key]);if(keyboardWorks)s.owners[panel].scrollTop=key==='Home'?0:220;if(crossScroll)s.root.scrollTop+=2;}},evaluate:async(fn,args)=>{const copy=structuredClone(s);if(args?.targetSelector){calls.push(['target',args.targetSelector]);if(clipped)copy.target.clips=[{className:'hidden ancestor'}];}return copy;},
   mouse:{move:async x=>{if(x>0)panel=x>530?1:0;calls.push(['pointer',x]);},wheel:async(_,dy)=>{calls.push(['wheel',panel,dy]);if(wheelWorks)s.owners[panel].scrollTop=Math.max(0,Math.min(220,s.owners[panel].scrollTop+dy));if(crossScroll)s.root.scrollTop+=2;}},
-  waitForFunction:async()=>{},locator:selector=>({first(){return this;},focus:async()=>{panel=selector.includes('.iw-hub__me')?1:0;s.activeOwnerIndex=wrongFocus?1-panel:panel;calls.push(['focus',panel]);},scrollIntoViewIfNeeded:async()=>{calls.push(['nearest',selector]);if(rescueRoot)s.root.scrollTop=20;if(rescueDocument)s.documentScroll=20;},tap:async options=>{assert.deepEqual(options,{trial:true});calls.push(['trial',selector]);}})};
+  waitForFunction:async()=>{},locator:selector=>({first(){return this;},focus:async()=>{panel=selector.includes('.iw-hub__me')?1:0;s.activeOwnerIndex=wrongFocus?1-panel:panel;calls.push(['focus',panel]);},scrollIntoViewIfNeeded:async()=>{calls.push(['nearest',selector]);if(rescueRoot)s.root.scrollTop=20;if(rescueDocument)s.documentScroll=20;},hover:async()=>{calls.push(['hover',selector]);},tap:async options=>{assert.deepEqual(options,{trial:true});calls.push(['trial',selector]);}})};
  return{page,calls};
 }
 test('orchestrator exercises native down/up in both owners and every action/input/back',async()=>{
@@ -43,6 +43,7 @@ test('orchestrator exercises native down/up in both owners and every action/inpu
  assert.equal(result.gestures.length,2);assert.equal(result.targets.length,9);
  for(const t of ['.iw-hubcard--create','.iw-code-input','.iw-join__btns button:not(.is-go)','.iw-join__btns .is-go','.iw-name__input','.iw-hub__chip:not(.iw-lchip)','.iw-lchip','.iw-backbtn'])assert(result.targets.some(x=>x.selector===t),t);
  assert.equal(f.calls.filter(x=>x[0]==='wheel').length,6);assert.equal(f.calls.filter(x=>x[0]==='trial').length,8);
+ assert.deepEqual(f.calls.filter(x=>x[0]==='hover').map(x=>x[1]),['.iw-online:not(.is-leaving) .iw-backbtn'],'the back button is measured in the hover state a tap leaves behind');
 });
 test('orchestrator fails if a wheel does not move, chains to root, or targets clip',async()=>{
  for(const options of [{wheelWorks:false},{crossScroll:true},{clipped:true},{allFit:true},{rescueRoot:true},{rescueDocument:true}])await assert.rejects(checkResponsiveOnlineScroll(pageFixture(options).page),/native input|root|document|clipped|overflowing/);

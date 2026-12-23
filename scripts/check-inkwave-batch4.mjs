@@ -75,6 +75,8 @@ try{
    else await pages[1].locator('.s3-gear summary').click();
    await gear.selectOption('swimSpeed');
    if(hasBoard){await press(pages[1],'.s3-gear summary');await press(pages[1],'[data-id="eq-main"]');}
+   // The board shows one page of weapons at a time; turn to the roller's page.
+   if(hasBoard)for(let turn=0;turn<20&&!await pages[1].locator('[data-id="w-roller"]').isVisible();turn++)await press(pages[1],'.iw-wboard__flip.is-next');
    await press(pages[1],'[data-id="w-roller"]');assert.equal(await pages[1].evaluate(()=>account.weapon),'roller');
    await press(pages[1],'.iw-loadout .iw-backbtn');await pages[1].waitForFunction(()=>menus.current==='results');await pump();assert.equal(await pages[0].evaluate(()=>ended),0);
    assert(await pages[1].evaluate(()=>JSON.stringify(menus._results)===resultBefore),'old result identity/data');

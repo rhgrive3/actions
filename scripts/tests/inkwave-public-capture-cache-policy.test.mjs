@@ -61,8 +61,24 @@ function alignGearNavigation(source) {
   assert.equal(source.split(gearNavigationCurrent).length,2,'one exact reviewed gear-navigation hunk');
   return source.replace(gearNavigationCurrent,gearNavigationPrior);
 }
+// The weapon board became paged and moved the gear powers off the weapon screen.
+// The checker now turns to each kit and only needs .s3-gear mounted there.
+const approvedWeaponBoardInverse = [
+  ["import { clickNativeKitCard, turnToKitCard } from", "import { clickNativeKitCard } from"],
+  ["waitForSelector('.s3-gear', { state: 'attached' });", "waitForSelector('.s3-gear');"],
+  ["    await turnToKitCard(page,id);\n", ""],
+  ["  await turnToKitCard(page,kitMenu.original);\n", ""]
+];
+function alignWeaponBoard(source) {
+  let prior=source;
+  for(const [current,previous] of approvedWeaponBoardInverse){
+    assert.equal(prior.split(current).length,2,'exactly one reviewed weapon-board hunk');
+    prior=prior.replace(current,previous);
+  }
+  return prior;
+}
 function alignIntro(source) {
-  const aligned=alignAudioHandoff(alignGearNavigation(source));
+  const aligned=alignAudioHandoff(alignGearNavigation(alignWeaponBoard(source)));
   assert.equal(aligned.split(intro.current).length,2,'one reviewed intro method');
   const prior=aligned.replace(intro.current,intro.prior);
   assert.equal(hash(prior),intro.priorSha256,'all non-intro bytes retain the independent header epoch');
@@ -87,7 +103,7 @@ const sources=epoch.files.map(row=>{
 test('intro alignment rejects unrelated, incomplete, duplicate and no-op source changes',()=>{
   const raw=fs.readFileSync(new URL(intro.path,root),'utf8');
   assert.equal(hash(alignIntro(raw)),epoch.files[0].currentSha256);
-  for(const source of ['',raw+'\n',raw.replace(gearNavigationCurrent,gearNavigationPrior),raw.replace(gearNavigationCurrent,gearNavigationCurrent+'\n'+gearNavigationCurrent),raw.replace(gearNavigationCurrent,gearNavigationCurrent.replace('eq-head','eq-shoes')),raw.replace(intro.current,intro.prior),raw.replace(intro.current,intro.current+intro.current),raw.replace('no-cache, max-age=0, must-revalidate','no-store')])
+  for(const source of ['',raw+'\n',...approvedWeaponBoardInverse.map(([current,previous])=>raw.replace(current,previous)),raw.replace(gearNavigationCurrent,gearNavigationPrior),raw.replace(gearNavigationCurrent,gearNavigationCurrent+'\n'+gearNavigationCurrent),raw.replace(gearNavigationCurrent,gearNavigationCurrent.replace('eq-head','eq-shoes')),raw.replace(intro.current,intro.prior),raw.replace(intro.current,intro.current+intro.current),raw.replace('no-cache, max-age=0, must-revalidate','no-store')])
     assert.throws(()=>alignIntro(source));
 });
 
