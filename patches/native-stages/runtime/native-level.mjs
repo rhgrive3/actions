@@ -577,12 +577,21 @@ export class NativeLevel extends Level {
 const NATIVE_GROUND_HEIGHT=NativeLevel.prototype.groundHeight;
 const NATIVE_DYNAMIC_QUERY=NativeLevel.prototype.queryDynamicBlocks;
 const NATIVE_TRIANGLE_BLOCK=NativeLevel.prototype.blockForTriangle;
+const CANONICAL_SOURCE_RAY=TriangleWorld.prototype.ray;
+const CANONICAL_SOURCE_BATCH=TriangleWorld.prototype.rayDownBatch;
+const CANONICAL_SOURCE_WALKABLE=TriangleWorld.prototype.hasWalkableInBox;
+const CANONICAL_SOURCE_STACK=TriangleWorld.prototype._acquireStack;
+const CANONICAL_SOURCE_RELEASE=TriangleWorld.prototype._releaseStack;
+const CANONICAL_SOURCE_OVERLAP=TriangleWorld.prototype.triangleOverlapsBounds;
 
 // One live broad-phase scan proves whether any moving box can meet any of
 // the nine vertical rays. Collect the exact center column during that scan,
 // so overlapping feet don't pay for a tenth broad-phase query.
-export function queryDynamicGroundFootprint(level,x,z,foot,center){
- if(level.queryDynamicBlocks!==NATIVE_DYNAMIC_QUERY||level.blockForTriangle!==NATIVE_TRIANGLE_BLOCK)return null;
+export function queryDynamicGroundFootprint(level,world,x,z,foot,center){
+ if(level.queryDynamicBlocks!==NATIVE_DYNAMIC_QUERY||level.blockForTriangle!==NATIVE_TRIANGLE_BLOCK
+   ||world.ray!==CANONICAL_SOURCE_RAY||world.rayDownBatch!==CANONICAL_SOURCE_BATCH
+   ||world.hasWalkableInBox!==CANONICAL_SOURCE_WALKABLE||world._acquireStack!==CANONICAL_SOURCE_STACK
+   ||world._releaseStack!==CANONICAL_SOURCE_RELEASE||world.triangleOverlapsBounds!==CANONICAL_SOURCE_OVERLAP)return null;
  const x0=x-foot,z0=z-foot,x1=x+foot,z1=z+foot,blocks=level.blocks;
  if(!Number.isFinite(x0+x1+z0+z1))return null;
  center.length=0;let overlap=false;

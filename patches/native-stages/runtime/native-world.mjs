@@ -5,7 +5,7 @@ import { NavGraph } from '../../../src/game/nav.js';
 import { Minimap } from '../../../src/game/minimap.js';
 import { SwimWake } from '../../../src/fx/swimWake.js';
 import * as nativeLoad from './native-load.mjs';
-import { NativeLevel } from './native-level.mjs';
+import * as nativeLevel from './native-level.mjs';
 import { NativePhysics } from './native-physics.mjs';
 import { nativeDisplay,nativeInkGeometry,nativeInkMaterial } from './native-render.mjs';
 import { collectEeltailOccluderTriangles,installEeltailEnvCull,clearEeltailEnvCull } from './native-env-cull.mjs';
@@ -233,11 +233,11 @@ export function buildNativeWorld(game,map,current){
   // prebuilt world supports a cheap display-only geometry transition.
   const prebuiltGeometry=data.sourceMetrics?.prebuilt===true||data.sourceMetrics?.prepared===true;
   const admitDisplay=(settingsQuality,mobile)=>prebuiltGeometry?eligible(settingsQuality,mobile):optimization;
-  const level=NativeLevel.create?await NativeLevel.create(data,{signal,current,optimization}):new NativeLevel(data,{optimization});
+  const level=nativeLevel.NativeLevel.create?await nativeLevel.NativeLevel.create(data,{signal,current,optimization}):new nativeLevel.NativeLevel(data,{optimization});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   // Exact moving-platform A/B. Keep the old path by default until the
   // close-to-tower tail is verified on constrained touch devices.
-  const physics=new NativePhysics(level,{dynamicGroundFootprint:params?.get('nativeGroundFootprint')==='1'});
+  const physics=new NativePhysics(level,{dynamicGroundFootprint:params?.get('nativeGroundFootprint')==='1'?nativeLevel.queryDynamicGroundFootprint:null});
   // A previous context loss on a native stage lowers this load's budget.
   // Touch devices start one texture step lower unless the stage ships KTX2
   // and this GPU receives it compressed (about a quarter of the memory).

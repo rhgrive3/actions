@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 if(!vm.SourceTextModule){
  test('native quality/world lifecycle subprocess',()=>{const env={...process.env};delete env.NODE_TEST_CONTEXT;execFileSync(process.execPath,['--experimental-vm-modules','--test',fileURLToPath(import.meta.url)],{env,stdio:'pipe'});});
 }else{
+const queryDynamicGroundFootprint=()=>false;
 async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,admission=false,search='',prebuilt=true,prepared=false}={}){
  const metrics={loads:0,displayDisposes:0,inkDisposes:0,materialDisposes:0,oldPaintDisposes:0};
  const data={manifest:{id:'test',sourceSha256:'fixture',geometry:{vertices:3,triangles:1},materials:{},objects:[]},id:'test',sourceMetrics:{prebuilt,prepared}};
@@ -30,7 +31,7 @@ async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,adm
   '../../../src/game/minimap.js':make({Minimap:class{activate(){}}}),
   '../../../src/fx/swimWake.js':make({SwimWake:class{reset(){}}}),
   './native-load.mjs':make({loadNativeData:(...a)=>loader.loadNativeData(...a),loadNativeTextures:(...a)=>loader.loadNativeTextures(...a)}),
-  './native-level.mjs':make({NativeLevel:Level}), './native-physics.mjs':make({NativePhysics:class{constructor(_level,options){metrics.physicsOptions=options;}}}),
+  './native-level.mjs':make({NativeLevel:Level,queryDynamicGroundFootprint}), './native-physics.mjs':make({NativePhysics:class{constructor(_level,options){metrics.physicsOptions=options;}}}),
   './native-ink-chunks.mjs':make({NativeInkMesh:Mesh}),
   './native-texture-budget.mjs':make({nativeStageTextureCaps:()=>caps}),
   './native-gpu-budget.mjs':make({...nativeGpuBudget}),
@@ -80,7 +81,7 @@ test('world disposal attempts every sibling even when display cleanup fails',asy
 test('moving-floor ground A/B is opt-in without suppressing existing display optimization',async()=>{
  for(const [search,expected] of [['',false],['?nativeGroundFootprint=0',false],['?nativeGroundFootprint=yes',false],['?nativeGroundFootprint=1',true]]){
   const f=await fixture({admission:true,search});
-  assert.equal(f.metrics.physicsOptions.dynamicGroundFootprint,expected,search);
+  assert.equal(f.metrics.physicsOptions.dynamicGroundFootprint,expected?queryDynamicGroundFootprint:null,search);
   assert.equal(f.game.nativeWorld.displayOptimization,true,search);
   f.world.releaseNativeWorld(f.game);
  }

@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 import { Physics, Hit, GroundHit, WALKABLE } from '../../../src/game/physics.js';
 import { PLAYER } from '../../../src/config.js';
-import { queryDynamicGroundFootprint } from './native-level.mjs';
-import { TriangleWorld } from './triangle-world.mjs';
 const min = new THREE.Vector3(), max = new THREE.Vector3(), _sortAsc = (a, b) => a - b;
 const SOURCE_CONTACT_EPSILON=1e-4;
 // Source floor seams and bevels below this rise are not curbs (m).
@@ -16,20 +14,14 @@ const PROFILER_ORIG=Symbol.for('inkwave.profilerWrappedOriginal');
 const unwrapProfiler=fn=>fn?.[PROFILER_ORIG]||fn;
 const CANONICAL_DYNAMIC_RAYCAST=Physics.prototype.raycast;
 const CANONICAL_FILL_GROUND=Physics.prototype._fillGround;
-const CANONICAL_SOURCE_RAY=TriangleWorld.prototype.ray;
-const CANONICAL_SOURCE_BATCH=TriangleWorld.prototype.rayDownBatch;
-const CANONICAL_SOURCE_WALKABLE=TriangleWorld.prototype.hasWalkableInBox;
-const CANONICAL_SOURCE_STACK=TriangleWorld.prototype._acquireStack;
-const CANONICAL_SOURCE_RELEASE=TriangleWorld.prototype._releaseStack;
-const CANONICAL_SOURCE_OVERLAP=TriangleWorld.prototype.triangleOverlapsBounds;
 
 /** Preserve the live controller's ground, lifted-body, step and camera APIs. */
 export class NativePhysics extends Physics {
- constructor(level,{dynamicGroundFootprint=false}={}){
+ constructor(level,{dynamicGroundFootprint=null}={}){
   super(level);this.world=level.triangleWorld;this.actorBody=PLAYER;
   this._dynamicQuery=(...a)=>level.queryDynamicBlocks(...a);
   this.dynamic=new Physics({blocks:level.blocks,faces:level.faces,queryBlocks:this._dynamicQuery});
-  this._dynamicOwner=level;this._dynamicGroundFootprint=dynamicGroundFootprint===true;
+  this._dynamicOwner=level;this._dynamicGroundFootprint=typeof dynamicGroundFootprint==='function'?dynamicGroundFootprint:null;
   this.dynamicHit=new Hit();
   // This result is copied into the caller-owned Hit before the next raycast.
   this._nativeRayHit={point:new THREE.Vector3(),normal:new THREE.Vector3()};
@@ -85,14 +77,11 @@ export class NativePhysics extends Physics {
   if(moving&&this._dynamicGroundFootprint&&level===this._dynamicOwner&&this.dynamic.level.queryBlocks===this._dynamicQuery
    &&this.dynamic.level.blocks===level.blocks&&this.dynamic.level.faces===level.faces
    &&this.raycast===CANONICAL_NATIVE_RAYCAST&&this.dynamic.raycast===CANONICAL_DYNAMIC_RAYCAST
-   &&this._fillGround===CANONICAL_FILL_GROUND&&world.ray===CANONICAL_SOURCE_RAY
-   &&world.rayDownBatch===CANONICAL_SOURCE_BATCH&&world.hasWalkableInBox===CANONICAL_SOURCE_WALKABLE
-   &&world._acquireStack===CANONICAL_SOURCE_STACK&&world._releaseStack===CANONICAL_SOURCE_RELEASE
-   &&world.triangleOverlapsBounds===CANONICAL_SOURCE_OVERLAP
+   &&this._fillGround===CANONICAL_FILL_GROUND
    &&foot>=0&&stepMin>=0&&Number.isFinite(foot)&&Number.isFinite(stepMin)&&Number.isFinite(x)&&Number.isFinite(z)
    &&Number.isFinite(x+oy+z+foot+stepMin)){
    const candidates=state.centerColumn||(state.centerColumn=[]);
-   const overlap=queryDynamicGroundFootprint(level,x,z,foot,candidates);
+   const overlap=this._dynamicGroundFootprint(level,world,x,z,foot,candidates);
    if(overlap===false)moving=false;
    else if(overlap===true)centerColumn=candidates;
   }

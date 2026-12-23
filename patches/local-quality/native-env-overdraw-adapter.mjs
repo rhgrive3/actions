@@ -6,18 +6,29 @@ export function adaptNativeEnvOverdrawSource(rel, code, replace) {
     return replace(code, reset, reset + `
 
 		// The owned planar pass has a non-null target and XR disabled, so
-		// this renderer updates the scene before its first draw hook. A
-		// wrapped render/target hook or a nodes handler can observe matrices
-		// earlier and needs the caller's original explicit scene update.
+		// this renderer updates the scene before its first draw hook. Unknown
+		// render/target hooks or nodes can observe matrices earlier and need
+		// the caller's original explicit scene update.
 		const {
 			render: iwPlanarRender, getRenderTarget: iwPlanarGetTarget,
 			setRenderTarget: iwPlanarSetTarget, clear: iwPlanarClear,
 			getClearColor: iwPlanarGetColor, getClearAlpha: iwPlanarGetAlpha,
 			setClearColor: iwPlanarSetColor,
 		} = this;
+		let iwPlanarPrivateTrackingRender = null;
+		this._iwRegisterPrivateTrackingRender = function (native, wrapped) {
+			// The in-tree tracking wrapper delegates first and draws its overlay
+			// only after stock render, with the main scene and camera. Trust only
+			// that exact function directly over this instance's original render.
+			if (this === _this && iwPlanarPrivateTrackingRender === null &&
+				native === iwPlanarRender && typeof wrapped === 'function' && this.render === wrapped) {
+				iwPlanarPrivateTrackingRender = wrapped;
+			}
+		};
 		this._iwUpdatesPlanarReflectionWorld = function () {
 			return this === _this && _isContextLost === false && _nodesHandler === null &&
-				this.render === iwPlanarRender && this.getRenderTarget === iwPlanarGetTarget &&
+				(this.render === iwPlanarRender || (iwPlanarPrivateTrackingRender !== null &&
+					this.render === iwPlanarPrivateTrackingRender)) && this.getRenderTarget === iwPlanarGetTarget &&
 				this.setRenderTarget === iwPlanarSetTarget && this.clear === iwPlanarClear &&
 				this.getClearColor === iwPlanarGetColor && this.getClearAlpha === iwPlanarGetAlpha &&
 				this.setClearColor === iwPlanarSetColor;

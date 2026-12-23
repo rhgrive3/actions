@@ -63,7 +63,7 @@ const block=(s,x,y,z,rotY=.4,grate=false)=>{
  return s.level.blocks.at(-1);
 };
 const enableFootprint=s=>{
- s.physics=new f.NativePhysics(s.level,{dynamicGroundFootprint:true});
+ s.physics=new f.NativePhysics(s.level,{dynamicGroundFootprint:f.queryDynamicGroundFootprint});
  return s;
 };
 const observeColumn=s=>{
