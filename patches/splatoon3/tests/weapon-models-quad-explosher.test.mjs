@@ -59,7 +59,7 @@ test('ten untouched models remain byte-identical to the same-runner before build
 test('rebuilds are bounded merged volumetric assemblies with open loop and recessed burner',async()=>{
  const f=await production();const rows=[];
  for(const id of IDS){const d=authored(f,id);let tris=0,bytes=0;for(const g of[d.body,d.ink]){assert.equal(g.groups.length,0);tris+=g.index.count/3;for(const a of Object.values(g.attributes))bytes+=a.array.byteLength;bytes+=g.index.array.byteLength;}
-  assert.ok(tris<12000,id+' static triangle budget');assert.ok(bytes<320000,id+' static memory budget');d.body.computeBoundingBox();const size=d.body.boundingBox.getSize(new f.THREE.Vector3());assert.ok(size.x>.07,id+' genuine lateral volume');rows.push({id,tris,bytes,size:Array.from(size.toArray())});}
+  assert.ok(tris<12000,id+' static triangle budget');assert.ok(bytes<320000,`${id} static memory budget: ${bytes} bytes`);d.body.computeBoundingBox();const size=d.body.boundingBox.getSize(new f.THREE.Vector3());assert.ok(size.x>.07,id+' genuine lateral volume');rows.push({id,tris,bytes,size:Array.from(size.toArray())});}
  // X-ray intersection count through each authored solid, avoiding renderer-specific raycaster exports.
  const hit=(id,y,z)=>{const g=authored(f,id).body,p=g.attributes.position,idx=g.index.array;let count=0;for(let j=0;j<idx.length;j+=3){const a=idx[j],b=idx[j+1],c=idx[j+2],ay=p.getY(a),az=p.getZ(a),uy=p.getY(b)-ay,uz=p.getZ(b)-az,vy=p.getY(c)-ay,vz=p.getZ(c)-az,det=uy*vz-uz*vy;if(Math.abs(det)<1e-14)continue;const u=((y-ay)*vz-(z-az)*vy)/det,v=(uy*(z-az)-uz*(y-ay))/det;if(u>=0&&v>=0&&u+v<=1)count++;}return count;};
  assert.equal(hit(IDS[0],.163,.156),0,'quad pull-loop aperture is not a filled silhouette');
@@ -110,8 +110,23 @@ test('angle-only Explosher trial keeps the fe242 mouth centre fixed',async()=>{
 });
 test('Dark Tetra target palette does not inherit Light Tetra colour volumes',async()=>{
  const f=await production(),d=authored(f,IDS[0]),p=d.body.attributes.position,c=d.body.attributes.color,ip=d.ink.attributes.position;
- // The target render shows team colour only on the sole triangle and paired front circles.
- for(let i=0;i<ip.count;i++){const x=ip.getX(i),y=ip.getY(i),z=ip.getZ(i);if(x===0&&y===0&&z===0)continue;/* native hidden-channel degenerate sentinel */assert.ok(y<-.02,'no team-coloured receiver chamber');assert.ok((z>-.073&&z<-.018&&y>-.082&&y<-.074)||(z>.140&&y>-.067),'no team-coloured rebound cushion');}
+ // Team colour is confined to three paired accents: heel triangles, lateral
+ // skid inlays and round front plates. The inlays slope up with the rockers
+ // and sit outside the white bellows (not a full team-coloured cushion).
+ const accents={heel:[0,0],skid:[0,0],front:[0,0]};
+ for(let i=0;i<ip.count;i++){
+  const x=ip.getX(i),y=ip.getY(i),z=ip.getZ(i),ax=Math.abs(x),side=x<0?0:1;
+  if(x===0&&y===0&&z===0)continue; // native hidden-channel degenerate sentinel
+  const label=z>-.072&&z<-.019&&y>-.082&&y<-.074&&ax>.020&&ax<.036?'heel'
+    :z>.073&&z<.143&&y>.55*z-.129&&y<.55*z-.112&&ax>.042&&ax<.053?'skid'
+    :z>.152&&z<.172&&y>-.056&&y<-.024&&ax>.016&&ax<.056?'front':null;
+  assert.ok(label,`no team-coloured receiver or bellows (ink vertex ${x},${y},${z})`);
+  accents[label][side]++;
+ }
+ for(const [label,[left,right]] of Object.entries(accents)){
+  assert.ok(left>=3,`left ${label} ink geometry present`);
+  assert.equal(right,left,`paired ${label} ink geometry`);
+ }
  const expected=new f.THREE.Color('#e8e8e1');let whiteChamber=0,whiteCushion=0;const blackSides=[0,0],greyPads=[0,0];
  for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),r=c.getX(i),g=c.getY(i),b=c.getZ(i),side=x<0?0:1;
   if(Math.abs(r-expected.r)<1e-6&&Math.abs(g-expected.g)<1e-6&&Math.abs(b-expected.b)<1e-6){if(z>.010&&z<.125&&y>.035&&y<.096)whiteChamber++;if(y<-.085)whiteCushion++;}

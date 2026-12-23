@@ -6,10 +6,16 @@ import {
   augmentContinuationLoadout,
   restoreResultShowcase,
 } from '../result-continuation.mjs';
+import { stagePhotoFallback } from '../../native-stages/runtime/source-menu.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 
 const rawMenus = fs.readFileSync('inkwave-public/src/ui/menus.js', 'utf8');
 const builtMenus = adaptBuildSource('src/ui/menus.js', rawMenus);
+// The sliced menu class still calls the composed ui-icons import.
+const iconsPath = new URL('../../../inkwave-public/src/ui/ui-icons.js', import.meta.url);
+const builtIcons = adaptBuildSource('src/ui/ui-icons.js', fs.readFileSync(iconsPath, 'utf8'))
+  .replace(/^(import .+ from )'(\.\.?\/[^']+)'/gm, (_, prefix, spec) => prefix + JSON.stringify(new URL(spec, iconsPath).href));
+const { swimmerArt } = await import('data:text/javascript;base64,' + Buffer.from(builtIcons).toString('base64'));
 
 function sliceMethod(source, startMarker, endMarker) {
   const start = source.indexOf(startMarker);
@@ -382,6 +388,8 @@ test('_scr_setup showArt/setBg and _scr_mode setBg cancel superseded transitions
     isRankedMode: () => false,
     playModeName: (m) => String(m || 'turf').toUpperCase(),
     TIME_INFO: { day: { label: 'DAY', text: 'Day' }, dusk: { label: 'DUSK', text: 'Dusk' } },
+    stagePhotoFallback,
+    swimmerArt,
     stageArt: (id, time, sm) => `stages/${id}-${time}${sm ? '-sm' : ''}.webp`,
     durLabel: (s) => `${s}s`,
     t: (s) => s,
@@ -584,6 +592,8 @@ test('_scr_lobby openLoadout lazily hydrates offscreen weapon SVGs and disconnec
     mapBossOk: () => true,
     bossFallbackMap: (id) => id,
     noBotsStartBlock: () => null,
+    stagePhotoFallback,
+    swimmerArt,
     stageArt: () => 'stage.webp',
     durLabel: (s) => `${s}s`,
     tr: (s) => s,
@@ -720,6 +730,8 @@ test('_scr_mode and _scr_setup setBg rapid same-frame switching preserve visible
     isRankedMode: () => false,
     playModeName: (m) => String(m || 'turf').toUpperCase(),
     TIME_INFO: { day: { label: 'DAY', text: 'Day' }, dusk: { label: 'DUSK', text: 'Dusk' } },
+    stagePhotoFallback,
+    swimmerArt,
     stageArt: (id, time, sm) => `stages/${id}-${time}${sm ? '-sm' : ''}.webp`,
     durLabel: (s) => `${s}s`,
     t: (s) => s,

@@ -71,6 +71,17 @@ function restorePortraitOwner(source) {
  assert.equal(replaceOnce(preceding,portraitOwnerCurrent,portraitOwnerNext,'replay portrait proportion-rest API'),source);
  return replaceOnce(preceding,portraitOwnerCurrent,portraitOwnerPrior,'portrait hair ownership API');
 }
+// Asymmetric dualies select an independent left mesh. Project that single
+// owner out of the historical text cases, not the live model/pose fixtures.
+const dualieLeftPrior='if (d.dual && d.inHandL) w.left = this._weaponInstance(d, true);';
+const dualieLeftCurrent='if (d.dual && d.inHandL) w.left = this._weaponInstance(getWeaponDef(kind, true), true);';
+function restoreDualieLeftOwner(source) {
+ assert.equal(sha(source),'b104c650259b172d454dbab03e40492c830683eae4f7a9497f1915eff2fa97cf','complete asymmetric dualies owner');
+ const prior=replaceOnce(source,dualieLeftCurrent,dualieLeftPrior,'asymmetric dualies left mesh');
+ assert.equal(sha(prior),'f514661b0a1bf701acf054e8dc9f81adae63149879b06e9de6f2edf7c028f976','complete pre-asymmetric dualies owner');
+ assert.equal(replaceOnce(prior,dualieLeftPrior,dualieLeftCurrent,'replay asymmetric dualies left mesh'),source);
+ return prior;
+}
 const finalCharacterOwnerBytes=fs.readFileSync(new URL('./fixtures/queue-historical-character-wave345-1915.json',import.meta.url));
 function finalCharacterOwner(bytes=finalCharacterOwnerBytes){
  assert.equal(sha(bytes),'6499e7ee29fcbd3f7cf8ea91f1d573d295a8187aadb1f1212f1e2dfb3b22a3ba','sealed final Character owner tuple');
@@ -182,7 +193,7 @@ test('historical character source retains independently pinned input and both la
  assert.equal(sha(oracleBytes),'8a9fb6e48fb8078e73e6a8a0a7156ac97792378390409dba063113abaceddf77','frozen fixture bytes');
  for(const[rel,entry]of Object.entries(oracle.modules)){
   assert.equal(sha(entry.source),entry.sha256,rel);const emitted=historicalOwnerCandidate(rel,raw(rel));parse(emitted,{ecmaVersion:'latest',sourceType:'module'});
-  const beforeRender=reverseReviewedRenderQueueOwner(rel==='src/game/character.js'?restorePortraitOwner(emitted):emitted,rel);
+  const beforeRender=reverseReviewedRenderQueueOwner(rel==='src/game/character.js'?restorePortraitOwner(restoreDualieLeftOwner(emitted)):emitted,rel);
   const next=rel==='src/game/character.js'?reverseReviewedMotionEpoch(beforeRender,'character'):rel==='src/game/character-hair.js'?restoreCurrentHairDetail(restoreReviewedTwinTerminal(beforeRender)):beforeRender;
   if(rel==='src/game/character-outfit.js'){
    assert.equal(next,raw(rel),'current direct outfit source remains authoritative');assert.equal(adaptHistoricalCharacter20261026(rel,next),next);
@@ -368,13 +379,16 @@ test('later render owner reverses all 18 exact hunks and rejects missing, repeat
    assert.throws(()=>adaptBuildSource('src/game/character-mats.js',renderOwnerRaw,{reviewedPreBobKnotGeo:true}),/exact reviewed raw shape/);
   }
   const composed=historicalOwnerCandidate(rel,renderOwnerRaw,frozenShape);
+  const portraitEpoch=rel==='src/game/character.js'?restoreDualieLeftOwner(composed):composed;
   const current=rel==='src/game/motion/source-controller.js'?restoreReviewedFirefightBudgetSourceController(composed):
-   rel==='src/game/character.js'?restorePortraitOwner(composed):composed;
+   rel==='src/game/character.js'?restorePortraitOwner(portraitEpoch):composed;
   if(rel==='src/game/character.js') {
+   for(const changed of [composed.replace(dualieLeftCurrent,''),composed+dualieLeftCurrent,composed.replace(dualieLeftCurrent,dualieLeftPrior),composed+'\n'])
+    assert.throws(()=>restoreDualieLeftOwner(changed),/complete asymmetric dualies owner/);
    const preceding=replaceOnce(current,portraitOwnerPrior,portraitOwnerCurrent,'replay portrait hair API');
    assert.equal(sha(preceding),'396f7a78da9c7febf29d436b3e5f2f62d5f763895e4caf2a1ce252e084915cf5');
-   assert.equal(replaceOnce(preceding,portraitOwnerCurrent,portraitOwnerNext,'replay portrait proportion-rest API'),composed);
-   for(const changed of [composed.replace(portraitOwnerNext,portraitOwnerCurrent),composed+portraitOwnerNext,composed.replace('releaseHairKey483 } :','releaseHairAnatomy483 } :'),composed.replace('{ s3ProportionRest }','{ wrong: s3ProportionRest }')])
+   assert.equal(replaceOnce(preceding,portraitOwnerCurrent,portraitOwnerNext,'replay portrait proportion-rest API'),portraitEpoch);
+   for(const changed of [portraitEpoch.replace(portraitOwnerNext,portraitOwnerCurrent),portraitEpoch+portraitOwnerNext,portraitEpoch.replace('releaseHairKey483 } :','releaseHairAnatomy483 } :'),portraitEpoch.replace('{ s3ProportionRest }','{ wrong: s3ProportionRest }')])
     assert.throws(()=>restorePortraitOwner(changed),/complete current portrait\/hair owner/);
   }
   if(rel==='src/game/motion/source-controller.js'){
