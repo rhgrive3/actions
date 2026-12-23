@@ -23,4 +23,7 @@ optional data, computes Turf eligibility the old way without extending the
 geometry wait. A malformed plane table also runs the original classifier and
 plane grouper. The compressed and decoded lengths and SHA-256 receipts are
 separate. Current water height and post-restoration face/cell shape must match.
-The match Worker still uses its existing classification path.
+The offline Turf match Worker normally reuses a verified copy of the pack
+that the page applied, without fetching it again or transferring the page’s
+own buffer. Missing, disallowed, invalid, late or unsupported handoffs fall
+back to the existing classification and plane-grouping path.
