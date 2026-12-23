@@ -436,6 +436,28 @@ test('塗りの全引数、面、描画と乾燥の順を変えない', () => {
   assert(!paint.dryMesh.visible);
 });
 
+test('乾燥描画が失敗しても表示フラグを戻し、残りの塗り命令を消費しない', () => {
+  const failure = new Error('paint draw failed');
+  const paint = {
+    level: { faces: ['floor'] },
+    dryMesh: { visible: false },
+    _dryU: { uDry: { value: 0 } },
+    _pushQuad() {
+      assert.fail('the quad after the failed dry boundary must not replay');
+    },
+    _drawQuads() {
+      assert.equal(this.dryMesh.visible, true);
+      assert.equal(this._dryU.uDry.value, 0.125);
+      throw failure;
+    },
+  };
+  const q = new Float64Array([-1, 0.125, 0, ...Array(17).fill(1)]);
+  const before = q.slice();
+  assert.throws(() => replayPaint(paint, q), error => error === failure);
+  assert.equal(paint.dryMesh.visible, false);
+  assert.deepEqual(q, before);
+});
+
 test('マップを開いて選択して閉じる操作を一度だけ転送し、復活後の別の味方には飛ばない', () => {
   const received = [];
   const ally = { life: 1 },
