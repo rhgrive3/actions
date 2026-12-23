@@ -9265,3 +9265,4 @@ INKWAVE は `build-inkwave.mjs` の合成ビルドを1/60秒ずつ進め、右�
 - **フレーム間隔:** 棒の長さと、つながっている期間は30・60・120・240Hz、しぶきの出始めは30・60・120Hzの単体テストで確認。ブラウザの実動作で見たのは60fps だけ。
 - **確認状態:** Chromium（SwiftShader）の背後視点で、本家と並べて確認。使ったのはマニューバー（標準）とスピナー（標準）だけ。ほかのマニューバー・スピナーの本家の見え方、スライド後の構え撃ち、しぶきの大きさ（半径は目で合わせた値）、実機 GPU の負荷は **未確認**。
 - **スピナーで変えていない点:** 銃口の粒（1発3個と `muzzle()` の約5個）、回転中の飛沫、回転部の光。映像には棒の脇に粒が1〜3個見えるが、桃色の光と重なって、正確な個数もしぶきの有無も読み取れない。桃色の光が何の表示かも **未確認**。
+- **テスト:** `check:patches` は通過。917ファイルを通しで実行し、909ファイルが合格。失敗した8ファイル（`bot-validation-audit`、`bot-validation-harness`、`inkwave-ci-sparse-checkout`、`inkwave-native-stage-inputs`、`inkwave-roller-pr1856-pose-pair`、`inkwave-special-frame-emitted`、`inkwave-stage-assets`、`inkwave-update-recovery-browser`）は、シューターの修正前のコミット `b48e0c59` でも失敗していたもの。短いしずくを前提にしていたテストとブラウザ検査は、棒を検査する形に書き直した。ブラウザ検査 `check-inkwave-projectile-volumes.mjs --default --quick --no-performance` は合格し、性能の計測は省いた。
