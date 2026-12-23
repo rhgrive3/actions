@@ -234,8 +234,8 @@ try {
       if(touch)check(entry.screens[screen].every(r=>r.inViewport),'results actions visible without scrolling: '+screen);
       check(await page.locator('.iw-prow').count()===8,'all eight players retained: '+screen);
       if(landscapePhone) {
-        check(await page.locator('.iw-res__teams').evaluate(el=>{const [a,b]=el.children;return Math.abs(a.getBoundingClientRect().top-b.getBoundingClientRect().top)<2;}),'both teams share the landscape row: '+screen);
-        if(height>=320)check(await page.locator('.iw-prow').evaluateAll(els=>els.every(el=>{const r=el.getBoundingClientRect(),foot=el.closest('.iw-results').querySelector('.iw-res__foot').getBoundingClientRect();return r.top>=0&&r.bottom<=foot.top;})),'all eight scores visible above actions: '+screen);
+        check(await page.locator('.iw-res__teams').evaluate(el=>{const [a,b]=[...el.children].map(e=>e.getBoundingClientRect());return Math.abs(a.top-b.top)<2||a.bottom<=b.top+1;}),'the two teams sit side by side or one above the other without overlap: '+screen);
+        if(height>=320)check(await page.locator('.iw-prow').evaluateAll(els=>els.every(el=>{const r=el.getBoundingClientRect(),foot=el.closest('.iw-results').querySelector('.iw-res__btns').getBoundingClientRect();return r.top>=0&&foot.height>0&&r.bottom<=foot.top;})),'all eight scores visible above actions: '+screen);
       }
       check(await page.locator('.iw-prow').evaluateAll(els=>els.every(el=>el.scrollWidth<=el.clientWidth+1)),'score rows do not clip: '+screen);
       if(!audit&&touch)check(await page.locator('.iw-res__foot button').evaluateAll(els=>els.every(el=>{

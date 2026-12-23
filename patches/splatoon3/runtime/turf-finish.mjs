@@ -21,17 +21,27 @@ export function captureFinishMapSnapshot(match, minimap) {
     return data;
   } catch { return null; }
 }
+// The judgement looks at the real floor from above, so the floor keeps the ink that was counted: from the
+// deadline for whoever counts it, from the judgement for a guest (the host's last splats are still arriving).
+// The seal names its match; another match on the same floor paints normally (paint.js splat()).
+function sealTurfFloor(match, paint) {
+  if (paint && !match.bossMode && (match.mode == null || match.mode === 'turf')) paint.s3Sealed = match;
+}
+
 export function captureTurfFinish(match, nextState, paint, netm = null, minimap = null) {
   if (nextState === 'intro' || nextState === 'playing') {
     match.s3FinishCoverage = null;
     match.s3FinishMapDataUrl = null;
+    if (paint) paint.s3Sealed = null;
   }
+  if (nextState === 'judge') sealTurfFloor(match, paint);
   if (nextState !== 'finish' || match.state !== 'playing' || match.bossMode) return;
   if (!match.follower) {
     netm?.commitDeadlinePaint?.();
     const coverage = paint.coverage();
     match.s3FinishCoverage = Object.freeze([coverage[0], coverage[1]]);
     captureFinishMapSnapshot(match, minimap);
+    sealTurfFloor(match, paint);
   }
   // Retire held/pending offensive state before neutral levels can become releases.
   match.local?.weaponRunner?.cancelPendingInput?.();

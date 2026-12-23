@@ -14,6 +14,7 @@ import { adaptWorldNative20261029 } from '../queue-world-native-20261029-adapter
 import { adaptReviewedHotpaths20261107 } from '../reviewed-hotpaths-20261107-adapter.mjs';
 import { adaptAuditFixes20261122 } from '../audit-fixes-20261122-adapter.mjs';
 import { adaptInkCorePerf } from '../ink-core-perf-adapter.mjs';
+import { adaptJudgeStage } from '../judge-stage-adapter.mjs';
 import { replaceOnce } from '../adapter.mjs';
 import { geometryFixture } from './geometry-build-fixture.mjs';
 
@@ -338,14 +339,16 @@ test('paint source adapter is isolated and fail-closed', () => {
   assert.notEqual(terminal, regional, 'native mip and stretch-factor owner is actually exercised');
   const rawPaint=fs.readFileSync(path.join(SRC,'src/world/paint.js'),'utf8');
   const production=adaptBuildSource('src/world/paint.js',rawPaint);
-  const current=adaptBuildSource('src/world/paint.js',rawPaint,{reviewedHotpaths20261107:false,auditFixes20261122:false,inkCorePerf:false});
+  const current=adaptBuildSource('src/world/paint.js',rawPaint,{reviewedHotpaths20261107:false,auditFixes20261122:false,inkCorePerf:false,judgeStage:false});
   const withHotpaths=adaptReviewedHotpaths20261107('src/world/paint.js',current,replaceOnce);
   assert.notEqual(withHotpaths,current,'reviewed hotpaths owner is actually exercised');
   const withAuditFixes=adaptAuditFixes20261122('src/world/paint.js',withHotpaths,replaceOnce);
   assert.notEqual(withAuditFixes,withHotpaths,'reviewed audit-fixes owner is actually exercised');
   const withInkCorePerf=adaptInkCorePerf('src/world/paint.js',withAuditFixes,replaceOnce);
   assert.notEqual(withInkCorePerf,withAuditFixes,'ink-core-perf owner is actually exercised');
-  assert.equal(withInkCorePerf,production,'only the reviewed hotpaths, audit-fixes, and ink-core-perf owners follow the native contact-plane owner');
+  const withJudgeStage=adaptJudgeStage('src/world/paint.js',withInkCorePerf,replaceOnce);
+  assert.notEqual(withJudgeStage,withInkCorePerf,'judgement-scene owner is actually exercised');
+  assert.equal(withJudgeStage,production,'only the reviewed hotpaths, audit-fixes, ink-core-perf and judgement-scene owners follow the native contact-plane owner');
   const final=replayFinalPaintOwners(terminal),owners=finalPaintOwners();
   assert.equal(owners.length,2,'both reviewed final paint owners are represented');
   assert.notEqual(final,terminal,'reviewed final owner is distinct from the unchanged older chain');

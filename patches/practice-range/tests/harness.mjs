@@ -55,7 +55,7 @@ export async function rangeRealm({productionComposition=false} = {}) {
     export { STAGES } from './src/world/stages/index.js';
     export { installPracticeRange, isRangeMatch, RANGE_MATCH_TIME } from './patches/practice-range/install.mjs';
     export { HUD } from './src/ui/hud.js';
-    export { RANGE_MAP, isRangeMap, rangeMapFor } from './patches/practice-range/range-map.mjs';
+    export { RANGE_MAP, isRangeMap, rangeMapFor, rangeTheme, registerRangeTheme, RANGE_THEME } from './patches/practice-range/range-map.mjs';
     export { PropKit } from './src/world/props.js';
     export { dressingFor } from './src/world/dressing.js';
   `, { context, identifier: path.join(ROOT, 'range-test-entry.mjs') });

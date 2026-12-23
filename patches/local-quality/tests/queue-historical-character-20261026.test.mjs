@@ -11,6 +11,7 @@ import {adaptQueueWeapons20261031} from '../queue-weapons-20261031-adapter.mjs';
 import {adaptReviewedHotpaths20261107} from '../reviewed-hotpaths-20261107-adapter.mjs';
 import {adaptAuditFixes20261122} from '../audit-fixes-20261122-adapter.mjs';
 import {adaptNonWasmWaste} from '../nonwasm-waste-adapter.mjs';
+import {adaptShowcaseStance} from '../showcase-stance-adapter.mjs';
 import {adaptDualiesStanceSpread} from '../../splatoon3/dualies-stance-spread-adapter.mjs';
 import {adaptHistoricalCharacter20261026} from '../queue-historical-character-20261026-adapter.mjs';
 import {adaptRemainingVisualQueue20261027} from '../queue-remaining-visual-20261027-adapter.mjs';
@@ -47,9 +48,9 @@ function historicalOwnerCandidate(rel,source,reviewedPreBobKnotGeo=false){
   parse(actual,{ecmaVersion:'latest',sourceType:'module'});
   for(const changed of [live+'\n',live.slice(1)])assert.throws(()=>restoreReviewedOctolingOwner(rel,changed),/complete current raw Octoling owner/);
  }
- const prior=adaptBuildSource(rel,source,{queueVisualWorld20261031:false,queueUiAudio20261031:false,queueWeapons20261031:false,dualiesStanceSpread:false,reviewedHotpaths20261107:false,auditFixes20261122:false,nonWasmWaste:false,wardrobe:false,reviewedPreBobKnotGeo});
+ const prior=adaptBuildSource(rel,source,{queueVisualWorld20261031:false,queueUiAudio20261031:false,queueWeapons20261031:false,dualiesStanceSpread:false,reviewedHotpaths20261107:false,auditFixes20261122:false,nonWasmWaste:false,showcaseStance:false,wardrobe:false,reviewedPreBobKnotGeo});
  const replay=adaptReviewedHotpaths20261107(rel,adaptDualiesStanceSpread(rel,adaptQueueWeapons20261031(rel,adaptQueueUiAudio20261031(rel,adaptQueueVisualWorld20261031(rel,prior))),replaceOnce),replaceOnce);
- assert.equal(adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,replay,replaceOnce),replaceOnce),adaptBuildSource(rel,source,{wardrobe:false,reviewedPreBobKnotGeo}),rel+' complete later queue replay retains composition for the selected source epoch');
+ assert.equal(adaptShowcaseStance(rel,adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,replay,replaceOnce),replaceOnce),replaceOnce),adaptBuildSource(rel,source,{wardrobe:false,reviewedPreBobKnotGeo}),rel+' complete later queue replay retains composition for the selected source epoch');
  // The Dualies slide pose also drives the hip height: one more exported pose
  // channel, newer than every owner epoch below.
  return rel==='src/game/character.js'?replaceOnce(prior,'SQY,SQXZ,HLP,HLY });','SQY,SQXZ,HLP });','hip-height pose channel export'):prior;

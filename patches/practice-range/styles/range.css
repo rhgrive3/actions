@@ -20,7 +20,7 @@
 .iwr-tel__weapon { flex-direction: row; align-items: center; gap: calc(var(--u) * .6); background: var(--a, #ff8a14); color: var(--a-ink, #15121c); }
 .iwr-tel__wicon { display: block; width: calc(var(--u) * 3.1); height: calc(var(--u) * 3.1); filter: drop-shadow(0 1px 0 rgba(0, 0, 0, .35)); }
 .iwr-tel__wicon svg { width: 100%; height: 100%; }
-.iwr-tel__wname { font: 900 calc(var(--u) * 1.35) / 1.05 'Rubik', 'IW JP Body', sans-serif; max-width: calc(var(--u) * 12); white-space: normal; }
+.iwr-tel__wname { font: 900 calc(var(--u) * 1.35) / 1.05 'Rubik', 'IW JP Body', sans-serif; max-width: calc(var(--u) * 15); white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
 .iwr-tel__zonecell { background: color-mix(in srgb, var(--zc) 55%, transparent); }
 .iwr-tel__zone { font: 900 calc(var(--u) * 1.45) / 1.1 'Rubik', 'IW JP Body', sans-serif !important; letter-spacing: .02em; }
 .iwr-tel__cell.is-off { display: none; }
