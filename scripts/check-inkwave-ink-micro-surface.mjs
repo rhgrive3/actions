@@ -102,7 +102,7 @@ try {
       mat.customProgramCacheKey=()=>key;
       mat.onBeforeCompile=function(shader,...args){
         compile.call(this,shader,...args);
-        for(const anchor of ['(0.7125 - 0.375 * gFresh)','* 0.02625 * gf * gInk;','gInkD *= uPpm * 0.004 / 1.9'])if(!shader.fragmentShader.includes(anchor))throw Error('Missing emitted candidate/film '+anchor);
+        for(const anchor of ['(0.7125 - 0.375 * gFresh)','* 0.02625 * gf * gInk;','gInkD *= uPpm * 0.02 / 1.9'])if(!shader.fragmentShader.includes(anchor))throw Error('Missing emitted candidate/film '+anchor);
         if(before)shader.fragmentShader=shader.fragmentShader.replace('(0.7125 - 0.375 * gFresh)','(0.95 - 0.5 * gFresh)').replace('* 0.02625 * gf * gInk;','* 0.035 * gf * gInk;');
         if(!shader.vertexShader.replace(/\s/g,'').includes('vWNorm=normalize(mat3(modelMatrix)*objectNormal);'))throw Error('World-space surface normal missing');
         shaders[key]=shader.fragmentShader;

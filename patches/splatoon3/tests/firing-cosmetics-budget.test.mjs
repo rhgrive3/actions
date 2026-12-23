@@ -7,7 +7,8 @@ async function setup(){
  f.G.camera={position:new V(0,3,-4)};
  // All 32 old Splatling volume triples fit the pre-existing 128-part budget.
  let parts=0;f.G.fx={inkVolumes:{isInkVolumes:true,assets:new Map([['shooter',{patterns:[{},{}]}]]),begin(){parts=0;},end(){},submitComposite(_p,rows){if(parts+rows.length>128)return false;parts+=rows.length;return true;}}};
- const a=f.make('splatling'),other=f.make('blaster'),shooter=f.make('shooter');a.alive=other.alive=shooter.alive=true;
+ const a=f.make('splatling'),other=f.make('blaster'),shooter=f.make('splatling'); // Splatlings are the only optional muzzle family; their rods are not in this pool.
+ a.alive=other.alive=shooter.alive=true;
  const add=(owner,type,i,y=3)=>{const p=ps._new();Object.assign(p,{type,wid:owner.weapon.id,owner,team:0,age:type==='shot'&&owner===shooter?1/60:.1,delay:0,size:.12,vis:.086,seed:.37,life:3,straight:1,grav:0,drag:0,tail0:1,tailK:0,wob:0,sats:0});p.start.set(0,y,0);p.pos.set(0,y,1+i*.0001);p.vel.set(0,0,20);ps._push(p);return p;};
  const fill=(ordinary,splatlings,falling,withShooter=false)=>{ps.clear();f.G.time=1/60;for(let i=0;i<splatlings;i++)add(a,'shot',i,5);for(let i=0;i<ordinary;i++)add(other,'blast',i);if(withShooter)add(shooter,'shot',0,2);ps._s3SplashDrops=Array.from({length:falling},(_,i)=>({owner:other,pos:new V(i*.05,4,2),vel:new V(0,-1,0),radius:.1,seed:i/48,frames:2}));};
  const snapshot=()=>JSON.stringify(ps.list.map(p=>[p.pos.toArray(),p.vel.toArray(),p.size,p.radius,p.damage,p.age,p.life,p.seed]));
@@ -40,26 +41,26 @@ function assertRetainedPrefixes(actual,baseline){
    assert.deepEqual(actual.buckets[id][key].slice(0,old[key].length),old[key],id+' native '+key+' prefix');
  }
 }
-test('32 Splatlings cannot evict the 40 existing late drops at saturation',async()=>{
+test('32 Splatling rods never evict the 40 existing late drops at saturation',async()=>{
  const {ps,fill,snapshot,scan,parts}=await setup();fill(660,32,48);const before=snapshot();ps._draw();const r=scan();
  console.log('mixed-pool',JSON.stringify({sharedCount:r.count,retainedFallingDrops:r.retained,oldSplatlingParts:parts(),additionalShooter:r.shooter}));
  assert.equal(snapshot(),before);assert.equal(r.retained,40,'660 ordinary effects leave 40 slots for existing late drops');assert.equal(r.count,700);
 });
-test('zero residual capacity preserves all existing slots and suppresses both optional cosmetics',async()=>{
+test('zero residual capacity preserves all existing slots and suppresses the optional beads',async()=>{
  const {ps,fill,scan,snapshot}=await setup();fill(660,0,40);ps._draw();const baseline=scan();fill(660,32,40,true);const before=snapshot();ps._draw();const r=scan();
  assert.equal(r.count,700);assert.equal(r.retained,40);assert.equal(r.spinners,0);assert.equal(r.shooter,0);assert.deepEqual(r.buckets,baseline.buckets,'all native effect buffers');assert.equal(snapshot(),before);
 });
-test('partial residual capacity submits only available Splatling and Shooter beads',async()=>{
+test('partial residual capacity submits only the available Splatling beads',async()=>{
  const {ps,fill,scan}=await setup();fill(650,0,48);ps._draw();const baseline=scan();assert.equal(baseline.count,698);
- fill(650,1,48,true);ps._draw();const r=scan();assert.equal(r.count,700);assert.equal(r.retained,48);assert.equal(r.spinners,1);assert.equal(r.shooter,1);assertRetainedPrefixes(r,baseline);
+ fill(650,1,48,true);ps._draw();const r=scan();assert.equal(r.count,700);assert.equal(r.retained,48);assert.equal(r.spinners,0);assert.equal(r.shooter,2);assertRetainedPrefixes(r,baseline);
 });
-test('one residual slot preserves every native prefix for either optional family',async()=>{
+test('one residual slot preserves every native prefix',async()=>{
  const {ps,fill,scan}=await setup();fill(651,0,48);ps._draw();const baseline=scan();assert.equal(baseline.count,699);
- for(const splats of [0,1]){fill(651,splats,48,true);ps._draw();const r=scan();assert.equal(r.count,700);assert.equal(r.retained,48);assert.equal(r.spinners,splats);assert.equal(r.shooter,splats?0:1);assertRetainedPrefixes(r,baseline);}
+ for(const splats of [0,1]){fill(651,splats,48,true);ps._draw();const r=scan();assert.equal(r.count,700);assert.equal(r.retained,48);assert.equal(r.spinners,0);assert.equal(r.shooter,1);assertRetainedPrefixes(r,baseline);}
 });
-test('ordinary mixed firing keeps smaller Splatling and muzzle Shooter cosmetics in free slots',async()=>{
- const {ps,fill,scan}=await setup();fill(12,2,4,true);ps._draw();const r=scan();assert.equal(r.retained,4);assert.equal(r.spinners,2);assert.equal(r.shooter,3);assert.equal(r.count,21);
- for(const body of r.spinnerBodies){assert(Math.abs(body.radius-.052)<1e-7);assert(body.tail<=1+.72/.052+1e-5);}
+test('ordinary mixed firing draws Splatling rods outside the shared pool and their beads in free slots',async()=>{
+ const {ps,fill,scan}=await setup();fill(12,2,4,true);ps._draw();const r=scan();assert.equal(r.retained,4);assert.equal(r.spinners,0);assert.equal(r.shooter,3);assert.equal(r.count,19);
+ assert.equal(ps.s3ShapeCounts.body,3);
 });
 test('repeated full/partial/clear/reuse draws retain the fixed buffers and resources',async()=>{
  const {ps,fill,scan}=await setup(),mesh=ps.blobs,geometry=mesh.geometry,material=mesh.material,matrix=mesh.instanceMatrix.array,shape=ps.blobShape.array,look=ps.blobInkLook.array,records=ps.shooterMuzzleDroplets.pool;

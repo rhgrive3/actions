@@ -92,7 +92,9 @@ function startup(source, online) {
       `    await this._warmCharacters(m, flow);
     if (matchThread && flow.current()) {
       delete m._simulationOwner;
-      if (!m.ranked) await matchThread.prepare(this, G, m, flow, workerMode);
+      if (!m.ranked) await matchThread.prepare(this, G, m, flow, workerMode, {
+        reuseTurfPack: params.get('matchWorkerTurfPack') !== '0',
+      });
     }`, 'offline worker admission');
   }
   if (online) {
