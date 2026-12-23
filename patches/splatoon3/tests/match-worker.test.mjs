@@ -782,27 +782,53 @@ test('まとめて届いた段では、各キャラの最後の姿勢だけを�
   assert.deepEqual(events[1], ['trigger', { index: 0 }]);
 });
 
-test('上限に達した長いフレームでは入力だけを送らず、短い押下を次の段まで保持する', async () => {
+const longFrame = (h) => {
+  h.step(0, { elapsed: 0.3, continuation: true, freezeInput: true, budget: 15 });
+  h.step(0.3, { elapsed: 0, budget: 0, sampleOnly: true });
+};
+
+test('応答がないまま長いフレームが続いても、未使用の押下を後の入力で上書きしない', async () => {
   const h = hostFixture();
   h.worker.receive({ type: 'ready' });
   await h.ready;
-  const debt = () => {
-    h.step(0, { elapsed: 0.3, continuation: true, freezeInput: true, budget: 15 });
-    h.step(0.3, { elapsed: 0, budget: 0, sampleOnly: true });
-  };
-  h.game.input.pressed.add('Space');
-  debt();
+  const { pressed } = h.game.input;
+  pressed.add('Space');
+  longFrame(h);
   const stats = h.game.matchWorkerStats;
   assert.equal(stats.sentTicks, 12);
-  debt(); // the button is up again, still no reply
-  assert.equal(stats.sent, 1);
-  assert(h.game.input.pressed.has('Space'));
+  assert.equal(stats.sent, 2);
+  assert.equal(pressed.size, 0);
+  // No step has seen Space yet. The next press waits instead of replacing it.
+  pressed.add('KeyF');
+  longFrame(h);
+  assert.equal(stats.sent, 2);
+  assert(pressed.has('KeyF'));
   h.worker.receive(reply(1, 12));
-  h.step(1 / 60);
-  const { frames } = h.worker.messages.at(-1);
-  assert.equal(frames.length, 1);
-  assert.equal(frames[0].count, 1);
-  assert(frames[0].input.pressed.has('Space'));
-  assert(!h.game.input.pressed.has('Space'));
+  h.worker.receive(reply(2, 0));
+  longFrame(h);
+  const sent = h.worker.messages.flatMap((d) => d.frames || []);
+  assert.deepEqual(sent.map((f) => [f.count, !!f.sample, f.input && [...f.input.pressed].join()]), [
+    [12, false, null],
+    [0, true, 'Space'],
+    [12, false, null],
+    [0, true, 'KeyF'],
+  ]);
+  h.dispose();
+});
+
+test('長いフレームが続いても、応答が届いていれば毎フレームの操作を渡す', async () => {
+  const h = hostFixture();
+  h.worker.receive({ type: 'ready' });
+  await h.ready;
+  const seen = [];
+  for (let i = 0; i < 6; i++) {
+    h.game.input.keys = new Set(i % 2 ? ['KeyW'] : []);
+    longFrame(h);
+    const frames = h.worker.messages.flatMap((d) => d.frames || []);
+    seen.push([...frames.at(-1).input.keys].join());
+    h.worker.receive(reply(2 * i + 1, 12));
+    h.worker.receive(reply(2 * i + 2, 0));
+  }
+  assert.deepEqual(seen, ['', 'KeyW', '', 'KeyW', '', 'KeyW']);
   h.dispose();
 });
