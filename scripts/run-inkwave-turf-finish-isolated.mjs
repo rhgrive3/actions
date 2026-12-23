@@ -1,3 +1,4 @@
+import {validTurfPack} from '../patches/native-stages/runtime/turf-precompute.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -89,6 +90,11 @@ function prebuiltPayload(root,manifest){
   const name='native-prebuilt/'+id+'/stage.json',bytes=fs.readFileSync(safePath(root,name));
   assert.equal(sha256(bytes),row.stageSha256,'Emitted prebuilt stage changed: '+name);out[name]=row.stageSha256;
   const record=JSON.parse(bytes);
+  if(row.turf){
+   const turf=row.turf;
+   assert(validTurfPack(turf)&&turf.id===id&&turf.stageSha256===row.stageSha256,'Invalid Turf prebuilt receipt: '+id);
+   out['native-prebuilt/'+id+'/turf-'+turf.assetSha256+'.bin']=turf.assetSha256;
+  }
   for(const a of Object.values(record.arrays))for(const c of a.chunks)out['native-prebuilt/'+id+'/'+c.file]=c.sha256;
   for(const p of record.manifest?.prebuiltTexturePacks||[])out['native-prebuilt/'+p.file]=p.sha256;
  }

@@ -53,6 +53,7 @@ import { adaptTouchMenuContextStability } from '../patches/local-quality/touch-m
 import { adaptTabletTouchResponsiveness } from '../patches/local-quality/tablet-touch-responsiveness-adapter.mjs';
 import { adaptBrushRapidFireUi } from '../patches/local-quality/brush-rapid-fire-ui-adapter.mjs';
 import { adaptMapOpenStability } from '../patches/local-quality/map-open-stability-adapter.mjs';
+import { adaptSparseMinimap } from '../patches/local-quality/minimap-sparse-adapter.mjs';
 import { adaptQueueWeapons20261031 } from '../patches/local-quality/queue-weapons-20261031-adapter.mjs';
 import { adaptTitleDemoBudget } from '../patches/local-quality/title-demo-budget-adapter.mjs';
 import { adaptTitlePresentation } from '../patches/local-quality/title-presentation-adapter.mjs';
@@ -344,6 +345,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   // UI fonts: after every CSS layer, so all font stacks are covered.
   if (options.weaponIcons !== false) code = rel === 'src/ui/menus.js' ? adaptSwimmerMenus(code) : adaptWeaponIcons(rel, code);
   if (options.uiFonts !== false) code = adaptUiFonts(rel, code, replaceOnce);
+  if (options.sparseMinimap !== false) code = adaptSparseMinimap(rel, code, replaceOnce);
   return code;
 }
 

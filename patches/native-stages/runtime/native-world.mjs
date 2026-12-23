@@ -235,7 +235,9 @@ export function buildNativeWorld(game,map,current){
   const admitDisplay=(settingsQuality,mobile)=>prebuiltGeometry?eligible(settingsQuality,mobile):optimization;
   const level=NativeLevel.create?await NativeLevel.create(data,{signal,current,optimization}):new NativeLevel(data,{optimization});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
-  const physics=new NativePhysics(level);
+  // Exact moving-platform A/B. Keep the old path by default until the
+  // close-to-tower tail is verified on constrained touch devices.
+  const physics=new NativePhysics(level,{dynamicGroundFootprint:params?.get('nativeGroundFootprint')==='1'});
   // A previous context loss on a native stage lowers this load's budget.
   // Touch devices start one texture step lower unless the stage ships KTX2
   // and this GPU receives it compressed (about a quarter of the memory).

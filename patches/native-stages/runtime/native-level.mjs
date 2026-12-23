@@ -7,6 +7,7 @@ import { classifyNativeDecorPolicy } from './native-decor.mjs';
 import { restoreSolidPlates } from './native-solid-plates.mjs';
 import { THIN_TRIM_PAINT_DEPTH } from './native-physics.mjs';
 import { nativeDetailPlanes } from './native-paint-detail.mjs';
+import { bitAt, bitBytes, takeTurfPack } from './turf-precompute.mjs';
 import { PLAYER } from '../../../src/config.js';
 const DOWN = new THREE.Vector3(0,-1,0);
 const UNDERTOW_SHOT_TRIM='FldObj_Temple01_PntSet_pCube22110_1__PillarBase00';
@@ -164,6 +165,24 @@ function* classifyTurfCells(level){
  return excluded;
 }
 
+function* restoreTurfCells(level, {spec, packed}) {
+ // The classifier also warms these pure caches. Preserve that timing so the
+ // first shot cannot pay for cache work that stage admission used to perform.
+ nativeDetailPlanes(level);
+ yield;
+ const ignore = new Uint8Array(spec.cells), offset = bitBytes(spec.cells);
+ for (let i = 0; i < ignore.length; i++) {
+  ignore[i] = bitAt(packed, i);
+  if ((i & 16383) === 16383) yield;
+ }
+ const triangles = level.triangleWorld.triangles;
+ for (let i = 0; i < spec.faces; i++) {
+  if (bitAt(packed, i, offset)) level._ensureFaceUVIndex(level.faces[i], triangles);
+  if ((i & 63) === 63) yield;
+ }
+ level.turfIgnore = ignore;
+}
+
 function yieldLevelBuild(){
  return new Promise(resolve=>{
   if(typeof setTimeout==='function')setTimeout(resolve,0);
@@ -282,7 +301,10 @@ export class NativeLevel extends Level {
   this._buildHash();
   yield;
   // Turf War judge eligibility depends only on static source geometry.
-  yield* classifyTurfCells(this);
+  const packedTurf=Object.getPrototypeOf(this)===NativeLevel.prototype &&
+    this.triangleWorld.hasCanonicalRay() ? takeTurfPack(data,this) : null;
+  if(packedTurf)yield* restoreTurfCells(this,packedTurf);
+  else yield* classifyTurfCells(this);
   yield;
   this._probe=new THREE.Vector3();
   this._groundHit={point:new THREE.Vector3(),normal:new THREE.Vector3()};
@@ -553,6 +575,25 @@ export class NativeLevel extends Level {
 
 // Preserve fallback for later instance, subclass or prototype ground overrides.
 const NATIVE_GROUND_HEIGHT=NativeLevel.prototype.groundHeight;
+const NATIVE_DYNAMIC_QUERY=NativeLevel.prototype.queryDynamicBlocks;
+const NATIVE_TRIANGLE_BLOCK=NativeLevel.prototype.blockForTriangle;
+
+// One live broad-phase scan proves whether any moving box can meet any of
+// the nine vertical rays. Collect the exact center column during that scan,
+// so overlapping feet don't pay for a tenth broad-phase query.
+export function queryDynamicGroundFootprint(level,x,z,foot,center){
+ if(level.queryDynamicBlocks!==NATIVE_DYNAMIC_QUERY||level.blockForTriangle!==NATIVE_TRIANGLE_BLOCK)return null;
+ const x0=x-foot,z0=z-foot,x1=x+foot,z1=z+foot,blocks=level.blocks;
+ if(!Number.isFinite(x0+x1+z0+z1))return null;
+ center.length=0;let overlap=false;
+ for(let i=level.staticBlockCount;i<blocks.length;i++){
+  const b=blocks[i],lo=b.aabbMin,hi=b.aabbMax;
+  if(!(lo.x<=x1&&hi.x>=x0&&lo.z<=z1&&hi.z>=z0))continue;
+  overlap=true;
+  if(lo.x<=x&&hi.x>=x&&lo.z<=z&&hi.z>=z)center.push(i);
+ }
+ return overlap;
+}
 
 export function initNativeGrid(paint){
  const lvl=paint.level;paint.grid=new Uint8Array(lvl.mask.length);

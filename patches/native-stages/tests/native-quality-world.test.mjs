@@ -30,7 +30,7 @@ async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,adm
   '../../../src/game/minimap.js':make({Minimap:class{activate(){}}}),
   '../../../src/fx/swimWake.js':make({SwimWake:class{reset(){}}}),
   './native-load.mjs':make({loadNativeData:(...a)=>loader.loadNativeData(...a),loadNativeTextures:(...a)=>loader.loadNativeTextures(...a)}),
-  './native-level.mjs':make({NativeLevel:Level}), './native-physics.mjs':make({NativePhysics:class{}}),
+  './native-level.mjs':make({NativeLevel:Level}), './native-physics.mjs':make({NativePhysics:class{constructor(_level,options){metrics.physicsOptions=options;}}}),
   './native-ink-chunks.mjs':make({NativeInkMesh:Mesh}),
   './native-texture-budget.mjs':make({nativeStageTextureCaps:()=>caps}),
   './native-gpu-budget.mjs':make({...nativeGpuBudget}),
@@ -77,6 +77,14 @@ test('world disposal attempts every sibling even when display cleanup fails',asy
  w.dispose();assert.equal(f.metrics.displayDisposes,1);
 });
 
+test('moving-floor ground A/B is opt-in without suppressing existing display optimization',async()=>{
+ for(const [search,expected] of [['',false],['?nativeGroundFootprint=0',false],['?nativeGroundFootprint=yes',false],['?nativeGroundFootprint=1',true]]){
+  const f=await fixture({admission:true,search});
+  assert.equal(f.metrics.physicsOptions.dynamicGroundFootprint,expected,search);
+  assert.equal(f.game.nativeWorld.displayOptimization,true,search);
+  f.world.releaseNativeWorld(f.game);
+ }
+});
 test('ordinary URL admits eligible geometry; explicit opt-out stays off through quality changes',async()=>{
  for(const [search,expected] of [['',true],['?nativeRenderOpt=1',true],['?nativeRenderOpt=0',false],['?nativeRenderOpt=invalid',false],['?nativeInkPageMask=0',true],['?nativeInkPageMask=1',false],['?nativePerfExperiment=cache',false],['?nativePerfExperiment=cache&nativeRenderOpt=1',true]]){
   const f=await fixture({admission:true,search});

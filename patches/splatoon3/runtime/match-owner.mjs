@@ -15,8 +15,10 @@ import {
   proof,
 } from './match-bridge.mjs';
 import { present } from './match-view.mjs';
+import { createActorFrameDecoder } from './match-actor-delta.mjs';
 
 const setups = new WeakMap();
+let actorEpoch = 0;
 export function setup(m) {
   const values = [],
     random = Math.random;
@@ -80,13 +82,14 @@ function initial(G, m, game) {
   };
 }
 
-export function prepare(game, G, m, flow, mode) {
+export function prepare(game, G, m, flow, mode, { simulationPoseOnly = false, actorSnapshotDelta = false } = {}) {
   const stats = (game.matchWorkerStats = {
     state: 'loading',
     sent: 0,
     received: 0,
     ticks: 0,
     verified: 0,
+    simulationPoseOnly: simulationPoseOnly === true,
     maxPending: 0,
     maxAckMs: 0,
     maxBatch: 0,
@@ -99,6 +102,9 @@ export function prepare(game, G, m, flow, mode) {
     maxVelocityMps: 0,
   });
   const verify = mode === 'verify';
+  const epoch = !verify && actorSnapshotDelta === true ? ++actorEpoch : null;
+  const decodeActors = epoch === null ? null : createActorFrameDecoder(epoch);
+  stats.actorSnapshotDelta = decodeActors !== null;
   return new Promise((resolve) => {
     let worker,
       disposed = false,
@@ -270,7 +276,7 @@ export function prepare(game, G, m, flow, mode) {
         try {
           if (data.type === 'error') throw Error(data.message + ' ' + data.stack);
           if (data.type === 'boot') {
-            worker.postMessage({ ...initial(G, m, game), verify });
+            worker.postMessage({ ...initial(G, m, game), verify, simulationPoseOnly: stats.simulationPoseOnly, actorSnapshotEpoch: epoch });
             return;
           }
           if (data.type === 'ready') {
@@ -298,6 +304,7 @@ export function prepare(game, G, m, flow, mode) {
               stats.mismatches++;
             } else stats.verified += data.count;
           } else if (m.state !== 'results') {
+            if (decodeActors) decodeActors(data);
             const bytes = data.cells.byteLength + data.atlas.byteLength + (data.deadline?.cells.byteLength || 0);
             stats.paintBytes += bytes;
             stats.maxPaintBytes = Math.max(stats.maxPaintBytes, bytes);

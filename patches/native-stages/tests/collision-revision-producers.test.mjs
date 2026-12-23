@@ -20,13 +20,13 @@ function native() {
     order:new Uint32Array([0]),triangleFace:new Int32Array([-1]),mask:new Uint8Array(),
   });
 }
-function setup(level) {
-  const physics = level.native ? new f.NativePhysics(level) : new f.Physics(level);
+function setup(level,dynamicGroundFootprint=false) {
+  const physics = level.native ? new f.NativePhysics(level,{dynamicGroundFootprint}) : new f.Physics(level);
   Object.assign(f.G,{level,physics,paint:null,scene:new f.THREE.Scene(),time:0});
   return physics;
 }
-function tower(level) {
-  const physics=setup(level),match={mode:'tower',actors:[]};
+function tower(level,dynamicGroundFootprint=false) {
+  const physics=setup(level,dynamicGroundFootprint),match={mode:'tower',actors:[]};
   const world=new f.RankedWorld({G:f.G,THREE:f.THREE,Hit:f.Hit},match,
     {id:'revision-tower',tower:{path:[[-10,2,0],[0,2,0],[0,2,10],[0,2,0],[10,2,0]],centerIndex:1,halfSize:1.4}});
   return {world,physics};
@@ -73,4 +73,33 @@ test('an unrelated custom world is not silently certified by ranked lifecycle',(
   const level={blocks:[],faces:[],hash:[],blockStamp:new Uint32Array(),_stamp:1};setup(level);
   const world=new f.RankedWorld({G:f.G,THREE:f.THREE},{mode:'zones',actors:[]},{zones:[]});
   world.dispose();assert.equal(level.collisionRevision,undefined);assert.equal(level.markCollisionChanged,undefined);
+});
+
+test('real RankedWorld Tower turns, travels and retires with identical ground support',()=>{
+  const simulate=baseline=>{
+    const level=native(),{world,physics}=tower(level,!baseline),out={normal:V()},hits=[];
+    if(baseline){
+      const original=level.queryDynamicBlocks;
+      level.queryDynamicBlocks=function(...args){return original.apply(this,args);};
+    }
+    const read=(x,y,z,squid)=>{
+      physics.groundProbe(x,y,z,.4,1,.28,out,squid);
+      hits.push({...out,normal:out.normal.toArray()});
+    };
+    for(const progress of [0,.1,.25,.5,.75,.9,1,.25,.1,0]){
+      world.beforeActors({rule:{state:{progress}}});
+      const {x,y,z}=world.towerBlock.center;
+      for(const [ox,oz] of [[0,0],[1,0],[0,1],[1.4,1.4],[-1.4,-1.4],[15,12],[-4,-3]]){
+        for(const squid of [false,true])read(x+ox,y+.30,z+oz,squid);
+      }
+    }
+    const {x,z}=world.towerBlock.center;
+    world.dispose();
+    read(x,.1,z,false);
+    return hits;
+  };
+  const old=simulate(true),fast=simulate(false);
+  assert.equal(old.length,141);
+  assert.ok(old.some(hit=>hit.hit&&hit.block>=1),'real moving support exercised');
+  assert.deepEqual(fast,old);
 });

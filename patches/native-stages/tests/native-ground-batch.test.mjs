@@ -57,3 +57,91 @@ test('batch misses keep owned hit vectors and options/overrides retain scalar co
  w.rayDownBatch(points,8,{},outputs);assert.equal(calls,9);
  assert.equal(w._queryDepth,0);
 });
+
+const block=(s,x,y,z,rotY=.4,grate=false)=>{
+ s.level._addBlock({kind:'obox',center:[x,y,z],size:[1.6,.24,1.6],rotY,grate,paint:false,hidden:true});
+ return s.level.blocks.at(-1);
+};
+const enableFootprint=s=>{
+ s.physics=new f.NativePhysics(s.level,{dynamicGroundFootprint:true});
+ return s;
+};
+const observeColumn=s=>{
+ const original=s.level.queryDynamicBlocks;
+ let calls=0;
+ s.level.queryDynamicBlocks=function(...args){calls++;return original.apply(this,args);};
+ return ()=>calls;
+};
+
+test('a distant moving floor no longer disables the static fast path, and unannounced movement is read immediately',()=>{
+ const old=f.make(),fast=enableFootprint(f.make()),oldQueries=observeColumn(old);
+ const blocks=[old,fast].map(s=>block(s,7,2.5,0));
+ const expected={normal:V()},actual={normal:V()};
+ const probe=(x,radius=.26)=>{
+  old.physics.groundProbe(x,2.42,0,.6,.7,radius,expected,true,.12);
+  fast.physics.groundProbe(x,2.42,0,.6,.7,radius,actual,true,.12);
+  assert.deepEqual(ground(actual),ground(expected));
+ };
+ probe(0);
+ assert.equal(oldQueries(),9);
+ assert.equal(fast.world.queryCount,1,'one source sample is enough when moving AABBs miss the footprint');
+ for(const b of blocks){
+  b.center.x-=7;b.aabbMin.x-=7;b.aabbMax.x-=7;
+ }
+ probe(0);
+ assert.equal(actual.block,blocks[1].id,'same probe on live moved bounds takes the moving floor');
+ assert.equal(fast.world.queryCount,10,'retain all nine source probes with a potential moving contact');
+ for(const b of blocks){
+  b.center.x+=7;b.aabbMin.x+=7;b.aabbMax.x+=7;
+ }
+ probe(0);
+ assert.equal(fast.world.queryCount,11,'no cached result, even if no revision was published');
+});
+
+test('moving center-column reuse preserves ties, grates and edge inclusivity',()=>{
+ const old=f.make(),fast=enableFootprint(f.make());
+ observeColumn(old);
+ for(const s of [old,fast]){
+  block(s,0,2.5,0,0);block(s,0,2.5,0,0);
+  block(s,.8,2.71,0,.81,true);
+ }
+ const expected={normal:V()},actual={normal:V()};
+ for(const x of [-.8-1e-10,-.8,-.8+1e-10,-.28,-0,.79,.8,.8+1e-10,1.02]){
+  for(const foot of [0,.26,-.26,NaN,Infinity]){
+   for(const step of [-.01,0,.12,NaN]){
+    for(const skipGrates of [true,false]){
+     old.physics.groundProbe(x,2.4,0,.8,.9,foot,expected,skipGrates,step);
+     fast.physics.groundProbe(x,2.4,0,.8,.9,foot,actual,skipGrates,step);
+     assert.deepEqual(ground(actual),ground(expected),JSON.stringify({x,foot,step,skipGrates}));
+    }
+   }
+  }
+ }
+});
+
+test('custom moving broad phase or source batch retains original ordered dispatch',()=>{
+ const dynamic=enableFootprint(f.make());
+ block(dynamic,7,2.5,0);
+ const out={normal:V()};
+ let customCalls=0;
+ const query=dynamic.physics.dynamic.level.queryBlocks;
+ dynamic.physics.dynamic.level.queryBlocks=(...args)=>{customCalls++;return query(...args);};
+ dynamic.physics.groundProbe(0,2.42,0,.6,.7,.26,out);
+ assert.equal(customCalls,9);
+
+ const source=enableFootprint(f.make());
+ block(source,7,2.5,0);
+ const sourceBatch=source.world.rayDownBatch;
+ const sizes=[];
+ source.world.rayDownBatch=function(origins,...args){sizes.push(origins.length);return sourceBatch.call(this,origins,...args);};
+ source.physics.groundProbe(0,2.42,0,.6,.7,.26,out);
+ assert.deepEqual(sizes,[9]);
+
+ const profiled=enableFootprint(f.make());
+ block(profiled,7,2.5,0);
+ const moving=profiled.physics.dynamic,ray=moving.raycast,arities=[];
+ moving.raycast=function(...args){arities.push(args.length);return ray.apply(this,args);};
+ moving.raycast[Symbol.for('inkwave.profilerWrappedOriginal')]=ray;
+ profiled.physics.groundProbe(0,2.42,0,.6,.7,.26,out);
+ assert.deepEqual(arities,Array(9).fill(5),'profile wrappers see the original dispatch and argument count');
+});

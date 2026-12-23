@@ -235,7 +235,7 @@ const IDENTITY_FILES = [
   'ink-ripple-presentation-adapter.mjs', 'perf-readout-adapter.mjs',
   'queue-world-20261024-adapter.mjs', 'showcase-idle-pools-adapter.mjs',
   'touch-menu-context-stability-adapter.mjs',
-  'tablet-touch-responsiveness-adapter.mjs', 'brush-rapid-fire-ui-adapter.mjs', 'map-open-stability-adapter.mjs',
+  'tablet-touch-responsiveness-adapter.mjs', 'brush-rapid-fire-ui-adapter.mjs', 'map-open-stability-adapter.mjs', 'minimap-sparse-adapter.mjs',
   'design-refresh-adapter.mjs', 'multiplayer-design-adapter.mjs', 'menu-weapon-art.mjs', 'weapon-gauges.mjs', 'weapon-sort.mjs', 'weapon-board.mjs', 'loadout-gear-art.mjs', 'zevant-logo.mjs', 'ui-fonts-adapter.mjs', 'weapon-icons-adapter.mjs', 'squid-art.mjs', 'match-ui-adapter.mjs', 'judge-stage-adapter.mjs', 'judge-stage.mjs', 'judge-stage-layout.mjs',
   ...['big', 'small'].flatMap(who => ['wait', 'win', 'lose'].map(pose => `assets/judge/${who}-${pose}.webp`)), 'showcase-stance-adapter.mjs', 'fonts/zv-display.woff2', 'fonts/zv-text.woff2',
 ];
@@ -973,6 +973,22 @@ function adaptEnginePerformanceHotpaths(rel, code, replaceOnce) {
   }
 
   if (rel === 'src/game/character.js') {
+    // Only the non-rendering match replica sets this for the lifetime of a
+    // character. The visible replay still executes the entire pose tail.
+    code = replaceOnce(code, '  _updateMaterials(dt, s) {\n    const t = this.t;',
+      '  _updateMaterials(dt, s) {\n    if (this._iwSimulationPoseOnly) return;\n    const t = this.t;', 'defer Worker material writes to presentation');
+    code = replaceOnce(code, '    this._updateTank(dt);',
+      '    if (!this._iwSimulationPoseOnly) this._updateTank(dt);', 'defer Worker ink-tank animation to presentation');
+    code = replaceOnce(code, '  _updateHair(dt) {\n    const B = this.bones;',
+      '  _updateHair(dt) {\n    if (this._iwSimulationPoseOnly) return;\n    const B = this.bones;', 'defer Worker procedural hair to presentation');
+    code = replaceOnce(code, '    if (xb.hemF || xb.hemB || xb.hem) {',
+      '    if (!this._iwSimulationPoseOnly && (xb.hemF || xb.hemB || xb.hem)) {', 'preserve toes but defer Worker shirt hem');
+    code = replaceOnce(code, '    if (xb.tank) {\n      if (!this._tankRest)',
+      '    if (!this._iwSimulationPoseOnly && xb.tank) {\n      if (!this._tankRest)', 'defer Worker tank jiggle');
+    code = replaceOnce(code, '      // left-ear convention:',
+      '      // Keep the timer and shared character RNG draws above in both realms.\n      if (this._iwSimulationPoseOnly) return;\n      // left-ear convention:', 'defer Worker ear pose without changing random order');
+    code = replaceOnce(code, '    for (let sd = 0; sd < 2; sd++) {\n      const F = this.fing[sd];',
+      '    // Grip timing, RNG and smoothing above remain authoritative.\n    if (this._iwSimulationPoseOnly) return;\n    for (let sd = 0; sd < 2; sd++) {\n      const F = this.fing[sd];', 'defer Worker finger bones but keep the hand pose and state');
     if (code.includes('const _sourceLegsOwnPose = !!(this.sourceMotion?.active')) {
       code = replaceOnce(code,
         '    const _sourceLegsOwnPose = !!(this.sourceMotion?.active && this.sourceMotion.pose &&\n      this.sourceMotion.activationPose && this.sourceMotion.activationTime >= 0.12);',
@@ -1517,7 +1533,7 @@ function clusterTopology(src, cell, sigs) {
       'sync renderedPose lazily before retarget overwrites bones');
     code = replaceOnce(code,
       ` applyAccessories(dt){if(this.active&&this.pose){this.retarget.applyAccessories(this.pose,{hairTargets:!this.manual?this.hairTargets:null,shootBlend:this.shootBlend,dt});if(!this.manual)this.rootHair.update(dt,this.turnRate);for(let i=0;i<this.character.boneList.length;i++){const b=this.character.boneList[i],saved=this.renderedPose[i];saved.p.copy(b.position);saved.q.copy(b.quaternion);saved.s.copy(b.scale);}this.finalState=this.state;}}`,
-      ` applyAccessories(dt){if(this.active&&this.pose){this.retarget.applyAccessories(this.pose,{hairTargets:!this.manual?this.hairTargets:null,shootBlend:this.shootBlend,dt});if(!this.manual)this.rootHair.update(dt,this.turnRate);this._renderedPoseFromBones=true;this.finalState=this.state;}}`,
+      ` applyAccessories(dt){if(this.active&&this.pose){if(!this.character._iwSimulationPoseOnly){this.retarget.applyAccessories(this.pose,{hairTargets:!this.manual?this.hairTargets:null,shootBlend:this.shootBlend,dt});if(!this.manual)this.rootHair.update(dt,this.turnRate);}this._renderedPoseFromBones=true;this.finalState=this.state;}}`,
       'defer renderedPose bone copies until air transition');
     code = replaceOnce(code,
       '    this.bank.sample(clip,frame,this.tmp,true);this.bodyBalance.add(p,item.weight);this.hairTargets.add(this.tmp,p,item.weight);',

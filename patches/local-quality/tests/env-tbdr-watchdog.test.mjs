@@ -248,7 +248,7 @@ test('standard marina traverses the scene only on due draws and preserves reflec
   Object.assign(env, { _marina: true, reflections: true, sea, U: {
     uReflOn: { value: 0 }, uReflTex: { value: null }, uReflMat: { value: new THREE.Matrix4() },
   } });
-  let visits = 0, draws = 0, width = 800, target = null, alpha = .5;
+  let visits = 0, draws = 0, width = 800, target = null, alpha = .5, stockUpdatesWorld = false;
   const clear = new THREE.Color(0x123456), originalUpdate = prop.updateMatrixWorld;
   prop.updateMatrixWorld = function (...args) { visits++; return originalUpdate.apply(this,args); };
   const cam = new THREE.PerspectiveCamera(60,1,.1,500);
@@ -262,6 +262,7 @@ test('standard marina traverses the scene only on due draws and preserves reflec
     render(s, reflectionCamera) {
       draws++;
       assert.equal(s,scene); assert.equal(sea.visible,false);
+      if (stockUpdatesWorld && s.matrixWorldAutoUpdate) s.updateMatrixWorld();
       assert.ok(reflectionCamera.projectionMatrix.elements.every(Number.isFinite));
       assert.equal(prop.matrixWorld.elements[13],prop.position.y,'due render sees refreshed props');
     },
@@ -282,5 +283,86 @@ test('standard marina traverses the scene only on due draws and preserves reflec
   cam.position.y=-2; frame(5,[0,0]); assert.equal(env.U.uReflOn.value,0);
   cam.position.y=4; cam.rotation.x=Math.PI/2; frame(6,[0,0]);
   scene.matrixAutoUpdate=false; frame(7,[1,0]);
+
+  // The stock WebGL path, unlike the preceding custom renderer, refreshes the
+  // exact same scene before its draw hooks. It must not walk the scene twice.
+  cam.rotation.x = -.3;
+  scene.matrixAutoUpdate = true;
+  Object.assign(env, { renderer, scene });
+  stockUpdatesWorld = true;
+  renderer._iwUpdatesPlanarReflectionWorld = () => true;
+  prop.position.y = 7;
+  width = 1050; frame(8,[2,1]); // even a stock renderer keeps the original path by default
+  env._iwNativeReflectionMatrix = true;
+  width = 1100; frame(9,[1,1]);
+  frame(10,[0,0]); // cadence still suppresses both the render and the update
+
+  renderer._iwUpdatesPlanarReflectionWorld = () => false;
+  prop.position.y = 8;
+  width = 1200; frame(11,[2,1]); // a wrapper needs fresh matrices before render
+  renderer._iwUpdatesPlanarReflectionWorld = () => true;
+  scene.matrixWorldAutoUpdate = false;
+  prop.position.y = 9;
+  width = 1300; frame(12,[1,1]); // manual world still receives its explicit update
+  scene.matrixWorldAutoUpdate = true;
+  env.scene = new THREE.Scene();
+  width = 1400; frame(13,[2,1]); // the guarantee is only for the owned scene
+  env.scene = scene;
+  env.renderer = {};
+  width = 1500; frame(14,[2,1]);
+  env.renderer = renderer;
+  scene._iwComposerPass = true;
+  width = 1600; frame(15,[2,1]); // composer may suppress its own update
+  scene._iwComposerPass = false;
+  scene.updateMatrixWorld = function (...args) { return THREE.Scene.prototype.updateMatrixWorld.apply(this,args); };
+  width = 1700; frame(16,[2,1]); // preserve a custom scene updater
+
   env._reflRT.dispose();
+});
+
+test('composed WebGL reflection update capability rejects wrapped hooks, nodes and lost contexts', () => {
+  const path = 'vendor/three/build/three.module.js';
+  const source = adaptBuildSource(path, fs.readFileSync(new URL('../../../inkwave-public/' + path, import.meta.url), 'utf8'));
+  const start = source.indexOf('const {\n\t\t\trender: iwPlanarRender');
+  const end = source.indexOf('\n\t\t};', source.indexOf('this._iwUpdatesPlanarReflectionWorld = function ()', start));
+  assert.ok(start >= 0 && end > start, 'capability must ship in the WebGL constructor');
+  const make = new Function('state', `
+    const _this = this;
+    let _isContextLost = false, _nodesHandler = null;
+    ${source.slice(start, end + '\n\t\t};'.length)}
+    return (lost, nodes) => { _isContextLost = lost; _nodesHandler = nodes; };
+  `);
+  const hooks = ['render', 'getRenderTarget', 'setRenderTarget', 'clear', 'getClearColor', 'getClearAlpha', 'setClearColor'];
+  const renderer = Object.fromEntries(hooks.map(key => [key, () => {}]));
+  const change = make.call(renderer);
+  assert.equal(renderer._iwUpdatesPlanarReflectionWorld(), true);
+  for (const key of hooks) {
+    const original = renderer[key];
+    renderer[key] = () => {};
+    assert.equal(renderer._iwUpdatesPlanarReflectionWorld(), false, key);
+    renderer[key] = original;
+  }
+  change(true, null);
+  assert.equal(renderer._iwUpdatesPlanarReflectionWorld(), false);
+  change(false, {});
+  assert.equal(renderer._iwUpdatesPlanarReflectionWorld(), false);
+  change(false, null);
+  assert.equal(renderer._iwUpdatesPlanarReflectionWorld(), true);
+  assert.equal(renderer._iwUpdatesPlanarReflectionWorld.call({ ...renderer }), false);
+});
+
+test('planar matrix experiment requires exactly one nativeReflectionMatrix=1', () => {
+  const start = composedEnv.indexOf('function iwNativeReflectionMatrixEnabled() {');
+  const end = composedEnv.indexOf('\n}', start);
+  assert.ok(start >= 0 && end > start);
+  const evaluate = new Function('location', 'URLSearchParams',
+    composedEnv.slice(start, end + 2) + '\nreturn iwNativeReflectionMatrixEnabled();');
+  assert.equal(evaluate({ search: '?nativeReflectionMatrix=1' }, URLSearchParams), true);
+  assert.equal(evaluate({ search: '?foo=1&nativeReflectionMatrix=1&bar=2' }, URLSearchParams), true);
+  for (const search of ['', '?nativeReflectionMatrix', '?nativeReflectionMatrix=0', '?nativeReflectionMatrix=true',
+      '?nativeReflectionMatrix=1&nativeReflectionMatrix=0', '?nativeReflectionMatrix=1&nativeReflectionMatrix=1']) {
+    assert.equal(evaluate({ search }, URLSearchParams), false, search);
+  }
+  assert.equal(evaluate(undefined, URLSearchParams), false);
+  assert.equal(evaluate({ search: '?nativeReflectionMatrix=1' }, undefined), false);
 });

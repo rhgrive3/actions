@@ -199,3 +199,69 @@ test('solid terrace ramps never cut the minimap down to the floor buried inside 
   // Heydeer's reported column on the east court terrace ramp.
   assert.equal(api.map3MinimapCeiling(make(api, 'tidewater').map, 9.5, -33), Infinity);
 });
+
+test('opt-in sparse bands keep real Tidewater upper/lower caches, flash and ink identical', async () => {
+  const api = await boot(), { G, THREE } = api, { level, paint } = make(api, 'tidewater');
+  const a = new api.Minimap(level, paint, 7, { deferActivation: true });
+  const b = new api.Minimap(level, paint, 7, { deferActivation: true });
+  const maps = [a, b], uploads = new Map(maps.map(m => [m, []]));
+  const count = { upper: 0, lower: 0 }, fn = b._drawSparseInk;
+  b._drawSparseInk = function (...args) { count[this.map3Layer]++; return fn.apply(this, args); };
+  a._inkSparseOptIn = false;
+  api.context.location = { search: '?minimapSparse=1' };
+  for (const m of maps) for (const name of ['ictx', 'fctx']) {
+    m[name].putImageData = (_, ...rect) => uploads.get(m).push([name, ...rect]);
+  }
+  function compare() {
+    const bytes = x => Buffer.from(x.buffer, x.byteOffset, x.byteLength);
+    assert.equal(a.map3Layer, b.map3Layer);
+    assert.equal(a._band, b._band);
+    assert.equal(a.flashT, b.flashT);
+    assert.equal(JSON.stringify(a._lastFlashBox), JSON.stringify(b._lastFlashBox));
+    for (const k of ['_alpha', '_tm', '_tt', 'owner', 'pixCell']) assert.equal(Buffer.compare(bytes(a[k]), bytes(b[k])), 0, k);
+    for (const k of ['inkImg', 'flashImg']) assert.equal(Buffer.compare(bytes(a[k].data), bytes(b[k].data)), 0, k);
+    assert.deepEqual(uploads.get(a), uploads.get(b));
+    for (const list of uploads.values()) list.length = 0;
+  }
+  const bounds = level.bounds;
+  let gen = 1;
+  function step(dt, force = false) {
+    const rec = { gen: ++gen, full: false, x0: bounds.minX, z0: bounds.minZ, x1: bounds.maxX, z1: bounds.maxZ };
+    for (const m of maps) { paint.inkDirty = { ...rec }; m.update(dt, force); }
+    compare();
+  }
+  function updates(n) {
+    for (let k = 0; k < n; k++) {
+      // Change real paint owners selected by the currently visible layer.
+      const c = a.pixCell;
+      for (let i = 223 + k * 7; i < c.length; i += 1999) {
+        const cell = c[i];
+        if (cell >= 0) paint.grid[cell] = (paint.grid[cell] + 1) % 3;
+      }
+      paint.version++;
+      step(0.16); step(0.016); step(0.016);
+    }
+  }
+  try {
+    G.local = null;
+    step(0.16, true);
+    assert.equal(a.map3Layer, 'upper');
+    updates(4);
+    assert.ok(count.upper > 0, JSON.stringify({ w: b.w, h: b.h, opt: b._inkSparseOptIn, bands: b._inkSparseBands, build: !!b._inkSparseRaster, world: !!b._drawDirtyInk, owner: paint.grid.constructor.name, backing: paint.grid.buffer?.constructor.name, native: level.native, proj: !!level.layout.minimapProjection, map3: !!level.layout.map3, expectedAllowed: b._allowSparseInkBands(10) }));
+    const upper = a.pixCell;
+    G.local = { alive: true, pos: new THREE.Vector3(-19, -1, -3) };
+    step(0.1); step(0.1);
+    assert.equal(a.map3Layer, 'lower');
+    assert.notEqual(a.pixCell, upper);
+    updates(4);
+    assert.ok(count.lower > 0);
+    G.local.pos.y = 4.8;
+    step(0.2);
+    assert.equal(a.map3Layer, 'upper');
+    assert.equal(a.pixCell, upper);
+    updates(4);
+  } finally {
+    G.local = null;
+    delete api.context.location;
+  }
+});

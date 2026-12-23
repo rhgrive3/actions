@@ -10,13 +10,14 @@ import { Input } from '../../../src/core/input.js';
 import * as THREE from 'three';
 import { FixedClock, runSimulation } from './clock.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
+import { createActorFrameEncoder } from './match-actor-delta.mjs';
 import { applyMap, trackShots, dirtyCells, fields, installInput, proof, replay } from './match-bridge.mjs';
 
 const quads = [],
   events = [];
 // The round can end partway through an input batch. Snapshot the legal
 // changes before finish effects can overwrite cells in that same batch.
-let deadline, verify, shotId;
+let deadline, verify, shotId, encodeActors;
 // Direct FX calls outside the game bus use pooled scratch vectors. Capture
 // their values now, before the next projectile reuses them.
 function fxCommands() {
@@ -90,6 +91,7 @@ function camera(c, first) {
 
 async function init(d) {
   verify = d.verify;
+  encodeActors = !verify && d.actorSnapshotEpoch != null ? createActorFrameEncoder(d.actorSnapshotEpoch) : null;
   const input = Object.create(Input.prototype);
   Object.assign(input, {
     keys: new Set(),
@@ -204,6 +206,7 @@ async function init(d) {
     }
   m.actors.forEach(({ character: ch }, index) => {
     ch._dotSlot = d.slots[index];
+    ch._iwSimulationPoseOnly = d.simulationPoseOnly === true;
     if (verify) return;
     // A reply may cover several render intervals. Keep the actual pose
     // calls and their order relative to triggers, including deferred ticks.
@@ -376,6 +379,7 @@ function frame(frames, buffers = []) {
       shots: G.projectiles.list.map((p) => ({ id: shotId(p), body: fields(p), owner: m.actors.indexOf(p.owner) })),
     });
   }
+  if (encodeActors && result.actors) encodeActors(result);
   self.postMessage(result, result.cells ? [result.cells.buffer, result.atlas.buffer] : []);
   if (paint.inkDirty)
     Object.assign(paint.inkDirty, { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity, full: false });
