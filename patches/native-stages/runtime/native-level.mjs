@@ -4,6 +4,8 @@ import { nativeInkGeometry, isNativeGhostVisual } from './native-render.mjs';
 import { TriangleWorld } from './triangle-world.mjs';
 import { assertSourceTerrainObjects } from './source-terrain-contract.mjs';
 import { classifyNativeDecorPolicy } from './native-decor.mjs';
+import { restoreSolidPlates } from './native-solid-plates.mjs';
+import { THIN_TRIM_PAINT_DEPTH } from './native-physics.mjs';
 import { nativeDetailPlanes } from './native-paint-detail.mjs';
 import { PLAYER } from '../../../src/config.js';
 const DOWN = new THREE.Vector3(0,-1,0);
@@ -28,6 +30,13 @@ const SOURCE_NEUTRAL_COLOR = Object.freeze(new THREE.Color('#bfc3c6'));
 // of their surface; cloth and light covers stand 15-60 mm off and stay opaque.
 const UNDERLAY_GAP = 0.015;
 const UNDERLAY_PARALLEL = 0.9;
+// Physics lets a player swim over a thin non-paintable floor plate when an
+// inkable floor lies within THIN_TRIM_PAINT_DEPTH below it. The ink sits on that lower floor,
+// so such a plate must draw under the ink too: swimmable floor never looks bare.
+const TRIM_MIN_AREA = 1;
+// Interior points of a plate triangle (barycentric): centroid and toward each corner.
+const TRIM_OPTIONS = Object.freeze({ minNormalY: .68 });
+const TRIM_SAMPLES = [[1/3,1/3,1/3],[2/3,1/6,1/6],[1/6,2/3,1/6],[1/6,1/6,2/3]];
 
 /** Generator: sets `o.inkUnderlayMask` (Uint8Array per display triangle, or null). */
 function* classifyInkUnderlays(level, data, reuseHit=false) {
@@ -42,9 +51,10 @@ function* classifyInkUnderlays(level, data, reuseHit=false) {
     const o = m.objects[oi];
     if (o.inkUnderlayMask !== undefined) { if (o.inkUnderlayMask) marked++; continue; }
     o.inkUnderlayMask = null;
-    if (!o.active || (o.collidable && !level._nonCollidableDecor?.[oi]) || o.background || o.glass || /_Water$/.test(o.material || '') || isNativeGhostVisual(o, m.materials?.[o.material])) continue;
+    const trim = o.collidable && !level._nonCollidableDecor?.[oi];
+    if (!o.active || (trim && (o.paintable || o.grate)) || o.background || o.glass || /_Water$/.test(o.material || '') || isNativeGhostVisual(o, m.materials?.[o.material])) continue;
     const mask = new Uint8Array(Math.floor(o.ic / 3));
-    let count = 0;
+    let count = 0, area = 0;
     for (let t = 0; t < mask.length; t++) {
       if (++work % 512 === 0) yield;
       const k = o.io + t * 3, a = (o.vo + I[k]) * 8, b = (o.vo + I[k + 1]) * 8, c = (o.vo + I[k + 2]) * 8;
@@ -54,6 +64,16 @@ function* classifyInkUnderlays(level, data, reuseHit=false) {
       const length = Math.hypot(nx, ny, nz);
       if (!(length > 1e-12)) continue;
       nx /= length; ny /= length; nz /= length;
+      if (trim) {
+        // Vertex normals face outward: skip undersides resting on the floor.
+        if (Math.abs(ny) < TRIM_OPTIONS.minNormalY || V[a + 4] + V[b + 4] + V[c + 4] <= 0) continue;
+        for (const [p, q, r] of TRIM_SAMPLES) {
+          O.set(V[a] * p + V[b] * q + V[c] * r, V[a + 1] * p + V[b + 1] * q + V[c + 1] * r - .001, V[a + 2] * p + V[b + 2] * q + V[c + 2] * r);
+          const hit = world.ray(O, DOWN, THIN_TRIM_PAINT_DEPTH, TRIM_OPTIONS, rayOut);
+          if (hit && face[hit.triangle] >= 0 && (world.flags[hit.triangle] & 2)) { mask[t] = 1; count++; area += length / 2; break; }
+        }
+        continue;
+      }
       const cx = (V[a] + V[b] + V[c]) / 3, cy = (V[a + 1] + V[b + 1] + V[c + 1]) / 3, cz = (V[a + 2] + V[b + 2] + V[c + 2]) / 3;
       // Display triangles are double sided: look behind either face.
       for (const s of [1, -1]) {
@@ -65,7 +85,8 @@ function* classifyInkUnderlays(level, data, reuseHit=false) {
         if (-(normals[i] * D.x + normals[i + 1] * D.y + normals[i + 2] * D.z) > UNDERLAY_PARALLEL) { mask[t] = 1; count++; break; }
       }
     }
-    if (count) { o.inkUnderlayMask = mask; marked++; }
+    // Every split object costs a draw call; bolt heads and corners do not earn one.
+    if (count && (!trim || area >= TRIM_MIN_AREA)) { o.inkUnderlayMask = mask; marked++; }
   }
   return marked;
 }
@@ -169,6 +190,7 @@ export class NativeLevel extends Level {
   }check();return level;}finally{steps.return();}
  }
  *_initialize(data) {
+  restoreSolidPlates(data);
   const m=data.manifest;
   this.native=true;this.manifest=m;this.data=data;this.layout.nativeSource=true;
   // Actor death checks also require missing support. Dry tiles on Barnacle

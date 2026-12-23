@@ -6,7 +6,7 @@ const SOURCE_CONTACT_EPSILON=1e-4;
 // Source floor seams and bevels below this rise are not curbs (m).
 const SOURCE_SEAM_STEP=.05;
 // Thin non-paintable floor trims / tactile paving (<= 6.5 cm) inherit paintable floor below.
-const THIN_TRIM_PAINT_DEPTH=.065;
+export const THIN_TRIM_PAINT_DEPTH=.065;
 const FOOT_RING=Array.from({length:8},(_,i)=>[Math.cos(i/8*Math.PI*2),Math.sin(i/8*Math.PI*2)]);
 const DOWN=new THREE.Vector3(0,-1,0);
 const FOOT_SUPPORT_KEYS=Object.freeze(['block','face','u','v','center','grate']);
