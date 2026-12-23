@@ -17,6 +17,9 @@ function findMissingClimbSample(samples, paint, team, actorY) {
 import * as THREE from 'three';
 import { PLAYER } from '../../../src/config.js';
 import { Physics } from '../../../src/game/physics.js';
+// A clean swim up a painted wall takes about a second. A bot that keeps swimming
+// this long (s) without gaining height is slipping off a lip it cannot pass.
+const SWIM_STALL=3,FAILED_CLIMB_COST=30;
 const terrainRadius=squid=>{const raw=squid?PLAYER.s3SwimTerrainRadiusRaw:PLAYER.s3HumanoidTerrainRadiusRaw;return Number.isFinite(raw)&&Number.isFinite(PLAYER.s3TerrainDistanceScale)?raw*PLAYER.s3TerrainDistanceScale:PLAYER.radius;};
 const _v0=new THREE.Vector3(),_v1=new THREE.Vector3(),_v2=new THREE.Vector3();
 
@@ -120,7 +123,7 @@ export function updateNativeClimb(brain,G,dt){
  if(Math.hypot(a.pos.x-upper.x,a.pos.z-upper.z)<.65&&Math.abs(a.pos.y-upper.y)<.16&&a.grounded){brain.pi=index+1;brain._nativeClimb=null;brain.noProg=0;return false;}
  if(Math.hypot(a.pos.x-lower.x,a.pos.z-lower.z)>Math.hypot(c.paintStance[0]-lower.x,c.paintStance[2]-lower.z)+2.5&&!a.climbing)return false;
  brain.pi=index;
- const state=brain._nativeClimb?.edge===edge&&brain._nativeClimb.path===brain.path?brain._nativeClimb:(brain._nativeClimb={edge,path:brain.path,seconds:0,lastY:a.pos.y,stalled:0});state.seconds+=dt;
+ const state=brain._nativeClimb?.edge===edge&&brain._nativeClimb.path===brain.path?brain._nativeClimb:(brain._nativeClimb={edge,path:brain.path,seconds:0,lastY:a.pos.y,stalled:0,swimStalled:0});state.seconds+=dt;
  if(!state.contactScreened){
   state.contactScreened=true;
   // Keep the human nav graph unchanged. An exact grid line may meet the edge
@@ -134,9 +137,12 @@ export function updateNativeClimb(brain,G,dt){
   }
  }
  if(state.line){c=state.line;normal.fromArray(c.normal);spine.fromArray(c.spine);}
- if(a.pos.y>state.lastY+.12){state.lastY=a.pos.y;state.stalled=0;}else state.stalled+=dt;
+ if(a.pos.y>state.lastY+.12){state.lastY=a.pos.y;state.stalled=0;state.swimStalled=0;}else{state.stalled+=dt;if(state.phase==='swim')state.swimStalled+=dt;}
  const it=a.intent;it.fire=it.squid=it.jump=it.sub=it.special=false;it.move.set(0,0,0);brain.noProg=0;
- if(state.stalled>12||state.seconds>30){brain.path=null;brain.repath=0;brain.goalTimer=0;brain._nativeClimb=null;it.move.copy(normal);return true;}
+ if(state.stalled>12||state.seconds>30||state.swimStalled>SWIM_STALL){
+  // The same route would lead straight back here: make this wall a last resort.
+  if((edge.climbFailures=(edge.climbFailures||0)+1)<=3)edge.cost+=FAILED_CLIMB_COST;
+  brain.path=null;brain.repath=0;brain.goalTimer=0;brain._nativeClimb=null;it.move.copy(normal);return true;}
  let missing=findMissingClimbSample(c.samples,G.paint,a.team,a.pos.y);
  // Sample the exact live attachment and cap probes too. Weapon blot edges can
  // own every coarse route sample while leaving a gap at the Actor's ink line.
