@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { fixture } from '../../splatoon3/tests/source-fixture.mjs';
 
 const f = await fixture({ productionComposition: true, extraExports: `
-  export { NativeLevel, NativePhysics } from './patches/native-stages/runtime/engine.mjs';
-  export { queryDynamicGroundFootprint } from './patches/native-stages/runtime/native-level.mjs';
+  export { NativeLevel, NativePhysics, queryDynamicGroundFootprint } from './patches/native-stages/runtime/engine.mjs';
   export { RankedWorld } from './patches/splatoon3/runtime/ranked/world.mjs';
 ` });
 const V = (x=0,y=0,z=0) => new f.THREE.Vector3(x,y,z);

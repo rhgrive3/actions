@@ -98,7 +98,7 @@ test('a distant moving floor no longer disables the static fast path, and unanno
  assert.equal(fast.world.queryCount,11,'no cached result, even if no revision was published');
 });
 
-test('moving center-column reuse preserves ties, grates and edge inclusivity',()=>{
+test('near-moving fallback preserves ties, grates and edge inclusivity',()=>{
  const old=f.make(),fast=enableFootprint(f.make());
  observeColumn(old);
  for(const s of [old,fast]){

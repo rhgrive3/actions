@@ -585,23 +585,20 @@ const CANONICAL_SOURCE_RELEASE=TriangleWorld.prototype._releaseStack;
 const CANONICAL_SOURCE_OVERLAP=TriangleWorld.prototype.triangleOverlapsBounds;
 
 // One live broad-phase scan proves whether any moving box can meet any of
-// the nine vertical rays. Collect the exact center column during that scan,
-// so overlapping feet don't pay for a tenth broad-phase query.
-export function queryDynamicGroundFootprint(level,world,x,z,foot,center){
+// the nine vertical rays. On the first possible contact keep the original
+// nine-ray path without preparing a separate candidate list.
+export function queryDynamicGroundFootprint(level,world,x,z,foot){
  if(level.queryDynamicBlocks!==NATIVE_DYNAMIC_QUERY||level.blockForTriangle!==NATIVE_TRIANGLE_BLOCK
    ||world.ray!==CANONICAL_SOURCE_RAY||world.rayDownBatch!==CANONICAL_SOURCE_BATCH
    ||world.hasWalkableInBox!==CANONICAL_SOURCE_WALKABLE||world._acquireStack!==CANONICAL_SOURCE_STACK
    ||world._releaseStack!==CANONICAL_SOURCE_RELEASE||world.triangleOverlapsBounds!==CANONICAL_SOURCE_OVERLAP)return null;
  const x0=x-foot,z0=z-foot,x1=x+foot,z1=z+foot,blocks=level.blocks;
  if(!Number.isFinite(x0+x1+z0+z1))return null;
- center.length=0;let overlap=false;
  for(let i=level.staticBlockCount;i<blocks.length;i++){
   const b=blocks[i],lo=b.aabbMin,hi=b.aabbMax;
-  if(!(lo.x<=x1&&hi.x>=x0&&lo.z<=z1&&hi.z>=z0))continue;
-  overlap=true;
-  if(lo.x<=x&&hi.x>=x&&lo.z<=z&&hi.z>=z)center.push(i);
+  if(lo.x<=x1&&hi.x>=x0&&lo.z<=z1&&hi.z>=z0)return true;
  }
- return overlap;
+ return false;
 }
 
 export function initNativeGrid(paint){

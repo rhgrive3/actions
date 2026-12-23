@@ -26,7 +26,7 @@ export function makeSparseMinimap({ mode = 'before', native = false, layer = fal
     game: { theme: 'day' }, projectiles: null };
   const context = vm.createContext({
     G, rememberLegacyProjection, reuseLegacyProjectionFlip, IW_MAP3_MINIMAP, Uint8Array, ArrayBuffer, Int8Array, Int16Array, Int32Array, Uint16Array, Float32Array, Uint8ClampedArray,
-    location: { search: mode === 'after' ? '?foo=1&minimapSparse=1&bar=2' : '' },
+    location: { search: mode === 'off' ? '?foo=1&minimapSparse=0&bar=2' : '' },
     document: { createElement: () => ({ getContext: mkCtx }) },
     setTimeout: () => 0,
   });
@@ -106,7 +106,8 @@ function frames(a, b, mutate, n = 3) {
 test('production update matches owner, tint, emboss, flashes and uploads across interleaved sparse bands', () => {
   const a = makeSparseMinimap(), b = makeSparseMinimap({ mode: 'after' });
   compare(a, b);
-  for (let i = 0; i < 20; i++) {
+  // Include a steady period after the last reset and longer re-admission.
+  for (let i = 0; i < 26; i++) {
     if (i === 8) frames(a, b, h => sparseWrites(h, i, 'local'), 1);
     if (i === 10) for (const h of [a, b]) { h.G.teamHex = ['#010203', '#c0c1c2']; h.G.teamColors = [{ r: 0.1, g: 0.2, b: 0.7 }, { r: 0.9, g: 0.5, b: 0.2 }]; }
     if (i === 14) for (const h of [a, b]) h.map.setViewerTeam(1);
@@ -121,7 +122,7 @@ test('production update matches owner, tint, emboss, flashes and uploads across 
 
 test('dense tracked and unexpected writes retain the original raster; non-ternary values still match', () => {
   const a = makeSparseMinimap(), b = makeSparseMinimap({ mode: 'after' });
-  for (let i = 0; i < 3; i++) frames(a, b, h => sparseWrites(h, i));
+  for (let i = 0; i < 6; i++) frames(a, b, h => sparseWrites(h, i));
   const prior = b.sparseCalls();
   frames(a, b, h => sparseWrites(h, 4, 'dense'));
   assert.equal(b.sparseCalls(), prior, 'known dense skip');
@@ -129,8 +130,9 @@ test('dense tracked and unexpected writes retain the original raster; non-ternar
     h.paint.grid.fill(2); h.paint.version++; h.paint.inkDirty.full = true;
   }, 1);
   assert.equal(b.map._inkSparseRaster, null);
-  for (let i = 0; i < 3; i++) frames(a, b, h => sparseWrites(h, i));
+  for (let i = 0; i < 6; i++) frames(a, b, h => sparseWrites(h, i));
   const beforeUnknown = b.sparseCalls();
+  assert.ok(beforeUnknown > prior, 'dense detection is tested on a warmed cache');
   frames(a, b, h => {
     for (let k = 0; k < h.paint.grid.length; k++) h.paint.grid[k] = (h.paint.grid[k] + 1) % 3;
     sparseWrites(h, 6);
@@ -142,7 +144,7 @@ test('dense tracked and unexpected writes retain the original raster; non-ternar
   });
 });
 
-test('default, native, layers and unknown projection stay on the original path', () => {
+test('opt-out, native, layers and unknown projection stay on the original path', () => {
   for (const opts of [{ mode: 'off' }, { mode: 'after', native: true }, { mode: 'after', layer: true }]) {
     const a = makeSparseMinimap({ ...opts, mode: 'before' }), b = makeSparseMinimap(opts);
     for (let i = 0; i < 4; i++) frames(a, b, h => sparseWrites(h, i));
@@ -150,12 +152,50 @@ test('default, native, layers and unknown projection stay on the original path',
     assert.equal(b.sparseCalls(), 0);
   }
   const a = makeSparseMinimap(), b = makeSparseMinimap({ mode: 'after' });
-  for (let i = 0; i < 3; i++) frames(a, b, h => sparseWrites(h, i));
+  for (let i = 0; i < 6; i++) frames(a, b, h => sparseWrites(h, i));
   const calls = b.sparseCalls();
+  assert.ok(calls > 0, 'unsupported transition starts from active reuse');
   for (const h of [a, b]) {
     h.map.level.layout.minimapProjection = { update(map) { map.pixCell[38] = 111; }, drawLabel() {} };
   }
   frames(a, b, h => sparseWrites(h, 8));
   assert.equal(b.sparseCalls(), calls);
   assert.equal(b.map._inkSparseRaster, null);
+});
+
+test('an isolated wide refresh, heavy tracked churn and hidden reset do not seed the default cache', () => {
+  const a = makeSparseMinimap(), b = makeSparseMinimap({ mode: 'after' });
+  frames(a, b, h => sparseWrites(h, 1));
+  assert.equal(b.map._inkSparseRaster, null, 'one wide refresh never allocates');
+  for (const h of [a, b]) h.map.update(0.8);
+  compare(a, b);
+  frames(a, b, h => sparseWrites(h, 2));
+  assert.equal(b.map._inkSparseRaster, null, 'old wide sample expires');
+  frames(a, b, h => sparseWrites(h, 3));
+  frames(a, b, h => sparseWrites(h, 4));
+  assert.equal(b.map._inkSparseRaster, null, 'three wide sweeps never seed');
+  frames(a, b, h => sparseWrites(h, 5));
+  assert.ok(b.map._inkSparseRaster, 'the repeating workload can pay to seed');
+  frames(a, b, h => sparseWrites(h, 6));
+  const fast = b.sparseCalls();
+  assert.ok(fast > 0);
+  for (let i = 7; i < 11; i++) {
+    frames(a, b, h => sparseWrites(h, i, 'dense'));
+    assert.equal(b.map._inkSparseRaster, null, 'known dense sweeps release the cache');
+  }
+  assert.equal(b.sparseCalls(), fast);
+  frames(a, b, h => sparseWrites(h, 9));
+  for (const h of [a, b]) h.map.tickHidden(0.8);
+  frames(a, b, h => sparseWrites(h, 10));
+  assert.equal(b.map._inkSparseRaster, null);
+});
+
+test('repeated three-wide, local, dense cycles never pay to seed', () => {
+  const a = makeSparseMinimap(), b = makeSparseMinimap({ mode: 'after' });
+  for (let i = 0; i < 20; i++) {
+    const kind = i % 5 === 3 ? 'local' : i % 5 === 4 ? 'dense' : 'wide';
+    frames(a, b, h => sparseWrites(h, i, kind));
+    assert.equal(b.map._inkSparseRaster, null);
+  }
+  assert.equal(b.sparseCalls(), 0);
 });

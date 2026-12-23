@@ -71,7 +71,7 @@ export class NativePhysics extends Physics {
   const state=this._groundBatch||(this._groundBatch={origins:Array.from({length:9},()=>new THREE.Vector3()),ringOrigins:null,ringHits:null,hits:Array.from({length:9},()=>new Hit()),options:{ignoreGrates:false}});
   const {origins,hits,options}=state;options.ignoreGrates=skipGrates;
   const {level,world}=this,oy=y+up;
-  let moving=level.blocks.length>level.staticBlockCount,centerColumn=null;
+  let moving=level.blocks.length>level.staticBlockCount;
   // The live bounds are valid only for this synchronous call. Keep custom
   // dispatch (including profilers/hooks) on the original per-ray path.
   if(moving&&this._dynamicGroundFootprint&&level===this._dynamicOwner&&this.dynamic.level.queryBlocks===this._dynamicQuery
@@ -79,12 +79,8 @@ export class NativePhysics extends Physics {
    &&this.raycast===CANONICAL_NATIVE_RAYCAST&&this.dynamic.raycast===CANONICAL_DYNAMIC_RAYCAST
    &&this._fillGround===CANONICAL_FILL_GROUND
    &&foot>=0&&stepMin>=0&&Number.isFinite(foot)&&Number.isFinite(stepMin)&&Number.isFinite(x)&&Number.isFinite(z)
-   &&Number.isFinite(x+oy+z+foot+stepMin)){
-   const candidates=state.centerColumn||(state.centerColumn=[]);
-   const overlap=this._dynamicGroundFootprint(level,world,x,z,foot,candidates);
-   if(overlap===false)moving=false;
-   else if(overlap===true)centerColumn=candidates;
-  }
+   &&Number.isFinite(x+oy+z+foot+stepMin)
+   &&this._dynamicGroundFootprint(level,world,x,z,foot)===false)moving=false;
   if(!moving&&this.world.hasWalkableInBox&&Number.isFinite(x+oy+z+foot+stepMin)){
    out.hit=false;out.center=false;let have=false,by=-Infinity,hitGlass=false,hitTri=-1;
    origins[0].set(x,oy,z);
@@ -129,9 +125,7 @@ export class NativePhysics extends Physics {
    }
    if(moving){
     const limit=h.hit&&h.dist>0&&Number.isFinite(h.dist)?Math.min(far,h.dist):far;
-    const d=i===0&&centerColumn
-     ?this.dynamic.raycast(origins[i],DOWN,limit,this.dynamicHit,skipGrates,centerColumn)
-     :this.dynamic.raycast(origins[i],DOWN,limit,this.dynamicHit,skipGrates);
+    const d=this.dynamic.raycast(origins[i],DOWN,limit,this.dynamicHit,skipGrates);
     if(d.hit&&(!h.hit||d.dist<h.dist)){
      h.hit=true;h.dist=d.dist;h.point.copy(d.point);h.normal.copy(d.normal);h.block=d.block;h.face=d.face;h.u=d.u;h.v=d.v;h.triangle=-1;h.flags=0;
     }

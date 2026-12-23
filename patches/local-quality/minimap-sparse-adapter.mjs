@@ -1,7 +1,7 @@
-// Opt-in (?minimapSparse=1) until the flat-map performance trade-off is
-// measured on handheld hardware. Keep the original raster for the ordinary,
-// native and unknown projection paths. Synthesize the sparse loop from that exact raster
-// so its shading, interpolation, flash lifetime and uploads have one owner.
+// Reuse only the wide bands of supported legacy maps after repeated sparse
+// dirties. Keep the original raster for cold, dense, native and unknown
+// projection paths. ?minimapSparse=0 disables the optimization. Compose from
+// the exact raster so shading, interpolation, flash and uploads have one owner.
 export function adaptSparseMinimap(rel, code, replaceOnce) {
   if (rel !== 'src/game/minimap.js' || code.includes('function iwMinimapStencil(')) return code;
 
@@ -28,8 +28,8 @@ function iwMinimapDirty(keys, i, W, N) {
 }
 `;
   const hooks = `  _allowSparseInkBands(changed) {
-    this._inkSparseOptIn ??= /(?:^\\?|&)minimapSparse=1(?:&|$)/.test(globalThis.location?.search || '');
-    return this._inkSparseOptIn && iwMinimapSparseSupported(this) &&
+    this._inkSparseEnabled ??= !/(?:^\\?|&)minimapSparse=0(?:&|$)/.test(globalThis.location?.search || '');
+    return this._inkSparseEnabled && iwMinimapSparseSupported(this) &&
       changed > 0 && changed <= (this.w * this.h) / 64;
   }
 
@@ -51,6 +51,18 @@ function iwMinimapDirty(keys, i, W, N) {
         c.layer !== this.map3Layer || c.flip !== this.flip || c.w !== W || c.h !== H ||
         c.a0 !== rgb[0][0] || c.a1 !== rgb[0][1] || c.a2 !== rgb[0][2] ||
         c.b0 !== rgb[1][0] || c.b1 !== rgb[1][1] || c.b2 !== rgb[1][2]) {
+      // A mixed sequence of three sparse sweeps followed by local/dense ink
+      // does not amortize seeding. Admit on the fourth consecutive wide
+      // sweep and never create a cache midway through one.
+      if (band !== 0) return null;
+      const previous = this._inkSparseWideAt;
+      this._inkSparseWideAt = this.time;
+      if (previous === undefined || this.time - previous > 0.75 || c) {
+        this._inkSparseWideStreak = 1;
+        this._inkSparseRaster = null;
+        return null;
+      }
+      if (++this._inkSparseWideStreak < 4) return null;
       this._inkSparseRaster = c = {
         keys: new Uint8Array(N).fill(255), cooldown: new Uint8Array(3), bands: 0, grid, cell, fx, fy, sx, sy, owner,
         ink: this.inkImg, alpha: this._alpha, tm: this._tm, tt: this._tt, layer: this.map3Layer, flip: this.flip, w: W, h: H,
@@ -81,10 +93,26 @@ function iwMinimapDirty(keys, i, W, N) {
 
   _invalidateSparseInk(y0, y1, x0, x1) {
     const c = this._inkSparseRaster;
-    if (!c) return;
-    if (!iwMinimapSparseSupported(this) || this.paint.inkDirty?.full || this.version === -1 || y1 - y0 === this.h ||
+    const full = y1 - y0 === this.h;
+    const denseSweep = !this._inkSparseBands && x0 === 0 && x1 === this.w && y0 === 0 &&
+      y1 === Math.floor(this.h / 3);
+    if (full || denseSweep) {
+      this._inkSparseWideAt = undefined;
+      this._inkSparseRaster = null;
+      return;
+    }
+    if (!c) {
+      const band = this._band || 0;
+      if (!this._inkSparseBands || x0 !== 0 || x1 !== this.w ||
+          y0 !== Math.floor(this.h * band / 3) || y1 !== Math.floor(this.h * (band + 1) / 3)) {
+        this._inkSparseWideAt = undefined; // a small rect broke the consecutive-wide streak
+      }
+      return;
+    }
+    if (!iwMinimapSparseSupported(this) || this.paint.inkDirty?.full || this.version === -1 ||
         c.w !== this.w || c.h !== this.h || c.grid !== this.paint.grid || c.layer !== this.map3Layer ||
         c.flip !== this.flip) {
+      this._inkSparseWideAt = undefined;
       this._inkSparseRaster = null;
       return;
     }
@@ -135,18 +163,18 @@ function iwMinimapDirty(keys, i, W, N) {
   let original = replaceOnce(raster, signature, signature + `
     const sparse = this._inkSparseBands ? this._chooseSparseInk(y0, y1, x0, x1) : null;
     if (sparse && (sparse.bands & (1 << (this._band || 0)))) return this._drawSparseInk(y0, y1, x0, x1, sparse.keys);
-    this._inkSparseRaster && this._invalidateSparseInk(y0, y1, x0, x1);`, 'sparse minimap dispatch');
+    (this._inkSparseRaster || this._inkSparseWideAt !== undefined) && this._invalidateSparseInk(y0, y1, x0, x1);`, 'sparse minimap dispatch');
   original = replaceOnce(original, '    this.ictx.putImageData(this.inkImg,',
     '    if (sparse) this._seedSparseInk(sparse, y0, y1);\n    this.ictx.putImageData(this.inkImg,', 'sparse minimap exact cold seed');
   code = code.slice(0, at) + original + '\n' + hooks + sparse + code.slice(stop);
   code = replaceOnce(code, 'export class Minimap {', controls + '\nexport class Minimap {', 'sparse minimap controls');
-  code = replaceOnce(code, '  _build() {\n', '  _build() {\n    this._inkSparseRaster = null; this._inkSparseBands = false;\n', 'sparse minimap projection rebuild');
+  code = replaceOnce(code, '  _build() {\n', '  _build() {\n    this._inkSparseRaster = null; this._inkSparseBands = false; this._inkSparseWideAt = undefined;\n', 'sparse minimap projection rebuild');
   // Keep the separately reviewed #895 runtime byte-for-byte. Only the final
   // legacy presentation sees this workload hint; the published bounds,
   // generation, and update cadence are untouched.
   code = replaceOnce(code, '        this._drawDirtyInk(_rec);',
     '        this._inkSparseBands = this._allowSparseInkBands(_rec.gen - (this._inkGen ?? _rec.gen));\n        this._drawDirtyInk(_rec);',
     'sparse minimap dirty workload hint');
-  code = replaceOnce(code, '  tickHidden(dt) {\n', '  tickHidden(dt) {\n    if (this._inkSparseRaster) this._inkSparseRaster = null;\n', 'sparse minimap hidden lifetime');
+  code = replaceOnce(code, '  tickHidden(dt) {\n', '  tickHidden(dt) {\n    if (this._inkSparseRaster) this._inkSparseRaster = null;\n    this._inkSparseWideAt = undefined;\n', 'sparse minimap hidden lifetime');
   return replaceOnce(code, '    this._retired = true;', '    this._retired = true; this._inkSparseRaster = null;', 'sparse minimap retirement');
 }

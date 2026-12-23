@@ -78,8 +78,8 @@ test('world disposal attempts every sibling even when display cleanup fails',asy
  w.dispose();assert.equal(f.metrics.displayDisposes,1);
 });
 
-test('moving-floor ground A/B is opt-in without suppressing existing display optimization',async()=>{
- for(const [search,expected] of [['',false],['?nativeGroundFootprint=0',false],['?nativeGroundFootprint=yes',false],['?nativeGroundFootprint=1',true]]){
+test('distant moving-floor fast path defaults on with an explicit opt-out independent of display optimization',async()=>{
+ for(const [search,expected] of [['',true],['?nativeGroundFootprint=0',false],['?nativeGroundFootprint=yes',false],['?nativeGroundFootprint=1',true]]){
   const f=await fixture({admission:true,search});
   assert.equal(f.metrics.physicsOptions.dynamicGroundFootprint,expected?queryDynamicGroundFootprint:null,search);
   assert.equal(f.game.nativeWorld.displayOptimization,true,search);
