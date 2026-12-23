@@ -23,5 +23,15 @@ export function adaptFiringCosmetics(rel,code){
     n = this.shooterMuzzleDroplets.append(G.time, B, shp, inkLook, fourPetals, n, MAX_BLOBS, _m, _q, _s, _v, _dir, ZAX, G.camera?.position);
     B.count = n;`,'shared mesh upload after existing effects');
  code=once(code,'disposeVisuals() { this.projectileVisuals.dispose(); }','disposeVisuals() { this.shooterMuzzleDroplets.clear(); this.projectileVisuals.dispose(); }','visual disposal');
+ // Shooters: glow and puff only, no loose muzzle drops (fx.js 'shooter-rod').
+ // The remote replay's audio call was already replaced, so anchor on its case.
+ const muzzle="G.fx?.muzzle(m, dir, a.color, 'shooter');",rod="G.fx?.muzzle(m, dir, a.color, 'shooter-rod');";
+ const inside=(from,to,label)=>{
+  const start=code.indexOf(from),end=code.indexOf(to,start);
+  if(start<0||end<0||code.indexOf(from,start+1)>=0)throw Error('firing cosmetics anchor: '+label);
+  code=code.slice(0,start)+once(code.slice(start,end),muzzle,rod,label)+code.slice(end);
+ };
+ inside('  fireShooter(a, w, ','  _configureInkRound(','Shooter muzzle kind');
+ inside("      case 'shooter': if (near) {","} break;",'remote Shooter muzzle kind');
  return code;
 }

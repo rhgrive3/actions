@@ -80,9 +80,21 @@ test('live 11.3.0 catalogue Splatling and Dualies inherit the same pure muzzle b
  }
 });
 
-test('real composed Shooter appends one bounded burst per birth without RNG/gameplay/paint writes',async()=>{
- const f=await setup(),a=f.make('shooter'),sys=f.G.projectiles;a.isLocal=true;
- f.G.fx={muzzle(){},_spawnDrop(){}};sys.fireShooter(a,a.weapon,0);const p=sys.list[0];
+test('Shooters leave no loose muzzle ink: no beads and no fx.muzzle drops, glow and puff kept',async()=>{
+ const f=await setup(),sys=f.G.projectiles,kinds=[];f.G.fx={muzzle(_m,_d,_c,kind){kinds.push(kind);},_spawnDrop(){assert.fail('no specks');}};
+ for(const id of ['shooter','s3-shooter-first']){
+  sys.clear();f.G.actors.length=0;kinds.length=0;
+  const a=f.make(id);a.isLocal=true;a.form='kid';a.ink=100;a.intent.fire=true;f.tick(a,3);a.intent.fire=false;f.tick(a,2);
+  const p=sys.list.find(x=>x.owner===a);assert.ok(p,id);p.age=1/60;f.G.time+=1/60;sys._draw();
+  assert.ok(kinds.length>0&&kinds.every(k=>k==='shooter-rod'),id+' '+kinds);
+  assert.equal(sys.shooterMuzzleDroplets.emitted,0);
+ }
+ sys.ghostFire(Object.assign(f.make('shooter'),{_nearCamera:()=>true}),{weapon:'shooter'});
+ assert.equal(kinds.at(-1),'shooter-rod','remote shooter');
+});
+test('real composed Splatling appends one bounded burst per birth without RNG/gameplay/paint writes',async()=>{
+ const f=await setup(),a=f.make('splatling'),sys=f.G.projectiles;a.isLocal=true;
+ f.G.fx={muzzle(){},_spawnDrop(){}};sys.fireSplatling(a,a.weapon,0);const p=sys.list[0];
  const before=gameplay(p),pool=sys.shooterMuzzleDroplets.pool,blob=sys.blobs,geo=blob.geometry,mat=blob.material;
  let rng=0,paints=0;f.setRandom(()=>{rng++;return .37;});f.G.paint.splat=()=>paints++;
  p.age=1/60;f.G.time=1/60;const row=gameplay(p);sys._draw();assert.equal(sys.shooterMuzzleDroplets.drawn,C.drops);assert.equal(sys.shooterMuzzleDroplets.count,1);
@@ -91,17 +103,17 @@ test('real composed Shooter appends one bounded burst per birth without RNG/game
  assert.notEqual(before,row,'only the test explicitly advanced age');
 });
 test('cessation expires, switching retires, clear/reuse resets a pooled birth',async()=>{
- const f=await setup(),sys=f.G.projectiles,a=f.make('shooter');f.G.fx={muzzle(){},_spawnDrop(){}};a.isLocal=true;
- sys.fireShooter(a,a.weapon,0);const p=sys.list[0];p.age=1/60;f.G.time=1/60;sys._draw();assert(sys.shooterMuzzleDroplets.drawn>0);
+ const f=await setup(),sys=f.G.projectiles,a=f.make('splatling');f.G.fx={muzzle(){},_spawnDrop(){}};a.isLocal=true;
+ sys.fireSplatling(a,a.weapon,0);const p=sys.list[0];p.age=1/60;f.G.time=1/60;sys._draw();assert(sys.shooterMuzzleDroplets.drawn>0);
  const origin=sys.shooterMuzzleDroplets.pool[0].pos.clone();a.pos.x+=2;a.aimDir.set(1,0,0);sys._draw();assert(origin.equals(sys.shooterMuzzleDroplets.pool[0].pos));
- a.setWeapon('splatling');sys._draw();assert.equal(sys.shooterMuzzleDroplets.drawn,0);
+ a.setWeapon('dualies');sys._draw();assert.equal(sys.shooterMuzzleDroplets.drawn,0);
  sys.clear();assert(sys.shooterMuzzleDroplets.pool.every(b=>b.owner===null));
- a.setWeapon('shooter');sys.fireShooter(a,a.weapon,0);const reused=sys.list[0];assert.equal(reused._iwShooterMuzzleSeen,false);reused.age=1/60;f.G.time+=1/60;sys._draw();assert.equal(sys.shooterMuzzleDroplets.drawn,C.drops);
+ a.setWeapon('splatling');sys.fireSplatling(a,a.weapon,0);const reused=sys.list[0];assert.equal(reused._iwShooterMuzzleSeen,false);reused.age=1/60;f.G.time+=1/60;sys._draw();assert.equal(sys.shooterMuzzleDroplets.drawn,C.drops);
  f.G.time+=C.life+1/60;sys._draw();assert.equal(sys.shooterMuzzleDroplets.count,0);assert.equal(sys.shooterMuzzleDroplets.drawn,0);
 });
 test('stress stays within fixed 32 bursts/96 drops and writes no new GPU resources',async()=>{
- const f=await setup(),sys=f.G.projectiles,a=f.make('shooter');a.isLocal=true;f.G.fx={muzzle(){},_spawnDrop(){}};
- for(let i=0;i<100;i++){sys.fireShooter(a,a.weapon,0);sys.list.at(-1).age=1/60;}
+ const f=await setup(),sys=f.G.projectiles,a=f.make('splatling');a.isLocal=true;f.G.fx={muzzle(){},_spawnDrop(){}};
+ for(let i=0;i<100;i++){sys.fireSplatling(a,a.weapon,0);sys.list.at(-1).age=1/60;}
  f.G.time=1/60;sys._draw();assert.equal(sys.shooterMuzzleDroplets.count,C.bursts);assert.equal(sys.shooterMuzzleDroplets.drawn,C.bursts*C.drops);assert.equal(sys.shooterMuzzleDroplets.pool.length,C.bursts);
  sys.disposeVisuals();assert(sys.shooterMuzzleDroplets.pool.every(b=>b.owner===null));
 });

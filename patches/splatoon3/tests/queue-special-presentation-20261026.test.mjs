@@ -99,6 +99,7 @@ test('restored ink-sheet basis sharing and drill slots retain all Float32 matric
   const Old=new Function('MUZZLE_SPLASH','INK_RING',oldSource+';return createInkSheets;')(MUZZLE_SPLASH,INK_RING);
   const old=Old(T,new T.Scene(),{}),next=createInkSheets(T,new T.Scene(),{}),direction=new T.Vector3(),slots=[];
   const types=['shot','pellet','arrow','slash-v','slash-h'];
+  let lipFlags=0;
   for(let frame=0;frame<180;frame++){
     const time=frame/60;
     if(frame%3===0)for(let j=0;j<types.length;j++)for(const sheet of [old,next]){
@@ -113,9 +114,14 @@ test('restored ink-sheet basis sharing and drill slots retain all Float32 matric
     }
     const cam=frame%11===0?new T.Vector3(1000,0,0):null;
     assert.deepEqual(next.draw(time,cam),old.draw(time,cam));
-    assert.deepEqual(meshSnapshot(next.mesh),meshSnapshot(old.mesh));assert.deepEqual(meshSnapshot(next.drillMesh),meshSnapshot(old.drillMesh));
+    // The shooter splash carries a rounded-lip flag (-0.75) where the baseline
+    // writes 0; undo exactly that value, everything else stays exact.
+    const sheet=meshSnapshot(next.mesh);
+    sheet.attrs.aSheetA=sheet.attrs.aSheetA.map((v,i)=>i%4===0&&v===-.75?(lipFlags++,0):v);
+    assert.deepEqual(sheet,meshSnapshot(old.mesh));assert.deepEqual(meshSnapshot(next.drillMesh),meshSnapshot(old.drillMesh));
     for(const slot of slots){assert.equal(slot.at,null);assert.equal(slot.color,null);}
   }
+  assert.ok(lipFlags>0,'shooter splash requests rounded lips');
   next.drill(new T.Vector3(),new T.Vector3(0,0,1),new T.Color(),.2,4,1);next.clear();assert.equal(next.drills.length,0);
   for(const slot of slots){assert.equal(slot.at,null);assert.equal(slot.color,null);}
   old.dispose();next.dispose();assert.equal(next.mesh.parent,null);assert.equal(next.drillMesh.parent,null);

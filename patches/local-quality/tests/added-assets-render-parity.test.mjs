@@ -7,7 +7,11 @@ const read=p=>fs.readFileSync(new URL(p,import.meta.url),'utf8');
 const before=read('./fixtures/added-assets/ink-sheets-before.mjs.txt'),after=read('../../splatoon3/runtime/s3-ink-sheets.mjs');
 const sheet=source=>new Function('MUZZLE_SPLASH','INK_RING','setTrackedInstanceColor','uploadTrackedInstanceColors',source.replace(/^import .*;$/gm,'').replace(/^export /gm,'')+';return {splashCone,createInkSheets,FIRE_INK};')(MUZZLE_SPLASH,INK_RING,setTrackedInstanceColor,uploadTrackedInstanceColors);
 const old=sheet(before),fresh=sheet(after);
-function snap(f){return [f.mesh,f.drillMesh].map(m=>({count:m.count,visible:m.visible,matrix:Buffer.from(m.instanceMatrix.array.buffer),color:Buffer.from(m.instanceColor.array.buffer),attrs:Object.fromEntries(Object.entries(m.geometry.attributes).map(([k,v])=>[k,{bytes:Buffer.from(v.array.buffer),ranges:v.updateRanges.map(r=>({...r}))}])),key:m.material.customProgramCacheKey()}));}
+// The shooter splash now carries a rounded-lip flag (-0.75) where the baseline
+// writes 0; both select the splash. Undo exactly that one value, nothing else.
+const LIP_FLAG=-0.75;let lipFlags=0;
+function withoutLipFlag(array,name){if(name!=='aSheetA')return array;const copy=array.slice();for(let i=0;i<copy.length;i+=4)if(copy[i]===LIP_FLAG){copy[i]=0;lipFlags++;}return copy;}
+function snap(f){return [f.mesh,f.drillMesh].map(m=>({count:m.count,visible:m.visible,matrix:Buffer.from(m.instanceMatrix.array.buffer),color:Buffer.from(m.instanceColor.array.buffer),attrs:Object.fromEntries(Object.entries(m.geometry.attributes).map(([k,v])=>[k,{bytes:Buffer.from(withoutLipFlag(v.array,k).buffer),ranges:v.updateRanges.map(r=>({...r}))}])),key:m.material.customProgramCacheKey()}));}
 // Only the deliberately versioned shader-program key differs for these legacy
 // non-wet scenarios. Keep the immutable baseline and every other byte/field.
 function requireLegacySheetDrawParity(current,baseline){
@@ -25,7 +29,7 @@ test('actual ink sheet draw keeps every matrix, shader input, upload range and b
   for(const f of pair){f.clear();for(let i=0;i<24;i++){const kind=kinds[(i+scenario)%kinds.length],burst=f.add(kind,new THREE.Vector3(i%3,1,-i%7),dirs[i%dirs.length],new THREE.Color(.1,.7,.3),i*.371+scenario,0);if(burst?.kind==='arrow'&&i%2)burst.horizontalSweep=true;}f.drill(new THREE.Vector3(1,2,3),dirs[3],new THREE.Color(.1,.2,.3),.2,0,1);}
   for(let frame=0;frame<18;frame++){const time=frame/hz;const a=pair[0].draw(time,new THREE.Vector3()),b=pair[1].draw(time,new THREE.Vector3());assert.deepEqual(b,a);requireLegacySheetDrawParity(snap(pair[1]),snap(pair[0]));frames++;}
  }
- for(const f of pair)f.dispose();assert.equal(frames,1296);
+ for(const f of pair)f.dispose();assert.equal(frames,1296);assert.ok(lipFlags>0,'shooter splash requests rounded lips');
 });
 test('splash public values and fresh result ownership remain exact; hot caller may own its result',()=>{
  const scratch={};for(let i=0;i<20000;i++){const cfg={minLength:Math.sin(i)*2,length:Math.cos(i)*5,radius:(i%19)*.13},age=(i%103)/100,layer=i%4;const a=old.splashCone(cfg,age,layer),b=fresh.splashCone(cfg,age,layer,scratch);assert.equal(b,scratch);assert(Object.is(a.length,b.length));assert(Object.is(a.radius,b.radius));}assert.notEqual(fresh.splashCone(old.FIRE_INK.shot,.2,0),fresh.splashCone(old.FIRE_INK.shot,.2,0));

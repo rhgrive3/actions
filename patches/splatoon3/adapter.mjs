@@ -397,6 +397,10 @@ export function adaptSource(rel, code) {
       "  muzzle(pos, dir, color, kind = 'shooter') {\n    const dropScale = kind === 'splatana-h' ? 0.2 : 1;\n", 'splatana horizontal muzzle drop scale');
     code = replaceOnce(code, 'col, 0.022 + rand() * 0.028, 0.28 + rand() * 0.12, 0.6, 1.4, 0);',
       'col, (0.022 + rand() * 0.028) * dropScale, 0.28 + rand() * 0.12, 0.6, 1.4, 0);', 'splatana horizontal muzzle drop size');
+    // A Shooter's round and splash loop already draw its ink; loose drops at
+    // every shot trail behind a strafing player, unlike S3 footage.
+    code = replaceOnce(code, '    const n = Math.max(2, Math.round(5 * this.q));\n    for (let i = 0; i < n; i++) {\n      coneDir(_v3, 0.28, _v1);',
+      "    const n = kind === 'shooter-rod' ? 0 : Math.max(2, Math.round(5 * this.q));\n    for (let i = 0; i < n; i++) {\n      coneDir(_v3, 0.28, _v1);", 'Shooter muzzle without loose drops');
   }
   if (rel === 'src/game/match.js') {
     // The lobby/roster protocol assigns team 0 to Alpha and team 1 to Bravo.
