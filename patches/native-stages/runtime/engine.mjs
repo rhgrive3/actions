@@ -1,4 +1,4 @@
-export { initNativeGrid,layoutNativePaint,NativeLevel,queryDynamicGroundFootprint } from './native-level.mjs';
+export { initNativeGrid,layoutNativePaint,NativeLevel } from './native-level.mjs';
 export { NativePhysics } from './native-physics.mjs';
 export { buildNativeWorld,releaseNativeWorld } from './native-world.mjs';
 export { buildNativeNav, buildNativeNavAsync } from './native-nav.mjs';
@@ -28,5 +28,3 @@ export {nativeJumpAttachTransition,updateNativeJumpAttach} from './native-jump-a
 export {nativeCombatWet,nativeCombatPathGoal} from './native-combat-support.mjs';
 export {nativeOrdinaryJumpInput,nativeOrdinaryJumpCommitted} from './native-jump-input.mjs';
 export {nativeWallApproachTransition,nativeApproachJumpTransition,updateNativeApproach,nativeApproachEdgeAllowed} from './native-approach.mjs';
-
-export { admitWorkerTurfPack, workerTurfPack, usedTurfPack } from './turf-precompute.mjs';

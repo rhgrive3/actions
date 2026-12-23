@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
-import { installPrivateTrackingRenderer } from '../../splatoon3/runtime/private-tracking-render.mjs';
 
 const read = relative => fs.readFileSync(fileURLToPath(new URL('../../../' + relative, import.meta.url)), 'utf8');
 const rawEnv = read('inkwave-public/src/world/environment.js');
@@ -405,67 +404,4 @@ test('composed map3-art waterfrontQuays eliminates coplanar top-face Z-fighting 
     }
     art.dispose();
   }
-});
-
-test('composed reflection certifies only stock rendering and its direct private-tracking wrapper', () => {
-  const rel = 'vendor/three/build/three.module.js';
-  const composed = adaptBuildSource(rel, read('inkwave-public/' + rel));
-  // Exercise the actual injected methods with a minimal WebGL constructor
-  // scope. The installer below is the real runtime, not a capability stub.
-  const start = composed.indexOf('\t\tconst {\n\t\t\trender: iwPlanarRender');
-  const method = composed.indexOf('\t\tthis._iwUpdatesPlanarReflectionWorld =', start);
-  const end = composed.indexOf('\n\t\t};', method);
-  assert.ok(start >= 0 && method > start && end > method);
-  const Renderer = new Function(`return function Renderer() {
-    const _this = this;
-    let _isContextLost = false, _nodesHandler = null;
-    this.render = function (source, camera) { return [this, source, camera]; };
-    for (const hook of ['getRenderTarget', 'setRenderTarget', 'clear', 'getClearColor', 'getClearAlpha', 'setClearColor']) {
-      this[hook] = function () {};
-    }
-    this.loseContext = () => { _isContextLost = true; };
-    this.installNodes = () => { _nodesHandler = {}; };
-    ${composed.slice(start, end + '\n\t\t};'.length)}
-  }`)();
-  const Scene = class {};
-  const scene = new Scene();
-  const camera = {}, reflectedCamera = {};
-  const r = new Renderer();
-  const G = { scene, camera, match: { local: { alive: true }, state: 'playing', actors: [{}] } };
-  let attach = installPrivateTrackingRenderer({ G, THREE: { Scene } }, () => {
-    assert.fail('tracking must never observe actors for a reflection');
-  });
-  assert.equal(r._iwUpdatesPlanarReflectionWorld(), true, 'unwrapped stock renderer');
-  G.renderer = r;
-  attach();
-  const wrapped = r.render;
-  assert.equal(r._iwUpdatesPlanarReflectionWorld(), true, 'late installation certifies the actual wrapper');
-  attach();
-  assert.equal(r.render, wrapped, 'repeat attachment does not stack wrappers');
-  assert.deepEqual(r.render(scene, reflectedCamera), [r, scene, reflectedCamera],
-    'reflection delegates to the original renderer, binding and result unchanged');
-  r.render = function (...args) { return wrapped.apply(this, args); };
-  assert.equal(r._iwUpdatesPlanarReflectionWorld(), false, 'unknown outer hook is not certified');
-  r.render = wrapped;
-  const clear = r.clear;
-  r.clear = function (...args) { return clear.apply(this, args); };
-  assert.equal(r._iwUpdatesPlanarReflectionWorld(), false, 'unknown target/clear hook still opts out');
-  r.clear = clear;
-  assert.equal(r._iwUpdatesPlanarReflectionWorld(), true);
-  r.loseContext();
-  assert.equal(r._iwUpdatesPlanarReflectionWorld(), false, 'lost context has no guaranteed update');
-
-  const withNodes = new Renderer();
-  G.renderer = withNodes;
-  attach();
-  withNodes.installNodes();
-  assert.equal(withNodes._iwUpdatesPlanarReflectionWorld(), false, 'node handler can observe pre-render state');
-
-  const innerHook = new Renderer();
-  const stock = innerHook.render;
-  innerHook.render = function (...args) { return stock.apply(this, args); };
-  G.renderer = innerHook;
-  attach();
-  assert.equal(innerHook._iwUpdatesPlanarReflectionWorld(), false, 'tracking around an unknown original stays conservative');
-  assert.deepEqual(innerHook.render(scene, reflectedCamera), [innerHook, scene, reflectedCamera]);
 });

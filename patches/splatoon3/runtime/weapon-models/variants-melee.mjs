@@ -85,8 +85,8 @@ const rows = [
  ['Slosher_Launcher_01','s3-slosher-launcher','Sloshing Machine Neo',{'#e4d9bd':'#27282c','#b9b6ab':'#34353a'},'machine'],
  ['Slosher_Bathtub_01','s3-slosher-bathtub','Bloblobber Deco',{'#1c1d21':'#e6c739'},'blob'],
  ['Slosher_Washtub_01','s3-slosher-washtub','Custom Explosher',{'#5f6a2c':'#c3b38d','#4b5523':'#978762'},'explo'],
- ['Slosher_Double_01','s3-slosher-double','Dread Wringer D',{'#9a9da2':'#24242a','#7d8086':'#353238','#5c5f65':'#77604b'},'dread'],
- ['Slosher_Double_02','s3-slosher-double','Hornz Dread Wringer',{'#e4d21c':'#e878b7','#7d8086':'#929399','#5c5f65':'#28272d'},'hornz'],
+ ['Slosher_Double_01','s3-slosher-double','Dread Wringer D',{'#9a9da2':'#24242a','#77787a':'#353238','#58595a':'#645343','#5c5f65':'#77604b','#777a80':'#70563b'},'dread'],
+ ['Slosher_Double_02','s3-slosher-double','Hornz Dread Wringer',{'#e4d21c':'#85847d','#e5d21c':'#a5a39a','#77787a':'#353337','#58595a':'#454346','#5c5f65':'#28272d','#9a9da2':'#d34983','#777a80':'#27292a','#26282c':'#a3316b'},'hornz'],
  ['Saber_Normal_01','s3-saber-normal','Splatana Stamper Nouveau',{'#26346f':'#eeeae1','#1a1a1d':'#4d9460'},'stamper'],
  ['Saber_Normal_02','s3-saber-normal','Stickerz Splatana Stamper',{'#26346f':'#dbe94a','#6f737b':'#28272d','#ecebe6':'#24242b'},'stickerz'],
  ['Saber_Lite_01','s3-saber-lite','Splatana Wiper Deco',{'#1a1a1d':'#d8d9d5'},'wiper'],
@@ -115,8 +115,26 @@ function detail(d, type) {
     case 'machine': badge(p,.07,.06,.19,'#e1ddd3',.02);break;
     case 'blob': chevrons(p,.1,0,.17,'#283d75',.01);break;
     case 'explo': badge(p,.103,0,.18,'#eee6cc',.023);break;
-    case 'dread': badge(p,.079,0,.14,'#dfddd1',.023);break;
-    case 'hornz': for(const sx of [-1,1])for(let i=0;i<3;i++){const g=zlathe([[0,0],[.009,.003],[0,.03]],0,0,0,6).rotateY(sx*Math.PI/2).translate(sx*.08,.055,.17+i*.025);p.add(g,'#a2a3a7',M.metal);}break;
+    case 'dread': {
+      // Original two-part sweeping white stencil, laid on the flat press
+      // wall under the bronze arm (not a plaque floating over the scoop).
+      for(const sign of [-1,1]){
+        const mark=(q)=>p.add(slab(q,.0007,sign*.0781,.0001),'#dfddd1',M.print);
+        mark([[.093,-.015],[.099,-.007],[.102,-.017],[.113,-.022],[.122,-.020],
+          [.115,-.028],[.108,-.029],[.103,-.037],[.099,-.031],[.101,-.024]]);
+        mark([[.113,-.010],[.123,-.015],[.134,-.014],[.145,-.007],[.141,-.016],
+          [.132,-.023],[.121,-.025],[.129,-.019],[.117,-.017]]);
+      }break;
+    }
+    case 'hornz': {
+      // Short diagonal forked cuts remain inside the pink stamped cheeks.
+      for(const sign of [-1,1])for(let i=0;i<6;i++){
+        const z=.073+i*.022;
+        const q=[[z,-.010],[z+.004,-.010],[z+.007,-.020],[z+.012,-.016],
+          [z+.015,-.016],[z+.009,-.029],[z+.013,-.036],[z+.010,-.036]];
+        p.add(slab(q,.0007,sign*.0781,.0001),'#332632',M.print);
+      }break;
+    }
     case 'stamper': p.add(box(.003,.012,.07,.018,0,-.005),'#4d9460',M.print);badge(p,.014,.006,.20,'#dedccf',.015);break;
     case 'stickerz': for(let i=0;i<4;i++)badge(p,.014,0,.12+i*.052,['#85b9e0','#c89ed4','#78ccb4','#e5bf77'][i],.016);break;
     case 'wiper': chevrons(p,.009,.005,.18,'#405b85',.009);chevrons(p,0,.052,.12,'#e9dd9b',.006);break;

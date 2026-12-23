@@ -16,7 +16,7 @@ async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,adm
  const G={teamColors:[],scene:{add(){},remove(){}},renderer:{capabilities:{maxTextureSize},getRenderTarget(){return null},setRenderTarget(){},compileAsync(){return Promise.resolve()}}};
  const game={settings:{quality:initialQuality},mobile:{touch},_shadowRoots(){},_setPalette(){},_pickPalette(){},_footprint(){return {}},nativeWorld:null};
  class Paint {constructor(_renderer,_level,options){metrics.paintOptions=options;this.texture={};this.dryMesh={visible:false};this.grid=new Uint8Array(4);this.size=options.atlasSize;this.ppm=options.maxDensity;}dispose(){metrics.oldPaintDisposes++;}}
- class Level {constructor(d){this.data=d;this.layout={id:'test'};this.bounds={minX:0,maxX:20,minZ:0,maxZ:20};this.faces=[];}releaseFaceUVIndex(){return {faces:0,bytes:0};}}
+ class Level {static queryDynamicGroundFootprint=queryDynamicGroundFootprint;constructor(d){this.data=d;this.layout={id:'test'};this.bounds={minX:0,maxX:20,minZ:0,maxZ:20};this.faces=[];}releaseFaceUVIndex(){return {faces:0,bytes:0};}}
  class Mesh {bindPaint(){return this}dispose(){metrics.inkDisposes++;}}
  const loader={async loadNativeData(_id,_signal,options){metrics.sourceLoads=(metrics.sourceLoads||0)+1;(metrics.sourceOptions??=[]).push(options);return metrics.sourceLoads===1?data:{...data,manifest:{...data.manifest,objects:[]},vertices:new Float32Array(24),indices:new Uint32Array([0,1,2])}},async loadNativeTextures(){metrics.loads++;return new Map()}};
  const display=(d,textures,q,options={})=>({group:{},optimizationMetrics:options.optimization?{compactedMeshes:1}:null,currentTextures(){return textures},dispose(retained,keep){metrics.displayDisposes++;for(const v of textures.values())if(!retained?.has(v)){v.image?.close?.();v.dispose?.();}if(!keep)textures.clear()},updateTextures(){}});
@@ -31,7 +31,7 @@ async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,adm
   '../../../src/game/minimap.js':make({Minimap:class{activate(){}}}),
   '../../../src/fx/swimWake.js':make({SwimWake:class{reset(){}}}),
   './native-load.mjs':make({loadNativeData:(...a)=>loader.loadNativeData(...a),loadNativeTextures:(...a)=>loader.loadNativeTextures(...a)}),
-  './native-level.mjs':make({NativeLevel:Level,queryDynamicGroundFootprint}), './native-physics.mjs':make({NativePhysics:class{constructor(_level,options){metrics.physicsOptions=options;}}}),
+  './native-level.mjs':make({NativeLevel:Level}), './native-physics.mjs':make({NativePhysics:class{constructor(_level,options){metrics.physicsOptions=options;}}}),
   './native-ink-chunks.mjs':make({NativeInkMesh:Mesh}),
   './native-texture-budget.mjs':make({nativeStageTextureCaps:()=>caps}),
   './native-gpu-budget.mjs':make({...nativeGpuBudget}),

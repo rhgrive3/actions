@@ -7,7 +7,7 @@ import { classifyNativeDecorPolicy } from './native-decor.mjs';
 import { restoreSolidPlates } from './native-solid-plates.mjs';
 import { THIN_TRIM_PAINT_DEPTH } from './native-physics.mjs';
 import { nativeDetailPlanes, restoreNativeDetailPlanes } from './native-paint-detail.mjs';
-import { bitAt, bitBytes, takeTurfPack, turfPlaneColumns, noteRestoredTurfPack } from './turf-precompute.mjs';
+import { bitAt, bitBytes, takeTurfPack, turfPlaneColumns, noteRestoredTurfPack, admitWorkerTurfPack, workerTurfPack, usedTurfPack } from './turf-precompute.mjs';
 import { PLAYER } from '../../../src/config.js';
 const DOWN = new THREE.Vector3(0,-1,0);
 const UNDERTOW_SHOT_TRIM='FldObj_Temple01_PntSet_pCube22110_1__PillarBase00';
@@ -198,6 +198,28 @@ function yieldLevelBuild(){
 /** Compatibility with the original Level's face/grid and dynamic box contracts.
  * Static collision remains exact triangles; chart rectangles are NEVER colliders. */
 export class NativeLevel extends Level {
+ // Worker transfer and construction must share this bundle's verified Turf
+ // receipts. Keep the existing engine facade stable rather than re-exporting
+ // or loading a second copy of the receipt-bearing module.
+ static workerTurfPack(level,projection,build){return workerTurfPack(level,projection,build);}
+ static admitWorkerTurfPack(data,packet,build,optimization){return admitWorkerTurfPack(data,packet,build,optimization);}
+ static usedTurfPack(level){return usedTurfPack(level);}
+ // One live broad-phase scan proves whether any moving box can meet any of
+ // the nine vertical rays. On the first possible contact keep the original
+ // nine-ray path without preparing a separate candidate list.
+ static queryDynamicGroundFootprint(level,world,x,z,foot){
+  if(level.queryDynamicBlocks!==NATIVE_DYNAMIC_QUERY||level.blockForTriangle!==NATIVE_TRIANGLE_BLOCK
+    ||world.ray!==CANONICAL_SOURCE_RAY||world.rayDownBatch!==CANONICAL_SOURCE_BATCH
+    ||world.hasWalkableInBox!==CANONICAL_SOURCE_WALKABLE||world._acquireStack!==CANONICAL_SOURCE_STACK
+    ||world._releaseStack!==CANONICAL_SOURCE_RELEASE||world.triangleOverlapsBounds!==CANONICAL_SOURCE_OVERLAP)return null;
+  const x0=x-foot,z0=z-foot,x1=x+foot,z1=z+foot,blocks=level.blocks;
+  if(!Number.isFinite(x0+x1+z0+z1))return null;
+  for(let i=level.staticBlockCount;i<blocks.length;i++){
+   const b=blocks[i],lo=b.aabbMin,hi=b.aabbMax;
+   if(lo.x<=x1&&hi.x>=x0&&lo.z<=z1&&hi.z>=z0)return true;
+  }
+  return false;
+ }
  constructor(data,{deferBuild=false,optimization=false}={}) {
   const m=data.manifest;
   assertSourceTerrainObjects(m);
@@ -588,23 +610,6 @@ const CANONICAL_SOURCE_WALKABLE=TriangleWorld.prototype.hasWalkableInBox;
 const CANONICAL_SOURCE_STACK=TriangleWorld.prototype._acquireStack;
 const CANONICAL_SOURCE_RELEASE=TriangleWorld.prototype._releaseStack;
 const CANONICAL_SOURCE_OVERLAP=TriangleWorld.prototype.triangleOverlapsBounds;
-
-// One live broad-phase scan proves whether any moving box can meet any of
-// the nine vertical rays. On the first possible contact keep the original
-// nine-ray path without preparing a separate candidate list.
-export function queryDynamicGroundFootprint(level,world,x,z,foot){
- if(level.queryDynamicBlocks!==NATIVE_DYNAMIC_QUERY||level.blockForTriangle!==NATIVE_TRIANGLE_BLOCK
-   ||world.ray!==CANONICAL_SOURCE_RAY||world.rayDownBatch!==CANONICAL_SOURCE_BATCH
-   ||world.hasWalkableInBox!==CANONICAL_SOURCE_WALKABLE||world._acquireStack!==CANONICAL_SOURCE_STACK
-   ||world._releaseStack!==CANONICAL_SOURCE_RELEASE||world.triangleOverlapsBounds!==CANONICAL_SOURCE_OVERLAP)return null;
- const x0=x-foot,z0=z-foot,x1=x+foot,z1=z+foot,blocks=level.blocks;
- if(!Number.isFinite(x0+x1+z0+z1))return null;
- for(let i=level.staticBlockCount;i<blocks.length;i++){
-  const b=blocks[i],lo=b.aabbMin,hi=b.aabbMax;
-  if(lo.x<=x1&&hi.x>=x0&&lo.z<=z1&&hi.z>=z0)return true;
- }
- return false;
-}
 
 export function initNativeGrid(paint){
  const lvl=paint.level;paint.grid=new Uint8Array(lvl.mask.length);

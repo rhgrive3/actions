@@ -19,6 +19,7 @@ function stage(f) {
     spawnPads: [[0, 2.2, 0], [0, 2.2, 18]], spawnBarrier: 4.2,
     single: [{ kind: 'box', min: [-6, -1, -12], max: [6, 0, 12] }], half: [],
   });
+  f.G.actors = [];
   f.G.level = level;
   f.G.physics = new f.Physics(level);
   f.G.projectiles = { list: [], bombs: [], clouds: [], beams: [], beamPool: [], sights: new Map(), scene: { remove() {} },
@@ -40,8 +41,8 @@ async function timedPeer(originMillis) {
 }
 
 // Owner peer: the human is local, so its aim is driven by its own input.
-async function ownerPeer(hz) {
-  const { f, advance, clock } = await timedPeer(1000);
+async function ownerPeer(hz, realm) {
+  const { f, advance, clock } = realm || await timedPeer(1000);
   stage(f);
   const actor = f.make('shooter');
   actor.nid = 7; actor.owner = 'p2'; actor.team = 0; actor.slot = 0; actor.isLocal = true;
@@ -58,8 +59,8 @@ async function ownerPeer(hz) {
 }
 
 // Receiver peer: the same human is a remote proxy that only sees owner snapshots.
-async function receiverPeer(hz) {
-  const { f, advance, clock } = await timedPeer(25000);
+async function receiverPeer(hz, realm) {
+  const { f, advance, clock } = realm || await timedPeer(25000);
   stage(f);
   const remote = f.make('shooter');
   remote.nid = 7; remote.owner = 'p2'; remote.team = 0; remote.slot = 0; remote.isLocal = false;
@@ -220,4 +221,101 @@ for (const hz of HZ) {
     // Native position snapshots round coordinates to 0.01 world units.
     samePoint(receiver.remote.pos, owner.actor.pos, 'proxy settles on the owner landing', .011);
   });
+}
+
+// The new opening matrix uses identical source and separate owner/receiver
+// realms. Create a new actor, stage and NetMatch for every case but don't
+// retain a new V8 module graph per case. Top-level tests here run serially.
+let openingRealms;
+async function openingPeers(t, hz) {
+  const [ownerRealm, receiverRealm] = await (openingRealms ??= Promise.all([
+    timedPeer(1000), timedPeer(25000),
+  ]));
+  const owner = await ownerPeer(hz, ownerRealm);
+  const receiver = await receiverPeer(hz, receiverRealm);
+  t.after(() => {
+    for (const {f,netm} of [owner,receiver]) {
+      netm.dispose();
+      f.G.actors = [];
+      f.G.match = f.G.level = f.G.physics = f.G.projectiles = null;
+    }
+  });
+  return {owner, receiver};
+}
+
+for (const mode of ['tower','boss']) {
+  test(`${mode} legacy opening reaches the guest only through its owner's accepted launch snapshot`, async t=>{
+    const hz=60, dt=1/hz, {owner,receiver}=await openingPeers(t,hz);
+    const matches=[owner.f.G.match,receiver.f.G.match];
+    for (const m of matches) Object.assign(m,{mode,state:'intro',turfIntroFrames:578,bossCfg:{squad:8}});
+    owner.actor.slot=receiver.remote.slot=mode==='boss'?7:0;
+    owner.actor.isBot=receiver.remote.isBot=true;
+    assert.equal(owner.f.beginInitialSquidSpawn(owner.actor),true);
+    assert.equal(receiver.f.beginInitialSquidSpawn(receiver.remote),true);
+    const launches=[];
+    t.after(receiver.f.on('squidspawn:launch', e=>launches.push(e)));
+    for (let i=0;i<30;i++) {
+      step(owner,dt); receive(receiver,publish(owner),dt);
+      assert.equal(receiver.remote.s3.squidSpawn?.phase,'aim');
+      assert.equal(owner.actor.s3.squidSpawn?.phase,'aim');
+    }
+    assert.equal(launches.length,0);
+    matches.forEach(m=>{m.state='playing';});
+    step(owner,dt); assert.equal(owner.actor.s3.squidSpawn?.phase,'flight');
+    for (let i=0;i<hz*2;i++) {
+      receive(receiver,publish(owner),dt);
+      step(owner,dt,!!owner.actor.s3.squidSpawn);
+    }
+    assert.equal(launches.length,1);
+    assert.equal(launches[0].actor,receiver.remote);
+    assert.equal(receiver.remote.s3.squidSpawn,undefined);
+    assert.equal(owner.actor.s3.squidSpawn,undefined);
+    samePoint(receiver.remote.pos,owner.actor.pos,'proxies adopt the owner touchdown',.011);
+  });
+}
+
+for (const mode of ['tower','boss']) for (const phase of ['before first packet','after accepted aim packet','after final packet']) {
+ test(`${mode}: promotion recovers ${phase}`, async t=>{
+    const hz=60, dt=1/hz, {owner,receiver}=await openingPeers(t,hz);
+    const matches=[owner.f.G.match,receiver.f.G.match];
+    for (const m of matches) Object.assign(m,{mode,state:'intro',turfIntroFrames:578,bossCfg:{squad:8}});
+    owner.actor.slot=receiver.remote.slot=mode==='boss'?7:0;
+    assert.equal(owner.f.beginInitialSquidSpawn(owner.actor),true);
+    assert.equal(receiver.f.beginInitialSquidSpawn(receiver.remote),true);
+    if (phase!=='before first packet') {
+      owner.actor.aimPoint.set(2,0,7);
+      for (let i=0;i<30;i++) {step(owner,dt);receive(receiver,publish(owner),dt);}
+    }
+    if (phase==='after final packet') {
+      matches.forEach(m=>{m.state='playing';});
+      for(let i=0;i<120;i++){
+        step(owner,dt);
+        if(!owner.actor.s3.squidSpawn){
+          const packet=publish(owner);receiver.advance(dt);receiver.netm.onMessage('p2',structuredClone(packet));
+          const row=receiver.remote.net.buf.at(-1).adoption;
+          assert.equal(row.squidSpawn,null,'latest accepted authoritative state has finished');
+          break;
+        }
+        receive(receiver,publish(owner),dt);
+      }
+      assert.ok(receiver.remote.s3.squidSpawn,'interpolated proxy still sees the older flight');
+    }
+    const launches=[];
+    t.after(receiver.f.on('squidspawn:launch', event=>launches.push(event)));
+    receiver.netm.onLeave('p2',false);
+    assert.equal(receiver.remote.remote,false,'host adopted proxy');
+    if (phase!=='after final packet') {
+      for(let i=0;i<30;i++){receiver.advance(dt);receiver.remote.update(dt);}
+      assert.equal(receiver.remote.s3.squidSpawn?.phase,'aim','promotion still waits for GO');
+      const {target}=receiver.remote.s3.squidSpawn;
+      assert.ok(target,'new owner has a collision-backed target');
+      if(phase==='after accepted aim packet') samePoint(target,owner.actor.s3.squidSpawn.target,'preserves latest owner target');
+      assert.equal(launches.length,0);
+    }
+    matches.forEach(m=>{m.state='playing';});
+    for(let i=0;i<120;i++){receiver.advance(dt);receiver.remote.update(dt);}
+    assert.equal(receiver.remote.s3.squidSpawn,undefined,'new owner settles, without waiting for disconnected owner');
+    assert.equal(launches.length,phase==='after final packet'?0:1,'never relaunch accepted touchdown');
+    if(phase==='after final packet') samePoint(receiver.remote.pos,owner.actor.pos,'keeps owner touchdown',.011);
+ });
 }

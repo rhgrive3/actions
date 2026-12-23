@@ -238,7 +238,7 @@ export function buildNativeWorld(game,map,current){
   // Reuse the static fast path only when no live moving AABB can meet a
   // ground ray. Nearby probes keep their original path, at any quality.
   const groundFootprint=params?.get('nativeGroundFootprint')??'1';
-  const physics=new NativePhysics(level,{dynamicGroundFootprint:groundFootprint==='1'?nativeLevel.queryDynamicGroundFootprint:null});
+  const physics=new NativePhysics(level,{dynamicGroundFootprint:groundFootprint==='1'?nativeLevel.NativeLevel.queryDynamicGroundFootprint:null});
   // A previous context loss on a native stage lowers this load's budget.
   // Touch devices start one texture step lower unless the stage ships KTX2
   // and this GPU receives it compressed (about a quarter of the memory).

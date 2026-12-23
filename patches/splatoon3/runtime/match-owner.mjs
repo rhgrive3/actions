@@ -15,12 +15,10 @@ import {
   proof,
 } from './match-bridge.mjs';
 import { present } from './match-view.mjs';
-import { createActorFrameDecoder } from './match-actor-delta.mjs';
-import { workerTurfPack } from '../../native-stages/runtime/engine.mjs';
+import { NativeLevel } from '../../native-stages/runtime/engine.mjs';
 import { nativeStageBuild } from '../../native-stages/runtime/build-config.mjs';
 
 const setups = new WeakMap();
-let actorEpoch = 0;
 export function setup(m) {
   const values = [],
     random = Math.random;
@@ -84,14 +82,13 @@ function initial(G, m, game) {
   };
 }
 
-export function prepare(game, G, m, flow, mode, { simulationPoseOnly = false, actorSnapshotDelta = false, reuseTurfPack = true } = {}) {
+export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
   const stats = (game.matchWorkerStats = {
     state: 'loading',
     sent: 0,
     received: 0,
     ticks: 0,
     verified: 0,
-    simulationPoseOnly: simulationPoseOnly === true,
     maxPending: 0,
     maxAckMs: 0,
     maxBatch: 0,
@@ -106,9 +103,6 @@ export function prepare(game, G, m, flow, mode, { simulationPoseOnly = false, ac
     maxVelocityMps: 0,
   });
   const verify = mode === 'verify';
-  const epoch = !verify && actorSnapshotDelta === true ? ++actorEpoch : null;
-  const decodeActors = epoch === null ? null : createActorFrameDecoder(epoch);
-  stats.actorSnapshotDelta = decodeActors !== null;
   return new Promise((resolve) => {
     let worker,
       disposed = false,
@@ -280,8 +274,8 @@ export function prepare(game, G, m, flow, mode, { simulationPoseOnly = false, ac
         try {
           if (data.type === 'error') throw Error(data.message + ' ' + data.stack);
           if (data.type === 'boot') {
-            const packet = { ...initial(G, m, game), verify, simulationPoseOnly: stats.simulationPoseOnly, actorSnapshotEpoch: epoch };
-            const turf = reuseTurfPack && G.level.native ? workerTurfPack(G.level, packet.level, nativeStageBuild) : null;
+            const packet = { ...initial(G, m, game), verify };
+            const turf = reuseTurfPack && G.level.native ? NativeLevel.workerTurfPack(G.level, packet.level, nativeStageBuild) : null;
             if (turf) {
               packet.turfPack = turf;
               stats.nativeTurfPack = 'sent';
@@ -323,7 +317,6 @@ export function prepare(game, G, m, flow, mode, { simulationPoseOnly = false, ac
               stats.mismatches++;
             } else stats.verified += data.count;
           } else if (m.state !== 'results') {
-            if (decodeActors) decodeActors(data);
             const bytes = data.cells.byteLength + data.atlas.byteLength + (data.deadline?.cells.byteLength || 0);
             stats.paintBytes += bytes;
             stats.maxPaintBytes = Math.max(stats.maxPaintBytes, bytes);

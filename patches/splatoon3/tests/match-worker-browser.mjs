@@ -1,4 +1,4 @@
-// Usage: node patches/splatoon3/tests/match-worker-browser.mjs <built-site> [default|0|1|verify|blocked] [full|sim] [full|delta]
+// Usage: node patches/splatoon3/tests/match-worker-browser.mjs <built-site> [default|0|1|verify|blocked]
 // Chromium + SwiftShader checks the real module Worker, not phone performance.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,10 +10,6 @@ import { resolveGpuEvidenceAsset } from '../../../scripts/lib/inkwave-gpu-eviden
 const root = fs.realpathSync(process.argv[2]),
   scenario = process.argv[3] || 'default';
 assert(['default', '0', '1', 'verify', 'blocked'].includes(scenario));
-const pose = process.argv[4] || 'full';
-assert(['full', 'sim'].includes(pose));
-const snapshot = process.argv[5] || 'full';
-assert(['full', 'delta'].includes(snapshot));
 const implicit = scenario === 'default' || scenario === 'blocked';
 const mode = implicit ? '1' : scenario;
 const mime = {
@@ -72,16 +68,13 @@ try {
       },
     });
   });
-  const query = new URLSearchParams();
-  if (!implicit) query.set('matchWorker', mode);
-  if (pose === 'sim') query.set('matchWorkerPose', 'sim');
-  if (snapshot === 'delta') query.set('matchWorkerSnapshot', 'delta');
-  await page.goto('http://127.0.0.1:' + server.address().port + '/?' + query, {
+  const query = implicit ? '' : '?matchWorker=' + mode;
+  await page.goto('http://127.0.0.1:' + server.address().port + '/' + query, {
     waitUntil: 'domcontentloaded',
   });
   await page.waitForFunction(() => window.__G?.game?.menus && __G.mode !== 'boot');
   console.error('メニューの起動を確認');
-  const result = await page.evaluate(async ({mode, scenario, pose, snapshot}) => {
+  const result = await page.evaluate(async ({mode, scenario}) => {
     const G = window.__G,
       g = G.game;
     let seed = 1321;
@@ -105,9 +98,6 @@ try {
       return { scenario, state: stats?.state ?? 'main', elapsed: before - m.time };
     }
     if (!stats || stats.error || !m._simulationOwner) throw Error(JSON.stringify(stats));
-    if (stats.actorSnapshotDelta !== (snapshot === 'delta' && mode !== 'verify')) throw Error('Wrong Worker snapshot mode');
-    if (stats.simulationPoseOnly !== (pose === 'sim')) throw Error('Wrong Worker pose mode');
-    if (m.actors.some((a) => a.character._iwSimulationPoseOnly)) throw Error('Presentation was disabled on the page');
     const wait = async () => {
       const until = performance.now() + 180000;
       while (
@@ -198,7 +188,7 @@ try {
     if (!m.result || !m.s3FinishCoverage || m._simulationOwner) throw Error('Result handoff failed');
     if (m.result.coverage.some((x, i) => x !== m.s3FinishCoverage[i])) throw Error('Incorrect turf deadline');
     return { mainUpdates, sample, phases, result: m.result, final: stats };
-  }, { mode, scenario, pose, snapshot });
+  }, { mode, scenario });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify(result, null, 2));
   if (mode === '1' && scenario !== 'blocked') assert.equal(result.mainUpdates, 0);
