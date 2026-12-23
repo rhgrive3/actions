@@ -65,7 +65,7 @@ export function installPrivateTrackingRenderer({ G, THREE, on }, opacityFor) {
       for (const [source, proxy] of entry.meshes) if (!used.has(source)) { scene.remove(proxy); entry.meshes.delete(source); }
       } finally { releaseSet(used); }
     }
-    const trackingRender = function (source, camera) {
+    renderer.render = function (source, camera) {
       const result = arguments.length <= 2 ? native.call(this, source, camera) : native.apply(this, arguments);
       if (rendering || source !== G.scene || source.overrideMaterial || camera !== G.camera) return result;
       const viewer = G.match?.local, actors = G.match?.actors;
@@ -90,10 +90,6 @@ export function installPrivateTrackingRenderer({ G, THREE, on }, opacityFor) {
       } finally { releaseSet(shown); }
       return result;
     };
-    renderer.render = trackingRender;
-    // This wrapper calls its captured renderer before observing the scene;
-    // planar reflection uses a different camera and never draws tracking.
-    renderer._iwRegisterPrivateTrackingRender?.(native, trackingRender);
     const dispose = renderer.dispose;
     if (dispose) renderer.dispose = function (...args) { clear(); return dispose.apply(this, args); };
     installed.set(renderer, { clear });

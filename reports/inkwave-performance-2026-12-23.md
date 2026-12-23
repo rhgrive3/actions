@@ -11,14 +11,8 @@ Measurements below are local processing timings and are not additive, whole-matc
 
 - Minimap: after four consecutive qualifying wide sparse sweeps on supported maps, reuse unmoved raster values; short mixed runs, local/full/dense changes and hidden/rebuilt maps use the original behavior. `minimapSparse=0` restores the old raster path. Tidewater and Kelpline emitted Chromium reproduced 252 frame-state and 36 RGBA snapshot comparisons exactly. Warm per-band sparse p95 was 11.6–11.7→6.1 ms and 11.1–13.2→5.9 ms. These are raster timings, not frame rates. Mixed and dense sweeps in the tested traces did not dispatch a sparse path.
 
-## Experiments, off by default
+## Experiments omitted from the candidate
 
-| Query parameter | Change | Required validation before enabling by default |
-| --- | --- | --- |
-| `nativeReflectionMatrix=1` | Skip one matrix traversal when a known standard renderer will do it itself. | Fully playable marina-stage pixel and frame comparison. |
-| `matchWorkerPose=sim` | Keep gameplay pose and omit duplicate presentation-only pose work in the default Turf Worker. | Browser Worker readiness, specials, lifecycle and whole-frame timing. |
-| `matchWorkerSnapshot=delta` | Reconstruct identical Actor snapshots before applying updates, with ordered full initialization and resync. | Actual browser/handheld tail latency and recovery; Node roundtrip median improved, p95 did not. |
+The experimental reflection matrix reuse, Worker-only pose simplification and Worker Actor-snapshot deltas are not shipped here. The latter two preserved replay state and ordered events, but did not give a repeatable Chromium tail-latency improvement.
 
 These changes intend no movement, aiming, paint-rule or scoring changes. This report records INKWAVE equivalence checks, not a new measurement of Splatoon 3 on physical hardware.
-
-An emitted module Worker replay compared the two Worker experiments with baseline over 780 simulation ticks, 127 replies, 6,986 ordered events, 31,315 paint-cell updates and 71,862 atlas values using identical captured inputs and deterministic test clock and random source. The one sequential Chromium timing comparison did not establish a speed gain for either variant; both remain opt-in.

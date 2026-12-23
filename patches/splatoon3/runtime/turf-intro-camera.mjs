@@ -7,8 +7,8 @@ import { beginIntroPresentation, advanceIntroPresentation } from './intro-presen
 // measurement. Camera distances/angles below are local visual calibration.
 export const TURF_INTRO_FRAMES = Object.freeze({ opponent: 209, spawn: 399, ready: 436, settle: 456, go: 578 });
 export function turfIntroAiming(match) {
-  return match?.state === 'intro' && !match.bossMode && match.local?.alive &&
-    match.local.s3?.squidSpawn?.initial && match.local.s3.squidSpawn.phase === 'aim' &&
+  return match?.state === 'intro' && match.local?.alive &&
+    match.local.s3?.squidSpawn?.initial === true && match.local.s3.squidSpawn.phase === 'aim' &&
     match.stateT * 60 + 1e-8 >= TURF_INTRO_FRAMES.settle;
 }
 // During the fly-through only, let names exit with their projected heads.
@@ -16,7 +16,7 @@ export function turfIntroAiming(match) {
 export function turfIntroMarkerVisible(rig, match, v, width, height) {
   const r = rig?._turfIntro;
   if (match.state !== 'intro' || r?.match !== match || r.shot.name !== 'spawn' ||
-      (match.mode !== 'turf' && !match.local?.s3?.squidSpawn?.initial) || match.bossMode || match.opts?.range) return true;
+      (match.mode !== 'turf' && !match.local?.s3?.squidSpawn?.initial) || match.opts?.range) return true;
   // Same 16:9 centre crop as battleFrame; keep the HUD's 20px inset.
   return v.z >= -1 && v.z <= 1 &&
     Math.abs(v.x) * width < Math.min(width, height * BATTLE_ASPECT) - 40 &&
@@ -49,7 +49,8 @@ export function beginTurfIntro(game, G, THREE) {
   rig.yaw = Math.atan2(axis.x, axis.z); rig.pitch = -0.45;
   rig.dioFlip = team === 1;
   game.hud?.setVisible(false);
-  game._playMusic('opening');
+  // Boss music is still directed by its own boss:intro/phase events.
+  game._playMusic(match.boss ? null : 'opening');
   updateTurfIntroCamera(rig, G, THREE);
 }
 
@@ -106,12 +107,23 @@ export function updateTurfIntroCamera(rig, G, THREE, recordAimPose) {
   const aim = openingAim || turfIntroAiming(match);
   const tags = game.hud?._turfIntroLineup;
   if (tags?.match === match) {
-    if (shot.name === 'spawn') { tags.el.remove(); game.hud._turfIntroLineup = null; }
+    if (shot.name === 'spawn' || (tags.boss && shot.name === 'opponent')) {
+      tags.el.remove(); game.hud._turfIntroLineup = null;
+    }
     else tags.el.dataset.team = String(shot.team);
   }
   const cam = rig.camera, axis = forward(G.level, shot.team, r.axis), rightX = -axis.z, rightZ = axis.x;
   cam.up.set(0, 1, 0);
-  if (shot.name !== 'spawn') {
+  if (shot.name === 'opponent' && match.boss) {
+    // There is no opposing player squad in co-op. Keep the shared cut but
+    // put the real boss reveal into it, retaining the boss model's own clock.
+    const boss = match.boss, p = boss.pos, e = smooth(shot.progress);
+    const fx = Math.sin(boss.yaw), fz = Math.cos(boss.yaw), front = 15 - 3 * e, side = 5 - 1.8 * e;
+    cam.position.set(p.x + fx * front + fz * side, p.y + 4.6 - 1.2 * e, p.z + fz * front - fx * side);
+    r.look.copy(p); r.look.y += 2.6 + .8 * e;
+    cam.lookAt(r.look); publish(rig, 35, false);
+    presentIntroRoster(G, match, null);
+  } else if (shot.name !== 'spawn') {
     const actors = r.actors, source = match.actors;
     actors.length = 0;
     // Match Array.filter's original length snapshot, sparse-slot handling,
@@ -140,7 +152,7 @@ export function updateTurfIntroCamera(rig, G, THREE, recordAimPose) {
     // Rear reveal: drop to a shallow row, hold briefly, then pass above it.
     // Return to the unchanged aim eye with zero velocity at settle.
     const frame = shot.progress * (TURF_INTRO_FRAMES.settle - TURF_INTRO_FRAMES.spawn);
-    const staged = !match.bossMode && !match.opts?.range &&
+    const staged = !match.opts?.range &&
       local?.alive && local.s3?.squidSpawn?.initial && local.s3.squidSpawn.phase === 'aim';
     const reveal = staged ? 1 - smooth(frame / 13) : 0;
     const e = staged ? smooth((frame - 21) / 36) : smooth(shot.progress);

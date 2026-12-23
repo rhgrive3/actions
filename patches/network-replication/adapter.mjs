@@ -230,7 +230,7 @@ function finiteRemoteSample(s) {
   return true;
 }
 function unpackActor(s, ts) {`, 'validate owner numeric actor rows and bounded remote samples');
-    code = "import { syncRemoteInitialSquidSpawn, usesSquidSpawn } from '../../patches/splatoon3/runtime/respawn-lifecycle.mjs';\n" + code;
+    code = "import { syncRemoteInitialSquidSpawn, usesInitialSquidSpawn, usesSquidSpawn } from '../../patches/splatoon3/runtime/respawn-lifecycle.mjs';\n" + code;
     patch('const TICK = 1 / 20;', 'const HIT_DELIVERY_LIMIT = 64;\nconst HIT_RECEIPT_LIMIT = 120;\nconst HIT_SEQUENCE_WINDOW = 65536;\nconst BOMB_BUDGET_WAIT = Symbol("bomb-budget-wait");\nconst NET_SWIM_VISIBILITY = Object.freeze([Object.freeze({ trail: true, splash: true }), Object.freeze({ trail: false, splash: true }), Object.freeze({ trail: true, splash: false }), Object.freeze({ trail: false, splash: false })]);\nconst ROLLER_FOLD_ATTACK = Object.freeze([Object.freeze({ vertical: false }), Object.freeze({ vertical: true })]);\nconst TICK = 1 / 20;', 'bounded hit transaction limits');
     code = "import { isPaintOrderClock, nextPaintOrderClock, paintClockComesAfter } from '../../patches/splatoon3/runtime/paint-ownership.mjs';\n" + code;
     patch('  if (a.invuln > 0) f |= F.invuln;', '  if (a.invuln > 0 || slamProtected(a) || splashdownProtected(a)) f |= F.invuln;', 'Slam authoritative invulnerability wire flag');
@@ -713,7 +713,7 @@ function unpackActor(s, ts) {`, 'validate owner numeric actor rows and bounded r
     }`,
       'pending Turf respawn enters the installed Squid Spawn lifecycle');
     patch('    a.superJumpState = null; a.specialActive = null;',
-      '    a.superJumpState = null; a.specialActive = null;\n    restoreAdoptionState(this, a, adoptionTransfer);\n    a._adoptionSequence = Math.max(Number.isSafeInteger(a._adoptionSequence) ? a._adoptionSequence : 0, Number.isSafeInteger(a.net?._adoptionSeq) ? a.net._adoptionSeq : 0);\n    if (a.net) { a.net._adoptionSeq = 0; a.net._adoptionTickOwner = null; }',
+      '    a.superJumpState = null; a.specialActive = null;\n    restoreAdoptionState(this, a, adoptionTransfer);\n    // A disconnect before the first accepted snapshot still hands over the\n    // initial pod. The adopted bot owns target selection, but still waits for GO.\n    if (a.s3?.squidSpawn?.initial && a.s3.squidSpawn.ownerReplicated) delete a.s3.squidSpawn.ownerReplicated;\n    a._adoptionSequence = Math.max(Number.isSafeInteger(a._adoptionSequence) ? a._adoptionSequence : 0, Number.isSafeInteger(a.net?._adoptionSeq) ? a.net._adoptionSeq : 0);\n    if (a.net) { a.net._adoptionSeq = 0; a.net._adoptionTickOwner = null; }',
       'restore authoritative actor state after ordinary runner reset');
     {
       const rowWithStats = 'r3(Number.isFinite(a.superJumpState?.t) ? Math.max(0, a.superJumpState.t) : 0), a.stats.specials || 0];';
@@ -1262,7 +1262,7 @@ function hasNativeSpawnSupport(actor, point) {
 function packSquidSpawnState(actor) {
   const state = actor.s3?.squidSpawn;
   if (!state || !actor.alive) return null;
-  if (!usesSquidSpawn(G.match, G.level)) return null;
+  if (!(state.initial ? usesInitialSquidSpawn(G.match) : usesSquidSpawn(G.match, G.level))) return null;
   const phase = state.phase === 'aim' ? 0 : state.phase === 'flight' ? 1 : state.phase === 'landing' ? 2 : -1;
   const target = phase === 0 ? spawnPointRow(state.target)
     : phase === 1 ? spawnPointRow(state.to || state.target) : null;
@@ -1274,7 +1274,7 @@ function readSquidSpawnState(row, actor, flags, tick, ownerTick, protection) {
   if (row === null) return null;
   if (!Array.isArray(row) || row.length !== 6 || row[0] !== SQUID_SPAWN_TAG
     || !actor || !(flags & F.alive) || !Number.isSafeInteger(ownerTick) || ownerTick !== tick
-    || !usesSquidSpawn(G.match, G.level)
+    || !(usesSquidSpawn(G.match, G.level) || (actor.s3?.squidSpawn?.initial && usesInitialSquidSpawn(G.match)))
     || !Number.isSafeInteger(row[1]) || row[1] < 0 || row[1] > 2
     || !Number.isFinite(row[2]) || row[2] < 0 || row[2] > SQUID_SPAWN_FLIGHT_DURATION
     || !Number.isFinite(row[4]) || row[4] < 0
@@ -1465,7 +1465,11 @@ function restoreSquidSpawnState(actor, state) {
   actor.s3 ||= {};
   actor.s3.spawnArmorManaged = true;
   actor.s3.spawnArmorRemote = false;
-  const spawn = { phase: state.phase, initial: false, wait: 0, fireArmed: true, target };
+  // The proxy already knows whether this life is still in its initial pod.
+  // A promotion during intro must not turn its pending launch into a post-death
+  // bot launch that can fire before the shared GO gate.
+  const initial = actor.s3.squidSpawn?.initial === true;
+  const spawn = { phase: state.phase, initial, wait: 0, fireArmed: true, target };
   if (state.phase === 'aim') {
     actor.s3.spawnArmor = null;
     actor.invuln = Infinity;

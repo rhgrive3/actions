@@ -22,7 +22,7 @@ export function geometry(){
  return {triangles,normals:new Float32Array(normals),flags:new Uint32Array(flags),objectIds:new Uint32Array(n),...buildSourceBVH(triangles),triangleFace:new Int32Array(n).fill(-1),mask:new Uint8Array(),manifest:{id:'query-lifetime',bounds:{minX:-8,maxX:8,minZ:-8,maxZ:8},spawnPads:[[0,0,-7],[0,0,7]],spawnBarrier:0,objects:[{collidable:false}],faces:[]}};
 }
 export async function setup(){
- const f=await fixture({productionComposition:true,adaptRuntime:adaptBuildSource,extraExports:"export {NativeLevel,NativePhysics,queryDynamicGroundFootprint} from './patches/native-stages/runtime/engine.mjs';"});
+ const f=await fixture({productionComposition:true,adaptRuntime:adaptBuildSource,extraExports:"export {NativeLevel,NativePhysics} from './patches/native-stages/runtime/engine.mjs';"});
  const OldWorld=new Function('THREE',unmodule(oldWorld)+'\nreturn TriangleWorld;')(f.THREE);
  const OldPhysics=new Function('THREE','Physics','Hit',unmodule(oldPhysics)+'\nreturn NativePhysics;')(f.THREE,f.Physics,f.Hit);
  const CurrentWorld=new f.NativeLevel(geometry()).triangleWorld.constructor;

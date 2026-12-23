@@ -1,60 +1,8 @@
 export function adaptNativeEnvOverdrawSource(rel, code, replace) {
-  if (rel === 'vendor/three/build/three.module.js') {
-    const reset = '\t\tthis.resetState = function () {\n\n' +
-      '\t\t\t_currentActiveCubeFace = 0;\n\t\t\t_currentActiveMipmapLevel = 0;\n\t\t\t_currentRenderTarget = null;\n\n' +
-      '\t\t\tstate.reset();\n\t\t\tbindingStates.reset();\n\n\t\t};';
-    return replace(code, reset, reset + `
-
-		// The owned planar pass has a non-null target and XR disabled, so
-		// this renderer updates the scene before its first draw hook. Unknown
-		// render/target hooks or nodes can observe matrices earlier and need
-		// the caller's original explicit scene update.
-		const {
-			render: iwPlanarRender, getRenderTarget: iwPlanarGetTarget,
-			setRenderTarget: iwPlanarSetTarget, clear: iwPlanarClear,
-			getClearColor: iwPlanarGetColor, getClearAlpha: iwPlanarGetAlpha,
-			setClearColor: iwPlanarSetColor,
-		} = this;
-		let iwPlanarPrivateTrackingRender = null;
-		this._iwRegisterPrivateTrackingRender = function (native, wrapped) {
-			// The in-tree tracking wrapper delegates first and draws its overlay
-			// only after stock render, with the main scene and camera. Trust only
-			// that exact function directly over this instance's original render.
-			if (this === _this && iwPlanarPrivateTrackingRender === null &&
-				native === iwPlanarRender && typeof wrapped === 'function' && this.render === wrapped) {
-				iwPlanarPrivateTrackingRender = wrapped;
-			}
-		};
-		this._iwUpdatesPlanarReflectionWorld = function () {
-			return this === _this && _isContextLost === false && _nodesHandler === null &&
-				(this.render === iwPlanarRender || (iwPlanarPrivateTrackingRender !== null &&
-					this.render === iwPlanarPrivateTrackingRender)) && this.getRenderTarget === iwPlanarGetTarget &&
-				this.setRenderTarget === iwPlanarSetTarget && this.clear === iwPlanarClear &&
-				this.getClearColor === iwPlanarGetColor && this.getClearAlpha === iwPlanarGetAlpha &&
-				this.setClearColor === iwPlanarSetColor;
-		};`, 'native-env-overdraw: certify stock WebGL reflection update ordering');
-  }
   if (rel !== 'src/world/environment.js') return code;
   const patch = (before, after, label) => {
     code = replace(code, before, after, 'native-env-overdraw: ' + label);
   };
-
-  patch(
-    'export class Environment {',
-    `function iwNativeReflectionMatrixEnabled() {
-  if (typeof location === 'undefined' || typeof URLSearchParams !== 'function') return false;
-  const values = new URLSearchParams(location.search).getAll('nativeReflectionMatrix');
-  return values.length === 1 && values[0] === '1';
-}
-export class Environment {`,
-    'fail closed unless the reflection matrix experiment was explicitly requested',
-  );
-
-  patch(
-    '    this.renderer = renderer;',
-    '    this.renderer = renderer;\n    this._iwNativeReflectionMatrix = iwNativeReflectionMatrixEnabled();',
-    'read the reflection matrix experiment once at construction',
-  );
 
   patch(
     '    this.sea.renderOrder = -1;',
@@ -92,14 +40,8 @@ export class Environment {`,
   );
   patch(
     '    const rt = this._reflRT, rc = this._reflCam;',
-    '    // The stock renderer refreshes this same scene before its draw hooks.\n' +
-    '    // Keep the original synchronization for wrapped/manual rendering.\n' +
-    '    if (deferredWorldUpdate && !(this._iwNativeReflectionMatrix === true && renderer === this.renderer && scene === this.scene &&\n' +
-    '        scene.isScene === true && scene.parent === null && scene.matrixWorldAutoUpdate === true &&\n' +
-    '        scene._iwComposerPass !== true && scene.updateMatrixWorld === THREE.Scene.prototype.updateMatrixWorld &&\n' +
-    '        renderer._iwUpdatesPlanarReflectionWorld?.() === true)) scene.updateMatrixWorld();\n' +
-    '    const rt = this._reflRT, rc = this._reflCam;',
-    'reuse the native scene update only on the owned pre-RenderPass reflection',
+    '    if (deferredWorldUpdate) scene.updateMatrixWorld();\n    const rt = this._reflRT, rc = this._reflCam;',
+    'update the scene only for an admitted pre-RenderPass reflection',
   );
 
   patch(

@@ -19,7 +19,6 @@ import {
   withRandom,
 } from '../runtime/match-bridge.mjs';
 import { FixedClock } from '../runtime/clock.mjs';
-import { createActorFrameEncoder, createActorFrameDecoder } from '../runtime/match-actor-delta.mjs';
 
 test('専用 Worker でも同じ版の Three とアドオンを読み込める', () => {
   const file = 'patches/splatoon3/runtime/match-view.mjs';
@@ -188,9 +187,8 @@ test('照合モードはメインのジャイロ入力を消費しない', () =>
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-function hostFixture(controller, options) {
-  const mapSync = [], presentations = [];
-  let epoch;
+function hostFixture(controller) {
+  const mapSync = [];
   let disposed,
     worker,
     ends = 0,
@@ -224,7 +222,6 @@ function hostFixture(controller, options) {
     performance,
     structuredClone,
     createMailbox,
-    createActorFrameDecoder(value) { epoch = value; return createActorFrameDecoder(value); },
     capturePadMotion,
     signalInput,
     mirrorTargets,
@@ -234,7 +231,6 @@ function hostFixture(controller, options) {
     present: (G, m, data, sync) => {
       shows++;
       mapSync.push(sync);
-      presentations.push(structuredClone(data));
     },
     on(name, fn) {
       assert.equal(name, 'match:dispose');
@@ -259,7 +255,7 @@ function hostFixture(controller, options) {
   };
   const G = { match, time: 0 };
   const clock = new FixedClock();
-  const ready = prepare(game, G, match, { current: () => true }, '1', options);
+  const ready = prepare(game, G, match, { current: () => true }, '1');
   return {
     game,
     match,
@@ -269,8 +265,6 @@ function hostFixture(controller, options) {
     clock,
     step: (dt, options) => match._simulationOwner.advance(game, dt, options, clock),
     mapSync,
-    presentations,
-    epoch,
     counts: () => [ends, shows],
     dispose: () => disposed({ match }),
   };
@@ -310,38 +304,6 @@ test('入力の採取後、確定済みの1段だけ進む間に届く次の押�
   assert.deepEqual(h.counts(), [2, 0]);
   assert(h.worker.stopped);
 });
-test('Actor 差分は完全復元して表示し、古い基準での再開やイベント適用はしない', async () => {
-  const h = hostFixture(undefined, { actorSnapshotDelta: true });
-  const encode = createActorFrameEncoder(h.epoch);
-  h.worker.receive({ type: 'ready' });
-  await h.ready;
-  function reply(id, hp) {
-    return { type: 'frame', id, count: 1, cells: new Uint32Array(0), atlas: new Float64Array(0),
-      actors: [{ body: { hp, yaw: -0 }, stats: {}, anim: {}, s3: {}, runner: {}, intent: {} }],
-    };
-  }
-  h.step(1 / 60);
-  const a = reply(1, 100);
-  encode(a);
-  h.worker.receive(structuredClone(a));
-  h.step(1 / 60);
-  const b = reply(2, 88);
-  encode(b);
-  h.worker.receive(structuredClone(b));
-  assert.equal(h.presentations.length, 2);
-  assert.equal(h.presentations[1].actors[0].body.hp, 88);
-  assert(Object.is(h.presentations[1].actors[0].body.yaw, -0));
-  h.step(1 / 60);
-  const stale = reply(3, 5);
-  encode(stale);
-  stale.actorSnapshot.base = 1;
-  h.worker.receive(structuredClone(stale));
-  assert.equal(h.game.matchWorkerStats.state, 'error');
-  assert.match(h.game.matchWorkerStats.error, /epoch\/sequence/);
-  assert.equal(h.presentations.length, 2);
-  assert(h.worker.stopped && h.match.paused);
-});
-
 test('別の試合に切り替わった時点で古い応答を表示せずに破棄する', async () => {
   const h = hostFixture();
   h.worker.receive({ type: 'ready' });

@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "inkblot",
   "sourceStageSha256": "a4b40c2af3f6cf60beaa3f415b4c2dabd58151cd76d4d6597c8201c612dd40d8",
-  "rulesSha256": "c39cd7e32a4751c0d66335886a1e70601135584b34a4dbf313b23d283b864912",
+  "rulesSha256": "c6963d2dc8f20ba22e07e9d9198c9992883c6a49087c38f3ffd7be8fe1551bd2",
   "cells": 2236871,
   "faces": 30108,
   "waterY": -1.6,
