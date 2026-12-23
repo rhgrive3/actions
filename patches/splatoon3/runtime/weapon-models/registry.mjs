@@ -18,7 +18,7 @@ import { FOLLOWUP_MODELS as ACCEPTED_CARBON } from './variants-accepted-carbon-f
 import { MAIN_WEAPON_CATALOG } from '../main-weapon-catalog-data.mjs';
 import { FAMILY_HOLD_SHIFT, FAMILY_MODEL_SCALE, shiftHold } from './family-holds.mjs';
 import { scaleWeaponDef } from './kit.mjs';
-import { rollerSourceModelScale } from '../roller-source-scale.mjs';
+import { fitRollerSourceRadius, rollerSourceModelScale } from '../roller-source-scale.mjs';
 import { ALTERNATE_WEAPON_KITS, VARIANT_BASE_WEAPON } from '../alternate-weapon-kits-data.mjs';
 import * as SHOOTERS from './shooters.mjs';
 import * as SHOOTERS_B from './shooters-b.mjs';
@@ -177,6 +177,7 @@ export function buildWeaponModel(key, base, left = false) {
     scaleWeaponDef(d, rollerScale);
     if (d.fold?.pivot) d.fold.pivot.multiplyScalar(rollerScale);
   }
+  fitRollerSourceRadius(baseId, d);
   return scaleWeaponDef(d, scale);
 }
 

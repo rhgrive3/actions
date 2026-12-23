@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "sourceRevision": "0611f51b35c9736ee986fb2218461e2585b7875e",
+  "meshVersion1130Verified": false,
+  "retailRuntimeModelScaleVerified": false,
+  "method": "Largest distance of the indexed Roll vertices from the Roll axis (X); caps are the body components concentric with that axis. Same pinned OBJ files (sha256) as roller-source-scale-2026-10-19.json.",
+  "modelWorldScale": 0.7895045723547764,
+  "retailStillCheck": {
+    "image": "https://asset.watch.impress.co.jp/img/gmw/docs/1460/351/25.jpg",
+    "weapon": "Splat Roller",
+    "unreported": [
+      "speed",
+      "gear",
+      "version"
+    ],
+    "drumLengthPx": 212.7,
+    "drumThicknessPx": 38.1,
+    "inkwaveBefore": {
+      "cameraPitch": -0.75,
+      "drumLengthPx": 214.6,
+      "drumThicknessPx": 42.7
+    },
+    "note": "Approximately matched camera, 1 px is about 2.6% of the thickness; not a retail world dimension."
+  },
+  "records": [
+    {
+      "id": "roller",
+      "sha256": "0833d1166e405a3dc5ac734dde6896b85ba3d2647f3f4a40884da7e6bfc9350c",
+      "drumRadius": 0.2539,
+      "coaxialCapRadius": 0.235,
+      "targetRadius": 0.2005,
+      "inkwaveBefore": {
+        "drumMaxExtentY": 0.2057,
+        "capMaxExtentY": 0.216
+      }
+    },
+    {
+      "id": "s3-roller-compact",
+      "sha256": "757313114d2cdb1220bd8d7cff036a0626499263a53058415f07c085dcc01588",
+      "drumRadius": 0.2466,
+      "coaxialCapRadius": 0.2392,
+      "targetRadius": 0.1947,
+      "inkwaveBefore": {
+        "drumMaxExtentY": 0.2046,
+        "capMaxExtentY": 0.1878
+      }
+    },
+    {
+      "id": "s3-roller-heavy",
+      "sha256": "367e446cad7624fe6423c661e0efff3264629c1b168e10d0c0eeebc86d08def7",
+      "drumRadius": 0.2409,
+      "coaxialCapRadius": 0.2207,
+      "targetRadius": 0.1902,
+      "inkwaveBefore": {
+        "drumMaxExtentY": 0.2127,
+        "capMaxExtentY": 0.2233
+      }
+    },
+    {
+      "id": "s3-roller-hunter",
+      "sha256": "431c46a9d67ad94fd121bd863e8fb5b98b8048195002298d9f0c348c300238ed",
+      "drumRadius": 0.2568,
+      "coaxialCapRadius": null,
+      "targetRadius": 0.2027,
+      "inkwaveBefore": {
+        "drumMaxExtentY": 0.2139,
+        "capMaxExtentY": 0.217
+      }
+    },
+    {
+      "id": "s3-roller-wide",
+      "sha256": "876f6f49da4f1017901302a432b4f889ec1f640e136e139ca6af27273e20c027",
+      "drumRadius": 0.2316,
+      "coaxialCapRadius": 0.2251,
+      "targetRadius": 0.1828,
+      "inkwaveBefore": {
+        "drumMaxExtentY": 0.1962,
+        "capMaxExtentY": 0.2024
+      }
+    }
+  ]
+}

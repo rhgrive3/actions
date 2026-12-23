@@ -14,9 +14,16 @@ test('candidate changes exactly two existing normal amplitudes',()=>{
  assert.throws(()=>adaptInkMicroSurface(path,got,once));
  assert.equal(adaptInkMicroSurface('src/world/paint.js',raw,once),raw);
 });
-test('production composition retains 4mm film, color, coverage and wet coat',()=>{
+test('production composition retains the 20mm film, color, coverage and wet coat',()=>{
  const got=adaptBuildSource(path,raw);
  assert.ok(got.includes('(0.7125 - 0.375 * gFresh)'));
  assert.ok(got.includes('gInkD *= uPpm * 0.02 / 1.9'));
+ // Same-team overlap steps open only after both sides have stopped being freshly wet; the outer
+ // rim (gradA) and the seam between teams keep the full film height.
+ assert.equal(got.split('gTn / (gTnl + 0.05)').length,2);
+ assert.ok(got.includes('gInkD += gTn / (gTnl + 0.05) * 0.6 * (1.0 - smoothstep(0.88, 0.985, gTw)) * 2.4 *'));
+ const order=['float wet =','float gTw = wet;','gTw = max(gTw,','smoothstep(0.88, 0.985, gTw)'].map(x=>got.indexOf(x));
+ assert.ok(order.every((x,i)=>x>0&&(i===0||x>order[i-1])),'wetness is gathered before the step uses it');
+ assert.equal((got.match(/textureLod\(/g)||[]).length,(raw.match(/textureLod\(/g)||[]).length,'no extra paint reads');
  for(const anchor of ['roughnessFactor = mix(gBaseRough, mix(0.26, 0.14, gFresh), gInk);','material.clearcoatF90 = mix(1.0, 0.45, gInk);','base = mix(base, gInkCol, gInk);'])assert.ok(got.includes(anchor));
 });

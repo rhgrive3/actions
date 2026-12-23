@@ -8,6 +8,7 @@ import { ROLLER_MODEL_WORLD_SCALE } from '../runtime/roller-source-scale.mjs';
 import { nativeRollerGripGap } from './roller-support-contact.mjs';
 const ID='s3-roller-heavy';
 const sourceDynamo=JSON.parse(fs.readFileSync(new URL('../reference/roller-source-scale-2026-10-19.json',import.meta.url))).records.find(r=>r.id===ID);
+const sourceDynamoRadius=JSON.parse(fs.readFileSync(new URL('../reference/roller-source-radius-2026-12-23.json',import.meta.url))).records.find(r=>r.id===ID).drumRadius;
 // Main now calibrates the model to the independently measured indexed source
 // width. Inspect authored coordinates in that basis; scaleWeaponDef deliberately
 // preserves the support hand's reach from the main grip along the weapon axis.
@@ -37,7 +38,9 @@ test('Dynamo handle and drum share the measured width midline, with unchanged so
  assert.ok(Math.abs((left+right)/2-d.gripL.pos.x)<1e-7,'support grip uses same centre');
  assert.ok(Math.abs(right-left-sourceDynamo.width*ROLLER_MODEL_WORLD_SCALE)<1e-6,'independent indexed source width normalized to player stature');
  authoredVector(d.muzzle,[-.37,0,1.13]);
- authoredVector(d.fold.pivot,[0,0,.88]);assert.ok(Math.abs(d.drumR/authoredScale-.19)<1e-7);
+ authoredVector(d.fold.pivot,[0,0,.88]);
+ const radius=sourceDynamoRadius*ROLLER_MODEL_WORLD_SCALE;
+ assert.ok(d.drumR<=radius&&d.drumR>radius*.98,'drum radius is the independent source radius, less the rim lip');
  authoredVector(d.gripR.pos,[0,0,-.022]);
  assert.equal(d.gripL.pos.x,0);assert.equal(d.gripL.pos.y,0);
  assert.ok(Math.abs(d.gripL.pos.z-d.gripR.pos.z-.162)<1e-7,'support hand reach preserved');
