@@ -10,8 +10,8 @@ import { resolveGpuEvidenceAsset } from '../../../scripts/lib/inkwave-gpu-eviden
 const root = fs.realpathSync(process.argv[2]),
   scenario = process.argv[3] || 'default';
 assert(['default', '0', '1', 'verify', 'blocked'].includes(scenario));
-const implicit = scenario === 'default' || scenario === 'blocked';
-const mode = implicit ? '1' : scenario;
+// The worker is opt-in: no URL flag means the main thread owns the match.
+const mode = scenario === 'default' ? '0' : scenario === 'blocked' ? '1' : scenario;
 const mime = {
   '.js': 'text/javascript',
   '.mjs': 'text/javascript',
@@ -68,7 +68,7 @@ try {
       },
     });
   });
-  const query = implicit ? '' : '?matchWorker=' + mode;
+  const query = scenario === 'default' ? '' : '?matchWorker=' + mode;
   await page.goto('http://127.0.0.1:' + server.address().port + '/' + query, {
     waitUntil: 'domcontentloaded',
   });

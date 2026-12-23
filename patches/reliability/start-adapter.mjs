@@ -69,8 +69,10 @@ function startup(source, online) {
     source = replaceOnce(source, '    flow.match = m;\n    m.setup();', `    flow.match = m;
     let matchThread;
     // Ranked modes can still look like turf on m.mode before setup().
+    // Opt-in only: its input queue is unbounded, so a device that cannot run
+    // the simulation and both pose passes in real time falls seconds behind.
     const workerMode = m.opts.mode === 'turf' && !m.opts.range && !m.attract && !G.netm && G.level?.native
-      ? (params.get('matchWorker') ?? '1') : '0';
+      ? (params.get('matchWorker') ?? '0') : '0';
     if (workerMode === '1' || workerMode === 'verify') {
       if (typeof Worker !== 'function') {
         this.matchWorkerStats = { state: 'fallback', error: 'Worker unavailable' };
