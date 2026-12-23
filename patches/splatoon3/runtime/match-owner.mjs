@@ -174,8 +174,11 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           const before = clock.ticks;
           const committed =
             clock._committedDebtCommand?.match === m && clock._committedDebtCommand.actor === m.local;
+          const room = MAX_OUTSTANDING_TICKS - (stats.sentTicks - stats.ticks);
+          // No step can follow this sample yet. Leave the press unread, or the
+          // next sample would replace it before any step has seen it.
+          if (!verify && sample && room <= 0) return rememberAim(host, dt);
           if (!verify && !sample) {
-            const room = MAX_OUTSTANDING_TICKS - (stats.sentTicks - stats.ticks);
             game._s3Ticked = clock.advance(options.elapsed ?? dt, () => {}, Math.min(options.budget ?? 240, Math.max(0, room)), options.canAdvance);
             if (game._s3Ticked >= room) {
               // Drop whole steps only. The remainder still paces the next one.

@@ -781,3 +781,28 @@ test('まとめて届いた段では、各キャラの最後の姿勢だけを�
   );
   assert.deepEqual(events[1], ['trigger', { index: 0 }]);
 });
+
+test('上限に達した長いフレームでは入力だけを送らず、短い押下を次の段まで保持する', async () => {
+  const h = hostFixture();
+  h.worker.receive({ type: 'ready' });
+  await h.ready;
+  const debt = () => {
+    h.step(0, { elapsed: 0.3, continuation: true, freezeInput: true, budget: 15 });
+    h.step(0.3, { elapsed: 0, budget: 0, sampleOnly: true });
+  };
+  h.game.input.pressed.add('Space');
+  debt();
+  const stats = h.game.matchWorkerStats;
+  assert.equal(stats.sentTicks, 12);
+  debt(); // the button is up again, still no reply
+  assert.equal(stats.sent, 1);
+  assert(h.game.input.pressed.has('Space'));
+  h.worker.receive(reply(1, 12));
+  h.step(1 / 60);
+  const { frames } = h.worker.messages.at(-1);
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].count, 1);
+  assert(frames[0].input.pressed.has('Space'));
+  assert(!h.game.input.pressed.has('Space'));
+  h.dispose();
+});
