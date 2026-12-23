@@ -263,7 +263,7 @@ function refreshTileThumb(card, lazy = false) {
   const slot = card.querySelector('.iw-wcard__icon');
   const id = stockWeaponThumbnailId(card._wid);
   if (!slot || !/^[a-z0-9_-]+$/.test(id ?? '')) return;
-  const url = new URL(`./assets/weapon-thumbnails/${id}.png`, import.meta.url).href;
+  const url = new URL(`../../assets/wp/${id}.png`, import.meta.url).href;
   const old = slot.querySelector('.iw-wthumb');
   if (old?.src === url) return;
   old?.remove();

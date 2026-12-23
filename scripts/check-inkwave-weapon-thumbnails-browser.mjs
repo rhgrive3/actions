@@ -37,10 +37,10 @@ async function run(source, label, config, stock) {
     let opened = false;
     page.on('pageerror', error => errors.push(error.message));
     page.on('request', request => {
-      if (!opened && request.url().includes('/assets/weapon-thumbnails/')) bootThumbRequests.push(request.url());
+      if (!opened && request.url().includes('/assets/wp/')) bootThumbRequests.push(request.url());
     });
     page.on('response', response => {
-      if (response.url().includes('/assets/weapon-thumbnails/')) responses.push(response);
+      if (response.url().includes('/assets/wp/')) responses.push(response);
     });
     await page.addInitScript(() => {
       localStorage.setItem('inkwave.settings', JSON.stringify({ quality: 'low', shadows: false, bloom: false, minimap: false }));
@@ -144,7 +144,7 @@ async function run(source, label, config, stock) {
           ?.querySelector('.iw-wcard__icon.has-thumb img');
         return img?.naturalWidth && img.src.endsWith('/' + alternate + '.png');
       }, selection, { timeout: 20000 });
-      await page.route('**/assets/weapon-thumbnails/' + selection.standard + '.png', route => route.fulfill({ status: 404, body: '' }));
+      await page.route('**/assets/wp/' + selection.standard + '.png', route => route.fulfill({ status: 404, body: '' }));
       await page.evaluate(async ({ id }) => {
         const ap = await import(new URL('patches/splatoon3/runtime/weapon-appearance.mjs', document.baseURI));
         const art = await import(new URL('patches/local-quality/menu-weapon-art.mjs', document.baseURI));
