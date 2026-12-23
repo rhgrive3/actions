@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import assert from 'node:assert/strict';
-import {readSplatlingBackend,assertSplatlingBackend,assertSplatlingPixels,createSplatlingInspector} from './lib/inkwave-splatling-render-evidence.mjs';
+import {inspectRodRounds,assertRodRounds} from './lib/inkwave-splatling-render-evidence.mjs';
 import { chromium,webkit } from 'playwright';
 const [siteArg,sheetArg,rodArg,outArg]=process.argv.slice(2);
 if(!outArg)throw Error('Usage: node scripts/check-inkwave-projectile-volumes.mjs <site> <sheet-pack> <rod-pack> <evidence> [--webkit --quick]');
@@ -35,51 +35,9 @@ try {
  // Dualies keep the shooter recipe as birth metadata, but the live draw
  // deliberately skips both the generic volume and its fallback in favor of
  // the dedicated body. Inspect its real instances, not a regenerated volume.
- const inspectDualies = async () => {
-  const G=window.__G,T=await import('three');
-  const {bodyParams,BODY_KIND}=await import('/patches/splatoon3/runtime/s3-projectile-shapes.mjs');
-  const system=G.projectiles,heads=system.list.filter(p=>p.delay<=0&&!p._qualityDead);
-  const snapshot=()=>JSON.stringify(system.list.map(p=>[p.wid,p.type,p.age,p.delay,p.damage,p.life,p.radius,p.size,p.grav,p.drag,p.pos.toArray(),p.vel.toArray(),p.seed,JSON.stringify(p.inkMeta)]));
-  const before=snapshot();system._draw();const authorityUnchanged=before===snapshot();
-  const owner=system._s3Shapes,body=owner?.body,matrix=new T.Matrix4(),position=new T.Vector3();
-  const rounds=heads.map((p,i)=>{
-   const params=bodyParams(p,'dualies',p.vel.length());
-   body?.getMatrixAt(i,matrix);position.setFromMatrixPosition(matrix);
-   return {kind:p.s3Shape,attached:params.attached,age:p.age,travel:p.start.distanceTo(p.pos),
-    kindMatches:owner?.bodyData?.getY(i)===BODY_KIND.dualies,
-    positionError:position.distanceTo(p.pos),radius:params.R};
-  });
-  const indices=body?.geometry?.index?.count||0,vertices=body?.geometry?.attributes?.position?.count||0;
-  let visiblePixels=0,opaquePixels=0,emptyPixels=0,calls=0,triangles=0;
-  if(body?.visible&&body.count&&heads.length) {
-   const scene=new T.Scene(),isolated=body.clone();isolated.onBeforeRender=body.onBeforeRender;
-   scene.add(isolated,new T.HemisphereLight(0xffffff,0x444444,3));
-   const light=new T.DirectionalLight(0xffffff,2.2);light.position.set(1,2,3);scene.add(light);
-   const bounds=new T.Box3().setFromPoints(heads.map(p=>p.pos));
-   const extent=bounds.getSize(new T.Vector3()).length()+Math.max(...heads.map(p=>p.start.distanceTo(p.pos)))+0.5;
-   const centre=bounds.getCenter(new T.Vector3());
-   const dir=heads[0].vel.clone().normalize();
-   const side=new T.Vector3().crossVectors(dir,new T.Vector3(0,1,0));
-   if(side.lengthSq()<0.01)side.set(1,0,0);
-   side.normalize().addScaledVector(dir,-.2).add(new T.Vector3(0,.2,0)).normalize();
-   const camera=new T.PerspectiveCamera(45,1,.01,100);
-   camera.position.copy(centre).addScaledVector(side,extent*2);camera.lookAt(centre);
-   const renderer=new T.WebGLRenderer({alpha:true,antialias:false});const target=new T.WebGLRenderTarget(256,256);
-   const rgba=new Uint8Array(256*256*4);
-   try {
-    renderer.setClearColor(0,0);renderer.setRenderTarget(target);renderer.render(scene,camera);
-    ({calls,triangles}=renderer.info.render);renderer.readRenderTargetPixels(target,0,0,256,256,rgba);
-    for(let i=0;i<rgba.length;i+=4){if(rgba[i+3]>0&&Math.max(rgba[i],rgba[i+1],rgba[i+2])>8)visiblePixels++;if(rgba[i+3]>=254)opaquePixels++;}
-    isolated.visible=false;renderer.render(scene,camera);renderer.readRenderTargetPixels(target,0,0,256,256,rgba);
-    for(let i=3;i<rgba.length;i+=4)if(rgba[i]>0)emptyPixels++;
-   } finally {
-    // Instanced buffers are cloned; geometry and material remain game-owned.
-    isolated.dispose();target.dispose();renderer.dispose();renderer.forceContextLoss();
-   }
-  }
-  return {rounds,sameHeads:heads.length===window.volumeHeads.length&&heads.every((p,i)=>p===window.volumeHeads[i]),count:body?.count||0,reportedCount:system.s3ShapeCounts?.body||0,meshVisible:!!body?.visible,
-   indices,vertices,visiblePixels,opaquePixels,emptyPixels,calls,triangles,authorityUnchanged,volumeActive:G.fx.inkVolumes.metrics.active};
- };
+ // The Splatling body is the same kind of rod, so both go through one check
+ // (scripts/lib/inkwave-splatling-render-evidence.mjs).
+ const ROD_KINDS={dualies:'dualies',splatling:'spinner'};
  const cases=[['roller',false],['roller',true],['slosher',false],['dualies',false],['splatling',false],['s3-roller-compact',true],['s3-slosher-diffusion',false]];
  for(const [id,vertical] of cases) {
   const label=id+(vertical?'-vertical':'');console.log('native input',label);
@@ -91,7 +49,7 @@ try {
    if(id==='splatling'){for(let i=0;i<40;i++)g._frame(1/60);g.debug.fire(false);}
    while(ticks++<180&&!G.projectiles.list.some(p=>p._inkVolumeRecipe))g._frame(1/60);
    g.debug.fire(false);
-   if(id==='dualies'){G.projectiles._draw();g._skipRender=false;g.R.render();}
+   if(id==='dualies'||id==='splatling'){G.projectiles._draw();g._skipRender=false;g.R.render();}
    else{g._frame(1/60);g._frame(1/60);g._skipRender=false;g._frame(1/60);}
    const eligible=G.projectiles.list.filter(p=>p._inkVolumeRecipe&&!p._qualityDead&&p.delay<=0);
    const snapshot=p=>[p.wid,p.type,p.age,p.delay,p.damage,p.life,p.radius,p.size,p.grav,p.drag,p.pos.toArray(),p.vel.toArray(),p.seed,JSON.stringify(p.inkMeta)];
@@ -99,42 +57,32 @@ try {
    const visuals=G.projectiles.projectileVisuals,historyOwned=eligible.filter(p=>visuals?.handles(p)).length;
    window.volumeHeads=eligible;return {id,vertical,ticks,eligible:eligible.length,recipes:eligible.map(p=>p._inkVolumeRecipe),metrics:{...e.metrics},history:{owned:historyOwned,visible:!!visuals?.mesh?.visible,triangles:visuals?.stats?.triangles||0,indices:visuals?.geometry?.drawRange?.count||0},authorityUnchanged:before===after,calls:G.renderer.info.render.calls,triangles:G.renderer.info.render.triangles,positions:eligible.map(p=>p.pos.toArray())};
   },{id,vertical});
-  if(id==='splatling')data.splatling=await page.evaluate(readSplatlingBackend);
   result.pendingCase=data; // Preserve the failing backend evidence too.
   assert(data.eligible>0,'native action emitted volume heads: '+label);assert(data.authorityUnchanged);
-  if(id==='dualies'){
-   assert.equal(data.metrics.active,0,'Dualies must not draw a generic ink volume');
-   assert.equal(data.history.owned,0,'Dualies are not owned by the history renderer');
-   data.dualies={first:await page.evaluate(inspectDualies)};
+  if(ROD_KINDS[id]){
+   const rodKind=ROD_KINDS[id];
+   assert.equal(data.metrics.active,0,label+' must not draw a generic ink volume');
+   assert.equal(data.history.owned,0,label+' is not owned by the history renderer');
+   data.rod={first:await page.evaluate(inspectRodRounds,rodKind)};
    await page.screenshot({path:path.join(out,label+'-first-game.png')});
-   data.dualies.detachedTick=await page.evaluate(async()=>{
+   data.rod.detachedTick=await page.evaluate(async(rodKind)=>{
     const {bodyParams}=await import('/patches/splatoon3/runtime/s3-projectile-shapes.mjs');
     const G=window.__G,g=window.__inkwave;
     let tick=0;
     g._skipRender=true;
     try {
      while(tick<4&&window.volumeHeads.every(p=>G.projectiles.list.includes(p))&&
-       window.volumeHeads.some(p=>bodyParams(p,'dualies',p.vel.length()).attached)) {
+       window.volumeHeads.some(p=>bodyParams(p,rodKind,p.vel.length()).attached)) {
       g._frame(1/60);tick++;
      }
     } finally {g._skipRender=false;}
     G.projectiles._draw();g.R.render();return tick;
-   });
-   assert(data.dualies.detachedTick>0,'Dualies detach after further native flight');
-   data.dualies.detached=await page.evaluate(inspectDualies);
-   for(const phase of ['first','detached']){
-    const check=data.dualies[phase];
-    assert.equal(check.count,data.eligible,label+' '+phase+' dedicated instances');
-    assert.equal(check.reportedCount,check.count);
-    assert(check.meshVisible&&check.indices>0&&check.vertices>0&&check.calls>0&&check.triangles===check.indices/3*check.count,label+' '+phase+' submitted geometry');
-    assert(check.sameHeads);assert.equal(check.rounds.length,check.count);
-    assert(check.rounds.every(p=>p.kind==='dualies'&&p.kindMatches&&p.positionError<1e-4&&p.radius>0&&p.attached===(phase==='first')),label+' '+phase+' native trajectory and body phase: '+JSON.stringify(check.rounds));
-    assert(check.visiblePixels>0&&check.opaquePixels>0&&check.emptyPixels===0,label+' '+phase+' ink pixels with empty negative control');
-    assert(check.authorityUnchanged);assert.equal(check.volumeActive,0);
-   }
+   },rodKind);
+   assert(data.rod.detachedTick>0,label+' detaches after further native flight');
+   data.rod.detached=await page.evaluate(inspectRodRounds,rodKind);
+   for(const phase of ['first','detached'])assertRodRounds(data.rod[phase],rodKind,phase,data.eligible);
    await page.screenshot({path:path.join(out,label+'-detached-game.png')});
-  }else if(id==='splatling')assertSplatlingBackend(data);
-  else if(data.history.owned){
+  }else if(data.history.owned){
    assert.equal(data.history.owned,data.eligible,'one presentation backend per native volley: '+label);
    assert(data.history.visible&&data.history.triangles>0&&data.history.indices===data.history.triangles*3,'history-owned native heads have visible uploaded geometry: '+label);
    assert.equal(data.metrics.active,0,'history-owned bodies must not duplicate the volume draw: '+label);
@@ -142,24 +90,7 @@ try {
   assert.equal(data.metrics.overflow,0,'bounded native volley fits: '+label);
   if(vertical)assert(data.recipes.every(x=>x==='roller-vertical'),'jump + fire must select actual vertical mode');
   assert(data.recipes.every(x=>x===data.recipes[0]));await page.screenshot({path:path.join(out,label+'-game.png')});
-  if(id==='splatling'){
-   data.views=await page.evaluate(createSplatlingInspector);data.grazing=[];
-   for(const [view,dir]of [['front',[0,.3,-1]],['side',[1,.2,0]],['oblique',[1,.7,-1]],['top',[0,1,.001]],['bottom',[0,-1,.001]]]){
-    const check=await page.evaluate(dir=>renderSplatlingView(dir),dir);
-    assertSplatlingPixels(check,view);
-    assert.equal(check.instances,data.eligible,'every retained native Splatling body is rendered: '+view);
-    await page.locator('#splatling-inspect').screenshot({path:path.join(out,label+'-'+view+'.png')});data.grazing.push({view,...check});
-   }
-   data.shader=await page.evaluate(()=>readSplatlingShaderEvidence());data.negativeControls=[];
-   for(const [fault,pattern]of [['half-alpha',/interior opacity/],['black-side',/black side/]]){
-    const check=await page.evaluate(fault=>renderSplatlingView([1,.2,0],fault),fault);
-    assert(check.visiblePixels>0&&check.calls>0&&check.triangles>0&&check.suppressedPixels===0&&check.instances===data.eligible,'old positive-pixel checks still pass the injected fault');
-    assert.throws(()=>assertSplatlingPixels(check,fault),pattern);
-    data.negativeControls.push({fault,...check,oldPixelGatePasses:true,newGuardRejects:true});
-    await page.locator('#splatling-inspect').screenshot({path:path.join(out,label+'-negative-'+fault+'.png')});
-   }
-   await page.evaluate(()=>disposeSplatlingInspector());
-  }else if(id!=='dualies'){
+  if(!ROD_KINDS[id]){
   // Render the very same native heads, with their original positions/data,
   // in a controlled scene. The game's camera is not modified by inspection.
   data.views=await page.evaluate(async()=>{

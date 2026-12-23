@@ -34,7 +34,7 @@ test('every Spinner and Dualies base/alternate emits visible muzzle ink on admit
       assert.equal(flashes.length,fires.length,id+' lost or duplicated a muzzle burst');
       for(let i=0;i<flashes.length;i++){
         const burst=flashes[i],shot=fires[i];
-        assert.equal(burst.kind,'shooter',id+' uses existing shot muzzle recipe');
+        assert.equal(burst.kind,dualies.includes(id)?'shooter-rod':'shooter',id+' muzzle recipe: Dualies leave no loose drops');
         assert.ok(Number.isFinite(burst.at.x+burst.at.y+burst.at.z+
           burst.dir.x+burst.dir.y+burst.dir.z),id+' finite FX');
         assert.ok(burst.at.distanceTo(shot.muzzle)<=.51,id+' FX still belongs to its firing muzzle');

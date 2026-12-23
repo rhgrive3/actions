@@ -68,7 +68,7 @@ test('actual projectile idle draw resets every owned mesh and returns independen
  const current=declaration(source,null,'drawS3Shapes').source;
  const funcs=[current.replace('R.idleMeshes','[R.body, R.slashH, R.slashV, R.shell, R.core]'),current].map(s=>new Function(s+';return drawS3Shapes;')());
  const results=funcs.map(fn=>{
-  const mesh=()=>({count:5,visible:true}),R={body:mesh(),slashH:mesh(),slashV:mesh(),shell:mesh(),core:mesh(),wetSlashV:mesh(),sheets:{bursts:[],drills:[],mesh:mesh(),drillMesh:mesh()}};
+  const mesh=()=>({count:5,visible:true}),R={body:mesh(),slashH:mesh(),slashV:mesh(),shell:mesh(),core:mesh(),wetSlashV:mesh(),splashLoops:new Map(),sheets:{bursts:[],drills:[],mesh:mesh(),drillMesh:mesh()}};
   R.idleMeshes=[R.body,R.slashH,R.slashV,R.shell,R.core];const ranges=[];R.sparks={visible:true,userData:{count:12},geometry:{setDrawRange(...args){ranges.push(args);}}};
   const system={list:[],_s3Shapes:R},first=fn(system),second=fn(system);assert.notEqual(first,second);first.body=99;assert.equal(second.body,0);
   return{meshes:[...R.idleMeshes,R.wetSlashV,R.sheets.mesh,R.sheets.drillMesh],sparkVisible:R.sparks.visible,sparkCount:R.sparks.userData.count,ranges,counters:second};
