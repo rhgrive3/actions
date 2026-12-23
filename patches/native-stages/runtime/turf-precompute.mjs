@@ -5,6 +5,9 @@ const MAX_DETAIL_PLANES = 65535;
 const MAX_TURF_PACK_BYTES = 2 * 1024 * 1024;
 const HEX = /^[0-9a-f]{64}$/;
 const packs = new WeakMap();
+const restored = new WeakSet();
+const workerDonors = new WeakMap();
+const WORKER_TURF_DIGEST_BUDGET_MS = 125;
 
 export const bitBytes = n => Math.ceil(n / 8);
 export const bitAt = (bits, i, offset = 0) => (bits[offset + (i >>> 3)] >>> (i & 7)) & 1;
@@ -21,9 +24,9 @@ export function validTurfPack(spec) {
     HEX.test(spec.sha256) && HEX.test(spec.assetSha256);
 }
 
-export function rememberTurfPack(data, spec, packed) {
+export function rememberTurfPack(data, spec, packed, shareWithWorker = true) {
   if (validTurfPack(spec) && packed instanceof Uint8Array && packed.length === spec.bytes)
-    packs.set(data, {spec, packed});
+    packs.set(data, {spec, packed, shareWithWorker});
 }
 
 export function takeTurfPack(data, level) {
@@ -82,4 +85,91 @@ export function packTurfLevel(level, byFace) {
   }
   if (represented !== byFace.size) throw Error('Unsupported Turf detail plane membership');
   return {packed, planes};
+}
+
+
+// Only NativeLevel calls this after restoring the entire admitted pack. Keep
+// the page payload private, tied to this published source/level, never to a
+// mutable map id or an unverified copy of live Turf output.
+export function noteRestoredTurfPack(level, {spec, packed, shareWithWorker}) {
+  restored.add(level);
+  if (!shareWithWorker) return;
+  workerDonors.set(level, {
+    spec: Object.freeze({...spec}), packed, data: level.data,
+    manifest: level.manifest, faces: level.faces, turfIgnore: level.turfIgnore,
+    optimization: level._nativeOptimization,
+  });
+}
+export const usedTurfPack = level => restored.has(level);
+
+function expectedWorkerPack(build, data) {
+  const {id, sourceSha256} = data?.manifest || {};
+  const stages = build?.prebuilt?.stages;
+  if (typeof id !== 'string' || !stages || !Object.hasOwn(stages, id)) return null;
+  const entry = stages[id], spec = entry?.turf;
+  const source = build?.stages?.find?.(stage => stage.id === id);
+  if (!validTurfPack(spec) || !HEX.test(sourceSha256) || source?.sourceSha256 !== sourceSha256 ||
+      spec.id !== id || !HEX.test(spec.rulesSha256) || !HEX.test(spec.sourceStageSha256) ||
+      !HEX.test(spec.stageSha256) || spec.stageSha256 !== entry.stageSha256 ||
+      !(data.mask instanceof Uint8Array) || data.mask.length !== spec.cells ||
+      !Array.isArray(data.manifest.faces) || data.manifest.faces.length !== spec.faces) return null;
+  return spec;
+}
+// Include any newer canonical schema fields without a parallel list of Turf
+// layout rules. The receiver trusts only metadata already admitted by build.
+function sameSpec(a, b) {
+  return !!a && Object.keys(a).length === Object.keys(b).length &&
+    Object.keys(b).every(key => Object.hasOwn(a, key) && Object.is(a[key], b[key]));
+}
+
+export function workerTurfPack(level, projection, build) {
+  const donor = workerDonors.get(level);
+  if (!donor || level.data !== donor.data || level.manifest !== donor.manifest ||
+      level.faces !== donor.faces || level.turfIgnore !== donor.turfIgnore ||
+      !Object.is(level.nativeWaterY, donor.spec.waterY) ||
+      !Object.is(level._nativeOptimization, donor.optimization) ||
+      projection?.manifest?.id !== level.manifest.id ||
+      projection.manifest.sourceSha256 !== level.manifest.sourceSha256 ||
+      projection.mask !== level.data.mask || projection.triangles !== level.data.triangles ||
+      projection.triangleFace !== level.data.triangleFace || level.faces.length !== donor.spec.faces) return null;
+  const spec = expectedWorkerPack(build, projection);
+  if (!spec || !sameSpec(donor.spec, spec) || donor.packed.length !== spec.bytes) return null;
+  // Transfer only this bounded copy. The existing page owner (including a
+  // future rematch on the same level) and its authenticated bytes stay live.
+  try {
+    return {spec: donor.spec, sourceSha256: level.manifest.sourceSha256,
+      optimization: donor.optimization, packed: donor.packed.slice()};
+  } catch {
+    return null;
+  }
+}
+
+export async function admitWorkerTurfPack(data, packet, build, optimization) {
+  const spec = expectedWorkerPack(build, data);
+  if (!spec || !packet || !sameSpec(packet.spec, spec) ||
+      packet.sourceSha256 !== data.manifest.sourceSha256 ||
+      !Object.is(packet.optimization, optimization) ||
+      !(packet.packed instanceof Uint8Array) || packet.packed.byteOffset !== 0 ||
+      packet.packed.byteLength !== spec.bytes || packet.packed.buffer.byteLength !== spec.bytes ||
+      !(packet.packed.buffer instanceof ArrayBuffer) || !globalThis.crypto?.subtle) return false;
+  let timer;
+  try {
+    const deadline = performance.now() + WORKER_TURF_DIGEST_BUDGET_MS;
+    const digest = await Promise.race([
+      globalThis.crypto.subtle.digest('SHA-256', packet.packed),
+      new Promise(resolve => { timer = setTimeout(() => resolve(null), WORKER_TURF_DIGEST_BUDGET_MS); }),
+    ]);
+    // An unusually delayed verifier cannot hold up the authoritative stage
+    // build or register anything after the ordinary constructor has begun.
+    if (!digest || performance.now() > deadline) return false;
+    const hex = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
+    if (hex !== spec.sha256) return false;
+    // A Worker is a receiver, not another retained source for a rematch.
+    rememberTurfPack(data, spec, packet.packed, false);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }

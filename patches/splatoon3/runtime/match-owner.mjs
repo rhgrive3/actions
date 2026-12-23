@@ -16,6 +16,8 @@ import {
 } from './match-bridge.mjs';
 import { present } from './match-view.mjs';
 import { createActorFrameDecoder } from './match-actor-delta.mjs';
+import { workerTurfPack } from '../../native-stages/runtime/engine.mjs';
+import { nativeStageBuild } from '../../native-stages/runtime/build-config.mjs';
 
 const setups = new WeakMap();
 let actorEpoch = 0;
@@ -82,7 +84,7 @@ function initial(G, m, game) {
   };
 }
 
-export function prepare(game, G, m, flow, mode, { simulationPoseOnly = false, actorSnapshotDelta = false } = {}) {
+export function prepare(game, G, m, flow, mode, { simulationPoseOnly = false, actorSnapshotDelta = false, reuseTurfPack = true } = {}) {
   const stats = (game.matchWorkerStats = {
     state: 'loading',
     sent: 0,
@@ -95,6 +97,8 @@ export function prepare(game, G, m, flow, mode, { simulationPoseOnly = false, ac
     maxBatch: 0,
     maxPaintBytes: 0,
     paintBytes: 0,
+    nativeTurfPack: 'not-sent',
+    nativeTurfPackBytes: 0,
     compared: 0,
     mismatches: 0,
     withinTolerance: 0,
@@ -276,11 +280,26 @@ export function prepare(game, G, m, flow, mode, { simulationPoseOnly = false, ac
         try {
           if (data.type === 'error') throw Error(data.message + ' ' + data.stack);
           if (data.type === 'boot') {
-            worker.postMessage({ ...initial(G, m, game), verify, simulationPoseOnly: stats.simulationPoseOnly, actorSnapshotEpoch: epoch });
+            const packet = { ...initial(G, m, game), verify, simulationPoseOnly: stats.simulationPoseOnly, actorSnapshotEpoch: epoch };
+            const turf = reuseTurfPack && G.level.native ? workerTurfPack(G.level, packet.level, nativeStageBuild) : null;
+            if (turf) {
+              packet.turfPack = turf;
+              stats.nativeTurfPack = 'sent';
+              stats.nativeTurfPackBytes = turf.packed.byteLength;
+              try {
+                worker.postMessage(packet, [turf.packed.buffer]);
+              } catch {
+                delete packet.turfPack;
+                stats.nativeTurfPack = 'fallback';
+                stats.nativeTurfPackBytes = 0;
+                worker.postMessage(packet);
+              }
+            } else worker.postMessage(packet);
             return;
           }
           if (data.type === 'ready') {
             clearTimeout(timeout);
+            if (stats.nativeTurfPack === 'sent') stats.nativeTurfPack = data.turfPack === true ? 'used' : 'fallback';
             map = forwardMap(m, verify, () => checking);
             if (!verify) restoreTargets = mirrorTargets(G, m);
             started = true;

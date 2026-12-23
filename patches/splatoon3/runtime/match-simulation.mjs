@@ -1,7 +1,8 @@
 import { Match } from '../../../src/game/match.js';
 import { G, on } from '../../../src/core/ctx.js';
 import { NavGraph } from '../../../src/game/nav.js';
-import { NativeLevel, NativePhysics } from '../../native-stages/runtime/engine.mjs';
+import { NativeLevel, NativePhysics, admitWorkerTurfPack, usedTurfPack } from '../../native-stages/runtime/engine.mjs';
+import { nativeStageBuild } from '../../native-stages/runtime/build-config.mjs';
 import { Character } from '../../../src/game/character.js';
 import { PaintSystem } from '../../../src/world/paint.js';
 import { Projectiles } from '../../../src/game/weapons.js';
@@ -90,6 +91,7 @@ function camera(c, first) {
 }
 
 async function init(d) {
+  if (d.turfPack) await admitWorkerTurfPack(d.level, d.turfPack, nativeStageBuild, d.optimization);
   verify = d.verify;
   encodeActors = !verify && d.actorSnapshotEpoch != null ? createActorFrameEncoder(d.actorSnapshotEpoch) : null;
   const input = Object.create(Input.prototype);
@@ -249,7 +251,7 @@ async function init(d) {
     if (!verify) events.push(['state', state, drops]);
     if (state === 'playing') rig.follow(m.local, true);
   });
-  self.postMessage({ type: 'ready' });
+  self.postMessage({ type: 'ready', turfPack: usedTurfPack(level) });
 }
 
 function step(d) {

@@ -188,7 +188,7 @@ test('照合モードはメインのジャイロ入力を消費しない', () =>
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-function hostFixture(controller, options) {
+function hostFixture(controller, options, turfTest) {
   const mapSync = [], presentations = [];
   let epoch;
   let disposed,
@@ -205,8 +205,10 @@ function hostFixture(controller, options) {
     terminate() {
       this.stopped = true;
     }
-    postMessage(data) {
-      this.messages.push(structuredClone(data));
+    postMessage(data, transfer) {
+      if (data.type === 'init' && transfer?.length && turfTest?.rejectTransfer)
+        throw new DOMException('QA transfer rejected', 'DataCloneError');
+      this.messages.push(transfer ? structuredClone(data, { transfer }) : structuredClone(data));
     }
     receive(data) {
       this.onmessage({ data });
@@ -224,6 +226,9 @@ function hostFixture(controller, options) {
     performance,
     structuredClone,
     createMailbox,
+    workerTurfPack: turfTest?.makePack,
+    nativeStageBuild: {},
+    fields: value => value ?? {},
     createActorFrameDecoder(value) { epoch = value; return createActorFrameDecoder(value); },
     capturePadMotion,
     signalInput,
@@ -258,6 +263,13 @@ function hostFixture(controller, options) {
     },
   };
   const G = { match, time: 0 };
+  if (turfTest) {
+    match.opts = {};
+    Object.assign(G, {
+      level: { native: true, faces: [], data: {}, manifest: {} },
+      nav: {}, paint: { size: 2048, grid: new Uint8Array(4), turfTotal: 4 },
+    });
+  }
   const clock = new FixedClock();
   const ready = prepare(game, G, match, { current: () => true }, '1', options);
   return {
@@ -275,6 +287,29 @@ function hostFixture(controller, options) {
     dispose: () => disposed({ match }),
   };
 }
+test('Worker INIT transfers only the optional Turf copy and retries stock INIT if the transfer fails', async () => {
+  for (const [enabled, rejectTransfer, expected] of [[true,false,'sent'],[true,true,'fallback'],[false,false,'not-sent']]) {
+    const source = Uint8Array.of(3, 1);
+    let copy;
+    const h = hostFixture(null, { reuseTurfPack: enabled }, {
+      rejectTransfer,
+      makePack() { copy = source.slice(); return { packed: copy }; },
+    });
+    h.worker.receive({ type: 'boot' });
+    assert.equal(h.worker.messages.length, 1);
+    assert.equal(h.worker.messages[0].type, 'init');
+    assert.equal(h.game.matchWorkerStats.nativeTurfPack, expected);
+    assert.deepEqual(source, Uint8Array.of(3, 1));
+    if (expected === 'sent') {
+      assert.equal(copy.byteLength, 0);
+      assert.deepEqual(h.worker.messages[0].turfPack.packed, source);
+    } else {
+      assert.equal(h.worker.messages[0].turfPack, undefined);
+    }
+    h.dispose();
+    await h.ready;
+  }
+});
 test('起動失敗なら通常経路に戻り、試合開始後の障害なら古い状態から再開しない', async () => {
   const a = hostFixture();
   a.step(0.1);

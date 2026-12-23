@@ -7,7 +7,7 @@ import { classifyNativeDecorPolicy } from './native-decor.mjs';
 import { restoreSolidPlates } from './native-solid-plates.mjs';
 import { THIN_TRIM_PAINT_DEPTH } from './native-physics.mjs';
 import { nativeDetailPlanes, restoreNativeDetailPlanes } from './native-paint-detail.mjs';
-import { bitAt, bitBytes, takeTurfPack, turfPlaneColumns } from './turf-precompute.mjs';
+import { bitAt, bitBytes, takeTurfPack, turfPlaneColumns, noteRestoredTurfPack } from './turf-precompute.mjs';
 import { PLAYER } from '../../../src/config.js';
 const DOWN = new THREE.Vector3(0,-1,0);
 const UNDERTOW_SHOT_TRIM='FldObj_Temple01_PntSet_pCube22110_1__PillarBase00';
@@ -165,9 +165,10 @@ function* classifyTurfCells(level){
  return excluded;
 }
 
-function* restoreTurfCells(level, {spec, packed}) {
+function* restoreTurfCells(level, pack) {
+ const {spec, packed} = pack;
  // Preserve both warmed caches before the first shot. An ill-shaped derived
- // table is not valid input for this level; run the complete old classifier.
+ // table is not valid input for this level and cannot become a Worker donor.
  if(!restoreNativeDetailPlanes(level,turfPlaneColumns(spec,packed),spec.planes)){
   yield* classifyTurfCells(level);
   return;
@@ -184,6 +185,7 @@ function* restoreTurfCells(level, {spec, packed}) {
   if ((i & 63) === 63) yield;
  }
  level.turfIgnore = ignore;
+ noteRestoredTurfPack(level, pack);
 }
 
 function yieldLevelBuild(){

@@ -95,6 +95,7 @@ function startup(source, online) {
       if (!m.ranked) await matchThread.prepare(this, G, m, flow, workerMode, {
         simulationPoseOnly: params.get('matchWorkerPose') === 'sim',
         actorSnapshotDelta: params.get('matchWorkerSnapshot') === 'delta',
+        reuseTurfPack: params.get('matchWorkerTurfPack') !== '0',
       });
     }`, 'offline worker admission');
   }

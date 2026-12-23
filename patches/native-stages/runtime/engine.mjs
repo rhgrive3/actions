@@ -28,3 +28,5 @@ export {nativeJumpAttachTransition,updateNativeJumpAttach} from './native-jump-a
 export {nativeCombatWet,nativeCombatPathGoal} from './native-combat-support.mjs';
 export {nativeOrdinaryJumpInput,nativeOrdinaryJumpCommitted} from './native-jump-input.mjs';
 export {nativeWallApproachTransition,nativeApproachJumpTransition,updateNativeApproach,nativeApproachEdgeAllowed} from './native-approach.mjs';
+
+export { admitWorkerTurfPack, workerTurfPack, usedTurfPack } from './turf-precompute.mjs';
