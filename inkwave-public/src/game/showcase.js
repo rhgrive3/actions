@@ -2702,8 +2702,10 @@ export class Showcase {
       const bar = domBox('.iw-lobby:not(.is-leaving) .iw-lob__bar');
       const top = domBox('.iw-lobby:not(.is-leaving) .iw-lob__top'), stat = domBox('.iw-lobby:not(.is-leaving) .iw-lob__status');
       R.l = (side && side.r < W * 0.6 ? side.r : 3.6 * u + 27 * u) + 1.2 * u;
-      R.r = W - 2.4 * u;
-      R.t = Math.max(top && top.b < H * 0.4 ? top.b : 9 * u, stat && stat.b < H * 0.4 ? stat.b : 0) + 0.4 * u;
+      // the team sheet is a column on the right (with the room status on top of it): the line-up stands beside it
+      const sheet = domBox('.iw-lobby:not(.is-leaving) .iw-lob__roster'), beside = !!sheet && sheet.l > W * 0.55;
+      R.r = beside ? sheet.l - 1.2 * u : W - 2.4 * u;
+      R.t = Math.max(top && top.b < H * 0.4 ? top.b : 9 * u, !beside && stat && stat.b < H * 0.4 ? stat.b : 0) + 0.4 * u;
       R.b = (bar && bar.t > H * 0.5 ? bar.t : H - 13 * u) - 0.8 * u;
     }
     return R;

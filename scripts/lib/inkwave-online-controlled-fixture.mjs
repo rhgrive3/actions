@@ -31,7 +31,7 @@ export function fixture(method, options = {}) {
     document, navigator: { clipboard: { readText: options.readClipboard || (() => Promise.resolve('BCEFG')) } },
     tu: s => s, t: s => s, tr: s => s,
     h, clamp: (v, a, b) => Math.max(a, Math.min(b, v)), prefersReducedMotion: () => true,
-    splatSVG: () => '', dripsSVG: () => '', weaponIcon: () => '', SQUID: '', G: {},
+    zevantOnlineThumb() {}, zevantOnlineHero() {}, splatSVG: () => '', dripsSVG: () => '', weaponIcon: () => '', SQUID: '', G: {},
     GLYPHS: new Proxy({}, { get: () => '' }), CODE_ABC: 'BCEFGHJKLMNPQRTUVXYZ23456789',
     JOIN_ERR: { 'Room not found': { title: 'ROOM NOT FOUND', text: 'No room uses that code. Double-check it with your friend — rooms close when everyone leaves.', icon: 'question' } },
     fnv: () => 0, tagArt: () => '', tagTitle: () => '', tagNum: () => '', colorVars() {}, restartAnim() {}, safeCall: f => f(), touchPrimary: options.touch !== false,

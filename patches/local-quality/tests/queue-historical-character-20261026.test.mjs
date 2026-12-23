@@ -31,10 +31,12 @@ const oracle=JSON.parse(oracleBytes);
 const raw=rel=>fs.readFileSync(new URL('../../../inkwave-public/'+rel,import.meta.url),'utf8');
 const baseline=(rel,source)=>{
  const frozen=oracle.modules[rel]?.source;
- if(frozen===undefined)return adaptBuildSource(rel,source);
+ if(frozen===undefined)return adaptBuildSource(rel,source,{wardrobe:false});
  return rel==='src/game/character-hair.js'?adoptCurrentHairDetail(frozen):frozen;
 };
-const candidate=(rel,source)=>adaptBuildSource(rel,source);
+// The per-outfit wardrobe cuts are a later look change, not an optimization:
+// both sides here keep the one shared cloth mesh the frozen source describes.
+const candidate=(rel,source)=>adaptBuildSource(rel,source,{wardrobe:false});
 // Only the frozen textual boundary uses the preceding composition. Runtime
 // geometry and pose cases below still compare the complete default pipeline.
 function historicalOwnerCandidate(rel,source,reviewedPreBobKnotGeo=false){
@@ -46,10 +48,12 @@ function historicalOwnerCandidate(rel,source,reviewedPreBobKnotGeo=false){
   parse(actual,{ecmaVersion:'latest',sourceType:'module'});
   for(const changed of [live+'\n',live.slice(1)])assert.throws(()=>restoreReviewedOctolingOwner(rel,changed),/complete current raw Octoling owner/);
  }
- const prior=adaptBuildSource(rel,source,{queueVisualWorld20261031:false,queueUiAudio20261031:false,queueWeapons20261031:false,dualiesStanceSpread:false,reviewedHotpaths20261107:false,auditFixes20261122:false,nonWasmWaste:false,showcaseStance:false,reviewedPreBobKnotGeo});
+ const prior=adaptBuildSource(rel,source,{queueVisualWorld20261031:false,queueUiAudio20261031:false,queueWeapons20261031:false,dualiesStanceSpread:false,reviewedHotpaths20261107:false,auditFixes20261122:false,nonWasmWaste:false,showcaseStance:false,wardrobe:false,reviewedPreBobKnotGeo});
  const replay=adaptReviewedHotpaths20261107(rel,adaptDualiesStanceSpread(rel,adaptQueueWeapons20261031(rel,adaptQueueUiAudio20261031(rel,adaptQueueVisualWorld20261031(rel,prior))),replaceOnce),replaceOnce);
- assert.equal(adaptShowcaseStance(rel,adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,replay,replaceOnce),replaceOnce),replaceOnce),adaptBuildSource(rel,source,{reviewedPreBobKnotGeo}),rel+' complete later queue replay retains composition for the selected source epoch');
- return prior;
+ assert.equal(adaptShowcaseStance(rel,adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,replay,replaceOnce),replaceOnce),replaceOnce),adaptBuildSource(rel,source,{wardrobe:false,reviewedPreBobKnotGeo}),rel+' complete later queue replay retains composition for the selected source epoch');
+ // The Dualies slide pose also drives the hip height: one more exported pose
+ // channel, newer than every owner epoch below.
+ return rel==='src/game/character.js'?replaceOnce(prior,'SQY,SQXZ,HLP,HLY });','SQY,SQXZ,HLP });','hip-height pose channel export'):prior;
 }
 const pair=rel=>[baseline(rel,raw(rel)),candidate(rel,raw(rel))];
 const bytes=a=>Buffer.from(a.buffer,a.byteOffset,a.byteLength);

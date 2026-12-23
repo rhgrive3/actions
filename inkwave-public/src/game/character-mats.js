@@ -499,7 +499,7 @@ float iwDigitSD(vec2 q, int dgt) {
 }
 /** Base colour of shirt-slot fragments (tee body = part 1, sleeves = part 2). */
 vec3 iwShirtCol(vec3 p, vec2 uv, float part) {
-  if (uPattern < 3.5) return mix(uShirt, uTeam, iwShirtPattern(p));
+  if (uPattern < 3.5) return mix(uShirt, uTeam, part > 1.5 && uPattern > 1.5 && uPattern < 2.5 ? 1.0 : iwShirtPattern(p)); // raglan sleeves are team all the way down
   float pat = floor(uPattern + 0.5);
   vec3 c = uShirt;
   float ax = abs(p.x), zc = p.z + 0.012;
