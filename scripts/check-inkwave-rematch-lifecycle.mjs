@@ -67,6 +67,11 @@ page.on('pageerror', (e) => errors.push(String(e.message).slice(0, 400)));
 page.on('response', (r) => { if (r.status() >= 400) missing.push(r.status() + ' ' + r.url()); });
 // Count live listeners on window / document / screen.orientation / visualViewport and live intervals: anything that
 // is added per round without being removed shows up as growth.
+// The first touch ever asks where the shoot button goes, in a modal over the
+// home screen. That question has its own check; start with it answered.
+await page.addInitScript(() => {
+  try { localStorage.setItem('inkwave.touchLayout', JSON.stringify({ preset: 'two' })); } catch {}
+});
 await page.addInitScript(() => {
   try { localStorage.setItem('inkwave.settings', JSON.stringify({ quality: 'low', lang: 'en', matchLength: 180 })); } catch {}
   const counts = (window.__lifecycleListeners = new Map()), live = new WeakMap();
@@ -280,6 +285,9 @@ const waitForFocusFrame = async () => {
     ]);
   } finally { clearTimeout(timer); }
 };
+// The menus draw no selection ring while touch owns them (design-refresh hides
+// the cursor under .is-touch), so the touch phase waits for alignment only and
+// the caller asserts that the ring stays undrawn. Keyboard must draw it.
 const alignedFocusSnapshot = async (phase) => operationTrace.run('aligned focus: ' + phase, async () => {
   const start = Date.now();
   let last = null;
@@ -291,7 +299,7 @@ const alignedFocusSnapshot = async (phase) => operationTrace.run('aligned focus:
     last = await snap();
     history.record(last, { waitStartedMs, waitEndedMs, snapshotEndedMs: Date.now() - start, ...frameWait });
     last.focusHistory = history.history;
-    if (last.ringOn && last.ringVisible && last.ringOnFocus === true) return last;
+    if (last.ringOn && last.ringOnFocus === true && last.ringVisible === (phase !== 'touch-owned menu')) return last;
   } while (Date.now() - start < 30000);
   return last;
 });
@@ -363,8 +371,8 @@ try {
     check(i + 1, 'menu', menu.menu === 'main' && menu.screen === 'main' && menu.screens === 1 && !menu.starting && !menu.modal, 'one live main menu screen', menu);
     check(i + 1, 'menu', menu.huds === 1 && menu.hudOverlays === 1 && menu.menuLayers === 1 && menu.mobileRoots === 1 && menu.duplicateIds.length === 0, 'no duplicated UI roots or ids', menu);
     check(i + 1, 'menu', menu.hudHidden && !menu.touchVisible && menu.touchDown.length === 0 && menu.judges === 0, 'HUD and touch controls retired in the menus', menu);
-    check(i + 1, 'menu', menu.focusConnected === true && menu.ringOn && menu.ringVisible && menu.ringOnFocus === true,
-      'touch-owned main-menu button has its native visible focus-aligned selection ring', menu);
+    check(i + 1, 'menu', menu.focusConnected === true && menu.ringOn && !menu.ringVisible && menu.ringOnFocus === true,
+      'touch-owned main-menu button keeps a focus-aligned selection ring that is not drawn', menu);
     await page.keyboard.press('ArrowDown');
     const keyboardMenu = await alignedFocusSnapshot('keyboard handoff');
     round.keyboardFocusHistory = keyboardMenu.focusHistory;

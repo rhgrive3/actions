@@ -13,7 +13,7 @@ PLAY 画面の3枚目のカード「練習場」、または `?range` で開く�
 | `install.mjs` | `Match` / `Game` へのフック。`opts.range` の試合だけで動く |
 | `stage/zones.mjs` | 全座標の唯一の定義（ゾーン、看板、ダミー、パッド、ワープ地点） |
 | `stage/layout.mjs` `props.mjs` `surfaces.mjs` `murals.mjs` | 既存ステージ方式（mapkit、PropKit、texlib slot 31–33、壁画アトラス）による地形 |
-| `runtime/` | セッション（ダミー、パッド、リセット、補給、ワープ）、HUD、看板、メニュー、文言 |
+| `runtime/` | セッション（ダミー、パッド、リセット、補給、ワープ）、HUD、看板、壁の表示、メニュー、文言 |
 | `styles/range.css` | 練習場 HUD・モードカード・ポーズ画面 |
 | `assets/` | AO ライトマップ（`layoutHash` 一致時のみ使用）、カード画像 |
 | `tools/bake-ao.mjs` | AO 再ベイク（地形を変えたら必須。古いベイクはゲームが拒否し、テストも失敗する） |

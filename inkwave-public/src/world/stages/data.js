@@ -7,7 +7,7 @@ const stageLoaders = new Map([
   ['cargo', () => import('./cargo/data.js').then(m => m.STAGE)],
   ['range', () => import('./range-data.js').then(m => m.STAGE)],
   ['tidewater', () => import('./tidewater/map3-stickers.js').then(m => ({drawMurals:m.drawTidewaterStickers, compactMuralAtlas:true}))],
-  ['kelpline', () => import('./kelpline/map3-stickers.js').then(m => ({drawMurals:m.drawKelplineStickers, compactMuralAtlas:true}))],
+  ['kelpline', () => import('./kelpline/map3-stickers.js').then(m => ({drawMurals:m.drawKelplineStickers, compactMuralAtlas:true, stripPlacements:m.kelplineStripPlacements}))],
 ]);
 export async function prepareStageData(id) {
   const load = stageLoaders.get(id);

@@ -62,6 +62,8 @@ const WEAPON_MODEL_FAMILIES = Object.freeze([
   'variants-accepted-basic-shooters-followup', 'variants-accepted-roller-three-followup',
   'variants-accepted-brush-two-followup', 'variants-accepted-starz-hornz-followup',
   'variants-patternz-followup',
+  'dualies-rebuild-registry', 'dualies-splat-rebuild', 'dualies-dapple-rebuild', 'dualies-glooga-rebuild',
+  'dualies-squelchers-rebuild', 'dualies-tetra-rebuild', 'dualies-douser-rebuild',
 ]);
 const WEAPON_MODEL_FAMILY = new RegExp(`^runtime/weapon-models/(${WEAPON_MODEL_FAMILIES.join('|')})\\.mjs$`);
 const contains = (parent, child) => parent === child || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);

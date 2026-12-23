@@ -40,7 +40,8 @@ test('composed CSS keeps stroke widths and scopes the line geometry to the Charg
   assert.match(tail, /\.iw-ret--charger \.iw-ret__line\.l \{ left: -18\.6px; \}/);
   assert.match(tail, /\.iw-ret--charger \.iw-ret__line\.r \{ left: 12\.6px; \}/);
   assert.match(tail, /\.iw-ret--charger \.iw-ret__line\.d \{ top: 12px; width: 1\.75px; height: 4\.2px; \}/);
-  assert.doesNotMatch(tail, /stroke-width/, 'ring, arc and notch strokes keep their original widths');
+  // Later layers (match screens) have strokes of their own; none of them may restyle a reticle.
+  assert.doesNotMatch(tail, /\.iw-ret[^{}]*\{[^}]*stroke-width/, 'ring, arc and notch strokes keep their original widths');
   assert.match(css, /\.iw-ret--charger \.iw-ret__track \{ stroke-width: 1\.4;/);
   assert.match(css, /\.iw-ret--charger \.iw-ret__charge \{ stroke: var\(--self-light\); stroke-width: 2\.9;/);
   // Other reticles keep the shared cross-line rule.

@@ -9,7 +9,7 @@
 // the INK COURSE pad paints the swim course with your ink, and travel moves you to a zone's reference stand.
 import * as THREE from 'three';
 import { G, on, emit } from '../../../src/core/ctx.js';
-import { PLAYER, WEAPONS, WEAPON_ORDER } from '../../../src/config.js';
+import { PLAYER, WEAPONS } from '../../../src/config.js';
 import { Actor } from '../../../src/game/actor.js';
 import { interruptSpecialForObjective } from '../../splatoon3/runtime/all-specials.mjs';
 import { clearSpecialGaugeLocks } from '../../splatoon3/runtime/tacticooler-gauge.mjs';
@@ -18,7 +18,7 @@ import { RangePads } from './pads.mjs';
 import { RangeHud } from './hud.mjs';
 import { L } from './strings.mjs';
 import {
-  GALLERY_TARGETS, DODGE_TARGET, DODGE_RAIL, DODGE_STAND, SPECIAL_TARGETS, SPECIAL_CENTER, CAROUSEL, CONSOLE, RESUPPLY_PADS, PAD_R, PAD_DWELL,
+  GALLERY_TARGETS, DODGE_TARGET, DODGE_RAIL, DODGE_STAND, SPECIAL_TARGETS, SPECIAL_CENTER, CAROUSEL, CLASS_PADS, CONSOLE, RESUPPLY_PADS, PAD_R, PAD_DWELL,
   TRAVEL, SWIM, PAINT_FLOOR, zoneAt, ZONES, FIRE_Z, WALL_FACE_Z,
 } from '../stage/zones.mjs';
 
@@ -129,15 +129,12 @@ export class RangeSession {
   // ------------------------------------------------------------------ pads
   _padDefs() {
     const defs = [];
-    // The hub ring fits seven non-overlapping training pads. The pause weapon
-    // picker retains the complete catalog, including every newly registered main.
-    // Variant kits are interleaved in WEAPON_ORDER, but the seven physical
-    // pads must stay on the original weapon families. The pause picker exposes
-    // the full catalog, including alternates.
-    const carousel = WEAPON_ORDER.filter(id => id !== 'charger_scope' && !WEAPONS[id]?.variantOf).slice(0, 7);
-    carousel.forEach((id, i) => {
+    // One pad per weapon class, each handing out that class's standard main. Every other main and every variant
+    // kit stays in the pause picker, which lists the complete catalog.
+    const carousel = CLASS_PADS.filter(([, id]) => WEAPONS[id]);
+    carousel.forEach(([cls, id], i) => {
       const a = -Math.PI / 2 + (i / carousel.length) * Math.PI * 2;
-      defs.push({ id: 'weapon:' + id, kind: 'weapon', weapon: id, x: CAROUSEL.center[0] + Math.cos(a) * CAROUSEL.r, z: CAROUSEL.center[1] + Math.sin(a) * CAROUSEL.r, color: '#35405a' });
+      defs.push({ id: 'weapon:' + id, kind: 'weapon', weapon: id, cls, x: CAROUSEL.center[0] + Math.cos(a) * CAROUSEL.r, z: CAROUSEL.center[1] + Math.sin(a) * CAROUSEL.r, color: '#8d95a5' });
     });
     for (const c of CONSOLE) defs.push({ id: c.id, kind: c.id, x: c.pos[0], z: c.pos[1], color: c.color });
     RESUPPLY_PADS.forEach(([x, z], i) => defs.push({ id: 'resupply:' + i, kind: 'resupply', x, z, color: '#a9822a' }));

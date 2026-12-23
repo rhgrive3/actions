@@ -88,6 +88,19 @@ test('emitted proof requires exact input keys and both root/versioned artifact d
   const files={[r.sourceInputKey]:r.sourceSha256,[r.inputKey]:r.targetSha256};const paths=[r.target,'_versions/'+rev+'/'+r.target];const artifacts=Object.fromEntries(paths.map(p=>[p,sha(data)]));for(const p of paths)put(root,p,data);
   const m={build:{revision:rev},files,artifacts};const save=()=>put(root,'inkwave-build.json',JSON.stringify(m));save();assert.equal(verifyMappedReference(repo,r.source,r.ref,root).emittedVerified,true);
   for(const key of Object.keys(files)){assert.equal(verifyMappedReference(repo,r.source,r.ref,root).emittedVerified,true);const v=files[key];files[key]='0'.repeat(64);save();assert.throws(()=>verifyMappedReference(repo,r.source,r.ref,root),/input manifest mismatch/);files[key]=v;save();}
+  // #2212 changed the startup target and the showcase owner, not their references.
+  const previousGearProofs={
+   'inkwave-public/local-hair/game-boot.mjs':[r.inputKey,'54d4d843091807d7016ccc372b882e8dcc088ac4bd96091114b3dfccbda9392c'],
+   'inkwave-public/src/game/showcase.js':[r.sourceInputKey,'2ec5a7a3906e96e4f17997d443a3f0a1ffec51f3afba117ff20590e303d20004']
+  };
+  const previous=previousGearProofs[r.source];
+  if(previous){
+   const [key,digest]=previous,current=files[key];
+   assert.notEqual(current,digest);
+   files[key]=digest;save();
+   assert.throws(()=>verifyMappedReference(repo,r.source,r.ref,root),/input manifest mismatch/);
+   files[key]=current;save();
+  }
   for(const p of paths){assert.equal(verifyMappedReference(repo,r.source,r.ref,root).emittedVerified,true);put(root,p,'changed');assert.throws(()=>verifyMappedReference(repo,r.source,r.ref,root),error=>{assert.equal(error.message,'Reference emitted artifact mismatch: '+p);return true;});put(root,p,data);}
   assert.equal(verifyMappedReference(repo,r.source,r.ref,root).emittedVerified,true);
   delete artifacts[paths[1]];save();assert.throws(()=>verifyMappedReference(repo,r.source,r.ref,root),/artifact mismatch/);
@@ -152,6 +165,41 @@ test('historical navigation and facade digests do not substitute for current emi
  });
 });
 
+// #2216 decorates the same layout/props/mural references without moving their owners.
+test('practice-range stage redesign pins each existing owner to the new exact target', () => {
+ const targets = [
+  ['layout', '020d45e10967e00270b2dfe10e29de0c61a9e5e80ef8ce01a5c16a78249a0eb2', '8903cb70167972cac2388dbb5f92f7b70ed2abb032a6971df8b7c84c84014acb', 3],
+  ['props', '7e2f44a39a28683c5e51b411ad0f9f31d77b765fb94fa921f408aee33d169674', '3e25e26649a3360fae11c5a3992e335c4bf47b759d56907f864c7ed58565ed85', 2],
+  ['murals', 'fd228b4b15569278271cf9b180cb424f457bbe347db7cfa2d395e64c802ac2e5', '5541174932dcdc23b272f1afac24b3e761f67ee4c73113415bfa65d079bd38b2', 2],
+ ];
+ for (const [name, reviewed, previous, expected] of targets) {
+  const rows = SOURCE_SITE_REFERENCES.filter(r => r.target === `patches/practice-range/stage/${name}.mjs`);
+  assert.equal(rows.length, expected);
+  for (const row of rows) fixture(root => {
+   assert.equal(row.targetSha256, reviewed);
+   const current = fs.readFileSync(path.join(repo, row.target));
+   assert.equal(sha(current), reviewed);
+   put(root, row.source, fs.readFileSync(path.join(repo, row.source)));
+   put(root, row.target, current);
+   assert.equal(verifyMappedReference(root, row.source, row.ref).target, row.target);
+   put(root, row.target, Buffer.concat([current, Buffer.from('\n// unreviewed range mutation\n')]));
+   assert.throws(() => verifyMappedReference(root, row.source, row.ref), /Pinned reference source mismatch/);
+   put(root, row.target, current);
+   const site = path.join(root, 'site'), rev = 'b'.repeat(64), payload = Buffer.from('export {};');
+   const paths = [row.target, '_versions/' + rev + '/' + row.target];
+   for (const p of paths) put(site, p, payload);
+   const artifacts = Object.fromEntries(paths.map(p => [p, sha(payload)]));
+   const files = {[row.sourceInputKey]: row.sourceSha256, [row.inputKey]: previous};
+   const save = () => put(site, 'inkwave-build.json', JSON.stringify({build: {revision: rev}, files, artifacts}));
+   save();
+   assert.throws(() => verifyMappedReference(root, row.source, row.ref, site), /input manifest mismatch/);
+   files[row.inputKey] = reviewed;
+   save();
+   assert.equal(verifyMappedReference(root, row.source, row.ref, site).emittedVerified, true);
+  });
+ }
+});
+
 test('aggregate native registry admits only its reviewed prebuilt descriptor target, not the primary body', () => fixture(root => {
  const row=SOURCE_SITE_REFERENCES.find(r=>r.target==='patches/native-stages/runtime/registry.mjs');
  assert.equal(row.targetSha256,'5eaa9132beca15ac3e5ba9ea9769258bce73bc295ee5331e757465836e1495f1');
@@ -173,12 +221,20 @@ test('aggregate native registry admits only its reviewed prebuilt descriptor tar
 
 test('reviewed native recovery engine exact epoch rejects old and tampered target proofs', () => fixture(root => {
  const row=SOURCE_SITE_REFERENCES.find(r=>r.target==='patches/native-stages/runtime/engine.mjs');
- const reviewed='7bf0190e65a7d84167ebf71c863071142033653c48f402e6b18715505798db26';
- const previous='0e4312862c7e22923d056af96d68a999c6877f9c3551b7434778f7f656e410de';
+ const reviewed='0dc171a349bf134015d26bd314de1a40e76f80654db7db9284037bfbb3399b4c';
+ // Only the existing source-menu re-export gained stagePhotoFallback.
+ const previous=['7bf0190e65a7d84167ebf71c863071142033653c48f402e6b18715505798db26','0e4312862c7e22923d056af96d68a999c6877f9c3551b7434778f7f656e410de'];
  assert.equal(row.targetSha256,reviewed);
  const current=fs.readFileSync(path.join(repo,row.target));assert.equal(sha(current),reviewed);
  put(root,row.source,fs.readFileSync(path.join(repo,row.source)));put(root,row.target,current);
  assert.equal(verifyMappedReference(root,row.source,row.ref).target,row.target);
+ const withoutStagePhotoFallback=Buffer.from(current.toString().replace(
+  '{ nativeStageArt, stagePhotoFallback, showNativeWorldRecovery }',
+  '{ nativeStageArt, showNativeWorldRecovery }'
+ ));
+ assert.equal(sha(withoutStagePhotoFallback),previous[0]);
+ put(root,row.target,withoutStagePhotoFallback);
+ assert.throws(()=>verifyMappedReference(root,row.source,row.ref),/Pinned reference source mismatch/);
  put(root,row.target,Buffer.concat([current,Buffer.from('\n// unreviewed engine mutation\n')]));
  assert.throws(()=>verifyMappedReference(root,row.source,row.ref),/Pinned reference source mismatch/);
  put(root,row.target,current);
@@ -187,7 +243,7 @@ test('reviewed native recovery engine exact epoch rejects old and tampered targe
  const files={[row.sourceInputKey]:row.sourceSha256,[row.inputKey]:reviewed};
  const save=()=>put(site,'inkwave-build.json',JSON.stringify({build:{revision:rev},files,artifacts:Object.fromEntries(paths.map(p=>[p,sha(payload)]))}));
  save();assert.equal(verifyMappedReference(root,row.source,row.ref,site).emittedVerified,true);
- files[row.inputKey]=previous;save();assert.throws(()=>verifyMappedReference(root,row.source,row.ref,site),/input manifest mismatch/);
+ for(const digest of previous){files[row.inputKey]=digest;save();assert.throws(()=>verifyMappedReference(root,row.source,row.ref,site),/input manifest mismatch/);}
  files[row.inputKey]=reviewed;save();
  for(const p of paths){put(site,p,'tampered');assert.throws(()=>verifyMappedReference(root,row.source,row.ref,site),/artifact mismatch/);put(site,p,payload);}
  assert.equal(verifyMappedReference(root,row.source,row.ref,site).emittedVerified,true);

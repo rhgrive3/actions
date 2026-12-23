@@ -194,6 +194,13 @@ const placement=[
   [.31,1.74,.56,1.21], // beside the kiosk timetable, not on its glass
 ];
 
+// The shared KRAKEN strip repeats across a face and ran under the departure
+// ramp. Fit one complete copy (crop inside atlas row 3) to the open 4.2 m of
+// that wall; the opposite face keeps the same single mark.
+export const kelplineStripPlacements = [
+  {id:3, x:14, y:768+34, w:680, h:190, place:[.32,3.58,.72,1.0], fx:[.72,.56]},
+];
+
 export function drawKelplineStickers(g,region){
   // Clamped face UVs sample past the print. Leave a genuine transparent
   // gutter INSIDE each returned atlas rectangle as well as between cells.

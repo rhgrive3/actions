@@ -175,6 +175,8 @@ export function adaptIdleSource(rel, code, replace) {
           this.R.releasePausedFrame?.();
           if (this.R.composer?.renderToScreen !== false) this.R.composer?.releaseInactiveTargets?.();
           sm.needsUpdate = false;
+          // No composer pass runs here to end on the screen: the podium must not follow a target left bound earlier.
+          G.renderer?.setRenderTarget?.(null);
           if (typeof clearResultsCanvasBackdrop === 'function') clearResultsCanvasBackdrop(G.renderer);
         } else if (pausedFrame.paused && !pausedFrame.draw) {
           // Preserve the WebGL backdrop through page composition without

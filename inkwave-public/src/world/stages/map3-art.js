@@ -10,7 +10,10 @@ import { dressTidewaterLife, arcadeClerestorySide } from './map3-tidewater-life.
 import { dressKelplineLife, drawKelplinePortalMember, drawKelplineQuayDeck } from './map3-kelpline-life.js';
 import { washstandFrame, washstandPlanter, civicBays } from './tidewater/map3-civic-fronts.js';
 import { marketArchRib, marketDeckEdge } from './tidewater/map3-gallery-frame.js';
+import { drawKelplineStructure } from './kelpline/map3-structure.js';
+import { drawFreightYard } from './kelpline/map3-freight-yard.js';
 import { dressFreightFace, kelplineFreightWall } from './kelpline/map3-freight-facades.js';
+import { drawWaterfrontRow } from './map3-waterfront-row.js';
 import { G } from '../../core/ctx.js';
 
 const TAU = Math.PI * 2;
@@ -79,6 +82,9 @@ function gradePropColor(color) {
   return '#' + [k(0), k(8), k(4)].map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
 }
 
+// Large exterior masonry repeats its stone every 4 WU (joints every 2 WU).
+const EXTERIOR_STONE_SIZE = 6, EXTERIOR_STONE_UV = 1 / 4;
+
 class ArtBuilder {
   constructor(stage, quality = 'high') { this.stage = stage; this.palette = MAP3_ART_PALETTES[stage.id]; this.quality = quality; this.buckets = new Map(); this.records = []; this.owner = null; }
   scope(id, constraint, run) {
@@ -87,6 +93,14 @@ class ArtBuilder {
   }
   add(material, geometry, color, position = [0, 0, 0], size = [1, 1, 1], rotation = null) {
     const g = geometry.clone();
+    if (geometry === box && material === 'stone' && this.owner?.constraint === 'exterior' && Math.max(...size) > EXTERIOR_STONE_SIZE) {
+      // A unit box stretches one stone tile over the whole quay. Repeat it in
+      // world units instead; BoxGeometry orders its faces +-x, +-y, +-z.
+      const uv = g.attributes.uv, [w, h, d] = size, spans = [[d, h], [w, d], [w, h]];
+      for (let i = 0; i < uv.count; i++) {
+        const [su, sv] = spans[i >> 3]; uv.setXY(i, uv.getX(i) * su * EXTERIOR_STONE_UV, uv.getY(i) * sv * EXTERIOR_STONE_UV);
+      }
+    }
     quaternion.identity(); if (rotation?.isQuaternion) quaternion.copy(rotation); else if (rotation) quaternion.setFromEuler(new THREE.Euler(...rotation));
     matrix.compose(vector.fromArray(position), quaternion, scale.fromArray(size)); g.applyMatrix4(matrix);
     if (this.quality === 'low' && this.owner?.constraint === 'exterior') {
@@ -138,6 +152,9 @@ class ArtBuilder {
     s.lineTo(w / 2, d / 2 - r); s.lineTo(w / 2 - r, d / 2); s.lineTo(-w / 2 + r, d / 2);
     s.lineTo(-w / 2, d / 2 - r); s.lineTo(-w / 2, -d / 2 + r); s.closePath();
     const g = new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false, steps: 1 });
+    if (mat === 'stone' && this.owner?.constraint === 'exterior' && Math.max(w, h, d) > EXTERIOR_STONE_SIZE) {
+      const uv = g.attributes.uv; for (let i = 0; i < uv.array.length; i++) uv.array[i] *= EXTERIOR_STONE_UV;
+    }
     g.rotateX(-Math.PI / 2); this.add(mat, g, col, [x, y - h / 2, z]); g.dispose();
   }
   finish(group, materials, castShadow) {
@@ -299,7 +316,8 @@ function floorArt(b, floor) {
       { a: [x0 - 0.012, z0 + 0.06], b: [x0 - 0.012, z1 - 0.06], yaw: Math.PI / 2 },
       { a: [x1 + 0.012, z0 + 0.06], b: [x1 + 0.012, z1 - 0.06], yaw: Math.PI / 2 },
     ];
-    for (const f of faces) {
+    // Kelpline's edges are real channel beams (kelpline/map3-structure.js).
+    if (b.stage.id !== 'kelpline') for (const f of faces) {
       const length = Math.hypot(f.b[0] - f.a[0], f.b[1] - f.a[1]), cx = (f.a[0] + f.b[0]) / 2, cz = (f.a[1] + f.b[1]) / 2;
       const point = (t, h) => [f.a[0] + (f.b[0] - f.a[0]) * t, h, f.a[1] + (f.b[1] - f.a[1]) * t];
       // Non-inkable safety trim on every ledge lip: it stays readable over
@@ -323,7 +341,7 @@ function floorArt(b, floor) {
         for (let t = 0.08; t < 0.98; t += Math.max(1.8 / length, 0.05)) b.box('stone', p.stone, ...point(t, y - 0.38), 0.08, 0.35, 0.022, f.yaw);
       }
     }
-    if (raised) {
+    if (raised && b.stage.id !== 'kelpline') {
       // The opaque underside is not a paint target. Steel bay framing gives the
       // real slab a structural underside without lowering available headroom.
       b.box('metal', p.dark, (x0 + x1) / 2, bottom - 0.001, (z0 + z1) / 2, x1 - x0 - 0.07, 0.002, z1 - z0 - 0.07);
@@ -572,12 +590,11 @@ const SPRAY = ['#f0419a', '#2fc6e0', '#9bd63a', '#8f5cf0', '#ffb21f'];
 // Kelpline's working-pier street dressing on real facade faces: a framed
 // chain-link screen, a run of yellow/black barrier tape and loose spray
 // squiggles (original strokes, no lettering). All of it is flush skin.
-function pierDressing(b, wall, f, h, side, seed) {
-  const p = b.palette;
+function pierDressing(b, f, h, side, seed) {
   // Chain-link screen in the middle third of the face, clear of the end
   // shutters and the upper print.
   const sw = Math.min(3.2, f.width * 0.34), sh = Math.min(1.5, h * 0.4);
-  const cx = (seed % 2 ? 1 : -1) * Math.min(f.width * 0.16, 1.4), x0 = cx - sw / 2, x1 = cx + sw / 2, y0 = 0.34, y1 = y0 + sh;
+  const cx = (side < 2 ? 1 : -1) * Math.min(f.width * 0.16, 1.4), x0 = cx - sw / 2, x1 = cx + sw / 2, y0 = 0.34, y1 = y0 + sh;
   for (const [ax, ay, bx, by] of [[x0, y0, x1, y0], [x0, y1, x1, y1], [x0, y0, x0, y1], [x1, y0, x1, y1]])
     faceStrip(b, f, 'metal', '#4a5257', ax, ay, bx, by, 0.06, 0.02);
   for (let k = -1; k <= 1; k += 2) {
@@ -611,7 +628,6 @@ function pierDressing(b, wall, f, h, side, seed) {
     }
     faceStrip(b, f, 'metal', '#f4f1e6', x - 0.45, base - 0.28, x + 0.38, base - 0.2, 0.03, 0.02);
   }
-  void p;
 }
 
 // Four existing masonry abutments carry the two market spans. A punched
@@ -663,6 +679,62 @@ function bridgePier(b, wall) {
   casting.dispose();
 }
 
+// Coping, base course and closed joints for the rounded walls. The arc's
+// straight pieces leave open wedges on their outer side, and the octagon had
+// no edge at all. Flat strips keep the broad face inkable; nothing exceeds the
+// structural-skin allowance or changes the solids behind it.
+function roundWallJoinery(b, wall, tide) {
+  const { kind, center: [cx, cz] } = wall.shape;
+  if (wall.walkable || (kind !== 'arc' && kind !== 'octagon')) return;
+  const p = b.palette, { y0, y1 } = wall;
+  // Draw one vertical strip between two plan points, facing right of a -> c.
+  const strip = (mat, color, a, c, v0, v1, proud) => {
+    const dx = c[0] - a[0], dz = c[1] - a[1], length = Math.hypot(dx, dz), nx = -dz / length, nz = dx / length;
+    const yaw = Math.atan2(nx, nz);
+    b.add(mat, sheet, color, [(a[0] + c[0]) / 2 + nx * proud, (v0 + v1) / 2, (a[1] + c[1]) / 2 + nz * proud],
+      [length, v1 - v0, 1], [0, yaw, 0]);
+  };
+  const course = (a, c, crown = y1) => {
+    strip('stone', p.dark, a, c, y0 + .02, y0 + .17, .012);
+    strip('metal', tide ? p.accent : p.metal, a, c, crown - .20, crown - .06, .012);
+  };
+  b.scope(wall.id, 'architecture-skin', () => {
+    if (kind === 'octagon') {
+      const { radius } = wall.shape;
+      const point = i => { const a = (i + .5) * Math.PI / 4; return [cx + radius * Math.cos(a), cz + radius * Math.sin(a)]; };
+      // Diagonal corner slabs sit .10 lower than the four cardinal arms.
+      for (let i = 0; i < 8; i++) course(point(i + 1), point(i), i % 2 ? y1 : y1 - .1);
+      // The .10 steps between arms and slabs bake almost black. Pale risers
+      // soften them; the ones facing away from the sun still read as a line.
+      const A = radius * Math.cos(Math.PI / 8), hs = radius * Math.sin(Math.PI / 8);
+      for (let q = 0; q < 4; q++) {
+        const co = Math.cos(q * Math.PI / 2), si = Math.sin(q * Math.PI / 2), at = (x, z) => [cx + x * co - z * si, cz + x * si + z * co];
+        strip('stone', '#fffaf0', at(hs, A), at(hs, hs), y1 - .1, y1, .008);
+        strip('stone', '#fffaf0', at(hs, hs), at(A, hs), y1 - .1, y1, .008);
+      }
+      return;
+    }
+    const { r, t, a0, a1, n } = wall.shape, step = (a1 - a0) / n * Math.PI / 180;
+    const half = (r - t / 2) * Math.tan(Math.abs(step) / 2);
+    const corner = (i, radial, along) => {
+      const a = a0 * Math.PI / 180 + (i + .5) * step, s = Math.sign(step) * along * half;
+      return [cx + radial * Math.cos(a) - s * Math.sin(a), cz + radial * Math.sin(a) + s * Math.cos(a)];
+    };
+    const inner = r - t / 2, outer = r + t / 2;
+    for (let i = 0; i < n; i++) {
+      course(corner(i, outer, 1), corner(i, outer, -1));
+      course(corner(i, inner, -1), corner(i, inner, 1));
+      if (i === n - 1) continue;
+      // Stone pier across the open wedge, and its small triangular cap.
+      const a = corner(i, outer, 1), c = corner(i + 1, outer, -1), tip = corner(i, inner, 1);
+      strip('stone', p.stone, c, a, y0, y1, 0);
+      const cap = new THREE.BufferGeometry();
+      cap.setAttribute('position', new THREE.Float32BufferAttribute([tip, c, a].flatMap(([x, z]) => [x, y1, z]), 3));
+      cap.computeVertexNormals(); b.add('stone', cap, p.stone); cap.dispose();
+    }
+  });
+}
+
 // Narrow architectural joinery belongs to the same real walls as collision and
 // ink. The large faces stay uncovered: these are street facades, not more props
 // on top of empty platforms. Existing material buckets/print atlas are reused.
@@ -671,7 +743,7 @@ function builtSpaceArt(b, layout) {
   for (const wall of layout.map3Architecture?.walls || []) {
     // Rounded walls keep their own octagon/arc faces; rectangular joinery
     // would float off the curve, so they are left as clean paintable surfaces.
-    if (wall.shape) continue;
+    if (wall.shape) { roundWallJoinery(b, wall, tide); continue; }
     if (tide && /_bridge_street_wall_(?:front|rear)$/.test(wall.id)) {
       bridgePier(b, wall);
       continue;
@@ -695,16 +767,18 @@ function builtSpaceArt(b, layout) {
       const longSides = wall.rect[1] - wall.rect[0] >= wall.rect[3] - wall.rect[2] ? [0, 2] : [1, 3];
       for (const side of longSides) faceFrame(b, wall, side, f => {
         if (f.width < 1.2 || h < 1.8) return;
+        // Kelpline's two halves carry the same dressing on the same hand.
+        const half = tide || wall.id.startsWith('A_') ? side : (side + 2) % 4;
         if (tide && /_inner_market_party_wall$/.test(wall.id) && side === (wall.id.startsWith('A_') ? 1 : 3))
           return civicBays(b, f, true);
-        if (!tide && f.width >= 5.5 && h >= 2.8) pierDressing(b, wall, f, h, side, wall.id.length);
+        if (!tide && f.width >= 5.5 && h >= 2.8) pierDressing(b, f, h, half, wall.id.length);
         // A few full-height piers establish a building's bays. Their flush
         // projection stays inside MAP3_ART_SKIN_EPSILON and cannot snag actors.
-        for (let x = -f.width / 2 + .16; x <= f.width / 2 - .15; x += Math.max(3.8, (f.width - .32) / Math.ceil(f.width / 5))) {
+        if (tide) for (let x = -f.width / 2 + .16; x <= f.width / 2 - .15; x += Math.max(3.8, (f.width - .32) / Math.ceil(f.width / 5))) {
           f.panel(tide ? 'stone' : 'metal', tide ? p.warm : p.dark, x, h / 2, .10, h - .32);
         }
         if (h < 3 || f.width < 5) return;
-        const end = side < 2 ? -1 : 1, x = end * (f.width / 2 - .80);
+        const end = half < 2 ? -1 : 1, x = end * (f.width / 2 - .80);
         // Closed service shutter, explicitly on a solid face. No doorway or
         // recess is represented as traversable without matching physics.
         f.panel('metal', p.dark, x, 1.05, .78, 1.55);
@@ -751,7 +825,7 @@ export function createMap3Art(scene, level, { castShadow = true, quality } = {})
       b.scope(floor.id, 'civic-terrace-skin', () =>
         faceFrame(b, face, floor.id.startsWith('A_') ? 0 : 2, f => civicBays(b, f, false)));
     }
-    if (stage.id === 'tidewater') tidewaterExterior(b); else kelplineExterior(b);
+    if (stage.id === 'tidewater') tidewaterExterior(b); else { drawKelplineStructure(b, level.layout); kelplineExterior(b); drawFreightYard(b); }
     if (stage.id === 'tidewater') dressTidewaterLife(b, level.layout); else dressKelplineLife(b, level.layout);
     b.finish(group, materials, castShadow); scene.add(group);
   } catch (error) {
@@ -965,20 +1039,8 @@ function waterfrontQuays(b) {
       for (const z of [-22.8, 13.5]) b.box('stone', p.stone, sign * 60, 0.5, sign * z, 22, 2.0, 5.6);
       b.box('stone', p.stone, sign * 73, -0.4, 0, 18, 3.6, 158);
     } else b.box('stone', p.stone, sign * 74, 0.5, 0, 22, 4.0, 158);
-    const buildingX = sign * (tide ? 73 : 75);
-    for (let i = 0; i < 6; i++) {
-      const z = -65 + i * 25, height = (tide ? 9 : 13) + (i % 3) * 2.2, depth = 17 + i % 2 * 3;
-      const color = i % 3 === 0 ? p.accent : p.stone;
-      b.chamfer('stone', color, buildingX, top + height / 2, z, 12, height, depth, 0.28);
-      b.chamfer('metal', p.dark, buildingX, top + height + 0.16, z, 12.5, 0.32, depth + 0.5, 0.18);
-      const facadeX = buildingX - sign * 6.02;
-      for (let floor = 0; floor < Math.floor(height / 2.8); floor++) for (let bay = -2; bay <= 2; bay++) {
-        b.box('metal', p.dark, facadeX, top + 1.65 + floor * 2.8, z + bay * depth / 6, 0.035, 1.35, depth / 7.2);
-        b.box('metal', p.metal, facadeX - sign * 0.08, top + 1.65 + floor * 2.8, z + bay * depth / 6, 0.05, 1.38, 0.065);
-        b.box('metal', p.warm, facadeX - sign * 0.17, top + 2.40 + floor * 2.8, z + bay * depth / 6, 0.36, 0.10, depth / 6.7);
-      }
-      if (tide && i % 2 === 0) exteriorPlanter(b, sign * 64.8, top, z, 2.6, 2.3);
-    }
+    drawWaterfrontRow(b, sign, tide ? 67 : 70, top);
+    if (tide) for (const z of [-65, -15, 35]) exteriorPlanter(b, sign * 64.8, top, z, 2.6, 2.3);
   });
 }
 
