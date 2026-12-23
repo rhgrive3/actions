@@ -24,8 +24,8 @@ const TriangleWorld = new Function(
 
 test('NAT-01 NativeLevel.containsOnFace scalar triangle AABB precheck matches full Triangle.containsPoint across 2000 random points', () => {
   const nativeLevelSrc = readRepo('patches/native-stages/runtime/native-level.mjs');
-  const NativeLevel = new Function('THREE', 'Level', nativeLevelSrc
-    .replace(/^import .*;$/gm, '').replace(/^export /gm, '') + '\nreturn NativeLevel;')(THREE, class {});
+  const NativeLevel = new Function('THREE', 'Level', 'TriangleWorld', nativeLevelSrc
+    .replace(/^import .*;$/gm, '').replace(/^export /gm, '') + '\nreturn NativeLevel;')(THREE, class {}, TriangleWorld);
 
   const count = 64;
   const triangles = new Float32Array(count * 9);

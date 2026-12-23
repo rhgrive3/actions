@@ -20,8 +20,9 @@ async function fixture({compressed=null,chunks=[],digest=crypto.webcrypto.subtle
   }
   if(fetchError)throw fetchError;return{ok:true,body:{getReader:()=>({read:()=>read?read():Promise.resolve(at<chunks.length?{value:chunks[at++],done:false}:{done:true}),cancel:async()=>{calls.cancel++;},releaseLock:()=>{calls.release++;}})},arrayBuffer:async()=>{calls.arrayBuffer++;if(metadata)return metadata.buffer.slice(metadata.byteOffset,metadata.byteOffset+metadata.byteLength);throw Error('stream must not allocate a full chunk');}};}});
  const synthetic=values=>new vm.SyntheticModule(Object.keys(values),function(){for(const [k,v]of Object.entries(values))this.setExport(k,v);},{context});
+ const turf=new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/turf-precompute.mjs',import.meta.url),'utf8'),{context});
  const mod=new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/prebuilt-load.mjs',import.meta.url),'utf8'),{context});
- await mod.link(s=>s==='./build-config.mjs'?synthetic({nativeStageBuild:{prebuilt:{baseURL:'/native/',deflateArrays:compressed!==null}}}):synthetic({PREBUILT_SCHEMA:2,unpackFacesAsync(){throw Error('unused')}}));await mod.evaluate();return {api:mod.namespace,calls};
+ await mod.link(s=>s==='./build-config.mjs'?synthetic({nativeStageBuild:{prebuilt:{baseURL:'/native/',deflateArrays:compressed!==null}}}):s==='./turf-precompute.mjs'?turf:synthetic({PREBUILT_SCHEMA:2,unpackFacesAsync(){throw Error('unused')}}));await mod.evaluate();return {api:mod.namespace,calls};
 }
 test('verified stream fills only its final buffer range without materializing the chunk',async()=>{
  const bytes=Uint8Array.from({length:1003},(_,i)=>i%256),chunks=[];for(let i=0;i<bytes.length;i+=13)chunks.push(bytes.subarray(i,i+13));
