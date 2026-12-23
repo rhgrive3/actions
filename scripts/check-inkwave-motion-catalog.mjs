@@ -531,6 +531,11 @@ async function runCatalog({ prefix, scenarios, modules, contentHash, footLayout,
   const { splatCardText } = await import(prefix + 'patches/splatoon3/runtime/death-card.mjs');
   const deathCardProbe = splatCardText('water', null, value => value);
   if (deathCardProbe?.cause !== 'the sea' || deathCardProbe?.who !== null) throw Error('Installed death-card helper mismatch');
+  // Offline matches load the match owner (with its view and bridge) on demand and
+  // run match-simulation in the Worker; load the emitted modules here as well.
+  const matchOwner = await import(prefix + 'patches/splatoon3/runtime/match-owner.mjs');
+  const matchSimulation = await import(prefix + 'patches/splatoon3/runtime/match-simulation.mjs');
+  if (typeof matchOwner.prepare !== 'function' || typeof matchSimulation.listen !== 'function') throw Error('Installed match Worker entry mismatch');
   const { FIST_OFFSET, GRIP_HOLE_L } = await import(prefix + 'src/game/character-weapons.js');
   const methods = [Character, Actor, api.WeaponRunner].flatMap(Type => Reflect.ownKeys(Type.prototype).filter(k => typeof Object.getOwnPropertyDescriptor(Type.prototype, k).value === 'function').map(key => [Type.prototype, key, Type.prototype[key]]));
   const iframe = document.createElement('iframe'); iframe.src = '/motion-catalog'; document.body.appendChild(iframe);
