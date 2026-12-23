@@ -81,10 +81,12 @@ function release(paint,retireOriginal=false){
 export function installPaintDryRegions(PaintSystem, env = globalThis) {
   const P=PaintSystem.prototype;
   if(Object.hasOwn(P,INSTALLED))return false;
-  // Keep production on the validated coarse tracker until the fine cover
-  // passes emitted RGBA8 parity. Resolve diagnostics once per installation.
+  // The fine cover is the default: its atlas is byte-equal to the coarse one
+  // (measure-inkwave-paint-dry.mjs --snapshot-every), without the coarse grid's
+  // near-constant fallback to drying the whole atlas. ?iwPaintDryFine=0 selects
+  // the coarse grid for comparison. Resolved once per installation.
   const search=env.location?.search;
-  const fine=!!search&&new URLSearchParams(search).get('iwPaintDryFine')==='1';
+  const fine=!search||new URLSearchParams(search).get('iwPaintDryFine')!=='0';
   const init=P._initGPU,draw=P._drawQuads,clear=P.clear,dispose=P.dispose;
   if([init,draw,clear,dispose].some(fn=>typeof fn!=='function'))throw new TypeError('PaintSystem lifecycle required');
   P._initGPU=function(...args){
