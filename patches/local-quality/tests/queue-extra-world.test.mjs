@@ -45,7 +45,9 @@ test('all five legacy layouts retain geometry bytes after static face-axis scala
 });
 test('TriangleWorld releases render aliases while retaining exact collision arrays and ray output',async()=>{
  const f=await setup(),data=geometry();data.vertices=new Float32Array(800);data.indices=new Uint32Array(300);
- const oldCode=fs.readFileSync(new URL('../../native-stages/runtime/triangle-world.mjs',import.meta.url),'utf8').replace('  delete this.vertices;delete this.indices;','').replace(/^import .*;$/gm,'').replace(/^export /gm,'');
+ const source=fs.readFileSync(new URL('../../native-stages/runtime/triangle-world.mjs',import.meta.url),'utf8'),filtered="for(const key of Object.keys(data))if(key!=='vertices'&&key!=='indices')this[key]=data[key];";
+ assert.equal(source.split(filtered).length,2);
+ const oldCode=source.replace(filtered,'Object.assign(this,data);').replace(/^import .*;$/gm,'').replace(/^export /gm,'');
  const Before=new Function('THREE','sphereTriangleEntry',oldCode+'\nreturn TriangleWorld;')(f.THREE,sphereTriangleEntry);
  const w=new f.CurrentWorld(data),old=new Before(data);
  assert.equal(old.vertices,data.vertices);assert.equal(old.indices,data.indices);
