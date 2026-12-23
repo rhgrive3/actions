@@ -34,7 +34,10 @@ export const FIRE_INK = Object.freeze({
   // SWEPs shooter: a, s, r = 7, 2, 25 (MinLength 3). No detached specks: S3
   // footage shows only the splash itself around the nozzle. `thick` rounds the
   // sheet's lips: S3 ink has body, a bare sheet reads as a paper cut-out.
-  shot: Object.freeze({ style: 0, life: 7, radius: 25 * HU, length: 50 * HU, minLength: 3 * HU, layers: 2, specks: 0, thick: true }),
+  // Radius is 0.45 of the SWEPs value: seen from the side the S3 splash is a
+  // narrow forward cone (spread about 0.85 head widths, SWEPs' own 2.6) of
+  // about the same length. By-eye calibration on one Splattershot clip.
+  shot: Object.freeze({ style: 0, life: 7, radius: 11.25 * HU, length: 50 * HU, minLength: 3 * HU, layers: 2, specks: 0, thick: true }),
   // Short independent bursts leave room for the next alternating barrel.
   dualies: Object.freeze({ style: 0, life: 5, radius: .39, length: .58, minLength: .055, layers: 2, specks: 3 }),
   // Brella has no SWEPs counterpart: same splash, sized to the canopy bloom in footage

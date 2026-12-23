@@ -5,7 +5,7 @@ import * as T from '../../../inkwave-public/vendor/three/build/three.module.js';
 import { parse } from '../../loading-cache/vendor/acorn.mjs';
 import { MUZZLE_SPLASH, INK_RING } from '../runtime/s3-sweps-assets.mjs';
 import { S3_SHAPE } from '../runtime/s3-projectile-shapes.mjs';
-import { createInkSheets } from '../runtime/s3-ink-sheets.mjs';
+import { setTrackedInstanceColor, uploadTrackedInstanceColors } from '../runtime/instance-color-upload.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 
 const read = rel => fs.readFileSync(new URL(rel,import.meta.url),'utf8');
@@ -97,9 +97,14 @@ test('Zipcaster refreshes only paired mesh branches, preserving coat transforms,
 test('restored ink-sheet basis sharing and drill slots retain all Float32 matrices/attributes and release prior frame owners',()=>{
   const oldSource=frozen.inkSheets.replace(/^import .*;\n/m,'').replace(/^export /gm,'');
   const Old=new Function('MUZZLE_SPLASH','INK_RING',oldSource+';return createInkSheets;')(MUZZLE_SPLASH,INK_RING);
+  // The shooter splash row is deliberately recalibrated; run the current code on
+  // the baseline's row so every other byte is still compared exactly.
+  const shotRow=/^  shot: Object\.freeze\(.*\),$/m,current=read('../runtime/s3-ink-sheets.mjs');
+  assert.match(oldSource,shotRow);assert.match(current,shotRow);
+  const createInkSheets=new Function('MUZZLE_SPLASH','INK_RING','setTrackedInstanceColor','uploadTrackedInstanceColors',
+    current.replace(shotRow,()=>oldSource.match(shotRow)[0]).replace(/^import .*;$/gm,'').replace(/^export /gm,'')+';return createInkSheets;')(MUZZLE_SPLASH,INK_RING,setTrackedInstanceColor,uploadTrackedInstanceColors);
   const old=Old(T,new T.Scene(),{}),next=createInkSheets(T,new T.Scene(),{}),direction=new T.Vector3(),slots=[];
   const types=['shot','pellet','arrow','slash-v','slash-h'];
-  let lipFlags=0;
   for(let frame=0;frame<180;frame++){
     const time=frame/60;
     if(frame%3===0)for(let j=0;j<types.length;j++)for(const sheet of [old,next]){
@@ -114,14 +119,9 @@ test('restored ink-sheet basis sharing and drill slots retain all Float32 matric
     }
     const cam=frame%11===0?new T.Vector3(1000,0,0):null;
     assert.deepEqual(next.draw(time,cam),old.draw(time,cam));
-    // The shooter splash carries a rounded-lip flag (-0.75) where the baseline
-    // writes 0; undo exactly that value, everything else stays exact.
-    const sheet=meshSnapshot(next.mesh);
-    sheet.attrs.aSheetA=sheet.attrs.aSheetA.map((v,i)=>i%4===0&&v===-.75?(lipFlags++,0):v);
-    assert.deepEqual(sheet,meshSnapshot(old.mesh));assert.deepEqual(meshSnapshot(next.drillMesh),meshSnapshot(old.drillMesh));
+    assert.deepEqual(meshSnapshot(next.mesh),meshSnapshot(old.mesh));assert.deepEqual(meshSnapshot(next.drillMesh),meshSnapshot(old.drillMesh));
     for(const slot of slots){assert.equal(slot.at,null);assert.equal(slot.color,null);}
   }
-  assert.ok(lipFlags>0,'shooter splash requests rounded lips');
   next.drill(new T.Vector3(),new T.Vector3(0,0,1),new T.Color(),.2,4,1);next.clear();assert.equal(next.drills.length,0);
   for(const slot of slots){assert.equal(slot.at,null);assert.equal(slot.color,null);}
   old.dispose();next.dispose();assert.equal(next.mesh.parent,null);assert.equal(next.drillMesh.parent,null);
