@@ -34,6 +34,41 @@ const HORIZ_U = Object.freeze(new THREE.Vector3(1, 0, 0));
 const HORIZ_V = Object.freeze(new THREE.Vector3(0, 0, -1));
 const HORIZ_N = Object.freeze(new THREE.Vector3(0, 1, 0));
 const detailPlaneCache = new WeakMap();
+function detailOffset(f) {
+  if (!floorSurface(f) || !f.n || !f.u || !f.v || !f.origin) return NaN;
+  const d = f.origin.x * f.n.x + f.origin.y * f.n.y + f.origin.z * f.n.z;
+  return Number.isFinite(f.n.x + f.n.y + f.n.z) ? d : NaN;
+}
+
+function detailPlane(id, f, d, horizontal) {
+  return horizontal
+    ? { id, key: 'p' + id, u: HORIZ_U, v: HORIZ_V, n: HORIZ_N, d: f.origin.y }
+    : { id, key: 'p' + id, u: f.u, v: f.v, n: f.n, d };
+}
+
+// Used only by the canonical level initializer after admission authenticated
+// the precise source record/geometry and rule version. An invalid table never
+// publishes a partial map. The ordinary grouper remains the fallback.
+export function restoreNativeDetailPlanes(level, {membership, horizontal}, count) {
+  const faces = level.faces;
+  if (membership.byteLength !== faces.length * 2 || horizontal.length !== Math.ceil(count / 8)) return false;
+  const byFace = new Map(), planes = [null];
+  for (let i = 0; i < faces.length; i++) {
+    const face = faces[i], id = membership.getUint16(i * 2, true), d = detailOffset(face);
+    if (face.id !== i || Number.isFinite(d) !== (id !== 0)) return false;
+    if (id === 0) continue;
+    if (id > count || id > planes.length) return false;
+    if (id === planes.length) {
+      const j = id - 1;
+      planes.push(detailPlane(id, face, d, (horizontal[j >>> 3] & (1 << (j & 7))) !== 0));
+    }
+    byFace.set(face, planes[id]);
+  }
+  if (planes.length !== count + 1) return false;
+  detailPlaneCache.set(level, { faces, count: faces.length, byFace });
+  return true;
+}
+
 /** Map face -> {id,key,n,u,v,d}; ids start at 1 (0 = no detail page). */
 export function nativeDetailPlanes(level) {
   const faces = level?.faces;
@@ -42,9 +77,8 @@ export function nativeDetailPlanes(level) {
   if (cached && cached.faces === faces && cached.count === faces.length) return cached.byFace;
   const items = [];
   for (const f of faces) {
-    if (!floorSurface(f) || !f.n || !f.u || !f.v || !f.origin) continue;
-    const d = f.origin.x * f.n.x + f.origin.y * f.n.y + f.origin.z * f.n.z;
-    if (!Number.isFinite(d) || !Number.isFinite(f.n.x + f.n.y + f.n.z)) continue;
+    const d = detailOffset(f);
+    if (!Number.isFinite(d)) continue;
     items.push({ f, d });
   }
   const nItems = items.length;
@@ -181,11 +215,7 @@ export function nativeDetailPlanes(level) {
     let plane = planes.get(root);
     if (!plane) {
       const { f, d } = items[root];
-      if (slopeMerged[root]) {
-        plane = { id: planes.size + 1, key: 'p' + (planes.size + 1), u: HORIZ_U, v: HORIZ_V, n: HORIZ_N, d: f.origin.y };
-      } else {
-        plane = { id: planes.size + 1, key: 'p' + (planes.size + 1), u: f.u, v: f.v, n: f.n, d };
-      }
+      plane = detailPlane(planes.size + 1, f, d, slopeMerged[root]);
       planes.set(root, plane);
     }
     byFace.set(items[i].f, plane);

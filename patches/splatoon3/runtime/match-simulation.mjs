@@ -2,6 +2,7 @@ import { Match } from '../../../src/game/match.js';
 import { G, on } from '../../../src/core/ctx.js';
 import { NavGraph } from '../../../src/game/nav.js';
 import { NativeLevel, NativePhysics } from '../../native-stages/runtime/engine.mjs';
+import { nativeStageBuild } from '../../native-stages/runtime/build-config.mjs';
 import { Character } from '../../../src/game/character.js';
 import { PaintSystem } from '../../../src/world/paint.js';
 import { Projectiles } from '../../../src/game/weapons.js';
@@ -89,6 +90,7 @@ function camera(c, first) {
 }
 
 async function init(d) {
+  if (d.turfPack) await NativeLevel.admitWorkerTurfPack(d.level, d.turfPack, nativeStageBuild, d.optimization);
   verify = d.verify;
   const input = Object.create(Input.prototype);
   Object.assign(input, {
@@ -246,7 +248,7 @@ async function init(d) {
     if (!verify) events.push(['state', state, drops]);
     if (state === 'playing') rig.follow(m.local, true);
   });
-  self.postMessage({ type: 'ready' });
+  self.postMessage({ type: 'ready', turfPack: NativeLevel.usedTurfPack(level) });
 }
 
 function step(d) {

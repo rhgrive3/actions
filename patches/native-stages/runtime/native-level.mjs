@@ -6,8 +6,8 @@ import { assertSourceTerrainObjects } from './source-terrain-contract.mjs';
 import { classifyNativeDecorPolicy } from './native-decor.mjs';
 import { restoreSolidPlates } from './native-solid-plates.mjs';
 import { THIN_TRIM_PAINT_DEPTH } from './native-physics.mjs';
-import { nativeDetailPlanes } from './native-paint-detail.mjs';
-import { bitAt, bitBytes, takeTurfPack } from './turf-precompute.mjs';
+import { nativeDetailPlanes, restoreNativeDetailPlanes } from './native-paint-detail.mjs';
+import { bitAt, bitBytes, takeTurfPack, turfPlaneColumns, noteRestoredTurfPack, admitWorkerTurfPack, workerTurfPack, usedTurfPack } from './turf-precompute.mjs';
 import { PLAYER } from '../../../src/config.js';
 const DOWN = new THREE.Vector3(0,-1,0);
 const UNDERTOW_SHOT_TRIM='FldObj_Temple01_PntSet_pCube22110_1__PillarBase00';
@@ -165,10 +165,14 @@ function* classifyTurfCells(level){
  return excluded;
 }
 
-function* restoreTurfCells(level, {spec, packed}) {
- // The classifier also warms these pure caches. Preserve that timing so the
- // first shot cannot pay for cache work that stage admission used to perform.
- nativeDetailPlanes(level);
+function* restoreTurfCells(level, pack) {
+ const {spec, packed} = pack;
+ // Preserve both warmed caches before the first shot. An ill-shaped derived
+ // table is not valid input for this level and cannot become a Worker donor.
+ if(!restoreNativeDetailPlanes(level,turfPlaneColumns(spec,packed),spec.planes)){
+  yield* classifyTurfCells(level);
+  return;
+ }
  yield;
  const ignore = new Uint8Array(spec.cells), offset = bitBytes(spec.cells);
  for (let i = 0; i < ignore.length; i++) {
@@ -181,6 +185,7 @@ function* restoreTurfCells(level, {spec, packed}) {
   if ((i & 63) === 63) yield;
  }
  level.turfIgnore = ignore;
+ noteRestoredTurfPack(level, pack);
 }
 
 function yieldLevelBuild(){
@@ -193,6 +198,12 @@ function yieldLevelBuild(){
 /** Compatibility with the original Level's face/grid and dynamic box contracts.
  * Static collision remains exact triangles; chart rectangles are NEVER colliders. */
 export class NativeLevel extends Level {
+ // Worker transfer and construction must share this bundle's verified Turf
+ // receipts. Keep the existing engine facade stable rather than re-exporting
+ // or loading a second copy of the receipt-bearing module.
+ static workerTurfPack(level,projection,build){return workerTurfPack(level,projection,build);}
+ static admitWorkerTurfPack(data,packet,build,optimization){return admitWorkerTurfPack(data,packet,build,optimization);}
+ static usedTurfPack(level){return usedTurfPack(level);}
  // One live broad-phase scan proves whether any moving box can meet any of
  // the nine vertical rays. On the first possible contact keep the original
  // nine-ray path without preparing a separate candidate list.

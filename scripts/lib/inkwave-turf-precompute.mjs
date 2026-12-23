@@ -14,7 +14,7 @@ export const contentSha = b => createHash('sha256').update(b).digest('hex');
 
 // Stage record SHA binds all source geometry, placement, charts and config.
 // This separate fingerprint binds the code which turns those inputs into a
-// judge mask and warmed UV indices, not unrelated paint/display/simulation.
+// judge mask, warmed UV indices and ordered detail planes, not unrelated paint/display/simulation.
 export function turfRulesSha(source = path.join(ROOT, 'inkwave-public')) {
   const parts = {};
   for (const file of [
