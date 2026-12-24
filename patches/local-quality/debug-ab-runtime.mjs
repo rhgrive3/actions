@@ -8,7 +8,13 @@ const stats = values => {
   return {n:arr.length, mean:round(arr.reduce((a,b)=>a+b,0)/arr.length),
     p50:round(at(.5)), p95:round(at(.95)), max:round(arr[arr.length-1])};
 };
-const TRIAL_MS=6000, WARM_MS=1000, MAX_FRAMES=1000;
+const TRIAL_MS=6000, WARM_MS=1000, MAX_FRAMES=1000, MIN_FRAMES=20;
+const SAME_SCENE=['stage','weapon','actors','bots','matchMode','matchState','quality','frameRate','shadows','bloom','viewport','gpuMode'];
+const SAME_DRAW=[...SAME_SCENE,'pixelRatio','drawingBuffer'];
+const equal=(a,b)=>a===b || Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>x===b[i]);
+function changes(before,after,keys=SAME_DRAW) {
+  return keys.filter(k=>!equal(before[k],after[k])).map(field=>({field,before:before[field],after:after[field]}));
+}
 export function installDebugAB({ probe, tracer, game, env=globalThis,
   now=()=>performance.now() } = {}) {
   if (!probe || !tracer || typeof tracer.lastFrameMetrics!=='function')
@@ -19,8 +25,9 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
   const resolutionTrials={low:{idle:null,fire:null},high:{idle:null,fire:null}};
   const densities={low:0.6,high:1};
   let lockedMode=null, priorScale=null, restoreDynRes=null;
-  let active=null, disposed=false, lastUI=0, notice='';
+  let active=null, disposed=false, lastUI=0, notice='', lastAttempt=null;
   const G=()=>env?.__G || {};
+  const match=()=>G().match || game?.match || null;
   const resources=()=>{
     const g=G(), r=game?.R?.renderer || g.renderer, info=r?.info || {};
     return { geometries:info.memory?.geometries ?? null,
@@ -30,19 +37,54 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
       paintGrowthRecords:g.paint?.growing?.length ?? null };
   };
   const metadata=()=>{
-    const g=G(),match=g.match || game?.match,settings=game?.settings || {};
-    const renderer=game?.R?.renderer;
-    const bots=Array.isArray(match?.actors)
-      ? match.actors.filter(a=>a && (Boolean(a.bot) || (!a.isLocal && a.isBot === true && !('bot' in a)))).length : 0;
+    const g=G(),m=match(),settings=game?.settings || {};
+    const R=game?.R,renderer=R?.renderer;
+    let bots=0;
+    for (const a of Array.isArray(m?.actors) ? m.actors : [])
+      if (a && (Boolean(a.bot) || (!a.isLocal && a.isBot === true && !('bot' in a)))) bots++;
     return {stage:g.level?.layout?.id || g.level?.manifest?.id || game?.mapDef?.id || null,
-      weapon:match?.local?.weapon?.id || match?.local?.weaponId || null,
-      actors:match?.actors?.length || 0, bots, matchMode:match?.mode || null,
+      weapon:m?.local?.weapon?.id || m?.local?.weaponId || null,
+      actors:m?.actors?.length || 0, bots, matchMode:m?.mode || null, matchState:m?.state || null,
+      gpuMode:tracer.gpuMode ?? null,
       quality:settings.quality ?? null, frameRate:settings.frameRate ?? null,
-      shadows:settings.shadows ?? null, bloom:game?.R?.q?.bloom != null ? !!(game.R.q.bloom && settings.bloom) : (settings.bloom ?? null),
+      shadows:settings.shadows ?? null, bloom:typeof R?.bloom?.enabled==='boolean' ? R.bloom.enabled :
+        R?.q?.bloom != null ? !!(R.q.bloom && (R.settings ?? settings).bloom) : (settings.bloom ?? null),
       viewport:[game?.R?._w ?? null,game?.R?._h ?? null],
-      pixelRatio:renderer?.getPixelRatio?.() ?? null,
+      pixelRatio:round(renderer?.getPixelRatio?.()),
       drawingBuffer:[renderer?.domElement?.width ?? null,renderer?.domElement?.height ?? null]};
   };
+  // Only hold normal dynamic resolution across each measured arm. Restore
+  // the controller between arms, including when cancelling or hiding Safari.
+  function holdAutoDensity(target) {
+    const R=game?.R, original=game?._dynRes, before=R?.dynScale, q=R?.q;
+    if (!Number.isFinite(before) || typeof R.setDynamicScale!=='function' ||
+        typeof original!=='function' || R._contextLost) return null;
+    const owned=Object.prototype.hasOwnProperty.call(game,'_dynRes');
+    let held=before;
+    const wrapper=function(...args) {
+      if (game.R===R && R.q===q) return;
+      return original.apply(this,args);
+    };
+    const release=()=>{
+      if (game._dynRes===wrapper) {
+        if (owned) game._dynRes=original;
+        else delete game._dynRes;
+      }
+      if (game.R===R && R.q===q && !R._contextLost && R.dynScale===held && before!==held) {
+        try { R.setDynamicScale(before); } catch { /* do not block teardown */ }
+      }
+    };
+    try {
+      game._dynRes=wrapper;
+      if (Number.isFinite(target) && target!==before) R.setDynamicScale(target);
+      held=R.dynScale;
+      return {scale:held,release};
+    } catch {
+      held=R.dynScale;
+      release();
+      return null;
+    }
+  }
   function releaseScale() {
     if (lockedMode===null) return;
     lockedMode=null;
@@ -95,21 +137,33 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
   }
   function finish(reason='complete') {
     if (!active) return;
-    const window=active;active=null;window.finishedAt=now();window.reason=reason;window.resourcesAtEnd=resources();
-    const valid=(reason==='complete'||reason==='frame-limit') && window.frames.length>0;
-    trials[window.kind]=valid ? window : null;
-    if (valid && window.resolutionMode)
-      resolutionTrials[window.resolutionMode][window.kind]=window;
-    notice=(window.kind==='idle'?'待機':'連射')+' '+window.frames.length+' frames ('+reason+')';
+    const w=active;active=null;w.finishedAt=now();w.reason=reason;w.resourcesAtEnd=resources();
+    w.hold?.release();w.hold=null;
+    const ended=reason==='complete'||reason==='frame-limit';
+    const complete=ended && w.frames.length>0;
+    const good=ended && w.frames.length>=MIN_FRAMES;
+    if (complete && (good || !(trials[w.kind]?.frames.length>=MIN_FRAMES))) trials[w.kind]=w;
+    if (complete && w.resolutionMode) {
+      const pair=resolutionTrials[w.resolutionMode];
+      if (good || !(pair[w.kind]?.frames.length>=MIN_FRAMES)) pair[w.kind]=w;
+    }
+    lastAttempt={kind:w.kind,reason:good?reason:ended?'too-few-frames':reason,
+      frames:w.frames.length, ...(w.changes?.length?{changes:w.changes}:{})};
+    notice=(w.kind==='idle'?'待機':'連射')+' '+w.frames.length+' frames ('+reason+')';
     refresh(true);
   }
   function start(kind) {
     if (disposed || !['idle','fire'].includes(kind)) return false;
     if (active) finish('interrupted');
-    trials[kind]=null;
-    if (lockedMode) resolutionTrials[lockedMode][kind]=null;
-    active={kind,startedAt:now(),finishedAt:0,frames:[],meta:metadata(),
-      resolutionMode:lockedMode,matchRef:game?.match,resourcesAtStart:resources()};
+    const mate=trials[kind==='idle'?'fire':'idle'];
+    const matchRef=match(), rendererRef=game?.R, levelRef=G().level;
+    const compatible=mate?.resolutionMode===null && mate.matchRef===matchRef &&
+      mate.rendererRef===rendererRef && mate.levelRef===levelRef &&
+      !changes(mate.meta,metadata(),SAME_SCENE).length;
+    const hold=lockedMode===null ? holdAutoDensity(compatible ? mate.pairedScale : null) : null;
+    active={kind,startedAt:now(),finishedAt:0,frames:[],meta:null,
+      resolutionMode:lockedMode,matchRef,rendererRef,levelRef,hold,
+      pairedScale:hold?.scale??null,resourcesAtStart:resources()};
     notice='';
     refresh(true);
     return true;
@@ -117,13 +171,20 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
   function frame() {
     if (disposed || !active) return;
     if (env?.document?.hidden) { finish('page-hidden'); return; }
-    if (active.matchRef && game?.match!==active.matchRef) {
-      finish('match-changed'); return;
-    }
+    if (match()!==active.matchRef) { finish('match-changed');return; }
+    if (G().level!==active.levelRef) { finish('stage-changed');return; }
+    if (game?.R!==active.rendererRef || game?.R?._contextLost) { finish('renderer-changed');return; }
+    if (active.matchRef?.paused && !G().netm) { finish('match-paused');return; }
     const elapsed=now()-active.startedAt;
     if (elapsed>=WARM_MS && elapsed<TRIAL_MS && active.frames.length<MAX_FRAMES) {
       const rec=tracer.lastFrameMetrics();
       if (rec && rec.frameGapMs>0) {
+        const sample=metadata();
+        const differences=active.meta ? changes(active.meta,sample) : [];
+        if (differences.length) {
+          active.changes=differences;finish('conditions-changed');return;
+        }
+        active.meta??=sample;
         const perf=game?.perf || {}, heap=env?.performance?.memory?.usedJSHeapSize;
         // Completed frame snapshot. No extra GL query or blocking readback.
         rec.drawCalls=Number.isFinite(perf.calls)?perf.calls:null;
@@ -169,9 +230,9 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
       if (Number.isFinite(gap) && Number.isFinite(prevWork)) gmwVals.push(gap - prevWork);
     }
     const gapMinusWorkMs=stats(gmwVals);
-    return {status:frames.length>=20?'ok':'too-few-frames',
+    return {status:frames.length>=MIN_FRAMES?'ok':'too-few-frames',
       frames:frames.length, meta:w.meta, stopReason:w.reason,
-      warmupExcludedMs:WARM_MS,
+      warmupExcludedMs:WARM_MS, pairedScale:w.pairedScale??null,
       frameGapMs:gaps,
       observedFPS:gaps?.mean>0?round(1000/gaps.mean):null,
       medianFPS:gaps?.p50>0?round(1000/gaps.p50):null,
@@ -199,9 +260,11 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     const origin=windows.low.idle.meta;
     for (const mode of ['low','high']) for (const phase of ['idle','fire']) {
       const w=windows[mode][phase];
-      for (const key of ['stage','weapon','actors','matchMode','quality','frameRate','shadows','bloom','viewport'])
-        if (JSON.stringify(w.meta[key])!==JSON.stringify(origin[key]))
-          cautions.push('Conditions differ: '+mode+'/'+phase+'/'+key);
+      const sample=resolutionTrials[mode][phase], first=resolutionTrials.low.idle;
+      if (sample.matchRef!==first.matchRef || sample.levelRef!==first.levelRef || sample.rendererRef!==first.rendererRef)
+        cautions.push('Conditions differ: '+mode+'/'+phase+'/match or renderer');
+      for (const d of changes(origin,w.meta,SAME_SCENE))
+        cautions.push('Conditions differ: '+mode+'/'+phase+'/'+d.field);
       if (w.scaleRange && (w.scaleRange[0]!==w.scaleRange[1] ||
           Math.abs(w.scaleRange[0]-densities[mode])>.015))
         cautions.push('Render density changed: '+mode+'/'+phase);
@@ -243,15 +306,19 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     // Read only completed asynchronous WebGL queries; never call gl.finish().
     tracer.pollGpu?.();
     const idle=summary(trials.idle),fire=summary(trials.fire);
-    if (!idle || !fire) return {status:'incomplete',active:active?.kind||null,idle,fire,
+    if (!idle || !fire) return {status:'incomplete',active:active?.kind||null,idle,fire,lastAttempt,
       resolutionSweep:resolutionComparison()};
-    const cautions=[];
-    for (const key of ['stage','weapon','actors','matchMode','quality','frameRate','shadows','bloom','viewport'])
-      if (JSON.stringify(idle.meta[key])!==JSON.stringify(fire.meta[key]))
-        cautions.push('Conditions differ: '+key);
+    const conditionChanges=changes(idle.meta,fire.meta);
+    const {idle:iw,fire:fw}=trials;
+    if (iw.matchRef!==fw.matchRef) conditionChanges.push({field:'match',before:'idle-match',after:'different-match'});
+    if (iw.levelRef!==fw.levelRef) conditionChanges.push({field:'level',before:'idle-level',after:'different-level'});
+    if (iw.rendererRef!==fw.rendererRef) conditionChanges.push({field:'renderer',before:'idle-renderer',after:'different-renderer'});
+    if (iw.resolutionMode!==fw.resolutionMode)
+      conditionChanges.push({field:'densityMode',before:iw.resolutionMode??'auto',after:fw.resolutionMode??'auto'});
     const a=idle.scaleRange,b=fire.scaleRange;
     if (a && b && (a[0]!==a[1]||b[0]!==b[1]||a[0]!==b[0]))
-      cautions.push('Dynamic resolution changed during/between measurements');
+      conditionChanges.push({field:'renderScale',before:a,after:b});
+    const cautions=conditionChanges.map(d=>'Conditions differ: '+d.field);
     if (idle.status!=='ok'||fire.status!=='ok')
       cautions.push('Insufficient frames');
     if (!idle.gpuSceneCommandsMs || !fire.gpuSceneCommandsMs)
@@ -271,11 +338,11 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
       .filter(([,v])=>v!==null && v!==0)
       .sort((a,b)=>Math.abs(b[1])-Math.abs(a[1]))
       .slice(0,10));
-    const conditionsDiffer = cautions.some(x=>x.startsWith('Conditions differ')||x.startsWith('Dynamic resolution'));
+    const conditionsDiffer = conditionChanges.length>0;
     const insufficientFrames = idle.status!=='ok' || fire.status!=='ok';
     const status = conditionsDiffer ? 'conditions-differ' : (insufficientFrames ? 'too-few-frames' : 'compared');
     return {status,
-      idle,fire,resolutionSweep:resolutionComparison(),
+      idle,fire,lastAttempt,conditionChanges,resolutionSweep:resolutionComparison(),
       delta:status==='compared' ? {fps:round(fire.observedFPS-idle.observedFPS),
         medianFrameGapMs:round((fire.frameGapMs?.p50||0)-(idle.frameGapMs?.p50||0)),
         p95FrameGapMs:round((fire.frameGapMs?.p95||0)-(idle.frameGapMs?.p95||0)),
@@ -294,12 +361,26 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
         'Inclusive timings overlap (e.g. paint-stamp is inside simulation or projectiles). Never add them.',
         'Browser JS wall times may include WebGL driver waiting. GPU command times require extension support.',
         'Observed FPS is calculated from mean requestAnimationFrame start gaps (1000/mean), not photons displayed; medianFPS uses 1000/p50.',
-        'Both 6 s trials exclude the first second for input/settling.',
+        'Both 6 s trials exclude the first second and hold paired render density when supported.',
+        'Normal dynamic resolution resumes between/after captures; these are matched-density measurements.',
         'Human-fired A/B is observational, not a deterministic camera/physics replay.'
       ]};
   }
   const doc=env?.document, ja=(doc?.documentElement?.lang||'ja').toLowerCase().startsWith('ja');
   let bar=null,status=null;
+  const reasonText={
+    'page-hidden':'画面が非表示','match-changed':'試合が切り替わった','stage-changed':'ステージが切り替わった',
+    'renderer-changed':'描画が切り替わった','match-paused':'一時停止','conditions-changed':'計測中に条件が変化',
+    'too-few-frames':'フレーム不足','resolution-changed':'解像度設定が変化','interrupted':'収録を中断'
+  };
+  const fieldLabels={stage:'ステージ',weapon:'武器',actors:'人数',bots:'ボット',matchMode:'ルール',matchState:'試合状態',
+    quality:'画質',frameRate:'FPS設定',shadows:'影',bloom:'Bloom',viewport:'表示領域',gpuMode:'GPU計測モード',
+    pixelRatio:'描画ピクセル比',drawingBuffer:'描画サイズ',match:'試合',level:'ステージ',renderer:'描画',
+    densityMode:'解像度モード',renderScale:'描画倍率'};
+  const fmt=v=>Array.isArray(v)?v.join(' × '):v??'—';
+  const describe=d=>d ? (ja?fieldLabels[d.field]??d.field:d.field)+': '+fmt(d.before)+' → '+fmt(d.after) : '';
+  const onVisibility=()=>{if (doc?.hidden && active) finish('page-hidden');};
+  doc?.addEventListener?.('visibilitychange',onVisibility);
   function refresh(force=false) {
     if (!status) return;
     const t=now();
@@ -307,7 +388,13 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     lastUI=t;
     if (active) {
       status.textContent=(ja?(active.kind==='idle'?'待機':'連射'):'Capturing')+
-        ' '+Math.min(6,(t-active.startedAt)/1000).toFixed(1)+'/6s';
+        ' '+Math.min(6,(t-active.startedAt)/1000).toFixed(1)+'/6s'+
+        (active.pairedScale!=null?' | '+Math.round(active.pairedScale*100)+'%':'');
+    } else if (lastAttempt && !['complete','frame-limit'].includes(lastAttempt.reason)) {
+      const d=lastAttempt.changes?.[0];
+      status.textContent=(ja?'今回の収録は未採用: ':'This capture was not used: ')+
+        (ja?reasonText[lastAttempt.reason]??lastAttempt.reason:lastAttempt.reason)+
+        (d?' | '+describe(d):'')+(ja?'。条件をそろえて再収録。':' Retry with matching conditions.');
     } else if (lockedMode) {
       const sweep=resolutionComparison();
       const pair=resolutionTrials[lockedMode];
@@ -318,7 +405,10 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     } else if (trials.idle && trials.fire) {
       const c=comparison();
       if (c.status==='conditions-differ') {
-        status.textContent=ja?'条件不一致（比較無効）':'Conditions differ (invalid)';
+        const first=c.conditionChanges[0];
+        status.textContent=(ja?'条件不一致: ':'Conditions differ: ')+describe(first)+
+          (c.conditionChanges.length>1?' +'+(c.conditionChanges.length-1):'')+
+          (ja?'。そろえて再収録。':' Match the settings and retry.');
       } else if (c.status==='too-few-frames') {
         status.textContent=ja?'フレーム不足（比較無効）':'Too few frames (invalid)';
       } else {
@@ -345,7 +435,7 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     select.setAttribute?.('aria-label',ja?'描画解像度の診断':'Render resolution diagnosis');
     select.style.cssText='font:12px sans-serif;padding:7px;background:#20252a;color:#fff;border:1px solid #bbc1c8;border-radius:5px;touch-action:manipulation';
     for (const [value,label] of [
-      ['auto',ja?'標準（自動）':'Normal (auto)'],
+      ['auto',ja?'標準（計測中のみ固定）':'Normal (matched while capturing)'],
       ['low',ja?'診断 60%':'Probe 60%'],
       ['high',ja?'診断 100%':'Probe 100%']]) {
       const option=doc.createElement('option');
@@ -399,7 +489,8 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
   }
   return {start,frame,setResolution,resolutionComparison,comparison,dispose(){
     if (disposed) return;
-    disposed=true;active=null;
+    disposed=true;active?.hold?.release();active=null;
+    doc?.removeEventListener?.('visibilitychange',onVisibility);
     try { releaseScale(); } catch { /* teardown must never block profiler disposal */ }
     trials.idle=trials.fire=null;
     for (const pair of Object.values(resolutionTrials)) pair.idle=pair.fire=null;
