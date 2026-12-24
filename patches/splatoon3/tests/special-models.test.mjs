@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { fixture } from './source-fixture.mjs';
 import { buildSubModel, poseSubModel, isSharedGeometry } from '../runtime/sub-models.mjs';
 import { SPECIAL_MODEL_IDS, buildScreenSheet } from '../runtime/special-models.mjs';
-import { SPECIAL_DEVICES, SPECIAL_PROJECTILE_MODELS } from '../runtime/special-presentation.mjs';
+import { SPECIAL_DEVICES, SPECIAL_PROJECTILE_MODELS, kitModelIds, prepareKitModels } from '../runtime/special-presentation.mjs';
 import { ALL_SPECIALS } from '../runtime/all-specials.mjs';
 
 // Presentation-only checks for the special models read off the S3 references
@@ -126,4 +126,24 @@ test('devices attach to the real Character while a special is active and retire 
   const ball = buildSubModel(f.THREE, 'spBooyahBall', null);
   poseSubModel(ball, { dt: 0.1 });
   assert.ok(ball.groups.ribbons, 'Booyah ribbons are an animated group');
+});
+
+test('loading prepares every shared model a kit can show, so no use builds geometry mid-match', async () => {
+  const f = await fixture({ fullRuntime: true, realProjectiles: true });
+  const prepared = new Set(Object.keys(ALL_SPECIALS).flatMap(special => kitModelIds({ special })));
+  assert.deepEqual(SPECIAL_MODEL_IDS.filter(id => !prepared.has(id)), [], 'every special model is covered');
+  assert.deepEqual(kitModelIds({ special: 'killerWail', sub: 'toxicMist' }), ['spKillerSpeaker', 'toxicMist', 'toxicMistCloud']);
+  assert.deepEqual(kitModelIds(null), []);
+  // A module namespace of its own gives an empty cache; count what a build constructs.
+  let made = 0;
+  const T = { ...f.THREE };
+  for (const k of ['BufferGeometry', 'CylinderGeometry', 'SphereGeometry', 'TorusGeometry', 'TubeGeometry', 'LatheGeometry', 'ExtrudeGeometry', 'BoxGeometry'])
+    T[k] = class extends f.THREE[k] { constructor(...a) { super(...a); made++; } };
+  for (const special of Object.keys(ALL_SPECIALS)) prepareKitModels(T, { weapon: { special, sub: 'splashWall' } });
+  assert.ok(made > 0, 'prepared');
+  made = 0;
+  for (const id of [...SPECIAL_MODEL_IDS, 'splashWall']) assert.ok(buildSubModel(T, id));
+  assert.equal(made, 0, 'first use reuses the prepared geometry');
+  prepareKitModels(T, { weapon: { special: 'bubbler', sub: 'bomb' } });
+  prepareKitModels(T, null);
 });

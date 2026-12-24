@@ -698,6 +698,9 @@ function sharedModel(THREE, id, dims) {
   return cache.get(key);
 }
 
+/** Fill the shared geometry cache ahead of the first use. Unknown ids are ignored. */
+export function prepareSubModel(THREE, id) { if (id === 'splashWall' || BUILDERS[id]) sharedModel(THREE, id); }
+
 function inkColorOf(THREE, ink) {
   return ink?.color?.isColor ? ink.color.clone() : new THREE.Color(0xffcc33);
 }

@@ -1377,7 +1377,7 @@ export function installHitchTracer(game, {
           const s = game.matchWorkerStats;
           return {
             note:'present runs between frames and is not part of frame work',
-            state: s.state, maxAckMs: round(s.maxAckMs), maxPending: s.maxPending,
+            state: s.state, ...(s.error ? { error: String(s.error).slice(0, 300) } : {}), maxAckMs: round(s.maxAckMs), maxPending: s.maxPending,
             droppedSeconds: round(s.droppedSeconds), viewDelaySteps: round(s.viewDelaySteps),
             presented: s.presented, presentMeanMs: s.presented ? round(s.presentMs / s.presented) : 0,
             presentMaxMs: round(s.maxPresentMs),

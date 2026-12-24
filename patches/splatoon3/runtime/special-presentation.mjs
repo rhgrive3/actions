@@ -13,7 +13,7 @@ import { createWailSpeakerBatch, updateWailSpeakerBatch, retireWailSpeakerBatch 
 // Kraken) are re-applied after every native Character.update, which itself
 // re-derives the kid's visibility each frame.
 
-import { buildSubModel, poseSubModel, subModelUsesSpeed, isSharedGeometry } from './sub-models.mjs';
+import { buildSubModel, prepareSubModel, poseSubModel, subModelUsesSpeed, isSharedGeometry } from './sub-models.mjs';
 import { buildScreenSheet, INKSTRIKE_LID_OPEN, CRAB_TANK_GRIPS, REEFSLIDER_GRIPS } from './special-models.mjs';
 import { specialPresentationToken } from './special-presentation-owner.mjs';
 import { WAIL_SPEAKER_POSITIONS } from './wail-speakers.mjs';
@@ -80,6 +80,20 @@ export const SPECIAL_PROJECTILE_MODELS = Object.freeze({
   booyahBomb: { model: 'spBooyahBall', scale: 1.25, along: false, spin: true },
   ultraStamp: { model: 'spUltraStamp', scale: 0.85, along: true, tumble: true, hideBlob: true },
 });
+// Models of the objects a special leaves in the world (objectModel below).
+const SPECIAL_OBJECT_MODELS = Object.freeze({
+  superChump: ['spChumpDecoy'], tripleInkstrike: ['spInkstrikeBeacon', 'spInkstrikeTornado'],
+  waveBreaker: ['spWaveBreaker', 'spWaveRing'], splattercolorScreen: ['spScreenJar'], crabTank: ['spCrabBall'],
+});
+/** Shared models this kit can show. Each is built once per thread; without this the first use builds it mid-match. */
+export function kitModelIds(weapon) {
+  const special = weapon?.special, sub = weapon?.sub;
+  const ids = (SPECIAL_DEVICES[special] || []).map(d => d.model);
+  ids.push(SPECIAL_PROJECTILE_MODELS[special]?.model, ...(SPECIAL_OBJECT_MODELS[special] || []), sub);
+  if (sub === 'toxicMist') ids.push('toxicMistCloud');
+  return [...new Set(ids.filter(Boolean))];
+}
+export function prepareKitModels(THREE, actor) { for (const id of kitModelIds(actor?.weapon)) prepareSubModel(THREE, id); }
 // Six speakers in a hexagon round the kid (S3 promo screenshot 02).
 const SPEAKER_RING = WAIL_SPEAKER_POSITIONS;
 
@@ -790,6 +804,7 @@ export function installSpecialModels(api) {
   if (typeof warmAll === 'function') {
     cp.warmAll = async function (renderer = G.renderer, camera = G.camera, target = G.scene, ...rest) {
       if (retiredCharacters.has(this) || this._sourceMotionDisposed) return false;
+      if (!G.match?.attract) prepareKitModels(THREE, this.actor);
       if (!renderer?.compileAsync || !camera || !target) return warmAll.call(this, renderer, camera, target, ...rest);
       if (this._sourceMotionLoader) await this._sourceMotionLoader;
       if (retiredCharacters.has(this) || this._sourceMotionDisposed) return false;
