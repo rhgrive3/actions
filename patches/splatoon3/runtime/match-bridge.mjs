@@ -9,6 +9,12 @@ export function fields(source) {
   return out;
 }
 
+// Carry only the view boundary, not the WallDrop state/paint scratch.
+export function wallDropView(shot) {
+  const d = shot.type === 'shot' && !shot.s3SpecialWeapon && shot.fidelityWallDrop;
+  return d ? { frame: d.frame, x: d.contactX, y: d.contactY, z: d.contactZ } : null;
+}
+
 export function restore(target, data, THREE) {
   for (const [k, v] of Object.entries(data)) {
     if (v?.xyz) {
