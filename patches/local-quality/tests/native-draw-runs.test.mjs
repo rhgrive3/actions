@@ -117,3 +117,15 @@ test('a shadow draw with its own index and program keeps the display binding', (
   }
   assert.equal(f.queries.n, asked, 'no more state queries');
 });
+
+test('materials with uniforms this path does not compare never join a run', () => {
+  for (const key of ['envMap', 'lightMap', 'aoMap', 'bumpMap', 'displacementMap', 'metalnessMap']) {
+    const f = fixture(), shared = new THREE.Texture(), a = f.mesh('a', { [key]: shared }), b = f.mesh('b', { [key]: shared });
+    installNativeDrawRuns(f.renderer); f.frame(a, b);
+    assert.deepEqual(f.frame(a, b), [false, false], key);
+  }
+  const f = fixture(), a = f.mesh('a'), b = f.mesh('b');
+  for (const o of [a, b]) o.material = new THREE.MeshPhysicalMaterial({ map: o.material.map });
+  installNativeDrawRuns(f.renderer); f.frame(a, b);
+  assert.deepEqual(f.frame(a, b), [false, false]);
+});

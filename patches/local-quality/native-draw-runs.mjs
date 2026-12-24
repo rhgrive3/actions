@@ -4,9 +4,12 @@
 // follows another with the same program and equal state, set just those and its
 // vertex array, then draw. Any other difference takes Three's own path.
 const MAPS = ['map', 'alphaMap', 'normalMap', 'roughnessMap', 'emissiveMap'];
+// Stage materials never use these. They bring uniforms of their own, so a
+// material with any of them never leads, and cannot equal one without.
+const UNSUPPORTED = ['envMap', 'lightMap', 'aoMap', 'bumpMap', 'displacementMap', 'metalnessMap'];
 // Everything a source material can change that reaches a uniform or GL state.
-const EQUAL = ['opacity', 'roughness', 'metalness', '_alphaTest', 'emissiveIntensity', 'envMapIntensity', 'envMap',
-  'lightMap', 'aoMap', 'bumpMap', 'displacementMap', 'metalnessMap', 'side', 'transparent', 'blending', 'blendSrc', 'blendDst',
+const EQUAL = ['opacity', 'roughness', 'metalness', '_alphaTest', 'emissiveIntensity', 'envMapIntensity', ...UNSUPPORTED,
+  'side', 'transparent', 'blending', 'blendSrc', 'blendDst',
   'blendEquation', 'blendSrcAlpha', 'blendDstAlpha', 'blendEquationAlpha', 'blendAlpha', 'depthFunc', 'depthTest', 'depthWrite',
   'colorWrite', 'alphaToCoverage', 'premultipliedAlpha', 'stencilWrite',
   'dithering', 'wireframe', 'fog', 'toneMapped', 'vertexColors', 'flatShading', 'clipShadows', 'clipIntersection', 'normalMapType'];
@@ -85,6 +88,7 @@ export function installNativeDrawRuns(renderer) {
   };
 
   const slotsOf = (material, program) => {
+    for (const key of UNSUPPORTED) if (material[key]) return null;
     const map = program.getUniforms().map, slots = [];
     for (const key of MAPS) {
       const texture = material[key];
@@ -98,7 +102,7 @@ export function installNativeDrawRuns(renderer) {
 
   const wrapped = function (camera, scene, geometry, material, object, group) {
     const stage = object.parent?.name === STAGE && object.isMesh === true && !object.isSkinnedMesh && !object.isInstancedMesh && !object.isBatchedMesh;
-    const eligible = enabled && stage && material === object.material && material.isMeshStandardMaterial === true &&
+    const eligible = enabled && stage && material === object.material && material.isMeshStandardMaterial === true && !material.isMeshPhysicalMaterial &&
       // Three draws transparent double-sided materials twice and flips `side` in between.
       material.transparent === false && material.wireframe !== true && !!geometry.index;
     if (eligible && leader) {
