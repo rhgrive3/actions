@@ -11,6 +11,7 @@ import { Input } from '../../../src/core/input.js';
 import * as THREE from 'three';
 import { FixedClock, runSimulation } from './clock.mjs';
 import { prepareKitModels } from './special-presentation.mjs';
+import { prepareMatchCaches } from './match-warmup.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
 import {
   applyMap,
@@ -242,7 +243,10 @@ async function init(d) {
     throw Error('Roster mismatch');
   await Promise.all(m.actors.map((a) => a.character._sourceMotionLoader));
   // Before the first tick: building one takes tens of milliseconds.
-  for (const a of m.actors) prepareKitModels(THREE, a);
+  for (const a of m.actors) {
+    prepareKitModels(THREE, a);
+    await prepareMatchCaches(a.character, G);
+  }
   if (!verify)
     for (const name of [
       'team:signal',

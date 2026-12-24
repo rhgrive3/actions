@@ -13,6 +13,8 @@ import { createWailSpeakerBatch, updateWailSpeakerBatch, retireWailSpeakerBatch 
 // Kraken) are re-applied after every native Character.update, which itself
 // re-derives the kid's visibility each frame.
 
+import { prepareBombModel } from './bomb-models.mjs';
+import { prepareMatchCaches } from './match-warmup.mjs';
 import { buildSubModel, prepareSubModel, poseSubModel, subModelUsesSpeed, isSharedGeometry } from './sub-models.mjs';
 import { buildScreenSheet, INKSTRIKE_LID_OPEN, CRAB_TANK_GRIPS, REEFSLIDER_GRIPS } from './special-models.mjs';
 import { specialPresentationToken } from './special-presentation-owner.mjs';
@@ -93,7 +95,9 @@ export function kitModelIds(weapon) {
   if (sub === 'toxicMist') ids.push('toxicMistCloud');
   return [...new Set(ids.filter(Boolean))];
 }
-export function prepareKitModels(THREE, actor) { for (const id of kitModelIds(actor?.weapon)) prepareSubModel(THREE, id); }
+export function prepareKitModels(THREE, actor) {
+  for (const id of kitModelIds(actor?.weapon)) { prepareSubModel(THREE, id); prepareBombModel(THREE, id); }
+}
 // Six speakers in a hexagon round the kid (S3 promo screenshot 02).
 const SPEAKER_RING = WAIL_SPEAKER_POSITIONS;
 
@@ -807,6 +811,7 @@ export function installSpecialModels(api) {
       if (!G.match?.attract) prepareKitModels(THREE, this.actor);
       if (!renderer?.compileAsync || !camera || !target) return warmAll.call(this, renderer, camera, target, ...rest);
       if (this._sourceMotionLoader) await this._sourceMotionLoader;
+      if (this.actor && !G.match?.attract) await prepareMatchCaches(this, G);
       if (retiredCharacters.has(this) || this._sourceMotionDisposed) return false;
       for (let tier = 0; tier < 3; tier++) this._tierSet?.(tier);
       const coat = coatFor(this);
