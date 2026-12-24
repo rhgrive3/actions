@@ -9527,5 +9527,4 @@ INKWAVE は `build-inkwave.mjs` の合成ビルドを1/60秒ずつ進め、右�
 - **原因**: スペシャルやサブの形は種類ごとに一度だけ作って使い回すが、その一度が試合中の初回使用だった。画面側と試合計算の Worker の両方で起き、計算の1ステップが長く止まる原因になっていた。
 - **実装**: 出場キャラのブキが使う種類だけを、読み込み中に作る（`special-presentation.mjs` の `prepareKitModels`。画面側は `warmAll`、Worker は `match-simulation.mjs` の準備完了の前）。
 - **PC（GPUなし）での測定**: inkblot で全員のスペシャルを1回ずつ表示し、通常の更新より余分にかかった時間を比べた（変更前後とも2試合、編成は毎回異なる）。変更前の初回は superChump 19.7 ms、inkjet 17.8 ms、waveBreaker 7.2 ms など。変更後は 0〜4.5 ms。
-- **計測JSON**: Worker が使えずメイン側に切り替わったとき、理由（`matchWorker.error`）も出すようにした。
 - **未確認**: スマホ実機での効果。2026-12-24 の実機計測2回目で Worker が使えなかった理由。

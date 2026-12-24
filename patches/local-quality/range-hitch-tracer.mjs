@@ -6,6 +6,14 @@ const gpuCounters = () => ({
   targetFrames: 0, submitted: 0, settled: 0, droppedPending: 0, droppedActive: 0, droppedIncomplete: 0, disjoint: 0, errors: 0, pending: 0,
 });
 const noGpuResults = Object.freeze([]);
+// Copy trace is shareable. Emit only known codes, never an exception message,
+// stack, filename, URL or arbitrary exception name from the device.
+const failureStages = new Set(['admission','owner-import','construct','wait-boot','send-init','wait-ready','accept-ready','active']);
+const failureReasons = new Set(['api-unavailable','import-failed','exception','startup-timeout','worker-error-event','message-decode','worker-reported-error']);
+const failureTypes = new Set(['AbortError','DataCloneError','Error','EvalError','InvalidStateError','NetworkError','NotSupportedError','QuotaExceededError','RangeError','ReferenceError','SecurityError','SyntaxError','TypeError']);
+const turfPackStates = new Set(['not-sent','sent','used','fallback']);
+const workerStates = new Set(['loading','verifying','running','closed','fallback','error']);
+const workerCount = n => Number.isSafeInteger(n) && n >= 0 ? n : undefined;
 const gpuGroup = tag => tag === 'paint' ? 'paint' : 'scene';
 const gpuTargets = Object.freeze(['whole', 'paint', 'scene', 'grade', 'fxaa']);
 
@@ -1374,15 +1382,23 @@ export function installHitchTracer(game, {
         eventFrameCount:windowEventFrames.length,
         phases: phases.snapshot(),
         matchWorker: game.matchWorkerStats ? (() => {
-          const s = game.matchWorkerStats;
+          const s = game.matchWorkerStats, state=workerStates.has(s.state) ? s.state : 'unknown';
+          const presented=workerCount(s.presented);
           return {
             note:'present runs between frames and is not part of frame work',
-            state: s.state, ...(s.error ? { error: String(s.error).slice(0, 300) } : {}), maxAckMs: round(s.maxAckMs), maxPending: s.maxPending,
+            state,
+            ...((state === 'fallback' || state === 'error') ? { failure: {
+              stage: failureStages.has(s.failureStage) ? s.failureStage : 'unknown',
+              reason: failureReasons.has(s.failureReason) ? s.failureReason : 'unknown',
+              ...(failureTypes.has(s.failureType) ? {type: s.failureType} : {}),
+            } } : {}),
+            ...(turfPackStates.has(s.nativeTurfPack) ? {nativeTurfPack: s.nativeTurfPack} : {}),
+            maxAckMs: round(s.maxAckMs), maxPending: workerCount(s.maxPending),
             droppedSeconds: round(s.droppedSeconds), viewDelaySteps: round(s.viewDelaySteps),
-            presented: s.presented, presentMeanMs: s.presented ? round(s.presentMs / s.presented) : 0,
+            presented, presentMeanMs: presented ? round(s.presentMs / presented) : 0,
             presentMaxMs: round(s.maxPresentMs),
           };
-        })() : undefined,
+        })() : {state:'not-recorded'},
         simulationDebt: debtSlices.length ? {
           note:'frame slices already count toward frame work; timer slices are separate; compare monotonic startMs',
           recent: debtSlices.map(row => ({ ...row })),

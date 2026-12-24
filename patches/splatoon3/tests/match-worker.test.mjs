@@ -203,7 +203,7 @@ test('照合モードはメインのジャイロ入力を消費しない', () =>
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-function hostFixture(controller, options, turfTest) {
+function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTimeout}) {
   const mapSync = [];
   let disposed,
     worker,
@@ -237,8 +237,8 @@ function hostFixture(controller, options, turfTest) {
   const prepare = vm.runInNewContext(code + '\nprepare', {
     Worker: Thread,
     URL,
-    setTimeout,
-    clearTimeout,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
     performance,
     structuredClone,
     createMailbox,
@@ -336,14 +336,41 @@ test('起動失敗なら通常経路に戻り、試合開始後の障害なら�
   a.worker.onerror({ message: 'boot' });
   await a.ready;
   assert.equal(a.match._simulationOwner, undefined);
+  assert.deepEqual([a.game.matchWorkerStats.state,a.game.matchWorkerStats.failureStage,a.game.matchWorkerStats.failureReason],
+    ['fallback','wait-boot','worker-error-event']);
   assert(a.worker.stopped);
   const b = hostFixture();
   b.worker.receive({ type: 'ready' });
   await b.ready;
   b.worker.onerror({ message: 'failed' });
   assert(b.worker.stopped && b.match.paused);
+  assert.deepEqual([b.game.matchWorkerStats.state,b.game.matchWorkerStats.failureStage,b.game.matchWorkerStats.failureReason],
+    ['error','active','worker-error-event']);
   assert.equal(b.step(0.1), true);
   assert.equal(b.clock.ticks, 0);
+});
+test('the unchanged 60 s deadline distinguishes waiting for the module and waiting for the world', async () => {
+  for (const boot of [false,true]) {
+    let expire,millis;
+    const h = hostFixture(null,{}, {makePack:()=>null}, {
+      setTimeout(fn,ms){expire=fn;millis=ms;return 1;}, clearTimeout(){},
+    });
+    if (boot) h.worker.receive({type:'boot'});
+    assert.equal(millis,60000);expire();await h.ready;
+    assert.deepEqual([h.game.matchWorkerStats.state,h.game.matchWorkerStats.failureStage,h.game.matchWorkerStats.failureReason],
+      ['fallback',boot?'wait-ready':'wait-boot','startup-timeout']);
+    assert.equal(h.match._simulationOwner,undefined);
+  }
+});
+test('boot, INIT and material-pack failure retain distinct diagnostic meanings', async () => {
+  const h = hostFixture(null, {}, {rejectTransfer:true, makePack:()=>({packed:Uint8Array.of(1)})});
+  h.worker.receive({type:'boot'});
+  assert.equal(h.game.matchWorkerStats.nativeTurfPack,'fallback');
+  assert.equal(h.game.matchWorkerStats.state,'loading');
+  h.worker.receive({type:'error',message:'DataCloneError: example',stack:'private local URL'});
+  await h.ready;
+  assert.deepEqual([h.game.matchWorkerStats.state,h.game.matchWorkerStats.failureStage,h.game.matchWorkerStats.failureReason,h.game.matchWorkerStats.failureType],
+    ['fallback','wait-ready','worker-reported-error','DataCloneError']);
 });
 test('入力の採取後、確定済みの1段だけ進む間に届く次の押下は保持する', async () => {
   const h = hostFixture();

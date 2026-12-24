@@ -122,6 +122,8 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       started = false,
       checking = false,
       timeout;
+    // Record protocol boundaries, not a guessed root cause. No per-frame probes.
+    let stage = 'construct';
     let map,
       bordersOf,
       restoreTargets,
@@ -153,9 +155,12 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     const off = on('match:dispose', (e) => {
       if (e.match === m) close();
     });
-    function fail(error) {
+    function fail(error, reason = 'exception', type = error?.name) {
       if (disposed) return;
       stats.state = started ? 'error' : 'fallback';
+      stats.failureStage = stage;
+      stats.failureReason = reason;
+      stats.failureType = type;
       stats.error = String(error?.stack || error);
       console.warn('[INKWAVE match thread]', stats.error);
       close();
@@ -309,9 +314,10 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
         type: 'module',
         name: 'inkwave-match',
       });
-      timeout = setTimeout(() => fail('Worker startup timeout'), 60000);
-      worker.onerror = (e) => fail(e.message + ' ' + e.filename + ':' + e.lineno);
-      worker.onmessageerror = () => fail('Worker message decode failed');
+      stage = 'wait-boot';
+      timeout = setTimeout(() => fail('Worker startup timeout', 'startup-timeout'), 60000);
+      worker.onerror = (e) => fail(e.message + ' ' + e.filename + ':' + e.lineno, 'worker-error-event', e.error?.name);
+      worker.onmessageerror = () => fail('Worker message decode failed', 'message-decode');
       worker.onmessage = event => {
         if (disposed) return;
         const probe = game._iwDebugPhases;
@@ -320,8 +326,9 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
         const sampled = arrival !== null && probe.receive(data, arrival, probe.now());
         if (game.match !== m || G.match !== m || G.netm || !flow.current()) return close();
         try {
-          if (data.type === 'error') throw Error(data.message + ' ' + data.stack);
+          if (data.type === 'error') return fail(Error(data.message + ' ' + data.stack), 'worker-reported-error', typeof data.message === 'string' ? data.message.slice(0,32).split(':')[0] : undefined);
           if (data.type === 'boot') {
+            stage = 'send-init';
             const packet = { ...initial(G, m, game), verify };
             const turf = reuseTurfPack && G.level.native ? NativeLevel.workerTurfPack(G.level, packet.level, nativeStageBuild) : null;
             if (turf) {
@@ -337,14 +344,17 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
                 worker.postMessage(packet);
               }
             } else worker.postMessage(packet);
+            stage = 'wait-ready';
             return;
           }
           if (data.type === 'ready') {
+            stage = 'accept-ready';
             clearTimeout(timeout);
             if (stats.nativeTurfPack === 'sent') stats.nativeTurfPack = data.turfPack === true ? 'used' : 'fallback';
             map = forwardMap(m, verify, () => checking);
             if (!verify) restoreTargets = mirrorTargets(G, m);
             started = true;
+            stage = 'active';
             stats.state = verify ? 'verifying' : 'running';
             m._simulationOwner = owner;
             resolve();

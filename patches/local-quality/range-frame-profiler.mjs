@@ -74,6 +74,7 @@ const compactTrial = trial => {
     gap:trial.frameGapMs, work:trial.gameFrameWorkMs,
     draw:trial.drawCalls, tris:trial.triangles,
     meta:trial.meta,
+    ...(trial.pairedScale != null ? { pairedScale:trial.pairedScale } : {}),
     ...(sr && (sr[0] !== sr[1] || sr[0] !== 1) ? { scaleRange: sr } : {}),
     ...(trial.jsHeapMiB ? { heapMiB: trial.jsHeapMiB } : {}),
     ...(resDelta ? { resDelta } : {}),
@@ -159,6 +160,8 @@ export function buildCompactProfilerReport(raw, shooterAB = null) {
     ab:ab ? (ab.status === 'unavailable' ? { status: ab.status } : {
       status:ab.status,
       idle:compactTrial(ab.idle), fire:compactTrial(ab.fire),
+      ...(ab.conditionChanges?.length ? { conditions:ab.conditionChanges } : {}),
+      ...(ab.lastAttempt ? { lastAttempt:ab.lastAttempt } : {}),
       delta:ab.status === 'compared' ? compactDelta(ab.delta) : null,
       resolution:ab.resolutionSweep ? {
         status:ab.resolutionSweep.status,
@@ -166,6 +169,7 @@ export function buildCompactProfilerReport(raw, shooterAB = null) {
         phases:ab.resolutionSweep.phases,
         sensitivity:ab.resolutionSweep.sensitivity,
         cautions:ab.resolutionSweep.cautions,
+        ...(ab.resolutionSweep.drawConditions?.length ? { conditions:ab.resolutionSweep.drawConditions } : {}),
       } : undefined,
       cautions:ab.cautions,
     }) : undefined,
