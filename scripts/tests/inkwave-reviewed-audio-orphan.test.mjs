@@ -75,6 +75,7 @@ test('same-shaped dynamic binding changes retain a newly required module', () =>
     ['src/main.js', "loadModule('./ui/menus.js'", "loadModule('./' + 'charge-' + 'hit-cue.mjs'"],
     ['src/game/character.js', "'./motion/' + 'source-controller.js'", "'./' + 'charge-' + 'hit-cue.mjs'"],
     ['src/audio/music.js', "new Blob([src], { type: 'text/javascript' })", "new Blob([src + 'import(\"./charge-\"+\"hit-cue.mjs\")'], { type: 'text/javascript' })"],
+    ['src/audio/music.js', '_iwClockAck:1,_iwWorkerMs:', '_iwClockAck:2,_iwWorkerMs:'],
   ]) {
     assert.ok(owners.get(file).includes(before), file + ' actual reviewed binding');
     const changed = new Map(owners); changed.set(file, owners.get(file).replace(before, after));
