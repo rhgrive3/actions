@@ -19,11 +19,13 @@ import {
   installInput,
   missesChart,
   proof,
+  recordWake,
   replay,
   wallDropView,
 } from './match-bridge.mjs';
 
 const events = [];
+const wakes = new Map();
 // A fitting returned atlas is the write target. When we must grow, keep the
 // completed spans rather than copying a growing contiguous buffer repeatedly.
 // Only the final exact-sized atlas crosses the Worker boundary.
@@ -69,7 +71,7 @@ let deadline, verify, shotId, borders;
 // their values now, before the next projectile reuses them.
 function fxCommands() {
   const fx = {};
-  for (const method of ['burst', 'ring', 'rain', 'explosion', 'muzzle', 'wake', 'spawnFlash', 'splatted']) {
+  for (const method of ['burst', 'ring', 'rain', 'explosion', 'muzzle', 'spawnFlash', 'splatted']) {
     fx[method] = (...args) => {
       if (verify) return;
       const values = args.map((v) =>
@@ -84,6 +86,9 @@ function fxCommands() {
       events.push(['fx', { method, values }]);
     };
   }
+  fx.wake = (pos, dir, color, speed, normal, actor) => {
+    if (!verify) recordWake(events, wakes, G.match.actors, actor);
+  };
   return fx;
 }
 class SimulationPaint extends PaintSystem {
@@ -464,6 +469,7 @@ function frame(frames, buffers = []) {
   paint._workerDirty.clear();
   resetAtlas();
   events.length = 0;
+  wakes.clear();
 }
 
 export function listen() {

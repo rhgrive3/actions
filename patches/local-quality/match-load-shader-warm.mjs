@@ -410,3 +410,157 @@ export function warmProgramLinks(renderer, opts = {}) {
 
   return { warmed, skipped, stoppedReason: 'done' };
 }
+
+// Linking is not the end of a program's preparation: the driver still builds the
+// final pipeline at the first draw that uses it (headless: 3 s for the native ink
+// alone, on the first splat of the match). Draw three vertices of every linked
+// program nothing has shown yet, through the normal frame, while loading.
+const shown = (o) => {
+  for (let p = o; p; p = p.parent) if (!p.visible) return false;
+  return true;
+};
+const listOf = (m) => (Array.isArray(m) ? m : [m]);
+const isInk = (o) => typeof o.selectVisible === 'function' && !!o._painted;
+const drawsNothing = (o, g) =>
+  (o.isInstancedMesh && o.count === 0) ||
+  (g.isInstancedBufferGeometry && g.instanceCount === 0) ||
+  g.drawRange.count === 0 ||
+  isInk(o);
+
+function pipelineKey(renderer, o, material) {
+  const parts = [];
+  for (const m of listOf(material)) {
+    const program = m && renderer.properties.get(m)?.currentProgram;
+    // Never linked: nothing in this match has asked for it.
+    if (!program) return null;
+    parts.push(
+      program.id, m.side, m.transparent, m.blending, m.depthWrite, m.depthTest,
+      m.stencilWrite, m.colorWrite, m.polygonOffset
+    );
+  }
+  for (const [name, a] of Object.entries(o.geometry.attributes))
+    parts.push(name, a.itemSize, (a.array || a.data?.array)?.constructor.name, !!a.normalized);
+  parts.push(!!o.isInstancedMesh, !!o.geometry.index);
+  return parts.join();
+}
+
+export function collectFirstDraws(renderer, scene, actors = []) {
+  const jobs = new Map();
+  const add = (o, material, own, character) => {
+    const key = pipelineKey(renderer, o, material);
+    if (key !== null && !jobs.has(key)) jobs.set(key, { o, material: own ? null : material, character });
+  };
+  const visit = (root, character) =>
+    root.traverse((o) => {
+      if (!(o.isMesh || o.isPoints || o.isSprite) || !o.geometry || !o.material) return;
+      if (character || !shown(o) || o.frustumCulled || drawsNothing(o, o.geometry)) add(o, o.material, true, character);
+    });
+  // The ink comes first: it is the most expensive program and the first splat needs it.
+  scene.traverse((o) => {
+    if (isInk(o)) add(o, o.material, true);
+  });
+  // A tier change draws dithered twins of the tier materials for a moment.
+  const twins = (character, faded) => {
+    if (typeof character._ditherMat !== 'function') return;
+    for (const set of character.lodSets || [])
+      for (const o of set?.list || []) {
+        if (!o.userData?.iwMat) continue;
+        const own = o.material;
+        try {
+          for (let side = 0; side < 2; side++) {
+            o.material = character._ditherMat(o.userData.iwMat, side);
+            add(o, o.material, false, faded);
+          }
+        } finally {
+          o.material = own;
+        }
+      }
+  };
+  // The caller may run out of time: start with the large character programs the
+  // intro does not show, and leave what loading usually draws anyway for last.
+  const characters = actors.map((a) => a.character).filter((c) => c?.root);
+  for (const c of characters) c.withAimFade?.(() => visit(c.root, c));
+  for (const c of characters) twins(c);
+  for (const c of characters) c.withAimFade?.(() => twins(c, c));
+  for (const c of characters) visit(c.root);
+  visit(scene);
+  return [...jobs.values()];
+}
+
+function drawJobs(jobs, render) {
+  const undo = [];
+  const set = (o, key, value) => {
+    const old = o[key];
+    if (old === value) return;
+    undo.push(() => {
+      o[key] = old;
+    });
+    o[key] = value;
+  };
+  try {
+    for (const { o, material } of jobs) {
+      const g = o.geometry, { start, count } = g.drawRange;
+      if (material) set(o, 'material', material);
+      for (let p = o; p; p = p.parent) set(p, 'visible', true);
+      set(o, 'frustumCulled', false);
+      undo.push(() => g.setDrawRange(start, count));
+      g.setDrawRange(0, 3);
+      if (o.isInstancedMesh && o.count === 0) set(o, 'count', 1);
+      if (g.isInstancedBufferGeometry && g.instanceCount === 0) set(g, 'instanceCount', 1);
+      if (isInk(o)) {
+        // Unpainted ink selects no triangles just before its draw.
+        const own = Object.getOwnPropertyDescriptor(o, 'selectVisible');
+        undo.push(() => {
+          if (own) Object.defineProperty(o, 'selectVisible', own);
+          else delete o.selectVisible;
+          o._lastViewValid = false;
+          o._faceDirty = true;
+        });
+        o.selectVisible = () => {
+          g.setDrawRange(0, 3);
+          return 1;
+        };
+      }
+    }
+    render();
+  } finally {
+    while (undo.length) undo.pop()();
+  }
+}
+
+export async function warmFirstDraws(game, m, G, opts = {}) {
+  const { budgetMs = 12000, perFrame = 8, isCurrent = () => true, now = defaultNow, warn = console.warn, wait } = opts;
+  const renderer = G?.renderer, gl = renderer?.getContext?.();
+  const usable = () =>
+    isCurrent() && m.state === 'init' && !gl.isContextLost?.() &&
+    renderer.domElement?.ownerDocument?.visibilityState !== 'hidden';
+  if (!gl || !renderer.properties?.get || typeof game?.R?.render !== 'function' || !G.scene?.traverse || !usable())
+    return { drawn: 0, skipped: 0 };
+  const jobs = collectFirstDraws(renderer, G.scene, m.actors);
+  const start = now(), pixel = new Uint8Array(4);
+  let drawn = 0;
+  while (drawn < jobs.length && usable() && now() - start < budgetMs) {
+    // One frame can fade only one character and show one material per mesh.
+    const { character } = jobs[drawn], batch = [];
+    for (let i = drawn; i < jobs.length && batch.length < perFrame; i++) {
+      const job = jobs[i];
+      if (job.character !== character || batch.some(({ o }) => o === job.o)) break;
+      batch.push(job);
+    }
+    drawn += batch.length;
+    const draw = () => drawJobs(batch, () => game.R.render());
+    try {
+      if (character) character.withAimFade(draw);
+      else draw();
+      // Wait for the GPU here, not in the first frames of the match.
+      const target = renderer.getRenderTarget();
+      renderer.setRenderTarget(null);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      renderer.setRenderTarget(target);
+    } catch (error) {
+      warn('[inkwave] first draw warm', error);
+    }
+    await wait();
+  }
+  return { drawn, skipped: jobs.length - drawn, ms: Math.round(now() - start) };
+}

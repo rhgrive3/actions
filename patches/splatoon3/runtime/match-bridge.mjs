@@ -434,6 +434,30 @@ export function trackShots(system) {
   };
 }
 
+// A swimming actor touches its film every step. The page needs only the actor
+// and the surface under it, and only the last touch of a reply is drawn.
+export function recordWake(events, touched, actors, actor) {
+  const index = actors.indexOf(actor);
+  if (index < 0) return;
+  let row = touched.get(index);
+  if (!row) {
+    touched.set(index, (row = { index }));
+    events.push(['wake', row]);
+  }
+  row.face = actor.ground?.face;
+  row.wall = actor.climbing && actor.wallHit?.hit ? actor.wallHit.point.toArray() : null;
+}
+
+// The film follows the page's own actor, never a copy of the Worker's.
+export function presentWake(fx, actor, { face, wall }) {
+  if (actor.ground) actor.ground.face = face;
+  if (actor.wallHit) {
+    actor.wallHit.hit = !!wall;
+    if (wall) actor.wallHit.point.fromArray(wall);
+  }
+  fx?.wake?.(actor.pos, actor.vel, actor.color, 0, actor.groundN, actor);
+}
+
 // The atlas border _pushQuad clips each chart's quads to, by face id. A chart
 // without one is NaN: every comparison fails and nothing is dropped.
 export function paintBorders(paint) {

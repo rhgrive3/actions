@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  warmFirstDraws,
   warmFirstUseMatchPrograms,
   warmGtaoNormalVariants,
   warmProgramLinks,
@@ -1157,4 +1158,85 @@ test('詳細塗りの準備失敗でも元の描画先を保持する', () => {
   assert.equal(renderer.getRenderTarget(),prev);
   assert.equal(renderer.getActiveCubeFace(),2);
   assert.equal(renderer.getActiveMipmapLevel(),1);
+});
+
+// ---- first draws ----
+function firstDrawFixture() {
+  const programs = new Map(), object = (name, extra = {}) => {
+    const material = extra.material ?? { name };
+    if (extra.program !== null) programs.set(material, { currentProgram: { id: extra.program ?? name } });
+    const o = {
+      name, isMesh: true, visible: true, frustumCulled: true, parent: null, children: [], userData: {},
+      material,
+      geometry: {
+        attributes: { position: { itemSize: 3, array: new Float32Array(9) } },
+        drawRange: { start: 0, count: Infinity },
+        setDrawRange(start, count) { this.drawRange = { start, count }; },
+      },
+      traverse(fn) { fn(this); for (const c of this.children) c.traverse(fn); },
+      ...extra, material,
+    };
+    delete o.program;
+    return o;
+  };
+  const add = (parent, child) => { child.parent = parent; parent.children.push(child); return child; };
+  const scene = object('scene', { isMesh: false, program: null });
+  const drawn = [], frames = [];
+  const renderer = {
+    properties: { get: (m) => programs.get(m) || {} },
+    getContext: () => ({ isContextLost: () => false, readPixels() { frames.push('wait'); } }),
+    getRenderTarget: () => null, setRenderTarget() {},
+  };
+  const m = { state: 'init', actors: [] };
+  const render = () => scene.traverse((o) => {
+    for (let p = o; p; p = p.parent) if (!p.visible) return;
+    if (!o.isMesh || (o.isInstancedMesh && !o.count)) return;
+    o.selectVisible?.();
+    if (o.geometry.drawRange.count === 3) drawn.push(renderer.properties.get(o.material).currentProgram.id);
+  });
+  return { object, add, scene, drawn, programs, renderer, m, game: { R: { render } }, G: { renderer, scene } };
+}
+
+test('first draws reach hidden, empty, unpainted and faded materials, then restore everything', async () => {
+  const f = firstDrawFixture(), { object, add, scene } = f;
+  const ink = add(scene, object('ink', { _painted: new Uint8Array(1) }));
+  Object.setPrototypeOf(ink, { selectVisible() { this.geometry.setDrawRange(0, 0); } });
+  const blobs = add(scene, object('blobs', { isInstancedMesh: true, count: 0 }));
+  add(scene, object('unused', { program: null }));
+  add(scene, object('drawn', { frustumCulled: false }));
+  const root = add(scene, object('root', { isMesh: false, program: null, visible: false }));
+  const plain = { name: 'plain' }, faded = { name: 'faded' }, twin = { name: 'twin' };
+  for (const x of [plain, faded, twin]) f.programs.set(x, { currentProgram: { id: x.name } });
+  let fade = false, own = plain;
+  const body = add(root, object('body', { material: plain, program: 'plain', visible: false, userData: { iwMat: 'skin' } }));
+  Object.defineProperty(body, 'material', { get: () => (fade && own === plain ? faded : own), 
+    // self-occlusion.mjs maps a faded clone back to its source.
+    set: (v) => { own = v === faded ? plain : v; } });
+  f.m.actors = [{ character: {
+    root, lodSets: [{ list: [body] }], _ditherMat: () => twin,
+    withAimFade(fn) { fade = true; try { return fn(); } finally { fade = false; } },
+  } }];
+  const result = await warmFirstDraws(f.game, f.m, f.G, { wait: async () => {} });
+  assert.equal(result.skipped, 0);
+  assert.deepEqual([...new Set(f.drawn)].sort(), ['blobs', 'faded', 'ink', 'plain', 'twin']);
+  assert.equal(f.drawn[0], 'ink');
+  assert.equal(blobs.count, 0);
+  assert.equal(own, plain);
+  assert.ok(!root.visible && !body.visible && body.frustumCulled && !Object.hasOwn(ink, 'selectVisible'));
+  assert.equal(body.geometry.drawRange.count, Infinity);
+});
+
+test('first draws stop with the match, stay inside the budget and restore after a failed frame', async () => {
+  const f = firstDrawFixture();
+  const hidden = Array.from({ length: 4 }, (_, i) => f.add(f.scene, f.object('m' + i, { visible: false })));
+  let clock = 0;
+  const wait = async () => { clock += 10; };
+  const budget = await warmFirstDraws(f.game, f.m, f.G, { wait, now: () => clock, budgetMs: 15, perFrame: 1 });
+  assert.deepEqual([budget.drawn, budget.skipped], [2, 2]);
+  const warned = [];
+  f.game.R.render = () => { f.m.state = 'intro'; throw new Error('draw'); };
+  const failed = await warmFirstDraws(f.game, f.m, f.G, { wait, perFrame: 1, warn: (...a) => warned.push(a) });
+  assert.equal(failed.drawn, 1);
+  assert.equal(warned.length, 1);
+  assert.ok(hidden.every((o) => !o.visible && o.geometry.drawRange.count === Infinity));
 });

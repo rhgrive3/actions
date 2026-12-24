@@ -376,7 +376,7 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
   if (rel === 'src/main.js') {
     code = replaceOnce(code,
       "import * as THREE from 'three';\n",
-      "import { warmFirstUseMatchPrograms, warmGtaoNormalVariants, warmProgramLinks } from '../patches/local-quality/match-load-shader-warm.mjs';\nimport * as THREE from 'three';\n",
+      "import { warmFirstDraws, warmFirstUseMatchPrograms, warmGtaoNormalVariants, warmProgramLinks } from '../patches/local-quality/match-load-shader-warm.mjs';\nimport * as THREE from 'three';\n",
       'main import match-load shader prewarm helpers');
     code = replaceOnce(code,
       `    }).catch((e) => console.warn('[inkwave] boss warm', e)));
@@ -410,6 +410,15 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
           wait: () => new Promise((r) => setTimeout(r, 0)),
         });
       } catch (e) { console.warn('[inkwave] program link warm', e); }
+      // The final pipeline is built at the first draw; do those draws here too.
+      try {
+        this._firstDrawWarm = await warmFirstDraws(this, m, G, {
+          // The host starts 12 s after the first player is ready.
+          budgetMs: G.net?.match ? 4000 : 12000,
+          isCurrent: () => this.match === m && (!flow || flow.current()),
+          wait: () => new Promise((r) => setTimeout(r, 0)),
+        });
+      } catch (e) { console.warn('[inkwave] first draw warm', e); }
     }`,
       'main _warmCharacters first-use shader compile, GTAO normal variants, and program link prewarm');
   }

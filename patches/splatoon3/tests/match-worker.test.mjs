@@ -8,6 +8,8 @@ import {
   replayPaint,
   paintBorders,
   missesChart,
+  recordWake,
+  presentWake,
   trackShots,
   capturePadMotion,
   signalInput,
@@ -1091,4 +1093,32 @@ test('余白は最初の段と、塗りの配置が変わった後にだけ送�
   h.step(1 / 60);
   assert.deepEqual([...sent()], [1.5 / 30]);
   h.dispose();
+});
+
+test('泳ぎの水膜は、コピーではなく画面側のキャラ自身へ1返信に1回だけ伝える', () => {
+  const actor = (extra) => ({
+    pos: new THREE.Vector3(), vel: new THREE.Vector3(), color: 1, groundN: new THREE.Vector3(0, 1, 0),
+    ground: { face: -1 }, wallHit: { hit: false, point: new THREE.Vector3() }, ...extra,
+  });
+  const source = [actor(), actor({ climbing: true })], events = [], touched = new Map();
+  source[0].ground.face = 4;
+  recordWake(events, touched, source, source[0]);
+  Object.assign(source[1].wallHit, { hit: true });
+  source[1].wallHit.point.set(1, 2, 3);
+  recordWake(events, touched, source, source[1]);
+  source[0].ground.face = 9;
+  recordWake(events, touched, source, source[0]);
+  recordWake(events, touched, source, actor());
+  assert.equal(events.length, 2);
+  const page = [actor(), actor()], seen = [];
+  const fx = { wake: (...args) => seen.push(args[5]) };
+  for (const [kind, row] of structuredClone(events)) {
+    assert.equal(kind, 'wake');
+    presentWake(fx, page[row.index], row);
+  }
+  assert.ok(seen.length === 2 && seen[0] === page[0] && seen[1] === page[1]);
+  assert.equal(page[0].ground.face, 9);
+  assert.equal(page[0].wallHit.hit, false);
+  assert.equal(page[1].wallHit.hit, true);
+  assert.deepEqual(page[1].wallHit.point.toArray(), [1, 2, 3]);
 });

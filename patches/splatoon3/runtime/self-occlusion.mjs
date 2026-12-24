@@ -410,6 +410,14 @@ export function installSelfOcclusion({ THREE, Character, CameraRig, PlayerContro
     return late ? late.then(() => res) : res;
   };
   Object.defineProperty(C.warmAll, Symbol.for('inkwave.characterWarmParent'), { value: warm });
+  // The match loader draws the faded materials once before play (match-load-shader-warm.mjs).
+  C.withAimFade = function (draw) {
+    const s = this.isLocal ? prepare(this, THREE) : null;
+    if (!s || s.disposed) return;
+    const forced = s.forceFaded;
+    s.forceFaded = true;
+    try { return draw(); } finally { s.forceFaded = forced; }
+  };
   C.update = function (dt, input) { if (this.isLocal) prepare(this, THREE); return update.call(this, dt, input); };
   C.setVisible = function (value) { if (!value) clear(STATE.get(this)); return visible.call(this, value); };
   C.dispose = function (...args) {
