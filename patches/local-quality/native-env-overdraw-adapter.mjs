@@ -6,8 +6,9 @@ export function adaptNativeEnvOverdrawSource(rel, code, replace) {
 
   // These merged meshes repeat every shared corner; see exact-vertex-share.mjs.
   patch("import { G } from '../core/ctx.js';",
-    "import { G } from '../core/ctx.js';\nimport { shareExactVertices } from '../../patches/local-quality/exact-vertex-share.mjs';",
+    "import { G } from '../core/ctx.js';\nimport { shareExactVertices } from '../../patches/local-quality/exact-vertex-share.mjs';\nimport { installEnvironmentSectorCulling } from '../../patches/local-quality/scenery-sector-cull.mjs';",
     'exact vertex sharing import');
+  patch('    this._buildLife();\n', '    this._buildLife();\n    installEnvironmentSectorCulling(this);\n', 'draw only the directions of the ring scenery that reach the view');
   for (const [before, after] of [
     ['const geo = mergeGeometries(all);', 'const geo = shareExactVertices(mergeGeometries(all));'],
     ['new THREE.Mesh(mergeGeometries(staticParts), shoreMat)', 'new THREE.Mesh(shareExactVertices(mergeGeometries(staticParts)), shoreMat)'],

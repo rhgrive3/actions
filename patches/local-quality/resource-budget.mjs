@@ -79,3 +79,14 @@ export function discardNativeShadowColor(renderer,target,eligible){
  gl.invalidateFramebuffer(gl.DRAW_FRAMEBUFFER,[gl.COLOR_ATTACHMENT0]);
  return true;
 }
+
+// The last composer pass covers the canvas without reading or writing depth,
+// and every later canvas draw either clears depth first or does not test it.
+// Browsers may back depth with a packed depth-stencil buffer, so name both.
+export function discardCanvasDepth(renderer,composer){
+ if(composer?.renderToScreen===false||typeof renderer?.getRenderTarget!=='function'||renderer.getRenderTarget()!==null||renderer.xr?.isPresenting)return false;
+ const gl=renderer.getContext?.();
+ if(!gl||gl.isContextLost?.()||typeof gl.invalidateFramebuffer!=='function')return false;
+ gl.invalidateFramebuffer(gl.FRAMEBUFFER,[gl.DEPTH,gl.STENCIL]);
+ return true;
+}

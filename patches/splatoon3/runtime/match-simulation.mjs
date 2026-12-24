@@ -10,6 +10,8 @@ import { CameraRig } from '../../../src/game/cameraRig.js';
 import { Input } from '../../../src/core/input.js';
 import * as THREE from 'three';
 import { FixedClock, runSimulation } from './clock.mjs';
+import { prepareKitModels } from './special-presentation.mjs';
+import { prepareMatchCaches } from './match-warmup.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
 import {
   applyMap,
@@ -246,6 +248,11 @@ async function init(d) {
   if (m.actors.length !== d.weapons.length || m.actors.some((a, i) => a.weaponId !== d.weapons[i]))
     throw Error('Roster mismatch');
   await Promise.all(m.actors.map((a) => a.character._sourceMotionLoader));
+  // Before the first tick: building one takes tens of milliseconds.
+  for (const a of m.actors) {
+    prepareKitModels(THREE, a);
+    await prepareMatchCaches(THREE, a, G);
+  }
   if (!verify)
     for (const name of [
       'team:signal',

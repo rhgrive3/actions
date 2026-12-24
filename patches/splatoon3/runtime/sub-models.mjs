@@ -698,6 +698,9 @@ function sharedModel(THREE, id, dims) {
   return cache.get(key);
 }
 
+/** Fill the shared geometry cache ahead of the first use. Unknown ids are ignored. */
+export function prepareSubModel(THREE, id) { if (id === 'splashWall' || BUILDERS[id]) sharedModel(THREE, id); }
+
 function inkColorOf(THREE, ink) {
   return ink?.color?.isColor ? ink.color.clone() : new THREE.Color(0xffcc33);
 }
@@ -730,6 +733,20 @@ function makeMaterials(THREE, ink) {
     return m;
   };
   return { get, made };
+}
+
+/**
+ * One material for each distinct shader program among all part finishes. Every
+ * held, thrown and deployed model owns and disposes its own materials, so the
+ * program would otherwise be built again whenever none of them is left.
+ */
+export function finishProgramMaterials(THREE) {
+  const { get } = makeMaterials(THREE, null), kept = new Map();
+  for (const finish of new Set([...Object.keys(INK_FINISH), ...Object.keys(FINISH)])) {
+    const m = get(finish), key = [m.type, m.transparent, m.side, m.vertexColors, m.flatShading].join();
+    if (kept.has(key)) m.dispose(); else kept.set(key, m);
+  }
+  return [...kept.values()];
 }
 
 /**
