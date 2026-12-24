@@ -925,3 +925,83 @@ test('復活の移動はつながず、終了時は最後の結果をそのま�
   assert.equal(h.x(), 50.2);
   assert(!('_viewLag' in h.projectiles));
 });
+
+test('停止が解消したら、余分な遅れを1.5秒以内に返す', () => {
+  const h = smoothFixture();
+  let tick = 0;
+  for (; tick < 120; tick++) {
+    h.answer(tick, tick * 0.1);
+    h.smoother.draw(tick + 1);
+  }
+  for (let i = 0; i < 60; i++) h.smoother.draw(tick + i); // no answers for a second
+  tick += 60;
+  let before = h.x();
+  for (let i = 0; i < 90; i++, tick++) {
+    h.answer(tick, tick * 0.1);
+    h.smoother.draw(tick + 1);
+    assert(h.x() >= before - 1e-9);
+    before = h.x();
+  }
+  assert(tick * 0.1 - before < 0.21, String(tick * 0.1 - before));
+});
+
+test('ボムは投げた時刻になるまで見せず、見せた後は戻らない', () => {
+  const h = smoothFixture();
+  const bomb = { mesh: new THREE.Object3D() };
+  for (let t = 0; t <= 4; t++) {
+    if (t === 3) h.projectiles.bombs.push(bomb);
+    bomb.mesh.position.x = t - 3;
+    h.answer(t, 0);
+  }
+  h.smoother.draw(6); // two steps behind: tick 2 or earlier is shown
+  h.smoother.draw(6.5);
+  let before = -1,
+    seen = 0;
+  for (let i = 0; i < 40; i++) {
+    const t = 5 + i;
+    bomb.mesh.position.x = t - 3;
+    h.answer(t, 0);
+    h.smoother.draw(t + 3.5);
+    if (!bomb.mesh.visible) continue;
+    seen++;
+    assert(bomb.mesh.position.x >= before - 1e-9);
+    before = bomb.mesh.position.x;
+  }
+  assert(seen > 30);
+  h.smoother.settle();
+  assert.equal(bomb.mesh.visible, true);
+  assert.equal(bomb.mesh.position.x, 41);
+});
+
+test('専用描画の弾も応答の間を補間し、弾の実データは変えない', () => {
+  const h = smoothFixture();
+  const drawn = [];
+  const shot = { pos: new THREE.Vector3(), start: new THREE.Vector3(0, 1, 0), seed: 1, age: 0 };
+  h.projectiles.list = [];
+  h.projectiles.drawTimedShapes = function () {
+    drawn.push(this.list.map((p) => (p._viewHidden ? null : [p.pos.x, p.age])));
+  };
+  const answer = (t) => {
+    if (t === 3) h.projectiles.list.push(shot);
+    shot.age = (t - 2.5) / 60; // fired half way between ticks 2 and 3
+    shot.pos.set(t - 2.5, 1, 0);
+    h.answer(t, t);
+  };
+  for (let t = 0; t <= 12; t++) {
+    answer(t);
+    for (const part of [0, 0.25, 0.5, 0.75]) {
+      h.smoother.draw(t + 2 + part);
+      const at = h.x(); // actor position equals the shown tick
+      const own = drawn.at(-1)[0];
+      if (own === undefined || own === null) {
+        if (own === null) assert(at <= 2.5 + 1e-9, String(at));
+        continue;
+      }
+      assert(Math.abs(own[0] - (at - 2.5)) < 1e-9, own[0] + ' ' + at);
+      assert(Math.abs(own[1] - (at - 2.5) / 60) < 1e-9);
+      assert.equal(shot.pos.x, t - 2.5);
+      assert.equal('_viewHidden' in shot, false);
+    }
+  }
+  assert(drawn.some((f) => f[0] === null) && drawn.some((f) => f[0]));
+});

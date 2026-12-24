@@ -6,18 +6,27 @@
 const HISTORY = 16;
 // Longer waits are a stall, not jitter: show the newest answer then.
 const MAX_DELAY = 6;
-// How fast an unneeded delay is given back, in steps per step.
-const RELEASE = 0.01;
+// An unneeded delay is given back at this many steps per step, down to the
+// longest wait of the last 5 to 10 seconds, so ordinary jitter keeps it. A stall
+// is not remembered.
+const RELEASE = 0.1;
+const WINDOW = 300;
 // Farther than this in one step is a respawn or a cut (a super jump is ~1 m).
 const CUT = 1.6;
 
 const lerp = (a, b, k) => a + (b - a) * k;
 
 export function createSmoother(m, projectiles) {
-  const frames = [];
+  const frames = [],
+    saved = [];
   let delay = 1,
     shown = -Infinity,
-    last = 0;
+    last = 0,
+    peak = 1,
+    recent = 1,
+    turn = 0,
+    waited = 0,
+    answered = -Infinity;
 
   // Call right after an answer has been applied; `tick` is the main clock value
   // that answer completes.
@@ -34,6 +43,7 @@ export function createSmoother(m, projectiles) {
       s.shown = !!(a.alive && a.character.visible);
     });
     f.bombs = new Map(projectiles.bombs.map((b) => [b, b.mesh.position.clone()]));
+    f.shots = new Map((projectiles.list || []).map((p) => [p, { x: p.pos.x, y: p.pos.y, z: p.pos.z, age: p.age, seed: p.seed }]));
     frames.push(f);
   }
 
@@ -53,8 +63,51 @@ export function createSmoother(m, projectiles) {
     for (const b of projectiles.bombs) {
       const n = to.bombs.get(b),
         p = from.bombs.get(b);
+      // Not thrown yet at the shown time.
+      b.mesh.visible = !!n;
       if (n && p) b.mesh.position.lerpVectors(p, n, k);
       else if (n) b.mesh.position.copy(n);
+    }
+  }
+
+  // Rounds with their own meshes are drawn once per displayed frame, at the
+  // same shown time as the actors. The answer's own values are put back.
+  function shots(from, to, k) {
+    if (!projectiles.drawTimedShapes) return;
+    const list = projectiles.list,
+      behind = (to.tick - from.tick) * (1 - k);
+    list.forEach((shot, i) => {
+      const own = (saved[i] ??= {}),
+        n = to.shots.get(shot);
+      let p = from.shots.get(shot);
+      own.x = shot.pos.x;
+      own.y = shot.pos.y;
+      own.z = shot.pos.z;
+      own.age = shot.age;
+      shot._viewHidden = !n || n.seed !== shot.seed;
+      if (shot._viewHidden) return;
+      let t = k;
+      if (!p || p.seed !== n.seed || p.age > n.age) {
+        // Fired between the two answers: fly from the launch point.
+        const age = n.age - behind / 60;
+        if (behind > 0 && !(age > 0)) {
+          shot._viewHidden = true;
+          return;
+        }
+        p = shot.start ? { x: shot.start.x, y: shot.start.y, z: shot.start.z, age: 0 } : n;
+        t = n.age > 0 ? age / n.age : 1;
+      }
+      shot.pos.set(lerp(p.x, n.x, t), lerp(p.y, n.y, t), lerp(p.z, n.z, t));
+      shot.age = lerp(p.age, n.age, t);
+    });
+    try {
+      projectiles.drawTimedShapes();
+    } finally {
+      list.forEach((shot, i) => {
+        shot.pos.set(saved[i].x, saved[i].y, saved[i].z);
+        shot.age = saved[i].age;
+        delete shot._viewHidden;
+      });
     }
   }
 
@@ -67,7 +120,20 @@ export function createSmoother(m, projectiles) {
       const wait = Math.max(0, now - newest);
       const passed = Math.max(0, now - last);
       last = now;
-      delay = Math.min(MAX_DELAY, Math.max(wait, delay - passed * RELEASE));
+      turn += passed;
+      if (turn >= WINDOW) {
+        turn = 0;
+        recent = peak;
+        peak = 0;
+      }
+      // Judge a wait once its answer is here: a stall also passes through 1 to 6.
+      if (newest !== answered) {
+        if (waited <= MAX_DELAY) peak = Math.max(peak, waited);
+        answered = newest;
+        waited = 0;
+      }
+      waited = Math.max(waited, wait);
+      delay = Math.min(MAX_DELAY, Math.max(wait, Math.min(delay, Math.max(peak, recent)), delay - passed * RELEASE));
       // Never step back when the delay grows.
       shown = Math.min(newest, Math.max(shown, now - delay));
       projectiles._viewLag = newest - shown;
@@ -75,13 +141,17 @@ export function createSmoother(m, projectiles) {
       while (i > 0 && frames[i - 1].tick > shown) i--;
       const to = frames[i],
         from = frames[Math.max(0, i - 1)];
-      write(from, to, to === from ? 1 : Math.min(1, Math.max(0, (shown - from.tick) / (to.tick - from.tick))));
+      const k = to === from ? 1 : Math.min(1, Math.max(0, (shown - from.tick) / (to.tick - from.tick)));
+      write(from, to, k);
+      shots(from, to, k);
       return delay;
     },
     // Leave the exact last answer behind for whoever owns the match next.
     settle() {
       delete projectiles._viewLag;
-      if (frames.length) write(frames.at(-1), frames.at(-1), 1);
+      if (!frames.length) return;
+      write(frames.at(-1), frames.at(-1), 1);
+      projectiles.drawTimedShapes?.();
     },
   };
 }

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './source-fixture.mjs';
-import { SPLASH_LOOP, noteShooterFire, nextSplash, trackShotTail, shotTailPoint, s3ShapeKind, bodyParams, crescentGeometry, S3_SHAPE, BODY_KIND, splatanaHorizontalSweep, wetSlashProgramKeeper } from '../runtime/s3-projectile-shapes.mjs';
+import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
+import { installS3ProjectileShapes, SPLASH_LOOP, noteShooterFire, nextSplash, trackShotTail, shotTailPoint, s3ShapeKind, bodyParams, crescentGeometry, S3_SHAPE, BODY_KIND, splatanaHorizontalSweep, wetSlashProgramKeeper } from '../runtime/s3-projectile-shapes.mjs';
 import { FIRE_INK } from '../runtime/s3-ink-sheets.mjs';
 
 const snapshot = p => JSON.stringify([p.wid, p.type, p.age, p.delay, p.damage, p.life, p.radius, p.size, p.grav, p.drag,
@@ -454,4 +455,20 @@ test('wetSlashProgramKeeper caches per-THREE off-scene mesh matching production 
   assert.equal(keeper.instanceMatrix.usage, prod.instanceMatrix.usage);
   assert.equal(keeper.instanceColor.usage, prod.instanceColor.usage);
   assert.ok(keeper.instanceMatrix.count >= 1);
+});
+
+test('worker presentation: an answer only starts firing ink; displayed frames draw the rounds', () => {
+  class Projectiles { _draw() {} }
+  const scene = new THREE.Scene(), G = { time: 1, THREE };
+  installS3ProjectileShapes({ Projectiles, THREE, G });
+  assert.equal(typeof Projectiles.prototype.drawTimedShapes, 'function');
+  const system = Object.assign(new Projectiles(), { scene, list: [], _viewLag: 1 });
+  system._draw();
+  assert.equal(system.s3ShapeCounts, undefined);
+  system.drawTimedShapes();
+  assert.equal(system.s3ShapeCounts.body, 0);
+  delete system._viewLag;
+  system.s3ShapeCounts = undefined;
+  system._draw();
+  assert.equal(system.s3ShapeCounts.body, 0);
 });
