@@ -449,7 +449,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   }
 
   if (rel === 'src/core/renderer.js') {
-    code = "import { turfPoints as resultTurfPoints } from '../../patches/splatoon3/runtime/special-paint-rate.mjs';\nimport { showContextResult, restoreDeferredResultPodium } from '../../patches/local-quality/result-continuation.mjs';\n" + code;
+    code = "import { turfPoints as resultTurfPoints } from '../../patches/splatoon3/runtime/special-paint-rate.mjs';\nimport { showContextResult, restoreDeferredResultPodium, resumeContextResultEnd } from '../../patches/local-quality/result-continuation.mjs';\n" + code;
     const oldRecovery =
       '  _onContextLost(event) {\n' +
       '    event?.preventDefault?.(); // allow restoration notification on supporting browsers\n' +
@@ -560,6 +560,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    this._contextLostInMatch = false;\n' +
       "    const returnFocus = this._iwResultSheet?.node?.contains?.(typeof document !== 'undefined' ? document.activeElement : null) && G.game?.menus?.current === 'results' ? G.game.menus._focus : null;\n" +
       '    if (this._contextRecoveryOverlay) {\n' +
+      '      this._iwResultSheet?.stopPad?.();\n' +
       '      this._contextRecoveryOverlay.remove?.();\n' +
       '      this._contextRecoveryOverlay = null;\n' +
       '      this._iwResultSheet = null;\n' +
@@ -590,8 +591,9 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    try { G.paint?._resetPaintRenderError?.(); } catch {}\n' +
       '    try { if (G.paint && (!G.match || G.match.attract)) G.paint.clear?.(); } catch {}\n' +
       "    try { if (G.game?.showcase?.mode === 'results' && G.game.showcase.key?.shadow) G.game.showcase.key.shadow.needsUpdate = true; } catch {}\n" +
-      "    if (G.game?._iwDeferredResultPodium) restoreDeferredResultPodium(G.game);\n" +
-      "    if (returnFocus?.isConnected) returnFocus.focus?.({preventScroll:true});\n" +
+      "    const returningRoom = G.game?._iwContextResultEnd && resumeContextResultEnd(G.game, G);\n" +
+      "    if (!returningRoom && G.game?._iwDeferredResultPodium) restoreDeferredResultPodium(G.game);\n" +
+      "    if (!returningRoom && returnFocus?.isConnected) returnFocus.focus?.({preventScroll:true});\n" +
       '  }';
 
     code = replaceOnce(
@@ -622,7 +624,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   }
 
   if (rel === 'src/main.js') {
-    code = "import { presentResultPodium, ownContextResultPad, refreshContextResultAtState } from '../patches/local-quality/result-continuation.mjs';\n" + code;
+    code = "import { presentResultPodium, ownContextResultPad, refreshContextResultAtState, deferContextResultEnd } from '../patches/local-quality/result-continuation.mjs';\n" + code;
     // A host result or worker reply may arrive after the driver's RAF is
     // suspended. Refresh the already-visible sheet at the real delivery edge.
     code = replaceOnce(code, "      if (state === 'intro') this._intro();",
@@ -631,6 +633,16 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
     code = replaceOnce(code, '    let layoutOwnsPoll = false;',
       '    if (this.R?._iwResultSheet || this._iwResultPadNeutral) { ownContextResultPad(this, inp); return; }\n    let layoutOwnsPoll = false;',
       'results: do not route pad controls to the screen beneath the modal');
+    const roomEnd = code.indexOf('  async netMatchEnd() {');
+    const roomEndStop = code.indexOf('  // the room went away',roomEnd);
+    if (roomEnd < 0 || roomEndStop < 0) throw Error('results: missing room return path');
+    let endCode = code.slice(roomEnd,roomEndStop);
+    endCode = replaceOnce(endCode, '    const flow = this._beginMatchFlow();',
+      '    const flow = this._beginMatchFlow(), activeFlow = this._matchFlow;', 'results: capture room return ownership');
+    endCode = replaceOnce(endCode, '      if (!resultsCurrent() || !flow.current()) return;',
+      '      if (!resultsCurrent() || !flow.current()) {\n        if (resultsCurrent() && this._matchFlow === activeFlow) this._deferContextResultEnd();\n        return;\n      }',
+      'results: retain a room return interrupted during its fade');
+    code = code.slice(0,roomEnd)+'  _deferContextResultEnd() { deferContextResultEnd(this, G); }\n'+endCode+code.slice(roomEndStop);
     const boss = 'this.showcase.showResults(0, won, G.teamColors[0], top.map((a) => ({ weapon: a.weaponId, style: a.character.style || { hair: a.slot % 4, skin: (a.slot * 3) % 4 }, name: a.name })))';
     const team = 'this.showcase.showResults(podiumTeam, true, G.teamColors[podiumTeam], team.map((a) => ({ weapon: a.weaponId, style: a.character.style || { hair: a.slot % 4, skin: (a.slot * 3) % 4 }, name: a.name })))';
     for (const call of [boss,team]) code=replaceOnce(code,call,'presentResultPodium(this, m, () => '+call+')','results: defer lost GPU podium only, not rewards or results');

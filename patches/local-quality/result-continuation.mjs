@@ -182,11 +182,14 @@ export function showContextResult(renderer, G, doc, reload, turfPoints) {
     G.game?.input?.keys?.delete?.(event.code);
   });
   node.addEventListener('cancel',event=>event.preventDefault());
+  renderer._iwResultSheet?.stopPad?.();
   renderer._contextRecoveryOverlay?.remove?.();
-  renderer._contextRecoveryOverlay=node; renderer._iwResultSheet={m,result:m.result,node};
+  const sheet = renderer._iwResultSheet = {m,result:m.result,node};
+  renderer._contextRecoveryOverlay=node;
   G.game._iwResultPadNeutral=true;
   doc.body.appendChild(node);
   if (typeof node.showModal==='function') node.showModal(); else node.open=true;
+  watchContextResultPad(renderer, G.game, sheet, doc.defaultView);
   title.focus?.(); return true;
 }
 
@@ -207,19 +210,74 @@ export function restoreDeferredResultPodium(game) {
     presentResultPodium(game, saved.m, saved.draw);
 }
 
-// The result menu is still alive beneath the dialog. Consume its pad edges
-// and holds even on the first poll after restoration; never use A to reload.
+const padHeld = pad => !!pad && (pad.buttons?.some(b=>b.pressed || b.value>.3) ||
+  pad.axes?.some(v=>Math.abs(v)>.3));
+
+// The platform frame driver and Game._padMenus are stopped while WebGL is
+// lost. Only this dialog owns its own read-only pad sample; it cannot call a
+// gameplay hook, navigate the menu underneath it or trigger reload.
+function watchContextResultPad(renderer, game, sheet, env) {
+  if (!env?.requestAnimationFrame || !env.navigator?.getGamepads) return;
+  let raf = null, awaitNeutral = true, lastIndex = null;
+  sheet.stopPad = () => {
+    if (raf != null) env.cancelAnimationFrame?.(raf);
+    raf = null;
+  };
+  const poll = () => {
+    raf = null;
+    if (renderer._iwResultSheet !== sheet || !renderer._contextLost || sheet.node.isConnected === false ||
+        game.match !== sheet.m || game._nativeWorldRecoveryFatal) return;
+    let pads;
+    try { pads = Array.from(env.navigator.getGamepads()).filter(p=>p?.connected); }
+    catch { return; } // Gamepad API may be unavailable in a restricted embed.
+    const pad = pads.find(p=>p.mapping==='standard') ?? pads[0];
+    if (pad?.index !== lastIndex) awaitNeutral = true;
+    if (!awaitNeutral && pad?.buttons?.[0]?.pressed) {
+      const toggle = sheet.node.querySelector?.('summary');
+      toggle?.focus(); toggle?.click();
+    }
+    lastIndex = pad?.index;
+    awaitNeutral = padHeld(pad);
+    raf = env.requestAnimationFrame(poll);
+  };
+  raf = env.requestAnimationFrame(poll);
+}
+
+// The normal input owner drains old edges until the physical pad releases
+// after restore. It does not own input while the modal is open.
 export function ownContextResultPad(game,input) {
-  const sheet=game.R?._iwResultSheet, pad=input?.pad;
-  const held=!!pad && (pad.buttons?.some(b=>b.pressed || b.value>.3) ||
-    pad.axes?.some(v=>Math.abs(v)>.3));
-  if(sheet && !game._iwResultPadNeutral && (input?.padMenuPressed ?? input?.padPressed)?.has(0)) {
-    const toggle=sheet.node.querySelector?.('summary');
-    toggle?.focus(); toggle?.click();
-  }
   for(const i of input?.padMenuPressed ?? []) input.consumePadMenuButton?.(i);
   input?.padMenuPressed?.clear(); input?.padPressed?.clear(); game._stickT=0;
-  game._iwResultPadNeutral=held;
+  game._iwResultPadNeutral=padHeld(input?.pad);
+}
+
+function contextResultRoom(game, G) {
+  const m = game?.match, session = G.net, net = G.netm;
+  if (!m || m !== G.match || game !== G.game || m.attract || m.s3NoContest ||
+      !['finish','judge','results'].includes(m.state) || game._nativeWorldRecoveryFatal ||
+      !session?.tr || session.state !== 'match' || !net || net.match !== m || session.match !== net) return null;
+  return {m,session,net,transport:session.tr,host:session.hostId,flow:game._matchFlow};
+}
+
+// There is only one terminal transition to keep, not an arbitrary call
+// queue. The regular NetMatch handler has already admitted the host packet.
+export function deferContextResultEnd(game, G) {
+  const R = game?.R;
+  if (!R?._contextLost || R._contextLostInMatch || R._iwResultSheet?.m !== game.match) return;
+  const owner = contextResultRoom(game, G);
+  if (owner && !game._iwContextResultEnd) game._iwContextResultEnd = owner;
+}
+
+export function resumeContextResultEnd(game, G) {
+  const saved = game?._iwContextResultEnd;
+  if (!saved) return false;
+  delete game._iwContextResultEnd;
+  const active = contextResultRoom(game, G);
+  if (game.R?._contextLost || !active || Object.keys(saved).some(k=>saved[k]!==active[k])) return false;
+  // The impending lobby no longer needs a freshly compiled results podium.
+  delete game._iwDeferredResultPodium;
+  if (!game._netEnding) game.netMatchEnd?.()?.catch?.(error=>console.warn('[inkwave] restored room return',error));
+  return true;
 }
 
 export function refreshContextResultAtState(game,match,state) {

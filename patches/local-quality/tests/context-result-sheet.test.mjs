@@ -3,8 +3,10 @@ import test from 'node:test';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
-import { contextResultSnapshot, ownContextResultPad, refreshContextResultAtState, presentResultPodium, restoreDeferredResultPodium, showContextResult } from '../result-continuation.mjs';
+import { contextResultSnapshot, ownContextResultPad, refreshContextResultAtState, deferContextResultEnd, resumeContextResultEnd, presentResultPodium, restoreDeferredResultPodium, showContextResult } from '../result-continuation.mjs';
 import { installRankedNetwork } from '../../splatoon3/runtime/ranked/network.mjs';
+import { installGame } from '../../splatoon3/runtime/clock.mjs';
+import { fixture as networkFixture } from '../../reliability/tests/controls-fixture.mjs';
 import { turfPoints } from '../../splatoon3/runtime/special-paint-rate.mjs';
 
 const root=new URL('../../../',import.meta.url);
@@ -12,14 +14,14 @@ const composed=rel=>adaptBuildSource(rel,fs.readFileSync(new URL('inkwave-public
 const source=composed('src/core/renderer.js');
 const methods=source.slice(source.indexOf('  _clearContextRestoreWatch() {'),source.indexOf('  setScene(scene, camera) {'));
 const result={winner:1,coverage:[.006,.009]};
-function runtime(state='judge', r=result) {
+function runtime(state='judge', r=result, sharedG={}) {
   const m={state,mode:'turf',follower:false,local:{team:0},actors:[{team:0,isLocal:true,name:'A<',stats:{turf:101,splats:2,assists:1,deaths:0}}],result:r};
   const game={match:m,menus:{current:state==='results'?'results':null},mapDef:{name:'Museum'},palette:{names:['Alpha','Bravo']},profile:{xp:721,matches:1}};
   const doc={activeElement:null,documentElement:{lang:'ja'},hidden:false,addEventListener(){},removeEventListener(){}};
   function el(tag){return {tag,children:[],style:{},listeners:{},textContent:'',setAttribute(k,v){this[k]=v;},append(...els){for(const e of els){e.parent=this;this.children.push(e);}},appendChild(e){this.append(e);},addEventListener(k,v){this.listeners[k]=v;},remove(){if(this.parent)this.parent.children=this.parent.children.filter(e=>e!==this);},focus(){doc.activeElement=this;},get flat(){return [this.textContent,...this.children.map(e=>e.flat)].join(' ');}}}
   doc.createElement=el;doc.body=el('body');const net={departed:0,active:true,leave(){this.departed++;}};
-  const G={game,match:m,net,netm:null},timers=[], token={reloads:0};
-  const C=vm.runInNewContext('class R {'+methods+'};R',{G,document:doc,showContextResult,restoreDeferredResultPodium,resultTurfPoints:turfPoints,console,
+  const G=Object.assign(sharedG,{game,match:m,net,netm:null}),timers=[], token={reloads:0};
+  const C=vm.runInNewContext('class R {'+methods+'};R',{G,document:doc,showContextResult,restoreDeferredResultPodium,resumeContextResultEnd,resultTurfPoints:turfPoints,console,
     window:{location:{reload(){token.reloads++;}}},setTimeout(fn){timers.push(fn);return timers.length;},clearTimeout(){}});
   const renderer=game.R=new C();
   return {m,game,G,net,doc,renderer,timers,token,loss(){renderer._onContextLost({preventDefault(){}});},restore(){renderer._onContextRestored();}};
@@ -89,7 +91,11 @@ test('actual composed judge still publishes and saves the exact award once befor
  }
 });
 test('modal owns all keyboard edges (including native activation) before the actual window Input handler and all pad menu edges through neutral',()=>{
- const f=runtime('results'); f.loss();const dialog=f.doc.body.children[0], [card]=dialog.children;
+ const f=runtime('results'),frames=new Map();let seq=0;
+ const physical={index:0,connected:true,mapping:'standard',buttons:[{pressed:true}],axes:[0,0]};
+ f.doc.defaultView={navigator:{getGamepads:()=>[physical]},
+   requestAnimationFrame(fn){frames.set(++seq,fn);return seq;},cancelAnimationFrame(id){frames.delete(id);}};
+ f.loss();const dialog=f.doc.body.children[0], [card]=dialog.children;
  const summary=card.children.find(e=>e.tag==='details').children[0],button=card.children.find(e=>e.tag==='button');
  dialog.querySelectorAll=()=>[summary,button]; dialog.querySelector=()=>summary;
  const inputSrc=composed('src/core/input.js'),start=inputSrc.indexOf("'keydown', (e) => {")+"'keydown', ".length;
@@ -110,11 +116,18 @@ test('modal owns all keyboard edges (including native activation) before the act
  let clicks=0;summary.click=()=>clicks++;
  const g=f.game;g.input={pad:{buttons:[{pressed:false}],axes:[0,0]},padMenuPressed:new Set(),padPressed:new Set(),padAxis:()=>0,consumePadMenuButton(){}};
  g.menus.nav=()=>hidden++;
- const main=composed('src/main.js'),i=main.indexOf('  _padMenus(dt = 1 / 60) {'),j=main.indexOf('\n  }',i)+4;
- const pad=vm.runInNewContext('({'+main.slice(i,j)+'})._padMenus',{G:f.G,ownContextResultPad});
- function held(b,edge){g.input.pad.buttons[0].pressed=b;if(edge)g.input.padMenuPressed.add(0);pad.call(g);}
- held(true,true);assert.equal(clicks,0);held(false);held(true,true);assert.equal(clicks,1);assert.equal(hidden,1);
- f.restore();held(true,true);assert.equal(hidden,1);held(false);held(true,true);assert.ok(hidden>1);
+ const Game=composedGame(f.G);Object.setPrototypeOf(g,Game.prototype);
+ function held(b,edge){g.input.pad.buttons[0].pressed=b;if(edge)g.input.padMenuPressed.add(0);return g._padMenus();}
+ function poll(b){
+   physical.buttons[0].pressed=b;const [id,fn]=frames.entries().next().value;
+   frames.delete(id);fn();
+ }
+ assert.equal(held(true,true),false,'the real Game entry stays blocked while its renderer is lost');
+ assert.equal(g._frame(1/60),undefined);assert.equal(g.backendFrames,undefined);
+ poll(true);assert.equal(clicks,0);poll(false);poll(true);poll(true);assert.equal(clicks,1);assert.equal(hidden,1);
+ assert.equal(frames.size,1);const detachedPoll=frames.values().next().value;
+ f.restore();assert.equal(frames.size,0);detachedPoll();assert.equal(frames.size,0);
+ held(true,true);assert.equal(hidden,1);held(false);held(true,true);assert.ok(hidden>1);
 });
 test('real ranked NetMatch wrapper enriches native guest result after judge notification; pending changes to counts without another frame or menu event',async()=>{
  const f=runtime('finish',null);const m=f.m;m.mode='zones';m.follower=true;
@@ -137,4 +150,85 @@ test('mounted loss dialog tolerates an absent Input owner without activation',()
    assert.equal(f.game._stickT,0);assert.equal(f.game._iwResultPadNeutral,false);
  }
  assert.equal(clicks,0);assert.equal(f.doc.body.children[0],dialog);
+});
+
+
+function composedGame(G) {
+ const main=composed('src/main.js');
+ function method(start,stop){
+   const i=main.indexOf(start),j=main.indexOf(stop,i);
+   assert.ok(i>=0&&j>i);return main.slice(i,j);
+ }
+ assert.ok(main.indexOf('installGame(Game);')>=0);
+ assert.ok(main.indexOf('installPlatformGame(Game, G);')>main.indexOf('installGame(Game);'));
+ const Game=vm.runInNewContext(`class Game {
+ ${method('  _padMenus(', '  _updateHud(dt) {')}
+ ${method('  _beginMatchFlow() {', '  async _startMenuMatch(')}
+ ${method('  _deferContextResultEnd() {', '  // the room went away')}
+ _frame() { this.backendFrames=(this.backendFrames||0)+1; }
+ _startAttract() { this.attractStarts=(this.attractStarts||0)+1; }
+ };Game;`,{G,deferContextResultEnd,ownContextResultPad,clearTimeout(){}});
+ installGame(Game);
+ return Game;
+}
+
+function room(shared,state,r) {
+ const f=runtime(state,r,shared.G),g=f.game;
+ const s=new shared.NetSession();s.state='match';s.myId='guest';s.hostId='host';s.tr={};
+ const nm=new shared.NetMatch(s,{id:'room-match',map:'reef'});
+ nm.match=f.m;s.match=nm;f.m.follower=true;
+ Object.assign(shared.G,{net:s,netm:nm,mode:'match'});
+ Object.assign(shared.G.projectiles,{list:[],bombs:[],clouds:[],beams:[],sights:new Map()});
+ Object.assign(g,{input:{exitLock(){}},showcase:{hide(){}},_fade:()=>Promise.resolve(),_playMusic(){}});
+ g.menus.show=function(name){this.current=name;};
+ const Game=composedGame(f.G);Object.setPrototypeOf(g,Game.prototype);
+ let ends=0,leaves=0;
+ const nativeEnd=s.endMatch;s.endMatch=function(){ends++;return nativeEnd.call(this);};
+ s.leave=()=>{leaves++;};
+ return {...f,s,nm,counts:()=>({ends,leaves})};
+}
+const settleRoom=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('actual composed online end packet survives context loss in finish/judge/results exactly once; wrong sender never queues',async()=>{
+ const shared=await networkFixture({production:true,session:true,network:true});
+ for(const state of ['finish','judge','results']){
+   const f=room(shared,state,state==='finish'?null:result),g=f.game;
+   const profile=structuredClone(g.profile);f.loss();
+   f.s._message('intruder',{k:'end'});
+   assert.equal(g._iwContextResultEnd,undefined);
+   f.s._message('host',{k:'end'});const saved=g._iwContextResultEnd;
+   f.s._message('host',{k:'end'});
+   assert.ok(saved);assert.equal(g._iwContextResultEnd,saved);assert.equal(f.s.state,'match');
+   assert.deepEqual(f.counts(),{ends:0,leaves:0});assert.equal(g.attractStarts,undefined);
+   let podium=0;presentResultPodium(g,f.m,()=>podium++);
+   f.restore();await settleRoom();f.restore();await settleRoom();
+   assert.equal(podium,0,'going straight to the lobby does not compile a new results podium');
+   assert.equal(g._iwContextResultEnd,undefined);assert.deepEqual(f.counts(),{ends:1,leaves:0});
+   assert.equal(f.s.state,'lobby');assert.equal(g.menus.current,'lobby');
+   assert.equal(g.attractStarts,1);assert.deepEqual(g.profile,profile);
+   if (state==='finish') assert.equal(f.m.result,null,'end cannot fabricate the absent verdict');
+ }
+});
+
+test('an approved end interrupted in the existing fade is preserved; replaced transport/match/host and live loss are not replayed',async()=>{
+ const shared=await networkFixture({production:true,session:true,network:true});
+ const f=room(shared,'results',result),g=f.game;
+ let release;
+ g._fade=()=>release?Promise.resolve():new Promise(resolve=>{release=resolve;});
+ f.s._message('host',{k:'end'});assert.ok(release);
+ f.loss();release();await settleRoom();assert.ok(g._iwContextResultEnd);
+ assert.deepEqual(f.counts(),{ends:0,leaves:0});
+ f.restore();await settleRoom();assert.deepEqual(f.counts(),{ends:1,leaves:0});
+ for(const changed of ['transport','match','host','operation','live','native-world']){
+   const q=room(shared,changed==='live'?'playing':'judge',result);
+   q.loss();q.s._message('host',{k:'end'});
+   if(changed==='transport')q.s.tr={};
+   if(changed==='match')q.G.match=q.game.match={state:'judge',result};
+   if(changed==='host')q.s.hostId='replacement';
+   if(changed==='operation')q.game._beginMatchFlow();
+   if(changed==='native-world')q.game._nativeWorldRecoveryFatal=true;
+   q.restore();await settleRoom();
+   assert.equal(q.game._iwContextResultEnd,undefined);assert.equal(q.counts().ends,0);
+   assert.equal(q.counts().leaves,changed==='live'?1:0);
+ }
 });
