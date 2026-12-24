@@ -13,7 +13,6 @@ import { createWailSpeakerBatch, updateWailSpeakerBatch, retireWailSpeakerBatch 
 // Kraken) are re-applied after every native Character.update, which itself
 // re-derives the kid's visibility each frame.
 
-import { prepareBombModel } from './bomb-models.mjs';
 import { prepareMatchCaches } from './match-warmup.mjs';
 import { buildSubModel, prepareSubModel, poseSubModel, subModelUsesSpeed, isSharedGeometry } from './sub-models.mjs';
 import { buildScreenSheet, INKSTRIKE_LID_OPEN, CRAB_TANK_GRIPS, REEFSLIDER_GRIPS } from './special-models.mjs';
@@ -95,9 +94,7 @@ export function kitModelIds(weapon) {
   if (sub === 'toxicMist') ids.push('toxicMistCloud');
   return [...new Set(ids.filter(Boolean))];
 }
-export function prepareKitModels(THREE, actor) {
-  for (const id of kitModelIds(actor?.weapon)) { prepareSubModel(THREE, id); prepareBombModel(THREE, id); }
-}
+export function prepareKitModels(THREE, actor) { for (const id of kitModelIds(actor?.weapon)) prepareSubModel(THREE, id); }
 // Six speakers in a hexagon round the kid (S3 promo screenshot 02).
 const SPEAKER_RING = WAIL_SPEAKER_POSITIONS;
 
@@ -808,10 +805,12 @@ export function installSpecialModels(api) {
   if (typeof warmAll === 'function') {
     cp.warmAll = async function (renderer = G.renderer, camera = G.camera, target = G.scene, ...rest) {
       if (retiredCharacters.has(this) || this._sourceMotionDisposed) return false;
-      if (!G.match?.attract) prepareKitModels(THREE, this.actor);
+      // The first warm runs before any update has linked character.actor.
+      const owner = G.match?.attract ? null : G.actors?.find(a => a.character === this);
+      prepareKitModels(THREE, owner);
       if (!renderer?.compileAsync || !camera || !target) return warmAll.call(this, renderer, camera, target, ...rest);
       if (this._sourceMotionLoader) await this._sourceMotionLoader;
-      if (this.actor && !G.match?.attract) await prepareMatchCaches(this, G);
+      if (owner) await prepareMatchCaches(THREE, owner, G);
       if (retiredCharacters.has(this) || this._sourceMotionDisposed) return false;
       for (let tier = 0; tier < 3; tier++) this._tierSet?.(tier);
       const coat = coatFor(this);

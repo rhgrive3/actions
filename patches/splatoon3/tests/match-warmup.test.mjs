@@ -42,3 +42,18 @@ test('bot caches are built once for the current graph, and ranked or bot-free ma
   assert.equal(f.getNavTopologyCache(nav).mainSccCount, 2);
   assert.equal(f.prepareBotCaches({ match: null, actors: [{ bot: {} }], nav: null }), true, 'a stage without a graph is not an error');
 });
+
+test('the first warm of a match prepares its character before anything links character.actor', async () => {
+  const f = await sourceLoadedActorFixture({ extraExports: EXPORTS });
+  const a = await f.make(), bank = a.character.sourceMotion.bank, profile = bank.profile, built = new Set();
+  bank.profile = function (name) { if (/^(Walk|Run)Left/.test(name)) built.add(name); return profile.call(this, name); };
+  a.character.actor = null;
+  f.G.actors = [a]; f.G.match = { attract: true };
+  const renderer = { compileAsync: async o => o, getRenderTarget: () => null, setRenderTarget() {}, info: { render: { frame: 1 } }, shadowMap: {} };
+  const warm = () => a.character.warmAll(renderer, new f.THREE.PerspectiveCamera(), new f.THREE.Scene()).catch(() => {});
+  await warm();
+  assert.deepEqual([...built], [], 'control: the title demo prepares nothing');
+  a.character.actor = null; f.G.match = {};
+  await warm();
+  assert.ok(built.size > 0);
+});

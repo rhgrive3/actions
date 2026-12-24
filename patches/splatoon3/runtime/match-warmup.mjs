@@ -23,9 +23,14 @@ export async function prepareMotionProfiles(character) {
 }
 
 /** Presentation side, once per character while its materials compile. */
-export async function prepareMatchCaches(character, G) {
+export async function prepareMatchCaches(THREE, actor, G) {
   // Play still builds whatever is missing here.
-  try { prepareBotCaches(G); await prepareMotionProfiles(character); }
+  try {
+    prepareBotCaches(G);
+    // bomb-models reaches the special presentation, which imports this file: keep it out of the static graph.
+    (await import('./bomb-models.mjs')).prepareBombModel(THREE, actor.weapon?.sub);
+    await prepareMotionProfiles(actor.character);
+  }
   catch (error) { console.warn('[INKWAVE] match caches', error); }
 }
 

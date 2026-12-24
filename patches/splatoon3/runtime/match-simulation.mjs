@@ -245,7 +245,7 @@ async function init(d) {
   // Before the first tick: building one takes tens of milliseconds.
   for (const a of m.actors) {
     prepareKitModels(THREE, a);
-    await prepareMatchCaches(a.character, G);
+    await prepareMatchCaches(THREE, a, G);
   }
   if (!verify)
     for (const name of [

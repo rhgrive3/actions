@@ -5,6 +5,7 @@ import { buildSubModel, poseSubModel, isSharedGeometry } from '../runtime/sub-mo
 import { SPECIAL_MODEL_IDS, buildScreenSheet } from '../runtime/special-models.mjs';
 import { SPECIAL_DEVICES, SPECIAL_PROJECTILE_MODELS, kitModelIds, prepareKitModels } from '../runtime/special-presentation.mjs';
 import { BOMB_MODEL_IDS, buildThrownBombModel } from '../runtime/bomb-models.mjs';
+import { prepareMatchCaches } from '../runtime/match-warmup.mjs';
 import { ALL_SPECIALS } from '../runtime/all-specials.mjs';
 
 // Presentation-only checks for the special models read off the S3 references
@@ -146,6 +147,8 @@ test('loading prepares every shared model a kit can show, so no use builds geome
   for (const id of [...SPECIAL_MODEL_IDS, 'splashWall']) assert.ok(buildSubModel(T, id));
   assert.equal(made, 0, 'first use reuses the prepared geometry');
   prepareKitModels(T, { weapon: { special: 'bubbler', sub: 'bomb' } });
+  assert.equal(made, 0);
+  await prepareMatchCaches(T, { weapon: { sub: 'bomb' } }, { actors: [] });
   assert.ok(made > 0, 'control: bombs were not built yet');
   made = 0;
   for (const id of BOMB_MODEL_IDS) assert.ok(buildThrownBombModel(T, id, new T.MeshStandardMaterial()));
