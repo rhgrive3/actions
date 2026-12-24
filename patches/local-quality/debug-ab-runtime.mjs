@@ -15,6 +15,13 @@ const equal=(a,b)=>a===b || Array.isArray(a)&&Array.isArray(b)&&a.length===b.len
 function changes(before,after,keys=SAME_DRAW) {
   return keys.filter(k=>!equal(before[k],after[k])).map(field=>({field,before:before[field],after:after[field]}));
 }
+// Same-tab navigation is opt-in via the link click, and only when it
+// abandons an offline attract scene, never a game in progress or a room.
+export function profileLabLinkTarget(world, currentMatch, event, topLevel) {
+  const plain=event?.button===0&&!event.defaultPrevented&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey;
+  return plain&&topLevel&&world?.mode==='menu'&&currentMatch?.attract===true&&
+    !currentMatch.net&&!world.netm&&(!world.net||world.net.state==='offline') ? '_self' : '_blank';
+}
 export function installDebugAB({ probe, tracer, game, env=globalThis,
   now=()=>performance.now() } = {}) {
   if (!probe || !tracer || typeof tracer.lastFrameMetrics!=='function')
@@ -479,6 +486,8 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     lab.href='./profile-lab.html'; // from versioned base, use the active game's canonical sibling
     if (env.location?.href) lab.href=new URL('./profile-lab.html',env.location.href).href;
     lab.style.cssText='font:12px sans-serif;padding:7px;color:white;background:#292d3b';
+    lab.title=ja?'オフラインメニューではこのタブ、試合中は別のタブで開く':'Same tab in an offline menu; separate tab during a match';
+    lab.addEventListener('click',event=>{lab.target=profileLabLinkTarget(G(),match(),event,env?.parent===env);});
     bar.appendChild(lab);
     if (typeof tracer.setGpuMode === 'function') {
       const gpuSelect=doc.createElement('select');
