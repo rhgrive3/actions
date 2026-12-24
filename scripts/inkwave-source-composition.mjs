@@ -336,7 +336,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.showcaseShaderWarm !== false) code = adaptShowcaseShaderWarm(rel, code, replaceOnce);
   code = adaptLockerGearCatalog(rel, code);
   // Menu stages: authored two-footed stances instead of the in-match weapon wait.
-  code = adaptLockerEditorialPose(rel, code);
+  if (options.lockerEditorialPose !== false) code = adaptLockerEditorialPose(rel, code);
   if (options.showcaseStance !== false) code = adaptShowcaseStance(rel, code, replaceOnce);
   // Menu design refresh: CSS layer last in the cascade; weapon screen hooks on the final menus.js text.
   if (options.designRefresh !== false) code = adaptDesignRefresh(rel, code, replaceOnce);
