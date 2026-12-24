@@ -15,6 +15,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parent.parent
 BASE = 'https://raw.githubusercontent.com/Leanny/splat3/'
 _MAX_FETCH_WORKERS = 4
+_RETRYABLE_HTTP = frozenset((429, 503))
 _RATE_RETRY_DELAYS = (2, 4, 8)
 _RATE_RETRY_BUDGET = 45
 _RATE_RECOVERY_SPACING = 0.25
@@ -69,13 +70,14 @@ def reference_plan(root=ROOT):
 
 
 class _RateLimitGate:
-    """Share the cooldown across all workers fetching from the pinned origin."""
+    """Share transient HTTP cooldown and the retry deadline across workers."""
 
     def __init__(self, clock=time.monotonic, sleep=time.sleep, wall_clock=time.time):
         self.clock, self.sleep, self.wall_clock = clock, sleep, wall_clock
         self.lock = threading.Lock()
         self.not_before = 0
         self.deadline = None
+        self.status = None
         self.stopped = False
 
     def admit(self, url, retry=False):
@@ -85,7 +87,7 @@ class _RateLimitGate:
                 if self.stopped or (retry and self.deadline is not None and
                                     max(now, self.not_before) > self.deadline):
                     self.stopped = True
-                    raise urllib.error.HTTPError(url, 429, 'pinned reference retry budget exhausted', None, None)
+                    raise urllib.error.HTTPError(url, self.status, 'pinned reference retry budget exhausted', None, None)
                 delay = self.not_before - now
                 if delay <= 0:
                     if self.deadline is not None:
@@ -94,7 +96,7 @@ class _RateLimitGate:
                     return
             self.sleep(delay)
 
-    def defer(self, headers, fallback):
+    def defer(self, headers, fallback, status):
         value = (headers.get('Retry-After') or '').strip() if headers else ''
         delay = fallback
         if re.fullmatch('[0-9]+', value):
@@ -107,20 +109,25 @@ class _RateLimitGate:
             except (AttributeError, TypeError, ValueError, OverflowError, OSError):
                 pass
         with self.lock:
+            if self.stopped:
+                return False
+            self.status = status
             now = self.clock()
             if self.deadline is None:
                 self.deadline = now + _RATE_RETRY_BUDGET
             resume = max(self.not_before, now + delay)
-            if self.stopped or resume > self.deadline:
+            if resume > self.deadline:
                 # Never retry sooner than the origin requested just to fit our budget.
                 self.stopped = True
                 return False
             self.not_before = resume
             return True
 
-    def stop(self):
+    def stop(self, status):
         with self.lock:
-            self.stopped = True
+            if not self.stopped:
+                self.status = status
+                self.stopped = True
 
 
 def _read_pinned(opener, gate, url):
@@ -130,13 +137,13 @@ def _read_pinned(opener, gate, url):
             with opener(url, timeout=30) as response:
                 return response.read()
         except urllib.error.HTTPError as error:
-            if error.code != 429:
+            if error.code not in _RETRYABLE_HTTP:
                 raise
             try:
                 if attempt == len(_RATE_RETRY_DELAYS):
-                    gate.stop()
+                    gate.stop(error.code)
                     raise
-                if not gate.defer(error.headers, _RATE_RETRY_DELAYS[attempt]):
+                if not gate.defer(error.headers, _RATE_RETRY_DELAYS[attempt], error.code):
                     raise
             finally:
                 error.close()

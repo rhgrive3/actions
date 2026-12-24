@@ -92,8 +92,8 @@ class RateLimitedReferences(unittest.TestCase):
     def plan(self):
         return {self.URL: {'targets': {'pinned.json'}, 'hashes': {hashlib.sha256(self.PAYLOAD).hexdigest()}}}
 
-    def fetch(self, responses, directory, clock):
-        calls = []
+    def fetch(self, responses, directory, clock, calls=None):
+        calls = [] if calls is None else calls
         pending = iter(responses)
         def opener(url, timeout):
             calls.append((url, timeout))
@@ -171,11 +171,90 @@ class RateLimitedReferences(unittest.TestCase):
         clock = VirtualClock()
         gate = clock.gate()
         gate.admit(self.URL)
-        self.assertTrue(gate.defer({'Retry-After': '7'}, 2))
+        self.assertTrue(gate.defer({'Retry-After': '7'}, 2, 429))
         gate.admit('https://unit.test/another.json')
         gate.admit('https://unit.test/third.json')
         self.assertEqual(clock.delays, [7, 0.25])
 
+
+    def test_503_respects_retry_after_and_preserves_receipt(self):
+        for after in ['7', formatdate(1_800_000_007, usegmt=True)]:
+            with self.subTest(after=after), tempfile.TemporaryDirectory() as t:
+                clock = VirtualClock()
+                unavailable = self.rate_limit(after, code=503)
+                calls = self.fetch([unavailable, self.PAYLOAD], t, clock)
+                self.assertEqual(calls, [(self.URL, 30)] * 2)
+                self.assertEqual(clock.delays, [7])
+                self.assertEqual((Path(t) / 'pinned.json').read_bytes(), self.PAYLOAD)
+
+    def test_503_and_429_share_attempt_limit_and_close_retry_responses(self):
+        for statuses in [(503, 503, 503, 503), (429, 503, 429, 503), (503, 429, 503, 429)]:
+            with self.subTest(statuses=statuses), tempfile.TemporaryDirectory() as t:
+                clock = VirtualClock()
+                calls = []
+                bodies = [io.BytesIO(b'transient') for _ in statuses]
+                responses = [HTTPError(self.URL, status, 'test response',
+                    {'Retry-After': 'invalid header'}, body) for status, body in zip(statuses, bodies)]
+                with self.assertRaises(HTTPError) as error:
+                    self.fetch(responses, t, clock, calls)
+                self.assertIs(error.exception, responses[-1])
+                self.assertEqual(calls, [(self.URL, 30)] * 4)
+                self.assertEqual(clock.delays, [2, 4, 8])
+                self.assertTrue(all(body.closed for body in bodies))
+                self.assertEqual(list(Path(t).iterdir()), [])
+
+    def test_503_and_429_share_the_same_retry_deadline(self):
+        for statuses, after, delays in [
+            ((503,), '46', []),
+            ((503, 429), '25', [25]),
+            ((429, 503), '25', [25]),
+        ]:
+            with self.subTest(statuses=statuses), tempfile.TemporaryDirectory() as t:
+                clock = VirtualClock()
+                calls = []
+                responses = [self.rate_limit(after, code=status) for status in statuses]
+                with self.assertRaises(HTTPError) as error:
+                    self.fetch(responses, t, clock, calls)
+                self.assertIs(error.exception, responses[-1])
+                self.assertEqual(calls, [(self.URL, 30)] * len(responses))
+                self.assertEqual(clock.delays, delays)
+                self.assertEqual(list(Path(t).iterdir()), [])
+
+    def test_503_deadline_exhaustion_does_not_get_mislabeled_429(self):
+        class SlowWake(VirtualClock):
+            def sleep(self, delay):
+                super().sleep(delay + 1)
+
+        with tempfile.TemporaryDirectory() as t:
+            clock = SlowWake()
+            calls = []
+            with self.assertRaisesRegex(HTTPError, 'retry budget exhausted') as error:
+                self.fetch([self.rate_limit('45', code=503)], t, clock, calls)
+            self.assertEqual(error.exception.code, 503)
+            self.assertEqual(calls, [(self.URL, 30)])
+            self.assertEqual(clock.delays, [46])
+            self.assertEqual(list(Path(t).iterdir()), [])
+
+    def test_503_recovery_never_retries_permanent_or_unverified_responses(self):
+        for code in [404, 502]:
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as t:
+                clock = VirtualClock()
+                calls = []
+                denied = self.rate_limit('20', code=code)
+                with self.assertRaises(HTTPError) as error:
+                    self.fetch([self.rate_limit(code=503), denied], t, clock, calls)
+                self.assertIs(error.exception, denied)
+                self.assertEqual(calls, [(self.URL, 30)] * 2)
+                self.assertEqual(clock.delays, [2])
+                self.assertEqual(list(Path(t).iterdir()), [])
+        with tempfile.TemporaryDirectory() as t:
+            clock = VirtualClock()
+            calls = []
+            with self.assertRaisesRegex(ValueError, 'pinned reference hash mismatch'):
+                self.fetch([self.rate_limit(code=503), b'bad bytes'], t, clock, calls)
+            self.assertEqual(calls, [(self.URL, 30)] * 2)
+            self.assertEqual(clock.delays, [2])
+            self.assertEqual(list(Path(t).iterdir()), [])
 
 if __name__ == '__main__':
     unittest.main()
