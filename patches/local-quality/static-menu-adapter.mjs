@@ -56,7 +56,7 @@ export function adaptStaticMenuArt(rel, code, replaceOnce) {
     // not take this path. Portraits are on-demand offscreen renders, not demos.
     const anchor = '    const tA = performance.now();';
     // A wipe between two art screens keeps the old art mounted until the swap,
-    // so it gates too; title -> main still draws the title demo until the swap.
+    // so it gates too. The mounted title owns its snapshot until main mounts.
     // Outside the art screens the canvas is shown again before this frame draws.
     const replacement = `    const artScreen = this.menus?._scr?.name;
     if (G.mode === 'menu' && this.match?.attract &&

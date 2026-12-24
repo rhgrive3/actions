@@ -20,9 +20,15 @@ export function prepareTitleDemoFrame(game, G, dt, env = globalThis) {
     active: false, phase: 0, elapsed: 0, draw: false, delta: 0,
     captured: false, reduced: false, hidden: false, savedScale: null,
   });
-  const mounted = game.menus?._scr?.name ?? game.menus?.current;
+  const menus = game.menus;
+  const mounted = menus?._scr?.name ?? menus?.current;
+  // A full wipe sets the next screen immediately but keeps the previous one
+  // mounted until its midpoint. Keep the static title's snapshot through that
+  // gap instead of briefly restarting its invisible battle and composer.
+  const leavingStaticTitle = menus?.current === 'main' && menus?._scr?.staticBackdrop === true &&
+    menus?.wipe?.busy === true;
   const active = G.mode === 'menu' && !!game.match?.attract && !G.netm &&
-    !game.showcase?.fullFrame && mounted === 'title' && game.menus?.current === 'title';
+    !game.showcase?.fullFrame && mounted === 'title' && (menus?.current === 'title' || leavingStaticTitle);
   if (!active) { releaseTitleDemoBudget(game); return state; }
 
   const entered = !state.active;
