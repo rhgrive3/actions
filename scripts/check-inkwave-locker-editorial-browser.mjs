@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {chromium,devices} from 'playwright';
 const [site,shots,chrome]=process.argv.slice(2);
+const finalPhotos=process.argv.includes('--final-photos');
 const root=path.resolve(site||'_site'), out=path.resolve(shots||'.ci-scratch/locker-editorial');
 const files=JSON.parse(fs.readFileSync(path.join(root,'inkwave-build.json'))).artifacts;
 for(const rel of ['src/ui/menus.js','src/game/showcase.js','src/game/character.js','styles/ui.css','styles/mobile.css'])
@@ -43,9 +44,24 @@ document.body.prepend(G.renderer.domElement);
 G.renderer.outputColorSpace=THREE.SRGBColorSpace;G.renderer.toneMapping=THREE.ACESFilmicToneMapping;G.renderer.toneMappingExposure=.94;
 G.teamColors=[new THREE.Color('#a3e437'),new THREE.Color('#ad42df')];
 const sc=new Showcase(G.renderer,Character);
+window.lockerJobs=0;const origPortrait=sc.portrait;
+sc.portrait=function(req,...args){if(req.locker)window.lockerJobs++;return origPortrait.call(this,req,...args);};
 G.game={profile,api,showcase:sc};G.game.menus=new Menus(document.querySelector('#ui-root'),api);
 G.game.menus.show('main',{wipe:false});
-setInterval(()=>{G.game.menus.update(1/60); if(sc.mode==='locker'&&!window.gate)sc.update(1/30);},36);
+// Playwright's polling evaluates return truthiness before awaiting. Publish
+// mount completion separately and keep each wait predicate synchronous.
+let tracked=null;window.lockerMounted=null;
+setInterval(()=>{
+  G.game.menus.update(1/60);
+  if(sc.mode==='locker'&&!window.gate)sc.update(1/30);
+  const current=sc.chars[0];
+  if(current!==tracked){
+    tracked=current;window.lockerMounted=null;
+    Promise.resolve(current?._localOctolingHeadReady).then(m=>{
+      if(sc.chars[0]===current)window.lockerMounted=m;
+    });
+  }
+},36);
 sc._warmup();
 window.__seq={sc,profile,loadout,G,THREE};
 window.draw=()=>renderLockerStage(G.game,G,1/30);
@@ -60,7 +76,7 @@ const server=http.createServer((req,res)=>{
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await chromium.launch({executablePath:chrome,headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-const report={browser:browser.version(),realDevice:false,samples:[]};
+const report={browser:browser.version(),realDevice:false,finalPhotos,samples:[]};
 const save=()=>fs.writeFileSync(path.join(out,'pose-browser.json'),JSON.stringify(report,null,2)+'\n');
 try {
  for(const [viewport,options] of [
@@ -79,38 +95,58 @@ try {
    await choose('locker');console.log(viewport,'locker');
    for (const [species,slot] of [['inkling','005'],['octoling','006']]){
     if(species==='octoling'){await page.evaluate(()=>window.gate=false);await choose('lt-species-1');await choose('lt-hair-1');}
-    await page.waitForFunction(async([species,slot])=>{
+    await page.waitForFunction(([species,slot])=>{
       const {sc}=__seq,c=sc.chars[0];
       if(sc.phase!=='pose'||sc.look||c?.style.species!==species||c.dance!=='locker_display'||c.wDance<.99||c.danceT<.8)return false;
-      const m=await c._localOctolingHeadReady;return m?.slot===slot&&m.group.parent===c.bones.head;
+      const m=window.lockerMounted;return m?.slot===slot&&m.group.parent===c.bones.head;
     },[species,slot],{timeout:90000});
     console.log(viewport,species,'exact hair ready',slot);
-    const compare=async (variant)=>page.evaluate((variant)=>{
+    if(finalPhotos)await page.evaluate(async()=>{
       window.gate=true;
-      const {sc,THREE,G}=__seq,c=sc.chars[0];
-      c.setDance(variant==='prior'?'lobby_pose':variant==='relaxed'?'locker_idle':'locker_display');
-      // Normal pose controller and IK; no custom transforms on the new pose.
-      for(let i=0;i<24;i++)sc.update(1/30);
-      sc.t=2.6;
-      c.danceT=.7;
       draw();
+      const i=new Image();i.src='/patches/local-quality/assets/menu/locker.webp';await i.decode();
+      await new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)));
+    });
+    const compare=async (variant)=>page.evaluate(async ([variant,finalPhotos])=>{
+      window.gate=true;
+      const {sc,THREE,G}=__seq;
+      if(!finalPhotos){
+        if (variant!=='editorial') sc._pedestalIdleDance=()=>variant==='prior'?'lobby_pose':'locker_idle';
+        else delete sc._pedestalIdleDance;
+        sc.chars[0].setDance(sc._pedestalIdleDance());
+        for(let i=0;i<24;i++)sc.update(1/30);
+        sc.t=2.6;sc.chars[0].danceT=.7;
+      }
+      draw();
+      const c=sc.chars[0], headPack=await c._localOctolingHeadReady;
       c.root.updateMatrixWorld(true);
       const y=node=>node.getWorldPosition(new THREE.Vector3()).y;
-      const sample={variant,actors:sc.chars.length,dance:c.dance,slot:c.style.referenceHair,setWeapon:c.weaponKind,
+      const head=c.getHeadPosition(new THREE.Vector3()).project(sc.camera), br=G.renderer.domElement.getBoundingClientRect();
+      const tag=document.querySelector('.iw-locker .iw-ltag').getBoundingClientRect();
+      const sample={variant,actors:sc.chars.length,dance:c.dance,slot:headPack?.slot,savedSlot:c.style.referenceHair,species:c.style.species,setWeapon:c.weaponKind,
         footDelta:Math.abs(y(c.bones.footL)-y(c.bones.footR)),ik:c.ikErr.slice(),
-        viewport:[innerWidth,innerHeight],systemFrame:sc.phase};
+        viewport:[innerWidth,innerHeight],systemFrame:sc.phase,tagBottom:tag.bottom,headPixel:br.top+br.height*(1-head.y)/2,
+        leftModels:window.lockerJobs,tileCanvases:document.querySelectorAll('.iw-ltile canvas').length,images:document.querySelectorAll('.iw-ltile img').length};
       if(variant==='prior'){
         // The old character yaw was -.45 rather than -.30.
         c.root.rotation.y-=.15;sc.render();
       }
       return sample;
-    },variant);
-    for(const variant of ['prior','relaxed','editorial']){
+    },[variant,finalPhotos]);
+    for(const variant of (finalPhotos?['editorial']:['prior','relaxed','editorial'])){
       const s=await compare(variant);s.species=species;s.label=viewport;
       if(variant==='editorial'){
-        assert(s.actors===1&&s.slot===slot&&s.dance==='locker_display'&&s.setWeapon==='shooter');
+        assert(s.actors===1&&s.slot===slot&&s.savedSlot===slot&&s.species===species&&s.dance==='locker_display'&&s.setWeapon==='shooter',JSON.stringify(s));
         assert(s.footDelta<.018,'both feet remain at the deck');
         assert(Math.max(...s.ik)<.025,'no unreachable hands/ankles');
+      }
+      if(finalPhotos){
+        assert.deepEqual([s.leftModels,s.tileCanvases,s.images],[0,0,species==='inkling'?28:20]);
+        if(viewport==='phone') assert(s.tagBottom<s.headPixel-7,'name tag stays above the character');
+        const decoded=await page.evaluate(async()=>Promise.all(Array.from(document.querySelectorAll('.iw-ltile img'),async im=>{
+          im.loading='eager'; await im.decode(); return [im.currentSrc.endsWith('.png'),im.naturalWidth,im.naturalHeight];
+        })));
+        assert(decoded.every(([png,w,h])=>png&&w===h&&w>0));
       }
       report.samples.push(s); save();
       await page.screenshot({path:path.join(out,`${viewport}-${species}-${variant}.png`),animations:'disabled',timeout:120000});
