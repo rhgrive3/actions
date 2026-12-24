@@ -130,7 +130,10 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     const paint = G.paint;
     const smooth = verify ? null : createSmoother(m, G.projectiles);
     if (verify) paint._workerDirty = new Set();
-    const mailbox = createMailbox((message, buffers) => worker.postMessage(message, buffers));
+    const mailbox = createMailbox((message, buffers) => {
+      game._iwDebugPhases?.stampSend(message, pending.get(message.frames[0].id)?.sent);
+      worker.postMessage(message, buffers);
+    });
     function close() {
       if (disposed) return;
       disposed = true;
@@ -309,8 +312,12 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       timeout = setTimeout(() => fail('Worker startup timeout'), 60000);
       worker.onerror = (e) => fail(e.message + ' ' + e.filename + ':' + e.lineno);
       worker.onmessageerror = () => fail('Worker message decode failed');
-      worker.onmessage = ({ data }) => {
+      worker.onmessage = event => {
         if (disposed) return;
+        const probe = game._iwDebugPhases;
+        const arrival = probe?.awaiting ? probe.now() : null;
+        const data = event.data;
+        const sampled = arrival !== null && probe.receive(data, arrival, probe.now());
         if (game.match !== m || G.match !== m || G.netm || !flow.current()) return close();
         try {
           if (data.type === 'error') throw Error(data.message + ' ' + data.stack);
@@ -362,8 +369,13 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             stats.paintBytes += bytes;
             stats.maxPaintBytes = Math.max(stats.maxPaintBytes, bytes);
             const begun = performance.now();
-            present(G, m, data, !map?.queue.length && data.id >= lastMapPacket);
-            smooth.record(pending.get(data.id).tick);
+            const detail = sampled ? probe.startPresent(G) : null;
+            try {
+              present(G, m, data, !map?.queue.length && data.id >= lastMapPacket, detail);
+              const t = detail?.now();
+              smooth.record(pending.get(data.id).tick);
+              detail?.phase('smoothHistory',t);
+            } finally { detail?.finish(); }
             // Runs between frames, so frame timings never include it.
             const spent = performance.now() - begun;
             stats.presented++;
