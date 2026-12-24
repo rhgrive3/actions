@@ -11,7 +11,7 @@ import { Input } from '../../../src/core/input.js';
 import * as THREE from 'three';
 import { FixedClock, runSimulation } from './clock.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
-import { applyMap, trackShots, dirtyCells, fields, installInput, proof, replay } from './match-bridge.mjs';
+import { applyMap, trackShots, dirtyCells, fields, installInput, proof, replay, wallDropView } from './match-bridge.mjs';
 
 const events = [];
 // A fitting returned atlas is the write target. When we must grow, keep the
@@ -435,7 +435,12 @@ function frame(frames, buffers = []) {
         scale: b.s3Model?.root.scale.toArray(),
         intensity: b.body?.material?.emissiveIntensity,
       })),
-      shots: G.projectiles.list.map((p) => ({ id: shotId(p), body: fields(p), owner: m.actors.indexOf(p.owner) })),
+      shots: G.projectiles.list.map((p) => {
+        const row = { id: shotId(p), body: fields(p), owner: m.actors.indexOf(p.owner) };
+        const drop = wallDropView(p);
+        if (drop) row.wallDrop = drop;
+        return row;
+      }),
     });
   }
   self.postMessage(result, result.cells ? [result.cells.buffer, result.atlas.buffer] : []);

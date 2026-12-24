@@ -94,6 +94,7 @@ function projectiles(G, d) {
     const shot = old.get(row.id) || { _workerShot: row.id };
     old.delete(row.id);
     restore(shot, row.body, THREE);
+    shot._workerWallDrop = row.wallDrop;
     shot.owner = G.actors[row.owner];
     p.list.push(shot);
   }

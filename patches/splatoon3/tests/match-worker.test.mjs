@@ -17,6 +17,7 @@ import {
   sampleInput,
   replay,
   withRandom,
+  wallDropView,
 } from '../runtime/match-bridge.mjs';
 import { FixedClock } from '../runtime/clock.mjs';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
@@ -1004,4 +1005,39 @@ test('専用描画の弾も応答の間を補間し、弾の実データは変�
     }
   }
   assert(drawn.some((f) => f[0] === null) && drawn.some((f) => f[0]));
+});
+
+test('batched rod presentation uses the real contact before sliding along a wall', () => {
+  for (const existed of [true, false]) {
+    const h = smoothFixture();
+    const drawn = [];
+    const shot = { pos: new THREE.Vector3(0, 1, 0), start: new THREE.Vector3(0, 1, 0), seed: .5, age: 0 };
+    h.projectiles.list = existed ? [shot] : [];
+    h.projectiles.drawTimedShapes = function () {
+      if (shot._viewHidden || !this.list.length) return;
+      drawn.push({ tick: h.x(), pos: shot.pos.toArray(), age: shot.age, drip: shot._viewWallDrip });
+    };
+    h.answer(0, 0);
+    if (!existed) h.projectiles.list.push(shot);
+    const drop = { frame: 2, contactX: 2, contactY: 1, contactZ: 0, hit: {} };
+    shot._workerWallDrop = structuredClone(wallDropView({ type: 'shot', fidelityWallDrop: drop }));
+    assert.deepEqual(shot._workerWallDrop, { frame: 2, x: 2, y: 1, z: 0 });
+    assert.equal(wallDropView({ type: 'shot', fidelityWallDrop: null }), null);
+    assert.equal(wallDropView({ type: 'blast', fidelityWallDrop: drop }), null);
+    assert.equal(wallDropView({ type: 'shot', s3SpecialWeapon: true, fidelityWallDrop: drop }), null);
+    shot.pos.set(2, 0, 0); shot.age = 2 / 60;
+    h.answer(4, 4);
+    for (let now = 0; now <= 6; now += .25) h.smoother.draw(now);
+    assert(drawn.some(f => f.tick > 0 && f.tick < 2), 'airborne view is still drawn');
+    assert(drawn.some(f => f.tick >= 2 && f.tick < 4), 'wall drop is already drawn at its own shown time');
+    for (const f of drawn) {
+      const expected = f.tick < 2 ? [f.tick, 1, 0] : [2, 1 - (f.tick - 2) * .5, 0];
+      assert(f.pos.every((v, i) => Math.abs(v - expected[i]) < 1e-9), JSON.stringify(f));
+      assert.equal(f.drip, f.tick >= 2);
+      assert(Math.abs(f.age - Math.min(f.tick, 2) / 60) < 1e-9);
+    }
+    assert.deepEqual(shot.pos.toArray(), [2, 0, 0]);
+    assert.equal(shot.age, 2 / 60);
+    assert.equal(Object.hasOwn(shot, '_viewWallDrip'), false);
+  }
 });
