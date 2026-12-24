@@ -23,6 +23,8 @@ function sameValues(a,b,label){
  for(let i=0;i<a.length;i++)if(!Object.is(a[i],b[i]))
   assert.fail(label+' differs at scalar '+i+': '+a[i]+' !== '+b[i]);
 }
+// Vertex sharing changes storage only; compare the corners the GPU receives.
+const expanded=g=>g.index?g.toNonIndexed():g;
 function same(a,b,except=[]){
  assert.deepEqual(Object.keys(a.attributes),Object.keys(b.attributes));
  for(const name of Object.keys(a.attributes))if(!except.includes(name)){
@@ -88,9 +90,9 @@ test('far containers preserve seeded transforms, colors, instance shader and ref
  const matrix=new now.THREE.Matrix4(),point=new now.THREE.Vector3(),color=new now.THREE.Color();let maxPositionDifference=0;
  for(let i=0;i<mesh.count;i++){mesh.getMatrixAt(i,matrix);mesh.getColorAt(i,color);const expected=authored[i].attributes,actual=mesh.geometry.attributes;for(let j=0;j<actual.position.count;j++){point.fromBufferAttribute(actual.position,j).applyMatrix4(matrix);for(const [k,v] of ['x','y','z'].map((axis,k)=>[k,point[axis]])){const delta=Math.abs(v-expected.position.array[j*3+k]);maxPositionDifference=Math.max(maxPositionDifference,delta);assert(delta<0.0001);}}assert.deepEqual([color.r,color.g,color.b],Array.from(expected.color.array.subarray(0,3)));}
  console.log('FAR_CONTAINER_MAX_POSITION_DIFFERENCE '+maxPositionDifference);
- for(const name of ['terrain','city','trees']){assert.ok(a[name].isMesh&&b[name].isMesh,name+' uses historical mesh representation');same(a[name].geometry,b[name].geometry);if(a[name].instanceMatrix)assert.deepEqual(values(a[name].instanceMatrix),values(b[name].instanceMatrix));if(a[name].instanceColor)assert.deepEqual(values(a[name].instanceColor),values(b[name].instanceColor));}
+ for(const name of ['terrain','city','trees']){assert.ok(a[name].isMesh&&b[name].isMesh,name+' uses historical mesh representation');same(expanded(a[name].geometry),expanded(b[name].geometry));if(a[name].instanceMatrix)assert.deepEqual(values(a[name].instanceMatrix),values(b[name].instanceMatrix));if(a[name].instanceColor)assert.deepEqual(values(a[name].instanceColor),values(b[name].instanceColor));}
  // The merged backdrop loses exactly 36 corners for each original box.
- assert.equal(a.staticScenery.geometry.attributes.position.count-b.staticScenery.geometry.attributes.position.count,145*36);
+ assert.equal(expanded(a.staticScenery.geometry).attributes.position.count-expanded(b.staticScenery.geometry).attributes.position.count,145*36);
  const shader={uniforms:{},vertexShader:now.THREE.ShaderLib.standard.vertexShader,fragmentShader:now.THREE.ShaderLib.standard.fragmentShader};mesh.material.onBeforeCompile(shader);assert.match(shader.vertexShader,/instanceMatrix \* hzW/);assert.match(shader.vertexShader,/#include <color_vertex>/);
  a.root.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});b.root.traverse(o=>{o.dispose?.();o.geometry?.dispose();o.material?.dispose();});
 });

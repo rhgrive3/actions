@@ -1086,7 +1086,6 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
  const aliasOpaque=optimization||quality!=='high';
  const baseMinCullTris=quality==='low'?2048:512;
- const batchIndexLimit=quality==='low'?4096*3:512*3;
  const occlusion=nativePerfExperiment('occlusion'),cacheOrder=nativePerfExperiment('cache');
  const bakedDedup=m.geometry?.bakedDedup===true,dedupOpaque=!!m.id&&!bakedDedup&&!nativePerfDisabled('native-dedup')&&!nativePerfDisabled('eeltail-dedup'),dedupAlpha=!!m.id&&!bakedDedup&&!nativePerfDisabled('native-dedup-alpha')&&!nativePerfDisabled('eeltail-dedup-alpha');
  const metrics=group.userData.nativePerfMetrics={occlusion,cacheOrder,dedupOpaque,dedupAlpha,dedupRemovedTriangles:0,dedupOpaqueRemoved:0,dedupAlphaRemoved:0,dedupMeshesTouched:0,occluders:0,occludedDraws:0,occludedIndices:0,reorderedMeshes:0,cacheMissesBefore:0,cacheMissesAfter:0};
@@ -1194,7 +1193,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
    underMask=filtered;
   }
   const vc=Math.floor(vb.length/8),ic=allIndices.length,biasSuffix=zfBiasSuffix(o),objMatKey=materialKey(o.material+biasSuffix);
-  const batchable=!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated&&ic<batchIndexLimit&&vc<65535;
+  const batchable=!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated&&vc<65535;
   if(batchable){
    let objBox=null,objSphere=null;
    const zfShifted=!!(zfOverride&&zfOverride.vb.buffer!==vertices.buffer);

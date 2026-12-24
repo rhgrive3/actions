@@ -40,6 +40,9 @@ export async function geometryFixture({baseline=false,candidateScenery=false,his
   const relative=path.relative(SRC,file),raw=fs.readFileSync(file,'utf8');
   let source=relative.startsWith('..')?raw:adaptBuildSource(relative,raw,historicalTerrain&&relative==='src/world/environment.js'?{touchMenuContextStability:false}:{});
   if(baseline)source=withoutGeometryStorage(relative,source);
+  // The merge-storage experiment compares raw merged bytes, so it runs before
+  // the later exact vertex sharing (covered by exact-vertex-share.test.mjs).
+  if(candidateScenery&&relative==='src/world/environment.js')source=source.replace(/shareExactVertices\((mergeGeometries\(\w+\))\)/g,'$1');
   if(candidateScenery&&!baseline)source=adaptSceneryStorageCandidate(relative,source,(code,a,b,label)=>{
     if(code.split(a).length!==2)throw Error('Candidate source anchor: '+label);return code.replace(a,b);
   });

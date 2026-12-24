@@ -15,14 +15,16 @@ function moduleBody(code) {
 }
 const { THREE, G, SRC, PropKit, dressingFor } = await loadNative(true);
 const helpers = await import(pathToFileURL(SRC + 'src/world/render-bounds.js'));
+const { shareExactVertices } = await import(new URL('../exact-vertex-share.mjs', import.meta.url).href);
 const experiment = await import('./fixtures/static-source-batches.mjs');
 const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js');
 const { PLAYER } = await import(pathToFileURL(SRC + 'src/config.js'));
 const original = fs.readFileSync(SRC + 'src/world/environment.js', 'utf8');
 function environment(patched, trial = false, production = false) {
   let code = patched ? adaptBuildSource('src/world/environment.js', original, {touchMenuContextStability:production}) : original;
-  if (trial) code = experiment.adaptStaticDrawCounterfactual(code);
-  const params = { ...helpers, createStaticDrawBatches: experiment.createStaticDrawBatches };
+  // The rejected trial partitions the raw merged buffers, before vertex sharing.
+  if (trial) code = experiment.adaptStaticDrawCounterfactual(code.replace(/shareExactVertices\((mergeGeometries\(\w+\))\)/g, '$1'));
+  const params = { ...helpers, shareExactVertices, createStaticDrawBatches: experiment.createStaticDrawBatches };
   const E = new Function('THREE', 'mergeGeometries', 'PLAYER', 'G', ...Object.keys(params),
     moduleBody(code) + '\nreturn Environment;')(THREE, mergeGeometries, PLAYER, G, ...Object.values(params));
   const env = Object.create(E.prototype);
