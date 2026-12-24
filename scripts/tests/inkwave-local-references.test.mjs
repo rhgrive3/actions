@@ -30,14 +30,28 @@ function copyClosure(root,published,target=published,seen=new Set()){
 }
 function copied(root){const r=SOURCE_SITE_REFERENCES[0];put(root,r.source,fs.readFileSync(path.join(repo,r.source)));copyClosure(root,'src/config.js','inkwave-public/src/config.js');copyClosure(root,'src/core/buildSlices.js','inkwave-public/src/core/buildSlices.js');copyClosure(root,r.target);assert.equal(checkLocalReferences(root).mapped.length,1);}
 function rejectsOnly(root,reason){assert.throws(()=>checkLocalReferences(root),error=>{for(const line of error.message.split('\n'))assert.match(line,reason);return true;});}
-test('all fifteen exact production source/site mappings retain pinned bytes and classifications',()=>{
+test('all sixteen exact production source/site mappings retain pinned bytes and classifications',()=>{
  // bots.js no longer declares bot-charger-targets.mjs: it is the upstream blob again and
  // patches/splatoon3/bot-integration-2099-adapter.mjs adds that import at build time.
- assert.equal(SOURCE_SITE_REFERENCES.length,15);
+ assert.equal(SOURCE_SITE_REFERENCES.length,16);
  assert(!SOURCE_SITE_REFERENCES.some(r=>r.source==='inkwave-public/src/game/bots.js'));
  for(const r of SOURCE_SITE_REFERENCES)assert.equal(verifyMappedReference(repo,r.source,r.ref).target,r.target);
- assert.equal(checkLocalReferences(repo).mapped.length,15);
+ assert.equal(checkLocalReferences(repo).mapped.length,16);
 });
+test('Profile Lab child admits only its reviewed clock edge and rejects changed source bytes',()=>fixture(root=>{
+ const owner='inkwave-public/src/dev/profile-lab-child.mjs', ref='../../patches/splatoon3/runtime/clock.mjs', target='patches/splatoon3/runtime/clock.mjs';
+ const source=fs.readFileSync(path.join(repo,owner)), clock=fs.readFileSync(path.join(repo,target));
+ assert.ok(source.toString().includes("from '"+ref+"'"));
+ put(root,owner,source);put(root,target,clock);
+ assert.equal(verifyMappedReference(root,owner,ref).target,target);
+ for(const [file,content] of [[owner,source],[target,clock]]){
+  put(root,file,Buffer.concat([content,Buffer.from('\n// modified input')]));
+  assert.throws(()=>verifyMappedReference(root,owner,ref),/Pinned reference source mismatch/);
+  put(root,file,content);
+ }
+ assert.throws(()=>verifyMappedReference(root,'inkwave-public/src/dev/profile-lab-run.mjs',ref),/Unknown source.site reference/);
+ assert.throws(()=>verifyMappedReference(root,owner,ref+'?other'),/Unknown source.site reference/);
+}));
 test('unknown, additional traversal, changed ref and changed owner are not mapped',()=>{
  for(const r of SOURCE_SITE_REFERENCES){
   assert.equal(verifyMappedReference(repo,r.source,r.ref).target,r.target);
@@ -88,17 +102,19 @@ test('emitted proof requires exact input keys and both root/versioned artifact d
   const files={[r.sourceInputKey]:r.sourceSha256,[r.inputKey]:r.targetSha256};const paths=[r.target,'_versions/'+rev+'/'+r.target];const artifacts=Object.fromEntries(paths.map(p=>[p,sha(data)]));for(const p of paths)put(root,p,data);
   const m={build:{revision:rev},files,artifacts};const save=()=>put(root,'inkwave-build.json',JSON.stringify(m));save();assert.equal(verifyMappedReference(repo,r.source,r.ref,root).emittedVerified,true);
   for(const key of Object.keys(files)){assert.equal(verifyMappedReference(repo,r.source,r.ref,root).emittedVerified,true);const v=files[key];files[key]='0'.repeat(64);save();assert.throws(()=>verifyMappedReference(repo,r.source,r.ref,root),/input manifest mismatch/);files[key]=v;save();}
-  // #2212 changed the startup target and the showcase owner, not their references.
-  const previousGearProofs={
-   'inkwave-public/local-hair/game-boot.mjs':[r.inputKey,'54d4d843091807d7016ccc372b882e8dcc088ac4bd96091114b3dfccbda9392c'],
+  // Gear and profiler updates kept the same edges but changed their pinned inputs.
+  const previousProofs={
+   'inkwave-public/local-hair/game-boot.mjs':[r.inputKey,'54d4d843091807d7016ccc372b882e8dcc088ac4bd96091114b3dfccbda9392c','e0f7330d6b38f5ebedec7da6c5f509e1b07762bf0cde120575cffe148b3037a4'],
    'inkwave-public/src/game/showcase.js':[r.sourceInputKey,'2ec5a7a3906e96e4f17997d443a3f0a1ffec51f3afba117ff20590e303d20004']
   };
-  const previous=previousGearProofs[r.source];
+  const previous=previousProofs[r.source];
   if(previous){
-   const [key,digest]=previous,current=files[key];
-   assert.notEqual(current,digest);
-   files[key]=digest;save();
-   assert.throws(()=>verifyMappedReference(repo,r.source,r.ref,root),/input manifest mismatch/);
+   const [key,...digests]=previous,current=files[key];
+   for(const digest of digests){
+    assert.notEqual(current,digest);
+    files[key]=digest;save();
+    assert.throws(()=>verifyMappedReference(repo,r.source,r.ref,root),/input manifest mismatch/);
+   }
    files[key]=current;save();
   }
   for(const p of paths){assert.equal(verifyMappedReference(repo,r.source,r.ref,root).emittedVerified,true);put(root,p,'changed');assert.throws(()=>verifyMappedReference(repo,r.source,r.ref,root),error=>{assert.equal(error.message,'Reference emitted artifact mismatch: '+p);return true;});put(root,p,data);}

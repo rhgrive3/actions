@@ -1539,7 +1539,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
   if(optimization)yield* compact(g,!underMask);
   else yield* optimizeIndex(g,!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated);
   const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
-  const culler=!glass&&(!alpha||(optimization&&!underMask&&!o.dynamic&&!o.movable&&!o.animated))?yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion&&!alpha):null;
+  const culler=!glass&&(!alpha||(!underMask&&!o.dynamic&&!o.movable&&!o.animated))?yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion&&!alpha):null;
   mesh.userData.nativeTileCuller=!!culler;
   if(culler)cullers.push(culler);else g.index.onUpload(releaseArray);
   if(glass||alpha){

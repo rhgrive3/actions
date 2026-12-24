@@ -69,7 +69,10 @@ export function teamHudSnapshot(match, colors, viewerTeam = 0, paint = null) {
 }
 export function hudFrameSnapshot(game, m, a, w, spread, players, markers, prompt, showMinimap, PLAYER, SUB, subCost = SUB.bomb.inkCost, guide, healthMarkers, muzzleBlock, chargerCurrent, chargerFull, specialReady = a.specialReady()) {
   let cache = game._hudTransport;
-  if (!cache) cache = game._hudTransport = { frame: {}, crosshair: {}, map: {}, mobile: {} };
+  if (!cache) {
+    cache=game._hudTransport={frame:{},crosshair:{},map:{},mobile:{}};
+    game._iwGameCpu?.noteHudObjects(5);
+  }
   const frame = cache.frame, crosshair = cache.crosshair, map = cache.map;
   frame.time = m.time; frame.teams = m.teamSummary(a.team);
   frame.ink = a.ink / PLAYER.inkMax; frame.inkLow = game._lowInkFlash > 0; frame.subCost = subCost / PLAYER.inkMax; frame.subReady = a.ink >= subCost;
@@ -98,7 +101,12 @@ export function hudFrameSnapshot(game, m, a, w, spread, players, markers, prompt
 // intentionally avoids roster/minimap/projection work and shares scalar owners
 // with the visible snapshot above.
 export function mobileHudSnapshot(game,a,w,PLAYER,subCost) {
-  const cache=game._hudTransport||(game._hudTransport={frame:{},crosshair:{},map:{},mobile:{}}),mobile=cache.mobile;
+  let cache=game._hudTransport;
+  if(!cache) {
+    cache=game._hudTransport={frame:{},crosshair:{},map:{},mobile:{}};
+    game._iwGameCpu?.noteHudObjects(5);
+  }
+  const mobile=cache.mobile;
   const spent=specialGaugeFraction(a);
   mobile.special=spent??a.specialFrac();mobile.ready=a.specialReady();mobile.activeSp=spent!==null||!!a.specialActive;
   mobile.weapon=w.kind||a.weaponId;mobile.subId=w.sub;mobile.specialId=w.special;

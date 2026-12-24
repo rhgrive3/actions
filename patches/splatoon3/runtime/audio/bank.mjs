@@ -44,7 +44,8 @@ export class WeaponSoundBank {
       const worker=this.worker=this.workerFactory?this.workerFactory():new Worker(new URL('./render-worker.js',import.meta.url),{name:'inkwave-audio-render'});
       worker.onmessage=({data})=>{
         const job=this.inFlight;if(this.disposed||this.worker!==worker||!job||data?.key!==job[3])return;
-        if(!(data.pcm instanceof Float32Array)){this._failWorker(worker,data.error||'Invalid worker PCM');return;}
+        if(!(data.pcm instanceof Float32Array)){this._workerTrace?.reply(data,0,'invalid-reply');this._failWorker(worker,data.error||'Invalid worker PCM');return;}
+        if(this._workerTrace){this._workerTrace.reply(data,data.pcm.byteLength);this._workerTrace=null;}
         try{if(!this.cache.has(job[3])){this._store(job[3],data.pcm);this.generatedOffThread++;}}
         catch(error){this._failWorker(worker,error);return;}
         this.workerDeadline?.();this.workerDeadline=null;
@@ -56,12 +57,14 @@ export class WeaponSoundBank {
   }
   _releaseWorker(worker=this.worker){
     if(worker!==this.worker)return;
+    if(this._workerTrace){this._workerTrace.finish('cancelled');this._workerTrace=null;}
     this.workerDeadline?.();clearTimeout(this.workerIdle);
     this.workerDeadline=this.workerIdle=null;this.worker=null;
     if(worker){worker.onmessage=worker.onerror=null;worker.terminate();}
   }
   _failWorker(worker,error){
     if(this.disposed||this.worker!==worker)return;
+    this._workerTrace?.finish('worker-error');
     this.workerError=String(error?.message||error);this.workerFailed=true;
     const job=this.inFlight;this.inFlight=null;this._releaseWorker(worker);
     if(job)this.jobs.unshift(job);
@@ -82,13 +85,17 @@ export class WeaponSoundBank {
     if(this.cache.has(job[3])){this.pending.delete(job[3]);this._pump();return;}
     clearTimeout(this.workerIdle);this.workerIdle=null;
     const worker=this._ensureWorker();
-    if(worker){this.inFlight=job;try{worker.postMessage({id:job[0],event:job[1],variant:job[2],key:job[3],sampleRate:this.ctx.sampleRate});}
-      catch(error){this._failWorker(worker,error);return;}
+    if(worker){this.inFlight=job;try{
+      const request={id:job[0],event:job[1],variant:job[2],key:job[3],sampleRate:this.ctx.sampleRate};
+      const trace=globalThis.__inkwaveDebugTimeline?.ownedWorker?.('audio-render');
+      if(trace){this._workerTrace=trace;trace.sent(request);}
+      worker.postMessage(request);}
+      catch(error){this._workerTrace?.finish('send-failed');this._failWorker(worker,error);return;}
       // A late old-worker reply cannot complete a replacement owner's job.
       // A synchronous test Worker may already have finished during postMessage.
       if(this.worker===worker&&this.inFlight===job){
         this.workerDeadline=audioWorkerDeadline(()=>!this.disposed&&this.worker===worker&&this.inFlight===job,
-          ()=>this._failWorker(worker,'Authored audio render worker timed out'),{timeoutMs:this.workerTimeoutMs});
+          ()=>{this._workerTrace?.finish('timeout');this._failWorker(worker,'Authored audio render worker timed out');},{timeoutMs:this.workerTimeoutMs});
       }
       return;}
     // Offline tests / unsupported worker environments retain a bounded fallback, never a frame loop.

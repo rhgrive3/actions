@@ -8,7 +8,7 @@ import {fixture} from './source-fixture.mjs';
 // warm-up, against the HDR target, once per load batch, without touching the scene, gameplay or the render target.
 async function boot(){
   const f=await fixture({fullRuntime:true,includeCharacter:true,productionComposition:true,
-    extraExports:"export {specialProgramKeepers,warmSpecialPrograms,createVacVortex} from './patches/splatoon3/runtime/special-motion.mjs';"});
+    extraExports:"export {specialProgramKeepers,warmSpecialPrograms,createVacVortex} from './patches/splatoon3/runtime/special-motion.mjs';export {buildSubModel,SUB_MODEL_IDS} from './patches/splatoon3/runtime/sub-models.mjs';export {SPECIAL_MODEL_IDS} from './patches/splatoon3/runtime/special-models.mjs';"});
   f.G.scene=new f.THREE.Scene();f.G.settings={quality:'high'};
   return f;
 }
@@ -25,7 +25,17 @@ test('special program keepers are compiled once per warm batch against the HDR t
   const kinds=keepers.children.map(c=>c.userData.specialKind||c.name);
   for(const k of ['trizooka','inkVac','bubbler','storm-cloud','keeper:screen','keeper:wave','keeper:strike'])assert.ok(kinds.includes(k),'keeper for '+k+' in '+kinds);
   assert.ok(keepers.children.some(c=>c.name==='special:vac-vortex'));
+  // Three keys a program on which features a material turns on, not on its colours.
+  const bomb=keepers.children.find(c=>c.name==='keeper:bomb').material;
+  const live=f.Projectiles.prototype._bombMat.call({bombMatCache:new Map()},0);
+  for(const k of Object.keys(live))if(!['id','uuid','color','emissive','_listeners'].includes(k))assert.deepEqual(bomb[k],live[k],'bomb keeper follows the live material: '+k);
   let shaderMaterials=0;keepers.traverse(o=>{assert.equal(o.visible,true);if(o.material?.isShaderMaterial)shaderMaterials++;});
+  // Any part of any sub or special model finds its program among the kept ones.
+  const program=m=>[m.type,m.transparent,m.side,m.vertexColors,m.flatShading].join();
+  const keptPrograms=new Set(keepers.children.filter(c=>c.name==='keeper:finish').map(c=>program(c.material)));
+  let parts=0;
+  for(const id of [...f.SUB_MODEL_IDS,...f.SPECIAL_MODEL_IDS])for(const m of f.buildSubModel(THREE,id,null).materials.values()){parts++;assert.ok(keptPrograms.has(program(m)),id+' '+program(m));}
+  assert.ok(parts>50&&keptPrograms.size<=8,parts+' parts, '+keptPrograms.size+' programs');
   assert.ok(shaderMaterials>=3,'vortex, bubbler field and fist energy are kept');
   assert.equal(keepers.parent,null,'keepers are never part of a drawn scene');
 

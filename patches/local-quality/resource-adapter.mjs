@@ -79,6 +79,14 @@ export function adaptResourceSource(rel, code, replace) {
     patch("    const c = new this.CharacterClass({ color: col.clone(), weapon: req.weapon || 'shooter', style: { ...req.style }, name: 'portrait', isLocal: false });\n    const a = this._anim();\n    c.setDance(kind === 'body' ? 'lobby_pose' : 'menu_idle');\n    this.scene.add(c.root);\n    for (let i = 0; i < 14; i++) { a.time = i / 30; c.update(1 / 30, a); }",
       "    const c = this._portraitActiveCharacter || new this.CharacterClass({ color: col.clone(), weapon: req.weapon || 'shooter', style: { ...req.style }, name: 'portrait', isLocal: false });\n    const pooled = c === this._portraitActiveCharacter;\n    const a = this._anim();\n    if (!pooled) c.setDance(kind === 'body' ? 'lobby_pose' : 'menu_idle');\n    this.scene.add(c.root);\n    if (!pooled) for (let i = 0; i < 14; i++) { a.time = i / 30; c.update(1 / 30, a); }", 'reuse prepared portrait character');
     patch('    this.scene.remove(c.root); c.dispose?.();', '    this.scene.remove(c.root); if (!pooled) c.dispose?.();', 'retain portrait character pool');
+    patch("    return read.then(() => {\n      const cv = document.createElement('canvas');",
+      "    return read.then(() => {\n" +
+      "      if (req.referenceHead === true && kind.startsWith('hero')) {\n" +
+      "        if (r.getContext().isContextLost()) return null;\n" +
+      "        let i = 3; while (i < buf.length && buf[i] === 0) i += 4;\n" +
+      "        if (i >= buf.length) return null;\n" +
+      "      }\n" +
+      "      const cv = document.createElement('canvas');", 'do not cache an empty selected character readback');
     patch("      const c = (this._warmChar = new this.CharacterClass({ color: this.color.clone(), weapon: 'shooter', style: G.menus?._style?.() ?? this._profileStyle(), name: 'warm', isLocal: false }));",
       "      const c = (this._warmChar = new this.CharacterClass({ color: this.color.clone(), weapon: 'shooter', style: G.menus?._style?.() ?? this._profileStyle(), name: 'portrait', isLocal: false }));", 'seed native portrait pool');
     patch('        if (this._warmChar) { this.scene.remove(this._warmChar.root); this._warmChar.dispose?.(); this._warmChar = null; }',
@@ -117,9 +125,27 @@ export function adaptResourceSource(rel, code, replace) {
         this._nativeReflectionRenderCount=(this._nativeReflectionRenderCount||0)+1;
         if(discardNativeReflectionDepth(renderer,rt,U.uReflTex.value))this._nativeReflectionDiscardCount=(this._nativeReflectionDiscardCount||0)+1;
       }`, 'last-use reflection depth discard experiment');
+    // The generator keeps its blur scratch (768x1024 RGBA16F) between bakes that
+    // are one theme change apart. The object stays; Three reallocates it then.
+    patch('    this._envRT = this._pmrem.fromScene(this._envScene, 0, 0.1, 100, { size: 256 });',
+      '    this._envRT = this._pmrem.fromScene(this._envScene, 0, 0.1, 100, { size: 256 });\n    this._pmrem._pingPongRenderTarget?.dispose();', 'free the PMREM blur scratch between bakes');
     patch('    U.uReflOn.value = 1;', '    this._reflPolicy = this._reflPendingPolicy; this._reflRenderedFrame = this._frameId;\n    U.uReflOn.value = 1;', 'commit successful reflection');
   }
   if (rel === 'vendor/three/build/three.module.js') {
+    // RenderPass clears its target before Three draws the shadow maps, so a
+    // tile GPU stores the freshly cleared colour+depth and loads them back.
+    // A pass can hand that one clear to the background step, which runs after
+    // the shadow maps. Matching the target keeps nested renders (reflection,
+    // transmission) from consuming it.
+    patch('function WebGLBackground( renderer, environments, state, objects, alpha, premultipliedAlpha ) {',
+      'function WebGLBackground( renderer, environments, state, objects, alpha, premultipliedAlpha ) {\n\n\trenderer._iwDeferredClearTarget = null;', 'deferred scene-pass clear slot');
+    patch('\t\tif ( renderer.autoClear || forceClear ) {',
+      '\t\tconst deferredClear = renderer._iwDeferredClearTarget !== null && renderer._iwDeferredClearTarget === renderer.getRenderTarget();\n\t\tif ( deferredClear ) renderer._iwDeferredClearTarget = null;\n\n\t\tif ( renderer.autoClear || forceClear || deferredClear ) {', 'scene-pass clear after shadow maps');
+    // deferred-programs.mjs decides; without it every draw waits as before.
+    patch('\t\t\tconst p_uniforms = program.getUniforms(),\n\t\t\t\tm_uniforms = materialProperties.uniforms;',
+      '\t\t\tif ( _this._iwProgramPending !== undefined && _this._iwProgramPending( program, scene, object ) === true ) return null;\n\n\t\t\tconst p_uniforms = program.getUniforms(),\n\t\t\t\tm_uniforms = materialProperties.uniforms;', 'leave out an object whose program is still building');
+    patch('\t\t\tconst program = setProgram( camera, scene, geometry, material, object );\n\n\t\t\tstate.setMaterial( material, frontFaceCW );',
+      '\t\t\tconst program = setProgram( camera, scene, geometry, material, object );\n\t\t\tif ( program === null ) return;\n\n\t\t\tstate.setMaterial( material, frontFaceCW );', 'skip the draw of a pending program');
     // At the true last use, before Three switches to another framebuffer.
     // The native ShadowCache transaction alone authorizes this experiment.
     patch('function WebGLShadowMap( renderer, objects, capabilities ) {',

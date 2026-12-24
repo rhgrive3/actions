@@ -1,0 +1,6 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>INKWAVE 固定条件A/B</title><link rel="stylesheet" href="./styles/profile-lab.css"></head>
+<body><h1>固定条件A/B</h1><p>独立したオフライン試合を同じ操作で二度再生します。対戦や設定は変更しません。画面を表示したままにしてください。</p>
+<form id="settings"><label>変える条件 <select name="factor"><option value="profiler">計測 OFF / ON</option><option value="worker">Worker OFF / ON（ネイティブナワバリ）</option><option value="fire">静止 / 連射</option><option value="resolution">内部解像度 低 / 高</option><option value="shadows">影 OFF / ON</option><option value="bloom">ブルーム OFF / ON</option></select></label>
+<label>ステージID <input name="stage" value="inkblot" required></label><label>武器ID <input name="weapon" value="shooter" required></label><label>シード <input name="seed" type="number" min="0" max="4294967295" value="1321"></label>
+<label>試行組数 <select name="pairs"><option value="1">1（予備測定）</option><option value="2">2（AB, BA）</option><option value="4">4（AB, BA × 2）</option></select></label><button id="go">開始</button></form>
+<button id="cancel" disabled>中止</button> <button id="download" disabled>JSONを保存</button><p role="status" id="status">未実行</p><div id="stage"></div><script type="module" src="./src/dev/profile-lab-page.mjs"></script></body></html>

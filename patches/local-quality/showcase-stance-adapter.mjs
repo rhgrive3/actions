@@ -29,7 +29,7 @@ export function adaptShowcaseStance(rel, source, replaceOnce) {
     `const SHOWCASE_STANCES=new Set(${JSON.stringify(SHOWCASE_STANCES)});
 const SHOWCASE_STANCE_BLEND=${SHOWCASE_STANCE_BLEND};
 function showcaseStance(m,c,s){
- if(!SHOWCASE_STANCES.has(c.dance)||c.inWorld||(s.form||'kid')!=='kid'||(s.grounded??true)===false||m.formTime<m.formDuration)return false;
+ if(!(SHOWCASE_STANCES.has(c.dance)||c._lockerPreview===true&&c.dance==='locker_display')||c.inWorld||(s.form||'kid')!=='kid'||(s.grounded??true)===false||m.formTime<m.formDuration)return false;
  if(!m.stanceOn){
   m.stanceOn=true;m.stanceAge=SHOWCASE_STANCE_BLEND;
   // Only a pose the source controller really drew needs carrying over.

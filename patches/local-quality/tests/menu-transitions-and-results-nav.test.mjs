@@ -803,7 +803,7 @@ test('_scr_mode and _scr_setup setBg rapid same-frame switching preserve visible
   scr.destroy();
 
   // 2. _scr_setup setBg
-  const setupMethod = sliceMethod(builtMenus, '  _scr_setup() {', '\n  // ================================================================ SCREEN: loadout');
+  const setupMethod = sliceMethod(builtMenus, '  _scr_setup() {', '\n  _startMatch() {');
   const SetupCls = vm.runInNewContext(`class SetupScr { ${setupMethod} }; SetupScr`, makeCtx());
   const maps = [
     { id: 'map_0', name: 'Stage 0', blurb: 'B0' },

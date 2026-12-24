@@ -38,7 +38,7 @@ export function adaptStaticMenuArt(rel, code, replaceOnce) {
   if (rel === 'src/game/showcase.js') {
     code = replaceOnce(code,
       "req.locker === true ? this._lockerPortraitKey(req) : '', req.kind",
-      "req.locker === true ? this._lockerPortraitKey(req) : req.referenceHead === true ? 'profile-reference-head' : '', req.kind",
+      "req.locker === true ? this._lockerPortraitKey(req) : req.referenceHead === true ? 'profile-reference-head' + (req.homePortraitEpoch ? ':restored-home-' + req.homePortraitEpoch : '') : '', req.kind",
       'profile reference head portrait cache key');
   }
   if (rel === 'src/ui/menus.js') {

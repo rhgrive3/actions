@@ -15,14 +15,129 @@ export function unpackVolumes(manifest, buffer) {
   const indices=(l,key)=>view(l[key],l.indexBytes===2?Uint16Array:l.indexBytes===4?Uint32Array:(()=>{throw Error('Invalid index format');})());
   return { schema: manifest.schema, ...(manifest.geometryOnly ? {geometryOnly:true} : {}), patterns: manifest.patterns.map(p => ({ width: p.width, height: p.height, meshAspect:p.meshAspect, fps: p.fps, frames: p.frames.map(f => ({ rgba: view(f.rgba, Uint8Array), levels: f.levels.map(l => ({ positions: view(l.positions, Float32Array), normals: view(l.normals, l.normalBytes===2?Int16Array:l.normalBytes===undefined||l.normalBytes===4?Float32Array:(()=>{throw Error('Invalid normal format');})()), uvs: view(l.uvs, Float32Array), indices: indices(l,'indices'), ...(l.opaqueIndices||l.fringeIndices ? {opaqueIndices:indices(l,'opaqueIndices'),fringeIndices:indices(l,'fringeIndices')}: {}) })) })) })) };
 }
-// Lossless gzip changes transport bytes only. The checksum is always checked
+// Order of the value streams in a "mesh-v1" transport (see scripts/lib/inkwave-volume-transport.mjs).
+export const VOLUME_STREAMS = Object.freeze(['rgba','dictLength','dictX','dictY','dictU','dictV','uOfX','vOfY','front','index','fringe','kind','ref','x','y','z','nx','ny','nz','u','v','backZ','backN']);
+export const VOLUME_TRANSPORT_MAGIC = 0x31565749;
+export const VOLUME_BACK_RATIO = .72;
+/** Signed prediction of a back-face normal from its front-face partner, written to out. */
+export function backNormal(normals, front, out) {
+  let x = normals[front], y = normals[front + 1], z = normals[front + 2];
+  if (z) {
+    x *= VOLUME_BACK_RATIO; y *= VOLUME_BACK_RATIO;
+    const scale = 32767 / Math.sqrt(x * x + y * y + z * z);
+    x = Math.round(x * scale); y = Math.round(y * scale); z = -Math.round(z * scale);
+  }
+  out[0] = x; out[1] = y; out[2] = z;
+}
+export const frontNormalZ = (x, y) => Math.round(Math.sqrt(Math.max(0, 32767 * 32767 - x * x - y * y)));
+const signed = n => (n >>> 1) ^ -(n & 1);
+/** Rebuild the original pack byte for byte. The caller still verifies its SHA-256. */
+export async function restoreVolumeTransport(manifest, bytes) {
+  const head = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), names = VOLUME_STREAMS, s = {};
+  if (bytes.byteLength < 4 + names.length * 8 || head.getUint32(0, true) !== VOLUME_TRANSPORT_MAGIC) throw Error('Invalid ink transport');
+  let offset = 4 + names.length * 8;
+  names.forEach((name, i) => {
+    const count = head.getUint32(4 + i * 8, true), width = head.getUint32(8 + i * 8, true);
+    if (![1, 2, 4].includes(width) || offset + count * width > bytes.byteLength) throw Error('Invalid ink transport stream');
+    // Values are stored as byte planes: all low bytes, then all higher bytes.
+    if (width === 1) s[name] = bytes.subarray(offset, offset + count);
+    else {
+      const values = new Uint8Array(count * width);
+      for (let p = 0; p < width; p++) for (let j = p, end = count * width; j < end; j += width) values[j] = bytes[offset++];
+      s[name] = width === 2 ? new Uint16Array(values.buffer) : new Uint32Array(values.buffer);
+      return;
+    }
+    offset += count;
+  });
+  if (offset !== bytes.byteLength) throw Error('Invalid ink transport length');
+  const at = Object.fromEntries(names.map(name => [name, 0])), buffer = new ArrayBuffer(manifest.byteLength), pack = unpackVolumes(manifest, buffer);
+  const float = new Float32Array(1), bits = new Int32Array(float.buffer), n3 = [0, 0, 0];
+  const dictionary = (name, length) => { const v = s[name].slice(at[name], at[name] += length); return new Float32Array(v.buffer, v.byteOffset, v.length); };
+  const channel = new MessageChannel(); let resume = null, slice = performance.now();
+  channel.port1.onmessage = () => resume();
+  try {
+    for (const p of pack.patterns) {
+      const [X, Y, U, V] = ['dictX', 'dictY', 'dictU', 'dictV'].map(name => dictionary(name, s.dictLength[at.dictLength++]));
+      const uOfX = s.uOfX.subarray(at.uOfX, at.uOfX += X.length), vOfY = s.vOfY.subarray(at.vOfY, at.vOfY += Y.length);
+      for (const frame of p.frames) {
+        frame.rgba.set(s.rgba.subarray(at.rgba, at.rgba += frame.rgba.length));
+        // Vertex records shared by every level of the frame.
+        const total = frame.levels.reduce((n, l) => n + l.positions.length / 3, 0);
+        const P = new Float32Array(total * 3), Pbits = new Int32Array(P.buffer), N = new Int16Array(total * 3), Q = new Uint32Array(total * 2);
+        let base = 0, last = -1;
+        for (const l of frame.levels) {
+          const I = l.indices, triangles = I.length / 3, count = l.positions.length / 3, front = s.front[at.front++], corners = front * 3;
+          // Faces: distance below the highest vertex used so far. The back shell
+          // repeats the front triangles with reversed winding.
+          const mate = new Int32Array(count).fill(-1); let next = 0, i = 0;
+          const first = front || triangles;
+          for (; i < first * 3; i++) { const d = s.index[at.index++]; I[i] = next - d; if (!d) next++; }
+          const frontCount = front ? next : count;
+          if (front) {
+            for (let t = 0; t < corners; t += 3) for (let k = 0; k < 3; k++) {
+              const source = I[t + (k ? 3 - k : 0)];
+              if (mate[source] < 0) { mate[source] = next; mate[next++] = source; }
+              I[corners + t + k] = mate[source];
+            }
+            for (i = corners * 2; i < I.length; i++) { const d = s.index[at.index++]; I[i] = next - d; if (!d) next++; }
+          }
+          if (l.opaqueIndices) l.opaqueIndices.set(I);
+          if (l.fringeIndices) for (let t = 0, k = 0; t < triangles; t++) {
+            if (s.fringe[at.fringe + (t >> 3)] >> (t & 7) & 1) { const c = t * 3, F = l.fringeIndices; F[k++] = I[c]; F[k++] = I[c + 1]; F[k++] = I[c + 2]; }
+          }
+          at.fringe += Math.ceil(triangles / 8);
+          let x = 0, y = 0, nx = 0, ny = 0;
+          for (let v = 0; v < count; v++) {
+            const kind = s.kind[at.kind++], g = base + v, g3 = g * 3;
+            if (kind < 2) {
+              const r = last + 1 + signed(s.ref[at.ref++]), r3 = r * 3; last = r;
+              Pbits[g3] = Pbits[r3]; Pbits[g3 + 1] = Pbits[r3 + 1]; Pbits[g3 + 2] = Pbits[r3 + 2];
+              N[g3] = N[r3]; N[g3 + 1] = N[r3 + 1]; N[g3 + 2] = N[r3 + 2];
+              if (!kind) { Q[g * 2] = Q[r * 2]; Q[g * 2 + 1] = Q[r * 2 + 1]; }
+              // Only a new UV needs the coordinate ids below.
+            } else if (kind === 2) {
+              const r = base + mate[v], r3 = r * 3;
+              Pbits[g3] = Pbits[r3]; Pbits[g3 + 1] = Pbits[r3 + 1];
+              float[0] = -VOLUME_BACK_RATIO * P[r3 + 2]; Pbits[g3 + 2] = bits[0] + signed(s.backZ[at.backZ++]);
+              backNormal(N, r3, n3); for (let k = 0; k < 3; k++) N[g3 + k] = n3[k] + signed(s.backN[at.backN++]);
+              Q[g * 2] = Q[r * 2]; Q[g * 2 + 1] = Q[r * 2 + 1];
+            } else {
+              x += signed(s.x[at.x++]); y += signed(s.y[at.y++]);
+              P[g3] = X[x]; P[g3 + 1] = Y[y]; Pbits[g3 + 2] = s.z[at.z++];
+              nx += signed(s.nx[at.nx++]); ny += signed(s.ny[at.ny++]);
+              N[g3] = nx; N[g3 + 1] = ny; N[g3 + 2] = frontNormalZ(nx, ny) + signed(s.nz[at.nz++]);
+              Q[g * 2] = uOfX[x] + signed(s.u[at.u++]); Q[g * 2 + 1] = vOfY[y] + signed(s.v[at.v++]);
+            }
+            // A side vertex keeps its partner's position; its UV is relative to that UV.
+            if (kind === 1) { Q[g * 2] = Q[last * 2] + signed(s.u[at.u++]); Q[g * 2 + 1] = Q[last * 2 + 1] + signed(s.v[at.v++]); }
+          }
+          l.positions.set(P.subarray(base * 3, (base + count) * 3)); l.normals.set(N.subarray(base * 3, (base + count) * 3));
+          for (let v = 0, q = base * 2; v < count; v++, q += 2) { l.uvs[v * 2] = U[Q[q]]; l.uvs[v * 2 + 1] = V[Q[q + 1]]; }
+          base += count;
+        }
+        // Keep the loading screen responsive between frames of the animation.
+        if (performance.now() - slice > 12) { await new Promise(done => { resume = done; channel.port2.postMessage(0); }); slice = performance.now(); }
+      }
+    }
+  } finally { channel.port1.close(); channel.port2.close(); }
+  return buffer;
+}
+// Lossless transport changes delivered bytes only. The checksum is always checked
 // against the original uncompressed pack, including every RGBA/geometry byte.
 export async function decodeVolumeBinary(manifest, data) {
   if (!Number.isSafeInteger(manifest.byteLength) || manifest.byteLength < 0 || manifest.byteLength > 128 * 1024 * 1024) throw Error('Invalid volume size');
   if (!manifest.compression) return data;
   if (manifest.compression !== 'gzip' || typeof DecompressionStream !== 'function') throw Error('Unsupported ink compression');
+  let byteLength = manifest.byteLength, transport = manifest.transport;
+  if (transport !== undefined) {
+    if (transport?.codec !== 'mesh-v1' || !Number.isSafeInteger(transport.byteLength) || transport.byteLength < 0 || transport.byteLength > manifest.byteLength) throw Error('Unsupported ink transport');
+    // A device may still hold the earlier plain gzip of these same bytes under
+    // the same content hash. Its trailer states the full size: keep using it.
+    const size = data.byteLength >= 4 ? new DataView(data.buffer ?? data, (data.byteOffset ?? 0) + data.byteLength - 4, 4).getUint32(0, true) : 0;
+    if (size === manifest.byteLength) transport = undefined; else byteLength = transport.byteLength;
+  }
   const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip')), reader = stream.getReader();
-  const bytes = new Uint8Array(manifest.byteLength);
+  const bytes = new Uint8Array(byteLength);
   let length = 0;
   try {
     for (;;) {
@@ -31,8 +146,8 @@ export async function decodeVolumeBinary(manifest, data) {
       bytes.set(value, length); length += value.byteLength;
     }
   } catch (error) { await reader.cancel().catch(() => {}); throw error; }
-  if (length !== manifest.byteLength) throw Error('Ink decompression length mismatch');
-  return bytes.buffer;
+  if (length !== byteLength) throw Error('Ink decompression length mismatch');
+  return transport ? restoreVolumeTransport(manifest, bytes) : bytes.buffer;
 }
 export async function loadVolumePack(url, { signal } = {}) {
   const response = await fetch(url, { signal }); if (!response.ok) throw Error('Ink pack HTTP ' + response.status);

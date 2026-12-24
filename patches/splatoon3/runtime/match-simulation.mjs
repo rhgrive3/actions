@@ -10,6 +10,8 @@ import { CameraRig } from '../../../src/game/cameraRig.js';
 import { Input } from '../../../src/core/input.js';
 import * as THREE from 'three';
 import { FixedClock, runSimulation } from './clock.mjs';
+import { prepareKitModels } from './special-presentation.mjs';
+import { prepareMatchCaches } from './match-warmup.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
 import {
   applyMap,
@@ -168,7 +170,13 @@ function camera(c, first) {
     : null;
 }
 
+let diagnosticRandom = null;
 async function init(d) {
+  diagnosticRandom = null;
+  if (Number.isInteger(d.offlineProfileSeed) && d.offlineProfileSeed >= 0 && d.offlineProfileSeed <= 0xffffffff) {
+    const { seededCall, tickSeed } = await import('../../../src/dev/profile-lab-contract.mjs');
+    diagnosticRandom = (tick, fn) => seededCall(Math, tickSeed(d.offlineProfileSeed, tick), fn);
+  }
   if (d.turfPack) await NativeLevel.admitWorkerTurfPack(d.level, d.turfPack, nativeStageBuild, d.optimization);
   verify = d.verify;
   const input = Object.create(Input.prototype);
@@ -240,6 +248,11 @@ async function init(d) {
   if (m.actors.length !== d.weapons.length || m.actors.some((a, i) => a.weaponId !== d.weapons[i]))
     throw Error('Roster mismatch');
   await Promise.all(m.actors.map((a) => a.character._sourceMotionLoader));
+  // Before the first tick: building one takes tens of milliseconds.
+  for (const a of m.actors) {
+    prepareKitModels(THREE, a);
+    await prepareMatchCaches(THREE, a, G);
+  }
   if (!verify)
     for (const name of [
       'team:signal',
@@ -370,7 +383,10 @@ function step(d, hidden = false) {
       budget: d.count,
     });
   if (d.random) replay(d.random, run);
-  else run();
+  else if (diagnosticRandom) {
+    if (d.count !== 1 || !Number.isInteger(d.baseTick)) throw Error('offline diagnostic requires one fixed tick');
+    diagnosticRandom(d.baseTick, run);
+  } else run();
   if (!d.sample && !d.undrawn && d.camera.mode === 'follow') {
     const jump = m.local.superJumpState;
     G.rig._advanceJumpAim(jump, jump?.phase === 'flight', d.dt);
@@ -386,8 +402,9 @@ function actorFields(a) {
   return body;
 }
 
-function frame(frames, buffers = [], tag = 0) {
-  const start = tag ? performance.now() : 0;
+function frame(frames, buffers = [], tag = 0, timelineTag = null) {
+  const timing = tag || timelineTag;
+  const start = timing ? performance.now() : 0;
   beginAtlas(buffers[1]);
   let count = 0;
   const lastTick = frames.findLastIndex((entry) => entry.count > 0);
@@ -395,7 +412,7 @@ function frame(frames, buffers = [], tag = 0) {
     step(entry, i < lastTick);
     count += entry.count;
   });
-  const stepped = tag ? performance.now() : 0;
+  const stepped = timing ? performance.now() : 0;
   const { match: m, paint } = G;
   const d = frames.at(-1);
   const result = { type: 'frame', first: frames[0].id, id: d.id, count };
@@ -464,9 +481,13 @@ function frame(frames, buffers = [], tag = 0) {
       }),
     });
   }
-  if (tag) {
+  if (timing) {
     const post = performance.now(), origin = performance.timeOrigin;
-    result.profilerTimes = { tag, sim:stepped-start, pack:post-stepped, service:post-start,
+    if (timelineTag) result.workerTimeline = { token: timelineTag, enter: start, stepped, post,
+      origin: Number.isFinite(origin) ? origin : null,
+      replacementBytes: (result.cells && result.cells.buffer !== buffers[0] ? result.cells.buffer.byteLength : 0) +
+        (result.atlas && result.atlas.buffer !== buffers[1] ? result.atlas.buffer.byteLength : 0) };
+    if (tag) result.profilerTimes = { tag, sim:stepped-start, pack:post-stepped, service:post-start,
       entryEpoch:Number.isFinite(origin) ? origin+start : null, postEpoch:Number.isFinite(origin) ? origin+post : null };
   }
   self.postMessage(result, result.cells ? [result.cells.buffer, result.atlas.buffer] : []);
@@ -481,10 +502,17 @@ function frame(frames, buffers = [], tag = 0) {
 
 export function listen() {
   self.onmessage = async ({ data }) => {
+    if (data?.type === 'debug-match-clock') {
+      const rx = performance.now(), origin = performance.timeOrigin;
+      // Debug calibration failure can never stop the authoritative match.
+      try { self.postMessage({ type: 'debug-match-clock-ack', id: data.id, rx, tx: performance.now(),
+        origin: Number.isFinite(origin) ? origin : null }); } catch {}
+      return;
+    }
     try {
       if (data.type === 'init') await init(data);
-      else if (data.type === 'steps') frame(data.frames, data.buffers, data.profilerTag);
-      else frame([data]);
+      else if (data.type === 'steps') frame(data.frames, data.buffers, data.profilerTag, data.timelineTag);
+      else frame([data], undefined, undefined, data.timelineTag);
     } catch (e) {
       self.postMessage({ type: 'error', message: String(e), stack: e.stack });
     }
