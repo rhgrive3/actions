@@ -94,6 +94,15 @@ export function pagesStageRecord(record) {
  return Buffer.from(JSON.stringify(record));
 }
 
+// A Pages transport record rewrites texture delivery only. Bind it to the
+// already authenticated canonical source record without replacing its own
+// transport digest (the browser uses the latter to verify the served bytes).
+export function pagesStageDelivery(raw,entry){
+ if(raw.length!==entry.bytes||hash(raw)!==entry.stageSha256)throw Error('Unverified canonical stage record');
+ const data=pagesStageRecord(JSON.parse(raw));
+ return {data,identity:{bytes:data.length,stageSha256:hash(data),sourceStageSha256:entry.stageSha256}};
+}
+
 export function prepareNativeStageBuild(assetPath,sourceIdentity=nativeStageIdentity(),prebuiltRoot=PREBUILT_ROOT,sourceRoot){
  const available=nativeStageCatalog(),runtimeSha256=hash(JSON.stringify(sourceIdentity));
  if(!assetPath){
@@ -130,9 +139,8 @@ export function prepareNativeStageBuild(assetPath,sourceIdentity=nativeStageIden
     stage.integritySha256=hash(JSON.stringify([stage.integritySha256,record.arrays]));
     entry.placedGeometry=true;
     if(pages){
-     const data=pagesStageRecord(record);
-     entry.bytes=data.length;
-     entry.stageSha256=hash(data);
+     const {data,identity}=pagesStageDelivery(raw,entry);
+     Object.assign(entry,identity);
      pagesRecords.set(id,data);
     }
    }

@@ -596,7 +596,15 @@ export class NativeLevel extends Level {
   }
   return out;
  }
- buildGeometry(){if(!this.nativePaint)throw Error("Native paint is not initialized");return nativeInkGeometry(this,this.nativePaint);}
+ buildGeometry(){
+  if(!this.nativePaint)throw Error("Native paint is not initialized");
+  return nativeInkGeometry(this,this.nativePaint,{inkRasterPositions:this._nativeInkRasterPositions});
+ }
+ releaseInkRasterPositions(){
+  this._nativeInkRasterPositions?.clear();
+  this._nativeInkRasterPositions=null;
+  this._nativeInkLogicalPose?.texture?.dispose();this._nativeInkLogicalPose=null;
+ }
  blockForTriangle(id){const f=this.data.triangleFace[id];return f>=0?f:this.objectBlock[this.triangleWorld.objectIds[id]];}
 }
 

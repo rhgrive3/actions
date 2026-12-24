@@ -52,8 +52,10 @@ function fixture(fail) {
     nativeStageTextureCaps:()=>({maxDimension:1024}),
     ...nativeGpuBudget,
     collectEeltailOccluderTriangles:()=>null,installEeltailEnvCull:()=>null,clearEeltailEnvCull(){},
-    nativeDisplay:()=>{const group={name:'new'};return{group,dispose(){counters.newDisplay++;scene.remove(group)}}},
-    nativeInkGeometry:()=>({dispose(){}}),nativeInkMaterial:()=>({dispose(){}}),
+    nativeRender:{
+      nativeDisplay:()=>{const group={name:'new'};return{group,dispose(){counters.newDisplay++;scene.remove(group)}}},
+      nativeInkGeometry:()=>({dispose(){}}),nativeInkMaterial:()=>({dispose(){}}),
+    },
     sourceLoadingStatus:()=>({update(){},close(){}}),
     requestAnimationFrame:f=>f(),performance:{now:()=>5},
     AbortController,DOMException,navigator:{deviceMemory:4},

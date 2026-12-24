@@ -1,9 +1,10 @@
 import { getNativeZFightingProfile } from './native-zfighting-profiles.mjs';
+export { NATIVE_INK_TOPOLOGY_PROFILES } from './native-zfighting-profiles.mjs';
 
 const NORMAL_DOT_MIN = 0.998;
 const DEDUP_PLANE_GAP = 0.015;
 const B2B_PLANE_GAP = 0.008;
-const B2B_PUSH = 0.004;
+export const B2B_PUSH = 0.004;
 const MIN_OVERLAP_AREA = 1e-4;
 const MIN_TRI_AREA = 1e-6;
 // Keep the original triangle whenever coverage is uncertain or overly complex.
@@ -359,7 +360,9 @@ export function separateBackToBackTriangles(vb, ib, push = B2B_PUSH) {
       outIb[k + c] = dstV;
     }
   }
-  return { vb: outVb, ib: outIb, separatedTriangles: flaggedCount };
+  // Slots retain their original triangle order; only flagged corners are
+  // replaced by consecutive copies in the original corner order.
+  return { vb: outVb, ib: outIb, separatedTriangles: flaggedCount, shiftedSlots: flagged };
 }
 
 /**
@@ -546,7 +549,10 @@ export function* prepareNativeZFightingPlanSteps(manifest, vertices, indices, ex
       const cur = overrideByObject.get(o.name) || getSlice(o);
       const sep = separateBackToBackTriangles(cur.vb, cur.ib, B2B_PUSH);
       if (sep) {
-        overrideByObject.set(o.name, { vb: sep.vb, ib: sep.ib, dropped: cur.dropped || null });
+        overrideByObject.set(o.name, {
+          vb: sep.vb, ib: sep.ib, dropped: cur.dropped || null,
+          b2bShiftedSlots: cur.dropped ? null : sep.shiftedSlots,
+        });
         stats.backToBackTrianglesSeparated += sep.separatedTriangles;
       }
       yield;
@@ -560,7 +566,12 @@ export function* prepareNativeZFightingPlanSteps(manifest, vertices, indices, ex
     if (bias.normalBias > 0) {
       const cur = overrideByObject.get(name) || getSlice(o);
       const biasedVb = applyNormalBiasToVertices(cur.vb, cur.ib, bias.normalBias);
-      overrideByObject.set(name, { vb: biasedVb, ib: cur.ib, dropped: cur.dropped || null });
+      // Bias only changes positions. Preserve the separator's original-order
+      // provenance for the floor raster verifier, never a trimmed ordinal.
+      overrideByObject.set(name, {
+        vb: biasedVb, ib: cur.ib, dropped: cur.dropped || null,
+        b2bShiftedSlots: cur.dropped ? null : cur.b2bShiftedSlots,
+      });
       stats.biasedObjects++;
       yield;
     }
