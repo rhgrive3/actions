@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {consumeNativeWork,consumeNativeWorkAsync} from './native-work.mjs';
+import {consumeNativeWork,consumeNativeWorkAsync,NATIVE_INK_POSE_GLSL} from './native-work.mjs';
 
 const HIGH_COV_STENCIL_BYPASS_THRESHOLD = 0.72;
 const FACE_BOUNDS_VALUES = 19, FACE_BOUNDS_PAGE = 64;
@@ -312,9 +312,23 @@ export class NativeInkMesh extends THREE.Mesh {
     if(detail){
       Object.assign(uniforms,detail.uniforms);
       material.vertexShader='attribute vec2 paintUv; attribute float nativeDetailPlane; varying vec2 vPaintUv; varying float vNativeDetailPlane; varying vec3 vWPos; varying vec3 vWNorm; void main(){vPaintUv=paintUv;vNativeDetailPlane=nativeDetailPlane;vWPos=(modelMatrix*vec4(position,1.0)).xyz;vWNorm=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}';
-      if(this.material.userData.nativeInkLogicalLift)material.vertexShader='attribute float nativeInkLift; '+material.vertexShader
-        .replace('vWPos=(modelMatrix*vec4(position,1.0)).xyz;',
-          'vWPos=(modelMatrix*vec4(position-vec3(0.0,nativeInkLift,0.0),1.0)).xyz;');
+      const pose=this.material.userData.nativeInkLogicalPose;
+      let logical='position';
+      if(this.material.userData.nativeInkLogicalLift&&!pose?.dense){
+       material.vertexShader='attribute float nativeInkLift; '+material.vertexShader;
+       logical='(position-vec3(0.0,nativeInkLift,0.0))';
+      }
+      if(pose?.dense){
+       material.vertexShader='attribute vec3 nativeInkLogicalXYZ; '+material.vertexShader;
+       logical='nativeInkLogicalXYZ';
+      }else if(pose){
+       Object.assign(uniforms,pose.uniforms);
+       material.vertexShader='attribute float nativeWall; '+NATIVE_INK_POSE_GLSL+material.vertexShader;
+       logical='iwNativeInkLogical('+logical+', nativeWall)';
+      }
+      if(logical!=='position')material.vertexShader=material.vertexShader.replace(
+       'vWPos=(modelMatrix*vec4(position,1.0)).xyz;',
+       'vWPos=(modelMatrix*vec4('+logical+',1.0)).xyz;');
       material.vertexShader=detail.decoratePageMaskVertex?.(material.vertexShader,true)||material.vertexShader;
       material.fragmentShader=detail.decorate('uniform sampler2D uPaint; varying vec2 vPaintUv; varying vec3 vWPos; varying vec3 vWNorm; ',true);
     }

@@ -303,7 +303,9 @@ export function buildNativeWorld(game,map,current){
   level.nativePaint=paint;
   const logicalLift=!!display.inkTopology&&nativeRender.bindNativeInkTopology(level,display.inkTopology);
   const inkGeometryOptions={signal,current,inkDisplayPositions:display.takeInkDisplayPositions?.(),retainInkRasterPositions:true};
-  inkGeometry=nativeInkGeometry.create?await nativeInkGeometry.create(level,paint,inkGeometryOptions):nativeInkGeometry(level,paint,inkGeometryOptions);inkMat=nativeInkMaterial(paint,null,game.texlib,{logicalLift});
+  inkGeometry=nativeInkGeometry.create?await nativeInkGeometry.create(level,paint,inkGeometryOptions):nativeInkGeometry(level,paint,inkGeometryOptions);
+  const logicalPose=inkGeometry.userData?.nativeInkLogicalPose||null;
+  inkMat=nativeInkMaterial(paint,null,game.texlib,{logicalLift,logicalPose});
   inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,16,{willBindPaint:true},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,16,{willBindPaint:true});
   inkMesh.bindPaint(paint,{knownEmpty:true});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
@@ -315,7 +317,7 @@ export function buildNativeWorld(game,map,current){
   finally { r.setRenderTarget(previousTarget); }
   await stageWarmed;
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
-  if(logicalLift){
+  if(logicalLift||logicalPose){
    // Three's compileAsync checks the current program of each material.
    // Finish HDR first, then switch keys and warm the default framebuffer.
    // Never keep a nondefault target selected across an await.
@@ -354,7 +356,7 @@ export function buildNativeWorld(game,map,current){
     const fresh=await nativeLoad.loadNativeData(map.id,work.signal,{constrained:!!game.mobile?.touch,displayOnly:true});
     if(work.signal.aborted||!work.current())throw new DOMException('Aborted','AbortError');
     const a=data.manifest,b=fresh.manifest;
-    if(a.id!==b.id||a.sourceSha256!==b.sourceSha256||(logicalLift&&(fresh.sourceMetrics?.stageSha256!==data.sourceMetrics?.stageSha256||
+    if(a.id!==b.id||a.sourceSha256!==b.sourceSha256||((logicalLift||logicalPose)&&(fresh.sourceMetrics?.stageSha256!==data.sourceMetrics?.stageSha256||
        fresh.sourceMetrics?.sourceStageSha256!==data.sourceMetrics?.sourceStageSha256))||
        a.geometry.vertices!==b.geometry.vertices||a.geometry.triangles!==b.geometry.triangles||
        a.objects.length!==b.objects.length||!a.objects.every((o,i)=>['name','material','vo','vc','io','ic','active'].every(k=>Object.is(o[k],b.objects[i][k]))))

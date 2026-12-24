@@ -603,6 +603,7 @@ export class NativeLevel extends Level {
  releaseInkRasterPositions(){
   this._nativeInkRasterPositions?.clear();
   this._nativeInkRasterPositions=null;
+  this._nativeInkLogicalPose?.texture?.dispose();this._nativeInkLogicalPose=null;
  }
  blockForTriangle(id){const f=this.data.triangleFace[id];return f>=0?f:this.objectBlock[this.triangleWorld.objectIds[id]];}
 }

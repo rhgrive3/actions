@@ -4,6 +4,7 @@ import { runSimulation } from './clock.mjs';
 import {
   capturePadMotion,
   mirrorTargets,
+  paintBorders,
   signalInput,
   forwardMap,
   compareProof,
@@ -122,6 +123,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       checking = false,
       timeout;
     let map,
+      bordersOf,
       restoreTargets,
       lastMapPacket = 0;
     const pending = new Map();
@@ -224,6 +226,11 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             orientationBlocked: m.controller?.orientationBlocked,
             input: freeze ? null : sampleInput(game.input, consume),
           };
+          // First step, and again after a quality change repacked the atlas.
+          if (!verify && bordersOf !== G.paint._layoutVersion) {
+            bordersOf = G.paint._layoutVersion;
+            packet.borders = paintBorders(G.paint);
+          }
           if (consume || (verify && !freeze)) packet.signals = signalInput(m.local, consume);
           if (consume) capturePadMotion(game.input, packet.input, m.controller, G.rig?.mapK);
           if (verify) {

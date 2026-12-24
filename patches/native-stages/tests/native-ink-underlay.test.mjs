@@ -1,5 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {makeNativeInkPose,nativeInkPoseKey} from '../runtime/native-work.mjs';
+function assertPoseLogical(out,plain,rebuilt){
+ const p=out.userData.nativeInkLogicalPose;
+ assert.ok(p&&!p.dense,'bounded test uses compact source-world palette');
+ assert.equal(rebuilt.userData.nativeInkLogicalPose,p,'repack reuses the same immutable texture');
+ const walls=out.getAttribute('nativeWall').array, stored=plain.getAttribute('nativeWall').array;
+ assert.deepEqual(Array.from(walls,v=>v%2),Array.from(stored),'wall strata remain unchanged');
+ assert.deepEqual(rebuilt.getAttribute('nativeWall').array,walls,'repack keeps exact palette references');
+ const source=plain.getAttribute('position').array,raster=out.getAttribute('position').array;
+ const pix=p.texture.image.data;let corrected=0;
+ for(let v=0;v<walls.length;v++){
+  const c=(walls[v]>>1)*4;
+  if(c)corrected++;
+  for(let k=0;k<3;k++)assert.equal(
+   !c?raster[v*3+k]:pix[c+3]?pix[c+k]:Math.fround(raster[v*3+k]-pix[c+k]),source[v*3+k]);
+ }
+ assert.ok(corrected>0);
+}
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -148,7 +167,7 @@ test('paint render follows an exact same-owner floor triangle through the displa
       assert.equal(after[i*3+1],Math.fround(.004));
     }
     assert.deepEqual(after.slice(9),before.slice(9),'unbiased object and non-floor ink are untouched');
-    for (const attr of Object.keys(base.attributes)) if (attr!=='position')
+    for (const attr of Object.keys(base.attributes)) if (attr!=='position'&&attr!=='nativeWall')
       assert.deepEqual(candidate.getAttribute(attr).array,base.getAttribute(attr).array,attr+' must keep collision-space data');
     assert.deepEqual([...data.triangles],[...positions,...positions,...positions]);
     const cache=level._nativeInkRasterPositions;
@@ -218,9 +237,10 @@ test('back-to-back floor copies retain exact paint chart positions without paint
     assert.deepEqual(positions.slice(0,9),[3,4,5].flatMap(i=>[actual.getX(i),actual.getY(i),actual.getZ(i)]));
     assert.equal(positions[1],Math.fround(.004));
     assert.deepEqual(positions.slice(9),collisions.slice(9),'cyclic duplicates, cutouts, unlisted objects and non-Turf never acquire a raster pose');
-    for(const attr of Object.keys(before.attributes))if(attr!=='position')
+    for(const attr of Object.keys(before.attributes))if(attr!=='position'&&attr!=='nativeWall')
       assert.deepEqual(after.getAttribute(attr).array,before.getAttribute(attr).array,attr+' retains the authoritative chart');
     assert.deepEqual([...rebuilt.getAttribute('position').array],positions,'geometry rebuild retains the resolved position only');
+    assertPoseLogical(after,before,rebuilt);
     assert.deepEqual([...level._nativeInkRasterPositions.keys()],[0]);
     assert.deepEqual([...data.vertices],vb);assert.deepEqual([...data.indices],ib);
     assert.deepEqual([...data.triangles],collisions);
@@ -245,7 +265,7 @@ test('composed B2B and authored bias carry only verified static opaque raster po
     const pts=Array.from({length:blocks},(_,j)=>[x+j*4,baseY,0,x+j*4,baseY,2,x+j*4+2,baseY,0]).flat();
     objects.push({name:names[k],active:true,collidable:true,paintable:true,material:'m'+k,
       bounds:[[x,baseY,0],[x+blocks*4,baseY,2]],vc:pts.length/3,vo:vb.length/8,ic:ix.length,io:ib.length});
-    for(let j=0;j<pts.length/3;j++)vb.push(...pts.slice(j*3,j*3+3),...(j>=6?[0,0,0]:[.05,1,0]),j/10,j/10);
+    for(let j=0;j<pts.length/3;j++)vb.push(...pts.slice(j*3,j*3+3),...(j>=6?[0,0,0]:[.05,1,.03]),j/10,j/10);
     ib.push(...ix);for(const t of rows){triangles.push(...pts.slice(t*3,t*3+9));ids.push(k);}
   }
   const materials={m0:{tint:'#242635'},m1:{tint:'#8a8e90'},m2:{tint:'#8bbacc',maps:{opacity:'test-opa.png'}}};
@@ -259,6 +279,7 @@ test('composed B2B and authored bias carry only verified static opaque raster po
   const geometry=f.nativeInkGeometry(level,paint,{inkDisplayPositions:display.takeInkDisplayPositions(),retainInkRasterPositions:true});
   const raw=f.nativeInkGeometry(level,paint),rebuilt=level.buildGeometry();
   try{
+    assertPoseLogical(geometry,raw,rebuilt);
     assert.deepEqual([...level._nativeInkRasterPositions.keys()],[0,1]);
     const surface=display.group.children.find(o=>o.userData.nativeObject===objects[0]);
     const p=surface.geometry.getAttribute('position'),ib=surface.geometry.index.array;
@@ -267,13 +288,27 @@ test('composed B2B and authored bias carry only verified static opaque raster po
       const index=ib[t*3+k];
       assert.deepEqual(actual.slice(face*9+k*3,face*9+k*3+3),[p.getX(index),p.getY(index),p.getZ(index)]);
     }
-    const normY=Math.fround(1),len=Math.hypot(Math.fround(.05),normY);
+    const normY=Math.fround(1),len=Math.hypot(Math.fround(.05),normY,Math.fround(.03));
     assert.equal(actual[1],Math.fround(Math.fround(baseY+.004)+.004/len));
     assert.equal(actual[10],Math.fround(baseY+.004/len));
-    assert.notEqual(actual[0],0,'authored-normal direction is not an arbitrary vertical lift');
+    assert.notEqual(actual[0],0,'authored-normal X displacement is not an arbitrary vertical lift');
+    assert.notEqual(actual[2],0,'authored-normal Z displacement is not an arbitrary vertical lift');
     assert.deepEqual(actual.slice(18),triangles.slice(18),'zero-normal fallback, ambiguous duplicate and cutout stay unchanged');
-    for(const attr of Object.keys(raw.attributes))if(attr!=='position')assert.deepEqual(geometry.getAttribute(attr).array,raw.getAttribute(attr).array,attr);
+    for(const attr of Object.keys(raw.attributes))if(attr!=='position'&&attr!=='nativeWall')assert.deepEqual(geometry.getAttribute(attr).array,raw.getAttribute(attr).array,attr);
     assert.deepEqual(rebuilt.getAttribute('position').array,geometry.getAttribute('position').array);
     assert.deepEqual([...data.triangles],triangles);
   }finally{geometry.dispose();raw.dispose();rebuilt.dispose();display.dispose();level.releaseInkRasterPositions();}
+});
+
+test('logical paint deltas are exact, wide palettes preserve wall bits, and extreme cardinality has a dense exact variant',()=>{
+ const f=Math.fround,px=f(12+.0021),py=f(.006+0.0017),pz=f(-81+.001);
+ const q=nativeInkPoseKey(12,f(.006),-81,px,py,pz);
+ assert.deepEqual([f(px-q[0]),f(py-q[1]),f(pz-q[2])],[12,f(.006),-81]);
+ assert.equal(nativeInkPoseKey(1e-20,0,0,1,0,0)[3],1,'rare unrepresentable delta uses literal source XYZ');
+ const entries=new Map(Array.from({length:128},(_,i)=>[[i,2,3,0].join(','),i+1]));
+ class Texture{constructor(data,width,height){this.image={data,width,height}}}
+ const pose=makeNativeInkPose({DataTexture:Texture,Vector2:class{}},entries);
+ assert.equal(pose.wide,true);
+ assert.deepEqual(Uint16Array.of(2*128+1).map(v=>v%2),Uint16Array.of(1));
+ assert.equal(makeNativeInkPose(null,{size:32768}).dense,true);
 });

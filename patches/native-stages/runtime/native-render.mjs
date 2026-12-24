@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { B2B_PUSH, prepareNativeZFightingPlanSteps, NATIVE_INK_TOPOLOGY_PROFILES } from './native-zfighting.mjs';
-import {consumeNativeWork,consumeNativeWorkAsync} from './native-work.mjs';
+import {consumeNativeWork,consumeNativeWorkAsync,makeNativeInkPose,nativeInkPoseKey,NATIVE_INK_POSE_GLSL} from './native-work.mjs';
 import { createLevelMaterial } from '../../../src/world/levelMaterial.js';
 import { enableNativePaintDetail } from './native-paint-detail.mjs';
 
@@ -445,7 +445,7 @@ export function nativeReuseInkLighting(fragment){
  return out===fragment?fragment:out.replace(main,declarations+'\n'+main);
 }
 
-export function nativeInkMaterial(paint, murals, texlib, {logicalLift=false}={}){
+export function nativeInkMaterial(paint, murals, texlib, {logicalLift=false,logicalPose=null}={}){
  const detail=enableNativePaintDetail(paint);
  const reuseLighting=!nativePerfDisabled('lighting');
  const mat=createLevelMaterial(paint.texture,paint.size,murals,{paint,texlib,nativeInkOverlay:true});
@@ -483,15 +483,28 @@ export function nativeInkMaterial(paint, murals, texlib, {logicalLift=false}={})
     .replace('#include <project_vertex>','#include <project_vertex>\nvNativeDetailPlane = nativeDetailPlane;');
    shader.vertexShader=detail.decoratePageMaskVertex?.(shader.vertexShader)||shader.vertexShader;
   }
-  if(logicalLift)shader.vertexShader=shader.vertexShader
-    .replace('#include <common>','#include <common>\nattribute float nativeInkLift;')
-    .replace('vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
-      'vWPos = (modelMatrix * vec4(transformed - vec3(0.0, nativeInkLift, 0.0), 1.0)).xyz;');
+  let logical='transformed';
+  if(logicalLift&&!logicalPose?.dense){
+   shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float nativeInkLift;');
+   logical='(transformed - vec3(0.0, nativeInkLift, 0.0))';
+  }
+  if(logicalPose?.dense){
+   shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute vec3 nativeInkLogicalXYZ;');
+   logical='nativeInkLogicalXYZ';
+  }else if(logicalPose){
+   Object.assign(shader.uniforms,logicalPose.uniforms);
+   shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\n'+NATIVE_INK_POSE_GLSL)
+    .replace('vFaceFlags = vec3(nativeWall, 0.0, -1.0);','vFaceFlags = vec3(mod(nativeWall,2.0), 0.0, -1.0);');
+   logical='iwNativeInkLogical('+logical+', nativeWall)';
+  }
+  if(logical!=='transformed')shader.vertexShader=shader.vertexShader.replace(
+    'vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+    'vWPos = (modelMatrix * vec4('+logical+', 1.0)).xyz;');
  };
  mat.defaultAttributeValues={...mat.defaultAttributeValues,color:[1,1,1],lightUv:[-1,-1]};
- mat.userData.nativeInkLogicalLift=logicalLift;
+ mat.userData.nativeInkLogicalLift=logicalLift;mat.userData.nativeInkLogicalPose=logicalPose;
  mat.userData.nativeLightingReuse=reuseLighting;
- mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(logicalLift?'-logical-lift':'')+(detail?'-detail':'')+(reuseLighting?'-reuse-lighting':'')+(detail?.vertexPageMask?'-page-mask':'')+(mat.userData?.iwInkShadingLiteKey?.()||'');return mat;
+ mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(logicalLift?'-logical-lift':'')+(logicalPose?(logicalPose.dense?'-pose-dense':'-pose-indexed'):'')+(detail?'-detail':'')+(reuseLighting?'-reuse-lighting':'')+(detail?.vertexPageMask?'-page-mask':'')+(mat.userData?.iwInkShadingLiteKey?.()||'');return mat;
 }
 
 // A render-bias patch can move an opaque terrain triangle off its collision
@@ -704,6 +717,10 @@ function* nativeInkGeometrySteps(level,paint,{inkDisplayPositions=null,inkRaster
   const detailPlane=maxPlane<65536?new Uint16Array(count):new Float32Array(count);
   specs.push(['nativeDetailPlane',1]);arrays.nativeDetailPlane=detailPlane;
   const triangles=level.data.triangles;
+  const previousPose=inkRasterPositions?level._nativeInkLogicalPose:null;
+  const poseEntries=previousPose?.entries??new Map(), poseCodes=new Map();
+  const canPose=!!(inkDisplayPositions?.size||inkRasterPositions?.size);
+  let dense=!!previousPose?.dense,logicalXYZ=dense?new Float32Array(count*3):null;
   let vertex=0;
   for(const f of paint.paintFaces){
     const a=f.atlas;if(!a||!f.triangles)continue;
@@ -723,6 +740,18 @@ function* nativeInkGeometrySteps(level,paint,{inkDisplayPositions=null,inkRaster
         const rasterY=part?part[at+3]:posed?posed[k*3+1]:y;
         position[i3]=posed?posed[k*3]:x;position[i3+1]=rasterY;position[i3+2]=posed?posed[k*3+2]:z;
         if(part)nativeInkLift[vertex]=position[i3+1]-Math.fround(y);
+        if(dense){logicalXYZ[i3]=x;logicalXYZ[i3+1]=y;logicalXYZ[i3+2]=z;}
+        else if(canPose&&posed){
+          const correction=nativeInkPoseKey(x,y,z,position[i3],position[i3+1],position[i3+2]);
+          if(correction){
+           const key=correction.join(',');let code=poseEntries.get(key);
+           if(code===undefined){
+            if(previousPose)throw Error('Native paint pose palette changed during atlas repack');
+            code=poseEntries.size+1;poseEntries.set(key,code);
+           }
+           poseCodes.set(vertex,code);
+          }
+        }
         normal[i3]=f.n.x;normal[i3+1]=f.n.y;normal[i3+2]=f.n.z;
         paintUv[i2]=(a.x+a.pad+u*a.ppm)/paint.size;
         paintUv[i2+1]=(a.y+a.pad+v*a.ppm)/paint.size;
@@ -737,6 +766,26 @@ function* nativeInkGeometrySteps(level,paint,{inkDisplayPositions=null,inkRaster
     }
   }
   const g=new THREE.BufferGeometry();
+  const logicalPose=previousPose??(poseCodes.size?makeNativeInkPose(THREE,poseEntries):null);
+  if(logicalPose?.dense){
+   // Exact fallback for unusually many distinct offsets; ordinary stages
+   // never allocate it, and a quality rebuild keeps the same shader variant.
+   if(!dense){
+    logicalXYZ=position.slice();
+    for(let v=0;v<count;v++)if(nativeInkLift?.[v])logicalXYZ[v*3+1]=position[v*3+1]-nativeInkLift[v];
+    const entries=[null,...Array.from(poseEntries.keys(),k=>k.split(',').map(Number))];
+    for(const [v,c] of poseCodes){
+     const source=entries[c],i=v*3;
+     for(let k=0;k<3;k++)logicalXYZ[i+k]=source[3]?source[k]:position[i+k]-source[k];
+    }
+   }
+   specs.push(['nativeInkLogicalXYZ',3]);arrays.nativeInkLogicalXYZ=logicalXYZ;
+  }else if(logicalPose){
+   const walls=logicalPose.wide?Uint16Array.from(nativeWall):nativeWall;
+   for(const [v,c] of poseCodes)walls[v]=2*c+nativeWall[v];
+   arrays.nativeWall=walls;
+  }
+  if(logicalPose)g.userData.nativeInkLogicalPose=logicalPose;
   if(spans)g.userData.nativeInkTopologySpans=spans;
   // BufferAttribute accepts Float32Array without making the second copy that
   // Float32BufferAttribute's constructor would allocate.
@@ -744,10 +793,15 @@ function* nativeInkGeometrySteps(level,paint,{inkDisplayPositions=null,inkRaster
   let completed=false;
   try{
     yield* nativeGeometrySphereSteps(g);
-    if(retainInkRasterPositions)level._nativeInkRasterPositions=poses?.size?poses:null;
+    if(retainInkRasterPositions){
+      level._nativeInkRasterPositions=poses?.size?poses:null;
+      level._nativeInkLogicalPose=logicalPose;
+    }else if(!previousPose&&logicalPose?.texture){
+      g.addEventListener('dispose',()=>logicalPose.texture.dispose());
+    }
     completed=true;return g;
   }
-  finally{if(!completed)g.dispose();}
+  finally{if(!completed){if(!previousPose)logicalPose?.texture?.dispose();g.dispose();}}
 }
 
 // Same Float32 positions, Box3 centre and distance arithmetic as Three's
