@@ -100,3 +100,45 @@ test('a stage without source triangles skips decal classification (empty BVH)', 
   assert.equal(level.native, true);
   assert.equal(manifest.objects[0].inkUnderlayMask ?? null, null);
 });
+
+
+test('paint render follows an exact same-owner floor triangle through the display-only normal bias', async () => {
+  const f = await fixture({ fullRuntime: true, extraExports: `
+    export { nativeDisplay, nativeInkGeometry } from './patches/native-stages/runtime/native-render.mjs';` });
+  const T = f.THREE, bounds = [[-2,0,-2],[2,0,2]], positions = [-2,0,-2,-2,0,2,2,0,-2];
+  const objects = ['Fld_Upland03_grassSoil_1__GroundGrassBase','ordinary-floor'].map((name,i) => ({
+    name, material:'concrete', alpha:true, collidable:true, paintable:true, active:true, bounds, vo:i*3, vc:3, io:i*3, ic:3,
+  }));
+  const interleaved = [];
+  for (const _ of objects) for (let i=0; i<9; i+=3) interleaved.push(...positions.slice(i,i+3),0,1,0,0,0);
+  const data = { manifest:{id:'inkblot',bounds:{minX:-4,maxX:4,minZ:-4,maxZ:4},objects,materials:{concrete:{tint:'#829296'}}},
+    vertices:Float32Array.from(interleaved),indices:new Uint32Array([0,1,2,0,1,2]),
+    triangles:Float32Array.from([...positions,...positions,...positions]),
+    objectIds:new Int32Array([0,1,0]),
+  };
+  const atlas = {x:0,y:0,pad:2,ppm:8};
+  const faces = [0,1,2].map(i => ({id:i,turf:i!==2,wall:i===2,triangles:[i],atlas,su:4,sv:4,
+    origin:new T.Vector3(-2,0,-2),u:new T.Vector3(1,0,0),v:new T.Vector3(0,0,1),n:new T.Vector3(0,1,0)}));
+  const level = {faces,data}, paint={paintFaces:faces,size:64};
+  const ordinary = f.nativeDisplay(data,new Map(),'low');
+  const display = f.nativeDisplay(data,new Map(),'low',{captureInkDisplayPositions:true});
+  const base = f.nativeInkGeometry(level,paint);
+  const inkDisplayPositions = display.takeInkDisplayPositions();
+  const candidate = f.nativeInkGeometry(level,paint,{inkDisplayPositions});
+  try {
+    assert.equal(ordinary.takeInkDisplayPositions(),null,'no extra position data for a display-only rebuild');
+    assert.equal(display.takeInkDisplayPositions(),null,'temporary mapping has a single consumer');
+    const before=base.getAttribute('position').array, after=candidate.getAttribute('position').array;
+    const mesh=display.group.children.find(o => o.userData.nativeObject===objects[0]);
+    assert.ok(mesh);
+    const actual=mesh.geometry.getAttribute('position');
+    for (let i=0;i<3;i++) {
+      assert.equal(after[i*3],actual.getX(i)); assert.equal(after[i*3+1],actual.getY(i)); assert.equal(after[i*3+2],actual.getZ(i));
+      assert.equal(after[i*3+1],Math.fround(.004));
+    }
+    assert.deepEqual(after.slice(9),before.slice(9),'unbiased object and non-floor ink are untouched');
+    for (const attr of Object.keys(base.attributes)) if (attr!=='position')
+      assert.deepEqual(candidate.getAttribute(attr).array,base.getAttribute(attr).array,attr+' must keep collision-space data');
+    assert.deepEqual([...data.triangles],[...positions,...positions,...positions]);
+  } finally { base.dispose(); candidate.dispose(); ordinary.dispose(); display.dispose(); }
+});

@@ -270,7 +270,7 @@ export function buildNativeWorld(game,map,current){
   const textures=await nativeLoad.loadNativeTextures(map.id,data,G.renderer,quality,signal,textureCaps);
   pendingTextures=textures;
   try{
-   display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current,optimization,prebuilt:prebuiltGeometry}):nativeDisplay(data,textures,quality,{optimization,prebuilt:prebuiltGeometry});
+   display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current,optimization,prebuilt:prebuiltGeometry,captureInkDisplayPositions:true}):nativeDisplay(data,textures,quality,{optimization,prebuilt:prebuiltGeometry,captureInkDisplayPositions:true});
    pendingTextures=null;
    var eeltailEnvOccluders=collectEeltailOccluderTriangles(display.group,map.id,768);
   }finally{
@@ -299,7 +299,8 @@ export function buildNativeWorld(game,map,current){
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   let shaderWarmMilliseconds=performance.now()-warmStart;
   level.nativePaint=paint;
-  inkGeometry=nativeInkGeometry.create?await nativeInkGeometry.create(level,paint,{signal,current}):nativeInkGeometry(level,paint);inkMat=nativeInkMaterial(paint,null,game.texlib);
+  const inkGeometryOptions={signal,current,inkDisplayPositions:display.takeInkDisplayPositions?.()};
+  inkGeometry=nativeInkGeometry.create?await nativeInkGeometry.create(level,paint,inkGeometryOptions):nativeInkGeometry(level,paint,inkGeometryOptions);inkMat=nativeInkMaterial(paint,null,game.texlib);
   inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,16,{willBindPaint:true},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,16,{willBindPaint:true});
   inkMesh.bindPaint(paint,{knownEmpty:true});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');

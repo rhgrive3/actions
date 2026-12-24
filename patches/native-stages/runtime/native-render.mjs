@@ -489,9 +489,44 @@ export function nativeInkMaterial(paint, murals, texlib){
  mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(detail?'-detail':'')+(reuseLighting?'-reuse-lighting':'')+(detail?.vertexPageMask?'-page-mask':'')+(mat.userData?.iwInkShadingLiteKey?.()||'');return mat;
 }
 
-export function nativeInkGeometry(level,paint){return consumeNativeWork(nativeInkGeometrySteps(level,paint));}
-nativeInkGeometry.create=(level,paint,options)=>consumeNativeWorkAsync(nativeInkGeometrySteps(level,paint),options);
-function* nativeInkGeometrySteps(level,paint){
+// A render-bias patch can move an opaque terrain triangle off its collision
+// plane. Carry the display transform only across the exact same authored
+// triangle and source object; leave unrelated covers and ambiguous duplicates
+// alone. These transient lookups are used only while constructing ink geometry.
+const inkTriangleKey=(v,a,b,c)=>[v[a],v[a+1],v[a+2],v[b],v[b+1],v[b+2],v[c],v[c+1],v[c+2]].join(',');
+function* nativeInkDisplayPositionsSteps(data,plan){
+ const {manifest:m,vertices,indices}=data;
+ if(!plan.biasByObject.size)return null;
+ const offsets=new Map();
+ for(let oi=0;oi<m.objects.length;oi++){
+  const o=m.objects[oi], src=m.materials[o.material]||{};
+  // Match nativeDisplay's actual material pass, not source OBJ metadata:
+  // o.alpha can remain true for authored materials whose decoded alpha is solid.
+  if(!o.active||!o.collidable||!o.paintable||o.grate||o.glass||o.background||o.dynamic||o.movable||o.animated||src.hasAlpha||src.maps?.opacity||plan.hiddenObjects.has(o.name))continue;
+  if(!(plan.biasByObject.get(o.name)?.normalBias>0))continue;
+  const changed=plan.overrideByObject.get(o.name);
+  // Pure position bias retains original triangle indices and vertex slots.
+  // Do not guess a mapping through a removed or split authored surface.
+  if(!changed||changed.dropped||changed.ib.length!==o.ic||changed.vb.length!==o.vc*8)continue;
+  const byTriangle=new Map();
+  for(let i=0;i<o.ic;i+=3){
+   if(i&&i%768===0)yield;
+   const a=indices[o.io+i],b=indices[o.io+i+1],c=indices[o.io+i+2];
+   if(changed.ib[i]!==a||changed.ib[i+1]!==b||changed.ib[i+2]!==c)continue;
+   const from=inkTriangleKey(vertices,(o.vo+a)*8,(o.vo+b)*8,(o.vo+c)*8);
+   const v=changed.vb, va=a*8,vb=b*8,vc=c*8;
+   const posed=[v[va],v[va+1],v[va+2],v[vb],v[vb+1],v[vb+2],v[vc],v[vc+1],v[vc+2]];
+   const prev=byTriangle.get(from);
+   if(prev===undefined)byTriangle.set(from,posed);
+   else if(prev&&!prev.every((value,k)=>value===posed[k]))byTriangle.set(from,null);
+  }
+  if(byTriangle.size)offsets.set(oi,byTriangle);
+ }
+ return offsets.size?offsets:null;
+}
+export function nativeInkGeometry(level,paint,options){return consumeNativeWork(nativeInkGeometrySteps(level,paint,options));}
+nativeInkGeometry.create=(level,paint,options)=>consumeNativeWorkAsync(nativeInkGeometrySteps(level,paint,options),options);
+function* nativeInkGeometrySteps(level,paint,{inkDisplayPositions=null}={}){
   // The source triangle/paint order is fixed. Allocate final GPU attributes once:
   // temporary JS number arrays used to double peak memory on large OBJ stages.
   const specs=[['position',3],['normal',3],['paintUv',2],['faceUv',2],
@@ -511,10 +546,14 @@ function* nativeInkGeometrySteps(level,paint){
   for(const f of paint.paintFaces){
     const a=f.atlas;if(!a||!f.triangles)continue;
     const planeId=planes?.get(f)?.id||0;
-    for(const id of f.triangles)for(let k=0;k<3;k++){
-      const at=id*9+k*3,x=triangles[at],y=triangles[at+1],z=triangles[at+2],rx=x-f.origin.x,ry=y-f.origin.y,rz=z-f.origin.z;
+    for(const id of f.triangles){
+      const at0=id*9, byTriangle=inkDisplayPositions&&f.turf?inkDisplayPositions.get(level.data.objectIds?.[id]):null;
+      const posed=byTriangle?.get(inkTriangleKey(triangles,at0,at0+3,at0+6));
+      for(let k=0;k<3;k++){
+      const at=at0+k*3,x=triangles[at],y=triangles[at+1],z=triangles[at+2],rx=x-f.origin.x,ry=y-f.origin.y,rz=z-f.origin.z;
       const u=rx*f.u.x+ry*f.u.y+rz*f.u.z,v=rx*f.v.x+ry*f.v.y+rz*f.v.z,i2=vertex*2,i3=vertex*3;
-      position[i3]=x;position[i3+1]=y;position[i3+2]=z;
+      // Atlas and ownership retain the original collision-space sample.
+      position[i3]=posed?posed[k*3]:x;position[i3+1]=posed?posed[k*3+1]:y;position[i3+2]=posed?posed[k*3+2]:z;
       normal[i3]=f.n.x;normal[i3+1]=f.n.y;normal[i3+2]=f.n.z;
       paintUv[i2]=(a.x+a.pad+u*a.ppm)/paint.size;
       paintUv[i2+1]=(a.y+a.pad+v*a.ppm)/paint.size;
@@ -525,6 +564,7 @@ function* nativeInkGeometrySteps(level,paint){
       detailPlane[vertex]=planeId;
       vertex++;
       if(vertex%768===0)yield;
+      }
     }
   }
   const g=new THREE.BufferGeometry();
@@ -1080,7 +1120,7 @@ export function isNativeGhostVisual(o,mat){
 export function nativeDisplay(data,textures,quality,options={}){return consumeNativeWork(nativeDisplaySteps(data,textures,quality,options));}
 nativeDisplay.optimizationAdmitted=nativeRenderOptimizationAdmitted;
 nativeDisplay.create=(data,textures,quality,options)=>consumeNativeWorkAsync(nativeDisplaySteps(data,textures,quality,options),options);
-function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=false}={}){
+function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=false,captureInkDisplayPositions=false}={}){
  let liveTextures=textures;
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],bgShadowMeshes=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
@@ -1093,6 +1133,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  for(const o of m.objects)if(o.active&&isNativeGhostVisual(o,m.materials[o.material]))ghostObjects.add(o.name);
  const zfPlan=nativePerfDisabled('native-zfighting')?{active:false,hiddenObjects:new Set(),biasByObject:new Map(),overrideByObject:new Map(),stats:{hiddenObjects:0,dedupPairsChecked:0,dedupTrianglesRemoved:0,backToBackTrianglesSeparated:0,biasedObjects:0}}:yield* prepareNativeZFightingPlanSteps(m,vertices,indices,null,{skipBackToBack:ghostObjects,skipOccluders:ghostObjects});
  group.userData.nativeZFightingMetrics=zfPlan.stats;
+ let inkDisplayPositions=captureInkDisplayPositions?yield* nativeInkDisplayPositionsSteps(data,zfPlan):null;
  const optimizeIndex=function*(g,allowed){
   if(!cacheOrder||!allowed)return;
   metrics.cacheExaminedMeshes=(metrics.cacheExaminedMeshes||0)+1;
@@ -1365,7 +1406,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  }
  if(occlusion)yield* installNativeOcclusion(group,metrics);
  completed=true;
- return {group,optimizationMetrics:optimization?optimizationMetrics:null,currentTextures(){return liveTextures;},updateTextures(next,quality){
+ return {group,takeInkDisplayPositions(){const positions=inkDisplayPositions;inkDisplayPositions=null;return positions;},optimizationMetrics:optimization?optimizationMetrics:null,currentTextures(){return liveTextures;},updateTextures(next,quality){
   const bgReceive=quality!=='low';
   for(const mesh of bgShadowMeshes)mesh.receiveShadow=bgReceive;
   for(const [name,{mat,channels,syncChannelProgram,setLowMode,source}] of cache){const src=m.materials[source??name]||{},map=next.get(src.albedo)||null,alpha=next.get(src.maps?.opacity)||null,
