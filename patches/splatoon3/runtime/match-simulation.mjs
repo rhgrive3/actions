@@ -21,6 +21,7 @@ import {
   proof,
   recordWake,
   replay,
+  wallDropView,
 } from './match-bridge.mjs';
 
 const events = [];
@@ -455,7 +456,12 @@ function frame(frames, buffers = [], tag = 0) {
         scale: b.s3Model?.root.scale.toArray(),
         intensity: b.body?.material?.emissiveIntensity,
       })),
-      shots: G.projectiles.list.map((p) => ({ id: shotId(p), body: fields(p), owner: m.actors.indexOf(p.owner) })),
+      shots: G.projectiles.list.map((p) => {
+        const row = { id: shotId(p), body: fields(p), owner: m.actors.indexOf(p.owner) };
+        const drop = wallDropView(p);
+        if (drop) row.wallDrop = drop;
+        return row;
+      }),
     });
   }
   if (tag) {

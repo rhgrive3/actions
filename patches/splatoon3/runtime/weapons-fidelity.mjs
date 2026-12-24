@@ -858,6 +858,9 @@ export function beginFidelityWallDrop(system, p, hit) {
   };
   p.pos.copy(hit.point).addScaledVector(hit.normal, .025);
   p.prev.copy(p.pos);
+  // The view can receive contact and part of the fall in one Worker reply.
+  // Keep the exact transition point without feeding it back to simulation.
+  state.contactX = p.pos.x; state.contactY = p.pos.y; state.contactZ = p.pos.z;
   // #975: the wall-impact footprint is NOT the subsequent wall-drop shock.
   // 2.2 source units is the verified wall-impact value exported with Issue #975;
   // the pinned top-level 1.3 / 1.0 / 0.6 drop record remains unchanged.

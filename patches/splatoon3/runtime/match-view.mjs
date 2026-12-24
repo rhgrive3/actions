@@ -100,6 +100,7 @@ function projectiles(G, d, detail) {
     }
     old.delete(row.id);
     restore(shot, row.body, THREE);
+    shot._workerWallDrop = row.wallDrop;
     shot.owner = G.actors[row.owner];
     p.list.push(shot);
   }

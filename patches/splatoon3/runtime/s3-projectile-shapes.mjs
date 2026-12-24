@@ -487,6 +487,7 @@ function drawRadius(p) { return p.vis || p.size || 0.1; }
 function shotRadius(p) { return p.catalog ? 0.1 : p.vis || 0.1; }
 // Rounds drawn as a rod back to where they were `tailFrames` frames ago.
 const isRod = kind => kind === 'shot' || kind === 'dualies' || kind === 'spinner';
+const isWallDrip = p => p._viewWallDrip ?? !!(p.fidelityWallDrop || p._workerWallDrop);
 
 // The Shooter tail end follows the round's own path, so a few recent drawn
 // positions are kept per pooled round (render only, no allocation after the
@@ -537,6 +538,12 @@ export function bodyParams(p, kind, sp, out = {}) {
   out.attached = false;
   if (isRod(kind)) {
     const cfg = S3_SHAPE[kind], R = shotRadius(p) * cfg.width, tail = SHOT_TAIL_END;
+    // Flight ends on contact but the round still owns wall-drip movement and
+    // paint. A compact drop has the existing rounded head and a one-head
+    // tail; it must never keep a rod back to the airborne/muzzle history.
+    if (isWallDrip(p)) {
+      out.R = R; out.L = 1.1; out.kind = BODY_KIND.shot; out.rag = 0; return out;
+    }
     shotTailPoint(p, cfg.tailFrames, tail);
     const length = Math.hypot(p.pos.x - tail.x, p.pos.y - tail.y, p.pos.z - tail.z);
     out.attached = p.age * 60 <= cfg.tailFrames + 1e-6;
@@ -727,7 +734,8 @@ export function drawS3Shapes(system, THREE, G, out = null) {
     }
     const rod = isRod(kind);
     if (rod || kind === 'pellet' || kind === 'arrow') {
-      if (rod) trackShotTail(p);
+      const drip = rod && isWallDrip(p);
+      if (rod && !drip) trackShotTail(p);
       if (nb >= MAX_BODY) continue;
       const b = bodyParams(p, kind, sp, R.bodyScratch||=( {} ));
       if (!(b.R > 0)) continue;
@@ -744,7 +752,8 @@ export function drawS3Shapes(system, THREE, G, out = null) {
         }
       }
       // A rod points from its tail end, so it leans along its own path.
-      if (rod && !offset) {
+      if (drip) f.set(0, -1, 0);
+      else if (rod && !offset) {
         v.copy(p.pos).sub(SHOT_TAIL_END);
         const len = v.length();
         if (len > 1e-4) f.copy(v).multiplyScalar(1 / len);
