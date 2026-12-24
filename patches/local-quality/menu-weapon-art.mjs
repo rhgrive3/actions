@@ -7,6 +7,7 @@
 //    holding the weapon under focus, through the existing showcase portrait queue.
 import * as THREE from 'three';
 import { G, on } from '../../src/core/ctx.js';
+import { LANG } from '../../src/i18n.js';
 import { hasLocalReferenceHeadInstaller } from '../../src/game/octoling-local-model.js';
 import { getWeaponDef } from '../../src/game/character-weapons.js';
 import { installWeaponSort } from './weapon-sort.mjs';
@@ -397,12 +398,17 @@ const isTouch = (menus) => document.documentElement.classList.contains('iw-touch
 // The home figure is drawn once and kept: every way back to the home screen shows it in the
 // same frame. Phones used to redraw the whole character on each return and left the splat
 // empty for seconds; a drawing that came back empty left it empty for good.
-let homeFigure = null;          // { key, canvas }
+// Neither screen may borrow or release the other screen's current figure.
+let onlineFigure = null;        // { key, canvas }
+let selectedHomeFigure = null;  // { key, canvas }
 const HOME_RETRIES = 3;
+let homePortraitEpoch = 0;
 const freeCanvas = cv => { if (cv) cv.width = cv.height = 0; };
 export function releaseHomeFigure() {
-  const kept = homeFigure; homeFigure = null;
-  if (kept && !kept.canvas.isConnected) freeCanvas(kept.canvas);
+  for (const kept of [selectedHomeFigure, onlineFigure]) {
+    if (kept && !kept.canvas.isConnected) freeCanvas(kept.canvas);
+  }
+  selectedHomeFigure = onlineFigure = null;
 }
 on('match:state', ({ match }) => { if (match && !match.attract) releaseHomeFigure(); });   // nothing kept during a match
 const homeFigureKey = req => [req.kind, req.size, req.weapon, req.color?.getHexString?.() || req.color,
@@ -410,6 +416,8 @@ const homeFigureKey = req => [req.kind, req.size, req.weapon, req.color?.getHexS
 
 export function showHomeHero(menus, screen, id, { cls = 'iw-main__hero', before = '.iw-main__menu', touch = true } = {}) {
   if (!touch && isTouch(menus)) return;   // no room for the figure there: do not draw it
+  if (cls === 'iw-main__hero') return showSelectedHomeHero(menus, screen, id, before);
+  // Keep the separately styled Online figure's existing behavior.
   setTimeout(() => {
     const sc = G.game && G.game.showcase;
     if (!screen.isConnected || !sc || !sc.portrait) return;
@@ -428,8 +436,8 @@ export function showHomeHero(menus, screen, id, { cls = 'iw-main__hero', before 
       host.replaceChildren(cv);
     };
     // Same look as last time: done. Another look: the last figure stands in until the new one is ready.
-    if (homeFigure) put(homeFigure.canvas, true);
-    if (homeFigure?.key === key) return;
+    if (onlineFigure) put(onlineFigure.canvas, true);
+    if (onlineFigure?.key === key) return;
     let request = null, timer = 0, tries = 0, over = false;
     const draw = () => {
       let settled = false;
@@ -445,8 +453,8 @@ export function showHomeHero(menus, screen, id, { cls = 'iw-main__hero', before 
         if (over || settled || attempt !== tries) return;
         if (!cv) { again(); return; }
         settled = true; clearTimeout(timer);
-        const old = homeFigure;
-        homeFigure = { key, canvas: cv };
+        const old = onlineFigure;
+        onlineFigure = { key, canvas: cv };
         if (host.isConnected) put(cv, !!old);
         if (old && old.canvas !== cv && ![...(sc._pcache?.values() || [])].includes(old.canvas)) freeCanvas(old.canvas);
       });
@@ -457,6 +465,112 @@ export function showHomeHero(menus, screen, id, { cls = 'iw-main__hero', before 
       over = true; clearTimeout(timer); request?.cancel?.();
       return destroy?.apply(scr, args);
     };
+  }, 0);
+}
+
+// Showcase already rejects transparent selected-figure pixels. Its effective
+// square target can be smaller than the requested art, without changing its identity.
+const selectedHomeCanvas = (canvas, maxSize) => Number.isInteger(canvas?.width)
+  && canvas.width > 0 && canvas.width <= maxSize && canvas.height === canvas.width;
+
+// The large Home figure represents a specific profile, not any pooled
+// character of the same species. Resolve the mounted pack just as the weapon
+// preview does and never display another selection while it loads or fails.
+function showSelectedHomeHero(menus, screen, id, before) {
+  setTimeout(() => {
+    const game = G.game, sc = game?.showcase, scr = menus._scr;
+    if (!screen.isConnected || scr?.el !== screen || !sc?.portrait) return;
+    const host = document.createElement('div');
+    host.className = 'iw-main__hero';
+    host.setAttribute('aria-hidden', 'true');
+    screen.insertBefore(host, screen.querySelector(before));
+    let style;
+    try { style = { ...menus._style() }; } catch {}
+    const [color] = menus._accent(), model = shownModelId(id);
+    const unavailable = () => {
+      host.dataset.portraitState = 'unavailable';
+      menus.toast?.(LANG === 'ja'
+        ? '選んだキャラを読み込めませんでした。ホームを開き直し、それでも出ない場合はページを再読み込みしてください。'
+        : 'Could not load the selected character. Reopen Home, or reload the page if it still doesn’t appear.',
+      { kind: 'error', tag: 'home-character', ms: 5600 });
+    };
+    if (!model || (style?.species !== 'inkling' && style?.species !== 'octoling')) { unavailable(); return; }
+    const opponent = G.teamColors?.[1];
+    const wanted = {
+      style, color, weaponOpponentColor: opponent?.clone?.() ?? opponent, kind: figureKind(id),
+      size: isTouch(menus) ? 640 : 1024, weapon: model, referenceHead: true,
+    };
+    const key = homeFigureKey(wanted);
+    const put = (canvas, kept) => {
+      canvas.className = 'iw-main__herocv' + (kept ? ' is-kept' : '');
+      host.replaceChildren(canvas);
+      host.dataset.portraitState = 'ready';
+    };
+    if (selectedHomeFigure?.key === key && selectedHomeCanvas(selectedHomeFigure.canvas, wanted.size)) {
+      put(selectedHomeFigure.canvas, true);
+      return;
+    }
+
+    const surface = sc.r?.domElement ?? game.R?.renderer?.domElement;
+    let request, timer = 0, generation = 0, retries = 0, disposed = false, lost = false, ready = false;
+    const current = () => !disposed && host.isConnected && menus._scr === scr && menus.current === 'main' && G.game === game;
+    const cancel = () => { ++generation; clearTimeout(timer); timer = 0; request?.cancel?.(); request = null; };
+    const contextUnavailable = () => lost || game.R?._contextLost === true;
+    const draw = () => {
+      if (!current() || ready) return;
+      if (contextUnavailable()) { host.dataset.portraitState = 'context-lost'; return; }
+      const ticket = ++generation;
+      const live = () => current() && generation === ticket && !contextUnavailable();
+      const again = () => {
+        if (!live()) return;
+        cancel();
+        if (++retries <= HOME_RETRIES) timer = setTimeout(draw, 350 * retries);
+        else unavailable();
+      };
+      host.dataset.portraitState = 'loading';
+      timer = setTimeout(again, 15000);
+      ensureLoadoutPack(style.species).then(supported => {
+        if (!live()) return;
+        if (!supported) { again(); return; }
+        const receive = canvas => {
+          if (!live()) { freeCanvas(canvas); return; }
+          sc._releasePortraitTargets?.(false);
+          if (!selectedHomeCanvas(canvas, wanted.size)) {
+            freeCanvas(canvas); again(); return;
+          }
+          cancel();
+          ready = true;
+          const old = selectedHomeFigure;
+          selectedHomeFigure = { key, canvas };
+          put(canvas, false);
+          if (old && old.canvas !== canvas) freeCanvas(old.canvas);
+        };
+        receive.profilePortraitCurrent = live;
+        const handle = sc.portrait({ ...wanted, homePortraitEpoch }, receive);
+        if (live()) request = handle;
+        else handle?.cancel?.();
+      }).catch(again);
+    };
+    const onLost = () => {
+      if (!current() || ready) return;
+      lost = true; ++homePortraitEpoch; cancel(); host.dataset.portraitState = 'context-lost';
+    };
+    const onRestored = () => {
+      if (!current() || ready) return;
+      lost = false; retries = 0; cancel();
+      // The renderer's own listener restores its targets before this task.
+      timer = setTimeout(draw, 0);
+    };
+    const destroy = scr.destroy;
+    scr.destroy = (...args) => {
+      disposed = true; cancel();
+      surface?.removeEventListener?.('webglcontextlost', onLost);
+      surface?.removeEventListener?.('webglcontextrestored', onRestored);
+      return destroy?.apply(scr, args);
+    };
+    surface?.addEventListener?.('webglcontextlost', onLost);
+    surface?.addEventListener?.('webglcontextrestored', onRestored);
+    draw();
   }, 0);
 }
 
