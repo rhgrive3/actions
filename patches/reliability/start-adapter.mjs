@@ -73,7 +73,7 @@ function startup(source, online) {
       ? (params.get('matchWorker') ?? '1') : '0';
     if (workerMode === '1' || workerMode === 'verify') {
       if (typeof Worker !== 'function') {
-        this.matchWorkerStats = { state: 'fallback', error: 'Worker unavailable' };
+        this.matchWorkerStats = { state: 'fallback', error: 'Worker unavailable', failureStage: 'admission', failureReason: 'api-unavailable' };
       } else {
         // No battle clock or input command exists before start().
         m._simulationOwner = { advance: () => true };
@@ -81,7 +81,7 @@ function startup(source, online) {
         catch (error) {
           delete m._simulationOwner;
           if (!flow.current()) return;
-          this.matchWorkerStats = { state: 'fallback', error: String(error) };
+          this.matchWorkerStats = { state: 'fallback', error: String(error), failureStage: 'owner-import', failureReason: 'import-failed', failureType: error?.name };
           console.warn('[INKWAVE] match worker unavailable', error);
         }
         if (!flow.current()) return;
