@@ -21,6 +21,7 @@ import {
   proof,
   recordWake,
   replay,
+  wallDropView,
 } from './match-bridge.mjs';
 
 const events = [];
@@ -385,7 +386,8 @@ function actorFields(a) {
   return body;
 }
 
-function frame(frames, buffers = []) {
+function frame(frames, buffers = [], tag = 0) {
+  const start = tag ? performance.now() : 0;
   beginAtlas(buffers[1]);
   let count = 0;
   const lastTick = frames.findLastIndex((entry) => entry.count > 0);
@@ -393,6 +395,7 @@ function frame(frames, buffers = []) {
     step(entry, i < lastTick);
     count += entry.count;
   });
+  const stepped = tag ? performance.now() : 0;
   const { match: m, paint } = G;
   const d = frames.at(-1);
   const result = { type: 'frame', first: frames[0].id, id: d.id, count };
@@ -453,8 +456,18 @@ function frame(frames, buffers = []) {
         scale: b.s3Model?.root.scale.toArray(),
         intensity: b.body?.material?.emissiveIntensity,
       })),
-      shots: G.projectiles.list.map((p) => ({ id: shotId(p), body: fields(p), owner: m.actors.indexOf(p.owner) })),
+      shots: G.projectiles.list.map((p) => {
+        const row = { id: shotId(p), body: fields(p), owner: m.actors.indexOf(p.owner) };
+        const drop = wallDropView(p);
+        if (drop) row.wallDrop = drop;
+        return row;
+      }),
     });
+  }
+  if (tag) {
+    const post = performance.now(), origin = performance.timeOrigin;
+    result.profilerTimes = { tag, sim:stepped-start, pack:post-stepped, service:post-start,
+      entryEpoch:Number.isFinite(origin) ? origin+start : null, postEpoch:Number.isFinite(origin) ? origin+post : null };
   }
   self.postMessage(result, result.cells ? [result.cells.buffer, result.atlas.buffer] : []);
   if (paint.inkDirty)
@@ -470,7 +483,7 @@ export function listen() {
   self.onmessage = async ({ data }) => {
     try {
       if (data.type === 'init') await init(data);
-      else if (data.type === 'steps') frame(data.frames, data.buffers);
+      else if (data.type === 'steps') frame(data.frames, data.buffers, data.profilerTag);
       else frame([data]);
     } catch (e) {
       self.postMessage({ type: 'error', message: String(e), stack: e.stack });

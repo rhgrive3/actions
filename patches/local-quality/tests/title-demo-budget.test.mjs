@@ -11,7 +11,8 @@ import { adaptTitleDemoBudget, prepareTitleDemoFrame, holdTitleDemoFrame, releas
 
 function composed(rel) {
   const source = adaptBuildSource(rel, fs.readFileSync(new URL('../../../inkwave-public/' + rel, import.meta.url), 'utf8'));
-  const installed = rel === 'src/main.js' ? source.includes('ZEVANT lightweight title demo') : source.includes('const titleTeamSize');
+  const installed = rel === 'src/main.js' ? source.includes('ZEVANT lightweight title demo')
+    : rel === 'src/game/match.js' ? source.includes('const titleTeamSize') : true;
   return installed ? source : adaptTitleDemoBudget(rel, source);
 }
 const source = composed('src/main.js');
@@ -26,7 +27,7 @@ function fixture({ touch = false, quality = 'high', reduced = false, savedScale 
   const env = { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 2, document: { hidden: false }, matchMedia: () => media };
   const G = {
     time: 0, mode: 'menu', mobile: { touch }, level: {}, teamColors: [{}, {}], actors: [],
-    renderer: { info: { reset() {}, render: { calls: 0, triangles: 0 } }, shadowMap: { autoUpdate: false, needsUpdate: false } },
+    renderer: { domElement: { style: { visibility: "" } }, info: { reset() {}, render: { calls: 0, triangles: 0 } }, shadowMap: { autoUpdate: false, needsUpdate: false } },
     fx: { update: count('fx') }, env: { theme: 'day', update: count('env') },
     projectiles: { update: dt => calls.projectile.push(dt), updateArc() {} }, paint: { flush: count('paint') },
     camera: { position: vector(), up: vector() }, net: { update: count('network') },
@@ -49,10 +50,13 @@ function fixture({ touch = false, quality = 'high', reduced = false, savedScale 
     rig: { mode: 'orbit', target: null, setMap() {}, update: count('camera') },
     levelMat: { userData: { uniforms: { uTime: { value: 0 }, uSeeOn: { value: 0 }, uSeeA: { value: vector() }, uSeeB: { value: vector() } } } },
     R: { dynScale: savedScale, snapshot: false,
-      render() { calls.world++; G.renderer.shadowMap.needsUpdate = false; },
+      render() { if (this._contextLost) return; calls.world++; G.renderer.shadowMap.needsUpdate = false; },
       setDynamicScale(scale) { this.dynScale = scale; calls.scales.push(scale); },
       releasePausedFrame() { this.snapshot = false; },
-      capturePausedFrame() { calls.captures++; this.snapshot = true; return true; },
+      capturePausedFrame() {
+        if (this._contextLost) { this.snapshot = false; return false; }
+        calls.captures++; this.snapshot = true; return true;
+      },
       presentPausedFrame() { calls.presents++; return this.snapshot; },
       grade: { uniforms: { uHurt: { value: 0 }, uHurtColor: { value: { copy() {} } } } },
     },
@@ -140,6 +144,115 @@ test('online, full-frame showcase, mounted-screen mismatch and non-title screens
     const state = prepareTitleDemoFrame(h.game, h.G, 1 / 60, h.env);
     assert.equal(state.active, false);
     assert.deepEqual(h.calls.scales, []);
+  }
+});
+
+test('an actual title-to-home full wipe keeps its snapshot until main mounts on both touch and desktop', () => {
+  const menuSource = composed('src/ui/menus.js');
+  const menuStart = menuSource.indexOf('  show(name = null, opts = {}) {');
+  const menuEnd = menuSource.indexOf('\n  setLoading(', menuStart);
+  const artSource = composed('src/ui/menu-art.js');
+  const artStart = artSource.indexOf('  _frame(now) {');
+  const artEnd = artSource.indexOf('\n  _finish()', artStart);
+  const midAt = +artSource.match(/export const WIPE = \{ mid: (\d+)/)[1];
+  const duration = +artSource.match(/export const WIPE = \{ mid: \d+, total: (\d+)/)[1];
+  assert.ok(menuStart >= 0 && menuEnd > menuStart && artStart >= 0 && artEnd > artStart);
+  const no = () => false, noop = () => {}, safeCall = fn => fn(), document = { documentElement: { classList: { contains: no } } };
+  const Menus = new Function('SCREENS', 'WIPES', 'LIGHT', 'document', 'safeCall', 'continuationNavigation', 'prefersReducedMotion',
+    `return class {${menuSource.slice(menuStart, menuEnd)}}`)(['title', 'main'], new Set(['title>main']), new Set(), document, safeCall, noop, no);
+  const Wipe = new Function('requestAnimationFrame', 'safeCall', `return class {${artSource.slice(artStart, artEnd)}}`)(() => 1, safeCall);
+
+  for (const touch of [false, true]) {
+    const h = fixture({ touch, savedScale: 0.875 });
+    h.game.menus._scr.staticBackdrop = true;
+    for (let i = 0; i < 4; i++) h.frame(1 / 60);
+    assert.equal(h.calls.world, 1);
+    const mounted = [], wipe = Object.assign(new Wipe(), {
+      busy: false, timeScale: 1, isFrozen: no, _last: 0, cv: { width: 1, height: 1 }, ctx: {},
+      _drawFull: noop, _finish() { this.busy = false; this.r = null; },
+    });
+    const menus = Object.assign(new Menus(), h.game.menus, {
+      wipe, _stack: ['title'], _swapToken: 0, api: {},
+      _runWipe(onMid) { wipe.r = { mode: 'full', t: 0, midAt, dur: duration, onMid, midDone: false }; wipe.busy = true; },
+      _swap(name) { mounted.push([name, wipe.r.t]); this._scr = { name }; },
+    });
+    h.game.menus = menus;
+    menus.show('main', { wipe: true });
+    assert.equal(menus.current, 'main'); assert.equal(menus._scr.name, 'title');
+    const before = { ...h.calls };
+    const n = Math.floor(midAt / (1000 / 60));
+    for (let i = 1; i <= n; i++) { h.frame(1 / 60); wipe._frame(i * 1000 / 60); }
+    assert.equal(h.calls.world, before.world, 'no composer submission while the old title is mounted');
+    assert.equal(h.calls.ticks.length, 0, 'no demo simulation or deferred debt');
+    for (const k of ['presents', 'menus', 'network', 'padMenu', 'pad']) assert.equal(h.calls[k] - before[k], n, k);
+    assert.equal(h.game.R.dynScale, touch ? 0.6 : 0.75);
+    assert.equal(h.game.R.snapshot, true);
+    assert.equal(menus._scr.name, 'title');
+
+    wipe._frame(midAt);
+    assert.deepEqual(mounted, [['main', midAt]]);
+    h.frame(1 / 60);
+    assert.equal(h.game.R.dynScale, 0.875);
+    assert.equal(h.game.R.snapshot, false);
+    assert.equal(h.G.renderer.domElement.style.visibility, 'hidden');
+    assert.equal(h.calls.world, before.world);
+    wipe._frame(duration - 1); assert.equal(wipe.busy, true);
+    wipe._frame(duration); assert.equal(wipe.busy, false);
+  }
+});
+
+test('lost snapshot and context recover during the title wipe without carrying ticks to the match', () => {
+  const h = fixture({ touch: true, savedScale: 0.875 });
+  h.game.menus._scr.staticBackdrop = true;
+  h.frame(1 / 60);
+  h.game.menus.current = 'main';
+  h.game.menus.wipe = { busy: true };
+  h.game.R.snapshot = false;
+  h.frame(1 / 60); h.frame(1 / 60);
+  assert.equal(h.calls.captures, 2);
+  h.env.innerWidth++;
+  h.frame(1 / 60); h.frame(1 / 60);
+  assert.equal(h.calls.captures, 3, 'resize recaptures once');
+  h.game.R._contextLost = true;
+  h.frame(1 / 60); h.frame(1 / 60);
+  assert.equal(h.calls.world, 3);
+  assert.equal(h.game.R.snapshot, false);
+  h.game.R._contextLost = false;
+  h.frame(1 / 60); h.frame(1 / 60);
+  assert.equal(h.calls.world, 4, 'restored context recaptures once');
+  assert.equal(h.game.R.snapshot, true);
+  h.env.document.hidden = true;
+  h.frame(20);
+  assert.equal(h.calls.world, 4);
+  assert.equal(h.calls.ticks.length, 0);
+  h.env.document.hidden = false;
+  h.G.mode = 'match'; h.game.match.attract = false;
+  h.game.menus.current = null; h.game.menus._scr = null;
+  h.frame(1 / 60); h.frame(1 / 60);
+  assert.equal(h.calls.world, 6); assert.deepEqual(h.calls.ticks, [1 / 60, 1 / 60]);
+  assert.equal(h.game.R.dynScale, 0.875);
+});
+
+test('a pending home route cannot retain a snapshot without the mounted static title and live wipe', () => {
+  for (const mutate of [
+    h => { h.game.menus.wipe.busy = false; },
+    h => { h.game.menus._scr.staticBackdrop = false; },
+    h => { h.game.menus._scr.name = 'main'; },
+    h => { h.game.menus.current = 'lobby'; },
+    h => { h.G.netm = {}; },
+    h => { h.game.showcase.fullFrame = true; },
+    h => { h.game.match.attract = false; },
+    h => { h.G.mode = 'match'; },
+  ]) {
+    const h = fixture({ savedScale: 0.875 });
+    h.game.menus._scr.staticBackdrop = true;
+    h.frame(1 / 60);
+    h.game.menus.current = 'main';
+    h.game.menus.wipe = { busy: true };
+    mutate(h);
+    assert.equal(prepareTitleDemoFrame(h.game, h.G, 1 / 60, h.env).active, false);
+    assert.equal(h.game.R.snapshot, false);
+    assert.equal(h.game.R.dynScale, 0.875);
   }
 });
 

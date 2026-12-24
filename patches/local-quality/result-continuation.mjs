@@ -213,7 +213,7 @@ export function ownContextResultPad(game,input) {
   const sheet=game.R?._iwResultSheet, pad=input?.pad;
   const held=!!pad && (pad.buttons?.some(b=>b.pressed || b.value>.3) ||
     pad.axes?.some(v=>Math.abs(v)>.3));
-  if(sheet && !game._iwResultPadNeutral && (input.padMenuPressed ?? input.padPressed)?.has(0)) {
+  if(sheet && !game._iwResultPadNeutral && (input?.padMenuPressed ?? input?.padPressed)?.has(0)) {
     const toggle=sheet.node.querySelector?.('summary');
     toggle?.focus(); toggle?.click();
   }

@@ -128,3 +128,13 @@ test('real ranked NetMatch wrapper enriches native guest result after judge noti
  f.loss();nm.onMessage('host',{k:'res',cov:[1,.63],win:0});await Promise.resolve();
  assert.match(f.doc.body.flat,/Alpha 0 \/ Bravo 37 \(KO\)/);assert.doesNotMatch(f.doc.body.flat,/%|判定待ち/);
 });
+test('mounted loss dialog tolerates an absent Input owner without activation',()=>{
+ const f=runtime('results');f.loss();const dialog=f.doc.body.children[0];
+ let clicks=0;dialog.querySelector=()=>({focus(){},click(){clicks++;}});
+ for(const input of [null,undefined]){
+   f.game._iwResultPadNeutral=false;f.game._stickT=.22;
+   assert.doesNotThrow(()=>ownContextResultPad(f.game,input));
+   assert.equal(f.game._stickT,0);assert.equal(f.game._iwResultPadNeutral,false);
+ }
+ assert.equal(clicks,0);assert.equal(f.doc.body.children[0],dialog);
+});

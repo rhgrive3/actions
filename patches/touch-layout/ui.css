@@ -89,11 +89,18 @@
 /* First run. Show the firing position in the button itself. */
 .iw-touch-preset .iw-modal__splat { display: none; }
 .iw-ui:has(.iw-touch-preset) .iw-cursor { visibility: hidden; }
-.iw-touch-preset .iw-modal__card { width: min(90vw, 510px); padding: clamp(20px, 5vh, 40px) 16px 20px; }
+.iw-touch-preset {
+  padding: max(12px, var(--sat)) max(12px, var(--sar)) max(12px, var(--sab)) max(12px, var(--sal));
+}
+.iw-touch-preset .iw-modal__card { width: min(90vw, 510px, 100%); max-height: 100%; overflow: auto; padding: clamp(20px, 5vh, 40px) 16px 20px; }
 .iw-touch-preset .iw-modal__title { font-size: clamp(21px, 5.2vmin, 32px); }
 .iw-touch-preset .iw-modal__text { margin: 10px auto 18px; font-size: clamp(12px, 2.6vmin, 16px); }
 .iw-touch-preset .iw-modal__btns { gap: 12px; }
-.iw-touch-preset .iw-btn--modal { flex: 1; flex-direction: column; justify-content: center; border-radius: 20px; padding: 14px 4px; gap: 10px; font-size: clamp(13px, 3.4vmin, 18px); }
+.iw-touch-preset .iw-btn--modal { flex: 1; flex-direction: column; justify-content: center; border-radius: 20px; padding: 14px 4px; gap: 10px; text-align: center; font-size: clamp(13px, 3.4vmin, 18px); }
+/* These are adjacent choices, not a vertical menu. Keep both hitboxes in their
+   columns; the regular focus fill still makes the selected hand obvious. */
+.iw-touch-preset .iw-btn--modal { transition-property: box-shadow, color; }
+.iw-touch-preset .iw-btn--modal.is-focus { transform: none; }
 .iw-touch-preset .iw-btn__text::before {
   content: ''; display: block; margin: 0 auto 10px; width: clamp(78px, 22vmin, 118px); aspect-ratio: 1.86; border: 3px solid currentColor; border-radius: 10px;
   background: radial-gradient(circle at var(--shot-x) var(--shot-y), #fbff36 0 10%, #181526 11% 14%, transparent 15%),
