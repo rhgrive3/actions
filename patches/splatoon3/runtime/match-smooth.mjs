@@ -43,7 +43,9 @@ export function createSmoother(m, projectiles) {
       s.shown = !!(a.alive && a.character.visible);
     });
     f.bombs = new Map(projectiles.bombs.map((b) => [b, b.mesh.position.clone()]));
-    f.shots = new Map((projectiles.list || []).map((p) => [p, { x: p.pos.x, y: p.pos.y, z: p.pos.z, age: p.age, seed: p.seed }]));
+    f.shots = new Map((projectiles.list || []).map((p) => [p, {
+      x: p.pos.x, y: p.pos.y, z: p.pos.z, age: p.age, seed: p.seed, wallDrop: p._workerWallDrop,
+    }]));
     frames.push(f);
   }
 
@@ -87,7 +89,32 @@ export function createSmoother(m, projectiles) {
       shot._viewHidden = !n || n.seed !== shot.seed;
       if (shot._viewHidden) return;
       let t = k;
-      if (!p || p.seed !== n.seed || p.age > n.age) {
+      const same = p && p.seed === n.seed && p.age <= n.age;
+      shot._viewWallDrip = !!n.wallDrop;
+      if (n.wallDrop && (!same || !p.wallDrop)) {
+        // A batched reply can include both collision and vertical slide.
+        // Interpolate flight only to the real impact, then slide along the
+        // wall. Never cut the corner between an airborne and a fallen point.
+        const contact = n.wallDrop, sinceContact = contact.frame - behind;
+        if (sinceContact >= 0) {
+          const slide = contact.frame > 0 ? sinceContact / contact.frame : 0;
+          shot.pos.set(lerp(contact.x, n.x, slide), lerp(contact.y, n.y, slide), lerp(contact.z, n.z, slide));
+          shot.age = n.age;
+          return;
+        }
+        shot._viewWallDrip = false;
+        const interval = same ? to.tick - from.tick - contact.frame : n.age * 60;
+        if (!(interval > 0) || (!same && -sinceContact >= interval)) {
+          shot._viewHidden = true;
+          return;
+        }
+        const start = same ? p : shot.start || contact;
+        const flight = Math.max(0, 1 + sinceContact / interval);
+        shot.pos.set(lerp(start.x, contact.x, flight), lerp(start.y, contact.y, flight), lerp(start.z, contact.z, flight));
+        shot.age = lerp(same ? p.age : 0, n.age, flight);
+        return;
+      }
+      if (!same) {
         // Fired between the two answers: fly from the launch point.
         const age = n.age - behind / 60;
         if (behind > 0 && !(age > 0)) {
@@ -107,6 +134,7 @@ export function createSmoother(m, projectiles) {
         shot.pos.set(saved[i].x, saved[i].y, saved[i].z);
         shot.age = saved[i].age;
         delete shot._viewHidden;
+        delete shot._viewWallDrip;
       });
     }
   }
