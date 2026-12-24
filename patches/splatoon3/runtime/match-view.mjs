@@ -4,7 +4,7 @@ import { holdSpawnPose } from './spawn-pose-motion.mjs';
 import { emit } from '../../../src/core/ctx.js';
 import { captureFinishMapSnapshot } from './turf-finish.mjs';
 import { advanceIntroPresentation } from './intro-presentation.mjs';
-import { replayPaint, restore, withRandom } from './match-bridge.mjs';
+import { presentWake, replayPaint, restore, withRandom } from './match-bridge.mjs';
 
 // Each record is an existing PaintSystem._pushQuad call or a draw/dry
 // boundary. No body stamp, growth or turf credit may run twice.
@@ -211,7 +211,8 @@ export function present(G, m, d, syncMap) {
         return v;
       });
       G.fx?.[value.method]?.(...args);
-    } else if (kind === 'pose') pose(G, m.actors[value.index], value);
+    } else if (kind === 'wake') presentWake(G.fx, m.actors[value.index], value);
+    else if (kind === 'pose') pose(G, m.actors[value.index], value);
     else if (kind === 'trigger') m.actors[value.index].character.trigger(value.name, value.arg);
     else {
       const payload = {};
