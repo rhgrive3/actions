@@ -158,3 +158,40 @@ test('same renderer silently swapping GL contexts still records API calls withou
     assert.equal(r.shaderTexture.compileLink.max,9);
   }finally{trace.dispose();}
 });
+
+test('effective Bloom follows live pass or renderer settings, not quality allowance alone',()=>{
+  const {game,probe}=fixture();
+  game.R.q.bloom=true;game.settings.bloom=false;
+  assert.equal(probe.snapshot().live.effective.bloom,false);
+  game.settings.bloom=true;
+  assert.equal(probe.snapshot().live.effective.bloom,true);
+  game.R.settings={bloom:false};
+  assert.equal(probe.snapshot().live.effective.bloom,false);
+  game.R.bloom={enabled:true};
+  assert.equal(probe.snapshot().live.effective.bloom,true);
+  game.R.bloom.enabled=false;
+  assert.equal(probe.snapshot().live.effective.bloom,false);
+  delete game.R.bloom;game.R.q.bloom=false;game.R.settings.bloom=true;
+  assert.equal(probe.snapshot().live.effective.bloom,false);
+  probe.dispose();
+});
+
+test('render and HUD sample the same frame IDs; missing hooks are not shifted or counted as zero',()=>{
+  const {now,add,env,game}=fixture(),probe=createPhaseAttribution(game,{env,now});
+  const gl={draw(){add(2);}};
+  const hud={},update=()=>add(1),render=()=>gl.draw();
+  probe.bindGL(gl);
+  for(let id=1;id<=17;id++){
+    if(id===16) continue; // No HUD or render work on this sampled frame.
+    probe.observeHUD(hud,id,update,hud,[]);
+    probe.render(id,render,null,[]);
+  }
+  let chart=probe.snapshot();
+  assert.deepEqual(chart.sampling,{worker:'authoritative-envelope',render:'trace-frame-id',hud:'trace-frame-id',skippedHooks:'no-sample'});
+  assert.equal(chart.hud.updateCall,undefined);assert.equal(chart.render.scope,undefined);
+  probe.observeHUD(hud,32,update,hud,[]);probe.render(32,render,null,[]);
+  chart=probe.snapshot();
+  assert.equal(chart.hud.updateCall.n,1);assert.equal(chart.hud.updateCall.max,1);
+  assert.equal(chart.render.scope.n,1);assert.equal(chart.render.last.frame,32);
+  probe.dispose();
+});

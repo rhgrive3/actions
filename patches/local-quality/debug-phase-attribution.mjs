@@ -246,9 +246,12 @@ export function createPhaseAttribution(game, {env, now, stride = 16, cap = 120})
       }
     },
     snapshot() {
-      const q=game.R?.q,r=game.R?.renderer,can=r?.domElement;
-      return {stride,capacity:cap,units:'ms unless count; nearest-rank rolling samples; timer precision may round short spans to zero; inclusive subscopes overlap',
-        live:{quality:game.settings?.quality??null, effective:q?{msaa:q.msaa??null,ao:q.ao??null,bloom:q.bloom??null,paintAtlas:q.paintAtlas??null}:null,
+      const R=game.R,q=R?.q,r=R?.renderer,can=r?.domElement;
+      const bloom=typeof R?.bloom?.enabled==='boolean' ? R.bloom.enabled :
+        q?.bloom != null ? !!(q.bloom && (R.settings ?? game.settings)?.bloom) : null;
+      return {stride,capacity:cap,sampling:{worker:'authoritative-envelope',render:'trace-frame-id',hud:'trace-frame-id',
+          skippedHooks:'no-sample'},units:'ms unless count; nearest-rank rolling samples; timer precision may round short spans to zero; inclusive subscopes overlap',
+        live:{quality:game.settings?.quality??null, effective:q?{msaa:q.msaa??null,ao:q.ao??null,bloom,paintAtlas:q.paintAtlas??null}:null,
           viewport:[env.innerWidth??null,env.innerHeight??null],devicePixelRatio:env.devicePixelRatio??null,
           renderScale:game.R?.dynScale??null,pixelRatio:r?.getPixelRatio?.()??null,drawingBuffer:[can?.width??null,can?.height??null]},
         worker:{status:accepted?'sampled':issued?'awaiting-sample':'no-step-envelopes',accepted,issued,lostSamples,invalidClockPairs,last:lastWorker,...list('worker.'),
