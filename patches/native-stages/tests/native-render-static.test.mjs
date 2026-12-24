@@ -538,6 +538,35 @@ test('low quality aliases opaque materials without cell splitting, raises batch 
  low.display.dispose();
 });
 
+test('every quality culls the off-screen tiles of a static cutout object without changing its triangle order',async()=>{
+ const vv=[],ii=[],objects=[];
+ const add=(name,material,extra={})=>{
+  const vo=vv.length/8,io=ii.length;
+  for(let t=0;t<3000;t++){
+   const x=(t%3-1)*100+(t%50)*.1,y=(t%40)*.1,b=vv.length/8-vo;
+   vv.push(x,y,-10,0,0,1,0,0, x+.1,y,-10,0,0,1,1,0, x,y+.1,-10,0,0,1,0,1);
+   ii.push(b,b+1,b+2);
+  }
+  objects.push({name,active:true,material,vo,vc:9000,io,ic:9000,collidable:false,...extra});
+ };
+ add('cutout','shelf');add('moving','moving',{movable:true});add('glass','window',{glass:true});add('hugging','hugging',{inkUnderlayMask:new Uint8Array(3000).fill(1)});
+ const data={vertices:new Float32Array(vv),indices:new Uint32Array(ii),manifest:{materials:{shelf:{hasAlpha:true},moving:{hasAlpha:true},window:{hasAlpha:true},hugging:{hasAlpha:true}},objects}};
+ const camera=new THREE.PerspectiveCamera(50,1,.1,60);camera.lookAt(0,0,-10);camera.updateMatrixWorld();
+ for(const quality of ['low','medium','high']){
+  const {display}=await fixture(data,{},quality),mesh=name=>display.group.children.find(c=>c.name===name),cutout=mesh('cutout'),g=cutout.geometry;
+  assert.equal(cutout.material.alphaTest,.3);assert.equal(cutout.material.transparent,false);
+  const source=Array.from(g.index.array);
+  cutout.onBeforeRender(null,null,camera,g,cutout.material,null);
+  const drawn=Array.from(g.index.array.slice(0,g.drawRange.count));
+  assert.deepEqual(drawn,source.filter(v=>Math.floor(v/3)%3===1),quality+' draws exactly the visible tiles in source order');
+  // Ambient occlusion must still skip cutouts.
+  cutout.onBeforeRender(null,{overrideMaterial:{}},camera,g,cutout.material,null);assert.equal(g.drawRange.count,0);
+  cutout.onBeforeRender(null,{},camera,g,cutout.material,null);assert.equal(g.drawRange.count,drawn.length);
+  for(const name of ['moving','glass','hugging'])assert.equal(mesh(name).userData.nativeTileCuller,false,name);
+  display.dispose();
+ }
+});
+
 test('low quality disables receiveShadow on background meshes while keeping high unchanged',async()=>{
  const row=(x,y,z)=>[x,y,z,0,1,0,0,0];
  const data={

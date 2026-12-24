@@ -91,6 +91,7 @@ export async function loadEmittedEnvironment(source,THREE,stagingSource){
     // The Environment module imports these sea helpers even when exercising
     // only _rebuildDock(). Fail closed if the fixture reaches either path.
     '../../patches/local-quality/exact-vertex-share.mjs':{shareExactVertices(){throw Error('unused scenery vertex sharing');}},
+    '../../patches/local-quality/scenery-sector-cull.mjs':{installEnvironmentSectorCulling(){throw Error('unused scenery sector culling');}},
     './wave-data.js':{makeWaveData(){throw Error('unused wave-data boundary');}},
     './wave-prewarm.js':{prewarmWaveTexture(){throw Error('unused wave-prewarm boundary');}}};
   const module=new vm.SourceTextModule(source,{context});await module.link(spec=>{if(spec==='./attribute-staging.js')return staging;assert(Object.hasOwn(externals,spec),'unknown Environment external: '+spec);const values=externals[spec];return new vm.SyntheticModule(Object.keys(values),function(){for(const[k,v]of Object.entries(values))this.setExport(k,v);},{context});});await module.evaluate();assert.equal(typeof module.namespace.Environment,'function','public Environment export');return module.namespace.Environment;

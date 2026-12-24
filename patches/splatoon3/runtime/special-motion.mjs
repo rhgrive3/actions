@@ -3,6 +3,7 @@
 // Nintendo establishes the action families; all joint/reach values below are
 // calibration for this rig. No Actor/Runner clocks or world transforms change.
 const INSTALL = Symbol.for('inkwave.s3.special-motion.install.v1');
+import { finishProgramMaterials } from './sub-models.mjs';
 import {excludeFromOverridePasses} from './special-vfx-kit.mjs';
 import {warmProgramReflection} from '../../local-quality/shader-program-reflection.mjs';
 const states = new WeakMap();
@@ -611,10 +612,25 @@ function resolveSpecialScope(actors,opts){
   }
   return sawWeapon?{specials,hasSplatana}:null;
 }
+// Every thrown bomb and deployed sub clones Projectiles._bombMat and disposes the
+// clone, so without a keeper each lull between bombs drops the program and the
+// next throw builds it again in the middle of play.
+function bombProgramKeeper(THREE){
+  const m=new THREE.Mesh(new THREE.BoxGeometry(.01,.01,.01),new THREE.MeshPhysicalMaterial({
+    color:0xffffff,roughness:.25,clearcoat:1,clearcoatRoughness:.1,emissive:0xffffff,emissiveIntensity:0}));
+  m.name='keeper:bomb';m.castShadow=true;
+  return m;
+}
+function finishProgramKeepers(THREE){
+  const geometry=new THREE.BoxGeometry(.01,.01,.01);
+  return finishProgramMaterials(THREE).map(material=>{
+    const m=new THREE.Mesh(geometry,material);m.name='keeper:finish';m.castShadow=!material.transparent;return m;
+  });
+}
 function buildKeeperEntry(THREE,id){
   const f=api(THREE),out=[];
   switch(id){
-    case 'shared':out.push(arrivalGaugeProgramKeeper(THREE));break;
+    case 'shared':out.push(arrivalGaugeProgramKeeper(THREE),bombProgramKeeper(THREE),...finishProgramKeepers(THREE));break;
     case 'trizooka':{
       const zooka=f.createTrizooka(0xffffff);out.push(zooka);
       if(zooka.userData.cartridge){

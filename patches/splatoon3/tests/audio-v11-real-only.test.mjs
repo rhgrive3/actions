@@ -152,6 +152,23 @@ test('missing Shooter MP3 blocks START visibly, then retry can load real file wi
  audio.disposeWeaponAudio();
 });
 
+test('an index that only timed out while the stage loaded is read once more before START is refused',async()=>{
+ const recorded=manifest([clip('shooter','fire','Wp_ShooterNormal_Shot_00.mp3')]);
+ for(const recovers of [true,false]){
+  const {ctx}=mkctx(),audio=new MixerStub(ctx);audio.weaponBank();
+  const loader=audio._realS3Loader;let attempts=0;
+  loader.fetcher=async()=>{
+   if(++attempts===1||!recovers)throw new Error('Recorded audio load timed out');
+   return {ok:true,json:async()=>recorded};
+  };
+  loader.bank.authorized.fetcher=async()=>res;
+  if(recovers)assert.equal((await audio.requireRecordedMainShot('shooter')).ready,true);
+  else await assert.rejects(audio.requireRecordedMainShot('shooter'),/音源の一覧を読み込めません/);
+  assert.equal(attempts,2,'one more read, never a loop');
+  audio.disposeWeaponAudio();
+ }
+});
+
 test('Shooter sample omitted from a corrupt/incomplete list never admits synthetic substitute',async()=>{
  const {ctx,sources}=mkctx(),audio=new MixerStub(ctx);
  audio.weaponBank();

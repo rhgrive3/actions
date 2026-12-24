@@ -94,7 +94,7 @@ function convertBrowserSource(id,signal,{constrained=false}={}){
    if(ended)return;
    if(data.error)finish(new Error(data.error));else if(data.result){
     if(!small&&key&&pendingInventory){verifiedInventories.delete(key);verifiedInventories.set(key,pendingInventory);while(verifiedInventories.size>24)verifiedInventories.delete(verifiedInventories.keys().next().value);}
-    owned?.reply(data,data._iwTransferBytes);
+    owned?.reply(data,data._iwTransferBytes??null);
     finish(null,data.result,data.cachePending===true);
    }
    else if(data.sourceInventory){

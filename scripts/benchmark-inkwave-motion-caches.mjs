@@ -31,6 +31,9 @@ const server=http.createServer((req,res)=>{try{
  if(name==='/'){res.writeHead(200,{'content-type':'text/html'});res.end(html);return;}
  const match=name.match(/^\/before\/src\/game\/motion\/(root-hair|source-bank)\.js$/);
  if(match){res.writeHead(200,{'content-type':'text/javascript'});res.end(fixtures[match[1]]);return;}
+ // The original module reads the original packs; the built site carries the compact ones.
+ const pack=name.match(/^\/before\/assets\/source-motion\/([A-Za-z0-9_.-]+)$/);
+ if(pack){res.writeHead(200,{'content-type':pack[1].endsWith('.json')?'application/json':'application/octet-stream'});res.end(fs.readFileSync(new URL('../inkwave-public/assets/source-motion/'+pack[1],import.meta.url)));return;}
  const rel=name.startsWith('/before/')?base.slice(1)+name.slice('/before/'.length):name.slice(1),file=path.resolve(site,rel);
  assert.ok(file.startsWith(site+'/')&&manifest.artifacts[rel],rel);const bytes=fs.readFileSync(file);assert.equal(hash(bytes),manifest.artifacts[rel]);receipts.add(rel);
  res.writeHead(200,{'content-type':/\.m?js$/.test(rel)?'text/javascript':/\.json$/.test(rel)?'application/json':'application/octet-stream'});res.end(bytes);
@@ -43,9 +46,10 @@ try{
   const THREE=await import('three'),modules=await Promise.all([import('/before/src/game/motion/source-bank.js'),import(base+'src/game/motion/source-bank.js')]),roots=await Promise.all([import('/before/src/game/motion/root-hair.js'),import(base+'src/game/motion/root-hair.js')]);
   const equal=(a,b,label)=>{if(a.length!==b.length)throw Error(label+' length');for(let i=0;i<a.length;i++)if(!Object.is(a[i],b[i]))throw Error(label+' '+i+': '+a[i]+' != '+b[i]);};
   const snap=p=>[...p.raw,...p.flags,...p.p.flatMap(v=>v.toArray()),...p.q.flatMap(q=>q.toArray()),...p.s.flatMap(v=>v.toArray()),...p.world.flatMap(m=>m.elements),...p.wp.flatMap(v=>v.toArray()),...p.wq.flatMap(q=>q.toArray())];
+  const loaders=[modules[0],await import(base+'patches/local-quality/source-motion-loader.mjs')];
   let poses=0,clips=0,cacheBytes=0;const banksByVariant={};
   for(const variant of ['Player00','Player01','Player_Squid']){
-   const banks=await Promise.all(modules.map(m=>m.loadSourceBank(variant)));banksByVariant[variant]=banks;
+   const banks=await Promise.all(loaders.map(m=>m.loadSourceBank(variant)));banksByVariant[variant]=banks;
    const outputs=banks.map((b,i)=>new modules[i].SourcePose(b));
    for(const clip of banks[0].meta.clips)for(const [frame,loop]of [[0,false],[clip.frames*.37,false],[-1,true]]){
     for(let k=0;k<2;k++){outputs[k].q[0].set(.3,.5,.7,.9);banks[k].sample(clip.name,frame,outputs[k],loop);}
