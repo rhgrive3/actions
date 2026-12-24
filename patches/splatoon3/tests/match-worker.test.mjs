@@ -6,6 +6,8 @@ import {
   proof,
   compareProof,
   replayPaint,
+  paintBorders,
+  missesChart,
   trackShots,
   capturePadMotion,
   signalInput,
@@ -248,6 +250,7 @@ function hostFixture(controller, options, turfTest) {
     capturePadMotion,
     signalInput,
     mirrorTargets,
+    paintBorders,
     forwardMap,
     sampleInput,
     cameraSample: () => ({}),
@@ -276,12 +279,12 @@ function hostFixture(controller, options, turfTest) {
       },
     },
   };
-  const G = { match, time: 0 };
+  const G = { match, time: 0, paint: { level: { faces: [] } } };
   if (turfTest) {
     match.opts = {};
     Object.assign(G, {
       level: { native: true, faces: [], data: {}, manifest: {} },
-      nav: {}, paint: { size: 2048, grid: new Uint8Array(4), turfTotal: 4 },
+      nav: {}, paint: { level: { faces: [] }, size: 2048, grid: new Uint8Array(4), turfTotal: 4 },
     });
   }
   const clock = new FixedClock();
@@ -1004,4 +1007,52 @@ test('専用描画の弾も応答の間を補間し、弾の実データは変�
     }
   }
   assert(drawn.some((f) => f[0] === null) && drawn.some((f) => f[0]));
+});
+
+test('送る前に省く塗りの描画は、画面側が捨てる描画とちょうど同じ', () => {
+  const source = readFileSync(new URL('../../../inkwave-public/src/world/paint.js', import.meta.url), 'utf8');
+  const body = source.match(/\n  _pushQuad\([^]*?\n  }\n/)[0];
+  const Paint = vm.runInThisContext('(MAX_QUADS => class {' + body + '})')(6000);
+  const paint = Object.assign(new Paint(), { quads: 0, size: 2048 });
+  for (const name of ['aPos', 'aLocal', 'aSplat', 'aStretch', 'aGrow']) paint[name] = new Float32Array(64);
+  let seed = 5;
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const faces = Array.from({ length: 200 }, (_, id) => ({
+    id, wall: id % 2 === 0, su: 0.02 + random() * 3, sv: 0.02 + random() * 3,
+    atlas: { x: 10, y: 10, pad: id % 3 ? 2 : 1, ppm: [2, 5.3, 18, 30][id % 4] },
+  }));
+  paint.level = { faces };
+  const borders = paintBorders(paint);
+  let dropped = 0;
+  for (let i = 0; i < 40000; i++) {
+    const face = faces[i % 200], b = borders[face.id], edge = i % 5 === 0;
+    const u0 = edge ? face.su + b : random() * 8 - 4, u1 = edge ? u0 + 1 : u0 + random() * 3;
+    const v0 = i % 7 === 0 ? -b - 1 : random() * 8 - 4, v1 = i % 7 === 0 ? -b : v0 + random() * 3;
+    paint.quads = 0;
+    paint._pushQuad(face, u0, u1, v0, v1, 0, 0, 0, 1, 0, 0.5, 3, 0, 0, 0, 1, 1, 0);
+    assert.equal(missesChart(face, b, u0, u1, v0, v1), paint.quads === 0);
+    dropped += paint.quads === 0;
+  }
+  assert.ok(dropped > 1000 && dropped < 39000);
+  // A chart without an atlas is never judged here.
+  assert.equal(missesChart(faces[0], paintBorders({ level: { faces: [{}] } })[0], 5, 6, 5, 6), false);
+});
+
+test('余白は最初の段と、塗りの配置が変わった後にだけ送る', async () => {
+  const h = hostFixture();
+  const at = ppm => ({ level: { faces: [{ atlas: { pad: 2, ppm } }] } });
+  h.G.paint = Object.assign(at(18), { _layoutVersion: 1 });
+  h.worker.receive({ type: 'ready' });
+  await h.ready;
+  const sent = () => h.worker.messages.at(-1).frames[0].borders;
+  h.step(1 / 60);
+  assert.deepEqual([...sent()], [1.5 / 18]);
+  h.worker.receive(reply(1, 1));
+  h.step(1 / 60);
+  assert.equal(sent(), undefined);
+  h.worker.receive(reply(2, 1));
+  h.G.paint = Object.assign(at(30), { _layoutVersion: 2 });
+  h.step(1 / 60);
+  assert.deepEqual([...sent()], [1.5 / 30]);
+  h.dispose();
 });
