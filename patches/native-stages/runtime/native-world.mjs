@@ -7,7 +7,7 @@ import { SwimWake } from '../../../src/fx/swimWake.js';
 import * as nativeLoad from './native-load.mjs';
 import * as nativeLevel from './native-level.mjs';
 import { NativePhysics } from './native-physics.mjs';
-import { nativeDisplay,nativeInkGeometry,nativeInkMaterial } from './native-render.mjs';
+import * as nativeRender from './native-render.mjs';
 import { collectEeltailOccluderTriangles,installEeltailEnvCull,clearEeltailEnvCull } from './native-env-cull.mjs';
 import { NativeInkMesh } from './native-ink-chunks.mjs';
 import { nativeStageTextureCaps } from './native-texture-budget.mjs';
@@ -18,6 +18,8 @@ import {sourceLoadingStatus,showNativeWorldRecovery} from './source-menu.mjs';
 
 // Candidate static backdrop exclusion lists. Keep their visibility changes out
 // of the default build until all gameplay and cinematic viewpoints are verified.
+const { nativeDisplay,nativeInkGeometry,nativeInkMaterial }=nativeRender;
+
 // Explicit A/B: ?nativePerfExperiment=env-profile (no-env-profile wins).
 export const NATIVE_STAGE_ENV_PROFILE = Object.freeze({
  umami: Object.freeze([
@@ -299,8 +301,9 @@ export function buildNativeWorld(game,map,current){
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   let shaderWarmMilliseconds=performance.now()-warmStart;
   level.nativePaint=paint;
+  const logicalLift=!!display.inkTopology&&nativeRender.bindNativeInkTopology(level,display.inkTopology);
   const inkGeometryOptions={signal,current,inkDisplayPositions:display.takeInkDisplayPositions?.(),retainInkRasterPositions:true};
-  inkGeometry=nativeInkGeometry.create?await nativeInkGeometry.create(level,paint,inkGeometryOptions):nativeInkGeometry(level,paint,inkGeometryOptions);inkMat=nativeInkMaterial(paint,null,game.texlib);
+  inkGeometry=nativeInkGeometry.create?await nativeInkGeometry.create(level,paint,inkGeometryOptions):nativeInkGeometry(level,paint,inkGeometryOptions);inkMat=nativeInkMaterial(paint,null,game.texlib,{logicalLift});
   inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,16,{willBindPaint:true},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,16,{willBindPaint:true});
   inkMesh.bindPaint(paint,{knownEmpty:true});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
@@ -312,6 +315,20 @@ export function buildNativeWorld(game,map,current){
   finally { r.setRenderTarget(previousTarget); }
   await stageWarmed;
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
+  if(logicalLift){
+   // Three's compileAsync checks the current program of each material.
+   // Finish HDR first, then switch keys and warm the default framebuffer.
+   // Never keep a nondefault target selected across an await.
+   try { r.setRenderTarget(null);stageWarmed=r.compileAsync(inkMesh,G.camera,G.scene); }
+   finally { r.setRenderTarget(previousTarget); }
+   await stageWarmed;
+   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
+   for(const material of [inkMesh.material,inkMesh._stencilMask?.material]){
+    if(!material)continue;
+    const variants=r.properties?.get(material)?.programs;
+    if(variants instanceof Map)for(const program of new Set(variants.values()))program.getUniforms?.();
+   }
+  }
   prewarmShadowDepth(r,G.env,G.camera);
   const stageShaderWarmMilliseconds=performance.now()-stageWarmStart;
   status.update('navigation');await yieldNativeWorld(signal);
@@ -337,7 +354,9 @@ export function buildNativeWorld(game,map,current){
     const fresh=await nativeLoad.loadNativeData(map.id,work.signal,{constrained:!!game.mobile?.touch,displayOnly:true});
     if(work.signal.aborted||!work.current())throw new DOMException('Aborted','AbortError');
     const a=data.manifest,b=fresh.manifest;
-    if(a.id!==b.id||a.sourceSha256!==b.sourceSha256||a.geometry.vertices!==b.geometry.vertices||a.geometry.triangles!==b.geometry.triangles||
+    if(a.id!==b.id||a.sourceSha256!==b.sourceSha256||(logicalLift&&(fresh.sourceMetrics?.stageSha256!==data.sourceMetrics?.stageSha256||
+       fresh.sourceMetrics?.sourceStageSha256!==data.sourceMetrics?.sourceStageSha256))||
+       a.geometry.vertices!==b.geometry.vertices||a.geometry.triangles!==b.geometry.triangles||
        a.objects.length!==b.objects.length||!a.objects.every((o,i)=>['name','material','vo','vc','io','ic','active'].every(k=>Object.is(o[k],b.objects[i][k]))))
       throw Error('Native display source identity changed during quality update');
     // The live manifest owns the classified underlays and inferred channels.

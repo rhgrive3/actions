@@ -312,6 +312,9 @@ export class NativeInkMesh extends THREE.Mesh {
     if(detail){
       Object.assign(uniforms,detail.uniforms);
       material.vertexShader='attribute vec2 paintUv; attribute float nativeDetailPlane; varying vec2 vPaintUv; varying float vNativeDetailPlane; varying vec3 vWPos; varying vec3 vWNorm; void main(){vPaintUv=paintUv;vNativeDetailPlane=nativeDetailPlane;vWPos=(modelMatrix*vec4(position,1.0)).xyz;vWNorm=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}';
+      if(this.material.userData.nativeInkLogicalLift)material.vertexShader='attribute float nativeInkLift; '+material.vertexShader
+        .replace('vWPos=(modelMatrix*vec4(position,1.0)).xyz;',
+          'vWPos=(modelMatrix*vec4(position-vec3(0.0,nativeInkLift,0.0),1.0)).xyz;');
       material.vertexShader=detail.decoratePageMaskVertex?.(material.vertexShader,true)||material.vertexShader;
       material.fragmentShader=detail.decorate('uniform sampler2D uPaint; varying vec2 vPaintUv; varying vec3 vWPos; varying vec3 vWNorm; ',true);
     }
@@ -471,11 +474,12 @@ export class NativeInkMesh extends THREE.Mesh {
     this._faceIndex = this._faceStart = this._facePainted = this._paintedFaceWords = this._faceSingleTile = this._faceBoundChunk = this._faceBoundSnap = null;
     this._faceDirty = true;
     const triangles = this._triangleTile.length, index = new Map(), starts = [0];
+    const spans = this.geometry.userData.nativeInkTopologySpans;
     for (const f of paint.paintFaces || []) {
       if (!f?.atlas || !f.triangles) continue;
       if (index.has(f)) return;
       index.set(f, starts.length - 1);
-      starts.push(starts[starts.length - 1] + f.triangles.length);
+      starts.push(starts[starts.length - 1] + (spans?.get(f.id) ?? f.triangles.length));
     }
     if (starts[starts.length - 1] !== triangles) return;
     this._faceIndex = index;

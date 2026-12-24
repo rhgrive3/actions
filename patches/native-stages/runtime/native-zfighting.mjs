@@ -1,4 +1,5 @@
 import { getNativeZFightingProfile } from './native-zfighting-profiles.mjs';
+export { NATIVE_INK_TOPOLOGY_PROFILES } from './native-zfighting-profiles.mjs';
 
 const NORMAL_DOT_MIN = 0.998;
 const DEDUP_PLANE_GAP = 0.015;

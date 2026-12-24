@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { prepareNativeZFightingPlanSteps } from './native-zfighting.mjs';
+import { prepareNativeZFightingPlanSteps, NATIVE_INK_TOPOLOGY_PROFILES } from './native-zfighting.mjs';
 import {consumeNativeWork,consumeNativeWorkAsync} from './native-work.mjs';
 import { createLevelMaterial } from '../../../src/world/levelMaterial.js';
 import { enableNativePaintDetail } from './native-paint-detail.mjs';
@@ -445,7 +445,7 @@ export function nativeReuseInkLighting(fragment){
  return out===fragment?fragment:out.replace(main,declarations+'\n'+main);
 }
 
-export function nativeInkMaterial(paint, murals, texlib){
+export function nativeInkMaterial(paint, murals, texlib, {logicalLift=false}={}){
  const detail=enableNativePaintDetail(paint);
  const reuseLighting=!nativePerfDisabled('lighting');
  const mat=createLevelMaterial(paint.texture,paint.size,murals,{paint,texlib,nativeInkOverlay:true});
@@ -483,10 +483,15 @@ export function nativeInkMaterial(paint, murals, texlib){
     .replace('#include <project_vertex>','#include <project_vertex>\nvNativeDetailPlane = nativeDetailPlane;');
    shader.vertexShader=detail.decoratePageMaskVertex?.(shader.vertexShader)||shader.vertexShader;
   }
+  if(logicalLift)shader.vertexShader=shader.vertexShader
+    .replace('#include <common>','#include <common>\nattribute float nativeInkLift;')
+    .replace('vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+      'vWPos = (modelMatrix * vec4(transformed - vec3(0.0, nativeInkLift, 0.0), 1.0)).xyz;');
  };
  mat.defaultAttributeValues={...mat.defaultAttributeValues,color:[1,1,1],lightUv:[-1,-1]};
+ mat.userData.nativeInkLogicalLift=logicalLift;
  mat.userData.nativeLightingReuse=reuseLighting;
- mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(detail?'-detail':'')+(reuseLighting?'-reuse-lighting':'')+(detail?.vertexPageMask?'-page-mask':'')+(mat.userData?.iwInkShadingLiteKey?.()||'');return mat;
+ mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(logicalLift?'-logical-lift':'')+(detail?'-detail':'')+(reuseLighting?'-reuse-lighting':'')+(detail?.vertexPageMask?'-page-mask':'')+(mat.userData?.iwInkShadingLiteKey?.()||'');return mat;
 }
 
 // A render-bias patch can move an opaque terrain triangle off its collision
@@ -494,6 +499,48 @@ export function nativeInkMaterial(paint, murals, texlib){
 // triangle and source object; leave unrelated covers and ambiguous duplicates
 // alone. These transient lookups are used only while constructing ink geometry.
 const inkTriangleKey=(v,a,b,c)=>[v[a],v[a+1],v[a+2],v[b],v[b+1],v[b+2],v[c],v[c+1],v[c+2]].join(',');
+
+// Baked correspondence is deliberately sparse and double-admitted: the
+// authenticated stage hash and visible same-owner triangles must agree before
+// any chart is used. No searching the stage at runtime or guessed stage lift.
+const inkTopologies=new WeakMap();
+function nativeInkTopologyForDisplay(data,zfPlan,ghostObjects){
+ const {manifest:m,vertices,indices}=data;
+ const p=Object.hasOwn(NATIVE_INK_TOPOLOGY_PROFILES,m.id)?NATIVE_INK_TOPOLOGY_PROFILES[m.id]:null;
+ if(!p||data.sourceMetrics?.sourceStageSha256!==p.stageSha)return null;
+ for(const {owner,name,display} of p.owners){
+  const o=m.objects[owner],src=m.materials[o?.material];
+  if(!o?.active||!o.collidable||!o.paintable||!src||o.grate||o.glass||o.background||
+     o.dynamic||o.movable||o.animated||o.inkUnderlayMask||src.hasAlpha||src.maps?.opacity||
+     zfPlan.hiddenObjects.has(name)||zfPlan.overrideByObject.has(name)||zfPlan.biasByObject.has(name)||
+     ghostObjects.has(name)||o.name!==name)return null;
+  for(const [t,expected] of display){
+   if(t*3+3>o.ic)return null;
+   for(let k=0;k<3;k++){
+    const i=(o.vo+indices[o.io+t*3+k])*8;
+    for(let j=0;j<3;j++)if(vertices[i+j]!==expected[k*3+j])return null;
+   }
+  }
+ }
+ return p;
+}
+
+export function bindNativeInkTopology(level,profile){
+ inkTopologies.delete(level);
+ const d=level.data;
+ if(!profile||!Object.hasOwn(NATIVE_INK_TOPOLOGY_PROFILES,d.manifest.id)||
+    NATIVE_INK_TOPOLOGY_PROFILES[d.manifest.id]!==profile||d.sourceMetrics?.sourceStageSha256!==profile.stageSha)return false;
+ const byFace=new Map();
+ for(const {owner,rows} of profile.owners)for(const [t,id,source,parts] of rows){
+   const f=level.faces[id];
+   if(!f?.turf||!f.paintable||!f.triangles.includes(t)||d.objectIds[t]!==owner||
+      !source.every((v,j)=>v===d.triangles[t*9+j]))return false;
+   let row=byFace.get(id);if(!row)byFace.set(id,row=new Map());
+   row.set(t,parts);
+ }
+ inkTopologies.set(level,byFace);
+ return true;
+}
 function* nativeInkDisplayPositionsSteps(data,plan){
  const {manifest:m,vertices,indices}=data;
  if(!plan.biasByObject.size)return null;
@@ -527,17 +574,28 @@ function* nativeInkDisplayPositionsSteps(data,plan){
 export function nativeInkGeometry(level,paint,options){return consumeNativeWork(nativeInkGeometrySteps(level,paint,options));}
 nativeInkGeometry.create=(level,paint,options)=>consumeNativeWorkAsync(nativeInkGeometrySteps(level,paint,options),options);
 function* nativeInkGeometrySteps(level,paint,{inkDisplayPositions=null,inkRasterPositions=null,retainInkRasterPositions=false}={}){
-  // Initial owner retains only resolved raster XYZ by collision triangle. The
-  // display's string keys and source buffers are not needed for atlas repacks.
+  // Repacking keeps only the resolved single-triangle poses from pure display
+  // bias; independent topology mappings use an authenticated level WeakMap.
   const poses=inkRasterPositions??(retainInkRasterPositions&&inkDisplayPositions?new Map():null);
   // The source triangle/paint order is fixed. Allocate final GPU attributes once:
   // temporary JS number arrays used to double peak memory on large OBJ stages.
   const specs=[['position',3],['normal',3],['paintUv',2],['faceUv',2],
     ['nativeFaceSize',2],['nativeWall',1],['faceTan',3]];
+  const correspondence=inkTopologies.get(level);
+  const spans=correspondence?new Map():null;
   let count=0;
-  for(const f of paint.paintFaces)if(f.atlas&&f.triangles)count+=f.triangles.length*3;
+  for(const f of paint.paintFaces)if(f.atlas&&f.triangles){
+    let length=f.triangles.length;
+    const mapped=correspondence?.get(f.id);
+    if(mapped){
+      for(const parts of mapped.values())length+=parts.length-1;
+      spans.set(f.id,length);
+    }
+    count+=length*3;
+  }
+  if(correspondence)specs.push(['nativeInkLift',1]);
   const arrays=Object.fromEntries(specs.map(([name,size])=>[name,name==='nativeWall'?new Uint8Array(count*size):new Float32Array(count*size)]));
-  const {position,normal,paintUv,faceUv,nativeFaceSize,nativeWall,faceTan}=arrays;
+  const {position,normal,paintUv,faceUv,nativeFaceSize,nativeWall,faceTan,nativeInkLift}=arrays;
   // Static detail-page plane group per vertex (0 = coarse atlas only).
   // Read through the detail owner so module stand-ins without detail keep zeros.
   const planes=enableNativePaintDetail.planes?.(level)||null;let maxPlane=0;
@@ -548,31 +606,37 @@ function* nativeInkGeometrySteps(level,paint,{inkDisplayPositions=null,inkRaster
   let vertex=0;
   for(const f of paint.paintFaces){
     const a=f.atlas;if(!a||!f.triangles)continue;
-    const planeId=planes?.get(f)?.id||0;
+    const planeId=planes?.get(f)?.id||0,mapped=correspondence?.get(f.id);
     for(const id of f.triangles){
-      const at0=id*9, raster=f.turf?poses:null, saved=raster?.get(id);
-      const byTriangle=!saved&&inkDisplayPositions&&f.turf?inkDisplayPositions.get(level.data.objectIds?.[id]):null;
+      const at0=id*9, parts=mapped?.get(id);
+      const raster=!parts&&f.turf?poses:null,saved=raster?.get(id);
+      const byTriangle=!parts&&!saved&&inkDisplayPositions&&f.turf?inkDisplayPositions.get(level.data.objectIds?.[id]):null;
       const posed=saved??byTriangle?.get(inkTriangleKey(triangles,at0,at0+3,at0+6));
       if(posed&&!saved)raster?.set(id,posed);
-      for(let k=0;k<3;k++){
-      const at=at0+k*3,x=triangles[at],y=triangles[at+1],z=triangles[at+2],rx=x-f.origin.x,ry=y-f.origin.y,rz=z-f.origin.z;
-      const u=rx*f.u.x+ry*f.u.y+rz*f.u.z,v=rx*f.v.x+ry*f.v.y+rz*f.v.z,i2=vertex*2,i3=vertex*3;
-      // Atlas and ownership retain the original collision-space sample.
-      position[i3]=posed?posed[k*3]:x;position[i3+1]=posed?posed[k*3+1]:y;position[i3+2]=posed?posed[k*3+2]:z;
-      normal[i3]=f.n.x;normal[i3+1]=f.n.y;normal[i3+2]=f.n.z;
-      paintUv[i2]=(a.x+a.pad+u*a.ppm)/paint.size;
-      paintUv[i2+1]=(a.y+a.pad+v*a.ppm)/paint.size;
-      faceUv[i2]=u;faceUv[i2+1]=v;
-      nativeFaceSize[i2]=f.su;nativeFaceSize[i2+1]=f.sv;
-      nativeWall[vertex]=f.wall?1:0;
-      faceTan[i3]=f.u.x;faceTan[i3+1]=f.u.y;faceTan[i3+2]=f.u.z;
-      detailPlane[vertex]=planeId;
-      vertex++;
-      if(vertex%768===0)yield;
+      for(let i=0,n=parts?.length||1;i<n;i++)for(let k=0;k<3;k++){
+        const part=parts?.[i],at=part?k*4:at0+k*3,source=part||triangles;
+        const x=source[at],y=source[at+1],z=source[at+2],rx=x-f.origin.x,ry=y-f.origin.y,rz=z-f.origin.z;
+        const u=rx*f.u.x+ry*f.u.y+rz*f.u.z,v=rx*f.v.x+ry*f.v.y+rz*f.v.z,i2=vertex*2,i3=vertex*3;
+        // Raster depth follows the visible surface. Coarse chart UV and the
+        // detail/stencil logical sample retain the old collision-space point.
+        const rasterY=part?part[at+3]:posed?posed[k*3+1]:y;
+        position[i3]=posed?posed[k*3]:x;position[i3+1]=rasterY;position[i3+2]=posed?posed[k*3+2]:z;
+        if(part)nativeInkLift[vertex]=position[i3+1]-Math.fround(y);
+        normal[i3]=f.n.x;normal[i3+1]=f.n.y;normal[i3+2]=f.n.z;
+        paintUv[i2]=(a.x+a.pad+u*a.ppm)/paint.size;
+        paintUv[i2+1]=(a.y+a.pad+v*a.ppm)/paint.size;
+        faceUv[i2]=u;faceUv[i2+1]=v;
+        nativeFaceSize[i2]=f.su;nativeFaceSize[i2+1]=f.sv;
+        nativeWall[vertex]=f.wall?1:0;
+        faceTan[i3]=f.u.x;faceTan[i3+1]=f.u.y;faceTan[i3+2]=f.u.z;
+        detailPlane[vertex]=planeId;
+        vertex++;
+        if(vertex%768===0)yield;
       }
     }
   }
   const g=new THREE.BufferGeometry();
+  if(spans)g.userData.nativeInkTopologySpans=spans;
   // BufferAttribute accepts Float32Array without making the second copy that
   // Float32BufferAttribute's constructor would allocate.
   for(const [name,size] of specs)g.setAttribute(name,new THREE.BufferAttribute(arrays[name],size));
@@ -1143,6 +1207,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  const zfPlan=nativePerfDisabled('native-zfighting')?{active:false,hiddenObjects:new Set(),biasByObject:new Map(),overrideByObject:new Map(),stats:{hiddenObjects:0,dedupPairsChecked:0,dedupTrianglesRemoved:0,backToBackTrianglesSeparated:0,biasedObjects:0}}:yield* prepareNativeZFightingPlanSteps(m,vertices,indices,null,{skipBackToBack:ghostObjects,skipOccluders:ghostObjects});
  group.userData.nativeZFightingMetrics=zfPlan.stats;
  let inkDisplayPositions=captureInkDisplayPositions?yield* nativeInkDisplayPositionsSteps(data,zfPlan):null;
+ const inkTopology=captureInkDisplayPositions?nativeInkTopologyForDisplay(data,zfPlan,ghostObjects):null;
  const optimizeIndex=function*(g,allowed){
   if(!cacheOrder||!allowed)return;
   metrics.cacheExaminedMeshes=(metrics.cacheExaminedMeshes||0)+1;
@@ -1415,7 +1480,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  }
  if(occlusion)yield* installNativeOcclusion(group,metrics);
  completed=true;
- return {group,takeInkDisplayPositions(){const positions=inkDisplayPositions;inkDisplayPositions=null;return positions;},optimizationMetrics:optimization?optimizationMetrics:null,currentTextures(){return liveTextures;},updateTextures(next,quality){
+ return {group,inkTopology,takeInkDisplayPositions(){const positions=inkDisplayPositions;inkDisplayPositions=null;return positions;},optimizationMetrics:optimization?optimizationMetrics:null,currentTextures(){return liveTextures;},updateTextures(next,quality){
   const bgReceive=quality!=='low';
   for(const mesh of bgShadowMeshes)mesh.receiveShadow=bgReceive;
   for(const [name,{mat,channels,syncChannelProgram,setLowMode,source}] of cache){const src=m.materials[source??name]||{},map=next.get(src.albedo)||null,alpha=next.get(src.maps?.opacity)||null,
