@@ -9,15 +9,15 @@ const sha256 = async bytes => globalThis.crypto?.subtle
   ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('') : null;
 async function inflateParts({ parts, gzipSha256, compressedBytes }) {
   if (!Array.isArray(parts) || !parts.length || parts.some(name => !/^[A-Za-z0-9_.-]+$/.test(name))) throw new Error('Malformed motion pack part manifest');
-  const abort = new AbortController(), chunks = [];
+  const abort = typeof AbortController === 'function' ? new AbortController() : null, chunks = [];
   const get = async name => {
-    const response = await fetch(new URL(name, ASSETS()), { signal: abort.signal });
+    const response = await fetch(new URL(name, ASSETS()), { signal: abort?.signal });
     if (!response.ok) throw new Error(`Motion asset ${name}: HTTP ${response.status}`);
     return new Uint8Array(await response.arrayBuffer());
   };
   // Two ordered parts at a time, as before, so the menu keeps its bandwidth.
   try { for (let at = 0; at < parts.length; at += 2) chunks.push(...await Promise.all(parts.slice(at, at + 2).map(get))); }
-  catch (error) { abort.abort(); throw error; }
+  catch (error) { abort?.abort(); throw error; }
   const length = chunks.reduce((n, chunk) => n + chunk.length, 0);
   if (compressedBytes !== undefined && length !== compressedBytes) throw new Error('Compressed motion asset length mismatch');
   const merged = new Uint8Array(length); let offset = 0;
