@@ -471,8 +471,24 @@ export function missesChart(face, border, u0, u1, v0, v1) {
   );
 }
 
-// The wire order is the existing 17 double-precision _pushQuad arguments.
+// One packet can hold several fixed ticks. Each _drawQuads binds the atlas and
+// restores the caller's target; on a tile GPU every bind loads and stores the
+// whole atlas. Holding the atlas bound keeps the same draws in one pass.
 export function replayPaint(paint, q) {
+  const r = paint.renderer;
+  if (!q.length || !paint.rt || typeof r?.setRenderTarget !== 'function' || globalThis.document?.hidden)
+    return replayRecords(paint, q);
+  const target = r.getRenderTarget(), face = r.getActiveCubeFace(), mip = r.getActiveMipmapLevel();
+  r.setRenderTarget(paint.rt);
+  try {
+    replayRecords(paint, q);
+  } finally {
+    r.setRenderTarget(target, face, mip);
+  }
+}
+
+// The wire order is the existing 17 double-precision _pushQuad arguments.
+function replayRecords(paint, q) {
   for (let i = 0; i < q.length;) {
     const id = q[i++];
     if (id === -1) {

@@ -374,6 +374,9 @@ function heldGeometries(THREE) {
   return heldShared;
 }
 
+/** Both shape sets, thrown and held, are built together at their first use. */
+export function prepareBombModel(THREE, id) { if (BOMB_MODEL_IDS.includes(id)) heldGeometries(THREE); }
+
 export function heldBombModelId(character) {
   const sub = character?._owner?.()?.weapon?.sub;
   return sub === 'suction' || sub === 'curling' || SUB_MODEL_IDS.includes(sub) ? sub : 'bomb';

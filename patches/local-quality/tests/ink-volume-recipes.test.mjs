@@ -134,16 +134,16 @@ test('Bucket, Tri-Slosher, Dread Wringer and their alternate kits share the Buck
 
 
 test('Hissen canonical fallback retains frame envelopes and stays inside the volume budget',async()=>{
-  const fs=await import('node:fs'),path=await import('node:path'),zlib=await import('node:zlib');
-  const {fileURLToPath}=await import('node:url'),{unpackVolumes}=await import('../ink-volume/pack.mjs');
+  const fs=await import('node:fs'),path=await import('node:path');
+  const {fileURLToPath}=await import('node:url'),{unpackVolumes,decodeVolumeBinary}=await import('../ink-volume/pack.mjs');
   const root=process.env.INKWAVE_BUILT_SITE||fileURLToPath(new URL('../../../',import.meta.url));
   const f=await api();let draws=0,rngState=0x51e39a17;f.setRandom(()=>{draws++;rngState=(Math.imul(rngState,1664525)+1013904223)>>>0;return rngState/4294967296;});
-  const load=slot=>{
-    const dir=path.join(root,'patches/local-quality/ink-volume/assets',slot),m=JSON.parse(fs.readFileSync(path.join(dir,'manifest.json'))),bytes=zlib.gunzipSync(fs.readFileSync(path.join(dir,m.binary))),p=unpackVolumes(m,bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
+  const load=async slot=>{
+    const dir=path.join(root,'patches/local-quality/ink-volume/assets',slot),m=JSON.parse(fs.readFileSync(path.join(dir,'manifest.json'))),p=unpackVolumes(m,await decodeVolumeBinary(m,fs.readFileSync(path.join(dir,m.binary))));
     for(const pattern of p.patterns)for(const frame of pattern.frames){frame.rgba=new f.buffers.Uint8Array(frame.rgba);for(const l of frame.levels)for(const key of ['positions','normals','uvs','indices','opaqueIndices','fringeIndices'])if(l[key])l[key]=new f.buffers[l[key].constructor.name](l[key]);}
     return {manifest:m,pack:p};
   };
-  const full=load('roller'),small=load('hissen-fallback');assert(small.manifest.geometryOnly);assert(small.manifest.maxTriangles<=10000);assert(small.manifest.byteLength<4*1024*1024);
+  const full=await load('roller'),small=await load('hissen-fallback');assert(small.manifest.geometryOnly);assert(small.manifest.maxTriangles<=10000);assert(small.manifest.byteLength<4*1024*1024);
   const bounds=l=>{const a=[Infinity,Infinity,Infinity],b=[-Infinity,-Infinity,-Infinity];for(const indices of [l.opaqueIndices||l.indices,l.fringeIndices||l.indices])for(const index of indices)for(let k=0;k<3;k++){const v=l.positions[index*3+k];a[k]=Math.min(a[k],v);b[k]=Math.max(b[k],v);}return [...a,...b];};
   for(let i=0;i<2;i++)for(let j=0;j<16;j++){
     const p=small.pack.patterns[i],frame=p.frames[j];assert.equal(p.fps,full.pack.patterns[i].fps);assert.deepEqual(Array.from(frame.rgba),[255,255,255,255],'no source RGB media in geometry-only LOD');
@@ -173,8 +173,8 @@ test('Hissen canonical fallback retains frame envelopes and stays inside the vol
 
 
 async function reviewPack(f,slot){
- const fs=await import('node:fs'),path=await import('node:path'),zlib=await import('node:zlib'),{fileURLToPath}=await import('node:url'),{unpackVolumes}=await import('../ink-volume/pack.mjs');
- const root=process.env.INKWAVE_BUILT_SITE||fileURLToPath(new URL('../../../',import.meta.url)),dir=path.join(root,'patches/local-quality/ink-volume/assets',slot),m=JSON.parse(fs.readFileSync(path.join(dir,'manifest.json'))),raw=zlib.gunzipSync(fs.readFileSync(path.join(dir,m.binary))),pack=unpackVolumes(m,raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.byteLength));
+ const fs=await import('node:fs'),path=await import('node:path'),{fileURLToPath}=await import('node:url'),{unpackVolumes,decodeVolumeBinary}=await import('../ink-volume/pack.mjs');
+ const root=process.env.INKWAVE_BUILT_SITE||fileURLToPath(new URL('../../../',import.meta.url)),dir=path.join(root,'patches/local-quality/ink-volume/assets',slot),m=JSON.parse(fs.readFileSync(path.join(dir,'manifest.json'))),pack=unpackVolumes(m,await decodeVolumeBinary(m,fs.readFileSync(path.join(dir,m.binary))));
  for(const p of pack.patterns)for(const frame of p.frames){frame.rgba=new f.buffers.Uint8Array(frame.rgba);for(const l of frame.levels)for(const k of ['positions','normals','uvs','indices','opaqueIndices','fringeIndices'])if(l[k])l[k]=new f.buffers[l[k].constructor.name](l[k]);}return pack;
 }
 

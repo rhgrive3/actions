@@ -271,6 +271,8 @@ function ensureKidShells(ch, r, THREE, tier) {
       const view = geometryView(geoSource, THREE, 0.65); r.ownedGeometries.push(view);
       const shell = gate(new THREE.SkinnedMesh(view, r.shellMaterials.get(kind)));
       shell.name = 's3-flow-edge:' + mesh.name; shell.bind(mesh.skeleton, mesh.bindMatrix);
+      // Same culling volume as its source mesh, not one derived from the vertices of the first pose.
+      if (mesh.boundingSphere) shell.boundingSphere = mesh.boundingSphere;
       shell.frustumCulled = true; shell.renderOrder = 4; shell.matrixAutoUpdate = false; shell.visible = false;
       mesh.parent.add(shell); shells.push({ source: mesh, shell });
     }
