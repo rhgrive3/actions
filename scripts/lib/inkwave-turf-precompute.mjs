@@ -18,7 +18,7 @@ export const contentSha = b => createHash('sha256').update(b).digest('hex');
 export function turfRulesSha(source = path.join(ROOT, 'inkwave-public')) {
   const parts = {};
   for (const file of [
-    'native-level.mjs', 'native-solid-plates.mjs', 'native-decor.mjs', 'native-paint-detail.mjs',
+    'native-level.mjs', 'native-solid-plates.mjs', 'native-surface-policy.mjs', 'native-decor.mjs', 'native-paint-detail.mjs',
     'triangle-world.mjs', 'source-convert.mjs', 'source-terrain-contract.mjs',
     'prebuilt-format.mjs', 'turf-precompute.mjs',
   ]) parts[file] = contentSha(fs.readFileSync(path.join(PATCH, file)));

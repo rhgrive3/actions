@@ -4,6 +4,7 @@ import { nativeInkGeometry, isNativeGhostVisual } from './native-render.mjs';
 import { TriangleWorld } from './triangle-world.mjs';
 import { assertSourceTerrainObjects } from './source-terrain-contract.mjs';
 import { classifyNativeDecorPolicy } from './native-decor.mjs';
+import {applyNativeSurfacePolicy} from './native-surface-policy.mjs';
 import { restoreSolidPlates } from './native-solid-plates.mjs';
 import { THIN_TRIM_PAINT_DEPTH } from './native-physics.mjs';
 import { nativeDetailPlanes, restoreNativeDetailPlanes } from './native-paint-detail.mjs';
@@ -254,6 +255,8 @@ export class NativeLevel extends Level {
  }
  *_initialize(data) {
   restoreSolidPlates(data);
+  const surfacePolicy=applyNativeSurfacePolicy(data);
+  this._nativeDryTriangles=surfacePolicy?.blocks;
   const m=data.manifest;
   this.native=true;this.manifest=m;this.data=data;this.layout.nativeSource=true;
   // Actor death checks also require missing support. Dry tiles on Barnacle
@@ -300,9 +303,10 @@ export class NativeLevel extends Level {
    const fMask=faceDecorMask?faceDecorMask[id]:0;
    const exclusiveDecor=fMask===1;
    const mixedDecor=fMask===3;
-   const face={...s,id,block:id,
+   const dry=surfacePolicy?.faces.has(id)===true;
+   const face={...s,id,block:id,...(dry?{nativeDrySurface:true}:null),
     n:new THREE.Vector3(...s.n),u:new THREE.Vector3(...s.u),v:new THREE.Vector3(...s.v),origin:new THREE.Vector3(...s.origin),
-    wall:Math.abs(s.n[1])<.3,turf:!exclusiveDecor&&s.n[1]>.7,ceiling:s.n[1]<-.5,paintable:!exclusiveDecor,
+    wall:Math.abs(s.n[1])<.3,turf:!exclusiveDecor&&!dry&&s.n[1]>.7,ceiling:s.n[1]<-.5,paintable:!exclusiveDecor&&!dry,
     color:SOURCE_NEUTRAL_COLOR,pattern:0,groundedBottom:false,mural:-1,atlas:null,
    };
    if(mixedDecor&&s.triangles?.length&&data.objectIds){
@@ -315,14 +319,14 @@ export class NativeLevel extends Level {
   }
   this.blocks=[];
   for(const f of this.faces){
-   const excluded=!f.paintable;
+   const excluded=!f.paintable&&!f.nativeDrySurface;
    this.blocks.push({
     id:f.id,nativeFace:f.id,...(excluded?{nativeDecorExcluded:true}:null),
     center:f.origin.clone().addScaledVector(f.u,f.su*.5).addScaledVector(f.v,f.sv*.5),
     half:new THREE.Vector3(f.su*.5,0,f.sv*.5),axes:[f.u,f.n,f.v],
     aabbMin:new THREE.Vector3(...f.bounds[0]),aabbMax:new THREE.Vector3(...f.bounds[1]),
-    solid:!excluded,paint:!excluded,grate:false,roof:false,rail:false,perch:false,noNav:excluded,hidden:excluded,aligned:false,
-    color:f.color,faces:excluded?[-1,-1,-1,-1,-1,-1]:[f.id,-1,-1,-1,-1,-1],
+    solid:!excluded,paint:f.paintable,grate:false,roof:false,rail:false,perch:false,noNav:excluded,hidden:excluded,aligned:false,
+    color:f.color,faces:!f.paintable?[-1,-1,-1,-1,-1,-1]:[f.id,-1,-1,-1,-1,-1],
    });if((f.id&127)===127)yield; }
   this.objectBlock=new Int32Array(m.objects.length).fill(-1);
   for(let i=0;i<m.objects.length;i++){
@@ -622,7 +626,12 @@ export class NativeLevel extends Level {
   this._nativeInkRasterPositions=null;
   this._nativeInkLogicalPose?.texture?.dispose();this._nativeInkLogicalPose=null;
  }
- blockForTriangle(id){const f=this.data.triangleFace[id];return f>=0?f:this.objectBlock[this.triangleWorld.objectIds[id]];}
+ blockForTriangle(id){
+  const f=this.data.triangleFace[id];if(f>=0)return f;
+  // Paint chart -1 means this source contact stays dry. Preserve the original
+  // precise structural block for minimap/cover/navigation/ground consumers.
+  return this._nativeDryTriangles?.get(id)??this.objectBlock[this.triangleWorld.objectIds[id]];
+ }
 }
 
 // Preserve fallback for later instance, subclass or prototype ground overrides.
