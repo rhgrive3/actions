@@ -179,12 +179,13 @@ export class PitchPreservingChargeCache {
       this.pending.get(spec.key)?.cancelDeadline?.();
       this.pending.set(spec.key, job);
       const worker = this.worker;
-      worker.postMessage({ serial: job.serial, key: job.key,
-        sampleRate: source.sampleRate, ratio: spec.ratio, samples },
-        samples.map(channel => channel.buffer));
+      const request={serial:job.serial,key:job.key,sampleRate:source.sampleRate,ratio:spec.ratio,samples};
+      const trace=globalThis.__inkwaveDebugTimeline?.ownedWorker?.('audio-charge');
+      if(trace){job.trace=trace;trace.sent(request,samples.reduce((n,ch)=>n+ch.byteLength,0));}
+      worker.postMessage(request,samples.map(channel=>channel.buffer));
       if (this.worker === worker && this.pending.get(spec.key) === job) {
         job.cancelDeadline = audioWorkerDeadline(() => !this.disposed && this.worker === worker && this.pending.get(spec.key) === job, () => {
-          this.workerTimeouts++;
+          this.workerTimeouts++;job.trace?.finish('timeout');
           this._clearPending(); this._releaseWorker(worker);
           // Retry only on a later explicit prepare; do not resurrect jobs or
           // run WSOLA on the frame thread. Ready buffers remain usable.
@@ -193,7 +194,7 @@ export class PitchPreservingChargeCache {
       }
       return true;
     } catch {
-      this.pending.get(spec.key)?.cancelDeadline?.();
+      const failed=this.pending.get(spec.key);failed?.trace?.finish('send-failed');failed?.cancelDeadline?.();
       this.pending.delete(spec.key);
       this._retireIdleWorker();
       return false;
@@ -210,8 +211,11 @@ export class PitchPreservingChargeCache {
     if (!Array.isArray(samples) || samples.length !== job.source.numberOfChannels ||
         samples.some(ch => !(ch instanceof Float32Array) || ch.length > this.ctx.sampleRate * 5 || !isFinitePCM(ch)) ||
         samples.some(ch => ch.length !== samples[0].length) ||
-        this.ctx.state === 'closed' || this.ctx.sampleRate !== job.source.sampleRate) return;
+        this.ctx.state === 'closed' || this.ctx.sampleRate !== job.source.sampleRate){
+      job.trace?.reply(data,0,'invalid-reply');return;
+    }
     const bytes = samples[0].byteLength * samples.length;
+    job.trace?.reply(data,bytes,bytes>this.maxBytes?'invalid-reply':'ok');
     if (bytes > this.maxBytes) return;
     try {
       const output = this.ctx.createBuffer(samples.length, samples[0].length, this.ctx.sampleRate);
@@ -227,7 +231,7 @@ export class PitchPreservingChargeCache {
     } catch { /* Retain original recorded sound if context was lost. */ }
   }
   _clearPending() {
-    for (const job of this.pending.values()) job.cancelDeadline?.();
+    for (const job of this.pending.values()) {job.trace?.finish('cancelled');job.cancelDeadline?.();}
     this.pending.clear();
   }
   _releaseWorker(worker = this.worker) {

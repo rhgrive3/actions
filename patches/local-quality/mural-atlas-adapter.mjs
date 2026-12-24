@@ -19,6 +19,27 @@ export function adaptMuralAtlas(rel, code, once) {
     patch('G.env = new envMod.Environment(G.renderer, scene, { bounds: B, theme: this.theme, shadowSize: q.shadowSize, footprint: this._footprint(G.level) });',
       'G.env = new envMod.Environment(G.renderer, scene, { waveData, bounds: B, theme: this.theme, shadowSize: q.shadowSize, footprint: this._footprint(G.level) });', 'consume owned wave bytes before the synchronous environment constructor');
   }
+  if (rel === 'src/world/wave-prewarm.js') {
+    patch('    let worker, timer, done = false;', `    let worker, timer, done = false;
+    const owned=globalThis.__inkwaveDebugTimeline?.ownedWorker?.('wave-image');`, 'wave diagnostic owns existing request only');
+    patch('    const finish = value => {', '    const finish = (value, outcome) => {', 'wave terminal state');
+    patch('      done = true; clearTimeout(timer);', "      done = true; if (!value) owned?.finish(outcome || 'invalid-reply'); clearTimeout(timer);", 'wave terminal reason');
+    patch('    const cancel = () => finish(null);', "    const cancel = () => finish(null, 'cancelled');", 'wave cancellation reason');
+    patch('        finish(new Uint8Array(data.buffer));', '        owned?.reply(data,data.buffer.byteLength); finish(new Uint8Array(data.buffer));', 'wave replies carry only diagnostic durations');
+    patch('worker.onerror = event => { event.preventDefault?.(); cancel(); };', "worker.onerror = event => { event.preventDefault?.(); finish(null,'worker-error'); };", 'wave exceptional completion');
+    patch('worker.onmessageerror = cancel;', "worker.onmessageerror = () => finish(null,'invalid-reply');", 'wave malformed response');
+    patch('      timer = setTimeout(cancel, timeout);\n      worker.postMessage({ size: 256, seed: 11 });\n    } catch { finish(null); }',
+      `      timer = setTimeout(() => finish(null,'timeout'), timeout);
+      const request={size:256,seed:11};owned?.sent(request);worker.postMessage(request);
+    } catch { finish(null,'send-failed'); }`, 'wave timeout versus dispatch error');
+  }
+  if (rel === 'src/world/wave-worker.js') {
+    patch('  const data = makeWaveData(256, 11);\n  self.postMessage({ size: 256, seed: 11, buffer: data.buffer }, [data.buffer]);',
+      `  const start=event.data?._iwProbe===1?performance.now():null;
+  const data=makeWaveData(256,11),reply={size:256,seed:11,buffer:data.buffer};
+  if(start!==null)reply._iwWorkerMs=performance.now()-start;
+  self.postMessage(reply,[data.buffer]);`, 'worker-local wave preparation without extra replies');
+  }
   // Mural canvas ownership has moved to inkwave-public/src/world/murals.js.
   return code;
 }

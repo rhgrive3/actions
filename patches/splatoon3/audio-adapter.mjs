@@ -52,6 +52,24 @@ export function adaptWeaponAudio(rel,code){
     // boundary before either its dedupe state or the native mixer can change.
     code=once(code,'installAudioPlatform(AudioEngine);','installAudioPlatform(AudioEngine);\ninstallFiniteAudioInputs(AudioEngine);','finite inputs outside the platform loop wrapper');
   }
+  if(rel==='src/audio/music.js'){
+    code=once(code,"      const src = 'let id=0;onmessage=(e)=>{clearInterval(id);if(e.data>0)id=setInterval(()=>postMessage(0),e.data)}';","      const trace=globalThis.__inkwaveDebugTimeline?.ownedWorker?.('audio-clock');\n      const src = 'let id=0;onmessage=(e)=>{const p=e.data?._iwProbe===1,t=p?performance.now():null,d=p?e.data.interval:e.data;clearInterval(id);if(d>0)id=setInterval(()=>postMessage(0),d);if(p)postMessage({_iwClockAck:1,_iwWorkerMs:performance.now()-t})}';","clock startup acknowledgement");
+    code=once(code,"      this.worker.onmessage = tick;\n      this.worker.postMessage(0);","      this.worker.onmessage = trace ? message => {\n        if(message.data?._iwClockAck===1)trace.reply(message.data);\n        else tick();\n      } : tick;\n      if(trace){const request={interval:0};trace.sent(request);this.worker.postMessage(request);}\n      else this.worker.postMessage(0);","existing configuration only");
+    // The build installs a stale-worker guard before this adapter; source-only
+    // consumers (including streamed-track contracts) pass the original handler.
+    // Fail closed unless exactly one known owner is present, and keep the guard
+    // ahead of instrumentation in the composed variant.
+    const clockErrorAnchors=[
+      "      startedWorker.onerror = () => {\n        if (this.worker !== startedWorker) return;",
+      "      this.worker.onerror = () => {\n        const dead = this.worker; this.worker = null;",
+    ];
+    const clockErrorOwners=clockErrorAnchors.filter(anchor=>code.includes(anchor));
+    const clockError=clockErrorOwners[0];
+    if(clockErrorOwners.length!==1 || code.indexOf(clockError)!==code.lastIndexOf(clockError)){
+      throw new Error('audio adapter anchor: clock failure classification (expected one raw or composed handler)');
+    }
+    code=code.replace(clockError,clockError+"\n        trace?.finish('worker-error');");
+  }
   if(rel==='src/game/weapons.js'){
     code=code.replace("emit('bomb:explode', { actor: b.owner,","emit('bomb:explode', { subId:b.s3Sub?.id||'bomb',actor:b.owner,");
     code=code.replace("emit('bomb:arm', { actor: b.owner,","emit('bomb:arm', { subId:b.s3Sub?.id||'bomb',actor:b.owner,");

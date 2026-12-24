@@ -1,0 +1,19 @@
+# Game CPU timeline coverage
+
+The optional common capture receives sampled, parented main-realm JavaScript wall intervals. A wall interval is not thread CPU time: an OS interruption or synchronous driver call can be inside it. Exclusive/residual time subtracts the **union of recorded direct children** clipped to the parent; omitted/uninstrumented leaves and probe overhead remain in the residual. No synthetic intervals fill the gaps. Existing compact A/B and detailed #2237 fields retain their meanings.
+
+| Hook on exact composed code | Scope / evidence |
+| --- | --- |
+| `Game._frame`, owned pre-frame debt hooks | `game.frame`, `game.pre-frame-debt`; link to callback ID. Existing native BVH counts are label evidence only when known. |
+| `FixedClock.advance` and its existing tick callback, `Match.update` | Advance, each admitted fixed step with a local step ID, match simulation. No main fixed-step estimate for Worker-only simulation. |
+| Actor and bot instance updates, `NavGraph.path` | Local actor/AI and path call wall; cache hits still record their actual execution. |
+| Physics body/capsule/contact/ground; native `ray` and `sweepSphere` | Outer call wall and a bounded sample of ray/sweep records. No per-triangle clock. Existing BVH counters remain separate from accepted scopes. |
+| Projectile update, integration, shot admission/drops; paint flush, stamp, ownership update, submit; FX | Actual application CPU calls. Paint/render wall may include synchronous WebGL submission or driver stalls; not GPU completion. |
+| Character update, source motion, build/apply pose, foot IK, LOD, `Skeleton.update` | Instance hooks; the skeleton call is CPU bone-palette preparation, not GPU vertex skin time. First 16 roster slots for detailed character hooks. |
+| Renderer entry, resize, selected scene and camera `updateMatrixWorld` roots | Actual game-side preparation/matrix root wall. Three's closure-private sort/frustum-cull code and cached/bypassing methods are not separable here; residual includes such work. No extra matrix update/render. |
+| HUD preparation/update and minimap | Main wall. On a frame already selected by the existing HUD diagnostic, attach covered DOM write/getter durations and counts from that same observer. No extra layout read or DOM observer; deferred browser layout is not attributable merely from this scope. |
+| Audio engine `play`, listener scheduling | Main call wall only (outside-frame play is sampled 1 in 16). No cue names, content, mixer/audio-thread timing or transfer. |
+| First allocation of a HUD transport bundle, existing pending gamepad-edge Set copy | Exact source-site evidence: five known objects only when allocated and number of copied edges only, never key values. Not a heap/allocation profiler or a count of all CPU copies; browser-internal data/GC cannot be inferred. |
+| Existing await of match world and character readiness | `game-async` elapsed envelopes, including awaited time. Non-executing interval for accounting; not charged to main CPU or added as an exclusive main-thread wait. “Returned” means that owned await returned (possibly cancelled upstream), not that shaders/assets are proven complete. |
+
+Sampling is controlled by the common recorder. Extra instance hooks exist only during a debug capture, shared caps are 192 detail scopes/callback and 12 per kind, with omitted scope count when capped. Async readiness keeps at most eight unresolved envelopes per capture and ignores completion from a retired capture. No global prototype instrumentation is added; the existing opt-in HUD observer is reused on its original stride. Normal play loads none of this recorder; rare known allocation/copy branches only check a nullable pointer. Results are synthetic/manual instrumentation evidence, not handset FPS or the browser scheduler's CPU accounting.

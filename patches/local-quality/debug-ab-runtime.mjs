@@ -474,6 +474,12 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
       }
     });
     bar.appendChild(select);
+    const lab=doc.createElement('a');
+    lab.textContent=ja?'固定条件A/B':'Fixed A/B';lab.target='_blank';lab.rel='noopener';
+    lab.href='./profile-lab.html'; // from versioned base, use the active game's canonical sibling
+    if (env.location?.href) lab.href=new URL('./profile-lab.html',env.location.href).href;
+    lab.style.cssText='font:12px sans-serif;padding:7px;color:white;background:#292d3b';
+    bar.appendChild(lab);
     if (typeof tracer.setGpuMode === 'function') {
       const gpuSelect=doc.createElement('select');
       gpuSelect.id='inkwave-debug-gpu-mode';

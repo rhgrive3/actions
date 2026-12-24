@@ -46,7 +46,9 @@ function prepareDisplayTransport(data,verifiedCached=false){
  return data;
 }
 
-self.onmessage=async({data:{id,runtimeSha256,constrainedClient=false,verifiedInventory}})=>{
+self.onmessage=async({data:{id,runtimeSha256,constrainedClient=false,verifiedInventory,_iwProbe}})=>{
+ const debug=_iwProbe===1;
+ const entry=debug?performance.now():null;let conversion,packing;
  try{
   const stage=SOURCE_STAGES.find(s=>s.id===id);if(!stage)throw Error('Unknown source stage');
   const key=SOURCE_RECIPE+'/'+runtimeSha256+'/'+stage.sourceSha256,start=performance.now();
@@ -85,17 +87,34 @@ self.onmessage=async({data:{id,runtimeSha256,constrainedClient=false,verifiedInv
     ]);
    } catch(error) { abort?.abort(error); throw error; }
    self.postMessage({progress:'download',id,bytes:obj.byteLength,total:obj.byteLength});
+   const convertStart=debug?performance.now():null;
    data=convertSource(stage,new Uint8Array(obj),new TextDecoder().decode(mtl),files,p=>self.postMessage({progress:p,id}),null,{compactBVHCenters:constrained,compactInactiveDisplay:true,packedPaintCharts:true});
+   const packStart=debug?performance.now():null;
+   if(debug)conversion=packStart-convertStart;
    data=prepareDisplayTransport(compactInactiveDisplay(data));
+   if(debug)packing=performance.now()-packStart;
    // Derived IndexedDB writes clone every large typed array before the
    // renderer takes ownership. Avoid that competing peak on small devices.
    // CacheStorage still retains the authenticated downloaded source.
    if(!constrained)cacheWrite=await beginDerivedWrite(key,data);
   }
   data.sourceMetrics={cached,conversionMilliseconds:performance.now()-start,recipe:SOURCE_RECIPE};
-  if(cached)prepareDisplayTransport(data,true);
+  if(cached){
+   const packStart=debug?performance.now():null;
+   prepareDisplayTransport(data,true);
+   if(debug)packing=performance.now()-packStart;
+  }
   const transfers=buffers.map(k=>data[k].buffer);if(data.faceTriangles)transfers.push(data.faceTriangles.buffer);
-  self.postMessage({result:data,cachePending:!!cacheWrite},transfers);
-  if(cacheWrite){await cacheWrite.completion;self.postMessage({cacheComplete:true});}
+  const reply={result:data,cachePending:!!cacheWrite};
+  if(debug){reply._iwWorkerMs=performance.now()-entry;if(conversion!==undefined)reply._iwConvertMs=conversion;
+   if(packing!==undefined)reply._iwPackMs=packing;reply._iwTransferBytes=transfers.reduce((bytes,b)=>bytes+b.byteLength,0);}
+  self.postMessage(reply,transfers);
+  if(cacheWrite){
+   const cacheStart=debug?performance.now():null;
+   await cacheWrite.completion;
+   const receipt={cacheComplete:true};
+   if(cacheStart!==null)receipt._iwWorkerMs=performance.now()-cacheStart;
+   self.postMessage(receipt);
+  }
  }catch(error){self.postMessage({error:error.message});}
 };
