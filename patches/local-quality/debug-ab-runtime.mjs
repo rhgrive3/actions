@@ -269,32 +269,49 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
           Math.abs(w.scaleRange[0]-densities[mode])>.015))
         cautions.push('Render density changed: '+mode+'/'+phase);
     }
-    // Verify physical target scaling, not merely the requested JavaScript slider.
-    for (const phase of ['idle','fire']) {
-      const a=windows.low[phase].meta.drawingBuffer,b=windows.high[phase].meta.drawingBuffer;
-      if (a.every(Number.isFinite) && b.every(Number.isFinite) &&
-          !(b[0]>a[0] && b[1]>a[1]))
-        cautions.push('Drawing buffer did not grow: '+phase);
+    const drawConditions=[];
+    function differ(field,before,after,pair,expected) {
+      drawConditions.push({field,before,after,pair,...(expected!=null?{expected}:{})});
+      cautions.push('Conditions differ: '+pair+'/'+field);
     }
+    // Idle/fire at a given density must really render the same target.
+    // CSS dimensions can stay unchanged across a display-DPR change.
+    for (const mode of ['low','high'])
+      for (const d of changes(windows[mode].idle.meta,windows[mode].fire.meta,['pixelRatio','drawingBuffer']))
+        differ(d.field,d.before,d.after,mode+'/idle-fire');
+    // Across densities compare the same phase and normalize only the intended
+    // 60% vs 100% factor. Allow one backing pixel for floor/rounding, and
+    // 0.002 in effective DPR after normalizing the 3-decimal snapshot.
+    const relative=densities.low/densities.high;
+    for (const phase of ['idle','fire']) {
+      const a=windows.low[phase].meta,b=windows.high[phase].meta,pair='low-high/'+phase;
+      const lo=a.drawingBuffer,hi=b.drawingBuffer,expect=hi.map(n=>n*relative);
+      if (![...lo,...hi].every(n=>Number.isFinite(n)&&n>0) || hi.some((n,i)=>n<=lo[i]) ||
+          lo.some((n,i)=>Math.abs(n-expect[i])>1))
+        differ('drawingBuffer',lo,hi,pair);
+      if (Number.isFinite(a.pixelRatio) && Number.isFinite(b.pixelRatio) &&
+          Math.abs(a.pixelRatio/relative-b.pixelRatio)>.002)
+        differ('pixelRatio',a.pixelRatio,b.pixelRatio,pair,round(b.pixelRatio*relative));
+    }
+    const invalid=cautions.length>0;
     const phases={};
     for (const phase of ['idle','fire']) {
       const low=windows.low[phase],high=windows.high[phase];
       phases[phase]={
         lowFPS:low.observedFPS,highFPS:high.observedFPS,
-        highMinusLowFrameGapP50Ms:round(high.frameGapMs.p50-low.frameGapMs.p50),
-        highMinusLowFrameGapP95Ms:round(high.frameGapMs.p95-low.frameGapMs.p95),
-        highMinusLowGameWorkMeanMs:round(high.gameFrameWorkMs.mean-low.gameFrameWorkMs.mean),
+        highMinusLowFrameGapP50Ms:invalid?null:round(high.frameGapMs.p50-low.frameGapMs.p50),
+        highMinusLowFrameGapP95Ms:invalid?null:round(high.frameGapMs.p95-low.frameGapMs.p95),
+        highMinusLowGameWorkMeanMs:invalid?null:round(high.gameFrameWorkMs.mean-low.gameFrameWorkMs.mean),
         lowDrawingBuffer:low.meta.drawingBuffer,highDrawingBuffer:high.meta.drawingBuffer
       };
     }
     const diff=phases.fire.highMinusLowFrameGapP50Ms;
     const cpu=phases.fire.highMinusLowGameWorkMeanMs;
-    const invalid=cautions.length>0;
     const sensitivity=invalid?'inconclusive':
       diff>=2 && diff>Math.max(1,Math.abs(cpu)*1.5)?'resolution-sensitive':
       Math.abs(diff)<=1?'no-clear-resolution-dependence':'inconclusive';
     return {status:invalid?'conditions-differ':'compared',completed,total:4,
-      windows,phases,sensitivity,cautions,
+      windows,phases,sensitivity,cautions,drawConditions,
       directlyMeasuredGPU:false,
       limitations:[
         'Resolution sensitivity implicates pixel-dependent rendering/compositing, not verified GPU time.',
@@ -397,6 +414,13 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
         (d?' | '+describe(d):'')+(ja?'。条件をそろえて再収録。':' Retry with matching conditions.');
     } else if (lockedMode) {
       const sweep=resolutionComparison();
+      if (sweep.status==='conditions-differ') {
+        const first=sweep.drawConditions?.[0];
+        status.textContent=(ja?'解像度計測の条件不一致: ':'Resolution conditions differ: ')+
+          (first?describe(first):sweep.cautions[0])+
+          (ja?'。条件をそろえて再収録。':' Match the settings and retry.');
+        return;
+      }
       const pair=resolutionTrials[lockedMode];
       const idle=summary(pair.idle),fire=summary(pair.fire);
       status.textContent=(ja?'解像度':'Density')+' '+Math.round(densities[lockedMode]*100)+

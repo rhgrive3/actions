@@ -25,8 +25,10 @@ function harness() {
   const row={id:'inkblot'},m={state:'playing',mode:'turf',actors:[],local:{weapon:{id:'splatshot'}}};
   const G={match:m,level:{layout:row,native:true}};
   const canvas={width:991,height:575};
-  const R={_w:1133,_h:658,dynScale:.875,q:{bloom:true},renderer:{domElement:canvas,getPixelRatio(){return R.dynScale;}},
-    setDynamicScale(s){this.dynScale=s;canvas.width=Math.floor(this._w*s);canvas.height=Math.floor(this._h*s);}};
+  const R={_w:1133,_h:658,dynScale:.875,basePixelRatio:1,q:{bloom:true},
+    renderer:{domElement:canvas,getPixelRatio(){return R.dynScale*R.basePixelRatio;}},
+    setDynamicScale(s){const pr=s*this.basePixelRatio;this.dynScale=s;
+      canvas.width=Math.floor(this._w*pr);canvas.height=Math.floor(this._h*pr);}};
   const original=new Function('document','G','dynamicResolutionBudget','globalThis','return ({'+dynMethod+'})._dynRes')(
     doc,G,dynamicResolutionBudget,{performance:{now:()=>t}});
   const game={_dynRes:original,_iwLastCap:60,R,match:m,mobile:{touch:true},
@@ -153,5 +155,49 @@ test('a retake with no eligible frame is reported as too few, not a successful p
   assert.deepEqual(c.fire,prior);
   assert.match(h.status(),/フレーム不足/);
   assert.equal(h.game._dynRes,h.original);
+  h.debug.dispose();
+});
+
+test('60%/100% sweep rejects DPR change between same-density idle and fire at unchanged CSS size',()=>{
+  const h=harness();
+  h.debug.setResolution('low');h.trial('idle',20);
+  h.R.basePixelRatio=1.15;h.R.setDynamicScale(.6);
+  h.trial('fire',30);
+  h.debug.setResolution('high');h.trial('idle',20);h.trial('fire',30);
+  const x=h.debug.resolutionComparison();
+  assert.equal(x.status,'conditions-differ',JSON.stringify({status:x.status,
+    lowIdle:x.windows.low.idle.meta.drawingBuffer,lowFire:x.windows.low.fire.meta.drawingBuffer}));
+  assert.equal(x.sensitivity,'inconclusive');
+  assert.equal(x.phases.fire.highMinusLowFrameGapP95Ms,null);
+  assert.deepEqual(x.windows.low.idle.meta.viewport,x.windows.low.fire.meta.viewport);
+  assert.ok(x.drawConditions.some(d=>d.pair==='low/idle-fire'&&d.field==='drawingBuffer'));
+  assert.match(h.status(),/解像度計測の条件不一致/);
+  const copy=JSON.parse(buildCompactProfilerReport(null,h.debug.comparison()));
+  assert.deepEqual(copy.ab.resolution.conditions,x.drawConditions);
+  h.debug.dispose();
+});
+
+test('60%/100% sweep rejects a DPI change between low and high even if both pairs match',()=>{
+  const h=harness();
+  h.debug.setResolution('low');h.trial('idle',20);h.trial('fire',30);
+  h.R.basePixelRatio=1.15;
+  h.debug.setResolution('high');h.trial('idle',20);h.trial('fire',30);
+  const x=h.debug.resolutionComparison();
+  assert.equal(x.status,'conditions-differ');
+  assert.ok(x.drawConditions.every(d=>d.pair.startsWith('low-high/')));
+  assert.ok(x.drawConditions.some(d=>d.pair==='low-high/fire'&&d.field==='drawingBuffer'));
+  h.debug.dispose();
+});
+
+test('fixed sweep allows normal backing-pixel rounding at fractional device density',()=>{
+  const h=harness();
+  h.R.basePixelRatio=1.197;
+  for (const mode of ['low','high']) {
+    h.debug.setResolution(mode);h.trial('idle',20);h.trial('fire',30);
+  }
+  const x=h.debug.resolutionComparison();
+  assert.equal(x.status,'compared');
+  assert.deepEqual(x.drawConditions,[]);
+  assert.ok(Number.isFinite(x.phases.fire.highMinusLowFrameGapP95Ms));
   h.debug.dispose();
 });

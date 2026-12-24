@@ -169,6 +169,7 @@ export function buildCompactProfilerReport(raw, shooterAB = null) {
         phases:ab.resolutionSweep.phases,
         sensitivity:ab.resolutionSweep.sensitivity,
         cautions:ab.resolutionSweep.cautions,
+        ...(ab.resolutionSweep.drawConditions?.length ? { conditions:ab.resolutionSweep.drawConditions } : {}),
       } : undefined,
       cautions:ab.cautions,
     }) : undefined,
