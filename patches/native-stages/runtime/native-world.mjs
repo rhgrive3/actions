@@ -300,7 +300,7 @@ export function buildNativeWorld(game,map,current){
   let shaderWarmMilliseconds=performance.now()-warmStart;
   level.nativePaint=paint;
   inkGeometry=nativeInkGeometry.create?await nativeInkGeometry.create(level,paint,{signal,current}):nativeInkGeometry(level,paint);inkMat=nativeInkMaterial(paint,null,game.texlib);
-  inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,16,{willBindPaint:true},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,16,{willBindPaint:true});
+  inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,16,{willBindPaint:true,shareCorners:true},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,16,{willBindPaint:true,shareCorners:true});
   inkMesh.bindPaint(paint,{knownEmpty:true});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   // Link the stage's display/ink programs now (parallel compile where

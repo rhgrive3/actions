@@ -39,6 +39,7 @@ import { adaptNonWasmWaste } from '../patches/local-quality/nonwasm-waste-adapte
 import { adaptGpuWaste20261218 } from '../patches/local-quality/gpu-waste-20261218-adapter.mjs';
 import { adaptRenderFirst } from '../patches/local-quality/render-first-adapter.mjs';
 import { adaptEarlyFlush } from '../patches/local-quality/early-flush-adapter.mjs';
+import { adaptFittedKidGeometry } from '../patches/local-quality/fitted-kid-geometry-adapter.mjs';
 import { adaptInkShadingLite } from '../patches/local-quality/ink-shading-lite-adapter.mjs';
 import { adaptShowcaseShaderWarm } from '../patches/local-quality/showcase-shader-warm-adapter.mjs';
 import { adaptDesignRefresh } from '../patches/local-quality/design-refresh-adapter.mjs';
@@ -319,6 +320,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.mapOpenStability !== false) code = adaptMapOpenStability(rel, code, replaceOnce);
   if (options.inkCorePerf !== false) code = applyPaintStage(adaptInkCorePerf, rel, code, replaceOnce);
   if (options.gpuWaste20261218 !== false) code = adaptGpuWaste20261218(rel, code, replaceOnce);
+  code = adaptFittedKidGeometry(rel, code, replaceOnce);
   if (options.cargoOfflineUnlock !== false) code = adaptCargoOfflineUnlock(rel, code, replaceOnce);
   code = adaptBobTempleRim(rel, code, replaceOnce);
   if (!frozenShape) {
