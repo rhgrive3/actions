@@ -43,6 +43,7 @@ import { adaptInkShadingLite } from '../patches/local-quality/ink-shading-lite-a
 import { adaptShowcaseShaderWarm } from '../patches/local-quality/showcase-shader-warm-adapter.mjs';
 import { adaptDesignRefresh } from '../patches/local-quality/design-refresh-adapter.mjs';
 import { adaptMultiplayerDesign } from '../patches/local-quality/multiplayer-design-adapter.mjs';
+import { adaptLockerEditorialPose } from '../patches/local-quality/locker-editorial-pose-adapter.mjs';
 import { adaptShowcaseStance } from '../patches/local-quality/showcase-stance-adapter.mjs';
 import { adaptUiFonts } from '../patches/local-quality/ui-fonts-adapter.mjs';
 import { adaptJudgeStage } from '../patches/local-quality/judge-stage-adapter.mjs';
@@ -335,6 +336,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.showcaseShaderWarm !== false) code = adaptShowcaseShaderWarm(rel, code, replaceOnce);
   code = adaptLockerGearCatalog(rel, code);
   // Menu stages: authored two-footed stances instead of the in-match weapon wait.
+  code = adaptLockerEditorialPose(rel, code);
   if (options.showcaseStance !== false) code = adaptShowcaseStance(rel, code, replaceOnce);
   // Menu design refresh: CSS layer last in the cascade; weapon screen hooks on the final menus.js text.
   if (options.designRefresh !== false) code = adaptDesignRefresh(rel, code, replaceOnce);
