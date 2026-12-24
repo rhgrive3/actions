@@ -1736,6 +1736,11 @@ function clusterTopology(src, cell, sigs) {
   return adaptVisualAudioQueue(rel, adaptOffscreenHairTargets(rel, code, replaceOnce));
 }
 
+// Return the expanded build input paths for audits, before hashing collapses keys.
+export function qualityIdentityPaths() {
+  return IDENTITY_FILES.slice();
+}
+
 export function qualityIdentity() {
   return Object.fromEntries(IDENTITY_FILES.map(file => [file,
     crypto.createHash('sha256').update(fs.readFileSync(new URL(file, import.meta.url))).digest('hex')]));

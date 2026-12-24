@@ -9,7 +9,7 @@ import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.
 import { resultChangeButton, resultKeepButton } from '../result-continuation.mjs';
 import { pausedWorldFrame, disposePausedWorldFrame } from '../idle-resources.mjs';
 import { installPlatformGame } from '../platform-game.mjs';
-import { qualityIdentity } from '../adapter.mjs';
+import { qualityIdentity, qualityIdentityPaths } from '../adapter.mjs';
 import { initMotionWasm } from '../motion-kernel.mjs';
 import { GyroPermission } from '../gyro-permission.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
@@ -429,11 +429,8 @@ test('P1-12: adapter.mjs IDENTITY_FILES includes all 6 active files and has zero
     assert.equal(typeof identity[rel], 'string', `${rel} must be tracked in qualityIdentity()`);
   }
 
-  const adapterSrc = fs.readFileSync(path.join(ROOT, 'patches/local-quality/adapter.mjs'), 'utf8');
-  const m = adapterSrc.match(/const IDENTITY_FILES = \[([\s\S]*?)\];/);
-  assert.ok(m, 'IDENTITY_FILES array must exist');
-  const bodyWithoutComments = m[1].replace(/\/\/.*$/gm, '');
-  const entries = [...bodyWithoutComments.matchAll(/'([^']+)'/g)].map((x) => x[1]);
+  const entries = qualityIdentityPaths();
+  assert.deepEqual(Object.keys(identity), [...new Set(entries)]);
   const seen = new Set();
   const duplicates = [];
   for (const entry of entries) {
