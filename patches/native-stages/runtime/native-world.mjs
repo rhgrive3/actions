@@ -299,7 +299,7 @@ export function buildNativeWorld(game,map,current){
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   let shaderWarmMilliseconds=performance.now()-warmStart;
   level.nativePaint=paint;
-  const inkGeometryOptions={signal,current,inkDisplayPositions:display.takeInkDisplayPositions?.()};
+  const inkGeometryOptions={signal,current,inkDisplayPositions:display.takeInkDisplayPositions?.(),retainInkRasterPositions:true};
   inkGeometry=nativeInkGeometry.create?await nativeInkGeometry.create(level,paint,inkGeometryOptions):nativeInkGeometry(level,paint,inkGeometryOptions);inkMat=nativeInkMaterial(paint,null,game.texlib);
   inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,16,{willBindPaint:true},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,16,{willBindPaint:true});
   inkMesh.bindPaint(paint,{knownEmpty:true});
@@ -367,6 +367,7 @@ export function buildNativeWorld(game,map,current){
    dispose(){
     if(this.disposed)return;
     this.disposed=true;this.textureProfile=null;
+    level.releaseInkRasterPositions?.();
     safely(()=>this.qualityOperation?.controller.abort(),'quality cancellation');
     safely(()=>G.scene?.remove?.(inkMesh),'ink detach');
     safely(()=>this.display.dispose(),'display');safely(()=>inkMesh.dispose(),'ink');
@@ -440,6 +441,7 @@ export function buildNativeWorld(game,map,current){
    }
    pendingTextures?.clear();
    if(!committed){
+    paint?.level?.releaseInkRasterPositions?.();
     safely(()=>{if(display?.group)G.scene?.remove?.(display.group);},'display detach');
     safely(()=>{if(inkMesh)G.scene?.remove?.(inkMesh);},'ink detach');
     safely(()=>display?.dispose(),'display');safely(()=>paint?.dispose(),'paint');

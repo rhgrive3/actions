@@ -104,7 +104,10 @@ test('a stage without source triangles skips decal classification (empty BVH)', 
 
 test('paint render follows an exact same-owner floor triangle through the display-only normal bias', async () => {
   const f = await fixture({ fullRuntime: true, extraExports: `
-    export { nativeDisplay, nativeInkGeometry } from './patches/native-stages/runtime/native-render.mjs';` });
+    export { nativeDisplay, nativeInkGeometry } from './patches/native-stages/runtime/native-render.mjs';
+    export { NativeLevel } from './patches/native-stages/runtime/native-level.mjs';
+    export { NativeInkMesh } from './patches/native-stages/runtime/native-ink-chunks.mjs';
+    export { updatePaintQuality } from './patches/local-quality/world-quality.mjs';` });
   const T = f.THREE, bounds = [[-2,0,-2],[2,0,2]], positions = [-2,0,-2,-2,0,2,2,0,-2];
   const objects = ['Fld_Upland03_grassSoil_1__GroundGrassBase','ordinary-floor'].map((name,i) => ({
     name, material:'concrete', alpha:true, collidable:true, paintable:true, active:true, bounds, vo:i*3, vc:3, io:i*3, ic:3,
@@ -119,19 +122,27 @@ test('paint render follows an exact same-owner floor triangle through the displa
   const atlas = {x:0,y:0,pad:2,ppm:8};
   const faces = [0,1,2].map(i => ({id:i,turf:i!==2,wall:i===2,triangles:[i],atlas,su:4,sv:4,
     origin:new T.Vector3(-2,0,-2),u:new T.Vector3(1,0,0),v:new T.Vector3(0,0,1),n:new T.Vector3(0,1,0)}));
-  const level = {faces,data}, paint={paintFaces:faces,size:64};
+  const level=Object.assign(Object.create(f.NativeLevel.prototype),{native:true,faces,data});
+  const paint={level,paintFaces:faces,size:2048,ppm:8,grid:new Uint8Array([1,0,0]),counts:[1,0],_pushQuad(){},clear(){},
+    _layout(ppm){this.ppm=ppm;for(const face of faces)face.atlas={x:11+face.id*64,y:7,pad:4,ppm};}};
+  level.nativePaint=paint;
   const ordinary = f.nativeDisplay(data,new Map(),'low');
   const display = f.nativeDisplay(data,new Map(),'low',{captureInkDisplayPositions:true});
   const base = f.nativeInkGeometry(level,paint);
-  const inkDisplayPositions = display.takeInkDisplayPositions();
-  const candidate = f.nativeInkGeometry(level,paint,{inkDisplayPositions});
+  const candidate = await f.nativeInkGeometry.create(level,paint,{
+    inkDisplayPositions:display.takeInkDisplayPositions(),retainInkRasterPositions:true,
+  });
+  const material=new T.MeshBasicMaterial(),mesh=new f.NativeInkMesh(candidate,material,16,{willBindPaint:true});
+  const game={levelMesh:mesh,paint};
+  mesh.bindPaint(paint,{knownEmpty:true});
+  paint._pushQuad(faces[0],.1,3,.1,3);
   try {
     assert.equal(ordinary.takeInkDisplayPositions(),null,'no extra position data for a display-only rebuild');
     assert.equal(display.takeInkDisplayPositions(),null,'temporary mapping has a single consumer');
     const before=base.getAttribute('position').array, after=candidate.getAttribute('position').array;
-    const mesh=display.group.children.find(o => o.userData.nativeObject===objects[0]);
-    assert.ok(mesh);
-    const actual=mesh.geometry.getAttribute('position');
+    const surface=display.group.children.find(o => o.userData.nativeObject===objects[0]);
+    assert.ok(surface);
+    const actual=surface.geometry.getAttribute('position');
     for (let i=0;i<3;i++) {
       assert.equal(after[i*3],actual.getX(i)); assert.equal(after[i*3+1],actual.getY(i)); assert.equal(after[i*3+2],actual.getZ(i));
       assert.equal(after[i*3+1],Math.fround(.004));
@@ -140,5 +151,25 @@ test('paint render follows an exact same-owner floor triangle through the displa
     for (const attr of Object.keys(base.attributes)) if (attr!=='position')
       assert.deepEqual(candidate.getAttribute(attr).array,base.getAttribute(attr).array,attr+' must keep collision-space data');
     assert.deepEqual([...data.triangles],[...positions,...positions,...positions]);
-  } finally { base.dispose(); candidate.dispose(); ordinary.dispose(); display.dispose(); }
+    const cache=level._nativeInkRasterPositions;
+    assert.deepEqual([...cache.keys()],[0],'only the resolved same-owner floor is retained');
+    const camera=new T.OrthographicCamera(-3,3,3,-3,.1,12);
+    camera.position.set(0,6,0);camera.up.set(0,0,-1);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+    for(const size of [4096,2048]){
+      const coverage=mesh.capturePaintCoverage(paint);
+      assert.equal(f.updatePaintQuality(game,size,{level,paint},T),true);
+      mesh.bindPaint(paint,{coverage});
+      assert.deepEqual(mesh.geometry.getAttribute('position').array,after,'resize reuses exact raster XYZ poses');
+      const {x,y,pad,ppm}=faces[0].atlas;
+      assert.deepEqual([...mesh.geometry.getAttribute('paintUv').array.slice(0,6)],
+        [(x+pad)/size,(y+pad)/size,(x+pad)/size,(y+pad+4*ppm)/size,(x+pad+4*ppm)/size,(y+pad)/size].map(Math.fround));
+      mesh.selectVisible(camera);
+      assert.deepEqual([...mesh.geometry.index.array.slice(0,mesh.geometry.drawRange.count)],[0,1,2],'only marked original chart draws');
+      assert.strictEqual(level._nativeInkRasterPositions,cache,'repack never rebuilds the lookup');
+      assert.deepEqual([...paint.grid],[1,0,0]);assert.deepEqual(paint.counts,[1,0]);
+    }
+    level.releaseInkRasterPositions();
+    assert.equal(level._nativeInkRasterPositions,null);
+    assert.equal(cache.size,0,'retiring the level releases retained poses');
+  } finally { base.dispose(); mesh.dispose(); material.dispose(); ordinary.dispose(); display.dispose(); }
 });

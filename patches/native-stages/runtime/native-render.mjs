@@ -526,7 +526,10 @@ function* nativeInkDisplayPositionsSteps(data,plan){
 }
 export function nativeInkGeometry(level,paint,options){return consumeNativeWork(nativeInkGeometrySteps(level,paint,options));}
 nativeInkGeometry.create=(level,paint,options)=>consumeNativeWorkAsync(nativeInkGeometrySteps(level,paint,options),options);
-function* nativeInkGeometrySteps(level,paint,{inkDisplayPositions=null}={}){
+function* nativeInkGeometrySteps(level,paint,{inkDisplayPositions=null,inkRasterPositions=null,retainInkRasterPositions=false}={}){
+  // Initial owner retains only resolved raster XYZ by collision triangle. The
+  // display's string keys and source buffers are not needed for atlas repacks.
+  const poses=inkRasterPositions??(retainInkRasterPositions&&inkDisplayPositions?new Map():null);
   // The source triangle/paint order is fixed. Allocate final GPU attributes once:
   // temporary JS number arrays used to double peak memory on large OBJ stages.
   const specs=[['position',3],['normal',3],['paintUv',2],['faceUv',2],
@@ -547,8 +550,10 @@ function* nativeInkGeometrySteps(level,paint,{inkDisplayPositions=null}={}){
     const a=f.atlas;if(!a||!f.triangles)continue;
     const planeId=planes?.get(f)?.id||0;
     for(const id of f.triangles){
-      const at0=id*9, byTriangle=inkDisplayPositions&&f.turf?inkDisplayPositions.get(level.data.objectIds?.[id]):null;
-      const posed=byTriangle?.get(inkTriangleKey(triangles,at0,at0+3,at0+6));
+      const at0=id*9, raster=f.turf?poses:null, saved=raster?.get(id);
+      const byTriangle=!saved&&inkDisplayPositions&&f.turf?inkDisplayPositions.get(level.data.objectIds?.[id]):null;
+      const posed=saved??byTriangle?.get(inkTriangleKey(triangles,at0,at0+3,at0+6));
+      if(posed&&!saved)raster?.set(id,posed);
       for(let k=0;k<3;k++){
       const at=at0+k*3,x=triangles[at],y=triangles[at+1],z=triangles[at+2],rx=x-f.origin.x,ry=y-f.origin.y,rz=z-f.origin.z;
       const u=rx*f.u.x+ry*f.u.y+rz*f.u.z,v=rx*f.v.x+ry*f.v.y+rz*f.v.z,i2=vertex*2,i3=vertex*3;
@@ -572,7 +577,11 @@ function* nativeInkGeometrySteps(level,paint,{inkDisplayPositions=null}={}){
   // Float32BufferAttribute's constructor would allocate.
   for(const [name,size] of specs)g.setAttribute(name,new THREE.BufferAttribute(arrays[name],size));
   let completed=false;
-  try{yield* nativeGeometrySphereSteps(g);completed=true;return g;}
+  try{
+    yield* nativeGeometrySphereSteps(g);
+    if(retainInkRasterPositions)level._nativeInkRasterPositions=poses?.size?poses:null;
+    completed=true;return g;
+  }
   finally{if(!completed)g.dispose();}
 }
 
