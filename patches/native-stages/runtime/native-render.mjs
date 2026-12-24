@@ -541,20 +541,89 @@ export function bindNativeInkTopology(level,profile){
  inkTopologies.set(level,byFace);
  return true;
 }
+// Compare same-winding duplicates independently of the starting corner.
+// Reverse-facing authored pairs are expected and are not duplicate floors.
+const inkCompareVertex=(v,a,b)=>v[a]-v[b]||v[a+1]-v[b+1]||v[a+2]-v[b+2];
+const inkCyclicKey=(v,a,b,c)=>{
+ if(inkCompareVertex(v,a,b)<=0&&inkCompareVertex(v,a,c)<=0)return inkTriangleKey(v,a,b,c);
+ return inkCompareVertex(v,b,c)<=0?inkTriangleKey(v,b,c,a):inkTriangleKey(v,c,a,b);
+};
+function* nativeInkB2BFloorPositionsSteps(vertices,indices,o,changed){
+ const moved=changed.b2bShiftedSlots, v=changed.vb, ib=changed.ib;
+ if(moved.length*3!==o.ic)return null;
+ const candidates=new Map(), verticesByX=new Map();
+ const remember=src=>{
+  const x=vertices[src],y=vertices[src+1];
+  let byY=verticesByX.get(x);if(!byY)verticesByX.set(x,byY=new Map());
+  let byZ=byY.get(y);if(!byZ)byY.set(y,byZ=new Set());
+  byZ.add(vertices[src+2]);
+ };
+ const mayMatch=src=>verticesByX.get(vertices[src])?.get(vertices[src+1])?.has(vertices[src+2]);
+ let copied=o.vc;
+ for(let t=0;t<moved.length;t++){
+  if(t&&t%256===0)yield;
+  const i=t*3,j=o.io+i;
+  const a=indices[j],b=indices[j+1],c=indices[j+2];
+  if(!moved[t]){
+   if(ib[i]!==a||ib[i+1]!==b||ib[i+2]!==c)return null;
+   continue;
+  }
+  // Independently verify the recorded final slot and original-corner copy.
+  if(ib[i]!==copied||ib[i+1]!==copied+1||ib[i+2]!==copied+2)return null;
+  const a0=(o.vo+a)*8,b0=(o.vo+b)*8,c0=(o.vo+c)*8, p=copied*8;
+  let upward=true;
+  for(let k=0;k<3;k++){
+   const src=k===0?a0:k===1?b0:c0, dst=p+k*8;
+   for(let f=3;f<8;f++)if(vertices[src+f]!==v[dst+f])return null;
+   const dx=v[dst]-vertices[src],dy=v[dst+1]-vertices[src+1],dz=v[dst+2]-vertices[src+2];
+   if(!(dy>.002&&Math.hypot(dx,dy,dz)<=.0042))upward=false;
+  }
+  copied+=3;
+  if(!upward)continue;
+  const key=inkCyclicKey(vertices,a0,b0,c0);
+  if(candidates.has(key))candidates.set(key,null);
+  else candidates.set(key,{from:inkTriangleKey(vertices,a0,b0,c0),occurrences:0,
+    posed:[v[p],v[p+1],v[p+2],v[p+8],v[p+9],v[p+10],v[p+16],v[p+17],v[p+18]]});
+  remember(a0);remember(b0);remember(c0);
+ }
+ if(v.length!==copied*8||!candidates.size)return null;
+ // Also inspect unmoved copies of the candidate source triangles. A cyclic
+ // same-winding duplicate is ambiguous even if only one render slot moved.
+ for(let i=0;i<o.ic;i+=3){
+  if(i&&i%768===0)yield;
+  const a=(o.vo+indices[o.io+i])*8;
+  if(!mayMatch(a))continue;
+  const b=(o.vo+indices[o.io+i+1])*8,c=(o.vo+indices[o.io+i+2])*8;
+  if(!mayMatch(b)||!mayMatch(c))continue;
+  const entry=candidates.get(inkCyclicKey(vertices,a,b,c));
+  if(entry)entry.occurrences++;
+ }
+ const positions=new Map();
+ for(const entry of candidates.values())if(entry?.occurrences===1)positions.set(entry.from,entry.posed);
+ return positions.size?positions:null;
+}
 function* nativeInkDisplayPositionsSteps(data,plan){
  const {manifest:m,vertices,indices}=data;
- if(!plan.biasByObject.size)return null;
+ if(!plan.overrideByObject.size)return null;
  const offsets=new Map();
  for(let oi=0;oi<m.objects.length;oi++){
   const o=m.objects[oi], src=m.materials[o.material]||{};
   // Match nativeDisplay's actual material pass, not source OBJ metadata:
   // o.alpha can remain true for authored materials whose decoded alpha is solid.
   if(!o.active||!o.collidable||!o.paintable||o.grate||o.glass||o.background||o.dynamic||o.movable||o.animated||src.hasAlpha||src.maps?.opacity||plan.hiddenObjects.has(o.name))continue;
-  if(!(plan.biasByObject.get(o.name)?.normalBias>0))continue;
+  const normalBias=plan.biasByObject.get(o.name)?.normalBias>0;
   const changed=plan.overrideByObject.get(o.name);
-  // Pure position bias retains original triangle indices and vertex slots.
-  // Do not guess a mapping through a removed or split authored surface.
-  if(!changed||changed.dropped||changed.ib.length!==o.ic||changed.vb.length!==o.vc*8)continue;
+  // Neither case guesses a correspondence through removed/split triangles.
+  if(!changed||changed.dropped||changed.ib.length!==o.ic)continue;
+  if(!normalBias){
+   if(changed.b2bShiftedSlots&&!o.inkUnderlayMask&&!/_Water$/.test(o.material||'')){
+    const positions=yield* nativeInkB2BFloorPositionsSteps(vertices,indices,o,changed);
+    if(positions)offsets.set(oi,positions);
+   }
+   continue;
+  }
+  // Authored normal bias retains the original indices and vertex slots.
+  if(changed.vb.length!==o.vc*8)continue;
   const byTriangle=new Map();
   for(let i=0;i<o.ic;i+=3){
    if(i&&i%768===0)yield;

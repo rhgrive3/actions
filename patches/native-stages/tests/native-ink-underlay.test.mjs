@@ -173,3 +173,58 @@ test('paint render follows an exact same-owner floor triangle through the displa
     assert.equal(cache.size,0,'retiring the level releases retained poses');
   } finally { base.dispose(); mesh.dispose(); material.dispose(); ordinary.dispose(); display.dispose(); }
 });
+
+test('back-to-back floor copies retain exact paint chart positions without painting cutouts or ambiguous duplicates', async()=>{
+  const f=await fixture({fullRuntime:true,extraExports:`
+    export {nativeDisplay,nativeInkGeometry} from './patches/native-stages/runtime/native-render.mjs';
+    export {NativeLevel} from './patches/native-stages/runtime/native-level.mjs';`});
+  const T=f.THREE, vb=[],ib=[],collisions=[],objects=[],objectIds=[];
+  const names=[
+    'Fld_Yunohana_MetalBolt_0147_1__SteelPlates',
+    'Fld_Yunohana_AmmoCrate_grp05_1__AmmoCrate00',
+    'Fld_Yunohana_AmmoCrate_grp09__AmmoCrate01',
+    'ordinary-no-override',
+  ];
+  for(const [i,name] of names.entries()){
+    const x=i*4,pts=[x,0,0,x,0,2,x+2,0,0];
+    const ix=i===1?[0,1,2,0,2,1,1,2,0]:[0,1,2,0,2,1];
+    objects.push({name,active:true,collidable:true,paintable:true,material:i===2?'cutout':'metal',
+      bounds:[[x,0,0],[x+2,0,2]],vc:3,vo:vb.length/8,ic:ix.length,io:ib.length});
+    for(let j=0;j<3;j++)vb.push(...pts.slice(j*3,j*3+3),0,1,0,j%2,j%2);
+    ib.push(...ix);collisions.push(...pts);objectIds.push(i);
+  }
+  // An identical source XYZ owned by the correct render object is still not
+  // a floor receiver if the authoritative chart marked it as non-Turf.
+  collisions.push(...collisions.slice(0,9));objectIds.push(0);
+  const data={manifest:{id:'scorch',bounds:{minX:-2,maxX:16,minZ:-2,maxZ:4},
+    materials:{metal:{tint:'#8a8e90'},cutout:{maps:{opacity:'test-opa.png'}}},objects},
+    vertices:new Float32Array(vb),indices:new Uint32Array(ib),triangles:new Float32Array(collisions),
+    objectIds:new Int32Array(objectIds)};
+  const faces=objectIds.map((o,id)=>({id,turf:id!==4,wall:id===4,triangles:[id],
+    atlas:{x:0,y:id*32,pad:2,ppm:8},su:2,sv:2,origin:new T.Vector3(o*4,0,0),
+    n:new T.Vector3(0,1,0),u:new T.Vector3(1,0,0),v:new T.Vector3(0,0,1)}));
+  const level=Object.assign(Object.create(f.NativeLevel.prototype),{native:true,faces,data});
+  const paint={level,paintFaces:faces,size:2048,ppm:8};level.nativePaint=paint;
+  const visual=f.nativeDisplay(data,new Map(),'low',{prebuilt:true,captureInkDisplayPositions:true});
+  const offsets=visual.takeInkDisplayPositions();
+  const before=f.nativeInkGeometry(level,paint);
+  const after=f.nativeInkGeometry(level,paint,{inkDisplayPositions:offsets,retainInkRasterPositions:true});
+  const rebuilt=level.buildGeometry();
+  try{
+    const top=visual.group.children.find(m=>m.name===names[0]);
+    const actual=top.geometry.getAttribute('position'),idx=top.geometry.index;
+    assert.deepEqual([...idx.array.slice(0,6)],[3,4,5,0,2,1]);
+    const positions=[...after.getAttribute('position').array];
+    assert.deepEqual(positions.slice(0,9),[3,4,5].flatMap(i=>[actual.getX(i),actual.getY(i),actual.getZ(i)]));
+    assert.equal(positions[1],Math.fround(.004));
+    assert.deepEqual(positions.slice(9),collisions.slice(9),'cyclic duplicates, cutouts, unlisted objects and non-Turf never acquire a raster pose');
+    for(const attr of Object.keys(before.attributes))if(attr!=='position')
+      assert.deepEqual(after.getAttribute(attr).array,before.getAttribute(attr).array,attr+' retains the authoritative chart');
+    assert.deepEqual([...rebuilt.getAttribute('position').array],positions,'geometry rebuild retains the resolved position only');
+    assert.deepEqual([...level._nativeInkRasterPositions.keys()],[0]);
+    assert.deepEqual([...data.vertices],vb);assert.deepEqual([...data.indices],ib);
+    assert.deepEqual([...data.triangles],collisions);
+  }finally{
+    before.dispose();after.dispose();rebuilt.dispose();visual.dispose();level.releaseInkRasterPositions();
+  }
+});

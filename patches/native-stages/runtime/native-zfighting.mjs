@@ -360,7 +360,9 @@ export function separateBackToBackTriangles(vb, ib, push = B2B_PUSH) {
       outIb[k + c] = dstV;
     }
   }
-  return { vb: outVb, ib: outIb, separatedTriangles: flaggedCount };
+  // Slots retain their original triangle order; only flagged corners are
+  // replaced by consecutive copies in the original corner order.
+  return { vb: outVb, ib: outIb, separatedTriangles: flaggedCount, shiftedSlots: flagged };
 }
 
 /**
@@ -547,7 +549,10 @@ export function* prepareNativeZFightingPlanSteps(manifest, vertices, indices, ex
       const cur = overrideByObject.get(o.name) || getSlice(o);
       const sep = separateBackToBackTriangles(cur.vb, cur.ib, B2B_PUSH);
       if (sep) {
-        overrideByObject.set(o.name, { vb: sep.vb, ib: sep.ib, dropped: cur.dropped || null });
+        overrideByObject.set(o.name, {
+          vb: sep.vb, ib: sep.ib, dropped: cur.dropped || null,
+          b2bShiftedSlots: cur.dropped ? null : sep.shiftedSlots,
+        });
         stats.backToBackTrianglesSeparated += sep.separatedTriangles;
       }
       yield;
