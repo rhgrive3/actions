@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { transformSync } from 'esbuild';
 import { parse } from '../../patches/loading-cache/vendor/acorn.mjs';
 import { compactLoadingWorkerTemplate } from '../lib/inkwave-worker-compaction.mjs';
+import { finalizeLoadingWorker, loadingBudget, WORKER_BUDGET_BYTES } from '../../patches/loading-cache/adapter.mjs';
 import { World, makeBuild, template } from '../../patches/loading-cache/tests/worker-fixture.mjs';
 
 const marker = '__INKWAVE_CACHE_CONFIG_VALUE__';
@@ -18,21 +22,73 @@ function configLiteral(code) {
   return JSON.parse(code.slice(declaration.declarations[0].init.start, declaration.declarations[0].init.end));
 }
 
-test('complete integration-sized manifest fits the unchanged worker ceiling after local identifier compaction', () => {
+const historicalSizeTarget = 64 * 1024;
+const bytes = value => Buffer.byteLength(value);
+function whitespaceOnly(config) {
+  return transformSync(unstamped, { loader: 'js', minifyWhitespace: true,
+    minifyIdentifiers: false, minifySyntax: false, legalComments: 'inline' }).code.replace(marker, JSON.stringify(config));
+}
+function indexPrecache(config) {
+  const ordered = Object.keys(config.assets);
+  const positions = new Map(ordered.map((key, i) => [key, i]));
+  return { ...config, precache: config.precache.map(key => {
+    assert(positions.has(key), 'precache path is in the same complete asset map');
+    return positions.get(key);
+  }) };
+}
+
+test('the historical 64 KiB size target still holds for the same indexed 400-asset corpus', () => {
   const { config } = makeBuild();
-  for (let i = 0; JSON.stringify(config).length < 57000; i++) {
+  for (let i = 0; i < 398; i++) {
     const key = `patches/runtime/complete-${i}.mjs`;
     config.assets[key] = [i + 1, 'c'.repeat(64)];
     config.precache.push(key);
   }
-  const before = transformSync(unstamped, { loader: 'js', minifyWhitespace: true,
-    minifyIdentifiers: false, minifySyntax: false, legalComments: 'inline' }).code.replace(marker, JSON.stringify(config));
-  assert(Buffer.byteLength(before) > 64 * 1024, 'prior generated worker exceeds the unchanged ceiling');
-  const after = stamp(config);
-  parse(after, { ecmaVersion: 'latest', sourceType: 'script' });
+  assert.equal(config.precache.length, 400, 'retain every input from the former size fixture');
+  assert(JSON.stringify(config).length >= 57000, 'no smaller legacy input');
+  assert(bytes(whitespaceOnly(config)) > historicalSizeTarget, 'legacy string paths and whitespace-only compaction exceed the historical target');
+  const indexed = indexPrecache(config);
+  const after = stamp(indexed);
+  assert(bytes(after) <= historicalSizeTarget, 'indexed precache and local identifier compaction preserve the historical size target');
+  assert(bytes(after) < bytes(whitespaceOnly(indexed)), 'identifier compaction still independently reduces the same indexed worker');
   assert(!after.includes('const SCOPE='), 'private top-level worker identifiers are compacted');
-  assert(Buffer.byteLength(after) <= 64 * 1024, 'complete manifest remains within the same ceiling');
-  assert.deepEqual(configLiteral(after), config, 'all assets, hashes, index and precache identities remain literal');
+  const literal = configLiteral(after);
+  assert.deepEqual(literal, indexed, 'all assets, hashes and index identities remain literal');
+  assert.deepEqual(literal.precache.map(i => Object.keys(literal.assets)[i]), config.precache, 'no precache dependency is dropped or reordered');
+});
+
+test('production finalizer accepts a near-limit complete manifest, rejects oversize, and preserves every receipt', t => {
+  const budget = loadingBudget();
+  assert.equal(budget.mode, 'production');
+  assert.equal(WORKER_BUDGET_BYTES, 192 * 1024, 'do not raise the production worker ceiling');
+  assert.equal(budget.worker, WORKER_BUDGET_BYTES);
+  const compact = code => compactLoadingWorkerTemplate(code, transformSync);
+  const create = (extra, prefix) => {
+    const initial = makeBuild();
+    const bodies = { ...initial.bodies };
+    for (let i = 0; i < extra; i++) bodies[`patches/runtime/complete-${i}.mjs`] = `export const fixture = ${i};\n`;
+    const build = makeBuild(initial.config.revision, bodies);
+    build.config.precache.reverse();
+    const { assets, precache, declaredBytes, revision } = build.config;
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(directory, 'index.html'), build.index);
+    const plan = { assets, precache, assetBytes: declaredBytes - build.index.length,
+      precacheBytes: declaredBytes - build.index.length, budget };
+    return { directory, revision, plan, expected: indexPrecache(build.config) };
+  };
+  const accepted = create(1648, 'inkwave-compact-fit-');
+  const result = finalizeLoadingWorker(accepted.directory, accepted.revision, accepted.plan, compact);
+  const code = fs.readFileSync(path.join(accepted.directory, 'sw.js'), 'utf8');
+  assert.equal(result.workerBytes, bytes(code));
+  assert(result.workerBytes >= budget.worker - 4096 && result.workerBytes <= budget.worker, 'test the existing production ceiling with little slack');
+  assert(bytes(whitespaceOnly(accepted.expected)) > budget.worker, 'whitespace-only compaction does not fit that exact complete manifest');
+  assert.deepEqual(configLiteral(code), accepted.expected);
+
+  const rejected = create(1700, 'inkwave-compact-over-');
+  assert(bytes(stamp(rejected.expected)) > budget.worker, 'even compacted oversized input crosses the existing bound');
+  assert.throws(() => finalizeLoadingWorker(rejected.directory, rejected.revision, rejected.plan, compact), /worker exceeds .* declared budget/);
+  assert(!fs.existsSync(path.join(rejected.directory, 'sw.js')), 'oversize worker is not emitted');
 });
 
 test('compacted real worker retains revision install, offline replay and integrity rejection', async () => {
