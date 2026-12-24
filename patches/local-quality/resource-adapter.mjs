@@ -117,9 +117,22 @@ export function adaptResourceSource(rel, code, replace) {
         this._nativeReflectionRenderCount=(this._nativeReflectionRenderCount||0)+1;
         if(discardNativeReflectionDepth(renderer,rt,U.uReflTex.value))this._nativeReflectionDiscardCount=(this._nativeReflectionDiscardCount||0)+1;
       }`, 'last-use reflection depth discard experiment');
+    // The generator keeps its blur scratch (768x1024 RGBA16F) between bakes that
+    // are one theme change apart. The object stays; Three reallocates it then.
+    patch('    this._envRT = this._pmrem.fromScene(this._envScene, 0, 0.1, 100, { size: 256 });',
+      '    this._envRT = this._pmrem.fromScene(this._envScene, 0, 0.1, 100, { size: 256 });\n    this._pmrem._pingPongRenderTarget?.dispose();', 'free the PMREM blur scratch between bakes');
     patch('    U.uReflOn.value = 1;', '    this._reflPolicy = this._reflPendingPolicy; this._reflRenderedFrame = this._frameId;\n    U.uReflOn.value = 1;', 'commit successful reflection');
   }
   if (rel === 'vendor/three/build/three.module.js') {
+    // RenderPass clears its target before Three draws the shadow maps, so a
+    // tile GPU stores the freshly cleared colour+depth and loads them back.
+    // A pass can hand that one clear to the background step, which runs after
+    // the shadow maps. Matching the target keeps nested renders (reflection,
+    // transmission) from consuming it.
+    patch('function WebGLBackground( renderer, environments, state, objects, alpha, premultipliedAlpha ) {',
+      'function WebGLBackground( renderer, environments, state, objects, alpha, premultipliedAlpha ) {\n\n\trenderer._iwDeferredClearTarget = null;', 'deferred scene-pass clear slot');
+    patch('\t\tif ( renderer.autoClear || forceClear ) {',
+      '\t\tconst deferredClear = renderer._iwDeferredClearTarget !== null && renderer._iwDeferredClearTarget === renderer.getRenderTarget();\n\t\tif ( deferredClear ) renderer._iwDeferredClearTarget = null;\n\n\t\tif ( renderer.autoClear || forceClear || deferredClear ) {', 'scene-pass clear after shadow maps');
     // At the true last use, before Three switches to another framebuffer.
     // The native ShadowCache transaction alone authorizes this experiment.
     patch('function WebGLShadowMap( renderer, objects, capabilities ) {',

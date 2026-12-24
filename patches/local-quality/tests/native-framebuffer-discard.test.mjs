@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {discardNativeReflectionDepth,discardNativeShadowColor} from '../resource-budget.mjs';
+import {discardCanvasDepth,discardNativeReflectionDepth,discardNativeShadowColor} from '../resource-budget.mjs';
 test('only the bound color-only-consumer reflection depth may be discarded',()=>{
  const fbo={},calls=[],texture={},target={texture,samples:0,depthBuffer:true,stencilBuffer:false},gl={DRAW_FRAMEBUFFER:1,DRAW_FRAMEBUFFER_BINDING:2,DEPTH_ATTACHMENT:3,getParameter:()=>fbo,invalidateFramebuffer:(...a)=>calls.push(a)},r={getRenderTarget:()=>target,getContext:()=>gl,properties:{get:()=>({__webglFramebuffer:fbo})}};
  assert.equal(discardNativeReflectionDepth(r,target,texture),true);assert.deepEqual(calls,[[1,[3]]]);
@@ -24,4 +24,15 @@ test('PCF shadow discard preserves sampled depth and refuses uncertain targets',
  }
  gl.getParameter=()=>({});assert.equal(discardNativeShadowColor(r,target,true),false);
  assert.equal(calls.length,1,'never invalidate the sampled depth');
+});
+
+test('the canvas depth is dropped only after a composer that finished on the canvas',()=>{
+ const calls=[],gl={FRAMEBUFFER:1,DEPTH:2,STENCIL:3,invalidateFramebuffer:(...a)=>calls.push(a)};
+ let target=null;const r={getRenderTarget:()=>target,getContext:()=>gl};
+ assert.equal(discardCanvasDepth(r,{renderToScreen:true}),true);assert.deepEqual(calls,[[1,[2,3]]]);
+ assert.equal(discardCanvasDepth(r,{renderToScreen:false}),false);
+ target={};assert.equal(discardCanvasDepth(r,{renderToScreen:true}),false);target=null;
+ r.xr={isPresenting:true};assert.equal(discardCanvasDepth(r,{renderToScreen:true}),false);delete r.xr;
+ gl.isContextLost=()=>true;assert.equal(discardCanvasDepth(r,{renderToScreen:true}),false);
+ assert.equal(calls.length,1);
 });

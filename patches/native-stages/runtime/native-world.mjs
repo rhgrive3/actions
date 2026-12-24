@@ -125,6 +125,10 @@ function disposeOldWorld(game,snap){
   old(()=>snap.grateMesh?.geometry?.dispose?.(),'grate mesh');
   old(()=>snap.levelMat?.dispose?.(),'level mat');
   old(()=>snap.grateMat?.dispose?.(),'grate mat');
+  // Only the legacy level shader samples the mural atlas, so a native match
+  // would hold its GPU copy (14 MB with mips) unused. The Texture, its canvas
+  // and any late font repaint stay; the next legacy stage uploads it again.
+  old(()=>game.murals?.dispatchEvent?.({type:'dispose'}),'mural atlas');
  }
  old(()=>snap.decor?.dispose?.(),'decor');
  old(()=>snap.stageLightmap?.dispose?.(),'lightmap');
