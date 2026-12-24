@@ -162,6 +162,7 @@ const IDENTITY_FILES = [
   'motion-kernel.mjs',
   'nonwasm-waste-adapter.mjs',
   'gpu-waste-20261218-adapter.mjs',
+  'source-motion-transport.mjs', 'source-motion-loader.mjs', 'source-motion-transport-adapter.mjs',
   'render-first-adapter.mjs',
   'early-flush-adapter.mjs',
   'ink-shading-lite-adapter.mjs',

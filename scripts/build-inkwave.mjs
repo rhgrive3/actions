@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 import {dedupeVersionedVolumeAssets} from './lib/inkwave-volume-packaging.mjs';
+import { compactVolumeAsset } from './lib/inkwave-volume-transport.mjs';
+import { compactSourceMotion } from './lib/inkwave-source-motion-transport.mjs';
+import { adaptSourceMotionTransport } from '../patches/local-quality/source-motion-transport-adapter.mjs';
 import {compactInstalledAudioManifest} from './lib/inkwave-audio-manifest.mjs';
 import { NATIVE_ROOT, nativeStageIdentity,NATIVE_RUNTIME_EXTERNALS, prepareNativeStageBuild, copyLocalNativeAssets, copyPrebuiltNativeAssets } from './lib/inkwave-native-stages.mjs';
 import { adaptBuildSource } from './inkwave-source-composition.mjs';
@@ -96,7 +99,9 @@ const compactEsm = (code, file) => {
 
 const dependencySpecs = new Map(), composedOwners = new Map();
 function composeSource(rel, source) {
-  let code=adaptBuildSource(rel,source);
+  // The compact motion banks exist only in the built site, so the loader that
+  // reads them is selected here and not in the shared source composition.
+  let code=adaptSourceMotionTransport(rel,adaptBuildSource(rel,source));
   const specs=[];
   if (/\.m?js$/.test(rel)) {
     for(const m of code.matchAll(/(?:^|[;\n}])\s*(?:import|export)\s+(?:[\w*{}\s,$]+\s+from\s+)?['"]([^'"]+)['"]/g)) specs.push(m[1]);
@@ -243,6 +248,16 @@ for (const file of walk(QUALITY_ROOT)) {
     });
   } else fs.copyFileSync(file, dst);
 }
+
+// Every boot downloads the roller volume before the menu. Deliver the reviewed
+// pack without its repeated geometry; the runtime rebuilds and re-hashes the
+// original bytes. The other two packs are small or load on demand.
+const volumeTransport = await compactVolumeAsset(path.join(BUILD, 'patches/local-quality/ink-volume/assets/roller'));
+if (!volumeTransport) throw new Error('INKWAVE build: roller ink volume no longer fits its compact transport');
+console.log(`ink volume transport: ${volumeTransport.before} -> ${volumeTransport.after} bytes (same decoded pack)`);
+// The source motion banks follow while the menu is open.
+for (const [variant, size] of Object.entries(await compactSourceMotion(path.join(BUILD, 'assets/source-motion'))))
+  console.log(`source motion ${variant}: ${size.before} -> ${size.after} bytes (same decoded bank)`);
 
 // Scorch menu images overlay the upstream stage path while the upstream tree
 // remains frozen. The stage manifest receives the Scorch entry; loading-cache
@@ -488,6 +503,8 @@ const deferredIntegrationPreloads = new Set([
   'patches/native-stages/runtime/native-projectile-sweep.mjs',
   // ContactPolish: lazily import source animation at runtime, never a new eager HTML hint.
   'src/game/motion/source-bank.js',
+  'patches/local-quality/source-motion-loader.mjs',
+  'patches/local-quality/source-motion-transport.mjs',
   'src/game/motion/source-controller.js',
   'src/game/motion/retarget.js',
   'src/game/motion/locomotion-profile.js',
@@ -736,7 +753,7 @@ for (const [file, hash] of Object.entries(identity.build.range)) identity.files[
 for (const [file, hash] of Object.entries(identity.build.loadingCache.source)) identity.files['loading-cache/' + file] = hash;
 // Direct script helpers also control composition, packaging and worker output.
 // Include them in the same input hash and committed-source checks as overlays.
-for (const file of ['inkwave-source-composition.mjs', 'lib/inkwave-build-only-modules.mjs', 'lib/inkwave-module-imports.mjs', 'lib/inkwave-reviewed-audio-orphan.mjs', 'lib/inkwave-worker-compaction.mjs', 'lib/inkwave-source-compaction.mjs', 'lib/inkwave-stage-assets.mjs', 'lib/inkwave-lossless-lightmap.mjs', 'lib/inkwave-lightmap-index.mjs', 'lib/inkwave-audio-manifest.mjs', 'lib/inkwave-volume-packaging.mjs', 'lib/inkwave-account-bundle.mjs', 'lib/inkwave-client-csp.mjs', 'lib/inkwave-browser-policy.mjs', 'lib/inkwave-network-source-coverage.mjs']) {
+for (const file of ['inkwave-source-composition.mjs', 'lib/inkwave-build-only-modules.mjs', 'lib/inkwave-module-imports.mjs', 'lib/inkwave-reviewed-audio-orphan.mjs', 'lib/inkwave-worker-compaction.mjs', 'lib/inkwave-source-compaction.mjs', 'lib/inkwave-stage-assets.mjs', 'lib/inkwave-lossless-lightmap.mjs', 'lib/inkwave-lightmap-index.mjs', 'lib/inkwave-audio-manifest.mjs', 'lib/inkwave-volume-packaging.mjs', 'lib/inkwave-volume-transport.mjs', 'lib/inkwave-source-motion-transport.mjs', 'lib/inkwave-account-bundle.mjs', 'lib/inkwave-client-csp.mjs', 'lib/inkwave-browser-policy.mjs', 'lib/inkwave-network-source-coverage.mjs']) {
   identity.files['build-script/' + file] = sha256(fs.readFileSync(new URL(file, import.meta.url)));
 }
 for (const [file, hash] of Object.entries(nativeSourceIdentity)) identity.files['native-stages/' + file] = hash;
