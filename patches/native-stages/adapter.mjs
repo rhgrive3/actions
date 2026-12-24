@@ -321,8 +321,13 @@ const game = new Game();`);
   // Consume the scratch mask in place and filter its pieces without mutating
   // the shared pool or cloning thousands of masks for one settlement pass.
   once('      if (floorSettled && piece.type !== 3) continue;', `      if (floorSettled && piece.type !== 3) continue;
-      if (localSlam && !nativePieceHasInterior(mask, piece, true)) continue;`);
-  once('    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract);', `    if (isNative && !localSlam && !nativeSlot) {
+      if (nativeDirect && !nativePieceHasInterior(mask, piece, true)) continue;`);
+  // While a stamp grows (tn < 1.45) about nine faces in ten have a key of
+  // their own, and most of its pieces miss any one small chart. Build only the
+  // pieces that can touch this face's cells; such a mask belongs to this face
+  // alone, so it is used in place and never enters the shared cache.
+  once('    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract, cells);', `    const nativeDirect = isNative && (localSlam || !floorSettled && tn < 1.45);
+    if (isNative && !nativeDirect && !nativeSlot) {
       const pool = paint._nativeMaskPool || (paint._nativeMaskPool = []);
       nativeSlot = pool[nativeDepth] || (pool[nativeDepth] = {
         map: new Map(), buckets: [], bucketCount: 0,
@@ -344,34 +349,29 @@ const game = new Game();`);
       }
       nativeAncillaryMaskStore(nativeMasks, face.wall, face.atlas.ppm, dn, sdu, sdv, sa, mask);
     }
-    // #1671: while growing (tn < 1.45) or on floorSettled drip-only ticks,
-    // about nine faces in ten have a key of their own, so a cloned mask is
-    // rarely read again. The first face of a key reads filtered pieces through
+    // #1671: on floorSettled drip-only ticks about nine faces in ten have a
+    // key of their own, so a cloned mask is rarely read again. The first face of a key reads filtered pieces through
     // one depth-local reused view and records false for the key; only a second
     // face with that key re-runs prepareAncillary and stores a clone.
-    const nativeFirstFast = nativeMasks && mask === undefined && (floorSettled || tn < 1.45);
+    const nativeFirstFast = nativeMasks && mask === undefined && floorSettled;
     if (mask === undefined || mask === false) {
       const nativeSeen = mask === false;
-      mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract);
+      mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract, nativeMasks ? null : cells);
       if (nativeFirstFast && mask) {
         const view = nativeSlot.view;
         let count = 0;
-        if (floorSettled) {
-          const pp = nativeSlot.piecePool;
-          for (const p of mask.pieces) {
-            if (!nativePieceHasInterior(mask, p, true)) continue;
-            let dst = pp[count];
-            if (!dst) {
-              dst = { type: 3, x0: 0, yTop: 0, len: 0, w: 0, h2: 0, k: 0, r: 0, bulbR: 0, minX: 0, maxX: 0, minY: 0, maxY: 0 };
-              pp[count] = dst;
-            }
-            dst.type = p.type; dst.x0 = p.x0; dst.yTop = p.yTop; dst.len = p.len; dst.w = p.w;
-            dst.h2 = p.h2; dst.k = p.k; dst.r = p.r; dst.bulbR = p.bulbR;
-            dst.minX = p.minX; dst.maxX = p.maxX; dst.minY = p.minY; dst.maxY = p.maxY;
-            view.pieces[count++] = dst;
+        const pp = nativeSlot.piecePool;
+        for (const p of mask.pieces) {
+          if (!nativePieceHasInterior(mask, p, true)) continue;
+          let dst = pp[count];
+          if (!dst) {
+            dst = { type: 3, x0: 0, yTop: 0, len: 0, w: 0, h2: 0, k: 0, r: 0, bulbR: 0, minX: 0, maxX: 0, minY: 0, maxY: 0 };
+            pp[count] = dst;
           }
-        } else {
-          for (const p of mask.pieces) if (nativePieceHasInterior(mask, p, true)) view.pieces[count++] = p;
+          dst.type = p.type; dst.x0 = p.x0; dst.yTop = p.yTop; dst.len = p.len; dst.w = p.w;
+          dst.h2 = p.h2; dst.k = p.k; dst.r = p.r; dst.bulbR = p.bulbR;
+          dst.minX = p.minX; dst.maxX = p.maxX; dst.minY = p.minY; dst.maxY = p.maxY;
+          view.pieces[count++] = dst;
         }
         view.pieces.length = count;
         if (view.pieces.length) {

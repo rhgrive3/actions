@@ -127,13 +127,47 @@ function ancillaryTemplate(g, seed, word, sa, dirAng, spread, rayCount, satellit
   if(templates.length>=8)templates.shift();templates.push(template);return (g._s3AncillaryTemplate=template);
 }
 
-function prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract) {
+// Box, in the unstretched space the pieces are built in, of every sample that
+// cellMayBeVisible can take for the cell centers [x0,x1]x[y0,y1]. A ray, bead
+// or satellite whose own box lies outside fails that test for all those cells,
+// so it can be dropped before it is built. The inverse stretch is linear on
+// each side of the travel axis and leaves the axis fixed: the corner images,
+// plus the corners themselves when the axis is crossed, bound the image.
+const _cellWindow = new Float64Array(4);
+function ancillaryCellWindow(x0, x1, y0, y1, face, sdu, sdv, sa) {
+  let a0 = x0, a1 = x1, b0 = y0, b1 = y1;
+  if (sa > 0) {
+    let ahead = false, behind = false;
+    a0 = b0 = Infinity; a1 = b1 = -Infinity;
+    for (let c = 0; c < 4; c++) {
+      const x = c & 1 ? x1 : x0, y = c & 2 ? y1 : y0, along = x * sdu + y * sdv;
+      if (along > 0) ahead = true; else behind = true;
+      const delta = along / (along > 0 ? 1 + sa : 1 + 0.25 * sa) - along;
+      const sx = x + sdu * delta, sy = y + sdv * delta;
+      if (sx < a0) a0 = sx; if (sx > a1) a1 = sx;
+      if (sy < b0) b0 = sy; if (sy > b1) b1 = sy;
+    }
+    if (ahead && behind) {
+      if (x0 < a0) a0 = x0; if (x1 > a1) a1 = x1;
+      if (y0 < b0) b0 = y0; if (y1 > b1) b1 = y1;
+    }
+  }
+  const margin = 1.5 / Math.max(face.atlas?.ppm || 1, 1) + 1e-6;
+  const px = face.cu * 0.5 + margin, py = face.cv * 0.5 + margin;
+  _cellWindow[0] = a0 - px; _cellWindow[1] = a1 + px; _cellWindow[2] = b0 - py; _cellWindow[3] = b1 + py;
+  return _cellWindow;
+}
+
+// cells: optional ancillaryCellWindow. Pieces that cannot touch it are omitted.
+function prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract, cells = null) {
   const R = g.R, r2 = R * R - dn * dn;
   if (r2 <= 0 || R <= 0) return null;
   const r = Math.sqrt(r2), fall = clamp(r / Math.max(R, 1e-3), 0, 1);
   const kind = g.kind, [rayCount, satelliteCount, spatterCount, dripCount] = counts(kind, contract.shapes);
   if (rayCount + satelliteCount + spatterCount + dripCount === 0) return null;
   let pIdx = 0;
+  const wx0 = cells ? cells[0] : -Infinity, wx1 = cells ? cells[1] : Infinity;
+  const wy0 = cells ? cells[2] : -Infinity, wy1 = cells ? cells[3] : Infinity;
   const seed = f32(g.seed), word = paintShapeSeed(seed), pixel = 1 / Math.max(face.atlas?.ppm || 1, 1);
   const dirAng = sa > 0 ? Math.atan2(sdv, sdu) : 0;
   const spread = 6.2831 + (2.5 - 6.2831) * clamp(sa * 1.2, 0, 1);
@@ -151,11 +185,15 @@ function prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract) {
     const ax = ux * edge * 0.72, ay = uy * edge * 0.72;
     const tipX = ux * (edge + len) - uy * len * 0.18 * (h1 - 0.5);
     const tipY = uy * (edge + len) + ux * len * 0.18 * (h1 - 0.5);
-    const p0 = allocPiece(pIdx++);
-    p0.type = 0; p0.ax = ax; p0.ay = ay; p0.bx = tipX; p0.by = tipY; p0.ra = wB; p0.rb = tipR;
-    p0.minX = (ax < tipX ? ax : tipX) - wB; p0.maxX = (ax > tipX ? ax : tipX) + wB;
-    p0.minY = (ay < tipY ? ay : tipY) - wB; p0.maxY = (ay > tipY ? ay : tipY) + wB;
+    const rx0 = (ax < tipX ? ax : tipX) - wB, rx1 = (ax > tipX ? ax : tipX) + wB;
+    const ry0 = (ay < tipY ? ay : tipY) - wB, ry1 = (ay > tipY ? ay : tipY) + wB;
+    if (!(rx0 > wx1 || rx1 < wx0 || ry0 > wy1 || ry1 < wy0)) {
+      const p0 = allocPiece(pIdx++);
+      p0.type = 0; p0.ax = ax; p0.ay = ay; p0.bx = tipX; p0.by = tipY; p0.ra = wB; p0.rb = tipR;
+      p0.minX = rx0; p0.maxX = rx1; p0.minY = ry0; p0.maxY = ry1;
+    }
     const headR = tipR * (1.6 + 1.4 * h2);
+    if (tipX - headR > wx1 || tipX + headR < wx0 || tipY - headR > wy1 || tipY + headR < wy0) continue;
     const p1 = allocPiece(pIdx++);
     p1.type = 1; p1.x = tipX; p1.y = tipY; p1.radius = headR;
     p1.minX = tipX - headR; p1.maxX = tipX + headR; p1.minY = tipY - headR; p1.maxY = tipY + headR;
@@ -170,6 +208,7 @@ function prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract) {
     const rad = r * (0.028 + 0.085 * h3) * fall * (1 - 0.4 * h2) * (big ? 0.8 : 1) * land;
     const el = 1 + (0.5 + 1.6 * sa) * h2;
     const extent = rad * el;
+    if (ux * dist - extent > wx1 || ux * dist + extent < wx0 || uy * dist - extent > wy1 || uy * dist + extent < wy0) continue;
     const p2 = allocPiece(pIdx++);
     p2.type = 2; p2.x = ux * dist; p2.y = uy * dist; p2.ux = ux; p2.uy = uy; p2.el = el; p2.radius = rad;
     p2.minX = ux * dist - extent; p2.maxX = ux * dist + extent; p2.minY = uy * dist - extent; p2.maxY = uy * dist + extent;
@@ -182,6 +221,7 @@ function prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract) {
     const rad = Math.max(r * (0.011 + 0.02 * h3) * fall, pixel * 0.9), dist = r * (1.3 + 1.2 * h2);
     if (rad <= Math.max(pixel * 1.5, Math.min(face.cu, face.cv) * 0.35)) continue;
     const x = ux * dist, y = uy * dist;
+    if (x - rad > wx1 || x + rad < wx0 || y - rad > wy1 || y + rad < wy0) continue;
     const p1 = allocPiece(pIdx++);
     p1.type = 1; p1.x = x; p1.y = y; p1.radius = rad;
     p1.minX = x - rad; p1.maxX = x + rad; p1.minY = y - rad; p1.maxY = y + rad;
@@ -595,7 +635,9 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     }
     if (paint.level?.native && order && nativeAncillaryRectBlocked(paint,face,order,i0,i1,j0,j1)) continue;
     const cellArea = face.cu * face.cv;
-    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract);
+    const cells = ancillaryCellWindow((i0 + 0.5) * face.cu - lu, (i1 + 0.5) * face.cu - lu,
+      (j0 + 0.5) * face.cv - lv, (j1 + 0.5) * face.cv - lv, face, sdu, sdv, sa);
+    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract, cells);
     if (!mask || !mask.pieces.length) continue;
     // Visit only cells overlapping a piece box. Dot cores use a clamped
     // effective radius plus cell-half padding, so include the full half-cell.

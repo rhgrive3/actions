@@ -33,7 +33,7 @@ export function installNativeDrawRuns(renderer) {
   const gl = renderer.getContext?.();
   if (!gl || typeof gl.bindVertexArray !== 'function' || typeof renderer.renderBufferDirect !== 'function') return null;
   const draw = renderer.renderBufferDirect, render = renderer.render, setTarget = renderer.setRenderTarget;
-  const records = new WeakMap(), stats = { fast: 0, slow: 0 };
+  let records = new WeakMap(), stats = { fast: 0, slow: 0 };
   let leader = null, moved = false, enabled = true;
 
   // Three still believes the leader is bound. Make that true again before it
@@ -162,5 +162,6 @@ export function installNativeDrawRuns(renderer) {
     if (leader) leave();
     return setTarget.apply(this, args);
   };
-  return renderer[INSTALLED] = { stats, setEnabled(on) { if (leader) leave(); enabled = !!on; } };
+  return renderer[INSTALLED] = { stats, // Draws made while disabled may bind another index to a known array.
+    setEnabled(on) { if (leader) leave(); if (enabled !== !!on) records = new WeakMap(); enabled = !!on; } };
 }

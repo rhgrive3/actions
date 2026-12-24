@@ -129,3 +129,10 @@ test('materials with uniforms this path does not compare never join a run', () =
   installNativeDrawRuns(f.renderer); f.frame(a, b);
   assert.deepEqual(f.frame(a, b), [false, false]);
 });
+
+test('enabling again never reuses an index binding from before', () => {
+  const f = fixture(), a = f.mesh('a'), b = f.mesh('b');
+  const runs = installNativeDrawRuns(f.renderer); f.frame(a, b); assert.deepEqual(f.frame(a, b), [false, true]);
+  runs.setEnabled(false); f.frame(a, b); runs.setEnabled(true);
+  assert.deepEqual(f.frame(a, b), [false, false]); assert.deepEqual(f.frame(a, b), [false, true]); assert(f.restored());
+});

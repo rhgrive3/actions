@@ -11,8 +11,8 @@ const load=code=>{
   code=adaptNativeStages('patches/splatoon3/runtime/paint-ownership.mjs',code)
     .replace(/import .*native-paint.*;\n/,Object.values(helpers).filter(f=>typeof f==='function').map(f=>f.toString()).join('\n')+'\n')
     .replace(/from '(\.\/[^']+)'/g,(_,rel)=>'from '+JSON.stringify(new URL('../../splatoon3/runtime/'+rel,import.meta.url).href))
-    .replace('function prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract) {',
-      'function prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract) { prepareCalls++;');
+    .replace('function prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract, cells = null) {',
+      'function prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract, cells = null) { prepareCalls++;');
   return import('data:text/javascript;base64,'+Buffer.from('let prepareCalls=0;\n'+code+'\nexport {claimAncillaryCells,ensureOwnershipState,nativeAncillaryRectBlocked};export const countPrepares=()=>prepareCalls;').toString('base64'));
 };
 const before=await load(raw.replace(gate,'')),after=await load(raw);
