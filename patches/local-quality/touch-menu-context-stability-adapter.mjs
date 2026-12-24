@@ -449,6 +449,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   }
 
   if (rel === 'src/core/renderer.js') {
+    code = "import { turfPoints as resultTurfPoints } from '../../patches/splatoon3/runtime/special-paint-rate.mjs';\nimport { showContextResult, restoreDeferredResultPodium } from '../../patches/local-quality/result-continuation.mjs';\n" + code;
     const oldRecovery =
       '  _onContextLost(event) {\n' +
       '    event?.preventDefault?.(); // allow restoration notification on supporting browsers\n' +
@@ -496,13 +497,18 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    }\n' +
       '  }\n' +
       '\n' +
+      '  _refreshContextResult() {\n' +
+      "    if (!this._contextLost || typeof document === 'undefined' || !G.match || G.match.attract || G.game?.match !== G.match || !['finish','judge','results'].includes(G.match.state)) return false;\n" +
+      "    return showContextResult(this, G, document, () => window.location.reload(), resultTurfPoints);\n" +
+      '  }\n' +
       '  _onContextLost(event) {\n' +
       '    event?.preventDefault?.(); // allow restoration notification on supporting browsers\n' +
       '    if (this._contextLost) return;\n' +
       '    this._contextLost = true;\n' +
       "    const startingMatch = G.net?.state === 'starting' ||\n" +
       '      !!(G.game?._matchFlow && (!G.match || G.match.attract) && G.game.menus?.current == null);\n' +
-      "    const inLiveMatch = !!(G.match && !G.match.attract && G.match.state !== 'results') || startingMatch;\n" +
+      "    const postgame = this._refreshContextResult();\n" +
+      "    const inLiveMatch = !postgame && (!!(G.match && !G.match.attract && G.match.state !== 'results') || startingMatch);\n" +
       '    this._contextLostInMatch = inLiveMatch;\n' +
       '    if (inLiveMatch) {\n' +
       '      // The CPU turf grid may remain valid but the game-owned GPU atlas no\n' +
@@ -514,6 +520,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '      this._showContextRecovery();\n' +
       '      return;\n' +
       '    }\n' +
+      '    if (postgame) return; // The accessible sheet already handles a delayed/missing restore.\n' +
       '    // Outside a live match (menu, loadout, locker, settings, or attract),\n' +
       '    // allow browser context restoration instead of forcing a reload modal.\n' +
       '    this._clearContextRestoreWatch();\n' +
@@ -551,9 +558,11 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    }\n' +
       '    this._contextLost = false;\n' +
       '    this._contextLostInMatch = false;\n' +
+      "    const returnFocus = this._iwResultSheet?.node?.contains?.(typeof document !== 'undefined' ? document.activeElement : null) && G.game?.menus?.current === 'results' ? G.game.menus._focus : null;\n" +
       '    if (this._contextRecoveryOverlay) {\n' +
       '      this._contextRecoveryOverlay.remove?.();\n' +
       '      this._contextRecoveryOverlay = null;\n' +
+      '      this._iwResultSheet = null;\n' +
       '    }\n' +
       '    try { G.game?.showcase?._releasePortraitTargets?.(false); } catch {}\n' +
       '    if (this.scene && this.camera) {\n' +
@@ -581,6 +590,8 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    try { G.paint?._resetPaintRenderError?.(); } catch {}\n' +
       '    try { if (G.paint && (!G.match || G.match.attract)) G.paint.clear?.(); } catch {}\n' +
       "    try { if (G.game?.showcase?.mode === 'results' && G.game.showcase.key?.shadow) G.game.showcase.key.shadow.needsUpdate = true; } catch {}\n" +
+      "    if (G.game?._iwDeferredResultPodium) restoreDeferredResultPodium(G.game);\n" +
+      "    if (returnFocus?.isConnected) returnFocus.focus?.({preventScroll:true});\n" +
       '  }';
 
     code = replaceOnce(
@@ -611,6 +622,18 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   }
 
   if (rel === 'src/main.js') {
+    code = "import { presentResultPodium, ownContextResultPad, refreshContextResultAtState } from '../patches/local-quality/result-continuation.mjs';\n" + code;
+    // A host result or worker reply may arrive after the driver's RAF is
+    // suspended. Refresh the already-visible sheet at the real delivery edge.
+    code = replaceOnce(code, "      if (state === 'intro') this._intro();",
+      "      if (this.R?._contextLost && (state === 'judge' || state === 'results')) refreshContextResultAtState(this,match,state);\n      if (state === 'intro') this._intro();",
+      'results: refresh final packet independently of world frames');
+    code = replaceOnce(code, '    let layoutOwnsPoll = false;',
+      '    if (this.R?._iwResultSheet || this._iwResultPadNeutral) { ownContextResultPad(this, inp); return; }\n    let layoutOwnsPoll = false;',
+      'results: do not route pad controls to the screen beneath the modal');
+    const boss = 'this.showcase.showResults(0, won, G.teamColors[0], top.map((a) => ({ weapon: a.weaponId, style: a.character.style || { hair: a.slot % 4, skin: (a.slot * 3) % 4 }, name: a.name })))';
+    const team = 'this.showcase.showResults(podiumTeam, true, G.teamColors[podiumTeam], team.map((a) => ({ weapon: a.weaponId, style: a.character.style || { hair: a.slot % 4, skin: (a.slot * 3) % 4 }, name: a.name })))';
+    for (const call of [boss,team]) code=replaceOnce(code,call,'presentResultPodium(this, m, () => '+call+')','results: defer lost GPU podium only, not rewards or results');
     code = replaceOnce(
       code,
       '    if (!worldHidden && (!halfRateShadow || (this._frameN & 1))) sm.needsUpdate = true;',

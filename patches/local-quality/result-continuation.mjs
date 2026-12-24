@@ -66,7 +66,8 @@ export function augmentContinuationLoadout(menus, screen) {
 }
 export function restoreResultShowcase(game, G, screen) {
   const m=game.match;
-  if (screen!=='results'||!m||m.mode==='boss'||m.state!=='results'||game.showcase?.mode==='results')return;
+  if (screen!=='results'||!m||m.mode==='boss'||m.state!=='results'||game.showcase?.mode==='results'||
+      game.R?._contextLost||game.R?.renderer?.getContext?.()?.isContextLost?.())return;
   const team=m.result?.winner;
   if(team!==0&&team!==1)return;
   game.showcase.showResults(team,true,G.teamColors[team],m.actors.filter(a=>a.team===team).map(a=>({
@@ -75,3 +76,161 @@ export function restoreResultShowcase(game, G, screen) {
 }
 
 export const restoreOfflineResultShowcase = restoreResultShowcase;
+
+// An interrupted GPU cannot display its ink texture, but it does not own the
+// result packet. Never run the judge, the simulation, or the XP path to display
+// this sheet. In particular, a follower must wait for the host's result.
+const validTeam = t => t === 0 || t === 1;
+const pair = a => Array.isArray(a) && a.length === 2 && a.every(Number.isFinite);
+const fractionPair = a => pair(a) && a.every(n => n >= 0 && n <= 1);
+export function contextResultSnapshot(game, match, netm) {
+  if (!match || game?.match !== match || match.attract || match.s3NoContest ||
+      !['finish', 'judge', 'results'].includes(match.state)) return null;
+  const r = match.result;
+  if (!r) {
+    if (match.state !== 'finish') return null;
+    const frozen = !match.follower && (match.mode ?? 'turf') === 'turf' &&
+      fractionPair(match.s3FinishCoverage) ? match.s3FinishCoverage : null;
+    if (!frozen && !(match.follower && netm && netm.match === match && !netm.isHost)) return null;
+    return { pending: true, coverage: frozen && [...frozen] };
+  }
+  if (!validTeam(r.winner)) return null;
+  const mode = r.mode ?? match.mode ?? 'turf';
+  if (match.ranked && match.follower && netm?.match === match && !netm.isHost && !r.mode && !pair(r.counts))
+    return { pending: true }; // native guest notification precedes ranked packet enrichment.
+  if (mode === 'boss' ? typeof r.boss?.win !== 'boolean' :
+      mode === 'turf' ? !fractionPair(r.coverage) : !pair(r.counts)) return null;
+  return {
+    mode, winner: r.winner, self: match.local?.team,
+    map: game.mapDef?.name, names: [...(game.palette?.names ?? [])],
+    coverage: mode === 'turf' ? [...r.coverage] : null,
+    counts: pair(r.counts) ? [...r.counts] : null,
+    ko: r.knockout === true, boss: mode === 'boss' ? { ...r.boss } : null,
+    players: (match.actors || []).map(a => ({name: a.name, team: a.team, self: !!a.isLocal,
+      splats: Number.isFinite(a.stats?.splats) ? a.stats.splats + (a.stats.assists ?? 0) : null,
+      deaths: a.stats?.deaths, damage: a.stats?.bossDmg, area: a.stats?.turf})),
+  };
+}
+
+// Use native HTML only: this remains usable with a stopped game driver and no
+// WebGL/Canvas, network, timers, storage or DOM dependency on the podium scene.
+export function showContextResult(renderer, G, doc, reload, turfPoints) {
+  if (!renderer._contextLost || !doc?.body || !doc.createElement) return false;
+  const m = G.match;
+  const view = contextResultSnapshot(G.game, m, G.netm);
+  if (!view) return false;
+  // The finish packet and early judge/results events can repeat. Do not reset
+  // focus or rebuild a completed sheet while the player is reading it.
+  const prior = renderer._iwResultSheet;
+  if (prior?.m === m && prior.result === m.result && prior.node === renderer._contextRecoveryOverlay) return true;
+  const ja = !doc.documentElement?.lang || doc.documentElement.lang.startsWith('ja');
+  const t = (jp,en) => ja ? jp : en;
+  const el = (tag, str) => { const e = doc.createElement(tag); if (str != null) e.textContent = str; return e; };
+  const node = el('dialog');
+  node.className = 'iw-webgl-result';
+  node.setAttribute('role','dialog'); node.setAttribute('aria-modal','true');
+  const title = el('h1',view.pending ? t('試合終了・判定待ち','Match ended · awaiting result') : t('リザルト','Match result'));
+  title.tabIndex = -1; node.setAttribute('aria-label',title.textContent);
+  node.style.cssText = 'position:fixed;inset:0;margin:0;border:0;width:100%;height:100%;max-width:none;max-height:none;z-index:2147483640;overflow:auto;overscroll-behavior:contain;box-sizing:border-box;background:#161824;color:white;font:600 16px/1.55 system-ui;color-scheme:dark;padding:max(18px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(18px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left))';
+  const card = el('div'); card.style.cssText='max-width:48rem;margin:auto'; node.append(card);
+  card.append(title,el('p',t('描画が中断したため、3Dを使わずに表示しています。','Graphics interrupted. Showing this screen without 3D.')));
+  const score = v => (v * 100).toFixed(1) + '%';
+  if (view.pending) {
+    if (view.coverage) card.append(el('p',t('終了時の塗り割合：','Coverage at time-up: ') + view.coverage.map(score).join(' / ')));
+    card.append(el('p',t('勝敗はまだ確定していません。','The final outcome has not been received.')));
+  } else {
+    const name = i => view.names[i] || t('チーム','Team ') + (i+1);
+    if (view.map) card.append(el('p',String(view.map)));
+    card.append(el('h2',view.boss ? (view.boss.win ? t('ボス撃破','Boss defeated') : t('敗北','Defeat')) :
+      validTeam(view.self) ? (view.self === view.winner ? t('勝利','Victory') : t('敗北','Defeat')) :
+      name(view.winner) + t('の勝利',' wins')));
+    if (view.boss) { if (view.boss.name) card.append(el('p',String(view.boss.name))); }
+    else {
+      const scores = view.coverage ? view.coverage.map(score) : view.counts;
+      card.append(el('p',name(0) + ' ' + scores[0] + ' / ' + name(1) + ' ' + scores[1] + (view.ko ? ' (KO)' : '')));
+    }
+    if (view.players.length) {
+      const details = el('details'); const toggle = el('summary',t('プレイヤー別の記録','Player stats'));
+      const ul = el('ul'); const stat = n => Number.isFinite(n) ? n : '—';
+      for (const p of view.players) {
+        const points = Number.isFinite(p.area) ? turfPoints(p.area) : null;
+        const line = (p.self ? '★ ' : '') + String(p.name ?? '—') + ' (' + (validTeam(p.team) ? name(p.team) : '—') + ') · ' +
+          (view.boss ? t('ダメージ ','Damage ') + stat(Number.isFinite(p.damage) ? Math.round(p.damage) : null) :
+            t('塗り ','Turf ') + stat(points) + 'p · ' + t('キル＋アシスト ','Splats + assists ') + stat(p.splats)) +
+          ' · ' + t('デス ','Deaths ') + stat(p.deaths);
+        ul.append(el('li',line));
+      }
+      details.append(toggle,ul); card.append(details);
+    }
+  }
+  const button = el('button',t('ゲームを再読み込み','Reload game'));
+  button.type='button'; button.style.cssText='font:inherit;min-height:44px;margin:16px 0;padding:6px 14px';
+  button.addEventListener('click',reload); card.append(button);
+  // This dialog owns the tab order. The game's window keydown otherwise
+  // consumes Tab and can run a native result action underneath Enter/Space.
+  node.addEventListener('keydown',event=>{
+    event.stopPropagation();
+    if(event.key!=='Tab')return; // Keep the browser's button/summary activation.
+    event.preventDefault();
+    const controls=[...node.querySelectorAll('summary,button')], i=controls.indexOf(doc.activeElement);
+    const next=event.shiftKey ? (i<=0 ? controls.length-1 : i-1) : (i+1)%controls.length;
+    controls[next]?.focus();
+  });
+  node.addEventListener('keyup',event=>{
+    event.stopPropagation();
+    // A key pressed before the dialog may have an outstanding game hold.
+    G.game?.input?.keys?.delete?.(event.code);
+  });
+  node.addEventListener('cancel',event=>event.preventDefault());
+  renderer._contextRecoveryOverlay?.remove?.();
+  renderer._contextRecoveryOverlay=node; renderer._iwResultSheet={m,result:m.result,node};
+  G.game._iwResultPadNeutral=true;
+  doc.body.appendChild(node);
+  if (typeof node.showModal==='function') node.showModal(); else node.open=true;
+  title.focus?.(); return true;
+}
+
+export function presentResultPodium(game,m,draw) {
+  const lost = () => !!(game.R?._contextLost || game.R?.renderer?.getContext?.()?.isContextLost?.());
+  // Capture only in the exceptional path, never replay the result/award method.
+  if (!lost()) {
+    try { return draw(); } catch (error) { if (!lost()) throw error; }
+  }
+  if (game.match === m) game._iwDeferredResultPodium={m,draw};
+}
+
+export function restoreDeferredResultPodium(game) {
+  const saved = game?._iwDeferredResultPodium;
+  if (!saved) return;
+  delete game._iwDeferredResultPodium;
+  if (game.match === saved.m && saved.m.state === 'results' && game.menus?.current === 'results')
+    presentResultPodium(game, saved.m, saved.draw);
+}
+
+// The result menu is still alive beneath the dialog. Consume its pad edges
+// and holds even on the first poll after restoration; never use A to reload.
+export function ownContextResultPad(game,input) {
+  const sheet=game.R?._iwResultSheet, pad=input?.pad;
+  const held=!!pad && (pad.buttons?.some(b=>b.pressed || b.value>.3) ||
+    pad.axes?.some(v=>Math.abs(v)>.3));
+  if(sheet && !game._iwResultPadNeutral && (input.padMenuPressed ?? input.padPressed)?.has(0)) {
+    const toggle=sheet.node.querySelector?.('summary');
+    toggle?.focus(); toggle?.click();
+  }
+  for(const i of input?.padMenuPressed ?? []) input.consumePadMenuButton?.(i);
+  input?.padMenuPressed?.clear(); input?.padPressed?.clear(); game._stickT=0;
+  game._iwResultPadNeutral=held;
+}
+
+export function refreshContextResultAtState(game,match,state) {
+  game.R._refreshContextResult?.();
+  // Ranked admits the host snapshot before native NetMatch notifies judge,
+  // then enriches m.result with counts when the native handler returns.
+  // Read it after that same packet, not the next render/menu transition.
+  if (state==='judge' && match.ranked && match.follower && !pair(match.result?.counts)) {
+    queueMicrotask(()=>{
+      if (game.R?._contextLost && game.match===match && pair(match.result?.counts))
+        game.R._refreshContextResult?.();
+    });
+  }
+}
