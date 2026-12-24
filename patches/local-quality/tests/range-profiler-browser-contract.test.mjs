@@ -28,7 +28,7 @@ function acceptedReceipt() {
   };
 }
 
-test('requires both emitted-module hashes from the existing build artifact manifest', () => {
+test('requires all emitted-module hashes from the existing build artifact manifest', () => {
   assert.deepEqual(profilerLifecycleExpectedHashes(artifacts), artifacts);
   for (const path of PROFILER_BROWSER_MODULES) {
     for (const bad of [undefined, '', 'a'.repeat(63), 'g'.repeat(64), 'A'.repeat(64)]) {

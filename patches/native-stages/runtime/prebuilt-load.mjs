@@ -114,6 +114,9 @@ export async function loadPrebuiltSource(id, signal, {displayOnly = false} = {})
   const record = JSON.parse(new TextDecoder().decode(await fetchVerified(id + '/stage.json', {bytes: entry.bytes, sha256: entry.stageSha256}, signal)));
   if (record.schema !== PREBUILT_SCHEMA || record.id !== id) throw Error('Unsupported prebuilt stage: ' + id);
   const data = {...record.extra, manifest: record.manifest};
+  const stageSha256=entry.stageSha256;
+  const sourceStageSha256=entry.placedGeometry&&/^[0-9a-f]{64}$/.test(entry.sourceStageSha256||'')
+    ?entry.sourceStageSha256:stageSha256;
   // A quality change rebuilds only the display. Keep the record and each
   // requested chunk authenticated, without fetching live collision/paint again.
   if (displayOnly && (record.arrays?.vertices?.type !== 'Float32Array' || record.arrays?.indices?.type !== 'Uint32Array'))
@@ -143,7 +146,7 @@ export async function loadPrebuiltSource(id, signal, {displayOnly = false} = {})
    }
    throwIfAborted(signal);
    if (displayOnly) {
-     data.sourceMetrics = {cached: false, prebuilt: true, recipe: record.sourceRecipe, displayOnly: true};
+     data.sourceMetrics = {cached: false, prebuilt: true, recipe: record.sourceRecipe, stageSha256, sourceStageSha256, displayOnly: true};
      progress('ready');
      return data;
    }
@@ -154,7 +157,7 @@ export async function loadPrebuiltSource(id, signal, {displayOnly = false} = {})
    if (data.manifest.faces?.length !== data.manifest.prebuiltFaces) throw Error('Prebuilt paint faces incomplete: ' + id);
    throwIfAborted(signal);
    if(turf)rememberTurfPack(data,turf.spec,turf.packed);
-   data.sourceMetrics = {cached: false, prebuilt: true, recipe: record.sourceRecipe};
+   data.sourceMetrics = {cached: false, prebuilt: true, recipe: record.sourceRecipe, stageSha256, sourceStageSha256};
    progress('ready');
    return data;
   }finally{abortTurf();signal?.removeEventListener?.('abort',abortTurf);}

@@ -108,6 +108,8 @@ function* classifyInkUnderlays(level, data, reuseHit=false) {
 //    solid (its up and horizontal rays all leave through back faces);
 //  - its centre lies outside the arena bounds or at/below the water surface.
 const TURF_COVER = 0.08, TURF_INSIDE_REACH = 24, TURF_PROBE = 0.06;
+// Move past the underside by more than TriangleWorld's 10 μm self-intersection cutoff.
+const TURF_LAYER_STEP = .00002;
 const TURF_RAY = Object.freeze({});
 const TURF_SIDES = [[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]];
 function* classifyTurfCells(level){
@@ -116,9 +118,10 @@ function* classifyTurfCells(level){
  if(!world||!mask||!faces?.length||!(world.triangleCount>0)||typeof world.ray!=='function')return 0;
  const B=level.bounds,waterY=level.nativeWaterY,normals=world.normals;
  const P=new THREE.Vector3(),O=new THREE.Vector3(),D=new THREE.Vector3(),hit={point:new THREE.Vector3(),normal:new THREE.Vector3()};
+ const alignment=(tri,dir)=>{const t=tri*3;return normals[t]*dir.x+normals[t+1]*dir.y+normals[t+2]*dir.z;};
  const backFace=(origin,dir,far)=>{
   const h=world.ray(origin,dir,far,TURF_RAY,hit);if(!h)return -1;
-  const t=hit.triangle*3;return normals[t]*dir.x+normals[t+1]*dir.y+normals[t+2]*dir.z>0?hit.distance:-1;
+  return alignment(hit.triangle,dir)>0?hit.distance:-1;
  };
  // Coplanar floor charts, bucketed by 4 m column, for the duplicate test.
  const planes=nativeDetailPlanes(level),columns=new Map(),column=(x,z)=>Math.floor(x/4)+','+Math.floor(z/4);
@@ -151,8 +154,22 @@ function* classifyTurfCells(level){
    }
    if(!out){
     O.copy(P).addScaledVector(f.n,.002);
-    const up=backFace(O,f.n,TURF_INSIDE_REACH);
+    const upper=world.ray(O,f.n,TURF_INSIDE_REACH,TURF_RAY,hit);
+    const facing=upper?alignment(upper.triangle,f.n):0;
+    const up=upper&&facing>0?upper.distance:-1;
     if(up>=0&&up<=TURF_COVER)out=true;
+    // A closed mesh has an underside: it can hide the *same* upper scoring
+    // surface from the existing 8 cm upward probe. Confirm the parallel,
+    // paintable cap of that exact collision object, not an unrelated roof.
+    else if(upper&&facing<-.999&&upper.distance<TURF_COVER){
+     const underside=upper.distance,owner=upper.object,remaining=TURF_COVER-underside-TURF_LAYER_STEP;
+     if(remaining>0){
+      O.copy(upper.point).addScaledVector(f.n,TURF_LAYER_STEP);
+      const cap=world.ray(O,f.n,remaining,TURF_RAY,hit);
+      if(cap&&cap.object===owner&&alignment(cap.triangle,f.n)>.999&&
+         (cap.flags&15)===3&&faces[level.data.triangleFace[cap.triangle]]?.turf)out=true;
+     }
+    }
     else if(up>=0){
      O.copy(P).addScaledVector(f.n,TURF_PROBE);let inside=true;
      for(const s of TURF_SIDES){if(backFace(O,D.fromArray(s),TURF_INSIDE_REACH)<0){inside=false;break;}}
@@ -596,7 +613,15 @@ export class NativeLevel extends Level {
   }
   return out;
  }
- buildGeometry(){if(!this.nativePaint)throw Error("Native paint is not initialized");return nativeInkGeometry(this,this.nativePaint);}
+ buildGeometry(){
+  if(!this.nativePaint)throw Error("Native paint is not initialized");
+  return nativeInkGeometry(this,this.nativePaint,{inkRasterPositions:this._nativeInkRasterPositions});
+ }
+ releaseInkRasterPositions(){
+  this._nativeInkRasterPositions?.clear();
+  this._nativeInkRasterPositions=null;
+  this._nativeInkLogicalPose?.texture?.dispose();this._nativeInkLogicalPose=null;
+ }
  blockForTriangle(id){const f=this.data.triangleFace[id];return f>=0?f:this.objectBlock[this.triangleWorld.objectIds[id]];}
 }
 

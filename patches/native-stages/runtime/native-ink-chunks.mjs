@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {consumeNativeWork,consumeNativeWorkAsync} from './native-work.mjs';
+import {consumeNativeWork,consumeNativeWorkAsync,NATIVE_INK_POSE_GLSL} from './native-work.mjs';
 
 const HIGH_COV_STENCIL_BYPASS_THRESHOLD = 0.72;
 const FACE_BOUNDS_VALUES = 19, FACE_BOUNDS_PAGE = 64;
@@ -8,22 +8,70 @@ function isNativePerfExperimentEnabled(name) {
   return typeof search === 'string' && new URLSearchParams(search).get('nativePerfExperiment')?.split(',').includes(name) === true;
 }
 
+/** Triangles that meet inside one paint chart repeat their corner vertices.
+ * Store each distinct vertex once and return the vertex of every source corner
+ * (3 per triangle, source order). Only vertices whose every attribute has the
+ * same bits are shared, so the drawn triangles keep their values and order;
+ * indexed corners also let the GPU reuse a shaded vertex. Call before upload. */
+export function shareNativeInkCorners(geometry){return consumeNativeWork(shareNativeInkCornersSteps(geometry));}
+function* shareNativeInkCornersSteps(geometry){
+ const position=geometry.getAttribute('position'),count=position.count,sources=[];
+ const View={1:Uint8Array,2:Uint16Array,4:Uint32Array};
+ for(const [name,a] of Object.entries(geometry.attributes)){
+  const V=ArrayBuffer.isView(a.array)&&View[a.array.BYTES_PER_ELEMENT];
+  if(!V||a.isInterleavedBufferAttribute||a.isInstancedBufferAttribute||a.count!==count)return null;
+  sources.push({name,a,size:a.itemSize,bits:new V(a.array.buffer,a.array.byteOffset,count*a.itemSize)});
+ }
+ // Position and atlas coordinates separate nearly every distinct vertex.
+ const keys=sources.filter(s=>s.name==='position'||s.name==='paintUv');
+ let slots=1;while(slots<count*2)slots*=2;
+ const table=new Int32Array(slots).fill(-1),kept=new Uint32Array(count),corner=new Uint32Array(count);
+ let unique=0;
+ for(let v=0;v<count;v++){
+  if(v&&v%1024===0)yield;
+  let hash=0;
+  for(const {bits,size} of keys)for(let i=v*size,end=i+size;i<end;i++){hash=Math.imul(hash^bits[i],0x9e3779b1);hash^=hash>>>15;}
+  let slot=hash&(slots-1);
+  search:for(;table[slot]>=0;slot=(slot+1)&(slots-1)){
+   const w=kept[table[slot]];
+   for(const {bits,size} of sources)for(let i=0;i<size;i++)if(bits[v*size+i]!==bits[w*size+i])continue search;
+   break;
+  }
+  if(table[slot]<0){table[slot]=unique;kept[unique++]=v;}
+  corner[v]=table[slot];
+ }
+ if(unique===count)return null;
+ for(const {name,a,size} of sources){
+  const array=new a.array.constructor(unique*size);
+  for(let i=0;i<unique;i++){
+   if(i&&i%4096===0)yield;
+   for(let k=0;k<size;k++)array[i*size+k]=a.array[kept[i]*size+k];
+  }
+  const shared=new THREE.BufferAttribute(array,size,a.normalized);
+  shared.usage=a.usage;shared.gpuType=a.gpuType;shared.name=a.name;
+  geometry.setAttribute(name,shared);
+ }
+ return corner;
+}
+
 // Reconstruct source-order runs directly into the existing GPU index array.
-function writeIdentityRange(target, out, start, end) {
+// `corner` maps a source corner to its shared vertex; null means identity.
+function writeCornerRange(target, out, start, end, corner) {
+ if(corner){target.set(corner.subarray(start,end),out);return out+end-start;}
  for(let i=start;i<end;i++)target[out++]=i;
  return out;
 }
 
-function writeIdentityDiff(target, out, start, end, dirty) {
+function writeCornerDiff(target, out, start, end, dirty, corner) {
  if(dirty.start===Infinity){
-  while(start<end&&target[out]===start){out++;start++;}
+  while(start<end&&target[out]===(corner?corner[start]:start)){out++;start++;}
   if(start<end)dirty.start=out;
  }
  if(start<end){
   let changedEnd=end;
-  while(changedEnd>start&&target[out+changedEnd-start-1]===changedEnd-1)changedEnd--;
+  while(changedEnd>start&&target[out+changedEnd-start-1]===(corner?corner[changedEnd-1]:changedEnd-1))changedEnd--;
   if(changedEnd>start){
-   writeIdentityRange(target,out,start,changedEnd);
+   writeCornerRange(target,out,start,changedEnd,corner);
    if(out+changedEnd-start>dirty.end)dirty.end=out+changedEnd-start;
   }
   out+=end-start;
@@ -103,9 +151,10 @@ export class NativeInkMesh extends THREE.Mesh {
   static async create(geometry,material,tileSize=16,options={},work={}){
     const triangleTile=new Uint32Array(geometry.getAttribute('position').count/3);
     const chunks=await consumeNativeWorkAsync(partitionNativeInkSteps(geometry,tileSize,triangleTile,true),work);
-    return new NativeInkMesh(geometry,material,tileSize,{...options,preparedPartition:{geometry,triangleTile,chunks}});
+    const corners=options.shareCorners?await consumeNativeWorkAsync(shareNativeInkCornersSteps(geometry),work):null;
+    return new NativeInkMesh(geometry,material,tileSize,{...options,preparedPartition:{geometry,triangleTile,chunks,corners}});
   }
-  constructor(geometry, material, tileSize = 16, {willBindPaint=false,preparedPartition=null} = {}) {
+  constructor(geometry, material, tileSize = 16, {willBindPaint=false,preparedPartition=null,shareCorners=false} = {}) {
     super(geometry, material);
     this.name = 'native-game-ink';
     this.tileSize = tileSize;
@@ -115,6 +164,7 @@ export class NativeInkMesh extends THREE.Mesh {
     this._faceCulling = true;
     this._ready = true;
     this._deferRunTables=willBindPaint;
+    this._shareCorners=shareCorners;
     this._preparedPartition=preparedPartition;
     this.geometry = geometry;
     this.onBeforeRender = (_renderer, scene, camera) => {
@@ -165,13 +215,16 @@ export class NativeInkMesh extends THREE.Mesh {
   }
   set geometry(next) {
     if (!this._ready) { this._geometry = next; return; }
-    const triCount = next.getAttribute('position').count / 3;
-    const prepared=this._preparedPartition;this._preparedPartition=null;
-    const triangleTile = prepared?.geometry===next?prepared.triangleTile:new Uint32Array(triCount);
-    const chunks = prepared?.geometry===next?prepared.chunks:partitionNativeInk(next, this.tileSize,triangleTile,true);
+    const prepared=this._preparedPartition?.geometry===next?this._preparedPartition:null;this._preparedPartition=null;
+    const triangleTile = prepared?prepared.triangleTile:new Uint32Array(next.getAttribute('position').count / 3);
+    const triCount = triangleTile.length;
+    const chunks = prepared?prepared.chunks:partitionNativeInk(next, this.tileSize,triangleTile,true);
+    // The partition above reads the source corners; the draw reads the shared ones.
+    const corners = prepared?prepared.corners??null:this._shareCorners?shareNativeInkCorners(next):null;
     this._detachPaint();
     this._disposeChunks();
     this._geometry = next;
+    this._corners = corners;
     this.chunks = chunks;
     this._visible = new Uint8Array(chunks.length).fill(255);
     // Tile IDs have a smaller domain than vertex offsets. Keep the public
@@ -312,6 +365,23 @@ export class NativeInkMesh extends THREE.Mesh {
     if(detail){
       Object.assign(uniforms,detail.uniforms);
       material.vertexShader='attribute vec2 paintUv; attribute float nativeDetailPlane; varying vec2 vPaintUv; varying float vNativeDetailPlane; varying vec3 vWPos; varying vec3 vWNorm; void main(){vPaintUv=paintUv;vNativeDetailPlane=nativeDetailPlane;vWPos=(modelMatrix*vec4(position,1.0)).xyz;vWNorm=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}';
+      const pose=this.material.userData.nativeInkLogicalPose;
+      let logical='position';
+      if(this.material.userData.nativeInkLogicalLift&&!pose?.dense){
+       material.vertexShader='attribute float nativeInkLift; '+material.vertexShader;
+       logical='(position-vec3(0.0,nativeInkLift,0.0))';
+      }
+      if(pose?.dense){
+       material.vertexShader='attribute vec3 nativeInkLogicalXYZ; '+material.vertexShader;
+       logical='nativeInkLogicalXYZ';
+      }else if(pose){
+       Object.assign(uniforms,pose.uniforms);
+       material.vertexShader='attribute float nativeWall; '+NATIVE_INK_POSE_GLSL+material.vertexShader;
+       logical='iwNativeInkLogical('+logical+', nativeWall)';
+      }
+      if(logical!=='position')material.vertexShader=material.vertexShader.replace(
+       'vWPos=(modelMatrix*vec4(position,1.0)).xyz;',
+       'vWPos=(modelMatrix*vec4('+logical+',1.0)).xyz;');
       material.vertexShader=detail.decoratePageMaskVertex?.(material.vertexShader,true)||material.vertexShader;
       material.fragmentShader=detail.decorate('uniform sampler2D uPaint; varying vec2 vPaintUv; varying vec3 vWPos; varying vec3 vWNorm; ',true);
     }
@@ -471,11 +541,12 @@ export class NativeInkMesh extends THREE.Mesh {
     this._faceIndex = this._faceStart = this._facePainted = this._paintedFaceWords = this._faceSingleTile = this._faceBoundChunk = this._faceBoundSnap = null;
     this._faceDirty = true;
     const triangles = this._triangleTile.length, index = new Map(), starts = [0];
+    const spans = this.geometry.userData.nativeInkTopologySpans;
     for (const f of paint.paintFaces || []) {
       if (!f?.atlas || !f.triangles) continue;
       if (index.has(f)) return;
       index.set(f, starts.length - 1);
-      starts.push(starts[starts.length - 1] + f.triangles.length);
+      starts.push(starts[starts.length - 1] + (spans?.get(f.id) ?? f.triangles.length));
     }
     if (starts[starts.length - 1] !== triangles) return;
     this._faceIndex = index;
@@ -596,7 +667,7 @@ export class NativeInkMesh extends THREE.Mesh {
       this._fullDraw = false;
       return 0;
     }
-    const index = this._drawIndex.array;
+    const index = this._drawIndex.array, corner = this._corners;
     const dirty=this._indexDirty;dirty.start=Infinity;dirty.end=0;
     if (faces) {
       // Painted charts in visible tiles, still in source triangle order.
@@ -615,14 +686,14 @@ export class NativeInkMesh extends THREE.Mesh {
           if(!visible[tile])continue;
           let start=starts[face]*3;const end=starts[face+1]*3;
           if(dirty.start===Infinity){
-            while(start<end&&index[count]===start){count++;start++;}
+            while(start<end&&index[count]===(corner?corner[start]:start)){count++;start++;}
             if(start<end)dirty.start=count;
           }
           if(start<end){
             let changedEnd=end;
-            while(changedEnd>start&&index[count+changedEnd-start-1]===changedEnd-1)changedEnd--;
+            while(changedEnd>start&&index[count+changedEnd-start-1]===(corner?corner[changedEnd-1]:changedEnd-1))changedEnd--;
             if(changedEnd>start){
-              writeIdentityRange(index,count,start,changedEnd);
+              writeCornerRange(index,count,start,changedEnd,corner);
               dirty.end=count+changedEnd-start;
             }
             count+=end-start;
@@ -631,10 +702,10 @@ export class NativeInkMesh extends THREE.Mesh {
         }
         for (let tri = starts[face], end = starts[face + 1]; tri < end; tri++) {
           if (!visible[tileOf[tri]]) continue;
-          const i = tri * 3;
-          if(index[count]!==i||index[count+1]!==i+1||index[count+2]!==i+2){
+          const i = tri * 3, a = corner ? corner[i] : i, b = corner ? corner[i+1] : i+1, c = corner ? corner[i+2] : i+2;
+          if(index[count]!==a||index[count+1]!==b||index[count+2]!==c){
             if(dirty.start===Infinity)dirty.start=count;
-            index[count]=i;index[count+1]=i+1;index[count+2]=i+2;
+            index[count]=a;index[count+1]=b;index[count+2]=c;
             dirty.end=count+3;
           }
           count+=3;
@@ -649,7 +720,7 @@ export class NativeInkMesh extends THREE.Mesh {
     }
     if (visibleCount === this.chunks.length) {
       if (!this._identityIntact) {
-        writeIdentityDiff(index,0,0,index.length,dirty);
+        writeCornerDiff(index,0,0,index.length,dirty,corner);
         publishIndexRange(this._drawIndex,dirty,index.length);
         this._identityIntact = true;
       }
@@ -668,10 +739,10 @@ export class NativeInkMesh extends THREE.Mesh {
       // alternate tiles too frequently for contiguous bulk writes.
       for (let tri = 0; tri < this._triangleTile.length; tri++) {
         if (!this._visible[this._triangleTile[tri]]) continue;
-        const i = tri * 3;
-        if(index[count]!==i||index[count+1]!==i+1||index[count+2]!==i+2){
+        const i = tri * 3, a = corner ? corner[i] : i, b = corner ? corner[i+1] : i+1, c = corner ? corner[i+2] : i+2;
+        if(index[count]!==a||index[count+1]!==b||index[count+2]!==c){
           if(dirty.start===Infinity)dirty.start=count;
-          index[count]=i;index[count+1]=i+1;index[count+2]=i+2;
+          index[count]=a;index[count+1]=b;index[count+2]=c;
           dirty.end=count+3;
         }
         count+=3;
@@ -684,16 +755,16 @@ export class NativeInkMesh extends THREE.Mesh {
           if (first === -1) { first = starts[k]; last = ends[k]; }
           else if (starts[k] === last) last = ends[k];
           else {
-            count=writeIdentityDiff(index,count,first,last,dirty);
+            count=writeCornerDiff(index,count,first,last,dirty,corner);
             first = starts[k]; last = ends[k];
           }
         } else if (first !== -1) {
-          count=writeIdentityDiff(index,count,first,last,dirty);
+          count=writeCornerDiff(index,count,first,last,dirty,corner);
           first = -1;
         }
       }
       if (first !== -1) {
-        count=writeIdentityDiff(index,count,first,last,dirty);
+        count=writeCornerDiff(index,count,first,last,dirty,corner);
       }
     }
     this.geometry.setDrawRange(0, count);
@@ -713,7 +784,7 @@ export class NativeInkMesh extends THREE.Mesh {
     this._geometry?.dispose();
     this._geometry = null;
     this._triangleTile = this._runTiles = this._runStarts = this._runEnds = null;
-    this._drawIndex = this._visible = this._painted = null;
+    this._drawIndex = this._corners = this._visible = this._painted = null;
     this._indexDirty = null;
     this._paintedCount = 0;
   }

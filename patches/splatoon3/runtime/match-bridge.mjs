@@ -9,6 +9,12 @@ export function fields(source) {
   return out;
 }
 
+// Carry only the view boundary, not the WallDrop state/paint scratch.
+export function wallDropView(shot) {
+  const d = shot.type === 'shot' && !shot.s3SpecialWeapon && shot.fidelityWallDrop;
+  return d ? { frame: d.frame, x: d.contactX, y: d.contactY, z: d.contactZ } : null;
+}
+
 export function restore(target, data, THREE) {
   for (const [k, v] of Object.entries(data)) {
     if (v?.xyz) {
@@ -386,10 +392,10 @@ export function createMailbox(send) {
     }
   }
   return {
-    put(packet) {
+    put(packet, cloneWaiting) {
       if (disposed) return;
       // postMessage clones immediately, the waiting queue must do the same.
-      queue.push(inFlight.length < 2 ? packet : structuredClone(packet));
+      queue.push(inFlight.length < 2 ? packet : cloneWaiting ? cloneWaiting(packet) : structuredClone(packet));
       pump();
     },
     complete(first, last, buffers) {
@@ -428,6 +434,30 @@ export function trackShots(system) {
   };
 }
 
+// A swimming actor touches its film every step. The page needs only the actor
+// and the surface under it, and only the last touch of a reply is drawn.
+export function recordWake(events, touched, actors, actor) {
+  const index = actors.indexOf(actor);
+  if (index < 0) return;
+  let row = touched.get(index);
+  if (!row) {
+    touched.set(index, (row = { index }));
+    events.push(['wake', row]);
+  }
+  row.face = actor.ground?.face;
+  row.wall = actor.climbing && actor.wallHit?.hit ? actor.wallHit.point.toArray() : null;
+}
+
+// The film follows the page's own actor, never a copy of the Worker's.
+export function presentWake(fx, actor, { face, wall }) {
+  if (actor.ground) actor.ground.face = face;
+  if (actor.wallHit) {
+    actor.wallHit.hit = !!wall;
+    if (wall) actor.wallHit.point.fromArray(wall);
+  }
+  fx?.wake?.(actor.pos, actor.vel, actor.color, 0, actor.groundN, actor);
+}
+
 // The atlas border _pushQuad clips each chart's quads to, by face id. A chart
 // without one is NaN: every comparison fails and nothing is dropped.
 export function paintBorders(paint) {
@@ -441,8 +471,24 @@ export function missesChart(face, border, u0, u1, v0, v1) {
   );
 }
 
-// The wire order is the existing 17 double-precision _pushQuad arguments.
+// One packet can hold several fixed ticks. Each _drawQuads binds the atlas and
+// restores the caller's target; on a tile GPU every bind loads and stores the
+// whole atlas. Holding the atlas bound keeps the same draws in one pass.
 export function replayPaint(paint, q) {
+  const r = paint.renderer;
+  if (!q.length || !paint.rt || typeof r?.setRenderTarget !== 'function' || globalThis.document?.hidden)
+    return replayRecords(paint, q);
+  const target = r.getRenderTarget(), face = r.getActiveCubeFace(), mip = r.getActiveMipmapLevel();
+  r.setRenderTarget(paint.rt);
+  try {
+    replayRecords(paint, q);
+  } finally {
+    r.setRenderTarget(target, face, mip);
+  }
+}
+
+// The wire order is the existing 17 double-precision _pushQuad arguments.
+function replayRecords(paint, q) {
   for (let i = 0; i < q.length;) {
     const id = q[i++];
     if (id === -1) {

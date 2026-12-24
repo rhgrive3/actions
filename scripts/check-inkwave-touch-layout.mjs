@@ -33,7 +33,7 @@ import { installUi } from '/patches/splatoon3/runtime/ui.mjs';
 installUi({ Menus });
 window.mobile=new MobileInput(document.getElementById('game'),{lastDevice:'touch'});
 window.settings={...DEFAULT_SETTINGS};
-window.menus=new Menus(document.getElementById('ui-root'),{getSettings:()=>settings,setSetting:(k,v)=>settings[k]=v,editTouchLayout:()=>mobile.openEditor()});
+window.menus=new Menus(document.getElementById('ui-root'),{getSettings:()=>settings,setSetting:(k,v)=>settings[k]=v,editTouchLayout:()=>mobile.openEditor(),offerTouchLayout:m=>mobile.offerLayout(m)});
 menus.show('settings',{wipe:false,light:false}); window.ready=true;
 </script></html>`;
 const types = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2' };
@@ -89,6 +89,35 @@ try {
       page.on('pageerror', error => report.errors.push(`${engineName}/${name}: ${error.message}`));
       try {
         await page.goto(address); await page.waitForFunction(() => window.ready);
+        // Fresh first run, via title input rather than directly opening a modal.
+        // This catches ordinary menu focus scaling/shifting a hand over its neighbour.
+        await page.evaluate(() => {
+          localStorage.removeItem('inkwave.touchLayout'); mobile.layout = {};
+          menus.show('title', { wipe: false, light: false });
+        });
+        // The title intentionally ignores touches inside its 350ms admission window.
+        await page.waitForFunction(() => menus._scr?.name === 'title' && performance.now() - menus._shownAt >= 350);
+        await page.locator(built ? '[data-title-start]' : '.iw-title').tap();
+        const chooser = page.locator('.iw-touch-preset');
+        await chooser.waitFor({ state: 'visible' });
+        // Wait for the card's finite pop before reading its transformed descendants.
+        await chooser.locator('.iw-modal__card').evaluate(async card => {
+          await Promise.allSettled(card.getAnimations().map(a => a.finished));
+        });
+        const geometry = await chooser.evaluate(m => {
+          const [left, right] = ['.iw-preset-two', '.iw-preset-three'].map(s => m.querySelector(s));
+          const a = left.getBoundingClientRect(), b = right.getBoundingClientRect();
+          const hit = (el, r) => el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          return { gap: b.left - a.right, heights: [a.height, b.height], hit: hit(left, a) && hit(right, b) };
+        });
+        assert(geometry.gap >= 8 && geometry.heights.every(h => h >= 44) && geometry.hit,
+          'First-run preset choices stay independently visible and tappable: ' + JSON.stringify(geometry));
+        const chosen = name === 'small-phone-portrait' ? 'three' : 'two';
+        await chooser.locator('.iw-preset-' + chosen).tap();
+        await chooser.waitFor({ state: 'hidden' });
+        assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('inkwave.touchLayout')).preset), chosen);
+        await page.evaluate(() => menus.show('settings', { wipe: false, light: false }));
+        entry.checks.push('first-run-preset-geometry-and-selection');
         {
           // Exercise the production menu fitter, using the raw implementation
           // when present and the installer fallback on older mirrored source.

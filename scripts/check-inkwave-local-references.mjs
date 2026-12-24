@@ -131,7 +131,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "loading-cache/runtime/startup.mjs",
     "sourceInputKey": "upstream/local-hair/game-boot.mjs",
     "sourceSha256": "15fade306572486eecea4c2998dd4309888b5656659b4f2ebffb93f14f979ae7",
-    "targetSha256": "e0f7330d6b38f5ebedec7da6c5f509e1b07762bf0cde120575cffe148b3037a4"
+    "targetSha256": "db53bb7eb7555dd86b844b02cc137844d35dabcb58a93f9a96bcd7da387e0490"
   },
   {
     "source": "inkwave-public/src/game/showcase.js",
@@ -141,6 +141,15 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "sourceInputKey": "upstream/src/game/showcase.js",
     "sourceSha256": "6b14a68d47f2bce2f538b45b5ca1ad2e3bdb6c8496f4bf2c8362ef640739417b",
     "targetSha256": "4fef8568c3735a8e26d375a0d0c184cfdd22fcbf42937704c5dc4a2417b18bfc"
+  },
+  {
+    "source": "inkwave-public/src/dev/profile-lab-child.mjs",
+    "ref": "../../patches/splatoon3/runtime/clock.mjs",
+    "target": "patches/splatoon3/runtime/clock.mjs",
+    "inputKey": "patch/runtime/clock.mjs",
+    "sourceInputKey": "upstream/src/dev/profile-lab-child.mjs",
+    "sourceSha256": "f1343750165a19873a4a0da49c1a2704d1e925760d6102a7702cee8a12ed678e",
+    "targetSha256": "24f76cd3764943599d02022ea35a382e21ba6bfbf1c104dbed8dcaaf070b88e8"
   }
 ]);
 const digest = b => createHash('sha256').update(b).digest('hex');

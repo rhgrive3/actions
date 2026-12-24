@@ -3,12 +3,33 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { createGpuRenderTimer, installHitchTracer } from '../range-hitch-tracer.mjs';
-import { createFrameTimingProbe } from '../range-frame-profiler.mjs';
+import { createFrameTimingProbe, buildCompactProfilerReport } from '../range-frame-profiler.mjs';
 import { profileRangeAcceptanceSnapshot } from '../../../scripts/inkwave-range-profile-acceptance.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { FixedClock } from '../../splatoon3/runtime/clock.mjs';
 import { installDebugAB } from '../debug-ab-runtime.mjs';
 import { setup as setupNativePhysics } from '../../native-stages/tests/fixtures/bvh-query-fixture.mjs';
+
+test('Copy trace reports a bounded Worker reason, not private exceptions or a pack fallback as a failed Worker', () => {
+ const game={_frame(){}}, trace=installHitchTracer(game,{env:{__G:{}}});
+ const copy=()=>JSON.parse(buildCompactProfilerReport(trace.snapshot())).matchWorker;
+ try {
+   assert.deepEqual(copy(),{state:'not-recorded'});
+   game.matchWorkerStats={state:'fallback',error:'https://example.invalid/?token=private',failureStage:'wait-ready',failureReason:'worker-reported-error',failureType:'DataCloneError'};
+   assert.deepEqual(copy().failure,{stage:'wait-ready',reason:'worker-reported-error',type:'DataCloneError'});
+   game.matchWorkerStats.failureType='secret';game.matchWorkerStats.failureReason='secret';game.matchWorkerStats.failureStage='secret';
+   const row=copy();
+   assert.deepEqual(row.failure,{stage:'unknown',reason:'unknown'});
+   assert.doesNotMatch(JSON.stringify(row),/secret|token|https:/);
+   game.matchWorkerStats={state:'running',nativeTurfPack:'fallback',presented:1,presentMs:3};
+   assert.equal(copy().state,'running');assert.equal(copy().nativeTurfPack,'fallback');assert.equal(copy().failure,undefined);
+   game.matchWorkerStats={state:'https://example.invalid/',maxPending:'private-payload',presented:'private-count'};
+   const invalidShape=copy();
+   assert.equal(invalidShape.state,'unknown');
+   assert.equal(invalidShape.maxPending,undefined);assert.equal(invalidShape.presented,undefined);
+   assert.doesNotMatch(JSON.stringify(invalidShape),/https:|private/);
+ } finally { trace.dispose(); }
+});
 
 test('explicit 30-second capture retains every delivered frame beyond the rolling HUD window', () => {
  let clock=0, calls=0;

@@ -4,7 +4,7 @@ import { holdSpawnPose } from './spawn-pose-motion.mjs';
 import { emit } from '../../../src/core/ctx.js';
 import { captureFinishMapSnapshot } from './turf-finish.mjs';
 import { advanceIntroPresentation } from './intro-presentation.mjs';
-import { replayPaint, restore, withRandom } from './match-bridge.mjs';
+import { presentWake, replayPaint, restore, withRandom } from './match-bridge.mjs';
 
 // Each record is an existing PaintSystem._pushQuad call or a draw/dry
 // boundary. No body stamp, growth or turf credit may run twice.
@@ -13,7 +13,7 @@ function applyCells(paint, d) {
   paint.version = d.version;
 }
 
-function applyPaint(paint, d) {
+function applyPaint(paint, d, detail) {
   paint.useFixedPaintClock();
   applyCells(paint, d);
   paint.counts[0] = d.counts[0];
@@ -30,7 +30,8 @@ function applyPaint(paint, d) {
     }
     paint.inkDirty = d.dirty;
   }
-  replayPaint(paint, d.atlas);
+  if (detail) detail.paintReplay(paint, d.atlas, replayPaint);
+  else replayPaint(paint, d.atlas);
 }
 
 function actors(m, d) {
@@ -86,14 +87,20 @@ function pose(G, a, row) {
   }
 }
 
-function projectiles(G, d) {
+function projectiles(G, d, detail) {
   const p = G.projectiles;
   const old = new Map(p.list.map((x) => [x._workerShot, x]));
   p.list.length = 0;
   for (const row of d.shots) {
-    const shot = old.get(row.id) || { _workerShot: row.id };
+    let shot = old.get(row.id);
+    if (!shot) {
+      const t = detail?.now();
+      shot = { _workerShot: row.id };
+      detail?.created(t);
+    }
     old.delete(row.id);
     restore(shot, row.body, THREE);
+    shot._workerWallDrop = row.wallDrop;
     shot.owner = G.actors[row.owner];
     p.list.push(shot);
   }
@@ -103,17 +110,19 @@ function projectiles(G, d) {
   p._draw();
 }
 
-function bombs(G, d) {
+function bombs(G, d, detail) {
   const system = G.projectiles;
   const old = new Map(system.bombs.map((b) => [b._workerBomb, b]));
   system.bombs.length = 0;
   for (const row of d.bombs) {
     let b = old.get(row.id);
     if (!b) {
+      const t = detail?.now();
       const model = buildThrownBombModel(THREE, row.model, system._bombMat(row.body.team).clone());
       b = { _workerBomb: row.id, mesh: new THREE.Group(), body: model.body, s3Model: model };
       b.mesh.add(model.root);
       G.scene.add(b.mesh);
+      detail?.created(t);
     }
     old.delete(row.id);
     restore(b, row.body, THREE);
@@ -145,7 +154,8 @@ export function deferHiddenPoses(events) {
   }
 }
 
-export function present(G, m, d, syncMap) {
+export function present(G, m, d, syncMap, detail) {
+  let t = detail?.now();
   deferHiddenPoses(d.events);
   G.time = d.time;
   m.time = d.remaining;
@@ -181,10 +191,18 @@ export function present(G, m, d, syncMap) {
     if (G.paint.inkDirty) G.paint.inkDirty.full = true;
     captureFinishMapSnapshot(m, G.game.minimap);
   }
-  applyPaint(G.paint, d);
+  detail?.phase('headerAndDeadline',t);
+  t = detail?.now();
+  applyPaint(G.paint, d, detail);
+  detail?.phase('paintAndCells',t);
+  t = detail?.now();
   actors(m, d);
-  projectiles(G, d);
-  bombs(G, d);
+  detail?.phase('actorStateApply',t);
+  t = detail?.now();
+  projectiles(G, d, detail);
+  bombs(G, d, detail);
+  detail?.phase('projectileAndBombApply',t);
+  t = detail?.now();
   advanceIntroPresentation(G.game);
   for (const [kind, value, extra] of d.events) {
     if (kind === 'state') {
@@ -211,7 +229,8 @@ export function present(G, m, d, syncMap) {
         return v;
       });
       G.fx?.[value.method]?.(...args);
-    } else if (kind === 'pose') pose(G, m.actors[value.index], value);
+    } else if (kind === 'wake') presentWake(G.fx, m.actors[value.index], value);
+    else if (kind === 'pose') pose(G, m.actors[value.index], value);
     else if (kind === 'trigger') m.actors[value.index].character.trigger(value.name, value.arg);
     else {
       const payload = {};
@@ -233,4 +252,5 @@ export function present(G, m, d, syncMap) {
     if (a.character.visible !== row.visible) a.character.setVisible(row.visible);
     if (d.count && !d.paused) a.presentSpawn?.(d.count / 60);
   });
+  detail?.phase('eventsAndPose',t);
 }

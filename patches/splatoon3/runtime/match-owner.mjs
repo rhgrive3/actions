@@ -68,6 +68,7 @@ function initial(G, m, game) {
   const level = { ...G.level.data, manifest: { ...G.level.manifest, faces } };
   return {
     type: 'init',
+    ...(game._iwABFixture?.setupObserved && !G.netm ? { offlineProfileSeed: game._iwABFixture.seed } : {}),
     opts,
     nav,
     random: setups.get(m),
@@ -122,6 +123,8 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       started = false,
       checking = false,
       timeout;
+    // Record protocol boundaries, not a guessed root cause. No per-frame probes.
+    let stage = 'construct';
     let map,
       bordersOf,
       restoreTargets,
@@ -130,7 +133,29 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     const paint = G.paint;
     const smooth = verify ? null : createSmoother(m, G.projectiles);
     if (verify) paint._workerDirty = new Set();
-    const mailbox = createMailbox((message, buffers) => worker.postMessage(message, buffers));
+    let debugSink, workerTrace, debugEpoch;
+    function traceFor() {
+      const current = game._iwDebugTimeline;
+      if (current !== debugSink || current?.captureEpoch !== debugEpoch) {
+        workerTrace?.close();
+        debugSink = current;
+        debugEpoch = current?.captureEpoch;
+        workerTrace = current?.createMatchWorker?.();
+      }
+      return workerTrace;
+    }
+    const mailbox = createMailbox((message, buffers) => {
+      game._iwDebugPhases?.stampSend(message, pending.get(message.frames[0].id)?.sent);
+      const trace = traceFor();
+      let timing;
+      if (trace) for (const f of message.frames) {
+        const t = pending.get(f.id)?.timeline;
+        if (t?.trace === trace) { timing=t; break; }
+      }
+      if (timing)
+        trace.dispatch(message, buffers, timing, () => worker.postMessage(message, buffers), ping => worker.postMessage(ping));
+      else worker.postMessage(message, buffers);
+    });
     function close() {
       if (disposed) return;
       disposed = true;
@@ -138,6 +163,8 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       map?.close();
       restoreTargets?.();
       mailbox.close();
+      workerTrace?.lifecycle('closed');
+      workerTrace?.close();
       clearTimeout(timeout);
       worker?.terminate();
       off();
@@ -150,9 +177,13 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     const off = on('match:dispose', (e) => {
       if (e.match === m) close();
     });
-    function fail(error) {
+    function fail(error, reason = 'exception', type = error?.name) {
       if (disposed) return;
       stats.state = started ? 'error' : 'fallback';
+      stats.failureStage = stage;
+      stats.failureReason = reason;
+      stats.failureType = type;
+      traceFor()?.lifecycle(stats.state);
       stats.error = String(error?.stack || error);
       console.warn('[INKWAVE match thread]', stats.error);
       close();
@@ -183,6 +214,8 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
         if (checking || (verify && (m.state === 'judge' || m.state === 'results'))) return false;
         options ??= {};
         try {
+          const trace = traceFor();
+          const traceStart = trace?.wants(stats.sent + 1) ? trace.now() : null;
           const sample = !!options.sampleOnly;
           const freeze = !!options.freezeInput;
           const before = clock.ticks;
@@ -202,6 +235,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
               if (dropped) {
                 clock.accumulator = Math.max(0, clock.accumulator - dropped);
                 stats.droppedSeconds += dropped;
+                trace?.debt(dropped, stats.sentTicks - stats.ticks);
               }
             }
             if (!game._s3Ticked) return rememberAim(host, dt);
@@ -280,12 +314,22 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           }
           const id = ++stats.sent;
           stats.sentTicks += packet.count;
-          pending.set(id, { tick: clock.ticks, sent: performance.now(), proof: verify ? proof(G) : null });
+          const queuedAt = performance.now();
+          const timing = traceStart !== null ? { trace, begin: traceStart, queued: queuedAt, frame: trace.currentFrame() } : null;
+          const pendingFrame = { tick: clock.ticks, sent: queuedAt, proof: verify ? proof(G) : null };
+          if (timing) pendingFrame.timeline = timing;
+          pending.set(id, pendingFrame);
           stats.maxPending = Math.max(stats.maxPending, pending.size);
           if (verify) {
             paint._workerDirty.clear();
-            worker.postMessage(packet);
-          } else mailbox.put(packet);
+            if (timing) trace.dispatch(packet, [], timing, () => worker.postMessage(packet), ping => worker.postMessage(ping));
+            else worker.postMessage(packet);
+          } else if (timing) mailbox.put(packet, value => {
+            timing.cloneStart = trace.now();
+            try { return structuredClone(value); }
+            finally { timing.cloneEnd = trace.now(); }
+          });
+          else mailbox.put(packet);
           if (consume) {
             game.input.endFrame();
             if (!sample) game.input._s3PadCanceled = false;
@@ -302,19 +346,32 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     };
     try {
       m._simulationOwner = owner;
+      traceFor()?.lifecycle('construct');
       worker = new Worker(new URL('../../../match-worker/patches/splatoon3/bootstrap.mjs', import.meta.url), {
         type: 'module',
         name: 'inkwave-match',
       });
-      timeout = setTimeout(() => fail('Worker startup timeout'), 60000);
-      worker.onerror = (e) => fail(e.message + ' ' + e.filename + ':' + e.lineno);
-      worker.onmessageerror = () => fail('Worker message decode failed');
-      worker.onmessage = ({ data }) => {
+      stage = 'wait-boot';
+      timeout = setTimeout(() => fail('Worker startup timeout', 'startup-timeout'), 60000);
+      worker.onerror = (e) => fail(e.message + ' ' + e.filename + ':' + e.lineno, 'worker-error-event', e.error?.name);
+      worker.onmessageerror = () => fail('Worker message decode failed', 'message-decode');
+      worker.onmessage = event => {
         if (disposed) return;
+        const probe = game._iwDebugPhases, trace = traceFor();
+        const arrival = probe?.awaiting || trace?.awaiting ? performance.now() : null;
+        const data = event.data;
+        if (data?.type === 'debug-match-clock-ack') {
+          trace?.clockReply(data, arrival);
+          return;
+        }
+        const accessEnd = arrival !== null && trace?.awaiting ? trace.now() : null;
         if (game.match !== m || G.match !== m || G.netm || !flow.current()) return close();
+        const sampled = probe?.awaiting && arrival !== null && probe.receive(data, arrival, probe.now());
         try {
-          if (data.type === 'error') throw Error(data.message + ' ' + data.stack);
+          if (data.type === 'error') return fail(Error(data.message + ' ' + data.stack), 'worker-reported-error', typeof data.message === 'string' ? data.message.slice(0,32).split(':')[0] : undefined);
           if (data.type === 'boot') {
+            stage = 'send-init';
+            trace?.lifecycle('boot');
             const packet = { ...initial(G, m, game), verify };
             const turf = reuseTurfPack && G.level.native ? NativeLevel.workerTurfPack(G.level, packet.level, nativeStageBuild) : null;
             if (turf) {
@@ -330,14 +387,19 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
                 worker.postMessage(packet);
               }
             } else worker.postMessage(packet);
+            stage = 'wait-ready';
+            trace?.lifecycle('init-posted');
             return;
           }
           if (data.type === 'ready') {
+            stage = 'accept-ready';
+            trace?.lifecycle('ready');
             clearTimeout(timeout);
             if (stats.nativeTurfPack === 'sent') stats.nativeTurfPack = data.turfPack === true ? 'used' : 'fallback';
             map = forwardMap(m, verify, () => checking);
             if (!verify) restoreTargets = mirrorTargets(G, m);
             started = true;
+            stage = 'active';
             stats.state = verify ? 'verifying' : 'running';
             m._simulationOwner = owner;
             resolve();
@@ -345,6 +407,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           }
           const first = data.first ?? data.id;
           if (first !== stats.received + 1 || !pending.has(data.id)) throw Error('Worker sequence');
+          const traceRow = accessEnd !== null ? trace.receive(data, arrival, accessEnd) : null;
           stats.received = data.id;
           stats.ticks += data.count;
           stats.maxAckMs = Math.max(stats.maxAckMs, performance.now() - pending.get(first).sent);
@@ -362,22 +425,33 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             stats.paintBytes += bytes;
             stats.maxPaintBytes = Math.max(stats.maxPaintBytes, bytes);
             const begun = performance.now();
-            present(G, m, data, !map?.queue.length && data.id >= lastMapPacket);
-            smooth.record(pending.get(data.id).tick);
+            const detail = sampled ? probe.startPresent(G) : null;
+            try {
+              present(G, m, data, !map?.queue.length && data.id >= lastMapPacket, detail);
+              const t = detail?.now();
+              smooth.record(pending.get(data.id).tick);
+              detail?.phase('smoothHistory',t);
+            } finally {
+              if (traceRow) trace.present(traceRow, begun, trace.now());
+              detail?.finish();
+            }
             // Runs between frames, so frame timings never include it.
             const spent = performance.now() - begun;
             stats.presented++;
             stats.presentMs += spent;
             stats.maxPresentMs = Math.max(stats.maxPresentMs, spent);
           }
+          const ackStart = traceRow ? trace.now() : null;
           for (let id = first; id <= data.id; id++) pending.delete(id);
           if (!verify && m.state !== 'judge' && m.state !== 'results')
             mailbox.complete(first, data.id, [data.cells.buffer, data.atlas.buffer]);
+          if (traceRow) trace.ack(traceRow, ackStart, trace.now());
           if (verify ? data.proof[1] === 'judge' : m.state === 'judge' || m.state === 'results') close();
         } catch (error) {
           fail(error);
         }
       };
+      if (game._iwABFixture?.setupObserved && !G.netm) game._iwABFixture.bindWorker?.(worker, stats);
     } catch (error) {
       fail(error);
     }

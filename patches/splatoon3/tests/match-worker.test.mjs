@@ -8,6 +8,8 @@ import {
   replayPaint,
   paintBorders,
   missesChart,
+  recordWake,
+  presentWake,
   trackShots,
   capturePadMotion,
   signalInput,
@@ -19,6 +21,7 @@ import {
   sampleInput,
   replay,
   withRandom,
+  wallDropView,
 } from '../runtime/match-bridge.mjs';
 import { FixedClock } from '../runtime/clock.mjs';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
@@ -200,7 +203,7 @@ test('照合モードはメインのジャイロ入力を消費しない', () =>
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-function hostFixture(controller, options, turfTest) {
+function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTimeout}) {
   const mapSync = [];
   let disposed,
     worker,
@@ -234,8 +237,8 @@ function hostFixture(controller, options, turfTest) {
   const prepare = vm.runInNewContext(code + '\nprepare', {
     Worker: Thread,
     URL,
-    setTimeout,
-    clearTimeout,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
     performance,
     structuredClone,
     createMailbox,
@@ -333,14 +336,41 @@ test('起動失敗なら通常経路に戻り、試合開始後の障害なら�
   a.worker.onerror({ message: 'boot' });
   await a.ready;
   assert.equal(a.match._simulationOwner, undefined);
+  assert.deepEqual([a.game.matchWorkerStats.state,a.game.matchWorkerStats.failureStage,a.game.matchWorkerStats.failureReason],
+    ['fallback','wait-boot','worker-error-event']);
   assert(a.worker.stopped);
   const b = hostFixture();
   b.worker.receive({ type: 'ready' });
   await b.ready;
   b.worker.onerror({ message: 'failed' });
   assert(b.worker.stopped && b.match.paused);
+  assert.deepEqual([b.game.matchWorkerStats.state,b.game.matchWorkerStats.failureStage,b.game.matchWorkerStats.failureReason],
+    ['error','active','worker-error-event']);
   assert.equal(b.step(0.1), true);
   assert.equal(b.clock.ticks, 0);
+});
+test('the unchanged 60 s deadline distinguishes waiting for the module and waiting for the world', async () => {
+  for (const boot of [false,true]) {
+    let expire,millis;
+    const h = hostFixture(null,{}, {makePack:()=>null}, {
+      setTimeout(fn,ms){expire=fn;millis=ms;return 1;}, clearTimeout(){},
+    });
+    if (boot) h.worker.receive({type:'boot'});
+    assert.equal(millis,60000);expire();await h.ready;
+    assert.deepEqual([h.game.matchWorkerStats.state,h.game.matchWorkerStats.failureStage,h.game.matchWorkerStats.failureReason],
+      ['fallback',boot?'wait-ready':'wait-boot','startup-timeout']);
+    assert.equal(h.match._simulationOwner,undefined);
+  }
+});
+test('boot, INIT and material-pack failure retain distinct diagnostic meanings', async () => {
+  const h = hostFixture(null, {}, {rejectTransfer:true, makePack:()=>({packed:Uint8Array.of(1)})});
+  h.worker.receive({type:'boot'});
+  assert.equal(h.game.matchWorkerStats.nativeTurfPack,'fallback');
+  assert.equal(h.game.matchWorkerStats.state,'loading');
+  h.worker.receive({type:'error',message:'DataCloneError: example',stack:'private local URL'});
+  await h.ready;
+  assert.deepEqual([h.game.matchWorkerStats.state,h.game.matchWorkerStats.failureStage,h.game.matchWorkerStats.failureReason,h.game.matchWorkerStats.failureType],
+    ['fallback','wait-ready','worker-reported-error','DataCloneError']);
 });
 test('入力の採取後、確定済みの1段だけ進む間に届く次の押下は保持する', async () => {
   const h = hostFixture();
@@ -1009,6 +1039,41 @@ test('専用描画の弾も応答の間を補間し、弾の実データは変�
   assert(drawn.some((f) => f[0] === null) && drawn.some((f) => f[0]));
 });
 
+test('batched rod presentation uses the real contact before sliding along a wall', () => {
+  for (const existed of [true, false]) {
+    const h = smoothFixture();
+    const drawn = [];
+    const shot = { pos: new THREE.Vector3(0, 1, 0), start: new THREE.Vector3(0, 1, 0), seed: .5, age: 0 };
+    h.projectiles.list = existed ? [shot] : [];
+    h.projectiles.drawTimedShapes = function () {
+      if (shot._viewHidden || !this.list.length) return;
+      drawn.push({ tick: h.x(), pos: shot.pos.toArray(), age: shot.age, drip: shot._viewWallDrip });
+    };
+    h.answer(0, 0);
+    if (!existed) h.projectiles.list.push(shot);
+    const drop = { frame: 2, contactX: 2, contactY: 1, contactZ: 0, hit: {} };
+    shot._workerWallDrop = structuredClone(wallDropView({ type: 'shot', fidelityWallDrop: drop }));
+    assert.deepEqual(shot._workerWallDrop, { frame: 2, x: 2, y: 1, z: 0 });
+    assert.equal(wallDropView({ type: 'shot', fidelityWallDrop: null }), null);
+    assert.equal(wallDropView({ type: 'blast', fidelityWallDrop: drop }), null);
+    assert.equal(wallDropView({ type: 'shot', s3SpecialWeapon: true, fidelityWallDrop: drop }), null);
+    shot.pos.set(2, 0, 0); shot.age = 2 / 60;
+    h.answer(4, 4);
+    for (let now = 0; now <= 6; now += .25) h.smoother.draw(now);
+    assert(drawn.some(f => f.tick > 0 && f.tick < 2), 'airborne view is still drawn');
+    assert(drawn.some(f => f.tick >= 2 && f.tick < 4), 'wall drop is already drawn at its own shown time');
+    for (const f of drawn) {
+      const expected = f.tick < 2 ? [f.tick, 1, 0] : [2, 1 - (f.tick - 2) * .5, 0];
+      assert(f.pos.every((v, i) => Math.abs(v - expected[i]) < 1e-9), JSON.stringify(f));
+      assert.equal(f.drip, f.tick >= 2);
+      assert(Math.abs(f.age - Math.min(f.tick, 2) / 60) < 1e-9);
+    }
+    assert.deepEqual(shot.pos.toArray(), [2, 0, 0]);
+    assert.equal(shot.age, 2 / 60);
+    assert.equal(Object.hasOwn(shot, '_viewWallDrip'), false);
+  }
+});
+
 test('送る前に省く塗りの描画は、画面側が捨てる描画とちょうど同じ', () => {
   const source = readFileSync(new URL('../../../inkwave-public/src/world/paint.js', import.meta.url), 'utf8');
   const body = source.match(/\n  _pushQuad\([^]*?\n  }\n/)[0];
@@ -1055,4 +1120,32 @@ test('余白は最初の段と、塗りの配置が変わった後にだけ送�
   h.step(1 / 60);
   assert.deepEqual([...sent()], [1.5 / 30]);
   h.dispose();
+});
+
+test('泳ぎの水膜は、コピーではなく画面側のキャラ自身へ1返信に1回だけ伝える', () => {
+  const actor = (extra) => ({
+    pos: new THREE.Vector3(), vel: new THREE.Vector3(), color: 1, groundN: new THREE.Vector3(0, 1, 0),
+    ground: { face: -1 }, wallHit: { hit: false, point: new THREE.Vector3() }, ...extra,
+  });
+  const source = [actor(), actor({ climbing: true })], events = [], touched = new Map();
+  source[0].ground.face = 4;
+  recordWake(events, touched, source, source[0]);
+  Object.assign(source[1].wallHit, { hit: true });
+  source[1].wallHit.point.set(1, 2, 3);
+  recordWake(events, touched, source, source[1]);
+  source[0].ground.face = 9;
+  recordWake(events, touched, source, source[0]);
+  recordWake(events, touched, source, actor());
+  assert.equal(events.length, 2);
+  const page = [actor(), actor()], seen = [];
+  const fx = { wake: (...args) => seen.push(args[5]) };
+  for (const [kind, row] of structuredClone(events)) {
+    assert.equal(kind, 'wake');
+    presentWake(fx, page[row.index], row);
+  }
+  assert.ok(seen.length === 2 && seen[0] === page[0] && seen[1] === page[1]);
+  assert.equal(page[0].ground.face, 9);
+  assert.equal(page[0].wallHit.hit, false);
+  assert.equal(page[1].wallHit.hit, true);
+  assert.deepEqual(page[1].wallHit.point.toArray(), [1, 2, 3]);
 });

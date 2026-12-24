@@ -16,7 +16,7 @@ const closureHashes = new Map([
   ],
   [
     "src/audio/music.js",
-    "095dd539c7a7d95cfc90067086e23f32dfe4d26dd2af4d7db5173a64a8fee631"
+    "5968f1da55dc0ce8a6edeea7040bbc648ccc6b7865cbf0274b8d6fa2aa81ffa1"
   ]
 ]);
 // Classic worker scripts that KTX2Loader fetches as text into a Blob Worker.

@@ -830,3 +830,26 @@ test('試合 Worker の既定値は 公開版の原典ステージのオフラ�
   assert.deepEqual(await run({unavailable:true}), {...main, state:'fallback'});
   assert.deepEqual(await run({reject:true}), {...main, imports:1, state:'fallback'});
 });
+
+test('production startup measures only its owned world and character awaits without altering flow order',async()=>{
+  const h=boot(PRODUCTION,['world','warm']);
+  let stamp=0;
+  const observed=[];
+  h.game._iwGameCpu={beginAsync(kind){
+    observed.push([kind,'enter',stamp]);
+    return {finish(returned){observed.push([kind,returned?'returned':'threw',stamp]);}};
+  }};
+  const pending=h.start(false);
+  await h.reached.world.promise;
+  assert.deepEqual(observed,[['game.readiness.world','enter',0]]);
+  stamp=47;
+  h.gates.world.resolve({dispose(){}});
+  await h.reached.warm.promise;
+  assert.deepEqual(observed,[
+    ['game.readiness.world','enter',0],['game.readiness.world','returned',47],
+    ['game.readiness.characters','enter',47],
+  ]);
+  stamp=81;h.gates.warm.resolve();await pending;
+  assert.deepEqual(observed.at(-1),['game.readiness.characters','returned',81]);
+  assert.ok(h.calls.some(x=>x[0]==='start'));
+});

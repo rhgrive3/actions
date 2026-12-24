@@ -131,7 +131,7 @@ const IDENTITY_FILES = [
   'landscape-weapon-drawer-adapter.mjs',
   'landscape-home-adapter.mjs',
   'landscape-weapons-adapter.mjs',
-  'locker-gear-catalog-adapter.mjs', 'locker-gear-catalog-style.mjs',
+  'locker-gear-catalog-adapter.mjs', 'locker-gear-catalog-style.mjs', 'locker-editorial-pose-adapter.mjs',
   'landscape-online-adapter.mjs',
   'landscape-settings-adapter.mjs',
   'offscreen-hair-target-adapter.mjs',
@@ -152,7 +152,9 @@ const IDENTITY_FILES = [
   'input-lens-queue-adapter.mjs',
   'native-env-overdraw-adapter.mjs',
   'exact-vertex-share.mjs',
+  'scenery-sector-cull.mjs',
   'native-draw-runs.mjs',
+  'deferred-programs.mjs',
   'boss-warm-rt-adapter.mjs',
   'camera-fov-cache-adapter.mjs',
   'cloth-derivative-adapter.mjs',
@@ -162,6 +164,9 @@ const IDENTITY_FILES = [
   'motion-kernel.mjs',
   'nonwasm-waste-adapter.mjs',
   'gpu-waste-20261218-adapter.mjs',
+  'fitted-kid-geometry-adapter.mjs',
+  'fitted-kid-geometry.mjs',
+  'source-motion-transport.mjs', 'source-motion-loader.mjs', 'source-motion-transport-adapter.mjs',
   'render-first-adapter.mjs',
   'early-flush-adapter.mjs',
   'ink-shading-lite-adapter.mjs',
@@ -177,6 +182,8 @@ const IDENTITY_FILES = [
     .map(name => 'assets/stage-photos/' + name),
   ...fs.readdirSync(new URL('./assets/weapon-thumbnails/', import.meta.url)).filter(name => name.endsWith('.png')).sort()
     .map(name => 'assets/weapon-thumbnails/' + name),
+  ...fs.readdirSync(new URL('./assets/locker-photos/', import.meta.url)).filter(name => name.endsWith('.png')).sort()
+    .map(name => 'assets/locker-photos/' + name),
   'loading-screen-adapter.mjs', 'assets/loading/arena.webp',
   'mural-atlas-adapter.mjs',
   'bot-paint-observation-adapter.mjs',
@@ -221,7 +228,7 @@ const IDENTITY_FILES = [
   'paint-attribute-upload-cache.mjs', 'native-paint-tick-batch.mjs', 'native-paint-transfer.mjs',
   'paint-render-regions-adapter.mjs', 'paint-profile-batch.mjs', 'paint-profile-draw-runs.mjs', 'paint-profile-bounds.mjs', 'paint-profile-shader.mjs', 'paint-profile-compatibility.mjs', 'paint-dry-regions.mjs', 'paint-dry-region-grid.mjs', 'paint-regional-mips.mjs', 'paint-native-mip-guard.mjs',
   'geometry-build-storage.mjs', 'geometry-build-storage-adapter.mjs', 'runtime-frame-scratch-adapter.mjs', 'motion-diagnostics.mjs', 'shoe-read-transform-adapter.mjs', 'scenery-bounds-adapter.mjs',
-  'range-frame-pacing.mjs', 'refresh-aware-dynres-adapter.mjs', 'range-frame-profiler.mjs', 'range-hitch-tracer.mjs', 'debug-ab-runtime.mjs', 'range-frame-pacing-adapter.mjs',
+  'range-frame-pacing.mjs', 'refresh-aware-dynres-adapter.mjs', 'range-frame-profiler.mjs', 'range-hitch-tracer.mjs', 'debug-phase-attribution.mjs', 'debug-game-cpu.mjs', 'debug-common-timeline.mjs', 'debug-gpu-browser-evidence.mjs', 'debug-worker-timeline.mjs', 'debug-ab-runtime.mjs', 'range-frame-pacing-adapter.mjs',
   // Terminal composition dependencies are build inputs even when this layer's
   // adaptQualitySource does not directly invoke them. Preserve existing order.
   // Full terminal composer owns these additional build-only queue transformers.
@@ -1732,6 +1739,11 @@ function clusterTopology(src, cell, sigs) {
   }
 
   return adaptVisualAudioQueue(rel, adaptOffscreenHairTargets(rel, code, replaceOnce));
+}
+
+// Return the expanded build input paths for audits, before hashing collapses keys.
+export function qualityIdentityPaths() {
+  return IDENTITY_FILES.slice();
 }
 
 export function qualityIdentity() {

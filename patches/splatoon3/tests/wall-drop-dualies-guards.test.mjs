@@ -39,7 +39,9 @@ async function boot({ wall = false } = {}) {
   const profile = JSON.parse(fs.readFileSync(path.join(ROOT, 'patches/splatoon3/profile.json')));
   const api = { ...entry.namespace.install(profile), ...entry.namespace }, { G, THREE, Physics, Level } = api;
   const single = [{ kind: 'box', min: [-100, -.5, -100], max: [100, 0, 100] }];
-  if (wall) single.push({ kind: 'box', min: [-10, 0, 6], max: [10, 20, 7] });
+  if (wall) single.push(wall === true
+    ? { kind: 'box', min: [-10, 0, 6], max: [10, 20, 7] }
+    : { kind: 'obox', center: [0, 10, 6.5], size: [20, 20, 1], rotY: wall });
   const level = new Level({ bounds: { minX: -100, maxX: 100, minZ: -100, maxZ: 100 }, spawnPads: [[-80, 0, 0], [80, 0, 0]], spawnBarrier: 0, single, half: [] });
   const painted = [];
   Object.assign(G, { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), settings: { quality: 'high' }, actors: [], time: 0,
@@ -171,4 +173,58 @@ test('#556 grounded Blaster shots use spreadGround = 0; an admitted jump uses sp
   a.grounded = false; assert.equal(a.weaponRunner._spreadDeg(a.weapon), 0, 'ledge fall without a jump keeps the grounded cone');
   a.s3JumpSerial = (a.s3JumpSerial || 0) + 1; a.weaponRunner.update(1 / 60, { fire: false });
   assert.equal(a.weaponRunner._spreadDeg(a.weapon), a.weapon.spreadAir, 'airborne after an admitted jump keeps spreadAir');
+});
+
+// Exercise the actual installed renderer at the same wall transition that
+// keeps the paint owner alive. Accidental giant rods can pass state-only tests.
+const ROD_WALL_CASES = [
+  ['shooter', (ps, a) => ps.fireShooter(a, a.weapon, 0)],
+  ['dualies', (ps, a) => ps.fireDualies(a, a.weapon, 0, 0)],
+  ['dualies-01', (ps, a) => ps.fireDualies(a, a.weapon, 0, 1)],
+  ['splatling', (ps, a) => ps.fireSplatling(a, a.weapon, 0)],
+];
+
+test('native rod families change to compact ink at flat and rotated wall contact', async t => {
+  for (const wall of [true, 32]) {
+    const f = await boot({ wall });
+    t.after(f.close);
+    const ps = f.G.projectiles, matrix = new f.THREE.Matrix4(), dir = new f.THREE.Vector3();
+    for (const [weapon, fire] of ROD_WALL_CASES) {
+      ps.clear(); f.painted.length = 0;
+      for (const old of f.G.actors) { old.character.dispose(); f.G.scene.remove(old.character.root); }
+      f.G.actors.length = 0;
+      const a = f.make({ weapon }); f.tick(a); a.aimYaw = 0; a.aimPitch = 0;
+      a.aimDir.set(0, 0, 1); a.aimPoint.set(0, a.pos.y + 1.05, 60);
+      fire(ps, a);
+      const p = ps.list.at(-1);
+      assert(p, weapon + ' emits');
+      let longestFlightRod = 0;
+      for (let n = 0; n < 60 && ps.list.includes(p) && !p.fidelityWallDrop; n++) {
+        ps.update(STEP);
+        if (!p.fidelityWallDrop && ps.list.includes(p)) {
+          ps._draw();
+          if (ps.s3ShapeCounts.body) longestFlightRod = Math.max(longestFlightRod, ps._s3Shapes.bodyData.array[0]);
+        }
+      }
+      assert(longestFlightRod > 2, weapon + ' still draws a stretched airborne rod (L=' + longestFlightRod + ')');
+      assert(p.fidelityWallDrop, weapon + ' reaches the wall');
+      const { age, vis } = p, startY = p.pos.y;
+      const savedSplatCount = f.painted.length;
+      for (let n = 0; n < 9; n++) {
+        const before = [p.age, p.fidelityWallDrop.frame, ...p.pos.toArray(), ...p.vel.toArray(), f.painted.length];
+        ps._draw();
+        assert.equal(ps.s3ShapeCounts.body, 1, weapon + ' visible compact ink, not suppressed');
+        ps._s3Shapes.body.getMatrixAt(0, matrix);
+        dir.setFromMatrixColumn(matrix, 2).normalize();
+        assert(Math.abs(dir.y + 1) < 1e-6, weapon + ' drop points down, never back to muzzle');
+        assert(ps._s3Shapes.bodyData.array[0] <= 1.11, weapon + ' wall ink has no historical stretch');
+        assert.equal(p.vis, vis);
+        assert.deepEqual([p.age, p.fidelityWallDrop.frame, ...p.pos.toArray(), ...p.vel.toArray(), f.painted.length], before);
+        ps.update(STEP);
+      }
+      assert.equal(p.age, age, 'original flight age remains frozen');
+      assert(p.pos.y < startY, 'same paint owner slides down');
+      assert(f.painted.length > savedSplatCount, 'wall drop continues painting');
+    }
+  }
 });

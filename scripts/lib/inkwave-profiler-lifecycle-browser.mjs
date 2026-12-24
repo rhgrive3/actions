@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 export const PROFILER_BROWSER_MODULES = Object.freeze([
   'patches/local-quality/range-frame-profiler.mjs',
   'patches/local-quality/range-hitch-tracer.mjs',
+  'patches/local-quality/debug-common-timeline.mjs',
+  'patches/local-quality/debug-game-cpu.mjs',
+  'patches/local-quality/debug-gpu-browser-evidence.mjs',
+  'patches/local-quality/debug-worker-timeline.mjs',
+  'patches/local-quality/debug-phase-attribution.mjs',
+  'patches/local-quality/debug-ab-runtime.mjs',
 ]);
 
 export function profilerLifecycleExpectedHashes(artifacts) {
@@ -21,10 +27,7 @@ export async function collectProfilerLifecycleBrowserEvidence({ expected }) {
   const liveGameProbe = window.__inkwave?._rangeFrameProbe;
   const liveFrame = window.__inkwave?._frame;
   check(!!liveProbe && liveGameProbe === liveProbe && typeof liveFrame === 'function', 'live Range frame probe is not the current owner');
-  const modulePaths = [
-    'patches/local-quality/range-frame-profiler.mjs',
-    'patches/local-quality/range-hitch-tracer.mjs',
-  ];
+  const modulePaths = Object.keys(expected);
   const moduleBindings = [];
   for (const path of modulePaths) {
     const url = new URL(path, document.baseURI);
