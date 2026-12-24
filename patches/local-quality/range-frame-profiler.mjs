@@ -347,6 +347,7 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
           }catch{timeline.capability('worker.instrumentation',{status:'unavailable',reason:'Optional Worker timing module unavailable'});}
         }
         if(disposed)return null;
+        timeline?.beginBrowserCapture();
         const requestedGpuMode = params.get('gpuMode');
         const gpuMode = requestedGpuMode === 'pass-rotate' ? 'pass-rotate' : 'whole-frame';
         tracer = installHitchTracer(game,{env,now,gpuMode});

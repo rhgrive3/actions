@@ -252,11 +252,19 @@ export function createDebugTimeline({now=()=>performance.now(),mode='light',even
     recentEvents.forEach((e,i)=>history.set(base+i,e));
     for(const [sequence,e] of [...history].sort((a,b)=>a[0]-b[0]))if(belongs(ep,e))retain(ep,e,sequence);
   }
+  // Construction alone must not read the clock: a probe may be disposed
+  // before its optional browser observers are ever installed.
+  function beginBrowserCapture(at) {
+    if(browserBoundary!==null)return;
+    const start=at??now();
+    if(finite(start))browserBoundary=start;
+  }
   function observeBrowserEntry(type,entry) {
     if(!evidenceTypes.includes(type)||!entry)return false;
     const audit=browserCounts[type];audit.seen++;
     const start=entry.startTime,duration=entry.duration,end=start+duration;
     if(!finite(start)||!finite(duration)||duration<0||!getBounds(start,end)){audit.invalid++;return false;}
+    beginBrowserCapture();
     if(browserBoundary!==null&&start<browserBoundary){audit.preCapture++;return false;}
     let a=start,b=end,detail=null;
     if(type==='event'){
@@ -296,7 +304,7 @@ export function createDebugTimeline({now=()=>performance.now(),mode='light',even
     return true;
   }
   const sink={
-    now, observeBrowserEntry, mode:forensic?'forensic':'light',
+    now, beginBrowserCapture, observeBrowserEntry, mode:forensic?'forensic':'light',
     get captureEpoch(){return epoch;},
     get sampled(){return active!==null && (forensic||active.id%every===1%every||active.id<=sampleThroughId);},
     get frameId(){return active?.id??null;},get frameSpanId(){return active?.span??null;},
@@ -338,6 +346,7 @@ export function createDebugTimeline({now=()=>performance.now(),mode='light',even
     },
     beginFrame(stamp,requestId=null,source='platform',dispatch=null) {
       const start=now();if(!finite(start))return null;
+      beginBrowserCapture(start);
       const id=++frameId;
       if(prev&&start>=prev.start){
         const f={id:prev.id,span:prev.span,start:prev.start,callbackEnd:prev.end,end:start,source:prev.source,
@@ -469,7 +478,6 @@ export function createDebugTimeline({now=()=>performance.now(),mode='light',even
         parallel:parallel(ev),causal:dependencyPath(ev),aggregates:aggregate(ev),events:ev,anomalies};
     }
   };
-  const initial=now();browserBoundary=finite(initial)?initial:null;
   return sink;
 }
 
