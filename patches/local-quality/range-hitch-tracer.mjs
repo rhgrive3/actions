@@ -1358,6 +1358,16 @@ export function installHitchTracer(game, {
         hitchCount:windowHitches.length,
         hitchWindowFrames:sample.length,
         eventFrameCount:windowEventFrames.length,
+        matchWorker: game.matchWorkerStats ? (() => {
+          const s = game.matchWorkerStats;
+          return {
+            note:'present runs between frames and is not part of frame work',
+            state: s.state, maxAckMs: round(s.maxAckMs), maxPending: s.maxPending,
+            droppedSeconds: round(s.droppedSeconds), viewDelaySteps: round(s.viewDelaySteps),
+            presented: s.presented, presentMeanMs: s.presented ? round(s.presentMs / s.presented) : 0,
+            presentMaxMs: round(s.maxPresentMs),
+          };
+        })() : undefined,
         simulationDebt: debtSlices.length ? {
           note:'frame slices already count toward frame work; timer slices are separate; compare monotonic startMs',
           recent: debtSlices.map(row => ({ ...row })),

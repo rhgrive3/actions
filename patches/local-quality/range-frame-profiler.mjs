@@ -151,6 +151,7 @@ export function buildCompactProfilerReport(raw, shooterAB = null) {
     v:1, schema:"inkwave-v1",
     gpu, pacing, glPeak, ...(glPeakInWindow ? { glPeakInWindow } : {}), scene, frames:frameStats,
     latest:latest ? compactFrame(latest) : undefined,
+    matchWorker:raw?.matchWorker || raw?.trace?.matchWorker || undefined,
     simulationDebt:raw?.simulationDebt || raw?.trace?.simulationDebt || undefined,
     hitches:chosen.map(compactFrame),
     timeline:timeline?.length ? timeline.slice(-24) : undefined,

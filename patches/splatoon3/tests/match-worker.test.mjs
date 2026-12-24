@@ -19,6 +19,8 @@ import {
   withRandom,
 } from '../runtime/match-bridge.mjs';
 import { FixedClock } from '../runtime/clock.mjs';
+import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
+import { createSmoother } from '../runtime/match-smooth.mjs';
 
 const { deferHiddenPoses } = await import(
   'data:text/javascript,' +
@@ -202,6 +204,7 @@ function hostFixture(controller, options, turfTest) {
     worker,
     ends = 0,
     shows = 0;
+  const smooth = [];
   class Thread {
     messages = [];
     constructor(url, options) {
@@ -234,6 +237,11 @@ function hostFixture(controller, options, turfTest) {
     performance,
     structuredClone,
     createMailbox,
+    createSmoother: () => ({
+      record: (tick) => smooth.push(['record', tick]),
+      draw: (now) => smooth.push(['draw', now]),
+      settle: () => smooth.push(['settle']),
+    }),
     NativeLevel: { workerTurfPack: turfTest?.makePack },
     nativeStageBuild: {},
     fields: value => value ?? {},
@@ -287,6 +295,7 @@ function hostFixture(controller, options, turfTest) {
     clock,
     step: (dt, options) => match._simulationOwner.advance(game, dt, options, clock),
     mapSync,
+    smooth,
     counts: () => [ends, shows],
     dispose: () => disposed({ match }),
   };
@@ -831,4 +840,88 @@ test('長いフレームが続いても、応答が届いていれば毎フレ�
   }
   assert.deepEqual(seen, ['', 'KeyW', '', 'KeyW', '', 'KeyW']);
   h.dispose();
+});
+
+test('結果の反映ごとに段を記録し、毎フレーム表示位置を決め、終了時に確定する', async () => {
+  const h = hostFixture();
+  h.worker.receive({ type: 'ready' });
+  await h.ready;
+  h.step(1 / 60);
+  assert.equal(h.smooth[0][0], 'draw');
+  assert(Math.abs(h.smooth[0][1] - 1) < 1e-6);
+  h.worker.receive(reply(1, 1));
+  assert.deepEqual(h.smooth[1], ['record', 1]);
+  h.step(1 / 120); // no step is due, the picture still moves
+  assert(Math.abs(h.smooth[2][1] - 1.5) < 1e-6);
+  assert.equal(h.game.matchWorkerStats.presented, 1);
+  h.dispose();
+  assert.deepEqual(h.smooth.at(-1), ['settle']);
+});
+
+function smoothFixture() {
+  const actor = {
+    alive: true,
+    smoothY: 0,
+    pos: new THREE.Vector3(),
+    character: { visible: true, root: new THREE.Object3D() },
+  };
+  const projectiles = { bombs: [] };
+  const smoother = createSmoother({ actors: [actor] }, projectiles);
+  return {
+    actor,
+    projectiles,
+    smoother,
+    answer(tick, x) {
+      actor.pos.x = actor.character.root.position.x = x;
+      smoother.record(tick);
+    },
+    x: () => actor.character.root.position.x,
+  };
+}
+
+test('60 Hz の結果を約48 fpsで表示しても、1コマの移動量が時間に比例する', () => {
+  const h = smoothFixture();
+  h.answer(0, 0);
+  const frame = 1.26; // steps per 21 ms displayed frame
+  const speeds = [];
+  let sent = 0,
+    before;
+  for (let i = 1; i <= 200; i++) {
+    // The steps sent on the previous frame are answered before this one.
+    if (sent) h.answer(sent, sent * 0.1);
+    const now = i * frame;
+    sent = Math.floor(now);
+    h.smoother.draw(now);
+    if (i > 20) speeds.push((h.x() - before) / frame);
+    before = h.x();
+  }
+  for (const v of speeds) assert(Math.abs(v - 0.1) < 0.01, String(v));
+  assert(sent * 0.1 - h.x() < 0.31, 'about three steps behind at most');
+});
+
+test('結果が遅れても位置を後ろへ戻さず、届いていない先も描かない', () => {
+  const h = smoothFixture();
+  let before = 0;
+  for (let tick = 0; tick <= 60; tick++) {
+    if (tick < 20 || tick >= 30) h.answer(tick, tick * 0.1);
+    h.smoother.draw(tick + 0.5);
+    assert(h.x() >= before - 1e-9);
+    assert(h.x() <= tick * 0.1 + 1e-9);
+    before = h.x();
+  }
+});
+
+test('復活の移動はつながず、終了時は最後の結果をそのまま残す', () => {
+  const h = smoothFixture();
+  h.answer(0, 0);
+  h.answer(1, 50);
+  h.smoother.draw(1.5);
+  assert.equal(h.x(), 50);
+  h.answer(2, 50.1);
+  h.answer(3, 50.2);
+  h.smoother.draw(3.5);
+  assert(h.x() < 50.2);
+  h.smoother.settle();
+  assert.equal(h.x(), 50.2);
+  assert(!('_viewLag' in h.projectiles));
 });

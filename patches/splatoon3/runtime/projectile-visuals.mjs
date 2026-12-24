@@ -732,7 +732,9 @@ export class ProjectileVisualRuntime {
   draw(alpha=1) {
     if(this.disposed)return;
     const previousRollerRecords=this.renderRecordCount;
-    alpha=clamp(finite(alpha,1));this.lastAlpha=alpha;this.bodies=0;this.renderRecordCount=0;this.stats.linkedRollerPairs=0;this.stats.historicalRollerPairs=0;
+    // The match worker's view may trail its newest step by more than one tick.
+    const lag=this.system._viewLag;
+    alpha=lag===undefined?clamp(finite(alpha,1)):1-lag;this.lastAlpha=alpha;this.bodies=0;this.renderRecordCount=0;this.stats.linkedRollerPairs=0;this.stats.historicalRollerPairs=0;
     this.colorDirtyStart=this.capacity*BODY_VERTICES*3;this.colorDirtyEnd=0;
     if(!this.system.list.length&&!this.trails.length){
       if(!this._emptyDraw){if(previousRollerRecords)this.groupOccupied.fill(0);this.geometry.setDrawRange(0,0);this.mesh.visible=false;}
