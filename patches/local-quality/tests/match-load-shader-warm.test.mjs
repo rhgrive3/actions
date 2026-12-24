@@ -224,6 +224,29 @@ test('warmFirstUseMatchPrograms: normal path compiles paint + dryMesh visible + 
   assert.equal(beamPool[0], beam);
 });
 
+test('warmFirstUseMatchPrograms: warms native paint variants and the disabled screen-effect output', async () => {
+  const camera = {}, scene = {}, comp = { readBuffer: { name: 'scene' }, renderToScreen: true, passes: [] };
+  const own = { name: 'linear' }, fused = [{ name: 'gradeExtra' }, { name: 'extra' }];
+  const quad = { material: own }, seen = [];
+  const renderer = makeRenderer({
+    compile: obj => { if (obj === quad) seen.push([obj.material, renderer.getRenderTarget()]); },
+  });
+  const m = {};
+  const game = { match: m, R: { composer: comp, extraPass: { enabled: false, _fsQuad: { _mesh: quad } }, _extraOutputWarmMaterials: () => fused } };
+  const transfer = { name: 'transfer' }, fine = {}, fineDry = {}, target = { name: 'fine' };
+  const paint = { rt: { name: 'paint' }, scene: {}, cam: {}, dryMesh: { visible: false },
+    [Symbol.for('inkwave.native-paint-transfer.state.v1')]: { warmMesh: transfer },
+    nativeDetail: { target, scene: fine, _dryScene: fineDry, camera: {} } };
+  await warmFirstUseMatchPrograms(game, m, { current: () => true }, { renderer, paint, camera, scene, projectiles: {} });
+  const targetOf = obj => renderer.compileAsyncCalls.find(c => c.obj === obj)?.rt;
+  assert.equal(targetOf(transfer), paint.rt);
+  assert.equal(targetOf(fine), target);
+  assert.equal(targetOf(fineDry), target);
+  assert.deepEqual(seen, [[fused[0], null], [fused[1], null]]);
+  assert.equal(quad.material, own, 'the pass keeps its own material');
+  assert.equal(renderer.getRenderTarget().name, 'prevRT');
+});
+
 test('warmFirstUseMatchPrograms: resolves sceneRT from G.post.composer writeBuffer / renderTarget1 fallback', async () => {
   const writeRT = { name: 'writeRT' };
   const rt1 = { name: 'rt1' };

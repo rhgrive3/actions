@@ -37,7 +37,7 @@ test('final pass composes each affected module once and preserves direct-source 
 test('all authored far scenery preserves expanded triangles, instance transforms, normals and colors',async()=>{
  const f=await fixtures,owners=f.map(v=>{const e=Object.create(v.Environment.prototype);e.U={uNight:{value:0}};e.root=new v.THREE.Group();e._buildScenery();return e;});
  for(const name of ['terrain','staticScenery','city','trees','ferris']){
-  const [a,b]=owners.map(e=>e[name]);if(a?.geometry)same(a.geometry,b.geometry,name==='terrain');
+  const [a,b]=owners.map(e=>e[name]);if(a?.geometry)same(a.geometry,b.geometry,true);
   if(a?.instanceMatrix)assert.deepEqual(Array.from(a.instanceMatrix.array),Array.from(b.instanceMatrix.array));
   if(a?.instanceColor)assert.deepEqual(Array.from(a.instanceColor.array),Array.from(b.instanceColor.array));
  }

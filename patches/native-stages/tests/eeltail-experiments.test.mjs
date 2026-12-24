@@ -247,6 +247,8 @@ if (!vm.SourceTextModule) {
     const { render } = await loadRuntimeModules('?nativePerfExperiment=eeltail-dedup,eeltail-dedup-alpha');
     const materials = {
       opaqueMat: { color: [0.8, 0.8, 0.8] },
+      // Its own tint keeps this mesh out of the opaqueMat batch.
+      treeMat: { color: [0.8, 0.8, 0.8], tint: '#c0c0c0' },
       alphaMat: { color: [0.8, 0.8, 0.8], hasAlpha: true },
       glassMat: { color: [0.8, 0.9, 1.0], transparent: true, opacity: 0.4 },
     };
@@ -323,7 +325,7 @@ if (!vm.SourceTextModule) {
       },
       {
         name: 'TreeSlipBodyLike',
-        material: 'opaqueMat',
+        material: 'treeMat',
         verts: treeVerts,
         indices: treeIdx,
       },

@@ -5,7 +5,8 @@
 // This outermost wrapper staggers visual updates for non-local actors while
 // preserving full 60 Hz fidelity for:
 //   - the local player, Practice Range, menus/showcase, forced LOD, uninitialized rigs
-//   - onscreen active firing / sub-firing / special / charging frames (exact rig-bone muzzles)
+//   - onscreen active firing / sub-firing / special / charging frames (exact rig-bone muzzles),
+//     except on the display copy of a match that runs in the worker (`_presentationOnly`)
 //   - form transitions (kid <-> squid), death/respawn, and return-to-view frames
 //
 // Throttling cadence (staggered per actor slot so frame times stay flat):
@@ -90,7 +91,9 @@ export function computeCharacterThrottleStride(ch, s, G, out) {
     out.cam = cam;
   }
   if (distSq === -2) return 1;
-  const combatActive = !!(s.firing || s.subFiring || s.specialActive || (s.charge > 0.01));
+  // The match worker already placed every shot. Its on-screen copy has no
+  // muzzle to supply, so firing far away or off screen needs no extra poses.
+  const combatActive = !ch._presentationOnly && !!(s.firing || s.subFiring || s.specialActive || (s.charge > 0.01));
   if (distSq === -1) return combatActive ? OFFSCREEN_COMBAT_STRIDE : OFFSCREEN_STRIDE;
   if (combatActive) return 1;
   if (distSq >= FAR_DIST_SQ) return FAR_STRIDE;

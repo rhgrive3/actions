@@ -123,7 +123,7 @@ export function drawSplatanaWaves(system, THREE, G) {
     if (horizontal) nh++; else nv++;
   };
   for (const p of system.list) {
-    if (!isSlash(p)) continue;
+    if (!isSlash(p) || p._viewHidden) continue;
     seen.add(p);
     let rec = W.live.get(p);
     const vel = p.vel, sp = vel ? vel.length() : 0;
@@ -187,15 +187,23 @@ export function installSplatanaWavePresentation(api) {
   if (!P || !THREE || Object.hasOwn(P, INSTALLED)) return;
   Object.defineProperty(P, INSTALLED, { value: true });
   const draw = P._draw, clear = P.clear, dispose = P.dispose, disposeVisuals = P.disposeVisuals;
+  const waves = system => {
+    try { system.splatanaWaveCount = drawSplatanaWaves(system, THREE, G); }
+    catch (error) { console.error('[inkwave] splatana wave presentation', error); }
+  };
   P._draw = function (a, b, c) {
     const result = arguments.length === 0 ? draw.call(this)
       : arguments.length === 1 ? draw.call(this, a)
       : arguments.length === 2 ? draw.call(this, a, b)
       : arguments.length === 3 ? draw.call(this, a, b, c)
       : draw.apply(this, arguments);
-    try { this.splatanaWaveCount = drawSplatanaWaves(this, THREE, G); }
-    catch (error) { console.error('[inkwave] splatana wave presentation', error); }
+    if (this._viewLag === undefined) waves(this);
     return result;
+  };
+  const timed = P.drawTimedShapes;
+  P.drawTimedShapes = function () {
+    timed?.call(this);
+    if (this._viewLag !== undefined) waves(this);
   };
   if (typeof clear === 'function') P.clear = function (...args) {
     const result = clear.apply(this, args);

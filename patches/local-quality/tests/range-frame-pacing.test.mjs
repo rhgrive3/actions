@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {
-  detectStableDisplayHz, evenTouchAutoHz, createRefreshProbe, dynamicResolutionBudget,
+  detectStableDisplayHz, createRefreshProbe, dynamicResolutionBudget,
 } from '../range-frame-pacing.mjs';
 import { createFrameTimingProbe } from '../range-frame-profiler.mjs';
 import { adaptRangeFramePacing } from '../range-frame-pacing-adapter.mjs';
@@ -22,12 +22,6 @@ test('actual 60/90/120/144 rAF cadence is detected without conflating FPS caps',
     const p=simulate(hz);
     assert.equal(p.rate,hz,'refresh '+hz);
   }
-  assert.equal(evenTouchAutoHz(0),60);
-  assert.equal(evenTouchAutoHz(60),60);
-  assert.equal(evenTouchAutoHz(90),45);
-  assert.equal(evenTouchAutoHz(120),60);
-  assert.equal(evenTouchAutoHz(144),48);
-  assert.equal(evenTouchAutoHz(165),55);
 });
 test('auto 45/48Hz cadence does not trigger spurious dynamic-resolution downgrades',()=>{
   const a=dynamicResolutionBudget(45);
@@ -48,34 +42,6 @@ test('sporadic slow frames cannot misidentify a 60Hz display as 90Hz',()=>{
   const bad=new Array(48).fill(0).map((_,i)=>i%3===0?1/60:i%3===1?1/90:1/120);
   assert.equal(detectStableDisplayHz(bad),0,'unstable refresh does not select a new cap');
   p.reset();assert.equal(p.rate,0);
-});
-function presentedGaps(panelHz, capHz, frames=600) {
-  const out=[];
-  let acc=0,last=0;
-  const delta=1/panelHz,step=1/capHz;
-  for(let n=1;n<=frames;n++) {
-    acc+=delta;
-    if(acc+1e-6<step)continue;
-    acc=Math.min(step,Math.max(0,acc-step));
-    const stamp=n*delta;
-    if(last)out.push((stamp-last)*1000);
-    last=stamp;
-  }
-  return out;
-}
-test('90Hz auto renders with uniform 2-rAF 45Hz spacing, not alternating 11/22ms',()=>{
-  const before=presentedGaps(90,60);
-  const after=presentedGaps(90,evenTouchAutoHz(90));
-  assert.ok(Math.max(...before)-Math.min(...before)>10);
-  assert.ok(Math.max(...after)-Math.min(...after)<0.001);
-  assert.ok(Math.abs(after[0]-1000/45)<.001);
-});
-test('60Hz and 120Hz auto preserve 60fps and 144Hz uses uniform triple cadence',()=>{
-  for(const hz of [60,120,144,165]){
-    const gaps=presentedGaps(hz,evenTouchAutoHz(hz));
-    assert.ok(gaps.length>80);
-    assert.ok(Math.max(...gaps)-Math.min(...gaps)<.001,hz+' evenly paced');
-  }
 });
 test('local opt-in samples genuine dropped frames, rAF and JS work separately',()=>{
   const dom={appendChild(n){this.child=n}};
@@ -103,18 +69,19 @@ test('local opt-in samples genuine dropped frames, rAF and JS work separately',(
 test('source adapters connect one real Game._loop and do not touch unrelated files',()=>{
   const source=fs.readFileSync(new URL('../../../inkwave-public/src/main.js',import.meta.url),'utf8');
   const out=adaptRangeFramePacing('src/main.js',source);
-  assert.match(out,/evenTouchAutoHz\(this\._iwRefreshProbe\.sample\(rawDt\)\)/);
+  assert.match(out,/this\._iwRefreshProbe\.sample\(rawDt\);/);
+  assert.doesNotMatch(out,/evenTouchAutoHz/,'auto has no hidden cap');
   assert.match(out,/import\('\.\.\/patches\/local-quality\/range-frame-profiler\.mjs'\)/,
     'diagnostic is on-demand, never a cold-offline preload');
   assert.match(out,/this\._rangeFrameProbe\.record/);
   assert.match(out,/dynamicResolutionBudget\(/);
-  assert.match(out,/fr === 'display' \? 0 : fr === 60 \? 60/);
+  assert.match(out,/const capHz = fr === 60 \? 60 : 0;/);
   assert.equal((out.match(/createRefreshProbe\(\)/g)||[]).length,1);
   assert.equal(adaptRangeFramePacing('src/config.js',source),source);
   assert.throws(()=>adaptRangeFramePacing('src/main.js',out),/anchor mismatch/,'fail closed on duplicate patch');
   const composed=adaptQualitySource('src/main.js',
     adaptReliability('src/main.js',adaptTouchLayout('src/main.js',adaptSource('src/main.js',source))));
-  assert.match(composed,/evenTouchAutoHz/);
+  assert.match(composed,/const capHz = fr === 60 \? 60 : 0;/);
   // VM parses the exact final composed source, including imports, without running browser globals.
   if(vm.SourceTextModule)assert.doesNotThrow(()=>new vm.SourceTextModule(composed));
 });

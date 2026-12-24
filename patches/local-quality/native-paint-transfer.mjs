@@ -141,7 +141,10 @@ function attach(paint) {
     finally { this._iwTransferActive = false; mesh.geometry = geo; mesh.material = mat; }
   };
   paint._drawQuads = wrapped;
-  return { dispose() { if (paint._drawQuads === wrapped) paint._drawQuads = draw; fastGeo.dispose(); fastMat.dispose(); } };
+  // Only for the match-load shader warm-up; never drawn or added to paint.scene.
+  const warmMesh = new THREE.Mesh(fastGeo, fastMat);
+  warmMesh.frustumCulled = false;
+  return { warmMesh, dispose() { if (paint._drawQuads === wrapped) paint._drawQuads = draw; fastGeo.dispose(); fastMat.dispose(); } };
 }
 
 export function installNativePaintTransfer(PaintSystem) {

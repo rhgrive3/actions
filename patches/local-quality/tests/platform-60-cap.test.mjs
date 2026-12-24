@@ -147,7 +147,7 @@ test('a frozen online guest still executes the real host-end timeout and transpo
 
 test('mobile 60 cap aligns production driver wakeups to an absolute 60 Hz deadline at 90/120/144 Hz', t => {
   for (const hz of [90, 120, 144]) {
-    const result = runCase(hz, { touch: true, frameRate: 'auto' });
+    const result = runCase(hz, { touch: true, frameRate: 60 });
     const gaps = result.frameTimes.slice(1).map((time, index) => time - result.frameTimes[index]);
     assert.equal(result.hostTicks, hz);
     assert.ok(Math.abs(result.driverFrames - 60) <= 1, `${hz} Hz controlled vsync queue: 60 target slots, allowing one leading boundary frame`);
@@ -179,7 +179,7 @@ test('mobile 60 cap aligns production driver wakeups to an absolute 60 Hz deadli
 
 test('capped production scheduling keeps its 30-second and three-minute cadence without deadline drift', t => {
   for (const hz of [90, 120, 144]) {
-    const result = runCase(hz, { touch: true, frameRate: 'auto' }, 180);
+    const result = runCase(hz, { touch: true, frameRate: 60 }, 180);
     const firstThirty = result.frameTimes.filter(time => time < 30000).length;
     assert.ok(Math.abs(firstThirty - 1800) <= 1, `${hz} Hz: 30-second capped callback count`);
     assert.ok(Math.abs(result.driverFrames - 10800) <= 1, `${hz} Hz: three-minute capped callback count`);
@@ -192,6 +192,16 @@ test('capped production scheduling keeps its 30-second and three-minute cadence 
     t.diagnostic(JSON.stringify({ kind: 'controlled-native-queue; not a physical device trace', hostHz: hz,
       seconds: 180, firstThirtyCallbacks: firstThirty, totalCallbacks: result.driverFrames,
       composedFrames: result.frameCalls, fixedUpdates: result.matchUpdateCalls, elapsedSeconds: result.frameDtSum }));
+  }
+});
+
+test('auto on a touch device follows the display and never waits on a timer', () => {
+  for (const hz of [60, 90, 120, 144]) {
+    const result = runCase(hz, { touch: true, frameRate: 'auto' });
+    assert.equal(result.driverFrames, hz, `${hz} Hz: one frame per display refresh`);
+    assert.equal(result.timerSchedules, 0);
+    const elapsedTicks = Math.floor((result.frameDtSum + 1e-10) * 60);
+    assert.equal(result.matchUpdateCalls, elapsedTicks, `${hz} Hz: the 60 Hz game clock is unchanged`);
   }
 });
 
@@ -215,7 +225,7 @@ test('display mode and desktop 60 setting stay dynamic; pointer gesture ownershi
 });
 
 test('changing a capped mobile setting to display switches the next admitted callback back to RAF cadence', () => {
-  const hz = 120, env = makeEnv(), { game, calls } = makeGame(env, { touch: true, frameRate: 'auto' });
+  const hz = 120, env = makeEnv(), { game, calls } = makeGame(env, { touch: true, frameRate: 60 });
   game._loop();
   for (let i = 0; i < 30; i++) env.step(i * 1000 / hz);
   const before = calls.frame.length;

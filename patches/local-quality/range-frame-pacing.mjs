@@ -24,17 +24,6 @@ export function detectStableDisplayHz(periods) {
   return count >= Math.ceil(periods.length * .78) ? best : 0;
 }
 
-// A browser cannot present 60 equally spaced frames on a fixed 90Hz panel.
-// Touch Auto conserves battery by using an even divisor (45Hz on 90Hz,
-// 48Hz on 144Hz). The explicit '60' and 'display' options are unchanged.
-// No interpolation or artificial frames are introduced into the simulation.
-export function evenTouchAutoHz(displayHz) {
-  if (displayHz >= 86 && displayHz <= 104) return displayHz / 2;
-  if (displayHz >= 138 && displayHz <= 150) return displayHz / 3;
-  if (displayHz >= 160 && displayHz <= 168) return displayHz / 3;
-  return 60;
-}
-
 export function createRefreshProbe() {
   const ring = new Float64Array(48);
   let count = 0, next = 0, candidate = 0, votes = 0, selected = 0;

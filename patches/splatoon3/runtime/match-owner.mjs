@@ -15,6 +15,7 @@ import {
   proof,
 } from './match-bridge.mjs';
 import { present } from './match-view.mjs';
+import { createSmoother } from './match-smooth.mjs';
 import { NativeLevel } from '../../native-stages/runtime/engine.mjs';
 import { nativeStageBuild } from '../../native-stages/runtime/build-config.mjs';
 
@@ -95,6 +96,10 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     ticks: 0,
     sentTicks: 0,
     droppedSeconds: 0,
+    presented: 0,
+    presentMs: 0,
+    maxPresentMs: 0,
+    viewDelaySteps: 0,
     verified: 0,
     maxPending: 0,
     maxAckMs: 0,
@@ -121,11 +126,13 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       lastMapPacket = 0;
     const pending = new Map();
     const paint = G.paint;
+    const smooth = verify ? null : createSmoother(m, G.projectiles);
     if (verify) paint._workerDirty = new Set();
     const mailbox = createMailbox((message, buffers) => worker.postMessage(message, buffers));
     function close() {
       if (disposed) return;
       disposed = true;
+      if (game.match === m) smooth?.settle();
       map?.close();
       restoreTargets?.();
       mailbox.close();
@@ -165,6 +172,11 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     const owner = {
       ownsJumpAim: !verify,
       advance(host, dt, options = {}, clock) {
+        const handled = this.send(host, dt, options, clock);
+        if (started && !disposed && smooth) stats.viewDelaySteps = smooth.draw(clock.ticks + clock.accumulator / TICK);
+        return handled;
+      },
+      send(host, dt, options, clock) {
         if (!started) return true;
         if (checking || (verify && (m.state === 'judge' || m.state === 'results'))) return false;
         options ??= {};
@@ -261,7 +273,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           }
           const id = ++stats.sent;
           stats.sentTicks += packet.count;
-          pending.set(id, { sent: performance.now(), proof: verify ? proof(G) : null });
+          pending.set(id, { tick: clock.ticks, sent: performance.now(), proof: verify ? proof(G) : null });
           stats.maxPending = Math.max(stats.maxPending, pending.size);
           if (verify) {
             paint._workerDirty.clear();
@@ -342,7 +354,14 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             const bytes = data.cells.byteLength + data.atlas.byteLength + (data.deadline?.cells.byteLength || 0);
             stats.paintBytes += bytes;
             stats.maxPaintBytes = Math.max(stats.maxPaintBytes, bytes);
+            const begun = performance.now();
             present(G, m, data, !map?.queue.length && data.id >= lastMapPacket);
+            smooth.record(pending.get(data.id).tick);
+            // Runs between frames, so frame timings never include it.
+            const spent = performance.now() - begun;
+            stats.presented++;
+            stats.presentMs += spent;
+            stats.maxPresentMs = Math.max(stats.maxPresentMs, spent);
           }
           for (let id = first; id <= data.id; id++) pending.delete(id);
           if (!verify && m.state !== 'judge' && m.state !== 'results')

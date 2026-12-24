@@ -77,7 +77,7 @@ export const UI_JA = Object.freeze({
   'Invert right-stick horizontal look':'Rスティック左右リバース','Reverse controller left/right look only. Mouse, touch and gyro are unchanged.':'コントローラーの左右操作を反転します。マウス・タッチ・ジャイロには影響しません。',
   'Right stick up/down':'Rスティック上下','Push stick up to look down. Stored per profile.':'上に倒すと下を向きます。モードごとに保存します。',
   'Right stick left/right':'Rスティック左右','Push stick left to look right. Stored per profile.':'左に倒すと右を向きます。モードごとに保存します。',
-  'Frame rate':'フレームレート','Auto':'自動','Display':'画面に合わせる','Auto caps touch devices at 60 FPS to reduce heat and battery use. Display uses the screen refresh rate.':'自動はタッチ端末を60 FPSに制限し、発熱と電池消費を抑えます。「画面に合わせる」は画面のリフレッシュレートを使います。',
+  'Frame rate':'フレームレート','Auto':'自動','Display':'画面に合わせる','Auto and Display use the screen refresh rate. 60 FPS limits drawing to reduce heat and battery use.':'「自動」と「画面に合わせる」は画面のリフレッシュレートで描画します。60 FPSは描画を抑え、発熱と電池消費を減らします。',
   'Right stick · press':'右スティックを押す','Top face · X on Nintendo':'上のボタン・NintendoではX','Camera reset':'カメラリセット','Left face · Y on Nintendo':'左のボタン・NintendoではY',
   'Super Jump':'スーパージャンプ','D-pad selects · right face A confirms':'十字キーで選択・右のAボタンで決定','Camera reset button':'カメラリセットボタン',
   'YOUR SQUAD':'味方チーム','RECOVERING':'復活中','FINISH!':'しゅうりょう！','JUDD':'ジャッジくん',"LI'L JUDD":'コジャッジくん',

@@ -4,6 +4,20 @@ export function adaptNativeEnvOverdrawSource(rel, code, replace) {
     code = replace(code, before, after, 'native-env-overdraw: ' + label);
   };
 
+  // These merged meshes repeat every shared corner; see exact-vertex-share.mjs.
+  patch("import { G } from '../core/ctx.js';",
+    "import { G } from '../core/ctx.js';\nimport { shareExactVertices } from '../../patches/local-quality/exact-vertex-share.mjs';",
+    'exact vertex sharing import');
+  for (const [before, after] of [
+    ['const geo = mergeGeometries(all);', 'const geo = shareExactVertices(mergeGeometries(all));'],
+    ['new THREE.Mesh(mergeGeometries(staticParts), shoreMat)', 'new THREE.Mesh(shareExactVertices(mergeGeometries(staticParts)), shoreMat)'],
+    ['const treeGeo = mergeGeometries(treeParts);', 'const treeGeo = shareExactVertices(mergeGeometries(treeParts));'],
+    ['this._ferrisGeo = mergeGeometries(w);', 'this._ferrisGeo = shareExactVertices(mergeGeometries(w));'],
+    ['const sGeo = mergeGeometries(sp);', 'const sGeo = shareExactVertices(mergeGeometries(sp));'],
+    ['const bGeo = mergeGeometries(bp);', 'const bGeo = shareExactVertices(mergeGeometries(bp));'],
+    ['const gGeo = mergeGeometries(gp);', 'const gGeo = shareExactVertices(mergeGeometries(gp));'],
+  ]) patch(before, after, 'share identical vertices: ' + before);
+
   patch(
     '    this.sea.renderOrder = -1;',
     '    this.sea.renderOrder = this._marina ? -1 : 0.5;',

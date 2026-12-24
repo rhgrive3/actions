@@ -678,6 +678,18 @@ function fireInk(R, p, kind, f, G, system) {
   }
 }
 
+// The match worker's answers land between displayed frames. Firing ink belongs
+// to the answer, so a round gone before its first displayed frame still has it.
+function fireS3Shapes(system, THREE, G) {
+  for (const p of system.list) {
+    const kind = p.s3Shape;
+    if (!FIRE_INK[kind] || p.s3FireSeed === p.seed || p.delay > 0 || !p.owner?.color) continue;
+    const R = system._s3Shapes || (system._s3Shapes = createRenderer(THREE, system.scene, G));
+    direction(p, R.f);
+    fireInk(R, p, kind, R.f, G, system);
+  }
+}
+
 export function drawS3Shapes(system, THREE, G, out = null) {
   let R = system._s3Shapes;
   if (!R && !system.list.some(p => p.s3Shape && !(p.delay > 0) && p.owner?.color)) {
@@ -704,7 +716,7 @@ export function drawS3Shapes(system, THREE, G, out = null) {
   let nb = 0, nh = 0, nv = 0, nw = 0, ns = 0, nst = 0, nc = 0, nk = 0;
   for (const p of system.list) {
     const kind = p.s3Shape;
-    if (!kind || p.delay > 0 || !p.owner?.color) continue;
+    if (!kind || p._viewHidden || p.delay > 0 || !p.owner?.color) continue;
     const sp = direction(p, f);
     const color = p.owner.color;
     if (FIRE_INK[kind] && p.s3FireSeed !== p.seed) fireInk(R, p, kind, f, G, system);
@@ -906,11 +918,16 @@ export function installS3ProjectileShapes(api) {
       : arguments.length === 2 ? draw.call(this, a, b)
       : arguments.length === 3 ? draw.call(this, a, b, c)
       : draw.apply(this, arguments);
+    // Displayed frames draw the rounds at the actors' shown time instead.
+    if (this._viewLag !== undefined) fireS3Shapes(this, THREE, G);
+    else this.drawTimedShapes();
+    return result;
+  };
+  P.drawTimedShapes = function () {
     const scratch = G?.renderer
       ? (this._s3ShapeCountsScratch ||= { body: 0, slashH: 0, slashV: 0, shell: 0, core: 0, sparkles: 0, sheets: 0, drills: 0 })
       : null;
     this.s3ShapeCounts = drawS3Shapes(this, THREE, G, scratch);
-    return result;
   };
   if (typeof clear === 'function') P.clear = function (...args) {
     const result = clear.apply(this, args);

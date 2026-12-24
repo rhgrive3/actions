@@ -521,3 +521,17 @@ test('CPU-3: motion-fk-hotpath-adapter and combat-gpu-cpu-perfect-adapter remove
   assert.equal(dynB.castShadow, true, 'dynB castShadow restored after throw');
   assert.equal(sc._dynList.length, 0, '_dynList cleared after throw');
 });
+
+test('表示専用のキャラは射撃中でも、遠くは1/2、画面外は1/4に間引き、近くは毎回更新する', () => {
+  const cam = {
+    isPerspectiveCamera: true, fov: 60, aspect: 1, near: 0.1, far: 500, zoom: 1,
+    matrixWorld: { elements: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] },
+    projectionMatrix: { elements: [1.73,0,0,0, 0,1.73,0,0, 0,0,-1,-1, 0,0,-0.2,0] },
+  };
+  const bot = { isBot: true, alive: true, form: 'kid', firing: true };
+  const G = { rig: { gameCam: cam }, match: { state: 'playing', opts: {}, actors: [{}, bot, {}, {}], local: {} } };
+  const at = (z, only) => computeCharacterThrottleStride(
+    { root: { position: { x: 0, y: 0, z } }, inWorld: true, rootInit: true, form: 'kid', _presentationOnly: only }, bot, G);
+  assert.deepEqual([at(-30, false), at(30, false), at(-5, false)], [1, 2, 1]);
+  assert.deepEqual([at(-30, true), at(30, true), at(-5, true)], [2, 4, 1]);
+});

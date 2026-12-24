@@ -321,6 +321,13 @@ function ensureExtraOutputFusion(owner) {
   return true;
 }
 
+// The screen-effect pass is off until the first hit or ink splash. Return the
+// materials it will then draw with, so match loading can compile them.
+function extraOutputWarmMaterialsMethod() {
+  if (!this.extraPass || !ensureExtraOutputFusion(this)) return [];
+  return [this._extraGradeOutputMat, this._extraOutputMat].filter(Boolean);
+}
+
 function syncGradeOutputFusionMethod() {
   return syncGradeOutputFusion(this);
 }
@@ -365,6 +372,7 @@ export function setupGradeOutputFusion(owner) {
     fxaaEnabled,
   };
   owner._syncGradeOutputFusion = syncGradeOutputFusionMethod;
+  owner._extraOutputWarmMaterials = extraOutputWarmMaterialsMethod;
   if (owner.composer && typeof owner.composer === 'object') {
     owner.composer._onNativeCreated = () => {
       if (owner._composerWantPostTargetSrgb8) owner._syncGradeOutputFusion?.();
@@ -525,4 +533,5 @@ export function disposeGradeOutputFusion(owner, { gradeDisposed = false } = {}) 
   owner._gradeOutputMat = null;
   owner._gradeOutputState = null;
   owner._syncGradeOutputFusion = null;
+  owner._extraOutputWarmMaterials = null;
 }

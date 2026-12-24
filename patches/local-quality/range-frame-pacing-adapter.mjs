@@ -1,5 +1,5 @@
-// Build-only main-loop fix: 90 Hz touch Auto no longer alternates 11/22ms
-// presentation gaps to approximate 60Hz. Explicit 60/Display modes unchanged.
+// Build-only main-loop change: touch Auto follows the display like desktop.
+// The explicit 60 FPS choice stays as the way to save heat and battery.
 // Opt-in ?profileRange=1 exposes an on-screen and console-accessible
 // frame-time recorder, never changing gameplay or uploading measurements.
 const once = (code, before, after, label) => {
@@ -9,6 +9,10 @@ const once = (code, before, after, label) => {
   return code.slice(0,i)+after+code.slice(i+before.length);
 };
 export function adaptRangeFramePacing(rel, code) {
+  if(rel==='src/ui/menus.js') return once(code,
+    "help: 'Auto caps touch devices at 60 FPS to reduce heat and battery use. Display uses the screen refresh rate.'",
+    "help: 'Auto and Display use the screen refresh rate. 60 FPS limits drawing to reduce heat and battery use.'",
+    'frame rate help');
   if(rel!=='src/main.js') return code;
   code = once(code,
     '  _loop() {\n    requestAnimationFrame(() => this._loop());\n    this.timer.update();\n    const rawDt = this.timer.getDelta();\n    if (this.frozen) return;',
@@ -40,9 +44,10 @@ export function adaptRangeFramePacing(rel, code) {
     'frame loop diagnostic input');
   code = once(code,
     "    const capHz = fr === 'display' ? 0 : fr === 60 ? 60 : (this.mobile?.touch ? 60 : 0);",
-    `    let capHz = fr === 'display' ? 0 : fr === 60 ? 60 : (this.mobile?.touch ? 60 : 0);
+    `    // Auto follows the display on touch devices too: an even divisor held a
+    // 144 Hz phone at 48 fps. Only the explicit 60 FPS choice is a cap.
+    const capHz = fr === 60 ? 60 : 0;
     // Probe raw requestAnimationFrame timing once, without a second RAF loop.
-    // Stable high-refresh touch panels use an even presentation divisor.
     if (fr === 'auto' && this.mobile?.touch) {
       this._iwRefreshProbe ||= createRefreshProbe();
       if (document.hidden) {
@@ -50,7 +55,7 @@ export function adaptRangeFramePacing(rel, code) {
         this._iwPacerHidden = true;
       } else {
         this._iwPacerHidden = false;
-        capHz = evenTouchAutoHz(this._iwRefreshProbe.sample(rawDt));
+        this._iwRefreshProbe.sample(rawDt);
       }
     }
     if (capHz !== this._iwLastCap) {
@@ -86,5 +91,5 @@ export function adaptRangeFramePacing(rel, code) {
     const overloaded = avg > budget.overloadFrameSeconds;
     const headroom = avg < budget.headroomFrameSeconds;`,
     'dynamic resolution respects touch cadence');
-  return "import { createRefreshProbe, evenTouchAutoHz, dynamicResolutionBudget } from '../patches/local-quality/range-frame-pacing.mjs';\n"+code;
+  return "import { createRefreshProbe, dynamicResolutionBudget } from '../patches/local-quality/range-frame-pacing.mjs';\n"+code;
 }

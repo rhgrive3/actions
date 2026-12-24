@@ -121,6 +121,16 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
       renderer.setRenderTarget(paint.rt);
       if (dry) dry.visible = true;
       work.push(renderer.compileAsync(paint.scene, paint.cam));
+      // Native stages draw paint with derived materials that paint.scene does
+      // not hold: the one-instance-per-splat upload path and the fine ink pages.
+      const transfer = paint[Symbol.for('inkwave.native-paint-transfer.state.v1')]?.warmMesh;
+      if (transfer) work.push(renderer.compileAsync(transfer, paint.cam));
+      const detail = paint.nativeDetail;
+      if (detail?.target && !detail.disposed) {
+        renderer.setRenderTarget(detail.target);
+        for (const scene of [detail.scene, detail._dryScene])
+          if (scene) work.push(renderer.compileAsync(scene, detail.camera));
+      }
     }
     if (sceneRT && P && G?.camera && G?.scene) {
       const needs = resolveMatchWeaponNeeds(m, G);
@@ -193,6 +203,19 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
           const screen = comp.renderToScreen && pass === active.at(-1);
           renderer.setRenderTarget(screen ? null : comp.renderTarget1 || sceneRT);
           renderer.compile(mesh, G.camera);
+        }
+        // Disabled until the first hit, then drawn as the final screen pass.
+        const quad = game.R?.extraPass?._fsQuad?._mesh;
+        const materials = quad && comp.renderToScreen ? game.R._extraOutputWarmMaterials?.() : null;
+        if (materials?.length) {
+          const own = quad.material;
+          try {
+            renderer.setRenderTarget(null);
+            for (const material of materials) {
+              quad.material = material;
+              renderer.compile(quad, G.camera);
+            }
+          } finally { quad.material = own; }
         }
       }
     }
