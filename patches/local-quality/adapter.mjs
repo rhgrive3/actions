@@ -152,6 +152,7 @@ const IDENTITY_FILES = [
   'input-lens-queue-adapter.mjs',
   'native-env-overdraw-adapter.mjs',
   'exact-vertex-share.mjs',
+  'scenery-sector-cull.mjs',
   'native-draw-runs.mjs',
   'boss-warm-rt-adapter.mjs',
   'camera-fov-cache-adapter.mjs',
