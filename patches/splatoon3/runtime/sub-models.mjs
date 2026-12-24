@@ -736,6 +736,20 @@ function makeMaterials(THREE, ink) {
 }
 
 /**
+ * One material for each distinct shader program among all part finishes. Every
+ * held, thrown and deployed model owns and disposes its own materials, so the
+ * program would otherwise be built again whenever none of them is left.
+ */
+export function finishProgramMaterials(THREE) {
+  const { get } = makeMaterials(THREE, null), kept = new Map();
+  for (const finish of new Set([...Object.keys(INK_FINISH), ...Object.keys(FINISH)])) {
+    const m = get(finish), key = [m.type, m.transparent, m.side, m.vertexColors, m.flatShading].join();
+    if (kept.has(key)) m.dispose(); else kept.set(key, m);
+  }
+  return [...kept.values()];
+}
+
+/**
  * Build one sub model instance.
  * @returns {{ id, root: THREE.Group, groups: Object<string, THREE.Group>, body: THREE.Mesh|null,
  *            inkMeshes: THREE.Mesh[], materials: Map<string, THREE.Material>, state: object }|null}
