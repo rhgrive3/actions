@@ -107,6 +107,7 @@ export const BUILD_ONLY_PATCH_MODULES = new Set([
   'patches/local-quality/motion-fk-hotpath-adapter.mjs',
   'patches/local-quality/nonwasm-waste-adapter.mjs',
   'patches/local-quality/gpu-waste-20261218-adapter.mjs',
+  'patches/local-quality/source-motion-transport-adapter.mjs',
   'patches/local-quality/render-first-adapter.mjs',
   'patches/local-quality/early-flush-adapter.mjs',
   'patches/local-quality/ink-shading-lite-adapter.mjs',
