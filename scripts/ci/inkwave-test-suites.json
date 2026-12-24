@@ -8,6 +8,8 @@
           "scripts/tests/inkwave-direct-source-ownership.test.mjs",
           "scripts/tests/inkwave-pages-source-identity.test.mjs",
           "scripts/tests/inkwave-lossless-lightmap.test.mjs",
+          "scripts/tests/inkwave-volume-transport.test.mjs",
+          "scripts/tests/inkwave-source-motion-transport.test.mjs",
           "scripts/tests/inkwave-native-prebuilt-textures.test.mjs"
         ]
       }
