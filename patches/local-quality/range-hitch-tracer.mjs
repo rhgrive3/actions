@@ -1,6 +1,7 @@
 // Optional ?profileRange=1 attribution. Not imported by ordinary gameplay.
 // No gl.finish/readPixels, no blocking GPU queries, no uploaded telemetry.
 // GPU timing measures sampled WebGL commands, NOT display presentation.
+import { createPhaseAttribution } from './debug-phase-attribution.mjs';
 const gpuCounters = () => ({
   targetFrames: 0, submitted: 0, settled: 0, droppedPending: 0, droppedActive: 0, droppedIncomplete: 0, disjoint: 0, errors: 0, pending: 0,
 });
@@ -186,6 +187,12 @@ export function installHitchTracer(game, {
   if (!game || typeof game._frame !== 'function') throw new TypeError('Game._frame required');
   if (!Number.isInteger(maxFrames) || maxFrames < 30 || maxFrames > 2000) throw new RangeError('invalid frame capacity');
   if (installedTracers.has(game)) return installedTracers.get(game);
+  const phases = createPhaseAttribution(game, {env, now});
+  game._iwDebugPhases = phases;
+  const bindPhaseContext = renderer => {
+    let gl; try { gl=renderer?.getContext?.(); } catch {}
+    phases.bindGL(gl || null);
+  };
   const current = [], hitches = [], recentTasks = [];
   // Explicit, opt-in capture is separate from the small rolling HUD sample.
   // Store immutable record-time snapshots so delayed GPU/long-task delivery
@@ -320,6 +327,7 @@ export function installHitchTracer(game, {
       ['portrait-step', game.showcase, '_portraitStep'],
       ['menus', game.menus, 'update'],
       ['hud', game, '_updateHud'],
+      ['hud-dom', game.hud, 'update'],
     ];
     // Opt-in live Shooter/paint diagnosis, including the normal Practice Range.
     // Inclusive nested scopes are NOT additive. Count very hot block queries
@@ -390,17 +398,20 @@ export function installHitchTracer(game, {
     removeGpuListeners?.();
     removeGpuListeners = null;
     gpuRenderer = renderer;
+    bindPhaseContext(renderer);
     gpuContextLost = false;
     const canvas = renderer?.domElement;
     if (canvas?.addEventListener) {
       const onLost = () => {
         gpuContextLost = true;
+        phases.bindGL(null);
         gpuTimer?.markContextLost();
         clearGpuSceneSample();
         note('webglcontextlost', { inMatch: !!(getWorld().match && !getWorld().match.attract) });
       };
       const onRestored = () => {
         gpuContextLost = false;
+        bindPhaseContext(renderer);
         clearGpuTimer();
         note('webglcontextrestored', {});
       };
@@ -414,13 +425,14 @@ export function installHitchTracer(game, {
     return renderer;
   };
   syncGpuRenderer();
-  const syncGpuContext = renderer => {
-    if (!gpuTimer?.context) return;
-    // Normal WebGL restoration is event-driven. Also discard orphaned queries
-    // when a host hands the renderer a replacement context without firing it.
+  const syncGpuContext = (renderer, syncPhases = false) => {
+    if (gpuContextLost || (!syncPhases && !gpuTimer?.context)) return;
+    // Detailed GL CPU timings do not require GPU timer-query support. Check
+    // for a silent replacement on sampled frames even without a GPU timer.
     let ctx;
-    try { ctx = renderer?.getContext(); } catch {}
-    if (gpuTimer.context !== ctx) clearGpuTimer();
+    try { ctx = renderer?.getContext?.(); } catch {}
+    if (gpuTimer?.context && gpuTimer.context !== ctx) { clearGpuTimer(); syncPhases = true; }
+    if (syncPhases) phases.bindGL(ctx || null);
   };
   const temporarilyWrapRender = (owner, makeWrapper) => {
     if (typeof owner?.render !== 'function') return null;
@@ -494,7 +506,8 @@ export function installHitchTracer(game, {
     sig[7]=G.projectiles?.inkFlight; sig[8]=G.physics; sig[9]=G.nav;
     sig[10]=G.audio; sig[11]=game.rig; sig[12]=game.R;
     sig[13]=game.showcase; sig[14]=game.menus;
-    let length=15;
+    sig[15]=game.hud;
+    let length=16;
     if (sig[2]) {
       for (let i=0; i<(actors?.length || 0); i++) {
         const a=actors[i];
@@ -565,7 +578,7 @@ export function installHitchTracer(game, {
         }
         let complete = false;
         try {
-          const result = original.apply(this, args);
+          const result = phases.render(rec.id, original, this, args);
           complete = true;
           return result;
         } finally {
@@ -607,7 +620,7 @@ export function installHitchTracer(game, {
         if (!binding.enabled || disposed || !active) return original.apply(this, arguments);
         const rec = active;
         const t = countOnly ? 0 : now();
-        try { return original.apply(this, arguments); }
+        try { return name === 'hud-dom' ? phases.observeHUD(this, rec.id, original, this, arguments) : original.apply(this, arguments); }
         finally {
           rec.calls[name] = (rec.calls[name] || 0) + 1;
           if (!countOnly) rec.cpu[name] = (rec.cpu[name] || 0) + Math.max(0, now() - t);
@@ -734,8 +747,9 @@ export function installHitchTracer(game, {
     if (!parentFrame) {
       const renderer = syncGpuRenderer();
       rec.gpuFrameId = ++gpuFrameId;
-      if (renderer && !gpuContextLost && gpuFrameId % gpuEvery === 0) {
-        syncGpuContext(renderer);
+      const gpuFrame = renderer && !gpuContextLost && gpuFrameId % gpuEvery === 0;
+      if (renderer && (gpuFrame || phases.isFrameSample(rec.id))) syncGpuContext(renderer, true);
+      if (gpuFrame) {
         gpuTimer ||= createGpuRenderTimer(renderer, { every: gpuEvery, maxPending: 24, syncByFrameId: true });
         rec.gpuSlot = activeGpuMode === 'whole-frame' ? 'whole' : gpuTargets[gpuPassRotateIndex];
         if (activeGpuMode === 'pass-rotate') gpuPassRotateIndex = (gpuPassRotateIndex + 1) % gpuTargets.length;
@@ -1358,6 +1372,7 @@ export function installHitchTracer(game, {
         hitchCount:windowHitches.length,
         hitchWindowFrames:sample.length,
         eventFrameCount:windowEventFrames.length,
+        phases: phases.snapshot(),
         matchWorker: game.matchWorkerStats ? (() => {
           const s = game.matchWorkerStats;
           return {
@@ -1443,11 +1458,13 @@ export function installHitchTracer(game, {
       return full ? summary.slice(0, -2) + ',\n  "capture": ' + full + '\n}' : summary;
     },
     reset() {
+      phases.reset();
       current.length=0; hitches.length=0; recentTasks.length=0; pendingEvents.length=0; debtSlices.length=0;
       timeline.length=0; lastScreen=undefined; lastStage=undefined; rebindValid=false; rebindSig.length=nextRebindSig.length=0;
       glPeak={ geo: 0, tex: 0, calls: 0, tris: 0, progs: 0, w: 0, h: 0, pr: 0 };
       capture = null;
       clearGpuTimer();
+      syncGpuContext(syncGpuRenderer(), true);
       gpuPassRotateIndex=0;
       previousStamp=0;longTasks=0;last=null;abortPreFrame();
     },
@@ -1457,6 +1474,8 @@ export function installHitchTracer(game, {
       if (disposed) return;
       finishCapture('disposed');
       disposed=true;
+      phases.dispose();
+      if (game._iwDebugPhases === phases) delete game._iwDebugPhases;
       abortPreFrame();
       restoreBinding({ owner: game, method: '_frame', wrapper: wrappedFrame,
         original: originalFrame, descriptor: originalFrameDescriptor });
