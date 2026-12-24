@@ -1,3 +1,5 @@
+import { installNativeDrawRuns } from './native-draw-runs.mjs';
+
 const defaultNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 // warmS3Shapes() tuple order: [0:body, 1:slashH, 2:slashV, 3:shell, 4:core, 5:sparks, 6:sheets.mesh, 7:sheets.drillMesh]
@@ -56,6 +58,7 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
     return Promise.resolve();
   }
   const renderer = G?.renderer;
+  installNativeDrawRuns(renderer);
   const gl = renderer?.getContext?.();
   const renderEpoch = renderer?.info;
   const ownerDocument = renderer?.domElement?.ownerDocument;

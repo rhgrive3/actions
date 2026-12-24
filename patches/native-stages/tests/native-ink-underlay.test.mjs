@@ -228,3 +228,52 @@ test('back-to-back floor copies retain exact paint chart positions without paint
     before.dispose();after.dispose();rebuilt.dispose();visual.dispose();level.releaseInkRasterPositions();
   }
 });
+
+test('composed B2B and authored bias carry only verified static opaque raster poses into paint',async()=>{
+  const f=await fixture({fullRuntime:true,extraExports:`
+    export {nativeDisplay,nativeInkGeometry} from './patches/native-stages/runtime/native-render.mjs';
+    export {NativeLevel} from './patches/native-stages/runtime/native-level.mjs';`});
+  const T=f.THREE,vb=[],ib=[],triangles=[],objects=[],ids=[],baseY=13.5;
+  const names=['Fld_Yagara_Vinyl5__Vinyl','Fld_Yagara_TarpLarge10__TarpLarge','Fld_Yagara_TentCoverB_green4_1__VinylCover'];
+  const shapes=[
+    {x:0,ix:[0,1,2,0,2,1,3,4,5,6,7,8],rows:[0,3,6]},  // B2B, bias only, and zero-normal fallback
+    {x:14,ix:[0,1,2,0,2,1,1,2,0],rows:[0]},             // cyclic duplicate does not map
+    {x:20,ix:[0,1,2,0,2,1],rows:[0]},                   // cutout material does not map
+  ];
+  for(const [k,{x,ix,rows}] of shapes.entries()){
+    const blocks=k===0?3:1;
+    const pts=Array.from({length:blocks},(_,j)=>[x+j*4,baseY,0,x+j*4,baseY,2,x+j*4+2,baseY,0]).flat();
+    objects.push({name:names[k],active:true,collidable:true,paintable:true,material:'m'+k,
+      bounds:[[x,baseY,0],[x+blocks*4,baseY,2]],vc:pts.length/3,vo:vb.length/8,ic:ix.length,io:ib.length});
+    for(let j=0;j<pts.length/3;j++)vb.push(...pts.slice(j*3,j*3+3),...(j>=6?[0,0,0]:[.05,1,0]),j/10,j/10);
+    ib.push(...ix);for(const t of rows){triangles.push(...pts.slice(t*3,t*3+9));ids.push(k);}
+  }
+  const materials={m0:{tint:'#242635'},m1:{tint:'#8a8e90'},m2:{tint:'#8bbacc',maps:{opacity:'test-opa.png'}}};
+  const data={manifest:{id:'hagglefish',bounds:{minX:-2,maxX:24,minZ:-2,maxZ:4},materials,objects,geometry:{bakedDedup:true}},
+    vertices:new Float32Array(vb),indices:new Uint32Array(ib),triangles:new Float32Array(triangles),objectIds:new Uint32Array(ids)};
+  const faces=ids.map((_,id)=>({id,turf:true,wall:false,triangles:[id],atlas:{x:0,y:id*32,pad:2,ppm:8},su:2,sv:2,
+    origin:new T.Vector3(triangles[id*9],baseY,0),n:new T.Vector3(0,1,0),u:new T.Vector3(1,0,0),v:new T.Vector3(0,0,1)}));
+  const level=Object.assign(Object.create(f.NativeLevel.prototype),{native:true,faces,data});
+  const paint={level,paintFaces:faces,size:2048,ppm:8};level.nativePaint=paint;
+  const display=f.nativeDisplay(data,new Map(),'high',{prebuilt:true,captureInkDisplayPositions:true});
+  const geometry=f.nativeInkGeometry(level,paint,{inkDisplayPositions:display.takeInkDisplayPositions(),retainInkRasterPositions:true});
+  const raw=f.nativeInkGeometry(level,paint),rebuilt=level.buildGeometry();
+  try{
+    assert.deepEqual([...level._nativeInkRasterPositions.keys()],[0,1]);
+    const surface=display.group.children.find(o=>o.userData.nativeObject===objects[0]);
+    const p=surface.geometry.getAttribute('position'),ib=surface.geometry.index.array;
+    const actual=[...geometry.getAttribute('position').array];
+    for(const [face,t] of [[0,0],[1,2]])for(let k=0;k<3;k++){
+      const index=ib[t*3+k];
+      assert.deepEqual(actual.slice(face*9+k*3,face*9+k*3+3),[p.getX(index),p.getY(index),p.getZ(index)]);
+    }
+    const normY=Math.fround(1),len=Math.hypot(Math.fround(.05),normY);
+    assert.equal(actual[1],Math.fround(Math.fround(baseY+.004)+.004/len));
+    assert.equal(actual[10],Math.fround(baseY+.004/len));
+    assert.notEqual(actual[0],0,'authored-normal direction is not an arbitrary vertical lift');
+    assert.deepEqual(actual.slice(18),triangles.slice(18),'zero-normal fallback, ambiguous duplicate and cutout stay unchanged');
+    for(const attr of Object.keys(raw.attributes))if(attr!=='position')assert.deepEqual(geometry.getAttribute(attr).array,raw.getAttribute(attr).array,attr);
+    assert.deepEqual(rebuilt.getAttribute('position').array,geometry.getAttribute('position').array);
+    assert.deepEqual([...data.triangles],triangles);
+  }finally{geometry.dispose();raw.dispose();rebuilt.dispose();display.dispose();level.releaseInkRasterPositions();}
+});

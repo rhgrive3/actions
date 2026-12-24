@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { prepareNativeZFightingPlanSteps, NATIVE_INK_TOPOLOGY_PROFILES } from './native-zfighting.mjs';
+import { B2B_PUSH, prepareNativeZFightingPlanSteps, NATIVE_INK_TOPOLOGY_PROFILES } from './native-zfighting.mjs';
 import {consumeNativeWork,consumeNativeWorkAsync} from './native-work.mjs';
 import { createLevelMaterial } from '../../../src/world/levelMaterial.js';
 import { enableNativePaintDetail } from './native-paint-detail.mjs';
@@ -548,7 +548,18 @@ const inkCyclicKey=(v,a,b,c)=>{
  if(inkCompareVertex(v,a,b)<=0&&inkCompareVertex(v,a,c)<=0)return inkTriangleKey(v,a,b,c);
  return inkCompareVertex(v,b,c)<=0?inkTriangleKey(v,b,c,a):inkTriangleKey(v,c,a,b);
 };
-function* nativeInkB2BFloorPositionsSteps(vertices,indices,o,changed){
+// Reproduce the separator's Float32 geometric normal and rounded corner
+// before checking a subsequent authored, per-vertex normal bias. No complete
+// pre-bias vertex buffer is copied or retained for this verification.
+const inkB2BOffset=(v,a,b,c)=>{
+ const ax=v[b]-v[a],ay=v[b+1]-v[a+1],az=v[b+2]-v[a+2];
+ const bx=v[c]-v[a],by=v[c+1]-v[a+1],bz=v[c+2]-v[a+2];
+ const x=ay*bz-az*by,y=az*bx-ax*bz,z=ax*by-ay*bx,len=Math.hypot(x,y,z);
+ if(!(len>2e-6))return null;
+ const inv=1/len;
+ return [Math.fround(x*inv)*B2B_PUSH,Math.fround(y*inv)*B2B_PUSH,Math.fround(z*inv)*B2B_PUSH];
+};
+function* nativeInkB2BFloorPositionsSteps(vertices,indices,o,changed,normalBias=0){
  const moved=changed.b2bShiftedSlots, v=changed.vb, ib=changed.ib;
  if(moved.length*3!==o.ic)return null;
  const candidates=new Map(), verticesByX=new Map();
@@ -563,27 +574,42 @@ function* nativeInkB2BFloorPositionsSteps(vertices,indices,o,changed){
  for(let t=0;t<moved.length;t++){
   if(t&&t%256===0)yield;
   const i=t*3,j=o.io+i;
-  const a=indices[j],b=indices[j+1],c=indices[j+2];
-  if(!moved[t]){
+  const a=indices[j],b=indices[j+1],c=indices[j+2],shifted=moved[t];
+  if(shifted){
+   // Independently verify the recorded final slot and original-corner copy.
+   if(ib[i]!==copied||ib[i+1]!==copied+1||ib[i+2]!==copied+2)return null;
+   copied+=3;
+  }else{
    if(ib[i]!==a||ib[i+1]!==b||ib[i+2]!==c)return null;
-   continue;
+   if(!normalBias)continue;
   }
-  // Independently verify the recorded final slot and original-corner copy.
-  if(ib[i]!==copied||ib[i+1]!==copied+1||ib[i+2]!==copied+2)return null;
-  const a0=(o.vo+a)*8,b0=(o.vo+b)*8,c0=(o.vo+c)*8, p=copied*8;
+  const a0=(o.vo+a)*8,b0=(o.vo+b)*8,c0=(o.vo+c)*8;
+  const pa=ib[i]*8,pb=ib[i+1]*8,pc=ib[i+2]*8;
+  const b2bOffset=normalBias&&shifted?inkB2BOffset(vertices,a0,b0,c0):null;
+  if(normalBias&&shifted&&!b2bOffset)return null;
   let upward=true;
   for(let k=0;k<3;k++){
-   const src=k===0?a0:k===1?b0:c0, dst=p+k*8;
+   const src=k===0?a0:k===1?b0:c0,dst=k===0?pa:k===1?pb:pc;
    for(let f=3;f<8;f++)if(vertices[src+f]!==v[dst+f])return null;
+   if(normalBias){
+    const nx=vertices[src+3],ny=vertices[src+4],nz=vertices[src+5],len=Math.hypot(nx,ny,nz);
+    // A degenerate normal depends on bias's neighboring-face fallback. No
+    // exact local per-corner proof is attempted for such a triangle.
+    if(!(len>1e-4)){upward=false;continue;}
+    const factor=normalBias/len;
+    for(let f=0;f<3;f++){
+     const before=shifted?Math.fround(vertices[src+f]+b2bOffset[f]):vertices[src+f];
+     if(Math.fround(before+vertices[src+3+f]*factor)!==v[dst+f])return null;
+    }
+   }
    const dx=v[dst]-vertices[src],dy=v[dst+1]-vertices[src+1],dz=v[dst+2]-vertices[src+2];
-   if(!(dy>.002&&Math.hypot(dx,dy,dz)<=.0042))upward=false;
+   if(!(dy>.002&&Math.hypot(dx,dy,dz)<=(shifted?B2B_PUSH:0)+normalBias+.0002))upward=false;
   }
-  copied+=3;
   if(!upward)continue;
   const key=inkCyclicKey(vertices,a0,b0,c0);
   if(candidates.has(key))candidates.set(key,null);
   else candidates.set(key,{from:inkTriangleKey(vertices,a0,b0,c0),occurrences:0,
-    posed:[v[p],v[p+1],v[p+2],v[p+8],v[p+9],v[p+10],v[p+16],v[p+17],v[p+18]]});
+    posed:[v[pa],v[pa+1],v[pa+2],v[pb],v[pb+1],v[pb+2],v[pc],v[pc+1],v[pc+2]]});
   remember(a0);remember(b0);remember(c0);
  }
  if(v.length!==copied*8||!candidates.size)return null;
@@ -611,17 +637,23 @@ function* nativeInkDisplayPositionsSteps(data,plan){
   // Match nativeDisplay's actual material pass, not source OBJ metadata:
   // o.alpha can remain true for authored materials whose decoded alpha is solid.
   if(!o.active||!o.collidable||!o.paintable||o.grate||o.glass||o.background||o.dynamic||o.movable||o.animated||src.hasAlpha||src.maps?.opacity||plan.hiddenObjects.has(o.name))continue;
-  const normalBias=plan.biasByObject.get(o.name)?.normalBias>0;
+  const authoredBias=plan.biasByObject.get(o.name)?.normalBias;
+  const normalBias=authoredBias>0?authoredBias:0;
   const changed=plan.overrideByObject.get(o.name);
   // Neither case guesses a correspondence through removed/split triangles.
   if(!changed||changed.dropped||changed.ib.length!==o.ic)continue;
-  if(!normalBias){
-   if(changed.b2bShiftedSlots&&!o.inkUnderlayMask&&!/_Water$/.test(o.material||'')){
-    const positions=yield* nativeInkB2BFloorPositionsSteps(vertices,indices,o,changed);
+  if(changed.b2bShiftedSlots){
+   // Verify the actual composed pose, not a blanket offset. Authored bias
+   // alone retains its existing path; combined verification covers only the
+   // shallow intended floor adjustment and rejects other render classes.
+   // .008 is the largest authored bias in the admitted stage profiles.
+   if(normalBias<=.008&&!o.inkUnderlayMask&&!/_Water$/.test(o.material||'')){
+    const positions=yield* nativeInkB2BFloorPositionsSteps(vertices,indices,o,changed,normalBias);
     if(positions)offsets.set(oi,positions);
    }
    continue;
   }
+  if(!(normalBias>0))continue;
   // Authored normal bias retains the original indices and vertex slots.
   if(changed.vb.length!==o.vc*8)continue;
   const byTriangle=new Map();
