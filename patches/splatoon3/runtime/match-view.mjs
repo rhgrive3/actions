@@ -70,6 +70,7 @@ function pose(G, a, row) {
     clock.finalTick = row.finalTick;
     game._iwDebtUndrawnSlice = row.undrawn;
     a.rewindSpawnPortrait?.();
+    ch._presentationOnly = true;
     if (ch.visible !== row.visible) ch.setVisible(row.visible);
     holdSpawnPose(ch, row.hold);
     ch.setHurt(row.hurt, G.teamColors[a.enemyTeam]);
