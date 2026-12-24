@@ -72,9 +72,14 @@ function createMockEnv(overrides = {}) {
       env.calls.links.push(args);
       return { warmed: 0, skipped: 0, stoppedReason: 'done' };
     },
+    warmFirstDraws: async (...args) => {
+      events.push('warmFirstDraws');
+      env.calls.draws.push(args);
+      return { drawn: 0, skipped: 0 };
+    },
     ...overrides,
   };
-  env.calls = { firstUse: [], gtao: [], links: [] };
+  env.calls = { firstUse: [], gtao: [], links: [], draws: [] };
   const fn = compileWarmCharacters(env);
   return { fn, env, events, timers, warnings, G, THREE };
 }
@@ -87,7 +92,7 @@ test('adaptBuildSource transforms src/main.js cleanly with valid ESM syntax and 
   assert.equal(ast.type, 'Program');
 
   // Import anchor inserted exactly once before `import * as THREE from 'three';`
-  const importLine = "import { warmFirstUseMatchPrograms, warmGtaoNormalVariants, warmProgramLinks } from '../patches/local-quality/match-load-shader-warm.mjs';";
+  const importLine = "import { warmFirstDraws, warmFirstUseMatchPrograms, warmGtaoNormalVariants, warmProgramLinks } from '../patches/local-quality/match-load-shader-warm.mjs';";
   const importMatches = composedMain.split(importLine).length - 1;
   assert.equal(importMatches, 1, 'shader warm import must appear exactly once');
   const importIdx = composedMain.indexOf(importLine);
@@ -118,7 +123,10 @@ test('real _warmCharacters executes warmFirstUseMatchPrograms -> shadowBatch.flu
     'shadowBatch.flush',
     'warmGtaoNormalVariants',
     'warmProgramLinks',
+    'warmFirstDraws',
   ]);
+  assert.deepEqual(env.calls.draws[0].slice(0, 3), [game, m, G]);
+  assert.equal(env.calls.draws[0][3].budgetMs, 12000);
   assert.equal(timers.size, 0, 'warmup timeout timer is cleared on normal completion');
   assert.equal(env.calls.firstUse.length, 1);
   assert.deepEqual(env.calls.firstUse[0], [game, m, flow, G, THREE]);
@@ -202,12 +210,14 @@ test('real _warmCharacters skips post-flush sync warms when match/flow becomes s
   assert.equal(staleRig.events.includes('shadowBatch.flush'), true);
   assert.equal(staleRig.events.includes('warmGtaoNormalVariants'), false);
   assert.equal(staleRig.events.includes('warmProgramLinks'), false);
+  assert.equal(staleRig.events.includes('warmFirstDraws'), false);
 
   // Rematch isolation + exception containment (never hang a load)
   const rematchRig = createMockEnv({
     warmFirstUseMatchPrograms: () => Promise.reject(new Error('first-use boom')),
     warmGtaoNormalVariants: () => { throw new Error('gtao boom'); },
     warmProgramLinks: () => { throw new Error('link boom'); },
+    warmFirstDraws: () => { throw new Error('draw boom'); },
   });
   for (let i = 0; i < 3; i++) {
     const match = { attract: false, actors: [] };
@@ -215,7 +225,7 @@ test('real _warmCharacters skips post-flush sync warms when match/flow becomes s
     await rematchRig.fn.call(game, match, { current: () => true });
     assert.equal(rematchRig.timers.size, 0, `no timer leak on rematch ${i}`);
   }
-  assert.equal(rematchRig.warnings.length, 9, 'each failing helper logs a warning without rejecting _warmCharacters');
+  assert.equal(rematchRig.warnings.length, 12, 'each failing helper logs a warning without rejecting _warmCharacters');
 });
 
 test('queue-ui-input-20261029-extra.test.mjs if (jobs.length) slice contract remains intact', async () => {
