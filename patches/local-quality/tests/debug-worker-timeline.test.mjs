@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {createDebugTimeline,packTimelineForCopy,expandTimelineEvents} from '../debug-common-timeline.mjs';
+import {createFrameTimingProbe} from '../range-frame-profiler.mjs';
 import { workerClockAnchor, workerClockFit, createMatchWorkerTimeline, reportWorkerCapabilities } from '../debug-worker-timeline.mjs';
 
 test('repeat asymmetric ping anchors bound clock offset, one possible ping is not alignment', () => {
@@ -20,6 +22,9 @@ test('repeat asymmetric ping anchors bound clock offset, one possible ping is no
   assert.equal(workerClockAnchor(1,2,1,2,undefined,1),null,'origin unavailable');
   assert.equal(workerClockAnchor(11100,11100,11000,11000,50_000,50_080),null,'clock collapsed inside a reported roundtrip');
   assert.equal(workerClockAnchor(11100,11105,11001,11002,50_000,50_080),null,'inconsistent exposed time origins');
+  const coarse=[workerClockAnchor(1000,1020,900,920,2500,2600),workerClockAnchor(1200,1220,1100,1120,2500,2600)];
+  assert(coarse.every(Boolean),'individually timestamp windows look precise');
+  assert.equal(workerClockFit(coarse,1220),null,'coarse clocks must not claim 100±1 ms, which could exclude true 106.7 ms');
 });
 function setup() {
   let t=1000;
@@ -28,11 +33,12 @@ function setup() {
     capability: (k,v)=>states.push([k,v])};
   const trace=createMatchWorkerTimeline(sink,{now:()=>t,timeOrigin:50_000,stride:1});
   const time=v=>t=v;
+  const idlePing=(at,bootstrap=false)=>{time(at);trace.calibrate(message=>pings.push(message),bootstrap);};
   const send=(id,sentAt,{clone=false,packet={id}}={})=>{
     time(sentAt);
     trace.dispatch(packet,[new ArrayBuffer(40)],{begin:sentAt-4,queued:sentAt-3,
       ...(clone?{cloneStart:sentAt-2,cloneEnd:sentAt-1}:{})},
-    ()=>time(sentAt+1),p=>pings.push(p));
+    ()=>time(sentAt+1));
     return packet.timelineTag;
   };
   const ackPing=(received,workerEnter,workerPost,origin=50_100)=>trace.clockReply(
@@ -43,7 +49,7 @@ function setup() {
       workerTimeline:{token,origin:50_100,enter:sentAt-97,stepped:sentAt-95,post:sentAt-93,replacementBytes:80,...extra}};
     return trace.receive(data,sentAt+delay,sentAt+delay+1);
   };
-  return {trace, events,calibrations,states,pings,time,send,ackPing,reply};
+  return {trace,events,calibrations,states,pings,time,send,idlePing,ackPing,reply,snapshot:()=>sink.matchWorkerTelemetry()};
 }
 test('mailbox/clone, transfer capacity, Worker service and local apply/ACK stay distinct', () => {
   const h=setup(), p=h.send(1,1000,{clone:true});
@@ -68,10 +74,11 @@ test('mailbox/clone, transfer capacity, Worker service and local apply/ACK stay 
 test('controlled delays map only repeat-anchored data; reject wrong clock and sequence',()=>{
   const h=setup();
   assert(h.reply(1,h.send(1,1000),1000));assert.deepEqual(h.pings,[]);
-  const p2=h.send(2,2000);assert.equal(h.pings.length,1);
-  h.ackPing(2010,1904,1906);assert(h.reply(2,p2,2000));
-  const p3=h.send(3,3000);assert.equal(h.pings.length,2);
-  h.ackPing(3010,2906,2908);assert(h.reply(3,p3,3000));
+  h.idlePing(1100);assert.equal(h.pings.length,1);h.ackPing(1110,1004,1006);
+  h.idlePing(1111,true);assert.equal(h.pings.length,2);h.ackPing(1121,1017,1019);
+  const p3=h.send(3,3000);
+  assert.equal(h.pings.length,2,'busy dispatch never contributes an extra ping');
+  assert(h.reply(3,p3,3000));
   assert.equal(h.calibrations.length,1);
   const out=h.events.filter(e=>e.kind==='worker-outbound-delivery');
   const inbound=h.events.filter(e=>e.kind==='worker-inbound-delivery');
@@ -90,6 +97,11 @@ test('controlled delays map only repeat-anchored data; reject wrong clock and se
   // offset, but no single offset maps 14 ms of Worker service within 10 ms.
   assert(h.reply(6,p6,6000,{enter:5898,stepped:5904,post:5912},10));
   assert.equal(h.calibrations.length,1,'reject impossible whole Worker interval');
+  const health=h.snapshot();
+  assert.equal(health.lastAlignment,'worker-service-exceeds-round-trip');
+  assert.equal(health.last.deliveryUnassignedMs,null);
+  assert.equal(health.last.workerServiceMs,14);
+  assert(health.counts.invalidSamples>=1);
   const lastSim=h.events.filter(e=>e.kind==='worker-simulate').at(-1);
   assert.match(lastSim.clock,/:unaligned$/);assert.equal(lastSim.end-lastSim.start,6);
   h.trace.close();assert.equal(h.trace.awaiting,false);
@@ -137,4 +149,101 @@ test('real Worker frame/handler preserve reply/step order byte for byte; off sen
   await on.self.onmessage({data:{type:'debug-match-clock',id:'once'}});
   assert.equal(on.replies.at(-1).type,'debug-match-clock-ack');
   assert.equal(on.replies.at(-1).id,'once');
+});
+
+
+test('actual Match Worker replies: historical calibration can outlive all aligned records; heavy tail explains its own unplaced spans', async () => {
+  const code=readFileSync(new URL('../../splatoon3/runtime/match-simulation.mjs',import.meta.url),'utf8');
+  const entry=code.slice(code.indexOf('function frame(')).replace('export function','function');
+  const base=120088.5,tm0=1_700_000_000_000;
+  let main=121000,worker=main-base,reads=0,response,physics=36,assembly=4;
+  const G={match:{state:'playing'},paint:{_workerDirty:new Set()}};
+  const self={postMessage(message,transfer){response=structuredClone(message,transfer?{transfer}:undefined);}};
+  vm.runInNewContext(entry+'\nlisten()',{
+    G,self,performance:{timeOrigin:tm0+base,now:()=>{reads++;return worker;}},
+    beginAtlas(){},step(){worker+=physics;},proof(){worker+=assembly;return [1,'playing',3];},
+    resetAtlas(){},deadline:null,events:[],wakes:new Set()
+  });
+  assert.equal(response.type,'boot');assert.equal(reads,0);
+  const sink=createDebugTimeline({now:()=>main,eventLimit:64,frameLimit:16});
+  const tracer=createMatchWorkerTimeline(sink,{now:()=>main,timeOrigin:tm0,stride:1});
+  async function ping(at,bootstrap=false){
+    main=at;tracer.calibrate(message=>{response=message;},bootstrap);
+    const request=response;assert.equal(request.type,'debug-match-clock');
+    worker=at+1-base;
+    await self.onmessage({data:request});main=at+2;
+    assert.equal(response.type,'debug-match-clock-ack');
+    assert.equal(tracer.clockReply(response,main),true);
+  }
+  async function envelope(id,at,outbound,inbound,lead=0){
+    main=at;const packet={type:'steps',frames:[{id,count:1,random:[]}]};
+    tracer.dispatch(packet,[],{begin:at-lead-1,queued:at-lead},()=>{});
+    worker=at+outbound-base;await self.onmessage({data:packet});
+    assert.equal(response.type,'frame');assert.equal(response.id,id);
+    // Simulated transport/scheduling is causal; Worker timing fields come
+    // from the actual production handler, never a handwritten result.
+    main=worker+base+inbound;
+    const row=tracer.receive(response,main,main);
+    assert(row);tracer.present(row,main,main+1);tracer.ack(row,main+1,main+2);
+    return sink.report();
+  }
+  await ping(121000);await ping(121003,true);
+  const aligned=await envelope(1,121010,1,1);
+  assert.equal(aligned.coverage.lanes.worker.mainPlaced,2);
+  assert.equal(Object.values(aligned.clocks)[0].offsetMs,120088.5);
+  for(let i=0;i<68;i++)sink.record({id:'busy:'+i,domain:'main',track:'main',kind:'busy',clock:'main',basis:'measured',start:122000+i,end:122000+i});
+  for(let i=0;i<5;i++)await envelope(i+2,141000+i*650,201,200,169);
+  const tail=sink.report(),health=sink.matchWorkerTelemetry();
+  assert.equal(tail.coverage.lanes.worker.mainPlaced,0);
+  assert.equal(tail.coverage.lanes.worker.records,10);
+  assert(Object.keys(tail.clocks).some(id=>id.endsWith(':realm')),'registry is historical');
+  const unpacked=expandTimelineEvents(packTimelineForCopy(tail));
+  assert(unpacked.events.filter(r=>r.domain==='worker').every(r=>r.clock.endsWith(':unaligned')));
+  assert.equal(health.counts.alignedReceipts,1);
+  assert.equal(health.counts.locallyTimedOnly,5);
+  assert.equal(health.last.roundTripMs,441);
+  assert.equal(health.last.enqueueToHandlerMs,610);
+  assert.equal(health.last.workerServiceMs,40);
+  assert.deepEqual(health.summary.workerServiceMs,
+    {samples:6,count:6,meanMs:40,p50Ms:40,p95Ms:40,p99Ms:40,maxMs:40,cumulativeMs:240});
+  assert.equal(health.last.deliveryUnassignedMs,401);
+  assert.equal(health.last.localAckWorkMs,1);
+  assert.equal(health.lastAlignment,'insufficient-fresh-bounds');
+  assert.deepEqual(tail.parallel.observedPairs,[]);
+  // Distinct slow envelopes with opposite delayed legs can bound the offset
+  // even when neither envelope's RTT is individually short. No active ping.
+  await envelope(7,160000,1,400);
+  const recovered=await envelope(8,160700,400,1);
+  assert(recovered.coverage.lanes.worker.mainPlaced>=2);
+  assert.equal(sink.matchWorkerTelemetry().lastAlignment,'aligned');
+  assert.equal(sink.matchWorkerTelemetry().counts.sentPings,2);
+});
+
+
+test('actual Copy retains the bounded match Worker summary; resetting excludes old receipts and an already-open nest',async()=>{
+ const game={_frame(){}}, env={performance:{timeOrigin:50000}}, now=()=>t;
+ let t=1000;
+ const profile=createFrameTimingProbe({game,env,now});
+ await profile.ready;
+ const send=probe=>{const packet={id:1};
+   probe.dispatch(packet,[],{begin:t-1,queued:t},()=>{});
+   return packet.timelineTag;};
+ let trace=game._iwDebugTimeline.createMatchWorker();
+ const reply=(probe,token)=>probe.receive({id:1,count:1,workerTimeline:{token,origin:50100,enter:t-99,stepped:t-97,post:t-96}},t+8,t+8);
+ const a=reply(trace,send(trace));
+ const ack=trace.beginAck(a);t+=1;trace.ack(a,ack,t);
+ const r=JSON.parse(profile.report()).commonTimeline;
+ assert.equal(r.workerTransport.last.workerSimulationMs,2);
+ assert.equal(r.workerTransport.last.deliveryUnassignedMs,5);
+ assert.equal(r.workerTransport.counts.sampledReceipts,1);
+ const pending=send(trace);
+ profile.reset();
+ assert.equal(reply(trace,pending),null);
+ assert.equal(JSON.parse(profile.report()).commonTimeline.workerTransport,null);
+ trace=game._iwDebugTimeline.createMatchWorker();
+ const fresh=JSON.parse(profile.report()).commonTimeline.workerTransport;
+ assert.equal(fresh.counts.sampledReceipts,0);
+ assert.deepEqual(fresh.summary.deliveryUnassignedMs,
+  {samples:0,count:0,meanMs:null,p50Ms:null,p95Ms:null,p99Ms:null,maxMs:null,cumulativeMs:null});
+ profile.dispose();
 });

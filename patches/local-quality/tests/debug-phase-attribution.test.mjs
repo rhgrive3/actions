@@ -31,9 +31,14 @@ test('Worker sample is envelope-specific; mailbox, service, assembly and two del
   for(const [k,n] of Object.entries({mailboxBeforePost:4,mainDataAccess:1,roundTripToHandler:9,
     handlerToReplyPost:4,simulation:3,replyAssembly:1,outboundToWorker:2,inboundToMain:3}))assert.equal(w[k].p50,n,k);
   assert.equal(w.last.dataBytes,128);assert.equal(w.invalidClockPairs,0);
+  assert.equal(w.oneWayBasis,'estimated-exposed-time-origin-only');
   p.stampSend(msg(5));d=msg(6);p.stampSend(d);
   assert.equal(p.receive({...result,id:6,profilerTimes:{...result.profilerTimes,tag:d.profilerTag,entryEpoch:null,postEpoch:1050}},20,20),true);
   w=p.snapshot().worker;assert.equal(w.invalidClockPairs,2);assert.equal(w.inboundToMain.n,1);
+  p.stampSend(msg(7));d=msg(8);p.stampSend(d);
+  assert.equal(p.receive({id:8,profilerTimes:{tag:d.profilerTag,sim:3,pack:1,service:4,entryEpoch:1011,postEpoch:1017}},20,20),true);
+  w=p.snapshot().worker;assert.equal(w.invalidClockPairs,4);
+  assert.equal(w.outboundToWorker.n,1,'do not accept independently plausible legs that contradict the matched service duration');
   p.reset();assert.equal(p.awaiting,false);assert.equal(p.snapshot().worker.accepted,0);p.dispose();
 });
 test('render incl/excl CPU and compile/upload record only actual calls; preserve receiver/error and restore identity',()=>{

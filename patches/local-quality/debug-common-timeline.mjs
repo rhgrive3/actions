@@ -31,7 +31,7 @@ function unionLength(ranges,a=-Infinity,b=Infinity) {
 // Sweep with a fixed priority. Inclusive spans, nested spans, overlapping external callback
 // observers, and parallel tracks cannot inflate the interval. "main" means synchronous
 // wall occupancy, NOT retired instructions; browser/OS preemption may occur inside it.
-export function partitionFrame(start,end,events) {
+export function partitionFrame(start,end,events,unknownRanges=null) {
   if(!getBounds(start,end)) return null;
   const edges=[],counts=[0,0,0]; const keys=['frame','outside','wait'];
   for(const e of events) {
@@ -42,7 +42,11 @@ export function partitionFrame(start,end,events) {
   }
   edges.sort((a,b)=>a[0]-b[0]);
   const active=[0,0,0], totals=[0,0,0,0]; let prev=start;
-  const accumulate=t=>{const k=active.findIndex(v=>v>0);totals[k<0?3:k]+=t-prev;prev=t;};
+  const accumulate=t=>{
+    const k=active.findIndex(v=>v>0); totals[k<0?3:k]+=t-prev;
+    if(unknownRanges&&k<0&&t>prev)unknownRanges.push([prev,t]);
+    prev=t;
+  };
   for(const [t,k,delta] of edges){accumulate(t);active[k]+=delta;}
   accumulate(end);
   return {intervalMs:end-start,mainCallbackWallMs:counts[0]?totals[0]:null,outsideCallbackWallMs:counts[1]?totals[1]:null,confirmedWaitMs:counts[2]?totals[2]:null,proofCounts:{frame:counts[0],outside:counts[1],wait:counts[2]},unattributedMs:totals[3],balanceErrorMs:end-start-totals.reduce((a,b)=>a+b,0)};
@@ -128,34 +132,173 @@ function parallel(events) {
   const pairs=[];for(let i=0;i<tracks.length;i++)for(let j=i+1;j<tracks.length;j++){
     const a=tracks[i],b=tracks[j];pairs.push({tracks:[a[0],b[0]],minMs:overlap(a[1],b[1]),maxMs:overlap(a[2],b[2])});
   }
-  return {observedPairs:pairs,trackLimitDrops,unplacedSamples:unplaced,meaning:'Bounds for retained, calibrated execution evidence only; no overlap inferred from unplaced GPU elapsed queries.'};
+  return {observedPairs:pairs,trackLimitDrops,unplacedSamples:unplaced,meaning:'Conditional bounds for retained, placed execution only, under the recorded clock calibration and precision; unknown browser clock rounding is not bounded. Unplaced GPU elapsed queries never imply physical overlap.'};
 }
+
+const RAF_KINDS=new Set(['raf.callback','fixture.raf.callback','raf.request','raf.pending','raf.cancel',
+  'fps.timer.pending','fps.timer.request','fps.timer.wake','fps.timer.callback','fps.timer.cancel','scheduler.discontinuity']);
+const evidenceTypes=['longtask','long-animation-frame','event','gc'];
+const evidenceKinds={longtask:'browser.longTask','long-animation-frame':'browser.longAnimationFrame',
+  event:'browser.event.dispatch',gc:'browser.reportedGC'};
+const domainCounts=()=>Object.fromEntries([...domains].map(d=>[d,0]));
+const overlaps=(e,a,b)=>getBounds(e.mainStart,e.mainEnd) &&
+  (e.mainStart===e.mainEnd?e.mainStart>=a&&e.mainStart<b:e.mainStart<b&&e.mainEnd>a);
+const archiveLane=e=>e.domain==='main'&&RAF_KINDS.has(e.kind)?'scheduler':e.domain;
+const lowerRank=(a,score,weight)=>a.score<score||a.score===score&&a.weight<weight;
+const isMatchRoundTrip=e=>e.domain==='main'&&e.track==='worker:match'&&e.kind==='worker-round-trip'&&
+  e.clock==='main'&&e.basis==='measured'&&e.taskId!==null;
+const attachedLocalMatchSpan=(ep,e)=>e.domain==='worker'&&e.track==='worker:match'&&e.basis==='measured'&&
+  (e.kind==='worker-simulate'||e.kind==='worker-pack-reply')&&!getBounds(e.mainStart,e.mainEnd)&&ep.rttTasks.has(e.taskId);
 
 export function createDebugTimeline({now=()=>performance.now(),mode='light',eventLimit=2048,frameLimit=120,anomalyMs=50,sampleEvery=8,anomalyLimit=3,anomalyEventLimit=384}={}) {
   const events=new Ring(bound(eventLimit,8,8192,2048)), frames=new Ring(bound(frameLimit,4,512,120));
   const maxEpisodes=bound(anomalyLimit,1,8,3), maxEpisodeEvents=bound(anomalyEventLimit,8,2048,384);
   const clocks=new Map(), caps=new Map(), retainedIds=new Set();const episodes=[];
+  // Reference-only rings do not enlarge normal producer records. One verbose
+  // main lane cannot erase scheduler envelopes or independent late observations.
+  const prePins={scheduler:new Ring(48),main:new Ring(64),worker:new Ring(24),gpu:new Ring(24),browser:new Ring(24)};
+  const admitted=domainCounts(), overwritten=domainCounts();
+  const maxIntervalProofs=96; let pendingProofs=[],proofCapDrops=0,lateProofs=0,latestClosure=null;
+  const browserRows=new Ring(192);
+  const browserCounts=Object.fromEntries(evidenceTypes.map(k=>[k,{seen:0,accepted:0,preCapture:0,invalid:0,overwritten:0,scriptsSeen:0,scriptsOmitted:0}]));
+  const sideQuota=Math.max(1,Math.floor(maxEpisodeEvents/8));
+  const schedulerQuota=Math.max(2,Math.min(Math.floor(maxEpisodeEvents/2),Math.max(6,Math.floor(maxEpisodeEvents/4))));
+  const laneQuotas={scheduler:schedulerQuota,main:maxEpisodeEvents-schedulerQuota-sideQuota*3,
+    worker:sideQuota,gpu:sideQuota,browser:sideQuota};
+  let browserBoundary=null;
   let comparisonReader=null;
-  let seq=0,frameId=0,active=null,prev=null,rejected=0,limiterDrops=0,episodesLost=0,epoch=0,ignoredCaps=0,ignoredClocks=0;
+  let seq=0,frameId=0,sampleThroughId=0,active=null,prev=null,rejected=0,limiterDrops=0,episodesLost=0,episodesNotAdmitted=0,episodesPromoted=0,epoch=0,ignoredCaps=0,ignoredClocks=0;
   const forensic=mode==='forensic', every=forensic?1:bound(sampleEvery,1,256,8);
   const threshold=finite(anomalyMs)&&anomalyMs>0?anomalyMs:50;
-  function retain(ep,e) {
-    if(ep.ids.has(e.id))return;
-    if(ep.events.length>=maxEpisodeEvents){ep.dropped++;return;}
-    ep.events.push(e);ep.ids.add(e.id);
+  function belongs(ep,e) {
+    if(getBounds(e.mainStart,e.mainEnd)){
+      const error=e.placementErrorMs??0;
+      return overlaps(e,ep.start,ep.end??Infinity)||error>0&&
+        e.mainStart-error<(ep.end??Infinity)&&e.mainEnd+error>ep.start;
+    }
+    return attachedLocalMatchSpan(ep,e)||
+      Number.isSafeInteger(e.frameId)&&e.frameId>=ep.firstId&&e.frameId<=ep.lastId;
   }
-  function belongs(ep,e){return e.frameId!=null && e.frameId>=ep.firstId && e.frameId<=ep.lastId || getBounds(e.mainStart,e.mainEnd) && e.mainEnd>=ep.start && e.mainStart< (ep.end??Infinity);}
+  function retain(ep,e,sequence) {
+    if(ep.ids.has(e.id))return;
+    const lane=archiveLane(e), rows=ep.rows[lane], limit=laneQuotas[lane];
+    // Finish/entry markers outrank ordinary scheduling events. Separately
+    // preserve the full interval envelopes below even with tiny event budgets.
+    const trigger=overlaps(e,ep.triggerStart,ep.triggerEnd)||e.frameId===ep.id;
+    const attached=attachedLocalMatchSpan(ep,e);
+    const score=(e.kind==='raf.callback'||e.kind==='fixture.raf.callback')?4:trigger?3:attached?2:1;
+    const weight=e.basis==='measured'&&e.ms>0
+      ? getBounds(e.mainStart,e.mainEnd)?intersect(e.mainStart,e.mainEnd,ep.triggerStart,ep.triggerEnd)
+        : trigger||attached?e.ms:0
+      : 0;
+    const weakest=ep.weakest[lane], weakestRow=rows[weakest];
+    if(rows.length<limit){
+      if(!weakestRow||lowerRank({score,weight},weakestRow.score,weakestRow.weight))ep.weakest[lane]=rows.length;
+      rows.push({e,score,weight,sequence});ep.ids.add(e.id);
+      if(isMatchRoundTrip(e))ep.rttTasks.add(e.taskId);
+      return;
+    }
+    ep.dropped[lane]++;
+    if(!lowerRank(weakestRow,score,weight))return;
+    ep.ids.delete(weakestRow.e.id);
+    if(isMatchRoundTrip(weakestRow.e)){
+      // An attachment is only eligible while its RTT remains in the archive.
+      // Release retired rows now so they cannot crowd out another task's evidence.
+      const task=weakestRow.e.taskId, worker=ep.rows.worker;
+      for(let i=worker.length-1;i>=0;i--){
+        const local=worker[i].e;
+        const frameAttached=Number.isSafeInteger(local.frameId)&&local.frameId>=ep.firstId&&local.frameId<=ep.lastId;
+        if(local.taskId===task&&attachedLocalMatchSpan(ep,local)&&!frameAttached){
+          worker.splice(i,1);ep.ids.delete(local.id);ep.workerAttachmentsRetired++;
+        }
+      }
+      ep.rttTasks.delete(task);
+      ep.weakest.worker=worker.reduce((min,x,i)=>lowerRank(x,worker[min].score,worker[min].weight)?i:min,0);
+    }
+    rows[weakest]={e,score,weight,sequence};ep.ids.add(e.id);
+    if(isMatchRoundTrip(e))ep.rttTasks.add(e.taskId);
+    ep.weakest[lane]=rows.reduce((min,x,i)=>lowerRank(x,rows[min].score,rows[min].weight)?i:min,0);
+  }
   function anomaly(id,start,end){
-    if(episodes.some(e=>id>=e.firstId&&id<=e.lastId))return;
-    if(episodes.length===maxEpisodes){episodes.shift();episodesLost++;}
-    const recent=frames.values(),first=recent.find(f=>f.id>=id-2);
-    const ep={id,firstId:Math.max(1,id-2),lastId:id+2,start:first?.start??start,end:null,triggerStart:start,gapMs:end-start,events:[],ids:new Set(),dropped:0,historyAlreadyOverwritten:events.lost>0,reason:'callback-start gap exceeds threshold; cause not established'};
-    episodes.push(ep);for(const e of events.values())if(belongs(ep,e))retain(ep,e);
+    sampleThroughId=Math.max(sampleThroughId,id+2);
+    const gap=end-start, prior=episodes.find(e=>id>=e.firstId&&id<=e.lastId&&!e.cutOff);
+    if(prior){
+      if(gap<=prior.gapMs){prior.overThresholdInCluster++;return;}
+      // A larger neighboring gap becomes the actual trigger. Recenter both
+      // candidate selection and the two subsequent callback envelopes.
+      episodes.splice(episodes.indexOf(prior),1);episodesPromoted++;
+    }
+    if(episodes.length===maxEpisodes){
+      const weakest=episodes.reduce((a,b,i)=>b.maxObservedGapMs<episodes[a].maxObservedGapMs?i:a,0);
+      if(gap<episodes[weakest].maxObservedGapMs){episodesNotAdmitted++;return;}
+      episodes.splice(weakest,1);episodesLost++;
+    }
+    const recent=frames.values().map(f=>f.envelope),first=recent.find(f=>f.id>=id-2);
+    const keys=Object.keys(laneQuotas);
+    const ep={id,firstId:Math.max(1,id-2),lastId:id+2,start:first?.start??start,end:null,triggerStart:start,triggerEnd:end,gapMs:end-start,
+      envelopes:recent.filter(f=>f.id>=id-2),rows:Object.fromEntries(keys.map(k=>[k,[]])),ids:new Set(),rttTasks:new Set(),workerAttachmentsRetired:0,
+      dropped:Object.fromEntries(keys.map(k=>[k,0])),weakest:Object.fromEntries(keys.map(k=>[k,0])),
+      cutOff:false,maxObservedGapMs:gap,overThresholdInCluster:1+(prior?.overThresholdInCluster??0),
+      historyAlreadyOverwritten:events.lost>0,
+      pinOverwritten:Object.fromEntries(keys.map(k=>[k,prePins[k].lost])),
+      reason:'callback-start gap exceeds threshold; cause not established'};
+    episodes.push(ep);
+    // Merge by record identity so a reference present in both rings is only
+    // offered once. All memory is bounded independently of capture length.
+    const history=new Map();
+    if(prior)for(const group of Object.values(prior.rows))for(const item of group)history.set(item.sequence,item.e);
+    for(const pin of Object.values(prePins))for(const item of pin.values())history.set(item.sequence,item.e);
+    const recentEvents=events.values(),base=events.total-recentEvents.length;
+    recentEvents.forEach((e,i)=>history.set(base+i,e));
+    for(const [sequence,e] of [...history].sort((a,b)=>a[0]-b[0]))if(belongs(ep,e))retain(ep,e,sequence);
+  }
+  function observeBrowserEntry(type,entry) {
+    if(!evidenceTypes.includes(type)||!entry)return false;
+    const audit=browserCounts[type];audit.seen++;
+    const start=entry.startTime,duration=entry.duration,end=start+duration;
+    if(!finite(start)||!finite(duration)||duration<0||!getBounds(start,end)){audit.invalid++;return false;}
+    if(browserBoundary!==null&&start<browserBoundary){audit.preCapture++;return false;}
+    let a=start,b=end,detail=null;
+    if(type==='event'){
+      a=entry.processingStart;b=entry.processingEnd;
+      if(!getBounds(a,b)||a<start){audit.invalid++;return false;}
+      detail={inputToDispatchMs:a-start}; // Event Timing duration is rounded, not a dispatch endpoint.
+    }else if(type==='long-animation-frame'){
+      const render=entry.renderStart, style=entry.styleAndLayoutStart;
+      detail={
+        renderStartMs:finite(render)&&render>0&&render>=start&&render<=end?render:null,
+        styleAndLayoutStartMs:finite(style)&&style>0&&style>=start&&style<=end?style:null,
+        styleDurationMs:finite(entry.styleDuration)&&entry.styleDuration>=0?entry.styleDuration:null,
+        layoutDurationMs:finite(entry.layoutDuration)&&entry.layoutDuration>=0?entry.layoutDuration:null,
+        scripts:[]
+      };
+      const scripts=entry.scripts;
+      if(Array.isArray(scripts)){
+        const n=Math.min(scripts.length,8);audit.scriptsSeen+=scripts.length;audit.scriptsOmitted+=scripts.length-n;
+        for(let i=0;i<n;i++){
+          const script=scripts[i];
+          const sa=script?.startTime,sb=sa+script?.duration,ex=script?.executionStart;
+          if(!getBounds(sa,sb)||sa<start||sb>end){audit.scriptsOmitted++;continue;}
+          const force=script.forcedStyleAndLayoutDuration;
+          detail.scripts.push({startMs:sa,endMs:sb,executionStartMs:finite(ex)&&ex>0&&ex>=sa&&ex<=sb?ex:null,
+            forcedStyleAndLayoutMs:finite(force)&&force>=0?force:null});
+        }
+      }
+    }
+    const old=browserRows.buf[browserRows.total%browserRows.buf.length];
+    if(old)browserCounts[old.type].overwritten++;
+    browserRows.push({type,startMs:a,endMs:b,detail});audit.accepted++;
+    sink.capability('browser.'+type,{status:'measured',reason:'Browser-delivered qualifying entries only; categories overlap and do not replace the unknown parts of the budget.'});
+    // Existing phase observer owns LoAF/Event/GC rows. Long Task has one
+    // existing observer but did not have a row in the common timeline.
+    if(type==='longtask')sink.record({domain:'browser',track:'browser-observer',kind:evidenceKinds[type],
+      clock:'main',basis:'measured',start:a,end:b,execution:false,evidence:'Long Task Timing envelope; thresholds and nested/other page work not attributed to game JS.'});
+    return true;
   }
   const sink={
-    now, mode:forensic?'forensic':'light',
+    now, observeBrowserEntry, mode:forensic?'forensic':'light',
     get captureEpoch(){return epoch;},
-    get sampled(){return active!==null && (forensic||active.id%every===1%every||episodes.some(e=>active.id<=e.lastId&&active.id>=e.firstId));},
+    get sampled(){return active!==null && (forensic||active.id%every===1%every||active.id<=sampleThroughId);},
     get frameId(){return active?.id??null;},get frameSpanId(){return active?.span??null;},
     nextId(prefix='s'){return (txt(prefix,32)||'s')+':'+epoch+':'+(++seq);},
     setComparisonReader(fn){comparisonReader=typeof fn==='function'?fn:null;},
@@ -179,18 +322,49 @@ export function createDebugTimeline({now=()=>performance.now(),mode='light',even
         mainStart:placed&&c?v.start+c.offsetMs:null,mainEnd:placed&&c?v.end+c.offsetMs:null,uncertaintyMs,
         placementErrorMs:placed&&c?c.errorMs+(uncertaintyMs||0):null,frameId:key(v.frameId),stepId:key(v.stepId),taskId:key(v.taskId),
         parentId:key(v.parentId),after:Array.isArray(v.after)?[...new Set(v.after.slice(0,12).map(key).filter(x=>x!==null))]:[],partition:partitions.has(v.partition)?v.partition:null,blocking:v.blocking===true,execution:typeof v.execution==='boolean'?v.execution:null,evidence:txt(v.evidence,160)};
-      const old=events.buf[events.total%events.buf.length];if(old)retainedIds.delete(old.id);retainedIds.add(id);
-      events.push(e);for(const ep of episodes)if(belongs(ep,e))retain(ep,e);return id;
+      const sequence=events.total,old=events.buf[sequence%events.buf.length];
+      if(old){retainedIds.delete(old.id);overwritten[old.domain]++;}
+      retainedIds.add(id);admitted[e.domain]++;
+      events.push(e);prePins[archiveLane(e)].push({e,sequence});
+      if(e.domain==='main'&&e.track==='main'&&e.clock==='main'&&e.basis==='measured'&&
+        (e.partition==='outside'||e.partition==='wait'&&e.blocking&&e.evidence)&&placed){
+        if(latestClosure!==null&&e.start<latestClosure)lateProofs++;
+        if(prev&&e.end>=prev.start){
+          if(pendingProofs.length<maxIntervalProofs)pendingProofs.push(e);
+          else proofCapDrops++;
+        }
+      }
+      for(const ep of episodes)if(belongs(ep,e))retain(ep,e,sequence);return id;
     },
-    beginFrame(stamp,requestId=null,source='platform') {
+    beginFrame(stamp,requestId=null,source='platform',dispatch=null) {
       const start=now();if(!finite(start))return null;
       const id=++frameId;
       if(prev&&start>=prev.start){
-        frames.push({id:prev.id,span:prev.span,start:prev.start,callbackEnd:prev.end,end:start,source:prev.source,disposition:prev.disposition,rafTimestamp:prev.stamp,requestId:prev.requestId});
-        for(const ep of episodes)if(ep.end===null&&prev.id>=ep.lastId)ep.end=start;
+        const f={id:prev.id,span:prev.span,start:prev.start,callbackEnd:prev.end,end:start,source:prev.source,
+          disposition:prev.disposition,rafTimestamp:prev.stamp,nextRafTimestamp:finite(stamp)?stamp:null,requestId:prev.requestId,
+          ...(prev.dispatch?{dispatch:prev.dispatch}:{})};
+        const body={domain:'main',track:'main',clock:'main',basis:'measured',partition:'frame',start:f.start,end:f.callbackEnd};
+        const unknown=[];
+        const budget=partitionFrame(f.start,f.end,[body,...pendingProofs],unknown);
+        frames.push({envelope:f,budget,unknown});
+        latestClosure=start;
+        pendingProofs=pendingProofs.filter(e=>e.end>start);
+        for(const ep of episodes)if(ep.end===null&&prev.id<=ep.lastId&&prev.id>=ep.firstId){
+          ep.envelopes.push(f);
+          if(prev.id===ep.lastId)ep.end=start;
+        }
         if(start-prev.start>=threshold)anomaly(prev.id,prev.start,start);
       }
-      active={id,span:sink.nextId('raf'),disposition:'no-game-frame-report',source:source==='offline-ab-fixture'?source:'platform',start,end:null,stamp:finite(stamp)?stamp:null,requestId};prev=active;return active;
+      active={id,span:sink.nextId('raf'),disposition:'no-game-frame-report',source:source==='offline-ab-fixture'?source:'platform',start,end:null,stamp:finite(stamp)?stamp:null,requestId,
+        dispatch:dispatch?{
+          path:dispatch.path,
+          requestToEntryMs:finite(dispatch.requestedAt)&&start>=dispatch.requestedAt?start-dispatch.requestedAt:null,
+          requestToRafTimestampMs:finite(dispatch.requestedAt)&&finite(stamp)?stamp-dispatch.requestedAt:null,
+          rafTimestampToEntryMs:finite(stamp)?start-stamp:null,
+          timerPendingMs:dispatch.timer?.pending??null,
+          timerPastRequestedDelayMs:dispatch.timer?.pastRequestedDelay??null,
+          visible:dispatch.visible,focused:dispatch.focused
+        }:null};prev=active;return active;
     },
     endFrame(token) {
       if(!token||active!==token)return;const end=now();active.end=finite(end)?end:null;
@@ -198,36 +372,104 @@ export function createDebugTimeline({now=()=>performance.now(),mode='light',even
         partition:'frame',execution:true,after:active.requestId?[active.requestId]:[],evidence:'Synchronous callback envelope; includes preemption, not CPU instruction time.'});
       active=null;
     },
-    discontinuity(){if(active)sink.endFrame(active);prev=null;},
+    discontinuity(){
+      if(active)sink.endFrame(active);
+      const at=now();
+      for(const ep of episodes)if(ep.end===null){
+        ep.end=finite(at)?Math.max(ep.triggerEnd,at):ep.triggerEnd; ep.cutOff=true;
+      }
+      prev=null;pendingProofs=[];sampleThroughId=0;
+    },
     markSkip(){limiterDrops++;if(active)active.disposition='explicit-cap-skip';},
     markGameFrameReported(){if(active)active.disposition='game-frame-reported';},
-    reset(){epoch++;clocks.clear();ignoredCaps=ignoredClocks=0;retainedIds.clear();events.clear();frames.clear();episodes.length=0;frameId=0;seq=0;active=prev=null;rejected=limiterDrops=episodesLost=0;},
+    reset(){
+      epoch++;const boundary=now();browserBoundary=finite(boundary)?boundary:null;
+      clocks.clear();ignoredCaps=ignoredClocks=0;retainedIds.clear();events.clear();frames.clear();episodes.length=0;
+      for(const pin of Object.values(prePins))pin.clear();
+      pendingProofs=[];proofCapDrops=lateProofs=0;latestClosure=null;browserRows.clear();
+      for(const d of domains)admitted[d]=overwritten[d]=0;
+      for(const audit of Object.values(browserCounts))for(const k of Object.keys(audit))audit[k]=0;
+      frameId=0;seq=sampleThroughId=0;active=prev=null;rejected=limiterDrops=episodesLost=episodesNotAdmitted=episodesPromoted=0;
+    },
     report() {
-      const ev=events.values(),fr=frames.values();
-      const ids=new Set(ev.map(e=>e.id));
-      const budgetEvents=ev.slice();for(const f of fr)if(f.span&&!ids.has(f.span)&&getBounds(f.start,f.callbackEnd))budgetEvents.push({domain:'main',track:'main',clock:'main',basis:'measured',partition:'frame',start:f.start,end:f.callbackEnd});
-      const budgets=fr.map(f=>({...f,...partitionFrame(f.start,f.end,budgetEvents)}));
-      const lanes=Object.fromEntries([...domains].map(d=>{const v=ev.filter(e=>e.domain===d);return [d,{records:v.length,measuredDurations:v.filter(e=>e.basis==='measured'&&e.ms!==null).length,estimatedDurations:v.filter(e=>e.basis==='estimated'&&e.ms!==null).length,mainPlaced:v.filter(e=>mainRange(e)).length,unavailable:v.filter(e=>e.basis==='unavailable').length,notSampled:v.filter(e=>e.basis==='not-sampled').length}];}));
-      const anomalyCandidates=ep=>{
-        const t0=fr.find(f=>f.id===ep.id)?.start??ep.triggerStart,t1=t0+ep.gapMs;
-        const q=ep.events.filter(e=>e.kind!=='raf.callback'&&e.kind!=='fixture.raf.callback'&&e.basis==='measured'&&e.ms>0&&mainRange(e)&&e.mainStart>=t0&&e.mainEnd<=t1&&(e.execution===true||(e.domain==='main'&&e.track==='main'&&['frame','outside'].includes(e.partition))));
-        const best=new Map();for(const e of q){const k=e.domain+':'+e.track;if(!best.has(k)||best.get(k).ms<e.ms)best.set(k,{id:e.id,kind:e.kind,ms:e.ms,track:e.track,domain:e.domain});}
-        return {status:q.length?'observed-contributors-not-proven-causes':'unavailable',largestOccupiedSpanPerTrack:[...best.values()].sort((a,b)=>b.ms-a.ms).slice(0,8)};
+      const ev=events.values(),closed=frames.values(),fr=closed.map(f=>f.envelope);
+      const retainedAlignedByClock=Object.create(null);
+      for(const e of ev)if(clocks.has(e.clock)&&mainRange(e))retainedAlignedByClock[e.clock]=(retainedAlignedByClock[e.clock]||0)+1;
+      const browser=browserRows.values(),browserRanges=Object.fromEntries(evidenceTypes.map(k=>[k,[]]));
+      for(const row of browser)browserRanges[row.type].push([row.startMs,row.endMs]);
+      const budgets=closed.map(({envelope:f,budget,unknown})=>{
+        if(!browser.length)return {...f,...budget};
+        const overlap={}; const all=[];
+        for(const [type,ranges] of Object.entries(browserRanges)){
+          const cuts=[];
+          for(const [a,b] of unknown)for(const [s,e] of ranges)if(intersect(a,b,s,e)>0)cuts.push([Math.max(a,s),Math.min(b,e)]);
+          if(cuts.length){overlap[type]=unionLength(cuts);all.push(...cuts);}
+        }
+        // Corroboration, not reallocation: browser sources overlap each other
+        // and are not proof of how the rest of the bracket was spent.
+        return {...f,...budget,...(all.length?{browserEvidenceOverUnknown:{unionMs:unionLength(all),byTypeMs:overlap}}:{})};
+      });
+      const lanes=Object.fromEntries([...domains].map(d=>{const v=ev.filter(e=>e.domain===d);return [d,{records:v.length,
+        acceptedSinceReset:admitted[d],overwrittenSinceReset:overwritten[d],
+        measuredDurations:v.filter(e=>e.basis==='measured'&&e.ms!==null).length,estimatedDurations:v.filter(e=>e.basis==='estimated'&&e.ms!==null).length,mainPlaced:v.filter(e=>mainRange(e)).length,unavailable:v.filter(e=>e.basis==='unavailable').length,notSampled:v.filter(e=>e.basis==='not-sampled').length}];}));
+      const anomalyCandidates=(ep,rows)=>{
+        const t0=ep.triggerStart,t1=ep.triggerEnd;
+        const best=new Map(),brackets=new Map();
+        for(const e of rows){
+          if(e.kind==='raf.callback'||e.kind==='fixture.raf.callback'||e.basis!=='measured'||!(e.ms>0)||!overlaps(e,t0,t1))continue;
+          const occupied=e.execution===true||e.execution!==false&&e.domain==='main'&&e.track==='main'&&['frame','outside'].includes(e.partition);
+          const descriptive=e.domain==='browser'||e.domain==='main'&&['gl-api','render-cpu','scheduler'].includes(e.track);
+          const target=occupied?best:descriptive?brackets:null;
+          if(!target)continue;
+          const k=e.domain+':'+e.track,nominalOverlapMs=intersect(t0,t1,e.mainStart,e.mainEnd);
+          if(!target.has(k)||target.get(k).nominalOverlapMs<nominalOverlapMs)target.set(k,{id:e.id,kind:e.kind,ms:e.ms,nominalOverlapMs,placementErrorMs:e.placementErrorMs,track:e.track,domain:e.domain});
+        }
+        const leading=map=>[...map.values()].sort((a,b)=>b.nominalOverlapMs-a.nominalOverlapMs).slice(0,8);
+        return {status:best.size||brackets.size?'observed-contributors-not-proven-causes':'unavailable',
+          largestOccupiedSpanPerTrack:leading(best),largestObservedBracketPerTrack:leading(brackets)};
       };
-      const anomalies=episodes.map(ep=>({frameId:ep.id,range:[ep.firstId,ep.lastId],start:ep.start,end:ep.end,postWindowComplete:ep.end!==null,historyAlreadyOverwritten:ep.historyAlreadyOverwritten,recordsDropped:ep.dropped,reason:ep.reason,gapMs:ep.gapMs,
-        events:ep.events,candidates:anomalyCandidates(ep),causal:dependencyPath(ep.events)}));
+      const anomalies=episodes.map(ep=>{
+        const rows=Object.values(ep.rows).flat().sort((a,b)=>a.sequence-b.sequence)
+          .map(x=>x.e).filter(e=>belongs(ep,e));
+        const counts=Object.fromEntries(Object.keys(laneQuotas).map(k=>[k,{retained:rows.filter(e=>archiveLane(e)===k).length,
+          droppedOnBudget:ep.dropped[k],preHistoryPinOverwritten:ep.pinOverwritten[k],capacity:laneQuotas[k]}]));
+        return {frameId:ep.id,range:[ep.firstId,ep.lastId],start:ep.start,end:ep.end,postWindowComplete:ep.end!==null&&!ep.cutOff,
+          cutOffByDiscontinuity:ep.cutOff,maxObservedGapMs:ep.maxObservedGapMs,overThresholdInCluster:ep.overThresholdInCluster,
+          historyAlreadyOverwritten:ep.historyAlreadyOverwritten,recordsDropped:Object.values(ep.dropped).reduce((a,b)=>a+b,0),
+          retentionByLane:counts,frameEnvelopes:ep.envelopes.slice(),
+          workerAttachedWithoutPlacement:rows.filter(e=>attachedLocalMatchSpan(ep,e)).length,
+          workerAttachmentsRetiredWithRtt:ep.workerAttachmentsRetired,reason:ep.reason,gapMs:ep.gapMs,
+          events:rows,candidates:anomalyCandidates(ep,rows),causal:dependencyPath(rows)};
+      });
       let comparison; if(comparisonReader){try{comparison=comparisonReader();}catch{comparison={status:'unavailable',reason:'Comparison snapshot failed'};}}
       return {schema:'inkwave-timeline-v1',comparison,captureEpoch:epoch,mode:sink.mode,sampleEvery:every,units:'milliseconds',
         clockConvention:'local monotonic + offset = main monotonic. Placement errors do not include unknown UA clock rounding. No mapping is fabricated for elapsed-only GPU samples.',
-        clocks:Object.fromEntries(clocks),coverage:{lanes,capabilities:Object.fromEntries(Array.from(caps,([k,v])=>[k,v.lastUpdatedEpoch!==epoch && v.scope!=='attachment' && (v.status==='measured'||v.status==='estimated')
-          ? {...v,status:'not-sampled',reason:'Prior capture only; no current evidence since reset.'} : v])),accepted:events.total,rejected,recordsRetained:ev.length,recordsOverwritten:events.lost,framesRetained:fr.length,framesOverwritten:frames.lost,anomaliesOverwritten:episodesLost,droppedClockRegistrations:ignoredClocks,droppedCapabilityRegistrations:ignoredCaps,openOrLastUnclosedInterval:prev!==null,
+        clocks:Object.fromEntries(clocks),coverage:{lanes,
+          retainedAlignedByRegisteredClock:Object.fromEntries([...clocks.keys()].map(k=>[k,retainedAlignedByClock[k]??0])),
+          capabilities:Object.fromEntries(Array.from(caps,([k,v])=>[k,v.lastUpdatedEpoch!==epoch && v.scope!=='attachment' && (v.status==='measured'||v.status==='estimated')
+          ? {...v,status:'not-sampled',reason:'Prior capture only; no current evidence since reset.'} : v])),accepted:events.total,rejected,recordsRetained:ev.length,recordsOverwritten:events.lost,framesRetained:fr.length,framesOverwritten:frames.lost,anomaliesOverwritten:episodesLost,lowerPriorityAnomaliesNotRetained:episodesNotAdmitted,neighborAnomaliesPromoted:episodesPromoted,droppedClockRegistrations:ignoredClocks,droppedCapabilityRegistrations:ignoredCaps,openOrLastUnclosedInterval:prev!==null,
           unavailable:{presentation:'No physical display/scanout measurement. Callback wait includes opaque scheduling.',externalActivity:'Uninstrumented page, compositor, OS and browser tasks may occupy unknown time.',exclusive:'Inclusive minus recorded direct children only; missing/overwritten/sampled-out children stay in the parent.'}},
-        scheduler:{reportedSkipped:limiterDrops,anomalyThresholdMs:threshold},budgets,
+        scheduler:{reportedSkipped:limiterDrops,anomalyThresholdMs:threshold,
+          requestToEntry:durationStats(fr.map(f=>f.dispatch?.requestToEntryMs)),
+          timestampToEntrySigned:durationStats(fr.map(f=>f.dispatch?.rafTimestampToEntryMs)),
+          timestampCadence:durationStats(fr.map(f=>finite(f.rafTimestamp)&&finite(f.nextRafTimestamp)&&f.nextRafTimestamp>=f.rafTimestamp?f.nextRafTimestamp-f.rafTimestamp:null)),
+          timerPastRequestedDelaySigned:durationStats(fr.map(f=>f.dispatch?.timerPastRequestedDelayMs)),
+          caveat:'Registration and dispatch are observed at host boundaries. Browser frame timestamp/cadence and visibility/focus are proxies only, not physical VSync, scanout, idle, GC or GPU waits.'},
+        browserCorrelation:{entries:browser,counters:Object.fromEntries(Object.entries(browserCounts).map(([k,v])=>[k,{...v}])),
+          recordsRetained:browser.length,recordsOverwritten:browserRows.lost,
+          caveat:'Thresholded observer entries may overlap each other and recorded CPU. Reported overlap with unknown is descriptive and does not subtract time. LoAF render/style starts are markers, and nullable style/layout durations are reported only if exposed by the browser; no source URLs or input targets retained.'},
+        budgets,
         accounting:{ordered:'main callback wall, other recorded main wall, evidenced wait, unknown. First-to-next callback-start intervals; parallel axes excluded. Null category has no evidence: the unallocated interval remains unknown, not 0 ms of real waiting or CPU time.',maxAbsBalanceErrorMs:budgets.length?Math.max(...budgets.map(b=>Math.abs(b.balanceErrorMs))):null,
-          summaries:Object.fromEntries(['intervalMs','mainCallbackWallMs','outsideCallbackWallMs','confirmedWaitMs','unattributedMs'].map(k=>[k,durationStats(budgets.map(b=>b[k]))]))},
+          summaries:Object.fromEntries(['intervalMs','mainCallbackWallMs','outsideCallbackWallMs','confirmedWaitMs','unattributedMs'].map(k=>[k,durationStats(budgets.map(b=>b[k]))])),
+          observedBudgetMeans:{denominator:budgets.length,outsideLimitPerPendingFrame:maxIntervalProofs,
+            proofCapDrops,lateProofRecordsNotBackfilled:lateProofs,
+            meaning:'Same denominator for each contribution. Null is zero observed, not zero real work. Budgets freeze at interval closure using the actual callback body and recorded outside/blocking proof; late evidence never changes them.',
+            ms:Object.fromEntries(['intervalMs','mainCallbackWallMs','outsideCallbackWallMs','confirmedWaitMs','unattributedMs']
+              .map(k=>[k,budgets.length?budgets.reduce((sum,b)=>sum+(b[k]??0),0)/budgets.length:null]))}},
         parallel:parallel(ev),causal:dependencyPath(ev),aggregates:aggregate(ev),events:ev,anomalies};
     }
   };
+  const initial=now();browserBoundary=finite(initial)?initial:null;
   return sink;
 }
 
@@ -240,20 +482,20 @@ export function instrumentFrameDriver(driver,sink) {
     sink.capability('raf.driver',{status:'unavailable',reason:'Active platform driver not present on this game.'});return ()=>{};
   }
   const env=driver.env, originals=new Map(), installed=new Map();
-  let enabled=true,queued=null,requestedAt=null,rafHandle=null,lastTimerId=null,requestEpoch=null;
+  let enabled=true,queued=null,requestedAt=null,rafHandle=null,lastTimer=null,rafTimer=null,requestEpoch=null;
   const main=(kind,start,end,opts={})=>sink.record({domain:'main',track:'main',kind,basis:'measured',clock:'main',frameId:sink.frameId,parentId:sink.frameSpanId,start,end,...opts});
   const wrap=(name,f)=>{let fn=driver[name]; if(typeof fn!=='function')return;const own=Object.hasOwn(driver,name);originals.set(name,{fn,own});driver[name]=f(fn);installed.set(name,driver[name]);};
   const view={get performance(){return env.performance;},get Date(){return env.Date;},get document(){return env.document;}};
   view.requestAnimationFrame=cb=>{
     if(!enabled)return env.requestAnimationFrame(cb);
     const a=sink.now(),handle=env.requestAnimationFrame(cb),b=sink.now();
-    queued=main('raf.request',a,b,{partition:sink.frameId===null?'outside':'frame',after:lastTimerId?[lastTimerId]:[]});lastTimerId=null;
+    queued=main('raf.request',a,b,{partition:sink.frameId===null?'outside':'frame',after:lastTimer?[lastTimer.id]:[]});rafTimer=lastTimer;
     requestedAt=b;rafHandle=handle;requestEpoch=sink.captureEpoch;return handle;
   };
   if(typeof env.cancelAnimationFrame==='function')view.cancelAnimationFrame=id=>{
     if(!enabled)return env.cancelAnimationFrame(id);
     const ret=env.cancelAnimationFrame(id), t=sink.now();
-    main('raf.cancel',t,t,{after:queued&&id===rafHandle?[queued]:[]});if(id===rafHandle){queued=null;requestedAt=null;rafHandle=null;}
+    main('raf.cancel',t,t,{after:queued&&id===rafHandle?[queued]:[]});if(id===rafHandle){queued=null;requestedAt=null;rafHandle=null;rafTimer=null;}
     return ret;
   };
   if(typeof env.setTimeout==='function')view.setTimeout=(cb,delay)=>{
@@ -261,10 +503,15 @@ export function instrumentFrameDriver(driver,sink) {
     const start=sink.now(), request=sink.nextId('timer'),epoch=sink.captureEpoch;
     const handle=env.setTimeout(function(...args){
       if(!enabled||epoch!==sink.captureEpoch)return Reflect.apply(cb,this,args);
-      const at=sink.now(),wake=sink.nextId('wake');lastTimerId=wake;
+      const at=sink.now(),wake=sink.nextId('wake'), pending=at-start;
+      lastTimer={id:wake,pending:pending>=0?pending:null,
+        pastRequestedDelay:pending>=0&&finite(delay)&&delay>=0?pending-delay:null};
       main('fps.timer.pending',start,at,{track:'scheduler',after:[request],execution:false,evidence:'Timer armed until callback entry, not evidenced idle CPU.'});
       main('fps.timer.wake',at,at,{id:wake,after:[request]});
-      try{return Reflect.apply(cb,this,args);}finally{main('fps.timer.callback',at,sink.now(),{partition:'outside',execution:true,after:[wake]});lastTimerId=null;}
+      try{return Reflect.apply(cb,this,args);}finally{
+        if(enabled&&epoch===sink.captureEpoch)main('fps.timer.callback',at,sink.now(),{partition:'outside',execution:true,after:[wake]});
+        lastTimer=null;
+      }
     },delay);
     main('fps.timer.request',start,sink.now(),{id:request,partition:sink.frameId===null?'outside':'frame',evidence:'Requested delay '+delay+' ms; not a display deadline.'});return handle;
   };
@@ -274,20 +521,27 @@ export function instrumentFrameDriver(driver,sink) {
   };
   wrap('_callback',fn=>function(stamp,generation){
     if(!enabled||generation!==this.generation||!this.running||!this.owner.active||this.disposed)return fn.apply(this,arguments);
-    const sameEpoch=requestEpoch===sink.captureEpoch,req=sameEpoch?queued:null,requested=sameEpoch?requestedAt:null;queued=null;requestedAt=null;rafHandle=null;
-    const token=sink.beginFrame(stamp,req);
+    const sameEpoch=requestEpoch===sink.captureEpoch,req=sameEpoch?queued:null,requested=sameEpoch?requestedAt:null;
+    const timer=sameEpoch?rafTimer:null;
+    queued=null;requestedAt=null;rafHandle=null;rafTimer=null;
+    const hidden=env.document?.hidden,focused=this.owner.focused;
+    const token=sink.beginFrame(stamp,req,'platform',{requestedAt:requested,timer,
+      path:timer?'fps-timer':requested!==null?'direct-raf':'not-recorded',
+      visible:typeof hidden==='boolean'?!hidden:null,focused:typeof focused==='boolean'?focused:null});
     if(token&&finite(requested))main('raf.pending',requested,token.start,{track:'scheduler',execution:false,after:req?[req]:[],evidence:'Request accepted to callback entry; scheduling and VSync/display waits are inseparable.'});
     try{return fn.apply(this,arguments);}finally{sink.endFrame(token);}
   });
   wrap('_scheduleNext',fn=>function(time){
     if(!enabled)return fn.apply(this,arguments);
-    const old=this.nextDeadline,priorInterval=this.frameInterval,start=sink.now();
+    const old=this.nextDeadline,priorInterval=this.frameInterval,start=sink.now(),epoch=sink.captureEpoch;
     try{return fn.apply(this,arguments);}finally{
       const end=sink.now(),rate=this.frameInterval;
-      main('fps.scheduleNext',start,end,{partition:'frame',evidence:rate>0?'intervalMs='+rate+' nextDeadline='+this.nextDeadline:'display-driven, no application timer cap'});
-      if(rate>0&&rate===priorInterval&&finite(old)&&finite(this.nextDeadline)&&this.nextDeadline-old>rate*1.5){
-        const count=Math.max(1,Math.round((this.nextDeadline-old)/rate)-1);
-        main('fps.deadlinesAdvanced',end,end,{evidence:'Estimated elapsed slots='+count+' from previous and next deadlines, not confirmed scanouts.',basis:'estimated'});
+      if(enabled&&epoch===sink.captureEpoch){
+        main('fps.scheduleNext',start,end,{partition:'frame',evidence:rate>0?'intervalMs='+rate+' nextDeadline='+this.nextDeadline:'display-driven, no application timer cap'});
+        if(rate>0&&rate===priorInterval&&finite(old)&&finite(this.nextDeadline)&&this.nextDeadline-old>rate*1.5){
+          const count=Math.max(1,Math.round((this.nextDeadline-old)/rate)-1);
+          main('fps.deadlinesAdvanced',end,end,{evidence:'Estimated elapsed slots='+count+' from previous and next deadlines, not confirmed scanouts.',basis:'estimated'});
+        }
       }
     }
   });
@@ -295,7 +549,7 @@ export function instrumentFrameDriver(driver,sink) {
     if(!enabled)return fn.apply(this,arguments);
     const a=sink.now();try{return fn.apply(this,arguments);}finally{
       main('scheduler.discontinuity',a,sink.now(),{partition:sink.frameId===null?'outside':'frame',evidence:String(reason)});
-      queued=null;requestedAt=null;lastTimerId=null;rafHandle=null;sink.discontinuity();
+      queued=null;requestedAt=null;lastTimer=rafTimer=null;rafHandle=null;sink.discontinuity();
     }
   });
   driver.env=view;

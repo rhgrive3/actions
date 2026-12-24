@@ -305,7 +305,9 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
       const start=timeline?.now(),epoch=timeline?.captureEpoch;
       try{
         const raw=tracer ? tracer.snapshot() : snapshot();
-        return buildCompactProfilerReport(raw, ab?.comparison() || {status:'unavailable'},timeline?.report());
+        const common=timeline?.report();
+        if(common)common.workerTransport=timeline.matchWorkerTelemetry?.()??null;
+        return buildCompactProfilerReport(raw, ab?.comparison() || {status:'unavailable'},common);
       }finally{
         // The last byte cannot be timed before it has been serialized. This span
         // belongs in the NEXT capture, never fabricated in the current export.
