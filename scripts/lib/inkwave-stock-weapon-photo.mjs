@@ -46,25 +46,30 @@ function withStockPhotoPose(id) {
       }
       return { geo, ink, pose };
     });
-    return { x, y, posed };
+    const muzzle = d.muzzle.clone().sub(center).applyQuaternion(q);
+    return { x, y, posed, muzzle };
   }
   const far = hand(right, .19, .25), near = hand(left, -.08, .26);
   const width = Math.max(far.x[1] - far.x[0], near.x[1] - near.x[0]);
   const height = ((far.y[1] - far.y[0]) + (near.y[1] - near.y[0])) / 2;
   // Diagonal stagger, like the source game: the rear hand is right/up
-  // and the front hand is left/down. Depth orders incidental overlap.
-  const rise = height * .575;
+  // and the front hand is left/down. Keep the angle across both muzzles,
+  // but tuck the handles into the same compact silhouette at list scale.
+  // Depth orders the deliberate overlap without blending the two models.
+  const stagger = width * .23, rise = height * .49;
   function place(h, x, y, depth, stockHand) {
     const shift = horizontal.clone().multiplyScalar(x - (h.x[0] + h.x[1]) / 2)
       .addScaledVector(vertical, y - (h.y[0] + h.y[1]) / 2)
       .addScaledVector(back, depth);
     const translation = new THREE.Matrix4().makeTranslation(shift.x, shift.y, shift.z);
+    h.muzzle.add(shift);
     return h.posed.map(piece => ({ ...piece, pose: piece.pose.premultiply(translation), stockHand }));
   }
-  return { stockPieces: [
-    ...place(far, width * .34, rise / 2, -width * .24, 1),
-    ...place(near, -width * .34, -rise / 2, width * .24, 2),
-  ] };
+  const stockPieces = [
+    ...place(far, stagger, rise / 2, -width * .24, 1),
+    ...place(near, -stagger, -rise / 2, width * .24, 2),
+  ];
+  return { stockPieces, stockMuzzles: [far.muzzle, near.muzzle] };
 }
 
 export function stockPhotoStudio(source) {
@@ -78,7 +83,9 @@ export function stockPhotoStudio(source) {
     ['for (const { geo: g, at } of pieces) {\n    const pos', 'for (const { geo: g, at, pose } of pieces) {\n    const pos'],
     ['box.union(at ? b.translate(at) : b);', 'box.union(pose ? b.applyMatrix4(pose) : at ? b.translate(at) : b);'],
     ['if (at) p.add(at); p.applyMatrix4(inv);', 'if (pose) p.applyMatrix4(pose); else if (at) p.add(at); p.applyMatrix4(inv);'],
-    ['weaponPieces(d).map(({ geo, ink, at }) => {', 'weaponPieces(d).filter(p => !d.visibleStockHand || p.stockHand === d.visibleStockHand).map(({ geo, ink, at, pose }) => {'],
+    ['weaponPieces(d).map(({ geo, ink, at }) => {', 'weaponPieces(d).filter(p => !d.visibleStockHand || p.stockHand === d.visibleStockHand).map(({ geo, ink, at, pose, stockHand }) => {'],
+    ['const m = new THREE.Mesh(geo, ink ? getInkMaterial(color) : getPlasticMaterial());',
+      'const m = new THREE.Mesh(geo, d.stockLabelMaterials?.[stockHand - 1] || (ink ? getInkMaterial(color) : getPlasticMaterial()));'],
     ['if (at) m.position.copy(at);', 'if (pose) m.applyMatrix4(pose); else if (at) m.position.copy(at);'],
     ['for (const deg of [0, 14, 24, 34])', 'for (const deg of d.stockPieces ? [0] : [0, 14, 24, 34])'],
     ['function renderWeaponPng(S, r, id, scale, color, environment)', 'function renderWeaponPng(S, r, id, scale, color, environment, photo)'],
@@ -92,7 +99,23 @@ export function stockPhotoStudio(source) {
         await render({ ...photo, visibleStockHand: 1 }),
         await render({ ...photo, visibleStockHand: 2 }),
       ];
-      return { blob, hands };
+      const muzzles = photo.stockMuzzles?.map(muzzle => {
+        const point = muzzle.clone().project(S.cam);
+        return [(point.x + 1) / 2, (1 - point.y) / 2];
+      });
+      let labels;
+      if (hands) {
+        // A test-only pass silhouettes the hands using the same depth test.
+        // Pixels covering the rear hand can still be visible on the front
+        // muzzle. Red/blue IDs distinguish contact from true occlusion.
+        const materials = [0xff0000, 0x0000ff].map(color => new THREE.MeshBasicMaterial({ color, toneMapped: false }));
+        try {
+          labels = await render({ ...photo, stockLabelMaterials: materials });
+        } finally {
+          for (const material of materials) material.dispose();
+        }
+      }
+      return { blob, hands, muzzles, labels };
     },`],
   ]) {
     assert.equal(source.split(from).length, 2, 'Stock photo studio anchor changed: ' + from);

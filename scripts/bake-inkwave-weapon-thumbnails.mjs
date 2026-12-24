@@ -103,7 +103,7 @@ try {
   for (const id of selected) {
     assert(/^[a-z0-9_-]+$/.test(id), 'Unsafe generated thumbnail key: ' + id);
     const png = await page.evaluate(async ({ id, scale }) => {
-      const { blob, hands } = await weaponThumbnailBaker.png(id, scale);
+      const { blob, hands, muzzles, labels } = await weaponThumbnailBaker.png(id, scale);
       if (!blob || blob.type !== 'image/png') throw new Error('Cannot capture ' + id);
       async function rgba(source) {
         const bitmap = await createImageBitmap(source);
@@ -127,16 +127,27 @@ try {
       let pair;
       if (hands) {
         const a = (await rgba(hands[0])).data, b = (await rgba(hands[1])).data;
-        const bounds = () => ({ left: width, right: -1, top: height, bottom: -1, area: 0, visible: 0 });
-        pair = [bounds(), bounds()];
+        const depth = (await rgba(labels)).data;
+        const bounds = ([u, v]) => ({ left: width, right: -1, top: height, bottom: -1, area: 0, visible: 0,
+          muzzle: { x: Math.round(u * width), y: Math.round(v * height), area: 0, visible: 0 } });
+        pair = muzzles.map(bounds);
         for (let i = 3, pixel = 0; i < data.length; i += 4, pixel++) {
           const x = pixel % width, y = Math.floor(pixel / width);
-          for (const [alpha, other, layer] of [[a[i], b[i], pair[0]], [b[i], a[i], pair[1]]]) {
+          for (const [alpha, other, layer, ownChannel, otherChannel] of [
+            [a[i], b[i], pair[0], i - 3, i - 1],
+            [b[i], a[i], pair[1], i - 1, i - 3],
+          ]) {
             if (alpha < 128) continue;
             layer.area++;
             layer.left = Math.min(layer.left, x); layer.right = Math.max(layer.right, x);
             layer.top = Math.min(layer.top, y); layer.bottom = Math.max(layer.bottom, y);
-            if (data[i] >= 128 && other < 128) layer.visible++;
+            const visible = data[i] >= 128 && other < 128;
+            if (visible) layer.visible++;
+            const m = layer.muzzle;
+            if ((x - m.x) ** 2 + (y - m.y) ** 2 <= (11 * scale) ** 2) {
+              m.area++;
+              if (data[i] >= 128 && depth[i] >= 128 && depth[ownChannel] > depth[otherChannel]) m.visible++;
+            }
           }
         }
       }
@@ -155,7 +166,11 @@ try {
     if (png.pair) {
       const [rear, front] = png.pair;
       assert(rear.right > front.right && rear.top < front.top, 'Pair is not staggered diagonally: ' + id);
+      assert(Math.hypot(rear.muzzle.x - front.muzzle.x, rear.muzzle.y - front.muzzle.y) >= 13 * scale,
+        'Both barrels must be separated in the frame: ' + id);
       for (const hand of png.pair) {
+        assert(hand.muzzle.area >= 12 * scale ** 2 && hand.muzzle.visible >= hand.muzzle.area * .55,
+          'A stock muzzle is unreadable: ' + id + ', ' + JSON.stringify(hand.muzzle));
         assert(hand.right - hand.left + 1 >= 55 * scale && hand.visible >= Math.max(800 * scale ** 2, hand.area * .70),
           'A stock hand shrank or became obscured: ' + id + ', ' + JSON.stringify(hand));
       }
