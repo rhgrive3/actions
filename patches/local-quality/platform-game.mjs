@@ -237,10 +237,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
     game.timer?.disconnect?.();
     game.menus?.setPlatformDriven?.(true);
     if (game.input?.mobile) game.input.mobile._platformCanRun = () => G.mode === 'match' && !!game.match && !game.match.paused && !game.menus?.current;
-    const frameRate = () => {
-      const setting = game.settings.frameRate ?? 'auto';
-      return setting === 'display' ? 0 : setting === 60 || game.mobile?.touch ? 60 : 0;
-    };
+    const frameRate = () => (game.settings.frameRate === 60 ? 60 : 0);
     const clear = (reason) => {
       // A long foreground frame is a timing discontinuity, not a lifecycle
       // transition. Preserve queued simulation time and held/edge input. The

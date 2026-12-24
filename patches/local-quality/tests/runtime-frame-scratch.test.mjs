@@ -39,21 +39,19 @@ const method = (source, name) => {
   assert.ok(end > start, 'method body end ' + name);
   return source.slice(start, end + 4);
 };
-const makeLoop = source => new Function('requestAnimationFrame','createRefreshProbe','evenTouchAutoHz','location','document','performance',
+const makeLoop = source => new Function('requestAnimationFrame','createRefreshProbe','location','document','performance',
   'return function ' + method(source, '_loop'))(
     cb => { throw Error('replace requestAnimationFrame with a local fixture'); },
     () => ({ sample: () => 90, rate: 90, reset(){} }),
-    hz => hz === 90 ? 45 : 60,
     { search: '' }, { hidden: false }, { now: () => 0 }
   );
 function driveLoop(source,{touch=false,frameRate='display',frozen=false}={}) {
   const queued=[],frames=[],requests=[];
-  const loop = new Function('requestAnimationFrame','createRefreshProbe','evenTouchAutoHz','location','document','performance',
+  const loop = new Function('requestAnimationFrame','createRefreshProbe','location','document','performance',
     'return function ' + method(source, '_loop'))(
       fn => { queued.push(fn); requests.push(fn); },
       () => ({ sample: () => 90, rate: 90, reset(){} }),
-      hz => hz === 90 ? 45 : 60,
-      {search:''},{hidden:false},{now:()=>0});
+        {search:''},{hidden:false},{now:()=>0});
   const game = { _loop:loop, settings:{frameRate,quality:'high'},mobile:{touch},
     timer:{update(){},getDelta:()=>1/90},
     frozen, fpsAcc:0,fpsN:0,fps:60,_dynRes(){},
