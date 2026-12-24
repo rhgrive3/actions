@@ -153,6 +153,13 @@ export function installWeaponAudioEngine(Engine){
       loader.ensure(id,'fire',{priority:true}),
       new Promise((_,reject)=>{timeoutId=setTimeout(()=>reject(new Error('本家射撃MP3の読み込みが完了しません: '+id)),12000);})
     ]);}finally{clearTimeout(timeoutId);}
+    // Loading a stage can hold the main thread past the index's own deadline
+    // although the file has arrived. Read it once more before refusing START;
+    // the 20-second bound around this whole operation still applies.
+    if(loader.declares(id,'fire')==null&&/timed out/.test(loader.errors?.at(-1)||'')){
+      await new Promise(resolve=>setTimeout(resolve,Math.max(0,(loader.manifestRetryAt||0)-Date.now())+1));
+      result=await audioLoadDeadline(loader.ensure(id,'fire',{priority:true}),12000);
+    }
     const recorded=loader.declares(id,'fire');
     // Some modern catalogue weapons have no 2022 MP3. Their authored sound is
     // their only source, not a substitute for an existing recording.
