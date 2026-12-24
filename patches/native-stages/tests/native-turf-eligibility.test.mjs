@@ -84,6 +84,44 @@ test('floor inside a closed solid and under a 2 cm slab leaves the judge, its to
   near(area, 128, 1, 'only the reachable surfaces count');
 });
 
+test('a closed thin sheet within the existing cover tolerance counts its upper face only', async () => {
+  const check = async (low, high) => judge([
+    {name:'Fld_Base',floor:[0,16,0,8,0]},
+    {name:'Fld_PaintablePlate',box:[4,12,low,high,2,6]},
+  ]);
+  // Absolute floor footprint 128 m². The same 32 m² of plate should not
+  // count twice just because the kitbashed mesh includes a downward underside.
+  const over = await check(.02,.06);
+  near(over.area,128,1,'closed thin sheet hides the duplicate lower judge area');
+  const under = over.paint.paintFaces.find(f=>f.turf && Math.abs(f.origin.y)<1e-7);
+  assert.ok(under && over.paint.dead.slice(under.grid,under.grid+under.nu*under.nv).some(v=>v===0),'lower sheet still accepts a paint grid');
+  // Paint the same exposed section via actual splats. An equivalent sheet with
+  // only its upward surface has identical playable topography and score.
+  const openTop = await judge([
+    {name:'Fld_Base',floor:[0,16,0,8,0]},
+    {name:'Fld_PaintablePlate',floor:[4,12,2,6,.06]},
+  ]);
+  const exposedShare = ({f,level,paint}) => {
+    f.G.level = level; f.G.physics = new f.NativePhysics(level); f.G.paint = paint;
+    for(let x=.5; x<3; x+=.5)for(let z=.5; z<8; z+=.5)
+      paint.splat(new f.THREE.Vector3(x,.025,z),.55,0,{kind:'source-splash',seed:.217,instant:true});
+    return paint.coverage()[0];
+  };
+  const a=exposedShare(over),b=exposedShare(openTop);
+  assert.ok(a>.1 && a<.3); near(a,b,.000001,'an unpainted hidden face does not dilute the painted percentage');
+  // Independent rectangular-area oracle. Ink exactly the open 96 m²; the
+  // 32 m² plate stays neutral. The old denominator would report only 60%.
+  for(const face of over.paint.paintFaces)if(face.turf){
+    for(let j=0;j<face.nv;j++)for(let i=0;i<face.nu;i++){
+      const p=face.origin.clone().addScaledVector(face.u,(i+.5)*face.cu).addScaledVector(face.v,(j+.5)*face.cv);
+      over.paint.grid[face.grid+j*face.nu+i]=(p.x<4||p.x>12||p.z<2||p.z>6)?1:0;
+    }
+  }
+  over.paint.version++;near(over.paint.coverage()[0],.75,1e-8,'96 of 128 m² is 75 percent');
+  const open = await check(2,2.04);
+  near(open.area,160,1,'well-separated lower floor remains judge-eligible');
+});
+
 test('floor beneath an open canopy stays in the judge', async () => {
   const { area } = await judge([
     { name: 'Fld_Floor', floor: [0, 16, 0, 8, 0] },
