@@ -1,0 +1,171 @@
+// Native stages draw many static meshes back to back whose materials differ
+// only in textures and depth offset. Three re-evaluates and re-sends the whole
+// material, light and matrix state for each one. When such a mesh directly
+// follows another with the same program and equal state, set just those and its
+// vertex array, then draw. Any other difference takes Three's own path.
+const MAPS = ['map', 'alphaMap', 'normalMap', 'roughnessMap', 'emissiveMap'];
+// Stage materials never use these. They bring uniforms of their own, so a
+// material with any of them never leads, and cannot equal one without.
+const UNSUPPORTED = ['envMap', 'lightMap', 'aoMap', 'bumpMap', 'displacementMap', 'metalnessMap'];
+// Everything a source material can change that reaches a uniform or GL state.
+const EQUAL = ['opacity', 'roughness', 'metalness', '_alphaTest', 'emissiveIntensity', 'envMapIntensity', ...UNSUPPORTED,
+  'side', 'transparent', 'blending', 'blendSrc', 'blendDst',
+  'blendEquation', 'blendSrcAlpha', 'blendDstAlpha', 'blendEquationAlpha', 'blendAlpha', 'depthFunc', 'depthTest', 'depthWrite',
+  'colorWrite', 'alphaToCoverage', 'premultipliedAlpha', 'stencilWrite',
+  'dithering', 'wireframe', 'fog', 'toneMapped', 'vertexColors', 'flatShading', 'clipShadows', 'clipIntersection', 'normalMapType'];
+const PROPS = ['lightsStateVersion', 'outputColorSpace', 'environment', 'envMap', 'fog', 'toneMapping', 'needsLights',
+  'numClippingPlanes', 'numIntersection', 'lightProbeGrid', 'receiveShadow'];
+const STAGE = 'native-source-display'; // group name set by native-render.mjs
+const INSTALLED = Symbol.for('inkwave.native-draw-runs.v1');
+
+const sameMatrix = (a, b) => {
+  const x = a.elements, y = b.elements;
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+  return true;
+};
+const plainTransform = t => t.offset.x === 0 && t.offset.y === 0 && t.repeat.x === 1 && t.repeat.y === 1 &&
+  t.rotation === 0 && t.matrixAutoUpdate === true;
+
+export function installNativeDrawRuns(renderer) {
+  if (!renderer || renderer[INSTALLED]) return renderer?.[INSTALLED] || null;
+  const search = globalThis.location?.search;
+  if (typeof search === 'string' && new URLSearchParams(search).get('nativePerfDisable')?.split(',').includes('native-draw-runs')) return null;
+  const gl = renderer.getContext?.();
+  if (!gl || typeof gl.bindVertexArray !== 'function' || typeof renderer.renderBufferDirect !== 'function') return null;
+  const draw = renderer.renderBufferDirect, render = renderer.render, setTarget = renderer.setRenderTarget;
+  const watched = new WeakSet();
+  let records = new WeakMap(), stats = { fast: 0, slow: 0 };
+  let leader = null, moved = false, enabled = true;
+
+  // Three still believes the leader is bound. Make that true again before it
+  // touches any state; otherwise it could skip a bind or edit a wrong array.
+  const leave = () => {
+    const from = leader; leader = null;
+    if (!moved) return;
+    moved = false;
+    if (renderer.properties !== from.epoch) return;
+    for (let i = 0; i < from.slots.length; i++) {
+      const [key, unit] = from.slots[i], texture = from.epoch.get(from.material[key]).__webglTexture;
+      if (texture) renderer.state.bindTexture(gl.TEXTURE_2D, texture, gl.TEXTURE0 + unit);
+    }
+    gl.bindVertexArray(from.vao);
+  };
+
+  // Three keeps one vertex array per geometry and program.
+  const binding = (epoch, geometry) => {
+    let rec = records.get(geometry);
+    if (!rec || rec.epoch !== epoch) {
+      if (!watched.has(geometry)) {
+        watched.add(geometry);
+        geometry.addEventListener('dispose', () => records.delete(geometry));
+      }
+      records.set(geometry, rec = { epoch, programs: new WeakMap() });
+    }
+    return rec.programs;
+  };
+
+  const follows = (camera, scene, geometry, material, object, group) => {
+    const L = leader, M = L.material;
+    if (camera !== L.camera || scene !== L.scene || group !== null || renderer.properties !== L.epoch) return null;
+    // Tile culling gives each camera its own index, and a shadow draw binds it to
+    // its own program's array: remember the binding of this program only.
+    const known = binding(L.epoch, geometry).get(L.program), index = geometry.index;
+    if (!known || known.index !== index || known.position !== geometry.attributes.position ||
+      known.version !== index.version || object.receiveShadow !== L.object.receiveShadow) return null;
+    // The leader's own material may have been edited since it was drawn.
+    if (M.version !== L.version || L.epoch.get(M).currentProgram !== L.program) return null;
+    if (material !== M) {
+      const p = L.epoch.get(material), q = L.props;
+      if (p.currentProgram !== L.program || p.__version !== material.version) return null;
+      for (let i = 0; i < PROPS.length; i++) if (p[PROPS[i]] !== q[PROPS[i]]) return null;
+      for (let i = 0; i < EQUAL.length; i++) if (material[EQUAL[i]] !== M[EQUAL[i]]) return null;
+      if (!material.color.equals(M.color) || !material.emissive.equals(M.emissive) || !material.normalScale.equals(M.normalScale) ||
+        material.clippingPlanes !== M.clippingPlanes) return null;
+      for (let i = 0; i < MAPS.length; i++) if (!material[MAPS[i]] !== !M[MAPS[i]]) return null;
+      for (let i = 0; i < L.slots.length; i++) {
+        const t = material[L.slots[i][0]], tp = L.epoch.get(t);
+        if (!tp.__webglTexture || tp.__version !== t.version || !plainTransform(t)) return null;
+      }
+    }
+    if (!sameMatrix(object.matrixWorld, L.object.matrixWorld) || !sameMatrix(object.modelViewMatrix, L.object.modelViewMatrix)) return null;
+    return known;
+  };
+
+  const slotsOf = (material, program) => {
+    for (const key of UNSUPPORTED) if (material[key]) return null;
+    const map = program.getUniforms().map, slots = [];
+    for (const key of MAPS) {
+      const texture = material[key];
+      if (!texture) continue;
+      const unit = map[key]?.cache?.[0];
+      if (!Number.isInteger(unit) || !texture.isTexture || texture.isVideoTexture || !plainTransform(texture)) return null;
+      slots.push([key, unit]);
+    }
+    return slots;
+  };
+
+  const wrapped = function (camera, scene, geometry, material, object, group) {
+    const stage = object.parent?.name === STAGE && object.isMesh === true && !object.isSkinnedMesh && !object.isInstancedMesh && !object.isBatchedMesh;
+    const eligible = enabled && stage && material === object.material && material.isMeshStandardMaterial === true && !material.isMeshPhysicalMaterial &&
+      // Three draws transparent double-sided materials twice and flips `side` in between.
+      material.transparent === false && material.wireframe !== true && !!geometry.index;
+    if (eligible && leader) {
+      const known = follows(camera, scene, geometry, material, object, group);
+      if (known) {
+        moved = true;
+        for (let i = 0; i < leader.slots.length; i++) {
+          const slot = leader.slots[i];
+          renderer.state.bindTexture(gl.TEXTURE_2D, leader.epoch.get(material[slot[0]]).__webglTexture, gl.TEXTURE0 + slot[1]);
+        }
+        // Tracked by Three, which sets it again for every draw of its own.
+        renderer.state.setPolygonOffset(material.polygonOffset, material.polygonOffsetFactor, material.polygonOffsetUnits);
+        gl.bindVertexArray(known.vao);
+        const { bytes } = known, range = geometry.drawRange, start = Math.max(0, range.start);
+        const count = Math.min(geometry.index.count, range.start + range.count) - start;
+        if (count >= 0) {
+          gl.drawElements(gl.TRIANGLES, count, bytes === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, start * bytes);
+          renderer.info.update(count, gl.TRIANGLES, 1);
+        }
+        stats.fast++;
+        return;
+      }
+    }
+    if (leader) leave();
+    draw.call(renderer, camera, scene, geometry, material, object, group);
+    if (!stage || !geometry.index) return;
+    stats.slow++;
+    const epoch = renderer.properties;
+    if (!eligible || group !== null) return;
+    const props = epoch.get(material), program = props.currentProgram;
+    if (!program) return;
+    const programs = binding(epoch, geometry), index = geometry.index;
+    let known = programs.get(program);
+    if (!known) {
+      const vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+      if (!vao) return;
+      programs.set(program, known = { vao, index: null, position: null, version: -1, bytes: 0 });
+    }
+    if (known.index !== index) {
+      known.index = index;
+      // The source array is released after upload; the live buffer still knows its width.
+      known.bytes = gl.getBufferParameter(gl.ELEMENT_ARRAY_BUFFER, gl.BUFFER_SIZE) / index.count;
+    }
+    known.position = geometry.attributes.position;
+    known.version = index.version;
+    if (known.bytes !== 2 && known.bytes !== 4) { programs.delete(program); return; }
+    const slots = slotsOf(material, program);
+    if (slots) leader = { camera, scene, material, version: material.version, object, props, program, epoch, vao: known.vao, slots };
+  };
+  renderer.renderBufferDirect = wrapped;
+  renderer.render = function (...args) {
+    if (leader) leave();
+    try { return render.apply(this, args); }
+    finally { if (leader) leave(); }
+  };
+  renderer.setRenderTarget = function (...args) {
+    if (leader) leave();
+    return setTarget.apply(this, args);
+  };
+  return renderer[INSTALLED] = { stats, // Draws made while disabled may bind another index to a known array.
+    setEnabled(on) { if (leader) leave(); if (enabled !== !!on) records = new WeakMap(); enabled = !!on; } };
+}

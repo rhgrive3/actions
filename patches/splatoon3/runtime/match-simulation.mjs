@@ -11,7 +11,17 @@ import { Input } from '../../../src/core/input.js';
 import * as THREE from 'three';
 import { FixedClock, runSimulation } from './clock.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
-import { applyMap, trackShots, dirtyCells, fields, installInput, proof, replay, wallDropView } from './match-bridge.mjs';
+import {
+  applyMap,
+  trackShots,
+  dirtyCells,
+  fields,
+  installInput,
+  missesChart,
+  proof,
+  replay,
+  wallDropView,
+} from './match-bridge.mjs';
 
 const events = [];
 // A fitting returned atlas is the write target. When we must grow, keep the
@@ -54,7 +64,7 @@ function resetAtlas() {
 }
 // The round can end partway through an input batch. Snapshot the legal
 // changes before finish effects can overwrite cells in that same batch.
-let deadline, verify, shotId;
+let deadline, verify, shotId, borders;
 // Direct FX calls outside the game bus use pooled scratch vectors. Capture
 // their values now, before the next projectile reuses them.
 function fxCommands() {
@@ -84,6 +94,9 @@ class SimulationPaint extends PaintSystem {
     this._dryU = { uDry: { value: 0 } };
   }
   _pushQuad(face, u0, u1, v0, v1, lu, lv, dn, r, team, seed, kind, sdu, sdv, sa, tn, dt, dripOnly) {
+    // The page drops every quad outside the chart and its border. Most quads
+    // of running wall drips are such misses: do not send them at all.
+    if (borders && missesChart(face, borders[face.id], u0, u1, v0, v1)) return;
     this.quads++;
     if (verify) return;
     reserveAtlas(18);
@@ -314,6 +327,7 @@ async function init(d) {
 
 function step(d, hidden = false) {
   const { game, match: m, input } = G;
+  if (d.borders) borders = d.borders;
   if (d.id === 1) {
     G.time = d.time;
     game.s3Clock.ticks = d.baseTick ?? 0;

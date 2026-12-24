@@ -434,6 +434,19 @@ export function trackShots(system) {
   };
 }
 
+// The atlas border _pushQuad clips each chart's quads to, by face id. A chart
+// without one is NaN: every comparison fails and nothing is dropped.
+export function paintBorders(paint) {
+  return Float64Array.from(paint.level.faces, ({ atlas: a }) => (a ? (a.pad - 0.5) / a.ppm : NaN));
+}
+
+// True for a quad the page's _pushQuad drops without drawing or counting it.
+export function missesChart(face, border, u0, u1, v0, v1) {
+  return (
+    Math.min(face.su + border, u1) <= Math.max(-border, u0) || Math.min(face.sv + border, v1) <= Math.max(-border, v0)
+  );
+}
+
 // The wire order is the existing 17 double-precision _pushQuad arguments.
 export function replayPaint(paint, q) {
   for (let i = 0; i < q.length;) {
