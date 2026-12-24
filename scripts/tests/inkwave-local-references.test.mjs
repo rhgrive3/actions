@@ -30,14 +30,28 @@ function copyClosure(root,published,target=published,seen=new Set()){
 }
 function copied(root){const r=SOURCE_SITE_REFERENCES[0];put(root,r.source,fs.readFileSync(path.join(repo,r.source)));copyClosure(root,'src/config.js','inkwave-public/src/config.js');copyClosure(root,'src/core/buildSlices.js','inkwave-public/src/core/buildSlices.js');copyClosure(root,r.target);assert.equal(checkLocalReferences(root).mapped.length,1);}
 function rejectsOnly(root,reason){assert.throws(()=>checkLocalReferences(root),error=>{for(const line of error.message.split('\n'))assert.match(line,reason);return true;});}
-test('all fifteen exact production source/site mappings retain pinned bytes and classifications',()=>{
+test('all sixteen exact production source/site mappings retain pinned bytes and classifications',()=>{
  // bots.js no longer declares bot-charger-targets.mjs: it is the upstream blob again and
  // patches/splatoon3/bot-integration-2099-adapter.mjs adds that import at build time.
- assert.equal(SOURCE_SITE_REFERENCES.length,15);
+ assert.equal(SOURCE_SITE_REFERENCES.length,16);
  assert(!SOURCE_SITE_REFERENCES.some(r=>r.source==='inkwave-public/src/game/bots.js'));
  for(const r of SOURCE_SITE_REFERENCES)assert.equal(verifyMappedReference(repo,r.source,r.ref).target,r.target);
- assert.equal(checkLocalReferences(repo).mapped.length,15);
+ assert.equal(checkLocalReferences(repo).mapped.length,16);
 });
+test('Profile Lab child admits only its reviewed clock edge and rejects changed source bytes',()=>fixture(root=>{
+ const owner='inkwave-public/src/dev/profile-lab-child.mjs', ref='../../patches/splatoon3/runtime/clock.mjs', target='patches/splatoon3/runtime/clock.mjs';
+ const source=fs.readFileSync(path.join(repo,owner)), clock=fs.readFileSync(path.join(repo,target));
+ assert.ok(source.toString().includes("from '"+ref+"'"));
+ put(root,owner,source);put(root,target,clock);
+ assert.equal(verifyMappedReference(root,owner,ref).target,target);
+ for(const [file,content] of [[owner,source],[target,clock]]){
+  put(root,file,Buffer.concat([content,Buffer.from('\n// modified input')]));
+  assert.throws(()=>verifyMappedReference(root,owner,ref),/Pinned reference source mismatch/);
+  put(root,file,content);
+ }
+ assert.throws(()=>verifyMappedReference(root,'inkwave-public/src/dev/profile-lab-run.mjs',ref),/Unknown source.site reference/);
+ assert.throws(()=>verifyMappedReference(root,owner,ref+'?other'),/Unknown source.site reference/);
+}));
 test('unknown, additional traversal, changed ref and changed owner are not mapped',()=>{
  for(const r of SOURCE_SITE_REFERENCES){
   assert.equal(verifyMappedReference(repo,r.source,r.ref).target,r.target);
