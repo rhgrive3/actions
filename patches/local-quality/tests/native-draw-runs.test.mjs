@@ -6,11 +6,11 @@ import { installNativeDrawRuns } from '../native-draw-runs.mjs';
 // Three's side reduced to what the fast path relies on: a tracked vertex array,
 // per-material properties and texture units. `log` is what really reaches GL.
 function fixture() {
-  const log = [], bound = { vao: null, units: {} };
+  const log = [], bound = { vao: null, units: {} }, queries = { n: 0 };
   const gl = {
     VERTEX_ARRAY_BINDING: 1, ELEMENT_ARRAY_BUFFER: 2, BUFFER_SIZE: 3, TEXTURE_2D: 4, TEXTURE0: 100, TRIANGLES: 5, UNSIGNED_SHORT: 6, UNSIGNED_INT: 7,
     bindVertexArray(v) { bound.vao = v; },
-    getParameter: () => bound.vao, getBufferParameter: () => bound.vao.bytes,
+    getParameter: () => { queries.n++; return bound.vao; }, getBufferParameter: () => bound.vao.bytes,
     drawElements(mode, count, type, offset) { log.push({ fast: true, vao: bound.vao.name, map: bound.units[100], count, type, offset }); },
   };
   const program = { getUniforms: () => ({ map: { map: { cache: [0] } } }) };
@@ -41,7 +41,7 @@ function fixture() {
   };
   const camera = {}, scene = {};
   const frame = (...list) => { log.length = 0; renderer.body = () => { for (const o of list) renderer.renderBufferDirect(camera, scene, o.geometry, o.material, o, null); }; renderer.render(); return log.map(l => l.fast); };
-  return { renderer, mesh, frame, log, bound, group, restored: () => bound.vao === tracked, makeProperties, camera, scene };
+  return { queries, renderer, mesh, frame, log, bound, group, restored: () => bound.vao === tracked, makeProperties, camera, scene };
 }
 
 test('equal neighbours only change textures and vertex array, with the same draws', () => {
@@ -101,4 +101,19 @@ test('a restored context forgets its vertex arrays, and an exception still resto
   f.renderer.body = () => { for (const o of [a, b]) f.renderer.renderBufferDirect(f.camera, f.scene, o.geometry, o.material, o, null); throw Error('x'); };
   assert.throws(() => f.renderer.render(), /x/); assert(f.restored());
   runs.setEnabled(false); assert.deepEqual(f.frame(a, b), [false, false]);
+});
+
+test('a shadow draw with its own index and program keeps the display binding', () => {
+  const f = fixture(), a = f.mesh('a'), b = f.mesh('b');
+  installNativeDrawRuns(f.renderer);
+  const display = b.geometry.index, shadow = new THREE.BufferAttribute(new Uint16Array(6), 1), vao = b.geometry.vao;
+  const depth = new THREE.MeshDepthMaterial(); depth.program = { getUniforms: () => ({ map: {} }) };
+  f.frame(a, b); const asked = f.queries.n;
+  for (let i = 0; i < 3; i++) {
+    b.geometry.setIndex(shadow); b.geometry.vao = { name: 'b-shadow', bytes: 12 };
+    f.renderer.body = () => f.renderer.renderBufferDirect(f.camera, f.scene, b.geometry, depth, b, null); f.renderer.render();
+    b.geometry.setIndex(display); b.geometry.vao = vao;
+    assert.deepEqual(f.frame(a, b), [false, true]);
+  }
+  assert.equal(f.queries.n, asked, 'no more state queries');
 });

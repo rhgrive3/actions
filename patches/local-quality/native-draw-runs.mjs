@@ -47,14 +47,24 @@ export function installNativeDrawRuns(renderer) {
     gl.bindVertexArray(from.vao);
   };
 
+  // Three keeps one vertex array per geometry and program.
+  const binding = (epoch, geometry) => {
+    let rec = records.get(geometry);
+    if (!rec || rec.epoch !== epoch) {
+      if (!rec) geometry.addEventListener('dispose', () => records.delete(geometry));
+      records.set(geometry, rec = { epoch, programs: new WeakMap() });
+    }
+    return rec.programs;
+  };
+
   const follows = (camera, scene, geometry, material, object, group) => {
     const L = leader, M = L.material;
     if (camera !== L.camera || scene !== L.scene || group !== null || renderer.properties !== L.epoch) return null;
-    const rec = records.get(geometry), index = geometry.index;
-    if (!rec || rec.epoch !== L.epoch || rec.index !== index || rec.position !== geometry.attributes.position ||
-      rec.version !== index.version || object.receiveShadow !== L.object.receiveShadow) return null;
-    const vao = rec.vaos.get(L.program);
-    if (!vao) return null;
+    // Tile culling gives each camera its own index, and a shadow draw binds it to
+    // its own program's array: remember the binding of this program only.
+    const known = binding(L.epoch, geometry).get(L.program), index = geometry.index;
+    if (!known || known.index !== index || known.position !== geometry.attributes.position ||
+      known.version !== index.version || object.receiveShadow !== L.object.receiveShadow) return null;
     // The leader's own material may have been edited since it was drawn.
     if (M.version !== L.version || L.epoch.get(M).currentProgram !== L.program) return null;
     if (material !== M) {
@@ -71,7 +81,7 @@ export function installNativeDrawRuns(renderer) {
       }
     }
     if (!sameMatrix(object.matrixWorld, L.object.matrixWorld) || !sameMatrix(object.modelViewMatrix, L.object.modelViewMatrix)) return null;
-    return vao;
+    return known;
   };
 
   const slotsOf = (material, program) => {
@@ -90,10 +100,10 @@ export function installNativeDrawRuns(renderer) {
     const stage = object.parent?.name === STAGE && object.isMesh === true && !object.isSkinnedMesh && !object.isInstancedMesh && !object.isBatchedMesh;
     const eligible = enabled && stage && material === object.material && material.isMeshStandardMaterial === true &&
       // Three draws transparent double-sided materials twice and flips `side` in between.
-      material.transparent === false && !!geometry.index;
+      material.transparent === false && material.wireframe !== true && !!geometry.index;
     if (eligible && leader) {
-      const vao = follows(camera, scene, geometry, material, object, group);
-      if (vao) {
+      const known = follows(camera, scene, geometry, material, object, group);
+      if (known) {
         moved = true;
         for (let i = 0; i < leader.slots.length; i++) {
           const slot = leader.slots[i];
@@ -101,8 +111,8 @@ export function installNativeDrawRuns(renderer) {
         }
         // Tracked by Three, which sets it again for every draw of its own.
         renderer.state.setPolygonOffset(material.polygonOffset, material.polygonOffsetFactor, material.polygonOffsetUnits);
-        gl.bindVertexArray(vao);
-        const { bytes } = records.get(geometry), range = geometry.drawRange, start = Math.max(0, range.start);
+        gl.bindVertexArray(known.vao);
+        const { bytes } = known, range = geometry.drawRange, start = Math.max(0, range.start);
         const count = Math.min(geometry.index.count, range.start + range.count) - start;
         if (count >= 0) {
           gl.drawElements(gl.TRIANGLES, count, bytes === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, start * bytes);
@@ -117,26 +127,26 @@ export function installNativeDrawRuns(renderer) {
     if (!stage || !geometry.index) return;
     stats.slow++;
     const epoch = renderer.properties;
-    let rec = records.get(geometry);
-    if (!rec || rec.epoch !== epoch || rec.index !== geometry.index || rec.position !== geometry.attributes.position) {
-      if (!rec) geometry.addEventListener('dispose', () => records.delete(geometry));
-      records.set(geometry, rec = { epoch, index: geometry.index, position: geometry.attributes.position, version: -1, bytes: 0, vaos: new WeakMap() });
-    }
-    rec.version = geometry.index.version;
     if (!eligible || group !== null) return;
     const props = epoch.get(material), program = props.currentProgram;
     if (!program) return;
-    let vao = rec.vaos.get(program);
-    if (!vao) {
-      vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+    const programs = binding(epoch, geometry), index = geometry.index;
+    let known = programs.get(program);
+    if (!known) {
+      const vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
       if (!vao) return;
-      // The source array is released after upload; the live buffer still knows its width.
-      rec.bytes ||= gl.getBufferParameter(gl.ELEMENT_ARRAY_BUFFER, gl.BUFFER_SIZE) / geometry.index.count;
-      if (rec.bytes !== 2 && rec.bytes !== 4) return;
-      rec.vaos.set(program, vao);
+      programs.set(program, known = { vao, index: null, position: null, version: -1, bytes: 0 });
     }
+    if (known.index !== index) {
+      known.index = index;
+      // The source array is released after upload; the live buffer still knows its width.
+      known.bytes = gl.getBufferParameter(gl.ELEMENT_ARRAY_BUFFER, gl.BUFFER_SIZE) / index.count;
+    }
+    known.position = geometry.attributes.position;
+    known.version = index.version;
+    if (known.bytes !== 2 && known.bytes !== 4) { programs.delete(program); return; }
     const slots = slotsOf(material, program);
-    if (slots) leader = { camera, scene, material, version: material.version, object, props, program, epoch, vao, slots };
+    if (slots) leader = { camera, scene, material, version: material.version, object, props, program, epoch, vao: known.vao, slots };
   };
   renderer.renderBufferDirect = wrapped;
   renderer.render = function (...args) {
