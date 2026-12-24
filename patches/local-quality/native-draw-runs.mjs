@@ -33,6 +33,7 @@ export function installNativeDrawRuns(renderer) {
   const gl = renderer.getContext?.();
   if (!gl || typeof gl.bindVertexArray !== 'function' || typeof renderer.renderBufferDirect !== 'function') return null;
   const draw = renderer.renderBufferDirect, render = renderer.render, setTarget = renderer.setRenderTarget;
+  const watched = new WeakSet();
   let records = new WeakMap(), stats = { fast: 0, slow: 0 };
   let leader = null, moved = false, enabled = true;
 
@@ -54,7 +55,10 @@ export function installNativeDrawRuns(renderer) {
   const binding = (epoch, geometry) => {
     let rec = records.get(geometry);
     if (!rec || rec.epoch !== epoch) {
-      if (!rec) geometry.addEventListener('dispose', () => records.delete(geometry));
+      if (!watched.has(geometry)) {
+        watched.add(geometry);
+        geometry.addEventListener('dispose', () => records.delete(geometry));
+      }
       records.set(geometry, rec = { epoch, programs: new WeakMap() });
     }
     return rec.programs;
