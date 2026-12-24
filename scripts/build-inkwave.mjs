@@ -238,7 +238,10 @@ for (const file of walk(QUALITY_ROOT)) {
   // The service worker declares every thumbnail individually. Keep the
   // audited source directory intact, but don't repeat its long path on wire.
   const thumb = /^assets\/weapon-thumbnails\/([a-z0-9_-]+\.png)$/.exec(rel.split(path.sep).join('/'))?.[1];
-  const dst = thumb ? path.join(BUILD, 'assets', 'wp', thumb) : path.join(BUILD, 'patches/local-quality', rel);
+  const photo = /^assets\/locker-photos\/([a-z0-9_-]+\.png)$/.exec(rel.split(path.sep).join('/'))?.[1];
+  const dst = photo ? path.join(BUILD, 'local-hair/photos', photo)
+    : thumb ? path.join(BUILD, 'assets', 'wp', thumb) : path.join(BUILD, 'patches/local-quality', rel);
+  if (photo && fs.existsSync(dst)) throw new Error('INKWAVE build: locker photo path collision: ' + photo);
   if (thumb && fs.existsSync(dst)) throw new Error('INKWAVE build: weapon thumbnail path collision: ' + thumb);
   fs.mkdirSync(path.dirname(dst), { recursive: true });
   if (/\.(m?js|css)$/.test(rel)) {

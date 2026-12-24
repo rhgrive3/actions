@@ -723,7 +723,7 @@ html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-settings .iw-head__title 
   :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-locker .iw-tabs { grid-area: 1 / 1 / 4 / 2; display: flex; flex-direction: column; flex-wrap: nowrap; justify-content: flex-start; padding-top: 12px; overflow: hidden auto; }
   :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-locker .iw-tab { flex: 0 0 auto; justify-content: flex-start; width: 100%; }
   :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-locker .iw-lpanel { grid-area: 1 / 2 / 4 / 3; margin-top: 12px; }
-  :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-locker .iw-ltag { grid-area: 2 / 3; margin-bottom: 8px; }
+  :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-locker .iw-ltag { grid-area: 1 / 3; align-self: start; margin: 12px 0 0; }
   :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-locker .iw-lfoot { grid-area: 3 / 3; }
 }
 @media (orientation: landscape) and (max-height: 500px) {

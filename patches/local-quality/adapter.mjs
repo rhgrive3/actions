@@ -131,7 +131,7 @@ const IDENTITY_FILES = [
   'landscape-weapon-drawer-adapter.mjs',
   'landscape-home-adapter.mjs',
   'landscape-weapons-adapter.mjs',
-  'locker-gear-catalog-adapter.mjs', 'locker-gear-catalog-style.mjs',
+  'locker-gear-catalog-adapter.mjs', 'locker-gear-catalog-style.mjs', 'locker-editorial-pose-adapter.mjs',
   'landscape-online-adapter.mjs',
   'landscape-settings-adapter.mjs',
   'offscreen-hair-target-adapter.mjs',
@@ -182,6 +182,8 @@ const IDENTITY_FILES = [
     .map(name => 'assets/stage-photos/' + name),
   ...fs.readdirSync(new URL('./assets/weapon-thumbnails/', import.meta.url)).filter(name => name.endsWith('.png')).sort()
     .map(name => 'assets/weapon-thumbnails/' + name),
+  ...fs.readdirSync(new URL('./assets/locker-photos/', import.meta.url)).filter(name => name.endsWith('.png')).sort()
+    .map(name => 'assets/locker-photos/' + name),
   'loading-screen-adapter.mjs', 'assets/loading/arena.webp',
   'mural-atlas-adapter.mjs',
   'bot-paint-observation-adapter.mjs',
@@ -1737,6 +1739,11 @@ function clusterTopology(src, cell, sigs) {
   }
 
   return adaptVisualAudioQueue(rel, adaptOffscreenHairTargets(rel, code, replaceOnce));
+}
+
+// Return the expanded build input paths for audits, before hashing collapses keys.
+export function qualityIdentityPaths() {
+  return IDENTITY_FILES.slice();
 }
 
 export function qualityIdentity() {
