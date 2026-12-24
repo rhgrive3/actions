@@ -93,8 +93,28 @@ test('a closed thin sheet within the existing cover tolerance counts its upper f
   // count twice just because the kitbashed mesh includes a downward underside.
   const over = await check(.02,.06);
   near(over.area,128,1,'closed thin sheet hides the duplicate lower judge area');
-  const under = over.paint.paintFaces.find(f=>f.turf && Math.abs(f.origin.y)<1e-7);
-  assert.ok(under && over.paint.dead.slice(under.grid,under.grid+under.nu*under.nv).some(v=>v===0),'lower sheet still accepts a paint grid');
+  const {f,level,paint}=over;
+  const coveredFootprints=new Set();
+  let coveredArea=0,probe=null;
+  for(const face of paint.paintFaces)if(face.turf && Math.abs(face.origin.y)<1e-7){
+    for(let j=0;j<face.nv;j++)for(let i=0;i<face.nu;i++){
+      const k=face.grid+j*face.nu+i,u=(i+.5)*face.cu,v=(j+.5)*face.cv;
+      // Two triangular source charts can share a rectangle, but a mapped
+      // centre belongs to its actual source triangles, not the other half.
+      if(!level.mask[k] || !level.containsFaceUV(face,u,v))continue;
+      const p=face.origin.clone().addScaledVector(face.u,u).addScaledVector(face.v,v);
+      if(!(p.x>4 && p.x<12 && p.z>2 && p.z<6))continue;
+      assert.equal(paint.dead[k],0,'floor directly under the plate still accepts ink');
+      assert.equal(paint.turfIgnore[k],1,'the same cell is excluded from the judge');
+      const footprint=p.x.toFixed(8)+','+p.z.toFixed(8);
+      if(!coveredFootprints.has(footprint))coveredArea+=face.cu*face.cv*face.n.y;
+      coveredFootprints.add(footprint);
+      const distance=(p.x-8)**2+(p.z-3.5)**2;
+      if(!probe || distance<probe.distance)probe={face,k,p,distance};
+    }
+  }
+  near(coveredArea,32,1e-7,'checks the full 32 m² underneath the plate, not the exposed floor');
+  assert.ok(probe);
   // Paint the same exposed section via actual splats. An equivalent sheet with
   // only its upward surface has identical playable topography and score.
   const openTop = await judge([
@@ -109,6 +129,25 @@ test('a closed thin sheet within the existing cover tolerance counts its upper f
   };
   const a=exposedShare(over),b=exposedShare(openTop);
   assert.ok(a>.1 && a<.3); near(a,b,.000001,'an unpainted hidden face does not dilute the painted percentage');
+  // A small ray inside the gap reaches the lower chart, not the plate above.
+  // Test the selected cell separately; nearby splashes can also reach the cap.
+  f.G.level=level; f.G.physics=new f.NativePhysics(level); f.G.paint=paint;
+  const {face,k,p}=probe;
+  const origin=p.clone().addScaledVector(face.n,.01),down=face.n.clone().negate();
+  const hit=level.triangleWorld.ray(origin,down,.015,{},
+    {point:new f.THREE.Vector3(),normal:new f.THREE.Vector3()});
+  assert.ok(hit);
+  assert.equal(level.data.triangleFace[hit.triangle],face.id);
+  assert.equal(paint.grid[k],0);
+  assert.ok(paint.splat(hit.point.clone().addScaledVector(face.n,.01),.45,0,
+    {face:face.id,kind:'source-splash',seed:.217,instant:true})>0);
+  assert.equal(paint.grid[k],1,'the real impact changes ownership on the ignored cell');
+  const scored=[...paint.coverage()];
+  paint.grid[k]=0;
+  paint.version++;
+  assert.deepEqual([...paint.coverage()],scored,'the same painted cell contributes nothing to the judge');
+  paint.grid[k]=1;
+  paint.version++;
   // Independent rectangular-area oracle. Ink exactly the open 96 m²; the
   // 32 m² plate stays neutral. The old denominator would report only 60%.
   for(const face of over.paint.paintFaces)if(face.turf){
