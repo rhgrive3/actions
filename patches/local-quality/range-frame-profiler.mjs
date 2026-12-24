@@ -1,3 +1,4 @@
+import { createDebugTimeline, instrumentFrameDriver, packTimelineForCopy } from './debug-common-timeline.mjs';
 // Each rolling array is copied/sorted once per snapshot, not once per
 // percentile. Keep the original nearest-rank definition unchanged.
 const percentile = (sorted, pct) => sorted.length
@@ -93,7 +94,7 @@ const compactTrial = trial => {
 
 // Share/export format: retain diagnostic evidence, remove repeated aliases,
 // empty counters, verbose prose and the duplicate full per-frame capture.
-export function buildCompactProfilerReport(raw, shooterAB = null) {
+export function buildCompactProfilerReport(raw, shooterAB = null, commonTimeline = null) {
   const hitches = raw?.recentHitches || raw?.trace?.recentHitches || [];
   const ranked = [...hitches].sort((a,b) =>
     Math.max(b.workMs || 0, b.gapMs || 0) - Math.max(a.workMs || 0, a.gapMs || 0));
@@ -150,6 +151,8 @@ export function buildCompactProfilerReport(raw, shooterAB = null) {
   const timeline = raw?.timeline || raw?.trace?.timeline || undefined;
   const out = {
     v:1, schema:"inkwave-v1",
+    ...(commonTimeline ? {commonTimeline:packTimelineForCopy(commonTimeline)} : {}),
+    ...(src?.gpuBrowserEvidence ? {gpuBrowserEvidence:src.gpuBrowserEvidence} : {}),
     gpu, pacing, glPeak, ...(glPeakInWindow ? { glPeakInWindow } : {}), scene, frames:frameStats,
     latest:latest ? compactFrame(latest) : undefined,
     phases:raw?.phases || raw?.trace?.phases || undefined,
@@ -187,6 +190,19 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
   let dc = 0, cc = 0, nc = 0, prev=0, lastText=0, skipped=0;
   let mode = 'other', cap=60, displayHz=0, dynScale=1, perf=null;
   let tracer = null, traceError = null, disposed = false, ab = null;
+  const params = game ? new URLSearchParams(env?.location?.search || '') : null;
+  const timeline = game ? createDebugTimeline({now,mode:params.get('timelineMode')==='forensic'?'forensic':'light'}) : null;
+  let releaseTimeline = null;
+  if(timeline){
+    game._iwDebugTimeline=timeline;
+    if(env)env.__inkwaveDebugTimeline=timeline;
+    releaseTimeline=instrumentFrameDriver(game.platform?.driver,timeline);
+  }
+  const disposeTimeline=()=>{
+    releaseTimeline?.();releaseTimeline=null;
+    if(game && game._iwDebugTimeline===timeline)delete game._iwDebugTimeline;
+    if(env && env.__inkwaveDebugTimeline===timeline)delete env.__inkwaveDebugTimeline;
+  };
   const insert = (arr, count, value) => {
     arr[count % arr.length] = value;
     return count + 1;
@@ -231,13 +247,24 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
     callback(dt) {
       if (Number.isFinite(dt) && dt > 0) cc=insert(callbacks,cc,dt*1000);
     },
-    skipped() { skipped++; },
+    skipped() { skipped++; timeline?.markSkip(); },
     beginPreFrame() { tracer?.beginPreFrame?.(); },
     endPreFrame() { tracer?.endPreFrame?.(); },
     abortPreFrame() { tracer?.abortPreFrame?.(); },
-    recordDebtSlice(...args) { tracer?.recordDebtSlice(...args); },
+    recordDebtSlice(source,start,end,ticks,before,after) {
+      tracer?.recordDebtSlice(source,start,end,ticks,before,after);
+      // The platform already measured the exact synchronous debt drain boundary.
+      // Reuse those timestamps; a zero-delay timer's pending interval is never CPU.
+      if(timeline && !disposed && (source==='timer'||source==='frame') && Number.isFinite(start) && Number.isFinite(end) && end>=start){
+        const inFrame=timeline.frameId!==null;
+        timeline.record({id:timeline.nextId('debt'),domain:'main',track:'main',kind:'game.simulation.debt.'+source,
+          clock:'main',start,end,frameId:timeline.frameId,parentId:timeline.frameSpanId,basis:'measured',execution:true,
+          partition:inFrame?'frame':'outside',evidence:'Platform debt drain; fixed ticks='+ticks+'; source='+source});
+      }
+    },
     record(stamp, duration, {frameRateHz=60, refreshHz=0, scale=1, phase='other', stages=null, rafGapSeconds=null}={}) {
       if (!Number.isFinite(stamp) || !Number.isFinite(duration)) return;
+      timeline?.markGameFrameReported();
       cap=frameRateHz||60;displayHz=refreshHz;dynScale=scale;mode=phase;perf=stages;
       if (prev>0 && stamp>=prev && stamp-prev<1000) dc=insert(delivered,dc,stamp-prev);
       prev=stamp;
@@ -266,7 +293,7 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
         if (text !== priorHudText) label.textContent = priorHudText = text;
       }
     },
-    reset() { dc=cc=nc=0; prev=0; skipped=0; lastText=0; tracer?.reset(); },
+    reset() { dc=cc=nc=0; prev=0; skipped=0; lastText=0; tracer?.reset(); timeline?.reset(); },
     snapshot,
     getGpuMode() { return tracer?.gpuMode ?? null; },
     setGpuMode(mode) { return tracer?.setGpuMode?.(mode) ?? false; },
@@ -275,10 +302,21 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
     report() {
       // Compact Copy intentionally excludes the full bounded capture. Do not
       // serialize and immediately parse that potentially multi-MiB payload.
-      const raw=tracer ? tracer.snapshot() : snapshot();
-      return buildCompactProfilerReport(raw, ab?.comparison() || {status:'unavailable'});
+      const start=timeline?.now(),epoch=timeline?.captureEpoch;
+      try{
+        const raw=tracer ? tracer.snapshot() : snapshot();
+        return buildCompactProfilerReport(raw, ab?.comparison() || {status:'unavailable'},timeline?.report());
+      }finally{
+        // The last byte cannot be timed before it has been serialized. This span
+        // belongs in the NEXT capture, never fabricated in the current export.
+        if(timeline && !disposed && epoch===timeline.captureEpoch)timeline.record({
+          id:timeline.nextId('export'),domain:'main',track:'main',kind:'profiler.export',clock:'main',
+          start,end:timeline.now(),frameId:timeline.frameId,parentId:timeline.frameSpanId,
+          partition:timeline.frameId===null?'outside':'frame',execution:true,basis:'measured',
+          evidence:'Profiler snapshot and JSON serialization. Clipboard promise and physical display excluded.'});
+      }
     },
-    dispose() { disposed = true; copyEpoch++; dump?.remove?.(); dump=null; ab?.dispose(); ab=null; tracer?.dispose(); label?.remove?.(); copyButton?.remove?.(); if (env?.__inkwaveRangePerf===probe) delete env.__inkwaveRangePerf; },
+    dispose() { disposed = true; disposeTimeline(); copyEpoch++; dump?.remove?.(); dump=null; ab?.dispose(); ab=null; tracer?.dispose(); label?.remove?.(); copyButton?.remove?.(); if (env?.__inkwaveRangePerf===probe) delete env.__inkwaveRangePerf; },
   };
   let label=null, copyButton=null, dump=null, copyEpoch=0, priorHudText='';
   const doc=env?.document;
@@ -296,7 +334,18 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
   probe.ready = game
     ? import('./range-hitch-tracer.mjs').then(async ({installHitchTracer}) => {
         if (disposed) return null;
-        const requestedGpuMode = new URLSearchParams(env?.location?.search || '').get('gpuMode');
+        // These helpers have no gameplay import edge. Failure of an optional source
+        // is an explicit coverage gap and does not disable the rest of the tracer.
+        if(timeline){
+          try{
+            const {createMatchWorkerTimeline,reportWorkerCapabilities}=await import('./debug-worker-timeline.mjs');
+            if(disposed)return null;
+            timeline.createMatchWorker=()=>createMatchWorkerTimeline(timeline,{now,timeOrigin:env?.performance?.timeOrigin});
+            reportWorkerCapabilities(timeline,env);
+          }catch{timeline.capability('worker.instrumentation',{status:'unavailable',reason:'Optional Worker timing module unavailable'});}
+        }
+        if(disposed)return null;
+        const requestedGpuMode = params.get('gpuMode');
         const gpuMode = requestedGpuMode === 'pass-rotate' ? 'pass-rotate' : 'whole-frame';
         tracer = installHitchTracer(game,{env,now,gpuMode});
         // A/B controls are a second optional layer. If they cannot mount in a

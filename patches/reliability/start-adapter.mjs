@@ -87,7 +87,10 @@ function startup(source, online) {
         if (!flow.current()) return;
       }
     }
-    if (matchThread) matchThread.setup(m); else m.setup();`, 'offline worker setup');
+    if (this._iwABFixture && params.get('offlineProfileLab') === '1' && !G.netm) {
+      this._iwABFixture.setup(() => { if (matchThread) matchThread.setup(m); else m.setup(); });
+      this._iwABFixture.setupObserved = true;
+    } else if (matchThread) matchThread.setup(m); else m.setup();`, 'offline worker setup');
     source = replaceOnce(source, '    await this._warmCharacters(m, flow);',
       `    await this._warmCharacters(m, flow);
     if (matchThread && flow.current()) {

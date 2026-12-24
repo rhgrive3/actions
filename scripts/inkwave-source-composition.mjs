@@ -184,6 +184,27 @@ function composeWorldAndPaintSequence(rel, code) {
 }
 
 // Keep the tested source path identical to the production build's adapters.
+// Late and build-only: preserve world/quality/native/Worker call-site anchors
+// until all game adapters have run. Keep the existing await and catch/return
+// behavior; these envelopes are elapsed readiness, never main CPU occupancy.
+function adaptGameReadinessProfile(rel, code) {
+  if (rel !== 'src/main.js') return code;
+  function wrap(call, kind, n) {
+    const original='await '+call+';';
+    if (code.split(original).length!==n+1) throw new Error('Game readiness diagnostics anchor changed: '+kind);
+    code=code.replaceAll(original, () => `{
+      const readinessSpan=this._iwGameCpu?.beginAsync('${kind}');
+      let returned=false;
+      try { ${original} returned=true; }
+      finally { readinessSpan?.finish(returned); }
+    }`);
+  }
+  wrap('this._buildWorld(map, flow, mapTheme(map, opts.time))','game.readiness.world',1);
+  wrap('this._buildWorld(map, flow, mapTheme(map, cfg.time))','game.readiness.world',1);
+  wrap('this._warmCharacters(m, flow)','game.readiness.characters',2);
+  return code;
+}
+
 export function adaptBuildSource(rel, code, options = {}) {
   // The sealed text-only character test projects the pre-Bob/Knot raw shape.
   // It predates those owners, so their anchors do not exist in this input.
@@ -347,7 +368,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.weaponIcons !== false) code = rel === 'src/ui/menus.js' ? adaptSwimmerMenus(code) : adaptWeaponIcons(rel, code);
   if (options.uiFonts !== false) code = adaptUiFonts(rel, code, replaceOnce);
   if (options.sparseMinimap !== false) code = adaptSparseMinimap(rel, code, replaceOnce);
-  return code;
+  return adaptGameReadinessProfile(rel, code);
 }
 
 // Display-only rename applied after all gameplay/UI adapters. Keep the upstream

@@ -37,7 +37,7 @@ const shaderGroup = name => /^(compileShader|linkProgram)$/.test(name) ? 'compil
   /^(getShaderParameter|getProgramParameter|getActiveUniform|getActiveAttrib|getUniformLocation|getAttribLocation|getShaderInfoLog|getProgramInfoLog)$/.test(name) ? 'reflection' :
   /^(compressedTex(Sub)?Image[23]D|tex(Sub)?Image[23]D)$/.test(name) ? 'textureUpload' : null;
 
-export function createPhaseAttribution(game, {env, now, stride = 16, cap = 120}) {
+export function createPhaseAttribution(game, {env, now, stride = 16, cap = 120, browserEntry, browserGL}) {
   const series = new Map(), pending=new Map(), subscriptions=[], capabilities={};
   let disposed=false;
   const put=(key,v)=>{if (disposed||!finite(v)||v<0) return; if (!series.has(key)) series.set(key,windowOf(cap)); series.get(key).add(v);};
@@ -54,8 +54,9 @@ export function createPhaseAttribution(game, {env, now, stride = 16, cap = 120})
       obs.observe({type}); subscriptions.push(obs);capabilities[type]='observing';
     } catch {obs?.disconnect?.();capabilities[type]='unavailable';}
   }
-  watch('gc',e=>put('gc.duration',e.duration));
+  watch('gc',e=>{put('gc.duration',e.duration);browserEntry?.('gc',e);});
   watch('long-animation-frame',e=>{
+    browserEntry?.('long-animation-frame',e);
     const scripts=e.scripts;
     if (!Array.isArray(scripts)||!scripts.length||!scripts.every(s=>finite(s.forcedStyleAndLayoutDuration))) return;
     put('layout.longFrameScriptForcedStyleLayout',scripts.reduce((n,s)=>n+s.forcedStyleAndLayoutDuration,0));
@@ -81,16 +82,16 @@ export function createPhaseAttribution(game, {env, now, stride = 16, cap = 120})
           if(row)row.depth++;
           const begin=now();
           try{return fn.apply(this,arguments);}finally{
-            const elapsed=now()-begin;
+            const end=now(),elapsed=end-begin;
             if(row){row.depth--;row.calls++;if(top)row.apiMs+=elapsed;}
-            if(group) put('gl.'+group,elapsed);
+            if(group){put('gl.'+group,elapsed);browserGL?.(group,begin,end);}
           }
         });
         if(undo){glUndo.push(undo);glWrapped++;}else glSkipped++;
       }
     }
   }
-  function observeHUD(hud,id,fn,self,args) {
+  function observeHUD(hud,id,fn,self,args,commonSpan) {
     if(!hud||id%stride!==0)return fn.apply(self,args);
     const undos=[], stats={ms:0,reads:0,writes:0,writeMs:0}, mo=env.MutationObserver;
     let observer=null, observing=false;
@@ -137,7 +138,13 @@ export function createPhaseAttribution(game, {env, now, stride = 16, cap = 120})
       put('hud.updateCall',now()-begin);
       if(readHooks){put('hud.geometryReadCall',stats.ms);put('hud.geometryReadCount',stats.reads);}
       if(writeHooks){put('hud.domWriteApiCall',stats.writeMs);put('hud.domWriteApiCount',stats.writes);}
-      if(observing)put('hud.domMutationRecords',observer.takeRecords().length);
+      const records=observing?observer.takeRecords().length:null;
+      if(observing)put('hud.domMutationRecords',records);
+      if(commonSpan) commonSpan.evidence=[
+        writeHooks&&'observedDomWriteMs='+round(stats.writeMs), writeHooks&&'writeCalls='+stats.writes,
+        readHooks&&'existingGeometryGetterMs='+round(stats.ms), readHooks&&'geometryReads='+stats.reads,
+        observing&&'mutationRecords='+records,
+      ].filter(Boolean).join('; ');
       observer?.disconnect();undoAll(undos);
     }
   }

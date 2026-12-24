@@ -81,6 +81,7 @@ function cacheStatus(worker, refresh = false) {
   entry.promise = new Promise(done => { resolve = done; });
   cacheProbes.set(worker, entry);
   let finished = false;
+  const owned=globalThis.__inkwaveDebugTimeline?.ownedWorker?.('service-cache');
   const finish = value => {
     if (finished) return;
     finished = true; clearTimeout(timer); channel.port1.close(); channel.port2.close();
@@ -90,10 +91,14 @@ function cacheStatus(worker, refresh = false) {
     // Activation during an older probe needs a fresh integrity scan afterwards.
     if (entry.refresh && latestCacheWorker === worker) cacheStatus(worker);
   };
-  timer = setTimeout(() => finish(null), 2500);
-  channel.port1.onmessage = event => finish(event.data?.type === 'INKWAVE_CACHE_STATUS' ? event.data : null);
-  try { worker.postMessage({ type: 'INKWAVE_CACHE_STATUS' }, [channel.port2]); }
-  catch { finish(null); }
+  timer = setTimeout(() => {owned?.finish('timeout');finish(null);}, 2500);
+  channel.port1.onmessage = event => {
+    const data=event.data,valid=data?.type==='INKWAVE_CACHE_STATUS';
+    if(valid)owned?.reply(data);else owned?.finish('invalid-reply');
+    finish(valid?data:null);
+  };
+  try { const message={type:'INKWAVE_CACHE_STATUS'};owned?.sent(message);worker.postMessage(message, [channel.port2]); }
+  catch { owned?.finish('send-failed');finish(null); }
   return entry.promise;
 }
 navigator.serviceWorker?.addEventListener?.('controllerchange', () => {

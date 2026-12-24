@@ -3,11 +3,15 @@
 import { stretchChargerPCM } from './pitch-preserving-charge.mjs';
 self.onmessage = ({ data }) => {
   if (!data || !Number.isInteger(data.serial) || typeof data.key !== 'string') return;
+  const start=data._iwProbe===1?performance.now():null;
   try {
     const samples = stretchChargerPCM(data.samples, data.sampleRate, data.ratio);
-    self.postMessage({ serial: data.serial, key: data.key, samples },
-      samples.map(channel => channel.buffer));
+    const reply={serial:data.serial,key:data.key,samples};
+    if(start!==null)reply._iwWorkerMs=performance.now()-start;
+    self.postMessage(reply,samples.map(channel=>channel.buffer));
   } catch {
-    self.postMessage({ serial: data.serial, key: data.key, samples: null });
+    const reply={serial:data.serial,key:data.key,samples:null};
+    if(start!==null)reply._iwWorkerMs=performance.now()-start;
+    self.postMessage(reply);
   }
 };

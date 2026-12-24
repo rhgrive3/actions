@@ -392,10 +392,10 @@ export function createMailbox(send) {
     }
   }
   return {
-    put(packet) {
+    put(packet, cloneWaiting) {
       if (disposed) return;
       // postMessage clones immediately, the waiting queue must do the same.
-      queue.push(inFlight.length < 2 ? packet : structuredClone(packet));
+      queue.push(inFlight.length < 2 ? packet : cloneWaiting ? cloneWaiting(packet) : structuredClone(packet));
       pump();
     },
     complete(first, last, buffers) {

@@ -151,6 +151,28 @@ function createRgbaLoaderPool(renderer){
   release(){released=true;maybeDispose();}
  };
 }
+let probedTexturePools;
+function observeNativeTexturePool(loader) {
+ const sink=globalThis.__inkwaveDebugTimeline,pool=loader?.workerPool;
+ if(!sink?.ownedWorker||typeof pool?.postMessage!=='function')return;
+ probedTexturePools??=new WeakSet();
+ if(probedTexturePools.has(pool))return;
+ const official=pool.postMessage;
+ const probe=function(request,transfer){
+  // On the validated raw Vulkan-format path Three.js need not decode on a
+  // Worker; the pool boundary only exists for actual transcode dispatches.
+  const trace=request?.type==='transcode'
+   ?globalThis.__inkwaveDebugTimeline?.ownedWorker?.('native-texture-ktx2'):null;
+  if(!trace)return official.apply(this,arguments);
+  trace.sent(null,request.buffer?.byteLength);
+  try{
+   const result=official.apply(this,arguments);
+   result.then(reply=>trace.reply(null,null,reply?.data?.type==='error'?'invalid-reply':'ok'),()=>trace.finish('worker-error'));
+   return result;
+  }catch(error){trace.finish('send-failed');throw error;}
+ };
+ try{pool.postMessage=probe;if(pool.postMessage===probe)probedTexturePools.add(pool);}catch{/* diagnostic optional */}
+}
 function parseKtxTexture(loader,bytes,signal,finished=()=>{}){
  return new Promise((resolve,reject)=>{
   let settled=false,completed=false;
@@ -158,7 +180,9 @@ function parseKtxTexture(loader,bytes,signal,finished=()=>{}){
   const settle=(fn,value)=>{if(settled)return false;settled=true;signal?.removeEventListener?.('abort',onAbort);fn(value);return true;};
   const onAbort=()=>settle(reject,new DOMException('Aborted','AbortError'));
   if(signal?.aborted){onAbort();complete();return;}
-  try{signal?.addEventListener?.('abort',onAbort,{once:true});loader.parse(bytes,texture=>{try{if(signal?.aborted)onAbort();if(!settle(resolve,texture))texture?.dispose?.();}finally{complete();}},error=>{try{settle(reject,error);}finally{complete();}});}
+  try{signal?.addEventListener?.('abort',onAbort,{once:true});
+   if(globalThis.__inkwaveDebugTimeline)observeNativeTexturePool(loader);
+   loader.parse(bytes,texture=>{try{if(signal?.aborted)onAbort();if(!settle(resolve,texture))texture?.dispose?.();}finally{complete();}},error=>{try{settle(reject,error);}finally{complete();}});}
   catch(error){try{settle(reject,error);}finally{complete();}}
  });
 }
