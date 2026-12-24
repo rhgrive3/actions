@@ -25,6 +25,10 @@ test('special program keepers are compiled once per warm batch against the HDR t
   const kinds=keepers.children.map(c=>c.userData.specialKind||c.name);
   for(const k of ['trizooka','inkVac','bubbler','storm-cloud','keeper:screen','keeper:wave','keeper:strike'])assert.ok(kinds.includes(k),'keeper for '+k+' in '+kinds);
   assert.ok(keepers.children.some(c=>c.name==='special:vac-vortex'));
+  // Three keys a program on which features a material turns on, not on its colours.
+  const bomb=keepers.children.find(c=>c.name==='keeper:bomb').material;
+  const live=f.Projectiles.prototype._bombMat.call({bombMatCache:new Map()},0);
+  for(const k of Object.keys(live))if(!['id','uuid','color','emissive','_listeners'].includes(k))assert.deepEqual(bomb[k],live[k],'bomb keeper follows the live material: '+k);
   let shaderMaterials=0;keepers.traverse(o=>{assert.equal(o.visible,true);if(o.material?.isShaderMaterial)shaderMaterials++;});
   assert.ok(shaderMaterials>=3,'vortex, bubbler field and fist energy are kept');
   assert.equal(keepers.parent,null,'keepers are never part of a drawn scene');

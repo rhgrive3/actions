@@ -1,3 +1,4 @@
+import { installDeferredPrograms } from './deferred-programs.mjs';
 import { installNativeDrawRuns } from './native-draw-runs.mjs';
 
 const defaultNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -59,6 +60,7 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
   }
   const renderer = G?.renderer;
   installNativeDrawRuns(renderer);
+  installDeferredPrograms(renderer, G);
   const gl = renderer?.getContext?.();
   const renderEpoch = renderer?.info;
   const ownerDocument = renderer?.domElement?.ownerDocument;

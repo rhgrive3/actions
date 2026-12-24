@@ -611,10 +611,19 @@ function resolveSpecialScope(actors,opts){
   }
   return sawWeapon?{specials,hasSplatana}:null;
 }
+// Every thrown bomb and deployed sub clones Projectiles._bombMat and disposes the
+// clone, so without a keeper each lull between bombs drops the program and the
+// next throw builds it again in the middle of play.
+function bombProgramKeeper(THREE){
+  const m=new THREE.Mesh(new THREE.BoxGeometry(.01,.01,.01),new THREE.MeshPhysicalMaterial({
+    color:0xffffff,roughness:.25,clearcoat:1,clearcoatRoughness:.1,emissive:0xffffff,emissiveIntensity:0}));
+  m.name='keeper:bomb';m.castShadow=true;
+  return m;
+}
 function buildKeeperEntry(THREE,id){
   const f=api(THREE),out=[];
   switch(id){
-    case 'shared':out.push(arrivalGaugeProgramKeeper(THREE));break;
+    case 'shared':out.push(arrivalGaugeProgramKeeper(THREE),bombProgramKeeper(THREE));break;
     case 'trizooka':{
       const zooka=f.createTrizooka(0xffffff);out.push(zooka);
       if(zooka.userData.cartridge){

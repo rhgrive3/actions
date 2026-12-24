@@ -154,6 +154,7 @@ const IDENTITY_FILES = [
   'exact-vertex-share.mjs',
   'scenery-sector-cull.mjs',
   'native-draw-runs.mjs',
+  'deferred-programs.mjs',
   'boss-warm-rt-adapter.mjs',
   'camera-fov-cache-adapter.mjs',
   'cloth-derivative-adapter.mjs',

@@ -133,6 +133,11 @@ export function adaptResourceSource(rel, code, replace) {
       'function WebGLBackground( renderer, environments, state, objects, alpha, premultipliedAlpha ) {\n\n\trenderer._iwDeferredClearTarget = null;', 'deferred scene-pass clear slot');
     patch('\t\tif ( renderer.autoClear || forceClear ) {',
       '\t\tconst deferredClear = renderer._iwDeferredClearTarget !== null && renderer._iwDeferredClearTarget === renderer.getRenderTarget();\n\t\tif ( deferredClear ) renderer._iwDeferredClearTarget = null;\n\n\t\tif ( renderer.autoClear || forceClear || deferredClear ) {', 'scene-pass clear after shadow maps');
+    // deferred-programs.mjs decides; without it every draw waits as before.
+    patch('\t\t\tconst p_uniforms = program.getUniforms(),\n\t\t\t\tm_uniforms = materialProperties.uniforms;',
+      '\t\t\tif ( _this._iwProgramPending !== undefined && _this._iwProgramPending( program, scene, object ) === true ) return null;\n\n\t\t\tconst p_uniforms = program.getUniforms(),\n\t\t\t\tm_uniforms = materialProperties.uniforms;', 'leave out an object whose program is still building');
+    patch('\t\t\tconst program = setProgram( camera, scene, geometry, material, object );\n\n\t\t\tstate.setMaterial( material, frontFaceCW );',
+      '\t\t\tconst program = setProgram( camera, scene, geometry, material, object );\n\t\t\tif ( program === null ) return;\n\n\t\t\tstate.setMaterial( material, frontFaceCW );', 'skip the draw of a pending program');
     // At the true last use, before Three switches to another framebuffer.
     // The native ShadowCache transaction alone authorizes this experiment.
     patch('function WebGLShadowMap( renderer, objects, capabilities ) {',
