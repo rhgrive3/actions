@@ -56,6 +56,15 @@ const LEVEL_INK_SKIP_FN = String.raw`function iwSkipCoveredLevelTexlib(fs) {
 `;
 
 export function adaptGpuWaste20261218(rel, code, replaceOnce) {
+  if (rel === 'src/core/renderer.js') {
+    code = replaceOnce(
+      code,
+      'try { this.composer.render(); }',
+      'try { this.composer.render(); discardCanvasDepth(this.renderer, this.composer); }',
+      'renderer drops the unused canvas depth',
+    );
+    code = "import { discardCanvasDepth } from '../../patches/local-quality/resource-budget.mjs';\n" + code;
+  }
   if (rel === 'src/world/levelMaterial.js') {
     code = replaceOnce(
       code,
