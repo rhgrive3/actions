@@ -125,6 +125,10 @@ function disposeOldWorld(game,snap){
   old(()=>snap.grateMesh?.geometry?.dispose?.(),'grate mesh');
   old(()=>snap.levelMat?.dispose?.(),'level mat');
   old(()=>snap.grateMat?.dispose?.(),'grate mat');
+  // Only the legacy level shader samples the mural atlas, so a native match
+  // would hold its GPU copy (14 MB with mips) unused. The Texture, its canvas
+  // and any late font repaint stay; the next legacy stage uploads it again.
+  old(()=>game.murals?.dispatchEvent?.({type:'dispose'}),'mural atlas');
  }
  old(()=>snap.decor?.dispose?.(),'decor');
  old(()=>snap.stageLightmap?.dispose?.(),'lightmap');
@@ -306,7 +310,7 @@ export function buildNativeWorld(game,map,current){
   inkGeometry=nativeInkGeometry.create?await nativeInkGeometry.create(level,paint,inkGeometryOptions):nativeInkGeometry(level,paint,inkGeometryOptions);
   const logicalPose=inkGeometry.userData?.nativeInkLogicalPose||null;
   inkMat=nativeInkMaterial(paint,null,game.texlib,{logicalLift,logicalPose});
-  inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,16,{willBindPaint:true},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,16,{willBindPaint:true});
+  inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,16,{willBindPaint:true,shareCorners:true},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,16,{willBindPaint:true,shareCorners:true});
   inkMesh.bindPaint(paint,{knownEmpty:true});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   // Link the stage's display/ink programs now (parallel compile where

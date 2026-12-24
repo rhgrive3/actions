@@ -39,10 +39,12 @@ import { adaptNonWasmWaste } from '../patches/local-quality/nonwasm-waste-adapte
 import { adaptGpuWaste20261218 } from '../patches/local-quality/gpu-waste-20261218-adapter.mjs';
 import { adaptRenderFirst } from '../patches/local-quality/render-first-adapter.mjs';
 import { adaptEarlyFlush } from '../patches/local-quality/early-flush-adapter.mjs';
+import { adaptFittedKidGeometry } from '../patches/local-quality/fitted-kid-geometry-adapter.mjs';
 import { adaptInkShadingLite } from '../patches/local-quality/ink-shading-lite-adapter.mjs';
 import { adaptShowcaseShaderWarm } from '../patches/local-quality/showcase-shader-warm-adapter.mjs';
 import { adaptDesignRefresh } from '../patches/local-quality/design-refresh-adapter.mjs';
 import { adaptMultiplayerDesign } from '../patches/local-quality/multiplayer-design-adapter.mjs';
+import { adaptLockerEditorialPose } from '../patches/local-quality/locker-editorial-pose-adapter.mjs';
 import { adaptShowcaseStance } from '../patches/local-quality/showcase-stance-adapter.mjs';
 import { adaptUiFonts } from '../patches/local-quality/ui-fonts-adapter.mjs';
 import { adaptJudgeStage } from '../patches/local-quality/judge-stage-adapter.mjs';
@@ -184,6 +186,27 @@ function composeWorldAndPaintSequence(rel, code) {
 }
 
 // Keep the tested source path identical to the production build's adapters.
+// Late and build-only: preserve world/quality/native/Worker call-site anchors
+// until all game adapters have run. Keep the existing await and catch/return
+// behavior; these envelopes are elapsed readiness, never main CPU occupancy.
+function adaptGameReadinessProfile(rel, code) {
+  if (rel !== 'src/main.js') return code;
+  function wrap(call, kind, n) {
+    const original='await '+call+';';
+    if (code.split(original).length!==n+1) throw new Error('Game readiness diagnostics anchor changed: '+kind);
+    code=code.replaceAll(original, () => `{
+      const readinessSpan=this._iwGameCpu?.beginAsync('${kind}');
+      let returned=false;
+      try { ${original} returned=true; }
+      finally { readinessSpan?.finish(returned); }
+    }`);
+  }
+  wrap('this._buildWorld(map, flow, mapTheme(map, opts.time))','game.readiness.world',1);
+  wrap('this._buildWorld(map, flow, mapTheme(map, cfg.time))','game.readiness.world',1);
+  wrap('this._warmCharacters(m, flow)','game.readiness.characters',2);
+  return code;
+}
+
 export function adaptBuildSource(rel, code, options = {}) {
   // The sealed text-only character test projects the pre-Bob/Knot raw shape.
   // It predates those owners, so their anchors do not exist in this input.
@@ -319,6 +342,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.mapOpenStability !== false) code = adaptMapOpenStability(rel, code, replaceOnce);
   if (options.inkCorePerf !== false) code = applyPaintStage(adaptInkCorePerf, rel, code, replaceOnce);
   if (options.gpuWaste20261218 !== false) code = adaptGpuWaste20261218(rel, code, replaceOnce);
+  code = adaptFittedKidGeometry(rel, code, replaceOnce);
   if (options.cargoOfflineUnlock !== false) code = adaptCargoOfflineUnlock(rel, code, replaceOnce);
   code = adaptBobTempleRim(rel, code, replaceOnce);
   if (!frozenShape) {
@@ -335,6 +359,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.showcaseShaderWarm !== false) code = adaptShowcaseShaderWarm(rel, code, replaceOnce);
   code = adaptLockerGearCatalog(rel, code);
   // Menu stages: authored two-footed stances instead of the in-match weapon wait.
+  if (options.lockerEditorialPose !== false) code = adaptLockerEditorialPose(rel, code);
   if (options.showcaseStance !== false) code = adaptShowcaseStance(rel, code, replaceOnce);
   // Menu design refresh: CSS layer last in the cascade; weapon screen hooks on the final menus.js text.
   if (options.designRefresh !== false) code = adaptDesignRefresh(rel, code, replaceOnce);
@@ -347,7 +372,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.weaponIcons !== false) code = rel === 'src/ui/menus.js' ? adaptSwimmerMenus(code) : adaptWeaponIcons(rel, code);
   if (options.uiFonts !== false) code = adaptUiFonts(rel, code, replaceOnce);
   if (options.sparseMinimap !== false) code = adaptSparseMinimap(rel, code, replaceOnce);
-  return code;
+  return adaptGameReadinessProfile(rel, code);
 }
 
 // Display-only rename applied after all gameplay/UI adapters. Keep the upstream

@@ -2,6 +2,8 @@
 // No gl.finish/readPixels, no blocking GPU queries, no uploaded telemetry.
 // GPU timing measures sampled WebGL commands, NOT display presentation.
 import { createPhaseAttribution } from './debug-phase-attribution.mjs';
+import { createGpuBrowserEvidence } from './debug-gpu-browser-evidence.mjs';
+import { createGameCpuSpans, gameCpuOwners } from './debug-game-cpu.mjs';
 const gpuCounters = () => ({
   targetFrames: 0, submitted: 0, settled: 0, droppedPending: 0, droppedActive: 0, droppedIncomplete: 0, disjoint: 0, errors: 0, pending: 0,
 });
@@ -17,11 +19,11 @@ const workerCount = n => Number.isSafeInteger(n) && n >= 0 ? n : undefined;
 const gpuGroup = tag => tag === 'paint' ? 'paint' : 'scene';
 const gpuTargets = Object.freeze(['whole', 'paint', 'scene', 'grade', 'fxaa']);
 
-export function createGpuRenderTimer(renderer, { every = 7, maxPending = 3, syncByFrameId = false } = {}) {
+export function createGpuRenderTimer(renderer, { every = 7, maxPending = 3, syncByFrameId = false, onDrop = null } = {}) {
   let gl = null, ext = null, enabled = false, active = null, count = 0;
   let lastFrameId = null, sampleThisFrame = false, attemptedThisFrame = false;
   const pending = [];
-  const counters = { shared: gpuCounters(), scene: gpuCounters(), paint: gpuCounters() };
+  const counters = { shared: gpuCounters(), scene: gpuCounters(), paint: gpuCounters(), details: gpuCounters() };
   let status = 'unsupported';
   try {
     if (renderer?.capabilities?.isWebGL2 === true) {
@@ -33,49 +35,51 @@ export function createGpuRenderTimer(renderer, { every = 7, maxPending = 3, sync
     if (enabled) status = 'sampling';
   } catch { enabled = false; status = 'unsupported'; }
   const increment = (field, group, by = 1) => {
-    counters.shared[field] += by;
+    if (group !== 'details') counters.shared[field] += by; // retain legacy HUD/quality sample counters
     counters[group][field] += by;
   };
   const discard = query => { try { gl.deleteQuery(query); } catch {} };
-  const discardPending = (disjoint = false) => {
+  const discardPending = (disjoint = false, reason = 'retired') => {
     for (const item of pending) {
       if (disjoint) increment('disjoint', item.group);
+      onDrop?.(item, disjoint ? 'disjoint' : reason);
       increment('pending', item.group, -1);
       discard(item.query);
     }
     pending.length = 0;
   };
   const loseContext = () => {
-    if (active) { discard(active.query); active = null; }
-    discardPending();
+    if (active) { onDrop?.(active,'context-lost'); discard(active.query); active = null; }
+    discardPending(false,'context-lost');
     enabled = false;
     status = 'context-lost';
   };
   const fail = group => {
     increment('errors', group);
-    discardPending();
+    discardPending(false,'query-error');
     status = 'error';
     enabled = false;
   };
   const checkFrame = (id, tag) => {
+    const detail = typeof tag === 'string' && tag.startsWith('detail.');
     if (!Number.isInteger(id) || (lastFrameId !== null && id < lastFrameId)) return false;
     if (id !== lastFrameId) {
       lastFrameId = id;
       attemptedThisFrame = false;
-      sampleThisFrame = syncByFrameId ? id > 0 && id % every === 0 : ++count % every === 0;
-      if (sampleThisFrame) increment('targetFrames', gpuGroup(tag));
+      sampleThisFrame = detail || (syncByFrameId ? id > 0 && id % every === 0 : ++count % every === 0);
+      if (sampleThisFrame) increment('targetFrames',detail?'details':gpuGroup(tag));
     }
     return sampleThisFrame;
   };
   const begin = (id, tag = null, meta = null) => {
     if (!enabled || !checkFrame(id, tag)) return false;
-    const group = gpuGroup(tag);
+    const group = typeof tag === 'string' && tag.startsWith('detail.') ? 'details' : gpuGroup(tag);
     if (active) { increment('droppedActive', group); return false; }
     if (attemptedThisFrame) return false;
     // Claim the slot before any GL API call. Missing or failed queries must
     // not cause later paint draws or composer passes to create another query.
     attemptedThisFrame = true;
-    if (pending.length >= maxPending) { increment('droppedPending', group); return false; }
+    if (group === 'details' ? counters.details.pending >= 1 : counters.shared.pending >= maxPending) { increment('droppedPending', group); return false; }
     let query = null;
     try {
       if (gl.isContextLost?.()) { loseContext(); return false; }
@@ -107,7 +111,7 @@ export function createGpuRenderTimer(renderer, { every = 7, maxPending = 3, sync
     },
     beginTagged: begin,
     begin,
-    end(complete = true) {
+    end(complete = true, dropReason = 'incomplete') {
       if (!active) return;
       const item = active;
       active = null;
@@ -118,9 +122,11 @@ export function createGpuRenderTimer(renderer, { every = 7, maxPending = 3, sync
           increment('pending', item.group);
         } else {
           increment('droppedIncomplete', item.group);
+          onDrop?.(item,dropReason);
           discard(item.query);
         }
       } catch {
+        onDrop?.(item,'end-error');
         discard(item.query);
         fail(item.group);
       }
@@ -155,7 +161,7 @@ export function createGpuRenderTimer(renderer, { every = 7, maxPending = 3, sync
             if (item.meta !== null) result.meta = item.meta;
             results.push(result);
             status = 'sampling';
-          }
+          } else { increment('errors',item.group); onDrop?.(item,'invalid-result'); }
         }
       } catch {
         fail(failedGroup);
@@ -166,6 +172,7 @@ export function createGpuRenderTimer(renderer, { every = 7, maxPending = 3, sync
     markContextLost: loseContext,
     dispose() {
       if (active) {
+        onDrop?.(active,'retired');
         try { gl.endQuery(ext.TIME_ELAPSED_EXT); } catch {}
         discard(active.query);
         active = null;
@@ -195,8 +202,12 @@ export function installHitchTracer(game, {
   if (!game || typeof game._frame !== 'function') throw new TypeError('Game._frame required');
   if (!Number.isInteger(maxFrames) || maxFrames < 30 || maxFrames > 2000) throw new RangeError('invalid frame capacity');
   if (installedTracers.has(game)) return installedTracers.get(game);
-  const phases = createPhaseAttribution(game, {env, now});
+  const gpuBrowser = createGpuBrowserEvidence(game,{env,now});
+  const phases = createPhaseAttribution(game, {env, now, browserEntry:gpuBrowser.browserEntry, browserGL:gpuBrowser.glCall});
   game._iwDebugPhases = phases;
+  const cpuSink=()=>game._iwDebugTimeline ?? env?.__inkwaveDebugTimeline ?? null;
+  const gameCpu=createGameCpuSpans(cpuSink);
+  game._iwGameCpu=gameCpu;
   const bindPhaseContext = renderer => {
     let gl; try { gl=renderer?.getContext?.(); } catch {}
     phases.bindGL(gl || null);
@@ -395,6 +406,7 @@ export function installHitchTracer(game, {
     gpuSceneOwner = gpuSceneSample = null;
   };
   const clearGpuTimer = () => {
+    gpuBrowser.releaseContext();
     gpuTimer?.dispose();
     gpuTimer = null;
     clearGpuSceneSample();
@@ -412,6 +424,7 @@ export function installHitchTracer(game, {
     if (canvas?.addEventListener) {
       const onLost = () => {
         gpuContextLost = true;
+        gpuBrowser.releaseContext();
         phases.bindGL(null);
         gpuTimer?.markContextLost();
         clearGpuSceneSample();
@@ -469,7 +482,7 @@ export function installHitchTracer(game, {
       // Fusion changes grade ownership/material inside R.render(); name the
       // actual pass and material at submission, not a pre-render guess.
       const eligible = pass.enabled !== false && (expected !== 'fused-grade' || label === 'Grade+ScreenFX+Out');
-      const started = eligible && timer.beginTagged(id, label, { id: recordId });
+      const started = eligible && timer.beginTagged(id, label, { id: recordId, ...gpuBrowser.meta(active) });
       return runGpuScope(timer, started, original, this, args);
     });
   };
@@ -482,7 +495,7 @@ export function installHitchTracer(game, {
       // empty mip rebuilds and other effects cannot impersonate the paint draw.
       const eligible = Boolean(paint?.scene && paint.rt && paint.renderer === renderer &&
         args[0] === paint.scene && renderer.getRenderTarget() === paint.rt);
-      const started = eligible && timer.beginTagged(rec.gpuFrameId, 'paint', { id: rec.id });
+      const started = eligible && timer.beginTagged(rec.gpuFrameId, 'paint', { id: rec.id, ...gpuBrowser.meta(rec) });
       return runGpuScope(timer, started, original, this, args);
     });
   };
@@ -515,11 +528,20 @@ export function installHitchTracer(game, {
     sig[10]=G.audio; sig[11]=game.rig; sig[12]=game.R;
     sig[13]=game.showcase; sig[14]=game.menus;
     sig[15]=game.hud;
-    let length=16;
-    if (sig[2]) {
+    const withCommonCpu=Boolean(cpuSink());
+    sig[16]=withCommonCpu;
+    let length=17;
+    if (withCommonCpu) {
+      sig[length++]=game.s3Clock; sig[length++]=game.R?.scene; sig[length++]=game.R?.camera;
+      sig[length++]=game.minimap;
+    }
+    if (sig[2] || withCommonCpu) {
       for (let i=0; i<(actors?.length || 0); i++) {
         const a=actors[i];
         sig[length++]=a; sig[length++]=a?.bot; sig[length++]=a?.character;
+        if (withCommonCpu && i<16) {
+          sig[length++]=a?.character?.skeleton; sig[length++]=a?.character?.sourceMotion;
+        }
       }
     }
     sig.length=length;
@@ -535,6 +557,7 @@ export function installHitchTracer(game, {
     for (let i=0; i<length; i++) rebindSig[i]=sig[i];
     rebindValid = true;
     const owners = stageOwners();
+    if (withCommonCpu) owners.push(...gameCpuOwners(game,G));
     // World swaps replace stage/actor owners. Do not retain old native actor
     // objects (and their complete Character graphs) just because the debug
     // recorder stays open across several matches.
@@ -549,17 +572,29 @@ export function installHitchTracer(game, {
       restoreBinding(prior);
       stageState.delete(name);
     }
-    for (const [name, owner, method] of owners) {
+    for (const [name, owner, method, cpuOnly] of owners) {
       if (!owner || typeof owner[method] !== 'function' || stageState.has(name)) continue;
       const original = owner[method];
       const binding = { owner, method, original, enabled: true,
         descriptor: Object.getOwnPropertyDescriptor(owner, method) };
       const countOnly = name === 'source-capsule-distance' || name === 'block-query';
       const samplesCallers = name === 'source-ray' || name === 'source-sweep';
+      const commonKind=cpuOnly||gameCpu.legacyScope(name);
       // Timed CPU scopes are hot and cannot issue a GPU query. Exclude GPU
       // setup, scene-owner lookups, temporary arrays, and stack decisions from
       // their common path; count-only scopes also avoid both clock reads.
-      const wrapper = name === 'render' ? function (...args) {
+      const wrapper = cpuOnly ? function () {
+        if (!binding.enabled || disposed || !gameCpu.selected) return original.apply(this, arguments);
+        const token=gameCpu.begin(commonKind);
+        try {
+          if (token && name==='cpu-clock' && typeof arguments[1]==='function') {
+            const args=Array.from(arguments), tick=args[1], clock=this;
+            args[1]=function(){return gameCpu.runTick(tick,this,arguments,clock.ticks);};
+            return original.apply(this,args);
+          }
+          return original.apply(this,arguments);
+        } finally { gameCpu.end(token); }
+      } : name === 'render' ? function (...args) {
         if (!binding.enabled || disposed || !active) return original.apply(this, args);
         const rec = active, t = now();
         let gpuStarted = false, timer = null, restorePass = null, restoreFused = null;
@@ -571,7 +606,7 @@ export function installHitchTracer(game, {
             const R = game.R, id = rec.gpuFrameId;
             if (rec.gpuSlot === 'whole') {
               if (timer.shouldSample(id)) gpuStarted = timer.begin(id, null, {
-                id: rec.id, sampledAtMs: now(), scale: R.dynScale ?? 1, epoch: gpuModeEpoch,
+                id: rec.id, ...gpuBrowser.meta(rec), sampledAtMs: now(), scale: R.dynScale ?? 1, epoch: gpuModeEpoch,
                 match: game.match, level: getWorld().level, owner: R,
               });
             } else if (timer.shouldSample(id, rec.gpuSlot)) {
@@ -585,11 +620,13 @@ export function installHitchTracer(game, {
           }
         }
         let complete = false;
+        const cpuSpan=gameCpu.selected ? gameCpu.begin(commonKind) : null;
         try {
           const result = phases.render(rec.id, original, this, args);
           complete = true;
           return result;
         } finally {
+          gameCpu.end(cpuSpan);
           if (gpuStarted) timer.end(complete);
           restoreFused?.();
           restorePass?.();
@@ -607,8 +644,10 @@ export function installHitchTracer(game, {
         const caller = sampled?.[0];
         const callerChain = caller ? sampled.join(' <- ') : null;
         const t = now();
+        const cpuSpan=gameCpu.selected ? gameCpu.begin(commonKind) : null;
         try { return original.apply(this, args); }
         finally {
+          gameCpu.end(cpuSpan);
           rec.calls[name] = (rec.calls[name] || 0) + 1;
           if (caller) {
             const callers = rec.sourceCallers ||= Object.create(null);
@@ -625,17 +664,21 @@ export function installHitchTracer(game, {
           rec.cpu[name] = (rec.cpu[name] || 0) + Math.max(0, now() - t);
         }
       } : function () {
-        if (!binding.enabled || disposed || !active) return original.apply(this, arguments);
+        if (!binding.enabled || disposed) return original.apply(this,arguments);
+        if (!active) return name==='audio-voice'
+          ? gameCpu.outsideAudio(original,this,arguments) : original.apply(this,arguments);
         const rec = active;
         const t = countOnly ? 0 : now();
-        try { return name === 'hud-dom' ? phases.observeHUD(this, rec.id, original, this, arguments) : original.apply(this, arguments); }
+        const cpuSpan=gameCpu.selected ? gameCpu.begin(commonKind) : null;
+        try { return name === 'hud-dom' ? phases.observeHUD(this, rec.id, original, this, arguments, cpuSpan) : original.apply(this, arguments); }
         finally {
+          gameCpu.end(cpuSpan);
           rec.calls[name] = (rec.calls[name] || 0) + 1;
           if (!countOnly) rec.cpu[name] = (rec.cpu[name] || 0) + Math.max(0, now() - t);
         }
       };
       wrapper[PROFILER_ORIG] = original;
-      owner[method] = wrapper;
+      try { owner[method] = wrapper; } catch(error) { if (!cpuOnly) throw error; else continue; }
       binding.wrapper = wrapper;
       stageState.set(name, binding);
     }
@@ -724,14 +767,18 @@ export function installHitchTracer(game, {
         beforeTriangles: sourceWorld?.triangleTests || 0,
       },
     };
+    const cpuPre=gameCpu.beginFrame('game.pre-frame-debt');
+    if(cpuPre) preFrameRec._cpuPre=cpuPre;
     active = preFrameRec;
   };
   const endPreFrame = () => {
     if (!preFrameRec) return;
     preFrameRec.preFrameMs = round(Math.max(0, now() - preFrameRec._pre.startedAt));
+    if(preFrameRec._cpuPre) {gameCpu.end(preFrameRec._cpuPre);delete preFrameRec._cpuPre;}
     if (active === preFrameRec) active = null;
   };
   const abortPreFrame = () => {
+    if(preFrameRec?._cpuPre) gameCpu.end(preFrameRec._cpuPre,'aborted');
     if (active === preFrameRec) active = null;
     preFrameRec = null;
     last = null;
@@ -755,10 +802,18 @@ export function installHitchTracer(game, {
     if (!parentFrame) {
       const renderer = syncGpuRenderer();
       rec.gpuFrameId = ++gpuFrameId;
+      if(gpuBrowser.enabled()) {
+        rec.commonFrameId=game._iwDebugTimeline.frameId;
+        gpuBrowser.resources(renderer,gpuFrameId);
+        rec.detailSlot=renderer&&!gpuContextLost ? gpuBrowser.select(gpuFrameId,gpuEvery) : null;
+      }
       const gpuFrame = renderer && !gpuContextLost && gpuFrameId % gpuEvery === 0;
-      if (renderer && (gpuFrame || phases.isFrameSample(rec.id))) syncGpuContext(renderer, true);
+      if (renderer && (gpuFrame || rec.detailSlot || phases.isFrameSample(rec.id))) syncGpuContext(renderer, true);
+      if (gpuFrame || rec.detailSlot) {
+        gpuTimer ||= createGpuRenderTimer(renderer, { every: gpuEvery, maxPending: 24, syncByFrameId: true, onDrop:gpuBrowser.drop });
+        if (gpuBrowser.enabled()) gpuBrowser.available(gpuTimer.status);
+      }
       if (gpuFrame) {
-        gpuTimer ||= createGpuRenderTimer(renderer, { every: gpuEvery, maxPending: 24, syncByFrameId: true });
         rec.gpuSlot = activeGpuMode === 'whole-frame' ? 'whole' : gpuTargets[gpuPassRotateIndex];
         if (activeGpuMode === 'pass-rotate') gpuPassRotateIndex = (gpuPassRotateIndex + 1) % gpuTargets.length;
         gpuTimer.shouldSample(rec.gpuFrameId, rec.gpuSlot);
@@ -776,11 +831,19 @@ export function installHitchTracer(game, {
     const beforeQueued = pre ? pre.beforeQueued : (game.s3Clock?.accumulator || 0);
     const beforeQueries = sameWorld ? pre.beforeQueries : (sourceWorld?.queryCount || 0);
     const beforeTriangles = sameWorld ? pre.beforeTriangles : (sourceWorld?.triangleTests || 0);
+    const restoreDetail=rec.detailSlot ? gpuBrowser.hook(rec.detailSlot,rec,gpuRenderer,gpuTimer,getWorld) : null;
     const restorePaint = rec.gpuSlot === 'paint' ? wrapPaintGpu(gpuRenderer, gpuTimer, rec) : null;
+    const cpuFrame=gameCpu.beginFrame('game.frame');
     active = rec;
     try { return originalFrame.apply(this, args); }
     finally {
-      restorePaint?.();
+      if(cpuFrame) gameCpu.end(cpuFrame,sourceWorld &&
+        Number.isFinite(sourceWorld.queryCount) && Number.isFinite(sourceWorld.triangleTests)
+        ? 'bvhQueries='+Math.max(0,sourceWorld.queryCount-beforeQueries)+
+          '; bvhTriangles='+Math.max(0,sourceWorld.triangleTests-beforeTriangles) : '');
+      restorePaint?.(); restoreDetail?.();
+      if(!parentFrame && gpuBrowser.enabled() && !gpuContextLost)
+        gpuBrowser.fenceTick(gpuTimer?.context,rec.commonFrameId,rec.gpuFrameId);
       rec.end = now();
       rec.fixedClock = { elapsedSeconds: Number.isFinite(args[0]) ? args[0] : null,
         ticks: Math.max(0, (game.s3Clock?.ticks || 0) - beforeTicks),
@@ -849,6 +912,8 @@ export function installHitchTracer(game, {
     const settled = gpuTimer.poll(checkIdleDisjoint && Boolean(gpuSceneSample));
     if (gpuTimer.status !== 'sampling') clearGpuSceneSample();
     for (const result of settled) {
+      gpuBrowser.settled(result);
+      if(result.tag?.startsWith('detail.'))continue; // never feed a one-draw query to dynres or a whole-frame HUD
       // Query IDs count top-level frames; a nested _frame may advance the trace ID.
       const recordId = result.meta.id;
       const rec = current.find(f=>f.id===recordId) || hitches.find(f=>f.id===recordId);
@@ -1381,6 +1446,7 @@ export function installHitchTracer(game, {
         hitchWindowFrames:sample.length,
         eventFrameCount:windowEventFrames.length,
         phases: phases.snapshot(),
+        gpuBrowserEvidence:gpuBrowser.snapshot(),
         matchWorker: game.matchWorkerStats ? (() => {
           const s = game.matchWorkerStats, state=workerStates.has(s.state) ? s.state : 'unknown';
           const presented=workerCount(s.presented);
@@ -1480,6 +1546,7 @@ export function installHitchTracer(game, {
       glPeak={ geo: 0, tex: 0, calls: 0, tris: 0, progs: 0, w: 0, h: 0, pr: 0 };
       capture = null;
       clearGpuTimer();
+      gpuBrowser.reset();
       syncGpuContext(syncGpuRenderer(), true);
       gpuPassRotateIndex=0;
       previousStamp=0;longTasks=0;last=null;abortPreFrame();
@@ -1491,8 +1558,11 @@ export function installHitchTracer(game, {
       finishCapture('disposed');
       disposed=true;
       phases.dispose();
+      gpuBrowser.dispose();
       if (game._iwDebugPhases === phases) delete game._iwDebugPhases;
+      if (game._iwGameCpu === gameCpu) delete game._iwGameCpu;
       abortPreFrame();
+      gameCpu.clear();
       restoreBinding({ owner: game, method: '_frame', wrapper: wrappedFrame,
         original: originalFrame, descriptor: originalFrameDescriptor });
       for(const item of stageState.values()) restoreBinding(item);

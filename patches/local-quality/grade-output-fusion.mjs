@@ -382,7 +382,23 @@ export function setupGradeOutputFusion(owner) {
     const origRender = owner.renderPass.render;
     owner.renderPass._iwOrigRender = origRender;
     owner.renderPass.render = function (renderer, writeBuffer, readBuffer, deltaTime, maskActive) {
-      const result = origRender.call(this, renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+      // Let Three clear after its shadow maps (see resource-adapter.mjs). A Three
+      // build without the slot, or an unusual pass, keeps the explicit clear.
+      const deferClear = this.clear === true && !this.clearDepth && !this.renderToScreen && !!readBuffer
+        && renderer?._iwDeferredClearTarget === null && !renderer.xr?.isPresenting;
+      let result;
+      if (deferClear) {
+        this.clear = false;
+        renderer._iwDeferredClearTarget = readBuffer;
+      }
+      try {
+        result = origRender.call(this, renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+      } finally {
+        if (deferClear) {
+          this.clear = true;
+          renderer._iwDeferredClearTarget = null;
+        }
+      }
       if (
         !this.renderToScreen
         && !owner.gtao?.enabled

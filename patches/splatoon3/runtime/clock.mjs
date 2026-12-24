@@ -18,6 +18,13 @@ export const STEP = 1 / 60;
 // caller's generator, so a seeded Math.random still reproduces gameplay exactly.
 const PRESENTATION_SEED = 0x9E3779B9;
 let presentationState = PRESENTATION_SEED, tickRandom = null;
+// Explicit offline benchmark only: each disposable realm starts presentation at the same RNG state.
+export function seedOfflineProfilePresentation(game, seed) {
+  if (game?._iwABFixture?.seed !== seed || !Number.isInteger(seed) || context?.G?.game !== game ||
+      context.G.netm || (context.G.net && context.G.net.state !== 'offline') || tickRandom) return false;
+  presentationState = seed >>> 0;
+  return true;
+}
 function presentationRandom() {
   let t = (presentationState = (presentationState + 0x6D2B79F5) >>> 0);
   t = Math.imul(t ^ (t >>> 15), t | 1);
@@ -86,6 +93,7 @@ export function runSimulation(game, dt, options = game._platformSimulationOption
     pending = clock._pendingPadEdges || (clock._pendingPadEdges = new Set());
     pending.clear();
     for (const key of edges) pending.add(key);
+    game._iwGameCpu?.notePadCopies(pending.size);
   }
   const pendingPadEpoch = game.input._padEpoch;
   game.input.pollPad();

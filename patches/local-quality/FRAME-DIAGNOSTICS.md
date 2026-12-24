@@ -10,3 +10,20 @@ Use **Debug profiler** (or `?profileRange=1`), play a supported offline Worker m
 - **HUD:** `updateCall` brackets HUD.update. `domWriteApiCall` and `domWriteApiCount` record covered synchronous DOM, style and class-list write APIs called within it. `domMutationRecords` counts actual DOM mutation records on HUD roots, not all requests or their duration. `geometryReadCall` times existing layout getters/methods only; it does not force a new read. On supporting browsers, `longFrameScriptForcedStyleLayout` measures **page-wide** forced style/layout from scripts attributed by the Long Animation Frames API, only on long frames; it cannot isolate deferred HUD layout.
 - **GC:** `entryDuration` records actual advertised GC performance entries only. `unavailable`/`null` means no supported measurement, not zero. GC event duration is not necessarily a stop-the-world pause, so `exactStopTheWorldMs` is null rather than inferred from frame gaps.
 - **Context:** `live` reports current quality configuration (Bloom uses the live pass when available), CSS viewport, DPR, render scale, renderer pixel ratio and pixel dimensions. Existing GPU timing and frame pacing counters retain their own sampling policy. No identifiers persist beyond this debugging session. On disposal the host wrappers and observers are removed. Normal play loads no detailed tracer and uses the original Worker envelope/transfer list.
+
+## 端末で1回だけ取る場合
+
+1. 設定の **Debug profiler** を ON（または `?profileRange=1`）。重い場面の少し前から記録する。
+2. 引っ掛かったあと数フレーム待ち、**Copy trace / A-B** を押す。画面キャプチャではなく、単一のJSONが得られる。送信は自動ではない。
+3. 通常は軽量モード。診断を詳しくする場合だけ `?profileRange=1&timelineMode=forensic` を使う。端末・ブラウザごとに露出するAPIが異なる。測定に影響するので常時利用や性能向上目的でONにはしない。
+4. 固定条件のA/Bは同じ公開ビルドの `profile-lab.html` から開始する。通常試合の速度や物理的な表示完了とは区別した検証用の値。比較条件が一致しなければ差はnull。1回の通常試合で、未実施の比較条件の結果を補完することはない。
+
+| JSON / source | 意味 | 直接取れないもの・注意点 |
+|---|---|---|
+| `commonTimeline.budgets` | 実際のゲーム所有rAFの開始から次の開始まで。所有callback同期壁時計、他の主スレッドの同期壁時計、証拠付き待ち、未帰属の順で重複なく配分。 | 同期壁時計にはOS割り込み等も含む。外部の全タイマー・スクリプトの完全捕捉、物理VSync/スキャンアウト、実CPU命令時間ではない。証拠がない分類はnull、残りは未帰属。 |
+| `commonTimeline.parallel` / `causal` | 時計を配置できた稼働区間の重なりの上下限と、証明可能な明示依存でつながる観測区間の最長鎖。 | 別軸のWorker/GPUを主スレッドの収支から引かない。経過だけのGPU queryは時刻を置かない。真の表示クリティカルパスは未観測。 |
+| `aggregates` / `anomalies` | 記録された直接子の和集合を除いた時間とinclusive、件数・mean/p50/p95/p99/max/total。異常callbackの前後に保存した実イベントと候補。 | 統計の母集団は保存中の観測サンプル（セッション全期間の完全な呼出回数ではない）。上書き・採取漏れはcoverage。原因候補は証明ではない。 |
+| `phases`, `gpuBrowserEvidence`, Worker各行 | 既存Worker・render・HUD・shader情報と、対応APIでの追加計測。 | GC通知は正確なstop-the-world時間ではない。WebGL APIのCPU経過・GPU pass経過・nonblocking fenceの観測時刻は別物。 |
+| `eventTable` | 端末上で送る単一JSONを小さくするため、イベントを固定列と辞書で保存。異常窓は同じイベントを参照。 | 複製除去であり、時刻の丸めや間引きではない。`debug-common-timeline.mjs` の `expandTimelineEvents(report.commonTimeline)` が完全復元の参照実装。 |
+
+light モードは8 callbackごと／異常の直後を詳しく採る。最新2,048イベント・120確定callback区間、異常3区間・各384イベントまで（既定）。長時間実行した場合、保存窓の外は全時系列として再構成できない。最後のcallbackの「次まで」は次回がまだ来ていないので未確定。デバイスが省略または不正な時計値を返した場合、別時計上の相対値を使って絶対位置を捏造しない。

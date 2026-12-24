@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
-"""Fetch each pinned URL once per run, validate bytes, preserve verifier paths."""
+"""Fetch each unique pinned URL, validate bytes, and preserve verifier paths."""
 import concurrent.futures
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import threading
+import time
+import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 BASE = 'https://raw.githubusercontent.com/Leanny/splat3/'
+_MAX_FETCH_WORKERS = 4
+_RETRYABLE_HTTP = frozenset((429, 503))
+_RATE_RETRY_DELAYS = (2, 4, 8)
+_RATE_RETRY_BUDGET = 45
+_RATE_RECOVERY_SPACING = 0.25
 
 
 def reference_plan(root=ROOT):
@@ -60,20 +69,100 @@ def reference_plan(root=ROOT):
     return plan
 
 
+class _RateLimitGate:
+    """Share transient HTTP cooldown and the retry deadline across workers."""
+
+    def __init__(self, clock=time.monotonic, sleep=time.sleep, wall_clock=time.time):
+        self.clock, self.sleep, self.wall_clock = clock, sleep, wall_clock
+        self.lock = threading.Lock()
+        self.not_before = 0
+        self.deadline = None
+        self.status = None
+        self.stopped = False
+
+    def admit(self, url, retry=False):
+        while True:
+            with self.lock:
+                now = self.clock()
+                if self.stopped or (retry and self.deadline is not None and
+                                    max(now, self.not_before) > self.deadline):
+                    self.stopped = True
+                    raise urllib.error.HTTPError(url, self.status, 'pinned reference retry budget exhausted', None, None)
+                delay = self.not_before - now
+                if delay <= 0:
+                    if self.deadline is not None:
+                        # Release the waiting workers gradually, not as a burst.
+                        self.not_before = now + _RATE_RECOVERY_SPACING
+                    return
+            self.sleep(delay)
+
+    def defer(self, headers, fallback, status):
+        value = (headers.get('Retry-After') or '').strip() if headers else ''
+        delay = fallback
+        if re.fullmatch('[0-9]+', value):
+            delay = max(delay, float(value))
+        elif value:
+            try:
+                date = parsedate_to_datetime(value)
+                if date.tzinfo is not None:
+                    delay = max(delay, date.timestamp() - self.wall_clock())
+            except (AttributeError, TypeError, ValueError, OverflowError, OSError):
+                pass
+        with self.lock:
+            if self.stopped:
+                return False
+            self.status = status
+            now = self.clock()
+            if self.deadline is None:
+                self.deadline = now + _RATE_RETRY_BUDGET
+            resume = max(self.not_before, now + delay)
+            if resume > self.deadline:
+                # Never retry sooner than the origin requested just to fit our budget.
+                self.stopped = True
+                return False
+            self.not_before = resume
+            return True
+
+    def stop(self, status):
+        with self.lock:
+            if not self.stopped:
+                self.status = status
+                self.stopped = True
+
+
+def _read_pinned(opener, gate, url):
+    for attempt in range(len(_RATE_RETRY_DELAYS) + 1):
+        gate.admit(url, retry=attempt > 0)
+        try:
+            with opener(url, timeout=30) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if error.code not in _RETRYABLE_HTTP:
+                raise
+            try:
+                if attempt == len(_RATE_RETRY_DELAYS):
+                    gate.stop(error.code)
+                    raise
+                if not gate.defer(error.headers, _RATE_RETRY_DELAYS[attempt], error.code):
+                    raise
+            finally:
+                error.close()
+
+
 def fetch_references(plan, output, opener=urllib.request.urlopen):
     output = Path(output)
+    gate = _RateLimitGate()
 
     def download(item):
         url, entry = item
-        with opener(url, timeout=30) as response:
-            data = response.read()
+        data = _read_pinned(opener, gate, url)
         digest = hashlib.sha256(data).hexdigest()
         if entry['hashes'] and digest not in entry['hashes']:
             raise ValueError('pinned reference hash mismatch: ' + url)
         return url, entry, data
 
     # Finish all downloads/validation before publishing any verifier input.
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=_MAX_FETCH_WORKERS) as pool:
         results = list(pool.map(download, sorted(plan.items())))
     for url, entry, data in results:
         for relative in sorted(entry['targets']):

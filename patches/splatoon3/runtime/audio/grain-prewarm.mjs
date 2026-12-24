@@ -3,6 +3,7 @@ export function cancelGrainPrewarm(engine) {
   const state = engine._grainPrewarm;
   engine._grainWarmGeneration = (engine._grainWarmGeneration || 0) + 1;
   if (!state) return;
+  state.trace?.finish('cancelled');
   clearTimeout(state.admission); clearTimeout(state.timeout); state.worker?.terminate(); state.worker = null;
   engine._grainPrewarm = null;
 }
@@ -15,13 +16,14 @@ export function prewarmGrainTextures(engine, fallback, { workerFactory, delay = 
   const state = engine._grainPrewarm = { ctx, generation, worker: null, remaining: null };
   const live = () => !state.done && engine._grainPrewarm === state && engine._grainWarmGeneration === generation && engine.ctx === ctx && ctx.state !== 'closed';
   const finish = () => { state.done = true; clearTimeout(state.timeout); state.worker?.terminate(); state.worker = null; };
-  const fail = () => { const retry = live(); finish(); if (retry) { engine._grainWorkerFailed = true; engine._grainPrewarm = null; fallback?.(); } };
+  const fail = (outcome='worker-error') => { const retry = live(); state.trace?.finish(outcome);finish(); if (retry) { engine._grainWorkerFailed = true; engine._grainPrewarm = null; fallback?.(); } };
   state.admission = setTimeout(() => {
     if (!live()) { finish(); return; }
     if (engine._sfxSilent?.()) { engine._grainWarmDeferred = true; cancelGrainPrewarm(engine); return; }
     const kinds = Object.keys(TEX).filter(kind => !hasTexture(ctx, kind));
     state.remaining = new Set(kinds);
     if (!kinds.length) { finish(); return; }
+    const trace=globalThis.__inkwaveDebugTimeline?.ownedWorker?.('audio-grain');if(trace)state.trace=trace;
     try {
       const worker = state.worker = workerFactory ? workerFactory() : new Worker(new URL('./grain-worker.mjs', import.meta.url), { type: 'module', name: 'inkwave-grain' });
       worker.onmessage = ({ data }) => {
@@ -30,12 +32,13 @@ export function prewarmGrainTextures(engine, fallback, { workerFactory, delay = 
         try { if (!publishTexturePCM(ctx, data.kind, data.pcm)) { fail(); return; } }
         catch { fail(); return; }
         state.remaining.delete(data.kind);
+        state.trace?.reply(data,data.pcm?.byteLength,'ok',!state.remaining.size);
         if (!state.remaining.size) finish();
       };
-      worker.onerror = fail;
-      worker.postMessage({ sampleRate: ctx.sampleRate, generation, kinds });
-      state.timeout = setTimeout(fail, timeout); state.timeout.unref?.();
-    } catch { fail(); }
+      worker.onerror = () => fail();
+      const request={sampleRate:ctx.sampleRate,generation,kinds};state.trace?.sent(request);worker.postMessage(request);
+      state.timeout = setTimeout(() => fail('timeout'), timeout); state.timeout.unref?.();
+    } catch { fail('send-failed'); }
   }, delay);
   state.admission.unref?.();
   return true;

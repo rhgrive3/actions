@@ -383,7 +383,10 @@ self.addEventListener('message', event => {
   const type = event.data?.type;
   if (type === 'INKWAVE_SKIP_WAITING') return event.waitUntil(self.skipWaiting());
   if (type !== 'INKWAVE_CACHE_STATUS') return;
-  event.waitUntil(complete(BUILD.revision).then(ready =>
-    event.ports?.[0]?.postMessage({ type, revision: BUILD.revision, offlineReady: !!ready })
-  ));
+  const start=event.data?._iwProbe===1?performance.now():null;
+  event.waitUntil(complete(BUILD.revision).then(ready => {
+    const reply={type,revision:BUILD.revision,offlineReady:!!ready};
+    if(start!==null)reply._iwWorkerMs=performance.now()-start;
+    event.ports?.[0]?.postMessage(reply);
+  }));
 });
