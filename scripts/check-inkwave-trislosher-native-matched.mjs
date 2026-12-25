@@ -8,9 +8,11 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {chromium} from 'playwright';
 import {enterRangeFromMenu} from './lib/inkwave-range-menu-entry.mjs';
+import {hissenEntryEvidence, readHissenEntryFailure} from './lib/inkwave-hissen-range-failure.mjs';
 import {captureSourceIdentity} from './lib/inkwave-capture-source-identity.mjs';
 import {installHissenCaptureObserver} from './lib/inkwave-hissen-capture-observer.mjs';
 const measureMain=process.argv.includes('--measure-main');
+const entryEvidence=measureMain?hissenEntryEvidence():null;
 const site=path.resolve(process.argv[2]),out=path.resolve(process.argv[3]);fs.mkdirSync(out,{recursive:true});
 const mime={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.json':'application/json','.css':'text/css','.png':'image/png','.webp':'image/webp','.woff2':'font/woff2','.mp3':'audio/mpeg','.svg':'image/svg+xml'};
 const server=http.createServer((q,r)=>{
@@ -18,7 +20,7 @@ const server=http.createServer((q,r)=>{
   if(!file.startsWith(site+path.sep)||!fs.existsSync(file)){r.writeHead(404);return r.end();}
   r.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');fs.createReadStream(file).pipe(r);
 });
-await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
+await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser,entryPage;
 const result={status:'running',contentHash:JSON.parse(fs.readFileSync(path.join(site,'inkwave-build.json'))).contentHash,errors:[],frames:[],
   correction:'Only the new 18F pair uses fixed identical saved palette/style/gear/camera/seed. Prior native images remain smoke/physical evidence, not matched appearance A/B.',
   limits:['Native _frame is stepped at 60Hz under debug freeze; software Chromium is not a hardware performance or Nintendo retail acceptance.','Frames are INKWAVE simulation ticks after the controlled fire press, not retail encoded frames.']};
@@ -37,7 +39,16 @@ if(measureMain){
 try{
   browser=await chromium.launch({...(!measureMain?{executablePath:'/usr/bin/chromium'}:process.env.CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.CHROMIUM_EXECUTABLE_PATH}:{}),args:['--no-sandbox','--disable-dev-shm-usage','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   result.browser=await browser.version();const page=await browser.newPage({viewport:{width:960,height:640}});
-  page.on('pageerror',e=>result.errors.push(e.message));
+  page.on('pageerror',e=>{
+    if (!entryEvidence || result.entry) { result.errors.push(e.message); return; }
+    entryEvidence.uncaughtPageError();result.errors.push('entry-page-error');
+  });
+  if (entryEvidence) {
+    entryPage=page;
+    page.on('console',m=>{if(!result.entry&&m.type()==='error')entryEvidence.consoleError(m.text());});
+    page.on('requestfailed',()=>{if(!result.entry)entryEvidence.requestFailed();});
+    page.on('response',r=>{if(!result.entry)entryEvidence.response(r.status());});
+  }
   await page.addInitScript(()=>{
     // Existing saved settings/profile/ability slots, exactly as read by boot.
     // Rookie is an existing locker preset; no geometry or model is modified.
@@ -49,7 +60,7 @@ try{
     window.qaResetRandom=seed=>{let state=seed>>>0;Math.random=()=>{state^=state<<13;state^=state>>>17;state^=state<<5;return(state>>>0)/4294967296;};};
     window.qaResetRandom(0x18550001);
   });
-  result.entry=await enterRangeFromMenu(page,'http://127.0.0.1:'+server.address().port,{timeout:120000,onProgress:r=>console.log('native entry',r.route.join('/'))});
+  result.entry=await enterRangeFromMenu(page,'http://127.0.0.1:'+server.address().port,{timeout:120000,onProgress:r=>{entryEvidence?.progress(r);console.log('native entry',r.route.join('/'));}});
   if(measureMain)await page.evaluate(new Function('window.installHissenCaptureObserver='+installHissenCaptureObserver.toString()+';'));
   await page.evaluate(async measureMain=>{
     const G=window.__G,g=window.__inkwave;g.debug.freeze();
@@ -131,7 +142,11 @@ try{
   else assert(result.frames.some(f=>f.drops>0&&f.matrices.length>0),'ordinary menu build must render real floor drops');
   assert.equal(result.errors.length,0,JSON.stringify(result.errors));result.status='passed';
 }catch(error){
-  if(measureMain){result.status='failed';result.error=String(error.stack||error);}
+  if(measureMain){
+    result.status='failed';
+    if (!result.entry && entryPage) result.entryFailure=await readHissenEntryFailure(entryPage,entryEvidence,error);
+    result.error=result.entryFailure?.reason ?? String(error.stack||error);
+  }
   throw error;
 }finally{
   if(measureMain&&browser){

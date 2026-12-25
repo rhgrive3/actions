@@ -8,6 +8,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { committedCatalogHashes } from './lib/inkwave-catalog-git-blobs.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { catalogAudioGraph, catalogChargeWorker, validateCatalogAudioWorker } from './lib/inkwave-catalog-audio.mjs';
 import { catalogBombFxGraph } from './lib/inkwave-catalog-fx-graph.mjs';
@@ -1108,6 +1109,15 @@ async function runCatalog({ prefix, scenarios, modules, contentHash, footLayout,
   }
 }
 
+// Keep the large machine-read frame reports lossless but compact. The small
+// status, progress and source-identity receipts remain human-readable.
+export function encodeCatalogEvidence(name, value) {
+  const detailed = name === 'motion-catalog-diagnostic.json' ||
+    (name === 'motion-catalog-result.json' && value?.status === 'passed') ||
+    /^[a-z0-9-]+-native\.json$/.test(name);
+  return JSON.stringify(value, null, detailed ? 0 : 2) + '\n';
+}
+
 async function main() {
   const option = name => { const i = process.argv.indexOf(name); if (i < 0 || !process.argv[i + 1]) throw Error('Required ' + name); return path.resolve(process.argv[i + 1]); };
   let site = option('--site'); const output = option('--evidence-dir'), profileDir = option('--profile-dir');
@@ -1115,7 +1125,7 @@ async function main() {
   // reject temporary destinations (including symlinks) before any write.
   for (const dir of [output, profileDir]) { catalogStoragePath(dir); fs.mkdirSync(dir, { recursive: true }); }
   const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-  const publish = (name, value) => { const file = path.join(output, name); fs.writeFileSync(file + '.writing', JSON.stringify(value, null, 2) + '\n'); fs.renameSync(file + '.writing', file); };
+  const publish = (name, value) => { const file = path.join(output, name); fs.writeFileSync(file + '.writing', encodeCatalogEvidence(name, value)); fs.renameSync(file + '.writing', file); };
   const errors = [], loaded = new Map(); let manifest, server, browser, page, result, failure;
   const error = value => { if (errors.length < 30) errors.push(String(value).slice(0, 1800)); };
   publish('motion-catalog-result.json', { status: 'running', startedAt: new Date().toISOString() });
@@ -1126,10 +1136,12 @@ async function main() {
     const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
     const sourceHead = execFileSync('git', ['-C', sourceRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     const blob = file => execFileSync('git', ['-C', sourceRoot, 'cat-file', 'blob', sourceHead + ':' + file], { maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-    const sourceInputs = Object.entries(manifest.files || {}).map(([key]) => {
+    const sourceInputs = Object.keys(manifest.files || {}).map(key => {
       const file = catalogInputPath(key), bytes = fs.readFileSync(path.join(sourceRoot, file));
-      return { key, file, sha256: hash(bytes), committedSHA256: hash(blob(file)), bytes: bytes.length };
+      return { key, file, sha256: hash(bytes), committedSHA256: null, bytes: bytes.length };
     });
+    const hashes = committedCatalogHashes(sourceRoot, sourceHead, sourceInputs);
+    sourceInputs.forEach((receipt, index) => { receipt.committedSHA256 = hashes[index]; });
     validateCatalogInputReceipts(manifest, sourceInputs);
     const builder = 'scripts/build-inkwave.mjs';
     if (manifest.build.script !== hash(fs.readFileSync(path.join(sourceRoot, builder))) || manifest.build.script !== hash(blob(builder))) throw Error('Committed builder source identity');
