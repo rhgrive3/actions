@@ -1,4 +1,4 @@
-// Early GPU submission (opt-in experiment).
+// Early GPU submission (default on iPhone/iPad WebKit, opt-in elsewhere).
 //
 // A WebGL frame's draw commands sit in the browser's command buffer until it is
 // flushed: when it fills, at a synchronous call, or when the task ends. The
@@ -9,15 +9,25 @@
 //
 // The image, the order of GL commands and the simulation are unchanged, and the
 // frame is still shown at the end of the same callback: no added input latency.
-// Whether it helps depends on the browser's command-buffer flushing and the GPU
-// (tile-based phones/tablets), so it stays off until measured on devices:
+//
+// Default (2026-12-25): on for touch iOS/iPadOS, off elsewhere. An iPhone/iPad
+// Safari capture showed callbacks arriving only about 1 ms after CPU + GPU time
+// had both passed, i.e. they ran back to back. In WebKit's Metal backend
+// (ANGLE ContextMtl) the commands encoded so far are committed by gl.flush(), by
+// 16 render passes or a draw-call limit, or when the page is prepared for
+// display after the callback, so the HUD work can delay the GPU start there.
+// The gain is at most the CPU time between this flush and that point, and it has
+// not been measured on a device yet: compare ?iwEarlyFlush=0 and =1. Other
+// browsers keep the previous default until they are measured.
 //   ?iwEarlyFlush=1 (on) / ?iwEarlyFlush=0 (off), or game.earlyFlush = true/false
 // at run time (null returns to the URL/default). Counted in game._iwEarlyFlushes.
 
-export const EARLY_FLUSH_DEFAULT = false;
+// true, false, or 'ios-touch' (decided per device at run time).
+export const EARLY_FLUSH_DEFAULT = 'ios-touch';
 
 export function adaptEarlyFlush(rel, code, replaceOnce, { enabledByDefault = EARLY_FLUSH_DEFAULT } = {}) {
   if (rel !== 'src/main.js') return code;
+  const fallback = enabledByDefault === 'ios-touch' ? '!!(G.mobile?.ios && G.mobile.touch)' : enabledByDefault ? 'true' : 'false';
   // The world draw (or showcase draw) has been issued; the HUD/menu updates
   // and the profiler bookkeeping follow.
   code = replaceOnce(code,
@@ -39,7 +49,7 @@ export function adaptEarlyFlush(rel, code, replaceOnce, { enabledByDefault = EAR
     '    if (typeof this.earlyFlush === \'boolean\') return this.earlyFlush;\n' +
     '    if (this._iwEarlyFlushQuery === undefined) {\n' +
     '      const v = typeof location !== \'undefined\' ? new URLSearchParams(location.search).get(\'iwEarlyFlush\') : null;\n' +
-    `      this._iwEarlyFlushQuery = v === '1' ? true : v === '0' ? false : ${enabledByDefault ? 'true' : 'false'};\n` +
+    `      this._iwEarlyFlushQuery = v === '1' ? true : v === '0' ? false : ${fallback};\n` +
     '    }\n' +
     '    return this._iwEarlyFlushQuery;\n' +
     '  }\n',
