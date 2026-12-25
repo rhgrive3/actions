@@ -13,8 +13,8 @@
 // step of the ink shader costs time, and whether the next frame's CPU work can
 // overlap this frame's GPU work at all.
 //
-// A third set ('pace') compares, while the user keeps playing, the two frame
-// orders of PlatformFrameDriver: inside requestAnimationFrame and right after it.
+// A third set ('pace') compares, while the user keeps playing, the current frame
+// order of PlatformFrameDriver with one that does not wait for a late display callback.
 const round = x => Number.isFinite(x) ? Math.round(x * 100) / 100 : null;
 const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 const sorted = a => [...a].sort((x, y) => x - y);
@@ -25,7 +25,7 @@ const median = a => {
 };
 const p95 = a => a.length ? sorted(a)[Math.ceil(a.length * .95) - 1] : null;
 export const BREAKDOWN_LABELS = Object.freeze({
-  live: '通常のプレイ', liveAfter: '画面更新の直後に1コマを進める', liveNoHud: 'HUDなし', liveNoDraw: '3D描画なし',
+  live: '通常のプレイ', liveAhead: '画面の合図を待たずに次のコマを始める', liveNoHud: 'HUDなし', liveNoDraw: '3D描画なし',
   base: '基準(停止した場面)', noDraw: '何も描かない', sceneOff: '3Dの物を全部消す', flat: '陰影計算なし',
   ink: 'インク', inkCore: '「インク下の床の省略」を切る', chars: 'キャラとブキ', level: 'ステージ', bg: '空・海・遠景', fx: '弾・飛沫・エフェクト',
   inkPlain: 'インク: 単色で塗るだけ', inkColor: 'インク: 色の計算まで', inkRelief: 'インク: 凹凸の計算まで',
@@ -34,7 +34,7 @@ export const BREAKDOWN_LABELS = Object.freeze({
   fxaa: '輪郭のなめらか処理', hud: 'HUD・操作ボタン', res60: '解像度0.6倍', res125: '解像度1.25倍', twice: '2回描く',
 });
 export const LIVE_ARMS = Object.freeze(['live', 'liveNoHud', 'liveNoDraw']);
-const PACE_ARMS = Object.freeze(['live', 'liveAfter']);
+const PACE_ARMS = Object.freeze(['live', 'liveAhead']);
 export const FROZEN_ARMS = Object.freeze(['noDraw', 'sceneOff', 'flat', 'ink', 'inkCore', 'chars', 'level', 'bg', 'fx', 'fxaa', 'hud', 'res60', 'res125', 'twice']);
 
 export const DEEP_ARMS = Object.freeze(['ink', 'inkPlain', 'inkColor', 'inkRelief', 'inkNoReflect', 'inkNoShadow', 'shadowPass', 'beat', 'after', 'free']);
@@ -289,7 +289,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       if (sink && paceInvalid === null) { sink.cpu.push(elapsed); sink.calls = renderer.info.render.calls; sink.tris = renderer.info.render.triangles; }
       return undefined;
     });
-    if (paceSet) { const old = game.afterPaint; undo.push(() => { game.afterPaint = old; }); }
+    if (paceSet) { const old = game.frameAhead; undo.push(() => { game.frameAhead = old; }); }
     const total = liveRounds + frozenRounds;
     for (let r = 0; r < liveRounds; r++) {
       onProgress(r / total, 'プレイ中の測定');
@@ -298,13 +298,13 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         if (paceInvalid !== null) break;
         const restore = arm === 'liveNoHud' ? hideOverlays(env, canvas, keep) : null;
         drawNothing = arm === 'liveNoDraw';
-        if (paceSet) game.afterPaint = arm === 'liveAfter';
-        const posted = platform?.driver?.metrics?.posted || 0;
+        if (paceSet) game.frameAhead = arm === 'liveAhead';
+        const posted = platform?.driver?.metrics?.posted || 0, early = platform?.driver?.metrics?.ahead || 0;
         const ticks = game.s3Clock?.ticks, work = game._iwWorkAcc || 0, workN = game._iwWorkN || 0, t0 = now();
         block = { arm, gap: [], gpu: [], cpu: [], from: t0 + liveSkipMs }; last = null;
         const lag = [];
         try { while (now() - t0 < liveSkipMs + liveMs) {
-          await next(); check();
+          await next(); check(); checkPace();
           if (paceInvalid !== null) break;
           timer.poll();
           // Fixed ticks handed to the match Worker and not answered yet.
@@ -317,6 +317,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         block.jsMs = n > 0 ? round(((game._iwWorkAcc || 0) - work) * 1000 / n) : null;
         block.ticksPerSecond = Number.isFinite(ticks) ? round((game.s3Clock.ticks - ticks) * 1000 / (now() - t0)) : null;
         block.posted = (platform?.driver?.metrics?.posted || 0) - posted;
+        block.early = (platform?.driver?.metrics?.ahead || 0) - early;
         block.lag = lag; live.push(block); block = null;
       }
       if (paceInvalid !== null) break;
@@ -437,6 +438,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     for (const arm of liveArms) if (liveSummary[arm]) {
       const own = live.filter(b => b.arm === arm);
       liveSummary[arm].postedFrames = own.reduce((n, b) => n + b.posted, 0);
+      liveSummary[arm].earlyFrames = own.reduce((n, b) => n + b.early, 0);
       liveSummary[arm].jsMs = round(median(own.map(b => b.jsMs).filter(Number.isFinite)));
       const lag = own.flatMap(b => b.lag);
       liveSummary[arm].workerLagTicks = lag.length ? { mean: round(mean(lag)), p95: round(p95(lag)), n: lag.length } : null;
@@ -523,11 +525,11 @@ export async function openBreakdown({ set = 'parts', game, env = globalThis, wor
   bar.replaceChildren();
   if (report) {
     const rows = breakdownRows(report), n = (v, plus) => v == null ? '–' : (plus && v > 0 ? '+' : '') + v.toFixed(1), base = report.frozen.base, live = report.live.live;
-    const after = report.live.liveAfter;
+    const after = report.live.liveAhead;
     text.textContent = report.comparison?.status === 'conditions-differ'
       ? '比較できません: ' + report.comparison.reason + 'が途中で変わりました。\n途中までのログはコピーできます。'
       : '測定完了。「結果をコピー」を押して送ってください。\n\n' + (after ?
-      '今までの順番: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms\n画面更新の直後: 1コマ ' + (after.gap?.mean ?? '–') + 'ms' :
+      '今の動き: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms\n合図を待たない: 1コマ ' + (after.gap?.mean ?? '–') + 'ms' :
       (live ? '通常のプレイ: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms / GPU ' + (live?.gpu?.p50 ?? '–') + 'ms\n' : '') +
       '停止した場面: 1コマ ' + (base?.gap?.mean ?? '–') + 'ms / GPU ' + (base?.gpu?.p50 ?? '–') + 'ms\n\n' +
       '消すと減る時間(GPU / 1コマ、ms)\n' + rows.filter(r => !r.changed).map(r => r.label + ': ' + n(r.gpu) + ' / ' + n(r.gap)).join('\n') +

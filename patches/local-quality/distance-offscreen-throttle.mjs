@@ -70,6 +70,8 @@ function runDotUpdate(ch, dt, safeDt, s, nativeUpdate) {
 export function computeCharacterThrottleStride(ch, s, G, out) {
   if (out) out.hasDistSq = false;
   if (!ch || !s || ch.s3DistanceThrottle === false) return 1;
+  // Match worker: intermediate-tick-budget.mjs already chose this tick.
+  if (ch._itbUnseen) return 1;
   // Local player is always full 60 Hz.
   if (s.isLocal || ch.isLocal) return 1;
   if (G?.match?.local && s === G.match.local) return 1;
