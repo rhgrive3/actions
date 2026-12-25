@@ -405,13 +405,17 @@ export class NativeInkMesh extends THREE.Mesh {
     this.material.stencilFuncMask=1;this.material.stencilWriteMask=0;
     this.material.stencilFail=this.material.stencilZFail=this.material.stencilZPass=THREE.KeepStencilOp;
     this._stencilMask=mask;this.add(mask);
-    if(!isNativePerfDisabled('ink-core'))this._installOpaqueCore(renderer,material);
+    if(this.opaqueCore!==false?!isNativePerfDisabled('ink-core'):isNativePerfExperimentEnabled('ink-core'))this._installOpaqueCore(renderer,material);
   }
   // Blended ink cannot hide the floor from the GPU, so the floor below solid
   // ink was fully shaded and then covered. Write the depth of solid ink before
   // the opaque stage: the floor behind it fails the depth test, objects in front
   // still pass, and the ink itself (stronger offset) draws over this depth.
   // Shares the stencil mask's cheap paint lookup, geometry and uniforms.
+  // Apple's tile GPU already skips hidden opaque floor by itself, and there this
+  // discarding pass costs more than it saves (iPad, 2026-12-25: 1.7 ms of GPU
+  // time per frame): the owner sets opaqueCore=false on iPhone/iPad.
+  // ?nativePerfExperiment=ink-core puts it back for a comparison.
   _installOpaqueCore(renderer,mask){
     const owner=this,fragmentShader=mask.fragmentShader.replace('.a<0.015)discard','.a<'+INK_CORE_ALPHA+')discard');
     if(fragmentShader===mask.fragmentShader)return;

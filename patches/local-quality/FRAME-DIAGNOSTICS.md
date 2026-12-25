@@ -43,7 +43,7 @@ light モードは8 callbackごと／異常の直後を詳しく採る。最新2
 
 ## Automatic breakdown (`debug-breakdown.mjs`)
 
-The green toolbar button runs one unattended capture of about a minute on the
+The green toolbar buttons (③ `parts`, ④ `deep`) each run one unattended capture of about a minute on the
 offline battle that is on screen, and copies one JSON object
 (`inkwave-breakdown-v1`). The module is imported only when the button is pressed.
 
@@ -52,6 +52,16 @@ offline battle that is on screen, and copies one JSON object
 - `frozen`: the simulation stops and one picture is redrawn while one thing at a
   time is removed (ink, characters, stage, effects, FXAA, HUD, shading) or
   changed (0.6x and 1.25x resolution, drawing twice, no floor saving below ink).
+- `deep` (④, frozen scene only) asks two follow-up questions.
+  - The ink shader stopped after one step: `inkPlain` (paint lookup and one
+    colour), `inkColor` (+ colour and rims), `inkRelief` (+ gel, wakes, ripples).
+    The baseline minus `inkRelief` is the lighting; `inkNoReflect` and
+    `inkNoShadow` remove one part of it. `shadowPass` skips redrawing the shadow
+    map. Variants are compiled before anything is timed.
+  - Can CPU and GPU overlap? `beat.wait` tells whether the page thread is stuck
+    between frames (`stuck` ms) or idle. `after` draws in the task that follows a
+    frame. `free` draws whenever at most one earlier frame is unfinished on the
+    GPU; `framesPerDraw` is how many display frames passed per draw.
 - Arms are interleaved with baselines and run in reverse on odd rounds. Each
   delta uses only the neighbouring baselines; `each` keeps every block's delta.
 - The ordinary profiler is detached for the run and returned afterwards.

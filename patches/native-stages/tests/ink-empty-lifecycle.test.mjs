@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { nativeFixture } from './fixture.mjs';
 
 function make(f) {
@@ -125,4 +126,14 @@ test('solid ink writes its depth before the stage, only on stencil targets, and 
  assert.equal(m.visible,true);target={stencilBuffer:false};assert.equal(m.visible,false);target=null;assert.equal(m.visible,false);
  let disposed=0;m.addEventListener('dispose',()=>disposed++);mesh.dispose();assert.equal(disposed,1);assert.equal(core.parent,null);assert.equal(mesh._opaqueCore,null);
  mesh.material.dispose();
+});
+
+test('an owner can leave the solid ink depth out, and only that',async()=>{
+ const f=await nativeFixture({renderOnly:true}),{THREE}=f,{mesh,paint}=make(f);
+ mesh.material.dispose();mesh.material=f.nativeInkMaterial({texture:new THREE.Texture(),size:256},new THREE.Texture());
+ paint.renderer={getRenderTarget:()=>({stencilBuffer:true})};mesh.opaqueCore=false;mesh.bindPaint(paint);
+ assert.ok(!mesh._opaqueCore);assert.ok(mesh._stencilMask);assert.equal(mesh.children.length,1);
+ mesh.dispose();mesh.material.dispose();
+ const world=fs.readFileSync(new URL('../runtime/native-world.mjs',import.meta.url),'utf8');
+ assert.match(world,/inkMesh\.opaqueCore=!\(game\.mobile\?\.ios&&game\.mobile\.touch\);inkMesh\.bindPaint\(paint,\{knownEmpty:true\}\)/);
 });

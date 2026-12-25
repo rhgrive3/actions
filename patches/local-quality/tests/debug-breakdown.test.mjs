@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { planRound, summarizeBlocks, groupScene, breakdownBlockedReason, runBreakdown, breakdownRows, FROZEN_ARMS } from '../debug-breakdown.mjs';
+import { planRound, summarizeBlocks, groupScene, breakdownBlockedReason, runBreakdown, breakdownRows, inkVariant, FROZEN_ARMS, DEEP_ARMS } from '../debug-breakdown.mjs';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
@@ -58,7 +58,7 @@ function fixture({ timer = true } = {}) {
   const match = { state: 'playing', attract: false, paused: false, time: 90, actors: [{ character: { root } }], local: { weaponId: 'shooter' } };
   const world = { match, scene, env: { root: env }, fx: { root: fx }, level: { layout: { id: 'inkblot' } } };
   const game = { R, settings: { quality: 'high' }, s3Clock: { ticks: 0 }, matchWorkerStats: { state: 'running', sentTicks: 5, ticks: 2 }, _iwWorkAcc: 0, _iwWorkN: 0,
-    _dynRes() { throw new Error('dynamic resolution must be held'); },
+    _dynRes() { if (game._iwBreakdown) throw new Error('dynamic resolution must be held'); },
     debug: { freeze: () => { frozen = game.frozen = true; }, unfreeze: () => { frozen = game.frozen = false; } },
     platform: { syncProfiler() { synced++; if (this.profilerSuspended) disposed++; } } };
   const envObject = { document: { hidden: false, body, baseURI: 'https://x/_versions/' + 'a'.repeat(64) + '/' }, devicePixelRatio: 2, navigator: { hardwareConcurrency: 6 },
@@ -68,7 +68,7 @@ function fixture({ timer = true } = {}) {
       raf.splice(0).forEach(cb => cb(clock)); }); } };
   const state = () => ({ masks: [...cost.keys()].map(m => m.layers.mask), ratio, frozen, fxaa: R.fxaa.enabled, own: Object.hasOwn(R, 'render'), over: scene.overrideMaterial,
     hud: hud.style.values.display, suspended: game.platform.profilerSuspended, breakdown: game._iwBreakdown });
-  return { game, world, env: envObject, now: () => clock, state, match, counts: () => ({ disposed, synced }), scene, cost };
+  return { tick: ms => { clock += ms; }, game, world, env: envObject, now: () => clock, state, match, counts: () => ({ disposed, synced }), scene, cost };
 }
 const clean = { masks: [1, 1, 1, 1, 1, 1], ratio: 1, frozen: false, fxaa: true, own: false, over: null, hud: undefined, suspended: false, breakdown: undefined };
 const options = { liveRounds: 1, frozenRounds: 2, liveMs: 200, liveSkipMs: 40, frames: 6, skipFrames: 2 };
@@ -101,6 +101,52 @@ test('without a GPU timer the frame intervals still come back', async () => {
   assert.equal(report.frozen.base.gpu, null);
   assert.ok(report.frozen.base.gap.mean > 0);
   assert.ok(report.skipped.flat);
+});
+
+// The same display with tasks, fences and an ink material that three.js rebuilds.
+function deepFixture() {
+  const f = fixture(), ink = [...f.cost.keys()].find(m => m.name === 'native-game-ink'), gl = f.game.R.renderer.getContext();
+  const source = 'void main() {\n#include <envmap_physical_pars_fragment>\n  vec2 slope = gInkD;\nclearcoatNormal = normal;\n}', compiled = [];
+  ink.receiveShadow = true;
+  ink.material = { compiles: 0, onBeforeCompile(shader) { shader.fragmentShader += '//base'; }, customProgramCacheKey: () => 'ink', set needsUpdate(_) { this.compiles++; } };
+  const { onBeforeCompile, customProgramCacheKey } = ink.material, programs = new Map();
+  f.game.R.renderer.shadowMap = { enabled: true, render() {} };
+  const shadow = f.game.R.renderer.shadowMap.render, render = Object.getPrototypeOf(f.game.R).render;
+  Object.getPrototypeOf(f.game.R).render = function () {
+    const key = ink.material.customProgramCacheKey();
+    if (!programs.has(key)) { const shader = { fragmentShader: source }; ink.material.onBeforeCompile(shader); programs.set(key, shader.fragmentShader); compiled.push(key); }
+    render.call(this);
+  };
+  Object.assign(gl, { SYNC_GPU_COMMANDS_COMPLETE: 1, SYNC_STATUS: 2, SIGNALED: 3, open: 0, flush() {}, fenceSync() { this.open++; return { polls: 0 }; }, deleteSync() { this.open--; }, getSyncParameter: s => ++s.polls > 2 ? 3 : 0 });
+  f.env.MessageChannel = class { constructor() { this.port1 = { close() {} }; this.port2 = { postMessage: () => setImmediate(() => { f.tick(.25); this.port1.onmessage?.(); }), close() {} }; } };
+  f.restored = () => ink.material.onBeforeCompile === onBeforeCompile && ink.material.customProgramCacheKey === customProgramCacheKey && ink.receiveShadow && f.game.R.renderer.shadowMap.render === shadow && gl.open === 0;
+  return Object.assign(f, { ink, programs, compiled });
+}
+
+test('the second set measures shader steps and pacing, compiles each variant once and restores the ink', async () => {
+  const f = deepFixture(), report = await runBreakdown({ ...f, ...options, set: 'deep' }), d = report.frozen;
+  assert.equal(report.complete, true); assert.equal(report.set, 'deep'); assert.deepEqual(report.live, {});
+  assert.deepEqual(report.skipped, {}); assert.deepEqual(Object.keys(d).sort(), ['base', ...DEEP_ARMS].sort());
+  assert.deepEqual(f.compiled, ['ink', ...['inkPlain', 'inkColor', 'inkRelief', 'inkNoReflect'].map(n => 'ink-breakdown-' + n)]);
+  assert.ok(d.beat.wait.tasks > 0 && d.beat.wait.stuck >= 0 && d.beat.wait.ms > 0);
+  assert.ok(d.free.framesPerDraw >= 0 && d.free.gap.n > 0 && d.after.gap.n > 0);
+  assert.equal(breakdownRows(report).find(r => r.arm === 'after').changed, true);
+  assert.ok(f.restored()); assert.deepEqual(f.state(), clean);
+});
+
+test('cancelling the second set also restores the ink, the shadow map and the fences', async () => {
+  for (let stopAt = 12; stopAt < 34; stopAt++) {
+    const f = deepFixture(), controller = new AbortController(); let armed = 0;
+    await assert.rejects(runBreakdown({ ...f, ...options, set: 'deep', signal: controller.signal, onProgress: () => { if (++armed === stopAt - 11) controller.abort(); } }), /中止/);
+    assert.ok(f.restored(), 'stopped at arm ' + (stopAt - 11)); assert.deepEqual(f.state(), clean);
+  }
+});
+
+test('an ink shader without the expected text is reported, not measured', async () => {
+  const source = 'void main() {\n  vec2 slope = gInkD;\n}';
+  assert.match(inkVariant(source, 'inkColor'), /gl_FragColor = vec4\(gInkCol \* 0\.5, gInk\); return;\n  vec2 slope/);
+  assert.match(inkVariant('void iwPrepareNativePaint(){}\n' + source, 'inkPlain'), /iwPrepareNativePaint\(\); vec4 iwBd = iwPaintSample/);
+  assert.throws(() => inkVariant(source, 'inkRelief'), /not found/);
 });
 
 test('cancelling, hiding the page or leaving the match restores the game', async () => {

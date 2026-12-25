@@ -311,7 +311,7 @@ export function buildNativeWorld(game,map,current){
   const logicalPose=inkGeometry.userData?.nativeInkLogicalPose||null;
   inkMat=nativeInkMaterial(paint,null,game.texlib,{logicalLift,logicalPose});
   inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,16,{willBindPaint:true,shareCorners:true},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,16,{willBindPaint:true,shareCorners:true});
-  inkMesh.bindPaint(paint,{knownEmpty:true});
+  inkMesh.opaqueCore=!(game.mobile?.ios&&game.mobile.touch);inkMesh.bindPaint(paint,{knownEmpty:true});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   // Link the stage's display/ink programs now (parallel compile where
   // available) instead of synchronously on the first battle frames. Any

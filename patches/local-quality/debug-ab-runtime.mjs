@@ -522,19 +522,22 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
       btn.addEventListener('click',e=>{e.stopPropagation();start(kind);});
       bar.appendChild(btn);
     }
+    for (const [set,label] of [['parts',ja?'③ 自動で内訳（約1分）':'③ Auto breakdown (1 min)'],
+      ['deep',ja?'④ インクと待ち時間（約1分）':'④ Ink and waiting (1 min)']]) {
     const breakdown=doc.createElement('button');
-    breakdown.type='button';breakdown.dataset.debugBreakdown='1';
-    breakdown.textContent=ja?'③ 自動で内訳（約1分）':'③ Auto breakdown (1 min)';
+    breakdown.type='button';breakdown.dataset.debugBreakdown=set;
+    breakdown.textContent=label;
     breakdown.style.cssText='font:12px sans-serif;padding:7px 8px;background:#1f4d3a;border:1px solid #bbc1c8;border-radius:5px;color:#fff;touch-action:manipulation';
     breakdown.addEventListener('click',async e=>{
       e.stopPropagation();
       try {
         const {openBreakdown}=await import('./debug-breakdown.mjs');
-        const result=await openBreakdown({game,env,world:G()});
+        const result=await openBreakdown({set,game,env,world:G()});
         if (result.status==='blocked') { notice=result.reason;refresh(true); }
       } catch (error) { notice=String(error?.message||error).slice(0,120);refresh(true); }
     });
     bar.appendChild(breakdown);
+    }
     status=doc.createElement('div');
     status.style.cssText='width:100%;box-sizing:border-box;border-radius:4px;background:rgba(0,0,0,.78);color:#fff;font:11px/1.35 sans-serif;text-align:right;padding:4px';
     bar.appendChild(status);doc.body.appendChild(bar);refresh(true);
