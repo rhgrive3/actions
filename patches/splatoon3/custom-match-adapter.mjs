@@ -12,7 +12,7 @@ export function adaptCustomMatch(rel, code, replaceOnce) {
   if (rel !== 'src/main.js') return code;
   if (code.includes(IMPORT)) throw new Error('INKWAVE custom match: repeated main.js transform');
   code = replaceOnce(code, 'installPracticeRange(Game);\n',
-    'installPracticeRange(Game);\ninstallMatchInsights({ Projectiles, Match, on });\ninstallCustomMatch({ Match, Projectiles });\n',
+    'installPracticeRange(Game);\ninstallMatchInsights({ Projectiles, Match, G, on });\ninstallCustomMatch({ Match, Projectiles });\n',
     'custom match / insights installation');
   // Menus stay lazily loaded: decorate the class where main.js loads it.
   code = replaceOnce(code, "    this.menus = G.menus = menusMod.Menus ? new menusMod.Menus(this.uiRoot, this._menuApi()) : null;",

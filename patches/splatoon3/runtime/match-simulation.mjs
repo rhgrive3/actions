@@ -25,6 +25,7 @@ import {
   replay,
   wallDropView,
 } from './match-bridge.mjs';
+import { installMatchInsights, snapshotMatchInsights } from './match-insights.mjs';
 
 const events = [];
 const wakes = new Map();
@@ -179,6 +180,7 @@ async function init(d) {
   }
   if (d.turfPack) await NativeLevel.admitWorkerTurfPack(d.level, d.turfPack, nativeStageBuild, d.optimization);
   verify = d.verify;
+  if (!verify) installMatchInsights({ Projectiles, Match, on });
   const input = Object.create(Input.prototype);
   Object.assign(input, {
     keys: new Set(),
@@ -340,7 +342,7 @@ async function init(d) {
     if (!verify) events.push(['state', state, drops]);
     if (state === 'playing') rig.follow(m.local, true);
   });
-  self.postMessage({ type: 'ready', turfPack: NativeLevel.usedTurfPack(level) });
+  self.postMessage({ type: 'ready', turfPack: NativeLevel.usedTurfPack(level), resultInsights: !verify });
 }
 
 function step(d, hidden = false) {
@@ -433,6 +435,7 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
       stateT: m.stateT,
       remaining: m.time,
       result: m.result,
+      ...(m.state === 'judge' || m.state === 'results' ? { resultInsights: snapshotMatchInsights(m.actors) } : {}),
       yaw: G.rig.yaw,
       pitch: G.rig.pitch,
       enabled: m.controller?.enabled,
