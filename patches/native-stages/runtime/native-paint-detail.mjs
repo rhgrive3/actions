@@ -272,14 +272,78 @@ function clipDetailTriangle(points,base,u0,u1,v0,v1,out){
   return n;
 }
 
+
+// The visual IDs never enter turf classification or packed scoring planes.
+const visualDetailCache = new WeakMap();
+export const isHorizontalDetailPlane = plane => plane?.u === HORIZ_U && plane?.v === HORIZ_V;
+function nativeVisualDetailPlanes(level){
+  const base=nativeDetailPlanes(level), m=level?.data?.sourceMetrics, p=m?.visualDetailIslands;
+  if(!base||!m?.prebuilt||p?.schema!==1||!(/^[a-f0-9]{64}$/).test(p.sourceStageSha256)||p.sourceStageSha256!==m.sourceStageSha256||
+     !Array.isArray(p.overrides)||p.overrides.length>8192)return base;
+  const found=visualDetailCache.get(level);
+  if(found?.base===base&&found.plan===p)return found.result;
+  let max=0;for(const v of base.values())max=Math.max(max,v.id);
+  if(max!==p.baseMax)return base;
+  const replace=[],aliases=new Map();
+  let previous=-1;
+  for(const row of p.overrides){
+    if(!Array.isArray(row)||row.length!==4)return base;
+    const [fid,owner,id,d]=row;
+    if(!Number.isSafeInteger(fid)||fid<=previous||!Number.isSafeInteger(id)||id<=max||id>65535||!Number.isFinite(d))return base;
+    const f=level.faces[fid],plane=base.get(f);
+    if(plane?.id!==owner||!isHorizontalDetailPlane(plane))return base;
+    let alias=aliases.get(id);
+    if(alias){if(alias.owner!==owner||alias.d!==d)return base;}
+    else {alias={...plane,owner,id,key:'p'+id,d,basePlane:plane};aliases.set(id,alias);}
+    replace.push([f,alias]);previous=fid;
+  }
+  if(!replace.length)return base;
+  const result=new Map(base);
+  for(const [f,p] of replace)result.set(f,p);
+  visualDetailCache.set(level,{base,plan:p,result});
+  return result;
+}
+
 export function enableNativePaintDetail(paint) {
   if (paint.nativeDetail) return paint.nativeDetail;
   if (!paint.level?.native || !paint.mat || !paint.renderer?.getContext || !paint._emitGrowth) return null;
   return paint.nativeDetail = new NativePaintDetail(paint);
 }
 // The overlay geometry builder reaches the same static groups through its existing import.
-enableNativePaintDetail.planes = nativeDetailPlanes;
+enableNativePaintDetail.planes = nativeVisualDetailPlanes;
 
+
+export function selectNativeLayeredDetailPages(pages,point,limit=SLOTS,existingScores=null){
+  // Reserve one fine page per old address before aliases may use spare
+  // slots. Splitting a height must not evict unrelated fine tiles.
+  const rowByKey=new Map();
+  for(const page of pages){
+    const base=page.plane.basePlane||page.plane;
+    const key=base.key+','+page.x+','+page.z;
+    const dx=page.center.x-point.x,dz=page.center.z-point.z;
+    const dy=(page.plane.basePlane?base.d:page.center.y)-point.y;
+    const live=page.slot>=0;
+    const actual=existingScores?.get(page)??Math.sqrt(page.center.distanceToSquared(point))-(live?RESIDENT_HOLD:0);
+    let group=rowByKey.get(key);
+    if(!group){
+      group={ordinary:page.plane.basePlane?Math.sqrt(dx*dx+dy*dy+dz*dz):actual+(live?RESIDENT_HOLD:0),resident:false,best:page,bestScore:actual,others:[]};
+      rowByKey.set(key,group);
+    }else if(actual<group.bestScore){
+      group.others.push({page:group.best,score:group.bestScore});group.best=page;group.bestScore=actual;
+    }else group.others.push({page,score:actual});
+    group.resident ||= live;
+  }
+  const groups=[...rowByKey.values()];
+  groups.sort((a,b)=>(a.ordinary-(a.resident?RESIDENT_HOLD:0))-(b.ordinary-(b.resident?RESIDENT_HOLD:0)));
+  const primary=new Set();
+  for(let k=0;k<groups.length&&k<limit;k++)primary.add(groups[k].best);
+  if(primary.size<limit){
+    const rest=groups.flatMap(r=>r.others);
+    rest.sort((a,b)=>a.score-b.score);
+    for(const {page} of rest){if(primary.size>=limit)break;primary.add(page);}
+  }
+  return primary;
+}
 export class NativePaintDetail {
   constructor(paint) {
     this.paint = paint;
@@ -464,10 +528,11 @@ export class NativePaintDetail {
     let plane=this.planeByFace.get(f);
     if(!plane){
       // A face outside the static groups has no overlay id; it keeps the coarse atlas.
-      plane=nativeDetailPlanes(this.paint.level)?.get(f);
+      plane=nativeVisualDetailPlanes(this.paint.level)?.get(f);
       if(!plane)return;
       this.planeByFace.set(f,plane);
     }
+    if(plane.basePlane)this.hasVisualAliasPage=true;
     let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
     for(const u of [u0,u1])for(const v of [v0,v1]){
       const x=f.origin.x+f.u.x*u+f.v.x*v,y=f.origin.y+f.u.y*u+f.v.y*v,z=f.origin.z+f.u.z*u+f.v.z*v;
@@ -524,8 +589,12 @@ export class NativePaintDetail {
       const d=Math.sqrt(page.center.distanceToSquared(p));
       pages.push(page);score.set(page,page.slot>=0?d-RESIDENT_HOLD:d);
     }
-    pages.sort((a,b)=>score.get(a)-score.get(b));
-    const selected=new Set(pages.slice(0,SLOTS));
+    let selected;
+    if(this.hasVisualAliasPage)selected=selectNativeLayeredDetailPages(pages,p,SLOTS,score);
+    else {
+      pages.sort((a,b)=>score.get(a)-score.get(b));
+      selected=new Set(pages.slice(0,SLOTS));
+    }
     for(let i=0;i<SLOTS;i++)if(this.slots[i]&&!selected.has(this.slots[i])){
       const old=this.slots[i];old.slot=-1;old.ready=false;old.replaying=false;old.pending.clear();this.slots[i]=null;
       if(old.hasDroppedRecords && !old.incomplete)this._invalidatePage(old);
@@ -819,7 +888,7 @@ export class NativePaintDetail {
 
   clear() {
     this.pages.clear();this.records=new WeakMap();this.slots.fill(null);this.dirtySelection=true;this.serial=0;
-    this.planes.clear();this.planeByFace=new WeakMap();
+    this.planes.clear();this.planeByFace=new WeakMap();this.hasVisualAliasPage=false;
     this._projectionCache.clear();this._projectionBytes=0;
     this._dryAcc=0;this._lastClock=this.paint.clock||0;
     this.uniforms.uNativeDetailCount.value=0;

@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fixture } from '../../splatoon3/tests/source-fixture.mjs';
+import { readVisualDetailIslands, validVisualDetailIslands, visualDetailIslandRulesSha } from '../../../scripts/lib/inkwave-visual-detail-islands.mjs';
+import { studyDetailLayerIslands } from '../tools/visual-detail-island-analysis.mjs';
+
+test('native visual island data is stage and rules bound, independent of served packaging',()=>{
+ const stage='a'.repeat(64), rules='b'.repeat(64), dir=mkdtempSync(path.join(tmpdir(),'inkwave-visual-islands-'));
+ try{
+  const snapshot={schema:1,id:'crableg',sourceStageSha256:stage,rulesSha256:rules,baseMax:20,overrides:[[2,3,21,4],[4,3,21,4]]};
+  const file=path.join(dir,'crableg.json');
+  assert.ok(validVisualDetailIslands(snapshot));
+  writeFileSync(file,JSON.stringify(snapshot));
+  assert.deepEqual(readVisualDetailIslands('crableg',stage,rules,dir),
+    {schema:1,sourceStageSha256:stage,baseMax:20,overrides:snapshot.overrides});
+  assert.equal(readVisualDetailIslands('crableg','c'.repeat(64),rules,dir),null);
+  assert.equal(readVisualDetailIslands('crableg',stage,'c'.repeat(64),dir),null);
+  assert.equal(readVisualDetailIslands('inkblot',stage,rules,dir),null);
+  for(const overrides of [[[2,3,21,4],[2,3,21,4]],[[2,3,21,4],[4,9,21,4]],[[2,3,20,4]],[[2,3,65536,4]]]){
+    writeFileSync(file,JSON.stringify({...snapshot,overrides}));
+    assert.equal(readVisualDetailIslands('crableg',stage,rules,dir),null);
+  }
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('only the visually verified stage opts into layer islands',()=>{
+ const rules=visualDetailIslandRulesSha();
+ const published=[
+  ['crableg','5aaeddb66da91fbec83ae438012b07447122dfa888c53f89191d94d8bab1d8f1',755],
+ ];
+ for(const [id,sha,count] of published){
+  const pack=readVisualDetailIslands(id,sha,rules);
+  assert.equal(pack?.overrides.length,count,id);
+ }
+ assert.equal(readVisualDetailIslands('inkblot','a4b40c2af3f6cf60beaa3f415b4c2dabd58151cd76d4d6597c8201c612dd40d8',rules),null);
+});
+
+test('old native reserve addresses win under pressure; a parallel layer consumes only a spare slot',async()=>{
+ const {selectNativeLayeredDetailPages, THREE}=await fixture({
+   productionComposition:true,fullRuntime:true,
+   extraExports:"export {selectNativeLayeredDetailPages} from './patches/native-stages/runtime/native-paint-detail.mjs';",
+ });
+ const center=new THREE.Vector3(0,8,0);
+ const old=Array.from({length:18},(_,id)=>({x:id*8,z:0,center:new THREE.Vector3(id*8,0,0),slot:id<16?id:-1,plane:{id:id+1,key:'p'+(id+1),d:0}}));
+ const upper={...old[0],center:new THREE.Vector3(0,8,0),slot:-1,plane:{id:19,key:'p19',d:8,basePlane:old[0].plane}};
+ const packed=[...selectNativeLayeredDetailPages([...old,upper],center)];
+ assert.equal(packed.length,16);
+ assert.ok(packed.includes(upper));
+ assert.ok(old.slice(1,16).every(p=>packed.includes(p)));
+ assert.ok(!packed.includes(old[0]));
+ const spare=[...selectNativeLayeredDetailPages([...old.slice(0,15),upper],center)];
+ assert.equal(spare.length,16);
+ assert.ok(spare.includes(upper)&&spare.includes(old[0]));
+});
+
+test('offline projection separates independent overlapping sloped sheets, not a matched welded join or coplanar duplicate',()=>{
+ const tri=(x,y,z,dx,dz)=>[x,y,z,x+dx,y+dx*.5,z,x,y,z+dz];
+ const probe=(facesAt,dual=true)=>{
+  const positions=facesAt.flatMap(a=>tri(...a));
+  const faces=facesAt.map(([x,y,z,dx,dz],id)=>({id,atlas:{},triangles:[id],origin:{y},bounds:[[x,y,z],[x+dx,y+dx*.5,z+dz]]}));
+  const plane={id:1},planes=new Map(faces.map(f=>[f,plane]));
+  return studyDetailLayerIslands({data:{triangles:Float32Array.from(positions)}},planes,()=>true,dual?()=>({positive:true}):()=>null);
+ };
+ const stack=probe([[0,0,0,8,8],[0,2.1,0,8,8]]);
+ assert.equal(stack.overrides.length,1);
+ assert.equal(stack.conflicts,1);
+ assert.deepEqual(probe([[0,0,0,8,8],[0,0,0,8,8]]).overrides,[]);
+ assert.deepEqual(probe([[0,0,0,8,8],[0,.0026,0,8,8]]).overrides,[]);
+ assert.deepEqual(probe([[0,0,0,8,8],[0,2.1,0,8,8]],false).overrides,[]);
+});
