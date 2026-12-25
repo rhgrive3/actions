@@ -26,6 +26,8 @@ export function installTurfCombatGate({G, Actor, Projectiles, NetMatch}) {
   guard(Projectiles?.prototype,'applyHit');
   guard(NetMatch?.prototype,'_hit'); guard(NetMatch?.prototype,'_remoteSplat');
   guard(NetMatch?.prototype,'_remoteRespawn');
+  // Existing Special paint can finish visually after the score is sealed.
+  guard(A,'addTurfNoSpecial');
   const applyRemote = NetMatch?.prototype?.applyRemote;
   if (applyRemote) NetMatch.prototype.applyRemote = function (a,...args) {
     if (turfCombatAllowed(G)) return applyRemote.call(this,a,...args);
