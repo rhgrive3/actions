@@ -523,8 +523,8 @@ function createObject(api, projectiles, owner, id, record = {}) {
     expireAt: Infinity, activeAt: Infinity,
   };
   if(id==='splashWall')object.wallHpInitial=object.hp;
-  if(['inkMine','beakon'].includes(id))object.s3SurfaceAttachment=object.ghost?replayTowerAttachment(api.G,object,record):
-    captureSubAttachment(api.G,object,owner.ground?.block,{towerOnly:true});
+  if(['inkMine','beakon'].includes(id))object.s3SurfaceAttachment=object.ghost?replayTowerAttachment(api.G,object,record,api.PLAYER.footRadius):
+    captureSubAttachment(api.G,object,owner.ground?.block,{towerOnly:true,beakonFootRadius:api.PLAYER.footRadius});
   if(id==='inkMine'&&!object.ghost&&object.s3SurfaceAttachment)
     object.s3TowerPaintBirthRef=mineTowerPaintReference(api.G.netm,object.pos);
   if(id==='angleShooter')object.lineSegments=[];
@@ -699,7 +699,7 @@ function deploy(api, projectiles, object, pos, normal = null, blockId = null, vi
   if(['sprinkler','inkMine'].includes(object.subId)&&!object.ghost)surfacePaint(api,object.owner,object.team,object.pos,spec.placePaintRadius,object.seed^0x27d4eb2d);
   if(!['splashWall','inkMine','beakon'].includes(object.subId))object.pos.y+=.02;
   if(!object.ghost&&['splashWall','inkMine','beakon'].includes(object.subId))
-    object.s3SurfaceAttachment=captureSubAttachment(api.G,object,blockId??object.owner?.ground?.block,{towerOnly:true,normal});
+    object.s3SurfaceAttachment=captureSubAttachment(api.G,object,blockId??object.owner?.ground?.block,{towerOnly:true,normal,beakonFootRadius:api.PLAYER.footRadius});
   if (object.subId === 'beakon') {
     object.grounded = true; object.alive = true; object.superJumpState = null;
     api.G.s3Beakons ||= [];
@@ -2011,7 +2011,7 @@ function replayDeploy(api,event,owner){
   acceptedSubDeploys.add(object);
   deploy(api,api.G.projectiles,object,new api.THREE.Vector3(event.x,event.y,event.z),null,null,'defer');
   if(Number.isFinite(event.yaw))object.yaw=event.yaw;
-  if(['splashWall','inkMine','beakon'].includes(object.subId))object.s3SurfaceAttachment=replayTowerAttachment(api.G,object,event);
+  if(['splashWall','inkMine','beakon'].includes(object.subId))object.s3SurfaceAttachment=replayTowerAttachment(api.G,object,event,api.PLAYER.footRadius);
   syncObjectAttachment(api,object);
   if(Number.isFinite(event.activeIn)){
     const delay=clamp(event.activeIn,0,5);object.activeAt=(api.G.time||0)+delay;

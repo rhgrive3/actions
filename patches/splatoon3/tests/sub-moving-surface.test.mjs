@@ -119,3 +119,54 @@ test('placing a third Mine synchronously bursts the oldest at its moved Tower po
   const core=w.stamps.slice(before).find(s=>s.r===5);assert.ok(core);near(core.pos,expected);
   w.cleanup();
 });
+
+test('legally planted Beakons follow each outer Tower grate, not the underlying stage', async () => {
+  const w = await world(), { G } = w.f;
+  try {
+    const wHalf = w.tower._towerHalfWidth, lHalf = w.tower._towerHalfLength;
+    for (const [team, x, z] of [[0, wHalf - .04, 0], [1, -wHalf + .04, 0],
+      [0, 0, lHalf - .04], [1, 0, -lHalf + .04]]) {
+      w.tower._syncTower({ rule: { state: { progress: .5 } } }, false);
+      const block = w.tower.towerBlock, local = [x, block.half.y, z];
+      w.a.team = team;
+      w.a.pos.copy(w.fromLocal(local));
+      w.a._probeGround();
+      assert.equal(w.a.grounded, true);
+      assert.equal(w.a.ground.grate, true);
+      assert.ok(w.tower.towerGrateBlockIds.includes(w.a.ground.block));
+      const beacon = w.fire('beakon');
+      assert.ok(beacon?.phase === 'deployed');
+      assert.equal(w.a.ink, 25, 'normal paid feet placement');
+      assert.equal(beacon.usesLeft, 2);
+      const start = beacon.pos.clone();
+      const offset = beacon.pos.clone().sub(block.center);
+      const fromCore = block.axes.map(axis => axis.dot(offset));
+      const packets = w.events.filter(e => e.actor === w.a && e.subId === 'beakon' && e.seq === beacon.seq
+        && ['spawn', 'deploy'].includes(e.phase));
+      assert.equal(packets.length, 2);
+      const remote = w.f.make();
+      Object.assign(remote, { nid: 10 + team, netLife: 0, remote: true, team });
+      remote.weapon = { ...remote.weapon, sub: 'beakon' };
+      for (const { actor, paintSource, ...packet } of packets)
+        assert.equal(w.f.installedRuntime.replaySub({ ...JSON.parse(JSON.stringify(packet)), actor: remote }), true);
+      const ghost = G.projectiles._s3SubObjects.find(o => o.owner === remote && o.seq === beacon.seq);
+      w.move(); w.step();
+      const expected = w.fromLocal(fromCore);
+      assert.ok(expected.distanceTo(start) > 1, 'platform really moved');
+      near(beacon.pos, expected);
+      near(ghost.pos, expected);
+      assert.equal(beacon.usesLeft, 2);
+      assert.equal(ghost.usesLeft, 2);
+      near(G.bigBubblerJumpTargets(team).find(target => target.pos === beacon.pos).pos, expected);
+    }
+
+    w.a.pos.copy(w.fromLocal([.5, w.tower.towerBlock.half.y, 0])).setY(0);
+    w.a._probeGround();
+    assert.equal(w.a.grounded, true);
+    assert.equal(w.tower.isTowerSurfaceBlock(w.a.ground.block), false);
+    const regular = w.fire('beakon'), fixed = regular.pos.clone();
+    w.tower._syncTower({ rule: { state: { progress: .62 } } }, false);
+    w.step();
+    near(regular.pos, fixed);
+  } finally { w.cleanup(); }
+});
