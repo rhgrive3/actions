@@ -89,4 +89,107 @@ async function run(source,resize,failResize=false){
 for(const resize of [false,true])test('browser-direct pixel metadata and ownership, resize='+resize,async()=>{const r=await run(baseline,resize);assert.equal(r.decoded,resize?10:5);assert.equal(r.disposed.length,5);});
 test('resize rejection preserves sibling cleanup and original error',async()=>{const r=await run(baseline,true,true);assert.equal(r.decode,1);assert.equal(r.textures,0);});
 
+async function textureRetirementFixture() {
+ const live=new Set(), state=new WeakMap(), uploads=[], rows=[], decoded=[], waiters=new Map(), images=new Map(), bitmaps=[];
+ let peak=0, uploadHook=null;
+ const known=['committed','finished','slow','next','reentrant'];
+ const integrity={};
+ for(const [i,name] of known.entries()){
+  const bytes=Uint8Array.from([137,80,78,71,1,2,3,i+1]);images.set(name+'.png',bytes);
+  integrity[name+'.png']={bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')};
+ }
+ const store={async match(url){return new Response(images.get(url.split('/').at(-1)));},async put(){}};
+ class Texture extends EventTarget {
+  constructor(image){super();this.image=image;this.version=0;this.disposals=0;rows.push(this);}
+  set needsUpdate(on){if(on)this.version++;}
+  dispose(){this.disposals++;live.delete(this);state.delete(this);this.dispatchEvent(new Event('dispose'));}
+ }
+ const renderer={
+  capabilities:{getMaxAnisotropy:()=>4},
+  properties:{get:texture=>state.get(texture)},
+  initTexture(texture){
+   live.add(texture);peak=Math.max(peak,live.size);uploads.push(texture.image.name);
+   state.set(texture,{__webglTexture:{},__version:texture.version});
+   texture.onUpdate?.(texture);
+   uploadHook?.(texture);
+  },
+ };
+ const context=vm.createContext({console,performance,crypto:crypto.webcrypto,TextEncoder,TextDecoder,DOMException,AbortController,Uint8Array,Blob,Response,
+  caches:{async keys(){return[];},async open(){return store;}},
+  fetch(){throw Error('unexpected network');},
+  async createImageBitmap(blob){
+   const name=known[new Uint8Array(await blob.arrayBuffer())[7]-1];decoded.push(name);
+   const bmp={name,width:8,height:8,closes:0,close(){this.closes++;this.width=this.height=0;}};
+   bitmaps.push(bmp);
+   if(name==='slow')await new Promise(resolve=>waiters.set(name,resolve));
+   return bmp;
+  },
+ });
+ const vmModule=values=>new vm.SyntheticModule(Object.keys(values),function(){for(const [k,v]of Object.entries(values))this.setExport(k,v);},{context});
+ const cacheModule=new vm.SourceTextModule(cacheSource.toString(),{context});await cacheModule.link(()=>{throw Error('unexpected cache import');});
+ const modules={'three':vmModule({Texture,SRGBColorSpace:'srgb',NoColorSpace:'none',RepeatWrapping:1000}),
+  './registry.mjs':vmModule({nativeStageURL:(_id,file)=>'https://example.invalid/'+file}),
+  './build-config.mjs':vmModule({nativeStageBuild:{mode:'browser-direct'}}),
+  './source-data.mjs':vmModule({loadBrowserSource(){throw Error('not used');}}),'./source-cache.mjs':cacheModule};
+ const vmLoader=new vm.SourceTextModule(source,{context});await vmLoader.link(spec=>{assert.ok(modules[spec],spec);return modules[spec];});await vmLoader.evaluate();
+ const createData=(names,active=names)=>({integrity,manifest:{materials:Object.fromEntries(names.map(name=>[name,{albedo:name+'.png'}])),
+  objects:names.map(material=>({material,active:active.includes(material)}))}});
+ return {live,uploads,rows,decoded,bitmaps,waiters,createData,peak:()=>peak,hook:fn=>{uploadHook=fn;},
+  load:(data,control,previous)=>vmLoader.namespace.loadNativeTextures('synthetic',data,renderer,'balanced',control?.signal,1024,previous),
+  tick:()=>new Promise(resolve=>setImmediate(resolve))};
+}
+test('unpublished native uploads release synchronously on abort, leaving committed or borrowed GPU handles intact',async()=>{
+ const f=await textureRetirementFixture();
+ const data=f.createData(['committed','finished','slow'],['committed']), liveOwner=new AbortController();
+ const previous=await f.load(data,liveOwner);
+ const committed=previous.get('committed.png');
+ assert.equal(f.live.size,1);
+ // Completion transferred ownership; a subsequent abort is not allowed to
+ // dispose or clear this Map. The next candidate must borrow the same handle.
+ liveOwner.abort();
+ assert.equal(previous.get('committed.png'),committed);assert.equal(committed.disposals,0);
+ for(const item of data.manifest.objects)item.active=true;
+ const receipts=[];
+ for(let attempt=0;attempt<5;attempt++){
+  const c=new AbortController();
+  let cancelledSettled=false;
+  const outcome=f.load(data,c,previous).then(v=>{cancelledSettled=true;return {value:v};},e=>{cancelledSettled=true;return {error:e};});
+  for(let i=0;i<1000&&(!f.waiters.has('slow')||f.uploads.filter(x=>x==='finished').length<=attempt);i++)await f.tick();
+  assert(f.waiters.has('slow'));assert.equal(f.live.size,2);
+  assert.equal(f.decoded.filter(x=>x==='committed').length,1,'committed map was actually borrowed');
+  const finished=f.rows.at(-1);
+  assert.equal(finished.image.name,'finished');
+  c.abort();
+  const afterAbort=[...f.live].map(t=>t.image.name).sort();
+  assert.equal(cancelledSettled,false,'old decoder has not completed');
+  const next=await f.load(f.createData(['next']));
+  const whileNew=[...f.live].map(t=>t.image.name).sort();
+  assert.equal(cancelledSettled,false,'new upload was not forced to wait for old decoder');
+  assert.equal(committed.disposals,0);
+  next.get('next.png').dispose();
+  f.waiters.get('slow')();f.waiters.delete('slow');
+  const rejected=await outcome;
+  assert.equal(rejected.error?.name,'AbortError');
+  assert.equal(f.live.size,1);
+  assert.equal(finished.disposals,1);
+  receipts.push({afterAbort,whileNew});
+ }
+ assert.deepEqual({
+  receipts,peak:f.peak(),lateUploads:f.uploads.filter(x=>x==='slow').length,
+  retiredCloses:f.bitmaps.filter(b=>b.name==='finished').map(b=>b.closes)
+ },{
+  receipts:Array.from({length:5},()=>({afterAbort:['committed'],whileNew:['committed','next']})),
+  peak:2,lateUploads:0,retiredCloses:[1,1,1,1,1]
+ });
+ assert(f.bitmaps.every(b=>b.closes===1),'late decoded input and closed-on-upload inputs each release once');
+ committed.dispose();assert.equal(f.live.size,0);
+ assert(f.rows.every(t=>t.disposals===1));
+});
+test('abort during GPU upload cleans a locally owned texture once without handing it to another owner',async()=>{
+ const f=await textureRetirementFixture(),c=new AbortController();
+ f.hook(()=>c.abort());
+ await assert.rejects(f.load(f.createData(['reentrant']),c),{name:'AbortError'});
+ assert.deepEqual(f.uploads,['reentrant']);assert.equal(f.rows.length,1);
+ assert.equal(f.rows[0].disposals,1);assert.equal(f.bitmaps[0].closes,1);assert.equal(f.live.size,0);
+});
 }
