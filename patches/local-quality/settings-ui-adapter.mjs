@@ -113,7 +113,14 @@ export function adaptSettingsUi(rel, code, once) {
       try { track.setPointerCapture(id); } catch (err) { /* synthetic events */ }
       el.classList.add('is-drag'); set(min + clamp((e.clientX - r.left) / r.width) * (max - min), 'mouse');
     });`, 'single pointer owner and complete drag cleanup');
-  patch(`      refresh: (nv) => { v = +nv; render(); },`, `      refresh: (nv) => { clearCommitTimer(); pendingVal = null; if (v !== +nv) { v = +nv; render(); } committedVal = v; },
+  patch(`      refresh: (nv) => { v = +nv; render(); },`, `      refresh: (nv) => {
+        // Authoritative settings (e.g. a new aim profile) supersede this
+        // gesture. Drop its pending value before releasing its capture.
+        pendingVal = null;
+        endDrag();
+        if (v !== +nv) { v = +nv; render(); }
+        committedVal = v;
+      },
       destroy: endDrag,`, 'release active slider on row retirement');
 
   // Scope all screen-only replacements so similarly named locker/lobby helpers stay intact.
