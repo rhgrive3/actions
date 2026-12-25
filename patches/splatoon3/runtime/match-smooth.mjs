@@ -15,12 +15,15 @@ const WINDOW = 300;
 const CUT = 1.6;
 
 const lerp = (a, b, k) => a + (b - a) * k;
-const sameLifetime = (a, b) => !!a && a.actor === b.actor && a.life === b.life && a.teleport === b.teleport;
+const sameLifetime = (a, b) => !!a && a.actorId === b.actorId && a.life === b.life && a.teleport === b.teleport;
 
 export function createSmoother(m, projectiles) {
   const frames = [],
-    saved = [];
-  let delay = 1,
+    saved = [],
+    actorIds = new WeakMap(),
+    launchTmp = { x: 0, y: 0, z: 0, age: 0 };
+  let actorSequence = 0,
+    delay = 1,
     shown = -Infinity,
     last = 0,
     peak = 1,
@@ -33,41 +36,74 @@ export function createSmoother(m, projectiles) {
   // that answer completes.
   function record(tick) {
     // A sample answer has no step: it only refreshes the state of that tick.
-    const f = frames.length && frames.at(-1).tick === tick ? frames.pop() : frames.length >= HISTORY ? frames.shift() : { actors: [] };
+    const f = frames.length && frames.at(-1).tick === tick
+      ? frames.pop()
+      : frames.length >= HISTORY
+        ? frames.shift()
+        : { actors: [], bombs: new Map(), bombPool: [], shots: new Map(), shotPool: [] };
     f.tick = tick;
-    m.actors.forEach((a, i) => {
+    for (let i = 0; i < m.actors.length; i++) {
+      const a = m.actors[i];
       const s = (f.actors[i] ??= { root: a.character.root.position.clone(), q: a.character.root.quaternion.clone(), pos: a.pos.clone() });
       s.root.copy(a.character.root.position);
       s.q.copy(a.character.root.quaternion);
       s.pos.copy(a.pos);
       s.smoothY = a.smoothY;
       s.shown = !!(a.alive && a.character.visible);
-      s.actor = a;
+      // Keep pooled snapshots free of retired Actor/Character references.
+      let actorId = actorIds.get(a);
+      if (actorId === undefined) actorIds.set(a, actorId = ++actorSequence);
+      s.actorId = actorId;
       s.life = a.netLife;
       s.teleport = a.netTp;
-    });
-    f.bombs = new Map(projectiles.bombs.map((b) => [b, b.mesh.position.clone()]));
-    f.shots = new Map((projectiles.list || []).map((p) => [p, {
-      x: p.pos.x, y: p.pos.y, z: p.pos.z, age: p.age, seed: p.seed, wallDrop: p._workerWallDrop,
-    }]));
+    }
+    f.bombs.clear();
+    const bList = projectiles.bombs;
+    for (let i = 0; i < bList.length; i++) {
+      const b = bList[i];
+      let v = f.bombPool[i];
+      if (!v) v = f.bombPool[i] = b.mesh.position.clone();
+      else v.copy(b.mesh.position);
+      f.bombs.set(b, v);
+    }
+    f.shots.clear();
+    const sList = projectiles.list;
+    if (sList) {
+      for (let i = 0; i < sList.length; i++) {
+        const p = sList[i];
+        let rec = f.shotPool[i];
+        if (!rec) rec = f.shotPool[i] = { x: 0, y: 0, z: 0, age: 0, seed: 0, wallDrop: null };
+        rec.x = p.pos.x;
+        rec.y = p.pos.y;
+        rec.z = p.pos.z;
+        rec.age = p.age;
+        rec.seed = p.seed;
+        rec.wallDrop = p._workerWallDrop;
+        f.shots.set(p, rec);
+      }
+    }
     frames.push(f);
   }
 
   function write(from, to, k) {
     const steps = Math.max(1, to.tick - from.tick);
     const newest = frames.at(-1).actors;
-    m.actors.forEach((a, i) => {
+    for (let i = 0; i < m.actors.length; i++) {
+      const a = m.actors[i], current = newest[i];
+      if (!current || current.actorId !== actorIds.get(a)) continue; // not yet in the latest reply
       let p = from.actors[i], n = to.actors[i];
-      const current = newest[i];
-      if (current?.actor !== a) return; // no packet for a just-replaced roster slot
       const root = a.character.root;
       if (!sameLifetime(p, current)) {
-        // Visibility and the camera already switched on the latest reply.
-        // Never put the new life on an earlier body's pose. Hold its first
-        // received pose until the shared clock catches up, not the moving
-        // latest pose (which could jump ahead and then rubber-band back).
-        p = n = sameLifetime(n, current) ? n
-          : frames.find(f => sameLifetime(f.actors[i], current)).actors[i];
+        // A new body is already visible. Hold its first received pose rather
+        // than use an old body's pose or jump ahead and then interpolate back.
+        if (sameLifetime(n, current)) p = n;
+        else {
+          // current is always in the last frame; no temporary record/closure.
+          for (let j = 0; j < frames.length; j++) {
+            const first = frames[j].actors[i];
+            if (sameLifetime(first, current)) { p = n = first; break; }
+          }
+        }
       }
       const cut = !p.shown || !n.shown || p.root.distanceTo(n.root) > CUT * steps;
       const t = cut ? 1 : k;
@@ -75,7 +111,7 @@ export function createSmoother(m, projectiles) {
       root.quaternion.slerpQuaternions(p.q, n.q, t);
       a.pos.lerpVectors(p.pos, n.pos, t);
       if (Number.isFinite(p.smoothY) && Number.isFinite(n.smoothY)) a.smoothY = lerp(p.smoothY, n.smoothY, t);
-    });
+    }
     for (const b of projectiles.bombs) {
       const n = to.bombs.get(b),
         p = from.bombs.get(b);
@@ -135,7 +171,13 @@ export function createSmoother(m, projectiles) {
           shot._viewHidden = true;
           return;
         }
-        p = shot.start ? { x: shot.start.x, y: shot.start.y, z: shot.start.z, age: 0 } : n;
+        if (shot.start) {
+          launchTmp.x = shot.start.x;
+          launchTmp.y = shot.start.y;
+          launchTmp.z = shot.start.z;
+          launchTmp.age = 0;
+          p = launchTmp;
+        } else p = n;
         t = n.age > 0 ? age / n.age : 1;
       }
       shot.pos.set(lerp(p.x, n.x, t), lerp(p.y, n.y, t), lerp(p.z, n.z, t));

@@ -37,6 +37,7 @@ import { adaptInkCorePerf } from '../patches/local-quality/ink-core-perf-adapter
 import { adaptAuditFixes20261122 } from '../patches/local-quality/audit-fixes-20261122-adapter.mjs';
 import { adaptNonWasmWaste } from '../patches/local-quality/nonwasm-waste-adapter.mjs';
 import { adaptGpuWaste20261218 } from '../patches/local-quality/gpu-waste-20261218-adapter.mjs';
+import { adaptCharClearcoatIbl } from '../patches/local-quality/char-clearcoat-ibl-adapter.mjs';
 import { adaptRenderFirst } from '../patches/local-quality/render-first-adapter.mjs';
 import { adaptEarlyFlush } from '../patches/local-quality/early-flush-adapter.mjs';
 import { adaptFittedKidGeometry } from '../patches/local-quality/fitted-kid-geometry-adapter.mjs';
@@ -342,6 +343,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.mapOpenStability !== false) code = adaptMapOpenStability(rel, code, replaceOnce);
   if (options.inkCorePerf !== false) code = applyPaintStage(adaptInkCorePerf, rel, code, replaceOnce);
   if (options.gpuWaste20261218 !== false) code = adaptGpuWaste20261218(rel, code, replaceOnce);
+  if (options.charClearcoatIbl !== false) code = adaptCharClearcoatIbl(rel, code, replaceOnce);
   code = adaptFittedKidGeometry(rel, code, replaceOnce);
   if (options.cargoOfflineUnlock !== false) code = adaptCargoOfflineUnlock(rel, code, replaceOnce);
   code = adaptBobTempleRim(rel, code, replaceOnce);
