@@ -237,7 +237,8 @@ test('Home and Online keep separate portraits and release both when a match begi
   assert.equal(selected.width, 0); assert.equal(hubFigure.width, 0);
 });
 
-test('hidden Home render frames stop without consuming foreground timeout or replacing the already queued portrait', async () => {
+
+test('hidden Home retires the old portrait at the existing deadline, then requests once on return', async () => {
   const h = await fixture({ platformTiming: true }), p = h.page();
   await h.advance(0); await h.advance(5000);
   assert.equal(h.frame(), true);
@@ -245,22 +246,27 @@ test('hidden Home render frames stop without consuming foreground timeout or rep
   assert.equal(first.req.size, 640);
   h.setHidden(true);
   assert.equal(h.frame(), false, 'actual platform frame driver suspends despite wall timers still running');
+  await h.advance(9999);
+  assert.equal(first.cancelled, false);
+  await h.advance(1);
+  assert.equal(first.cancelled, true, 'unchanged 15 s wall-clock deadline retires an already submitted job');
+  assert.equal(first.receive.profilePortraitCurrent(), false, 'staged and late-mounted Character work no longer has this subscriber');
+  const late = h.canvas(); first.receive(late);
+  assert.equal(late.width, 0, 'retired generation cannot install or retain a completed late canvas');
   await h.advance(80000);
   assert.equal(h.frames(), 1);
-  assert.equal(h.requests.length, 1, 'no replacement jobs or retry backlog build up while hidden');
-  assert.equal(first.cancelled, false);
-  assert.equal(p.screen.host.dataset.portraitState, 'loading');
+  assert.equal(h.requests.length, 1, 'no additional jobs while hidden');
+  assert.equal(h.timers.size, 0, 'an indefinitely hidden tab has no outstanding Home portrait timer');
   assert.equal(h.toasts.length, 0);
 
-  h.setHidden(false);
+  h.setHidden(false); h.setHidden(false);
   assert.equal(h.frame(), true, 'portrait rendering can run again on the next foreground frame');
-  await h.advance(9999);
-  assert.equal(first.cancelled, false, 'the first 5 s of foreground time left 10 s to use after returning');
-  await h.advance(1);
-  assert.equal(first.cancelled, true);
-  await h.advance(350);
+  await h.advance(0);
   assert.equal(h.requests.length, 2);
-  assert.deepEqual(h.requests[1].req, first.req, 'timing fix does not change the selected art or request size');
+  const {homePortraitEpoch: previousEpoch, ...previous} = first.req;
+  const {homePortraitEpoch: nextEpoch, ...next} = h.requests[1].req;
+  assert.notEqual(nextEpoch, previousEpoch, 'resume cannot join stale in-flight readback');
+  assert.deepEqual(next, previous, 'the timing fix does not change selected art or request size');
   const cv = h.canvas(); h.requests[1].receive(cv);
   assert.equal(p.screen.host.children[0], cv);
   await h.advance(60000);
@@ -286,10 +292,10 @@ test('Home hidden before its first request waits and starts once on foreground w
   assert.equal(h.documentEvents.get('visibilitychange').size, 1, 'only the actual platform owner remains');
 });
 
-test('a submitted portrait that succeeds after hiding does not enqueue another job on resume', async () => {
+test('a timely portrait completed after hiding is kept without another request on resume', async () => {
   const h = await fixture({ platformTiming: true }), p = h.page();
   await h.advance(0);
-  h.setHidden(true); await h.advance(80000);
+  h.setHidden(true); await h.advance(1000);
   const cv = h.canvas(); h.requests[0].receive(cv);
   assert.equal(p.screen.host.children[0], cv, 'independent CPU canvas from the same current profile remains usable');
   h.setHidden(false); await h.advance(80000);
@@ -297,17 +303,43 @@ test('a submitted portrait that succeeds after hiding does not enqueue another j
   assert.equal(h.toasts.length, 0);
 });
 
-test('a true readback failure while hidden waits to start its ordinary foreground retry', async () => {
+test('a true readback failure while hidden releases the request without starting its replacement', async () => {
   const h = await fixture({ platformTiming: true }), p = h.page();
   await h.advance(0);
   h.setHidden(true);
   const first = h.requests[0]; first.receive(null);
+  assert.equal(first.cancelled, true, 'readback failure keeps original cancellation timing');
   await h.advance(30000);
-  assert.equal(first.cancelled, false, 'do not act on the failure until a visible retry is possible');
   assert.equal(h.requests.length, 1);
-  h.setHidden(false); await h.advance(349);
-  assert.equal(h.requests.length, 1, 'the normal 350 ms backoff is still enforced');
-  await h.advance(1);
+  assert.equal(h.timers.size, 0);
+  h.setHidden(false); await h.advance(0);
+  assert.equal(h.requests.length, 2);
+  const cv = h.canvas(); h.requests[1].receive(cv);
+  assert.equal(p.screen.host.children[0], cv);
+});
+
+test('leaving Home while hidden or waiting for foreground retires its request and listener', async () => {
+  for (const elapsed of [200, 80000]) {
+    const h = await fixture({ platformTiming: true }), p = h.page();
+    await h.advance(0); h.setHidden(true); await h.advance(elapsed);
+    p.leave();
+    assert.equal(h.requests[0].cancelled, true);
+    assert.equal(h.requests[0].receive.profilePortraitCurrent(), false);
+    assert.equal(h.documentEvents.get('visibilitychange')?.size, 1, 'only the actual platform owner remains');
+    h.setHidden(false); await h.advance(60000);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.timers.size, 0);
+  }
+});
+
+test('a context restore while hidden cannot race the viewport back into two Home requests', async () => {
+  const h = await fixture({ platformTiming: true }), p = h.page();
+  await h.advance(0); h.setHidden(true);
+  h.G.game.R._contextLost = true; h.surfaceEvents.get('webglcontextlost')();
+  h.G.game.R._contextLost = false; h.surfaceEvents.get('webglcontextrestored')();
+  await h.advance(100);
+  assert.equal(h.requests.length, 1);
+  h.setHidden(false); h.setHidden(false); await h.advance(0);
   assert.equal(h.requests.length, 2);
   const cv = h.canvas(); h.requests[1].receive(cv);
   assert.equal(p.screen.host.children[0], cv);

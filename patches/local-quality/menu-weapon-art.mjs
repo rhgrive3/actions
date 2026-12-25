@@ -512,54 +512,33 @@ function showSelectedHomeHero(menus, screen, id, before) {
     }
 
     const surface = sc.r?.domElement ?? game.R?.renderer?.domElement;
-    let request, timer = 0, scheduled = null, generation = 0, retries = 0, disposed = false, lost = false, ready = false;
+    let request, timer = 0, generation = 0, retries = 0, disposed = false, lost = false, ready = false, waitingForVisible = false;
     const current = () => !disposed && host.isConnected && menus._scr === scr && menus.current === 'main' && G.game === game;
-    const clearSchedule = () => { clearTimeout(timer); timer = 0; scheduled = null; };
-    const arm = () => {
-      if (!scheduled || timer || document.hidden) return;
-      const next = scheduled;
-      next.deadline = performance.now() + next.remaining;
-      const handle = setTimeout(() => {
-        if (timer !== handle) return;
-        timer = 0;
-        // The page can already be hidden before its visibility handler runs.
-        if (document.hidden) { next.remaining = 0; return; }
-        scheduled = null;
-        next.run();
-      }, next.remaining);
-      timer = handle;
-    };
-    const schedule = (run, remaining) => {
-      clearSchedule();
-      scheduled = { run, remaining, deadline: 0 };
-      arm();
-    };
-    const onVisibilityChange = () => {
-      if (!current() || ready || !scheduled) return;
-      if (!document.hidden) { arm(); return; }
-      if (!timer) return;
-      // The game does not pump portrait jobs while hidden. Keep the remaining
-      // foreground time without cancelling or duplicating the queued job.
-      scheduled.remaining = Math.max(0, scheduled.deadline - performance.now());
-      clearTimeout(timer); timer = 0;
-    };
-    const cancel = () => { ++generation; clearSchedule(); request?.cancel?.(); request = null; };
+    const cancel = () => { ++generation; clearTimeout(timer); timer = 0; request?.cancel?.(); request = null; waitingForVisible = false; };
     const contextUnavailable = () => lost || game.R?._contextLost === true;
     const draw = () => {
       if (!current() || ready) return;
-      if (document.hidden) { schedule(draw, 0); return; }
+      waitingForVisible = document.hidden === true;
+      if (waitingForVisible) return;
       if (contextUnavailable()) { host.dataset.portraitState = 'context-lost'; return; }
       const ticket = ++generation;
       const live = () => current() && generation === ticket && !contextUnavailable();
       const again = () => {
         if (!live()) return;
-        if (document.hidden) { schedule(again, 0); return; }
         cancel();
-        if (++retries <= HOME_RETRIES) schedule(draw, 350 * retries);
+        if (document.hidden) {
+          // Keep the original wall-clock cancellation to retire old resources.
+          // Do not enqueue replacement work (or spend retries) until rendering
+          // can start again. A late old readback must not satisfy that request.
+          ++homePortraitEpoch;
+          waitingForVisible = true;
+          return;
+        }
+        if (++retries <= HOME_RETRIES) timer = setTimeout(draw, 350 * retries);
         else unavailable();
       };
       host.dataset.portraitState = 'loading';
-      schedule(again, 15000);
+      timer = setTimeout(again, 15000);
       ensureLoadoutPack(style.species).then(supported => {
         if (!live()) return;
         if (!supported) { again(); return; }
@@ -582,6 +561,9 @@ function showSelectedHomeHero(menus, screen, id, before) {
         else handle?.cancel?.();
       }).catch(again);
     };
+    const onVisibilityChange = () => {
+      if (waitingForVisible && !document.hidden) draw();
+    };
     const onLost = () => {
       if (!current() || ready) return;
       lost = true; ++homePortraitEpoch; cancel(); host.dataset.portraitState = 'context-lost';
@@ -590,7 +572,7 @@ function showSelectedHomeHero(menus, screen, id, before) {
       if (!current() || ready) return;
       lost = false; retries = 0; cancel();
       // The renderer's own listener restores its targets before this task.
-      schedule(draw, 0);
+      timer = setTimeout(draw, 0);
     };
     const destroy = scr.destroy;
     scr.destroy = (...args) => {
