@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { planRound, summarizeBlocks, groupScene, breakdownBlockedReason, runBreakdown, breakdownRows, inkVariant, FROZEN_ARMS, DEEP_ARMS } from '../debug-breakdown.mjs';
+import { BREAKDOWN_LABELS, planRound, summarizeBlocks, groupScene, breakdownBlockedReason, runBreakdown, breakdownRows, inkVariant, FROZEN_ARMS, DEEP_ARMS } from '../debug-breakdown.mjs';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
@@ -118,7 +118,17 @@ function deepFixture() {
     render.call(this);
   };
   Object.assign(gl, { SYNC_GPU_COMMANDS_COMPLETE: 1, SYNC_STATUS: 2, SIGNALED: 3, open: 0, flush() {}, fenceSync() { this.open++; return { polls: 0 }; }, deleteSync() { this.open--; }, getSyncParameter: s => ++s.polls > 2 ? 3 : 0 });
-  f.env.MessageChannel = class { constructor() { this.port1 = { close() {} }; this.port2 = { postMessage: () => setImmediate(() => { f.tick(.25); this.port1.onmessage?.(); }), close() {} }; } };
+  let task = 0;
+  // Alternate which queue can win a frame/task race, without treating a late
+  // event from the previous frame as a task completed in the current one.
+  f.env.MessageChannel = class {
+    constructor() {
+      this.port1 = { close() {} };
+      this.port2 = { postMessage: data => (++task & 1 ? queueMicrotask : setImmediate)(() => {
+        f.tick(.25); this.port1.onmessage?.({ data });
+      }), close() {} };
+    }
+  };
   f.restored = () => ink.material.onBeforeCompile === onBeforeCompile && ink.material.customProgramCacheKey === customProgramCacheKey && ink.receiveShadow && f.game.R.renderer.shadowMap.render === shadow && gl.open === 0;
   return Object.assign(f, { ink, programs, compiled });
 }
@@ -234,4 +244,83 @@ test('the third set alternates the two frame orders while playing, never freezes
   assert.equal(report.live.live.postedFrames, 0); assert.ok(report.live.liveAfter.postedFrames > 0);
   assert.equal(report.device.afterPaint, true, 'the setting outside the run');
   assert.equal(f.game.afterPaint, undefined); assert.deepEqual(f.state(), clean);
+});
+
+
+test('abort, hidden and context loss restore live and frozen diagnostics without another RAF', async () => {
+  for (const frozen of [false,true]) for (const source of ['abort','hidden','context']) {
+    const f=fixture(), ac=new AbortController(), raf=new Map(), cancel=[], listeners=new Map();
+    let id=0;
+    f.env.requestAnimationFrame=callback=>{raf.set(++id,callback);return id;};
+    f.env.cancelAnimationFrame=handle=>{cancel.push(handle);raf.delete(handle);};
+    const listen=target=>Object.assign(target,{
+      addEventListener(type,fn){listeners.set(type,fn);},
+      removeEventListener(type,fn){assert.equal(listeners.get(type),fn);listeners.delete(type);}
+    });
+    listen(f.env.document);listen(f.game.R.renderer.domElement);
+    const run=runBreakdown({...f, ...options,liveRounds:frozen?0:1,signal:ac.signal}).then(
+      ()=>'complete',
+      error=>error.message
+    );
+    assert.equal(f.state().suspended,true);
+    assert.equal(f.state().frozen,frozen);
+    const stale=[...raf.values()];
+    assert.equal(stale.length,1);
+    if (source==='abort') ac.abort();
+    if (source==='hidden') {f.env.document.hidden=true;listeners.get('visibilitychange')();}
+    if (source==='context') listeners.get('webglcontextlost')?.();
+    const receipt=await Promise.race([run,new Promise(resolve=>setImmediate(()=>resolve('pending')))]);
+    try {
+      assert.match(receipt,{abort:/^中止しました$/,hidden:/画面が隠れた/,context:/描画が中断/}[source]);
+      assert.deepEqual(f.state(),clean);
+      assert.deepEqual(cancel,[1]);
+      assert.equal(listeners.size,0);
+      // Cancellation still protects a callback that was already queued for delivery.
+      stale.forEach(callback=>callback(f.now()));
+      await Promise.resolve();
+      assert.deepEqual(f.state(),clean);
+    } finally {
+      if (receipt==='pending') {
+        ac.abort();
+        stale.forEach(callback=>callback(f.now()));
+        await run;
+      }
+    }
+  }
+});
+
+
+test('interrupting pacing task waits does not leave stale tasks, fences or frames', async()=>{
+  for(const target of ['beat','after','free']){
+    const f=deepFixture(), ac=new AbortController();
+    const PortClass=f.env.MessageChannel;
+    const held=[];
+    let hold=false, arriving;
+    const firstTaskHeld=new Promise(resolve=>{arriving=resolve;});
+    f.env.MessageChannel=class extends PortClass{
+      constructor(){
+        super();
+        const post=this.port2.postMessage;
+        this.port2.postMessage=data=>{
+          if(!hold){post(data);return;}
+          // Native message already queued when the UI is cancelled.
+          held.push(()=>this.port1.onmessage?.({data}));arriving();
+        };
+      }
+    };
+    const run=runBreakdown({...f, ...options,skipFrames:0,set:'deep',signal:ac.signal,
+      onProgress(_,label){hold=label===BREAKDOWN_LABELS[target];}});
+    const settled=run.then(()=>null,error=>error.message);
+    await Promise.race([firstTaskHeld,settled]);
+    assert.equal(held.length,1,target);
+    ac.abort();
+    const receipt=await Promise.race([settled,new Promise(resolve=>setImmediate(()=>resolve('pending')))]);
+    hold=false;
+    held.forEach(fn=>fn());
+    if(receipt==='pending') await settled; // clean up the unpatched control
+    assert.equal(receipt,'中止しました');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(f.state(),clean);
+    assert.ok(f.restored(),target);
+  }
 });

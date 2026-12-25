@@ -198,19 +198,73 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
   const afterPaint = game.platform?.driver?.afterPaint?.() ?? null;
   const R = game.R, renderer = R.renderer, gl = renderer.getContext(), canvas = renderer.domElement, match = world.match, platform = game.platform;
   const timer = gpuTimer(gl), undo = [], live = [], frozen = [], skipped = {}, startedAt = now();
-  const next = () => new Promise(resolve => env.requestAnimationFrame(resolve));
-  // A task of its own: it runs after the browser has finished the current frame.
+  // Wake only the currently pending waits. A persistent Promise.race against
+  // one abort promise would accumulate a reaction for every diagnostic frame.
+  const pending = new Set();
+  let interruption = null;
+  const interrupt = message => {
+    if (interruption) return;
+    interruption = new Error(message);
+    for (const stop of pending) stop(interruption);
+  };
+  const waitFor = enqueue => {
+    let stop, remove;
+    const promise = new Promise((resolve, reject) => {
+      if (interruption) { reject(interruption); return; }
+      stop = reason => {
+        if (!pending.delete(stop)) return;
+        try { remove?.(); } catch { /* an already-retired browser callback does not block cleanup */ }
+        if (reason) reject(reason); else resolve();
+      };
+      pending.add(stop);
+      try {
+        remove = enqueue(value => { if (pending.delete(stop)) resolve(value); });
+      } catch (error) { stop(error); }
+    });
+    return { promise, cancel: () => stop?.() };
+  };
+  const frameTicket = () => waitFor(resolve => {
+    const frame = env.requestAnimationFrame(resolve);
+    return () => env.cancelAnimationFrame?.(frame);
+  });
+  const next = () => frameTicket().promise;
+  // A task of its own: it can run after the browser has finished this frame.
   const channel = env.MessageChannel ? new env.MessageChannel() : null;
-  const task = () => new Promise(resolve => { channel.port1.onmessage = resolve; channel.port2.postMessage(0); });
-  if (channel) undo.push(() => { channel.port1.close(); channel.port2.close(); });
-  // rAF stops while the page is hidden, so the return would look like one long frame.
-  let wasHidden = false;
-  const onVisibility = () => { if (env.document.hidden) wasHidden = true; };
+  const tasks = new Map();
+  let taskId = 0;
+  if (channel) {
+    channel.port1.onmessage = event => {
+      const callback = tasks.get(event.data);
+      tasks.delete(event.data);
+      callback?.();
+    };
+    undo.push(() => { channel.port1.onmessage = null; channel.port1.close(); channel.port2.close(); });
+  }
+  const taskTicket = () => waitFor(resolve => {
+    const id = ++taskId;
+    tasks.set(id, resolve);
+    try { channel.port2.postMessage(id); }
+    catch (error) { tasks.delete(id); throw error; }
+    return () => tasks.delete(id);
+  });
+  const task = () => taskTicket().promise;
+  // A hidden page may not get another rAF at all. Do not wait for it to restore
+  // the renderer/profiler, including when the capture froze the simulation.
+  const onVisibility = () => { if (env.document.hidden) interrupt('画面が隠れたため中止しました'); };
+  const onAbort = () => interrupt('中止しました');
+  const onContextLost = () => interrupt('描画が中断されたため中止しました');
   env.document.addEventListener?.('visibilitychange', onVisibility);
-  undo.push(() => env.document.removeEventListener?.('visibilitychange', onVisibility));
+  signal?.addEventListener?.('abort', onAbort, { once: true });
+  canvas?.addEventListener?.('webglcontextlost', onContextLost);
+  undo.push(() => {
+    env.document.removeEventListener?.('visibilitychange', onVisibility);
+    signal?.removeEventListener?.('abort', onAbort);
+    canvas?.removeEventListener?.('webglcontextlost', onContextLost);
+  });
   const check = () => {
+    if (interruption) throw interruption;
     if (signal?.aborted) throw new Error('中止しました');
-    if (wasHidden || env.document.hidden) throw new Error('画面が隠れたため中止しました');
+    if (env.document.hidden) throw new Error('画面が隠れたため中止しました');
     if (world.match !== match || match.state !== 'playing' || match.paused) throw new Error('試合の状態が変わったため中止しました');
     if (R._contextLost || game.R !== R) throw new Error('描画が中断されたため中止しました');
   };
@@ -244,6 +298,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     });
     if (paceSet) { const old = game.afterPaint; undo.push(() => { game.afterPaint = old; }); }
     const total = liveRounds + frozenRounds;
+    check();
     for (let r = 0; r < liveRounds; r++) {
       onProgress(r / total, 'プレイ中の測定');
       for (const arm of planRound(liveArms.slice(1), r, 1, 'live')) {
@@ -310,7 +365,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     // Compile and allocate every variant before anything is timed.
     const usable = [];
     for (const arm of paceSet ? [] : deep ? DEEP_ARMS : FROZEN_ARMS) {
-      check(); await next();
+      check(); await next(); check();
       let restore = null;
       try { restore = arms[arm](); if (restore) {
         R.render();
@@ -323,22 +378,30 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     }
     // Between two frames, does the page thread run tasks or is it stuck?
     const beatUntilFrame = async current => {
-      const start = now(), frame = next().then(() => true);
-      let at = start, longest = 0, beats = 0;
-      while (!await Promise.race([frame, task().then(() => false)])) { const t = now(); longest = Math.max(longest, t - at); at = t; beats++; }
-      if (current.from === 0) (current.beat ||= []).push([now() - start, Math.max(longest, now() - at), beats]);
+      const start = now(), frame = frameTicket(), advance = frame.promise.then(() => true);
+      let at = start, longest = 0, beats = 0, beat = null;
+      try {
+        for (;;) {
+          beat = taskTicket();
+          if (await Promise.race([advance, beat.promise.then(() => false)])) break;
+          check();
+          const t = now(); longest = Math.max(longest, t - at); at = t; beats++;
+        }
+        if (current.from === 0) (current.beat ||= []).push([now() - start, Math.max(longest, now() - at), beats]);
+      } finally { beat?.cancel(); frame.cancel(); }
     };
     // Draw as soon as at most one earlier frame is unfinished on the GPU.
     const fences = [];
     const roomForFrame = async current => {
-      const t0 = now(); let frames = 0, waiting = true;
-      const count = () => { if (waiting) { frames++; env.requestAnimationFrame(count); } };
-      env.requestAnimationFrame(count);
-      do {
-        await task();
-        while (fences.length && gl.getSyncParameter(fences[0], gl.SYNC_STATUS) === gl.SIGNALED) gl.deleteSync(fences.shift());
-      } while (fences.length > 1 && now() - t0 < 200);
-      waiting = false;
+      const t0 = now(); let frames = 0, waiting = true, handle;
+      const count = () => { if (waiting) { frames++; handle = env.requestAnimationFrame(count); } };
+      handle = env.requestAnimationFrame(count);
+      try {
+        do {
+          await task(); check();
+          while (fences.length && gl.getSyncParameter(fences[0], gl.SYNC_STATUS) === gl.SIGNALED) gl.deleteSync(fences.shift());
+        } while (fences.length > 1 && now() - t0 < 200);
+      } finally { waiting = false; env.cancelAnimationFrame?.(handle); }
       // Two frames are still unfinished: this browser did not keep up, so this is not the paced case.
       if (fences.length > 1) throw new Error('GPUの完了を確認できませんでした');
       if (current.from === 0) (current.shown ||= []).push(frames);
@@ -357,7 +420,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
             if (pace === 'beat' && n) await beatUntilFrame(current);
             else if (pace === 'free' && n) {
               try { await roomForFrame(current); }
-              catch (error) { skipped.free = error.message; current.gap = []; current.gpu = []; current.cpu = []; current.shown = []; break; }
+              catch (error) { check(); skipped.free = error.message; current.gap = []; current.gpu = []; current.cpu = []; current.shown = []; break; }
             }
             else { await next(); if (pace === 'after') await task(); }
             check(); timer.poll();
@@ -372,7 +435,8 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         if (!skipped[arm]) frozen.push(current);
       }
     }
-    for (let i = 0; i < 30 && timer.poll(); i++) await next();
+    for (let i = 0; i < 30 && timer.poll(); i++) { await next(); check(); }
+    check();
     const revision = /_versions\/([a-f\d]{12})/.exec(env.document.baseURI || '')?.[1] ?? null;
     let gpuName = null;
     try { const info = gl.getExtension('WEBGL_debug_renderer_info'); gpuName = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)).slice(0, 80) : null; } catch { /* masked */ }
