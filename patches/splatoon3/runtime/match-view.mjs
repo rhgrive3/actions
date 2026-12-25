@@ -1,3 +1,5 @@
+import { reportCommittedContextResult } from '../../local-quality/result-continuation.mjs';
+import { turfPoints as committedWorkerTurfPoints } from './special-paint-rate.mjs';
 import * as THREE from 'three';
 import { buildThrownBombModel } from './bomb-models.mjs';
 import { holdSpawnPose } from './spawn-pose-motion.mjs';
@@ -198,6 +200,8 @@ export function present(G, m, d, syncMap, detail) {
   t = detail?.now();
   actors(m, d);
   detail?.phase('actorStateApply',t);
+  if (d.result && (G.game?.R?._contextLost || G.game?.R?._iwResultSheet))
+    reportCommittedContextResult(G, m, committedWorkerTurfPoints);
   t = detail?.now();
   projectiles(G, d, detail);
   bombs(G, d, detail);

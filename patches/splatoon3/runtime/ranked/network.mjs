@@ -3,6 +3,8 @@ import { OWNER_CLOCK_VERSION } from '../../../network-replication/owner-clock.mj
 import { validRainmakerShotOrigin } from './rainmaker-shot-origin.mjs';
 import { admitRainmakerHostEvents, clearRainmakerReleaseCompletion } from './rainmaker-device-contact.mjs';
 import { validRankedSnapshot } from './engine.mjs';
+import { reportCommittedContextResult } from '../../../local-quality/result-continuation.mjs';
+import { turfPoints as committedRankedTurfPoints } from '../special-paint-rate.mjs';
 import { admitRankedPose, bindRankedInput, rankedInputFor } from './pose-admission.mjs';
 import { noteRankedBarrierShots, queueRankedBarrierHit, resetRankedBarrierAdmission } from './barrier-admission.mjs';
 import { withObjectDamageCause } from '../sub-resistance.mjs';
@@ -225,7 +227,12 @@ export function installRankedNetwork(api) {
     }
     if (receipt && this.isHost && m.mode === 'rainmaker' && m.state === 'playing')
       noteRankedBarrierShots(this, from, receipt, G.time);
-    if (d.k === 'res' && from === this.s.hostId && !this.isHost && m.ranked.winner !== null) m.result = { ...m.result, ...m.ranked.result() };
+    if (d.k === 'res' && from === this.s.hostId && !this.isHost && m.ranked.winner !== null) {
+      m.result = { ...m.result, ...m.ranked.result() };
+      if ((G.game?.R?._contextLost || G.game?.R?._iwResultSheet) && current(this) &&
+          this.match === m && this.s === inputSession && this.cfg.id === inputMatchId)
+        reportCommittedContextResult(G, m, committedRankedTurfPoints);
+    }
     return result;
   };
   const clock = P._hostClock;

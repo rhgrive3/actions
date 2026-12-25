@@ -449,6 +449,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   }
 
   if (rel === 'src/core/renderer.js') {
+    code = "import { showCommittedContextResult, retireDetachedContextResult } from '../../patches/local-quality/result-continuation.mjs';\nimport { turfPoints as contextResultTurfPoints } from '../../patches/splatoon3/runtime/special-paint-rate.mjs';\n" + code;
     const oldRecovery =
       '  _onContextLost(event) {\n' +
       '    event?.preventDefault?.(); // allow restoration notification on supporting browsers\n' +
@@ -490,6 +491,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   }
 
   _retireContextRecovery() {
+    retireDetachedContextResult(this, G);
     if (this._contextRestoreRetired) return;
     this._contextRestoreRetired = true;
     this._contextRestoreAcceptedBeforeRetire = this._contextRestorePending || this._contextRestoreWorking != null;
@@ -577,7 +579,9 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
     this._contextLost = true;
     const startingMatch = G.net?.state === 'starting' ||
       !!(G.game?._matchFlow && (!G.match || G.match.attract) && G.game.menus?.current == null);
-    const inLiveMatch = !!(G.match && !G.match.attract && G.match.state !== 'results') || startingMatch;
+    const hasCommittedResult = !startingMatch && typeof document !== 'undefined' &&
+      showCommittedContextResult(this, G, document, () => window.location.reload(), contextResultTurfPoints);
+    const inLiveMatch = !hasCommittedResult && (!!(G.match && !G.match.attract && G.match.state !== 'results') || startingMatch);
     this._contextLostInMatch = inLiveMatch;
     if (inLiveMatch) {
       // Discard, never resume against a cleared authoritative GPU paint atlas.
@@ -664,7 +668,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
     this._contextLost = false;
     this._contextLostInMatch = false;
     this._clearContextRestoreWatch();
-    if (this._contextRecoveryOverlay) {
+    if (this._contextRecoveryOverlay && this._contextRecoveryOverlay !== this._iwResultSheet?.node) {
       this._contextRecoveryOverlay.remove?.();
       this._contextRecoveryOverlay = null;
     }
@@ -699,6 +703,10 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   }
 
   if (rel === 'src/main.js') {
+    code = "import { ownContextResultPad } from '../patches/local-quality/result-continuation.mjs';\n" + code;
+    code = replaceOnce(code, '    let layoutOwnsPoll = false;',
+      '    if (this.R?._iwResultSheet || this._iwResultPadNeutral) { ownContextResultPad(this, inp); return; }\n    let layoutOwnsPoll = false;',
+      'keep gameplay pad input outside the visible results dialog');
     code = replaceOnce(
       code,
       '    if (!worldHidden && (!halfRateShadow || (this._frameN & 1))) sm.needsUpdate = true;',

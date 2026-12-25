@@ -207,7 +207,7 @@ export function emit(name, payload) {
     return code;
   }
   if (rel === 'src/net/netmatch.js') {
-    code = "import { validResultPacket } from '../../patches/network-replication/result-admission.mjs';\n" + code;
+    code = "import { validResultPacket } from '../../patches/network-replication/result-admission.mjs';\nimport { reportCommittedContextResult } from '../../patches/local-quality/result-continuation.mjs';\nimport { turfPoints as recoveryTurfPoints } from '../../patches/splatoon3/runtime/special-paint-rate.mjs';\n" + code;
     // #1178: reject malformed owner actor rows before unpack/Hermite interpolation.
     // Optional sidecar fields are validated by their feature-specific readers.
     patch('function unpackActor(s, ts) {', `function validActorSnapshot(s) {
@@ -280,7 +280,7 @@ function unpackActor(s, ts) {`, 'validate owner numeric actor rows and bounded r
       "  _result(d) {\n    const m = this.match;\n    if (!m || this.isHost || m.result || !validResultPacket(d)) return;",
       'final result and statistics commit once per match');
     patch("    m.setState('judge');\n  }\n  sendEnd()",
-      "    if (m.state !== 'judge' && m.state !== 'results') m.setState('judge');\n  }\n  sendEnd()",
+      "    if (m.state !== 'judge' && m.state !== 'results') m.setState('judge');\n    if (G.game?.R?._contextLost) reportCommittedContextResult(G, m, recoveryTurfPoints);\n  }\n  sendEnd()",
       'first result fills data without restarting an advanced presentation');
     patch('  _remoteSplat(victim, attacker, cause) {', `  _requestFirstSplat() {
     const id = this.cfg?.id;
