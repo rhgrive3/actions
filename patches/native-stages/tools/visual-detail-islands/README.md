@@ -20,11 +20,11 @@ Regenerate from the verified numeric stage inputs, with the normal build
 dependencies installed:
 
 ```sh
-node patches/native-stages/tools/precompute-visual-detail-islands.mjs crableg
+node patches/native-stages/tools/precompute-visual-detail-islands.mjs crableg scorch
 node patches/native-stages/tools/precompute-turf.mjs inkblot crableg
 ```
 
-Only Crableg is enabled. The measured Inkblot trial still had unresolved
+Crableg and one independently measured welded group in Scorch are enabled. The measured Inkblot trial still had unresolved
 overlaps inside welded components and was not enabled. The 16 resident slots
 and GPU atlas size are unchanged. This is not a blanket fix for missing ink.
 
@@ -40,3 +40,10 @@ This is browser-fixture evidence, not an iOS or Android speed claim.
 When combining another change to the projection or paint-detail code, rerun
 both generators on the combined tree. Do not accept a stale fingerprint or
 copy only the new digest from another branch.
+
+For Scorch, only the measured spawn-platform group from the signed canonical
+stage is admitted (the 4 welded charts in one new plane ID). Both visible
+layers keep their intended team in three views; the lower view's two background
+pixels are an adjacent unpainted chart. The nearby uncovered/missing center
+ramp and other unverified components remain on the original path: a geometric overlap alone is not enough
+to adopt a split. No gameplay path uses this data.

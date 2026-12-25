@@ -245,7 +245,7 @@ test('emitted worker keeps the complete runtime graph, installs, and replays ver
     assert.equal(identity.files['build-script/' + file], hash(fs.readFileSync(new URL('scripts/' + file, root))),
       'direct builder helper participates in source identity: ' + file);
   }
-  for (const file of ['tools/visual-detail-island-analysis.mjs', 'tools/precompute-visual-detail-islands.mjs', 'tools/visual-detail-islands/crableg.json']) {
+  for (const file of ['tools/visual-detail-island-analysis.mjs', 'tools/precompute-visual-detail-islands.mjs', 'tools/visual-detail-islands/crableg.json', 'tools/visual-detail-islands/scorch.json']) {
     assert.equal(identity.files['native-stages/' + file], hash(fs.readFileSync(new URL('patches/native-stages/' + file, root))),
       'only the builder binds visual detail certification: ' + file);
   }

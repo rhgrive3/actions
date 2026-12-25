@@ -56,7 +56,7 @@ export function studyDetailLayerIslands(level,planes,isHorizontal,hasDualWitness
     if(!list.length)groups.set(plane.id,list);
     list.push(f);
   }
-  const baseMax=nextId, overrides=[], unresolved=[], report=[], edges=new Set(), extraTiles=[], witnessed=[];
+  const baseMax=nextId, overrides=[], weldedByFace=new Map(), unresolved=[], report=[], edges=new Set(), extraTiles=[], witnessed=[];
   let weldCount=0,candidatePairs=0,participating=0,conflicts=0,totalTriangles=0;
   for(const [owner,faces] of groups){
     if(faces.length<2)continue;
@@ -124,7 +124,7 @@ export function studyDetailLayerIslands(level,planes,isHorizontal,hasDualWitness
       aliases.set(c,n);
       if(n===0)continue;
       const {id,d}=palette[n];
-      for(const f of faces){overrides.push([f.id,owner,id,d]);moved++;}
+      for(const f of faces){overrides.push([f.id,owner,id,d]);weldedByFace.set(f.id,c);moved++;}
     }
     participating+=faces.length;
     report.push({owner,welded:byRoot.size,edges:hit.size,unresolved:within.length,alts:palette.length-1,moved,faces:faces.length});
@@ -140,7 +140,7 @@ export function studyDetailLayerIslands(level,planes,isHorizontal,hasDualWitness
     extraTiles.push([owner,oldKeys.size,newKeys.size]);
   }
   overrides.sort((a,b)=>a[0]-b[0]);
-  return {baseMax,nextId,overrides,unresolved,extraTiles,report,conflicts,witnessed,edges:[...edges].sort(),weldCount,participating,totalTriangles,candidatePairs,ms:performance.now()-before};
+  return {baseMax,nextId,overrides,weldedByFace,unresolved,extraTiles,report,conflicts,witnessed,edges:[...edges].sort(),weldCount,participating,totalTriangles,candidatePairs,ms:performance.now()-before};
 }
 export function visualDetailHitWitness(L,{NavGraph,NativePhysics,Vector3:V}){
 const N=new NavGraph(L,new NativePhysics(L)), queue=[], reached=new Set();

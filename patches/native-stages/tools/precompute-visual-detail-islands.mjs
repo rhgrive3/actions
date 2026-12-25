@@ -39,6 +39,12 @@ const bundle=await esbuild.build({
  }}],
 });
 const {NativeLevel,layoutNativePaint,NativePhysics,NavGraph,Vector3,nativeDetailPlanes,isHorizontalDetailPlane}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+// Include only individually rendered, reviewed welded groups. A changed
+// canonical stage must be reviewed again rather than reuse the plane ID.
+const reviewedGroups={scorch:{
+ sourceSha256:'b5a99be9fc94e1ec5a011eb484111fd309189f9116baf7e07f8fd54f464016bb',
+ owner:45,witnessFace:2469,faces:[2469,2471,3615,3625],
+}};
 const types={Float32Array,Float64Array,Uint32Array,Int32Array,Uint8Array};
 const rulesSha256=visualDetailIslandRulesSha(source);
 const ids=process.argv.slice(2);
@@ -72,7 +78,19 @@ for(const id of ids){
  layoutNativePaint({size:4096,level},18);
  const hasDualWitness=visualDetailHitWitness(level,{NativePhysics,NavGraph,Vector3});
  const report=studyDetailLayerIslands(level,nativeDetailPlanes(level),isHorizontalDetailPlane,hasDualWitness);
- const plan={schema:1,id,sourceStageSha256:contentSha(stage),rulesSha256,baseMax:report.baseMax,overrides:report.overrides};
+ const sourceStageSha256=contentSha(stage),reviewed=reviewedGroups[id];
+ let overrides=report.overrides;
+ if(reviewed){
+  const {owner,witnessFace,faces}=reviewed, witness=report.witnessed.find(row=>row[0]===owner);
+  if(sourceStageSha256!==reviewed.sourceSha256||!witness?.[1]?.faces.includes(witnessFace))
+   throw Error('Visual island review needs the authenticated stage and exposed witness: '+id);
+  const component=report.weldedByFace.get(witnessFace);
+  const selected=overrides.filter(row=>row[1]===owner&&report.weldedByFace.get(row[0])===component);
+  if(component===undefined||selected.length!==faces.length||selected.some((row,i)=>row[0]!==faces[i]||row[2]!==selected[0][2]))
+   throw Error('Reviewed visual island membership changed: '+id);
+  overrides=selected.map(([face,owner,,height])=>[face,owner,report.baseMax+1,height]);
+ }
+ const plan={schema:1,id,sourceStageSha256,rulesSha256,baseMax:report.baseMax,overrides};
  if(!validVisualDetailIslands(plan))throw Error('Invalid or empty visual island pack: '+id);
  fs.writeFileSync(path.join(VISUAL_DETAIL_ISLAND_ROOT,id+'.json'),JSON.stringify(plan)+'\n');
  console.log(JSON.stringify({id,sourceStageSha256:plan.sourceStageSha256,rulesSha256,faces:plan.overrides.length,

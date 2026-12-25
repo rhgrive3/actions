@@ -26,14 +26,23 @@ test('native visual island data is stage and rules bound, independent of served 
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
-test('only the visually verified stage opts into layer islands',()=>{
+test('only visually verified stage plans and the reviewed Scorch group are admitted',()=>{
  const rules=visualDetailIslandRulesSha();
  const published=[
   ['crableg','5aaeddb66da91fbec83ae438012b07447122dfa888c53f89191d94d8bab1d8f1',755],
+  ['scorch','b5a99be9fc94e1ec5a011eb484111fd309189f9116baf7e07f8fd54f464016bb',4],
  ];
  for(const [id,sha,count] of published){
   const pack=readVisualDetailIslands(id,sha,rules);
   assert.equal(pack?.overrides.length,count,id);
+  if(id==='scorch'){
+   assert.deepEqual(new Set(pack.overrides.map(row=>row[1])),new Set([45]));
+   assert.deepEqual(new Set(pack.overrides.map(row=>row[2])),new Set([2708]));
+   assert.deepEqual(pack.overrides.map(row=>row[0]),[2469,2471,3615,3625]);
+   assert.ok(!pack.overrides.some(row=>[3629,2466,3284,5535,5566].includes(row[0])),
+     'keep lower, dry foreground and the unsafe central-ramp charts on their original plane');
+   assert.equal(readVisualDetailIslands(id,'c'.repeat(64),rules),null);
+  }
  }
  assert.equal(readVisualDetailIslands('inkblot','a4b40c2af3f6cf60beaa3f415b4c2dabd58151cd76d4d6597c8201c612dd40d8',rules),null);
 });
