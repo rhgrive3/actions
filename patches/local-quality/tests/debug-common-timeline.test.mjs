@@ -263,7 +263,8 @@ test('scheduler decomposition keeps signed timestamp offsets separate from measu
   d.start();t=12;queued(9);t=26;queued(28);
   const [b]=s.report().budgets;
   assert.deepEqual(b.dispatch,{path:'direct-raf',requestToEntryMs:12,requestToRafTimestampMs:9,
-    rafTimestampToEntryMs:3,timerPendingMs:null,timerPastRequestedDelayMs:null,visible:true,focused:true});
+    rafTimestampToEntryMs:3,browserRafEntryMs:12,requestToBrowserRafEntryMs:12,browserRafEntryToGameEntryMs:0,
+    timerPendingMs:null,timerPastRequestedDelayMs:null,visible:true,focused:true});
   assert.equal(b.nextRafTimestamp,28);assert.equal(b.confirmedWaitMs,null);
   assert.equal(s.report().scheduler.timestampCadence.totalMs,19);
   t=40;queued(35);assert.equal(s.report().scheduler.timestampToEntrySigned.p50Ms,-2);
@@ -347,4 +348,109 @@ test('a retired RTT releases its Worker quota for a subsequent retained task',()
   assert.ok(a.events.some(x=>x.id==='B:rtt'));
   assert.equal(a.workerAttachmentsRetiredWithRtt,1);
   assert.deepEqual(a.events.filter(x=>x.domain==='worker').map(x=>[x.id,x.ms,x.mainStart]),[['B:sim',4,null]]);
+});
+
+
+function postedRafFixture({probe=true,posted=true,fps=0,attachLate=false}={}) {
+  let t=0,id=0;
+  const raf=new Map(),timers=new Map(),tasks=[],delivered=[];
+  const env={performance:{now:()=>t},Date:{now:()=>t},document:{hidden:false},
+    requestAnimationFrame(fn){raf.set(++id,fn);return id;},cancelAnimationFrame(id){raf.delete(id);},
+    setTimeout(fn){timers.set(++id,fn);return id;},clearTimeout(id){timers.delete(id);},
+    MessageChannel:class {
+      constructor(){
+        this.port1={close(){}};
+        this.port2={close(){},postMessage:data=>tasks.push(()=>this.port1.onmessage?.({data}))};
+      }
+    }};
+  const driver=new PlatformFrameDriver({env,active:true,focused:true,subscribe(){return ()=>{};}},
+    (dt,elapsed,stamp)=>{delivered.push([t,dt,elapsed,stamp]);t+=3;},()=>{},()=>fps);
+  driver.afterPaint=()=>posted;
+  const timeline=createDebugTimeline({now:()=>t});
+  const original=driver._deliver;
+  if(attachLate)driver.start();
+  const release=probe?instrumentFrameDriver(driver,timeline):()=>{};
+  if(!attachLate)driver.start();
+  const take=(queue,at,...args)=>{
+    t=at;const [id,task]=queue.entries().next().value;queue.delete(id);task(...args);
+  };
+  return {timeline,delivered,driver,
+    raf:(at,stamp)=>take(raf,at,stamp),
+    timer:at=>take(timers,at),
+    post:at=>{t=at;assert.ok(tasks.length);tasks.shift()();},
+    stale:(at,stamp,generation)=>{t=at;driver._deliver(stamp,generation);},
+    close:()=>{release();assert.equal(driver._deliver,original);assert.equal(Object.hasOwn(driver,'_deliver'),false);driver.dispose();}};
+}
+
+test('separate actual rAF arrival from posted game execution with and without a cap',()=>{
+  for(const fps of [0,20])for(const posted of [true,false]){
+    const observe=probe=>{
+      const f=postedRafFixture({probe,posted,fps});
+      f.raf(12,10);
+      if(posted){f.post(17);f.post(22);}
+      if(fps)f.timer(59);
+      f.raf(70,68);
+      if(posted){f.post(75);f.post(80);}
+      const report=f.timeline.report();f.close();
+      return {report,delivered:f.delivered};
+    };
+    const off=observe(false),on=observe(true),r=on.report;
+    assert.deepEqual(on.delivered,off.delivered,'instrumentation must not move a simulation step');
+    assert.equal(off.report.events.length,0);
+    const first=r.budgets[0];
+    assert.equal(first.dispatch.path,posted?'raf-posted-frame':'direct-raf');
+    assert.deepEqual(
+      [first.dispatch.requestToEntryMs,first.dispatch.browserRafEntryMs,first.dispatch.requestToBrowserRafEntryMs,
+        first.dispatch.browserRafEntryToGameEntryMs,first.callbackEnd-first.start],
+      [posted?22:12,12,12,posted?10:0,3]
+    );
+    const wait=r.events.filter(e=>e.kind==='raf.pending'||e.kind==='raf.posted-frame.pending');
+    assert.deepEqual(wait.slice(0,posted?2:1).map(e=>[e.start,e.end,e.execution,e.partition]),
+      posted?[[0,12,false,null],[12,22,false,null]]:[[0,12,false,null]]);
+    assert.equal(first.confirmedWaitMs,null,'this bracket is not GPU wait, idle time or VSync');
+    assert.equal(r.scheduler.postedFrameDelay.meanMs,posted?10:null);
+    if(fps){
+      assert.ok(r.events.some(e=>e.kind==='fps.timer.pending'));
+      // The second callback hasn't closed its frame interval yet; close it
+      // without losing the captured timer edge in the positive fixture below.
+      const capped=postedRafFixture({posted,fps});
+      capped.raf(12,10);if(posted){capped.post(17);capped.post(22);}
+      capped.timer(59);capped.raf(70,68);if(posted){capped.post(75);capped.post(80);}
+      capped.timer(108);capped.raf(120,118);if(posted){capped.post(125);capped.post(130);}
+      const dispatch=capped.timeline.report().budgets[1].dispatch;
+      assert.equal(dispatch.path,posted?'fps-timer-posted-frame':'fps-timer');
+      assert.equal(dispatch.requestToBrowserRafEntryMs,11);
+      capped.close();
+    }
+  }
+});
+
+test('capture boundaries never transfer old rAF arrival to the next epoch',()=>{
+  for(const attachLate of [true,false]){
+    const f=postedRafFixture({attachLate});
+    f.raf(12,10);
+    if(!attachLate)f.timeline.reset(); // discard a pending posted-frame rAF in the prior epoch
+    f.post(17);f.post(22);
+    f.raf(32,30);f.post(37);f.post(42);
+    const r=f.timeline.report(), first=r.budgets[0].dispatch;
+    assert.equal(first.requestToBrowserRafEntryMs,null);
+    assert.equal(first.path,attachLate?'raf-posted-frame':'not-recorded');
+    assert.equal(first.browserRafEntryToGameEntryMs,attachLate?10:null);
+    assert.equal(r.events.some(e=>e.kind==='raf.posted-frame.pending'&&e.start===12),attachLate);
+    assert.ok(r.events.some(e=>e.kind==='raf.posted-frame.pending'&&e.start===32),'a newly measured callback remains visible');
+    f.close();
+  }
+});
+
+
+test('a stale pre-reset generation cannot stamp the next parked callback',()=>{
+  const f=postedRafFixture(), previous=f.driver.generation;
+  f.driver.reset('fixture');f.driver.schedule();
+  f.stale(5,4,previous);
+  f.raf(12,10);f.post(17);f.post(22);
+  f.raf(32,30);f.post(37);f.post(42);
+  const report=f.timeline.report();
+  assert.equal(report.budgets[0].dispatch.browserRafEntryMs,12);
+  assert.ok(report.events.every(e=>e.kind!=='raf.posted-frame.pending'||e.start>=12));
+  f.close();
 });

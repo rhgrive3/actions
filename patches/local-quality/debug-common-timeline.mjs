@@ -135,7 +135,7 @@ function parallel(events) {
   return {observedPairs:pairs,trackLimitDrops,unplacedSamples:unplaced,meaning:'Conditional bounds for retained, placed execution only, under the recorded clock calibration and precision; unknown browser clock rounding is not bounded. Unplaced GPU elapsed queries never imply physical overlap.'};
 }
 
-const RAF_KINDS=new Set(['raf.callback','fixture.raf.callback','raf.request','raf.pending','raf.cancel',
+const RAF_KINDS=new Set(['raf.callback','fixture.raf.callback','raf.request','raf.pending','raf.posted-frame.pending','raf.cancel',
   'fps.timer.pending','fps.timer.request','fps.timer.wake','fps.timer.callback','fps.timer.cancel','scheduler.discontinuity']);
 const evidenceTypes=['longtask','long-animation-frame','event','gc'];
 const evidenceKinds={longtask:'browser.longTask','long-animation-frame':'browser.longAnimationFrame',
@@ -370,6 +370,10 @@ export function createDebugTimeline({now=()=>performance.now(),mode='light',even
           requestToEntryMs:finite(dispatch.requestedAt)&&start>=dispatch.requestedAt?start-dispatch.requestedAt:null,
           requestToRafTimestampMs:finite(dispatch.requestedAt)&&finite(stamp)?stamp-dispatch.requestedAt:null,
           rafTimestampToEntryMs:finite(stamp)?start-stamp:null,
+          browserRafEntryMs:finite(dispatch.browserRafEntry)&&dispatch.browserRafEntry<=start?dispatch.browserRafEntry:null,
+          requestToBrowserRafEntryMs:finite(dispatch.requestedAt)&&finite(dispatch.browserRafEntry)&&
+            dispatch.browserRafEntry>=dispatch.requestedAt&&dispatch.browserRafEntry<=start?dispatch.browserRafEntry-dispatch.requestedAt:null,
+          browserRafEntryToGameEntryMs:finite(dispatch.browserRafEntry)&&dispatch.browserRafEntry<=start?start-dispatch.browserRafEntry:null,
           timerPendingMs:dispatch.timer?.pending??null,
           timerPastRequestedDelayMs:dispatch.timer?.pastRequestedDelay??null,
           visible:dispatch.visible,focused:dispatch.focused
@@ -460,10 +464,12 @@ export function createDebugTimeline({now=()=>performance.now(),mode='light',even
           unavailable:{presentation:'No physical display/scanout measurement. Callback wait includes opaque scheduling.',externalActivity:'Uninstrumented page, compositor, OS and browser tasks may occupy unknown time.',exclusive:'Inclusive minus recorded direct children only; missing/overwritten/sampled-out children stay in the parent.'}},
         scheduler:{reportedSkipped:limiterDrops,anomalyThresholdMs:threshold,
           requestToEntry:durationStats(fr.map(f=>f.dispatch?.requestToEntryMs)),
+          requestToBrowserRafEntry:durationStats(fr.map(f=>f.dispatch?.requestToBrowserRafEntryMs)),
+          postedFrameDelay:durationStats(fr.map(f=>f.dispatch?.path?.endsWith('posted-frame')?f.dispatch.browserRafEntryToGameEntryMs:null)),
           timestampToEntrySigned:durationStats(fr.map(f=>f.dispatch?.rafTimestampToEntryMs)),
           timestampCadence:durationStats(fr.map(f=>finite(f.rafTimestamp)&&finite(f.nextRafTimestamp)&&f.nextRafTimestamp>=f.rafTimestamp?f.nextRafTimestamp-f.rafTimestamp:null)),
           timerPastRequestedDelaySigned:durationStats(fr.map(f=>f.dispatch?.timerPastRequestedDelayMs)),
-          caveat:'Registration and dispatch are observed at host boundaries. Browser frame timestamp/cadence and visibility/focus are proxies only, not physical VSync, scanout, idle, GC or GPU waits.'},
+          caveat:'Browser rAF entry and game callback entry are distinct. A posted-frame delay is an observed bracket, not exclusive task time or physical VSync, presentation, idle, GC or GPU wait.'},
         browserCorrelation:{entries:browser,counters:Object.fromEntries(Object.entries(browserCounts).map(([k,v])=>[k,{...v}])),
           recordsRetained:browser.length,recordsOverwritten:browserRows.lost,
           caveat:'Thresholded observer entries may overlap each other and recorded CPU. Reported overlap with unknown is descriptive and does not subtract time. LoAF render/style starts are markers, and nullable style/layout durations are reported only if exposed by the browser; no source URLs or input targets retained.'},
@@ -491,6 +497,7 @@ export function instrumentFrameDriver(driver,sink) {
   }
   const env=driver.env, originals=new Map(), installed=new Map();
   let enabled=true,queued=null,requestedAt=null,rafHandle=null,lastTimer=null,rafTimer=null,requestEpoch=null;
+  let browserRafEntry=null,deliveryEpoch=null,deliveryGeneration=null,deliveryStamp=null,delivering=false;
   const main=(kind,start,end,opts={})=>sink.record({domain:'main',track:'main',kind,basis:'measured',clock:'main',frameId:sink.frameId,parentId:sink.frameSpanId,start,end,...opts});
   const wrap=(name,f)=>{let fn=driver[name]; if(typeof fn!=='function')return;const own=Object.hasOwn(driver,name);originals.set(name,{fn,own});driver[name]=f(fn);installed.set(name,driver[name]);};
   const view={get performance(){return env.performance;},get Date(){return env.Date;},get document(){return env.document;}};
@@ -527,16 +534,36 @@ export function instrumentFrameDriver(driver,sink) {
     if(!enabled)return env.clearTimeout(id);
     const a=sink.now(),ret=env.clearTimeout(id);main('fps.timer.cancel',a,sink.now(),{partition:sink.frameId===null?'outside':'frame'});return ret;
   };
+  // The native rAF calls _deliver. With after-paint enabled, _callback runs
+  // later from MessageChannel. Keep timing state local to this opted-in owner.
+  wrap('_deliver',fn=>function(stamp,generation){
+    if(!enabled||generation!==this.generation||!this.running||!this.owner.active||this.disposed)return fn.apply(this,arguments);
+    browserRafEntry=sink.now();deliveryEpoch=sink.captureEpoch;deliveryGeneration=generation;deliveryStamp=stamp;
+    delivering=true;
+    try{return fn.apply(this,arguments);}finally{delivering=false;}
+  });
   wrap('_callback',fn=>function(stamp,generation){
     if(!enabled||generation!==this.generation||!this.running||!this.owner.active||this.disposed)return fn.apply(this,arguments);
     const sameEpoch=requestEpoch===sink.captureEpoch,req=sameEpoch?queued:null,requested=sameEpoch?requestedAt:null;
     const timer=sameEpoch?rafTimer:null;
+    const rafEntry=deliveryEpoch===sink.captureEpoch&&deliveryGeneration===generation&&deliveryStamp===stamp?browserRafEntry:null;
+    // A prior generation/epoch or a probe attached between rAF and the posted
+    // task cannot prove when the browser callback happened.
+    browserRafEntry=deliveryEpoch=deliveryGeneration=deliveryStamp=null;
     queued=null;requestedAt=null;rafHandle=null;rafTimer=null;
     const hidden=env.document?.hidden,focused=this.owner.focused;
-    const token=sink.beginFrame(stamp,req,'platform',{requestedAt:requested,timer,
-      path:timer?'fps-timer':requested!==null?'direct-raf':'not-recorded',
+    const posted=finite(rafEntry)&&!delivering;
+    const path=posted?(timer?'fps-timer-posted-frame':'raf-posted-frame'):
+      finite(rafEntry)?(timer?'fps-timer':'direct-raf'):'not-recorded';
+    const token=sink.beginFrame(stamp,req,'platform',{requestedAt:requested,browserRafEntry:rafEntry,timer,path,
       visible:typeof hidden==='boolean'?!hidden:null,focused:typeof focused==='boolean'?focused:null});
-    if(token&&finite(requested))main('raf.pending',requested,token.start,{track:'scheduler',execution:false,after:req?[req]:[],evidence:'Request accepted to callback entry; scheduling and VSync/display waits are inseparable.'});
+    if(token&&finite(rafEntry)&&rafEntry<=token.start){
+      let rafWait;
+      if(finite(requested)&&requested<=rafEntry)rafWait=main('raf.pending',requested,rafEntry,{track:'scheduler',execution:false,after:req?[req]:[],
+        evidence:'Request accepted to entry of the actual rAF callback; browser scheduling and display waits are not separable.'});
+      if(posted)main('raf.posted-frame.pending',rafEntry,token.start,{track:'scheduler',execution:false,after:rafWait?[rafWait]:[],
+        evidence:'Actual rAF entry to posted game callback. May include browser work, task delivery, or other work; no physical presentation timing.'});
+    }
     try{return fn.apply(this,arguments);}finally{sink.endFrame(token);}
   });
   wrap('_scheduleNext',fn=>function(time){
@@ -557,11 +584,12 @@ export function instrumentFrameDriver(driver,sink) {
     if(!enabled)return fn.apply(this,arguments);
     const a=sink.now();try{return fn.apply(this,arguments);}finally{
       main('scheduler.discontinuity',a,sink.now(),{partition:sink.frameId===null?'outside':'frame',evidence:String(reason)});
-      queued=null;requestedAt=null;lastTimer=rafTimer=null;rafHandle=null;sink.discontinuity();
+      queued=null;requestedAt=null;lastTimer=rafTimer=null;rafHandle=null;
+      browserRafEntry=deliveryEpoch=deliveryGeneration=deliveryStamp=null;sink.discontinuity();
     }
   });
   driver.env=view;
-  sink.capability('raf.driver',{status:'measured',scope:'attachment',reason:'Owned platform rAF registration, entry/exit, cancellation and explicit FPS timer. Requests already pending at attachment have no registration sample.'});
+  sink.capability('raf.driver',{status:'measured',scope:'attachment',reason:'Owned platform rAF registration, actual browser entry, game callback entry/exit, posted frame delay, cancellation and FPS timer.'});
   sink.capability('display.present',{status:'unavailable',reason:'Browser rAF timestamp is retained separately; no physical scanout/VSync timing API.'});
   const release=()=>{
     if(!enabled)return;enabled=false;if(driverOwners.get(driver)===release)driverOwners.delete(driver);if(driver.env===view)driver.env=env;
