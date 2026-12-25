@@ -2,7 +2,7 @@ import test from 'node:test';
 import { staticEsModuleImports } from '../lib/inkwave-module-imports.mjs';
 import { pinnedNativeTimerIdentity } from '../lib/inkwave-generated-music-worker.mjs';
 import assert from 'node:assert/strict';
-import { MUSIC_TIMER_SOURCE as body, MUSIC_TIMER_PROBE_SOURCE as probe, verifyMusicWorkers } from '../lib/inkwave-roller-blob-provenance.mjs';
+import { BASELINE_MUSIC_TIMER_SOURCE as body, MUSIC_TIMER_SOURCE as probe, verifyMusicWorkers } from '../lib/inkwave-roller-blob-provenance.mjs';
 import { hashBytes, recordLoadedModuleResponse, verifyLoadedModules } from '../lib/inkwave-roller-uuid-comparison.mjs';
 const LEGACY_BODY = body;
 const origin = 'http://127.0.0.1:1234', url = 'blob:' + origin + '/native-worker';
@@ -287,4 +287,21 @@ test('reviewed probe body preserves provenance and cannot borrow the legacy owne
  const a=fixture(probe);assert.equal(verifyMusicWorkers(a.evidence,a.loaded,a.manifest)[0].sha256,hashBytes(probe));
  const b=fixture(probe,body);assert.throws(()=>verifyMusicWorkers(b.evidence,b.loaded,b.manifest),/Timer literal absent/);
  const c=fixture(probe+';');assert.throws(()=>verifyMusicWorkers(c.evidence,c.loaded,c.manifest),/Unreviewed Blob worker bytes/);
+});
+
+test('the reviewed timer bytes are the ones the audio adapter ships', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const adapter = await readFile(new URL('../../patches/splatoon3/audio-adapter.mjs', import.meta.url), 'utf8');
+  assert.ok(adapter.includes("const src = '" + probe + "';"));
+});
+test('the historical timer is accepted only when the owner itself ships it', () => {
+  const a = fixture(probe), old = structuredClone(a.evidence);
+  const oldOwner = `const src=${JSON.stringify(body)};`, rel = 'src/audio/music.js';
+  for (const row of [old.responses[0], old.creations[0]]) row.body = body;
+  old.responses[0].sha256 = hashBytes(body); old.responses[0].bytes = Buffer.byteLength(body);
+  // Old worker bytes from the current owner: reviewed bytes, wrong version.
+  assert.throws(() => verifyMusicWorkers(old, a.loaded, a.manifest), /Timer literal absent/);
+  old.owners[0].body = oldOwner;
+  a.loaded[rel] = { sha256: hashBytes(oldOwner), bytes: Buffer.byteLength(oldOwner) }; a.manifest.artifacts[rel] = hashBytes(oldOwner);
+  assert.equal(verifyMusicWorkers(old, a.loaded, a.manifest)[0].sha256, hashBytes(body));
 });

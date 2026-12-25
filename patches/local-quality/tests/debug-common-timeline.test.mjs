@@ -169,3 +169,182 @@ test('measured capability evidence does not outlive the capture; stable attachme
   assert.equal(s.report().coverage.capabilities['worker:match'].lastUpdatedEpoch,s.captureEpoch);
   assert.equal(s.report().coverage.capabilities['worker:match'].status,'measured');
 });
+
+test('frozen rAF budget balances 50ms through 30k unrelated overwrites, delayed browser overlap and Copy',()=>{
+  let t=0;const s=createDebugTimeline({now:()=>t,eventLimit:8,anomalyMs:48});
+  const f=s.beginFrame(t);t=10;s.endFrame(f);
+  s.record(e('outside',12,24,{partition:'outside',execution:true}));
+  s.record(e('already-known',14,20,{partition:'outside',execution:true}));
+  s.record(e('blocking',22,27,{partition:'wait',blocking:true,evidence:'synchronous blocking bracket'}));
+  s.record(e('raf-pending',28,48,{track:'scheduler',partition:'wait',blocking:false,evidence:'nonblocking registration'}));
+  t=50;s.beginFrame(t);
+  const first=s.report().budgets[0], values=b=>[b.intervalMs,b.mainCallbackWallMs,b.outsideCallbackWallMs,b.confirmedWaitMs,b.unattributedMs,b.balanceErrorMs];
+  assert.deepEqual(values(first),[50,10,12,3,25,0]);
+  for(let i=0;i<30400;i++)
+    s.record(e('spam'+i,50,51,{kind:'sampled-child',partition:'frame'}));
+  s.record(e('too-late',28,34,{partition:'outside',execution:true}));
+  s.observeBrowserEntry('longtask',{startTime:8,duration:44,name:'private'});
+  s.observeBrowserEntry('event',{startTime:27,duration:64,processingStart:28,processingEnd:38,target:'private'});
+  s.observeBrowserEntry('gc',{startTime:31,duration:5});
+  const decoded=expandTimelineEvents(JSON.parse(JSON.stringify(packTimelineForCopy(s.report()))));
+  assert.deepEqual(values(decoded.budgets[0]),values(first));
+  assert.deepEqual(decoded.budgets[0].browserEvidenceOverUnknown,{unionMs:25,byTypeMs:{longtask:25,event:10,gc:5}});
+  assert.equal(decoded.accounting.observedBudgetMeans.lateProofRecordsNotBackfilled,1);
+  for(const [lane,x] of Object.entries(decoded.coverage.lanes))assert.equal(x.acceptedSinceReset,x.overwrittenSinceReset+x.records,lane);
+  assert.ok(decoded.coverage.recordsOverwritten>=30397);
+  assert.ok(!JSON.stringify(decoded.browserCorrelation).includes('private'));
+});
+
+test('budget mean reports equal per-window denominators without mistaking missing evidence for measured zero',()=>{
+  let t=0;const s=createDebugTimeline({now:()=>t});
+  let f=s.beginFrame(t);t=10;s.endFrame(f);
+  s.record(e('outside',10,22,{partition:'outside',execution:true}));
+  t=50;f=s.beginFrame(t);t=56;s.endFrame(f);
+  t=70;s.beginFrame(t);
+  const {accounting,budgets}=s.report(),a=accounting.observedBudgetMeans;
+  assert.equal(a.denominator,2);
+  assert.equal(budgets[1].outsideCallbackWallMs,null);
+  assert.equal(accounting.summaries.outsideCallbackWallMs.samples,1);
+  assert.deepEqual(a.ms,{intervalMs:35,mainCallbackWallMs:8,outsideCallbackWallMs:6,confirmedWaitMs:0,unattributedMs:21});
+});
+
+test('severe anomaly envelope and other lanes survive noisy main records and GPU delayed correlation',()=>{
+  let t=0;const s=createDebugTimeline({now:()=>t,eventLimit:8,frameLimit:4,anomalyMs:24,anomalyEventLimit:18,anomalyLimit:1});
+  for(const a of [0,10,20]){
+    t=a;const f=s.beginFrame(t);t+=2;s.endFrame(f);
+  }
+  s.observeBrowserEntry('longtask',{startTime:14,duration:52});
+  for(let i=0;i<1400;i++)s.record(e('pre'+i,21,22,{kind:'stress'}));
+  for(const a of [80,90,100,110,135,145,155]){
+    t=a;const f=s.beginFrame(t);t+=2;s.endFrame(f);
+  }
+  s.record(e('lateGPU',null,null,{domain:'gpu',track:'query',frameId:3,durationMs:4}));
+  s.clock('worker-fit',{offsetMs:0,errorMs:1});
+  s.record(e('crossing',78,83,{domain:'worker',track:'worker',clock:'worker-fit',execution:true,partition:null}));
+  const {coverage,anomalies}=s.report(),a=anomalies[0];
+  assert.equal(a.gapMs,60);
+  assert.equal(a.postWindowComplete,true);
+  assert.deepEqual(a.frameEnvelopes.map(f=>f.id),[1,2,3,4,5]);
+  assert.ok(a.events.some(e=>e.id==='lateGPU'));
+  assert.ok(a.events.some(e=>e.kind==='browser.longTask'));
+  assert.ok(a.events.some(e=>e.id==='crossing'));
+  assert.ok(a.retentionByLane.main.droppedOnBudget>0);
+  assert.ok(a.retentionByLane.browser.retained>0);
+  assert.equal(coverage.lowerPriorityAnomaliesNotRetained,1);
+  assert.equal(a.candidates.largestOccupiedSpanPerTrack.find(f=>f.id==='crossing').nominalOverlapMs,2);
+  assert.ok(a.events.length<=18);
+});
+
+test('LoAF reports actual optional duration properties and bounds plain data per entry and capture epoch',()=>{
+  let t=50;const s=createDebugTimeline({now:()=>t});
+  const script=()=>({startTime:68,duration:15,executionStart:70,forcedStyleAndLayoutDuration:3,sourceURL:'PRIVATE'});
+  assert.equal(s.observeBrowserEntry('long-animation-frame',{startTime:44,duration:80}),false);
+  assert.equal(s.observeBrowserEntry('long-animation-frame',{startTime:60,duration:80,styleAndLayoutStart:105,
+    renderStart:85,styleDuration:6,layoutDuration:4,scripts:Array.from({length:10},script)}),true);
+  assert.equal(s.observeBrowserEntry('long-animation-frame',{startTime:66,duration:72}),true);
+  const first=s.report().browserCorrelation, [a,b]=first.entries;
+  assert.deepEqual([a.detail.renderStartMs,a.detail.styleAndLayoutStartMs,a.detail.styleDurationMs,a.detail.layoutDurationMs],[85,105,6,4]);
+  assert.equal(a.detail.scripts.length,8);assert.equal(first.counters['long-animation-frame'].scriptsOmitted,2);
+  assert.equal(b.detail.styleDurationMs,null);assert.equal(b.detail.layoutDurationMs,null);
+  assert.ok(!JSON.stringify(first).includes('PRIVATE'));
+  t=140;s.reset();assert.equal(s.observeBrowserEntry('event',{startTime:130,duration:80,processingStart:150,processingEnd:151}),false);
+  assert.equal(s.report().browserCorrelation.entries.length,0);
+  assert.equal(s.report().browserCorrelation.counters.event.preCapture,1);
+  assert.equal(s.report().coverage.capabilities['browser.long-animation-frame'].status,'not-sampled');
+});
+
+test('scheduler decomposition keeps signed timestamp offsets separate from measured registration and timer delays',()=>{
+  let t=0,queued;
+  const env={performance:{now:()=>t},Date:{now:()=>t},document:{hidden:false},
+    requestAnimationFrame(fn){queued=fn;return 2;},cancelAnimationFrame(){}};
+  const owner={env,active:true,focused:true,subscribe(){return ()=>{};}};
+  const d=new PlatformFrameDriver(owner,()=>{t+=3;});const s=createDebugTimeline({now:()=>t});
+  const release=instrumentFrameDriver(d,s);
+  d.start();t=12;queued(9);t=26;queued(28);
+  const [b]=s.report().budgets;
+  assert.deepEqual(b.dispatch,{path:'direct-raf',requestToEntryMs:12,requestToRafTimestampMs:9,
+    rafTimestampToEntryMs:3,timerPendingMs:null,timerPastRequestedDelayMs:null,visible:true,focused:true});
+  assert.equal(b.nextRafTimestamp,28);assert.equal(b.confirmedWaitMs,null);
+  assert.equal(s.report().scheduler.timestampCadence.totalMs,19);
+  t=40;queued(35);assert.equal(s.report().scheduler.timestampToEntrySigned.p50Ms,-2);
+  release();d.dispose();
+});
+
+test('anomaly retains a long measured GL bracket after hundreds of earlier tiny same-lane spans',()=>{
+  let t=0;const s=createDebugTimeline({now:()=>t,eventLimit:8,anomalyMs:40,anomalyEventLimit:16});
+  const f=s.beginFrame(t);
+  for(let i=0;i<280;i++)s.record(e('early'+i,1,1.005,{kind:'game.character.bone-palette',frameId:f.id}));
+  s.record(e('slow-api',4,250,{kind:'reflection',domain:'main',track:'gl-api',partition:null,frameId:f.id}));
+  t=252;s.endFrame(f);t=315;s.beginFrame(t);
+  for(let i=0;i<2200;i++)s.record(e('churn'+i,315,316,{frameId:2}));
+  const report=expandTimelineEvents(JSON.parse(JSON.stringify(packTimelineForCopy(s.report())))),a=report.anomalies[0];
+  assert.equal(a.gapMs,315);
+  assert.ok(report.events.every(e=>e.id!=='slow-api'));
+  assert.ok(a.events.some(e=>e.id==='slow-api'));
+  assert.equal(a.candidates.largestObservedBracketPerTrack.find(x=>x.id==='slow-api').nominalOverlapMs,246);
+  assert.ok(!a.candidates.largestOccupiedSpanPerTrack.some(x=>x.id==='slow-api'));
+  assert.equal(report.budgets[0].mainCallbackWallMs,252,'GL bracket never added a second time');
+});
+
+test('a much slower neighboring callback becomes the anomaly trigger and keeps both following envelopes',()=>{
+  let t=0;const s=createDebugTimeline({now:()=>t,eventLimit:8,anomalyMs:50,anomalyLimit:1});
+  const first=s.beginFrame(t);
+  s.record(e('first-small-work',0,10,{frameId:first.id}));
+  t=12;s.endFrame(first);t=55;const second=s.beginFrame(t);
+  s.record(e('actual-worst-work',55,307,{frameId:second.id,execution:true}));
+  t=308;s.endFrame(second);
+  for(const a of [370,380,390,400]){t=a;const next=s.beginFrame(t);t+=2;s.endFrame(next);}
+  const report=s.report(),v=report.anomalies[0];
+  assert.equal(v.frameId,2);assert.equal(v.gapMs,315);assert.equal(v.maxObservedGapMs,315);
+  assert.equal(v.overThresholdInCluster,2);assert.equal(report.coverage.neighborAnomaliesPromoted,1);
+  assert.deepEqual(v.range,[1,4]);assert.deepEqual(v.frameEnvelopes.map(e=>e.id),[1,2,3,4]);
+  assert.equal(v.candidates.largestOccupiedSpanPerTrack[0].id,'actual-worst-work');
+});
+
+test('late unaligned Match Worker reply keeps only local durations attached to a retained real RTT',async()=>{
+  const {createMatchWorkerTimeline}=await import('../debug-worker-timeline.mjs');
+  let t=0;const s=createDebugTimeline({now:()=>t,eventLimit:8,anomalyMs:48});
+  const w=createMatchWorkerTimeline(s,{now:()=>t,timeOrigin:null});
+  t=140;const f=s.beginFrame(t);t=145;s.endFrame(f);
+  t=169;const message={frames:[{id:1}]};
+  w.dispatch(message,[],{begin:0,queued:0,oldestQueued:0},()=>{});
+  for(const start of [195,205,215,225]){
+    t=start;const next=s.beginFrame(t);t+=3;s.endFrame(next);
+  }
+  t=610;
+  const reply=w.receive({id:1,first:1,count:1,workerTimeline:{
+    token:message.timelineTag,enter:5000,stepped:5036,post:5040,origin:null
+  }},t,t);
+  assert.equal(reply.measured.roundTripMs,441);
+  assert.equal(reply.measured.deliveryUnassignedMs,401);
+  assert.equal(reply.measured.enqueueToHandlerMs,610);
+  s.record(e('unrelated-local',7000,7050,{domain:'worker',track:'worker:match',kind:'worker-simulate',
+    clock:'unrelated:unaligned',partition:null,execution:true,taskId:'different-task'}));
+  const r=expandTimelineEvents(JSON.parse(JSON.stringify(packTimelineForCopy(s.report())))), a=r.anomalies[0];
+  assert.ok(a.events.some(x=>x.kind==='worker-round-trip'&&x.taskId===reply.sample));
+  const local=a.events.filter(x=>x.domain==='worker');
+  assert.deepEqual(local.map(x=>[x.kind,x.ms,x.mainStart,x.mainEnd,x.frameId]),[
+    ['worker-simulate',36,null,null,null],['worker-pack-reply',4,null,null,null]
+  ]);
+  assert.equal(a.workerAttachedWithoutPlacement,2);
+  assert.ok(!a.candidates.largestOccupiedSpanPerTrack.some(x=>x.domain==='worker'));
+  assert.ok(!r.parallel.observedPairs.some(x=>x.tracks.some(k=>k.startsWith('worker:'))));
+  assert.ok(r.budgets.every(b=>b.confirmedWaitMs===null));
+});
+
+test('a retired RTT releases its Worker quota for a subsequent retained task',()=>{
+  let t=0;const s=createDebugTimeline({now:()=>t,eventLimit:16,anomalyMs:50,anomalyEventLimit:8});
+  const rtt=(taskId,start,end)=>s.record({id:taskId+':rtt',taskId,domain:'main',track:'worker:match',
+    kind:'worker-round-trip',clock:'main',basis:'measured',start,end,execution:false});
+  const sim=(taskId,d)=>s.record({id:taskId+':sim',taskId,domain:'worker',track:'worker:match',
+    kind:'worker-simulate',clock:taskId+':unaligned',basis:'measured',start:5000,end:5000+d,execution:true});
+  const first=s.beginFrame(t);t=2;s.endFrame(first);
+  t=40;rtt('A',1,40);sim('A',38);
+  t=55;const next=s.beginFrame(t);t=57;s.endFrame(next);
+  t=100;rtt('B',0,100);sim('B',4);
+  const a=s.report().anomalies[0];
+  assert.equal(a.retentionByLane.worker.capacity,1);
+  assert.ok(a.events.some(x=>x.id==='B:rtt'));
+  assert.equal(a.workerAttachmentsRetiredWithRtt,1);
+  assert.deepEqual(a.events.filter(x=>x.domain==='worker').map(x=>[x.id,x.ms,x.mainStart]),[['B:sim',4,null]]);
+});

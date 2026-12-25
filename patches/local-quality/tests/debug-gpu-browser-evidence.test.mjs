@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createPhaseAttribution} from '../debug-phase-attribution.mjs';
 import {createGpuBrowserEvidence} from '../debug-gpu-browser-evidence.mjs';
 import {createGpuRenderTimer,installHitchTracer} from '../range-hitch-tracer.mjs';
 
@@ -88,10 +89,10 @@ test('legacy reserve independent of pending detail; disjoint poisons both; off k
 test('zero-timeout fence bounds are not CPU/GPU time, lifecycle disposes pending; unavailable is not zero',()=>{
   const f=fixture({timerExt:false}),c=createGpuBrowserEvidence(f.game,{env:f.env,now:f.now});
   c.resources(f.renderer,1); c.fenceTick(f.gl,1001,53);const initial=f.now();
-  f.step(4);c.fenceTick(f.gl,1002,54);f.step(9);f.wait('CONDITION_SATISFIED');c.fenceTick(f.gl,1003,55);
-  const s=c.snapshot();assert.deepEqual(s.fence.lastBounds,{frameId:1001,hostIssuedMs:initial,completionNotBeforeMs:initial+4,completionNotAfterMs:initial+13,polls:2});
+  f.step(4);c.fenceTick(f.gl,1002,54);f.step(36);f.wait('CONDITION_SATISFIED');c.fenceTick(f.gl,1003,55);
+  const s=c.snapshot();assert.deepEqual(s.fence.lastBounds,{frameId:1001,hostIssuedMs:initial,completionNotBeforeMs:initial+4,completionNotAfterMs:initial+40,polls:2,lateObservation:false});
   assert.ok(!f.rows.some(r=>r.partition==='wait'));assert.equal(s.fence.signaled,1);assert.equal(f.caps['gpu.fenceBound'].status,'estimated');
-  c.fenceTick(f.gl,1004,106);c.releaseContext();assert.equal(c.snapshot().fence.dropped,1);assert.equal(c.snapshot().fence.pending,0);
+  c.fenceTick(f.gl,1004,106);c.releaseContext();assert.equal(c.snapshot().fence.retired,1);assert.equal(c.snapshot().fence.pending,0);
   c.fenceTick(null,1005,107);assert.equal(f.caps['gpu.fenceBound'].status,'unavailable');assert.equal(s.metrics['gpu.terrainDraw'],undefined);
   c.dispose();
 });
@@ -182,4 +183,103 @@ test('sparse stage queries cover a stable list without issuing a second query or
   assert.equal(coverage.submitted,7);assert.equal(coverage.ordinalMisses,1);
   assert.equal(coverage.eligibleInvocations,43);assert.equal(c.snapshot().recentGpu[1].drawOrdinalZeroBased,5);
   timer.dispose();c.dispose();
+});
+
+test('fence attempts, polling and terminal handle outcomes reconcile; a bad phone never polls every frame forever',()=>{
+  const f=fixture(),c=createGpuBrowserEvidence(f.game,{env:f.env,now:f.now});
+  c.fenceTick(f.gl,0,53,false);assert.equal(c.snapshot().fence.issued,0);
+  c.fenceTick(f.gl,1,53);for(let i=1;i<=180;i++){f.step(1);c.fenceTick(f.gl,i+1,200+i,false);}
+  let x=c.snapshot().fence;
+  assert(x.notSignaledPolls>1&&x.notSignaledPolls<6);
+  assert.equal(x.issued,1);assert.equal(x.pending,1);assert.equal(x.issuedBalance,0);
+  f.step(1001);c.fenceTick(f.gl,200,600,false);x=c.snapshot().fence;
+  assert.equal(x.censored,1);assert.equal(x.pending,0);assert.equal(x.signaled,0);assert.equal(x.issuedBalance,0);
+  assert.equal(x.lastBounds,null);assert.equal(x.retiredOrFailedReasons['observation-deadline'],1);
+  c.fenceTick(f.gl,201,106);f.step(1200);f.wait('CONDITION_SATISFIED');c.fenceTick(f.gl,202,107);
+  x=c.snapshot().fence;assert.equal(x.lateSignaled,1);assert.equal(x.signaled,1);assert.equal(x.issuedBalance,0);
+  assert.equal(x.lastBounds.lateObservation,true);
+  f.gl.fenceSync=()=>null;c.fenceTick(f.gl,203,159);x=c.snapshot().fence;
+  assert.equal(x.attempts,3);assert.equal(x.issueFailures,1);assert.equal(x.issued,2);assert.equal(x.issuedBalance,0);
+  c.reset();x=c.snapshot().fence;assert.equal(x.issued,0);assert.equal(x.polls,0);assert.deepEqual(x.retiredOrFailedReasons,{});c.dispose();
+});
+
+test('Worker-like between-frame atlas executions cover actual paint targets without consuming legacy frame or waiting',()=>{
+  const f=fixture(),r=f.renderer,tracer=installHitchTracer(f.game,{env:f.env,now:f.now,gpuEvery:7});
+  // Real paint runs the same renderer outside game._frame when a Worker reply
+  // is presented. Capture that path without inventing a frame assignment.
+  const start=f.issued.length,atlas=f.G.paint;
+  atlas.rt={dry:false};const prior=r.getRenderTarget;r.getRenderTarget=()=>atlas.rt;
+  r.render(atlas.scene); // outside _frame but still in its owned rAF callback
+  assert.equal(f.issued.length,start);
+  f.sink.frameId=null;
+  r.render({}); // mismatch does not consume a sample
+  r.render(atlas.scene);
+  assert.equal(f.issued.length,start+1);
+  assert.deepEqual(f.issued.at(-1).ops,['atlas']);
+  r.getRenderTarget=prior;
+  for(let i=0;i<7;i++)f.frame(tracer);
+  const snap=tracer.snapshot(),c=snap.gpuBrowserEvidence.coverage.atlasOutsideFrame;
+  assert.equal(c.submitted,1);assert.equal(c.settled,1);assert.equal(snap.gpuStats.shared.submitted,1);
+  const x=f.rows.find(x=>x.kind==='detail.atlasOutsideFrame');
+  assert.equal(x.frameId,undefined);assert.equal(x.start,null);assert.equal(x.durationMs,1.25);
+  tracer.dispose();assert.equal(Object.hasOwn(r,'render'),false);
+});
+
+test('real existing API call at 246ms is distinguished from a same-length wholly unobserved renderer stall',()=>{
+  const run=({driver,focus})=>{
+    const f=fixture();f.env.location={search:focus?'?renderTrace=1':''};
+    const actual=[];const g=f.gl;
+    g.getActiveUniform=()=>{actual.push('reflection');if(driver)f.step(246);};
+    g.drawElements=()=>{actual.push('draw');if(focus)f.step(38);};
+    const real=function(){g.getActiveUniform();if(!driver)f.step(246);g.drawElements();};
+    f.renderer.render=real;
+    const p=createPhaseAttribution(f.game,{env:f.env,now:f.now});
+    p.bindGL(g);p.render(focus?1:16,()=>f.renderer.render(f.game.R.scene),null,[]);
+    const w=p.snapshot().render.attribution.slowFrames[0];
+    assert.equal(f.renderer.render,real);
+    assert.deepEqual(actual,['reflection','draw']);
+    assert.equal(w.elapsedMs,focus?284:246);
+    assert.equal(w.unobservedApiCalls,0);
+    const row=w.retainedLongest.find(x=>x.kind==='gl.getActiveUniform');
+    if(driver){assert.equal(row.durationMs,246);assert.equal(w.maxUnassignedInterval,null);}
+    else {
+      assert.equal(row,undefined);assert.equal(w.maxUnassignedInterval.end-w.maxUnassignedInterval.start,246);
+      assert.match(f.rows.find(x=>x.kind==='render.unassigned').evidence,/cannot identify GC/);
+    }
+    if(focus)assert.equal(w.retainedLongest.find(x=>x.kind==='gl.drawElements').durationMs,38);
+    p.dispose();
+  };
+  run({driver:true,focus:false});run({driver:false,focus:true});
+});
+
+test('default light mode leaves ordinary unsampled frames free of extra render wrappers and preserves unknown cause',()=>{
+  const f=fixture(),p=createPhaseAttribution(f.game,{env:f.env,now:f.now});
+  const render=f.renderer.render;p.bindGL(f.gl);
+  const a=f.now();p.render(1,()=>{assert.equal(f.renderer.render,render);f.step(246);},null,[]);
+  p.noteUnsampledRender(1,a,f.now());const d=p.snapshot().render.attribution;
+  assert.equal(d.mode,'legacy-stride-pass-and-api');assert.equal(d.slowCount,0);assert.equal(d.unsampledSlowCount,1);
+  assert.equal(d.unsampledSlowFrames[0].elapsedMs,246);assert.equal(d.unsampledSlowFrames[0].observedApiMs,null);
+  assert.equal(d.unsampledSlowFrames[0].cause,null);p.dispose();
+});
+
+test('an elapsed-query result or loss from a previous capture epoch cannot populate new metrics, even if the sink object is reused',()=>{
+  const f=fixture(),c=createGpuBrowserEvidence(f.game,{env:f.env,now:f.now});
+  f.sink.captureEpoch=0;c.arm();const old=c.meta({commonFrameId:11});
+  const attempt={ms:17,tag:'detail.atlas',meta:old};c.settled(attempt);
+  assert.equal(c.snapshot().metrics['gpu.detail.atlas.elapsedMs'].count,1);
+  f.sink.captureEpoch++;c.settled(attempt);c.drop(attempt,'context-lost');
+  assert.deepEqual(c.snapshot().metrics,{});assert.equal(c.snapshot().coverage.atlas.dropped,0);
+  const oldAgain=c.meta({commonFrameId:12});c.reset();c.settled({...attempt,meta:oldAgain});
+  assert.deepEqual(c.snapshot().metrics,{});c.dispose();
+});
+
+test('a 246ms frame is kept as worst evidence even after 40 later moderate hitches',()=>{
+  const f=fixture();f.env.location={search:'?renderTrace=1'};const fn=()=>f.step(246),slow=()=>f.step(13);
+  const p=createPhaseAttribution(f.game,{env:f.env,now:f.now});
+  p.bindGL(f.gl);
+  p.render(1,fn,null,[]);for(let i=2;i<=41;i++)p.render(i,slow,null,[]);
+  const w=p.snapshot().render.attribution;
+  assert.equal(w.slowCount,41);assert.ok(w.slowFrames.length<=6);
+  assert.equal(w.slowFrames.find(r=>r.frame===1).elapsedMs,246);
+  assert.ok(w.slowFrames.some(r=>r.frame===41));p.dispose();
 });

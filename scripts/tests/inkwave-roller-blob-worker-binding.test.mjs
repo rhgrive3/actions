@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {NATIVE_MUSIC_TIMER_SOURCE as SOURCE,hashBytes,recordLoadedModuleResponse,verifyLoadedModules,
  createBlobWorkerEvidence,recordBlobWorkerCreation,observeGeneratedWorker,bindBlobWorkerEvidence,installBlobWorkerObserver} from '../lib/inkwave-roller-uuid-comparison.mjs';
-import {MUSIC_TIMER_PROBE_SOURCE as PROBE} from '../lib/inkwave-roller-blob-provenance.mjs';
+import {BASELINE_MUSIC_TIMER_SOURCE as BASELINE} from '../lib/inkwave-roller-blob-provenance.mjs';
 const ORIGIN='http://127.0.0.1:1234';
 const creatorPath='src/audio/music.js';
 const creatorCode=`class Music{_startTimer(){const src=${JSON.stringify(SOURCE)};const url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));return new Worker(url);}}`;
@@ -58,7 +58,10 @@ test('repeated identical owner loads bind two distinct native timers without acc
 test('minified native timer keeps lexical URL identity across callback name reuse',async()=>{
  const {transform}=await import('esbuild');
  const fs=await import('node:fs');
- const source=fs.readFileSync(new URL('../../inkwave-public/src/audio/music.js',import.meta.url),'utf8');
+ const upstream=fs.readFileSync(new URL('../../inkwave-public/src/audio/music.js',import.meta.url),'utf8');
+ // audio-adapter.mjs replaces the timer literal at build time.
+ const source=upstream.replace(/const src = 'let id=0;onmessage=[^']*';/,()=>`const src = '${SOURCE}';`);
+ assert.notEqual(source,upstream);
  const {code}=await transform(source,{minify:true,format:'esm',target:'es2022'});
  const f=await fixture(ORIGIN,code);await native(f);
  const nested=creatorCode.replace('return new Worker(url);','const onerror=()=>{const url=this.worker;return url;};return new Worker(url);');
@@ -186,13 +189,13 @@ test('A/A generated service-worker provenance is pinned only after frozen native
 });
 
 
-test('reviewed probe timer binds only to the exact timer literal at the pinned callsite',async()=>{
- const code=creatorCode.replace(JSON.stringify(SOURCE),JSON.stringify(PROBE));
- const f=await fixture(ORIGIN,code), url='blob:'+ORIGIN+'/native-probe';
- const identity=await native(f,url,PROBE);
- assert.equal(identity.modules['@generated/native-music-timer-worker'].sha256,hashBytes(PROBE));
+test('reviewed historical timer binds only to the exact timer literal at the pinned callsite',async()=>{
+ const code=creatorCode.replace(JSON.stringify(SOURCE),JSON.stringify(BASELINE));
+ const f=await fixture(ORIGIN,code), url='blob:'+ORIGIN+'/native-baseline';
+ const identity=await native(f,url,BASELINE);
+ assert.equal(identity.modules['@generated/native-music-timer-worker'].sha256,hashBytes(BASELINE));
  assert.deepEqual(verifyLoadedModules(identity.modules,f.manifest),identity);
  await assert.rejects(native(await fixture(ORIGIN,code),url,SOURCE),/differ from the pinned native callsite/);
- await assert.rejects(native(await fixture(),url,PROBE),/differ from the pinned native callsite/);
- await assert.rejects(native(await fixture(ORIGIN,code),url,PROBE+';'),/Unreviewed Blob worker bytes/);
+ await assert.rejects(native(await fixture(),url,BASELINE),/differ from the pinned native callsite/);
+ await assert.rejects(native(await fixture(ORIGIN,code),url,BASELINE+';'),/Unreviewed Blob worker bytes/);
 });

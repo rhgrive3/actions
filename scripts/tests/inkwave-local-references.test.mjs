@@ -95,8 +95,9 @@ test('mapped target symlinks cannot escape repository even with matching bytes',
  const nested=path.join(root,'repo');copied(nested);const r=SOURCE_SITE_REFERENCES[0];const old=path.join(nested,r.target);fs.renameSync(old,path.join(root,'saved.mjs'));fs.symlinkSync(path.join(root,'saved.mjs'),old);assert.throws(()=>verifyMappedReference(nested,r.source,r.ref),/escapes repository/);
 }));
 test('emitted proof requires exact input keys and both root/versioned artifact digests',()=>{
- const rows=SOURCE_SITE_REFERENCES.filter((r,i)=>i===0||newRuntimeOwners.has(r.source));
- assert.equal(rows.length,3);
+ const rows=SOURCE_SITE_REFERENCES.filter((r,i)=>i===0||newRuntimeOwners.has(r.source)||
+  r.source==='inkwave-public/src/dev/profile-lab-child.mjs');
+ assert.equal(rows.length,4);
  for(const r of rows)fixture(root=>{
   const rev='a'.repeat(64),data=Buffer.from('export const fixture=true;');
   const files={[r.sourceInputKey]:r.sourceSha256,[r.inputKey]:r.targetSha256};const paths=[r.target,'_versions/'+rev+'/'+r.target];const artifacts=Object.fromEntries(paths.map(p=>[p,sha(data)]));for(const p of paths)put(root,p,data);
@@ -105,7 +106,8 @@ test('emitted proof requires exact input keys and both root/versioned artifact d
   // Gear and profiler updates kept the same edges but changed their pinned inputs.
   const previousProofs={
    'inkwave-public/local-hair/game-boot.mjs':[r.inputKey,'54d4d843091807d7016ccc372b882e8dcc088ac4bd96091114b3dfccbda9392c','e0f7330d6b38f5ebedec7da6c5f509e1b07762bf0cde120575cffe148b3037a4'],
-   'inkwave-public/src/game/showcase.js':[r.sourceInputKey,'2ec5a7a3906e96e4f17997d443a3f0a1ffec51f3afba117ff20590e303d20004']
+   'inkwave-public/src/game/showcase.js':[r.sourceInputKey,'2ec5a7a3906e96e4f17997d443a3f0a1ffec51f3afba117ff20590e303d20004'],
+   'inkwave-public/src/dev/profile-lab-child.mjs':[r.sourceInputKey,'f1343750165a19873a4a0da49c1a2704d1e925760d6102a7702cee8a12ed678e']
   };
   const previous=previousProofs[r.source];
   if(previous){

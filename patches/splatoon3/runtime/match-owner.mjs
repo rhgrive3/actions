@@ -152,9 +152,10 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
         const t = pending.get(f.id)?.timeline;
         if (t?.trace === trace) { timing=t; break; }
       }
-      if (timing)
-        trace.dispatch(message, buffers, timing, () => worker.postMessage(message, buffers), ping => worker.postMessage(ping));
-      else worker.postMessage(message, buffers);
+      if (timing) {
+        timing.oldestQueued=pending.get(message.frames[0].id)?.sent;
+        trace.dispatch(message,buffers,timing,()=>worker.postMessage(message,buffers));
+      } else worker.postMessage(message,buffers);
     });
     function close() {
       if (disposed) return;
@@ -322,7 +323,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           stats.maxPending = Math.max(stats.maxPending, pending.size);
           if (verify) {
             paint._workerDirty.clear();
-            if (timing) trace.dispatch(packet, [], timing, () => worker.postMessage(packet), ping => worker.postMessage(ping));
+            if (timing) trace.dispatch(packet, [], timing, () => worker.postMessage(packet));
             else worker.postMessage(packet);
           } else if (timing) mailbox.put(packet, value => {
             timing.cloneStart = trace.now();
@@ -361,7 +362,9 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
         const arrival = probe?.awaiting || trace?.awaiting ? performance.now() : null;
         const data = event.data;
         if (data?.type === 'debug-match-clock-ack') {
-          trace?.clockReply(data, arrival);
+          if(game.match===m && G.match===m && flow.current() && !G.netm &&
+            trace?.clockReply(data,arrival) && stats.sent===stats.received)
+            trace.calibrate(ping=>worker.postMessage(ping),true);
           return;
         }
         const accessEnd = arrival !== null && trace?.awaiting ? trace.now() : null;
@@ -402,6 +405,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             stage = 'active';
             stats.state = verify ? 'verifying' : 'running';
             m._simulationOwner = owner;
+            trace?.calibrate(ping=>worker.postMessage(ping));
             resolve();
             return;
           }
@@ -410,7 +414,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           const traceRow = accessEnd !== null ? trace.receive(data, arrival, accessEnd) : null;
           stats.received = data.id;
           stats.ticks += data.count;
-          stats.maxAckMs = Math.max(stats.maxAckMs, performance.now() - pending.get(first).sent);
+          stats.maxAckMs = Math.max(stats.maxAckMs, (arrival??performance.now()) - pending.get(first).sent);
           stats.maxBatch = Math.max(stats.maxBatch, data.id - first + 1);
           if (verify) {
             const expected = pending.get(data.id).proof;
@@ -441,11 +445,13 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             stats.presentMs += spent;
             stats.maxPresentMs = Math.max(stats.maxPresentMs, spent);
           }
-          const ackStart = traceRow ? trace.now() : null;
+          const ackStart = traceRow ? trace.beginAck(traceRow) : null;
           for (let id = first; id <= data.id; id++) pending.delete(id);
           if (!verify && m.state !== 'judge' && m.state !== 'results')
             mailbox.complete(first, data.id, [data.cells.buffer, data.atlas.buffer]);
           if (traceRow) trace.ack(traceRow, ackStart, trace.now());
+          if (trace && stats.sent===stats.received && m.state!=='judge' && m.state!=='results')
+            trace.calibrate(ping=>worker.postMessage(ping));
           if (verify ? data.proof[1] === 'judge' : m.state === 'judge' || m.state === 'results') close();
         } catch (error) {
           fail(error);
