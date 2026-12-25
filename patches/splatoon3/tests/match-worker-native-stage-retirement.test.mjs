@@ -45,7 +45,7 @@ async function runRound(source, optimization) {
   f.setRandom(()=>.375);
   const weapons=m.actors.map(a=>a.weaponId),slots=m.actors.map(()=>null);
   const d={type:'init',opts:profileOpts,verify:false,random,nav:{},time:0,settings:G.settings,mobile:{},profile:G.profile,
-   teamHex:G.teamHex,quality:{},level:source,optimization,size,cell,camera:f.cameraSample(G),slots,weapons,grid:G.paint.grid.length,turfTotal:G.paint.turfTotal};
+   teamHex:G.teamHex,quality:{},level:source,optimization,unseenPoses:!optimization,size,cell,camera:f.cameraSample(G),slots,weapons,grid:G.paint.grid.length,turfTotal:G.paint.turfTotal};
   m.dispose();
   const {port1:page,port2:worker}=new MessageChannel();
   const reply=async(type)=>{const [p]=await once(page,'message');if(p.type==='error')throw Error(p.message+'\n'+p.stack);assert.equal(p.type,type);return p;};
@@ -55,6 +55,7 @@ async function runRound(source, optimization) {
     f.listen();await reply('boot');
     page.postMessage(d);const ready=await reply('ready');
     assert.equal(ready.turfPack,false);
+    assert.equal(G.poseUnseen,!optimization,'the native pose option keeps its existing Worker admission');
     const ownLevel=G.level,sourceCount=ownLevel.data.manifest.faces?.length??0;
     const before=G.paint.coverage();
     // Direct real CPU paint plus support ray to exercise the same live chart,
