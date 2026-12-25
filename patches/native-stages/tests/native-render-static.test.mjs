@@ -127,6 +127,29 @@ test('native glass retains pixel-frequency reflections while matte source surfac
  glass.display.dispose();display.dispose();
 });
 
+test('matte stage light moves to the vertices; shadows, glass, normal maps and other light setups do not',async()=>{
+ const {display}=await fixture(),mat=display.group.children[0].material;
+ const compile=(material,change={})=>{const shader={vertexShader:THREE.ShaderLib.standard.vertexShader,fragmentShader:THREE.ShaderLib.standard.fragmentShader,envMap:true,normalMap:!!material.normalMap,envMapCubeUVHeight:1024,...change};material.onBeforeCompile(shader);return shader;};
+ const {vertexShader,fragmentShader}=compile(mat);
+ assert.match(mat.customProgramCacheKey(),/-vl$/);
+ assert.match(vertexShader,/vNativeDirect\.zw=nativeLight\(-nativeFrontNormal/,'silhouette vertices light both sides');
+ assert.ok(vertexShader.indexOf('bool nativeSingle=')<vertexShader.indexOf('vNativeDirect.xy='));
+ assert.ok(vertexShader.indexOf('uniform float roughness;')<vertexShader.indexOf('vec2 nativeLight('),'GLSL needs the uniform before its use');
+ assert.match(fragmentShader,/nativeDirect\*=getShadow\(directionalShadowMap\[0\]/,'the shadow stays per pixel');
+ assert.match(fragmentShader,/gl_FrontFacing\?vNativeDirect\.xy:vNativeDirect\.zw/);
+ // The original per-pixel block survives as the fallback for any other light setup.
+ const fallback=fragmentShader.slice(fragmentShader.indexOf('#else\n',fragmentShader.indexOf('vec2 nativeDirect=')));
+ for(const chunk of ['lights_physical_fragment','lights_fragment_begin','lights_fragment_end'])assert.ok(fallback.includes('#include <'+chunk+'>'),chunk);
+ for(const source of [vertexShader,fragmentShader])assert.match(source,/#if NUM_DIR_LIGHTS == 1 && NUM_HEMI_LIGHTS == 1 && NUM_POINT_LIGHTS == 0/);
+ assert.doesNotMatch(compile(mat,{envMap:false}).fragmentShader,/vNativeDirect/);
+ for(const change of [m=>{m.normalMap=new THREE.Texture();},m=>{m.roughnessMap=new THREE.Texture();},m=>{m.metalness=.1;},m=>{m.roughness=.24;}]){
+  const f=await fixture(),m=f.display.group.children[0].material;change(m);
+  assert.doesNotMatch(compile(m).fragmentShader,/vNativeDirect/);assert.doesNotMatch(m.customProgramCacheKey(),/-vl$/);f.display.dispose();
+ }
+ const low=await fixture(null,{},'low');assert.doesNotMatch(compile(low.display.group.children[0].material).fragmentShader,/vNativeDirect/);low.display.dispose();
+ display.dispose();
+});
+
 test('source materials preserve pixel-frequency IBL for normal maps at every strength and encoding',async()=>{
  const {display}=await fixture(),mat=display.group.children[0].material;
  mat.normalMap=new THREE.Texture();
