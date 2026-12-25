@@ -638,6 +638,19 @@ function adaptQualityLayer(rel, code) {
   }
   if (rel === 'src/core/mobile.js') return code;
   if (rel === 'src/ui/menus.js') {
+    // Keep an IME's Enter/arrow/Escape events native, including browsers
+    // that report 229 on the key which ends composition.
+    const compositionKey = "e.isComposing || e.keyCode === 229 || e.key === 'Process'";
+    code = replaceOnce(code,
+      '    if (typing) {',
+      '    if (typing) {\n' +
+      `      if (${compositionKey}) return true;\n`,
+      'menu forwarding does not consume a composing text field key');
+    code = replaceOnce(code,
+      '      // commit/cancel here so it works even if the engine forwards keys late; keep them away from the menu nav',
+      `      if (${compositionKey}) { e.stopPropagation(); return; }\n` +
+      '      // commit/cancel here so it works even if the engine forwards keys late; keep them away from the menu nav',
+      'locker and online name input preserve native composition');
     // Title -> MAIN used to synchronously kick off a decode() for every
     // day/dusk stage image (and desktop hero variant). On source-stage builds
     // this pins dozens of independent 800x450 SVG raster surfaces exactly as

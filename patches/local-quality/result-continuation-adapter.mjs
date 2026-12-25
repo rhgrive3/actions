@@ -12,7 +12,14 @@ export function adaptResultContinuation(rel, code, once) {
       "      : online ? null : this._btn({ id: 'rematch', label: 'REMATCH', icon: GLYPHS.reset, cls: 'iw-btn--wide iw-btn--primary iw-in iw-in--pop', sound: 'ui_confirm', accept: () => {\n        safeCall(() => this.api.rematch && this.api.rematch());\n      } });",
       "      : online ? null : this._btn({ id: 'rematch', label: 'REMATCH', icon: GLYPHS.reset, cls: 'iw-btn--wide iw-btn--primary iw-in iw-in--pop', sound: 'ui_confirm', accept: () => {\n        safeCall(() => this.api.prepareMatch?.());\n        safeCall(() => this.api.rematch && this.api.rematch());\n      } });",
       'standard rematch prepares match before restarting');
-    return once(code,'hostBack ? null : lobbyPill, rematch, home','hostBack ? null : lobbyPill, onlineTurf ? resultKeepButton(this, d) : rematch, resultChangeButton(this, d), home','continuation Turf result choice');
+    code=once(code,"    const el = h('div', { class: 'iw-screen iw-results'", `    const keepGoing = onlineTurf ? resultKeepButton(this, d) : null;
+    const changeGear = resultChangeButton(this, d);
+    const el = h('div', { class: 'iw-screen iw-results'`, 'allocate result actions once for layout and navigation');
+    code=once(code,'hostBack ? null : lobbyPill, rematch, home','hostBack ? null : lobbyPill, onlineTurf ? keepGoing : rematch, changeGear, home','continuation Turf result choice');
+    return once(code,`      el, initial: rematch || home,
+      onNav: (dir) => {`, `      el, initial: keepGoing && !keepGoing.disabled ? keepGoing : (rematch || changeGear || home),
+      onNav: (dir) => {
+        if (this._modal) return false;`, 'results focus primary action and let the active modal handle navigation');
   }
   if(rel==='src/main.js'){
     code="import { restoreResultShowcase } from '../patches/local-quality/result-continuation.mjs';\n"+code;
