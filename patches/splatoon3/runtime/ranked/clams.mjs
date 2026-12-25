@@ -852,7 +852,11 @@ export class ClamsRule {
     const losingTeam = 1 - winningTeam;
     const losingBasket = this.state.baskets[losingTeam];
     const winningBasket = this.state.baskets[winningTeam];
-    const hasPowerOpportunity = this._hasPower(losingTeam);
+    // Impact moves the last Power Clam from the field into a short barrier
+    // drill. A valid losing-side drill must not make the same throw ineligible
+    // for overtime merely because it reached the basket before the buzzer.
+    const pendingOpen = losingBasket.pendingBreak && !losingBasket.tucked && losingBasket.cooldown <= 0;
+    const hasPowerOpportunity = this._hasPower(losingTeam) || Boolean(pendingOpen);
     // baskets[team] is that team's ATTACK target, not its own defended goal.
     const winnerWindowOpen = losingBasket.barrierOpen;
     const loserWasLeadingWhenOpened = winningBasket.barrierOpen && !winningBasket.openedWhileLeading;
