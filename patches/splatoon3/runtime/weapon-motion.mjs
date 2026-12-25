@@ -96,8 +96,10 @@ export function installWeaponMotion({ Character, WeaponRunner, CHARACTER_TIMERS:
     const r = runner.call(this, s);
     const remoteTurret = this.s3RemoteTurretPose === true;
     const catalog = r?.a?.weapon?.catalogRecord?.family === 'dualies' ? r.catalogState : null;
-    if (this.s3WeaponMotionEnabled === false || !this.dual || !r ||
-        !(r.s3Turret || remoteTurret || catalog?.roll || catalog?.turret > 0 || catalog?.turretHeld)) return r;
+    const pose = this._workerDualiesPose;
+    if (this.s3WeaponMotionEnabled === false || !this.dual || !r) return r;
+    if (pose ? !(pose.dodge || pose.planted || pose.lock || r.dodge || r.lockT || r.s3Turret || catalog?.roll || catalog?.turret > 0 || catalog?.turretHeld)
+      : !(r.s3Turret || remoteTurret || catalog?.roll || catalog?.turret > 0 || catalog?.turretHeld)) return r;
     // Character already has the correct stationary dualies stance. Its old
     // lockT-only input misses continued turret fire after movement unlocks.
     // Remote state is a Character-only view, never a gameplay-runner mutation.
@@ -106,6 +108,13 @@ export function installWeaponMotion({ Character, WeaponRunner, CHARACTER_TIMERS:
     if (!view) {
       const character = this;
       view = new Proxy(r, { get(target, name) {
+        const workerPose = character._workerDualiesPose;
+        if (workerPose) {
+          if (name === 'dodge') return workerPose.dodge;
+          if (name === '_dodgeDir') return workerPose.direction;
+          if (name === 's3Turret') return workerPose.planted;
+          if (name === 'lockT') return workerPose.planted ? Math.max(EPS, workerPose.lock) : workerPose.lock;
+        }
         const value = Reflect.get(target, name, target);
         // Catalogue Dualies own a separate physical roll/turret state. Expose it
         // only to Character pose reads, never mutate the gameplay runner.

@@ -13,6 +13,7 @@ import { FixedClock, runSimulation } from './clock.mjs';
 import { prepareKitModels } from './special-presentation.mjs';
 import { prepareMatchCaches } from './match-warmup.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
+import { packDualiesPose } from './match-dualies-pose.mjs';
 import {
   applyMap,
   trackShots,
@@ -304,23 +305,23 @@ async function init(d) {
     const update = ch.update;
     ch.update = function (dt, anim) {
       const { s3Clock: clock } = game;
-      events.push([
-        'pose',
-        {
-          index,
-          dt,
-          anim: fields(anim),
-          move: { ...anim?.localMove },
-          root: this.root.position.toArray(),
-          rotation: this.root.quaternion.toArray(),
-          visible: this.visible,
-          hurt: this.hurt,
-          hold: m.actors[index].s3?.squidSpawn?.phase === 'aim',
-          advancing: clock.advancing,
-          finalTick: clock.finalTick,
-          undrawn: game._iwDebtUndrawnSlice,
-        },
-      ]);
+      const dualies = packDualiesPose(m.actors[index]);
+      const row = {
+        index,
+        dt,
+        anim: fields(anim),
+        move: { ...anim?.localMove },
+        root: this.root.position.toArray(),
+        rotation: this.root.quaternion.toArray(),
+        visible: this.visible,
+        hurt: this.hurt,
+        hold: m.actors[index].s3?.squidSpawn?.phase === 'aim',
+        advancing: clock.advancing,
+        finalTick: clock.finalTick,
+        undrawn: game._iwDebtUndrawnSlice,
+      };
+      if (dualies) row.dualies = dualies;
+      events.push(['pose', row]);
       return update.call(this, dt, anim);
     };
     const trigger = ch.trigger;

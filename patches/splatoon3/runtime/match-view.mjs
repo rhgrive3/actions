@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildThrownBombModel } from './bomb-models.mjs';
 import { holdSpawnPose } from './spawn-pose-motion.mjs';
+import { unpackDualiesPose } from './match-dualies-pose.mjs';
 import { emit } from '../../../src/core/ctx.js';
 import { captureFinishMapSnapshot } from './turf-finish.mjs';
 import { advanceIntroPresentation } from './intro-presentation.mjs';
@@ -65,13 +66,15 @@ function pose(G, a, row) {
     game = G.game,
     clock = game.s3Clock;
   const { advancing, finalTick } = clock,
-    undrawn = game._iwDebtUndrawnSlice;
+    undrawn = game._iwDebtUndrawnSlice,
+    priorDualies = ch._workerDualiesPose;
   try {
     clock.advancing = row.advancing;
     clock.finalTick = row.finalTick;
     game._iwDebtUndrawnSlice = row.undrawn;
     a.rewindSpawnPortrait?.();
     ch._presentationOnly = true;
+    if (row.dualies) ch._workerDualiesPose = unpackDualiesPose(ch, row.dualies);
     if (ch.visible !== row.visible) ch.setVisible(row.visible);
     holdSpawnPose(ch, row.hold);
     ch.setHurt(row.hurt, G.teamColors[a.enemyTeam]);
@@ -84,6 +87,7 @@ function pose(G, a, row) {
     clock.advancing = advancing;
     clock.finalTick = finalTick;
     game._iwDebtUndrawnSlice = undrawn;
+    if (row.dualies) ch._workerDualiesPose = priorDualies;
   }
 }
 
