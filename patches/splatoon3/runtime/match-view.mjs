@@ -4,7 +4,7 @@ import { holdSpawnPose } from './spawn-pose-motion.mjs';
 import { emit } from '../../../src/core/ctx.js';
 import { captureFinishMapSnapshot } from './turf-finish.mjs';
 import { advanceIntroPresentation } from './intro-presentation.mjs';
-import { presentWake, replayPaint, restore, withRandom } from './match-bridge.mjs';
+import { catalogStyleView, presentWake, replayPaint, restore, withRandom } from './match-bridge.mjs';
 
 // Each record is an existing PaintSystem._pushQuad call or a draw/dry
 // boundary. No body stamp, growth or turf credit may run twice.
@@ -101,6 +101,7 @@ function projectiles(G, d, detail) {
     old.delete(row.id);
     restore(shot, row.body, THREE);
     shot._workerWallDrop = row.wallDrop;
+    shot._workerCatalogStyle = row.catalogStyle && catalogStyleView(row.catalogStyle) || undefined;
     shot.owner = G.actors[row.owner];
     p.list.push(shot);
   }

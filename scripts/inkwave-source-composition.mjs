@@ -117,7 +117,7 @@ import { adaptNetworkSource } from '../patches/network-replication/adapter.mjs';
 import { adaptRange } from '../patches/practice-range/adapter.mjs';
 import { adaptRanked } from '../patches/splatoon3/ranked-adapter.mjs';
 import { adaptCameraAimControls } from '../patches/splatoon3/camera-aim-controls-adapter.mjs';
-import { adaptProjectileVisuals } from '../patches/splatoon3/projectile-visual-adapter.mjs';
+import { adaptProjectileVisuals, adaptWorkerCatalogShotDraw } from '../patches/splatoon3/projectile-visual-adapter.mjs';
 import { adaptMainInkFootprints } from '../patches/splatoon3/main-ink-footprint-adapter.mjs';
 import { adaptLoadingScreen } from '../patches/local-quality/loading-screen-adapter.mjs';
 import { adaptSpawnExclusion } from '../patches/splatoon3/spawn-exclusion-adapter.mjs';
@@ -263,6 +263,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   code = adaptStringerChargeHud(rel, code);
   code = adaptLosslessShooterHud(rel, adaptQueueExtraDecor(rel, code), replaceOnce);
   code = adaptRemainingGameplay20261026(rel, code);
+  code = adaptWorkerCatalogShotDraw(rel, code);
   code = adaptRemainingInkFlight20261026(rel, code);
   code = adaptQueueRemainingUiNetwork20261026(rel, code);
   code = composeWorldAndPaintSequence(rel, code);

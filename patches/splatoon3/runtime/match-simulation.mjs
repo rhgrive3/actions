@@ -15,6 +15,7 @@ import { prepareMatchCaches } from './match-warmup.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
 import {
   applyMap,
+  catalogStyleView,
   trackShots,
   dirtyCells,
   fields,
@@ -477,6 +478,8 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
         const row = { id: shotId(p), body: fields(p), owner: m.actors.indexOf(p.owner) };
         const drop = wallDropView(p);
         if (drop) row.wallDrop = drop;
+        const style = p.catalogVisual && catalogStyleView(p.catalogVisual.style);
+        if (style) row.catalogStyle = style;
         return row;
       }),
     });

@@ -9,6 +9,13 @@ export function fields(source) {
   return out;
 }
 
+// Preserve presence as well as the style: a catalogue draw radius of 0
+// is an intentionally invisible companion, not a request for hitbox size.
+export function catalogStyleView(style) {
+  return style === 'normal' || style === 'rod' || style === 'sheet' ||
+    style === 'crown' || style === 'bubble' ? style : undefined;
+}
+
 // Carry only the view boundary, not the WallDrop state/paint scratch.
 export function wallDropView(shot) {
   const d = shot.type === 'shot' && !shot.s3SpecialWeapon && shot.fidelityWallDrop;

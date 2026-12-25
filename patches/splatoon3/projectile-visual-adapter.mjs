@@ -97,3 +97,14 @@ export function adaptProjectileVisuals(rel,code) {
     'route source-aware bodies out of generic blob renderer');
   return code;
 }
+
+
+// This only supplies the generic blob fallback with its original per-shot
+// visual envelope. Dedicated geometry, owner physics and shaders stay unchanged.
+export function adaptWorkerCatalogShotDraw(rel, code) {
+  if (rel !== 'src/game/weapons.js') return code;
+  return once(code,
+    '      const growthPulse = !p.catalogVisual && p.fidelitySloshDraw ? 1 : g === 1 ? 1 : 1 + 0.3 * Math.sin(g * Math.PI);\n      let vis = p.catalogVisual ? p.vis * g * growthPulse : p.fidelitySloshDraw ? fidelitySlosherDrawRadius(p) : (p.vis || p.size) * g * growthPulse;\n      if (p.catalogVisual && vis <= 0) continue;',
+    '      const catalogDraw = p.catalogVisual || p._workerCatalogStyle;\n      const growthPulse = !catalogDraw && p.fidelitySloshDraw ? 1 : g === 1 ? 1 : 1 + 0.3 * Math.sin(g * Math.PI);\n      let vis = catalogDraw ? p.vis * g * growthPulse : p.fidelitySloshDraw ? fidelitySlosherDrawRadius(p) : (p.vis || p.size) * g * growthPulse;\n      if (catalogDraw && vis <= 0) continue;',
+    'Worker shot catalogue draw flag without hitbox-size fallback');
+}

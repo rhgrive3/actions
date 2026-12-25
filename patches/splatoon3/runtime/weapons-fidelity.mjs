@@ -1245,7 +1245,7 @@ export function shotTailFrames(p) {
 export function fidelityInkTail(p,tail,drawnRadius,look) {
   // Catalog Sloshers keep their own sourced DrawSizeParam TailLength and are
   // physically 'shot' internally. Never force the Shooter 2-frame rod on them.
-  const style=p?.catalogVisual?.style;
+  const style=p?.catalogVisual?.style ?? p?._workerCatalogStyle;
   if(style==='bubble')return 1;
   if(style==='sheet')return Math.max(1,1+Math.max(0,(p.tail0??1)-1)/look[4]);
   if(style==='crown')return Math.max(1,1+(tail*look[3]-1)/look[4]);
@@ -1258,7 +1258,7 @@ export function fidelityInkTail(p,tail,drawnRadius,look) {
   return Math.max(1,Math.min(travel,speed*shotTailFrames(p)/60)/drawnRadius);
 }
 export function fidelityInkLook(p) {
-  const style=p?.catalogVisual?.style;
+  const style=p?.catalogVisual?.style ?? p?._workerCatalogStyle;
   if(style==='sheet')return INK_LOOK.slosh;
   if(style==='bubble')return INK_LOOK.bubble;
   if(style==='crown')return INK_LOOK.drop;
