@@ -18,7 +18,7 @@
 
 const ON = 'html:not(.iw-hud-idle-layers-off)';
 // The ring fades for .3s and rescales for .4s after the shield drops (styles/hud.css).
-export const SHIELD_REST_MS = 450;
+const SHIELD_REST_MS = 450;
 
 const HUD_CSS = `
 /* invisible looping animations must not own compositor layers (hud-idle-layers-adapter.mjs) */

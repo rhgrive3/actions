@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { parse } from '../../loading-cache/vendor/acorn.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
-import { adaptHudIdleLayers, SHIELD_REST_MS } from '../hud-idle-layers-adapter.mjs';
+import { adaptHudIdleLayers } from '../hud-idle-layers-adapter.mjs';
 import { qualityIdentity } from '../adapter.mjs';
+
+const SHIELD_REST_MS = Number(/const SHIELD_REST_MS = (\d+);/.exec(fs.readFileSync(new URL('../hud-idle-layers-adapter.mjs', import.meta.url), 'utf8'))[1]);
 
 const read = rel => fs.readFileSync(new URL('../../../inkwave-public/' + rel, import.meta.url), 'utf8');
 const built = rel => adaptBuildSource(rel, read(rel));
