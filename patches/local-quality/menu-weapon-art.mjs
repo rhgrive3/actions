@@ -291,12 +291,18 @@ export function mountWeaponScreen(menus, cards, weapons, id) {
   });
   if (!unboard) for (const card of cards || []) refreshTileThumb(card, true);
   const game = G.game, surface = game?.showcase?.r?.domElement ?? game?.R?.renderer?.domElement;
+  let contextLost = game?.R?._contextLost === true;
+  const loseHeroContext = () => { contextLost = true; };
   const restoreHero = () => {
+    if (!contextLost) return;
+    contextLost = false;
     if (G.game !== game || menus._scr !== scr || menus.current !== 'loadout') return;
     scr.el.querySelector('.iw-loadout__hero')?._heroRestore?.();
   };
+  surface?.addEventListener?.('webglcontextlost', loseHeroContext);
   surface?.addEventListener?.('webglcontextrestored', restoreHero);
   scr.destroy = (...args) => {
+    surface?.removeEventListener?.('webglcontextlost', loseHeroContext);
     surface?.removeEventListener?.('webglcontextrestored', restoreHero);
     unboard?.(); clearTimeout(menus._heroTimer); menus._heroCancel?.cancel?.();
     if (isTouch(menus)) {

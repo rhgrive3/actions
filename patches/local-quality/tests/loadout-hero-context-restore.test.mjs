@@ -68,7 +68,7 @@ function fixture(touch = true) {
     host: () => host,
     focus: id => captured.showLoadoutHero(menus, id),
     changeVisibility(value) { hidden = value; },
-    lose() { lost = true; G.game.R._contextLost = true; },
+    lose() { lost = true; G.game.R._contextLost = true; events.get('webglcontextlost')?.(); },
     restore() { lost = false; G.game.R._contextLost = false; events.get('webglcontextrestored')?.(); },
     leave() { scr.destroy(); menus.current = 'main'; menus._scr = {}; },
     advance: async elapsed => {
@@ -104,7 +104,7 @@ for (const touch of [true, false]) {
     const r = fixture(touch); await r.advance(0);
     const lost = r.take(); r.lose(); r.changeVisibility(true);
     if (touch) assert.equal(await r.complete(lost, 255), null);
-    r.changeVisibility(false); r.restore();
+    r.changeVisibility(false); r.restore(); r.restore();
     if (!touch) {
       await r.advance(250);
       assert.equal(r.trace.length, 1, 'do not rejoin an unresolved readback');
@@ -117,8 +117,8 @@ for (const touch of [true, false]) {
     const cv = await r.complete(r.take(), 255);
     assert.equal(r.host().children[0], cv);
     assert.equal(r.host().classList.contains('has-hero'), true);
-    r.restore(); await r.advance(250);
-    assert.equal(r.trace.length, 2, 'a working CPU canvas survives the next restore');
+    r.lose(); r.restore(); await r.advance(250);
+    assert.equal(r.trace.length, 2, 'a working CPU canvas survives the next loss and restore');
   });
 }
 
@@ -162,8 +162,9 @@ test('a restore followed by logical departure during a wipe cannot reopen the ol
 test('a recovery attempt that also fails does not spin retries', async () => {
   const r = fixture(); await r.advance(0); const job = r.take();
   r.lose(); assert.equal(await r.complete(job, 255), null);
-  r.restore(); await r.advance(250);
+  r.restore(); r.restore(); await r.advance(250);
   assert.equal(r.trace.length, 2);
+  r.restore();
   await r.complete(r.take(), 0); await r.advance(5000);
   assert.equal(r.trace.length, 2);
 });
