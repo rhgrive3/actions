@@ -103,14 +103,13 @@ test('detail dry grid tightens localized splat quad, auto-shrinks after older co
     assert.equal(s1.lastDryPx, 64 * 64, 'single corner splat must tighten dry quad to 1 subtile (64x64)');
 
     // 2. Second splat at opposite corner expands AABB, then after first dries (>6.5s), AABB shrinks back to 64x64
-    on.paint.clock = 5.0;
+    while (on.paint.clock < 5) on.paint.flush(0.1);
     on.stamp(6.9, 6.9, 0.3, 0.2);
     on.paint.flush(0.1);
     on.paint.flush(0.1);
     assert.equal(on.stats().lastDryPx, 256 * 256, 'opposite corners wet simultaneously expand dry quad to full slot');
 
-    on.paint.clock = 7.5;
-    on.paint.flush(0.1);
+    while (on.paint.clock < 7.5) on.paint.flush(0.1);
     assert.equal(on.stats().lastDryPx, 64 * 64, 'once older corner dries, dry quad must auto-shrink back to 64x64');
   } finally {
     on.cleanup();
@@ -128,8 +127,8 @@ test('detail dry grid tightens localized splat quad, auto-shrinks after older co
   }
 });
 
-test('a dried subtile gets the full wetness removed from 120 fps down to 10 fps, even while its slot stays wet', async () => {
-  for (const dt of [1 / 120, 1 / 60, 1 / 30, 0.1]) {
+test('a dried subtile gets the full wetness removed from 120 fps down to 1 fps, even while its slot stays wet', async () => {
+  for (const dt of [1 / 120, 1 / 60, 1 / 30, 0.1, 0.25, 0.5, 1]) {
     const h = await makeHarness('');
     try {
       h.stamp(1.1, 1.1, 0.3, 0.1);
@@ -139,7 +138,8 @@ test('a dried subtile gets the full wetness removed from 120 fps down to 10 fps,
       const { u, v } = page.plane, clip = (cell, at) => ((cell * 256 + 8 + at * 30) / 1024) * 2 - 1;
       const x = clip(slot & 3, 1.1 * (u.x + u.z) - page.x), y = clip(slot >> 2, 1.1 * (v.x + v.z) - page.z);
       h.dryLog.length = 0;
-      for (let t = 0, next = 1; t < 9; t += dt) {
+      // Below 3.4 fps the per-frame limit makes drying slower than the clock.
+      for (let t = 0, next = 1; t < Math.max(9, 40 * dt); t += dt) {
         // The far corner is painted again every second, so the slot never goes idle.
         if (t >= next) { next += 1; h.stamp(6.9, 6.9, 0.3, 0.2 + next / 100); }
         h.paint.flush(dt);
