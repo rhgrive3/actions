@@ -155,6 +155,18 @@ export function deferHiddenPoses(events) {
 }
 
 export function present(G, m, d, syncMap, detail) {
+  // Synchronous presentation, never authoritative simulation. Event listeners
+  // can re-enter or throw; do not leak this state into a later owner/update.
+  const previous = m._presentingWorkerReply;
+  m._presentingWorkerReply = true;
+  try {
+    return applyWorkerReply(G, m, d, syncMap, detail);
+  } finally {
+    m._presentingWorkerReply = previous;
+  }
+}
+
+function applyWorkerReply(G, m, d, syncMap, detail) {
   let t = detail?.now();
   deferHiddenPoses(d.events);
   G.time = d.time;

@@ -302,7 +302,7 @@ test('native-paint-tick-batch tracks RT replacement and batches ranked mode name
   }
 });
 
-test('NativePaintDetail flush batches _uploadAttributes once, syncs uNativeDetailCount, uses target.scissor, and single-taps fine when non-overflowed', async () => {
+test('NativePaintDetail flush batches _uploadAttributes once, syncs uNativeDetailCount, uses target.scissor, and single-taps fine when trusted', async () => {
   const f = await nativeFixture({ renderOnly: true });
   const { THREE } = f;
   const rows = [];
@@ -397,12 +397,13 @@ test('NativePaintDetail flush batches _uploadAttributes once, syncs uNativeDetai
   const activeCount = detail.uniforms.uNativeDetailCount.value;
   assert.ok(activeCount >= 4 && activeCount <= 16, `uNativeDetailCount (${activeCount}) must track active slots`);
 
-  // Verify GLSL contains uNativeDetailCount skip/break and non-overflow 1-tap fine fetch
+  // Verify GLSL contains uNativeDetailCount skip/break and one fine-atlas lookup per trusted sample
   const glsl = detail.decorate('uniform float uInkClock;\nvoid main() { gl_FragColor = texture2D(uPaint, vPaintUv); }');
   assert.match(glsl, /uniform int uNativeDetailCount;/);
   assert.match(glsl, /uNativeDetailCount>0/);
   assert.match(glsl, /if\(i>=uNativeDetailCount\)break;/);
-  assert.match(glsl, /if\(iwDetailOverflow<0\.5\|\|fine\.a>=0\.02\)return fine;/);
+  assert.match(glsl, /if\(!iwDetailActive\)return texture2D\(uPaint,uv\);\s*return texture2D\(uNativeDetailPaint,uv\);/);
+  assert.doesNotMatch(glsl, /iwCombinePaint|uNativeDetailOverflow/);
 
   // Disabling or clearing resets uNativeDetailCount to 0
   detail.enabled = false;

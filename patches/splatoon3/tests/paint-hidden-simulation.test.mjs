@@ -118,3 +118,68 @@ test('network growth initially owning no cell is reinserted after pruning when l
  }
  assert.deepEqual(await run(true),await run(false));
 });
+
+test('foreground Worker reply never overtakes hidden atlas quads, even across draw capacity', async () => {
+  const f = await fixture({ productionComposition: true, compositionOptions: {},
+    extraExports: "export { replayPaint } from './patches/splatoon3/runtime/match-bridge.mjs';" });
+  const document = f.context.document = { hidden: false };
+  const { level } = makePaintWorld(f);
+  level.faces[0].id = 0;
+  const callerTarget = { label: 'outside atlas' };
+  let current = callerTarget, cubeFace = 4, mipLevel = 2;
+  let submitted = [], teams = [], paint;
+  const renderer = {
+    autoClear: true,
+    capabilities: { getMaxAnisotropy: () => 1 },
+    getRenderTarget: () => current, getActiveCubeFace: () => cubeFace, getActiveMipmapLevel: () => mipLevel,
+    setRenderTarget(target, face = 0, level = 0) { current = target; cubeFace = face; mipLevel = level; },
+    getClearColor: c => c, getClearAlpha: () => 0, setClearColor() {}, clear() {},
+    render() {
+      if (!paint?.quads) return; // Ignore atlas initialization/mipmap passes.
+      assert.equal(document.hidden, false);
+      assert.equal(current, paint.rt);
+      for (let i = 0; i < paint.quads; i++) {
+        // Each marked seed is exactly representable in the buffer; the seed
+        // serves as a command identifier, not a GPU/visual precision test.
+        submitted.push(paint.aSplat[16 * i + 2]);
+        teams.push(paint.aSplat[16 * i + 1]);
+      }
+    },
+  };
+  function packet(count, start, team) {
+    const q = new Float64Array(count * 18 + 2);
+    for (let i = 0; i < count; i++) {
+      q.set([0, 1, 2, 1, 2, 1.5, 1.5, 0, .6, team, start + i, 0, 0, 0, 0, 3, 1, 0], i * 18);
+    }
+    q.set([-1, 0], count * 18);
+    return q;
+  }
+
+  for (const count of [1, 31, 6001, 12001]) {
+    submitted = []; teams = []; paint = null;
+    paint = f.G.paint = new f.PaintSystem(renderer, level, { atlasSize: 1024, maxDensity: 8, cell: 1 });
+    try {
+      paint.useFixedPaintClock();
+      renderer.setRenderTarget(callerTarget, 4, 2);
+      document.hidden = true;
+      const first = Math.ceil(count / 2);
+      f.replayPaint(paint, packet(first, 1, 0));
+      if (count > first) f.replayPaint(paint, packet(count - first, first + 1, 0));
+      assert.equal(submitted.length, 0);
+      // Empty replies are common during pause/map transitions; they must not
+      // force a draw or drain the queue ahead of the normal frame.
+      document.hidden = false;
+      f.replayPaint(paint, new Float64Array());
+      assert.equal(submitted.length, 0);
+      f.replayPaint(paint, packet(1, count + 1, 1)); // before the next rAF
+      assert.equal(current, callerTarget);
+      assert.equal(cubeFace, 4);
+      assert.equal(mipLevel, 2);
+      paint.flush(0);
+      assert.deepEqual(submitted, Array.from({ length: count + 1 }, (_, i) => i + 1));
+      assert.equal(teams.at(-1), 1, 'latest opposing stroke wins');
+    } finally {
+      paint.dispose();
+    }
+  }
+});
