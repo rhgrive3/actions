@@ -17,6 +17,7 @@ import {
 } from './match-bridge.mjs';
 import { present } from './match-view.mjs';
 import { createSmoother } from './match-smooth.mjs';
+import { workerCustomRules } from './custom-match.mjs';
 import { NativeLevel } from '../../native-stages/runtime/engine.mjs';
 import { nativeStageBuild } from '../../native-stages/runtime/build-config.mjs';
 
@@ -66,10 +67,13 @@ function initial(G, m, game) {
   for (const key of ['step', 'x0', 'z0', 'nx', 'nz', 'cells', 'nodes', 'valid', 'validIds', 'nativeSpawnNodeIds'])
     nav[key] = G.nav[key];
   const level = { ...G.level.data, manifest: { ...G.level.manifest, faces } };
+  const loadout = m.local?.s3?.loadout, rules = workerCustomRules(m);
+  const offlineSetup = loadout || rules ? { loadout, rules } : null;
   return {
     type: 'init',
     ...(game._iwABFixture?.setupObserved && !G.netm ? { offlineProfileSeed: game._iwABFixture.seed } : {}),
     opts,
+    ...(offlineSetup ? { offlineSetup } : {}),
     nav,
     random: setups.get(m),
     time: G.time,
@@ -126,6 +130,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     // Record protocol boundaries, not a guessed root cause. No per-frame probes.
     let stage = 'construct';
     let map,
+      sentOfflineSetup = false,
       bordersOf,
       restoreTargets,
       lastMapPacket = 0;
@@ -376,6 +381,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             stage = 'send-init';
             trace?.lifecycle('boot');
             const packet = { ...initial(G, m, game), verify };
+            sentOfflineSetup = !!packet.offlineSetup;
             const turf = reuseTurfPack && G.level.native ? NativeLevel.workerTurfPack(G.level, packet.level, nativeStageBuild) : null;
             if (turf) {
               packet.turfPack = turf;
@@ -396,6 +402,8 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           }
           if (data.type === 'ready') {
             stage = 'accept-ready';
+            if (sentOfflineSetup && data.offlineSetup !== true)
+              return fail(Error('Worker did not admit the offline setup'), 'offline-setup-unconfirmed');
             trace?.lifecycle('ready');
             clearTimeout(timeout);
             if (stats.nativeTurfPack === 'sent') stats.nativeTurfPack = data.turfPack === true ? 'used' : 'fallback';

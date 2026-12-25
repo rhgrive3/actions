@@ -248,6 +248,7 @@ function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTi
       settle: () => smooth.push(['settle']),
     }),
     NativeLevel: { workerTurfPack: turfTest?.makePack },
+    workerCustomRules: m => m.fixtureWorkerRules,
     nativeStageBuild: {},
     fields: value => value ?? {},
     capturePadMotion,
@@ -285,6 +286,8 @@ function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTi
   const G = { match, time: 0, paint: { level: { faces: [] } } };
   if (turfTest) {
     match.opts = {};
+    match.local.s3 = turfTest.loadout ? { loadout: turfTest.loadout } : undefined;
+    match.fixtureWorkerRules = turfTest.rules;
     Object.assign(G, {
       level: { native: true, faces: [], data: {}, manifest: {} },
       nav: {}, paint: { level: { faces: [] }, size: 2048, grid: new Uint8Array(4), turfTotal: 4 },
@@ -327,6 +330,22 @@ test('Worker INIT transfers only the optional Turf copy and retries stock INIT i
     }
     h.dispose();
     await h.ready;
+  }
+});
+test('configured INIT requires an acknowledgement of setup facts, with no simulation started on mismatch', async () => {
+  const loadout = Array.from({ length: 3 }, () => ({ main: 'runSpeed', subs: [] }));
+  const rules = { allies: ['roller'], enemies: ['charger'], mutators: { damage: 2, speed: 1.25 } };
+  for (const acknowledge of [true, false]) {
+    const h = hostFixture(null, {}, { loadout, rules, makePack: () => null });
+    h.worker.receive({ type: 'boot' });
+    assert.deepEqual(h.worker.messages[0].offlineSetup, { loadout, rules });
+    h.worker.receive({ type: 'ready', ...(acknowledge ? { offlineSetup: true } : {}) });
+    await h.ready;
+    assert.equal(h.game.matchWorkerStats.state, acknowledge ? 'running' : 'fallback');
+    assert.equal(h.clock.ticks, 0);
+    assert.equal(h.worker.stopped ?? false, !acknowledge);
+    if (acknowledge) h.dispose();
+    else assert.equal(h.game.matchWorkerStats.failureReason, 'offline-setup-unconfirmed');
   }
 });
 test('起動失敗なら通常経路に戻り、試合開始後の障害なら古い状態から再開しない', async () => {

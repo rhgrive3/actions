@@ -138,6 +138,12 @@ export function readLoadout() {
   try { return normalizeLoadout(JSON.parse(globalThis.localStorage?.getItem(STORAGE) || 'null')); }
   catch { return emptyLoadout(); }
 }
+// Dedicated Worker setup has no localStorage. Suppress unrelated match/preview
+// reads by keying the immutable numeric/enum-only snapshot to the active Match.
+const workerLoadouts = new WeakMap();
+export function bindWorkerLoadout(match, value) {
+  workerLoadouts.set(match, normalizeLoadout(value));
+}
 export function installGear(api, tuning) {
   const { Actor, WeaponRunner, G } = api;
   dropRollerApi = api;
@@ -155,7 +161,10 @@ export function installGear(api, tuning) {
   Actor.prototype.s3RefreshGear = function () { if (this.s3) equip(this, true); };
   function equip(a, transient = false) {
     a.s3 ||= {};
-    const loadout = a.isLocal && !transient ? readLoadout() : normalizeLoadout(a.s3.loadout);
+    const workerLoadout = a.isLocal && !transient ? workerLoadouts.get(G.match) : null;
+    const loadout = a.isLocal && !transient
+      ? workerLoadout ? normalizeLoadout(workerLoadout) : readLoadout()
+      : normalizeLoadout(a.s3.loadout);
     const beforeCost = a.weapon?.specialCost, beforeSpecial = a.special;
     a.s3.loadout = loadout;
     const points = { ...conditionalPoints(a, abilityPoints(loadout), G.match, tuning.conditionalGear) };

@@ -15,7 +15,13 @@ import { CUSTOM_MATCH_KEY, MAX_PRESETS, MUTATOR_STEPS, NEUTRAL_MUTATORS, normali
 export * from './custom-match-rules.mjs';
 import { isJa } from '../../../src/i18n.js';
 
-export function installCustomMatch({ Match, Projectiles }) {
+const workerRules = new WeakMap();
+// Match.setup already read and normalized these settings. Do not reread storage
+// when the Worker boots, after the page has constructed its actors.
+export function workerCustomRules(match) {
+  return workerRules.get(match);
+}
+export function installCustomMatch({ Match, Projectiles }, readRules = () => readCustomMatch()) {
   if (installCustomMatch.done) return;
   installCustomMatch.done = true;
   setCustomMatchWeapons(WEAPONS);
@@ -23,7 +29,9 @@ export function installCustomMatch({ Match, Projectiles }) {
   const setup = Match.prototype.setup;
   Match.prototype.setup = function (...args) {
     const applies = customMatchApplies(this, G);
-    const cfg = applies ? readCustomMatch() : null;
+    const cfg = applies ? normalizeCustomMatch(readRules(this)) : null;
+    if (cfg) workerRules.set(this, { allies: cfg.allies, enemies: cfg.enemies, mutators: cfg.mutators });
+    else workerRules.delete(this);
     // Gear equips run inside the native setup (Actor construction): the rule
     // must be active before it, for every actor alike.
     setActiveMutators(applies ? cfg.mutators : null);

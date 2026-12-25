@@ -13,6 +13,8 @@ import { FixedClock, runSimulation } from './clock.mjs';
 import { prepareKitModels } from './special-presentation.mjs';
 import { prepareMatchCaches } from './match-warmup.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
+import { bindWorkerLoadout } from './gear.mjs';
+import { installCustomMatch } from './custom-match.mjs';
 import {
   applyMap,
   trackShots,
@@ -171,6 +173,7 @@ function camera(c, first) {
 }
 
 let diagnosticRandom = null;
+const initialRules = new WeakMap();
 async function init(d) {
   diagnosticRandom = null;
   if (Number.isInteger(d.offlineProfileSeed) && d.offlineProfileSeed >= 0 && d.offlineProfileSeed <= 0xffffffff) {
@@ -244,6 +247,10 @@ async function init(d) {
   };
   G.projectiles._draw = () => {}; // instanced draw buffers live on the main thread
   const m = (game.match = G.match = new Match({ ...d.opts, CharacterClass: Character, input, rig }));
+  if (d.offlineSetup) {
+    initialRules.set(m, d.offlineSetup.rules);
+    bindWorkerLoadout(m, d.offlineSetup.loadout);
+  }
   replay(d.random, () => m.setup());
   if (m.actors.length !== d.weapons.length || m.actors.some((a, i) => a.weaponId !== d.weapons[i]))
     throw Error('Roster mismatch');
@@ -340,7 +347,8 @@ async function init(d) {
     if (!verify) events.push(['state', state, drops]);
     if (state === 'playing') rig.follow(m.local, true);
   });
-  self.postMessage({ type: 'ready', turfPack: NativeLevel.usedTurfPack(level) });
+  self.postMessage({ type: 'ready', turfPack: NativeLevel.usedTurfPack(level),
+    ...(d.offlineSetup ? { offlineSetup: true } : {}) });
 }
 
 function step(d, hidden = false) {
@@ -501,6 +509,7 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
 }
 
 export function listen() {
+  installCustomMatch({ Match, Projectiles }, match => initialRules.get(match));
   self.onmessage = async ({ data }) => {
     if (data?.type === 'debug-match-clock') {
       const rx = performance.now(), origin = performance.timeOrigin;
