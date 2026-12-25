@@ -192,28 +192,121 @@ test('native detail separates bodyOnly and full growth and finalizes floor on dr
   t.paint.dispose(); t.material.dispose();
 });
 
-test('native detail marks overflowed only after eviction+replay and synchronizes drying pass', async () => {
-  const t = await setup();
-  const { THREE } = t.f, d = t.detail;
-  for (let tile = 1; tile < 24; tile++) t.stamp(tile * 16 + 4, tile / 25);
-  for (let n = 0; n < 520; n++) t.stamp(4, (n + 0.5) / 521);
-  const page = [...d.pages.values()].find(p => p.x === 0 && p.records.size === 512);
-  assert.ok(page && page.hasDroppedRecords === true);
-  t.paint.setView(new THREE.Vector3(4, 0, 4));
-  for (let k = 0; k < 6 && page.pending.size; k++) t.paint.flush(0);
-  // Evict and re-enter to trigger overflowed replay
-  t.paint.setView(new THREE.Vector3(372, 0, 4));
-  for (let k = 0; k < 3; k++) t.paint.flush(0);
-  assert.equal(page.slot, -1);
-  t.paint.setView(new THREE.Vector3(4, 0, 4));
-  for (let k = 0; k < 6 && (page.pending.size || !page.ready); k++) t.paint.flush(0);
-  assert.ok(page.slot >= 0 && page.ready && page.overflowed === true);
-  assert.equal(d.uniforms.uNativeDetailOverflow.value[page.slot], 1);
-  // Drying pass advances with paint.clock while wet
-  const drawsBefore = t.state.draws;
-  t.paint.flush(0.1);
-  assert.ok(t.state.draws > drawsBefore, 'wet ready slots should run drying pass');
+const published = (detail, page) => page.slot >= 0 && detail.uniforms.uNativeDetailPages.value[page.slot].w > 0;
+const wetFlush = (paint, frames=1) => { for(let i=0;i<frames;i++)paint.flush(0.1); };
+
+test('native detail uses base while a ready late slot is backpressured, then republishes on upload', async () => {
+  const t = await setup(), d = t.detail;
+  // Real native PaintSystem -> detail record -> flush; no mock page changes.
+  t.paint.setView(new t.f.THREE.Vector3(4, 0, 4));
+  t.stamp(4); t.stamp(20); t.stamp(36);
+  t.paint.flush(0);
+  const early=d.slots[0], late=d.slots.find(p=>p?.x===16), other=d.slots.find(p=>p?.x===32);
+  assert.equal(early.x, 0);
+  assert.ok(published(d, late) && published(d, other));
+  const lateSlot=late.slot, orig=d._emitRecord;
+  let work=0, dryDraws=0, lateDraws=0;
+  const render=t.renderer.render;
+  d._emitRecord=function(r){work++;return orig.call(this,r);};
+  t.renderer.render=(scene,cam)=>{
+    if(scene===d._dryScene)dryDraws++;
+    if(scene===d.scene && d.target.scissor.x===(lateSlot%4)*256 && d.target.scissor.y===Math.floor(lateSlot/4)*256){
+      lateDraws++;
+      assert.ok(!published(d,late),'unpublished throughout drawing');
+    }
+    return render(scene,cam);
+  };
+  t.stamp(20,0.7);
+  for(let step=0;step<3;step++){
+    for(let i=0;i<128;i++)t.stamp(4,(step*128+i+2)/400);
+    const grid=t.paint.grid.slice(), before=work;
+    wetFlush(t.paint);
+    assert.equal(work-before,128,'frame record ceiling is unchanged');
+    assert.equal(late.pending.size,1);
+    assert.equal(late.ready,true,'wet GPU slot is not evicted, cleared, or left undried');
+    assert.equal(late.slot,lateSlot);
+    assert.equal(published(d,late),false,'stale page must not mask the base atlas');
+    assert.ok(published(d,early) && published(d,other));
+    assert.deepEqual(t.paint.grid,grid,'display changes cannot affect ownership');
+  }
+  assert.ok(dryDraws>0);
+  const before=work;
+  wetFlush(t.paint);
+  assert.equal(work-before,1);
+  assert.equal(lateDraws,1);
+  assert.ok(published(d,late));
+  assert.equal(late.slot,lateSlot);
+  assert.equal(d.uniforms.uNativeDetailCount.value,Math.max(early.slot,late.slot,other.slot)+1);
   t.paint.dispose(); t.material.dispose();
+});
+
+test('native detail stays coarse after either pending or nonresident history drops, until paint.clear()', async () => {
+  for(const resident of [false,true]){
+    const t=await setup(), d=t.detail;
+    const view=x=>t.paint.setView(new t.f.THREE.Vector3(x,0,4));
+    view(4); t.stamp(4);
+    const target=[...d.pages.values()].find(p=>p.x===0);
+    if(resident) t.paint.flush(0);
+    for(let n=1;n<512;n++)t.stamp(4,n/515);
+    assert.equal(target.records.size,512);
+    if(resident)t.stamp(4,513/515);
+    t.stamp(4,514/515); // exceed the cap, possibly while resident queue is full
+    t.stamp(20);
+    assert.ok(target.incomplete);
+    assert.equal(target.records.size,0);
+    assert.equal(target.pending.size,0);
+    for(let k=0;k<5;k++){view(k%2?380:4);wetFlush(t.paint);}
+    assert.equal(target.slot,-1);
+    assert.equal(published(d,target),false);
+    assert.ok(published(d,[...d.pages.values()].find(p=>p.x===16)),'healthy floor unaffected');
+    t.paint.clear();view(4);t.stamp(4);wetFlush(t.paint);
+    const newPage=[...d.pages.values()].find(p=>p.x===0);
+    assert.notEqual(target,newPage);
+    assert.ok(published(d,newPage),'same coordinates in new ink epoch can use fine detail');
+    t.paint.dispose(); t.material.dispose();
+  }
+});
+
+test('native detail retains submitted history while resident, but never after eviction or pruned growth', async () => {
+  for(const cause of ['eviction','regrowth','finalize','failed-upload']){
+    const t=await setup(), d=t.detail, view=x=>t.paint.setView(new t.f.THREE.Vector3(x,0,4));
+    const face=t.f.G.level.faces.find(f=>4>f.bounds[0][0]&&4<f.bounds[1][0]);
+    const growing={R:1,seed:.13,kind:0,team:0,dripDur:1,entries:[face,4,4,0,0,1,0],entryStride:7,entryRadius:1};
+    view(4); t.paint._emitGrowth(growing,.2,.1,false);t.paint.flush(0);
+    const target=[...d.pages.values()].find(p=>p.x===0);
+    assert.ok(published(d,target));
+    const first=d.records.get(growing).id;
+    for(let n=0;n<512;n++){
+      t.stamp(4,(n+.5)/513);
+      if((n+1)%64===0)t.paint.flush(0);
+    }
+    assert.equal(target.records.size,512);
+    assert.equal(target.records.has(first),false);
+    assert.equal(target.pending.size,0);
+    assert.ok(target.hasDroppedRecords);
+    assert.ok(published(d,target),'oldest record was drawn; the resident tile is intact');
+    if(cause==='failed-upload'){
+      t.stamp(4,0.97);
+      const render=t.renderer.render;
+      t.renderer.render=(scene,camera)=>{
+        if(scene===d.scene)throw new Error('synthetic draw submission failure');
+        return render(scene,camera);
+      };
+      assert.throws(()=>t.paint.flush(0),/draw submission failure/);
+      t.renderer.render=render;
+    }else if(cause==='eviction'){
+      for(let tile=1;tile<24;tile++)t.stamp(tile*16+4,tile/25);
+      view(372);t.paint.flush(0);
+      assert.equal(target.slot,-1);
+      view(4);
+    }else if(cause==='regrowth')t.paint._emitGrowth(growing,.3,.2,false);
+    else t.paint._emitGrowth(growing,1.5,.9,true);
+    for(let k=0;k<5;k++)t.paint.flush(0);
+    assert.ok(target.incomplete,cause);
+    assert.equal(target.slot,-1);
+    assert.equal(published(d,target),false);
+    t.paint.dispose(); t.material.dispose();
+  }
 });
 
 test('native detail shader decoration and nativeInkGeometry CW winding normalization', async () => {
@@ -226,7 +319,7 @@ test('native detail shader decoration and nativeInkGeometry CW winding normaliza
     false
   );
   assert.match(mainSample, /iwPlaneToFace/);
-  assert.match(mainSample, /uNativeDetailOverflow/);
+  assert.doesNotMatch(mainSample, /uNativeDetailOverflow|iwCombinePaint/);
   assert.match(mainSample, /iwNearActive = near > 0.0;/);
   // nativeInkGeometry preserves source triangle vertex order (ink-chunks contract)
   const srcLevel = {
@@ -267,6 +360,10 @@ test('native detail restores scissorTest=true for previous customRT on normal an
   d.emit = () => { throw new Error('synthetic flush error'); };
   assert.throws(() => d.flush(), /synthetic flush error/);
   d.emit = origEmit;
+  assert.equal(published(d,page),false,'a failed upload cannot leave stale detail published');
+  assert.ok(page.needsClear && page.replaying && page.pending.size===page.records.size);
+  t.paint.flush(0);
+  assert.ok(published(d,page),'a complete history can be redrawn within the usual budget');
   assert.equal(t.state.target, customRT);
   assert.equal(t.state.scissorTest, true, 'scissorTest=true must be restored after throwing flush');
   t.paint.dispose(); t.material.dispose();

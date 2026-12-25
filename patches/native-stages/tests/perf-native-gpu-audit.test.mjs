@@ -307,17 +307,18 @@ test('GPU-8: NativePaintDetail LRU projection cache, cached _attrList, and MAX_P
   detail.record(firstGrowth, 0.4, 0.2);
   assert.equal(page.pending.has(1), true);
 
-  for (let i = 2; i <= 520; i++) detail.record(makeGrowth(i / 1000), 1, 1);
-  assert.equal(page.records.size, 512, 'page.records must be capped at MAX_PAGE_RECORDS=512');
-  assert.equal(page.records.has(1), false, 'oldest record 1 must be evicted from page.records');
-  assert.equal(page.pending.has(1), false, 'evicted record 1 must also be deleted from page.pending');
-  assert.equal(page.records.has(8), false, 'oldest 8 records must be evicted');
-  assert.equal(page.records.has(9), true, 'record 9 must remain');
-  assert.equal(page.records.has(520), true, 'newest record 520 must remain');
-
-  // Re-growing evicted record must NOT re-insert id=1 into page.pending
+  for (let i = 2; i <= 512; i++) detail.record(makeGrowth(i / 1000), 1, 1);
+  assert.equal(page.records.size, 512, 'the 512-record boundary must still be usable');
+  assert.equal(page.pending.size, 512);
+  assert.equal(page.incomplete, false);
+  detail.record(makeGrowth(0.513), 1, 1);
+  assert.equal(page.incomplete, true, 'dropping the pending oldest record requires base fallback');
+  assert.equal(page.records.size, 0, 'do not retain history for an irrecoverable page');
+  assert.equal(page.pending.size, 0, 'do not retain replay work for an irrecoverable page');
   detail.record(firstGrowth, 0.8, 0.4);
-  assert.equal(page.pending.has(1), false, 'evicted growth record must not be re-added to page.pending');
+  detail.select();
+  assert.equal(page.pending.size, 0, 'regrowth must not resurrect a truncated page');
+  assert.equal(page.slot, -1, 'no slot or draw budget held by truncated cover');
 
   detail.dispose();
   paint.mat.dispose();

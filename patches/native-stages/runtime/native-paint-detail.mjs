@@ -294,7 +294,6 @@ export class NativePaintDetail {
       uNativeDetailPages: { value: Array.from({ length: SLOTS }, () => new THREE.Vector4()) },
       uNativeDetailU: { value: Array.from({ length: SLOTS }, () => new THREE.Vector4()) },
       uNativeDetailV: { value: Array.from({ length: SLOTS }, () => new THREE.Vector4()) },
-      uNativeDetailOverflow: { value: new Float32Array(SLOTS) },
       uNativeDetailCount: { value: 0 },
       uNativeBaseSize: { value: paint.size }, uNativeBasePpm: { value: paint.ppm },
     };
@@ -423,10 +422,7 @@ export class NativePaintDetail {
     }
     if (!changed) return;
     record.birthClock = Math.max(record.birthClock, clock);
-    for (const page of record.pages) {
-      page.wetUntil = Math.max(page.wetUntil, clock + DRY_SECONDS);
-      if (page.slot >= 0 && page.records.has(record.id)) page.pending.set(record.id, record);
-    }
+    this._queueRecord(record, clock);
   }
 
   finalizeFloor(g, dT) {
@@ -437,10 +433,28 @@ export class NativePaintDetail {
     const clock = this.paint.clock || 0;
     record.hasFull = true; record.tn = 3; record.dT = Math.max(record.dT, dT);
     record.birthClock = Math.max(record.birthClock, clock);
+    this._queueRecord(record, clock);
+  }
+
+  _queueRecord(record, clock) {
     for (const page of record.pages) {
+      if (page.incomplete) continue;
       page.wetUntil = Math.max(page.wetUntil, clock + DRY_SECONDS);
-      if (page.slot >= 0 && page.records.has(record.id)) page.pending.set(record.id, record);
+      if (page.slot >= 0) {
+        if (page.records.has(record.id)) page.pending.set(record.id, record);
+        else this._invalidatePage(page); // a pruned, already drawn stroke grew again
+      }
     }
+  }
+
+  _invalidatePage(page) {
+    // Only clear() creates a new ink epoch. We cannot determine either team
+    // or coverage from the incomplete fine tile, even at a nonzero alpha.
+    page.incomplete = true;
+    page.ready = false;
+    page.records.clear();
+    page.pending.clear();
+    if (page.slot >= 0) this.dirtySelection = true;
   }
 
   index(record, f, u0,u1,v0,v1) {
@@ -469,17 +483,22 @@ export class NativePaintDetail {
       let page=this.pages.get(key);
       if(!page){
         const center=new THREE.Vector3().copy(plane.n).multiplyScalar(plane.d).addScaledVector(plane.u,x*SIDE+SIDE/2).addScaledVector(plane.v,z*SIDE+SIDE/2);
-        page={key,x:x*SIDE,z:z*SIDE,plane,center,records:new Map(),pending:new Map(),slot:-1,ready:false,hasDroppedRecords:false,overflowed:false,replaying:false,wetUntil:-Infinity};
+        page={key,x:x*SIDE,z:z*SIDE,plane,center,records:new Map(),pending:new Map(),slot:-1,ready:false,hasDroppedRecords:false,incomplete:false,replaying:false,wetUntil:-Infinity};
         this.pages.set(key,page);this.dirtySelection=true;
       }
-      if(!page.records.has(record.id)){
-        while(page.records.size>=MAX_PAGE_RECORDS){
-          const oldestId=page.records.keys().next().value;
-          page.records.delete(oldestId);page.pending.delete(oldestId);
-          page.hasDroppedRecords=true;
+      if(page.incomplete || page.records.has(record.id))continue;
+      if(page.records.size>=MAX_PAGE_RECORDS){
+        const oldestId=page.records.keys().next().value;
+        if(page.slot<0 || page.pending.has(oldestId)){
+          this._invalidatePage(page);
+          continue;
         }
-        page.records.set(record.id,record);record.pages.push(page);
+        // The oldest stroke is still physically present in this slot. Its
+        // history can be trimmed, but the tile cannot be replayed after eviction.
+        page.records.delete(oldestId);
+        page.hasDroppedRecords=true;
       }
+      page.records.set(record.id,record);record.pages.push(page);
     }
   }
 
@@ -495,37 +514,48 @@ export class NativePaintDetail {
     const key=Math.floor(p.x/2)+','+Math.floor(p.y/2)+','+Math.floor(p.z/2);
     if(!this.dirtySelection && key===this.selectionKey)return;
     this.dirtySelection=false;this.selectionKey=key;
-    const pages=[...this.pages.values()],score=new Map();
+    const pages=[],score=new Map();
     // A resident page keeps a fixed head start. Without it, a camera moving
     // across the nearest-SLOTS boundary swaps the same two pages every step;
     // each swap clears and replays a whole page, and the entering page shows
     // the coarse atlas until its replay completes.
-    for(const page of pages){const d=Math.sqrt(page.center.distanceToSquared(p));score.set(page,page.slot>=0?d-RESIDENT_HOLD:d);}
+    for(const page of this.pages.values()){
+      if(page.incomplete)continue;
+      const d=Math.sqrt(page.center.distanceToSquared(p));
+      pages.push(page);score.set(page,page.slot>=0?d-RESIDENT_HOLD:d);
+    }
     pages.sort((a,b)=>score.get(a)-score.get(b));
     const selected=new Set(pages.slice(0,SLOTS));
     for(let i=0;i<SLOTS;i++)if(this.slots[i]&&!selected.has(this.slots[i])){
       const old=this.slots[i];old.slot=-1;old.ready=false;old.replaying=false;old.pending.clear();this.slots[i]=null;
+      if(old.hasDroppedRecords && !old.incomplete)this._invalidatePage(old);
     }
     for(const page of selected)if(page.slot<0){
       const slot=this.slots.indexOf(null);page.slot=slot;page.ready=false;page.needsClear=true;
-      page.overflowed=!!page.hasDroppedRecords;page.replaying=true;
+      page.replaying=true;
       page.pending=new Map(page.records);this.slots[slot]=page;
     }
   }
 
   _publishPage(i) {
     const page=this.slots[i],uniform=this.uniforms.uNativeDetailPages.value[i];
-    if(page&&!page.pending.size&&!page.needsClear){page.ready=true;page.replaying=false;}
-    if(page?.ready){
+    // A previously ready slot keeps drying while queued updates wait. Only
+    // publish after flush has drawn all of the latest updates.
+    if(page&&!page.incomplete&&!page.pending.size&&!page.needsClear){
+      page.ready=true;page.replaying=false;
       const {n,u,v,id}=page.plane;uniform.set(n.x,n.y,n.z,id);
       this.uniforms.uNativeDetailU.value[i].set(u.x,u.y,u.z,page.x);
       this.uniforms.uNativeDetailV.value[i].set(v.x,v.y,v.z,page.z);
-      this.uniforms.uNativeDetailOverflow.value[i]=page.overflowed?1:0;
       return true;
     }
     uniform.set(0,0,0,0);
-    this.uniforms.uNativeDetailOverflow.value[i]=0;
     return false;
+  }
+
+  _publishPages() {
+    let activeCount=0;
+    for(let i=0;i<SLOTS;i++)if(this._publishPage(i))activeCount=i+1;
+    this.uniforms.uNativeDetailCount.value=activeCount;
   }
 
   _uploadAttributes(vertexCount) {
@@ -594,7 +624,6 @@ export class NativePaintDetail {
     this.uniforms.uNativeBaseSize.value=this.paint.size;this.uniforms.uNativeBasePpm.value=this.paint.ppm;
     if(!this.enabled){
       for(const value of this.uniforms.uNativeDetailPages.value)value.set(0,0,0,0);
-      this.uniforms.uNativeDetailOverflow.value.fill(0);
       this.uniforms.uNativeDetailCount.value=0;
       return;
     }
@@ -623,17 +652,12 @@ export class NativePaintDetail {
     }
     // Uniforms must still follow selection/enable changes while idle, but no
     // target, viewport, clear colour or scissor state needs a round trip.
-    if(!hasWork){
-      let activeCount=0;
-      for(let i=0;i<SLOTS;i++)if(this._publishPage(i))activeCount=i+1;
-      this.uniforms.uNativeDetailCount.value=activeCount;
-      return;
-    }
+    if(!hasWork)return this._publishPages();
     const renderer=this.paint.renderer, previous=renderer.getRenderTarget(),
       face=renderer.getActiveCubeFace?.()||0,mip=renderer.getActiveMipmapLevel?.()||0,
       auto=renderer.autoClear, color=renderer.getClearColor(this._savedColor),alpha=renderer.getClearAlpha(),
       scissorTest=renderer.getScissorTest?.();
-    let budget=RECORD_BUDGET;
+    let budget=RECORD_BUDGET, attempted=0;
     this._targetBound=false;
     this._stateScissorTouched=false;
     try{
@@ -671,10 +695,10 @@ export class NativePaintDetail {
       // Step B: batch dirty slots with per-vertex aDetailWet (no wetness split draws).
       this.vertexCount=0;this._slotClear.fill(0);this._slotCounts.fill(0);
       this._currentWet=1.0;
-      let activeCount=0;
       for(let i=0;i<SLOTS;i++){
         const page=this.slots[i];
         if(page&&(page.needsClear||(page.pending.size&&budget>0))){
+          attempted|=1<<i;
           if(page.needsClear){this._slotClear[i]=1;page.needsClear=false;page.wetUntil=-Infinity;}
           this.drawing=page;
           this._batchSlot=i;
@@ -692,10 +716,23 @@ export class NativePaintDetail {
           this._slotCounts[i]=this.vertexCount-this._slotStarts[i];
           this._batchSlot=-1;
         }
-        if(this._publishPage(i))activeCount=i+1;
       }
-      this.uniforms.uNativeDetailCount.value=activeCount;
       this._flushBatch(renderer);
+      this._publishPages();
+    }catch(error){
+      // Batch submission can throw after earlier records were dequeued or
+      // the slot was partially overwritten. Never publish that unknown state.
+      for(let i=0;i<SLOTS;i++){
+        if(!(attempted&(1<<i)))continue;
+        const page=this.slots[i];
+        if(page.hasDroppedRecords)this._invalidatePage(page);
+        else{
+          page.ready=false;page.needsClear=true;page.replaying=true;
+          page.pending=new Map(page.records);
+        }
+      }
+      this._publishPages();
+      throw error;
     }finally{
       const touchedStateScissor=this._stateScissorTouched;
       this._stateScissorTouched=false;
@@ -787,7 +824,6 @@ export class NativePaintDetail {
     this._dryAcc=0;this._lastClock=this.paint.clock||0;
     this.uniforms.uNativeDetailCount.value=0;
     for(const value of this.uniforms.uNativeDetailPages.value)value.set(0,0,0,0);
-    this.uniforms.uNativeDetailOverflow.value.fill(0);
   }
 
   dispose() {
@@ -865,18 +901,17 @@ const NATIVE_DETAIL_GLSL=`
 uniform sampler2D uNativeDetailPaint;
 uniform vec4 uNativeDetailPages[16];
 uniform vec4 uNativeDetailU[16],uNativeDetailV[16];
-uniform float uNativeDetailOverflow[16];
 uniform int uNativeDetailCount;
 uniform float uNativeBaseSize,uNativeBasePpm;
 varying float vNativeDetailPlane;
 vec2 iwPaintUv,iwPaintDx,iwPaintDy;
-float iwPaintSize,iwPaintTexel,iwPaintPpm,iwDetailOverflow=0.0;
+float iwPaintSize,iwPaintTexel,iwPaintPpm;
 bool iwDetailActive=false,iwNearActive=false,iwHasCorners=false,iwPlaneToFaceReady=false;
 mat2 iwPlaneToFace=mat2(1.0);
 vec3 iwBestU=vec3(0.0),iwBestV=vec3(0.0);
 vec4 iwC00,iwC10,iwC01,iwC11;
 void iwPrepareNativePaint(){
- iwDetailActive=false;iwDetailOverflow=0.0;iwNearActive=false;iwHasCorners=false;iwPlaneToFaceReady=false;
+ iwDetailActive=false;iwNearActive=false;iwHasCorners=false;iwPlaneToFaceReady=false;
  iwPaintUv=vPaintUv;iwPaintSize=uNativeBaseSize;iwPaintTexel=1.0/uNativeBaseSize;iwPaintPpm=uNativeBasePpm;
 #ifndef IW_NATIVE_DETAIL_STENCIL
  vec2 baseDx=dFdx(vPaintUv),baseDy=dFdy(vPaintUv);
@@ -885,7 +920,7 @@ void iwPrepareNativePaint(){
 #else
  iwPaintDx=vec2(0.0);iwPaintDy=vec2(0.0);
 #endif
- bool found=false;float bestOverflow=0.0;vec2 bestPoint=vec2(0.0),bestSlot=vec2(0.0);vec3 bestU=vec3(0.0),bestV=vec3(0.0);
+ bool found=false;vec2 bestPoint=vec2(0.0),bestSlot=vec2(0.0);vec3 bestU=vec3(0.0),bestV=vec3(0.0);
  // A page holds only its own plane group's ink: use it only for that group.
  if(vNativeDetailPlane>=0.25&&uNativeDetailCount>0){
   for(int i=0;i<16;i++){
@@ -894,7 +929,7 @@ void iwPrepareNativePaint(){
    if(page.w<0.5||abs(page.w-vNativeDetailPlane)>0.25)continue;
    vec2 p=vec2(dot(vWPos,u.xyz)-u.w,dot(vWPos,v.xyz)-v.w);
    if(p.x>=0.0&&p.x<8.0&&p.y>=0.0&&p.y<8.0){
-    found=true;bestPoint=p;bestSlot=vec2(mod(float(i),4.0),floor(float(i)/4.0))*256.0;bestU=u.xyz;bestV=v.xyz;bestOverflow=uNativeDetailOverflow[i];break;
+    found=true;bestPoint=p;bestSlot=vec2(mod(float(i),4.0),floor(float(i)/4.0))*256.0;bestU=u.xyz;bestV=v.xyz;break;
    }
   }
   if(found){
@@ -904,7 +939,7 @@ void iwPrepareNativePaint(){
    iwPaintDy=vec2(dot(worldDy,bestU),dot(worldDy,bestV))*30.0/1024.0;
 #endif
    iwBestU=bestU;iwBestV=bestV;
-   iwDetailActive=true;iwDetailOverflow=bestOverflow;
+   iwDetailActive=true;
   }
  }
 }
@@ -924,33 +959,15 @@ mat2 iwGetPlaneToFace(){
  }
  return iwPlaneToFace;
 }
-// Normally the 30 ppm fine page holds every splat on the tile, so sampling it
-// directly preserves sharp team borders, per-splat tones and roller teeth
-// without coarse-atlas bleed. Only when a page evicted records past
-// MAX_PAGE_RECORDS and was later replayed (iwDetailOverflow >= 0.5) are empty
-// fine regions (fine.a < 0.02) backfilled from the coarse atlas.
-vec4 iwCombinePaint(vec4 fine,vec4 coarse){
- float coarseFloor=coarse.a*smoothstep(0.55,0.9,coarse.a);
- float a=max(fine.a,coarseFloor);
- if(!(a>0.00001))return vec4(0.0);
- float fineValid=smoothstep(0.01,0.15,fine.a);
- vec3 fineCh=fine.a>0.00001?fine.rgb/fine.a:vec3(0.0);
- vec3 coarseCh=coarse.a>0.00001?coarse.rgb/coarse.a:fineCh;
- vec3 ch=mix(coarseCh,fineCh,fineValid);
- return vec4(ch*a,a);
-}
-vec2 iwCoarseUV(vec2 uv){return vPaintUv+(iwGetPlaneToFace()*(uv-iwPaintUv))*((uNativeBasePpm/30.0)*(1024.0/uNativeBaseSize));}
+// Only complete fine pages are published. All other tiles use the base atlas,
+// with the ordinary base coordinates and one texture source per sample.
 vec4 iwPaintSample0(vec2 uv){
  if(!iwDetailActive)return textureLod(uPaint,uv,0.0);
- vec4 fine=textureLod(uNativeDetailPaint,uv,0.0);
- if(iwDetailOverflow<0.5||fine.a>=0.02)return fine;
- return iwCombinePaint(fine,textureLod(uPaint,iwCoarseUV(uv),0.0));
+ return textureLod(uNativeDetailPaint,uv,0.0);
 }
 vec4 iwPaintSample(vec2 uv){
  if(!iwDetailActive)return texture2D(uPaint,uv);
- vec4 fine=texture2D(uNativeDetailPaint,uv);
- if(iwDetailOverflow<0.5||fine.a>=0.02)return fine;
- return iwCombinePaint(fine,texture2D(uPaint,iwCoarseUV(uv)));
+ return texture2D(uNativeDetailPaint,uv);
 }
 vec4 iwPaintLod(vec2 uv,float lod){
  if(lod<0.5)return iwPaintSample0(uv);
@@ -970,10 +987,6 @@ vec4 iwPaintLod(vec2 uv,float lod){
 }
 vec4 iwPaintGrad(vec2 uv,vec2 dx,vec2 dy){
  if(!iwDetailActive)return textureGrad(uPaint,uv,dx,dy);
- vec4 fine=textureGrad(uNativeDetailPaint,uv,dx,dy);
- if(iwDetailOverflow<0.5||fine.a>=0.02)return fine;
- float k=(uNativeBasePpm/30.0)*(1024.0/uNativeBaseSize);
- mat2 p2f=iwGetPlaneToFace();
- return iwCombinePaint(fine,textureGrad(uPaint,iwCoarseUV(uv),(p2f*dx)*k,(p2f*dy)*k));
+ return textureGrad(uNativeDetailPaint,uv,dx,dy);
 }
 `;
