@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { adaptSource } from '../adapter.mjs';
+import { RankedEngine, isRankedMode } from '../runtime/ranked/engine.mjs';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { adaptTouchLayout } from '../../touch-layout/adapter.mjs';
 import { adaptReliability } from '../../reliability/adapter.mjs';
 import { adaptQualitySource } from '../../local-quality/adapter.mjs';
@@ -37,6 +39,7 @@ function results(source, data) {
   const code = `(() => { class Menus {${method(source, "  _scr_results() {", "\n  _demoResults")}} return Menus; })()`;
   const globals = {
     h: (tag, attrs, ...kids) => new Node(tag, attrs, kids),
+    isRankedMode, playModeName: id => id, tu: text => text, tr: (text, values = {}) => text.replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m),
     pct: (a, b) => [a, b], toHex: c => c, clamp: (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v)), fmtInt: v => String(v),
     prefersReducedMotion: () => true, easeOutCubic: v => v, TEAM_NAMES: ['Alpha', 'Bravo'], TEAM_PALETTES: [{ a: '#f80', b: '#25f' }],
     computeAwards: () => ({ byPlayer: [], match: [] }), PROGRESSION: { xpWin: 0, xpLose: 0, xpPerTurfPoint: 0, xpPerSplat: 0, xpForLevel: () => 1 },
@@ -100,3 +103,85 @@ test('#941: the connection fails closed on upstream drift and double application
   assert.throws(() => adaptSource('src/ui/menus.js', raw.replace('table(0), table(1)', 'table(0),table(1)')), /winner-first Turf results order|match HUD conflict|patch conflict/);
   assert.throws(() => adaptSource('src/ui/menus.js', adaptSource('src/ui/menus.js', raw)), /winner-first Turf results order|match HUD conflict|patch conflict/);
 });
+
+
+const zonesStage = { id: 'result-flow', zones: [{ center: [0, 0, 0], size: [8, 7] }] };
+const tick = 1 / 60;
+function playedRankedResult(owner, outcome) {
+  const other = 1 - owner;
+  const e = new RankedEngine('zones', zonesStage);
+  const run = (seconds, a, b) => e.update(seconds, { zoneCoverage: [owner === 0 ? [a, b] : [b, a]] });
+  run(outcome === 'knockout' ? 61 : 2, 1, 0);
+  if (outcome !== 'knockout') {
+    e.time = tick;
+    if (outcome === 'overtime') {
+      // Losing team legally controls the zone before the horn. These two
+      // separate repaints do not depend on any simultaneous threshold timing.
+      e.time = 3 * tick;
+      run(tick, 0.5, 0.5);
+      run(tick, 0, 1);
+      run(tick, 0, 1);
+      assert.equal(e.overtime, true); assert.equal(e.overtimeTeam, other); assert.equal(e.winner, null);
+      run(tick, 0.5, 0.5); run(tick, 1, 0);
+      assert.equal(e.reason, 'zones-retaken');
+      return e.result();
+    }
+    run(tick, 1, 0); assert.equal(e.reason, 'time');
+  }
+  assert.equal(e.knockout, outcome === 'knockout');
+  return e.result();
+}
+
+async function throughGameJudge(result, selfTeam) {
+  const rel = 'src/main.js';
+  const source = adaptBuildSource(rel, read(rel));
+  const judge = method(source, '  async _judge() {', '  _fade(');
+  const G = { teamHex: ['#36b8aa', '#b73056'], teamColors: [{}, {}] };
+  const profile = { xp: 0, matches: 0, wins: 0, totalTurf: 0, level: 1 };
+  const ctx = {
+    G, TEAM_NAMES: ['Orange', 'Blue'], PROGRESSION: { xpForLevel: () => 100 },
+    WEAPONS: {}, normalizeQueueProfile() {}, settleProgression() {},
+    turfPoints: n => n, turfExperience: () => ({ total: 0 }), saveJSON() {},
+    // Keep the real result code without scheduling a recording or touching audio.
+    setTimeout: () => 1, clearTimeout() {},
+  };
+  const ActualGame = vm.runInNewContext(`(class Game { ${judge} })`, ctx);
+  const roster = players.map(p => ({ ...p, isLocal: p.name === (selfTeam ? 'B1' : 'A1'),
+    stats: { turf: p.turf, splats: 1, deaths: 1 }, weaponId: p.weapon, character: { style: {} } }));
+  const local = roster.find(a => a.isLocal);
+  const match = { result, local, actors: roster, state: 'judge', setState(state) { this.state = state; } };
+  let data = null, hudWinner = null, podiumTeam = null, screen = null;
+  const game = Object.assign(new ActualGame(), {
+    match, profile, palette: { names: ctx.TEAM_NAMES }, mapDef: { name: 'Tidewater' },
+    rig: { overview() {} }, hud: { setVisible() {}, judge(d) { hudWinner = d.winner; return Promise.resolve({ winner: d.winner }); } },
+    showcase: { showResults(team) { podiumTeam = team; } },
+    menus: { showResults(d) { data = d; }, show(name) { screen = name; } }
+  });
+  await game._judge();
+  assert.equal(match.state, 'results');
+  assert.equal(hudWinner, result.winner); assert.equal(podiumTeam, result.winner); assert.equal(screen, 'results');
+  return data;
+}
+
+for (const [owner, outcome] of [[0, 'overtime'], [1, 'overtime'], [0, 'time'], [1, 'knockout']]) {
+  test(`ranked final results preserve ${outcome}, team ${owner}`, async () => {
+    const authority = playedRankedResult(owner, outcome);
+    assert.equal(authority.winner, owner);
+    assert.equal(authority.overtime, outcome === 'overtime');
+    const data = await throughGameJudge(authority, 1 - owner);
+    assert.equal(data.win, false);
+    assert.deepEqual([...data.counts], authority.counts); assert.deepEqual([...data.penalties], authority.penalties);
+    const rel = 'src/ui/menus.js';
+    const screen = results(adaptBuildSource(rel, read(rel)), data);
+    assert.equal(order(screen)[0].side, owner);
+    assert.equal(screen.find('iw-res__cover'), null, 'ranked never falls back to percentage');
+    const panel = screen.find('iw-ranked-result');
+    assert.equal(panel.children[0].attrs.style['--team'], data.colors[0]);
+    assert.equal(panel.children[1].attrs.style['--team'], data.colors[1]);
+    const message = panel.find('iw-ranked-result__call').text();
+    const tag = screen.find('iw-ranked-tag').text();
+    assert.equal(message, outcome === 'overtime' ? 'OVERTIME RESULT' : outcome === 'knockout'
+      ? `KNOCKOUT · ${data.teamNames[owner]} WIN` : 'TIME · LOWEST COUNT WINS');
+    assert.ok(tag.includes(outcome === 'overtime' ? 'OVERTIME' : outcome === 'knockout' ? 'KNOCKOUT' : 'COUNT RESULT'));
+  });
+}
