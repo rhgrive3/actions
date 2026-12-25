@@ -859,6 +859,8 @@ export function installSpecialPresentation({Character,Actor,Projectiles,THREE,G,
   Object.defineProperty(Character.prototype,PRESENTATION_INSTALL,{value:{states:presentationStates,blocked:presentationBlocked}});
   const cp=Character.prototype,update=cp.update,build=cp._buildPose,apply=cp._applyPose,dispose=cp.dispose;
   const muzzle=cp.getMuzzle,aimMuzzle=cp.getAimMuzzle,setWeapon=cp.setWeapon;
+  // Match loading also draws this roster's keepers once (match-load-shader-warm.mjs).
+  if(G)G.withSpecialKeepers=use=>withScopedKeepers(THREE,keeperMask(resolveSpecialScope(G.actors,null)),use);
   const warmAll=cp.warmAll;
   if(typeof warmAll==='function')cp.warmAll=function(renderer=G.renderer,camera=G.camera,target=G.scene,...rest){
     const done=warmAll.call(this,renderer,camera,target,...rest);

@@ -446,16 +446,16 @@ function pipelineKey(renderer, o, material) {
   return parts.join();
 }
 
-export function collectFirstDraws(renderer, scene, actors = []) {
+export function collectFirstDraws(renderer, scene, actors = [], extras = null) {
   const jobs = new Map();
   const add = (o, material, own, character) => {
     const key = pipelineKey(renderer, o, material);
     if (key !== null && !jobs.has(key)) jobs.set(key, { o, material: own ? null : material, character });
   };
-  const visit = (root, character) =>
+  const visit = (root, character, skip) =>
     root.traverse((o) => {
-      if (!(o.isMesh || o.isPoints || o.isSprite) || !o.geometry || !o.material) return;
-      if (character || !shown(o) || o.frustumCulled || drawsNothing(o, o.geometry)) add(o, o.material, true, character);
+      if (skip?.(o) || !(o.isMesh || o.isPoints || o.isSprite) || !o.geometry || !o.material) return;
+      if (character || root === extras || !shown(o) || o.frustumCulled || drawsNothing(o, o.geometry)) add(o, o.material, true, character);
     });
   // The ink comes first: it is the most expensive program and the first splat needs it.
   scene.traverse((o) => {
@@ -478,14 +478,21 @@ export function collectFirstDraws(renderer, scene, actors = []) {
         }
       }
   };
-  // The caller may run out of time: start with the large character programs the
-  // intro does not show, and leave what loading usually draws anyway for last.
+  // The caller may run out of time: start with what every match shows in its
+  // first seconds (shots, splashes, swim film, ink edges), then the specials of
+  // this roster, and leave the tier twins for last.
   const characters = actors.map((a) => a.character).filter((c) => c?.root);
+  // Only the local player fades, and the match opens with the camera close behind.
   for (const c of characters) c.withAimFade?.(() => visit(c.root, c));
-  for (const c of characters) twins(c);
-  for (const c of characters) c.withAimFade?.(() => twins(c, c));
+  const bodies = new Set();
+  for (const c of characters) c.root.traverse((o) => bodies.add(o));
+  // Hidden or empty objects cannot have been drawn yet; culled ones may have been.
+  visit(scene, undefined, (o) => bodies.has(o) || (o.geometry && shown(o) && !drawsNothing(o, o.geometry)));
+  if (extras) visit(extras);
   for (const c of characters) visit(c.root);
   visit(scene);
+  for (const c of characters) twins(c);
+  for (const c of characters) c.withAimFade?.(() => twins(c, c));
   return [...jobs.values()];
 }
 
@@ -530,6 +537,40 @@ function drawJobs(jobs, render) {
   }
 }
 
+// The ink stamps and their drying pass live in scenes of their own and draw into
+// the ink atlases, so the first shot of a match built their pipelines. Draw them
+// into a 4x4 target of the same format: a pipeline depends on the format, not on
+// the size, and the real ink is never touched.
+export function warmPaintDraws(renderer, paint) {
+  const detail = paint?.nativeDetail?.disposed ? null : paint?.nativeDetail;
+  const transfer = paint?.[Symbol.for('inkwave.native-paint-transfer.state.v1')]?.warmMesh;
+  const groups = [
+    [paint?.rt, paint?.cam, [transfer || paint?.mesh, paint?.dryMesh]],
+    [detail?.target, detail?.camera, [detail?.mesh, detail?._dryMesh]],
+  ];
+  const previous = renderer.getRenderTarget(), face = renderer.getActiveCubeFace?.() || 0, mip = renderer.getActiveMipmapLevel?.() || 0;
+  let drawn = 0;
+  for (const [atlas, camera, meshes] of groups) {
+    if (typeof atlas?.clone !== 'function' || !camera) continue;
+    const target = atlas.clone();
+    try {
+      target.setSize(4, 4);
+      target.texture.generateMipmaps = false;
+      renderer.setRenderTarget(target);
+      for (const o of meshes) {
+        // Never linked: this match does not use it.
+        if (!o || !renderer.properties.get(o.material)?.currentProgram) continue;
+        drawJobs([{ o, material: null }], () => renderer.render(o, camera));
+        drawn++;
+      }
+    } finally {
+      renderer.setRenderTarget(previous, face, mip);
+      target.dispose();
+    }
+  }
+  return drawn;
+}
+
 export async function warmFirstDraws(game, m, G, opts = {}) {
   const { budgetMs = 12000, perFrame = 8, isCurrent = () => true, now = defaultNow, warn = console.warn, wait } = opts;
   const renderer = G?.renderer, gl = renderer?.getContext?.();
@@ -538,8 +579,18 @@ export async function warmFirstDraws(game, m, G, opts = {}) {
     renderer.domElement?.ownerDocument?.visibilityState !== 'hidden';
   if (!gl || !renderer.properties?.get || typeof game?.R?.render !== 'function' || !G.scene?.traverse || !usable())
     return { drawn: 0, skipped: 0 };
-  const jobs = collectFirstDraws(renderer, G.scene, m.actors);
   const start = now(), pixel = new Uint8Array(4);
+  let paint = 0;
+  try { paint = warmPaintDraws(renderer, G.paint); }
+  catch (error) { warn('[inkwave] first ink draw warm', error); }
+  // Special visuals are built at their first use and are not in the scene yet.
+  const withKeepers = typeof G.withSpecialKeepers === 'function' ? G.withSpecialKeepers : (use) => use(null);
+  const keepers = new Set();
+  const jobs = withKeepers((extras) => {
+    extras?.traverse((o) => keepers.add(o));
+    return collectFirstDraws(renderer, G.scene, m.actors, extras);
+  });
+  const shadows = renderer.shadowMap;
   let drawn = 0;
   while (drawn < jobs.length && usable() && now() - start < budgetMs) {
     // One frame can fade only one character and show one material per mesh.
@@ -550,9 +601,28 @@ export async function warmFirstDraws(game, m, G, opts = {}) {
       batch.push(job);
     }
     drawn += batch.length;
-    const draw = () => drawJobs(batch, () => game.R.render());
+    const draw = () => drawJobs(batch, () => {
+      // Shots and special models also get their shadow program here.
+      if (shadows && !character && batch.some(({ o }) => o.castShadow)) shadows.needsUpdate = true;
+      game.R.render();
+    });
     try {
       if (character) character.withAimFade(draw);
+      else if (batch.some(({ o }) => keepers.has(o))) withKeepers((extras) => {
+        // Only this batch: layers, unlike visible, leave the children alone.
+        const idle = [];
+        extras.traverse((o) => {
+          if (!o.layers || batch.some((job) => job.o === o)) return;
+          idle.push([o.layers, o.layers.mask]);
+          o.layers.mask = 0;
+        });
+        G.scene.add(extras);
+        try { draw(); }
+        finally {
+          G.scene.remove(extras);
+          for (const [layers, mask] of idle) layers.mask = mask;
+        }
+      });
       else draw();
       // Wait for the GPU here, not in the first frames of the match.
       const target = renderer.getRenderTarget();
@@ -564,5 +634,7 @@ export async function warmFirstDraws(game, m, G, opts = {}) {
     }
     await wait();
   }
-  return { drawn, skipped: jobs.length - drawn, ms: Math.round(now() - start) };
+  // The shadow map may hold a warm-up triangle.
+  if (shadows) shadows.needsUpdate = true;
+  return { drawn, paint, skipped: jobs.length - drawn, ms: Math.round(now() - start) };
 }
