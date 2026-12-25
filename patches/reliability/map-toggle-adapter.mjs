@@ -26,7 +26,7 @@ export function adaptMapToggle(rel, code) {
     code = code.replaceAll('release [TAB] to cancel', 'press [TAB] or [M] to close');
   }
   if (rel !== 'src/game/player.js') return code;
-  patch('    this.mapHeld = false;', '    this.mapHeld = false;\n    if (input?.mobile) input.mobile.onMapChange = open => (G.match?.controller?.input === input ? G.match.controller : this).setTurfMap(open);', 'touch shares controller latch');
+  patch('    this.mapHeld = false;', '    this.mapHeld = false;\n    if (input?.mobile) input.mobile.onMapChange = activeTouchMapChange(input);', 'touch shares controller latch');
   patch('    if (this.updateRespawnNavigation()) return;', '    this.updateMapInput();\n    if (this.updateRespawnNavigation()) return;', 'map edge before navigation');
   patch(`    if (!standardPad) this.padMapOpen = false;
     if (standardPad && inp.padPressed.has(3)) { this.padMapOpen = !this.padMapOpen; inp.padPressed.delete(3); }
@@ -47,8 +47,22 @@ export function adaptMapToggle(rel, code) {
       if (standard && inp.padPressed.has(3)) { this.padMapOpen = !this.padMapOpen; inp.padPressed.delete(3); }
     }`, '', 'consume each pad edge once');
   patch('  respawnMapOpen() {', `${METHODS}\n  respawnMapOpen() {`, 'shared transitions');
-  return "import { cancelMapGameplay } from '../../patches/reliability/menu-takeover.mjs';\n" + code;
+  return "import { cancelMapGameplay } from '../../patches/reliability/menu-takeover.mjs';\n" + TOUCH_MAP_OWNER + code;
 }
+
+const TOUCH_MAP_OWNER = `
+// Do not close over a controller here; the page's input outlives its matches.
+function activeTouchMapChange(input) {
+  const mobile = input.mobile;
+  function change(open) {
+    const controller = G.match?.controller;
+    // Disposing a match empties its actors before a later game flow changes G.match.
+    if (mobile.onMapChange === change && controller?.input === input && input.mobile === mobile && G.actors?.includes(controller.a))
+      controller.setTurfMap(open);
+  }
+  return change;
+}
+`;
 
 const METHODS = `  cancelForMapTakeover() { cancelMapGameplay(this); }
 
