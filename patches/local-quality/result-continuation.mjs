@@ -41,16 +41,19 @@ export function augmentContinuationLoadout(menus, screen) {
   const box = screen.el.querySelector('.iw-loadout__look');
   if (!box) throw Error('INKWAVE continuation: native loadout actions missing');
   box.classList.add('iw-continuation-actions');
+  const ownsLoadout = () => menus._resultContinuation === c && menus.current === 'loadout' && menus._scr === screen && menus._results === c.result;
   const button=menus._btn({id:'continue-with-gear',label:'KEEP GOING',cls:'iw-btn--wide iw-btn--primary',sound:'ui_confirm',accept:()=>{
-    if (menus._resultContinuation !== c || c.committed || menus.current !== 'loadout' || menus._scr !== screen || menus._results !== c.result || menus._modal) return;
+    if (!ownsLoadout() || c.committed || menus._modal) return;
     c.committed=true;button.disabled=true;
     const failed=()=>{
-      if(menus._resultContinuation!==c||menus.current!=='loadout'||menus._scr!==screen||menus._results!==c.result)return;
+      if (!ownsLoadout()) return;
       c.committed=false;button.disabled=false;menus.toast?.('Could not start the match. Try again.');
     };
     try {
       if (c.result.online) {
         if (menus.api.netContinue('keep') !== true) { failed(); return; }
+        // The last host choice can synchronously begin returning to the lobby.
+        if (!ownsLoadout()) return;
         menus._onlineResultWaiting=c.result;
         const isTouch = !!((typeof document !== 'undefined' && document.documentElement?.classList?.contains?.('iw-touch')) || menus?.el?.classList?.contains?.('is-touch'));
         menus.show('results', { wipe: !isTouch });
