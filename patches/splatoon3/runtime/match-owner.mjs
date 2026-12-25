@@ -160,6 +160,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     function close() {
       if (disposed) return;
       disposed = true;
+      if (!verify) delete m._workerSpecialHud;
       if (game.match === m) smooth?.settle();
       map?.close();
       restoreTargets?.();

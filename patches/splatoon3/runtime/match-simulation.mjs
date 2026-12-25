@@ -11,6 +11,7 @@ import { Input } from '../../../src/core/input.js';
 import * as THREE from 'three';
 import { FixedClock, runSimulation } from './clock.mjs';
 import { prepareKitModels } from './special-presentation.mjs';
+import { specialGaugeFraction } from './storm-effects.mjs';
 import { prepareMatchCaches } from './match-warmup.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
 import {
@@ -436,6 +437,11 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
       yaw: G.rig.yaw,
       pitch: G.rig.pitch,
       enabled: m.controller?.enabled,
+      // One scalar only: no private action, device or lock objects. Null is
+      // normal reusable charge; a numeric zero still means active/spent.
+      localSpecialHud: m.local
+        ? specialGaugeFraction(m.local, false) ?? (m.local.specialActive ? m.local.specialFrac() : null)
+        : null,
       signalClock: G.teamSignals?.clock,
       targets: (G.bigBubblerJumpTargets?.(m.local.team) || []).map(fields),
       mapHeld: m.controller?.mapHeld,

@@ -174,6 +174,8 @@ function applyWorkerReply(G, m, d, syncMap, detail) {
   m.state = d.state;
   m.stateT = d.stateT;
   m.result = d.result;
+  const specialHud = d.localSpecialHud;
+  m._workerSpecialHud = Number.isFinite(specialHud) && specialHud >= 0 && specialHud <= 1 ? specialHud : null;
   G.rig.yaw = d.yaw;
   G.rig.pitch = d.pitch;
   m._workerTargets = d.targets.map((row) => {

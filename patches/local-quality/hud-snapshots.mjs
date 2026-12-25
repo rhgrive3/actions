@@ -1,6 +1,9 @@
 // Mutable synchronous HUD transport, owned by one Match/Game. No actor references
 // are retained in snapshot values; removed actors are weak keys only.
 import { specialGaugeFraction } from '../splatoon3/runtime/storm-effects.mjs';
+// Present only the current Match's local gauge. Worker OFF and remote actors
+// retain the existing authoritative HUD read path.
+const workerSpecialHud = (m, a) => m && m.local === a ? m._workerSpecialHud ?? null : null;
 export function teamHudSnapshot(match, colors, viewerTeam = 0, paint = null) {
   let cache = match._teamHudSnapshot;
   if (!cache) {
@@ -61,7 +64,7 @@ export function teamHudSnapshot(match, colors, viewerTeam = 0, paint = null) {
     if (!p) { p = {}; cache.players.set(a, p); }
     p.name = a.name; p.weapon = a.weaponId; p.alive = a.alive;
     p.respawn = a.alive ? 0 : null;
-    p.specialReady = a.specialReady(); p.isSelf = a.isLocal;
+    p.specialReady = workerSpecialHud(match, a) === null && a.specialReady(); p.isSelf = a.isLocal;
     if (a.team === 0) t0.players[n0++] = p; else t1.players[n1++] = p;
   }
   t0.players.length = n0; t1.players.length = n1;
@@ -77,8 +80,9 @@ export function hudFrameSnapshot(game, m, a, w, spread, players, markers, prompt
   frame.time = m.time; frame.teams = m.teamSummary(a.team);
   frame.ink = a.ink / PLAYER.inkMax; frame.inkLow = game._lowInkFlash > 0; frame.subCost = subCost / PLAYER.inkMax; frame.subReady = a.ink >= subCost;
   // The spent gauge follows its deployed clock, independently of zeroed charge.
-  const spentGauge = specialGaugeFraction(a);
-  frame.special = spentGauge ?? a.specialFrac(); frame.specialReady = specialReady; frame.specialActive = spentGauge !== null || !!a.specialActive;
+  const workerGauge = workerSpecialHud(m, a);
+  const spentGauge = workerGauge ?? specialGaugeFraction(a);
+  frame.special = spentGauge ?? a.specialFrac(); frame.specialReady = workerGauge === null && specialReady; frame.specialActive = spentGauge !== null || !!a.specialActive;
   frame.hp = a.hp / PLAYER.hp; frame.weapon = a.weaponId; frame.charge = a.weaponRunner.charge;
   crosshair.spread = spread; crosshair.onTarget = m.controller?.onTarget ? 'enemy' : null; crosshair.inRange = m.controller ? m.controller.inRange !== false : true;
   crosshair.guide = guide;
@@ -107,8 +111,9 @@ export function mobileHudSnapshot(game,a,w,PLAYER,subCost) {
     game._iwGameCpu?.noteHudObjects(5);
   }
   const mobile=cache.mobile;
-  const spent=specialGaugeFraction(a);
-  mobile.special=spent??a.specialFrac();mobile.ready=a.specialReady();mobile.activeSp=spent!==null||!!a.specialActive;
+  const workerGauge=workerSpecialHud(game.match,a);
+  const spent=workerGauge??specialGaugeFraction(a);
+  mobile.special=spent??a.specialFrac();mobile.ready=workerGauge===null&&a.specialReady();mobile.activeSp=spent!==null||!!a.specialActive;
   mobile.weapon=w.kind||a.weaponId;mobile.subId=w.sub;mobile.specialId=w.special;
   mobile.ink=a.ink/PLAYER.inkMax;mobile.inkLow=game._lowInkFlash>0;mobile.subCost=subCost/PLAYER.inkMax;mobile.subReady=a.ink>=subCost;mobile.brush=w?.catalogRecord?.family==='brush';
   return mobile;

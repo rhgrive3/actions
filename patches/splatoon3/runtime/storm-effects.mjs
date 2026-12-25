@@ -18,18 +18,18 @@ export function stormGaugeFraction(a) {
 // Wiki special-gauge rules: deployed locks keep their spent gauge depleting
 // after the actor animation and after death. This projection grants no points
 // and does not alter specialFrac, specialReady or remote snapshots.
-export function specialGaugeFraction(a) {
-  return stormGaugeFraction(a) ?? deployedGaugeFraction(a) ?? activeGaugeFraction(a);
+export function specialGaugeFraction(a, retireStale = true) {
+  return stormGaugeFraction(a) ?? deployedGaugeFraction(a) ?? activeGaugeFraction(a, retireStale);
 }
 // Wiki's general rule is constant automatic depletion, ending immediately on a
 // normal early finish. Read the real action clock rather than starting another
 // timer in HUD code. Zipcaster is the documented exception: its special ink
 // reserve IS the displayed gauge. Crab and native Trizooka/Wail stay untouched.
-function activeGaugeFraction(a) {
+function activeGaugeFraction(a, retireStale) {
   if(a.remote||a.alive===false)return null;
   const active=a.specialActive;
   if(active?.id==='inkVac'&&Number.isFinite(active.gaugeFraction))return Math.min(1,Math.max(0,active.gaugeFraction));
-  const state=activeSpecialGaugeState(a)?.state;
+  const state=activeSpecialGaugeState(a, retireStale)?.state;
   if(!active||state?.id!==active.id)return null;
   if(!['inkjet','booyahBomb','ultraStamp','tripleInkstrike','krakenRoyale','zipcaster'].includes(state.id))return null;
   return activeSpecialDepletionFraction(state);
