@@ -259,7 +259,11 @@ export function installRankedNetwork(api) {
 }
 function validEvent(e) {
   if (!e || typeof e.kind !== 'string' || e.kind.length > 40 || !Number.isFinite(e.at)) return false;
-  if (e.team !== undefined && e.team !== 0 && e.team !== 1) return false;
+  if (e.team !== undefined && e.team !== 0 && e.team !== 1) {
+    const neutralTower = e.kind === 'tower-capture' && e.team === -1;
+    const expiredSmallClam = e.kind === 'clam-expire' && e.clamKind === 'small' && e.team === null;
+    if (!neutralTower && !expiredSmallClam) return false;
+  }
   if (e.kind.startsWith('rainmaker-')) {
     if (!finiteVector(e.pos)) return false;
     if (e.kind === 'rainmaker-shot' && (!validRainmakerShotOrigin(e.shotOrigin, e) || !finiteVector(e.aim) || !Number.isFinite(e.speed) || e.speed < 0 || e.speed > 300)) return false;
