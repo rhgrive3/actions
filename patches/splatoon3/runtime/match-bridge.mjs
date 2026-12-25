@@ -514,13 +514,21 @@ function replayRecords(paint, q) {
   }
 }
 
-// Map pins and Escape call the controller directly, outside the input poll.
+// Map pins, Escape and Pause call the controller outside the input poll.
 // Keep local UI feedback immediate, but only the simulation can start a jump.
 export function forwardMap(m, verify = false, checking = () => false) {
   const c = m.controller;
   if (!c) return;
-  const { setTurfMap, requestMapJump, requestMapBubblerJump } = c;
+  const { setTurfMap, requestMapJump, requestMapBubblerJump, cancelForMenuTakeover } = c;
   const queue = [];
+  let menuTakeover = false;
+  // A pause and resume can both occur while no fixed tick is available.
+  // Keep the actual cancellation edge, not just the current paused flag.
+  const captureMenuTakeover = typeof cancelForMenuTakeover === 'function' && function (...args) {
+    if (!checking()) menuTakeover = true;
+    return cancelForMenuTakeover.apply(this, args);
+  };
+  if (captureMenuTakeover) c.cancelForMenuTakeover = captureMenuTakeover;
   c.setTurfMap = function (open, owner = this.input.navigationDevice) {
     if (!checking() && this.mapHeld !== !!open) queue.push({ open: !!open, owner });
     return setTurfMap.call(this, open, owner);
@@ -553,7 +561,13 @@ export function forwardMap(m, verify = false, checking = () => false) {
   }
   return {
     queue,
+    takeMenuTakeover() {
+      const pending = menuTakeover;
+      menuTakeover = false;
+      return pending;
+    },
     close() {
+      if (captureMenuTakeover && c.cancelForMenuTakeover === captureMenuTakeover) c.cancelForMenuTakeover = cancelForMenuTakeover;
       Object.assign(c, { setTurfMap, requestMapJump, requestMapBubblerJump });
     },
   };

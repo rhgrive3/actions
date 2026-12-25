@@ -305,6 +305,9 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           }
           packet.count = clock.ticks - before;
           if (!packet.count && !sample) return rememberAim(host, dt);
+          // Apply to the next admitted boundary even for frozen debt. Do not
+          // consume this while zero-tick frames or a full queue reject work.
+          if (map?.takeMenuTakeover()) packet.menuTakeover = true;
           if (betweenTicks) {
             packet.beforeAim = betweenTicks;
             betweenTicks = undefined;

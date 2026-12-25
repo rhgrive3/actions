@@ -358,8 +358,12 @@ function step(d, hidden = false) {
   d.rendered?.forEach((rendered, i) => {
     m.actors[i].character._rendered = rendered;
   });
-  if (m.controller)
+  if (m.controller) {
     Object.assign(m.controller, { menuBlocked: d.menuBlocked, orientationBlocked: d.orientationBlocked });
+    // Cancel the actually authoritative holds before replaying samples or
+    // frozen steps. Only the normal controller owns how actions are rearmed.
+    if (d.menuTakeover === true) m.controller.cancelForMenuTakeover?.();
+  }
   // Use the previous jump phase before applying a new map command or input.
   if (d.beforeAim) {
     const jump = m.local.superJumpState;
