@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
+import {committedCatalogHashes} from '../lib/inkwave-catalog-git-blobs.mjs';
 import {validateWalkingResult,validateWalkingReceipts,pixelDifference} from '../check-inkwave-motion.mjs';
 import {validateDetailResult,validateDetailReceipts,pixelDifference as detailPixels} from '../check-inkwave-motion-detail.mjs';
 import {walkingFixture,detailFixture} from './inkwave-motion-gate-fixtures.mjs';
@@ -152,4 +153,48 @@ test('CLI failure paths replace stale passed status with bounded failed diagnost
   const expected={'missing-receipts':/Actual (walking|detail) module not loaded/,'cleanup':/Injected browser cleanup failure/,'bad-manifest':/Build identity mismatch/,'missing-site':/ENOENT/};
   assert.match(receipt.message,expected[fault],kind+'/'+fault);
  }
+});
+
+// Real Git catches protocol differences that a fabricated digest mock can miss.
+test('catalog blob batches preserve immutable byte digests and fail closed', t=>{
+ const base=path.join(fileURLToPath(new URL('../../',import.meta.url)),'.ci-scratch');
+ fs.mkdirSync(base,{recursive:true});
+ const root=fs.mkdtempSync(path.join(base,'catalog-git-blobs-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const git=(...args)=>{
+  const proc=spawnSync('git',['-C',root,'-c','core.hooksPath=/dev/null',...args]);
+  assert.equal(proc.status,0,proc.stderr?.toString());return proc.stdout;
+ };
+ git('init','--quiet');
+ const cases=[
+  {file:'empty.bin',data:Buffer.alloc(0)},
+  {file:'binary payload-é.txt',data:Buffer.from([0,10,13,255,65,10])},
+  {file:'newline\n\nname.txt',data:Buffer.from('exact old argv path\n')},
+  {file:'carriage\rname.txt',data:Buffer.from('continued old argv path\r\n')},
+  {file:' leading ASCII\tspace.txt',data:Buffer.from('spaces stay part of the Git path')},
+  {file:'under/file.json',data:Buffer.from('{"inside":true}\n')},
+ ];
+ for(const {file,data} of cases){
+  const target=path.join(root,file);
+  fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,data);
+ }
+ git('add','--all');
+ git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','--quiet','--no-gpg-sign','-m','catalog receipt fixture');
+ const head=git('rev-parse','HEAD').toString().trim();
+ const hash=data=>crypto.createHash('sha256').update(data).digest('hex');
+ const byName=new Map(cases.map(({file,data})=>[file,{file,bytes:data.length}]));
+ // More than one batch in both directions around the newline fallback.
+ const many=[...Array(70).fill('empty.bin'),'newline\n\nname.txt','binary payload-é.txt',' leading ASCII\tspace.txt','carriage\rname.txt',...Array(70).fill('under/file.json'),'binary payload-é.txt'];
+ const rows=many.map(name=>byName.get(name)), oldHashes=many.map(name=>hash(git('cat-file','blob',head+':'+name)));
+ assert.deepEqual(committedCatalogHashes(root,head,rows),oldHashes);
+ assert.deepEqual(committedCatalogHashes(root,head,[]),[]);
+ fs.writeFileSync(path.join(root,cases[1].file),Buffer.alloc(cases[1].data.length,42));
+ assert.equal(committedCatalogHashes(root,head,[byName.get(cases[1].file)])[0],hash(cases[1].data),'working-tree change must not enter immutable hash');
+ for(const invalid of [
+  {file:'file-not-present',bytes:0},{file:'under',bytes:0},{file:'',bytes:0},
+  {file:cases[1].file,bytes:cases[1].data.length-1},
+  {file:cases[1].file,bytes:64*1024*1024+1},
+  {file:cases[2].file,bytes:cases[2].data.length+1},
+ ]) assert.throws(()=>committedCatalogHashes(root,head,[...rows,invalid]),/catalog blob/);
+ assert.throws(()=>committedCatalogHashes(root,'HEAD',rows),/Invalid catalog source HEAD/);
 });

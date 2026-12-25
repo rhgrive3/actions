@@ -8,6 +8,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { committedCatalogHashes } from './lib/inkwave-catalog-git-blobs.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { catalogAudioGraph, catalogChargeWorker, validateCatalogAudioWorker } from './lib/inkwave-catalog-audio.mjs';
 import { catalogBombFxGraph } from './lib/inkwave-catalog-fx-graph.mjs';
@@ -1126,10 +1127,12 @@ async function main() {
     const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
     const sourceHead = execFileSync('git', ['-C', sourceRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     const blob = file => execFileSync('git', ['-C', sourceRoot, 'cat-file', 'blob', sourceHead + ':' + file], { maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-    const sourceInputs = Object.entries(manifest.files || {}).map(([key]) => {
+    const sourceInputs = Object.keys(manifest.files || {}).map(key => {
       const file = catalogInputPath(key), bytes = fs.readFileSync(path.join(sourceRoot, file));
-      return { key, file, sha256: hash(bytes), committedSHA256: hash(blob(file)), bytes: bytes.length };
+      return { key, file, sha256: hash(bytes), committedSHA256: null, bytes: bytes.length };
     });
+    const hashes = committedCatalogHashes(sourceRoot, sourceHead, sourceInputs);
+    sourceInputs.forEach((receipt, index) => { receipt.committedSHA256 = hashes[index]; });
     validateCatalogInputReceipts(manifest, sourceInputs);
     const builder = 'scripts/build-inkwave.mjs';
     if (manifest.build.script !== hash(fs.readFileSync(path.join(sourceRoot, builder))) || manifest.build.script !== hash(blob(builder))) throw Error('Committed builder source identity');
