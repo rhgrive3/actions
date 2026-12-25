@@ -83,6 +83,52 @@ export async function loadNativeData(id,signal,options={}){
   throw Error('Unsupported native asset schema: '+id);
  return data;
 }
+// Three's WorkerPool only resolves responses from 'message'. A worker-side
+// error or unreadable response never reaches KTX2Loader.parse's error callback.
+// Observe this app-owned pool, reject its outstanding transcodes together,
+// then let the existing load owners retire it and take the verified PNG path.
+function watchKtxWorkerFailures(loader,onFatal=()=>{}){
+ const pool=loader.workerPool;
+ if(typeof pool?.setWorkerCreator!=='function'||typeof pool.postMessage!=='function')return loader;
+ const create=pool.setWorkerCreator,post=pool.postMessage,dispose=pool.dispose;
+ const handlers=new Map(),pending=new Set();
+ let failure=null;
+ const fatal=event=>{
+  if(failure)return;
+  failure=Error('KTX2 transcode worker '+(event.type==='messageerror'?'unreadable response':'error'));
+  onFatal(failure);
+  for(const reject of pending)reject(failure);
+ };
+ pool.setWorkerCreator=function(factory){
+  return create.call(this,function(...args){
+   const worker=factory.apply(this,args);
+   worker.addEventListener('error',fatal);
+   worker.addEventListener('messageerror',fatal);
+   handlers.set(worker,fatal);
+   return worker;
+  });
+ };
+ pool.postMessage=function(...args){
+  if(failure)return Promise.reject(failure);
+  return new Promise((resolve,reject)=>{
+   const complete=(settle,value)=>{if(pending.delete(onError))settle(value);};
+   const onError=error=>complete(reject,error);
+   pending.add(onError);
+   try{Promise.resolve(post.apply(this,args)).then(value=>complete(resolve,value),onError);}
+   catch(error){onError(error);}
+  });
+ };
+ if(typeof dispose==='function')pool.dispose=function(...args){
+  for(const [worker,handler] of handlers){
+   worker.removeEventListener('error',handler);
+   worker.removeEventListener('messageerror',handler);
+  }
+  handlers.clear();
+  return dispose.apply(this,args);
+ };
+ return loader;
+}
+
 // Loaded only for stages that ship KTX2 textures. A loader is bound to one
 // renderer; a replaced loader is disposed only after its pending parses
 // settle, because disposing the worker pool drops their callbacks.
@@ -91,8 +137,11 @@ const ACTIVE_TEXTURE_LOADS=new WeakMap();
 function ktx2Loader(renderer){
  if(ktx2?.renderer!==renderer||(ktx2.failed&&Date.now()>=ktx2.retryAt)){
   if(ktx2){ktx2.retired=true;releaseKtx2(ktx2);}
-  ktx2={renderer,pending:0,retired:false,loader:import('../../../vendor/three/jsm/loaders/KTX2Loader.js').then(({KTX2Loader})=>
-   new KTX2Loader().setTranscoderPath(new URL('vendor/three/jsm/libs/basis/',globalThis.document?.baseURI||globalThis.location?.href).href).detectSupport(renderer))};
+  const entry=ktx2={renderer,pending:0,retired:false,loader:null};
+  entry.loader=import('../../../vendor/three/jsm/loaders/KTX2Loader.js').then(({KTX2Loader})=>
+   watchKtxWorkerFailures(new KTX2Loader().setTranscoderPath(new URL('vendor/three/jsm/libs/basis/',globalThis.document?.baseURI||globalThis.location?.href).href).detectSupport(renderer),
+    error=>{entry.failed=error;entry.retryAt=Date.now()+30000;entry.retired=true;releaseKtx2(entry);}));
+
  }
  return ktx2;
 }
@@ -140,7 +189,7 @@ function createRgbaLoaderPool(renderer){
  return {
   acquire(baseLoader){
    if(!rgbaLoader){
-    rgbaLoader=new baseLoader.constructor().setTranscoderPath(new URL('vendor/three/jsm/libs/basis/',globalThis.document?.baseURI||globalThis.location?.href).href).detectSupport(renderer);
+    rgbaLoader=watchKtxWorkerFailures(new baseLoader.constructor().setTranscoderPath(new URL('vendor/three/jsm/libs/basis/',globalThis.document?.baseURI||globalThis.location?.href).href).detectSupport(renderer));
     rgbaLoader.setWorkerLimit?.(1);
     if(rgbaLoader.workerConfig)for(const key of Object.keys(rgbaLoader.workerConfig))rgbaLoader.workerConfig[key]=false;
    }
