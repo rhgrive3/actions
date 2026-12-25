@@ -9,6 +9,9 @@ export const NATIVE_DETAIL_SIZE = 1024;
 export const NATIVE_DETAIL_TILE = 256;
 export const NATIVE_DETAIL_PPM = 30;
 const SIDE = 8, PAD = 8, SLOTS = 16, RECORD_BUDGET = 128, VERTEX_LIMIT = 32766, MAX_PAGE_RECORDS = 512;
+// Network rectangles can outnumber stamps. Bound their retained references
+// across the level and replay work per record independently.
+const AUTHORED_QUADS_PER_RECORD = 8, MAX_AUTHORED_PAGE_QUADS = 1024, MAX_AUTHORED_QUADS = 16384;
 // Wetness falls by 40/255 per second (matches PaintSystem DRY_SECONDS).
 const DRY_SECONDS = 255 / 40 + 0.1;
 // Metres of selection hysteresis for resident pages: half a page, so motion
@@ -303,6 +306,12 @@ export class NativePaintDetail {
     this.emit = paint._emitGrowth;
     const detail = this, release = paint._releaseSplatGrowth, clear = paint.clear, dispose = paint.dispose, flush = paint.flush;
     paint._emitGrowth = function(g, tn, dT, dripOnly, bodyOnly = false) {
+      // Network growth is already clipped to authoritative owner cells.
+      // Capture its actual rectangles at submission, including on tab resume.
+      if (g?.netOrderId || G.netm || detail.authoredMode) {
+        detail.authoredMode = true;
+        return detail.emit.apply(this, arguments);
+      }
       const result = detail.emit.apply(this, arguments);
       if (dripOnly) detail.finalizeFloor(g, dT);
       else detail.record(g, tn, dT, !!bodyOnly);
@@ -452,12 +461,74 @@ export class NativePaintDetail {
     // or coverage from the incomplete fine tile, even at a nonzero alpha.
     page.incomplete = true;
     page.ready = false;
+    this._authoredQuads -= page.authoredCount || 0;
+    page.authoredCount = 0;
+    page.authoredTail = null;
     page.records.clear();
     page.pending.clear();
     if (page.slot >= 0) this.dirtySelection = true;
   }
 
-  index(record, f, u0,u1,v0,v1) {
+  recordAuthoredQuad(f,u0,u1,v0,v1,lu,lv,dn,R,team,seed,kind,sdu,sdv,sa,tn,dT,mode) {
+    if (this.disposed || !floorSurface(f)) return;
+    this.authoredMode = true;
+    // Share immutable arguments, not a pooled growth or current owner mask.
+    const quad = [f,u0,u1,v0,v1,lu,lv,dn,R,team,seed,kind,sdu,sdv,sa,tn,dT,mode];
+    this.index(null, f, u0,u1,v0,v1, quad);
+  }
+
+  _trimSubmittedRecord(page) {
+    const oldestId = page.records.keys().next().value;
+    if (oldestId === undefined || page.slot < 0 || page.pending.has(oldestId)) return false;
+    // The ink is already physically present. Keep drawing while resident,
+    // but never rebuild this tile once any submitted history was lost.
+    const oldest = page.records.get(oldestId);
+    if (oldest.authored) {
+      page.authoredCount -= oldest.authored.length;
+      this._authoredQuads -= oldest.authored.length;
+    }
+    page.records.delete(oldestId);
+    if (oldest === page.authoredTail) page.authoredTail = null;
+    page.hasDroppedRecords = true;
+    return true;
+  }
+
+  _insertPageRecord(page, record) {
+    if (page.incomplete || page.records.has(record.id)) return false;
+    if (page.records.size >= MAX_PAGE_RECORDS && !this._trimSubmittedRecord(page)) {
+      this._invalidatePage(page);
+      return false;
+    }
+    page.records.set(record.id, record);
+    return true;
+  }
+
+  _appendAuthoredPage(page, quad) {
+    if (page.incomplete) return;
+    while ((page.authoredCount || 0) >= MAX_AUTHORED_PAGE_QUADS || this._authoredQuads >= MAX_AUTHORED_QUADS) {
+      if (!this._trimSubmittedRecord(page)) {
+        this._invalidatePage(page);
+        return;
+      }
+    }
+    const clock = this.paint.clock || 0;
+    let record = page.authoredTail;
+    // Never append to an already submitted batch. Across flushes (or clock
+    // ticks), a new record preserves combination and ageing order.
+    if (!record || record.epoch !== this._authoredEpoch ||
+        record.birthClock !== clock || record.authored.length >= AUTHORED_QUADS_PER_RECORD) {
+      record = { id: ++this.serial, epoch: this._authoredEpoch, birthClock: clock, authored: [] };
+      if (!this._insertPageRecord(page, record)) return;
+      page.authoredTail = record;
+      if (page.slot >= 0) page.pending.set(record.id, record);
+    }
+    record.authored.push(quad);
+    page.authoredCount = (page.authoredCount || 0) + 1;
+    this._authoredQuads++;
+    page.wetUntil = Math.max(page.wetUntil, clock + DRY_SECONDS);
+  }
+
+  index(record, f, u0,u1,v0,v1, authored = null) {
     if(!Number.isFinite(u0+u1+v0+v1))return;
     u0=Math.max(0,u0);u1=Math.min(f.su,u1);v0=Math.max(0,v0);v1=Math.min(f.sv,v1);
     if (u1<=u0 || v1<=v0) return;
@@ -486,19 +557,8 @@ export class NativePaintDetail {
         page={key,x:x*SIDE,z:z*SIDE,plane,center,records:new Map(),pending:new Map(),slot:-1,ready:false,hasDroppedRecords:false,incomplete:false,replaying:false,wetUntil:-Infinity};
         this.pages.set(key,page);this.dirtySelection=true;
       }
-      if(page.incomplete || page.records.has(record.id))continue;
-      if(page.records.size>=MAX_PAGE_RECORDS){
-        const oldestId=page.records.keys().next().value;
-        if(page.slot<0 || page.pending.has(oldestId)){
-          this._invalidatePage(page);
-          continue;
-        }
-        // The oldest stroke is still physically present in this slot. Its
-        // history can be trimmed, but the tile cannot be replayed after eviction.
-        page.records.delete(oldestId);
-        page.hasDroppedRecords=true;
-      }
-      page.records.set(record.id,record);record.pages.push(page);
+      if(authored)this._appendAuthoredPage(page, authored);
+      else if(this._insertPageRecord(page, record))record.pages.push(page);
     }
   }
 
@@ -606,6 +666,10 @@ export class NativePaintDetail {
   }
 
   _emitRecord(record) {
+    if (record.authored) {
+      for (const quad of record.authored) this.sink._pushQuad(...quad);
+      return;
+    }
     const hasFull = record.hasFull ?? true;
     if (hasFull && record.tn >= 1.75) {
       this.emit.call(this.sink, record.g, record.tn, record.dT, false, false);
@@ -620,6 +684,7 @@ export class NativePaintDetail {
   }
 
   flush() {
+    if(this.authoredMode)this._authoredEpoch++;
     if(this.disposed || globalThis.document?.hidden)return;
     this.uniforms.uNativeBaseSize.value=this.paint.size;this.uniforms.uNativeBasePpm.value=this.paint.ppm;
     if(!this.enabled){
@@ -705,7 +770,9 @@ export class NativePaintDetail {
           this._slotStarts[i]=this.vertexCount;
           for(const [id,record] of page.pending){
             if(budget<=0)break;
-            const wet = page.replaying && Number.isFinite(record.birthClock)
+            // Use the existing age approximation; replay does not reproduce
+            // the exact green-channel drying passes of a last resident tile.
+            const wet = (page.replaying || record.authored) && Number.isFinite(record.birthClock)
               ? Math.max(0, Math.min(1, 1 - (clock - record.birthClock) * 40 / 255))
               : 1.0;
             this._currentWet = wet;
@@ -819,6 +886,7 @@ export class NativePaintDetail {
 
   clear() {
     this.pages.clear();this.records=new WeakMap();this.slots.fill(null);this.dirtySelection=true;this.serial=0;
+    this.authoredMode=false;this._authoredEpoch=0;this._authoredQuads=0;
     this.planes.clear();this.planeByFace=new WeakMap();
     this._projectionCache.clear();this._projectionBytes=0;
     this._dryAcc=0;this._lastClock=this.paint.clock||0;
