@@ -162,7 +162,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     function close() {
       if (disposed) return;
       disposed = true;
-      if (game.match === m) smooth?.settle();
+      if (game.match === m && G.match === m) smooth?.settle();
       map?.close();
       restoreTargets?.();
       mailbox.close();
@@ -191,11 +191,17 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       console.warn('[INKWAVE match thread]', stats.error);
       close();
       // A snapshot is not a checkpoint. Never resume stale bot/physics state.
-      if (started && !verify && game.match === m) {
-        m._simulationOwner = { advance: () => true };
-        game.menus?.toast?.('試合の更新が停止しました。メニューから再試合してください。');
+      if (started && !verify && game.match === m && G.match === m && flow.current()) {
+        // A committed result already has its own presentation owner.
+        if (m.state === 'results' || (m.state === 'judge' && m.result)) return;
+        m._simulationOwner = { advance: () => true, workerStopped: true };
+        const pauseWasOpen = game.menus?.current === 'pause';
         game.pause?.();
+        if (game.match !== m || G.match !== m || !flow.current()) return;
         m.paused = true;
+        // An already-open Pause panel still contains the old Resume action.
+        if (pauseWasOpen || !game.menus?.current) game.menus?.show?.('pause', { force: pauseWasOpen });
+        game.menus?.toast?.('試合の更新が停止しました。メニューから再試合してください。');
       }
     }
     // At 90/120 Hz a displayed frame may precede the next fixed tick.

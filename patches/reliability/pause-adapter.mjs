@@ -32,6 +32,11 @@ export function adaptPause(rel, code) {
       !!(this.match?.paused || this.match?.controller?.menuBlocked);
     if (this.menus && this.menus.current) return this.menus.handleKey(e) || menuOwnsSpecial;
     return menuOwnsSpecial;`, 'pause stack owns menu-only special presses');
+    code = replaceOnce(code,
+      "    if (this.match.state !== 'playing' && this.match.state !== 'intro') return;",
+      "    if (this.match.state !== 'playing' && this.match.state !== 'intro' && !this.match._simulationOwner?.workerStopped) return;",
+      'allow recovery menu after Worker stops during finish');
+    code = replaceOnce(code, '  resume() {', '  resume() {\n    if (this.match?._simulationOwner?.workerStopped) return false;', 'never resume a terminal Worker owner');
     code = replaceOnce(code, '    this.match.paused = true;',
       '    this.match.controller?.cancelForMenuTakeover?.();\n    this.match.paused = true;', 'offline pause cancels interrupted actions before simulation freezes');
     code = replaceOnce(code, '      if (this.match.controller) this.match.controller.enabled = false;',
@@ -42,6 +47,16 @@ export function adaptPause(rel, code) {
       '    const pp = new Set(inp.padMenuPressed);\n    inp.padMenuPressed.clear();', 'consume menu pad presses independently');
     code = replaceOnce(code, '      const nav = (d) => this.menus.nav?.(d);',
       '      // A routed menu press owns both its edge and hold until physical release.\n      for (const i of [0, 1, 2, 4, 5, 12, 13, 14, 15]) if (pp.has(i)) inp.consumePadMenuButton(i);\n      const nav = (d) => this.menus.nav?.(d);', 'consume menu-owned gameplay edges');
+  } else if (rel === 'src/ui/menus.js') {
+    code = replaceOnce(code, '  _resume() {', '  _resume() {\n    if (G.match?._simulationOwner?.workerStopped) return;', 'keep recovery menu on back');
+    code = replaceOnce(code, '  _scr_pause() {', '  _scr_pause() {\n    const interruptedMatch = G.match?._simulationOwner?.workerStopped ? G.match : null;', 'interrupted match pause owner');
+    const resumeItem = "{ id: 'resume', label: online ? 'BACK TO THE MATCH' : 'RESUME', icon: GLYPHS.play, cls: 'iw-btn--menu iw-btn--primary', accept: () => this._resume(), sound: null },";
+    code = replaceOnce(code, resumeItem,
+      "interruptedMatch ? { id: 'rematch', label: 'REMATCH', icon: GLYPHS.reset, cls: 'iw-btn--menu iw-btn--primary', accept: () => { if (this.current === 'pause' && G.match === interruptedMatch && G.game?.match === interruptedMatch && interruptedMatch._simulationOwner?.workerStopped) safeCall(() => this.api.rematch?.()); }, sound: 'ui_confirm' } : " + resumeItem,
+      'explicit rematch instead of resuming stopped Worker');
+    code = replaceOnce(code, "this._prompts([['Enter', 'A', 'Select'], ['Esc', 'Start', 'Resume']])",
+      "this._prompts(interruptedMatch ? [['Enter', 'A', 'Select']] : [['Enter', 'A', 'Select'], ['Esc', 'Start', 'Resume']])",
+      'do not advertise resume on recovery menu');
   } else if (rel === 'src/game/player.js') {
     if (code.includes('const menuGameplayUpdate =')) throw new Error('pause adapter conflict: already installed');
     code = replaceOnce(code, 'export class PlayerController {', 'export class PlayerController {', 'menu takeover controller');
