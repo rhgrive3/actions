@@ -1,3 +1,4 @@
+import { DUNK_HANDOFF } from './rainmaker-dunk-promotion.mjs';
 import { validRainmakerShotOrigin, rainmakerShotOwnerMatches } from './rainmaker-shot-origin.mjs';
 // Pure Rainmaker rule state. The host owns actor identity, movement modifiers,
 // weapon admission, networking and presentation; this module emits only rule
@@ -247,7 +248,15 @@ export class RainmakerRule {
 
     const actors = Array.isArray(frame.actors) ? frame.actors : [];
     const carrier = this._findActor(actors, this.state.carrier);
-    if (this.state.carrier !== null && (!carrier || carrier.alive === false)) {
+    const holdWait = carrier?.[DUNK_HANDOFF];
+    if (this.state.goalHold && holdWait !== undefined) {
+      // Only the already admitted goal hold survives a brief pose gap. Never
+      // advance it, fire, or score while the new host still lacks a pose.
+      if (holdWait !== null && this.engine.elapsed < holdWait - 1e-9) {
+        this._awardPassiveSpecial(dt); return;
+      }
+      this._drop(null, 'death');
+    } else if (this.state.carrier !== null && (!carrier || carrier.alive === false)) {
       this._drop(carrier, carrier && this._isFallen(carrier, frame) ? 'fall' : 'death');
     } else if (carrier && this._isFallen(carrier, frame)) {
       this._drop(carrier, 'fall');

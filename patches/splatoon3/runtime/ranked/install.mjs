@@ -1,3 +1,4 @@
+import { DUNK_HANDOFF, rainmakerDunkPromotion, installRainmakerDunkPromotion } from './rainmaker-dunk-promotion.mjs';
 import { captureRainmakerShotOrigin, rainmakerActorLife, rainmakerActorOwner } from './rainmaker-shot-origin.mjs';
 import { admitRainmakerHostEvents, withRainmakerReleaseCompletion, completedRainmakerRelease } from './rainmaker-device-contact.mjs';
 import { Match } from '../../../../src/game/match.js';
@@ -23,6 +24,7 @@ export function installRanked(context) {
   Object.defineProperty(Match.prototype, INSTALLED, { value: true });
   const api = { ...context, Match, BotBrain, NetSession }, { G, Actor, PlayerController } = api;
   installRankedCombat(api); installRankedNetwork(api); installRankedUi(api); installRankedBots(api);
+  installRainmakerDunkPromotion(api.NetMatch);
   const dropClams = a => {
     if (G.match?.mode === 'clams' && a && !a.remote) a._rankedClamDrop = (a._rankedClamDrop || 0) + 1;
   };
@@ -275,6 +277,7 @@ export function buildFrame(match, api) {
     // grants jump grace only while the actor remains in the tower volume.
     // Leave remote admission/replication and follower frames unchanged.
     row.onTower = localTower && !a.remote ? world.riderAfterActors(a) : !!a._rankedOnTower;
+    row[DUNK_HANDOFF] = hostRemote && match.mode === 'rainmaker' ? rainmakerDunkPromotion(nm, match, a, admitted, pose) : undefined;
     row.remote = a.remote; row.weight = a.weapon.weight || 'middle'; row.swimming = swimming; row.slot = a.slot;
     actors[index] = row;
   }
