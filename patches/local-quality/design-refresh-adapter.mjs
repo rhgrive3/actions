@@ -1510,7 +1510,29 @@ export function adaptDesignRefresh(rel, code, replaceOnce) {
   }
   if (rel !== 'src/ui/menus.js') return code;
   if (code.includes('zevantLoadoutHero')) throw new Error('ZEVANT design refresh: menus applied twice');
-  code = "import { mountWeaponScreen as zevantMountWeapons, showLoadoutHero as zevantLoadoutHero, showHomeHero as zevantHomeHero, kitWeaponThumb as zevantKitThumb, refreshWeaponArt as zevantAppearance } from '../../patches/local-quality/menu-weapon-art.mjs';\nimport { weaponGauges as zevantGauges } from '../../patches/local-quality/weapon-gauges.mjs';\n" + code;
+  code = "import { mountWeaponScreen as zevantMountWeapons, showLoadoutHero as zevantLoadoutHero, showHomeHero as zevantHomeHero, kitWeaponThumb as zevantKitThumb, refreshWeaponArt as zevantAppearance, stopScreenWeaponThumbnails as zevantStopThumbs, detachScreenWeaponThumbnails as zevantDetachThumbs, detachMenuWeaponThumbnails as zevantDisposeThumbs } from '../../patches/local-quality/menu-weapon-art.mjs';\nimport { weaponGauges as zevantGauges } from '../../patches/local-quality/weapon-gauges.mjs';\n" + code;
+  // Stop pending deliveries immediately, but release the visible image only
+  // after the composed menu transition actually removes its outgoing DOM.
+  code = replaceOnce(code,
+    '      safeCall(() => old.destroy && old.destroy());',
+    '      zevantStopThumbs(old.el);\n      safeCall(() => old.destroy && old.destroy());',
+    'weapon thumbnail stops outgoing deliveries');
+  code = replaceOnce(code,
+    'if (stale !== oe) stale.remove();',
+    'if (stale !== oe) { stale.remove(); zevantDetachThumbs(stale); }',
+    'weapon thumbnail releases skipped exit');
+  code = replaceOnce(code,
+    'iwHeavy.includes(name)))) oe.remove();',
+    'iwHeavy.includes(name)))) { oe.remove(); zevantDetachThumbs(oe); }',
+    'weapon thumbnail releases immediate exit');
+  code = replaceOnce(code,
+    'setTimeout(() => oe.remove(), opts.instantLeave ? 0 : 340);',
+    'setTimeout(() => { oe.remove(); zevantDetachThumbs(oe); }, opts.instantLeave ? 0 : 340);',
+    'weapon thumbnail releases timed exit');
+  code = replaceOnce(code,
+    '    this.wipe.cancel();\n    this.el.remove();',
+    '    this.wipe.cancel();\n    this.el.remove();\n    zevantDisposeThumbs(this.layer);',
+    'weapon thumbnail releases root and outgoing siblings');
   // Home: Battle is tall, so a small button below it can be nearer than the one beside it.
   // Left and right stay on the same level there; of two buttons beside it the upper one wins.
   code = replaceOnce(code,
@@ -1531,11 +1553,11 @@ export function adaptDesignRefresh(rel, code, replaceOnce) {
     'design refresh: current weapon render on the home card');
   code = replaceOnce(code,
     "    const kit = this._panel('iw-kitcard iw-in iw-in--right',",
-    "    const zevantKitIcon = h('span', { class: 'iw-kitcard__icon', html: weaponIcon(W.id || lo.weapon) });\n    zevantKitThumb(zevantKitIcon, W.id || lo.weapon);\n    const zevantKitSub = (W.sub && (this.api.subs || SUB)[W.sub]) || sub;\n    const kit = this._panel('iw-kitcard iw-in iw-in--right',",
+    "    const zevantKitIcon = h('span', { class: 'iw-kitcard__icon', html: weaponIcon(W.id || lo.weapon) });\n    const zevantKitSub = (W.sub && (this.api.subs || SUB)[W.sub]) || sub;\n    const kit = this._panel('iw-kitcard iw-in iw-in--right',",
     'design refresh: current weapon render source');
   code = replaceOnce(code,
     "      this._prompts([['Enter', 'A', 'Select'], ['Esc', 'B', 'Title']]));\n    return {\n      el, wrap: true, initial: btns[0],",
-    "      this._prompts([['Enter', 'A', 'Select'], ['Esc', 'B', 'Title']]));\n    zevantHomeHero(this, el, W.id || lo.weapon);\n    return {\n      el, wrap: true, initial: btns[0],",
+    "      this._prompts([['Enter', 'A', 'Select'], ['Esc', 'B', 'Title']]));\n    zevantKitThumb(zevantKitIcon, W.id || lo.weapon, el);\n    zevantHomeHero(this, el, W.id || lo.weapon);\n    return {\n      el, wrap: true, initial: btns[0],",
     'design refresh: home squidkid');
   // The card named the default sub weapon whatever was equipped.
   code = replaceOnce(code,

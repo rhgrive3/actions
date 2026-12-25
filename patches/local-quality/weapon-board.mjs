@@ -51,7 +51,7 @@ function equippedMarks(card, choice) {
   return kit;
 }
 
-export function installWeaponBoard(menus, scr, weapons, { requestThumb, refreshHero, showTile }) {
+export function installWeaponBoard(menus, scr, weapons, { makeThumb, refreshHero, showTile }) {
   const root = scr.el, grid = root.querySelector('.iw-wgrid'), body = root.querySelector('.iw-loadout__body');
   if (!grid || !body) return null;
   const cards = [...grid.querySelectorAll('.iw-wcard')].filter((c) => c._wid);
@@ -130,18 +130,19 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb, refreshH
     return Object.assign(b, { pic, foot });
   };
   const main = card('main', L('Weapon', 'ブキ'), () => { if (cosmetic) { leaveCosmetic(); return; } const c = cards.find((x) => x._wid === equipped); if (c && !c.hidden) menus._setFocus(c); });
+  const thumb = makeThumb(main.pic);
   const showEquipped = (force = false) => {
     const c = cards.find((x) => x.classList.contains('is-equipped'));
-    if (!c || (c._wid === equipped && !force)) return;
+    if (!c) {
+      if (equipped != null) { equipped = null; main.foot.replaceChildren(); thumb.set(null); }
+      return;
+    }
+    if (c._wid === equipped && !force) return;
     const id = equipped = c._wid;
     const kit = equippedMarks(c, scr._equippedKit);
     main.foot.replaceChildren(...(kit ? [kit] : []));
     main.setAttribute('aria-label', L('Weapon: ', 'ブキ：') + (weapons[id]?.name || ''));
-    requestThumb(id, (url) => {
-      if (!url || equipped !== id) return;
-      const img = new Image(); img.alt = ''; img.src = url;
-      main.pic.replaceChildren(img);
-    }, 2);
+    thumb.set(id);
   };
   const gear = root.querySelector('details.s3-gear');
   const fields = gear ? [gear.querySelector('.s3-catalogue'), ...[...gear.querySelectorAll('fieldset')].filter((f) => !f.classList.contains('s3-catalogue'))] : [];
@@ -363,6 +364,6 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb, refreshH
   if (start) { lastCard = start; follow(start); showName(start._wid); start.prepend(splat); }
   showEquipped(); setStats(statsOpen);
   root.classList.add('has-board');
-  const end = () => { watch.disconnect(); window.removeEventListener('keydown', onKey); grid.removeEventListener('wheel', onWheel); };
+  const end = () => { thumb.stop(); watch.disconnect(); window.removeEventListener('keydown', onKey); grid.removeEventListener('wheel', onWheel); };
   return Object.assign(end, { showEquipped });
 }
