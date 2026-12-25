@@ -18,7 +18,8 @@ const lerp = (a, b, k) => a + (b - a) * k;
 
 export function createSmoother(m, projectiles) {
   const frames = [],
-    saved = [];
+    saved = [],
+    launchTmp = { x: 0, y: 0, z: 0, age: 0 };
   let delay = 1,
     shown = -Infinity,
     last = 0,
@@ -32,20 +33,46 @@ export function createSmoother(m, projectiles) {
   // that answer completes.
   function record(tick) {
     // A sample answer has no step: it only refreshes the state of that tick.
-    const f = frames.length && frames.at(-1).tick === tick ? frames.pop() : frames.length >= HISTORY ? frames.shift() : { actors: [] };
+    const f = frames.length && frames.at(-1).tick === tick
+      ? frames.pop()
+      : frames.length >= HISTORY
+        ? frames.shift()
+        : { actors: [], bombs: new Map(), bombPool: [], shots: new Map(), shotPool: [] };
     f.tick = tick;
-    m.actors.forEach((a, i) => {
+    for (let i = 0; i < m.actors.length; i++) {
+      const a = m.actors[i];
       const s = (f.actors[i] ??= { root: a.character.root.position.clone(), q: a.character.root.quaternion.clone(), pos: a.pos.clone() });
       s.root.copy(a.character.root.position);
       s.q.copy(a.character.root.quaternion);
       s.pos.copy(a.pos);
       s.smoothY = a.smoothY;
       s.shown = !!(a.alive && a.character.visible);
-    });
-    f.bombs = new Map(projectiles.bombs.map((b) => [b, b.mesh.position.clone()]));
-    f.shots = new Map((projectiles.list || []).map((p) => [p, {
-      x: p.pos.x, y: p.pos.y, z: p.pos.z, age: p.age, seed: p.seed, wallDrop: p._workerWallDrop,
-    }]));
+    }
+    f.bombs.clear();
+    const bList = projectiles.bombs;
+    for (let i = 0; i < bList.length; i++) {
+      const b = bList[i];
+      let v = f.bombPool[i];
+      if (!v) v = f.bombPool[i] = b.mesh.position.clone();
+      else v.copy(b.mesh.position);
+      f.bombs.set(b, v);
+    }
+    f.shots.clear();
+    const sList = projectiles.list;
+    if (sList) {
+      for (let i = 0; i < sList.length; i++) {
+        const p = sList[i];
+        let rec = f.shotPool[i];
+        if (!rec) rec = f.shotPool[i] = { x: 0, y: 0, z: 0, age: 0, seed: 0, wallDrop: null };
+        rec.x = p.pos.x;
+        rec.y = p.pos.y;
+        rec.z = p.pos.z;
+        rec.age = p.age;
+        rec.seed = p.seed;
+        rec.wallDrop = p._workerWallDrop;
+        f.shots.set(p, rec);
+      }
+    }
     frames.push(f);
   }
 
@@ -121,7 +148,13 @@ export function createSmoother(m, projectiles) {
           shot._viewHidden = true;
           return;
         }
-        p = shot.start ? { x: shot.start.x, y: shot.start.y, z: shot.start.z, age: 0 } : n;
+        if (shot.start) {
+          launchTmp.x = shot.start.x;
+          launchTmp.y = shot.start.y;
+          launchTmp.z = shot.start.z;
+          launchTmp.age = 0;
+          p = launchTmp;
+        } else p = n;
         t = n.age > 0 ? age / n.age : 1;
       }
       shot.pos.set(lerp(p.x, n.x, t), lerp(p.y, n.y, t), lerp(p.z, n.z, t));
