@@ -23,6 +23,7 @@ function ordinalStep(n) {
   for(;k<n;k++){let a=n,b=k;while(b){const r=a%b;a=b;b=r;}if(a===1)return k;}
   return 1;
 }
+const OUTSIDE='atlasOutsideFrame';
 const under = (object,root) => {
   if(!root)return false;
   for(let n=object,i=0;n&&i++<96;n=n.parent) if(n===root)return true;
@@ -45,19 +46,26 @@ function wrap(target,key,eligible,dispatch){
     if(own)Object.defineProperty(target,key,own);else delete target[key];}catch{/* owner retired */}};
 }
 // Different frames measure different scopes. Never sum them to obtain a frame.
-export function createGpuBrowserEvidence(game,{env,now,cap=120}) {
+export function createGpuBrowserEvidence(game,{env,now,cap=120,getPhaseBrowserStatus}) {
   let series=new Map(), coverage=new Map(), disposed=false;
-  let sinkOwner=null;
+  let sinkOwner=null,sinkEpoch=null,captureSequence=0;
   let serial=0, fence=null, fenceGL=null, lastBounds=null, observers=[];
+  let outsideEligible=0,outsideUntil=-Infinity;
   let resetAt=now(), lastHeap=null, firstHeap=null, lastResources=null;
   let recentCount=0, observedElapsed=false;
   const drawRotation=new Map();
-  const recent=new Array(32), caps=Object.create(null), fenceCounts={issued:0,signaled:0,expired:0,failed:0,dropped:0};
+  const recent=new Array(32), caps=Object.create(null);
+  // Poll outcomes and terminal handle dispositions are different cohorts.
+  const fenceCounts={attempts:0,issueFailures:0,issued:0,signaled:0,censored:0,retired:0,
+    failed:0,polls:0,notSignaledPolls:0,lateSignaled:0};
+  const retireReasons=Object.create(null);
+  const FENCE_LIMIT_MS=1000,FENCE_MAX_POLLS=6;
   const sink=()=>game?._iwDebugTimeline;
   const active=()=>!disposed&&!!sink();
   function syncOwner(){
-    const current=sink();if(current===sinkOwner || !current)return;
-    if(sinkOwner)reset();sinkOwner=current;
+    const current=sink(), epoch=current?.captureEpoch??null;
+    if(!current||(current===sinkOwner&&epoch===sinkEpoch))return;
+    if(sinkOwner)reset();sinkOwner=current;sinkEpoch=epoch;
   }
   function add(key,x){
     if(!F(x)||x<0)return;
@@ -84,6 +92,7 @@ export function createGpuBrowserEvidence(game,{env,now,cap=120}) {
     if(active())syncOwner();
     if(!active()||!F(e.startTime)||e.startTime<resetAt||!F(e.duration)||e.duration<0)return;
     const start=e.startTime,end=start+e.duration;
+    sink()?.observeBrowserEntry?.(type,e);
     capability('browser.'+type,'measured','browser-reported qualifying entries; not a complete browser trace');
     add('browser.'+type+'.durationMs',e.duration);
     // These can cover waiting, compositor, other scripts and/or our own frame.
@@ -116,9 +125,11 @@ export function createGpuBrowserEvidence(game,{env,now,cap=120}) {
     capability('browser.jsHeapUsed','not-sampled','no heap sample in this capture');
     probe('event', e=>browserEntry('event',e),{durationThreshold:16});
     probe('resource',e=>browserEntry('resource',e)); // No URL/name retained.
-    for(const t of ['gc','long-animation-frame'])
-      capability('browser.'+t,env.PerformanceObserver?.supportedEntryTypes?.includes(t)?'not-sampled':'unavailable',
-        'shared with existing phase observer; only delivered entries are evidence');
+    for(const t of ['gc','long-animation-frame']) {
+      if(series.has('browser.'+t+'.durationMs'))continue; // An entry may arrive before the first render or Copy.
+      const phase=getPhaseBrowserStatus?.(t);
+      capability('browser.'+t,phase?.status??'unavailable',phase?.reason??'Shared phase observer is not attached.');
+    }
     for(const [k,why] of Object.entries({
       'gpu.absolute':'WebGL elapsed query has no portable CPU-aligned GPU endpoints',
       'gpu.queueResidence':'fence observation bounds combine queueing, execution and poll cadence',
@@ -131,16 +142,19 @@ export function createGpuBrowserEvidence(game,{env,now,cap=120}) {
   }
   const qualify=(o,k)=>{let v=o.get(k);if(!v){v={targetFrames:0,hookedFrames:0,matchedFrames:0,submitted:0,settled:0,
     dropped:0,failures:{}};o.set(k,v);}return v;};
+  function isStale(m){return m?.captureSequence!=null &&
+    (m.captureSequence!==captureSequence || m.timelineSink!==sinkOwner);}
   function drop(item,why){
-    if(!item?.tag?.startsWith('detail.'))return;
+    if(!item?.tag?.startsWith('detail.')||!active())return;
+    syncOwner();if(isStale(item.meta))return;
     const c=qualify(coverage,item.meta?.targetCategory||item.tag.slice(7));c.dropped++;c.failures[why]=(c.failures[why]||0)+1;
   }
   function meta(rec) {
-    const s=sink();if(s)syncOwner();return s?{timelineSink:s,commonFrameId:rec?.commonFrameId??s.frameId,submitId:s.nextId('glsub'),submittedAt:now()}:null;
+    const s=sink();if(s)syncOwner();return s?{timelineSink:s,captureSequence,commonFrameId:rec?.commonFrameId??s.frameId,submitId:s.nextId('glsub'),submittedAt:now()}:null;
   }
   function settled(result) {
     if(!active()||!F(result.ms)||result.ms<0)return;
-    syncOwner();if(result.meta?.timelineSink && result.meta.timelineSink!==sinkOwner)return;
+    syncOwner();if(isStale(result.meta))return;
     const tag=result.tag||'sceneWhole', detail=tag.startsWith('detail.');
     if(detail)qualify(coverage,result.meta?.targetCategory||tag.slice(7)).settled++;
     add('gpu.'+tag+'.elapsedMs',result.ms); observedElapsed=true;
@@ -161,40 +175,52 @@ export function createGpuBrowserEvidence(game,{env,now,cap=120}) {
       start:confirmedAt,end:confirmedAt,after:[gpuId],clock:'main',basis:'measured',execution:false,
       evidence:'host observed result availability, upper bound only; no presentation or wait inference'});
   }
-  function freeFence(reason){
+  function freeFence(outcome,reason){
     if(!fence)return;
     try{fenceGL?.deleteSync?.(fence.handle);}catch{}
     fence=null;
-    if(reason)fenceCounts[reason]++;
+    if(outcome)fenceCounts[outcome]++;
+    if(reason)retireReasons[reason]=(retireReasons[reason]||0)+1;
   }
-  function bind(gl){if(gl!==fenceGL){freeFence('dropped');fenceGL=gl;}}
+  function bind(gl){if(gl!==fenceGL){freeFence('retired','context-replaced');fenceGL=gl;}}
   function pollFence(gl){
     if(!fence||!gl)return;
-    if(++fence.polls>180){freeFence('dropped');return;}
-    const t=now();let x;
-    try{x=gl.clientWaitSync(fence.handle,0,0);}catch{freeFence('failed');return;}
-    if(x===gl.TIMEOUT_EXPIRED){fence.low=t;fenceCounts.expired++;return;}
-    if(x!==gl.ALREADY_SIGNALED&&x!==gl.CONDITION_SATISFIED){freeFence('failed');return;}
+    const t=now();
+    if(t<fence.nextPollAt)return;
+    const late=t>=fence.deadline;
+    fence.polls++;fenceCounts.polls++;
+    let x;
+    try{x=gl.clientWaitSync(fence.handle,0,0);}catch{freeFence('failed','wait-threw');return;}
+    if(x===gl.TIMEOUT_EXPIRED){
+      fence.low=t;fenceCounts.notSignaledPolls++;
+      if(late||fence.polls>=FENCE_MAX_POLLS){freeFence('censored',late?'observation-deadline':'poll-budget');return;}
+      fence.nextPollAt=t+Math.min(320,16*2**fence.polls);
+      return;
+    }
+    if(x!==gl.ALREADY_SIGNALED&&x!==gl.CONDITION_SATISFIED){freeFence('failed','wait-failed');return;}
+    if(late)fenceCounts.lateSignaled++;
     const upper=now();lastBounds={frameId:fence.frameId,hostIssuedMs:fence.issued,
-      completionNotBeforeMs:fence.low,completionNotAfterMs:upper,polls:fence.polls};
+      completionNotBeforeMs:fence.low,completionNotAfterMs:upper,polls:fence.polls,lateObservation:late};
     add('gpu.fence.submitToObservedUpperBoundMs',upper-fence.issued);
     add('gpu.fence.completionWindowWidthMs',upper-fence.low);
-    capability('gpu.fenceBound','estimated','ordered command completion lies between host observations, not queue wait');
+    capability('gpu.fenceBound','estimated','ordered command completion window; includes host polling cadence, not GPU queue residence');
     freeFence('signaled');
   }
-  function fenceTick(gl,frameId,id){
+  function fenceTick(gl,frameId,id,rendered=true){
     if(!active())return;arm();bind(gl);
     const capable=gl && typeof gl.fenceSync==='function'&&typeof gl.clientWaitSync==='function'&&typeof gl.deleteSync==='function'
       && gl.SYNC_GPU_COMMANDS_COMPLETE!=null && gl.TIMEOUT_EXPIRED!=null;
     if(!capable){capability('gpu.fenceBound','unavailable','WebGL2 fence API unavailable');return;}
     if(fence){pollFence(gl);return;}
-    if(id%53!==0)return;
+    if(!rendered||id%53!==0)return;
     const t=now();
-    try{if(gl.isContextLost?.())return;
+    try{if(gl.isContextLost?.())return;}catch{return;}
+    fenceCounts.attempts++;
+    try{
       const h=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
-      if(h){fence={handle:h,issued:t,low:t,frameId:frameId??null,polls:0};fenceCounts.issued++;}
-      else fenceCounts.failed++;
-    }catch{fenceCounts.failed++;}
+      if(h){fence={handle:h,issued:t,low:t,frameId:frameId??null,polls:0,nextPollAt:t,deadline:t+FENCE_LIMIT_MS};fenceCounts.issued++;}
+      else fenceCounts.issueFailures++;
+    }catch{fenceCounts.issueFailures++;}
   }
   function resources(renderer,frame) {
     if(!active()||frame%61!==1)return;
@@ -294,17 +320,43 @@ export function createGpuBrowserEvidence(game,{env,now,cap=120}) {
       }
     };
   }
+  function installOutsideAtlas(renderer,world,insideFrame,getTimer){
+    let enabled=true;
+    const off=wrap(renderer,'render',(_,args)=>{
+      if(!enabled||!active()||insideFrame()||sink()?.frameId!=null)return false;
+      const p=world()?.paint;
+      return p?.renderer===renderer && args[0]===p.scene && !!p.rt && renderer.getRenderTarget?.()===p.rt;
+    },(fn,self,args)=>{
+      arm();const c=qualify(coverage,OUTSIDE);c.matchedFrames++;
+      if(++outsideEligible%8!==1||now()<outsideUntil)return fn.apply(self,args);
+      outsideUntil=now()+500;c.targetFrames++;c.hookedFrames++;
+      let timer;try{timer=getTimer();}catch{/* do not suppress the game draw */}
+      if(!timer||timer.status==='unsupported'||timer.status==='context-lost'){
+        drop({tag:'detail.'+OUTSIDE},!timer?'no-context':timer.status);return fn.apply(self,args);
+      }
+      if(!timer.beginAtlasOutsideFrame({id:0,...meta(),targetCategory:OUTSIDE})){
+        drop({tag:'detail.'+OUTSIDE},'not-admitted');return fn.apply(self,args);
+      }
+      c.submitted++;
+      let done=false;
+      try{const v=fn.apply(self,args);done=true;return v;}
+      finally{timer.end(done);}
+    });
+    return ()=>{enabled=false;off?.();};
+  }
   function reset(){
-    freeFence();series.clear();coverage.clear();drawRotation.clear();serial=recentCount=0;recent.fill(undefined);observedElapsed=false;lastBounds=null;
+    captureSequence++;
+    freeFence();series.clear();coverage.clear();drawRotation.clear();outsideEligible=0;outsideUntil=-Infinity;serial=recentCount=0;recent.fill(undefined);observedElapsed=false;lastBounds=null;
     firstHeap=lastHeap=lastResources=null;resetAt=now();
     for(const k of Object.keys(fenceCounts))fenceCounts[k]=0;
+    for(const k of Object.keys(retireReasons))delete retireReasons[k];
     for(const ob of observers){ob.takeRecords?.();ob.disconnect?.();}
     observers=[];armed=false;for(const key of Object.keys(caps))delete caps[key];
   }
-  return {enabled:active,arm,resources,select,hook,meta,settled,drop,fenceTick,available(status){
+  return {enabled:active,arm,resources,select,hook,installOutsideAtlas,meta,settled,drop,fenceTick,available(status){
     if(status!=='sampling') {observedElapsed=false;capability('gpu.elapsed','unavailable',String(status));}
     else if(!observedElapsed)capability('gpu.elapsed','not-sampled','awaiting first async result');
-  }, releaseContext(){freeFence('dropped');fenceGL=null;observedElapsed=false;}, browserEntry,
+  }, releaseContext(reason='context-replaced'){freeFence('retired',reason);fenceGL=null;observedElapsed=false;}, browserEntry,
     glCall(group,a,b){
       if(!active()||!F(a)||!F(b)||b<a)return;
       add('gl.cpu.'+group+'.ms',b-a);
@@ -316,8 +368,12 @@ export function createGpuBrowserEvidence(game,{env,now,cap=120}) {
       arm();
       return {schema:1,scope:'GPU elapsed per single sampled scope; not a synchronized GPU clock. Different frames, draws and inclusive passes must not be added.',
         statistics:'mean/max/count/cumulative since reset; percentiles nearest rank over last '+cap+' samples. Count/bytes gauges not durations.',
-        coverage:Object.fromEntries(DETAIL.map(k=>[k,coverage.get(k)||{targetFrames:0,hookedFrames:0,matchedFrames:0,submitted:0,settled:0,dropped:0,failures:{}}])),
-        metrics:Object.fromEntries([...series].map(([k,v])=>[k,v.read()])),recentGpu:Array.from({length:Math.min(recentCount,32)},(_,i)=>recent[(Math.max(recentCount-32,0)+i)%32]),fence:{...fenceCounts,pending:fence?1:0,lastBounds},
+        coverage:Object.fromEntries([...DETAIL,OUTSIDE].map(k=>[k,coverage.get(k)||{targetFrames:0,hookedFrames:0,matchedFrames:0,submitted:0,settled:0,dropped:0,failures:{}}])),
+        outsideAtlasSampling:'First then every eighth actual out-of-frame atlas draw, minimum 500ms gap; diagnostic query reserve separate from frame slots. matchedFrames counts actual submissions, not unique frames',
+        metrics:Object.fromEntries([...series].map(([k,v])=>[k,v.read()])),recentGpu:Array.from({length:Math.min(recentCount,32)},(_,i)=>recent[(Math.max(recentCount-32,0)+i)%32]),fence:{...fenceCounts,pending:fence?1:0,
+          retiredOrFailedReasons:{...retireReasons},lastBounds,maxPollsPerHandle:FENCE_MAX_POLLS,deadlineMs:FENCE_LIMIT_MS,
+          issuedBalance:fenceCounts.issued-fenceCounts.signaled-fenceCounts.censored-fenceCounts.retired-fenceCounts.failed-(fence?1:0),
+          note:'notSignaledPolls counts observations, not fences; censored means no signaled observation within bounded polling, not GPU timeout. A late success brackets only what the page observed.'},
         resourceCounts:lastResources,heapDeltaBytes:firstHeap!=null&&lastHeap!=null?lastHeap-firstHeap:null,
         limitations:'One rotating qualifying draw or first atlas/upload rather than all category GPU cost. Draw ordinal is zero-based; unstable lists can miss the requested ordinal. GPU driver compiler, scanout and queue residence are unavailable; fence window/coarse heap are estimates. Event entries thresholded; resources may hide transfer sizes. Buffer/program totals come from renderer.info, not device bytes.'};
     },
