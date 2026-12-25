@@ -14,7 +14,7 @@ import { prepareKitModels } from './special-presentation.mjs';
 import { prepareMatchCaches } from './match-warmup.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
 import { bindWorkerLoadout } from './gear.mjs';
-import { installCustomMatch } from './custom-match.mjs';
+import { installCustomMatch } from './custom-match-install.mjs';
 import {
   applyMap,
   trackShots,

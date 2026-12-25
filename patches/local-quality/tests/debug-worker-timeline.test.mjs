@@ -118,6 +118,46 @@ test('bounded pending telemetry, SAB support is not inferred match use or actual
   assert.equal(fields.find(([k])=>k==='worker:engine-delivery-breakdown')[1].status,'unavailable');
 });
 
+const readMatchRuntime = file =>
+  readFileSync(new URL('../../splatoon3/runtime/' + file, import.meta.url), 'utf8');
+const plainRuntime = code => code.replace(/^import [^;]+;\n/gm, '').replace(/^export /gm, '');
+
+function runMatchWorkerListener(worker, code, env) {
+  // The handler is extracted from the real Worker, so its new boot side effect
+  // needs the real rule installer as well. The existing simulation/timer probes
+  // are synthetic, but the installer and its rules run in each separate realm.
+  const installerPath = worker.match(/^import \{ installCustomMatch \} from '\.\/((?:custom-match|custom-match-install)\.mjs)';$/m)?.[1];
+  assert.ok(installerPath, 'Worker rule installer import');
+  const owner = readMatchRuntime(installerPath);
+  // The standalone owner has no screen code. Also support the prior combined
+  // source while comparing the fixture against the failing revision.
+  const screen = owner.indexOf('// ---------------------------------------------------------------- settings UI');
+  const installer = plainRuntime(owner.slice(0, screen < 0 ? owner.length : screen)
+    .replace(/^export \* from [^;]+;\n/gm, ''));
+  const gear = readMatchRuntime('gear.mjs').match(
+    /^const gearFinalizers = new Set\(\);\n[^]*?^export function addGearFinalizer[^\n]+/m)?.[0];
+  assert.ok(gear, 'actual gear finalizer registration');
+  return vm.runInNewContext([
+    'const { installCustomMatch, gearFinalizers } = (() => {',
+    plainRuntime(readMatchRuntime('custom-match-rules.mjs')),
+    plainRuntime(gear),
+    installer,
+    'return { installCustomMatch, gearFinalizers }; })();',
+    `class Match { setup() { this.actors = []; } }
+class Projectiles { applyHit(_attacker, _victim, damage) { return damage; } }
+const WEAPONS = {}, initialRules = new WeakMap();
+G.projectiles = new Projectiles();`,
+    code,
+    `listen();
+const selected = new Match();
+initialRules.set(selected, { mutators: { damage: 2 } });
+selected.setup();
+if (selected.s3Custom?.mutators.damage !== 2 ||
+    G.projectiles.applyHit(null, null, 3) !== 6 || gearFinalizers.size !== 1)
+  throw Error('match timeline fixture did not install the actual Worker rules');`,
+  ].join('\n'), env);
+}
+
 test('real Worker frame/handler preserve reply/step order byte for byte; off sends no probe and reads no timer', async () => {
   const code=readFileSync(new URL('../../splatoon3/runtime/match-simulation.mjs',import.meta.url),'utf8');
   const frame=code.slice(code.indexOf('function frame('),code.indexOf('export function listen()'));
@@ -126,7 +166,7 @@ test('real Worker frame/handler preserve reply/step order byte for byte; off sen
     const calls=[], replies=[];let clocks=0;
     const G={match:{state:'playing'},paint:{_workerDirty:new Set()}};
     const self={postMessage(data,transfer){replies.push(structuredClone(data,transfer ? {transfer}:undefined));}};
-    const result=vm.runInNewContext(frame+listen+'\nlisten()',{
+    const result=runMatchWorkerListener(code,frame+listen,{
       G, self, performance:{timeOrigin:50_000,now:()=>++clocks},
       beginAtlas:()=>calls.push('atlas'), step:(packet,hidden)=>calls.push([packet.id,hidden]),
       resetAtlas:()=>calls.push('reset'), proof:()=>[true,'playing',6.5,true],m:new Map(),
@@ -159,7 +199,7 @@ test('actual Match Worker replies: historical calibration can outlive all aligne
   let main=121000,worker=main-base,reads=0,response,physics=36,assembly=4;
   const G={match:{state:'playing'},paint:{_workerDirty:new Set()}};
   const self={postMessage(message,transfer){response=structuredClone(message,transfer?{transfer}:undefined);}};
-  vm.runInNewContext(entry+'\nlisten()',{
+  runMatchWorkerListener(code,entry,{
     G,self,performance:{timeOrigin:tm0+base,now:()=>{reads++;return worker;}},
     beginAtlas(){},step(){worker+=physics;},proof(){worker+=assembly;return [1,'playing',3];},
     resetAtlas(){},deadline:null,events:[],wakes:new Set()

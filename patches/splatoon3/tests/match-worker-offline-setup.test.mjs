@@ -21,6 +21,7 @@ async function realm({ windowStorage = false, wire = null, settings = configured
     extraExports: `
       export { Match } from './inkwave-public/src/game/match.js';
       export { installCustomMatch, workerCustomRules } from './patches/splatoon3/runtime/custom-match.mjs';
+      export { installCustomMatch as installDedicatedCustomMatch, workerCustomRules as dedicatedWorkerRules } from './patches/splatoon3/runtime/custom-match-install.mjs';
       export { replay, withRandom } from './patches/splatoon3/runtime/match-bridge.mjs';`,
   });
   const { G, Match, Projectiles, THREE } = f;
@@ -35,7 +36,10 @@ async function realm({ windowStorage = false, wire = null, settings = configured
       return null;
     },
   };
-  f.installCustomMatch(f, windowStorage ? undefined : m => m === G.match ? wire?.rules : undefined);
+  assert.equal(f.installCustomMatch, f.installDedicatedCustomMatch, 'page re-export and Worker import share the same installer in this realm');
+  assert.equal(f.workerCustomRules, f.dedicatedWorkerRules, 'page and Worker spellings address the same per-match WeakMap');
+  const install = windowStorage ? f.installCustomMatch : f.installDedicatedCustomMatch;
+  install(f, windowStorage ? undefined : m => m === G.match ? wire?.rules : undefined);
   const SampleCharacter = f.make().character.constructor;
   const m = (G.match = new Match({ mode: 'turf', weapon: 'shooter', duration: 180, difficulty: 'normal',
     CharacterClass: SampleCharacter, autopilot: true, style: { hair: 0, skin: 0 } }));
