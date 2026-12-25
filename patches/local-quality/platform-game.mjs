@@ -204,20 +204,34 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
     r.profilerEnabled = false;
     r.profilerEpoch = 0;
     game._rangeFrameProbe ??= null;
+    let retainedAB = null;
+    const clearRetainedAB = () => {
+      if (retainedAB) delete retainedAB.completed;
+      retainedAB = null;
+    };
     r.syncProfiler = () => {
-      const enabled = !r.profilerSuspended && (game.settings?.debugMode === true || r.profilerUrlOptIn);
+      if (!ownsPlatformRuntime(game, r)) return null;
+      const requested = game.settings?.debugMode === true || r.profilerUrlOptIn;
+      if (!requested) clearRetainedAB();
+      // Breakdown detaches all profiler hooks so they cannot pollute its timings.
+      // An explicit Debug OFF or replacement of this platform ends the session.
+      const enabled = !r.profilerSuspended && requested;
       if (enabled === r.profilerEnabled) return game._rangeFrameProbe;
       r.profilerEnabled = enabled;
       const epoch = ++r.profilerEpoch;
-      game._rangeFrameProbe?.dispose?.();
+      if (game._rangeFrameProbe) {
+        if (requested && r.profilerSuspended) game._rangeFrameProbe.dispose?.({preserveCompleted:true});
+        else game._rangeFrameProbe.dispose?.();
+      }
       game._rangeFrameProbe = null;
       if (enabled) {
+        retainedAB ??= {};
         // Reset failure state only on a new explicit OFF→ON transition. If
         // importing fails, do not retry every frame on poor mobile networks.
         r.profilerLoadError = null;
         Promise.resolve().then(importProfiler).then(({ createFrameTimingProbe }) => {
           if (!ownsPlatformRuntime(game, r) || !r.profilerEnabled || r.profilerEpoch !== epoch) return;
-          game._rangeFrameProbe = createFrameTimingProbe({ env, game });
+          game._rangeFrameProbe = createFrameTimingProbe({ env, game, retainedAB });
         }).catch(error => {
           if (ownsPlatformRuntime(game, r) && r.profilerEpoch === epoch) {
             r.profilerLoadError = String(error?.message || error);
@@ -228,6 +242,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       return game._rangeFrameProbe;
     };
     r.disposeProfiler = () => {
+      clearRetainedAB();
       r.profilerEnabled = false;
       r.profilerEpoch++;
       game._rangeFrameProbe?.dispose?.();

@@ -182,7 +182,7 @@ export function buildCompactProfilerReport(raw, shooterAB = null, commonTimeline
   return JSON.stringify(out);
 }
 
-export function createFrameTimingProbe({ now = () => performance.now(), env = globalThis, maxSamples = 240, game = null } = {}) {
+export function createFrameTimingProbe({ now = () => performance.now(), env = globalThis, maxSamples = 240, game = null, retainedAB = null } = {}) {
   if (!Number.isInteger(maxSamples) || maxSamples < 24 || maxSamples > 2000) throw new RangeError('frame buffer limit');
   const delivered = new Float32Array(maxSamples);
   const callbacks = new Float32Array(maxSamples);
@@ -318,7 +318,7 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
           evidence:'Profiler snapshot and JSON serialization. Clipboard promise and physical display excluded.'});
       }
     },
-    dispose() { disposed = true; disposeTimeline(); copyEpoch++; dump?.remove?.(); dump=null; ab?.dispose(); ab=null; tracer?.dispose(); label?.remove?.(); copyButton?.remove?.(); if (env?.__inkwaveRangePerf===probe) delete env.__inkwaveRangePerf; },
+    dispose({preserveCompleted=false}={}) { disposed = true; disposeTimeline(); copyEpoch++; dump?.remove?.(); dump=null; ab?.dispose({preserveCompleted}); ab=null; tracer?.dispose(); label?.remove?.(); copyButton?.remove?.(); if (env?.__inkwaveRangePerf===probe) delete env.__inkwaveRangePerf; },
   };
   let label=null, copyButton=null, dump=null, copyEpoch=0, priorHudText='';
   const doc=env?.document;
@@ -356,7 +356,7 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
         try {
           const {installDebugAB} = await import('./debug-ab-runtime.mjs');
           if (disposed) { tracer?.dispose(); tracer=null; return null; }
-          ab = installDebugAB({probe,tracer,game,env,now});
+          ab = installDebugAB({probe,tracer,game,env,now,retainedAB});
         } catch (error) {
           ab?.dispose(); ab=null;
           traceError = String(error?.message || error);

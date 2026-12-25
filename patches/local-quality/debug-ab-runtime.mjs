@@ -23,13 +23,22 @@ export function profileLabLinkTarget(world, currentMatch, event, topLevel) {
     !currentMatch.net&&!world.netm&&(!world.net||world.net.state==='offline') ? '_self' : '_blank';
 }
 export function installDebugAB({ probe, tracer, game, env=globalThis,
-  now=()=>performance.now() } = {}) {
+  now=()=>performance.now(), retainedAB=null } = {}) {
   if (!probe || !tracer || typeof tracer.lastFrameMetrics!=='function')
     throw new TypeError('A/B diagnostic requires the opted-in frame tracer');
-  const trials={idle:null,fire:null};
+  const {trials={idle:null,fire:null}, identities=new WeakMap(),
+    resolutionTrials={low:{idle:null,fire:null},high:{idle:null,fire:null}}} = retainedAB?.completed ?? {};
+  if (retainedAB) delete retainedAB.completed;
+  // Only the active arm needs strong world references. Weak keys preserve exact
+  // owner identity across a temporary profiler detach without retaining old worlds.
+  const identity=value=>{
+    if (value===null || typeof value!=='object' && typeof value!=='function') return value;
+    let id=identities.get(value);
+    if (id===undefined) identities.set(value,id=Symbol());
+    return id;
+  };
   // Voluntary four-window sensitivity probe: idle/fire at 60% and 100% render density.
   // It does NOT estimate GPU milliseconds, and never changes normal gameplay defaults.
-  const resolutionTrials={low:{idle:null,fire:null},high:{idle:null,fire:null}};
   const densities={low:0.6,high:1};
   let lockedMode=null, priorScale=null, restoreDynRes=null;
   let active=null, disposed=false, lastUI=0, notice='', lastAttempt=null;
@@ -149,10 +158,17 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     const ended=reason==='complete'||reason==='frame-limit';
     const complete=ended && w.frames.length>0;
     const good=ended && w.frames.length>=MIN_FRAMES;
-    if (complete && (good || !(trials[w.kind]?.frames.length>=MIN_FRAMES))) trials[w.kind]=w;
-    if (complete && w.resolutionMode) {
-      const pair=resolutionTrials[w.resolutionMode];
-      if (good || !(pair[w.kind]?.frames.length>=MIN_FRAMES)) pair[w.kind]=w;
+    if (complete) {
+      const receipt={
+        matchId:identity(w.matchRef),levelId:identity(w.levelRef),rendererId:identity(w.rendererRef),
+        frames:w.frames,meta:w.meta,reason:w.reason,resolutionMode:w.resolutionMode,
+        pairedScale:w.pairedScale,resourcesAtStart:w.resourcesAtStart,resourcesAtEnd:w.resourcesAtEnd
+      };
+      if (good || !(trials[w.kind]?.frames.length>=MIN_FRAMES)) trials[w.kind]=receipt;
+      if (w.resolutionMode) {
+        const pair=resolutionTrials[w.resolutionMode];
+        if (good || !(pair[w.kind]?.frames.length>=MIN_FRAMES)) pair[w.kind]=receipt;
+      }
     }
     lastAttempt={kind:w.kind,reason:good?reason:ended?'too-few-frames':reason,
       frames:w.frames.length, ...(w.changes?.length?{changes:w.changes}:{})};
@@ -164,8 +180,8 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     if (active) finish('interrupted');
     const mate=trials[kind==='idle'?'fire':'idle'];
     const matchRef=match(), rendererRef=game?.R, levelRef=G().level;
-    const compatible=mate?.resolutionMode===null && mate.matchRef===matchRef &&
-      mate.rendererRef===rendererRef && mate.levelRef===levelRef &&
+    const compatible=mate?.resolutionMode===null && mate.matchId===identity(matchRef) &&
+      mate.rendererId===identity(rendererRef) && mate.levelId===identity(levelRef) &&
       !changes(mate.meta,metadata(),SAME_SCENE).length;
     const hold=lockedMode===null ? holdAutoDensity(compatible ? mate.pairedScale : null) : null;
     active={kind,startedAt:now(),finishedAt:0,frames:[],meta:null,
@@ -268,7 +284,7 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     for (const mode of ['low','high']) for (const phase of ['idle','fire']) {
       const w=windows[mode][phase];
       const sample=resolutionTrials[mode][phase], first=resolutionTrials.low.idle;
-      if (sample.matchRef!==first.matchRef || sample.levelRef!==first.levelRef || sample.rendererRef!==first.rendererRef)
+      if (sample.matchId!==first.matchId || sample.levelId!==first.levelId || sample.rendererId!==first.rendererId)
         cautions.push('Conditions differ: '+mode+'/'+phase+'/match or renderer');
       for (const d of changes(origin,w.meta,SAME_SCENE))
         cautions.push('Conditions differ: '+mode+'/'+phase+'/'+d.field);
@@ -334,9 +350,9 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
       resolutionSweep:resolutionComparison()};
     const conditionChanges=changes(idle.meta,fire.meta);
     const {idle:iw,fire:fw}=trials;
-    if (iw.matchRef!==fw.matchRef) conditionChanges.push({field:'match',before:'idle-match',after:'different-match'});
-    if (iw.levelRef!==fw.levelRef) conditionChanges.push({field:'level',before:'idle-level',after:'different-level'});
-    if (iw.rendererRef!==fw.rendererRef) conditionChanges.push({field:'renderer',before:'idle-renderer',after:'different-renderer'});
+    if (iw.matchId!==fw.matchId) conditionChanges.push({field:'match',before:'idle-match',after:'different-match'});
+    if (iw.levelId!==fw.levelId) conditionChanges.push({field:'level',before:'idle-level',after:'different-level'});
+    if (iw.rendererId!==fw.rendererId) conditionChanges.push({field:'renderer',before:'idle-renderer',after:'different-renderer'});
     if (iw.resolutionMode!==fw.resolutionMode)
       conditionChanges.push({field:'densityMode',before:iw.resolutionMode??'auto',after:fw.resolutionMode??'auto'});
     const a=idle.scaleRange,b=fire.scaleRange;
@@ -543,11 +559,17 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     status.style.cssText='width:100%;box-sizing:border-box;border-radius:4px;background:rgba(0,0,0,.78);color:#fff;font:11px/1.35 sans-serif;text-align:right;padding:4px';
     bar.appendChild(status);doc.body.appendChild(bar);refresh(true);
   }
-  return {start,frame,setResolution,resolutionComparison,comparison,dispose(){
+  return {start,frame,setResolution,resolutionComparison,comparison,dispose({preserveCompleted=false}={}){
     if (disposed) return;
     disposed=true;active?.hold?.release();active=null;
     doc?.removeEventListener?.('visibilitychange',onVisibility);
     try { releaseScale(); } catch { /* teardown must never block profiler disposal */ }
+    if (preserveCompleted && retainedAB) {
+      // Preserve completed samples, not a pending arm, its density lock, or its
+      // currently attached tracer. No aggregation or GPU polling on suspension.
+      retainedAB.completed={identities,trials:{...trials},
+        resolutionTrials:{low:{...resolutionTrials.low},high:{...resolutionTrials.high}}};
+    }
     trials.idle=trials.fire=null;
     for (const pair of Object.values(resolutionTrials)) pair.idle=pair.fire=null;
     bar?.remove();bar=null;status=null;
