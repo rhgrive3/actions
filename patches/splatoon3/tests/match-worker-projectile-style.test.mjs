@@ -10,6 +10,9 @@ const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
 const worker = read('../runtime/match-simulation.mjs');
 const consumer = read('../runtime/match-view.mjs');
 const frame = worker.slice(worker.indexOf('function actorFields('), worker.indexOf('export function listen('));
+// The composed view owns pooled scratch outside projectiles(); carry that exact
+// declaration into the isolated production-function fixture as well.
+const shotScratch = consumer.match(/^const _oldShots = new Map\(\);$/m)?.[0] ?? '';
 const projectiles = consumer.slice(consumer.indexOf('function projectiles('), consumer.indexOf('function bombs('));
 
 test('Worker generic ink draws preserve the authored shape and zero-size suppression', async (t) => {
@@ -53,7 +56,7 @@ test('Worker generic ink draws preserve the authored shape and zero-size suppres
     self: { postMessage: (data, transfer) => port1.postMessage(data, transfer) }, performance
   });
   vm.runInContext(frame, w);
-  const render = vm.runInNewContext(projectiles + '\nprojectiles;', { ...bridge, THREE });
+  const render = vm.runInNewContext(shotScratch + '\n' + projectiles + '\nprojectiles;', { ...bridge, THREE });
   const snapshot = () => {
     const m = new THREE.Matrix4();
     return [system.blobs, system.blobsLow].flatMap((mesh, bucket) => Array.from({ length: mesh.count }, (_, i) => {
