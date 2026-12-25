@@ -191,6 +191,10 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
   frames = 18, skipFrames = 6, blockMs = 900, budgetMs = 80000 } = {}) {
   const blocked = breakdownBlockedReason(game, world, env);
   if (blocked) throw new Error(blocked);
+  let paceCheck = null, paceBaseline = null, paceChanged = null, paceInvalid = null;
+  const checkPace = () => {
+    if (paceCheck && paceInvalid === null) paceInvalid = paceCheck();
+  };
   const deep = set === 'deep';
   const paceSet = set === 'pace', liveArms = paceSet ? PACE_ARMS : LIVE_ARMS;
   if (deep) { liveRounds = 0; frozenRounds = 6; }
@@ -227,10 +231,50 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     if (platform) { platform.profilerSuspended = true; platform.syncProfiler?.(); undo.push(() => { platform.profilerSuspended = false; platform.syncProfiler?.(); }); }
     // Read after detaching: that also releases a fixed diagnostic resolution.
     const ratio = renderer.getPixelRatio();
+    if (paceSet) {
+      // The live experiment changes presentation order, not render conditions.
+      // Check actual backing pixels as well as CSS size (a DPR change can
+      // leave the viewport unchanged). These are plain reads, not GL queries.
+      const w = R._w, h = R._h, width = canvas.width, height = canvas.height, dpr = env.devicePixelRatio;
+      const level = world.level, weapon = match.local?.weaponId || match.local?.weapon?.id;
+      const worker = game.matchWorkerStats?.state, quality = game.settings?.quality, fps = game.settings?.frameRate;
+      const shadows = renderer.shadowMap?.enabled, bloom = R.bloom?.enabled, fxaa = R.fxaa?.enabled;
+      const actors = match.actors?.length;
+      const readConditions = () => {
+        const activeRenderer = R.renderer, activeCanvas = activeRenderer?.domElement;
+        return { viewport: [R._w, R._h], drawingBuffer: [activeCanvas?.width ?? null, activeCanvas?.height ?? null],
+          pixelRatio: round(activeRenderer?.getPixelRatio?.()), dpr: env.devicePixelRatio ?? null,
+          stage: world.level?.layout?.id || world.level?.manifest?.id || game.mapDef?.id || null,
+          weapon: match.local?.weaponId || match.local?.weapon?.id || null, actors: match.actors?.length ?? null,
+          worker: game.matchWorkerStats?.state ?? null, quality: game.settings?.quality ?? null,
+          frameRate: game.settings?.frameRate ?? null, shadows: activeRenderer?.shadowMap?.enabled ?? null,
+          bloom: R.bloom?.enabled ?? null, fxaa: R.fxaa?.enabled ?? null };
+      };
+      paceBaseline = readConditions();
+      paceCheck = () => {
+        let reason = null;
+        if (R.renderer !== renderer || renderer.domElement !== canvas) reason = '描画器';
+        else if (R._w !== w || R._h !== h || canvas.width !== width || canvas.height !== height ||
+            renderer.getPixelRatio() !== ratio || env.devicePixelRatio !== dpr) reason = '表示領域 / 描画解像度';
+        else if (world.level !== level || (match.local?.weaponId || match.local?.weapon?.id) !== weapon ||
+            match.actors?.length !== actors) reason = 'ステージ / ブキ / 人数';
+        else if (game.settings?.quality !== quality || game.settings?.frameRate !== fps ||
+            renderer.shadowMap?.enabled !== shadows || R.bloom?.enabled !== bloom || R.fxaa?.enabled !== fxaa) reason = '画質 / FPS設定';
+        else if (game.matchWorkerStats?.state !== worker) reason = 'Workerの状態';
+        if (reason !== null) paceChanged = readConditions();
+        return reason;
+      };
+    }
     own(game, '_dynRes', () => {});
     const draw = R.render;
     let block = null, last = null, drawNothing = false, drawTwice = false;
     own(R, 'render', function (...args) {
+      // A frame drawn at a transient size invalidates the experiment even if
+      // the viewport changes back before the next diagnostic rAF callback.
+      if (paceCheck && block) {
+        checkPace();
+        if (paceInvalid !== null) return draw.apply(this, args);
+      }
       const at = now();
       if (block && at >= block.from) {
         if (last !== null) block.gap.push(at - last); // the first measured draw has no gap
@@ -239,7 +283,10 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       if (drawNothing) return undefined;
       const sink = block && at >= block.from ? block : null;
       timer.time(sink?.gpu, () => { draw.apply(this, args); if (drawTwice) draw.apply(this, args); });
-      if (sink) { sink.cpu.push(now() - at); sink.calls = renderer.info.render.calls; sink.tris = renderer.info.render.triangles; }
+      const elapsed = sink ? now() - at : null;
+      // The native renderer can resize from inside render() itself.
+      if (paceCheck && block) checkPace();
+      if (sink && paceInvalid === null) { sink.cpu.push(elapsed); sink.calls = renderer.info.render.calls; sink.tris = renderer.info.render.triangles; }
       return undefined;
     });
     if (paceSet) { const old = game.afterPaint; undo.push(() => { game.afterPaint = old; }); }
@@ -247,7 +294,8 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     for (let r = 0; r < liveRounds; r++) {
       onProgress(r / total, 'プレイ中の測定');
       for (const arm of planRound(liveArms.slice(1), r, 1, 'live')) {
-        check();
+        checkPace(); check();
+        if (paceInvalid !== null) break;
         const restore = arm === 'liveNoHud' ? hideOverlays(env, canvas, keep) : null;
         drawNothing = arm === 'liveNoDraw';
         if (paceSet) game.afterPaint = arm === 'liveAfter';
@@ -256,24 +304,33 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         block = { arm, gap: [], gpu: [], cpu: [], from: t0 + liveSkipMs }; last = null;
         const lag = [];
         try { while (now() - t0 < liveSkipMs + liveMs) {
-          await next(); check(); timer.poll();
+          await next(); check();
+          if (paceInvalid !== null) break;
+          timer.poll();
           // Fixed ticks handed to the match Worker and not answered yet.
           const w = game.matchWorkerStats;
           if (w?.state === 'running' && now() >= block.from && Number.isFinite(w.sentTicks - w.ticks)) lag.push(w.sentTicks - w.ticks);
         } }
         finally { restore?.(); drawNothing = false; }
+        if (paceInvalid !== null) { block = null; break; }
         const n = (game._iwWorkN || 0) - workN;
         block.jsMs = n > 0 ? round(((game._iwWorkAcc || 0) - work) * 1000 / n) : null;
         block.ticksPerSecond = Number.isFinite(ticks) ? round((game.s3Clock.ticks - ticks) * 1000 / (now() - t0)) : null;
         block.posted = (platform?.driver?.metrics?.posted || 0) - posted;
         block.lag = lag; live.push(block); block = null;
       }
+      if (paceInvalid !== null) break;
       onProgress((r + 1) / total, 'プレイ中の測定');
     }
+    // Resizing after the last capture cannot invalidate data already acquired.
+    paceCheck = null;
+    if (paceInvalid !== null) timer.dispose();
     // Same picture from here on. The platform driver skips every frozen frame.
     if (!paceSet) { game.debug.freeze(); undo.push(() => game.debug.unfreeze()); }
     const groups = groupScene(world), scene = world.scene;
-    undo.push(() => { if (renderer.getPixelRatio() !== ratio) setPixelRatio(R, ratio); });
+    // The pace arms never set pixel ratio. A real resize belongs to the game,
+    // not to this diagnostic, and must not be rolled back on cancellation.
+    if (!paceSet) undo.push(() => { if (renderer.getPixelRatio() !== ratio) setPixelRatio(R, ratio); });
     const material = flatMaterial ? flatMaterial() : null;
     if (material) undo.push(() => material.dispose());
     const hide = key => groups[key].length ? hideMeshes(groups[key]) : null;
@@ -385,6 +442,11 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       liveSummary[arm].workerLagTicks = lag.length ? { mean: round(mean(lag)), p95: round(p95(lag)), n: lag.length } : null;
       liveSummary[arm].ticksPerSecond = round(median(own.map(b => b.ticksPerSecond).filter(Number.isFinite)));
     }
+    // Keep completed raw summaries for troubleshooting but never publish a
+    // subtraction or sensitivity conclusion for an invalid comparison.
+    if (paceInvalid !== null) for (const [arm, row] of Object.entries(liveSummary)) {
+      if (arm !== 'live') row.dgap = row.dgpu = row.dcpu = null;
+    }
     const frozenSummary = summarizeBlocks(frozen.filter(b => !skipped[b.arm]));
     const beats = frozen.flatMap(b => b.beat || []), shown = skipped.free ? [] : frozen.flatMap(b => b.shown || []);
     // Per frame: ms from the end of the draw to the next frame, the longest
@@ -392,11 +454,16 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     if (beats.length) frozenSummary.beat.wait = { ms: round(median(beats.map(b => b[0]))), stuck: round(median(beats.map(b => b[1]))), stuckP95: round(p95(beats.map(b => b[1]))), tasks: median(beats.map(b => b[2])) };
     if (shown.length) frozenSummary.free.framesPerDraw = round(mean(shown));
     Object.assign(report, {
-      complete: true, seconds: round((now() - startedAt) / 1000), revision,
-      where: { stage: world.level?.layout?.id || world.level?.manifest?.id || game.mapDef?.id || null, weapon: match.local?.weaponId || match.local?.weapon?.id || null,
-        actors: match.actors?.length ?? null, quality: game.settings?.quality ?? null, shadows: renderer.shadowMap?.enabled ?? null, timeLeft: round(match.time),
-        worker: game.matchWorkerStats?.state ?? null },
-      device: { gpu: gpuName, dpr: env.devicePixelRatio ?? null, viewport: [R._w, R._h], pixelRatio: round(ratio), drawingBuffer: [canvas.width, canvas.height],
+      complete: paceInvalid === null, seconds: round((now() - startedAt) / 1000), revision,
+      ...(paceSet ? { comparison: { status: paceInvalid === null ? 'compared' : 'conditions-differ',
+        ...(paceInvalid !== null ? { reason: paceInvalid, before: paceBaseline, after: paceChanged } : {}) } } : {}),
+      where: { ...(paceBaseline ? {stage: paceBaseline.stage, weapon: paceBaseline.weapon, actors: paceBaseline.actors,
+        quality: paceBaseline.quality, shadows: paceBaseline.shadows, worker: paceBaseline.worker} :
+        {stage: world.level?.layout?.id || world.level?.manifest?.id || game.mapDef?.id || null, weapon: match.local?.weaponId || match.local?.weapon?.id || null,
+          actors: match.actors?.length ?? null, quality: game.settings?.quality ?? null, shadows: renderer.shadowMap?.enabled ?? null,
+          worker: game.matchWorkerStats?.state ?? null}), timeLeft: round(match.time) },
+      device: { gpu: gpuName, dpr: paceBaseline ? paceBaseline.dpr : env.devicePixelRatio ?? null,
+        viewport: paceBaseline?.viewport ?? [R._w, R._h], pixelRatio: round(ratio), drawingBuffer: paceBaseline?.drawingBuffer ?? [canvas.width, canvas.height],
         afterPaint, cores: env.navigator?.hardwareConcurrency ?? null, touch: !!game.mobile?.touch },
       gpuTimer: timer.stats, lastContextLoss: lastLoss(env), live: liveSummary, frozen: frozenSummary, skipped,
       baseByTime: frozen.filter(b => b.arm === 'base').map(b => [round(mean(b.gap)), round(median(b.gpu))]),
@@ -457,7 +524,9 @@ export async function openBreakdown({ set = 'parts', game, env = globalThis, wor
   if (report) {
     const rows = breakdownRows(report), n = (v, plus) => v == null ? '–' : (plus && v > 0 ? '+' : '') + v.toFixed(1), base = report.frozen.base, live = report.live.live;
     const after = report.live.liveAfter;
-    text.textContent = '測定完了。「結果をコピー」を押して送ってください。\n\n' + (after ?
+    text.textContent = report.comparison?.status === 'conditions-differ'
+      ? '比較できません: ' + report.comparison.reason + 'が途中で変わりました。\n途中までのログはコピーできます。'
+      : '測定完了。「結果をコピー」を押して送ってください。\n\n' + (after ?
       '今までの順番: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms\n画面更新の直後: 1コマ ' + (after.gap?.mean ?? '–') + 'ms' :
       (live ? '通常のプレイ: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms / GPU ' + (live?.gpu?.p50 ?? '–') + 'ms\n' : '') +
       '停止した場面: 1コマ ' + (base?.gap?.mean ?? '–') + 'ms / GPU ' + (base?.gpu?.p50 ?? '–') + 'ms\n\n' +
@@ -474,5 +543,5 @@ export async function openBreakdown({ set = 'parts', game, env = globalThis, wor
     });
   }
   button('閉じる', () => panel.remove());
-  return { status: report ? 'complete' : 'failed', report, panel };
+  return { status: report ? (report.complete ? 'complete' : 'incomparable') : 'failed', report, panel };
 }

@@ -221,6 +221,122 @@ test('the tool is loaded only from its button', () => {
   assert.match(read('../platform-game.mjs'), /!r\.profilerSuspended &&/);
 });
 
+
+test('live frame-order comparison retains completed arms without presenting a mixed-size delta', async () => {
+  const f=fixture(), {R}=f.game, canvas=R.renderer.domElement;
+  f.game.afterPaint=true;
+  const ordinaryDraw=R.render, schedule=f.env.requestAnimationFrame;
+  let afterSeen=0, prior=false, changed=false;
+  f.env.requestAnimationFrame=cb=>schedule(stamp=>{
+    const after=f.game.afterPaint===true;
+    if (after && !prior) afterSeen++;
+    prior=after;
+    if (afterSeen===2 && !changed) {
+      changed=true;
+      R._w=180;canvas.width=360;R.renderer.setPixelRatio(2);
+    }
+    cb(stamp);
+  });
+  const report=await runBreakdown({...f,set:'pace',liveSkipMs:40});
+  assert.equal(report.complete,false);
+  assert.equal(report.comparison.status,'conditions-differ');
+  assert.equal(report.comparison.reason,'表示領域 / 描画解像度');
+  assert.deepEqual(report.comparison.before.drawingBuffer,[100,50]);
+  assert.deepEqual(report.comparison.after.drawingBuffer,[360,50]);
+  assert.deepEqual(report.device.drawingBuffer,[100,50]);
+  assert.equal(report.device.pixelRatio,1);
+  assert.ok(report.live.live.blocks>0);
+  assert.equal(report.live.liveAfter.blocks,1,'keep the completed after arm, not the mixed arm');
+  assert.equal(report.live.liveAfter.dgap,null);
+  assert.equal(report.live.liveAfter.dgpu,null);
+  assert.equal(report.live.liveAfter.dcpu,null);
+  assert.equal(R.renderer.getPixelRatio(),2,'do not undo an external display change');
+  assert.equal(R._w,180);
+  assert.equal(f.game.afterPaint,true);
+  assert.equal(R.render,ordinaryDraw);
+  assert.equal(f.game._iwBreakdown,undefined);
+});
+
+test('live frame-order comparison catches transient size, DPR, settings and Worker changes', async () => {
+  for (const [change,reason] of [
+    [f=>{
+      const {R}=f.game, canvas=R.renderer.domElement;
+      // Pixels changed during a draw, but went back before the measurement RAF.
+      canvas.width=180;R.render();canvas.width=100;
+    },'表示領域 / 描画解像度'],
+    [f=>{f.env.devicePixelRatio=3;},'表示領域 / 描画解像度'],
+    [f=>{f.game.settings.frameRate='off';},'画質 / FPS設定'],
+    [f=>{f.game.matchWorkerStats.state='closed';},'Workerの状態'],
+  ]) {
+    const f=fixture(), schedule=f.env.requestAnimationFrame;
+    let changed=false;
+    f.env.requestAnimationFrame=cb=>schedule(stamp=>{
+      if (!changed && f.game.afterPaint===true) {changed=true;change(f);}
+      cb(stamp);
+    });
+    const report=await runBreakdown({...f,set:'pace',liveSkipMs:40});
+    assert.equal(report.complete,false);
+    assert.equal(report.comparison.reason,reason);
+    assert.ok(report.live.live.blocks>0);
+    assert.equal(report.live.liveAfter,undefined,'no completed after arm when the first one changed');
+    assert.equal(f.game._iwBreakdown,undefined);
+  }
+});
+
+
+
+test('a resize owned by the native render call cannot hide before the next diagnostic callback', async () => {
+  const f=fixture(), {R}=f.game, canvas=R.renderer.domElement;
+  const draw=R.render, schedule=f.env.requestAnimationFrame;
+  let changed=false;
+  R.render=function(...args){
+    if (!changed && f.game.afterPaint===true) {changed=true;R._w=180;canvas.width=180;}
+    return draw.apply(this,args);
+  };
+  f.env.requestAnimationFrame=cb=>schedule(stamp=>{R._w=100;canvas.width=100;cb(stamp);});
+  const report=await runBreakdown({...f,set:'pace',liveSkipMs:40});
+  assert.equal(report.complete,false);
+  assert.deepEqual(report.comparison.after.viewport,[180,50]);
+  assert.equal(R._w,100,'the page owns the second resize');
+});
+
+test('incomparable pace report explains the mismatch and copies the retained samples, never a speed verdict', async () => {
+  const f=fixture();
+  let clipboard;
+  f.env.navigator.clipboard={writeText(value){clipboard=JSON.parse(value);}};
+  const element=()=>({children:[],events:{},style:{},setAttribute(){},remove(){},
+    addEventListener(k,v){this.events[k]=v;},append(...args){this.children.push(...args);},
+    appendChild(v){this.children.push(v);},replaceChildren(){this.children=[];}});
+  f.env.document.createElement=element;
+  f.env.document.getElementById=()=>null;
+  f.env.document.body=element();
+  const report={set:'pace',complete:false,
+    comparison:{status:'conditions-differ',reason:'表示領域 / 描画解像度'},
+    live:{live:{gap:{mean:32}},liveAfter:{gap:{mean:80},dgap:null}},frozen:{}};
+  const {openBreakdown}=await import('../debug-breakdown.mjs');
+  const {panel,status}=await openBreakdown({...f,set:'pace',run:async()=>report});
+  assert.equal(status,'incomparable');
+  const [message,bar]=panel.children;
+  assert.match(message.textContent,/比較できません.*表示領域/);
+  assert.doesNotMatch(message.textContent,/今までの順番|80ms/);
+  await bar.children[0].events.click();
+  assert.deepEqual(clipboard,report);
+});
+
+
+test('a resize after the last complete pace arm does not invalidate previous measurements', async () => {
+  const f=fixture(), {R}=f.game;
+  const report=await runBreakdown({...f,set:'pace',liveSkipMs:40,onProgress(fraction){
+    if (fraction!==1) return;
+    R._w=180;R.renderer.domElement.width=360;R.renderer.setPixelRatio(2);
+  }});
+  assert.equal(report.complete,true);
+  assert.equal(report.comparison.status,'compared');
+  assert.equal(report.live.liveAfter.blocks,6);
+  assert.deepEqual(report.device.drawingBuffer,[100,50]);
+  assert.equal(R.renderer.getPixelRatio(),2);
+});
+
 test('the third set alternates the two frame orders while playing, never freezes and restores the choice', async () => {
   const f = fixture(), seen = new Set(); let froze = 0;
   f.game.debug.freeze = () => { froze++; };
@@ -229,6 +345,7 @@ test('the third set alternates the two frame orders while playing, never freezes
   Object.getPrototypeOf(f.game.R).render = function () { seen.add(f.game.afterPaint); if (f.game.afterPaint) f.game.platform.driver.metrics.posted++; render.call(this); };
   const report = await runBreakdown({ ...f, ...options, set: 'pace' });
   assert.equal(froze, 0); assert.equal(report.complete, true); assert.deepEqual(report.frozen, {});
+  assert.equal(report.comparison.status,'compared');
   assert.deepEqual([...seen], [false, true]);
   assert.equal(report.live.liveAfter.blocks, 6); assert.equal(report.live.liveAfter.dgap.each.length, 6);
   assert.equal(report.live.live.postedFrames, 0); assert.ok(report.live.liveAfter.postedFrames > 0);
