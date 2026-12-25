@@ -1,5 +1,6 @@
 import test from 'node:test';
 import { staticEsModuleImports } from '../lib/inkwave-module-imports.mjs';
+import { pinnedNativeTimerIdentity } from '../lib/inkwave-generated-music-worker.mjs';
 import assert from 'node:assert/strict';
 import { MUSIC_TIMER_SOURCE as body, MUSIC_TIMER_PROBE_SOURCE as probe, verifyMusicWorkers } from '../lib/inkwave-roller-blob-provenance.mjs';
 import { hashBytes, recordLoadedModuleResponse, verifyLoadedModules } from '../lib/inkwave-roller-uuid-comparison.mjs';
@@ -134,6 +135,46 @@ test('native probe serves the manifest revision and complete patched module grap
   assert.throws(() => nativeProbeFiles(escaped, rel => escapedBytes[rel]), /escaped build revision/);
 });
 
+function verifyNativeProbeWorker(evidence, loaded, manifest, { owner, files }) {
+  // This source was already revision-scoped and manifest-verified before it
+  // was served. Derive the expected timer from its Blob/Worker callsite, not
+  // from a global legacy literal or the observed response being checked.
+  const expected = pinnedNativeTimerIdentity(files.get(owner).toString('utf8'));
+  const verified = verifyMusicWorkers(evidence, loaded, manifest);
+  assert.equal(verified.length, 1);
+  assert.equal(verified[0].owner, owner.slice(1));
+  assert.equal(verified[0].bytes, expected.bytes, 'Worker size differs from the pinned native callsite');
+  assert.equal(verified[0].sha256, expected.sha256, 'Worker SHA differs from the pinned native callsite');
+  return verified[0];
+}
+
+test('native probe expects the exact legacy or diagnostics timer from its manifest-pinned callsite', () => {
+  const revision = 'd'.repeat(64), owner = `_versions/${revision}/src/audio/music.js`;
+  function sample(timer, observed, decoy = timer) {
+    const code = `const decoy=${JSON.stringify(decoy)};class Music{_startTimer(){const src=${JSON.stringify(timer)};const url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));return new Worker(url);}}`;
+    const bytes = Buffer.from(code), sha256 = hashBytes(bytes);
+    const manifest = { build: { revision }, artifacts: { [owner]: sha256 } };
+    const loaded = { [owner]: { sha256, bytes: bytes.length } };
+    const served = nativeProbeFiles(manifest, rel => { assert.equal(rel, owner); return bytes; });
+    const { evidence } = fixture(observed);
+    evidence.owners = [{ url: origin + '/' + owner, body: code }];
+    evidence.creations[0].stack = evidence.creations[0].stack.replace('/src/audio/music.js:', '/' + owner + ':');
+    return { evidence, loaded, manifest, served };
+  }
+  const verify = s => verifyNativeProbeWorker(s.evidence, s.loaded, s.manifest, s.served);
+  for (const [timer, length] of [[body, 97], [probe, 236]]) {
+    const other = timer === body ? probe : body;
+    const result = verify(sample(timer, timer, other));
+    assert.equal(result.bytes, length);
+    assert.equal(result.sha256, hashBytes(timer));
+    assert.throws(() => verify(sample(timer, other, other)), /differs from the pinned native callsite/);
+  }
+  const wrong = sample(probe, probe);
+  wrong.evidence.creations[0].stack = wrong.evidence.creations[0].stack.replace(revision, 'e'.repeat(64));
+  assert.throws(() => verify(wrong), /Wrong versioned music owner/);
+  assert.throws(() => verify(sample(probe + ';', probe)), /Pinned native timer bytes absent/);
+});
+
 // This function is serialized by Playwright; keep it independent of Node scope.
 // Injected dependencies are used only by the lifecycle regression below.
 async function startNativeMusicProbe(owner, loadMusic = value => import(value), AudioContextCtor = globalThis.AudioContext) {
@@ -223,11 +264,7 @@ test('real browser observes exact built native music Worker response and creator
     while (!evidence.responses.length && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
     evidence.creations = await page.evaluate(() => window.__rollerBlobCreations());
     await Promise.all(tasks); assert.deepEqual(errors, []);
-    const verified = verifyMusicWorkers(evidence, loaded, manifest);
-    assert.equal(verified.length, 1);
-    assert.equal(verified[0].owner, owner.slice(1));
-    assert.equal(verified[0].bytes, Buffer.byteLength(body));
-    assert.equal(verified[0].sha256, hashBytes(body));
+    verifyNativeProbeWorker(evidence, loaded, manifest, { owner, files });
     // Same exact body from a foreign source is still not authorized.
     const foreign = structuredClone(evidence);
     foreign.creations[0].stack = foreign.creations[0].stack.replace('/src/audio/music.js:', '/src/foreign.js:');

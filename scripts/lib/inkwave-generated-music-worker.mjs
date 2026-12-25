@@ -78,6 +78,11 @@ function derive(source){
  for(const [node,name]of [[create,'URL'],[worker,'Worker'],[blob,'Blob']])assert(!binding(scopes.get(node),name),'Native timer global was shadowed');
  return {body:value.value,calls:{create:{start:{...create.loc.start},end:{...create.loc.end}},worker:{start:{...worker.loc.start},end:{...worker.loc.end}}}};
 }
+// Derive expected bytes from the reviewed lexical creator, not a response.
+export function pinnedNativeTimerIdentity(source){
+ const {body}=derive(source),bytes=Buffer.from(body);
+ return {bytes:bytes.length,sha256:hash(bytes)};
+}
 function checkLocation(frame,call){assert(frame.line>=call.start.line&&frame.line<=call.end.line&&
  (frame.line!==call.start.line||frame.column>=call.start.column+1)&&
  (frame.line!==call.end.line||frame.column<=call.end.column+1),'Creator frame outside the pinned native callsite');}
