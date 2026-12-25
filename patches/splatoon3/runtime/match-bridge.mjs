@@ -46,6 +46,9 @@ export function sampleInput(input, consumeGyro) {
     padMenuBlocked: input.padMenuBlocked,
     _padTakeoverBlocked: input._padTakeoverBlocked,
     _padTakeoverAxes: input._padTakeoverAxes,
+    // The host has already polled the release gate. Replay its scalar snapshot,
+    // not raw stick authority or a second poll in the Worker.
+    _platformPadAxes: input._platformPadAxes,
     _holdCancelled: input._holdCancelled,
     _padEpoch: input._padEpoch,
     _s3PadCanceled: input._s3PadCanceled,

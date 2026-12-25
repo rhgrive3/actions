@@ -27,6 +27,9 @@ export function resetPlatformInput(input, controller) {
   // HID angular rates are held samples too; a platform boundary retires them.
   try { input.s3ControllerMotionReader?.discard?.(); } catch {}
   input._platformPadRebase = true; input._platformPadAxes = true;
+  // A screen/resume reset can keep the same physical pad identity. Retire its
+  // smoothed look and pending edges in both the page and the simulation realm.
+  input._padEpoch = (input._padEpoch || 0) + 1;
   // Neutralize analog trigger authority until a physical release after resume.
   input._platformPadHeldTriggers?.clear();
   input.padPrev = []; input.pad = null; input.padMenuBlocked?.clear();
