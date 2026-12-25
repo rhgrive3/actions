@@ -164,7 +164,7 @@ const IDENTITY_FILES = [
   'motion-kernel.wasm',
   'motion-kernel.mjs',
   'nonwasm-waste-adapter.mjs',
-  'gpu-waste-20261218-adapter.mjs',
+  'gpu-waste-20261218-adapter.mjs', 'char-clearcoat-ibl-adapter.mjs',
   'fitted-kid-geometry-adapter.mjs',
   'fitted-kid-geometry.mjs',
   'source-motion-transport.mjs', 'source-motion-loader.mjs', 'source-motion-transport-adapter.mjs',
