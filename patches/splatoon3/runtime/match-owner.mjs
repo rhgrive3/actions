@@ -1,5 +1,6 @@
 import { characterThrottleSlot } from '../../local-quality/distance-offscreen-throttle.mjs';
 import { on } from '../../../src/core/ctx.js';
+import { createWorkerAimSettingsDelta } from './match-aim-settings.mjs';
 import { runSimulation } from './clock.mjs';
 import {
   capturePadMotion,
@@ -203,6 +204,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       if (!host._iwDebtUndrawnSlice && G.rig?.mode === 'follow' && dt > 0) (betweenTicks ??= []).push(dt);
       return true;
     }
+    const aimSettingsDelta = createWorkerAimSettingsDelta();
     const owner = {
       ownsJumpAim: !verify,
       advance(host, dt, options = {}, clock) {
@@ -266,7 +268,11 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             bordersOf = G.paint._layoutVersion;
             packet.borders = paintBorders(G.paint);
           }
-          if (consume || (verify && !freeze)) packet.signals = signalInput(m.local, consume);
+          if (consume || (verify && !freeze)) {
+            packet.signals = signalInput(m.local, consume);
+            const delta = aimSettingsDelta(G.settings);
+            if (delta) packet.aimSettings = delta;
+          }
           if (consume) capturePadMotion(game.input, packet.input, m.controller, G.rig?.mapK);
           if (verify) {
             // Run the unchanged owner too, only under the explicit comparison flag.

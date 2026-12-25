@@ -24,6 +24,7 @@ import {
   wallDropView,
 } from '../runtime/match-bridge.mjs';
 import { FixedClock } from '../runtime/clock.mjs';
+import { createWorkerAimSettingsDelta } from '../runtime/match-aim-settings.mjs';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import { createSmoother } from '../runtime/match-smooth.mjs';
 
@@ -242,6 +243,7 @@ function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTi
     performance,
     structuredClone,
     createMailbox,
+    createWorkerAimSettingsDelta,
     createSmoother: () => ({
       record: (tick) => smooth.push(['record', tick]),
       draw: (now) => smooth.push(['draw', now]),
@@ -1148,4 +1150,26 @@ test('泳ぎの水膜は、コピーではなく画面側のキャラ自身へ1�
   assert.equal(page[0].wallHit.hit, false);
   assert.equal(page[1].wallHit.hit, true);
   assert.deepEqual(page[1].wallHit.point.toArray(), [1, 2, 3]);
+});
+
+test('aim settings are sent on the next owned input, not in frozen debt or unchanged ordinary frames', async () => {
+  const h = hostFixture();
+  h.G.settings = { invertX: false, padSensitivity: 0, masterVolume: 1 };
+  h.worker.receive({ type: 'ready' });
+  await h.ready;
+  h.step(1/60);
+  assert.deepEqual(h.worker.messages[0].frames[0].aimSettings, { invertX: false, padSensitivity: 0 });
+  h.G.settings.invertX = true;
+  h.G.settings.padSensitivity = 5;
+  h.step(1/60, { freezeInput: true });
+  assert.equal(h.worker.messages[1].frames[0].aimSettings, undefined);
+  h.worker.receive({type:'frame',id:1,count:1,cells:new Uint32Array(),atlas:new Float64Array()});
+  h.step(1/60);
+  assert.deepEqual(h.worker.messages[2].frames[0].aimSettings, { invertX: true, padSensitivity: 5 });
+  h.worker.receive({type:'frame',id:2,count:1,cells:new Uint32Array(),atlas:new Float64Array()});
+  h.G.settings.masterVolume = .2;
+  h.step(1/60);
+  assert.equal(h.worker.messages[3].frames[0].aimSettings, undefined);
+  assert.deepEqual(h.worker.messages[0].frames[0].aimSettings, { invertX: false, padSensitivity: 0 });
+  h.dispose();
 });
