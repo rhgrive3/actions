@@ -71,23 +71,28 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb, refreshH
     return b;
   };
   const prev = flip('prev'), next = flip('next');
-  const showPage = (p) => {
-    const list = listed();
+  const showPage = (p, list) => {
     pages = Math.max(1, Math.ceil(list.length / PAGE));
     page = Math.min(pages - 1, Math.max(0, p));
     const from = page * PAGE;
-    for (const c of cards) c.classList.remove('is-offpage');
-    list.forEach((c, i) => { if (i < from || i >= from + PAGE) c.classList.add('is-offpage'); });
+    const to = Math.min(from + PAGE, list.length);
+    // Preserve each card's final visibility without temporarily showing
+    // every other page or notifying DOM observers for the unchanged cards.
+    const offPage = new Set(list);
+    for (let i = from; i < to; i++) offPage.delete(list[i]);
+    for (const c of cards) c.classList.toggle('is-offpage', offPage.delete(c));
+    // Retain the existing behavior for any cards inserted after mounting.
+    for (const c of offPage) c.classList.add('is-offpage');
     if (dots.childElementCount !== pages) {
       dots.replaceChildren(...Array.from({ length: pages }, (_, i) => { const d = el('i'); d.addEventListener('click', () => turnTo(i)); return d; }));
     }
     [...dots.children].forEach((d, i) => d.classList.toggle('is-on', i === page));
     prev.disabled = page === 0; next.disabled = page === pages - 1;
-    for (let i = from; i < Math.min(from + PAGE, list.length); i++) showTile(list[i]);
+    for (let i = from; i < to; i++) showTile(list[i]);
   };
   const follow = (card) => {
-    const i = listed().indexOf(card);
-    showPage(i < 0 ? 0 : Math.floor(i / PAGE));
+    const list = listed(), i = list.indexOf(card);
+    showPage(i < 0 ? 0 : Math.floor(i / PAGE), list);
   };
   // Turn to a page and keep the focus in the same place on it.
   const turnTo = (p, slot = null) => {
