@@ -32,6 +32,13 @@
 //   animation clock runs late by it, its arm pose (muzzle) and foot events may
 //   lag further. Ordinary frames at or below 0.1 s are unchanged.
 // Network replicas keep the conserved 0.1 s slices.
+//
+// Match worker (2026-12-25): the page poses its own copy of every kid, so a pose
+// computed in the worker is never drawn. It only places muzzles, throwing hands
+// and rollers. There (G.poseUnseen) a bot's pose waits up to 4 ticks (67 ms), and
+// every gameplay read pays the owed ticks first, so a shot still leaves from the
+// pose of the previous tick. A changed discrete state, a form change, a special,
+// death and anything outside a running round update on their own tick.
 const INSTALLED = Symbol.for('inkwave.local-quality.intermediate-tick-budget.v1');
 
 /** true when this Character.update may be deferred to the clock's final tick. */
@@ -46,6 +53,18 @@ export function intermediateTickDeferred(ch, s, G) {
   if (!G.match || G.match.opts?.range) return false;
   if (!ch.inWorld) return false;
   return true;
+}
+
+const UNSEEN_STRIDE = 4;
+const UNSEEN_MAX_DT = UNSEEN_STRIDE / 60 + 1e-6;
+
+/** true when no screen shows this bot's pose and it may wait for a reader. */
+export function unseenPoseBot(ch, s, G) {
+  if (G?.poseUnseen !== true || !ch || s?.isBot !== true || s.remote === true) return false;
+  if (ch.s3UnseenPoseBudget === false || isLocalCharacter(ch, s, G)) return false;
+  if (G.match?.state !== 'playing' || G.match.opts?.range || G.match.attract) return false;
+  if (!ch.inWorld || !ch.rootInit || ch.lod?.force >= 0) return false;
+  return s.alive !== false && s.dead !== true && !s.specialActive && (s.form || 'kid') === ch.form;
 }
 
 function isLocalCharacter(ch, s, G) {
@@ -88,6 +107,8 @@ export function installIntermediateTickBudget(api, G) {
   proto._itbLazyState = null; // local player: the state of the last deferred tick
   proto._itbFlushes = 0;      // local player: owed time paid early by a pose read (observability)
   proto._itbFlushing = false;
+  proto._itbTick = 0;
+  proto._itbUnseen = false;
   const pay = (ch, dt, s) => {
     const owed = ch._itbDeferredDt;
     ch._itbLazyState = null;
@@ -108,7 +129,7 @@ export function installIntermediateTickBudget(api, G) {
     }
     return nativeUpdate.call(ch, dt, s);
   };
-  /** Local player: pay deferred visual time now (no-op when nothing is owed),
+  /** Local player, and bots nobody sees: pay deferred visual time now (no-op when nothing is owed),
    *  under the discrete state the owed ticks were deferred with. */
   proto._itbFlush = function _itbFlush() {
     const s = this._itbLazyState;
@@ -138,12 +159,22 @@ export function installIntermediateTickBudget(api, G) {
     const lazy = this._itbLazyState === s && this._itbDeferredDt > 0;
     // A discrete state change: the owed ticks are paid under their own state.
     if (lazy && !sameKey(this._itbLazyKey, discreteKey(s, this._itbKeyScratch ||= []))) this._itbFlush();
-    if (intermediateTickDeferred(this, s, G)) {
+    const unseen = unseenPoseBot(this, s, G);
+    // The distance throttle must not hold back a pose this budget has just paid.
+    this._itbUnseen = unseen;
+    const tick = (this._itbTick = (this._itbTick + 1) | 0);
+    // Bots take turns, so their updates do not land on the same tick. The first
+    // tick of a new discrete state is never owed.
+    const waits = unseen && (tick + (this._dotSlot | 0)) % UNSEEN_STRIDE !== 0 &&
+      this._itbDeferredDt + (dt > 0 ? dt : 0) <= UNSEEN_MAX_DT &&
+      !!this._itbLazyKey && sameKey(this._itbLazyKey, discreteKey(s, this._itbKeyScratch ||= []));
+    if (waits || intermediateTickDeferred(this, s, G)) {
       this._itbDeferredDt += Number.isFinite(dt) && dt > 0 ? dt : 0;
       this._itbDeferred++;
-      if (isLocalCharacter(this, s, G)) { this._itbLazyState = s; this._itbLazyKey = discreteKey(s, this._itbLazyKey || []); }
+      if (unseen || isLocalCharacter(this, s, G)) { this._itbLazyState = s; this._itbLazyKey = discreteKey(s, this._itbLazyKey || []); }
       return undefined;
     }
+    if (unseen) this._itbLazyKey = discreteKey(s, this._itbLazyKey || []);
     return pay(this, dt, s);
   };
   return true;

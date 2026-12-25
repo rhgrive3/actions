@@ -183,6 +183,8 @@ async function init(d) {
   }
   if (d.turfPack) await NativeLevel.admitWorkerTurfPack(d.level, d.turfPack, nativeStageBuild, d.optimization);
   verify = d.verify;
+  // The page draws its own poses. `verify` compares both sides tick by tick.
+  G.poseUnseen = !verify && d.unseenPoses !== false;
   if (!verify) installMatchInsights({ Projectiles, Match, on });
   const input = Object.create(Input.prototype);
   Object.assign(input, {

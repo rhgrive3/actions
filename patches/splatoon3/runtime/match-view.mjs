@@ -7,6 +7,9 @@ import { advanceIntroPresentation } from './intro-presentation.mjs';
 import { applyMatchInsights } from './match-insights.mjs';
 import { presentWake, replayPaint, restore, withRandom } from './match-bridge.mjs';
 
+const _oldShots = new Map();
+const _oldBombs = new Map();
+
 // Each record is an existing PaintSystem._pushQuad call or a draw/dry
 // boundary. No body stamp, growth or turf credit may run twice.
 function applyCells(paint, d) {
@@ -36,18 +39,17 @@ function applyPaint(paint, d, detail) {
 }
 
 function actors(m, d) {
-  d.actors.forEach((row, i) => {
-    const a = m.actors[i],
+  const list = d.actors;
+  for (let i = 0; i < list.length; i++) {
+    const row = list[i],
+      a = m.actors[i],
       ch = a.character;
-    for (const [obj, values] of [
-      [a, row.body],
-      [a.stats, row.stats],
-      [a.intent, row.intent],
-      [a.anim, row.anim],
-      [a.s3, row.s3],
-      [a.weaponRunner, row.runner],
-    ])
-      restore(obj, values, THREE);
+    restore(a, row.body, THREE);
+    restore(a.stats, row.stats, THREE);
+    restore(a.intent, row.intent, THREE);
+    restore(a.anim, row.anim, THREE);
+    restore(a.s3, row.s3, THREE);
+    restore(a.weaponRunner, row.runner, THREE);
     if (row.jump) restore((a.superJumpState ??= {}), row.jump, THREE);
     else a.superJumpState = null;
     a.s3.spawnArmor = row.armor;
@@ -56,7 +58,7 @@ function actors(m, d) {
     Object.assign(a.anim.localMove, row.move);
     ch.root.position.fromArray(row.root);
     ch.root.quaternion.fromArray(row.rotation);
-  });
+  }
 }
 
 // Mirror only the animation inputs. No Actor.update, movement, fire,
@@ -90,22 +92,32 @@ function pose(G, a, row) {
 
 function projectiles(G, d, detail) {
   const p = G.projectiles;
-  const old = new Map(p.list.map((x) => [x._workerShot, x]));
-  p.list.length = 0;
-  for (const row of d.shots) {
-    let shot = old.get(row.id);
-    if (!shot) {
-      const t = detail?.now();
-      shot = { _workerShot: row.id };
-      detail?.created(t);
+  const old = _oldShots;
+  old.clear();
+  try {
+    for (let i = 0; i < p.list.length; i++) {
+      const x = p.list[i];
+      old.set(x._workerShot, x);
     }
-    old.delete(row.id);
-    restore(shot, row.body, THREE);
-    shot._workerWallDrop = row.wallDrop;
-    shot.owner = G.actors[row.owner];
-    p.list.push(shot);
+    p.list.length = 0;
+    for (let i = 0; i < d.shots.length; i++) {
+      const row = d.shots[i];
+      let shot = old.get(row.id);
+      if (!shot) {
+        const t = detail?.now();
+        shot = { _workerShot: row.id };
+        detail?.created(t);
+      }
+      old.delete(row.id);
+      restore(shot, row.body, THREE);
+      shot._workerWallDrop = row.wallDrop;
+      shot.owner = G.actors[row.owner];
+      p.list.push(shot);
+    }
+    for (const shot of old.values()) p.projectileVisuals.release(shot);
+  } finally {
+    old.clear();
   }
-  for (const shot of old.values()) p.projectileVisuals.release(shot);
   p.inkFlight.time = d.flight;
   p._syncChargingSights();
   p._draw();
@@ -113,45 +125,65 @@ function projectiles(G, d, detail) {
 
 function bombs(G, d, detail) {
   const system = G.projectiles;
-  const old = new Map(system.bombs.map((b) => [b._workerBomb, b]));
-  system.bombs.length = 0;
-  for (const row of d.bombs) {
-    let b = old.get(row.id);
-    if (!b) {
-      const t = detail?.now();
-      const model = buildThrownBombModel(THREE, row.model, system._bombMat(row.body.team).clone());
-      b = { _workerBomb: row.id, mesh: new THREE.Group(), body: model.body, s3Model: model };
-      b.mesh.add(model.root);
-      G.scene.add(b.mesh);
-      detail?.created(t);
+  const old = _oldBombs;
+  old.clear();
+  try {
+    for (let i = 0; i < system.bombs.length; i++) {
+      const b = system.bombs[i];
+      old.set(b._workerBomb, b);
     }
-    old.delete(row.id);
-    restore(b, row.body, THREE);
-    b.owner = G.actors[row.owner];
-    b.mesh.position.copy(b.pos);
-    if (row.meshScale) b.mesh.scale.fromArray(row.meshScale);
-    if (row.rotation) b.mesh.quaternion.fromArray(row.rotation);
-    if (row.modelRotation) b.s3Model.root.quaternion.fromArray(row.modelRotation);
-    if (row.offset) b.s3Model.root.position.fromArray(row.offset);
-    if (row.scale) b.s3Model.root.scale.fromArray(row.scale);
-    if (row.intensity != null) b.body.material.emissiveIntensity = row.intensity;
-    system.bombs.push(b);
+    system.bombs.length = 0;
+    for (let i = 0; i < d.bombs.length; i++) {
+      const row = d.bombs[i];
+      let b = old.get(row.id);
+      if (!b) {
+        const t = detail?.now();
+        const model = buildThrownBombModel(THREE, row.model, system._bombMat(row.body.team).clone());
+        b = { _workerBomb: row.id, mesh: new THREE.Group(), body: model.body, s3Model: model };
+        b.mesh.add(model.root);
+        G.scene.add(b.mesh);
+        detail?.created(t);
+      }
+      old.delete(row.id);
+      restore(b, row.body, THREE);
+      b.owner = G.actors[row.owner];
+      b.mesh.position.copy(b.pos);
+      if (row.meshScale) b.mesh.scale.fromArray(row.meshScale);
+      if (row.rotation) b.mesh.quaternion.fromArray(row.rotation);
+      if (row.modelRotation) b.s3Model.root.quaternion.fromArray(row.modelRotation);
+      if (row.offset) b.s3Model.root.position.fromArray(row.offset);
+      if (row.scale) b.s3Model.root.scale.fromArray(row.scale);
+      if (row.intensity != null) b.body.material.emissiveIntensity = row.intensity;
+      system.bombs.push(b);
+    }
+    for (const b of old.values()) system._releaseBomb(b);
+  } finally {
+    old.clear();
   }
-  for (const b of old.values()) system._releaseBomb(b);
 }
 
 // A reply can cover several steps but only its end is drawn. Mark every earlier
 // pose as a non-final step: Character then carries its time to the last one
 // (intermediate-tick-budget.mjs) instead of posing a body nobody sees.
 export function deferHiddenPoses(events) {
-  const drawn = new Set();
+  let mask = 0, extra = null;
   for (let i = events.length - 1; i >= 0; i--) {
-    const [kind, row] = events[i];
-    if (kind !== 'pose') continue;
-    if (drawn.has(row.index)) {
-      row.advancing = true;
-      row.finalTick = false;
-    } else drawn.add(row.index);
+    const ev = events[i];
+    if (ev[0] !== 'pose') continue;
+    const row = ev[1], idx = row.index;
+    if (idx >= 0 && idx < 31) {
+      const bit = 1 << idx;
+      if (mask & bit) {
+        row.advancing = true;
+        row.finalTick = false;
+      } else mask |= bit;
+    } else {
+      if (!extra) extra = new Set();
+      if (extra.has(idx)) {
+        row.advancing = true;
+        row.finalTick = false;
+      } else extra.add(idx);
+    }
   }
 }
 
