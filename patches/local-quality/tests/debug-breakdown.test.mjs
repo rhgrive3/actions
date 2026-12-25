@@ -221,14 +221,13 @@ test('the tool is loaded only from its button', () => {
   assert.match(read('../platform-game.mjs'), /!r\.profilerSuspended &&/);
 });
 
-
 test('live frame-order comparison retains completed arms without presenting a mixed-size delta', async () => {
   const f=fixture(), {R}=f.game, canvas=R.renderer.domElement;
-  f.game.afterPaint=true;
+  f.game.frameAhead=true;
   const ordinaryDraw=R.render, schedule=f.env.requestAnimationFrame;
   let afterSeen=0, prior=false, changed=false;
   f.env.requestAnimationFrame=cb=>schedule(stamp=>{
-    const after=f.game.afterPaint===true;
+    const after=f.game.frameAhead===true;
     if (after && !prior) afterSeen++;
     prior=after;
     if (afterSeen===2 && !changed) {
@@ -246,13 +245,13 @@ test('live frame-order comparison retains completed arms without presenting a mi
   assert.deepEqual(report.device.drawingBuffer,[100,50]);
   assert.equal(report.device.pixelRatio,1);
   assert.ok(report.live.live.blocks>0);
-  assert.equal(report.live.liveAfter.blocks,1,'keep the completed after arm, not the mixed arm');
-  assert.equal(report.live.liveAfter.dgap,null);
-  assert.equal(report.live.liveAfter.dgpu,null);
-  assert.equal(report.live.liveAfter.dcpu,null);
+  assert.equal(report.live.liveAhead.blocks,1,'keep the completed after arm, not the mixed arm');
+  assert.equal(report.live.liveAhead.dgap,null);
+  assert.equal(report.live.liveAhead.dgpu,null);
+  assert.equal(report.live.liveAhead.dcpu,null);
   assert.equal(R.renderer.getPixelRatio(),2,'do not undo an external display change');
   assert.equal(R._w,180);
-  assert.equal(f.game.afterPaint,true);
+  assert.equal(f.game.frameAhead,true);
   assert.equal(R.render,ordinaryDraw);
   assert.equal(f.game._iwBreakdown,undefined);
 });
@@ -271,14 +270,14 @@ test('live frame-order comparison catches transient size, DPR, settings and Work
     const f=fixture(), schedule=f.env.requestAnimationFrame;
     let changed=false;
     f.env.requestAnimationFrame=cb=>schedule(stamp=>{
-      if (!changed && f.game.afterPaint===true) {changed=true;change(f);}
+      if (!changed && f.game.frameAhead===true) {changed=true;change(f);}
       cb(stamp);
     });
     const report=await runBreakdown({...f,set:'pace',liveSkipMs:40});
     assert.equal(report.complete,false);
     assert.equal(report.comparison.reason,reason);
     assert.ok(report.live.live.blocks>0);
-    assert.equal(report.live.liveAfter,undefined,'no completed after arm when the first one changed');
+    assert.equal(report.live.liveAhead,undefined,'no completed after arm when the first one changed');
     assert.equal(f.game._iwBreakdown,undefined);
   }
 });
@@ -290,7 +289,7 @@ test('a resize owned by the native render call cannot hide before the next diagn
   const draw=R.render, schedule=f.env.requestAnimationFrame;
   let changed=false;
   R.render=function(...args){
-    if (!changed && f.game.afterPaint===true) {changed=true;R._w=180;canvas.width=180;}
+    if (!changed && f.game.frameAhead===true) {changed=true;R._w=180;canvas.width=180;}
     return draw.apply(this,args);
   };
   f.env.requestAnimationFrame=cb=>schedule(stamp=>{R._w=100;canvas.width=100;cb(stamp);});
@@ -312,13 +311,13 @@ test('incomparable pace report explains the mismatch and copies the retained sam
   f.env.document.body=element();
   const report={set:'pace',complete:false,
     comparison:{status:'conditions-differ',reason:'表示領域 / 描画解像度'},
-    live:{live:{gap:{mean:32}},liveAfter:{gap:{mean:80},dgap:null}},frozen:{}};
+    live:{live:{gap:{mean:32}},liveAhead:{gap:{mean:80},dgap:null}},frozen:{}};
   const {openBreakdown}=await import('../debug-breakdown.mjs');
   const {panel,status}=await openBreakdown({...f,set:'pace',run:async()=>report});
   assert.equal(status,'incomparable');
   const [message,bar]=panel.children;
   assert.match(message.textContent,/比較できません.*表示領域/);
-  assert.doesNotMatch(message.textContent,/今までの順番|80ms/);
+  assert.doesNotMatch(message.textContent,/今の動き|80ms/);
   await bar.children[0].events.click();
   assert.deepEqual(clipboard,report);
 });
@@ -332,7 +331,7 @@ test('a resize after the last complete pace arm does not invalidate previous mea
   }});
   assert.equal(report.complete,true);
   assert.equal(report.comparison.status,'compared');
-  assert.equal(report.live.liveAfter.blocks,6);
+  assert.equal(report.live.liveAhead.blocks,6);
   assert.deepEqual(report.device.drawingBuffer,[100,50]);
   assert.equal(R.renderer.getPixelRatio(),2);
 });
@@ -340,15 +339,28 @@ test('a resize after the last complete pace arm does not invalidate previous mea
 test('the third set alternates the two frame orders while playing, never freezes and restores the choice', async () => {
   const f = fixture(), seen = new Set(); let froze = 0;
   f.game.debug.freeze = () => { froze++; };
-  f.game.platform.driver = { metrics: { posted: 0 }, afterPaint: () => true };
+  f.game.platform.driver = { metrics: { posted: 0, ahead: 0 }, afterPaint: () => true };
   const render = Object.getPrototypeOf(f.game.R).render;
-  Object.getPrototypeOf(f.game.R).render = function () { seen.add(f.game.afterPaint); if (f.game.afterPaint) f.game.platform.driver.metrics.posted++; render.call(this); };
+  Object.getPrototypeOf(f.game.R).render = function () { seen.add(f.game.frameAhead); if (f.game.frameAhead) f.game.platform.driver.metrics.ahead++; render.call(this); };
   const report = await runBreakdown({ ...f, ...options, set: 'pace' });
   assert.equal(froze, 0); assert.equal(report.complete, true); assert.deepEqual(report.frozen, {});
   assert.equal(report.comparison.status,'compared');
   assert.deepEqual([...seen], [false, true]);
-  assert.equal(report.live.liveAfter.blocks, 6); assert.equal(report.live.liveAfter.dgap.each.length, 6);
-  assert.equal(report.live.live.postedFrames, 0); assert.ok(report.live.liveAfter.postedFrames > 0);
+  assert.equal(report.live.liveAhead.blocks, 6); assert.equal(report.live.liveAhead.dgap.each.length, 6);
+  assert.equal(report.live.live.earlyFrames, 0); assert.ok(report.live.liveAhead.earlyFrames > 0);
   assert.equal(report.device.afterPaint, true, 'the setting outside the run');
-  assert.equal(f.game.afterPaint, undefined); assert.deepEqual(f.state(), clean);
+  assert.equal(f.game.frameAhead, undefined); assert.deepEqual(f.state(), clean);
+});
+
+test('the observation boundary checks the actual drawing backing even if no draw happened yet', async () => {
+  const f=fixture(), schedule=f.env.requestAnimationFrame, canvas=f.game.R.renderer.domElement;
+  let changed=false;
+  f.env.requestAnimationFrame=cb=>schedule(stamp=>{
+    if (!changed && f.game.frameAhead===true) { changed=true; canvas.width=200; }
+    cb(stamp);
+  });
+  const report=await runBreakdown({...f,set:'pace'});
+  assert.equal(report.comparison.status,'conditions-differ');
+  assert.deepEqual(report.comparison.after.drawingBuffer,[200,50]);
+  assert.equal(report.live.liveAhead,undefined);
 });

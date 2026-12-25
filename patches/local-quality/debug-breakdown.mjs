@@ -13,8 +13,8 @@
 // step of the ink shader costs time, and whether the next frame's CPU work can
 // overlap this frame's GPU work at all.
 //
-// A third set ('pace') compares, while the user keeps playing, the two frame
-// orders of PlatformFrameDriver: inside requestAnimationFrame and right after it.
+// A third set ('pace') compares, while the user keeps playing, the current frame
+// order of PlatformFrameDriver with one that does not wait for a late display callback.
 const round = x => Number.isFinite(x) ? Math.round(x * 100) / 100 : null;
 const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 const sorted = a => [...a].sort((x, y) => x - y);
@@ -25,7 +25,7 @@ const median = a => {
 };
 const p95 = a => a.length ? sorted(a)[Math.ceil(a.length * .95) - 1] : null;
 export const BREAKDOWN_LABELS = Object.freeze({
-  live: '通常のプレイ', liveAfter: '画面更新の直後に1コマを進める', liveNoHud: 'HUDなし', liveNoDraw: '3D描画なし',
+  live: '通常のプレイ', liveAhead: '画面の合図を待たずに次のコマを始める', liveNoHud: 'HUDなし', liveNoDraw: '3D描画なし',
   base: '基準(停止した場面)', noDraw: '何も描かない', sceneOff: '3Dの物を全部消す', flat: '陰影計算なし',
   ink: 'インク', inkCore: '「インク下の床の省略」を切る', chars: 'キャラとブキ', level: 'ステージ', bg: '空・海・遠景', fx: '弾・飛沫・エフェクト',
   inkPlain: 'インク: 単色で塗るだけ', inkColor: 'インク: 色の計算まで', inkRelief: 'インク: 凹凸の計算まで',
@@ -34,7 +34,7 @@ export const BREAKDOWN_LABELS = Object.freeze({
   fxaa: '輪郭のなめらか処理', hud: 'HUD・操作ボタン', res60: '解像度0.6倍', res125: '解像度1.25倍', twice: '2回描く',
 });
 export const LIVE_ARMS = Object.freeze(['live', 'liveNoHud', 'liveNoDraw']);
-const PACE_ARMS = Object.freeze(['live', 'liveAfter']);
+const PACE_ARMS = Object.freeze(['live', 'liveAhead']);
 export const FROZEN_ARMS = Object.freeze(['noDraw', 'sceneOff', 'flat', 'ink', 'inkCore', 'chars', 'level', 'bg', 'fx', 'fxaa', 'hud', 'res60', 'res125', 'twice']);
 
 export const DEEP_ARMS = Object.freeze(['ink', 'inkPlain', 'inkColor', 'inkRelief', 'inkNoReflect', 'inkNoShadow', 'shadowPass', 'beat', 'after', 'free']);
@@ -177,8 +177,8 @@ function setPixelRatio(R, pr) {
 }
 
 const liveCounters = (game, at) => ({
-  at, ticks: game.s3Clock?.ticks, work: game._iwWorkAcc || 0, workN: game._iwWorkN || 0,
-  posted: game.platform?.driver?.metrics?.posted,
+  at, ticks: game.s3Clock?.ticks, work: game._iwWorkAcc, workN: game._iwWorkN,
+  posted: game.platform?.driver?.metrics?.posted, early: game.platform?.driver?.metrics?.ahead,
 });
 const liveCounterDelta = (after, before) => Number.isFinite(after) && Number.isFinite(before) && after >= before ? after - before : null;
 
@@ -295,7 +295,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       if (sink && paceInvalid === null) { sink.cpu.push(elapsed); sink.calls = renderer.info.render.calls; sink.tris = renderer.info.render.triangles; }
       return undefined;
     });
-    if (paceSet) { const old = game.afterPaint; undo.push(() => { game.afterPaint = old; }); }
+    if (paceSet) { const old = game.frameAhead; undo.push(() => { game.frameAhead = old; }); }
     const total = liveRounds + frozenRounds;
     for (let r = 0; r < liveRounds; r++) {
       onProgress(r / total, 'プレイ中の測定');
@@ -304,7 +304,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         if (paceInvalid !== null) break;
         const restore = arm === 'liveNoHud' ? hideOverlays(env, canvas, keep) : null;
         drawNothing = arm === 'liveNoDraw';
-        if (paceSet) game.afterPaint = arm === 'liveAfter';
+        if (paceSet) game.frameAhead = arm === 'liveAhead';
         const t0 = now(), windowAt = t0 + liveSkipMs, stopAt = windowAt + liveMs;
         let first = liveSkipMs <= 0 ? liveCounters(game, t0) : null, lastSample = null;
         let end = t0;
@@ -312,7 +312,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         const lag = [];
         try {
           while (now() < stopAt) {
-            await next(); check();
+            await next(); check(); checkPace();
             if (paceInvalid !== null) break;
             const at = end = now();
             // A callback crossing the warm-up boundary can already have drawn,
@@ -338,6 +338,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         block.jsMs = n > 0 && work !== null ? round(work * 1000 / n) : null;
         block.ticksPerSecond = ticks !== null ? round(ticks * 1000 / span) : null;
         block.posted = span > 0 ? liveCounterDelta(lastSample.posted, first.posted) : null;
+        block.early = span > 0 ? liveCounterDelta(lastSample.early, first.early) : null;
         block.observedMs = span > 0 ? span : null;
         block.lag = lag; live.push(block); block = null;
       }
@@ -458,10 +459,11 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     const liveSummary = summarizeBlocks(live, 'live');
     for (const arm of liveArms) if (liveSummary[arm]) {
       const own = live.filter(b => b.arm === arm);
-      const posted = own.map(b => b.posted).filter(Number.isFinite);
-    liveSummary[arm].postedFrames = posted.length === own.length ? posted.reduce((n, count) => n + count, 0) : null;
-    liveSummary[arm].observedMs = round(own.length && own.every(b => b.observedMs !== null) ? own.reduce((n, b) => n + b.observedMs, 0) : null);
-        liveSummary[arm].jsMs = round(median(own.map(b => b.jsMs).filter(Number.isFinite)));
+      const sumComplete = key => own.every(b => Number.isFinite(b[key])) ? own.reduce((n, b) => n + b[key], 0) : null;
+      liveSummary[arm].postedFrames = sumComplete('posted');
+      liveSummary[arm].earlyFrames = sumComplete('early');
+      liveSummary[arm].observedMs = round(sumComplete('observedMs'));
+      liveSummary[arm].jsMs = round(median(own.map(b => b.jsMs).filter(Number.isFinite)));
       const lag = own.flatMap(b => b.lag);
       liveSummary[arm].workerLagTicks = lag.length ? { mean: round(mean(lag)), p95: round(p95(lag)), n: lag.length } : null;
       liveSummary[arm].ticksPerSecond = round(median(own.map(b => b.ticksPerSecond).filter(Number.isFinite)));
@@ -547,11 +549,11 @@ export async function openBreakdown({ set = 'parts', game, env = globalThis, wor
   bar.replaceChildren();
   if (report) {
     const rows = breakdownRows(report), n = (v, plus) => v == null ? '–' : (plus && v > 0 ? '+' : '') + v.toFixed(1), base = report.frozen.base, live = report.live.live;
-    const after = report.live.liveAfter;
+    const after = report.live.liveAhead;
     text.textContent = report.comparison?.status === 'conditions-differ'
       ? '比較できません: ' + report.comparison.reason + 'が途中で変わりました。\n途中までのログはコピーできます。'
       : '測定完了。「結果をコピー」を押して送ってください。\n\n' + (after ?
-      '今までの順番: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms\n画面更新の直後: 1コマ ' + (after.gap?.mean ?? '–') + 'ms' :
+      '今の動き: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms\n合図を待たない: 1コマ ' + (after.gap?.mean ?? '–') + 'ms' :
       (live ? '通常のプレイ: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms / GPU ' + (live?.gpu?.p50 ?? '–') + 'ms\n' : '') +
       '停止した場面: 1コマ ' + (base?.gap?.mean ?? '–') + 'ms / GPU ' + (base?.gpu?.p50 ?? '–') + 'ms\n\n' +
       '消すと減る時間(GPU / 1コマ、ms)\n' + rows.filter(r => !r.changed).map(r => r.label + ': ' + n(r.gpu) + ' / ' + n(r.gap)).join('\n') +

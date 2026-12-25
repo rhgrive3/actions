@@ -432,7 +432,8 @@ test('native detail replay aDetailWet per-vertex attribute, wetUntil rebuild, an
   t.renderer.render = origRender;
   assert.ok(dryValues.length >= 1 && dryValues.every(v => v <= 12 / 255 + 1e-9), 'dryStep must clamp to 12/255');
   // Once all slots are dry, _dryAcc resets to 0 during idle
-  t.paint.flush(20.0);
+  // (a clock jump alone dries nothing: each frame removes at most 12/255)
+  for (let i = 0; i < 40; i++) t.paint.flush(1.0);
   assert.equal(d._dryAcc, 0, '_dryAcc must reset to 0 when no wet ready slots remain');
   t.paint.dispose(); t.material.dispose();
 });
@@ -667,4 +668,14 @@ test('native detail finally restores previous RT scissor and scissorTest after d
   assert.deepEqual(stateScissorLog.at(-1), [10, 20, 300, 400], 'final GL state scissor rect must match previousRt.scissor');
   t.paint.dispose();
   t.material.dispose();
+});
+
+test('the flat page mask asks for the first provoking vertex only where the browser offers it',async()=>{
+ const t=await setup(),D=t.detail.constructor;
+ assert.equal(t.detail.firstProvokingVertex,false,'a browser without the extension keeps the default');
+ const calls=[],ext={FIRST_VERTEX_CONVENTION_WEBGL:0x8E4D,provokingVertexWEBGL:v=>calls.push(v)};
+ t.renderer.getContext=()=>({getExtension:n=>n==='WEBGL_provoking_vertex'?ext:null});
+ const d=new D(t.paint);
+ assert.equal(d.firstProvokingVertex,true);assert.deepEqual(calls,[0x8E4D]);
+ d.dispose?.();t.paint.dispose();t.material.dispose();
 });

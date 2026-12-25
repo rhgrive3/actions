@@ -9,6 +9,17 @@ export const NATIVE_DETAIL_SIZE = 1024;
 export const NATIVE_DETAIL_TILE = 256;
 export const NATIVE_DETAIL_PPM = 30;
 const SIDE = 8, PAD = 8, SLOTS = 16, RECORD_BUDGET = 128, VERTEX_LIMIT = 32766, MAX_PAGE_RECORDS = 512;
+const DRY_SUB_GRID = 4, DRY_SUB_COUNT = DRY_SUB_GRID * DRY_SUB_GRID, DRY_SUB_TILE = NATIVE_DETAIL_TILE / DRY_SUB_GRID;
+function isDetailDryGridDisabled() {
+  try {
+    const search = globalThis.location?.search || '';
+    if (!search) return false;
+    const raw = new URLSearchParams(search).get('nativePerfDisable') || '';
+    return raw.split(',').some(s => s.trim() === 'detail-dry-grid');
+  } catch {
+    return false;
+  }
+}
 // Wetness falls by 40/255 per second (matches PaintSystem DRY_SECONDS).
 const DRY_SECONDS = 255 / 40 + 0.1;
 // Metres of selection hysteresis for resident pages: half a page, so motion
@@ -280,6 +291,21 @@ export function enableNativePaintDetail(paint) {
 // The overlay geometry builder reaches the same static groups through its existing import.
 enableNativePaintDetail.planes = nativeDetailPlanes;
 
+// The page mask below is `flat`. WebGL takes a flat value from the last vertex of
+// a triangle, Metal from the first, so on iPhone/iPad every such draw had its
+// indices rewritten on the GPU, and before iOS 18.5 that could lose the context
+// (https://bugs.webkit.org/show_bug.cgi?id=286297). Each triangle carries one
+// plane, so its three vertices agree and the first serves as well as the last.
+// ?nativePerfDisable=provoking-vertex keeps the default.
+function useFirstProvokingVertex(renderer){
+  const search=globalThis.location?.search;
+  if(typeof search==='string'&&new URLSearchParams(search).get('nativePerfDisable')?.split(',').includes('provoking-vertex'))return false;
+  const ext=renderer?.getContext?.()?.getExtension?.('WEBGL_provoking_vertex');
+  if(!ext)return false;
+  ext.provokingVertexWEBGL(ext.FIRST_VERTEX_CONVENTION_WEBGL);
+  return true;
+}
+
 export class NativePaintDetail {
   constructor(paint) {
     this.paint = paint;
@@ -300,6 +326,7 @@ export class NativePaintDetail {
     this.enabled = true;
     const search=globalThis.location?.search;
     this.vertexPageMask=paint.renderer?.capabilities?.isWebGL2!==false&&!(typeof search==='string'&&new URLSearchParams(search).get('nativeInkPageMask')==='0');
+    if(this.vertexPageMask)this.firstProvokingVertex=useFirstProvokingVertex(paint.renderer);
     this.emit = paint._emitGrowth;
     const detail = this, release = paint._releaseSplatGrowth, clear = paint.clear, dispose = paint.dispose, flush = paint.flush;
     paint._emitGrowth = function(g, tn, dT, dripOnly, bodyOnly = false) {
@@ -356,6 +383,8 @@ export class NativePaintDetail {
     this._slotClear = new Uint8Array(SLOTS);
     this._batchSlot = -1;
     this._currentWet = 1.0;
+    this._currentWetUnits = -Infinity;
+    this._dryGridEnabled = !isDetailDryGridDisabled();
     this._targetBound = false;
     this.mesh = new THREE.Mesh(this.geometry, this.material); this.mesh.frustumCulled = false;
     this.scene = new THREE.Scene(); this.scene.add(this.mesh); this.camera = new THREE.Camera();
@@ -436,6 +465,12 @@ export class NativePaintDetail {
     this._queueRecord(record, clock);
   }
 
+  // The grid compares with the steps really applied, not with the clock: a stall
+  // drops drying time, and a tile left out too early would keep its wet sheen.
+  _isWet(page, clock) {
+    return this._dryGridEnabled ? page.wetUnits > page.dried : page.wetUntil > clock;
+  }
+
   _queueRecord(record, clock) {
     for (const page of record.pages) {
       if (page.incomplete) continue;
@@ -483,7 +518,7 @@ export class NativePaintDetail {
       let page=this.pages.get(key);
       if(!page){
         const center=new THREE.Vector3().copy(plane.n).multiplyScalar(plane.d).addScaledVector(plane.u,x*SIDE+SIDE/2).addScaledVector(plane.v,z*SIDE+SIDE/2);
-        page={key,x:x*SIDE,z:z*SIDE,plane,center,records:new Map(),pending:new Map(),slot:-1,ready:false,hasDroppedRecords:false,incomplete:false,replaying:false,wetUntil:-Infinity};
+        page={key,x:x*SIDE,z:z*SIDE,plane,center,records:new Map(),pending:new Map(),slot:-1,ready:false,hasDroppedRecords:false,incomplete:false,replaying:false,wetUntil:-Infinity,wetUnits:-Infinity,dried:0,wetSubUntil:new Float64Array(DRY_SUB_COUNT).fill(-Infinity)};
         this.pages.set(key,page);this.dirtySelection=true;
       }
       if(page.incomplete || page.records.has(record.id))continue;
@@ -635,15 +670,16 @@ export class NativePaintDetail {
     for(const page of this.slots){
       if(!page)continue;
       if(page.needsClear||page.pending.size)hasWork=true;
-      if(page.ready&&!page.needsClear&&page.wetUntil>clock)hasWetReady=true;
+      if(page.ready&&!page.needsClear&&this._isWet(page,clock))hasWetReady=true;
     }
-    let dryStep = 0;
+    let dryStep = 0, dryUnits = 0;
     if (hasWetReady) {
       this._dryAcc += Math.min(dt, 1);
       const n = Math.floor(this._dryAcc * 40);
       if (n >= 2) {
         const k = Math.min(n, 12);
         this._dryAcc -= k / 40;
+        dryUnits = k;
         dryStep = k / 255;
         hasWork = true;
       }
@@ -666,12 +702,33 @@ export class NativePaintDetail {
       this.sink._pushQuad=this._drawTriangles;
       // Step A: batch all wet ready slots into one dry draw before clearing or drawing new ink.
       if(dryStep>0){
-        const step=(NATIVE_DETAIL_TILE/NATIVE_DETAIL_SIZE)*2,dp=this._dryPos;
+        const step=(NATIVE_DETAIL_TILE/NATIVE_DETAIL_SIZE)*2,subStep=step/DRY_SUB_GRID,dp=this._dryPos;
+        const useGrid=this._dryGridEnabled;
         let wetSlots=0;
         for(let i=0;i<SLOTS;i++){
           const page=this.slots[i];
-          if(!page||!page.ready||page.needsClear||!(page.wetUntil>clock))continue;
-          const x0=(i&3)*step-1,x1=x0+step,y0=(i>>2)*step-1,y1=y0+step,b=wetSlots*12;
+          if(!page||!page.ready||page.needsClear||!this._isWet(page,clock))continue;
+          const baseX=(i&3)*step-1,baseY=(i>>2)*step-1;
+          let x0=baseX,x1=baseX+step,y0=baseY,y1=baseY+step;
+          if(useGrid){
+            const sub=page.wetSubUntil,dried=page.dried;
+            let minSx=DRY_SUB_GRID,maxSx=-1,minSy=DRY_SUB_GRID,maxSy=-1;
+            for(let sy=0;sy<DRY_SUB_GRID;sy++){
+              const row=sy*DRY_SUB_GRID;
+              for(let sx=0;sx<DRY_SUB_GRID;sx++){
+                if(sub[row+sx]>dried){
+                  if(sx<minSx)minSx=sx;
+                  if(sx>maxSx)maxSx=sx;
+                  if(sy<minSy)minSy=sy;
+                  if(sy>maxSy)maxSy=sy;
+                }
+              }
+            }
+            page.dried+=dryUnits;
+            x0=baseX+minSx*subStep;x1=baseX+(maxSx+1)*subStep;
+            y0=baseY+minSy*subStep;y1=baseY+(maxSy+1)*subStep;
+          }
+          const b=wetSlots*12;
           dp[b]=x0;dp[b+1]=y0;dp[b+2]=0;
           dp[b+3]=x1;dp[b+4]=y0;dp[b+5]=0;
           dp[b+6]=x1;dp[b+7]=y1;dp[b+8]=0;
@@ -699,7 +756,7 @@ export class NativePaintDetail {
         const page=this.slots[i];
         if(page&&(page.needsClear||(page.pending.size&&budget>0))){
           attempted|=1<<i;
-          if(page.needsClear){this._slotClear[i]=1;page.needsClear=false;page.wetUntil=-Infinity;}
+          if(page.needsClear){this._slotClear[i]=1;page.needsClear=false;page.wetUntil=page.wetUnits=-Infinity;page.wetSubUntil?.fill(-Infinity);}
           this.drawing=page;
           this._batchSlot=i;
           this._slotStarts[i]=this.vertexCount;
@@ -709,7 +766,10 @@ export class NativePaintDetail {
               ? Math.max(0, Math.min(1, 1 - (clock - record.birthClock) * 40 / 255))
               : 1.0;
             this._currentWet = wet;
-            if(wet > 0)page.wetUntil = Math.max(page.wetUntil, (Number.isFinite(record.birthClock) ? record.birthClock : clock) + DRY_SECONDS);
+            const wetUntil = wet > 0 ? (Number.isFinite(record.birthClock) ? record.birthClock : clock) + DRY_SECONDS : -Infinity;
+            // Steps of 1/255 this ink still needs, counted from what the page has really dried.
+            this._currentWetUnits = wet > 0 ? page.dried + Math.ceil(wet * 255) : -Infinity;
+            if(wet > 0)page.wetUntil = Math.max(page.wetUntil, wetUntil);
             this._emitRecord(record);
             page.pending.delete(id);budget--;
           }
@@ -740,6 +800,7 @@ export class NativePaintDetail {
       this._targetBound=false;
       this.drawing=null;
       this._currentWet=1.0;
+      this._currentWetUnits=-Infinity;
       this.target.scissorTest=false;
       renderer.setRenderTarget(previous,face,mip);
       if(scissorTest!==undefined&&renderer.getScissorTest?.()!==scissorTest)renderer.setScissorTest(scissorTest);
@@ -794,6 +855,29 @@ export class NativePaintDetail {
         else this.draw();
       }
       const src=inside?points:this.clip,start=inside?base:0;
+      if(this._currentWetUnits>-Infinity){
+        let minLx=Infinity,maxLx=-Infinity,minLy=Infinity,maxLy=-Infinity;
+        for(let k=0;k<n;k++){
+          const q=start+k*4;
+          const lx=PAD+(src[q]-page.x)*NATIVE_DETAIL_PPM,ly=PAD+(src[q+1]-page.z)*NATIVE_DETAIL_PPM;
+          if(lx<minLx)minLx=lx;
+          if(lx>maxLx)maxLx=lx;
+          if(ly<minLy)minLy=ly;
+          if(ly>maxLy)maxLy=ly;
+        }
+        if(maxLx+1>=0&&minLx-1<NATIVE_DETAIL_TILE&&maxLy+1>=0&&minLy-1<NATIVE_DETAIL_TILE){
+          const sx0=Math.max(0,Math.min(DRY_SUB_GRID-1,Math.floor((minLx-1)/DRY_SUB_TILE)));
+          const sx1=Math.max(0,Math.min(DRY_SUB_GRID-1,Math.floor((maxLx+1)/DRY_SUB_TILE)));
+          const sy0=Math.max(0,Math.min(DRY_SUB_GRID-1,Math.floor((minLy-1)/DRY_SUB_TILE)));
+          const sy1=Math.max(0,Math.min(DRY_SUB_GRID-1,Math.floor((maxLy+1)/DRY_SUB_TILE)));
+          const sub=page.wetSubUntil,until=this._currentWetUnits;
+          if(until>page.wetUnits)page.wetUnits=until;
+          for(let sy=sy0;sy<=sy1;sy++){
+            const row=sy*DRY_SUB_GRID;
+            for(let sx=sx0;sx<=sx1;sx++)if(until>sub[row+sx])sub[row+sx]=until;
+          }
+        }
+      }
       // Fan triangulation of the (convex) clipped polygon; a whole triangle is n=3.
       for(let j=0,count=(n-2)*3;j<count;j++){
         const r=j%3,k=r===0?0:Math.floor(j/3)+r;
