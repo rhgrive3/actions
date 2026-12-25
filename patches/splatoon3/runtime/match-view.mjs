@@ -4,6 +4,7 @@ import { holdSpawnPose } from './spawn-pose-motion.mjs';
 import { emit } from '../../../src/core/ctx.js';
 import { captureFinishMapSnapshot } from './turf-finish.mjs';
 import { advanceIntroPresentation } from './intro-presentation.mjs';
+import { applyMatchInsights } from './match-insights.mjs';
 import { presentWake, replayPaint, restore, withRandom } from './match-bridge.mjs';
 
 // Each record is an existing PaintSystem._pushQuad call or a draw/dry
@@ -209,6 +210,9 @@ function applyWorkerReply(G, m, d, syncMap, detail) {
   detail?.phase('paintAndCells',t);
   t = detail?.now();
   actors(m, d);
+  // Install before dispatching state events: a results listener may read it immediately.
+  if (m._workerAuthorityInsights && (d.state === 'judge' || d.state === 'results'))
+    applyMatchInsights(m.actors, d.resultInsights);
   detail?.phase('actorStateApply',t);
   t = detail?.now();
   projectiles(G, d, detail);

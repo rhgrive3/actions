@@ -177,6 +177,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       pending.clear();
       if (verify) delete paint._workerDirty;
       if (m._simulationOwner === owner) delete m._simulationOwner;
+      delete m._workerAuthorityInsights;
       if (stats.state !== 'error' && stats.state !== 'fallback') stats.state = 'closed';
       resolve();
     }
@@ -408,7 +409,10 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             clearTimeout(timeout);
             if (stats.nativeTurfPack === 'sent') stats.nativeTurfPack = data.turfPack === true ? 'used' : 'fallback';
             map = forwardMap(m, verify, () => checking);
-            if (!verify) restoreTargets = mirrorTargets(G, m);
+            if (!verify) {
+              restoreTargets = mirrorTargets(G, m);
+              if (data.resultInsights === true) m._workerAuthorityInsights = true;
+            }
             started = true;
             stage = 'active';
             stats.state = verify ? 'verifying' : 'running';
