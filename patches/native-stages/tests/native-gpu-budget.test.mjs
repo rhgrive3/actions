@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   nativeGpuTier, recordNativeContextLoss, nativeRenderCaps, nativeTextureQuality, nativeTierTextureCaps,
-  capQuality, setNativeRenderBudget, setNativeShadowSize, applyNativeGpuBudget, watchNativeContextLoss, NATIVE_GPU_MAX_TIER,
+  capQuality, setNativeRenderBudget, setNativeShadowSize, applyNativeGpuBudget, watchNativeContextLoss, lastNativeContextLoss, NATIVE_GPU_MAX_TIER,
 } from '../runtime/native-gpu-budget.mjs';
 
 const memoryStore = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), map: m }; };
@@ -138,4 +138,33 @@ test('context loss on a native stage records a step-down once per canvas', () =>
   } finally {
     if (previous) Object.defineProperty(globalThis, 'localStorage', previous); else delete globalThis.localStorage;
   }
+});
+
+test('a loss while another app was in front does not lower the quality; a loss on screen does', () => {
+  const store = memoryStore(), previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: store });
+  try {
+    for (const [hidden, back, counted] of [[true, null, false], [false, 2000, false], [false, 60000, true], [false, null, true]]) {
+      store.setItem('inkwave.nativeGpuSafety', '');
+      let clock = 1000, lost; const visibility = [], notes = [];
+      const overlay = { querySelector: () => null, insertBefore: node => notes.push(node.textContent) };
+      const document = { hidden: false, addEventListener: (_, fn) => visibility.push(fn), querySelector: () => overlay, createElement: () => ({ style: {} }) };
+      watchNativeContextLoss({ addEventListener: (_, fn) => { lost = fn; } }, () => true, { env: { document }, now: () => clock, describe: () => ({ stage: 'inkblot', matches: 2, textures: 5, geometries: 6, programs: 7 }) });
+      if (hidden || back !== null) { document.hidden = true; visibility.forEach(fn => fn()); clock += 90000; }
+      if (back !== null) { document.hidden = false; visibility.forEach(fn => fn()); clock += back; }
+      lost();
+      assert.equal(nativeGpuTier(store, clock), counted ? 1 : 0, JSON.stringify([hidden, back]));
+      assert.equal(lastNativeContextLoss(store).background, !counted);
+      assert.match(notes[0], counted ? /描画負荷を下げます/ : /画質は下げません/);
+      assert.match(notes[1], /試合2回目/);
+    }
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous); else delete globalThis.localStorage;
+  }
+});
+
+test('records from before the two kinds of loss were told apart are ignored', () => {
+  const store = memoryStore();
+  store.setItem('inkwave.nativeGpuSafety', JSON.stringify({ tier: 2, at: 1000 }));
+  assert.equal(nativeGpuTier(store, 2000), 0);
 });

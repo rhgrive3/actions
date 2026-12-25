@@ -220,3 +220,18 @@ test('the tool is loaded only from its button', () => {
   assert.doesNotMatch(source, /^import .*debug-breakdown/m);
   assert.match(read('../platform-game.mjs'), /!r\.profilerSuspended &&/);
 });
+
+test('the third set alternates the two frame orders while playing, never freezes and restores the choice', async () => {
+  const f = fixture(), seen = new Set(); let froze = 0;
+  f.game.debug.freeze = () => { froze++; };
+  f.game.platform.driver = { metrics: { posted: 0 }, afterPaint: () => true };
+  const render = Object.getPrototypeOf(f.game.R).render;
+  Object.getPrototypeOf(f.game.R).render = function () { seen.add(f.game.afterPaint); if (f.game.afterPaint) f.game.platform.driver.metrics.posted++; render.call(this); };
+  const report = await runBreakdown({ ...f, ...options, set: 'pace' });
+  assert.equal(froze, 0); assert.equal(report.complete, true); assert.deepEqual(report.frozen, {});
+  assert.deepEqual([...seen], [false, true]);
+  assert.equal(report.live.liveAfter.blocks, 6); assert.equal(report.live.liveAfter.dgap.each.length, 6);
+  assert.equal(report.live.live.postedFrames, 0); assert.ok(report.live.liveAfter.postedFrames > 0);
+  assert.equal(report.device.afterPaint, true, 'the setting outside the run');
+  assert.equal(f.game.afterPaint, undefined); assert.deepEqual(f.state(), clean);
+});

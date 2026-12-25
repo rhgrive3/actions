@@ -114,6 +114,34 @@ export function getPlatformLifecycle(env = globalThis) {
   return owner;
 }
 
+// Where in the display cycle a frame runs. 'raf' (classic) runs it inside the
+// requestAnimationFrame callback. After-paint runs the same whole frame in a
+// task of its own right after that callback, so the browser has already
+// finished its display update when the draw is submitted.
+//
+// On an iPad (2026-12-25, frozen inkblot scene, same picture) the classic order
+// ran CPU and GPU back to back: 24.2 ms between draws. The same draw issued
+// right after the display update took 16.7 ms. Why WebKit serializes the first
+// case is not documented; only the frozen scene has been measured so far.
+//
+// Default: always on for touch iPhone/iPad, off elsewhere (not measured there).
+// The image reaches the screen at the next display update, so an iPhone/iPad
+// that already held its rate in the classic order can show it up to one update
+// later; display latency has not been measured on a device.
+//   ?iwAfterPaint=1 / 0 forces it on / off; game.afterPaint = true / false does
+//   the same at run time and null returns to the query or the default.
+export function afterPaintSelector(game, env = globalThis) {
+  let query;
+  return () => {
+    if (typeof game.afterPaint === 'boolean') return game.afterPaint;
+    if (query === undefined) {
+      const v = new URLSearchParams(env.location?.search || '').get('iwAfterPaint');
+      query = v === '1' ? true : v === '0' ? false : null;
+    }
+    return query ?? !!(game.mobile?.ios && game.mobile.touch);
+  };
+}
+
 export class PlatformFrameDriver {
   constructor(owner, frame, rebase = () => {}, frameRate = () => 0) {
     this.owner = owner; this.env = owner.env; this.frame = frame; this.rebase = rebase;
@@ -123,6 +151,7 @@ export class PlatformFrameDriver {
     this.timerOvershoot = 0; this.timerExpectedAt = null;
     this.last = null; this.lastWall = null;
     this.metrics = { frames: 0, gaps: 0, maxDelta: 0, schedules: 0, cancels: 0, timerSchedules: 0, timerCancels: 0, timerWakes: 0 };
+    this.afterPaint = null; this._channel = null; this._posted = null;
     this._callback = (now, generation) => {
       if (generation !== this.generation) return;
       this.raf = null;
@@ -165,10 +194,36 @@ export class PlatformFrameDriver {
     const generation = this.generation;
     if (this._rafGeneration !== generation) {
       this._rafGeneration = generation;
-      this._rafCallback = now => this._callback(now, generation);
+      this._rafCallback = now => this._deliver(now, generation);
     }
     this.raf = this.env.requestAnimationFrame(this._rafCallback);
     this.metrics.schedules++;
+  }
+  _deliver(now, generation) {
+    if (generation === this.generation && this.afterPaint?.() && this._postFrame(now, generation)) return;
+    this._callback(now, generation);
+  }
+  // The spent RAF handle stays set until the task runs, so nothing else can be
+  // scheduled in between; reset() makes the posted frame stale by generation.
+  _postFrame(now, generation) {
+    const Channel = this.owner.env.MessageChannel;
+    if (!this._channel) {
+      if (typeof Channel !== 'function') return false;
+      this._channel = new Channel();
+      this._channel.port1.onmessage = () => {
+        const frame = this._posted;
+        if (!frame) return;
+        // One more turn of the queue: a match Worker answer that arrived while
+        // the browser was updating the display is applied before this frame.
+        if (!frame.waited) { frame.waited = true; this._channel.port2.postMessage(0); return; }
+        this._posted = null;
+        this._callback(frame.now, frame.generation);
+      };
+    }
+    this._posted = { now, generation, waited: false };
+    this.metrics.posted = (this.metrics.posted || 0) + 1;
+    this._channel.port2.postMessage(0);
+    return true;
   }
   _queueTimer(delay) {
     if (!this.running || !this.owner.active || this.disposed || this.raf !== null || this.timer !== null) return;
@@ -243,6 +298,7 @@ export class PlatformFrameDriver {
   }
   start() { if (this.disposed) return; this.running = true; this.schedule(); }
   stop() { this.running = false; this.reset('stop'); }
-  dispose() { if (this.disposed) return; this.stop(); this.disposed = true; this.unsubscribe(); }
+  dispose() { if (this.disposed) return; this.stop(); this.disposed = true; this.unsubscribe();
+    this._posted = null; this._channel?.port1.close(); this._channel?.port2.close(); this._channel = null; }
   snapshot() { return { running: this.running, pendingRAF: this.raf === null ? 0 : 1, pendingTimer: this.timer === null ? 0 : 1, ...this.metrics }; }
 }

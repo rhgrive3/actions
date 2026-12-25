@@ -12,6 +12,9 @@
 // A second set ('deep') asks two follow-up questions on a frozen scene: which
 // step of the ink shader costs time, and whether the next frame's CPU work can
 // overlap this frame's GPU work at all.
+//
+// A third set ('pace') compares, while the user keeps playing, the two frame
+// orders of PlatformFrameDriver: inside requestAnimationFrame and right after it.
 const round = x => Number.isFinite(x) ? Math.round(x * 100) / 100 : null;
 const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 const sorted = a => [...a].sort((x, y) => x - y);
@@ -22,7 +25,7 @@ const median = a => {
 };
 const p95 = a => a.length ? sorted(a)[Math.ceil(a.length * .95) - 1] : null;
 export const BREAKDOWN_LABELS = Object.freeze({
-  live: '通常のプレイ', liveNoHud: 'HUDなし', liveNoDraw: '3D描画なし',
+  live: '通常のプレイ', liveAfter: '画面更新の直後に1コマを進める', liveNoHud: 'HUDなし', liveNoDraw: '3D描画なし',
   base: '基準(停止した場面)', noDraw: '何も描かない', sceneOff: '3Dの物を全部消す', flat: '陰影計算なし',
   ink: 'インク', inkCore: '「インク下の床の省略」を切る', chars: 'キャラとブキ', level: 'ステージ', bg: '空・海・遠景', fx: '弾・飛沫・エフェクト',
   inkPlain: 'インク: 単色で塗るだけ', inkColor: 'インク: 色の計算まで', inkRelief: 'インク: 凹凸の計算まで',
@@ -31,6 +34,7 @@ export const BREAKDOWN_LABELS = Object.freeze({
   fxaa: '輪郭のなめらか処理', hud: 'HUD・操作ボタン', res60: '解像度0.6倍', res125: '解像度1.25倍', twice: '2回描く',
 });
 export const LIVE_ARMS = Object.freeze(['live', 'liveNoHud', 'liveNoDraw']);
+const PACE_ARMS = Object.freeze(['live', 'liveAfter']);
 export const FROZEN_ARMS = Object.freeze(['noDraw', 'sceneOff', 'flat', 'ink', 'inkCore', 'chars', 'level', 'bg', 'fx', 'fxaa', 'hud', 'res60', 'res125', 'twice']);
 
 export const DEEP_ARMS = Object.freeze(['ink', 'inkPlain', 'inkColor', 'inkRelief', 'inkNoReflect', 'inkNoShadow', 'shadowPass', 'beat', 'after', 'free']);
@@ -116,6 +120,11 @@ function gpuTimer(gl) {
   };
 }
 
+// Written by native-gpu-budget.mjs when this device last ended the WebGL context.
+function lastLoss(env) {
+  try { return JSON.parse(env.localStorage?.getItem('inkwave.nativeGpuLoss') || 'null'); } catch { return null; }
+}
+
 // Layers hide one object without hiding its children, and never touch lights:
 // a changed light count would recompile every material in the middle of a run.
 export function groupScene(world) {
@@ -183,7 +192,10 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
   const blocked = breakdownBlockedReason(game, world, env);
   if (blocked) throw new Error(blocked);
   const deep = set === 'deep';
+  const paceSet = set === 'pace', liveArms = paceSet ? PACE_ARMS : LIVE_ARMS;
   if (deep) { liveRounds = 0; frozenRounds = 6; }
+  if (paceSet) { liveRounds = 6; frozenRounds = 0; liveMs = Math.max(liveMs, 2000); }
+  const afterPaint = game.platform?.driver?.afterPaint?.() ?? null;
   const R = game.R, renderer = R.renderer, gl = renderer.getContext(), canvas = renderer.domElement, match = world.match, platform = game.platform;
   const timer = gpuTimer(gl), undo = [], live = [], frozen = [], skipped = {}, startedAt = now();
   const next = () => new Promise(resolve => env.requestAnimationFrame(resolve));
@@ -230,13 +242,16 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       if (sink) { sink.cpu.push(now() - at); sink.calls = renderer.info.render.calls; sink.tris = renderer.info.render.triangles; }
       return undefined;
     });
+    if (paceSet) { const old = game.afterPaint; undo.push(() => { game.afterPaint = old; }); }
     const total = liveRounds + frozenRounds;
     for (let r = 0; r < liveRounds; r++) {
       onProgress(r / total, 'プレイ中の測定');
-      for (const arm of planRound(LIVE_ARMS.slice(1), r, 1, 'live')) {
+      for (const arm of planRound(liveArms.slice(1), r, 1, 'live')) {
         check();
         const restore = arm === 'liveNoHud' ? hideOverlays(env, canvas, keep) : null;
         drawNothing = arm === 'liveNoDraw';
+        if (paceSet) game.afterPaint = arm === 'liveAfter';
+        const posted = platform?.driver?.metrics?.posted || 0;
         const ticks = game.s3Clock?.ticks, work = game._iwWorkAcc || 0, workN = game._iwWorkN || 0, t0 = now();
         block = { arm, gap: [], gpu: [], cpu: [], from: t0 + liveSkipMs }; last = null;
         const lag = [];
@@ -250,11 +265,12 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         const n = (game._iwWorkN || 0) - workN;
         block.jsMs = n > 0 ? round(((game._iwWorkAcc || 0) - work) * 1000 / n) : null;
         block.ticksPerSecond = Number.isFinite(ticks) ? round((game.s3Clock.ticks - ticks) * 1000 / (now() - t0)) : null;
+        block.posted = (platform?.driver?.metrics?.posted || 0) - posted;
         block.lag = lag; live.push(block); block = null;
       }
     }
     // Same picture from here on. The platform driver skips every frozen frame.
-    game.debug.freeze(); undo.push(() => game.debug.unfreeze());
+    if (!paceSet) { game.debug.freeze(); undo.push(() => game.debug.unfreeze()); }
     const groups = groupScene(world), scene = world.scene;
     undo.push(() => { if (renderer.getPixelRatio() !== ratio) setPixelRatio(R, ratio); });
     const material = flatMaterial ? flatMaterial() : null;
@@ -292,7 +308,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     for (const key of ['ink', 'inkCore', 'chars', 'level', 'bg', 'fx']) arms[key] = () => hide(key);
     // Compile and allocate every variant before anything is timed.
     const usable = [];
-    for (const arm of deep ? DEEP_ARMS : FROZEN_ARMS) {
+    for (const arm of paceSet ? [] : deep ? DEEP_ARMS : FROZEN_ARMS) {
       check(); await next();
       let restore = null;
       try { restore = arms[arm](); if (restore) {
@@ -360,8 +376,9 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     let gpuName = null;
     try { const info = gl.getExtension('WEBGL_debug_renderer_info'); gpuName = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)).slice(0, 80) : null; } catch { /* masked */ }
     const liveSummary = summarizeBlocks(live, 'live');
-    for (const arm of LIVE_ARMS) if (liveSummary[arm]) {
+    for (const arm of liveArms) if (liveSummary[arm]) {
       const own = live.filter(b => b.arm === arm);
+      liveSummary[arm].postedFrames = own.reduce((n, b) => n + b.posted, 0);
       liveSummary[arm].jsMs = round(median(own.map(b => b.jsMs).filter(Number.isFinite)));
       const lag = own.flatMap(b => b.lag);
       liveSummary[arm].workerLagTicks = lag.length ? { mean: round(mean(lag)), p95: round(p95(lag)), n: lag.length } : null;
@@ -379,8 +396,8 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         actors: match.actors?.length ?? null, quality: game.settings?.quality ?? null, shadows: renderer.shadowMap?.enabled ?? null, timeLeft: round(match.time),
         worker: game.matchWorkerStats?.state ?? null },
       device: { gpu: gpuName, dpr: env.devicePixelRatio ?? null, viewport: [R._w, R._h], pixelRatio: round(ratio), drawingBuffer: [canvas.width, canvas.height],
-        cores: env.navigator?.hardwareConcurrency ?? null, touch: !!game.mobile?.touch },
-      gpuTimer: timer.stats, live: liveSummary, frozen: frozenSummary, skipped,
+        afterPaint, cores: env.navigator?.hardwareConcurrency ?? null, touch: !!game.mobile?.touch },
+      gpuTimer: timer.stats, lastContextLoss: lastLoss(env), live: liveSummary, frozen: frozenSummary, skipped,
       baseByTime: frozen.filter(b => b.arm === 'base').map(b => [round(mean(b.gap)), round(median(b.gpu))]),
       objects: Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])),
       note: 'ms. gap=interval between draws, gpu=EXT_disjoint_timer_query elapsed around the draw, cpu=JS time inside the draw. d*=arm minus neighbouring baselines. Deltas are not additive.',
@@ -424,24 +441,27 @@ export async function openBreakdown({ set = 'parts', game, env = globalThis, wor
   for (const type of ['pointerdown', 'touchstart', 'mousedown', 'click']) panel.addEventListener(type, e => e.stopPropagation());
   button('中止', () => abort.abort());
   panel.append(text, bar); doc.body.appendChild(panel);
-  text.textContent = '内訳を測定中 0%\n約1分。画面が点滅しますが正常です。触らずに待ってください。';
+  const guide = set === 'pace' ? '約45秒。いつもどおり遊び続けてください。' : '約1分。画面が点滅しますが正常です。触らずに待ってください。';
+  text.textContent = '内訳を測定中 0%\n' + guide;
   let report = null, percent = -1;
   try {
     let flatMaterial = null;
     try { const { MeshBasicMaterial } = await import('three'); flatMaterial = () => new MeshBasicMaterial({ color: 0x808080 }); } catch { /* arm is reported as skipped */ }
     report = await run({ set, game, world, env, keep: panel, signal: abort.signal, flatMaterial, onProgress: value => {
       const p = Math.floor(value * 20) * 5; if (p === percent) return; percent = p;
-      text.textContent = '内訳を測定中 ' + p + '%\n約1分。画面が点滅しますが正常です。触らずに待ってください。';
+      text.textContent = '内訳を測定中 ' + p + '%\n' + guide;
     } });
   } catch (error) { text.textContent = '測定できませんでした: ' + String(error?.message || error); }
   bar.replaceChildren();
   if (report) {
     const rows = breakdownRows(report), n = (v, plus) => v == null ? '–' : (plus && v > 0 ? '+' : '') + v.toFixed(1), base = report.frozen.base, live = report.live.live;
-    text.textContent = '測定完了。「結果をコピー」を押して送ってください。\n\n' +
+    const after = report.live.liveAfter;
+    text.textContent = '測定完了。「結果をコピー」を押して送ってください。\n\n' + (after ?
+      '今までの順番: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms\n画面更新の直後: 1コマ ' + (after.gap?.mean ?? '–') + 'ms' :
       (live ? '通常のプレイ: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms / GPU ' + (live?.gpu?.p50 ?? '–') + 'ms\n' : '') +
       '停止した場面: 1コマ ' + (base?.gap?.mean ?? '–') + 'ms / GPU ' + (base?.gpu?.p50 ?? '–') + 'ms\n\n' +
       '消すと減る時間(GPU / 1コマ、ms)\n' + rows.filter(r => !r.changed).map(r => r.label + ': ' + n(r.gpu) + ' / ' + n(r.gap)).join('\n') +
-      '\n\n変えたときの増減(GPU / 1コマ、ms)\n' + rows.filter(r => r.changed).map(r => r.label + ': ' + n(r.gpu, true) + ' / ' + n(r.gap, true)).join('\n');
+      '\n\n変えたときの増減(GPU / 1コマ、ms)\n' + rows.filter(r => r.changed).map(r => r.label + ': ' + n(r.gpu, true) + ' / ' + n(r.gap, true)).join('\n'));
     const copy = button('結果をコピー', async () => {
       const json = JSON.stringify(report);
       try { await env.navigator.clipboard.writeText(json); copy.textContent = 'コピーしました'; }
