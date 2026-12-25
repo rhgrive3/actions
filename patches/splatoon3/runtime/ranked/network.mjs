@@ -39,6 +39,49 @@ function rankedPoseContext(nm, m, api) {
   };
 }
 
+// Give a surviving, previously recorded carrier at most five normal owner
+// packet intervals to be observed by the new host. This is not pose authority.
+const CLAM_CUSTODY_HANDOFF_SECONDS = .25;
+const actorLife = a => a.net?.lastLife ?? a.netLife ?? 0;
+function beginClamCustodyHandoff(nm, match, G, departed) {
+  const inventories = match.ranked?.rule?.state?.inventories;
+  if (match.mode !== 'clams' || match.state !== 'playing' || match.ranked.winner !== null ||
+      !inventories || !Number.isFinite(G.time)) return;
+  const owners = new Map();
+  for (const actor of match.actors) {
+    const id = actorId(actor), inv = inventories[id], pos = match.ranked.rule.state.actorPositions?.[id];
+    if (!finiteVector(pos)) continue;
+    if (actor.remote && actor.alive && actor.owner !== departed && nm.s._members?.has(actor.owner) &&
+        inv?.team === actor.team && (inv.power || inv.small > 0)) {
+      owners.set(actor, { owner: actor.owner, life: actorLife(actor) });
+    }
+  }
+  if (owners.size) nm._rankedClamCustody = { match, session: nm.s, owners, until: G.time + CLAM_CUSTODY_HANDOFF_SECONDS };
+}
+
+// Return only a custody disposition. The caller never uses this as pose or
+// input permission. An unobserved exit must use the last confirmed position.
+export function clamCustodyDuringHandoff(nm, match, actor, admitted, time) {
+  const hold = nm._rankedClamCustody;
+  if (!hold) return null;
+  if (hold.match !== match || hold.session !== nm.s) {
+    nm._rankedClamCustody = null;
+    return null;
+  }
+  const previous = hold.owners.get(actor);
+  if (!previous) return null;
+  const sameOwner = previous.owner === actor.owner && previous.life === actorLife(actor);
+  const waiting = sameOwner && !admitted && actor.alive && !actor.s3?.disconnected &&
+    !actor.s3Disconnected && nm.s._members?.has(actor.owner) &&
+    Number.isFinite(time) && time + 1e-9 < hold.until;
+  if (waiting) return 'pending';
+  hold.owners.delete(actor);
+  if (!hold.owners.size) nm._rankedClamCustody = null;
+  // A newly admitted pose is the current trusted position. Do not inherit a
+  // lease across owners/lives, even if a reused identifier still holds data.
+  return sameOwner && !admitted ? 'drop-confirmed' : null;
+}
+
 function rankedTickBroadcast(nm, tr, broadcast, d) {
       let throwActor = null;
       if (d.k === 't') {
@@ -232,7 +275,13 @@ export function installRankedNetwork(api) {
   P._hostClock = function (d) { if (!this.match?.ranked) return clock.call(this, d); };
   const leave = P.onLeave;
   P.onLeave = function (id, changed) {
-    const m = this.match;
+    const m = this.match, promoted = changed && m?.follower === true ? this.s : null;
+    if (changed) this._rankedClamCustody = null;
+    else if (this._rankedClamCustody) {
+      const holders = this._rankedClamCustody.owners;
+      for (const [actor, prior] of holders) if (prior.owner === id) holders.delete(actor);
+      if (!holders.size) this._rankedClamCustody = null;
+    }
     if (m?.ranked) for (const a of m.actors.filter(a => a.owner === id && !(a.isBot && this.s?.hostId && this.s.hostId !== id))) m.ranked.rule.removeActor(actorId(a));
     const r = leave.call(this, id, changed);
     if (m?.ranked && changed) {
@@ -243,6 +292,7 @@ export function installRankedNetwork(api) {
       this.rankedEventSeq = this.rankedDamageSeq = 0;
       if (this.isHost) {
         m.follower = false;
+        if (promoted === this.s && m === this.match && current(this)) beginClamCustodyHandoff(this, m, G, id);
         this._sendNow({ k: 'rkstate', rk: envelope(this, { state: m.ranked.snapshot(), gains: m.rankedGains || [0, 0] }) });
       }
     }
@@ -250,6 +300,7 @@ export function installRankedNetwork(api) {
   };
   const dispose = P.dispose;
   P.dispose = function () {
+    this._rankedClamCustody = null;
     clearRainmakerReleaseCompletion(this);
     clearTowerPaintSupport(this);
     this.rankedInputs?.clear(); this.rankedHitSeq?.clear(); this.rankedPose?.clear();

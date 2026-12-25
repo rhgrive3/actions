@@ -8,7 +8,8 @@ import { RankedEngine, isRankedMode, OWNED_RANKED_FRAME, OWNED_RANKED_ACTOR, OWN
 import { createRankedStage, RankedWorld } from './world.mjs';
 import { installRankedUi } from './ui.mjs';
 import { installRankedBots } from './bots.mjs';
-import { installRankedNetwork, actorId } from './network.mjs';
+import { installRankedNetwork, actorId, clamCustodyDuringHandoff } from './network.mjs';
+import { OWNED_CLAM_CUSTODY } from './frame-ownership.mjs';
 import { objectiveSpecialFor, rankedInputFor } from './pose-admission.mjs';
 import { installRankedCombat, createRankedEffects, isCarrier } from './combat.mjs';
 
@@ -268,6 +269,7 @@ export function buildFrame(match, api) {
     const shotOrigin = shotRequired && charge?.firing && (!cmd?.fire || charge.released) && !swimming && (!hostRemote || admitted)
       ? captureRainmakerShotOrigin(api.THREE, a, id, objectivePos, cmd?.aim || a.aimDir?.toArray()) : null;
     const row = owned.row;
+    row[OWNED_CLAM_CUSTODY] = hostRemote && match.mode === 'clams' && clamCustodyDuringHandoff(nm, match, a, admitted, api.G.time);
     row.life = rainmakerActorLife(a); row.owner = rainmakerActorOwner(a); row.rainmakerShotRequired = shotRequired; row.rainmakerShotOrigin = shotOrigin;
     row.special = special; row.specialDeployed = specialDeployed; row.clamDrop = a.remote && cmd ? cmd.clamDrop : a._rankedClamDrop || 0;
     row.id = id; row.team = a.team; row.alive = a.alive && !Boolean(a.s3?.disconnected || a.s3Disconnected) && (!hostRemote || admitted); row.grounded = grounded;
