@@ -220,6 +220,19 @@ export function nativePerfDisabled(name){
  return typeof search==='string'&&new URLSearchParams(search).get('nativePerfDisable')?.split(',').includes(name)===true;
 }
 
+// three.js sorts opaque meshes by material, so distant scenery was often shaded
+// first and then painted over by the arena in front of it. Draw the arena, then
+// the stage's own scenery, then cut-outs (their discard defeats hidden-surface
+// removal on tile GPUs), all before the surrounding world at 0.25. Opaque depth
+// testing keeps the image; blended meshes and ink underlays keep their order.
+export function orderNativeDraws(group){
+ for(const mesh of group.children){
+  const mat=mesh.material;
+  if(!mesh.isMesh||mesh.renderOrder!==0||!mat||Array.isArray(mat)||mat.transparent||mat.depthWrite===false||mat.depthTest===false)continue;
+  if(mat.alphaTest>0)mesh.renderOrder=.1875;
+  else if(mesh.userData.nativeObject?.background)mesh.renderOrder=.125;
+ }
+}
 // A conservative same-camera single-triangle occlusion certificate.
 // All eight corners of the target box must project strictly inside an
 // unclipped opaque triangle, and even its farthest depth must be nearer
@@ -1695,6 +1708,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
    yield;
   }
  }
+ if(!nativePerfDisabled('draw-order'))orderNativeDraws(group);
  if(occlusion)yield* installNativeOcclusion(group,metrics);
  completed=true;
  return {group,inkTopology,takeInkDisplayPositions(){const positions=inkDisplayPositions;inkDisplayPositions=null;return positions;},optimizationMetrics:optimization?optimizationMetrics:null,currentTextures(){return liveTextures;},updateTextures(next,quality){

@@ -94,7 +94,11 @@ test('display-only decals on paintable surfaces are drawn under the ink overlay;
         under += count;
         assert.equal(mesh.material.depthWrite, false); assert.equal(mesh.renderOrder, 1); // Flat decals cast nothing; a physical plate keeps its shadow.
         if (!mesh.userData.nativeObject.collidable) assert.equal(mesh.castShadow, false);
-      } else assert.equal(mesh.renderOrder, 0);
+      } else {
+        // Every other stage mesh stays before the underlays; opaque ones run arena, scenery, cut-outs.
+        const { transparent, alphaTest } = mesh.material;
+        assert.equal(mesh.renderOrder, transparent ? 0 : alphaTest > 0 ? .1875 : mesh.userData.nativeObject.background ? .125 : 0);
+      }
     }
     const zfRemoved = (display.group.userData.nativeZFightingMetrics?.dedupTrianglesRemoved || 0) * 3;
     const expected = objects.filter(o => o.active).reduce((n, o) => n + o.ic, 0) - zfRemoved;

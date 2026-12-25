@@ -27,7 +27,7 @@ async function fixture(customData=null,options={},quality='high') {
   ]);
   const object = { active: true, material: 'concrete', vo: 0, vc: 3, io: 0, ic: 3, collidable: true };
   const data = { vertices, indices: new Uint32Array([0, 1, 2]), manifest: { materials: {}, objects: [object] } };
-  return { display: module.namespace.nativeDisplay(customData||data, new Map(), quality,options), vertices, specializeNativeSourceLowLambert:module.namespace.specializeNativeSourceLowLambert, nativeRenderOptimizationAdmitted:module.namespace.nativeRenderOptimizationAdmitted,compactNativeDisplayGeometry:module.namespace.compactNativeDisplayGeometry,nativeOpaqueMaterialFingerprint:module.namespace.nativeOpaqueMaterialFingerprint, nativeOcclusionGrid:module.namespace.nativeOcclusionGrid,prepareNativeOcclusionTopology:module.namespace.prepareNativeOcclusionTopology,nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheShareVertices:module.namespace.nativeCacheShareVertices,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
+  return { display: module.namespace.nativeDisplay(customData||data, new Map(), quality,options), vertices, specializeNativeSourceLowLambert:module.namespace.specializeNativeSourceLowLambert,orderNativeDraws:module.namespace.orderNativeDraws, nativeRenderOptimizationAdmitted:module.namespace.nativeRenderOptimizationAdmitted,compactNativeDisplayGeometry:module.namespace.compactNativeDisplayGeometry,nativeOpaqueMaterialFingerprint:module.namespace.nativeOpaqueMaterialFingerprint, nativeOcclusionGrid:module.namespace.nativeOcclusionGrid,prepareNativeOcclusionTopology:module.namespace.prepareNativeOcclusionTopology,nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheShareVertices:module.namespace.nativeCacheShareVertices,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
 }
 
 test('normal cones conservatively certify every incident triangle, including transformed views',async()=>{
@@ -148,6 +148,18 @@ test('matte stage light moves to the vertices; shadows, glass, normal maps and o
  }
  const low=await fixture(null,{},'low');assert.doesNotMatch(compile(low.display.group.children[0].material).fragmentShader,/vNativeDirect/);low.display.dispose();
  display.dispose();
+});
+
+test('the arena draws before its scenery and cut-outs; blended, underlay and unordered meshes keep their place',async()=>{
+ const {display,orderNativeDraws:order}=await fixture();
+ const mk=(params,data={},renderOrder=0)=>{const m=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshStandardMaterial(params));Object.assign(m.userData,data);m.renderOrder=renderOrder;return m;};
+ const scenery={nativeObject:{background:true}},arena={nativeObject:{}},group=new THREE.Group();
+ group.add(mk({},arena),mk({},scenery),mk({alphaTest:.3},arena),mk({alphaTest:.3},scenery),mk({transparent:true},scenery),mk({transparent:true,alphaTest:.3},arena),mk({depthWrite:false},scenery),mk({alphaTest:.3},arena,1));
+ order(group);
+ assert.deepEqual(group.children.map(m=>m.renderOrder),[0,.125,.1875,.1875,0,0,0,1]);
+ assert.ok(group.children.every(m=>m.renderOrder<.25||m.renderOrder===1),'before the surrounding world, which starts at 0.25');
+ order(group);assert.equal(group.children[1].renderOrder,.125,'idempotent');
+ assert.equal(display.group.children[0].renderOrder,0);display.dispose();
 });
 
 test('source materials preserve pixel-frequency IBL for normal maps at every strength and encoding',async()=>{
