@@ -113,6 +113,38 @@ test('cancelling, hiding the page or leaving the match restores the game', async
   }
 });
 
+test('a page hidden and shown again between two frames cancels the run', async () => {
+  const f = fixture(), listeners = new Set();
+  f.env.document.addEventListener = (type, fn) => { assert.equal(type, 'visibilitychange'); listeners.add(fn); };
+  f.env.document.removeEventListener = (type, fn) => listeners.delete(fn);
+  let armed = 0;
+  await assert.rejects(runBreakdown({ ...f, ...options, onProgress: () => {
+    if (++armed !== 9) return;
+    f.env.document.hidden = true; listeners.forEach(fn => fn()); f.env.document.hidden = false;
+  } }), /隠れた/);
+  assert.equal(listeners.size, 0);
+  assert.deepEqual(f.state(), clean);
+});
+
+test('a fixed diagnostic resolution released with the profiler is not brought back', async () => {
+  const f = fixture(), sync = f.game.platform.syncProfiler;
+  f.game.R.renderer.setPixelRatio(.6);
+  f.game.platform.syncProfiler = function () { if (this.profilerSuspended) f.game.R.renderer.setPixelRatio(1); sync.call(this); };
+  const report = await runBreakdown({ ...f, ...options });
+  assert.equal(report.device.pixelRatio, 1);
+  assert.equal(report.frozen.base.gpu.p50, report.live.live.gpu.p50, 'both parts use one resolution');
+  assert.deepEqual(f.state(), clean);
+});
+
+test('shots placed directly in the scene are effects, not stage', () => {
+  const f = fixture(), scene = f.world.scene, put = name => { const o = { name, isObject3D: true, isMesh: true, visible: true, layers: { mask: 1 }, children: [], parent: scene }; scene.children.push(o); return o; };
+  const blobs = put(''), trail = put(''), bomb = put('');
+  f.world.projectiles = { scene, blobs, projectileVisuals: { mesh: trail }, list: [{ mesh: bomb, pos: {} }] };
+  const g = groupScene(f.world);
+  assert.deepEqual([blobs, trail, bomb].map(o => g.fx.includes(o) && !g.level.includes(o)), [true, true, true]);
+  assert.equal(g.level.length, 1);
+});
+
 test('it never starts online, in a menu, paused or twice', () => {
   const f = fixture(), blocked = (world = {}, match = {}, game = {}) => breakdownBlockedReason({ ...f.game, ...game }, { ...f.world, ...world, match: { ...f.match, ...match } }, f.env);
   assert.equal(blocked(), null);

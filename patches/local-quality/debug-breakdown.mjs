@@ -20,7 +20,7 @@ const p95 = a => a.length ? sorted(a)[Math.ceil(a.length * .95) - 1] : null;
 export const BREAKDOWN_LABELS = Object.freeze({
   live: '通常のプレイ', liveNoHud: 'HUDなし', liveNoDraw: '3D描画なし',
   base: '基準(停止した場面)', noDraw: '何も描かない', sceneOff: '3Dの物を全部消す', flat: '陰影計算なし',
-  ink: 'インク', inkCore: '「インク下の床の省略」を切る', chars: 'キャラとブキ', level: 'ステージ', bg: '空・海・遠景', fx: '飛沫・エフェクト',
+  ink: 'インク', inkCore: '「インク下の床の省略」を切る', chars: 'キャラとブキ', level: 'ステージ', bg: '空・海・遠景', fx: '弾・飛沫・エフェクト',
   fxaa: '輪郭のなめらか処理', hud: 'HUD・操作ボタン', res60: '解像度0.6倍', res125: '解像度1.25倍', twice: '2回描く',
 });
 export const LIVE_ARMS = Object.freeze(['live', 'liveNoHud', 'liveNoDraw']);
@@ -97,11 +97,16 @@ function gpuTimer(gl) {
 export function groupScene(world) {
   const groups = { ink: [], inkCore: [], chars: [], level: [], bg: [], fx: [], all: [] };
   const actors = new Set((world.match?.actors || []).map(a => a?.character?.root).filter(Boolean));
+  // Shots, bombs and aim markers sit directly in the scene, beside the stage.
+  const shots = new Set(), projectiles = world.projectiles;
+  for (const owner of [projectiles, projectiles?.projectileVisuals, ...(projectiles?.list || [])]) {
+    for (const value of Object.values(owner || {})) if (value?.isObject3D && value.parent === world.scene) shots.add(value);
+  }
   const kind = object => {
     if (/^native-(game-ink|ink-)/.test(object.name || '')) return 'ink';
     for (let cur = object; cur; cur = cur.parent) {
       if (actors.has(cur)) return 'chars';
-      if (cur === world.fx?.root || /^(FX|InkVolume)/i.test(cur.name || '')) return 'fx';
+      if (cur === world.fx?.root || shots.has(cur) || /^(FX|InkVolume)/i.test(cur.name || '')) return 'fx';
       if (cur === world.env?.root || cur === world.env?.group || cur === world.env?.sky || cur === world.env?.sea || /^(Environment|SkyDome|Sea)$/.test(cur.name || '')) return 'bg';
     }
     return object.isSkinnedMesh ? 'chars' : 'level';
@@ -153,9 +158,14 @@ export async function runBreakdown({ game, world = game && globalThis.__G, env =
   const R = game.R, renderer = R.renderer, gl = renderer.getContext(), canvas = renderer.domElement, match = world.match, platform = game.platform;
   const timer = gpuTimer(gl), undo = [], live = [], frozen = [], skipped = {}, startedAt = now();
   const next = () => new Promise(resolve => env.requestAnimationFrame(resolve));
+  // rAF stops while the page is hidden, so the return would look like one long frame.
+  let wasHidden = false;
+  const onVisibility = () => { if (env.document.hidden) wasHidden = true; };
+  env.document.addEventListener?.('visibilitychange', onVisibility);
+  undo.push(() => env.document.removeEventListener?.('visibilitychange', onVisibility));
   const check = () => {
     if (signal?.aborted) throw new Error('中止しました');
-    if (env.document.hidden) throw new Error('画面が隠れたため中止しました');
+    if (wasHidden || env.document.hidden) throw new Error('画面が隠れたため中止しました');
     if (world.match !== match || match.state !== 'playing' || match.paused) throw new Error('試合の状態が変わったため中止しました');
     if (R._contextLost || game.R !== R) throw new Error('描画が中断されたため中止しました');
   };
@@ -164,13 +174,14 @@ export async function runBreakdown({ game, world = game && globalThis.__G, env =
     object[key] = value;
     undo.push(() => { if (object[key] === value) { if (had) object[key] = old; else delete object[key]; } });
   };
-  const ratio = renderer.getPixelRatio();
   const report = { v: 1, schema: 'inkwave-breakdown-v1', complete: false };
   try {
     game._iwBreakdown = true; undo.push(() => { delete game._iwBreakdown; });
     // The ordinary profiler wraps hot functions and owns the GPU timer. Remove
     // it for the run so that this measures the game and not the profiler.
     if (platform) { platform.profilerSuspended = true; platform.syncProfiler?.(); undo.push(() => { platform.profilerSuspended = false; platform.syncProfiler?.(); }); }
+    // Read after detaching: that also releases a fixed diagnostic resolution.
+    const ratio = renderer.getPixelRatio();
     own(game, '_dynRes', () => {});
     const draw = R.render;
     let block = null, last = null, drawNothing = false, drawTwice = false;
