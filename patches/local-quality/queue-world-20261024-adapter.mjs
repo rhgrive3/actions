@@ -35,7 +35,12 @@ export function adaptQueueWorld20261024(rel,code){
   const clear='G.projectiles.clear(); G.fx.clear?.(); G.paint.clear();';if(body.split(clear).length!==2)throw Error('World queue paint clear changed');
   body=body.replace(clear,'G.projectiles.clear(); G.fx.clear?.();');
   const before='    const bossModule = ';if(body.split(before).length!==2)throw Error('World queue resolved map changed');
-  body=body.replace(before,`    if ((map.layout || map.id) === this.layoutId || (nativeStageEnabled && NATIVE_IDS.includes(map.layout || map.id))) G.paint.clear();\n${before}`);
+  body=body.replace(before,`    if (!(this.nativeWorld && nativeWorldNeedsGpuRebuild(this))) {
+      if ((map.layout || map.id) === this.layoutId || (nativeStageEnabled && NATIVE_IDS.includes(map.layout || map.id))) G.paint.clear();
+    }\n${before}`);
+  const reuse='    if ((map.layout || map.id) !== this.layoutId || this._builtQuality !== this.settings?.quality)';
+  if(body.split(reuse).length!==2)throw Error('World queue native GPU reuse guard changed');
+  body=body.replace(reuse,'    if ((map.layout || map.id) !== this.layoutId || this._builtQuality !== this.settings?.quality || (this.nativeWorld && nativeWorldNeedsGpuRebuild(this)))');
   code=code.slice(0,at)+body+code.slice(stop);
  }
  return code;

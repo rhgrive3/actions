@@ -65,5 +65,5 @@ export async function createRecoveryFixture(fail,options={}) {
     'native-texture-budget':{nativeStageTextureCaps:mock.nativeStageTextureCaps},'native-gpu-budget':{...nativeGpuBudget},'native-env-cull':{collectEeltailOccluderTriangles:()=>null,installEeltailEnvCull:()=>null,clearEeltailEnvCull(){}},'source-menu':{sourceLoadingStatus:mock.sourceLoadingStatus,showNativeWorldRecovery:mock.showNativeWorldRecovery}
   };imports.three=mock.THREE;
   await world.link(spec=>{const key=spec==='three'?'three':spec.split('/').pop().replace(/\.(mjs|js)$/,'');const values=imports[key];assert(values,'unexpected world dependency '+spec);return new vm.SyntheticModule(Object.keys(values),function(){for(const[k,v]of Object.entries(values))this.setExport(k,v);},{context:ctx});});await world.evaluate();
-  return {build:world.namespace.buildNativeWorld,G:mock.G,game,scene,counters,oldLevel,oldPaint,oldMesh,oldWorld,oldMinimap};
+  return {build:world.namespace.buildNativeWorld,needsGpuRebuild:world.namespace.nativeWorldNeedsGpuRebuild,G:mock.G,game,scene,counters,oldLevel,oldPaint,oldMesh,oldWorld,oldMinimap};
 }

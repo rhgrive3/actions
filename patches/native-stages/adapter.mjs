@@ -46,7 +46,7 @@ export function adaptNativeStages(rel,code){
     if (unavailable) { this.toast(unavailable.name + '：' + unavailable.reason); return; }`);
  }
  if(rel==='src/main.js'){
-  code="import { nativeStageEnabled, NATIVE_IDS, UNAVAILABLE_NATIVE_STAGES } from '../patches/native-stages/runtime/registry.mjs';\nimport { buildNativeWorld, releaseNativeWorld, nativeSpawnYaw, nativeArenaBasis, showNativeWorldRecovery } from '../patches/native-stages/runtime/engine.mjs';\n"+code;
+  code="import { nativeStageEnabled, NATIVE_IDS, UNAVAILABLE_NATIVE_STAGES } from '../patches/native-stages/runtime/registry.mjs';\nimport { buildNativeWorld, releaseNativeWorld, nativeWorldNeedsGpuRebuild, nativeSpawnYaw, nativeArenaBasis, showNativeWorldRecovery } from '../patches/native-stages/runtime/engine.mjs';\n"+code;
   // #1723: _buildWorld (legacy and native) is asynchronous. During legacy
   // lightmap fetch, the old native paint target is already disposed and the
   // legacy decor has not been published. The fixed 60Hz frame may keep
@@ -109,6 +109,7 @@ const game = new Game();`);
     }
     this.rig.cinematic(from, to, lookFrom, lookTo, 3.6, () => {});`);
   once('if (this._builtQuality !== this.settings?.quality) applyRuntimeWorldQuality(this, this.settings, this.mobile, { G, effectiveQuality, dressingFor, THREE });', 'if (this._builtQuality !== this.settings?.quality) await applyRuntimeWorldQuality(this, this.settings, this.mobile, { G, effectiveQuality, dressingFor, THREE });');
+  once('    if (this.layoutId === layoutId) {', '    if (this.layoutId === layoutId && !(this.nativeWorld && nativeWorldNeedsGpuRebuild(this))) {');
   once('    this._builtQuality = this.settings?.quality;',`    if (nativeStageEnabled && NATIVE_IDS.includes(layoutId)) {
       await buildNativeWorld(this, map, worldCurrent); return;
     }

@@ -541,6 +541,12 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '\n' +
       '  _onContextRestored() {\n' +
       '    this._clearContextRestoreWatch();\n' +
+      '    // A terminal native rebuild owns its shared reload dialog even if the GPU came back.\n' +
+      '    if (G.game?.R === this && G.game._nativeWorldRecoveryFatal) {\n' +
+      '      this._contextLost = true;\n' +
+      '      this._showContextRecovery();\n' +
+      '      return;\n' +
+      '    }\n' +
       '    if (this._contextLostInMatch) {\n' +
       '      // Deliberately do not call _buildComposer() and resume: the ink render\n' +
       "      // target's *contents* are gone. A clean reload rebuilds CPU and GPU from\n" +
