@@ -67,7 +67,7 @@ async function workerMatch(weapon) {
       assert.equal(data.type, 'steps');
       let count = 0;
       for (const d of data.frames) {
-        if (d.menuTakeover) takeovers.push({ id: d.id, freeze: d.freeze });
+        if (d.menuTakeover) takeovers.push({ id: d.id, freeze: d.freeze, ink: worker.actor.ink });
         count += d.count; step(d);
       }
       portThread.receive({ first: data.frames[0].id, id: data.frames.at(-1).id, count,
@@ -108,9 +108,12 @@ for (const [weapon, button, isArmed] of [
         page.setPads(pad([button]));
         for (let i = 0; i < 25; i++) frame();
         assert.ok(isArmed(worker.actor.weaponRunner), 'Worker actually received and armed');
-        const ink = worker.actor.ink;
         if (race === 'delayed queue') { frame(STEP, {}, false); frame(STEP, {}, false); }
-        if (race === 'full tick budget') { frame(6 * STEP, {}, false); frame(6 * STEP, {}, false); }
+        if (race === 'full tick budget') {
+          frame(6 * STEP, {}, false); frame(6 * STEP, {}, false);
+          const { sentTicks, ticks } = page.game.matchWorkerStats;
+          assert.equal(sentTicks - ticks, 12, 'exercise the complete outstanding-tick cap');
+        }
         const priorPacket = page.game.matchWorkerStats.sent;
         page.game.pause();
         page.setPads(pad(race === 'hold through resume' ? [button] : []));
@@ -118,12 +121,16 @@ for (const [weapon, button, isArmed] of [
         if (race === 'no tick') frame(STEP / 2);
         page.game.resume();
         if (race === 'frozen resume') frame(STEP, { freezeInput: true });
-        if (race === 'delayed queue' || race === 'full tick budget') { frame(STEP, {}, false); h.deliver(); }
+        if (race === 'delayed queue' || race === 'full tick budget') {
+          frame(STEP, {}, false);
+          if (race === 'full tick budget') assert.equal(page.game.matchWorkerStats.sent, priorPacket, 'the full queue must refuse the new packet');
+          h.deliver();
+        }
         for (let i = 0; i < 6; i++) frame();
         assert.equal(worker.shots.length, 0, 'menu release is not a shot or bomb throw');
-        assert.ok(worker.actor.ink >= ink, 'nothing is spent while resuming');
         assert.equal(!!isArmed(worker.actor.weaponRunner), false);
         assert.equal(h.takeovers.length, 1);
+        assert.ok(worker.actor.ink >= h.takeovers[0].ink, 'nothing is spent after the true cancellation boundary');
         assert.equal(h.takeovers[0].id, priorPacket + 1, 'never rewrite an older queued input');
         if (race === 'frozen resume') assert.equal(h.takeovers[0].freeze, true);
         if (race === 'hold through resume') {
