@@ -164,6 +164,7 @@ export class NativePhysics extends Physics {
  }
  _inheritThinTrimPaint(x,z,out,skipGrates,hitGlass=false,hitTri=-1){
   if(!out.hit||out.face>=0||out.grate||hitGlass||out.block>=this.level.staticBlockCount||!Number.isFinite(out.y))return out;
+  if(this.level._nativeDryTriangles?.has(hitTri))return out;
   const hitBlock=out.block>=0?this.level.blocks[out.block]:null;
   if(hitBlock&&hitBlock.nativeObject>=0&&this.level.manifest?.objects?.[hitBlock.nativeObject]?.glass)return out;
   // Static triangle cache (0=uninspected, 1=paintable walkable floor exists in AABB below, 2=none).

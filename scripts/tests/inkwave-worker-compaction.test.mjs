@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { transformSync } from 'esbuild';
 import { parse } from '../../patches/loading-cache/vendor/acorn.mjs';
 import { compactLoadingWorkerTemplate } from '../lib/inkwave-worker-compaction.mjs';
 import { finalizeLoadingWorker, loadingBudget, WORKER_BUDGET_BYTES } from '../../patches/loading-cache/adapter.mjs';
-import { World, makeBuild, template } from '../../patches/loading-cache/tests/worker-fixture.mjs';
+import { World, makeBuild, sha, template } from '../../patches/loading-cache/tests/worker-fixture.mjs';
 
 const marker = '__INKWAVE_CACHE_CONFIG_VALUE__';
 const unstamped = template.replace('/*__INKWAVE_CACHE_BUILD__*/ null', marker);
@@ -89,6 +91,96 @@ test('production finalizer accepts a near-limit complete manifest, rejects overs
   assert(bytes(stamp(rejected.expected)) > budget.worker, 'even compacted oversized input crosses the existing bound');
   assert.throws(() => finalizeLoadingWorker(rejected.directory, rejected.revision, rejected.plan, compact), /worker exceeds .* declared budget/);
   assert(!fs.existsSync(path.join(rejected.directory, 'sw.js')), 'oversize worker is not emitted');
+});
+
+function stageDiagnostic(t, build) {
+  const budget = loadingBudget(true);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'inkwave-raw-worker-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(directory, 'index.html'), build.index);
+  const { assets, precache, declaredBytes } = build.config;
+  return { directory, plan: { assets, precache, assetBytes: declaredBytes - build.index.length,
+    precacheBytes: precache.reduce((total, rel) => total + assets[rel][0], 0), budget } };
+}
+function diagnosticTemplate() {
+  return template.replace('const MAX_REVISION_BYTES = 48 * 1024 * 1024;',
+    `const MAX_REVISION_BYTES = ${loadingBudget(true).revision}; // explicit unminified diagnostic budget`);
+}
+function diagnosticLiteral(config) {
+  return diagnosticTemplate().replace('/*__INKWAVE_CACHE_BUILD__*/ null', JSON.stringify(config));
+}
+
+test('unminified diagnostics relocate only precache paths, with the same full inventory and strict worker ceiling', t => {
+  const make = extra => {
+    const bodies = { ...makeBuild().bodies };
+    for (let i = 0; i < extra; i++) bodies[`patches/native-stages/runtime/cache-fixture-${i}.mjs`] = `export const item = ${i};\n`;
+    const build = makeBuild(undefined, bodies);
+    build.config.precache = build.config.precache.filter((_, i) => i < 2 || i % 3 === 0).reverse();
+    return build;
+  };
+  const build = make(1678), { directory, plan } = stageDiagnostic(t, build);
+  const cap = plan.budget.worker, config = build.config, expected = indexPrecache(config);
+  assert.equal(cap, 256 * 1024);
+  assert(bytes(diagnosticLiteral(config)) > cap, 'old string encoding crosses the unchanged budget');
+  const result = finalizeLoadingWorker(directory, config.revision, plan);
+  const emitted = fs.readFileSync(path.join(directory, 'sw.js'), 'utf8');
+  assert.equal(emitted, diagnosticLiteral(expected), 'no executable code or other manifest field changed');
+  assert.equal(result.workerBytes, bytes(emitted));
+  assert(result.workerBytes <= cap);
+  const decoded = configLiteral(emitted);
+  assert.deepEqual(decoded, expected);
+  const paths = Object.keys(decoded.assets);
+  assert.deepEqual(decoded.precache.map(i => paths[i]), config.precache);
+  assert.equal(result.precacheCount, config.precache.length);
+  assert.equal(result.precacheBytes, plan.precacheBytes);
+  assert.equal(result.declaredBytes, config.declaredBytes);
+
+  const oversized = make(1900), other = stageDiagnostic(t, oversized);
+  assert(bytes(diagnosticLiteral(indexPrecache(oversized.config))) > cap);
+  assert.throws(() => finalizeLoadingWorker(other.directory, oversized.config.revision, other.plan), /exceeds 256 KiB declared budget/);
+  assert(!fs.existsSync(path.join(other.directory, 'sw.js')));
+});
+
+test('indexed diagnostic workers preserve offline and digest checks, including the actor-motion verifier', async t => {
+  const actor = 'patches/splatoon3/runtime/actor-motion.mjs';
+  const clock = 'patches/splatoon3/runtime/clock.mjs';
+  const build = makeBuild(undefined, { [actor]: 'export const fixture = 1;',
+    [clock]: 'import "./actor-motion.mjs";', 'profile.json': '{}' });
+  const { directory, plan } = stageDiagnostic(t, build);
+  const finish = () => finalizeLoadingWorker(directory, build.config.revision, plan);
+  finish();
+  const sw = path.join(directory, 'sw.js'), code = fs.readFileSync(sw, 'utf8');
+  const w = new World(); w.serve(build);
+  const worker = w.worker(build, code);
+  await worker.install(); await worker.activate();
+  w.offline = true;
+  const served = await worker.request(`_versions/${build.config.revision}/${actor}`);
+  assert.equal(await served.response.text(), build.bodies[actor]);
+  const corrupt = new World(); corrupt.serve(build);
+  corrupt.route(`_versions/${build.config.revision}/${actor}`, 'tampered');
+  await assert.rejects(corrupt.worker(build, code).install());
+
+  for (const name of [actor, clock, `_versions/${build.config.revision}/${actor}`]) {
+    const file = path.join(directory, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, name === clock ? build.bodies[clock] : build.bodies[actor]);
+  }
+  fs.writeFileSync(path.join(directory, 'inkwave-build.json'), JSON.stringify({
+    build: { revision: build.config.revision }, artifacts: { [actor]: sha(build.bodies[actor]) },
+  }));
+  const checker = fileURLToPath(new URL('../check-inkwave-actor-motion-preload.mjs', import.meta.url));
+  const verify = () => JSON.parse(execFileSync(process.execPath, [checker, directory], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+  assert.equal(verify().status, 'passed');
+  fs.writeFileSync(sw, diagnosticLiteral(build.config)); // legacy string manifests remain supported
+  assert.equal(verify().status, 'passed');
+  const originalPaths = [...plan.precache];
+  plan.precache = originalPaths.filter(rel => rel !== actor);
+  finish();
+  assert.throws(verify, error => error.stderr.includes('actor-motion must remain in the service-worker precache'));
+  plan.precache = originalPaths;
+  finish();
+  fs.writeFileSync(path.join(directory, '_versions', build.config.revision, actor), 'tampered');
+  assert.throws(verify, error => error.stderr.includes('actor-motion immutable cache identity'));
 });
 
 test('compacted real worker retains revision install, offline replay and integrity rejection', async () => {
