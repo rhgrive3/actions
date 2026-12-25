@@ -108,3 +108,27 @@ test('lifecycle still withholds listeners if the app is hidden during Resume', a
   assert.equal(h.listenerCount('deviceorientation'),1);
   assert.equal(h.prompts.length,1);
 });
+
+test('closing-menu failure keeps the old paused state; stale Resume cannot activate a replacement match', async t => {
+  const failing = await boot(t);
+  await failing.enable();
+  failing.game.pause();
+  let locks = 0;
+  failing.game.input.requestLock = () => { locks++; };
+  failing.view.show = () => { throw Error('screen swap failed'); };
+  assert.throws(() => failing.game.resume(), /screen swap failed/);
+  assert.equal(failing.game.match.paused,true);
+  assert.equal(failing.view.current,'pause');
+  assert.equal(failing.listenerCount('deviceorientation'),0);
+  assert.equal(locks,0);
+  const h = await boot(t);
+  h.game.pause();
+  const next = { state:'playing', paused:true, controller:{enabled:false} };
+  h.view.api.onScreenChange = () => { h.game.match=next; };
+  h.game.input.requestLock = () => { locks++; };
+  h.game.resume();
+  assert.equal(h.game.match,next);
+  assert.equal(next.paused,true);
+  assert.equal(next.controller.enabled,false);
+  assert.equal(locks,0);
+});
