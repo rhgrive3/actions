@@ -3,6 +3,12 @@ import {consumeNativeWork,consumeNativeWorkAsync,NATIVE_INK_POSE_GLSL} from './n
 
 const HIGH_COV_STENCIL_BYPASS_THRESHOLD = 0.72;
 const FACE_BOUNDS_VALUES = 19, FACE_BOUNDS_PAGE = 64;
+// Ink is fully opaque well below this paint amount; edges stay blended.
+const INK_CORE_ALPHA = '0.75';
+function isNativePerfDisabled(name) {
+  const search = globalThis.location?.search;
+  return typeof search === 'string' && new URLSearchParams(search).get('nativePerfDisable')?.split(',').includes(name) === true;
+}
 function isNativePerfExperimentEnabled(name) {
   const search = globalThis.location?.search;
   return typeof search === 'string' && new URLSearchParams(search).get('nativePerfExperiment')?.split(',').includes(name) === true;
@@ -399,6 +405,28 @@ export class NativeInkMesh extends THREE.Mesh {
     this.material.stencilFuncMask=1;this.material.stencilWriteMask=0;
     this.material.stencilFail=this.material.stencilZFail=this.material.stencilZPass=THREE.KeepStencilOp;
     this._stencilMask=mask;this.add(mask);
+    if(!isNativePerfDisabled('ink-core'))this._installOpaqueCore(renderer,material);
+  }
+  // Blended ink cannot hide the floor from the GPU, so the floor below solid
+  // ink was fully shaded and then covered. Write the depth of solid ink before
+  // the opaque stage: the floor behind it fails the depth test, objects in front
+  // still pass, and the ink itself (stronger offset) draws over this depth.
+  // Shares the stencil mask's cheap paint lookup, geometry and uniforms.
+  _installOpaqueCore(renderer,mask){
+    const owner=this,fragmentShader=mask.fragmentShader.replace('.a<0.015)discard','.a<'+INK_CORE_ALPHA+')discard');
+    if(fragmentShader===mask.fragmentShader)return;
+    const material=new THREE.ShaderMaterial({uniforms:mask.uniforms,vertexShader:mask.vertexShader,fragmentShader,
+      side:mask.side,transparent:false,colorWrite:false,depthWrite:true,depthTest:true,toneMapped:false,
+      polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+    Object.defineProperty(material,'visible',{configurable:true,get(){return !!renderer.getRenderTarget?.()?.stencilBuffer;}});
+    const core=new THREE.Mesh(this.geometry,material);
+    Object.defineProperty(core,'geometry',{configurable:true,get(){return owner.geometry;}});
+    core.name='native-ink-core';core.renderOrder=-1000;core.matrixAutoUpdate=false;
+    core.onBeforeRender=(r,scene,camera)=>{
+      owner.onBeforeRender(r,scene,camera);
+      mask.uniforms.uPaint.value=owner.material.userData.uniforms.uPaint.value;
+    };
+    this._opaqueCore=core;this.add(core);
   }
 
   clearPainted() {
@@ -779,6 +807,7 @@ export class NativeInkMesh extends THREE.Mesh {
   dispose() {
     this._detachPaint();
     if(this._stencilMask){this._stencilMask.removeFromParent();this._stencilMask.material.dispose();this._stencilMask=null;}
+    if(this._opaqueCore){this._opaqueCore.removeFromParent();this._opaqueCore.material.dispose();this._opaqueCore=null;}
     this.removeFromParent();
     this._disposeChunks();
     this._geometry?.dispose();

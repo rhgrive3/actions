@@ -329,7 +329,7 @@ export function buildNativeWorld(game,map,current){
    finally { r.setRenderTarget(previousTarget); }
    await stageWarmed;
    if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
-   for(const material of [inkMesh.material,inkMesh._stencilMask?.material]){
+   for(const material of [inkMesh.material,inkMesh._stencilMask?.material,inkMesh._opaqueCore?.material]){
     if(!material)continue;
     const variants=r.properties?.get(material)?.programs;
     if(variants instanceof Map)for(const program of new Set(variants.values()))program.getUniforms?.();

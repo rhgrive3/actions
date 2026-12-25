@@ -517,6 +517,114 @@ export function nativeReuseInkLighting(fragment){
  return out===fragment?fragment:out.replace(main,declarations+'\n'+main);
 }
 
+// Solid ink (gInk == 1) is most of what the overlay shades. INK_LIGHTS leaves
+// it a base coat of F0 0.0012 / F90 0.02 under a glossy clear coat that uses the
+// very same normal, so the base coat's own environment and DFG reads change the
+// result by well under one percent. Solid pixels take them from the clear
+// coat's reads (same mirror direction) and share one set of light angles. Ink
+// edges, where the stage surface shows through, keep Three's full material.
+export function specializeNativeInkLight(fragment){
+ const chunks=THREE.ShaderChunk,once=a=>out.split(a).length===2;
+ const pars='#include <lights_physical_pars_fragment>',begin='#include <lights_fragment_begin>',end='#include <lights_fragment_end>',maps='#include <lights_fragment_maps>';
+ let out=fragment;
+ const dfgRead='material.dfg = texture2D( dfgLUT, vec2( material.roughness, dotNVms ) ).rg;',compensation='material.multiScatteringCompensation = 1.0 + material.specularColorBlended * ( 1.0 / EssMs - 1.0 );';
+ const lightBegin=chunks.lights_fragment_begin,lightEnd=chunks.lights_fragment_end;
+ if(!once(pars)||!once(begin)||!once(end)||!once('clearcoatNormal = normal;')||lightBegin?.split(dfgRead).length!==2||lightBegin.split(compensation).length!==2||!lightEnd)return fragment;
+ if(once(maps))out=out.replace(maps,chunks.lights_fragment_maps);
+ const baseRead='vec3 iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );';
+ const coatRead=/(clearcoatRadiance \+= getIBLRadiance\( geometryViewDir, geometryClearcoatNormal, material\.clearcoatRoughness \);)/g;
+ if(!once(baseRead)||out.match(coatRead)?.length!==1)return fragment;
+ return out.replace(baseRead,'vec3 iblRadiance = vec3( 0.0 );\n\t\tif ( gInk < 1.0 ) iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );')
+  .replace(coatRead,'{ $1 iwInkMirror = clearcoatRadiance; }')
+  .replace(begin,lightBegin.replace(dfgRead,'material.dfg = vec2( 1.0, 0.0 );\n\tif ( gInk < 1.0 ) material.dfg = textureLod( dfgLUT, vec2( material.roughness, dotNVms ), 0.0 ).rg;'))
+  .replace(end,[
+   'if ( gInk < 1.0 ) {',lightEnd,'} else {',
+   ' vec2 iwCoat = textureLod( dfgLUT, vec2( material.clearcoatRoughness, dotNVms ), 0.0 ).rg;',
+   ' vec3 iwBase = material.specularColor * iwCoat.x + material.specularF90 * iwCoat.y;',
+   ' clearcoatSpecularIndirect += clearcoatRadiance * ( material.clearcoatF0 * iwCoat.x + material.clearcoatF90 * iwCoat.y );',
+   ' reflectedLight.indirectSpecular += iwInkMirror * iwBase;',
+   ' reflectedLight.indirectDiffuse += ( irradiance + iblIrradiance ) * BRDF_Lambert( material.diffuseContribution ) * ( 1.0 - iwBase );',
+   '}'].join('\n'))
+  .replace(pars,pars+'\n'+[
+   'vec3 iwInkMirror = vec3( 0.0 );',
+   '#undef RE_Direct',
+   // RE_Direct_Physical with geometryClearcoatNormal == geometryNormal.
+   'void RE_Direct_NativeInk( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {',
+   ' vec3 halfDir = normalize( directLight.direction + geometryViewDir );',
+   ' float dotNL = saturate( dot( geometryNormal, directLight.direction ) ), dotNV = saturate( dot( geometryNormal, geometryViewDir ) );',
+   ' float dotNH = saturate( dot( geometryNormal, halfDir ) ), dotVH = saturate( dot( geometryViewDir, halfDir ) );',
+   ' vec3 irradiance = dotNL * directLight.color;',
+   ' float coat = pow2( material.clearcoatRoughness ), base = pow2( material.roughness );',
+   ' clearcoatSpecularDirect += irradiance * F_Schlick( material.clearcoatF0, material.clearcoatF90, dotVH ) * ( V_GGX_SmithCorrelated( coat, dotNL, dotNV ) * D_GGX( coat, dotNH ) );',
+   ' reflectedLight.directSpecular += irradiance * F_Schlick( material.specularColorBlended, material.specularF90, dotVH ) * ( V_GGX_SmithCorrelated( base, dotNL, dotNV ) * D_GGX( base, dotNH ) ) * material.multiScatteringCompensation;',
+   ' reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseContribution ) * ( 1.0 - F_Schlick( material.specularColor, material.specularF90, dotVH ) );',
+   '}',
+   '#define RE_Direct RE_Direct_NativeInk'].join('\n'));
+}
+
+// The rim between two splats of one team reads mip 1 at four points, and the
+// atlas pages have no mips: each point averages four bilinear reads, 16 in all.
+// The rim already spans a bilinear footprint, so read each point once. Skip
+// fragments without ink, where the slope is multiplied by zero.
+export function specializeNativeInkContour(fragment){
+ const from=/if \(near > 0\.0 && (abs\(l2\.b \/ max\(l2\.a, 1e-3\) - tone\) > 0\.0015\) \{\s*vec2 du = [^\n]*\n)(\s*vec4 t0 = iwPaintLod\([^\n]*\n\s*vec4 t2 = iwPaintLod\([^\n]*\n)/g;
+ if(!fragment.includes('vec4 iwPaintSample0(vec2 uv){')||fragment.match(from)?.length!==1)return fragment;
+ return fragment.replace(from,(_,condition,reads)=>'if (gInk > 0.0 && near > 0.0 && '+condition+reads.replace(/iwPaintLod\(([^,()]*), 1\.0\)/g,'iwPaintSample0($1)'));
+}
+
+// Every inked fragment walks all live ripples (up to 24 in a fight) although
+// most fragments have none near. File the ripples into 32 slabs along x and 32
+// along z, one bit per packed row; a fragment visits only the rows set in both
+// of its slabs, in the original order. The rows, the reach test and the sums are
+// unchanged, and a slab only ever holds rows too many, so the result is too.
+export const NATIVE_RIPPLE_SLABS=32;
+export function nativeRippleSlabs(U,out=new Uint32Array(68)){
+ const N=NATIVE_RIPPLE_SLABS,f=nativeRippleFloats(out),rows=U.uRip.value,reach=U.uRipR.value,n=Math.min(U.uRipActiveCount.value,rows.length);
+ out.fill(0);if(!(n>0))return out;
+ let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity;
+ for(let i=0;i<n;i++){const r=Math.sqrt(reach[i]),{x,z}=rows[i];x0=Math.min(x0,x-r);x1=Math.max(x1,x+r);z0=Math.min(z0,z-r);z1=Math.max(z1,z+r);}
+ // An unbounded or broken row (reach 1e30, NaN): every fragment visits every row.
+ const size=Math.max(x1-x0,z1-z0);
+ if(!(size<1e4&&Math.abs(x0)<1e4&&Math.abs(z0)<1e4)){out.fill(n>=32?0xffffffff:2**n-1,4);return out;}
+ // f holds float32 values, the same ones the shader compares against. Start a
+ // margin early so that a fragment on the rim cannot round to slab -1.
+ const cell=Math.max(size/(N-2),.05);f[0]=x0-cell;f[1]=z0-cell;f[2]=1/cell;f[3]=1;
+ for(let i=0;i<n;i++){
+  const r=Math.sqrt(reach[i]),bit=1<<i;
+  for(let a=0;a<2;a++){
+   const c=a?rows[i].z:rows[i].x,from=Math.max(0,Math.floor((c-r-f[a])*f[2]-.02)),to=Math.min(N-1,Math.floor((c+r-f[a])*f[2]+.02));
+   for(let k=from;k<=to;k++)out[4+a*N+k]|=bit;
+  }
+ }
+ return out;
+}
+const RIPPLE_FLOATS=new WeakMap();
+function nativeRippleFloats(out){let f=RIPPLE_FLOATS.get(out);if(!f)RIPPLE_FLOATS.set(out,f=new Float32Array(out.buffer,out.byteOffset,4));return f;}
+export function specializeNativeInkRipples(fragment,uniforms){
+ const loop=/for \(int i = 0; i < (\d+); i\+\+\) \{\n#ifndef INK_RIPPLE_FULL_TABLE\n\s*if \(i >= uRipActiveCount\) break;\n#endif\n(?=\s*vec4 Pr = uRip\[i\];\n\s*vec3 D = vWPos - Pr\.xyz;\n\s*if \(dot\(D, D\) > uRipR\[)/g;
+ const declaration='uniform vec4 uRipR[6];',U=uniforms;
+ if(!U?.uRip?.value||!U.uRipR?.value||U.uRipActiveCount?.packed!==true||U.uRip.value.length>24||fragment.match(loop)?.length!==1||fragment.split(declaration).length!==2)return fragment;
+ // Read at upload, when this draw's packed rows are final.
+ const words=new Uint32Array(68);
+ U.uNativeRipSlabs={get value(){return nativeRippleSlabs(U,words);}};
+ return fragment.replace(declaration,declaration+'\n'+[
+  'uniform highp uvec4 uNativeRipSlabs[17];',
+  'uint nativeRippleRows(){',
+  ' vec4 grid=uintBitsToFloat(uNativeRipSlabs[0]);',
+  ' ivec2 slab=ivec2(clamp(floor((vWPos.xz-grid.xy)*grid.z),-1.0,32.0));',
+  ' if(min(slab.x,slab.y)<0||max(slab.x,slab.y)>31)return 0u;',
+  ' return uNativeRipSlabs[1+(slab.x>>2)][slab.x&3]&uNativeRipSlabs[9+(slab.y>>2)][slab.y&3];',
+  '}'].join('\n'))
+  .replace(loop,(_,count)=>`uint nativeRows = nativeRippleRows();
+    for (int nativeRow = 0; nativeRow < ${count}; nativeRow++) {
+      if (nativeRows == 0u) break;
+      uint nativeBit = nativeRows & (~nativeRows + 1u); nativeRows ^= nativeBit;
+      int i = int(floatBitsToUint(float(nativeBit)) >> 23) - 127;   // index of the lowest set bit
+`);
+}
+
+const NATIVE_INK_LITE=[['ink-light',specializeNativeInkLight],['ink-contour',specializeNativeInkContour],['ink-ripples',specializeNativeInkRipples]];
+
 export function nativeInkMaterial(paint, murals, texlib, {logicalLift=false,logicalPose=null}={}){
  const detail=enableNativePaintDetail(paint);
  const reuseLighting=!nativePerfDisabled('lighting');
@@ -555,6 +663,13 @@ export function nativeInkMaterial(paint, murals, texlib, {logicalLift=false,logi
     .replace('#include <project_vertex>','#include <project_vertex>\nvNativeDetailPlane = nativeDetailPlane;');
    shader.vertexShader=detail.decoratePageMaskVertex?.(shader.vertexShader)||shader.vertexShader;
   }
+  const applied=[];
+  for(const [name,specialize] of NATIVE_INK_LITE){
+   if(nativePerfDisabled(name))continue;
+   const before=shader.fragmentShader;shader.fragmentShader=specialize(before,shader.uniforms);
+   if(shader.fragmentShader!==before)applied.push(name);
+  }
+  mat.userData.nativeInkLite=applied;
   let logical='transformed';
   if(logicalLift&&!logicalPose?.dense){
    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float nativeInkLift;');
@@ -576,7 +691,7 @@ export function nativeInkMaterial(paint, murals, texlib, {logicalLift=false,logi
  mat.defaultAttributeValues={...mat.defaultAttributeValues,color:[1,1,1],lightUv:[-1,-1]};
  mat.userData.nativeInkLogicalLift=logicalLift;mat.userData.nativeInkLogicalPose=logicalPose;
  mat.userData.nativeLightingReuse=reuseLighting;
- mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(logicalLift?'-logical-lift':'')+(logicalPose?(logicalPose.dense?'-pose-dense':'-pose-indexed'):'')+(detail?'-detail':'')+(reuseLighting?'-reuse-lighting':'')+(detail?.vertexPageMask?'-page-mask':'')+(mat.userData?.iwInkShadingLiteKey?.()||'');return mat;
+ mat.customProgramCacheKey=()=> 'native-ink-overlay-v12'+(logicalLift?'-logical-lift':'')+(logicalPose?(logicalPose.dense?'-pose-dense':'-pose-indexed'):'')+(detail?'-detail':'')+(reuseLighting?'-reuse-lighting':'')+(detail?.vertexPageMask?'-page-mask':'')+NATIVE_INK_LITE.map(([name])=>nativePerfDisabled(name)?'-no-'+name:'').join('')+(mat.userData?.iwInkShadingLiteKey?.()||'');return mat;
 }
 
 // A render-bias patch can move an opaque terrain triangle off its collision
