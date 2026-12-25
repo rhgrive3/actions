@@ -205,7 +205,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
     r.profilerEpoch = 0;
     game._rangeFrameProbe ??= null;
     r.syncProfiler = () => {
-      const enabled = game.settings?.debugMode === true || r.profilerUrlOptIn;
+      const enabled = !r.profilerSuspended && (game.settings?.debugMode === true || r.profilerUrlOptIn);
       if (enabled === r.profilerEnabled) return game._rangeFrameProbe;
       r.profilerEnabled = enabled;
       const epoch = ++r.profilerEpoch;

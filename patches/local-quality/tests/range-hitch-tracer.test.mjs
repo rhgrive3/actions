@@ -356,8 +356,11 @@ test('opt-in profileRange=1 dynamically attaches tracer to existing page recorde
   const tracer=await p.ready;
   assert.ok(tracer, p.snapshot().traceError || 'frame tracer should initialize');
   const trialControls=nodes.find(n=>n.id==='inkwave-debug-ab-controls');
-  assert.equal(trialControls?.children.filter(n=>n.nodeName==='button').length,2,
+  const controlButtons=trialControls?.children.filter(n=>n.nodeName==='button');
+  assert.deepEqual(controlButtons.map(n=>n.dataset.debugTrial).filter(Boolean),['idle','fire'],
     'existing A/B buttons remain on the on-device control bar');
+  assert.equal(controlButtons.filter(n=>n.dataset.debugBreakdown).length,1,'one automatic breakdown button');
+  assert.equal(controlButtons.length,3);
   const densitySelector=trialControls.children.find(n=>n.id==='inkwave-debug-density');
   assert.ok(densitySelector,'user can choose normal, 60% or 100% render density');
   assert.deepEqual(densitySelector.children.map(n=>n.value),['auto','low','high']);
