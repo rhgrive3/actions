@@ -66,6 +66,10 @@ export function adaptTouchLayout(rel, code) {
       "const TOUCH_TAB = { id: 'touch', label: 'Touch', icon: 'hand', rows: [\n" + row, 'touch settings');
   }
   if (rel === 'src/core/mobile.js') {
+    code = connect(code,
+      'function saveLayout(v) { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(v)); } catch { /* private mode */ } }',
+      'function saveLayout(v) { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(v)); return true; } catch { return false; } }',
+      'observable layout persistence result');
     // Let native buttons/selects/ranges receive their touch-generated clicks.
     code = connect(code, "if (e.target.closest?.('#iw-mobile-controls') || e.target === this.canvas) stop(e);",
       "if (!e.target.closest?.('.iwm-edit__bar, .iwm-edit__sel') && (e.target.closest?.('#iw-mobile-controls') || e.target === this.canvas)) stop(e);", 'editor touch actions');

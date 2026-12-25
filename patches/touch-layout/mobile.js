@@ -75,9 +75,13 @@ function installTouchLayout(MobileInput, controls) {
     if (menus._modal || this.editing || Object.keys(clean(this.layout)).length) return;
     const choose = preset => {
       this.layout = { preset };
-      saveLayout(this.layout);
+      const saved = saveLayout(this.layout);
       this._layoutAll();
       menus._closeModal(true);
+      if (!saved) menus.toast?.(text(
+        '配置は今回だけ反映されます。端末に保存できませんでした。',
+        'Layout applied for this session only. It could not be saved on this device.'
+      ), { kind: 'error', ms: 5000 });
     };
     menus._openModal({
       title: text('射撃ボタンの位置', 'Fire button'),
