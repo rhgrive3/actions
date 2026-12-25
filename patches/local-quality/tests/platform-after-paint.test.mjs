@@ -8,7 +8,7 @@ function setup({ hz = 60, work = 5, after = true, channel = true, cap = 60 } = {
   const env = { document: { hidden: false }, performance: { now: () => now }, Date: { now: () => now },
     requestAnimationFrame: cb => { rafs.set(++id, cb); return id; }, cancelAnimationFrame: key => rafs.delete(key),
     setTimeout: (cb, delay) => { timers.set(++id, { cb, at: now + delay }); return id; }, clearTimeout: key => timers.delete(key) };
-  if (channel) env.MessageChannel = class { constructor() { this.port1 = { close() { closed++; } }; this.port2 = { postMessage: () => tasks.push(() => this.port1.onmessage?.()), close() { closed++; } }; } };
+  if (channel) env.MessageChannel = class { constructor() { this.port1 = { close() { closed++; } }; this.port2 = { postMessage: data => tasks.push(() => this.port1.onmessage?.({ data })), close() { closed++; } }; } };
   const owner = { env, active: true, focused: true, subscribe: () => () => {} };
   const driver = new PlatformFrameDriver(owner, (dt, elapsed, time) => { frames.push([dt, elapsed, time]); where.push(inRaf ? 'raf' : 'task'); now += work; }, () => {}, () => cap);
   driver.afterPaint = () => after;
@@ -44,6 +44,25 @@ test('a frame posted before a suspend, stop or dispose never runs', () => {
   }
   const s = setup(); s.driver.start(); s.vsync(0); s.driver.reset('resume'); s.driver.schedule(); s.drain(); s.vsync(1); s.drain();
   assert.equal(s.frames.length, 1); assert.equal(s.frames[0][0], 0, 'no time passes across the suspend');
+});
+
+test('queued messages from both old turns cannot consume the resumed frame’s Worker wait', () => {
+  for (const completedTurns of [0, 1]) {
+    const s = setup();
+    s.driver.start(); s.vsync(0);
+    if (completedTurns) s.tasks.shift()();
+    s.driver.reset('suspend'); s.driver.schedule();
+    // The old queued task has not been delivered when the page’s new rAF runs.
+    s.vsync(1);
+    let framesDuringWorkerReply = null;
+    s.tasks.push(() => { framesDuringWorkerReply = s.frames.length; });
+    s.drain();
+    assert.equal(framesDuringWorkerReply, 0, 'Worker reply precedes the resumed draw');
+    assert.deepEqual(s.frames, [[0, 0, 1000 / 60]], 'one resumed frame, no old frame or extra delay');
+    assert.equal(s.rafs.size + s.timers.size, 1);
+    s.vsync(2); s.drain();
+    assert.equal(s.frames.length, 2, 'normal pacing continues');
+  }
 });
 
 test('the order can change between frames, and a browser without MessageChannel stays classic', () => {

@@ -214,19 +214,21 @@ export class PlatformFrameDriver {
     if (!this._channel) {
       if (typeof Channel !== 'function') return false;
       this._channel = new Channel();
-      this._channel.port1.onmessage = () => {
+      this._channel.port1.onmessage = ({ data: postedGeneration }) => {
         const frame = this._posted;
-        if (!frame) return;
+        // A queued message from before stop/suspend must not consume either
+        // turn of the new frame, even when a fresh rAF has already posted it.
+        if (!frame || postedGeneration !== frame.generation || postedGeneration !== this.generation) return;
         // One more turn of the queue: a match Worker answer that arrived while
         // the browser was updating the display is applied before this frame.
-        if (!frame.waited) { frame.waited = true; this._channel.port2.postMessage(0); return; }
+        if (!frame.waited) { frame.waited = true; this._channel.port2.postMessage(postedGeneration); return; }
         this._posted = null;
         this._callback(frame.now, frame.generation);
       };
     }
     this._posted = { now, generation, waited: false };
     this.metrics.posted = (this.metrics.posted || 0) + 1;
-    this._channel.port2.postMessage(0);
+    this._channel.port2.postMessage(generation);
     return true;
   }
   _queueTimer(delay) {
@@ -290,7 +292,7 @@ export class PlatformFrameDriver {
     if (wait <= 0) this._queueRAF(); else this._queueTimer(wait);
   }
   reset(reason) {
-    this.generation++;
+    this.generation++; this._posted = null;
     if (this.timer !== null) { this.env.clearTimeout?.(this.timer); this.timer = null; this.metrics.timerCancels++; }
     if (this.raf !== null) { this.env.cancelAnimationFrame(this.raf); this.metrics.cancels++; }
     this.raf = null; this.last = this.lastWall = null;
