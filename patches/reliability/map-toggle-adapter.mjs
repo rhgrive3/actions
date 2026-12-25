@@ -11,7 +11,9 @@ export function adaptMapToggle(rel, code) {
       "if (priorNavigationDevice === 'touch' && this.navigationDevice !== 'touch' && this.mobile?.mapOpen && this.mobile._mapOwner === 'touch' && !this._mapToggleKey && !this.padPressed.has(this.pad?.mapping === 'standard' ? 3 : 8)) this.mobile.setMap(false);", 'handoff does not double-toggle an explicit map edge');
   }
   if (rel === 'src/core/mobile.js') {
-    patch('    this.mapOpen = !!open;', '    this.mapOpen = !!open;\n    this.onMapChange?.(this.mapOpen);', 'notify gameplay before releasing pointers');
+    patch("if (p.id === 'map') { this.setMap(p.open || !this.mapOpen); this.pressed.add('map'); }",
+      "if (p.id === 'map') { if (this.setMap(p.open || !this.mapOpen) !== false) this.pressed.add('map'); }", 'do not queue a rejected touch map tap');
+    patch('    this.mapOpen = !!open;', '    if (open && this.canOpenTurfMap?.() === false) return false;\n    this.mapOpen = !!open;\n    this.onMapChange?.(this.mapOpen);', 'admit touch map before taking pointers');
   }
   if (rel === 'src/main.js') {
     patch("if (e.code === 'Escape' || e.code === 'KeyP') { this.pause(); return true; }",
@@ -26,7 +28,7 @@ export function adaptMapToggle(rel, code) {
     code = code.replaceAll('release [TAB] to cancel', 'press [TAB] or [M] to close');
   }
   if (rel !== 'src/game/player.js') return code;
-  patch('    this.mapHeld = false;', '    this.mapHeld = false;\n    if (input?.mobile) input.mobile.onMapChange = open => (G.match?.controller?.input === input ? G.match.controller : this).setTurfMap(open);', 'touch shares controller latch');
+  patch('    this.mapHeld = false;', '    this.mapHeld = false;\n    if (input?.mobile) {\n      const mapController = () => G.match?.controller?.input === input ? G.match.controller : this;\n      input.mobile.canOpenTurfMap = () => mapController().canOpenTurfMap();\n      input.mobile.onMapChange = open => mapController().setTurfMap(open);\n    }', 'touch shares controller latch');
   patch('    if (this.updateRespawnNavigation()) return;', '    this.updateMapInput();\n    if (this.updateRespawnNavigation()) return;', 'map edge before navigation');
   patch(`    if (!standardPad) this.padMapOpen = false;
     if (standardPad && inp.padPressed.has(3)) { this.padMapOpen = !this.padMapOpen; inp.padPressed.delete(3); }
@@ -52,8 +54,15 @@ export function adaptMapToggle(rel, code) {
 
 const METHODS = `  cancelForMapTakeover() { cancelMapGameplay(this); }
 
+  canOpenTurfMap() {
+    // The Game does not show the map during the opening cinematic. The
+    // settled spawn view can accept aiming, but not invisible map ownership.
+    return G.match?.controller !== this || G.match.state !== 'intro';
+  }
+
   setTurfMap(open, owner = this.input.navigationDevice) {
     open = !!open;
+    if (open && !this.canOpenTurfMap()) return false;
     if (this.mapHeld === open) return;
     // Pin contacts belong to one map lifetime, even when close/reopen happens
     // before the diorama receives another presentation frame.
