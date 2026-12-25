@@ -195,7 +195,7 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
     if (!isNative()) return;
     const doc = env.document, at = now(), shown = shownAt(), back = Number.isFinite(shown) ? at - shown : null;
     const background = !!doc?.hidden || (back !== null && back < BACKGROUND_GRACE_MS);
-    const tier = background ? nativeGpuTier() : recordNativeContextLoss();
+    const tier = background ? nativeGpuTier(storage(), at) : recordNativeContextLoss(storage(), at);
     let detail = null;
     try { detail = describe(); } catch { /* the renderer is already gone */ }
     const loss = { at, background, hidden: !!doc?.hidden, sinceShownS: back === null ? null : Math.round(back / 1000), pageAgeS: Math.round((env.performance?.now?.() ?? 0) / 1000), tier, ...detail };
