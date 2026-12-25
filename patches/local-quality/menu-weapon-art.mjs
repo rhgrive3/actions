@@ -19,10 +19,10 @@ import { getPlasticMaterial, getInkMaterial } from '../../src/game/character-mat
 
 const W = 192, H = 128;       // studio reference; the equipped-weapon card asks for twice this
 const STOCK_INK = 0xff8a14;
-const urls = new Map();       // key -> object URL (or '' after a failure)
+const urls = new Map();       // key -> successfully rendered object URL
 const waiting = new Map();    // key -> Set of callbacks
 const pending = [];           // keys, next one first
-let studio = null, frame = 0, inFlight = false, idleTimer = 0;
+let studio = null, frame = 0, inFlight = null, idleTimer = 0;
 
 const keyOf = (id, hex, scale) => id + '|' + hex + '|' + scale;
 // The weapon whose stock model looks like this one with the player's appearance choice applied.
@@ -148,10 +148,19 @@ function frameWeapon(S, d) {
   return true;
 }
 
-function finish(key, url) {
-  urls.set(key, url);
-  const cbs = waiting.get(key); waiting.delete(key);
-  if (cbs) for (const cb of cbs) { try { cb(url || null); } catch (e) { console.error('[weapon art] callback', e); } }
+function finish(key, blob) {
+  const cbs = waiting.get(key);
+  waiting.delete(key);
+  if (!cbs?.size) return;
+  let url = null;
+  if (blob) {
+    try { url = URL.createObjectURL(blob); }
+    catch (e) { console.warn('[weapon art] URL', e); }
+  }
+  // A failed GPU/PNG request is only a failure of this attempt. Keep the
+  // glyph now, but let a later request retry the same appearance.
+  if (url) urls.set(key, url);
+  for (const cb of cbs) { try { cb(url); } catch (e) { console.error('[weapon art] callback', e); } }
 }
 
 function renderWeaponPng(S, r, id, scale, color, environment) {
@@ -181,7 +190,7 @@ function renderWeaponPng(S, r, id, scale, color, environment) {
     r.setRenderTarget(S.rt8);
     r.render(S.presScene, S.presCam);
     const buf = new Uint8Array(w * h * 4);
-    read = r.readRenderTargetPixelsAsync(S.rt8, 0, 0, w, h, buf).then(() => buf);
+    read = r.readRenderTargetPixelsAsync(S.rt8, 0, 0, w, h, buf);
   } finally {
     S.pres.uniforms.tMap.value = null;
     r.setRenderTarget(prevRT);
@@ -189,7 +198,7 @@ function renderWeaponPng(S, r, id, scale, color, environment) {
     r.autoClear = prevAuto;
     S.group.remove(...meshes);
   }
-  return read.then((buf) => new Promise((resolve) => {
+  return read.then((buf) => buf && !r.getContext?.()?.isContextLost?.() ? new Promise((resolve) => {
     const cv = document.createElement('canvas');
     cv.width = w; cv.height = h;
     const ctx = cv.getContext('2d');
@@ -198,7 +207,7 @@ function renderWeaponPng(S, r, id, scale, color, environment) {
     for (let y = 0; y < h; y++) img.data.set(buf.subarray((h - 1 - y) * row, (h - y) * row), y * row);
     ctx.putImageData(img, 0, 0);
     cv.toBlob((blob) => { cv.width = cv.height = 0; resolve(blob); }, 'image/png');
-  }));
+  }) : null);
 }
 
 // Used only by the offline bake script, against the composed browser build.
@@ -218,36 +227,51 @@ export function createStockWeaponThumbnailBaker() {
 function renderOne(key) {
   const r = G.renderer;
   const [id, , scale] = key.split('|');
-  if (!r?.readRenderTargetPixelsAsync) { finish(key, ''); return null; }
+  if (!r?.readRenderTargetPixelsAsync || r.getContext?.()?.isContextLost?.()) return null;
   if (!studio) studio = buildStudio();
-  const png = renderWeaponPng(studio, r, id, scale, inkColor(), G.env?.envMap || null);
-  if (!png) { finish(key, ''); return null; }
-  return png.then((blob) => finish(key, blob ? URL.createObjectURL(blob) : ''),
-    (e) => { console.warn('[weapon art] read', e); finish(key, ''); });
+  return renderWeaponPng(studio, r, id, scale, inkColor(), G.env?.envMap || null);
+}
+
+function schedulePump() {
+  if (inFlight !== null || frame) return;
+  if (pending.length) {
+    clearTimeout(idleTimer); idleTimer = 0;
+    frame = requestAnimationFrame(pump);
+  } else if (studio && !idleTimer) {
+    idleTimer = setTimeout(() => { idleTimer = 0; disposeStudio(); }, 4000);
+  }
 }
 
 function pump() {
   frame = 0;
-  if (inFlight) { frame = requestAnimationFrame(pump); return; }
-  while (pending.length && !waiting.get(pending[0])?.size) { waiting.delete(pending[0]); pending.shift(); }
+  while (pending.length && !waiting.get(pending[0])?.size) waiting.delete(pending.shift());
   const key = pending.shift();
-  if (!key) { clearTimeout(idleTimer); idleTimer = setTimeout(disposeStudio, 4000); return; }
-  clearTimeout(idleTimer);
-  let p = null;
-  try { p = renderOne(key); } catch (e) { console.warn('[weapon art] render', e); finish(key, ''); }
-  if (p) { inFlight = true; p.finally(() => { inFlight = false; }); }
-  frame = requestAnimationFrame(pump);
+  if (!key) { schedulePump(); return; }
+  inFlight = key;
+  const done = blob => {
+    inFlight = null;
+    try { finish(key, blob); } finally { schedulePump(); }
+  };
+  // Schedule from settlement, not once every display refresh while the
+  // driver/PNG encoder is already doing the asynchronous work.
+  try {
+    const work = renderOne(key);
+    if (work) work.then(done, e => { console.warn('[weapon art] read', e); done(null); });
+    else done(null);
+  } catch (e) { console.warn('[weapon art] render', e); done(null); }
 }
 
 /** Ask for a weapon's thumbnail. cb(url|null) may run synchronously on a cache hit. Returns a cancel function. */
 export function requestWeaponThumb(id, cb, scale = 1) {
   const key = keyOf(shownModelId(id), '#' + inkColor().getHexString(), scale);
-  if (urls.has(key)) { cb(urls.get(key) || null); return () => {}; }
+  if (urls.has(key)) { cb(urls.get(key)); return () => {}; }
   let set = waiting.get(key);
-  if (!set) { set = new Set(); waiting.set(key, set); }
+  if (!set) {
+    set = new Set(); waiting.set(key, set);
+    pending.unshift(key);   // what was asked for last is what is on screen now
+  }
   set.add(cb);
-  if (!pending.includes(key)) pending.unshift(key);   // what was asked for last is what is on screen now
-  if (!frame) frame = requestAnimationFrame(pump);
+  schedulePump();
   return () => { set.delete(cb); };
 }
 
