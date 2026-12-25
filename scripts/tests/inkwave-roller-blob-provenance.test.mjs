@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { staticEsModuleImports } from '../lib/inkwave-module-imports.mjs';
 import assert from 'node:assert/strict';
-import { MUSIC_TIMER_SOURCE as body, verifyMusicWorkers } from '../lib/inkwave-roller-blob-provenance.mjs';
+import { MUSIC_TIMER_SOURCE as body, BASELINE_MUSIC_TIMER_SOURCE as baselineBody, verifyMusicWorkers } from '../lib/inkwave-roller-blob-provenance.mjs';
 import { hashBytes, recordLoadedModuleResponse, verifyLoadedModules } from '../lib/inkwave-roller-uuid-comparison.mjs';
 const origin = 'http://127.0.0.1:1234', url = 'blob:' + origin + '/native-worker';
 function fixture() {
@@ -225,8 +225,11 @@ test('real browser observes exact built native music Worker response and creator
     const verified = verifyMusicWorkers(evidence, loaded, manifest);
     assert.equal(verified.length, 1);
     assert.equal(verified[0].owner, owner.slice(1));
-    assert.equal(verified[0].bytes, Buffer.byteLength(body));
-    assert.equal(verified[0].sha256, hashBytes(body));
+    // The built owner decides which of the two reviewed versions must be served.
+    const shipped = [body, baselineBody].filter(source => files.get(owner).toString('utf8').includes(source));
+    assert.equal(shipped.length, 1);
+    assert.equal(verified[0].bytes, Buffer.byteLength(shipped[0]));
+    assert.equal(verified[0].sha256, hashBytes(shipped[0]));
     // Same exact body from a foreign source is still not authorized.
     const foreign = structuredClone(evidence);
     foreign.creations[0].stack = foreign.creations[0].stack.replace('/src/audio/music.js:', '/src/foreign.js:');
@@ -247,4 +250,15 @@ test('the reviewed timer bytes are the ones the audio adapter ships', async () =
   const { readFile } = await import('node:fs/promises');
   const adapter = await readFile(new URL('../../patches/splatoon3/audio-adapter.mjs', import.meta.url), 'utf8');
   assert.ok(adapter.includes("const src = '" + body + "';"));
+});
+test('the historical timer is accepted only when the owner itself ships it', () => {
+  const a = fixture(), old = structuredClone(a.evidence);
+  const oldOwner = `const src=${JSON.stringify(baselineBody)};`, rel = 'src/audio/music.js';
+  for (const row of [old.responses[0], old.creations[0]]) row.body = baselineBody;
+  old.responses[0].sha256 = hashBytes(baselineBody); old.responses[0].bytes = Buffer.byteLength(baselineBody);
+  // Old worker bytes from the current owner: reviewed bytes, wrong version.
+  assert.throws(() => verifyMusicWorkers(old, a.loaded, a.manifest), /Timer literal absent/);
+  old.owners[0].body = oldOwner;
+  a.loaded[rel] = { sha256: hashBytes(oldOwner), bytes: Buffer.byteLength(oldOwner) }; a.manifest.artifacts[rel] = hashBytes(oldOwner);
+  assert.equal(verifyMusicWorkers(old, a.loaded, a.manifest)[0].sha256, hashBytes(baselineBody));
 });
