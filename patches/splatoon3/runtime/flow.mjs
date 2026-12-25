@@ -65,12 +65,16 @@ export function installFlow({ Actor, on, emit, G }, tuning) {
     // The reference storage limit describes ordinary Turf; the custom Boss
     // economy and non-match tools retain their existing accumulation policy.
     const activated = awardFlow(flow, action, value, cfg, G.match?.mode === 'turf', bonusFp);
-    if (activated) emit('actor:flow', { actor: a, active: true });
     // The official trigger is entering/extending Flow, rather than a passive
     // stream of paint for the entire active period. Radius remains calibration.
     if (activated || wasActive && extendsFlow(action)) {
+      // A replayed event still drives Flow/HUD; its paint is already in the
+      // Worker's atlas. A synchronous listener can also retire this world.
+      const match = G.match, paint = G.paint, replay = match?._presentingWorkerReply;
+      if (activated) emit('actor:flow', { actor: a, active: true });
+      if (replay || G.match !== match || G.paint !== paint) return;
       const p = a.pos.clone(); p.y += 0.15;
-      G.paint.splat(p, cfg.paintRadius, a.team, { kind: 'trail', seed: 0.5 });
+      paint.splat(p, cfg.paintRadius, a.team, { kind: 'trail', seed: 0.5 });
     }
   }
   const firstBonusFp = Number.isFinite(cfg.progress?.firstSplatBonus) && cfg.progress.firstSplatBonus > 0
