@@ -176,6 +176,12 @@ function setPixelRatio(R, pr) {
   R._fxaaTexel(R._w, R._h, pr);
 }
 
+const liveCounters = (game, at) => ({
+  at, ticks: game.s3Clock?.ticks, work: game._iwWorkAcc || 0, workN: game._iwWorkN || 0,
+  posted: game.platform?.driver?.metrics?.posted,
+});
+const liveCounterDelta = (after, before) => Number.isFinite(after) && Number.isFinite(before) && after >= before ? after - before : null;
+
 export function breakdownBlockedReason(game, world, env = globalThis) {
   const m = world?.match;
   if (world?.netm || m?.net || (world?.net && world.net.state !== 'offline')) return 'オンラインでは使えません';
@@ -299,24 +305,40 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         const restore = arm === 'liveNoHud' ? hideOverlays(env, canvas, keep) : null;
         drawNothing = arm === 'liveNoDraw';
         if (paceSet) game.afterPaint = arm === 'liveAfter';
-        const posted = platform?.driver?.metrics?.posted || 0;
-        const ticks = game.s3Clock?.ticks, work = game._iwWorkAcc || 0, workN = game._iwWorkN || 0, t0 = now();
-        block = { arm, gap: [], gpu: [], cpu: [], from: t0 + liveSkipMs }; last = null;
+        const t0 = now(), windowAt = t0 + liveSkipMs, stopAt = windowAt + liveMs;
+        let first = liveSkipMs <= 0 ? liveCounters(game, t0) : null, lastSample = null;
+        let end = t0;
+        block = { arm, gap: [], gpu: [], cpu: [], from: first ? t0 : Infinity }; last = null;
         const lag = [];
-        try { while (now() - t0 < liveSkipMs + liveMs) {
-          await next(); check();
-          if (paceInvalid !== null) break;
-          timer.poll();
-          // Fixed ticks handed to the match Worker and not answered yet.
-          const w = game.matchWorkerStats;
-          if (w?.state === 'running' && now() >= block.from && Number.isFinite(w.sentTicks - w.ticks)) lag.push(w.sentTicks - w.ticks);
-        } }
-        finally { restore?.(); drawNothing = false; }
+        try {
+          while (now() < stopAt) {
+            await next(); check();
+            if (paceInvalid !== null) break;
+            const at = end = now();
+            // A callback crossing the warm-up boundary can already have drawn,
+            // simulated or queued a message. Admit only work after this snapshot.
+            if (!first && at >= windowAt && at < stopAt) {
+              first = liveCounters(game, at);
+              block.from = at;
+            } else if (first) {
+              // Fixed ticks sent to the match Worker but not acknowledged yet,
+              // not the age of the state actually displayed.
+              const w = game.matchWorkerStats;
+              if (w?.state === 'running' && Number.isFinite(w.sentTicks - w.ticks)) lag.push(w.sentTicks - w.ticks);
+            }
+            timer.poll();
+          }
+          if (first) lastSample = liveCounters(game, end);
+        } finally { restore?.(); drawNothing = false; }
         if (paceInvalid !== null) { block = null; break; }
-        const n = (game._iwWorkN || 0) - workN;
-        block.jsMs = n > 0 ? round(((game._iwWorkAcc || 0) - work) * 1000 / n) : null;
-        block.ticksPerSecond = Number.isFinite(ticks) ? round((game.s3Clock.ticks - ticks) * 1000 / (now() - t0)) : null;
-        block.posted = (platform?.driver?.metrics?.posted || 0) - posted;
+        const span = lastSample ? lastSample.at - first.at : 0;
+        const n = span > 0 ? liveCounterDelta(lastSample.workN, first.workN) : null;
+        const work = span > 0 ? liveCounterDelta(lastSample.work, first.work) : null;
+        const ticks = span > 0 ? liveCounterDelta(lastSample.ticks, first.ticks) : null;
+        block.jsMs = n > 0 && work !== null ? round(work * 1000 / n) : null;
+        block.ticksPerSecond = ticks !== null ? round(ticks * 1000 / span) : null;
+        block.posted = span > 0 ? liveCounterDelta(lastSample.posted, first.posted) : null;
+        block.observedMs = span > 0 ? span : null;
         block.lag = lag; live.push(block); block = null;
       }
       if (paceInvalid !== null) break;
@@ -436,8 +458,10 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     const liveSummary = summarizeBlocks(live, 'live');
     for (const arm of liveArms) if (liveSummary[arm]) {
       const own = live.filter(b => b.arm === arm);
-      liveSummary[arm].postedFrames = own.reduce((n, b) => n + b.posted, 0);
-      liveSummary[arm].jsMs = round(median(own.map(b => b.jsMs).filter(Number.isFinite)));
+      const posted = own.map(b => b.posted).filter(Number.isFinite);
+    liveSummary[arm].postedFrames = posted.length === own.length ? posted.reduce((n, count) => n + count, 0) : null;
+    liveSummary[arm].observedMs = round(own.length && own.every(b => b.observedMs !== null) ? own.reduce((n, b) => n + b.observedMs, 0) : null);
+        liveSummary[arm].jsMs = round(median(own.map(b => b.jsMs).filter(Number.isFinite)));
       const lag = own.flatMap(b => b.lag);
       liveSummary[arm].workerLagTicks = lag.length ? { mean: round(mean(lag)), p95: round(p95(lag)), n: lag.length } : null;
       liveSummary[arm].ticksPerSecond = round(median(own.map(b => b.ticksPerSecond).filter(Number.isFinite)));
@@ -468,7 +492,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       gpuTimer: timer.stats, lastContextLoss: lastLoss(env), live: liveSummary, frozen: frozenSummary, skipped,
       baseByTime: frozen.filter(b => b.arm === 'base').map(b => [round(mean(b.gap)), round(median(b.gpu))]),
       objects: Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])),
-      note: 'ms. gap=interval between draws, gpu=EXT_disjoint_timer_query elapsed around the draw, cpu=JS time inside the draw. d*=arm minus neighbouring baselines. Deltas are not additive.',
+      note: 'ms. gap=interval between draws, gpu=EXT_disjoint_timer_query elapsed around the draw, cpu=JS time inside the draw. d*=arm minus neighbouring baselines. Deltas are not additive. Live counters start from the first whole observation after warm-up; workerLagTicks is a sent-minus-acknowledged backlog, not displayed-state age.',
     });
     return report;
   } finally {
