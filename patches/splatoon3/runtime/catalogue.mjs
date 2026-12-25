@@ -87,6 +87,7 @@ export function installCatalogueLoadout(api) {
     }
     const help=document.createElement('p');help.setAttribute('aria-live','polite');panel.append(help);
     const reset=document.createElement('button');reset.type='button';reset.textContent='標準セットに戻す';
+    reset.addEventListener('keydown',e=>{ if (['Enter', 'NumpadEnter', ' ', 'Tab'].includes(e.key)) e.stopPropagation(); });
     reset.addEventListener('click',()=>save(true));panel.append(reset);
     const gear=screen.el.querySelector('details.s3-gear');
     if(gear){const summary=gear.querySelector('summary');if(summary)summary.textContent='サブ・スペシャル・ギア';gear.insertBefore(panel,summary?.nextSibling||null);}else body.append(panel);
