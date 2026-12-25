@@ -1,5 +1,6 @@
 // Runs inside a new, same-origin, disposable offline game frame; never invoked from normal matches.
 import {scaleFor,seededCall,tickSeed,stats,ackBarrier} from './profile-lab-contract.mjs';
+import {watchProfileArm,releaseProfileArm,profileRendererLost} from './profile-lab-lifecycle.mjs';
 const now=()=>performance.now(), delay=ms=>new Promise(r=>setTimeout(r,ms));
 function fail(s){throw new Error(s);}
 function check(ok,s){if(!ok)fail(s);}
@@ -30,10 +31,12 @@ const relevant=G=>({
     a.grounded,a.stats?.turf,a.bot?.mode,a.yaw,a.aimPitch]),
   shots:G.projectiles.list.map(s=>[s.wid,s.team,s.damage,vec(s.pos),vec(s.vel)]),
   events:G.match.events.map(e=>[e.t,G.match.actors.indexOf(e.victim),G.match.actors.indexOf(e.attacker),e.cause])});
-async function snapshot(G) {
+async function snapshot(G,cap) {
   const grid=G.paint.grid;
   check(ArrayBuffer.isView(grid),'paint-grid-unavailable');
-  return await jsonHash([await digest(grid),relevant(G)]);
+  const ownership=await digest(grid);
+  cap();
+  return await jsonHash([ownership,relevant(G)]);
 }
 function detect(G,g,p,arm) {
   const R=g.R,r=R.renderer,m=G.match;
@@ -54,12 +57,55 @@ function detect(G,g,p,arm) {
     stageData:G.level.native?'native':'procedural',device:{touch:!!g.mobile?.touch,dpr:window.devicePixelRatio},
     palette:[...G.teamHex||[]],cachePolicy:'separate realms; same unpurged browser cache; cold/warm physical state unknown'};
 }
-export async function runArm(p,tag,onPhase=()=>{},initializePresentation=null) {
-  const arm=p.arms[tag],g=await until(()=>globalThis.__G?.game?.debug&&__G.game,120000,'boot-timeout'), G=__G;
+export async function runArm(p,tag,onPhase=()=>{},initializePresentation=null,signal) {
   check(window.parent!==window && new URLSearchParams(location.search).get('offlineProfileLab')==='1','not-isolated-diagnostic');
+  const lifetime=watchProfileArm(document,signal), owned={};
+  let phase='boot', samples=0, result;
+  const progress=s=>{lifetime.check();phase=s;onPhase(s);};
+  const saveCount=n=>{samples=n;};
+  try {
+    lifetime.check();
+    result=await lifetime.race(runProtected(p,tag,progress,initializePresentation,lifetime,owned,saveCount));
+    lifetime.check();
+    // Covers a lost context whose canvas event has not been delivered yet.
+    const g=owned.game;
+    if(profileRendererLost(g,g?.R?.renderer))lifetime.rendererLost();
+    lifetime.check();
+  } catch(error) {
+    const g=owned.game, r=g?.R?.renderer??owned.renderer, canvas=r?.domElement;
+    result={status:'unavailable',reason:String(error?.message||error).slice(0,180),failure:{
+      arm:tag,phase,observedBy:lifetime.observedBy,requestedStage:safeId(p.stage),stage:safeId(g?.mapDef?.id),quality:safeId(g?.settings?.quality),
+      capturedFrames:samples,tick:Number.isSafeInteger(g?.s3Clock?.ticks)?g.s3Clock.ticks:null,
+      drawingBuffer:canvas?[canvas.width,canvas.height]:null, textures:r?.info?.memory?.textures??null,
+      geometries:r?.info?.memory?.geometries??null, worker:safeId(g?.matchWorkerStats?.state),
+    }};
+  } finally {
+    lifetime.close(); // deliberate context release is not a lost benchmark
+    const cleanup=releaseProfileArm(owned,id=>cancelAnimationFrame(id));
+    if(result)result.cleanup=cleanup;
+  }
+  return result;
+}
+async function runProtected(p,tag,onPhase,initializePresentation,lifetime,owned,saveCount) {
+  const arm=p.arms[tag],g=await until(()=>{
+    lifetime.check();
+    const world=globalThis.__G, game=world?.game, renderer=game?.R?.renderer??world?.renderer;
+    // The initial renderer exists before debug controls; a loss may already have happened.
+    if(world&&localOnly(world)&&profileRendererLost(game,renderer)){
+      owned.game=game;owned.renderer=renderer;lifetime.rendererLost();lifetime.check();
+    }
+    return game?.debug&&game;
+  },120000,'boot-timeout');
+  lifetime.check();
+  const G=__G;
   check(localOnly(G)&&G.mode==='menu','offline-menu-required');
-  check(!document.hidden,'page-hidden');check(!g.input?.pad?.connected,'physical-controller-present');
-  const cap=()=>{check(!document.hidden,'page-hidden');check(!g.R?._contextLost && !g.platform?.rendererLost,'webgl-context-lost');check(localOnly(G),'online-not-supported');};
+  owned.game=g;
+  const cap=()=>{
+    if(g.R?._contextLost||g.platform?.rendererLost)lifetime.rendererLost();
+    lifetime.check();check(!document.hidden,'page-hidden');check(localOnly(G),'online-not-supported');
+  };
+  cap();check(!g.input?.pad?.connected,'physical-controller-present');
+  onPhase('setup');
   const canonical=new URL(document.baseURI).pathname.match(/\/_versions\/([a-f\d]{64})\//)?.[1];
   check(!!canonical,'immutable-build-revision-unavailable');
   const opts={...g.settings,debugMode:arm.profiler};
@@ -70,12 +116,18 @@ export async function runArm(p,tag,onPhase=()=>{},initializePresentation=null) {
   g.settings=opts;G.settings=opts;
   g.R.applySettings?.(opts);g.R.setDynamicScale(scaleFor(arm));
   g.platform.profilerUrlOptIn=arm.profiler;g.platform.syncProfiler();
-  if(arm.profiler){const probe=await until(()=>g._rangeFrameProbe,15000,'profiler-not-installed');check(!!await probe.ready,'profiler-load-failed');}
+  if(arm.profiler){
+    const probe=await until(()=>{cap();return g._rangeFrameProbe;},15000,'profiler-not-installed');
+    cap();const ready=await probe.ready;cap();
+    check(!!ready,'profiler-load-failed');
+  }
+  cap();
   g.profile={...g.profile,weapon:p.weapon};
   const seed=p.seed;
   let barrier=null;
   const fixture=g._iwABFixture={seed,setup:fn=>seededCall(Math,tickSeed(seed,-1),fn),
-    bindWorker(w,stats){barrier?.dispose();barrier=ackBarrier(w,stats);}};
+    bindWorker(w,stats){barrier?.dispose();owned.worker=w;owned.workerStats=stats;
+      barrier=owned.barrier=ackBarrier(w,stats);}};
   const pick=g._pickPalette;
   if(typeof pick==='function') g._pickPalette=function(...args){return seededCall(Math,seed,()=>pick.apply(this,args));};
   onPhase('start');
@@ -101,7 +153,9 @@ export async function runArm(p,tag,onPhase=()=>{},initializePresentation=null) {
     cap();check(!m.paused&&G.match===m,'match-changed-or-paused');
     check(!(input.keys?.size||input.pad?.connected||mobile?.moveX||mobile?.moveY||input.mouse?.right||input.mouse?.dx||input.mouse?.dy),'external-input');
     g.debug.fire(fire);
-    const block=await new Promise((resolve,reject)=>requestAnimationFrame(stamp=>{
+    const block=await new Promise((resolve,reject)=>{owned.raf=requestAnimationFrame(stamp=>{
+      owned.raf=null;
+      try{cap();}catch(error){reject(error);return;}
       // Include only synchronous callback work. ACK/message scheduling is outside this scope.
       const at=now(),timeline=g._iwDebugTimeline,token=timeline?.beginFrame(stamp,null,'offline-ab-fixture');
       let c0;const sentBefore=worker()?.sent??null;
@@ -110,11 +164,13 @@ export async function runArm(p,tag,onPhase=()=>{},initializePresentation=null) {
       }catch(error){reject(error);return;}
       finally{if(token)timeline.endFrame(token);}
       const end=now();resolve({at,body:end-at,c0,ts:at,end,sentBefore});
-    }));
+    });});
+    cap();
     const {at,body,c0,ts}=block;
     let completed=block.end;
     if(arm.worker){const w=worker();check(w?.state==='running'&&w.sent===block.sentBefore+1,'worker-one-packet-per-step-required');
       completed=(await barrier.wait(w.sent)).at;
+      cap();
     }
     const c1=g.s3Clock?.ticks;
     check(c1-c0===1,'not-one-authoritative-tick');
@@ -128,7 +184,8 @@ export async function runArm(p,tag,onPhase=()=>{},initializePresentation=null) {
   check(!m.local?.s3?.squidSpawn?.initial,'spawn-did-not-settle');
   onPhase('warm');for(let i=0;i<p.warm;i++)await frame(false,false);
   check(m.state==='playing'&&m.local?.alive,'unstable-start-state');
-  const context={...detect(G,g,p,arm),revision:canonical,fire:arm.fire,initialState:await snapshot(G),
+  const initialState=await snapshot(G,cap);cap();
+  const context={...detect(G,g,p,arm),revision:canonical,fire:arm.fire,initialState,
     initialCamera:[...G.camera.position.toArray(),...G.camera.quaternion.toArray(),g.rig.yaw,g.rig.pitch]};
   if(!context.roster.length||!context.palette.length)fail('empty-match-identity');
   const baseline=JSON.stringify(detect(G,g,p,arm));
@@ -136,7 +193,7 @@ export async function runArm(p,tag,onPhase=()=>{},initializePresentation=null) {
   let firedCommands=0, observedEligible=0,inkUseTicks=0,projectileTicks=0,priorInk=m.local.ink;lastStart=null;
   onPhase('measure');
   for(let i=0;i<p.frames;i++) {
-    const r=await frame(arm.fire,true);samples.push(r);
+    const r=await frame(arm.fire,true);cap();samples.push(r);saveCount(samples.length);
     const s=now();
     const observed=detect(G,g,p,arm);
     if(JSON.stringify(observed)!==baseline)for(const [key,v] of Object.entries(observed))if(JSON.stringify(v)!==JSON.stringify(context[key]))drifts.add(key);
@@ -149,11 +206,14 @@ export async function runArm(p,tag,onPhase=()=>{},initializePresentation=null) {
   g.debug.fire(false);
   if(!observedEligible || arm.fire&&firedCommands===0 || !arm.fire&&firedCommands!==0)drifts.add('effective-fire-command');
   if(p.factor==='fire'&&arm.fire&&!inkUseTicks&&!projectileTicks)drifts.add('no-observed-local-firing-effect');
+  onPhase('export');
+  const checkpointDigests=await Promise.all(checkpoints.map(jsonHash));cap();
+  const finalState=await snapshot(G,cap);cap();
   const result={status:'captured',context,startTick,finalTick:g.s3Clock.ticks,sampleCount:samples.length,drifts:[...drifts],
     commands:{script:p.script,from:startTick,to:g.s3Clock.ticks,fire:arm.fire,shotsHeldTicks:firedCommands,eligibleTicks:observedEligible,inkUseTicks,localProjectileVisibleTicks:projectileTicks},
-    checkpoints:await Promise.all(checkpoints.map(jsonHash)),finalState:await snapshot(G),metrics:Object.fromEntries(Object.keys(samples[0]).map(k=>[k,stats(samples.map(s=>s[k]))])),
+    checkpoints:checkpointDigests,finalState,metrics:Object.fromEntries(Object.keys(samples[0]).map(k=>[k,stats(samples.map(s=>s[k]))])),
     limitations:['Fixture measures serialized one-input/one-step/one-ACK, not free-running Worker queue overlap.','Fixed-dt production callback; callback wall time includes profiler and CPU-side submission, not GPU completion or displayed FPS.','State digest covers actors, projectiles, match events, score and complete ownership grid; does not prove pixel equivalence or every private object.']};
   g._iwDebugTimeline?.setComparisonReader?.(()=>({schema:p.schema,factor:p.factor,arm:tag,context,metrics:result.metrics}));
   if(arm.profiler){try{result.profile=JSON.parse(g._rangeFrameProbe.report());}finally{g._iwDebugTimeline?.setComparisonReader?.(null);}}
-  barrier?.dispose();return result;
+  cap();return result;
 }
