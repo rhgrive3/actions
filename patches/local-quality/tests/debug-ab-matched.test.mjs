@@ -32,7 +32,7 @@ function harness() {
   const original=new Function('document','G','dynamicResolutionBudget','globalThis','return ({'+dynMethod+'})._dynRes')(
     doc,G,dynamicResolutionBudget,{performance:{now:()=>t}});
   const game={_dynRes:original,_iwLastCap:60,R,match:m,mobile:{touch:true},
-    settings:{quality:'high',frameRate:'auto',bloom:true}};
+    settings:{quality:'low',frameRate:'auto',bloom:true}};
   const tracer={lastFrameMetrics:()=>last,gpuMode:'whole-frame'};
   const debug=installDebugAB({probe:{},tracer,game,env:{document:doc,__G:G},now:()=>t});
   const next=(ms=25)=>{

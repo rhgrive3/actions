@@ -96,6 +96,65 @@ export function specializeNativeSourceLowLambert(shader){
  return true;
 }
 
+// Matte source surfaces have one roughness, no normal map and no metal, so every
+// light term is either a constant times the albedo or a broad highlight. Evaluate
+// those terms once per vertex with Three's own formulas and leave the fragment
+// with the texture, the shadow and one multiply-add. Runs after
+// specializeNativeSourceAmbient(shader,true,true), whose environment samples and
+// front/back selection it reuses. Any other light setup keeps the original path.
+const NATIVE_VERTEX_LIGHT_SETUP='NUM_DIR_LIGHTS == 1 && NUM_HEMI_LIGHTS == 1 && NUM_POINT_LIGHTS == 0 && NUM_SPOT_LIGHTS == 0 && NUM_RECT_AREA_LIGHTS == 0 && NUM_SUN_LIGHTS == 0 && ! defined( USE_LIGHT_PROBES ) && ! defined( USE_LIGHT_PROBES_GRID )';
+export function specializeNativeVertexLight(shader){
+ const vertexPars='#include <envmap_physical_pars_fragment>\nuniform float roughness;\n',vertexEnd='#include <fog_vertex>';
+ const start='#include <lights_physical_fragment>',end='#include <lights_fragment_end>',common='#include <common>';
+ const vertex=shader.vertexShader,fragment=shader.fragmentShader;
+ if(!vertex?.includes('vNativeRadianceBack=')||!vertex.includes(vertexPars)||!vertex.includes(vertexEnd)||!fragment?.includes('vNativeRadianceFront'))return false;
+ const from=fragment.indexOf(start),to=fragment.indexOf(end,from);
+ if(from<0||to<0||!fragment.includes(common))return false;
+ // x,y: front diffuse/highlight factor of the key light; z,w: the same for the back face.
+ const varying='#if '+NATIVE_VERTEX_LIGHT_SETUP+'\n#define NATIVE_VERTEX_LIGHT\nvarying vec4 vNativeDirect;\n#endif\n';
+ shader.vertexShader=vertex.replace(vertexPars,vertexPars+varying+[
+  '#ifdef NATIVE_VERTEX_LIGHT',
+  'uniform vec3 ambientLightColor;uniform sampler2D dfgLUT;',
+  'struct DirectionalLight{vec3 direction;vec3 color;};uniform DirectionalLight directionalLights[ NUM_DIR_LIGHTS ];',
+  'struct HemisphereLight{vec3 direction;vec3 skyColor;vec3 groundColor;};uniform HemisphereLight hemisphereLights[ NUM_HEMI_LIGHTS ];',
+  // In: environment irradiance/radiance for this side. Out: albedo factor / added highlight.
+  'vec2 nativeLight(vec3 n,vec3 v,inout vec3 irradiance,inout vec3 radiance){',
+  ' const float f0=0.04;float rough=min(max(roughness,0.0525),1.0),a2=pow2(pow2(rough));',
+  ' float dotNV=saturate(dot(n,v));vec2 fab=textureLod(dfgLUT,vec2(rough,dotNV),0.0).rg;',
+  ' float single=f0*fab.x+fab.y,ems=1.0-fab.x-fab.y,favg=f0+(1.0-f0)*0.047619;',
+  ' float multi=single*favg/(1.0-ems*favg)*ems,keep=(1.0-single-multi)*RECIPROCAL_PI;',
+  ' vec3 hemi=mix(hemisphereLights[0].groundColor,hemisphereLights[0].skyColor,0.5*dot(n,hemisphereLights[0].direction)+0.5);',
+  ' radiance=radiance*single+irradiance*(multi*RECIPROCAL_PI);irradiance=(irradiance+hemi+ambientLightColor)*keep;',
+  ' vec3 l=directionalLights[0].direction,h=normalize(l+v);float dotNL=saturate(dot(n,l)),dotVH=saturate(dot(v,h));',
+  ' float fresnel=exp2((-5.55473*dotVH-6.98316)*dotVH),f=f0*(1.0-fresnel)+fresnel;',
+  ' float gv=dotNL*sqrt(a2+(1.0-a2)*pow2(dotNV)),gl=dotNV*sqrt(a2+(1.0-a2)*pow2(dotNL));',
+  ' float d=pow2(saturate(dot(n,h)))*(a2-1.0)+1.0;',
+  ' float ggx=f*(0.5/max(gv+gl,EPSILON))*(RECIPROCAL_PI*a2/pow2(d));',
+  ' return dotNL*vec2(RECIPROCAL_PI*(1.0-f),ggx*(1.0+f0*(1.0/(fab.x+fab.y)-1.0)));',
+  '}',
+  '#endif\n'].join('\n'))
+  .replace(vertexEnd,[
+  '#ifdef NATIVE_VERTEX_LIGHT',
+  'vec3 nativeFrontNormal=nativeSingle?nativeNormal:normalize(transformedNormal);',
+  'vNativeDirect.xy=nativeLight(nativeFrontNormal,nativeView,vNativeIrradianceFront,vNativeRadianceFront);',
+  'if(nativeSingle){vNativeDirect.zw=vNativeDirect.xy;vNativeIrradianceBack=vNativeIrradianceFront;vNativeRadianceBack=vNativeRadianceFront;}',
+  'else vNativeDirect.zw=nativeLight(-nativeFrontNormal,nativeView,vNativeIrradianceBack,vNativeRadianceBack);',
+  '#endif',vertexEnd].join('\n'));
+ shader.fragmentShader=(fragment.slice(0,from)+[
+  '#ifdef NATIVE_VERTEX_LIGHT',
+  'vec2 nativeDirect=gl_FrontFacing?vNativeDirect.xy:vNativeDirect.zw;',
+  '#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0',
+  'if(receiveShadow&&nativeDirect.x>0.0)nativeDirect*=getShadow(directionalShadowMap[0],directionalLightShadows[0].shadowMapSize,directionalLightShadows[0].shadowIntensity,directionalLightShadows[0].shadowBias,directionalLightShadows[0].shadowRadius,vDirectionalShadowCoord[0]);',
+  '#endif',
+  'reflectedLight.directDiffuse=diffuseColor.rgb*directionalLights[0].color*nativeDirect.x;',
+  'reflectedLight.directSpecular=directionalLights[0].color*nativeDirect.y;',
+  'reflectedLight.indirectDiffuse=diffuseColor.rgb*(gl_FrontFacing?vNativeIrradianceFront:vNativeIrradianceBack);',
+  'reflectedLight.indirectSpecular=gl_FrontFacing?vNativeRadianceFront:vNativeRadianceBack;',
+  '#else\n'].join('\n')+fragment.slice(from,to+end.length)+'\n#endif'+fragment.slice(to+end.length))
+  .replace(common,common+'\n'+varying);
+ return true;
+}
+
 // Conservative per-vertex cone around its authored normal. A byte rounded
 // upward includes every incident geometric normal plus a numerical margin.
 // Inverted normals, thin/invalid triangles and unused vertices keep both
@@ -161,6 +220,19 @@ export function nativePerfDisabled(name){
  return typeof search==='string'&&new URLSearchParams(search).get('nativePerfDisable')?.split(',').includes(name)===true;
 }
 
+// three.js sorts opaque meshes by material, so distant scenery was often shaded
+// first and then painted over by the arena in front of it. Draw the arena, then
+// the stage's own scenery, then cut-outs (their discard defeats hidden-surface
+// removal on tile GPUs), all before the surrounding world at 0.25. Opaque depth
+// testing keeps the image; blended meshes and ink underlays keep their order.
+export function orderNativeDraws(group){
+ for(const mesh of group.children){
+  const mat=mesh.material;
+  if(!mesh.isMesh||mesh.renderOrder!==0||!mat||Array.isArray(mat)||mat.transparent||mat.depthWrite===false||mat.depthTest===false)continue;
+  if(mat.alphaTest>0)mesh.renderOrder=.1875;
+  else if(mesh.userData.nativeObject?.background)mesh.renderOrder=.125;
+ }
+}
 // A conservative same-camera single-triangle occlusion certificate.
 // All eight corners of the target box must project strictly inside an
 // unclipped opaque triangle, and even its farthest depth must be nearer
@@ -1426,17 +1498,20 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
   const setLowMode=next=>{const v=!glass&&next==='low';if(v===lowModeState.active)return false;lowModeState.active=v;return true;};
   const useLowLambert=()=>lowModeState.active&&!mat.normalMap&&!mat.roughnessMap&&mat.metalness===0;
   const roughSpecular=()=>mat.roughness>=.7&&!mat.roughnessMap&&mat.metalness===0;
+  // ?nativePerfDisable=vertex-light restores the per-pixel light for comparison.
+  const vertexLight=()=>!glass&&roughSpecular()&&!mat.normalMap&&!nativePerfDisabled('vertex-light');
   const syncChannelProgram=()=>{
     mat.onBeforeCompile=shader=>{
      const low=useLowLambert();
-     specializeNativeSourceAmbient(shader,low?false:roughSpecular(),true);
+     const ambient=specializeNativeSourceAmbient(shader,low?false:roughSpecular(),true);
      if(low)specializeNativeSourceLowLambert(shader);
+     else if(ambient&&vertexLight())specializeNativeVertexLight(shader);
      if(mat.alphaMap&&channels.opacity==='r')shader.fragmentShader=shader.fragmentShader.replace('#include <alphamap_fragment>',THREE.ShaderChunk.alphamap_fragment.replace('.g;','.r;'));
      if(mat.roughnessMap&&channels.rough==='r')shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',THREE.ShaderChunk.roughnessmap_fragment.replace('texelRoughness.g','max(texelRoughness.r, 0.55)'));
     };
     mat.customProgramCacheKey=()=>useLowLambert()
      ?`native-ambient-low-v1-${mat.alphaMap&&channels.opacity==='r'?'r':'g'}`
-     :`native-ambient-v5-${roughSpecular()?1:0}-${mat.alphaMap&&channels.opacity==='r'?'r':'g'}-${mat.roughnessMap&&channels.rough==='r'?'r':'g'}`;
+     :`native-ambient-v5-${roughSpecular()?1:0}-${mat.alphaMap&&channels.opacity==='r'?'r':'g'}-${mat.roughnessMap&&channels.rough==='r'?'r':'g'}${vertexLight()?'-vl':''}`;
   };
   syncChannelProgram();
   mat.defaultAttributeValues={...mat.defaultAttributeValues,nativeNormalCone:[1]};
@@ -1633,6 +1708,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
    yield;
   }
  }
+ if(!nativePerfDisabled('draw-order'))orderNativeDraws(group);
  if(occlusion)yield* installNativeOcclusion(group,metrics);
  completed=true;
  return {group,inkTopology,takeInkDisplayPositions(){const positions=inkDisplayPositions;inkDisplayPositions=null;return positions;},optimizationMetrics:optimization?optimizationMetrics:null,currentTextures(){return liveTextures;},updateTextures(next,quality){
