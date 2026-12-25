@@ -2,13 +2,13 @@
   "schema": 2,
   "id": "inkblot",
   "sourceStageSha256": "a4b40c2af3f6cf60beaa3f415b4c2dabd58151cd76d4d6597c8201c612dd40d8",
-  "rulesSha256": "19b345f4121aa8e1c05332e44441af091dbd9ef6b7ead8d80ba5028ebd9312a8",
+  "rulesSha256": "a90cdf49bfaefd0504d57bb44c149ed2fc7a279ed66e17f6253df49a7d47aefc",
   "cells": 2236871,
   "faces": 30108,
-  "planes": 1307,
+  "planes": 1303,
   "waterY": -1.6,
-  "bytes": 343753,
-  "sha256": "511fda2949fceb5fef9484c7425a954a0b869379e50013657f756908dffcaca4",
-  "assetBytes": 52468,
-  "assetSha256": "de79270f4dee1c3b6d50b1df142dce109712b547346817ac90dcbd94328351a3"
+  "bytes": 343752,
+  "sha256": "7bdf77fa8173565934602cc0967f65fa3320b84c4d62f6554ffdb3f0a2f7d4ff",
+  "assetBytes": 52308,
+  "assetSha256": "f587fbc14e294b7b29e78c95b7e1cb413d2e22a87f6a1fd34755a6b3624b1389"
 }
