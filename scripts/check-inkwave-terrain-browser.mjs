@@ -18,7 +18,10 @@ const names={vertices:Float32Array,indices:Uint32Array,triangles:Float32Array,no
 if(synthetic)for(const stage of catalog.stages){
  const ps=[[-3,0,-2],[-3,0,2],[-1,0,2],[-1,0,-2],[1,0,-2],[1,0,2],[3,0,2],[3,0,-2],[-3,2,-2],[-1,2,-2],[1,1,0],[3,1,0]];
  const obj='o Fld_Probe__GroundGrassMoss\nusemtl GroundGrassMoss\n'+ps.map(p=>'v '+p.join(' ')).join('\n')+'\n'+ps.map(()=>'vn 0 1 0').join('\n')+'\n'+[[1,2,3],[1,3,4],[5,6,7],[5,7,8],[1,4,10],[1,10,9],[5,11,12],[5,12,8]].map(t=>'f '+t.map(i=>`${i}//${i}`).join(' ')).join('\n')+'\n';
- synthetics.set(stage.id,convertSource({...stage,bounds:{minX:-4,maxX:4,minZ:-4,maxZ:4},spawnPads:[[-2,0,1],[2,0,1]]},obj,'newmtl GroundGrassMoss\nKd 1 1 1\n',{}));
+ const mtl='newmtl GroundGrassMoss\nKd 1 1 1\n';
+ // Synthetic geometry must not claim the reviewed source receipt of the real stage.
+ const sourceSha256=crypto.createHash('sha256').update(JSON.stringify(['inkwave-terrain-browser-synthetic-v1',stage.id,obj,mtl])).digest('hex');
+ synthetics.set(stage.id,convertSource({...stage,sourceSha256,tree:null,bounds:{minX:-4,maxX:4,minZ:-4,maxZ:4},spawnPads:[[-2,0,1],[2,0,1]]},obj,mtl,{}));
 }
 const mime={'.js':'text/javascript','.mjs':'text/javascript','.json':'application/json','.html':'text/html','.css':'text/css','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2'};
 const server=http.createServer((req,res)=>{try{
