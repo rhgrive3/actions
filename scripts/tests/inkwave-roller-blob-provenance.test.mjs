@@ -243,3 +243,8 @@ test('real browser observes exact built native music Worker response and creator
     }
   }
 });
+test('the reviewed timer bytes are the ones the audio adapter ships', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const adapter = await readFile(new URL('../../patches/splatoon3/audio-adapter.mjs', import.meta.url), 'utf8');
+  assert.ok(adapter.includes("const src = '" + body + "';"));
+});

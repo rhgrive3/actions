@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-export const MUSIC_TIMER_SOURCE = 'let id=0;onmessage=(e)=>{clearInterval(id);if(e.data>0)id=setInterval(()=>postMessage(0),e.data)}';
+// Reviewed 2026-12-25: a numeric message sets the interval exactly as before; only a
+// profiler probe object ({_iwProbe}) also gets one clock acknowledgement (audio-adapter.mjs).
+export const MUSIC_TIMER_SOURCE = 'let id=0;onmessage=(e)=>{const p=e.data?._iwProbe===1,t=p?performance.now():null,d=p?e.data.interval:e.data;clearInterval(id);if(d>0)id=setInterval(()=>postMessage(0),d);if(p)postMessage({_iwClockAck:1,_iwWorkerMs:performance.now()-t})}';
 export const isMusicOwner = rel => /^(?:_versions\/[^/]+\/)?src\/audio\/music\.js$/.test(rel);
 
 // Observe object URL creation without replacing its Blob, Worker, timer, or RNG.
