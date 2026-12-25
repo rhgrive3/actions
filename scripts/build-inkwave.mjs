@@ -289,7 +289,9 @@ for (const [root, prefix] of [
     fs.mkdirSync(path.dirname(dst), { recursive: true });
     if (prefix === 'patches/native-stages' && ['runtime/engine.mjs','runtime/registry.mjs','runtime/source-worker.mjs'].includes(rel) && !unminified) {
       await finishTransforms();
-      const bundled = await esbuild.build({ entryPoints:[file], bundle:true, format:'esm', minify:true, charset:'utf8', write:false,
+      // This virtual filename anchors absolute shared externals beside the runtime module.
+      // write:false keeps the only real output at dst below.
+      const bundled = await esbuild.build({ entryPoints:[file], outfile:path.join(path.dirname(file),'.inkwave-native-virtual.mjs'), bundle:true, format:'esm', minify:true, charset:'utf8', write:false,
         external:NATIVE_RUNTIME_EXTERNALS, legalComments:'inline' });
       fs.writeFileSync(dst,bundled.outputFiles[0].contents); continue;
     }
