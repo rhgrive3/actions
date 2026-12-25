@@ -282,11 +282,17 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       blur() { resetPlatformInput(game.input, game.match?.controller); },
       screen() { resetPlatformInput(game.input, game.match?.controller); },
     });
-    const canvas = game.R?.renderer?.domElement;
+    const canvasRenderer = game.R;
+    const canvas = canvasRenderer?.renderer?.domElement;
+    let seedRendererLoss;
     if (canvas) {
       r.canvas = canvas;
+      const stillOwned = () => ownsPlatformRuntime(game, r) && game.R === canvasRenderer;
       const lost = event => {
-        event.preventDefault(); r.rendererLost = true;
+        if (!stillOwned()) return;
+        event?.preventDefault?.();
+        if (r.rendererLost) return;
+        r.rendererLost = true;
         canvas.setAttribute('aria-label', env.document?.documentElement?.lang?.startsWith('ja') ? '描画の復旧を待っています' : 'Waiting for graphics recovery');
         const rendererHandlesNotice = typeof game.R?._onContextLost === 'function';
         if (!rendererHandlesNotice && !r.notice && env.document?.createElement) {
@@ -299,16 +305,38 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
         }
         owner.block('webgl', true);
       };
-      const restored = () => {
-        if (game.R?._contextLost) return;
+      const restored = event => {
+        if (!stillOwned() || !r.rendererLost || game.R?._contextLost ||
+            game.R?.renderer?.getContext?.()?.isContextLost?.()) return;
         try {
-          game.R.renderer.resetState?.(); game.R.resize?.();
+          // The owned renderer already performed these steps before ready.
+          if (event?.type !== 'inkwave:webgl-recovery-ready') {
+            game.R.renderer.resetState?.(); game.R.resize?.();
+          }
           r.rendererLost = false; r.notice?.remove(); r.notice = null; canvas.removeAttribute('aria-label'); owner.block('webgl', false);
         } catch (error) { env.console?.error?.('[platform] renderer restore', error); }
       };
       canvas.addEventListener('webglcontextlost', lost);
       canvas.addEventListener('webglcontextrestored', restored);
-      r.disposers.push(() => { canvas.removeEventListener('webglcontextlost', lost); canvas.removeEventListener('webglcontextrestored', restored); });
+      canvas.addEventListener('inkwave:webgl-recovery-ready', restored);
+      seedRendererLoss = () => {
+        if (!stillOwned()) return;
+        if (canvasRenderer._contextRestoreRetired && canvasRenderer._contextLost) lost();
+        canvasRenderer._reattachContextRecovery?.();
+        if (!stillOwned()) return;
+        // Renderer installs its listeners during construction, before async
+        // startup. It may already be logically lost even after UA restoration.
+        const physicalLoss = canvasRenderer.renderer.getContext?.()?.isContextLost?.() === true;
+        if (!physicalLoss && !canvasRenderer._contextLost) return;
+        if (!canvasRenderer._contextLost && physicalLoss) canvasRenderer._onContextLost?.();
+        lost();
+      };
+      r.disposers.push(() => {
+        if (game.platform === r || game.R !== canvasRenderer) canvasRenderer._retireContextRecovery?.();
+        canvas.removeEventListener('webglcontextlost', lost);
+        canvas.removeEventListener('webglcontextrestored', restored);
+        canvas.removeEventListener('inkwave:webgl-recovery-ready', restored);
+      });
     }
     r.driver = new PlatformFrameDriver(owner, (dt, elapsed, time) => {
       // A terminal offline native-world failure has only a static reload UI.
@@ -383,6 +411,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
         stages: game.perf,
       });
     }, clear, frameRate);
+    seedRendererLoss?.();
     r.snapshot = () => ({ ...owner.snapshot(), frame: r.driver.snapshot(), simulation: r.simulation.snapshot(), rendererLost: r.rendererLost,
       gyro: game.input?.mobile?.gyro?.platformStatus,
       audio: { state: G.audio?.ctx?.state ?? 'uninitialized', needsGesture: !!G.audio?._platformAudio?.needsGesture,

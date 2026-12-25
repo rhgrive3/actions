@@ -135,9 +135,11 @@ function createComposedRendererFixture({ match, mode = 'menu', hidden = false } 
     };
   }
   const canvas = el(), body = el(), container = el();
-  const calls = { resetState: 0, releasePortraits: 0, buildComposer: 0, resize: 0, paintResetError: 0, paintClear: 0 };
+  const calls = { resetState: 0, releasePortraits: 0, buildComposer: 0, resize: 0, paintResetError: 0, paintClear: 0, ready: 0 };
+  canvas.dispatchEvent = e => { if (e.type === 'inkwave:webgl-recovery-ready') calls.ready++; };
+  const gl = { lost: false, isContextLost() { return this.lost; } };
   const renderer = {
-    domElement: canvas, debug: {}, info: {}, shadowMap: {},
+    domElement: canvas, debug: {}, info: {}, shadowMap: {}, getContext: () => gl,
     setClearColor() {},
     resetState() { calls.resetState++; },
   };
@@ -170,14 +172,21 @@ function createComposedRendererFixture({ match, mode = 'menu', hidden = false } 
       for (const fn of [...(docListeners.get(type) || [])]) fn(ev);
     },
   };
+  const pageshow = new Set();
+  const win = {
+    location: { reloads: 0, reload() { this.reloads++; } },
+    addEventListener(type, fn) { if (type === 'pageshow') pageshow.add(fn); },
+    removeEventListener(type, fn) { if (type === 'pageshow') pageshow.delete(fn); },
+    emit(type) { if (type === 'pageshow') for (const fn of [...pageshow]) fn(); },
+  };
   const ctx = vm.createContext({
     THREE: {
       WebGLRenderer: class { constructor() { return renderer; } },
       SRGBColorSpace: 1, NeutralToneMapping: 2, PCFShadowMap: 3, HalfFloatType: 1016, UnsignedByteType: 1009,
     },
-    G, window: { location: { reloads: 0, reload() { this.reloads++; } } },
+    G, window: win, Event,
     document: doc,
-    location: { search: '' }, URLSearchParams, console,
+    location: { search: '' }, URLSearchParams, console: { ...console, warn() {} },
     setTimeout: setTimeoutFn, clearTimeout: clearTimeoutFn,
     effectiveQuality: () => ({}), deviceProfile: () => ({ touch: true }),
     createComposer: () => ({}), createComposerRenderTarget: () => ({}), installPausedFrameRetention: () => {},
@@ -187,7 +196,7 @@ function createComposedRendererFixture({ match, mode = 'menu', hidden = false } 
   unit.scene = {}; unit.camera = {};
   unit._buildComposer = () => { calls.buildComposer++; };
   unit.resize = () => { calls.resize++; };
-  return { unit, canvas, body, doc, docListeners, G, net, calls, timers };
+  return { unit, canvas, body, doc, docListeners, win, pageshow, G, net, calls, timers, gl };
 }
 
 test('non-battle menu/attract context loss recovers automatically on webglcontextrestored without reload modal', () => {
@@ -280,17 +289,115 @@ test('Bug 2: hidden non-battle webglcontextlost defers 4000ms fallback timer unt
   assert.equal(f.calls.paintClear, 1, 'paint cleared on non-battle restore when match is null');
 });
 
-test('Bug 2: hidden non-battle webglcontextrestored cleans up visibility listener and resets/clears paint for attract too', () => {
+test('hidden UA restore releases no GPU work or ready event before visible pageshow', () => {
   const f = createComposedRendererFixture({ match: { paused: false, attract: true }, mode: 'menu', hidden: true });
   f.canvas.listeners.webglcontextlost({ preventDefault() {} });
-  assert.equal(f.timers.length, 0);
   assert.equal(f.docListeners.get('visibilitychange')?.size, 1);
-
   f.canvas.listeners.webglcontextrestored({});
+  assert.equal(f.timers.length, 0);
+  assert.equal(f.unit._contextLost, true, 'physical context can be healthy before application');
+  assert.equal(f.calls.buildComposer, 0);
+  assert.equal(f.calls.ready, 0);
+  f.doc.hidden = false;
+  f.win.emit('pageshow');
+  f.doc.emit('visibilitychange');
+  f.canvas.listeners.webglcontextrestored({}); // stale/duplicate
+  assert.equal(f.calls.buildComposer, 1);
+  assert.equal(f.calls.ready, 1);
   assert.equal(f.docListeners.get('visibilitychange')?.size, 0);
+  assert.equal(f.pageshow.size, 0);
   assert.equal(f.unit._contextLost, false);
   assert.equal(f.calls.paintResetError, 1);
   assert.equal(f.calls.paintClear, 1);
+});
+
+test('physical restore waits for owner freeze or pagehide without relying on document.hidden', () => {
+  for (const [block,finish] of [['freeze',f=>f.doc.emit('resume')],['pagehide',f=>f.win.emit('pageshow')]]) {
+    const f=createComposedRendererFixture();
+    const blockers=new Set([block]);
+    f.G.game.R=f.unit;f.G.game.platform={owner:{blockers}};
+    f.canvas.listeners.webglcontextlost({preventDefault(){}});
+    f.canvas.listeners.webglcontextrestored({});
+    f.doc.emit('visibilitychange');
+    assert.equal(f.doc.hidden,false);
+    assert.equal(f.calls.buildComposer,0);
+    assert.equal(f.calls.ready,0);
+    blockers.delete(block);finish(f);
+    assert.equal(f.calls.buildComposer,1);
+    assert.equal(f.calls.ready,1);
+  }
+});
+
+test('loss during an owned loading route still stays terminal and leaves relay once', () => {
+  const f=createComposedRendererFixture();
+  f.G.game._matchFlow={};f.G.game.menus={current:null};
+  f.canvas.listeners.webglcontextlost({preventDefault(){}});
+  f.canvas.listeners.webglcontextrestored({});
+  assert.equal(f.unit._contextLostInMatch,true);
+  assert.equal(f.calls.ready,0);
+  assert.equal(f.calls.buildComposer,0);
+  assert.equal(f.net.departed,1);
+});
+
+test('a second loss while hidden fences predecessors, and a detached renderer cannot rebuild', () => {
+  const f = createComposedRendererFixture();
+  const lose=()=>f.canvas.listeners.webglcontextlost({preventDefault(){}});
+  const restore=()=>f.canvas.listeners.webglcontextrestored({});
+  f.gl.lost=true;lose();
+  const staleTimer=f.timers[0];
+  const staleVisibility=[...f.pageshow][0];
+  f.doc.hidden=true;f.doc.emit('visibilitychange');
+  f.gl.lost=false;restore();
+  f.gl.lost=true;lose(); // last UA restore never became a ready application
+  f.doc.hidden=false;f.doc.emit('visibilitychange');
+  assert.equal(f.timers.length,2);
+  staleTimer.fn();staleVisibility();
+  assert.equal(f.body.children.length,0);
+  assert.equal(f.timers[1].cleared,false);
+  assert.equal(f.calls.buildComposer,0);
+  assert.equal(f.calls.ready,0);
+  f.canvas.isConnected=false;
+  f.doc.emit('visibilitychange');
+  f.gl.lost=false;restore();
+  assert.equal(f.calls.buildComposer,0);
+  assert.equal(f.pageshow.size,0);
+  assert.equal(f.timers[1].cleared,true);
+});
+
+test('platform retirement cancels a queued hidden reconstruction before the old canvas detaches', () => {
+  const f=createComposedRendererFixture({hidden:true});
+  f.canvas.listeners.webglcontextlost({preventDefault(){}});
+  f.canvas.listeners.webglcontextrestored({});
+  const stale=[...f.pageshow][0];
+  f.unit._retireContextRecovery?.();
+  f.doc.hidden=false;
+  stale();f.doc.emit('visibilitychange');f.canvas.listeners.webglcontextrestored({});
+  assert.equal(f.calls.ready,0);
+  assert.equal(f.calls.buildComposer,0);
+  assert.equal(f.pageshow.size,0);
+  // The old UA restored event will never fire a second time for a healthy GL.
+  // Only a new owner may use that previously accepted ticket.
+  f.unit._reattachContextRecovery?.();
+  assert.equal(f.calls.buildComposer,1);
+  assert.equal(f.calls.ready,1);
+});
+
+test('failed or re-lost foreground reconstruction advertises no ready event and retains final score', () => {
+  for (const failure of ['composer','rebake','reloss']) {
+    const match={paused:false,attract:false,state:'results',score:42};
+    const f=createComposedRendererFixture({match,mode:'results'});
+    f.canvas.listeners.webglcontextlost({preventDefault(){}});
+    if (failure==='composer') f.unit._buildComposer=()=>{throw new Error('synthetic GPU composer failure');};
+    if (failure==='rebake') f.G.game.texlib={rebake(){throw new Error('synthetic texture restore failure');}};
+    if (failure==='reloss') f.G.game.texlib={rebake(){f.gl.lost=true;}};
+    f.canvas.listeners.webglcontextrestored({});
+    assert.equal(f.calls.ready,0,failure);
+    assert.equal(f.unit._contextLost,true,failure);
+    assert.equal(match.score,42);
+    assert.equal(f.calls.paintClear,0);
+    if (failure==='reloss') assert.equal(f.timers.at(-1)?.cleared,false);
+    else assert.ok(f.unit._contextRecoveryOverlay);
+  }
 });
 
 test('Bug 2: _showContextRecovery clears active visibilitychange watch and timer', () => {
@@ -349,7 +456,7 @@ function createPlatformGameEnv() {
     location: { search: '' },
     console,
   };
-  return { env, canvas, bodyChildren };
+  return { env, canvas, bodyChildren, canvasListeners };
 }
 
 test('Bug 1: platform-game suppresses duplicate DOM notice when game.R handles _onContextLost and keeps live match blocked on restore', () => {
@@ -431,5 +538,116 @@ test('Bug 1: platform-game still shows fallback r.notice when game.R lacks _onCo
   assert.equal(game.platform.notice, null);
   assert.equal(game.platform.rendererLost, false);
 
+  game.disposePlatform();
+});
+
+
+test('platform holds WebGL through restore-before-resources, accepts ready once and ignores retired bindings', () => {
+  const { env, canvas, canvasListeners } = createPlatformGameEnv();
+  const G = { mode: 'menu' };
+  let resets=0, sizes=0;
+  class FakeGame {
+    constructor() {
+      this.settings={frameRate:'auto'};
+      this.R={_contextLost:true,renderer:{domElement:canvas,resetState(){resets++;}},resize(){sizes++;}};
+    }
+    _dynRes() {}
+    _frame() {}
+  }
+  installPlatformGame(FakeGame,G,env);
+  const game=new FakeGame();
+  game._loop();
+  canvas.dispatch('webglcontextlost');
+  canvas.dispatch('webglcontextrestored',{type:'webglcontextrestored'});
+  assert.ok(game.platform.owner.snapshot().blockers.includes('webgl'));
+  assert.equal(resets,0);
+  const binding=[...canvasListeners.get('inkwave:webgl-recovery-ready')][0];
+  game.R._contextLost=false;
+  binding({type:'inkwave:webgl-recovery-ready'});
+  const after=sizes;
+  assert.ok(!game.platform.owner.snapshot().blockers.includes('webgl'));
+  binding({type:'inkwave:webgl-recovery-ready'});
+  canvas.dispatch('webglcontextrestored',{type:'webglcontextrestored'});
+  assert.equal(resets,0,'the renderer acknowledged its own reset before ready, platform does not repeat it');
+  assert.equal(sizes,after);
+  game.disposePlatform();
+  assert.equal(canvasListeners.get('inkwave:webgl-recovery-ready')?.size,0);
+  binding({type:'inkwave:webgl-recovery-ready'});
+  assert.equal(sizes,after);
+});
+
+
+test('first platform binding seeds a missed WebGL loss but does not block an already recovered renderer', () => {
+  for (const [logicalLoss,physicalLoss] of [[true,false],[false,true],[false,false]]) {
+    const {env,canvas}=createPlatformGameEnv();
+    const G={mode:'menu'};
+    const trace={lost:0,retired:0};
+    const gl={lost:physicalLoss,isContextLost(){return this.lost;}};
+    class FakeGame {
+      constructor() {
+        this.settings={frameRate:'auto'};
+        this.R={
+          _contextLost:logicalLoss,
+          renderer:{domElement:canvas,getContext:()=>gl,resetState(){}},
+          _onContextLost(){trace.lost++;this._contextLost=true;},
+          _retireContextRecovery(){trace.retired++;},
+          resize(){},
+        };
+      }
+      _dynRes(){}
+      _frame(){}
+    }
+    installPlatformGame(FakeGame,G,env);
+    const game=new FakeGame();
+    game._loop();
+    const shouldBlock=logicalLoss||physicalLoss;
+    assert.equal(game.platform.rendererLost,shouldBlock,'display state at first bind');
+    assert.equal(game.platform.owner.snapshot().blockers.includes('webgl'),shouldBlock);
+    assert.equal(game.platform.driver.snapshot().pendingRAF,shouldBlock?0:1);
+    assert.equal(trace.lost,physicalLoss&&!logicalLoss?1:0,'seed only one omitted renderer loss');
+    if (shouldBlock) {
+      canvas.dispatch('webglcontextlost');
+      assert.equal(trace.lost,physicalLoss&&!logicalLoss?1:0);
+      gl.lost=false;
+      canvas.dispatch('webglcontextrestored',{type:'webglcontextrestored'});
+      assert.equal(game.platform.owner.active,false,'UA restoration is not application readiness');
+      game.R._contextLost=false;
+      canvas.dispatch('inkwave:webgl-recovery-ready',{type:'inkwave:webgl-recovery-ready'});
+      assert.equal(game.platform.owner.active,true);
+      assert.ok(game.platform.driver.snapshot().pendingRAF);
+    }
+    game.disposePlatform();
+    assert.equal(trace.retired,1);
+  }
+});
+
+
+test('reattach inherits only accepted UA readiness and blocks the new driver until resources acknowledge', () => {
+  const {env,canvas}=createPlatformGameEnv();
+  const G={mode:'menu'};
+  let game;
+  let sawNewBlocker=false;
+  class FakeGame {
+    constructor(){
+      this.settings={frameRate:'auto'};
+      this.R={_contextLost:true,_contextRestoreRetired:true,renderer:{
+        domElement:canvas,getContext:()=>({isContextLost:()=>false}),resetState(){}
+      },resize(){},_reattachContextRecovery(){
+        sawNewBlocker=game.platform.owner.snapshot().blockers.includes('webgl') && game.platform.rendererLost;
+        assert.equal(game.platform.driver.snapshot().running,false);
+        this._contextRestoreRetired=false;
+        this._contextLost=false;
+        canvas.dispatch('inkwave:webgl-recovery-ready',{type:'inkwave:webgl-recovery-ready'});
+      }};
+    }
+    _dynRes(){}
+    _frame(){}
+  }
+  installPlatformGame(FakeGame,G,env);
+  game=new FakeGame();game._loop();
+  assert.equal(sawNewBlocker,true);
+  assert.equal(game.platform.owner.active,true);
+  assert.equal(game.platform.rendererLost,false);
+  assert.equal(game.platform.driver.snapshot().pendingRAF,1);
   game.disposePlatform();
 });
