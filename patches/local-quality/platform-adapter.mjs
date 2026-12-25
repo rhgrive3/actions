@@ -28,6 +28,13 @@ export function adaptPlatformSource(rel, code) {
       "  _startGyro() {\n    const mob = this.input?.mobile;\n    if (!mob || mob._destroyed || !this.settings.gyro) return;\n    if (mob.gyro.needsPermission) { mob.toast(t('Tap GYRO to turn on gyro aim'), 2.4); return; }\n    mob.setGyro(true);\n  }",
       "  _startGyro() { return startGyroStartup(this, G); }", 'join startup to pending grant');
 
+    code = replaceOnce(code, '    this.menus?.show(null);\n    this.match.paused = false;', `    // Showing gameplay immediately updates touch/gyro eligibility.
+    const resumingMatch = this.match, wasPaused = resumingMatch.paused;
+    resumingMatch.paused = false;
+    try { this.menus?.show(null); }
+    catch (error) { resumingMatch.paused = wasPaused; throw error; }
+    if (this.match !== resumingMatch) return;`, 'resume before showing live controls');
+
     code = replaceOnce(code, badMessage('mob'), 'mob.gyro.statusMessage()', 'settings gyro status');
     code = replaceOnce(code, 'const game = new Game();', 'installPlatformGame(Game, G);\n\nconst game = new Game();', 'game lifecycle install after clock installer');
     return "import { initialGyroDefaults } from '../patches/local-quality/gyro-permission.mjs';\nimport { prepareGyroStartup, startGyroStartup } from '../patches/local-quality/gyro-startup.mjs';\nimport { installPlatformGame } from '../patches/local-quality/platform-game.mjs';\n" + code;

@@ -250,6 +250,9 @@ export function buildNativeWorld(game,map,current){
   const admitDisplay=(settingsQuality,mobile)=>prebuiltGeometry?eligible(settingsQuality,mobile):optimization;
   const level=nativeLevel.NativeLevel.create?await nativeLevel.NativeLevel.create(data,{signal,current,optimization}):new nativeLevel.NativeLevel(data,{optimization});
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
+  // The live level owns the charts. Do not overlap the constructor rows with
+  // texture, shader and navigation preparation on this detached candidate.
+  data.manifest.faces=null;
   // Reuse the static fast path only when no live moving AABB can meet a
   // ground ray. Nearby probes keep their original path, at any quality.
   const groundFootprint=params?.get('nativeGroundFootprint')??'1';
@@ -446,7 +449,7 @@ export function buildNativeWorld(game,map,current){
   // arrays and releases them as they upload. A failed attempt keeps its input.
   data.vertices=null;data.indices=null;
   // Only activated NativeLevel data remains authoritative after publication.
-  data.manifest.faces=null;data.faceTriangles=null;
+  data.faceTriangles=null;
   disposeOldWorld(game,snapshot);
  }catch(error){
   controller.abort(error);

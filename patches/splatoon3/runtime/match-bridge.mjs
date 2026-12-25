@@ -524,8 +524,10 @@ export function forwardMap(m, verify = false, checking = () => false) {
   const { setTurfMap, requestMapJump, requestMapBubblerJump } = c;
   const queue = [];
   c.setTurfMap = function (open, owner = this.input.navigationDevice) {
-    if (!checking() && this.mapHeld !== !!open) queue.push({ open: !!open, owner });
-    return setTurfMap.call(this, open, owner);
+    const previous = this.mapHeld;
+    const accepted = setTurfMap.call(this, open, owner);
+    if (!checking() && previous !== this.mapHeld) queue.push({ open: !!this.mapHeld, owner });
+    return accepted;
   };
   function wrap(request) {
     return function (target) {

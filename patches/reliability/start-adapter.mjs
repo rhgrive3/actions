@@ -109,6 +109,18 @@ function startup(source, online) {
 }
 
 export function adaptStart(rel, code) {
+  if (rel === 'src/ui/menus.js') {
+    // A working Back action can already leave this screen under the wipe.
+    // A detached callback must neither launch nor clear a newer launch.
+    code = replaceOnce(code, '    this.current = name;\n    this._shownAt = performance.now();',
+      '    this._starting = false;\n    this.current = name;\n    this._shownAt = performance.now();', 'swap retires pending menu start');
+    return method(code, '  _startMatch() {', '\n  /** Put a live 3D portrait', source => {
+      source = replaceOnce(source, '    this._starting = true;', '    this._starting = true;\n    const launchScreen = this._scr, launchToken = this._swapToken;', 'capture setup launch owner');
+      return replaceOnce(source, '    this._runWipe(() => {\n      this._starting = false;',
+        "    this._runWipe(() => {\n      if (this.current !== 'setup' || this._scr !== launchScreen || this._swapToken !== launchToken) return;\n      this._starting = false;",
+        'check setup owner at wipe midpoint');
+    });
+  }
   if (rel !== 'src/main.js') return code;
   code = method(code, '  async startMatch(o = {}) {', '\n  // ---- online (src/net/session.js', source => startup(source, false));
   code = method(code, '  async startNetMatch(cfg, nm) {', '\n  // Compile every shader variant', source => startup(source, true));
