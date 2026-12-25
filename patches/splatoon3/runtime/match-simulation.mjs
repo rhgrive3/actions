@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { FixedClock, runSimulation } from './clock.mjs';
 import { prepareKitModels } from './special-presentation.mjs';
 import { prepareMatchCaches } from './match-warmup.mjs';
+import { releasePreparedNavTopologyScratch } from './ranked/nav-reachability.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
 import {
   applyMap,
@@ -222,7 +223,7 @@ async function init(d) {
   camera(d.camera, true);
   const level = (G.level = new NativeLevel(d.level, { optimization: d.optimization }));
   G.physics = new NativePhysics(level);
-  G.nav = Object.assign(new NavGraph(level, G.physics, { deferBuild: !!d.nav }), d.nav);
+  const nav = (G.nav = Object.assign(new NavGraph(level, G.physics, { deferBuild: !!d.nav }), d.nav));
   G.paint = new SimulationPaint(null, level, {
     atlasSize: d.size,
     maxDensity: d.size >= 4096 ? 30 : 18,
@@ -253,6 +254,11 @@ async function init(d) {
     prepareKitModels(THREE, a);
     await prepareMatchCaches(THREE, a, G);
   }
+  // Only a normal native Turf Worker owns this pre-GO handoff. Main keeps
+  // reusing its workspace across stages, including fallback and verify.
+  if (!d.verify && G.match === m && G.nav === nav && m.state === 'init' &&
+      !m.ranked && !m.attract && m.opts.mode === 'turf' && !m.opts.range && m.opts.roster == null)
+    releasePreparedNavTopologyScratch(nav);
   if (!verify)
     for (const name of [
       'team:signal',
