@@ -268,6 +268,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         block.posted = (platform?.driver?.metrics?.posted || 0) - posted;
         block.lag = lag; live.push(block); block = null;
       }
+      onProgress((r + 1) / total, 'プレイ中の測定');
     }
     // Same picture from here on. The platform driver skips every frozen frame.
     if (!paceSet) { game.debug.freeze(); undo.push(() => game.debug.unfreeze()); }

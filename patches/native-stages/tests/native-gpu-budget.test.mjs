@@ -168,3 +168,11 @@ test('records from before the two kinds of loss were told apart are ignored', ()
   store.setItem('inkwave.nativeGpuSafety', JSON.stringify({ tier: 2, at: 1000 }));
   assert.equal(nativeGpuTier(store, 2000), 0);
 });
+
+test('the published stage bundle shares the page owner that saw the page come back', async () => {
+  const { build } = await import('esbuild'), { NATIVE_RUNTIME_EXTERNALS } = await import('../../../scripts/lib/inkwave-native-stages.mjs');
+  const result = await build({ entryPoints: ['patches/native-stages/runtime/engine.mjs'], bundle: true, format: 'esm', minify: true, write: false, metafile: true, external: NATIVE_RUNTIME_EXTERNALS });
+  const imports = Object.values(result.metafile.outputs).flatMap(output => output.imports);
+  assert.ok(imports.some(entry => entry.external && entry.path === '../../local-quality/platform-lifecycle.mjs'));
+  assert.ok(!Object.keys(result.metafile.inputs).some(file => file.endsWith('/local-quality/platform-lifecycle.mjs')), 'a bundled copy starts with no return time');
+});
