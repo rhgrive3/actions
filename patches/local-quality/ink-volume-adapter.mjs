@@ -58,7 +58,7 @@ Projectiles.prototype.ghostProjectile = function(a, e) {
   }
   return result;
 };\n`;
-    patch('  _draw() {\n    let n = 0;', '  _draw() {\n    const volumes = G.fx?.inkVolumes?.isInkVolumes === true ? G.fx.inkVolumes : null;\n    volumes?.begin(G.camera);\n    prepareHissenVolumeLOD(volumes, this.list, this.projectileVisuals);\n    let n = 0;', 'begin existing projectile render pass');
+    patch('  _draw() {\n    let n = 0;', '  _draw() {\n    const volumes = G.fx?.inkVolumes?.isInkVolumes === true ? G.fx.inkVolumes : null;\n    if (volumes) volumes.pixelHeight = G.renderer?.domElement?.height || 0;\n    volumes?.begin(G.camera);\n    prepareHissenVolumeLOD(volumes, this.list, this.projectileVisuals);\n    let n = 0;', 'begin existing projectile render pass');
     patch('      if (p.delay > 0) continue;\n      const sp = p.vel.length();', '      if (p.delay > 0) continue;\n      if (p.s3Shape === "dualies" || submitInkVolume(volumes, p)) continue;\n      const sp = p.vel.length();', 'replace only registered projectile recipes');
     // Charger flight reserves bounded pooled ink instances ahead of this pass;
     // preserve the same single shared volume flush for either build shape.

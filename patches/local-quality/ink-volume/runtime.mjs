@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clusterInkMesh, screenLodEnabled, SCREEN_CELLS, CELLS_PER_PIXEL } from './lod.mjs';
 
 const VERT = `
 varying vec2 vUv; varying vec3 vNormal; varying vec3 vView; varying vec3 vColor;
@@ -48,6 +49,7 @@ export class InkVolumes {
     if (!Number.isInteger(capacity) || capacity < 1 || capacity > 1024) throw Error('Invalid volume capacity');
     if (!Number.isFinite(maxDistance) || maxDistance <= 0 || !Number.isFinite(lodDistance) || lodDistance <= 0 || lodDistance > maxDistance || !Number.isFinite(triangleBudget) || triangleBudget < 0) throw Error('Invalid volume budget or distance');
     this.isInkVolumes = true; this.root = root; this.light = lighting; this.capacity = capacity; this.maxDistance = maxDistance; this.lodDistance = lodDistance; this.triangleBudget = triangleBudget;
+    this.pixelHeight = 0; this.screenLod = screenLodEnabled(); // drawing-buffer height, given by the caller; 0 keeps the packed levels
     this.assets = new Map(); this.camera = null; this.disposed = false;this.activeBatches=[];this.warmAssets=new Set();this.frame=0;
     this.bindings = new WeakMap(); this.matrix = new THREE.Matrix4(); this.scale = new THREE.Vector3();
     this.singlePart = { name: '', size: 1, pattern: 0 }; this.singleParts = [this.singlePart];
@@ -83,8 +85,12 @@ export class InkVolumes {
           const levels = [];
           if (!Array.isArray(p.frames[f].levels) || p.frames[f].levels.length !== (pack.geometryOnly ? 1 : 2)) throw Error('Invalid ink LOD count');
           if(pack.geometryOnly && (p.width!==1 || p.height!==1))throw Error('Invalid bounded contour LOD');
-          for (const data of p.frames[f].levels) {
+          const packed = p.frames[f].levels, meshes = [...packed];
+          // The screen level follows once the last packed level proved valid.
+          for (let l = 0; l < meshes.length; l++) {
+            const data = meshes[l];
             validateMesh(data);
+            if (l === packed.length - 1 && this.screenLod && !pack.geometryOnly) { const small = clusterInkMesh(data); if (small) meshes.push(small); }
             if(pack.geometryOnly && (data.indices.length>30000 || (data.opaqueIndices||data.indices).length+(data.fringeIndices||data.indices).length>30000))throw Error('Contour effective draw exceeds bounded triangle count');
             const g = new THREE.BufferGeometry(); asset.resources.push(g);
             const uv = data.uvs.slice(); for (let i = 0; i < uv.length; i += 2) { uv[i] = (uv[i] + f % cols) / cols; uv[i + 1] = (uv[i + 1] + Math.floor(f / cols)) / rows; }
@@ -121,6 +127,7 @@ export class InkVolumes {
             const batch = { asset, pattern, mesh, fringe, triangles:drawIndices.length/3, n: 0, colorStart: this.capacity, colorEnd: 0, matrixRange: { start: 0, count: 0 }, colorRange: { start: 0, count: 0 } }; levels.push(batch);asset.batches.push(batch);
             asset.bytes += data.positions.byteLength + data.normals.byteLength + uv.byteLength + drawIndices.byteLength + this.capacity * 19 * 4;
           }
+          levels.packed = packed.length;
           pattern.frames.push(levels);
         }
         asset.patterns.push(pattern);
@@ -197,9 +204,15 @@ export class InkVolumes {
       plan.culled=distance>this.maxDistance**2||(this.camera&&!this.frustum.intersectsSphere(this.sphere));
       if(plan.culled){culled++;continue;}
       const levels=p.frames[animationFrame(source.age,p.frames.length,p.fps)];
-      plan.batch=levels[distance>this.lodDistance**2?1:0]||levels[0];
+      plan.batch=levels[distance>this.lodDistance**2&&levels.packed>1?1:0];
       if (!this.measureOnly) plan.matrix.compose(pos,q,this.scale);
+      // The budget keeps counting the packed level, so which drops are drawn
+      // as volumes in a crowd does not change with the screen level.
       active++;triangles+=plan.batch.triangles;
+      if(levels.length>levels.packed&&this.screenLod&&this.pixelHeight>0&&this.camera){
+        const near=Math.sqrt(distance)-this.sphere.radius,tall=Math.max(this.scale.x,this.scale.y,this.scale.z)*this.camera.projectionMatrix.elements[5]*this.pixelHeight*.5;
+        if(tall*CELLS_PER_PIXEL<=SCREEN_CELLS*near)plan.batch=levels[levels.packed];
+      }
     }
     if(this.measureOnly){this.frameDemandTriangles+=triangles;this.frameDemandInstances+=active;return true;}
     if(this.metrics.active+active>this.capacity||this.metrics.triangles+triangles>this.triangleBudget){this.metrics.overflow++;return false;}

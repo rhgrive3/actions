@@ -26,7 +26,8 @@ async function load(source) {
   const context=vm.createContext({Uint8Array,Uint16Array,Uint32Array,Int16Array,Float32Array});
   const three=new vm.SyntheticModule(Object.keys(THREE),function(){for(const [name,value] of Object.entries(THREE))this.setExport(name,value);},{context});
   const module=new vm.SourceTextModule(source,{context});
-  await module.link(spec=>{assert.ok(spec==='three'||spec.endsWith('/vendor/three/build/three.module.js'),'only actual Three dependency');return three;});
+  const lod=()=>new vm.SourceTextModule(fs.readFileSync(path.join(path.dirname(currentFile),'lod.mjs'),'utf8'),{context});
+  await module.link(spec=>{if(spec==='./lod.mjs')return lod();assert.ok(spec==='three'||spec.endsWith('/vendor/three/build/three.module.js'),'only actual Three dependency');return three;});
   await module.evaluate();return module.namespace.InkVolumes;
 }
 const [Before,After]=await Promise.all([load(prior),load(current)]);
