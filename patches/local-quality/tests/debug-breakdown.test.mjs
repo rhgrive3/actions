@@ -62,7 +62,7 @@ function fixture({ timer = true } = {}) {
     debug: { freeze: () => { frozen = game.frozen = true; }, unfreeze: () => { frozen = game.frozen = false; } },
     platform: { syncProfiler() { synced++; if (this.profilerSuspended) disposed++; } } };
   const envObject = { document: { hidden: false, body, baseURI: 'https://x/_versions/' + 'a'.repeat(64) + '/' }, devicePixelRatio: 2, navigator: { hardwareConcurrency: 6 },
-    requestAnimationFrame: fn => { raf.push(fn); setImmediate(() => {
+    requestAnimationFrame: fn => { if (raf.push(fn) > 1) return; setImmediate(() => { // one display frame runs every waiting callback
       clock = (Math.floor((clock + pendingGpu) / 16) + 1) * 16; pendingGpu = 0;
       if (!frozen) { game.s3Clock.ticks++; game._iwWorkAcc += .005; game._iwWorkN++; game._dynRes(); R.render(); }
       raf.splice(0).forEach(cb => cb(clock)); }); } };
@@ -132,6 +132,13 @@ test('the second set measures shader steps and pacing, compiles each variant onc
   assert.ok(d.free.framesPerDraw >= 0 && d.free.gap.n > 0 && d.after.gap.n > 0);
   assert.equal(breakdownRows(report).find(r => r.arm === 'after').changed, true);
   assert.ok(f.restored()); assert.deepEqual(f.state(), clean);
+});
+
+test('a GPU that never reports a finished frame leaves the free arm out', async () => {
+  const f = deepFixture(); f.game.R.renderer.getContext().getSyncParameter = () => 0;
+  const report = await runBreakdown({ ...f, ...options, set: 'deep' });
+  assert.equal(report.complete, true); assert.equal(report.frozen.free, undefined); assert.match(report.skipped.free, /完了を確認できません/);
+  assert.ok(report.frozen.after.gap.n > 0); assert.ok(f.restored()); assert.deepEqual(f.state(), clean);
 });
 
 test('cancelling the second set also restores the ink, the shadow map and the fences', async () => {
@@ -212,4 +219,19 @@ test('the tool is loaded only from its button', () => {
   assert.match(source, /addEventListener\('click',async e=>\{[^]*?await import\('\.\/debug-breakdown\.mjs'\)/);
   assert.doesNotMatch(source, /^import .*debug-breakdown/m);
   assert.match(read('../platform-game.mjs'), /!r\.profilerSuspended &&/);
+});
+
+test('the third set alternates the two frame orders while playing, never freezes and restores the choice', async () => {
+  const f = fixture(), seen = new Set(); let froze = 0;
+  f.game.debug.freeze = () => { froze++; };
+  f.game.platform.driver = { metrics: { posted: 0 }, afterPaint: () => true };
+  const render = Object.getPrototypeOf(f.game.R).render;
+  Object.getPrototypeOf(f.game.R).render = function () { seen.add(f.game.afterPaint); if (f.game.afterPaint) f.game.platform.driver.metrics.posted++; render.call(this); };
+  const report = await runBreakdown({ ...f, ...options, set: 'pace' });
+  assert.equal(froze, 0); assert.equal(report.complete, true); assert.deepEqual(report.frozen, {});
+  assert.deepEqual([...seen], [false, true]);
+  assert.equal(report.live.liveAfter.blocks, 6); assert.equal(report.live.liveAfter.dgap.each.length, 6);
+  assert.equal(report.live.live.postedFrames, 0); assert.ok(report.live.liveAfter.postedFrames > 0);
+  assert.equal(report.device.afterPaint, true, 'the setting outside the run');
+  assert.equal(f.game.afterPaint, undefined); assert.deepEqual(f.state(), clean);
 });

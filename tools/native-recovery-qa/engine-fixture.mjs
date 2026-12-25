@@ -52,6 +52,8 @@ export async function createEngineFixture(engine, THREE, options = {}) {
     '../../../src/game/minimap.js':{Minimap:class{constructor(_l,_p,_n,opts){assert.equal(opts.deferActivation,true);counts.minimap++;fault('minimap');}activate(){fault('minimapActivate');}}},
     '../../../src/fx/swimWake.js':{SwimWake:class{reset(){}}},'../../../src/world/levelMaterial.js':{createLevelMaterial(){return observe(new THREE.MeshStandardMaterial(),'inkMaterial');}},
     '../../splatoon3/runtime/clock.mjs':{STEP:1/60},'../../splatoon3/runtime/movement.mjs':{squidSurgeParameters(){throw Error('unused movement boundary');}},
+    // The page owner is a separate live module; this page never left the foreground.
+    '../../local-quality/platform-lifecycle.mjs':{getPlatformLifecycle(){return{shownAt:null};}},
     './registry.mjs':{nativeStageURL(id,file){assert.equal(id,PREPARED_STAGE_ID);return'https://prepared.invalid/'+file;}},'./build-config.mjs':{nativeStageBuild:config}
   };
   class PreparedWorker{constructor(url,opts){assert.equal(url.href,'https://emitted.invalid/patches/native-stages/runtime/source-worker.mjs');assert.equal(opts.type,'module');counts.worker++;}postMessage(message){assert.equal(message.id,PREPARED_STAGE_ID);assert.equal(message.runtimeSha256,config.runtimeSha256);queueMicrotask(()=>this.onmessage({data:{result:assets.data}}));}terminate(){counts.workerTerminate++;}}

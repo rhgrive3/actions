@@ -5,8 +5,17 @@
 // Only visual GPU representations change here; CPU paint, physics, nav and
 // actors are untouched.
 
+import { getPlatformLifecycle } from '../../local-quality/platform-lifecycle.mjs';
+
 const STORAGE_KEY = 'inkwave.nativeGpuSafety';
+const LOSS_KEY = 'inkwave.nativeGpuLoss';
 const TIER_TTL_MS = 14 * 24 * 3600 * 1000;
+// iOS/iPadOS ends the WebGL context of a page that is in the background; the
+// page learns of it when it runs again. That is no sign of an overloaded GPU.
+const BACKGROUND_GRACE_MS = 10000;
+// 2: only losses with the game on screen are counted. Older records mixed both
+// kinds and cannot be told apart, so they are ignored.
+const TIER_RECORD = 2;
 export const NATIVE_GPU_MAX_TIER = 2;
 
 function storage() {
@@ -19,7 +28,7 @@ export function nativeGpuTier(store = storage(), now = Date.now()) {
     const raw = store?.getItem(STORAGE_KEY);
     if (!raw) return 0;
     const value = JSON.parse(raw), tier = Math.trunc(Number(value?.tier));
-    if (!Number.isFinite(tier) || tier <= 0) return 0;
+    if (!Number.isFinite(tier) || tier <= 0 || value.v !== TIER_RECORD) return 0;
     if (!Number.isFinite(value.at) || now - value.at > TIER_TTL_MS) return 0;
     return Math.min(NATIVE_GPU_MAX_TIER, tier);
   } catch { return 0; }
@@ -27,7 +36,7 @@ export function nativeGpuTier(store = storage(), now = Date.now()) {
 
 export function recordNativeContextLoss(store = storage(), now = Date.now()) {
   const tier = Math.min(NATIVE_GPU_MAX_TIER, nativeGpuTier(store, now) + 1);
-  try { store?.setItem(STORAGE_KEY, JSON.stringify({ tier, at: now })); } catch {}
+  try { store?.setItem(STORAGE_KEY, JSON.stringify({ v: TIER_RECORD, tier, at: now })); } catch {}
   return tier;
 }
 
@@ -169,22 +178,43 @@ export function setNativeRenderBudget(R, caps) {
 
 const NOTE_CLASS = 'iw-native-gpu-note';
 
-/** One listener per canvas: step the budget down for the next native load. */
-export function watchNativeContextLoss(canvas, isNative) {
+/** The last loss on this device, for the on-screen note and the debug export. */
+export function lastNativeContextLoss(store = storage()) {
+  try { return JSON.parse(store?.getItem(LOSS_KEY) || 'null'); } catch { return null; }
+}
+
+/**
+ * One listener per canvas: step the budget down for the next native load.
+ * `shownAt` is when the page last came back from the background (null: never).
+ * The page owner tracks it from startup, long before the first native stage.
+ */
+export function watchNativeContextLoss(canvas, isNative, { env = globalThis, describe = () => null, shownAt = () => getPlatformLifecycle().shownAt, now = () => Date.now() } = {}) {
   if (!canvas || canvas.__nativeGpuWatch) return;
   canvas.__nativeGpuWatch = true;
   canvas.addEventListener('webglcontextlost', () => {
     if (!isNative()) return;
-    const tier = recordNativeContextLoss();
+    const doc = env.document, at = now(), shown = shownAt(), back = Number.isFinite(shown) ? at - shown : null;
+    const background = !!doc?.hidden || (back !== null && back < BACKGROUND_GRACE_MS);
+    const tier = background ? nativeGpuTier(storage(), at) : recordNativeContextLoss(storage(), at);
+    let detail = null;
+    try { detail = describe(); } catch { /* the renderer is already gone */ }
+    const loss = { at, background, hidden: !!doc?.hidden, sinceShownS: back === null ? null : Math.round(back / 1000), pageAgeS: Math.round((env.performance?.now?.() ?? 0) / 1000), tier, ...detail };
+    try { storage()?.setItem(LOSS_KEY, JSON.stringify(loss)); } catch { /* private mode */ }
     // Renderer's own listener (registered first) has already built the
-    // reload dialog. Explain that the reload uses the lower budget.
-    const overlay = typeof document === 'undefined' ? null : document.querySelector('.iw-webgl-recovery');
+    // reload dialog. Explain what the reload changes, if anything.
+    const overlay = doc?.querySelector?.('.iw-webgl-recovery');
     if (!overlay || overlay.querySelector('.' + NOTE_CLASS)) return;
-    const note = document.createElement('p');
-    note.className = NOTE_CLASS;
-    note.style.cssText = 'margin:0;font-weight:400;font-size:14px;opacity:.85';
-    note.textContent = `原典ステージの描画負荷が端末の上限を超えた可能性があります。次回の読み込みから描画負荷を下げます（段階 ${tier}/${NATIVE_GPU_MAX_TIER}）。`;
-    overlay.insertBefore(note, overlay.querySelector('button'));
+    const line = (text, opacity) => {
+      const note = doc.createElement('p');
+      note.className = NOTE_CLASS;
+      note.style.cssText = 'margin:0;font-weight:400;font-size:14px;opacity:' + opacity;
+      note.textContent = text;
+      overlay.insertBefore(note, overlay.querySelector('button'));
+    };
+    line(background ? '別の画面に切り替えている間に、端末がゲームの描画を終了したようです。画質は下げません。' :
+      `原典ステージの描画負荷が端末の上限を超えた可能性があります。次回の読み込みから描画負荷を下げます（段階 ${tier}/${NATIVE_GPU_MAX_TIER}）。`, .85);
+    line('記録: ' + [`起動から${loss.pageAgeS}秒`, back === null ? '画面の切り替えなし' : `画面に戻って${loss.sinceShownS}秒`,
+      ...(detail ? [detail.stage, `ステージの読み込み${detail.stageLoads}回`, `画像${detail.textures}`, `形${detail.geometries}`, `シェーダー${detail.programs}`] : [])].filter(Boolean).join(' / '), .6);
   }, false);
 }
 

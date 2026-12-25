@@ -523,7 +523,8 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
       bar.appendChild(btn);
     }
     for (const [set,label] of [['parts',ja?'③ 自動で内訳（約1分）':'③ Auto breakdown (1 min)'],
-      ['deep',ja?'④ インクと待ち時間（約1分）':'④ Ink and waiting (1 min)']]) {
+      ['deep',ja?'④ インクと待ち時間（約1分）':'④ Ink and waiting (1 min)'],
+      ['pace',ja?'⑤ 描く順番の比較（遊びながら約45秒）':'⑤ Frame order, while playing (45 s)']]) {
     const breakdown=doc.createElement('button');
     breakdown.type='button';breakdown.dataset.debugBreakdown=set;
     breakdown.textContent=label;
