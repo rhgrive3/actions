@@ -15,6 +15,7 @@ const WINDOW = 300;
 const CUT = 1.6;
 
 const lerp = (a, b, k) => a + (b - a) * k;
+const sameLifetime = (a, b) => !!a && a.actor === b.actor && a.life === b.life && a.teleport === b.teleport;
 
 export function createSmoother(m, projectiles) {
   const frames = [],
@@ -41,6 +42,9 @@ export function createSmoother(m, projectiles) {
       s.pos.copy(a.pos);
       s.smoothY = a.smoothY;
       s.shown = !!(a.alive && a.character.visible);
+      s.actor = a;
+      s.life = a.netLife;
+      s.teleport = a.netTp;
     });
     f.bombs = new Map(projectiles.bombs.map((b) => [b, b.mesh.position.clone()]));
     f.shots = new Map((projectiles.list || []).map((p) => [p, {
@@ -51,10 +55,20 @@ export function createSmoother(m, projectiles) {
 
   function write(from, to, k) {
     const steps = Math.max(1, to.tick - from.tick);
+    const newest = frames.at(-1).actors;
     m.actors.forEach((a, i) => {
-      const p = from.actors[i],
-        n = to.actors[i],
-        root = a.character.root;
+      let p = from.actors[i], n = to.actors[i];
+      const current = newest[i];
+      if (current?.actor !== a) return; // no packet for a just-replaced roster slot
+      const root = a.character.root;
+      if (!sameLifetime(p, current)) {
+        // Visibility and the camera already switched on the latest reply.
+        // Never put the new life on an earlier body's pose. Hold its first
+        // received pose until the shared clock catches up, not the moving
+        // latest pose (which could jump ahead and then rubber-band back).
+        p = n = sameLifetime(n, current) ? n
+          : frames.find(f => sameLifetime(f.actors[i], current)).actors[i];
+      }
       const cut = !p.shown || !n.shown || p.root.distanceTo(n.root) > CUT * steps;
       const t = cut ? 1 : k;
       root.position.lerpVectors(p.root, n.root, t);
