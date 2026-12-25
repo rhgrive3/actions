@@ -8,7 +8,26 @@ import {spawnSync} from 'node:child_process';
 import {validateWalkingResult,validateWalkingReceipts,pixelDifference} from '../check-inkwave-motion.mjs';
 import {validateDetailResult,validateDetailReceipts,pixelDifference as detailPixels} from '../check-inkwave-motion-detail.mjs';
 import {walkingFixture,detailFixture} from './inkwave-motion-gate-fixtures.mjs';
-import {catalogInputPath,validateCatalogInputReceipts} from '../check-inkwave-motion-catalog.mjs';
+import {catalogInputPath,validateCatalogInputReceipts,encodeCatalogEvidence} from '../check-inkwave-motion-catalog.mjs';
+test('catalog evidence drops only formatting from machine-read full traces',()=>{
+ const sample={status:'passed',data:[{label:'  左\nright  ',position:[-0,NaN,Infinity,1e-24], active:false}],images:[{file:'case.png',sha256:'a'.repeat(64),bytes:128}]};
+ const pretty=JSON.stringify(sample,null,2)+'\n';
+ const compact=JSON.stringify(sample)+'\n';
+ assert(Buffer.byteLength(compact)<Buffer.byteLength(pretty));
+ for(const name of ['motion-catalog-result.json','motion-catalog-diagnostic.json','carry-walk-fire-return-native.json']){
+  const actual=encodeCatalogEvidence(name,sample);
+  assert.equal(actual,compact,name);
+  assert.deepEqual(JSON.parse(actual),JSON.parse(pretty),name);
+ }
+ for(const name of ['motion-catalog-source-inputs.json','motion-catalog-progress.json','native-browser.json','wiper-native-result.json','unknown-native.json.bak']){
+  assert.equal(encodeCatalogEvidence(name,sample),pretty,name);
+ }
+ for(const status of ['running','failed']){
+  const small={status,message:'native launch failed',errors:['  keep whitespace in this log line  ']};
+  assert.equal(encodeCatalogEvidence('motion-catalog-result.json',small),JSON.stringify(small,null,2)+'\n');
+ }
+});
+
 // The native stage build records actual source SHA256 inputs. The catalog
 // verifier must recognize their namespace without relaxing path containment.
 test('catalog source receipts recognize native stage inputs but reject traversal',()=>{

@@ -1108,6 +1108,15 @@ async function runCatalog({ prefix, scenarios, modules, contentHash, footLayout,
   }
 }
 
+// Keep the large machine-read frame reports lossless but compact. The small
+// status, progress and source-identity receipts remain human-readable.
+export function encodeCatalogEvidence(name, value) {
+  const detailed = name === 'motion-catalog-diagnostic.json' ||
+    (name === 'motion-catalog-result.json' && value?.status === 'passed') ||
+    /^[a-z0-9-]+-native\.json$/.test(name);
+  return JSON.stringify(value, null, detailed ? 0 : 2) + '\n';
+}
+
 async function main() {
   const option = name => { const i = process.argv.indexOf(name); if (i < 0 || !process.argv[i + 1]) throw Error('Required ' + name); return path.resolve(process.argv[i + 1]); };
   let site = option('--site'); const output = option('--evidence-dir'), profileDir = option('--profile-dir');
@@ -1115,7 +1124,7 @@ async function main() {
   // reject temporary destinations (including symlinks) before any write.
   for (const dir of [output, profileDir]) { catalogStoragePath(dir); fs.mkdirSync(dir, { recursive: true }); }
   const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-  const publish = (name, value) => { const file = path.join(output, name); fs.writeFileSync(file + '.writing', JSON.stringify(value, null, 2) + '\n'); fs.renameSync(file + '.writing', file); };
+  const publish = (name, value) => { const file = path.join(output, name); fs.writeFileSync(file + '.writing', encodeCatalogEvidence(name, value)); fs.renameSync(file + '.writing', file); };
   const errors = [], loaded = new Map(); let manifest, server, browser, page, result, failure;
   const error = value => { if (errors.length < 30) errors.push(String(value).slice(0, 1800)); };
   publish('motion-catalog-result.json', { status: 'running', startedAt: new Date().toISOString() });
