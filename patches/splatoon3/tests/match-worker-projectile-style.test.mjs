@@ -14,6 +14,8 @@ const projectiles = consumer.slice(consumer.indexOf('function projectiles('), co
 
 test('Worker generic ink draws preserve the authored shape and zero-size suppression', async (t) => {
   const f = await fixture({ productionComposition: true, realProjectiles: true, extraExports: `
+    export { installS3ProjectileShapes, s3ShapeKind } from './patches/splatoon3/runtime/s3-projectile-shapes.mjs';
+    export { projectileVisualKind } from './patches/splatoon3/runtime/projectile-visuals.mjs';
     export { catalogVisualSpec, updateCatalogVisual } from './patches/splatoon3/runtime/projectile-presentation.mjs';
     export { MAIN_WEAPON_CATALOG } from './patches/splatoon3/runtime/main-weapon-catalog-data.mjs';
   ` });
@@ -35,11 +37,11 @@ test('Worker generic ink draws preserve the authored shape and zero-size suppres
     return row;
   };
   const cases = [
-    [p('s3-slosher-bathtub'), null], // dedicated/native draw stays outside this fallback
+    [p('s3-slosher-bathtub'), 1], // round bubble in the generic fallback
     [p('s3-slosher-diffusion'), 4], // Tri-Slosher wide/flat ink
     [p('s3-slosher-launcher', 1), null], // an invisible Sloshing Machine companion
     [p('stock-control'), -5], // ordinary round, existing visual size
-    [p('charger'), null], // dedicated/native draw remains outside this fallback
+    [p('charger'), -5], // the rod retains its normal shape
   ];
   const { port1, port2 } = new MessageChannel();
   const w = vm.createContext({ ...bridge,
@@ -52,16 +54,19 @@ test('Worker generic ink draws preserve the authored shape and zero-size suppres
   });
   vm.runInContext(frame, w);
   const render = vm.runInNewContext(projectiles + '\nprojectiles;', { ...bridge, THREE });
+  const snapshot = () => {
+    const m = new THREE.Matrix4();
+    return [system.blobs, system.blobsLow].flatMap((mesh, bucket) => Array.from({ length: mesh.count }, (_, i) => {
+      mesh.getMatrixAt(i, m);
+      return { bucket, look: Array.from(mesh.geometry.getAttribute('aInkLook').array.slice(i * 4, i * 4 + 4)),
+        shape: Array.from(mesh.geometry.getAttribute('aShape').array.slice(i * 4, i * 4 + 4)),
+        matrix: m.toArray() };
+    }));
+  };
   const draw = list => {
     system.list = list;
     system._draw();
-    const m = new THREE.Matrix4();
-    return Array.from({ length: system.blobs.count }, (_, i) => {
-      system.blobs.getMatrixAt(i, m);
-      return { look: Array.from(system.blobInkLook.array.slice(i * 4, i * 4 + 4)),
-        shape: Array.from(system.blobShape.array.slice(i * 4, i * 4 + 4)),
-        matrix: m.toArray() };
-    });
+    return snapshot();
   };
   try {
     for (const [round, spike] of cases) await t.test(round.wid, () => {
@@ -98,6 +103,38 @@ test('Worker generic ink draws preserve the authored shape and zero-size suppres
         render(G, message);
         assert.equal(system.list[0], shot, 'test must exercise the reused Worker shot');
         assert.deepEqual(draw(system.list), direct);
+      }
+    });
+
+    await t.test('production dedicated selection may be unavailable after the Worker wire', () => {
+      f.installS3ProjectileShapes(f);
+      const workerProjectiles = new f.Projectiles(new THREE.Scene());
+      // Same bootstrap ordering: skip all mesh draws in the sim realm, but
+      // the true ProjectileVisualRuntime knows which owner would draw each shot.
+      workerProjectiles._draw = () => {};
+      for (const [id, unit, ownerKind, fallbackSpikes] of [
+        ['s3-slosher-bathtub', 0, 'bubble', [1]],
+        ['s3-slosher-launcher', 1, 'machine', []],
+      ]) {
+        const round = p(id, unit);
+        const record = f.MAIN_WEAPON_CATALOG.records.find(r => r.id === id);
+        round.catalog = { r: record, descriptor: { key: 'slosh', unit, index: 0 }, index: 0 };
+        round.prev = round.start.clone();
+        assert.equal(f.s3ShapeKind(round), ownerKind);
+        workerProjectiles.projectileVisuals.recordPhysicsPoint(round, round.age - 1 / 60);
+        assert.equal(round._iwVisualKind, undefined, 'native branch owns the authoritative shot');
+        assert.equal(round.s3Shape, undefined, 'the Worker never runs the native drawing pass');
+        w.G.projectiles.list = [round];
+        w.frame([{ id: 3, count: 1 }]);
+        const message = receiveMessageOnPort(port2).message;
+        system.list = [];
+        render(G, message);
+        const shot = system.list[0];
+        assert.equal(shot.catalog, undefined);
+        assert.equal(f.s3ShapeKind(shot), null, 'the display uses its existing generic fallback');
+        assert.equal(f.projectileVisualKind(shot), 'legacy');
+        const spikes = snapshot().map(row => row.look[1]);
+        assert.deepEqual(spikes, fallbackSpikes, id);
       }
     });
   } finally { port1.close(); port2.close(); }
