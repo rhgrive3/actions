@@ -70,9 +70,9 @@ function rig(search) {
     volumes.register('roller', roller);
     const camera = new THREE.PerspectiveCamera(60, 16 / 9, .1, 100); camera.updateMatrixWorld();
     volumes.pixelHeight = 658;
-    const submit = distances => {
+    const submit = (distances, x = 0) => {
       volumes.begin(camera);
-      const ok = distances.map(z => volumes.submit('roller', { age: 0, owner: { color: new THREE.Color(1, 0, 0) }, pos: new THREE.Vector3(0, 0, -z), vel: new THREE.Vector3(0, 0, -1) }, 1));
+      const ok = distances.map(z => volumes.submit('roller', { age: 0, owner: { color: new THREE.Color(1, 0, 0) }, pos: new THREE.Vector3(x, 0, -z), vel: new THREE.Vector3(0, 0, -1) }, 1));
       volumes.end();
       return { ok, tris: volumes.activeBatches.map(b => b.triangles), names: volumes.activeBatches.map(b => +b.mesh.name.split(':').at(-1)) };
     };
@@ -93,6 +93,13 @@ test('the level follows the height on screen, not the distance alone', () => {
   volumes.pixelHeight = 0; camera.zoom = 1; camera.updateProjectionMatrix();
   assert.deepEqual(submit([40]).names, [1], 'unknown drawing size keeps the packed levels');
   assert(CELLS_PER_PIXEL >= 1);
+});
+
+test('turning the view does not change the level: size follows view depth', () => {
+  const { submit } = rig(''), centred = z => submit([z]).names[0];
+  assert.equal(centred(9), 0); assert.equal(centred(14), 2);
+  assert.deepEqual(submit([9], 8.4).names, [0], 'at the edge a drop is as tall as in the centre');
+  assert.deepEqual(submit([14], 12).names, [2]);
 });
 
 test('the crowd budget decides from the packed levels as before', () => {

@@ -210,7 +210,9 @@ export class InkVolumes {
       // as volumes in a crowd does not change with the screen level.
       active++;triangles+=plan.batch.triangles;
       if(levels.length>levels.packed&&this.screenLod&&this.pixelHeight>0&&this.camera){
-        const near=Math.sqrt(distance)-this.sphere.radius,tall=Math.max(this.scale.x,this.scale.y,this.scale.z)*this.camera.projectionMatrix.elements[5]*this.pixelHeight*.5;
+        // Size on screen follows view depth: off-centre drops are farther away
+        // in a straight line, but no smaller than centred ones at this depth.
+        const v=this.camera.matrixWorldInverse.elements,near=-(v[2]*pos.x+v[6]*pos.y+v[10]*pos.z+v[14])-this.sphere.radius,tall=Math.max(this.scale.x,this.scale.y,this.scale.z)*this.camera.projectionMatrix.elements[5]*this.pixelHeight*.5;
         if(tall*CELLS_PER_PIXEL<=SCREEN_CELLS*near)plan.batch=levels[levels.packed];
       }
     }
