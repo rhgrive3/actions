@@ -135,3 +135,50 @@ test('new invalid keyboard/paste attempts retire old clipboard auto-join rather 
 test('valid completed hardware typing still queues its intentional auto-join',async()=>{
  const f=fixture(method,{touch:false});for(const key of 'BCEFG')f.screen.onKey({key});f.runTimers();await flush();assert.deepEqual(f.requests[0],['join','BCEFG','Player']);f.screen.destroy();
 });
+
+const roomCaretActions = [
+ ['focus the native code field', f => f.find('iw-code-input').focus()],
+ ['select a position in the already-focused native field', f => {
+   f.find('iw-code-input').dispatch('pointerdown');
+ }],
+ ['select a visible room-code slot', f => f.find('iw-code').children[2].dispatch('pointerdown')],
+ ['move the room-code caret', f => f.screen.onKey({ key: 'ArrowLeft' })],
+];
+
+test('a newer caret/focus gesture keeps control when an older clipboard read resolves', async () => {
+ for (const [reason, takeField] of roomCaretActions) {
+  const clip=deferred(),f=fixture(method,{touch:false,readClipboard:()=>clip.promise});
+  inputValue(f,'NETXX');
+  if (reason === 'focus the native code field') f.find('iw-code-input').blur();
+  pasteButton(f).dispatch('click');
+  takeField(f);
+  clip.resolve('BCEFG');await flush();f.runTimers();await flush();
+  assert.equal(f.find('iw-code-input').value,'NETXX',reason);
+  assert.deepEqual(f.requests,[],reason);
+  f.screen.destroy();
+ }
+});
+
+test('a newer caret/focus gesture cancels scheduled paste auto-join without preventing intentional submission',async()=>{
+ for (const [reason,takeField] of roomCaretActions) {
+  const f=fixture(method,{touch:false});
+  f.document.dispatch('paste',{clipboardData:{getData:()=> 'BCEFG'}});
+  takeField(f);
+  f.runTimers();await flush();
+  assert.deepEqual(f.requests,[],reason);
+  assert.equal(f.find('iw-code-input').value,'BCEFG',reason);
+  joinButton(f).dispatch('click');
+  assert.deepEqual(f.requests,[['join','BCEFG','Player']],reason);
+  f.screen.destroy();
+ }
+});
+
+test('returning to an online hub in controller mode immediately shows the controller code-entry prompt',()=>{
+ const f=fixture(method,{touch:false});f.api._input='pad';
+ const shown=f.createScreen(),join=shown.el.children.flatMap(x=>x.children).find(x=>x.classList?.contains('iw-hubcard--join'));
+ assert(join,'the controller-entered hub renders join');
+ join.binding.accept('key');
+ assert.match(join.textContent,/pick a letter/);
+ assert.equal(join.children[2].children[0]._ghost.textContent,'B');
+ f.screen.destroy();shown.destroy();
+});
