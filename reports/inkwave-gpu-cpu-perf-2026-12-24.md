@@ -26,7 +26,7 @@
 - **ファイル**: `patches/splatoon3/runtime/match-bridge.mjs`, `patches/splatoon3/runtime/match-view.mjs`, `patches/splatoon3/runtime/match-smooth.mjs`
 - **内容**: `restore()` の `Object.entries` を `for..in` 化、`actors()` の配列リテラル展開、`projectiles()`/`bombs()` の `Map` 再利用、`deferHiddenPoses()` の 32bit ビットマスク化、`createSmoother().record()` のリングバッファ内 `Map`/`Vector3`/ショット記録プール再利用。
 - **計測（5ラウンド交互マイクロベンチ中央値）**:
-  - `restore()` 20万回: `43.30 ms -> 27.11 ms` (**-37.4%**)
+  - `restore()` 20万回（`Object.hasOwn` 付き）: `44.31 ms -> 42.48 ms` (**-4.1%**)
   - `createSmoother().record()+draw()` 1.5万フレーム（8人・40弾・6ボム）: `209.91 ms -> 196.16 ms` (**-6.6%**)
   - 視覚差・挙動差: 0（ビット同一）。
 
