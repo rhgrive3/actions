@@ -204,6 +204,15 @@ export function installHitchTracer(game, {
   if (!Number.isInteger(maxFrames) || maxFrames < 30 || maxFrames > 2000) throw new RangeError('invalid frame capacity');
   if (installedTracers.has(game)) return installedTracers.get(game);
   let phases;
+  // Pending GL samples may outlive a stage or application renderer. Keep only
+  // non-owning identity receipts in the queue, not their resource graphs.
+  const gpuScenePins = new WeakMap();
+  const gpuScenePin = object => {
+    if (!object || typeof object !== 'object') return object;
+    let pin = gpuScenePins.get(object);
+    if (!pin) { pin = Symbol(); gpuScenePins.set(object, pin); }
+    return pin;
+  };
   const gpuBrowser = createGpuBrowserEvidence(game,{env,now,getPhaseBrowserStatus:type=>phases?.browserObserverStatus(type)});
   phases = createPhaseAttribution(game, {env, now, browserEntry:gpuBrowser.browserEntry, browserGL:gpuBrowser.glCall});
   game._iwDebugPhases = phases;
@@ -615,7 +624,7 @@ export function installHitchTracer(game, {
             if (rec.gpuSlot === 'whole') {
               if (timer.shouldSample(id)) gpuStarted = timer.begin(id, null, {
                 id: rec.id, ...gpuBrowser.meta(rec), sampledAtMs: now(), scale: R.dynScale ?? 1, epoch: gpuModeEpoch,
-                match: game.match, level: getWorld().level, owner: R,
+                matchPin: gpuScenePin(game.match), levelPin: gpuScenePin(getWorld().level), ownerPin: gpuScenePin(R),
               });
             } else if (timer.shouldSample(id, rec.gpuSlot)) {
               if (rec.gpuSlot === 'scene') restorePass = wrapGpuPass(R, R.renderPass, 'scene', timer, id, rec.id);
@@ -946,12 +955,15 @@ export function installHitchTracer(game, {
         rec.cause = classify(rec);
       }
       const m = result.meta;
-      if (!result.tag && m.epoch === gpuModeEpoch && result.ms > 0 && m.owner === game.R && m.match === game.match &&
-          m.level === getWorld().level && m.scale === (game.R?.dynScale ?? 1)) {
-        clearGpuSceneSample();
-        gpuSceneOwner = m.owner;
-        gpuSceneSample = { ms: result.ms, sampledAtMs: m.sampledAtMs, scale: m.scale, match: m.match, level: m.level };
-        gpuSceneOwner._iwGpuSceneSample = gpuSceneSample;
+      if (!result.tag && m.epoch === gpuModeEpoch && result.ms > 0) {
+        const owner = game.R, match = game.match, level = getWorld().level;
+        if (owner && m.ownerPin === gpuScenePin(owner) && m.matchPin === gpuScenePin(match) &&
+            m.levelPin === gpuScenePin(level) && m.scale === (owner.dynScale ?? 1)) {
+          clearGpuSceneSample();
+          gpuSceneOwner = owner;
+          gpuSceneSample = { ms: result.ms, sampledAtMs: m.sampledAtMs, scale: m.scale, match, level };
+          owner._iwGpuSceneSample = gpuSceneSample;
+        }
       }
     }
   };
