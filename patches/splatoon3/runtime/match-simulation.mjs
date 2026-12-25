@@ -402,6 +402,13 @@ function actorFields(a) {
   return body;
 }
 
+// Group penetration keeps a Worker-owned WeakMap on the live armor. Only the
+// three presentation scalars cross the clone boundary; do not move or clear
+// the ledger, or the next lobe of the same attack could deal the wrong damage.
+function packSpawnArmor(armor) {
+  return armor ? { hp: armor.hp, remaining: armor.remaining, breakRemaining: armor.breakRemaining } : armor;
+}
+
 function frame(frames, buffers = [], tag = 0, timelineTag = null) {
   const timing = tag || timelineTag;
   const start = timing ? performance.now() : 0;
@@ -455,7 +462,7 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
         runner: fields(a.weaponRunner),
         s3: fields(a.s3),
         spawn: a.s3?.squidSpawn,
-        armor: a.s3?.spawnArmor,
+        armor: packSpawnArmor(a.s3?.spawnArmor),
         move: a.anim.localMove,
         visible: a.character.root.visible,
         root: a.character.root.position.toArray(),
