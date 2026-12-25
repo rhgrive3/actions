@@ -1,0 +1,136 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { planRound, summarizeBlocks, groupScene, breakdownBlockedReason, runBreakdown, breakdownRows, FROZEN_ARMS } from '../debug-breakdown.mjs';
+
+const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
+
+test('every arm has a baseline on both sides, and odd rounds run in reverse', () => {
+  const even = planRound(['a', 'b', 'c', 'd'], 0, 3), odd = planRound(['a', 'b', 'c', 'd'], 1, 3);
+  assert.deepEqual(even, ['base', 'a', 'b', 'c', 'base', 'd', 'base']);
+  assert.deepEqual(odd, ['base', 'd', 'c', 'b', 'base', 'a', 'base']);
+  assert.equal(planRound(FROZEN_ARMS, 0).at(-1), 'base');
+});
+
+test('a steady warm-up of the device does not become the cost of an arm', () => {
+  const block = (arm, ms) => ({ arm, gap: [ms, ms], gpu: [ms], cpu: [1] });
+  const out = summarizeBlocks([block('base', 10), block('ink', 9), block('base', 14), block('chars', 15), block('base', 18)]);
+  assert.equal(out.ink.dgpu.median, -3);
+  assert.equal(out.chars.dgpu.median, -1);
+  assert.equal(out.base.dgpu, undefined);
+  assert.equal(summarizeBlocks([block('base', 10), { arm: 'ink', gap: [5], gpu: [], cpu: [] }]).ink.dgpu, null, 'no GPU sample is not 0 ms');
+});
+
+// A 60 Hz display whose draw time depends on what is visible and on resolution.
+function fixture({ timer = true } = {}) {
+  let clock = 1000, ratio = 1, frozen = false, disposed = 0, synced = 0;
+  const raf = [], queries = [];
+  const node = (name, extra = {}) => ({ name, visible: true, layers: { mask: 1 }, children: [], parent: null, ...extra });
+  const add = (parent, child) => { child.parent = parent; parent.children.push(child); return child; };
+  const scene = node('scene'), root = add(scene, node('actor')), env = add(scene, node('Environment')), fx = add(scene, node('FX'));
+  const cost = new Map(), mesh = (parent, name, ms, extra) => { const m = add(parent, node(name, { isMesh: true, ...extra })); cost.set(m, ms); return m; };
+  mesh(root, 'body', 4); mesh(env, 'SkyDome', 1); mesh(fx, 'FX_Droplets', 2); mesh(scene, 'floor', 5);
+  const ink = mesh(scene, 'native-game-ink', 3); mesh(ink, 'native-ink-core', -1);
+  add(root, node('lamp', { isLight: true }));
+  scene.overrideMaterial = null;
+  scene.traverseVisible = fn => { const walk = o => { if (!o.visible) return; fn(o); o.children.forEach(walk); }; walk(scene); };
+  scene.traverse = scene.traverseVisible;
+  const EXT = { TIME_ELAPSED_EXT: 1, GPU_DISJOINT_EXT: 2 };
+  let active = null;
+  const gl = { CURRENT_QUERY: 3, QUERY_RESULT_AVAILABLE: 4, QUERY_RESULT: 5,
+    getExtension: name => timer && name === 'EXT_disjoint_timer_query_webgl2' ? EXT : null,
+    getQuery: () => active, createQuery: () => ({ ns: 0 }), beginQuery: (_, q) => { active = q; queries.push(q); }, endQuery: () => { active = null; },
+    getParameter: () => false, getQueryParameter: (q, what) => what === 4 ? true : q.ns, deleteQuery() {} };
+  const canvas = { width: 100, height: 50 };
+  const body = { children: [] };
+  const element = tagName => ({ tagName, contains: x => x === canvas && tagName === 'APP', style: { values: {}, getPropertyValue(k) { return this.values[k] || ''; },
+    getPropertyPriority: () => '', setProperty(k, v) { this.values[k] = v; }, removeProperty(k) { delete this.values[k]; } } });
+  const app = element('APP'), hud = element('DIV'); body.children.push(app, hud);
+  const R = { _w: 100, _h: 50, fxaa: { enabled: true }, composer: { setPixelRatioAndSize() {} }, _fxaaTexel() {},
+    renderer: { domElement: canvas, getContext: () => gl, getPixelRatio: () => ratio, setPixelRatio: v => { ratio = v; }, info: { reset() {}, render: { calls: 6, triangles: 60 } }, shadowMap: { enabled: false } } };
+  class Renderer { render() {
+    let ms = 2 + (R.fxaa.enabled ? 1 : 0);
+    for (const [m, value] of cost) if (m.layers.mask) ms += value * (scene.overrideMaterial ? .5 : 1);
+    ms *= ratio * ratio; clock += 1; pendingGpu += ms; if (active) active.ns += ms * 1e6;
+  } }
+  let pendingGpu = 0;
+  R.render = Renderer.prototype.render; Object.setPrototypeOf(R, Renderer.prototype); delete R.render;
+  const match = { state: 'playing', attract: false, paused: false, time: 90, actors: [{ character: { root } }], local: { weaponId: 'shooter' } };
+  const world = { match, scene, env: { root: env }, fx: { root: fx }, level: { layout: { id: 'inkblot' } } };
+  const game = { R, settings: { quality: 'high' }, s3Clock: { ticks: 0 }, matchWorkerStats: { state: 'running', sentTicks: 5, ticks: 2 }, _iwWorkAcc: 0, _iwWorkN: 0,
+    _dynRes() { throw new Error('dynamic resolution must be held'); },
+    debug: { freeze: () => { frozen = game.frozen = true; }, unfreeze: () => { frozen = game.frozen = false; } },
+    platform: { syncProfiler() { synced++; if (this.profilerSuspended) disposed++; } } };
+  const envObject = { document: { hidden: false, body, baseURI: 'https://x/_versions/' + 'a'.repeat(64) + '/' }, devicePixelRatio: 2, navigator: { hardwareConcurrency: 6 },
+    requestAnimationFrame: fn => { raf.push(fn); setImmediate(() => {
+      clock = (Math.floor((clock + pendingGpu) / 16) + 1) * 16; pendingGpu = 0;
+      if (!frozen) { game.s3Clock.ticks++; game._iwWorkAcc += .005; game._iwWorkN++; game._dynRes(); R.render(); }
+      raf.splice(0).forEach(cb => cb(clock)); }); } };
+  const state = () => ({ masks: [...cost.keys()].map(m => m.layers.mask), ratio, frozen, fxaa: R.fxaa.enabled, own: Object.hasOwn(R, 'render'), over: scene.overrideMaterial,
+    hud: hud.style.values.display, suspended: game.platform.profilerSuspended, breakdown: game._iwBreakdown });
+  return { game, world, env: envObject, now: () => clock, state, match, counts: () => ({ disposed, synced }), scene, cost };
+}
+const clean = { masks: [1, 1, 1, 1, 1, 1], ratio: 1, frozen: false, fxaa: true, own: false, over: null, hud: undefined, suspended: false, breakdown: undefined };
+const options = { liveRounds: 1, frozenRounds: 2, liveMs: 200, liveSkipMs: 40, frames: 6, skipFrames: 2 };
+
+test('each arm recovers the known cost of what it removes, and everything is restored', async () => {
+  const f = fixture();
+  const report = await runBreakdown({ ...f, ...options, flatMaterial: () => ({ dispose() {} }) });
+  const d = report.frozen;
+  assert.equal(report.complete, true);
+  assert.deepEqual(['ink', 'inkCore', 'chars', 'level', 'bg', 'fx', 'fxaa'].map(k => d[k].dgpu.median), [-2, 1, -4, -5, -1, -2, -1]);
+  assert.equal(d.base.gpu.p50, 17);
+  assert.equal(d.twice.dgpu.median, 17);
+  assert.equal(d.sceneOff.gpu.p50, 3);
+  assert.equal(d.noDraw.gpu, null, 'nothing drawn is unmeasured, not 0');
+  assert.equal(d.noDraw.gap.mean, 16);
+  assert.ok(d.res125.dgpu.median > 0 && d.res60.dgpu.median < 0);
+  assert.ok(d.base.frames >= 6);
+  assert.ok(report.live.live.gap.n > 0 && report.live.live.jsMs === 5 && report.live.liveNoDraw.gpu === null);
+  assert.equal(breakdownRows(report).find(r => r.arm === 'chars').gpu, 4);
+  assert.equal(breakdownRows(report).find(r => r.arm === 'inkCore').gpu, 1, 'switching the saving off costs time');
+  assert.deepEqual(report.live.live.workerLagTicks, { mean: 3, p95: 3, n: report.live.live.workerLagTicks.n });
+  assert.deepEqual(f.state(), clean);
+  assert.deepEqual(f.counts(), { disposed: 1, synced: 2 }, 'the ordinary profiler is removed once and returned once');
+  assert.doesNotMatch(JSON.stringify(report), /userAgent|https?:/);
+});
+
+test('without a GPU timer the frame intervals still come back', async () => {
+  const report = await runBreakdown({ ...fixture({ timer: false }), ...options });
+  assert.equal(report.gpuTimer.supported, false);
+  assert.equal(report.frozen.base.gpu, null);
+  assert.ok(report.frozen.base.gap.mean > 0);
+  assert.ok(report.skipped.flat);
+});
+
+test('cancelling, hiding the page or leaving the match restores the game', async () => {
+  for (const stop of [f => f.controller.abort(), f => { f.env.document.hidden = true; }, f => { f.world.match = null; }]) {
+    const f = fixture(); f.controller = new AbortController();
+    let armed = 0;
+    await assert.rejects(runBreakdown({ ...f, ...options, signal: f.controller.signal, onProgress: () => { if (++armed === 9) stop(f); } }), /中止/);
+    assert.ok(armed >= 9);
+    assert.deepEqual(f.state(), clean);
+  }
+});
+
+test('it never starts online, in a menu, paused or twice', () => {
+  const f = fixture(), blocked = (world = {}, match = {}, game = {}) => breakdownBlockedReason({ ...f.game, ...game }, { ...f.world, ...world, match: { ...f.match, ...match } }, f.env);
+  assert.equal(blocked(), null);
+  assert.ok(blocked({ netm: {} })); assert.ok(blocked({ net: { state: 'live' } })); assert.ok(blocked({}, { net: {} }));
+  assert.ok(blocked({}, { attract: true })); assert.ok(blocked({}, { state: 'intro' })); assert.ok(blocked({}, { paused: true }));
+  assert.ok(blocked({}, {}, { frozen: true })); assert.ok(blocked({}, {}, { _iwBreakdown: true }));
+});
+
+test('grouping leaves lights alone and counts every drawable once', () => {
+  const f = fixture(), g = groupScene(f.world);
+  assert.equal(g.all.length, 6);
+  assert.equal(g.ink.length + g.chars.length + g.level.length + g.bg.length + g.fx.length, g.all.length);
+  assert.ok(!g.all.some(o => o.isLight));
+});
+
+test('the tool is loaded only from its button', () => {
+  const source = read('../debug-ab-runtime.mjs');
+  assert.match(source, /addEventListener\('click',async e=>\{[^]*?await import\('\.\/debug-breakdown\.mjs'\)/);
+  assert.doesNotMatch(source, /^import .*debug-breakdown/m);
+  assert.match(read('../platform-game.mjs'), /!r\.profilerSuspended &&/);
+});

@@ -1,0 +1,352 @@
+// One-tap, on-device cost breakdown. Imported ONLY when the user presses its
+// button in the opt-in Debug profiler toolbar. Nothing is sent or stored.
+//
+// Two parts, both on the battle that is already on screen:
+//  live   : the running game, with the HUD or the 3D draw removed in turn.
+//  frozen : the simulation stops and the same picture is drawn repeatedly while
+//           one thing at a time is removed, so every arm sees identical content.
+// Arms are interleaved with baselines, and each delta uses only the baselines
+// next to it, so heating up during the run does not look like a feature's cost.
+// Removing an object also reveals what was behind it: deltas are not additive.
+const round = x => Number.isFinite(x) ? Math.round(x * 100) / 100 : null;
+const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+const sorted = a => [...a].sort((x, y) => x - y);
+const median = a => {
+  if (!a.length) return null;
+  const s = sorted(a), m = s.length >> 1;
+  return s.length & 1 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+const p95 = a => a.length ? sorted(a)[Math.ceil(a.length * .95) - 1] : null;
+export const BREAKDOWN_LABELS = Object.freeze({
+  live: '通常のプレイ', liveNoHud: 'HUDなし', liveNoDraw: '3D描画なし',
+  base: '基準(停止した場面)', noDraw: '何も描かない', sceneOff: '3Dの物を全部消す', flat: '陰影計算なし',
+  ink: 'インク', inkCore: '「インク下の床の省略」を切る', chars: 'キャラとブキ', level: 'ステージ', bg: '空・海・遠景', fx: '飛沫・エフェクト',
+  fxaa: '輪郭のなめらか処理', hud: 'HUD・操作ボタン', res60: '解像度0.6倍', res125: '解像度1.25倍', twice: '2回描く',
+});
+export const LIVE_ARMS = Object.freeze(['live', 'liveNoHud', 'liveNoDraw']);
+export const FROZEN_ARMS = Object.freeze(['noDraw', 'sceneOff', 'flat', 'ink', 'inkCore', 'chars', 'level', 'bg', 'fx', 'fxaa', 'hud', 'res60', 'res125', 'twice']);
+
+// Even rounds run backwards, so an arm is not always measured on a hotter GPU.
+export function planRound(arms, index, every = 3, base = 'base') {
+  const order = index & 1 ? [...arms].reverse() : arms, out = [base];
+  order.forEach((arm, i) => { out.push(arm); if ((i + 1) % every === 0 || i === order.length - 1) out.push(base); });
+  return out;
+}
+
+export function summarizeBlocks(blocks, base = 'base') {
+  const fields = ['gap', 'gpu', 'cpu'], arms = {};
+  const value = (block, field) => field === 'gap' ? mean(block.gap) : median(block[field]);
+  blocks.forEach((block, i) => {
+    const arm = arms[block.arm] ||= { blocks: 0, frames: 0, gap: [], gpu: [], cpu: [], calls: block.calls ?? null, tris: block.tris ?? null, d: { gap: [], gpu: [], cpu: [] } };
+    arm.blocks++; arm.frames += block.gap.length;
+    for (const f of fields) arm[f].push(...block[f]);
+    if (block.arm === base) return;
+    let before = null, after = null;
+    for (let k = i - 1; k >= 0 && !before; k--) if (blocks[k].arm === base) before = blocks[k];
+    for (let k = i + 1; k < blocks.length && !after; k++) if (blocks[k].arm === base) after = blocks[k];
+    for (const f of fields) {
+      const near = [before, after].filter(Boolean).map(b => value(b, f)).filter(Number.isFinite), own = value(block, f);
+      if (near.length && Number.isFinite(own)) arm.d[f].push(own - mean(near));
+    }
+  });
+  const out = {};
+  for (const [name, a] of Object.entries(arms)) {
+    const row = out[name] = { blocks: a.blocks, frames: a.frames, calls: a.calls, tris: a.tris };
+    for (const f of fields) {
+      row[f] = a[f].length ? { mean: round(mean(a[f])), p50: round(median(a[f])), p95: round(p95(a[f])), n: a[f].length } : null;
+      // Median of the per-block deltas, and each delta, so noise stays visible.
+      if (name !== base) row['d' + f] = a.d[f].length ? { median: round(median(a.d[f])), each: a.d[f].map(round) } : null;
+    }
+  }
+  return out;
+}
+
+function gpuTimer(gl) {
+  let ext = null;
+  try { ext = gl?.getExtension?.('EXT_disjoint_timer_query_webgl2') || null; } catch { /* unsupported */ }
+  const pending = [], stats = { supported: !!ext, submitted: 0, skipped: 0, settled: 0, disjoint: 0, busy: 0 };
+  return {
+    stats,
+    time(sink, draw) {
+      if (!ext || !sink) return draw();
+      if (pending.length >= 8) { stats.skipped++; return draw(); }
+      if (gl.getQuery(ext.TIME_ELAPSED_EXT, gl.CURRENT_QUERY)) { stats.busy++; return draw(); }
+      const query = gl.createQuery();
+      gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
+      try { draw(); } finally { gl.endQuery(ext.TIME_ELAPSED_EXT); pending.push({ query, sink }); stats.submitted++; }
+    },
+    poll() {
+      if (!ext) return 0;
+      if (gl.getParameter(ext.GPU_DISJOINT_EXT)) {
+        stats.disjoint += pending.length;
+        for (const p of pending.splice(0)) gl.deleteQuery(p.query);
+      }
+      while (pending.length && gl.getQueryParameter(pending[0].query, gl.QUERY_RESULT_AVAILABLE)) {
+        const p = pending.shift();
+        p.sink.push(gl.getQueryParameter(p.query, gl.QUERY_RESULT) / 1e6); stats.settled++;
+        gl.deleteQuery(p.query);
+      }
+      return pending.length;
+    },
+    dispose() { for (const p of pending.splice(0)) try { gl.deleteQuery(p.query); } catch { /* lost context */ } },
+  };
+}
+
+// Layers hide one object without hiding its children, and never touch lights:
+// a changed light count would recompile every material in the middle of a run.
+export function groupScene(world) {
+  const groups = { ink: [], inkCore: [], chars: [], level: [], bg: [], fx: [], all: [] };
+  const actors = new Set((world.match?.actors || []).map(a => a?.character?.root).filter(Boolean));
+  const kind = object => {
+    if (/^native-(game-ink|ink-)/.test(object.name || '')) return 'ink';
+    for (let cur = object; cur; cur = cur.parent) {
+      if (actors.has(cur)) return 'chars';
+      if (cur === world.fx?.root || /^(FX|InkVolume)/i.test(cur.name || '')) return 'fx';
+      if (cur === world.env?.root || cur === world.env?.group || cur === world.env?.sky || cur === world.env?.sea || /^(Environment|SkyDome|Sea)$/.test(cur.name || '')) return 'bg';
+    }
+    return object.isSkinnedMesh ? 'chars' : 'level';
+  };
+  world.scene.traverseVisible(object => {
+    if (!(object.isMesh || object.isPoints || object.isLine || object.isSprite)) return;
+    groups.all.push(object); groups[kind(object)].push(object);
+    if (object.name === 'native-ink-core') groups.inkCore.push(object);
+  });
+  return groups;
+}
+
+const hideMeshes = list => {
+  const saved = list.map(o => o.layers.mask);
+  for (const o of list) o.layers.mask = 0;
+  return () => list.forEach((o, i) => { o.layers.mask = saved[i]; });
+};
+function hideOverlays(env, canvas, keep) {
+  const saved = [];
+  for (const el of env.document.body.children) {
+    if (el === keep || el.contains(canvas) || /^(SCRIPT|STYLE|LINK)$/.test(el.tagName)) continue;
+    saved.push([el, el.style.getPropertyValue('display'), el.style.getPropertyPriority('display')]);
+    el.style.setProperty('display', 'none', 'important');
+  }
+  return () => { for (const [el, value, priority] of saved) value ? el.style.setProperty('display', value, priority) : el.style.removeProperty('display'); };
+}
+function setPixelRatio(R, pr) {
+  R.renderer.setPixelRatio(pr);
+  if (typeof R.composer.setPixelRatioAndSize === 'function') R.composer.setPixelRatioAndSize(pr, R._w, R._h);
+  else { R.composer.setPixelRatio(pr); R.composer.setSize(R._w, R._h); }
+  R._fxaaTexel(R._w, R._h, pr);
+}
+
+export function breakdownBlockedReason(game, world, env = globalThis) {
+  const m = world?.match;
+  if (world?.netm || m?.net || (world?.net && world.net.state !== 'offline')) return 'オンラインでは使えません';
+  if (!m || m.attract || m.state !== 'playing') return '試合が始まってから押してください';
+  if (m.paused) return '一時停止を解除してから押してください';
+  if (game.frozen || game._iwBreakdown) return '別の計測中です';
+  if (env.document?.hidden || game.R?._contextLost) return '画面を表示してから押してください';
+  return null;
+}
+
+export async function runBreakdown({ game, world = game && globalThis.__G, env = globalThis, now = () => performance.now(),
+  keep = null, onProgress = () => {}, signal = null, flatMaterial = null, liveRounds = 4, frozenRounds = 4, liveMs = 1200, liveSkipMs = 350,
+  frames = 18, skipFrames = 6, blockMs = 900, budgetMs = 80000 } = {}) {
+  const blocked = breakdownBlockedReason(game, world, env);
+  if (blocked) throw new Error(blocked);
+  const R = game.R, renderer = R.renderer, gl = renderer.getContext(), canvas = renderer.domElement, match = world.match, platform = game.platform;
+  const timer = gpuTimer(gl), undo = [], live = [], frozen = [], skipped = {}, startedAt = now();
+  const next = () => new Promise(resolve => env.requestAnimationFrame(resolve));
+  const check = () => {
+    if (signal?.aborted) throw new Error('中止しました');
+    if (env.document.hidden) throw new Error('画面が隠れたため中止しました');
+    if (world.match !== match || match.state !== 'playing' || match.paused) throw new Error('試合の状態が変わったため中止しました');
+    if (R._contextLost || game.R !== R) throw new Error('描画が中断されたため中止しました');
+  };
+  const own = (object, key, value) => {
+    const had = Object.prototype.hasOwnProperty.call(object, key), old = object[key];
+    object[key] = value;
+    undo.push(() => { if (object[key] === value) { if (had) object[key] = old; else delete object[key]; } });
+  };
+  const ratio = renderer.getPixelRatio();
+  const report = { v: 1, schema: 'inkwave-breakdown-v1', complete: false };
+  try {
+    game._iwBreakdown = true; undo.push(() => { delete game._iwBreakdown; });
+    // The ordinary profiler wraps hot functions and owns the GPU timer. Remove
+    // it for the run so that this measures the game and not the profiler.
+    if (platform) { platform.profilerSuspended = true; platform.syncProfiler?.(); undo.push(() => { platform.profilerSuspended = false; platform.syncProfiler?.(); }); }
+    own(game, '_dynRes', () => {});
+    const draw = R.render;
+    let block = null, last = null, drawNothing = false, drawTwice = false;
+    own(R, 'render', function (...args) {
+      const at = now();
+      if (block && at >= block.from) {
+        if (last !== null) block.gap.push(at - last); // the first measured draw has no gap
+        last = at;
+      }
+      if (drawNothing) return undefined;
+      const sink = block && at >= block.from ? block : null;
+      timer.time(sink?.gpu, () => { draw.apply(this, args); if (drawTwice) draw.apply(this, args); });
+      if (sink) { sink.cpu.push(now() - at); sink.calls = renderer.info.render.calls; sink.tris = renderer.info.render.triangles; }
+      return undefined;
+    });
+    const total = liveRounds + frozenRounds;
+    for (let r = 0; r < liveRounds; r++) {
+      onProgress(r / total, 'プレイ中の測定');
+      for (const arm of planRound(LIVE_ARMS.slice(1), r, 1, 'live')) {
+        check();
+        const restore = arm === 'liveNoHud' ? hideOverlays(env, canvas, keep) : null;
+        drawNothing = arm === 'liveNoDraw';
+        const ticks = game.s3Clock?.ticks, work = game._iwWorkAcc || 0, workN = game._iwWorkN || 0, t0 = now();
+        block = { arm, gap: [], gpu: [], cpu: [], from: t0 + liveSkipMs }; last = null;
+        const lag = [];
+        try { while (now() - t0 < liveSkipMs + liveMs) {
+          await next(); check(); timer.poll();
+          // Fixed ticks handed to the match Worker and not answered yet.
+          const w = game.matchWorkerStats;
+          if (w?.state === 'running' && now() >= block.from && Number.isFinite(w.sentTicks - w.ticks)) lag.push(w.sentTicks - w.ticks);
+        } }
+        finally { restore?.(); drawNothing = false; }
+        const n = (game._iwWorkN || 0) - workN;
+        block.jsMs = n > 0 ? round(((game._iwWorkAcc || 0) - work) * 1000 / n) : null;
+        block.ticksPerSecond = Number.isFinite(ticks) ? round((game.s3Clock.ticks - ticks) * 1000 / (now() - t0)) : null;
+        block.lag = lag; live.push(block); block = null;
+      }
+    }
+    // Same picture from here on. The platform driver skips every frozen frame.
+    game.debug.freeze(); undo.push(() => game.debug.unfreeze());
+    const groups = groupScene(world), scene = world.scene;
+    undo.push(() => { if (renderer.getPixelRatio() !== ratio) setPixelRatio(R, ratio); });
+    const material = flatMaterial ? flatMaterial() : null;
+    if (material) undo.push(() => material.dispose());
+    const hide = key => groups[key].length ? hideMeshes(groups[key]) : null;
+    const arms = {
+      noDraw: () => { drawNothing = true; return () => { drawNothing = false; }; },
+      sceneOff: () => hide('all'),
+      flat: () => { if (!material) return null; const old = scene.overrideMaterial; scene.overrideMaterial = material; return () => { scene.overrideMaterial = old; }; },
+      fxaa: () => { if (!R.fxaa?.enabled) return null; R.fxaa.enabled = false; return () => { R.fxaa.enabled = true; }; },
+      hud: () => hideOverlays(env, canvas, keep),
+      res60: () => { setPixelRatio(R, ratio * .6); return () => setPixelRatio(R, ratio); },
+      res125: () => { setPixelRatio(R, ratio * 1.25); return () => setPixelRatio(R, ratio); },
+      twice: () => { drawTwice = true; return () => { drawTwice = false; }; },
+    };
+    for (const key of ['ink', 'inkCore', 'chars', 'level', 'bg', 'fx']) arms[key] = () => hide(key);
+    // Compile and allocate every variant before anything is timed.
+    const usable = [];
+    for (const arm of FROZEN_ARMS) {
+      check(); await next();
+      let restore = null;
+      try { restore = arms[arm](); if (restore) { R.render(); usable.push(arm); } else skipped[arm] = '対象なし'; }
+      catch (error) { skipped[arm] = String(error?.message || error).slice(0, 120); }
+      finally { restore?.(); }
+    }
+    for (let r = 0; r < frozenRounds; r++) {
+      if (r >= 2 && now() - startedAt > budgetMs) break;
+      const plan = planRound(usable, r);
+      for (let i = 0; i < plan.length; i++) {
+        const arm = plan[i], restore = arm === 'base' ? null : arms[arm]();
+        onProgress((liveRounds + r + i / plan.length) / total, BREAKDOWN_LABELS[arm]);
+        const current = { arm, gap: [], gpu: [], cpu: [], from: Infinity };
+        block = current; last = null;
+        try {
+          for (let n = 0, t0 = 0; ; n++) {
+            await next(); check(); timer.poll();
+            if (n === skipFrames) { current.from = 0; t0 = now(); }
+            if (n > skipFrames && (current.gap.length >= frames || (now() - t0 > blockMs && current.gap.length >= 4))) break;
+            renderer.info.reset();
+            R.render();
+          }
+        } finally { block = null; restore?.(); }
+        frozen.push(current);
+      }
+    }
+    for (let i = 0; i < 30 && timer.poll(); i++) await next();
+    const revision = /_versions\/([a-f\d]{12})/.exec(env.document.baseURI || '')?.[1] ?? null;
+    let gpuName = null;
+    try { const info = gl.getExtension('WEBGL_debug_renderer_info'); gpuName = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)).slice(0, 80) : null; } catch { /* masked */ }
+    const liveSummary = summarizeBlocks(live, 'live');
+    for (const arm of LIVE_ARMS) if (liveSummary[arm]) {
+      const own = live.filter(b => b.arm === arm);
+      liveSummary[arm].jsMs = round(median(own.map(b => b.jsMs).filter(Number.isFinite)));
+      const lag = own.flatMap(b => b.lag);
+      liveSummary[arm].workerLagTicks = lag.length ? { mean: round(mean(lag)), p95: round(p95(lag)), n: lag.length } : null;
+      liveSummary[arm].ticksPerSecond = round(median(own.map(b => b.ticksPerSecond).filter(Number.isFinite)));
+    }
+    Object.assign(report, {
+      complete: true, seconds: round((now() - startedAt) / 1000), revision,
+      where: { stage: world.level?.layout?.id || world.level?.manifest?.id || game.mapDef?.id || null, weapon: match.local?.weaponId || match.local?.weapon?.id || null,
+        actors: match.actors?.length ?? null, quality: game.settings?.quality ?? null, shadows: renderer.shadowMap?.enabled ?? null, timeLeft: round(match.time),
+        worker: game.matchWorkerStats?.state ?? null },
+      device: { gpu: gpuName, dpr: env.devicePixelRatio ?? null, viewport: [R._w, R._h], pixelRatio: round(ratio), drawingBuffer: [canvas.width, canvas.height],
+        cores: env.navigator?.hardwareConcurrency ?? null, touch: !!game.mobile?.touch },
+      gpuTimer: timer.stats, live: liveSummary, frozen: summarizeBlocks(frozen), skipped,
+      baseByTime: frozen.filter(b => b.arm === 'base').map(b => [round(mean(b.gap)), round(median(b.gpu))]),
+      objects: Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])),
+      note: 'ms. gap=interval between draws, gpu=EXT_disjoint_timer_query elapsed around the draw, cpu=JS time inside the draw. d*=arm minus neighbouring baselines. Deltas are not additive.',
+    });
+    return report;
+  } finally {
+    timer.dispose();
+    for (const fn of undo.reverse()) try { fn(); } catch (error) { env.console?.warn?.('[breakdown] restore', error); }
+  }
+}
+
+const CHANGED = new Set(['inkCore', 'res60', 'res125', 'twice']);
+// Removed things: time saved by removing them. Changed settings: time added.
+export function breakdownRows(report) {
+  const rows = [], f = report.frozen;
+  for (const arm of FROZEN_ARMS) {
+    const row = f[arm]; if (!row) continue;
+    const changed = CHANGED.has(arm), sign = changed ? 1 : -1;
+    const value = d => d ? round(d.median * sign) : null;
+    rows.push({ arm, changed, label: BREAKDOWN_LABELS[arm], gpu: value(row.dgpu), gap: value(row.dgap) });
+  }
+  return rows;
+}
+
+// The panel lives outside the profiler toolbar, which is removed for the run.
+export async function openBreakdown({ game, env = globalThis, world = env.__G, run = runBreakdown } = {}) {
+  const doc = env.document, blocked = breakdownBlockedReason(game, world, env);
+  if (blocked) return { status: 'blocked', reason: blocked };
+  doc.getElementById('inkwave-breakdown')?.remove();
+  const panel = doc.createElement('div'), text = doc.createElement('pre'), bar = doc.createElement('div'), abort = new AbortController();
+  panel.id = 'inkwave-breakdown';
+  panel.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:10003;max-width:min(440px,calc(100vw - 16px));max-height:86vh;overflow:auto;padding:10px;border-radius:6px;background:#15181cf2;color:#fff;pointer-events:auto;touch-action:pan-y';
+  text.style.cssText = 'margin:0 0 8px;white-space:pre-wrap;font:12px/1.5 sans-serif;color:#fff';
+  text.setAttribute('role', 'status');
+  bar.style.cssText = 'display:flex;gap:8px';
+  const button = (label, onClick) => {
+    const b = doc.createElement('button'); b.type = 'button'; b.textContent = label;
+    b.style.cssText = 'font:14px sans-serif;padding:9px 12px;background:#2b323a;color:#fff;border:1px solid #bbc1c8;border-radius:5px;touch-action:manipulation';
+    b.addEventListener('click', onClick); bar.appendChild(b); return b;
+  };
+  for (const type of ['pointerdown', 'touchstart', 'mousedown', 'click']) panel.addEventListener(type, e => e.stopPropagation());
+  button('中止', () => abort.abort());
+  panel.append(text, bar); doc.body.appendChild(panel);
+  text.textContent = '内訳を測定中 0%\n約1分。画面が点滅しますが正常です。触らずに待ってください。';
+  let report = null, percent = -1;
+  try {
+    let flatMaterial = null;
+    try { const { MeshBasicMaterial } = await import('three'); flatMaterial = () => new MeshBasicMaterial({ color: 0x808080 }); } catch { /* arm is reported as skipped */ }
+    report = await run({ game, world, env, keep: panel, signal: abort.signal, flatMaterial, onProgress: value => {
+      const p = Math.floor(value * 20) * 5; if (p === percent) return; percent = p;
+      text.textContent = '内訳を測定中 ' + p + '%\n約1分。画面が点滅しますが正常です。触らずに待ってください。';
+    } });
+  } catch (error) { text.textContent = '測定できませんでした: ' + String(error?.message || error); }
+  bar.replaceChildren();
+  if (report) {
+    const rows = breakdownRows(report), n = (v, plus) => v == null ? '–' : (plus && v > 0 ? '+' : '') + v.toFixed(1), base = report.frozen.base, live = report.live.live;
+    text.textContent = '測定完了。「結果をコピー」を押して送ってください。\n\n' +
+      '通常のプレイ: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms / GPU ' + (live?.gpu?.p50 ?? '–') + 'ms\n' +
+      '停止した場面: 1コマ ' + (base?.gap?.mean ?? '–') + 'ms / GPU ' + (base?.gpu?.p50 ?? '–') + 'ms\n\n' +
+      '消すと減る時間(GPU / 1コマ、ms)\n' + rows.filter(r => !r.changed).map(r => r.label + ': ' + n(r.gpu) + ' / ' + n(r.gap)).join('\n') +
+      '\n\n変えたときの増減(GPU / 1コマ、ms)\n' + rows.filter(r => r.changed).map(r => r.label + ': ' + n(r.gpu, true) + ' / ' + n(r.gap, true)).join('\n');
+    const copy = button('結果をコピー', async () => {
+      const json = JSON.stringify(report);
+      try { await env.navigator.clipboard.writeText(json); copy.textContent = 'コピーしました'; }
+      catch {
+        const area = doc.createElement('textarea'); area.value = json; area.readOnly = true;
+        area.style.cssText = 'width:100%;height:30vh;margin-top:8px'; panel.appendChild(area); area.focus(); area.select();
+        copy.textContent = '下の文字を選択してコピー';
+      }
+    });
+  }
+  button('閉じる', () => panel.remove());
+  return { status: report ? 'complete' : 'failed', report, panel };
+}

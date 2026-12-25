@@ -40,3 +40,21 @@ light モードは8 callbackごと／異常の直後を詳しく採る。最新2
 - Workerの配置には複数の見合った時計境界が必要。見えている粗い量子化、鮮度切れ、証拠不足では配置なし。最後に残った配置行数を登録時計ごとに出し、レジストリに時計があるだけでは今の行の配置は保証しない。
 - `phases.render.attribution` は、実際に発生した低速API/描画の区間を選んで保持する。高頻度の微小なscopeがあっても、同じ異常に重なる大きい記録を優先する。選ばれず内訳のないフレームは明示し、render残差にCPU、GC、GPUの名前を付けない。
 - `gpuBrowserEvidence` の `atlasOutsideFrame` はrAF外で本当に呼ばれた塗りatlasの描画提出を別採取。フェンスの `censored` は期限内に完了を観測しなかったことだけを表し、GPUタイムアウトや実行時間ではない。
+
+## Automatic breakdown (`debug-breakdown.mjs`)
+
+The green toolbar button runs one unattended capture of about a minute on the
+offline battle that is on screen, and copies one JSON object
+(`inkwave-breakdown-v1`). The module is imported only when the button is pressed.
+
+- `live`: the running game, then the same without the HUD, then without the 3D
+  draw. The last one is the floor set by JS, the browser and the simulation.
+- `frozen`: the simulation stops and one picture is redrawn while one thing at a
+  time is removed (ink, characters, stage, effects, FXAA, HUD, shading) or
+  changed (0.6x and 1.25x resolution, drawing twice, no floor saving below ink).
+- Arms are interleaved with baselines and run in reverse on odd rounds. Each
+  delta uses only the neighbouring baselines; `each` keeps every block's delta.
+- The ordinary profiler is detached for the run and returned afterwards.
+- Removing something reveals what was behind it, so deltas must not be added up.
+  A GPU that is not busy may lower its clock: compare `twice` with `base`.
+- `gpu` is null where the browser has no timer query. It is never reported as 0.
