@@ -86,9 +86,11 @@ test('combined runtime evidence recognizes declared loading/cache, practice-rang
 test('valid artifacts cannot forge their source SHA by changing a build input',()=>{
  const repo=path.join(root,'repo'),site=path.join(root,'site');fs.mkdirSync(repo,{recursive:true});fs.mkdirSync(site,{recursive:true});
  fs.mkdirSync(path.join(repo,'inkwave-public'),{recursive:true});fs.mkdirSync(path.join(repo,'scripts'),{recursive:true});
- const helpers=['inkwave-source-composition.mjs','lib/inkwave-build-only-modules.mjs','lib/inkwave-worker-compaction.mjs','lib/inkwave-source-compaction.mjs'];
+ const helpers=['inkwave-source-composition.mjs','lib/inkwave-build-only-modules.mjs','lib/inkwave-worker-compaction.mjs','lib/inkwave-source-compaction.mjs','lib/inkwave-visual-detail-islands.mjs'];
  for(const file of helpers){const target=path.join(repo,'scripts',file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,'// committed helper '+file);}
  const native='patches/native-stages/runtime/native-ink-chunks.mjs';fs.mkdirSync(path.dirname(path.join(repo,native)),{recursive:true});fs.writeFileSync(path.join(repo,native),'// committed source ink partition');
+ const visual=['tools/visual-detail-island-analysis.mjs','tools/precompute-visual-detail-islands.mjs','tools/visual-detail-islands/crableg.json'];
+ for(const file of visual){const target=path.join(repo,'patches/native-stages',file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,'committed visual input '+file);}
  fs.writeFileSync(path.join(repo,'inkwave-public/source.js'),'export const source=1;');fs.writeFileSync(path.join(repo,'scripts/build-inkwave.mjs'),'// builder');
  const networkDigest=stageNetwork(repo,site);
  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8'}).trim();git('init','--quiet');git('add','.');git('-c','user.name=Runtime test','-c','user.email=runtime-test@example.invalid','commit','--quiet','-m','fixture');const sha=git('rev-parse','HEAD');
@@ -97,12 +99,14 @@ test('valid artifacts cannot forge their source SHA by changing a build input',(
  const m={artifacts,contentHash:hash(JSON.stringify(artifacts)),files:{'upstream/source.js':artifacts['source.js']},build:{script:hash('// builder')}};
  for(const file of helpers)m.files['build-script/'+file]=hash(fs.readFileSync(path.join(repo,'scripts',file)));
  m.files['native-stages/runtime/native-ink-chunks.mjs']=hash(fs.readFileSync(path.join(repo,native)));
+ for(const file of visual)m.files['native-stages/'+file]=hash(fs.readFileSync(path.join(repo,'patches/native-stages',file)));
  const save=()=>fs.writeFileSync(path.join(site,'inkwave-build.json'),JSON.stringify(m));
  m.build.network={};save();assert.throws(()=>verifyRuntimeBuild(site,repo,sha),/Network source coverage found no emitted modules/);
  bindNetwork(m,networkDigest);const good=structuredClone(m.files);save();assert.equal(verifyRuntimeBuild(site,repo,sha).contentHash,m.contentHash);
  m.files['upstream/source.js']=hash('forged source');save();assert.throws(()=>verifyRuntimeBuild(site,repo,sha),/Build differs from source SHA/);
  fs.appendFileSync(path.join(repo,native),'\n// forged source geometry');m.files={...good,'native-stages/runtime/native-ink-chunks.mjs':hash(fs.readFileSync(path.join(repo,native)))};save();assert.throws(()=>verifyRuntimeBuild(site,repo,sha),error=>error.message==='Build differs from source SHA: '+native);
  for(const file of helpers){const target=path.join(repo,'scripts',file);fs.appendFileSync(target,'\n// uncommitted helper change');m.files={...good,['build-script/'+file]:hash(fs.readFileSync(target))};save();assert.throws(()=>verifyRuntimeBuild(site,repo,sha),error=>error.message==='Build differs from source SHA: scripts/'+file);}
+ for(const file of visual){const target=path.join(repo,'patches/native-stages',file);fs.appendFileSync(target,'\nchanged visual input');m.files={...good,['native-stages/'+file]:hash(fs.readFileSync(target))};save();assert.throws(()=>verifyRuntimeBuild(site,repo,sha),error=>error.message==='Build differs from source SHA: patches/native-stages/'+file);}
 });
 test('comparison cannot pass empty scenarios despite superficially passing reports',()=>{
  const before={status:'passed',sourceSha:'a'.repeat(40),verifiedRuntimeFiles:['src/core/renderer.js'],environment:{},scenarios:[],input:[]};

@@ -188,6 +188,13 @@ const game = new Game();`);
  if(rel==='src/world/paint.js'){
   code="import { nativeContactFace, nativeContactCoplanar, nativeFaceLockFace, nativeFaceLockCoplanar } from '../../patches/native-stages/runtime/native-paint.mjs';\nimport { initNativeGrid, layoutNativePaint } from '../../patches/native-stages/runtime/engine.mjs';\n"+code;
   once('  _layout(maxDensity) {','  _layout(maxDensity) {\n    if (this.level.native) return layoutNativePaint(this, maxDensity);');
+  // The optional detail pass consumes the exact submitted draw, after owner
+  // clipping, body mode and atlas bounds were resolved.
+  once('    if (u1 <= u0 || v1 <= v0) return;\n    const q = this.quads++;',
+       `    if (u1 <= u0 || v1 <= v0) return;
+    const detail = this.nativeDetail;
+    if (detail && (detail.authoredMode || G.netm)) detail.recordAuthoredQuad(f,u0,u1,v0,v1,lu,lv,dn,R,team,seed,kind,sdu,sdv,sa,tn,dT,dripOnly);
+    const q = this.quads++;`);
   // #1671: same ids/order as queryBlocks plus the loop's own first y rejection.
   once('    const ids = this.level.queryBlocks(center.x - reach, center.z - reach, center.x + reach, center.z + reach, this._qb || (this._qb = []));',
    '    const contactFace = nativeContactFace(this.level, opts.face, opts.kind);\n    // A native face lock searches the band so coplanar charts of the struck surface are candidates too.\n    const lockFace = contactFace ? null : nativeFaceLockFace(this.level, opts.face, opts.kind);\n    const faceIds = !contactFace && !lockFace && Number.isInteger(opts.face) && opts.face >= 0 ? this.level.queryFaceBlock?.(opts.face, this._qb || (this._qb = [])) : null;\n    const ids = faceIds || (this.level.queryBlocksBand ? this.level.queryBlocksBand(center.x - reach, center.z - reach, center.x + reach, center.z + reach, this._qb || (this._qb = []), center.y, reach, 0) : this.level.queryBlocks(center.x - reach, center.z - reach, center.x + reach, center.z + reach, this._qb || (this._qb = [])));');
