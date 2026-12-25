@@ -268,11 +268,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             bordersOf = G.paint._layoutVersion;
             packet.borders = paintBorders(G.paint);
           }
-          if (consume || (verify && !freeze)) {
-            packet.signals = signalInput(m.local, consume);
-            const delta = aimSettingsDelta(G.settings);
-            if (delta) packet.aimSettings = delta;
-          }
+          if (consume || (verify && !freeze)) packet.signals = signalInput(m.local, consume);
           if (consume) capturePadMotion(game.input, packet.input, m.controller, G.rig?.mapK);
           if (verify) {
             // Run the unchanged owner too, only under the explicit comparison flag.
@@ -311,6 +307,12 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           }
           packet.count = clock.ticks - before;
           if (!packet.count && !sample) return rememberAim(host, dt);
+          // A verify frame may have advanced no fixed tick. Never consume a
+          // settings delta into a packet that is discarded before enqueueing.
+          if (consume || (verify && !freeze)) {
+            const delta = aimSettingsDelta(G.settings);
+            if (delta) packet.aimSettings = delta;
+          }
           if (betweenTicks) {
             packet.beforeAim = betweenTicks;
             betweenTicks = undefined;

@@ -204,7 +204,7 @@ test('照合モードはメインのジャイロ入力を消費しない', () =>
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTimeout}) {
+function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTimeout}, mode = '1') {
   const mapSync = [];
   let disposed,
     worker,
@@ -244,6 +244,9 @@ function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTi
     structuredClone,
     createMailbox,
     createWorkerAimSettingsDelta,
+    runSimulation: (_game, dt, opts) => clock.advance(opts.elapsed ?? dt, () => {}),
+    proof: () => [],
+    withRandom,
     createSmoother: () => ({
       record: (tick) => smooth.push(['record', tick]),
       draw: (now) => smooth.push(['draw', now]),
@@ -293,7 +296,7 @@ function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTi
     });
   }
   const clock = new FixedClock();
-  const ready = prepare(game, G, match, { current: () => true }, '1', options);
+  const ready = prepare(game, G, match, { current: () => true }, mode, options);
   return {
     game,
     match,
@@ -1171,5 +1174,20 @@ test('aim settings are sent on the next owned input, not in frozen debt or uncha
   h.step(1/60);
   assert.equal(h.worker.messages[3].frames[0].aimSettings, undefined);
   assert.deepEqual(h.worker.messages[0].frames[0].aimSettings, { invertX: false, padSensitivity: 0 });
+  h.dispose();
+});
+
+test('a zero-tick verification frame does not consume an aim preference change', async () => {
+  const h = hostFixture(undefined, undefined, undefined, undefined, 'verify');
+  h.worker.receive({ type: 'ready' });
+  await h.ready;
+  h.G.settings = { invertX: false };
+  h.step(1/60);
+  assert.deepEqual(h.worker.messages[0].aimSettings, { invertX: false });
+  h.G.settings.invertX = true;
+  h.step(1/120);
+  assert.equal(h.worker.messages.length, 1);
+  h.step(1/120);
+  assert.deepEqual(h.worker.messages[1].aimSettings, { invertX: true });
   h.dispose();
 });
