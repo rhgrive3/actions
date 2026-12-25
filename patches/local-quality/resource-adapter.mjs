@@ -77,8 +77,56 @@ export function adaptResourceSource(rel, code, replace) {
     const cbs = "      for (const cb of job.cbs) { try { cb(cv ? copyCanvas(cv) : null); } catch (e) { console.error('[showcase] portrait cb', e); } }";
     patch(cbs, cbs + '\n      const retained = cv && cachePortrait(this, job.key, cv, !!G.game?.mobile?.touch, cacheEpoch);\n      if (cv && !retained) releasePortrait(cv);', 'release uncached source after independent UI copies');
     patch("    const c = new this.CharacterClass({ color: col.clone(), weapon: req.weapon || 'shooter', style: { ...req.style }, name: 'portrait', isLocal: false });\n    const a = this._anim();\n    c.setDance(kind === 'body' ? 'lobby_pose' : 'menu_idle');\n    this.scene.add(c.root);\n    for (let i = 0; i < 14; i++) { a.time = i / 30; c.update(1 / 30, a); }",
-      "    const c = this._portraitActiveCharacter || new this.CharacterClass({ color: col.clone(), weapon: req.weapon || 'shooter', style: { ...req.style }, name: 'portrait', isLocal: false });\n    const pooled = c === this._portraitActiveCharacter;\n    const a = this._anim();\n    if (!pooled) c.setDance(kind === 'body' ? 'lobby_pose' : 'menu_idle');\n    this.scene.add(c.root);\n    if (!pooled) for (let i = 0; i < 14; i++) { a.time = i / 30; c.update(1 / 30, a); }", 'reuse prepared portrait character');
-    patch('    this.scene.remove(c.root); c.dispose?.();', '    this.scene.remove(c.root); if (!pooled) c.dispose?.();', 'retain portrait character pool');
+      "    c = this._portraitActiveCharacter || new this.CharacterClass({ color: col.clone(), weapon: req.weapon || 'shooter', style: { ...req.style }, name: 'portrait', isLocal: false });\n    pooled = c === this._portraitActiveCharacter;\n    const a = this._anim();\n    if (!pooled) c.setDance(kind === 'body' ? 'lobby_pose' : 'menu_idle');\n    this.scene.add(c.root);\n    if (!pooled) for (let i = 0; i < 14; i++) { a.time = i / 30; c.update(1 / 30, a); }", 'reuse prepared portrait character');
+    const hidePortraitScene = '    for (const o of this.scene.children) if (o.visible && !o.isLight) { o.visible = false; hidden.push(o); }';
+    patch(hidePortraitScene, '', 'hide studio only in the protected portrait scope');
+    patch('    const keepCol = new THREE.Color().copy(keep);', `    const keepCol = new THREE.Color().copy(keep);
+    let c, pooled = false, read, buf, prior, submitted = false;
+    try {
+  ${hidePortraitScene}`, 'start portrait drawing transaction');
+    patch(`    // render → resolve → read back
+    const prevRT = r.getRenderTarget(), prevAuto = r.autoClear, prevAlpha = r.getClearAlpha();
+    r.getClearColor(this._clr);
+    r.autoClear = false;`, `    // render → resolve → read back
+    r.getClearColor(this._clr);
+    prior = {
+      target: r.getRenderTarget(), face: r.getActiveCubeFace?.() ?? 0, mip: r.getActiveMipmapLevel?.() ?? 0,
+      auto: r.autoClear, alpha: r.getClearAlpha(),
+      environment: this.scene.environment, intensity: this.scene.environmentIntensity,
+      map: this._pres.uniforms.tMap.value, exposure: this._pres.uniforms.uExposure.value,
+    };
+    r.autoClear = false;`, 'save portrait render owner and temporary uniforms');
+    patch('    const buf = new Uint8Array(S * S * 4);\n    const read = r.readRenderTargetPixelsAsync',
+      '    buf = new Uint8Array(S * S * 4);\n    read = r.readRenderTargetPixelsAsync', 'keep asynchronous read outside the transaction');
+    patch(`    this._pres.uniforms.tMap.value = null;
+    r.setRenderTarget(prevRT);
+    r.setClearColor(this._clr, prevAlpha);
+    r.autoClear = prevAuto;
+    r.shadowMap.needsUpdate = true; // the pedestal render after us needs its own shadow pass
+    // restore
+    this.scene.remove(c.root); c.dispose?.();
+    for (const o of hidden) o.visible = true;
+    if (idle) this._setColor(keepCol);`, `    submitted = true;
+    } finally {
+      try {
+        if (prior) {
+          r.autoClear = prior.auto;
+          this.scene.environment = prior.environment;
+          this.scene.environmentIntensity = prior.intensity;
+          this._pres.uniforms.tMap.value = prior.map;
+          this._pres.uniforms.uExposure.value = prior.exposure;
+          // The later studio shadow adapter keeps the pedestal check for non-idle draws.
+          if (!submitted && idle) r.shadowMap.needsUpdate = true;
+          r.shadowMap.needsUpdate = true; // the pedestal render after us needs its own shadow pass
+          try { r.setRenderTarget(prior.target, prior.face, prior.mip); }
+          finally { r.setClearColor(this._clr, prior.alpha); }
+        }
+      } finally {
+        for (const o of hidden) o.visible = true;
+        try { if (c) { this.scene.remove(c.root); if (!pooled) c.dispose?.(); } }
+        finally { if (idle) this._setColor(keepCol); }
+      }
+    }`, 'restore renderer, studio and rig even after portrait failure');
     patch("    return read.then(() => {\n      const cv = document.createElement('canvas');",
       "    return read.then(() => {\n" +
       "      if (req.referenceHead === true && kind.startsWith('hero')) {\n" +
