@@ -122,8 +122,27 @@ export function adaptSettingsUi(rel, code, once) {
   if (start < 0 || end < start) throw new Error('settings UI: missing screen boundary');
   let screen = code.slice(start, end);
   const edit = (before, after, label) => { screen = once(screen, before, after, 'settings UI: ' + label); };
-  edit(`      if (!resetArmed) {`, `      if (destroyed) return;
-      if (!resetArmed) {`, 'retired screen cannot confirm or re-arm reset');
+  edit('    let resetArmed = 0;', `    let resetUntil = 0, resetEpoch = -1;
+    const resetIsArmed = (owner) => owner.active && resetEpoch === owner.epoch && performance.now() < resetUntil;
+    const disarmReset = () => {
+      resetUntil = 0; reset.classList.remove('is-armed');
+      reset.querySelector('.iw-btn__label').textContent = tr('RESET TO DEFAULTS');
+    };`, 'wall-clock confirmation and platform owner');
+  edit(`      if (!resetArmed) {
+        resetArmed = 2.6; reset.classList.add('is-armed');`, `      if (destroyed) return;
+      const owner = settingsResetLifecycle();
+      if (!owner.active) return;
+      if (!resetIsArmed(owner)) {
+        resetEpoch = owner.epoch;
+        resetUntil = performance.now() + 2600; reset.classList.add('is-armed');`,
+    'only a fresh foreground confirmation can reset settings');
+  edit(`      resetArmed = 0; reset.classList.remove('is-armed');
+      reset.querySelector('.iw-btn__label').textContent = tr('RESET TO DEFAULTS');`,
+    '      disarmReset();', 'consume the pending confirmation once');
+  edit(`        if (resetArmed > 0) {
+          resetArmed -= dt;
+          if (resetArmed <= 0) { resetArmed = 0; reset.classList.remove('is-armed'); reset.querySelector('.iw-btn__label').textContent = tr('RESET TO DEFAULTS'); }
+        }`, '        if (resetUntil && !resetIsArmed(settingsResetLifecycle())) disarmReset();', 'expire the label after a stall or platform suspend');
   edit('    const controls = new Map();', `    const controls = new Map();
     let destroyed = false, savedTimer = null, lastSavedPulse = -Infinity, layoutDirty = true, layoutObserver = null;
     const invalidateLayout = () => { layoutDirty = true; };
@@ -221,5 +240,6 @@ export function adaptSettingsUi(rel, code, once) {
     'cancel previous preview value bump animation'
   );
   edit(`P.cur.set(this._settings()[P.key], this._settings())`, `P.cur.set(s[P.key], s)`, 'audio preview reuses snapshot');
-  return adaptIosPausedMenuGpuGuard(rel, code.slice(0, start) + screen + code.slice(end), once);
+  const ownerImport = "import { getPlatformLifecycle as settingsResetLifecycle } from '../../patches/local-quality/platform-lifecycle.mjs';\n";
+  return adaptIosPausedMenuGpuGuard(rel, ownerImport + code.slice(0, start) + screen + code.slice(end), once);
 }

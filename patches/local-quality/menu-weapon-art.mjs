@@ -216,6 +216,8 @@ export function createStockWeaponThumbnailBaker() {
 }
 
 function renderOne(key) {
+  const callbacks = waiting.get(key);
+  if (callbacks) callbacks.started = true;
   const r = G.renderer;
   const [id, , scale] = key.split('|');
   if (!r?.readRenderTargetPixelsAsync) { finish(key, ''); return null; }
@@ -248,7 +250,13 @@ export function requestWeaponThumb(id, cb, scale = 1) {
   set.add(cb);
   if (!pending.includes(key)) pending.unshift(key);   // what was asked for last is what is on screen now
   if (!frame) frame = requestAnimationFrame(pump);
-  return () => { set.delete(cb); };
+  const cancel = () => { set.delete(cb); };
+  // An optional weaker cancellation for replacing an equipped card. A
+  // shared or submitted render keeps its ordinary completion/cache behavior.
+  cancel.ifUnusedQueued = () => {
+    if (!set.started && set.size === 1 && pending.includes(key)) cancel();
+  };
+  return cancel;
 }
 
 // The original scoped Charger remains a separate catalog tile but has no
@@ -290,7 +298,20 @@ export function mountWeaponScreen(menus, cards, weapons, id) {
     requestThumb: requestWeaponThumb, refreshHero: id => showLoadoutHero(menus, id), showTile: refreshTileThumb,
   });
   if (!unboard) for (const card of cards || []) refreshTileThumb(card, true);
+  const game = G.game, surface = game?.showcase?.r?.domElement ?? game?.R?.renderer?.domElement;
+  let contextLost = game?.R?._contextLost === true;
+  const loseHeroContext = () => { contextLost = true; };
+  const restoreHero = () => {
+    if (!contextLost) return;
+    contextLost = false;
+    if (G.game !== game || menus._scr !== scr || menus.current !== 'loadout') return;
+    scr.el.querySelector('.iw-loadout__hero')?._heroRestore?.();
+  };
+  surface?.addEventListener?.('webglcontextlost', loseHeroContext);
+  surface?.addEventListener?.('webglcontextrestored', restoreHero);
   scr.destroy = (...args) => {
+    surface?.removeEventListener?.('webglcontextlost', loseHeroContext);
+    surface?.removeEventListener?.('webglcontextrestored', restoreHero);
     unboard?.(); clearTimeout(menus._heroTimer); menus._heroCancel?.cancel?.();
     if (isTouch(menus)) {
       const host = scr.el.querySelector('.iw-loadout__hero');
@@ -351,6 +372,7 @@ export function showLoadoutHero(menus, id) {
   if (key && host._heroKey === key && host.dataset.weapon === model) return;
   const generation = host._heroRequest = (host._heroRequest || 0) + 1;
   host._heroKey = key;
+  host._heroRestore = null;
   if (model) host.dataset.weapon = model;
   host.classList.remove('has-hero');
   host.classList.toggle('is-wide', kind === 'heroRoller');
@@ -362,19 +384,36 @@ export function showLoadoutHero(menus, id) {
   if (!model || (style?.species !== 'inkling' && style?.species !== 'octoling')) return;
   const isCurrent = () => host.isConnected && menus._scr?.el === screen && G.game?.showcase === sc
     && host._heroRequest === generation && !screen.classList.contains('is-gear-board');
+  let reading = true, restoredWhileReading = false;
+  const retryRestoredHero = () => {
+    if (menus.current !== 'loadout' || !isCurrent() || host.querySelector('canvas')) return;
+    if (reading) {
+      // A restored view must not join the lost readback under the same key.
+      // Let the portrait queue retire that submission before retrying a failure.
+      restoredWhileReading = true;
+      return;
+    }
+    delete host.dataset.weapon;
+    showLoadoutHero(menus, id);
+  };
+  host._heroRestore = retryRestoredHero;
   menus._heroTimer = setTimeout(async () => {
     const supported = await ensureLoadoutPack(style.species);
     if (!isCurrent() || !supported) {
+      reading = false;
       if (host._heroRequest === generation) delete host.dataset.weapon;
       return;
     }
     const receive = cv => {
       sc._releasePortraitTargets?.(false);
       if (!cv) {
+        reading = false;
         if (host._heroRequest === generation) delete host.dataset.weapon;
+        if (restoredWhileReading) retryRestoredHero();
         return;
       }
       queueMicrotask(() => {
+        reading = false;
         if (!isCurrent()) { cv.width = cv.height = 0; return; }
         cv.className = 'iw-loadout__herocv';
         host.appendChild(cv);
@@ -512,18 +551,28 @@ function showSelectedHomeHero(menus, screen, id, before) {
     }
 
     const surface = sc.r?.domElement ?? game.R?.renderer?.domElement;
-    let request, timer = 0, generation = 0, retries = 0, disposed = false, lost = false, ready = false;
+    let request, timer = 0, generation = 0, retries = 0, disposed = false, lost = false, ready = false, waitingForVisible = false;
     const current = () => !disposed && host.isConnected && menus._scr === scr && menus.current === 'main' && G.game === game;
-    const cancel = () => { ++generation; clearTimeout(timer); timer = 0; request?.cancel?.(); request = null; };
+    const cancel = () => { ++generation; clearTimeout(timer); timer = 0; request?.cancel?.(); request = null; waitingForVisible = false; };
     const contextUnavailable = () => lost || game.R?._contextLost === true;
     const draw = () => {
       if (!current() || ready) return;
+      waitingForVisible = document.hidden === true;
+      if (waitingForVisible) return;
       if (contextUnavailable()) { host.dataset.portraitState = 'context-lost'; return; }
       const ticket = ++generation;
       const live = () => current() && generation === ticket && !contextUnavailable();
       const again = () => {
         if (!live()) return;
         cancel();
+        if (document.hidden) {
+          // Keep the original wall-clock cancellation to retire old resources.
+          // Do not enqueue replacement work (or spend retries) until rendering
+          // can start again. A late old readback must not satisfy that request.
+          ++homePortraitEpoch;
+          waitingForVisible = true;
+          return;
+        }
         if (++retries <= HOME_RETRIES) timer = setTimeout(draw, 350 * retries);
         else unavailable();
       };
@@ -551,6 +600,9 @@ function showSelectedHomeHero(menus, screen, id, before) {
         else handle?.cancel?.();
       }).catch(again);
     };
+    const onVisibilityChange = () => {
+      if (waitingForVisible && !document.hidden) draw();
+    };
     const onLost = () => {
       if (!current() || ready) return;
       lost = true; ++homePortraitEpoch; cancel(); host.dataset.portraitState = 'context-lost';
@@ -564,10 +616,12 @@ function showSelectedHomeHero(menus, screen, id, before) {
     const destroy = scr.destroy;
     scr.destroy = (...args) => {
       disposed = true; cancel();
+      document.removeEventListener?.('visibilitychange', onVisibilityChange);
       surface?.removeEventListener?.('webglcontextlost', onLost);
       surface?.removeEventListener?.('webglcontextrestored', onRestored);
       return destroy?.apply(scr, args);
     };
+    document.addEventListener?.('visibilitychange', onVisibilityChange);
     surface?.addEventListener?.('webglcontextlost', onLost);
     surface?.addEventListener?.('webglcontextrestored', onRestored);
     draw();

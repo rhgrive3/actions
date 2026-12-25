@@ -56,7 +56,7 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb, refreshH
   if (!grid || !body) return null;
   const cards = [...grid.querySelectorAll('.iw-wcard')].filter((c) => c._wid);
   const isTouch = () => document.documentElement.classList.contains('iw-touch') || !!menus.el?.classList.contains('is-touch');
-  let page = 0, pages = 1, equipped = null, lastCard = null;
+  let page = 0, pages = 1, equipped = null, lastCard = null, cancelEquippedThumb;
 
   // ---- pages of packs
   const listed = () => [...grid.children].filter((c) => c._wid && !c.hidden);
@@ -137,7 +137,10 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb, refreshH
     const kit = equippedMarks(c, scr._equippedKit);
     main.foot.replaceChildren(...(kit ? [kit] : []));
     main.setAttribute('aria-label', L('Weapon: ', 'ブキ：') + (weapons[id]?.name || ''));
-    requestThumb(id, (url) => {
+    // A never-started photo superseded on this board need not be baked.
+    // Leave a departing board, shared requests, and submitted work alone.
+    cancelEquippedThumb?.ifUnusedQueued?.();
+    cancelEquippedThumb = requestThumb(id, (url) => {
       if (!url || equipped !== id) return;
       const img = new Image(); img.alt = ''; img.src = url;
       main.pic.replaceChildren(img);
