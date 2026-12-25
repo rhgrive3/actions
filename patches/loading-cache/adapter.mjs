@@ -271,7 +271,10 @@ export function finalizeLoadingWorker(build, revision, plan, compactTemplate = s
   if(!/^[a-f0-9]{64}$/.test(revision))throw new Error('loading-cache: invalid revision');
   const index=fs.readFileSync(path.join(build,'index.html'));
   const positions=new Map(Object.keys(plan.assets).map((rel,i)=>[rel,i]));
-  const precache=plan.budget?.mode==='production'?plan.precache.map(rel=>{
+  // These offsets only encode the manifest literal; diagnostic JS stays unminified.
+  const mode=plan.budget?.mode;
+  const indexedPrecache=mode==='production'||mode==='diagnostic-unminified';
+  const precache=indexedPrecache?plan.precache.map(rel=>{
     if(!positions.has(rel))throw new Error('loading-cache: missing precache dependency '+rel);
     return positions.get(rel);
   }):plan.precache;
