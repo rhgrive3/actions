@@ -158,6 +158,8 @@ export async function loadPrebuiltSource(id, signal, {displayOnly = false} = {})
    throwIfAborted(signal);
    if(turf)rememberTurfPack(data,turf.spec,turf.packed);
    data.sourceMetrics = {cached: false, prebuilt: true, recipe: record.sourceRecipe, stageSha256, sourceStageSha256};
+   if(entry.visualDetailIslands?.sourceStageSha256===sourceStageSha256)
+     data.sourceMetrics.visualDetailIslands=entry.visualDetailIslands;
    progress('ready');
    return data;
   }finally{abortTurf();signal?.removeEventListener?.('abort',abortTurf);}

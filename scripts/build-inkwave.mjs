@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { emitNativeStageConfig } from './lib/inkwave-visual-detail-islands.mjs';
 import {dedupeVersionedVolumeAssets} from './lib/inkwave-volume-packaging.mjs';
 import { compactVolumeAsset } from './lib/inkwave-volume-transport.mjs';
 import { compactSourceMotion } from './lib/inkwave-source-motion-transport.mjs';
@@ -295,7 +296,7 @@ for (const [root, prefix] of [
     if (/\.(?:m?js|css)$/.test(rel)) {
       const sourcefile = prefix + '/' + rel;
       const nativeConfig = prefix === 'patches/native-stages' && rel === 'runtime/build-config.mjs';
-      const source = nativeConfig ? `export const nativeStageBuild = ${JSON.stringify(nativePrepared?.config || null)};` : fs.readFileSync(file, 'utf8');
+      const source = nativeConfig ? emitNativeStageConfig(nativePrepared?.config || null) : fs.readFileSync(file, 'utf8');
       await stageTransform(composeSource(sourcefile, source), {
         loader: rel.endsWith('.css') ? 'css' : 'js',
         format: rel.endsWith('.mjs') ? 'esm' : undefined,
@@ -767,6 +768,17 @@ identity.files['build-script/lib/inkwave-native-stages.mjs'] = sha256(fs.readFil
 // Decides which prebuilt payloads are admitted and copied.
 identity.files['build-script/lib/inkwave-native-prebuilt.mjs'] = sha256(fs.readFileSync(new URL('lib/inkwave-native-prebuilt.mjs', import.meta.url)));
 identity.files['build-script/lib/inkwave-turf-precompute.mjs'] = sha256(fs.readFileSync(new URL('lib/inkwave-turf-precompute.mjs', import.meta.url)));
+identity.files['build-script/lib/inkwave-visual-detail-islands.mjs'] = sha256(fs.readFileSync(new URL('lib/inkwave-visual-detail-islands.mjs', import.meta.url)));
+// These inputs authorize the visual sidepack only; don't change the native
+// runtime or multiplayer fingerprint and don't ship the offline tools.
+const visualTools = ['visual-detail-island-analysis.mjs', 'precompute-visual-detail-islands.mjs'];
+const visualPlans = path.join(NATIVE_ROOT, 'tools', 'visual-detail-islands');
+if (fs.existsSync(visualPlans)) for (const entry of fs.readdirSync(visualPlans, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
+  if (entry.isFile() && /^[a-z0-9-]+\.json$/.test(entry.name)) visualTools.push('visual-detail-islands/' + entry.name);
+}
+for (const file of visualTools) {
+  identity.files['native-stages/tools/' + file] = sha256(fs.readFileSync(path.join(NATIVE_ROOT, 'tools', file)));
+}
 if (accountBundle) identity.build.account = accountBundle;
 assertNetworkArtifactSourceBinding(identity);
 identity.inputHash = sha256(JSON.stringify(identity.files));

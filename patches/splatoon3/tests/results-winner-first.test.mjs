@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { adaptSource } from '../adapter.mjs';
 import { adaptTouchLayout } from '../../touch-layout/adapter.mjs';
 import { adaptReliability } from '../../reliability/adapter.mjs';
@@ -33,14 +34,14 @@ class Node {
   addEventListener() {} appendChild(n) { this.children.push(n); return n; } querySelector() { return inert(); }
   get firstElementChild() { return this.children[0]; }
 }
-function results(source, data) {
+function results(source, data, helpers = {}) {
   const code = `(() => { class Menus {${method(source, "  _scr_results() {", "\n  _demoResults")}} return Menus; })()`;
   const globals = {
     h: (tag, attrs, ...kids) => new Node(tag, attrs, kids),
     pct: (a, b) => [a, b], toHex: c => c, clamp: (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v)), fmtInt: v => String(v),
     prefersReducedMotion: () => true, easeOutCubic: v => v, TEAM_NAMES: ['Alpha', 'Bravo'], TEAM_PALETTES: [{ a: '#f80', b: '#25f' }],
     computeAwards: () => ({ byPlayer: [], match: [] }), PROGRESSION: { xpWin: 0, xpLose: 0, xpPerTurfPoint: 0, xpPerSplat: 0, xpForLevel: () => 1 },
-    Math, String, Number, Array, Object, Promise, Set,
+    Math, String, Number, Array, Object, Promise, Set, ...helpers,
   };
   // Instantiate lazily, defining each unmodelled free identifier as an inert stub until the whole method builds.
   for (let guard = 0; guard < 200; guard++) {
@@ -99,4 +100,30 @@ test('#941: the connection fails closed on upstream drift and double application
   const raw = read('src/ui/menus.js');
   assert.throws(() => adaptSource('src/ui/menus.js', raw.replace('table(0), table(1)', 'table(0),table(1)')), /winner-first Turf results order|match HUD conflict|patch conflict/);
   assert.throws(() => adaptSource('src/ui/menus.js', adaptSource('src/ui/menus.js', raw)), /winner-first Turf results order|match HUD conflict|patch conflict/);
+});
+
+
+test('match producer, results bar and award margin agree on low absolute percentages', () => {
+  const source = rel => adaptBuildSource(rel, read(rel));
+  const pct = vm.runInNewContext('(' + method(source('src/ui/ui-util.js'), 'function pct(', '\n// ----') + ')');
+  const award = method(source('src/ui/menu-art.js'), 'function computeAwards(', '\n/** Big stamped medal');
+  const computeAwards = vm.runInNewContext('(' + award + ')', {
+    MATCH_TAGS: { close: {id:'close',label:'Close'}, landslide: {id:'landslide',label:'Landslide'} },
+    tr: (str,args) => args ? str.replace('{n}', args.n) : str,
+  });
+  const menus = source('src/ui/menus.js'), main = source('src/main.js');
+  const producers = [...main.matchAll(/percentUnit: 'points', percents: \[cov\[0\] \* 100, cov\[1\] \* 100\]/g)];
+  assert.equal(producers.length, 3, 'judge and both match results explicitly declare their unit');
+  for (const record of producers) {
+    const payload = vm.runInNewContext('({' + record[0] + '})', {cov:[.008,.005]});
+    const screen = results(menus, {win:true, ...payload, players:[]}, {pct,computeAwards,isRankedMode:()=>false});
+    const bar = screen.find('iw-cover');
+    assert.equal(bar.attrs.style['--pa'], '0.0080'); assert.equal(bar.attrs.style['--pb'], '0.0050');
+    const labels = screen.find('iw-cover__names').children.map(side => side.children.find(c => c.tag === 'b').textContent);
+    assert.deepEqual(labels, ['0.8%', '0.5%']);
+    assert.match(screen.find('iw-res__tag--close').text(), /0\.3%/);
+    assert.equal(screen.find('iw-res__tag--landslide'), null);
+  }
+  const old = results(menus, {win:true,percents:[.489,.431],players:[]}, {pct,computeAwards,isRankedMode:()=>false});
+  assert.equal(old.find('iw-cover').attrs.style['--pa'],'0.4890');
 });

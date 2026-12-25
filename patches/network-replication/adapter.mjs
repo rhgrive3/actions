@@ -247,7 +247,20 @@ function unpackActor(s, ts) {`, 'validate owner numeric actor rows and bounded r
     patch('    this.cfg = cfg;\n    this.myId = session.myId;', '    this.cfg = cfg;\n    this._firstSplatState = firstSplatStateFor(session,cfg);\n    this._paintClockState = paintClockStateFor(session,cfg);\n    this.myId = session.myId;', 'match-scoped first-splat decision state');
     patch('    G.netm = this;\n    for (const a of match.actors)', '    G.netm = this;\n    this._requestFirstSplat();\n    for (const a of match.actors)', 'reconnect first-splat decision request');
     patch("    this.unsubs.push(on('match:state', ({ state, match: m }) => { if (m === this.match && this.isHost) this._sendNow({ k: 'st', s: state, t: r2(m.time) }); }));",
-      "    this.unsubs.push(on('match:state', ({ state, match: m }) => { if (m === this.match && this.isHost) { const d={ k:'st', s:state, t:r2(m.time) }; if (state==='finish' && validFinishCoverage(m.s3FinishCoverage)) d.fc=[...m.s3FinishCoverage]; if (state==='finish' && validFinishMapDataUrl(m.s3FinishMapDataUrl)) d.fm=m.s3FinishMapDataUrl; this._sendNow(d); } }));",
+      `    this.unsubs.push(on('match:state', ({ state, match: m }) => {
+      if (m !== this.match || !this.isHost) return;
+      const d={ k:'st', s:state, t:r2(m.time) };
+      if (state==='finish') {
+        if (validFinishCoverage(m.s3FinishCoverage)) d.fc=[...m.s3FinishCoverage];
+        if (validFinishMapDataUrl(m.s3FinishMapDataUrl)) {
+          const receipt={reason:null};
+          // The local transport may reject the frame before putting any bytes on the wire.
+          // Only a confirmed size rejection can safely omit the optional map and send the state.
+          if (this._sendNow({...d,fm:m.s3FinishMapDataUrl,[OUTBOUND_RECEIPT]:receipt}) !== false || receipt.reason!=='frame-too-large') return;
+        }
+      }
+      this._sendNow(d);
+    }));`,
       'propagate immutable Turf finish snapshot');
     patch("      case 'own': if (from === this.s.hostId) this._ownership(d.map); break;", "      case 'own': if (from === this.s.hostId) this._ownership(d.map); break;\n      case 'fs': this._acceptFirstSplat(from,d); break;\n      case 'fsq': this._answerFirstSplat(from,d); break;", 'first-splat host confirmation packets');
     patch(`  _hostState(d) {
@@ -2701,7 +2714,7 @@ function canAllocateNetworkGhost(projectiles, actor) {
   }
   if (rel === 'src/net/netmatch.js') {
     code = "import { packPaintTick, acceptPaintTick, forgetPaintPeer } from '../../patches/splatoon3/runtime/paint-packet-codec.mjs';\n" + code;
-    code = "import { queueOutboundEvent, sendOutboundTick, discardSoloTick } from '../../patches/network-replication/outbound-prefix.mjs';\n" + code;
+    code = "import { queueOutboundEvent, sendOutboundTick, discardSoloTick, OUTBOUND_RECEIPT } from '../../patches/network-replication/outbound-prefix.mjs';\n" + code;
     patch('this.out.push(event); return event;', 'return queueOutboundEvent(this, event, G);', 'retain bounded outbound event identity');
     patch('if (this.out.length) { msg.r = 2; msg.e = this.out; this.out = []; }', 'if (this.out.length) msg.r = 2;', 'retain events until local send acceptance');
     patch('    this.s.tr?.broadcast(msg);',
