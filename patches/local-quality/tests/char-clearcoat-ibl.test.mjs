@@ -13,6 +13,14 @@ test('adaptCharClearcoatIbl guards clearcoat getIBLRadiance on character-mats.js
   assert.match(composed, /iw-plastic3\|visual-stability1'\s*\+\s*\(iwCharClearcoatIblDisabled\(\)\s*\?\s*'-ccibl-off'\s*:\s*''\)/);
 });
 
+test('adaptCharClearcoatIbl supports characterVisualStability: false builds', () => {
+  const raw = fs.readFileSync('inkwave-public/src/game/character-mats.js', 'utf8');
+  const composed = adaptBuildSource('src/game/character-mats.js', raw, { characterVisualStability: false });
+  assert.match(composed, /iw-cloth4'\s*\+\s*\(iwCharClearcoatIblDisabled\(\)\s*\?\s*'-ccibl-off'\s*:\s*''\)/);
+  assert.match(composed, /iw-hair4'\s*\+\s*\(iwCharClearcoatIblDisabled\(\)\s*\?\s*'-ccibl-off'\s*:\s*''\)/);
+  assert.match(composed, /iw-plastic3'\s*\+\s*\(iwCharClearcoatIblDisabled\(\)\s*\?\s*'-ccibl-off'\s*:\s*''\)/);
+});
+
 test('iwCharClearcoatIblDisabled toggles only on ?iwGpuWasteDisable=charClearcoatIBL', () => {
   const raw = fs.readFileSync('inkwave-public/src/game/character-mats.js', 'utf8');
   const composed = adaptBuildSource('src/game/character-mats.js', raw);

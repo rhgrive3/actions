@@ -17,6 +17,7 @@ export function wallDropView(shot) {
 
 export function restore(target, data, THREE) {
   for (const k in data) {
+    if (!Object.hasOwn(data, k)) continue;
     const v = data[k];
     if (v?.xyz) {
       if (!target[k]?.isVector3) target[k] = new THREE.Vector3();

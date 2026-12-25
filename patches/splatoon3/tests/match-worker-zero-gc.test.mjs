@@ -73,3 +73,14 @@ test('createSmoother() pooled ring buffer preserves exact interpolation across >
   assert.ok(Math.abs(drawnShotX - 23.5) < 1e-6, `expected interpolated shot x ~23.5, got ${drawnShotX}`);
   assert.equal(shot.pos.x, 24.0, 'shot.pos must be restored after drawTimedShapes');
 });
+
+test('restore() ignores inherited enumerable properties', () => {
+  const THREE = { Vector3: Vec3 };
+  const proto = { leaked: 'bad' };
+  const data = Object.create(proto);
+  data.hp = 50;
+  const target = { hp: 100 };
+  restore(target, data, THREE);
+  assert.equal(target.hp, 50);
+  assert.equal('leaked' in target, false);
+});

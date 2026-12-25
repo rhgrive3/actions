@@ -22,7 +22,7 @@
   - 局所スプラッシュ時: 最大 **-93.75%**（64×64 vs 256×256）、視覚差 0 px。
 - **ロールバック**: `?nativePerfDisable=detail-dry-grid`
 
-### 3. Match Worker 表示同期のゼロアロケーション化（CPU）
+### 3. Match Worker 表示同期の一時オブジェクト割り当て削減（CPU）
 - **ファイル**: `patches/splatoon3/runtime/match-bridge.mjs`, `patches/splatoon3/runtime/match-view.mjs`, `patches/splatoon3/runtime/match-smooth.mjs`
 - **内容**: `restore()` の `Object.entries` を `for..in` 化、`actors()` の配列リテラル展開、`projectiles()`/`bombs()` の `Map` 再利用、`deferHiddenPoses()` の 32bit ビットマスク化、`createSmoother().record()` のリングバッファ内 `Map`/`Vector3`/ショット記録プール再利用。
 - **計測（5ラウンド交互マイクロベンチ中央値）**:

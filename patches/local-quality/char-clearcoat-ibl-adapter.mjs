@@ -10,6 +10,25 @@ const SWITCH_FN = String.raw`function iwCharClearcoatIblDisabled() {
 }
 `;
 
+function replaceCacheKey(code, replaceOnce, indent, baseKey, label) {
+  const withStability = `${indent}m.customProgramCacheKey = () => '${baseKey}|visual-stability1';`;
+  const plain = `${indent}m.customProgramCacheKey = () => '${baseKey}';`;
+  if (code.includes(withStability)) {
+    return replaceOnce(
+      code,
+      withStability,
+      `${indent}m.customProgramCacheKey = () => '${baseKey}|visual-stability1' + (iwCharClearcoatIblDisabled() ? '-ccibl-off' : '');`,
+      label,
+    );
+  }
+  return replaceOnce(
+    code,
+    plain,
+    `${indent}m.customProgramCacheKey = () => '${baseKey}' + (iwCharClearcoatIblDisabled() ? '-ccibl-off' : '');`,
+    label,
+  );
+}
+
 export function adaptCharClearcoatIbl(rel, code, replaceOnce) {
   if (rel !== 'src/game/character-mats.js') return code;
   code = replaceOnce(
@@ -32,23 +51,8 @@ export function adaptCharClearcoatIbl(rel, code, replaceOnce) {
     '  shader.vertexShader = v; shader.fragmentShader = f;',
     'character-mats guard clearcoat getIBLRadiance when material.clearcoat == 0',
   );
-  code = replaceOnce(
-    code,
-    "  m.customProgramCacheKey = () => 'iw-cloth4|visual-stability1';",
-    "  m.customProgramCacheKey = () => 'iw-cloth4|visual-stability1' + (iwCharClearcoatIblDisabled() ? '-ccibl-off' : '');",
-    'character-mats cloth cache key for clearcoat IBL switch',
-  );
-  code = replaceOnce(
-    code,
-    "  m.customProgramCacheKey = () => 'iw-hair4|visual-stability1';",
-    "  m.customProgramCacheKey = () => 'iw-hair4|visual-stability1' + (iwCharClearcoatIblDisabled() ? '-ccibl-off' : '');",
-    'character-mats hair cache key for clearcoat IBL switch',
-  );
-  code = replaceOnce(
-    code,
-    "    m.customProgramCacheKey = () => 'iw-plastic3|visual-stability1';",
-    "    m.customProgramCacheKey = () => 'iw-plastic3|visual-stability1' + (iwCharClearcoatIblDisabled() ? '-ccibl-off' : '');",
-    'character-mats plastic cache key for clearcoat IBL switch',
-  );
+  code = replaceCacheKey(code, replaceOnce, '  ', 'iw-cloth4', 'character-mats cloth cache key for clearcoat IBL switch');
+  code = replaceCacheKey(code, replaceOnce, '  ', 'iw-hair4', 'character-mats hair cache key for clearcoat IBL switch');
+  code = replaceCacheKey(code, replaceOnce, '    ', 'iw-plastic3', 'character-mats plastic cache key for clearcoat IBL switch');
   return code;
 }
