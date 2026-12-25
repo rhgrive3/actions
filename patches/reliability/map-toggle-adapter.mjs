@@ -28,11 +28,19 @@ export function adaptMapToggle(rel, code) {
       'retire beacon hit boxes as soon as the map closes');
   }
   if (rel === 'src/ui/hud.js') {
-    patch('  _jumpTo(i) {', `  _jumpTo(i) {
-    // Animation can retain the beacons after the gameplay map latch closes.
-    // Do not accept queued clicks during that interval, in either direction.
-    if (!this.lab && (this._map?.open === false || G.match?.controller?.mapHeld === false)) return;`,
-      'only an open map owns destination clicks');
+    for (const node of ['b', 'row']) {
+      patch("    " + node + ".addEventListener('click', (e) => { e.stopPropagation(); this._jumpTo(i); });",
+        "    " + node + ".addEventListener('click', (e) => this._clickJumpTarget(i, e));",
+        'map destination click owner: ' + node);
+    }
+    patch('  _ensureJumpSlots(count) {', `  _clickJumpTarget(i, e) {
+    e.stopPropagation();
+    // Beacons may outlive the gameplay latch while the map is shrinking.
+    if (!this.lab && (this._map?.open === false || G.match?.controller?.mapHeld === false)) return;
+    this._jumpTo(i);
+  }
+
+  _ensureJumpSlots(count) {`, 'only an open map owns destination clicks');
     code = code.replaceAll('release [TAB] to cancel', 'press [TAB] or [M] to close');
   }
   if (rel !== 'src/game/player.js') return code;

@@ -57,8 +57,11 @@ test('animated shrink is visible but not interactive; a fresh reopened map still
   f.hud._map.open = true;
   f.click(beacon); f.click(f.legend);
   assert.deepEqual(f.jumps, [f.destination, f.destination], 'normal open beacon/legend routing is unchanged');
+  f.hud._map.open = false;
+  f.hud._jumpTo(0);
+  assert.equal(f.jumps.length, 3, 'the standalone destination helper keeps its pre-existing contract');
 });
 
 test('a fading beacon never blocks the restored gameplay pointer', () => {
-  assert.match(style, /\.iw-map:not\(\.is-expanded\) \.iw-bcn\s*\{\s*pointer-events:\s*none/);
+  assert.ok(/\.iw-map:not\(\.is-expanded\) \.iw-bcn\s*\{\s*pointer-events:\s*none/.test(style));
 });
