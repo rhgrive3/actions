@@ -17,11 +17,14 @@ export class PlatformLifecycle {
     this.metrics = { suspends: 0, resumes: 0, blurs: 0, errors: 0 };
     this.lastEvent = 'initial';
     this.persisted = false;
+    this.shownAt = null; // Date.now() when the page last came back to the foreground
+    const shown = () => { if (!env.document?.hidden) this.shownAt = env.Date?.now?.() ?? Date.now(); };
     // Visibility and focus are independent at construction (for example, iframes).
     // Keep legacy hosts without hasFocus usable; a failed query cannot grant input.
     try { this.focused = typeof env.document?.hasFocus === 'function' ? !!env.document.hasFocus() : true; }
     catch { this.focused = false; }
     this._listen(env.document, 'visibilitychange', () => {
+      shown();
       this.reconcile('visibilitychange');
       // Visibility may change while a separate blocker keeps us suspended.
       // Consumers with visibility-scoped work still need that boundary.
@@ -30,6 +33,7 @@ export class PlatformLifecycle {
     this._listen(env, 'pagehide', e => { this.persisted = !!e.persisted; this.block('pagehide', true, 'pagehide'); });
     this._listen(env, 'pageshow', e => {
       this.persisted = !!e.persisted;
+      if (e.persisted) shown();
       this.blockers.delete('pagehide'); this.blockers.delete('freeze'); this.reconcile('pageshow');
     });
     this._listen(env.document, 'freeze', () => this.block('freeze', true, 'freeze'));

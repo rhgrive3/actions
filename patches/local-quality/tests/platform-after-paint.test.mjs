@@ -1,7 +1,7 @@
 // The whole frame runs in a task right after its requestAnimationFrame callback.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { afterPaintSelector, PlatformFrameDriver } from '../platform-lifecycle.mjs';
+import { afterPaintSelector, PlatformFrameDriver, PlatformLifecycle } from '../platform-lifecycle.mjs';
 
 function setup({ hz = 60, work = 5, after = true, channel = true, cap = 60 } = {}) {
   let now = 0, id = 0; const rafs = new Map(), timers = new Map(), tasks = [], frames = [], where = []; let inRaf = false, closed = 0;
@@ -58,4 +58,13 @@ test('default on for touch iPhone/iPad only; the run-time value wins over the qu
   assert.equal(pick(ios), true); assert.equal(pick({ ios: false, touch: true }), false); assert.equal(pick(undefined), false);
   assert.equal(pick(ios, '?iwAfterPaint=0'), false); assert.equal(pick(undefined, '?iwAfterPaint=1'), true);
   assert.equal(pick(ios, '?iwAfterPaint=0', true), true); assert.equal(pick(ios, '', false), false);
+});
+
+test('the page owner remembers when the page last came back, from startup on', () => {
+  let now = 5; const doc = {}, win = {}, on = map => (type, fn) => { map[type] = fn; };
+  const document = { hidden: false, addEventListener: on(doc) }, owner = new PlatformLifecycle({ document, addEventListener: on(win), Date: { now: () => now } });
+  assert.equal(owner.shownAt, null);
+  document.hidden = true; doc.visibilitychange(); assert.equal(owner.shownAt, null);
+  now = 90; document.hidden = false; doc.visibilitychange(); assert.equal(owner.shownAt, 90);
+  now = 95; win.pageshow({ persisted: false }); assert.equal(owner.shownAt, 90); win.pageshow({ persisted: true }); assert.equal(owner.shownAt, 95);
 });

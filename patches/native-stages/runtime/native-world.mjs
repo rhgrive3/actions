@@ -99,7 +99,7 @@ let ACTIVE_NATIVE_PENDING = null;
 let nativeBuilds=0;
 function describeNativeResources(){
  const info=G.renderer?.info;
- return {stage:G.level?.manifest?.id||G.level?.layout?.id||null,matches:nativeBuilds,
+ return {stage:G.level?.manifest?.id||G.level?.layout?.id||null,stageLoads:nativeBuilds,
   textures:info?.memory?.textures??null,geometries:info?.memory?.geometries??null,programs:info?.programs?.length??null};
 }
 function nativeStageActive(){

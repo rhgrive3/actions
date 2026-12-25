@@ -5,6 +5,8 @@
 // Only visual GPU representations change here; CPU paint, physics, nav and
 // actors are untouched.
 
+import { getPlatformLifecycle } from '../../local-quality/platform-lifecycle.mjs';
+
 const STORAGE_KEY = 'inkwave.nativeGpuSafety';
 const LOSS_KEY = 'inkwave.nativeGpuLoss';
 const TIER_TTL_MS = 14 * 24 * 3600 * 1000;
@@ -181,23 +183,22 @@ export function lastNativeContextLoss(store = storage()) {
   try { return JSON.parse(store?.getItem(LOSS_KEY) || 'null'); } catch { return null; }
 }
 
-/** One listener per canvas: step the budget down for the next native load. */
-export function watchNativeContextLoss(canvas, isNative, { env = globalThis, describe = () => null, now = () => Date.now() } = {}) {
+/**
+ * One listener per canvas: step the budget down for the next native load.
+ * `shownAt` is when the page last came back from the background (null: never).
+ * The page owner tracks it from startup, long before the first native stage.
+ */
+export function watchNativeContextLoss(canvas, isNative, { env = globalThis, describe = () => null, shownAt = () => getPlatformLifecycle().shownAt, now = () => Date.now() } = {}) {
   if (!canvas || canvas.__nativeGpuWatch) return;
   canvas.__nativeGpuWatch = true;
-  const doc = env.document, openedAt = now();
-  let shownAt = null; // when the page last came back from the background
-  const onVisibility = () => { if (!doc.hidden) shownAt = now(); };
-  doc?.addEventListener?.('visibilitychange', onVisibility);
-  env.addEventListener?.('pageshow', event => { if (event.persisted) shownAt = now(); });
   canvas.addEventListener('webglcontextlost', () => {
     if (!isNative()) return;
-    const at = now(), back = shownAt === null ? null : at - shownAt;
+    const doc = env.document, at = now(), shown = shownAt(), back = Number.isFinite(shown) ? at - shown : null;
     const background = !!doc?.hidden || (back !== null && back < BACKGROUND_GRACE_MS);
     const tier = background ? nativeGpuTier() : recordNativeContextLoss();
     let detail = null;
     try { detail = describe(); } catch { /* the renderer is already gone */ }
-    const loss = { at, background, hidden: !!doc?.hidden, sinceShownS: back === null ? null : Math.round(back / 1000), pageAgeS: Math.round((at - openedAt) / 1000), tier, ...detail };
+    const loss = { at, background, hidden: !!doc?.hidden, sinceShownS: back === null ? null : Math.round(back / 1000), pageAgeS: Math.round((env.performance?.now?.() ?? 0) / 1000), tier, ...detail };
     try { storage()?.setItem(LOSS_KEY, JSON.stringify(loss)); } catch { /* private mode */ }
     // Renderer's own listener (registered first) has already built the
     // reload dialog. Explain what the reload changes, if anything.
@@ -213,7 +214,7 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
     line(background ? '別の画面に切り替えている間に、端末がゲームの描画を終了したようです。画質は下げません。' :
       `原典ステージの描画負荷が端末の上限を超えた可能性があります。次回の読み込みから描画負荷を下げます（段階 ${tier}/${NATIVE_GPU_MAX_TIER}）。`, .85);
     line('記録: ' + [`起動から${loss.pageAgeS}秒`, back === null ? '画面の切り替えなし' : `画面に戻って${loss.sinceShownS}秒`,
-      ...(detail ? [detail.stage, `試合${detail.matches}回目`, `画像${detail.textures}`, `形${detail.geometries}`, `シェーダー${detail.programs}`] : [])].filter(Boolean).join(' / '), .6);
+      ...(detail ? [detail.stage, `ステージの読み込み${detail.stageLoads}回`, `画像${detail.textures}`, `形${detail.geometries}`, `シェーダー${detail.programs}`] : [])].filter(Boolean).join(' / '), .6);
   }, false);
 }
 

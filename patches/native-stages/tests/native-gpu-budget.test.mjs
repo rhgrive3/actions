@@ -146,17 +146,17 @@ test('a loss while another app was in front does not lower the quality; a loss o
   try {
     for (const [hidden, back, counted] of [[true, null, false], [false, 2000, false], [false, 60000, true], [false, null, true]]) {
       store.setItem('inkwave.nativeGpuSafety', '');
-      let clock = 1000, lost; const visibility = [], notes = [];
+      let clock = 100000, lost; const notes = [];
       const overlay = { querySelector: () => null, insertBefore: node => notes.push(node.textContent) };
-      const document = { hidden: false, addEventListener: (_, fn) => visibility.push(fn), querySelector: () => overlay, createElement: () => ({ style: {} }) };
-      watchNativeContextLoss({ addEventListener: (_, fn) => { lost = fn; } }, () => true, { env: { document }, now: () => clock, describe: () => ({ stage: 'inkblot', matches: 2, textures: 5, geometries: 6, programs: 7 }) });
-      if (hidden || back !== null) { document.hidden = true; visibility.forEach(fn => fn()); clock += 90000; }
-      if (back !== null) { document.hidden = false; visibility.forEach(fn => fn()); clock += back; }
+      const document = { hidden, querySelector: () => overlay, createElement: () => ({ style: {} }) };
+      // The page came back before this listener was even registered.
+      watchNativeContextLoss({ addEventListener: (_, fn) => { lost = fn; } }, () => true, { env: { document, performance: { now: () => 630000 } }, now: () => clock,
+        shownAt: () => back === null ? null : clock - back, describe: () => ({ stage: 'inkblot', stageLoads: 2, textures: 5, geometries: 6, programs: 7 }) });
       lost();
       assert.equal(nativeGpuTier(store, clock), counted ? 1 : 0, JSON.stringify([hidden, back]));
       assert.equal(lastNativeContextLoss(store).background, !counted);
       assert.match(notes[0], counted ? /描画負荷を下げます/ : /画質は下げません/);
-      assert.match(notes[1], /試合2回目/);
+      assert.match(notes[1], /起動から630秒.*ステージの読み込み2回/);
     }
   } finally {
     if (previous) Object.defineProperty(globalThis, 'localStorage', previous); else delete globalThis.localStorage;
