@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { normalizeCacheAssets } from './lib/inkwave-cache-manifest.mjs';
+import { decodePrecacheEntries, normalizeCacheAssets } from './lib/inkwave-cache-manifest.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -28,7 +28,7 @@ const build = workerAst.body.find(node => node.type === 'VariableDeclaration' &&
 const config = JSON.parse(worker.slice(build.start, build.end));
 config.assets = normalizeCacheAssets(config.assets);
 assert.equal(config.revision, identity.build.revision, 'service-worker and build identity revision');
-assert(config.precache.includes(actorMotion), 'actor-motion must remain in the service-worker precache');
+assert(decodePrecacheEntries(config.precache, config.assets).includes(actorMotion), 'actor-motion must remain in the service-worker precache');
 assert.equal(config.assets[actorMotion].sha256, identity.artifacts[actorMotion], 'service-worker and build artifact digest');
 const cached = fs.readFileSync(path.join(root, '_versions', config.revision, actorMotion));
 assert.equal(hash(cached), config.assets[actorMotion].sha256, 'actor-motion immutable cache identity');
