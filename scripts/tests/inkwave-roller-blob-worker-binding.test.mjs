@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {NATIVE_MUSIC_TIMER_SOURCE as SOURCE,hashBytes,recordLoadedModuleResponse,verifyLoadedModules,
  createBlobWorkerEvidence,recordBlobWorkerCreation,observeGeneratedWorker,bindBlobWorkerEvidence,installBlobWorkerObserver} from '../lib/inkwave-roller-uuid-comparison.mjs';
+import {MUSIC_TIMER_PROBE_SOURCE as PROBE} from '../lib/inkwave-roller-blob-provenance.mjs';
 const ORIGIN='http://127.0.0.1:1234';
 const creatorPath='src/audio/music.js';
 const creatorCode=`class Music{_startTimer(){const src=${JSON.stringify(SOURCE)};const url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));return new Worker(url);}}`;
 const response=(url,body,type='script',mime='text/javascript')=>({url:()=>url,request:()=>({resourceType:()=>type}),headers:()=>({'content-type':mime}),ok:()=>true,body:async()=>Buffer.from(body)});
-function payload(url,origin=ORIGIN,path=creatorPath,code=creatorCode){return {url,mime:'text/javascript',size:Buffer.byteLength(SOURCE),bytes:Array.from(Buffer.from(SOURCE)),workerOptions:'default',creationStack:`Error\n    at URL.createObjectURL (<anonymous>:10:20)\n    at Music._startTimer (${origin}/${path}:1:${code.indexOf('URL.createObjectURL')+1})`,workerStack:`Error\n    at new ObservedWorker (<anonymous>:20:20)\n    at Music._startTimer (${origin}/${path}:1:${code.indexOf('new Worker')+1})`};}
+function payload(url,origin=ORIGIN,path=creatorPath,code=creatorCode,source=SOURCE){return {url,mime:'text/javascript',size:Buffer.byteLength(source),bytes:Array.from(Buffer.from(source)),workerOptions:'default',creationStack:`Error\n    at URL.createObjectURL (<anonymous>:10:20)\n    at Music._startTimer (${origin}/${path}:1:${code.indexOf('URL.createObjectURL')+1})`,workerStack:`Error\n    at new ObservedWorker (<anonymous>:20:20)\n    at Music._startTimer (${origin}/${path}:1:${code.indexOf('new Worker')+1})`};}
 async function fixture(origin=ORIGIN,code=creatorCode,path=creatorPath){
  const loaded={},manifest={artifacts:{},build:{revision:'pinned-revision'}},evidence=createBlobWorkerEvidence();
  for(let i=0;i<101;i++){const rel=`src/native-${i}.js`,body=`export const n=${i};`;manifest.artifacts[rel]=hashBytes(body);loaded[rel]={sha256:hashBytes(body),bytes:Buffer.byteLength(body)};}
@@ -15,8 +16,8 @@ async function fixture(origin=ORIGIN,code=creatorCode,path=creatorPath){
  return {loaded,manifest,evidence,origin,path,code};
 }
 function creation(f,url,p=payload(url,f.origin)){return recordBlobWorkerCreation(f.evidence,p,f.origin,{mainFrame:true,frameUrl:f.origin+'/index.html'});}
-async function native(f,url='blob:'+f.origin+'/native-uuid'){
- creation(f,url,payload(url,f.origin,f.path,f.code));observeGeneratedWorker(f.evidence,url,f.origin);await recordLoadedModuleResponse(response(url,SOURCE,'other'),f.origin,f.loaded,f.evidence);
+async function native(f,url='blob:'+f.origin+'/native-uuid',source=SOURCE){
+ creation(f,url,payload(url,f.origin,f.path,f.code,source));observeGeneratedWorker(f.evidence,url,f.origin);await recordLoadedModuleResponse(response(url,source,'other'),f.origin,f.loaded,f.evidence);
  bindBlobWorkerEvidence(f.evidence,f.loaded,f.manifest);return verifyLoadedModules(f.loaded,f.manifest);
 }
 test('exact native worker response binds to actually loaded manifest-pinned creator and stable provenance',async()=>{
@@ -182,4 +183,16 @@ test('A/A generated service-worker provenance is pinned only after frozen native
  assert(code.includes("const optionalServiceWorker='sw.js'"));
  assert(code.includes("if(!response.ok)throw Error('Native service-worker source response failed')"));
  assert(code.includes("'Lazy service-worker source must be bound to the immutable emitted manifest'"));
+});
+
+
+test('reviewed probe timer binds only to the exact timer literal at the pinned callsite',async()=>{
+ const code=creatorCode.replace(JSON.stringify(SOURCE),JSON.stringify(PROBE));
+ const f=await fixture(ORIGIN,code), url='blob:'+ORIGIN+'/native-probe';
+ const identity=await native(f,url,PROBE);
+ assert.equal(identity.modules['@generated/native-music-timer-worker'].sha256,hashBytes(PROBE));
+ assert.deepEqual(verifyLoadedModules(identity.modules,f.manifest),identity);
+ await assert.rejects(native(await fixture(ORIGIN,code),url,SOURCE),/differ from the pinned native callsite/);
+ await assert.rejects(native(await fixture(),url,PROBE),/differ from the pinned native callsite/);
+ await assert.rejects(native(await fixture(ORIGIN,code),url,PROBE+';'),/Unreviewed Blob worker bytes/);
 });

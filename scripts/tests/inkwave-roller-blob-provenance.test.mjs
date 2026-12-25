@@ -1,11 +1,12 @@
 import test from 'node:test';
 import { staticEsModuleImports } from '../lib/inkwave-module-imports.mjs';
 import assert from 'node:assert/strict';
-import { MUSIC_TIMER_SOURCE as body, verifyMusicWorkers } from '../lib/inkwave-roller-blob-provenance.mjs';
+import { MUSIC_TIMER_SOURCE as body, MUSIC_TIMER_PROBE_SOURCE as probe, verifyMusicWorkers } from '../lib/inkwave-roller-blob-provenance.mjs';
 import { hashBytes, recordLoadedModuleResponse, verifyLoadedModules } from '../lib/inkwave-roller-uuid-comparison.mjs';
+const LEGACY_BODY = body;
 const origin = 'http://127.0.0.1:1234', url = 'blob:' + origin + '/native-worker';
-function fixture() {
-  const owner = 'src/audio/music.js', ownerBody = `const src=${JSON.stringify(body)};`;
+function fixture(body = LEGACY_BODY, ownerTimer = body) {
+  const owner = 'src/audio/music.js', ownerBody = `const src=${JSON.stringify(ownerTimer)};`;
   const loaded = { [owner]: { sha256: hashBytes(ownerBody), bytes: Buffer.byteLength(ownerBody) } };
   const manifest = { build: { revision: 'native' }, artifacts: { [owner]: hashBytes(ownerBody) } };
   for (let i=0;i<101;i++) {const rel=`src/fixture-${i}.js`;loaded[rel]={sha256:hashBytes(rel),bytes:rel.length};manifest.artifacts[rel]=hashBytes(rel);}
@@ -242,4 +243,11 @@ test('real browser observes exact built native music Worker response and creator
       finally { await new Promise(r => server.close(r)); }
     }
   }
+});
+
+
+test('reviewed probe body preserves provenance and cannot borrow the legacy owner literal',()=>{
+ const a=fixture(probe);assert.equal(verifyMusicWorkers(a.evidence,a.loaded,a.manifest)[0].sha256,hashBytes(probe));
+ const b=fixture(probe,body);assert.throws(()=>verifyMusicWorkers(b.evidence,b.loaded,b.manifest),/Timer literal absent/);
+ const c=fixture(probe+';');assert.throws(()=>verifyMusicWorkers(c.evidence,c.loaded,c.manifest),/Unreviewed Blob worker bytes/);
 });

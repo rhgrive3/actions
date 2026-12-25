@@ -316,6 +316,28 @@ export function clusterDecimate(src, cell, precomputed = null) {
   return out;
 }
 
+// Keep the original conservative culling sphere. Remove only rows that no
+// surviving triangle can read, after the normal cluster/border pass.
+function compactFarVertices(g) {
+  const index = g.index.array, total = g.attributes.position.count;
+  if (index.length === 0) return;
+  const mapped = new Int32Array(total).fill(-1);
+  for (let i = 0; i < index.length; i++) mapped[index[i]] = 0;
+  let count = 0;
+  for (let i = 0; i < total; i++) if (mapped[i] === 0) mapped[i] = count++;
+  if (count === total) return;
+  for (const [name, old] of Object.entries(g.attributes)) {
+    const src = old.array, size = old.itemSize, dense = new src.constructor(count * size);
+    for (let i = 0; i < total; i++) {
+      const to = mapped[i];
+      if (to < 0) continue;
+      for (let k = 0; k < size; k++) dense[to * size + k] = src[i * size + k];
+    }
+    g.setAttribute(name, new THREE.BufferAttribute(dense, size, old.normalized));
+  }
+  for (let i = 0; i < index.length; i++) index[i] = mapped[index[i]];
+}
+
 const triCount = (g) => (g.index ? g.index.count : g.attributes.position.count) / 3;
 
 /** Far-tier version of `geo`, decimated to ≲ `target` triangles (cached per source geometry). */
@@ -333,6 +355,7 @@ export function farGeometry(geo, target) {
     top = clusterTopology(geo, cell, sigs);
   }
   const g = clusterDecimate(geo, cell, top);
+  if (geo.userData.iwCompactFarVertices === true) compactFarVertices(g);
   _farCache.set(geo, g);
   if (g !== geo && typeof geo.addEventListener === 'function') {
     const onDispose = () => {

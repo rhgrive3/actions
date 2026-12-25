@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 export const MUSIC_TIMER_SOURCE = 'let id=0;onmessage=(e)=>{clearInterval(id);if(e.data>0)id=setInterval(()=>postMessage(0),e.data)}';
+export const MUSIC_TIMER_PROBE_SOURCE = 'let id=0;onmessage=(e)=>{const p=e.data?._iwProbe===1,t=p?performance.now():null,d=p?e.data.interval:e.data;clearInterval(id);if(d>0)id=setInterval(()=>postMessage(0),d);if(p)postMessage({_iwClockAck:1,_iwWorkerMs:performance.now()-t})}';
+export const isPinnedMusicTimerSource = source => source === MUSIC_TIMER_SOURCE || source === MUSIC_TIMER_PROBE_SOURCE;
 export const isMusicOwner = rel => /^(?:_versions\/[^/]+\/)?src\/audio\/music\.js$/.test(rel);
 
 // Observe object URL creation without replacing its Blob, Worker, timer, or RNG.
@@ -37,7 +39,7 @@ export function verifyMusicWorkers(evidence, loaded, manifest) {
     assert.equal(url.origin, origin.origin, 'Foreign Blob script origin');
     assert(workers.has(response.url) && !seen.has(response.url), 'Blob script is not a unique observed Worker');
     seen.add(response.url);
-    assert.equal(response.body, MUSIC_TIMER_SOURCE, 'Unreviewed Blob worker bytes');
+    assert(isPinnedMusicTimerSource(response.body), 'Unreviewed Blob worker bytes');
     assert.equal(response.sha256, hash(Buffer.from(response.body)), 'Blob response hash differs');
     assert.equal(response.bytes, Buffer.byteLength(response.body), 'Blob response length differs');
     const creations = evidence.creations.filter(c => c.url === response.url);
@@ -62,7 +64,7 @@ export function verifyMusicWorkers(evidence, loaded, manifest) {
     assert.equal(ownerHash, manifest.artifacts[rel], 'Music owner differs from manifest');
     assert.equal(loaded[rel]?.sha256, ownerHash, 'Music owner was not loaded');
     assert.equal(loaded[rel]?.bytes, Buffer.byteLength(owner.body), 'Music owner length differs');
-    assert(owner.body.includes(JSON.stringify(MUSIC_TIMER_SOURCE)) || owner.body.includes("'" + MUSIC_TIMER_SOURCE + "'"), 'Timer literal absent from actual music owner');
+    assert(owner.body.includes(JSON.stringify(response.body)) || owner.body.includes("'" + response.body + "'"), 'Timer literal absent from actual music owner');
     records.push({ kind: 'native-music-timer-worker', protocol: 'blob:', owner: rel,
       ownerSha256: ownerHash, sha256: response.sha256, bytes: response.bytes });
   }

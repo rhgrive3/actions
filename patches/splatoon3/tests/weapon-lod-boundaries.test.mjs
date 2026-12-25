@@ -51,6 +51,26 @@ test('current catalog: all 65 retain triangle positions, normals, tint, source g
  if(process.env.WEAPON_LOD_REPORT)fs.writeFileSync(process.env.WEAPON_LOD_REPORT,JSON.stringify({models:ids.length,oldBytes,newBytes,rows},null,2));console.log('WEAPON_LOD_CURRENT_CATALOG '+JSON.stringify({models:ids.length,oldBytes,newBytes}));
 });
 
+test('Bloblobber kits trim only unreferenced far vertices without changing drawn corners or culling',async()=>{
+ const f=await context();
+ for(const id of ['s3-slosher-bathtub','s3-slosher-bathtub-01']){
+  const d=f.getWeaponDef(id);
+  for(const [part,target] of [['body',700],['ink',300]]){
+   const src=d[part], names=Object.keys(src.attributes), original=indexed(src,names);
+   const far=f.farGeometry(src,target), full=f.clusterDecimate(src,far.userData.cell);
+   assert.equal(far,f.farGeometry(src,target),id+' '+part+' cache entry');
+   assert.equal(indexed(src,names),original,id+' '+part+' unchanged near mesh');
+   assert.equal(indexed(far,names),indexed(full,names),id+' '+part+' exact drawn corner order, materials, normals and positions');
+   assert.equal(far.index.count,full.index.count);
+   assert.equal(far.attributes.position.count,new Set(far.index.array).size);
+   assert.ok(bytes(far)<bytes(full),id+' '+part+' unused bytes removed');
+   assert.deepEqual(far.boundingSphere.center.toArray(),full.boundingSphere.center.toArray());
+   assert.equal(far.boundingSphere.radius,full.boundingSphere.radius);
+  }
+ }
+ for(const part of ['body','ink'])assert.notEqual(f.getWeaponDef('s3-slosher-washtub')[part].userData.iwCompactFarVertices,true);
+});
+
 // A model rebuild must not silently change the denominator of an algorithm regression guard.
 // Conversely, this guard is not permission for any increase in current eight-player workload.
 test('fixed main805 catalog: boundary-preservation algorithm cached growth stays below 20%',async()=>{
