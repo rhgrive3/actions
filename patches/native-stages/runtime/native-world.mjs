@@ -97,14 +97,19 @@ let ACTIVE_NATIVE_PENDING = null;
 // Module scope on purpose: the canvas keeps this listener for the page's life
 // and must not hold a retired load. Counts only, for the context-loss note.
 let nativeBuilds=0;
+function currentNativePending(){
+ const pending=ACTIVE_NATIVE_PENDING;
+ return pending&&!pending.controller.signal.aborted&&pending.current()?pending:null;
+}
 function describeNativeResources(){
- const info=G.renderer?.info;
- return {stage:G.level?.manifest?.id||G.level?.layout?.id||null,stageLoads:nativeBuilds,
+ const info=G.renderer?.info,pending=currentNativePending();
+ const publishedStage=G.level?.manifest?.id||G.level?.layout?.id||null;
+ return {stage:publishedStage,publishedStage,pendingStage:pending?.stageId??null,
+  stagePhase:pending?'loading':'published',stageLoads:nativeBuilds,
   textures:info?.memory?.textures??null,geometries:info?.memory?.geometries??null,programs:info?.programs?.length??null};
 }
 function nativeStageActive(){
- const pending=ACTIVE_NATIVE_PENDING;
- return !!G.level?.native||!!(pending&&!pending.controller.signal.aborted&&pending.current());
+ return !!G.level?.native||!!currentNativePending();
 }
 
 // Snapshot keeps the previous playable world alive until every fallible
@@ -221,7 +226,7 @@ export function buildNativeWorld(game,map,current){
   const status=sourceLoadingStatus(map.name);
   // Watch the detached candidate before its first GPU allocation. The token
   // belongs to this operation; an old cancellation cannot clear a newer load.
-  const pendingBuild={controller,current};
+  const pendingBuild={controller,current,stageId:map.id};
   game._nativePendingBuild=pendingBuild;
   ACTIVE_NATIVE_PENDING=pendingBuild;
   nativeBuilds++;

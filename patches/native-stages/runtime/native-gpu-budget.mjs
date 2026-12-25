@@ -214,7 +214,8 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
     line(background ? '別の画面に切り替えている間に、端末がゲームの描画を終了したようです。画質は下げません。' :
       `原典ステージの描画負荷が端末の上限を超えた可能性があります。次回の読み込みから描画負荷を下げます（段階 ${tier}/${NATIVE_GPU_MAX_TIER}）。`, .85);
     line('記録: ' + [`起動から${loss.pageAgeS}秒`, back === null ? '画面の切り替えなし' : `画面に戻って${loss.sinceShownS}秒`,
-      ...(detail ? [detail.stage, `ステージの読み込み${detail.stageLoads}回`, `画像${detail.textures}`, `形${detail.geometries}`, `シェーダー${detail.programs}`] : [])].filter(Boolean).join(' / '), .6);
+      ...(detail ? [detail.pendingStage&&`読み込み中: ${detail.pendingStage}`,
+        detail.publishedStage?`表示中: ${detail.publishedStage}`:detail.stage, `ステージの読み込み${detail.stageLoads}回`, `画像${detail.textures}`, `形${detail.geometries}`, `シェーダー${detail.programs}`] : [])].filter(Boolean).join(' / '), .6);
   }, false);
 }
 
