@@ -33,7 +33,7 @@ test('the pinned LOD oracle is independent of the newer optimized runtime',()=>{
 const lodPrefix=prefix.slice(0,prefix.indexOf('  lodAfterSrc=restoreReviewedLodMemoOwner(lodAfterSrc);'));
 assert.ok(lodPrefix.includes('historical Lod final index allocation'));
 const lodGate=(mutate=x=>x)=>new Function('fs','createHash','replaceOnce','assert',mutate(lodPrefix).replaceAll('import.meta.url',JSON.stringify(url.href))+
- 'return {raw:lodCurrentSrc,closure:lodAfterSrc,edits:lodMemoOwnerEdits,restore:restoreReviewedLodMemoOwner,blob:lodBlob};}return benchmarkComposedProductionBuildParity();')(fs,createHash,replaceOnce,assert);
+ 'return {preDisposal:lodRawSrc,raw:lodCurrentSrc,closure:lodAfterSrc,edits:lodMemoOwnerEdits,restore:restoreReviewedLodMemoOwner,blob:lodBlob};}return benchmarkComposedProductionBuildParity();')(fs,createHash,replaceOnce,assert);
 const sha=value=>createHash('sha256').update(value).digest('hex');
 
 test('new Lod owner authenticates complete current and predecessor raw sources and normalized closures independently',()=>{
@@ -94,8 +94,9 @@ test('current LOD fast-path mutation cannot bypass immutable reviewed oracle',()
 
 
 test('later Lod disposal owner normalizes only its exact independently pinned source',()=>{
- const gate=lodGate(),live=fs.readFileSync(new URL('../../inkwave-public/src/game/character-lod.js',import.meta.url),'utf8');
+ const gate=lodGate(),live=gate.preDisposal;
  assert.equal(sha(live),'7a10c02bd510c90597db57319657d19c8d43569530ed5a1bc7667ca7241c2369');
+ assert.equal(run(x=>x,x=>x,x=>x,()=>live),true,'exact disposal-only source remains admitted');
  assert.notEqual(live,gate.raw);
  assert.equal(run(x=>x,x=>x,x=>x,()=>gate.raw),true);
  const start=live.indexOf("  if (g !== geo && typeof geo.addEventListener === 'function')");
@@ -104,4 +105,26 @@ test('later Lod disposal owner normalizes only its exact independently pinned so
  assert.equal(live.slice(0,start)+live.slice(end),gate.raw);
  for(const wrong of [live.replace('g.dispose();','geo.dispose();'),live.slice(0,start)+owner+live.slice(start)])
   assert.throws(()=>run(x=>x,x=>x,x=>x,()=>wrong),/exact reviewed predecessor or current Lod raw source/);
+});
+
+test('weapon cache compaction authenticates source and preserves the exact disposal-only predecessor',()=>{
+ const gate=lodGate(), current=fs.readFileSync(new URL('../../inkwave-public/src/game/character-lod.js',import.meta.url),'utf8');
+ assert.equal(sha(current),'5bb83ab55d2a497b08699c3db6145c6a0d1cc60ee1ad655fd3760e95e30c1949');
+ const start=current.indexOf('// Keep the original conservative culling sphere.');
+ const end=current.indexOf('const triCount',start);
+ assert.ok(start>=0&&end>start);
+ const helper=current.slice(start,end);
+ const guard='  if (geo.userData.iwCompactFarVertices === true) compactFarVertices(g);\n';
+ const predecessor=replaceOnce(replaceOnce(current,helper,'','compaction helper witness'),guard,'','compaction call witness');
+ assert.equal(sha(predecessor),'7a10c02bd510c90597db57319657d19c8d43569530ed5a1bc7667ca7241c2369');
+ assert.equal(predecessor,gate.preDisposal);
+ assert.equal(run(x=>x,x=>x,x=>x,()=>current),true);
+ // Partial inverses and modified/duplicated owner hunks are not reviewed sources.
+ for(const wrong of [replaceOnce(current,helper,'','partial helper witness'),
+   replaceOnce(current,guard,'','partial call witness'),
+   current.replace('new Int32Array(total)','new Uint32Array(total)'),
+   current.replace(guard,guard+guard),current+'\n']){
+  assert.notEqual(wrong,current);
+  assert.throws(()=>run(x=>x,x=>x,x=>x,()=>wrong),/exact reviewed predecessor or current Lod raw source/);
+ }
 });
