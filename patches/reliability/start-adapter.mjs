@@ -125,7 +125,11 @@ export function adaptStart(rel, code) {
     'failed Boss module can be retried');
   code = replaceOnce(code, '  _startAttract() {', '  _startAttract() {\n    this._matchFlow = null; this._worldBuild = null;', 'attract invalidation');
   code = method(code, '  async quitToMenu() {', '\n  // Boss Battle intro:', source => {
-    source = replaceOnce(source, '  async quitToMenu() {', '  async quitToMenu() {\n    const flow = this._beginMatchFlow();', 'quit reservation');
+    source = replaceOnce(source, '  async quitToMenu() {', `  async quitToMenu() {
+    const recoveryCurrent = arguments[0]?.recoveryCurrent;
+    if (recoveryCurrent && !recoveryCurrent()) return;
+    const flow = this._beginMatchFlow();
+    const quitCurrent = () => flow.current() && (!recoveryCurrent || recoveryCurrent());`, 'quit reservation');
     const leave = "    if (G.net && G.net.state !== 'offline' && G.net.state !== 'error') G.net.leave();";
     source = replaceOnce(source, leave, [
       "    const leavingRoom = G.net && G.net.state !== 'offline' && G.net.state !== 'error';",
@@ -135,12 +139,35 @@ export function adaptStart(rel, code) {
       '    flow.captureRoom();',
     ].join('\n'), 'intentional room departure');
     for (const line of ['    this.input.exitLock();', '    this.menus?.show(null);', '    await this._fade(1, 350);']) {
-      source = replaceOnce(source, line, line + '\n    if (!flow.current()) return;', 'quit ownership');
+      source = replaceOnce(source, line, line + '\n    if (!quitCurrent()) return;', 'quit ownership');
     }
+    source = replaceOnce(source, '    this.showcase.hide();',
+      '    this.showcase.hide();\n    if (recoveryCurrent && !quitCurrent()) return;', 'quit recovery showcase ownership');
+    source = replaceOnce(source, '    this._setPalette(this._pickPalette());',
+      '    this._setPalette(this._pickPalette());\n    if (recoveryCurrent && !quitCurrent()) return;', 'quit recovery palette ownership');
+    source = replaceOnce(source, '    this._startAttract();',
+      '    const outgoing = this.match;\n    this._startAttract();', 'quit outgoing presentation owner');
+    source = replaceOnce(source, "    this.menus?.show('main');",
+      `    this.menus?.show('main');
+    if (recoveryCurrent && (!recoveryCurrent() || this.match === outgoing ||
+        !this.match?.attract || G.match !== this.match || this._matchFlow)) return;`, 'quit recovered menu owner');
     source = replaceOnce(source, '    this._fade(0, 500);',
       '    this._fade(0, 500);\n    return this.match;', 'identify completed menu recovery');
     return source;
   });
+  code = replaceOnce(code, `  netMatchAborted(reason) {
+    this.quitToMenu().then(() => { if (reason) this.menus?.toast?.(reason); });
+  }`, `  netMatchAborted(reason) {
+    const session = G.net, attempt = session?._roomAttempt, room = session?.tr, scene = G.scene;
+    const recoveryCurrent = () => G.game === this && G.scene === scene &&
+      G.net === session && session?._roomAttempt === attempt && session?.tr === room &&
+      !this.R?._contextLost && !this._nativeWorldRecoveryFatal;
+    this.quitToMenu({ recoveryCurrent }).then(home => {
+      if (reason && home?.attract && recoveryCurrent() && this.match === home &&
+          G.match === home && !this._matchFlow && G.mode === 'menu' && this.menus?.current === 'main')
+        this.menus.toast?.(reason);
+    });
+  }`, 'notify only the recovered Home from this room and scene');
   // The results overlay already guards room/match identity. The operation handle
   // also protects a new start that is awaiting fade but has not created its match.
   code = method(code, '  async netMatchEnd() {', '\n  // the room went away mid-match', source => {
