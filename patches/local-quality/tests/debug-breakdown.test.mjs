@@ -138,10 +138,11 @@ test('a fixed diagnostic resolution released with the profiler is not brought ba
 
 test('shots placed directly in the scene are effects, not stage', () => {
   const f = fixture(), scene = f.world.scene, put = name => { const o = { name, isObject3D: true, isMesh: true, visible: true, layers: { mask: 1 }, children: [], parent: scene }; scene.children.push(o); return o; };
-  const blobs = put(''), trail = put(''), bomb = put('');
-  f.world.projectiles = { scene, blobs, projectileVisuals: { mesh: trail }, list: [{ mesh: bomb, pos: {} }] };
+  const blobs = put(''), trail = put(''), bomb = put(''), beam = put(''), cloud = put(''), sight = put('');
+  f.world.projectiles = { scene, blobs, projectileVisuals: { mesh: trail }, list: [{ pos: {} }],
+    bombs: [{ mesh: bomb }], beams: [{ mesh: beam }], clouds: [{ group: cloud }], sights: new Map([[f.match.actors[0], sight]]) };
   const g = groupScene(f.world);
-  assert.deepEqual([blobs, trail, bomb].map(o => g.fx.includes(o) && !g.level.includes(o)), [true, true, true]);
+  assert.deepEqual([blobs, trail, bomb, beam, cloud, sight].filter(o => !g.fx.includes(o) || g.level.includes(o)), []);
   assert.equal(g.level.length, 1);
 });
 

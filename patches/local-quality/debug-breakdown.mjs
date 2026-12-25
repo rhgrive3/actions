@@ -26,7 +26,7 @@ export const BREAKDOWN_LABELS = Object.freeze({
 export const LIVE_ARMS = Object.freeze(['live', 'liveNoHud', 'liveNoDraw']);
 export const FROZEN_ARMS = Object.freeze(['noDraw', 'sceneOff', 'flat', 'ink', 'inkCore', 'chars', 'level', 'bg', 'fx', 'fxaa', 'hud', 'res60', 'res125', 'twice']);
 
-// Even rounds run backwards, so an arm is not always measured on a hotter GPU.
+// Odd rounds run backwards, so an arm is not always measured on a hotter GPU.
 export function planRound(arms, index, every = 3, base = 'base') {
   const order = index & 1 ? [...arms].reverse() : arms, out = [base];
   order.forEach((arm, i) => { out.push(arm); if ((i + 1) % every === 0 || i === order.length - 1) out.push(base); });
@@ -99,9 +99,12 @@ export function groupScene(world) {
   const actors = new Set((world.match?.actors || []).map(a => a?.character?.root).filter(Boolean));
   // Shots, bombs and aim markers sit directly in the scene, beside the stage.
   const shots = new Set(), projectiles = world.projectiles;
-  for (const owner of [projectiles, projectiles?.projectileVisuals, ...(projectiles?.list || [])]) {
-    for (const value of Object.values(owner || {})) if (value?.isObject3D && value.parent === world.scene) shots.add(value);
-  }
+  const collect = (value, depth) => {
+    if (!value || typeof value !== 'object' || ArrayBuffer.isView(value)) return;
+    if (value.isObject3D) { if (value.parent === world.scene) shots.add(value); return; }
+    if (depth > 0) for (const item of value instanceof Map || value instanceof Set ? value.values() : Object.values(value)) collect(item, depth - 1);
+  };
+  collect(projectiles, 3); // e.g. blobs, projectileVisuals.mesh, bombs[i].mesh, sights.get(actor)
   const kind = object => {
     if (/^native-(game-ink|ink-)/.test(object.name || '')) return 'ink';
     for (let cur = object; cur; cur = cur.parent) {
