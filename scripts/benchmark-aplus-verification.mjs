@@ -80,7 +80,39 @@ function benchmarkComposedProductionBuildParity() {
   // Later render ownership releases cached geometry when its source is disposed.
   // Reverse only the authenticated cleanup hunk for the historical benchmark.
   const lodDisposeOwner = "  if (g !== geo && typeof geo.addEventListener === 'function') {\n    const onDispose = () => {\n      if (typeof geo.removeEventListener === 'function') geo.removeEventListener('dispose', onDispose);\n      if (_farCache.get(geo) === g) {\n        _farCache.delete(geo);\n        g.dispose();\n      }\n    };\n    geo.addEventListener('dispose', onDispose);\n  }\n";
-  const lodRawSrc = fs.readFileSync(new URL('../inkwave-public/src/game/character-lod.js', import.meta.url), 'utf8');
+  // #2233 prunes unreachable vertex rows from two opt-in weapon caches.
+  // Authenticate its live source, then undo only those two edits in this
+  // local historical input. The real LOD benchmark below still reads live source.
+  let lodRawSrc = fs.readFileSync(new URL('../inkwave-public/src/game/character-lod.js', import.meta.url), 'utf8');
+  if (lodBlob(lodRawSrc) === '165b142096a9d0616b628ccff935ce11ec6a9b15') {
+    const lodCompactOwner = `// Keep the original conservative culling sphere. Remove only rows that no
+// surviving triangle can read, after the normal cluster/border pass.
+function compactFarVertices(g) {
+  const index = g.index.array, total = g.attributes.position.count;
+  if (index.length === 0) return;
+  const mapped = new Int32Array(total).fill(-1);
+  for (let i = 0; i < index.length; i++) mapped[index[i]] = 0;
+  let count = 0;
+  for (let i = 0; i < total; i++) if (mapped[i] === 0) mapped[i] = count++;
+  if (count === total) return;
+  for (const [name, old] of Object.entries(g.attributes)) {
+    const src = old.array, size = old.itemSize, dense = new src.constructor(count * size);
+    for (let i = 0; i < total; i++) {
+      const to = mapped[i];
+      if (to < 0) continue;
+      for (let k = 0; k < size; k++) dense[to * size + k] = src[i * size + k];
+    }
+    g.setAttribute(name, new THREE.BufferAttribute(dense, size, old.normalized));
+  }
+  for (let i = 0; i < index.length; i++) index[i] = mapped[index[i]];
+}
+
+`;
+    lodRawSrc = replaceOnce(lodRawSrc, lodCompactOwner, '', 'reviewed Lod compact vertex helper');
+    lodRawSrc = replaceOnce(lodRawSrc, '  if (geo.userData.iwCompactFarVertices === true) compactFarVertices(g);\n',
+      '', 'reviewed Lod compact vertex opt-in');
+    assert.equal(lodBlob(lodRawSrc), 'd03c75aba91c0969fcd4c36eb26768ca78f158d9', 'exact reviewed Lod predecessor before disposal normalization');
+  }
   const lodCurrentSrc = lodBlob(lodRawSrc)==='d03c75aba91c0969fcd4c36eb26768ca78f158d9'
     ? replaceOnce(lodRawSrc,lodDisposeOwner,'','reviewed Lod disposal owner') : lodRawSrc;
   assert.ok(['1ecceff38aa579aa2b25f00416a9cacd4f3ff4a8','7fcf28f91da1d9813b12cf33908ce62fc4856c8a'].includes(lodBlob(lodCurrentSrc)),
