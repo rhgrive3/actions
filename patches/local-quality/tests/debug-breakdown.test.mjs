@@ -224,14 +224,14 @@ test('the tool is loaded only from its button', () => {
 test('the third set alternates the two frame orders while playing, never freezes and restores the choice', async () => {
   const f = fixture(), seen = new Set(); let froze = 0;
   f.game.debug.freeze = () => { froze++; };
-  f.game.platform.driver = { metrics: { posted: 0 }, afterPaint: () => true };
+  f.game.platform.driver = { metrics: { posted: 0, ahead: 0 }, afterPaint: () => true };
   const render = Object.getPrototypeOf(f.game.R).render;
-  Object.getPrototypeOf(f.game.R).render = function () { seen.add(f.game.afterPaint); if (f.game.afterPaint) f.game.platform.driver.metrics.posted++; render.call(this); };
+  Object.getPrototypeOf(f.game.R).render = function () { seen.add(f.game.frameAhead); if (f.game.frameAhead) f.game.platform.driver.metrics.ahead++; render.call(this); };
   const report = await runBreakdown({ ...f, ...options, set: 'pace' });
   assert.equal(froze, 0); assert.equal(report.complete, true); assert.deepEqual(report.frozen, {});
   assert.deepEqual([...seen], [false, true]);
-  assert.equal(report.live.liveAfter.blocks, 6); assert.equal(report.live.liveAfter.dgap.each.length, 6);
-  assert.equal(report.live.live.postedFrames, 0); assert.ok(report.live.liveAfter.postedFrames > 0);
+  assert.equal(report.live.liveAhead.blocks, 6); assert.equal(report.live.liveAhead.dgap.each.length, 6);
+  assert.equal(report.live.live.earlyFrames, 0); assert.ok(report.live.liveAhead.earlyFrames > 0);
   assert.equal(report.device.afterPaint, true, 'the setting outside the run');
-  assert.equal(f.game.afterPaint, undefined); assert.deepEqual(f.state(), clean);
+  assert.equal(f.game.frameAhead, undefined); assert.deepEqual(f.state(), clean);
 });
