@@ -1727,7 +1727,11 @@ export function animateWeapon(w, st) {`, 'Slosher liquid paired spring coefficie
     code = replaceOnce(code, 'export function getWeaponDef(kind) {\n  if (!_cache.has(kind)) {',
       'const leftWeaponDefs = new Map();\nexport function getWeaponDef(kind, left = false) {\n  kind = weaponModelKey(kind);\n  const distinctLeft = left === true && weaponHasDistinctLeft(kind);\n  const cache = distinctLeft ? leftWeaponDefs : _cache;\n  if (!cache.has(kind)) {', 'per-weapon model cache key including distinct left visual');
     code = replaceOnce(code, 'const d = finishParts((BUILDERS[kind] || buildShooter)());',
-      'const d = finishParts(buildWeaponModel(kind, referenceWeaponModel((BUILDERS[weaponModelFamily(kind)] || buildShooter)()), distinctLeft));', 'base weapon reference silhouettes and per-weapon models');
+      `const d = finishParts(buildWeaponModel(kind, referenceWeaponModel((BUILDERS[weaponModelFamily(kind)] || buildShooter)()), distinctLeft));
+    if (d.modelId === 's3-slosher-bathtub') {
+      d.body.userData.iwCompactFarVertices = true;
+      d.ink.userData.iwCompactFarVertices = true;
+    }`, 'base weapon reference silhouettes and per-weapon models');
     code = replaceOnce(code, '    _cache.set(kind, d);\n  }\n  return _cache.get(kind);', '    cache.set(kind, d);\n  }\n  return cache.get(kind);', 'cache the corresponding held weapon definition');
     code = replaceOnce(code, 'export function animateWeapon(w, st) {', 'export function animateWeapon(w, st) {\n  const pose = w.def.parts?.canopy ? { ...st, near: true } : st;\n  animateNativeWeapon(w, pose);\n  if (w.def.animate && pose.near !== false) w.def.animate(w, pose);\n}\nfunction animateNativeWeapon(w, st) {', 'per-weapon part animation after the native family channels');
     code = replaceOnce(code, '    if (ft >= 0.15 && ft - dt < 0.15) w.drumW += 34;', '    const release = st.flickReleaseTime ?? 0.15;\n    if (ft >= release && ft - dt < release) w.drumW += 34;', 'roller drum release impulse');

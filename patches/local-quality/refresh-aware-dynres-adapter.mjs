@@ -4,6 +4,9 @@
 // whether a bounded resolution trial improves delivered frame time, or fresh
 // scene GPU time at the same delivered cadence. Restore rejected trials, trim
 // isolated hitches, and retain the touch ladder [1, 0.875, 0.75, 0.6].
+// Only the Low preset trades sharpness for speed. Recovery needs ~58 fps, so on
+// Medium/High a phone running at 35 fps stayed at 0.6-0.75 for good, across
+// matches, although the same device was no faster there (2026-12-25 report).
 // The original CPU simulation, network and render driver are unchanged.
 export function adaptRefreshAwareDynRes(rel, code, replaceOnce) {
   if (rel !== 'src/main.js') return code;
@@ -23,7 +26,7 @@ export function adaptRefreshAwareDynRes(rel, code, replaceOnce) {
     // Only this diagnostic sample is bounded; simulation keeps its real dt.
     if (Number.isFinite(dt) && dt > 0.25 && G.level?.native &&
         !document.hidden && this.match?.state === 'playing' &&
-        !this.match.attract && !this.match.paused && this.settings.quality !== 'ultra') {
+        !this.match.attract && !this.match.paused && this.settings.quality === 'low') {
       let slow = this._nativeSlowFrames;
       if (!slow || slow.match !== this.match || slow.level !== G.level || slow.quality !== this.settings.quality)
         slow = this._nativeSlowFrames = { match: this.match, level: G.level, quality: this.settings.quality, count: 0 };
@@ -42,7 +45,7 @@ export function adaptRefreshAwareDynRes(rel, code, replaceOnce) {
     // or a deliberate pacing change. Only undo a scale this trial still owns.
     const renderer = this.R, level = G.level, frameRate = this.settings.frameRate;
     const selectedCap = frameRate === 'auto' && this.mobile?.touch ? this._iwLastCap : 60;
-    const active = quality !== 'ultra' && !document.hidden && match?.state === 'playing' &&
+    const active = quality === 'low' && !document.hidden && match?.state === 'playing' &&
       !match.attract && (!match.paused || G.netm) && !renderer._contextLost;
     const trialInFlight = d._resolutionTrial;
     const now = trialInFlight ? (globalThis.performance?.now?.() ?? 0) : null;

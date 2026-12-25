@@ -210,6 +210,42 @@ test('Home and Online keep separate portraits and release both when a match begi
   assert.equal(selected.width, 0); assert.equal(hubFigure.width, 0);
 });
 
+
+test('Home waits for graphics resources after a hidden UA restore and never revives a closed screen', async () => {
+  for (const leaveBeforeReady of [false, true]) {
+    const h = await fixture(), p = h.page(); await h.advance(0);
+    const first = h.requests[0]; assert.ok(first);
+    h.G.game.R._contextLost = true;
+    h.surfaceEvents.get('webglcontextlost')();
+    h.surfaceEvents.get('webglcontextrestored')();
+    await h.advance(0); // Native restore arrives before application-owned targets are usable.
+    assert.equal(h.requests.length, 1);
+    assert.equal(first.cancelled, true);
+    assert.equal(p.screen.host.dataset.portraitState, 'context-lost');
+
+    h.G.game.R._contextLost = false;
+    const ready = h.surfaceEvents.get('inkwave:webgl-recovery-ready');
+    if (leaveBeforeReady) {
+      p.leave();
+      assert.equal(h.surfaceEvents.size, 0);
+      ready?.(); // even a delivery already queued before teardown cannot draw
+      await h.advance(0);
+      assert.equal(h.requests.length, 1);
+      continue;
+    }
+    ready?.(); await h.advance(0);
+    assert.equal(h.requests.length, 2, 'retry exactly once when graphics resources become ready');
+    const second = h.requests[1];
+    assert.notEqual(second.req.homePortraitEpoch, first.req.homePortraitEpoch);
+    const stale = h.canvas(); first.receive(stale); assert.equal(stale.width, 0);
+    const current = h.canvas(); second.receive(current);
+    assert.equal(p.screen.host.children[0], current);
+    assert.equal(p.screen.host.dataset.portraitState, 'ready');
+    ready?.(); await h.advance(0);
+    assert.equal(h.requests.length, 2, 'ready notifications do not redraw a completed Home portrait');
+  }
+});
+
 let showcaseSource;
 const composedShowcase = () => showcaseSource ??= adaptBuildSource('src/game/showcase.js', read('inkwave-public/src/game/showcase.js'));
 

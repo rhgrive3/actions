@@ -557,8 +557,10 @@ function showSelectedHomeHero(menus, screen, id, before) {
     };
     const onRestored = () => {
       if (!current() || ready) return;
-      lost = false; retries = 0; cancel();
-      // The renderer's own listener restores its targets before this task.
+      lost = false;
+      // UA restoration may precede application-owned resources while hidden.
+      if (game.R?._contextLost === true) return;
+      retries = 0; cancel();
       timer = setTimeout(draw, 0);
     };
     const destroy = scr.destroy;
@@ -566,10 +568,12 @@ function showSelectedHomeHero(menus, screen, id, before) {
       disposed = true; cancel();
       surface?.removeEventListener?.('webglcontextlost', onLost);
       surface?.removeEventListener?.('webglcontextrestored', onRestored);
+      surface?.removeEventListener?.('inkwave:webgl-recovery-ready', onRestored);
       return destroy?.apply(scr, args);
     };
     surface?.addEventListener?.('webglcontextlost', onLost);
     surface?.addEventListener?.('webglcontextrestored', onRestored);
+    surface?.addEventListener?.('inkwave:webgl-recovery-ready', onRestored);
     draw();
   }, 0);
 }

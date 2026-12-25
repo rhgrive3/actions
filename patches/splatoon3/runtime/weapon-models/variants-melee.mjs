@@ -83,7 +83,7 @@ const rows = [
  ['Slosher_Diffusion_01','s3-slosher-diffusion','Tri-Slosher Nouveau',{'#e3e01c':'#84c7dc','#b9b412':'#5d9eaf'},'tri'],
  ['Slosher_Diffusion_02','s3-slosher-diffusion','Tri-Slosher ASH-N',{'#2b3cb0':'#45474b','#e3e01c':'#584337','#b9b412':'#382f28'},'ash'],
  ['Slosher_Launcher_01','s3-slosher-launcher','Sloshing Machine Neo',{'#e4d9bd':'#27282c','#b9b6ab':'#34353a'},'machine'],
- ['Slosher_Bathtub_01','s3-slosher-bathtub','Bloblobber Deco',{'#1c1d21':'#e6c739'},'blob'],
+ ['Slosher_Bathtub_01','s3-slosher-bathtub','Bloblobber Deco',{'#1c1d21':'#e6c739','#8a8983':'#344b89'},null],
  ['Slosher_Washtub_01','s3-slosher-washtub','Custom Explosher',{'#5f6a2c':'#c3b38d','#4b5523':'#978762'},'explo'],
  ['Slosher_Double_01','s3-slosher-double','Dread Wringer D',{'#9a9da2':'#24242a','#77787a':'#353238','#58595a':'#645343','#5c5f65':'#77604b','#777a80':'#70563b'},'dread'],
  ['Slosher_Double_02','s3-slosher-double','Hornz Dread Wringer',{'#e4d21c':'#85847d','#e5d21c':'#a5a39a','#77787a':'#353337','#58595a':'#454346','#5c5f65':'#28272d','#9a9da2':'#d34983','#777a80':'#27292a','#26282c':'#a3316b'},'hornz'],
@@ -113,7 +113,6 @@ function detail(d, type) {
     case 'tri': badge(p,.098,.015,.18,'#e2e6d9',.025);break;
     case 'ash': packet(p,-.103,.01,.18);break;
     case 'machine': badge(p,.07,.06,.19,'#e1ddd3',.02);break;
-    case 'blob': chevrons(p,.1,0,.17,'#283d75',.01);break;
     case 'explo': badge(p,.103,0,.18,'#eee6cc',.023);break;
     case 'dread': {
       // Original two-part sweeping white stencil, laid on the flat press

@@ -18,7 +18,7 @@ const control = method.replace(/    \/\/ Native overload admission:[\s\S]*?    \
   '    if (dt <= 0 || dt > 0.25) return;');
 assert.notEqual(control, method);
 
-function fixture({before = false, native = true, touch = true, quality = 'high'} = {}) {
+function fixture({before = false, native = true, touch = true, quality = 'low'} = {}) {
   const document = {hidden: false};
   const G = {level: {native}, netm: null};
   const run = vm.runInNewContext(`({${before ? control : method}})._dynRes`, {G, document, dynamicResolutionBudget});
@@ -58,7 +58,8 @@ test('huge repeated stalls contribute at most one second per admitted diagnostic
 });
 
 test('match, stage and quality changes break the consecutive-long-frame streak', () => {
-  for (const change of [f => {f.game.match = {...f.game.match};}, f => {f.G.level = {native: true};}, f => {f.game.settings.quality = 'medium';}]) {
+  for (const change of [f => {f.game.match = {...f.game.match};}, f => {f.G.level = {native: true};},
+    f => {f.game.settings.quality = 'medium'; f.tick(.3); assert.equal(f.game._nativeSlowFrames, null); f.game.settings.quality = 'low';}]) {
     const f = fixture(); f.tick(.3, 3); change(f); f.tick(.3);
     assert.equal(f.game._nativeSlowFrames.count, 1);
     assert.equal(f.game._dyn, undefined);
@@ -68,7 +69,8 @@ test('match, stage and quality changes break the consecutive-long-frame streak',
 test('hidden, paused, attract, menu, nonnative and ultra states reject slow admission', () => {
   for (const change of [f => {f.document.hidden = true;}, f => {f.game.match.paused = true;},
     f => {f.game.match.attract = true;}, f => {f.game.match.state = 'intro';},
-    f => {f.G.level.native = false;}, f => {f.game.settings.quality = 'ultra';}]) {
+    f => {f.G.level.native = false;}, f => {f.game.settings.quality = 'ultra';},
+    f => {f.game.settings.quality = 'high';}, f => {f.game.settings.quality = 'medium';}]) {
     const f = fixture(); f.tick(.3, 3); change(f); f.tick(.3, 40);
     assert.deepEqual(f.transitions, []);
     assert.equal(f.game._nativeSlowFrames, null);
@@ -132,5 +134,16 @@ test('real hidden/recovery loop clears streak even while dynamic resolution is s
     assert.equal(resets, 1);
   } finally {
     globalThis.document = oldDocument; globalThis.requestAnimationFrame = oldRAF;
+  }
+});
+
+test('Medium and High never lose resolution, at any sustained load or display', () => {
+  for (const quality of ['medium', 'high', 'ultra']) for (const touch of [false, true]) for (const native of [false, true]) {
+    const f = fixture({quality, touch, native});
+    for (const dt of [1 / 45, 1 / 35, 1 / 20, .2, .5]) f.tick(dt, 600);
+    // A lighter resolution would help here, which is what used to ratchet it down.
+    for (let i = 0; i < 300; i++) f.tick(1 / 30 * f.game.R.dynScale ** 2);
+    assert.deepEqual(f.transitions, [], `${quality} touch=${touch} native=${native}`);
+    assert.equal(f.game.R.dynScale, 1);
   }
 });

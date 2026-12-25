@@ -27,7 +27,7 @@ async function fixture(customData=null,options={},quality='high') {
   ]);
   const object = { active: true, material: 'concrete', vo: 0, vc: 3, io: 0, ic: 3, collidable: true };
   const data = { vertices, indices: new Uint32Array([0, 1, 2]), manifest: { materials: {}, objects: [object] } };
-  return { display: module.namespace.nativeDisplay(customData||data, new Map(), quality,options), vertices, specializeNativeSourceLowLambert:module.namespace.specializeNativeSourceLowLambert, nativeRenderOptimizationAdmitted:module.namespace.nativeRenderOptimizationAdmitted,compactNativeDisplayGeometry:module.namespace.compactNativeDisplayGeometry,nativeOpaqueMaterialFingerprint:module.namespace.nativeOpaqueMaterialFingerprint, nativeOcclusionGrid:module.namespace.nativeOcclusionGrid,prepareNativeOcclusionTopology:module.namespace.prepareNativeOcclusionTopology,nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheShareVertices:module.namespace.nativeCacheShareVertices,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
+  return { display: module.namespace.nativeDisplay(customData||data, new Map(), quality,options), vertices, specializeNativeSourceLowLambert:module.namespace.specializeNativeSourceLowLambert,orderNativeDraws:module.namespace.orderNativeDraws, nativeRenderOptimizationAdmitted:module.namespace.nativeRenderOptimizationAdmitted,compactNativeDisplayGeometry:module.namespace.compactNativeDisplayGeometry,nativeOpaqueMaterialFingerprint:module.namespace.nativeOpaqueMaterialFingerprint, nativeOcclusionGrid:module.namespace.nativeOcclusionGrid,prepareNativeOcclusionTopology:module.namespace.prepareNativeOcclusionTopology,nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheShareVertices:module.namespace.nativeCacheShareVertices,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
 }
 
 test('normal cones conservatively certify every incident triangle, including transformed views',async()=>{
@@ -125,6 +125,41 @@ test('native glass retains pixel-frequency reflections while matte source surfac
  assert.doesNotMatch(shader.vertexShader,/vNativeRadiance/);
  assert.ok(shader.fragmentShader.includes('getIBLRadiance( geometryViewDir, geometryNormal, material.roughness )'));
  glass.display.dispose();display.dispose();
+});
+
+test('matte stage light moves to the vertices; shadows, glass, normal maps and other light setups do not',async()=>{
+ const {display}=await fixture(),mat=display.group.children[0].material;
+ const compile=(material,change={})=>{const shader={vertexShader:THREE.ShaderLib.standard.vertexShader,fragmentShader:THREE.ShaderLib.standard.fragmentShader,envMap:true,normalMap:!!material.normalMap,envMapCubeUVHeight:1024,...change};material.onBeforeCompile(shader);return shader;};
+ const {vertexShader,fragmentShader}=compile(mat);
+ assert.match(mat.customProgramCacheKey(),/-vl$/);
+ assert.match(vertexShader,/vNativeDirect\.zw=nativeLight\(-nativeFrontNormal/,'silhouette vertices light both sides');
+ assert.ok(vertexShader.indexOf('bool nativeSingle=')<vertexShader.indexOf('vNativeDirect.xy='));
+ assert.ok(vertexShader.indexOf('uniform float roughness;')<vertexShader.indexOf('vec2 nativeLight('),'GLSL needs the uniform before its use');
+ assert.match(fragmentShader,/nativeDirect\*=getShadow\(directionalShadowMap\[0\]/,'the shadow stays per pixel');
+ assert.match(fragmentShader,/gl_FrontFacing\?vNativeDirect\.xy:vNativeDirect\.zw/);
+ // The original per-pixel block survives as the fallback for any other light setup.
+ const fallback=fragmentShader.slice(fragmentShader.indexOf('#else\n',fragmentShader.indexOf('vec2 nativeDirect=')));
+ for(const chunk of ['lights_physical_fragment','lights_fragment_begin','lights_fragment_end'])assert.ok(fallback.includes('#include <'+chunk+'>'),chunk);
+ for(const source of [vertexShader,fragmentShader])assert.match(source,/#if NUM_DIR_LIGHTS == 1 && NUM_HEMI_LIGHTS == 1 && NUM_POINT_LIGHTS == 0/);
+ assert.doesNotMatch(compile(mat,{envMap:false}).fragmentShader,/vNativeDirect/);
+ for(const change of [m=>{m.normalMap=new THREE.Texture();},m=>{m.roughnessMap=new THREE.Texture();},m=>{m.metalness=.1;},m=>{m.roughness=.24;}]){
+  const f=await fixture(),m=f.display.group.children[0].material;change(m);
+  assert.doesNotMatch(compile(m).fragmentShader,/vNativeDirect/);assert.doesNotMatch(m.customProgramCacheKey(),/-vl$/);f.display.dispose();
+ }
+ const low=await fixture(null,{},'low');assert.doesNotMatch(compile(low.display.group.children[0].material).fragmentShader,/vNativeDirect/);low.display.dispose();
+ display.dispose();
+});
+
+test('the arena draws before its scenery and cut-outs; blended, underlay and unordered meshes keep their place',async()=>{
+ const {display,orderNativeDraws:order}=await fixture();
+ const mk=(params,data={},renderOrder=0)=>{const m=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshStandardMaterial(params));Object.assign(m.userData,data);m.renderOrder=renderOrder;return m;};
+ const scenery={nativeObject:{background:true}},arena={nativeObject:{}},group=new THREE.Group();
+ group.add(mk({},arena),mk({},scenery),mk({alphaTest:.3},arena),mk({alphaTest:.3},scenery),mk({transparent:true},scenery),mk({transparent:true,alphaTest:.3},arena),mk({depthWrite:false},scenery),mk({alphaTest:.3},arena,1));
+ order(group);
+ assert.deepEqual(group.children.map(m=>m.renderOrder),[0,.125,.1875,.1875,0,0,0,1]);
+ assert.ok(group.children.every(m=>m.renderOrder<.25||m.renderOrder===1),'before the surrounding world, which starts at 0.25');
+ order(group);assert.equal(group.children[1].renderOrder,.125,'idempotent');
+ assert.equal(display.group.children[0].renderOrder,0);display.dispose();
 });
 
 test('source materials preserve pixel-frequency IBL for normal maps at every strength and encoding',async()=>{

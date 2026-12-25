@@ -1,11 +1,13 @@
 import test from 'node:test';
 import { staticEsModuleImports } from '../lib/inkwave-module-imports.mjs';
+import { pinnedNativeTimerIdentity } from '../lib/inkwave-generated-music-worker.mjs';
 import assert from 'node:assert/strict';
-import { MUSIC_TIMER_SOURCE as body, BASELINE_MUSIC_TIMER_SOURCE as baselineBody, verifyMusicWorkers } from '../lib/inkwave-roller-blob-provenance.mjs';
+import { BASELINE_MUSIC_TIMER_SOURCE as body, MUSIC_TIMER_SOURCE as probe, verifyMusicWorkers } from '../lib/inkwave-roller-blob-provenance.mjs';
 import { hashBytes, recordLoadedModuleResponse, verifyLoadedModules } from '../lib/inkwave-roller-uuid-comparison.mjs';
+const LEGACY_BODY = body;
 const origin = 'http://127.0.0.1:1234', url = 'blob:' + origin + '/native-worker';
-function fixture() {
-  const owner = 'src/audio/music.js', ownerBody = `const src=${JSON.stringify(body)};`;
+function fixture(body = LEGACY_BODY, ownerTimer = body) {
+  const owner = 'src/audio/music.js', ownerBody = `const src=${JSON.stringify(ownerTimer)};`;
   const loaded = { [owner]: { sha256: hashBytes(ownerBody), bytes: Buffer.byteLength(ownerBody) } };
   const manifest = { build: { revision: 'native' }, artifacts: { [owner]: hashBytes(ownerBody) } };
   for (let i=0;i<101;i++) {const rel=`src/fixture-${i}.js`;loaded[rel]={sha256:hashBytes(rel),bytes:rel.length};manifest.artifacts[rel]=hashBytes(rel);}
@@ -133,6 +135,46 @@ test('native probe serves the manifest revision and complete patched module grap
   assert.throws(() => nativeProbeFiles(escaped, rel => escapedBytes[rel]), /escaped build revision/);
 });
 
+function verifyNativeProbeWorker(evidence, loaded, manifest, { owner, files }) {
+  // This source was already revision-scoped and manifest-verified before it
+  // was served. Derive the expected timer from its Blob/Worker callsite, not
+  // from a global legacy literal or the observed response being checked.
+  const expected = pinnedNativeTimerIdentity(files.get(owner).toString('utf8'));
+  const verified = verifyMusicWorkers(evidence, loaded, manifest);
+  assert.equal(verified.length, 1);
+  assert.equal(verified[0].owner, owner.slice(1));
+  assert.equal(verified[0].bytes, expected.bytes, 'Worker size differs from the pinned native callsite');
+  assert.equal(verified[0].sha256, expected.sha256, 'Worker SHA differs from the pinned native callsite');
+  return verified[0];
+}
+
+test('native probe expects the exact legacy or diagnostics timer from its manifest-pinned callsite', () => {
+  const revision = 'd'.repeat(64), owner = `_versions/${revision}/src/audio/music.js`;
+  function sample(timer, observed, decoy = timer) {
+    const code = `const decoy=${JSON.stringify(decoy)};class Music{_startTimer(){const src=${JSON.stringify(timer)};const url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));return new Worker(url);}}`;
+    const bytes = Buffer.from(code), sha256 = hashBytes(bytes);
+    const manifest = { build: { revision }, artifacts: { [owner]: sha256 } };
+    const loaded = { [owner]: { sha256, bytes: bytes.length } };
+    const served = nativeProbeFiles(manifest, rel => { assert.equal(rel, owner); return bytes; });
+    const { evidence } = fixture(observed);
+    evidence.owners = [{ url: origin + '/' + owner, body: code }];
+    evidence.creations[0].stack = evidence.creations[0].stack.replace('/src/audio/music.js:', '/' + owner + ':');
+    return { evidence, loaded, manifest, served };
+  }
+  const verify = s => verifyNativeProbeWorker(s.evidence, s.loaded, s.manifest, s.served);
+  for (const [timer, length] of [[body, 97], [probe, 236]]) {
+    const other = timer === body ? probe : body;
+    const result = verify(sample(timer, timer, other));
+    assert.equal(result.bytes, length);
+    assert.equal(result.sha256, hashBytes(timer));
+    assert.throws(() => verify(sample(timer, other, other)), /differs from the pinned native callsite/);
+  }
+  const wrong = sample(probe, probe);
+  wrong.evidence.creations[0].stack = wrong.evidence.creations[0].stack.replace(revision, 'e'.repeat(64));
+  assert.throws(() => verify(wrong), /Wrong versioned music owner/);
+  assert.throws(() => verify(sample(probe + ';', probe)), /Pinned native timer bytes absent/);
+});
+
 // This function is serialized by Playwright; keep it independent of Node scope.
 // Injected dependencies are used only by the lifecycle regression below.
 async function startNativeMusicProbe(owner, loadMusic = value => import(value), AudioContextCtor = globalThis.AudioContext) {
@@ -222,14 +264,7 @@ test('real browser observes exact built native music Worker response and creator
     while (!evidence.responses.length && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
     evidence.creations = await page.evaluate(() => window.__rollerBlobCreations());
     await Promise.all(tasks); assert.deepEqual(errors, []);
-    const verified = verifyMusicWorkers(evidence, loaded, manifest);
-    assert.equal(verified.length, 1);
-    assert.equal(verified[0].owner, owner.slice(1));
-    // The built owner decides which of the two reviewed versions must be served.
-    const shipped = [body, baselineBody].filter(source => files.get(owner).toString('utf8').includes(source));
-    assert.equal(shipped.length, 1);
-    assert.equal(verified[0].bytes, Buffer.byteLength(shipped[0]));
-    assert.equal(verified[0].sha256, hashBytes(shipped[0]));
+    verifyNativeProbeWorker(evidence, loaded, manifest, { owner, files });
     // Same exact body from a foreign source is still not authorized.
     const foreign = structuredClone(evidence);
     foreign.creations[0].stack = foreign.creations[0].stack.replace('/src/audio/music.js:', '/src/foreign.js:');
@@ -246,19 +281,27 @@ test('real browser observes exact built native music Worker response and creator
     }
   }
 });
+
+
+test('reviewed probe body preserves provenance and cannot borrow the legacy owner literal',()=>{
+ const a=fixture(probe);assert.equal(verifyMusicWorkers(a.evidence,a.loaded,a.manifest)[0].sha256,hashBytes(probe));
+ const b=fixture(probe,body);assert.throws(()=>verifyMusicWorkers(b.evidence,b.loaded,b.manifest),/Timer literal absent/);
+ const c=fixture(probe+';');assert.throws(()=>verifyMusicWorkers(c.evidence,c.loaded,c.manifest),/Unreviewed Blob worker bytes/);
+});
+
 test('the reviewed timer bytes are the ones the audio adapter ships', async () => {
   const { readFile } = await import('node:fs/promises');
   const adapter = await readFile(new URL('../../patches/splatoon3/audio-adapter.mjs', import.meta.url), 'utf8');
-  assert.ok(adapter.includes("const src = '" + body + "';"));
+  assert.ok(adapter.includes("const src = '" + probe + "';"));
 });
 test('the historical timer is accepted only when the owner itself ships it', () => {
-  const a = fixture(), old = structuredClone(a.evidence);
-  const oldOwner = `const src=${JSON.stringify(baselineBody)};`, rel = 'src/audio/music.js';
-  for (const row of [old.responses[0], old.creations[0]]) row.body = baselineBody;
-  old.responses[0].sha256 = hashBytes(baselineBody); old.responses[0].bytes = Buffer.byteLength(baselineBody);
+  const a = fixture(probe), old = structuredClone(a.evidence);
+  const oldOwner = `const src=${JSON.stringify(body)};`, rel = 'src/audio/music.js';
+  for (const row of [old.responses[0], old.creations[0]]) row.body = body;
+  old.responses[0].sha256 = hashBytes(body); old.responses[0].bytes = Buffer.byteLength(body);
   // Old worker bytes from the current owner: reviewed bytes, wrong version.
   assert.throws(() => verifyMusicWorkers(old, a.loaded, a.manifest), /Timer literal absent/);
   old.owners[0].body = oldOwner;
   a.loaded[rel] = { sha256: hashBytes(oldOwner), bytes: Buffer.byteLength(oldOwner) }; a.manifest.artifacts[rel] = hashBytes(oldOwner);
-  assert.equal(verifyMusicWorkers(old, a.loaded, a.manifest)[0].sha256, hashBytes(baselineBody));
+  assert.equal(verifyMusicWorkers(old, a.loaded, a.manifest)[0].sha256, hashBytes(body));
 });

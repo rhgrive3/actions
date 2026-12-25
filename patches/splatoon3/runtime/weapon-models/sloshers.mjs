@@ -122,29 +122,133 @@ function slosherMachine(d) {
   ink.add(zlathe([[0, fz - 0.05], [0.058, fz - 0.05], [0.058, fz - 0.032], [0, fz - 0.032]], 0, cy, 0, 24));     // ink behind the turbine
   return rebuild(d, { body, ink, parts: { surface: inkDisc(0.05, cy + 0.03, cz) } });
 }
+// The fixed-colour tub is a single merged skin. Cross sections move inward AND
+// rearward near the keel: a slipper-shaped nose, not a scaled sphere with a lid.
+// S3 catalog still and the stored Deco turntable agree on the interior handles,
+// transverse mixer, angled webbing, front stirrup and two separate bottom rests.
 function bloblobber(d) {
-  // Wmn_Slosher_Bathtub: a deep white bathtub (rolled rim, drain) in a black hull with a strap round it, a
-  // chrome tap bar with red/blue rings across the back end and a chrome grab rail along the side; the
-  // opening tilts up toward the front as in the render.
-  const C = { white: '#efeee9', hull: '#25262b', strap: '#1c1d21', chrome: '#cfd2d6', red: '#d23a3a', blue: '#3a5ad2' };
-  const cy = BY - 0.01, cz = BZ + 0.035, rx = 0.092, rz = 0.15, top = cy + 0.06;
-  const tub = new Pieces(), ink = new Pieces();
-  tub.add(sphere(rx, 0.1, rz, 0, cy - 0.045, cz, 24, 16), C.hull, M.satin);                                     // deep hull (top stays under the rim)
-  tub.add(box(rx * 2.02, 0.05, rz * 2.0, 0, top - 0.02, cz, 0.45, 24, 8), C.white, M.gloss);                    // white upper shell
-  tub.add(ring(1, 0.012, 0, 0, 0, 'y', 8, 40).scale(rx * 0.97, 1, rz * 0.97).translate(0, top + 0.004, cz), C.white, M.gloss); // rolled rim
-  tub.add(ring(1, 0.009, 0, 0, 0, 'y', 6, 40).scale(rx * 1.02, 1, rz * 1.02).translate(0, cy - 0.02, cz), C.strap, M.rubber); // strap
-  tub.add(box(0.026, 0.006, 0.11, -(rx + 0.002), top - 0.012, cz + 0.01, 0.5), C.hull, M.satin);              // rim slot
-  tub.add(pipe([[-(rx + 0.004), cy, cz - 0.07], [-(rx + 0.024), cy + 0.004, cz - 0.05], [-(rx + 0.024), cy + 0.004, cz + 0.07], [-(rx + 0.004), cy, cz + 0.09]], 0.0065, 24, 8), C.chrome, M.metal);
-  const tz = cz - rz + 0.02, ty = top + 0.034;
-  tub.add(cyl(0.014, [-0.07, ty, tz], [0.07, ty, tz], 18), C.chrome, M.metal);
-  for (const [x, c] of [[-0.05, C.red], [0.05, C.blue]]) tub.add(ring(0.0145, 0.003, x, ty, tz, 'x', 5, 18), c, M.gloss);
-  tub.add(cyl(0.008, [0.02, top, tz + 0.004], [0.02, ty, tz], 12), C.chrome, M.metal);
-  tub.add(cyl(0.006, [0, ty, tz], [0, ty - 0.006, tz + 0.04], 12), C.chrome, M.metal);
-  ink.add(sphere(rx * 0.9, 0.01, rz * 0.9, 0, top + 0.002, cz, 22, 6));                                        // ink filling the tub
-  const tilt = g => rotateAbout(g, [1, 0, 0], -0.18, [0, cy, cz]);
-  const body = new Pieces().merge(tub.transform(tilt)); ink.transform(tilt);
-  wireHandle(body, cz - rz + 0.01);
-  return rebuild(d, { body, ink, parts: { surface: inkDisc(0.07, top + 0.004, cz) } });
+  const C = { enamel: '#f3f1e8', interior: '#e7e6de', hull: '#26272b', sole: '#303136',
+    belt: '#1c1d21', print: '#8a8983', mark: '#ba4337', chrome: '#bbc0c5',
+    steel: '#81878c', dark: '#46484b', red: '#bc3843', blue: '#3153a8' };
+  const body = new Pieces(), ink = new Pieces(), n = 32, cz = .183;
+  // [half-width, half-length, y, centre Z, rounded rectangle exponent, pitch].
+  // Seen from above the back is squarer; the pouring end narrows gently.
+  const section = ([w,l,y,z,e,p], t) => {
+    const c = Math.cos(t), s = Math.sin(t), dz = Math.sign(s)*Math.abs(s)**e*l;
+    return [Math.sign(c)*Math.abs(c)**e*w*(1-.07*s), y+p*dz, z+dz];
+  };
+  function skin(rows, colour, material) {
+    const v=[], ix=[];
+    for (const row of rows) for (let i=0;i<n;i++) v.push(...section(row,2*Math.PI*i/n));
+    for (let j=1;j<rows.length;j++) for(let i=0;i<n;i++) {
+      const lo=(j-1)*n+i, next=(j-1)*n+(i+1)%n;
+      ix.push(lo,lo+n,next, next,lo+n,next+n);
+    }
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(v,3));
+    g.setIndex(ix);g.computeVertexNormals();body.add(g,colour,material);
+  }
+  const seam=[.091,.144,.054,cz,.67,.16];
+  skin([[.001,.001,-.111,.141,1,0],[.044,.052,-.111,.141,.69,0],
+    [.058,.069,-.101,.144,.66,.015],[.074,.097,-.076,.152,.63,.04],
+    [.086,.12,-.039,.165,.61,.1],[.089,.139,.026,.18,.66,.16],seam],C.hull,M.satin);
+  const bead=[.095,.153,.070,cz,.64,.16], inner=[.082,.14,.066,cz,.70,.16];
+  skin([seam,[.093,.148,.055,cz,.64,.16],[.096,.153,.061,cz,.64,.16],
+    bead,[.093,.151,.074,cz,.65,.16],[.087,.146,.075,cz,.67,.16],inner],C.enamel,M.gloss);
+  // These faces wind into the bowl. The walls slope all the way to the
+  // drain well; the visible white floor is not a horizontal cap at the rim.
+  skin([inner,[.079,.134,.057,cz,.72,.15],[.073,.122,.028,.179,.75,.12],
+    [.065,.108,-.005,.174,.80,.09],[.054,.083,-.038,.168,.9,.03],
+    [.044,.063,-.048,.161,.94,0],[.001,.001,-.050,.161,1,0]],C.interior,M.gloss);
+
+  // The reference feet are a moulded rear cradle and a shallow toe, not four
+  // separate antique claws. Both meet the side supports; a gap divides them.
+  body.add(box(.096,.035,.112,0,-.101,.14,.44,12,6),C.sole,M.rubber);
+  body.add(box(.075,.027,.052,0,-.067,.259,.38,12,6),C.sole,M.rubber);
+  for (const s of [-1,1]) {
+    const rail = (pts,r,col,mat,seg=14) => body.add(pipe(pts.map(([x,y,z])=>[s*x,y,z]),r,seg,7),col,mat);
+    // Two curved grab rails *inside* the sidewalls, with real negative space.
+    rail([[.080,.055,.142],[.068,.054,.151],[.063,.060,.182],[.062,.077,.268],[.067,.079,.276],[.076,.071,.277]],
+      .0068,C.chrome,M.gloss,20);
+    // The stirrup curls from each belt terminal round the pouring end.
+    rail([[.095,.027,.25],[.089,.030,.284],[.069,.036,.309],[.039,.041,.320]],
+      .007,C.steel,M.satin);
+    rail([[.099,.014,.111],[.094,-.016,.120],[.084,-.051,.130],[.068,-.077,.143]],
+      .0075,C.steel,M.satin);
+    rail([[.096,.021,.255],[.090,.008,.246],[.078,-.037,.222],[.068,-.062,.208]],
+      .007,C.dark,M.satin);
+
+    // Broad flexible bands with actual thickness/rounded returns, sharing the
+    // former belt palette token (Deco yellow). Their printed marks conform
+    // to the same sampled outer surface: no free-floating decal quads.
+    const bands=[
+      [[.066,.017,.045,.009],[.090,.023,.065,.013],[.101,.018,.102,.014],
+       [.103,.014,.137,.014],[.103,.016,.183,.014],[.101,.023,.222,.014],
+       [.097,.031,.254,.013],[.088,.033,.275,.010]],
+      [[.075,-.072,.107,.008],[.081,-.069,.124,.011],[.084,-.063,.153,.012],
+       [.084,-.055,.183,.012],[.080,-.045,.207,.012],[.077,-.039,.223,.008]]
+    ];
+    for (const [index,series] of bands.entries()) {
+      const v=[], ix=[];
+      for (const [x,y,z,h] of series) for(const [dx,dy] of [[-.003,-h],[.001,-h],[.003,-h+.002],[.003,h-.002],[.001,h],[-.003,h]]) v.push(s*(x+dx),y+dy,z);
+      const tri=(a,b,c)=>s>0?ix.push(a,b,c):ix.push(a,c,b);
+      for(let j=1;j<series.length;j++)for(let k=0;k<6;k++) {
+        const a=(j-1)*6+k,b=(j-1)*6+(k+1)%6;tri(a,b,a+6);tri(a+6,b,b+6);
+      }
+      for(let k=1;k<5;k++){tri(0,k+1,k);const o=(series.length-1)*6;tri(o,o+k,o+k+1);}
+      const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(v,3));g.setIndex(ix);g.computeVertexNormals();body.add(g,C.belt,M.rubber);
+      const at=(z,f)=>{
+        const i=series.findIndex(q=>q[2]>=z),a=series[i-1],b=series[i],k=(z-a[2])/(b[2]-a[2]);
+        return [s*(a[0]+k*(b[0]-a[0])+.003+.0003),a[1]+k*(b[1]-a[1])+f*(a[3]+k*(b[3]-a[3])),z];
+      };
+      function mark(poly,idx,col) {
+        const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(poly.map(([z,f])=>at(z,f)).flat(),3));
+        g.setIndex(s>0?idx:idx.slice().reverse());g.computeVertexNormals();body.add(g,col,M.print);
+      }
+      // Angular, original two-tone webbing print; no texture or trademark.
+      for(let k=0;k<3;k++){
+        const z=(index ? .150 : .107)+k*(index ? .015 : .018),w=index ? .011 : .013;
+        mark([[z,-.60],[z+w*.54,0],[z,.60],[z+w*.38,.60],[z+w,0],[z+w*.38,-.60]],
+          [0,1,4,0,4,5,1,2,3,1,3,4],C.print);
+      }
+      if(!index) {
+        for(let k=0;k<3;k++){
+          const z=.172+.010*k;
+          mark([[z,-.46],[z+.001,.46],[z+.004,.46],[z+.004,-.02],[z+.007,-.02],[z+.006,-.46]], [0,1,2,0,2,3,0,3,4,0,4,5],C.print);
+        }
+        mark([[.208,-.40],[.211,.51],[.221,.52],[.216,.19],[.213,.14],[.211,-.46]],[0,1,2,0,2,3,0,3,4,0,4,5],C.mark);
+      }
+    }
+    body.add(box(.012,.024,.016,s*.097,.029,.255,.3,8,4),C.dark,M.rubber);
+    body.add(box(.012,.026,.016,s*.084,-.061,.136,.34,8,4),C.belt,M.rubber);
+  }
+  body.add(cyl(.007,[-.040,.041,.320],[.040,.041,.320],12),C.steel,M.satin);
+  // Thermostatic mixer: long capped, stepped cylinders with slim coloured
+  // temperature ticks on ONE end, rather than two floating coloured wheels.
+  const y=.089,z=.042;
+  for(const s of [-1,1]) {
+    body.add(pipe([[s*.044,.041,.060],[s*.046,.054,.048],[s*.045,.070,z],[s*.042,y,z]],.008,10,7),C.chrome,M.gloss);
+    body.add(cyl(.019,[s*.051,y,z],[s*.085,y,z],16),C.chrome,M.gloss);
+    body.add(cyl(.0194,[s*.051,y,z],[s*.053,y,z],16),C.dark,M.metal);
+    body.add(cyl(.014,[s*.084,y,z],[s*.086,y,z],16),C.steel,M.satin);
+  }
+  body.add(cyl(.0178,[-.053,y,z],[.053,y,z],18),C.chrome,M.gloss);
+  for(const [dx,a,col] of [[-.064,0,C.blue],[-.066,1.12,C.red]]) {
+    const arc=ring(.0190,.00095,0,0,0,'x',4,8,1.05).rotateX(a).translate(dx,y,z);
+    body.add(arc,col,M.gloss);
+  }
+  // A little inward-facing mixer outlet, chrome overflow button, and inset
+  // drain bezel/gasket remain identifiable around the coloured ink well.
+  body.add(pipe([[0,y-.004,z+.008],[0,y-.005,z+.016],[0,y-.008,z+.024],[0,y-.017,z+.026]],.0062,10,7),C.chrome,M.gloss);
+  body.add(sphere(.0072,.0072,.0028,0,.027,.047,12,6),C.chrome,M.gloss);
+  body.add(ring(.046,.003,0,-.044,.161,'y',5,24),C.steel,M.satin);
+  body.add(ring(.041,.0022,0,-.044,.161,'y',5,24),C.dark,M.rubber);
+  // Keep both native team-ink channels: a permanent charge deep in the bowl,
+  // and a separate animated meniscus set below the enamel rim. Its dimensions
+  // leave clearance for the composed 0.28 rad tilt and 12 mm draw-down.
+  ink.add(sphere(.045,.023,.065,0,-.024,.171,16,8));
+  const level=new Pieces().add(sphere(.040,.0023,.057,0,-.003,.173,20,6),'#ffffff',M.satin);
+  wireHandle(body,.049);
+  return rebuild(d,{body,ink,parts:{surface:part(level,[0,.066,cz],'ink')}});
 }
 function explosher(d) {
   // Wmn_Slosher_Washtub. Rebuilt from all stored turntable quadrants, not a front-facing can decal.

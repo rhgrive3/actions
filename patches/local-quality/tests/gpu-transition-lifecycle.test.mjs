@@ -294,7 +294,7 @@ test('_dynRes invalidates in-flight _resolutionTrial on offline pause to prevent
   const scaleCalls=[];
   const game={
     match:{paused:true,attract:false,state:'playing'},
-    settings:{quality:'high',frameRate:'60'},
+    settings:{quality:'low',frameRate:'60'},
     mobile:{touch:false},
     R:{dynScale:0.875,setDynamicScale(v){scaleCalls.push(v);this.dynScale=v;}},
     _nativeSlowFrames:{count:2},

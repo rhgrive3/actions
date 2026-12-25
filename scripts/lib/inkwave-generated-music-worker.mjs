@@ -76,7 +76,12 @@ function derive(source){
  assert.equal(urlValue,create,'Worker must consume the native created URL');
  assert(!assignments.some(({target,scope})=>target.type==='Identifier'&&binding(scope,target.name)===urlBinding),'Native Worker URL binding was reassigned');
  for(const [node,name]of [[create,'URL'],[worker,'Worker'],[blob,'Blob']])assert(!binding(scopes.get(node),name),'Native timer global was shadowed');
- return {create:{start:{...create.loc.start},end:{...create.loc.end}},worker:{start:{...worker.loc.start},end:{...worker.loc.end}}};
+ return {body:value.value,calls:{create:{start:{...create.loc.start},end:{...create.loc.end}},worker:{start:{...worker.loc.start},end:{...worker.loc.end}}}};
+}
+// Derive expected bytes from the reviewed lexical creator, not a response.
+export function pinnedNativeTimerIdentity(source){
+ const {body}=derive(source),bytes=Buffer.from(body);
+ return {bytes:bytes.length,sha256:hash(bytes)};
 }
 function checkLocation(frame,call){assert(frame.line>=call.start.line&&frame.line<=call.end.line&&
  (frame.line!==call.start.line||frame.column>=call.start.column+1)&&
@@ -91,7 +96,7 @@ export function bindBlobWorkerEvidence(e,loaded,manifest){
   const path=c.creator.path;assert(path==='src/audio/music.js'||path===`_versions/${manifest.build?.revision}/src/audio/music.js`,'Unpinned native creator path');
   const owners=e.owners.filter(o=>new URL(o.url).pathname.slice(1)===path);assert.equal(owners.length,1);
   const source=owners[0].body,sha=hash(Buffer.from(source));assert.equal(sha,manifest.artifacts[path]);assert.equal(loaded[path]?.sha256,sha,'Creator was not the actually loaded module');assert.equal(loaded[path]?.bytes,Buffer.byteLength(source));
-  const calls=derive(source);checkLocation(c.creator,calls.create);checkLocation(c.worker,calls.worker);
+  const {body,calls}=derive(source);assert.equal(c.body,body,'Worker bytes differ from the pinned native callsite');checkLocation(c.creator,calls.create);checkLocation(c.worker,calls.worker);
   const proof={creatorSourceUtf8:source,calls};
   if(loaded[path].generatedTimerSource)assert.deepEqual(loaded[path].generatedTimerSource,proof);
   loaded[path].generatedTimerSource=proof;
@@ -111,10 +116,9 @@ export function verifyGeneratedWorkerRows(loaded,manifest){
  assert(proof&&typeof proof.creatorSourceUtf8==='string');
  assert.equal(hash(Buffer.from(proof.creatorSourceUtf8)),owner.sha256,'Creator source is not the actually loaded bytes');
  assert.equal(owner.bytes,Buffer.byteLength(proof.creatorSourceUtf8));assert.equal(owner.sha256,manifest.artifacts[path]);assert.equal(p.creatorSha256,owner.sha256);
- assert.deepEqual(proof.calls,derive(proof.creatorSourceUtf8),'Callsites are not derived from pinned creator');
- const served=REVIEWED_MUSIC_TIMER_SOURCES.find(source=>row.sha256===hash(Buffer.from(source)));
- assert(served,'Unreviewed Blob worker bytes');assert.equal(row.bytes,Buffer.byteLength(served));
- assert(proof.creatorSourceUtf8.includes(JSON.stringify(served))||proof.creatorSourceUtf8.includes("'"+served+"'"),'Creator holds a different timer version');return true;
+ const {body,calls}=derive(proof.creatorSourceUtf8);
+ assert.deepEqual(proof.calls,calls,'Callsites are not derived from pinned creator');
+ assert.equal(row.sha256,hash(Buffer.from(body)));assert.equal(row.bytes,Buffer.byteLength(body));return true;
 }
 // Serialized into the captured page. Native constructors and immutable Blob data
 // are retained; the wrapper observes only, before the page creates any worker.

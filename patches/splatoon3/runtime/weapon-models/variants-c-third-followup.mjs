@@ -16,5 +16,5 @@ function variant(base,sourceRow,baseId,name,palette){
 }
 export const FOLLOWUP_MODELS=Object.freeze({
  Slosher_Launcher_01:variant(SLOSHERS['s3-slosher-launcher'],'Slosher_Launcher_01','s3-slosher-launcher','Sloshing Machine Neo',{'#e4d9bd':'#27282c','#b9b6ab':'#34353a'}),
- Slosher_Bathtub_01:variant(SLOSHERS['s3-slosher-bathtub'],'Slosher_Bathtub_01','s3-slosher-bathtub','Bloblobber Deco',{'#1c1d21':'#e6c739'})
+ Slosher_Bathtub_01:variant(SLOSHERS['s3-slosher-bathtub'],'Slosher_Bathtub_01','s3-slosher-bathtub','Bloblobber Deco',{'#1c1d21':'#e6c739','#8a8983':'#344b89'})
 });
