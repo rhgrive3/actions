@@ -57,6 +57,7 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb, refreshH
   const cards = [...grid.querySelectorAll('.iw-wcard')].filter((c) => c._wid);
   const isTouch = () => document.documentElement.classList.contains('iw-touch') || !!menus.el?.classList.contains('is-touch');
   let page = 0, pages = 1, equipped = null, lastCard = null;
+  let cancelEquippedThumb, equippedThumbGeneration = 0, disposed = false;
 
   // ---- pages of packs
   const listed = () => [...grid.children].filter((c) => c._wid && !c.hidden);
@@ -131,14 +132,18 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb, refreshH
   };
   const main = card('main', L('Weapon', 'ブキ'), () => { if (cosmetic) { leaveCosmetic(); return; } const c = cards.find((x) => x._wid === equipped); if (c && !c.hidden) menus._setFocus(c); });
   const showEquipped = (force = false) => {
+    if (disposed) return;
     const c = cards.find((x) => x.classList.contains('is-equipped'));
     if (!c || (c._wid === equipped && !force)) return;
     const id = equipped = c._wid;
     const kit = equippedMarks(c, scr._equippedKit);
     main.foot.replaceChildren(...(kit ? [kit] : []));
     main.setAttribute('aria-label', L('Weapon: ', 'ブキ：') + (weapons[id]?.name || ''));
-    requestThumb(id, (url) => {
-      if (!url || equipped !== id) return;
+    // Superseded cards no longer need the studio's readback or PNG encode.
+    const request = ++equippedThumbGeneration;
+    cancelEquippedThumb?.();
+    cancelEquippedThumb = requestThumb(id, (url) => {
+      if (!url || request !== equippedThumbGeneration || disposed) return;
       const img = new Image(); img.alt = ''; img.src = url;
       main.pic.replaceChildren(img);
     }, 2);
@@ -363,6 +368,10 @@ export function installWeaponBoard(menus, scr, weapons, { requestThumb, refreshH
   if (start) { lastCard = start; follow(start); showName(start._wid); start.prepend(splat); }
   showEquipped(); setStats(statsOpen);
   root.classList.add('has-board');
-  const end = () => { watch.disconnect(); window.removeEventListener('keydown', onKey); grid.removeEventListener('wheel', onWheel); };
+  const end = () => {
+    disposed = true;
+    cancelEquippedThumb?.(); cancelEquippedThumb = null;
+    watch.disconnect(); window.removeEventListener('keydown', onKey); grid.removeEventListener('wheel', onWheel);
+  };
   return Object.assign(end, { showEquipped });
 }
