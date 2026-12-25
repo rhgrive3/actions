@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { adaptSettingsUi } from '../settings-ui-adapter.mjs';
+import { DEFAULT_SETTINGS } from '../../../inkwave-public/src/config.js';
+import { applyAimSettingsChange, createDefaultAimProfiles } from '../aim-profile.mjs';
 import { replaceOnce, qualityIdentity } from '../adapter.mjs';
 
 const raw = fs.readFileSync(new URL('../../../inkwave-public/src/ui/menus.js', import.meta.url), 'utf8');
@@ -84,4 +86,58 @@ test('a hidden zero-width slider cannot apply invalid pointer-derived values', (
   const f = fixture(); f.track.getBoundingClientRect = () => ({ left: 0, width: 0 });
   f.pointer('pointerdown', 1, 0); assert.equal(f.writes.length, 0);
   assert.equal(f.control.el.classList.contains('is-drag'), false);
+});
+
+test('confirming defaults preserves the display language without reloading the menu or an open match', () => {
+  const resetStart = built.indexOf('    let resetArmed = 0;');
+  assert(resetStart >= 0);
+  const resetBlock = built.slice(resetStart, built.indexOf('    const saved = h(', resetStart));
+  const languageStart = built.indexOf('  _setSetting(key, value) {');
+  const setter = built.slice(languageStart, built.indexOf('  _profile() {', languageStart));
+  for (const lang of ['en', 'ja']) for (const pausedMatch of [false, true]) {
+    const persisted = { ...DEFAULT_SETTINGS, lang, master: 0.12, aimProfile: 'tv', aimProfiles: createDefaultAimProfiles() };
+    persisted.aimProfiles.tv.gyroSens = 3;
+    const writes = [], scheduled = [], reloads = [];
+    const selectedLanguage = { value: '' }, resetLabel = { textContent: '' };
+    const button = { classList: { add() {}, remove() {} }, querySelector() { return resetLabel; } };
+    const ctx = {
+      LANG: lang, DEFAULT_SETTINGS, legacyPadToS3: () => 0, GLYPHS: {}, tu: x => x, tr: x => x, safeCall: fn => fn(),
+      selectedLanguage, syncPreview() {}, rowsEl: { querySelectorAll: () => [] }, savedPulse() {},
+      setTimeout: fn => scheduled.push(fn), location: { reload: () => reloads.push(pausedMatch) },
+    };
+    const Menu = vm.runInNewContext(`(class {
+      mountReset() {
+        const destroyed = false;
+        const controls = new Map([['lang', { refresh: v => { selectedLanguage.value = v; } }]]);
+        ${resetBlock}
+        return reset;
+      }
+      ${setter}
+    })`, ctx);
+    const menu = new Menu();
+    menu._stack = pausedMatch ? ['pause', 'settings'] : ['main', 'settings'];
+    menu._applyAccent = menu._sfx = () => {};
+    menu._settings = () => persisted;
+    menu.api = { setSettings: partial => { writes.push(partial); applyAimSettingsChange(persisted, partial); } };
+    menu._btn = opts => { button.accept = opts.accept; return button; };
+    menu.mountReset().accept();
+    assert.equal(writes.length, 0, 'first press only arms the reset');
+    assert.equal(resetLabel.textContent, lang === 'ja' ? '再押下でリセット（言語以外）' : 'RESET EXCEPT LANGUAGE');
+    button.accept();
+    assert.equal(writes.length, 1);
+    assert(!Object.hasOwn(writes[0], 'lang'));
+    assert.equal(persisted.lang, lang);
+    assert.equal(selectedLanguage.value, lang);
+    assert.equal(persisted.master, DEFAULT_SETTINGS.master, 'ordinary preferences still reset');
+    assert.equal(persisted.aimProfiles.tv.gyroSens, DEFAULT_SETTINGS.gyroSens);
+    assert.deepEqual(scheduled, []);
+    assert.deepEqual(reloads, []);
+
+    const explicitChoice = lang === 'ja' ? 'en' : 'ja';
+    menu._setSetting('lang', explicitChoice);
+    assert.equal(persisted.lang, explicitChoice);
+    assert.equal(scheduled.length, 1, 'explicit language changes still reload');
+    scheduled[0]();
+    assert.deepEqual(reloads, [pausedMatch]);
+  }
 });

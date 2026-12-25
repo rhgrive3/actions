@@ -141,6 +141,14 @@ export function adaptSettingsUi(rel, code, once) {
       controls.clear();`, `      destroyControls();
       rowsEl.innerHTML = '';
       rowsEl.scrollTop = 0;`, 'retire controls before row rebuild');
+  edit("reset.querySelector('.iw-btn__label').textContent = tr('PRESS AGAIN TO CONFIRM');",
+    "reset.querySelector('.iw-btn__label').textContent = LANG === 'ja' ? '再押下でリセット（言語以外）' : 'RESET EXCEPT LANGUAGE';",
+    'reset confirmation explains that display language is kept');
+  edit('      safeCall(() => this.api.setSettings && this.api.setSettings({ ...DEFAULT_SETTINGS',
+    `      // Only a direct Language choice reloads the UI; a reset from pause
+      // must not change the saved language behind the still-running screen.
+      const { lang: _displayLanguage, ...defaults } = DEFAULT_SETTINGS;
+      safeCall(() => this.api.setSettings && this.api.setSettings({ ...defaults`, 'bulk reset leaves the display language unchanged');
   edit(`      for (const [k, c] of controls) c.refresh(s[k]);`, `      for (const [k, c] of controls) c.refresh(s[k]);
       syncPreview(s);`, 'reset preview uses applied defaults');
   edit(`    const savedPulse = () => { saved.lastChild.textContent = tr('Saved!'); restartAnim(saved, 'is-on'); clearTimeout(this._savedT); this._savedT = setTimeout(() => { if (saved.isConnected) saved.lastChild.textContent = tr('Changes save automatically'); }, 1400); };`, `    const savedPulse = () => {
