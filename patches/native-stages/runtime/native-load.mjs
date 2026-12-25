@@ -288,6 +288,19 @@ export async function loadNativeTextures(id,data,renderer,quality,signal,texture
  const abort=()=>controller.abort(parentSignal?.reason);
  if(parentSignal?.aborted)abort();else parentSignal?.addEventListener?.('abort',abort,{once:true});
  signal=controller.signal;
+ // Only this still-unpublished batch owns these textures. Another job's
+ // native decoder may not settle promptly after abort; do not pin already
+ // uploaded siblings until that callback. Borrowed live maps stay owned
+ // by the current display. Completed loads remove this listener.
+ const retireUnpublishedTextures=()=>{
+  for(const t of new Set(textures.values()))if(!textures._nativeBorrowed.has(t)){
+   if(!TEXTURE_INPUTS.get(t)?.closedAfterUpload)try{t.image?.close?.();}catch{}
+   try{t.dispose();}catch{}
+  }
+  textures.clear();
+  textures._nativeBorrowed.clear();
+ };
+ signal.addEventListener('abort',retireUnpublishedTextures,{once:true});
  const checkAbort=()=>{if(failure)throw failure;if(signal.aborted)throw new DOMException('Aborted','AbortError');};
  let next=0;const packs=prebuiltPacks(data,rows),rgbaPool=createRgbaLoaderPool(renderer);
  const worker=async()=>{try{while(next<rows.length){
@@ -326,7 +339,7 @@ export async function loadNativeTextures(id,data,renderer,quality,signal,texture
       }
      }
     }
-    texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);texture.onUpdate=t=>{t.onUpdate=null;const input=TEXTURE_INPUTS.get(t);if(input)input.closedAfterUpload=true;if(Array.isArray(t.mipmaps))for(const m of t.mipmaps)if(m)m.data=null;};initTextureSafely(renderer,texture);for(const alias of job.aliases)textures.set(alias,texture);texture=null;
+    texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);texture.onUpdate=t=>{t.onUpdate=null;const input=TEXTURE_INPUTS.get(t);if(input)input.closedAfterUpload=true;if(Array.isArray(t.mipmaps))for(const m of t.mipmaps)if(m)m.data=null;};checkAbort();initTextureSafely(renderer,texture);checkAbort();for(const alias of job.aliases)textures.set(alias,texture);texture=null;
     continue;
    }catch(error){
     // Abort and earlier failures still stop the pipeline; otherwise use the pinned PNG.
@@ -401,13 +414,13 @@ export async function loadNativeTextures(id,data,renderer,quality,signal,texture
    // closed source. canBorrowTexture checks the owning renderer/version.
    texture.onUpdate=t=>{t.onUpdate=null;const input=TEXTURE_INPUTS.get(t);if(input)input.closedAfterUpload=true;t.image?.close?.();};
   }
-  texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);initTextureSafely(renderer,texture);for(const alias of job.aliases)textures.set(alias,texture);transferred=true;
+  texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);checkAbort();initTextureSafely(renderer,texture);checkAbort();for(const alias of job.aliases)textures.set(alias,texture);transferred=true;
   if(inferenceKey&&inference){CHANNEL_INFERENCE.delete(inferenceKey);CHANNEL_INFERENCE.set(inferenceKey,Object.freeze(inference));while(CHANNEL_INFERENCE.size>CHANNEL_INFERENCE_LIMIT)CHANNEL_INFERENCE.delete(CHANNEL_INFERENCE.keys().next().value);}
-  }finally{if(canvas){canvas.width=canvas.height=0;canvas=null;ctx=null;}if(!transferred){bitmap?.close();texture?.dispose();}}
+  }finally{if(canvas){canvas.width=canvas.height=0;canvas=null;ctx=null;}if(!transferred){if(!TEXTURE_INPUTS.get(texture)?.closedAfterUpload)bitmap?.close();texture?.dispose();}}
  }}catch(error){if(!failure){failure=error;controller.abort(error);}throw error;}};
  // Bound concurrent full-resolution decode/upload peaks; the same images and filters are used.
-  let results;try{results=await Promise.allSettled(Array.from({length:Math.min(rows.length,textureLimit?2:quality==='high'?2:3)},worker));}finally{packs.release();rgbaPool.release();parentSignal?.removeEventListener?.('abort',abort);}const failed=results.find(r=>r.status==='rejected');
- if(failed||signal?.aborted){for(const t of new Set(textures.values()))if(!textures._nativeBorrowed.has(t)){t.image?.close?.();t.dispose();}throw failure||failed?.reason||new DOMException('Aborted','AbortError');}
+  let results;try{results=await Promise.allSettled(Array.from({length:Math.min(rows.length,textureLimit?2:quality==='high'?2:3)},worker));}finally{packs.release();rgbaPool.release();parentSignal?.removeEventListener?.('abort',abort);signal.removeEventListener('abort',retireUnpublishedTextures);}const failed=results.find(r=>r.status==='rejected');
+ if(failed||signal?.aborted){retireUnpublishedTextures();throw failure||failed?.reason||new DOMException('Aborted','AbortError');}
  // The compressed touch profile carries a PNG fallback budget. Its Basis
  // workers otherwise keep their WebAssembly heaps alive throughout battle on
  // iPad. Transferred mip buffers belong to the textures, so an idle decoder
