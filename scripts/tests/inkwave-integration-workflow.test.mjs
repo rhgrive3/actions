@@ -128,6 +128,20 @@ test('parallel browser families retain every final integration acceptance surfac
   }
 });
 
+test('normal Validate runs the source startup-registration regression exactly once', () => {
+  const file = 'patches/loading-cache/tests/startup-registration.test.mjs';
+  const core = /^  validate_core:\n([\s\S]*?)(?=^  [a-z_]+:\n)/m.exec(workflow)?.[1];
+  assert.ok(core, 'the source regression belongs to the required core job');
+  const step = /^      - name: Verify loading\/cache regressions\n((?:        .*\n)+)/m.exec(core)?.[1];
+  assert.ok(step, 'the core job retains its loading/cache step');
+  const routes = workflow.split('\n').filter(line =>
+    /^ {8,}(?:run:\s*)?node .* --test /.test(line) && line.trim().split(/\s+/).includes(file));
+  assert.equal(routes.length, 1, 'one ordinary test route, not an omitted or repeated suite');
+  assert.ok(step.includes(routes[0]), 'the route belongs to the loading/cache step');
+  assert.doesNotMatch(step, /^        (?:if|continue-on-error):/m);
+  assert.doesNotMatch(step, /INKWAVE_BUILT_SITE/, 'use the exact checkout, not the optional emitted test site');
+});
+
 test('all nested final integration source families trigger validation on PR and pushed main', () => {
   for (const pattern of [
     /patches\/movement-physics\/\*\*/g,

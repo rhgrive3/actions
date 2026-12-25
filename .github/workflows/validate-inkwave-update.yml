@@ -369,7 +369,7 @@ jobs:
         run: node --experimental-vm-modules --test patches/practice-range/tests/*.test.mjs
       - name: Verify loading/cache regressions
         run: |
-          node --experimental-vm-modules --test patches/loading-cache/tests/adapter.test.mjs patches/loading-cache/tests/worker.test.mjs patches/loading-cache/tests/recovery.test.mjs
+          node --experimental-vm-modules --test patches/loading-cache/tests/adapter.test.mjs patches/loading-cache/tests/worker.test.mjs patches/loading-cache/tests/recovery.test.mjs patches/loading-cache/tests/startup-registration.test.mjs
           python3 patches/loading-cache/tests/harness.test.py
       - name: Prepare persistent runtime verifier fixtures
         run: |
