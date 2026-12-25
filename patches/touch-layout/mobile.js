@@ -251,6 +251,13 @@ function installTouchLayout(MobileInput, controls) {
     this._selectEdit('fire');
     editor.querySelector('[data-e="save"]').focus({ preventScroll: true });
   };
+  proto.cancelLayoutEditor = function () {
+    if (!this.editing) return;
+    // A routed screen has already selected its own focus. Never hand it back
+    // to a settings control whose leaving animation keeps it connected.
+    this._layoutFocus = null;
+    this._closeEditor(false);
+  };
   proto._closeEditor = function (save) {
     if (!this.editing) return;
     if (save) {

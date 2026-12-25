@@ -15,6 +15,9 @@ export function adaptTouchLayout(rel, code) {
   if (rel === 'src/main.js') {
     const edit = '      editTouchLayout: () => self.input.mobile?.openEditor?.(),';
     code = connect(code, edit, edit + '\n      offerTouchLayout: menus => self.input.mobile?.offerLayout?.(menus),', 'first touch layout');
+    const playTouch = "      const playTouch = !s && G.mode === 'match';";
+    code = connect(code, playTouch,
+      '      mob.cancelLayoutEditor?.();\n' + playTouch, 'routed screen retires the old settings overlay');
     code = connect(code, '  _padMenus() {\n    const inp = this.input;', `  _padMenus() {
     const inp = this.input;
     let layoutOwnsPoll = false;
