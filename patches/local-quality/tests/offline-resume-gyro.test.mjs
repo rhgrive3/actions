@@ -32,6 +32,7 @@ assert.ok(wipeConfig && lightConfig);
 async function boot(t, { online = false } = {}) {
   const h = await viabilityFixture({ permission: 'deferred' });
   t.after(h.close);
+  h.env.document.documentElement.classList.add('iw-touch');
   const G = { mode:'match', netm: online ? {} : null };
   const trace = [];
   const { game, view } = vm.runInNewContext(`
@@ -42,6 +43,7 @@ async function boot(t, { online = false } = {}) {
     const game = new Game(), view = new Menus();
     view.current = null; view._stack = []; view._swapToken = 0; view._focus = null;
     view._swap = () => {};
+    view.wipe = { cancel() {} };
     view.api = { onScreenChange(next) { trace.push([next,game.match.paused]); game._onScreen(next); } };
     view._runWipe = () => { throw Error('ordinary Pause/Resume should never wait for a wipe'); };
     Object.assign(game, { menus:view, match:{ state:'playing', paused:false, controller:{enabled:true} }, input:{
@@ -51,7 +53,7 @@ async function boot(t, { online = false } = {}) {
     ({ game, view });
     `, {
       G, mobile:h.m, trace, SCREENS:['pause'], safeCall:f=>f(), prefersReducedMotion:()=>false,
-      performance, continuationNavigation() {},
+      document:h.env.document, performance, continuationNavigation() {},
     });
   const enable = async () => {
     const going = h.m.setGyro(true);
