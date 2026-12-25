@@ -109,3 +109,20 @@ test('native ink stencil shares current atlas geometry, falls back on reflection
  mesh.dispose();mesh.dispose();assert.equal(disposed,1);assert.equal(mask.parent,null);assert.equal(mesh._stencilMask,null);
  mesh.material.dispose();texture.dispose();
 });
+
+test('solid ink writes its depth before the stage, only on stencil targets, and can be switched off',async()=>{
+ const f=await nativeFixture({renderOnly:true}),{THREE}=f,{mesh,paint,geometry,face,camera}=make(f);
+ mesh.material.dispose();mesh.material=f.nativeInkMaterial({texture:new THREE.Texture(),size:256},new THREE.Texture());
+ let target={stencilBuffer:true};const renderer={getRenderTarget:()=>target};paint.renderer=renderer;
+ mesh.bindPaint(paint);const mask=mesh._stencilMask,core=mesh._opaqueCore,m=core.material;
+ assert.equal(core.parent,mesh);assert.equal(core.geometry,geometry);assert.ok(core.renderOrder<-1,'before every stage mesh');
+ assert.equal(m.transparent,false);assert.equal(m.colorWrite,false);assert.equal(m.depthWrite,true);assert.equal(m.stencilWrite,false);
+ assert.ok(m.polygonOffsetFactor>mesh.material.polygonOffsetFactor&&m.polygonOffsetUnits>mesh.material.polygonOffsetUnits,'the ink itself passes over its own depth');
+ assert.equal(m.vertexShader,mask.material.vertexShader);assert.equal(m.uniforms,mask.material.uniforms);
+ const cut=Number(/\.a<([\d.]+)\)discard/.exec(m.fragmentShader)[1]);assert.ok(cut>=.6&&cut<1,'blended edges never hide the floor');
+ paint._pushQuad(face,0,1,0,1);core.onBeforeRender(renderer,{},camera);assert.equal(geometry.drawRange.count,3);
+ core.onBeforeRender(renderer,{overrideMaterial:{}},camera);assert.equal(geometry.drawRange.count,0,'absent from normal/depth override passes');
+ assert.equal(m.visible,true);target={stencilBuffer:false};assert.equal(m.visible,false);target=null;assert.equal(m.visible,false);
+ let disposed=0;m.addEventListener('dispose',()=>disposed++);mesh.dispose();assert.equal(disposed,1);assert.equal(core.parent,null);assert.equal(mesh._opaqueCore,null);
+ mesh.material.dispose();
+});
