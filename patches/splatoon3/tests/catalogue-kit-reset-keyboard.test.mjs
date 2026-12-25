@@ -97,7 +97,7 @@ function boot({ touch, landscape }) {
     if (!event.defaultPrevented && target.tagName === 'BUTTON' && ['Enter', ' '].includes(key)) target.emit('click', {});
     return event;
   };
-  return { reset, select, key, datum, writes: () => writes, background: () => background };
+  return { reset, select, gear, menu, key, datum, writes: () => writes, background: () => background };
 }
 for (const [view, touch, landscape] of [['desktop', false, true], ['touch portrait', true, false], ['touch landscape', true, true]]) {
   test(`native kit reset owns keyboard clicks and Tab in ${view}`, () => {
@@ -120,3 +120,25 @@ for (const [view, touch, landscape] of [['desktop', false, true], ['touch portra
     assert.equal(h.select.value, 'suction');
   });
 }
+
+test('active pointer reset still writes once, but stale, covered, or closed panels are inert', () => {
+  const active = boot({ touch: false, landscape: true });
+  active.reset.emit('click', {});
+  assert.equal(active.datum.get(STORAGE), '{}');
+  assert.equal(active.writes(), 1);
+
+  for (const retire of [
+    h => { h.menu.current = 'main'; }, // just changed screen, before the wipe installs it
+    h => { h.menu._scr = {}; }, // same-name rebuild or old fading DOM
+    h => { h.menu._modal = {}; },
+    h => { h.gear.open = false; },
+  ]) {
+    const h = boot({ touch: true, landscape: true });
+    retire(h);
+    h.reset.emit('click', {});
+    assert.equal(h.key(h.reset, 'Enter', 'Enter').defaultPrevented, true);
+    assert.equal(h.writes(), 0);
+    assert.equal(h.background(), 0);
+    assert.equal(h.select.value, 'suction');
+  }
+});
