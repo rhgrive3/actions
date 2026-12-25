@@ -49,7 +49,9 @@ try{
     window.qaResetRandom=seed=>{let state=seed>>>0;Math.random=()=>{state^=state<<13;state^=state>>>17;state^=state<<5;return(state>>>0)/4294967296;};};
     window.qaResetRandom(0x18550001);
   });
-  result.entry=await enterRangeFromMenu(page,'http://127.0.0.1:'+server.address().port,{timeout:120000,onProgress:r=>console.log('native entry',r.route.join('/'))});
+  // Shared entry budget: software Chromium needs 73-108 s here on a fast hosted
+  // runner and over 120 s on a slow one. Entry time is not what this check judges.
+  result.entry=await enterRangeFromMenu(page,'http://127.0.0.1:'+server.address().port,{onProgress:r=>console.log('native entry',r.route.join('/'))});
   if(measureMain)await page.evaluate(new Function('window.installHissenCaptureObserver='+installHissenCaptureObserver.toString()+';'));
   await page.evaluate(async measureMain=>{
     const G=window.__G,g=window.__inkwave;g.debug.freeze();
