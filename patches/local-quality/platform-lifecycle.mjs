@@ -146,6 +146,42 @@ export function afterPaintSelector(game, env = globalThis) {
   };
 }
 
+// Early start (experiment, off by default). When the display callback is late
+// because the GPU still draws the last frame, waiting for it runs CPU and GPU one
+// after the other. With `ahead` on, the next frame starts one frame interval after
+// the last one began, while at most one frame is unfinished on the GPU.
+//   ?iwFrameAhead=1 turns it on; game.frameAhead = true / false does so at run time.
+export function frameAheadSelector(game, env = globalThis) {
+  let query;
+  return () => {
+    if (typeof game.frameAhead === 'boolean') return game.frameAhead;
+    query ??= new URLSearchParams(env.location?.search || '').get('iwFrameAhead') === '1';
+    return query;
+  };
+}
+
+/** Counts frames the GPU has not finished. room() is true when the next may start. */
+export function createFrameFences(context, limit = 1) {
+  let gl = null;
+  const fences = [];
+  return {
+    mark() {
+      const current = context();
+      if (current !== gl) { fences.length = 0; gl = current; }
+      if (!gl?.fenceSync || gl.isContextLost?.()) return;
+      const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (fence) fences.push(fence);
+      gl.flush();
+    },
+    room() {
+      if (!gl?.fenceSync || context() !== gl) return false;
+      while (fences.length && gl.getSyncParameter(fences[0], gl.SYNC_STATUS) === gl.SIGNALED) gl.deleteSync(fences.shift());
+      return fences.length <= limit;
+    },
+    clear() { if (gl && !gl.isContextLost?.()) for (const fence of fences) gl.deleteSync(fence); fences.length = 0; },
+  };
+}
+
 export class PlatformFrameDriver {
   constructor(owner, frame, rebase = () => {}, frameRate = () => 0) {
     this.owner = owner; this.env = owner.env; this.frame = frame; this.rebase = rebase;
@@ -156,11 +192,20 @@ export class PlatformFrameDriver {
     this.last = null; this.lastWall = null;
     this.metrics = { frames: 0, gaps: 0, maxDelta: 0, schedules: 0, cancels: 0, timerSchedules: 0, timerCancels: 0, timerWakes: 0 };
     this.afterPaint = null; this._channel = null; this._posted = null;
-    this._callback = (now, generation) => {
+    this.ahead = null; this.fences = null; this._aheadTimer = null; this._startedAt = null; this._wallTimed = false;
+    this._callback = (now, generation, early = false) => {
       if (generation !== this.generation) return;
-      this.raf = null;
+      // An early frame leaves the late display callback pending.
+      if (!early) this.raf = null;
       if (!this.running || !this.owner.active || this.disposed) return;
-      const time = Number.isFinite(now) ? now : this._now();
+      const ahead = !!this.fences && !!this.ahead?.();
+      let time = Number.isFinite(now) ? now : this._now();
+      // Early frames have no display timestamp, so the mode keeps one clock. A
+      // first display timestamp after it can lie just before the last frame.
+      if (ahead) time = this._startedAt = this._now();
+      else if (this._wallTimed && this.last !== null) time = Math.max(time, this.last);
+      if (!ahead && this._wallTimed) this.fences?.clear();
+      this._wallTimed = ahead;
       const wall = this.env.Date?.now?.() ?? Date.now();
       let dt = this.last === null ? 0 : (time - this.last) / 1000;
       let elapsed = Number.isFinite(dt) && dt >= 0 ? dt : 0;
@@ -181,7 +226,12 @@ export class PlatformFrameDriver {
       }
       this.metrics.frames++; this.metrics.maxDelta = Math.max(this.metrics.maxDelta, dt);
       try { this.frame(dt, elapsed, time); }
-      finally { if (generation === this.generation) this._scheduleNext(time); }
+      finally {
+        if (generation === this.generation) {
+          this._scheduleNext(time);
+          if (ahead) { this.fences.mark(); this._armAhead(this._startedAt + this._aheadInterval() - this._now()); }
+        }
+      }
     };
     this.unsubscribe = owner.subscribe({
       suspend: () => this.reset('suspend'),
@@ -203,7 +253,35 @@ export class PlatformFrameDriver {
     this.raf = this.env.requestAnimationFrame(this._rafCallback);
     this.metrics.schedules++;
   }
+  _aheadInterval() {
+    const fps = Number(this.frameRate());
+    return 1000 / (Number.isFinite(fps) && fps > 0 ? fps : 60);
+  }
+  _armAhead(delay) {
+    if (this._aheadTimer !== null) this.env.clearTimeout?.(this._aheadTimer);
+    this._aheadTimer = null;
+    if (!this.running || !this.owner.active || this.disposed || typeof this.env.setTimeout !== 'function') return;
+    const generation = this.generation;
+    this._aheadTimer = this.env.setTimeout(() => {
+      this._aheadTimer = null;
+      if (generation !== this.generation || !this.running || !this.owner.active || this.disposed || !this.ahead?.()) return;
+      // Only a display callback that is really late is overtaken.
+      if (this.raf === null || this._posted) return;
+      if (!this.fences.room()) {
+        if (this._now() - this._startedAt < 100) this._armAhead(1);
+        return;
+      }
+      this.metrics.ahead = (this.metrics.ahead || 0) + 1;
+      this._callback(this._now(), generation, true);
+    }, Math.max(0, delay));
+  }
   _deliver(now, generation) {
+    // The early frame already belongs to this display update: wait for the next.
+    if (generation === this.generation && this._wallTimed && this.ahead?.() &&
+        this._now() - this._startedAt < this._aheadInterval() * .7) {
+      this.raf = null; this._queueRAF();
+      return;
+    }
     if (generation === this.generation && this.afterPaint?.() && this._postFrame(now, generation)) return;
     this._callback(now, generation);
   }
@@ -293,6 +371,8 @@ export class PlatformFrameDriver {
     this.generation++;
     if (this.timer !== null) { this.env.clearTimeout?.(this.timer); this.timer = null; this.metrics.timerCancels++; }
     if (this.raf !== null) { this.env.cancelAnimationFrame(this.raf); this.metrics.cancels++; }
+    if (this._aheadTimer !== null) { this.env.clearTimeout?.(this._aheadTimer); this._aheadTimer = null; }
+    this.fences?.clear(); this._startedAt = null; this._wallTimed = false;
     this.raf = null; this.last = this.lastWall = null;
     this.frameInterval = 0; this.nextDeadline = null; this.timerExpectedAt = null; this.timerOvershoot = 0;
     this.rebase(reason);
