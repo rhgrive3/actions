@@ -108,6 +108,9 @@ function leaderLoss(engine) {
 
 function actorRides(actor, position, halfSize) {
   if (!actor || !teamId(actor.team) || !actor.alive) return false;
+  // A verified negative contact must not become a rider merely because a
+  // separate floor lies in the positional fallback's broad height band.
+  if (actor.towerSupportKnown === true) return actor.onTower === true;
   // The world adapter can retain a rider's identity while a jump is in
   // progress. An explicit ride signal takes precedence over the grounded
   // platform-volume fallback below.

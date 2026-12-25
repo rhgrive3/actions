@@ -274,7 +274,8 @@ export function buildFrame(match, api) {
     // Score local actors from their post-movement contacts. A pre-move latch
     // grants jump grace only while the actor remains in the tower volume.
     // Leave remote admission/replication and follower frames unchanged.
-    row.onTower = localTower && !a.remote ? world.riderAfterActors(a) : !!a._rankedOnTower;
+    row.towerSupportKnown = !!localTower && !a.remote;
+    row.onTower = row.towerSupportKnown ? world.riderAfterActors(a) : !!a._rankedOnTower;
     row.remote = a.remote; row.weight = a.weapon.weight || 'middle'; row.swimming = swimming; row.slot = a.slot;
     actors[index] = row;
   }
