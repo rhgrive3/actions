@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createDebugTimeline,packTimelineForCopy,expandTimelineEvents} from '../debug-common-timeline.mjs';
 import {createFrameTimingProbe} from '../range-frame-profiler.mjs';
+import {createMailbox} from '../../splatoon3/runtime/match-bridge.mjs';
 import { workerClockAnchor, workerClockFit, createMatchWorkerTimeline, reportWorkerCapabilities } from '../debug-worker-timeline.mjs';
 
 test('repeat asymmetric ping anchors bound clock offset, one possible ping is not alignment', () => {
@@ -246,4 +247,68 @@ test('actual Copy retains the bounded match Worker summary; resetting excludes o
  assert.deepEqual(fresh.summary.deliveryUnassignedMs,
   {samples:0,count:0,meanMs:null,p50Ms:null,p95Ms:null,p99Ms:null,maxMs:null,cumulativeMs:null});
  profile.dispose();
+});
+
+
+test('the real mailbox can tag a later packet; its delay does not replace oldest-batch age',()=>{
+  let t=0,message;
+  const sink=createDebugTimeline({now:()=>t});
+  const trace=createMatchWorkerTimeline(sink,{now:()=>t,timeOrigin:500,stride:16});
+  const timing=new Map(),batch=sink.beginFrame(0);
+  t=2;sink.endFrame(batch);
+  const mailbox=createMailbox((pack,buffers)=>{
+    const sampled=pack.frames.find(f=>timing.has(f.id)&&trace.wants(f.id));
+    if(!sampled)return;
+    const stamp=timing.get(sampled.id);
+    stamp.oldestQueued=timing.get(pack.frames[0].id).queued;
+    trace.dispatch(pack,buffers,stamp,()=>{message=structuredClone(pack);t=31;});
+  });
+  for(let id=1;id<=13;id++){
+    mailbox.put({id,count:1});
+    if(id<12)mailbox.complete(id,id,[]);
+  }
+  t=5;timing.set(14,{queued:t});mailbox.put({id:14,count:1});
+  t=10;timing.set(15,{queued:t});mailbox.put({id:15,count:1});
+  t=20;timing.set(16,{begin:17,queued:t});
+  mailbox.put({id:16,count:1},frame=>{
+    const stamp=timing.get(16);stamp.cloneStart=t;
+    const copy=structuredClone(frame);t=22;stamp.cloneEnd=t;return copy;
+  });
+  t=30;mailbox.complete(12,12,[]);
+  assert.deepEqual(message.frames.map(f=>f.id),[14,15,16]);
+  assert.equal(t,31);
+  t=61;trace.receive({first:14,id:16,count:3,workerTimeline:{
+    token:message.timelineTag,origin:500,enter:35,stepped:46,post:52}},60,61);
+  t=64;sink.beginFrame(64);
+  const receipt=expandTimelineEvents(JSON.parse(JSON.stringify(packTimelineForCopy(sink.report()))));
+  const summary=sink.matchWorkerTelemetry().last;
+  const event=kind=>receipt.events.find(e=>e.kind===kind);
+  const early=event('worker-batch-enqueue-to-dispatch'), later=event('worker-mailbox-wait');
+  assert.deepEqual([summary.mailboxMs,summary.sampledPacketMailboxMs,summary.enqueueToHandlerMs],[25,8,55]);
+  assert.deepEqual([early.start,early.end,early.ms,early.execution,early.partition],[5,30,25,false,'wait']);
+  assert.deepEqual([later.start,later.end,later.ms,later.execution,later.partition],[22,30,8,false,'wait']);
+  assert.ok(event('worker-main-dispatch-entry').after.includes(later.id));
+  assert.ok(!event('worker-main-dispatch-entry').after.includes(early.id),'do not add the overlapping oldest age to a tagged packet chain');
+  assert.equal(receipt.budgets[0].outsideCallbackWallMs,7,'only admission, clone, post and receipt access count as outside main work');
+  assert.equal(receipt.budgets[0].confirmedWaitMs,null);
+  assert.equal(receipt.accounting.maxAbsBalanceErrorMs,0);
+  mailbox.close();
+});
+
+test('zero mailbox wait is measured; contradictory oldest input does not affect tagged wait',()=>{
+  for(const [older,batched] of [[undefined,false],[101,false],[undefined,true]]){
+    let t=100;
+    const sink=createDebugTimeline({now:()=>t});
+    const trace=createMatchWorkerTimeline(sink,{now:()=>t,timeOrigin:500});
+    const m=batched?{frames:[{id:15},{id:16}]}:{id:16};
+    trace.dispatch(m,[],{begin:98,queued:100,oldestQueued:older},()=>{});
+    t=112;trace.receive({first:batched?15:16,id:16,count:batched?2:1,workerTimeline:{
+      token:m.timelineTag,origin:500,enter:102,stepped:105,post:109}},110,112);
+    const row=sink.matchWorkerTelemetry().last;
+    assert.equal(row.sampledPacketMailboxMs,0);
+    const batchAgeKnown=!batched&&older===undefined;
+    assert.equal(row.mailboxMs,batchAgeKnown?0:null);
+    assert.equal(row.enqueueToHandlerMs,batchAgeKnown?10:null);
+    assert.equal(sink.report().events.some(x=>x.kind==='worker-batch-enqueue-to-dispatch'),batchAgeKnown);
+  }
 });
