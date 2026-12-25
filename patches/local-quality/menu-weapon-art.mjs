@@ -216,6 +216,8 @@ export function createStockWeaponThumbnailBaker() {
 }
 
 function renderOne(key) {
+  const callbacks = waiting.get(key);
+  if (callbacks) callbacks.started = true;
   const r = G.renderer;
   const [id, , scale] = key.split('|');
   if (!r?.readRenderTargetPixelsAsync) { finish(key, ''); return null; }
@@ -248,7 +250,13 @@ export function requestWeaponThumb(id, cb, scale = 1) {
   set.add(cb);
   if (!pending.includes(key)) pending.unshift(key);   // what was asked for last is what is on screen now
   if (!frame) frame = requestAnimationFrame(pump);
-  return () => { set.delete(cb); };
+  const cancel = () => { set.delete(cb); };
+  // An optional weaker cancellation for replacing an equipped card. A
+  // shared or submitted render keeps its ordinary completion/cache behavior.
+  cancel.ifUnusedQueued = () => {
+    if (!set.started && set.size === 1 && pending.includes(key)) cancel();
+  };
+  return cancel;
 }
 
 // The original scoped Charger remains a separate catalog tile but has no

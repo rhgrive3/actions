@@ -170,34 +170,36 @@ test('rapid equipment confirms during the preceding Home readback submit only th
   assert.deepEqual(next, ['blob:charger:384x256','blob:charger:192x128']);
 });
 
-test('leaving the equipment screen cannot bake or display its queued photo', async () => {
+
+test('leaving the equipment screen keeps warm-revisit behavior', async () => {
   const r = fixture(), close = r.mount();
   close(); await r.drain();
-  assert.deepEqual(r.reads, []);
-  assert.deepEqual(r.encodes, []);
-  assert.equal(r.photo(), undefined);
-  // Another phase has no latent request: its own valid photo is still produced once.
-  const next = [];
-  r.requestThumb('next-home', url => next.push(url)); await r.drain();
-  assert.deepEqual(r.reads, [['next-home',192,128,98304]]);
-  assert.deepEqual(next, ['blob:next-home:192x128']);
+  assert.deepEqual(r.reads, [['shooter',384,256,393216]],
+    'a departing final selection keeps its original warmup');
+  const closeAgain = r.mount();
+  assert.equal(r.photo(), 'blob:shooter:384x256');
+  await r.drain(); closeAgain();
+  assert.deepEqual(r.reads, [['shooter',384,256,393216]]);
 });
 
-test('closing the board does not cancel a still-interested consumer of the same key', async () => {
+test('superseding a photo preserves a still-interested consumer of its queued key', async () => {
   const r = fixture(), close = r.mount(), shared = [];
   r.requestThumb('shooter', url => shared.push(url), 2);
-  close(); await r.drain();
-  assert.equal(r.photo(), undefined);
+  r.equip('charger'); await r.drain(); close();
+  assert.equal(r.photo(), 'blob:charger:384x256');
   assert.deepEqual(shared, ['blob:shooter:384x256']);
-  assert.deepEqual(r.reads, [['shooter',384,256,393216]]);
+  assert.deepEqual(r.reads, [['charger',384,256,393216], ['shooter',384,256,393216]]);
 });
 
-test('leave an already submitted readback to settle safely, without a retired DOM update', async () => {
+test('superseding an already submitted readback allows it to settle and stay warm', async () => {
   const r = fixture(), close = r.mount();
-  r.raf(); close(); await r.drain();
-  assert.deepEqual(r.reads, [['shooter',384,256,393216]]);
-  assert.equal(r.photo(), undefined);
-  assert.deepEqual(r.draws, [['shooter','model'],['shooter','resolve']]);
+  r.raf(); r.equip('charger'); await r.drain();
+  assert.equal(r.photo(), 'blob:charger:384x256');
+  assert.deepEqual(r.reads, [['shooter',384,256,393216], ['charger',384,256,393216]]);
+  r.equip('shooter');
+  assert.equal(r.photo(), 'blob:shooter:384x256', 'even with no other subscriber, submitted work kept the original cache behavior');
+  await r.drain(); close();
+  assert.deepEqual(r.reads, [['shooter',384,256,393216], ['charger',384,256,393216]]);
 });
 
 test('ordinary visible equipment and a warm hit retain their usual photo', async () => {
@@ -233,14 +235,17 @@ test('immediate revisit shares the already queued selected photo instead of maki
   close();
 });
 
-test('an abandoned photo is generated once if a later visit actually needs it', async () => {
+
+test('a skipped intermediate weapon remains on demand if actually equipped later', async () => {
   const r = fixture();
-  r.mount()(); await r.drain();
-  assert.equal(r.reads.length, 0, 'no speculative warmup in the gap between visits');
+  r.requestThumb('home', () => {}); r.raf();
   const close = r.mount();
-  assert.equal(r.photo(), undefined, 'the saved equipped photo is cold if its former owner canceled it');
-  await r.drain();
-  assert.equal(r.photo(), 'blob:shooter:384x256');
-  assert.deepEqual(r.reads, [['shooter',384,256,393216]]);
-  close();
+  r.equip('roller'); r.equip('charger'); await r.drain();
+  assert.deepEqual(r.reads.map(row => row[0]), ['home','charger']);
+  assert.equal(r.photo(), 'blob:charger:384x256');
+  r.equip('roller'); // old incidental warmup used to make this specific future request a cache hit
+  assert.equal(r.photo(), 'blob:charger:384x256', 'the committed photo remains until a genuinely cold replacement arrives');
+  await r.drain(); close();
+  assert.deepEqual(r.reads.map(row => row[0]), ['home','charger','roller']);
+  assert.equal(r.photo(), 'blob:roller:384x256');
 });
