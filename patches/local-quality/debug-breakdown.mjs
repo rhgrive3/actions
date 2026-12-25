@@ -8,6 +8,10 @@
 // Arms are interleaved with baselines, and each delta uses only the baselines
 // next to it, so heating up during the run does not look like a feature's cost.
 // Removing an object also reveals what was behind it: deltas are not additive.
+//
+// A second set ('deep') asks two follow-up questions on a frozen scene: which
+// step of the ink shader costs time, and whether the next frame's CPU work can
+// overlap this frame's GPU work at all.
 const round = x => Number.isFinite(x) ? Math.round(x * 100) / 100 : null;
 const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 const sorted = a => [...a].sort((x, y) => x - y);
@@ -21,12 +25,32 @@ export const BREAKDOWN_LABELS = Object.freeze({
   live: '通常のプレイ', liveNoHud: 'HUDなし', liveNoDraw: '3D描画なし',
   base: '基準(停止した場面)', noDraw: '何も描かない', sceneOff: '3Dの物を全部消す', flat: '陰影計算なし',
   ink: 'インク', inkCore: '「インク下の床の省略」を切る', chars: 'キャラとブキ', level: 'ステージ', bg: '空・海・遠景', fx: '弾・飛沫・エフェクト',
+  inkPlain: 'インク: 単色で塗るだけ', inkColor: 'インク: 色の計算まで', inkRelief: 'インク: 凹凸の計算まで',
+  inkNoReflect: 'インク: 映り込みなし', inkNoShadow: 'インク: 影を受けない', shadowPass: '影の描き直しなし',
+  beat: '待ち時間の中身を調べる', after: '画面更新の直後に次を描く', free: 'GPUの完了を待たずに次を描く',
   fxaa: '輪郭のなめらか処理', hud: 'HUD・操作ボタン', res60: '解像度0.6倍', res125: '解像度1.25倍', twice: '2回描く',
 });
 export const LIVE_ARMS = Object.freeze(['live', 'liveNoHud', 'liveNoDraw']);
 export const FROZEN_ARMS = Object.freeze(['noDraw', 'sceneOff', 'flat', 'ink', 'inkCore', 'chars', 'level', 'bg', 'fx', 'fxaa', 'hud', 'res60', 'res125', 'twice']);
 
-// Even rounds run backwards, so an arm is not always measured on a hotter GPU.
+export const DEEP_ARMS = Object.freeze(['ink', 'inkPlain', 'inkColor', 'inkRelief', 'inkNoReflect', 'inkNoShadow', 'shadowPass', 'beat', 'after', 'free']);
+
+// Rewrites of the finished ink fragment shader. The first three stop after a
+// step and write what they have, so consecutive arms differ by one step.
+const INK_VARIANTS = {
+  inkPlain: ['void main() {', (code, detail) => code + (detail ? '\n iwPrepareNativePaint(); vec4 iwBd = iwPaintSample(iwPaintUv);' : '\n vec4 iwBd = texture2D(uPaint, vPaintUv);') +
+    '\n gl_FragColor = vec4(mix(uTeamA, uTeamB, step(0.5, iwBd.r / max(iwBd.a, 0.02))) * 0.5, smoothstep(0.4, 0.6, iwBd.a)); return;\n'],
+  inkColor: ['  vec2 slope = gInkD;', code => '  gl_FragColor = vec4(gInkCol * 0.5, gInk); return;\n' + code],
+  inkRelief: ['clearcoatNormal = normal;', code => code + '\n gl_FragColor = vec4(gInkCol * (0.4 + 0.2 * normal.y), gInk); return;\n'],
+  inkNoReflect: ['#include <envmap_physical_pars_fragment>', code => code + '\n#define getIBLRadiance(a,b,c) vec3(0.25)\n#define getIBLIrradiance(a) vec3(0.25)\n'],
+};
+export function inkVariant(fragment, name) {
+  const [anchor, rewrite] = INK_VARIANTS[name];
+  if (fragment.split(anchor).length !== 2) throw new Error('shader text not found: ' + name);
+  return fragment.replace(anchor, () => rewrite(anchor, fragment.includes('void iwPrepareNativePaint()')));
+}
+
+// Odd rounds run backwards, so an arm is not always measured on a hotter GPU.
 export function planRound(arms, index, every = 3, base = 'base') {
   const order = index & 1 ? [...arms].reverse() : arms, out = [base];
   order.forEach((arm, i) => { out.push(arm); if ((i + 1) % every === 0 || i === order.length - 1) out.push(base); });
@@ -99,9 +123,12 @@ export function groupScene(world) {
   const actors = new Set((world.match?.actors || []).map(a => a?.character?.root).filter(Boolean));
   // Shots, bombs and aim markers sit directly in the scene, beside the stage.
   const shots = new Set(), projectiles = world.projectiles;
-  for (const owner of [projectiles, projectiles?.projectileVisuals, ...(projectiles?.list || [])]) {
-    for (const value of Object.values(owner || {})) if (value?.isObject3D && value.parent === world.scene) shots.add(value);
-  }
+  const collect = (value, depth) => {
+    if (!value || typeof value !== 'object' || ArrayBuffer.isView(value)) return;
+    if (value.isObject3D) { if (value.parent === world.scene) shots.add(value); return; }
+    if (depth > 0) for (const item of value instanceof Map || value instanceof Set ? value.values() : Object.values(value)) collect(item, depth - 1);
+  };
+  collect(projectiles, 3); // e.g. blobs, projectileVisuals.mesh, bombs[i].mesh, sights.get(actor)
   const kind = object => {
     if (/^native-(game-ink|ink-)/.test(object.name || '')) return 'ink';
     for (let cur = object; cur; cur = cur.parent) {
@@ -150,14 +177,20 @@ export function breakdownBlockedReason(game, world, env = globalThis) {
   return null;
 }
 
-export async function runBreakdown({ game, world = game && globalThis.__G, env = globalThis, now = () => performance.now(),
+export async function runBreakdown({ set = 'parts', game, world = game && globalThis.__G, env = globalThis, now = () => performance.now(),
   keep = null, onProgress = () => {}, signal = null, flatMaterial = null, liveRounds = 4, frozenRounds = 4, liveMs = 1200, liveSkipMs = 350,
   frames = 18, skipFrames = 6, blockMs = 900, budgetMs = 80000 } = {}) {
   const blocked = breakdownBlockedReason(game, world, env);
   if (blocked) throw new Error(blocked);
+  const deep = set === 'deep';
+  if (deep) { liveRounds = 0; frozenRounds = 6; }
   const R = game.R, renderer = R.renderer, gl = renderer.getContext(), canvas = renderer.domElement, match = world.match, platform = game.platform;
   const timer = gpuTimer(gl), undo = [], live = [], frozen = [], skipped = {}, startedAt = now();
   const next = () => new Promise(resolve => env.requestAnimationFrame(resolve));
+  // A task of its own: it runs after the browser has finished the current frame.
+  const channel = env.MessageChannel ? new env.MessageChannel() : null;
+  const task = () => new Promise(resolve => { channel.port1.onmessage = resolve; channel.port2.postMessage(0); });
+  if (channel) undo.push(() => { channel.port1.close(); channel.port2.close(); });
   // rAF stops while the page is hidden, so the return would look like one long frame.
   let wasHidden = false;
   const onVisibility = () => { if (env.document.hidden) wasHidden = true; };
@@ -174,7 +207,7 @@ export async function runBreakdown({ game, world = game && globalThis.__G, env =
     object[key] = value;
     undo.push(() => { if (object[key] === value) { if (had) object[key] = old; else delete object[key]; } });
   };
-  const report = { v: 1, schema: 'inkwave-breakdown-v1', complete: false };
+  const report = { v: 1, schema: 'inkwave-breakdown-v1', set, complete: false };
   try {
     game._iwBreakdown = true; undo.push(() => { delete game._iwBreakdown; });
     // The ordinary profiler wraps hot functions and owns the GPU timer. Remove
@@ -227,6 +260,21 @@ export async function runBreakdown({ game, world = game && globalThis.__G, env =
     const material = flatMaterial ? flatMaterial() : null;
     if (material) undo.push(() => material.dispose());
     const hide = key => groups[key].length ? hideMeshes(groups[key]) : null;
+    const inkMesh = groups.ink.find(o => /^native-game-ink/.test(o.name)), inkMaterial = inkMesh?.material;
+    let variant = null, pace = null;
+    if (deep && inkMaterial?.onBeforeCompile) {
+      const compile = inkMaterial.onBeforeCompile, key = inkMaterial.customProgramCacheKey;
+      // three.js keeps every program of a material, so each variant compiles once.
+      undo.push(() => { inkMaterial.needsUpdate = true; });
+      own(inkMaterial, 'onBeforeCompile', function (shader, ...rest) { compile.call(this, shader, ...rest); if (variant) shader.fragmentShader = inkVariant(shader.fragmentShader, variant); });
+      own(inkMaterial, 'customProgramCacheKey', function () { return key.call(this) + (variant ? '-breakdown-' + variant : ''); });
+    }
+    const shade = name => () => {
+      if (!inkMaterial?.onBeforeCompile) return null;
+      variant = name; inkMaterial.needsUpdate = true;
+      return () => { variant = null; inkMaterial.needsUpdate = true; };
+    };
+    const paced = (name, usable) => () => { if (!usable) return null; pace = name; return () => { pace = null; }; };
     const arms = {
       noDraw: () => { drawNothing = true; return () => { drawNothing = false; }; },
       sceneOff: () => hide('all'),
@@ -235,18 +283,47 @@ export async function runBreakdown({ game, world = game && globalThis.__G, env =
       hud: () => hideOverlays(env, canvas, keep),
       res60: () => { setPixelRatio(R, ratio * .6); return () => setPixelRatio(R, ratio); },
       res125: () => { setPixelRatio(R, ratio * 1.25); return () => setPixelRatio(R, ratio); },
+      inkPlain: shade('inkPlain'), inkColor: shade('inkColor'), inkRelief: shade('inkRelief'), inkNoReflect: shade('inkNoReflect'),
+      inkNoShadow: () => { if (!inkMesh?.receiveShadow) return null; inkMesh.receiveShadow = false; return () => { inkMesh.receiveShadow = true; }; },
+      shadowPass: () => { const s = renderer.shadowMap; if (!s?.enabled || !s.render) return null; const old = s.render; s.render = () => {}; return () => { s.render = old; }; },
+      beat: paced('beat', channel), after: paced('after', channel), free: paced('free', channel && gl.fenceSync),
       twice: () => { drawTwice = true; return () => { drawTwice = false; }; },
     };
     for (const key of ['ink', 'inkCore', 'chars', 'level', 'bg', 'fx']) arms[key] = () => hide(key);
     // Compile and allocate every variant before anything is timed.
     const usable = [];
-    for (const arm of FROZEN_ARMS) {
+    for (const arm of deep ? DEEP_ARMS : FROZEN_ARMS) {
       check(); await next();
       let restore = null;
-      try { restore = arms[arm](); if (restore) { R.render(); usable.push(arm); } else skipped[arm] = '対象なし'; }
+      try { restore = arms[arm](); if (restore) {
+        R.render();
+        const program = variant && renderer.properties?.get(inkMaterial)?.currentProgram?.program;
+        if (program && !gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error('シェーダーを作れませんでした');
+        usable.push(arm);
+      } else skipped[arm] = '対象なし'; }
       catch (error) { skipped[arm] = String(error?.message || error).slice(0, 120); }
       finally { restore?.(); }
     }
+    // Between two frames, does the page thread run tasks or is it stuck?
+    const beatUntilFrame = async current => {
+      const start = now(), frame = next().then(() => true);
+      let at = start, longest = 0, beats = 0;
+      while (!await Promise.race([frame, task().then(() => false)])) { const t = now(); longest = Math.max(longest, t - at); at = t; beats++; }
+      if (current.from === 0) (current.beat ||= []).push([now() - start, Math.max(longest, now() - at), beats]);
+    };
+    // Draw as soon as at most one earlier frame is unfinished on the GPU.
+    const fences = [];
+    const roomForFrame = async current => {
+      const t0 = now(); let frames = 0, waiting = true;
+      const count = () => { if (waiting) { frames++; env.requestAnimationFrame(count); } };
+      env.requestAnimationFrame(count);
+      do {
+        await task();
+        while (fences.length && gl.getSyncParameter(fences[0], gl.SYNC_STATUS) === gl.SIGNALED) gl.deleteSync(fences.shift());
+      } while (fences.length > 1 && now() - t0 < 200);
+      waiting = false;
+      if (current.from === 0) (current.shown ||= []).push(frames);
+    };
     for (let r = 0; r < frozenRounds; r++) {
       if (r >= 2 && now() - startedAt > budgetMs) break;
       const plan = planRound(usable, r);
@@ -257,13 +334,18 @@ export async function runBreakdown({ game, world = game && globalThis.__G, env =
         block = current; last = null;
         try {
           for (let n = 0, t0 = 0; ; n++) {
-            await next(); check(); timer.poll();
+            if (pace === 'beat' && n) await beatUntilFrame(current);
+            else if (pace === 'free' && n) await roomForFrame(current);
+            else { await next(); if (pace === 'after') await task(); }
+            check(); timer.poll();
             if (n === skipFrames) { current.from = 0; t0 = now(); }
             if (n > skipFrames && (current.gap.length >= frames || (now() - t0 > blockMs && current.gap.length >= 4))) break;
             renderer.info.reset();
             R.render();
+            if (pace === 'after' || pace === 'free') gl.flush();
+            if (pace === 'free') fences.push(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0));
           }
-        } finally { block = null; restore?.(); }
+        } finally { block = null; restore?.(); for (const f of fences.splice(0)) gl.deleteSync(f); }
         frozen.push(current);
       }
     }
@@ -279,6 +361,12 @@ export async function runBreakdown({ game, world = game && globalThis.__G, env =
       liveSummary[arm].workerLagTicks = lag.length ? { mean: round(mean(lag)), p95: round(p95(lag)), n: lag.length } : null;
       liveSummary[arm].ticksPerSecond = round(median(own.map(b => b.ticksPerSecond).filter(Number.isFinite)));
     }
+    const frozenSummary = summarizeBlocks(frozen);
+    const beats = frozen.flatMap(b => b.beat || []), shown = frozen.flatMap(b => b.shown || []);
+    // Per frame: ms from the end of the draw to the next frame, the longest
+    // stretch in it without a task, and how many tasks ran.
+    if (beats.length) frozenSummary.beat.wait = { ms: round(median(beats.map(b => b[0]))), stuck: round(median(beats.map(b => b[1]))), stuckP95: round(p95(beats.map(b => b[1]))), tasks: median(beats.map(b => b[2])) };
+    if (shown.length) frozenSummary.free.framesPerDraw = round(mean(shown));
     Object.assign(report, {
       complete: true, seconds: round((now() - startedAt) / 1000), revision,
       where: { stage: world.level?.layout?.id || world.level?.manifest?.id || game.mapDef?.id || null, weapon: match.local?.weaponId || match.local?.weapon?.id || null,
@@ -286,7 +374,7 @@ export async function runBreakdown({ game, world = game && globalThis.__G, env =
         worker: game.matchWorkerStats?.state ?? null },
       device: { gpu: gpuName, dpr: env.devicePixelRatio ?? null, viewport: [R._w, R._h], pixelRatio: round(ratio), drawingBuffer: [canvas.width, canvas.height],
         cores: env.navigator?.hardwareConcurrency ?? null, touch: !!game.mobile?.touch },
-      gpuTimer: timer.stats, live: liveSummary, frozen: summarizeBlocks(frozen), skipped,
+      gpuTimer: timer.stats, live: liveSummary, frozen: frozenSummary, skipped,
       baseByTime: frozen.filter(b => b.arm === 'base').map(b => [round(mean(b.gap)), round(median(b.gpu))]),
       objects: Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])),
       note: 'ms. gap=interval between draws, gpu=EXT_disjoint_timer_query elapsed around the draw, cpu=JS time inside the draw. d*=arm minus neighbouring baselines. Deltas are not additive.',
@@ -298,11 +386,11 @@ export async function runBreakdown({ game, world = game && globalThis.__G, env =
   }
 }
 
-const CHANGED = new Set(['inkCore', 'res60', 'res125', 'twice']);
+const CHANGED = new Set(['inkCore', 'res60', 'res125', 'twice', 'beat', 'after', 'free']);
 // Removed things: time saved by removing them. Changed settings: time added.
 export function breakdownRows(report) {
   const rows = [], f = report.frozen;
-  for (const arm of FROZEN_ARMS) {
+  for (const arm of new Set([...FROZEN_ARMS, ...DEEP_ARMS])) {
     const row = f[arm]; if (!row) continue;
     const changed = CHANGED.has(arm), sign = changed ? 1 : -1;
     const value = d => d ? round(d.median * sign) : null;
@@ -312,7 +400,7 @@ export function breakdownRows(report) {
 }
 
 // The panel lives outside the profiler toolbar, which is removed for the run.
-export async function openBreakdown({ game, env = globalThis, world = env.__G, run = runBreakdown } = {}) {
+export async function openBreakdown({ set = 'parts', game, env = globalThis, world = env.__G, run = runBreakdown } = {}) {
   const doc = env.document, blocked = breakdownBlockedReason(game, world, env);
   if (blocked) return { status: 'blocked', reason: blocked };
   doc.getElementById('inkwave-breakdown')?.remove();
@@ -335,7 +423,7 @@ export async function openBreakdown({ game, env = globalThis, world = env.__G, r
   try {
     let flatMaterial = null;
     try { const { MeshBasicMaterial } = await import('three'); flatMaterial = () => new MeshBasicMaterial({ color: 0x808080 }); } catch { /* arm is reported as skipped */ }
-    report = await run({ game, world, env, keep: panel, signal: abort.signal, flatMaterial, onProgress: value => {
+    report = await run({ set, game, world, env, keep: panel, signal: abort.signal, flatMaterial, onProgress: value => {
       const p = Math.floor(value * 20) * 5; if (p === percent) return; percent = p;
       text.textContent = '内訳を測定中 ' + p + '%\n約1分。画面が点滅しますが正常です。触らずに待ってください。';
     } });
@@ -344,7 +432,7 @@ export async function openBreakdown({ game, env = globalThis, world = env.__G, r
   if (report) {
     const rows = breakdownRows(report), n = (v, plus) => v == null ? '–' : (plus && v > 0 ? '+' : '') + v.toFixed(1), base = report.frozen.base, live = report.live.live;
     text.textContent = '測定完了。「結果をコピー」を押して送ってください。\n\n' +
-      '通常のプレイ: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms / GPU ' + (live?.gpu?.p50 ?? '–') + 'ms\n' +
+      (live ? '通常のプレイ: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms / GPU ' + (live?.gpu?.p50 ?? '–') + 'ms\n' : '') +
       '停止した場面: 1コマ ' + (base?.gap?.mean ?? '–') + 'ms / GPU ' + (base?.gpu?.p50 ?? '–') + 'ms\n\n' +
       '消すと減る時間(GPU / 1コマ、ms)\n' + rows.filter(r => !r.changed).map(r => r.label + ': ' + n(r.gpu) + ' / ' + n(r.gap)).join('\n') +
       '\n\n変えたときの増減(GPU / 1コマ、ms)\n' + rows.filter(r => r.changed).map(r => r.label + ': ' + n(r.gpu, true) + ' / ' + n(r.gap, true)).join('\n');
