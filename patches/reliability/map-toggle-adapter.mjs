@@ -22,7 +22,17 @@ export function adaptMapToggle(rel, code) {
   if (rel === 'src/ui/menus.js') {
     patch("mode === 'pad' && standardPad ? 'toggle' : 'hold'", "'toggle'", 'control guide');
   }
+  if (rel === 'styles/hud.css') {
+    patch('.iw-map.has-beacons .iw-bcn { display: block; }',
+      '.iw-map.has-beacons .iw-bcn { display: block; }\n.iw-map:not(.is-expanded) .iw-bcn { pointer-events: none; }',
+      'retire beacon hit boxes as soon as the map closes');
+  }
   if (rel === 'src/ui/hud.js') {
+    patch('  _jumpTo(i) {', `  _jumpTo(i) {
+    // Animation can retain the beacons after the gameplay map latch closes.
+    // Do not accept queued clicks during that interval, in either direction.
+    if (!this.lab && (this._map?.open === false || G.match?.controller?.mapHeld === false)) return;`,
+      'only an open map owns destination clicks');
     code = code.replaceAll('release [TAB] to cancel', 'press [TAB] or [M] to close');
   }
   if (rel !== 'src/game/player.js') return code;
