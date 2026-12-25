@@ -1,4 +1,5 @@
 import { cancelStormPendingInput } from './storm-effects.mjs';
+import { settleDeadlineLethal } from './damage-timing.mjs';
 // Host Turf coverage belongs to the deadline, after its final legal simulation
 // interval but before state listeners or finish presentation can advance paint.
 export function validFinishCoverage(value) {
@@ -42,6 +43,10 @@ export function captureTurfFinish(match, nextState, paint, netm = null, minimap 
     match.s3FinishCoverage = Object.freeze([coverage[0], coverage[1]]);
     captureFinishMapSnapshot(match, minimap);
     sealTurfFloor(match, paint);
+    // Credit a lethal hit already accepted in the last legal interval. Keep
+    // the judge floor frozen and leave online actor-owner admission unchanged.
+    if (paint?.s3Sealed === match && !netm && !match.attract && match.time === 0)
+      for (const actor of match.actors || []) settleDeadlineLethal(actor);
   }
   // Retire held/pending offensive state before neutral levels can become releases.
   match.local?.weaponRunner?.cancelPendingInput?.();

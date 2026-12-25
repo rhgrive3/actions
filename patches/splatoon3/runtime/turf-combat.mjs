@@ -1,3 +1,5 @@
+import { isSettlingDeadlineLethal } from './damage-timing.mjs';
+
 // One deadline authority gate; presentation continues to own its own clock.
 export function turfCombatAllowed(G) {
   const m = G?.match;
@@ -12,17 +14,17 @@ export function installTurfCombatGate({G, Actor, Projectiles, NetMatch}) {
   const A = Actor.prototype;
   if (Object.hasOwn(A, INSTALLED)) return;
   Object.defineProperty(A, INSTALLED, {value:true});
-  const guard = (target, key, denied) => {
+  const guard = (target, key, denied, allowAcceptedDeadline = false) => {
     const original = target?.[key];
     if (typeof original !== 'function') return;
     target[key] = function (...args) {
-      if (!turfCombatAllowed(G)) return denied;
+      if (!turfCombatAllowed(G) && !(allowAcceptedDeadline && isSettlingDeadlineLethal(this))) return denied;
       return original.apply(this,args);
     };
   };
   // damage covers every direct/continuous HP attack. splat also covers water,
   // fall and adapters that bypass damage; applyHit gates outgoing hit messages.
-  guard(A,'damage',false); guard(A,'splat'); guard(A,'addTurf');
+  guard(A,'damage',false); guard(A,'splat',undefined,true); guard(A,'addTurf');
   guard(Projectiles?.prototype,'applyHit');
   guard(NetMatch?.prototype,'_hit'); guard(NetMatch?.prototype,'_remoteSplat');
   guard(NetMatch?.prototype,'_remoteRespawn');
