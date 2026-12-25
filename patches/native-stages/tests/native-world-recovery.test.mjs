@@ -3,6 +3,35 @@ import{createRecoveryFixture as fixture,loadDockRebuild,readRuntime,EMITTED}from
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 function writeReceipt(name,value){console.log('RECOVERY_RECEIPT '+JSON.stringify(value));if(process.env.RECOVERY_RECEIPT_DIR){fs.mkdirSync(process.env.RECOVERY_RECEIPT_DIR,{recursive:true});fs.writeFileSync(path.join(process.env.RECOVERY_RECEIPT_DIR,name),JSON.stringify(value,null,2)+'\n');}}
 const rows=[];const fail=extra=>({shadow:0,env:0,palette:0,minimap:0,...extra});
+test('cancelled native shader warm does not hold the next stage or the detached world',async()=>{
+ for(const stalledCall of [1,2]){
+  let rejectCompile, reached;
+  const entered=new Promise(resolve=>{reached=resolve;});
+  const f=await fixture(fail(),{modify({G}){
+   let compileCalls=0;
+   G.renderer.compileAsync=()=>{
+    if(++compileCalls!==stalledCall)return Promise.resolve();
+    return new Promise((_,reject)=>{rejectCompile=reject;reached();});
+   };
+  }});
+  const first=f.build(f.game,{id:'first',name:'First'},()=>f.game.mapDef?.id!=='second');
+  await entered;
+  const second=f.build(f.game,{id:'second',name:'Second'},()=>true);
+  let timer;
+  try {
+   const testTimeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('next stage hung on cancelled shader warm')),1000);});
+   await Promise.race([Promise.all([first,second]),testTimeout]);
+   assert.equal(f.game.mapDef.id,'second');
+   assert.equal(f.counters.newDisplay,1,'only the cancelled, detached display was disposed');
+   assert.equal(f.counters.newPaint,1,'only the cancelled paint atlas was disposed');
+  } finally {
+   clearTimeout(timer);
+   rejectCompile(new DOMException('late compile rejection from cancelled stage','AbortError'));
+   await Promise.allSettled([first,second]);
+  }
+ }
+});
+
 test('touch profile reaches native loader before expensive source conversion',async()=>{
  const run=async(touch)=>{
   let seen;

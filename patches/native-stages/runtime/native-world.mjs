@@ -206,6 +206,20 @@ function yieldNativeWorld(signal){
  });
 }
 
+// Three's async shader check can keep polling an unfinished program. A
+// cancelled build must enter its own disposal path promptly: the next stage
+// waits on _nativeBuildPromise, and disposal also releases the old materials
+// being polled. Always observe the old promise to consume a late rejection.
+function awaitNativeShaderWarm(warmed,signal){
+ return new Promise((resolve,reject)=>{
+  const done=(settle,value)=>{signal.removeEventListener('abort',cancel);settle(value);};
+  const cancel=()=>done(reject,new DOMException('Aborted','AbortError'));
+  signal.addEventListener('abort',cancel,{once:true});
+  Promise.resolve(warmed).then(value=>done(resolve,value),error=>done(reject,error));
+  if(signal.aborted)cancel();
+ });
+}
+
 /** Prepare detached, publish atomically through the existing worldCurrent guard. */
 export function buildNativeWorld(game,map,current){
  game._nativeAbort?.abort();const controller=game._nativeAbort=new AbortController(),signal=controller.signal;
@@ -309,7 +323,7 @@ export function buildNativeWorld(game,map,current){
    try { r.setRenderTarget(paint.rt);paint.dryMesh.visible=true;warmed=r.compileAsync(paint.scene,paint.cam); }
    finally { r.setRenderTarget(previousTarget);paint.dryMesh.visible=dryVisible; }
   }
-  await warmed;
+  await awaitNativeShaderWarm(warmed,signal);
   if(gl&&!gl.isContextLost?.())r._iwPaintWarmGl=gl;
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   let shaderWarmMilliseconds=performance.now()-warmStart;
@@ -328,7 +342,7 @@ export function buildNativeWorld(game,map,current){
   const stageWarmStart=performance.now();let stageWarmed;
   try { r.setRenderTarget(paint.rt);stageWarmed=Promise.all([r.compileAsync(display.group,G.camera,G.scene),r.compileAsync(inkMesh,G.camera,G.scene)]); }
   finally { r.setRenderTarget(previousTarget); }
-  await stageWarmed;
+  await awaitNativeShaderWarm(stageWarmed,signal);
   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
   if(logicalLift||logicalPose){
    // Three's compileAsync checks the current program of each material.
@@ -336,7 +350,7 @@ export function buildNativeWorld(game,map,current){
    // Never keep a nondefault target selected across an await.
    try { r.setRenderTarget(null);stageWarmed=r.compileAsync(inkMesh,G.camera,G.scene); }
    finally { r.setRenderTarget(previousTarget); }
-   await stageWarmed;
+   await awaitNativeShaderWarm(stageWarmed,signal);
    if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
    for(const material of [inkMesh.material,inkMesh._stencilMask?.material,inkMesh._opaqueCore?.material]){
     if(!material)continue;
