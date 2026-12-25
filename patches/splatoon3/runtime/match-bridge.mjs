@@ -481,6 +481,9 @@ export function replayPaint(paint, q) {
   const target = r.getRenderTarget(), face = r.getActiveCubeFace(), mip = r.getActiveMipmapLevel();
   r.setRenderTarget(paint.rt);
   try {
+    // A foreground Worker reply can arrive before the first rAF. Older hidden
+    // quads must enter the atlas first, including any capacity-triggered draws.
+    if (paint._hiddenQuads?.length) paint._resumePaintPresentation();
     replayRecords(paint, q);
   } finally {
     r.setRenderTarget(target, face, mip);
