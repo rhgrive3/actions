@@ -65,7 +65,7 @@ function simulate({modified=false,touch=true,hz=30,total=40,frameDt,workDt,gpuMs
   const transitions=[];let time=0;
   const run=fn(modified,{now:()=>time*1000});
   const R={dynScale:1,setDynamicScale(v){transitions.push({seconds:time,from:this.dynScale,to:v});this.dynScale=v;}};
-  const g={R,mobile:{touch},settings:{quality:'high',frameRate},_iwLastCap:selectedCap,match:{state:'playing',attract:false}};
+  const g={R,mobile:{touch},settings:{quality:'low',frameRate},_iwLastCap:selectedCap,match:{state:'playing',attract:false}};
   // Timed windows must receive the same elapsed time as production, not a
   // synthetic count disconnected from the delivered rAF cadence.
   for(let i=0;time<total-1e-7;i++){
@@ -123,7 +123,7 @@ test('30fps CPU-bound workload: lowering pixel density cannot help and is revert
   assert.equal(after.scale,1);
 });
 test('new match resets a previous performance trial to avoid stale comparisons',()=>{
-  const f=fn(true),g={R:{dynScale:1,setDynamicScale(v){this.dynScale=v;}},mobile:{touch:true},settings:{quality:'high'},match:{state:'playing'}};
+  const f=fn(true),g={R:{dynScale:1,setDynamicScale(v){this.dynScale=v;}},mobile:{touch:true},settings:{quality:'low'},match:{state:'playing'}};
   for(let i=0;i<121;i++)f.call(g,1/30);
   assert.ok(g._dyn._resolutionTrial);
   g.match={state:'playing'};
@@ -287,7 +287,7 @@ for (const inBetween of ['pause','hide','level','cap','resize','quality','hidden
     let time=0;
     const f=fn(true,{now:()=>time,document,G});
     const g={R:{dynScale:1,setDynamicScale(v){this.dynScale=v;}},mobile:{touch:true},
-      settings:{quality:'high',frameRate:'auto'},_iwLastCap:60,match:{state:'playing'}};
+      settings:{quality:'low',frameRate:'auto'},_iwLastCap:60,match:{state:'playing'}};
     const tick=()=>{time+=1000/30;f.call(g,1/30);};
     for(let i=0;i<121;i++) tick();
     assert.equal(g.R.dynScale,0.875);
@@ -353,7 +353,7 @@ test('unproductive trials in different regimes escalate cooldown up to 32 window
   const g={
     R:{dynScale:1,setDynamicScale(v){this.dynScale=v;}},
     mobile:{touch:true},
-    settings:{quality:'high',frameRate:'display'},
+    settings:{quality:'low',frameRate:'display'},
     _iwLastCap:60,
     match:{state:'playing',attract:false},
   };
@@ -401,7 +401,7 @@ test('platform-game: guards _iwLastCap=60 when frameRate()===0 and accumulates _
   });
   class FakeGame {
     constructor(){
-      this.settings={quality:'high',frameRate:'display'};
+      this.settings={quality:'low',frameRate:'display'};
       this.mobile={touch:false};
       this.match={state:'playing',attract:false,paused:false};
       this.R={dynScale:1};
