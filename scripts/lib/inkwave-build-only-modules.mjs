@@ -110,6 +110,7 @@ export const BUILD_ONLY_PATCH_MODULES = new Set([
   'patches/local-quality/source-motion-transport-adapter.mjs',
   'patches/local-quality/render-first-adapter.mjs',
   'patches/local-quality/early-flush-adapter.mjs',
+  'patches/local-quality/hud-idle-layers-adapter.mjs',
   'patches/local-quality/ink-shading-lite-adapter.mjs',
   'patches/local-quality/showcase-shader-warm-adapter.mjs',
   'patches/local-quality/ink-volume-adapter.mjs',
