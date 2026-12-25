@@ -214,7 +214,8 @@ function validRuleState(mode, r) {
     && (r.goalHold == null || r.carrier !== null && [0, 1].includes(r.carrierTeam)
       && typeof r.goalHold === 'object' && !Array.isArray(r.goalHold)
       && number(r.goalHold.remaining) && r.goalHold.remaining >= 0 && r.goalHold.remaining <= .5)
-    && vec(r.lastGroundedPos) && (r.pickupZ === null || number(r.pickupZ)) && number(r.respawnRemaining) && r.respawnRemaining >= 0 && r.respawnRemaining <= 3
+    && vec(r.lastGroundedPos) && (r.pickupZ === null || number(r.pickupZ)) && (r.pickupProjection === undefined || number(r.pickupProjection))
+    && number(r.respawnRemaining) && r.respawnRemaining >= 0 && r.respawnRemaining <= 3
     && r.barrier && typeof r.barrier.active === 'boolean' && number(r.barrier.max) && number(r.barrier.balance)
     && r.charge && number(r.charge.value) && r.charge.value >= 0 && r.charge.value <= 1
     && number(r.charge.seconds) && r.charge.seconds >= 0 && r.charge.seconds <= 1 && typeof r.charge.firing === 'boolean'

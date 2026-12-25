@@ -286,7 +286,8 @@ const game = new Game();`);
  }
  if(rel==='patches/splatoon3/runtime/ranked/rainmaker.mjs'){
   code="import { nativeRetreatCoordinate } from '../../../native-stages/runtime/engine.mjs';\n"+code;
-  once('const retreat = this._isRetreating(team, pos[2]);', 'const retreat = this._isRetreating(team, nativeRetreatCoordinate(this.config, pos));');
+  once('_retreatCoordinate(pos, fallback = pos[2]) { return fallback; }',
+    '_retreatCoordinate(pos, fallback = pos[2]) { return nativeRetreatCoordinate(this.config, pos, fallback); }');
  }
  if(rel==='patches/splatoon3/runtime/paint-ownership.mjs'){
   code="import { nativePieceHasInterior, nativeAncillaryCanClaim, nativeAncillaryMaskFind, nativeAncillaryMaskStore, nativeAncillaryMaskReplace, nativeSettledAncillarySlot, nativeSettledAncillaryMatches, nativeStoreSettledAncillary } from '../../native-stages/runtime/native-paint.mjs';\n"+code;
