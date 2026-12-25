@@ -11,11 +11,13 @@ const L = (ja, en) => (isJa ? ja : en);
 function startDuel(menus, card, teamSize) {
   if (menus._starting) return;
   menus._starting = true;
+  const launchScreen = menus._scr, launchToken = menus._swapToken;
   safeCall(() => menus.api.prepareMatch && menus.api.prepareMatch());   // inside the tap (iOS motion permission)
   if (card) restartAnim(card, 'is-pick');
   menus._sfx('ui_confirm'); menus._sfx('splat_small', 0.06);
   const s = safeCall(() => menus._settings?.()) || {};
   menus._runWipe(() => {
+    if (menus.current !== 'mode' || menus._scr !== launchScreen || menus._swapToken !== launchToken) return;
     menus._starting = false;
     safeCall(() => menus.api.startMatch && menus.api.startMatch({ mapId: DEPOT_ID, mode: 'turf', teamSize, duration: 180, difficulty: s.difficulty || 'normal', time: 'day' }));
     if (menus.current === 'mode') menus.show(null, { instantLeave: true });

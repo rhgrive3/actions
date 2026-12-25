@@ -22,10 +22,12 @@ const SUB_TEXT = {
 function startRange(menus, card) {
   if (menus._starting) return;
   menus._starting = true;
+  const launchScreen = menus._scr, launchToken = menus._swapToken;
   safeCall(() => menus.api.prepareMatch && menus.api.prepareMatch());   // still inside the tap (iOS motion permission)
   if (card) restartAnim(card, 'is-pick');
   menus._sfx('ui_confirm'); menus._sfx('splat_small', 0.06);
   menus._runWipe(() => {
+    if (menus.current !== 'mode' || menus._scr !== launchScreen || menus._swapToken !== launchToken) return;
     menus._starting = false;
     safeCall(() => menus.api.startMatch && menus.api.startMatch({ mapId: RANGE_ID }));
     if (menus.current === 'mode') menus.show(null, { instantLeave: true });
