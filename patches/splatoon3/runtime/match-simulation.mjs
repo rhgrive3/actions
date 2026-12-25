@@ -179,8 +179,6 @@ async function init(d) {
   }
   if (d.turfPack) await NativeLevel.admitWorkerTurfPack(d.level, d.turfPack, nativeStageBuild, d.optimization);
   verify = d.verify;
-  // The page draws its own poses. `verify` compares both sides tick by tick.
-  G.poseUnseen = !verify && d.unseenPoses !== false;
   const input = Object.create(Input.prototype);
   Object.assign(input, {
     keys: new Set(),
@@ -223,6 +221,9 @@ async function init(d) {
   });
   camera(d.camera, true);
   const level = (G.level = new NativeLevel(d.level, { optimization: d.optimization }));
+  // The Worker owns this projected input. NativeLevel has built the live
+  // faces; keep their triangle views, not the duplicate constructor rows.
+  d.level.manifest.faces = null;
   G.physics = new NativePhysics(level);
   G.nav = Object.assign(new NavGraph(level, G.physics, { deferBuild: !!d.nav }), d.nav);
   G.paint = new SimulationPaint(null, level, {
