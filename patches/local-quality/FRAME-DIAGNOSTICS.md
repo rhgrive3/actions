@@ -55,8 +55,8 @@ offline battle that is on screen, and copies one JSON object
 - `deep` (④, frozen scene only) asks two follow-up questions.
   - The ink shader stopped after one step: `inkPlain` (paint lookup and one
     colour), `inkColor` (+ colour and rims), `inkRelief` (+ gel, wakes, ripples).
-    The baseline minus `inkRelief` is the lighting; `inkNoReflect` and
-    `inkNoShadow` remove one part of it. `shadowPass` skips redrawing the shadow
+    The baseline minus `inkRelief` is the lighting; `inkNoReflect` (both
+    environment reads: mirror and diffuse) and `inkNoShadow` remove one part of it. `shadowPass` skips redrawing the shadow
     map. Variants are compiled before anything is timed.
   - Can CPU and GPU overlap? `beat.wait` tells whether the page thread is stuck
     between frames (`stuck` ms) or idle. `after` draws in the task that follows a

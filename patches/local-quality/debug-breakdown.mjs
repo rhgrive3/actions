@@ -26,7 +26,7 @@ export const BREAKDOWN_LABELS = Object.freeze({
   base: '基準(停止した場面)', noDraw: '何も描かない', sceneOff: '3Dの物を全部消す', flat: '陰影計算なし',
   ink: 'インク', inkCore: '「インク下の床の省略」を切る', chars: 'キャラとブキ', level: 'ステージ', bg: '空・海・遠景', fx: '弾・飛沫・エフェクト',
   inkPlain: 'インク: 単色で塗るだけ', inkColor: 'インク: 色の計算まで', inkRelief: 'インク: 凹凸の計算まで',
-  inkNoReflect: 'インク: 映り込みなし', inkNoShadow: 'インク: 影を受けない', shadowPass: '影の描き直しなし',
+  inkNoReflect: 'インク: 映り込みと環境の光なし', inkNoShadow: 'インク: 影を受けない', shadowPass: '影の描き直しなし',
   beat: '待ち時間の中身を調べる', after: '画面更新の直後に次を描く', free: 'GPUの完了を待たずに次を描く',
   fxaa: '輪郭のなめらか処理', hud: 'HUD・操作ボタン', res60: '解像度0.6倍', res125: '解像度1.25倍', twice: '2回描く',
 });
@@ -322,6 +322,8 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         while (fences.length && gl.getSyncParameter(fences[0], gl.SYNC_STATUS) === gl.SIGNALED) gl.deleteSync(fences.shift());
       } while (fences.length > 1 && now() - t0 < 200);
       waiting = false;
+      // Two frames are still unfinished: this browser did not keep up, so this is not the paced case.
+      if (fences.length > 1) throw new Error('GPUの完了を確認できませんでした');
       if (current.from === 0) (current.shown ||= []).push(frames);
     };
     for (let r = 0; r < frozenRounds; r++) {
@@ -330,12 +332,16 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       for (let i = 0; i < plan.length; i++) {
         const arm = plan[i], restore = arm === 'base' ? null : arms[arm]();
         onProgress((liveRounds + r + i / plan.length) / total, BREAKDOWN_LABELS[arm]);
+        if (skipped[arm]) { restore?.(); continue; }
         const current = { arm, gap: [], gpu: [], cpu: [], from: Infinity };
         block = current; last = null;
         try {
           for (let n = 0, t0 = 0; ; n++) {
             if (pace === 'beat' && n) await beatUntilFrame(current);
-            else if (pace === 'free' && n) await roomForFrame(current);
+            else if (pace === 'free' && n) {
+              try { await roomForFrame(current); }
+              catch (error) { skipped.free = error.message; current.gap = []; current.gpu = []; current.cpu = []; current.shown = []; break; }
+            }
             else { await next(); if (pace === 'after') await task(); }
             check(); timer.poll();
             if (n === skipFrames) { current.from = 0; t0 = now(); }
@@ -346,7 +352,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
             if (pace === 'free') fences.push(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0));
           }
         } finally { block = null; restore?.(); for (const f of fences.splice(0)) gl.deleteSync(f); }
-        frozen.push(current);
+        if (!skipped[arm]) frozen.push(current);
       }
     }
     for (let i = 0; i < 30 && timer.poll(); i++) await next();
@@ -361,8 +367,8 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       liveSummary[arm].workerLagTicks = lag.length ? { mean: round(mean(lag)), p95: round(p95(lag)), n: lag.length } : null;
       liveSummary[arm].ticksPerSecond = round(median(own.map(b => b.ticksPerSecond).filter(Number.isFinite)));
     }
-    const frozenSummary = summarizeBlocks(frozen);
-    const beats = frozen.flatMap(b => b.beat || []), shown = frozen.flatMap(b => b.shown || []);
+    const frozenSummary = summarizeBlocks(frozen.filter(b => !skipped[b.arm]));
+    const beats = frozen.flatMap(b => b.beat || []), shown = skipped.free ? [] : frozen.flatMap(b => b.shown || []);
     // Per frame: ms from the end of the draw to the next frame, the longest
     // stretch in it without a task, and how many tasks ran.
     if (beats.length) frozenSummary.beat.wait = { ms: round(median(beats.map(b => b[0]))), stuck: round(median(beats.map(b => b[1]))), stuckP95: round(p95(beats.map(b => b[1]))), tasks: median(beats.map(b => b[2])) };
