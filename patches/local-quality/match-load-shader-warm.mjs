@@ -609,8 +609,19 @@ export async function warmFirstDraws(game, m, G, opts = {}) {
     try {
       if (character) character.withAimFade(draw);
       else if (batch.some(({ o }) => keepers.has(o))) withKeepers((extras) => {
+        // Only this batch: layers, unlike visible, leave the children alone.
+        const idle = [];
+        extras.traverse((o) => {
+          if (!o.layers || batch.some((job) => job.o === o)) return;
+          idle.push([o.layers, o.layers.mask]);
+          o.layers.mask = 0;
+        });
         G.scene.add(extras);
-        try { draw(); } finally { G.scene.remove(extras); }
+        try { draw(); }
+        finally {
+          G.scene.remove(extras);
+          for (const [layers, mask] of idle) layers.mask = mask;
+        }
       });
       else draw();
       // Wait for the GPU here, not in the first frames of the match.
