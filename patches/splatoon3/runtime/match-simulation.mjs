@@ -490,7 +490,11 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
     if (tag) result.profilerTimes = { tag, sim:stepped-start, pack:post-stepped, service:post-start,
       entryEpoch:Number.isFinite(origin) ? origin+start : null, postEpoch:Number.isFinite(origin) ? origin+post : null };
   }
-  self.postMessage(result, result.cells ? [result.cells.buffer, result.atlas.buffer] : []);
+  const transfer = result.cells ? [result.cells.buffer, result.atlas.buffer] : [];
+  // The finish snapshot was allocated separately from the final batch delta.
+  // Its buffer is not recycled, and no sender reads it after this reply.
+  if (result.deadline) transfer.push(result.deadline.cells.buffer);
+  self.postMessage(result, transfer);
   if (paint.inkDirty)
     Object.assign(paint.inkDirty, { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity, full: false });
   deadline = null;

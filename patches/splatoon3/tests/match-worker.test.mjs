@@ -201,6 +201,7 @@ test('照合モードはメインのジャイロ入力を消費しない', () =>
 // Exercise the real main-thread lifecycle without WebGL or the asset graph.
 // Only imports and the module URL are substituted in this fixture.
 import { readFileSync } from 'node:fs';
+import { Worker as FixtureWorker } from 'node:worker_threads';
 import vm from 'node:vm';
 
 function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTimeout}) {
@@ -1148,4 +1149,151 @@ test('泳ぎの水膜は、コピーではなく画面側のキャラ自身へ1�
   assert.equal(page[0].wallHit.hit, false);
   assert.equal(page[1].wallHit.hit, true);
   assert.deepEqual(page[1].wallHit.point.toArray(), [1, 2, 3]);
+});
+
+function deadlineWorkerFixture({ capture, cells, fail = false }) {
+  // Use the actual wire sender and listener in a real Worker. Only the
+  // gameplay step/scene is synthetic; it deliberately paints again after the
+  // cutoff within the same two-step reply.
+  const module = readFileSync(new URL('../runtime/match-simulation.mjs', import.meta.url), 'utf8');
+  const start = module.indexOf('const events = [];');
+  const end = module.indexOf('// The round can end', start);
+  const send = module.indexOf('function actorFields(');
+  const captureDeadline = module.match(/^\s*deadline = \{ cells: dirtyCells\(G.paint\), coverage: .*? \};$/m)?.[0];
+  assert.ok(start >= 0 && end > start && send > end && captureDeadline);
+  const source = `
+    const { parentPort, workerData } = require('node:worker_threads');
+    import(workerData.bridge).then(({ dirtyCells, fields }) => {
+      ${module.slice(start, end)}
+      let deadline, ticks = 0;
+      const paint = { grid: new Uint8Array(workerData.cells + 1), _workerDirty: new Set(), version: 3, counts: [10, 20], clock: 1 };
+      const match = { state: 'playing', actors: [], local: { team: 0 }, time: 0, s3FinishCoverage: [.253, .152] };
+      const m = match;
+      const G = { match, paint, rig: {}, input: {}, projectiles: { inkFlight: {}, bombs: [], list: [] } };
+      function step() {
+        if (++ticks === 1) {
+          for (let i = 0; i < workerData.cells; i++) {
+            paint.grid[i] = 1;
+            paint._workerDirty.add(i);
+          }
+          if (workerData.capture) { ${captureDeadline} }
+        } else {
+          paint.grid[0] = 2;
+          paint.grid[workerData.cells] = 2;
+          paint._workerDirty.add(0);
+          paint._workerDirty.add(workerData.cells);
+          paint.version++;
+          match.state = 'finish';
+          if (workerData.fail) match.result = { uncloneable() {} };
+        }
+        reserveAtlas(2);
+        atlasPage[atlasUsed++] = -1;
+        atlasPage[atlasUsed++] = ticks / 2;
+      }
+      let seen;
+      const detached = buffer => {
+        try { new Uint8Array(buffer, 0, 0); return false; }
+        catch { return true; }
+      };
+      const self = {
+        postMessage(packet, transfers = []) {
+          if (packet.type !== 'frame') return parentPort.postMessage(packet);
+          const views = [packet.cells, packet.atlas];
+          if (packet.deadline) views.push(packet.deadline.cells);
+          const backing = views.map(view => view.buffer);
+          seen = {
+            distinct: new Set(backing).size === views.length,
+            transfers: transfers.map(buffer => backing.indexOf(buffer)),
+            offsets: views.map(view => view.byteOffset),
+            usedBytes: views.map(view => view.byteLength),
+            backingBytes: backing.map(buffer => buffer.byteLength),
+          };
+          try {
+            parentPort.postMessage(packet, transfers);
+          } finally {
+            seen.detached = backing.map(detached);
+          }
+        },
+      };
+      ${module.slice(send).replace('export function listen()', 'function listen()')}
+      listen();
+      parentPort.on('message', data => {
+        self.onmessage({ data }).then(() => parentPort.postMessage({
+          type: 'fixture-state', seen, hasDeadline: !!deadline, dirty: paint._workerDirty.size,
+        }));
+      });
+    }).catch(error => { setImmediate(() => { throw error; }); });
+  `;
+  const worker = new FixtureWorker(source, {
+    eval: true,
+    execArgv: [],
+    workerData: { capture, cells, fail, bridge: new URL('../runtime/match-bridge.mjs', import.meta.url).href },
+  });
+  let timeout;
+  return new Promise((resolve, reject) => {
+    const frames = [], errors = [];
+    timeout = setTimeout(() => reject(new Error('match Worker deadline fixture timed out')), 6000);
+    worker.once('error', reject);
+    worker.on('message', message => {
+      if (message.type === 'boot') {
+        const buffers = [new ArrayBuffer((cells + 12) * 8), new ArrayBuffer(256)];
+        worker.postMessage({ type: 'steps', frames: [{ id: 1, count: 1 }, { id: 2, count: 1 }], buffers }, buffers);
+      } else if (message.type === 'frame') frames.push(message);
+      else if (message.type === 'error') errors.push(message);
+      else if (message.type === 'fixture-state') resolve({ frames, errors, ...message });
+    });
+  }).finally(async () => {
+    clearTimeout(timeout);
+    await worker.terminate();
+  });
+}
+
+test('Worker transfers a distinct frozen finish cutoff without changing either paint snapshot', async () => {
+  const cells = 8192;
+  const { frames, errors, seen, hasDeadline, dirty } = await deadlineWorkerFixture({ capture: true, cells });
+  assert.deepEqual(errors, []);
+  assert.equal(frames.length, 1);
+  const frame = frames[0];
+  assert.deepEqual([frame.first, frame.id, frame.count, frame.state, frame.version], [1, 2, 2, 'finish', 4]);
+  assert.deepEqual(frame.deadline.coverage, [.253, .152]);
+  assert.equal(frame.deadline.version, 3);
+  assert.deepEqual(frame.deadline.cells, Uint32Array.from({ length: cells * 2 }, (_, i) => i % 2 ? 1 : i / 2));
+  assert.deepEqual(frame.cells, Uint32Array.from({ length: (cells + 1) * 2 }, (_, i) =>
+    i % 2 ? (i === 1 || i >= cells * 2 ? 2 : 1) : i / 2));
+  assert.deepEqual(frame.atlas, new Float64Array([-1, .5, -1, 1]));
+  assert.deepEqual(seen, {
+    distinct: true, transfers: [0, 1, 2], offsets: [0, 0, 0],
+    usedBytes: [(cells + 1) * 8, 32, cells * 8],
+    backingBytes: [(cells + 12) * 8, 256, cells * 8], detached: [true, true, true],
+  });
+  assert.equal(hasDeadline, false);
+  assert.equal(dirty, 0);
+});
+
+test('ordinary, empty cutoff, and failed Worker sends keep the original ownership rules', async () => {
+  const [ordinary, empty, failed] = await Promise.all([
+    deadlineWorkerFixture({ capture: false, cells: 11 }),
+    deadlineWorkerFixture({ capture: true, cells: 0 }),
+    deadlineWorkerFixture({ capture: true, cells: 11, fail: true }),
+  ]);
+  assert.deepEqual(ordinary.errors, []);
+  assert.equal(ordinary.frames.length, 1);
+  assert.equal(ordinary.frames[0].deadline, undefined);
+  assert.deepEqual(ordinary.seen.transfers, [0, 1]);
+  assert.deepEqual(ordinary.seen.detached, [true, true]);
+  assert.deepEqual(empty.errors, []);
+  assert.equal(empty.frames.length, 1);
+  assert.equal(empty.frames[0].deadline.cells.byteLength, 0);
+  assert.equal(empty.seen.distinct, true);
+  assert.deepEqual(empty.seen.transfers, [0, 1, 2]);
+  assert.deepEqual(empty.seen.detached, [true, true, true]);
+
+  assert.deepEqual(failed.frames, []);
+  assert.equal(failed.errors.length, 1);
+  assert.match(failed.errors[0].message, /DataCloneError/);
+  assert.equal(failed.seen.distinct, true);
+  assert.deepEqual(failed.seen.transfers, [0, 1, 2]);
+  assert.deepEqual(failed.seen.detached, [false, false, false]);
+  assert.equal(failed.hasDeadline, true); // existing listener error path; the page retires the failed worker
+  assert.equal(failed.dirty, 12);
 });
