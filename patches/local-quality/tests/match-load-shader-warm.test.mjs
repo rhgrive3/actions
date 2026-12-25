@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  collectFirstDraws,
   warmFirstDraws,
   warmFirstUseMatchPrograms,
   warmGtaoNormalVariants,
@@ -1239,4 +1240,76 @@ test('first draws stop with the match, stay inside the budget and restore after 
   assert.equal(failed.drawn, 1);
   assert.equal(warned.length, 1);
   assert.ok(hidden.every((o) => !o.visible && o.geometry.drawRange.count === Infinity));
+});
+
+test('first draws build the ink stamp pipelines on a small target without touching the atlases', async () => {
+  const f = firstDrawFixture(), log = [];
+  const atlas = (name) => ({ name, clone: () => ({
+    name: name + ':copy', texture: { generateMipmaps: true }, setSize(w, h) { this.size = [w, h]; }, dispose() { log.push('dispose ' + name); },
+  }) });
+  let target = 'previous';
+  f.renderer.getRenderTarget = () => target;
+  f.renderer.setRenderTarget = (t) => { target = t; };
+  f.renderer.render = (o) => log.push([target.name, ...target.size, target.texture.generateMipmaps, o.name, o.visible,
+    o.geometry.drawRange.count, o.geometry.instanceCount].join(' '));
+  const stamp = f.object('stamp');
+  stamp.geometry.isInstancedBufferGeometry = true;
+  stamp.geometry.instanceCount = 0;
+  const dry = f.object('dry', { visible: false }), fine = f.object('fine'), unused = f.object('unused', { program: null });
+  f.G.paint = {
+    rt: atlas('ink'), cam: {}, mesh: f.object('slow path'), dryMesh: dry,
+    [Symbol.for('inkwave.native-paint-transfer.state.v1')]: { warmMesh: stamp },
+    nativeDetail: { target: atlas('fine ink'), camera: {}, mesh: fine, _dryMesh: unused },
+  };
+  const result = await warmFirstDraws(f.game, f.m, f.G, { wait: async () => {} });
+  assert.equal(result.paint, 3);
+  assert.deepEqual(log, [
+    'ink:copy 4 4 false stamp true 3 1', 'ink:copy 4 4 false dry true 3 ', 'dispose ink',
+    'fine ink:copy 4 4 false fine true 3 ', 'dispose fine ink',
+  ]);
+  assert.equal(target, 'previous');
+  assert.equal(stamp.geometry.instanceCount, 0);
+  assert.ok(!dry.visible && dry.geometry.drawRange.count === Infinity);
+  // A failing ink draw must not lose the other first draws.
+  f.add(f.scene, f.object('shot', { visible: false }));
+  f.renderer.render = () => { throw new Error('ink'); };
+  const warned = [];
+  const after = await warmFirstDraws(f.game, f.m, f.G, { wait: async () => {}, warn: (...a) => warned.push(a) });
+  assert.deepEqual([after.paint, after.drawn, warned.length], [0, 1, 1]);
+  assert.equal(target, 'previous');
+});
+
+test('first draws show special keepers only during their own frame and prepare their shadows', async () => {
+  const f = firstDrawFixture(), { object, add, scene } = f;
+  Object.assign(scene, {
+    add(o) { add(scene, o); }, remove(o) { scene.children.splice(scene.children.indexOf(o), 1); o.parent = null; },
+  });
+  f.renderer.shadowMap = { needsUpdate: false };
+  const shadows = [], render = f.game.R.render;
+  f.game.R.render = () => { shadows.push(f.renderer.shadowMap.needsUpdate); f.renderer.shadowMap.needsUpdate = false; render(); };
+  add(scene, object('shot', { visible: false }));
+  const group = object('keepers', { isMesh: false, program: null });
+  add(group, object('vac', { castShadow: true }));
+  add(group, object('never compiled', { program: null }));
+  let open = 0;
+  f.G.withSpecialKeepers = (use) => { open++; try { return use(group); } finally { open--; } };
+  const result = await warmFirstDraws(f.game, f.m, f.G, { wait: async () => assert.equal(open, 0), perFrame: 1 });
+  assert.deepEqual([result.drawn, result.skipped], [2, 0]);
+  assert.deepEqual(f.drawn, ['shot', 'vac']);
+  assert.deepEqual(shadows, [false, true]);
+  assert.equal(scene.children.includes(group), false);
+  assert.equal(f.renderer.shadowMap.needsUpdate, true);
+});
+
+test('first draws take what cannot have been shown yet before culled scenery and tier twins', () => {
+  const f = firstDrawFixture(), { object, add, scene } = f;
+  add(scene, object('stage'));
+  const root = add(scene, object('root', { isMesh: false, program: null }));
+  const body = add(root, object('body', { userData: { iwMat: 'skin' } })), twin = { name: 'twin' };
+  f.programs.set(twin, { currentProgram: { id: 'twin' } });
+  add(scene, object('splash', { visible: false }));
+  add(scene, object('drops', { isInstancedMesh: true, count: 0 }));
+  const actors = [{ character: { root, lodSets: [{ list: [body] }], _ditherMat: () => twin } }];
+  const order = collectFirstDraws(f.renderer, scene, actors, object('special')).map((j) => (j.material || j.o.material).name);
+  assert.deepEqual(order, ['splash', 'drops', 'special', 'body', 'stage', 'twin']);
 });
