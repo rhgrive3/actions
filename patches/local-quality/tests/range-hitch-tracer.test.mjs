@@ -1115,3 +1115,51 @@ test('aborting a wrapped frame clears its synchronous contribution instead of le
     assert.equal(latest.workTiming.consistent,true);
   } finally {tracer.dispose();}
 });
+
+test('real Copy fallback distinguishes subscribed and denied shared GC/LoAF observers across reset',async()=>{
+  for(const denied of [['gc','long-animation-frame'],['long-animation-frame']]){
+    const f=worldFixture(),nodes=[],subscriptions=new Map();
+    class Observer{
+      static supportedEntryTypes=['gc','long-animation-frame','event','resource','longtask'];
+      constructor(fn){this.fn=fn;}
+      observe(opts){if(denied.includes(opts.type))throw Error('observer unavailable');subscriptions.set(opts.type,this.fn);}
+      disconnect(){} takeRecords(){return [];}
+    }
+    const node=name=>({nodeName:name,style:{},dataset:{},children:[],listeners:{},setAttribute(){},
+      appendChild(child){this.children.push(child);},
+      addEventListener(type,fn){this.listeners[type]=fn;},
+      remove(){},focus(){},select(){}});
+    f.env.PerformanceObserver=Observer;
+    f.env.document={body:{appendChild(x){x.parentNode=this;nodes.push(x);}},documentElement:{lang:'en'},createElement:node};
+    f.env.navigator={clipboard:{writeText:async()=>{throw Error('clipboard unavailable');}}};
+    const p=createFrameTimingProbe({env:f.env,game:f.game,now:f.now});
+    try{
+      assert.ok(await p.ready,p.snapshot().traceError || 'frame tracer should initialize');
+      const button=nodes.find(n=>n.id==='inkwave-copy-frame-trace');
+      const copy=async()=>{
+        await button.listeners.click();
+        assert.equal(button.textContent,'Select text to copy');
+        return JSON.parse(nodes.find(n=>n.nodeName==='textarea').value);
+      };
+      const a=await copy(), caps=a.commonTimeline.coverage.capabilities;
+      assert.equal(a.schema,'inkwave-v1');
+      assert.equal(caps['browser.long-animation-frame'].status,'unavailable');
+      assert.match(caps['browser.long-animation-frame'].reason,/cannot subscribe/i);
+      assert.equal(caps['browser.gc'].status,denied.includes('gc')?'unavailable':'not-sampled');
+      assert.equal(a.phases.gc.status,denied.includes('gc')?'unavailable':'observing');
+      assert.equal(a.phases.gc.entryDuration,null);
+      assert.equal(caps['browser.event'].status,'not-sampled');
+      if(!denied.includes('gc')){
+        f.tick(5);subscriptions.get('gc')({getEntries:()=>[{startTime:f.now(),duration:.2}]});
+        const b=await copy();
+        assert.equal(b.commonTimeline.coverage.capabilities['browser.gc'].status,'measured');
+        assert.equal(b.phases.gc.entryDuration.n,1);
+        p.reset();
+        const after=await copy(), next=after.commonTimeline.coverage.capabilities;
+        assert.equal(next['browser.gc'].status,'not-sampled');
+        assert.equal(next['browser.long-animation-frame'].status,'unavailable');
+        assert.equal(after.phases.gc.entryDuration,null);
+      }
+    }finally{p.dispose();await p.ready;}
+  }
+});

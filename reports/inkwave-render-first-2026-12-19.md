@@ -404,7 +404,7 @@ SharedArrayBuffer には `crossOriginIsolated` が必要で、配信側で `Cros
 - ヘッドレス Chromium がソフトウェア合成で動き、毎フレーム WebGL 画面を同期で読み戻しているためである。`--enable-gpu-compositing` などのフラグでは解消しなかった。
 - 実機の GPU 合成ではこの読み戻しは起きない。このため、このコンテナでのフレーム時間の A/B（描画先行・早出しを含む）は GPU 待ちの影響を実機と違う形で含む。描画先行の fps 改善の一部も、この読み戻しの前に GPU 処理を進められたことによる可能性がある。
 
-### GPU への早出し（`patches/local-quality/early-flush-adapter.mjs`、既定オフ）
+### GPU への早出し（`patches/local-quality/early-flush-adapter.mjs`、2026-12-25 から iPhone/iPad のみ既定オン）
 
 - 世界の描画を出した直後、HUD・メニュー更新の前に `gl.flush()` を呼ぶ。同じコールバックの中なので、表示は遅れず、画像・GL 命令の順序・シミュレーションは変わらない。
 - `?iwEarlyFlush=1` / `game.earlyFlush = true` で有効化。デバッグ出力の `pacing.earlyFlush`（`on`、`flushes`）で確認できる。
@@ -416,7 +416,15 @@ SharedArrayBuffer には `crossOriginIsolated` が必要で、配信側で `Cros
 | tidewater | 121.8 → 120.1 ms | +1.3% | 150.2 → 137.0 ms |
 | mincemeat | 201.8 → 228.4 ms | −11.7% | 225.8 → 268.1 ms |
 
-- 同時に練習場の同一性検証が動いていたことと、上の読み戻しのため、この環境では効果を判別できない（ばらつきの範囲）。端末での A/B が必要で、既定はオフのまま。
+- 同時に練習場の同一性検証が動いていたことと、上の読み戻しのため、この環境では効果を判別できない（ばらつきの範囲）。端末での A/B が必要で、このときは既定をオフのままとした。
+
+**2026-12-25 iPhone/iPad だけ既定オンに変更**
+
+- **端末実測（ユーザー提供、17フレーム、解像度1.0倍）:** フレーム間隔 − 画面側CPU − GPU時間 の中央値が 1.1 ms。CPU（約7 ms）と GPU（15〜26 ms）がほぼ直列という見方と整合する。同時実行の区間を直接観測したものではない。
+- **WebKit のソース（main、2026-12-25 に閲覧。端末の Safari の版とは一致しない可能性がある）:** ANGLE の Metal 実装 `ContextMtl.mm` は、ためた命令を `glFlush`、描画パス16個または描画数の上限、コールバック後の表示準備（`prepareForDisplayWithFinishedSignal` → `waitUntilWorkScheduled`）で GPU に渡す。途中の上限に達しなければ、HUD の処理が終わるまで GPU は残りの描画を始めない。
+- **判断:** 直列の端末では、早く渡した分だけ GPU の完了も早まる見込み。画像、GL 命令の順序、シミュレーション、入力の扱いは変わらない。表示準備でも同じ `flushCommandBuffer` を通るため、描画結果の保存の追加もない見込み。
+- **効果の上限:** 早出しから表示準備までの CPU 時間（HUD・メニュー更新と、その後のページ更新）。約3.5 ms の描画処理や、描画より前の処理は重ならない。
+- **未確認:** 端末での効果。`?iwEarlyFlush=0` と `=1` で `gapP50` を比べる。Android・PC は測定がないため既定オフのまま。
 
 ### ポストプロセスの統合
 

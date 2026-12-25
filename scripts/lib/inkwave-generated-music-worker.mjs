@@ -3,7 +3,7 @@ import {recordNativeModuleWorkerCreation,observeNativeModuleWorker,bindNativeMod
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {parse} from '../../patches/loading-cache/vendor/acorn.mjs';
-import {MUSIC_TIMER_SOURCE} from './inkwave-roller-blob-provenance.mjs';
+import {MUSIC_TIMER_SOURCE,REVIEWED_MUSIC_TIMER_SOURCES} from './inkwave-roller-blob-provenance.mjs';
 export const NATIVE_MUSIC_TIMER_SOURCE=MUSIC_TIMER_SOURCE;
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const GENERATED='@generated/native-music-timer-worker';
@@ -21,7 +21,7 @@ export function recordBlobWorkerCreation(e,p,origin,frame){
  assert(!p.error,p.error);const u=new URL(p.url);assert(u.protocol==='blob:'&&u.origin===origin,'Foreign Blob creation');
  assert.equal(p.mime,'text/javascript');assert.equal(p.workerOptions,'default');
  assert(Array.isArray(p.bytes)&&p.bytes.length<=4096&&p.bytes.every(n=>Number.isInteger(n)&&n>=0&&n<=255));
- const bytes=Buffer.from(p.bytes);assert.equal(bytes.length,p.size);assert.equal(bytes.toString('utf8'),MUSIC_TIMER_SOURCE);
+ const bytes=Buffer.from(p.bytes);assert.equal(bytes.length,p.size);assert(REVIEWED_MUSIC_TIMER_SOURCES.includes(bytes.toString('utf8')),'Unreviewed Blob worker bytes');
  assert(!e.creations[p.url]&&Object.keys(e.creations).length<16,'Duplicate or excessive Blob creation');
  const creator=caller(p.creationStack,origin),worker=caller(p.workerStack,origin);
  assert.equal(worker.path,creator.path);e.creations[p.url]={creator,worker,body:bytes.toString('utf8')};
@@ -60,7 +60,7 @@ function derive(source){
  assert(blob?.type==='NewExpression'&&blob.callee.name==='Blob'&&blob.arguments.length===2);
  const parts=blob.arguments[0],opts=blob.arguments[1];assert(parts?.type==='ArrayExpression'&&parts.elements.length===1);
  const value=parts.elements[0].type==='Identifier'?binding(scopes.get(create),parts.elements[0].name)?.init:parts.elements[0];
- assert(value?.type==='Literal'&&value.value===MUSIC_TIMER_SOURCE,'Pinned native timer bytes absent');
+ assert(value?.type==='Literal'&&REVIEWED_MUSIC_TIMER_SOURCES.includes(value.value),'Pinned native timer bytes absent');
  assert(opts?.type==='ObjectExpression'&&opts.properties.length===1&&
    (opts.properties[0].key.name||opts.properties[0].key.value)==='type'&&opts.properties[0].value.value==='text/javascript');
  assert.equal(worker.arguments.length,1);assert.equal(worker.arguments[0].type,'Identifier');
@@ -112,7 +112,9 @@ export function verifyGeneratedWorkerRows(loaded,manifest){
  assert.equal(hash(Buffer.from(proof.creatorSourceUtf8)),owner.sha256,'Creator source is not the actually loaded bytes');
  assert.equal(owner.bytes,Buffer.byteLength(proof.creatorSourceUtf8));assert.equal(owner.sha256,manifest.artifacts[path]);assert.equal(p.creatorSha256,owner.sha256);
  assert.deepEqual(proof.calls,derive(proof.creatorSourceUtf8),'Callsites are not derived from pinned creator');
- assert.equal(row.sha256,hash(Buffer.from(MUSIC_TIMER_SOURCE)));assert.equal(row.bytes,Buffer.byteLength(MUSIC_TIMER_SOURCE));return true;
+ const served=REVIEWED_MUSIC_TIMER_SOURCES.find(source=>row.sha256===hash(Buffer.from(source)));
+ assert(served,'Unreviewed Blob worker bytes');assert.equal(row.bytes,Buffer.byteLength(served));
+ assert(proof.creatorSourceUtf8.includes(JSON.stringify(served))||proof.creatorSourceUtf8.includes("'"+served+"'"),'Creator holds a different timer version');return true;
 }
 // Serialized into the captured page. Native constructors and immutable Blob data
 // are retained; the wrapper observes only, before the page creates any worker.

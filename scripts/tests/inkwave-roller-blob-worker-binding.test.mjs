@@ -57,7 +57,10 @@ test('repeated identical owner loads bind two distinct native timers without acc
 test('minified native timer keeps lexical URL identity across callback name reuse',async()=>{
  const {transform}=await import('esbuild');
  const fs=await import('node:fs');
- const source=fs.readFileSync(new URL('../../inkwave-public/src/audio/music.js',import.meta.url),'utf8');
+ const upstream=fs.readFileSync(new URL('../../inkwave-public/src/audio/music.js',import.meta.url),'utf8');
+ // audio-adapter.mjs replaces the timer literal at build time.
+ const source=upstream.replace(/const src = 'let id=0;onmessage=[^']*';/,()=>`const src = '${SOURCE}';`);
+ assert.notEqual(source,upstream);
  const {code}=await transform(source,{minify:true,format:'esm',target:'es2022'});
  const f=await fixture(ORIGIN,code);await native(f);
  const nested=creatorCode.replace('return new Worker(url);','const onerror=()=>{const url=this.worker;return url;};return new Worker(url);');

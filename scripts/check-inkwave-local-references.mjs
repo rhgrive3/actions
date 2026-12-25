@@ -148,7 +148,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "target": "patches/splatoon3/runtime/clock.mjs",
     "inputKey": "patch/runtime/clock.mjs",
     "sourceInputKey": "upstream/src/dev/profile-lab-child.mjs",
-    "sourceSha256": "f1343750165a19873a4a0da49c1a2704d1e925760d6102a7702cee8a12ed678e",
+    "sourceSha256": "3d7b1903e41735b609378393aa45184ccb059f8fbdaad100773b0930cf94e973",
     "targetSha256": "24f76cd3764943599d02022ea35a382e21ba6bfbf1c104dbed8dcaaf070b88e8"
   }
 ]);
