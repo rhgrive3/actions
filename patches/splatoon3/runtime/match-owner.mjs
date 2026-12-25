@@ -79,6 +79,8 @@ function initial(G, m, game) {
     profile: game.profile,
     teamHex: G.teamHex,
     quality: fields(G.quality),
+    // ?nativePerfDisable=unseen-poses poses every bot on every step again.
+    unseenPoses: !/[?&]nativePerfDisable=(?:[^&]*,)?unseen-poses(?:[,&]|$)/.test(globalThis.location?.search ?? ''),
     level,
     optimization: G.level._nativeOptimization,
     size: G.paint.size,
