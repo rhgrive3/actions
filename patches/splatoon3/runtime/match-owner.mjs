@@ -1,5 +1,6 @@
 import { characterThrottleSlot } from '../../local-quality/distance-offscreen-throttle.mjs';
 import { on } from '../../../src/core/ctx.js';
+import { createWorkerAimSettingsDelta } from './match-aim-settings.mjs';
 import { runSimulation } from './clock.mjs';
 import {
   capturePadMotion,
@@ -78,6 +79,8 @@ function initial(G, m, game) {
     profile: game.profile,
     teamHex: G.teamHex,
     quality: fields(G.quality),
+    // ?nativePerfDisable=unseen-poses poses every bot on every step again.
+    unseenPoses: !/[?&]nativePerfDisable=(?:[^&]*,)?unseen-poses(?:[,&]|$)/.test(globalThis.location?.search ?? ''),
     level,
     optimization: G.level._nativeOptimization,
     size: G.paint.size,
@@ -203,6 +206,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       if (!host._iwDebtUndrawnSlice && G.rig?.mode === 'follow' && dt > 0) (betweenTicks ??= []).push(dt);
       return true;
     }
+    const aimSettingsDelta = createWorkerAimSettingsDelta();
     const owner = {
       ownsJumpAim: !verify,
       advance(host, dt, options = {}, clock) {
@@ -305,6 +309,12 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           }
           packet.count = clock.ticks - before;
           if (!packet.count && !sample) return rememberAim(host, dt);
+          // A verify frame may have advanced no fixed tick. Never consume a
+          // settings delta into a packet that is discarded before enqueueing.
+          if (consume || (verify && !freeze)) {
+            const delta = aimSettingsDelta(G.settings);
+            if (delta) packet.aimSettings = delta;
+          }
           // Apply to the next admitted boundary even for frozen debt. Do not
           // consume this while zero-tick frames or a full queue reject work.
           if (map?.takeMenuTakeover()) packet.menuTakeover = true;

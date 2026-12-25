@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { MessageChannel, receiveMessageOnPort } from 'node:worker_threads';
 import { boot, pad, STEP } from '../../reliability/tests/pause-fixture.mjs';
 import * as bridge from '../runtime/match-bridge.mjs';
+import * as aimTools from '../runtime/match-aim-settings.mjs';
 import { FixedClock, installClock, runSimulation } from '../runtime/clock.mjs';
 
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
@@ -31,7 +32,7 @@ async function workerMatch(weapon) {
   const { port1, port2 } = new MessageChannel();
   const pass = f => function (g, dt, opts) { installClock({ G: worker.G }); return f(g, dt, opts); };
   const step = vm.runInNewContext(stepText + '\nstep;', {
-    ...bridge, G: worker.G, camera() {}, runSimulation: pass(runSimulation), diagnosticRandom: null
+    ...bridge, ...aimTools, G: worker.G, camera() {}, runSimulation: pass(runSimulation), diagnosticRandom: null
   });
   worker.G.game = worker.game;
   worker.G.input = worker.input;
@@ -46,7 +47,7 @@ async function workerMatch(weapon) {
     receive(data) { this.onmessage({ data }); }
   }
   const prepare = vm.runInNewContext(code + '\nprepare;', {
-    ...bridge, Worker: Thread, URL, performance, structuredClone, setTimeout, clearTimeout,
+    ...bridge, ...aimTools, Worker: Thread, URL, performance, structuredClone, setTimeout, clearTimeout,
     createSmoother: () => ({ record() {}, draw() {}, settle() {} }),
     cameraSample: () => ({ mode: 'fixed' }),
     // Startup and presentation are outside this authority-only fixture.

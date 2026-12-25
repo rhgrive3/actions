@@ -1,4 +1,5 @@
 import { Match } from '../../../src/game/match.js';
+import { applyWorkerAimSettingsDelta } from './match-aim-settings.mjs';
 import { G, on } from '../../../src/core/ctx.js';
 import { NavGraph } from '../../../src/game/nav.js';
 import { NativeLevel, NativePhysics } from '../../native-stages/runtime/engine.mjs';
@@ -179,6 +180,8 @@ async function init(d) {
   }
   if (d.turfPack) await NativeLevel.admitWorkerTurfPack(d.level, d.turfPack, nativeStageBuild, d.optimization);
   verify = d.verify;
+  // The page draws its own poses. `verify` compares both sides tick by tick.
+  G.poseUnseen = !verify && d.unseenPoses !== false;
   const input = Object.create(Input.prototype);
   Object.assign(input, {
     keys: new Set(),
@@ -370,6 +373,7 @@ function step(d, hidden = false) {
     for (const dt of d.beforeAim) G.rig._advanceJumpAim(jump, jump?.phase === 'flight', dt);
   }
   if (d.input) {
+    if (d.aimSettings) applyWorkerAimSettingsDelta(G.settings, d.aimSettings);
     installInput(input, d.input);
     if (input.mobile && m.controller) input.mobile.onMapChange = (open) => m.controller.setTurfMap(open);
     if (d.mapCommands) applyMap(m, d.mapCommands);

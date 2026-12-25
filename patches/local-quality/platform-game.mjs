@@ -1,4 +1,4 @@
-import { getPlatformLifecycle, afterPaintSelector, PlatformFrameDriver } from './platform-lifecycle.mjs';
+import { getPlatformLifecycle, afterPaintSelector, createFrameFences, frameAheadSelector, PlatformFrameDriver } from './platform-lifecycle.mjs';
 import { watchGuestMatchEnd } from './platform-match-watch.mjs';
 import { resetPlatformInput } from './platform-input.mjs';
 import { releaseHiddenRankedHost } from './platform-ranked-handoff.mjs';
@@ -384,6 +384,8 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       });
     }, clear, frameRate);
     r.driver.afterPaint = afterPaintSelector(game, env);
+    r.driver.fences = createFrameFences(() => game.R?.renderer?.getContext?.() ?? null);
+    r.driver.ahead = frameAheadSelector(game, env);
     r.snapshot = () => ({ ...owner.snapshot(), frame: r.driver.snapshot(), simulation: r.simulation.snapshot(), rendererLost: r.rendererLost,
       gyro: game.input?.mobile?.gyro?.platformStatus,
       audio: { state: G.audio?.ctx?.state ?? 'uninitialized', needsGesture: !!G.audio?._platformAudio?.needsGesture,
