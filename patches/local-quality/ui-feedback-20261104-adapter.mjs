@@ -187,7 +187,10 @@ const SWAP_GUARD = `      // ${MARKER}: at most one leaving screen; heavy screen
       for (const stale of this.layer.querySelectorAll(':scope > .iw-screen.is-leaving')) if (stale !== oe) stale.remove();
       const iwTouch = document.documentElement.classList.contains('iw-touch') || this.el.classList.contains('is-touch');
       const iwHeavy = ['loadout', 'settings', 'locker', 'setup', 'online', 'howto', 'credits'];
-      if (opts.pausedBattle || (iwTouch && (iwHeavy.includes(old.name) || iwHeavy.includes(name)))) oe.remove();
+      // The home canvas and battle cards both own large composited layers.
+      // Retire one before mounting the other, including on a fast reversal.
+      const homeBattle = (old.name === 'main' && name === 'mode') || (old.name === 'mode' && name === 'main');
+      if (homeBattle || opts.pausedBattle || (iwTouch && (iwHeavy.includes(old.name) || iwHeavy.includes(name)))) oe.remove();
 `;
 
 const BACKDROP_PIN = `    // ${MARKER}: full-cover backdrop layers stay put while a screen scrolls.

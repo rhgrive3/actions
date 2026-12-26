@@ -64,3 +64,21 @@ test('specials, death, the local player, replicas, other states and the page kee
     assert.equal(f.calls.length, 20, `case ${i}`);
   });
 });
+
+test('procedural Worker bots reach six ticks only while no pose consumer needs them', () => {
+  for (let slot = 0; slot < 8; slot++) {
+    const { ch, s, calls } = fixture(slot);
+    ch.proceduralBotPose = true;
+    for (let i = 0; i < 360; i++) {
+      if (i >= 180 && i % 5 === 0) assert.ok(Math.abs(ch.getMuzzle() - i * DT) < 1e-9);
+      if (i === 180) assert.ok(calls.length >= 30 && calls.length <= 32);
+      ch.update(DT, s);
+    }
+    assert.ok(calls.every(([dt]) => dt <= .1));
+    assert.equal(ch._itbDroppedDt, 0);
+    assert.ok(Math.abs(ch.getMuzzle() - 6) < 1e-9);
+    s.firing = true;
+    ch.update(DT, s);
+    assert.deepEqual(calls.at(-1), [DT, true]);
+  }
+});
