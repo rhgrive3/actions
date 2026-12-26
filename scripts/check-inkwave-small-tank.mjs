@@ -38,7 +38,9 @@ try {
   page.on('pageerror',e=>errors.push(String(e)));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
   const bootStarted=Date.now();
   const startup={dpr,elapsedMs:null,entry:null};result.startups.push(startup);
-  const entry=await enterRangeFromMenu(page,'http://127.0.0.1:'+server.address().port,{touch:useWebkit,firstRunTouchPreset:useWebkit,timeout:240000,onProgress:receipt=>{startup.entry=receipt;save();}});
+  // Bounds a hung start only. Passing Chromium runs needed up to 331 s in all on slow
+  // software renderers, and one 240 s wait ended just as the range came up.
+  const entry=await enterRangeFromMenu(page,'http://127.0.0.1:'+server.address().port,{touch:useWebkit,firstRunTouchPreset:useWebkit,timeout:420000,onProgress:receipt=>{startup.entry=receipt;save();}});
   await page.evaluate(()=>{window.__inkwave.debug.freeze();window.__inkwave.debug.freezeBots();});
   Object.assign(startup,{elapsedMs:Date.now()-bootStarted,entry});save();console.log('startup',JSON.stringify(result.startups.at(-1)));
   const kid=await page.evaluate(async()=>{
