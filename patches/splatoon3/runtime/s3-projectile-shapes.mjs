@@ -35,6 +35,7 @@ import { MAIN_WEAPON_CATALOG } from './main-weapon-catalog-data.mjs';
 import { ALTERNATE_WEAPON_KITS } from './alternate-weapon-kits-data.mjs';
 import { poseBirthOffset } from './catalog-pose-birth.mjs';
 import { createInkSheets, FIRE_INK, MACHINE_DRILL } from './s3-ink-sheets.mjs';
+import { hasWallMuzzleBearing, muzzleViewAge } from './shooter-muzzle-droplets.mjs';
 
 const INSTALLED = Symbol.for('inkwave.s3.projectile-shapes.v1');
 const RECORDS = new Map(MAIN_WEAPON_CATALOG.records.map(r => [r.id, r]));
@@ -659,7 +660,13 @@ function drawShooterSplashes(R, system, time) {
 // never replays an old firing. Shooters only feed their splash loop here.
 function fireInk(R, p, kind, f, G, system) {
   p.s3FireSeed = p.seed;
-  if (!(p.age < 4 / 60) || !p.start) return;
+  const drop=p.fidelityWallDrop??p._workerWallDrop, age=muzzleViewAge(p,drop);
+  if (!(age < 4 / 60) || !p.start) return;
+  if (drop) {
+    if (!hasWallMuzzleBearing(drop)) return;
+    // Keep the body axis and tail history separate from the muzzle splash.
+    f=R.splashDir.set(drop.muzzleX,drop.muzzleY,drop.muzzleZ).normalize();
+  }
   const time = Number.isFinite(G?.time) ? G.time : 0, last = R.lastFire;
   // Sourced Brella offsets and Stringer nock margins give one action several
   // start positions. Use its existing native identity, never a time bucket:
@@ -670,15 +677,15 @@ function fireInk(R, p, kind, f, G, system) {
     if (R.fireVolleys.has(volley)) return;
     R.fireVolleys.add(volley);
   } else {
-    if (last.owner === p.owner && last.kind === kind && Math.abs(last.t - (time - p.age)) < 0.02 &&
+    if (last.owner === p.owner && last.kind === kind && Math.abs(last.t - (time - age)) < 0.02 &&
         Math.hypot(last.x - p.start.x, last.y - p.start.y, last.z - p.start.z) < 0.08) return;
-    last.owner = p.owner; last.kind = kind; last.t = time - p.age;
+    last.owner = p.owner; last.kind = kind; last.t = time - age;
     last.x = p.start.x; last.y = p.start.y; last.z = p.start.z;
   }
   const cam = G?.camera?.position;
   if (cam && cam.distanceToSquared(p.start) > 1600) return;
-  if (kind === 'shot') { noteShooterFire(R.splashLoops, p.owner, time - p.age, p.seed || 0, p.owner.color, f, p.start); return; }
-  let at = p.start, t0 = time - p.age, follow = null;
+  if (kind === 'shot') { noteShooterFire(R.splashLoops, p.owner, time - age, p.seed || 0, p.owner.color, f, p.start); return; }
+  let at = p.start, t0 = time - age, follow = null;
   const cfg = FIRE_INK[kind];
   if (kind === 'dualies') {
     // One fixed burst at the firing hand, opening one frame after the round.

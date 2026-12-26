@@ -222,7 +222,7 @@ const RAW_DRAW = ['InitRadius','EndRadius','ChangeFrame','AfterOffsetInitRadius'
 const NATIVE_DRAW = ['initRadius','endRadius','changeTime','tailMin','tailMax','tailSolidTime','worldUnitsPerSourceUnit'];
 const PETALS = ['FourPetalsCenterRadiusRate','FourPetalsPetalRadiusRate'];
 const FIELD_VISUAL_KEYS = new Set(['_iwVisualGroup','_iwVisualKind','_iwVisualEpoch','_iwVisualStartAge','_iwVisualNextSample',
-  '_iwVisualRenderStart','_iwVisualRenderAge','_iwVisualLastNetStep','s3FireSeed']);
+  '_iwVisualRenderStart','_iwVisualRenderAge','_iwVisualLastNetStep','s3FireSeed','_iwShooterMuzzleSeen']);
 const visualMode = new Set(['normal','turret','horizontal','vertical','brush','slosh','arrow','pellet',
   'saber-horizontal','saber-vertical','blaster-jump','variable']);
 

@@ -97,7 +97,12 @@ export function restorePacked(target, { keys, values }, THREE, viewOwnedKey) {
 // Carry only the view boundary, not the WallDrop state/paint scratch.
 export function wallDropView(shot) {
   const d = (shot.type === 'shot' || shot.type === 'drop') && !shot.s3SpecialWeapon && shot.fidelityWallDrop;
-  return d ? { frame: d.frame, x: d.contactX, y: d.contactY, z: d.contactZ } : null;
+  if (!d) return null;
+  const row = { frame: d.frame, x: d.contactX, y: d.contactY, z: d.contactZ };
+  if (shot.age + d.frame / 60 < 4 / 60 && Number.isFinite(d.muzzleX + d.muzzleY + d.muzzleZ)) {
+    row.muzzleX = d.muzzleX; row.muzzleY = d.muzzleY; row.muzzleZ = d.muzzleZ;
+  }
+  return row;
 }
 
 export function restore(target, data, THREE) {

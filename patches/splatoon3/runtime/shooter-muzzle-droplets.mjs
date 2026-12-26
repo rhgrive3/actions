@@ -13,6 +13,15 @@ export function muzzleDropletFamily(p){
 }
 // Retained to preserve the Shooter-only contract used by existing tests/callers.
 export function isOrdinaryShooter(p){return muzzleDropletFamily(p)==='shooter';}
+// The authoritative flight clock freezes on impact. Include elapsed wall
+// frames when deciding whether an unseen muzzle effect still belongs here.
+export function muzzleViewAge(p, drop){
+ return drop ? p.age + drop.frame / 60 : p.age;
+}
+export function hasWallMuzzleBearing(d){
+ const len=d.muzzleX*d.muzzleX+d.muzzleY*d.muzzleY+d.muzzleZ*d.muzzleZ;
+ return Number.isFinite(len)&&len>1e-8;
+}
 export class ShooterMuzzleDroplets{
  constructor(THREE){
   this.next=0;this.count=0;this.drawn=0;this.emitted=0;this._mayHaveLive=false;
@@ -22,12 +31,14 @@ export class ShooterMuzzleDroplets{
  clear(){for(const b of this.pool)b.owner=null;this.next=this.count=this.drawn=this.emitted=0;this._mayHaveLive=false;}
  observe(p,time,system,camera){
   const family=muzzleDropletFamily(p);
-  if(family!=='splatling'||p.delay>0||p._iwShooterMuzzleSeen||!p.owner?.color||!(p.age>=0&&p.age<4/60)||!p.start)return;
+  if(family!=='splatling'||p.delay>0||p._iwShooterMuzzleSeen||!p.owner?.color||!p.start)return;
+  const drop=p.fidelityWallDrop??p._workerWallDrop, age=muzzleViewAge(p,drop);
+  if(!(age>=0&&age<4/60)||drop&&!hasWallMuzzleBearing(drop))return;
   p._iwShooterMuzzleSeen=true;
   if(camera&&camera.distanceToSquared(p.start)>900)return;
   const b=this.pool[this.next];this.next=(this.next+1)%this.pool.length;
   this._mayHaveLive=true;b.owner=p.owner;b.wid=p.owner.weapon?.id;b.family=family;
-  b.t=time-p.age;b.seed=p.seed||0;b.phaseMask=0;b.pos.copy(p.start);
+  b.t=time-age;b.seed=p.seed||0;b.phaseMask=0;b.pos.copy(p.start);
   // Dualies must retain the fired hand's actual physical nozzle. Calling the
   // single getMuzzle() socket here would pull BOTH hands onto the right pistol.
   // Catalogue raw sockets may have a same-tick presentation-only pose delta;
@@ -42,7 +53,8 @@ export class ShooterMuzzleDroplets{
    if(Number.isFinite(this.origin.x+this.origin.y+this.origin.z)&&
       this.origin.distanceToSquared(p.start)<4)b.pos.copy(this.origin);
   }
-  b.dir.copy(p.vel);if(b.dir.lengthSq()<1e-8)b.dir.set(0,0,1);else b.dir.normalize();
+  if(drop)b.dir.set(drop.muzzleX,drop.muzzleY,drop.muzzleZ).normalize();
+  else{b.dir.copy(p.vel);if(b.dir.lengthSq()<1e-8)b.dir.set(0,0,1);else b.dir.normalize();}
   if(Math.abs(b.dir.y)<.95)b.right.set(-b.dir.z,0,b.dir.x).normalize();else b.right.set(1,0,0);
   b.up.crossVectors(b.dir,b.right);this.emitted+=SHOOTER_MUZZLE_COSMETICS.drops;
  }
