@@ -358,6 +358,16 @@ for(const fading of [false,true])test('same-owner healthy canplay repetition bef
  events.splice(i,0,e);const r=classifyFixture(f);assert.deepEqual(r.unexpected,[]);assert.equal(r.expectedRetirements.length,1);
 });
 
+// CI on f746511d: the shared runner stalled for 78 ms, then the track played and retired as usual.
+test('a stalled load that recovers before the first canplay is harmless; any other stall is not',()=>{
+ const stalled=(at,edit=()=>{})=>{const f=structuredClone(retirementFixture),events=f.mediaTrace.records,i=events.findIndex(e=>e.element===1&&e.event===at),
+  e=structuredClone(events.find(e=>e.element===1&&e.event==='media-canplay'));
+  e.event='media-stalled';e.wall=events[i].wall;e.mono=events[i].mono;edit(e,f);events.splice(i,0,e);return classifyFixture(f);};
+ const good=stalled('media-canplay');assert.deepEqual(good.unexpected,[]);assert.equal(good.expectedRetirements.length,1);
+ for(const at of ['media-loadstart','pause-before','load-before','media-abort'])assert.equal(stalled(at).unexpected.length,1,at);
+ for(const edit of [e=>e.owners[0].failed=true,e=>e.owners[0].disposed=true,e=>e.owners[0].current=false,e=>e.inflightRequestIDs=[999],e=>e.src='https://example.test/other.mp3',e=>e.mediaError={code:2,message:'network'},
+  (_,f)=>{f.mediaTrace.records=f.mediaTrace.records.filter(e=>!(e.element===1&&e.event==='media-canplay'));}])assert.ok(stalled('media-canplay',edit).unexpected.length>0,String(edit));
+});
 
 test('same observer resolves projectile __G music ownership without a separate weaker trace',()=>{
  const source=installContextMediaTrace.toString(),c=vm.createContext({});
