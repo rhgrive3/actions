@@ -102,6 +102,7 @@ function describeNativeResources(){
  return {stage:G.level?.manifest?.id||G.level?.layout?.id||null,stageLoads:nativeBuilds,
   textures:info?.memory?.textures??null,geometries:info?.memory?.geometries??null,programs:info?.programs?.length??null};
 }
+function currentWorld(){return G;}
 function nativeStageActive(){
  const pending=ACTIVE_NATIVE_PENDING;
  return !!G.level?.native||!!(pending&&!pending.controller.signal.aborted&&pending.current());
@@ -225,7 +226,7 @@ export function buildNativeWorld(game,map,current){
   game._nativePendingBuild=pendingBuild;
   ACTIVE_NATIVE_PENDING=pendingBuild;
   nativeBuilds++;
-  watchNativeContextLoss(G.renderer.domElement,nativeStageActive,{describe:describeNativeResources});
+  watchNativeContextLoss(G.renderer.domElement,nativeStageActive,{describe:describeNativeResources,world:currentWorld});
   try{
   // Pass the authoritative main-thread touch profile: iPadOS can advertise a Macintosh UA in WorkerNavigator.
   // Constrained stages must not clone large derived arrays through IndexedDB during activation.

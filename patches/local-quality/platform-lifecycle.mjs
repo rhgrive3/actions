@@ -224,7 +224,7 @@ export class PlatformFrameDriver {
         dt = foregroundStall ? Math.min(dt, MAX_PLATFORM_GAP) : 0;
         if (!foregroundStall) elapsed = 0;
       }
-      this.metrics.frames++; this.metrics.maxDelta = Math.max(this.metrics.maxDelta, dt);
+      this.metrics.frames++; this.metrics.maxDelta = Math.max(this.metrics.maxDelta, dt); this.metrics.longest = Math.max(this.metrics.longest || 0, dt);
       try { this.frame(dt, elapsed, time); }
       finally {
         if (generation === this.generation) {

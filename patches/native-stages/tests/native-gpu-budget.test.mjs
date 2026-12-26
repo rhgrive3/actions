@@ -149,10 +149,16 @@ test('a loss while another app was in front does not lower the quality; a loss o
       let clock = 100000, lost; const notes = [];
       const overlay = { querySelector: () => null, insertBefore: node => notes.push(node.textContent) };
       const document = { hidden, querySelector: () => overlay, createElement: () => ({ style: {} }) };
+      const driver = { metrics: { frames: 30, longest: .05 } }, game = { platform: { driver }, R: {} };
+      const world = () => ({ game, renderer: { info: { render: { calls: 9, triangles: 5000 }, memory: { textures: 5, geometries: 6 }, programs: [] } } });
       // The page came back before this listener was even registered.
-      watchNativeContextLoss({ addEventListener: (_, fn) => { lost = fn; } }, () => true, { env: { document, performance: { now: () => 630000 } }, now: () => clock,
+      watchNativeContextLoss({ addEventListener: (_, fn) => { lost = fn; } }, () => true, { env: { document, performance: { now: () => 630000 } }, now: () => clock, world,
         shownAt: () => back === null ? null : clock - back, describe: () => ({ stage: 'inkblot', stageLoads: 2, textures: 5, geometries: 6, programs: 7 }) });
+      game.flightLog.sample(); driver.metrics.frames = 51;
       lost();
+      const kept = lastNativeContextLoss(store), row = Object.fromEntries(kept.columns.map((c, i) => [c, kept.log.at(-1)[i]]));
+      assert.deepEqual([row.frames, row.calls, row.ktris, row.hidden], [21, 9, 5, hidden ? 1 : 0], 'the seconds before the loss are kept');
+      assert.equal(typeof kept.memory.totalMb, 'number'); assert.match(notes.at(-1), /記録をコピー/);
       assert.equal(nativeGpuTier(store, clock), counted ? 1 : 0, JSON.stringify([hidden, back]));
       assert.equal(lastNativeContextLoss(store).background, !counted);
       assert.match(notes[0], counted ? /描画負荷を下げます/ : /画質は下げません/);

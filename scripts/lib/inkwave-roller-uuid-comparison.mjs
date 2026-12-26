@@ -27,9 +27,10 @@ export const UUID_COMPARISON = Object.freeze({
   // Production composition of the historical Three module: the UUID adapter
   // plus the native-only shadow-color discard reviewed in #2116 and the scene
   // clear deferred past the shadow maps in #2235, and the query that leaves
-  // out an object whose program is still building (no RNG use). Any other
+  // out an object whose program is still building (no RNG use), and buffer
+  // updates widened to whole 4-byte units in #2355 (no RNG use). Any other
   // composer change to Three changes this hash and needs a fresh review.
-  composedModule: 'b91d409092c7de5159a89e218ece4680e098e24fbac26220c87224c6e201a1f5',
+  composedModule: '524a3dc6a2069ba53b25b3cfb8f3be0a2decfdf4a3a5d1233178186e5b5ee21b',
   raw: '6e3595cd58d4704e8fc823e6c9f6b85a955dd56e5448561444d04176e283cf45',
   isolated: 'fd6aba4bb49e5544f860931c8379242980552c3bc6e453a850d356bf4db99760',
   relativePath: 'vendor/three/build/three.module.js',

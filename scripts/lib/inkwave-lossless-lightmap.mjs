@@ -120,7 +120,13 @@ export function optimizeLightmapPng(source) {
     filtered[out] = bestFilter;
     best.copy(filtered, out + 1);
   }
-  const deflated = deflateSync(filtered, { level: 9 });
+  // The best zlib match strategy depends on the image; every one unpacks to the same rows.
+  let deflated = null;
+  for (const strategy of [zlib.constants.Z_DEFAULT_STRATEGY, zlib.constants.Z_FILTERED, zlib.constants.Z_RLE, zlib.constants.Z_HUFFMAN_ONLY])
+    for (const memLevel of [8, 9]) {
+      const candidate = deflateSync(filtered, { level: 9, memLevel, strategy });
+      if (!deflated || candidate.length < deflated.length) deflated = candidate;
+    }
   const encodedIdat = pngChunk('IDAT', deflated);
   let insertedIdat = false;
   const resultChunks = chunks.flatMap(chunk => {

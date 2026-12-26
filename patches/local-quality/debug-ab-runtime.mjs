@@ -522,7 +522,8 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
       btn.addEventListener('click',e=>{e.stopPropagation();start(kind);});
       bar.appendChild(btn);
     }
-    for (const [set,label] of [['parts',ja?'③ 自動で内訳（約1分）':'③ Auto breakdown (1 min)'],
+    for (const [set,label] of [['full',ja?'★ 全部まとめて計測（約2分・これだけでOK）':'★ Measure everything (2 min)'],
+      ['parts',ja?'③ 自動で内訳（約1分）':'③ Auto breakdown (1 min)'],
       ['deep',ja?'④ インクと待ち時間（約1分）':'④ Ink and waiting (1 min)'],
       ['pace',ja?'⑤ 合図を待たずに描く比較（遊びながら約45秒）':'⑤ Early frame start, while playing (45 s)'],
       ['stall',ja?'⑥ カクつきの内訳（遊びながら約45秒）':'⑥ What the stalls are, while playing (45 s)']]) {
