@@ -188,7 +188,7 @@ test('P1-22: start-adapter reserves flow after !net?.tr guard and gates failed e
 test('P1-23: RangeSession.setWeapon calls interruptSpecialForObjective on weapon change (including post-commit throw)', () => {
   const sessionSrc = fs.readFileSync(path.join(ROOT, 'patches/practice-range/runtime/session.mjs'), 'utf8');
   assert.match(sessionSrc, /import\s+\{\s*interruptSpecialForObjective\s*\}\s+from\s+['"]\.\.\/\.\.\/splatoon3\/runtime\/all-specials\.mjs['"]/);
-  const setWeaponSrc = section(sessionSrc, '  setWeapon(id) {', '\n  resetPaint() {');
+  const setWeaponSrc = section(sessionSrc, '  _warmWeapon(id, current) {', '\n  resetPaint() {');
 
   const interrupted = [];
   class FakeProjectiles {}
