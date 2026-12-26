@@ -113,7 +113,7 @@ test('Spinner gravity-unknown fallback paints each crossed release coordinate on
  const p=f.G.projectiles.list.find(x=>x.catalog?.r.id==='s3-spinner-quick');
  assert.ok(p,'partial-charge Spinner releases real rounds');
  assert.equal(p.catalog.descriptor.splashDropSpec,null,'missing Spinner gravity remains explicitly unresolved');
- let stamps=[];f.G.paint.splat=(at,radius)=>{stamps.push({z:at.z,radius});return 0;};
+ let stamps=[];f.G.paint.splat=(at,radius,_team,opts)=>{stamps.push({z:at.z,radius,kind:opts.kind});return 0;};
  f.G.physics.raycast=(at,dir,d,out)=>{out.hit=true;out.point.copy(at).setY(0);out.face=0;out.normal.set(0,1,0);return out;};
  f.G.physics.level=null; // isolate deterministic step/cutoffs from scenario meshes
  const d=p.catalog.descriptor,s=p.catalog;
@@ -125,6 +125,7 @@ test('Spinner gravity-unknown fallback paints each crossed release coordinate on
  assert.equal(s.dropCount,5);
  const radii=[1.7388,1.449,1.449,1.449,1.449];
  assert.deepEqual(stamps.map(x=>x.radius),radii);
+ assert.ok(stamps.every(x=>x.kind==='source-splash'),'projected drops never take the grazing-impact outline');
  // Release thresholds are 0,2,4,6,8 m along the flight path. The production
  // floor painter subsequently offsets the paint centre backward by 0.375
  // radius times 1.6(depth-1) for its elongated footprint. It is incorrect to
