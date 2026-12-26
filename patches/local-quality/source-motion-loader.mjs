@@ -27,6 +27,10 @@ async function inflateParts({ parts, gzipSha256, compressedBytes }) {
   if (typeof DecompressionStream !== 'function') throw new Error('Browser does not support DecompressionStream(gzip)');
   return new Response(new Blob([merged]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 }
+// The match Worker takes the joints it never reads out of a verified bank
+// (unseen-source-bones.mjs). Set before the first load; the page keeps every joint.
+let prepareBank = null;
+export const prepareSourceBanks = (prepare) => { prepareBank = prepare; };
 let catalogPromise;
 const pending = new Map(), weak = typeof WeakRef === 'function' ? new Map() : null;
 const loadCatalog = () => catalogPromise ||= (async () => {
@@ -54,7 +58,8 @@ export function loadSourceBank(variant = 'Player00') {
     if (data.byteLength !== meta.byteLength) throw new Error('Source motion binary size mismatch');
     const digest = await sha256(data);
     if (digest && digest !== meta.sha256) throw new Error('Motion binary SHA-256 mismatch');
-    const bank = new SourceBank(meta, data);
+    const ready = prepareBank ? prepareBank(meta, data) : { meta, data };
+    const bank = new SourceBank(ready.meta, ready.data);
     if (weak) { weak.set(variant, new WeakRef(bank)); pending.delete(variant); }
     return bank;
   })().catch(error => { pending.delete(variant); throw error; }));
