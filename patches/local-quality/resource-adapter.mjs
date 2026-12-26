@@ -22,7 +22,7 @@ export function adaptResourceSource(rel, code, replace) {
   }
   if (rel === 'src/game/match.js') {
     patch('    this.events.push({ t: this.duration - this.time, victim, attacker, cause });',
-      '    if (!this.attract) this.events.push({ t: this.duration - this.time, victim, attacker, cause });', 'attract history');
+      '    if (!this.attract && !this.opts?.range) this.events.push({ t: this.duration - this.time, victim, attacker, cause });', 'finite battle history');
     patch('    this.unsubs?.forEach((u) => u());', '    this.unsubs?.forEach((u) => u());\n    this.events.length = 0;', 'history lifetime');
   }
   if (rel === 'src/game/showcase.js') {
