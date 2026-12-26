@@ -308,6 +308,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       };
       canvas.addEventListener('webglcontextlost', lost);
       canvas.addEventListener('webglcontextrestored', restored);
+      r.restoreRenderer = restored; // for a match that rebuilt its graphics after the event
       r.disposers.push(() => { canvas.removeEventListener('webglcontextlost', lost); canvas.removeEventListener('webglcontextrestored', restored); });
     }
     r.driver = new PlatformFrameDriver(owner, (dt, elapsed, time) => {

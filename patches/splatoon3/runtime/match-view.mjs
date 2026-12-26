@@ -237,6 +237,7 @@ function applyWorkerReply(G, m, d, syncMap, detail) {
   }
   detail?.phase('headerAndDeadline',t);
   t = detail?.now();
+  m._inkLog?.append(d.atlas);
   applyPaint(G.paint, d, detail);
   detail?.phase('paintAndCells',t);
   t = detail?.now();

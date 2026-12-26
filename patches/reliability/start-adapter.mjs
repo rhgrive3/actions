@@ -98,6 +98,11 @@ function startup(source, online) {
       if (!m.ranked) await matchThread.prepare(this, G, m, flow, workerMode, {
         reuseTurfPack: params.get('matchWorkerTurfPack') !== '0',
       });
+      // Optional: without it a lost WebGL context ends the match.
+      if (this.matchWorkerStats?.state === 'running' && flow.current()) try {
+        (await import('../patches/splatoon3/runtime/native-context-resume.mjs')).installContextResume(this, G, m,
+          () => applyRuntimeWorldQuality(this, this.settings, this.mobile, { G, effectiveQuality, dressingFor, THREE }));
+      } catch (error) { console.warn('[inkwave] match cannot outlive its WebGL context', error); }
     }`, 'offline worker admission');
   }
   if (online) {

@@ -115,6 +115,12 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   if (rel === 'src/world/environment.js') {
     code = replaceOnce(
       code,
+      '  _rebuildEnvMap() {\n',
+      '  _rebuildEnvMap() {\n    this._envBakeTime = this.time;\n',
+      'context resume: remember the cloud time of the baked sky'
+    );
+    code = replaceOnce(
+      code,
       'uniform int uRectCount;',
       'uniform int uRectCount;\nuniform vec4 uDeckBounds;',
       'perf: declare uDeckBounds AABB uniform in GLSL_DECK'
@@ -504,6 +510,8 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '      !!(G.game?._matchFlow && (!G.match || G.match.attract) && G.game.menus?.current == null);\n' +
       "    const inLiveMatch = !!(G.match && !G.match.attract && G.match.state !== 'results') || startingMatch;\n" +
       '    this._contextLostInMatch = inLiveMatch;\n' +
+      '    // An offline native match keeps its state in its Worker and can go on.\n' +
+      '    if (inLiveMatch && G.game?._contextResume?.lost(this)) return;\n' +
       '    if (inLiveMatch) {\n' +
       '      // The CPU turf grid may remain valid but the game-owned GPU atlas no\n' +
       '      // longer is. Freeze gameplay and stop sending divergent online updates.\n' +
@@ -542,6 +550,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '  _onContextRestored() {\n' +
       '    this._clearContextRestoreWatch();\n' +
       '    if (this._contextLostInMatch) {\n' +
+      '      if (G.game?._contextResume?.restored()) return;\n' +
       '      // Deliberately do not call _buildComposer() and resume: the ink render\n' +
       "      // target's *contents* are gone. A clean reload rebuilds CPU and GPU from\n" +
       '      // one consistent match state rather than displaying incorrect turf.\n' +
@@ -555,6 +564,12 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '      this._contextRecoveryOverlay.remove?.();\n' +
       '      this._contextRecoveryOverlay = null;\n' +
       '    }\n' +
+      '    this._rebuildContextTargets();\n' +
+      '    try { if (G.paint && (!G.match || G.match.attract)) G.paint.clear?.(); } catch {}\n' +
+      "    try { if (G.game?.showcase?.mode === 'results' && G.game.showcase.key?.shadow) G.game.showcase.key.shadow.needsUpdate = true; } catch {}\n" +
+      '  }\n' +
+      '\n' +
+      '  _rebuildContextTargets() {\n' +
       '    try { G.game?.showcase?._releasePortraitTargets?.(false); } catch {}\n' +
       '    if (this.scene && this.camera) {\n' +
       "      try { this._buildComposer(); } catch (error) { console.warn('[inkwave] composer rebuild on context restore', error); }\n" +
@@ -579,8 +594,6 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '      }\n' +
       "    } catch (error) { console.warn('[inkwave] lobby env rebake on context restore', error); }\n" +
       '    try { G.paint?._resetPaintRenderError?.(); } catch {}\n' +
-      '    try { if (G.paint && (!G.match || G.match.attract)) G.paint.clear?.(); } catch {}\n' +
-      "    try { if (G.game?.showcase?.mode === 'results' && G.game.showcase.key?.shadow) G.game.showcase.key.shadow.needsUpdate = true; } catch {}\n" +
       '  }';
 
     code = replaceOnce(

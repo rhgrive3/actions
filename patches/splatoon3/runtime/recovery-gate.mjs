@@ -4,6 +4,11 @@ export function terminalRecoveryRequired(game) {
   return !!(game?.R?._contextLost || game?._nativeWorldRecoveryFatal);
 }
 
+// A match that waits for its graphics (native-context-resume.mjs) still owns the
+// replies of its Worker. Every entry below stays closed until they are back.
+const flowEnded = game => terminalRecoveryRequired(game) &&
+  !(game.R?._contextResuming && !game._nativeWorldRecoveryFatal);
+
 const GUARDED = Symbol.for('inkwave.terminal-recovery.entry.v1');
 export function installRecoveryEntryGuards(Game) {
   const proto = Game.prototype;
@@ -30,7 +35,7 @@ export function installRecoveryEntryGuards(Game) {
       const flow = begin.apply(this, args), current = flow?.current, game = this;
       if (typeof current === 'function') {
         flow.current = function (...values) {
-          return !terminalRecoveryRequired(game) && current.apply(this, values);
+          return !flowEnded(game) && current.apply(this, values);
         };
       }
       return flow;

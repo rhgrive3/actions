@@ -211,28 +211,32 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
     const loss = { at, background, hidden: !!doc?.hidden, sinceShownS: back === null ? null : Math.round(back / 1000), pageAgeS: Math.round((env.performance?.now?.() ?? 0) / 1000), tier, ...detail, ...before };
     try { storage()?.setItem(LOSS_KEY, JSON.stringify(loss)); } catch { /* private mode */ }
     // Renderer's own listener (registered first) has already built the
-    // reload dialog. Explain what the reload changes, if anything.
-    const overlay = doc?.querySelector?.('.iw-webgl-recovery');
-    if (!overlay || overlay.querySelector('.' + NOTE_CLASS)) return;
-    const line = (text, opacity) => {
-      const note = doc.createElement('p');
-      note.className = NOTE_CLASS;
-      note.style.cssText = 'margin:0;font-weight:400;font-size:14px;opacity:' + opacity;
-      note.textContent = text;
-      overlay.insertBefore(note, overlay.querySelector('button'));
+    // reload dialog. Explain what the reload changes, if anything. A match that
+    // first tries to go on builds that dialog later and asks for the note then.
+    const explain = canvas.__nativeGpuNote = () => {
+      const overlay = doc?.querySelector?.('.iw-webgl-recovery');
+      if (!overlay || overlay.querySelector('.' + NOTE_CLASS)) return;
+      const line = (text, opacity) => {
+        const note = doc.createElement('p');
+        note.className = NOTE_CLASS;
+        note.style.cssText = 'margin:0;font-weight:400;font-size:14px;opacity:' + opacity;
+        note.textContent = text;
+        overlay.insertBefore(note, overlay.querySelector('button'));
+      };
+      line(background ? '別の画面に切り替えている間に、端末がゲームの描画を終了したようです。画質は下げません。' :
+        `原典ステージの描画負荷が端末の上限を超えた可能性があります。次回の読み込みから描画負荷を下げます（段階 ${tier}/${NATIVE_GPU_MAX_TIER}）。`, .85);
+      line('記録: ' + [`起動から${loss.pageAgeS}秒`, back === null ? '画面の切り替えなし' : `画面に戻って${loss.sinceShownS}秒`,
+        ...(detail ? [detail.stage, `ステージの読み込み${detail.stageLoads}回`, `画像${detail.textures}`, `形${detail.geometries}`, `シェーダー${detail.programs}`] : [])].filter(Boolean).join(' / '), .6);
+      const copy = doc.createElement('button');
+      copy.type = 'button'; copy.className = NOTE_CLASS; copy.textContent = '切れる直前の記録をコピー';
+      copy.style.cssText = 'font:14px sans-serif;padding:9px 14px;background:#2b323a;color:#fff;border:1px solid #bbc1c8;border-radius:6px';
+      copy.addEventListener?.('click', async () => {
+        try { await env.navigator.clipboard.writeText(JSON.stringify(loss)); copy.textContent = 'コピーしました'; }
+        catch { copy.textContent = 'コピーできませんでした。再読み込み後の計測結果に入ります'; }
+      });
+      overlay.insertBefore(copy, overlay.querySelector('button'));
     };
-    line(background ? '別の画面に切り替えている間に、端末がゲームの描画を終了したようです。画質は下げません。' :
-      `原典ステージの描画負荷が端末の上限を超えた可能性があります。次回の読み込みから描画負荷を下げます（段階 ${tier}/${NATIVE_GPU_MAX_TIER}）。`, .85);
-    line('記録: ' + [`起動から${loss.pageAgeS}秒`, back === null ? '画面の切り替えなし' : `画面に戻って${loss.sinceShownS}秒`,
-      ...(detail ? [detail.stage, `ステージの読み込み${detail.stageLoads}回`, `画像${detail.textures}`, `形${detail.geometries}`, `シェーダー${detail.programs}`] : [])].filter(Boolean).join(' / '), .6);
-    const copy = doc.createElement('button');
-    copy.type = 'button'; copy.className = NOTE_CLASS; copy.textContent = '切れる直前の記録をコピー';
-    copy.style.cssText = 'font:14px sans-serif;padding:9px 14px;background:#2b323a;color:#fff;border:1px solid #bbc1c8;border-radius:6px';
-    copy.addEventListener?.('click', async () => {
-      try { await env.navigator.clipboard.writeText(JSON.stringify(loss)); copy.textContent = 'コピーしました'; }
-      catch { copy.textContent = 'コピーできませんでした。再読み込み後の計測結果に入ります'; }
-    });
-    overlay.insertBefore(copy, overlay.querySelector('button'));
+    explain();
   }, false);
 }
 
