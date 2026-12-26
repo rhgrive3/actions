@@ -33,7 +33,28 @@ export async function enterRangeFromMenu(page, base, {touch=false, firstRunTouch
   const receipt={route:['main'],gestures};onProgress(receipt);
   for(const [id,menu] of [['play','mode'],['mode-range',null]]) {
     const selector=`.iw-ui [data-id="${id}"]`;
-    await page.evaluate(selector=>{
+    // Monitor setup, readiness, the pointer action and the receipt all use
+    // this one action budget. Playwright evaluate() has no timeout option.
+    const deadline=Date.now()+timeout;
+    const expired=()=>{
+      const error=new Error('Range menu action deadline exceeded');error.name='TimeoutError';return error;
+    };
+    const remaining=()=>{
+      const ms=deadline-Date.now();
+      if(ms>0)return ms;
+      throw expired();
+    };
+    const evaluate=async(fn,arg)=>{
+      let timer;
+      try {
+        const ms=remaining();
+        const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(expired()),ms);});
+        const value=await Promise.race([page.evaluate(fn,arg),timeout]);
+        remaining();
+        return value;
+      } finally {clearTimeout(timer);}
+    };
+    await evaluate(selector=>{
       window.__rangeEntryGesture=null;
       const capture=e=>{
         if(!e.target?.closest?.(selector))return;
@@ -42,18 +63,10 @@ export async function enterRangeFromMenu(page, base, {touch=false, firstRunTouch
       };
       document.addEventListener('click',capture,true);
     },selector);
-    // Readiness and the single pointer action share the old action budget.
-    const deadline=Date.now()+timeout;
-    const remaining=()=>{
-      const ms=deadline-Date.now();
-      if(ms>0)return ms;
-      const error=new Error('Range menu action deadline exceeded');error.name='TimeoutError';throw error;
-    };
     await page.waitForFunction(rangeMenuControlReady,{selector,menu:id==='play'?'main':'mode'},{timeout:remaining()});
     const button=page.locator(selector);
     if(touch)await button.tap({timeout:remaining()});else await button.click({timeout:remaining()});
-    remaining();
-    const gesture=await page.evaluate(()=>window.__rangeEntryGesture);
+    const gesture=await evaluate(()=>window.__rangeEntryGesture);
     if(!gesture?.trusted||gesture.selector!==selector)throw Error('Range entry requires trusted menu input: '+id);
     gestures.push(gesture);onProgress(receipt);
     if(menu){await page.waitForFunction(expected=>window.__inkwave?.menus?.current===expected,menu,{timeout});receipt.route.push(menu);onProgress(receipt);}

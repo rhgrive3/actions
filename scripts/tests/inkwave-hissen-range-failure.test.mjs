@@ -96,9 +96,13 @@ test('action deadline after click is recorded as a timeout',async t=>{
   assert.equal((await readHissenEntryFailure(page,hissenEntryEvidence(),caught)).reason,'timeout');
 });
 
-test('Hissen retains its ordinary trusted entry deadline and does not admit failed evidence',()=>{
+test('Hissen uses the same shared timeout as main and does not admit failed evidence',()=>{
   const s=readFileSync(new URL('../check-inkwave-trislosher-native-matched.mjs',import.meta.url),'utf8');
-  assert.match(s,/enterRangeFromMenu\(page,[^;\n]+timeout:120000/);
+  const entry=s.match(/result\.entry=await enterRangeFromMenu\([^\n]+/)?.[0] ?? '';
+  assert.match(entry,/entryEvidence\?\.progress\(r\)/);
+  assert.doesNotMatch(entry,/\btimeout\s*:/);
+  const shared=readFileSync(new URL('../lib/inkwave-range-menu-entry.mjs',import.meta.url),'utf8');
+  assert.match(shared,/timeout=240000/);
   assert.match(s,/if \(!result\.entry && entryPage\)[^\n]+readHissenEntryFailure/);
   assert.match(s,/entryEvidence\.uncaughtPageError\(e\)/);
   assert.match(s,/if\(entryErrors\)result\.entryDiagnostics=entryErrors;/);
