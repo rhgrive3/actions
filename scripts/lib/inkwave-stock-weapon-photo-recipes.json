@@ -338,22 +338,22 @@
   },
   "s3-slosher-launcher": {
     "camera": [
-      -2.8,
-      1.7,
-      2.5
+      -3.7,
+      1.73,
+      1.74
     ],
-    "rollDeg": 45,
-    "inkHex": 4868678,
+    "rollDeg": 40,
+    "inkHex": 6051150,
     "staticInk": true
   },
   "s3-slosher-launcher-01": {
     "camera": [
-      -2.8,
-      1.7,
-      2.5
+      -3.7,
+      1.73,
+      1.74
     ],
-    "rollDeg": 45,
-    "inkHex": 4868678,
+    "rollDeg": 40,
+    "inkHex": 6051150,
     "staticInk": true
   },
   "s3-spinner-hypershort": {

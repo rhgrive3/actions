@@ -4,7 +4,7 @@
 // lying on the silhouette's top edge above the opening (kept level by animateWeapon), and the native pitcher
 // handle, its thumb lever and the native right-hand grip are kept at the origin. Scale is an estimate (see the
 // reference doc). Everything is procedural geometry.
-import { THREE, Pieces, M, V, box, sphere, slab, topSlab, part, rebuild, pipe, pipeR, cyl, ring, zlathe, ylathe, rotateAbout, sweep, frontSlab, roundRect } from './kit.mjs';
+import { THREE, Pieces, M, V, box, sphere, slab, topSlab, part, rebuild, pipe, pipeR, cyl, ring, zlathe, zcyl, ylathe, rotateAbout, sweep, frontSlab, roundRect } from './kit.mjs';
 
 // Reference pixel -> weapon space for a side render: (gx, gy) = origin in the image, s = metres/pixel.
 // Returns [z, y], the layout slab() takes directly (muzzle toward +Z, up = +Y).
@@ -154,116 +154,181 @@ function triSlosher(d,finish){
   // Preserve the moving part's original mounting plane and both native grips.
   return rebuild(d,{body,ink,parts:{surface:part(liquid,[0,.035,BZ],'ink')}});
 }
-const DRUM_FORM={tilt:Math.PI*.082,cy:.069,cz:.239,aperture:.083,w:.107};
-function screwLocal(g){
-  return g.rotateX(-DRUM_FORM.tilt).translate(0,DRUM_FORM.cy,DRUM_FORM.cz);
+// Front-loading washing-machine form: a standing, continuous chassis with the
+// drum sunk into its front plate. Coordinates are in native Slosher weapon space.
+const MACHINE_FORM={cy:.038,face:.246,rim:.108,bore:.084};
+function machineLoop(w,lo,hi,corner,z){
+  const cut=Math.min(.069,w-corner-.001);
+  return [[-w+corner,hi,z],[-cut,hi,z],[cut,hi,z],[w-corner,hi,z],
+    [w,hi-corner*1.25,z],[w-.003,lo+corner,z],[w-corner,lo,z],
+    [-w+corner,lo,z],[-w+.003,lo+corner,z],[-w,hi-corner*1.25,z]];
 }
-function screwPoint(r,a,z){
-  return [Math.cos(a)*r,Math.sin(a)*r,z];
+// An appliance box is a continuous stamped, normally press-bent shell. The
+// opening in its upper shell is left out of the mesh, not covered with a decal.
+function machineCase(rows,cutTop=false){
+  const v=[],ix=[],n=10;
+  for(const [z,w,lo,hi,chamfer]of rows)for(const q of machineLoop(w,lo,hi,chamfer,z))v.push(...q);
+  for(let k=1;k<rows.length;k++)for(let i=0;i<n;i++){
+    if(cutTop&&i===1&&rows[k-1][0]>=.187&&rows[k][0]<=.237)continue;
+    const a=(k-1)*n+i,b=(k-1)*n+(i+1)%n;
+    ix.push(a,a+n,b,b,a+n,b+n);
+  }
+  return bucketGeometry(v,ix);
 }
-function screwRearClearance(g){
+function machineCircle(r,y,n=40){
+  return Array.from({length:n},(_,k)=>[r*Math.cos(k*2*Math.PI/n),y+r*Math.sin(k*2*Math.PI/n)]);
+}
+function machineNose(g){return g.translate(0,MACHINE_FORM.cy,MACHINE_FORM.face);}
+// The shared lathe auto-orients normals toward the radial exterior. That is
+// right for a cylinder, wrong for the front of a hollow drum. Give the cavity
+// an explicit front-facing bottom and winding. Profile rows run toward the
+// centre of the drum for both the flat bezel and concave inner walls.
+function machineRadial(profile,n=48){
+  const v=[],ix=[];
+  for(const[r,z]of profile)for(const[x,y]of machineCircle(r,0,n))v.push(x,y,z);
+  for(let k=1;k<profile.length;k++)for(let i=0;i<n;i++){
+    const a=(k-1)*n+i,b=(k-1)*n+(i+1)%n;
+    if(profile[k][0]>0)ix.push(a,b,a+n,b,b+n,a+n);else ix.push(a,b,a+n);
+  }
+  return machineNose(bucketGeometry(v,ix));
+}
+
+// Wide twisted risers emerge a few millimetres above the walls. The rails do
+// not span the opening: dark gaps retain the depth and rotation of a drum.
+function machineVane(angle){
+  const v=[],ix=[];
+  for(const[r,z,bend]of [[.0825,-.022,0],[.0805,-.039,.055],[.0755,-.067,.138],[.0658,-.094,.245],[.0508,-.118,.344]]){
+    for(const[dr,da]of [[0,-.116],[-.0038,-.044],[-.0017,.074],[0,.123]]){
+      const d=angle+bend+da;
+      v.push((r+dr)*Math.cos(d),(r+dr)*Math.sin(d),z);
+    }
+  }
+  for(let k=0;k<4;k++)for(let j=0;j<3;j++){
+    const a=k*4+j,b=a+1;
+    ix.push(a,b,a+4,b,b+4,a+4);
+  }
+  return machineNose(bucketGeometry(v,ix));
+}
+// The pressed front frame leans back over the fixed base. Rake the whole
+// forward cabinet (drum, panel, apertures and trim) together; the deformation
+// vanishes into the rear cabinet seam. Legacy carry/weapon mechanics stay put.
+function rakeMachine(g){
   const p=g.attributes.position;
   for(let i=0;i<p.count;i++){
-    const z=p.getZ(i),y=p.getY(i);
-    if(z>=.194)continue;
-    const t=Math.max(0,(z-.162)/.032);
-    // The rear housing is shallow under the carrying aperture; blend
-    // back to the untouched circular bore before reaching its flange.
-    const ceiling=.094+.08*t*t*(3-2*t);
-    if(y>ceiling)p.setY(i,ceiling);
+    const y=p.getY(i),z=p.getZ(i),u=Math.max(0,Math.min(1,(z-.108)/.133));
+    p.setZ(i,z-.132*(y+.100)*u*u*(3-2*u));
   }
-  g.computeVertexNormals();
-  return g;
+  p.needsUpdate=true;g.computeVertexNormals();
 }
 function slosherMachine(d,finish){
-  const neo=finish==='neo',cy=BY+.004,cz=BZ+.012;
-  const C={side:'#66635e',edge:'#878982',shell:'#41423f',shadow:'#292b29',
-    cream:neo?'#252522':'#e2d7ae',rear:neo?'#393632':'#c5b78a',
-    silver:'#cccbc1',satin:'#9a9c96',brass:'#bf9b49',black:'#22211f',inkwell:'#333533'};
-  const body=new Pieces(),ink=new Pieces();
-  // A chunky lower appliance with narrow heel, swept shoulder and visibly
-  // separate grip cabinet. All contours are physical extrusion through X.
-  const plinth=[[.005,-.045],[.015,-.083],[.070,-.103],[.111,-.095],[.140,-.070],
-    [.132,-.018],[.100,.038],[.077,.053],[.029,.043],[.010,.012]];
-  body.add(slab(plinth,.162,0,.006),C.cream,M.satin);
-  body.add(slab([[.004,-.054],[.019,-.080],[.044,-.086],[.043,-.073],[.015,-.057]],.165,0,.002),C.rear,M.print);
-  // A chamfered dark rubber belt follows the bottom edge; angled clamp
-  // plates surround the upper square sleeve behind the moving wash drum.
-  const belt=[[.097,-.096],[.141,-.087],[.153,-.063],[.138,.047],[.107,.088],
-    [.086,.064],[.090,.022],[.118,-.032]];
-  body.add(slab(belt,.174,0,.004),C.shadow,M.satin);
-  const cheek=[[.125,-.071],[.181,-.081],[.217,-.067],[.241,-.037],[.258,.031],
-    [.253,.091],[.233,.126],[.196,.141],[.157,.127],[.134,.099],[.115,.066]];
+  const neo=finish==='neo',cy=BY+.004,cz=BZ+.012,{face,rim,bore}=MACHINE_FORM;
+  const C={rubber:'#262626',seam:'#53534d',edge:'#55574f',panel:'#424441',
+    shadow:'#272824',dark:'#1c1e1a',steel:'#d4d3cb',trim:'#c4c3b8',
+    rear:neo?'#292927':'#cdbd96',rearEdge:neo?'#373632':'#ac976e',
+    brass:'#a78a45',label:'#d5d2b5'};
+  const body=new Pieces(),ink=new Pieces(),grip=new Pieces();
+  // Large pressed front receiver and full-depth rear cabinet share a slight
+  // crown. Their bottom edges stand on the same plane above four mounted feet.
+  const fore=[
+    [.110,.113,-.100,.100,.013],[.127,.121,-.108,.112,.022],[.166,.124,-.109,.136,.021],
+    [.187,.125,-.108,.155,.019],[.220,.125,-.107,.176,.017],[.237,.120,-.104,.174,.018],
+    [.247,.114,-.099,.168,.017],
+  ];
+  const aft=[
+    [.016,.081,-.092,.061,.017],[.026,.104,-.103,.073,.022],
+    [.046,.113,-.105,.081,.023],[.078,.117,-.107,.089,.022],[.108,.114,-.102,.099,.019],
+  ];
+  ink.add(machineCase(fore,true),'#ffffff',M.satin);
+  body.add(machineCase(aft),C.rear,neo?M.rubber:M.satin);
+  const rearFace=machineLoop(...[.087,-.092,.067,.015,.016]).filter((_,k)=>k!==1&&k!==2).map(q=>q.slice(0,2));
+  body.add(frontSlab(rearFace,.014,.013,.0025),C.rearEdge,M.satin);
+  body.add(machineCase([[.105,.115,-.102,.098,.014],[.112,.116,-.103,.101,.014],[.120,.116,-.104,.105,.015]]),C.seam,M.satin);
+  // Open top handle, molded into the chassis. A recessed cavity is actually
+  // visible from the front/top, with four roof edges but no external rail.
+  body.add(topSlab(roundRect(0,.211,.069,.023,.003,2),.006,.133,0),C.dark,M.satin);
+  body.add(topSlab([[-.073,.174],[.073,.174],[.071,.182],[-.071,.182]],.009,.146,.0017),C.panel,M.satin);
+  // Under the rim, the longitudinal insert meets the unchanged left-hand
+  // carry socket (.012,.15,.19) instead of leaving that fist over empty space.
+  grip.add(zcyl(.008,.173,.202,.012,.15,12),C.rubber,M.rubber);
+  grip.add(box(.021,.007,.013,.012,.147,.173,.3,8,4),C.dark,M.satin);
+  ink.add(topSlab([[-.074,.229],[.074,.229],[.088,.241],[.084,.249],[-.084,.249],[-.088,.241]],.017,.171,.0025),'#ffffff',M.satin);
   for(const s of[-1,1]){
-    body.add(slab(cheek,.012,s*.096,.0040),C.side,M.satin);
-    const rimProf=[[.130,-.053],[.171,-.068],[.201,-.058],[.200,-.052],[.172,-.058],[.127,-.045]];
-    body.add(slab(rimProf,.004,s*.104,.001),C.edge,M.satin);
-    body.add(slab([[.021,.006],[.056,.004],[.073,-.019],[.064,-.022],[.051,-.009],[.028,-.019]],.003,s*.082,.0012),C.rear,M.satin);
-    for(const z of[.064,.187]){
-      body.add(box(.025,.012,.027,s*.057,-.098,z,.19,6,4),C.brass,M.metal);
-      body.add(box(.023,.008,.023,s*.057,-.106,z,.25,6,4),C.black,M.rubber);
-    }
+    body.add(slab([[.184,.133],[.199,.150],[.228,.171],[.239,.166],[.239,.133]],.004,s*.069,.001),C.shadow,M.satin);
+    // A real rectangular inset on the rear casing. Its shadowed cut reads
+    // separately from the light rear cabinet on the base kit.
+    const inset=roundRect(.063,.046,.0168,.0075,.0018,2);
+    body.add(slab(roundRect(.063,.046,.022,.012,.003,2),.006,s*.1157,.0010,[inset]),C.rearEdge,M.satin);
+    body.add(slab(inset,.003,s*.115,0),C.dark,M.rubber);
+    // A thin pressed-metal edge catches light where the chassis splits.
+    body.add(pipe([[s*.113,-.073,.116],[s*.117,-.016,.116],[s*.117,.039,.115],[s*.114,.086,.113]],.0017,8,5),
+      '#a29b8d',M.metal);
+    // Two shallow molded ledges on the thicker aft case and rivets near
+    // each corner. Kept inside the existing draw and material families.
+    body.add(pipe([[s*.112,-.068,.037],[s*.116,-.068,.056],[s*.116,-.068,.083],[s*.114,-.062,.096]],
+      .0018,7,4),C.rearEdge,M.satin);
+    for(const [x,y,z] of [[.108,-.077,.041],[.114,-.077,.086]])
+      body.add(cyl(.0034,[s*(x-.003),y,z],[s*(x+.0025),y,z],8),C.seam,M.satin);
   }
-  // The washer frame surrounds a genuine rectangular carry opening behind
-  // the control panel. These four open-frame members leave a clear window
-  // between z=.132 and .166; they do not cap it with a single solid slab.
-  const shoulder=[[.107,.124],[.110,.144],[.120,.155],[.158,.151],[.187,.143],
-    [.208,.128],[.205,.116],[.177,.122],[.146,.128],[.121,.128]];
-  for(const sign of[-1,1]){
-    body.add(slab(shoulder,.028,sign*.079,.003),C.side,M.satin);
-    body.add(cyl(.006,[sign*.077,.146,.174],[sign*.077,.151,.174],10),C.shadow,M.satin);
-    body.add(cyl(.0042,[sign*.077,.151,.174],[sign*.077,.152,.174],9),C.silver,M.metal);
+  // Front face. Fit the hole and bezel to the same Z plane; the face still
+  // has visible chamfered shoulders and a screw at each corner.
+  const fascia=[[-.108,-.095],[.108,-.095],[.116,-.086],[.119,.136],
+    [.102,.165],[.079,.170],[-.079,.170],[-.102,.165],[-.119,.136],[-.116,-.086]];
+  const slot=[[-.066,.148],[.066,.148],[.068,.154],[.064,.165],[-.064,.165],[-.068,.154]];
+  ink.add(frontSlab(fascia,.014,face-.004,.0027,[machineCircle(rim-.003,MACHINE_FORM.cy),slot]),'#ffffff',M.satin);
+  const panel=[[-.086,.111],[-.063,.125],[-.042,.139],[0,.147],[.042,.139],
+    [.063,.125],[.086,.111],[.083,.148],[-.083,.148]];
+  body.add(frontSlab(panel,.003,face+.002,.0009),C.panel,M.satin);
+  // Inset switch panel: one large concave silver thumb-button and a second
+  // small, recessed pin. Both sit over the washer's broad silver rim.
+  body.add(zcyl(.014,face+.002,face+.005,-.071,.141,14),C.dark,M.satin);
+  body.add(zlathe([[.0115,face+.004],[.0108,face+.008],[.0055,face+.006],[.0027,face+.005]],
+    -.071,.141,0,16),C.trim,M.metal);
+  body.add(zcyl(.0064,face+.003,face+.009,.033,.148,12),C.steel,M.metal);
+  for(const x of[-.103,.103])for(const y of[-.083,.144]){
+    body.add(zcyl(.008,face-.001,face+.003,x,y,8),C.dark,M.satin);
+    body.add(zcyl(.0056,face+.003,face+.0045,x,y,8),C.trim,M.metal);
+    body.add(frontSlab([[-.0030,-.0007],[.0030,-.0007],[.0030,.0007],[-.0030,.0007]],.0007,face+.005,0).rotateZ(.16).translate(x,y,0),C.dark,M.print);
   }
-  body.add(topSlab([[-.085,.110],[.085,.110],[.089,.115],[.079,.130],
-    [.059,.132],[-.059,.132],[-.079,.130],[-.089,.115]],.018,.142,.003),C.edge,M.satin);
-  // Inset angular instrument bridge: the two different-height buttons sit
-  // inside the structural shoulders, not on a hose or on top of the opening.
-  const desk=[[-.069,.166],[.069,.166],[.070,.181],[.054,.216],[-.054,.216],[-.070,.181]];
-  const panel=topSlab(desk,.011,.122,.0018),qp=panel.attributes.position;
-  for(let i=0;i<qp.count;i++)qp.setY(i,qp.getY(i)-.27*(qp.getZ(i)-.169));
-  panel.computeVertexNormals();body.add(panel,'#505653',M.satin);
-  body.add(cyl(.012,[0,.122,.181],[0,.128,.181],12),C.shadow,M.satin);
-  body.add(cyl(.009,[0,.128,.181],[0,.132,.181],12),C.silver,M.metal);
-  body.add(cyl(.0065,[0,.119,.197],[0,.129,.197],10),C.satin,M.metal);
-  body.add(cyl(.0045,[0,.129,.197],[0,.131,.197],9),C.silver,M.metal);
+  // Broad planar silver band with two short pressed bevels; no rounded
+  // metal hose. An outer shoulder extends a fixed 5 mm before the front band.
+  body.add(machineRadial([[rim+.008,-.005],[rim+.007,.001],[rim+.001,.007],
+    [.094,.0085],[.089,.0085],[bore,.001],[bore,-.006]],48),C.steel,M.metal);
+  body.add(machineRadial([[bore+.003,-.005],[bore+.001,-.013],[.082,-.022]],32),C.dark,M.satin);
+  body.add(machineRadial([[.082,-.022],[.080,-.039],[.075,-.067],[.065,-.094],
+    [.050,-.118],[.023,-.130],[0,-.132]],32),C.shadow,M.satin);
+  for(let j=0;j<14;j++)body.add(machineVane(j*Math.PI/7-.14),j%3===0?'#53554f':'#42443f',M.satin);
+  // Four small screw-on feet, mounted to the real base. Dark lower cuffs,
+  // thin knurled brass washers; no disconnected golden spheres.
+  for(const x of[-.080,.080])for(const z of[.048,.202]){
+    body.add(cyl(.0146,[x,-.113,z],[x,-.104,z],10),C.brass,M.metal);
+    body.add(cyl(.0116,[x,-.121,z],[x,-.111,z],10),C.rubber,M.rubber);
+    body.add(cyl(.0098,[x,-.122,z],[x,-.120,z],8),C.rubber,M.satin);
+  }
+  // Keep the actual rear hand socket. The molded rear opening terminates
+  // against the same grip frame, with the forward hand under its old support.
+  wireHandle(body,.026,C.rubber);
+  body.add(slab([[.174,-.093],[.211,-.093],[.215,-.101],[.204,-.105],[.174,-.105]],.044,0,.0025),C.dark,M.satin);
   if(neo){
-    body.add(box(.018,.0025,.011,.042,.121,.191,.20,6,3),'#4b7c83',M.print);
-    body.add(box(.006,.003,.007,.049,.123,.191,.20,4,3),'#83dee5',M.print);
-  }
-  wireHandle(body,.005,C.black);
-  // The appliance opening has a broad, rolled silver rim and a deep,
-  // recessed conical well pitched upward (not a shallow flat turbine cage).
-  body.add(screwRearClearance(screwLocal(zlathe([[0,-.126],[.077,-.126],[.088,-.113],[.092,-.099],
-    [.094,-.085],[.096,-.063],[.097,-.041],[.105,-.006],[.105,.014],[.095,.021],
-    [.086,.014],[.083,-.004],[.080,-.044],[.072,-.078],[.058,-.100],[0,-.100]],0,0,0,36))),C.shell,M.satin);
-  body.add(screwLocal(zlathe([[.095,-.005],[.101,-.003],[.107,.004],[.108,.009],[.106,.015],
-    [.100,.020],[.091,.020],[.084,.016],[.082,.008],[.083,.000],[.090,-.004],[.095,-.005]],0,0,0,36)),'#b7b8af',M.satin);
-  body.add(screwLocal(zlathe([[.082,.004],[.080,-.017],[.076,-.047],[.066,-.075],
-    [.055,-.100],[.038,-.107],[0,-.109]],0,0,0,32)),C.inkwell,M.satin);
-  // Closed bent vanes are actual drum side-wall relief. No radial plate is
-  // placed at the front plane; the bore is visibly open all the way to its seat.
-  for(let i=0;i<18;i++){
-    const offset=i*Math.PI/9,pos=[],ix=[];
-    for(const[r,z,a]of [[.080,.002,0],[.074,-.036,.035],[.065,-.068,.108],[.048,-.100,.230]]){
-      for(const[dr,da]of[[-.0016,.024],[.0019,.020],[.0019,-.020],[-.0016,-.024]])
-        pos.push(...screwPoint(r+dr,offset+a+da,z));
+    const c1='#7fadba',c2='#a9d7d7';
+    body.add(frontSlab([[.065,.124],[.085,.126],[.094,.145],[.074,.144]],.0015,face+.004,0),C.dark,M.print);
+    for(let k=0;k<2;k++)body.add(frontSlab([[.068+.010*k,.127+.002*k],[.075+.010*k,.129+.002*k],
+      [.082+.010*k,.139+.002*k],[.075+.010*k,.137+.002*k]],.001,face+.0053,0),k?c1:c2,M.print);
+    // Broad vertical manufacturer mark at the visible fore side, not small
+    // scattered diagonals. Use original procedural block lettering.
+    const glyph=[[[0,0],[.014,0],[.016,.006],[.006,.006],[.006,.012],[.019,.012],[.019,.018],[.002,.018],[0,.010]],
+      [[0,0],[.007,0],[.007,.008],[.019,.008],[.019,.016],[.010,.016],[.010,.011],[0,.011]],
+      [[0,0],[.015,0],[.019,.005],[.013,.010],[.016,.016],[.009,.018],[.007,.012],[0,.012]],
+      [[0,0],[.018,0],[.018,.006],[.013,.006],[.013,.016],[.005,.018],[.004,.010],[0,.009]]];
+    for(const s of[-1,1])for(let k=0;k<glyph.length;k++){
+      body.add(slab(glyph[k].map(([z,y])=>[.162+z*1.45+(k%2)*.003,-.070+k*.031+y*1.35]),
+        .0016,s*.1260,0),C.label,M.print);
     }
-    for(let k=0;k<3;k++)for(let j=0;j<4;j++){
-      const a=k*4+j,b=k*4+(j+1)%4;ix.push(a,a+4,b,b,a+4,b+4);
-    }
-    ix.push(0,1,2,0,2,3,12,14,13,12,15,14);
-    body.add(screwLocal(bucketGeometry(pos,ix)),C.satin,M.satin);
   }
-  body.add(screwLocal(zlathe([[0,-.104],[.025,-.104],[.024,-.101],
-    [.016,-.091],[.009,-.090],[0,-.090]],0,0,0,20)),C.edge,M.satin);
-  if(neo)for(const s of[-1,1])for(let j=0;j<5;j++){
-    const z=.151+j*.015;
-    const m=[[z,.013],[z+.004,.026],[z+.012,.024],[z+.009,.017],[z+.013,.010],[z+.007,.007],[z+.005,.014]];
-    body.add(slab(m,.0011,s*.103,.00024),'#d8d1bd',M.print);
-  }
-  ink.add(screwLocal(zlathe([[0,-.099],[.035,-.099],[.035,-.097],[0,-.097]],0,0,0,18)));
+  ink.add(machineNose(zlathe([[0,-.131],[.029,-.131],[.029,-.128],[0,-.128]],0,0,0,18)));
+  body.transform(rakeMachine);ink.transform(rakeMachine);body.merge(grip);
   return rebuild(d,{body,ink,parts:{surface:inkDisc(.034,cy+.03,cz)}});
 }
+
 // The fixed-colour tub is a single merged skin. Cross sections move inward AND
 // rearward near the keel: a slipper-shaped nose, not a scaled sphere with a lid.
 // S3 catalog still and the stored Deco turntable agree on the interior handles,
