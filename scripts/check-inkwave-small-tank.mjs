@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Actual emitted game, normal PlayerController/HUD frames, then responsive
 // resize and ink-level changes. This is browser emulation, not device/S3 parity.
+// The on-screen tank belongs to squid form: kid form shows the worn tank only,
+// so the raster checks hold the real squid key and kid form must stay blank.
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -39,6 +41,17 @@ try {
   const entry=await enterRangeFromMenu(page,'http://127.0.0.1:'+server.address().port,{touch:useWebkit,firstRunTouchPreset:useWebkit,timeout:240000,onProgress:receipt=>{startup.entry=receipt;save();}});
   await page.evaluate(()=>{window.__inkwave.debug.freeze();window.__inkwave.debug.freezeBots();});
   Object.assign(startup,{elapsedMs:Date.now()-bootStarted,entry});save();console.log('startup',JSON.stringify(result.startups.at(-1)));
+  const kid=await page.evaluate(async()=>{
+   const g=window.__inkwave,h=window.__G.hud,a=window.__G.local,cv=h.tankCanvas;
+   const pixels=()=>{let n=0;const data=h.tankCtx.getImageData(0,0,cv.width,cv.height).data;for(let i=3;i<data.length;i+=4)if(data[i])n++;return n;};
+   for(let i=0;i<6;i++){a.ink=50;g._frame(1/30);await new Promise(resolve=>requestAnimationFrame(resolve));}
+   return {form:a.form,hudVisible:getComputedStyle(h.el).display!=='none',canvasVisibility:getComputedStyle(cv).visibility,opaque:pixels(),level:h._tank.level};
+  });
+  startup.kid=kid;save();
+  assert.equal(kid.form,'kid');assert(kid.hudVisible);assert.equal(kid.canvasVisibility,'hidden','kid form hides the on-screen tank');
+  assert.equal(kid.opaque,0,'kid form does not paint the on-screen tank');assert(kid.level<.6,'the tank level still follows the ink');
+  await page.keyboard.down('ShiftLeft');
+  await page.waitForFunction(()=>{window.__inkwave._frame(1/30);return window.__G.local.form==='squid';},null,{timeout:60000});
   for(const [width,height] of [[320,568],[360,800],[390,844],[960,640],[320,200],[844,390],[960,640]]) {
    await page.setViewportSize({width,height});
    const caseStarted=Date.now();
@@ -103,7 +116,7 @@ try {
     };
     const full=probe(1),empty=probe(0),half=probe(.5),noInk=probe(1,true);
     const inkProbe={roi,fullVsEmpty:distance(full.pixels,empty.pixels,roi),halfVsEmpty:distance(half.pixels,empty.pixels,roi),suppressedFullVsEmpty:distance(noInk.pixels,empty.pixels,roi),suppressedRects:noInk.suppressedRects,images:[{name:'full',png:full.png},{name:'empty',png:empty.png},{name:'half',png:half.png},{name:'suppressed-full',png:noInk.png}]};
-    return {viewport:[innerWidth,innerHeight],dpr:devicePixelRatio,canvas:[cv.clientWidth,cv.clientHeight,cv.width,cv.height],well:{x:c.wx,y:c.wy,width:c.ww,height:c.wh},form:a.form,hudVisible:getComputedStyle(h.el).display!=='none',tankDisplay:style.display,tankVisibility:style.visibility,tankOpacity:style.opacity,canvasDisplay:canvasStyle.display,snapshots,nativeFullVsEmpty:distance(nativePixels[0],nativePixels[1]),inkProbe,cadenceFrames,scalarObservation};
+    return {viewport:[innerWidth,innerHeight],dpr:devicePixelRatio,canvas:[cv.clientWidth,cv.clientHeight,cv.width,cv.height],well:{x:c.wx,y:c.wy,width:c.ww,height:c.wh},form:a.form,hudVisible:getComputedStyle(h.el).display!=='none',tankDisplay:style.display,tankVisibility:style.visibility,tankOpacity:style.opacity,canvasDisplay:canvasStyle.display,canvasVisibility:canvasStyle.visibility,snapshots,nativeFullVsEmpty:distance(nativePixels[0],nativePixels[1]),inkProbe,cadenceFrames,scalarObservation};
    });
    row.elapsedMs=Date.now()-caseStarted;row.framesPerInkState=row.cadenceFrames;row.frameDt=1/30;
    const prefix=`${width}x${height}-dpr${dpr}-${result.cases.length+1}`;
@@ -111,9 +124,9 @@ try {
     shot.image=`${prefix}-${name}.png`;fs.writeFileSync(path.join(out,shot.image),Buffer.from(shot.png.split(',')[1],'base64'));delete shot.png;
    }
    result.cases.push(row);save();console.log(JSON.stringify(row));
-   assert.deepEqual(row.viewport,[width,height]);assert.equal(row.dpr,dpr);assert.equal(row.form,'kid');
-   assert(row.hudVisible&&row.tankDisplay!=='none'&&row.tankVisibility!=='hidden'&&Number(row.tankOpacity)>0&&row.canvasDisplay!=='none','tank remains visible');
-   const u=Math.min(width*.01,height*.017778),cw=Math.round(u*1.7),ch=Math.round(u*5.2),scale=Math.min(2,dpr);
+   assert.deepEqual(row.viewport,[width,height]);assert.equal(row.dpr,dpr);assert.equal(row.form,'squid');
+   assert(row.hudVisible&&row.tankDisplay!=='none'&&row.tankVisibility!=='hidden'&&Number(row.tankOpacity)>0&&row.canvasDisplay!=='none'&&row.canvasVisibility==='visible','tank remains visible');
+   const u=Math.min(width*.01,height*.017778),cw=Math.round(Math.max(22,u*3.1)),ch=Math.round(Math.max(58,u*8.2)),scale=Math.min(2,dpr);
    assert.deepEqual(row.canvas,[cw,ch,Math.round(cw*scale),Math.round(ch*scale)],'real responsive CSS and backing dimensions');
    assert(row.well.width>0&&row.well.height>0);
    // Raster smoke only: the canvas also contains the outline and subcost line.
