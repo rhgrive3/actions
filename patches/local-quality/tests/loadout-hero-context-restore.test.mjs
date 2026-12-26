@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { installPortraitWork } from '../portrait-work.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 
 const runtime = fs.readFileSync(new URL('../menu-weapon-art.mjs', import.meta.url), 'utf8');
@@ -68,6 +69,7 @@ function fixture(touch = true) {
     host: () => host,
     focus: id => captured.showLoadoutHero(menus, id),
     changeVisibility(value) { hidden = value; },
+    gearBoard(value) { screen.classList.toggle('is-gear-board', value); },
     lose() { lost = true; G.game.R._contextLost = true; events.get('webglcontextlost')?.(); },
     restore() { lost = false; G.game.R._contextLost = false; events.get('webglcontextrestored')?.(); },
     leave() { scr.destroy(); menus.current = 'main'; menus._scr = {}; },
@@ -167,4 +169,135 @@ test('a recovery attempt that also fails does not spin retries', async () => {
   r.restore();
   await r.complete(r.take(), 0); await r.advance(5000);
   assert.equal(r.trace.length, 2);
+});
+
+function slowHeadFixture(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fixture();
+  const sc = f.G.game.showcase;
+  class StagedShowcase {}
+  installPortraitWork(StagedShowcase, f.G, canvas => canvas, new Set(['loadout']));
+  Object.setPrototypeOf(sc, StagedShowcase.prototype);
+  // Use the real staging/queue; only the local asset and WebGL are controlled.
+  sc.mode = 'loadout';
+  sc._warmState = 'done';
+  sc._portraitCharacter = {};
+  sc.scene = { remove() {} };
+  sc._c2.set = () => ({ getHexString: () => 'ffaa33', clone: () => 0xffaa33 });
+  sc._anim = () => ({});
+  let attempt = 0, disposed = 0, asset;
+  sc.CharacterClass = class {
+    static requireWeaponOpponentPalette() { return false; }
+    constructor() {
+      this._localOctolingHeadReady = ++attempt === 1
+        ? new Promise((resolve, reject) => { asset = { resolve, reject }; })
+        : Promise.resolve({});
+    }
+    setDance() {}
+    update() {}
+    dispose() { disposed++; }
+  };
+  sc._renderPortrait = () => Promise.resolve({ width: 1, height: 1 });
+  return { ...f, sc, disposed: () => disposed, asset: () => asset };
+}
+
+for (const [terminal, restoreFirst] of [
+  ['timeout', false], ['timeout', true], ['missing', false], ['rejected', true],
+]) {
+  test(`loadout restores after a retired late head (${terminal}, restoreFirst=${restoreFirst})`, async t => {
+    const f = slowHeadFixture(t);
+    await f.advance(0);
+    f.sc._portraitStep(); t.mock.timers.tick(0);
+    assert.ok(f.asset());
+    f.lose(); t.mock.timers.tick(1200);
+    if (restoreFirst) {
+      f.restore();
+      await f.advance(250);
+      assert.equal(f.trace.length, 1, 'the pending job has not yet ended');
+    }
+    if (terminal === 'timeout') t.mock.timers.tick(6800);
+    if (terminal === 'missing') f.asset().resolve(null);
+    if (terminal === 'rejected') f.asset().reject(new Error('fixture head read'));
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(f.disposed(), 1);
+    if (!restoreFirst) f.restore();
+    f.restore(); await f.advance(250);
+    assert.equal(f.trace.length, 2);
+    assert.deepEqual(f.trace[1], f.trace[0], 'recover the exact selected head and weapon');
+    assert.equal(f.sc._pq.length, 1);
+    f.sc._portraitStep();
+    for (let i = 0; i < 20; i++) { t.mock.timers.tick(1); await Promise.resolve(); }
+    assert.equal(f.host().children.length, 1);
+    assert.equal(f.host().classList.contains('has-hero'), true);
+    if (terminal === 'timeout') f.asset().resolve({});
+    await f.advance(5000);
+    assert.equal(f.trace.length, 2, 'late old settle, duplicate restore and ordinary failures do not spin retries');
+  });
+}
+
+test('an abandoned late head does not retry without a context restore', async t => {
+  const f = slowHeadFixture(t);
+  await f.advance(0); f.sc._portraitStep(); t.mock.timers.tick(0);
+  t.mock.timers.tick(1200);
+  t.mock.timers.tick(6800);
+  await f.advance(5000);
+  assert.equal(f.disposed(), 1);
+  assert.equal(f.trace.length, 1);
+  assert.equal(f.sc._pq.length, 0);
+});
+
+test('retiring the loadout kills its pending recovery while the late head settles', async t => {
+  const f = slowHeadFixture(t);
+  await f.advance(0); f.sc._portraitStep(); t.mock.timers.tick(0);
+  f.lose(); t.mock.timers.tick(1200);
+  f.restore(); f.leave();
+  f.asset().resolve({});
+  await Promise.resolve(); await Promise.resolve();
+  await f.advance(5000);
+  assert.equal(f.disposed(), 1);
+  assert.equal(f.trace.length, 1);
+  assert.equal(f.sc._pq.length, 0);
+  assert.equal(f.host().children.length, 0);
+});
+
+test('a late job discarded on the gear board does not prevent a same-weapon return', async t => {
+  const f = slowHeadFixture(t);
+  await f.advance(0); f.sc._portraitStep(); t.mock.timers.tick(0);
+  f.lose(); t.mock.timers.tick(1200);
+  f.gearBoard(true);
+  f.restore(); f.sc._portraitStep(); // no longer current: retire the late job
+  await f.advance(5000);
+  assert.equal(f.trace.length, 1, 'never enqueue recovery on Gear');
+  assert.equal(f.disposed(), 1);
+  f.gearBoard(false); f.focus('roller'); await f.advance(250);
+  assert.equal(f.trace.length, 2, 'returning to the same weapon makes a new request');
+  assert.deepEqual(f.trace[1], f.trace[0]);
+});
+
+test('an eventually ready original head survives restoration without a second request', async t => {
+  const f = slowHeadFixture(t);
+  await f.advance(0); f.sc._portraitStep(); t.mock.timers.tick(0);
+  f.lose(); t.mock.timers.tick(1200); f.restore();
+  f.asset().resolve({});
+  await Promise.resolve(); await Promise.resolve();
+  f.sc._portraitStep();
+  for (let i = 0; i < 20; i++) { t.mock.timers.tick(1); await Promise.resolve(); }
+  await f.advance(5000);
+  assert.equal(f.trace.length, 1);
+  assert.equal(f.host().children.length, 1);
+  assert.equal(f.host().classList.contains('has-hero'), true);
+});
+
+test('a completed GPU read discarded on Gear also permits a same-weapon return', async () => {
+  const f = fixture();
+  await f.advance(0); const reading = f.take();
+  f.gearBoard(true);
+  const unused = await f.complete(reading, 255);
+  assert.equal(unused.width, 0);
+  assert.equal(f.host().children.length, 0);
+  f.gearBoard(false); f.focus('roller'); await f.advance(250);
+  assert.equal(f.trace.length, 2);
+  assert.deepEqual(f.trace[1], f.trace[0]);
+  const visible = await f.complete(f.take(), 255);
+  assert.equal(f.host().children[0], visible);
 });

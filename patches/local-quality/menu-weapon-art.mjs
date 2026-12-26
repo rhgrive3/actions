@@ -404,23 +404,24 @@ export function showLoadoutHero(menus, id) {
       if (host._heroRequest === generation) delete host.dataset.weapon;
       return;
     }
+    const failed = () => {
+      reading = false;
+      if (host._heroRequest === generation) delete host.dataset.weapon;
+      if (restoredWhileReading) retryRestoredHero();
+    };
     const receive = cv => {
       sc._releasePortraitTargets?.(false);
-      if (!cv) {
-        reading = false;
-        if (host._heroRequest === generation) delete host.dataset.weapon;
-        if (restoredWhileReading) retryRestoredHero();
-        return;
-      }
+      if (!cv) { failed(); return; }
       queueMicrotask(() => {
+        if (!isCurrent()) { cv.width = cv.height = 0; failed(); return; }
         reading = false;
-        if (!isCurrent()) { cv.width = cv.height = 0; return; }
         cv.className = 'iw-loadout__herocv';
         host.appendChild(cv);
         host.classList.add('has-hero');
       });
     };
     receive.profilePortraitCurrent = isCurrent;
+    receive.profilePortraitAbandoned = failed;
     menus._heroCancel = sc.portrait({
       style, color, weaponOpponentColor: G.teamColors?.[1], kind, size: touch ? 640 : 1024,
       weapon: model, referenceHead: true,
