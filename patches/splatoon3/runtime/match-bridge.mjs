@@ -36,55 +36,76 @@ export function takeWorkerBombBirth(births, bomb) {
   return birth;
 }
 
-// The same copy for the actors and shots of every reply: some 2,300 fields whose
-// names hardly ever change. Values travel as one array beside a name list that is
-// shared by every object with the same fields, and structured clone writes a
-// shared list once. The only state is the list each object used last; every
-// reply still carries all of its names, so none depends on an earlier one.
+// Every reply is self-contained. For long field lists, share a single
+// serialized name table per shape within the reply. Structured clone only
+// visits the wrapper once, even when many shots have the same layout.
+// Values (including vectors and -0) never go through JSON.
 const NO_FIELDS = Object.freeze({ keys: Object.freeze([]), values: Object.freeze([]) });
 const interned = new Map();
-const packed = new WeakMap();
-let latest = NO_FIELDS.keys;
-function internKeys(keys) {
-  const id = JSON.stringify(keys);
-  let list = interned.get(id);
-  if (!list) {
+
+function internKeys(names) {
+  const id = JSON.stringify(names);
+  let shape = interned.get(id);
+  if (!shape) {
     if (interned.size >= 1024) interned.clear();
-    interned.set(id, (list = keys));
+    shape = { names, wire: names.length < 32 ? names : { json: id } };
+    interned.set(id, shape);
   }
-  return list;
+  return shape;
 }
-export function packFields(source, skip = null) {
-  if (!source) return NO_FIELDS;
-  const all = Object.keys(source), values = [];
-  let names = packed.get(source) || latest, own = null;
-  for (let i = 0; i < all.length; i++) {
-    const key = all[i], v = source[key], type = typeof v;
-    const vector = type === 'object' && v !== null && v.isVector3;
-    if (!vector && type !== 'number' && type !== 'boolean' && type !== 'string' && v !== null) continue;
-    if (skip !== null && skip.has(key)) continue;
-    if (own) own.push(key);
-    else if (names[values.length] !== key) (own = names.slice(0, values.length)).push(key);
-    values.push(vector ? v.toArray() : v);
+const decoded = new Map();
+export function packedKeys(keys) {
+  if (Array.isArray(keys)) return keys;
+  let names = decoded.get(keys.json);
+  if (!names) {
+    if (decoded.size >= 1024) decoded.clear();
+    names = JSON.parse(keys.json);
+    decoded.set(keys.json, names);
   }
-  if (!own && names.length !== values.length) own = names.slice(0, values.length);
-  if (own) names = internKeys(own);
-  if (packed.get(source) !== names) packed.set(source, names);
-  latest = names;
-  return { keys: names, values };
+  return names;
 }
+
+// Each packer owns one fixed exclusion list. A matching key at the
+// current position is already known to have passed that filter.
+export function fieldPacker(exclude) {
+  const skip = exclude && new Set(exclude);
+  const packed = new WeakMap();
+  let latest = { names: NO_FIELDS.keys, wire: NO_FIELDS.keys };
+  return function pack(source) {
+    if (!source) return NO_FIELDS;
+    const all = Object.keys(source), values = [];
+    const previous = packed.get(source);
+    let shape = previous || latest, own = null;
+    const names = shape.names;
+    for (let i = 0; i < all.length; i++) {
+      const key = all[i], v = source[key], type = typeof v;
+      const vector = type === 'object' && v !== null && v.isVector3;
+      if (!vector && type !== 'number' && type !== 'boolean' && type !== 'string' && v !== null) continue;
+      if (own || names[values.length] !== key) {
+        if (skip?.has(key)) continue;
+        if (!own) own = names.slice(0, values.length);
+        own.push(key);
+      }
+      values.push(vector ? v.toArray() : v);
+    }
+    if (!own && names.length !== values.length) own = names.slice(0, values.length);
+    if (own) shape = internKeys(own);
+    if (previous !== shape) packed.set(source, shape);
+    latest = shape;
+    return { keys: shape.wire, values };
+  };
+}
+export const packFields = fieldPacker();
 
 // Pending touches belong to the next local input sample. Special presentation
 // belongs to its explicit typed snapshot even when the source has a null token.
-const ACTOR_VIEW_OWNED = new Set(['_catalogueCheerPending', '_signalUpPending', '_workerNice', 'specialActive']);
-export function packActor(actor) {
-  return packFields(actor, ACTOR_VIEW_OWNED);
-}
+export const packActor = fieldPacker(['_catalogueCheerPending', '_signalUpPending', '_workerNice', 'specialActive']);
 
 /** restore() for a packed row: same keys, same order, same vector reuse. */
 export function restorePacked(target, { keys, values }, THREE, viewOwnedKey) {
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i];
+  const names = packedKeys(keys);
+  for (let i = 0; i < names.length; i++) {
+    const key = names[i];
     if (key === viewOwnedKey) continue;
     const v = values[i];
     if (Array.isArray(v)) {

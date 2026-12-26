@@ -1,3 +1,4 @@
+import { packedKeys } from '../runtime/match-bridge.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -186,7 +187,7 @@ test('Wave Breaker spent HUD is identical on desktop and touch across a Worker r
   a.addTurf(10_000);
   const end = await sample(1, false, true);
   const points = end.actors[0].body;
-  assert.equal(points.values[points.keys.indexOf('special')], a.specialCost(), 'reply unchanged authoritative points');
+  assert.equal(points.values[packedKeys(points.keys).indexOf('special')], a.specialCost(), 'reply unchanged authoritative points');
   assert.equal(page.a.special, a.specialCost(), 'packed authoritative points applied to the screen actor');
 });
 
@@ -261,10 +262,10 @@ test('real packed writer and reader retain a held epoch and first/previous proje
     s3FireSeed:123, _iwVisualEpoch:799 };
   G.projectiles.list.push(shot);
   let due=await send(), i=owner.m.actors.indexOf(a);
-  assert.ok(due.actors[i].body.keys.includes('alive'));
-  assert.ok(!due.actors[i].body.keys.includes('specialActive'));
-  assert.ok(!due.shots[0].body.keys.includes('_iwVisualEpoch'));
-  assert.ok(!due.shots[0].body.keys.includes('s3FireSeed'));
+  assert.ok(packedKeys(due.actors[i].body.keys).includes('alive'));
+  assert.ok(!packedKeys(due.actors[i].body.keys).includes('specialActive'));
+  assert.ok(!packedKeys(due.shots[0].body.keys).includes('_iwVisualEpoch'));
+  assert.ok(!packedKeys(due.shots[0].body.keys).includes('s3FireSeed'));
   assert.equal(due.actors[i].runner._workerSplatlingTerminalFrame,true);
   page.f.present(page.G,page.m,due,false);
   const token = page.a.specialActive, view = page.G.projectiles.list[0], point = view.pos;
@@ -277,7 +278,7 @@ test('real packed writer and reader retain a held epoch and first/previous proje
   due=await send();
   const body=due.actors[i].body;
   // A generic null must not replace an active typed view of the same epoch.
-  due.actors[i].body={keys:[...body.keys,'specialActive'],values:[...body.values,null]};
+  due.actors[i].body={keys:[...packedKeys(body.keys),'specialActive'],values:[...body.values,null]};
   page.f.present(page.G,page.m,due,false);
   assert.equal(page.a.specialActive,token);
   assert.ok(!Object.hasOwn(page.a.weaponRunner,'_workerSplatlingTerminalFrame'));

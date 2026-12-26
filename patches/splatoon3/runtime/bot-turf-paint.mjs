@@ -280,8 +280,8 @@ function resolveFiringMoveSpeed(weapon, rawFamily) {
 export function resolvePathStrafeScale(brain, G, actor, weapon, rawFamily, ctx = null) {
   if (ctx?.suppressStrafe === true || actor?._rankedOnTower === true) return 0;
   if ((brain?.noProg || 0) > 0.35) return 0;
-  if (typeof G?.level?.groundHeight === 'function' && typeof brain?._nearWater === 'function' && actor && brain._nearWater(actor, 2.0)) return 0;
-  if (typeof brain?._pathRemaining === 'function' && brain._pathRemaining() < 2.2) return 0;
+  const remaining = typeof brain?._pathRemaining === 'function' ? brain._pathRemaining() : undefined;
+  if (remaining < 2.2) return 0;
   const navNodes = G?.nav?.nodes;
   if (navNodes && actor?.pos && Array.isArray(brain?.path) && brain.pi < brain.path.length) {
     const targetNode = navNodes[brain.path[brain.pi]];
@@ -289,6 +289,8 @@ export function resolvePathStrafeScale(brain, G, actor, weapon, rawFamily, ctx =
       return 0;
     }
   }
+  // Only pay for the eight support rays when a strafe is still possible.
+  if (typeof G?.level?.groundHeight === 'function' && typeof brain?._nearWater === 'function' && actor && brain._nearWater(actor, 2.0)) return 0;
   const hasActiveNavPath = Array.isArray(brain?.path) && brain.path.length > 1 && navNodes?.length > 4;
   if (!hasActiveNavPath) return 1.0;
   const vFire = resolveFiringMoveSpeed(weapon, rawFamily);
@@ -299,8 +301,7 @@ export function resolvePathStrafeScale(brain, G, actor, weapon, rawFamily, ctx =
     hasRealPaintArena(G) &&
     (brain?.noProg || 0) <= 0.05 &&
     (brain?._trueStuckT || 0) <= 0.05 &&
-    typeof brain?._pathRemaining === 'function' &&
-    brain._pathRemaining() >= 5.0
+    remaining >= 5.0
   ) {
     const b = G?.level?.bounds;
     const clearBounds = !b || !actor?.pos || (
@@ -1414,6 +1415,9 @@ function probeUphillTerrainSlope(brain, G, actor, yaw) {
       }
     } else {
       steps = 0;
+      // A lone fourth rise cannot form the required two-step ramp.
+      // Only short-circuit the native query, keeping custom callbacks intact.
+      if (reusable && i === 3) break;
     }
     prevY = y;
   }

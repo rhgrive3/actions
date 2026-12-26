@@ -6,6 +6,87 @@ const V=()=>new THREE.Vector3();
 const _groundOrigin=V(),_groundDown=new THREE.Vector3(0,-1,0);
 const PROFILER_ORIG=Symbol.for('inkwave.profilerWrappedOriginal');
 
+// Each unit square also covers half a unit on all sides so a whole footprint
+// fits in one lookup. Store only BVH leaf indices, in reverse visit order.
+// The ordinary leaf slabs are still tested against the live query bounds.
+function buildLeafGrid(nodes){
+ // Limit storage to 2 MiB of 16-bit indices plus 512 KiB of offsets.
+ // For small worlds or larger bounds, use the tree directly.
+ if(!ArrayBuffer.isView(nodes)||nodes.BYTES_PER_ELEMENT!==4||nodes.length%8||nodes.length<512*8||nodes.length>65536*8)return;
+ const x0=Math.floor(nodes[0]-.5),z0=Math.floor(nodes[2]-.5);
+ const width=Math.floor(nodes[3]+.5)-x0+1,height=Math.floor(nodes[5]+.5)-z0+1;
+ const count=width*height;
+ if(!(width>0&&height>0&&count<=131072&&Math.abs(x0)<1e6&&Math.abs(z0)<1e6))return;
+ const offsets=new Uint32Array(count+1),stack=[0];
+ let total=0,leaves,visited=0;
+ // Count first, then fill backward. Right children are visited first, just
+ // as in ray(). Skip indexing irregular trees and very broad stage geometry.
+ for(let pass=0;pass<2;pass++){
+  let top=1;stack[0]=0;
+  while(top){
+   const index=stack[--top],i=index*8;
+   if(!pass){
+    if(++visited>nodes.length/8||nodes[i+6] !== (nodes[i+6]|0))return;
+    for(let axis=0;axis<3;axis++)if(!(nodes[i+axis]<=nodes[i+axis+3])||!Number.isFinite(nodes[i+axis]+nodes[i+axis+3]))return;
+   }
+   if(nodes[i+6]>=0){
+    for(let k=6;k<=7;k++){
+     const child=nodes[i+k],j=child*8;
+     if(!pass){
+      if(!Number.isInteger(child)||child<=index||j>=nodes.length)return;
+      for(let axis=0;axis<3;axis++)if(nodes[j+axis]<nodes[i+axis]||nodes[j+axis+3]>nodes[i+axis+3])return;
+     }
+     stack[top++]=child;
+    }
+    continue;
+   }
+   const left=Math.floor(nodes[i]-.5)-x0,right=Math.floor(nodes[i+3]+.5)-x0;
+   const near=Math.floor(nodes[i+2]-.5)-z0,far=Math.floor(nodes[i+5]+.5)-z0;
+   if(!pass){
+    total+=(right-left+1)*(far-near+1);
+    if(total>1048576)return;
+   }
+   for(let z=near;z<=far;z++){
+    const row=z*width;
+    for(let j=row+left;j<=row+right;j++){
+     if(pass)leaves[--offsets[j]]=index;
+     else offsets[j]++;
+    }
+   }
+  }
+  if(!pass){
+   for(let i=1;i<=count;i++)offsets[i]+=offsets[i-1];
+   leaves=new Uint16Array(total);
+  }
+ }
+ return {nodes,offsets,leaves,width,height,x0,z0};
+}
+
+// Restrict the fast path to extents under one unit, with room for
+// endpoint rounding and the sweep's extra 1e-6 padding. A point at the
+// centre of a query can be on either edge of its unit square.
+function gridStack(grid,nodes,stack,x0,z0,x1,z1,mask=0){
+ if(!grid||grid.nodes!==nodes||!(Math.abs(x1-x0)<.9999&&Math.abs(z1-z0)<.9999))return mask?2:1;
+ const x=(x0+x1)*.5,z=(z0+z1)*.5;
+ const i=Math.floor(x)-grid.x0,j=Math.floor(z)-grid.z0;
+ if(!(i>=0&&j>=0&&i<grid.width&&j<grid.height))return mask?2:1;
+ const cell=i+j*grid.width,from=grid.offsets[cell],to=grid.offsets[cell+1];
+ if(to-from>128)return mask?2:1;
+ if(mask){
+  let top=0;
+  for(let s=from;s<to;s++){stack[top++]=grid.leaves[s];stack[top++]=mask;}
+  return top;
+ }
+ for(let s=from;s<to;s++)stack[s-from]=grid.leaves[s];
+ return to-from;
+}
+
+function rayStack(grid,nodes,stack,origin,dir,far){
+ if(!grid||!Number.isFinite(far)||far<0||!Number.isFinite(dir.x)||!Number.isFinite(dir.z))return 1;
+ const x=origin.x,z=origin.z;
+ return gridStack(grid,nodes,stack,x,z,x+dir.x*far,z+dir.z*far);
+}
+
 /** Read-only source-triangle BVH. The render model is never substituted with boxes. */
 export class TriangleWorld {
  constructor(data) {
@@ -22,6 +103,7 @@ export class TriangleWorld {
   // backing capacity; pop()/length=0 may discard it. Each query owns a local
   // cursor, and finally releases the nesting slot even when a callback throws.
   this._queryStacks=[];this._queryDepth=0;
+  const grid=buildLeafGrid(this.nodes);if(grid)this._leafGrid=grid;
  }
  _acquireStack(){const depth=this._queryDepth++,stack=this._queryStacks[depth]||(this._queryStacks[depth]=[]);stack[0]=0;return stack;}
  _releaseStack(_stack){this._queryDepth--;}
@@ -35,7 +117,7 @@ export class TriangleWorld {
   // Ground/edge probes use this exact direction. Keep native division and
   // traversal order; no reciprocal approximation or cross-query cache.
   const verticalDown=dir.x===0&&dir.z===0&&dir.y===-1;
-  this.queryCount++;let top=1;
+  this.queryCount++;let top=rayStack(this._leafGrid,nodes,stack,origin,dir,far);
   while(top){
    const ni=stack[--top]*8;let low=0,high=best,miss=false;
    if(verticalDown){
@@ -126,6 +208,14 @@ export class TriangleWorld {
   if(!mask)return outputs;
   const stack=this._acquireStack();stack[1]=mask;let top=2;
   try {
+   const grid=this._leafGrid;
+   if(grid&&grid.nodes===nodes){
+    let x0=Infinity,x1=-Infinity,z0=Infinity,z1=-Infinity;
+    for(let i=0;i<count;i++){
+     const o=origins[i];x0=Math.min(x0,o.x);x1=Math.max(x1,o.x);z0=Math.min(z0,o.z);z1=Math.max(z1,o.z);
+    }
+    top=gridStack(grid,nodes,stack,x0,z0,x1,z1,mask);
+   }
    while(top){
     const pending=stack[--top],ni=stack[--top]*8;let active=0;
     // A small child node usually intersects only one or two footprint rays.
@@ -176,6 +266,7 @@ export class TriangleWorld {
   if(!this.nodes||this.nodes.length<8)return;
   const a=this.nodes,stack=this._acquireStack();let top=1;
   try {
+  if(this._leafGrid)top=gridStack(this._leafGrid,a,stack,min.x,min.z,max.x,max.z);
   while(top){const n=stack[--top]*8;if(a[n]>max.x||a[n+1]>max.y||a[n+2]>max.z||a[n+3]<min.x||a[n+4]<min.y||a[n+5]<min.z)continue;
    const left=a[n+6]|0,right=a[n+7]|0;if(left>=0){stack[top++]=left;stack[top++]=right;continue;}const start=-left-1;for(let k=start;k<start+right;k++)if(fn(this.order[k])===false&&stopOnFalse)return;
   }
@@ -199,6 +290,7 @@ export class TriangleWorld {
   if(!Number.isFinite(x0+y0+z0+x1+y1+z1))return true;
   const a=this.nodes,norm=this.normals,flags=this.flags,order=this.order,stack=this._acquireStack();let top=1;
   try{
+   top=gridStack(this._leafGrid,a,stack,x0,z0,x1,z1);
    while(top){
     const n=stack[--top]*8;
     if(a[n]>x1||a[n+1]>y1||a[n+2]>z1||a[n+3]<x0||a[n+4]<y0||a[n+5]<z0)continue;
@@ -231,6 +323,7 @@ export class TriangleWorld {
   const bMinX=curMinX,bMinY=curMinY,bMinZ=curMinZ,bMaxX=curMaxX,bMaxY=curMaxY,bMaxZ=curMaxZ;
   const a=this.nodes,flags=this.flags,order=this.order,normals=this.normals,stack=this._acquireStack();let top=1;
   try{
+   top=gridStack(this._leafGrid,a,stack,bMinX,bMinZ,bMaxX,bMaxZ);
    while(top){
     const n=stack[--top]*8;
     if(a[n]>curMaxX||a[n+1]>curMaxY||a[n+2]>curMaxZ||a[n+3]<curMinX||a[n+4]<curMinY||a[n+5]<curMinZ)continue;
