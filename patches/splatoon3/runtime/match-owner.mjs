@@ -29,6 +29,7 @@ import { nativeStageBuild } from '../../native-stages/runtime/build-config.mjs';
 const setups = new WeakMap();
 const TICK = 1 / 60;
 const REPLY_TIMEOUT_MS = 10000;
+const STARTUP_TIMEOUT_MS = 60000;
 const MAX_DEFERRED_AIM_INTERVALS = 1024;
 // Fixed steps sent but not yet answered. A device that cannot keep up plays
 // in slow motion past this point; without a limit every input waits behind an
@@ -138,8 +139,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     let worker,
       disposed = false,
       started = false,
-      checking = false,
-      timeout;
+      checking = false;
     // Record protocol boundaries, not a guessed root cause. No per-frame probes.
     let stage = 'construct';
     let map,
@@ -149,7 +149,29 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       lastMapPacket = 0;
     const pending = new Map();
     let replyTimer, replyDue = 0;
-    let suspended = false;
+    let suspended = game.platform?.owner?.active === false;
+    let startupWatch, startupBudget = STARTUP_TIMEOUT_MS;
+    function stopStartupWatch() {
+      const watch = startupWatch;
+      if (!watch) return;
+      startupWatch = undefined;
+      clearTimeout(watch.timer);
+      startupBudget = Math.min(startupBudget, Math.max(0, watch.due - performance.now()));
+    }
+    function armStartupWatch() {
+      if (disposed || started || suspended || startupWatch) return;
+      const watch = startupWatch = { due: performance.now() + startupBudget };
+      watch.timer = setTimeout(() => {
+        // A callback queued before a suspend/retirement cannot affect the
+        // current startup owner, even if a fresh timer has already been armed.
+        if (startupWatch !== watch) return;
+        stopStartupWatch();
+        if (disposed || started || suspended) return;
+        if (game.match !== m || G.match !== m || G.netm || !flow.current()) return close();
+        if (startupBudget > 0) return armStartupWatch();
+        fail('Worker startup timeout', 'startup-timeout');
+      }, Math.ceil(startupBudget));
+    }
     function clearReplyWatch() {
       clearTimeout(replyTimer);
       replyTimer = undefined;
@@ -200,7 +222,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       if (disposed) return;
       disposed = true;
       clearReplyWatch();
-      clearTimeout(timeout);
+      stopStartupWatch();
       worker?.terminate();
       betweenTicks = undefined;
       if (!verify) clearWorkerHud(m);
@@ -272,8 +294,16 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     const aimSettingsDelta = createWorkerAimSettingsDelta();
     const owner = {
       ownsJumpAim: !verify,
-      suspendReplyWatch() { suspended = true; clearReplyWatch(); },
-      resumeReplyWatch() { suspended = false; noteReplyProgress(); },
+      suspendReplyWatch() {
+        suspended = true;
+        stopStartupWatch();
+        clearReplyWatch();
+      },
+      resumeReplyWatch() {
+        suspended = false;
+        armStartupWatch();
+        noteReplyProgress();
+      },
       cancelForContextLoss() {
         if (disposed) return;
         stats.closeReason = 'webgl-context-lost';
@@ -462,7 +492,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
         name: 'inkwave-match',
       });
       stage = 'wait-boot';
-      timeout = setTimeout(() => fail('Worker startup timeout', 'startup-timeout'), 60000);
+      armStartupWatch();
       worker.onerror = (e) => fail(e.message + ' ' + e.filename + ':' + e.lineno, 'worker-error-event', e.error?.name);
       worker.onmessageerror = () => fail('Worker message decode failed', 'message-decode');
       worker.onmessage = event => {
@@ -511,7 +541,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             if (sentOfflineSetup && data.offlineSetup !== true)
               return fail(Error('Worker did not admit the offline setup'), 'offline-setup-unconfirmed');
             trace?.lifecycle('ready');
-            clearTimeout(timeout);
+            stopStartupWatch();
             if (stats.nativeTurfPack === 'sent') stats.nativeTurfPack = data.turfPack === true ? 'used' : 'fallback';
             map = forwardMap(m, verify, () => checking);
             if (!verify) {

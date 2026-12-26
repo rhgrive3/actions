@@ -251,7 +251,7 @@ function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTi
     URL,
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
-    performance,
+    performance: timers.performance ?? performance,
     structuredClone,
     createMailbox,
     createSmoother: () => ({
@@ -383,16 +383,55 @@ test('起動失敗なら通常経路に戻り、試合開始後の障害なら�
 });
 test('the unchanged 60 s deadline distinguishes waiting for the module and waiting for the world', async () => {
   for (const boot of [false,true]) {
-    let expire,millis;
+    let expire,millis,now=0;
     const h = hostFixture(null,{}, {makePack:()=>null}, {
       setTimeout(fn,ms){expire=fn;millis=ms;return 1;}, clearTimeout(){},
+      performance:{now:()=>now},
     });
     if (boot) h.worker.receive({type:'boot'});
-    assert.equal(millis,60000);expire();await h.ready;
+    assert.equal(millis,60000);
+    now=59999;
+    assert.equal(h.game.matchWorkerStats.state,'loading');
+    now=60000;
+    expire();await h.ready;
     assert.deepEqual([h.game.matchWorkerStats.state,h.game.matchWorkerStats.failureStage,h.game.matchWorkerStats.failureReason],
       ['fallback',boot?'wait-ready':'wait-boot','startup-timeout']);
     assert.equal(h.match._simulationOwner,undefined);
   }
+});
+test('an early startup timer cannot expire a live owner or extend its remaining foreground budget', async () => {
+  let expire, millis, now=0, id=0;
+  const h = hostFixture(null,{}, {makePack:()=>null}, {
+    setTimeout(fn,ms){expire=fn;millis=ms;return ++id;}, clearTimeout(){},
+    performance:{now:()=>now},
+  });
+  h.worker.receive({type:'boot'});
+  assert.equal(millis,60000);
+  now=40000;
+  expire(); // Exercise an adversarial early callback, not browser time travel.
+  assert.equal(h.game.matchWorkerStats.state,'loading');
+  assert.notEqual(h.worker.stopped,true);
+  assert.equal(millis,20000);
+  const previous=expire;
+  h.match._simulationOwner.suspendReplyWatch();
+  now=100000;
+  previous();
+  assert.equal(h.game.matchWorkerStats.state,'loading');
+  h.match._simulationOwner.resumeReplyWatch();
+  assert.notEqual(expire,previous);
+  assert.equal(millis,20000);
+  previous();
+  assert.equal(h.game.matchWorkerStats.state,'loading');
+  now=119999;
+  expire();
+  assert.equal(millis,1);
+  assert.equal(h.game.matchWorkerStats.state,'loading');
+  now=120000;
+  expire();
+  await h.ready;
+  assert.deepEqual([h.game.matchWorkerStats.state,h.game.matchWorkerStats.failureStage,h.game.matchWorkerStats.failureReason],
+    ['fallback','wait-ready','startup-timeout']);
+  assert.equal(h.match._simulationOwner,undefined);
 });
 test('boot, INIT and material-pack failure retain distinct diagnostic meanings', async () => {
   const h = hostFixture(null, {}, {rejectTransfer:true, makePack:()=>({packed:Uint8Array.of(1)})});
