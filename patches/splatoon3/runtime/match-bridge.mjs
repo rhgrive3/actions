@@ -33,13 +33,13 @@ const specialWireEpochs = new WeakMap();
 let nextSpecialWireEpoch = 0;
 const specialViewEpochs = new WeakMap();
 
-export function workerSpecialSnapshot(token) {
+export function workerSpecialSnapshot(token, phase = token?.phase) {
   if (typeof token?.id !== 'string' || !token.id.length || token.id.length > 64) return undefined;
   let epoch = specialWireEpochs.get(token);
   if (epoch === undefined) specialWireEpochs.set(token, (epoch = ++nextSpecialWireEpoch));
   const row = { epoch };
   for (const key of specialWireKeys) {
-    const v = token[key];
+    const v = key === 'phase' ? phase : token[key];
     if (typeof v === 'string' ? v.length <= 64 : Number.isFinite(v)) row[key] = v;
   }
   return row;

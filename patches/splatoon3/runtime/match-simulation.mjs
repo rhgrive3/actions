@@ -403,7 +403,13 @@ function step(d, hidden = false) {
 
 function snapshotSpecial(actor) {
   // Some native updates temporarily hide the gameplay token while posing.
-  return actor.alive ? workerSpecialSnapshot(specialPresentationToken(actor)) : undefined;
+  if (!actor.alive) return undefined;
+  const token = specialPresentationToken(actor);
+  const state = actor._s3AllSpecialState;
+  // Several kits keep their live phase in the owner state, not in the token.
+  // An old state (even for the same kit) cannot describe a new activation.
+  const phase = state && state.controlToken === token && state.id === token?.id ? state.phase : undefined;
+  return workerSpecialSnapshot(token, phase);
 }
 
 function actorFields(a) {

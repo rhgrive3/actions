@@ -1265,3 +1265,19 @@ test('Worker special snapshot admits only bounded presentation scalars, includin
   assert.equal(f.snapshots.snapshotSpecial({ ...sim, alive: false, specialActive: token }), undefined);
   assert.equal(Object.hasOwn(f.snapshots.actorFields(sim), 'specialActive'), false);
 });
+
+test('Worker special phases follow the active kit state, not the activation default or a stale kit state', () => {
+  const { snapshots } = workerSpecialFixture();
+  for (const [id, base, current] of [
+    ['krakenRoyale', 'active', 'dash'], ['killerWail', 'charge', 'laser'],
+    ['zipcaster', 'ready', 'hookFlight'], ['tentaMissiles', 'active', 'launching']
+  ]) {
+    const token = { id, phase: base };
+    const state = { id, phase: current, controlToken: token };
+    const sim = { alive: true, specialActive: token, _s3AllSpecialState: state };
+    assert.equal(snapshots.snapshotSpecial(sim).phase, current);
+    assert.equal(token.phase, base, 'retains authoritative token');
+    state.controlToken = { id };
+    assert.equal(snapshots.snapshotSpecial(sim).phase, base);
+  }
+});
