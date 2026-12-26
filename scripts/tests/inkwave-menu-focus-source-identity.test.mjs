@@ -10,7 +10,8 @@ import {THROW_PREDICTION_MENU_INSTALLER_SHA256,THROW_PREDICTION_MENU_INPUT_SHA25
 import {CURRENT_MENU_LAYOUT_SHA256,HISTORICAL_MENU_LAYOUT_SHA256,HISTORICAL_MENU_INSTALLER_SHA256,ICON_MENU_INSTALLER_SHA256,SQUIDROLL_MENU_INSTALLER_SHA256,MENU_ICON_INPUT_SHA256,SQUIDROLL_MENU_INPUT_SHA256,projectReviewedMenuInstaller,restoreReviewedMenuInstaller,projectSquidrollMenuInstaller,restoreSquidrollMenuInstaller,verifyMenuInstallerSourceIdentity,restoreReviewedMenuLayout,verifyMenuLayoutSourceIdentity} from '../lib/inkwave-menu-focus-source-identity.mjs';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const before=fs.readFileSync(new URL('../../patches/splatoon3/tests/fixtures/menu-layout-cache-1915-before.mjs.txt',import.meta.url),'utf8');
-const customMatch=fs.readFileSync(new URL('../../patches/splatoon3/runtime/menu-layout.mjs',import.meta.url),'utf8');
+const liveMenuLayout=fs.readFileSync(new URL('../../patches/splatoon3/runtime/menu-layout.mjs',import.meta.url),'utf8');
+const customMatch=identity.restoreNativeRuleReasonMenuLayout(liveMenuLayout);
 
 const current=identity.restoreCustomMatchMenuLayout(customMatch);
 
@@ -32,6 +33,28 @@ test('custom-match modal restores the exact predecessor and rejects changed sour
  assert.throws(()=>verifyMenuLayoutSourceIdentity(customMatch,hash(current),hash(before)),/actual repository source bytes/);
  for(const changed of [customMatch+'\n',customMatch.replace('!el.disabled && el.offsetParent !== null','!el.disabled || el.offsetParent !== null')]){
   assert.throws(()=>identity.restoreCustomMatchMenuLayout(changed),/Reviewed custom-match menu-layout source epoch/);
+  assert.throws(()=>verifyMenuLayoutSourceIdentity(changed,hash(changed),hash(before)),/Reviewed current menu-layout source epoch/);
+ }
+});
+
+test('visible native rule reason is a distinct exact successor of custom match and rejects tampering',()=>{
+ assert.equal(hash(liveMenuLayout),identity.NATIVE_RULE_REASON_MENU_LAYOUT_SHA256);
+ assert.equal(hash(customMatch),identity.CUSTOM_MATCH_MENU_LAYOUT_SHA256);
+ assert.equal(restoreReviewedMenuLayout(identity.restoreCustomMatchMenuLayout(customMatch)),before);
+ const receipt=verifyMenuLayoutSourceIdentity(liveMenuLayout,hash(liveMenuLayout),hash(before));
+ assert.equal(receipt.epoch,'custom-match-visible-modal-fields-and-native-rule-reason');
+ assert.equal(receipt.sourceSha256,hash(liveMenuLayout));
+ assert.equal(receipt.historicalSha256,hash(before));
+ assert.throws(()=>identity.restoreNativeRuleReasonMenuLayout(customMatch),/Reviewed native rule reason menu-layout source epoch/);
+ assert.throws(()=>verifyMenuLayoutSourceIdentity(customMatch,hash(liveMenuLayout),hash(before)),/actual repository source bytes/);
+ assert.throws(()=>verifyMenuLayoutSourceIdentity(liveMenuLayout,hash(customMatch),hash(before)),/actual repository source bytes/);
+ assert.throws(()=>verifyMenuLayoutSourceIdentity(liveMenuLayout,hash(liveMenuLayout),hash(customMatch)),/Frozen menu focus source epoch/);
+ const site='  if (nativeRuleReason) foot.append(nativeRuleReason);\n';
+ assert.equal(liveMenuLayout.split(site).length,2);
+ for(const changed of [liveMenuLayout+'\n',liveMenuLayout.replace(site,''),liveMenuLayout.replace(site,site+site),
+  liveMenuLayout.replace(site,'').replace('  start.before(options);\n',site+'  start.before(options);\n'),
+  liveMenuLayout.replace('foot.append(nativeRuleReason)','match.append(nativeRuleReason)')]){
+  assert.throws(()=>identity.restoreNativeRuleReasonMenuLayout(changed),/Reviewed native rule reason menu-layout source epoch/);
   assert.throws(()=>verifyMenuLayoutSourceIdentity(changed,hash(changed),hash(before)),/Reviewed current menu-layout source epoch/);
  }
 });
@@ -220,7 +243,9 @@ test('actual browser-checker preflight loads the new predecessor and selects eve
  // Exercise the actual checker preflight against the exact independently
  // reconstructed previous installer, retaining all predecessor checks.
  const previousFS={...fs,readFileSync(file,...rest){
-  return file===path.join(repo,'patches/splatoon3/runtime/install.mjs')?currentInstaller:fs.readFileSync(file,...rest);
+  if(file===path.join(repo,'patches/splatoon3/runtime/install.mjs'))return currentInstaller;
+  if(file===path.join(repo,'patches/splatoon3/runtime/menu-layout.mjs'))return customMatch;
+  return fs.readFileSync(file,...rest);
  }};
  const run=files=>vm.runInNewContext(preflight,{...identity,fs:previousFS,path,hash,pins,manifest:{files},repo,scriptURL,URL,assert});
  const receipt=run(files);
@@ -308,12 +333,14 @@ test('actual browser-checker preflight selects every new gear input and emitted 
  const checker=fs.readFileSync(new URL(scriptURL),'utf8');
  const start=checker.indexOf('const menuLayoutEpoch='),end=checker.indexOf('const emitted =',start);
  assert(start>0&&end>start);
- const preflight=checker.slice(start,end).replaceAll('import.meta.url','scriptURL')+'\n({menuInstallerEpoch,files});';
+ const preflight=checker.slice(start,end).replaceAll('import.meta.url','scriptURL')+'\n({menuLayoutEpoch,menuInstallerEpoch,files});';
  const pins=JSON.parse(fs.readFileSync(new URL('../inkwave-menu-focus-pins.json',import.meta.url)));
  const files={...pins.inputs,...MENU_ICON_INPUT_SHA256,...SQUIDROLL_MENU_INPUT_SHA256,...THROW_PREDICTION_MENU_INPUT_SHA256,...identity.GEAR_WORKBENCH_MENU_INPUT_SHA256,
-  'patch/runtime/menu-layout.mjs':identity.CUSTOM_MATCH_MENU_LAYOUT_SHA256,'patch/runtime/install.mjs':identity.GEAR_WORKBENCH_MENU_INSTALLER_SHA256};
+  'patch/runtime/menu-layout.mjs':identity.NATIVE_RULE_REASON_MENU_LAYOUT_SHA256,'patch/runtime/install.mjs':identity.GEAR_WORKBENCH_MENU_INSTALLER_SHA256};
  const run=files=>vm.runInNewContext(preflight,{...identity,fs,path,hash,pins,manifest:{files},repo,scriptURL,URL,assert});
  const receipt=run(files);
+ assert.equal(receipt.menuLayoutEpoch.epoch,'custom-match-visible-modal-fields-and-native-rule-reason');
+ assert.equal(receipt.menuLayoutEpoch.sourceSha256,hash(liveMenuLayout));
  assert.equal(receipt.menuInstallerEpoch.epoch,'catalogue-kit-icons-squidroll-effects-throw-prediction-and-gear-workbench');
  for(const key of Object.keys(gearAllInputs))assert(receipt.files.includes(key.replace(/^patch\//,'patches/splatoon3/')),'real emitted artifact digest is checked: '+key);
  for(const key of Object.keys(gearAllInputs)){

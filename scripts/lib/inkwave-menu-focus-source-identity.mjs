@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 export const HISTORICAL_MENU_LAYOUT_SHA256='f694cc7e2cecfc612c054faad7a60e2656bdac18c743977c17c35f5ec40bb55d';
 export const CURRENT_MENU_LAYOUT_SHA256='ff0a0c479e5aca4f88082836c17d8631e2d835caae7fc9c8eddcaa26e76918d9';
 export const CUSTOM_MATCH_MENU_LAYOUT_SHA256='5e22605f4ffa52a6e51b78359bff9e2ce6ee00afbc8ca2b9ae1427b66b7941dc';
+export const NATIVE_RULE_REASON_MENU_LAYOUT_SHA256='b1710254b2aa1a213b24a164e6232b1ef335f58d25f1b09c1079b543097772d5';
 export const HISTORICAL_MENU_INSTALLER_SHA256='c5991f05eaa7b8b81ca43f36d9278237e00dfc44c714b7a60fe635203c98cb0f';
 export const ICON_MENU_INSTALLER_SHA256='43c46f4e81cd6f73c27d7c8ba4dc6507561c638b48ef379c341dd4fd88d6e6ac';
 export const SQUIDROLL_MENU_INSTALLER_SHA256='897584395e2e3e070e5d499d1e579c7fd2eb0b5e833e96bff874602a5435aea8';
@@ -101,17 +102,29 @@ export function restoreCustomMatchMenuLayout(source){
  assert.equal(hash(restored),CURRENT_MENU_LAYOUT_SHA256,'Complete custom-match menu-layout predecessor');
  return restored;
 }
+// The touch setup moves only the existing live notice out of the hidden
+// modal parking node; keep the independent custom-match epoch unchanged.
+const nativeRuleReasonBefore="  start.before(options);\n  refresh();";
+const nativeRuleReasonAfter="  start.before(options);\n  // Keep the launch blocker beside START, not in the hidden settings store.\n  const nativeRuleReason = match.querySelector('[data-native-rule-reason]');\n  if (nativeRuleReason) foot.append(nativeRuleReason);\n  refresh();";
+export function restoreNativeRuleReasonMenuLayout(source){
+ assert.equal(hash(source),NATIVE_RULE_REASON_MENU_LAYOUT_SHA256,'Reviewed native rule reason menu-layout source epoch');
+ const restored=once(source,nativeRuleReasonAfter,nativeRuleReasonBefore);
+ assert.equal(hash(restored),CUSTOM_MATCH_MENU_LAYOUT_SHA256,'Complete native rule reason menu-layout predecessor');
+ return restored;
+}
 export function verifyMenuLayoutSourceIdentity(source,manifestDigest,historicalDigest){
  assert.equal(historicalDigest,HISTORICAL_MENU_LAYOUT_SHA256,'Frozen menu focus source epoch');
  const observed=hash(source);
  assert.equal(manifestDigest,observed,'Emitted menu-layout input matches actual repository source bytes');
  if(observed===HISTORICAL_MENU_LAYOUT_SHA256)return {epoch:'historical-stage-picker',sourceSha256:observed,historicalSha256:observed};
- const customMatch=observed===CUSTOM_MATCH_MENU_LAYOUT_SHA256;
- const current=customMatch?restoreCustomMatchMenuLayout(source):source;
+ const nativeRuleReason=observed===NATIVE_RULE_REASON_MENU_LAYOUT_SHA256;
+ const customMatch=nativeRuleReason||observed===CUSTOM_MATCH_MENU_LAYOUT_SHA256;
+ const previous=nativeRuleReason?restoreNativeRuleReasonMenuLayout(source):source;
+ const current=customMatch?restoreCustomMatchMenuLayout(previous):previous;
  assert.equal(hash(current),CURRENT_MENU_LAYOUT_SHA256,'Reviewed current menu-layout source epoch');
  const restored=restoreReviewedMenuLayout(current);
  assert.equal(hash(restored),HISTORICAL_MENU_LAYOUT_SHA256,'Current menu-layout reverses to the complete frozen source epoch');
- return {epoch:customMatch?'custom-match-visible-modal-fields':'a1381283-screen-owned-caches',sourceSha256:observed,historicalSha256:hash(restored)};
+ return {epoch:nativeRuleReason?'custom-match-visible-modal-fields-and-native-rule-reason':customMatch?'custom-match-visible-modal-fields':'a1381283-screen-owned-caches',sourceSha256:observed,historicalSha256:hash(restored)};
 }
 
 // The icon integration adds precisely the icon-owner import and install call. The complete
