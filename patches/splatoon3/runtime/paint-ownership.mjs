@@ -99,7 +99,7 @@ function ancillaryTemplate(g, seed, word, sa, dirAng, spread, rayCount, satellit
   for(const t of templates)if(sameTemplateValue(t.seed,seed)&&sameTemplateValue(t.sa,sa)&&sameTemplateValue(t.dirAng,dirAng)
       &&(!rayCount||t.rayCount===rayCount)&&(!satelliteCount||t.satelliteCount===satelliteCount)&&(!spatterCount||t.spatterCount===spatterCount))return (g._s3AncillaryTemplate=t);
   const wobbles = g._s3Wobble && g._s3WobbleSeed === seed ? g._s3Wobble : (g._s3WobbleSeed = seed, g._s3Wobble = new Map());
-  const rays = rayCount ? new Float64Array(rayCount * 6) : EMPTY_F64, sats = satelliteCount ? new Float64Array(satelliteCount * 7) : EMPTY_F64;
+  const rays = rayCount ? new Float64Array(rayCount * 10) : EMPTY_F64, sats = satelliteCount ? new Float64Array(satelliteCount * 7) : EMPTY_F64;
   const spats = spatterCount ? new Float64Array(spatterCount * 7) : EMPTY_F64, drips = new Float64Array(6 * 3);
   for (let k = 0; k < rayCount; k++) {
     const h1 = paintShapeHash(word, 0, k), h2 = paintShapeHash(word, 1, k), h3 = paintShapeHash(word, 2, k);
@@ -126,6 +126,30 @@ function ancillaryTemplate(g, seed, word, sa, dirAng, spread, rayCount, satellit
   const template={seed,sa,dirAng,rayCount,satelliteCount,spatterCount,rays,sats,spats,drips};
   if(templates.length>=8)templates.shift();templates.push(template);return (g._s3AncillaryTemplate=template);
 }
+
+// Conservative box of every ray (spike and bead) of an unstretched stamp, in
+// units of the face radius: the same tip expressions as prepareAncillary, padded
+// by more than the widest base (.115) or bead (.072). The pixel-sized bead floor
+// is added per face. Kept behind the template's ray values, one box per ray.
+function ancillaryRayBoxes(g, tn, rayCount) {
+  const seed = f32(g.seed), T = ancillaryTemplate(g, seed, paintShapeSeed(seed), 0, 0, 6.2831, rayCount, 0, 0), rays = T.rays;
+  const grow = 0.4 + 0.6 * (1 - ease4(1 - clamp(tn, 0, 1))), spike = 1 - ease3(1 - clamp(tn * 1.4, 0, 1));
+  for (let k = 0; k < rayCount; k++) {
+    const q = k * 6, b = rayCount * 6 + k * 4, ux = rays[q], uy = rays[q + 1], h2 = rays[q + 4];
+    const edge = grow * rays[q + 2], len = (0.04 + 0.16 * h2 * h2 * h2) * spike, side = len * 0.18 * (rays[q + 3] - 0.5);
+    const ax = ux * edge * 0.72, ay = uy * edge * 0.72, tx = ux * (edge + len) - uy * side, ty = uy * (edge + len) + ux * side;
+    rays[b] = Math.min(ax, tx) - 0.116; rays[b + 1] = Math.max(ax, tx) + 0.116;
+    rays[b + 2] = Math.min(ay, ty) - 0.116; rays[b + 3] = Math.max(ay, ty) + 0.116;
+  }
+  return rays;
+}
+
+// Every face of a stamp asks for the same two eased growth values in one tick.
+const easeMemo = power => {
+  let at = NaN, value = 0;
+  return x => x === at ? value : (at = x, value = Math.pow(x, power));
+};
+const ease4 = easeMemo(4), ease3 = easeMemo(3);
 
 // Box, in the unstretched space the pieces are built in, of every sample that
 // cellMayBeVisible can take for the cell centers [x0,x1]x[y0,y1]. A ray, bead
@@ -172,10 +196,10 @@ function prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, contract, c
   const dirAng = sa > 0 ? Math.atan2(sdv, sdu) : 0;
   const spread = 6.2831 + (2.5 - 6.2831) * clamp(sa * 1.2, 0, 1);
   const big = kind > 1.5 && kind < 3.5;
-  const bodyGrow = 0.4 + 0.6 * (1 - Math.pow(1 - clamp(tn, 0, 1), 4));
+  const bodyGrow = 0.4 + 0.6 * (1 - ease4(1 - clamp(tn, 0, 1)));
   const T = ancillaryTemplate(g, seed, word, sa, dirAng, spread, rayCount, satelliteCount, spatterCount);
 
-  const tsp = 1 - Math.pow(1 - clamp(tn * 1.4, 0, 1), 3);
+  const tsp = 1 - ease3(1 - clamp(tn * 1.4, 0, 1));
   for (let k = 0; k < rayCount; k++) {
     const q = k * 6, ux = T.rays[q], uy = T.rays[q + 1], edge = r * bodyGrow * T.rays[q + 2];
     const h1 = T.rays[q + 3], h2 = T.rays[q + 4], h3 = T.rays[q + 5];
@@ -608,6 +632,8 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
   // For any drip, w <= r * (.042 + .04) * (.75 + .35). The widest
   // point of a stream or bulb still needs to exceed the pixel margin.
   const dripDepth = localSlam && floorSettled ? .0902 * Math.max(1, 1.55 * (.6 + .4 * dT)) : 0;
+  const raysOnly = !floorSettled && sh[0] > 0 && sh[1] + sh[2] === 0;
+  let rayBoxes = null;
   const activeContract = floorSettled ? dripOnlyContract(contract) : contract;
   let claimed = 0, changed = false, dripIdx = 0;
   const entryStride = g.entryStride === 8 ? 8 : 7;
@@ -624,8 +650,26 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     const reach = contract.reach[g.kind] || 1;
     const ext = r * (reach + 1.4 * sa);
     const down = g.netOrderId && face.wall && g.dripDur ? r * contract.dripReach : 0;
-    const i0 = Math.max(0, Math.floor((lu - ext) / face.cu)), i1 = Math.min(face.nu - 1, Math.floor((lu + ext) / face.cu));
-    const j0 = Math.max(0, Math.floor((lv - (ext > down ? ext : down)) / face.cv)), j1 = Math.min(face.nv - 1, Math.floor((lv + ext) / face.cv));
+    let i0 = Math.max(0, Math.floor((lu - ext) / face.cu)), i1 = Math.min(face.nu - 1, Math.floor((lu + ext) / face.cu));
+    let j0 = Math.max(0, Math.floor((lv - (ext > down ? ext : down)) / face.cv)), j1 = Math.min(face.nv - 1, Math.floor((lv + ext) / face.cv));
+    // The reach above also covers stretch and satellites. A plain stamp has only
+    // its few rays: keep the cells near a ray box, usually none of a small chart.
+    // Network walls also build drips, with or without a drip time.
+    if (raysOnly && sa === 0 && !(g.netOrderId && face.wall)) {
+      const B = rayBoxes || (rayBoxes = ancillaryRayBoxes(g, tn, sh[0])), cu = face.cu, cv = face.cv;
+      const pad = (cu > cv ? cu : cv) * 0.5 + 2.9 / Math.max(face.atlas.ppm || 1, 1) + 1e-6;
+      const x0 = (i0 + 0.5) * cu - lu - pad, x1 = (i1 + 0.5) * cu - lu + pad, y0 = (j0 + 0.5) * cv - lv - pad, y1 = (j1 + 0.5) * cv - lv + pad;
+      let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+      for (let b = sh[0] * 6, end = b + sh[0] * 4; b < end; b += 4) {
+        const u0 = B[b] * r, u1 = B[b + 1] * r, v0 = B[b + 2] * r, v1 = B[b + 3] * r;
+        if (u0 > x1 || u1 < x0 || v0 > y1 || v1 < y0) continue;
+        if (u0 < a0) a0 = u0; if (u1 > a1) a1 = u1;
+        if (v0 < b0) b0 = v0; if (v1 > b1) b1 = v1;
+      }
+      if (a1 < a0) continue;
+      i0 = Math.max(i0, Math.ceil((a0 - pad + lu) / cu - 0.5)); i1 = Math.min(i1, Math.floor((a1 + pad + lu) / cu - 0.5));
+      j0 = Math.max(j0, Math.ceil((b0 - pad + lv) / cv - 0.5)); j1 = Math.min(j1, Math.floor((b1 + pad + lv) / cv - 0.5));
+    }
     if (i1 < i0 || j1 < j0) continue;
     if (nextDripOffsets && face.wall && (r / Math.max(g.R, 1e-3)) > 0.3) nextDripOffsets.push(n);
     if (localSlam) {

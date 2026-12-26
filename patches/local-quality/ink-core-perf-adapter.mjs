@@ -198,6 +198,10 @@ export function adaptInkCorePerf(rel, code, replaceOnce) {
       'ink-core-perf CPU #5 regionStats turf-only CSR fast path',
     );
 
+    // delete turns the pooled growth record into a slow dictionary object that
+    // every later paint tick then reads. The release test only asks for undefined.
+    code = replaceOnce(code, 'delete g._growthTrackedTeam;', 'g._growthTrackedTeam = undefined;', 'keep pooled growth records fast');
+
     // Release packed index references on dispose().
     code = replaceOnce(
       code,
