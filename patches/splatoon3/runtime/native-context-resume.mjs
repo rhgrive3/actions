@@ -194,6 +194,7 @@ export function createContextResume(game, G, applyQuality, env = globalThis) {
     if (R._contextLost || !current()) throw Error('Context lost while drawing');
     m._contextResumeMs = Math.round(env.performance.now() - own.since);
     end();
+    r.domElement.__nativeGpuResumed?.(); // the match goes on: no step down for the next
     game.platform.restoreRenderer();
   }
 

@@ -200,7 +200,13 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
     if (!isNative()) return;
     const doc = env.document, at = now(), shown = shownAt(), back = Number.isFinite(shown) ? at - shown : null;
     const background = !!doc?.hidden || (back !== null && back < BACKGROUND_GRACE_MS);
+    let earlier = null;
+    try { earlier = storage()?.getItem(STORAGE_KEY) ?? null; } catch { /* private mode */ }
     const tier = background ? nativeGpuTier(storage(), at) : recordNativeContextLoss(storage(), at);
+    // For a match that went on after this loss: the next one keeps its picture.
+    canvas.__nativeGpuResumed = () => {
+      try { if (earlier === null) storage()?.removeItem(STORAGE_KEY); else storage()?.setItem(STORAGE_KEY, earlier); } catch { /* private mode */ }
+    };
     let detail = null;
     try { detail = describe(); } catch { /* the renderer is already gone */ }
     let before = null;

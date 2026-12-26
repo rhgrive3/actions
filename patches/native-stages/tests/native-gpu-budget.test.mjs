@@ -5,7 +5,7 @@ import {
   capQuality, setNativeRenderBudget, setNativeShadowSize, applyNativeGpuBudget, watchNativeContextLoss, lastNativeContextLoss, NATIVE_GPU_MAX_TIER,
 } from '../runtime/native-gpu-budget.mjs';
 
-const memoryStore = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), map: m }; };
+const memoryStore = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k), map: m }; };
 const HIGH = Object.freeze({ pixelRatio: 1.5, shadowSize: 4096, msaa: 4, bloom: true, ao: true, paintAtlas: 4096, particles: 1, reflectionScale: 0.5 });
 const LOW = Object.freeze({ pixelRatio: 0.75, shadowSize: 1024, msaa: 0, bloom: false, ao: false, paintAtlas: 2048, particles: 0.4 });
 
@@ -135,6 +135,12 @@ test('context loss on a native stage records a step-down once per canvas', () =>
     assert.equal(nativeGpuTier(store), 0, 'legacy stages are not stepped down');
     native = true; listeners[0][1]();
     assert.equal(nativeGpuTier(store), 1);
+    canvas.__nativeGpuResumed();
+    assert.equal(nativeGpuTier(store), 0, 'a match that went on takes its step back');
+    listeners[0][1](); listeners[0][1]();
+    assert.equal(nativeGpuTier(store), 2);
+    canvas.__nativeGpuResumed();
+    assert.equal(nativeGpuTier(store), 1, 'only the last loss is taken back');
   } finally {
     if (previous) Object.defineProperty(globalThis, 'localStorage', previous); else delete globalThis.localStorage;
   }
