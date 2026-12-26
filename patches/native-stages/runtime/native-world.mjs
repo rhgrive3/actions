@@ -588,6 +588,10 @@ export function buildNativeWorld(game,map,current){
   safely(()=>status.close(),'loading status');
  }
  })().finally(()=>{
+  // The published world's display callbacks share this lexical scope.
+  // Stop them from retaining the startup flow (and its eight actors) when
+  // the stage outlives its match. Late build callbacks must be stale.
+  current=()=>false;
   if(game._nativeBuildPromise===run)game._nativeBuildPromise=null;
  });
  game._nativeBuildPromise=run;

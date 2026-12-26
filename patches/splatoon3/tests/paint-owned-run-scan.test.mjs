@@ -33,7 +33,7 @@ function exercise(factory,count){
    const args=[face,order,u0,u1,v0,v1],na=a._paintOrderRuns(...args),nb=b._paintOrderRuns(...args);
    assert.ok(nb<=na,`rectangle count increased in case ${z}/${order}`);
    assertSameCoverage(a._paintOrderRunScratch,na,b._paintOrderRunScratch,nb,`case ${z}/${order}`);
-   assert.deepEqual(Buffer.from(b._paintOwnershipOrder.buffer),Buffer.from(a._paintOwnershipOrder.buffer),`ownership changed in case ${z}/${order}`);
+   assert.deepEqual(Uint32Array.from(b._paintOwnershipOrder),a._paintOwnershipOrder,`ownership changed in case ${z}/${order}`);
   }
  }
 }

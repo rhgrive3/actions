@@ -27,6 +27,7 @@ test('every kept joint of every clip has the bits of the complete bank', () => {
   let poses = 0;
   for (const variant of ['Player00', 'Player01']) {
     const { full, kept } = load(variant);
+    assert.ok(kept.data.buffer.byteLength < full.data.byteLength * .9, 'discarded tracks must leave the backing buffer');
     assert.ok(kept.bones.length <= 40 && full.bones.length >= 64, `${variant}: ${kept.bones.length}/${full.bones.length}`);
     assert.ok(kept.parentsFirst);
     kept.bones.forEach((bone, i) => {
@@ -53,6 +54,34 @@ test('every kept joint of every clip has the bits of the complete bank', () => {
     }
   }
   assert.ok(poses > 2000);
+});
+
+test('repack preserves shared, noncontiguous spans and all coefficient widths', () => {
+  const bones = ['head', 'Hair1', 'hand_R'].map((name, index) => ({
+    name, index, parent: index === 0 ? -1 : 0,
+  }));
+  const clip = { base: 0, curves: 30, curveCount: 5, boneFlags: [1, 2, 3] };
+  const raw = new Float32Array(110);
+  raw[20] = -0;
+  for (const [i, track] of [20, 21, 22, 10, -1].entries()) {
+    raw.set([track, i << 4, 0, 0, 1, 0, 0, 100, 2, 80], 30 + 10 * i);
+  }
+  raw.set([1, 2, 3, 4, 5, 6, 7, 8], 80);
+  raw.set([-0, 11], 100);
+  const before = raw.slice(), { meta, data } = withoutUnseenBones({ bones, clips: [clip, clip] }, raw.buffer);
+  assert.deepEqual(raw, before);
+  const out = new Float32Array(data);
+  assert.equal(out.length, 2 * (20 + 30 + 6 + 14));
+  for (const c of meta.clips) {
+    assert.equal(c.curveCount, 3);
+    assert.equal(out[c.base + 10], -0);
+    for (const [i, count] of [8, 4, 2].entries()) {
+      const offset = c.curves + i * 10, frames = out[offset + 7], keys = out[offset + 9];
+      assert.equal(out[offset], 10 + i);
+      assert.deepEqual(out.slice(frames, frames + 2), raw.slice(100, 102));
+      assert.deepEqual(out.slice(keys, keys + count), raw.slice(80, 80 + count));
+    }
+  }
 });
 
 test('joints the controller, retarget and weapon code name are all kept', () => {

@@ -104,6 +104,25 @@ export class BodyBalance {`, 'body balance centre quaternion closure');
 // Only the normal match Worker opts in, before constructing its characters.
 // The page and the verification Worker still evaluate every displayed detail.
 function adaptUnseenPose(rel, code, once) {
+  if (rel === 'src/game/character-geo.js') {
+    // Only the simulation asks for props without a body. Keep them separate
+    // from the full shared entries used by the page and verification rig.
+    code = "import { G as poseContext } from '../core/ctx.js';\n" + code;
+    code = once(code, 'const _shared = new Map();',
+      'const _shared = new Map();\nconst poseProps = new Map();', 'Worker rigid prop cache');
+    code = once(code, "  const key = lod + '|' + bodyLevel(lod);",
+      `  const key = lod + '|' + bodyLevel(lod);
+  if (poseContext.poseUnseen) {
+    const id = key + '|' + hairDetail(lod).k;
+    if (!poseProps.has(id)) poseProps.set(id, { tank: buildTankParts(lod), squid: buildSquid(lod) });
+    return poseProps.get(id);
+  }`, 'avoid baking unseen skin, eyes and cloth');
+    // Each strand consumes one draw from the same RNG as recoil. Keep the
+    // exact native cut, rest and spring metadata, omit the final vertex buffers.
+    code = once(code, '  addGear(B, vs, strandInfo, hatCtx, D);',
+      '  if (poseContext.poseUnseen) return { rest, meta };\n  addGear(B, vs, strandInfo, hatCtx, D);',
+      'retain only Worker hair anatomy');
+  }
   if (rel === 'src/game/actor.js') {
     code = once(code, 'weapon, style, name, isLocal });',
       'weapon, style, name, isLocal, ...(G.proceduralBotPoses && isBot && !isLocal ? { sourceMotion: false, proceduralBotPose: true } : {}) });',
@@ -113,6 +132,12 @@ function adaptUnseenPose(rel, code, once) {
     code = once(code, '    this.isLocal = !!opts.isLocal;',
       '    this.isLocal = !!opts.isLocal;\n    this.poseUnseen = G.poseUnseen === true;\n    this.proceduralBotPose = this.poseUnseen && opts.proceduralBotPose === true;',
       'capture Worker pose ownership');
+    // Tier selection and fades feed lifeLv and must still run. The Worker
+    // never draws a skinned body or swaps the rigid meshes on its pivots.
+    code = once(code, '  _tierParts(t) {', '  _tierParts(t) {\n    if (this.poseUnseen) return [];',
+      'skip unseen body mesh construction');
+    code = once(code, '  _tierProps(t) {', '  _tierProps(t) {\n    if (this.poseUnseen) return;',
+      'skip unseen prop and headgear swaps');
     // The procedural rig has no source clips or motion bank. Its own root
     // and form handling still run, including the native squid pivot.
     code = once(code, '    this.sourceMotion?.advance(dt, s);',

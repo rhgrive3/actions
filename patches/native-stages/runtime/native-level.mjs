@@ -213,6 +213,45 @@ function yieldLevelBuild(){
  });
 }
 
+// Static terrain collides against exact triangles. The spatial hash and
+// paint filters need the AABB and face ids, but only legacy box queries
+// need the oriented frame. Share the descriptors across charts and keep
+// their caches under symbols so structuredClone still sees exactly the
+// original box fields. Dynamic and whole-object blocks remain independent.
+const CHART=Symbol('chart'),CENTER=Symbol('center'),HALF=Symbol('half'),AXES=Symbol('axes');
+const CENTER_PROPERTY={enumerable:true,configurable:true,get(){
+ const f=this[CHART];
+ return this[CENTER]??=f.origin.clone().addScaledVector(f.u,f.su*.5).addScaledVector(f.v,f.sv*.5);
+}};
+const HALF_PROPERTY={enumerable:true,configurable:true,get(){
+ const f=this[CHART];
+ return this[HALF]??=new THREE.Vector3(f.su*.5,0,f.sv*.5);
+}};
+const AXES_PROPERTY={enumerable:true,configurable:true,get(){
+ const f=this[CHART];
+ return this[AXES]??=[f.u,f.n,f.v];
+}};
+class NativeChartBlock {
+ constructor(face) {
+  this.id=this.nativeFace=face.id;
+  const excluded=!face.paintable&&!face.nativeDrySurface;
+  if(excluded)this.nativeDecorExcluded=true;
+  this.aabbMin=new THREE.Vector3().fromArray(face.bounds[0]);
+  this.aabbMax=new THREE.Vector3().fromArray(face.bounds[1]);
+  this.solid=!excluded;
+  this.paint=face.paintable;
+  this.grate=this.roof=this.rail=this.perch=this.aligned=false;
+  this.noNav=this.hidden=excluded;
+  this.color=face.color;
+  this.faces=[face.paintable?face.id:-1,-1,-1,-1,-1,-1];
+  this[CHART]=face;
+  this[CENTER]=this[HALF]=this[AXES]=null;
+  Object.defineProperty(this,'center',CENTER_PROPERTY);
+  Object.defineProperty(this,'half',HALF_PROPERTY);
+  Object.defineProperty(this,'axes',AXES_PROPERTY);
+ }
+}
+
 /** Compatibility with the original Level's face/grid and dynamic box contracts.
  * Static collision remains exact triangles; chart rectangles are NEVER colliders. */
 export class NativeLevel extends Level {
@@ -305,7 +344,7 @@ export class NativeLevel extends Level {
    const mixedDecor=fMask===3;
    const dry=surfacePolicy?.faces.has(id)===true;
    const face={...s,id,block:id,...(dry?{nativeDrySurface:true}:null),
-    n:new THREE.Vector3(...s.n),u:new THREE.Vector3(...s.u),v:new THREE.Vector3(...s.v),origin:new THREE.Vector3(...s.origin),
+    n:new THREE.Vector3().fromArray(s.n),u:new THREE.Vector3().fromArray(s.u),v:new THREE.Vector3().fromArray(s.v),origin:new THREE.Vector3().fromArray(s.origin),
     wall:Math.abs(s.n[1])<.3,turf:!exclusiveDecor&&!dry&&s.n[1]>.7,ceiling:s.n[1]<-.5,paintable:!exclusiveDecor&&!dry,
     color:SOURCE_NEUTRAL_COLOR,pattern:0,groundedBottom:false,mural:-1,atlas:null,
    };
@@ -319,15 +358,9 @@ export class NativeLevel extends Level {
   }
   this.blocks=[];
   for(const f of this.faces){
-   const excluded=!f.paintable&&!f.nativeDrySurface;
-   this.blocks.push({
-    id:f.id,nativeFace:f.id,...(excluded?{nativeDecorExcluded:true}:null),
-    center:f.origin.clone().addScaledVector(f.u,f.su*.5).addScaledVector(f.v,f.sv*.5),
-    half:new THREE.Vector3(f.su*.5,0,f.sv*.5),axes:[f.u,f.n,f.v],
-    aabbMin:new THREE.Vector3(...f.bounds[0]),aabbMax:new THREE.Vector3(...f.bounds[1]),
-    solid:!excluded,paint:f.paintable,grate:false,roof:false,rail:false,perch:false,noNav:excluded,hidden:excluded,aligned:false,
-    color:f.color,faces:!f.paintable?[-1,-1,-1,-1,-1,-1]:[f.id,-1,-1,-1,-1,-1],
-   });if((f.id&127)===127)yield; }
+   this.blocks.push(new NativeChartBlock(f));
+   if((f.id&127)===127)yield;
+  }
   this.objectBlock=new Int32Array(m.objects.length).fill(-1);
   for(let i=0;i<m.objects.length;i++){
    if((i&127)===127)yield;

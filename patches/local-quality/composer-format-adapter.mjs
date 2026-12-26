@@ -366,9 +366,21 @@ export function configureComposerColorTargets(THREE, composer, selection) {
   composer.renderTarget1._iwReservedPostDepth = reservedPostDepth;
   composer.renderTarget1.samples = 0;
   composer.renderTarget1.stencilBuffer = false;
-  sceneTarget.stencilBuffer = nativeInkStencil;
-  sceneTarget.texture.format = sceneFormat;
-  sceneTarget.texture.type = sceneType;
+  const configureScene = (target) => {
+    target.depthBuffer = true;
+    target.samples = sceneSamples;
+    target.stencilBuffer = nativeInkStencil;
+    target.texture.format = sceneFormat;
+    target.texture.type = sceneType;
+    // Geometry uses multisampled depth and stencil, including the native ink
+    // mask. The next pass samples only color. GTAO draws its own depth.
+    if (sceneSamples > 0 && !target.depthTexture) {
+      target.resolveDepthBuffer = false;
+      target.resolveStencilBuffer = false;
+      target._iwSceneColorOnlyResolve = true;
+    }
+  };
+  configureScene(sceneTarget);
 
   let postTarget2 = null;
   if (sceneSamples > 0) {
@@ -449,11 +461,7 @@ export function configureComposerColorTargets(THREE, composer, selection) {
       this.renderTarget1._iwReservedPostDepth = reservedPostDepth;
       this.renderTarget1.samples = 0;
       this.renderTarget1.stencilBuffer = false;
-      this.renderTarget2.depthBuffer = true;
-      this.renderTarget2.samples = sceneSamples;
-      this.renderTarget2.stencilBuffer = nativeInkStencil;
-      this.renderTarget2.texture.format = sceneFormat;
-      this.renderTarget2.texture.type = sceneType;
+      configureScene(this.renderTarget2);
       floorComposerTargetSetSize(this.renderTarget1);
       floorComposerTargetSetSize(this.renderTarget2);
       if (postTarget2) {

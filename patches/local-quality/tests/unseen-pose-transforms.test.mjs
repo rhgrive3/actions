@@ -4,9 +4,15 @@ import { sourceLoadedActorFixture } from '../../splatoon3/tests/source-loaded-ac
 
 test('Worker retains gameplay transforms through squid transitions and ankle correction', async () => {
   const rigs = await Promise.all([false, true].map(async unseen => {
-    const api = await sourceLoadedActorFixture({ random: () => .4 });
+    const api = await sourceLoadedActorFixture({ random: () => .4,
+      extraExports: "export { getKidShared } from './src/game/character-geo.js';" });
     api.G.poseUnseen = unseen;
     const ch = (await api.make()).character;
+    const shared = api.getKidShared();
+    assert.ok(shared.tank && shared.squid);
+    for (const key of ['skin', 'cloth', 'eyes']) assert.equal(!!shared[key], !unseen, key);
+    assert.equal(!!ch.hairAnatomy483.entry.geo, !unseen);
+    assert.equal(ch.lodSets.some(set => set?.list.length), !unseen);
     ch.onEvent = null;
     const { squidBank, squidRig } = ch.sourceMotion;
     const counts = { samples: 0, eyes: 0, world: 0 };
@@ -21,6 +27,10 @@ test('Worker retains gameplay transforms through squid transitions and ankle cor
     return { api, ch, counts };
   }));
   try {
+    const [page, simulation] = rigs.map(r => r.ch);
+    assert.equal(simulation.skeleton.bones.length, page.skeleton.bones.length);
+    assert.deepEqual([...simulation.hairPh], [...page.hairPh], 'strand phases advance the recoil RNG identically');
+    assert.equal(simulation.rng(), page.rng());
     for (const hz of [30, 60, 120]) {
       for (let frame = 0; frame < 60; frame++) {
         const poses = rigs.map(({ api, ch }) => {
@@ -74,6 +84,7 @@ test('procedural Worker bots keep moving weapon anchors and leave the local rig 
       await ch._sourceMotionLoader;
       assert.equal(ch.sourceMotion.status, 'disabled');
       assert.equal(ch.proceduralBotPose, true);
+      for (const tier of [0, 1, 2]) assert.equal(ch._tierSet(tier).list.length, 0);
       for (const method of ['_updateFeet', '_updateMaterials', '_updateLod'])
         ch[method] = () => assert.fail(method + ' ran for a procedural bot');
       const v = new THREE.Vector3();
