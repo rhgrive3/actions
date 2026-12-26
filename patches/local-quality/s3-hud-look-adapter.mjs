@@ -230,7 +230,7 @@ const S3_DRAW_TANK = `  _drawTank(dt, sub, low, nosub) {
 
 // Squid form: the tank leaves the reticle and rides beside the player's squid on screen, as in the
 // footage (it follows the squid up and down with camera pitch). It shows only while refilling and
-// leaves shortly after the tank is full; kid form keeps the existing show-when-not-full rule.
+// leaves shortly after the tank is full. Kid form shows the worn tank only (hud-live-cost-adapter.mjs).
 const SWIM_TANK = `    const me = this._local();
     const swimTank = !!(me && me.alive !== false && me.form === 'squid' && !me.superJumpState);
     if (swimTank !== L.swimTank) { L.swimTank = swimTank; if (!this._tankBox?.ro) L.tubeGeo = null; this.tank.classList.toggle('is-swim', swimTank); if (!swimTank) { this.tank.style.transform = ''; L.tx = L.ty = NaN; } }
