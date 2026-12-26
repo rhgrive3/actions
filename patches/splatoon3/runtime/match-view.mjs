@@ -9,7 +9,7 @@ import { holdSpawnPose } from './spawn-pose-motion.mjs';
 import { emit } from '../../../src/core/ctx.js';
 import { captureFinishMapSnapshot } from './turf-finish.mjs';
 import { advanceIntroPresentation } from './intro-presentation.mjs';
-import { applyWorkerSpecial, presentWake, replayPaint, restore, withRandom, workerSpecialPoseChanged } from './match-bridge.mjs';
+import { applyWorkerSpecial, presentWake, replayPaint, restore, restorePacked, withRandom, workerSpecialPoseChanged } from './match-bridge.mjs';
 
 import { applyMatchInsights } from './match-insights.mjs';
 import { applyWorkerHudActor, presentWorkerWipeout } from './match-worker-hud.mjs';
@@ -53,11 +53,11 @@ function actors(m, d) {
     const row = list[i],
       a = m.actors[i],
       ch = a.character;
-    restore(a, row.body, THREE);
-    restore(a.stats, row.stats, THREE);
-    restore(a.intent, row.intent, THREE);
-    restore(a.anim, row.anim, THREE);
-    restore(a.s3, row.s3, THREE);
+    restorePacked(a, row.body, THREE, 'specialActive');
+    restorePacked(a.stats, row.stats, THREE);
+    restorePacked(a.intent, row.intent, THREE);
+    restorePacked(a.anim, row.anim, THREE);
+    restorePacked(a.s3, row.s3, THREE);
     restoreWeaponRunner(a.weaponRunner, row.runner, THREE);
     if (row.jump) restore((a.superJumpState ??= {}), row.jump, THREE);
     else a.superJumpState = null;
@@ -89,7 +89,7 @@ function pose(G, a, row) {
     ch.setHurt(row.hurt, G.teamColors[a.enemyTeam]);
     ch.root.position.fromArray(row.root);
     ch.root.quaternion.fromArray(row.rotation);
-    restore(a.anim, row.anim, THREE);
+    restorePacked(a.anim, row.anim, THREE);
     Object.assign(a.anim.localMove, row.move);
     applyWorkerSpecial(a, row.special);
     if (Object.hasOwn(row,'weaponView')) applyWeaponActor(a,row.weaponView,THREE);
@@ -123,13 +123,13 @@ function projectiles(G, m, d, detail) {
         detail?.created(t);
       }
       old.delete(row.id);
-      const previousAge = shot.age ?? row.body.age;
-      restore(shot, row.body, THREE);
+      const previousAge = shot.age;
+      restorePacked(shot, row.body, THREE);
       applyWeaponShot(shot, row.weaponVisual, groups);
       shot._workerWallDrop = row.wallDrop;
       shot.owner = G.actors[row.owner];
       if (!shot.s3SpecialWeapon && shot.pos?.isVector3 && shot.vel?.isVector3 && shot.prev?.isVector3 &&
-          !(shot.delay > 0 || shot._s3SloshBirthPending)) p.projectileVisuals?.recordPhysicsPoint?.(shot,previousAge);
+          !(shot.delay > 0 || shot._s3SloshBirthPending)) p.projectileVisuals?.recordPhysicsPoint?.(shot,previousAge ?? shot.age);
       p.list.push(shot);
     }
     for (const shot of old.values()) p.projectileVisuals.release(shot);
@@ -339,7 +339,7 @@ function applyWorkerReply(G, m, d, syncMap, detail) {
       // Simulation can end a visual action after its last pose (or skip a
       // hidden pose). Refresh only the view, with no elapsed game time.
       ch._presentationOnly = true;
-      restore(a.anim, row.anim, THREE);
+      restorePacked(a.anim, row.anim, THREE);
       Object.assign(a.anim.localMove, row.move);
       ch.update(0, a.anim);
       if (row.special) posedSpecial.set(a, row.special);

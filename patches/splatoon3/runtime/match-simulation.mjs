@@ -17,10 +17,12 @@ import { snapshotWorkerWorldModels } from './match-world-models.mjs';
 import { superChumpLandingPreview, tentaMissilesLockRowsForVfx } from './all-specials.mjs';
 import { packWorkerSpecialAimPreview } from './match-special-aim-preview.mjs';
 import { specialPresentationToken } from './special-presentation-owner.mjs';
-import { snapshotWeaponActor, snapshotWeaponCanopies, snapshotWeaponRunner, snapshotWeaponShot } from './match-weapon-view.mjs';
+import { packWeaponShot, snapshotWeaponActor, snapshotWeaponCanopies, snapshotWeaponRunner, snapshotWeaponShot } from './match-weapon-view.mjs';
 import { snapshotFlyingEffects } from './match-flying-view.mjs';
 import { resetPlatformInput } from '../../local-quality/platform-input.mjs';
 import { prepareMatchCaches } from './match-warmup.mjs';
+import { prepareSourceBanks } from '../../local-quality/source-motion-loader.mjs';
+import { withoutUnseenBones } from '../../local-quality/unseen-source-bones.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
 import { createScopes, wrapSimulation, fixedWork } from '../../local-quality/debug-scopes.mjs';
 import {
@@ -31,6 +33,8 @@ import {
   installInput,
   missesChart,
   captureVerifyTicks,
+  packActor,
+  packFields,
   recordWake,
   replay,
   wallDropView,
@@ -193,6 +197,8 @@ function camera(c, first) {
 
 let diagnosticRandom = null;
 const initialRules = new WeakMap();
+const neverDrawn = () => false;
+
 async function init(d) {
   diagnosticRandom = null;
   if (Number.isInteger(d.offlineProfileSeed) && d.offlineProfileSeed >= 0 && d.offlineProfileSeed <= 0xffffffff) {
@@ -203,6 +209,7 @@ async function init(d) {
   verify = d.verify;
   // The page draws its own poses. `verify` compares both sides tick by tick.
   G.poseUnseen = !verify && d.unseenPoses !== false;
+  prepareSourceBanks(G.poseUnseen ? withoutUnseenBones : null);
   if (!verify) installMatchInsights({ Projectiles, Match, on });
   const input = Object.create(Input.prototype);
   Object.assign(input, {
@@ -282,6 +289,9 @@ async function init(d) {
   for (const a of m.actors) {
     prepareKitModels(THREE, a);
     await prepareMatchCaches(THREE, a, G);
+    // Without a renderer a kid never counts as warmed, so every tick started
+    // another warm-up only to find these models already built.
+    a.character.warmAll = neverDrawn;
   }
   if (!verify) on('all:special',e=>{
     const visual=captureWorkerWailVisual(m,e);
@@ -338,7 +348,7 @@ async function init(d) {
         {
           index,
           dt,
-          anim: fields(anim),
+          anim: packFields(anim),
           weaponView: snapshotWeaponActor(actor),
           move: { ...anim?.localMove },
           root: this.root.position.toArray(),
@@ -462,16 +472,6 @@ function snapshotSpecial(actor) {
   return workerSpecialSnapshot(token, phase, phase ? state : null);
 }
 
-function actorFields(a) {
-  const body = fields(a);
-  delete body.specialActive; // owned by the explicit presentation snapshot
-  // A late response must not clear a touch waiting for its input sample.
-  delete body._catalogueCheerPending;
-  delete body._signalUpPending;
-  delete body._workerNice;
-  return body;
-}
-
 // Only the on-device measurement asks for scopes; every other message removes them.
 function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null) {
   if (!detail?.scopes !== !frame.scopes) {
@@ -538,16 +538,16 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null)
       version: paint.version,
       counts: paint.counts,
       actors: m.actors.map((a) => ({
-        body: actorFields(a),
+        body: packActor(a),
         hud: readWorkerHudActor(a, m.local, G.time),
         jump: a.superJumpState && fields(a.superJumpState),
         special: snapshotSpecial(a),
-        anim: fields(a.anim),
-        stats: fields(a.stats),
-        intent: fields(a.intent),
+        anim: packFields(a.anim),
+        stats: packFields(a.stats),
+        intent: packFields(a.intent),
         runner: snapshotWeaponRunner(a),
         weaponView: snapshotWeaponActor(a),
-        s3: fields(a.s3),
+        s3: packFields(a.s3),
         spawn: a.s3?.squidSpawn,
         armor: a.s3?.spawnArmor,
         move: a.anim.localMove,
@@ -570,8 +570,8 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null)
       })),
       weaponCanopyFlights: snapshotWeaponCanopies(m,G.projectiles),
       shots: G.projectiles.list.map((p) => {
-        const row = { id: shotId(p), body: fields(p), owner: m.actors.indexOf(p.owner) };
-        const weaponVisual = snapshotWeaponShot(p,row.body);
+        const row = { id: shotId(p), body: packWeaponShot(p), owner: m.actors.indexOf(p.owner) };
+        const weaponVisual = snapshotWeaponShot(p);
         if (weaponVisual) row.weaponVisual = weaponVisual;
         const drop = wallDropView(p);
         if (drop) row.wallDrop = drop;

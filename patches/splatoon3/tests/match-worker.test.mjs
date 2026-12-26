@@ -24,6 +24,8 @@ import {
   withRandom,
   wallDropView,
   fields,
+  packActor,
+  packFields,
   restore,
   applyWorkerSpecial,
   workerSpecialSnapshot,
@@ -1190,9 +1192,9 @@ function workerSpecialFixture() {
       replayPaint() {}, emit() {} }
   );
   const snapshots = vm.runInNewContext(
-    load('match-simulation.mjs').match(/function (?:snapshotSpecial|actorFields)\(a(?:ctor)?\) \{[\s\S]*?\n\}/g).join('\n') +
-      '\n({ snapshotSpecial, actorFields })',
-    { fields, workerSpecialSnapshot, specialPresentationToken }
+    load('match-simulation.mjs').match(/function snapshotSpecial\(actor\) \{[\s\S]*?\n\}/)[0] +
+      '\n({ snapshotSpecial })',
+    { workerSpecialSnapshot, specialPresentationToken }
   );
   const vec = [0, 0, 0], quat = [0, 0, 0, 1], set = () => ({ fromArray() {} });
   const trace = [];
@@ -1200,7 +1202,8 @@ function workerSpecialFixture() {
     const actor = { alive: true, specialActive: null, s3: {}, anim: { localMove: {} }, intent: {}, stats: {}, weaponRunner: {} };
     const sample = (kind, dt) => {
       const token = actor.specialActive;
-      trace.push({ index, kind, dt, token, id: token?.id, phase: token?.phase, pose: token?.pose });
+      trace.push({ index, kind, dt, token, id: token?.id, phase: token?.phase, pose: token?.pose,
+        gravity: actor.anim.gravity, airborne: actor.anim.airborne });
     };
     actor.character = {
       visible: true, root: { position: set(), quaternion: set() },
@@ -1216,8 +1219,9 @@ function workerSpecialFixture() {
     projectiles: { list: [], bombs: [], inkFlight: {}, _syncChargingSights() {}, _draw() {} }
   };
   const row = (sim = { alive: true }, visible = true) => ({
-    body: snapshots.actorFields(sim), special: snapshots.snapshotSpecial(sim),
-    stats: {}, intent: {}, anim: {}, s3: {}, runner: {}, move: {}, root: vec, rotation: quat, visible
+    body: packActor(sim), special: snapshots.snapshotSpecial(sim),
+    stats: packFields(sim.stats), intent: packFields(sim.intent), anim: packFields(sim.anim), s3: packFields(sim.s3),
+    runner: packFields(sim.weaponRunner), move: {}, root: vec, rotation: quat, visible
   });
   const pose = (index, sim) => ['pose', { index, dt: 1 / 60, ...row(sim) }];
   const present = (actorRows, events = []) => view(G, m, structuredClone({
@@ -1247,6 +1251,18 @@ test('Worker specials mirror hold, throw, vehicle pose and expiration in replay 
   assert.strictEqual(f.trace[2].token, f.trace[4].token, 'same object across a vehicle pose toggle');
   assert.equal(f.actors[0].specialActive, null);
   assert.equal(f.actors[1].character.held, 'crabTank');
+});
+
+test('Worker no-tick special refresh restores the final packed pose after an intermediate pose', () => {
+  const { actors, row, pose, present, trace } = workerSpecialFixture();
+  const active = { alive:true, specialActive:{id:'zipcaster', phase:'hookFlight'}, anim:{gravity:0, airborne:true} };
+  const ended = { alive:true, specialActive:null, anim:{gravity:-9.81, airborne:false} };
+  present([row(ended),row()], [pose(0,active)]);
+  assert.deepEqual(trace.map(x => [x.dt,x.gravity,x.airborne,x.id]), [
+    [1/60,0,true,'zipcaster'],[0,-9.81,false,undefined],
+  ]);
+  assert.equal(Object.hasOwn(actors[0].anim,'keys'),false);
+  assert.equal(Object.hasOwn(actors[0].anim,'values'),false);
 });
 
 test('Worker final snapshot retires a held model without a pose and restarts same-id specials', () => {
@@ -1288,7 +1304,7 @@ test('Worker special snapshot admits only bounded presentation scalars, includin
   assert.equal(sim.specialActive, null, 'authority never mutated');
   assert.equal(f.snapshots.snapshotSpecial(sim), undefined);
   assert.equal(f.snapshots.snapshotSpecial({ ...sim, alive: false, specialActive: token }), undefined);
-  assert.equal(Object.hasOwn(f.snapshots.actorFields(sim), 'specialActive'), false);
+  assert.equal(packActor(sim).keys.includes('specialActive'), false);
 });
 
 test('Worker special phases follow the active kit state, not the activation default or a stale kit state', () => {

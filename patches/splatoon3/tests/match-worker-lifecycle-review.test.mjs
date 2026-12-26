@@ -111,7 +111,7 @@ test('steady pause avoids 52/60 full replies, preserves absolute ticks, and exit
 });
 test('parked fixed-clock intervals thaw at the same tick and never become active play time',()=>{
   const source=read('../runtime/match-simulation.mjs');
-  const start=source.indexOf('function step('), end=source.indexOf('function actorFields(',start);
+  const start=source.indexOf('function step('), end=source.indexOf('function snapshotSpecial(',start);
   const m={local:{alive:true},state:'playing',paused:false,actors:[],time:75};
   const game={s3Clock:new FixedClock()}, G={game,match:m,input:{},rig:{}};
   const run=vm.runInNewContext(source.slice(start,end)+'\nstep',{

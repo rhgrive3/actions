@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import { applyMatchInsights, installMatchInsights, resetInsights, snapshotMatchInsights, summarizeInsights } from '../runtime/match-insights.mjs';
-import { fields, presentWake, replayPaint, restore, withRandom, workerEventRow } from '../runtime/match-bridge.mjs';
+import { fields, packActor, packFields, presentWake, replayPaint, restore, withRandom, workerEventRow } from '../runtime/match-bridge.mjs';
 import { attachResultDetails } from '../runtime/results-detail.mjs';
 import { applyWorkerHudActor, presentWorkerWipeout } from '../runtime/match-worker-hud.mjs';
 import { applyWorkerSpecial, workerSpecialPoseChanged } from '../runtime/match-bridge.mjs';
@@ -61,7 +61,8 @@ function execute(r, order) {
 }
 const packet = (actors, events, state, resultInsights) => ({
   state, targets: [], events, resultInsights,
-  actors: actors.map(a => ({ body: { hp: a.hp }, stats: {}, intent: {}, anim: {}, s3: {}, runner: {}, move: {}, visible: true })),
+  actors: actors.map(a => ({ body: packActor({ hp: a.hp }), stats: packFields(a.stats), intent: packFields(a.intent),
+    anim: packFields(a.anim), s3: packFields(a.s3), runner: packFields(a.weaponRunner), move: {}, visible: true })),
   shots: [], bombs: [], cells: new Uint32Array(), atlas: new Float64Array(), counts: [0, 0],
 });
 for (const [label, order, expected] of [

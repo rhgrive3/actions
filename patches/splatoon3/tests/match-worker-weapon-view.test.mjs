@@ -6,17 +6,18 @@ import { ALTERNATE_WEAPON_KITS } from '../runtime/alternate-weapon-kits-data.mjs
 import { cachedS3ShapeKind, bodyParams } from '../runtime/s3-projectile-shapes.mjs';
 import { projectileDrawRadius, projectileVisualKind, rollerFlightEnded } from '../runtime/projectile-visuals.mjs';
 import { splatlingStages } from '../../local-quality/splatling-reticle.mjs';
-import { wallDropView } from '../runtime/match-bridge.mjs';
+import { restorePacked, wallDropView } from '../runtime/match-bridge.mjs';
 import { catalogGuideCharge } from '../runtime/catalog-blaster-guide.mjs';
 import { catalogDualiesTurret } from '../runtime/catalog-dualies-motion.mjs';
 import { applyWeaponActor, applyWeaponCanopies, applyWeaponShot, beginWeaponShots, disposeWeaponPresentation,
-  finishWeaponShots, snapshotWeaponActor, snapshotWeaponCanopies, snapshotWeaponShot } from '../runtime/match-weapon-view.mjs';
+  finishWeaponShots, packWeaponShot, snapshotWeaponActor, snapshotWeaponCanopies, snapshotWeaponShot } from '../runtime/match-weapon-view.mjs';
 
 class Vec {
   isVector3 = true;
   constructor(x=0,y=0,z=0){ this.set(x,y,z); }
   set(x,y,z){ Object.assign(this,{x,y,z}); return this; }
   fromArray(a){ return this.set(...a); }
+  toArray(){ return [this.x,this.y,this.z]; }
   copy(a){ return this.set(a.x,a.y,a.z); }
   normalize(){ const l=Math.hypot(this.x,this.y,this.z); return l ? this.set(this.x/l,this.y/l,this.z/l) : this; }
   distanceTo(a){ return Math.hypot(this.x-a.x,this.y-a.y,this.z-a.z); }
@@ -196,10 +197,11 @@ test('all 160 kit IDs preserve existing shot renderer classification and radius'
     if(r.legacy){p.s3Weapon={kind:r.family,sourceActor:r.sourceActor};if(r.family==='roller')p.fidelityMode=key;}
     else p.catalog={r,descriptor:{key,unit:0,index:0,c:{InitRadiusForPlayer:.2},b:{DrawSizeParam:{InitRadius:.7,EndRadius:.8}}},index:0,stuck:key==='arrow',volley:{}};
     const baseline=cachedS3ShapeKind(p);
-    const body={...common,_iwVisualGroup:100};
-    if(p.fidelityMode)body.fidelityMode=p.fidelityMode;
-    const row=structuredClone(snapshotWeaponShot(p,body));
+    const body={};
+    restorePacked(body,structuredClone(packWeaponShot({...p,_iwVisualGroup:100,s3FireSeed:3})),THREE);
+    const row=structuredClone(snapshotWeaponShot(p));
     assert.equal(body._iwVisualGroup,undefined);
+    assert.equal(body.s3FireSeed,undefined);
     if(baseline!==cachedS3ShapeKind({...body}))reduced++;
     applyWeaponShot(body,row,groups);
     assert.equal(cachedS3ShapeKind(body),baseline,wid+':'+key);
@@ -219,14 +221,14 @@ test('shared render volley identity stays stable and retires; special projectile
   const original={type:'shot',wid:r.id,seed:.1,catalog:{r,descriptor:{key:'arrow'},volley}};
   const p={wid:r.id},q={wid:r.id},system={};
   let groups=beginWeaponShots(system);
-  applyWeaponShot(p,snapshotWeaponShot(original,{}),groups);const id=p._workerVolley;
-  applyWeaponShot(q,snapshotWeaponShot(original,{}),groups);assert.equal(q._workerVolley,id);
+  applyWeaponShot(p,snapshotWeaponShot(original),groups);const id=p._workerVolley;
+  applyWeaponShot(q,snapshotWeaponShot(original),groups);assert.equal(q._workerVolley,id);
   finishWeaponShots(groups);
-  groups=beginWeaponShots(system);applyWeaponShot(p,snapshotWeaponShot(original,{}),groups);assert.equal(p._workerVolley,id);
+  groups=beginWeaponShots(system);applyWeaponShot(p,snapshotWeaponShot(original),groups);assert.equal(p._workerVolley,id);
   finishWeaponShots(groups);
   groups=beginWeaponShots(system);finishWeaponShots(groups);assert.equal(groups.size,0);
   const sp={s3SpecialWeapon:{id:'crab'},s3Weapon:{id:'crab'}};
-  assert.equal(snapshotWeaponShot(sp,{}),undefined);
+  assert.equal(snapshotWeaponShot(sp),undefined);
   applyWeaponShot(sp,undefined,groups);assert.equal(sp.s3Weapon.id,'crab');
 });
 
@@ -235,7 +237,7 @@ test('actual Worker and view paths use the same projection on pose, trigger, fin
   const writer=read('match-simulation.mjs'), reader=read('match-view.mjs'), owner=read('match-owner.mjs');
   assert.equal((writer.match(/weaponView: snapshotWeaponActor\(/g)||[]).length,3);
   assert.equal((reader.match(/applyWeaponActor\(a,/g)||[]).length,3);
-  assert.match(writer,/snapshotWeaponShot\(p,row.body\)/);
+  assert.match(writer,/snapshotWeaponShot\(p\)/);
   assert.match(reader,/applyWeaponShot\(shot, row.weaponVisual, groups\)/);
   assert.match(writer,/snapshotWeaponCanopies\(m,G.projectiles\)/);
   assert.match(reader,/applyWeaponCanopies\(G,m,d.weaponCanopyFlights,THREE,getWeaponDef\)/);

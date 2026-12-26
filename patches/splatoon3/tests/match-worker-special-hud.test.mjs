@@ -22,9 +22,9 @@ const extras = `
   export { installCustomMatch } from './patches/splatoon3/runtime/custom-match-install.mjs';
   export { readWorkerHudActor } from './patches/splatoon3/runtime/match-worker-hud.mjs';
   export { specialPresentationToken } from './patches/splatoon3/runtime/special-presentation-owner.mjs';
-  export { fields, dirtyCells, trackShots, wallDropView, workerSpecialSnapshot, takeWorkerBombBirth } from './patches/splatoon3/runtime/match-bridge.mjs';
+  export { fields, packActor, packFields, dirtyCells, trackShots, wallDropView, workerSpecialSnapshot, takeWorkerBombBirth } from './patches/splatoon3/runtime/match-bridge.mjs';
   export { snapshotWorkerWorldModels } from './patches/splatoon3/runtime/match-world-models.mjs';
-  export { snapshotWeaponActor, snapshotWeaponCanopies, snapshotWeaponRunner, snapshotWeaponShot } from './patches/splatoon3/runtime/match-weapon-view.mjs';
+  export { packWeaponShot, snapshotWeaponActor, snapshotWeaponCanopies, snapshotWeaponRunner, snapshotWeaponShot } from './patches/splatoon3/runtime/match-weapon-view.mjs';
   export { snapshotFlyingEffects } from './patches/splatoon3/runtime/match-flying-view.mjs';
   export { present } from './patches/splatoon3/runtime/match-view.mjs';
 `;
@@ -80,14 +80,14 @@ function wire({ f, G }, t) {
   t.after(() => { port1.close(); port2.close(); });
   const receive = () => receiveMessageOnPort(port2)?.message;
   const self = { postMessage: (...args) => port1.postMessage(...args) };
-  const { fields, dirtyCells, trackShots, wallDropView, specialGaugeFraction,
+  const { fields, packActor, packFields, dirtyCells, trackShots, wallDropView, specialGaugeFraction,
     readWorkerHudActor, installCustomMatch, specialPresentationToken, workerSpecialSnapshot } = f;
   runInNewContext(replyHandlers, { G, events: [], wakes: new Map(), deadline: null, verify: false,
     step() {}, beginAtlas() {}, finishAtlas: () => new Float64Array(), resetAtlas() {}, self,
-        fields, dirtyCells, shotId: trackShots(G.projectiles), wallDropView, specialGaugeFraction,
+    fields, packActor, packFields, dirtyCells, shotId: trackShots(G.projectiles), wallDropView, specialGaugeFraction,
     readWorkerHudActor, installCustomMatch, initialRules: new WeakMap(),
     takeWorkerBombBirth: f.takeWorkerBombBirth, bombBirths: new WeakMap(),
-    snapshotFlyingEffects: f.snapshotFlyingEffects, snapshotWorkerWorldModels: f.snapshotWorkerWorldModels, snapshotWeaponActor: f.snapshotWeaponActor, snapshotWeaponCanopies: f.snapshotWeaponCanopies, snapshotWeaponRunner: f.snapshotWeaponRunner, snapshotWeaponShot: f.snapshotWeaponShot,
+    snapshotFlyingEffects: f.snapshotFlyingEffects, snapshotWorkerWorldModels: f.snapshotWorkerWorldModels, snapshotWeaponActor: f.snapshotWeaponActor, snapshotWeaponCanopies: f.snapshotWeaponCanopies, snapshotWeaponRunner: f.snapshotWeaponRunner, packWeaponShot: f.packWeaponShot, snapshotWeaponShot: f.snapshotWeaponShot,
     Match: f.Match, Projectiles: f.Projectiles, specialPresentationToken, workerSpecialSnapshot });
   assert.equal(receive()?.type, 'boot');
   let id = 0;
@@ -185,7 +185,9 @@ test('Wave Breaker spent HUD is identical on desktop and touch across a Worker r
   await sample(0, false, false);
   a.addTurf(10_000);
   const end = await sample(1, false, true);
-  assert.equal(end.actors[0].body.special, a.specialCost(), 'reply unchanged authoritative points');
+  const points = end.actors[0].body;
+  assert.equal(points.values[points.keys.indexOf('special')], a.specialCost(), 'reply unchanged authoritative points');
+  assert.equal(page.a.special, a.specialCost(), 'packed authoritative points applied to the screen actor');
 });
 
 test('Worker HUD-only observation does not prune active-gameplay ownership; old/invalid replies do not retain the HUD override', async t => {
@@ -243,4 +245,50 @@ for (const id of ['storm','tacticooler']) test(id + ' preserves READY → holdin
   if (id==='storm') a.stormGaugeLock=0;
   else G.time+=5;
   await sample(0,false,false);
+});
+
+
+test('real packed writer and reader retain a held epoch and first/previous projectile ages', async t => {
+  const owner = await world(), page = await world(), send = wire(owner,t);
+  const { a, G } = owner, V = owner.f.THREE.Vector3;
+  const applied = [];
+  page.G.projectiles.projectileVisuals = { recordPhysicsPoint: (p,previous) => applied.push([p.age,previous]), release() {} };
+  a.weapon = { ...a.weapon, kind:'splatling', catalogRecord:null };
+  a.weaponRunner.streaming = true;
+  a.weaponRunner.s3Spin = {};
+  a.specialActive = {id:'storm', phase:'hold', t:0};
+  const shot = { type:'shot', wid:'shooter', owner:a, age:0, pos:new V(1,2,3), prev:new V(1,2,3), vel:new V(0,0,5),
+    s3FireSeed:123, _iwVisualEpoch:799 };
+  G.projectiles.list.push(shot);
+  let due=await send(), i=owner.m.actors.indexOf(a);
+  assert.ok(due.actors[i].body.keys.includes('alive'));
+  assert.ok(!due.actors[i].body.keys.includes('specialActive'));
+  assert.ok(!due.shots[0].body.keys.includes('_iwVisualEpoch'));
+  assert.ok(!due.shots[0].body.keys.includes('s3FireSeed'));
+  assert.equal(due.actors[i].runner._workerSplatlingTerminalFrame,true);
+  page.f.present(page.G,page.m,due,false);
+  const token = page.a.specialActive, view = page.G.projectiles.list[0], point = view.pos;
+  assert.equal(token?.id,'storm');
+  assert.deepEqual(applied,[[0,0]]);
+  view._iwVisualEpoch=902;
+  shot.age=.125;
+  shot.pos.x=4;
+  a.weaponRunner.streaming=false;
+  due=await send();
+  const body=due.actors[i].body;
+  // A generic null must not replace an active typed view of the same epoch.
+  due.actors[i].body={keys:[...body.keys,'specialActive'],values:[...body.values,null]};
+  page.f.present(page.G,page.m,due,false);
+  assert.equal(page.a.specialActive,token);
+  assert.ok(!Object.hasOwn(page.a.weaponRunner,'_workerSplatlingTerminalFrame'));
+  assert.equal(page.G.projectiles.list[0],view);
+  assert.equal(view.pos,point);
+  assert.equal(point.x,4);
+  assert.equal(view._iwVisualEpoch,902);
+  assert.deepEqual(applied,[[0,0],[.125,0]]);
+  a.specialActive=null;
+  shot.age=.25;
+  page.f.present(page.G,page.m,await send(),false);
+  assert.equal(page.a.specialActive,null);
+  assert.deepEqual(applied,[[0,0],[.125,0],[.25,.125]]);
 });

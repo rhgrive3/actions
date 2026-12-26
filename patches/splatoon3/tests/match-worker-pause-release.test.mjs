@@ -15,7 +15,7 @@ const rawWorker = read('../runtime/match-simulation.mjs');
 const code = rawOwner.replace(/^import [^;]+;/gm, '')
   .replaceAll('export function', 'function').replaceAll('export const', 'const')
   .replace('import.meta.url', JSON.stringify('https://example.invalid/patches/splatoon3/runtime/match-owner.mjs'));
-const stepText = rawWorker.slice(rawWorker.indexOf('function step('), rawWorker.indexOf('function actorFields('));
+const stepText = rawWorker.slice(rawWorker.indexOf('function step('), rawWorker.indexOf('function snapshotSpecial('));
 
 async function match(weapon) {
   const h = await boot();

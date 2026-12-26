@@ -8,7 +8,7 @@ import { sampleInput, installInput } from '../runtime/match-bridge.mjs';
 import { createWorkerAimSettingsDelta, applyWorkerAimSettingsDelta } from '../runtime/match-aim-settings.mjs';
 
 const simulation = fs.readFileSync(new URL('../runtime/match-simulation.mjs', import.meta.url), 'utf8');
-const stepSource = simulation.slice(simulation.indexOf('function step('), simulation.indexOf('function actorFields('));
+const stepSource = simulation.slice(simulation.indexOf('function step('), simulation.indexOf('function snapshotSpecial('));
 const tick = 1/60;
 test('changing the active aim profile changes the same live native input on both owners', async () => {
   const host = await fixture({ production: true }), worker = await fixture({ production: true });

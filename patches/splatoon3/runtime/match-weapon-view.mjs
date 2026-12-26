@@ -3,7 +3,7 @@
 import { MAIN_WEAPON_CATALOG } from './main-weapon-catalog-data.mjs';
 import { VARIANT_BASE_WEAPON } from './alternate-weapon-kits-data.mjs';
 import { showDetachedCanopy, retireDetachedCanopy } from './brella-canopy-visual.mjs';
-import { fields, restore } from './match-bridge.mjs';
+import { packFields, restorePacked } from './match-bridge.mjs';
 
 const RECORDS = new Map(MAIN_WEAPON_CATALOG.records.map(r => [r.id, r]));
 const states = new WeakMap(), canopyScenes = new WeakMap(), ids = new WeakMap();
@@ -69,19 +69,20 @@ export function snapshotWeaponActor(actor) {
 }
 
 const TERMINAL_FRAME = '_workerSplatlingTerminalFrame';
+const RUNNER_VIEW_OWNED = new Set([TERMINAL_FRAME]);
 export function snapshotWeaponRunner(actor) {
-  const runner = actor.weaponRunner, row = fields(runner);
+  const runner = actor.weaponRunner, row = packFields(runner,RUNNER_VIEW_OWNED);
   // The reticle is rendered from the final snapshot, not the per-step pose
   // stream. No reservation/ink counters are copied, just this one true bit.
   if (actor.weapon?.kind === 'splatling' && !actor.weapon.catalogRecord && runner?.streaming && runner.s3Spin)
     row[TERMINAL_FRAME] = true;
-  else if (Object.hasOwn(row,TERMINAL_FRAME)) delete row[TERMINAL_FRAME];
   return row;
 }
 
 export function restoreWeaponRunner(runner, row, THREE) {
-  if (Object.hasOwn(runner,TERMINAL_FRAME) && row?.[TERMINAL_FRAME] !== true) delete runner[TERMINAL_FRAME];
-  restore(runner,row,THREE);
+  restorePacked(runner,row,THREE);
+  if (row[TERMINAL_FRAME] === true) runner[TERMINAL_FRAME] = true;
+  else if (Object.hasOwn(runner,TERMINAL_FRAME)) delete runner[TERMINAL_FRAME];
 }
 
 function viewRoll(row, previous, THREE) {
@@ -220,17 +221,18 @@ const RAW_DRAW = ['InitRadius','EndRadius','ChangeFrame','AfterOffsetInitRadius'
   'TailLengthMin','TailLengthMax','TailSolidFrame'];
 const NATIVE_DRAW = ['initRadius','endRadius','changeTime','tailMin','tailMax','tailSolidTime','worldUnitsPerSourceUnit'];
 const PETALS = ['FourPetalsCenterRadiusRate','FourPetalsPetalRadiusRate'];
-const FIELD_VISUAL_KEYS = ['_iwVisualGroup','_iwVisualKind','_iwVisualEpoch','_iwVisualStartAge','_iwVisualNextSample',
-  '_iwVisualRenderStart','_iwVisualRenderAge','_iwVisualLastNetStep','s3FireSeed'];
+const FIELD_VISUAL_KEYS = new Set(['_iwVisualGroup','_iwVisualKind','_iwVisualEpoch','_iwVisualStartAge','_iwVisualNextSample',
+  '_iwVisualRenderStart','_iwVisualRenderAge','_iwVisualLastNetStep','s3FireSeed']);
 const visualMode = new Set(['normal','turret','horizontal','vertical','brush','slosh','arrow','pellet',
   'saber-horizontal','saber-vertical','blaster-jump','variable']);
 
 function visualValues(o, keys) { return o ? values(o,keys) : null; }
 
-export function snapshotWeaponShot(shot, body) {
-  // These clocks/pool IDs belong to the main renderer once a projectile is
-  // visible. A Worker-side history cache cannot replace a main-world cache.
-  for (const key of FIELD_VISUAL_KEYS) delete body[key];
+// Once visible, the renderer owns these clocks and pool IDs. Exclude them
+// before packing so shared key lists never carry a Worker-side visual cache.
+export function packWeaponShot(shot) { return packFields(shot, FIELD_VISUAL_KEYS); }
+
+export function snapshotWeaponShot(shot) {
   if (shot.s3SpecialWeapon) return undefined;
   const c = shot.catalog, d = c?.descriptor, k = d?.key;
   const w = shot.s3Weapon, vol = c?.volley || shot.s3DamageGroup || shot.vol;
