@@ -51,16 +51,31 @@ try {
   assert.equal(kid.form,'kid');assert(kid.hudVisible);assert.equal(kid.canvasVisibility,'hidden','kid form hides the on-screen tank');
   assert.equal(kid.opaque,0,'kid form does not paint the on-screen tank');assert(kid.level<.6,'the tank level still follows the ink');
   // Hold the squid control of the running input mode. A touch phone in portrait shows the
-  // rotate notice and takes no game input, so squid form is entered in landscape, carried
-  // through the portrait sizes, and pressed again whenever a resize has released the touch.
+  // rotate notice and takes no game input, so squid form is entered in landscape and carried
+  // through the portrait sizes. Turning the screen cancels held touches, and that event can
+  // arrive after the press: press again as a player would, until the hold has settled.
   const holdSquid=async()=>{
-   if(useWebkit)await page.evaluate(()=>{
-    const touch=window.__G.input.mobile;if(touch.down('squid'))return;
-    const button=touch.els.squid,r=button.getBoundingClientRect();
-    button.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,composed:true,pointerId:71,pointerType:'touch',isPrimary:true,button:0,buttons:1,clientX:r.x+r.width/2,clientY:r.y+r.height/2}));
-   });
-   else await page.keyboard.down('ShiftLeft');
-   await page.waitForFunction(()=>{window.__inkwave._frame(1/30);return window.__G.local.form==='squid';},null,{timeout:60000});
+   if(!useWebkit)await page.keyboard.down('ShiftLeft');
+   try {
+    await page.waitForFunction(touchInput=>{
+     const G=window.__G,touch=G.input.mobile,hold=window.__squidHold??={held:0,presses:0,frames:0};
+     window.__inkwave._frame(1/30);hold.frames++;
+     if(touchInput&&!touch.down('squid')){
+      hold.held=0;
+      if(!G.match.controller.enabled)return false;
+      const button=touch.els.squid,r=button.getBoundingClientRect();hold.presses++;
+      button.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,composed:true,pointerId:70+hold.presses,pointerType:'touch',isPrimary:true,button:0,buttons:1,clientX:r.x+r.width/2,clientY:r.y+r.height/2}));
+      return false;
+     }
+     hold.held=G.local.form==='squid'?hold.held+1:0;
+     return hold.held>=6;
+    },useWebkit,{timeout:60000});
+   } finally {
+    (startup.squidHolds??=[]).push(await page.evaluate(()=>{
+     const G=window.__G,hold=window.__squidHold;window.__squidHold=undefined;
+     return {...hold,form:G.local.form,enabled:G.match.controller.enabled,blocked:!!G.match.controller.orientationBlocked,viewport:[innerWidth,innerHeight]};
+    }));save();
+   }
   };
   if(useWebkit){await page.setViewportSize({width:960,height:640});await page.evaluate(()=>window.__inkwave._frame(1/30));}
   await holdSquid();
