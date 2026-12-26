@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
+import { inflateRawSync } from 'node:zlib';
 
 const referenceBytes=fs.readFileSync(new URL('../fixtures/main-ink-profile-edges-20261017.json', import.meta.url));
 assert.equal(createHash('sha256').update(referenceBytes).digest('hex'),'f529e104eb5587cab43a7f35793dcb743030c7d314206c418766e586152bda20','immutable reviewed profile fixture');
@@ -76,9 +77,24 @@ trimmedProfileKinds.forEach((kind,row)=>{
   });
 });
 assert.equal(createHash('sha256').update(trimmedBytes).digest('hex'),trimmedReference.rgbaSha256,'trimmed slosh/brush immutable RGBA8 edges');
+// Shooter / Dualies / Splatling spatter masks: eight frozen 128 x 64 grids
+// (along x across). The box half-size, volley scale, grazing threshold and
+// shape order are pinned here as well, so a runtime drift cannot bless itself.
+const spatterReferenceBytes=fs.readFileSync(new URL('../fixtures/ink-spatter-masks-20261226.json', import.meta.url));
+assert.equal(createHash('sha256').update(spatterReferenceBytes).digest('hex'),'4444c8720254288a867b9d51aa34345a94ed276143cdcd03b9a6ce3dcd5d1181','immutable spatter mask fixture');
+const spatterReference=JSON.parse(spatterReferenceBytes);
+assert.deepEqual(spatterReference.kinds,['ink-spray','ink-drip']);
+const spatterValues=inflateRawSync(Buffer.from(spatterReference.deflatedValues,'base64'));
+assert.equal(spatterValues.length,128*64*8);
+assert.equal(createHash('sha256').update(spatterValues).digest('hex'),spatterReference.valuesSha256,'frozen spatter values');
 const allProfiles=Object.freeze({...reference.profiles,...chargerReference.profiles,...extensionReference.profiles,...trimmedReference.profiles});
 const allProfileKinds=Object.keys(allProfiles);
 
+function selectedSpatter(stamp) {
+  if(spatterReference.kinds.includes(stamp.kind))return stamp.kind;
+  if(!['source-shot','source-splash'].includes(stamp.kind)||!['ink-spatter','ink-spatter-volley'].includes(stamp.footprint))return null;
+  return stamp.kind==='source-shot'&&stamp.stretchAmt>=spatterReference.sprayStretch?'ink-spray':'ink-drip';
+}
 function selectedProfile(stamp) {
   if(allProfileKinds.includes(stamp.kind))return stamp.kind;
   if(['source-shot','source-splash'].includes(stamp.kind)&&stamp.footprint==='ink-charger'){
@@ -91,14 +107,15 @@ function selectedProfile(stamp) {
     ?stamp.footprint:null;
 }
 export function isSourcedStamp(stamp) {
-  return stamp.kind==='source-shot'||stamp.kind==='source-splash'||selectedProfile(stamp)!==null;
+  return stamp.kind==='source-shot'||stamp.kind==='source-splash'||selectedSpatter(stamp)!==null||selectedProfile(stamp)!==null;
 }
 const vector=v=>Array.isArray(v)?v:[v.x,v.y,v.z];
 
 export function compileFlatSourcedStamp(stamp) {
   assert.ok(isSourcedStamp(stamp),'oracle requires a source stamp');
   if(stamp.cosmetic)return()=>false;
-  const center=vector(stamp.center),R=stamp.radius,height=center[1];
+  const spatter=selectedSpatter(stamp),volley=spatter&&stamp.footprint==='ink-spatter-volley';
+  const center=vector(stamp.center),R=stamp.radius*(volley?spatterReference.volleyScale:1),height=center[1];
   if(height>R||height<-.12)return()=>false;
   const radiusSquared=R*R-height*height;
   if(radiusSquared<=.02*.02)return()=>false;
@@ -106,6 +123,21 @@ export function compileFlatSourcedStamp(stamp) {
   const length=s?Math.hypot(s[0],s[2]):0,oriented=length>.2;
   const dx=oriented?s[0]/length:1,dz=oriented?s[2]/length:0;
   const stretch=oriented?(stamp.stretchAmt??1)*length:0,profile=selectedProfile(stamp);
+  if(spatter) {
+    assert.ok(Number.isFinite(stamp.seed),'spatter shape and mirror come from the recorded seed');
+    const seed=Math.fround(stamp.seed),word=Math.floor((seed-Math.floor(seed))*65536);
+    const grid=(spatterReference.kinds.indexOf(spatter)*4+Math.floor(word/2)%4)*64*128,box=spatterReference.boxHalfSize;
+    const at=(i,j)=>spatterValues[grid+j*128+i];
+    return(x,z)=>{
+      const rx=x-center[0],rz=z-center[2],longitudinal=rx*dx+rz*dz;
+      const along=longitudinal/(radius*(1+stretch*(longitudinal>0?1:.25)));
+      const across=(-rx*dz+rz*dx)/radius*(word%2?-1:1);
+      const u=(along/box+1)*63.5,v=(across/box+1)*31.5;
+      if(u<=0||v<=0||u>=127||v>=63)return false;
+      const i=Math.floor(u),j=Math.floor(v),s=u-i,t=v-j;
+      return at(i,j)*(1-s)*(1-t)+at(i+1,j)*s*(1-t)+at(i,j+1)*(1-s)*t+at(i+1,j+1)*s*t>127.5;
+    };
+  }
   if(profile) {
     assert.ok(Number.isFinite(stamp.seed),'profile mirror comes from the recorded seed');
     // A Float32 seed supplies one exact low bit; no new random draw is made.

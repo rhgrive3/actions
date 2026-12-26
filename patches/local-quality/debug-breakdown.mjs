@@ -222,6 +222,12 @@ function setPixelRatio(R, pr) {
   R._fxaaTexel(R._w, R._h, pr);
 }
 
+const liveCounters = (game, at) => ({
+  at, ticks: game.s3Clock?.ticks, work: game._iwWorkAcc, workN: game._iwWorkN,
+  posted: game.platform?.driver?.metrics?.posted, early: game.platform?.driver?.metrics?.ahead,
+});
+const liveCounterDelta = (after, before) => Number.isFinite(after) && Number.isFinite(before) && after >= before ? after - before : null;
+
 export function breakdownBlockedReason(game, world, env = globalThis) {
   const m = world?.match;
   if (world?.netm || m?.net || (world?.net && world.net.state !== 'offline')) return 'オンラインでは使えません';
@@ -237,6 +243,10 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
   frames = 18, skipFrames = 6, blockMs = 900, budgetMs = 80000, fullLiveMs = 2000 } = {}) {
   const blocked = breakdownBlockedReason(game, world, env);
   if (blocked) throw new Error(blocked);
+  let paceCheck = null, paceBaseline = null, paceChanged = null, paceInvalid = null;
+  const checkPace = () => {
+    if (paceCheck && paceInvalid === null) paceInvalid = paceCheck();
+  };
   const deep = set === 'deep', full = set === 'full';
   const stallSet = set === 'stall' || full, paceSet = set === 'pace', liveOnly = paceSet || set === 'stall';
   const liveArms = full ? FULL_LIVE_ARMS : paceSet ? PACE_ARMS : stallSet ? STALL_ARMS : LIVE_ARMS;
@@ -249,19 +259,73 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     ? (world.match === match ? game.practiceGraphics?.rows() ?? null : null)
     : game.flightLog?.rows() ?? null;
   const timer = gpuTimer(gl), undo = [], live = [], frozen = [], skipped = {}, startedAt = now();
-  const next = () => new Promise(resolve => env.requestAnimationFrame(resolve));
-  // A task of its own: it runs after the browser has finished the current frame.
+  // Wake only the currently pending waits. A persistent Promise.race against
+  // one abort promise would accumulate a reaction for every diagnostic frame.
+  const pending = new Set();
+  let interruption = null;
+  const interrupt = message => {
+    if (interruption) return;
+    interruption = new Error(message);
+    for (const stop of pending) stop(interruption);
+  };
+  const waitFor = enqueue => {
+    let stop, remove;
+    const promise = new Promise((resolve, reject) => {
+      if (interruption) { reject(interruption); return; }
+      stop = reason => {
+        if (!pending.delete(stop)) return;
+        try { remove?.(); } catch { /* an already-retired browser callback does not block cleanup */ }
+        if (reason) reject(reason); else resolve();
+      };
+      pending.add(stop);
+      try {
+        remove = enqueue(value => { if (pending.delete(stop)) resolve(value); });
+      } catch (error) { stop(error); }
+    });
+    return { promise, cancel: () => stop?.() };
+  };
+  const frameTicket = () => waitFor(resolve => {
+    const frame = env.requestAnimationFrame(resolve);
+    return () => env.cancelAnimationFrame?.(frame);
+  });
+  const next = () => frameTicket().promise;
+  // A task of its own: it can run after the browser has finished this frame.
   const channel = env.MessageChannel ? new env.MessageChannel() : null;
-  const task = () => new Promise(resolve => { channel.port1.onmessage = resolve; channel.port2.postMessage(0); });
-  if (channel) undo.push(() => { channel.port1.close(); channel.port2.close(); });
-  // rAF stops while the page is hidden, so the return would look like one long frame.
-  let wasHidden = false;
-  const onVisibility = () => { if (env.document.hidden) wasHidden = true; };
+  const tasks = new Map();
+  let taskId = 0;
+  if (channel) {
+    channel.port1.onmessage = event => {
+      const callback = tasks.get(event.data);
+      tasks.delete(event.data);
+      callback?.();
+    };
+    undo.push(() => { channel.port1.onmessage = null; channel.port1.close(); channel.port2.close(); });
+  }
+  const taskTicket = () => waitFor(resolve => {
+    const id = ++taskId;
+    tasks.set(id, resolve);
+    try { channel.port2.postMessage(id); }
+    catch (error) { tasks.delete(id); throw error; }
+    return () => tasks.delete(id);
+  });
+  const task = () => taskTicket().promise;
+  // A hidden page may not get another rAF at all. Do not wait for it to restore
+  // the renderer/profiler, including when the capture froze the simulation.
+  const onVisibility = () => { if (env.document.hidden) interrupt('画面が隠れたため中止しました'); };
+  const onAbort = () => interrupt('中止しました');
+  const onContextLost = () => interrupt('描画が中断されたため中止しました');
   env.document.addEventListener?.('visibilitychange', onVisibility);
-  undo.push(() => env.document.removeEventListener?.('visibilitychange', onVisibility));
+  signal?.addEventListener?.('abort', onAbort, { once: true });
+  canvas?.addEventListener?.('webglcontextlost', onContextLost);
+  undo.push(() => {
+    env.document.removeEventListener?.('visibilitychange', onVisibility);
+    signal?.removeEventListener?.('abort', onAbort);
+    canvas?.removeEventListener?.('webglcontextlost', onContextLost);
+  });
   const check = () => {
+    if (interruption) throw interruption;
     if (signal?.aborted) throw new Error('中止しました');
-    if (wasHidden || env.document.hidden) throw new Error('画面が隠れたため中止しました');
+    if (env.document.hidden) throw new Error('画面が隠れたため中止しました');
     if (world.match !== match || match.state !== 'playing' || match.paused) throw new Error('試合の状態が変わったため中止しました');
     if (R._contextLost || game.R !== R) throw new Error('描画が中断されたため中止しました');
   };
@@ -278,10 +342,50 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     if (platform) { platform.profilerSuspended = true; platform.syncProfiler?.(); undo.push(() => { platform.profilerSuspended = false; platform.syncProfiler?.(); }); }
     // Read after detaching: that also releases a fixed diagnostic resolution.
     const ratio = renderer.getPixelRatio();
+    if (paceSet) {
+      // The live experiment changes presentation order, not render conditions.
+      // Check actual backing pixels as well as CSS size (a DPR change can
+      // leave the viewport unchanged). These are plain reads, not GL queries.
+      const w = R._w, h = R._h, width = canvas.width, height = canvas.height, dpr = env.devicePixelRatio;
+      const level = world.level, weapon = match.local?.weaponId || match.local?.weapon?.id;
+      const worker = game.matchWorkerStats?.state, quality = game.settings?.quality, fps = game.settings?.frameRate;
+      const shadows = renderer.shadowMap?.enabled, bloom = R.bloom?.enabled, fxaa = R.fxaa?.enabled;
+      const actors = match.actors?.length;
+      const readConditions = () => {
+        const activeRenderer = R.renderer, activeCanvas = activeRenderer?.domElement;
+        return { viewport: [R._w, R._h], drawingBuffer: [activeCanvas?.width ?? null, activeCanvas?.height ?? null],
+          pixelRatio: round(activeRenderer?.getPixelRatio?.()), dpr: env.devicePixelRatio ?? null,
+          stage: world.level?.layout?.id || world.level?.manifest?.id || game.mapDef?.id || null,
+          weapon: match.local?.weaponId || match.local?.weapon?.id || null, actors: match.actors?.length ?? null,
+          worker: game.matchWorkerStats?.state ?? null, quality: game.settings?.quality ?? null,
+          frameRate: game.settings?.frameRate ?? null, shadows: activeRenderer?.shadowMap?.enabled ?? null,
+          bloom: R.bloom?.enabled ?? null, fxaa: R.fxaa?.enabled ?? null };
+      };
+      paceBaseline = readConditions();
+      paceCheck = () => {
+        let reason = null;
+        if (R.renderer !== renderer || renderer.domElement !== canvas) reason = '描画器';
+        else if (R._w !== w || R._h !== h || canvas.width !== width || canvas.height !== height ||
+            renderer.getPixelRatio() !== ratio || env.devicePixelRatio !== dpr) reason = '表示領域 / 描画解像度';
+        else if (world.level !== level || (match.local?.weaponId || match.local?.weapon?.id) !== weapon ||
+            match.actors?.length !== actors) reason = 'ステージ / ブキ / 人数';
+        else if (game.settings?.quality !== quality || game.settings?.frameRate !== fps ||
+            renderer.shadowMap?.enabled !== shadows || R.bloom?.enabled !== bloom || R.fxaa?.enabled !== fxaa) reason = '画質 / FPS設定';
+        else if (game.matchWorkerStats?.state !== worker) reason = 'Workerの状態';
+        if (reason !== null) paceChanged = readConditions();
+        return reason;
+      };
+    }
     own(game, '_dynRes', () => {});
     const draw = R.render;
     let block = null, last = null, drawNothing = false, drawTwice = false, drawMs = 0;
     own(R, 'render', function (...args) {
+      // A frame drawn at a transient size invalidates the experiment even if
+      // the viewport changes back before the next diagnostic rAF callback.
+      if (paceCheck && block) {
+        checkPace();
+        if (paceInvalid !== null) return draw.apply(this, args);
+      }
       const at = now();
       if (block && at >= block.from) {
         if (last !== null) block.gap.push(at - last); // the first measured draw has no gap
@@ -292,7 +396,10 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       // Reading a query can hold up the page, so while playing only one arm asks.
       timer.time(sink?.rows && sink.arm !== 'liveTimed' ? null : sink?.gpu, () => { draw.apply(this, args); if (drawTwice) draw.apply(this, args); });
       drawMs += now() - at;
-      if (sink) { sink.cpu.push(now() - at); sink.calls = renderer.info.render.calls; sink.tris = renderer.info.render.triangles; }
+      const elapsed = sink ? now() - at : null;
+      // The native renderer can resize from inside render() itself.
+      if (paceCheck && block) checkPace();
+      if (sink && paceInvalid === null) { sink.cpu.push(elapsed); sink.calls = renderer.info.render.calls; sink.tris = renderer.info.render.triangles; }
       return undefined;
     });
     if (paceSet) { const old = game.frameAhead; undo.push(() => { game.frameAhead = old; }); }
@@ -343,13 +450,15 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         } });
     }
     // How long the page thread cannot run anything, apart from the game's own work.
-    let beating = false;
+    let beating = null;
     const beat = async () => {
       if (!channel) return;
-      beating = true;
+      const owner = beating = block;
       const applied = () => game.matchWorkerStats?.presentMs || 0;
-      for (let at = now(), js = busy, w = applied(); beating;) {
-        await task(); const t = now(), v = applied();
+      for (let at = now(), js = busy, w = applied(); beating === owner;) {
+        await task();
+        if (beating !== owner) return;
+        const t = now(), v = applied();
         stuck = Math.max(stuck, t - at - (busy - js) - (v - w)); at = t; js = busy; w = v;
       }
     };
@@ -364,40 +473,67 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     };
     let glFrames = 0, groups = null, usable = [], stopped = null, played = null;
     try {
+    check();
     for (let r = 0; r < liveRounds; r++) {
       if (stallSet) { speed.push(fixedWork(now)); askSpeed = full; }
       onProgress(r / total, 'プレイ中の測定');
       for (const arm of planRound(liveArms.slice(1), r, full ? 2 : 1, 'live')) {
-        check();
+        checkPace(); check();
+        if (paceInvalid !== null) break;
         const restore = arm === 'liveNoHud' ? hideOverlays(env, canvas, keep) : null;
         drawNothing = arm === 'liveNoDraw';
         if (paceSet) game.frameAhead = arm === 'liveAhead';
-        const posted = platform?.driver?.metrics?.posted || 0, early = platform?.driver?.metrics?.ahead || 0;
-        const ticks = game.s3Clock?.ticks, work = game._iwWorkAcc || 0, workN = game._iwWorkN || 0, t0 = now();
-        block = { arm, gap: [], gpu: [], cpu: [], from: t0 + liveSkipMs, ...(stallSet ? { rows: [] } : {}) }; last = null;
+        const t0 = now(), windowAt = t0 + liveSkipMs, stopAt = windowAt + liveMs;
+        let first = liveSkipMs <= 0 ? liveCounters(game, t0) : null, lastSample = null;
+        let end = t0;
+        block = { arm, gap: [], gpu: [], cpu: [], from: first ? t0 : Infinity, ...(stallSet ? { rows: [] } : {}) }; last = null;
         const lag = [], undetail = arm === 'liveCalls' ? detail() : null, framesAt = driver?.metrics?.frames || 0;
-        if (arm === 'liveBeat') beat();
-        try { while (now() - t0 < liveSkipMs + liveMs) {
-          await next(); check(); timer.poll();
-          // Fixed ticks handed to the match Worker and not answered yet.
-          const w = game.matchWorkerStats;
-          if (w?.state === 'running' && now() >= block.from && Number.isFinite(w.sentTicks - w.ticks)) lag.push(w.sentTicks - w.ticks);
-        } }
-        finally { restore?.(); undetail?.(); beating = false; drawNothing = false; if (undetail) glFrames += (driver?.metrics?.frames || 0) - framesAt; }
-        const n = (game._iwWorkN || 0) - workN;
-        block.jsMs = n > 0 ? round(((game._iwWorkAcc || 0) - work) * 1000 / n) : null;
-        block.ticksPerSecond = Number.isFinite(ticks) ? round((game.s3Clock.ticks - ticks) * 1000 / (now() - t0)) : null;
-        block.posted = (platform?.driver?.metrics?.posted || 0) - posted;
-        block.early = (platform?.driver?.metrics?.ahead || 0) - early;
+        if (arm === 'liveBeat') beat().catch(error => interrupt(error.message));
+        try {
+          while (now() < stopAt) {
+            await next(); check(); checkPace();
+            if (paceInvalid !== null) break;
+            const at = end = now();
+            // A callback crossing the warm-up boundary can already have drawn,
+            // simulated or queued a message. Admit only work after this snapshot.
+            if (!first && at >= windowAt && at < stopAt) {
+              first = liveCounters(game, at);
+              block.from = at;
+            } else if (first) {
+              // Fixed ticks sent to the match Worker but not acknowledged yet,
+              // not the age of the state actually displayed.
+              const w = game.matchWorkerStats;
+              if (w?.state === 'running' && Number.isFinite(w.sentTicks - w.ticks)) lag.push(w.sentTicks - w.ticks);
+            }
+            timer.poll();
+          }
+          if (first) lastSample = liveCounters(game, end);
+        } finally { restore?.(); undetail?.(); beating = null; drawNothing = false; if (undetail) glFrames += (driver?.metrics?.frames || 0) - framesAt; }
+        if (paceInvalid !== null) { block = null; break; }
+        const span = lastSample ? lastSample.at - first.at : 0;
+        const n = span > 0 ? liveCounterDelta(lastSample.workN, first.workN) : null;
+        const work = span > 0 ? liveCounterDelta(lastSample.work, first.work) : null;
+        const ticks = span > 0 ? liveCounterDelta(lastSample.ticks, first.ticks) : null;
+        block.jsMs = n > 0 && work !== null ? round(work * 1000 / n) : null;
+        block.ticksPerSecond = ticks !== null ? round(ticks * 1000 / span) : null;
+        block.posted = span > 0 ? liveCounterDelta(lastSample.posted, first.posted) : null;
+        block.early = span > 0 ? liveCounterDelta(lastSample.early, first.early) : null;
+        block.observedMs = span > 0 ? span : null;
         block.lag = lag; live.push(block); block = null;
       }
+      if (paceInvalid !== null) break;
       onProgress((r + 1) / total, 'プレイ中の測定');
     }
     played = flightRows(); // the frozen part would push the play out of it
+    // Resizing after the last capture cannot invalidate data already acquired.
+    paceCheck = null;
+    if (paceInvalid !== null) timer.dispose();
     // Same picture from here on. The platform driver skips every frozen frame.
     if (!liveOnly) { game.debug.freeze(); undo.push(() => game.debug.unfreeze()); }
     groups = groupScene(world); const scene = world.scene;
-    undo.push(() => { if (renderer.getPixelRatio() !== ratio) setPixelRatio(R, ratio); });
+    // The pace arms never set pixel ratio. A real resize belongs to the game,
+    // not to this diagnostic, and must not be rolled back on cancellation.
+    if (!paceSet) undo.push(() => { if (renderer.getPixelRatio() !== ratio) setPixelRatio(R, ratio); });
     const material = flatMaterial ? flatMaterial() : null;
     if (material) undo.push(() => material.dispose());
     const hide = key => groups[key].length ? hideMeshes(groups[key]) : null;
@@ -433,7 +569,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     for (const key of ['ink', 'inkCore', 'chars', 'level', 'bg', 'fx']) arms[key] = () => hide(key);
     // Compile and allocate every variant before anything is timed.
     for (const arm of liveOnly ? [] : full ? new Set([...FROZEN_ARMS, ...DEEP_ARMS]) : deep ? DEEP_ARMS : FROZEN_ARMS) {
-      check(); await next();
+      check(); await next(); check();
       let restore = null;
       try { restore = arms[arm](); if (restore) {
         R.render();
@@ -446,22 +582,30 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     }
     // Between two frames, does the page thread run tasks or is it stuck?
     const beatUntilFrame = async current => {
-      const start = now(), frame = next().then(() => true);
-      let at = start, longest = 0, beats = 0;
-      while (!await Promise.race([frame, task().then(() => false)])) { const t = now(); longest = Math.max(longest, t - at); at = t; beats++; }
-      if (current.from === 0) (current.beat ||= []).push([now() - start, Math.max(longest, now() - at), beats]);
+      const start = now(), frame = frameTicket(), advance = frame.promise.then(() => true);
+      let at = start, longest = 0, beats = 0, beat = null;
+      try {
+        for (;;) {
+          beat = taskTicket();
+          if (await Promise.race([advance, beat.promise.then(() => false)])) break;
+          check();
+          const t = now(); longest = Math.max(longest, t - at); at = t; beats++;
+        }
+        if (current.from === 0) (current.beat ||= []).push([now() - start, Math.max(longest, now() - at), beats]);
+      } finally { beat?.cancel(); frame.cancel(); }
     };
     // Draw as soon as at most one earlier frame is unfinished on the GPU.
     const fences = [];
     const roomForFrame = async current => {
-      const t0 = now(); let frames = 0, waiting = true;
-      const count = () => { if (waiting) { frames++; env.requestAnimationFrame(count); } };
-      env.requestAnimationFrame(count);
-      do {
-        await task();
-        while (fences.length && gl.getSyncParameter(fences[0], gl.SYNC_STATUS) === gl.SIGNALED) gl.deleteSync(fences.shift());
-      } while (fences.length > 1 && now() - t0 < 200);
-      waiting = false;
+      const t0 = now(); let frames = 0, waiting = true, handle;
+      const count = () => { if (waiting) { frames++; handle = env.requestAnimationFrame(count); } };
+      handle = env.requestAnimationFrame(count);
+      try {
+        do {
+          await task(); check();
+          while (fences.length && gl.getSyncParameter(fences[0], gl.SYNC_STATUS) === gl.SIGNALED) gl.deleteSync(fences.shift());
+        } while (fences.length > 1 && now() - t0 < 200);
+      } finally { waiting = false; env.cancelAnimationFrame?.(handle); }
       // Two frames are still unfinished: this browser did not keep up, so this is not the paced case.
       if (fences.length > 1) throw new Error('GPUの完了を確認できませんでした');
       if (current.from === 0) (current.shown ||= []).push(frames);
@@ -480,7 +624,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
             if (pace === 'beat' && n) await beatUntilFrame(current);
             else if (pace === 'free' && n) {
               try { await roomForFrame(current); }
-              catch (error) { skipped.free = error.message; current.gap = []; current.gpu = []; current.cpu = []; current.shown = []; break; }
+              catch (error) { check(); skipped.free = error.message; current.gap = []; current.gpu = []; current.cpu = []; current.shown = []; break; }
             }
             else { await next(); if (pace === 'after') await task(); }
             check(); timer.poll();
@@ -495,6 +639,8 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         if (!skipped[arm]) frozen.push(current);
       }
     }
+    for (let i = 0; i < 30 && timer.poll(); i++) { await next(); check(); }
+    check();
     } catch (error) {
       // A long run keeps what it has when the match ends or the picture is lost.
       if (!full || !live.length) throw error;
@@ -502,15 +648,16 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     }
     groups ||= groupScene(world);
     sampleMemory();
-    for (let i = 0; i < 30 && !stopped && timer.poll(); i++) await next();
     const revision = /_versions\/([a-f\d]{12})/.exec(env.document.baseURI || '')?.[1] ?? null;
     let gpuName = null;
     try { const info = gl.getExtension('WEBGL_debug_renderer_info'); gpuName = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)).slice(0, 80) : null; } catch { /* masked */ }
     const liveSummary = summarizeBlocks(live, 'live');
     for (const arm of liveArms) if (liveSummary[arm]) {
       const own = live.filter(b => b.arm === arm);
-      liveSummary[arm].postedFrames = own.reduce((n, b) => n + b.posted, 0);
-      liveSummary[arm].earlyFrames = own.reduce((n, b) => n + b.early, 0);
+      const sumComplete = key => own.every(b => Number.isFinite(b[key])) ? own.reduce((n, b) => n + b[key], 0) : null;
+      liveSummary[arm].postedFrames = sumComplete('posted');
+      liveSummary[arm].earlyFrames = sumComplete('early');
+      liveSummary[arm].observedMs = round(sumComplete('observedMs'));
       liveSummary[arm].jsMs = round(median(own.map(b => b.jsMs).filter(Number.isFinite)));
       const lag = own.flatMap(b => b.lag);
       liveSummary[arm].workerLagTicks = lag.length ? { mean: round(mean(lag)), p95: round(p95(lag)), n: lag.length } : null;
@@ -529,6 +676,11 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         glCalls: { frames: glFrames, perFrame: Object.fromEntries([...new Map([...timedMost, ...calledMost].map(v => [v[0], v.slice(1)]))]), slow: glSlow.length, slowest: glSlow.sort((a, b) => b[0] - a[0]).slice(0, 16).map(v => [round(v[0]), ...v.slice(1)]) },
         gpuMemory: memory, notWrapped: missing, logColumns: FLIGHT_COLUMNS, log: played ?? flightRows() });
     }
+    // Keep completed raw summaries for troubleshooting but never publish a
+    // subtraction or sensitivity conclusion for an invalid comparison.
+    if (paceInvalid !== null) for (const [arm, row] of Object.entries(liveSummary)) {
+      if (arm !== 'live') row.dgap = row.dgpu = row.dcpu = null;
+    }
     const frozenSummary = summarizeBlocks(frozen.filter(b => !skipped[b.arm]));
     const beats = frozen.flatMap(b => b.beat || []), shown = skipped.free ? [] : frozen.flatMap(b => b.shown || []);
     // Per frame: ms from the end of the draw to the next frame, the longest
@@ -536,16 +688,21 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     if (beats.length) frozenSummary.beat.wait = { ms: round(median(beats.map(b => b[0]))), stuck: round(median(beats.map(b => b[1]))), stuckP95: round(p95(beats.map(b => b[1]))), tasks: median(beats.map(b => b[2])) };
     if (shown.length) frozenSummary.free.framesPerDraw = round(mean(shown));
     Object.assign(report, {
-      complete: !stopped, seconds: round((now() - startedAt) / 1000), revision,
-      where: { stage: world.level?.layout?.id || world.level?.manifest?.id || game.mapDef?.id || null, weapon: match.local?.weaponId || match.local?.weapon?.id || null,
-        actors: match.actors?.length ?? null, quality: game.settings?.quality ?? null, shadows: renderer.shadowMap?.enabled ?? null, timeLeft: round(match.time),
-        worker: game.matchWorkerStats?.state ?? null },
-      device: { gpu: gpuName, dpr: env.devicePixelRatio ?? null, viewport: [R._w, R._h], pixelRatio: round(ratio), drawingBuffer: [canvas.width, canvas.height],
+      complete: !stopped && paceInvalid === null, seconds: round((now() - startedAt) / 1000), revision,
+      ...(paceSet ? { comparison: { status: paceInvalid === null ? 'compared' : 'conditions-differ',
+        ...(paceInvalid !== null ? { reason: paceInvalid, before: paceBaseline, after: paceChanged } : {}) } } : {}),
+      where: { ...(paceBaseline ? {stage: paceBaseline.stage, weapon: paceBaseline.weapon, actors: paceBaseline.actors,
+        quality: paceBaseline.quality, shadows: paceBaseline.shadows, worker: paceBaseline.worker} :
+        {stage: world.level?.layout?.id || world.level?.manifest?.id || game.mapDef?.id || null, weapon: match.local?.weaponId || match.local?.weapon?.id || null,
+          actors: match.actors?.length ?? null, quality: game.settings?.quality ?? null, shadows: renderer.shadowMap?.enabled ?? null,
+          worker: game.matchWorkerStats?.state ?? null}), timeLeft: round(match.time), workerAdmission: game.matchWorkerAdmission ?? null },
+      device: { gpu: gpuName, dpr: paceBaseline ? paceBaseline.dpr : env.devicePixelRatio ?? null,
+        viewport: paceBaseline?.viewport ?? [R._w, R._h], pixelRatio: round(ratio), drawingBuffer: paceBaseline?.drawingBuffer ?? [canvas.width, canvas.height],
         afterPaint, cores: env.navigator?.hardwareConcurrency ?? null, touch: !!game.mobile?.touch },
       gpuTimer: timer.stats, lastContextLoss: lastLoss(env, match), live: liveSummary, frozen: frozenSummary, skipped,
       baseByTime: frozen.filter(b => b.arm === 'base').map(b => [round(mean(b.gap)), round(median(b.gpu))]),
       objects: Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])),
-      note: 'ms. gap=interval between draws, gpu=EXT_disjoint_timer_query elapsed around the draw, cpu=JS time inside the draw. d*=arm minus neighbouring baselines. Deltas are not additive.',
+      note: 'ms. gap=interval between draws, gpu=EXT_disjoint_timer_query elapsed around the draw, cpu=JS time inside the draw. d*=arm minus neighbouring baselines. Deltas are not additive. Live counters start from the first whole observation after warm-up; workerLagTicks is a sent-minus-acknowledged backlog, not displayed-state age.',
     });
     return report;
   } finally {
@@ -603,7 +760,9 @@ export async function openBreakdown({ set = 'parts', game, env = globalThis, wor
   if (report) {
     const rows = breakdownRows(report), n = (v, plus) => v == null ? '–' : (plus && v > 0 ? '+' : '') + v.toFixed(1), base = report.frozen.base, live = report.live.live;
     const after = report.live.liveAhead, between = live?.between;
-    text.textContent = (report.stopped ? '途中で止まりました(' + report.stopped + ')。そこまでの' : '測定完了。') + '「結果をコピー」を押して送ってください。\n\n' + (after ?
+    text.textContent = report.comparison?.status === 'conditions-differ'
+      ? '比較できません: ' + report.comparison.reason + 'が途中で変わりました。\n途中までのログはコピーできます。'
+      : (report.stopped ? '途中で止まりました(' + report.stopped + ')。そこまでの' : '測定完了。') + '「結果をコピー」を押して送ってください。\n\n' + (after ?
       '今の動き: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms\n合図を待たない: 1コマ ' + (after.gap?.mean ?? '–') + 'ms' : between && set === 'stall' ?
       '1コマ ' + (live.gap?.mean ?? '–') + 'ms\n' + STALL_MS + 'ms以上の停止: ' + between.stalls + '回 / ' + between.frames + 'コマ' :
       (live ? '通常のプレイ: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms / GPU ' + (live?.gpu?.p50 ?? '–') + 'ms\n' : '') +
@@ -621,5 +780,5 @@ export async function openBreakdown({ set = 'parts', game, env = globalThis, wor
     });
   }
   button('閉じる', () => panel.remove());
-  return { status: report ? 'complete' : 'failed', report, panel };
+  return { status: report ? (report.comparison?.status === 'conditions-differ' ? 'incomparable' : 'complete') : 'failed', report, panel };
 }

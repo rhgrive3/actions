@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { beginMaterialHandoff as beginNativeMaterialHandoff } from '../../local-quality/material-handoff.mjs';
 import {claimPreloadedMusic,cancelPreloadedMusic} from '../../splatoon3/runtime/audio/music-preload-owner.mjs';
 import fs from 'node:fs';
+import { retireSupersededContextResult } from '../../local-quality/result-continuation.mjs';
 import vm from 'node:vm';
 import test from 'node:test';
 import { adaptStart } from '../start-adapter.mjs';
@@ -94,6 +95,7 @@ function boot(source, held = []) {
     nativeStageEnabled: false, NATIVE_IDS: [],
     buildNativeWorld() { throw new Error('Legacy fixture must not enter native world loading'); },
     releaseNativeWorld() { record('releaseNativeWorld'); },
+    retireSupersededContextResult,
     console: { warn() {}, error(...args) { record('error', ...args); } }, Promise, G, Match, Level, PropKit,
     MAPS: maps, OFFLINE_MAPS: maps, MAP_LAYOUTS: Object.fromEntries(maps.map(m => [m.id, m])),
     mapOfflineOk: () => true, mapBossOk: () => true, mapNoBots: () => false, isRangeMap: () => false,

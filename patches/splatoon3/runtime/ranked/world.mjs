@@ -9,6 +9,8 @@ import { createRainmakerModel, createRainmakerPresentation } from './rainmaker-m
 import { createRainmakerBarrier, createRainmakerChargeAura } from './rainmaker-visuals.mjs';
 import { createRainmakerCarrierMarker } from './rainmaker-carrier-marker.mjs';
 
+// Shared with the separately bundled native ink mesh.
+const SEPARATE_PAINT_MESH = Symbol.for('inkwave.separate-paint-mesh');
 const TEAM_INK_FALLBACK = [0x35c9df, 0xf35bce];
 const NEUTRAL = 0x9ceff2;
 const EPSILON = 1e-6;
@@ -577,7 +579,7 @@ export class RankedWorld {
     const nv = Math.max(1, Math.round(sv / (paint.cell || 0.25)));
     const cellCount = nu * nv;
     const face = {
-      id: level.faces.length, block: block.id,
+      id: level.faces.length, block: block.id, [SEPARATE_PAINT_MESH]: true,
       n: new this.THREE.Vector3(0, 1, 0), u: new this.THREE.Vector3(-1, 0, 0), v: new this.THREE.Vector3(0, 0, 1),
       origin: new this.THREE.Vector3(), su, sv, wall: false, turf: true, ceiling: false,
       paintable: true, pattern: block.pattern, color: block.color,

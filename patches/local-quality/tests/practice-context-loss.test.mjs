@@ -59,7 +59,7 @@ test('native listener runs with exactly unchanged record and safety when the sha
   watchNativeContextLoss(canvas,()=>true,{env:{...f.env,document:{hidden:false}},now:()=>101100,shownAt:()=>null,describe:()=>({stage:'inkblot'})});
   canvas.dispatchEvent(new Event('webglcontextlost'));
   assert.equal(JSON.parse(store.getItem('inkwave.nativeGpuSafety')).tier,2);
-  assert.deepEqual(JSON.parse(store.getItem('inkwave.nativeGpuLoss')),{at:101100,background:false,hidden:false,sinceShownS:null,pageAgeS:1,tier:2,stage:'inkblot'});
+  assert.deepEqual(JSON.parse(store.getItem('inkwave.nativeGpuLoss')),{at:101100,background:false,hidden:false,sinceShownS:null,pageAgeS:1,tier:2,tierBefore:1,requestedTier:2,tierStatus:'saved',stage:'inkblot'});
   assert.equal(lastPracticeContextLoss(f.env),null);f.diag.dispose();
 });
 
@@ -78,4 +78,58 @@ test('production composition injects the real game bus without requiring a site 
   assert.match(raw, /^import\s*\{[^}]*\bon\b[^}]*\}\s*from '\.\/core\/ctx\.js';/m);
   const emitted = compose('src/main.js');
   assert.equal(emitted.split('installPlatformGame(Game, G, globalThis, { onGameplayEvent: on })').length, 2);
+});
+
+test('shared terminal Range listener records browser restoration without releasing the lost platform', async () => {
+  const f=fixture();
+  const canvas=new EventTarget();canvas.setAttribute=()=>{};canvas.removeAttribute=()=>{};
+  let glLost=false,gpuCalls=0;
+  const gl={isContextLost:()=>glLost};
+  const renderer={
+    _contextLost:false,_contextLostInMatch:false,
+    _onContextLost(){this._contextLost=true;this._contextLostInMatch=true;},
+    renderer:{domElement:canvas,getContext:()=>gl,resetState(){gpuCalls++;}},
+    resize(){gpuCalls++;},
+  };
+  canvas.addEventListener('webglcontextlost',()=>renderer._onContextLost());
+  f.env.requestAnimationFrame=()=>1;f.env.cancelAnimationFrame=()=>{};
+  class FakeGame {
+    constructor(){this.R=renderer;this.settings={};}
+    _dynRes(){}
+    _frame(){}
+  }
+  const on=(name,fn)=>{
+    let set=f.listeners.get(name);
+    if (!set) f.listeners.set(name,set=new Set());
+    set.add(fn); return ()=>set.delete(fn);
+  };
+  installPlatformGame(FakeGame,f.G,f.env,{onGameplayEvent:on});
+  const game=f.G.game=new FakeGame();
+  game._loop();
+  try {
+    enter(f);
+    f.at(1200);glLost=true;canvas.dispatchEvent(new Event('webglcontextlost',{cancelable:true}));
+    const before=lastPracticeContextLoss(f.env);
+    assert.ok(before?.lossId);
+    assert.equal(f.buttons.length,1);
+    const restored=()=>canvas.dispatchEvent(new Event('webglcontextrestored'));
+    const seen=()=>lastPracticeContextLoss(f.env)?.restoredMs;
+    f.at(1300);restored();
+    assert.equal(seen(),undefined,'physical context is still lost');
+    f.at(1400);glLost=false;game.R={};restored();game.R=renderer;
+    assert.equal(seen(),undefined,'old canvas cannot mark restoration after losing ownership');
+    f.at(1600);restored();
+    assert.equal(seen(),1600,'browser restore must be recorded even while play stays terminal');
+    assert.equal(game.platform.rendererLost,true);
+    assert.ok(game.platform.owner.snapshot().blockers.includes('webgl'));
+    assert.equal(renderer._contextLostInMatch,true);
+    assert.equal(gpuCalls,0,'terminal restoration never reinitializes GPU resources');
+    f.at(1700);restored();canvas.dispatchEvent(new Event('webglcontextlost'));
+    assert.equal(seen(),1600,'duplicate restore does not rewrite the timestamp');
+    assert.equal(lastPracticeContextLoss(f.env).lossId,before.lossId);
+    await f.buttons[0].click();
+    assert.equal(f.copied().restoredMs,1600);
+    assert.equal(f.copied().lossId,before.lossId);
+    assert.equal(f.store.get('inkwave.nativeGpuSafety'),'unchanged');
+  } finally { game.disposePlatform();f.diag.dispose(); }
 });

@@ -41,12 +41,12 @@ test('REEF rear casting uses the existing nock channel and moves with the unchan
  d.animate(w,{charge:1,sinceRelease:99});assert.ok(Math.abs(p.position.z-pivot.z+.17)<1e-12);assert.equal(p.position.x,pivot.x);assert.equal(p.position.y,pivot.y);
  d.animate(w,{charge:0,sinceRelease:99});assert.ok(p.position.distanceTo(pivot)<1e-12);
 });
-test('Tri and green Wellstring builders and string draw remain byte-identical to the reviewed baseline',()=>{
+test('Tri, the revised Wellstring casting, and the unchanged string draw have independently pinned geometry and motion',()=>{
  const s=fs.readFileSync(new URL('../runtime/weapon-models/stringers.mjs',import.meta.url),'utf8'),m=s.indexOf('// ------------------------------------------------------------------------------------------ motion'),hash=x=>crypto.createHash('sha256').update(x).digest('hex');
  // 2026-10-17: the support grip moved from each builder's cfg to the shared nock grip in
  // finishBow, and the family pose/hold gained the draw hold (reports/inkwave-weapon-hold-motion-2026-10-17.md).
  assert.equal(hash(s.slice(s.indexOf('function tri(d){'),s.indexOf('function reef(d){'))),'8fb6efbe41ea9993fa9facf9a141bd4ebb8a2286176f115bc63136174fe777e3');
- assert.equal(hash(s.slice(s.indexOf('function wellstring(d){'),m)),'f055ea02367486a56e570df4a0e545b45ecbf3eb5b80fb38fd5a786a2a411273');
+ assert.equal(hash(s.slice(s.indexOf('function wellstring(d){'),m)),'86478097d25167e53ca54620956ca5082b1314a0fe0751bceebb37183e941e39');
  // Family hold rotation now reads the gameplay tilt (stringer-tilt-motion
  // covers that intentional change). Keep the reviewed release/string/hand
  // animation and authored carry/aim anchors protected independently.
@@ -100,4 +100,42 @@ test('real LACT Actor keeps both tie joints connected through observed draw, rel
  console.log('LACT_TIE_ACTOR '+JSON.stringify({maxDraw,released,returned,maxFront,maxRear}));
  assert.ok(maxFront<1e-7&&maxRear<1e-7);assert.ok(maxDraw>.08);assert.ok(released);assert.ok(Math.abs(returned)<.0001);
  a.weaponRunner.reset();G.scene.remove(ch.root);ch.dispose();
+});
+
+test('Wellstring V has two real eyelet bores registered with the existing string pivots, and exposed charge rings',async()=>{
+ const f=await production(),{THREE}=f;
+ for(const id of ['s3-stringer-explosion','s3-stringer-explosion-01']){
+  const d=f.getWeaponDef(id), mesh=new THREE.Mesh(d.body,new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));
+  const through=(y,z)=>new THREE.Raycaster(new THREE.Vector3(-.15,y,z),new THREE.Vector3(1,0,0),0,.3).intersectObject(mesh,false);
+  for(const part of ['string','stringL']){
+   const {y,z}=d.parts[part].pivot;
+   assert.equal(through(y,z).length,0,id+' bore at string axis');
+   assert.ok(through(y,z-.021).length>=2,id+' solid structural wall beside bore');
+  }
+  const near=(y,z)=>through(y,z)[0]?.point.x;
+  const relief=near(.255,-.095),solidFlank=near(.255,-.112);
+  assert.ok(Number.isFinite(relief)&&Number.isFinite(solidFlank)&&relief-solidFlank>.010,id+' real recessed spur pocket reaches deeper than its cheek');
+  const glow=d.glow.attributes.position;
+  for(let j=0;j<glow.count;j++)assert.ok(Math.hypot(glow.getX(j),glow.getY(j)-.085)>.075,id+' glow not enclosed inside the wider shell');
+  mesh.material.dispose();
+ }
+});
+
+test('Heavy Edit has a real trestle opening and a longer preserved-socket nib assembly',async()=>{
+ const f=await production(),{THREE}=f;
+ for(const id of ['s3-spinner-hypershort','s3-spinner-hypershort-01']){
+  const d=f.getWeaponDef(id),mesh=new THREE.Mesh(d.body,new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));
+  const fromFront=(x,y)=>new THREE.Raycaster(new THREE.Vector3(x,y,.31),new THREE.Vector3(0,0,-1),0,.32).intersectObject(mesh,false);
+  assert.equal(fromFront(0,.133).length,0,id+' aperture is open, not a dark surface');
+  assert.ok(fromFront(0,.163).length>=2,id+' neutral transverse support is actually present');
+  if(id==='s3-spinner-hypershort'){
+   const p=d.body.attributes.position,c=d.body.attributes.color,grey=new THREE.Color('#d9d8d3'),box=[];
+   for(let i=0;i<c.count;i++)if(Math.abs(c.getX(i)-grey.r)<1e-6&&Math.abs(c.getY(i)-grey.g)<1e-6&&Math.abs(c.getZ(i)-grey.b)<1e-6)box.push(p.getZ(i));
+   assert.ok(box.length>0&&Math.min(...box)<-.225&&Math.max(...box)<-.026,id+' broad ammo flank retraces earlier before the lead cap');
+  }
+  d.parts.barrels.geo.computeBoundingBox();
+  const distal=d.parts.barrels.geo.boundingBox.max.z+d.parts.barrels.pivot.z;
+  assert.ok(Math.abs(distal-d.muzzle.z)<1e-6,id+' nib exits align with the original shot socket');
+  mesh.material.dispose();
+ }
 });

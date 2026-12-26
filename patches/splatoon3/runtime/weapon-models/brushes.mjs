@@ -28,24 +28,53 @@ const drumWidth = halfMax => +(halfMax * 1.2 / 2.8).toFixed(3);
 const GRIP_R = butt => gripSpec([0, 0, butt + 0.11], [0, 0, 1], [-0.3, 1, 0]);
 const GRIP_L = butt => gripSpec([0, 0, butt + 0.035], [0, 0, 1], [0.5, 1, 0]);
 
-/** Brush head: natural bristle body (lathe, elliptic section) + ink cap over the tip. */
-function roundHead(body, ink, z0, z1, rx, ry, bristle, inkFrom, wave = 0.025) {
-  const n = 22, prof = [];
-  for (let i = 0; i <= n; i++) {
-    const u = i / n, z = z0 + (z1 - z0) * u;
-    // narrow at the ferrule, bulging to the tip, rounded end
-    const r = u < 0.999 ? Math.max(0.004, Math.sin(Math.min(1, u * 1.25) * Math.PI / 2) ** 0.8 * (0.25 + 0.75 * Math.sin(Math.min(1, u / 0.78) * Math.PI / 2)) * Math.sqrt(Math.max(0, 1 - Math.max(0, (u - 0.78) / 0.22) ** 2))) : 0;
-    prof.push([r, z]);
+// Colour the existing bristle vertices along the grain, without changing the
+// head contact hull, triangle count, or the material used by either team.
+function bristleStrands(pieces, colors, coordinate) {
+  const g = pieces.list.at(-1), pos = g.attributes.position, ink = g.attributes.color;
+  const dye = colors.map(hex => new THREE.Color(hex));
+  for (let i = 0; i < pos.count; i++) {
+    const t = coordinate(pos.getX(i), pos.getY(i), pos.getZ(i));
+    const a = Math.floor(t), row = dye[((a % dye.length) + dye.length) % dye.length];
+    ink.setXYZ(i,row.r,row.g,row.b);
   }
-  const hair = lathe(prof, 26, v => { const a = Math.atan2(v.z, v.x); const k = 1 + 0.03 * Math.sin(a * 23); v.x *= k * rx; v.z *= k * ry; });
-  body.add(hair.rotateX(Math.PI / 2).rotateZ(0), bristle, M.satin);
-  const cap = lathe(prof.filter(([, z]) => z >= inkFrom - 0.05).map(([r, z]) => [r * 1.035, z]), 26, v => {
-    const a = Math.atan2(v.z, v.x);
-    // wavy lower edge where the ink soaks the bristles
-    if (v.y < inkFrom + 0.02) v.y = Math.max(v.y, inkFrom + wave * Math.sin(a * 3) + wave * 0.5 * Math.sin(a * 7));
-    v.x *= rx; v.z *= ry;
+}
+// Pot belly rather than a spheroid: the flaring bristle roots, full shoulder,
+// and faceted offset ink cap are three distinct silhouettes in the Nintendo
+// side view. Keep the near/far animation owner and existing contact solver.
+function roundHead(body, ink, z0, z1, rx, ry, bristle, inkFrom, wave = 0.025) {
+  const n=22, prof=[];
+  const radii=[[0,.12],[.09,.25],[.18,.44],[.29,.65],[.42,.83],[.56,.965],
+    [.64,1.014],[.73,1.020],[.83,.94],[.91,.76],[.969,.51],[.992,.19],[1,0]];
+  for(let i=0,j=0;i<=n;i++){
+    const u=i/n;
+    while(j<radii.length-2&&u>radii[j+1][0])j++;
+    const a=radii[j], b=radii[j+1], f=(u-a[0])/(b[0]-a[0]);
+    prof.push([a[1]+(b[1]-a[1])*f,z0+(z1-z0)*u]);
+  }
+  const bodyForm=(v,cap=false)=>{
+    const a=Math.atan2(v.z,v.x), u=clamp((v.y-z0)/(z1-z0));
+    const r=1+(cap?.045:.033)*Math.cos(a*3)+.028*Math.sin(a*5);
+    v.x=v.x*rx*r+.045*rx*u*u*Math.cos(a*2);
+    v.z=v.z*ry*r*(1-.09*u)+.15*ry*u*u;
+  };
+  body.add(lathe(prof,24,v=>bodyForm(v)).rotateX(Math.PI/2),bristle,M.satin);
+  bristleStrands(body,[bristle,'#965028',bristle,'#d08b49','#a8572a'],(x,y)=>
+    (Math.atan2(y/ry,x/rx)/TAU+.5)*26);
+  // The dye is not a centered hemisphere. One corner pulls farther down the
+  // bristles; small bevel planes keep the solid cap distinct from dry hair.
+  const capProfile=prof.filter(([,z])=>z>=inkFrom-.024).map(([r,z])=>[r*1.033,z]);
+  const capStart=capProfile[0][1], band=.105;
+  const cap=lathe(capProfile,18,v=>{
+    const a=Math.atan2(v.z,v.x);
+    // Carry the asymmetric boundary into the next rings with monotonic Z.
+    // Moving only the first ring could fold it behind its neighbour.
+    const stroke=wave*(.73*Math.cos(a+.42)+.24*Math.sin(a*2)+.33*Math.sin(a*3+.6));
+    const t=clamp((v.y-capStart)/band);
+    v.y+=stroke*(1-t)**2;
+    bodyForm(v,true);
   });
-  ink.add(cap.rotateX(Math.PI / 2));
+  ink.add(cap.rotateX(Math.PI/2));
 }
 
 // ------------------------------------------------------------------------------------------ Inkbrush
@@ -57,19 +86,31 @@ function inkbrush(d) {
   const W = drumWidth(0.6);                        // 0.257 m head width
   const body = new Pieces(), ink = new Pieces();
   body.add(zlathe([[0, -0.07], [0.012, -0.07], [0.018, -0.06], [0.018, 0.045], [0.014, 0.052], [0, 0.052]], 0, 0, 0, 14), C.black, M.rubber);
-  for (let k = 0; k < 6; k++) body.add(ring(0.0182, 0.0014, 0, 0, -0.05 + k * 0.018, 'z', 4, 14), C.grey, M.rubber);
+  for (let k = 0; k < 6; k++) body.add(ring(0.0182, 0.0014, 0, 0, -0.05 + k * 0.018,  'z', 3, 10), C.grey, M.rubber);
   // curved open bracket (two thin rails joined by bridges)
-  const rail = sx => [[sx * 0.012, 0, 0.04], [sx * 0.014 + 0.012, 0, 0.1], [sx * 0.014 + 0.026, 0, 0.16], [sx * 0.012 + 0.02, 0, 0.22]];
-  for (const sx of [-1, 1]) body.add(pipe(rail(sx), 0.0065, 18, 6), C.blue, M.satin);
-  for (const z of [0.07, 0.12, 0.17]) body.add(box(0.034, 0.012, 0.01, 0.014 + (z - 0.04) * 0.08, 0, z, 0.4), C.blue, M.satin);
-  // bottle + label band + clip
-  body.add(zlathe([[0, 0.205], [0.034, 0.205], [0.037, 0.215], [0.037, 0.33], [0.03, 0.345], [0, 0.345]], 0.012, 0, 0, 18), C.white, M.gloss);
-  body.add(zlathe([[0.0375, 0.24], [0.0375, 0.3]], 0.012, 0, 0, 18).translate(0, 0, 0), C.label, M.print);
-  body.add(box(0.044, 0.024, 0.05, 0.03, 0.03, 0.235, 0.3), C.grey, M.metal);
-  body.add(zlathe([[0, 0.34], [0.022, 0.34], [0.024, 0.37], [0, 0.37]], 0.012, 0, 0, 14), C.black, M.satin);
-  body.add(zlathe([[0, 0.37], [0.027, 0.37], [0.023, 0.43], [0.02, 0.45], [0, 0.45]], 0.012, 0, 0, 18), C.steel, M.metal);
+  const rail = sx => [[sx*.012,0,.04],[sx*.016+.008,.008,.098],
+    [sx*.019+.037,.020,.158],[sx*.015+.037,.013,.196],[sx*.012+.016,0,.225]];
+  for (const sx of [-1, 1]) body.add(pipe(rail(sx), 0.009, 14, 5), C.blue, M.satin);
+  for (const z of [0.07, 0.12, 0.17]) body.add(box(0.039, 0.018, 0.013, 0.012+(z-.04)*.16, .005+(z-.04)*.065, z, 0.4, 6, 4), C.blue, M.satin);
+  // Faceted pressed-metal cartridge: cream paper above a blue wrap, folded
+  // shoulder, rolled edge seams and the small external retaining catch.
+  body.add(zlathe([[0,.202],[.027,.202],[.036,.214],[.038,.239],[.038,.316],
+    [.035,.328],[.025,.345],[.023,.354],[0,.354]], .012,0,0,14), '#9ca3ad',M.metal);
+  body.add(zlathe([[.0384,.233],[.0384,.270]],.012,0,0,14),C.label,M.gloss);
+  body.add(zlathe([[.039,.27],[.039,.305],[.037,.312]],.012,0,0,14),'#eae1ca',M.print);
+  for(const z of [.209,.226,.325]) body.add(ring(.035,.002,.012,0,z,'z',3,10),C.grey,M.metal);
+  for(const side of [-1,1]) {
+    body.add(box(.041,.010,.015,.012,side*.037,.288,.18,6,4),'#423492',M.print);
+    body.add(box(.029,.006,.004,.012,side*.041,.299,.18,6,4),'#77629b',M.print);
+  }
+  body.add(box(.035,.022,.044,.037,.030,.224,.30,6,4),C.black,M.satin);
+  // The long dark ferrule tapers into the bristles; only its two rims shine.
+  body.add(zlathe([[0,.338],[.023,.338],[.025,.354],[.027,.368],[.027,.385],
+    [.024,.420],[.018,.449],[0,.450]],.012,0,0,16),'#32343a',M.metal);
+  body.add(ring(.026,.0028,.012,0,.375,'z',3,12),C.steel,M.metal);
+  body.add(ring(.018,.0023,.012,0,.446,'z',3,12),C.steel,M.metal);
   const head = new Pieces(), headInk = new Pieces();
-  roundHead(head, headInk, 0.44, 0.86, W * 0.5, W * 0.44, C.bristle, 0.67, 0.035);
+  roundHead(head, headInk, 0.44, 0.86, W * 0.54, W * 0.48, C.bristle, 0.69, 0.036);
   head.transform(g => g.translate(0.012, 0, 0)); headInk.transform(g => g.translate(0.012, 0, 0));
   return finishBrush(d, { body, ink, head, headInk, pivot: [0.012, 0, 0.45], muzzle: [0.012, 0, 0.74], butt: -0.07 });
 }
@@ -85,24 +126,60 @@ function octobrush(d) {
   const body = new Pieces(), ink = new Pieces();
   body.add(zlathe([[0, -0.1], [0.014, -0.1], [0.016, -0.08], [0, -0.08]], 0, 0, 0, 14), C.brass, M.metal);
   body.add(zlathe([[0, -0.082], [0.016, -0.082], [0.019, 0.0], [0.02, 0.12], [0.024, 0.2], [0, 0.2]], 0, 0, 0, 14), C.wood, M.gloss);
-  // carving: knotted tentacles round the handle, a ring with an ink glass ball
-  for (let k = 0; k < 10; k++) { const a = k * 2.3, z = 0.12 + k * 0.022; body.add(sphere(0.016, 0.014, 0.018, Math.cos(a) * 0.02, Math.sin(a) * 0.016, z, 10, 8), k % 2 ? C.wood : C.woodDark, M.gloss); }
-  body.add(ring(0.04, 0.012, 0, 0, 0.33, 'y', 6, 22), C.wood, M.gloss);
-  ink.add(sphere(0.028, 0.022, 0.028, 0, 0, 0.33, 14, 10));
-  body.add(zlathe([[0, 0.36], [0.026, 0.36], [0.022, 0.4], [0, 0.4]], 0, 0, 0, 12), C.wood, M.gloss);
-  ink.add(pipe([[0.012, 0.018, 0.36], [0.02, 0.026, 0.43], [0.02, 0.03, 0.5]], 0.0035, 10, 5));
-  // flared neck and wooden ferrule (trapezoid, thin in Y), two black bands
-  body.add(slab([[0.39, -0.02], [0.5, -0.03], [0.5, 0.03], [0.39, 0.02]], 0.05, 0, 0.004).rotateZ(Math.PI / 2).rotateZ(-Math.PI / 2), C.wood, M.gloss);
-  body.add(topSlab([[-0.03, 0.39], [0.03, 0.39], [0.15, 0.5], [0.185, 0.69], [-0.185, 0.69], [-0.15, 0.5]], 0.06, 0, 0.006), C.wood, M.gloss);
-  for (const z of [0.6, 0.635]) body.add(topSlab([[-0.19, z - 0.008], [0.19, z - 0.008], [0.19, z + 0.008], [-0.19, z + 0.008]], 0.068, 0, 0.003), C.band, M.rubber);
-  // flat head: bristle slab with strand grooves, ink tip slab with a wavy edge and rounded top
-  const head = new Pieces(), headInk = new Pieces();
-  head.add(topSlab([[-0.17, 0.68], [0.17, 0.68], [W / 2, 0.86], [W / 2, 0.9], [-W / 2, 0.9], [-W / 2, 0.86]], 0.085, 0, 0.012), C.bristle, M.satin);
-  for (let k = 0; k < 22; k++) { const x = -0.165 + k * 0.0157; head.add(box(0.004, 0.09, 0.16, x * 1.08, 0, 0.78, 0.5), '#d6ccb0', M.satin); }
-  const tip = []; const n = 16;
-  for (let i = 0; i <= n; i++) { const x = -W / 2 + W * i / n; tip.push([x, 0.84 + 0.022 * Math.sin(i * 1.7) + 0.012 * Math.cos(i * 3.1)]); }
-  const top = smoothOutline([[W / 2 + 0.005, 0.88], [W / 2 - 0.02, 1.0], [0, 1.03], [-W / 2 + 0.02, 1.0], [-W / 2 - 0.005, 0.88]], 24).filter(([, z]) => z > 0.87);
-  headInk.add(topSlab([...tip, ...top.sort((a, b) => b[0] - a[0])], 0.105, 0, 0.022));
+  // Real carved octopus silhouette: elongated knotted arms converge into a
+  // raised shell around the central ink reservoir instead of isolated beads.
+  for (const hand of [-1,1]) {
+    body.add(pipe([[hand*.013,.004,.114],[hand*.024,.013,.159],[hand*.031,.026,.190],
+      [hand*.026,.031,.226],[hand*.014,.027,.239],[hand*.008,.024,.219]],.0105,13,6), C.wood, M.gloss);
+    body.add(pipe([[hand*.016,-.007,.148],[hand*.038,-.005,.187],[hand*.047,.005,.227],
+      [hand*.041,.011,.258],[hand*.028,.016,.271]],.009,11,5),C.woodDark,M.satin);
+    for(let k=0;k<3;k++) body.add(sphere(.006,.003,.006,hand*(.011+k*.008),.035,.198+k*.011,6,4),'#a2542f',M.gloss);
+  }
+  body.add(sphere(.051,.032,.059,0,0,.298,14,9), C.wood,M.gloss);
+  for(const y of [-.028,.028]) {
+    body.add(ring(.031,.006,0,y,.305,'y',4,14),'#b97541',M.gloss);
+    ink.add(sphere(.027,.010,.031,0,y,.305,12,6));
+  }
+  body.add(zlathe([[0,.349],[.026,.349],[.022,.401],[0,.401]],0,0,0,12),C.wood,M.gloss);
+  ink.add(pipe([[.009,.025,.332],[.019,.026,.385],[.039,.028,.444]],.0032,10,5));
+  // Join a wide tapered wooden clamping block to the octopus through the
+  // two exposed prongs. The triangle between them is open across the width.
+  const heel=[[-.095,.497],[.104,.497],[.178,.540],[.195,.662],
+    [.183,.688],[-.183,.688],[-.195,.662],[-.170,.541]];
+  body.add(topSlab(heel,.075,0,.008),C.wood,M.gloss);
+  for(const sign of [-1,1]){
+    const rail=[[sign*.024,.382],[sign*.047,.383],[sign*.087,.443],[sign*.177,.52],
+      [sign*.171,.555],[sign*.134,.540],[sign*.053,.445],[sign*.021,.403]];
+    body.add(topSlab(rail,.061,0,.008),sign>0?C.wood:C.woodDark,M.gloss);
+    body.add(topSlab([[sign*.150,.526],[sign*.186,.530],[sign*.193,.649],[sign*.177,.656]],.087,0,.004),C.band,M.satin);
+  }
+  for(const z of [.575,.628]){
+    const w=z<.6?.175:.191;
+    body.add(topSlab([[-w,z-.010],[w,z-.010],[w+.006,z+.010],[-w-.006,z+.010]],.089,0,.004),C.band,M.rubber);
+    body.add(pipe([[-w,.046,z],[0,.049,z],[w,.046,z]],.0035,8,4),'#464047',M.satin);
+  }
+  const head=new Pieces(), headInk=new Pieces(), half=W/2;
+  // Broad square paintbrush: mostly straight blunt working edge, shear
+  // and small cut corners instead of the previous rounded ink dome.
+  const bristles=[[-.169,.672],[.169,.681],[.187,.746],[half,.831],
+    [half-.005,.888],[-half+.004,.887],[-half,.829],[-.185,.745]];
+  head.add(topSlab(bristles,.082,0,.010),C.bristle,M.satin);
+  bristleStrands(head,[C.bristle,'#bfb197','#efe7d7',C.bristle],
+    (x,_y,z)=>((x/(.169+(z-.68)*.135))+.99)*15);
+  // Parallel, slightly fanning bristle grooves follow the flat sections.
+  for(let k=0;k<19;k++){
+    const u=(k-9)/9;
+    head.add(topSlab([[u*.156-.001,.690],[u*.156+.001,.690],
+      [u*.179+.002,.896],[u*.179-.002,.896]],.003,.041,.0008),'#d6ccb0',M.satin);
+  }
+  const edge=[];
+  for(let i=0;i<=16;i++){
+    const x=-half+.008+(2*half-.016)*i/16;
+    edge.push([x,.878+.014*Math.cos(i*.62)+.005*Math.sin(1.4*i)]);
+  }
+  headInk.add(topSlab([...edge,[half+.003,.912],[half+.004,.960],[half-.003,.984],
+    [half-.016,1.001],[half-.033,1.014],[half-.052,1.022],[-half+.046,1.026],
+    [-half+.029,1.022],[-half+.013,1.013],[-half+.003,.999],[-half-.002,.978]],.083,.001,.010));
   return finishBrush(d, { body, ink, head, headInk, pivot: [0, 0, 0.69], muzzle: [0, 0, 0.92], butt: -0.1 });
 }
 
@@ -118,27 +195,59 @@ function painbrush(d) {
   body.add(zlathe([[0, -0.1], [0.012, -0.1], [0.018, -0.08], [0.023, 0.1], [0.018, 0.13], [0, 0.13]], 0, 0, 0, 14), C.wood, M.gloss);
   body.add(zcyl(0.017, 0.125, 0.14, 0, 0, 12), C.blue, M.gloss);
   body.add(sweep([V(0, 0, 0.13), V(0, 0, 0.17), V(-0.05, 0, 0.2), V(-0.075, 0, 0.24), V(-0.075, 0, 0.31)].map(p => p), { seg: 18, radial: 10, capSteps: 2, radius: () => 0.013, flat: 1.4, outward: (_P, o) => o.set(0, 1, 0) }).geo, C.steel, M.gloss);
-  // round body (pear-shaped, thicker in Y) and knurled cap on +Y
-  body.add(sphere(0.12, 0.085, 0.13, -0.05, 0, 0.39, 22, 14), C.steel, M.gloss);
-  body.add(ylathe([[0, 0], [0.085, 0], [0.09, 0.012], [0.09, 0.05], [0.08, 0.06], [0, 0.062]], -0.06, 0.06, 0.38, 24), C.steel, M.gloss);
-  for (let k = 0; k < 24; k++) { const a = k / 24 * TAU; body.add(box(0.006, 0.04, 0.006, -0.06 + Math.cos(a) * 0.09, 0.09, 0.38 + Math.sin(a) * 0.09, 0.5), C.dark, M.metal); }
-  body.add(ring(0.087, 0.004, -0.06, 0.07, 0.38, 'y', 4, 24), C.gold, M.metal);
-  body.add(ylathe([[0, 0], [0.05, 0], [0.04, -0.03], [0, -0.035]], -0.06, -0.08, 0.38, 18), C.steel, M.gloss);
-  // neck and logo plate
-  body.add(zlathe([[0, 0.46], [0.07, 0.46], [0.05, 0.56], [0.045, 0.62], [0, 0.62]], -0.035, 0, 0, 18), C.steel, M.gloss);
-  body.add(ring(0.047, 0.004, -0.035, 0, 0.6, 'z', 4, 18), C.dark, M.metal);
-  body.add(topSlab(smoothOutline([[-0.06, 0.6], [0.04, 0.6], [0.075, 0.68], [0.06, 0.74], [-0.13, 0.74], [-0.14, 0.68]], 24), 0.06, 0, 0.012), C.steel, M.gloss);
-  // fan head: radial bristles + ink rim (two lobes, notch near the top)
-  const head = new Pieces(), headInk = new Pieces(), cx = -0.035, cz = 0.7, R = W / 2;
-  const fan = (r0, r1, a0, a1, notch) => {
-    const out = [], n = 30;
-    for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; const dip = notch ? 0.07 * Math.exp(-(((a - 0.16) / 0.07) ** 2)) : 0; out.push([cx + Math.sin(a) * (r1 - dip), cz + Math.cos(a) * (r1 - dip) * 0.92]); }
-    for (let i = n; i >= 0; i--) { const a = a0 + (a1 - a0) * i / n; out.push([cx + Math.sin(a) * r0, cz + Math.cos(a) * r0 * 0.92]); }
+  // The real casting narrows and bends into the mounting head instead of
+  // continuing straight as a turned tube. Sweep a flattened scallop section.
+  body.add(sweep([V(-.060,0,.268),V(-.066,0,.309),V(-.062,0,.350),V(-.043,0,.407),
+    V(-.010,0,.457),V(.011,0,.505),V(.010,0,.560),V(-.004,0,.605)],{
+    seg:22,radial:16,capSteps:3,flat:.72,
+    radius:t=>.040+.071*Math.exp(-(((t-.27)/.245)**2)),
+    outward:(_P,o)=>o.set(0,1,0)
+  }).geo,C.steel,M.gloss);
+  // The large canister closure is bolted into the outward side of the
+  // curved body, not laid on the upper seam. Keep its radial teeth and
+  // backing disk coaxial so the brim is visibly seated along this face.
+  const cap=new Pieces(),capAngle=Math.PI/2+0.24;
+  cap.add(ylathe([[0,0],[.065,0],[.078,.010],[.080,.033],[.073,.045],[.066,.049],[0,.049]],0,0,0,24),C.steel,M.gloss);
+  for(let k=0;k<24;k++){
+    const a=k/24*TAU;
+    cap.add(box(.0045,.022,.0045,Math.cos(a)*.080,.027,Math.sin(a)*.080,.36,6,4),C.dark,M.metal);
+  }
+  for(const y of [.011,.044])cap.add(ring(.074,.0035,0,y,0,'y',4,24),C.dark,M.metal);
+  cap.transform(g=>g.rotateZ(capAngle).translate(-0.122,-.004,.366));
+  body.list.push(...cap.list);
+  body.add(ylathe([[0,0],[.040,0],[.030,-.021],[0,-.026]],-.056,-.067,.37,16),C.steel,M.metal);
+  body.add(zlathe([[0,.500],[.057,.500],[.052,.564],[.046,.612],[0,.624]],-.035,0,0,18),C.steel,M.gloss);
+  body.add(ring(.052,.004,-.035,0,.549,'z',5,20),C.dark,M.metal);
+  const press=smoothOutline([[-.068,.582],[.029,.589],[.056,.639],[.050,.700],[.019,.749],[-.066,.754],[-.114,.714],[-.128,.648]],24);
+  body.add(topSlab(press,.060,0,.012),C.steel,M.gloss);
+  body.add(topSlab(press.map(([x,z])=>[-.035+(x+.035)*.83,.665+(z-.665)*.80]),.007,.027,.003),'#62636a',M.satin);
+  body.add(ycyl(.012,.028,.037,-.047,.626,12),C.steel,M.metal);
+  body.add(box(.064,.002,.012,-.035,.034,.693,.23,8,5),'#9f9d92',M.print);
+  const head=new Pieces(), headInk=new Pieces(), cx=-.035, cz=.700, R=W/2;
+  const lo=-1.48, hi=1.46;
+  function arc(a, rim) {
+    const narrow=1-.018*Math.cos(a*1.5)+.010*Math.sin(a*.9);
+    // The two shoulders differ, with a defined triangular cut in the crown.
+    const notch=Math.max(0,1-Math.abs(a-.155)/.105)*(rim?.065:.045);
+    return R*narrow*(rim?1.01:.843)-notch;
+  }
+  function at(a,r){return [cx+Math.sin(a)*r,cz+Math.cos(a)*r*.92];}
+  function fan(rim){
+    const out=[], n=42;
+    for(let i=0;i<=n;i++){const a=lo+(hi-lo)*i/n;out.push(at(a,arc(a,rim)));}
+    for(let i=n;i>=0;i--){const a=lo+(hi-lo)*i/n;
+      out.push(at(a,rim?arc(a,false)-.010-.004*Math.sin(7*a):.057));}
     return out;
-  };
-  head.add(topSlab(fan(0.05, R * 0.8, -1.45, 1.45, false), 0.035, 0, 0.006), C.bristle, M.satin);
-  for (let k = 0; k <= 22; k++) { const a = -1.4 + 2.8 * k / 22; head.add(pipe([[cx + Math.sin(a) * 0.08, 0, cz + Math.cos(a) * 0.075], [cx + Math.sin(a) * R * 0.78, 0, cz + Math.cos(a) * R * 0.72]], 0.006, 4, 4), '#d8d3c8', M.satin); }
-  headInk.add(topSlab(fan(R * 0.66, R, -1.5, 1.5, true), 0.075, 0, 0.018));
+  }
+  head.add(topSlab(fan(false),.044,0,.007),C.bristle,M.satin);
+  bristleStrands(head,[C.bristle,'#bebcb4','#f8f5e9',C.bristle],(x,_y,z)=>
+    (Math.atan2(x-cx,z-cz)+Math.PI)*10);
+  for(let k=0;k<=20;k++){
+    const a=lo+(hi-lo)*k/20,r=arc(a,false);
+    head.add(pipe([V(...[at(a,.067)[0],.021,at(a,.067)[1]]),
+      V(...[at(a,r*.91)[0],.023,at(a,r*.91)[1]])],.0028,3,4),'#d8d3c8',M.satin);
+  }
+  headInk.add(topSlab(fan(true),.064,0,.011));
   return finishBrush(d, { body, ink, head, headInk, pivot: [cx, 0, 0.72], muzzle: [cx, 0, 0.92], butt: -0.1 });
 }
 

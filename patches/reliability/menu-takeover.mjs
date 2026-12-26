@@ -23,6 +23,7 @@ export function cancelMenuGameplay(c, keys=KEYS) {
  if(committedSlosh!==null)r.slosh=committedSlosh;
  r?.cancelHold?.(true,true);cancelStormPendingInput(a);
  for(const state of [a.intent,a._prevIntent])if(state)for(const key of keys)state[key]=false;
+ if(a.intent){a.intent.subTouchEnd=0;if(keys===KEYS)a.intent.specialPressed=false;}
  a.fireBuffer=0;
  if(keys===KEYS){a.jumpBuffer=0;a.intent?.move?.set(0,0,0);}
 }
@@ -31,7 +32,7 @@ export function rearmMenuGameplay(c) {
  const blocked=c._menuGameplayRearm,a=c.a;if(!blocked||!a)return;
  for(const key of blocked){
   if(!c.menuBlocked&&!c.mapHeld&&!held(c,key))blocked.delete(key);
-  else {if(a.intent)a.intent[key]=false;if(a._prevIntent)a._prevIntent[key]=false;if(key==='fire')a.fireBuffer=0;if(key==='jump')a.jumpBuffer=0;}
+  else {if(a.intent){a.intent[key]=false;if(key==='sub')a.intent.subTouchEnd=0;if(key==='special')a.intent.specialPressed=false;}if(a._prevIntent)a._prevIntent[key]=false;if(key==='fire')a.fireBuffer=0;if(key==='jump')a.jumpBuffer=0;}
  }
  if(!blocked.size)delete c._menuGameplayRearm;
 }

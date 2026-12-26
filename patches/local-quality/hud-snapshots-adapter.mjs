@@ -54,7 +54,7 @@ export function adaptHudSnapshots(rel, code, once) {
   if (rel === 'src/main.js') {
     code = once(code,
       'mk.angle = angle; mk.dist = o.pos.distanceTo(a.pos);',
-      'mk.angle = angle; mk.dist = o.pos.distanceTo(a.pos);\n      mk.weapon = o.weaponId; mk.specialReady = !!o.specialReady();',
+      'mk.angle = angle; mk.dist = o.pos.distanceTo(a.pos);\n      mk.weapon = o.weaponId; mk.specialReady = hudSpecialReady(m, o);',
       'pooled ally marker snapshots carry scalar owner metadata');
     const geared = code.includes('    const subCost = subInkSpec(a, SUB.bomb).inkCost;') || code.includes('    const subCost = selectedSubCost(a, SUB);');
     const healthMarked = code.includes('      healthMarkers: buildHealthMarkers(this, G, PLAYER, THREE),');
@@ -96,7 +96,7 @@ export function adaptHudSnapshots(rel, code, once) {
       throw new Error('INKWAVE quality patch conflict (persistent touch HUD frame): expected exactly one setHud call');
     }
     code = code.slice(0, mobileStart) + '    this.input.mobile?.setHud(this._hudTransport.mobile);' + code.slice(mobileEnd + 2);
-    return "import { hudFrameSnapshot } from '../patches/local-quality/hud-snapshots.mjs';\n" + code;
+    return "import { hudFrameSnapshot } from '../patches/local-quality/hud-snapshots.mjs';\nimport { hudSpecialReady } from '../patches/local-quality/hud-snapshots.mjs';\n" + code;
   }
   return code;
 }

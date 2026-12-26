@@ -1,13 +1,25 @@
+import { reportCommittedContextResult } from '../../local-quality/result-continuation.mjs';
+import { turfPoints as committedWorkerTurfPoints } from './special-paint-rate.mjs';
 import * as THREE from 'three';
+import { presentWorkerWorldModels } from './match-world-models.mjs';
+import { getWeaponDef } from '../../../src/game/character-weapons.js';
+import { applyWeaponActor, applyWeaponCanopies, applyWeaponShot, beginWeaponShots, finishWeaponShots, restoreWeaponRunner } from './match-weapon-view.mjs';
+import { presentWorkerWailVisual } from './match-special-continuations.mjs';
+import { restoreFlyingEffects } from './match-flying-view.mjs';
 import { buildThrownBombModel } from './bomb-models.mjs';
 import { holdSpawnPose } from './spawn-pose-motion.mjs';
 import { emit } from '../../../src/core/ctx.js';
 import { captureFinishMapSnapshot } from './turf-finish.mjs';
 import { advanceIntroPresentation } from './intro-presentation.mjs';
-import { presentWake, replayPaint, restore, restorePacked, withRandom } from './match-bridge.mjs';
+import { applyWorkerSpecial, presentWake, replayPaint, restore, restorePacked, withRandom, workerSpecialPoseChanged } from './match-bridge.mjs';
 
+import { applyMatchInsights } from './match-insights.mjs';
+import { applyWorkerHudActor, presentWorkerWipeout } from './match-worker-hud.mjs';
+
+import { applyWorkerSpecialAimPreview } from './match-special-aim-preview.mjs';
 const _oldShots = new Map();
 const _oldBombs = new Map();
+const posedSpecial = new WeakMap();
 
 // Each record is an existing PaintSystem._pushQuad call or a draw/dry
 // boundary. No body stamp, growth or turf credit may run twice.
@@ -43,12 +55,12 @@ function actors(m, d) {
     const row = list[i],
       a = m.actors[i],
       ch = a.character;
-    restorePacked(a, row.body, THREE);
+    restorePacked(a, row.body, THREE, 'specialActive');
     restorePacked(a.stats, row.stats, THREE);
     restorePacked(a.intent, row.intent, THREE);
     restorePacked(a.anim, row.anim, THREE);
     restorePacked(a.s3, row.s3, THREE);
-    restorePacked(a.weaponRunner, row.runner, THREE);
+    restoreWeaponRunner(a.weaponRunner, row.runner, THREE);
     if (row.jump) restore((a.superJumpState ??= {}), row.jump, THREE);
     else a.superJumpState = null;
     a.s3.spawnArmor = row.armor;
@@ -81,7 +93,11 @@ function pose(G, a, row) {
     ch.root.quaternion.fromArray(row.rotation);
     restorePacked(a.anim, row.anim, THREE);
     Object.assign(a.anim.localMove, row.move);
+    applyWorkerSpecial(a, row.special);
+    if (Object.hasOwn(row,'weaponView')) applyWeaponActor(a,row.weaponView,THREE);
     ch.update(row.dt, a.anim);
+    if (row.special) posedSpecial.set(a, row.special);
+    else posedSpecial.delete(a);
   } finally {
     clock.advancing = advancing;
     clock.finalTick = finalTick;
@@ -89,9 +105,10 @@ function pose(G, a, row) {
   }
 }
 
-function projectiles(G, d, detail) {
+function projectiles(G, m, d, detail) {
   const p = G.projectiles;
-  const old = _oldShots;
+  const old = _oldShots, groups = beginWeaponShots(p);
+  p.inkFlight.time = d.flight;
   old.clear();
   try {
     for (let i = 0; i < p.list.length; i++) {
@@ -108,16 +125,22 @@ function projectiles(G, d, detail) {
         detail?.created(t);
       }
       old.delete(row.id);
+      const previousAge = shot.age;
       restorePacked(shot, row.body, THREE);
+      applyWeaponShot(shot, row.weaponVisual, groups);
       shot._workerWallDrop = row.wallDrop;
       shot.owner = G.actors[row.owner];
+      if (!shot.s3SpecialWeapon && shot.pos?.isVector3 && shot.vel?.isVector3 && shot.prev?.isVector3 &&
+          !(shot.delay > 0 || shot._s3SloshBirthPending)) p.projectileVisuals?.recordPhysicsPoint?.(shot,previousAge ?? shot.age);
       p.list.push(shot);
     }
     for (const shot of old.values()) p.projectileVisuals.release(shot);
   } finally {
     old.clear();
+    finishWeaponShots(groups);
   }
-  p.inkFlight.time = d.flight;
+  restoreFlyingEffects(p,m,d.flyingEffects);
+  p.syncWorkerSpecialRounds?.(m);
   p._syncChargingSights();
   p._draw();
 }
@@ -145,6 +168,7 @@ function bombs(G, d, detail) {
       }
       old.delete(row.id);
       restore(b, row.body, THREE);
+      if (row.birth) b._workerBombBirth = [row.birth[0], new THREE.Vector3().fromArray(row.birth[1])];
       b.owner = G.actors[row.owner];
       b.mesh.position.copy(b.pos);
       if (row.meshScale) b.mesh.scale.fromArray(row.meshScale);
@@ -206,6 +230,8 @@ function applyWorkerReply(G, m, d, syncMap, detail) {
   m.state = d.state;
   m.stateT = d.stateT;
   m.result = d.result;
+  const specialHud = d.localSpecialHud;
+  m._workerSpecialHud = Number.isFinite(specialHud) && specialHud >= 0 && specialHud <= 1 ? specialHud : null;
   G.rig.yaw = d.yaw;
   G.rig.pitch = d.pitch;
   m._workerTargets = d.targets.map((row) => {
@@ -241,15 +267,26 @@ function applyWorkerReply(G, m, d, syncMap, detail) {
   detail?.phase('paintAndCells',t);
   t = detail?.now();
   actors(m, d);
+  d.actors.forEach((row, i) => applyWorkerHudActor(G, m, m.actors[i], row.hud, THREE));
+  // Install before dispatching state events: a results listener may read it immediately.
+  if (m._workerAuthorityInsights && (d.state === 'judge' || d.state === 'results'))
+    applyMatchInsights(m.actors, d.resultInsights);
   detail?.phase('actorStateApply',t);
+  if (d.result && (G.game?.R?._contextLost || G.game?.R?._iwResultSheet))
+    reportCommittedContextResult(G, m, committedWorkerTurfPoints);
   t = detail?.now();
-  projectiles(G, d, detail);
+  projectiles(G, m, d, detail);
   bombs(G, d, detail);
+  applyWeaponCanopies(G,m,d.weaponCanopyFlights,THREE,getWeaponDef);
+  presentWorkerWorldModels(G,m,d.worldModels,THREE);
+
   detail?.phase('projectileAndBombApply',t);
   t = detail?.now();
   advanceIntroPresentation(G.game);
   for (const [kind, value, extra] of d.events) {
-    if (kind === 'state') {
+    if (kind==='wailVisual') presentWorkerWailVisual(G,m,value);
+    else if (kind === 'wipeout') presentWorkerWipeout(G.game.hud, m, value, extra);
+    else if (kind === 'state') {
       const announce = () => emit('match:state', { match: m, state: value });
       if (extra) {
         let i = 0;
@@ -275,8 +312,12 @@ function applyWorkerReply(G, m, d, syncMap, detail) {
       G.fx?.[value.method]?.(...args);
     } else if (kind === 'wake') presentWake(G.fx, m.actors[value.index], value);
     else if (kind === 'pose') pose(G, m.actors[value.index], value);
-    else if (kind === 'trigger') m.actors[value.index].character.trigger(value.name, value.arg);
-    else {
+    else if (kind === 'trigger') {
+      const a = m.actors[value.index];
+      applyWorkerSpecial(a, value.special);
+      if (Object.hasOwn(value,'weaponView')) applyWeaponActor(a,value.weaponView,THREE);
+      a.character.trigger(value.name, value.arg);
+    } else {
       const payload = {};
       restore(payload, value.body, THREE);
       for (const [key, index] of Object.entries(value.refs)) payload[key] = m.actors[index];
@@ -293,8 +334,23 @@ function applyWorkerReply(G, m, d, syncMap, detail) {
   // owns visibility even when there was no further animation tick.
   d.actors.forEach((row, i) => {
     const a = m.actors[i];
-    if (a.character.visible !== row.visible) a.character.setVisible(row.visible);
+    const ch = a.character;
+    applyWorkerSpecial(a, row.special);
+    if (Object.hasOwn(row,'weaponView')) applyWeaponActor(a,row.weaponView,THREE);
+    if (ch.visible !== row.visible) ch.setVisible(row.visible);
+    if (!row.visible) posedSpecial.delete(a);
+    else if (workerSpecialPoseChanged(posedSpecial.get(a), row.special)) {
+      // Simulation can end a visual action after its last pose (or skip a
+      // hidden pose). Refresh only the view, with no elapsed game time.
+      ch._presentationOnly = true;
+      restorePacked(a.anim, row.anim, THREE);
+      Object.assign(a.anim.localMove, row.move);
+      ch.update(0, a.anim);
+      if (row.special) posedSpecial.set(a, row.special);
+      else posedSpecial.delete(a);
+    }
     if (d.count && !d.paused) a.presentSpawn?.(d.count / 60);
   });
+  if (d.specialAimPreview !== undefined || m._workerAimPreviewActive) applyWorkerSpecialAimPreview(m, d.specialAimPreview, THREE);
   detail?.phase('eventsAndPose',t);
 }

@@ -161,7 +161,7 @@ test('a loss while another app was in front does not lower the quality; a loss o
       assert.equal(typeof kept.memory.totalMb, 'number'); assert.match(notes.at(-1), /記録をコピー/);
       assert.equal(nativeGpuTier(store, clock), counted ? 1 : 0, JSON.stringify([hidden, back]));
       assert.equal(lastNativeContextLoss(store).background, !counted);
-      assert.match(notes[0], counted ? /描画負荷を下げます/ : /画質は下げません/);
+      assert.match(notes[0], counted ? /描画負荷を抑える設定を保存しました/ : /画質は下げません/);
       assert.match(notes[1], /起動から630秒.*ステージの読み込み2回/);
     }
   } finally {

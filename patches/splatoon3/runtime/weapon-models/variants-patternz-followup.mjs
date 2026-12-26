@@ -39,7 +39,7 @@ export const FOLLOWUP_MODELS=Object.freeze({
    for(let i=0;i<bc.count;i++){
     let c=null;
     if(matches(body,i,wood)||matches(body,i,woodDark)){c=pale;handle++;}
-    else if(matches(body,i,white)){c=dark;shaft++;}
+    else if(matches(body,i,white)){c=white;shaft++;} // Source keeps the light stem; the chalk hook stays distinct.
     else if(matches(body,i,gold))c=pale;
     if(c)bc.setXYZ(i,c.r,c.g,c.b);
    }

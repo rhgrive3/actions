@@ -1,4 +1,5 @@
 import { cancelStormPendingInput } from './storm-effects.mjs';
+import { settleDeadlineLethal } from './damage-timing.mjs';
 // Host Turf coverage belongs to the deadline, after its final legal simulation
 // interval but before state listeners or finish presentation can advance paint.
 export function validFinishCoverage(value) {
@@ -42,6 +43,10 @@ export function captureTurfFinish(match, nextState, paint, netm = null, minimap 
     match.s3FinishCoverage = Object.freeze([coverage[0], coverage[1]]);
     captureFinishMapSnapshot(match, minimap);
     sealTurfFloor(match, paint);
+    // Credit a lethal hit already accepted in the last legal interval. Keep
+    // the judge floor frozen and leave online actor-owner admission unchanged.
+    if (paint?.s3Sealed === match && !netm && !match.attract && match.time === 0)
+      for (const actor of match.actors || []) settleDeadlineLethal(actor);
   }
   // Retire held/pending offensive state before neutral levels can become releases.
   match.local?.weaponRunner?.cancelPendingInput?.();
@@ -129,10 +134,10 @@ export function blockExpiredGuestInput(match, dt = 0) {
 }
 
 // #980: Match owns the clock, but Projectiles advances outside Match.update.
-// Only the fixed-step orchestrator may defer this transition; direct Match users
-// retain the historical synchronous boundary (catalog/native integrations).
+// Only the fixed-step orchestrator may defer time-up until the legal interval
+// is complete. Direct Match users retain the historical synchronous boundary.
 export function requestTurfFinish(match) {
-  if (match.s3DeadlineStep && !match.bossMode) match.s3FinishPending = true;
+  if (match.s3DeadlineStep) match.s3FinishPending = true;
   else match.setState('finish');
 }
 // Frozen offline worlds retain controller neutralization/gyro cancellation
@@ -152,7 +157,10 @@ export function simulateMatchInterval(match, dt, G, aim = true, controller = tru
     advanceMatchInterval(match, G, aim, Math.max(0, dt - legal), controller && match.state === 'playing');
     return;
   }
-  const boundary = turf && !match.paused && match.state === 'playing'
+  // A locally authoritative Boss clock must not close the round before a
+  // projectile can hit during the same last legal simulation interval.
+  const boss = !!match.bossMode && !match.follower;
+  const boundary = (turf || boss) && !match.paused && match.state === 'playing'
     && Number.isFinite(match.time) && match.time <= dt + 1e-10;
   if (!boundary) { advanceMatchInterval(match, G, aim, dt, controller); return; }
   const legal = Math.max(0, Math.min(dt, match.time));
@@ -167,7 +175,7 @@ export function simulateMatchInterval(match, dt, G, aim = true, controller = tru
   // The result owner advances the final legal growth before freezing Turf.
   // Finish capture then commits already-admitted peer paint. Do not advance
   // a follower or change network deadlines. The clock only runs the remainder.
-  const legalPaint = ownsPaintClock && (!G.netm || G.netm.isHost) && !match.follower && match.state === 'playing' ? legal : 0;
+  const legalPaint = turf && ownsPaintClock && (!G.netm || G.netm.isHost) && !match.follower && match.state === 'playing' ? legal : 0;
   if (legalPaint > 0) G.paint?.advanceSimulation?.(legalPaint);
   if (!match.follower && match.state === 'playing') match.setState('finish');
   else if (match.follower) blockExpiredGuestInput(match);

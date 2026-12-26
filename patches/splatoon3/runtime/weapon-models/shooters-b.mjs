@@ -7,7 +7,7 @@
 // Scale: the visible pistol handle below the receiver is 0.11 m, so s = 0.11 / handle length in
 // reference pixels, with the handle centre at the origin. Internal model names come from Leanny/splat3
 // ActorInfo (Fmdb). Everything is procedural geometry.
-import { THREE, Pieces, M, V, at, box, lathe, zlathe, xlathe, ylathe, zcyl, xcyl, ycyl, ring, pipe, slab, smoothOutline, rotateAbout,
+import { THREE, Pieces, M, V, at, box, lathe, zlathe, xlathe, ylathe, zcyl, xcyl, ycyl, ring, pipe, slab, topSlab, smoothOutline, rotateAbout,
   mirrored, pistolGrip, gripSpec, part, rebuild, TRIGGER_PIVOT } from './kit.mjs';
 
 // Reference pixel -> weapon space for a side render: (gx, gy) = handle centre in the image, s = metres/pixel.
@@ -302,26 +302,40 @@ function heavy(d) {
 }
 
 // ------------------------------------------------------------------------------------------ Jet Squelcher
+// Each station is [z, bottom y, top y, half width]. The chamfered section
+// resizes along the length, so viewed from the front it is not a constant slab.
+function jetShell(stations) {
+  const oct=[[-.54,-1],[.54,-1],[1,-.68],[1,.60],[.58,1],[-.58,1],[-1,.60],[-1,-.68]];
+  const vertices=[],index=[];
+  for(const [z,b,t,w] of stations)for(const [x,y] of oct)vertices.push(w*x,(b+t)/2+(t-b)*y/2,z);
+  for(let j=0;j+1<stations.length;j++)for(let k=0;k<8;k++){
+    const n=(k+1)%8,a=j*8+k,b=j*8+n,c=a+8,e=b+8;index.push(a,b,e,a,e,c);
+  }
+  const last=8*(stations.length-1);
+  for(let i=1;i<7;i++)index.push(0,i+1,i,last,last+i,last+i+1);
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));g.setIndex(index);g.computeVertexNormals();return g;
+}
 function longJet(d) {
   const C = { teal: '#0d6366', dteal: '#0a4f52', core: '#2a2e30', black: '#151618', white: '#eceee8', red: '#c8312c', steel: '#8b9196' };
   const LY = 0.0627, RAKE = 0.28;                                // lance axis height, handle rake
   const body = new Pieces(), ink = new Pieces(), trig = new Pieces();
   // a +X-facing detail placed on side sx (mirrored with valid winding for the right side)
   const onSide = (g, sx, x, y, z) => { if (sx > 0) return at(g, x, y, z); const m = mirrored(g); g.dispose(); return at(m, -x, y, z); };
-  // ---- upper gun: dark core, two teal cheeks over its rear half, rounded teal neck in front
-  const CW = 0.030, WX = 0.0215, WT = 0.017, NW = 0.048;        // core width, cheek centre / thickness, neck width
-  body.add(sideSolid([[-0.113, 0.170], [-0.102, 0.088], [-0.088, 0.064], [-0.05, 0.039], [0.0, 0.027], [0.064, 0.019], [0.124, 0.012],
-    [0.19, 0.008], [0.24, 0.008], [0.285, 0.014], [0.312, 0.026], [0.322, 0.036], [0.322, 0.070], [0.25, 0.100], [0.12, 0.128],
-    [0.04, 0.146], [-0.05, 0.160]], CW, 0.006, 0.008), C.core, M.rubber);
-  body.add(box(0.0018, 0.074, 0.003, 0, 0.128, -0.1035, 0.2, 4, 4).rotateX(-0.08), C.black, M.satin);   // rear cap seam
-  for (const sx of [-1, 1]) {
-    body.add(sideSolid([[-0.093, 0.179], [-0.05, 0.173], [0.044, 0.157], [0.120, 0.141], [0.140, 0.128], [0.128, 0.085], [0.098, 0.048],
-      [0.066, 0.029], [0.057, 0.038], [-0.076, 0.137], [-0.090, 0.152]], WT, 0.012, 0.0055, sx * WX), C.teal, M.satin);
-  }
-  body.add(sideSolid([[0.10, 0.148], [0.177, 0.126], [0.244, 0.114], [0.297, 0.102], [0.318, 0.094], [0.326, 0.084], [0.327, 0.040],
-    [0.313, 0.035], [0.285, 0.024], [0.240, 0.019], [0.190, 0.020], [0.124, 0.024], [0.10, 0.026]], NW, 0.008, 0.011), C.teal, M.satin);
-  // cheek prints: label strip, six vent grooves parallel to the sloping top, warning triangle / disc / text
-  const FX = WX + WT / 2;
+  // The stepped rear receiver, tapered forehousing and narrow tubular sleeve
+  // are separate physical volumes. A low cutaway exposes the black spine.
+  const NW=.049;
+  body.add(jetShell([[-.139,.101,.157,.024],[-.127,.084,.185,.039],[-.094,.074,.186,.041],
+    [-.028,.070,.174,.041],[.069,.064,.151,.034],[.144,.048,.128,.030],[.222,.043,.108,.026],
+    [.268,.047,.100,.025],[.303,.047,.087,.021],[.322,.053,.078,.017]]),C.teal,M.satin);
+  body.add(jetShell([[-.130,.083,.150,.025],[-.096,.063,.134,.033],[-.034,.048,.125,.032],
+    [.068,.049,.102,.025],[.141,.044,.087,.022],[.224,.034,.082,.021],[.303,.050,.075,.014]]),C.core,M.rubber);
+  body.add(jetShell([[-.144,.106,.159,.023],[-.138,.097,.171,.032],[-.124,.091,.174,.035],[-.117,.096,.173,.035]]),C.black,M.rubber);
+  // Separately fitted near/far armor panels are visibly recessed in front,
+  // not one thickness across receiver, sleeve and turn-adjuster.
+  for(const sx of [-1,1])body.add(slab([[-.108,.162],[-.057,.165],[.036,.146],[.093,.131],
+    [.095,.104],[.027,.090],[-.065,.093],[-.107,.119]],.009,sx*.036,.003),C.teal,M.satin);
+  const FX=.041;
   for (const sx of [-1, 1]) {
     const along = (z0, z1, y0, h) => { const k = -0.165; return [[z0, y0 + k * z0], [z1, y0 + k * z1], [z1, y0 + h + k * z1], [z0, y0 + h + k * z0]]; };
     body.add(decal(along(-0.083, -0.012, 0.152, 0.011), sx, FX), C.white, M.print);
@@ -332,68 +346,79 @@ function longJet(d) {
     body.add(decal(roundPoly([[0.057, 0.100], [0.073, 0.100], [0.073, 0.116], [0.057, 0.116]], 0.008, 2), sx, FX), C.white, M.print);
     body.add(decal(roundPoly([[0.080, 0.097], [0.091, 0.097], [0.091, 0.113], [0.080, 0.113]], 0.002), sx, FX), C.white, M.print);
     body.add(decal(along(0.026, 0.096, 0.101 - 0.0145, 0.0022), sx, FX), C.white, M.print);
-    for (const [z, y] of [[-0.072, 0.098], [0.115, 0.05]]) body.add(xcyl(0.0032, sx * FX, sx * (FX + 0.0014), y, z, 10), C.steel, M.metal);
+    for (const [z,y] of [[-.072,.105],[.083,.111]]) {
+      body.add(xcyl(.0042,sx*FX,sx*(FX+.0015),y,z,8),C.steel,M.metal);
+      body.add(decal([[z-.002,y-.00055],[z+.002,y-.00055],[z+.002,y+.00055],[z-.002,y+.00055]],sx,FX+.0016),C.black,M.print);
+    }
     // big eight-sided knob low on the neck, on a round washer
-    const kz = 0.236, ky = 0.038, f = NW / 2 - 0.004;
+    const kz = .219, ky = .059, f = NW / 2 + .0015;
     body.add(onSide(xlathe([[0, 0], [0.027, 0], [0.027, 0.005], [0, 0.005]], 0, 0, 0, 24), sx, f, ky, kz), C.black, M.rubber);
-    body.add(onSide(xlathe([[0, 0.004], [0.029, 0.004], [0.032, 0.008], [0.032, 0.016], [0.028, 0.020], [0.015, 0.0215], [0, 0.022]], 0, 0, 0, 8)
+    body.add(onSide(xlathe([[0, 0.004], [0.0305, 0.004], [0.034, 0.008], [0.034, 0.016], [0.028, 0.020], [0.015, 0.0215], [0, 0.022]], 0, 0, 0, 8)
       .rotateX(Math.PI / 8), sx, f, ky, kz), C.black, M.satin);
     body.add(onSide(xlathe([[0, 0.0212], [0.009, 0.0212], [0.0095, 0.0235], [0, 0.024]], 0, 0, 0, 16), sx, f, ky, kz), C.core, M.satin);
   }
   // small knurled button on the right cheek
   body.add(onSide(xlathe([[0, 0], [0.0085, 0], [0.0085, 0.008], [0.007, 0.0095], [0, 0.0095]], 0, 0, 0, 14), -1, FX - 0.001, 0.086, 0.158),
     C.black, M.rubber);
-  // long ribbed black sleeve, thin black lance, ink nozzle with a dark bore
-  body.add(zlathe([[0, 0.314], [0.021, 0.314], [0.022, 0.326], [0.019, 0.340], [0.0165, 0.346], [0.0165, 0.398], [0.0125, 0.407], [0.0085, 0.414],
-    [0, 0.414]], 0, LY, 0, 20), C.black, M.rubber);
-  for (let k = 0; k < 6; k++) body.add(ring(0.0168, 0.0018, 0, LY, 0.352 + k * 0.0085, 'z', 4, 12), C.black, M.rubber);
-  body.add(zcyl(0.0068, 0.410, 0.556, 0, LY, 14), C.black, M.metal);
+  // Broad grooved plug transitions abruptly to a slimmer lance. Its first
+  // black cuff is in front of the armor, not buried inside an equal-width shell.
+  body.add(zlathe([[0,.290],[.018,.290],[.025,.310],[.028,.329],[.028,.346],[.022,.358],
+    [.022,.379],[.018,.387],[.013,.404],[.008,.410],[0,.410]],0,LY,0,19),C.black,M.rubber);
+  for(let k=0;k<4;k++)body.add(ring(.0233,.0021,0,LY,.348+k*.009,'z',4,14),k%2?'#394544':'#465352',M.satin);
+  body.add(zcyl(.0061,.401,.557,0,LY,14),C.black,M.metal);
   ink.add(zlathe([[0, 0.548], [0.0095, 0.548], [0.0105, 0.556], [0.019, 0.561], [0.0238, 0.569], [0.0238, 0.582], [0.0212, 0.585], [0.0212, 0.591],
     [0.0238, 0.594], [0.0238, 0.603], [0.0212, 0.606], [0.0212, 0.612], [0.0238, 0.615], [0.0232, 0.652], [0.0205, 0.661], [0.0085, 0.6635],
     [0.0045, 0.659], [0, 0.659]], 0, LY, 0, 26), '#cfe5de', M.gloss);
+  // Recessed nozzle ring is separate from the two knurled collars; the
+  // stock photo shows both the silver bead and its little dark central bore.
   body.add(zcyl(0.0046, 0.655, 0.6602, 0, LY, 12), C.black, M.satin);
-  // thin black hose: off the sleeve's front end, a loop over the lance on the right, down into the pump block's port
-  body.add(ycyl(0.0055, LY + 0.012, LY + 0.021, -0.002, 0.346, 10), C.black, M.rubber);
-  body.add(pipe([[-0.002, LY + 0.016, 0.346], [-0.004, 0.094, 0.356], [-0.008, 0.110, 0.383], [-0.014, 0.100, 0.407], [-0.019, 0.074, 0.415],
-    [-0.022, 0.046, 0.406], [-0.021, 0.022, 0.386], [-0.018, 0.004, 0.356], [-0.014, -0.012, 0.320], [-0.011, -0.025, 0.299],
-    [-0.010, -0.032, 0.295]], 0.0042, 36, 8), C.black, M.rubber);
-  // ---- lower pump block
-  const LW = 0.068, LX = LW / 2;
-  body.add(sideSolid([[-0.162, -0.042], [-0.090, -0.037], [-0.023, -0.033], [0.044, -0.028], [0.110, -0.023], [0.177, -0.023], [0.244, -0.028],
-    [0.304, -0.039], [0.313, -0.048], [0.314, -0.099], [0.304, -0.108], [0.244, -0.124], [0.177, -0.141], [0.110, -0.157], [0.044, -0.164],
-    [-0.023, -0.164], [-0.090, -0.161], [-0.165, -0.151], [-0.165, -0.135], [-0.142, -0.137], [-0.118, -0.134], [-0.102, -0.119],
-    [-0.096, -0.099], [-0.102, -0.079], [-0.118, -0.065], [-0.142, -0.061], [-0.162, -0.058]], LW, 0.006, 0.009), C.teal, M.satin);
-  // raised lip round the D opening and a groove following it on each side
-  const lip = [[-0.150, -0.061], [-0.120, -0.064], [-0.104, -0.078], [-0.098, -0.099], [-0.104, -0.120], [-0.120, -0.134], [-0.150, -0.137]];
-  for (const sx of [-1, 1]) {
-    body.add(pipe(lip.map(([z, y]) => [sx * (LX - 0.002), y, z]), 0.0028, 24, 6), C.teal, M.satin);
-    body.add(pipe(lip.map(([z, y]) => [sx * (LX + 0.0002), y, z + 0.016]), 0.0012, 24, 4), C.dteal, M.satin);
+  body.add(ring(.0134,.0011,0,LY,.658,'z',4,16),'#a2b5b1',M.metal);
+  for(let i=0;i<4;i++){
+    const k=i*Math.PI/2, r=.017;
+    body.add(zcyl(.0027,.653,.659,Math.cos(k)*r,LY+Math.sin(k)*r,7),'#464f4f',M.satin);
   }
-  // ribbed rubber roller across the back of the D-loop
-  body.add(ylathe([[0, -0.144], [0.0095, -0.144], [0.0105, -0.137], [0.0105, -0.064], [0.0095, -0.057], [0, -0.057]], 0, 0, -0.153, 16), C.black, M.rubber);
-  for (let k = 0; k < 8; k++) body.add(ring(0.0108, 0.0024, 0, -0.1335 + k * 0.0098, -0.153, 'y', 4, 10), C.black, M.rubber);
-  // dark front box with two domed hex bolts and the hose port
-  body.add(sideSolid([[0.160, -0.019], [0.244, -0.024], [0.307, -0.035], [0.320, -0.045], [0.321, -0.102], [0.308, -0.113], [0.262, -0.120],
-    [0.212, -0.092], [0.160, -0.052]], LW + 0.004, 0.006, 0.006), C.core, M.rubber);
-  body.add(ycyl(0.0085, -0.030, -0.017, -0.010, 0.295, 14), C.black, M.rubber);
-  for (const sx of [-1, 1]) {
-    for (const [z, y] of [[0.214, -0.046], [0.258, -0.067]]) {
-      body.add(onSide(xlathe([[0, 0], [0.0115, 0], [0.0115, 0.005], [0, 0.005]], 0, 0, 0, 6).rotateX(Math.PI / 6), sx, LX + 0.001, y, z), C.black, M.satin);
-      body.add(onSide(xlathe([[0, 0], [0.0085, 0], [0.0075, 0.003], [0.004, 0.0052], [0, 0.0056]], 0, 0, 0, 14), sx, LX + 0.0055, y, z), C.black, M.satin);
-    }
-    // vents: three at the top behind the handle, four slanted in a recess at the bottom
-    const vent = (pts, col = C.black) => body.add(decal(roundPoly(pts, 0.0018), sx, LX), col, M.print);
-    for (let k = 0; k < 3; k++) { const z = 0.046 + k * 0.017; vent([[z, -0.077], [z + 0.009, -0.077], [z + 0.009, -0.050], [z, -0.051]]); }
-    vent([[-0.004, -0.160], [0.104, -0.152], [0.104, -0.126], [-0.004, -0.133]], C.dteal);
-    for (let k = 0; k < 4; k++) { const z = 0.004 + k * 0.025; vent([[z, -0.155], [z + 0.011, -0.154], [z + 0.016, -0.130], [z + 0.005, -0.131]]); }
-    for (const [z, y] of [[-0.080, -0.048], [-0.080, -0.150], [0.135, -0.030], [0.296, -0.104], [0.17, -0.046]]) {
-      body.add(xcyl(0.0032, sx * LX, sx * (LX + 0.0014), y, z, 10), C.steel, M.metal);
-    }
+  // A pendant hose below the lance bridges the real open channel without
+  // the old symmetrical loop projecting over the top silhouette.
+  body.add(ycyl(.006,LY-.024,LY-.012,-.006,.372,11),C.black,M.rubber);
+  body.add(pipe([[-.006,LY-.018,.372],[-.012,.029,.367],[-.020,.016,.356],[-.024,.003,.331],
+    [-.027,-.021,.294],[-.022,-.046,.258],[-.014,-.052,.241]],.0037,23,6),C.black,M.rubber);
+  // The pump keeps an air gap below the lance. The real leading case stops
+  // at a cropped chamfer with a thick nose, not a pointed lower hook.
+  body.add(jetShell([[-.132,-.147,-.049,.029],[-.088,-.154,-.041,.040],[-.008,-.151,-.031,.042],
+    [.083,-.143,-.028,.039],[.146,-.124,-.031,.033],[.201,-.109,-.037,.029],
+    [.247,-.104,-.039,.027],[.283,-.101,-.034,.026],[.304,-.098,-.039,.024],
+    [.318,-.090,-.052,.020]]),C.teal,M.satin);
+  body.add(jetShell([[.247,-.048,-.027,.020],[.280,-.059,-.025,.023],[.298,-.075,-.023,.025],
+    [.313,-.081,-.026,.021],[.321,-.081,-.038,.017]]),C.core,M.satin);
+  body.add(zlathe([[0,.301],[.010,.301],[.014,.306],[.017,.312],[.016,.319],[.014,.323],
+    [.010,.324],[.006,.324],[0,.320]],0,-.053,0,14),C.steel,M.metal);
+  const LX=.041;
+  for(const sx of [-1,1]) {
+    // Both rear arms flank a visible D void. They are not a filled silhouette.
+    body.add(slab([[-.176,-.038],[-.143,-.039],[-.088,-.049],[-.101,-.064],[-.147,-.063],[-.171,-.059]],
+      .012,sx*.022,.0028),C.teal,M.satin);
+    body.add(slab([[-.170,-.131],[-.138,-.129],[-.106,-.115],[-.092,-.130],[-.119,-.151],
+      [-.166,-.154],[-.178,-.147]],.013,sx*.022,.0028),C.teal,M.satin);
+    body.add(slab([[-.108,-.093],[-.058,-.095],[.012,-.080],[.072,-.075],[.110,-.085],
+      [.075,-.121],[.005,-.142],[-.080,-.151],[-.106,-.132]],.006,sx*.040,.0018),C.teal,M.satin);
+    const plate=(pts,color=C.black)=>body.add(decal(pts,sx,LX+.003),color,M.print);
+    for(let k=0;k<5;k++){const z=-.065+k*.021;plate([[z,-.139],[z+.007,-.137],[z+.014,-.112],[z+.007,-.114]]);}
+    for(const [z,y] of [[-.070,-.080],[.050,-.097]])body.add(xcyl(.004,sx*(LX+.0004),sx*(LX+.004),y,z,9),C.steel,M.metal);
+  }
+  body.add(ylathe([[0,-.144],[.0095,-.144],[.0105,-.137],[.0105,-.064],[.0095,-.057],[0,-.057]],0,0,-.167,14),C.black,M.rubber);
+  for(let k=0;k<7;k++)body.add(ring(.0105,.0022,0,-.132+k*.0105,-.167,'y',3,10),C.black,M.rubber);
+  // Open upper tray and two metal sockets on the lower tip.
+  body.add(topSlab([[-.029,.090],[.029,.090],[.026,.196],[.021,.247],[.018,.286],
+    [.012,.299],[-.012,.299],[-.018,.286],[-.021,.247],[-.026,.196]],.008,-.042,.0023),C.core,M.rubber);
+  body.add(ycyl(.009,-.050,-.041,-.012,.240,12),C.black,M.rubber);
+  for(const z of [.136,.190,.224]) {
+    body.add(ycyl(.0087,-.046,-.035,0,z,6),C.black,M.satin);
+    body.add(ycyl(.0050,-.036,-.030,0,z,8),C.steel,M.metal);
   }
   // ---- raked teal handle between the two bodies (fist round the native axis), six side slots, dark trigger
   const handle = new Pieces();
   handle.add(sideSolid([[-0.025, -0.060], [0.021, -0.060], [0.025, -0.03], [0.026, 0.0], [0.024, 0.062], [-0.024, 0.062], [-0.027, 0.0]],
-    0.032, 0.008, 0.008), C.teal, M.satin);
+    0.034, 0.008, 0.008), C.teal, M.satin);
   for (const sx of [-1, 1]) for (let k = 0; k < 6; k++) {
     const y = -0.034 + k * 0.0115;
     handle.add(decal(roundPoly([[-0.014, y], [0.014, y + 0.002], [0.014, y + 0.0058], [-0.014, y + 0.0038]], 0.0014, 1), sx, 0.016), C.black, M.print);

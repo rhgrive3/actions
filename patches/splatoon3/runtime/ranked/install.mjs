@@ -1,3 +1,4 @@
+import { DUNK_HANDOFF, rainmakerDunkPromotion, installRainmakerDunkPromotion } from './rainmaker-dunk-promotion.mjs';
 import { captureRainmakerShotOrigin, rainmakerActorLife, rainmakerActorOwner } from './rainmaker-shot-origin.mjs';
 import { admitRainmakerHostEvents, withRainmakerReleaseCompletion, completedRainmakerRelease } from './rainmaker-device-contact.mjs';
 import { Match } from '../../../../src/game/match.js';
@@ -8,7 +9,8 @@ import { RankedEngine, isRankedMode, OWNED_RANKED_FRAME, OWNED_RANKED_ACTOR, OWN
 import { createRankedStage, RankedWorld } from './world.mjs';
 import { installRankedUi } from './ui.mjs';
 import { installRankedBots } from './bots.mjs';
-import { installRankedNetwork, actorId } from './network.mjs';
+import { installRankedNetwork, actorId, clamCustodyDuringHandoff } from './network.mjs';
+import { OWNED_CLAM_CUSTODY } from './frame-ownership.mjs';
 import { objectiveSpecialFor, rankedInputFor } from './pose-admission.mjs';
 import { installRankedCombat, createRankedEffects, isCarrier } from './combat.mjs';
 
@@ -23,6 +25,7 @@ export function installRanked(context) {
   Object.defineProperty(Match.prototype, INSTALLED, { value: true });
   const api = { ...context, Match, BotBrain, NetSession }, { G, Actor, PlayerController } = api;
   installRankedCombat(api); installRankedNetwork(api); installRankedUi(api); installRankedBots(api);
+  installRainmakerDunkPromotion(api.NetMatch);
   const dropClams = a => {
     if (G.match?.mode === 'clams' && a && !a.remote) a._rankedClamDrop = (a._rankedClamDrop || 0) + 1;
   };
@@ -268,13 +271,16 @@ export function buildFrame(match, api) {
     const shotOrigin = shotRequired && charge?.firing && (!cmd?.fire || charge.released) && !swimming && (!hostRemote || admitted)
       ? captureRainmakerShotOrigin(api.THREE, a, id, objectivePos, cmd?.aim || a.aimDir?.toArray()) : null;
     const row = owned.row;
+    row[OWNED_CLAM_CUSTODY] = hostRemote && match.mode === 'clams' && clamCustodyDuringHandoff(nm, match, a, admitted, api.G.time);
     row.life = rainmakerActorLife(a); row.owner = rainmakerActorOwner(a); row.rainmakerShotRequired = shotRequired; row.rainmakerShotOrigin = shotOrigin;
     row.special = special; row.specialDeployed = specialDeployed; row.clamDrop = a.remote && cmd ? cmd.clamDrop : a._rankedClamDrop || 0;
     row.id = id; row.team = a.team; row.alive = a.alive && !Boolean(a.s3?.disconnected || a.s3Disconnected) && (!hostRemote || admitted); row.grounded = grounded;
     // Score local actors from their post-movement contacts. A pre-move latch
     // grants jump grace only while the actor remains in the tower volume.
     // Leave remote admission/replication and follower frames unchanged.
-    row.onTower = localTower && !a.remote ? world.riderAfterActors(a) : !!a._rankedOnTower;
+    row.towerSupportKnown = !!localTower && !a.remote;
+    row.onTower = row.towerSupportKnown ? world.riderAfterActors(a) : !!a._rankedOnTower;
+    row[DUNK_HANDOFF] = hostRemote && match.mode === 'rainmaker' ? rainmakerDunkPromotion(nm, match, a, admitted, pose) : undefined;
     row.remote = a.remote; row.weight = a.weapon.weight || 'middle'; row.swimming = swimming; row.slot = a.slot;
     actors[index] = row;
   }

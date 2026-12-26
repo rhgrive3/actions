@@ -15,9 +15,9 @@ export function nativeSpawnYaw(level,team,legacyYaw){
  const sign=team===0?1:-1;return Math.atan2(basis.forward.x*sign,basis.forward.z*sign);
 }
 /** Only local native ranked configs supply this axis. Ordinary retreatZ keeps Z. */
-export function nativeRetreatCoordinate(config,pos){
+export function nativeRetreatCoordinate(config,pos,fallback=pos[2]){
  const axis=config?.nativeRetreatAxis;
- if(!Array.isArray(axis)||axis.length!==2||!axis.every(Number.isFinite)||Math.abs(Math.hypot(...axis)-1)>1e-6)return pos[2];
+ if(!Array.isArray(axis)||axis.length!==2||!axis.every(Number.isFinite)||Math.abs(Math.hypot(...axis)-1)>1e-6)return fallback;
  return pos[0]*axis[0]+pos[2]*axis[1];
 }
 

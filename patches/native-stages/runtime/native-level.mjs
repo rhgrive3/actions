@@ -711,8 +711,15 @@ export function layoutNativePaint(paint,maxDensity){
   let x=0,y=0,rowH=0,fits=true;
   for(const r of rects){if(r.w>S){fits=false;break;}if(x+r.w>S){x=0;y+=rowH;rowH=0;}if(y+r.h>S){fits=false;break;}r.x=x;r.y=y;x+=r.w;rowH=Math.max(rowH,r.h);}
   if(!fits)continue;
-  for(const r of rects)r.f.atlas={x:r.x,y:r.y,w:r.w,h:r.h,ppm:r.ppm,pad:r.pad};
+  for(const r of rects)r.f.atlas=chartAtlas(r.ppm,r.x,r.y,r.w,r.h,r.pad);
   paint.usedHeight=y+rowH;paint.ppm=ppm;return;
  }
  throw Error('Native ink atlas capacity exceeded');
 }
+
+// V8 deprecates the hidden class of a plain {x, y, ...} record when any other
+// {x, y, ...} literal stores a fraction there. Reading a chart's ppm then threw
+// optimized paint code away hundreds of times a match. ppm first keeps these
+// records on a branch of their own, which starts out holding a fraction.
+const chartAtlas=(ppm,x,y,w,h,pad)=>({ppm,x,y,w,h,pad});
+chartAtlas(.5,0,0,0,0,0);

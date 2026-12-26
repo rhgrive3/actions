@@ -1,3 +1,4 @@
+import { workerViewDeps } from './match-worker-vm-deps.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -13,12 +14,12 @@ function compiledView(f) {
   const intro = read('intro-presentation').replaceAll('export function', 'function');
   const bridge = read('match-bridge').replaceAll('export function', 'function');
   const simulation = read('match-simulation');
-  const relays = simulation.match(/if \(!verify\)\s+for \(const name of \[[^]*?events\.push\(\[name, \{ body: fields\(payload\), refs \}\]\);\s*\}\);\s*\}/);
+  const relays = simulation.match(/  if \(!verify\)\n    for \(const name of \[[\s\S]*?\n    }\n(?=  m\.actors\.forEach)/);
   assert.ok(relays, 'real Worker event relay');
   // State, sound and model rendering aren't needed for this paint/event proof.
   return vm.runInNewContext(bridge + '\n' + intro + '\n' + view +
-    '\n({ present, attachRelay: (verify, m, on, events) => { ' + relays[0] + ' } })',
-    { THREE: f.THREE, emit: f.emit });
+    '\n({ present, attachRelay: (verify, m, on, events, G) => { const game={s3Clock:{ticks:0}}, bombBirths=new WeakMap(); ' + relays[0] + ' } })',
+    { ...workerViewDeps, THREE: f.THREE, emit: f.emit });
 }
 
 async function setup(mode) {
@@ -50,7 +51,7 @@ async function setup(mode) {
   };
   G.projectiles = { list: [], bombs: [], inkFlight: {}, _syncChargingSights() {}, _draw() {} };
   f.on('actor:flow', ({ actor, active }) => awards.push([actor.nid, active]));
-  if (mode === 'worker') attachRelay(false, m, f.on, wire);
+  if (mode === 'worker') attachRelay(false, m, f.on, wire, G);
   function reply(time, events, atlas = [], cells = []) {
     present(G, m, { events, atlas, cells, targets: [], time, paintTime: time, remaining: 180 - time,
       state: 'playing', stateT: time, actors: [], shots: [], bombs: [], counts: [1, 0] });

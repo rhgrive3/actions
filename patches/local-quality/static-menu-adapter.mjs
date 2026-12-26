@@ -33,6 +33,46 @@ const STATIC_MENU_SCREENS = Object.freeze([
   'main', 'mode', 'setup', 'loadout', 'locker', 'settings', 'howto', 'credits', 'online',
 ]);
 
+
+const PROFILE_PORTRAIT_OWNERS = `const menuPortraitRequests = new WeakMap();
+const profilePortraitPendingAttr = 'data-iw-profile-portrait-pending';
+
+function retireMenuPortrait(host) {
+  const request = menuPortraitRequests.get(host);
+  if (!request) return;
+  menuPortraitRequests.delete(host);
+  const ticket = request.ticket;
+  request.ticket = null;
+  if (ticket) {
+    host.removeAttribute(profilePortraitPendingAttr);
+    safeCall(() => ticket.cancel());
+  }
+}
+
+function detachMenuProfilePortraits(el) {
+  el.remove();
+  for (const host of el.querySelectorAll('[' + profilePortraitPendingAttr + ']')) retireMenuPortrait(host);
+}`;
+
+// Run after the UI-feedback and both design passes: wrap the physical detach
+// without changing the existing destroy, fade, or weapon-thumbnail lease order.
+export function adaptProfilePortraitDetach(rel, code, replaceOnce) {
+  if (rel !== 'src/ui/menus.js') return code;
+  const start = code.indexOf('  _swap(name, opts) {');
+  const end = code.indexOf('\n  }', start);
+  if (start < 0 || end < 0) throw new Error('profile portrait screen swap anchor');
+  let swap = replaceOnce(code.slice(start, end), '      const oe = old.el;\n',
+    '      const oe = old.el;\n      const detachScreen = this._detachMenuProfilePortraits ?? ((el) => el.remove());\n',
+    'profile portrait detach owner');
+  swap = replaceOnce(swap, 'stale.remove()', 'detachScreen(stale)', 'profile portraits on rapid stale-screen detach');
+  const detach = swap.split('oe.remove()');
+  if (detach.length !== 3) throw new Error('profile portrait expected immediate and timed detach');
+  code = code.slice(0, start) + detach.join('detachScreen(oe)') + code.slice(end);
+  return replaceOnce(code, '    this.wipe.cancel();\n    this.el.remove();',
+    '    this.wipe.cancel();\n    if (this._detachMenuProfilePortraits) this._detachMenuProfilePortraits(this.el);\n    else this.el.remove();',
+    'profile portraits on menus disposal');
+}
+
 // This is build-only: it runs last in production composition after all palette source transforms.
 export function adaptStaticMenuArt(rel, code, replaceOnce) {
   if (rel === 'src/game/showcase.js') {
@@ -43,10 +83,10 @@ export function adaptStaticMenuArt(rel, code, replaceOnce) {
   }
   if (rel === 'src/ui/menus.js') {
     code = replaceOnce(code, 'export class Menus {',
-      'const menuPortraitRequests = new WeakMap();\n\nexport class Menus {', 'profile portrait request ownership');
+      `${PROFILE_PORTRAIT_OWNERS}\n\nexport class Menus {`, 'profile portrait request ownership');
     code = replaceOnce(code,
       "    safeCall(() => sc.portrait({ style: look, color: a, weaponOpponentColor: G.teamColors?.[1], kind, size, weapon: this._loadout().weapon }, (cv) => {\n      if (!cv || !host.isConnected) return;\n      const img = h('span', { class: 'iw-portrait' });\n      img.appendChild(cv);\n      const old = host.querySelector('.iw-portrait');\n      if (old) old.remove();\n      host.appendChild(img);\n      host.classList.add('has-portrait');\n    }));",
-      "    const request = {};\n    menuPortraitRequests.set(host, request);\n    const screen = this.el.dataset.screen;\n    const referenceHead = screen === 'main' || screen === 'setup' || screen === 'loadout';\n    const useReferenceHead = referenceHead && hasLocalReferenceHeadInstaller(look.species);\n    if (screen === 'loadout' && !useReferenceHead) return;\n    const requestIsCurrent = () => host.isConnected && menuPortraitRequests.get(host) === request && G.game?.showcase === sc\n      && (!referenceHead || this._scr?.el?.contains(host));\n    const receivePortrait = (cv) => {\n      if (!cv) return;\n      // A cache hit calls back synchronously while the new screen is still detached.\n      queueMicrotask(() => {\n        if (!requestIsCurrent()) return;\n        const img = h('span', { class: 'iw-portrait' });\n        img.appendChild(cv);\n        const old = host.querySelector('.iw-portrait');\n        if (old) old.remove();\n        host.appendChild(img);\n        host.classList.add('has-portrait');\n      });\n    };\n    if (useReferenceHead) receivePortrait.profilePortraitCurrent = requestIsCurrent;\n    safeCall(() => sc.portrait({ style: look, color: a, weaponOpponentColor: G.teamColors?.[1], kind, size, weapon: this._loadout().weapon,\n      ...(useReferenceHead ? { referenceHead: true } : {}),\n    }, receivePortrait));",
+      "    retireMenuPortrait(host);\n    const request = { ticket: null, settled: false };\n    menuPortraitRequests.set(host, request);\n    const screen = this.el.dataset.screen;\n    const referenceHead = screen === 'main' || screen === 'setup' || screen === 'loadout';\n    const useReferenceHead = referenceHead && hasLocalReferenceHeadInstaller(look.species);\n    if (screen === 'loadout' && !useReferenceHead) return;\n    const requestIsCurrent = () => host.isConnected && menuPortraitRequests.get(host) === request && G.game?.showcase === sc\n      && (!referenceHead || this._scr?.el?.contains(host));\n    const receivePortrait = (cv) => {\n      request.settled = true;\n      request.ticket = null;\n      if (menuPortraitRequests.get(host) === request) host.removeAttribute(profilePortraitPendingAttr);\n      if (!cv) return;\n      // A cache hit calls back synchronously while the new screen is still detached.\n      queueMicrotask(() => {\n        if (!requestIsCurrent()) return;\n        const img = h('span', { class: 'iw-portrait' });\n        img.appendChild(cv);\n        const old = host.querySelector('.iw-portrait');\n        if (old) old.remove();\n        host.appendChild(img);\n        host.classList.add('has-portrait');\n      });\n    };\n    if (useReferenceHead) receivePortrait.profilePortraitCurrent = requestIsCurrent;\n    const ticket = safeCall(() => sc.portrait({ style: look, color: a, weaponOpponentColor: G.teamColors?.[1], kind, size, weapon: this._loadout().weapon,\n      ...(useReferenceHead ? { referenceHead: true } : {}),\n    }, receivePortrait));\n    if (!request.settled && ticket?.cancel) {\n      if (menuPortraitRequests.get(host) !== request) safeCall(() => ticket.cancel());\n      else {\n        request.ticket = ticket;\n        this._detachMenuProfilePortraits ??= detachMenuProfilePortraits;\n        host.setAttribute(profilePortraitPendingAttr, '');\n      }\n    }",
       'profile portrait with mounted head and deferred cache hit');
   }
   if (rel === 'src/main.js') {

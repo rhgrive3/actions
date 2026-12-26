@@ -1,3 +1,4 @@
+import { DUNK_HANDOFF } from './rainmaker-dunk-promotion.mjs';
 import { validRainmakerShotOrigin, rainmakerShotOwnerMatches } from './rainmaker-shot-origin.mjs';
 // Pure Rainmaker rule state. The host owns actor identity, movement modifiers,
 // weapon admission, networking and presentation; this module emits only rule
@@ -247,7 +248,15 @@ export class RainmakerRule {
 
     const actors = Array.isArray(frame.actors) ? frame.actors : [];
     const carrier = this._findActor(actors, this.state.carrier);
-    if (this.state.carrier !== null && (!carrier || carrier.alive === false)) {
+    const holdWait = carrier?.[DUNK_HANDOFF];
+    if (this.state.goalHold && holdWait !== undefined) {
+      // Only the already admitted goal hold survives a brief pose gap. Never
+      // advance it, fire, or score while the new host still lacks a pose.
+      if (holdWait !== null && this.engine.elapsed < holdWait - 1e-9) {
+        this._awardPassiveSpecial(dt); return;
+      }
+      this._drop(null, 'death');
+    } else if (this.state.carrier !== null && (!carrier || carrier.alive === false)) {
       this._drop(carrier, carrier && this._isFallen(carrier, frame) ? 'fall' : 'death');
     } else if (carrier && this._isFallen(carrier, frame)) {
       this._drop(carrier, 'fall');
@@ -455,6 +464,10 @@ export class RainmakerRule {
     const pickupPosition = this.state.pos.slice();
     this.state.pos = positionOf(actor);
     this.state.pickupZ = this.state.pos[2];
+    // Preserve the legacy world-Z snapshot field. Only native maps need the
+    // extra projected value for a promoted host to keep the same pickup line.
+    const pickupProjection = this._retreatCoordinate(this.state.pos, null);
+    if (pickupProjection !== null) this.state.pickupProjection = pickupProjection;
     this.state.lastGroundedPos = actor.grounded === true ? this.state.pos.slice() : pickupPosition;
     this.state.holderTime = 0;
     this.state.holderRemaining = RAINMAKER_CARRY_SECONDS;
@@ -483,7 +496,7 @@ export class RainmakerRule {
       } else this.state.lastGroundedPos = pos.slice();
     }
 
-    const retreat = this._isRetreating(team, pos[2]);
+    const retreat = this._isRetreating(team, pos);
     const rate = retreat ? RAINMAKER_RETREAT_MULTIPLIER : 1;
     this.state.retreatRate = rate;
     this.state.holderTime += dt * rate;
@@ -703,11 +716,17 @@ export class RainmakerRule {
     return this.goals[team]?.slice() ?? this.state.pos.slice();
   }
 
-  _isRetreating(team, z) {
+  _retreatCoordinate(pos, fallback = pos[2]) { return fallback; }
+
+  _isRetreating(team, pos) {
     const line = this.retreatZ[team];
-    const pickup = this.state.pickupZ;
-    const behindPickup = finite(pickup) && (team === 0 ? z < pickup - 1e-9 : z > pickup + 1e-9);
-    const prohibited = finite(line) && (team === 0 ? z < line : z > line);
+    const projected = this._retreatCoordinate(pos, null);
+    const coordinate = projected ?? pos[2];
+    // An older native snapshot contains only world Z. It cannot reconstruct
+    // the pickup line; the fixed retreat boundary still applies.
+    const pickup = projected === null ? this.state.pickupZ : this.state.pickupProjection;
+    const behindPickup = finite(pickup) && (team === 0 ? coordinate < pickup - 1e-9 : coordinate > pickup + 1e-9);
+    const prohibited = finite(line) && (team === 0 ? coordinate < line : coordinate > line);
     return behindPickup || prohibited;
   }
 
@@ -741,7 +760,7 @@ export class RainmakerRule {
     this.state.pos = pos;
 
     const lostPos = actor ? positionOf(actor) : pos;
-    const resetToCenter = ['fall', 'timeout'].includes(reason) && this._isOwnHalf(team, lostPos[2]);
+    const resetToCenter = ['fall', 'timeout'].includes(reason) && this._isOwnHalf(team, lostPos);
     if (resetToCenter) {
       this._resetToCenter(reason);
     } else {
@@ -763,9 +782,10 @@ export class RainmakerRule {
     this._drop(actor, 'timeout');
   }
 
-  _isOwnHalf(team, z) {
-    const centerZ = this.center[2];
-    return team === 0 ? z < centerZ : z > centerZ;
+  _isOwnHalf(team, pos) {
+    const coordinate = this._retreatCoordinate(pos);
+    const center = this._retreatCoordinate(this.center);
+    return team === 0 ? coordinate < center : coordinate > center;
   }
 
   _ageUnclaimed(dt) {

@@ -1,0 +1,16 @@
+// Keep VM suites that exercise exact owner/view source on the same production
+// helper implementations; the VM injects only environment/scene fixtures.
+import { restorePacked } from '../runtime/match-bridge.mjs';
+import { clearWorkerHud, applyWorkerHudActor, presentWorkerWipeout } from '../runtime/match-worker-hud.mjs';
+import { createWorkerAimSettingsDelta, applyWorkerAimSettingsDelta } from '../runtime/match-aim-settings.mjs';
+import { applyMatchInsights } from '../runtime/match-insights.mjs';
+import { applyWeaponActor, applyWeaponCanopies, applyWeaponShot,
+  beginWeaponShots, finishWeaponShots, disposeWeaponPresentation, restoreWeaponRunner } from '../runtime/match-weapon-view.mjs';
+// These source VM fixtures do not equip a detached canopy. Its tests use the actual model APIs.
+const getWeaponDef = () => { throw Error('Unexpected weapon model in this source-only VM'); };
+import { retireWorkerFlyingEffects, restoreFlyingEffects } from '../runtime/match-flying-view.mjs';
+import { clearWorkerWorldModels, presentWorkerWorldModels } from '../runtime/match-world-models.mjs';
+export const workerOwnerDeps = { clearWorkerWorldModels, clearWorkerHud, createWorkerAimSettingsDelta, disposeWeaponPresentation, retireWorkerFlyingEffects };
+export const workerStepDeps = { applyWorkerAimSettingsDelta };
+export const workerViewDeps = { restorePacked, presentWorkerWorldModels, applyWorkerHudActor, presentWorkerWipeout, applyMatchInsights,
+ applyWeaponActor, applyWeaponCanopies, applyWeaponShot, beginWeaponShots, finishWeaponShots, restoreWeaponRunner, restoreFlyingEffects, getWeaponDef };

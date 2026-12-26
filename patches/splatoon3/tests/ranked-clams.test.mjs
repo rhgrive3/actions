@@ -412,3 +412,95 @@ test('bot goal line-of-sight answers are reused briefly and refreshed after time
   assert.deepEqual(rule.botGoal(actor, frame([actor])).pos, [14, 0, 0], 'moving half a metre refreshes the answers');
   assert.ok(casts > 0);
 });
+
+const lateThrowStage = { id: 'clams-deadline-throw', clams: { spawns: [], goals: [[0, 0, 10], [0, 0, -10]] } };
+const lateThrowTick = 1 / 60;
+
+function lateThrowMatch(remaining = 2 * lateThrowTick, leader = 0) {
+  const e = new RankedEngine('clams', lateThrowStage);
+  e.time = remaining;
+  e.counts[leader] = 80;
+  e.leader = leader;
+  e.rule.state.scoredPoints[leader] = 20;
+  return e;
+}
+
+function throwPowerClam(e, actor) {
+  e.rule.state.inventories[actor.id] = { team: actor.team, small: 0, power: true };
+  e.update(lateThrowTick, blankFrame([actor], { [actor.id]: { throw: true, aim: [0, 0, actor.team === 0 ? 1 : -1] } }));
+}
+
+for (const team of [0, 1]) test('a last Power Clam starts overtime both airborne and drilling for team ' + team, () => {
+  for (const { distance, expectedDrill } of [{ distance: 9.2, expectedDrill: true }, { distance: 8.8, expectedDrill: false }]) {
+    const e = lateThrowMatch(2 * lateThrowTick, 1 - team);
+    const actor = point('last', team, [0, 0, team === 0 ? distance : -distance]);
+    throwPowerClam(e, actor);
+    e.update(lateThrowTick, blankFrame([actor]));
+    assert.equal(!!e.rule.state.baskets[team].pendingBreak, expectedDrill);
+    assert.equal(e.rule.state.clams.some(clam => clam.team === team && clam.kind === 'power'), !expectedDrill);
+    assert.equal(e.winner, null);
+    assert.equal(e.overtime, true);
+    assert.equal(e.rule.state.overtime.losingTeam, team);
+    assert.equal(e.rule.state.overtime.opportunityTimer, 20);
+
+    const promoted = new RankedEngine('clams', lateThrowStage);
+    assert.equal(promoted.restore(JSON.parse(JSON.stringify(e.snapshot()))), true);
+    for (const engine of [e, promoted]) {
+      engine.update(1.5, blankFrame([actor]));
+      assert.equal(engine.rule.state.baskets[team].barrierOpen, true);
+      assert.deepEqual(engine.counts, [80, 80]);
+      engine.update(10, blankFrame([actor]));
+      assert.equal(engine.winner, 1 - team);
+      assert.equal(engine.reason, 'clam-overtime-chance-ended');
+    }
+  }
+});
+
+test('a winning-side drill cannot create a losing-side overtime opportunity', () => {
+  const e = lateThrowMatch();
+  const actor = point('leader', 0, [0, 0, 9.2]);
+  throwPowerClam(e, actor);
+  e.update(lateThrowTick, blankFrame([actor]));
+  assert.ok(e.rule.state.baskets[0].pendingBreak);
+  assert.equal(e.rule.state.baskets[1].pendingBreak, null);
+  assert.equal(e.overtime, false);
+  assert.equal(e.winner, 0);
+  assert.equal(e.reason, 'time');
+});
+
+test('an opposing scoring window that tucks the losing basket invalidates its pending drill at the buzzer', () => {
+  const e = lateThrowMatch(1.35);
+  const leader = point('leader', 0, [0, 0, 9.2]);
+  const loser = point('loser', 1, [0, 0, -9.2]);
+  throwPowerClam(e, leader);
+  e.update(.5, blankFrame([leader, loser]));
+  throwPowerClam(e, loser);
+  e.update(lateThrowTick, blankFrame([leader, loser]));
+  assert.ok(e.rule.state.baskets[0].pendingBreak);
+  assert.ok(e.rule.state.baskets[1].pendingBreak);
+  e.update(1, blankFrame([leader, loser]));
+  assert.equal(e.rule.state.baskets[0].barrierOpen, true);
+  assert.equal(e.rule.state.baskets[0].openedWhileLeading, true);
+  assert.ok(e.rule.state.baskets[1].pendingBreak);
+  assert.equal(e.rule.state.baskets[1].tucked, true);
+  assert.equal(e.overtime, false);
+  assert.equal(e.winner, 0);
+  assert.equal(e.reason, 'time');
+});
+
+test('the existing twenty-second overtime deadline still requires the basket to open', () => {
+  const e = lateThrowMatch(lateThrowTick);
+  const actor = point('last', 1, [0, 0, -9.2]);
+  e.rule.state.inventories.last = { team: 1, small: 0, power: true };
+  e.update(lateThrowTick, blankFrame([actor]));
+  assert.equal(e.overtime, true);
+  e.update(19.9, blankFrame([actor]));
+  throwPowerClam(e, actor);
+  e.update(lateThrowTick, blankFrame([actor]));
+  assert.ok(e.rule.state.baskets[1].pendingBreak);
+  e.update(.2, blankFrame([actor]));
+  assert.equal(e.rule.state.baskets[1].barrierOpen, false);
+  assert.equal(e.winner, 0);
+  assert.equal(e.reason, 'clam-overtime-open-window-expired');
+  assert.ok(Math.abs(e.overtimeElapsed - 20) < 1e-7);
+});

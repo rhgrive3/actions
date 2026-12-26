@@ -17,7 +17,7 @@ export function profileShaderCompatibility(renderer, reference, fast) {
     gl.canvas.addEventListener('webglcontextlost', invalidate);
     gl.canvas.addEventListener('webglcontextrestored', invalidate);
   }
-  const cols = 10, rows = 8, width = cols * 32, height = rows * 32, count = cols * rows;
+  const cols = 12, rows = 8, width = cols * 32, height = rows * 32, count = cols * rows;
   const geometry = new THREE.BufferGeometry();
   const arrays = { aPos: new Float32Array(count * 8), aLocal: new Float32Array(count * 12),
     aSplat: new Float32Array(count * 16), aStretch: new Float32Array(count * 12), aGrow: new Float32Array(count * 16) };
@@ -27,7 +27,7 @@ export function profileShaderCompatibility(renderer, reference, fast) {
     const col = q % cols, row = Math.floor(q / cols), kind = 10 + col;
     const R = .25 + (q % 9) * .43, plane = q % 3 === 0 ? R * .6 : .02;
     const angle = q * .527, sx = Math.cos(angle), sy = Math.sin(angle), stretch = (q % 5) * .35;
-    const extent = R * (1 + stretch) * 1.42, word = (q * 1729 + 97) % 65536, seed = word / 65536;
+    const extent = R * (1 + stretch) * (kind > 19 ? 1.74 : 1.42), word = (q * 1729 + 97) % 65536, seed = word / 65536;
     const x0 = (col * 32 + .37) / width * 2 - 1, x1 = (col * 32 + 31.61) / width * 2 - 1;
     const y0 = (row * 32 + .21) / height * 2 - 1, y1 = (row * 32 + 31.73) / height * 2 - 1;
     for (let c = 0; c < 4; c++) {

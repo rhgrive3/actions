@@ -31,6 +31,40 @@ function active(source, name, {event = 'pull_request', draft = false, diagnostic
   return Boolean(Function('github', 'inputs', 'vars', 'needs', 'always', 'return (' + expression(job(source, name)) + ')')(github, inputs, vars, needs, () => true));
 }
 
+test('emitted artifacts stay strict after an attempted producer, but not after a skipped one', () => {
+  const core = job(full, 'validate_core');
+  const steps = core.split(/^      - /m).slice(1);
+  const findStep = name => {
+    const step = steps.find(value => value.startsWith('name: ' + name + '\n'));
+    assert(step, 'missing step: ' + name);
+    return step;
+  };
+  const pairs = [
+    ['Verify all Turf finish cases on emitted site', 'Retain bounded Turf finish evidence', '.ci-scratch/turf-finish/'],
+    ['Verify exact emitted owner-bound launch packets and ghosts', 'Retain exact emitted launch packet evidence', '_site-launch-packets.json'],
+  ];
+  for (const [producerName, uploadName, artifactPath] of pairs) {
+    const producer = findStep(producerName);
+    const upload = findStep(uploadName);
+    const id = /^        id: ([a-z_]+)$/m.exec(producer)?.[1];
+    assert(id, 'missing producer id for ' + producerName);
+    assert(steps.indexOf(producer) < steps.indexOf(upload));
+    assert.match(upload, /^        uses: actions\/upload-artifact@v4$/m);
+    assert.match(upload, /^          if-no-files-found: error$/m);
+    assert(upload.includes('          path: ' + artifactPath + '\n'));
+    assert.doesNotMatch(producer + upload, /continue-on-error:/);
+    const condition = /^        if: (.+)$/m.exec(upload)?.[1];
+    assert(condition, 'missing upload condition for ' + uploadName);
+    // No implicit success() filter: a failed/cancelled producer may leave evidence.
+    assert.match(condition, /^always\(\) && /);
+    const eligible = Function('steps', 'always', 'return Boolean(' + condition + ')');
+    for (const outcome of ['success', 'failure', 'cancelled', 'skipped', '', undefined]) {
+      assert.equal(eligible({[id]: {outcome}}, () => true),
+        ['success', 'failure', 'cancelled'].includes(outcome), uploadName + ': ' + outcome);
+    }
+  }
+});
+
 test('draft PRs omit all heavy jobs; ready PRs and main preserve the full native suite', () => {
   for (const name of fullJobs) {
     assert(!active(full, name, {draft: true}), 'draft must not launch expensive ' + name);

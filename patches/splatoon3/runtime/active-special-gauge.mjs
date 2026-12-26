@@ -23,16 +23,16 @@ function authoritative(actor,gauge){
 function forget(actor,gauge){
   gauges.delete(actor);owners.get(gauge?.game)?.delete(actor);
 }
-export function activeSpecialGaugeState(actor){
+export function activeSpecialGaugeState(actor, retireStale = true){
   const gauge=gauges.get(actor);
   // The native runner temporarily masks specialActive while firing. The
   // private record and exact canonical state, rather than that token, own
   // admission during this synchronous interval.
   if(authoritative(actor,gauge)&&(gauge.jumping?!!actor.superJumpState||gauge.steppingJump:actor._s3AllSpecialState===gauge.state))return gauge;
-  if(gauge)forget(actor,gauge);
+  if(gauge && retireStale)forget(actor,gauge);
   return null;
 }
-export const activeSpecialGaugeLocked=actor=>!!activeSpecialGaugeState(actor);
+export const activeSpecialGaugeLocked=(actor, retireStale = true)=>!!activeSpecialGaugeState(actor, retireStale);
 export function syncActiveSpecialGauge(actor){
   const gauge=activeSpecialGaugeState(actor);
   if(!gauge)return;

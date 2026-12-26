@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "provenance": {
+    "kind": "INKWAVE reviewed silhouette regression receipt; not Nintendo measurements",
+    "scope": "Scoring cells and stamp masks only, for the curved spatter masks of 2026-12-26. Birth, hit, impact, RNG and physical-dimension history remain independently asserted.",
+    "reference": "patches/splatoon3/reference/ink-spatter-shapes-2026-12-26.md"
+  },
+  "cases": {
+    "shooter": {
+      "cellsHash": "649481d25646fa684734eccdb05af1794bc59686a33edffe1fa4195dbb47a7f3",
+      "paintPointsHash": "c2f249411c55f389d37ca238f8264c23ee0f3523b11c9f50b6046b60a3d33f76",
+      "area": 9.875,
+      "maxZ": 14.375
+    },
+    "dualies-normal": {
+      "cellsHash": "9b4e03c9921806daebc791b329023c3bfe88f9f61e2032163421ae027c99e9cc",
+      "paintPointsHash": "1db8d8c2dcf0741bc7201616ac71bb9d8a1a0ecfb69caefb8ab2738f841495c9",
+      "area": 11.5,
+      "maxZ": 14.375
+    },
+    "dualies-post": {
+      "cellsHash": "9b4e03c9921806daebc791b329023c3bfe88f9f61e2032163421ae027c99e9cc",
+      "paintPointsHash": "1db8d8c2dcf0741bc7201616ac71bb9d8a1a0ecfb69caefb8ab2738f841495c9",
+      "area": 11.5,
+      "maxZ": 14.375
+    },
+    "splatling-partial": {
+      "cellsHash": "511b24a98528f865b1be86745abcd102f9be1c179280af4553e894dc09345a95",
+      "paintPointsHash": "db5cee78abfce24a0ddac02e9c9de7e5488f9d625df7b4406bf5ddcbc55e9585",
+      "area": 11.4375,
+      "maxZ": 16.625
+    },
+    "splatling-first": {
+      "cellsHash": "5760225f048088c5d015212150365d48f11a88bdc6fb016400d0d6fa11673dda",
+      "paintPointsHash": "c68d9168afc2f44a24458abe4d30bc8f40277f495f279f5894b904327d7dbb9f",
+      "area": 11.375,
+      "maxZ": 21.875
+    },
+    "splatling-full": {
+      "cellsHash": "5760225f048088c5d015212150365d48f11a88bdc6fb016400d0d6fa11673dda",
+      "paintPointsHash": "c68d9168afc2f44a24458abe4d30bc8f40277f495f279f5894b904327d7dbb9f",
+      "area": 11.375,
+      "maxZ": 21.875
+    }
+  }
+}

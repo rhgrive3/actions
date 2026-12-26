@@ -308,9 +308,7 @@ export function adaptMultiplayerDesign(rel, code, replaceOnce) {
   patch("      teamRow.classList.toggle('is-locked', bossMode() || !host);",
     "      teamRow.classList.toggle('is-locked', bossMode() || !host);\n      squadLock.children[1].textContent = tu(bossMode() ? 'SQUAD' : TEAM_LABEL[teamOf(me)]);\n      squadLock.children[2].textContent = tu(bossMode() ? 'everyone vs the boss' : 'The host picks the teams');", 'locked team text');
   // ---- online hub: your squidkid and your weapon
-  patch("    const promptsIdle = this._prompts([['Enter', 'A', 'Select'], ['Esc', 'B', 'Back']]);\n    const promptsEntry",
-    "    zevantOnlineThumb(wChip.children[0], W.id || lo.weapon);\n    const promptsIdle = this._prompts([['Enter', 'A', 'Select'], ['Esc', 'B', 'Back']]);\n    const promptsEntry", 'hub weapon picture');
   patch("      body, me, promptsIdle, promptsEntry, promptsBusy);",
-    "      body, me, promptsIdle, promptsEntry, promptsBusy);\n    zevantOnlineHero(this, el, W.id || lo.weapon, { cls: 'iw-hub__hero', before: '.iw-head', touch: false });", 'hub squidkid');
+    "      body, me, promptsIdle, promptsEntry, promptsBusy);\n    zevantOnlineThumb(wChip.children[0], W.id || lo.weapon, el);\n    zevantOnlineHero(this, el, W.id || lo.weapon, { cls: 'iw-hub__hero', before: '.iw-head', touch: false });", 'hub squidkid');
   return code;
 }

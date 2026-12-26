@@ -10,7 +10,7 @@ function knownShader(text, length, signature) {
 }
 export function profileShaderSources(material) {
   const vertex = material?.vertexShader, fragment = material?.fragmentShader;
-  if (!knownShader(vertex, 325, 1558068951) || !knownShader(fragment, 10478, 3335599542) ||
+  if (!knownShader(vertex, 325, 1558068951) || !knownShader(fragment, 11163, 4228893446) ||
       !vertex.includes('gl_Position = vec4(aPos, 0.0, 1.0);') ||
       !fragment.includes(PROFILE_SIGNATURE) ||
       !fragment.includes('if (kind >= 10.0) fw = min(fw, max(tx, 1e-5));') ||

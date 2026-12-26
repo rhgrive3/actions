@@ -370,6 +370,15 @@ function clearLateProfileWait(showcase, wait = lateProfileWaits.get(showcase), d
   }
 }
 
+function abandonLateProfileWait(showcase, wait) {
+  if (!wait || lateProfileWaits.get(showcase) !== wait) return;
+  clearLateProfileWait(showcase, wait);
+  // Settle the opted-in owner only after this job is no longer joinable.
+  for (const cb of wait.job.cbs.splice(0)) {
+    try { cb.profilePortraitAbandoned?.(); } catch (error) { console.error('[showcase] portrait cb', error); }
+  }
+}
+
 function releasePendingPortraitTargets(showcase) {
   if (showcase._portraitReleasePending) showcase._releasePortraitTargets?.(false);
 }
@@ -437,7 +446,7 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
   const nativePortraitStep = Showcase.prototype._portraitStep;
   Showcase.prototype._portraitStep = function stagedPortraitStep() {
     const late = lateProfileWaits.get(this);
-    if (late && !hasLiveProfileRequest(late.job)) clearLateProfileWait(this, late);
+    if (late && !hasLiveProfileRequest(late.job)) abandonLateProfileWait(this, late);
     if (suspendPortraitTask(this, overlayModes, G)) return;
     if (!this._portraitCharacter && this._warmState === 'done' && typeof this._createPortraitCharacter === 'function') {
       this._portraitCharacter = this._createPortraitCharacter();
@@ -574,7 +583,7 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
           prepare();
           return;
         }
-        clearLateProfileWait(this, wait);
+        abandonLateProfileWait(this, wait);
         if (!hasLiveProfileRequest(job)) { finish(null); return; }
       }
       if (locker || profileHead) {
@@ -639,13 +648,13 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
           this._portraitJob = null;
           late = { job, character, ready: false, timer: null };
           lateProfileWaits.set(this, late);
-          late.timer = setTimeout(() => clearLateProfileWait(this, late), 6800);
+          late.timer = setTimeout(() => abandonLateProfileWait(this, late), 6800);
           releasePendingPortraitTargets(this);
         }, 1200);
         Promise.resolve(ready).then(model => {
           if (!late) { resume(model); return; }
           if (lateProfileWaits.get(this) !== late) return;
-          if (!model || !hasLiveProfileRequest(job)) { clearLateProfileWait(this, late); return; }
+          if (!model || !hasLiveProfileRequest(job)) { abandonLateProfileWait(this, late); return; }
           // The deadline bounds loading. A hidden tab can defer the next
           // portrait frame indefinitely after the model is already mounted.
           clearTimeout(late.timer);
@@ -657,7 +666,7 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
             this._pq.splice(this._pq.indexOf(duplicate), 1, job);
           } else this._pq.push(job);
         }, () => {
-          if (late) clearLateProfileWait(this, late);
+          if (late) abandonLateProfileWait(this, late);
           else resume(null);
         });
         return;

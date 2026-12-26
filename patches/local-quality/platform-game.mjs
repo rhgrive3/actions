@@ -205,20 +205,34 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
     r.profilerEnabled = false;
     r.profilerEpoch = 0;
     game._rangeFrameProbe ??= null;
+    let retainedAB = null;
+    const clearRetainedAB = () => {
+      if (retainedAB) delete retainedAB.completed;
+      retainedAB = null;
+    };
     r.syncProfiler = () => {
-      const enabled = !r.profilerSuspended && (game.settings?.debugMode === true || r.profilerUrlOptIn);
+      if (!ownsPlatformRuntime(game, r)) return null;
+      const requested = game.settings?.debugMode === true || r.profilerUrlOptIn;
+      if (!requested) clearRetainedAB();
+      // Breakdown detaches all profiler hooks so they cannot pollute its timings.
+      // An explicit Debug OFF or replacement of this platform ends the session.
+      const enabled = !r.profilerSuspended && requested;
       if (enabled === r.profilerEnabled) return game._rangeFrameProbe;
       r.profilerEnabled = enabled;
       const epoch = ++r.profilerEpoch;
-      game._rangeFrameProbe?.dispose?.();
+      if (game._rangeFrameProbe) {
+        if (requested && r.profilerSuspended) game._rangeFrameProbe.dispose?.({preserveCompleted:true});
+        else game._rangeFrameProbe.dispose?.();
+      }
       game._rangeFrameProbe = null;
       if (enabled) {
+        retainedAB ??= {};
         // Reset failure state only on a new explicit OFF→ON transition. If
         // importing fails, do not retry every frame on poor mobile networks.
         r.profilerLoadError = null;
         Promise.resolve().then(importProfiler).then(({ createFrameTimingProbe }) => {
           if (!ownsPlatformRuntime(game, r) || !r.profilerEnabled || r.profilerEpoch !== epoch) return;
-          game._rangeFrameProbe = createFrameTimingProbe({ env, game });
+          game._rangeFrameProbe = createFrameTimingProbe({ env, game, retainedAB });
         }).catch(error => {
           if (ownsPlatformRuntime(game, r) && r.profilerEpoch === epoch) {
             r.profilerLoadError = String(error?.message || error);
@@ -229,6 +243,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       return game._rangeFrameProbe;
     };
     r.disposeProfiler = () => {
+      clearRetainedAB();
       r.profilerEnabled = false;
       r.profilerEpoch++;
       game._rangeFrameProbe?.dispose?.();
@@ -253,6 +268,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
     };
     r.off = owner.subscribe({
       suspend() {
+        game.match?._simulationOwner?.suspendReplyWatch?.();
         r.guestEndWait = null;
         releaseHiddenRankedHost(game, G, env, r);
         r.hiddenHostClock = captureHiddenHostClock(game, G, env); clear();
@@ -280,10 +296,13 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
         r.guestEndWait = null;
         clear(); resumeHiddenHostDeadlines(game, G, env, r); game.R?.resize?.();
       },
+      resume() { game.match?._simulationOwner?.resumeReplyWatch?.(); },
       blur() { resetPlatformInput(game.input, game.match?.controller); },
       screen() { resetPlatformInput(game.input, game.match?.controller); },
     });
-    const canvas = game.R?.renderer?.domElement;
+    const canvasRenderer = game.R;
+    const canvas = canvasRenderer?.renderer?.domElement;
+    let seedRendererLoss;
     if (canvas) {
       r.canvas = canvas;
       // The site composer provides main.js's existing gameplay bus. Source
@@ -295,8 +314,13 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
         practiceGraphics.dispose();
         if (game.practiceGraphics === practiceGraphics) game.practiceGraphics = null;
       });
+      const stillOwned = () => ownsPlatformRuntime(game, r) && game.R === canvasRenderer;
       const lost = event => {
-        event.preventDefault(); r.rendererLost = true;
+        if (!stillOwned()) return;
+        event?.preventDefault?.();
+        if (r.rendererLost) return;
+        r.rendererLost = true;
+        game.match?._simulationOwner?.cancelForContextLoss?.();
         canvas.setAttribute('aria-label', env.document?.documentElement?.lang?.startsWith('ja') ? '描画の復旧を待っています' : 'Waiting for graphics recovery');
         const rendererHandlesNotice = typeof game.R?._onContextLost === 'function';
         if (!rendererHandlesNotice && !r.notice && env.document?.createElement) {
@@ -310,17 +334,41 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
         try { practiceGraphics?.lost(); } catch { /* Diagnostics never own recovery. */ }
         owner.block('webgl', true);
       };
-      const restored = () => {
+      const restored = event => {
+        if (!stillOwned() || !r.rendererLost || game.R?.renderer?.getContext?.()?.isContextLost?.()) return;
+        // A browser can restore its context while live play stays terminal.
+        // Record that distinction without releasing the platform blocker.
         try { practiceGraphics?.restored(); } catch { /* Diagnostics never own recovery. */ }
         if (game.R?._contextLost) return;
         try {
-          game.R.renderer.resetState?.(); game.R.resize?.();
+          // The owned renderer already performed these steps before ready.
+          if (event?.type !== 'inkwave:webgl-recovery-ready') {
+            game.R.renderer.resetState?.(); game.R.resize?.();
+          }
           r.rendererLost = false; r.notice?.remove(); r.notice = null; canvas.removeAttribute('aria-label'); owner.block('webgl', false);
         } catch (error) { env.console?.error?.('[platform] renderer restore', error); }
       };
       canvas.addEventListener('webglcontextlost', lost);
       canvas.addEventListener('webglcontextrestored', restored);
-      r.disposers.push(() => { canvas.removeEventListener('webglcontextlost', lost); canvas.removeEventListener('webglcontextrestored', restored); });
+      canvas.addEventListener('inkwave:webgl-recovery-ready', restored);
+      seedRendererLoss = () => {
+        if (!stillOwned()) return;
+        if (canvasRenderer._contextRestoreRetired && canvasRenderer._contextLost) lost();
+        canvasRenderer._reattachContextRecovery?.();
+        if (!stillOwned()) return;
+        // Renderer installs its listeners during construction, before async
+        // startup. It may already be logically lost even after UA restoration.
+        const physicalLoss = canvasRenderer.renderer.getContext?.()?.isContextLost?.() === true;
+        if (!physicalLoss && !canvasRenderer._contextLost) return;
+        if (!canvasRenderer._contextLost && physicalLoss) canvasRenderer._onContextLost?.();
+        lost();
+      };
+      r.disposers.push(() => {
+        if (game.platform === r || game.R !== canvasRenderer) canvasRenderer._retireContextRecovery?.();
+        canvas.removeEventListener('webglcontextlost', lost);
+        canvas.removeEventListener('webglcontextrestored', restored);
+        canvas.removeEventListener('inkwave:webgl-recovery-ready', restored);
+      });
     }
     r.driver = new PlatformFrameDriver(owner, (dt, elapsed, time) => {
       // A terminal offline native-world failure has only a static reload UI.
@@ -398,6 +446,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
     r.driver.afterPaint = afterPaintSelector(game, env);
     r.driver.fences = createFrameFences(() => game.R?.renderer?.getContext?.() ?? null);
     r.driver.ahead = frameAheadSelector(game, env);
+    seedRendererLoss?.();
     r.snapshot = () => ({ ...owner.snapshot(), frame: r.driver.snapshot(), simulation: r.simulation.snapshot(), rendererLost: r.rendererLost,
       gyro: game.input?.mobile?.gyro?.platformStatus,
       audio: { state: G.audio?.ctx?.state ?? 'uninitialized', needsGesture: !!G.audio?._platformAudio?.needsGesture,

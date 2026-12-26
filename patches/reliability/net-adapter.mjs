@@ -184,10 +184,41 @@ export function adaptNet(rel, code) {
     this._emit('match', { phase: 'start' });
     if (!current()) return;`, rel);
     code = replaceOnce(code, `    if (this.state !== 'starting' || this._startCfg !== cfg) return;`, `    if (!current() || this.state !== 'starting') return;`, rel);
-    code = replaceOnce(code, `    } catch (e) {
-      console.error('[net] match start failed', e);`, `    } catch (e) {
-      if (!current()) return;
-      console.error('[net] match start failed', e);`, rel);
+    code = replaceOnce(code, `    this.match = new NetMatch(this, cfg);
+    try {
+      await G.game.startNetMatch(cfg, this.match);
+    } catch (e) {
+      console.error('[net] match start failed', e);
+      this._fail(new Error('Could not start the match'));
+      return;
+    }`, `    const startingMatch = this.match = new NetMatch(this, cfg);
+    const game = G.game, scene = G.scene;
+    let flow;
+    try {
+      const startup = game.startNetMatch(cfg, startingMatch);
+      flow = game._matchFlow;
+      await startup;
+    } catch (e) {
+      if (!current() || this.match !== startingMatch) return;
+      console.error('[net] match start failed', e);
+      const reason = 'Could not start the match';
+      const match = game?.match;
+      // A still-mounted lobby already owns its error dialog. Once START hides
+      // the menu, only the still-current failed startup may return to Home.
+      const recover = this.state === 'starting' && e?.name !== 'AbortError' &&
+        G.game === game && G.scene === scene && G.net === this && G.match === match &&
+        game?.menus?.current === null && flow?.room === tr &&
+        flow?.sessionMatch === startingMatch && flow.current?.();
+      this._fail(new Error(reason));
+      // _fail emits synchronously. A listener can enter another room, swap
+      // the scene or reserve another Game flow before the emission returns.
+      if (recover && this._roomAttempt === attempt + 1 && this.state === 'error' &&
+          !this.tr && !this.match && !G.netm && G.net === this &&
+          G.game === game && G.scene === scene && game._matchFlow === flow &&
+          game.match === match && G.match === match && game.menus?.current === null)
+        game.netMatchAborted?.(reason);
+      return;
+    }`, rel);
     code = replaceOnce(code, `    if (this.isHost) this._markReady(this.myId);`, `    if (!current()) return;
     if (this.isHost) this._markReady(this.myId);`, rel);
     code = replaceOnce(code, `    else if (!this._goT) this._goT = setTimeout(() => this._go(), 12000);   // don't hold everyone for one slow load`, `    else if (!this._goT) {

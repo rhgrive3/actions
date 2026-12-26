@@ -38,7 +38,7 @@ export function adaptRanked(rel, code) {
     const anchor = "win: won, percents: [cov[0] * 100, cov[1] * 100], colors:";
     const a = code.indexOf('  async _judge() {');
     if (a < 0) throw Error('Ranked result flow missing');
-    code = code.slice(0, a) + once(code.slice(a), anchor, "mode: m.result.mode, counts: m.result.counts, penalties: m.result.penalties, knockout: m.result.knockout, reason: m.result.reason,\n      " + anchor, 'ranked result metadata');
+    code = code.slice(0, a) + once(code.slice(a), anchor, "mode: m.result.mode, counts: m.result.counts, penalties: m.result.penalties, knockout: m.result.knockout, overtime: m.result.overtime, reason: m.result.reason,\n      " + anchor, 'ranked result metadata');
   }
   if (rel === 'src/net/session.js') {
     code = importEngine + code;

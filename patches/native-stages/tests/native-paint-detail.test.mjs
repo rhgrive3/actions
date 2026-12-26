@@ -4,7 +4,7 @@ import { nativeFixture } from './fixture.mjs';
 import { convertSource } from '../runtime/source-convert.mjs';
 
 let runtime;
-async function setup(slope=0) {
+async function setup(slope=0, realWriter=false) {
   const f=await(runtime||=nativeFixture({renderOnly:true})),{THREE}=f;
   const rows=[];let vertex=0;
   for(let tile=0;tile<24;tile++){
@@ -18,6 +18,7 @@ async function setup(slope=0) {
   f.G.level=new f.NativeLevel(data);f.G.netm=null;
   const state={target:null,autoClear:true,scissorTest:false,color:new THREE.Color(),alpha:1,draws:0,vertices:0};
   const renderer={
+    capabilities:{getMaxAnisotropy:()=>1},
     getContext:()=>({}),initRenderTarget(){},getRenderTarget:()=>state.target,setRenderTarget:v=>state.target=v,
     getClearColor:o=>o.copy(state.color),getClearAlpha:()=>state.alpha,setClearColor:(c,a)=>{state.color.set(c);state.alpha=a;},
     getViewport:o=>o.set(2,3,400,300),getScissor:o=>o.set(4,5,300,200),setViewport(){},setScissor(){},
@@ -26,9 +27,11 @@ async function setup(slope=0) {
     get autoClear(){return state.autoClear;},set autoClear(v){state.autoClear=v;},
   };
   class Paint extends f.PaintSystem{
-    _initGPU(){this.mat=new THREE.ShaderMaterial({vertexShader:'void main() { gl_Position = vec4(0.0); }',fragmentShader:'precision highp float;\nvoid main() { float team = 0.0; gl_FragColor = vec4(team, 1.0, 0.5, 1.0); }'});this.texture=new THREE.Texture();this.dryMesh={visible:false};this._dryU={uDry:{value:0}};}
-    _pushQuad(){} _drawQuads(){} clear(){this.grid.fill(0);this.growing.length=0;}
-    dispose(){this.mat.dispose();this.texture.dispose();}
+    _initGPU(){if(realWriter)return super._initGPU();this.mat=new THREE.ShaderMaterial({vertexShader:'void main() { gl_Position = vec4(0.0); }',fragmentShader:'precision highp float;\nvoid main() { float team = 0.0; gl_FragColor = vec4(team, 1.0, 0.5, 1.0); }'});this.texture=new THREE.Texture();this.dryMesh={visible:false};this._dryU={uDry:{value:0}};}
+    _pushQuad(...args){if(realWriter)return super._pushQuad(...args);}
+    _drawQuads(){if(realWriter)return super._drawQuads();}
+    clear(){if(realWriter)return super.clear();this.grid.fill(0);this.growing.length=0;}
+    dispose(){if(realWriter)return super.dispose();this.mat.dispose();this.texture.dispose();}
   }
   const paint=f.G.paint=new Paint(renderer,f.G.level,{atlasSize:1024,maxDensity:3.2768});
   const material=f.nativeInkMaterial(paint,null,null),detail=paint.nativeDetail;
@@ -678,4 +681,117 @@ test('the flat page mask asks for the first provoking vertex only where the brow
  const d=new D(t.paint);
  assert.equal(d.firstProvokingVertex,true);assert.deepEqual(calls,[0x8E4D]);
  d.dispose?.();t.paint.dispose();t.material.dispose();
+});
+
+test('ordered native detail replays only authored rectangles, in emission order after a shadowed or partial older write',async()=>{
+  const t=await setup(0,true), {paint,detail,f}=t;
+  const point=(x,z=4)=>new f.THREE.Vector3(x,0,z);
+  const send=(team,clock,x,r=.7)=>paint.splat(point(x),r,team,
+    { seed:.31, instant:true, __netOrder:{clock,peer:'owner-'+team,seq:clock,epoch:'paint-test'} });
+  const basePush=paint._pushQuad, authored=[];
+  paint._pushQuad=function(face,u0,u1,v0,v1,...args){
+    const before=this.quads;
+    const result=basePush.call(this,face,u0,u1,v0,v1,...args);
+    if(this.quads===before+1){
+      const pad=(face.atlas.pad-.5)/face.atlas.ppm;
+      authored.push([face,Math.max(-pad,u0),Math.min(face.su+pad,u1),Math.max(-pad,v0),Math.min(face.sv+pad,v1),...args]);
+    }
+    return result;
+  };
+  f.G.netm={applying:true};
+  f.context.document={hidden:false};
+  const observe=(page)=>{
+    const rows=[], oldPush=detail.sink._pushQuad;
+    detail.sink._pushQuad=(...row)=>rows.push(row);
+    try { for(const record of page.records.values())detail._emitRecord(record); }
+    finally {detail.sink._pushQuad=oldPush;}
+    return rows;
+  };
+  const cells=()=>Array.from(paint.grid);
+  try{
+    send(1,30,4);
+    const first=authored.length, before=cells();
+    assert.ok(first>0&&before.includes(2));
+    send(0,10,4);
+    assert.equal(authored.length,first,'rejected opposite-body cells produce no ordered rectangle');
+    assert.deepEqual(cells(),before);
+    send(0,20,3.5);
+    assert.ok(authored.length>first,'the older partial overlap keeps only its separately owned ink');
+    assert.ok(cells().some((v,i)=>v===1&&before[i]===0));
+    const page=[...detail.pages.values()][0];
+    assert.ok(page && detail.pages.size===1);
+    assert.deepEqual(observe(page),authored,'the fine stream preserves final masks and exact draw arguments');
+    const beforeFlush=cells();
+    paint.setView(point(4));paint.flush(0);
+    assert.equal(page.ready,true);
+    assert.deepEqual(cells(),beforeFlush,'no ownership mutation or double-credit during presentation');
+    const history=authored.slice();
+    f.context.document.hidden=true;
+    send(0,40,4);assert.deepEqual(authored,history,'a hidden stamp is not submitted');
+    assert.deepEqual(observe(page),history,'the fine atlas also has not received the hidden stamp');
+    f.context.document.hidden=false;
+    send(1,50,4);paint.flush(0);
+    assert.ok(authored.length>history.length);
+    assert.deepEqual(observe(page),authored,'resumed writes keep their actual draw order rather than packet arrival');
+    assert.deepEqual(observe(page).slice(0,history.length),history,'earlier approved ink is not reclipped to live owners at replay');
+    for(let i=1;i<24;i++)paint.splat(point(i*16+4),1,1,{instant:true,seed:.3,cosmetic:true});
+    paint.setView(point(310));paint.flush(0);
+    assert.equal(page.slot,-1);
+    paint.setView(point(4));paint.flush(0);
+    assert.ok(page.slot>=0&&page.ready,'readmitted frame reconstructs all authorised history');
+    assert.deepEqual(observe(page),authored.filter(q=>q[0]===history[0][0]),'the original detail tile still receives exact commands');
+    paint.clear();assert.equal(detail._authoredQuads,0);assert.equal(detail.pages.size,0);
+  }finally{
+    f.G.netm=null;delete f.context.document;paint.dispose();t.material.dispose();
+  }
+});
+
+test('an over-budget ordered page stays coarse while other pages and owned turf remain valid',async()=>{
+  const t=await setup(0,true),{paint,detail,f}=t;
+  const point=x=>new f.THREE.Vector3(x,0,4);
+  try{
+    f.G.netm={applying:true};
+    const stamp=x=>paint.splat(point(x),.5,0,{cosmetic:true,seed:.7,instant:true});
+    stamp(20);stamp(4);
+    const [other,page]=detail.pages.values();
+    assert.ok(other&&page&&other!==page);
+    paint.setView(point(4));paint.flush(0);
+    assert.ok(other.ready&&page.ready,'both neighbours were published before overload');
+    const face=paint.level.faces.find(f=>f.bounds[0][0]===0);
+    const held=detail._authoredQuads;
+    paint._pushQuad(face,face.su+10,face.su+11,1,2,4,4,0,.5,0,.3,0,0,0,0,3,1,0);
+    assert.equal(detail._authoredQuads,held,'a completely clipped-out write never enters fine history');
+    for(let i=0;i<1100;i++)stamp(4);
+    const before=Array.from(paint.grid);
+    paint.setView(point(4));paint.flush(0);
+    assert.equal(page.incomplete,true);assert.equal(page.ready,false);
+    assert.equal(page.records.size+page.pending.size,0);
+    assert.ok(other.ready);
+    assert.deepEqual(Array.from(paint.grid),before);
+    assert.equal(detail._authoredQuads,other.authoredCount);
+  }finally{ f.G.netm=null;paint.dispose();t.material.dispose(); }
+});
+
+test('a resident ordered tile retains fine ink after trimming already submitted records, but cannot replay partial history after eviction',async()=>{
+  const t=await setup(0,true),{paint,detail,f}=t;
+  const point=x=>new f.THREE.Vector3(x,0,4);
+  try {
+    f.G.netm={applying:true};
+    const stamp=x=>paint.splat(point(x),.5,0,{cosmetic:true,seed:.7,instant:true});
+    paint.setView(point(4));stamp(4);paint.flush(0);
+    const page=detail.slots.find(Boolean);
+    for(let i=0;i<1050;i++){
+      stamp(4);
+      if(i%20===0)paint.flush(0);
+    }
+    paint.flush(0);
+    assert.ok(page.ready&&!page.incomplete&&page.hasDroppedRecords);
+    assert.ok(page.authoredCount<=1024);
+    for(let i=1;i<24;i++)stamp(i*16+4);
+    paint.setView(point(330));paint.flush(0);
+    assert.ok(page.incomplete&&page.slot<0&&!page.ready);
+    assert.equal(page.authoredCount,0);
+    paint.setView(point(4));paint.flush(0);
+    assert.equal(page.slot,-1);
+  } finally { f.G.netm=null;paint.dispose();t.material.dispose(); }
 });

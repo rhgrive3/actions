@@ -7,9 +7,16 @@ export function adaptSpecialWater(rel,code){
  if(at<0||end<at)throw Error('Special water hazard anchor mismatch');
  const block=code.slice(at,end);
  // The composed _checkFallDeath helper is a boolean admission predicate.
- // Preserve its return value; the raw Actor.update block returns void.
- const handledReturn = /return true;/.test(block) ? 'true' : '';
- code=replaceOnce(code,block,`    if (this._checkWaterHazard()) return ${handledReturn};`,'ordinary water hazard owner');
+ // In either source path, ordinary movement must resolve first (dry lower
+ // decks are legal), then lethal water must win before any weapon emission.
+ const composed=/return true;/.test(block);
+ code=replaceOnce(code,block,composed?'    if (this._checkWaterHazard()) return true;':'','ordinary water hazard owner');
+ if(composed)code=replaceOnce(code,
+   '    if (this._checkFallDeath()) return;\n\n    this._finishFrame(dt);',
+   '    this._finishFrame(dt);','retire late ordinary water check');
+ const weapons='    // ---- weapons (a squid → kid pop-out holds the first shot for emergeDelay; a tap during it is buffered, not lost)';
+ code=replaceOnce(code,weapons,
+   `    if (${composed?'this._checkFallDeath()':'this._checkWaterHazard()'}) return;\n\n`+weapons,'ordinary weapon admission after movement water check');
  const method=block.replaceAll('P.fallDeathY','PLAYER.fallDeathY').replaceAll('P.waterY','PLAYER.waterY').replace('      return;','      return true;');
  code=replaceOnce(code,'  _nearCamera() {',`  _checkWaterHazard() {
     if (!this.alive) return true;

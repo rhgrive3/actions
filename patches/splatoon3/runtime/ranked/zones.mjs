@@ -4,6 +4,9 @@ const COUNT_SECONDS = 0.6;
 const PENALTY_FRACTION = 0.75;
 const OVERTIME_NEUTRAL_SECONDS = 10;
 const OVERTIME_LIMIT_SECONDS = 5 * 60;
+// Keep the same ten-second boundary before and during overtime, even if a
+// fractional regulation step leaves the time infinitesimally below the limit.
+const zoneNeutralExpired = seconds => seconds >= OVERTIME_NEUTRAL_SECONDS - 1e-9;
 
 const teamId = value => value === 0 || value === 1;
 const finite = (value, fallback = 0) => Number.isFinite(value) ? value : fallback;
@@ -141,7 +144,7 @@ export class ZonesRule {
     const ownsAllZones = this.state.controllingTeam === losingTeam;
     const recentlyLost = this.state.controlLostPending
       && this.state.controlLostTeam === losingTeam
-      && this.state.controlLostSeconds < OVERTIME_NEUTRAL_SECONDS;
+      && !zoneNeutralExpired(this.state.controlLostSeconds);
     if (!ownsAllZones && !recentlyLost) return false;
     this.state.overtimeTeam = losingTeam;
     this.state.overtimeElapsed = 0;
@@ -167,7 +170,7 @@ export class ZonesRule {
       this.state.neutralSeconds = 0;
     } else {
       this.state.neutralSeconds += dt;
-      if (this.state.neutralSeconds >= OVERTIME_NEUTRAL_SECONDS) {
+      if (zoneNeutralExpired(this.state.neutralSeconds)) {
         this.engine.finish?.(winningTeam, 'zones-neutral-timeout');
         return this.state;
       }

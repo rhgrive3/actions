@@ -118,7 +118,7 @@ export function adaptRenderFirst(rel, code, replaceOnce, { auto = RENDER_FIRST_A
     '    // frame (the presentation random stream, the recovery guard, profilers\n' +
     '    // and GPU timers all wrap _frame), then simulate.\n' +
     '    this._iwPresented = false;\n' +
-    '    if (this._iwPendingPresent) this._iwDrainPending(this._iwSplitCall);\n',
+    '    if (this._iwPendingPresent) this._iwDrainPending(this._iwSplitCall && this._iwRenderFirstPermitted());\n',
     'render-first: a frame first presents the pending step');
   // The frame's draw counters start before the pending presentation in split
   // mode, so profilers read this callback's draws, not the simulation's zero.
@@ -131,7 +131,7 @@ export function adaptRenderFirst(rel, code, replaceOnce, { auto = RENDER_FIRST_A
   code = replaceOnce(code,
     '    if (!portraitFrame.offline) runSimulation(this, portraitFrame.released || (titleDemo.active && titleDemo.reduced) ? 0 : dt);\n',
     '    if (!portraitFrame.offline) runSimulation(this, portraitFrame.released || (titleDemo.active && titleDemo.reduced) ? 0 : dt);\n' +
-    '    if (this._iwSplitCall) {\n' +
+    '    if (this._iwSplitCall && this._iwRenderFirstPermitted()) {\n' +
     '      this._iwPendingPresent = { dt, titleDemo, m, setUp, measureCPU, simMs: measureCPU ? performance.now() - tA : 0, match: this.match, level: G.level };\n' +
     '      return;\n' +
     '    }\n' +
@@ -142,8 +142,14 @@ export function adaptRenderFirst(rel, code, replaceOnce, { auto = RENDER_FIRST_A
     '    if (this._iwRenderFirstQuery === undefined) this._iwRenderFirstQuery = iwRenderFirstQuery();\n' +
     '    return this._iwRenderFirstQuery;\n' +
     '  }\n\n' +
+    '  _iwRenderFirstPermitted() {\n' +
+    '    // An authoritative Worker can apply a reply between callbacks. Its\n' +
+    '    // mutable world does not belong to the previous split step. Verify\n' +
+    '    // still simulates on this thread, so it needs no additional guard.\n' +
+    '    return !this.match?._simulationOwner?.ownsJumpAim && !G.netm && G.net?.state !== \'match\';\n' +
+    '  }\n\n' +
     '  renderFirstTrialActive() {\n' +
-    '    if (!(this._iwRenderFirstAuto?.trial >= 0) || G.netm || G.net?.state === \'match\') return false;\n' +
+    '    if (!(this._iwRenderFirstAuto?.trial >= 0) || !this._iwRenderFirstPermitted()) return false;\n' +
     '    const mode = this._iwRenderFirstOverride();\n' +
     '    return mode === \'auto\' || (mode === null && IW_RENDER_FIRST_AUTO);\n' +
     '  }\n\n' +
@@ -154,7 +160,7 @@ export function adaptRenderFirst(rel, code, replaceOnce, { auto = RENDER_FIRST_A
     '  }\n\n' +
     '  renderFirstMode(dt = 0, hz = 60) {\n' +
     '    // Live relay events between frame halves have not been validated, even for a forced offline diagnostic.\n' +
-    '    if (G.netm || G.net?.state === \'match\') { this._iwRenderFirstAuto = null; return false; }\n' +
+    '    if (!this._iwRenderFirstPermitted()) { this._iwRenderFirstAuto = null; return false; }\n' +
     '    const mode = this._iwRenderFirstOverride();\n' +
     '    if (mode !== \'auto\' && !(mode === null && IW_RENDER_FIRST_AUTO)) {\n' +
     '      this._iwRenderFirstAuto = null;\n' +

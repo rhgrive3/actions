@@ -123,6 +123,7 @@ export function createArrivalGauge(opts = {}) {
 }
 
 function setText(gauge, text) {
+  if (gauge.labelText === text) return;
   gauge.labelText = text;
   const ctx = gauge._ctx;
   if (!ctx) return;
@@ -220,7 +221,7 @@ const DISPOSE_BOUND = new WeakSet();
 // Called every frame from the native flight branches (owner actor.js and
 // remote netmatch.js) with the existing flight duration/event data only.
 export function renderJumpGauge460(G, owner, snapshot, dest, color, THREE) {
-  if (!owner || !dest) return null;
+  if (!owner || !dest || G?.match?._nativeMatchWorker) return null;
   if (!snapshot) { clearJumpGauge460(owner); return null; }
   const scene = G && G.scene;
   if (!scene) return null;

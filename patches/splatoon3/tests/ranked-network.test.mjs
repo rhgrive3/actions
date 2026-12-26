@@ -75,3 +75,72 @@ test('unrelated and rejected parent packets cannot publish ranked input or host 
  guest.rejectTick=true;guest.onMessage('host',packet(guest,host));assert.equal(guest.match.ranked.counts[0],100);
  guest.rejectTick=false;guest.onMessage('host',packet(guest,host));assert.equal(guest.match.ranked.counts[0],40);
 });
+
+function sendRankedEvents(guest, seq, events) {
+  const packet = JSON.parse(JSON.stringify({ k: 'rkevent', match: guest.cfg.id, seq, events }));
+  guest.onMessage('host', packet);
+}
+
+test('guest receives both owned and neutral tower-capture notifications from rule output', () => {
+  const { nm: guest } = setup('tower');
+  const host = new RankedEngine('tower', stage);
+  const dt = 1 / 60;
+  const rider = { id: 'rider', team: 0, pos: [0, 0, 0], alive: true, grounded: true };
+  host.update(dt, { actors: [rider] });
+  const capture = host.events.find(event => event.kind === 'tower-capture');
+  assert.equal(capture?.team, 0);
+  sendRankedEvents(guest, 1, [capture]);
+  assert.deepEqual(guest.events, [capture]);
+  host.events.length = 0;
+  for (let i = 0; i < 301; i++) host.update(dt, { actors: [] });
+  const neutral = host.events.find(event => event.kind === 'tower-capture');
+  assert.equal(neutral?.team, -1);
+  sendRankedEvents(guest, 2, [neutral]);
+  assert.deepEqual(guest.events, [neutral]);
+  assert.equal(guest.rankedEventSeq, 2);
+});
+
+test('a small clam expiry preserves the valid basket notification in the same host tick', () => {
+  const { nm: guest } = setup('clams');
+  const host = new RankedEngine('clams', stage);
+  const dt = 1 / 60;
+  const dropper = { id: 'dropper', team: 1, pos: [6, 0, 4], alive: true, grounded: true };
+  const thrower = { id: 'thrower', team: 0, pos: [0, 0, 9.2], alive: true, grounded: true };
+  host.update(dt, { actors: [dropper, thrower] });
+  host.rule.state.inventories.dropper = { team: 1, small: 1, power: false };
+  host.rule.removeActor(dropper.id);
+  assert.ok(host.events.some(event => event.kind === 'clam-drop' && event.clamKind === 'small'));
+  for (let i = 0; i < 598; i++) host.update(dt, { actors: [] });
+  host.rule.state.inventories.thrower = { team: 0, small: 0, power: true };
+  host.update(dt, { actors: [thrower], inputs: { thrower: { throw: true, aim: [0, 0, 1] } } });
+  host.events.length = 0;
+  host.update(dt, { actors: [thrower] });
+  const wire = host.events.filter(event => event.kind !== 'special-gain');
+  assert.deepEqual(wire.map(event => [event.kind, event.team]), [
+    ['clam-expire', null], ['clam-barrier-drill', 0],
+  ]);
+  sendRankedEvents(guest, 1, wire);
+  assert.deepEqual(guest.events, wire);
+  assert.equal(guest.rankedEventSeq, 1);
+});
+
+test('event-specific neutral values do not become team IDs for other notifications', () => {
+  const { nm: guest } = setup('clams');
+  const drill = { kind: 'clam-barrier-drill', team: 0, at: 10, pos: [0, 0, 10], seconds: 1.2 };
+  const invalid = [
+    { kind: 'tower-capture', team: null },
+    { kind: 'tower-capture', team: 2 },
+    { kind: 'clam-expire', team: -1, clamKind: 'small' },
+    { kind: 'clam-expire', team: null, clamKind: 'power' },
+    { kind: 'clam-throw', team: null, clamKind: 'small' },
+    { kind: 'lead', team: -1 },
+    { kind: 'lead', team: '0' },
+  ];
+  for (const event of invalid) {
+    sendRankedEvents(guest, 1, [drill, { at: 10, ...event }]);
+    assert.equal(guest.events, undefined);
+    assert.equal(guest.rankedEventSeq, undefined);
+  }
+  sendRankedEvents(guest, 1, [drill]);
+  assert.deepEqual(guest.events, [drill]);
+});

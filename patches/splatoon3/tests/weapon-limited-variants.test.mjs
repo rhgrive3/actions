@@ -35,7 +35,9 @@ test('native Brella and Stringer pose deltas survive variant keys; Squiffer stay
  for(const row of ALTERNATE_WEAPON_KITS.filter(x=>selected.includes(x.main)&&R.weaponBehaviorFamily(x.id)==='brella')){
   const spec=R.weaponModelSpec(row.main),base=R.weaponModelSpec(row.baseId),a=ch(row.main,row.baseId),b=ch(row.baseId,row.baseId),bad=ch(row.main,row.baseId);
   const def=R.buildWeaponModel(row.main,fresh(row.id));a.weapon.def=def;
-  if(typeof base.pose!=='function'){assert.equal(row.baseId,'s3-shelter-compact','Only the native Compact Brella family has no per-model pose');nativeCompactRows.push(row.main);assert.equal(spec.pose,undefined);dispose(def);continue;}
+  assert.equal(spec.gameplayMuzzle,base.gameplayMuzzle,row.main+' gameplay muzzle');
+  // The Undercover Brella has the family hold (weapon-hold-motion.test.mjs) but no guard layer, so this rig without a hold stays still.
+  if(row.baseId==='s3-shelter-compact'){nativeCompactRows.push(row.main);assert.equal(spec.pose,base.pose);spec.pose(a,1/60,{},C);assert(a.P.every(x=>x===0));dispose(def);continue;}
   spec.pose(a,1/60,{},C);base.pose(b,1/60,{},C);delete bad.weapon.def.modelId;spec.pose(bad,1/60,{},C);
   assert.deepEqual(a.P,b.P,row.main+' actual pose');assert(a.P.some(x=>x!==0),row.main+' nonvacuous');assert(bad.P.every(x=>x===0));dispose(def);
  }

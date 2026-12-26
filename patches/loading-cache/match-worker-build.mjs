@@ -76,15 +76,48 @@ export function resolveWorkerImports(file, source, copies = new Set(), refs = de
   return source;
 }
 
-export function stageMatchWorker(build) {
+const TEXLIB = 'src/world/texlib.js';
+const TEXLIB_EXTERNAL = 'src/world/stages/surfaces.js';
+const THREE_FILE = 'vendor/three/build/three.module.js';
+
+// Both realms can fetch these modules from the same URLs. Their module
+// caches (including the game context) remain separate. Share the whole
+// dependency chain so each realm has exactly one instance of ctx.js.
+const CONTEXT = 'src/core/ctx.js';
+const FACE = 'src/game/character-face.js';
+const SHARED_MODULES = new Map([
+  [TEXLIB, [TEXLIB_EXTERNAL]],
+  [CONTEXT, []],
+  [FACE, [CONTEXT]],
+  ['src/game/character-mats.js', [CONTEXT, FACE]],
+]);
+function shareThreeModule(build, file, code, refs) {
+  const html = fs.readFileSync(path.join(build, 'index.html'), 'utf8');
+  const match = html.match(/<script type="importmap">([\s\S]*?)<\/script>/);
+  const aliases = match && JSON.parse(match[1]);
+  const three = refs.find(ref => ref.value === 'three' && ref.file === THREE_FILE);
+  const deps = SHARED_MODULES.get(file);
+  if (!three || refs.length !== deps.length + 1 || !deps.every(dep => refs.some(ref => ref.file === dep)) ||
+      aliases?.imports?.three !== './' + THREE_FILE || Object.keys(aliases.scopes || {}).length)
+    throw Error('Texture library Worker share no longer preserves the page graph: ' + file);
+  const shared = resolveWorkerImports(file, code, new Set(), [three]);
+  fs.writeFileSync(path.join(build, file), shared);
+  return shared;
+}
+
+export function stageMatchWorker(build, { shareTextureLibrary = false } = {}) {
   const entry = 'patches/splatoon3/bootstrap.mjs';
   const queue = new Set([entry]),
     copies = new Set(),
     parents = new Map(),
     modules = new Map();
   for (const file of queue) {
-    const code = fs.readFileSync(path.join(build, file), 'utf8');
-    const refs = dependencies(file, code);
+    let code = fs.readFileSync(path.join(build, file), 'utf8');
+    let refs = dependencies(file, code);
+    if (shareTextureLibrary && SHARED_MODULES.has(file)) {
+      code = shareThreeModule(build, file, code, refs);
+      refs = dependencies(file, code);
+    }
     modules.set(file, { code, refs });
     for (const ref of refs) {
       if (ref.three) copies.add(file);
@@ -99,6 +132,8 @@ export function stageMatchWorker(build) {
   // Reverse reachability also handles cycles without duplicating a singleton.
   for (const dep of copies) for (const parent of parents.get(dep) || []) copies.add(parent);
   if (!copies.has(entry)) throw Error('Missing match worker entry');
+  if (shareTextureLibrary && [...SHARED_MODULES.keys()].some(file => copies.has(file)))
+    throw Error('Texture library Worker share still depends on a mirrored module');
   for (const file of copies) {
     const { code, refs } = modules.get(file);
     fs.mkdirSync(path.dirname(path.join(build, workerFile(file))), { recursive: true });

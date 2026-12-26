@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {
   augmentContinuationLoadout,
+  resultChangeButton,
+  resultKeepButton,
   restoreResultShowcase,
 } from '../result-continuation.mjs';
 import { stagePhotoFallback } from '../../native-stages/runtime/source-menu.mjs';
@@ -277,8 +279,14 @@ test('augmentContinuationLoadout online return suppresses wipe on touch and is s
   assert.equal(docShows[0].opts.wipe, false);
 });
 
-test('standard REMATCH button invokes api.prepareMatch() before api.rematch()', () => {
-  const resultsMethod = sliceMethod(builtMenus, '  _scr_results() {', '\n  _demoResults() {');
+function resultsNavigationFixture({ online = false, waiting = false, host = true, mode = 'turf' } = {}) {
+  const methods = [
+    sliceMethod(builtMenus, '  _scr_results() {', '\n  _demoResults() {'),
+    sliceMethod(builtMenus, '  handleKey(e) {', '\n  _modalBlocksKeys()'),
+    sliceMethod(builtMenus, '  nav(dir) {', '\n  toast('),
+    sliceMethod(builtMenus, '  _nav(dir) {', '\n  /** Keyboard / pad focus'),
+    sliceMethod(builtMenus, '  _back() {', '\n  _titleGo() {'),
+  ].join('\n');
   const calls = [];
   const buttons = new Map();
   const ctx = {
@@ -300,7 +308,11 @@ test('standard REMATCH button invokes api.prepareMatch() before api.rematch()', 
     TEAM_PALETTES: [{ a: '#f08', b: '#0cf', names: ['Alpha', 'Bravo'] }],
     TEAM_NAMES: ['Alpha', 'Bravo'],
     PROGRESSION: { xpForLevel: () => 1000, xpWin: 500, xpLose: 200, xpPerTurfPoint: 0.1, xpPerSplat: 20 },
-    G: {},
+    G: online ? { net: { isHost: host, state: 'match' } } : {},
+    document: { activeElement: null },
+    MENU_MODIFIERS: [],
+    MENU_BY_CODE: { Enter: 'accept', Escape: 'back' },
+    MENU_BY_KEY: {},
     tr: (s) => s,
     tu: (s) => s,
     isRankedMode: () => false,
@@ -314,13 +326,16 @@ test('standard REMATCH button invokes api.prepareMatch() before api.rematch()', 
     BOSS_GLYPH: '<svg/>',
     BOSS_NAME: 'HULLBREAKER',
     turfExperienceBreakdown: () => [],
-    resultKeepButton: () => null,
-    resultChangeButton: () => null,
+    resultKeepButton,
+    resultChangeButton,
   };
-  const Harness = vm.runInNewContext(`class Harness { ${resultsMethod} }; Harness`, ctx);
+  const Harness = vm.runInNewContext(`class Harness { ${methods} }; Harness`, ctx);
   const inst = new Harness();
+  inst.current = 'results';
+  inst._swapToken = 1;
+  inst._binds = new Map();
   inst._results = {
-    mode: 'turf',
+    online, mode,
     win: true,
     winner: 0,
     percents: [60, 40],
@@ -329,23 +344,141 @@ test('standard REMATCH button invokes api.prepareMatch() before api.rematch()', 
   inst.api = {
     prepareMatch: () => calls.push('prepareMatch'),
     rematch: () => calls.push('rematch'),
+    netContinue: (choice) => { calls.push(choice); return true; },
+    netBackToLobby: () => calls.push('room'),
+    quitMatch: () => calls.push('quit'),
   };
+  if (waiting) inst._onlineResultWaiting = inst._results;
   inst._weapons = () => ({ shooter: { id: 'shooter', name: 'Shooter' } });
   inst._panel = (cls, ...kids) => fakeH('div', { class: cls }, ...kids);
   inst._prompts = () => fakeH('div', { class: 'iw-prompts' });
   inst._btn = (opts) => {
     const b = fakeH('button', { 'data-id': opts.id }, fakeH('span', { class: 'iw-btn__text' }, fakeH('span', { class: 'iw-btn__label' }, opts.label)));
     buttons.set(opts.id, opts);
+    inst._binds.set(b, opts);
     return b;
   };
-  inst._sfx = () => {};
-  inst._openModal = () => {};
-  inst._closeModal = () => {};
+  inst._sfx = inst.setInputMode = inst._press = () => {};
+  inst._modalBlocksKeys = () => !!inst._modal;
+  inst._openModal = (options) => { inst._modal = options; };
+  inst._closeModal = () => { inst._modal = null; };
+  inst._scr = inst._scr_results();
+  inst._focus = inst._scr.initial;
+  const key = (name) => inst.handleKey({ key: name, code: name, preventDefault() {} });
+  return { inst, calls, buttons, key };
+}
 
-  inst._scr_results();
+test('standard REMATCH button invokes api.prepareMatch() before api.rematch()', () => {
+  const { inst, calls, buttons, key } = resultsNavigationFixture();
+  assert.equal(inst._focus.dataset.id, 'rematch');
+  key('Enter');
+  assert.deepEqual(calls, [], 'first press only reveals the score');
   assert(buttons.has('rematch'), 'standard rematch button should be created');
   buttons.get('rematch').accept();
   assert.deepEqual(calls, ['prepareMatch', 'rematch']);
+});
+
+test('online Turf results: primary initial focus, safe score reveal and modal back for keyboard and pad', () => {
+  for (const [host, withKeyboard] of [[true, true], [false, false]]) {
+    const { inst, calls, buttons, key } = resultsNavigationFixture({ online: true, host });
+    const accept = withKeyboard ? () => key('Enter') : () => inst.nav('accept');
+    const back = withKeyboard ? () => key('Escape') : () => inst.nav('back');
+    assert.equal(inst._focus.dataset.id, 'keep-going');
+    assert(inst._scr.el.querySelector('.iw-res__btns').children.includes(inst._focus));
+    accept();
+    assert.deepEqual(calls, [], 'reveal before continuing');
+    assert(inst._scr.el.classList.contains('is-done'));
+    accept();
+    assert.deepEqual(calls, ['keep']);
+    assert.equal(inst._focus.disabled, true);
+
+    buttons.get('leave').accept();
+    assert.equal(inst._modal.title, 'LEAVE ROOM?');
+    back();
+    assert.equal(inst._modal, null);
+    assert.deepEqual(calls, ['keep'], 'back does not leave the room');
+  }
+});
+
+test('an active results confirmation handles back before score reveal, and a disabled Keep is not initially focused', () => {
+  const { inst, calls, buttons, key } = resultsNavigationFixture({ online: true, waiting: true });
+  assert.equal(inst._focus.dataset.id, 'change-gear-continue');
+  buttons.get('leave').accept(); // pointer activation before the animation completes
+  assert.equal(inst._modal.title, 'LEAVE ROOM?');
+  key('Escape');
+  assert.equal(inst._modal, null);
+  assert(!inst._scr.el.classList.contains('is-done'));
+  assert.deepEqual(calls, []);
+});
+
+test('non-Turf online results keep the host room action and the guest exit action', () => {
+  assert.equal(resultsNavigationFixture({ online: true, mode: 'zones' }).inst._focus.dataset.id, 'toroom');
+  assert.equal(resultsNavigationFixture({ online: true, mode: 'zones', host: false }).inst._focus.dataset.id, 'leave');
+});
+
+test('name fields preserve composition events and still save, navigate or cancel ordinary keys', () => {
+  const nameRow = sliceMethod(builtMenus, '  _nameRow() {', '\n  _scr_locker() {');
+  const forwarding = sliceMethod(builtMenus, '  handleKey(e) {', '\n  _modalBlocksKeys()');
+  const document = { activeElement: null };
+  const Harness = vm.runInNewContext(`class Harness { ${nameRow}${forwarding} }; Harness`, {
+    h: fakeH, document, GLYPHS: {}, safeCall: (fn) => fn(), restartAnim() {}, tu: (s) => s,
+  });
+  const fixture = () => {
+    const inst = new Harness();
+    const saved = [], directions = [];
+    let blurs = 0;
+    inst.api = { setProfileName: (name) => saved.push(name) };
+    inst.current = 'locker';
+    inst.el = { contains: (el) => el === document.activeElement };
+    inst._profile = () => ({ name: 'Player' });
+    inst._bind = inst._sfx = inst.setInputMode = () => {};
+    inst._nav = (d) => { directions.push(d); return true; };
+    const input = inst._nameRow()._input;
+    document.activeElement = input;
+    input.value = 'あま';
+    input.blur = () => { blurs++; document.activeElement = null; input.dispatch('blur'); };
+    return { inst, input, saved, directions, blurs: () => blurs };
+  };
+  const key = (name, props) => ({
+    key: name, ...props,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() { this.stopped = true; },
+  });
+
+  for (const [name, props] of [
+    ['Enter', { isComposing: true }], ['ArrowDown', { isComposing: true }],
+    ['Escape', { isComposing: true }], ['Enter', { isComposing: false, keyCode: 229 }],
+    ['Process', { isComposing: false }],
+  ]) {
+    for (const forwarded of [false, true]) {
+      const f = fixture();
+      const e = key(name, props);
+      if (forwarded) assert.equal(f.inst.handleKey(e), true);
+      else { f.input.dispatch('keydown', e); assert.equal(e.stopped, true); }
+      assert.notEqual(e.defaultPrevented, true);
+      assert.equal(f.blurs(), 0);
+      assert.deepEqual(f.saved, []);
+      assert.deepEqual(f.directions, []);
+      f.input.value = '海女';
+      f.input.dispatch('keydown', key('Enter'));
+      assert.deepEqual(f.saved, ['海女']);
+      assert.equal(f.blurs(), 1);
+    }
+  }
+  {
+    const f = fixture();
+    const escaped = key('Escape');
+    f.input.dispatch('keydown', escaped);
+    assert.equal(escaped.defaultPrevented, true);
+    assert.equal(f.input.value, 'Player');
+    assert.deepEqual(f.saved, []);
+  }
+  {
+    const f = fixture();
+    f.input.dispatch('keydown', key('ArrowDown'));
+    assert.deepEqual(f.directions, ['down']);
+    assert.deepEqual(f.saved, ['あま']);
+  }
 });
 
 test('_scr_setup showArt/setBg and _scr_mode setBg cancel superseded transitions and bound DOM layers and tweens', () => {
