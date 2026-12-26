@@ -113,12 +113,50 @@ function adaptUnseenPose(rel, code, once) {
     code = once(code, '    this.isLocal = !!opts.isLocal;',
       '    this.isLocal = !!opts.isLocal;\n    this.poseUnseen = G.poseUnseen === true;\n    this.proceduralBotPose = this.poseUnseen && opts.proceduralBotPose === true;',
       'capture Worker pose ownership');
+    // The procedural rig has no source clips or motion bank. Its own root
+    // and form handling still run, including the native squid pivot.
+    code = once(code, '    this.sourceMotion?.advance(dt, s);',
+      '    if (!this.proceduralBotPose) this.sourceMotion?.advance(dt, s);',
+      'skip disabled Worker source locomotion');
+    // Keep blink timing: it consumes the same RNG as recoil. Expression
+    // channels are only applied by the face and finger work already omitted.
+    code = once(code, '    this._blinkTick(dt);\n    // expression weights',
+      '    this._blinkTick(dt);\n    if (this.proceduralBotPose) { this._effort = 0; return; }\n    // expression weights',
+      'skip unused Worker expressions after blink');
+    // weapon-detail-motion passes these coefficients directly on the
+    // procedural rig. Brace, torso, head and crouch still use the native rc.
+    code = once(code, 'const rc = this.hold.rc, sp = this.sp, w = TAU * rc.hz;',
+      'const rc = this._botRecoil || this.hold.rc, sp = this.sp, w = TAU * rc.hz;',
+      'read Worker recoil impulse');
+    code = once(code, '    const rc = H.rc;\n    const rp = sprA(sp, S_RCP, 0, rc.hz, rc.z, dt), rz = sprA(sp, S_RCZ, 0, rc.hz, rc.z, dt);',
+      '    const rc = H.rc, spring = this._botRecoil || rc;\n    const rp = sprA(sp, S_RCP, 0, spring.hz, spring.z, dt), rz = sprA(sp, S_RCZ, 0, spring.hz, spring.z, dt);',
+      'read Worker recoil spring');
+    code = once(code, '    sprA(sp, S_RCY, 0, rc.hz * 1.3, 0.5, dt); sprA(sp, S_RCR, 0, rc.hz * 1.3, 0.5, dt);',
+      '    sprA(sp, S_RCY, 0, spring.hz * 1.3, 0.5, dt); sprA(sp, S_RCR, 0, spring.hz * 1.3, 0.5, dt);',
+      'read Worker recoil jitter');
+    // The arm rotations are written in full by FK, then consumed only as
+    // quaternions by IK and weapon sockets. No one reads their Euler mirrors
+    // in the simulation. Clavicles DO have Euler readers (foregrip reach).
+    code = once(code, '    this.bones = byName; this.boneList = bones;',
+      `    this.bones = byName; this.boneList = bones;
+    if (this.proceduralBotPose) {
+      const noop = () => {};
+      for (const n of ['uArmL','uArmR','fArmL','fArmR','handL','handR']) byName[n].quaternion._onChange(noop);
+    }`, 'omit Worker IK arm Euler mirrors');
     // The native pose already has ankle targets relative to the actor. With
     // no visible shoes, keep those targets and skip planting and leg IK.
     // The hip drop, arms, weapon anchor, recoil and both hands remain live.
     code = once(code, 'if (!this.sourceMotion?.active) this._updateFeet(dt, s);',
       'if (!this.proceduralBotPose && !this.sourceMotion?.active) this._updateFeet(dt, s);',
       'use native ankle targets for the Worker bot rig');
+    code = once(code, '    if (!_sourceLegsOwnPose) for (let i = 0; i < 2; i++) {',
+      `    if (this.proceduralBotPose) {
+      this._fL.fromArray(P, FOOTL);
+      this._fR.fromArray(P, FOOTR);
+    } else if (!_sourceLegsOwnPose) for (let i = 0; i < 2; i++) {`, 'read only ankle positions for Worker pelvis drop');
+    code = once(code, '      // keep swing-foot targets inside the leg\'s reach (a soft knee, never a locked, popping leg)\n      for (let i = 0; i < 2; i++) {',
+      '      // keep swing-foot targets inside the leg\'s reach (a soft knee, never a locked, popping leg)\n      if (!this.proceduralBotPose) for (let i = 0; i < 2; i++) {',
+      'omit unused Worker swing-foot target correction');
     code = once(code, 'if (!_sourceLegsOwnPose &&',
       'if (!this.proceduralBotPose && !_sourceLegsOwnPose &&',
       'skip leg IK on the procedural Worker rig');

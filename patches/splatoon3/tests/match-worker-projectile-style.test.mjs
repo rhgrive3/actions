@@ -1,3 +1,4 @@
+import { packedKeys } from '../runtime/match-bridge.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -84,7 +85,8 @@ test('Worker generic ink draws preserve the authored shape and zero-size suppres
       w.G.projectiles.list = [round];
       w.frame([{ id: 1, count: 1 }]);
       const message = receiveMessageOnPort(port2).message;
-      const { keys, values } = message.shots[0].body;
+      const { keys: table, values } = message.shots[0].body;
+      const keys = packedKeys(table);
       assert.equal(values[keys.indexOf('vis')], round.vis);
       assert.equal(keys.includes('catalogVisual'), false);
       system.list = [];
