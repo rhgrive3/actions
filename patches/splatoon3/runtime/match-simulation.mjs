@@ -11,6 +11,7 @@ import { Input } from '../../../src/core/input.js';
 import * as THREE from 'three';
 import { FixedClock, runSimulation } from './clock.mjs';
 import { prepareKitModels } from './special-presentation.mjs';
+import { specialPresentationToken } from './special-presentation-owner.mjs';
 import { prepareMatchCaches } from './match-warmup.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
 import {
@@ -24,6 +25,7 @@ import {
   recordWake,
   replay,
   wallDropView,
+  workerSpecialSnapshot,
 } from './match-bridge.mjs';
 
 const events = [];
@@ -303,9 +305,11 @@ async function init(d) {
     if (verify) return;
     // A reply may cover several render intervals. Keep the actual pose
     // calls and their order relative to triggers, including deferred ticks.
+    const actor = m.actors[index];
     const update = ch.update;
     ch.update = function (dt, anim) {
       const { s3Clock: clock } = game;
+      const special = snapshotSpecial(actor);
       events.push([
         'pose',
         {
@@ -317,6 +321,7 @@ async function init(d) {
           rotation: this.root.quaternion.toArray(),
           visible: this.visible,
           hurt: this.hurt,
+          ...(special ? { special } : {}),
           hold: m.actors[index].s3?.squidSpawn?.phase === 'aim',
           advancing: clock.advancing,
           finalTick: clock.finalTick,
@@ -327,7 +332,8 @@ async function init(d) {
     };
     const trigger = ch.trigger;
     ch.trigger = function (name, arg) {
-      events.push(['trigger', { index, name, arg: typeof arg === 'object' ? fields(arg) : arg }]);
+      const special = snapshotSpecial(actor);
+      events.push(['trigger', { index, name, arg: typeof arg === 'object' ? fields(arg) : arg, ...(special ? { special } : {}) }]);
       return trigger.call(this, name, arg);
     };
   });
@@ -395,8 +401,14 @@ function step(d, hidden = false) {
   }
 }
 
+function snapshotSpecial(actor) {
+  // Some native updates temporarily hide the gameplay token while posing.
+  return actor.alive ? workerSpecialSnapshot(specialPresentationToken(actor)) : undefined;
+}
+
 function actorFields(a) {
   const body = fields(a);
+  delete body.specialActive; // owned by the explicit presentation snapshot
   // A late response must not clear a touch waiting for its input sample.
   delete body._catalogueCheerPending;
   delete body._signalUpPending;
@@ -451,6 +463,7 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
       actors: m.actors.map((a) => ({
         body: actorFields(a),
         jump: a.superJumpState && fields(a.superJumpState),
+        special: snapshotSpecial(a),
         anim: fields(a.anim),
         stats: fields(a.stats),
         intent: fields(a.intent),

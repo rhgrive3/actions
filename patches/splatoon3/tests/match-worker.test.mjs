@@ -22,7 +22,13 @@ import {
   replay,
   withRandom,
   wallDropView,
+  fields,
+  restore,
+  applyWorkerSpecial,
+  workerSpecialSnapshot,
+  workerSpecialPoseChanged,
 } from '../runtime/match-bridge.mjs';
+import { specialPresentationToken, withSpecialPresentation } from '../runtime/special-presentation-owner.mjs';
 import { FixedClock } from '../runtime/clock.mjs';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import { createSmoother } from '../runtime/match-smooth.mjs';
@@ -1148,4 +1154,114 @@ test('泳ぎの水膜は、コピーではなく画面側のキャラ自身へ1�
   assert.equal(page[0].wallHit.hit, false);
   assert.equal(page[1].wallHit.hit, true);
   assert.deepEqual(page[1].wallHit.point.toArray(), [1, 2, 3]);
+});
+
+
+function workerSpecialFixture() {
+  const load = file => readFileSync(new URL('../runtime/' + file, import.meta.url), 'utf8');
+  const view = vm.runInNewContext(
+    load('match-view.mjs').replace(/^import .*;$/gm, '').replaceAll('export function', 'function') + '\npresent',
+    { THREE, restore, applyWorkerSpecial, workerSpecialPoseChanged, holdSpawnPose() {}, advanceIntroPresentation() {},
+      replayPaint() {}, emit() {} }
+  );
+  const snapshots = vm.runInNewContext(
+    load('match-simulation.mjs').match(/function (?:snapshotSpecial|actorFields)\(a(?:ctor)?\) \{[\s\S]*?\n\}/g).join('\n') +
+      '\n({ snapshotSpecial, actorFields })',
+    { fields, workerSpecialSnapshot, specialPresentationToken }
+  );
+  const vec = [0, 0, 0], quat = [0, 0, 0, 1], set = () => ({ fromArray() {} });
+  const trace = [];
+  const actors = [0, 1].map(index => {
+    const actor = { alive: true, specialActive: null, s3: {}, anim: { localMove: {} }, intent: {}, stats: {}, weaponRunner: {} };
+    const sample = (kind, dt) => {
+      const token = actor.specialActive;
+      trace.push({ index, kind, dt, token, id: token?.id, phase: token?.phase, pose: token?.pose });
+    };
+    actor.character = {
+      visible: true, root: { position: set(), quaternion: set() },
+      setVisible(visible) { this.visible = visible; }, setHurt() {},
+      trigger(name) { sample(name); }, update(dt) { sample('pose', dt); this.held = actor.specialActive?.id ?? null; }
+    };
+    return actor;
+  });
+  const m = { actors };
+  const G = {
+    rig: {}, game: { s3Clock: {} }, teamColors: [],
+    paint: { grid: [], counts: [], useFixedPaintClock() {} },
+    projectiles: { list: [], bombs: [], inkFlight: {}, _syncChargingSights() {}, _draw() {} }
+  };
+  const row = (sim = { alive: true }, visible = true) => ({
+    body: snapshots.actorFields(sim), special: snapshots.snapshotSpecial(sim),
+    stats: {}, intent: {}, anim: {}, s3: {}, runner: {}, move: {}, root: vec, rotation: quat, visible
+  });
+  const pose = (index, sim) => ['pose', { index, dt: 1 / 60, ...row(sim) }];
+  const present = (actorRows, events = []) => view(G, m, structuredClone({
+    count: 1, targets: [], cells: [], atlas: [], counts: [0, 0], shots: [], bombs: [], actors: actorRows, events
+  }));
+  return { actors, trace, row, pose, present, snapshots };
+}
+
+test('Worker specials mirror hold, throw, vehicle pose and expiration in replay order', () => {
+  const f = workerSpecialFixture();
+  const storm = { alive: true, specialActive: { id: 'storm', t: 0, phase: 'hold' } };
+  const crab = { alive: true, specialActive: { id: 'crabTank', pose: 'shooter', activation: 51 } };
+  const hold = f.pose(0, storm), ride = f.pose(1, crab);
+  storm.specialActive.phase = 'throw';
+  const thrown = ['trigger', { index: 0, name: 'throw', ...f.row(storm) }];
+  crab.specialActive.pose = 'ball';
+  f.present([f.row(), f.row(crab)], [f.pose(0, { alive: true }), hold, ride, thrown, f.pose(1, crab), f.pose(0, { alive: true })]);
+  assert.deepEqual(f.trace.map(x => [x.index, x.kind, x.id, x.phase, x.pose]), [
+    [0, 'pose', undefined, undefined, undefined],
+    [0, 'pose', 'storm', 'hold', undefined],
+    [1, 'pose', 'crabTank', undefined, 'shooter'],
+    [0, 'throw', 'storm', 'throw', undefined],
+    [1, 'pose', 'crabTank', undefined, 'ball'],
+    [0, 'pose', undefined, undefined, undefined]
+  ]);
+  assert.strictEqual(f.trace[1].token, f.trace[3].token, 'same object across frames and a trigger');
+  assert.strictEqual(f.trace[2].token, f.trace[4].token, 'same object across a vehicle pose toggle');
+  assert.equal(f.actors[0].specialActive, null);
+  assert.equal(f.actors[1].character.held, 'crabTank');
+});
+
+test('Worker final snapshot retires a held model without a pose and restarts same-id specials', () => {
+  const f = workerSpecialFixture();
+  const sim = { alive: true, specialActive: { id: 'trizooka', phase: 'charge', t: 0 } };
+  f.present([f.row(sim), f.row()], [f.pose(0, sim)]);
+  const first = f.actors[0].specialActive;
+  assert.equal(f.actors[0].character.held, 'trizooka');
+  sim.specialActive.t = 1 / 60;
+  f.present([f.row(sim), f.row()], [f.pose(0, sim)]);
+  assert.strictEqual(f.actors[0].specialActive, first);
+  sim.specialActive = { id: 'trizooka', phase: 'charge', t: 0 };
+  f.present([f.row(sim), f.row()], [f.pose(0, sim)]);
+  assert.notStrictEqual(f.actors[0].specialActive, first);
+  sim.specialActive = null;
+  f.present([f.row(sim), f.row()]);
+  assert.equal(f.actors[0].specialActive, null);
+  assert.equal(f.actors[0].character.held, null);
+  assert.equal(f.trace.at(-1).dt, 0, 'presentation-only refresh');
+  sim.specialActive = { id: 'trizooka', phase: 'charge', t: 0 };
+  f.present([f.row(sim), f.row()], [f.pose(0, sim)]);
+  sim.alive = false;
+  f.present([f.row(sim, false), f.row()]);
+  assert.equal(f.actors[0].specialActive, null);
+  assert.equal(f.actors[0].character.visible, false, 'death hides the child device and clears the token');
+  sim.alive = true;
+  sim.specialActive = null;
+  f.present([f.row(sim), f.row()], [f.pose(0, sim)]);
+  assert.equal(f.actors[0].character.held, null, 'respawn cannot reuse the prior model');
+});
+
+test('Worker special snapshot admits only bounded presentation scalars, including temporarily masked poses', () => {
+  const f = workerSpecialFixture();
+  const sim = { alive: true, specialActive: null };
+  const token = { id: 'tripleSplashdown', phase: 'drop', age: .1, activation: 54, pose: 'A'.repeat(65),
+    t: Infinity, armor: true, origin: { actor: sim } };
+  const packet = withSpecialPresentation(sim, token, () => true, () => f.snapshots.snapshotSpecial(sim));
+  assert.deepEqual({ ...packet, epoch: 0 }, { epoch: 0, id: 'tripleSplashdown', phase: 'drop', age: .1, activation: 54 });
+  assert.equal(sim.specialActive, null, 'authority never mutated');
+  assert.equal(f.snapshots.snapshotSpecial(sim), undefined);
+  assert.equal(f.snapshots.snapshotSpecial({ ...sim, alive: false, specialActive: token }), undefined);
+  assert.equal(Object.hasOwn(f.snapshots.actorFields(sim), 'specialActive'), false);
 });

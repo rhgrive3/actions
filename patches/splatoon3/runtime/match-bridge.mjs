@@ -26,6 +26,43 @@ export function restore(target, data, THREE) {
   }
 }
 
+// A delegated actor has no gameplay in the presentation realm. Copy only
+// what the held-device and pose readers need, not a state machine or models.
+const specialWireKeys = ['id', 'phase', 'pose', 't', 'age', 'activation'];
+const specialWireEpochs = new WeakMap();
+let nextSpecialWireEpoch = 0;
+const specialViewEpochs = new WeakMap();
+
+export function workerSpecialSnapshot(token) {
+  if (typeof token?.id !== 'string' || !token.id.length || token.id.length > 64) return undefined;
+  let epoch = specialWireEpochs.get(token);
+  if (epoch === undefined) specialWireEpochs.set(token, (epoch = ++nextSpecialWireEpoch));
+  const row = { epoch };
+  for (const key of specialWireKeys) {
+    const v = token[key];
+    if (typeof v === 'string' ? v.length <= 64 : Number.isFinite(v)) row[key] = v;
+  }
+  return row;
+}
+
+export function applyWorkerSpecial(actor, row) {
+  if (!row) {
+    actor.specialActive = null;
+    return;
+  }
+  let token = actor.specialActive;
+  // Several native animations compare token identity, not the id string.
+  if (specialViewEpochs.get(token) !== row.epoch) {
+    token = actor.specialActive = {};
+    specialViewEpochs.set(token, row.epoch);
+  }
+  for (const key of specialWireKeys) token[key] = row[key];
+}
+
+export function workerSpecialPoseChanged(a, b) {
+  return a?.epoch !== b?.epoch || a?.phase !== b?.phase || a?.pose !== b?.pose;
+}
+
 export function sampleInput(input, consumeGyro) {
   const { mobile: m, pad: p } = input;
   const touch = m?.active && m.root;

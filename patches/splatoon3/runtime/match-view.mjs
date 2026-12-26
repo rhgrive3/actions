@@ -4,10 +4,11 @@ import { holdSpawnPose } from './spawn-pose-motion.mjs';
 import { emit } from '../../../src/core/ctx.js';
 import { captureFinishMapSnapshot } from './turf-finish.mjs';
 import { advanceIntroPresentation } from './intro-presentation.mjs';
-import { presentWake, replayPaint, restore, withRandom } from './match-bridge.mjs';
+import { applyWorkerSpecial, presentWake, replayPaint, restore, withRandom, workerSpecialPoseChanged } from './match-bridge.mjs';
 
 const _oldShots = new Map();
 const _oldBombs = new Map();
+const posedSpecial = new WeakMap();
 
 // Each record is an existing PaintSystem._pushQuad call or a draw/dry
 // boundary. No body stamp, growth or turf credit may run twice.
@@ -81,7 +82,10 @@ function pose(G, a, row) {
     ch.root.quaternion.fromArray(row.rotation);
     restore(a.anim, row.anim, THREE);
     Object.assign(a.anim.localMove, row.move);
+    applyWorkerSpecial(a, row.special);
     ch.update(row.dt, a.anim);
+    if (row.special) posedSpecial.set(a, row.special);
+    else posedSpecial.delete(a);
   } finally {
     clock.advancing = advancing;
     clock.finalTick = finalTick;
@@ -275,8 +279,11 @@ function applyWorkerReply(G, m, d, syncMap, detail) {
       G.fx?.[value.method]?.(...args);
     } else if (kind === 'wake') presentWake(G.fx, m.actors[value.index], value);
     else if (kind === 'pose') pose(G, m.actors[value.index], value);
-    else if (kind === 'trigger') m.actors[value.index].character.trigger(value.name, value.arg);
-    else {
+    else if (kind === 'trigger') {
+      const a = m.actors[value.index];
+      applyWorkerSpecial(a, value.special);
+      a.character.trigger(value.name, value.arg);
+    } else {
       const payload = {};
       restore(payload, value.body, THREE);
       for (const [key, index] of Object.entries(value.refs)) payload[key] = m.actors[index];
@@ -293,7 +300,20 @@ function applyWorkerReply(G, m, d, syncMap, detail) {
   // owns visibility even when there was no further animation tick.
   d.actors.forEach((row, i) => {
     const a = m.actors[i];
-    if (a.character.visible !== row.visible) a.character.setVisible(row.visible);
+    const ch = a.character;
+    applyWorkerSpecial(a, row.special);
+    if (ch.visible !== row.visible) ch.setVisible(row.visible);
+    if (!row.visible) posedSpecial.delete(a);
+    else if (workerSpecialPoseChanged(posedSpecial.get(a), row.special)) {
+      // Simulation can end a visual action after its last pose (or skip a
+      // hidden pose). Refresh only the view, with no elapsed game time.
+      ch._presentationOnly = true;
+      restore(a.anim, row.anim, THREE);
+      Object.assign(a.anim.localMove, row.move);
+      ch.update(0, a.anim);
+      if (row.special) posedSpecial.set(a, row.special);
+      else posedSpecial.delete(a);
+    }
     if (d.count && !d.paused) a.presentSpawn?.(d.count / 60);
   });
   detail?.phase('eventsAndPose',t);
