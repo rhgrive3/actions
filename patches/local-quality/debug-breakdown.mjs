@@ -20,6 +20,13 @@
 // game JS, waiting for the display callback, the display update itself, and the
 // match Worker. Its plain arm sends no GPU timer query, because every query read
 // is a synchronous call that makes Safari wait for its GPU process.
+//
+// The 'full' set is all of the above in one run, plus time by function on the page
+// and in the Worker, every WebGL call, and an estimate of GPU memory. If the match
+// ends or the picture is lost on the way, it reports what it has.
+import { createScopes, wrapPresentation, watchGl, fixedWork } from './debug-scopes.mjs';
+import { estimateGpuMemory } from './gpu-memory-estimate.mjs';
+import { FLIGHT_COLUMNS } from './flight-log.mjs';
 const round = x => Number.isFinite(x) ? Math.round(x * 100) / 100 : null;
 const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 const sorted = a => [...a].sort((x, y) => x - y);
@@ -30,7 +37,7 @@ const median = a => {
 };
 const p95 = a => a.length ? sorted(a)[Math.ceil(a.length * .95) - 1] : null;
 export const BREAKDOWN_LABELS = Object.freeze({
-  live: '通常のプレイ', liveAhead: '画面の合図を待たずに次のコマを始める', liveTimed: 'GPUの時間も測る', liveNoHud: 'HUDなし', liveNoDraw: '3D描画なし',
+  live: '通常のプレイ', liveAhead: '画面の合図を待たずに次のコマを始める', liveTimed: 'GPUの時間も測る', liveNoHud: 'HUDなし', liveNoDraw: '3D描画なし', liveCalls: '処理と描画命令ごとの時間', liveBeat: 'コマの間に画面側が動けるか',
   base: '基準(停止した場面)', noDraw: '何も描かない', sceneOff: '3Dの物を全部消す', flat: '陰影計算なし',
   ink: 'インク', inkCore: '「インク下の床の省略」を切る', chars: 'キャラとブキ', level: 'ステージ', bg: '空・海・遠景', fx: '弾・飛沫・エフェクト',
   inkPlain: 'インク: 単色で塗るだけ', inkColor: 'インク: 色の計算まで', inkRelief: 'インク: 凹凸の計算まで',
@@ -41,6 +48,7 @@ export const BREAKDOWN_LABELS = Object.freeze({
 export const LIVE_ARMS = Object.freeze(['live', 'liveNoHud', 'liveNoDraw']);
 const PACE_ARMS = Object.freeze(['live', 'liveAhead']);
 const STALL_ARMS = Object.freeze(['live', 'liveTimed']);
+export const FULL_LIVE_ARMS = Object.freeze(['live', 'liveTimed', 'liveCalls', 'liveBeat', 'liveNoHud']);
 export const STALL_MS = 50;
 export const FROZEN_ARMS = Object.freeze(['noDraw', 'sceneOff', 'flat', 'ink', 'inkCore', 'chars', 'level', 'bg', 'fx', 'fxaa', 'hud', 'res60', 'res125', 'twice']);
 
@@ -78,19 +86,24 @@ export function summarizeStalls(rows) {
   const stalls = rows.filter(r => r.total >= STALL_MS), most = {};
   for (const r of stalls) { const key = PARTS.reduce((a, b) => r[b] > r[a] ? b : a); most[key] = (most[key] || 0) + 1; }
   const parts = list => Object.fromEntries([...PARTS, 'draw'].map(k => [k, round(mean(list.map(r => r[k])))]));
-  return { frames: rows.length, each: Object.fromEntries(['total', ...PARTS, 'draw'].map(k => [k, spread(rows.map(r => r[k]))])),
+  const beat = rows.some(r => Number.isFinite(r.stuck)) ? { stuck: spread(rows.map(r => r.stuck)), stuckInStalls: round(mean(stalls.map(r => r.stuck))) } : {};
+  return { frames: rows.length, each: Object.fromEntries(['total', ...PARTS, 'draw'].map(k => [k, spread(rows.map(r => r[k]))])), ...beat,
     stalls: stalls.length, stallMs: round(mean(stalls.map(r => r.total))), stallParts: stalls.length ? parts(stalls) : null, largestPart: most,
     worst: [...stalls].sort((a, b) => b.total - a.total).slice(0, 8).map(r => [r.total, r.js, r.wait, r.show, r.worker, r.draw].map(round)) };
 }
-// The same arithmetic every time: it slows down only when the processor does.
-function fixedWork(now) {
-  const a = new Float64Array(1024), times = [];
-  for (let k = 0; k < 5; k++) {
-    const t = now();
-    for (let i = 0; i < 1500000; i++) { const j = i & 1023; a[j] = a[(j + 7) & 1023] * .5 + Math.sqrt(i + j); }
-    times.push(now() - t);
-  }
-  return median(times);
+// Per match step: [own ms, ms with everything inside, calls, longest single call].
+export function summarizeScopes(rows, per) {
+  const sum = {}, count = rows.reduce((n, r) => n + per(r), 0);
+  for (const r of rows) for (const [label, v] of Object.entries(r.scopes)) { const to = sum[label] ||= [0, 0, 0, 0]; for (let i = 0; i < 3; i++) to[i] += v[i]; to[3] = Math.max(to[3], v[3]); }
+  return count ? Object.fromEntries(Object.entries(sum).sort((a, b) => b[1][0] - a[1][0]).map(([label, v]) => [label, [round(v[0] / count), round(v[1] / count), round(v[2] / count), round(v[3])]])) : null;
+}
+const topScopes = scopes => Object.entries(scopes).sort((a, b) => b[1][0] - a[1][0]).slice(0, 6).map(([label, v]) => [label, round(v[0]), v[2]]);
+export function summarizeWorker(rows) {
+  if (!rows.length) return null;
+  const perStep = r => r.ms / r.steps, slowest = [...rows].sort((a, b) => perStep(b) - perStep(a)), few = slowest.slice(0, Math.max(1, Math.ceil(rows.length * .05)));
+  return { messages: rows.length, steps: rows.reduce((n, r) => n + r.steps, 0), msPerStep: spread(rows.map(perStep)), scopes: summarizeScopes(rows, r => r.steps),
+    slowest5pct: { msPerStep: round(mean(few.map(perStep))), scopes: summarizeScopes(few, r => r.steps) },
+    worst: slowest.slice(0, 5).map(r => ({ ms: round(r.ms), steps: r.steps, top: topScopes(r.scopes) })) };
 }
 
 export function summarizeBlocks(blocks, base = 'base') {
@@ -220,14 +233,15 @@ export function breakdownBlockedReason(game, world, env = globalThis) {
 
 export async function runBreakdown({ set = 'parts', game, world = game && globalThis.__G, env = globalThis, now = () => performance.now(),
   keep = null, onProgress = () => {}, signal = null, flatMaterial = null, liveRounds = 4, frozenRounds = 4, liveMs = 1200, liveSkipMs = 350,
-  frames = 18, skipFrames = 6, blockMs = 900, budgetMs = 80000 } = {}) {
+  frames = 18, skipFrames = 6, blockMs = 900, budgetMs = 80000, fullLiveMs = 2000 } = {}) {
   const blocked = breakdownBlockedReason(game, world, env);
   if (blocked) throw new Error(blocked);
-  const deep = set === 'deep';
-  const stallSet = set === 'stall', paceSet = set === 'pace', liveOnly = paceSet || stallSet;
-  const liveArms = paceSet ? PACE_ARMS : stallSet ? STALL_ARMS : LIVE_ARMS;
+  const deep = set === 'deep', full = set === 'full';
+  const stallSet = set === 'stall' || full, paceSet = set === 'pace', liveOnly = paceSet || set === 'stall';
+  const liveArms = full ? FULL_LIVE_ARMS : paceSet ? PACE_ARMS : stallSet ? STALL_ARMS : LIVE_ARMS;
   if (deep) { liveRounds = 0; frozenRounds = 6; }
   if (liveOnly) { liveRounds = 6; frozenRounds = 0; liveMs = Math.max(liveMs, 2000); }
+  if (full) { liveMs = Math.max(liveMs, fullLiveMs); frozenRounds = Math.min(frozenRounds, 3); budgetMs = 200000; }
   const afterPaint = game.platform?.driver?.afterPaint?.() ?? null;
   const R = game.R, renderer = R.renderer, gl = renderer.getContext(), canvas = renderer.domElement, match = world.match, platform = game.platform;
   const timer = gpuTimer(gl), undo = [], live = [], frozen = [], skipped = {}, startedAt = now();
@@ -279,6 +293,12 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     if (paceSet) { const old = game.frameAhead; undo.push(() => { game.frameAhead = old; }); }
     const total = liveRounds + frozenRounds;
     const speed = [], tick = { sim: [], pack: [], trip: [], steps: [] }, driver = platform?.driver;
+    const work = [], frameScopes = [], workerSpeed = [], decode = [], missing = {};
+    let scopes = null, glCalls = null, busy = 0, stuck = 0, askSpeed = false;
+    const glTotal = {}, glSlow = [], memory = [];
+    const detailed = () => full && ['liveCalls', 'liveBeat', 'liveNoHud'].includes(block?.arm);
+    const sampleMemory = () => { if (full) try { memory.push(estimateGpuMemory(world, R)); } catch (error) { memory.push({ error: String(error).slice(0, 80) }); } };
+    sampleMemory();
     if (stallSet) {
       const applied = () => game.matchWorkerStats?.presentMs || 0;
       let called = 0, ended = null, js = 0, draw = 0, workerAt = 0, workerCalled = 0;
@@ -293,28 +313,56 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
             const delivered = !args[2] && called >= ended;
             const at = delivered ? called : start, workerAtCall = delivered ? workerCalled : worker;
             block.rows.push({ total: start - ended + js, js, wait: Math.max(0, at - ended - (workerAtCall - workerAt)),
-              show: Math.max(0, start - at - (worker - workerAtCall)), worker: worker - workerAt, draw });
+              show: Math.max(0, start - at - (worker - workerAtCall)), worker: worker - workerAt, draw, ...(block.arm === 'liveBeat' ? { stuck } : {}) });
           }
-          drawMs = 0;
+          drawMs = 0; stuck = 0;
           try { return callback.apply(this, args); }
-          finally { ended = now(); js = ended - start; draw = drawMs; workerAt = applied(); }
+          finally { ended = now(); js = ended - start; busy += js; draw = drawMs; workerAt = applied();
+            if (scopes) { const row = scopes.take(); if (block && start >= block.from) frameScopes.push({ ms: js, scopes: row }); } }
         });
       }
       // The match Worker times its own steps when a message carries a tag.
       const sent = new Map(); let tag = 0;
-      own(game, '_iwDebugPhases', { awaiting: true, now, stampSend(message) { message.profilerTag = ++tag; if (sent.size > 64) sent.clear(); sent.set(tag, now()); },
-        receive(data, arrival) {
+      own(game, '_iwDebugPhases', { awaiting: true, now, stampSend(message) { message.profilerTag = ++tag; if (sent.size > 64) sent.clear(); sent.set(tag, now());
+          if (full && (detailed() || askSpeed)) { message.profilerDetail = { scopes: detailed(), speed: askSpeed }; askSpeed = false; } },
+        receive(data, arrival, read) {
           const v = data?.profilerTimes, at = v && sent.get(v.tag);
           if (at === undefined) return false;
           sent.delete(v.tag);
+          if (Number.isFinite(v.speed)) workerSpeed.push(v.speed);
+          if (Number.isFinite(read)) decode.push(read - arrival);
+          if (v.missing) missing.worker = v.missing;
+          if (v.scopes) { if (block && at >= block.from && data.count > 0) work.push({ ms: v.sim, steps: data.count, scopes: v.scopes }); return false; }
           if (block && at >= block.from && data.count > 0) { tick.sim.push(v.sim / data.count); tick.pack.push(v.pack); tick.trip.push(arrival - at); tick.steps.push(data.count); }
           return false;
         } });
     }
+    // How long the page thread cannot run anything, apart from the game's own work.
+    let beating = false;
+    const beat = async () => {
+      if (!channel) return;
+      beating = true;
+      const applied = () => game.matchWorkerStats?.presentMs || 0;
+      for (let at = now(), js = busy, w = applied(); beating;) {
+        await task(); const t = now(), v = applied();
+        stuck = Math.max(stuck, t - at - (busy - js) - (v - w)); at = t; js = busy; w = v;
+      }
+    };
+    const detail = () => {
+      scopes = createScopes(now); wrapPresentation(scopes, world, game);
+      glCalls = watchGl(gl, now, () => scopes?.current ?? null);
+      return () => {
+        missing.page = scopes.missing; glCalls.restore(); scopes.restore();
+        for (const [name, v] of Object.entries(glCalls.calls)) if (v[0]) { const to = glTotal[name] ||= [0, 0, 0]; to[0] += v[0]; to[1] += v[1]; to[2] = Math.max(to[2], v[2]); }
+        glSlow.push(...glCalls.slow); scopes = glCalls = null;
+      };
+    };
+    let glFrames = 0, groups = null, usable = [], stopped = null, played = null;
+    try {
     for (let r = 0; r < liveRounds; r++) {
-      if (stallSet) speed.push(fixedWork(now));
+      if (stallSet) { speed.push(fixedWork(now)); askSpeed = full; }
       onProgress(r / total, 'プレイ中の測定');
-      for (const arm of planRound(liveArms.slice(1), r, 1, 'live')) {
+      for (const arm of planRound(liveArms.slice(1), r, full ? 2 : 1, 'live')) {
         check();
         const restore = arm === 'liveNoHud' ? hideOverlays(env, canvas, keep) : null;
         drawNothing = arm === 'liveNoDraw';
@@ -322,14 +370,15 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         const posted = platform?.driver?.metrics?.posted || 0, early = platform?.driver?.metrics?.ahead || 0;
         const ticks = game.s3Clock?.ticks, work = game._iwWorkAcc || 0, workN = game._iwWorkN || 0, t0 = now();
         block = { arm, gap: [], gpu: [], cpu: [], from: t0 + liveSkipMs, ...(stallSet ? { rows: [] } : {}) }; last = null;
-        const lag = [];
+        const lag = [], undetail = arm === 'liveCalls' ? detail() : null, framesAt = driver?.metrics?.frames || 0;
+        if (arm === 'liveBeat') beat();
         try { while (now() - t0 < liveSkipMs + liveMs) {
           await next(); check(); timer.poll();
           // Fixed ticks handed to the match Worker and not answered yet.
           const w = game.matchWorkerStats;
           if (w?.state === 'running' && now() >= block.from && Number.isFinite(w.sentTicks - w.ticks)) lag.push(w.sentTicks - w.ticks);
         } }
-        finally { restore?.(); drawNothing = false; }
+        finally { restore?.(); undetail?.(); beating = false; drawNothing = false; if (undetail) glFrames += (driver?.metrics?.frames || 0) - framesAt; }
         const n = (game._iwWorkN || 0) - workN;
         block.jsMs = n > 0 ? round(((game._iwWorkAcc || 0) - work) * 1000 / n) : null;
         block.ticksPerSecond = Number.isFinite(ticks) ? round((game.s3Clock.ticks - ticks) * 1000 / (now() - t0)) : null;
@@ -339,16 +388,17 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       }
       onProgress((r + 1) / total, 'プレイ中の測定');
     }
+    played = game.flightLog?.rows() ?? null; // the frozen part would push the play out of it
     // Same picture from here on. The platform driver skips every frozen frame.
     if (!liveOnly) { game.debug.freeze(); undo.push(() => game.debug.unfreeze()); }
-    const groups = groupScene(world), scene = world.scene;
+    groups = groupScene(world); const scene = world.scene;
     undo.push(() => { if (renderer.getPixelRatio() !== ratio) setPixelRatio(R, ratio); });
     const material = flatMaterial ? flatMaterial() : null;
     if (material) undo.push(() => material.dispose());
     const hide = key => groups[key].length ? hideMeshes(groups[key]) : null;
     const inkMesh = groups.ink.find(o => /^native-game-ink/.test(o.name)), inkMaterial = inkMesh?.material;
     let variant = null, pace = null;
-    if (deep && inkMaterial?.onBeforeCompile) {
+    if ((deep || full) && inkMaterial?.onBeforeCompile) {
       const compile = inkMaterial.onBeforeCompile, key = inkMaterial.customProgramCacheKey;
       // three.js keeps every program of a material, so each variant compiles once.
       undo.push(() => { inkMaterial.needsUpdate = true; });
@@ -377,8 +427,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     };
     for (const key of ['ink', 'inkCore', 'chars', 'level', 'bg', 'fx']) arms[key] = () => hide(key);
     // Compile and allocate every variant before anything is timed.
-    const usable = [];
-    for (const arm of liveOnly ? [] : deep ? DEEP_ARMS : FROZEN_ARMS) {
+    for (const arm of liveOnly ? [] : full ? new Set([...FROZEN_ARMS, ...DEEP_ARMS]) : deep ? DEEP_ARMS : FROZEN_ARMS) {
       check(); await next();
       let restore = null;
       try { restore = arms[arm](); if (restore) {
@@ -441,7 +490,14 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         if (!skipped[arm]) frozen.push(current);
       }
     }
-    for (let i = 0; i < 30 && timer.poll(); i++) await next();
+    } catch (error) {
+      // A long run keeps what it has when the match ends or the picture is lost.
+      if (!full || !live.length) throw error;
+      stopped = String(error?.message || error).slice(0, 160);
+    }
+    groups ||= groupScene(world);
+    sampleMemory();
+    for (let i = 0; i < 30 && !stopped && timer.poll(); i++) await next();
     const revision = /_versions\/([a-f\d]{12})/.exec(env.document.baseURI || '')?.[1] ?? null;
     let gpuName = null;
     try { const info = gl.getExtension('WEBGL_debug_renderer_info'); gpuName = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)).slice(0, 80) : null; } catch { /* masked */ }
@@ -460,6 +516,14 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       speed.push(fixedWork(now));
       Object.assign(report, { fixedWorkMs: speed.map(round), workerStep: Object.fromEntries(Object.entries(tick).map(([k, v]) => [k, spread(v)])) });
     }
+    if (full) {
+      const per = Math.max(1, glFrames), list = Object.entries(glTotal).map(([name, v]) => [name, round(v[0] / per), round(v[1] / per), round(v[2])]);
+      const timedMost = [...list].sort((a, b) => b[2] - a[2]).slice(0, 20), calledMost = [...list].sort((a, b) => b[1] - a[1]).slice(0, 12);
+      Object.assign(report, { stopped, workerDetail: summarizeWorker(work), workerFixedWorkMs: workerSpeed.map(round), workerReadMs: spread(decode),
+        pageDetail: { frames: frameScopes.length, scopes: summarizeScopes(frameScopes, () => 1), worst: [...frameScopes].sort((a, b) => b.ms - a.ms).slice(0, 6).map(r => ({ ms: round(r.ms), top: topScopes(r.scopes) })) },
+        glCalls: { frames: glFrames, perFrame: Object.fromEntries([...new Map([...timedMost, ...calledMost].map(v => [v[0], v.slice(1)]))]), slow: glSlow.length, slowest: glSlow.sort((a, b) => b[0] - a[0]).slice(0, 16).map(v => [round(v[0]), ...v.slice(1)]) },
+        gpuMemory: memory, notWrapped: missing, logColumns: FLIGHT_COLUMNS, log: played ?? game.flightLog?.rows() ?? null });
+    }
     const frozenSummary = summarizeBlocks(frozen.filter(b => !skipped[b.arm]));
     const beats = frozen.flatMap(b => b.beat || []), shown = skipped.free ? [] : frozen.flatMap(b => b.shown || []);
     // Per frame: ms from the end of the draw to the next frame, the longest
@@ -467,7 +531,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     if (beats.length) frozenSummary.beat.wait = { ms: round(median(beats.map(b => b[0]))), stuck: round(median(beats.map(b => b[1]))), stuckP95: round(p95(beats.map(b => b[1]))), tasks: median(beats.map(b => b[2])) };
     if (shown.length) frozenSummary.free.framesPerDraw = round(mean(shown));
     Object.assign(report, {
-      complete: true, seconds: round((now() - startedAt) / 1000), revision,
+      complete: !stopped, seconds: round((now() - startedAt) / 1000), revision,
       where: { stage: world.level?.layout?.id || world.level?.manifest?.id || game.mapDef?.id || null, weapon: match.local?.weaponId || match.local?.weapon?.id || null,
         actors: match.actors?.length ?? null, quality: game.settings?.quality ?? null, shadows: renderer.shadowMap?.enabled ?? null, timeLeft: round(match.time),
         worker: game.matchWorkerStats?.state ?? null },
@@ -517,7 +581,7 @@ export async function openBreakdown({ set = 'parts', game, env = globalThis, wor
   for (const type of ['pointerdown', 'touchstart', 'mousedown', 'click']) panel.addEventListener(type, e => e.stopPropagation());
   button('中止', () => abort.abort());
   panel.append(text, bar); doc.body.appendChild(panel);
-  const guide = set === 'pace' || set === 'stall' ? '約45秒。いつもどおり遊び続けてください。' : '約1分。画面が点滅しますが正常です。触らずに待ってください。';
+  const guide = set === 'full' ? '約2分。前半はいつもどおり遊び続けてください。\n後半は画面が止まって点滅しますが正常です。触らずに待ってください。' : set === 'pace' || set === 'stall' ? '約45秒。いつもどおり遊び続けてください。' : '約1分。画面が点滅しますが正常です。触らずに待ってください。';
   text.textContent = '内訳を測定中 0%\n' + guide;
   let report = null, percent = -1;
   try {
@@ -532,8 +596,8 @@ export async function openBreakdown({ set = 'parts', game, env = globalThis, wor
   if (report) {
     const rows = breakdownRows(report), n = (v, plus) => v == null ? '–' : (plus && v > 0 ? '+' : '') + v.toFixed(1), base = report.frozen.base, live = report.live.live;
     const after = report.live.liveAhead, between = live?.between;
-    text.textContent = '測定完了。「結果をコピー」を押して送ってください。\n\n' + (after ?
-      '今の動き: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms\n合図を待たない: 1コマ ' + (after.gap?.mean ?? '–') + 'ms' : between ?
+    text.textContent = (report.stopped ? '途中で止まりました(' + report.stopped + ')。そこまでの' : '測定完了。') + '「結果をコピー」を押して送ってください。\n\n' + (after ?
+      '今の動き: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms\n合図を待たない: 1コマ ' + (after.gap?.mean ?? '–') + 'ms' : between && set === 'stall' ?
       '1コマ ' + (live.gap?.mean ?? '–') + 'ms\n' + STALL_MS + 'ms以上の停止: ' + between.stalls + '回 / ' + between.frames + 'コマ' :
       (live ? '通常のプレイ: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms / GPU ' + (live?.gpu?.p50 ?? '–') + 'ms\n' : '') +
       '停止した場面: 1コマ ' + (base?.gap?.mean ?? '–') + 'ms / GPU ' + (base?.gpu?.p50 ?? '–') + 'ms\n\n' +

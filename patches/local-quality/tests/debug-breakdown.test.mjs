@@ -301,3 +301,33 @@ test('an early frame counts as waiting even when a display callback was passed o
   const { frames, each } = report.live.live.between;
   assert.ok(frames > 0); assert.equal(each.show.max, 0); assert.ok(each.wait.p50 >= 12);
 });
+
+test('the full set measures everything in one run and puts it all back', async t => {
+  const f = fixture(), { game, tick, world } = f, phases = [];
+  let playing = true; t.after(() => { playing = false; });
+  class Driver {
+    metrics = { posted: 0, ahead: 0, frames: 0 };
+    afterPaint() { return true; }
+    _deliver(at) { tick(2); this._callback(at); }
+    _callback() { this.metrics.frames++; game.hud.update(); const p = game._iwDebugPhases, message = {};
+      if (!p) return;
+      p.stampSend(message, 0); const d = message.profilerDetail; phases.push(d);
+      p.receive({ count: 2, profilerTimes: { tag: message.profilerTag, sim: 6, pack: 1, ...(d?.scopes && { scopes: { bot: [6, 6, 2, 3] }, missing: ['x'] }), ...(d?.speed && { speed: 4 }) } }, f.now(), f.now()); }
+  }
+  game.hud = { update() { tick(3); } }; const { update } = game.hud;
+  const driver = game.platform.driver = new Driver(), frame = () => f.env.requestAnimationFrame(at => { if (!playing) return; driver._deliver(at); frame(); });
+  frame();
+  world.scene.traverse = world.scene.traverseVisible;
+  const report = await runBreakdown({ ...f, ...options, fullLiveMs: 200, set: 'full' });
+  assert.equal(report.complete, true); assert.equal(report.stopped, null);
+  assert.deepEqual(Object.keys(report.live).sort(), ['live', 'liveBeat', 'liveCalls', 'liveNoHud', 'liveTimed']);
+  assert.ok(report.frozen.noDraw && report.frozen.shadowPass === undefined && report.skipped.shadowPass, 'both frozen sets run');
+  assert.ok(phases.some(d => !d) && phases.some(d => d?.scopes), 'the plain arm asks the Worker for nothing');
+  assert.equal(report.workerDetail.scopes.bot[0], 3); assert.deepEqual(report.workerFixedWorkMs, [4]);
+  assert.equal(report.pageDetail.scopes.hud[0], 3); assert.ok(report.glCalls.frames > 0);
+  assert.deepEqual([report.gpuMemory.length, report.notWrapped.worker], [2, ['x']]);
+  assert.deepEqual([game.hud.update, game._iwDebugPhases, Object.hasOwn(driver, '_callback')], [update, undefined, false]);
+  // The match ends in the middle: what was measured so far is still reported.
+  const cut = await runBreakdown({ ...f, ...options, fullLiveMs: 200, set: 'full', onProgress: value => { if (value > 0) f.match.state = 'finish'; } });
+  assert.deepEqual([cut.complete, cut.stopped], [false, '試合の状態が変わったため中止しました']); assert.equal(game._iwBreakdown, undefined);
+});

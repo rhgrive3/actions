@@ -13,6 +13,7 @@ import { FixedClock, runSimulation } from './clock.mjs';
 import { prepareKitModels } from './special-presentation.mjs';
 import { prepareMatchCaches } from './match-warmup.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
+import { createScopes, wrapSimulation, fixedWork } from '../../local-quality/debug-scopes.mjs';
 import {
   applyMap,
   trackShots,
@@ -404,7 +405,13 @@ function actorFields(a) {
   return body;
 }
 
-function frame(frames, buffers = [], tag = 0, timelineTag = null) {
+// Only the on-device measurement asks for scopes; every other message removes them.
+function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null) {
+  if (!detail?.scopes !== !frame.scopes) {
+    frame.scopes?.restore();
+    frame.scopes = detail?.scopes ? createScopes(() => performance.now()) : null;
+    if (frame.scopes) wrapSimulation(frame.scopes, G);
+  }
   const timing = tag || timelineTag;
   const start = timing ? performance.now() : 0;
   beginAtlas(buffers[1]);
@@ -490,7 +497,8 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
       replacementBytes: (result.cells && result.cells.buffer !== buffers[0] ? result.cells.buffer.byteLength : 0) +
         (result.atlas && result.atlas.buffer !== buffers[1] ? result.atlas.buffer.byteLength : 0) };
     if (tag) result.profilerTimes = { tag, sim:stepped-start, pack:post-stepped, service:post-start,
-      entryEpoch:Number.isFinite(origin) ? origin+start : null, postEpoch:Number.isFinite(origin) ? origin+post : null };
+      entryEpoch:Number.isFinite(origin) ? origin+start : null, postEpoch:Number.isFinite(origin) ? origin+post : null,
+      ...(frame.scopes && { scopes: frame.scopes.take(), missing: frame.scopes.missing }), ...(detail?.speed && { speed: fixedWork(() => performance.now(), 3) }) };
   }
   self.postMessage(result, result.cells ? [result.cells.buffer, result.atlas.buffer] : []);
   if (paint.inkDirty)
@@ -513,7 +521,7 @@ export function listen() {
     }
     try {
       if (data.type === 'init') await init(data);
-      else if (data.type === 'steps') frame(data.frames, data.buffers, data.profilerTag, data.timelineTag);
+      else if (data.type === 'steps') frame(data.frames, data.buffers, data.profilerTag, data.timelineTag, data.profilerDetail);
       else frame([data], undefined, undefined, data.timelineTag);
     } catch (e) {
       self.postMessage({ type: 'error', message: String(e), stack: e.stack });

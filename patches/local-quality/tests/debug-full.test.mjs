@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createScopes, wrapSimulation, watchGl } from '../debug-scopes.mjs';
+import { estimateGpuMemory, textureBytes } from '../gpu-memory-estimate.mjs';
+import { createFlightLog, FLIGHT_COLUMNS } from '../flight-log.mjs';
+import { summarizeWorker } from '../debug-breakdown.mjs';
+
+test('own times add up to the whole, across instances and nested calls', () => {
+  let clock = 0; const tick = ms => { clock += ms; };
+  class Bot { constructor(a) { this.a = a; } update() { tick(2); this._perceive(); return this.a; } _perceive() { tick(3); } }
+  class Actor { constructor(i) { this.bot = new Bot(i); } update() { tick(1); } }
+  const actors = [new Actor(1), new Actor(2)], update = Bot.prototype.update, scopes = createScopes(() => clock);
+  wrapSimulation(scopes, { match: { actors } });
+  assert.deepEqual(actors.map(a => a.bot.update()), [1, 2]); actors[0].update();
+  const rows = scopes.take();
+  assert.deepEqual(rows.bot, [4, 10, 2, 5]); assert.deepEqual(rows['bot.see'], [6, 6, 2, 3]); assert.deepEqual(rows.actor, [1, 1, 1, 1]);
+  assert.equal(Object.values(rows).reduce((n, r) => n + r[0], 0), clock);
+  assert.deepEqual(scopes.take(), {}); assert.ok(scopes.missing.includes('ray'), 'what could not be timed is named');
+  scopes.restore(); assert.equal(Bot.prototype.update, update);
+});
+
+test('a throwing or recursive function keeps the scopes correct', () => {
+  let clock = 0; const scopes = createScopes(() => clock), o = { f(n) { clock++; if (n) this.f(n - 1); else throw new Error('x'); } };
+  scopes.wrap(o, 'f', 'f'); assert.throws(() => o.f(2), /x/);
+  assert.equal(scopes.current, null); assert.deepEqual(scopes.take().f, [3, 3, 3, 3], 'the total counts the outermost call once');
+  scopes.restore();
+});
+
+test('WebGL calls are timed on this context only, and a slow one is named', () => {
+  let clock = 0;
+  class GL { bufferSubData() { clock += 9; return 7; } clear() { clock += 1; } }
+  const gl = new GL(), other = new GL(), watch = watchGl(gl, () => clock, () => 'paint');
+  assert.equal(gl.bufferSubData(1, 4, new Uint16Array(3)), 7); gl.clear(); other.clear();
+  assert.deepEqual(watch.calls.bufferSubData, [1, 9, 9]); assert.deepEqual(watch.calls.clear, [1, 1, 1]);
+  assert.deepEqual(watch.slow, [[9, 'bufferSubData', 'paint', '1,4,6B']]);
+  watch.restore(); assert.deepEqual(Object.keys(gl), []);
+});
+
+test('the slowest Worker messages are reported apart from the usual ones', () => {
+  const row = (ms, steps, bot) => ({ ms, steps, scopes: { bot: [bot, bot, steps, bot], ray: [ms - bot, ms - bot, 10, 1] } });
+  const s = summarizeWorker([...Array.from({ length: 39 }, () => row(6, 2, 2)), row(80, 1, 70)]);
+  assert.deepEqual([s.messages, s.steps, s.msPerStep.p50, s.msPerStep.max], [40, 79, 3, 80]);
+  assert.equal(s.slowest5pct.scopes.bot[0], 24, '(70+2)/3 steps'); assert.deepEqual(s.worst[0].top[0], ['bot', 70, 1]);
+  assert.equal(summarizeWorker([]), null);
+});
+
+test('GPU memory is counted once per object', () => {
+  const t = (width, height, extra) => ({ isTexture: true, format: 1023, type: 1009, image: { width, height }, source: {}, ...extra });
+  assert.equal(textureBytes(t(8, 8)), 256); assert.equal(textureBytes(t(8, 8, { type: 1016 })), 512);
+  assert.equal(textureBytes(t(8, 8, { isCompressedTexture: true, format: 37808, mipmaps: [1] })), 64);
+  const map = t(1024, 1024), geometry = { attributes: { position: { array: new Float32Array(262144) } }, index: null };
+  const mesh = { material: { map, uniforms: { a: { value: map } } }, geometry }, rt = { isRenderTarget: true, width: 512, height: 512, texture: t(512, 512), depthBuffer: true, samples: 0 };
+  const m = estimateGpuMemory({ scene: { traverse: fn => { fn(mesh); fn(mesh); } }, paint: { rt } }, {});
+  assert.deepEqual([m.textures, m.geometry, m.targets, m.totalMb], [{ n: 1, mb: 4 }, { n: 1, mb: 1 }, { n: 2, mb: 2 }, 7]);
+});
+
+test('the flight log keeps 90 seconds and reads only counters', () => {
+  let at = 0; const driver = { metrics: { frames: 0 } }, game = { platform: { driver }, _iwWorkAcc: 0, _iwWorkN: 0 };
+  const G = { game, renderer: { info: { render: { calls: 1, triangles: 2000 }, memory: {}, programs: [] } } }, log = createFlightLog({ world: () => G, env: {}, now: () => at });
+  for (let i = 0; i < 120; i++) { at += 1000; driver.metrics.frames += 50; driver.metrics.longest = .1; game._iwWorkN += 50; game._iwWorkAcc += .4; log.sample(); }
+  const rows = log.rows(), row = Object.fromEntries(FLIGHT_COLUMNS.map((c, i) => [c, rows.at(-1)[i]]));
+  assert.equal(rows.length, 90); assert.deepEqual([row.s, row.frames, row.longestMs, row.jsMs, row.ktris], [120, 50, 100, 8, 2]);
+  assert.equal(driver.metrics.longest, 0);
+});
