@@ -144,8 +144,8 @@ import { adaptLateRoot20261029 } from '../patches/local-quality/queue-late-root-
 // rectangle at some seed phases. Cover the *whole* existing GPU body in CPU.
 function adaptRollerBandParity(rel, code) {
   if (rel !== 'src/world/paint.js') return code;
-  const old = '    const ext = roll ? r * (Math.hypot(BAND_L, BAND_W) + BAND_R + 0.05) : r * (stencil ? Math.max(1, 1 + sa) : 1 + sa) * (stencil ? 1.42 : sourced ? 1 : WOB_MAX);';
-  const next = '    const ext = roll ? r * Math.hypot(BAND_L + BAND_R, BAND_W + BAND_R + 0.12) : r * (stencil ? Math.max(1, 1 + sa) : 1 + sa) * (stencil ? 1.42 : sourced ? 1 : WOB_MAX);';
+  const old = '    const ext = roll ? r * (Math.hypot(BAND_L, BAND_W) + BAND_R + 0.05) : r * (stencil ? Math.max(1, 1 + sa) : 1 + sa) * (kind >= 20 ? 1.74 : stencil ? 1.42 : sourced ? 1 : WOB_MAX);';
+  const next = '    const ext = roll ? r * Math.hypot(BAND_L + BAND_R, BAND_W + BAND_R + 0.12) : r * (stencil ? Math.max(1, 1 + sa) : 1 + sa) * (kind >= 20 ? 1.74 : stencil ? 1.42 : sourced ? 1 : WOB_MAX);';
   // 0.12 is the exact 0.08+0.04 maximum of the emitted GPU tooth waves.
   // Rotations cannot escape the enclosing circle of the rounded half-axes.
   return replaceOnce(code, old, next, 'Roller rotated GPU core stays in CPU scan bounds');

@@ -213,7 +213,7 @@ test('composed paint admission keeps every source kind and rejects malformed own
   const seen=[],{fn,nm,event}=splatRig(composed,(_c,_r,_t,o)=>seen.push(o));
   const kinds=['shot','line','blast','bomb','trail','drop','roll','rollFloor','speck',
     'source-shot','source-splash','ink-shot','ink-slosh','ink-brush','ink-flick','ink-contact',
-    'ink-charger-a','ink-charger-b','ink-charger-c','ink-blast','ink-blast-rectified'];
+    'ink-charger-a','ink-charger-b','ink-charger-c','ink-blast','ink-blast-rectified','ink-spray','ink-drip'];
   for(const kind of kinds)assert.equal(fn.call(nm,event(kind)),true,kind+' legitimate authenticated paint');
   assert.deepEqual(seen.map(o=>o.kind),kinds,'source contour identifiers survive replay');
   const previousClock=nm._paintClockState.clock,previousSeq=nm._paintClockState.applied.get('host');

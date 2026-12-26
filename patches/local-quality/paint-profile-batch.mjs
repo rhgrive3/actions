@@ -6,9 +6,9 @@ import { profileShaderSources } from './paint-profile-shader.mjs';
 import { profileShaderCompatibility } from './paint-profile-compatibility.mjs';
 import { buildProfileDrawRuns } from './paint-profile-draw-runs.mjs';
 const MATERIAL_KEYS = Object.freeze(['version','blending','blendSrc','blendDst','blendSrcAlpha','blendDstAlpha','blendEquation','blendEquationAlpha','transparent','premultipliedAlpha','depthTest','depthWrite','colorWrite','side','polygonOffset','stencilWrite','alphaTest','toneMapped','wireframe','wireframeLinewidth','alphaToCoverage','forceSinglePass','polygonOffsetFactor','polygonOffsetUnits']);
-function profileTextureOkay(texture) {
+function profileTextureOkay(texture, height=16) {
   return texture?.type===THREE.UnsignedByteType && texture.format===THREE.RGBAFormat &&
-    texture.colorSpace===THREE.NoColorSpace && texture.image?.width===128 && texture.image?.height===16 &&
+    texture.colorSpace===THREE.NoColorSpace && texture.image?.width===128 && texture.image?.height===height &&
     texture.image.data instanceof Uint8Array && texture.minFilter===THREE.NearestFilter && texture.magFilter===THREE.NearestFilter;
 }
 const INSTALLED = Symbol.for('inkwave.paint-profile-batch.v2'), KEY = '_iwPaintProfileBatch';
@@ -19,6 +19,7 @@ function allocate(paint) {
       target?.texture?.type !== THREE.UnsignedByteType || target.texture.format !== THREE.RGBAFormat ||
       target.width !== paint.size || target.height !== paint.size || target.samples !== 0 ||
       material !== paint.mesh?.material || !profileTextureOkay(paint.mat?.uniforms?.uMainInkProfiles?.value) ||
+      !profileTextureOkay(paint.mat.uniforms.uInkSpatterMasks?.value,512) ||
       target.texture.colorSpace!==THREE.NoColorSpace || material.side!==THREE.FrontSide ||
       material.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile ||
       material.onBeforeRender !== THREE.Material.prototype.onBeforeRender ||
@@ -48,6 +49,7 @@ function allocate(paint) {
   const state = { fast, compatibility, level:paint.level, target, material, materialState: MATERIAL_KEYS.map(key=>material[key]), geometry: paint.geo, mesh: paint.mesh,
     vertex: material.vertexShader, fragment: material.fragmentShader, uniforms: material.uniforms,
     profile:material.uniforms.uMainInkProfiles.value,profileVersion:material.uniforms.uMainInkProfiles.value.version,
+    masks:material.uniforms.uInkSpatterMasks.value,masksVersion:material.uniforms.uInkSpatterMasks.value.version,
     index: paint.geo.index, indexVersion: paint.geo.index?.version,
     positions: paint.geo.attributes.aPos?.array, local: paint.geo.attributes.aLocal?.array,
     splat: paint.geo.attributes.aSplat?.array, stretch: paint.geo.attributes.aStretch?.array,
@@ -125,6 +127,7 @@ function eligible(p, s) {
     p.rt.texture.type===THREE.UnsignedByteType && p.rt.texture.format===THREE.RGBAFormat && p.rt.texture.colorSpace===THREE.NoColorSpace &&
     p.rt.viewport.x===0 && p.rt.viewport.y===0 && p.rt.viewport.z===p.size && p.rt.viewport.w===p.size &&
     p.mat.uniforms.uMainInkProfiles?.value===s.profile && s.profile.version===s.profileVersion && profileTextureOkay(s.profile) &&
+    p.mat.uniforms.uInkSpatterMasks?.value===s.masks && s.masks.version===s.masksVersion && profileTextureOkay(s.masks,512) &&
     !p.renderer.getContext().isContextLost();
 }
 function release(p) {
