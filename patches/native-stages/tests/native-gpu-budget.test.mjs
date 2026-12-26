@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   nativeGpuTier, recordNativeContextLoss, nativeRenderCaps, nativeTextureQuality, nativeTierTextureCaps,
-  capQuality, setNativeRenderBudget, setNativeShadowSize, applyNativeGpuBudget, watchNativeContextLoss, lastNativeContextLoss, NATIVE_GPU_MAX_TIER,
+  capQuality, setNativeRenderBudget, setNativeShadowSize, applyNativeGpuBudget, watchNativeContextLoss, lastNativeContextLoss, EARLIER_COLUMNS, NATIVE_GPU_MAX_TIER,
 } from '../runtime/native-gpu-budget.mjs';
 
 const memoryStore = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k), map: m }; };
@@ -175,6 +175,39 @@ test('a loss while another app was in front does not lower the quality; a loss o
   }
 });
 
+test('a loss in the practice range is recorded too, without a step down', () => {
+  const store = memoryStore(), previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: store });
+  try {
+    let clock = 60000, lost, removed = 0; const notes = [];
+    const overlay = { querySelector: () => null, insertBefore: node => notes.push(node.textContent) };
+    const document = { hidden: false, querySelector: () => overlay, createElement: () => ({ style: {} }) };
+    const game = { platform: { driver: { metrics: { frames: 1, longest: 0 } }, profilerEnabled: true }, R: {}, mapDef: { id: 'range' }, settings: { quality: 'high' } };
+    const world = () => ({ game, mode: 'match', local: { weaponId: 'shooter' }, renderer: { info: { render: {}, memory: { textures: 5 }, programs: [] } } });
+    const canvas = { addEventListener: (_, fn) => { lost = fn; }, removeEventListener: (_, fn) => { removed += fn === lost; } };
+    const stop = watchNativeContextLoss(canvas, () => false, { env: { document, performance: { now: () => clock } }, world, shownAt: () => null, now: () => clock });
+    game.flightLog.sample();
+    clock += 4200; lost({ statusMessage: 'gone' });
+    const first = lastNativeContextLoss(store);
+    assert.equal(nativeGpuTier(store, clock), 0); assert.equal(canvas.__nativeGpuResumed, null);
+    assert.deepEqual([first.stage, first.native, first.silentMs, first.weapon, first.profiler, first.measuring, first.message, first.textures],
+      ['range', false, 4200, 'shooter', true, false, 'gone', 5]);
+    assert.deepEqual(first.earlier, []); assert.ok(first.log.length);
+    assert.match(notes[0], /画質の設定は変えていません/); assert.match(notes[1], /range/); assert.doesNotMatch(notes[1], /undefined/);
+    // The native loader's own checks take over the same listener.
+    watchNativeContextLoss(canvas, () => true, { describe: () => ({ stage: 'inkblot', stageLoads: 1, textures: 1, geometries: 1, programs: 1 }) });
+    clock += 1000; lost();
+    const second = lastNativeContextLoss(store), row = Object.fromEntries(EARLIER_COLUMNS.map((c, i) => [c, second.earlier[0][i]]));
+    assert.equal(second.stage, 'inkblot'); assert.equal(nativeGpuTier(store, clock), 1);
+    assert.deepEqual([row.stage, row.at, row.silentMs, row.profiler], ['range', 64200, 4200, true]);
+    for (let i = 0; i < 12; i++) { clock += 1000; lost(); }
+    assert.equal(lastNativeContextLoss(store).earlier.length, 8, 'the history is bounded');
+    stop(); assert.equal(removed, 1);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous); else delete globalThis.localStorage;
+  }
+});
+
 test('records from before the two kinds of loss were told apart are ignored', () => {
   const store = memoryStore();
   store.setItem('inkwave.nativeGpuSafety', JSON.stringify({ tier: 2, at: 1000 }));
@@ -185,6 +218,8 @@ test('the published stage bundle shares the page owner that saw the page come ba
   const { build } = await import('esbuild'), { NATIVE_RUNTIME_EXTERNALS } = await import('../../../scripts/lib/inkwave-native-stages.mjs');
   const result = await build({ entryPoints: ['patches/native-stages/runtime/engine.mjs'], bundle: true, format: 'esm', minify: true, write: false, metafile: true, external: NATIVE_RUNTIME_EXTERNALS });
   const imports = Object.values(result.metafile.outputs).flatMap(output => output.imports);
-  assert.ok(imports.some(entry => entry.external && entry.path === '../../local-quality/platform-lifecycle.mjs'));
-  assert.ok(!Object.keys(result.metafile.inputs).some(file => file.endsWith('/local-quality/platform-lifecycle.mjs')), 'a bundled copy starts with no return time');
+  // The loss record reads the page owner; the stage bundle reaches it through that shared module.
+  assert.ok(imports.some(entry => entry.external && entry.path === '../../local-quality/context-loss.mjs'));
+  for (const name of ['platform-lifecycle', 'context-loss'])
+    assert.ok(!Object.keys(result.metafile.inputs).some(file => file.endsWith(`/local-quality/${name}.mjs`)), 'a bundled copy starts with no return time');
 });

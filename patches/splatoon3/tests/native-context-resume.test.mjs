@@ -18,7 +18,7 @@ const stubs = { three: { Color: class {} }, './ink-log.mjs': { InkLog: class {} 
 const mod = new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/native-context-resume.mjs', import.meta.url), 'utf8'), { context });
 await mod.link(name => { const v = stubs[name]; assert(v, name); return new vm.SyntheticModule(Object.keys(v), function () { for (const k in v) this.setExport(k, v[k]); }, { context }); });
 await mod.evaluate();
-const { ignoreStaleDeletes, createContextResume, canResumeContext, RESTORE_WAIT_MS, RESUMES_PER_MATCH } = mod.namespace;
+const { redrawInk, ignoreStaleDeletes, createContextResume, canResumeContext, RESTORE_WAIT_MS, RESUMES_PER_MATCH } = mod.namespace;
 
 function element() {
   return { style: {}, children: [], attributes: {}, setAttribute(k, v) { this.attributes[k] = v; }, addEventListener() {},
@@ -105,6 +105,21 @@ test('a second loss while rebuilding stops', () => {
   assert.equal(f.calls.stop, 0);
   assert.equal(f.resume.restored(), true);
   assert.equal(f.calls.stop, 1);
+});
+
+test('a loss event while rebuilding stops at once; a repeated first one does not', () => {
+  const f = fixture(); f.resume.lost(f.R);
+  f.resume.lostAgain(); assert.equal(f.calls.stop, 0);
+  f.resume.restored(); f.resume.lostAgain();
+  assert.equal(f.calls.stop, 1); assert.equal(f.document.body.children.length, 0); assert.equal(f.timers.size, 0);
+  f.resume.lostAgain(); assert.equal(f.calls.stop, 1);
+});
+
+test('ink kept back while the page was hidden is drawn from the log only', async () => {
+  const drawn = [], paint = { level: { faces: ['face'] }, rt: {}, dryMesh: {}, _dryU: { uDry: {} }, quads: 3, _hiddenQuads: [['face', 1]], _pushQuad(...a) { drawn.push(a); }, _drawQuads() {},
+    renderer: { getRenderTarget() {}, getActiveCubeFace() {}, getActiveMipmapLevel() {}, setRenderTarget() {}, getClearColor: c => c, getClearAlpha() {}, setClearColor() {}, clear() {} } };
+  await redrawInk(paint, { *replay(push, flush) { push(0, 1); flush(0); } }, async () => {});
+  assert.deepEqual(drawn, [['face', 1]]); assert.equal(paint._hiddenQuads, null);
 });
 
 test('every other owner keeps the stop, and so does a match that lost it too often', () => {

@@ -84,6 +84,7 @@ export async function redrawInk(paint, log, step) {
     r.setClearColor(color, alpha);
   });
   paint.quads = 0;
+  paint._hiddenQuads = null; // kept back while the page was hidden, and in the log too
   const run = log.replay(
     (id, ...quad) => paint._pushQuad(faces[id], ...quad),
     (dry) => {
@@ -171,7 +172,7 @@ export function createContextResume(game, G, applyQuality, env = globalThis) {
     }
     await step();
     // Replies to steps sent before the loss still move the match and its ink.
-    while (stats.received < stats.sent) await step();
+    while (stats.state === 'running' && stats.received < stats.sent) await step();
     if (stats.state !== 'running' || !m._inkLog?.complete) throw Error('Match thread stopped');
     await reloadStage(world, applyQuality);
     await step();
@@ -215,6 +216,10 @@ export function createContextResume(game, G, applyQuality, env = globalThis) {
       op = { R, match: m, world: game.nativeWorld, abort: new AbortController(), notice: showNotice(doc), since: env.performance.now(), started: false };
       arm(RESTORE_WAIT_MS);
       return true;
+    },
+    /** The context went away again. Before its first return this is no news. */
+    lostAgain() {
+      if (op?.started) fail(op, Error('Context lost again'));
     },
     restored() {
       const own = op;

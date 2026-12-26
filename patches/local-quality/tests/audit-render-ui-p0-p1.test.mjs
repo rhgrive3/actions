@@ -296,7 +296,7 @@ test('P0-8: disposePausedWorldFrame and Game.disposePlatform remove canvas and d
   g2.settings = {};
   g2._loop();
   pausedWorldFrame(g2, G, { innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1 });
-  assert.equal(canvas.map.get('webglcontextlost')?.size, 2); // platform + pausedWorldFrame
+  assert.equal(canvas.map.get('webglcontextlost')?.size, 3); // platform + its loss record + pausedWorldFrame
   assert.equal(doc.map.get('visibilitychange')?.size, 1);
 
   g2.disposePlatform();

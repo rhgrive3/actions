@@ -504,7 +504,11 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '\n' +
       '  _onContextLost(event) {\n' +
       '    event?.preventDefault?.(); // allow restoration notification on supporting browsers\n' +
-      '    if (this._contextLost) return;\n' +
+      '    if (this._contextLost) {\n' +
+      '      // Still set while a match rebuilds its graphics: a new loss ends that.\n' +
+      '      if (this._contextResuming) G.game?._contextResume?.lostAgain();\n' +
+      '      return;\n' +
+      '    }\n' +
       '    this._contextLost = true;\n' +
       "    const startingMatch = G.net?.state === 'starting' ||\n" +
       '      !!(G.game?._matchFlow && (!G.match || G.match.attract) && G.game.menus?.current == null);\n' +

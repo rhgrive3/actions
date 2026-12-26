@@ -5,6 +5,7 @@ import { releaseHiddenRankedHost } from './platform-ranked-handoff.mjs';
 import { createPlatformSimulationDebt } from './platform-simulation-debt.mjs';
 import { disposePausedWorldFrame } from './idle-resources.mjs';
 import { withSeparatedPresentationRandomInvoke } from '../splatoon3/runtime/clock.mjs';
+import { watchNativeContextLoss } from './context-loss.mjs';
 import { terminalRecoveryRequired } from '../splatoon3/runtime/recovery-gate.mjs';
 const INSTALLED = Symbol.for('inkwave.platform.game.v1');
 
@@ -308,6 +309,9 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       };
       canvas.addEventListener('webglcontextlost', lost);
       canvas.addEventListener('webglcontextrestored', restored);
+      // Also in the practice range and the lobby: a loss there used to leave no record.
+      const unwatchLoss = watchNativeContextLoss(canvas, () => false, { env, world: () => G });
+      if (unwatchLoss) r.disposers.push(unwatchLoss);
       r.restoreRenderer = restored; // for a match that rebuilt its graphics after the event
       r.disposers.push(() => { canvas.removeEventListener('webglcontextlost', lost); canvas.removeEventListener('webglcontextrestored', restored); });
     }

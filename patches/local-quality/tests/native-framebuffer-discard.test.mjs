@@ -36,3 +36,13 @@ test('the canvas depth is dropped only after a composer that finished on the can
  gl.isContextLost=()=>true;assert.equal(discardCanvasDepth(r,{renderToScreen:true}),false);
  assert.equal(calls.length,1);
 });
+
+test('the unused shadow colour is one channel, and the depth the shaders sample is unchanged',async()=>{
+ const {readFileSync}=await import('node:fs'),{adaptBuildSource}=await import('../../../scripts/inkwave-source-composition.mjs');
+ const rel='vendor/three/build/three.module.js',source=readFileSync(new URL('../../../inkwave-public/'+rel,import.meta.url),'utf8'),code=adaptBuildSource(rel,source);
+ assert.ok(code.includes('shadow.map = new WebGLRenderTarget( _shadowMapSize.x, _shadowMapSize.y, { format: RedFormat } );'));
+ assert.ok(code.includes('shadow.map.texture.format === RedFormat && discardNativeShadowColor('));
+ const depth='shadow.map.depthTexture = new DepthTexture( _shadowMapSize.x, _shadowMapSize.y, UnsignedIntType );';
+ assert.ok(source.includes(depth)&&code.includes(depth));
+ assert.ok(code.includes('shadowMap = light.shadow.map.depthTexture || light.shadow.map.texture;'),'PCF reads depth, never this colour');
+});

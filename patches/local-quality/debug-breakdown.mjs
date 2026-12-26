@@ -168,7 +168,7 @@ function gpuTimer(gl) {
   };
 }
 
-// Written by native-gpu-budget.mjs when this device last ended the WebGL context.
+// Written by context-loss.mjs when this device last ended the WebGL context.
 function lastLoss(env) {
   try { return JSON.parse(env.localStorage?.getItem('inkwave.nativeGpuLoss') || 'null'); } catch { return null; }
 }
