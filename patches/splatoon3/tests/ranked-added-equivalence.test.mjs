@@ -38,7 +38,9 @@ test('family and impact validation retain exact bytes, selection precedence and 
  }
  for(const family of ['shooter','dualies','splatling','blaster','stringer','brella','splatana','slosher','charger','roller','brush','bad',undefined])for(const sourceActor of [undefined,'WeaponSlosherBathtub'])for(const contact of [false,true]){
   const w={family,kind:'shooter',sourceActor};
-  assert.equal(footprint.mainInkFootprint(w,contact),oldFoot.mainInkFootprint(w,contact));
+  // Curved spatter masks later replaced the single shot outline for these three families only.
+  const spatter={shooter:'ink-spatter',dualies:'ink-spatter',splatling:'ink-spatter-volley'}[family??w.kind];
+  assert.equal(footprint.mainInkFootprint(w,contact),!contact&&spatter||oldFoot.mainInkFootprint(w,contact));
   assert.equal(footprint.mainInkBurstFootprint(w),oldFoot.mainInkBurstFootprint(w));
  }
  for(const near of [undefined,null,-1,0,1.1,NaN,Infinity,'1'])for(const middle of [-1,1.1,2,NaN])for(const far of [undefined,null,1,20,Infinity])for(const distance of [-1,0,1.1,2,20,30,NaN]){

@@ -4,9 +4,11 @@
 // existing source owners. These profiles only replace the circular body.
 // A 128 x 16 RGBA8 strip (8 KiB) stores left/right edges. One GPU lookup,
 // two CPU edge reads; no per-cell trigonometry, extra stamps or simulation.
+import { INK_MASK_GLSL, SPATTER_FOOTPRINT, SPATTER_VOLLEY_FOOTPRINT, inkMaskContains } from './ink-spatter-masks.mjs';
 export const CHARGER_FOOTPRINT = 'ink-charger';
 export const INK_FOOTPRINT_KINDS = Object.freeze(['ink-shot', 'ink-slosh', 'ink-brush', 'ink-flick', 'ink-contact',
-  'ink-charger-a', 'ink-charger-b', 'ink-charger-c', 'ink-blast', 'ink-blast-rectified']);
+  'ink-charger-a', 'ink-charger-b', 'ink-charger-c', 'ink-blast', 'ink-blast-rectified', 'ink-spray', 'ink-drip']);
+export const INK_MASK_FIRST_KIND = 20;
 // Three precomputed variants retain the old seeded organic Charger character
 // without the original per-pixel/per-cell trig, satellite ink or extra turf.
 // Existing Charger row indices and bytes remain stable in the expanded strip.
@@ -31,7 +33,7 @@ export const INK_PROFILE_LAST_KIND = 10 + INK_FOOTPRINT_KINDS.length - 1;
 // They are calibrated outlines; perspective screenshots cannot supply exact
 // source-unit dimensions or the engine's stencil sampling law.
 export const INK_PROFILE_SECTIONS = Object.freeze([
-  // Shooter / Dualies: blunt pool and broken shoulders, narrow trailing neck.
+  // Blaster / Stringer / Brella and discrete Slosher drops: blunt pool and broken shoulders, narrow trailing neck.
   [[-1,0,0],[-.94,.13,.08],[-.84,.21,.29],[-.72,.19,.22],[-.59,.46,.38],[-.47,.43,.54],[-.33,.72,.62],[-.20,.68,.76],[-.08,.92,.88],[.06,.86,.94],[.19,1,.88],[.33,.93,1],[.48,.89,.84],[.61,.70,.81],[.74,.71,.59],[.85,.43,.48],[.94,.26,.20],[1,0,0]],
   // Slosher: lobed puddle trimmed to realistic coverage (~2.25 R^2) instead of
   // a near-square block; the nine-unit volley still builds the tapered stripe.
@@ -176,13 +178,16 @@ export const INK_PROFILE_SECTIONS = Object.freeze([
   ],
 ].map(sections => Object.freeze(sections.map(section => Object.freeze(section)))));
 
-const SHOT_FAMILIES = Object.freeze(['shooter','dualies','splatling','blaster','stringer','brella']);
+const SPATTER_FAMILIES = Object.freeze(['shooter','dualies']);
+const SHOT_FAMILIES = Object.freeze(['blaster','stringer','brella']);
 const BURST_FAMILIES = Object.freeze(['blaster','stringer','splatana','slosher']);
 
 export function mainInkFootprint(weapon, contact = false) {
   const kind = typeof weapon === 'string' ? weapon : weapon?.catalogRecord?.family ?? weapon?.family ?? weapon?.kind;
   if (contact) return kind === 'brush' || kind === 'roller' ? 'ink-contact' : null;
   if (kind === 'charger') return CHARGER_FOOTPRINT;
+  if (SPATTER_FAMILIES.includes(kind)) return SPATTER_FOOTPRINT;
+  if (kind === 'splatling') return SPATTER_VOLLEY_FOOTPRINT;
   if (SHOT_FAMILIES.includes(kind)) return 'ink-shot';
   // Individual Saber drops form a scalloped ribbon; the source drop schedule
   // and depth, rather than a single giant stamp, make the complete slash.
@@ -238,6 +243,7 @@ for (let row = 0; row < INK_PROFILE_SECTIONS.length; row++) {
 }
 
 export function inkFootprintContains(along, across, kind, word) {
+  if (kind >= INK_MASK_FIRST_KIND) return inkMaskContains(along, across, kind, word);
   if (along <= -1 || along >= 1 || across <= -1 || across >= 1) return false;
   if (word % 2) across = -across;
   const x = (along + 1) * .5 * (INK_PROFILE_SIZE - 1), i = x | 0, t = x - i;
@@ -254,12 +260,13 @@ export function createInkProfileTexture(THREE) {
 }
 
 export const INK_FOOTPRINT_GLSL = `
-uniform highp sampler2D uMainInkProfiles;
+uniform highp sampler2D uMainInkProfiles;${INK_MASK_GLSL}
 float mainInkDistance(vec2 p, vec2 direction, float radius, float kind, float word, float isWall) {
   vec2 d = dot(direction, direction) > 0.5 ? direction : vec2(1.0, 0.0);
   float along = dot(p, d) / radius;
   float across = dot(p, vec2(-d.y, d.x)) / radius;
   if (mod(word, 2.0) > 0.5) across = -across;
+  if (kind > 19.5) return inkSpatterDistance(along, across, radius, kind, word);
   // Match the CPU coordinate and explicit blend in highp arithmetic. RG/BA
   // carry both exact RGBA8 endpoints, so one nearest fetch is sufficient.
   float x = (clamp(along, -1.0, 1.0) + 1.0) * 0.5 * 127.0;
