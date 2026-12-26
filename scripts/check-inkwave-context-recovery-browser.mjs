@@ -600,7 +600,9 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
     });
     // One bounded startup budget. The actual menu handler owns audio unlock,
     // preparation and match admission; no direct startMatch or readiness stub.
-    const startupDeadline = Date.now() + 180000;
+    // It bounds a hung start and is not a speed requirement: passing CI runs on the
+    // software renderer reached 'playing' 113-183 s after launch, so 180 s left no margin.
+    const startupBegan = Date.now(), startupDeadline = startupBegan + 300000;
     const remainingMs = () => { const left = startupDeadline - Date.now(); assert(left > 0, 'Native startup deadline exceeded'); return left; };
     await page.waitForFunction(() => (globalThis.RG?.game?.menus && RG.s3?.installed && RG.mode !== 'boot') || !!document.querySelector('#boot-error')?.textContent, null, { timeout: remainingMs() });
     const bootError = await page.evaluate(() => document.querySelector('#boot-error')?.textContent || ''); assert(!bootError, bootError);
@@ -625,6 +627,7 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
       local: !!RG.match.local?.isLocal, sameMatch: RG.game.match === RG.match, audioState: RG.audio?.ctx?.state,
       recordedShooterFire: RG.audio?._weaponBank?.authorized?.byEvent?.has('shooter:fire') === true,
       audioOwner:(()=>{try{return globalThis.__contextAudioOwnerSnapshot?.() ?? null;}catch(error){return {diagnosticError:String(error?.message || error)};}})() }));
+    startup.elapsedMs = Date.now() - startupBegan;
     validateContextStartupReceipt(startup); lastStage = 'playing';
     requestPhase = 'context-proof';
     const proof = await page.evaluate(nativeContextRecoveryProof); validateContextRecoveryReceipt(proof);

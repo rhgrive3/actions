@@ -8,6 +8,7 @@ import {adaptAuditFixes20261122} from '../audit-fixes-20261122-adapter.mjs';
 import {adaptNonWasmWaste} from '../nonwasm-waste-adapter.mjs';
 import {adaptTabletTouchResponsiveness} from '../tablet-touch-responsiveness-adapter.mjs';
 import {adaptBrushRapidFireUi} from '../brush-rapid-fire-ui-adapter.mjs';
+import {adaptHudLiveCost} from '../hud-live-cost-adapter.mjs';
 import {adaptSparseMinimap} from '../minimap-sparse-adapter.mjs';
 import {replaceOnce} from '../adapter.mjs';
 const read=rel=>fs.readFileSync(new URL('../../../inkwave-public/'+rel,import.meta.url),'utf8');
@@ -21,8 +22,8 @@ function prior(rel){
  let replay=adaptNonWasmWaste(rel,adaptAuditFixes20261122(rel,code,replaceOnce),replaceOnce);
  // Later mobile passes require the audit-owned hit-box and input boundaries.
  if(mobile){replay=adaptTabletTouchResponsiveness(rel,replay,replaceOnce);replay=adaptBrushRapidFireUi(rel,replay,replaceOnce);}
- // Production runs sparse minimap after the remaining UI passes.
- replay=adaptSparseMinimap(rel,replay,replaceOnce);
+ // Production runs sparse minimap after the remaining UI passes, then the last HUD pass.
+ replay=adaptSparseMinimap(rel,replay,replaceOnce);replay=adaptHudLiveCost(rel,replay,replaceOnce);
  assert.equal(replay,current(rel),rel+' later passes replay to default production composition');
  return code;
 }

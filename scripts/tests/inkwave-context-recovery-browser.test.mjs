@@ -53,7 +53,7 @@ test('native lane calls actual extension and emitted namespace, without synthesi
   assert.match(body, /g\.api\.startMatch/); assert.match(body, /pressStart\(\); g\.resume\(\)/);
   const script = fs.readFileSync(new URL('../check-inkwave-context-recovery-browser.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(script, /route\.fetch|retries\s*:|retry\(/);
-  assert.match(script, /startupDeadline = Date.now\(\) \+ 180000/); assert.match(script, /timeout: 30000/);
+  assert.match(script, /startupBegan = Date\.now\(\), startupDeadline = startupBegan \+ 300000;/); assert.match(script, /startup\.elapsedMs = Date\.now\(\) - startupBegan;/); assert.match(script, /timeout: 30000/);
 });
 
 test('startup requires one trusted native START and actual recorded audio admission', () => {

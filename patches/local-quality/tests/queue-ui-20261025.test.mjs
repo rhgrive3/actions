@@ -25,9 +25,10 @@ test('actual HUD ink state is exact at 30/60/120Hz and keeps invalid-dt behavior
     const G={rig:{yaw:0},camera:{matrixWorld:{elements:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}}};
     const initial={t:0,prevYaw:null,prevVx:0,prevVz:0,slosh:0,sloshV:0,wobble:0,empty:0,bubbles:[],prevInk:1,level:1};
     const math=Object.create(Math); math.random=()=>1;
+    let me=null;
     const make=body=>({
       update:fn(body,'_updTank',{G,clamp,Math:math}),_L:{},_tank:copy(initial),
-      tank:{style:{},classList:{toggle(){}}},_local:()=>null,draws:[],
+      tank:{style:{},classList:{toggle(){}}},_local:()=>me,draws:[],
       _drawTank(...args) {
         // The real draw establishes a palette, then animates the liquid
         // waves with T.t independently of level, slosh and bubbles.
@@ -41,12 +42,15 @@ test('actual HUD ink state is exact at 30/60/120Hz and keeps invalid-dt behavior
       const f={ink:i<hz*5?1:i<hz*10?.3:i<hz*20?.8:1,inkLow:false};
       for(const owner of [a,b])owner.update.call(owner,f,1/hz);
       assert.deepEqual(copy(b._tank),copy(a._tank));
-      assert.deepEqual(b.draws.splice(0),a.draws.splice(0),`tank draw cadence at ${hz}Hz frame ${i}`);
+      // Kid form shows the worn tank only: the state stays exact, the hidden canvas is not drawn.
+      assert.deepEqual(b.draws.splice(0),[],`kid form does not draw at ${hz}Hz frame ${i}`); a.draws.length=0;
     }
+    me={alive:true,form:'squid'}; const swim=make(after);
+    for(let i=0;i<hz;i++) { swim.update.call(swim,{ink:.4,subCost:.7},1/hz); assert.equal(swim.draws.length,i+1,'squid form draws every frame while refilling'); }
+    me=null;
     for(const dt of [-1,NaN,Infinity,-Infinity,-0,0]) {
       a._tank=copy(initial); b._tank=copy(initial);
       a.update.call(a,{ink:1},dt); b.update.call(b,{ink:1},dt);assert.deepEqual(copy(b._tank),copy(a._tank));
-      assert.deepEqual(b.draws.splice(0),a.draws.splice(0),`tank draw cadence with dt=${dt}`);
     }
   }
 });
