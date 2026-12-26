@@ -20,6 +20,7 @@ await module.link(spec=>{
  return new vm.SyntheticModule(names,function(){for(const name of names){
    const value=spec==='./special-vfx-kit.mjs'?VfxKit[name]
      :name==='superChumpLandingPreview'?()=>{previewReads++;return suppliedPreview;}
+     :name==='workerOwnsSpecialAimView'?()=>false // the page owns the preview
      :()=>{throw new Error(`Unexpected dependency in isolated VFX case: ${name}`);};
    this.setExport(name,value);
  }},{context});

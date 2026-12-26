@@ -133,6 +133,16 @@ function drawnVertices(api, mesh, space) {
   }
   assert.ok(vertices.length > 0, 'actual indexed draw has vertices'); return vertices;
 }
+// `vertices` is drawnVertices' index order: three in a row are one triangle.
+function surfaceDistance(api, vertices, point) {
+  const triangle = new api.THREE.Triangle(), closest = new api.THREE.Vector3(); let nearest = Infinity;
+  for (let i = 0; i + 2 < vertices.length; i += 3) {
+    triangle.set(vertices[i], vertices[i + 1], vertices[i + 2]);
+    if (triangle.getArea() < 1e-12) continue;
+    nearest = Math.min(nearest, triangle.closestPointToPoint(point, closest).distanceTo(point));
+  }
+  assert.ok(Number.isFinite(nearest), 'the model draws at least one face'); return nearest;
+}
 function partCentroid(api, part, space) {
   const points = [];
   part.traverse(mesh => { if (mesh.isMesh && mesh.visible) points.push(...drawnVertices(api, mesh, space)); });
@@ -437,13 +447,15 @@ test('production supported shooter carry retains both actual indexed grips throu
   } finally { r.close(); }
 });
 
-test('actual Slosher drains only after its wave, visibly lowers indexed fill and refills before repeat', async () => {
+test('actual Slosher drains only after its wave, visibly lowers its surface and refills before repeat', async () => {
   const api = await production();
   for (const hz of [30, 60, 120]) for (const air of [false, true]) {
     const r = rig(api, 'slosher');
     try {
       r.a.grounded = !air;
       const w = r.ch.weapon, rest = height(api, w.ink, w.off), surfaceRest = w.parts.surface.userData.rest.y;
+      // The rebuilt pail (#2365) has a thin pool on its floor and the moving free surface above it.
+      assert.ok(surfaceRest - rest.top > .012, 'the full draw fits above the floor pool');
       r.step(1 / hz, { fire: true });
       while (!r.events.length) {
         assert.equal(r.snapshot().bucketDrain, 0, 'no emptying before actual projectile event');
@@ -455,7 +467,8 @@ test('actual Slosher drains only after its wave, visibly lowers indexed fill and
         r.step(1 / hz); const s = r.snapshot(); maxDrain = Math.max(maxDrain, s.bucketDrain);
         const current = height(api, w.ink, w.off);
         assert.ok(Math.abs(current.bottom - rest.bottom) < 1e-7, 'drawn fill bottom stays anchored');
-        assert.ok(Math.abs(current.top - rest.top + .012 * s.bucketDrain) < 1e-7, 'drawn fill top follows free surface, no hidden disc-only drain');
+        assert.ok(current.top <= rest.top + 1e-7 && current.top > current.bottom, 'the floor pool never rises or vanishes');
+        assert.ok(w.parts.surface.position.y > current.top, 'the drained surface stays visible above the floor pool');
         assert.ok(Math.abs(w.parts.surface.position.y - surfaceRest + .012 * s.bucketDrain) < 1e-7);
         assert.equal(w.parts.lever.rotation.x, 0, 'unsupported thumb lever stays static');
         assert.ok(r.ch.P[api.CHARACTER_CHANNELS.IKL] > .99, 'support hand remains braced through heave');
@@ -709,11 +722,11 @@ test('held fists remain beside the actual indexed handles after native reach cor
           // no copied private hand offsets or assumed bounding boxes.
           const hole = authored.pos.clone().sub(hand.pos).applyQuaternion(hand.quat.clone().invert());
           const socket = bone.localToWorld(hole), grip = w.off.localToWorld(authored.pos.clone());
-          const nearestDrawnVertex = Math.min(...vertices.map(v => v.distanceTo(socket)));
+          // Distance to the drawn faces: a large flat face can hold the fist far from its corners.
+          const nearestDrawnSurface = surfaceDistance(api, vertices, socket);
           assert.ok(socket.distanceTo(grip) < .025, `${kind} frame=${i} ${side} native socket-to-grip=${socket.distanceTo(grip)}`);
-          // Vertex spacing on a bar scales with the model (FAMILY_MODEL_SCALE): the grip itself is checked above.
-          assert.ok(nearestDrawnVertex < .035 * (w.def.modelScale || 1), `${kind} frame=${i} ${side} indexed handle distance=${nearestDrawnVertex}`);
-          return { side, boneSocketToGrip: socket.distanceTo(grip), nearestDrawnVertex, indexedVertices: vertices.length };
+          assert.ok(nearestDrawnSurface < .035, `${kind} frame=${i} ${side} indexed handle distance=${nearestDrawnSurface}`);
+          return { side, boneSocketToGrip: socket.distanceTo(grip), nearestDrawnSurface, indexedVertices: vertices.length };
         });
       }
       assert.ok(indexedDistances, 'actual full two-hand grip was sampled');
