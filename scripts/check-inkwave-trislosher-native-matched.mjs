@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {chromium} from 'playwright';
 import {enterRangeFromMenu} from './lib/inkwave-range-menu-entry.mjs';
-import {hissenEntryEvidence, readHissenEntryFailure} from './lib/inkwave-hissen-range-failure.mjs';
+import {hissenEntryEvidence, hissenEnteredPageErrors, readHissenEntryFailure, restoreHissenObserver} from './lib/inkwave-hissen-range-failure.mjs';
 import {captureSourceIdentity} from './lib/inkwave-capture-source-identity.mjs';
 import {installHissenCaptureObserver} from './lib/inkwave-hissen-capture-observer.mjs';
 const measureMain=process.argv.includes('--measure-main');
@@ -41,7 +41,7 @@ try{
   result.browser=await browser.version();const page=await browser.newPage({viewport:{width:960,height:640}});
   page.on('pageerror',e=>{
     if (!entryEvidence || result.entry) { result.errors.push(e.message); return; }
-    entryEvidence.uncaughtPageError();result.errors.push('entry-page-error');
+    if(entryEvidence.uncaughtPageError(e))result.errors.push('entry-page-error');
   });
   if (entryEvidence) {
     entryPage=page;
@@ -145,13 +145,18 @@ try{
   if(measureMain){
     result.status='failed';
     if (!result.entry && entryPage) result.entryFailure=await readHissenEntryFailure(entryPage,entryEvidence,error);
+    else if (result.entry) {
+      const entryErrors=hissenEnteredPageErrors(entryEvidence);
+      if(entryErrors)result.entryDiagnostics=entryErrors;
+    }
     result.error=result.entryFailure?.reason ?? String(error.stack||error);
   }
   throw error;
 }finally{
   if(measureMain&&browser){
     try{
-      for(const context of browser.contexts())for(const page of context.pages())if(await page.evaluate(()=>!!window.__iwHissenObservation).catch(()=>false))result.observerRestored=await page.evaluate(()=>window.__iwHissenObservation.restore());
+      const restored=await restoreHissenObserver(entryPage,result.entry);
+      if(restored!==null||result.status==='passed')result.observerRestored=restored;
       if(result.status==='passed')assert.equal(result.observerRestored,true);
     }catch(error){result.status='failed';result.error=String(error.stack||error);process.exitCode=1;}
   }

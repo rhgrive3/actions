@@ -44,7 +44,11 @@ export async function enterRangeFromMenu(page, base, {touch=false, firstRunTouch
     },selector);
     // Readiness and the single pointer action share the old action budget.
     const deadline=Date.now()+timeout;
-    const remaining=()=>{const ms=deadline-Date.now();if(!(ms>0))throw Error('Range menu action deadline exceeded');return ms;};
+    const remaining=()=>{
+      const ms=deadline-Date.now();
+      if(ms>0)return ms;
+      const error=new Error('Range menu action deadline exceeded');error.name='TimeoutError';throw error;
+    };
     await page.waitForFunction(rangeMenuControlReady,{selector,menu:id==='play'?'main':'mode'},{timeout:remaining()});
     const button=page.locator(selector);
     if(touch)await button.tap({timeout:remaining()});else await button.click({timeout:remaining()});

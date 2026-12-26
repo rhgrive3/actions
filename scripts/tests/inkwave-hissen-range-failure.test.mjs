@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import {hissenEntryEvidence, inspectHissenEntry, readHissenEntryFailure} from '../lib/inkwave-hissen-range-failure.mjs';
+import {enterRangeFromMenu} from '../lib/inkwave-range-menu-entry.mjs';
+import {hissenEntryEvidence, hissenEnteredPageErrors, inspectHissenEntry, readHissenEntryFailure, restoreHissenObserver} from '../lib/inkwave-hissen-range-failure.mjs';
 
 const visibleState = W => JSON.parse(JSON.stringify(vm.runInNewContext('('+inspectHissenEntry.toString()+')()', {window:W})));
 
@@ -52,10 +53,56 @@ test('closed or stuck browser evidence does not replace the original test failur
   assert.equal(blocked.state,null);assert.equal(blocked.reason,'timeout');
 });
 
+
+test('entry success with an earlier page error keeps only bounded diagnostic categories',()=>{
+  const evidence=hissenEntryEvidence();
+  assert.equal(hissenEnteredPageErrors(evidence),null);
+  evidence.progress({gestures:[{type:'click',trusted:true},{type:'click',trusted:true}]});
+  let firstErrors=0;
+  for(let i=0;i<260;i++)if(evidence.uncaughtPageError(new TypeError('do not record error contents')))firstErrors++;
+  assert.equal(evidence.uncaughtPageError({name:'private arbitrary name',message:'private data'}),false);
+  assert.equal(firstErrors,1,'only one failure marker survives a page error storm');
+  const report=hissenEnteredPageErrors(evidence);
+  assert.equal(report.reason,'entry-page-error');
+  assert.equal(report.trustedClicks,2);
+  assert.equal(report.counters.uncaughtPageError,255);
+  assert.deepEqual(report.pageErrorKinds,{TypeError:255,ReferenceError:0,RangeError:0,SyntaxError:0,Error:0,other:1});
+  assert.doesNotMatch(JSON.stringify(report),/private|do not record/);
+});
+
+test('stalled entry has a bounded probe and does not reenter the page to restore the observer',async()=>{
+  const evidence=hissenEntryEvidence();
+  let evaluations=0;
+  const page={evaluate:()=>{evaluations++;return new Promise(()=>{});}};
+  const failure=await readHissenEntryFailure(page,evidence,{name:'TimeoutError'},5);
+  assert.equal(failure.state,null);
+  assert.equal(await restoreHissenObserver(page,undefined,5),null);
+  assert.equal(evaluations,1);
+  assert.equal(await restoreHissenObserver(page,{route:['range']},5),null);
+  assert.equal(evaluations,2);
+  const healthy={evaluate:fn=>vm.runInNewContext('('+fn.toString()+')()', {window:{__iwHissenObservation:{restore:()=>true}}})};
+  assert.equal(await restoreHissenObserver(healthy,{route:['range']},5),true);
+});
+
+test('action deadline after click is recorded as a timeout',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:100});
+  const page={
+    goto:async()=>{}, waitForFunction:async()=>{}, evaluate:async()=>null,
+    locator:()=>({click:async()=>t.mock.timers.tick(11)}),
+  };
+  let caught;
+  try { await enterRangeFromMenu(page,'http://127.0.0.1',{timeout:10}); } catch(error) { caught=error; }
+  assert.match(caught?.message ?? '',/Range menu action deadline exceeded/);
+  assert.equal((await readHissenEntryFailure(page,hissenEntryEvidence(),caught)).reason,'timeout');
+});
+
 test('Hissen retains its ordinary trusted entry deadline and does not admit failed evidence',()=>{
   const s=readFileSync(new URL('../check-inkwave-trislosher-native-matched.mjs',import.meta.url),'utf8');
   assert.match(s,/enterRangeFromMenu\(page,[^;\n]+timeout:120000/);
   assert.match(s,/if \(!result\.entry && entryPage\)[^\n]+readHissenEntryFailure/);
+  assert.match(s,/entryEvidence\.uncaughtPageError\(e\)/);
+  assert.match(s,/if\(entryErrors\)result\.entryDiagnostics=entryErrors;/);
+  assert.match(s,/restoreHissenObserver\(entryPage,result\.entry\)/);
   assert.match(s,/throw error;/);
   assert.match(s,/assert\.equal\(result\.errors\.length,0/);
 });

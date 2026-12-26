@@ -1098,7 +1098,7 @@ jobs:
       - name: Observe native Hissen main draws at first-birth-relative phases
         if: matrix.suite == 'catalog'
         run: |
-          node --test scripts/tests/inkwave-hissen-capture-observer.test.mjs
+          node --test scripts/tests/inkwave-hissen-capture-observer.test.mjs scripts/tests/inkwave-hissen-range-failure.test.mjs
           node scripts/check-inkwave-trislosher-native-matched.mjs .built-site/_site "$CI_STORAGE/evidence/hissen-main" --measure-main
       - name: Capture all current-head Wiper charged and tap native views
         if: ${{ !cancelled() && matrix.suite == 'catalog' && steps.verified-site.outcome == 'success' && steps.browser-prepare.outcome == 'success' }}
