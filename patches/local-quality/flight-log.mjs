@@ -1,8 +1,39 @@
 // The last 90 seconds before the graphics connection is lost, one row a second.
-// Plain counters the game keeps anyway: no WebGL call, no per-frame work.
+// The short ring also keeps bursts that disappear between one-second samples.
+// No GL queries, object allocation or scene traversal on the frame path.
+const FRAME_COLUMNS = ['atMs', 'gapMs', 'calls', 'triangles', 'textures', 'geometries', 'programs', 'shots', 'inkInstances', 'inkShapeBytesTotal', 'scalePct'];
+const FRAME_COUNT = 120;
 export const FLIGHT_COLUMNS = Object.freeze(['s', 'frames', 'longestMs', 'jsMs', 'calls', 'ktris', 'textures', 'geometries', 'programs', 'workerLag', 'shots', 'scale', 'hidden']);
 const KEEP = 90;
 export function createFlightLog({ world, env = globalThis, now = () => env.performance?.now?.() ?? 0 }) {
+  const width = FRAME_COLUMNS.length, recent = new Float64Array(width * FRAME_COUNT);
+  let cursor = 0, used = 0;
+  function frame(time, elapsed) {
+    const G = world(), info = G?.renderer?.info, ink = G?.fx?.inkVolumes;
+    if (!info) return;
+    let i = cursor * width;
+    recent[i++] = Math.round(time);
+    recent[i++] = Math.round(elapsed * 1000);
+    recent[i++] = info.render?.calls ?? -1;
+    recent[i++] = info.render?.triangles ?? -1;
+    recent[i++] = info.memory?.textures ?? -1;
+    recent[i++] = info.memory?.geometries ?? -1;
+    recent[i++] = info.programs?.length ?? -1;
+    recent[i++] = G.projectiles?.list?.length ?? -1;
+    recent[i++] = ink?.metrics?.active ?? -1;
+    recent[i++] = ink?.uploadedShapeBytes ?? -1;
+    recent[i++] = Math.round((G.game?.R?.dynScale ?? 1) * 100);
+    cursor = (cursor + 1) % FRAME_COUNT;
+    used = Math.min(used + 1, FRAME_COUNT);
+  }
+  function recentFrames() {
+    const rows = [];
+    for (let i = 0; i < used; i++) {
+      const start = ((cursor + FRAME_COUNT - used + i) % FRAME_COUNT) * width;
+      rows.push(Array.from(recent.subarray(start, start + width)));
+    }
+    return { columns: FRAME_COLUMNS.slice(), rows };
+  }
   const rows = []; let last = null, timer = null, sampledAt = null;
   const sample = () => {
     const G = world(), game = G?.game, driver = game?.platform?.driver, info = G?.renderer?.info;
@@ -16,7 +47,7 @@ export function createFlightLog({ world, env = globalThis, now = () => env.perfo
     driver.metrics.longest = 0; last = here;
   };
   return {
-    sample, rows: () => rows.slice(), lastAt: () => sampledAt,
+    frame, recentFrames, sample, rows: () => rows.slice(), lastAt: () => sampledAt,
     start() { if (timer === null) { timer = env.setInterval?.(sample, 1000) ?? null; timer?.unref?.(); } return this; },
     stop() { if (timer !== null) env.clearInterval?.(timer); timer = null; },
   };

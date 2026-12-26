@@ -80,11 +80,26 @@ test('a practice loss is recorded once for the user: one copy button, with the k
   f.env.document={hidden:false,documentElement:{lang:'ja'},createElement:tagName=>({tagName,className:'',style:{},addEventListener(){}}),querySelector:()=>overlay};
   const canvas=new EventTarget();
   const stop=watchNativeContextLoss(canvas,()=>false,{env:f.env,world:()=>f.G,now:()=>101100,shownAt:()=>null});
+  // One short spike between adjacent 1 Hz samples, at the time of the hit.
+  f.G.fx={inkVolumes:{metrics:{active:0},uploadedShapeBytes:0}};
+  for(let i=0;i<125;i++){
+    f.G.fx.inkVolumes.metrics.active=i===120?40:0;
+    f.G.fx.inkVolumes.uploadedShapeBytes=i<120?0:8192;
+    f.G.renderer.info.memory.geometries=i===120?250:9;
+    f.game.flightLog.frame(180+i*16,0.016);
+  }
+  f.at(2180);
   canvas.addEventListener('webglcontextlost',()=>f.diag.lost());
   canvas.dispatchEvent(new Event('webglcontextlost'));
   const loss=JSON.parse(f.store.get('inkwave.nativeGpuLoss'));
   assert.equal(loss.native,false);assert.equal(loss.tierStatus,'skipped-not-native');
   assert.deepEqual(loss.events,[[2100,'target-lethal-hit']]);
+  const {columns,rows}=loss.recentFrames;
+  assert.equal(rows.length,120);
+  assert.equal(rows[0][0],260);
+  const spike=rows.find(row=>row[0]===2100);
+  assert.deepEqual(['geometries','inkInstances','inkShapeBytesTotal'].map(k=>spike[columns.indexOf(k)]),[250,40,8192]);
+  assert.equal(rows.at(-1)[columns.indexOf('geometries')],9);
   assert.equal(f.store.get('inkwave.nativeGpuSafety'),'unchanged');
   assert.deepEqual(lastPracticeContextLoss(f.env).events,loss.events);
   assert.deepEqual(nodes.filter(n=>n.tagName==='button').map(n=>n.className),['iw-native-gpu-note','']);

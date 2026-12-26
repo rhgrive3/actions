@@ -56,14 +56,20 @@ export class InkVolumes {
     this.plans = Array.from({ length: 8 }, () => ({ matrix: new THREE.Matrix4(), batch: null, culled: false }));
     this.dir = new THREE.Vector3(); this.q = new THREE.Quaternion(); this.z = new THREE.Vector3(0, 0, 1);
     this.clip = new THREE.Matrix4(); this.frustum = new THREE.Frustum(); this.sphere = new THREE.Sphere();
+    this.uploadedShapeBytes = 0;
+    const engine = this;
+    this.releaseShape = function () {
+      engine.uploadedShapeBytes += this.array.byteLength;
+      releaseVolumeArray.call(this);
+    };
     this.metrics = { active: 0, culled: 0, overflow: 0, fallback: 0, fallbackDropped: 0, triangles: 0, bytes: 0, batches: 0 };
   }
   // The caller owns a decoded pack; register creates owned GPU resources.
   // reloadable: the owner can bring this pack again after a context loss.
-  register(name, pack, { reloadable = false } = {}) {
+  register(name, pack, { reloadable = false, deferUpload = false } = {}) {
     if (this.disposed || this.assets.has(name)) throw Error('Ink volume name already registered or engine disposed');
     if (!pack || pack.schema !== 'inkwave-volume-v1' || !Array.isArray(pack.patterns) || !pack.patterns.length || pack.patterns.length > 8) throw Error('Invalid volume pack');
-    const asset = { patterns: [], resources: [], batches:[], bytes: 0, warmFrames: WARM_FRAMES, showAll: true };
+    const asset = { patterns: [], resources: [], batches:[], bytes: 0, warmFrames: deferUpload ? 0 : WARM_FRAMES, showAll: !deferUpload };
     const createdMeshes = [];
     try {
       for (const p of pack.patterns) {
@@ -108,7 +114,7 @@ export class InkVolumes {
             // depth without hiding the solid surface behind it. Both passes
             // share all geometry and instance buffers, never duplicate sprites.
             const fg=new THREE.BufferGeometry();asset.resources.push(fg);for(const [key,a] of Object.entries(g.attributes))fg.setAttribute(key,a);fg.setIndex(g.index);fg.setDrawRange(opaque.length,partial.length);
-            fg.boundingSphere=g.boundingSphere;if(reloadable)for(const a of [...Object.values(g.attributes),g.index])a.onUpload(releaseVolumeArray);
+            fg.boundingSphere=g.boundingSphere;if(reloadable)for(const a of [...Object.values(g.attributes),g.index])a.onUpload(this.releaseShape);
             const fringe = new THREE.InstancedMesh(fg,fringeMaterial,1); createdMeshes.push(fringe); fringe.instanceMatrix=mesh.instanceMatrix; fringe.instanceColor=mesh.instanceColor;
             const b0=(f%cols+.5/p.width)/cols, b1=(Math.floor(f/cols)+.5/p.height)/rows;
             const b2=(f%cols+1-.5/p.width)/cols, b3=(Math.floor(f/cols)+1-.5/p.height)/rows;
@@ -123,6 +129,9 @@ export class InkVolumes {
             };mesh.onBeforeRender=fringe.onBeforeRender=before;
             mesh.count = 0; mesh.frustumCulled = false; mesh.castShadow = false; mesh.name = 'InkVolume:' + name + ':' + f + ':' + levels.length;
             fringe.count=0;fringe.frustumCulled=false;fringe.castShadow=false;fringe.name=mesh.name+':fringe';
+            // Three uploads visible geometry even when the instance count
+            // is zero. Hide both passes before the first scene traversal.
+            mesh.visible = fringe.visible = asset.showAll;
             // Empty batches stay out of the render list (see WARM_FRAMES): an instanced mesh with count 0 draws nothing,
             // but a visible one still costs three.js its program/state/VAO setup and this onBeforeRender's full uniform
             // upload every frame.
@@ -135,7 +144,9 @@ export class InkVolumes {
         asset.patterns.push(pattern);
       }
       for (const p of asset.patterns) for (const levels of p.frames) for (const b of levels) this.root.add(b.mesh,b.fringe);
-      this.assets.set(name, asset);this.warmAssets.add(asset); this.metrics.bytes += asset.bytes;
+      this.assets.set(name, asset);
+      if (asset.showAll) this.warmAssets.add(asset);
+      this.metrics.bytes += asset.bytes;
       return asset;
     } catch (error) { for (const m of createdMeshes) m.dispose(); for (const r of asset.resources) r.dispose(); throw error; }
   }

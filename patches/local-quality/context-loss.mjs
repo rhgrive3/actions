@@ -121,7 +121,7 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
       // it was waiting for the browser's graphics process.
       const last = flight.lastAt();
       circumstances = describeMoment(world?.(), last === null ? null : Math.round(clock() - last));
-      flight.sample(); before = { columns: FLIGHT_COLUMNS, log: flight.rows() };
+      flight.sample(); before = { columns: FLIGHT_COLUMNS, log: flight.rows(), recentFrames: flight.recentFrames() };
       try { const G = world(); before.memory = estimateGpuMemory(G, G.game?.R); } catch { /* the stage is half built */ }
     }
     const loss = { at, background, hidden: !!doc?.hidden, sinceShownS: back === null ? null : Math.round(back / 1000), pageAgeS: Math.round((env.performance?.now?.() ?? 0) / 1000), native, message: event?.statusMessage || null, ...detail, ...circumstances, ...before, ...safety };

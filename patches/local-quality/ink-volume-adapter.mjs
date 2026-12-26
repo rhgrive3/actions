@@ -46,6 +46,10 @@ export function adaptInkVolumes(rel, code, replaceOnce) {
     if (!options?.reloadable) this._inkVolumeSources?.delete(name);
     if (this._inkVolumeDisposed) throw Error('FX disposed');
     this.inkVolumes ||= new InkVolumes(this.root, this._light, { capacity: Math.round(128 * Math.min(1, this.q)), triangleBudget: Math.round(600000 * Math.min(1, this.q)) });
+    // Shooter and roller share shader programs. Warm the small shooter pack
+    // as usual, without uploading the whole roller animation on iOS.
+    const mobile = G.game?.mobile ?? G.mobile;
+    if (name === 'roller' && options?.reloadable && mobile?.ios && mobile.touch) options = { ...options, deferUpload: true };
     // New contour resources generate Three UUIDs; never consume the gameplay RNG.
     return name === 'hissen-fallback' ? withSeparatedPresentationRandom(() => this.inkVolumes.register(name, pack, options)) : this.inkVolumes.register(name, pack, options);
   }`, 'shared renderer registration');

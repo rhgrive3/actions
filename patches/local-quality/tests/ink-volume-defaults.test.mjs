@@ -82,12 +82,21 @@ test('uploaded shapes leave the CPU and a lost context brings the same packs bac
   const manifest={schema:'inkwave-volume-v1',byteLength:size,binary:'pack.bin',binarySHA256:crypto.createHash('sha256').update(binary).digest('hex'),patterns:[{width:1,height:1,fps:30,frames:[{rgba:{offset:at.rgba,length:4},levels:[level,level]}]}]};
   let loads=0;
   f.setInkFetch(async target=>{const json=String(target).endsWith('.json');if(json)loads++;return {ok:true,status:200,url:String(target),json:async()=>manifest,arrayBuffer:async()=>binary.buffer.slice(0),clone(){return this;}};},globalThis.crypto);
+  f.G.mobile = { ios:true, touch:true };
+  if (f.G.game) f.G.game.mobile = f.G.mobile;
   const fx=new f.FX(new f.THREE.Scene(),{quality:1});t.after(()=>fx.dispose());
   assert.equal(await fx.inkVolumeReady,true,fx.inkVolumeError);assert.equal(loads,2);
   const batch=()=>fx.inkVolumes.assets.get('roller').patterns[0].frames[0][0],parts=b=>[...Object.values(b.mesh.geometry.attributes),b.mesh.geometry.index];
+  const idleRoller = () => fx.inkVolumes.assets.get('roller').batches.every(b => !b.mesh.visible && !b.fringe.visible);
+  assert.ok(idleRoller(), 'iOS hides every idle roller batch immediately at registration');
+  assert.ok(fx.inkVolumes.assets.get('shooter').batches.every(b => b.mesh.visible && b.fringe.visible));
+  fx.inkVolumes.begin(); fx.inkVolumes.end();
+  assert.ok(idleRoller(), 'first warm frame leaves the roller out of the render list');
   const first=batch(),bytes=parts(first).map(a=>a.array.byteLength),copy=parts(first).map(a=>[...a.array]),sphere=first.mesh.geometry.boundingSphere;
   assert.equal(first.fringe.geometry.boundingSphere,sphere,'the second pass never needs the vertices either');
+  assert.equal(fx.inkVolumes.uploadedShapeBytes, 0);
   for(const a of parts(first))a.onUploadCallback();
+  assert.equal(fx.inkVolumes.uploadedShapeBytes, bytes.reduce((a,b)=>a+b,0));
   assert.deepEqual(parts(first).map(a=>a.array),[null,null,null,null]);assert.deepEqual(parts(first).map(a=>a.releasedBytes),bytes);
   assert(first.mesh.instanceMatrix.array&&first.mesh.instanceColor.array,'moving data stays');
   const camera=new f.THREE.PerspectiveCamera(60,1,.1,100),shot={pos:new f.THREE.Vector3(0,0,-5),vel:new f.THREE.Vector3(0,0,-1),age:0,generation:1,owner:{color:new f.THREE.Color('red')}};
@@ -98,7 +107,12 @@ test('uploaded shapes leave the CPU and a lost context brings the same packs bac
   assert.equal(fx.reloadInkVolumes(),again,'a second loss waits for the packs already on their way');
   assert.equal(await again,true,fx.inkVolumeError);assert.equal(loads,4);
   assert.deepEqual([...fx.inkVolumes.assets.keys()].sort(),['roller','shooter']);
+  assert.ok(idleRoller(), 'restoration also defers the roller');
   assert.notEqual(batch(),first);assert.deepEqual(parts(batch()).map(a=>[...a.array]),copy,'the same shape, vertex for vertex');assert.equal(drawn(),1);
+  assert.ok(batch().mesh.visible && batch().fringe.visible);
+  assert.ok(fx.inkVolumes.assets.get('roller').batches.filter(b=>b!==batch()).every(b=>!b.mesh.visible && !b.fringe.visible));
+  fx.inkVolumes.begin(camera); fx.inkVolumes.end();
+  assert.ok(idleRoller(), 'returns to idle after the drop');
   // A pack handed over already decoded has nowhere to be loaded from again.
   const small=()=>({positions:new f.inkBufferTypes.Float32Array(copy[0]),normals:new f.inkBufferTypes.Float32Array([0,0,1,0,0,1,0,0,1]),uvs:new f.inkBufferTypes.Float32Array([0,0,1,0,0,1]),indices:new f.inkBufferTypes.Uint16Array([0,1,2])});
   fx.registerInkVolume('projectile:own:brush',{schema:'inkwave-volume-v1',patterns:[{width:1,height:1,fps:30,frames:[{rgba:new f.inkBufferTypes.Uint8Array(4).fill(255),levels:[small(),small()]}]}]});

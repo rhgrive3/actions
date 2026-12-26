@@ -434,6 +434,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
         throw error;
       }
       const frameEnd = (probe || trackWork) && perfNow ? perfNow() : 0;
+      game.flightLog?.frame?.(time, elapsed);
       if (trackWork) {
         game._iwWorkAcc = (game._iwWorkAcc || 0) + Math.max(0, frameEnd - frameStart) / 1000;
         game._iwWorkN = (game._iwWorkN || 0) + 1;
