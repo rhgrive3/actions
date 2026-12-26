@@ -90,7 +90,16 @@ try{
   const page=await ctx.newPage();page.setDefaultTimeout(45000);
   const modelAsset = '/local-hair/ink/hair/005/mesh.json';
   const modelResponses = [];
-  page.on('response', r=> { if (new URL(r.url()).pathname === modelAsset) modelResponses.push(r.status()); });
+  const gearRequests = [];
+  page.on('request', req => {
+    const pathname = new URL(req.url()).pathname;
+    if (/\/assets\/gp\/[hcs]\d{2}\.png$/.test(pathname)) gearRequests.push(pathname);
+  });
+  page.on('response', r=> {
+    const url = new URL(r.url());
+    const stablePath = url.pathname.replace(/^\/_versions\/[a-f0-9]{64}(?=\/)/, '');
+    if (url.origin === new URL(base).origin && stablePath === modelAsset) modelResponses.push(r.status());
+  });
   if (missingReference) await page.route('**'+modelAsset, route=>route.fulfill({status:404,body:'missing test asset'}));
   page.on('pageerror',e=>row.errors.push(e.message));
   const stage=s=>{row.stage=s;write();console.log(name,s);};
@@ -114,8 +123,16 @@ try{
     const start=active().locator('.iw-launch__start, .iw-title__press').first();await click(start);await waitScreen('main');
    }else await waitScreen('main');
    stage('main');
+   assert.deepEqual(gearRequests, [], 'home does not request equipment catalogue photos');
    // The fixture does not need scene warmup for the home button, and opens the exact loadout route.
    await page.waitForFunction(()=>performance.now()-lockerGearG.game.menus._shownAt>=220);
+   if(!fixture && config.hasTouch){
+    const chooser=page.locator('.iw-touch-preset');
+    if(await chooser.isVisible()){
+     await click(chooser.locator('.iw-preset-two'));
+     await chooser.waitFor({state:'hidden'});
+    }
+   }
    if(fixture)await page.evaluate(()=>{const m=lockerGearG.game.menus;m.wipe.cancel();m.show('loadout',{wipe:false,push:true,force:true});});
    else await click(active().locator('[data-id="loadout"]').first());
    await waitScreen('loadout');
@@ -164,17 +181,34 @@ try{
     assert(modelResponses.includes(200),'real build must actually request the selected reference pack');
     row.checks.push({kind:'exact-reference-asset-confirmed',asset:modelAsset,status:200});
    }
+   assert(gearRequests.every(url => /\/(?:c00|s00)\.png$/.test(url)), 'weapon view does not request the gear catalogue; only current gear dock photos are mounted');
+   const preview=screen.locator('.iw-cosmetic-preview-art');
+   const showPhoto=async file=>{
+    const img=preview.locator('img.iw-gear-photo');
+    await img.waitFor();
+    const image = await img.evaluate(async el=>{
+     await el.decode();
+     return {path:new URL(el.currentSrc).pathname,width:el.naturalWidth,height:el.naturalHeight,loading:el.loading};
+    });
+    const previewPath=await page.evaluate(name=>new URL('assets/gp/'+name, document.baseURI).pathname,file);
+    assert.deepEqual(image,{path:previewPath,width:320,height:320,loading:'eager'}, 'display exact static preview '+file);
+   };
    await capture('weapons');
    const next=screen.locator('.iw-wboard__flip.is-next');
    assert(await hit(next),'paging arrow reachable');
    const first=await pageState();await click(next);assert.notDeepEqual(await pageState(),first);
    const page2=await pageState();stage('weapon layout and paging');
    await goGear('head',12);
+   assert.equal(await preview.locator('svg').count(),1,'no-gear retains crossed glyph');
+   assert.equal(await preview.locator('img').count(),0,'no image for no-gear');
+   assert.equal(await screen.locator('.iw-cosmetic-grid img.iw-gear-photo[loading="lazy"]').count(),11);
    const gridBox=await bounds('.iw-cosmetic-grid'), artBox=await bounds('.iw-cosmetic-preview');
    if(config.viewport.width>config.viewport.height) assert(artBox[0]>=gridBox[2]-1,'gear preview stays to right of packs');
+   else assert(artBox[3]<=gridBox[1]+1,'portrait photo stays above, not over, the packs');
    const probe=byId('cosmetic-head-1');
    assert(await hit(probe),'gear pack reachable');
    await click(probe);await click(probe);
+   await showPhoto('h01.png');
    assert.deepEqual(await actual(),orig,'preview and repeated tap do not change any persisted state');
    assert.equal(await probe.getAttribute('aria-pressed'),'true');
    assert(await byId('cosmetic-head-0').evaluate(n=>n.classList.contains('is-equipped')));
@@ -190,11 +224,13 @@ try{
    assert(await screen.locator('.iw-cosmetic-grid').isVisible(),'closing powers returns to gear');
    await goGear('clothes',10);
    await click(byId('cosmetic-clothes-1'));
+   await showPhoto('c01.png');
    assert.equal((await actual()).saved.outfit,0);
    await click(byId('cosmetic-equip'));assert.equal((await actual()).saved.outfit,1);
    await goGear('shoes',10);
    assert(await byId('cosmetic-shoes-1').evaluate(n=>n.classList.contains('is-equipped')),'clothes and shoes reflect the same outfit');
    await click(byId('cosmetic-shoes-2'));
+   await showPhoto('s02.png');
    await capture('shoes');
    await click(screen.locator('.iw-backbtn').first());
    assert.equal((await actual()).saved.outfit,1,'back discards the shoes preview');

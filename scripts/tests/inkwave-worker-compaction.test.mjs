@@ -103,8 +103,10 @@ function stageDiagnostic(t, build) {
     precacheBytes: precache.reduce((total, rel) => total + assets[rel][0], 0), budget } };
 }
 function diagnosticTemplate() {
-  return template.replace('const MAX_REVISION_BYTES = 48 * 1024 * 1024;',
-    `const MAX_REVISION_BYTES = ${loadingBudget(true).revision}; // explicit unminified diagnostic budget`);
+  return template.replace('const MAX_REVISION_BYTES = 50 * 1024 * 1024;',
+    `const MAX_REVISION_BYTES = ${loadingBudget(true).revision}; // explicit unminified diagnostic budget`)
+    .replace('const MAX_ASSET_BYTES = 48 * 1024 * 1024;',
+      `const MAX_ASSET_BYTES = ${loadingBudget(true).revision}; // preserve diagnostic single-body ceiling`);
 }
 function diagnosticLiteral(config) {
   return diagnosticTemplate().replace('/*__INKWAVE_CACHE_BUILD__*/ null', JSON.stringify(config));

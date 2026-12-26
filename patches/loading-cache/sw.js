@@ -24,7 +24,9 @@ const CURRENT = SNAPSHOT(BUILD.revision);
 const REVISION_PREFIX = new URL(`_versions/${BUILD.revision}/`, SCOPE).href;
 const NAVIGATION_TIMEOUT_MS = 4000;
 const MAX_HTML_BYTES = 1024 * 1024;
-const MAX_REVISION_BYTES = 48 * 1024 * 1024;
+const MAX_REVISION_BYTES = 50 * 1024 * 1024;
+// The aggregate budget does not increase the verifier’s per-body allocation bound.
+const MAX_ASSET_BYTES = 48 * 1024 * 1024;
 const flights = new Map();
 let currentCachePending = null;
 const retainedCachePending = new Map();
@@ -82,7 +84,7 @@ async function verify(response, expected) {
   // the byte budget before reading, including for streams without Content-Length.
   const descriptor=Array.isArray(expected)?expected:expected?[expected.bytes,expected.sha256]:null;
   if (!descriptor || descriptor.length !== 2 || !Number.isSafeInteger(descriptor[0]) || descriptor[0]<0 ||
-      descriptor[0]>MAX_REVISION_BYTES || typeof descriptor[1]!=='string' || !/^[a-f0-9]{64}$/.test(descriptor[1])) {
+      descriptor[0]>MAX_ASSET_BYTES || typeof descriptor[1]!=='string' || !/^[a-f0-9]{64}$/.test(descriptor[1])) {
     throw new Error('Asset integrity mismatch');
   }
   const bytes = new Uint8Array(descriptor[0]);

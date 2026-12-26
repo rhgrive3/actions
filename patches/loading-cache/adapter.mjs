@@ -9,7 +9,7 @@ import { parse } from './vendor/acorn.mjs';
 // more bytes to download: the existing dependency graph and on-demand policy
 // continue to choose the actual files. Worker/cache identity remains strict.
 export const PRECACHE_BUDGET_BYTES = 24 * 1024 * 1024;
-export const REVISION_BUDGET_BYTES = 48 * 1024 * 1024;
+export const REVISION_BUDGET_BYTES = 50 * 1024 * 1024;
 export const WORKER_BUDGET_BYTES = 192 * 1024;
 export function loadingBudget(diagnosticUnminified = false) {
   // Production and diagnostic builds have independent, explicitly bounded sizes.
@@ -281,10 +281,14 @@ export function finalizeLoadingWorker(build, revision, plan, compactTemplate = s
   }):plan.precache;
   const config={schema:1,revision,index:{bytes:index.length,sha256:hash(index)},declaredBytes:plan.assetBytes+index.length,precache,assets:plan.assets};
   let template=fs.readFileSync(path.join(LOADING_ROOT,'sw.js'),'utf8');
-  if(plan.budget?.mode === 'diagnostic-unminified')
-    template=countReplace(template,'const MAX_REVISION_BYTES = 48 * 1024 * 1024;',
+  if(plan.budget?.mode === 'diagnostic-unminified') {
+    template=countReplace(template,'const MAX_REVISION_BYTES = 50 * 1024 * 1024;',
       `const MAX_REVISION_BYTES = ${plan.budget.revision}; // explicit unminified diagnostic budget`,
       'diagnostic revision budget');
+    template=countReplace(template,'const MAX_ASSET_BYTES = 48 * 1024 * 1024;',
+      `const MAX_ASSET_BYTES = ${plan.budget.revision}; // preserve diagnostic single-body ceiling`,
+      'diagnostic asset budget');
+  }
   // Compact executable whitespace before inserting JSON so its literal remains
   // directly auditable by the existing manifest/dependency gate.
   const marker='__INKWAVE_CACHE_CONFIG_VALUE__';

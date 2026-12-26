@@ -30,10 +30,20 @@ ${MARK}
 #ui-root .iw-loadout.is-gear-board [data-id="cosmetic-equip"]:disabled { opacity: .65; cursor: default; }
 #ui-root .iw-loadout .iw-eqcard.is-cosmetic-active .iw-eqcard__name { background: var(--a); color: var(--a-ink); }
 #ui-root .iw-loadout .iw-cosmetic-dock-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-@media (orientation: portrait), (max-width: 649px) {
-  :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-loadout .iw-cosmetic-preview {
-    top: auto; bottom: calc(var(--u) * 22); left: 15%; width: 70%;
-    height: min(23dvh, calc(var(--u) * 31));
+
+#ui-root .iw-loadout :is(.iw-cosmetic-grid .iw-wcard__icon,.iw-cosmetic-preview-art,.iw-eqrow .iw-eqcard__pic) .iw-gear-photo {
+  display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain;
+}
+#ui-root .iw-loadout .iw-gear-photo[data-loading] { position: absolute; visibility: hidden; pointer-events: none; }
+#ui-root .iw-loadout .iw-gear-photo-status {
+  display: inline-block; max-width: 100%; font: 800 10px/1.15 var(--z-body,sans-serif);
+  color: currentColor; text-align: center; overflow-wrap: anywhere;
+}
+@media (orientation: portrait) {
+  :is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-loadout.is-gear-board .iw-cosmetic-preview {
+    /* Portrait uses the same top slot as the hidden live weapon preview, never above the gear grid. */
+    top: 45px; bottom: auto; left: calc(50% - var(--hero-size) / 2);
+    width: var(--hero-size); height: calc(var(--hero-block) - 9px);
   }
 }
 `;

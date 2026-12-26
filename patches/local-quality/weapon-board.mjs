@@ -2,7 +2,7 @@
 // tape on the right, equipment cards along the bottom. Presentation only: the packs, their focus ids,
 // equipping, the class filter, the gear drawer and the locker chip stay with their native owners.
 // Cosmetic equipment reuses the board without replacing the weapon selection state.
-import { gearArt } from './loadout-gear-art.mjs';
+import { gearPhotoName, setGearArt } from './loadout-gear-art.mjs';
 import { t as tr, isJa } from '../../src/i18n.js';
 import { splatSVG } from '../../src/ui/ui-util.js';
 import { weaponIcon } from '../../src/ui/ui-icons.js';
@@ -174,7 +174,7 @@ export function installWeaponBoard(menus, scr, weapons, { makeThumb, refreshHero
   };
   const slots = menus._lockerSlots();
   const cosmeticKey = (p) => p.piece === 1 ? 'hat' : 'outfit';
-  const cosmeticName = (p, i) => tr(slots[cosmeticKey(p)].names[i] || String(i + 1));
+  const cosmeticName = (p, i) => gearPhotoName(p.id, i) || tr(slots[cosmeticKey(p)].names[i] || String(i + 1));
   let cosmetic = null, selected = 0, cosmeticTiles = [], restoreFocus = null, styleChanged = false;
   const originalHidden = new Map();
   let hiddenWeapons = [];
@@ -207,7 +207,7 @@ export function installWeaponBoard(menus, scr, weapons, { makeThumb, refreshHero
     selected = menus._style()[key];
     cosmeticTiles = Array.from({ length: slots[key].count }, (_, i) => {
       const icon = el('span', 'iw-wcard__icon');
-      icon.innerHTML = gearArt(p.id, i);
+      setGearArt(icon, p.id, i);
       const n = el('button', 'iw-wcard', icon, el('span', 'iw-cosmetic-label', cosmeticName(p, i)), el('span', 'iw-wcard__eq', '✓'));
       n._cosmeticIndex = i;
       n.setAttribute('aria-label', cosmeticName(p, i));
@@ -215,11 +215,11 @@ export function installWeaponBoard(menus, scr, weapons, { makeThumb, refreshHero
       return n;
     });
     gearGrid.replaceChildren(...cosmeticTiles);
-    previewGear(selected);
+    previewGear(selected, 'reopen');
     menus._setFocus(cosmeticTiles[selected]);
     menus._sfx?.('ui_click');
   };
-  const previewGear = (index) => {
+  const previewGear = (index, retry = 'activate') => {
     if (!cosmetic || !cosmeticTiles[index]) return;
     selected = index;
     const on = menus._style()[cosmeticKey(cosmetic)];
@@ -232,7 +232,10 @@ export function installWeaponBoard(menus, scr, weapons, { makeThumb, refreshHero
     tapeName.textContent = cosmeticName(cosmetic, index);
     tape.style.setProperty('--len', String(Math.max(9, [...tapeName.textContent].reduce((n, c) => n + (c.charCodeAt(0) < 256 ? .6 : 1), 0))));
     tapeIcon.innerHTML = cosmetic.art;
-    previewArt.innerHTML = gearArt(cosmetic.id, index);
+    // The same explicit activation can repair this tile as well as the preview.
+    // Passive focus and all unrelated tiles keep their current photo state.
+    if (retry === 'activate') setGearArt(cosmeticTiles[index].querySelector('.iw-wcard__icon'), cosmetic.id, index, false, retry);
+    setGearArt(previewArt, cosmetic.id, index, true, retry);
     const status = index === on ? L('Equipped', 'そうび中') : L('Preview', 'プレビュー');
     previewState.textContent = cosmetic.piece === 1 ? status : status + L(' · Clothes + shoes set', '・フクとクツはセット');
     equipGear.disabled = index === on;
@@ -267,7 +270,7 @@ export function installWeaponBoard(menus, scr, weapons, { makeThumb, refreshHero
     menus._saveStyle({ ...style, [key]: selected });
     styleChanged = true;
     pieceCards.forEach(b => b._label());
-    previewGear(selected); menus._setFocus(cosmeticTiles[selected]); menus._sfx?.('ui_confirm');
+    previewGear(selected, null); menus._setFocus(cosmeticTiles[selected]); menus._sfx?.('ui_confirm');
   } });
   menus._bind(abilities, { id: 'cosmetic-abilities', accept: () => { if (cosmetic) openGear(cosmetic.piece, abilities); } });
   const pieceCards = PIECES.filter(p => p.piece ? slots[cosmeticKey(p)]?.count : fields[0]).map((p) => {
@@ -277,7 +280,7 @@ export function installWeaponBoard(menus, scr, weapons, { makeThumb, refreshHero
     b._label = () => {
       const i = p.piece ? menus._style()[cosmeticKey(p)] : 0;
       const text = p.piece ? cosmeticName(p, i) : L('Sub / special', 'サブ・SP');
-      b.pic.innerHTML = p.piece ? gearArt(p.id, i) : p.art;
+      if (p.piece) setGearArt(b.pic, p.id, i); else b.pic.innerHTML = p.art;
       b.foot.replaceChildren(...(p.piece ? [el('span', 'iw-cosmetic-dock-label', text)] : [text]));
       b.setAttribute('aria-label', p.name + L(': ', '：') + text);
     };
@@ -332,7 +335,7 @@ export function installWeaponBoard(menus, scr, weapons, { makeThumb, refreshHero
   // ---- follow the native owners
   const onFocus = scr.onFocus;
   scr.onFocus = (f) => {
-    if (cosmetic && f?._cosmeticIndex != null) { previewGear(f._cosmeticIndex); return; }
+    if (cosmetic && f?._cosmeticIndex != null) { previewGear(f._cosmeticIndex, null); return; }
     onFocus?.(f);
     if (!f?._wid) return;
     lastCard = f;
