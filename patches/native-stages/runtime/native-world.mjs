@@ -316,6 +316,7 @@ export function buildNativeWorld(game,map,current){
   const disabled=renderOpt!==null?renderOpt!=='1':!!(params?.get('nativeInkPageMask')==='1'||params?.has('nativePerfExperiment'));
   const eligible=(settingsQuality,mobile)=>!!nativeDisplay.optimizationAdmitted?.(map.id,data.manifest.sourceSha256,settingsQuality,mobile,disabled);
   const optimization=eligible(game.settings.quality,game.mobile);
+  const compactVertices=!!(game.mobile?.ios&&game.mobile.touch&&!disabled);
   // Geometry is independent of texture quality. With browser-converted
   // inputs, latch the initial geometry for this world: switching textures
   // must never trigger another OBJ/physics/paint conversion. Re-evaluate the
@@ -364,7 +365,7 @@ export function buildNativeWorld(game,map,current){
   pendingTextures=textures;
   try{
    assertOwner();
-   display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current,optimization,prebuilt:prebuiltGeometry,captureInkDisplayPositions:true}):nativeDisplay(data,textures,quality,{optimization,prebuilt:prebuiltGeometry,captureInkDisplayPositions:true});
+   display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current,optimization,compactVertices,prebuilt:prebuiltGeometry,captureInkDisplayPositions:true}):nativeDisplay(data,textures,quality,{optimization,compactVertices,prebuilt:prebuiltGeometry,captureInkDisplayPositions:true});
    pendingTextures=null;
    var eeltailEnvOccluders=collectEeltailOccluderTriangles(display.group,map.id,768);
   }finally{
@@ -456,7 +457,7 @@ export function buildNativeWorld(game,map,current){
     // The live manifest owns the classified underlays and inferred channels.
     const input={manifest:a,vertices:fresh.vertices,indices:fresh.indices};
     if(fresh!==data)for(const k of Object.keys(fresh))fresh[k]=null;
-    return nativeDisplay.create?await nativeDisplay.create(input,nextTextures,nextQuality,{...work,optimization:nextOptimization,prebuilt:prebuiltGeometry}):nativeDisplay(input,nextTextures,nextQuality,{optimization:nextOptimization,prebuilt:prebuiltGeometry});
+    return nativeDisplay.create?await nativeDisplay.create(input,nextTextures,nextQuality,{...work,optimization:nextOptimization,compactVertices,prebuilt:prebuiltGeometry}):nativeDisplay(input,nextTextures,nextQuality,{optimization:nextOptimization,compactVertices,prebuilt:prebuiltGeometry});
    },
    // A running match rebuilt the renderer's own targets after a loss and now
    // loads this display again (native-context-resume.mjs).

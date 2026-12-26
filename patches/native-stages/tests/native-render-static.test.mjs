@@ -841,3 +841,19 @@ test('nativeReuseInkLighting defers iwInkLuma to INK_LIGHT_MAPS comment when #in
  assert.equal((out.match(/iwInkLuma=dot\(gInkCol,/g)||[]).length,1);
  assert.equal((out.match(/iwInkLuma/g)||[]).length,4,'1 decl + 1 assign + 2 uses');
 });
+
+test('standalone vertex compaction preserves indexed corners without opting into material batching',async()=>{
+ const row=(x,z)=>[x,0,z,0,1,0,x,z];
+ const data={vertices:Float32Array.from([...row(0,0),...row(0,1),...row(1,0),...row(1,0),...row(0,1),...row(1,1)]),
+  indices:new Uint32Array([0,1,2,3,4,5]),manifest:{materials:{floor:{}},objects:[
+   {active:true,name:'floor',material:'floor',vo:0,vc:6,io:0,ic:6,collidable:true}]}};
+ const {display}=await fixture(data,{compactVertices:true});
+ const g=display.group.children[0].geometry;
+ assert.equal(display.optimizationMetrics,null);
+ assert.ok(display.group.userData.nativePerfMetrics.compactedVertexBytes>0);
+ assert.equal(g.attributes.position.count,4);
+ const out=g.attributes.position.data.array;
+ const corners=Array.from(g.index.array,i=>Array.from(out.subarray(i*8,i*8+8))).flat();
+ assert.deepEqual(corners,Array.from(data.vertices));
+ display.dispose();
+});

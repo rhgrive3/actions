@@ -67,7 +67,10 @@ export function nativeTextureProfile({ settingsQuality, tier = 0, touch = false,
   if (!relief) return { quality, caps, textureTouch: touch };
   const fallbackQuality = nativeTextureQuality(settingsQuality, tier, true);
   const fallback = { quality: fallbackQuality, ...nativeTierTextureCaps(stageCaps(fallbackQuality, extra), tier, true) };
-  return { quality, caps: { ...caps, fallback }, textureTouch: false };
+  // Until publication the previous world still owns its GPU allocations.
+  // On iOS let Three upload compressed maps on first draw, after publication.
+  // Use the same policy when restoring a match or replacing its textures.
+  return { quality, caps: { ...caps, fallback, ...(ios ? { deferCompressedUpload: true } : {}) }, textureTouch: false };
 }
 
 // Renderer.q is read on frame paths. Native caps are immutable, so build their

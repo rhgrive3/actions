@@ -197,6 +197,31 @@ if (!vm.SourceTextModule) {
     return {mod, renderer, stats, Texture};
   }
 
+  test('deferred uploads keep all compressed mips until use and still upload PNGs immediately', async () => {
+    const env = await buildNativeLoadEnv({
+      ktx2Parser(_loader, _bytes, onLoad, _onError, Texture) {
+        onLoad(Object.assign(new Texture({width: 512, height: 512}), {
+          isCompressedTexture: true, format: 36492,
+          mipmaps: [512, 256, 128].map(size => ({width: size, height: size, data: new Uint8Array([42])})),
+        }));
+      },
+    });
+    const data = {integrity: {}, manifest: {
+      sourceMode: 'browser-direct',
+      materials: {a: {albedo: 'a.png'}, b: {albedo: 'b.png'}},
+      prebuiltTextures: {'a.png': {albedo: {pack: 'pack', offset: 0, bytes: 16, width: 512, height: 512}}},
+      prebuiltTexturePacks: [{file: 'pack', bytes: 64}],
+    }};
+    const caps = {maxDimension: 1024, deferCompressedUpload: true, fallback: {quality: 'balanced', maxDimension: 1024}};
+    const textures = await env.mod.namespace.loadNativeTextures('stage', data, env.renderer, 'balanced', new AbortController().signal, caps);
+    assert.deepEqual(env.stats.initializedTextures, [textures.get('b.png')]);
+    const t = textures.get('a.png');
+    assert.deepEqual(t.mipmaps.map(m => [m.width, m.data[0]]), [[512,42], [256,42], [128,42]]);
+    t.onUpdate(t);
+    assert.ok(t.mipmaps.every(m => m.data === null));
+    assert.equal(t.onUpdate, null);
+  });
+
   test('Lane 1: KTX2 applies materialAlpha/opacityChannels, preserves unknown materials, falls back to PNG on KTX2 error, and runs initTexture safely', async () => {
     const env = await buildNativeLoadEnv({
       ktx2Parser(_loader, bytes, onLoad, onError, Texture) {

@@ -1539,7 +1539,7 @@ export function isNativeGhostVisual(o,mat){
 export function nativeDisplay(data,textures,quality,options={}){return consumeNativeWork(nativeDisplaySteps(data,textures,quality,options));}
 nativeDisplay.optimizationAdmitted=nativeRenderOptimizationAdmitted;
 nativeDisplay.create=(data,textures,quality,options)=>consumeNativeWorkAsync(nativeDisplaySteps(data,textures,quality,options),options);
-function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=false,captureInkDisplayPositions=false}={}){
+function* nativeDisplaySteps(data,textures,quality,{optimization=false,compactVertices=false,prebuilt=false,captureInkDisplayPositions=false}={}){
  let liveTextures=textures;
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],bgShadowMeshes=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
@@ -1576,7 +1576,9 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  }
  const optimizationMetrics={compactedMeshes:0,verticesRemoved:0,bytesSaved:0,materialAliases:0};
  function* compact(g,allowed=true){
-  if(!optimization||!allowed)return;
+  // Exact compaction is independent of the optional batching/material
+  // changes. Keep split underlay attributes shared by their original parts.
+  if(!allowed)return;
   const result=yield* compactNativeDisplayGeometrySteps(g);
   if(result){optimizationMetrics.compactedMeshes++;optimizationMetrics.verticesRemoved+=result.verticesBefore-result.verticesAfter;optimizationMetrics.bytesSaved+=result.before-result.after;}
  }
@@ -1730,7 +1732,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
   const bgInFrustum=!glass&&!!o.background&&!isOutsideAllShadowFrustums(shadowFrustums,g.boundingBox,sphere);
   mesh.receiveShadow=glass?false:(o.background?(quality!=='low'&&bgInFrustum):true);
   if(!prebuilt&&bgInFrustum)bgShadowMeshes.push(mesh);
-  if(optimization)yield* compact(g,!underMask);
+  if(optimization||compactVertices)yield* compact(g,!underMask);
   else yield* optimizeIndex(g,!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated);
   const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
   const culler=!glass&&(!alpha||(!underMask&&!o.dynamic&&!o.movable&&!o.animated))?yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion&&!alpha):null;
@@ -1779,7 +1781,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
    if(!prebuilt&&batch.items[0].bgInFrustum)bgShadowMeshes.push(mesh);
-   if(optimization)yield* compact(g);else yield* optimizeIndex(g,true);
+   if(optimization||compactVertices)yield* compact(g);else yield* optimizeIndex(g,true);
    const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
    const culler=yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion);
    mesh.userData.nativeTileCuller=!!culler;
@@ -1816,7 +1818,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
    if(!prebuilt&&batch.items[0].bgInFrustum)bgShadowMeshes.push(mesh);
-   if(optimization)yield* compact(g);else yield* optimizeIndex(g,true);
+   if(optimization||compactVertices)yield* compact(g);else yield* optimizeIndex(g,true);
    const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
    const culler=yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion);
    mesh.userData.nativeTileCuller=!!culler;
@@ -1833,6 +1835,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  // The rewritten vertices are in the meshes now. The display's own closures would
  // otherwise hold this second copy (11 MB on inkblot) for the whole match.
  zfPlan.overrideByObject.clear();
+ if(compactVertices)metrics.compactedVertexBytes=optimizationMetrics.bytesSaved;
  return {group,inkTopology,takeInkDisplayPositions(){const positions=inkDisplayPositions;inkDisplayPositions=null;return positions;},optimizationMetrics:optimization?optimizationMetrics:null,currentTextures(){return liveTextures;},updateTextures(next,quality){
   const bgReceive=quality!=='low';
   for(const mesh of bgShadowMeshes)mesh.receiveShadow=bgReceive;

@@ -388,7 +388,14 @@ export async function loadNativeTextures(id,data,renderer,quality,signal,texture
       }
      }
     }
-    texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);texture.onUpdate=t=>{t.onUpdate=null;const input=TEXTURE_INPUTS.get(t);if(input)input.closedAfterUpload=true;if(Array.isArray(t.mipmaps))for(const m of t.mipmaps)if(m)m.data=null;};checkAbort();initTextureSafely(renderer,texture);checkAbort();for(const alias of job.aliases)textures.set(alias,texture);texture=null;
+    texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);texture.onUpdate=t=>{t.onUpdate=null;const input=TEXTURE_INPUTS.get(t);if(input)input.closedAfterUpload=true;if(Array.isArray(t.mipmaps))for(const m of t.mipmaps)if(m)m.data=null;};
+    // Keep the exact mip chain until Three's first upload. Don't defer RGBA
+    // fallbacks: they can retain a much larger decoded CPU image.
+    checkAbort();
+    if(!textureLimit?.deferCompressedUpload||!texture.isCompressedTexture||texture.format===THREE.RGBAFormat)initTextureSafely(renderer,texture);
+    checkAbort();
+    for(const alias of job.aliases)textures.set(alias,texture);
+    texture=null;
     continue;
    }catch(error){
     // Abort and earlier failures still stop the pipeline; otherwise use the pinned PNG.
