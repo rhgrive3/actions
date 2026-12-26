@@ -5,8 +5,8 @@ import { fixture } from './source-fixture.mjs';
 const TARGETS=['s3-spinner-quick','s3-spinner-serein'];
 let loaded;const production=()=>loaded??=fixture({fullRuntime:true,includeCharacter:true,productionComposition:true,realProjectiles:true,extraExports:"export {getWeaponDef} from './inkwave-public/src/game/character-weapons.js';\nexport {installMainWeaponCatalogRuntime} from './patches/splatoon3/runtime/main-weapon-catalog.mjs';"}).then(f=>{f.installMainWeaponCatalogRuntime(f.installedRuntime,f.profile);return f;});
 function geometryHash(d){const h=createHash('sha256');for(const k of['body','ink','bodyStatic','inkStatic','drum','drumCaps','glow']){h.update(k);const g=d[k];if(!g)continue;for(const [key,a]of Object.entries(g.attributes)){h.update(key);h.update(Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength));}if(g.index){const a=g.index.array;h.update(Buffer.from(a.buffer,a.byteOffset,a.byteLength));}}for(const[k,p]of Object.entries(d.parts)){for(const[key,a]of Object.entries(p.geo.attributes)){h.update(k+key);h.update(Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength));}h.update(Buffer.from(p.geo.index.array.buffer));}return h.digest('hex');}
-test('three untouched spinners preserve main geometry while Ballpoint owns its separate transparent-shell revision',async()=>{
- const f=await production(),hashes={splatling:'04476159da61b7eac3e3eaa6fce5954ac5cdac1dc81cd3bac3c4b27024171f9c','s3-spinner-hyper':'ce3f8b84582a538d44c30b43e828122a4a171b41306dba1bc4ab0cf0a6472ee9','s3-spinner-hypershort':'4ee5f5dd9acc1c355d31ee021d19b73098dd49edba8df33299a09438124c98a6'};
+test('two untouched spinners and Ballpoint preserve their separate exact revisions',async()=>{
+ const f=await production(),hashes={splatling:'04476159da61b7eac3e3eaa6fce5954ac5cdac1dc81cd3bac3c4b27024171f9c','s3-spinner-hyper':'ce3f8b84582a538d44c30b43e828122a4a171b41306dba1bc4ab0cf0a6472ee9'};
  for(const[id,hash]of Object.entries(hashes))assert.equal(geometryHash(f.getWeaponDef(id)),hash,id+' all geometry attributes/index including moving channels');
  // The transparent Ballpoint is intentionally NOT one of the unchanged four from PR1276.
  // Pin its actual post-integration opaque geometry and separately require a live, indexed shell.
@@ -14,6 +14,51 @@ test('three untouched spinners preserve main geometry while Ballpoint owns its s
  assert.equal(geometryHash(ball),'c6202da579d5a2fd44d07a4063e10a4fb60487417c7d210cdc8eb4812617c827');
  assert.ok(ball.glass?.index?.count>0,'Ballpoint shell survives composition');
  assert.equal(ball.parts.barrels.mat,'ink','ink barrel remains visible through shell');
+});
+function assertExaminerShell(d){
+ const g=d.glass;assert.equal(g?.index?.count,960,'Heavy Edit separate indexed glass sleeve');
+ assert.notEqual(g,d.body);assert.notEqual(g,d.ink);
+ // geometryHash above covers opaque/moving parts, not this separate channel.
+ const h=createHash('sha256');
+ for(const [name,a] of Object.entries(g.attributes)){
+  h.update(name);h.update(Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength));
+ }
+ const ix=g.index.array;
+ h.update(Buffer.from(ix.buffer,ix.byteOffset,ix.byteLength));
+ assert.equal(h.digest('hex'),'df1768f49231445fa7b9e0ab70c096f3517dfad8a50e6aff8868834d30cedd77','signed Heavy Edit sleeve attributes and indexed faces');
+ g.computeBoundingBox();
+ const bounds=[...g.boundingBox.min.toArray(),...g.boundingBox.max.toArray()];
+ assert.deepEqual(bounds.map(x=>+x.toFixed(5)),[-.046,.024,.024,.046,.116,.214],'Heavy Edit sleeve bounds');
+ assert.ok(d.ink?.index?.count>0,'independent team-color reservoir below glass');
+}
+test('reviewed Heavy Edit adds its own sleeve and four tips without changing firing sockets',async()=>{
+ const f=await production(),d=f.getWeaponDef('s3-spinner-hypershort');
+ // This is the separate reviewed #2360 / shipped #2365 Examiner, not Ballpoint.
+ assert.equal(geometryHash(d),'ad29d1e7b7aa9de4d8355a1e1a8df995994161448dec26fa8c4032e4770b87eb');
+ assert.deepEqual(Array.from(d.muzzle.toArray()),[0,.07,.28]);
+ assert.deepEqual(Array.from(d.gripL.pos.toArray()),[0,0,.1515]);
+ assert.deepEqual(Array.from(d.gripR.pos.toArray()),[0,0,0]);
+ assert.deepEqual(Object.keys(d.parts).sort(),['barrels','trigger']);
+ assert.deepEqual(Array.from(d.parts.barrels.pivot.toArray()),[0,.07,.3]);
+ assert.deepEqual(Array.from(d.parts.trigger.pivot.toArray()),[0,.0315,.0282]);
+ assert.equal(d.parts.barrels.mat,'body');
+ assertExaminerShell(d);assert.throws(()=>assertExaminerShell({...d,glass:null}),/Heavy Edit separate indexed glass sleeve/);
+ // In-range index edits can erase a triangle while preserving counts/bounds.
+ const damaged=d.glass.clone();
+ assert.notEqual(damaged.index.getX(0),damaged.index.getX(1));
+ damaged.index.setX(0,damaged.index.getX(1));
+ assert.throws(()=>assertExaminerShell({...d,glass:damaged}),/signed Heavy Edit sleeve attributes and indexed faces/);
+ damaged.dispose();
+ // The real moving part is re-centered on the spin pivot; its four tips
+ // end at muzzle depth. The supported central sleeve is behind all four tips.
+ const rotor=d.parts.barrels.geo,tip=new f.THREE.Color('#ae7776');
+ for(const x of [-.015,.015])for(const y of [-.017,.017]){
+  const hit=frontHit(rotor,x+.0003,y+.0004);
+  assert.ok(hit&&Math.abs(hit.z+.02)<.003,'Heavy Edit moving tip emerges near muzzle depth');
+  assert.ok(hit.color.every((v,i)=>Math.abs(v-[tip.r,tip.g,tip.b][i])<1e-6),'Heavy Edit dusty rose tip');
+ }
+ const middle=frontHit(rotor,.0003,.0004);
+ assert.ok(!middle||middle.z<-.08,'four tips are not replaced by a central front plate');
 });
 test('rebuilt Mini and Nautilus retain firing, grip and spin sockets without extra draw groups',async()=>{
  const f=await production();for(let i=0;i<TARGETS.length;i++){

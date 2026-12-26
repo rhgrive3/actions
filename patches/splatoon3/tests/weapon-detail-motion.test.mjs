@@ -57,6 +57,7 @@ async function production({ deterministic = false, fullAdapters = false } = {}) 
     export { carryMotionSnapshot } from './patches/splatoon3/runtime/carry-motion.mjs';
     export { NetMatch } from './src/net/netmatch.js';
     export * from './patches/splatoon3/runtime/weapon-detail-motion.mjs';
+    export { M as WeaponVisualMaterial } from './patches/splatoon3/runtime/weapon-models/kit.mjs';
   `, { context, identifier: path.join(ROOT, 'weapon-detail-entry.mjs') });
   await entry.link((specifier, from) => load(specifier === 'three' ? path.join(SRC, 'vendor/three/build/three.module.js')
     : specifier.startsWith('three/addons/') ? path.join(SRC, 'vendor/three/jsm', specifier.slice('three/addons/'.length))
@@ -690,10 +691,30 @@ test('unique native Slam preview keeps its original full pose and limb transform
   }
 });
 
+// A long indexed cylinder can be correctly under an authored fist socket
+// even when both rings of vertices are far from the middle of the grip.
+function drawnRubberSurfaceDistance(api, mesh, socket, geometry=mesh.geometry) {
+  const g=geometry,p=g.attributes.position,materials=g.attributes.aMat,ix=g.index;
+  assert.ok(mesh.visible&&ix&&materials);
+  const start=Math.max(0,g.drawRange.start),end=Math.min(ix.count,start+g.drawRange.count);
+  const tri=new api.THREE.Triangle(),closest=new api.THREE.Vector3();
+  let distance=Infinity;
+  for(let i=start;i+2<end;i+=3){
+    const a=ix.getX(i),b=ix.getX(i+1),c=ix.getX(i+2);
+    if([a,b,c].some(j=>materials.getX(j)!==api.WeaponVisualMaterial.rubber))continue;
+    tri.a.fromBufferAttribute(p,a).applyMatrix4(mesh.matrixWorld);
+    tri.b.fromBufferAttribute(p,b).applyMatrix4(mesh.matrixWorld);
+    tri.c.fromBufferAttribute(p,c).applyMatrix4(mesh.matrixWorld);
+    if(tri.getArea()<=1e-14)continue;
+    tri.closestPointToPoint(socket,closest);distance=Math.min(distance,closest.distanceTo(socket));
+  }
+  return distance;
+}
+
 test('held fists remain beside the actual indexed handles after native reach correction', async t => {
   const api = await production(), rows = [];
   for (const kind of ['slosher', 'splatling', 'blaster']) {
-    const r = rig(api, kind); let correction = 0, indexedDistances = null;
+    const r = rig(api, kind); let correction = 0, indexedDistances = null, missingGripRejected = false;
     try {
       for (let i = 0; i < 120; i++) {
         r.a.aimPitch = i < 60 ? -.65 : .8; r.step(1 / 60, { fire: true });
@@ -711,12 +732,23 @@ test('held fists remain beside the actual indexed handles after native reach cor
           const socket = bone.localToWorld(hole), grip = w.off.localToWorld(authored.pos.clone());
           const nearestDrawnVertex = Math.min(...vertices.map(v => v.distanceTo(socket)));
           assert.ok(socket.distanceTo(grip) < .025, `${kind} frame=${i} ${side} native socket-to-grip=${socket.distanceTo(grip)}`);
-          // Vertex spacing on a bar scales with the model (FAMILY_MODEL_SCALE): the grip itself is checked above.
-          assert.ok(nearestDrawnVertex < .035 * (w.def.modelScale || 1), `${kind} frame=${i} ${side} indexed handle distance=${nearestDrawnVertex}`);
-          return { side, boneSocketToGrip: socket.distanceTo(grip), nearestDrawnVertex, indexedVertices: vertices.length };
+          const limit=.035*(w.def.modelScale||1);
+          const indexedContact=kind==='slosher'?drawnRubberSurfaceDistance(api,w.body,socket):nearestDrawnVertex;
+          assert.ok(indexedContact<limit, `${kind} frame=${i} ${side} indexed handle distance=${indexedContact}`);
+          if(kind==='slosher'&&side==='L'&&w.s3Grip?.k===0&&!missingGripRejected){
+            // Remove only rubber within the under-bar neighbourhood from a
+            // copy. Pose, apparent vertex proximity and unrelated rubber remain.
+            const damaged=w.body.geometry.clone(),p=damaged.attributes.position,m=damaged.attributes.aMat;
+            const point=w.body.worldToLocal(grip.clone());
+            for(let j=0;j<p.count;j++)if(m.getX(j)===api.WeaponVisualMaterial.rubber&&Math.abs(p.getY(j)-point.y)<.03&&Math.abs(p.getZ(j)-point.z)<.03)m.setX(j,api.WeaponVisualMaterial.satin);
+            assert.ok(drawnRubberSurfaceDistance(api,w.body,socket,damaged)>=limit,'loss of the physical lower support must still fail');
+            damaged.dispose();missingGripRejected=true;
+          }
+          return { side, boneSocketToGrip: socket.distanceTo(grip), nearestDrawnVertex, indexedContact, indexedVertices: vertices.length };
         });
       }
       assert.ok(indexedDistances, 'actual full two-hand grip was sampled');
+      if(kind==='slosher')assert.ok(missingGripRejected,'settled lower support and absent-bar control were exercised');
       rows.push({ kind, maxCorrection: correction, indexedDistances });
     } finally { r.close(); }
   }

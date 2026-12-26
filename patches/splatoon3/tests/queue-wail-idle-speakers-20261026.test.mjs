@@ -18,7 +18,11 @@ function world(old){
   // Expose only the private admission index in this extracted-function harness;
   // every producer, consumer, reset, Three model and disposal path is real code.
   if(!old){assert.equal(install.split('const speakerCandidates = new Set();').length,2);install=install.replace('const speakerCandidates = new Set();','const speakerCandidates = api.testCandidates = new Set();');}
-  const apply=new Function('buildSubModel','isSharedGeometry','INSTALL','OBJECTS','ROUNDS','SPECIAL_PROJECTILE_MODELS','createKrakenJumpObserver',declaration(source,'disposeModel')+';'+install+';return installSpecialModels;')(buildSubModel,isSharedGeometry,Symbol(),Symbol(),Symbol(),{},createKrakenJumpObserver);
+  // The current installer delegates speaker creation to its shared page/
+  // Worker factory. Link the real factory and its material dependency, not
+  // a stub, while leaving the old pinned installer and authored mesh intact.
+  const helpers=['disposeModel','projectileInkMaterial','buildWailTailSpeaker'].map(name=>declaration(source,name)).join('\n');
+  const apply=new Function('buildSubModel','isSharedGeometry','INSTALL','OBJECTS','ROUNDS','SPECIAL_PROJECTILE_MODELS','createKrakenJumpObserver',helpers+';'+install+';return installSpecialModels;')(buildSubModel,isSharedGeometry,Symbol(),Symbol(),Symbol(),{},createKrakenJumpObserver);
   class Projectiles{constructor(){this.list=[];this._s3AllSpecialObjects=[];this._s3WailTails=[];}update(dt){return dt;}clear(){this.list.length=0;this._s3AllSpecialObjects.length=0;this._s3WailTails.length=0;}}
   const G={time:0,scene:new T.Scene(),actors:[],teamColors:[0x2266aa]},listeners=[],api={THREE:T,G,Projectiles,on(name,fn){if(name==='all:special')listeners.push(fn);}};
   apply(api);const projectiles=new Projectiles(),stats={walks:0,visits:0};

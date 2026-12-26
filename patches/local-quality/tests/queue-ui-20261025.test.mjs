@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
+import {parse} from '../../loading-cache/vendor/acorn.mjs';
 import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
 import {adaptQueueUi20261025} from '../queue-ui-20261025-adapter.mjs';
 
@@ -202,15 +203,57 @@ test('HUD remote yaw churn leaves all actual map DOM unchanged while self, visib
   assert(b.dots.slice(3).every((e,i)=>e.counts().writes<a.dots[i+3].counts().writes/4));
 });
 
-test('menu engine takeover never disposes news; disposal unregisters each owned callback once despite errors',()=>{
-  const code=composed('src/ui/menus.js');
+function menuThumbnailFixture(t, menuCode) {
+  const syntax = text => parse(text,{ecmaVersion:'latest',sourceType:'module'}).body;
+  assert(syntax(menuCode).some(n=>n.type==='ImportDeclaration' && n.source.value.endsWith('/menu-weapon-art.mjs') &&
+    n.specifiers.some(s=>s.imported?.name==='detachMenuWeaponThumbnails' && s.local.name==='zevantDisposeThumbs')),
+    'the extracted disposer must bind the real menu thumbnail import');
+  const rel='patches/local-quality/menu-weapon-art.mjs';
+  const raw=fs.readFileSync(new URL('../menu-weapon-art.mjs',import.meta.url),'utf8');
+  const art=adaptBuildSource(rel,raw);
+  const needed=new Set(['WARM_THUMB_LIMIT','WARM_THUMB_BYTES','thumbnails','screenWeaponThumbnails',
+    'trimWeaponThumbnails','deliverThumbnail','detachScreenWeaponThumbnails','detachMenuWeaponThumbnails']);
+  const source=syntax(art).flatMap(n=>{
+    const node=n.type==='ExportNamedDeclaration'?n.declaration:n;
+    const names=node?.declarations?.map(d=>d.id.name)??[node?.id?.name];
+    return names.map(name=>needed.delete(name)).some(Boolean)?[art.slice(node.start,node.end)]:[];
+  }).join('\n');
+  assert.deepEqual([...needed],[],'real thumbnail lease, disposal, and cache declarations');
+  const live=new Set(),revoked=[],screen={},layer={children:[screen]};
+  const urlHost={revokeObjectURL(url){assert(live.delete(url),'each owned Blob URL is revoked once');revoked.push(url);URL.revokeObjectURL(url);}};
+  t.after(()=>{for(const url of live)URL.revokeObjectURL(url);});
+  const api=vm.runInNewContext(source+'\n({thumbnails,screenWeaponThumbnails,deliverThumbnail,detachMenuWeaponThumbnails})',{URL:urlHost});
+  for(const id of ['shown','idle']){
+    const blob=new Blob([Uint8Array.of(1)],{type:'application/octet-stream'});
+    const url=URL.createObjectURL(blob);live.add(url);
+    api.thumbnails.set(id,{url,users:0,bytes:blob.size});
+  }
+  let disposed=0;
+  const shown=api.thumbnails.get('shown');
+  api.deliverThumbnail(shown,lease=>{
+    api.screenWeaponThumbnails.set(screen,new Set([{dispose(){disposed++;lease.release();}}]));
+  });
+  assert.equal(shown.users,1,'the real production lease is live');
+  return {api,layer,live,revoked,disposed:()=>disposed};
+}
+
+test('menu engine takeover never disposes news; disposal unregisters each owned callback once despite errors',t=>{
+  const code=composed('src/ui/menus.js'),thumbs=menuThumbnailFixture(t,code);
   const update=fn(between(code,'  update(dt) {','  handleKey(e) {'),'update',{performance:{now:()=>1},cancelAnimationFrame(){},clamp});
-  const owner={_news:{dispose(){throw Error('engine takeover must retain news');}},_tick(){}};update.call(owner,1/60);
+  const owner={layer:thumbs.layer,_news:{dispose(){throw Error('engine takeover must retain news');}},_tick(){}};update.call(owner,1/60);
+  const originalURLs=[...thumbs.live].sort();
+  assert.equal(originalURLs.length,2,'engine takeover retains the active lease and the warm cache');
+  assert.equal(thumbs.disposed(),0);
   const events=[],safeCall=f=>{try{f?.();}catch{}};
-  const dispose=fn(between(code,'  dispose() {','  // ================================================================ internals: loop'),'dispose',{safeCall,clearContinuation(){},clearTimeout(){},cancelAnimationFrame(){},window:{removeEventListener(){}},document:{fonts:{removeEventListener(){}}}});
+  const dispose=fn(between(code,'  dispose() {','  // ================================================================ internals: loop'),'dispose',{zevantDisposeThumbs:thumbs.api.detachMenuWeaponThumbnails,safeCall,clearContinuation(){},clearTimeout(){},cancelAnimationFrame(){},window:{removeEventListener(){}},document:{fonts:{removeEventListener(){}}}});
   Object.assign(owner,{_netOff:[()=>events.push('off1'),()=>{events.push('off2');throw Error('expected');},()=>events.push('off3')],_netBound:{},_news:{dispose:()=>events.push('news')},_cur:{},_swapToken:0,wipe:{cancel(){}},el:{remove(){}}});
   dispose.call(owner);dispose.call(owner);
   assert.deepEqual(events,['off1','off2','off3','news']);assert.equal(owner._netBound,null);assert.equal(owner._news,null);
+  assert.equal(thumbs.disposed(),1,'the shown thumbnail lease is disposed once, despite repeating menu disposal');
+  assert.equal(thumbs.api.screenWeaponThumbnails.has(thumbs.layer.children[0]),false);
+  assert.equal(thumbs.api.thumbnails.size,0);
+  assert.equal(thumbs.live.size,0);
+  assert.deepEqual([...thumbs.revoked].sort(),originalURLs,'the released lease and cold cache URL are each revoked');
 });
 
 test('news disposal cancels page/close/open timers, RAF, tween closures and modal ownership',()=>{

@@ -125,7 +125,9 @@ function emittedRecipes(context, sinks, old, instrument) {
     '../../local-quality/layout-sample.mjs': ['LayoutSample'], './inkjet-vfx-budget.mjs': ['inkjetVfxAdmission', 'inkjetVfxRoom'],
     './kit-ink-vac.mjs': ['inkVacState'], './kit-big-bubbler.mjs': ['bigBubblerDomes', 'bigBubblerRemoteDomes'],
     './special-motion.mjs': ['createInkFist', 'disposeSpecialModel', 'trizookaPresentationMuzzle', 'inkVacPresentationMuzzle'],
-    './all-specials.mjs': ['superChumpLandingPreview', 'tentaMissilesLockPreview'], './special-presentation.mjs': ['remoteKrakenPhase'],
+    './all-specials.mjs': ['superChumpLandingPreview', 'tentaMissilesLockRowsForVfx'],
+    './match-special-aim-preview.mjs': ['readWorkerSpecialAimPreview', 'workerOwnsSpecialAimView'],
+    './match-world-models.mjs': ['readWorkerBooyahVfx'], './special-presentation.mjs': ['remoteKrakenPhase'],
     './wail-speakers.mjs': ['WAIL_SPEAKER_POSITIONS'],
   })) dependencies[file] = Object.fromEntries(names.map(name => [name, sinks[name]]));
   const tree = m['special-vfx.mjs'].tree;
@@ -165,7 +167,12 @@ export function directorFixture({ old = false, minified = false, instrument = tr
     inkVacState: () => null, bigBubblerDomes: () => [], bigBubblerRemoteDomes: () => [],
     createInkFist: () => null, disposeSpecialModel() {}, trizookaPresentationMuzzle: () => false,
     inkVacPresentationMuzzle: () => false, superChumpLandingPreview: () => null,
-    tentaMissilesLockPreview: () => null, remoteKrakenPhase: () => null,
+    tentaMissilesLockRowsForVfx: () => null, remoteKrakenPhase: () => null,
+    // This fixture owns Wail beams and native Inkstrike columns only. It
+    // creates no Worker match/aim view/Booyah placement and mocks no tested
+    // recipes, pools, clocks, geometry, random or counted operations here.
+    readWorkerSpecialAimPreview: () => null, workerOwnsSpecialAimView: () => false,
+    readWorkerBooyahVfx: () => undefined,
     WAIL_SPEAKER_POSITIONS: [],
   };
   const context = vm.createContext({ console, Math: math, __work: work, Float32Array, markAttributeRange, installShapePoolBounds, updateShapePoolBounds, ...sinks });

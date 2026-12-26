@@ -34,7 +34,7 @@ for(const[row,baseId]of cases)test(row+' accepted default preserves manual geome
  for(const team of[0,1]){const traces=[];
   for(const selection of['default','manual']){const id=row;f.setWeaponAppearance(kit.id,selection==='default'?'':row,null);assert.equal(f.selectedWeaponAppearance(kit.id,null),id);G.projectiles.clear();G.scene=new THREE.Scene();G.camera=new THREE.PerspectiveCamera(60,1,.1,100);G.camera.position.set(0,2,2);G.camera.updateMatrixWorld();G.actors=[];G.time=0;
    const a=new f.Actor({team,weapon:kit.id,isLocal:true,CharacterClass:f.Character,style:{hair:0,skin:2,outfit:0,eyes:0}}),ch=a.character;let born=0,frame=-1;const births=[],paints=[],serials=new WeakMap(),push=G.projectiles._push,splat=G.paint.splat;G.projectiles._push=function(p,...args){assert.equal(p.owner,a);assert.equal(p.team,team);serials.set(p,++born);births.push({frame,...projectile(p,born)});return push.call(this,p,...args);};G.paint.splat=function(at,r,owner,options){assert.equal(owner,team);if(options?.claimOwner)assert.equal(options.claimOwner,a);paints.push({frame,at:vec(at),radius:r,team:owner,kind:options?.kind});return splat.call(this,at,r,owner,options);};let cleanup;
-   try{ch.actor=a;ch.onEvent=null;G.actors=[a];G.scene.add(ch.root);a.form='kid';a.kidT=10;a.grounded=a.ground.hit=true;a.pos.set(0,0,0);a.vel.set(0,0,0);assert.equal(a.isLocal,true);assert.equal(ch.weaponModel,R.weaponModelKey(kit.id));assert.equal(ch.weaponAppearanceModel,id);assert.equal(ch.weapon.def.modelId,baseId);if(id===row)assert.equal(ch.weapon.def.modelVariantId,row);assert.equal(!!ch.weapon.left,false);assert.ok(ch.weapon.parts.trigger,'actual moving trigger');assert.ok(ch.weapon.parts.can,'actual can');if(row==='Shooter_Long_01'){assert.equal(nonDegenerateTriangles(ch.weapon.def.ink),0,'accepted Jet fixed nozzle has no visible owner-ink geometry');assert.equal(ch.weapon.def.variantFixedInk[0].color,'#ecd047','accepted fixed yellow remains unchanged');assert.equal(ch.weapon.def.variantFixedInk[0].triangleCount,884,'fixed yellow nozzle indexed triangles including degenerates');}cleanup=trackedDisposal(ch);
+   try{ch.actor=a;ch.onEvent=null;G.actors=[a];G.scene.add(ch.root);a.form='kid';a.kidT=10;a.grounded=a.ground.hit=true;a.pos.set(0,0,0);a.vel.set(0,0,0);assert.equal(a.isLocal,true);assert.equal(ch.weaponModel,R.weaponModelKey(kit.id));assert.equal(ch.weaponAppearanceModel,id);assert.equal(ch.weapon.def.modelId,baseId);if(id===row)assert.equal(ch.weapon.def.modelVariantId,row);assert.equal(!!ch.weapon.left,false);assert.ok(ch.weapon.parts.trigger,'actual moving trigger');assert.ok(ch.weapon.parts.can,'actual can');if(row==='Shooter_Long_01')assertJetFixedNozzle(ch.weapon.def);cleanup=trackedDisposal(ch);
     const color=vec(G.teamColors[team]),part=ch.weapon.parts.trigger,initial=[...vec(part.position),...vec(part.quaternion),...vec(part.scale)],can=ch.weapon.parts.can,canInitial=[...vec(can.position),...vec(can.quaternion),...vec(can.scale)],trace=[];let moved=false,canMoved=false,nearTicks=0,farTicks=0,advanced=false;
     const geometry=digestGeometry(ch.weapon);
     for(frame=0;frame<360;frame++){const near=frame<120||frame>=240;if(frame===0||frame===120||frame===240)ch.setLod(near?'game':'far');G.camera.position.set(0,2,near?2:40);G.camera.updateMatrixWorld();a.intent.fire=frame>=15&&frame<260;G.time+=1/60;a.update(1/60);G.projectiles.update(1/60);ch.root.updateMatrixWorld(true);assert.equal(ch.inWorld,true);near?nearTicks++:farTicks++;
@@ -50,6 +50,29 @@ for(const[row,baseId]of cases)test(row+' accepted default preserves manual geome
 });
 
 function nonDegenerateTriangles(g){const p=g.attributes.position,ix=g.index?.array;let count=0;for(let i=0;i<(ix?.length??p.count);i+=3){const ids=[0,1,2].map(j=>ix?ix[i+j]:i+j),v=ids.map(k=>[p.getX(k),p.getY(k),p.getZ(k)]);assert.ok(v.flat().every(Number.isFinite));const a=v[1].map((x,k)=>x-v[0][k]),b=v[2].map((x,k)=>x-v[0][k]);if(Math.hypot(a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0])>0)count++;}return count;}
+function assertJetFixedNozzle(def){
+ // The reviewed Custom Jet stock tip in the #2365 composition is saturated
+ // yellow, not team ink. Keep exact rendered ownership and the old triangle budget.
+ const fixed=def.variantFixedInk;
+ assert.equal(nonDegenerateTriangles(def.ink),0,'no visible owner-ink geometry');
+ assert.equal(fixed.length,1);
+ assert.deepEqual({...fixed[0]},{source:'ink',target:'body',triangleCount:884,color:'#f0d740',material:1});
+ const {color,aMat}=def.body.attributes, ix=def.body.index.array;
+ const expected=Array.from(new Float32Array(vec(new THREE.Color('#f0d740'))));
+ const nozzle=i=>aMat.getX(i)===1&&[color.getX(i),color.getY(i),color.getZ(i)].every((v,k)=>v===expected[k]);
+ let triangles=0;
+ for(let i=0;i<ix.length;i+=3)if(nozzle(ix[i])&&nozzle(ix[i+1])&&nozzle(ix[i+2]))triangles++;
+ assert.equal(triangles,884,'all rendered fixed-yellow satin triangles, including source degenerates');
+}
+test('Shooter_Long_01 fixed yellow witness rejects a changed rendered nozzle vertex',()=>{
+ const d=R.weaponVariantSpec('Shooter_Long_01').build({kind:'shooter',parts:{}});
+ assertJetFixedNozzle(d);
+ const {color,aMat}=d.body.attributes, yellow=Array.from(new Float32Array(vec(new THREE.Color('#f0d740'))));
+ const i=d.body.index.array.find(j=>aMat.getX(j)===1&&[color.getX(j),color.getY(j),color.getZ(j)].every((v,k)=>v===yellow[k]));
+ assert.ok(i!==undefined);
+ color.setX(i,.13);
+ assert.throws(()=>assertJetFixedNozzle(d),/rendered fixed-yellow/);
+});
 function digestGeometry(w){
  const d=w.def,geos=[['body',d.body],['ink',d.ink],['glow',d.glow],...Object.entries(d.parts||{}).map(([k,p])=>['def:'+k,p.src]),['bodyNear',w.body.geometry],['inkNear',w.ink.geometry],['bodyFar',w.bodyFar.geometry],['inkFar',w.inkFar.geometry],...Object.entries(w.parts).map(([k,p])=>['part:'+k,p.userData.mesh.geometry])];
  const h=crypto.createHash('sha256');for(const[n,g]of geos){h.update(n);if(!g){h.update('none');continue;}for(const[k,a]of Object.entries(g.attributes)){h.update(JSON.stringify([k,a.itemSize,a.normalized,a.array.constructor.name]));h.update(Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength));}if(g.index){const a=g.index;h.update(JSON.stringify(['index',a.itemSize,a.normalized,a.array.constructor.name]));h.update(Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength));}h.update(JSON.stringify(g.groups));}return h.digest('hex');

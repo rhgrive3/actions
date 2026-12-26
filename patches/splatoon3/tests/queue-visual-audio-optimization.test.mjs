@@ -123,19 +123,37 @@ test('production roller flick keeps every particle argument and RNG draw while h
 });
 test('world presentation liveness reuses cleared membership and preserves disposal-list mutations',()=>{
   const source=fs.readFileSync(new URL('../runtime/special-presentation.mjs',import.meta.url),'utf8');
-  const at=source.indexOf('    const live = system._s3AllSpecialObjects || [];',source.indexOf('  function syncWorld('));
-  const block=source.slice(at,source.indexOf('    // Projectiles (pooled records:',at));
-  const OBJECTS=Symbol(),worldLiveness=new WeakMap(),disposed=[];
-  const sync=new Function('OBJECTS','worldLiveness','objectModel','poseObject','disposeModel','return function(system,dt){'+block+'}')(OBJECTS,worldLiveness,o=>({group:o}),()=>{},o=>{disposed.push(o.id);o.onDispose?.();});
-  const a={id:'a'},b={id:'b'},c={id:'c'},system={_s3AllSpecialObjects:[a,b,c]};
-  sync(system,1/60);const set=worldLiveness.get(system).set;
-  for(let i=0;i<100;i++)sync(system,1/60);
-  assert.equal(worldLiveness.get(system).set,set);assert.equal(set.size,0);assert.equal(disposed.length,0);
-  // Removing a dispatches a callback which removes b too; a membership snapshot
-  // alone would keep b for a frame, while the native live.includes semantics retire it now.
-  a.onDispose=()=>{system._s3AllSpecialObjects.splice(0,1);};
-  system._s3AllSpecialObjects.splice(0,1);sync(system,1/60);
-  // The native array is mutated in-place by production callbacks.
-  assert.deepEqual(disposed,['a','b']);
-  sync(system,1/60);assert.deepEqual(disposed,['a','b']);
+  // The page and native world now share this real placed-model helper.
+  // Extract its declaration, not the retired syncWorld loop marker that
+  // silently produced an empty function after the Worker façade split.
+  const ast=parse(source,{ecmaVersion:'latest',sourceType:'module'});
+  const install=ast.body.find(n=>n.declaration?.id?.name==='installSpecialModels')?.declaration;
+  const placed=install?.body.body.find(n=>n.type==='FunctionDeclaration'&&n.id?.name==='syncPlacedModels');
+  const worker=install?.body.body.find(n=>n.type==='ExpressionStatement'&&
+    n.expression.left?.property?.name==='presentWorkerPlacedSpecialModels');
+  assert.ok(placed&&worker,'extract the genuine native and Worker placement functions');
+  const closure=source.slice(placed.start,placed.end)+'\n'+source.slice(worker.start,worker.end);
+  for(const external of [false,true]){
+    const OBJECTS=Symbol(),worldLiveness=new WeakMap(),disposed=[];
+    const Projectiles=class {};
+    const sync=new Function('OBJECTS','worldLiveness','objectModel','poseObject','disposeModel','Projectiles',
+      closure+'\nreturn syncPlacedModels;')(OBJECTS,worldLiveness,o=>({group:o}),()=>{},
+      o=>{disposed.push(o.id);o.onDispose?.();},Projectiles);
+    const a={id:'a'},b={id:'b'},c={id:'c'},system=new Projectiles(),view=new Map();
+    const live=system._s3AllSpecialObjects=[a,b,c];
+    const update=()=>external?system.presentWorkerPlacedSpecialModels(live,1/60,view):sync(system,live,1/60);
+    update();const set=worldLiveness.get(system).set;
+    const rendered=external?view:system[OBJECTS];
+    assert.deepEqual([...rendered.keys()],[a,b,c]);
+    if(external)assert.equal(system[OBJECTS],undefined,'Worker models retain the separate provided view map');
+    for(let i=0;i<100;i++)update();
+    assert.equal(worldLiveness.get(system).set,set);assert.equal(set.size,0);assert.equal(disposed.length,0);
+    // Removing a dispatches a callback which removes b too; a membership snapshot
+    // alone would keep b for a frame, while live.includes semantics retire it now.
+    a.onDispose=()=>{live.splice(0,1);};
+    live.splice(0,1);update();
+    assert.deepEqual(disposed,['a','b']);
+    assert.deepEqual([...rendered.keys()],[c]);assert.equal(set.size,0);
+    update();assert.deepEqual(disposed,['a','b']);
+  }
 });

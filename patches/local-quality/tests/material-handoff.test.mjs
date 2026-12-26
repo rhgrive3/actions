@@ -11,10 +11,11 @@ import {claimPreloadedMusic,cancelPreloadedMusic} from '../../splatoon3/runtime/
 const ROOT=fileURLToPath(new URL('../../../',import.meta.url));
 const SITE=process.env.INKWAVE_MATERIAL_HANDOFF_SITE?path.resolve(process.env.INKWAVE_MATERIAL_HANDOFF_SITE):null;
 const {beginMaterialHandoff,installMaterialHandoffCancellation,MATERIAL_HANDOFF_MS}=await import(pathToFileURL(path.join(SITE||ROOT,'patches/local-quality/material-handoff.mjs')));
+const {retireSupersededContextResult}=await import(pathToFileURL(path.join(SITE||ROOT,'patches/local-quality/result-continuation.mjs')));
 const CONTROL=process.env.INKWAVE_MATERIAL_HANDOFF_RUNTIME_CONTROL_SITE;
 function runtimeSource(rel){return SITE?fs.readFileSync(path.join(CONTROL||SITE,rel),'utf8'):adaptBuildSource(rel,fs.readFileSync(path.join(ROOT,'inkwave-public',rel),'utf8'));}
 function aliasScope(code,bindings){
- const out={claimPreloadedMusic,cancelPreloadedMusic,...bindings};
+ const out={claimPreloadedMusic,cancelPreloadedMusic,retireSupersededContextResult,...bindings};
  if('DEV_STAGE' in bindings){const m=code.match(/mannequins:\s*(?:!this\._staticMenuAttract\s*&&\s*)?([A-Za-z_$][\w$]*)/);assert(m,'native dev-stage binding');out[m[1]]=bindings.DEV_STAGE;}
  if ('beginMaterialHandoff' in bindings) {
   const source = attractMethod(code);
@@ -22,7 +23,13 @@ function aliasScope(code,bindings){
   assert.equal(uses.length,1,'exactly one real attract material-handoff call');
   out[uses[0][1]]=bindings.beginMaterialHandoff;
  }
- for(const match of code.matchAll(/import\s*\{([^}]+)\}\s*from\s*["'][^"']+["']/g))for(const spec of match[1].split(',')){const [name,alias]=spec.trim().split(/\s+as\s+/);if(name in out)out[alias||name]=out[name];}
+ let nativeResultHelper=false;
+ for(const match of code.matchAll(/import\s*\{([^}]+)\}\s*from\s*["']([^"']+)["']/g))for(const spec of match[1].split(',')){
+  const [name,alias]=spec.trim().split(/\s+as\s+/);
+  if(name in out)out[alias||name]=out[name];
+  if(name==='retireSupersededContextResult'&&match[2].endsWith('/result-continuation.mjs'))nativeResultHelper=true;
+ }
+ if('beginMaterialHandoff' in bindings)assert(nativeResultHelper,'source or emitted attract imports its real result owner');
  for(const match of code.matchAll(/import\s*\*\s*as\s+(\w+)\s*from\s*["']three["']/g))out[match[1]]=T;
  return out;
 }
@@ -107,12 +114,40 @@ test('new operation, stage, theme and palette boundaries release before their na
  const h=rig(),events=[];class Game{};for(const k of ['_beginMatchFlow','_buildWorld','_applyNight','_setPalette'])Game.prototype[k]=function(){events.push(k);assert.equal(this._materialHandoff,null);return k;};installMaterialHandoffCancellation(Game);installMaterialHandoffCancellation(Game);
  const game=new Game();for(const k of ['_beginMatchFlow','_buildWorld','_applyNight','_setPalette']){const a=h.material();h.acquire(a);const hold=beginMaterialHandoff(game,h.match(a),h.renderer,h.env);hold.dispose(()=>a.dispose());assert.equal(game[k](),k);}assert.equal(h.counts.events,4);assert.equal(events.length,4);
 });
+function watchAttractResult(game,G,renderer,oldMatch){
+ const score=Object.freeze({pctA:51,pctB:49}),events=[];
+ oldMatch.result=score;G.game=game;G.match=oldMatch;
+ const committed=()=>{assert.equal(game.match,G.match);assert.notEqual(game.match,oldMatch,'result retirement needs the committed replacement match');};
+ const node={remove(){committed();events.push('remove');}};
+ const sheet={m:oldMatch,ticket:{game,canvas:renderer.domElement},node,
+  stopPad(){committed();events.push('stop-pad');}};
+ game.R={renderer,_iwResultSheet:sheet,_contextRecoveryOverlay:node};
+ game._iwDeferredResultPodium={match:oldMatch};
+ const shot=game._attractShot,hide=game.hud.setVisible;
+ game._attractShot=function(...args){
+  committed();
+  assert.equal(retireSupersededContextResult(game,G,oldMatch),false,'a stale owner cannot dismiss the sheet');
+  assert.equal(game.R._iwResultSheet,sheet,'the committed score remains readable up to the attract shot');
+  assert.deepEqual(events,[]);
+  return shot.apply(this,args);
+ };
+ const retired=()=>{
+  assert.equal(game.R._iwResultSheet,null,'the real result helper retires the old sheet');
+  assert.equal(game.R._contextRecoveryOverlay,null);
+  assert.equal(game._iwDeferredResultPodium,undefined);
+  assert.deepEqual(events,['stop-pad','remove']);
+  assert.equal(oldMatch.result,score);
+ };
+ let hudCalls=0;
+ game.hud.setVisible=function(visible,...args){assert.equal(visible,false);retired();hudCalls++;return hide.call(this,visible,...args);};
+ return ()=>{retired();assert.equal(hudCalls,1);};
+}
 test('actual composed attract ordering tears down gameplay, checks reused material before start, then warms',()=>{
  const code=runtimeSource('src/main.js');
  const h=rig(),mat=h.material(),order=[];h.acquire(mat);const old=h.match(mat);old.dispose=()=>{order.push('dispose gameplay');mat.dispose();};
  class Match{constructor(){this.actors=h.match(mat).actors;}setup(){order.push('setup');}start(){order.push('start');assert.equal(h.counts.events,1,'shared disposed before native state callbacks');}}
  const G={renderer:h.renderer,projectiles:{clear(){}},fx:{clear(){}},paint:{clear(){}}};const Game=vm.runInNewContext('(class {'+attractMethod(code)+'\n'+localLoopMethod(code)+'})',aliasScope(code,{G,Match,mapNoBots:()=>false,isRangeMap:()=>false,DEV_STAGE:false,beginMaterialHandoff:(g,m,r)=>beginMaterialHandoff(g,m,r,h.env)}));
- const g=new Game();Object.assign(g,{match:old,_loops:{swim:{stop(fade){assert.equal(fade,0.05);order.push('stop loop');}}},rig:{},_attractShot(){},hud:{setVisible(){}},_warmCharacters(){order.push('warm');h.acquire(mat);return Promise.resolve();}});g._startAttract();assert.equal(g._loops.swim,null);assert.deepEqual(order,['stop loop','dispose gameplay','setup','start','warm']);g._materialHandoff?.release();mat.dispose();
+ const g=new Game();Object.assign(g,{match:old,_loops:{swim:{stop(fade){assert.equal(fade,0.05);order.push('stop loop');}}},rig:{},_attractShot(){},hud:{setVisible(){}},_warmCharacters(){order.push('warm');h.acquire(mat);return Promise.resolve();}});const retired=watchAttractResult(g,G,h.renderer,old);g._startAttract();retired();assert.equal(g._loops.swim,null);assert.deepEqual(order,['stop loop','dispose gameplay','setup','start','warm']);g._materialHandoff?.release();mat.dispose();
 });
 
 
@@ -147,7 +182,7 @@ for (const draw of [false,true]) test(`composed start callback reuses old materi
  class Match{constructor(){this.actors=h.match(other).actors;}setup(){}start(){this.actors=h.match(mat).actors;if(draw){h.renderer.render();assert.equal(h.counts.events,1);fresh=h.acquire(mat);}}}
  const G={renderer:h.renderer,projectiles:{clear(){}},fx:{clear(){}},paint:{clear(){}}};const Game=vm.runInNewContext('(class {'+attractMethod(code)+'\n'+localLoopMethod(code)+'})',aliasScope(code,{G,Match,mapNoBots:()=>false,isRangeMap:()=>false,DEV_STAGE:false,beginMaterialHandoff:(g,m,r)=>beginMaterialHandoff(g,m,r,h.env)}));
  const g=new Game();Object.assign(g,{match:old,rig:{},_attractShot(){},hud:{setVisible(){}},_warmCharacters(){assert.equal(h.counts.events,1);fresh=h.acquire(mat);assert.notEqual(fresh,oldProgram);return Promise.resolve();}});
- g._startAttract();await flush();assert.equal(h.counts.events,1);assert.equal(fresh.usedTimes,1);assert.equal(h.cache.programs.length,1);assert.equal(g._materialHandoff??null,null);mat.dispose();assert.equal(h.cache.programs.length,0);
+ const retired=watchAttractResult(g,G,h.renderer,old);g._startAttract();retired();await flush();assert.equal(h.counts.events,1);assert.equal(fresh.usedTimes,1);assert.equal(h.cache.programs.length,1);assert.equal(g._materialHandoff??null,null);mat.dispose();assert.equal(h.cache.programs.length,0);
 });
 
 test('overflow disposes immediately beyond 512 retained materials and cleans every observer',()=>{
@@ -175,6 +210,6 @@ test('actual attract replacement with distinct materials preserves the native wa
  const code=runtimeSource('src/main.js'),h=rig(),oldMat=h.material(),nextMat=h.material(),oldProgram=h.acquire(oldMat);oldProgram.getUniforms();const old=h.match(oldMat);old.dispose=()=>oldMat.dispose();
  class Match{constructor(){this.actors=h.match(nextMat).actors;}setup(){}start(){}}
  const G={renderer:h.renderer,projectiles:{clear(){}},fx:{clear(){}},paint:{clear(){}}};const Game=vm.runInNewContext('(class {'+attractMethod(code)+'\n'+localLoopMethod(code)+'})',aliasScope(code,{G,Match,mapNoBots:()=>false,isRangeMap:()=>false,DEV_STAGE:false,beginMaterialHandoff:(g,m,r)=>beginMaterialHandoff(g,m,r,h.env)}));
- const g=new Game();let fresh;Object.assign(g,{match:old,rig:{},_attractShot(){},hud:{setVisible(){}},_warmCharacters(){fresh=h.acquire(nextMat);fresh.getUniforms();return Promise.resolve();}});g._startAttract();await flush();
+ const g=new Game();let fresh;Object.assign(g,{match:old,rig:{},_attractShot(){},hud:{setVisible(){}},_warmCharacters(){fresh=h.acquire(nextMat);fresh.getUniforms();return Promise.resolve();}});const retired=watchAttractResult(g,G,h.renderer,old);g._startAttract();retired();await flush();
  assert.equal(h.counts.linked,1,'replacement must reuse rather than relink');assert.equal(h.counts.uniforms,1,'replacement must reuse cached uniform reflection');assert.equal(fresh,oldProgram);assert.equal(fresh.usedTimes,1);nextMat.dispose();assert.equal(h.cache.programs.length,0);
 });

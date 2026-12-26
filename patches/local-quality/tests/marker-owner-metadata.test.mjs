@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+import { hudSpecialReady } from '../hud-snapshots.mjs';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 
 const read = rel => adaptBuildSource(rel, fs.readFileSync(new URL('../../../inkwave-public/' + rel, import.meta.url), 'utf8'));
 const main = read('src/main.js'), hud = read('src/ui/hud.js');
+assert.match(main,/import\s*\{\s*hudSpecialReady\s*\}\s*from\s*['"]\.\.\/patches\/local-quality\/hud-snapshots\.mjs['"]/);
 const from = main.indexOf('    // ally markers'), to = main.indexOf('    // contextual prompts', from);
 assert.ok(from >= 0 && to > from);
 const markerBlock = main.slice(from, to);
@@ -24,12 +26,12 @@ function rig({legacyProducer=false}={}) {
   const me=actor('me','shooter',false,0,0,true),a=actor('Player','charger',true,-2),b=actor('Player','roller',false,2),enemy=actor('Player','blaster',true,3,1);
   const G={teamHex:['#ffaa00','#0000ff'],actors:[me,a,b,enemy]},match={actors:G.actors};G.match=match;
   const camera=new THREE.PerspectiveCamera(60,16/9,.1,100);camera.updateMatrixWorld();
-  const produce=new Function('G','THREE','m','a','cam','innerWidth','innerHeight',markerBlock+'\nreturn markers;');
+  const produce=new Function('G','THREE','m','a','cam','innerWidth','innerHeight','hudSpecialReady',markerBlock+'\nreturn markers;');
   const H=new Function('G','clamp','toHex','colorVars','weaponIcon','kindOf','return class {'+hud.slice(start,end)+'}')(G,
     (x,min,max)=>Math.max(min,Math.min(max,x)),x=>x,()=>{},x=>x,x=>x);
   const view=Object.assign(new H(),{_L:{},_actors:()=>match.actors,markers:[element(),element()]});
   const game={};
-  function update(){const rows=produce.call(game,G,THREE,match,me,camera,1280,720);if(legacyProducer)for(const row of rows){delete row.weapon;delete row.specialReady;}view._updMarkers(rows);return rows;}
+  function update(){const rows=produce.call(game,G,THREE,match,me,camera,1280,720,hudSpecialReady);if(legacyProducer)for(const row of rows){delete row.weapon;delete row.specialReady;}view._updMarkers(rows);return rows;}
   return {G,match,me,a,b,enemy,game,view,update};
 }
 

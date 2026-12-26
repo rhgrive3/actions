@@ -8,6 +8,7 @@ import { WAIL_SPEAKER_POSITIONS } from '../runtime/wail-speakers.mjs';
 import { nonWailVfxTicks, consumeVfxPeriod } from '../runtime/nonwail-vfx-clock.mjs';
 import { inkjetVfxTicks } from '../runtime/inkjet-vfx-clock.mjs';
 import { parse } from '../../loading-cache/vendor/acorn.mjs';
+import { workerOwnsSpecialAimView, readWorkerSpecialAimPreview } from '../runtime/match-special-aim-preview.mjs';
 
 const current=fs.readFileSync(new URL('../runtime/special-vfx.mjs',import.meta.url),'utf8');
 const frozen=JSON.parse(fs.readFileSync(new URL('./fixtures/queue-special-restored-before-1878.json',import.meta.url),'utf8'));
@@ -24,6 +25,9 @@ function fixture(old=false){
   const math=Object.create(Math);for(const key of ['exp','sin'])math[key]=v=>{work[key]++;return Math[key](v);};
   const random=()=>{work.rng++;return(word=(Math.imul(word,1664525)+1013904223)>>>0)/4294967296;};
   const bindings={...kit,Math:math,__work:work,vfxRandom:random,WAIL_SPEAKER_POSITIONS,nonWailVfxTicks,consumeVfxPeriod,inkjetVfxTicks,
+    // Link the real presentation helpers stripped from current and hybrid
+    // archived source. No Worker is present in these offline lock fixtures.
+    workerOwnsSpecialAimView,readWorkerSpecialAimPreview,
     inkjetVfxAdmission:()=>({}),inkjetVfxRoom:()=>true,inkVacState:a=>a.vac,tentaMissilesLockPreview:()=>state.preview,
     tentaMissilesLockRowsForVfx:()=>state.preview&&({limit:state.preview.limit,rows:state.preview.targets.map((actor,i)=>({actor,x:state.preview.screen?.[i]?.[0],y:state.preview.screen?.[i]?.[1]}))}),
     bigBubblerDomes:()=>state.local,bigBubblerRemoteDomes:()=>state.remote};
