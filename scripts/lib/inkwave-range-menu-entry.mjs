@@ -1,3 +1,4 @@
+import { appendRangeStartupTiming, installRangeStartupTiming, publicRangeStartupTiming } from './inkwave-range-start-timing.mjs';
 import { appendStartupProgress, contextStartupMissing, installContextStartupProgress, readStartupProgressWithin } from './inkwave-start-progress.mjs';
 
 // Match the shipped menu's current-screen and effective-opacity input guard.
@@ -20,7 +21,7 @@ export function rangeMenuControlReady({selector,menu}) {
 
 // Browser QA enters through the same trusted menu input as a player. This lets
 // the shipped prepareMatch handler own audio activation and admission.
-export async function enterRangeFromMenu(page, base, {touch=false, firstRunTouchPreset=false, timeout=240000,onProgress=()=>{}}={}) {
+export async function enterRangeFromMenu(page, base, {touch=false, firstRunTouchPreset=false, timeout=240000,onProgress=()=>{},startupTiming=false}={}) {
   if (typeof page.addInitScript === 'function')
     await readStartupProgressWithin(() => page.addInitScript(installContextStartupProgress));
   await page.goto(base+'/?skipTitle');
@@ -33,6 +34,13 @@ export async function enterRangeFromMenu(page, base, {touch=false, firstRunTouch
     await chooser.locator('.iw-preset-two').tap({timeout});
     await chooser.waitFor({state:'hidden',timeout});
   }
+  const timingRows=[];
+  const observeTiming = m => appendRangeStartupTiming(timingRows,m.type(),m.text());
+  if (startupTiming) {
+    page.on?.('console', observeTiming);
+    await readStartupProgressWithin(() => page.evaluate(installRangeStartupTiming));
+  }
+  try {
   const gestures=[];
   const receipt={route:['main'],gestures};onProgress(receipt);
   for(const [id,menu] of [['play','mode'],['mode-range',null]]) {
@@ -42,6 +50,9 @@ export async function enterRangeFromMenu(page, base, {touch=false, firstRunTouch
       const capture=e=>{
         if(!e.target?.closest?.(selector))return;
         window.__rangeEntryGesture={type:e.type,trusted:e.isTrusted,selector};
+        if (e.isTrusted && selector === '.iw-ui [data-id="mode-range"]') {
+          try { globalThis.__rangeStartupTiming?.arm(e); } catch { /* diagnostic only */ }
+        }
         document.removeEventListener('click',capture,true);
       };
       document.addEventListener('click',capture,true);
@@ -63,17 +74,30 @@ export async function enterRangeFromMenu(page, base, {touch=false, firstRunTouch
   page.on?.('console', observe);
   try {
     await page.waitForFunction(()=>{
+      try { globalThis.__rangeStartupTiming?.poll(); } catch { /* diagnostic only */ }
       try { globalThis.__contextStartupProgress?.observe(); } catch { /* diagnostic only */ }
       return window.__G?.match?.range&&window.__G.match.state==='playing';
     },null,{timeout});
   } catch (error) {
-    const reply = await readStartupProgressWithin(() => page.evaluate(() => globalThis.__contextStartupProgress?.read() ?? null));
-    const last = reply.last || transitions.at(-1) || null;
+    const reply = await readStartupProgressWithin(() => startupTiming
+      ? page.evaluate(() => ({snapshot:globalThis.__contextStartupProgress?.read() ?? null,timing:globalThis.__rangeStartupTiming?.read() ?? null}))
+      : page.evaluate(() => globalThis.__contextStartupProgress?.read() ?? null));
+    const last = (startupTiming ? reply.last?.snapshot : reply.last) || transitions.at(-1) || null;
+    const timing = startupTiming ? publicRangeStartupTiming(reply.last?.timing ?? timingRows) : null;
     console.error('Range startup progress:', JSON.stringify({
       routeTail:receipt.route.at(-1), last, missing:contextStartupMissing(last?.phase,'range'),
       pageSnapshotTimedOut:!!reply.timedOut, transitions:transitions.slice(-12),
+      ...(startupTiming ? { timing } : {}),
     }));
     throw error;
   } finally { page.off?.('console', observe); }
+  if (startupTiming) receipt.startupTiming = publicRangeStartupTiming(timingRows);
   receipt.route.push('range');onProgress(receipt);return receipt;
+  } finally {
+    if (startupTiming) {
+      page.off?.('console', observeTiming);
+      // No extra wait on a passed or failed gate.
+      void readStartupProgressWithin(() => page.evaluate(() => globalThis.__rangeStartupTiming?.close()));
+    }
+  }
 }

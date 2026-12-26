@@ -218,6 +218,40 @@ export function classifyContextRequestFailures({requests,ledger,diagnostics,medi
   return result;
 }
 
+// Bounded metadata only. The strict classifier above stays the sole gate.
+// Show ownership/ordering without emitting URLs, tracks, stack strings or errors.
+export function summarizeContextMenuRetirement({classification,ledger,trace,expectedMenuURL}={}) {
+  const id = n => Number.isSafeInteger(n) && n > 0 ? n : null;
+  const yes = n => typeof n === 'boolean' ? n : null;
+  const tally = n => Number.isSafeInteger(n) && n >= 0 ? Math.min(n,512) : null;
+  const lifecycle = new Set(['src-set-before','src-set-after','media-loadstart','media-canplay','pause-before','pause-after','removeAttribute-before','removeAttribute-after','load-before','load-after','media-abort','media-emptied','media-error','media-stalled']);
+  const correlations = new Set(['unique-url-time-candidate','incomplete-evidence','ambiguous','none']);
+  const reasons = new Set(['incomplete observation','not the observed menu cancellation','ambiguous raw failure or request','invalid media request identity','missing exact failed-request diagnostic','ambiguous source element','ambiguous or failed owner','media error observed','nonmonotonic media trace','extra or missing menu lifecycle event','initial media source not proved','not a normal completed menu fade','source changed or request/unload order unproved']);
+  const rows = Array.isArray(ledger) && typeof expectedMenuURL === 'string' ? ledger.filter(r=>r?.url===expectedMenuURL) : [];
+  const failures = rows.filter(r=>r.terminal==='failed');
+  const failureTime = failures.length===1 && Number.isFinite(failures[0].endedAt) ? failures[0].endedAt : null;
+  const relative = wall => failureTime===null || !Number.isFinite(wall) ? null : Math.min(180000,Math.max(-180000,Math.round(wall-failureTime)));
+  const records = Array.isArray(trace?.records) ? trace.records : [];
+  const menuElements = new Set(records.filter(e=>typeof expectedMenuURL==='string'&&[e?.sourceURL,e?.src,e?.currentSrc].includes(expectedMenuURL)).map(e=>id(e.element)).filter(Boolean));
+  const stackMatch = s => typeof s==='string'&&s.includes('/src/audio/streamedTrack.js')&&s.includes('/patches/local-quality/music-idle.mjs')&&s.includes('retireStream')&&s.includes('.dispose');
+  const desired = n => n === null || n === 'menu' || n === 'opening' || n === 'battle' ? n : 'other';
+  return {
+    observed:trace?.available===true, hooksComplete:trace?.hooksComplete===true, evidenceComplete:trace?.evidenceComplete===true,
+    dropped:tally(trace?.dropped),ledgerDropped:tally(trace?.ledgerDropped),menuElements:menuElements.size,menuRequests:rows.length,
+    failedMenuRequests:failures.length,acceptedMenuRetirements:tally(classification?.expectedRetirements?.length),
+    rejections:(Array.isArray(classification?.rejections)?classification.rejections:[]).filter(r=>typeof expectedMenuURL==='string'&&r?.url===expectedMenuURL).slice(0,4).map(r=>reasons.has(r.reason)?r.reason:'other'),
+    requests:rows.slice(0,4).map(r=>({id:id(r.id),startMs:relative(r.startedAt),endMs:relative(r.endedAt),
+      failed:r.terminal==='failed',aborted:r.error==='net::ERR_ABORTED',media:r.resourceType==='media',startup:r.phase==='startup'})),
+    events:records.filter(r=>menuElements.has(id(r?.element))&&lifecycle.has(r.event)).slice(-18).map(r=>({
+      phase:r.event,element:id(r.element),relativeMs:relative(r.wall),paused:yes(r.paused),nativeRetirement:stackMatch(r.stack),
+      requestCorrelation:correlations.has(r.requestCorrelation)?r.requestCorrelation:null,
+      inFlight:(Array.isArray(r.inflightRequestIDs)?r.inflightRequestIDs:[]).slice(0,3).map(id).filter(Boolean),
+      owners:(Array.isArray(r.owners)?r.owners:[]).slice(0,2).map(o=>({id:id(o?.owner),engine:id(o?.engine),
+        current:yes(o?.current),disposed:yes(o?.disposed),failed:yes(o?.failed),preloaded:yes(o?.preloaded),faded:yes(o?.pausedAfterFade),desired:desired(o?.desiredTrack)})),
+    })),
+  };
+}
+
 // Every phase emitted by the shared menu helper has an explicit native control
 // admission. Unknown phases fail closed rather than skipping the input guard.
 export function contextMenuControlForPhase(label) {
@@ -559,6 +593,12 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
       validateContextRecoveryAudioAdmission(preLossAudioAdmission, { requests, httpFailures, errors, events });
       try { preLossMedia=await page.evaluate(()=>globalThis.__contextMediaTraceSnapshot?.()??null); } catch(error){preLossMedia={diagnosticError:String(error?.message||error)};}
       requestClassification=classifyObservedRequests(preLossMedia);
+      if (requestClassification.unexpected.length) try {
+        const trace=correlateContextMediaRequests(preLossMedia,audioRequestLedger,audioRequestLedgerDropped);
+        console.error('Context recovery menu retirement provenance:',JSON.stringify(summarizeContextMenuRetirement({
+          classification:requestClassification,ledger:audioRequestLedger,trace,expectedMenuURL,
+        })));
+      } catch { /* preserve original strict gate */ }
       assert.deepEqual(requestClassification.unexpected, [], 'Audio startup produced unexplained failed network requests');
       assert.deepEqual(httpFailures, [], 'Audio startup returned HTTP errors');
     });
