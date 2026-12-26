@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { planRound, summarizeBlocks, groupScene, breakdownBlockedReason, runBreakdown, summarizeStalls, breakdownRows, inkVariant, FROZEN_ARMS, DEEP_ARMS } from '../debug-breakdown.mjs';
+import { openBreakdown, planRound, summarizeBlocks, groupScene, breakdownBlockedReason, runBreakdown, summarizeStalls, breakdownRows, inkVariant, FROZEN_ARMS, DEEP_ARMS } from '../debug-breakdown.mjs';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
@@ -322,6 +322,8 @@ test('the full set measures everything in one run and puts it all back', async t
   assert.equal(report.complete, true); assert.equal(report.stopped, null);
   assert.deepEqual(Object.keys(report.live).sort(), ['live', 'liveBeat', 'liveCalls', 'liveNoHud', 'liveTimed']);
   assert.ok(report.frozen.noDraw && report.frozen.shadowPass === undefined && report.skipped.shadowPass, 'both frozen sets run');
+  assert.ok(report.frozen.base.gpu.n > 0 && report.frozen.ink.gpu.n > 0, 'the frozen scenes have GPU times');
+  assert.ok(report.live.liveTimed.gpu && !report.live.live.gpu, 'while playing only one arm asks for them');
   assert.ok(phases.some(d => !d) && phases.some(d => d?.scopes), 'the plain arm asks the Worker for nothing');
   assert.equal(report.workerDetail.scopes.bot[0], 3); assert.deepEqual(report.workerFixedWorkMs, [4]);
   assert.equal(report.pageDetail.scopes.hud[0], 3); assert.ok(report.glCalls.frames > 0);
@@ -330,4 +332,17 @@ test('the full set measures everything in one run and puts it all back', async t
   // The match ends in the middle: what was measured so far is still reported.
   const cut = await runBreakdown({ ...f, ...options, fullLiveMs: 200, set: 'full', onProgress: value => { if (value > 0) f.match.state = 'finish'; } });
   assert.deepEqual([cut.complete, cut.stopped], [false, '試合の状態が変わったため中止しました']); assert.equal(game._iwBreakdown, undefined);
+});
+
+test('a report cut short by a lost picture can be copied above the reload notice', async () => {
+  const nodes = [], element = () => ({ style: {}, children: [], setAttribute() {}, addEventListener() {}, remove() {},
+    append(...x) { this.children.push(...x); }, appendChild(x) { this.children.push(x); }, replaceChildren(...x) { this.children = x; } });
+  const f = fixture(), { game } = f;
+  const document = { ...f.env.document, body: { appendChild: x => nodes.push(x) }, createElement: element, getElementById: () => null };
+  const report = { stopped: '画面が切れました', frozen: {}, live: {}, skipped: {} };
+  await openBreakdown({ set: 'full', game, world: f.world, env: { ...f.env, document }, run: async () => { game.R._contextLost = true; return report; } });
+  const [text, bar] = nodes[0].children;
+  assert.match(text.textContent, /途中で止まりました/);
+  assert.equal(bar.children[0].textContent, '結果をコピー');
+  assert.ok(Number(nodes[0].style.zIndex) > 2147483640);
 });

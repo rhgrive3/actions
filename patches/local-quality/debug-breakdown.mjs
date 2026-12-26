@@ -285,7 +285,8 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       }
       if (drawNothing) return undefined;
       const sink = block && at >= block.from ? block : null;
-      timer.time(stallSet && sink?.arm !== 'liveTimed' ? null : sink?.gpu, () => { draw.apply(this, args); if (drawTwice) draw.apply(this, args); });
+      // Reading a query can hold up the page, so while playing only one arm asks.
+      timer.time(sink?.rows && sink.arm !== 'liveTimed' ? null : sink?.gpu, () => { draw.apply(this, args); if (drawTwice) draw.apply(this, args); });
       drawMs += now() - at;
       if (sink) { sink.cpu.push(now() - at); sink.calls = renderer.info.render.calls; sink.tris = renderer.info.render.triangles; }
       return undefined;
@@ -593,6 +594,8 @@ export async function openBreakdown({ set = 'parts', game, env = globalThis, wor
     } });
   } catch (error) { text.textContent = '測定できませんでした: ' + String(error?.message || error); }
   bar.replaceChildren();
+  // The reload notice covers the page, and a reload would drop this report.
+  if (game.R?._contextLost) panel.style.zIndex = '2147483641';
   if (report) {
     const rows = breakdownRows(report), n = (v, plus) => v == null ? '–' : (plus && v > 0 ? '+' : '') + v.toFixed(1), base = report.frozen.base, live = report.live.live;
     const after = report.live.liveAhead, between = live?.between;

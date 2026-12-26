@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createScopes, wrapSimulation, watchGl } from '../debug-scopes.mjs';
+import { createScopes, wrapPresentation, wrapSimulation, watchGl } from '../debug-scopes.mjs';
 import { estimateGpuMemory, textureBytes } from '../gpu-memory-estimate.mjs';
 import { createFlightLog, FLIGHT_COLUMNS } from '../flight-log.mjs';
 import { summarizeWorker } from '../debug-breakdown.mjs';
@@ -61,4 +61,15 @@ test('the flight log keeps 90 seconds and reads only counters', () => {
   const rows = log.rows(), row = Object.fromEntries(FLIGHT_COLUMNS.map((c, i) => [c, rows.at(-1)[i]]));
   assert.equal(rows.length, 90); assert.deepEqual([row.s, row.frames, row.longestMs, row.jsMs, row.ktris], [120, 50, 100, 8, 2]);
   assert.equal(driver.metrics.longest, 0);
+});
+
+test('passes of one class are timed apart, and restored to the shared method', () => {
+  let clock = 0;
+  class Pass { constructor(ms) { this.ms = ms; } render() { clock += this.ms; } }
+  const passes = [new Pass(2), new Pass(5)], scopes = createScopes(() => clock);
+  wrapPresentation(scopes, {}, { R: { composer: { passes } } });
+  for (const pass of passes) pass.render();
+  const rows = scopes.take();
+  assert.deepEqual([rows['draw.pass0'][0], rows['draw.pass1'][0]], [2, 5]);
+  scopes.restore(); assert.deepEqual(passes.map(pass => Object.hasOwn(pass, 'render')), [false, false]);
 });

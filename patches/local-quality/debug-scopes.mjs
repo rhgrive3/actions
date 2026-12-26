@@ -21,19 +21,19 @@ export function createScopes(now) {
   return {
     missing, run,
     get current() { return top?.label ?? null; },
-    /** Wrap `name` where it is defined, so one wrap covers every instance. */
-    wrap(objects, name, label) {
+    /** Wrap `name` where it is defined, so one wrap covers every instance; `each` wraps every object by itself. */
+    wrap(objects, name, label, each = false) {
       let found = false;
       for (const object of [objects].flat()) {
-        const owner = object && holder(object, name);
+        const owner = object && (each ? object : holder(object, name));
         if (typeof owner?.[name] !== 'function') continue;
         found = true;
-        const old = owner[name];
-        if (wrapped.has(old)) continue;
+        const old = owner[name], own = Object.hasOwn(owner, name);
+        if (!each && wrapped.has(old)) continue;
         const timed = Object.assign(function () { return run(label, old, this, arguments); }, old);
         try { owner[name] = timed; } catch { /* frozen */ }
         if (owner[name] !== timed) { found = false; continue; }
-        wrapped.add(timed); undo.push(() => { if (owner[name] === timed) owner[name] = old; });
+        wrapped.add(timed); undo.push(() => { if (owner[name] !== timed) return; if (own) owner[name] = old; else delete owner[name]; });
       }
       if (!found) missing.push(label);
     },
@@ -73,7 +73,7 @@ export function wrapPresentation(scopes, world, game) {
     [R, { render: 'draw' }], [R?.renderer?.shadowMap, { render: 'draw.shadow' }], [R?.renderer, { render: 'draw.scene' }],
     [world.audio, { update: 'audio' }],
   ]) for (const [name, label] of Object.entries(names)) scopes.wrap(objects, name, label);
-  (R?.composer?.passes || []).forEach((pass, i) => { if (Object.hasOwn(pass, 'render') || pass.render) scopes.wrap(pass, 'render', 'draw.pass' + i); });
+  (R?.composer?.passes || []).forEach((pass, i) => scopes.wrap(pass, 'render', 'draw.pass' + i, true));
 }
 
 /** Every WebGL call by name, and each single call that took SLOW_CALL_MS or more. */
