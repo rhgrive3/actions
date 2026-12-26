@@ -6,6 +6,7 @@ import { createPlatformSimulationDebt } from './platform-simulation-debt.mjs';
 import { disposePausedWorldFrame } from './idle-resources.mjs';
 import { withSeparatedPresentationRandomInvoke } from '../splatoon3/runtime/clock.mjs';
 import { terminalRecoveryRequired } from '../splatoon3/runtime/recovery-gate.mjs';
+import { createPracticeGraphicsDiagnostics } from './flight-log.mjs';
 const INSTALLED = Symbol.for('inkwave.platform.game.v1');
 
 export function rebasePlatformGame(game) {
@@ -145,7 +146,7 @@ function scheduleHiddenHostDeadline(saved, game, G, env, r) {
   }, delay);
 }
 
-export function installPlatformGame(Game, G, env = globalThis, { importProfiler = () => import('./range-frame-profiler.mjs') } = {}) {
+export function installPlatformGame(Game, G, env = globalThis, { importProfiler = () => import('./range-frame-profiler.mjs'), onGameplayEvent = null } = {}) {
   const P = Game.prototype;
   if (Object.hasOwn(P, INSTALLED)) return;
   Object.defineProperty(P, INSTALLED, { value: true });
@@ -285,6 +286,15 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
     const canvas = game.R?.renderer?.domElement;
     if (canvas) {
       r.canvas = canvas;
+      // The site composer provides main.js's existing gameplay bus. Source
+      // fixtures can still import the platform owner without a site root.
+      const practiceGraphics = onGameplayEvent ? (game.practiceGraphics = createPracticeGraphicsDiagnostics({
+        game, G, env, on: onGameplayEvent,
+      })) : null;
+      if (practiceGraphics) r.disposers.push(() => {
+        practiceGraphics.dispose();
+        if (game.practiceGraphics === practiceGraphics) game.practiceGraphics = null;
+      });
       const lost = event => {
         event.preventDefault(); r.rendererLost = true;
         canvas.setAttribute('aria-label', env.document?.documentElement?.lang?.startsWith('ja') ? '描画の復旧を待っています' : 'Waiting for graphics recovery');
@@ -297,9 +307,11 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
           Object.assign(r.notice.style, { position: 'fixed', top: '12px', left: '12px', right: '12px', zIndex: '10000', padding: '16px', background: '#161824', color: '#fff', font: '16px/1.5 system-ui', borderRadius: '10px' });
           env.document.body?.appendChild(r.notice);
         }
+        try { practiceGraphics?.lost(); } catch { /* Diagnostics never own recovery. */ }
         owner.block('webgl', true);
       };
       const restored = () => {
+        try { practiceGraphics?.restored(); } catch { /* Diagnostics never own recovery. */ }
         if (game.R?._contextLost) return;
         try {
           game.R.renderer.resetState?.(); game.R.resize?.();

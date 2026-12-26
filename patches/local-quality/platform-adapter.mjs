@@ -29,7 +29,7 @@ export function adaptPlatformSource(rel, code) {
       "  _startGyro() { return startGyroStartup(this, G); }", 'join startup to pending grant');
 
     code = replaceOnce(code, badMessage('mob'), 'mob.gyro.statusMessage()', 'settings gyro status');
-    code = replaceOnce(code, 'const game = new Game();', 'installPlatformGame(Game, G);\n\nconst game = new Game();', 'game lifecycle install after clock installer');
+    code = replaceOnce(code, 'const game = new Game();', 'installPlatformGame(Game, G, globalThis, { onGameplayEvent: on });\n\nconst game = new Game();', 'game lifecycle install after clock installer');
     return "import { initialGyroDefaults } from '../patches/local-quality/gyro-permission.mjs';\nimport { prepareGyroStartup, startGyroStartup } from '../patches/local-quality/gyro-startup.mjs';\nimport { installPlatformGame } from '../patches/local-quality/platform-game.mjs';\n" + code;
   }
   if (rel === 'src/core/mobile.js') {

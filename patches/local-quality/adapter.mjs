@@ -229,7 +229,7 @@ const IDENTITY_FILES = [
   'paint-attribute-upload-cache.mjs', 'native-paint-tick-batch.mjs', 'native-paint-transfer.mjs',
   'paint-render-regions-adapter.mjs', 'paint-profile-batch.mjs', 'paint-profile-draw-runs.mjs', 'paint-profile-bounds.mjs', 'paint-profile-shader.mjs', 'paint-profile-compatibility.mjs', 'paint-dry-regions.mjs', 'paint-dry-region-grid.mjs', 'paint-regional-mips.mjs', 'paint-native-mip-guard.mjs',
   'geometry-build-storage.mjs', 'geometry-build-storage-adapter.mjs', 'runtime-frame-scratch-adapter.mjs', 'motion-diagnostics.mjs', 'shoe-read-transform-adapter.mjs', 'scenery-bounds-adapter.mjs',
-  'range-frame-pacing.mjs', 'refresh-aware-dynres-adapter.mjs', 'range-frame-profiler.mjs', 'range-hitch-tracer.mjs', 'debug-phase-attribution.mjs', 'debug-game-cpu.mjs', 'debug-common-timeline.mjs', 'debug-gpu-browser-evidence.mjs', 'debug-worker-timeline.mjs', 'debug-ab-runtime.mjs', 'debug-breakdown.mjs', 'range-frame-pacing-adapter.mjs',
+  'range-frame-pacing.mjs', 'refresh-aware-dynres-adapter.mjs', 'range-frame-profiler.mjs', 'range-hitch-tracer.mjs', 'debug-phase-attribution.mjs', 'debug-game-cpu.mjs', 'debug-common-timeline.mjs', 'debug-gpu-browser-evidence.mjs', 'debug-worker-timeline.mjs', 'debug-ab-runtime.mjs', 'flight-log.mjs', 'debug-breakdown.mjs', 'range-frame-pacing-adapter.mjs',
   // Terminal composition dependencies are build inputs even when this layer's
   // adaptQualitySource does not directly invoke them. Preserve existing order.
   // Full terminal composer owns these additional build-only queue transformers.

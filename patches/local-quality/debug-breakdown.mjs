@@ -26,7 +26,7 @@
 // ends or the picture is lost on the way, it reports what it has.
 import { createScopes, wrapPresentation, watchGl, fixedWork } from './debug-scopes.mjs';
 import { estimateGpuMemory } from './gpu-memory-estimate.mjs';
-import { FLIGHT_COLUMNS } from './flight-log.mjs';
+import { FLIGHT_COLUMNS, lastPracticeContextLoss } from './flight-log.mjs';
 const round = x => Number.isFinite(x) ? Math.round(x * 100) / 100 : null;
 const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 const sorted = a => [...a].sort((x, y) => x - y);
@@ -166,7 +166,8 @@ function gpuTimer(gl) {
 }
 
 // Written by native-gpu-budget.mjs when this device last ended the WebGL context.
-function lastLoss(env) {
+function lastLoss(env, match) {
+  if (match?.opts?.range) return lastPracticeContextLoss(env);
   try { return JSON.parse(env.localStorage?.getItem('inkwave.nativeGpuLoss') || 'null'); } catch { return null; }
 }
 
@@ -244,6 +245,9 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
   if (full) { liveMs = Math.max(liveMs, fullLiveMs); frozenRounds = Math.min(frozenRounds, 3); budgetMs = 200000; }
   const afterPaint = game.platform?.driver?.afterPaint?.() ?? null;
   const R = game.R, renderer = R.renderer, gl = renderer.getContext(), canvas = renderer.domElement, match = world.match, platform = game.platform;
+  const flightRows = () => match?.opts?.range
+    ? (world.match === match ? game.practiceGraphics?.rows() ?? null : null)
+    : game.flightLog?.rows() ?? null;
   const timer = gpuTimer(gl), undo = [], live = [], frozen = [], skipped = {}, startedAt = now();
   const next = () => new Promise(resolve => env.requestAnimationFrame(resolve));
   // A task of its own: it runs after the browser has finished the current frame.
@@ -389,7 +393,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       }
       onProgress((r + 1) / total, 'プレイ中の測定');
     }
-    played = game.flightLog?.rows() ?? null; // the frozen part would push the play out of it
+    played = flightRows(); // the frozen part would push the play out of it
     // Same picture from here on. The platform driver skips every frozen frame.
     if (!liveOnly) { game.debug.freeze(); undo.push(() => game.debug.unfreeze()); }
     groups = groupScene(world); const scene = world.scene;
@@ -523,7 +527,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       Object.assign(report, { stopped, workerDetail: summarizeWorker(work), workerFixedWorkMs: workerSpeed.map(round), workerReadMs: spread(decode),
         pageDetail: { frames: frameScopes.length, scopes: summarizeScopes(frameScopes, () => 1), worst: [...frameScopes].sort((a, b) => b.ms - a.ms).slice(0, 6).map(r => ({ ms: round(r.ms), top: topScopes(r.scopes) })) },
         glCalls: { frames: glFrames, perFrame: Object.fromEntries([...new Map([...timedMost, ...calledMost].map(v => [v[0], v.slice(1)]))]), slow: glSlow.length, slowest: glSlow.sort((a, b) => b[0] - a[0]).slice(0, 16).map(v => [round(v[0]), ...v.slice(1)]) },
-        gpuMemory: memory, notWrapped: missing, logColumns: FLIGHT_COLUMNS, log: played ?? game.flightLog?.rows() ?? null });
+        gpuMemory: memory, notWrapped: missing, logColumns: FLIGHT_COLUMNS, log: played ?? flightRows() });
     }
     const frozenSummary = summarizeBlocks(frozen.filter(b => !skipped[b.arm]));
     const beats = frozen.flatMap(b => b.beat || []), shown = skipped.free ? [] : frozen.flatMap(b => b.shown || []);
@@ -538,7 +542,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         worker: game.matchWorkerStats?.state ?? null },
       device: { gpu: gpuName, dpr: env.devicePixelRatio ?? null, viewport: [R._w, R._h], pixelRatio: round(ratio), drawingBuffer: [canvas.width, canvas.height],
         afterPaint, cores: env.navigator?.hardwareConcurrency ?? null, touch: !!game.mobile?.touch },
-      gpuTimer: timer.stats, lastContextLoss: lastLoss(env), live: liveSummary, frozen: frozenSummary, skipped,
+      gpuTimer: timer.stats, lastContextLoss: lastLoss(env, match), live: liveSummary, frozen: frozenSummary, skipped,
       baseByTime: frozen.filter(b => b.arm === 'base').map(b => [round(mean(b.gap)), round(median(b.gpu))]),
       objects: Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])),
       note: 'ms. gap=interval between draws, gpu=EXT_disjoint_timer_query elapsed around the draw, cpu=JS time inside the draw. d*=arm minus neighbouring baselines. Deltas are not additive.',
