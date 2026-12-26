@@ -63,14 +63,16 @@ function startup(source, online) {
     'startup world');
   const palette = online ? '    this._setPalette(this.settings.colorblind ? COLORBLIND_PALETTE : TEAM_PALETTES[cfg.palette] || TEAM_PALETTES[0]);' : '    this._setPalette(this._pickPalette());';
   source = replaceOnce(source, palette, palette + '\n    if (!flow.current()) return;', 'startup palette reentry');
-  source = replaceOnce(source, '    m.setup();', '    this.matchWorkerStats = null;\n    flow.match = m;\n    m.setup();\n    if (!flow.current()) return;', 'intentional match ownership');
+  source = replaceOnce(source, '    m.setup();', '    this.matchWorkerStats = null;\n    this.matchWorkerAdmission = "ineligible";\n    flow.match = m;\n    m.setup();\n    if (!flow.current()) return;', 'intentional match ownership');
   source = replaceOnce(source, '    await this._warmCharacters(m);', '    await this._warmCharacters(m, flow);\n    if (!flow.current()) return;', 'startup character warm');
   if (!online) {
     source = replaceOnce(source, '    flow.match = m;\n    m.setup();', `    flow.match = m;
     let matchThread;
     // Ranked modes can still look like turf on m.mode before setup().
-    const workerMode = m.opts.mode === 'turf' && !m.opts.range && !m.attract && !G.netm && G.level?.native
-      ? (params.get('matchWorker') ?? '1') : '0';
+    const eligible = m.opts.mode === 'turf' && !m.opts.range && !m.attract && !G.netm && G.level?.native;
+    const workerMode = eligible ? (params.get('matchWorker') ?? '1') : '0';
+    this.matchWorkerAdmission = !eligible ? 'ineligible' : workerMode === '1' ? 'worker' :
+      workerMode === 'verify' ? 'verify' : workerMode === '0' ? 'disabled' : 'invalid-override';
     if (workerMode === '1' || workerMode === 'verify') {
       if (typeof Worker !== 'function') {
         this.matchWorkerStats = { state: 'fallback', error: 'Worker unavailable', failureStage: 'admission', failureReason: 'api-unavailable' };

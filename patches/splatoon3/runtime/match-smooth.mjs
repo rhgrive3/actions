@@ -1,3 +1,4 @@
+import { drawWorkerFlyingEffects } from './match-flying-view.mjs';
 // The match worker answers in whole 60 Hz steps, at moments that do not line up
 // with displayed frames. Drawing the newest answer as it lands shows 0, 1 or 2
 // steps of travel per frame. Draw instead a fixed short time behind the main
@@ -76,7 +77,7 @@ export function createSmoother(m, projectiles) {
     frames.push(f);
   }
 
-  function write(from, to, k) {
+  function write(from, to, k, tick) {
     const steps = Math.max(1, to.tick - from.tick);
     m.actors.forEach((a, i) => {
       const p = from.actors[i],
@@ -92,10 +93,15 @@ export function createSmoother(m, projectiles) {
     for (const b of projectiles.bombs) {
       const n = to.bombs.get(b),
         p = from.bombs.get(b);
-      // Not thrown yet at the shown time.
-      b.mesh.visible = !!n;
-      if (n && p) b.mesh.position.lerpVectors(p, n, k);
-      else if (n) b.mesh.position.copy(n);
+      const birth = b._workerBombBirth;
+      b.mesh.visible = !!n && (!birth || tick + 1e-9 >= birth[0]);
+      if (!b.mesh.visible) continue;
+      if (p && from.tick >= (birth?.[0] ?? -Infinity)) b.mesh.position.lerpVectors(p, n, k);
+      else if (birth) {
+        const span = to.tick - birth[0];
+        const t = span > 0 ? Math.max(0, Math.min(1, (tick - birth[0]) / span)) : 0;
+        b.mesh.position.lerpVectors(birth[1], n, t);
+      } else b.mesh.position.copy(n);
     }
   }
 
@@ -162,6 +168,7 @@ export function createSmoother(m, projectiles) {
     });
     try {
       projectiles.drawTimedShapes();
+      drawWorkerFlyingEffects(projectiles,m);
     } finally {
       list.forEach((shot, i) => {
         shot.pos.set(saved[i].x, saved[i].y, saved[i].z);
@@ -174,6 +181,12 @@ export function createSmoother(m, projectiles) {
 
   return {
     record,
+    // An acknowledged steady pause does not alter positions. Extend that
+    // plateau without interpolating the next live step across the pause.
+    extendPaused(tick) {
+      const latest = frames.at(-1);
+      if (latest && tick > latest.tick) latest.tick = tick;
+    },
     // `now` is the main clock in steps, including the part of the next one.
     draw(now) {
       if (!frames.length) return 0;
@@ -203,7 +216,7 @@ export function createSmoother(m, projectiles) {
       const to = frames[i],
         from = frames[Math.max(0, i - 1)];
       const k = to === from ? 1 : Math.min(1, Math.max(0, (shown - from.tick) / (to.tick - from.tick)));
-      write(from, to, k);
+      write(from, to, k, shown);
       shots(from, to, k);
       return delay;
     },
@@ -211,8 +224,10 @@ export function createSmoother(m, projectiles) {
     settle() {
       delete projectiles._viewLag;
       if (!frames.length) return;
-      write(frames.at(-1), frames.at(-1), 1);
+      const latest = frames.at(-1);
+      write(latest, latest, 1, latest.tick);
       projectiles.drawTimedShapes?.();
+      drawWorkerFlyingEffects(projectiles,m);
     },
   };
 }

@@ -648,7 +648,7 @@ function fireInk(R, p, kind, f, G, system) {
   // start positions. Use its existing native identity, never a time bucket:
   // two independent actions may legitimately share owner and birth timestamp.
   const volley = kind === 'pellet' ? p.catalog?.volley :
-    kind === 'arrow' && !p.ghost ? p.catalog?.descriptor : null;
+    kind === 'arrow' && !p.ghost ? p._workerVolley || p.catalog?.descriptor : null;
   if (volley) {
     if (R.fireVolleys.has(volley)) return;
     R.fireVolleys.add(volley);

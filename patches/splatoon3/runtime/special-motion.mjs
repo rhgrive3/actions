@@ -584,6 +584,7 @@ const SPECIAL_KEEPER_ALIAS=Object.freeze({
   trizooka:'trizooka',zooka:'trizooka',
   inkVac:'inkVac',vac:'inkVac',
   storm:'storm',inkStorm:'storm',
+  tentaMissiles:'tentaMissiles',booyahBomb:'booyahBomb',ultraStamp:'ultraStamp',
   tripleSplashdown:'splashdown',splashdown:'splashdown',tripleSlam:'splashdown',slam:'splashdown',
   bigBubbler:'bubbler',bubbler:'bubbler',
   tacticooler:'tacticooler',cooler:'tacticooler',
@@ -594,7 +595,7 @@ const SPECIAL_KEEPER_ALIAS=Object.freeze({
   crabTank:'crabTank',crab:'crabTank',
 });
 const WORLD_KEEPER_SPECIAL=Object.freeze({screen:'screen',wave:'wave',waveFront:'wave',decoy:'chump',strike:'strike',crabBall:'crabTank'});
-const SPECIAL_KEEPER_IDS=Object.freeze(['shared','trizooka','inkVac','storm','splashdown','bubbler','tacticooler','screen','wave','chump','strike','crabTank','wetSlash']);
+const SPECIAL_KEEPER_IDS=Object.freeze(['shared','trizooka','inkVac','storm','splashdown','bubbler','tacticooler','screen','wave','chump','strike','crabTank','wetSlash','tentaMissiles','booyahBomb','ultraStamp']);
 function resolveSpecialScope(actors,opts){
   const rawSpecials=opts?.specials;
   if(!rawSpecials&&(!actors||!actors.length))return null;
@@ -654,6 +655,11 @@ function buildKeeperEntry(THREE,id){
     }
     case 'crabTank':out.push(crabSplashProgramKeeper(THREE));break;
     case 'wetSlash':out.push(wetSlashProgramKeeper(THREE));break;
+    case 'tentaMissiles': case 'booyahBomb': case 'ultraStamp': {
+      const root = buildSpecialProjectileModel(THREE,id,0xffffff)?.root;
+      if (root) { root.name='keeper:flight:'+id; out.push(root); }
+      break;
+    }
   }
   for(const kind of WORLD_MESH_KINDS){
     if(WORLD_KEEPER_SPECIAL[kind]!==id)continue;
@@ -792,6 +798,7 @@ import { arrivalGaugeProgramKeeper } from '../issue-460-gauge.mjs';
 import { detachedCanopyProgramKeeper } from './brella-canopy-visual.mjs';
 import { crabSplashProgramKeeper } from './crab-tank-splash-visual.mjs';
 import { wetSlashProgramKeeper } from './s3-projectile-shapes.mjs';
+import { buildSpecialProjectileModel } from './special-presentation.mjs';
 const PRESENTATION_INSTALL=Symbol.for('inkwave.s3.special-presentation.v1');
 const presentationStates=new WeakMap(),presentationBlocked=new WeakMap(),clamp=(x)=>Math.max(0,Math.min(1,x));
 export const SPECIAL_ART_STATUS='procedural S3 reference interpretation; retail meshes, shaders and skeletal curves unavailable';

@@ -234,6 +234,7 @@ test('warmFirstUseMatchPrograms: scopes warmS3Shapes and charger beam to equippe
     scene: {},
     projectiles: {
       warmS3Shapes: () => shapeObjs,
+      projectileVisuals: { mesh: { name: 'history', visible: false } },
       beamPool: [],
       _beamMesh: () => {
         beamBuilt++;
@@ -254,7 +255,7 @@ test('warmFirstUseMatchPrograms: scopes warmS3Shapes and charger beam to equippe
   const game = { match: m, R: { composer: { readBuffer: {} } } };
   const flow = { current: () => true };
 
-  // Match with Bloblobber (WeaponSlosherBathtub) + Roller: only shell + core, no beam
+  // Match with Bloblobber (WeaponSlosherBathtub) + Roller: shell + core plus the existing Roller history fallback, no beam
   await warmFirstUseMatchPrograms(
     game,
     m,
@@ -264,7 +265,7 @@ test('warmFirstUseMatchPrograms: scopes warmS3Shapes and charger beam to equippe
       { weapon: { id: 'roller', type: 'roller' } },
     ]),
   );
-  assert.deepEqual(compiled, ['shell', 'core']);
+  assert.deepEqual(compiled, ['shell', 'core', 'history']);
   assert.equal(beamBuilt, 0);
 
   // Match with Charger: compiles beam, skips unneeded S3 shapes
@@ -278,10 +279,30 @@ test('warmFirstUseMatchPrograms: scopes warmS3Shapes and charger beam to equippe
   assert.deepEqual(compiled, ['beam']);
   assert.equal(beamBuilt, 1);
 
-  // Fallback when no actors provided: compiles all 8 shapes + beam
+  // The existing warm phase includes exactly the variants used on first fire.
+  for (const [id, family, sourceActor, expected] of [
+    ['s3-shelter-normal','brella','WeaponShelterNormal',['body','sheets']],
+    ['splatling','splatling',undefined,['body']],
+    ['s3-spinner-hyper','splatling','WeaponSpinnerHyper',['body']],
+    ['s3-brush-normal','brush','WeaponBrushNormal',['history']],
+    ['s3-slosher-diffusion','slosher','WeaponSlosherDiffusion',['history']],
+    ['shooter','shooter',undefined,['body','sheets']],
+  ]) {
+    compiled.length = 0;
+    const w = sourceActor ? { id,catalogRecord:{ family,sourceActor } } : { id,kind:family };
+    await warmFirstUseMatchPrograms(game,m,flow,makeMockG([{weapon:w}]));
+    assert.deepEqual(compiled,expected,id);
+  }
+  m.state = 'playing';
+  compiled.length = 0;
+  await warmFirstUseMatchPrograms(game,m,flow,makeMockG([{weapon:{kind:'roller'}}]));
+  assert.deepEqual(compiled,[],'late warm invocation must not acquire programs during play');
+  m.state = 'init';
+
+  // Fallback for an unspecified roster retains every previously warmed program.
   compiled.length = 0;
   await warmFirstUseMatchPrograms(game, m, flow, makeMockG(undefined));
-  assert.deepEqual(compiled, ['body', 'slashH', 'slashV', 'shell', 'core', 'sparks', 'sheets', 'drill', 'beam']);
+  assert.deepEqual(compiled, ['body', 'slashH', 'slashV', 'shell', 'core', 'sparks', 'sheets', 'drill', 'beam', 'history']);
 });
 
 test('native-render: aliasOpaque is enabled on medium quality as well as low', () => {

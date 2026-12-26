@@ -1,5 +1,6 @@
 import { characterThrottleSlot } from '../../local-quality/distance-offscreen-throttle.mjs';
 import { on } from '../../../src/core/ctx.js';
+import { createWorkerAimSettingsDelta } from './match-aim-settings.mjs';
 import { runSimulation } from './clock.mjs';
 import {
   capturePadMotion,
@@ -7,25 +8,34 @@ import {
   paintBorders,
   signalInput,
   forwardMap,
-  compareProof,
+  captureVerifyTicks,
+  compareVerifyTicks,
   createMailbox,
   cameraSample,
   sampleInput,
   fields,
   withRandom,
-  proof,
 } from './match-bridge.mjs';
 import { present } from './match-view.mjs';
+import { clearWorkerWorldModels } from './match-world-models.mjs';
+import { retireWorkerFlyingEffects } from './match-flying-view.mjs';
+import { disposeWeaponPresentation } from './match-weapon-view.mjs';
 import { createSmoother } from './match-smooth.mjs';
+import { workerCustomRules } from './custom-match-install.mjs';
+import { clearWorkerHud } from './match-worker-hud.mjs';
 import { NativeLevel } from '../../native-stages/runtime/engine.mjs';
 import { nativeStageBuild } from '../../native-stages/runtime/build-config.mjs';
 
 const setups = new WeakMap();
 const TICK = 1 / 60;
+const REPLY_TIMEOUT_MS = 10000;
+const MAX_DEFERRED_AIM_INTERVALS = 1024;
 // Fixed steps sent but not yet answered. A device that cannot keep up plays
 // in slow motion past this point; without a limit every input waits behind an
 // ever longer queue. 12 steps are 0.2 s of game time.
 export const MAX_OUTSTANDING_TICKS = 12;
+const MAX_VERIFY_REPLIES = 64;
+const MAX_VERIFY_PENDING_TICKS = 480;
 export function setup(m) {
   const values = [],
     random = Math.random;
@@ -66,10 +76,13 @@ function initial(G, m, game) {
   for (const key of ['step', 'x0', 'z0', 'nx', 'nz', 'cells', 'nodes', 'valid', 'validIds', 'nativeSpawnNodeIds'])
     nav[key] = G.nav[key];
   const level = { ...G.level.data, manifest: { ...G.level.manifest, faces } };
+  const loadout = m.local?.s3?.loadout, rules = workerCustomRules(m);
+  const offlineSetup = loadout || rules ? { loadout, rules } : null;
   return {
     type: 'init',
     ...(game._iwABFixture?.setupObserved && !G.netm ? { offlineProfileSeed: game._iwABFixture.seed } : {}),
     opts,
+    ...(offlineSetup ? { offlineSetup } : {}),
     nav,
     random: setups.get(m),
     time: G.time,
@@ -113,6 +126,8 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     nativeTurfPack: 'not-sent',
     nativeTurfPackBytes: 0,
     compared: 0,
+    comparedSamples: 0,
+    verifiedSamples: 0,
     mismatches: 0,
     withinTolerance: 0,
     maxPositionM: 0,
@@ -128,12 +143,34 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     // Record protocol boundaries, not a guessed root cause. No per-frame probes.
     let stage = 'construct';
     let map,
+      sentOfflineSetup = false,
       bordersOf,
       restoreTargets,
       lastMapPacket = 0;
     const pending = new Map();
+    let replyTimer, replyDue = 0;
+    let suspended = false;
+    function clearReplyWatch() {
+      clearTimeout(replyTimer);
+      replyTimer = undefined;
+      replyDue = 0;
+    }
+    function checkReplies() {
+      replyTimer = undefined;
+      if (disposed || suspended || !pending.size) return clearReplyWatch();
+      if (game.match !== m || G.match !== m || G.netm || !flow.current()) return close();
+      const left = replyDue - performance.now();
+      if (left > 0) replyTimer = setTimeout(checkReplies, Math.ceil(left));
+      else fail('No Match Worker reply while tracking outstanding simulation', 'reply-timeout');
+    }
+    function noteReplyProgress() {
+      if (!pending.size || disposed || suspended) return clearReplyWatch();
+      replyDue = performance.now() + REPLY_TIMEOUT_MS;
+      if (replyTimer === undefined) replyTimer = setTimeout(checkReplies, REPLY_TIMEOUT_MS);
+    }
     const paint = G.paint;
-    const smooth = verify ? null : createSmoother(m, G.projectiles);
+    const viewProjectiles = G.projectiles;
+    const smooth = verify ? null : createSmoother(m, viewProjectiles);
     if (verify) paint._workerDirty = new Set();
     let debugSink, workerTrace, debugEpoch;
     function traceFor() {
@@ -159,21 +196,30 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
         trace.dispatch(message,buffers,timing,()=>worker.postMessage(message,buffers));
       } else worker.postMessage(message,buffers);
     });
-    function close() {
+    function close(settle = true) {
       if (disposed) return;
       disposed = true;
-      if (game.match === m) smooth?.settle();
+      clearReplyWatch();
+      clearTimeout(timeout);
+      worker?.terminate();
+      betweenTicks = undefined;
+      if (!verify) clearWorkerHud(m);
+      if (settle && game.match === m && G.match === m) smooth?.settle();
+      if (!verify) {
+        disposeWeaponPresentation(m);
+        clearWorkerWorldModels(G,m);
+        retireWorkerFlyingEffects(viewProjectiles,m);
+      }
       map?.close();
       restoreTargets?.();
       mailbox.close();
       workerTrace?.lifecycle('closed');
       workerTrace?.close();
-      clearTimeout(timeout);
-      worker?.terminate();
       off();
       pending.clear();
       if (verify) delete paint._workerDirty;
       if (m._simulationOwner === owner) delete m._simulationOwner;
+      delete m._workerAuthorityInsights;
       if (stats.state !== 'error' && stats.state !== 'fallback') stats.state = 'closed';
       resolve();
     }
@@ -191,22 +237,49 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       console.warn('[INKWAVE match thread]', stats.error);
       close();
       // A snapshot is not a checkpoint. Never resume stale bot/physics state.
-      if (started && !verify && game.match === m) {
-        m._simulationOwner = { advance: () => true };
-        game.menus?.toast?.('試合の更新が停止しました。メニューから再試合してください。');
+      if (started && !verify && game.match === m && G.match === m && flow.current()) {
+        // A committed result already has its own presentation owner.
+        if (m.state === 'results' || (m.state === 'judge' && m.result)) return;
+        m._simulationOwner = { advance: () => true, workerStopped: true };
+        const pauseWasOpen = game.menus?.current === 'pause';
         game.pause?.();
+        if (game.match !== m || G.match !== m || !flow.current()) return;
         m.paused = true;
+        // An already-open Pause panel still contains the old Resume action.
+        if (pauseWasOpen || !game.menus?.current) game.menus?.show?.('pause', { force: pauseWasOpen });
+        game.menus?.toast?.('試合の更新が停止しました。メニューから再試合してください。');
       }
     }
     // At 90/120 Hz a displayed frame may precede the next fixed tick.
     // Preserve each interval separately, including the landing threshold.
     let betweenTicks;
+    let platformResetEpoch = game.input._platformInputResetEpoch;
+    let pauseReady = false, pausedTicks = 0, parkInputEpoch;
+    function clearOwnedInput() {
+      game.input.endFrame();
+      game.input.mobile?.consumeJumpTarget?.();
+      if (game.input.mobile) game.input.mobile.lookDX = game.input.mobile.lookDY = 0;
+      game.input.padPressed.clear();
+    }
     function rememberAim(host, dt) {
-      if (!host._iwDebtUndrawnSlice && G.rig?.mode === 'follow' && dt > 0) (betweenTicks ??= []).push(dt);
+      if (!host._iwDebtUndrawnSlice && G.rig?.mode === 'follow' && dt > 0) {
+        if (betweenTicks?.length >= MAX_DEFERRED_AIM_INTERVALS) {
+          fail('The Match Worker could not accept queued aim intervals', 'aim-backlog-limit');
+        } else (betweenTicks ??= []).push(dt);
+      }
       return true;
     }
+    const aimSettingsDelta = createWorkerAimSettingsDelta();
     const owner = {
       ownsJumpAim: !verify,
+      suspendReplyWatch() { suspended = true; clearReplyWatch(); },
+      resumeReplyWatch() { suspended = false; noteReplyProgress(); },
+      cancelForContextLoss() {
+        if (disposed) return;
+        stats.closeReason = 'webgl-context-lost';
+        // Do not draw or resume a stale copy while WebGL needs a clean reload.
+        close(false);
+      },
       advance(host, dt, options = {}, clock) {
         const handled = this.send(host, dt, options, clock);
         if (started && !disposed && smooth) stats.viewDelaySteps = smooth.draw(clock.ticks + clock.accumulator / TICK);
@@ -215,6 +288,12 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       send(host, dt, options, clock) {
         if (!started) return true;
         if (checking || (verify && (m.state === 'judge' || m.state === 'results'))) return false;
+        // Proofs are diagnostic only. Stop collecting before starting another
+        // main-thread interval, never starve or double-step the real owner.
+        if (verify && (pending.size >= MAX_VERIFY_REPLIES || stats.sentTicks - stats.ticks >= MAX_VERIFY_PENDING_TICKS)) {
+          fail('Worker verification backlog exceeded', 'verify-backlog');
+          return false;
+        }
         options ??= {};
         try {
           const trace = traceFor();
@@ -230,6 +309,24 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           // Once a step was sent the sample goes out, so sustained long frames
           // still deliver one input per frame.
           if (!verify && sample && committed && room <= 0) return rememberAim(host, dt);
+          // The last authoritative reply proved the world is still, and no
+          // earlier commands are owed. Preserve absolute fixed ticks but do
+          // not ship snapshots or apply dormant gameplay state to the screen.
+          if (!verify && !sample && !freeze && !committed && pauseReady && m.paused &&
+            game.menus?.current === 'pause' && !pending.size && !betweenTicks?.length &&
+            !map?.queue.length && map?.hasMenuTakeover?.() === false &&
+            parkInputEpoch === game.input._platformInputResetEpoch &&
+            bordersOf === G.paint._layoutVersion && !signalInput(m.local, false)) {
+            game._s3Ticked = clock.advance(options.elapsed ?? dt, () => {}, options.budget ?? 240, options.canAdvance);
+            pausedTicks += game._s3Ticked;
+            stats.parkedPausedTicks = (stats.parkedPausedTicks || 0) + game._s3Ticked;
+            if (game._s3Ticked) {
+              smooth.extendPaused(clock.ticks);
+              game.input._s3PadCanceled = false;
+              clearOwnedInput();
+            }
+            return true;
+          }
           if (!verify && !sample) {
             game._s3Ticked = clock.advance(options.elapsed ?? dt, () => {}, Math.min(options.budget ?? 240, Math.max(0, room)), options.canAdvance);
             if (game._s3Ticked >= room) {
@@ -270,43 +367,49 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           }
           if (consume || (verify && !freeze)) packet.signals = signalInput(m.local, consume);
           if (consume) capturePadMotion(game.input, packet.input, m.controller, G.rig?.mapK);
+          let verifyProofs;
           if (verify) {
             // Run the unchanged owner too, only under the explicit comparison flag.
             packet.random = [];
-            const advance = clock.advance;
             checking = true;
-            clock.advance = function (elapsed, tick, ...rest) {
-              return advance.call(
-                this,
-                elapsed,
-                (step) => {
-                  const random = Math.random;
-                  return withRandom(
-                    () => {
-                      const v = random();
-                      packet.random.push(v);
-                      return v;
-                    },
-                    () => tick(step)
-                  );
-                },
-                ...rest
-              );
-            };
             try {
               packet.input = structuredClone(packet.input);
-              capturePadMotion(game.input, packet.input, m.controller, G.rig?.mapK, () =>
-                runSimulation(game, dt, { ...options, continuation: true })
+              verifyProofs = captureVerifyTicks(
+                clock, G,
+                () => capturePadMotion(game.input, packet.input, m.controller, G.rig?.mapK, () =>
+                  runSimulation(game, dt, { ...options, continuation: true })
+                ),
+                { sample, invoke(tick, step) {
+                  const random = Math.random;
+                  return withRandom(() => {
+                    const value = random();
+                    packet.random.push(value);
+                    return value;
+                  }, () => tick(step));
+                } }
               );
             } finally {
               checking = false;
-              clock.advance = advance;
             }
           } else {
             clock._committedDebtCommand = sample ? { match: m, actor: m.local } : null;
           }
           packet.count = clock.ticks - before;
           if (!packet.count && !sample) return rememberAim(host, dt);
+          // Apply lifecycle edges at their FIFO boundary, including frozen
+          // work. Full queues and zero-tick renders cannot consume an edge.
+          if (map?.takeMenuTakeover()) packet.menuTakeover = true;
+          const resetEpoch = game.input._platformInputResetEpoch;
+          if (platformResetEpoch !== resetEpoch) {
+            packet.platformInputReset = true;
+            platformResetEpoch = resetEpoch;
+          }
+          // A verify frame may have advanced no fixed tick. Never consume a
+          // settings delta into a packet that is discarded before enqueueing.
+          if (consume || (verify && !freeze)) {
+            const delta = aimSettingsDelta(G.settings);
+            if (delta) packet.aimSettings = delta;
+          }
           if (betweenTicks) {
             packet.beforeAim = betweenTicks;
             betweenTicks = undefined;
@@ -315,16 +418,23 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             packet.mapCommands = map.queue.splice(0);
             lastMapPacket = packet.id;
           }
+          if (pausedTicks) {
+            packet.pausedTicks = pausedTicks;
+            pausedTicks = 0;
+          }
+          pauseReady = false;
           const id = ++stats.sent;
           stats.sentTicks += packet.count;
           const queuedAt = performance.now();
           const timing = traceStart !== null ? { trace, begin: traceStart, queued: queuedAt, frame: trace.currentFrame() } : null;
-          const pendingFrame = { tick: clock.ticks, sent: queuedAt, proof: verify ? proof(G) : null };
+          const pendingFrame = { tick: clock.ticks, sent: queuedAt };
+          if (verify) pendingFrame.verify = { count: packet.count, baseTick: before, proofs: verifyProofs };
+          pendingFrame.inputEpoch = game.input._platformInputResetEpoch;
           if (timing) pendingFrame.timeline = timing;
           pending.set(id, pendingFrame);
+          if (pending.size === 1) noteReplyProgress();
           stats.maxPending = Math.max(stats.maxPending, pending.size);
           if (verify) {
-            paint._workerDirty.clear();
             if (timing) trace.dispatch(packet, [], timing, () => worker.postMessage(packet));
             else worker.postMessage(packet);
           } else if (timing) mailbox.put(packet, value => {
@@ -334,11 +444,8 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           });
           else mailbox.put(packet);
           if (consume) {
-            game.input.endFrame();
             if (!sample) game.input._s3PadCanceled = false;
-            game.input.mobile?.consumeJumpTarget?.();
-            if (game.input.mobile) game.input.mobile.lookDX = game.input.mobile.lookDY = 0;
-            game.input.padPressed.clear();
+            clearOwnedInput();
           }
           return true;
         } catch (error) {
@@ -378,6 +485,9 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             stage = 'send-init';
             trace?.lifecycle('boot');
             const packet = { ...initial(G, m, game), verify };
+            sentOfflineSetup = !!packet.offlineSetup;
+            // Seed against the actual INIT, including keys later removed.
+            aimSettingsDelta(packet.settings);
             const turf = reuseTurfPack && G.level.native ? NativeLevel.workerTurfPack(G.level, packet.level, nativeStageBuild) : null;
             if (turf) {
               packet.turfPack = turf;
@@ -398,11 +508,16 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           }
           if (data.type === 'ready') {
             stage = 'accept-ready';
+            if (sentOfflineSetup && data.offlineSetup !== true)
+              return fail(Error('Worker did not admit the offline setup'), 'offline-setup-unconfirmed');
             trace?.lifecycle('ready');
             clearTimeout(timeout);
             if (stats.nativeTurfPack === 'sent') stats.nativeTurfPack = data.turfPack === true ? 'used' : 'fallback';
             map = forwardMap(m, verify, () => checking);
-            if (!verify) restoreTargets = mirrorTargets(G, m);
+            if (!verify) {
+              restoreTargets = mirrorTargets(G, m);
+              if (data.resultInsights === true) m._workerAuthorityInsights = true;
+            }
             started = true;
             stage = 'active';
             stats.state = verify ? 'verifying' : 'running';
@@ -419,23 +534,25 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           stats.maxAckMs = Math.max(stats.maxAckMs, (arrival??performance.now()) - pending.get(first).sent);
           stats.maxBatch = Math.max(stats.maxBatch, data.id - first + 1);
           if (verify) {
-            const expected = pending.get(data.id).proof;
-            const mismatch = compareProof(expected, data.proof, stats);
-            stats.compared += data.count;
-            if (mismatch) {
-              stats.difference ??= { tick: stats.ticks, ...mismatch };
-              stats.mismatches++;
-            } else stats.verified += data.count;
+            const expected = pending.get(data.id).verify;
+            if (first !== data.id || expected.count !== data.count || expected.baseTick !== data.baseTick)
+              throw Error('Worker verify reply tick range mismatch');
+            compareVerifyTicks(expected.proofs, data.proofs, expected.baseTick, expected.count, stats);
           } else if (m.state !== 'results') {
             const bytes = data.cells.byteLength + data.atlas.byteLength + (data.deadline?.cells.byteLength || 0);
+            if (Number.isSafeInteger(data.worldModelRowDrops) && data.worldModelRowDrops > 0)
+              stats.worldModelRowDrops = (stats.worldModelRowDrops ?? 0) + data.worldModelRowDrops;
             stats.paintBytes += bytes;
             stats.maxPaintBytes = Math.max(stats.maxPaintBytes, bytes);
             const begun = performance.now();
             const detail = sampled ? probe.startPresent(G) : null;
             try {
               present(G, m, data, !map?.queue.length && data.id >= lastMapPacket, detail);
-              const t = detail?.now();
-              smooth.record(pending.get(data.id).tick);
+              if (disposed) return;
+              const t = detail?.now(), arrived = pending.get(data.id);
+              smooth.record(arrived.tick);
+              pauseReady = data.pauseReady === true;
+              parkInputEpoch = arrived.inputEpoch;
               detail?.phase('smoothHistory',t);
             } finally {
               if (traceRow) trace.present(traceRow, begun, trace.now());
@@ -449,12 +566,13 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           }
           const ackStart = traceRow ? trace.beginAck(traceRow) : null;
           for (let id = first; id <= data.id; id++) pending.delete(id);
+          noteReplyProgress();
           if (!verify && m.state !== 'judge' && m.state !== 'results')
             mailbox.complete(first, data.id, [data.cells.buffer, data.atlas.buffer]);
           if (traceRow) trace.ack(traceRow, ackStart, trace.now());
           if (trace && stats.sent===stats.received && m.state!=='judge' && m.state!=='results')
             trace.calibrate(ping=>worker.postMessage(ping));
-          if (verify ? data.proof[1] === 'judge' : m.state === 'judge' || m.state === 'results') close();
+          if (verify ? data.proofs.at(-1)[1] === 'judge' : m.state === 'judge' || m.state === 'results') close();
         } catch (error) {
           fail(error);
         }

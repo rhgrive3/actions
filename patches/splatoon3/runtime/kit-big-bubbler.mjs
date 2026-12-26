@@ -461,10 +461,10 @@ function groundHeightAt(x, z, fromY) {
   return Number.isFinite(h) ? h : fromY;
 }
 
-function buildVisual(dome) {
-  const { THREE } = api, scene = api.G.scene;
+function buildVisual(dome, view = api) {
+  const { THREE } = view, scene = view.G.scene;
   if (!scene) return;
-  const group = createBubblerHardware(dome.color, api.THREE);
+  const group = createBubblerHardware(dome.color, THREE);
   const shell = group.userData.shell;
   shell.castShadow = false; shell.receiveShadow = false; shell.frustumCulled = true;
   const emitter = group.userData.emitter;
@@ -475,8 +475,8 @@ function buildVisual(dome) {
   dome.group = group; dome.shell = shell; dome.emitterMesh = emitter;
 }
 
-function releaseVisual(dome) {
-  if (api.G.scene && dome.group) api.G.scene.remove(dome.group);
+function releaseVisual(dome, view = api) {
+  if (view.G.scene && dome.group) view.G.scene.remove(dome.group);
   disposeSpecialModel(dome.group);
   dome.group = dome.shell = dome.emitterMesh = null;
 }
@@ -614,6 +614,10 @@ function syncVisual(dome) {
   dome.shell.material.uniforms.age.value=dome.t;
   dome.shell.material.uniforms.health.value=Math.max(0,1-dome.damageProgress-(dome.presentationBurnProgress||0));
 }
+
+// Reuse only mesh allocation and scalar pose writes; projected domes never
+// enter either native-contact owner list.
+export { buildVisual as createWorkerBubblerVisual, syncVisual as poseWorkerBubblerVisual, releaseVisual as retireWorkerBubblerVisual };
 
 // ------------------------------------------------------------------- damage
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { planRound, summarizeBlocks, groupScene, breakdownBlockedReason, runBreakdown, summarizeStalls, breakdownRows, inkVariant, FROZEN_ARMS, DEEP_ARMS } from '../debug-breakdown.mjs';
+import { openBreakdown, planRound, summarizeBlocks, groupScene, breakdownBlockedReason, runBreakdown, summarizeStalls, breakdownRows, inkVariant, FROZEN_ARMS, DEEP_ARMS } from '../debug-breakdown.mjs';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
@@ -282,4 +282,67 @@ test('the fourth set splits the frame while playing, and its plain arm asks the 
   assert.equal(report.workerStep.sim.p50, 3); assert.equal(report.workerStep.trip.p50, 4);
   assert.equal(report.fixedWorkMs.length, 7);
   assert.equal(game._iwDebugPhases, undefined); assert.equal(Object.hasOwn(driver, '_callback') || Object.hasOwn(driver, '_deliver'), false);
+});
+
+test('an early frame counts as waiting even when a display callback was passed over', async () => {
+  const f = fixture(), { game, tick } = f;
+  let playing = true;
+  class Driver {
+    metrics = { posted: 0, ahead: 0 };
+    afterPaint() { return true; }
+    _deliver() { /* too soon after the last frame: passed over */ }
+    _callback() { tick(3); }
+  }
+  const driver = game.platform.driver = new Driver();
+  const frame = () => f.env.requestAnimationFrame(at => { if (!playing) return; tick(3); driver._deliver(at); tick(9); driver._callback(at, 1, true); frame(); });
+  frame();
+  const report = await runBreakdown({ ...f, ...options, set: 'stall' });
+  playing = false;
+  const { frames, each } = report.live.live.between;
+  assert.ok(frames > 0); assert.equal(each.show.max, 0); assert.ok(each.wait.p50 >= 12);
+});
+
+test('the full set measures everything in one run and puts it all back', async t => {
+  const f = fixture(), { game, tick, world } = f, phases = [];
+  let playing = true; t.after(() => { playing = false; });
+  class Driver {
+    metrics = { posted: 0, ahead: 0, frames: 0 };
+    afterPaint() { return true; }
+    _deliver(at) { tick(2); this._callback(at); }
+    _callback() { this.metrics.frames++; game.hud.update(); const p = game._iwDebugPhases, message = {};
+      if (!p) return;
+      p.stampSend(message, 0); const d = message.profilerDetail; phases.push(d);
+      p.receive({ count: 2, profilerTimes: { tag: message.profilerTag, sim: 6, pack: 1, ...(d?.scopes && { scopes: { bot: [6, 6, 2, 3] }, missing: ['x'] }), ...(d?.speed && { speed: 4 }) } }, f.now(), f.now()); }
+  }
+  game.hud = { update() { tick(3); } }; const { update } = game.hud;
+  const driver = game.platform.driver = new Driver(), frame = () => f.env.requestAnimationFrame(at => { if (!playing) return; driver._deliver(at); frame(); });
+  frame();
+  world.scene.traverse = world.scene.traverseVisible;
+  const report = await runBreakdown({ ...f, ...options, fullLiveMs: 200, set: 'full' });
+  assert.equal(report.complete, true); assert.equal(report.stopped, null);
+  assert.deepEqual(Object.keys(report.live).sort(), ['live', 'liveBeat', 'liveCalls', 'liveNoHud', 'liveTimed']);
+  assert.ok(report.frozen.noDraw && report.frozen.shadowPass === undefined && report.skipped.shadowPass, 'both frozen sets run');
+  assert.ok(report.frozen.base.gpu.n > 0 && report.frozen.ink.gpu.n > 0, 'the frozen scenes have GPU times');
+  assert.ok(report.live.liveTimed.gpu && !report.live.live.gpu, 'while playing only one arm asks for them');
+  assert.ok(phases.some(d => !d) && phases.some(d => d?.scopes), 'the plain arm asks the Worker for nothing');
+  assert.equal(report.workerDetail.scopes.bot[0], 3); assert.deepEqual(report.workerFixedWorkMs, [4]);
+  assert.equal(report.pageDetail.scopes.hud[0], 3); assert.ok(report.glCalls.frames > 0);
+  assert.deepEqual([report.gpuMemory.length, report.notWrapped.worker], [2, ['x']]);
+  assert.deepEqual([game.hud.update, game._iwDebugPhases, Object.hasOwn(driver, '_callback')], [update, undefined, false]);
+  // The match ends in the middle: what was measured so far is still reported.
+  const cut = await runBreakdown({ ...f, ...options, fullLiveMs: 200, set: 'full', onProgress: value => { if (value > 0) f.match.state = 'finish'; } });
+  assert.deepEqual([cut.complete, cut.stopped], [false, '試合の状態が変わったため中止しました']); assert.equal(game._iwBreakdown, undefined);
+});
+
+test('a report cut short by a lost picture can be copied above the reload notice', async () => {
+  const nodes = [], element = () => ({ style: {}, children: [], setAttribute() {}, addEventListener() {}, remove() {},
+    append(...x) { this.children.push(...x); }, appendChild(x) { this.children.push(x); }, replaceChildren(...x) { this.children = x; } });
+  const f = fixture(), { game } = f;
+  const document = { ...f.env.document, body: { appendChild: x => nodes.push(x) }, createElement: element, getElementById: () => null };
+  const report = { stopped: '画面が切れました', frozen: {}, live: {}, skipped: {} };
+  await openBreakdown({ set: 'full', game, world: f.world, env: { ...f.env, document }, run: async () => { game.R._contextLost = true; return report; } });
+  const [text, bar] = nodes[0].children;
+  assert.match(text.textContent, /途中で止まりました/);
+  assert.equal(bar.children[0].textContent, '結果をコピー');
+  assert.ok(Number(nodes[0].style.zIndex) > 2147483640);
 });

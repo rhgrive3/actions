@@ -252,6 +252,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
     };
     r.off = owner.subscribe({
       suspend() {
+        game.match?._simulationOwner?.suspendReplyWatch?.();
         r.guestEndWait = null;
         releaseHiddenRankedHost(game, G, env, r);
         r.hiddenHostClock = captureHiddenHostClock(game, G, env); clear();
@@ -279,6 +280,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
         r.guestEndWait = null;
         clear(); resumeHiddenHostDeadlines(game, G, env, r); game.R?.resize?.();
       },
+      resume() { game.match?._simulationOwner?.resumeReplyWatch?.(); },
       blur() { resetPlatformInput(game.input, game.match?.controller); },
       screen() { resetPlatformInput(game.input, game.match?.controller); },
     });
@@ -287,6 +289,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
       r.canvas = canvas;
       const lost = event => {
         event.preventDefault(); r.rendererLost = true;
+        game.match?._simulationOwner?.cancelForContextLoss?.();
         canvas.setAttribute('aria-label', env.document?.documentElement?.lang?.startsWith('ja') ? '描画の復旧を待っています' : 'Waiting for graphics recovery');
         const rendererHandlesNotice = typeof game.R?._onContextLost === 'function';
         if (!rendererHandlesNotice && !r.notice && env.document?.createElement) {

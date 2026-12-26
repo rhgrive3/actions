@@ -11,7 +11,8 @@ export function adaptMobile(rel, code) {
   if (rel !== 'src/core/mobile.js') return code;
   code = replaceOnce(code, '    this.pressed = new Set();', `    this.pressed = new Set();
     this._pendingEdges = new Set(); // separate pending taps from cancelled pointer holds
-    this._cancelled = new Set(); // holds the platform ended (pointercancel / reset), not a deliberate finger-up`, rel);
+    this._cancelled = new Set(); // holds the platform ended (pointercancel / reset), not a deliberate finger-up
+    this._subTouchEnd = 0; // first last-contact end before the next input sample: 1 up, 2 cancel`, rel);
   code = replaceOnce(code, '  wasPressed(name) { return this.pressed.has(name); }',
     '  wasPressed(name) { return this.pressed.has(name); }\n  wasCancelled(name) { return this._cancelled.has(name); }', rel);
   code = replaceOnce(code, `  setMap(open) {
@@ -20,12 +21,13 @@ export function adaptMobile(rel, code) {
     this.mapOpen = !!open;`, rel);
   code = replaceOnce(code, '    if (this.mapOpen) this._releaseAll(true);', '    if (opening) this._releaseAll(true);', rel);
   code = replaceOnce(code, '  endFrame() { this.lookDX = 0; this.lookDY = 0; this.pressed.clear(); }',
-    '  endFrame() { this.lookDX = 0; this.lookDY = 0; this.pressed.clear(); this._pendingEdges.clear(); this._cancelled.clear(); }', rel);
+    '  endFrame() { this.lookDX = 0; this.lookDY = 0; this.pressed.clear(); this._pendingEdges.clear(); this._cancelled.clear(); this._subTouchEnd = 0; }', rel);
   code = replaceOnce(code, `  resetPointers() {
     this._ptr.clear();`, `  resetPointers() {
     // A reset ends holds without a finger-up: Actor must not release charges / bombs into shots (pending taps just drop).
     for (const p of this._ptr.values()) if (p.kind === 'btn' && this.buttons[p.id]) this._cancelled.add(p.id);
     this.pressed.clear(); this._pendingEdges.clear();
+    this._subTouchEnd = 0;
     this.jumpTarget = -1;
     this.lookDX = this.lookDY = 0; this.gyro.discard();
     this._ptr.clear();`, rel);
@@ -52,6 +54,9 @@ export function adaptMobile(rel, code) {
         if (![...this._pendingEdges].some((edge) => edge.id === p.id)) this.pressed.delete(p.id);
       }
       this._release(p.id);
+      // If this contact ended the held level, preserve its kind even if a
+      // subsequent pointerdown has already restored that level at the sample.
+      if (p.id === 'sub' && !this.buttons.sub && !this._subTouchEnd) this._subTouchEnd = cancelled ? 2 : 1;
       // A platform cancel is not a finger-up: Actor must not turn the dropped hold into a release shot / throw.
       if (cancelled && !this.buttons[p.id]) this._cancelled.add(p.id);
     }`, rel);

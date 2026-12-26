@@ -292,7 +292,7 @@ const changes = [
   {
     "rel": "src/main.js",
     "old": "    const inkF = a.ink / PLAYER.inkMax;",
-    "new": "    const inkF = a.ink / PLAYER.inkMax, specialReady = a.specialReady();",
+    "new": "    const inkF = a.ink / PLAYER.inkMax, specialReady = hudSpecialReady(m, a);",
     "slug": "hud-reuse-specialready-check-across-prompt-and-frame",
     "count": 1
   },

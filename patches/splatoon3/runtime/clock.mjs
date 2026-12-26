@@ -162,6 +162,8 @@ export function runSimulation(game, dt, options = game._platformSimulationOption
           // last committed held command, with one-shot edges already consumed.
           if (frozenTickInput && !committed && m.local?.intent) {
             m.local.intent.jumpPressed = false;
+            m.local.intent.specialPressed = false;
+            m.local.intent.subTouchEnd = 0;
             m.local.intent.throw = false;
           }
           paintStep -= simulateMatchInterval(m, simDt, G, !offlinePaused, !frozenTickInput, true) ?? 0;
@@ -175,6 +177,10 @@ export function runSimulation(game, dt, options = game._platformSimulationOption
     if (paintStep > 0 && !gameplayPaused && !(covered && m?.attract)) G.paint?.advanceSimulation?.(paintStep);
     advanceIntroPresentation(game);
     clock._committedDebtCommand = null;
+    if (m?.local?.intent) {
+      m.local.intent.specialPressed = false;
+      m.local.intent.subTouchEnd = 0;
+    }
     if (!frozenTickInput) {
     game.input.endFrame();
     // Mouse and touch deltas are displacements, not velocities: consume once.

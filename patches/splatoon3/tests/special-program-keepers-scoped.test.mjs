@@ -47,7 +47,7 @@ function census(nodes) {
 }
 const has=(nodes,name)=>nodes.some(n=>n.name===name);
 
-test('scoped keepers are lazy, shared by special, and bounded across 261 distinct match compositions',async t=>{
+test('scoped keepers are lazy, shared by special, and bounded across 264 distinct match compositions',async t=>{
   // Fresh injected namespace ensures no previous all-special warmup can mask lost selectivity.
   const THREE={...T}, r=fakeRenderer(), {scene,camera}=sceneAndCamera();
   const G={post:{composer:{readBuffer:{}}}};
@@ -86,6 +86,17 @@ test('scoped keepers are lazy, shared by special, and bounded across 261 distinc
     r.info.render.frame++;
     await warmSpecialPrograms(THREE,G,r,camera,scene,{specials:['zooka','unknown-special-'+i,'constructor']});
     all.push(...r.compilations.at(-1).nodes);
+  }
+  // Flight keepers only appear on the exact equipped special and reuse
+  // the same bounded bank and shadow path as the existing roster choices.
+  const flights=['tentaMissiles','booyahBomb','ultraStamp'];
+  for(const special of flights){
+    r.info.render.frame++;
+    await warmSpecialPrograms(THREE,G,r,camera,scene,{specials:[special]});
+    const nodes=r.compilations.at(-1).nodes;
+    for(const id of flights) assert.equal(has(nodes,'keeper:flight:'+id),id===special);
+    assert.deepEqual(r.shadows.at(-1),nodes);
+    all.push(...nodes);count++;
   }
   const full=specialProgramKeepers(THREE);
   const bounded=census(allNodes(full)),seen=census(all);

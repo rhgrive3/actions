@@ -71,7 +71,7 @@ export async function boot(patched=true,{transform=(_rel,source)=>source,initial
  Object.assign(game,{input,rig,match:m,_audioOn:true});
  const menusSource=composed('src/ui/menus.js',patched);
  const menusMethods=[section(menusSource,'  nav(dir) {','\n  /** main.js:'),section(menusSource,'  _nav(dir) {','\n  /** Keyboard / pad'),section(menusSource,'  _back() {','\n  _titleGo() {'),section(menusSource,'  _resume() {','\n  /** Live match snapshot')].join('\n');
- const Menus=vm.runInNewContext(`class Menus {${menusMethods}}; Menus`,{performance,document:{activeElement:null},safeCall:fn=>fn()});
+ const Menus=vm.runInNewContext(`class Menus {${menusMethods}}; Menus`,{G:f.G,performance,document:{activeElement:null},safeCall:fn=>fn()});
  const menus=game.menus=new Menus(), focus={isConnected:true}, navCalls=[];
  Object.assign(menus,{current:null,_stack:[],_shownAt:-10000,_focus:focus,_binds:new Map([[focus,{accept:()=>menus._resume()}]]),api:{resumeMatch:()=>game.resume()},
    _scr:{},_sfx(){},_press(){},_spatial(){return null;},_bump(){},setInputMode(){},handleKey(){return false;},

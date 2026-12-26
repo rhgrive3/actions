@@ -222,11 +222,11 @@ for (const file of walk(PATCH_ROOT)) {
     });
   } else if (rel === 'runtime/audio/real-s3-installed.json') {
     fs.writeFileSync(dst,compactInstalledAudioManifest(fs.readFileSync(file,'utf8')));
-  } else if (rel === 'profile.json') {
+  } else if (rel === 'profile.json' || rel === 'runtime/audio/real-s3-samples.json') {
     // Retain main's compact profile in all emitted builds while keeping the
     // PR's explicit parsed-value check and the production precache budget.
     const source = fs.readFileSync(file, 'utf8'), compact = JSON.stringify(JSON.parse(source));
-    if (JSON.stringify(JSON.parse(compact)) !== compact) throw new Error('profile.json compaction changed its value');
+    if (JSON.stringify(JSON.parse(compact)) !== compact) throw new Error(`${rel} compaction changed its value`);
     fs.writeFileSync(dst, compact);
   } else fs.copyFileSync(file, dst);
 }

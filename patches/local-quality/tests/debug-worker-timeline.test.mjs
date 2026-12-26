@@ -1,3 +1,8 @@
+import { snapshotWorkerWorldModels } from '../../splatoon3/runtime/match-world-models.mjs';
+import { snapshotWeaponCanopies } from '../../splatoon3/runtime/match-weapon-view.mjs';
+import { specialGaugeFraction } from '../../splatoon3/runtime/storm-effects.mjs';
+import { snapshotFlyingEffects } from '../../splatoon3/runtime/match-flying-view.mjs';
+import { dirtyCells, fields } from '../../splatoon3/runtime/match-bridge.mjs';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
@@ -118,25 +123,65 @@ test('bounded pending telemetry, SAB support is not inferred match use or actual
   assert.equal(fields.find(([k])=>k==='worker:engine-delivery-breakdown')[1].status,'unavailable');
 });
 
+const readMatchRuntime = file =>
+  readFileSync(new URL('../../splatoon3/runtime/' + file, import.meta.url), 'utf8');
+const plainRuntime = code => code.replace(/^import [^;]+;\n/gm, '').replace(/^export /gm, '');
+
+function runMatchWorkerListener(worker, code, env) {
+  // The handler is extracted from the real Worker, so its new boot side effect
+  // needs the real rule installer as well. The existing simulation/timer probes
+  // are synthetic, but the installer and its rules run in each separate realm.
+  const installerPath = worker.match(/^import \{ installCustomMatch \} from '\.\/((?:custom-match|custom-match-install)\.mjs)';$/m)?.[1];
+  assert.ok(installerPath, 'Worker rule installer import');
+  const owner = readMatchRuntime(installerPath);
+  // The standalone owner has no screen code. Also support the prior combined
+  // source while comparing the fixture against the failing revision.
+  const screen = owner.indexOf('// ---------------------------------------------------------------- settings UI');
+  const installer = plainRuntime(owner.slice(0, screen < 0 ? owner.length : screen)
+    .replace(/^export \* from [^;]+;\n/gm, ''));
+  const gear = readMatchRuntime('gear.mjs').match(
+    /^const gearFinalizers = new Set\(\);\n[^]*?^export function addGearFinalizer[^\n]+/m)?.[0];
+  assert.ok(gear, 'actual gear finalizer registration');
+  return vm.runInNewContext([
+    'const { installCustomMatch, gearFinalizers } = (() => {',
+    plainRuntime(readMatchRuntime('custom-match-rules.mjs')),
+    plainRuntime(gear),
+    installer,
+    'return { installCustomMatch, gearFinalizers }; })();',
+    `class Match { setup() { this.actors = []; } }
+class Projectiles { applyHit(_attacker, _victim, damage) { return damage; } }
+const WEAPONS = {}, initialRules = new WeakMap();
+G.projectiles = Object.assign(new Projectiles(), { inkFlight: { time: 0 }, list: [], bombs: [] });`,
+    code,
+    `listen();
+const selected = new Match();
+initialRules.set(selected, { mutators: { damage: 2 } });
+selected.setup();
+if (selected.s3Custom?.mutators.damage !== 2 ||
+    G.projectiles.applyHit(null, null, 3) !== 6 || gearFinalizers.size !== 1)
+  throw Error('match timeline fixture did not install the actual Worker rules');`,
+  ].join('\n'), env);
+}
+
 test('real Worker frame/handler preserve reply/step order byte for byte; off sends no probe and reads no timer', async () => {
   const code=readFileSync(new URL('../../splatoon3/runtime/match-simulation.mjs',import.meta.url),'utf8');
   const frame=code.slice(code.indexOf('function frame('),code.indexOf('export function listen()'));
   const listen=code.slice(code.indexOf('export function listen()')).replace('export function','function');
   const experiment=async enabled=>{
     const calls=[], replies=[];let clocks=0;
-    const G={match:{state:'playing'},paint:{_workerDirty:new Set()}};
+    const G={ game:{}, match:{state:'playing',actors:[],local:{team:0}}, paint:{_workerDirty:new Set(),grid:new Uint8Array(),counts:[0,0]}, input:{}, rig:{} };
     const self={postMessage(data,transfer){replies.push(structuredClone(data,transfer ? {transfer}:undefined));}};
-    const result=vm.runInNewContext(frame+listen+'\nlisten()',{
+    const result=runMatchWorkerListener(code,frame+listen,{
       G, self, performance:{timeOrigin:50_000,now:()=>++clocks},
       beginAtlas:()=>calls.push('atlas'), step:(packet,hidden)=>calls.push([packet.id,hidden]),
-      resetAtlas:()=>calls.push('reset'), proof:()=>[true,'playing',6.5,true],m:new Map(),
+      resetAtlas:()=>calls.push('reset'), finishAtlas:()=>new Float64Array(), verify:false, dirtyCells, fields, snapshotWeaponCanopies, specialGaugeFraction, snapshotFlyingEffects, snapshotWorkerWorldModels, shotId:p=>p.id,
       deadline:null,events:[],wakes:new Set()
     });
     assert.equal(result,undefined);
-    const d={type:'steps', frames:[{id:1,count:2,random:[]},{id:2,count:1,random:[]} ]};
+    const d={type:'steps', frames:[{id:1,count:2},{id:2,count:1}]};
     if(enabled)d.timelineTag='sample';
     await self.onmessage({data:d});
-    const snapshot=replies.at(-1);const instrumentation=snapshot.workerTimeline;
+    const snapshot=replies.at(-1);assert.equal(snapshot.type,'frame',snapshot.message);const instrumentation=snapshot.workerTimeline;
     delete snapshot.workerTimeline;
     return {calls,replies,clocks,instrumentation,self};
   };
@@ -157,11 +202,11 @@ test('actual Match Worker replies: historical calibration can outlive all aligne
   const entry=code.slice(code.indexOf('function frame(')).replace('export function','function');
   const base=120088.5,tm0=1_700_000_000_000;
   let main=121000,worker=main-base,reads=0,response,physics=36,assembly=4;
-  const G={match:{state:'playing'},paint:{_workerDirty:new Set()}};
+  const G={ game:{}, match:{state:'playing',actors:[],local:{team:0}}, paint:{_workerDirty:new Set(),grid:new Uint8Array(),counts:[0,0]}, input:{}, rig:{} };
   const self={postMessage(message,transfer){response=structuredClone(message,transfer?{transfer}:undefined);}};
-  vm.runInNewContext(entry+'\nlisten()',{
+  runMatchWorkerListener(code,entry,{
     G,self,performance:{timeOrigin:tm0+base,now:()=>{reads++;return worker;}},
-    beginAtlas(){},step(){worker+=physics;},proof(){worker+=assembly;return [1,'playing',3];},
+    beginAtlas(){},step(){worker+=physics;},finishAtlas(){worker+=assembly;return new Float64Array();}, verify:false, dirtyCells, fields, snapshotWeaponCanopies, specialGaugeFraction, snapshotFlyingEffects, snapshotWorkerWorldModels, shotId:p=>p.id,
     resetAtlas(){},deadline:null,events:[],wakes:new Set()
   });
   assert.equal(response.type,'boot');assert.equal(reads,0);
@@ -176,10 +221,10 @@ test('actual Match Worker replies: historical calibration can outlive all aligne
     assert.equal(tracer.clockReply(response,main),true);
   }
   async function envelope(id,at,outbound,inbound,lead=0){
-    main=at;const packet={type:'steps',frames:[{id,count:1,random:[]}]};
+    main=at;const packet={type:'steps',frames:[{id,count:1}]};
     tracer.dispatch(packet,[],{begin:at-lead-1,queued:at-lead},()=>{});
     worker=at+outbound-base;await self.onmessage({data:packet});
-    assert.equal(response.type,'frame');assert.equal(response.id,id);
+    assert.equal(response.type,'frame',response.message);assert.equal(response.id,id);
     // Simulated transport/scheduling is causal; Worker timing fields come
     // from the actual production handler, never a handwritten result.
     main=worker+base+inbound;

@@ -81,6 +81,16 @@ export const SPECIAL_PROJECTILE_MODELS = Object.freeze({
   booyahBomb: { model: 'spBooyahBall', scale: 1.25, along: false, spin: true },
   ultraStamp: { model: 'spUltraStamp', scale: 0.85, along: true, tumble: true, hideBlob: true },
 });
+function projectileInkMaterial(THREE,color) {
+  return new THREE.MeshStandardMaterial({ color, emissive:color, emissiveIntensity:.08, roughness:.42, metalness:.1 });
+}
+export function buildSpecialProjectileModel(THREE,id,color) {
+  const spec = SPECIAL_PROJECTILE_MODELS[id];
+  if (!spec) return null;
+  const model = buildSubModel(THREE,spec.model,projectileInkMaterial(THREE,color));
+  model?.root.scale.setScalar(spec.scale);
+  return model;
+}
 // Models of the objects a special leaves in the world (objectModel below).
 const SPECIAL_OBJECT_MODELS = Object.freeze({
   superChump: ['spChumpDecoy'], tripleInkstrike: ['spInkstrikeBeacon', 'spInkstrikeTornado'],
@@ -474,10 +484,7 @@ export function installSpecialModels(api) {
       }
     }
   }
-  function syncWorld(system, dt) {
-    syncTailSpeakers(system);
-    const live = system._s3AllSpecialObjects || [];
-    const shown = system[OBJECTS] ||= new Map();
+  function syncPlacedModels(system, live, dt, shown = (system[OBJECTS] ||= new Map())) {
     for (const o of live) {
       if (!o || o.dead) continue;
       let pres = shown.get(o);
@@ -495,39 +502,69 @@ export function installSpecialModels(api) {
       let disposed=false;
       for(const [o,pres] of shown)if(o.dead||(disposed?!live.includes(o):!liveObjects.has(o))){disposeModel(pres.group);shown.delete(o);disposed=true;}
     } finally {liveObjects.clear();if(!nested)liveness.busy=false;}
+  }
+  Projectiles.prototype.presentWorkerPlacedSpecialModels = function (list,dt,shown) { syncPlacedModels(this,list,dt,shown); };
+  function syncWorld(system, dt) {
+    syncTailSpeakers(system);
+    syncPlacedModels(system,system._s3AllSpecialObjects || [],dt);
+  }
+  function syncSpecialProjectileModels(system,dt,workerOwner) {
     // Projectiles (pooled records: key on identity + activation seed).
-    const rounds = system[ROUNDS] ||= new Map(), list = system.list || [];
+    const list = system.list ?? [];
+    let rounds = system[ROUNDS];
+    if (!rounds && !list.some(p=>Object.hasOwn(SPECIAL_PROJECTILE_MODELS,p?.wid))) return;
+    if (!rounds) system[ROUNDS] = rounds = new Map();
     let seen=roundSeen.get(system);if(!seen){seen=new Set();roundSeen.set(system,seen);}seen.clear();
     for (const p of list) {
       const spec = SPECIAL_PROJECTILE_MODELS[p?.wid];
-      if (!spec || !p.pos) continue;
+      if (!spec?.model || !p.pos) continue;
       let r = rounds.get(p);
       const changed=!r||r.identityWid!==p.wid||r.identitySeed!==p.seed||r.identitySpecialSeed!==p.s3AllSpecialSeed;
       const tag=changed?`${p.wid}:${p.s3AllSpecialSeed ?? p.seed}`:r.tag;
-      if (r && r.tag !== tag) { disposeModel(r.group); rounds.delete(p); r = null; }
+      if (r && (r.tag !== tag || r.workerOwner !== workerOwner)) { disposeModel(r.group); rounds.delete(p); r = null; }
       if (!r) {
-        const m = buildSubModel(THREE, spec.model, inkMat(colorOf(p.owner, p.team)));
+        const m = buildSpecialProjectileModel(THREE,p.wid,colorOf(p.owner,p.team));
         if (!m) continue;
         r = { group: new THREE.Group(), model: m, tag, spin: 0 };
         r.group.userData.s3SpecialRound = p.wid;
-        m.root.scale.setScalar(spec.scale);
         r.group.add(m.root); G.scene?.add?.(r.group); rounds.set(p, r);
       }
       r.identityWid=p.wid;r.identitySeed=p.seed;r.identitySpecialSeed=p.s3AllSpecialSeed;
       seen.add(p);
-      if (spec.hideBlob) { p.vis = 1e-4; p.sats = 0; }
+      r.workerOwner = workerOwner;
+      if (workerOwner) {
+        r.group.visible = !p._viewHidden && !(p.delay > 0);
+        if (!r.group.visible) continue;
+      } else {
+        r.group.visible = true;
+        if (spec.hideBlob) { p.vis = 1e-4; p.sats = 0; }
+      }
       r.group.position.copy(p.pos);
       if (spec.along && p.vel?.lengthSq?.() > 1e-6) { v.copy(p.vel).normalize(); r.group.quaternion.setFromUnitVectors(fwd, v); }
-      if (spec.tumble) { r.spin += dt * 9; r.model.root.rotation.x = r.spin; }
-      if (spec.spin && r.model.groups.ribbons) r.model.groups.ribbons.rotation.y += dt * 6;
+      if (spec.tumble) {
+        r.spin = workerOwner ? Math.max(0,p.age || 0) * 9 : r.spin + dt * 9;
+        r.model.root.rotation.x = r.spin;
+      }
+      if (spec.spin && r.model.groups.ribbons) {
+        const rotation = r.model.groups.ribbons.rotation;
+        rotation.y = workerOwner ? Math.max(0,p.age || 0) * 6 : rotation.y + dt * 6;
+      }
     }
     for (const [p, r] of rounds) if (!seen.has(p)) { disposeModel(r.group); rounds.delete(p); }
     seen.clear();
   }
+  Projectiles.prototype.syncWorkerSpecialRounds = function (owner) {
+    if (owner) syncSpecialProjectileModels(this,0,owner);
+  };
+  Projectiles.prototype.retireWorkerSpecialRounds = function (owner) {
+    const rounds = this[ROUNDS];
+    if (!owner || !rounds) return;
+    for (const [p,r] of rounds) if (r.workerOwner===owner) { disposeModel(r.group); rounds.delete(p); }
+  };
   const update = Projectiles.prototype.update;
   Projectiles.prototype.update = function (dt, ...args) {
     const out = update.call(this, dt, ...args);
-    if (dt > 0) syncWorld(this, dt);
+    if (dt > 0) { syncWorld(this,dt); syncSpecialProjectileModels(this,dt,false); }
     return out;
   };
   const clear = Projectiles.prototype.clear;

@@ -5,6 +5,21 @@
 // deploying and replicating each recon sub is a separately owned weapon feature.
 export const MAP_REVEAL_DAMAGE = 18;
 
+// Scope the display's optional replicated hint to one target and viewing
+// team. Do not manufacture or copy any of the authoritative recon ledger.
+const workerReveals = new WeakMap();
+export function setWorkerReveal(actor, team, until) {
+  if (team !== 0 && team !== 1) { workerReveals.delete(actor); return; }
+  let view = workerReveals.get(actor);
+  if (!view) workerReveals.set(actor, (view = {}));
+  view.team = team;
+  view.until = Number.isFinite(until) && actor.team !== team && actor.alive ? until : null;
+}
+export function revealDeadline(actor, team) {
+  const view = workerReveals.get(actor);
+  return view ? view.team === team ? view.until : undefined : actor.s3?.revealedUntil?.[team];
+}
+
 export function enemyRevealedOnMap(actor, maxHp, viewer = null, now = 0) {
   if (!actor?.alive) return false;
   const max = Number.isFinite(maxHp) ? maxHp : actor.maxHp;
@@ -16,6 +31,6 @@ export function enemyRevealedOnMap(actor, maxHp, viewer = null, now = 0) {
   const team = viewer?.team;
   if (!Number.isInteger(team) || team < 0 || team > 1 || actor.team === team ||
       !Number.isFinite(now)) return false;
-  const until = actor.s3?.revealedUntil?.[team];
+  const until = revealDeadline(actor, team);
   return Number.isFinite(until) && until > now;
 }

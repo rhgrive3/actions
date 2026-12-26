@@ -11,7 +11,7 @@ const noGpuResults = Object.freeze([]);
 // Copy trace is shareable. Emit only known codes, never an exception message,
 // stack, filename, URL or arbitrary exception name from the device.
 const failureStages = new Set(['admission','owner-import','construct','wait-boot','send-init','wait-ready','accept-ready','active']);
-const failureReasons = new Set(['api-unavailable','import-failed','exception','startup-timeout','worker-error-event','message-decode','worker-reported-error']);
+const failureReasons = new Set(['api-unavailable','import-failed','exception','startup-timeout','worker-error-event','message-decode','worker-reported-error','offline-setup-unconfirmed','reply-timeout','aim-backlog-limit','verify-backlog']);
 const failureTypes = new Set(['AbortError','DataCloneError','Error','EvalError','InvalidStateError','NetworkError','NotSupportedError','QuotaExceededError','RangeError','ReferenceError','SecurityError','SyntaxError','TypeError']);
 const turfPackStates = new Set(['not-sent','sent','used','fallback']);
 const workerStates = new Set(['loading','verifying','running','closed','fallback','error']);
@@ -1467,12 +1467,15 @@ export function installHitchTracer(game, {
           return {
             note:'present runs between frames and is not part of frame work',
             state,
+            ...(s.closeReason === 'webgl-context-lost' ? {closeReason: s.closeReason} : {}),
+            ...(workerCount(s.parkedPausedTicks) !== undefined ? {parkedPausedTicks: s.parkedPausedTicks} : {}),
             ...((state === 'fallback' || state === 'error') ? { failure: {
               stage: failureStages.has(s.failureStage) ? s.failureStage : 'unknown',
               reason: failureReasons.has(s.failureReason) ? s.failureReason : 'unknown',
               ...(failureTypes.has(s.failureType) ? {type: s.failureType} : {}),
             } } : {}),
             ...(turfPackStates.has(s.nativeTurfPack) ? {nativeTurfPack: s.nativeTurfPack} : {}),
+            ...(workerCount(s.worldModelRowDrops) !== undefined ? {worldModelRowDrops: s.worldModelRowDrops} : {}),
             maxAckMs: round(s.maxAckMs), maxPending: workerCount(s.maxPending),
             droppedSeconds: round(s.droppedSeconds), viewDelaySteps: round(s.viewDelaySteps),
             presented, presentMeanMs: presented ? round(s.presentMs / presented) : 0,

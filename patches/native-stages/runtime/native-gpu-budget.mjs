@@ -6,6 +6,8 @@
 // actors are untouched.
 
 import { getPlatformLifecycle } from '../../local-quality/platform-lifecycle.mjs';
+import { createFlightLog, FLIGHT_COLUMNS } from '../../local-quality/flight-log.mjs';
+import { estimateGpuMemory } from '../../local-quality/gpu-memory-estimate.mjs';
 
 const STORAGE_KEY = 'inkwave.nativeGpuSafety';
 const LOSS_KEY = 'inkwave.nativeGpuLoss';
@@ -188,9 +190,12 @@ export function lastNativeContextLoss(store = storage()) {
  * `shownAt` is when the page last came back from the background (null: never).
  * The page owner tracks it from startup, long before the first native stage.
  */
-export function watchNativeContextLoss(canvas, isNative, { env = globalThis, describe = () => null, shownAt = () => getPlatformLifecycle().shownAt, now = () => Date.now() } = {}) {
+export function watchNativeContextLoss(canvas, isNative, { env = globalThis, describe = () => null, world = null, shownAt = () => getPlatformLifecycle().shownAt, now = () => Date.now() } = {}) {
   if (!canvas || canvas.__nativeGpuWatch) return;
   canvas.__nativeGpuWatch = true;
+  // Kept from the first stage on, so the record shows what led up to a loss.
+  const flight = world ? createFlightLog({ world, env }).start() : null, game = world?.()?.game;
+  if (game && flight) game.flightLog = flight;
   canvas.addEventListener('webglcontextlost', () => {
     if (!isNative()) return;
     const doc = env.document, at = now(), shown = shownAt(), back = Number.isFinite(shown) ? at - shown : null;
@@ -198,7 +203,12 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
     const tier = background ? nativeGpuTier(storage(), at) : recordNativeContextLoss(storage(), at);
     let detail = null;
     try { detail = describe(); } catch { /* the renderer is already gone */ }
-    const loss = { at, background, hidden: !!doc?.hidden, sinceShownS: back === null ? null : Math.round(back / 1000), pageAgeS: Math.round((env.performance?.now?.() ?? 0) / 1000), tier, ...detail };
+    let before = null;
+    if (flight) {
+      flight.sample(); before = { columns: FLIGHT_COLUMNS, log: flight.rows() };
+      try { const G = world(); before.memory = estimateGpuMemory(G, G.game?.R); } catch { /* the stage is half built */ }
+    }
+    const loss = { at, background, hidden: !!doc?.hidden, sinceShownS: back === null ? null : Math.round(back / 1000), pageAgeS: Math.round((env.performance?.now?.() ?? 0) / 1000), tier, ...detail, ...before };
     try { storage()?.setItem(LOSS_KEY, JSON.stringify(loss)); } catch { /* private mode */ }
     // Renderer's own listener (registered first) has already built the
     // reload dialog. Explain what the reload changes, if anything.
@@ -215,6 +225,14 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
       `原典ステージの描画負荷が端末の上限を超えた可能性があります。次回の読み込みから描画負荷を下げます（段階 ${tier}/${NATIVE_GPU_MAX_TIER}）。`, .85);
     line('記録: ' + [`起動から${loss.pageAgeS}秒`, back === null ? '画面の切り替えなし' : `画面に戻って${loss.sinceShownS}秒`,
       ...(detail ? [detail.stage, `ステージの読み込み${detail.stageLoads}回`, `画像${detail.textures}`, `形${detail.geometries}`, `シェーダー${detail.programs}`] : [])].filter(Boolean).join(' / '), .6);
+    const copy = doc.createElement('button');
+    copy.type = 'button'; copy.className = NOTE_CLASS; copy.textContent = '切れる直前の記録をコピー';
+    copy.style.cssText = 'font:14px sans-serif;padding:9px 14px;background:#2b323a;color:#fff;border:1px solid #bbc1c8;border-radius:6px';
+    copy.addEventListener?.('click', async () => {
+      try { await env.navigator.clipboard.writeText(JSON.stringify(loss)); copy.textContent = 'コピーしました'; }
+      catch { copy.textContent = 'コピーできませんでした。再読み込み後の計測結果に入ります'; }
+    });
+    overlay.insertBefore(copy, overlay.querySelector('button'));
   }, false);
 }
 

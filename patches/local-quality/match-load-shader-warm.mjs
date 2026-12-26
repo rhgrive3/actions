@@ -1,5 +1,6 @@
 import { installDeferredPrograms } from './deferred-programs.mjs';
 import { installNativeDrawRuns } from './native-draw-runs.mjs';
+import { usesBucketSlosherSheet } from '../splatoon3/runtime/projectile-visuals.mjs';
 
 const defaultNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -10,26 +11,29 @@ function resolveMatchWeaponNeeds(m, G) {
     : (Array.isArray(m?.actors) && m.actors.length ? m.actors : null);
   if (!actors) return null;
   const shapeIndices = new Set();
-  let needsBeam = false;
+  let needsBeam = false, needsHistory = false;
   let sawWeapon = false;
   for (const actor of actors) {
     const w = actor?.weapon;
     if (!w) continue;
     sawWeapon = true;
     const rec = w.catalogRecord;
-    const family = rec?.family || w.type || '';
+    const family = rec?.family || w.type || w.kind || '';
     const srcActor = rec?.sourceActor || '';
     const wid = String(w.id || rec?.id || '').toLowerCase();
-    if (family === 'shooter' || family === 'dualies' || family === 'stringer') {
+    if (family === 'shooter' || family === 'dualies' || family === 'stringer' || family === 'brella' || family === 'shelter') {
       shapeIndices.add(0);
+      // The Brella pellet uses the same sheet program for its muzzle burst.
       shapeIndices.add(6);
-    } else if (family === 'brella' || family === 'shelter') {
+    } else if (family === 'splatling' || family === 'spinner') {
+      // Spinner projectiles use the dedicated body without a FIRE_INK sheet.
       shapeIndices.add(0);
     } else if (family === 'splatana' || family === 'saber') {
       shapeIndices.add(1);
       shapeIndices.add(2);
       shapeIndices.add(6);
     } else if (family === 'slosher') {
+      if (srcActor === 'WeaponSlosherStrong' || usesBucketSlosherSheet(wid)) needsHistory = true;
       if (srcActor === 'WeaponSlosherBathtub' || wid.includes('bathtub') || wid.includes('bloblobber')) {
         shapeIndices.add(3);
         shapeIndices.add(4);
@@ -45,17 +49,21 @@ function resolveMatchWeaponNeeds(m, G) {
       }
     } else if (family === 'charger' || wid.includes('charger')) {
       needsBeam = true;
-    } else if (family === 'roller' || family === 'brush' || family === 'blaster' || family === 'splatling' || family === 'spinner') {
-      // Uses standard projectile blob path; no extra S3 shape or charger beam required.
+    } else if (family === 'roller' || family === 'brush') {
+      // Warm the existing procedural mesh even if the native volume pack is
+      // currently ready; it is the runtime fallback when the pack is absent.
+      needsHistory = true;
+    } else if (family === 'blaster') {
+      // Standard projectile blob path, included in shared objects below.
     } else {
       return null;
     }
   }
-  return sawWeapon ? { shapeIndices, needsBeam } : null;
+  return sawWeapon ? { shapeIndices, needsBeam, needsHistory } : null;
 }
 
 export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
-  if (!m || m.attract || game?.match !== m || (flow && !flow.current())) {
+  if (!m || m.attract || (m.state !== undefined && m.state !== 'init') || game?.match !== m || (flow && !flow.current())) {
     return Promise.resolve();
   }
   const renderer = G?.renderer;
@@ -158,6 +166,7 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
           objects.push(beam);
         }
       }
+      if (!needs || needs.needsHistory) objects.push(P.projectileVisuals?.mesh);
       const fx = G?.fx;
       const shared = actualTarget ? [
         P.blobs, fx?.dMesh, fx?.puffs?.mesh, fx?.glows?.mesh,

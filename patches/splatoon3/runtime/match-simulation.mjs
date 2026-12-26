@@ -1,4 +1,5 @@
 import { Match } from '../../../src/game/match.js';
+import { applyWorkerAimSettingsDelta } from './match-aim-settings.mjs';
 import { G, on } from '../../../src/core/ctx.js';
 import { NavGraph } from '../../../src/game/nav.js';
 import { NativeLevel, NativePhysics } from '../../native-stages/runtime/engine.mjs';
@@ -11,9 +12,16 @@ import { Input } from '../../../src/core/input.js';
 import * as THREE from 'three';
 import { FixedClock, runSimulation } from './clock.mjs';
 import { prepareKitModels } from './special-presentation.mjs';
+import { snapshotWorkerWorldModels } from './match-world-models.mjs';
+import { superChumpLandingPreview, tentaMissilesLockRowsForVfx } from './all-specials.mjs';
+import { packWorkerSpecialAimPreview } from './match-special-aim-preview.mjs';
 import { specialPresentationToken } from './special-presentation-owner.mjs';
+import { snapshotWeaponActor, snapshotWeaponCanopies, snapshotWeaponRunner, snapshotWeaponShot } from './match-weapon-view.mjs';
+import { snapshotFlyingEffects } from './match-flying-view.mjs';
+import { resetPlatformInput } from '../../local-quality/platform-input.mjs';
 import { prepareMatchCaches } from './match-warmup.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
+import { createScopes, wrapSimulation, fixedWork } from '../../local-quality/debug-scopes.mjs';
 import {
   applyMap,
   trackShots,
@@ -21,15 +29,25 @@ import {
   fields,
   installInput,
   missesChart,
-  proof,
+  captureVerifyTicks,
   recordWake,
   replay,
   wallDropView,
+  workerEventRow,
+  takeWorkerBombBirth,
   workerSpecialSnapshot,
 } from './match-bridge.mjs';
 
+import { bindWorkerLoadout } from './gear.mjs';
+import { installCustomMatch } from './custom-match-install.mjs';
+import { installMatchInsights, snapshotMatchInsights } from './match-insights.mjs';
+import { specialGaugeFraction } from './storm-effects.mjs';
+import { readWorkerHudActor } from './match-worker-hud.mjs';
+
+const specialAimApi = { Projectiles };
 const events = [];
 const wakes = new Map();
+const bombBirths = new WeakMap();
 // A fitting returned atlas is the write target. When we must grow, keep the
 // completed spans rather than copying a growing contiguous buffer repeatedly.
 // Only the final exact-sized atlas crosses the Worker boundary.
@@ -173,6 +191,7 @@ function camera(c, first) {
 }
 
 let diagnosticRandom = null;
+const initialRules = new WeakMap();
 async function init(d) {
   diagnosticRandom = null;
   if (Number.isInteger(d.offlineProfileSeed) && d.offlineProfileSeed >= 0 && d.offlineProfileSeed <= 0xffffffff) {
@@ -183,6 +202,7 @@ async function init(d) {
   verify = d.verify;
   // The page draws its own poses. `verify` compares both sides tick by tick.
   G.poseUnseen = !verify && d.unseenPoses !== false;
+  if (!verify) installMatchInsights({ Projectiles, Match, on });
   const input = Object.create(Input.prototype);
   Object.assign(input, {
     keys: new Set(),
@@ -248,6 +268,11 @@ async function init(d) {
   };
   G.projectiles._draw = () => {}; // instanced draw buffers live on the main thread
   const m = (game.match = G.match = new Match({ ...d.opts, CharacterClass: Character, input, rig }));
+  m._nativeMatchWorker = true;
+  if (d.offlineSetup) {
+    initialRules.set(m, d.offlineSetup.rules);
+    bindWorkerLoadout(m, d.offlineSetup.loadout);
+  }
   replay(d.random, () => m.setup());
   if (m.actors.length !== d.weapons.length || m.actors.some((a, i) => a.weaponId !== d.weapons[i]))
     throw Error('Roster mismatch');
@@ -291,14 +316,7 @@ async function init(d) {
       'lowink',
       'special:use',
     ]) {
-      on(name, (payload) => {
-        const refs = {};
-        for (const key of ['actor', 'attacker', 'victim', 'source', 'target']) {
-          const index = m.actors.indexOf(payload?.[key]);
-          if (index >= 0) refs[key] = index;
-        }
-        events.push([name, { body: fields(payload), refs }]);
-      });
+      on(name, payload => events.push(workerEventRow(name, payload, m.actors, G.projectiles, game.s3Clock.ticks, bombBirths)));
     }
   m.actors.forEach(({ character: ch }, index) => {
     ch._dotSlot = d.slots[index];
@@ -316,6 +334,7 @@ async function init(d) {
           index,
           dt,
           anim: fields(anim),
+          weaponView: snapshotWeaponActor(actor),
           move: { ...anim?.localMove },
           root: this.root.position.toArray(),
           rotation: this.root.quaternion.toArray(),
@@ -333,9 +352,12 @@ async function init(d) {
     const trigger = ch.trigger;
     ch.trigger = function (name, arg) {
       const special = snapshotSpecial(actor);
-      events.push(['trigger', { index, name, arg: typeof arg === 'object' ? fields(arg) : arg, ...(special ? { special } : {}) }]);
+      events.push(['trigger', { index, name, arg: typeof arg === 'object' ? fields(arg) : arg, weaponView: snapshotWeaponActor(actor), ...(special ? { special } : {}) }]);
       return trigger.call(this, name, arg);
     };
+  });
+  if (!verify) on('team:wipeout', ({ match, team, sequence }) => {
+    if (match === m) events.push(['wipeout', team, sequence]);
   });
   m.start();
   beginTurfIntro(game, G, THREE);
@@ -348,7 +370,8 @@ async function init(d) {
     if (!verify) events.push(['state', state, drops]);
     if (state === 'playing') rig.follow(m.local, true);
   });
-  self.postMessage({ type: 'ready', turfPack: NativeLevel.usedTurfPack(level) });
+  self.postMessage({ type: 'ready', turfPack: NativeLevel.usedTurfPack(level), resultInsights: !verify,
+    ...(d.offlineSetup ? { offlineSetup: true } : {}) });
 }
 
 function step(d, hidden = false) {
@@ -358,6 +381,13 @@ function step(d, hidden = false) {
     G.time = d.time;
     game.s3Clock.ticks = d.baseTick ?? 0;
   }
+  if (d.pausedTicks !== undefined) {
+    if ((game._stableWorkerPauseTicks || 0) < 8 || !m.paused || !Number.isSafeInteger(d.pausedTicks) || d.pausedTicks <= 0)
+      throw Error('Worker invalid parked ticks');
+    // FixedClock advances during an ordinary pause, but gameplay/world time
+    // does not. Advance only the counter for already acknowledged idle work.
+    game.s3Clock.ticks += d.pausedTicks;
+  }
   if (d.baseTick != null && game.s3Clock.ticks !== d.baseTick) throw Error('Worker clock out of sync');
   if (!d.committed) game.s3Clock._committedDebtCommand = null;
   // Catching up: a later packet of this batch is the one that gets drawn.
@@ -366,14 +396,20 @@ function step(d, hidden = false) {
   d.rendered?.forEach((rendered, i) => {
     m.actors[i].character._rendered = rendered;
   });
-  if (m.controller)
+  if (m.controller) {
     Object.assign(m.controller, { menuBlocked: d.menuBlocked, orientationBlocked: d.orientationBlocked });
+    if (d.menuTakeover === true) m.controller.cancelForMenuTakeover?.();
+  }
+  // Retire derived holds/charges on the actor that owns combat. Unlike a
+  // genuine finger-up this can never request a release shot or throw.
+  if (d.platformInputReset === true) resetPlatformInput(input, m.controller);
   // Use the previous jump phase before applying a new map command or input.
   if (d.beforeAim) {
     const jump = m.local.superJumpState;
     for (const dt of d.beforeAim) G.rig._advanceJumpAim(jump, jump?.phase === 'flight', dt);
   }
   if (d.input) {
+    if (d.aimSettings) applyWorkerAimSettingsDelta(G.settings, d.aimSettings);
     installInput(input, d.input);
     if (input.mobile && m.controller) input.mobile.onMapChange = (open) => m.controller.setTurfMap(open);
     if (d.mapCommands) applyMap(m, d.mapCommands);
@@ -390,7 +426,8 @@ function step(d, hidden = false) {
       elapsed: d.count / 60,
       budget: d.count,
     });
-  if (d.random) replay(d.random, run);
+  let proofs;
+  if (d.random) proofs = captureVerifyTicks(game.s3Clock, G, () => replay(d.random, run), { sample: d.sample });
   else if (diagnosticRandom) {
     if (d.count !== 1 || !Number.isInteger(d.baseTick)) throw Error('offline diagnostic requires one fixed tick');
     diagnosticRandom(d.baseTick, run);
@@ -399,6 +436,14 @@ function step(d, hidden = false) {
     const jump = m.local.superJumpState;
     G.rig._advanceJumpAim(jump, jump?.phase === 'flight', d.dt);
   }
+  // Keep sending full snapshots through the pause boundary, any landing
+  // turn, and enough settled ticks to flush the smoother's six-step delay.
+  const still = m.paused && m.state === 'playing' && m.local?.alive &&
+    !m.controller?._menuGameplayRearm?.size && !m.controller?.mapHeld &&
+    !m.local.superJumpState && !G.rig._sjWasFlight && !(G.rig._sjLandT < 0.45) &&
+    !d.sample && !d.menuTakeover && !d.platformInputReset && !d.mapCommands && !d.signals;
+  game._stableWorkerPauseTicks = still ? Math.min(8, (game._stableWorkerPauseTicks || 0) + d.count) : 0;
+  return proofs;
 }
 
 function snapshotSpecial(actor) {
@@ -422,13 +467,24 @@ function actorFields(a) {
   return body;
 }
 
-function frame(frames, buffers = [], tag = 0, timelineTag = null) {
+// Only the on-device measurement asks for scopes; every other message removes them.
+function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null) {
+  if (!detail?.scopes !== !frame.scopes) {
+    frame.scopes?.restore();
+    frame.scopes = detail?.scopes ? createScopes(() => performance.now()) : null;
+    if (frame.scopes) wrapSimulation(frame.scopes, G);
+  }
   const timing = tag || timelineTag;
   const start = timing ? performance.now() : 0;
   beginAtlas(buffers[1]);
   let count = 0;
   const lastTick = frames.findLastIndex((entry) => entry.count > 0);
-  frames.forEach((entry, i) => {
+  let proofs;
+  if (verify) {
+    if (frames.length !== 1) throw Error('Worker verify expects one input frame');
+    proofs = step(frames[0]);
+    count = frames[0].count;
+  } else frames.forEach((entry, i) => {
     step(entry, i < lastTick);
     count += entry.count;
   });
@@ -436,7 +492,10 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
   const { match: m, paint } = G;
   const d = frames.at(-1);
   const result = { type: 'frame', first: frames[0].id, id: d.id, count };
-  if (d.random) result.proof = proof(G);
+  if (d.random) {
+    result.baseTick = d.baseTick;
+    result.proofs = proofs;
+  }
   else {
     const cells = dirtyCells(paint, buffers[0]);
     const atlas = finishAtlas();
@@ -446,6 +505,7 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
       events,
       deadline,
       paused: m.paused,
+      ...(G.game?._stableWorkerPauseTicks >= 8 ? { pauseReady: true } : {}),
       dirty: paint.inkDirty,
       flight: G.projectiles.inkFlight.time,
       time: G.time,
@@ -453,9 +513,15 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
       stateT: m.stateT,
       remaining: m.time,
       result: m.result,
+      ...(m.state === 'judge' || m.state === 'results' ? { resultInsights: snapshotMatchInsights(m.actors) } : {}),
       yaw: G.rig.yaw,
       pitch: G.rig.pitch,
       enabled: m.controller?.enabled,
+      // One scalar only: no private action, device or lock objects. Null is
+      // normal reusable charge; a numeric zero still means active/spent.
+      localSpecialHud: m.local
+        ? specialGaugeFraction(m.local, false) ?? (m.local.specialActive ? m.local.specialFrac() : null)
+        : null,
       signalClock: G.teamSignals?.clock,
       targets: (G.bigBubblerJumpTargets?.(m.local.team) || []).map(fields),
       mapHeld: m.controller?.mapHeld,
@@ -468,12 +534,14 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
       counts: paint.counts,
       actors: m.actors.map((a) => ({
         body: actorFields(a),
+        hud: readWorkerHudActor(a, m.local, G.time),
         jump: a.superJumpState && fields(a.superJumpState),
         special: snapshotSpecial(a),
         anim: fields(a.anim),
         stats: fields(a.stats),
         intent: fields(a.intent),
-        runner: fields(a.weaponRunner),
+        runner: snapshotWeaponRunner(a),
+        weaponView: snapshotWeaponActor(a),
         s3: fields(a.s3),
         spawn: a.s3?.squidSpawn,
         armor: a.s3?.spawnArmor,
@@ -487,6 +555,7 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
         body: fields(b),
         owner: m.actors.indexOf(b.owner),
         model: b.s3Model?.id || 'bomb',
+        birth: takeWorkerBombBirth(bombBirths, b),
         meshScale: b.mesh?.scale.toArray(),
         rotation: b.mesh?.quaternion.toArray(),
         modelRotation: b.s3Model?.root.quaternion.toArray(),
@@ -494,13 +563,25 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
         scale: b.s3Model?.root.scale.toArray(),
         intensity: b.body?.material?.emissiveIntensity,
       })),
+      weaponCanopyFlights: snapshotWeaponCanopies(m,G.projectiles),
       shots: G.projectiles.list.map((p) => {
         const row = { id: shotId(p), body: fields(p), owner: m.actors.indexOf(p.owner) };
+        const weaponVisual = snapshotWeaponShot(p,row.body);
+        if (weaponVisual) row.weaponVisual = weaponVisual;
         const drop = wallDropView(p);
         if (drop) row.wallDrop = drop;
         return row;
       }),
     });
+    const worldModels = snapshotWorkerWorldModels(m,G.projectiles,undefined,result);
+    if (worldModels) result.worldModels = worldModels;
+    const flyingEffects = snapshotFlyingEffects(G.projectiles, shotId);
+    if (flyingEffects) result.flyingEffects = flyingEffects;
+    const aimId = m.local?.specialActive?.id;
+    if (aimId === 'tentaMissiles' || aimId === 'superChump') {
+      const preview = packWorkerSpecialAimPreview(m, G.actors, specialAimApi, tentaMissilesLockRowsForVfx, superChumpLandingPreview);
+      if (preview) result.specialAimPreview = preview;
+    }
   }
   if (timing) {
     const post = performance.now(), origin = performance.timeOrigin;
@@ -509,7 +590,8 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
       replacementBytes: (result.cells && result.cells.buffer !== buffers[0] ? result.cells.buffer.byteLength : 0) +
         (result.atlas && result.atlas.buffer !== buffers[1] ? result.atlas.buffer.byteLength : 0) };
     if (tag) result.profilerTimes = { tag, sim:stepped-start, pack:post-stepped, service:post-start,
-      entryEpoch:Number.isFinite(origin) ? origin+start : null, postEpoch:Number.isFinite(origin) ? origin+post : null };
+      entryEpoch:Number.isFinite(origin) ? origin+start : null, postEpoch:Number.isFinite(origin) ? origin+post : null,
+      ...(frame.scopes && { scopes: frame.scopes.take(), missing: frame.scopes.missing }), ...(detail?.speed && { speed: fixedWork(() => performance.now(), 3) }) };
   }
   self.postMessage(result, result.cells ? [result.cells.buffer, result.atlas.buffer] : []);
   if (paint.inkDirty)
@@ -522,6 +604,7 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null) {
 }
 
 export function listen() {
+  installCustomMatch({ Match, Projectiles }, match => initialRules.get(match));
   self.onmessage = async ({ data }) => {
     if (data?.type === 'debug-match-clock') {
       const rx = performance.now(), origin = performance.timeOrigin;
@@ -532,7 +615,7 @@ export function listen() {
     }
     try {
       if (data.type === 'init') await init(data);
-      else if (data.type === 'steps') frame(data.frames, data.buffers, data.profilerTag, data.timelineTag);
+      else if (data.type === 'steps') frame(data.frames, data.buffers, data.profilerTag, data.timelineTag, data.profilerDetail);
       else frame([data], undefined, undefined, data.timelineTag);
     } catch (e) {
       self.postMessage({ type: 'error', message: String(e), stack: e.stack });

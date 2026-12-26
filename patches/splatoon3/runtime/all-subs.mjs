@@ -485,6 +485,8 @@ function disposeVisual(api, object, projectiles) {
   for (const m of mats) m.dispose?.();
   object.mesh = null; object.s3Model = null;
 }
+export const createWorkerSubVisual = (api,object,projectiles) => Object.hasOwn(ALL_SUB_SPECS,object.subId) ? buildVisual(api,object,projectiles) : null;
+export { poseVisual as poseWorkerSubVisual, disposeVisual as retireWorkerSubVisual };
 function createObject(api, projectiles, owner, id, record = {}) {
   const baseSpec = ALL_SUB_SPECS[id];
   if (!baseSpec || !owner?.pos || !projectiles) return null;
