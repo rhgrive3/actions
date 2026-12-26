@@ -105,20 +105,26 @@ export function shareBrellaHold(ch, P, C, k) {
 export function createBrellaGameplayMuzzle(THREE) {
   const e = new THREE.Euler(0, 0, 0, 'YXZ'), q = new THREE.Quaternion(), r = new THREE.Quaternion(), c = new THREE.Quaternion(), i = new THREE.Quaternion();
   const a = new THREE.Vector3(), b = new THREE.Vector3(), x = new THREE.Vector3();
-  const point = (ch, v, out) => {
-    q.setFromEuler(e.set(v[3], v[4], v[5]));
-    r.setFromEuler(e.set(-(ch.rcP || 0), 0, 0));
-    return out.copy(ch.weapon.def.muzzle).applyQuaternion(r).add(x.set(0, 0, -(ch.rcZ || 0))).applyQuaternion(q).add(x.set(v[0], v[1], v[2]));
+  // Muzzle relative to the anchor, in the anchor's parent axes; leaves the drawn rotation in q.
+  const arm = (ch, v, out) => {
+    q.setFromEuler(e.set(v[3], v[4], v[5])).multiply(r.setFromEuler(e.set(-(ch.rcP || 0), 0, 0)));
+    return out.copy(ch.weapon.def.muzzle).applyQuaternion(q);
   };
   return function (ch, out, C) {
     const m = states.get(ch);
     if (!m?.on || ch.form !== 'kid' || !ch.weapon?.def?.muzzle) return out;
     // Only for a pose that is still this one: a one-shot that took the anchor over owns its muzzle.
     if (Math.abs(ch.P[C.ANCR] - m.shown[3]) > 0.6 || Math.abs(ch.P[C.ANC + 1] - m.shown[1]) > 0.3) return out;
-    point(ch, m.shown, a); point(ch, m.base, b).sub(a);
-    // The anchor rides with the chest by the follow weight, exactly as _applyPose applies it.
+    arm(ch, m.base, b); arm(ch, m.shown, a); b.sub(a);
+    // The rotated part goes through whatever turned the drawn weapon after the pose (chest follow, sway while
+    // turning or jumping): read that rotation back from the weapon itself.
+    ch.kid.getWorldQuaternion(i).invert().multiply(ch.weapon.off.getWorldQuaternion(r)).multiply(q.invert());
+    b.applyQuaternion(i);
+    // The anchor itself only rides with the chest, by the follow weight.
+    a.set(m.base[0] - m.shown[0], m.base[1] - m.shown[1], m.base[2] - m.shown[2]);
     const w = ch.P[C.AFOLR];
-    if (w > 0.001) { ch._kidXform(ch.bones.chest, a, c); b.applyQuaternion(i.identity().slerp(c, w)); }
+    if (w > 0.001) { ch._kidXform(ch.bones.chest, x, c); a.applyQuaternion(i.identity().slerp(c, w)); }
+    b.add(a);
     ch.kid.updateWorldMatrix(true, false);
     ch.kid.worldToLocal(out).add(b);
     return ch.kid.localToWorld(out);
