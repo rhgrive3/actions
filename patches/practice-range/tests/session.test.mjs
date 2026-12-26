@@ -291,6 +291,27 @@ test('cold roller selection and pad activation wait for readiness, newer choices
   } finally { G.fx = prior; done(); }
 });
 
+test('a failed ink warm pass still equips the requested weapon, unless a newer choice won', async () => {
+  const { G, s, local, done } = await world({ productionComposition:true });
+  const prior = G.fx, jobs = [];
+  G.fx = { ...prior, usesRollerInk: w => w.kind === 'roller', inkVolumes: {
+    prepareRoller: () => new Promise(resolve => jobs.push(resolve)),
+  } };
+  try {
+    const failed = s.setWeapon('roller');
+    assert.equal(local.weaponId, 'shooter');
+    jobs[0](false);
+    assert.equal(await failed, true);
+    assert.equal(local.weaponId, 'roller');
+    s.setWeapon('shooter');
+    const stale = s.setWeapon('roller');
+    s.setWeapon('charger');
+    jobs[1](false);
+    assert.equal(await stale, false);
+    assert.equal(local.weaponId, 'charger');
+  } finally { G.fx = prior; s.dispose(); done(); }
+});
+
 test('combat bots cannot swing before the shared pack is ready or reappear after removal', async () => {
   const { G, s, R, done } = await world({ productionComposition:true });
   const prior = G.fx;

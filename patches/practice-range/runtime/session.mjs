@@ -187,8 +187,10 @@ export class RangeSession {
       this.m.range === this && this.local === a;
     const warm = this._warmWeapon(id, current);
     if (warm) this.hud.toast(L('SWITCHING WEAPON'));
-    if (warm) return warm.then(ready => {
-      if (!ready || !current()) return false;
+    // The warm pass only spreads the upload over frames. If it fails, the shapes
+    // still upload on first use, so the requested weapon must not be refused.
+    if (warm) return warm.then(() => {
+      if (!current()) return false;
       this._equip(id, a);
       return true;
     });
