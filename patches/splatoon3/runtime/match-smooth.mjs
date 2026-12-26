@@ -1,4 +1,5 @@
 import { drawWorkerFlyingEffects } from './match-flying-view.mjs';
+import { drawWorkerDetachedSplashes } from './match-detached-splashes.mjs';
 // The match worker answers in whole 60 Hz steps, at moments that do not line up
 // with displayed frames. Drawing the newest answer as it lands shows 0, 1 or 2
 // steps of travel per frame. Draw instead a fixed short time behind the main
@@ -32,7 +33,7 @@ export function createSmoother(m, projectiles) {
 
   // Call right after an answer has been applied; `tick` is the main clock value
   // that answer completes.
-  function record(tick) {
+  function record(tick,detached) {
     // A sample answer has no step: it only refreshes the state of that tick.
     const f = frames.length && frames.at(-1).tick === tick
       ? frames.pop()
@@ -40,6 +41,8 @@ export function createSmoother(m, projectiles) {
         ? frames.shift()
         : { actors: [], bombs: new Map(), bombPool: [], shots: new Map(), shotPool: [] };
     f.tick = tick;
+    f.detached = detached;
+    f.detachedKeys = detached && new Uint32Array(detached.buffer,detached.byteOffset,detached.length);
     for (let i = 0; i < m.actors.length; i++) {
       const a = m.actors[i];
       const s = (f.actors[i] ??= { root: a.character.root.position.clone(), q: a.character.root.quaternion.clone(), pos: a.pos.clone() });
@@ -218,6 +221,7 @@ export function createSmoother(m, projectiles) {
       const k = to === from ? 1 : Math.min(1, Math.max(0, (shown - from.tick) / (to.tick - from.tick)));
       write(from, to, k, shown);
       shots(from, to, k);
+      drawWorkerDetachedSplashes(m,from,to,frames.at(-1),k,shown);
       return delay;
     },
     // Leave the exact last answer behind for whoever owns the match next.
@@ -226,6 +230,7 @@ export function createSmoother(m, projectiles) {
       if (!frames.length) return;
       const latest = frames.at(-1);
       write(latest, latest, 1, latest.tick);
+      drawWorkerDetachedSplashes(m,latest,latest,latest,1,latest.tick);
       projectiles.drawTimedShapes?.();
       drawWorkerFlyingEffects(projectiles,m);
     },

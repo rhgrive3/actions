@@ -1,6 +1,8 @@
 // Read-only scene copies of the Worker charger ribbons and storm clouds.
 // The actual projectiles/clouds arrays and update/paint/audio owners stay in
 // the Worker; renderer code never calls a launch, raycast or update method.
+import { snapshotWorkerDetachedSplashes } from './torpedo-splashes.mjs';
+import { retireWorkerDetachedSplashes } from './match-detached-splashes.mjs';
 const flights = new WeakMap(), activeOwners = new WeakMap();
 const MAX_BEAMS = 64, MAX_CLOUDS = 32;
 const finite = Number.isFinite;
@@ -20,7 +22,8 @@ export function snapshotFlyingEffects(system,idOf) {
     if (!g || c._released) continue;
     (clouds??=[]).push([idOf(c),c.team,...g.position.toArray(),g.scale.x,c.t,g.children[0]?.position?.y??0]);
   }
-  return beams || clouds ? { beams,clouds } : undefined;
+  const detached=snapshotWorkerDetachedSplashes(system,idOf);
+  return detached ? { beams,clouds,detached } : beams || clouds ? { beams,clouds } : undefined;
 }
 
 function retireBeam(system,mesh) {
@@ -57,7 +60,7 @@ export function restoreFlyingEffects(system,owner,data) {
     activeOwners.set(system,owner);
   }
   let state=flights.get(system);
-  if (!state && !data) return;
+  if (!state && !data?.beams && !data?.clouds) return;
   if (!state) flights.set(system,state={owner,beams:new Map(),clouds:new Map()});
   for (const mesh of state.beams.values()) mesh._workerSeen=false;
   for (const c of state.clouds.values()) c.seen=false;
@@ -95,6 +98,7 @@ export function restoreFlyingEffects(system,owner,data) {
 }
 
 export function retireWorkerFlyingEffects(system,owner) {
+  retireWorkerDetachedSplashes(owner);
   system?.retireWorkerSpecialRounds?.(owner);
   if (activeOwners.get(system)===owner) activeOwners.delete(system);
   const state=flights.get(system);

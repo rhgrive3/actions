@@ -12,6 +12,7 @@ import { Input } from '../../../src/core/input.js';
 import * as THREE from 'three';
 import { FixedClock, runSimulation } from './clock.mjs';
 import { prepareKitModels } from './special-presentation.mjs';
+import { captureWorkerWailVisual } from './match-special-continuations.mjs';
 import { snapshotWorkerWorldModels } from './match-world-models.mjs';
 import { superChumpLandingPreview, tentaMissilesLockRowsForVfx } from './all-specials.mjs';
 import { packWorkerSpecialAimPreview } from './match-special-aim-preview.mjs';
@@ -282,6 +283,10 @@ async function init(d) {
     prepareKitModels(THREE, a);
     await prepareMatchCaches(THREE, a, G);
   }
+  if (!verify) on('all:special',e=>{
+    const visual=captureWorkerWailVisual(m,e);
+    if(visual)events.push(['wailVisual',visual]);
+  });
   if (!verify)
     for (const name of [
       'team:signal',
@@ -454,7 +459,7 @@ function snapshotSpecial(actor) {
   // Several kits keep their live phase in the owner state, not in the token.
   // An old state (even for the same kit) cannot describe a new activation.
   const phase = state && state.controlToken === token && state.id === token?.id ? state.phase : undefined;
-  return workerSpecialSnapshot(token, phase);
+  return workerSpecialSnapshot(token, phase, phase ? state : null);
 }
 
 function actorFields(a) {
@@ -593,7 +598,9 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null)
       entryEpoch:Number.isFinite(origin) ? origin+start : null, postEpoch:Number.isFinite(origin) ? origin+post : null,
       ...(frame.scopes && { scopes: frame.scopes.take(), missing: frame.scopes.missing }), ...(detail?.speed && { speed: fixedWork(() => performance.now(), 3) }) };
   }
-  self.postMessage(result, result.cells ? [result.cells.buffer, result.atlas.buffer] : []);
+  const transfers=result.cells ? [result.cells.buffer,result.atlas.buffer] : [];
+  if(result.flyingEffects?.detached)transfers.push(result.flyingEffects.detached.buffer);
+  self.postMessage(result,transfers);
   if (paint.inkDirty)
     Object.assign(paint.inkDirty, { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity, full: false });
   deadline = null;

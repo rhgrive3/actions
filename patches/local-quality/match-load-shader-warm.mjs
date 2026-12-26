@@ -1,6 +1,7 @@
 import { installDeferredPrograms } from './deferred-programs.mjs';
 import { installNativeDrawRuns } from './native-draw-runs.mjs';
 import { usesBucketSlosherSheet } from '../splatoon3/runtime/projectile-visuals.mjs';
+import { prepareWorkerDetachedSplashes } from '../splatoon3/runtime/match-detached-splashes.mjs';
 
 const defaultNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -62,7 +63,7 @@ function resolveMatchWeaponNeeds(m, G) {
   return sawWeapon ? { shapeIndices, needsBeam, needsHistory } : null;
 }
 
-export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
+export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null, subscribe = null) {
   if (!m || m.attract || (m.state !== undefined && m.state !== 'init') || game?.match !== m || (flow && !flow.current())) {
     return Promise.resolve();
   }
@@ -157,6 +158,12 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
         } else {
           objects = [...raw];
         }
+      }
+      // Admission is decided before character warm. Compile and first draw on
+      // the actual receiving mesh; the Match will own it even on fallback.
+      if(game.matchWorkerAdmission==='worker' && game.matchWorkerStats?.state!=='fallback'){
+        const detached=prepareWorkerDetachedSplashes(THREE,G,m,subscribe);
+        if(detached)objects.push(detached);
       }
       if ((!needs || needs.needsBeam) && typeof P._beamMesh === 'function' && Array.isArray(P.beamPool)) {
         const beam = P._beamMesh();

@@ -585,6 +585,7 @@ const SPECIAL_KEEPER_ALIAS=Object.freeze({
   inkVac:'inkVac',vac:'inkVac',
   storm:'storm',inkStorm:'storm',
   tentaMissiles:'tentaMissiles',booyahBomb:'booyahBomb',ultraStamp:'ultraStamp',
+  killerWail:'killerWail',zipcaster:'zipcaster',
   tripleSplashdown:'splashdown',splashdown:'splashdown',tripleSlam:'splashdown',slam:'splashdown',
   bigBubbler:'bubbler',bubbler:'bubbler',
   tacticooler:'tacticooler',cooler:'tacticooler',
@@ -595,7 +596,7 @@ const SPECIAL_KEEPER_ALIAS=Object.freeze({
   crabTank:'crabTank',crab:'crabTank',
 });
 const WORLD_KEEPER_SPECIAL=Object.freeze({screen:'screen',wave:'wave',waveFront:'wave',decoy:'chump',strike:'strike',crabBall:'crabTank'});
-const SPECIAL_KEEPER_IDS=Object.freeze(['shared','trizooka','inkVac','storm','splashdown','bubbler','tacticooler','screen','wave','chump','strike','crabTank','wetSlash','tentaMissiles','booyahBomb','ultraStamp']);
+const SPECIAL_KEEPER_IDS=Object.freeze(['shared','trizooka','inkVac','storm','splashdown','bubbler','tacticooler','screen','wave','chump','strike','crabTank','wetSlash','tentaMissiles','booyahBomb','ultraStamp','killerWail','zipcaster']);
 function resolveSpecialScope(actors,opts){
   const rawSpecials=opts?.specials;
   if(!rawSpecials&&(!actors||!actors.length))return null;
@@ -655,9 +656,21 @@ function buildKeeperEntry(THREE,id){
     }
     case 'crabTank':out.push(crabSplashProgramKeeper(THREE));break;
     case 'wetSlash':out.push(wetSlashProgramKeeper(THREE));break;
+    case 'killerWail': {
+      const root=buildWailTailSpeaker(THREE,0xffffff)?.root;
+      if (root) { root.name='keeper:wailTail';out.push(root); }
+      break;
+    }
+    case 'zipcaster': {
+      const mesh=createZipTether(THREE,0xffffff);mesh.name='keeper:zipTether';out.push(mesh);break;
+    }
     case 'tentaMissiles': case 'booyahBomb': case 'ultraStamp': {
       const root = buildSpecialProjectileModel(THREE,id,0xffffff)?.root;
       if (root) { root.name='keeper:flight:'+id; out.push(root); }
+      if(id==='booyahBomb'){
+        const {geometry,material}=worldMeshParts(THREE,'booyahBlast',0xffffff);
+        const mesh=new THREE.Mesh(geometry,material);mesh.name='keeper:booyahCenter';out.push(mesh);
+      }
       break;
     }
   }
@@ -798,7 +811,7 @@ import { arrivalGaugeProgramKeeper } from '../issue-460-gauge.mjs';
 import { detachedCanopyProgramKeeper } from './brella-canopy-visual.mjs';
 import { crabSplashProgramKeeper } from './crab-tank-splash-visual.mjs';
 import { wetSlashProgramKeeper } from './s3-projectile-shapes.mjs';
-import { buildSpecialProjectileModel } from './special-presentation.mjs';
+import { buildSpecialProjectileModel, buildWailTailSpeaker, createZipTether } from './special-presentation.mjs';
 const PRESENTATION_INSTALL=Symbol.for('inkwave.s3.special-presentation.v1');
 const presentationStates=new WeakMap(),presentationBlocked=new WeakMap(),clamp=(x)=>Math.max(0,Math.min(1,x));
 export const SPECIAL_ART_STATUS='procedural S3 reference interpretation; retail meshes, shaders and skeletal curves unavailable';

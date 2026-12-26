@@ -33,6 +33,7 @@ import { bigBubblerDomes, bigBubblerRemoteDomes } from './kit-big-bubbler.mjs';
 import { createInkFist, disposeSpecialModel, trizookaPresentationMuzzle, inkVacPresentationMuzzle } from './special-motion.mjs';
 import { superChumpLandingPreview, tentaMissilesLockRowsForVfx } from './all-specials.mjs';
 import { readWorkerSpecialAimPreview, workerOwnsSpecialAimView } from './match-special-aim-preview.mjs';
+import { readWorkerBooyahVfx } from './match-world-models.mjs';
 import { remoteKrakenPhase } from './special-presentation.mjs';
 import { WAIL_SPEAKER_POSITIONS } from './wail-speakers.mjs';
 
@@ -458,9 +459,10 @@ class Director {
   }
   // ------------------------------------------------------------------ deployed world objects
   updateObjects(dt) {
-    const list = this.G.projectiles?._s3AllSpecialObjects || [], seen = this.seenObjects ||= new Set();
+    const native = this.G.projectiles?._s3AllSpecialObjects || [], worker=readWorkerBooyahVfx(this.G);
+    const seen = this.seenObjects ||= new Set();
     seen.clear();
-    for (const o of list) {
+    for(let i=0;i<(worker?.length?2:1);i++) for (const o of i?worker:native) {
       if (!o || o.dead) continue;
       const spec = OBJECT_FX[o.kind];
       if (!spec) continue;
@@ -1353,7 +1355,7 @@ const DIRECTORS = {
       this.nativeBurst(p, this.up, this.c.setRGB(...t.color), { count: 26, speed: 8, size: 0.14, spread: 1 });
     },
     frame(a, t, dt) {
-      const st = a._s3AllSpecialState, c = t.color;
+      const st = a._s3AllSpecialState || a.specialActive?.workerZip, c = t.color;
       const hand = this.bone(a, 'handR', this.v[0]) || this.chest(a, this.v[0], 1.2);
       const phase = st?.phase ?? null, target = st?.zipTarget;
       const emissionPhase = target && (phase === 'hookFlight' || phase === 'zip') ? phase : null;

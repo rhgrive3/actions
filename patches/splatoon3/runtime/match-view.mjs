@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { presentWorkerWorldModels } from './match-world-models.mjs';
 import { getWeaponDef } from '../../../src/game/character-weapons.js';
 import { applyWeaponActor, applyWeaponCanopies, applyWeaponShot, beginWeaponShots, finishWeaponShots, restoreWeaponRunner } from './match-weapon-view.mjs';
+import { presentWorkerWailVisual } from './match-special-continuations.mjs';
 import { restoreFlyingEffects } from './match-flying-view.mjs';
 import { buildThrownBombModel } from './bomb-models.mjs';
 import { holdSpawnPose } from './spawn-pose-motion.mjs';
@@ -274,11 +275,13 @@ function applyWorkerReply(G, m, d, syncMap, detail) {
   bombs(G, d, detail);
   applyWeaponCanopies(G,m,d.weaponCanopyFlights,THREE,getWeaponDef);
   presentWorkerWorldModels(G,m,d.worldModels,THREE);
+
   detail?.phase('projectileAndBombApply',t);
   t = detail?.now();
   advanceIntroPresentation(G.game);
   for (const [kind, value, extra] of d.events) {
-    if (kind === 'wipeout') presentWorkerWipeout(G.game.hud, m, value, extra);
+    if (kind==='wailVisual') presentWorkerWailVisual(G,m,value);
+    else if (kind === 'wipeout') presentWorkerWipeout(G.game.hud, m, value, extra);
     else if (kind === 'state') {
       const announce = () => emit('match:state', { match: m, state: value });
       if (extra) {

@@ -550,7 +550,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
               present(G, m, data, !map?.queue.length && data.id >= lastMapPacket, detail);
               if (disposed) return;
               const t = detail?.now(), arrived = pending.get(data.id);
-              smooth.record(arrived.tick);
+              smooth.record(arrived.tick,data.flyingEffects?.detached);
               pauseReady = data.pauseReady === true;
               parkInputEpoch = arrived.inputEpoch;
               detail?.phase('smoothHistory',t);

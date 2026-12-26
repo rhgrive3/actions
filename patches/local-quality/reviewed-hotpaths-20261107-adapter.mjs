@@ -384,7 +384,7 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
       if (jobs.length) { let warmupTimer; try { await Promise.race([Promise.all(jobs), new Promise((r) => { warmupTimer = setTimeout(r, 8000); })]); } finally { clearTimeout(warmupTimer); } }
     } finally { shadowBatch.flush(); }   // never hang a load`,
       `    }).catch((e) => console.warn('[inkwave] boss warm', e)));
-    if (!m.attract) jobs.push(Promise.resolve().then(() => warmFirstUseMatchPrograms(this, m, flow, G, THREE)).catch((e) => console.warn('[inkwave] first-use warm', e)));
+    if (!m.attract) jobs.push(Promise.resolve().then(() => warmFirstUseMatchPrograms(this, m, flow, G, THREE, on)).catch((e) => console.warn('[inkwave] first-use warm', e)));
     let warmAllDone = !jobs.length;
     if (jobs.length) Promise.all(jobs).then(() => { warmAllDone = true; }, () => { warmAllDone = true; });
     try {

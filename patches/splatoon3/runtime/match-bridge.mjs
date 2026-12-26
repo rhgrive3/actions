@@ -60,7 +60,7 @@ const specialWireEpochs = new WeakMap();
 let nextSpecialWireEpoch = 0;
 const specialViewEpochs = new WeakMap();
 
-export function workerSpecialSnapshot(token, phase = token?.phase) {
+export function workerSpecialSnapshot(token, phase = token?.phase, authority = null) {
   if (typeof token?.id !== 'string' || !token.id.length || token.id.length > 64) return undefined;
   let epoch = specialWireEpochs.get(token);
   if (epoch === undefined) specialWireEpochs.set(token, (epoch = ++nextSpecialWireEpoch));
@@ -68,6 +68,11 @@ export function workerSpecialSnapshot(token, phase = token?.phase) {
   for (const key of specialWireKeys) {
     const v = key === 'phase' ? phase : token[key];
     if (typeof v === 'string' ? v.length <= 64 : Number.isFinite(v)) row[key] = v;
+  }
+  if (token.id === 'zipcaster' && (phase === 'hookFlight' || phase === 'zip')) {
+    const p=authority?.zipTarget, duration=authority?.hookFlightDuration, time=authority?.hookFlightT;
+    if (Number.isFinite(p?.x) && Number.isFinite(p.y) && Number.isFinite(p.z))
+      row.zip=[p.x,p.y,p.z,phase==='zip'?1:Math.min(1,Math.max(0,Number.isFinite(time)&&Number.isFinite(duration)&&duration>0?time/duration:0))];
   }
   return row;
 }
@@ -84,10 +89,17 @@ export function applyWorkerSpecial(actor, row) {
     specialViewEpochs.set(token, row.epoch);
   }
   for (const key of specialWireKeys) token[key] = row[key];
+  const z=row.zip;
+  if (row.id==='zipcaster' && (row.phase==='hookFlight'||row.phase==='zip') && Array.isArray(z) && z.length===4 && z.every(Number.isFinite)) {
+    const view=token.workerZip??={zipTarget:{},hookFlightDuration:1};
+    view.phase=row.phase;view.zipTarget.x=z[0];view.zipTarget.y=z[1];view.zipTarget.z=z[2];
+    view.hookFlightT=Math.min(1,Math.max(0,z[3]));
+  } else if (token.workerZip) delete token.workerZip;
 }
 
 export function workerSpecialPoseChanged(a, b) {
-  return a?.epoch !== b?.epoch || a?.phase !== b?.phase || a?.pose !== b?.pose;
+  return a?.epoch !== b?.epoch || a?.phase !== b?.phase || a?.pose !== b?.pose ||
+    !!a?.zip !== !!b?.zip || !!b?.zip && b.zip.some((value,i)=>value!==a?.zip?.[i]);
 }
 
 export function sampleInput(input, consumeGyro) {

@@ -97,6 +97,16 @@ const SPECIAL_OBJECT_MODELS = Object.freeze({
   waveBreaker: ['spWaveBreaker', 'spWaveRing'], splattercolorScreen: ['spScreenJar'], crabTank: ['spCrabBall'],
 });
 /** Shared models this kit can show. Each is built once per thread; without this the first use builds it mid-match. */
+export function buildWailTailSpeaker(THREE,color) {
+  return buildSubModel(THREE,'spKillerSpeaker',projectileInkMaterial(THREE,color));
+}
+export function retireWailTailSpeaker(mesh) { disposeModel(mesh); }
+export function createZipTether(THREE,color) {
+  const mesh=new THREE.Mesh(new THREE.CylinderGeometry(.035,.05,1,8,1,true).translate(0,.5,0),
+    new THREE.MeshStandardMaterial({color,roughness:.15}));
+  mesh.name='zipcaster-tether';
+  return mesh;
+}
 export function kitModelIds(weapon) {
   const special = weapon?.special, sub = weapon?.sub;
   const ids = (SPECIAL_DEVICES[special] || []).map(d => d.model);
@@ -365,6 +375,11 @@ export function installSpecialModels(api) {
     speakerCandidates.add(e.actor);
   }
   api.on?.('all:special', e => { if (!e?.actor?.remote) observeSpeaker(e); });
+  Projectiles.prototype.observeWorkerWailVisual=observeSpeaker;
+  Projectiles.prototype.workerWailEndpoint=function(actor,activation,index){
+    const row=speakerMarks.get(actor);
+    return row?.activation===activation?row.entries[index]?.target:null;
+  };
   // Called only after the network replay owner accepts the event, including
   // when optional FX are absent or disabled.
   api.specialModelsReplay = e => { observeSpeaker(e); krakenJumps.observe(e); };
@@ -376,7 +391,7 @@ export function installSpecialModels(api) {
       let record = slots.get(index);
       if (record && record.activation !== activation) { disposeModel(record.holder); slots.delete(index); record = null; }
       if (!record) {
-        const model = buildSubModel(THREE, 'spKillerSpeaker', inkMat(colorOf(actor))), holder = new THREE.Group();
+        const model = buildWailTailSpeaker(THREE,colorOf(actor)), holder = new THREE.Group();
         holder.name = 'killer-wail-surviving-speaker'; holder.add(model.root); G.scene?.add?.(holder);
         record = { activation, holder }; slots.set(index, record);
       }
@@ -701,8 +716,7 @@ export function installSpecialModels(api) {
   }
   function zipLine(ch, s, state, on) {
     if (!s.line && on) {
-      s.line = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 1, 8, 1, true).translate(0, 0.5, 0),
-        new THREE.MeshStandardMaterial({ color: ch.color || colorOf(ch.actor), roughness: 0.15 }));
+      s.line = createZipTether(THREE,ch.color || colorOf(ch.actor));
       G.scene?.add?.(s.line);
     }
     if (!s.line) return;
@@ -720,7 +734,8 @@ export function installSpecialModels(api) {
     const poseOptions=lease.frames[depth]||{dt:0,speed:0};if(depth<8)lease.frames[depth]=poseOptions;
     poseOptions.dt=dt;poseOptions.speed=0;
     try {
-    const a = ch.actor, state = a._s3AllSpecialState?.id === s.id ? a._s3AllSpecialState : null, t = G.time || 0;
+    const a = ch.actor, state = a._s3AllSpecialState?.id === s.id ? a._s3AllSpecialState :
+      s.id === 'zipcaster' ? a.specialActive?.workerZip : null, t = G.time || 0;
     let hideWeapon = false, hideKid = false;
     let speedReady = false;
     let speakerDeployAge = NaN, speakerDeploy = 0, speakerYaw, speakerSin = 0, speakerCos = 1, speakerGlow;
