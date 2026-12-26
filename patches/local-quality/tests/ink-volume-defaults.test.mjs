@@ -127,3 +127,18 @@ test('Hissen contour demand is idempotent nonblocking and owned by FX disposal',
  const fx=new f.FX(new f.THREE.Scene(),{quality:.25});t.after(()=>{finish();if(!fx._inkVolumeDisposed)fx.dispose();});assert.deepEqual(calls,['roller','shooter'],'no eager contour request');fx.update(1/60);assert.equal(await fx.inkVolumeReady,true);
  const localBefore=f.G.local;f.G.local={weapon:{sourceMainActor:'WeaponSlosherDiffusion'}};f.G.match.attract=true;fx.update(1/60);assert.deepEqual(calls,['roller','shooter'],'attract Hissen never starts transport');f.G.match.attract=false;fx.update(1/60);f.G.local=localBefore;const first=fx._hissenFallbackReady,again=fx.requestHissenFallback();assert.equal(first,again);assert.deepEqual(calls,['roller','shooter','hissen-fallback']);assert.equal(await fx.inkVolumeReady,true,'demand load cannot block the already admitted game');finish();assert.equal(await first,true);fx.dispose();assert.equal(fx._hissenFallbackReady,null);assert.equal(fx.requestHissenFallback(),null);
 });
+
+test('only active users of the shared roller sheet request pre-upload, including other players', async () => {
+  const f = await fixture({ productionComposition:true, fullRuntime:true, extraExports:"export { FX } from './inkwave-public/src/fx/fx.js';" });
+  const fx = Object.create(f.FX.prototype), current = () => true;
+  fx.inkVolumes = { prepareRoller(r, owner) { assert.equal(r, f.G.renderer); assert.equal(owner, current); return true; } };
+  const shooter = { weapon: { kind:'shooter' }, weaponId:'shooter' };
+  const roller = { weapon: { kind:'roller' }, weaponId:'roller' };
+  const warm = (...actors) => fx.warmMatchInk({ actors }, current);
+  assert.equal(fx.warmMatchInk({ attract:true, actors:[roller] }, current), null);
+  assert.equal(warm(shooter, { ...roller, rangeTarget:{} }, { ...roller, sparring:{ behavior:'static' } }), null);
+  assert.equal(warm(shooter, roller), true);
+  assert.equal(warm({ weapon: { kind:'catalog', behaviorKind:'brush' }, weaponId:'s3-brush-heavy-02' }), true);
+  assert.equal(warm({ weapon: { kind:'catalog', behaviorKind:'slosher' }, weaponId:'s3-slosher-double-02' }), true);
+  assert.equal(warm({ weapon: { kind:'catalog', behaviorKind:'slosher' }, weaponId:'s3-slosher-bathtub' }), null);
+});

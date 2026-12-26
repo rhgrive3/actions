@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { decodeVolumeBinary, unpackVolumes, DEFAULT_INK_VOLUME_URLS } from '../ink-volume/pack.mjs';
+import { estimateGpuMemory } from '../gpu-memory-estimate.mjs';
 import vm from 'node:vm';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -196,4 +198,70 @@ test('frame lighting/color mutation and explicit material dirty requests retain 
     }
     assert.deepEqual(uniforms[1],uniforms[0]);
   }
+});
+
+test('iOS roller stages the full shipped pack once, sharing work without a first-swing upload', async t => {
+  const url = DEFAULT_INK_VOLUME_URLS.roller;
+  const manifest = JSON.parse(fs.readFileSync(new URL(url)));
+  const compressed = fs.readFileSync(new URL(manifest.binary, url));
+  const data = await decodeVolumeBinary(manifest, compressed.buffer.slice(compressed.byteOffset, compressed.byteOffset + compressed.byteLength));
+  const scene = new THREE.Scene(), engine = new After(scene, {});
+  t.after(() => engine.dispose());
+  const asset = engine.register('roller', unpackVolumes(manifest, data), { reloadable: true, deferUpload: true });
+  const memory = () => estimateGpuMemory({ scene, fx: { inkVolumes: engine } }, {});
+  const queue = [], frames = [], env = { requestAnimationFrame: fn => queue.push(fn) };
+  let bytes = 0, batches = 0, firstOwner = true;
+  const renderer = {
+    initTexture(map) { bytes += map.image.data.byteLength; map.onUpdate(map); },
+    _iwInitInkBatch(mesh) {
+      batches++;
+      bytes += mesh.instanceMatrix.array.byteLength + mesh.instanceColor.array.byteLength;
+      for (const attr of [...Object.values(mesh.geometry.attributes), mesh.geometry.index]) {
+        bytes += attr.array.byteLength;
+        attr.onUploadCallback();
+      }
+    }
+  };
+  const warm = engine.prepareRoller(renderer, () => firstOwner, env);
+  assert.equal(engine.prepareRoller(renderer, () => true, env), warm);
+  firstOwner = false;
+  assert.equal(memory().totalMb, 0);
+  while (queue.length) {
+    assert.equal(queue.length, 1);
+    const start = bytes, before = batches;
+    queue.shift()();
+    await new Promise(resolve => setImmediate(resolve));
+    frames.push(bytes - start);
+    assert.ok(batches - before <= 8);
+    if (frames.length === 1) assert.equal(memory().rollerMb, 4);
+  }
+  assert.equal(await warm, true);
+  assert.deepEqual(frames.slice(0, 2), [4194304, 1048576]);
+  assert.ok(frames.slice(2).every(n => n > 0 && n <= 2097152));
+  assert.equal(bytes, asset.bytes);
+  assert.equal(batches, asset.batches.length);
+  assert.equal(memory().rollerMb, Math.round(asset.bytes / 10485.76) / 100);
+  assert.equal(memory().totalMb, memory().rollerMb);
+  assert.ok(asset.batches.every(b => !b.mesh.visible && !b.fringe.visible && !b.fringe.geometry.index.array));
+  assert.equal(engine.prepareRoller(renderer, () => true, env), null);
+  assert.equal(queue.length, 0);
+});
+
+test('a retired match stops queuing uploads, and a lost context never warms a replacement pack', async t => {
+  const engine = new After(new THREE.Scene(), {}), queue = [], env = { requestAnimationFrame: fn => queue.push(fn) };
+  t.after(() => engine.dispose());
+  const register = () => engine.register('roller', pack(), { reloadable: true, deferUpload: true });
+  const asset = register();
+  let active = true, lost = false, transfers = 0;
+  const renderer = { getContext: () => ({ isContextLost: () => lost }), initTexture() { transfers++; }, _iwInitInkBatch() { transfers++; } };
+  for (const cancel of [() => { active = false; }, () => { lost = true; }, () => { engine.unregister('roller'); register(); }]) {
+    active = true; lost = false;
+    const warming = engine.prepareRoller(renderer, () => active, env);
+    cancel();
+    queue.shift()();
+    assert.equal(await warming, false);
+    assert.equal(transfers, 0);
+    assert.equal(queue.length, 0);
+  }
+  assert.notEqual(engine.assets.get('roller'), asset);
 });

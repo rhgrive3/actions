@@ -180,6 +180,17 @@ export function adaptResourceSource(rel, code, replace) {
     patch('    U.uReflOn.value = 1;', '    this._reflPolicy = this._reflPendingPolicy; this._reflRenderedFrame = this._frameId;\n    U.uReflOn.value = 1;', 'commit successful reflection');
   }
   if (rel === 'vendor/three/build/three.module.js') {
+    // Upload through Three's own caches so disposal, first draw and context
+    // replacement share ownership. An index upload must not edit a live VAO.
+    const textureDoc = '/**\n\t\t * Initializes the given texture.';
+    patch(textureDoc, `this._iwInitInkBatch = function ( mesh ) {
+      bindingStates.reset();
+      objects.update( mesh );
+      attributes.update( mesh.geometry.index, _gl.ELEMENT_ARRAY_BUFFER );
+      _gl.bindBuffer( _gl.ELEMENT_ARRAY_BUFFER, null );
+    };
+
+    ${textureDoc}`, 'incremental ink geometry upload');
     // RenderPass clears its target before Three draws the shadow maps, so a
     // tile GPU stores the freshly cleared colour+depth and loads them back.
     // A pass can hand that one clear to the background step, which runs after

@@ -69,7 +69,7 @@ export class InkVolumes {
   register(name, pack, { reloadable = false, deferUpload = false } = {}) {
     if (this.disposed || this.assets.has(name)) throw Error('Ink volume name already registered or engine disposed');
     if (!pack || pack.schema !== 'inkwave-volume-v1' || !Array.isArray(pack.patterns) || !pack.patterns.length || pack.patterns.length > 8) throw Error('Invalid volume pack');
-    const asset = { patterns: [], resources: [], batches:[], bytes: 0, warmFrames: deferUpload ? 0 : WARM_FRAMES, showAll: !deferUpload };
+    const asset = { patterns: [], resources: [], batches:[], bytes: 0, deferred: deferUpload, nextMap: 0, nextBatch: 0, warmFrames: deferUpload ? 0 : WARM_FRAMES, showAll: !deferUpload };
     const createdMeshes = [];
     try {
       for (const p of pack.patterns) {
@@ -81,6 +81,10 @@ export class InkVolumes {
         }
         const texture = new THREE.DataTexture(atlas, p.width * cols, p.height * rows);
         texture.colorSpace = THREE.SRGBColorSpace; texture.magFilter = THREE.LinearFilter; texture.minFilter = THREE.LinearFilter; texture.generateMipmaps = false; texture.needsUpdate = true;
+        if (deferUpload) {
+          texture._iwUploadPending = true;
+          texture.onUpdate = t => { t._iwUploadPending = false; t.onUpdate = null; };
+        }
         asset.resources.push(texture); asset.bytes += atlas.byteLength;
         const L = this.light, uniforms = { uMap: { value: texture }, uFrameBounds: { value: new THREE.Vector4() }, uSunDirV: { value: new THREE.Vector3() }, uUpV: { value: new THREE.Vector3() }, uSunCol: { value: L.sunCol }, uSky: { value: L.sky }, uGround: { value: L.ground } };
         const material = new THREE.ShaderMaterial({ uniforms, defines: { INK_OPAQUE_PASS: 1 }, vertexShader: VERT, fragmentShader: FRAG, transparent: false, depthWrite: true, side: THREE.FrontSide });
@@ -131,6 +135,7 @@ export class InkVolumes {
             fringe.count=0;fringe.frustumCulled=false;fringe.castShadow=false;fringe.name=mesh.name+':fringe';
             // Three uploads visible geometry even when the instance count
             // is zero. Hide both passes before the first scene traversal.
+            if (deferUpload) mesh._iwDeferredInk = fringe._iwDeferredInk = true;
             mesh.visible = fringe.visible = asset.showAll;
             // Empty batches stay out of the render list (see WARM_FRAMES): an instanced mesh with count 0 draws nothing,
             // but a visible one still costs three.js its program/state/VAO setup and this onBeforeRender's full uniform
@@ -149,6 +154,59 @@ export class InkVolumes {
       this.metrics.bytes += asset.bytes;
       return asset;
     } catch (error) { for (const m of createdMeshes) m.dispose(); for (const r of asset.resources) r.dispose(); throw error; }
+  }
+  // Only the deferred iOS pack needs a warm pass. Keep the same Three
+  // attributes for gameplay, so their first draw cannot allocate them again.
+  prepareRoller(renderer, current, env = globalThis) {
+    const asset = this.assets.get('roller');
+    if (!asset?.deferred || asset.ready || !renderer?._iwInitInkBatch ||
+        !renderer.initTexture || !env.requestAnimationFrame || !current()) return null;
+    if (asset.warm) {
+      asset.warm.owners.add(current);
+      return asset.warm.promise;
+    }
+    const owners = new Set([current]);
+    const warm = asset.warm = { owners };
+    const valid = () => {
+      if (this.assets.get('roller') !== asset || renderer.getContext?.()?.isContextLost?.()) return false;
+      for (const owner of owners) if (owner()) return true;
+      return false;
+    };
+    // The 1024² and 512² RGBA sheets each get a frame to themselves.
+    // Geometry is smaller and more numerous. Bound both bytes and GL calls.
+    const limit = 2 * 1024 * 1024;
+    const run = async () => {
+      while (asset.nextMap < asset.patterns.length || asset.nextBatch < asset.batches.length) {
+        await new Promise(resolve => env.requestAnimationFrame(resolve));
+        if (!valid()) return false;
+        if (asset.nextMap < asset.patterns.length) {
+          renderer.initTexture(asset.patterns[asset.nextMap].uniforms.uMap.value);
+          asset.nextMap++;
+          continue;
+        }
+        let bytes = 0, count = 0;
+        while (asset.nextBatch < asset.batches.length && count < 8) {
+          const { mesh } = asset.batches[asset.nextBatch];
+          const { attributes, index } = mesh.geometry;
+          if (!index.array) { asset.nextBatch++; continue; } // already drawn
+          const size = index.array.byteLength + attributes.position.array.byteLength +
+            attributes.normal.array.byteLength + attributes.uv.array.byteLength +
+            mesh.instanceMatrix.array.byteLength + mesh.instanceColor.array.byteLength;
+          if (count && bytes + size > limit) break;
+          renderer._iwInitInkBatch(mesh);
+          bytes += size;
+          count++;
+          asset.nextBatch++;
+        }
+      }
+      asset.ready = true;
+      return true;
+    };
+    warm.promise = run().catch(error => {
+      console.warn('[inkwave] roller pre-upload failed', error);
+      return false;
+    }).finally(() => { asset.warm = null; });
+    return warm.promise;
   }
   _ensureCameraWorld() {
     if (this.camera && this._cameraWorldFrame !== this.frame) {

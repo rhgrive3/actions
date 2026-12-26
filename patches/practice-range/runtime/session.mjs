@@ -36,6 +36,7 @@ export class RangeSession {
     this.m = match;
     this.headless = !!opts.headless;     // node tests: no meshes / DOM, same rules
     this.local = match.local;
+    this._weaponRequest = 0;
     this.time = 0;
     this.targets = [];
     this.movingTargets = true;
@@ -164,7 +165,7 @@ export class RangeSession {
   _padIdle(p) { return p.kind === 'weapon' && p.weapon === this.local?.weaponId; }
 
   activate(p) {
-    if (p.kind === 'weapon') this.setWeapon(p.weapon);
+    if (p.kind === 'weapon') this.setWeapon(p.weapon)?.catch(error => console.warn('[range] weapon change', error));
     else if (p.kind === 'resetPaint') this.resetPaint();
     else if (p.kind === 'resetDummies') this.resetTargets();
     else if (p.kind === 'inkCourse') this.inkCourse();
@@ -173,9 +174,27 @@ export class RangeSession {
   }
 
   // ------------------------------------------------------------------ actions
+  _warmWeapon(id, current) {
+    if (!G.fx?.usesRollerInk?.(WEAPONS[id], id)) return null;
+    return G.fx.inkVolumes?.prepareRoller(G.renderer, current);
+  }
   setWeapon(id) {
     const a = this.local;
-    if (!a || !WEAPONS[id] || a.weaponId === id) return;
+    if (!a || !WEAPONS[id]) return;
+    const request = ++this._weaponRequest;
+    if (a.weaponId === id) return;
+    const current = () => request === this._weaponRequest && G.match === this.m &&
+      this.m.range === this && this.local === a;
+    const warm = this._warmWeapon(id, current);
+    if (warm) this.hud.toast(L('SWITCHING WEAPON'));
+    if (warm) return warm.then(ready => {
+      if (!ready || !current()) return false;
+      this._equip(id, a);
+      return true;
+    });
+    this._equip(id, a);
+  }
+  _equip(id, a) {
     const previousWeapon = a.weaponId;
     try { a.setWeapon(id); }
     finally {
@@ -347,6 +366,7 @@ export class RangeSession {
   updateHud(dt) { this.hud.update(dt); }
 
   dispose() {
+    this._weaponRequest++;
     this.unsubs.forEach((u) => u());
     this.sparring?.dispose();
     this.pads.dispose();
