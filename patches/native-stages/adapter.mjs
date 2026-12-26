@@ -326,7 +326,8 @@ const game = new Game();`);
   // their own, and most of its pieces miss any one small chart. Build only the
   // pieces that can touch this face's cells; such a mask belongs to this face
   // alone, so it is used in place and never enters the shared cache.
-  once('    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract, cells);', `    const nativeDirect = isNative && (localSlam || !floorSettled && tn < 1.45);
+  once('    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract, cells);', `    // A stamp of rays alone settles for good in this pass: nothing reads its cache.
+    const nativeDirect = isNative && (localSlam || !floorSettled && (tn < 1.45 || raysOnly));
     if (isNative && !nativeDirect && !nativeSlot) {
       const pool = paint._nativeMaskPool || (paint._nativeMaskPool = []);
       nativeSlot = pool[nativeDepth] || (pool[nativeDepth] = {
