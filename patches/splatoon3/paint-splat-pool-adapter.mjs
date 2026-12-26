@@ -38,7 +38,7 @@ const SPLAT_ENTRY_POOL_MAX_FACES = ${ENTRY_POOL_MAX_FACES};`, 'splat pool bounds
     const pool = this._splatGrowthPool;
     if (pool?.length) { this._splatPoolStats.growthRecordsReused++; return pool.pop(); }
     this._splatPoolStats.growthRecordsCreated++;
-    return { entries: null, R: 0, team: 0, seed: 0, kind: 0, age: 0, dur: 0, dripDur: 0, cx: 0, cy: 0, cz: 0, sAmt: 0, paintOwner: null, paintCreditMode: 0, paintOrder: 0, netOrderId: 0 };
+    return { entries: null, R: 0, team: 0, seed: 0, kind: 0, age: 0, dur: 0, dripDur: 0, cx: 0, cy: 0, cz: 0, sAmt: 0, paintOwner: null, paintCreditMode: 0, paintOrder: 0, netOrderId: 0, _iwBodyEmitted: false };
   }
 
   _retainSplatGrowth(g) {
@@ -67,6 +67,7 @@ const SPLAT_ENTRY_POOL_MAX_FACES = ${ENTRY_POOL_MAX_FACES};`, 'splat pool bounds
     g.R = g.team = g.seed = g.kind = g.age = g.dur = g.dripDur = g.cx = g.cy = g.cz = g.sAmt = 0;
     g.paintOwner = null; g.paintCreditMode = 0; g.paintOrder = 0; g.netOrderId = 0;
     // A released lease cannot retain face/cell graphs or a preceding stamp's completion state.
+    g._iwBodyEmitted = false;
     g._s3AncillaryCells = g._s3AncillaryTemplate = g._s3AncillaryTemplates = g._s3Wobble = g._s3SettledAncillary = null;
     g._s3WobbleSeed = undefined;
     g._ancillaryAllDone = g._ancillaryFloorDone = 0;
