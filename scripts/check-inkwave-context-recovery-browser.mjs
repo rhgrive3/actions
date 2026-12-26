@@ -454,6 +454,41 @@ export function validateContextRecoveryAudioAdmission(admission, { requests, htt
   assert.deepEqual(events, []);
 }
 
+// Bounded startup evidence for the ordinary START-to-playing gate. This is a
+// browser-test observer only: no game controls/readiness are changed.
+export function installContextStartupProgress() {
+  const env = globalThis;
+  const phases = [], maxPhases = 24;
+  let previousPhase = null, lastSample = -Infinity, truncated = false;
+  const word = v => typeof v === 'string' && /^[a-z0-9_-]{1,32}$/i.test(v) ? v : null;
+  const count = v => Number.isFinite(v) ? Math.round(v * 100) / 100 : null;
+  const snapshot = () => {
+    const G = env.RG, g = G?.game, m = G?.match, menus = g?.menus;
+    const phase = {
+      mode: word(G?.mode), match: word(m?.state), attract: !!m?.attract,
+      sameMatch: !!m && g?.match === m, local: !!m?.local?.isLocal, controller: !!m?.controller,
+      hudVisible: !!g?.hud?._visible, lineup: !!env.document.querySelector('.iw-lineup'),
+      stage: word(g?.layoutId), menu: word(menus?.current), mounted: word(menus?._scr?.name),
+      starting: !!menus?._starting, wipeRunning: !!menus?.wipe?.running, inFlow: !!g?._matchFlow,
+      flowOwnsMatch: !!m && g?._matchFlow?.match === m, paused: !!m?.paused, frozen: !!g?.frozen,
+      recoveryOverlay: !!env.document.querySelector('.iw-webgl-recovery'),
+    };
+    return { phase, tick: count(m?.stateT), gameTime: count(G?.time), swapToken: count(menus?._swapToken),
+      ms: count(env.performance?.now?.()) };
+  };
+  const observe = (force = false) => {
+    const now = env.performance.now();
+    if (!force && now - lastSample < 250) return;
+    lastSample = now;
+    const reading = snapshot(), key = JSON.stringify(reading.phase);
+    if (key === previousPhase) return;
+    previousPhase = key;
+    if (phases.length < maxPhases) phases.push(reading);
+    else truncated = true;
+  };
+  env.__contextStartupProgress = { observe, read: () => ({ phases: phases.slice(), last: snapshot(), truncated }) };
+}
+
 export function recoveryInputPath(key) {
   const namespaces = { 'upstream/': 'inkwave-public/', 'patch/': 'patches/splatoon3/', 'touch-layout/': 'patches/touch-layout/',
     'reliability/': 'patches/reliability/', 'local-quality/': 'patches/local-quality/', 'network-replication/': 'patches/network-replication/',
@@ -484,6 +519,7 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
   for (const file of ['inkwave-public/src/main.js', 'inkwave-public/src/core/renderer.js', 'patches/splatoon3/runtime/clock.mjs', 'patches/splatoon3/runtime/recovery-gate.mjs']) assert(sourceInputs.includes(file), 'Required source input omitted from identity: ' + file);
   const moduleHashes = Object.fromEntries(required.map(file => { const digest = build.artifacts[file]; assert(digest, 'Missing required emitted module: ' + file); return [file, digest]; }));
   const errors = [], consoleMessages = [], requests = [], httpFailures = [], events = [], served = new Set(), audioNetwork = [];
+  let startFailures = 0;
   // Preserve every raw failure; only proved pre-loss menu retirement is admitted.
   const requestDiagnostics = [], failedRequestURLs = new Set();
   const requestIDs = new WeakMap(), audioRequestLedger = []; let requestSerial = 0, audioRequestLedgerDropped = 0;
@@ -570,7 +606,11 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
     page.on('requestfinished', r => {
       if (failedRequestURLs.has(r.url())) recordRequestDiagnostic('same-url-finished-after-failure', r);
     });
-    page.on('console', m => { if (consoleMessages.length < 32) consoleMessages.push({ type: m.type(), text: m.text().slice(0, 1500) }); });
+    page.on('console', m => {
+      const type = m.type(), message = m.text();
+      if (type === 'error' && message.startsWith('[inkwave] match start failed')) startFailures++;
+      if (consoleMessages.length < 32) consoleMessages.push({ type, text: message.slice(0, 1500) });
+    });
     // Diagnostic only. Observe the actual owner that calls AbortController,
     // without delaying, replacing or suppressing any native audio/network call.
     await page.addInitScript(() => {
@@ -587,6 +627,7 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
     });
     await page.addInitScript(installAudioRequestTrace);
     await page.addInitScript(installContextMediaTrace);
+    await page.addInitScript(installContextStartupProgress);
     await page.addInitScript(() => localStorage.setItem('inkwave.settings', JSON.stringify({ quality: 'low', shadows: false, bloom: false, minimap: true })));
     await page.goto('http://127.0.0.1:' + server.address().port + '/?skipTitle', { waitUntil: 'domcontentloaded', timeout: 30000 }); lastStage = 'navigated';
     await page.evaluate(async () => {
@@ -594,8 +635,10 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
       globalThis.__contextStartupGestures = [];
       const selector = '.iw-setup [data-id="start"].iw-btn--start';
       document.addEventListener('click', event => {
-        if (event.target?.closest?.(selector) && __contextStartupGestures.length < 8)
+        if (event.target?.closest?.(selector) && __contextStartupGestures.length < 8) {
           __contextStartupGestures.push({ type: event.type, trusted: event.isTrusted, selector });
+          globalThis.__contextStartupProgress?.observe(true);
+        }
       }, true);
     });
     // One bounded startup budget. The actual menu handler owns audio unlock,
@@ -619,7 +662,10 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
       },
     });
     lastStage = 'trusted-start-clicked';
-    await page.waitForFunction(() => RG.mode === 'match' && RG.game.match === RG.match && RG.match?.state === 'playing' && !RG.match.attract && RG.match.local?.isLocal && RG.match.controller && RG.game.hud?._visible && !document.querySelector('.iw-lineup'), null, { timeout: remainingMs() });
+    await page.waitForFunction(() => {
+      globalThis.__contextStartupProgress?.observe();
+      return RG.mode === 'match' && RG.game.match === RG.match && RG.match?.state === 'playing' && !RG.match.attract && RG.match.local?.isLocal && RG.match.controller && RG.game.hud?._visible && !document.querySelector('.iw-lineup');
+    }, null, { timeout: remainingMs() });
     startup.gestures = await page.evaluate(() => __contextStartupGestures);
     startup.admission = await page.evaluate(() => ({ mode: RG.mode, state: RG.match.state, attract: !!RG.match.attract,
       local: !!RG.match.local?.isLocal, sameMatch: RG.game.match === RG.match, audioState: RG.audio?.ctx?.state,
@@ -642,6 +688,14 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
     let partial = null, diagnosticError = null;
     if (page && !page.isClosed() && !events.includes('crash')) try { partial = await page.evaluate(() => ({ proof: globalThis.__contextRecoveryReceipt || null, startupGestures: globalThis.__contextStartupGestures || [] })); } catch (e) { diagnosticError = e.message; }
     result = { ok: false, error: error.stack || String(error), partial, diagnosticError };
+    if (page && !page.isClosed() && lastStage === 'trusted-start-clicked' && !events.includes('crash')) try {
+      const progress = await page.evaluate(() => globalThis.__contextStartupProgress?.read() ?? null);
+      result.startupProgress = progress;
+      console.error('Context recovery startup progress:', JSON.stringify({ progress, startFailures, pageErrors: errors.length, httpFailures: httpFailures.length }));
+    } catch (diagnosticFailure) {
+      result.startupProgressError = String(diagnosticFailure?.message || diagnosticFailure);
+    }
+
     if (page && !page.isClosed() && !events.includes('crash')) try {
       result.audioCancellation = await page.evaluate(() => ({
         aborts: (globalThis.__inkwaveAudioAbortTrace || []).slice(-80),
