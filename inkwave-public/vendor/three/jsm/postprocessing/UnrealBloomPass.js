@@ -148,12 +148,13 @@ class UnrealBloomPass extends Pass {
 		// These sizes have been changed to account for the altered coefficients-calculation to avoid blockiness,
 		// while retaining the same blur-strength. For details see https://github.com/mrdoob/three.js/pull/31528
 		const kernelSizeArray = [ 6, 10, 14, 18, 22 ];
+		const pairCounts = [ 3, 3, 4, 4, 5 ];
 		resx = Math.round( this.resolution.x / 2 );
 		resy = Math.round( this.resolution.y / 2 );
 
 		for ( let i = 0; i < this.nMips; i ++ ) {
 
-			this.separableBlurMaterials.push( this._getSeparableBlurMaterial( kernelSizeArray[ i ] ) );
+			this.separableBlurMaterials.push( this._getSeparableBlurMaterial( kernelSizeArray[ i ], pairCounts[ i ] ) );
 
 			this.separableBlurMaterials[ i ].uniforms[ 'invSize' ].value = new Vector2( 1 / resx, 1 / resy );
 
@@ -376,30 +377,31 @@ class UnrealBloomPass extends Pass {
 
 	// internals
 
-	_getSeparableBlurMaterial( kernelRadius ) {
+	_getSeparableBlurMaterial( kernelRadius, pairCount ) {
 
-		const coefficients = [];
+		// Split the center evenly between the two halves. The finest mip
+		// pairs adjacent taps exactly. On coarser, already blurred inputs,
+		// approximate each wider group by its weighted mean position.
 		const sigma = kernelRadius / 3;
-
-		for ( let i = 0; i < kernelRadius; i ++ ) {
-
-			coefficients.push( 0.39894 * Math.exp( - 0.5 * i * i / ( sigma * sigma ) ) / sigma );
-
-		}
-
-		// merge adjacent taps into single bilinear fetches (linear sampling)
-
 		const offsets = [];
 		const weights = [];
 
-		for ( let i = 1; i < kernelRadius; i += 2 ) {
+		for ( let group = 0, i = 0; group < pairCount; group ++ ) {
 
-			const wa = coefficients[ i ];
-			const wb = ( i + 1 < kernelRadius ) ? coefficients[ i + 1 ] : 0;
-			const w = wa + wb;
+			const end = Math.floor( ( group + 1 ) * kernelRadius / pairCount );
+			let weight = 0;
+			let moment = 0;
 
-			offsets.push( ( i * wa + ( i + 1 ) * wb ) / w );
-			weights.push( w );
+			for ( ; i < end; i ++ ) {
+
+				const w = 0.39894 * Math.exp( - 0.5 * i * i / ( sigma * sigma ) ) / sigma * ( i === 0 ? 0.5 : 1 );
+				weight += w;
+				moment += i * w;
+
+			}
+
+			offsets.push( moment / weight );
+			weights.push( weight );
 
 		}
 
@@ -413,7 +415,6 @@ class UnrealBloomPass extends Pass {
 				'colorTexture': { value: null },
 				'invSize': { value: new Vector2( 0.5, 0.5 ) }, // inverse texture size
 				'direction': { value: new Vector2( 0.5, 0.5 ) },
-				'centerWeight': { value: coefficients[ 0 ] },
 				'gaussianOffsets': { value: offsets },
 				'gaussianWeights': { value: weights }
 			},
@@ -438,13 +439,12 @@ class UnrealBloomPass extends Pass {
 				uniform sampler2D colorTexture;
 				uniform vec2 invSize;
 				uniform vec2 direction;
-				uniform float centerWeight;
 				uniform float gaussianOffsets[KERNEL_PAIRS];
 				uniform float gaussianWeights[KERNEL_PAIRS];
 
 				void main() {
 
-					vec3 diffuseSum = texture2D( colorTexture, vUv ).rgb * centerWeight;
+					vec3 diffuseSum = vec3( 0.0 );
 
 					for ( int i = 0; i < KERNEL_PAIRS; i ++ ) {
 

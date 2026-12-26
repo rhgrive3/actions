@@ -72,14 +72,15 @@ test('sweep retains undeformed cs/sn and exact geometry with section, cap, flat,
 
 test('native IK shares yaw trig only when the existing production leg guard admits work',()=>{
  const code=read('src/game/character.js'),start=code.indexOf('    let pelvisSin,pelvisCos;'),end=code.indexOf('    // Actual source motion',start),next=code.slice(start,end);
- assert.ok(next.includes('if (!_sourceLegsOwnPose && (!this._oobPoseTailSkip || this.replant || !this.feetValid)) for'));
+ assert.ok(next.includes('if (!this.proceduralBotPose && !_sourceLegsOwnPose && (!this._oobPoseTailSkip || this.replant || !this.feetValid)) for'));
  const old=next.replace('    let pelvisSin,pelvisCos;\n','').replace('(pelvisSin??=Math.sin(hyw))','Math.sin(hyw)').replace('(pelvisCos??=Math.cos(hyw))','Math.cos(hyw)');
- const run=(body,yaw,skip,replant,valid,sourceOwns)=>{
+ const run=(body,yaw,skip,replant,valid,sourceOwns,proceduralBotPose=false)=>{
   const math=Object.create(Math),calls={sin:0,cos:0},out=[];for(const name of ['sin','cos'])math[name]=x=>{calls[name]++;return Math[name](x);};
   const make=new Function('Math','THREE','return function(P,_sourceLegsOwnPose){const HIPS=0,KNEEL=2,KNEER=5,_v1=new THREE.Vector3(),_pN=new THREE.Vector3(),_pT=new THREE.Vector3();'+body+'}')(math,THREE);
-  const obj={_oobPoseTailSkip:skip,replant,feetValid:valid,limbs:{legL:{},legR:{}},_fL:new THREE.Vector3(.2,0,.3),_fR:new THREE.Vector3(-.2,0,.4),_fLq:new THREE.Quaternion(.1,.2,.3,.9).normalize(),_fRq:new THREE.Quaternion(-.2,.3,.1,.9).normalize(),_solveLimb(limb,t,p,q,w,side){out.push([t.toArray(),p.toArray(),q.toArray(),w,side]);}};
+  const obj={proceduralBotPose,_oobPoseTailSkip:skip,replant,feetValid:valid,limbs:{legL:{},legR:{}},_fL:new THREE.Vector3(.2,0,.3),_fR:new THREE.Vector3(-.2,0,.4),_fLq:new THREE.Quaternion(.1,.2,.3,.9).normalize(),_fRq:new THREE.Quaternion(-.2,.3,.1,.9).normalize(),_solveLimb(limb,t,p,q,w,side){out.push([t.toArray(),p.toArray(),q.toArray(),w,side]);}};
   make.call(obj,[0,yaw,.1,.2,.3,-.1,-.2,-.3],sourceOwns);return{calls,out};
  };
+ assert.deepEqual(run(next,.5,false,true,false,false,true),{calls:{sin:0,cos:0},out:[]});
  for(const yaw of [0,-0,1e-300,-3.1,1.4,NaN,Infinity])for(const skip of [false,true])for(const replant of [false,true])for(const valid of [false,true])for(const sourceOwns of [false,true]){
   const a=run(old,yaw,skip,replant,valid,sourceOwns),b=run(next,yaw,skip,replant,valid,sourceOwns);assert.deepEqual(b.out,a.out);
   const active=!sourceOwns&&(!skip||replant||!valid);assert.deepEqual(a.calls,{sin:active?2:0,cos:active?2:0});assert.deepEqual(b.calls,{sin:active?1:0,cos:active?1:0});
