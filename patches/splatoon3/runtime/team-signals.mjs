@@ -161,7 +161,8 @@ function touchButtons(hud, G) {
   const box = hud._signalTouch;
   if (!box) return;
   if (touch && box.parentNode !== mobile.root) mobile.root.append(box);
-  box.hidden = !touch || !hud._visible || !me || !!G.match?.paused;
+  const off = !touch || !hud._visible || !me || !!G.match?.paused;
+  if (box.hidden !== off) box.hidden = off; // every write restyles the button
   const up = me?.alive === false ? 'やられた' : 'カモン';
   if (hud._signalTouchUp && hud._signalTouchUp.textContent !== up) hud._signalTouchUp.textContent = up;
 }

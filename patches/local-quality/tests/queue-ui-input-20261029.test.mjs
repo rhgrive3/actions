@@ -1,3 +1,4 @@
+import {MARKER_POSITION} from '../hud-live-cost-adapter.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,6 +10,8 @@ import { installInputPlatform } from '../platform-input.mjs';
 import { installMenuQuality } from '../menu.mjs';
 const read=p=>fs.readFileSync(new URL('../../../'+p,import.meta.url),'utf8');
 const before=JSON.parse(fs.readFileSync(new URL('./fixtures/queue-ui-input-20261029-before.json',import.meta.url))).methods;
+// Markers now move by whole device pixels (hud-live-cost-adapter.mjs). The old code gets that one rule; the rest is compared as it was.
+assert.ok(before.markers.includes(MARKER_POSITION[0].trim()));before.markers=before.markers.replace(MARKER_POSITION[0].trim(),()=>MARKER_POSITION[1].trim());
 function composed(rel){return adaptBuildSource(rel,read('inkwave-public/'+rel));}
 const between=(s,a,b)=>{const start=s.indexOf(a),end=s.indexOf(b,start);assert(start>=0&&end>start,a);return s.slice(start,end);};
 const method=(s,name,env={})=>vm.runInNewContext('({'+s+'}).'+name,env);
