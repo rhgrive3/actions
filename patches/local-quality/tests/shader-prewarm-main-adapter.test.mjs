@@ -278,3 +278,23 @@ test('scripts/build-inkwave.mjs registers match-load-shader-warm.mjs in deferred
     'match-load-shader-warm.mjs must be registered in deferredIntegrationPreloads',
   );
 });
+
+test('range admission waits for the live roster upload before its first draws', async () => {
+  const { fn, events, G } = createMockEnv();
+  const m = { opts: { range:true }, actors: [{ weaponId:'roller' }] }, game = { match:m };
+  let finish, owner;
+  G.fx = { warmMatchInk(match, current) {
+    assert.equal(match, m);
+    owner = current;
+    return new Promise(resolve => { finish = resolve; });
+  } };
+  const pending = fn.call(game, m, { current: () => true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(owner());
+  assert.deepEqual(events, ['warmFirstUseMatchPrograms']);
+  finish(true);
+  await pending;
+  assert.equal(events.at(-1), 'warmFirstDraws');
+  game.match = null;
+  assert.equal(owner(), false);
+});

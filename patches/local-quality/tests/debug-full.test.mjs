@@ -82,3 +82,18 @@ test('a label is missing only when none of its owners could be timed', () => {
   assert.deepEqual(scopes.missing, ['none']); assert.deepEqual(scopes.take().some, [1, 1, 1, 1]);
   scopes.restore();
 });
+
+test('stage texture memory distinguishes delayed uploads and closed CPU bitmaps', () => {
+  const size = { width:1024, height:1024 };
+  const map = { isTexture:true, _iwNativeSize:size, image:{ width:0, height:0 }, format:1023, type:1009 };
+  const alphaMap = { isTexture:true, _iwNativeSize:size, image:size, isCompressedTexture:true, format:37808, _iwUploadPending:true };
+  const world = { scene: { traverse: fn => fn({ material:{ map, alphaMap } }) }, game:{ nativeWorld:{ textureProfile:{ quality:'balanced' } } } };
+  const first = estimateGpuMemory(world, {});
+  assert.equal(first.totalMb, 4);
+  assert.deepEqual(first.nativeTextures, { quality:'balanced', compressedMb:0, otherMb:4, pendingMb:1 });
+  alphaMap._iwUploadPending = false;
+  const next = estimateGpuMemory(world, {});
+  assert.equal(next.totalMb, 5);
+  assert.equal(next.nativeTextures.compressedMb, 1);
+  assert.equal(next.nativeTextures.pendingMb, 0);
+});

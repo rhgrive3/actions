@@ -223,6 +223,7 @@ test('sparring water deaths keep native credit and never produce a weapon TTK', 
   try {
     const { R, s, local, tick } = w;
     w.m.opts.CharacterClass = R.Character;
+    s.m.opts.CharacterClass = R.Character;
     s.sparring = new R.SparringBots(s);
     const bot = s.sparring.spawn({ behavior: 'move', weapon: 'shooter' });
     const fall = () => {
@@ -258,4 +259,59 @@ test('sparring water deaths keep native credit and never produce a weapon TTK', 
     assert.ok(Math.abs(s.sparring.readout().lastTtk - 20 / 60) < 1e-8, 'new life has a fresh combo');
     assert.equal(s.sparring.readout().bestTtk, s.sparring.readout().lastTtk);
   } finally { w.done(); }
+});
+
+test('cold roller selection and pad activation wait for readiness, newer choices and teardown win', async () => {
+  const { G, s, local, done } = await world({ productionComposition:true });
+  const prior = G.fx, jobs = [];
+  G.fx = { ...prior, usesRollerInk: w => w.kind === 'roller', inkVolumes: {
+    prepareRoller: (_, current) => new Promise(resolve => jobs.push({ current, resolve })),
+  } };
+  try {
+    const pending = s.setWeapon('roller');
+    assert.equal(local.weaponId, 'shooter');
+    assert.ok(jobs[0].current());
+    s.setWeapon('charger');
+    assert.equal(jobs[0].current(), false);
+    jobs[0].resolve(true);
+    assert.equal(await pending, false);
+    assert.equal(local.weaponId, 'charger');
+    s.activate({ kind:'weapon', weapon:'roller' });
+    assert.equal(local.weaponId, 'charger');
+    jobs[1].resolve(true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(local.weaponId, 'roller');
+    s.setWeapon('shooter');
+    const late = s.setWeapon('roller');
+    s.dispose();
+    assert.equal(jobs[2].current(), false);
+    jobs[2].resolve(true);
+    assert.equal(await late, false);
+    assert.equal(local.weaponId, 'shooter');
+  } finally { G.fx = prior; done(); }
+});
+
+test('combat bots cannot swing before the shared pack is ready or reappear after removal', async () => {
+  const { G, s, R, done } = await world({ productionComposition:true });
+  const prior = G.fx;
+  let finish, owner;
+  G.fx = { ...prior, usesRollerInk: w => w.kind === 'roller', inkVolumes: {
+    prepareRoller: (_, current) => new Promise(resolve => { finish = resolve; owner = current; }),
+  } };
+  try {
+    s.m.opts.CharacterClass = R.Character;
+    s.sparring = new R.SparringBots(s);
+    const spawn = () => s.addSparringBot({ weapon:'roller', behavior:'combat' });
+    const cancelled = spawn();
+    assert.ok(owner());
+    s.sparring.removeAll();
+    assert.equal(owner(), false);
+    finish(true);
+    assert.equal(await cancelled, null);
+    const pending = spawn();
+    assert.equal(s.sparring.bots.length, 0);
+    finish(true);
+    assert.equal((await pending).weaponId, 'roller');
+    assert.equal(s.sparring.bots.length, 1);
+  } finally { G.fx = prior; s.dispose(); done(); }
 });

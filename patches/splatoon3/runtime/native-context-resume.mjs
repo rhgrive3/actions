@@ -180,6 +180,8 @@ export function createContextResume(game, G, applyQuality, env = globalThis) {
     await reloadStage(world, applyQuality);
     await G.fx?.inkVolumeReady; // asked for again by _rebuildContextTargets
     await step();
+    const inkWarm = G.fx?.warmMatchInk?.(m, current);
+    if (inkWarm) { await inkWarm; await step(); }
     await redrawInk(paint, m._inkLog, step);
     paint.nativeDetail?.contextRestored();
     r._iwPaintWarmGl = null;

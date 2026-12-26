@@ -3,7 +3,7 @@
 export function adaptInkVolumes(rel, code, replaceOnce) {
   const patch = (a, b, why) => { code = replaceOnce(code, a, b, 'ink volume: ' + why); };
   if (rel === 'src/fx/fx.js') {
-    code = "import { G } from '../core/ctx.js';\nimport { withSeparatedPresentationRandom } from '../../patches/splatoon3/runtime/clock.mjs';\nimport { InkVolumes } from '../../patches/local-quality/ink-volume/runtime.mjs';\nimport { loadVolumePack, DEFAULT_INK_VOLUME_URLS, HISSEN_FALLBACK_VOLUME_URL } from '../../patches/local-quality/ink-volume/pack.mjs';\n" + code;
+    code = "import { G } from '../core/ctx.js';\nimport { withSeparatedPresentationRandom } from '../../patches/splatoon3/runtime/clock.mjs';\nimport { usesBucketSlosherSheet } from '../../patches/splatoon3/runtime/projectile-visuals.mjs';\nimport { InkVolumes } from '../../patches/local-quality/ink-volume/runtime.mjs';\nimport { loadVolumePack, DEFAULT_INK_VOLUME_URLS, HISSEN_FALLBACK_VOLUME_URL } from '../../patches/local-quality/ink-volume/pack.mjs';\n" + code;
     patch('    this._sq = new Float32Array(96 * 14); this._sqN = 0;\n  }', `    this._sq = new Float32Array(96 * 14); this._sqN = 0;
     // Original source-derived packs are included and enabled on ordinary boot.
     // Optional overrides remain available to the asset registration API/tests.
@@ -35,6 +35,15 @@ export function adaptInkVolumes(rel, code, replaceOnce) {
       .catch(error => { this.inkVolumeError ||= String(error); return false; });
     return this.inkVolumeReady = Promise.all([pending, ...sources.map(again)]).then(results => results.every(Boolean) ? true : null);
   }
+  usesRollerInk(weapon, id) {
+    const kind = weapon?.behaviorKind || weapon?.kind;
+    return kind === 'roller' || kind === 'brush' || usesBucketSlosherSheet(id);
+  }
+  warmMatchInk(match, current) {
+    if (match.attract || !match.actors?.some(a => !a.rangeTarget &&
+        (!a.sparring || a.sparring.behavior === 'combat') && this.usesRollerInk(a.weapon, a.weaponId))) return null;
+    return this.inkVolumes?.prepareRoller(G.renderer, current);
+  }
   requestHissenFallback() {
     if (this._inkVolumeDisposed) return null;
     if (this._hissenFallbackReady || this.inkVolumes?.assets.has('hissen-fallback')) return this._hissenFallbackReady;
@@ -59,6 +68,9 @@ export function adaptInkVolumes(rel, code, replaceOnce) {
     patch('return { drops: this.dN,', 'return { inkVolumes: this.inkVolumes?.metrics || null, drops: this.dN,', 'telemetry');
   }
   if (rel === 'src/main.js') {
+    patch('    if (m.boss) jobs.push(Promise.resolve(m.boss.model.ready)', `    const inkWarm = G.fx?.warmMatchInk?.(m, () => this.match === m && (!flow || flow.current()));
+    if (inkWarm) jobs.push(inkWarm);
+    if (m.boss) jobs.push(Promise.resolve(m.boss.model.ready)`, 'roster-owned roller warm before admission');
     patch("    await progress(0.85, t('Warming up…'));", "    // Complete the default pack load in the existing warmup phase, before\n    // shader compilation and the first shot.\n    await Promise.all([G.fx.inkVolumeReady, progress(0.85, t('Warming up…'))]);", 'default packs ready before gameplay');
   }
   if (rel === 'src/game/weapons.js') {

@@ -1347,6 +1347,9 @@ test('first draws take what cannot have been shown yet before culled scenery and
   const body = add(root, object('body', { userData: { iwMat: 'skin' } })), twin = { name: 'twin' };
   f.programs.set(twin, { currentProgram: { id: 'twin' } });
   add(scene, object('splash', { visible: false }));
+  const cold = add(scene, object('roller', { visible: false }));
+  cold._iwDeferredInk = true;
+  cold.geometry.index = { array: new Uint16Array(3) };
   add(scene, object('drops', { isInstancedMesh: true, count: 0 }));
   const actors = [{ character: { root, lodSets: [{ list: [body] }], _ditherMat: () => twin } }];
   const order = collectFirstDraws(f.renderer, scene, actors, object('special')).map((j) => (j.material || j.o.material).name);

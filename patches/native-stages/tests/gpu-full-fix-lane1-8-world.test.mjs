@@ -217,7 +217,10 @@ if (!vm.SourceTextModule) {
     assert.deepEqual(env.stats.initializedTextures, [textures.get('b.png')]);
     const t = textures.get('a.png');
     assert.deepEqual(t.mipmaps.map(m => [m.width, m.data[0]]), [[512,42], [256,42], [128,42]]);
+    assert.equal(t._iwUploadPending, true);
+    assert.equal(t._iwNativeSize.width, 512);
     t.onUpdate(t);
+    assert.equal(t._iwUploadPending, false);
     assert.ok(t.mipmaps.every(m => m.data === null));
     assert.equal(t.onUpdate, null);
   });
