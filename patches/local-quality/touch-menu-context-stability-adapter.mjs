@@ -638,6 +638,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
     if (!sameCycle()) return false;
     // These are GPU-owned; accepting the UA event alone cannot restore them.
     G.game?.texlib?.rebake?.();
+    G.fx?.reloadInkVolumes?.();
     if (!sameCycle()) return false;
     if (G.env?.setTheme) {
       G.env.setTheme(G.env.theme);

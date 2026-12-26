@@ -27,6 +27,7 @@ export function createFlightLog({ world, env = globalThis, now = () => env.perfo
 const RANGE_LOSS_KEY = 'inkwave.practiceGpuLoss';
 const KEEP_EVENTS = 24;
 const KEEP_EVENTS_MS = 12000;
+const SAME_LOSS_MS = 50;
 const EVENTS = ['', 'target-lethal-hit', 'local-lethal-hit', 'other-lethal-hit',
   'target-splat', 'local-splat', 'other-splat'];
 export function lastPracticeContextLoss(env = globalThis) {
@@ -90,7 +91,9 @@ export function createPracticeGraphicsDiagnostics({ game, G, env = globalThis, o
     if (last || match !== G.match || !isPracticeMatch(G) || G.level?.native) return;
     const wall = env.Date?.now?.() ?? Date.now(), at = now();
     const source = borrowed || flight;
-    source?.sample();
+    // context-loss.mjs hears the same loss first and has just closed the shared
+    // log's last interval. A second row would hold no frame and hide the stall.
+    if (source?.lastAt?.() == null || at - source.lastAt() >= SAME_LOSS_MS) source?.sample();
     const value = last = {
       v: 1, lossId: (env.performance?.timeOrigin || wall) + ':' + Math.round(at) + ':' + (++seq),
       at: wall, atMs: Math.round(at), mode: 'practice', stage: 'range', hidden: !!env.document?.hidden,

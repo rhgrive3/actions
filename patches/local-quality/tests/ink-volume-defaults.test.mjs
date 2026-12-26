@@ -71,6 +71,35 @@ test('default binary cache reuses verified bytes offline, repairs corruption and
   await assert.rejects(loadVolumePack(url),/cache budget/);assert.equal(entries.size,1,'the slot ceiling also bounds an uncompressed extension');
 });
 
+test('uploaded shapes leave the CPU and a lost context brings the same packs back',async t=>{
+  const f=await fixture({productionComposition:true,fullRuntime:true,extraExports:"export { FX } from './inkwave-public/src/fx/fx.js';export const inkBufferTypes={Uint8Array};export const setInkFetch=(fetcher,cryptoApi)=>{globalThis.fetch=fetcher;globalThis.crypto??=cryptoApi;};"});
+  // One small pack in the transport's own format: a one-frame triangle.
+  const size=3*12+3*12+3*8+3*2+2+4,binary=new f.inkBufferTypes.Uint8Array(size),view=new DataView(binary.buffer);
+  const at={positions:0,normals:36,uvs:72,indices:96,rgba:104};
+  [0,0,0, 1,0,0, 0,1,0].forEach((v,i)=>view.setFloat32(at.positions+i*4,v,true));[0,0,1, 0,0,1, 0,0,1].forEach((v,i)=>view.setFloat32(at.normals+i*4,v,true));
+  [0,0, 1,0, 0,1].forEach((v,i)=>view.setFloat32(at.uvs+i*4,v,true));[0,1,2].forEach((v,i)=>view.setUint16(at.indices+i*2,v,true));binary.fill(255,at.rgba);
+  const level={indexBytes:2,positions:{offset:at.positions,length:9},normals:{offset:at.normals,length:9},uvs:{offset:at.uvs,length:6},indices:{offset:at.indices,length:3}};
+  const manifest={schema:'inkwave-volume-v1',byteLength:size,binary:'pack.bin',binarySHA256:crypto.createHash('sha256').update(binary).digest('hex'),patterns:[{width:1,height:1,fps:30,frames:[{rgba:{offset:at.rgba,length:4},levels:[level,level]}]}]};
+  let loads=0;
+  f.setInkFetch(async target=>{const json=String(target).endsWith('.json');if(json)loads++;return {ok:true,status:200,url:String(target),json:async()=>manifest,arrayBuffer:async()=>binary.buffer.slice(0),clone(){return this;}};},globalThis.crypto);
+  const fx=new f.FX(new f.THREE.Scene(),{quality:1});t.after(()=>fx.dispose());
+  assert.equal(await fx.inkVolumeReady,true,fx.inkVolumeError);assert.equal(loads,2);
+  const batch=()=>fx.inkVolumes.assets.get('roller').patterns[0].frames[0][0],parts=b=>[...Object.values(b.mesh.geometry.attributes),b.mesh.geometry.index];
+  const first=batch(),bytes=parts(first).map(a=>a.array.byteLength),copy=parts(first).map(a=>[...a.array]),sphere=first.mesh.geometry.boundingSphere;
+  assert.equal(first.fringe.geometry.boundingSphere,sphere,'the second pass never needs the vertices either');
+  for(const a of parts(first))a.onUploadCallback();
+  assert.deepEqual(parts(first).map(a=>a.array),[null,null,null,null]);assert.deepEqual(parts(first).map(a=>a.releasedBytes),bytes);
+  assert(first.mesh.instanceMatrix.array&&first.mesh.instanceColor.array,'moving data stays');
+  const camera=new f.THREE.PerspectiveCamera(60,1,.1,100),shot={pos:new f.THREE.Vector3(0,0,-5),vel:new f.THREE.Vector3(0,0,-1),age:0,generation:1,owner:{color:new f.THREE.Color('red')}};
+  const drawn=()=>{fx.inkVolumes.begin(camera);const ok=fx.inkVolumes.submit('roller',shot,1);fx.inkVolumes.end();return ok&&batch().mesh.count;};
+  assert.equal(drawn(),1,'drawing needs no CPU copy');
+  const again=fx.reloadInkVolumes();
+  assert.equal(fx.inkVolumes.assets.size,0);assert.equal(fx.inkVolumes.submit('roller',shot,1),false,'the older effect draws meanwhile');
+  assert.equal(fx.reloadInkVolumes(),again,'a second loss waits for the packs already on their way');
+  assert.equal(await again,true,fx.inkVolumeError);assert.equal(loads,4);
+  assert.deepEqual([...fx.inkVolumes.assets.keys()].sort(),['roller','shooter']);
+  assert.notEqual(batch(),first);assert.deepEqual(parts(batch()).map(a=>[...a.array]),copy,'the same shape, vertex for vertex');assert.equal(drawn(),1);
+});
 
 test('Hissen contour demand is idempotent nonblocking and owned by FX disposal',async t=>{
  const f=await fixture({productionComposition:true,fullRuntime:true,extraExports:"export { FX } from './inkwave-public/src/fx/fx.js';"}),calls=[];let finish;

@@ -107,6 +107,7 @@ export class InkVolumes {
             // depth without hiding the solid surface behind it. Both passes
             // share all geometry and instance buffers, never duplicate sprites.
             const fg=new THREE.BufferGeometry();asset.resources.push(fg);for(const [key,a] of Object.entries(g.attributes))fg.setAttribute(key,a);fg.setIndex(g.index);fg.setDrawRange(opaque.length,partial.length);
+            fg.boundingSphere=g.boundingSphere;for(const a of [...Object.values(g.attributes),g.index])a.onUpload(releaseVolumeArray);
             const fringe = new THREE.InstancedMesh(fg,fringeMaterial,1); createdMeshes.push(fringe); fringe.instanceMatrix=mesh.instanceMatrix; fringe.instanceColor=mesh.instanceColor;
             const b0=(f%cols+.5/p.width)/cols, b1=(Math.floor(f/cols)+.5/p.height)/rows;
             const b2=(f%cols+1-.5/p.width)/cols, b3=(Math.floor(f/cols)+1-.5/p.height)/rows;
@@ -264,6 +265,10 @@ function validateMesh(d) {
 function upload(attribute, range, count) {
   range.count = count * attribute.itemSize; attribute.updateRanges.length = 0; attribute.updateRanges.push(range); attribute.needsUpdate = true;
 }
+// Nothing on the CPU reads a shape again once the GPU has it. Kept, the shapes of
+// the bundled packs hold 35 MB for the whole session. After a context loss the
+// owner registers the packs again (FX.reloadInkVolumes).
+function releaseVolumeArray() { this.releasedBytes = this.array.byteLength; this.array = null; }
 // The renderer clears ranges after bufferSubData; an initial bufferData needs
 // explicit clearing so an obsolete range cannot leak into a later update.
 function clearVolumeUploadRanges() { this.clearUpdateRanges(); }

@@ -534,6 +534,9 @@ export function buildNativeWorld(game,map,current){
   // Only activated NativeLevel data remains authoritative after publication.
   data.faceTriangles=null;
   disposeOldWorld(game,snapshot);
+  // Closures made in this function live as long as the stage and share its
+  // variables: the menu world they would keep is 12 MB (V8) to 25 MB (JSC).
+  snapshot=null;
  }catch(error){
   let activeFailure=current()&&(!signal.aborted||rendererFailure!==null);
   controller.abort(error);

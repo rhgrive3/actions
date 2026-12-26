@@ -5,6 +5,7 @@
 // made again here, in this order, while the match stays paused:
 //   baked textures, sky, reflections, post targets   Renderer._rebuildContextTargets
 //   stage vertices and pictures                       loaded again (applyNativeQuality)
+//   flying ink shapes                                 loaded again (FX.reloadInkVolumes)
 //   ink atlas                                         drawn again from the ink log
 //   fine ink pages                                    drawn again from their records
 // Everything else still has its CPU arrays and Three sends it on first use.
@@ -177,6 +178,7 @@ export function createContextResume(game, G, applyQuality, env = globalThis) {
     while (stats.state === 'running' && stats.received < stats.sent) await step();
     if (stats.state !== 'running' || !m._inkLog?.complete) throw Error('Match thread stopped');
     await reloadStage(world, applyQuality);
+    await G.fx?.inkVolumeReady; // asked for again by _rebuildContextTargets
     await step();
     await redrawInk(paint, m._inkLog, step);
     paint.nativeDetail?.contextRestored();

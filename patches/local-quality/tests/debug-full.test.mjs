@@ -52,6 +52,8 @@ test('GPU memory is counted once per object', () => {
   const mesh = { material: { map, uniforms: { a: { value: map } } }, geometry }, rt = { isRenderTarget: true, width: 512, height: 512, texture: t(512, 512), depthBuffer: true, samples: 0 };
   const m = estimateGpuMemory({ scene: { traverse: fn => { fn(mesh); fn(mesh); } }, paint: { rt } }, {});
   assert.deepEqual([m.textures, m.geometry, m.targets, m.totalMb], [{ n: 1, mb: 4 }, { n: 1, mb: 1 }, { n: 2, mb: 2 }, 7]);
+  geometry.attributes.position = { array: null, count: 87381, releasedBytes: 1048576 };
+  assert.equal(estimateGpuMemory({ scene: { traverse: fn => fn(mesh) } }, {}).geometry.mb, 1, 'a shape whose CPU copy is gone is still on the GPU');
 });
 
 test('the flight log keeps 90 seconds and reads only counters', () => {

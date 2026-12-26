@@ -19,7 +19,21 @@ export function adaptInkVolumes(rel, code, replaceOnce) {
     patch('  setCollider(fn) { this.collider = fn; }', `  setCollider(fn) { this.collider = fn; }
   async loadInkVolume(name, url, options) {
     const pack = await loadVolumePack(url, options);
+    (this._inkVolumeSources ||= new Map()).set(name, url);
     return this.registerInkVolume(name, pack);
+  }
+  // A lost context takes the uploaded shapes with it, and their CPU copies are
+  // gone. Until a pack is back its ink is drawn as before the packs had loaded.
+  // A pack that is still on its way registers by itself.
+  reloadInkVolumes() {
+    const sources = [...this._inkVolumeSources || []].filter(([name]) => this.inkVolumes?.assets.has(name));
+    if (this._inkVolumeDisposed || !sources.length) return this.inkVolumeReady;
+    const pending = this.inkVolumeReady, options = { signal: this._inkVolumeAbort?.signal };
+    for (const [name] of sources) this.inkVolumes.unregister(name);
+    const again = ([name, url]) => loadVolumePack(url, options)
+      .then(pack => { withSeparatedPresentationRandom(() => this.registerInkVolume(name, pack)); return true; })
+      .catch(error => { this.inkVolumeError ||= String(error); return false; });
+    return this.inkVolumeReady = Promise.all([pending, ...sources.map(again)]).then(results => results.every(Boolean) ? true : null);
   }
   requestHissenFallback() {
     if (this._inkVolumeDisposed) return null;

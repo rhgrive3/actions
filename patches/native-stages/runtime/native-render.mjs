@@ -1015,7 +1015,7 @@ function* objectBoundingSphereSteps(g,bounds,prepared,pad=0){
  if(!Number.isFinite(sphere.radius))g.computeBoundingSphere();
 }
 
-function releaseArray(){this.array=null;}
+function releaseArray(){this.releasedBytes=this.array?.byteLength||0;this.array=null;}
 
 // GPU-only exact compaction. Collision/chart arrays and exporter object IDs
 // are never modified. Include the existing normalized cone byte in the key:
@@ -1826,6 +1826,9 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  if(!nativePerfDisabled('draw-order'))orderNativeDraws(group);
  if(occlusion)yield* installNativeOcclusion(group,metrics);
  completed=true;
+ // The rewritten vertices are in the meshes now. The display's own closures would
+ // otherwise hold this second copy (11 MB on inkblot) for the whole match.
+ zfPlan.overrideByObject.clear();
  return {group,inkTopology,takeInkDisplayPositions(){const positions=inkDisplayPositions;inkDisplayPositions=null;return positions;},optimizationMetrics:optimization?optimizationMetrics:null,currentTextures(){return liveTextures;},updateTextures(next,quality){
   const bgReceive=quality!=='low';
   for(const mesh of bgShadowMeshes)mesh.receiveShadow=bgReceive;

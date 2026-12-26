@@ -38,7 +38,7 @@ export function estimateGpuMemory(world, R) {
   const buffer = a => {
     const data = a?.isInterleavedBufferAttribute ? a.data : a;
     if (!data?.array && !data?.count || seen.has(data)) return; seen.add(data);
-    sum.geometry[0]++; sum.geometry[1] += data.array?.byteLength || 0;
+    sum.geometry[0]++; sum.geometry[1] += data.array?.byteLength ?? data.releasedBytes ?? 0;
   };
   values(world.scene, 'scene');
   world.scene?.traverse(o => {
