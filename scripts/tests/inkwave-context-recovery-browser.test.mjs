@@ -15,7 +15,7 @@ const proof = () => {
     lostEvent: { type: 'webglcontextlost', trusted: true }, restoredEvent: { type: 'webglcontextrestored', trusted: true }, seed: { area: 1 },
     lost: state, afterResumeAttempts: { ...state, counts: [...state.counts], actors: structuredClone(state.actors) },
     identities: { match: true, paint: true, grid: true, counts: true, overlay: true, everyGridByte: true },
-    dialog: { count: 1, role: 'alertdialog', connected: true, buttons: 1 },
+    dialog: { count: 1, role: 'alertdialog', connected: true, buttons: ['切れる直前の記録をコピー', 'ゲームを再読み込み'] },
     terminal: { contextLost: true, glRestored: true, frozen: false, startResult: false, attractResult: false, observedRAF: 120, directFrames: 60 },
     ordinary: { before: { time: 171, gameTime: 9 }, paused: { time: 171, gameTime: 9, paused: true }, resumed: { time: 170, gameTime: 10, paused: false } } };
 };
@@ -33,7 +33,7 @@ for (const key of ['match', 'paint', 'grid', 'counts', 'overlay', 'everyGridByte
 });
 test('receipt rejects synthetic event, missing restoration, duplicate UI and frozen-only false pass', () => {
   for (const mutate of [r => r.lostEvent.trusted = false, r => r.restoredEvent.trusted = false, r => r.terminal.glRestored = false,
-    r => r.dialog.count = 2, r => r.dialog.connected = false, r => r.terminal.frozen = true, r => r.stages.pop(),
+    r => r.dialog.count = 2, r => r.dialog.connected = false, r => r.dialog.buttons.shift(), r => r.terminal.frozen = true, r => r.stages.pop(),
     r => r.ordinary.resumed.time++, r => r.afterResumeAttempts.counts[0]++, r => r.terminal.startResult = true,
     r => r.terminal.observedRAF = 119, r => r.seed.area = 0, r => r.afterResumeAttempts.actors[0].pos[0] = 1]) {
     const r = proof(); mutate(r); assert.throws(() => validateContextRecoveryReceipt(r));

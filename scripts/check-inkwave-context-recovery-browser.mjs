@@ -385,7 +385,7 @@ export async function nativeContextRecoveryProof() {
       counts: paint.counts === counts, overlay: g.R._contextRecoveryOverlay === overlay,
       everyGridByte: grid.length === savedGrid.length && grid.every((value, i) => value === savedGrid[i]) };
     receipt.dialog = { count: document.querySelectorAll('.iw-webgl-recovery').length, role: overlay.getAttribute('role'),
-      connected: overlay.isConnected, buttons: overlay.querySelectorAll('button').length, text: overlay.textContent };
+      connected: overlay.isConnected, buttons: [...overlay.querySelectorAll('button')].map(button => button.textContent), text: overlay.textContent };
     receipt.terminal = { contextLost: g.R._contextLost, glRestored: !gl.isContextLost(), frozen: g.frozen,
       startResult, attractResult, observedRAF: receipt.rafObservation.callbacks, directFrames: 60 };
   };
@@ -443,7 +443,7 @@ export function validateContextRecoveryReceipt(receipt) {
   assert.deepEqual(receipt.afterResumeAttempts.actors, receipt.lost.actors);
   assert.deepEqual(receipt.afterResumeAttempts.counts, receipt.lost.counts);
   assert.equal(receipt.afterResumeAttempts.paused, true); assert.equal(receipt.dialog.count, 1); assert.equal(receipt.dialog.role, 'alertdialog');
-  assert.equal(receipt.dialog.connected, true); assert.equal(receipt.dialog.buttons, 1);
+  assert.equal(receipt.dialog.connected, true); assert.deepEqual(receipt.dialog.buttons, ['切れる直前の記録をコピー', 'ゲームを再読み込み']);
   assert.equal(receipt.terminal.contextLost, true); assert.equal(receipt.terminal.glRestored, true);
   assert.equal(receipt.terminal.frozen, false); assert.equal(receipt.terminal.startResult, false); assert.equal(receipt.terminal.attractResult, false);
   assert.equal(receipt.terminal.observedRAF, 120); assert.equal(receipt.terminal.directFrames, 60);

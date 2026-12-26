@@ -72,7 +72,7 @@ function assertTurfWorkflowRoute(workflow) {
  assert(core,'Default core job must exist');
  const steps=core.split(/^      - /m);
  const execution=steps.find(step=>step.startsWith('name: Verify all Turf finish cases on emitted site\n'));
- assert.equal(execution, 'name: Verify all Turf finish cases on emitted site\n        run: node scripts/run-inkwave-turf-finish-isolated.mjs . emitted .ci-scratch/turf-finish _site\n');
+ assert.equal(execution, 'name: Verify all Turf finish cases on emitted site\n        id: emitted_turf_finish\n        run: node scripts/run-inkwave-turf-finish-isolated.mjs . emitted .ci-scratch/turf-finish _site\n');
  const sharedBuild=workflow.split('  build_site:\n')[1]?.split('  validate_core:\n')[0];
  assert(sharedBuild && sharedBuild.includes('node scripts/build-inkwave.mjs inkwave-public _site\n'),
    'Emitted site must be built at the exact source in the dedicated build job');
@@ -91,7 +91,7 @@ function assertTurfWorkflowRoute(workflow) {
  assert(core.includes('test "$(git rev-parse HEAD)" = "$SOURCE_SHA"'),'Checkout must be immutable');
  assert(core.includes('scripts/tests/run-inkwave-turf-finish-isolated.test.mjs'),'This workflow guard must remain wired');
  const evidence=steps.find(step=>step.startsWith('name: Retain bounded Turf finish evidence\n'));
- assert(evidence && evidence.includes('        if: always()\n') && evidence.includes('        uses: actions/upload-artifact@v4\n'));
+ assert(evidence && evidence.includes("        if: always() && (steps.emitted_turf_finish.outcome == 'success' || steps.emitted_turf_finish.outcome == 'failure' || steps.emitted_turf_finish.outcome == 'cancelled')\n") && evidence.includes('        uses: actions/upload-artifact@v4\n'));
  assert(evidence.includes('          path: .ci-scratch/turf-finish/\n') && evidence.includes('          if-no-files-found: error\n'));
  assert(evidence.includes('          name: inkwave-turf-finish-${{ env.SOURCE_SHA }}-${{ github.run_attempt }}\n'));
 }
