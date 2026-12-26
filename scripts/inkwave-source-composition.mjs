@@ -55,6 +55,7 @@ import { adaptSwimmerMenus } from '../patches/local-quality/squid-art.mjs';
 import { adaptTouchMenuContextStability } from '../patches/local-quality/touch-menu-context-stability-adapter.mjs';
 import { adaptTabletTouchResponsiveness } from '../patches/local-quality/tablet-touch-responsiveness-adapter.mjs';
 import { adaptBrushRapidFireUi } from '../patches/local-quality/brush-rapid-fire-ui-adapter.mjs';
+import { adaptHudLiveCost } from '../patches/local-quality/hud-live-cost-adapter.mjs';
 import { adaptMapOpenStability } from '../patches/local-quality/map-open-stability-adapter.mjs';
 import { adaptSparseMinimap } from '../patches/local-quality/minimap-sparse-adapter.mjs';
 import { adaptQueueWeapons20261031 } from '../patches/local-quality/queue-weapons-20261031-adapter.mjs';
@@ -374,6 +375,8 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.weaponIcons !== false) code = rel === 'src/ui/menus.js' ? adaptSwimmerMenus(code) : adaptWeaponIcons(rel, code);
   if (options.uiFonts !== false) code = adaptUiFonts(rel, code, replaceOnce);
   if (options.sparseMinimap !== false) code = adaptSparseMinimap(rel, code, replaceOnce);
+  // After every HUD pass: anchors are the final text.
+  if (options.nonWasmWaste !== false && options.brushRapidFireUi !== false) code = adaptHudLiveCost(rel, code, replaceOnce);
   return adaptGameReadinessProfile(rel, code);
 }
 

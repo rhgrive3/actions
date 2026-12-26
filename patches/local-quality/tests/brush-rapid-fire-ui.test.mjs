@@ -223,7 +223,7 @@ test('touch preset choice survives a reload and never replaces a saved layout', 
   assert.equal(legacy._cfg('fire').dx,.61);
 });
 
-test('brushFire button visibility tracks equipped brush weapon, layout editor, ink ring, and releases cleanly on weapon switch', async () => {
+test('brushFire button visibility tracks equipped brush weapon, layout editor, low ink, and releases cleanly on weapon switch', async () => {
   const { MobileInput } = await loadComposedMobile({ w: 1024, h: 768 });
   const owner = { lastDevice: 'touch' };
   const mob = new MobileInput({}, owner);
@@ -253,11 +253,10 @@ test('brushFire button visibility tracks equipped brush weapon, layout editor, i
   assert.equal(mob._hitButton(mob._hitBoxes.brushFire.x, mob._hitBoxes.brushFire.y), null);
   assert.equal(mob._hitButtonTarget(els.brushFire), null);
 
-  // Brush weapon equipped: brushFire becomes visible, mirrors ink/low-ink, and accepts hold + aim drag.
+  // Brush weapon equipped: brushFire becomes visible, mirrors low-ink, and accepts hold + aim drag.
   mob.setHud({ weapon: 'catalog', brush: true, ink: 0.4, inkLow: true });
   assert.equal(els.brushFire.hidden, false);
   assert.equal(els.brushFire.classList.contains('is-hidden'), false);
-  assert.equal(els.brushFire.style.getPropertyValue('--ink'), '0.40');
   assert.equal(els.brushFire.classList.contains('is-low'), true);
 
   const b = mob._hitBoxes.brushFire;
