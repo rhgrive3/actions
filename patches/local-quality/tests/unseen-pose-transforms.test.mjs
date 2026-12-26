@@ -95,3 +95,61 @@ test('procedural Worker bots keep moving weapon anchors and leave the local rig 
     }
   } finally { api.reset(); }
 });
+
+test('Worker bot pose shortcuts preserve both firing sockets, throw hand, recoil and blink RNG', async () => {
+  // Keep #2368's native procedural rig in the control, including the same
+  // skipped leg IK and tail. Re-enable its original controller, foot targets,
+  // arm Euler mirrors, expression channels and full recoil overlay.
+  function control(rel, source) {
+    if (rel === 'patches/splatoon3/runtime/weapon-detail-motion.mjs')
+      return source.replace('if (ch.proceduralBotPose) {', 'if (false) {');
+    if (rel !== 'src/game/character.js') return source;
+    return source.replaceAll('if (this.proceduralBotPose) {', 'if (false) {')
+      .replace('if (!this.proceduralBotPose) this.sourceMotion?.advance', 'this.sourceMotion?.advance')
+      .replace('if (!this.proceduralBotPose) for (let i = 0; i < 2; i++)', 'for (let i = 0; i < 2; i++)');
+  }
+  const rigs = await Promise.all([control, null].map(async moduleTransform => {
+    const api = await sourceLoadedActorFixture({ random: () => .4, sourceOnly: true, moduleTransform });
+    const { G, Actor, Character, THREE } = api;
+    G.poseUnseen = G.proceduralBotPoses = true;
+    const actor = new Actor({ team: 1, name: 'bot', isBot: true, weapon: 'shooter', CharacterClass: Character });
+    const ch = actor.character;
+    G.scene.add(ch.root);
+    G.actors.push(actor);
+    await ch._sourceMotionLoader;
+    const counts = { advances: 0, random: 0 };
+    const advance = ch.sourceMotion.advance, rng = ch.rng;
+    ch.sourceMotion.advance = function (...args) { counts.advances++; return advance.apply(this, args); };
+    ch.rng = function () { counts.random++; return rng.call(this); };
+    return { api, actor, ch, counts, v: new THREE.Vector3() };
+  }));
+  try {
+    for (const [index, weapon] of ['shooter', 'charger', 'splatling', 'blaster', 'dualies', 'roller', 'slosher'].entries()) {
+      for (const { actor } of rigs) actor.setWeapon(weapon);
+      for (const hz of [30, 60, 120]) for (let i = 0; i < 72; i++) {
+        const poses = rigs.map(({ api, actor, ch, counts, v }) => {
+          const dt = 1 / hz, firing = i >= 20 && i < 57;
+          api.G.time += dt;
+          ch.root.position.z += dt * 5;
+          ch.root.rotation.y += dt * 3;
+          if (firing && i % 6 === 0) ch.trigger('shoot', { hand: (i / 6) % 2 });
+          if (i === 64) ch.trigger('throw');
+          const s = actor.anim;
+          Object.assign(s, { form: i < 8 ? 'swim' : 'kid', grounded: i < 30 || i > 42, speed: 5,
+            firing, rolling: firing && weapon === 'roller', charge: firing && weapon === 'charger' ? .8 : 0,
+            subAim: i >= 58 && i < 64, turnRate: 3, aimPitch: .55 * Math.sin(i * .1 + index), isBot: true });
+          ch.update(dt, s);
+          assert.equal(ch._botRecoil, undefined);
+          return [counts.random, ch.hipDrop, ch.rcP, ch.rcZ, ch.aimReady(),
+            ...ch.getMuzzleHand(v, 0).toArray(), ...ch.getMuzzleHand(v, 1).toArray(),
+            ...ch.getHeadPosition(v).toArray(), ...ch.bones.handL.getWorldPosition(v).toArray(),
+            ...(ch.getAimMuzzle(v, s.aimPitch) ? v.toArray() : [])];
+        });
+        assert.deepEqual(poses[1], poses[0], weapon + ' ' + hz + ' Hz frame ' + i);
+      }
+    }
+    assert.ok(rigs[0].counts.advances > 0);
+    assert.equal(rigs[1].counts.advances, 0);
+    assert.ok(rigs[1].counts.random > 0);
+  } finally { for (const { api } of rigs) api.reset(); }
+});

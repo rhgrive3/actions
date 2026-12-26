@@ -1,3 +1,4 @@
+import { packedKeys } from '../runtime/match-bridge.mjs';
 import { senderExports, installSender } from './match-worker-wire-fixture.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -84,13 +85,13 @@ test('grouped Trizooka hits during spawn armor clone safely without disturbing t
   assert(ledger?.has(attacker));
   const first = await reply(3);
   assert.deepEqual(first.armor, { hp: 0, remaining: startingTime, breakRemaining: f.profile.spawnArmor.breakDelay });
-  assert.equal(first.body.values[first.body.keys.indexOf('hp')], 100);
+  assert.equal(first.body.values[packedKeys(first.body.keys).indexOf('hp')], 100);
   directOrSplash(120);
   const next = await reply(4);
   assert.deepEqual(next.armor, first.armor);
   assert.equal(victim.s3.spawnArmor.groupPenetration, ledger);
   assert.equal(victim.hp, 80, 'the 100 HP absorption threshold applies once across the two contacts');
-  assert.equal(next.body.values[next.body.keys.indexOf('hp')], victim.hp);
+  assert.equal(next.body.values[packedKeys(next.body.keys).indexOf('hp')], victim.hp);
   for (let i = 0; i < 30; i++) f.advanceSpawnProtection(victim, 1 / 60);
   assert.equal((await reply(5)).armor, null);
 });

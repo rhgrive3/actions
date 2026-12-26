@@ -1,3 +1,4 @@
+import { packedKeys } from '../runtime/match-bridge.mjs';
 import { senderExports, installSender } from './match-worker-wire-fixture.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -97,7 +98,7 @@ test('native Worker Dualies replay the real startup, tumble and retirement, incl
     assert.equal(view.a.ink, a.ink);
     assert.notEqual(view.a.weaponRunner, a.weaponRunner);
     if (a.weaponRunner.dodge) assert.notEqual(view.a.weaponRunner.dodge, a.weaponRunner.dodge);
-    assert.equal(packet.actors[0].runner.keys.includes('dodge') && !!a.weaponRunner.dodge, false);
+    assert.equal(packedKeys(packet.actors[0].runner.keys).includes('dodge') && !!a.weaponRunner.dodge, false);
     return seen;
   };
   let tick = 0;
