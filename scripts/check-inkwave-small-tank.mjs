@@ -50,11 +50,24 @@ try {
   startup.kid=kid;save();
   assert.equal(kid.form,'kid');assert(kid.hudVisible);assert.equal(kid.canvasVisibility,'hidden','kid form hides the on-screen tank');
   assert.equal(kid.opaque,0,'kid form does not paint the on-screen tank');assert(kid.level<.6,'the tank level still follows the ink');
-  await page.keyboard.down('ShiftLeft');
-  await page.waitForFunction(()=>{window.__inkwave._frame(1/30);return window.__G.local.form==='squid';},null,{timeout:60000});
+  // Hold the squid control of the running input mode. A touch phone in portrait shows the
+  // rotate notice and takes no game input, so squid form is entered in landscape, carried
+  // through the portrait sizes, and pressed again whenever a resize has released the touch.
+  const holdSquid=async()=>{
+   if(useWebkit)await page.evaluate(()=>{
+    const touch=window.__G.input.mobile;if(touch.down('squid'))return;
+    const button=touch.els.squid,r=button.getBoundingClientRect();
+    button.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,composed:true,pointerId:71,pointerType:'touch',isPrimary:true,button:0,buttons:1,clientX:r.x+r.width/2,clientY:r.y+r.height/2}));
+   });
+   else await page.keyboard.down('ShiftLeft');
+   await page.waitForFunction(()=>{window.__inkwave._frame(1/30);return window.__G.local.form==='squid';},null,{timeout:60000});
+  };
+  if(useWebkit){await page.setViewportSize({width:960,height:640});await page.evaluate(()=>window.__inkwave._frame(1/30));}
+  await holdSquid();
   for(const [width,height] of [[320,568],[360,800],[390,844],[960,640],[320,200],[844,390],[960,640]]) {
    await page.setViewportSize({width,height});
    const caseStarted=Date.now();
+   if(useWebkit&&width>height){await page.evaluate(()=>window.__inkwave._frame(1/30));await holdSquid();}
    const row=await page.evaluate(async()=>{
     const G=window.__G,g=window.__inkwave,h=G.hud,cv=h.tankCanvas,a=G.local;
     // DPR2 on software GPUs settles its live HUD level more slowly. Use an
