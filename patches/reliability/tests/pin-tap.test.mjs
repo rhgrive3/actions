@@ -135,11 +135,11 @@ test('#920 move slop is inclusive, pointer-scoped and does not swallow a fresh l
 function attachMapController(h) {
   const rel = 'src/game/player.js';
   const source = adaptQualitySource(rel, adaptReliability(rel, adaptTouchLayout(rel, adaptSource(rel, read(rel)))));
-  const start = source.indexOf('  setTurfMap('), end = source.indexOf('  updateMapInput()', start);
+  const start = source.indexOf('  canOpenTurfMap('), end = source.indexOf('  updateMapInput()', start);
   assert.ok(start >= 0 && end > start);
   // Execute the production latch method; only unrelated gameplay cancellation
   // is a spy. Diorama state is intentionally not rendered between events.
-  const Controller = new Function('cancelMapGameplay', `return class { cancelForMapTakeover() { cancelMapGameplay(this); } ${source.slice(start, end)} }`)(() => {});
+  const Controller = new Function('cancelMapGameplay', 'G', `return class { cancelForMapTakeover() { cancelMapGameplay(this); } ${source.slice(start, end)} }`)(() => {}, h.G);
   const c = new Controller(); c.input = { navigationDevice: 'touch' }; c.mapHeld = false;
   c.setTurfMap(true); h.G.match.controller = c;
   return c;
