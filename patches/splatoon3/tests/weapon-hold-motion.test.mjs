@@ -167,6 +167,44 @@ test('shooters and blasters fire from beside the right cheek, not the chest', as
   assert.deepEqual(registry.weaponHold('s3-shelter-normal', base), base, 'brellas share the shooter kind but not its calibration');
 });
 
+test('a brella trails behind the hip in one hand, aims level and kicks up over the head; the gameplay muzzle is unchanged', async () => {
+  const api = await production(), { G, THREE } = api, C = api.CHARACTER_CHANNELS;
+  const run = async (id, enabled) => {
+    const ch = await rig(api, id), st = state(), rows = []; ch.s3WeaponFamilyMotionEnabled = enabled;
+    for (let f = 0; f < 300; f++) {
+      st.firing = f >= 60 && f < 170;
+      if (f >= 240) { st.speed = 5.7; st.localMove = { x: 0, z: 1 }; }
+      if (f === 60 || f === 120) ch.trigger('shoot');
+      G.time += 1 / 60; ch.update(1 / 60, st); ch.root.updateMatrixWorld(true);
+      const hand = kidPoint(api, ch, ch.bones.handR), left = kidPoint(api, ch, ch.bones.handL), tip = kidPoint(api, ch, ch.weapon.muzzle);
+      const d = new THREE.Vector3(0, 0, 1).transformDirection(ch.weapon.off.matrixWorld).transformDirection(ch.kid.matrixWorld.clone().invert());
+      rows.push({ hand, left, tip, d, up: Math.asin(d.y) * 180 / Math.PI, game: ch.kid.worldToLocal(ch.getMuzzle(new THREE.Vector3())), ikl: ch.P[C.IKL], w: ch.wAim, err: ch.ikErr.slice(), reach: ch.lReach });
+    }
+    ch.dispose(); return rows;
+  };
+  for (const id of ['s3-shelter-normal', 's3-shelter-wide', 's3-shelter-compact', 's3-shelter-focus']) {
+    const before = await run(id, false), now = await run(id, true);
+    for (const f of [50, 235, 290]) {
+      const r = now[f];
+      assert.ok(r.d.z < -.7 && r.d.x < -.1 && r.up < -5 && r.up > -40, `${id} frame ${f}: canopy behind, right, tip down (${r.up.toFixed(0)} deg)`);
+      assert.equal(r.ikl, 0, `${id} frame ${f}: one hand`); assert.ok(r.hand.x < -.15 && r.hand.y < .68, `${id}: fist beside the hip`);
+      assert.ok(r.reach < .05, `${id} frame ${f}: the free arm does not twist the chest`);
+    }
+    assert.ok(Math.abs(now[118].up) < 4 && now[118].left.z > now[118].hand.z + .18 && now[118].err[0] < .002, `${id}: level aim, left hand out along the shaft`);
+    assert.ok(Math.max(...now.slice(121, 127).map(r => r.up)) > 58, `${id}: kick`);
+    assert.ok(now[131].up > 10 && now[131].up < 45 && Math.abs(now[150].up) < 4, `${id}: down again in under half a second`);
+    for (let f = 0; f < now.length; f++) {
+      assert.ok(now[f].tip.y > -.06, `${id} frame ${f}: tip through the floor (${now[f].tip.y.toFixed(3)})`);
+      // shots start at aim muzzle x (1-w) + this muzzle x w (weapons.js _muzzle)
+      if (f < 240) assert.ok(now[f].w * now[f].game.distanceTo(before[f].game) < .08, `${id} frame ${f}: shot origin`);
+      if (f === 120) assert.ok(now[f].game.distanceTo(before[f].game) < .005, `${id} frame ${f}: shot origin on the shot`);
+    }
+    // the next shot starts exactly where it did
+    assert.ok(now[118].game.distanceTo(before[118].game) < .001, `${id}: settled gameplay muzzle`);
+    for (const pose of ['carry', 'run', 'aim']) assert.ok(api.registry.weaponHold(id, { carry: {}, run: {}, aim: {} })[pose], 'native hold entry untouched');
+  }
+});
+
 test('a stringer draws with the left hand on the string; at rest it hangs in the right hand', async () => {
   const api = await production(), ch = await rig(api, 's3-stringer-normal'), st = state();
   for (let f = 0; f < 60; f++) ch.update(1 / 60, st);

@@ -287,3 +287,29 @@ test('online handoff discards a previous auto trial even with offline force enab
     assert.equal(game.renderFirstTrialActive(), false);
   }
 });
+
+
+test('authoritative replies from the match Worker cannot land between render-first halves', () => {
+  for (const query of ['?renderFirst=1', '?renderFirst=auto']) {
+    const { game, log } = build(query);
+    game.match._simulationOwner = { ownsJumpAim: true };
+    game._iwRenderFirstAuto = { on: true, trial: .1 };
+    game._loop(1 / 60);
+    assert.deepEqual(log, ['sim1', 'present1:A:' + (1 / 60)], query);
+    assert.equal(game.dynN, 1, 'no Worker trial holds dynamic resolution');
+    assert.equal(game._iwRenderFirstAuto, null);
+    assert.ok(!game._iwPendingPresent);
+  }
+});
+test('an existing local split drains once without drawing on Worker handoff; Verify remains local', () => {
+  const { game, log } = build('?renderFirst=1');
+  game._loop(1 / 60);
+  assert.deepEqual(log, ['sim1']);
+  game.match._simulationOwner = { ownsJumpAim: true };
+  game._loop(1 / 60);
+  assert.deepEqual(log.slice(1), ['present1:A:' + (1 / 60) + ':nodraw', 'sim2', 'present2:A:' + (1 / 60)]);
+  game.match._simulationOwner = { ownsJumpAim: false };
+  const at = log.length;
+  game._loop(1 / 60); game._loop(1 / 60);
+  assert.deepEqual(log.slice(at), ['sim3', 'present3:A:' + (1 / 60), 'flush', 'sim4']);
+});

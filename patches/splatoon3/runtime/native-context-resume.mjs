@@ -104,6 +104,7 @@ async function reloadStage(world, applyQuality) {
   await world.qualityOperation?.promise;
   world.textureProfile = world.displayOptimization = null;
   world.display.currentTextures = undefined;
+  world.contextResumed();
   await applyQuality();
   if (!world.textureProfile) throw Error('Stage not loaded: ' + (world.metrics.qualityError || 'cancelled'));
 }
@@ -150,6 +151,7 @@ export function createContextResume(game, G, applyQuality, env = globalThis) {
     end();
     own.R._contextLost = own.R._contextLostInMatch = true;
     own.match.paused = true;
+    own.match._simulationOwner?.cancelForContextLoss?.();
     own.R._showContextRecovery();
     own.R.renderer.domElement.__nativeGpuNote?.();
   }

@@ -20,10 +20,8 @@ function storage() {
   try { return globalThis.localStorage || null; } catch { return null; }
 }
 
-/** 0 = default native budget, 1/2 = stepped down after a context loss here. */
-export function nativeGpuTier(store = storage(), now = Date.now()) {
+function tierFromRecord(raw, now) {
   try {
-    const raw = store?.getItem(STORAGE_KEY);
     if (!raw) return 0;
     const value = JSON.parse(raw), tier = Math.trunc(Number(value?.tier));
     if (!Number.isFinite(tier) || tier <= 0 || value.v !== TIER_RECORD) return 0;
@@ -32,10 +30,40 @@ export function nativeGpuTier(store = storage(), now = Date.now()) {
   } catch { return 0; }
 }
 
+/** 0 = default native budget, 1/2 = stepped down after a context loss here. */
+export function nativeGpuTier(store = storage(), now = Date.now()) {
+  try { return tierFromRecord(store?.getItem(STORAGE_KEY), now); } catch { return 0; }
+}
+
+function readTierEvidence(store, now) {
+  if (!store) return null;
+  try {
+    const raw = store.getItem(STORAGE_KEY);
+    return { raw, tier: tierFromRecord(raw, now) };
+  } catch { return null; }
+}
+
+function saveTierAfterLoss(store, now) {
+  const before = readTierEvidence(store, now);
+  const tierBefore = before?.tier ?? null;
+  const requestedTier = Math.min(NATIVE_GPU_MAX_TIER, (tierBefore ?? 0) + 1);
+  let tierStatus = store ? 'unconfirmed' : 'storage-unavailable';
+  let after = null;
+  if (store) {
+    const raw = JSON.stringify({ v: TIER_RECORD, tier: requestedTier, at: now });
+    try { store.setItem(STORAGE_KEY, raw); }
+    catch { tierStatus = 'write-denied'; }
+    after = readTierEvidence(store, now);
+    if (tierStatus === 'unconfirmed' && after?.raw === raw && after.tier === requestedTier) {
+      tierStatus = tierBefore === NATIVE_GPU_MAX_TIER ? 'already-max' : 'saved';
+    }
+  }
+  return { tier: after?.tier ?? null, requestedTier, tierBefore, tierStatus };
+}
+
 export function recordNativeContextLoss(store = storage(), now = Date.now()) {
-  const tier = Math.min(NATIVE_GPU_MAX_TIER, nativeGpuTier(store, now) + 1);
-  try { store?.setItem(STORAGE_KEY, JSON.stringify({ v: TIER_RECORD, tier, at: now })); } catch {}
-  return tier;
+  // Preserve the requested-tier return value for callers of this helper.
+  return saveTierAfterLoss(store, now).requestedTier;
 }
 
 const NOTE_CLASS = 'iw-native-gpu-note';
@@ -78,9 +106,9 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
     const native = !!watch.isNative();
     const doc = env.document, at = now(), shown = shownAt(), back = Number.isFinite(shown) ? at - shown : null;
     const background = !!doc?.hidden || (back !== null && back < BACKGROUND_GRACE_MS);
-    let earlier = null;
-    try { earlier = storage()?.getItem(STORAGE_KEY) ?? null; } catch { /* private mode */ }
-    const tier = background || !native ? nativeGpuTier(storage(), at) : recordNativeContextLoss(storage(), at);
+    const store = storage(), stored = readTierEvidence(store, at), earlier = stored?.raw ?? null, existing = stored?.tier ?? null;
+    const safety = background || !native ? { tier: existing, tierBefore: existing, requestedTier: null, tierStatus: background ? 'skipped-background' : 'skipped-not-native' }
+      : saveTierAfterLoss(store, at);
     // For a match that went on after this loss: the next one keeps its picture.
     canvas.__nativeGpuResumed = !native ? null : () => {
       try { if (earlier === null) storage()?.removeItem(STORAGE_KEY); else storage()?.setItem(STORAGE_KEY, earlier); } catch { /* private mode */ }
@@ -96,9 +124,12 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
       flight.sample(); before = { columns: FLIGHT_COLUMNS, log: flight.rows() };
       try { const G = world(); before.memory = estimateGpuMemory(G, G.game?.R); } catch { /* the stage is half built */ }
     }
-    const loss = { at, background, hidden: !!doc?.hidden, sinceShownS: back === null ? null : Math.round(back / 1000), pageAgeS: Math.round((env.performance?.now?.() ?? 0) / 1000), tier, native, message: event?.statusMessage || null, ...detail, ...circumstances, ...before };
+    const loss = { at, background, hidden: !!doc?.hidden, sinceShownS: back === null ? null : Math.round(back / 1000), pageAgeS: Math.round((env.performance?.now?.() ?? 0) / 1000), native, message: event?.statusMessage || null, ...detail, ...circumstances, ...before, ...safety };
+    // What the practice range noted in the last seconds: which knockouts, and when.
+    const events = world?.()?.game?.practiceGraphics?.events?.();
+    if (events) loss.events = events;
     loss.earlier = earlierLosses(lastNativeContextLoss());
-    try { storage()?.setItem(LOSS_KEY, JSON.stringify(loss)); } catch { /* private mode */ }
+    try { store?.setItem(LOSS_KEY, JSON.stringify(loss)); } catch { /* private mode */ }
     // Renderer's own listener (registered first) has already built the
     // reload dialog. Explain what the reload changes, if anything. A match that
     // first tries to go on builds that dialog later and asks for the note then.
@@ -112,10 +143,15 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
         note.textContent = text;
         overlay.insertBefore(note, overlay.querySelector('button'));
       };
-      line(background ? '別の画面に切り替えている間に、端末がゲームの描画を終了したようです。画質は下げません。' : !native ? '端末がゲームの描画を終了しました。画質の設定は変えていません。' :
-        `原典ステージの描画負荷が端末の上限を超えた可能性があります。次回の読み込みから描画負荷を下げます（段階 ${tier}/${NATIVE_GPU_MAX_TIER}）。`, .85);
+      const { tier, tierStatus } = safety;
+      const stage = tier === null ? '' : `（段階 ${tier}/${NATIVE_GPU_MAX_TIER}）`;
+      line(background ? '別の画面に切り替えている間に、端末がゲームの描画を終了したようです。画質は下げません。'
+        : !native ? '端末がゲームの描画を終了しました。画質の設定は変えていません。'
+        : tierStatus === 'already-max' ? `描画負荷を抑える設定は、すでに最も軽い安全段階です${stage}。`
+        : tierStatus === 'saved' ? `次回の読み込み用に、描画負荷を抑える設定を保存しました${stage}。`
+        : '描画負荷を下げる設定の保存を確認できませんでした。次回の自動引き下げは未確認です。', .85);
       line('記録: ' + [`起動から${loss.pageAgeS}秒`, back === null ? '画面の切り替えなし' : `画面に戻って${loss.sinceShownS}秒`,
-        ...(detail ? [detail.stage, detail.stageLoads === undefined ? null : `ステージの読み込み${detail.stageLoads}回`, `画像${detail.textures}`, `形${detail.geometries}`, `シェーダー${detail.programs}`] : [])].filter(Boolean).join(' / '), .6);
+        ...(detail ? [detail.pendingStage && `読み込み中: ${detail.pendingStage}`, detail.publishedStage ? `表示中: ${detail.publishedStage}` : detail.stage, detail.stageLoads === undefined ? null : `ステージの読み込み${detail.stageLoads}回`, `画像${detail.textures}`, `形${detail.geometries}`, `シェーダー${detail.programs}`] : [])].filter(Boolean).join(' / '), .6);
       const copy = doc.createElement('button');
       copy.type = 'button'; copy.className = NOTE_CLASS; copy.textContent = '切れる直前の記録をコピー';
       copy.style.cssText = 'font:14px sans-serif;padding:9px 14px;background:#2b323a;color:#fff;border:1px solid #bbc1c8;border-radius:6px';

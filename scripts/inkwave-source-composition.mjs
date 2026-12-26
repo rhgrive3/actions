@@ -114,7 +114,7 @@ import { adaptQualitySource, replaceOnce } from '../patches/local-quality/adapte
 import { adaptCombatGpuCpuPerfect, adaptCombatWave345 } from '../patches/local-quality/combat-gpu-cpu-perfect-adapter.mjs';
 import { adaptPaintRenderRegions } from '../patches/local-quality/paint-render-regions-adapter.mjs';
 import { adaptRenderTransfers } from '../patches/local-quality/render-transfer-optimization-adapter.mjs';
-import { adaptStaticMenuArt } from '../patches/local-quality/static-menu-adapter.mjs';
+import { adaptProfilePortraitDetach, adaptStaticMenuArt } from '../patches/local-quality/static-menu-adapter.mjs';
 import { adaptNetworkSource } from '../patches/network-replication/adapter.mjs';
 import { adaptRange } from '../patches/practice-range/adapter.mjs';
 import { adaptRanked } from '../patches/splatoon3/ranked-adapter.mjs';
@@ -144,8 +144,8 @@ import { adaptLateRoot20261029 } from '../patches/local-quality/queue-late-root-
 // rectangle at some seed phases. Cover the *whole* existing GPU body in CPU.
 function adaptRollerBandParity(rel, code) {
   if (rel !== 'src/world/paint.js') return code;
-  const old = '    const ext = roll ? r * (Math.hypot(BAND_L, BAND_W) + BAND_R + 0.05) : r * (stencil ? Math.max(1, 1 + sa) : 1 + sa) * (stencil ? 1.42 : sourced ? 1 : WOB_MAX);';
-  const next = '    const ext = roll ? r * Math.hypot(BAND_L + BAND_R, BAND_W + BAND_R + 0.12) : r * (stencil ? Math.max(1, 1 + sa) : 1 + sa) * (stencil ? 1.42 : sourced ? 1 : WOB_MAX);';
+  const old = '    const ext = roll ? r * (Math.hypot(BAND_L, BAND_W) + BAND_R + 0.05) : r * (stencil ? Math.max(1, 1 + sa) : 1 + sa) * (kind >= 20 ? 1.74 : stencil ? 1.42 : sourced ? 1 : WOB_MAX);';
+  const next = '    const ext = roll ? r * Math.hypot(BAND_L + BAND_R, BAND_W + BAND_R + 0.12) : r * (stencil ? Math.max(1, 1 + sa) : 1 + sa) * (kind >= 20 ? 1.74 : stencil ? 1.42 : sourced ? 1 : WOB_MAX);';
   // 0.12 is the exact 0.08+0.04 maximum of the emitted GPU tooth waves.
   // Rotations cannot escape the enclosing circle of the rounded half-axes.
   return replaceOnce(code, old, next, 'Roller rotated GPU core stays in CPU scan bounds');
@@ -368,6 +368,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.designRefresh !== false) code = adaptDesignRefresh(rel, code, replaceOnce);
   // Online hub and lobby: after the menu layer it builds on.
   if (options.designRefresh !== false && options.multiplayerDesign !== false) code = adaptMultiplayerDesign(rel, code, replaceOnce);
+  code = adaptProfilePortraitDetach(rel, code, replaceOnce);
   // The judgement scene is its own stage, so the paint owner chain can be replayed up to it.
   if (options.matchUi !== false && options.judgeStage !== false) code = adaptJudgeStage(rel, code, replaceOnce);
   if (options.matchUi !== false) code = adaptMatchUi(rel, code, replaceOnce);

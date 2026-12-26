@@ -1,3 +1,4 @@
+import { SLOSHER_REFERENCE_VARIANTS } from './sloshers.mjs';
 // Broad authored finishes only; native geometry, material classes and motion are retained.
 import {THREE} from './kit.mjs';
 import {MODELS as SLOSHERS} from './sloshers.mjs';
@@ -15,6 +16,6 @@ function variant(base,sourceRow,baseId,name,palette){
  }});
 }
 export const FOLLOWUP_MODELS=Object.freeze({
- Slosher_Launcher_01:variant(SLOSHERS['s3-slosher-launcher'],'Slosher_Launcher_01','s3-slosher-launcher','Sloshing Machine Neo',{'#e4d9bd':'#27282c','#b9b6ab':'#34353a'}),
+ Slosher_Launcher_01: SLOSHER_REFERENCE_VARIANTS.Slosher_Launcher_01,
  Slosher_Bathtub_01:variant(SLOSHERS['s3-slosher-bathtub'],'Slosher_Bathtub_01','s3-slosher-bathtub','Bloblobber Deco',{'#1c1d21':'#e6c739','#8a8983':'#344b89'})
 });

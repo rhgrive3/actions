@@ -455,6 +455,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   }
 
   if (rel === 'src/core/renderer.js') {
+    code = "import { showCommittedContextResult, retireDetachedContextResult, resumeContextResultEnd } from '../../patches/local-quality/result-continuation.mjs';\nimport { turfPoints as contextResultTurfPoints } from '../../patches/splatoon3/runtime/special-paint-rate.mjs';\n" + code;
     const oldRecovery =
       '  _onContextLost(event) {\n' +
       '    event?.preventDefault?.(); // allow restoration notification on supporting browsers\n' +
@@ -477,129 +478,226 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '    this._showContextRecovery();\n' +
       '  }';
 
-    const newRecovery =
-      '  _clearContextRestoreWatch() {\n' +
-      '    if (this._contextRestoreFallbackTimer != null) {\n' +
-      '      clearTimeout(this._contextRestoreFallbackTimer);\n' +
-      '      this._contextRestoreFallbackTimer = null;\n' +
-      '    }\n' +
-      "    if (typeof document !== 'undefined' && this._onContextRestoreVisibility) {\n" +
-      "      document.removeEventListener?.('visibilitychange', this._onContextRestoreVisibility);\n" +
-      '      this._onContextRestoreVisibility = null;\n' +
-      '    }\n' +
-      '  }\n' +
-      '\n' +
-      '  _armContextRestoreFallback() {\n' +
-      '    if (!this._contextLost || this._contextLostInMatch) return;\n' +
-      "    if (typeof document !== 'undefined' && document.hidden) return;\n" +
-      '    if (this._contextRestoreFallbackTimer != null) clearTimeout(this._contextRestoreFallbackTimer);\n' +
-      "    if (typeof setTimeout === 'function') {\n" +
-      '      this._contextRestoreFallbackTimer = setTimeout(() => {\n' +
-      '        this._contextRestoreFallbackTimer = null;\n' +
-      "        if (typeof document !== 'undefined' && document.hidden) return;\n" +
-      '        if (this._contextLost && !this._contextLostInMatch) this._showContextRecovery();\n' +
-      '      }, 4000);\n' +
-      '    }\n' +
-      '  }\n' +
-      '\n' +
-      '  _onContextLost(event) {\n' +
-      '    event?.preventDefault?.(); // allow restoration notification on supporting browsers\n' +
-      '    if (this._contextLost) {\n' +
-      '      // Still set while a match rebuilds its graphics: a new loss ends that.\n' +
-      '      if (this._contextResuming) G.game?._contextResume?.lostAgain();\n' +
-      '      return;\n' +
-      '    }\n' +
-      '    this._contextLost = true;\n' +
-      "    const startingMatch = G.net?.state === 'starting' ||\n" +
-      '      !!(G.game?._matchFlow && (!G.match || G.match.attract) && G.game.menus?.current == null);\n' +
-      "    const inLiveMatch = !!(G.match && !G.match.attract && G.match.state !== 'results') || startingMatch;\n" +
-      '    this._contextLostInMatch = inLiveMatch;\n' +
-      '    // An offline native match keeps its state in its Worker and can go on.\n' +
-      '    if (inLiveMatch && G.game?._contextResume?.lost(this)) return;\n' +
-      '    if (inLiveMatch) {\n' +
-      '      // The CPU turf grid may remain valid but the game-owned GPU atlas no\n' +
-      '      // longer is. Freeze gameplay and stop sending divergent online updates.\n' +
-      '      if (G.match) G.match.paused = true;\n' +
-      '      if (G.net?.active) {\n' +
-      "        try { G.net.leave(); } catch (error) { console.warn('[inkwave] relay leave on context loss',error); }\n" +
-      '      }\n' +
-      '      this._showContextRecovery();\n' +
-      '      return;\n' +
-      '    }\n' +
-      '    // Outside a live match (menu, loadout, locker, settings, or attract),\n' +
-      '    // allow browser context restoration instead of forcing a reload modal.\n' +
-      '    this._clearContextRestoreWatch();\n' +
-      "    if (typeof document !== 'undefined') {\n" +
-      '      this._onContextRestoreVisibility = () => {\n' +
-      '        if (!this._contextLost || this._contextLostInMatch) {\n' +
-      '          this._clearContextRestoreWatch();\n' +
-      '          return;\n' +
-      '        }\n' +
-      '        if (document.hidden) {\n' +
-      '          if (this._contextRestoreFallbackTimer != null) {\n' +
-      '            clearTimeout(this._contextRestoreFallbackTimer);\n' +
-      '            this._contextRestoreFallbackTimer = null;\n' +
-      '          }\n' +
-      '        } else {\n' +
-      '          this._armContextRestoreFallback();\n' +
-      '        }\n' +
-      '      };\n' +
-      "      document.addEventListener?.('visibilitychange', this._onContextRestoreVisibility);\n" +
-      '    }\n' +
-      "    if (typeof document === 'undefined' || !document.hidden) {\n" +
-      '      this._armContextRestoreFallback();\n' +
-      '    }\n' +
-      '  }\n' +
-      '\n' +
-      '  _onContextRestored() {\n' +
-      '    this._clearContextRestoreWatch();\n' +
-      '    if (this._contextLostInMatch) {\n' +
-      '      if (G.game?._contextResume?.restored()) return;\n' +
-      '      // Deliberately do not call _buildComposer() and resume: the ink render\n' +
-      "      // target's *contents* are gone. A clean reload rebuilds CPU and GPU from\n" +
-      '      // one consistent match state rather than displaying incorrect turf.\n' +
-      '      this._contextLost = true;\n' +
-      '      this._showContextRecovery();\n' +
-      '      return;\n' +
-      '    }\n' +
-      '    this._contextLost = false;\n' +
-      '    this._contextLostInMatch = false;\n' +
-      '    if (this._contextRecoveryOverlay) {\n' +
-      '      this._contextRecoveryOverlay.remove?.();\n' +
-      '      this._contextRecoveryOverlay = null;\n' +
-      '    }\n' +
-      '    this._rebuildContextTargets();\n' +
-      '    try { if (G.paint && (!G.match || G.match.attract)) G.paint.clear?.(); } catch {}\n' +
-      "    try { if (G.game?.showcase?.mode === 'results' && G.game.showcase.key?.shadow) G.game.showcase.key.shadow.needsUpdate = true; } catch {}\n" +
-      '  }\n' +
-      '\n' +
-      '  _rebuildContextTargets() {\n' +
-      '    try { G.game?.showcase?._releasePortraitTargets?.(false); } catch {}\n' +
-      '    if (this.scene && this.camera) {\n' +
-      "      try { this._buildComposer(); } catch (error) { console.warn('[inkwave] composer rebuild on context restore', error); }\n" +
-      '    }\n' +
-      '    try { this.renderer?.resetState?.(); } catch {}\n' +
-      '    try { this.resize?.(); } catch {}\n' +
-      '    // Rebake GPU-only render targets (no CPU pixel backing) so restored\n' +
-      '    // menus/attract/subsequent matches do not render pitch-black surfaces or IBL.\n' +
-      '    try { G.game?.texlib?.rebake?.(); } catch (error) { console.warn(\'[inkwave] texlib rebake on context restore\', error); }\n' +
-      '    try {\n' +
-      '      if (G.env?.setTheme) {\n' +
-      '        G.env.setTheme(G.env.theme);\n' +
-      '        if (G.scene && G.env.envMap) G.scene.environment = G.env.envMap;\n' +
-      '        if (G.game?.showcase?.scene && G.env.envMap) G.game.showcase.scene.environment = G.env.envMap;\n' +
-      '      }\n' +
-      "    } catch (error) { console.warn('[inkwave] env rebake on context restore', error); }\n" +
-      '    try {\n' +
-      '      const lob = G.game?.showcase?.lob;\n' +
-      '      if (lob?.set?._rebakeEnv) {\n' +
-      '        const lobbyEnv = lob.set._rebakeEnv() || lob.set.environment;\n' +
-      '        if (lob.scene && lobbyEnv) lob.scene.environment = lobbyEnv;\n' +
-      '      }\n' +
-      "    } catch (error) { console.warn('[inkwave] lobby env rebake on context restore', error); }\n" +
-      '    try { G.paint?._resetPaintRenderError?.(); } catch {}\n' +
-      '  }';
+    const newRecovery = `  _stopContextRestoreTimer() {
+    const timer = this._contextRestoreFallbackTimer;
+    this._contextRestoreFallbackTimer = null;
+    if (timer != null) clearTimeout(timer);
+  }
 
+  _clearContextRestoreWatch() {
+    this._stopContextRestoreTimer();
+    const watch = this._onContextRestoreVisibility;
+    this._onContextRestoreVisibility = null;
+    if (!watch) return;
+    if (typeof document !== 'undefined') {
+      document.removeEventListener?.('visibilitychange', watch);
+      document.removeEventListener?.('resume', watch);
+    }
+    if (typeof window !== 'undefined') window.removeEventListener?.('pageshow', watch);
+  }
+
+  _retireContextRecovery() {
+    retireDetachedContextResult(this, G);
+    if (this._contextRestoreRetired) return;
+    this._contextRestoreRetired = true;
+    this._contextRestoreAcceptedBeforeRetire = this._contextRestorePending || this._contextRestoreWorking != null;
+    this._contextRestoreEpoch = (this._contextRestoreEpoch || 0) + 1;
+    this._contextRestorePending = false;
+    this._contextRestoreWorking = null;
+    this._clearContextRestoreWatch();
+  }
+
+  _reattachContextRecovery() {
+    if (!this._contextRestoreRetired) return;
+    this._contextRestoreRetired = false;
+    const accepted = this._contextRestoreAcceptedBeforeRetire;
+    this._contextRestoreAcceptedBeforeRetire = false;
+    if (!this._contextRestoreOwnsCanvas() || !this._contextLost ||
+        this._contextLostInMatch || this._contextRestoreFailed) return;
+    // The UA will not dispatch another restored event just because a new
+    // platform runtime binds the same healthy canvas. Reuse only the prior
+    // accepted notification, not the retired platform's callbacks or epoch.
+    if (accepted && !this.renderer?.getContext?.()?.isContextLost?.()) this._onContextRestored();
+    else {
+      this._watchContextRestore(this._contextRestoreEpoch);
+      this._armContextRestoreFallback(this._contextRestoreEpoch);
+    }
+  }
+
+  _contextRestoreOwnsCanvas() {
+    return !this._contextRestoreRetired && this.renderer?.domElement?.isConnected !== false &&
+      (!G.game?.R || G.game.R === this);
+  }
+
+  _contextRecoveryForeground() {
+    if (typeof document !== 'undefined' && document.hidden) return false;
+    const owner = G.game?.R === this ? G.game.platform?.owner : null;
+    return !owner?.disposed && !['pagehide', 'freeze', 'hidden', 'dispose'].some(key => owner?.blockers?.has(key));
+  }
+
+  _watchContextRestore(epoch) {
+    if (this._onContextRestoreVisibility) return;
+    const watch = this._onContextRestoreVisibility = () => {
+      if (this._onContextRestoreVisibility !== watch || this._contextRestoreEpoch !== epoch) return;
+      if (!this._contextLost || this._contextLostInMatch || !this._contextRestoreOwnsCanvas()) {
+        this._clearContextRestoreWatch();
+        return;
+      }
+      if (!this._contextRecoveryForeground()) {
+        this._stopContextRestoreTimer();
+        return;
+      }
+      if (this._contextRestorePending) this._finishContextRestore(epoch);
+      else this._armContextRestoreFallback(epoch);
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener?.('visibilitychange', watch);
+      document.addEventListener?.('resume', watch);
+    }
+    if (typeof window !== 'undefined') window.addEventListener?.('pageshow', watch);
+  }
+
+  _armContextRestoreFallback(epoch = this._contextRestoreEpoch) {
+    if (this._iwResultSheet || this._contextRestoreEpoch !== epoch || !this._contextLost || this._contextLostInMatch ||
+        this._contextRestorePending || this._contextRestoreFailed || this._contextRestoreFallbackTimer != null) return;
+    if (!this._contextRecoveryForeground() || typeof setTimeout !== 'function') return;
+    const timer = setTimeout(() => {
+      if (this._contextRestoreEpoch !== epoch || this._contextRestoreFallbackTimer !== timer) return;
+      this._contextRestoreFallbackTimer = null;
+      if (!this._contextRestoreOwnsCanvas()) { this._clearContextRestoreWatch(); return; }
+      if (!this._contextRecoveryForeground()) return;
+      if (this._contextLost && !this._contextLostInMatch && !this._contextRestorePending) this._showContextRecovery();
+    }, 4000);
+    this._contextRestoreFallbackTimer = timer;
+  }
+
+  _refreshContextResult() {
+    if (!this._contextLost || this._contextLostInMatch || typeof document === 'undefined' || !G.match || G.match.attract || G.game?.match !== G.match) return false;
+    return showCommittedContextResult(this, G, document, () => window.location.reload(), contextResultTurfPoints);
+  }
+
+  _onContextLost(event) {
+    event?.preventDefault?.(); // allow restoration notification on supporting browsers
+    if (!this._contextRestoreOwnsCanvas() || this._contextRestoreFailed) return;
+    // Still lost while a match rebuilds its graphics: a new loss ends that.
+    if (this._contextResuming) { G.game?._contextResume?.lostAgain(); return; }
+    // An accepted UA restore awaiting foreground can itself be lost. Such a
+    // cycle invalidates old callbacks; repeated notifications for the same
+    // outstanding loss do not.
+    if (this._contextLost && !this._contextRestorePending && this._contextRestoreWorking == null) return;
+    this._clearContextRestoreWatch();
+    const epoch = this._contextRestoreEpoch = (this._contextRestoreEpoch || 0) + 1;
+    this._contextRestorePending = false;
+    this._contextRestoreWorking = null;
+    this._contextLost = true;
+    const startingMatch = G.net?.state === 'starting' ||
+      !!(G.game?._matchFlow && (!G.match || G.match.attract) && G.game.menus?.current == null);
+    const postgame = !startingMatch && this._refreshContextResult();
+    const inLiveMatch = !postgame && (!!(G.match && !G.match.attract && G.match.state !== 'results') || startingMatch);
+    this._contextLostInMatch = inLiveMatch;
+    // An offline native match keeps its state in its Worker and can go on.
+    if (inLiveMatch && G.game?._contextResume?.lost(this)) return;
+    if (inLiveMatch) {
+      // Discard, never resume against a cleared authoritative GPU paint atlas.
+      if (G.match) G.match.paused = true;
+      if (G.net?.active) {
+        try { G.net.leave(); } catch (error) { console.warn('[inkwave] relay leave on context loss',error); }
+      }
+      this._showContextRecovery();
+      return;
+    }
+    this._watchContextRestore(epoch);
+    this._armContextRestoreFallback(epoch);
+  }
+
+  _onContextRestored() {
+    if (!this._contextLost) return; // duplicate/stale notification after recovery
+    if (!this._contextRestoreOwnsCanvas()) { this._clearContextRestoreWatch(); return; }
+    if (this._contextLostInMatch && G.game?._contextResume?.restored()) return;
+    if (this._contextLostInMatch || this._contextRestoreFailed || G.game?._nativeWorldRecoveryFatal) {
+      if (G.game?._iwContextResultEnd) delete G.game._iwContextResultEnd;
+      this._showContextRecovery();
+      return;
+    }
+    if (this.renderer?.getContext?.()?.isContextLost?.()) return;
+    const epoch = this._contextRestoreEpoch;
+    this._stopContextRestoreTimer();
+    this._contextRestorePending = true;
+    this._watchContextRestore(epoch);
+    this._finishContextRestore(epoch);
+  }
+
+  // What only the GPU held, apart from ink and stage. False: another loss took over.
+  _rebuildContextTargets(sameCycle = () => true) {
+    try { G.game?.showcase?._releasePortraitTargets?.(false); } catch {}
+    if (!sameCycle()) return false;
+    if (this.scene && this.camera) this._buildComposer();
+    if (!sameCycle()) return false;
+    this.renderer?.resetState?.();
+    this.resize?.();
+    if (!sameCycle()) return false;
+    // These are GPU-owned; accepting the UA event alone cannot restore them.
+    G.game?.texlib?.rebake?.();
+    if (!sameCycle()) return false;
+    if (G.env?.setTheme) {
+      G.env.setTheme(G.env.theme);
+      if (G.scene && G.env.envMap) G.scene.environment = G.env.envMap;
+      if (G.game?.showcase?.scene && G.env.envMap) G.game.showcase.scene.environment = G.env.envMap;
+    }
+    const lob = G.game?.showcase?.lob;
+    if (lob?.set?._rebakeEnv) {
+      const lobbyEnv = lob.set._rebakeEnv() || lob.set.environment;
+      if (lob.scene && lobbyEnv) lob.scene.environment = lobbyEnv;
+    }
+    if (!sameCycle()) return false;
+    G.paint?._resetPaintRenderError?.();
+    return true;
+  }
+
+  _finishContextRestore(epoch) {
+    const canvas = this.renderer?.domElement;
+    if (this._contextRestoreEpoch !== epoch || !this._contextLost || !this._contextRestorePending ||
+        this._contextRestoreWorking != null || this._contextLostInMatch || !this._contextRestoreOwnsCanvas()) return;
+    if (!this._contextRecoveryForeground()) return;
+    if (this.renderer?.getContext?.()?.isContextLost?.()) return;
+    if (G.game?._nativeWorldRecoveryFatal) { this._showContextRecovery(); return; }
+    this._contextRestoreWorking = epoch;
+    const sameCycle = () => this._contextRestoreEpoch === epoch && this._contextRestoreOwnsCanvas() &&
+      this.renderer?.domElement === canvas;
+    try {
+      if (!this._rebuildContextTargets(sameCycle)) return;
+      if (!G.match || G.match.attract) G.paint?.clear?.();
+      if (G.game?.showcase?.mode === 'results' && G.game.showcase.key?.shadow) G.game.showcase.key.shadow.needsUpdate = true;
+    } catch (error) {
+      if (sameCycle()) {
+        this._contextRestorePending = false;
+        this._contextRestoreFailed = true;
+        console.warn('[inkwave] context restore reconstruction failed', error);
+        this._showContextRecovery();
+      }
+      return;
+    } finally {
+      if (this._contextRestoreWorking === epoch) this._contextRestoreWorking = null;
+    }
+    if (!sameCycle()) return;
+    if (this.renderer?.getContext?.()?.isContextLost?.()) {
+      this._contextRestorePending = false;
+      this._armContextRestoreFallback(epoch);
+      return;
+    }
+    if (!this._contextRecoveryForeground()) return;
+    this._contextRestorePending = false;
+    this._contextLost = false;
+    this._contextLostInMatch = false;
+    this._clearContextRestoreWatch();
+    if (this._contextRecoveryOverlay && this._contextRecoveryOverlay !== this._iwResultSheet?.node) {
+      this._contextRecoveryOverlay.remove?.();
+      this._contextRecoveryOverlay = null;
+    }
+    if (G.game?._iwContextResultEnd) resumeContextResultEnd(G.game, G);
+    const EventType = canvas?.ownerDocument?.defaultView?.Event ?? globalThis.Event;
+    if (canvas?.dispatchEvent && EventType) canvas.dispatchEvent(new EventType('inkwave:webgl-recovery-ready'));
+  }`;
     code = replaceOnce(
       code,
       oldRecovery,
@@ -628,6 +726,20 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   }
 
   if (rel === 'src/main.js') {
+    code = "import { ownContextResultPad, deferContextResultEnd } from '../patches/local-quality/result-continuation.mjs';\n" + code;
+    code = replaceOnce(code, '    let layoutOwnsPoll = false;',
+      '    if (this.R?._iwResultSheet || this._iwResultPadNeutral) { ownContextResultPad(this, inp); return; }\n    let layoutOwnsPoll = false;',
+      'keep gameplay pad input outside the visible results dialog');
+    const roomEnd = code.indexOf('  async netMatchEnd() {');
+    const roomEndStop = code.indexOf('  // the room went away',roomEnd);
+    if (roomEnd < 0 || roomEndStop < 0) throw Error('results: missing room return path');
+    let endCode = code.slice(roomEnd,roomEndStop);
+    endCode = replaceOnce(endCode, '    const flow = this._beginMatchFlow();',
+      '    const flow = this._beginMatchFlow(), activeFlow = this._matchFlow;', 'results: capture room return ownership');
+    endCode = replaceOnce(endCode, '      if (!resultsCurrent() || !flow.current()) return;',
+      '      if (!resultsCurrent() || !flow.current()) {\n        if (resultsCurrent() && this._matchFlow === activeFlow) this._deferContextResultEnd();\n        return;\n      }',
+      'results: retain a room return interrupted during its fade');
+    code = code.slice(0,roomEnd)+'  _deferContextResultEnd() { deferContextResultEnd(this, G); }\n'+endCode+code.slice(roomEndStop);
     code = replaceOnce(
       code,
       '    if (!worldHidden && (!halfRateShadow || (this._frameN & 1))) sm.needsUpdate = true;',

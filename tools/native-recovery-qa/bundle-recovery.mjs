@@ -4,11 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {loadEmittedSite} from './emitted-site.mjs';
-import {createEngineFixture,loadEmittedEnvironment} from './engine-fixture.mjs';
+import {createEngineFixture,ENGINE_EMITTED_LEAVES,loadEmittedEnvironment} from './engine-fixture.mjs';
 assert(process.env.INKWAVE_BUILT_SITE,'Bundle recovery requires an actual production build');
 const selected=loadEmittedSite(process.env.INKWAVE_BUILT_SITE),engine=selected.read('patches/native-stages/runtime/engine.mjs'),three=selected.read('vendor/three/build/three.module.js'),environment=selected.read('src/world/environment.js'),attributeStaging=selected.read('src/world/attribute-staging.js'),physics=selected.read('src/game/physics.js'),THREE=await import(pathToFileURL(three.file));
 const physicsSource=physics.bytes.toString();
-const receipts=[], fixture=options=>createEngineFixture(engine.bytes.toString(),THREE,{browserDirect:true,...options,physicsSource});
+const emittedLeaves=Object.fromEntries(Object.entries(ENGINE_EMITTED_LEAVES).map(([spec,file])=>[spec,selected.read(file)]));
+const emittedLeafSources=Object.fromEntries(Object.entries(emittedLeaves).map(([spec,entry])=>[spec,entry.bytes.toString()]));
+const testedOptions={physicsSource,emittedLeafSources};
+const receipts=[], fixture=options=>createEngineFixture(engine.bytes.toString(),THREE,{browserDirect:true,...testedOptions,...options});
 function clean(f){for(const key of ['paint','displayGeometry','displayMaterial','inkGeometry','inkMaterial','statusClose'])assert.equal(f.counts[key],1,key);assert.equal(f.counts.old,0);assert.equal(f.G.paint,f.oldPaint);assert.equal(f.G.level,f.oldLevel);assert.equal(f.game.nativeWorld,f.oldWorld);assert.equal(f.game.minimap,f.oldMinimap);assert.equal(f.G.scene.children.includes(f.oldGroup),true);assert.equal(f.counts.worker,1);assert.equal(f.counts.workerTerminate,1);assert.equal(f.listeners.size,0);}
 function record(name,f,error,extra={}){receipts.push({name,error:error?.message,fatal:!!f.game._nativeWorldRecoveryFatal,frozen:!!f.game.frozen,counts:{...f.counts},externals:f.linked,...extra});}
 for(const phase of ['shadow','env','palette','minimap'])test('bundled public API: recoverable '+phase+' failure retains old world and retry',async()=>{const f=await fixture({faults:{[phase]:1}}),error=await f.run();assert.equal(error,f.errors[phase]);clean(f);assert.equal(f.game._nativeWorldRecoveryFatal,undefined);assert.equal(f.game.frozen,undefined);assert.equal(f.counts.dialog,0);record('recoverable-'+phase,f,error);assert.equal(await f.run(),undefined);assert.equal(f.game.layoutId,'synthetic-recovery');assert.notEqual(f.G.paint,f.oldPaint);assert.equal(f.counts.old,2);assert.equal(f.counts.statusClose,2);assert.equal(f.listeners.size,0);record('retry-'+phase,f);});
@@ -28,13 +31,23 @@ test('bundled prior WebGL dialog reused without duplicate reload handler',async(
 test('bundled DOM-free recovery latches terminal without renderer',async()=>{const f=await fixture({faults:{shadow:1,oldMinimap:1},domFree:true});delete f.game.R;const error=await f.run();assert.equal(error,f.errors.shadow);assert.equal(f.game.frozen,true);assert(f.game._nativeWorldRecoveryFatal);assert.equal(f.game._nativeWorldRecoveryOverlay,undefined);assert.equal(f.counts.dialog,0);record('DOM-free-fatal',f,error);});
 test('compiled integrity asset route executes the same engine and rejects corrupt bytes',async()=>{const normal=await fixture({browserDirect:false,faults:{shadow:1}});assert.equal((await normal.run()).message,'shadow injected');assert.equal(normal.counts.fetch,12);assert.equal(normal.counts.nativePreparation,1);const f=await fixture({browserDirect:false,assetMismatch:true}),error=await f.run();assert.match(error?.message||'',/Native integrity mismatch/);assert.equal(f.counts.old,0);assert.equal(f.counts.paint,0);assert.equal(f.counts.shadow,0);assert.equal(f.G.paint,f.oldPaint);record('compiled-integrity',normal);});
 test('wrong public exports and unknown bundle dependencies fail closed',async()=>{await assert.rejects(createEngineFixture('export const unrelated=1',THREE,{physicsSource}),/public buildNativeWorld export/);await assert.rejects(createEngineFixture('import x from "source-fallback.mjs";export{x}',THREE,{physicsSource}),/unknown bundle external/);});
+test('emitted engine loads both verified shared leaves and only those dependencies',async()=>{
+  const f=await fixture({faults:{}});
+  const specs=Object.keys(ENGINE_EMITTED_LEAVES);
+  assert.ok(specs.every(spec=>f.linked.includes(spec)),'both shared leaves linked in emitted engine');
+  assert.equal(await f.run(),undefined);
+  const missing={...emittedLeafSources};
+  delete missing[specs[0]];
+  await assert.rejects(fixture({emittedLeafSources:missing}),/verified emitted leaf bytes required/);
+  await assert.rejects(fixture({emittedLeafSources:{...emittedLeafSources,[specs[0]]:'import "./unverified.mjs";\n'+emittedLeafSources[specs[0]]}}),/unknown emitted leaf external/);
+});
 test('emitted physics threshold is required and physics imports fail closed',async()=>{
   assert.equal([...physicsSource.matchAll(/ as WALKABLE(?=[,}])/g)].length,1,'one emitted WALKABLE export');
   const missing=physicsSource.replace(/ as WALKABLE(?=[,}])/, ' as __QA_REMOVED_WALKABLE');
   assert.notEqual(missing,physicsSource,'unique emitted export mutation must apply');
   await assert.rejects(createEngineFixture(engine.bytes.toString(),THREE,{physicsSource:missing}),/emitted physics WALKABLE export/);
-  const changed=await createEngineFixture(engine.bytes.toString(),THREE,{physicsSource:missing+'\nexport const WALKABLE=0.321;'});
+  const changed=await createEngineFixture(engine.bytes.toString(),THREE,{...testedOptions,physicsSource:missing+'\nexport const WALKABLE=0.321;'});
   assert.equal(changed.walkable,0.321,'fixture reads the emitted export instead of a hard-coded threshold');
   await assert.rejects(createEngineFixture(engine.bytes.toString(),THREE,{physicsSource:'import "unexpected-physics.mjs"; export const WALKABLE=0.68;'}),/unknown physics external/);
 });
-process.on('exit',code=>{if(!process.env.RECOVERY_RECEIPT_DIR)return;fs.mkdirSync(process.env.RECOVERY_RECEIPT_DIR,{recursive:true});fs.writeFileSync(path.join(process.env.RECOVERY_RECEIPT_DIR,'bundle-publication.json'),JSON.stringify({status:code?'failed':'passed',revision:selected.build.build.revision,engine:{path:engine.entry,sha256:selected.build.artifacts[engine.entry]},three:{path:three.entry,sha256:selected.build.artifacts[three.entry]},environment:{path:environment.entry,sha256:selected.build.artifacts[environment.entry]},attributeStaging:{path:attributeStaging.entry,sha256:selected.build.artifacts[attributeStaging.entry]},physics:{path:physics.entry,sha256:selected.build.artifacts[physics.entry]},scope:'Unmodified emitted engine, Three, Environment and physics threshold; explicit external preparation/resource fault hooks; Worker returns prepared synthetic data; no GPU execution',receipts},null,2)+'\n');});
+process.on('exit',code=>{if(!process.env.RECOVERY_RECEIPT_DIR)return;fs.mkdirSync(process.env.RECOVERY_RECEIPT_DIR,{recursive:true});fs.writeFileSync(path.join(process.env.RECOVERY_RECEIPT_DIR,'bundle-publication.json'),JSON.stringify({status:code?'failed':'passed',revision:selected.build.build.revision,engine:{path:engine.entry,sha256:selected.build.artifacts[engine.entry]},three:{path:three.entry,sha256:selected.build.artifacts[three.entry]},environment:{path:environment.entry,sha256:selected.build.artifacts[environment.entry]},attributeStaging:{path:attributeStaging.entry,sha256:selected.build.artifacts[attributeStaging.entry]},physics:{path:physics.entry,sha256:selected.build.artifacts[physics.entry]},emittedLeaves:Object.fromEntries(Object.entries(emittedLeaves).map(([spec,{entry}])=>[spec,{path:entry,sha256:selected.build.artifacts[entry]}])),scope:'Unmodified emitted engine, Three, Environment, shared leaves and physics threshold; explicit external preparation/resource fault hooks; Worker returns prepared synthetic data; no GPU execution',receipts},null,2)+'\n');});

@@ -62,10 +62,10 @@ export function adaptInkCorePerf(rel, code, replaceOnce) {
       const _filterFaceOnly = !contactFace && !lockFace && faceOnly >= 0;
       const _extMult = numericStretch ? faceExtentFactor : reachK + 1.4 * (kind === 14 ? Math.max(0, sAmt) : sAmt);
       const _isRollKind = kind === K_ROLL;
-      const _isStencilKind = kind >= 10 && kind <= 19;
+      const _isStencilKind = kind >= 10 && kind <= 21;
       const _bodyMultBase = _isRollKind
         ? Math.hypot(BAND_L + BAND_R, BAND_W + BAND_R + 0.12)
-        : (_isStencilKind ? 1.42 : WOB_MAX);
+        : (kind >= 20 ? 1.74 : _isStencilKind ? 1.42 : WOB_MAX);
       const _stX = st ? st.x : 0, _stY = st ? st.y : 0, _stZ = st ? st.z : 0;
       const _ba = _sIdx ? _sIdx.blockAabb : null;
       const _bfOff = _sIdx ? _sIdx.blockFaceOff : null;

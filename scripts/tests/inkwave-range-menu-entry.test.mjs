@@ -94,3 +94,55 @@ test('late readiness receipt cannot reset the pointer action deadline',async()=>
   assert.deepEqual(f.calls,[['goto','http://localhost/?skipTitle']]);
  }finally{Date.now=now;}
 });
+
+for(const [phase,index,clicks] of [['Play monitor',0,0],['Play receipt',1,1],['Range monitor',2,1],['Range receipt',3,2]]){
+ test('stalled '+phase+' respects the action deadline without retrying input',async()=>{
+  const f=fixture(),evaluate=f.page.evaluate;
+  let calls=0,progress,watchdog;
+  f.page.evaluate=(...args)=>calls++===index?new Promise(()=>{}):evaluate(...args);
+  try{
+   const stalled=enterRangeFromMenu(f.page,'http://localhost',{timeout:10,onProgress:r=>{progress=r;}});
+   const outside=new Promise((_,reject)=>{watchdog=setTimeout(()=>reject(Error('entry never reached its error handler')),500);});
+   await assert.rejects(Promise.race([stalled,outside]),{name:'TimeoutError',message:'Range menu action deadline exceeded'});
+  }finally{clearTimeout(watchdog);}
+  assert.equal(f.calls.filter(([kind])=>kind==='click').length,clicks);
+  assert.equal(calls,index+1);
+  assert.equal(progress.gestures.length,index<2?0:1);
+  assert.deepEqual(progress.route,index<2?['main']:['main','mode']);
+ });
+}
+
+for(const useDefault of [false,true])test('healthy entry keeps the same trusted route with '+(useDefault?'shared 240s':'explicit 120s')+' budget',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:1000});
+ const f=fixture(),evaluate=f.page.evaluate,wait=f.page.waitForFunction,locator=f.page.locator;
+ const budget=useDefault?240000:120000;
+ f.page.evaluate=async(...args)=>{t.mock.timers.tick(7);return evaluate(...args);};
+ f.page.waitForFunction=async(fn,arg,opts)=>{
+  assert.equal(opts.timeout,fn===rangeMenuControlReady?budget-7:budget);
+  if(fn===rangeMenuControlReady)t.mock.timers.tick(11);
+  return wait(fn,arg,opts);
+ };
+ f.page.locator=s=>{const button=locator(s);return {...button,click:async(opts)=>{
+  assert.equal(opts.timeout,budget-18);t.mock.timers.tick(15);return button.click(opts);
+ }};};
+ const progress=[],options={onProgress:r=>progress.push([r.route.join('/'),r.gestures.length])};
+ if(!useDefault)options.timeout=budget;
+ const receipt=await enterRangeFromMenu(f.page,'http://localhost',options);
+ assert.deepEqual(receipt.route,['main','mode','range']);
+ assert.deepEqual(progress,[['main',0],['main',1],['main/mode',1],['main/mode',2],['main/mode/range',2]]);
+ assert.equal(f.listeners.size,0);
+});
+
+test('late gesture receipt cannot pass even when the renderer returns a trusted click',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:1000});
+ const f=fixture(),evaluate=f.page.evaluate;
+ f.page.evaluate=async(fn,...args)=>{
+  const value=await evaluate(fn,...args);
+  if(args[0]===undefined)t.mock.timers.tick(100);
+  return value;
+ };
+ let progress;
+ await assert.rejects(enterRangeFromMenu(f.page,'http://localhost',{timeout:100,onProgress:r=>{progress=r;}}),{name:'TimeoutError'});
+ assert.equal(progress.gestures.length,0);
+ assert.equal(f.calls.filter(([kind])=>kind==='click').length,1);
+});

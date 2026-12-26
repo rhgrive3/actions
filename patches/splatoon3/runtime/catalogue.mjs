@@ -86,9 +86,17 @@ export function installCatalogueLoadout(api) {
       select.addEventListener('change',()=>save());selectors[field]=select;label.append(select);panel.append(label);
     }
     const help=document.createElement('p');help.setAttribute('aria-live','polite');panel.append(help);
-    const reset=document.createElement('button');reset.type='button';reset.textContent='標準セットに戻す';
-    reset.addEventListener('click',()=>save(true));panel.append(reset);
     const gear=screen.el.querySelector('details.s3-gear');
+    const reset=document.createElement('button');reset.type='button';reset.textContent='標準セットに戻す';
+    const ownsReset=()=>this.current==='loadout'&&this._scr===screen&&!this._modal&&(!gear||gear.open);
+    reset.addEventListener('keydown',e=>{
+      if (!['Enter', 'NumpadEnter', ' ', 'Tab'].includes(e.key)) return;
+      // The native button keeps its default. A retired panel can still have
+      // browser focus while an outgoing transition removes its DOM.
+      e.stopPropagation();
+      if (e.key!=='Tab'&&!ownsReset()) e.preventDefault();
+    });
+    reset.addEventListener('click',()=>{if(ownsReset())save(true);});panel.append(reset);
     if(gear){const summary=gear.querySelector('summary');if(summary)summary.textContent='サブ・スペシャル・ギア';gear.insertBefore(panel,summary?.nextSibling||null);}else body.append(panel);
     const current=()=>this.api.getLoadout?.().weapon||this._loadout().weapon;
     function sync(){const id=current(),base=api.WEAPONS[id],saved=readChoices()[id];if(!base)return;

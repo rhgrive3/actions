@@ -1,5 +1,6 @@
 // Optional local reference models. The stock game never downloads archives.
 const installers = new Map();
+const installerWatchers = new Set();
 let localOctopusDirectory = null;
 export function configureLocalOctopusAsset(directory) { localOctopusDirectory = directory; }
 export function configuredLocalOctopusDirectory() { return localOctopusDirectory; }
@@ -7,7 +8,16 @@ export function configuredLocalOctopusDirectory() { return localOctopusDirectory
 export function registerLocalReferenceHeadInstaller(species, install) {
   if (species !== 'inkling' && species !== 'octoling') throw new TypeError('Unknown local model species');
   if (typeof install !== 'function') throw new TypeError('Expected a local head installer');
+  const firstInstall = !installers.has(species);
   installers.set(species, install);
+  if (firstInstall) for (const notify of installerWatchers) {
+    try { notify(species); } catch (error) { console.warn('[inkwave] model catalogue update failed', error); }
+  }
+}
+
+export function watchLocalReferenceHeadInstallers(notify) {
+  installerWatchers.add(notify);
+  return () => installerWatchers.delete(notify);
 }
 
 export function hasLocalReferenceHeadInstaller(species) {

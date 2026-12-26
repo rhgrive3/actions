@@ -97,15 +97,20 @@ test('ranked runtime suppresses carrier fire, splats a timed-out carrier, and re
   carrier.kidT = 5;
   carrier.intent.fire = true;
   f.G.match = {
-    mode: 'rainmaker',
-    ranked: { rule: { state: { carrier: '0:0' } } },
-    playing: () => true,
+    mode: 'rainmaker', state: 'playing', time: 0,
+    ranked: { overtime: true, rule: { state: { carrier: '0:0' } } },
+    playing() { return this.state === 'playing'; },
   };
   f.tick(carrier, 36);
   assert.equal(f.shots.length, 0, 'the active Rainmaker carrier cannot emit its normal weapon');
   const beforeSpecial = carrier.special, beforeTurf = carrier.stats.turf; carrier.addTurf(10);
   assert.equal(carrier.special, beforeSpecial, 'pending paint and death-blast credit cannot increase a carrier gauge');
-  assert.equal(carrier.stats.turf, beforeTurf + 10);
+  assert.equal(carrier.stats.turf, beforeTurf + 10, 'zero-clock ranked overtime still credits live carrier paint');
+  f.G.match.state = 'finish';
+  carrier.addTurf(10);
+  assert.equal(carrier.stats.turf, beforeTurf + 10, 'late carrier paint cannot change the final score');
+  assert.equal(carrier.special, beforeSpecial);
+  f.G.match.state = 'playing';
 
   const timeoutCalls = [];
   carrier.alive = true;

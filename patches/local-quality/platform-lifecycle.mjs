@@ -190,7 +190,7 @@ export class PlatformFrameDriver {
     this.generation = 0; this.frameInterval = 0; this.nextDeadline = null;
     this.timerOvershoot = 0; this.timerExpectedAt = null;
     this.last = null; this.lastWall = null;
-    this.metrics = { frames: 0, gaps: 0, maxDelta: 0, schedules: 0, cancels: 0, timerSchedules: 0, timerCancels: 0, timerWakes: 0 };
+    this.metrics = { frames: 0, gaps: 0, maxDelta: 0, schedules: 0, cancels: 0, timerSchedules: 0, timerCancels: 0, timerWakes: 0, posted: 0, ahead: 0 };
     this.afterPaint = null; this._channel = null; this._posted = null;
     this.ahead = null; this.fences = null; this._aheadTimer = null; this._startedAt = null; this._wallTimed = false;
     this._callback = (now, generation, early = false) => {
@@ -292,19 +292,21 @@ export class PlatformFrameDriver {
     if (!this._channel) {
       if (typeof Channel !== 'function') return false;
       this._channel = new Channel();
-      this._channel.port1.onmessage = () => {
+      this._channel.port1.onmessage = ({ data: postedGeneration }) => {
         const frame = this._posted;
-        if (!frame) return;
+        // A queued message from before stop/suspend must not consume either
+        // turn of the new frame, even when a fresh rAF has already posted it.
+        if (!frame || postedGeneration !== frame.generation || postedGeneration !== this.generation) return;
         // One more turn of the queue: a match Worker answer that arrived while
         // the browser was updating the display is applied before this frame.
-        if (!frame.waited) { frame.waited = true; this._channel.port2.postMessage(0); return; }
+        if (!frame.waited) { frame.waited = true; this._channel.port2.postMessage(postedGeneration); return; }
         this._posted = null;
         this._callback(frame.now, frame.generation);
       };
     }
     this._posted = { now, generation, waited: false };
     this.metrics.posted = (this.metrics.posted || 0) + 1;
-    this._channel.port2.postMessage(0);
+    this._channel.port2.postMessage(generation);
     return true;
   }
   _queueTimer(delay) {
@@ -368,7 +370,7 @@ export class PlatformFrameDriver {
     if (wait <= 0) this._queueRAF(); else this._queueTimer(wait);
   }
   reset(reason) {
-    this.generation++;
+    this.generation++; this._posted = null;
     if (this.timer !== null) { this.env.clearTimeout?.(this.timer); this.timer = null; this.metrics.timerCancels++; }
     if (this.raf !== null) { this.env.cancelAnimationFrame(this.raf); this.metrics.cancels++; }
     if (this._aheadTimer !== null) { this.env.clearTimeout?.(this._aheadTimer); this._aheadTimer = null; }

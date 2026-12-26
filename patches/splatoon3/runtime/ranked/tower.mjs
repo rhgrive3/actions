@@ -4,6 +4,9 @@ const RIDING_RETURN_SPEED = 1.2;
 const CHECKPOINT_RECOVERY_SECONDS = 3;
 const COUNT_PER_SECOND = 1 / 0.6;
 const EPSILON = 1e-9;
+// Full fixed steps can sum to just below five seconds, especially when the
+// last regulation step is split at the horn.
+const towerNeutralExpired = seconds => seconds >= EMPTY_NEUTRAL_SECONDS - EPSILON;
 
 const teamId = value => value === 0 || value === 1;
 const finite = (value, fallback = 0) => Number.isFinite(value) ? value : fallback;
@@ -108,6 +111,9 @@ function leaderLoss(engine) {
 
 function actorRides(actor, position, halfSize) {
   if (!actor || !teamId(actor.team) || !actor.alive) return false;
+  // A verified negative contact must not become a rider merely because a
+  // separate floor lies in the positional fallback's broad height band.
+  if (actor.towerSupportKnown === true) return actor.onTower === true;
   // The world adapter can retain a rider's identity while a jump is in
   // progress. An explicit ride signal takes precedence over the grounded
   // platform-volume fallback below.
@@ -204,7 +210,7 @@ export class TowerRule {
           this._moveTowardCenter(ownedSeconds * towerSpeed * UNATTENDED_RETURN_SPEED, metrics);
           movedBy = owner;
         }
-        if (this.state.emptySeconds >= EMPTY_NEUTRAL_SECONDS) {
+        if (towerNeutralExpired(this.state.emptySeconds)) {
           this._setController(-1);
           const returnSeconds = dt - ownedSeconds;
           if (returnSeconds > 0) this._moveTowardCenter(returnSeconds * towerSpeed * UNATTENDED_RETURN_SPEED, metrics);
@@ -431,7 +437,7 @@ export class TowerRule {
 
   beginOvertime() {
     const losingTeam = teamId(this.engine.overtimeTeam) ? this.engine.overtimeTeam : leaderLoss(this.engine);
-    if (losingTeam < 0 || this.state.controllingTeam !== losingTeam || this.state.emptySeconds >= EMPTY_NEUTRAL_SECONDS) return false;
+    if (losingTeam < 0 || this.state.controllingTeam !== losingTeam || towerNeutralExpired(this.state.emptySeconds)) return false;
     this.state.overtimeTeam = losingTeam;
     this.state.overtimeElapsed = 0;
     return true;
@@ -445,7 +451,7 @@ export class TowerRule {
     if (losingTeam < 0 || this.engine.winner !== null) return this.state;
     const winningTeam = 1 - losingTeam;
     if (this.state.controllingTeam === winningTeam) this.engine.finish?.(winningTeam, 'tower-retaken');
-    else if (this.state.controllingTeam < 0 || this.state.emptySeconds >= EMPTY_NEUTRAL_SECONDS)
+    else if (this.state.controllingTeam < 0 || towerNeutralExpired(this.state.emptySeconds))
       this.engine.finish?.(winningTeam, 'tower-neutralized');
     return this.state;
   }

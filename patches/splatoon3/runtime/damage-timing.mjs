@@ -1,5 +1,10 @@
 import { respawnPunisherEquipped, withHitPunisher } from './clothing-gear.mjs';
 const pending = new WeakMap();
+const settlingAtDeadline = new WeakSet();
+
+export function isSettlingDeadlineLethal(actor) {
+  return settlingAtDeadline.has(actor);
+}
 const MAX_CAUSE_LENGTH = 48;
 
 function actorLife(actor) {
@@ -68,8 +73,22 @@ export function flushPendingLethal(actor, simTime = NaN) {
   // Actor updates are ordered: a hit from an earlier Actor in tick N can be
   // observed by a later Actor in *the same* tick. Do not flush until N+1.
   if (Number.isFinite(state.admittedAt) && (!Number.isFinite(simTime) || simTime <= state.admittedAt)) return false;
+  return commitPendingLethal(actor, state);
+}
+
+function commitPendingLethal(actor, state) {
   pending.delete(actor);
   if (!actor.alive || state.life !== actorLife(actor)) return false;
   withHitPunisher(state.attacker, state.punisher, () => actor.splat(state.attacker, state.cause));
   return true;
+}
+
+// There is no next Actor tick after the offline Turf horn. Complete only a
+// locally admitted, same-life lethal result; never permit a new damage call.
+export function settleDeadlineLethal(actor) {
+  const state = actor && pending.get(actor);
+  if (!Number.isFinite(state?.admittedAt) || actor.remote) return false;
+  settlingAtDeadline.add(actor);
+  try { return commitPendingLethal(actor, state); }
+  finally { settlingAtDeadline.delete(actor); }
 }

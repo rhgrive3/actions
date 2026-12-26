@@ -27,6 +27,8 @@ export function adaptLockerGearCatalog(rel, code) {
 .iw-ltile--head .iw-ltile__pic img { translate: 0 -8%; }
 `;
   if (rel !== 'src/ui/menus.js') return code;
+  code = once(code, 'import { hasLocalReferenceHair, hasLocalReferenceHeadInstaller }',
+    'import { hasLocalReferenceHair, hasLocalReferenceHeadInstaller, watchLocalReferenceHeadInstallers }', 'model-pack registration observer');
   const start = code.indexOf('  _scr_locker() {');
   const end = code.indexOf('  // ================================================================ SCREEN: loadout', start);
   if (start < 0 || end < 0) throw new Error('Loadout gear migration: locker boundary missing');
@@ -71,6 +73,55 @@ export function adaptLockerGearCatalog(rel, code) {
   locker = once(locker, '      requestPortraits();\n      if (gridWrap.isConnected)', '      if (gridWrap.isConnected)', 'open');
   section('    // live 3D portraits:', '    const showInfo =', '', 'per-tile renderer');
   section('        // Hair tiles already override', '      }\n      return true;', '', 'selection redraw');
-  section('        gen++;', '        const inp = nameRow._input;', '', 'destroy');
+  section('        gen++;', '        const inp = nameRow._input;', '        stopWatchingHair?.();\n', 'destroy');
+  locker = once(locker, '    let tiles = [];', `    let tiles = [];
+    let hairGrid = null, hairCountLabel = null, stopWatchingHair = null;
+    let nativeHairEngaged = false, pendingHairRegistry = false;`, 'catalogue mount ownership');
+  locker = once(locker, "      gridWrap.innerHTML = '';\n      tiles = [];", "      gridWrap.innerHTML = '';\n      tiles = []; hairGrid = hairCountLabel = null;\n      nativeHairEngaged = false;\n      if (pendingHairRegistry) { pendingHairRegistry = false; updateHairSlot(); }", 'retire old hair section');
+  locker = once(locker,
+    "        gridWrap.appendChild(h('section', { class: 'iw-lsec', style: { '--dir': dirSign } },\n          h('div', { class: 'iw-lsec__title' }, h('span', null, sec.title), h('small', null, tr(sec.key === '_presets' ? '{n} LOOKS' : '{n} OPTIONS', { n: sec.count }))), grid));",
+    `        const countLabel = h('small', null, tr(sec.key === '_presets' ? '{n} LOOKS' : '{n} OPTIONS', { n: sec.count }));
+        if (sec.key === 'hair') { hairGrid = grid; hairCountLabel = countLabel; }
+        gridWrap.appendChild(h('section', { class: 'iw-lsec', style: { '--dir': dirSign } },
+          h('div', { class: 'iw-lsec__title' }, h('span', null, sec.title), countLabel), grid));`, 'retain only the live hair row');
+  locker = once(locker, "      this._bind(t, { id: \`lt-\${sec.key}-\${i}\`, accept: () => wear(t) });",
+    `      this._bind(t, { id: \`lt-\${sec.key}-\${i}\`, accept: () => wear(t) });
+      if (sec.key === 'hair' && !sec.pack) t.addEventListener('pointerdown', () => { nativeHairEngaged = true; }, { passive: true });`,
+    'let an in-progress hair gesture keep its live controls');
+  locker = once(locker, '    const wear = (t) => apply(selectedStyle(t), t._sec.cause, t);', `    const wear = (t) => {
+      if (t._sec.key === 'hair') {
+        if (t.parentNode !== hairGrid || this.current !== 'locker' || this._scr?.el !== el) return false;
+        if (!t._sec.pack) nativeHairEngaged = true;
+      }
+      return apply(selectedStyle(t), t._sec.cause, t);
+    };`, 'retired hair tiles cannot write a style');
+  locker = once(locker, '    return {\n      el,\n      initial: () => equippedTile(),', `    const refreshRegisteredHair = species => {
+      if (this.current !== 'locker' || this._scr?.el !== el || !el.isConnected || style.species !== species || slots.hair.pack) return;
+      // Keep a gesture's native tile and meaning. A normal tab change consumes the new catalogue.
+      if (hairGrid && nativeHairEngaged) { pendingHairRegistry = true; return; }
+      const oldSlot = slots.hair;
+      updateHairSlot();
+      if (!slots.hair.pack) return;
+      // No pose / selection / persistence update: only make newly available PNG choices actionable.
+      const from = hairGrid ? tiles.findIndex(tile => tile._sec === oldSlot) : -1;
+      if (from < 0) { renderSheet(); return; }
+      const oldCards = tiles.slice(from, from + oldSlot.count);
+      const focused = oldCards.includes(this._focus) ? this._focus : null;
+      const oldFocusSlot = focused && NATIVE_PACK_HAIR_SLOTS[species]?.[slotValue(oldSlot, focused._i)];
+      const cards = Array.from({ length: slots.hair.count }, (_, i) => makeTile(slots.hair, i, from + i));
+      hairGrid.replaceChildren(...cards);
+      tiles.splice(from, oldSlot.count, ...cards);
+      hairCountLabel.textContent = tr('{n} OPTIONS', { n: cards.length });
+      if (focused) this._setFocus(cards.find(t => t._sec.pack[t._i].slot === oldFocusSlot) || cards.find(isOn) || cards[0], { snap: false });
+      refresh();
+      this._fitAll(hairGrid);
+    };
+
+    return {
+      el,
+      initial: () => equippedTile(),`, 'refresh precisely the current hair section');
+  locker = once(locker, '      afterMount: () => {\n        movePill(true);', `      afterMount: () => {
+        stopWatchingHair = watchLocalReferenceHeadInstallers(refreshRegisteredHair);
+        movePill(true);`, 'watch only while the locker is mounted');
   return code.slice(0, start) + locker + code.slice(end);
 }

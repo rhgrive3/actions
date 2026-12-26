@@ -130,12 +130,12 @@ test('production worker frame: no debug fields/extra clocks/transfer by default;
   const code=text.slice(text.indexOf('function frame(frames'),text.indexOf('export function listen()'));
   const seen=[],clocks=[];let tick=0;
   const ctx={G:{match:{},paint:{_workerDirty:new Set()}},events:[],wakes:new Map(),deadline:null,beginAtlas(){},resetAtlas(){},
-    step(frame){tick+=frame.count;},proof(){return tick;},performance:{timeOrigin:100,now(){clocks.push(0);return 3*clocks.length;}},
+    verify:true,step(frame){tick+=frame.count;return [tick];},performance:{timeOrigin:100,now(){clocks.push(0);return 3*clocks.length;}},
     self:{postMessage(m,t){seen.push({m:JSON.parse(JSON.stringify(m)),t:Array.from(t)});}}};
   runInNewContext(code,ctx);
-  ctx.frame([{id:1,count:1,random:true}],[]);
-  assert.deepEqual(seen[0],{m:{id:1,first:1,type:'frame',count:1,proof:1},t:[]});assert.equal(clocks.length,0);
-  tick=0;ctx.frame([{id:1,count:1,random:true}],[],32);
+  ctx.frame([{id:1,baseTick:0,count:1,random:true}],[]);
+  assert.deepEqual(seen[0],{m:{id:1,first:1,type:'frame',count:1,baseTick:0,proofs:[1]},t:[]});assert.equal(clocks.length,0);
+  tick=0;ctx.frame([{id:1,baseTick:0,count:1,random:true}],[],32);
   const {profilerTimes,...rest}=seen[1].m;assert.deepEqual(rest,seen[0].m);assert.deepEqual(seen[1].t,seen[0].t);
   assert.deepEqual(profilerTimes,{tag:32,sim:3,pack:3,service:6,entryEpoch:103,postEpoch:109});
 });

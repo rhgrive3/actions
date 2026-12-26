@@ -7,9 +7,12 @@ import {BASE_SOURCE_STAGES,SOURCE_RECIPE,SOURCE_COMMIT} from '../../patches/nati
 import {assertSourceTerrainObjects} from '../../patches/native-stages/runtime/source-terrain-contract.mjs';
 import {PREBUILT_ROOT,admitPrebuiltStages,admitPrebuiltTextures} from './inkwave-native-prebuilt.mjs';
 import {TURF_PACK_ROOT,readTurfPack,turfFile,turfRulesSha} from './inkwave-turf-precompute.mjs';
+import {VISUAL_DETAIL_ISLAND_ROOT, readVisualDetailIslands, visualDetailIslandRulesSha} from './inkwave-visual-detail-islands.mjs';
 export const NATIVE_ROOT=path.resolve((import.meta.dirname || fileURLToPath(new URL(".", import.meta.url))),'../../patches/native-stages');
 // Stateful ordinary movement stays the already-installed browser singleton.
-export const NATIVE_RUNTIME_EXTERNALS=['three','../../../src/*','../../../vendor/*','./registry.mjs','./build-config.mjs','../../splatoon3/runtime/movement.mjs','../../splatoon3/runtime/clock.mjs',
+export const NATIVE_RUNTIME_EXTERNALS=['three','../../../src/*','../../../vendor/*','./registry.mjs','./build-config.mjs','./native-projectile-sweep.mjs','../../splatoon3/runtime/movement.mjs','../../splatoon3/runtime/clock.mjs',
+  // Already shipped and imported by the page and Match Worker. Share the frozen kit table.
+  path.resolve(NATIVE_ROOT,'../splatoon3/runtime/alternate-weapon-kits-data.mjs'),
   // One page owner: a bundled copy would never see the page come back.
   '../../local-quality/platform-lifecycle.mjs','../../local-quality/context-loss.mjs'];
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
@@ -129,7 +132,7 @@ export function prepareNativeStageBuild(assetPath,sourceIdentity=nativeStageIden
   }
   const pages=process.env.INKWAVE_PAGES_NATIVE==='1';
   const pagesRecords=new Map(),turfPacks=new Map();
-  let turfRules;
+  let turfRules, visualRules;
   for(const [id,entry] of Object.entries(prebuilt?.admitted||{})){
    const raw=fs.readFileSync(path.join(prebuiltRoot,id,'stage.json'));
    if(hash(raw)!==entry.stageSha256)throw Error('Prebuilt changed during admission: '+id);
@@ -145,6 +148,10 @@ export function prepareNativeStageBuild(assetPath,sourceIdentity=nativeStageIden
      Object.assign(entry,identity);
      pagesRecords.set(id,data);
     }
+   }
+   if(fs.existsSync(path.join(VISUAL_DETAIL_ISLAND_ROOT,id+'.json'))){
+    const visual=readVisualDetailIslands(id,sourceStageSha256,visualRules??=visualDetailIslandRulesSha(sourceRoot));
+    if(visual)entry.visualDetailIslands=visual;
    }
    if(fs.existsSync(path.join(TURF_PACK_ROOT,id+'.json'))){
     const pack=readTurfPack(id,sourceStageSha256,entry.stageSha256,turfRules??=turfRulesSha(sourceRoot));

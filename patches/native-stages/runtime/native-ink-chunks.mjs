@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+// The ranked bundle publishes the moving deck through its own mesh, not this one.
+const SEPARATE_PAINT_MESH = Symbol.for('inkwave.separate-paint-mesh');
 import {consumeNativeWork,consumeNativeWorkAsync,NATIVE_INK_POSE_GLSL} from './native-work.mjs';
 
 const HIGH_COV_STENCIL_BYPASS_THRESHOLD = 0.72;
@@ -319,6 +321,7 @@ export class NativeInkMesh extends THREE.Mesh {
     this._visible.fill(255);
     const wrappedPush = function(f, u0, u1, v0, v1) {
       const result = push.apply(this, arguments);
+      if (f?.[SEPARATE_PAINT_MESH] === true && !f.triangles) return result;
       const a = f?.atlas;
       if (a) {
         const pad = (a.pad - 0.5) / a.ppm;

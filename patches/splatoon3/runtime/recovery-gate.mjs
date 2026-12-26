@@ -21,7 +21,10 @@ export function installRecoveryEntryGuards(Game) {
     const original = proto[name];
     if (typeof original !== 'function' || original[GUARDED]) continue;
     const guarded = function (...args) {
-      if (terminalRecoveryRequired(this)) return asynchronous ? Promise.resolve(false) : false;
+      if (terminalRecoveryRequired(this)) {
+        if (name === 'netMatchEnd') this._deferContextResultEnd?.();
+        return asynchronous ? Promise.resolve(false) : false;
+      }
       return original.apply(this, args);
     };
     guarded[GUARDED] = true;

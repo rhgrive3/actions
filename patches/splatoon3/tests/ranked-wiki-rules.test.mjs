@@ -86,8 +86,14 @@ test('a Power Clam is consumed during drilling but scores only when the barrier 
  const snapshot=e.snapshot();assert(validRankedSnapshot(snapshot));const restore=new RankedEngine('clams',clamStage);assert(restore.restore(snapshot));
  restore.update(CLAM_BARRIER_BREAK_SECONDS-.01,frame([]));assert.deepEqual(restore.counts,[100,100]);restore.update(.02,frame([]));assert.deepEqual(restore.counts,[80,100]);
 });
-test('last drilling Power Clam does not qualify at regulation end, but an admitted overtime throw can complete',()=>{
- const e=scoredClams();flyingPower(e,1);e.time=.1;e.update(.1,frame([]));assert.equal(e.overtime,false);assert.equal(e.winner,0);
+test('the last Power Clam can complete its drill whether it hits before or during overtime',()=>{
+ const e=scoredClams();flyingPower(e,1);e.time=.1;e.update(.1,frame([]));
+ assert.ok(e.rule.state.baskets[1].pendingBreak);assert.equal(e.rule.state.clams.length,0);
+ assert.equal(e.overtime,true);assert.equal(e.winner,null);assert.deepEqual(e.counts,[20,80]);
+ e.update(CLAM_BARRIER_BREAK_SECONDS,frame([]));
+ assert.equal(e.rule.state.baskets[1].barrierOpen,true);assert.deepEqual(e.counts,[20,60]);
+ assert.equal(e.rule.state.overtime.opportunityTimer,null);assert.equal(e.winner,null);
+ e.update(10,frame([]));assert.equal(e.winner,0);assert.equal(e.reason,'clam-overtime-chance-ended');
  const o=scoredClams();o.rule.state.inventories.p1={team:1,small:0,power:true};o.time=1/60;o.update(1/60,frame([]));assert(o.overtime);
  o.rule.state.inventories.p1.power=false;flyingPower(o,1);o.update(.1,frame([]));assert.equal(o.winner,null);o.update(1.2,frame([]));assert.equal(o.rule.state.baskets[1].barrierOpen,true);assert.equal(o.winner,null);
 });

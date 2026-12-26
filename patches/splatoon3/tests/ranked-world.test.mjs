@@ -14,6 +14,8 @@ const f = await fixture({
     export { LAYOUT as BLOCKOUT_SCORCH } from './patches/splatoon3/stage/scorch-layout.mjs';
     export { createRankedStage, RankedWorld } from './patches/splatoon3/runtime/ranked/world.mjs';
     export { NativeLevel, NativePhysics } from './patches/native-stages/runtime/engine.mjs';
+    export { NativeInkMesh } from './patches/native-stages/runtime/native-ink-chunks.mjs';
+    export { nativeInkGeometry } from './patches/native-stages/runtime/native-render.mjs';
     export { Match } from './inkwave-public/src/game/match.js';
     export { installRanked } from './patches/splatoon3/runtime/ranked/install.mjs';
     export { RankedEngine } from './patches/splatoon3/runtime/ranked/engine.mjs';
@@ -606,6 +608,66 @@ function makeNativeDuplicateZone() {
   const paint = G.paint = new f.PaintSystem(paintRenderer(THREE), level, { atlasSize: 512, cell: .25 });
   const stage = { zones: [{ center: [0, .06, 0], size: [4, 4], heightTolerance: .4 }] };  return { level, physics, paint, stage };
 }
+
+test('native Tower paint never retires static chart selection or loses the moving ink write', () => {
+  const { G, THREE } = f;
+  const { level, paint } = makeNativeDuplicateZone();
+  const geometry = f.nativeInkGeometry(level, paint);
+  const mesh = new f.NativeInkMesh(geometry, new THREE.MeshBasicMaterial()).bindPaint(paint, { knownEmpty: true });
+  const camera = new THREE.OrthographicCamera(-8, 8, 8, -8, .1, 80);
+  camera.position.set(0, 10, 12); camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld(); mesh.updateMatrixWorld();
+  const stage = { tower: { path: [[-18, 3, 0], [0, 3, 0], [18, 3, 0]], centerIndex: 1, halfSize: 1.2 } };
+  const makeTower = () => new f.RankedWorld({ G, THREE, Hit: f.Hit }, { mode: 'tower', actors: [] }, stage);
+  const toward = (face, u, v) => face.origin.clone().addScaledVector(face.u, u).addScaledVector(face.v, v);
+  const floor = paint.paintFaces.find(face => face.turf && face.atlas &&
+    level.manifest.objects[face.object]?.name === 'Fld_UpperFloor');
+  assert.ok(floor);
+  const draw = () => { mesh.selectVisible(camera); return Array.from(geometry.index.array.slice(0, geometry.drawRange.count)); };
+  let world;
+  try {
+    const ground = toward(floor, floor.su / 2, floor.sv / 2);
+    assert.ok(paint.splat(ground, .3, 1, { face: floor.id, seed: .71, instant: true }) > 0);
+    assert.equal(paint.sampleWorld(floor.id, ground), 2);
+    const groundOnly = draw();
+    assert.ok(groundOnly.length > 0);
+    for (let generation = 0; generation < 2; generation++) {
+      world = makeTower();
+      const face = world.towerPaintFace;
+      assert.ok(world.towerPaintReady && world.towerInkMesh.visible && !face.triangles);
+      let point;
+      for (let v = 0; v < face.nv && !point; v++) for (let u = 0; u < face.nu && !point; u++) {
+        if (!paint.dead[face.grid + v * face.nu + u]) point = toward(face, (u + .5) * face.cu, (v + .5) * face.cv);
+      }
+      assert.ok(point, 'a paintable tower deck cell exists');
+      const mask = mesh._faceIndex;
+      assert.ok(mask?.size > 1);
+      assert.ok(paint.splat(point, .32, 0, { face: face.id, seed: .71, instant: true }) > 0);
+      assert.equal(paint.sampleWorld(face.id, point), 1, 'the ordinary tower atlas author remains active');
+      assert.equal(world.towerInkMaterial.uniforms.uPaint.value, paint.texture);
+      assert.equal(mesh._faceIndex, mask, 'the separate old/new tower does not discard the stage index');
+      assert.deepEqual(draw(), groundOnly, 'only genuinely painted native floor triangles enter the draw range');
+      const u = point.clone().sub(face.origin).dot(face.u), v = point.clone().sub(face.origin).dot(face.v);
+      for (const progress of [0, 1]) {
+        world.beforeActors({ rule: { state: { position: stage.tower.path[progress * 2], progress } } }, 1 / 60);
+        const moved = toward(face, u, v);
+        assert.ok(moved.distanceTo(point) > 16, 'the same paint chart crossed a native tile width');
+        assert.equal(paint.sampleWorld(face.id, moved), 1, 'the moving deck retains its original ink');
+        assert.deepEqual(draw(), groundOnly, 'moving the tower never marks new static tiles or loses floor ink');
+      }
+      world.dispose(); world = null;
+      assert.equal(level.faces[face.id], undefined, 'the retired tower no longer owns a face');
+    }
+    const unknown = { ...floor, triangles: undefined };
+    paint._pushQuad(unknown, 0, .1, 0, .1, .1, 0, 0, 0, 0, 0, 1, false, 1, 0, 0, 0, 0);
+    assert.equal(mesh._faceIndex, null, 'an unregistered chart still falls open even without triangles');
+    assert.ok(draw().length >= groundOnly.length, 'unknown chart data remains conservative');
+    paint.clear();
+    assert.deepEqual(draw(), [], 'paint reset removes static stamps too');
+  } finally {
+    world?.dispose(); mesh.dispose(); mesh.material.dispose(); paint.dispose();
+  }
+});
 
 test('ordinary native zone capture paints the duplicate floor selected by groundProbe without counting it', () => {
   const { G, THREE } = f;

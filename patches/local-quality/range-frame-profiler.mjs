@@ -153,6 +153,7 @@ export function buildCompactProfilerReport(raw, shooterAB = null, commonTimeline
     v:1, schema:"inkwave-v1",
     ...(commonTimeline ? {commonTimeline:packTimelineForCopy(commonTimeline)} : {}),
     ...(src?.gpuBrowserEvidence ? {gpuBrowserEvidence:src.gpuBrowserEvidence} : {}),
+    ...(raw?.frameTracer ? {frameTracer:raw.frameTracer} : {}),
     gpu, pacing, glPeak, ...(glPeakInWindow ? { glPeakInWindow } : {}), scene, frames:frameStats,
     latest:latest ? compactFrame(latest) : undefined,
     phases:raw?.phases || raw?.trace?.phases || undefined,
@@ -182,7 +183,7 @@ export function buildCompactProfilerReport(raw, shooterAB = null, commonTimeline
   return JSON.stringify(out);
 }
 
-export function createFrameTimingProbe({ now = () => performance.now(), env = globalThis, maxSamples = 240, game = null } = {}) {
+export function createFrameTimingProbe({ now = () => performance.now(), env = globalThis, maxSamples = 240, game = null, retainedAB = null } = {}) {
   if (!Number.isInteger(maxSamples) || maxSamples < 24 || maxSamples > 2000) throw new RangeError('frame buffer limit');
   const delivered = new Float32Array(maxSamples);
   const callbacks = new Float32Array(maxSamples);
@@ -190,6 +191,7 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
   let dc = 0, cc = 0, nc = 0, prev=0, lastText=0, skipped=0;
   let mode = 'other', cap=60, displayHz=0, dynScale=1, perf=null;
   let tracer = null, traceError = null, disposed = false, ab = null;
+  let traceModuleLoaded = false, traceStatus = game ? 'loading' : 'not-requested';
   const params = game ? new URLSearchParams(env?.location?.search || '') : null;
   const timeline = game ? createDebugTimeline({now,mode:params.get('timelineMode')==='forensic'?'forensic':'light'}) : null;
   let releaseTimeline = null;
@@ -229,6 +231,24 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
     const c=sorted(cpu,nc);
     return { frameP50Ms, frameP95Ms, frameP99Ms, frameMaxMs, rafP99Ms,
       workP95Ms:percentile(c,.95), workMaxMs:c.at(-1)??0, framesOverBudget, framesOver50Ms };
+  };
+  const basicPacing = () => {
+    const n = { frameGaps:Math.min(dc,maxSamples), frameWork:Math.min(nc,maxSamples),
+      platformCallbackGaps:Math.min(cc,maxSamples) };
+    const t = timing();
+    return {
+      source:'frame-owner',
+      samples:n,
+      gapP50:n.frameGaps ? t.frameP50Ms : null,
+      gapP95:n.frameGaps ? t.frameP95Ms : null,
+      gapP99:n.frameGaps ? t.frameP99Ms : null,
+      gapMax:n.frameGaps ? t.frameMaxMs : null,
+      workP95:n.frameWork ? t.workP95Ms : null,
+      workMax:n.frameWork ? t.workMaxMs : null,
+      platformCallbackGapP99:n.platformCallbackGaps ? t.rafP99Ms : null,
+      gapLimitMs:1000,
+      caveat:'Observed game callback intervals and work only; gaps of 1000ms or more excluded. Platform callback is not physical rAF cadence or display presentation.',
+    };
   };
   const snapshot = () => {
     const trace = tracer?.snapshot() ?? null;
@@ -304,7 +324,9 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
       // serialize and immediately parse that potentially multi-MiB payload.
       const start=timeline?.now(),epoch=timeline?.captureEpoch;
       try{
-        const raw=tracer ? tracer.snapshot() : snapshot();
+        const raw=tracer ? tracer.snapshot() : { pacing:basicPacing() };
+        // The user-facing export never serializes dynamic import URLs or errors.
+        raw.frameTracer = disposed ? 'disposed' : traceStatus;
         const common=timeline?.report();
         if(common)common.workerTransport=timeline.matchWorkerTelemetry?.()??null;
         return buildCompactProfilerReport(raw, ab?.comparison() || {status:'unavailable'},common);
@@ -318,7 +340,7 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
           evidence:'Profiler snapshot and JSON serialization. Clipboard promise and physical display excluded.'});
       }
     },
-    dispose() { disposed = true; disposeTimeline(); copyEpoch++; dump?.remove?.(); dump=null; ab?.dispose(); ab=null; tracer?.dispose(); label?.remove?.(); copyButton?.remove?.(); if (env?.__inkwaveRangePerf===probe) delete env.__inkwaveRangePerf; },
+    dispose({preserveCompleted=false}={}) { disposed = true; disposeTimeline(); copyEpoch++; dump?.remove?.(); dump=null; ab?.dispose({preserveCompleted}); ab=null; tracer?.dispose(); label?.remove?.(); copyButton?.remove?.(); if (env?.__inkwaveRangePerf===probe) delete env.__inkwaveRangePerf; },
   };
   let label=null, copyButton=null, dump=null, copyEpoch=0, priorHudText='';
   const doc=env?.document;
@@ -336,6 +358,7 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
   probe.ready = game
     ? import('./range-hitch-tracer.mjs').then(async ({installHitchTracer}) => {
         if (disposed) return null;
+        traceModuleLoaded = true;
         // These helpers have no gameplay import edge. Failure of an optional source
         // is an explicit coverage gap and does not disable the rest of the tracer.
         if(timeline){
@@ -351,12 +374,13 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
         const requestedGpuMode = params.get('gpuMode');
         const gpuMode = requestedGpuMode === 'pass-rotate' ? 'pass-rotate' : 'whole-frame';
         tracer = installHitchTracer(game,{env,now,gpuMode});
+        traceStatus = 'ready';
         // A/B controls are a second optional layer. If they cannot mount in a
         // particular WebView, retain the already working frame tracer.
         try {
           const {installDebugAB} = await import('./debug-ab-runtime.mjs');
           if (disposed) { tracer?.dispose(); tracer=null; return null; }
-          ab = installDebugAB({probe,tracer,game,env,now});
+          ab = installDebugAB({probe,tracer,game,env,now,retainedAB});
         } catch (error) {
           ab?.dispose(); ab=null;
           traceError = String(error?.message || error);
@@ -364,6 +388,7 @@ export function createFrameTimingProbe({ now = () => performance.now(), env = gl
         return tracer;
       }).catch(error => {
         ab?.dispose();tracer?.dispose();tracer=null;
+        traceStatus = traceModuleLoaded ? 'setup-failed' : 'module-load-failed';
         traceError = String(error?.message || error);
         return null;
       })

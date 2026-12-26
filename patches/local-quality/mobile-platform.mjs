@@ -159,9 +159,13 @@ export function installMobilePlatform(MobileInput, env = globalThis) {
   };
   P.resetPointers = function (...args) { clearTap(this); return resetPointers.apply(this, args); };
   P.setVisible = function (on) {
-    ensure(this); const result = setVisible.call(this, on);
-    if (!on) this.gyro.stop();
-    else if (this._gyroWanted && runnable(this) && !this.gyro.needsPermission) this.gyro.start();
+    ensure(this);
+    const wasVisible = this.visible, result = setVisible.call(this, on);
+    if (!on) {
+      // Hidden menus also forward visibility. A repeated hide must not
+      // cancel a settings/START permission request made while already hidden.
+      if (wasVisible || this.gyro.enabled || !this.gyro.platformStatus?.pending) this.gyro.stop();
+    } else if (this._gyroWanted && runnable(this) && !this.gyro.needsPermission) this.gyro.start();
     return result;
   };
   P.destroy = function (...args) {

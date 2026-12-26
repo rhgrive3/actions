@@ -1,8 +1,9 @@
 // Two reviewed broad fixed finishes. Values retain the authored source-backed approximations.
-// No new geometry, animation, materials, or owner-ink assignment.
+// Rapid Deco gets opaque sidemarks; moving parts and ink ownership stay native.
 import {THREE} from './kit.mjs';
 import {MODELS} from './blasters.mjs';
-function finish(row,baseId,name,palette){
+import { rapidDecoMarks } from './blaster-jet-reference-finishes.mjs';
+function finish(row,baseId,name,palette,decorate){
  const base=MODELS[baseId],pairs=Object.entries(palette).map(([a,b])=>[new THREE.Color(a),new THREE.Color(b)]);
  return Object.freeze({...base,sourceRow:row,baseId,name,sourceUrl:`https://github.com/Leanny/splat3/blob/7280ff9cde8bb1c5dcef46c700c326471584d2e6/images/weapon/Wst_${row}.png`,referenceVersion:'11.3.0',visualStatus:'broad-fixed-finish-awaiting-browser-review',build(d){
   d=base.build(d);const hits=pairs.map(()=>0);
@@ -14,10 +15,11 @@ function finish(row,baseId,name,palette){
    g.setAttribute('color',c);
   }
   if(hits.some(n=>n===0))throw Error('Fixed shooter source-color binding absent: '+row);
+  decorate?.(d);
   d.variantSourceRow=row;d.baseModelId=baseId;return d;
  }});
 }
 export const FOLLOWUP_MODELS=Object.freeze({
  Blaster_Middle_01:finish('Blaster_Middle_01','blaster','Custom Blaster',{"#d5262b": "#eeece6"}),
- Blaster_Light_01:finish('Blaster_Light_01','s3-blaster-light','Rapid Blaster Deco',{"#d0234f": "#3272be"})
+ Blaster_Light_01:finish('Blaster_Light_01','s3-blaster-light','Rapid Blaster Deco',{"#d0234f": "#3e48b9"}, rapidDecoMarks)
 });

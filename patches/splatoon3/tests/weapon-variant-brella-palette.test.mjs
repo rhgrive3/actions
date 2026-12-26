@@ -7,7 +7,7 @@ test.before(async()=>{const f=await fixture({extraExports:`export {weaponModelSp
 const fresh=()=>({kind:'shooter',parts:{}}),geos=d=>[d.body,d.ink,...Object.values(d.parts).map(p=>p.src)];
 const hash=(g,attrs)=>crypto.createHash('sha256').update(Buffer.concat([...attrs.map(n=>Buffer.from(g.attributes[n].array.buffer)),Buffer.from(g.index.array.buffer)])).digest('hex');
 
-const palette={Shelter_Wide_01:{'#b72328':'#dcc536'},Shelter_Wide_02:{'#48503b':'#c5c4b3','#30352e':'#646c69','#b72328':'#545c54'},Shelter_Focus_01:{'#bd4728':'#ad723b'}};
+const palette={Shelter_Wide_01:{'#b72328':'#dcc536','#a73828':'#ccb65d'},Shelter_Wide_02:{'#48503b':'#c5c4b3','#30352e':'#646c69','#b72328':'#545c54','#3a4933':'#76746b','#374331':'#676761','#807659':'#939083','#a73828':'#e89444'},Shelter_Focus_01:{'#bd4728':'#ba9851','#423d31':'#3b3a2e'}};
 const bytes=a=>Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength);
 function verifyGeometryAndPalette(row,b,d){
  const bg=geos(b),dg=geos(d);assert.equal(dg.length,bg.length);
@@ -23,14 +23,30 @@ function verifyGeometryAndPalette(row,b,d){
   assert.equal(y.index.itemSize,x.index.itemSize);assert.equal(y.index.array.constructor,x.index.array.constructor);assert.deepEqual(bytes(y.index),bytes(x.index));
   baseBytes+=x.index.array.byteLength;candidateBytes+=y.index.array.byteLength;baseTriangles+=x.index.count/3;candidateTriangles+=y.index.count/3;
   const fixed=j===0||(j>1&&b.parts[names[j]].mat==='body'&&!b.parts[names[j]].hidden),a=x.attributes.color,c=y.attributes.color;
+  const focusIndicator=row==='Shelter_Focus_01'&&names[j]==='led';
   for(let i=0;i<a.count;i++){
    let expected=[a.getX(i),a.getY(i),a.getZ(i)];
-   if(fixed)for(const [from,to]of colors)if(expected.every((v,k)=>Math.abs(v-[from.r,from.g,from.b][k])<1e-6)){
-    const target=row==='Shelter_Focus_01'&&j===0&&x.attributes.position.getZ(i)>.53?new THREE.Color('#885294'):to;
-    expected=Array.from(new Float32Array([target.r,target.g,target.b]));changed++;break;
+   if(focusIndicator){
+    const key=new THREE.Color('#9e59e3');
+    expected=Array.from(new Float32Array([key.r,key.g,key.b]));changed++;
+   }else if(fixed)for(const [from,to]of colors)if(expected.every((v,k)=>Math.abs(v-[from.r,from.g,from.b][k])<1e-6)){
+    expected=Array.from(new Float32Array([to.r,to.g,to.b]));changed++;break;
    }
    assert.deepEqual([c.getX(i),c.getY(i),c.getZ(i)],expected,`${row}/${names[j]}/${i} palette`);
   }
+ }
+ for(const k of Object.keys(b.parts)){
+  const expectedLamp=row==='Shelter_Focus_01'&&k==='led'?{...b.parts[k].lamp,color:'#211330',emissive:'#bd68ff'}:b.parts[k].lamp;
+  assert.deepEqual(d.parts[k].lamp&&{...d.parts[k].lamp},expectedLamp&&{...expectedLamp},row+'/'+k+' lamp metadata');
+ }
+ if(row==='Shelter_Wide_01'||row==='Shelter_Wide_02'){
+  const from=new THREE.Color('#a73828'),to=new THREE.Color(row==='Shelter_Wide_02'?'#e89444':'#ccb65d'),x=b.parts.canopy.src.attributes.color,y=d.parts.canopy.src.attributes.color;
+  const matches=(attr,i,c)=>Math.abs(attr.getX(i)-c.r)<1e-6&&Math.abs(attr.getY(i)-c.g)<1e-6&&Math.abs(attr.getZ(i)-c.b)<1e-6;
+  let exactTagHits=0;
+  for(let i=0;i<x.count;i++)if(matches(x,i,from)){
+   assert.ok(matches(y,i,to),row+' exact cloth tab color');exactTagHits++;
+  }
+  assert.ok(exactTagHits>=12,row+' tab is actual visible canopy geometry, not an unused color-map entry');
  }
  assert.ok(changed>0);assert.equal(candidateBytes,baseBytes);assert.equal(candidateTriangles,baseTriangles);
  return {row,triangles:candidateTriangles,baseGeometryBytes:baseBytes,candidateGeometryBytes:candidateBytes,deltaTriangles:candidateTriangles-baseTriangles,deltaGeometryBytes:candidateBytes-baseBytes,deltaChannels:dg.length-bg.length,changedVertices:changed};
@@ -41,7 +57,7 @@ for(const row of rows)test(row+' repairs zero-hit stale palette without geometry
  assert.deepEqual(geos(d).map(g=>hash(g,['position','normal','aMat'])),geos(b).map(g=>hash(g,['position','normal','aMat'])));
  assert.notDeepEqual(geos(d).map(g=>hash(g,['color'])),geos(b).map(g=>hash(g,['color'])));assert.equal(spec.animate,base.animate);
  assert.deepEqual(d.muzzle,b.muzzle);assert.deepEqual(d.gripL,b.gripL);assert.deepEqual(Object.keys(d.parts),Object.keys(b.parts));
- assert.equal(hash(d.ink,['color']),hash(b.ink,['color']));for(const k of Object.keys(d.parts)){assert.deepEqual(d.parts[k].pivot,b.parts[k].pivot);assert.equal(d.parts[k].mat,b.parts[k].mat);if(b.parts[k].mat!=='body')assert.equal(hash(d.parts[k].src,['color']),hash(b.parts[k].src,['color']));}
+ assert.equal(hash(d.ink,['color']),hash(b.ink,['color']));for(const k of Object.keys(d.parts)){assert.deepEqual(d.parts[k].pivot,b.parts[k].pivot);assert.equal(d.parts[k].mat,b.parts[k].mat);if(b.parts[k].mat!=='body'&&!(row==='Shelter_Focus_01'&&k==='led'))assert.equal(hash(d.parts[k].src,['color']),hash(b.parts[k].src,['color']));}
  for(const g of geos(d))for(const a of Object.values(g.attributes))for(const v of a.array)assert.ok(Number.isFinite(v));
  console.log(JSON.stringify(verifyGeometryAndPalette(row,b,d)));
 });
@@ -65,5 +81,5 @@ for(const row of rows)test(row+' canonical variant keeps nonzero native guard po
 
 for(const row of rows)test(row+' rejects wrong palette, noncolor bytes and missing attributes',()=>{
  const spec=modelSpec(row),base=modelSpec(spec.baseId);
- for(const corrupt of [d=>d.body.attributes.color.setX(0,.123456),d=>d.body.attributes.position.setX(0,123),d=>d.body.deleteAttribute('normal')]){const b=base.build(fresh()),d=spec.build(fresh());corrupt(d);assert.throws(()=>verifyGeometryAndPalette(row,b,d));}
+ for(const corrupt of [d=>d.body.attributes.color.setX(0,.123456),d=>d.body.attributes.position.setX(0,123),d=>d.body.deleteAttribute('normal'),d=>{const p=d.parts.led??d.parts.canopy;p.lamp={...p.lamp,emissive:'#000000'};}]){const b=base.build(fresh()),d=spec.build(fresh());corrupt(d);assert.throws(()=>verifyGeometryAndPalette(row,b,d));}
 });

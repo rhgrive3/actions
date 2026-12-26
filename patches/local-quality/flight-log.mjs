@@ -21,3 +21,116 @@ export function createFlightLog({ world, env = globalThis, now = () => env.perfo
     stop() { if (timer !== null) env.clearInterval?.(timer); timer = null; },
   };
 }
+
+// Practice uses the shared gameplay canvas but is not a native arena. Keep
+// this incident separate from the native safety tier and its last-loss record.
+const RANGE_LOSS_KEY = 'inkwave.practiceGpuLoss';
+const KEEP_EVENTS = 24;
+const KEEP_EVENTS_MS = 12000;
+const EVENTS = ['', 'target-lethal-hit', 'local-lethal-hit', 'other-lethal-hit',
+  'target-splat', 'local-splat', 'other-splat'];
+export function lastPracticeContextLoss(env = globalThis) {
+  try {
+    const x = JSON.parse(env.localStorage?.getItem(RANGE_LOSS_KEY) || 'null');
+    return x?.v === 1 && x.mode === 'practice' && x.stage === 'range' && typeof x.lossId === 'string' ? x : null;
+  } catch { return null; }
+}
+export function isPracticeMatch(G) {
+  return !!(G.match && !G.match.attract && G.match.opts?.range);
+}
+export function createPracticeGraphicsDiagnostics({ game, G, env = globalThis, on }) {
+  // Emit only numbers/known codes, never actor names, positions or messages.
+  const times = new Float64Array(KEEP_EVENTS), codes = new Uint8Array(KEEP_EVENTS);
+  const now = () => env.performance?.now?.() ?? 0;
+  let cursor = 0, length = 0, match = null, flight = null, borrowed = null, priorRows = null, last = null, seq = 0;
+  const stop = () => { flight?.stop(); flight = borrowed = priorRows = null; match = null; cursor = length = 0; };
+  const begin = ({ match: started, state } = {}) => {
+    if (state !== 'playing' || !isPracticeMatch(G) || started !== G.match || started === match) return;
+    stop(); match = started;
+    // A previously visited native arena already owns a 1 Hz sampler.
+    borrowed = game.flightLog || null;
+    if (borrowed) priorRows = new WeakSet(borrowed.rows());
+    else flight = createFlightLog({ world: () => G, env, now }).start();
+  };
+  // Some owners attach after the match state was already delivered.
+  if (G.match?.state === 'playing') begin({ match: G.match, state: 'playing' });
+  function tag(victim, splat) {
+    if (!victim || match !== G.match || !isPracticeMatch(G)) return;
+    codes[cursor] = (victim.rangeTarget ? 1 : victim.isLocal ? 2 : 3) + (splat ? 3 : 0);
+    times[cursor] = now(); cursor = (cursor + 1) % KEEP_EVENTS;
+    length = Math.min(length + 1, KEEP_EVENTS);
+  }
+  const off = [
+    on('match:state', begin),
+    on('match:dispose', (e) => { if (e?.match === match) stop(); }),
+    on('hit', (e) => { if (e?.killed === true) tag(e.victim, false); }),
+    on('splatted', (e) => tag(e?.victim, true)),
+  ];
+  const persist = value => { try { env.localStorage?.setItem(RANGE_LOSS_KEY, JSON.stringify(value)); return !!env.localStorage; } catch { return false; } };
+  function rows() {
+    if (match !== G.match || !isPracticeMatch(G)) return null;
+    // Rows are rounded to whole seconds; timestamps alone can confuse a
+    // pre-entry row with a practice row. Row references are stable in the
+    // native ring. Omit pre-existing rows and the first new (possibly mixed)
+    // interval. When ≥90 s elapse this conservatively omits one old row.
+    return borrowed ? borrowed.rows().filter(row => !priorRows.has(row)).slice(1) : flight?.rows() ?? null;
+  }
+  /** [time, code] of the last seconds, or null outside a practice match. */
+  function events(at = now()) {
+    if (!match || match !== G.match || !isPracticeMatch(G)) return null;
+    const list = [];
+    // Negative elapsed values are never admitted. Keep old UI records read-only.
+    for (let i = 0; i < length; i++) {
+      const atSlot = (cursor - length + i + KEEP_EVENTS) % KEEP_EVENTS, age = at - times[atSlot];
+      if (age >= 0 && age <= KEEP_EVENTS_MS) list.push([Math.round(times[atSlot]), EVENTS[codes[atSlot]]]);
+    }
+    return list;
+  }
+  function lost() {
+    if (last || match !== G.match || !isPracticeMatch(G) || G.level?.native) return;
+    const wall = env.Date?.now?.() ?? Date.now(), at = now();
+    const source = borrowed || flight;
+    source?.sample();
+    const value = last = {
+      v: 1, lossId: (env.performance?.timeOrigin || wall) + ':' + Math.round(at) + ':' + (++seq),
+      at: wall, atMs: Math.round(at), mode: 'practice', stage: 'range', hidden: !!env.document?.hidden,
+      columns: FLIGHT_COLUMNS, log: rows() ?? [], events: events(at) ?? [],
+    };
+    const saved = persist(value);
+    if (game.R?._contextLostInMatch) flight?.stop();
+    const doc = env.document, overlay = doc?.querySelector?.('.iw-webgl-recovery');
+    if (!overlay) return;
+    // The record of every scene (context-loss.mjs) has its button here already, and
+    // holds these events too.
+    if (overlay.querySelector('button.iw-native-gpu-note')) return;
+    overlay.querySelector('.iw-practice-loss-copy')?.remove?.();
+    const ja = doc.documentElement?.lang?.startsWith('ja');
+    const button = doc.createElement('button');
+    button.type = 'button'; button.className = 'iw-practice-loss-copy';
+    button.textContent = ja ? '切れる直前の記録をコピー' : 'Copy pre-loss log';
+    button.style.cssText = 'font:14px sans-serif;padding:9px 14px;background:#2b323a;color:#fff;border:1px solid #bbc1c8;border-radius:6px';
+    button.addEventListener('click', async () => {
+      try { await env.navigator.clipboard.writeText(JSON.stringify(value)); button.textContent = ja ? 'コピーしました' : 'Copied'; }
+      catch { button.textContent = saved
+        ? (ja ? 'コピーできませんでした。次回の練習場の計測結果に入ります' : 'Copy unavailable. Saved for practice diagnostics.')
+        : (ja ? '記録をコピー・保存できませんでした' : 'The log could not be copied or saved.'); }
+    });
+    overlay.insertBefore(button, overlay.querySelector('button'));
+  }
+  return {
+    lost,
+    events,
+    restored() {
+      if (!last || last.restoredMs != null) return;
+      // A loss from another tab must not be overwritten by this tab restoring.
+      if (lastPracticeContextLoss(env)?.lossId === last.lossId) {
+        last.restoredMs = Math.round(now()); persist(last);
+      }
+      // A live match's renderer stays terminal even if its context restored.
+      // A subsequent browser notification cannot create a second incident.
+      if (!game.R?._contextLost) last = null;
+    },
+    rows,
+    dispose() { for (const unsub of off) unsub(); stop(); last = null; },
+  };
+}

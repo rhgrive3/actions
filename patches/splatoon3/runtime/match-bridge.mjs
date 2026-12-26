@@ -9,6 +9,33 @@ export function fields(source) {
   return out;
 }
 
+// Worker visual events belong to their emission, not the final Actor pose
+// of the batch. Use the existing fixed-step boundary of the native throw.
+export function workerEventRow(name, payload, actors, projectiles, tick, bombBirths) {
+  const refs = {};
+  for (const key of ['actor', 'attacker', 'victim', 'source', 'target']) {
+    const index = actors.indexOf(payload?.[key]);
+    if (index >= 0) refs[key] = index;
+  }
+  const body = fields(payload);
+  if (name === 'superjump' && payload?.phase === 'flight' && !body.pos && payload.actor?.pos?.isVector3)
+    body.pos = { xyz: payload.actor.pos.toArray() };
+  if (name === 'bomb:throw') {
+    // Native throwBomb emits synchronously right after the new object was
+    // pushed, before Projectiles.update integrates this step's bomb movement.
+    const b = projectiles.bombs.at(-1);
+    if (b?.kind === 'bomb' && !b.ghost && b.owner === payload?.actor && b.age === 0 && b.pos?.isVector3)
+      bombBirths.set(b, [tick, b.pos.toArray()]);
+  }
+  return [name, { body, refs }];
+}
+
+export function takeWorkerBombBirth(births, bomb) {
+  const birth = births.get(bomb);
+  if (birth) births.delete(bomb);
+  return birth;
+}
+
 // The same copy for the actors and shots of every reply: some 2,300 fields whose
 // names hardly ever change. Values travel as one array beside a name list that is
 // shared by every object with the same fields, and structured clone writes a
@@ -47,16 +74,19 @@ export function packFields(source, skip = null) {
   return { keys: names, values };
 }
 
-// A late response must not clear a touch waiting for its input sample.
-const PENDING_SIGNALS = new Set(['_catalogueCheerPending', '_signalUpPending', '_workerNice']);
+// Pending touches belong to the next local input sample. Special presentation
+// belongs to its explicit typed snapshot even when the source has a null token.
+const ACTOR_VIEW_OWNED = new Set(['_catalogueCheerPending', '_signalUpPending', '_workerNice', 'specialActive']);
 export function packActor(actor) {
-  return packFields(actor, PENDING_SIGNALS);
+  return packFields(actor, ACTOR_VIEW_OWNED);
 }
 
 /** restore() for a packed row: same keys, same order, same vector reuse. */
-export function restorePacked(target, { keys, values }, THREE) {
+export function restorePacked(target, { keys, values }, THREE, viewOwnedKey) {
   for (let i = 0; i < keys.length; i++) {
-    const key = keys[i], v = values[i];
+    const key = keys[i];
+    if (key === viewOwnedKey) continue;
+    const v = values[i];
     if (Array.isArray(v)) {
       if (!target[key]?.isVector3) target[key] = new THREE.Vector3();
       target[key].fromArray(v);
@@ -66,7 +96,7 @@ export function restorePacked(target, { keys, values }, THREE) {
 
 // Carry only the view boundary, not the WallDrop state/paint scratch.
 export function wallDropView(shot) {
-  const d = shot.type === 'shot' && !shot.s3SpecialWeapon && shot.fidelityWallDrop;
+  const d = (shot.type === 'shot' || shot.type === 'drop') && !shot.s3SpecialWeapon && shot.fidelityWallDrop;
   return d ? { frame: d.frame, x: d.contactX, y: d.contactY, z: d.contactZ } : null;
 }
 
@@ -79,6 +109,55 @@ export function restore(target, data, THREE) {
       target[k].fromArray(v.xyz);
     } else target[k] = v;
   }
+}
+
+// A delegated actor has no gameplay in the presentation realm. Copy only
+// what the held-device and pose readers need, not a state machine or models.
+const specialWireKeys = ['id', 'phase', 'pose', 't', 'age', 'activation'];
+const specialWireEpochs = new WeakMap();
+let nextSpecialWireEpoch = 0;
+const specialViewEpochs = new WeakMap();
+
+export function workerSpecialSnapshot(token, phase = token?.phase, authority = null) {
+  if (typeof token?.id !== 'string' || !token.id.length || token.id.length > 64) return undefined;
+  let epoch = specialWireEpochs.get(token);
+  if (epoch === undefined) specialWireEpochs.set(token, (epoch = ++nextSpecialWireEpoch));
+  const row = { epoch };
+  for (const key of specialWireKeys) {
+    const v = key === 'phase' ? phase : token[key];
+    if (typeof v === 'string' ? v.length <= 64 : Number.isFinite(v)) row[key] = v;
+  }
+  if (token.id === 'zipcaster' && (phase === 'hookFlight' || phase === 'zip')) {
+    const p=authority?.zipTarget, duration=authority?.hookFlightDuration, time=authority?.hookFlightT;
+    if (Number.isFinite(p?.x) && Number.isFinite(p.y) && Number.isFinite(p.z))
+      row.zip=[p.x,p.y,p.z,phase==='zip'?1:Math.min(1,Math.max(0,Number.isFinite(time)&&Number.isFinite(duration)&&duration>0?time/duration:0))];
+  }
+  return row;
+}
+
+export function applyWorkerSpecial(actor, row) {
+  if (!row) {
+    actor.specialActive = null;
+    return;
+  }
+  let token = actor.specialActive;
+  // Several native animations compare token identity, not the id string.
+  if (specialViewEpochs.get(token) !== row.epoch) {
+    token = actor.specialActive = {};
+    specialViewEpochs.set(token, row.epoch);
+  }
+  for (const key of specialWireKeys) token[key] = row[key];
+  const z=row.zip;
+  if (row.id==='zipcaster' && (row.phase==='hookFlight'||row.phase==='zip') && Array.isArray(z) && z.length===4 && z.every(Number.isFinite)) {
+    const view=token.workerZip??={zipTarget:{},hookFlightDuration:1};
+    view.phase=row.phase;view.zipTarget.x=z[0];view.zipTarget.y=z[1];view.zipTarget.z=z[2];
+    view.hookFlightT=Math.min(1,Math.max(0,z[3]));
+  } else if (token.workerZip) delete token.workerZip;
+}
+
+export function workerSpecialPoseChanged(a, b) {
+  return a?.epoch !== b?.epoch || a?.phase !== b?.phase || a?.pose !== b?.pose ||
+    !!a?.zip !== !!b?.zip || !!b?.zip && b.zip.some((value,i)=>value!==a?.zip?.[i]);
 }
 
 export function sampleInput(input, consumeGyro) {
@@ -103,6 +182,9 @@ export function sampleInput(input, consumeGyro) {
     padMenuBlocked: input.padMenuBlocked,
     _padTakeoverBlocked: input._padTakeoverBlocked,
     _padTakeoverAxes: input._padTakeoverAxes,
+    // Already sampled on the host; the Worker must not poll the device again.
+    _platformPadAxes: input._platformPadAxes,
+    _platformPadHeldTriggers: input._platformPadHeldTriggers,
     _holdCancelled: input._holdCancelled,
     _padEpoch: input._padEpoch,
     _s3PadCanceled: input._s3PadCanceled,
@@ -128,6 +210,7 @@ export function sampleInput(input, consumeGyro) {
           jumpTarget: m.jumpTarget,
           pressed: m.pressed,
           _cancelled: m._cancelled,
+          _subTouchEnd: m._subTouchEnd,
           gyro,
           held: ['fire', 'jump', 'squid', 'sub', 'special', 'brushFire'].filter((k) => m.down(k)),
         }
@@ -238,6 +321,7 @@ export function installInput(input, sample) {
   m.endFrame = () => {
     m.pressed.clear();
     m._cancelled?.clear();
+    m._subTouchEnd = 0;
     m.lookDX = m.lookDY = 0;
   };
 }
@@ -316,6 +400,13 @@ export function proof(G) {
       ...a.intent.move.toArray(),
       a.intent.fire,
       a.intent.squid,
+      a.special,
+      verifyFields(a.specialActive, ['id', 'phase', 'pose', 't', 'age', 'armor', 'armorHP']),
+      verifyFields(a.superJumpState, ['phase', 't', 'from', 'to', 'marker']),
+      verifyFields(a.stats, ['splats', 'assists', 'deaths', 'specials', 'attacks', 'landed', 'hits', 'damage', 'subs']),
+      verifyFields(a.weaponRunner, ['cooldown', 'charge', 'charging', 't', 'heat']),
+      verifyFields(a, ['aimDir', 'aimPoint']),
+      verifyFields(a.intent, ['jumpPressed', 'special', 'specialPressed', 'sub', 'subTouchEnd', 'throw']),
     ]),
     G.projectiles.list.map((p) => [
       p.wid,
@@ -333,7 +424,65 @@ export function proof(G) {
       [...G.paint._workerDirty].sort((a, b) => a - b)
     ),
     G.match.events.map((e) => [e.t, G.actors.indexOf(e.victim), G.actors.indexOf(e.attacker), e.cause]),
+    (G.projectiles.bombs || []).map((bomb) => [
+      G.actors.indexOf(bomb.owner),
+      verifyFields(bomb, ['kind', 'team', 'age', 'fuse', 'life', 'damage', 'pos', 'vel']),
+    ]),
   ];
+}
+
+function verifyFields(value, keys) {
+  return value == null ? null : keys.map((key) => {
+    const v = value[key];
+    return v?.isVector3 ? v.toArray() : v !== null && typeof v === 'object' ? undefined : v;
+  });
+}
+
+// Diagnostic only. Observe each completed physical tick once without running
+// simulation twice. Each proof owns only the cells touched since the last one.
+// A no-tick controller sample still has an endpoint, but is not a fixed tick.
+export function captureVerifyTicks(clock, G, run, { sample = false, invoke } = {}) {
+  const advance = clock.advance;
+  const previous = Object.getOwnPropertyDescriptor(clock, 'advance');
+  const proofs = [];
+  function capture() {
+    proofs.push(proof(G));
+    G.paint._workerDirty.clear();
+  }
+  clock.advance = function (elapsed, tick, ...rest) {
+    return advance.call(this, elapsed, (step) => {
+      if (invoke) invoke(tick, step);
+      else tick(step);
+      capture();
+    }, ...rest);
+  };
+  try {
+    run();
+    if (sample && !proofs.length) capture();
+    return proofs;
+  } finally {
+    if (previous) Object.defineProperty(clock, 'advance', previous);
+    else delete clock.advance;
+  }
+}
+
+export function compareVerifyTicks(expected, actual, firstTick, count, stats) {
+  if (!Number.isSafeInteger(count) || count < 0 ||
+      !Array.isArray(expected) || expected.length !== Math.max(1, count) ||
+      !Array.isArray(actual) || actual.length !== expected.length ||
+      actual.some(row => !Array.isArray(row) || row.length !== expected[0].length)) {
+    throw Error('Worker verify proof count or shape mismatch');
+  }
+  for (let i = 0; i < expected.length; i++) {
+    const mismatch = compareProof(expected[i], actual[i], stats);
+    if (count) stats.compared++;
+    else stats.comparedSamples++;
+    if (mismatch) {
+      stats.difference ??= { tick: firstTick + (count ? i + 1 : 0), sampleOnly: count === 0, ...mismatch };
+      stats.mismatches++;
+    } else if (count) stats.verified++;
+    else stats.verifiedSamples++;
+  }
 }
 
 // Return the first differing path. JSON would drop undefined, collapse NaN
@@ -375,6 +524,7 @@ export function compareProof(expected, actual, stats) {
     'result',
     'cells',
     'splats',
+    'bombs',
   ];
   for (let i = 0; i < labels.length; i++) {
     if (labels[i] === 'shots') continue;
@@ -571,16 +721,26 @@ function replayRecords(paint, q) {
   }
 }
 
-// Map pins and Escape call the controller directly, outside the input poll.
+// Map pins, Escape and Pause call the controller outside the input poll.
 // Keep local UI feedback immediate, but only the simulation can start a jump.
 export function forwardMap(m, verify = false, checking = () => false) {
   const c = m.controller;
   if (!c) return;
-  const { setTurfMap, requestMapJump, requestMapBubblerJump } = c;
+  const { setTurfMap, requestMapJump, requestMapBubblerJump, cancelForMenuTakeover } = c;
   const queue = [];
+  let menuTakeover = false;
+  // Pause and resume can both occur before a tick. Retain the cancellation
+  // edge until an admitted packet, independently of the paused level.
+  const captureMenuTakeover = typeof cancelForMenuTakeover === 'function' && function (...args) {
+    if (!checking()) menuTakeover = true;
+    return cancelForMenuTakeover.apply(this, args);
+  };
+  if (captureMenuTakeover) c.cancelForMenuTakeover = captureMenuTakeover;
   c.setTurfMap = function (open, owner = this.input.navigationDevice) {
-    if (!checking() && this.mapHeld !== !!open) queue.push({ open: !!open, owner });
-    return setTurfMap.call(this, open, owner);
+    const previous = this.mapHeld;
+    const accepted = setTurfMap.call(this, open, owner);
+    if (!checking() && previous !== this.mapHeld) queue.push({ open: !!this.mapHeld, owner });
+    return accepted;
   };
   function wrap(request) {
     return function (target) {
@@ -610,7 +770,14 @@ export function forwardMap(m, verify = false, checking = () => false) {
   }
   return {
     queue,
+    hasMenuTakeover() { return menuTakeover; },
+    takeMenuTakeover() {
+      const pending = menuTakeover;
+      menuTakeover = false;
+      return pending;
+    },
     close() {
+      if (captureMenuTakeover && c.cancelForMenuTakeover === captureMenuTakeover) c.cancelForMenuTakeover = cancelForMenuTakeover;
       Object.assign(c, { setTurfMap, requestMapJump, requestMapBubblerJump });
     },
   };

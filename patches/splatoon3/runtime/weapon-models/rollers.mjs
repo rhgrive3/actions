@@ -9,7 +9,7 @@
 // Internal model names: Leanny/splat3 ActorInfo (Fmdb).
 import { HEAVY_ROLLER_SWING, heavyRollerSwingEnd } from '../roller-heavy-swing.mjs';
 import { weaponWeight } from '../weapon-weight.mjs';
-import { THREE, Pieces, M, V, box, sphere, xlathe, zlathe, ylathe, zcyl, xcyl, ycyl, cyl, ring, pipe, sweep, lathe, part, rebuild, gripSpec, clamp, damp, smooth, slab} from './kit.mjs';
+import { THREE, Pieces, M, V, box, sphere, xlathe, zlathe, ylathe, zcyl, xcyl, ycyl, cyl, ring, pipe, sweep, lathe, part, rebuild, gripSpec, clamp, damp, smooth, slab, frontSlab} from './kit.mjs';
 
 const TAU = Math.PI * 2;
 // Native Roller grips (character-weapons.js buildRoller): every pose layer in
@@ -261,40 +261,123 @@ function dynamoRoller(d) {
 }
 
 // ------------------------------------------------------------------------------------------ Flingza Roller
-function flingzaRoller(d) {
-  // Wmn_Roller_Hunter: stepped drum — the thick ribbed section on the frame
-  // side (−X) under a silver strip, the slim section at the far end; a bent
-  // wire frame from the red tank case into the −X end; twin-rod handle that
-  // slides through the case (the handle extends for the vertical swing).
-  const C = { red: '#86202b', redDark: '#4e0f17', steel: '#bcc0c7', dark: '#2b2c30', black: '#16161a', strip: '#6f747d' };
-  const W = drumWidth(2.6), r = 0.14, rs = 0.115, dz = 0.9, hz = 0.52;
-  const body = new Pieces(), frame = new Pieces(), caps = new Pieces();
-  // twin rods with a black grip on one of them
-  for (const sx of [-1, 1]) body.add(zcyl(0.0085, -0.13, hz - 0.02, sx * 0.026, 0, 10), C.steel, M.metal);
-  body.add(pipe([[-0.026, 0, -0.13], [-0.018, 0, -0.15], [0.018, 0, -0.15], [0.026, 0, -0.13]], 0.0085, 10, 8), C.steel, M.metal);
-  body.add(zlathe([[0, -0.125], [0.013, -0.125], [0.017, -0.115], [0.017, 0.07], [0.012, 0.08], [0, 0.08]], -0.026, 0, 0, 12), C.black, M.rubber);
-  body.add(zlathe([[0, -0.125], [0.013, -0.125], [0.017, -0.115], [0.017, 0.07], [0.012, 0.08], [0, 0.08]], 0.026, 0, 0, 12), C.black, M.rubber);
-  // roller side (slides with the extension): case, wire frame, strip
-  frame.add(box(0.1, 0.055, 0.26, 0, 0.012, hz - 0.1, 0.18), C.steel, M.metal);
-  frame.add(box(0.104, 0.012, 0.25, 0, 0.042, hz - 0.1, 0.15), C.red, M.gloss);
-  for (let k = 0; k < 9; k++) frame.add(box(0.004, 0.006, 0.2, -0.04 + k * 0.01, 0.05, hz - 0.1, 0.5), C.redDark, M.satin);
-  for (let k = 0; k < 10; k++) frame.add(box(0.106, 0.05, 0.004, 0, 0.005, hz - 0.21 + k * 0.022, 0.5), C.dark, M.metal);
-  frame.add(ycyl(0.008, 0.04, 0.052, -0.03, hz - 0.19, 10), C.steel, M.metal);
-  frame.add(ycyl(0.008, 0.04, 0.052, 0.03, hz - 0.01, 10), C.steel, M.metal);
-  const ex = -W / 2 - 0.0;
-  frame.add(pipe([[0, 0.01, hz + 0.02], [-0.2, 0.01, hz + 0.05], [-0.4, 0.008, hz + 0.08], [ex - 0.03, 0.005, hz + 0.095], [ex - 0.06, 0, dz - 0.08], [ex - 0.05, 0, dz - 0.01], [ex - 0.01, 0, dz]], 0.009, 40, 8), C.steel, M.metal);
-  frame.add(xcyl(0.02, ex - 0.03, ex + 0.002, 0, dz, 14), C.steel, M.metal);
-  frame.add(box(0.75, 0.012, 0.06, -0.25, r + 0.008, dz, 0.15), C.strip, M.metal);
-  // caps: polished end rings
-  rim(caps, -W / 2 + 0.01, r, 0.02, C.steel, M.metal); rim(caps, W / 2 - 0.01, rs, 0.02, C.steel, M.metal);
-  capDisc(caps, -W / 2, -1, r * 0.9, C.steel, M.metal); capDisc(caps, W / 2, 1, rs * 0.85, C.dark, M.metal);
-  const drum = new Pieces().add(drumGeo(W, r, { step: { at: 0.02, r: rs }, ribs: { n: 6, from: -10, wave: true } }), '#ffffff');
-  rebuild(d, {
-    body, parts: { hinge: part(frame, [0, 0, hz]), hingeInk: part(new Pieces(), [0, 0, hz], 'ink') },
-    gripR: GRIP_R(), gripL: GRIP_L(0.12), muzzle: [0, 0, dz],
-    drum: { geo: drum, caps, at: [0, 0, dz], r },
+function flingzaRoller(d, finish = 'base') {
+  // Nintendo Splatoon Base / SplatNet 3: telescopic rods, ribbed housing,
+  // returned steel wire and a guard over only the thick half of the drum.
+  const C={red:'#86202b',darkRed:'#4e0f17',steel:'#b6b9b7',bright:'#cecfc5',
+    dark:'#353735',rubber:'#191a1c',strip:'#888078'};
+  const W=drumWidth(2.6),r=.14,rs=.115,dz=.9,hz=.52,h=W/2;
+  const body=new Pieces(),frame=new Pieces(),caps=new Pieces();
+  for(const x of [-.026,.026])body.add(zcyl(.009,-.13,hz-.02,x,0,12),C.steel,M.metal);
+  body.add(pipe([[-.026,0,-.13],[-.021,0,-.146],[0,0,-.151],[.021,0,-.145],[.026,0,-.13]],.009,15,8),C.bright,M.metal);
+  body.add(zlathe([[0,-.128],[.012,-.128],[.016,-.12],[.019,-.103],[.018,.070],[.014,.090],[0,.090]],-.026,0,0,16),C.rubber,M.rubber);
+  for(const z of [-.096,.070])body.add(ring(.018,.0012,-.026,0,z,'z',4,16),'#2f3031',M.rubber);
+  // Thicker, elongated jackknife chassis with actual front and rear
+  // apertures, pressed sidewall and face scales. Same dynamic hinge and same
+  // drum attachment, but a large structural component rather than a handle badge.
+  const lo=hz-.350, hi=hz+.094, cy=.013, wx=.104, wy=.091;
+  const chassis=[
+    [-wx+.011,cy-wy],[wx-.011,cy-wy],[wx,cy-wy+.011],[wx,cy+wy-.011],
+    [wx-.011,cy+wy],[-wx+.011,cy+wy],[-wx,cy+wy-.011],[-wx,cy-wy+.011],
+  ];
+  const bore=[
+    [-.082,cy-.067],[-.082,cy+.067],[-.074,cy+.076],[.074,cy+.076],
+    [.082,cy+.067],[.082,cy-.067],[.074,cy-.076],[-.074,cy-.076],
+  ];
+  frame.add(frontSlab(chassis,hi-lo,(hi+lo)/2,.003,[bore],2),C.steel,M.metal);
+  // Separate rectangular face scales and shallow ribbed rails, with no
+  // plug blocking the tunnel mouths where the sprung rods emerge.
+  for(const side of [-1,1]) {
+    frame.add(box(.007,.149,hi-lo-.030,side*.100,cy,(hi+lo)/2,.15,6,4),C.bright,M.metal);
+    for(let k=0;k<7;k++)frame.add(box(.0018,.005,hi-lo-.062,side*.104,cy-.052+k*.017,
+      (hi+lo)/2,.20,4,3),k%2?C.dark:C.steel,M.satin);
+  }
+  frame.add(box(.199,.008,hi-lo-.017,0,cy+wy+.003,(hi+lo)/2,.28,8,5),C.bright,M.metal);
+  frame.add(box(.180,.009,hi-lo-.039,0,cy+wy+.009,(hi+lo)/2,.26,8,5),C.red,M.gloss);
+  for(let k=0;k<8;k++)
+    frame.add(box(.0034,.0021,hi-lo-.086,-.068+k*.0194,cy+wy+.014,(hi+lo)/2,.26,4,3),C.darkRed,M.satin);
+  for(const [x,z] of [[-.069,lo+.033],[.069,hi-.031]]){
+    frame.add(ycyl(.015,cy+wy+.001,cy+wy+.016,x,z,12),C.dark,M.satin);
+    frame.add(ycyl(.009,cy+wy+.016,cy+wy+.019,x,z,10),C.steel,M.metal);
+  }
+  for(const [a,b] of [[[-.066,cy+wy+.014,lo+.180],[-.034,cy+wy+.014,lo+.221]],
+    [[-.034,cy+wy+.014,lo+.221],[-.066,cy+wy+.014,lo+.262]],
+    [[-.066,cy+wy+.014,lo+.262],[-.066,cy+wy+.014,lo+.180]]])
+    frame.add(cyl(.0014,a,b,6),'#822331',M.satin);
+  if(finish==='foil'){
+    // The Foil case has a readable yellow caution outline. A static print
+    // sits just above the rib tops; it adds six triangles to the same hinge
+    // mesh, no material instance, no touch to the solid or axle envelope.
+    const y=cy+wy+.0165;
+    const g=new THREE.BufferGeometry();
+    const p=[-.063,y,lo+.126, .003,y,lo+.283, .071,y,lo+.126,
+      -.041,y,lo+.143, .003,y,lo+.245, .048,y,lo+.143];
+    g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
+    g.setIndex([0,1,3,1,4,3, 1,2,4,2,5,4, 2,0,5,0,3,5]);
+    g.computeVertexNormals();
+    frame.add(g,'#d6ad62',M.print);
+  }
+  const ex=-h;
+  const wire=[[.026,.004,hz+.015],[-.178,.005,hz+.042],[-.388,.008,hz+.089],
+    [ex+.025,.008,dz-.099],[ex-.078,-.006,dz-.051],[ex-.096,-.022,dz-.003],
+    [ex-.093,-.022,dz+.057],[ex-.070,-.012,dz+.079],[ex-.030,-.002,dz+.063],[ex-.015,0,dz]];
+  frame.add(pipe(wire,.0106,40,9),C.steel,M.metal);
+  frame.add(pipe([[.008,.005,hz+.012],[-.132,.008,hz+.035],[-.338,.009,hz+.075],[ex+.024,.012,dz-.102]],.0062,22,7),C.dark,M.metal);
+  frame.add(xcyl(.019,ex-.031,ex+.002,0,dz,16),C.steel,M.metal);
+  frame.add(slab([[dz-.032,r+.004],[dz-.022,r+.013],[dz+.029,r+.014],[dz+.060,r+.006],
+    [dz+.051,r],[dz-.029,r]],.685,-.328,.002),C.strip,M.satin);
+  frame.add(box(.704,.0045,.029,-.325,r+.015,dz-.004,.48,12,5),C.bright,M.satin);
+  frame.add(box(.033,.014,.067,.044,r+.005,dz-.007,.4,8,5),C.steel,M.metal);
+  // Keep the largest radius and axial envelope byte-for-byte before
+  // the source-scale normalization. Only depress the rolling tread.
+  rim(caps,ex+.01,r,.02,C.bright,M.metal); rim(caps,h-.01,rs,.02,C.steel,M.metal);
+  capDisc(caps,ex,-1,r*.9,C.steel,M.metal);
+  // The far half is a hollow metal pen sleeve. Original cap endpoint at
+  // +.022 remains part of the annular rim, but its dark cup sits behind it.
+  caps.add(xlathe([[rs*.89,0],[rs*.91,.012],[rs*.89,.020],[rs*.79,.022],
+    [rs*.80,-.016],[rs*.89,-.018],[rs*.89,0]],h,0,0,20),C.steel,M.metal);
+  caps.add(xlathe([[0,-.018],[rs*.81,-.018],[rs*.79,-.023],[0,-.023]],h,0,0,16),C.dark,M.satin);
+  caps.add(xcyl(.066,ex-.019,ex-.012,0,0,22),C.dark,M.satin);
+  caps.add(xcyl(.033,ex-.0215,ex-.018,0,0,10),C.steel,M.metal);
+  caps.add(ring(.087,.002,ex-.0186,0,0,'x',4,22),C.bright,M.metal);
+  const geo=drumGeo(W,r,{step:{at:.02,r:rs},ribs:{n:6,from:-10,wave:true}});
+  const p=geo.attributes.position, tone=new Float32Array(p.count).fill(1);
+  let max=0,keep=-1;
+  for(let i=0;i<p.count;i++){const radius=Math.hypot(p.getY(i),p.getZ(i));if(radius>max){max=radius;keep=i;}}
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i),radius=Math.hypot(y,z);
+    if(i===keep||radius<.085)continue;
+    const a=Math.atan2(z,y);
+    const bands=x<-.035 ? Math.max(0,Math.cos(x*92+Math.sin(a)*2.25))**2*
+      smooth((x+h-.042)/.054)*smooth((-.022-x)/.073) : 0;
+    const left=.132*bands;
+    // Uninked metal valleys are darker in the catalog pose. The live drum
+    // continues to use its unmodified team-ink material (no vertex colors).
+    tone[i]=1-.37*bands;
+    const right=x>.050 ? Math.max(0,Math.cos(a*2-.3))**12*.019*smooth((x-.055)/.12)*smooth((h-.075-x)/.10) + .13*smooth((x-h+.073)/.069) : 0;
+    p.setY(i,y*(1-left-right));p.setZ(i,z*(1-left-right));
+  }
+  // Keep the original positional envelope (and source-width/radius
+  // calculations); take the low-radius triangles out of the sleeve mouth.
+  const oldIdx=geo.index, idx=[];
+  for(let i=0;i<oldIdx.count;i+=3){
+    const tri=[oldIdx.getX(i),oldIdx.getX(i+1),oldIdx.getX(i+2)];
+    if(tri.every(j=>p.getX(j)>h-.016)&&tri.some(j=>Math.hypot(p.getY(j),p.getZ(j))<rs*.77))continue;
+    idx.push(...tri);
+  }
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const drum=new Pieces().add(geo,'#ffffff').transform(g=>{
+    const color=g.attributes.color;
+    for(let i=0;i<tone.length;i++)color.setXYZ(i,tone[i],tone[i],tone[i]);
+    return g;
   });
-  return setFold(d, [0, 0, hz]);
+  rebuild(d,{
+    body,parts:{hinge:part(frame,[0,0,hz]),hingeInk:part(new Pieces(),[0,0,hz],'ink')},
+    gripR:GRIP_R(),gripL:GRIP_L(.12),muzzle:[0,0,dz],
+    drum:{geo:drum,caps,at:[0,0,dz],r},
+  });
+  return setFold(d,[0,0,hz]);
 }
 
 // ------------------------------------------------------------------------------------------ Big Swig Roller

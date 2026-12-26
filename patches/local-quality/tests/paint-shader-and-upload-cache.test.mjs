@@ -38,8 +38,8 @@ test('P-1: profileShaderSources admits runtime-expanded composed PAINT_VS/PAINT_
 
   assert.equal(vertexShader.length, 325);
   assert.equal(fnv1a(vertexShader), 1558068951);
-  assert.equal(fragmentShader.length, 10478);
-  assert.equal(fnv1a(fragmentShader), 3335599542);
+  assert.equal(fragmentShader.length, 11163);
+  assert.equal(fnv1a(fragmentShader), 4228893446);
 
   const sources = profileShaderSources({ vertexShader, fragmentShader });
   assert.ok(sources, 'profileShaderSources must accept the composed runtime shader');

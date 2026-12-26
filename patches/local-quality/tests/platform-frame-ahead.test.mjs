@@ -14,7 +14,7 @@ function run({ cpu, gpu, ahead = true, ms = 4000, cap = 60, stop = null }) {
   const env = { document: { hidden: false }, performance: { now: () => now }, Date: { now: () => now },
     requestAnimationFrame: cb => { const t = nextRefresh(Math.max(now, gpuFree)); return at(t, () => cb(t)); }, cancelAnimationFrame: cancel,
     setTimeout: (cb, delay) => at(now + Math.max(1, delay), cb), clearTimeout: cancel,
-    MessageChannel: class { constructor() { this.port1 = { close() {} }; this.port2 = { postMessage: () => at(now, () => this.port1.onmessage?.()), close() {} }; } } };
+    MessageChannel: class { constructor() { this.port1 = { close() {} }; this.port2 = { postMessage: data => at(now, () => this.port1.onmessage?.({data})), close() {} }; } } };
   const gl = { SYNC_GPU_COMMANDS_COMPLETE: 1, SYNC_STATUS: 2, SIGNALED: 3, UNSIGNALED: 4, flush() {}, isContextLost: () => false,
     fenceSync: () => { const f = { at: gpuFree }; fences.push(f); return f; }, deleteSync: f => { f.deleted = true; },
     getSyncParameter: f => now >= f.at ? 3 : 4 };

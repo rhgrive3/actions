@@ -27,7 +27,7 @@ let driver=fs.readFileSync(path.join(root,'scripts/render-inkwave-projectile-sha
 const originalDriverSha256=hash(driver);
 driver="import {enterRangeFromMenu} from "+JSON.stringify(entry)+";\n"+driver;
 driver=once(driver,"from 'playwright'","from "+JSON.stringify(import.meta.resolve('playwright')));
-driver=once(driver,"  await page.goto(base + '/?range&skipTitle');","  await enterRangeFromMenu(page,base);");
+driver=once(driver,"  await page.goto(base + '/?range&skipTitle');","  const entry = await enterRangeFromMenu(page,base,{startupTiming:true});\n  console.log('Native Range startup timing:',JSON.stringify(entry.startupTiming));");
 driver=once(driver,"  page.on('pageerror', e => console.error('pageerror', String(e)));","  const pageErrors=[]; page.on('pageerror',e=>pageErrors.push(String(e)));");
 // Require actual admitted projectiles, finite source positions and completed
 // renderer screenshots. Preserve the ordinary input and native frame stepping.

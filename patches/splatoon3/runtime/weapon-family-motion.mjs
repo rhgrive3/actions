@@ -33,4 +33,12 @@ export function installWeaponFamilyMotion({ Character, CHARACTER_CHANNELS }) {
     if (spec?.pose) spec.pose(this, dt, s, CHARACTER_CHANNELS);
     return result;
   };
+  // A layer that moves the weapon for display only gives gameplay (shot origin,
+  // guides, bots) the muzzle without its own offset.
+  const muzzle = P.getMuzzle;
+  if (typeof muzzle === 'function') P.getMuzzle = function (out) {
+    const result = muzzle.call(this, out), id = this.weaponModel;
+    if (id && this.s3WeaponFamilyMotionEnabled !== false) weaponModelSpec(id)?.gameplayMuzzle?.(this, out, CHARACTER_CHANNELS);
+    return result;
+  };
 }

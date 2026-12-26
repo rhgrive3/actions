@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+import { getPlatformLifecycle, PlatformFrameDriver } from '../platform-lifecycle.mjs';
 import { hasLocalReferenceHair } from '../../../inkwave-public/src/game/octoling-local-model.js';
 import { NATIVE_PACK_HAIR_SLOTS } from '../../../inkwave-public/src/game/player-look-labels.js';
 
@@ -10,9 +11,10 @@ const homeSource = process.env.HOME_PORTRAIT_NEGATIVE_SOURCE
   ? fs.readFileSync(process.env.HOME_PORTRAIT_NEGATIVE_SOURCE, 'utf8')
   : read('patches/local-quality/menu-weapon-art.mjs');
 
-async function fixture({ installer = true, touch = true } = {}) {
+async function fixture({ installer = true, touch = true, platformTiming = false, initiallyHidden = false } = {}) {
   const timers = new Map(), surfaceEvents = new Map(), requests = [], toasts = [];
-  let now = 0, id = 0, available = installer;
+  let now = 0, id = 0, available = installer, hidden = initiallyHidden, frames = 0;
+  const rafs = new Map(), documentEvents = new Map();
   const setTimeout = (f, ms) => { timers.set(++id, [now + ms, f]); return id; };
   const clearTimeout = key => timers.delete(key);
   const advance = async ms => {
@@ -40,14 +42,39 @@ async function fixture({ installer = true, touch = true } = {}) {
     _releasePortraitTargets() {},
   };
   const document = {
+    get hidden() { return hidden; },
+    addEventListener(name, fn) {
+      let handlers = documentEvents.get(name);
+      if (!handlers) documentEvents.set(name, (handlers = new Set()));
+      handlers.add(fn);
+    },
+    removeEventListener(name, fn) { documentEvents.get(name)?.delete(fn); },
     documentElement: { classList: { contains: key => key === 'iw-touch' && touch } },
     createElement() { return { className: '', isConnected: true, dataset: {}, children: [], setAttribute() {},
       replaceChildren(...children) { this.children = children; } }; },
   };
+  const performance = { now: () => now };
+  if (platformTiming) {
+    const env = { document, performance, Date: { now: performance.now }, setTimeout, clearTimeout,
+      requestAnimationFrame(f) { rafs.set(++id, f); return id; },
+      cancelAnimationFrame(key) { rafs.delete(key); },
+    };
+    const driver = new PlatformFrameDriver(getPlatformLifecycle(env), () => frames++);
+    driver.start();
+  }
+  const setHidden = value => {
+    hidden = value;
+    for (const handler of [...(documentEvents.get('visibilitychange') || [])]) handler();
+  };
+  const frame = () => {
+    const item = rafs.entries().next().value;
+    if (!item) return false;
+    rafs.delete(item[0]); item[1](now); return true;
+  };
   const G = { game: { showcase: sc, R: { _contextLost: false } }, teamColors: [null, { getHexString: () => 'aaaaaa' }] };
   const bindings = {
     G, document, LANG:'ja', on() {}, shownModelId: id => id, figureKind: () => 'hero', setTimeout, clearTimeout,
-    ensureLoadoutPack: async () => available,
+    performance, ensureLoadoutPack: async () => available,
   };
   const entry = homeSource.indexOf('const isTouch = '), end = homeSource.indexOf('/** Home "current weapon" card');
   assert.ok(entry >= 0 && end > entry);
@@ -76,7 +103,7 @@ async function fixture({ installer = true, touch = true } = {}) {
   }
   const canvas = (size = touch ? 640 : 1024) => ({ width: size, height: size, isConnected: false });
   return { advance, page, canvas, surfaceEvents, requests, toasts, G, timers, release: ops.releaseHomeFigure,
-    setInstaller: value => { available = value; } };
+    setInstaller: value => { available = value; }, setHidden, frame, frames: () => frames, documentEvents };
 }
 
 test('first Home uses the exact mounted pack and a matching warm revisit does not render again', async () => {
@@ -208,6 +235,149 @@ test('Home and Online keep separate portraits and release both when a match begi
   returnOnline.leave();
   h.release();
   assert.equal(selected.width, 0); assert.equal(hubFigure.width, 0);
+});
+
+
+test('hidden Home retires the old portrait at the existing deadline, then requests once on return', async () => {
+  const h = await fixture({ platformTiming: true }), p = h.page();
+  await h.advance(0); await h.advance(5000);
+  assert.equal(h.frame(), true);
+  const first = h.requests[0];
+  assert.equal(first.req.size, 640);
+  h.setHidden(true);
+  assert.equal(h.frame(), false, 'actual platform frame driver suspends despite wall timers still running');
+  await h.advance(9999);
+  assert.equal(first.cancelled, false);
+  await h.advance(1);
+  assert.equal(first.cancelled, true, 'unchanged 15 s wall-clock deadline retires an already submitted job');
+  assert.equal(first.receive.profilePortraitCurrent(), false, 'staged and late-mounted Character work no longer has this subscriber');
+  const late = h.canvas(); first.receive(late);
+  assert.equal(late.width, 0, 'retired generation cannot install or retain a completed late canvas');
+  await h.advance(80000);
+  assert.equal(h.frames(), 1);
+  assert.equal(h.requests.length, 1, 'no additional jobs while hidden');
+  assert.equal(h.timers.size, 0, 'an indefinitely hidden tab has no outstanding Home portrait timer');
+  assert.equal(h.toasts.length, 0);
+
+  h.setHidden(false); h.setHidden(false);
+  assert.equal(h.frame(), true, 'portrait rendering can run again on the next foreground frame');
+  await h.advance(0);
+  assert.equal(h.requests.length, 2);
+  const {homePortraitEpoch: previousEpoch, ...previous} = first.req;
+  const {homePortraitEpoch: nextEpoch, ...next} = h.requests[1].req;
+  assert.notEqual(nextEpoch, previousEpoch, 'resume cannot join stale in-flight readback');
+  assert.deepEqual(next, previous, 'the timing fix does not change selected art or request size');
+  const cv = h.canvas(); h.requests[1].receive(cv);
+  assert.equal(p.screen.host.children[0], cv);
+  await h.advance(60000);
+  assert.equal(h.toasts.length, 0);
+  assert.equal(h.requests.length, 2);
+});
+
+test('Home hidden before its first request waits and starts once on foreground without changing desktop quality', async () => {
+  const h = await fixture({ platformTiming: true, initiallyHidden: true, touch: false });
+  const p = h.page(); await h.advance(80000);
+  assert.equal(h.frame(), false);
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.toasts.length, 0);
+  h.setHidden(false);
+  await h.advance(0);
+  assert.equal(h.frame(), true);
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.requests[0].req.size, 1024);
+  const cv = h.canvas();
+  h.requests[0].receive(cv);
+  assert.equal(p.screen.host.children[0], cv);
+  p.leave();
+  assert.equal(h.documentEvents.get('visibilitychange').size, 1, 'only the actual platform owner remains');
+});
+
+test('a timely portrait completed after hiding is kept without another request on resume', async () => {
+  const h = await fixture({ platformTiming: true }), p = h.page();
+  await h.advance(0);
+  h.setHidden(true); await h.advance(1000);
+  const cv = h.canvas(); h.requests[0].receive(cv);
+  assert.equal(p.screen.host.children[0], cv, 'independent CPU canvas from the same current profile remains usable');
+  h.setHidden(false); await h.advance(80000);
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.toasts.length, 0);
+});
+
+test('a true readback failure while hidden releases the request without starting its replacement', async () => {
+  const h = await fixture({ platformTiming: true }), p = h.page();
+  await h.advance(0);
+  h.setHidden(true);
+  const first = h.requests[0]; first.receive(null);
+  assert.equal(first.cancelled, true, 'readback failure keeps original cancellation timing');
+  await h.advance(30000);
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.timers.size, 0);
+  h.setHidden(false); await h.advance(0);
+  assert.equal(h.requests.length, 2);
+  const cv = h.canvas(); h.requests[1].receive(cv);
+  assert.equal(p.screen.host.children[0], cv);
+});
+
+test('leaving Home while hidden or waiting for foreground retires its request and listener', async () => {
+  for (const elapsed of [200, 80000]) {
+    const h = await fixture({ platformTiming: true }), p = h.page();
+    await h.advance(0); h.setHidden(true); await h.advance(elapsed);
+    p.leave();
+    assert.equal(h.requests[0].cancelled, true);
+    assert.equal(h.requests[0].receive.profilePortraitCurrent(), false);
+    assert.equal(h.documentEvents.get('visibilitychange')?.size, 1, 'only the actual platform owner remains');
+    h.setHidden(false); await h.advance(60000);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.timers.size, 0);
+  }
+});
+
+test('a context restore while hidden cannot race the viewport back into two Home requests', async () => {
+  const h = await fixture({ platformTiming: true }), p = h.page();
+  await h.advance(0); h.setHidden(true);
+  h.G.game.R._contextLost = true; h.surfaceEvents.get('webglcontextlost')();
+  h.G.game.R._contextLost = false; h.surfaceEvents.get('webglcontextrestored')();
+  await h.advance(100);
+  assert.equal(h.requests.length, 1);
+  h.setHidden(false); h.setHidden(false); await h.advance(0);
+  assert.equal(h.requests.length, 2);
+  const cv = h.canvas(); h.requests[1].receive(cv);
+  assert.equal(p.screen.host.children[0], cv);
+});
+
+test('Home waits for graphics resources after a hidden UA restore and never revives a closed screen', async () => {
+  for (const leaveBeforeReady of [false, true]) {
+    const h = await fixture(), p = h.page(); await h.advance(0);
+    const first = h.requests[0]; assert.ok(first);
+    h.G.game.R._contextLost = true;
+    h.surfaceEvents.get('webglcontextlost')();
+    h.surfaceEvents.get('webglcontextrestored')();
+    await h.advance(0); // Native restore arrives before application-owned targets are usable.
+    assert.equal(h.requests.length, 1);
+    assert.equal(first.cancelled, true);
+    assert.equal(p.screen.host.dataset.portraitState, 'context-lost');
+
+    h.G.game.R._contextLost = false;
+    const ready = h.surfaceEvents.get('inkwave:webgl-recovery-ready');
+    if (leaveBeforeReady) {
+      p.leave();
+      assert.equal(h.surfaceEvents.size, 0);
+      ready?.(); // even a delivery already queued before teardown cannot draw
+      await h.advance(0);
+      assert.equal(h.requests.length, 1);
+      continue;
+    }
+    ready?.(); await h.advance(0);
+    assert.equal(h.requests.length, 2, 'retry exactly once when graphics resources become ready');
+    const second = h.requests[1];
+    assert.notEqual(second.req.homePortraitEpoch, first.req.homePortraitEpoch);
+    const stale = h.canvas(); first.receive(stale); assert.equal(stale.width, 0);
+    const current = h.canvas(); second.receive(current);
+    assert.equal(p.screen.host.children[0], current);
+    assert.equal(p.screen.host.dataset.portraitState, 'ready');
+    ready?.(); await h.advance(0);
+    assert.equal(h.requests.length, 2, 'ready notifications do not redraw a completed Home portrait');
+  }
 });
 
 let showcaseSource;

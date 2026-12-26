@@ -174,7 +174,7 @@ export function updatePropQuality(game, targetQuality, dressingFn = null, ctx = 
   return true;
 }
 
-export function resampleAtlasFaces(renderer, oldRT, oldSize, newRT, newSize, faces, oldAtlasMap, THREE_LIB = THREE) {
+export function resampleAtlasFaces(renderer, oldRT, oldSize, newRT, newSize, faces, oldAtlasMap, THREE_LIB = THREE, preserveNativePadding = false) {
   if (!renderer || typeof renderer.setRenderTarget !== 'function' || !oldRT?.texture || !newRT || !THREE_LIB) return;
 
   let count = 0;
@@ -189,15 +189,22 @@ export function resampleAtlasFaces(renderer, oldRT, oldSize, newRT, newSize, fac
   for (const f of faces) {
     const oldAtlas = oldAtlasMap.get(f), newAtlas = f.atlas;
     if (!oldAtlas || !newAtlas) continue;
-    const su0 = (oldAtlas.x + oldAtlas.pad) / oldSize;
-    const sv0 = (oldAtlas.y + oldAtlas.pad) / oldSize;
-    const su1 = (oldAtlas.x + oldAtlas.pad + f.su * oldAtlas.ppm) / oldSize;
-    const sv1 = (oldAtlas.y + oldAtlas.pad + f.sv * oldAtlas.ppm) / oldSize;
+    // Native ink filtering reads past the chart edge. Keep only the overlap
+    // of the two actually writable padding bands, in chart-local metres.
+    // The +/-0.5 pixel bound is also the splat writer's limit and never
+    // samples a neighbouring chart even when the source is LINEAR filtered.
+    const guard = preserveNativePadding ? Math.max(0, Math.min(
+      (oldAtlas.pad - 0.5) / oldAtlas.ppm, (newAtlas.pad - 0.5) / newAtlas.ppm,
+    )) : 0;
+    const su0 = (oldAtlas.x + oldAtlas.pad - guard * oldAtlas.ppm) / oldSize;
+    const sv0 = (oldAtlas.y + oldAtlas.pad - guard * oldAtlas.ppm) / oldSize;
+    const su1 = (oldAtlas.x + oldAtlas.pad + (f.su + guard) * oldAtlas.ppm) / oldSize;
+    const sv1 = (oldAtlas.y + oldAtlas.pad + (f.sv + guard) * oldAtlas.ppm) / oldSize;
 
-    const dx0 = ((newAtlas.x + newAtlas.pad) / newSize) * 2 - 1;
-    const dy0 = ((newAtlas.y + newAtlas.pad) / newSize) * 2 - 1;
-    const dx1 = ((newAtlas.x + newAtlas.pad + f.su * newAtlas.ppm) / newSize) * 2 - 1;
-    const dy1 = ((newAtlas.y + newAtlas.pad + f.sv * newAtlas.ppm) / newSize) * 2 - 1;
+    const dx0 = ((newAtlas.x + newAtlas.pad - guard * newAtlas.ppm) / newSize) * 2 - 1;
+    const dy0 = ((newAtlas.y + newAtlas.pad - guard * newAtlas.ppm) / newSize) * 2 - 1;
+    const dx1 = ((newAtlas.x + newAtlas.pad + (f.su + guard) * newAtlas.ppm) / newSize) * 2 - 1;
+    const dy1 = ((newAtlas.y + newAtlas.pad + (f.sv + guard) * newAtlas.ppm) / newSize) * 2 - 1;
 
     const vi = i * 4;
 
@@ -324,7 +331,7 @@ export function updatePaintQuality(game, targetSize, ctx = null, THREE_LIB = THR
         if (prevColor) renderer.setClearColor(prevColor, prevAlpha);
       }
 
-      resampleAtlasFaces(renderer, oldRT, oldSize, newRT, targetSize, paint.paintFaces, oldAtlasMap, THREE_LIB);
+      resampleAtlasFaces(renderer, oldRT, oldSize, newRT, targetSize, paint.paintFaces, oldAtlasMap, THREE_LIB, isNative);
     }
   } catch (err) {
     // Safe rollback: never swallow resampling exceptions or dispose old atlas leaving blank ink

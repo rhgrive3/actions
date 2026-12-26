@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {fixture} from './source-fixture.mjs';
 let promise;const load=()=>promise??=fixture({fullRuntime:true,productionComposition:true,includeCharacter:true,realProjectiles:true,vmMathRandom:()=>.5,extraExports:"export {weaponModelSpec,registeredWeaponVariantModels,weaponFamilyPose} from './patches/splatoon3/runtime/weapon-models/registry.mjs';export {ALTERNATE_WEAPON_KITS} from './patches/splatoon3/runtime/alternate-weapon-kits-data.mjs';export {getWeaponDef,animateWeapon} from './inkwave-public/src/game/character-weapons.js';export {getInkMaterial,getPlasticMaterial} from './inkwave-public/src/game/character-mats.js';"});
-const cases=[['inkline','Stringer_Normal_01','s3-stringer-normal',[['#68452d','#ba9b55'],['#30373b','#535b3b']]],['custom-wellstring','Stringer_Explosion_01','s3-stringer-explosion',[['#527e91','#25292c']]]];
+const cases=[['inkline','Stringer_Normal_01','s3-stringer-normal',[['#68452d','#ba9b55'],['#30373b','#535b3b']]],['custom-wellstring','Stringer_Explosion_01','s3-stringer-explosion',[['#527e91','#25292c'],['#3c6851','#dfcb30'],['#b99f59','#212c58']]]];
 const geo=g=>JSON.stringify({a:Object.fromEntries(Object.entries(g.attributes).map(([n,a])=>[n,Array.from(a.array)])),index:Array.from(g.index.array),groups:g.groups});
 for(const[name,id,baseId,palette]of cases)test(name+' changes only source-proven fixed color surfaces and preserves native geometry and hooks',async()=>{
  const f=await load();

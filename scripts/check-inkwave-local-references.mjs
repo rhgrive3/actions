@@ -14,7 +14,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "native-stages/runtime/engine.mjs",
     "sourceInputKey": "upstream/src/game/nav.js",
     "sourceSha256": "c74024c814873f4287e80a9c8032f62ad2f511350d7b7db63e85a4c7e8b8a2cd",
-    "targetSha256": "0dc171a349bf134015d26bd314de1a40e76f80654db7db9284037bfbb3399b4c"
+    "targetSha256": "e88721272cfafe8c59e0084097d85726073631c29b4298dceff62b2146025661"
   },
   {
     "source": "inkwave-public/src/world/maps.js",
@@ -131,7 +131,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "loading-cache/runtime/startup.mjs",
     "sourceInputKey": "upstream/local-hair/game-boot.mjs",
     "sourceSha256": "15fade306572486eecea4c2998dd4309888b5656659b4f2ebffb93f14f979ae7",
-    "targetSha256": "db53bb7eb7555dd86b844b02cc137844d35dabcb58a93f9a96bcd7da387e0490"
+    "targetSha256": "85f6aa5e9d981ab551eb360da135a11a5ec32b3fecfd49f2430cd7aea46186e4"
   },
   {
     "source": "inkwave-public/src/game/showcase.js",
@@ -149,7 +149,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "patch/runtime/clock.mjs",
     "sourceInputKey": "upstream/src/dev/profile-lab-child.mjs",
     "sourceSha256": "3d7b1903e41735b609378393aa45184ccb059f8fbdaad100773b0930cf94e973",
-    "targetSha256": "24f76cd3764943599d02022ea35a382e21ba6bfbf1c104dbed8dcaaf070b88e8"
+    "targetSha256": "faea7eaba361eef9450295b2af152d3409954880ba3d2a25f842cefba928e51e"
   }
 ]);
 const digest = b => createHash('sha256').update(b).digest('hex');

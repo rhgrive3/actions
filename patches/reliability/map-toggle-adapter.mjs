@@ -11,7 +11,9 @@ export function adaptMapToggle(rel, code) {
       "if (priorNavigationDevice === 'touch' && this.navigationDevice !== 'touch' && this.mobile?.mapOpen && this.mobile._mapOwner === 'touch' && !this._mapToggleKey && !this.padPressed.has(this.pad?.mapping === 'standard' ? 3 : 8)) this.mobile.setMap(false);", 'handoff does not double-toggle an explicit map edge');
   }
   if (rel === 'src/core/mobile.js') {
-    patch('    this.mapOpen = !!open;', '    this.mapOpen = !!open;\n    this.onMapChange?.(this.mapOpen);', 'notify gameplay before releasing pointers');
+    patch("if (p.id === 'map') { this.setMap(p.open || !this.mapOpen); this.pressed.add('map'); }",
+      "if (p.id === 'map') { if (this.setMap(p.open || !this.mapOpen) !== false) this.pressed.add('map'); }", 'do not queue a rejected touch map tap');
+    patch('    this.mapOpen = !!open;', '    if (open && this.canOpenTurfMap?.() === false) return false;\n    this.mapOpen = !!open;\n    this.onMapChange?.(this.mapOpen);', 'admit touch map before taking pointers');
   }
   if (rel === 'src/main.js') {
     patch("if (e.code === 'Escape' || e.code === 'KeyP') { this.pause(); return true; }",
@@ -22,11 +24,29 @@ export function adaptMapToggle(rel, code) {
   if (rel === 'src/ui/menus.js') {
     patch("mode === 'pad' && standardPad ? 'toggle' : 'hold'", "'toggle'", 'control guide');
   }
+  if (rel === 'styles/hud.css') {
+    patch('.iw-map.has-beacons .iw-bcn { display: block; }',
+      '.iw-map.has-beacons .iw-bcn { display: block; }\n.iw-map:not(.is-expanded) .iw-bcn { pointer-events: none; }',
+      'retire beacon hit boxes as soon as the map closes');
+  }
   if (rel === 'src/ui/hud.js') {
+    for (const node of ['b', 'row']) {
+      patch("    " + node + ".addEventListener('click', (e) => { e.stopPropagation(); this._jumpTo(i); });",
+        "    " + node + ".addEventListener('click', (e) => this._clickJumpTarget(i, e));",
+        'map destination click owner: ' + node);
+    }
+    patch('  _ensureJumpSlots(count) {', `  _clickJumpTarget(i, e) {
+    e.stopPropagation();
+    // Beacons may outlive the gameplay latch while the map is shrinking.
+    if (!this.lab && (this._map?.open === false || G.match?.controller?.mapHeld === false)) return;
+    this._jumpTo(i);
+  }
+
+  _ensureJumpSlots(count) {`, 'only an open map owns destination clicks');
     code = code.replaceAll('release [TAB] to cancel', 'press [TAB] or [M] to close');
   }
   if (rel !== 'src/game/player.js') return code;
-  patch('    this.mapHeld = false;', '    this.mapHeld = false;\n    if (input?.mobile) input.mobile.onMapChange = open => (G.match?.controller?.input === input ? G.match.controller : this).setTurfMap(open);', 'touch shares controller latch');
+  patch('    this.mapHeld = false;', '    this.mapHeld = false;\n    if (input?.mobile) bindActiveTouchMap(input);', 'touch shares controller latch');
   patch('    if (this.updateRespawnNavigation()) return;', '    this.updateMapInput();\n    if (this.updateRespawnNavigation()) return;', 'map edge before navigation');
   patch(`    if (!standardPad) this.padMapOpen = false;
     if (standardPad && inp.padPressed.has(3)) { this.padMapOpen = !this.padMapOpen; inp.padPressed.delete(3); }
@@ -47,13 +67,37 @@ export function adaptMapToggle(rel, code) {
       if (standard && inp.padPressed.has(3)) { this.padMapOpen = !this.padMapOpen; inp.padPressed.delete(3); }
     }`, '', 'consume each pad edge once');
   patch('  respawnMapOpen() {', `${METHODS}\n  respawnMapOpen() {`, 'shared transitions');
-  return "import { cancelMapGameplay } from '../../patches/reliability/menu-takeover.mjs';\n" + code;
+  return "import { cancelMapGameplay } from '../../patches/reliability/menu-takeover.mjs';\n" + TOUCH_MAP_OWNER + code;
 }
+
+const TOUCH_MAP_OWNER = `
+/** The page's Input outlives each match. Neither callback owns a controller. */
+function bindActiveTouchMap(input) {
+  const mobile = input.mobile;
+  function current() {
+    const controller = G.match?.controller;
+    // The live roster is emptied even if disposal has not replaced G.match yet.
+    return mobile.onMapChange === change && controller?.input === input &&
+      input.mobile === mobile && G.actors?.includes(controller.a) ? controller : null;
+  }
+  function change(open) { current()?.setTurfMap(open); }
+  // With no live controller this is purely MobileInput UI state.
+  mobile.canOpenTurfMap = () => current()?.canOpenTurfMap() ?? true;
+  mobile.onMapChange = change;
+}
+`;
 
 const METHODS = `  cancelForMapTakeover() { cancelMapGameplay(this); }
 
+  canOpenTurfMap() {
+    // The Game does not show the map during the opening cinematic. The
+    // settled spawn view can accept aiming, but not invisible map ownership.
+    return G.match?.controller !== this || G.match.state !== 'intro';
+  }
+
   setTurfMap(open, owner = this.input.navigationDevice) {
     open = !!open;
+    if (open && !this.canOpenTurfMap()) return false;
     if (this.mapHeld === open) return;
     // Pin contacts belong to one map lifetime, even when close/reopen happens
     // before the diorama receives another presentation frame.

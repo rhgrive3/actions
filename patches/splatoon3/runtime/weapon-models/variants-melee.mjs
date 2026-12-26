@@ -28,10 +28,28 @@ function recolor(g, palette, sourceRow, channel) {
   if (!g?.attributes.color || !palette.length) return g;
   const out = g.clone(), color = out.attributes.color;
   const pairs = palette.map(([a,b]) => [new THREE.Color(a), new THREE.Color(b), a]);
+  const brushedCometz = sourceRow === 'Brush_Normal_02' && channel === 'body';
+  const brushedBronze = sourceRow === 'Brush_Heavy_02' && channel === 'body';
+  const purple = brushedCometz ? new THREE.Color('#342339') : null;
+  const oxide = brushedBronze ? new THREE.Color('#537c69') : null;
+  const accent = brushedBronze ? new THREE.Color() : null;
+  const pos = g.attributes.position;
   for (let i = 0; i < color.count; i++) {
     const p = pairs.find(([a]) => Math.abs(color.getX(i)-a.r)<1e-6 && Math.abs(color.getY(i)-a.g)<1e-6 && Math.abs(color.getZ(i)-a.b)<1e-6);
     if (p && acceptsFinish(sourceRow, channel, p[2], g, i)) {
-      color.setXYZ(i, p[1].r, p[1].g, p[1].b);
+      let dye = p[1];
+      if (purple && p[2] === '#7a3018' && pos.getZ(i) >= .465) {
+        // The upper Cometz clamp is the dark color-shifting plate, not
+        // the white wood of the rear handle or the connector beneath it.
+        dye = purple;
+      } else if (oxide && p[2] === '#c9ccd2') {
+        const x=pos.getX(i), y=pos.getY(i), z=pos.getZ(i);
+        if (z>.268 && z<.570) {
+          const mottling=.24+.14*Math.sin(105*x+21*z)*Math.sin(117*y+33*z);
+          dye=accent.copy(dye).lerp(oxide,mottling);
+        }
+      }
+      color.setXYZ(i, dye.r, dye.g, dye.b);
       // The ANG-L description explicitly identifies this fixed canister as
       // chrome. Keep the identically colored grip brace on its original satin.
       if (sourceRow === 'Roller_Compact_02' && channel === 'body' && p[2] === '#8f8d86') out.attributes.aMat.setX(i, M.metal);
@@ -74,11 +92,11 @@ const rows = [
  ['Roller_Hunter_01','s3-roller-hunter','Foil Flingza Roller',{'#86202b':'#264caf','#4e0f17':'#172b66'},'foil'],
  ['Roller_Wide_01','s3-roller-wide','Big Swig Roller Express',{'#6c52e6':'#e9c72d'},'express'],
  ['Roller_Wide_02','s3-roller-wide','Planetz Big Swig Roller',{'#6c52e6':'#ed6b78','#3c7fe4':'#ed6b78','#94b4f6':'#9e6eca','#4b2cb0':'#d4d5d0'},'planetz'],
- ['Brush_Mini_01','s3-brush-mini','Inkbrush Nouveau',{'#b2b7bf':'#c4a25c','#b9692c':'#d6bb80'},'inkbrush'],
- ['Brush_Normal_01','s3-brush-normal','Octobrush Nouveau',{'#7a3018':'#b88d53','#4e1c0e':'#876238'},'octobrush'],
- ['Brush_Normal_02','s3-brush-normal','Cometz Octobrush',{'#7a3018':'#e0ded8','#4e1c0e':'#aaa7ad','#c9a24a':'#505681','#e9e1c9':'#34343c','#d6ccb0':'#24242b'},'cometz'],
- ['Brush_Heavy_01','s3-brush-heavy','Painbrush Nouveau',{'#c9ccd2':'#c8ad68','#7d8088':'#9f843d','#7b2f1d':'#352018','#efebe2':'#d1b254','#d8d3c8':'#af8f3c','#2f4fd0':'#9f843d'},'painbrush'],
- ['Brush_Heavy_02','s3-brush-heavy','Painbrush BRN-Z',{'#c9ccd2':'#9b713e','#7d8088':'#5d4630','#efebe2':'#414344','#d8d3c8':'#292e2d','#2f4fd0':'#466556'},'bronze'],
+ ['Brush_Mini_01','s3-brush-mini','Inkbrush Nouveau',{'#b2b7bf':'#c4a25c','#32343a':'#795133','#b9692c':'#d6bb80','#965028':'#b08454','#d08b49':'#ecd4a4','#a8572a':'#b99a68'},'inkbrush'],
+ ['Brush_Normal_01','s3-brush-normal','Octobrush Nouveau',{'#7a3018':'#b88d53','#4e1c0e':'#876238','#a2542f':'#d8a866','#b97541':'#ecbc80','#18161a':'#b8a47d','#464047':'#d0bf91'},'octobrush'],
+ ['Brush_Normal_02','s3-brush-normal','Cometz Octobrush',{'#7a3018':'#e0ded8','#4e1c0e':'#aaa7ad','#c9a24a':'#505681','#e9e1c9':'#34343c','#d6ccb0':'#24242b','#a2542f':'#817d9d','#b97541':'#4e365e','#bfb197':'#20202a','#efe7d7':'#535064','#18161a':'#15948c','#464047':'#e94a3e'},'cometz'],
+ ['Brush_Heavy_01','s3-brush-heavy','Painbrush Nouveau',{'#c9ccd2':'#c8ad68','#7d8088':'#9f843d','#7b2f1d':'#352018','#efebe2':'#d1b254','#d8d3c8':'#af8f3c','#2f4fd0':'#9f843d','#62636a':'#645223','#bebcb4':'#96621c','#f8f5e9':'#df9c3d'},'painbrush'],
+ ['Brush_Heavy_02','s3-brush-heavy','Painbrush BRN-Z',{'#c9ccd2':'#9b713e','#7d8088':'#5d4630','#efebe2':'#414344','#d8d3c8':'#292e2d','#2f4fd0':'#466556','#62636a':'#51352d','#bebcb4':'#303033','#f8f5e9':'#5b584b'},'bronze'],
  ['Slosher_Strong_01','slosher','Slosher Deco',{'#a07fd2':'#3474c9','#7653b0':'#244c89'},'slosher'],
  ['Slosher_Diffusion_01','s3-slosher-diffusion','Tri-Slosher Nouveau',{'#e3e01c':'#84c7dc','#b9b412':'#5d9eaf'},'tri'],
  ['Slosher_Diffusion_02','s3-slosher-diffusion','Tri-Slosher ASH-N',{'#2b3cb0':'#45474b','#e3e01c':'#584337','#b9b412':'#382f28'},'ash'],
@@ -104,11 +122,11 @@ function detail(d, type) {
     case 'foil': badge(p,.025,0,.12,'#d7e0ee',.018);break;
     case 'express': badge(p,.047,.04,.29,'#dbb32b',.024);break;
     case 'planetz': badge(p,.047,.04,.29,'#8dc783',.024);bulbs(p,.047,.04,.32);break;
-    case 'inkbrush': badge(p,.04,0,.402,'#f0e9d9',.012);break;
-    case 'octobrush': badge(p,.022,0,.35,'#e8d7b2',.015);break;
-    case 'cometz': bulbs(p,.055,0,.35);break;
-    case 'painbrush': badge(p,.026,0,.32,'#ecd48b',.021);break;
-    case 'bronze': packet(p,.065,0,.39);break;
+    case 'inkbrush': p.add(zlathe([[.023,.416],[.020,.432]],.012,0,0,16),'#ece2cb',M.print);break;
+    case 'octobrush': p.add(box(.068,.005,.019,0,.035,.539,.19,6,4),'#e7d6af',M.print);for (let i=0;i<3;i++) p.add(box(.006,.002,.011,-.019+.011*i,.039,.539,.14,4,3),'#8a3227',M.print);break;
+    case 'cometz': bulbs(p,.053,.019,.292);p.add(box(.072,.006,.012,0,.036,.533,.20,8,5),'#b3c1ca',M.print);break;
+    case 'painbrush': p.add(zlathe([[.057,.504],[.055,.521]],-.035,0,0,18),'#e8d6ad',M.print);break;
+    case 'bronze': for(let i=0;i<5;i++) p.add(box(.015,.003,.011,-.073+i*.017,.046,.479+i*.007,.25,6,4),i%2?'#814e3a':'#548775',M.satin);break;
     case 'slosher': chevrons(p,.097,.025,.12,'#e1e5e8',.012);break;
     case 'tri': badge(p,.098,.015,.18,'#e2e6d9',.025);break;
     case 'ash': packet(p,-.103,.01,.18);break;

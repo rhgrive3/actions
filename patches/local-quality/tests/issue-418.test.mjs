@@ -10,6 +10,7 @@ import {
   updateFXQuality,
   updatePropQuality,
   updatePaintQuality,
+  resampleAtlasFaces,
   applyRuntimeWorldQuality,
 } from '../world-quality.mjs';
 
@@ -206,6 +207,56 @@ test('real native PaintSystem and Level: quality switch resizes GPU atlas while 
   assert.equal(grateMat.userData.uniforms.uAtlasSize.value, 2048);
   assert.equal(grateMat.userData.uniforms.uPpm.value, paint.ppm);
   assert.equal(grateMat.userData.uniforms.uPaint.value, paint.texture);
+});
+
+test('native paint repack transfers only the shared writable padding of each atlas chart', () => {
+  const chart = { su: 1.27, sv: .71 };
+  const oldRT = { texture: new THREE.Texture() }, newRT = { texture: new THREE.Texture() };
+  const oldMapping = (atlas) => new Map([[chart, atlas]]);
+  const output = (oldAtlas, newAtlas, oldSize, newSize, native) => {
+    chart.atlas = newAtlas;
+    const outside = { renderTarget: 'scene' }, renderer = makeStubRenderer(), rows = [];
+    renderer.autoClear = true;
+    renderer.setRenderTarget(outside);
+    renderer.render = scene => {
+      assert.equal(renderer.getRenderTarget(), newRT);
+      assert.equal(renderer.autoClear, false);
+      const { geometry, material } = scene.children[0];
+      assert.equal(material.uniforms.tOld.value, oldRT.texture);
+      const uv = geometry.getAttribute('uv'), vertex = geometry.getAttribute('position');
+      for (let k = 0; k < vertex.count; k++) rows.push([
+        uv.getX(k) * oldSize, uv.getY(k) * oldSize,
+        (vertex.getX(k) + 1) * newSize / 2, (vertex.getY(k) + 1) * newSize / 2,
+      ]);
+    };
+    resampleAtlasFaces(renderer, oldRT, oldSize, newRT, newSize, [chart], oldMapping(oldAtlas), THREE, native);
+    assert.equal(renderer.getRenderTarget(), outside);
+    assert.equal(renderer.autoClear, true);
+    assert.equal(rows.length, 4, 'one quad and copy, not a second guard draw');
+    return rows;
+  };
+  const fit = (x, y, ppm, pad) => ({
+    x, y, ppm, pad, w: Math.ceil(chart.su * ppm) + 2 * pad, h: Math.ceil(chart.sv * ppm) + 2 * pad,
+  });
+  const compare = (a, b) => {
+    a.forEach((row, i) => row.forEach((x, j) => assert.ok(Math.abs(x - b[i][j]) < 0.00001, row + ' vs ' + b[i])));
+  };
+  const wide = fit(20, 12, 20, 2), small = fit(42, 36, 9, 2), bevel = fit(8, 8, 2, 1);
+  for (const [prev, next] of [[wide, small], [small, wide], [wide, bevel], [bevel, wide]]) {
+    for (const native of [false, true]) {
+      const d = native ? Math.min((prev.pad - .5) / prev.ppm, (next.pad - .5) / next.ppm) : 0;
+      const rows = output(prev, next, 128, 64, native);
+      const local = [[-d, -d], [chart.su+d, -d], [chart.su+d, chart.sv+d], [-d, chart.sv+d]];
+      compare(rows, local.map(([u,v]) => [prev.x+prev.pad+u*prev.ppm, prev.y+prev.pad+v*prev.ppm,
+        next.x+next.pad+u*next.ppm, next.y+next.pad+v*next.ppm]));
+      for (const [u, v] of rows) {
+        assert.ok(u >= prev.x + .5 - 1e-5 && u <= prev.x + prev.w - .5 + 1e-5);
+        assert.ok(v >= prev.y + .5 - 1e-5 && v <= prev.y + prev.h - .5 + 1e-5,
+          'linear filtering cannot read a neighboring chart');
+      }
+    }
+  }
+  oldRT.texture.dispose();newRT.texture.dispose();
 });
 
 test('safe rollback on resampling failure: never swallow exceptions and never dispose old atlas leaving blank ink', () => {

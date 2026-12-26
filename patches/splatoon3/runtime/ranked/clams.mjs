@@ -1,5 +1,5 @@
 import { firstThreeFinite } from './coordinates.mjs';
-import { OWNED_RANKED_FRAME, OWNED_RANKED_ACTOR } from './frame-ownership.mjs';
+import { OWNED_RANKED_FRAME, OWNED_RANKED_ACTOR, OWNED_CLAM_CUSTODY } from './frame-ownership.mjs';
 const ownedPosition = Symbol('ClamsRule owned position');
 // Splatoon3mix's S3-specific pickup/throw tables; no retail timing claims.
 const NO_CLAM_PICKUP = new Set(['zipcaster', 'crabTank', 'krakenRoyale', 'tripleSplashdown', 'slam']);
@@ -292,6 +292,14 @@ export class ClamsRule {
 
   _registerActors(frame) {
     for (const actor of this._actorList(frame)) {
+      // A survivor's missing pose during promotion is not a death. Keep only
+      // the existing inventory/position; the actor remains ineligible to act.
+      const custody = actor[OWNED_CLAM_CUSTODY];
+      if (custody === 'pending') continue;
+      if (custody === 'drop-confirmed' && actor.alive === false) {
+        this._dropInventory(actor.id, this.state.actorPositions[actor.id], actor.team, frame);
+        continue;
+      }
       const pos=actor.pos,previous=this.state.actorPositions[actor.id];
       const owned=frame?.[OWNED_RANKED_FRAME]===frame?.inputs && actor[OWNED_RANKED_ACTOR]===pos
         && Array.isArray(pos) && pos.length===3 && Number.isFinite(pos[0]) && Number.isFinite(pos[1]) && Number.isFinite(pos[2]);
@@ -852,7 +860,11 @@ export class ClamsRule {
     const losingTeam = 1 - winningTeam;
     const losingBasket = this.state.baskets[losingTeam];
     const winningBasket = this.state.baskets[winningTeam];
-    const hasPowerOpportunity = this._hasPower(losingTeam);
+    // Impact moves the last Power Clam from the field into a short barrier
+    // drill. A valid losing-side drill must not make the same throw ineligible
+    // for overtime merely because it reached the basket before the buzzer.
+    const pendingOpen = losingBasket.pendingBreak && !losingBasket.tucked && losingBasket.cooldown <= 0;
+    const hasPowerOpportunity = this._hasPower(losingTeam) || Boolean(pendingOpen);
     // baskets[team] is that team's ATTACK target, not its own defended goal.
     const winnerWindowOpen = losingBasket.barrierOpen;
     const loserWasLeadingWhenOpened = winningBasket.barrierOpen && !winningBasket.openedWhileLeading;

@@ -354,7 +354,7 @@ try{
   const proof=await p.evaluate(async mode=>{
    const m=RG.match,e=m.ranked,w=m.rankedWorld,a=m.local;RG.game.debug.freezeBots();
    if(mode==='zones'){e.stage.zones.forEach((_,i)=>w.captureZone(i,0));m.advanceRanked(1.2);if(e.counts[0]>98)throw Error('Native paint capture did not score');}
-   if(mode==='tower'){a.pos.fromArray(e.rule.state.position);a.grounded=true;a._rankedOnTower=true;m.advanceRanked(1);if(e.rule.state.controllingTeam!==a.team)throw Error('Real tower rider not detected');}
+   if(mode==='tower'){/* The rule asks for real contact: feet on the deck, on the tower's own block. */a.pos.fromArray(e.rule.state.position);a.pos.y=w._towerDeckTop;a.grounded=true;Object.assign(a.ground,{hit:true,block:w.towerBlockId});m.advanceRanked(1);if(e.rule.state.controllingTeam!==a.team)throw Error('Real tower rider not detected');}
    if(mode==='rainmaker'){a.pos.fromArray(e.rule.state.pos);a.grounded=true;m.rankedBarrierHits.push({id:String(a.nid??`${a.team}:${a.slot}`),team:a.team,damage:2000,kind:'main'});m.advanceRanked(1/60);if(e.rule.state.barrier.active)throw Error('Native shield did not pop');a.pos.fromArray(e.rule.state.pos);m.advanceRanked(1/60);if(e.rule.state.carrier!==String(a.nid??`${a.team}:${a.slot}`))throw Error('Native local holder failed pickup');}
    if(mode==='clams'){const c=e.rule.state.clams[0];a.pos.fromArray(c.pos);a.grounded=true;m.advanceRanked(1/60);const id=String(a.nid??`${a.team}:${a.slot}`);if(!(e.rule.state.inventories[id]?.small||e.rule.state.inventories[id]?.power))throw Error('Real actor failed clam pickup');}
    let weapon = null;

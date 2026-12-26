@@ -1120,6 +1120,19 @@ test('warmProgramLinks (wait): stops at the budget, on a stale match, and on con
   assert.deepEqual(await warmProgramLinks({}, { wait: async () => {} }), { warmed: 0, skipped: 0, stoppedReason: 'unavailable' });
 });
 
+test('yielding link stats include programs not visited after every interruption', async () => {
+  for (const stop of ['budget', 'stale', 'context-lost']) {
+    let t = 0;
+    const programs = Array.from({ length: 6 }, () => ({ getUniforms() { t += 10; } }));
+    const renderer = { info: { programs }, getContext: () => ({ isContextLost: () => stop === 'context-lost' && t > 0 }) };
+    const result = await warmProgramLinks(renderer, {
+      now: () => t, wait: async () => {}, budgetMs: stop === 'budget' ? 5 : 100,
+      isCurrent: () => stop !== 'stale' || t === 0,
+    });
+    assert.deepEqual(result, { warmed: 1, skipped: 5, stoppedReason: stop });
+  }
+});
+
 test('読み込み中は詳細塗りと有効な後処理だけを実際の出力先で準備し、描画状態を戻す', async () => {
   const renderer = makeRenderer(), prev = renderer.getRenderTarget();
   const m = { state: 'init' };
@@ -1187,13 +1200,18 @@ function firstDrawFixture() {
     properties: { get: (m) => programs.get(m) || {} },
     getContext: () => ({ isContextLost: () => false, readPixels() { frames.push('wait'); } }),
     getRenderTarget: () => null, setRenderTarget() {},
+    info: { render: { triangles: 0, lines: 0, points: 0 } },
+    renderBufferDirect() { this.info.render.triangles++; },
   };
   const m = { state: 'init', actors: [] };
   const render = () => scene.traverse((o) => {
     for (let p = o; p; p = p.parent) if (!p.visible) return;
     if (!o.isMesh || (o.isInstancedMesh && !o.count)) return;
     o.selectVisible?.();
-    if (o.geometry.drawRange.count === 3) drawn.push(renderer.properties.get(o.material).currentProgram.id);
+    if (o.geometry.drawRange.count === 3) {
+      renderer.renderBufferDirect(null, scene, o.geometry, o.material, o, null);
+      drawn.push(renderer.properties.get(o.material).currentProgram.id);
+    }
   });
   return { object, add, scene, drawn, programs, renderer, m, game: { R: { render } }, G: { renderer, scene } };
 }
@@ -1237,9 +1255,22 @@ test('first draws stop with the match, stay inside the budget and restore after 
   const warned = [];
   f.game.R.render = () => { f.m.state = 'intro'; throw new Error('draw'); };
   const failed = await warmFirstDraws(f.game, f.m, f.G, { wait, perFrame: 1, warn: (...a) => warned.push(a) });
-  assert.equal(failed.drawn, 1);
+  assert.deepEqual([failed.drawn, failed.skipped], [0, 4]);
   assert.equal(warned.length, 1);
   assert.ok(hidden.every((o) => !o.visible && o.geometry.drawRange.count === Infinity));
+});
+
+test('first draws count neither a no-op frame nor unrelated post/shadow submissions', async () => {
+  const f = firstDrawFixture();
+  const candidate = f.add(f.scene, f.object('candidate', { visible: false }));
+  const unrelated = f.add(f.scene, f.object('irrelevant', { frustumCulled: false }));
+  f.game.R.render = () => {
+    f.renderer.renderBufferDirect(null, {}, candidate.geometry, candidate.material, candidate);
+    f.renderer.renderBufferDirect(null, f.scene, unrelated.geometry, unrelated.material, unrelated);
+  };
+  const result = await warmFirstDraws(f.game, f.m, f.G, { wait: async () => {} });
+  assert.equal(f.renderer.info.render.triangles, 2);
+  assert.deepEqual([result.drawn, result.skipped], [0, 1]);
 });
 
 test('first draws build the ink stamp pipelines on a small target without touching the atlases', async () => {
@@ -1250,8 +1281,11 @@ test('first draws build the ink stamp pipelines on a small target without touchi
   let target = 'previous';
   f.renderer.getRenderTarget = () => target;
   f.renderer.setRenderTarget = (t) => { target = t; };
-  f.renderer.render = (o) => log.push([target.name, ...target.size, target.texture.generateMipmaps, o.name, o.visible,
-    o.geometry.drawRange.count, o.geometry.instanceCount].join(' '));
+  f.renderer.render = (o) => {
+    f.renderer.renderBufferDirect(null, o, o.geometry, o.material, o, null);
+    log.push([target.name, ...target.size, target.texture.generateMipmaps, o.name, o.visible,
+      o.geometry.drawRange.count, o.geometry.instanceCount].join(' '));
+  };
   const stamp = f.object('stamp');
   stamp.geometry.isInstancedBufferGeometry = true;
   stamp.geometry.instanceCount = 0;

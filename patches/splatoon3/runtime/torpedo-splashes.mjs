@@ -10,6 +10,36 @@ import {isNativeDeviceProbe} from '../../network-replication/native-device-probe
 import { coolerSegmentContact } from './support-cooler-collision.mjs';
 const MAX_DROPS=768;
 const IDLE_POOL_MS=2000;
+export const DETACHED_SPLASH_STRIDE=11;
+
+export function detachedSplashMesh(T){
+  const mesh=new T.InstancedMesh(new T.SphereGeometry(.1,6,4),new T.MeshBasicMaterial({color:0xffffff}),MAX_DROPS);
+  mesh.name='s3-torpedo-fizzy-detached-splashes';
+  mesh.count=0;
+  mesh.frustumCulled=false;
+  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  return mesh;
+}
+
+// This array is transient and owned by one Worker receipt. It is already in
+// the GPU's float precision and omits collision, velocity and owner objects.
+export function snapshotWorkerDetachedSplashes(system,idOf){
+  const drops=system._s3TorpedoSplashes;
+  if(!drops?.length)return;
+  const data=new Float32Array(Math.min(MAX_DROPS,drops.length)*DETACHED_SPLASH_STRIDE);
+  const keys=new Uint32Array(data.buffer);
+  let i=0;
+  for(const d of drops){
+    const c=d.visualColor;if(!c)continue;
+    keys[i++]=idOf(d);
+    data[i++]=Math.round(d.age*60);
+    data[i++]=d.sx;data[i++]=d.sy;data[i++]=d.sz;
+    data[i++]=d.pos.x;data[i++]=d.pos.y;data[i++]=d.pos.z;
+    data[i++]=c.r;data[i++]=c.g;data[i++]=c.b;
+    if(i===data.length)break;
+  }
+  if(i)return i===data.length?data:data.subarray(0,i);
+}
 function random(seed){let n=seed>>>0;return()=>{n=(Math.imul(n,1664525)+1013904223)>>>0;return n/4294967296;};}
 function disposePool(projectiles,pool){
   if(projectiles._s3TorpedoVisuals?.get(pool.scene)!==pool)return;
@@ -37,9 +67,7 @@ function visualPool(api,projectiles,scene=api.G.scene){
   const pools=projectiles._s3TorpedoVisuals ||= new Map();
   for(const existing of pools.values())if(existing.scene!==scene&&existing.users===0)disposePool(projectiles,existing);
   let pool=pools.get(scene);
-  if(!pool){const T=api.THREE,mesh=new T.InstancedMesh(new T.SphereGeometry(.1,6,4),new T.MeshBasicMaterial({color:0xffffff}),MAX_DROPS);
-    mesh.name='s3-torpedo-fizzy-detached-splashes';mesh.count=0;mesh.frustumCulled=false;
-    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  if(!pool){const T=api.THREE,mesh=detachedSplashMesh(T);
     pool={scene,mesh,matrix:new T.Matrix4(),color:new T.Color(),users:0,dirty:true,idleTimer:null,canvas:api.G.renderer?.domElement,matrixRange:{start:0,count:0},colorRange:{start:0,count:0}};
     pool.onContextLost=()=>{if(pool.users===0)disposePool(projectiles,pool);};
     pool.canvas?.addEventListener?.('webglcontextlost',pool.onContextLost);
@@ -102,7 +130,8 @@ function spawnSplashes(api,projectiles,source,position,spec,kind,stage=0){
     const drop={owner:source.owner,team:source.team,sourceLife:source.sourceLife,source,ghost:source.ghost,
       gravity:kind==='chase'?(source.spec.splashGravity??source.spec.gravity):source.spec.gravity,
       airResist:kind==='chase'?(source.spec.splashAirResist||0):0,
-      index:i,kind,stage,paintRadius:spec.paintRadius,pos,prev:pos.clone(),vel,seed:(source.seed^Math.imul(i+1+stage*spec.count,0x9e3779b1))>>>0,
+      index:i,kind,stage,paintRadius:spec.paintRadius,pos,prev:pos.clone(),vel,
+      sx:pos.x,sy:pos.y,sz:pos.z,seed:(source.seed^Math.imul(i+1+stage*spec.count,0x9e3779b1))>>>0,
       subId:kind==='fizzy'?'fizzy-splash':'torpedo-splash',type:'sub',damage:kind==='find'||kind==='fizzy'?0:source.spec.splashDamage,size:.1,age:0};
     const scene=api.G.scene;
     const pool=cachedPool&&cachedPool.scene===scene&&cachedPool.users>0&&cachedPool.idleTimer==null&&projectiles._s3TorpedoVisuals?.get(scene)===cachedPool
