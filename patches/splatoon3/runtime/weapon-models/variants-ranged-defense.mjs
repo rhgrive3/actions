@@ -91,7 +91,7 @@ function moveAmmoBoxToInk(d) {
   const base=BASE['s3-spinner-hypershort'];
   definitions.push(['Spinner_HyperShort_01',Object.freeze({...base,baseId:'s3-spinner-hypershort',sourceRow:'Spinner_HyperShort_01',name:'Heavy Edit Splatling Nouveau',
     sourceUrl:'https://splatoonwiki.org/wiki/Heavy_Edit_Splatling_Nouveau',inkPartition:'ammoBox',
-    build(d){return moveAmmoBoxToInk(base.build(d));}})]);
+    build(d){return moveAmmoBoxToInk(base.build(d,true));}})]);
 }
 {
   const base=BASE.dualies;
@@ -151,7 +151,8 @@ function splitSurface(g, matches) {
     return Math.abs(x)<.025||Math.abs(y)<.025;
    });
    cs.dispose();old.src=canopy;d.parts.canopyInk={...old,src:stripes,pivot:old.pivot.clone(),mat:'ink'};
-   return finish(d,{'#7a5230':'#b6a58c','#4a2f1a':'#84765f'},(n,p,i,c)=>n==='canopy'&&close(c,i,cloth)?(((Math.floor(p.getX(i)/.0066)+Math.floor((p.getY(i)-.075)/.0066))&1)?'#34363a':'#65676a'):null);
+   // The Sorella retains the base wooden crook; only its canopy is checked.
+   return finish(d,{},(n,p,i,c)=>n==='canopy'&&close(c,i,cloth)?(((Math.floor(p.getX(i)/.0066)+Math.floor((p.getY(i)-.075)/.0066))&1)?'#303238':'#4d5158'):null);
   }} )]);
 }
 {

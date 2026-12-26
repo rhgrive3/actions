@@ -25,4 +25,13 @@ export async function poseRotationFixture(old=false,{source}={}){
  api.bank=name=>{const bytes=inflate(manifest.variants[name].parts),Type=vm.runInContext('ArrayBuffer',context),buffer=new Type(bytes.length);new Uint8Array(buffer).set(bytes);return new api.SourceBank(structuredClone(catalog.variants[name]),buffer);};
  return api;
 }
-export const poseSnapshot=p=>structuredClone({raw:Array.from(p.raw),flags:Array.from(p.flags),p:p.p.map(v=>v.toArray()),q:p.q.map(q=>q.toArray()),s:p.s.map(v=>v.toArray()),world:p.world.map(m=>Array.from(m.elements)),wp:p.wp.map(v=>v.toArray()),wq:p.wq.map(q=>q.toArray()),euler:p.euler.toArray()});
+// Build all arrays in the test realm, including those copied from VM Three.js
+// values. This replaces cloning an already copied snapshot just to normalize
+// array prototypes. The result owns every entry and retains exact numbers.
+const snapshotTuples=values=>Array.from(values,value=>value.toArray([]));
+export const poseSnapshot=p=>({
+ raw:Array.from(p.raw),flags:Array.from(p.flags),
+ p:snapshotTuples(p.p),q:snapshotTuples(p.q),s:snapshotTuples(p.s),
+ world:Array.from(p.world,m=>Array.from(m.elements)),
+ wp:snapshotTuples(p.wp),wq:snapshotTuples(p.wq),euler:p.euler.toArray([]),
+});

@@ -11,8 +11,9 @@
 // spring between them stretches with the front. No other S3 Blaster has a
 // published or observed per-shot part motion, so their `front` / `lever`
 // channels are empty and the muzzle stays on the static body.
-import { THREE, Pieces, M, V, box, sphere, zlathe, ylathe, zcyl, ycyl, xcyl, ring, pipe, pipeR, slab, rotateAbout,
+import { THREE, Pieces, M, V, box, sphere, zlathe, ylathe, zcyl, ycyl, xcyl, ring, pipe, pipeR, slab, frontSlab, roundRect, rotateAbout,
   pistolGrip, gripSpec, part, rebuild, TRIGGER_PIVOT, GRIP_PISTOL, smoothOutline, emptyGeometry } from './kit.mjs';
+import { sidePrintGeometry } from './blaster-jet-reference-finishes.mjs';
 import { BLASTER_MECHANISM, blasterMechanismCycle } from '../blaster-mechanism.mjs';
 
 // Reference pixel → weapon space helper for a side render (muzzle right, 400 px frame).
@@ -325,6 +326,21 @@ function rangeBlaster(d) {
 // Wmn_Blaster_LightShort. Handle 96 px → s = 0.00115. A navy wedge frame with a fan of ten
 // crayons (team ink) arched over its top and flanks, a translucent silver muzzle box on two
 // rails at the front with two sight tabs, a wire bail under the frame and a ribbed grip.
+/** Closed elliptical cast socket, its interior profiles facing into the bore. */
+function clashMouth(profiles, axisY) {
+  const n=24, p=[], ix=[];
+  for(const [z,rx,ry] of profiles)for(let i=0;i<n;i++){
+    const a=i*TAU/n;p.push(rx*Math.cos(a),axisY+ry*Math.sin(a),z);
+  }
+  for(let j=0;j<profiles.length;j++)for(let i=0;i<n;i++){
+    const a=j*n+i,b=j*n+(i+1)%n,c=(j+1)%profiles.length*n+i,d=(j+1)%profiles.length*n+(i+1)%n;
+    ix.push(a,b,d,a,d,c);
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
+  g.setIndex(ix);g.computeVertexNormals();
+  return g;
+}
 function clash(d) {
   const s = 0.00115, P = px(98, 270, s);
   const C = { navy: '#2b2f7a', navyD: '#1d2058', black: '#1d1e22', box: '#c6ccd6', boxD: '#8f9aa8', wire: '#b9bdc3', label: '#ecebe6' };
@@ -332,31 +348,79 @@ function clash(d) {
   const trig = pistolGrip(body, { color: C.black, triggerColor: C.black, guard: false, base: false, len: 0.056, w: 0.0135, d: 0.0165, rake: 0.1 });
   for (let k = 0; k < 6; k++) body.add(ring(0.0145, 0.003, 0, 0, 0, 'y', 4, 14).rotateX(-0.35).translate(0, -0.052 + k * 0.016, -0.004 - (-0.052 + k * 0.016) * 0.36), C.black, M.rubber);
   body.add(bx(0.032, 0.012, 0.036, 0, -0.064, -0.026, 0.4).rotateX(-0.1), C.black, M.rubber);
-  // navy frame: wedge side profile, full width
-  const frame = [P(27, 150), P(70, 142), P(150, 128), P(240, 112), P(288, 112), P(290, 215), P(282, 250), P(165, 242), P(140, 226), P(80, 222), P(42, 185)];
-  body.add(slab(frame, 0.07, 0, 0.006), C.navy, M.satin);
-  body.add(slab([P(24, 150), P(60, 152), P(60, 175), P(42, 184)], 0.075, 0, 0.004), C.navyD, M.satin);
-  body.add(slab([P(282, 108), P(296, 108), P(296, 228), P(282, 228)], 0.06, 0, 0.003), C.black, M.satin);
-  for (const sx of [-1, 1]) { body.add(bx(0.002, 0.012, 0.04, sx * 0.0355, P(0, 232)[1], P(200, 0)[0], 0.3), C.label, M.print);
-    body.add(bx(0.002, 0.011, 0.022, sx * 0.0355, P(0, 232)[1], P(268, 0)[0], 0.3), C.label, M.print); }
-  // crayons: an arch of ten around the frame's upper axis, staggered lengths
-  const [, Ya] = P(0, 162), Rc = 0.064, cr = 0.0182;
-  for (let k = 0; k < 10; k++) {
-    const a = -0.32 + k * (Math.PI + 0.64) / 9, x = Math.cos(a) * Rc, y = Ya + Math.sin(a) * Rc;
-    const zb = P(80 + (k % 3) * 8, 0)[0] + (k === 4 || k === 5 ? 0.025 : 0), zt = zb + 0.15;
-    ink.add(zlathe([[0, zb], [cr - 0.002, zb], [cr, zb + 0.003], [cr, zt - 0.03], [cr * 0.92, zt - 0.027], [0.008, zt - 0.004], [0.005, zt], [0, zt]], x, y, 0, 10));
-    for (const z of [zb + 0.012, zt - 0.042]) body.add(ring(cr + 0.0006, 0.0012, x, y, z, 'z', 3, 10), '#5c6070', M.print);
+  // Separate low sled, rear cartridge cradle and forward power bridge.
+  // Reference shows open air behind the nose; the bulkhead is not a solid
+  // blue receiver all the way to the muzzle. These openings are real mesh cuts.
+  const sled=[P(35,190),P(78,196),P(153,207),P(184,212),P(238,211),P(274,207),
+    P(290,207),P(289,232),P(265,252),P(190,254),P(156,244),P(137,231),P(70,225),P(48,210)];
+  body.add(slab(sled,.071,0,.0066),C.navy,M.satin);
+  const brace=[P(26,154),P(67,147),P(83,148),P(85,172),P(112,188),P(154,191),
+    P(156,211),P(115,220),P(62,215),P(40,193)];
+  body.add(slab(brace,.078,0,.0046),C.navyD,M.satin);
+  body.add(slab([P(26,154),P(64,147),P(80,149),P(83,174),P(72,187),P(44,179)],.080,0,.003),C.navy,M.satin);
+  body.add(slab([P(151,147),P(205,115),P(228,115),P(226,146),P(220,190),
+    P(213,219),P(167,221),P(162,199)],.064,0,.0058),C.navy,M.satin);
+  for(const sx of [-1,1]) {
+    body.add(slab([P(166,151),P(196,132),P(202,148),P(196,180),P(178,187),P(170,178)],
+      .008,sx*.033,.002),C.navyD,M.satin);
+    body.add(slab([P(179,204),P(250,205),P(269,199),P(275,209),P(266,224),P(183,227)],
+      .007,sx*.036,.0019),C.navy,M.satin);
   }
-  // rails, translucent muzzle box with the bore low on its face, sight tabs
-  for (const yy of [P(0, 135)[1], P(0, 190)[1]]) for (const sx of [-1, 1]) body.add(zcyl(0.0055, P(250, 0)[0], P(292, 0)[0], sx * 0.018, yy, 10), C.black, M.metal);
-  const [bz0, bt] = P(292, 108), [bz1, bb] = P(358, 222), BY = (bt + bb) / 2;
-  body.add(bx(0.084, bt - bb, bz1 - bz0, 0, BY, (bz0 + bz1) / 2, 0.22), C.box, M.gloss);
-  body.add(bx(0.072, bt - bb - 0.012, 0.006, 0, BY, bz0 + 0.002, 0.2), C.boxD, M.metal);
-  const [, HY] = P(0, 192);
-  body.add(zlathe([[0.022, bz1 - 0.02], [0.024, bz1 - 0.002], [0.028, bz1 + 0.003], [0.02, bz1 + 0.003], [0.018, bz1 - 0.02]], 0, HY, 0, 18), C.boxD, M.metal);
-  body.add(zcyl(0.0195, bz1 - 0.03, bz1 - 0.004, 0, HY, 16), '#121317', M.satin);
-  body.add(slab([P(296, 78), P(326, 78), P(326, 110), P(296, 110)], 0.012, -0.022, 0.002), C.navy, M.satin);
-  body.add(slab([P(338, 84), P(355, 84), P(355, 110), P(338, 110)], 0.012, 0.022, 0.002), C.navy, M.satin);
+  // Two staggered vertical racks (five real cores on either cheek).
+  // Side references establish stacking and z lengths; lateral spacing is inferred.
+  for(const side of [-1,1])for(let k=0;k<5;k++) {
+    const x=side*(.048+(2-Math.abs(k-2))*.005), y=.115+k*.027,
+      zb=-.040- .014*(k%2) + .010*(k>2), zt=.108+.012*(k%2)+.008*(k>2), cr=.0166;
+    ink.add(zlathe([[0,zb],[cr*.81,zb],[cr,zb+.005],[cr,zt-.026],[cr*.82,zt-.025],
+      [cr*.60,zt-.021],[cr*.45,zt-.004],[cr*.32,zt],[0,zt]],x,y,0,11));
+    body.add(ring(cr+.0007,.00165,x,y,zb+.011,'z',3,10),'#afb2ae',M.satin);
+    body.add(ring(cr+.0007,.00155,x,y,zt-.028,'z',3,10),'#cbc8b3',M.satin);
+    for(let j=0;j<4;j++) {
+      const z=zb+.034+j*.010,dy=.0045+(j%3)*.0009;
+      body.add(sidePrintGeometry([[z,y-dy],[z+.004,y-dy],[z+.0056,y+dy],[z+.0016,y+dy]],
+        side,x+side*(cr+.0003)),'#44494a',M.print);
+    }
+  }
+  // Pair of guide bars rising from the rear into a separate silver face.
+  // The lower bar terminates behind the cast socket; it cannot cap the bore.
+  for(const yy of [.151,.093]) {
+    body.add(zcyl(.0093,.144,yy>.12?.275:.249,0,yy,12),yy>.12?C.black:C.boxD,M.metal);
+    body.add(zcyl(.0108,.185,.247,0,yy,11),yy>.12?'#33383c':'#989c9e',M.metal);
+    for(const sx of [-1,1])body.add(zcyl(.0031,.192,.266,sx*.021,yy,8),C.black,M.metal);
+  }
+  body.add(slab([P(264,210),P(302,202),P(308,224),P(298,243),P(266,244)],.062,0,.0035),C.navy,M.satin);
+  const [bz1] = P(358, 222), [, HY] = P(0, 192);
+  // The front is one thick cast block with a bevelled, vertically oblong
+  // removable socket. Its top corners are clipped like the SplatNet still;
+  // the inside withdraws behind the fixed projectile origin.
+  const ellipse=(rx,ry)=>Array.from({length:24},(_,i)=>{
+    const t=TAU*i/24;return[rx*Math.cos(t),HY+ry*Math.sin(t)];
+  });
+  const face=[[-.047,.063],[-.041,.056],[.041,.056],[.047,.063],[.047,.177],
+    [.040,.188],[-.039,.188],[-.047,.179]];
+  body.add(frontSlab(face,.031,bz1-.0165,.0044,[ellipse(.027,.034)]),'#aab1b2',M.metal);
+  // Two low bosses attach the socket without filling the open bay behind it.
+  for(const side of[-1,1])body.add(frontSlab(roundRect(side*.033,.088,.010,.021,.006,3),
+    .010,bz1-.037,.0023),C.boxD,M.metal);
+  const funnel=clashMouth([[bz1-.028,.023,.028],[bz1-.006,.028,.0355],
+    [bz1+.0015,.026,.034],[bz1+.0045,.023,.031],[bz1+.002,.020,.0275],
+    [bz1-.014,.0188,.025],[bz1-.033,.0178,.023],[bz1-.039,.0178,.023]],HY);
+  painted(body,funnel,(x,y,z,c)=>{
+    // The exposed edge is bare silver; the recessed wall is gunmetal.
+    const q=Math.hypot(x/.0215,(y-HY)/.0288);
+    if(q<.99&&z<bz1+.0015)c.set('#25292c').lerp(_c2.set('#68736f'),Math.max(0,Math.min(1,(z-bz1+.028)/.0295)));
+    else c.set('#d0d3ce');
+  },M.metal);
+  body.add(zcyl(.026,bz1-.047,bz1-.041,0,HY,18),'#222425',M.satin);
+  body.add(slab([P(298,75),P(319,78),P(325,109),P(304,116)],.013,-.020,.0024),C.navy,M.satin);
+  body.add(slab([P(336,83),P(351,84),P(355,109),P(341,114)],.013,.020,.0020),C.navy,M.satin);
+  // Two inset information plates are part of the lower foot panel and stay fixed,
+  // independent of the cartridge ink. No texture or extra draw is needed.
+  for(const side of [-1,1])for(const x of [180,265]){
+    const [z,y]=P(x,238);
+    body.add(sidePrintGeometry([[z-.013,y-.0045],[z+.013,y-.0045],[z+.013,y+.0045],[z-.013,y+.0045]],side,side*.036),'#a1a6a8',M.print);
+    body.add(sidePrintGeometry([[z-.009,y-.0017],[z+.005,y-.0017],[z+.005,y+.0017],[z-.009,y+.0017]],side,side*.037),'#45454b',M.print);
+  }
   // wire bail under the frame, in front of the grip
   body.add(pipe([[-0.012, P(0, 228)[1], P(125, 0)[0]], [-0.012, P(0, 282)[1], P(140, 0)[0]], [0.012, P(0, 282)[1], P(150, 0)[0]], [0.012, P(0, 230)[1], P(138, 0)[0]]], 0.0022, 24, 5), C.wire, M.metal);
   const d2 = rebuild(d, {
@@ -380,15 +444,68 @@ function clash(d) {
 // loop stock / foregrip under the front.
 function rapidCore(body, ink, P, C, o) {
   const T = o.thick;
-  body.add(slab(o.receiver.map(([x, y]) => P(x, y)), T, 0, 0.005), C.gray, M.satin);
-  body.add(slab(o.panel.map(([x, y]) => P(x, y)), T + 0.004, 0, 0.002), C.grayD, M.satin);
-  body.add(slab(o.lower.map(([x, y]) => P(x, y)), T + 0.012, 0, 0.005), C.mag, M.gloss);
+  // The folded upper casing stands off a darker central frame. At the front
+  // both sides slope back into a narrower nose instead of ending at one plane.
+  const receiver=o.receiver.map(([x,y])=>P(x,y));
+  const panel=o.panel.map(([x,y])=>P(x,y));
+  const [pz,py]=P(o.nose[0],o.nose[1]);
+  body.add(slab(receiver,T,0,.0052),C.gray,M.satin);
+  const base=P(o.windowAnchor,222);
+  body.add(slab([[base[0],base[1]],[pz-.023,py-.038],[pz+.002,py-.053],
+    [pz-.014,py-.081],[base[0]+.010,base[1]-.022]],T*.82,0,.0035),C.black,M.satin);
+  body.add(zlathe([[.012,pz-.009],[.026,pz-.009],[.028,pz-.003],[.024,pz+.007],
+    [.017,pz+.010],[.012,pz+.005]],0,py,0,16),C.gray,M.metal);
+  const lp=o.lower.map(([x,y])=>P(x,y));
+  const [kz0,ky0]=P(o.knob[0],o.knob[1]),kr=o.knob[2];
+  const slotSign=o.pro?1:-1, slotZ=kz0+slotSign*.023;
+  // One recessed oblong channel, wider than the wheel so its open tail remains
+  // visible (aft of the wheel on Rapid, ahead of it on Pro).
+  const cut = roundRect(slotZ,ky0,.033,.015,.012,2);
+  const kz2=kz0+slotSign*.019;
+  body.add(slab(roundRect(slotZ,ky0,.034,.0155,.012,2),.016,0,0),'#282329',M.rubber);
+  body.add(xcyl(.010,-T*.33,T*.33,ky0,kz2,12),o.pro?'#d5d1bc':'#4a3e42',M.metal);
+  for(const side of [-1,1]){
+    body.add(slab(panel,.007,side*(T/2+.001),.0015),C.gray,M.satin);
+    const m=P(o.panel[1][0]-16,o.panel[1][1]+9);
+    // The two stamped stiffening channels are raised backed section walls.
+    // Build them along the sloped panel instead of flat mottled decals.
+    for(let k=0;k<2;k++){
+      const z=m[0]-.033+k*.022;
+      body.add(slab([[z-.010,m[1]-.025],[z-.004,m[1]-.017],[z+.002,m[1]-.022],
+        [z+.014,m[1]-.077],[z+.008,m[1]-.081]],.004,side*(T/2+.0055),.0005),C.grayD,M.satin);
+    }
+    const x=side*(T/2+.0045);
+    body.add(slab(lp,.014,x,.0033,[cut]),C.mag,M.gloss);
+    const tip=lp[2],toe=lp[3],foot=lp[4],heel=lp[5];
+    // Separate cast front shoe: it leans forward from the bottom and leaves
+    // a shadow behind the sheet, exposing both the wall and its thickness.
+    body.add(slab([[tip[0]-.007,tip[1]-.007],[tip[0]+.012,tip[1]-.011],
+      [toe[0]+.015,toe[1]+.001],[foot[0]+.014,foot[1]-.002],[heel[0]+.007,heel[1]+.004]],
+      .010,side*(T/2-.002),.0021),C.mag,M.gloss);
+    body.add(xcyl(.008,side*(T/2+.009),side*(T/2+.015),lp[1][1]-.020,lp[1][0]+.009,10),C.mag,M.gloss);
+    body.add(xcyl(.008,side*(T/2+.009),side*(T/2+.015),lp[1][1]-.041,lp[1][0]+.004,10),C.mag,M.gloss);
+  }
   const [wz0, wy0] = P(o.win[0], o.win[1]), [wz1, wy1] = P(o.win[2], o.win[3]);
   body.add(slab([[wz0, wy1], [wz1, wy1], [wz1, wy0], [wz0, wy0]], T + 0.016, 0, 0.004,
     [[[wz0 + 0.008, wy1 + 0.008], [wz0 + 0.008, wy0 - 0.008], [wz1 - 0.008, wy0 - 0.008], [wz1 - 0.008, wy1 + 0.008]]]), C.mag, M.gloss);
   for (let k = 0; k < 3; k++) { const z = wz0 + 0.014 + k * (wz1 - wz0 - 0.028) / 2;
     ink.add(bx(T + 0.013, wy0 - wy1 - 0.018, 0.012, 0, (wy0 + wy1) / 2, z, 0.3)); }
   body.add(bx(T + 0.006, wy0 - wy1 - 0.016, wz1 - wz0 - 0.016, 0, (wy0 + wy1) / 2, (wz0 + wz1) / 2, 0.2), '#3a3c42', M.satin);
+  // The three pressure windows have narrow metallic faces inside the bezel;
+  // the upper gray cover has molded reinforcement, not a blank panel.
+  for(const side of [-1,1]){
+    const face=side*(T/2+.0028), ys=(wy0+wy1)/2;
+    for(let k=0;k<3;k++){
+      const z=wz0+.014+k*(wz1-wz0-.028)/2;
+      body.add(bx(.0018,wy0-wy1-.023,.0032,face,ys,z-.005,.2,4,3),'#727773',M.metal);
+    }
+    const [p0]=P(o.panel[0][0],0), [p1]=P(o.panel[1][0],0), [,yy]=P(0,o.panel[0][1]+9);
+    for(let j=0;j<2;j++){
+      const z=p0+(p1-p0)*(.31+j*.28);
+      body.add(slab([[z-.015,yy+.016],[z-.008,yy+.016],[z+.001,yy-.007],[z+.021,yy-.005],[z+.021,yy-.01],[z-.003,yy-.014]],
+        .0018,side*(T/2+.0029),0,[],1),'#a4a8a0',M.satin);
+    }
+  }
   const [dz, dy0] = P(o.drum[0], o.drum[1]), [, dy1] = P(0, o.drum[2]);
   ink.add(ylathe([[0, dy1], [o.drumR, dy1], [o.drumR, dy0], [0, dy0]], 0, 0, dz, 20));
   for (let k = 1; k < 7; k++) body.add(ring(o.drumR + 0.0005, 0.0018, 0, dy1 + (dy0 - dy1) * k / 7, dz, 'y', 3, 20), '#8a8d93', M.metal);
@@ -396,19 +513,29 @@ function rapidCore(body, ink, P, C, o) {
     body.add(bx(T * 0.75, b - e, c - a, 0, (b + e) / 2, (a + c) / 2, 0.25), C.mag, M.gloss); }
   const [kz, ky] = P(o.knob[0], o.knob[1]);
   for (const sx of [-1, 1]) {
-    body.add(xcyl(o.knob[2], sx * (T / 2 + 0.004), sx * (T / 2 + 0.016), ky, kz, 16), C.gray, M.satin);
-    body.add(xcyl(o.knob[2] * 0.55, sx * (T / 2 + 0.016), sx * (T / 2 + 0.019), ky, kz, 12), C.grayD, M.satin);
+    // Faceted rim and shallow circular dish have different physical depths.
+    const dial=zlathe([[0,.009],[kr*.73,.009],[kr*.78,.017],[kr*.97,.021],
+      [kr*.98,.025],[kr*.86,.028],[kr*.68,.028],[kr*.58,.024],[0,.024]],0,0,0,12);
+    body.add(dial.rotateY(sx*Math.PI/2).translate(sx*T/2,ky,kz),C.grayD,M.metal);
   }
   for (const [x, y] of o.screws) for (const sx of [-1, 1]) { const [z, yy] = P(x, y); body.add(sphere(0.0035, 0.0035, 0.002, sx * (T / 2 + 0.006), yy, z, 8, 6), '#3a3c42', M.metal); }
 }
 function rapidNozzle(body, z0, y, r, C) {
-  body.add(zcyl(0.012, z0 - 0.02, z0 + 0.004, 0, y, 12), '#1e1f23', M.metal);
-  body.add(zlathe([[0.012, z0], [r * 0.92, z0], [r, z0 + 0.006], [r, z0 + 0.016], [r * 0.82, z0 + 0.02], [r * 0.82, z0 + 0.026], [r, z0 + 0.03],
-    [r, z0 + 0.04], [r * 0.7, z0 + 0.046], [0.012, z0 + 0.046]], 0, y, 0, 20), C.orange, M.gloss);
-  // front crown: four lugs with notches between them
-  for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4;
-    body.add(bx(r * 0.62, r * 0.62, 0.036, Math.cos(a) * r * 0.56, y + Math.sin(a) * r * 0.56, z0 + 0.062, 0.3), C.orange, M.gloss); }
-  body.add(zcyl(0.011, z0 + 0.02, z0 + 0.081, 0, y, 12), '#2a1a0a', M.satin);
+  // Heavy spool and staggered four-lobed notched crown. This is a continuous
+  // hollow part with a recessed bore, not square blocks stuck to a flat disk.
+  body.add(zlathe([[.012,z0-.021],[r*.41,z0-.021],[r*.48,z0-.006],
+    [r*.40,z0+.020],[.012,z0+.024]],0,y,0,16),'#26262a',M.metal);
+  body.add(zlathe([[r*.35,z0+.001],[r*.70,z0+.001],[r*.89,z0+.006],
+    [r*.96,z0+.016],[r*.80,z0+.024],[r*.77,z0+.032],[r*.96,z0+.043],
+    [r*.98,z0+.054],[r*.69,z0+.055],[r*.46,z0+.043],[r*.42,z0+.027],[r*.35,z0+.001]],0,y,0,18),C.orange,M.gloss);
+  const shape=(size,radii)=>Array.from({length:size},(_,i)=>{
+    const a=(i+.5)*Math.PI*2/size,k=radii[i%radii.length];
+    return [r*k*Math.cos(a),y+r*k*Math.sin(a)];
+  });
+  body.add(frontSlab(shape(24,[.72,.88,1.01,1.01,.88,.72]),.031,z0+.061,.0033,[shape(16,[.40,.50,.50,.40])]),C.orange,M.gloss);
+  body.add(zlathe([[r*.42,z0+.027],[r*.55,z0+.045],[r*.50,z0+.062],
+    [r*.34,z0+.051],[r*.26,z0+.033],[r*.26,z0+.022],[r*.42,z0+.027]],0,y,0,16),
+    '#be6214',M.satin);
   return z0 + 0.08;
 }
 const RAPID_C = { gray: '#d7d6cf', grayD: '#bdbcb4', mag: '#d0234f', orange: '#f5a21f', black: '#26272b', white: '#e8e6dc' };
@@ -418,10 +545,11 @@ function rapid(d) {
   const trig = pistolGrip(body, { color: C.black, triggerColor: C.black, len: 0.056, w: 0.014, d: 0.019, rake: 0.1 });
   body.add(bx(0.04, 0.012, 0.06, 0, -0.064, -0.03, 0.3).rotateX(0.15), C.black, M.rubber);
   rapidCore(body, ink, P, C, {
-    thick: 0.06,
-    receiver: [[53, 112], [70, 106], [268, 92], [286, 104], [287, 182], [160, 205], [140, 232], [62, 232], [53, 222]],
+    thick: .071, nose: [291,139], windowAnchor: 135,
+    receiver: [[53,112],[70,106],[250,91],[277,93],[286,106],[277,124],[273,160],[288,177],
+      [282,185],[170,202],[141,224],[125,240],[61,234],[53,219]],
     panel: [[160, 105], [262, 96], [278, 108], [278, 150], [230, 160], [175, 158], [160, 140]],
-    lower: [[140, 214], [160, 176], [270, 172], [312, 192], [302, 250], [250, 256], [140, 246], [122, 252], [116, 240]],
+    lower: [[143,211],[162,173],[265,172],[302,193],[280,258],[263,261],[144,254],[120,248]],
     win: [73, 117, 145, 196], drum: [40, 222, 124], drumR: 0.017,
     bumps: [[72, 86, 110, 100], [132, 93, 152, 101], [186, 79, 246, 96]],
     knob: [228, 205, 0.026], screws: [[64, 145], [270, 103], [276, 186]],
@@ -442,10 +570,11 @@ function rapidPro(d) {
   const body = new Pieces(), ink = new Pieces();
   const trig = pistolGrip(body, { color: C.black, triggerColor: C.black, len: 0.056, w: 0.014, d: 0.019, rake: 0.1 });
   rapidCore(body, ink, P, C, {
-    thick: 0.062,
-    receiver: [[58, 132], [75, 125], [218, 116], [232, 128], [233, 196], [150, 210], [135, 232], [66, 232], [58, 222]],
+    thick: .072, nose: [232,146], windowAnchor: 131, pro: true,
+    receiver: [[58,134],[73,126],[199,113],[223,115],[230,125],[225,137],[224,170],[236,183],
+      [231,195],[154,205],[133,226],[116,238],[65,232],[58,221]],
     panel: [[140, 128], [210, 120], [225, 130], [225, 160], [190, 168], [150, 166], [140, 150]],
-    lower: [[140, 214], [150, 182], [255, 180], [280, 196], [270, 240], [215, 245], [140, 236], [118, 240], [114, 230]],
+    lower: [[144,211],[154,181],[254,177],[279,197],[255,244],[245,248],[149,237],[127,231]],
     win: [70, 135, 132, 196], drum: [48, 202, 132], drumR: 0.017,
     bumps: [[72, 113, 102, 126], [120, 120, 142, 127], [158, 108, 205, 122]],
     knob: [190, 205, 0.024], screws: [[68, 160], [228, 128]],
@@ -453,8 +582,16 @@ function rapidPro(d) {
   // long magenta barrel with square ports
   const [bz0, by] = P(232, 147), [bz1] = P(342, 0);
   body.add(zlathe([[0.012, bz0], [0.034, bz0], [0.036, bz0 + 0.006], [0.036, bz0 + 0.024], [0.028, bz0 + 0.03], [0, bz0 + 0.03]], 0, by, 0, 20), C.mag, M.gloss);
-  body.add(zcyl(0.026, bz0 + 0.02, bz1, 0, by, 18), C.mag, M.gloss);
-  for (let k = 0; k < 3; k++) body.add(bx(0.054, 0.012, 0.012, 0, by + 0.004, bz0 + 0.07 + k * 0.035, 0.2), '#3a1420', M.satin);
+  // Four thin rails and rib spacers define real square cut-through reliefs.
+  // A dark inner tube remains behind them; nothing is painted onto a solid face.
+  const sleeveStart=bz0+.024, sleeveSpan=bz1-sleeveStart;
+  body.add(zcyl(.012,sleeveStart,bz1,0,by,14),'#403236',M.satin);
+  for(const sy of [-1,1])body.add(bx(.045,.010,sleeveSpan,0,by+sy*.020,sleeveStart+sleeveSpan/2,.26,5,4),C.mag,M.gloss);
+  for(let k=0;k<4;k++){
+    const z=sleeveStart+.008+(sleeveSpan-.016)*k/3;
+    body.add(bx(.047,.036,.013,0,by,z,.22,4,3),C.mag,M.gloss);
+  }
+  for(const sx of [-1,1])body.add(bx(.004,.006,sleeveSpan,sx*.022,by+.011,sleeveStart+sleeveSpan/2,.20,4,3),C.mag,M.gloss);
   const mz = rapidNozzle(body, bz1, by, 0.054, C);
   // toothed white rear sight curling up behind the drum
   body.add(slab([P(3, 93), P(18, 92), P(40, 108), P(52, 125), P(50, 140), P(38, 140), P(32, 118), P(15, 104), P(3, 102)], 0.016, 0, 0.003), C.white, M.satin);
@@ -462,8 +599,16 @@ function rapidPro(d) {
   body.add(slab([P(28, 200), P(58, 200), P(58, 222), P(28, 222)], 0.04, 0, 0.004), C.mag, M.gloss);
   // white loop: front post (support grip) and bottom bar back to the grip heel
   const [pz, pyT] = P(214, 236), [, pyB] = P(0, 300), [bz] = P(100, 0);
-  body.add(slab([[pz - 0.02, pyT], [pz + 0.024, pyT], [pz + 0.02, pyB + 0.006], [pz + 0.012, pyB - 0.006], [bz, pyB - 0.004], [bz - 0.012, pyB + 0.006], [bz, pyB + 0.016],
-    [pz - 0.014, pyB + 0.014], [pz - 0.02, pyB + 0.02]], 0.022, 0, 0.004), C.white, M.satin);
+  const post=[[pz-.021,pyT+.009],[pz+.019,pyT+.014],[pz+.029,pyB+.013],
+    [pz+.017,pyB-.010],[pz-.016,pyB-.009],[pz-.011,pyB+.006]];
+  body.add(slab(post,.035,0,.0039),C.white,M.satin);
+  body.add(slab([[pz+.017,pyB-.005],[pz+.013,pyB-.013],[bz-.018,pyB-.007],
+    [bz-.019,pyB+.0005],[bz-.008,pyB+.003],[pz-.002,pyB+.001]],.017,0,.0024),C.white,M.metal);
+  for(const side of [-1,1]){
+    body.add(slab([[pz-.012,pyT+.003],[pz+.009,pyT+.006],
+      [pz+.016,pyB+.019],[pz+.007,pyB+.015]],.0019,side*.018,.0007),C.grayD,M.satin);
+    for(const dz of [-.009,.011])body.add(xcyl(.0045,side*.017,side*.020,pyB+.001,pz+dz,10),C.grayD,M.satin);
+  }
   const d2 = rebuild(d, {
     body, ink, parts: { trigger: part(trig, TRIGGER_PIVOT) },
     // the support hand holds the white loop's front post

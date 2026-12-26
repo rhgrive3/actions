@@ -70,12 +70,13 @@ export const MAIN_INK_BASELINE_MANIFEST = parseMainInkBaselineManifest(readFileS
 // Count legacy blocks outside the unique reviewed block; duplicate/partial
 // code must not be mistaken for a valid already-aligned file.
 // Exact owner-added event-kind suffixes: Charger merge 57de1208,
-// blast 54b39a21, rectified blast d3da29fe (integrated dab5f3d6).
+// blast 54b39a21, rectified blast d3da29fe (integrated dab5f3d6), spatter masks 2026-12-26.
 // These are context only, never replayed/removed by the original 32 hunks.
 const ownerKindSuffixes = [
   ", 'ink-charger-a', 'ink-charger-b', 'ink-charger-c'",
   ", 'ink-charger-a', 'ink-charger-b', 'ink-charger-c', 'ink-blast'",
   ", 'ink-charger-a', 'ink-charger-b', 'ink-charger-c', 'ink-blast', 'ink-blast-rectified'",
+  ", 'ink-charger-a', 'ink-charger-b', 'ink-charger-c', 'ink-blast', 'ink-blast-rectified', 'ink-spray', 'ink-drip'",
 ];
 function effectiveHunk(source, hunk) {
   if (hunk.id !== 'paint-1' || !hunk.after.includes('const PAINT_EVENT_KINDS')) return hunk;

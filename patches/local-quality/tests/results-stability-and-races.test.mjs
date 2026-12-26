@@ -403,9 +403,9 @@ test('R-4a: composed NetMatch._result ignores packets when m.state === results b
 
   const validResultPacket = d => !!(d && Array.isArray(d.cov) && d.cov.length === 2 && Number.isInteger(d.win));
   const NetMatch = new Function(
-    'validResultPacket', 'acceptSpecialCount',
+    'validResultPacket', 'acceptSpecialCount', 'G',
     'return class NetMatch {\n' + methodSource + '\n}'
-  )(validResultPacket, () => {});
+  )(validResultPacket, () => {}, {game: {R: {}}});
 
   // Case 1: m.state === 'results' -> ignored even if m.result is null
   {

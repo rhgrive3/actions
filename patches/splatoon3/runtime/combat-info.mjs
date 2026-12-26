@@ -1,5 +1,5 @@
 import { privateTrackingOpacity } from './private-tracking.mjs';
-import { enemyRevealedOnMap, MAP_REVEAL_DAMAGE } from './map-reveal.mjs';
+import { enemyRevealedOnMap, MAP_REVEAL_DAMAGE, revealDeadline } from './map-reveal.mjs';
 export { MAP_REVEAL_DAMAGE };
 // Separate public information rules: the map damage threshold is NOT the
 // temporary, line-of-sight-gated world health indicator (Nintendo Ver.11).
@@ -8,7 +8,7 @@ export function revealedTo(actor, viewer, now = 0) {
   const team = viewer?.team;
   if (!actor?.alive || !Number.isInteger(team) || team < 0 || team > 1 ||
       actor.team === team || !Number.isFinite(now)) return false;
-  const until = actor.s3?.revealedUntil?.[team];
+  const until = revealDeadline(actor, team);
   return Number.isFinite(until) && until > now;
 }
 export function mapActorVisible(actor, viewer, hpMax = 100, now = 0) {
@@ -69,8 +69,23 @@ export function installHealthHitObserver({ Actor, NetMatch, G }) {
 
 }
 
+// Only accepted, still relevant damage. Read the event's clock, not a net
+// HP delta at the render frame (healing can hide the damage in that delta).
+export function workerHealthHitAt(actor, now) {
+  const seen = hpObserved.get(actor);
+  return actor.alive && seen?.life === (actor.netLife ?? 0) &&
+    Number.isFinite(seen.at) && seen.at <= now && seen.at > now - ENEMY_HEALTH_SECONDS
+    ? seen.at : null;
+}
+const replicatedHitAt = new WeakMap();
+export function setWorkerHealthHitAt(actor, at, now) {
+  if (now === undefined) { replicatedHitAt.delete(actor); return; }
+  replicatedHitAt.set(actor, Number.isFinite(at) && at <= now ? at : -Infinity);
+}
+
 export function healthHitAge(actor, now = 0) {
   if (!actor?.alive) { hpObserved.delete(actor); return Infinity; }
+  if (replicatedHitAt.has(actor)) return now - replicatedHitAt.get(actor);
   const seen = hpObserved.get(actor);
   if (!seen || seen.life !== (actor.netLife ?? 0)) {
     hpObserved.set(actor, { hp: actor.hp, life: actor.netLife ?? 0, at: -Infinity }); return Infinity;

@@ -82,10 +82,14 @@ const GYRO_ICON =`, 'reset icon');
     const padChoice = M.open && inp?.lastDevice === 'pad' && inp.pad?.mapping === 'standard';
     if (L.padChoice && !padChoice) M.hover = -1;
     if (padChoice) M.hover = G.match?.controller?.padJumpIndex ?? -1;
-    if (L.padChoice !== padChoice) {
-      L.padChoice = padChoice;
+    if (L.padChoice !== padChoice) L.padChoice = padChoice;
+    const helpDevice = padChoice ? 'pad' : inp?.lastDevice === 'touch' ? 'touch' : 'kbm';
+    if (L.mapHelpDevice !== helpDevice) {
+      L.mapHelpDevice = helpDevice;
       const foot = this.mapLegend.querySelector('.iw-lg__foot');
-      if (foot) foot.innerHTML = padChoice
+      if (foot && helpDevice === 'touch') foot.textContent = document.documentElement.lang === 'ja'
+        ? '行き先をタップ · マップの外をタップして閉じる' : 'Tap a landing spot · tap outside to close';
+      else if (foot) foot.innerHTML = padChoice
         ? (document.documentElement.lang === 'ja' ? '十字キーで選択 · LB/RBでバリアを選択 · 右のAボタンで確定 · Xで閉じる' : 'D-pad selects · LB/RB cycle Bubblers · right face A confirms · X closes')
         : richText('Press [1] – [9] or click · release [TAB] to cancel');
     }

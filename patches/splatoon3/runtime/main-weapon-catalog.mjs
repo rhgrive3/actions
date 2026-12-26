@@ -18,6 +18,7 @@ import { slosherIntermediateSpec } from './slosher-intermediate-paint.mjs';
 import { catalogFieldUnitCanDamage, catalogFlickSourceDamage } from './catalog-flick-damage.mjs';
 import { catalogDepletionPayment, catalogDepletedUnitCount,
   catalogDepletedUnitSpeed, catalogDepletedDescriptor } from './catalog-depletion.mjs';
+import { SPATTER_FOOTPRINT, SPATTER_VOLLEY_FOOTPRINT } from './ink-spatter-masks.mjs';
 import { SOURCE_SHOT_PAINT_KIND, SOURCE_SPLASH_PAINT_KIND } from './source-shot-footprint.mjs';
 import { mainInkFootprint, mainInkBurstFootprint } from './main-ink-footprints.mjs';
 import { installRollerContactPaint, rollerContactDepth, rollerPaintHalfWidth } from './roller-contact-paint.mjs';
@@ -602,7 +603,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
   // callback's vectors leased until it returns; cap retained nesting storage.
   const _paintScratch = [{tangent:_paintTangent,cross:_paintCross,centre:_paintCentre}];
   let _paintDepth = 0;
-  function paint(owner, at, radius, depth=1, direction=null, face=-1, footprint=null, seed=null) {
+  function paint(owner, at, radius, depth=1, direction=null, face=-1, footprint=null, seed=null, kind=SOURCE_SHOT_PAINT_KIND) {
     if (!(radius>0) || !owner || owner.remote) return;
     const depthSlot=_paintDepth++;
     try {
@@ -613,7 +614,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     }
     const _paintTangent=scratch.tangent,_paintCross=scratch.cross,_paintCentre=scratch.centre;
     // The recorded paint packet carries this seed; receivers never reroll it.
-    const options = {seed:seed??Math.random(),claimOwner:owner,kind:SOURCE_SHOT_PAINT_KIND,face,footprint};
+    const options = {seed:seed??Math.random(),claimOwner:owner,kind,face,footprint};
     let centre=at,paintRadius=radius;
     if (direction) {
       const normal=G.level?.faces?.[face]?.n||paintFallbackUp;
@@ -644,10 +645,12 @@ export function installMainWeaponCatalogRuntime(api, profile) {
     owner.addTurf(G.paint.splat(centre,paintRadius,owner.team,options));
     } finally { _paintDepth--; }
   }
-  function floorPaint(owner, at, radius, depth=1, direction=null, footprint=null) {
+  function floorPaint(owner, at, radius, depth=1, direction=null, footprint=null, drop=false) {
+    // A projected drop is not the round's own grazing impact.
+    const kind=drop&&(footprint===SPATTER_FOOTPRINT||footprint===SPATTER_VOLLEY_FOOTPRINT)?SOURCE_SPLASH_PAINT_KIND:SOURCE_SHOT_PAINT_KIND;
     base.copy(at); base.y += .15;
     const h = G.physics.raycast(base,down,Math.max(4,at.y-owner.pos.y+2),floorHit,true);
-    if (h.hit) paint(owner,h.point,radius,depth,direction,h.face,footprint);
+    if (h.hit) paint(owner,h.point,radius,depth,direction,h.face,footprint,null,kind);
   }
 
   function chargerLinePaint(system, projectile, at, stripe) {
@@ -1745,7 +1748,7 @@ export function installMainWeaponCatalogRuntime(api, profile) {
             footprintReady=false;
             // Geometry-aware nearest/intermediate fallback. Its centre is the
             // exact crossed release coordinate, not the final frame endpoint.
-            floorPaint(p.owner,from,radius,d.depth,direction,mainInkFootprint(s.r));
+            floorPaint(p.owner,from,radius,d.depth,direction,mainInkFootprint(s.r),true);
           }
           s.nextSplash+=Math.max(.1,d.splashSpacing);s.dropCount++;
         }

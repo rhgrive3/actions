@@ -233,6 +233,7 @@ const METHODS = `  canRequestMapJump() {
     this._respawnNavigationActive = true; this._respawnNavigationOwner = inp.navigationDevice ?? inp.lastDevice;
     const it = a.intent, touch = inp.mobile?.active && inp.mobile.root ? inp.mobile : null;
     it.move.set(0, 0, 0); it.fire = it.jump = it.squid = it.sub = it.special = false;
+    it.specialPressed = false; it.subTouchEnd = 0;
     this.padLook.x = this.padLook.y = 0; this.edgeT = 0; this.assist.has = this.assist.prevValid = false;
     inp.mobile?.gyro?.discard?.();
     if (inp.mobile) { inp.mobile.lookDX = inp.mobile.lookDY = 0; inp.mobile.pressed?.delete('cameraReset'); }

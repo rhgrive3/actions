@@ -104,6 +104,21 @@ test('unowned families keep their existing renderer and pooled reuse never inher
 
 const vec = (x, y, z) => ({ x, y, z, distanceTo(o) { return Math.hypot(x - o.x, y - o.y, z - o.z); } });
 
+test('Brella pellets: a full-width streak from the first frame, a small rounded drop once braked, finite for any input', () => {
+  const at = (age, z, speed, size = .2) => bodyParams({ type: 'shot', age, size, seed: .3, start: vec(0, 0, 0), pos: vec(0, 0, z) }, 'pellet', speed);
+  const full = S3_SHAPE.pellet.radius;
+  for (const [age, z] of [[0, 0], [1 / 60, 2.6], [3 / 60, 7.8]]) {
+    const b = at(age, z, 156); assert.equal(b.kind, BODY_KIND.pellet); assert.equal(b.R, full, `age ${age}`); assert.ok(b.L >= S3_SHAPE.pellet.launchLengthRadii);
+  }
+  const drop = at(.3, 9, 1); assert.equal(drop.kind, BODY_KIND.shot); assert.ok(Math.abs(drop.R - .06) < 1e-9, 'collider-scaled drop');
+  // the change of width while braking is gradual
+  let last = null;
+  for (let speed = 156; speed >= 0; speed -= .5) { const b = at(.2, 9, speed); if (last !== null) assert.ok(Math.abs(b.R - last) < .004, `step at ${speed}`); last = b.R; }
+  for (const age of [-1, 0, NaN, Infinity]) for (const speed of [-1, 0, NaN, 156]) for (const size of [0, NaN, .2]) {
+    const b = at(age, 1, speed, size); assert.ok(Number.isFinite(b.R) && Number.isFinite(b.L) && b.R >= 0 && b.L > 0);
+  }
+});
+
 for (const kind of ['shot', 'dualies', 'spinner']) test(kind + ' rod: full width and smooth from its first frame, tail end three frames behind along the real path', () => {
   // A braking, falling path sampled at several display rates: units per frame.
   const at = f => { let z = 0, y = 0; const speeds = [2.2, 2.2, 2.2, 2.2, 0.9, 0.6, 0.4, 0.3, 0.25, 0.25, 0.25, 0.25];

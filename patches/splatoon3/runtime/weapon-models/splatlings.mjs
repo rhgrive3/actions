@@ -269,27 +269,77 @@ function nautilus(d) {
   return finish(d,body,B,tr,AX,.298,C.black,ink);
 }
 
-function examiner(d) {
-  // Rebuilt (Opus): a light-grey box tank low at the rear (red print), two white cylinders on top of it,
-  // a silver tube frame and carry handle, a black/red centre drum, a clear sleeve (ribs) round four
-  // barrels with black tips.
-  const AX = 0.07, C = { grey: '#d9d8d3', white: '#efefec', red: '#d0303a', black: '#18191d', silver: '#c2c5c9', clear: '#d6dade' };
-  const body = new Pieces(), B = new Pieces(), ink = new Pieces();
-  const tr = pistolGrip(body, { color: C.black, triggerColor: C.red, guardColor: C.black });
-  body.add(box(0.11, 0.1, 0.13, 0, 0.0, -0.075, 0.25), C.grey, M.satin);                                         // box tank
-  body.add(box(0.002, 0.02, 0.08, -0.056, 0.0, -0.075, 0.2), C.red, M.print);
-  for (const x of [-0.022, 0.022]) body.add(zcyl(0.018, -0.12, -0.03, x, 0.07, 16), C.white, M.gloss);        // twin cylinders
-  body.add(zlathe([[0, -0.02], [0.045, -0.02], [0.05, 0.0], [0.05, 0.08], [0.04, 0.1], [0, 0.1]], 0, AX, 0, 28), C.black, M.satin); // drum
-  body.add(ring(0.051, 0.008, 0, AX, 0.05, 'z', 6, 28), C.red, M.gloss);
-  for (const sx of [-1, 1]) body.add(pipe([[sx * 0.04, -0.04, 0.02], [sx * 0.06, 0.0, 0.12], [sx * 0.055, AX + 0.06, 0.15], [sx * 0.03, AX + 0.07, 0.06]], 0.0055, 24, 6), C.silver, M.satin); // tube frame
-  body.add(pipe([[0, AX + 0.05, 0.0], [0, AX + 0.095, 0.02], [0, AX + 0.095, 0.08], [0, AX + 0.05, 0.1]], 0.006, 16, 6), C.black, M.satin);
-  for (const z of [0.1, 0.18, 0.24]) body.add(ring(0.04, 0.003, 0, AX, z, 'z', 6, 24), C.clear, M.gloss);
-  for (const [x, y] of [[-0.016, 0.016], [0.016, 0.016], [-0.016, -0.016], [0.016, -0.016]]) {
-    B.add(zcyl(0.01, 0.1, 0.25, x, AX + y, 10), C.red, M.gloss);
-    B.add(zlathe([[0, 0.25], [0.01, 0.25], [0.006, 0.275], [0, 0.278]], x, AX + y, 0, 10), C.black, M.satin);
+// Rebuilt against the official near-side and three-quarter profiles, normalized
+// between rear cap and known muzzle socket. X widths are inferred, not sourced
+// geometry. Native hand, trigger and rotor sites remain unchanged.
+function examiner(d, nouveau = false) {
+  const AX=.07, C={grey:'#d9d8d3', pale:'#d9d5c8', edge:'#a5a295', dark:'#242324', black:'#181819', silver:'#b8b6ae', steel:'#696861',red:'#d62724', deep:'#a42624', brass:'#a08a50'};
+  const body=new Pieces(), rotor=new Pieces(), ink=new Pieces(), glass=new Pieces();
+  const tr=pistolGrip(body,{color:C.dark,triggerColor:C.red,guardColor:C.dark,base:false});
+  // Long asymmetric straight-wall ammo box, with integrated stepped nose;
+  // NOT a small separate pack or a symmetric rear block.
+  const boxSide=[[-.227,-.043],[-.227,.048],[-.212,.059],[-.072,.059],[-.045,.042],[-.030,.027],[-.030,-.039],[-.046,-.055],[-.210,-.055]];
+  body.add(slab(boxSide,.101,-.060,.004),C.grey,M.satin);
+  const panel=[[-.216,-.035],[-.216,.045],[-.207,.051],[-.083,.050],[-.062,.036],[-.061,-.035],[-.074,-.045],[-.205,-.045]];
+  body.add(slab(panel,.007,-.113,.002),C.grey,M.satin);
+  // Smaller insert steps inboard and reaches just short of the trigger,
+  // leaving the muzzle-side end of the grip visible below the power train.
+  body.add(slab([[-.065,.041],[-.037,.045],[-.014,.023],[-.014,-.031],[-.026,-.047],[-.058,-.044]],.087,-.058,.003),nouveau?'#575953':'#c0bcad',M.gloss);
+  const bx=-.118;
+  // Both finishes retain the same molded panel and complete triangle set.
+  body.add(new THREE.BoxGeometry(.0015,.055,.121).translate(bx,0,-.142),nouveau?'#45443c':'#c2bfb4',M.satin);
+  body.add(new THREE.BoxGeometry(.0016,.049,.115).translate(bx-.0015,0,-.142),nouveau?'#dfd9c4':'#d3cfc3',M.print);
+  body.add(new THREE.BoxGeometry(.0017,.043,.109).translate(bx-.003,0,-.142),nouveau?'#efead9':'#d3cfc3',M.print);
+  // Clean neutral plates remain vertex colour; left-face marks don't add draws.
+  const mark=(y,z,h,w,x)=>new THREE.PlaneGeometry(w,h).rotateY(-Math.PI/2).translate(x,y,z);
+  const word=nouveau?'#2b2c25':'#98362d';
+  const glyphs=[5,3,7,6,4,5,2,3,6];
+  for(let j=0;j<glyphs.length;j++){
+    const z=-.188+j*.011,m=glyphs[j],x=bx-.005,y=.002;
+    const c=nouveau&&j<2?'#a93125':word;
+    body.add(mark(y,z-.0035,.019,.0036,x),c,M.print);
+    if(m&1)body.add(mark(y+.008,z,.0035,.009,x),c,M.print);
+    if(m&2)body.add(mark(y-.008,z,.0035,.009,x),c,M.print);
+    if(m&4)body.add(mark(y,z+.001,.0035,.0085,x),c,M.print);
   }
-  ink.add(zcyl(0.034, 0.105, 0.24, 0, AX, 18));
-  return finish(d, body, B, tr, AX, 0.28, C.black, ink);
+  // Pen cap: rear collar and a flat folded clip, with the real 2-over-1
+  // loading block sitting against it; cap continues underneath, not a gap.
+  body.add(zlathe([[0,-.227],[.032,-.227],[.041,-.214],[.041,-.153],[.040,-.035],[.036,-.017],[0,-.016]],0,AX,0,20),C.dark,M.satin);
+  body.add(zlathe([[.034,-.229],[.037,-.226],[.039,-.210],[.034,-.206],[0,-.206]],0,AX,0,16),C.deep,M.gloss);
+  body.add(slab([[-.211,.125],[-.207,.146],[-.177,.170],[-.042,.162],[-.029,.155],[-.030,.149],[-.173,.155],[-.195,.139],[-.199,.122]],.018,-.028,.002),C.steel,M.metal);
+  body.add(box(.021,.011,.038,-.028,.145,-.052,.23,5,3),C.deep,M.gloss);
+  body.add(box(.079,.026,.076,-.054,.078,-.127,.21,6,4),C.edge,M.satin);
+  for(const [x,y,z] of [[-.094,.124,-.061],[-.054,.131,-.053],[-.097,.083,-.066]]){
+    body.add(zlathe([[0,z-.111],[.012,z-.111],[.017,z-.098],[.017,z-.014],[.016,z-.007],[.013,z],[.009,z],[.009,z-.014]],x,y,0,12),nouveau?'#d6d0c5':C.pale,M.satin);
+    body.add(zcyl(.0089,z-.014,z-.012,x,y,10),C.steel,M.metal);
+    body.add(zcyl(.0035,z-.012,z-.007,x,y,8),C.black,M.satin);
+    body.add(zlathe([[.014,z-.011],[.017,z-.011],[.017,z-.007],[.014,z-.004]],x,y,0,12),C.silver,M.metal);
+  }
+  // Under the clear case, a long RED pen cylinder and a flared shoulder.
+  // In a side view the red collar begins directly right of the long cap.
+  body.add(zlathe([[.022,-.025],[.035,-.025],[.041,-.015],[.042,.026],[.046,.046],[.043,.070],[.030,.081],[.021,.091]],0,AX,0,24),C.red,M.gloss);
+  ink.add(zcyl(.022,.076,.171,0,AX,14));
+  body.add(zcyl(.022,.065,.079,0,AX,16),C.deep,M.gloss);
+  glass.add(zlathe([[.042,.024],[.046,.032],[.045,.069],[.040,.080],[.040,.132],[.045,.139],[.046,.180],[.042,.209],[.037,.214]],0,AX,0,20),'#d7d5cd',M.gloss);
+  // Real open chrome trestle, pivot is rearward of both feet. Its shoulders
+  // turn up/back; the longer lower foot runs forwards with no cross-plate.
+  for(const x of[-.056,.056]){
+    body.add(pipe([[x,.163,.041],[x,.164,.074],[x,.150,.085],[x,.131,.077],[x,.077,.048],[x,.060,.053],[x,.030,.075],[x,-.022,.109],[x,-.031,.130],[x,-.031,.159]],.0076,16,8),C.silver,M.metal);
+    body.add(xlathe([[0,x-.015],[.010,x-.015],[.014,x-.012],[.014,x+.011],[.011,x+.016],[.0059,x+.017],[.0059,x+.008]],0,.069,.046,12),C.steel,M.metal);
+    const outer=x+Math.sign(x)*.017;
+    body.add(xlathe([[0,outer-.002],[.0055,outer-.002],[.0055,outer+.002],[0,outer+.002]],0,.069,.046,8),C.black,M.rubber);
+  }
+  body.add(cyl(.0076,[-.055,.163,.041],[.055,.163,.041],10),C.silver,M.metal);
+  body.add(cyl(.0076,[-.055,-.031,.159],[.055,-.031,.159],10),C.silver,M.metal);
+  // Short dark ribbed sleeve and separate long wedge-shaped pen barrels.
+  rotor.add(zlathe([[.023,.134],[.041,.134],[.044,.141],[.044,.181],[.040,.199],[.024,.207],[.019,.195]],0,AX,0,20),'#484745',M.satin);
+  for(const z of[.139,.154,.169])rotor.add(zlathe([[.041,z],[.044,z+.002],[.044,z+.005],[.041,z+.008]],0,AX,0,16),'#3d3c39',M.satin);
+  rotor.add(zlathe([[.024,.190],[.039,.190],[.042,.196],[.042,.208],[.036,.215],[.024,.216],[.022,.209]],0,AX,0,22),C.red,M.gloss);
+  for(const [x,y] of [[-.015,.017],[.015,.017],[-.015,-.017],[.015,-.017]]){
+    rotor.add(zlathe([[.009,.206],[.012,.210],[.0115,.217],[.0076,.261],[.0069,.271],[.005,.271]],x,AX+y,0,10),C.black,M.satin);
+    rotor.add(zlathe([[0,.266],[.0051,.266],[.0050,.274],[.0035,.280],[.0026,.280],[0,.279]],x,AX+y,0,10),'#ae7776',M.gloss);
+  }
+  return finish(d,body,rotor,tr,AX,.28,C.steel,ink,glass);
 }
 
 export const MODELS = {

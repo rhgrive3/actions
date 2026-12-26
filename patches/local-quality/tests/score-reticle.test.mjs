@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
 import {pathToFileURL} from 'node:url';
 import {parse} from '../../loading-cache/vendor/acorn.mjs';
 import {adaptSource} from '../../splatoon3/adapter.mjs';
@@ -48,9 +49,11 @@ async function fixture({baseline=false}={}) {
   const config=new vm.SourceTextModule(read('src/config.js'),{context});await config.link(spec=>configDependency(spec,context));await config.evaluate();
   const translate=(s,p)=>p?s.replace('{team}',p.team):s;
   const i18n=new vm.SyntheticModule(['tx','isJa'],function(){this.setExport('tx',translate);this.setExport('isJa',()=>false);},{context});
-  let utilCode=site&&!baseline?fs.readFileSync(path.join(site,'src/ui/ui-util.js'),'utf8'):read('src/ui/ui-util.js');
+  let utilCode=site&&!baseline?fs.readFileSync(path.join(site,'src/ui/ui-util.js'),'utf8'):
+    baseline?read('src/ui/ui-util.js'):adaptBuildSource('src/ui/ui-util.js',read('src/ui/ui-util.js'));
   const util=new vm.SourceTextModule(utilCode,{context});await util.link(()=>i18n);await util.evaluate();
-  let code=baseline?adaptSource('src/ui/hud.js',read('src/ui/hud.js')):site?fs.readFileSync(path.join(site,'src/ui/hud.js'),'utf8'):adaptQualitySource('src/ui/hud.js',adaptReliability('src/ui/hud.js',adaptTouchLayout('src/ui/hud.js',adaptSource('src/ui/hud.js',read('src/ui/hud.js')))));
+  let code=baseline?adaptSource('src/ui/hud.js',read('src/ui/hud.js')):site?fs.readFileSync(path.join(site,'src/ui/hud.js'),'utf8'):
+    adaptBuildSource('src/ui/hud.js',read('src/ui/hud.js'));
   if(minify)code=transform(code,{loader:'js',format:'esm',minify:true}).code;
   const imports=new Map();for(const n of parse(code,{ecmaVersion:'latest',sourceType:'module'}).body)if(n.type==='ImportDeclaration'){if(!imports.has(n.source.value))imports.set(n.source.value,new Set());for(const s of n.specifiers)imports.get(n.source.value).add(s.imported?.name||'default');}
   const values={chargerScopeFactor,updateSplatlingStages,applyShotGuide,selectedSub,selectedSubCost,G,on:()=>()=>{},t:translate,...config.namespace,GLYPHS:{},SUB_ICONS:{},weaponIcon:x=>x,specialIcon:x=>x,keycap:x=>x,richText:x=>x};
@@ -58,8 +61,8 @@ async function fixture({baseline=false}={}) {
   const hud=()=>Object.assign(Object.create(mod.namespace.HUD.prototype),{_L:{},_bloom:0,_kick:0,_fxTime:0,overLayer:new El(),ret:new El(),xh:new El(),spIcon:new El(),shield:new El(),subChip:new El(),scopeMask:nativeScopeMask(),_snd(){},_restart(){},_addFx(_name,fn){this.fx=fn;}});
   return {G,hud,nodes};
 }
-function runJudge(h,percents,hz=60,winner=0){
- const promise=h.judge({percents,winner});for(let n=1;n<=Math.ceil(5.2*hz);n++){h._fxTime=n/hz;if(h.fx(1/hz)===false)break;}
+function runJudge(h,percents,hz=60,winner=0,percentUnit){
+ const promise=h.judge({percents,winner,percentUnit});for(let n=1;n<=Math.ceil(5.2*hz);n++){h._fxTime=n/hz;if(h.fx(1/hz)===false)break;}
  const root=h.overLayer.children.at(-1),bars=root.querySelectorAll('.iw-jd__bar'),nums=root.querySelectorAll('.iw-jd__num');
  return {promise,root,shares:bars.map(b=>Number(b.style.transform.match(/scaleX\(([^)]+)\)/)[1])),labels:nums.map(n=>n.textContent)};
 }
@@ -68,6 +71,13 @@ const near=(a,b)=>assert(Math.abs(a-b)<.000051,`${a} ~= ${b}`);
 test('negative controls reproduce normalized Judd bars and visible swim reticle',async()=>{
  const f=await fixture({baseline:true}),h=f.hud();const j=runJudge(h,[48.9,43.1]);await j.promise;near(j.shares[0],.489/.92);near(j.shares[1],.431/.92);
  f.G.match={local:{form:'squid',alive:true,weaponRunner:{}}};h._updCrosshair({weapon:'shooter'},1/60);assert.notEqual(h.ret.style.visibility,'hidden');
+});
+test('authoritative low shares leave neutral unfilled at the judge',async()=>{
+ const f=await fixture();
+ for(const points of [[.8,.5],[.2,.9],[1,1],[0,0],[1.0002,.6],[48.9,43.1]]){
+  const j=runJudge(f.hud(),points,60,1,'points');assert.equal((await j.promise).winner,1);
+  assert.deepEqual(j.labels,points.map(n=>n.toFixed(1)+'%'));points.forEach((n,i)=>near(j.shares[i],n/100));
+ }
 });
 for(const hz of [30,60,120])test(`#720 ${hz}Hz reveal preserves team shares, neutral gap, labels and authoritative winner`,async()=>{
  const f=await fixture();for(const [input,expected,winner] of [[[48.9,43.1],[.489,.431],0],[[40,30],[.4,.3],0],[[0,0],[0,0],0],[[0,65],[0,.65],1],[[50,50],[.5,.5],1],[[.489,.431],[.489,.431],0]]){

@@ -48,6 +48,7 @@ function createMockEnv(overrides = {}) {
   const env = {
     G,
     THREE,
+    on: () => () => {},
     console: { warn: (...args) => warnings.push(args) },
     setTimeout: (fn, ms) => {
       const id = ++nextTimerId;
@@ -129,7 +130,7 @@ test('real _warmCharacters executes warmFirstUseMatchPrograms -> shadowBatch.flu
   assert.equal(env.calls.draws[0][3].budgetMs, 12000);
   assert.equal(timers.size, 0, 'warmup timeout timer is cleared on normal completion');
   assert.equal(env.calls.firstUse.length, 1);
-  assert.deepEqual(env.calls.firstUse[0], [game, m, flow, G, THREE]);
+  assert.deepEqual(env.calls.firstUse[0], [game, m, flow, G, THREE, env.on]);
   assert.equal(env.calls.gtao.length, 1);
   assert.deepEqual(env.calls.gtao[0], [game, m, flow, G]);
   assert.equal(env.calls.links.length, 1);

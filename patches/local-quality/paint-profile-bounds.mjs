@@ -20,7 +20,7 @@ export function profilePaintBounds(paint, rectangles) {
     const dx = stretch[l], dy = stretch[l + 1], amount = stretch[l + 2];
     const age = growth[a], g1 = growth[a + 1], g2 = growth[a + 2], g3 = growth[a + 3];
     const lz = local[l + 2], norm = dx * dx + dy * dy;
-    if (kind < 10 || kind > 19 || !(R > 0 && R <= 128) ||
+    if (kind < 10 || kind > 21 || !(R > 0 && R <= 128) ||
         !(amount >= 0 && amount <= 4) || Math.abs(norm - 1) > 1e-5 ||
         !Number.isFinite(age) || !Number.isFinite(flags) || !Number.isFinite(lz) ||
         !Number.isFinite(s1) || !Number.isFinite(s2) ||
@@ -64,7 +64,8 @@ export function profilePaintBounds(paint, rectangles) {
     // unless even that sentinel is safely outside the capped AA interval.
     const effectiveRadius = Math.sqrt(R * R - lz * lz) * grow;
     if (!(effectiveRadius > 2 * texel)) return false;
-    const radius = R * ((grow < 1 ? grow : 1) + 1e-5) * 1.0001 + texel * 4;
+    // Spatter masks extend past the unit box by INK_MASK_REACH.
+    const radius = R * ((grow < 1 ? grow : 1) + 1e-5) * (kind > 19 ? 1.2201 : 1.0001) + texel * 4;
     // Invert the actual stretch operator, including Float32 direction norm
     // rounding, rather than assuming exactly unit-length directions.
     const positive = 1 - norm + norm / (1 + amount);

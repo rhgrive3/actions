@@ -170,6 +170,9 @@ const CHANGES = [
     "        fx.superJumpTrail?.(pos, a.vel, a.color);",
     "        for (let tick = 0; tick < trailTicks; tick++) fx.superJumpTrail?.(pos, a.vel, a.color);"
   ],
+  ["src/fx/fxHooks.js", "this._superjump(e.actor, e.phase)", "this._superjump(e.actor, e.phase, e.pos)"],
+  ["src/fx/fxHooks.js", "  _superjump(a, phase) {", "  _superjump(a, phase, pos) {"],
+  ["src/fx/fxHooks.js", "this.fx.superJumpLaunch?.(a.pos, a.color)", "this.fx.superJumpLaunch?.(pos || a.pos, a.color)"],
   ["src/game/weapons.js", "rainT: 0, loop, groundY });", "rainT: 0, loop, groundY, bobPhase: G.time * 1.6 });"],
   ["src/main.js", "        const k = Math.min((W / 2 - 40) / Math.max(1e-3, Math.abs(Math.cos(angle))), (H / 2 - 40) / Math.max(1e-3, Math.abs(Math.sin(angle))));\n        x = W / 2 + Math.cos(angle) * k; y = H / 2 + Math.sin(angle) * k;", "        const cosAngle = Math.cos(angle), sinAngle = Math.sin(angle);\n        const k = Math.min((W / 2 - 40) / Math.max(1e-3, Math.abs(cosAngle)), (H / 2 - 40) / Math.max(1e-3, Math.abs(sinAngle)));\n        x = W / 2 + cosAngle * k; y = H / 2 + sinAngle * k;"],
   ["src/fx/fx.js", "      this._sprite(this.puffs, pos.x + Math.cos(a) * 0.25, pos.y + 0.12 + rand() * 0.12, pos.z + Math.sin(a) * 0.25, Math.cos(a) * sp, 0.3 + rand() * 0.5, Math.sin(a) * sp,", "      const ca = Math.cos(a), sa = Math.sin(a);\n      this._sprite(this.puffs, pos.x + ca * 0.25, pos.y + 0.12 + rand() * 0.12, pos.z + sa * 0.25, ca * sp, 0.3 + rand() * 0.5, sa * sp,"],

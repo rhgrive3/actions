@@ -1,3 +1,4 @@
+import { workerOwnerDeps, workerViewDeps } from './match-worker-vm-deps.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveWorkerImports } from '../../loading-cache/match-worker-build.mjs';
@@ -22,7 +23,16 @@ import {
   replay,
   withRandom,
   wallDropView,
+  fields,
+  packActor,
+  packFields,
+  restore,
+  applyWorkerSpecial,
+  workerSpecialSnapshot,
+  workerSpecialPoseChanged,
 } from '../runtime/match-bridge.mjs';
+import { applyWorkerHudActor, clearWorkerHud, presentWorkerWipeout } from '../runtime/match-worker-hud.mjs';
+import { specialPresentationToken, withSpecialPresentation } from '../runtime/special-presentation-owner.mjs';
 import { FixedClock } from '../runtime/clock.mjs';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import { createSmoother } from '../runtime/match-smooth.mjs';
@@ -201,6 +211,7 @@ test('照合モードはメインのジャイロ入力を消費しない', () =>
 // Exercise the real main-thread lifecycle without WebGL or the asset graph.
 // Only imports and the module URL are substituted in this fixture.
 import { readFileSync } from 'node:fs';
+import { Worker as FixtureWorker } from 'node:worker_threads';
 import vm from 'node:vm';
 
 function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTimeout}) {
@@ -235,6 +246,7 @@ function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTi
     .replaceAll('export const', 'const')
     .replace('import.meta.url', JSON.stringify('https://example.org/patches/splatoon3/runtime/match-owner.mjs'));
   const prepare = vm.runInNewContext(code + '\nprepare', {
+    ...workerOwnerDeps,
     Worker: Thread,
     URL,
     setTimeout: timers.setTimeout,
@@ -248,6 +260,8 @@ function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTi
       settle: () => smooth.push(['settle']),
     }),
     NativeLevel: { workerTurfPack: turfTest?.makePack },
+    workerCustomRules: m => m.fixtureWorkerRules,
+    clearWorkerHud,
     nativeStageBuild: {},
     fields: value => value ?? {},
     capturePadMotion,
@@ -285,6 +299,8 @@ function hostFixture(controller, options, turfTest, timers = {setTimeout,clearTi
   const G = { match, time: 0, paint: { level: { faces: [] } } };
   if (turfTest) {
     match.opts = {};
+    match.local.s3 = turfTest.loadout ? { loadout: turfTest.loadout } : undefined;
+    match.fixtureWorkerRules = turfTest.rules;
     Object.assign(G, {
       level: { native: true, faces: [], data: {}, manifest: {} },
       nav: {}, paint: { level: { faces: [] }, size: 2048, grid: new Uint8Array(4), turfTotal: 4 },
@@ -327,6 +343,22 @@ test('Worker INIT transfers only the optional Turf copy and retries stock INIT i
     }
     h.dispose();
     await h.ready;
+  }
+});
+test('configured INIT requires an acknowledgement of setup facts, with no simulation started on mismatch', async () => {
+  const loadout = Array.from({ length: 3 }, () => ({ main: 'runSpeed', subs: [] }));
+  const rules = { allies: ['roller'], enemies: ['charger'], mutators: { damage: 2, speed: 1.25 } };
+  for (const acknowledge of [true, false]) {
+    const h = hostFixture(null, {}, { loadout, rules, makePack: () => null });
+    h.worker.receive({ type: 'boot' });
+    assert.deepEqual(h.worker.messages[0].offlineSetup, { loadout, rules });
+    h.worker.receive({ type: 'ready', ...(acknowledge ? { offlineSetup: true } : {}) });
+    await h.ready;
+    assert.equal(h.game.matchWorkerStats.state, acknowledge ? 'running' : 'fallback');
+    assert.equal(h.clock.ticks, 0);
+    assert.equal(h.worker.stopped ?? false, !acknowledge);
+    if (acknowledge) h.dispose();
+    else assert.equal(h.game.matchWorkerStats.failureReason, 'offline-setup-unconfirmed');
   }
 });
 test('起動失敗なら通常経路に戻り、試合開始後の障害なら古い状態から再開しない', async () => {
@@ -1148,4 +1180,296 @@ test('泳ぎの水膜は、コピーではなく画面側のキャラ自身へ1�
   assert.equal(page[0].wallHit.hit, false);
   assert.equal(page[1].wallHit.hit, true);
   assert.deepEqual(page[1].wallHit.point.toArray(), [1, 2, 3]);
+});
+
+
+function workerSpecialFixture() {
+  const load = file => readFileSync(new URL('../runtime/' + file, import.meta.url), 'utf8');
+  const view = vm.runInNewContext(
+    load('match-view.mjs').replace(/^import .*;$/gm, '').replaceAll('export function', 'function') + '\npresent',
+    {
+    ...workerViewDeps, THREE, restore, applyWorkerSpecial, workerSpecialPoseChanged, applyWorkerHudActor, presentWorkerWipeout,
+      holdSpawnPose() {}, advanceIntroPresentation() {},
+      replayPaint() {}, emit() {} }
+  );
+  const snapshots = vm.runInNewContext(
+    load('match-simulation.mjs').match(/function snapshotSpecial\(actor\) \{[\s\S]*?\n\}/)[0] +
+      '\n({ snapshotSpecial })',
+    { workerSpecialSnapshot, specialPresentationToken }
+  );
+  const vec = [0, 0, 0], quat = [0, 0, 0, 1], set = () => ({ fromArray() {} });
+  const trace = [];
+  const actors = [0, 1].map(index => {
+    const actor = { alive: true, specialActive: null, s3: {}, anim: { localMove: {} }, intent: {}, stats: {}, weaponRunner: {} };
+    const sample = (kind, dt) => {
+      const token = actor.specialActive;
+      trace.push({ index, kind, dt, token, id: token?.id, phase: token?.phase, pose: token?.pose,
+        gravity: actor.anim.gravity, airborne: actor.anim.airborne });
+    };
+    actor.character = {
+      visible: true, root: { position: set(), quaternion: set() },
+      setVisible(visible) { this.visible = visible; }, setHurt() {},
+      trigger(name) { sample(name); }, update(dt) { sample('pose', dt); this.held = actor.specialActive?.id ?? null; }
+    };
+    return actor;
+  });
+  const m = { actors };
+  const G = {
+    rig: {}, game: { s3Clock: {} }, teamColors: [],
+    paint: { grid: [], counts: [], useFixedPaintClock() {} },
+    projectiles: { list: [], bombs: [], inkFlight: {}, _syncChargingSights() {}, _draw() {} }
+  };
+  const row = (sim = { alive: true }, visible = true) => ({
+    body: packActor(sim), special: snapshots.snapshotSpecial(sim),
+    stats: packFields(sim.stats), intent: packFields(sim.intent), anim: packFields(sim.anim), s3: packFields(sim.s3),
+    runner: packFields(sim.weaponRunner), move: {}, root: vec, rotation: quat, visible
+  });
+  const pose = (index, sim) => ['pose', { index, dt: 1 / 60, ...row(sim) }];
+  const present = (actorRows, events = []) => view(G, m, structuredClone({
+    count: 1, targets: [], cells: [], atlas: [], counts: [0, 0], shots: [], bombs: [], actors: actorRows, events
+  }));
+  return { actors, trace, row, pose, present, snapshots };
+}
+
+test('Worker specials mirror hold, throw, vehicle pose and expiration in replay order', () => {
+  const f = workerSpecialFixture();
+  const storm = { alive: true, specialActive: { id: 'storm', t: 0, phase: 'hold' } };
+  const crab = { alive: true, specialActive: { id: 'crabTank', pose: 'shooter', activation: 51 } };
+  const hold = f.pose(0, storm), ride = f.pose(1, crab);
+  storm.specialActive.phase = 'throw';
+  const thrown = ['trigger', { index: 0, name: 'throw', ...f.row(storm) }];
+  crab.specialActive.pose = 'ball';
+  f.present([f.row(), f.row(crab)], [f.pose(0, { alive: true }), hold, ride, thrown, f.pose(1, crab), f.pose(0, { alive: true })]);
+  assert.deepEqual(f.trace.map(x => [x.index, x.kind, x.id, x.phase, x.pose]), [
+    [0, 'pose', undefined, undefined, undefined],
+    [0, 'pose', 'storm', 'hold', undefined],
+    [1, 'pose', 'crabTank', undefined, 'shooter'],
+    [0, 'throw', 'storm', 'throw', undefined],
+    [1, 'pose', 'crabTank', undefined, 'ball'],
+    [0, 'pose', undefined, undefined, undefined]
+  ]);
+  assert.strictEqual(f.trace[1].token, f.trace[3].token, 'same object across frames and a trigger');
+  assert.strictEqual(f.trace[2].token, f.trace[4].token, 'same object across a vehicle pose toggle');
+  assert.equal(f.actors[0].specialActive, null);
+  assert.equal(f.actors[1].character.held, 'crabTank');
+});
+
+test('Worker no-tick special refresh restores the final packed pose after an intermediate pose', () => {
+  const { actors, row, pose, present, trace } = workerSpecialFixture();
+  const active = { alive:true, specialActive:{id:'zipcaster', phase:'hookFlight'}, anim:{gravity:0, airborne:true} };
+  const ended = { alive:true, specialActive:null, anim:{gravity:-9.81, airborne:false} };
+  present([row(ended),row()], [pose(0,active)]);
+  assert.deepEqual(trace.map(x => [x.dt,x.gravity,x.airborne,x.id]), [
+    [1/60,0,true,'zipcaster'],[0,-9.81,false,undefined],
+  ]);
+  assert.equal(Object.hasOwn(actors[0].anim,'keys'),false);
+  assert.equal(Object.hasOwn(actors[0].anim,'values'),false);
+});
+
+test('Worker final snapshot retires a held model without a pose and restarts same-id specials', () => {
+  const f = workerSpecialFixture();
+  const sim = { alive: true, specialActive: { id: 'trizooka', phase: 'charge', t: 0 } };
+  f.present([f.row(sim), f.row()], [f.pose(0, sim)]);
+  const first = f.actors[0].specialActive;
+  assert.equal(f.actors[0].character.held, 'trizooka');
+  sim.specialActive.t = 1 / 60;
+  f.present([f.row(sim), f.row()], [f.pose(0, sim)]);
+  assert.strictEqual(f.actors[0].specialActive, first);
+  sim.specialActive = { id: 'trizooka', phase: 'charge', t: 0 };
+  f.present([f.row(sim), f.row()], [f.pose(0, sim)]);
+  assert.notStrictEqual(f.actors[0].specialActive, first);
+  sim.specialActive = null;
+  f.present([f.row(sim), f.row()]);
+  assert.equal(f.actors[0].specialActive, null);
+  assert.equal(f.actors[0].character.held, null);
+  assert.equal(f.trace.at(-1).dt, 0, 'presentation-only refresh');
+  sim.specialActive = { id: 'trizooka', phase: 'charge', t: 0 };
+  f.present([f.row(sim), f.row()], [f.pose(0, sim)]);
+  sim.alive = false;
+  f.present([f.row(sim, false), f.row()]);
+  assert.equal(f.actors[0].specialActive, null);
+  assert.equal(f.actors[0].character.visible, false, 'death hides the child device and clears the token');
+  sim.alive = true;
+  sim.specialActive = null;
+  f.present([f.row(sim), f.row()], [f.pose(0, sim)]);
+  assert.equal(f.actors[0].character.held, null, 'respawn cannot reuse the prior model');
+});
+
+test('Worker special snapshot admits only bounded presentation scalars, including temporarily masked poses', () => {
+  const f = workerSpecialFixture();
+  const sim = { alive: true, specialActive: null };
+  const token = { id: 'tripleSplashdown', phase: 'drop', age: .1, activation: 54, pose: 'A'.repeat(65),
+    t: Infinity, armor: true, origin: { actor: sim } };
+  const packet = withSpecialPresentation(sim, token, () => true, () => f.snapshots.snapshotSpecial(sim));
+  assert.deepEqual({ ...packet, epoch: 0 }, { epoch: 0, id: 'tripleSplashdown', phase: 'drop', age: .1, activation: 54 });
+  assert.equal(sim.specialActive, null, 'authority never mutated');
+  assert.equal(f.snapshots.snapshotSpecial(sim), undefined);
+  assert.equal(f.snapshots.snapshotSpecial({ ...sim, alive: false, specialActive: token }), undefined);
+  assert.equal(packActor(sim).keys.includes('specialActive'), false);
+});
+
+test('Worker special phases follow the active kit state, not the activation default or a stale kit state', () => {
+  const { snapshots } = workerSpecialFixture();
+  for (const [id, base, current] of [
+    ['krakenRoyale', 'active', 'dash'], ['killerWail', 'charge', 'laser'],
+    ['zipcaster', 'ready', 'hookFlight'], ['tentaMissiles', 'active', 'launching']
+  ]) {
+    const token = { id, phase: base };
+    const state = { id, phase: current, controlToken: token };
+    const sim = { alive: true, specialActive: token, _s3AllSpecialState: state };
+    assert.equal(snapshots.snapshotSpecial(sim).phase, current);
+    assert.equal(token.phase, base, 'retains authoritative token');
+    state.controlToken = { id };
+    assert.equal(snapshots.snapshotSpecial(sim).phase, base);
+  }
+});
+
+function deadlineWorkerFixture({ capture, cells, fail = false }) {
+  // Use the actual wire sender and listener in a real Worker. Only the
+  // gameplay step/scene is synthetic; it deliberately paints again after the
+  // cutoff within the same two-step reply.
+  const module = readFileSync(new URL('../runtime/match-simulation.mjs', import.meta.url), 'utf8');
+  const start = module.indexOf('const events = [];');
+  const end = module.indexOf('// The round can end', start);
+  const send = module.indexOf('function packSpawnArmor(');
+  const captureDeadline = module.match(/^\s*deadline = \{ cells: dirtyCells\(G.paint\), coverage: .*? \};$/m)?.[0];
+  assert.ok(start >= 0 && end > start && send > end && captureDeadline);
+  const source = `
+    const { parentPort, workerData } = require('node:worker_threads');
+    import(workerData.bridge).then(({ dirtyCells, fields }) => {
+      ${module.slice(start, end)}
+      let deadline, ticks = 0;
+      const verify = false, Match = {}, Projectiles = {}, shotId = null;
+      const installCustomMatch = () => {}, specialGaugeFraction = () => null;
+      const snapshotWeaponCanopies = () => {}, snapshotWorkerWorldModels = () => {}, snapshotFlyingEffects = () => {};
+      const paint = { grid: new Uint8Array(workerData.cells + 1), _workerDirty: new Set(), version: 3, counts: [10, 20], clock: 1 };
+      const match = { state: 'playing', actors: [], local: { team: 0 }, time: 0, s3FinishCoverage: [.253, .152] };
+      const m = match;
+      const G = { match, paint, rig: {}, input: {}, projectiles: { inkFlight: {}, bombs: [], list: [] } };
+      function step() {
+        if (++ticks === 1) {
+          for (let i = 0; i < workerData.cells; i++) {
+            paint.grid[i] = 1;
+            paint._workerDirty.add(i);
+          }
+          if (workerData.capture) { ${captureDeadline} }
+        } else {
+          paint.grid[0] = 2;
+          paint.grid[workerData.cells] = 2;
+          paint._workerDirty.add(0);
+          paint._workerDirty.add(workerData.cells);
+          paint.version++;
+          match.state = 'finish';
+          if (workerData.fail) match.result = { uncloneable() {} };
+        }
+        reserveAtlas(2);
+        atlasPage[atlasUsed++] = -1;
+        atlasPage[atlasUsed++] = ticks / 2;
+      }
+      let seen;
+      const detached = buffer => {
+        try { new Uint8Array(buffer, 0, 0); return false; }
+        catch { return true; }
+      };
+      const self = {
+        postMessage(packet, transfers = []) {
+          if (packet.type !== 'frame') return parentPort.postMessage(packet);
+          const views = [packet.cells, packet.atlas];
+          if (packet.deadline) views.push(packet.deadline.cells);
+          const backing = views.map(view => view.buffer);
+          seen = {
+            distinct: new Set(backing).size === views.length,
+            transfers: transfers.map(buffer => backing.indexOf(buffer)),
+            offsets: views.map(view => view.byteOffset),
+            usedBytes: views.map(view => view.byteLength),
+            backingBytes: backing.map(buffer => buffer.byteLength),
+          };
+          try {
+            parentPort.postMessage(packet, transfers);
+          } finally {
+            seen.detached = backing.map(detached);
+          }
+        },
+      };
+      ${module.slice(send).replace('export function listen()', 'function listen()')}
+      listen();
+      parentPort.on('message', data => {
+        self.onmessage({ data }).then(() => parentPort.postMessage({
+          type: 'fixture-state', seen, hasDeadline: !!deadline, dirty: paint._workerDirty.size,
+        }));
+      });
+    }).catch(error => { setImmediate(() => { throw error; }); });
+  `;
+  const worker = new FixtureWorker(source, {
+    eval: true,
+    execArgv: [],
+    workerData: { capture, cells, fail, bridge: new URL('../runtime/match-bridge.mjs', import.meta.url).href },
+  });
+  let timeout;
+  return new Promise((resolve, reject) => {
+    const frames = [], errors = [];
+    timeout = setTimeout(() => reject(new Error('match Worker deadline fixture timed out')), 6000);
+    worker.once('error', reject);
+    worker.on('message', message => {
+      if (message.type === 'boot') {
+        const buffers = [new ArrayBuffer((cells + 12) * 8), new ArrayBuffer(256)];
+        worker.postMessage({ type: 'steps', frames: [{ id: 1, count: 1 }, { id: 2, count: 1 }], buffers }, buffers);
+      } else if (message.type === 'frame') frames.push(message);
+      else if (message.type === 'error') errors.push(message);
+      else if (message.type === 'fixture-state') resolve({ frames, errors, ...message });
+    });
+  }).finally(async () => {
+    clearTimeout(timeout);
+    await worker.terminate();
+  });
+}
+
+test('Worker transfers a distinct frozen finish cutoff without changing either paint snapshot', async () => {
+  const cells = 8192;
+  const { frames, errors, seen, hasDeadline, dirty } = await deadlineWorkerFixture({ capture: true, cells });
+  assert.deepEqual(errors, []);
+  assert.equal(frames.length, 1);
+  const frame = frames[0];
+  assert.deepEqual([frame.first, frame.id, frame.count, frame.state, frame.version], [1, 2, 2, 'finish', 4]);
+  assert.deepEqual(frame.deadline.coverage, [.253, .152]);
+  assert.equal(frame.deadline.version, 3);
+  assert.deepEqual(frame.deadline.cells, Uint32Array.from({ length: cells * 2 }, (_, i) => i % 2 ? 1 : i / 2));
+  assert.deepEqual(frame.cells, Uint32Array.from({ length: (cells + 1) * 2 }, (_, i) =>
+    i % 2 ? (i === 1 || i >= cells * 2 ? 2 : 1) : i / 2));
+  assert.deepEqual(frame.atlas, new Float64Array([-1, .5, -1, 1]));
+  assert.deepEqual(seen, {
+    distinct: true, transfers: [0, 1, 2], offsets: [0, 0, 0],
+    usedBytes: [(cells + 1) * 8, 32, cells * 8],
+    backingBytes: [(cells + 12) * 8, 256, cells * 8], detached: [true, true, true],
+  });
+  assert.equal(hasDeadline, false);
+  assert.equal(dirty, 0);
+});
+
+test('ordinary, empty cutoff, and failed Worker sends keep the original ownership rules', async () => {
+  const [ordinary, empty, failed] = await Promise.all([
+    deadlineWorkerFixture({ capture: false, cells: 11 }),
+    deadlineWorkerFixture({ capture: true, cells: 0 }),
+    deadlineWorkerFixture({ capture: true, cells: 11, fail: true }),
+  ]);
+  assert.deepEqual(ordinary.errors, []);
+  assert.equal(ordinary.frames.length, 1);
+  assert.equal(ordinary.frames[0].deadline, undefined);
+  assert.deepEqual(ordinary.seen.transfers, [0, 1]);
+  assert.deepEqual(ordinary.seen.detached, [true, true]);
+  assert.deepEqual(empty.errors, []);
+  assert.equal(empty.frames.length, 1);
+  assert.equal(empty.frames[0].deadline.cells.byteLength, 0);
+  assert.equal(empty.seen.distinct, true);
+  assert.deepEqual(empty.seen.transfers, [0, 1, 2]);
+  assert.deepEqual(empty.seen.detached, [true, true, true]);
+
+  assert.deepEqual(failed.frames, []);
+  assert.equal(failed.errors.length, 1);
+  assert.match(failed.errors[0].message, /DataCloneError/);
+  assert.equal(failed.seen.distinct, true);
+  assert.deepEqual(failed.seen.transfers, [0, 1, 2]);
+  assert.deepEqual(failed.seen.detached, [false, false, false]);
+  assert.equal(failed.hasDeadline, true); // existing listener error path; the page retires the failed worker
+  assert.equal(failed.dirty, 12);
 });

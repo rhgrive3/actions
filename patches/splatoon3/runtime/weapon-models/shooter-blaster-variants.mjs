@@ -1,6 +1,7 @@
 // Source-row IDs are the canonical pinned 11.3.0 kit identities, not invented
 // main-catalogue IDs. These are standalone derived visuals, pending selection wiring.
 import { M } from './kit.mjs';
+import { rapidDecoMarks, rapidWntMark, customJetMark, cobraJetCrown } from './blaster-jet-reference-finishes.mjs';
 import { FOLLOWUP_MODELS as NOZZLE_FINISHES } from './variants-nozzlenose-d-finish.mjs';
 import { MODELS as A } from './shooters.mjs';
 import { MODELS as B } from './shooters-b.mjs';
@@ -32,9 +33,9 @@ export const VARIANT_MODELS = Object.freeze({
   Shooter_Heavy_02: variant('s3-shooter-heavy', 'Shooter_Heavy_02', '.96ガロン爪', 'Clawz_.96_Gal', {}, d => paintPattern(d, ['#babba7'], ['#b89054','#3e3025'], 'spots')),
   Shooter_TripleMiddle_02: variant('s3-shooter-triplemiddle', 'Shooter_TripleMiddle_02', 'H3リールガンSNAK', 'H-3_Nozzlenose_VIP-R', { '#293b99':'#5c7850', '#364cb2':'#809778', '#2b43b8':'#5c7850' }, d => paintPattern(d,['#5c7850','#26282d'],['#607c4c','#354632'])),
   Blaster_Long_01: variant('s3-blaster-long', 'Blaster_Long_01', 'ロングブラスターカスタム', 'Custom_Range_Blaster', {}, plainSticker),
-  Blaster_LightLong_01: variant('s3-blaster-lightlong', 'Blaster_LightLong_01', 'Rブラスターエリートデコ', 'Rapid_Blaster_Pro_Deco', { '#d0234f':'#3272be' }, plainSticker),
-  Blaster_LightLong_02: variant('s3-blaster-lightlong', 'Blaster_LightLong_02', 'RブラスターエリートWNTR', 'Rapid_Blaster_Pro_WNT-R', { '#d0234f':'#b39c78', '#f5a21f':'#bfc3c7', '#d7d6cf':'#9a9e9c', '#bdbcb4':'#737b79' }, d => {
-    fixedInkSurface(d,'#e68a35');paintPattern(d,['#9a9e9c','#737b79'],['#979d99','#636e68']);coralTag(d,'rapid');
+  Blaster_LightLong_01: variant('s3-blaster-lightlong', 'Blaster_LightLong_01', 'Rブラスターエリートデコ', 'Rapid_Blaster_Pro_Deco', { '#d0234f':'#3e48b9' }, d => rapidDecoMarks(d,true)),
+  Blaster_LightLong_02: variant('s3-blaster-lightlong', 'Blaster_LightLong_02', 'RブラスターエリートWNTR', 'Rapid_Blaster_Pro_WNT-R', { '#d0234f':'#b39c78', '#f5a21f':'#757a76', '#d7d6cf':'#9a9e9c', '#bdbcb4':'#737b79', '#e8e6dc':'#adb6b1', '#a56017':'#505653', '#322217':'#373d3c' }, d => {
+    fixedInkSurface(d,'#e68a35');paintPattern(d,['#9a9e9c','#737b79'],['#979d99','#636e68']);coralTag(d,'rapid');rapidWntMark(d);
   }),
   Blaster_Middle_02: variant('blaster', 'Blaster_Middle_02', 'ホットブラスター艶', 'Gleamz_Blaster', { '#c9ccd0':'#262831', '#8d9299':'#30333e', '#d5262b':'#6063e2' }, d => {
     d.ink.computeBoundingBox();const bb=d.ink.boundingBox.clone();fixedInkSurface(d,'#6765dc');
@@ -66,8 +67,8 @@ export const VARIANT_MODELS = Object.freeze({
     recolor(d.body, {'#ea7f32':'#bfc8ce'}, (x, y, z) => z < -.15 || (x < -.025 && y > .05 && z < .03));coralTag(d);
   }, true),
   Shooter_Heavy_01: variant('s3-shooter-heavy', 'Shooter_Heavy_01', '.96ガロンデコ', '.96_Gal_Deco', {}, heavyStones),
-  Shooter_Long_01: variant('s3-shooter-long', 'Shooter_Long_01', 'ジェットスイーパーカスタム', 'Custom_Jet_Squelcher', {}, d => partitionInk(d, 'ink', '#ecd047')),
-  Shooter_Long_02: variant('s3-shooter-long', 'Shooter_Long_02', 'ジェットスイーパーCOBR', 'Jet_Squelcher_COB-R', {}, d => paintPattern(d,['#0d6366','#0a4f52'],['#a0865b','#6c593c'])),
+  Shooter_Long_01: variant('s3-shooter-long', 'Shooter_Long_01', 'ジェットスイーパーカスタム', 'Custom_Jet_Squelcher', {}, d => {partitionInk(d, 'ink', '#f0d740');customJetMark(d);}),
+  Shooter_Long_02: variant('s3-shooter-long', 'Shooter_Long_02', 'ジェットスイーパーCOBR', 'Jet_Squelcher_COB-R', {}, d => {paintPattern(d,['#0d6366','#0a4f52'],['#bc9c6b','#776343']);cobraJetCrown(d);}),
   Shooter_QuickLong_01: variant('s3-shooter-quicklong', 'Shooter_QuickLong_01', 'スペースシューターコラボ', 'Annaki_Splattershot_Nova', { '#d5dc28':'#ac2858' }),
   Shooter_TripleQuick_01: variant('s3-shooter-triplequick', 'Shooter_TripleQuick_01', 'L3リールガンD', 'L-3_Nozzlenose_D', { '#293b99':'#93bce3', '#364cb2':'#dee2eb', '#202329':'#e6e9e9' }),
   Shooter_TripleMiddle_01: variant('s3-shooter-triplemiddle', 'Shooter_TripleMiddle_01', 'H3リールガンD', 'H-3_Nozzlenose_D', { '#2a3ec2':'#93bce3', '#2b43b8':'#93bce3', '#1e1f23':'#e6e9e9', '#26282d':'#e6e9e9', '#3b3d44':'#bbc4ce', '#c9c8dc':'#dee2eb' }),

@@ -260,7 +260,8 @@ export function hissenVolumeFallback(p) { const actor=actorOf(p); return actor==
 // Its airborne Roller sheet/rod must end on the contact tick, on local and
 // ghost playback alike. Do not kill the paint simulation or mark it recycled.
 export function rollerFlightEnded(p) {
-  if (!p?.fidelityWallDrop) return false;
+  // A smoothed frame can still be airborne before a newly received contact.
+  if (!(p?._viewWallDrip ?? !!(p?.fidelityWallDrop || p?._workerWallDrop))) return false;
   const kind = p._iwVisualKind || projectileVisualKind(p);
   return kind === 'roller-horizontal' || kind === 'roller-vertical';
 }

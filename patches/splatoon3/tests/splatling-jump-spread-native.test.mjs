@@ -6,7 +6,7 @@ import { INK_PROFILES } from '../../../inkwave-public/src/game/inkFlight.js';
 import { FixedClock } from '../runtime/clock.mjs';
 import { splatlingJumpRecoveryAt } from '../runtime/splatling-jump-spread.mjs';
 import { signedBiasSample } from '../runtime/weapon-edgecases.mjs';
-import { INK_PROFILE_BYTES, INK_PROFILE_SIZE } from '../runtime/main-ink-footprints.mjs';
+import { INK_MASK_VALUES, INK_MASK_ALONG, INK_MASK_ACROSS, INK_MASK_REACH, INK_SPRAY_STRETCH, SPATTER_VOLLEY_SCALE } from '../runtime/ink-spatter-masks.mjs';
 import { fixture, productionComposition } from './weapon-edgecases-fixture.mjs';
 import { fixture as fidelityFixture } from '../../../scripts/weapons-fixture.mjs';
 import { CASES, finish as finishFidelity, launch as launchFidelity, paintMetrics, reset as resetFidelity } from '../../../scripts/measure-weapons-fidelity.mjs';
@@ -297,7 +297,7 @@ test('zero-spread ground Splatling range probe preserves its native projectile a
   assert.equal(f.paints.length, 1, 'one native ground impact');
   const impact = f.paints[0];
   assert.equal(impact.kind, 'source-shot');
-  assert.equal(impact.footprint, 'ink-shot', 'native Splatling retains its released shot silhouette');
+  assert.equal(impact.footprint, 'ink-spatter-volley', 'native Splatling retains its released shot silhouette');
   assert.equal(impact.seed, 0.715884089237079, 'the original seeded impact sequence is retained');
   assert.equal(impact.cosmetic, false);
   assert.deepEqual(structuredClone(f.impacts), structuredClone(control.impacts), 'physical landing events retain time, position and order');
@@ -317,15 +317,19 @@ test('zero-spread ground Splatling range probe preserves its native projectile a
   close(impact.center[2], landing.pos[2]-.375*expectedRadius*expectedStretch);
 
   assert.deepEqual([...impact.stretch], [0, 0, 1]);
-  // WidthHalf and DepthScale still own the physical envelope. #1583 selects
-  // the existing shot outline inside it. Independently project each cell into
-  // that profile and interpolate adjacent RG samples (not the runtime predicate
-  // or its packed BA neighbor), retaining the recorded seed's mirror direction.
+  // WidthHalf and DepthScale still own the physical envelope. The volley stamp
+  // is SPATTER_VOLLEY_SCALE of it and this steep impact selects the drip mask.
+  // Independently project each cell into that mask and interpolate its four
+  // samples (not the runtime predicate or the packed GPU texels), retaining the
+  // recorded seed's mirror direction and shape.
   const expectedCells = [], ellipseCells = []; let expectedArea = 0;
-  const mirror = Math.floor(Math.fround(impact.seed) * 65536) % 2 ? -1 : 1;
+  assert.ok(impact.stretchAmt < INK_SPRAY_STRETCH);
+  const word = Math.floor(Math.fround(impact.seed) * 65536), mirror = word % 2 ? -1 : 1;
+  const row = (4 + Math.floor(word / 2) % 4) * INK_MASK_ACROSS;
+  const mask = (i, j) => INK_MASK_VALUES[(row + j) * INK_MASK_ALONG + i];
   for (const face of f.G.paint.paintFaces) {
     assert.equal(face.wall, false);
-    const radiusSquared = impact.radius ** 2 - (impact.center[1] - face.origin.y) ** 2;
+    const radiusSquared = (impact.radius * SPATTER_VOLLEY_SCALE) ** 2 - (impact.center[1] - face.origin.y) ** 2;
     const surfaceRadius = Math.sqrt(radiusSquared);
     for (let j=0;j<face.nv;j++) for (let i=0;i<face.nu;i++) {
       const x=face.origin.x+(i+.5)*face.cu, z=face.origin.z+(j+.5)*face.cv;
@@ -334,18 +338,18 @@ test('zero-spread ground Splatling range probe preserves its native projectile a
       const point=[Math.round(x*1e6)/1e6,Math.round(z*1e6)/1e6];
       if (dx*dx+(dz/depth)**2 <= radiusSquared) ellipseCells.push(point);
       const along=dz/(surfaceRadius*depth), across=-dx/surfaceRadius*mirror;
-      if (along<=-1 || along>=1) continue;
-      const sample=(along+1)*.5*(INK_PROFILE_SIZE-1), left=Math.floor(sample), t=sample-left;
-      const channel=across<0?0:1, next=Math.min(left+1,INK_PROFILE_SIZE-1);
-      const width=(INK_PROFILE_BYTES[left*4+channel]*(1-t)+INK_PROFILE_BYTES[next*4+channel]*t)/255;
-      if (Math.abs(across)<width) {
+      const u=(along/INK_MASK_REACH+1)*.5*(INK_MASK_ALONG-1), v=(across/INK_MASK_REACH+1)*.5*(INK_MASK_ACROSS-1);
+      if (u<=0 || v<=0 || u>=INK_MASK_ALONG-1 || v>=INK_MASK_ACROSS-1) continue;
+      const i0=Math.floor(u), j0=Math.floor(v), s=u-i0, t=v-j0;
+      const value=(mask(i0,j0)*(1-s)+mask(i0+1,j0)*s)*(1-t)+(mask(i0,j0+1)*(1-s)+mask(i0+1,j0+1)*s)*t;
+      if (value>127.5) {
         expectedCells.push(point);
         expectedArea += face.cu*face.cv;
       }
     }
   }
   assert.ok(expectedCells.length>0);
-  assert.deepEqual(paint.cellsXZ, expectedCells, 'every scored cell follows the shot outline within the sourced width/depth envelope');
+  assert.deepEqual(paint.cellsXZ, expectedCells, 'every scored cell follows the drip mask within the sourced width/depth envelope');
   assert.equal(paint.cells, expectedCells.length);
   assert.equal(paint.area, Math.round(expectedArea*1e6)/1e6);
   assert.equal(paint.bounds.maxZ, Math.max(...expectedCells.map(p=>p[1])));
@@ -354,7 +358,7 @@ test('zero-spread ground Splatling range probe preserves its native projectile a
   // omitted. The actual production rasterizer must recover the old ellipse,
   // and that fallback must fail the scored-cell contract above.
   const fallback = await fidelityFixture({ fidelity: true });
-  fallback.G.paint.splat(new fallback.THREE.Vector3(...impact.center),impact.radius,impact.team,{
+  fallback.G.paint.splat(new fallback.THREE.Vector3(...impact.center),impact.radius*SPATTER_VOLLEY_SCALE,impact.team,{
     kind:impact.kind,seed:impact.seed,stretch:new fallback.THREE.Vector3(...impact.stretch),stretchAmt:impact.stretchAmt,
   });
   assert.deepEqual(paintMetrics(fallback).cellsXZ,ellipseCells,'omitting the footprint reproduces the original ellipse');

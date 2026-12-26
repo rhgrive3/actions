@@ -31,7 +31,7 @@ function net(f,a,id='A'){
 function inputRig(f,a){
  const input=new f.Input({}),m=input.mobile,classes={toggle(){},add(){},remove(){},contains:n=>n==='is-active'};
  Object.assign(m,{active:true,visible:true,root:{classList:classes,setPointerCapture(){},querySelectorAll:()=>[]},els:{fire:{classList:classes}},_stickHome:{x:100,y:400,d:100},_stickR:50,_H:700});
- const camera={yaw:0,pitch:0,mapK:0},c=new f.PlayerController(a,camera,input);c.computeAim=()=>{};f.G.rig=camera;f.G.settings={...f.DEFAULT_SETTINGS,aimAssist:0};
+ const camera={yaw:0,pitch:0,mapK:0},c=new f.PlayerController(a,camera,input);c.computeAim=()=>{};f.G.rig=camera;f.G.match.controller=c;f.G.settings={...f.DEFAULT_SETTINGS,aimAssist:0};
  const event=(id,type='pointerdown')=>({pointerType:'touch',pointerId:id,clientX:700,clientY:400,type,target:{closest(){return null;}},cancelable:true,preventDefault(){},stopPropagation(){}});
  const down=()=>{input.lastDevice='touch';m._hitButton=()=> 'fire';m._down(event(7));};
  const up=()=>m._up(event(7,'pointercancel'));

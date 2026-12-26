@@ -43,6 +43,10 @@ const physicalBaseline=pinnedFixture('weapons-physical-bf9a8a92.json','07bcfd60e
 const current=pinnedFixture('weapons-fidelity-main-20261017.json','7dc914f9bbf1a85639ba9562ff8ad2318d7a41ff8ebe58d733471192c02cb548');
 const contours=pinnedFixture('weapons-fidelity-contours-20261018.json','6542db95eef491315ceaa4e854ab05d81199f06f026f87064281cd18e9837e6c');
 const trimmedSlosher=pinnedFixture('weapons-fidelity-slosher-20261127.json','f35559710eb56d022929b7f133aca41d227159cccce39f77fd38f75a6d93557c');
+// Shooter, Dualies and Splatling later took the curved spatter masks. Only their
+// scoring cells and recorded shape move; every older receipt stays bound.
+const spatter=pinnedFixture('weapons-fidelity-spatter-20261226.json','8f92fb9a42a449c89c93c1a161b31a20917bb4a3f1c0f6d7896f9412f3062207');
+assert.deepEqual(Object.keys(spatter.cases),['shooter','dualies-normal','dualies-post','splatling-partial','splatling-first','splatling-full'],'reviewed spatter receipt scope');
 assert.equal(physicalBaseline.baselineCommit,'bf9a8a9270b349a3b20c9550ff6ed78a61c9e729');
 assert.deepEqual(Object.keys(current.cases),CASES.map(c=>c.key));
 for(const c of CASES) {
@@ -79,7 +83,7 @@ assert.deepEqual(Object.keys(contours.cases).sort(),['blaster',...Object.keys(ch
 const calibratedChargers = Object.fromEntries(Object.keys(chargerOrganic).map(key =>
   [key,chargerCalibrationReceipt(physicalBaseline.cases[key])]));
 for (const [key,[hit,full,paint,count]] of Object.entries(golden)) {
-  const c = data.cases[key], expected = spawnBase.cases[key] || current.cases[key], organic = chargerOrganic[key], calibration=calibratedChargers[key], contour=contours.cases[key] || trimmedSlosher.cases[key];
+  const c = data.cases[key], expected = spawnBase.cases[key] || current.cases[key], organic = chargerOrganic[key], calibration=calibratedChargers[key], contour=spatter.cases[key] || contours.cases[key] || trimmedSlosher.cases[key];
   if (organic) {
     assert.notEqual(digest(c.paint.cellsXZ), expected.cellsHash, key + ' new organic Charger contour must differ from the old stamp');
     assert.equal(organic.area,contour.area,key+' immutable pre-calibration organic receipt');

@@ -1,6 +1,6 @@
 // Independent volumetric reconstructions from the PR1246 3D renders and twelve-view turntables.
 // Geometry remains cached/merged by the existing registry. Existing sockets and animation are retained.
-import { THREE, Pieces, M, V, box, sphere, zlathe, zcyl, xcyl, ycyl, cyl, ring, pipe, slab, part, rebuild, gripSpec,
+import { THREE, Pieces, M, V, box, sphere, zlathe, zcyl, xcyl, ycyl, ylathe, xlathe, cyl, ring, pipe, slab, part, rebuild, gripSpec,
   pistolGrip, glowGeometry, clamp, damp, smooth } from './kit.mjs';
 const YC=.085, GROUND_ROLL=1.25;
 const rb=(w,h,d,x,y,z,e=.3)=>box(w,h,d,x,y,z,e,8,4);
@@ -183,47 +183,96 @@ function reef(d){
   body.add(zcyl(.014,.068,.125,0,0,12),C.white,M.rubber);
   return finishBow(d,cfg,body,ink,tr);
 }
+// Nintendo Splatoon Base 626x377 asset and official turntable still. The
+// rear eyelet pair fixes scale and roll in the side projection. X thickness,
+// and locations occluded from both reference views, are inferred.
 function wellstring(d){
-  const C={green:'#28594d',hi:'#537b68',edge:'#183c35',steel:'#a8b4ac',brass:'#a49c64',black:'#252f2c',blue:'#527e91'};
-  const body=new Pieces(),ink=new Pieces(),tr=pistolGrip(body,{color:C.blue,guardColor:C.edge});
-  const cfg={span:.325,tipZ:-.19,arrowFront:.02,coilR:.062,coil0:-.03,coil1:.14,muzzleZ:.205};
-  // Hydraulic clamp arms have an open C throat, thick rectangular cast cross-section, and joint bosses.
-  for(const s of[-1,1]){
-    const outline=[[-.058,.047],[-.082,.105],[-.105,.220],[-.071,.281],[.034,.307],[.075,.285],[.077,.247],[.039,.235],[-.019,.248],[-.055,.218],[-.054,.112],[-.024,.055]];
-    body.add(slab(outline.map(([z,y])=>[z,YC+s*y]),.046,0,.004),C.green,M.satin);
-    for(const sx of[-1,1]){
-      body.add(pipe(outline.slice(1,8).map(([z,y])=>[sx*.024,YC+s*y,z]),.0018,16,4),C.hi,M.satin);
-      body.add(xcyl(.034,sx>0?.023:-.030,sx>0?.030:-.023,YC+s*.248,.040,16),C.green,M.satin);
-      body.add(xcyl(.013,sx>0?.030:-.034,sx>0?.034:-.030,YC+s*.248,.040,6),C.steel,M.metal);
-      body.add(xcyl(.027,sx>0?.023:-.030,sx>0?.030:-.023,YC+s*.225,-.076,16),C.green,M.satin);
-      body.add(xcyl(.012,sx>0?.030:-.034,sx>0?.034:-.030,YC+s*.225,-.076,6),C.steel,M.metal);
+  const C={green:'#285348',hi:'#416b5b',web:'#234637',edge:'#1c3530',steel:'#a0a197',brass:'#ab8c52',black:'#282f2c',blue:'#527e91',
+    badgeField:'#3c6851',badgeLine:'#b99f59',gasket:'#803e30'};
+  const body=new Pieces(),ink=new Pieces(),tr=new Pieces();
+  tr.add(box(.006,.021,.006,0,.022,.031),C.blue);
+  const cfg={span:.325,tipZ:-.19,arrowFront:.02,coilR:.077,coil0:-.03,coil1:.14,muzzleZ:.205};
+  // Upper casting rises almost vertically then hard-kinks into its short
+  // forward beam. The lower isn't a mirrored C: it hangs from a blue riser
+  // and has a flatter, more sloped beam to its forward clevis.
+  const trueCast=[
+    {s:1, elbow:[.229,-.091], nose:[.288,.102],
+      outline:[[-.061,.063],[-.095,.086],[-.120,.140],[-.117,.200],[-.111,.235],[-.087,.257],[-.047,.283],[-.004,.303],[.039,.320],[.095,.320],[.118,.310],[.128,.287],[.119,.267],[.101,.253],[.061,.257],[.031,.269],[.002,.260],[-.025,.247],[-.059,.224],[-.069,.194],[-.070,.150],[-.059,.116],[-.042,.082]],
+      web:[[-.090,.113],[-.106,.152],[-.106,.193],[-.100,.208],[-.087,.210],[-.082,.205],[-.084,.160],[-.073,.136],[-.058,.112],[-.071,.104]]},
+    {s:-1,elbow:[.221,-.082], nose:[.277,.109],
+      outline:[[-.100,.202],[-.112,.220],[-.097,.241],[-.074,.256],[-.047,.277],[-.006,.300],[.037,.311],[.065,.311],[.100,.306],[.120,.299],[.132,.277],[.132,.257],[.113,.240],[.090,.238],[.064,.250],[.029,.267],[-.005,.263],[-.043,.239],[-.070,.211]],
+      web:[[-.062,.234],[-.029,.255],[.013,.277],[.045,.282],[.080,.274],[.074,.290],[.050,.297],[.009,.291],[-.027,.273],[-.059,.252],[-.071,.242]]}
+  ];
+  for(const {s,elbow:[ey,ez],nose:[ny,nz],outline,web} of trueCast){
+    const toYZ=a=>a.map(([z,y])=>[z,YC+s*y]), E=[YC+s*ey,ez], N=[YC+s*ny,nz];
+    // Cast side skins really wrap into recessed webs, not cylindrical tubing.
+    body.add(slab(toYZ(outline),.059,0,.003,[toYZ(web)]),C.green,M.satin);
+    body.add(slab(toYZ(web),s>0?.026:.033,0,.0015),C.web,M.satin);
+    for(const [y,z,r] of [[...E,.029],[...N,.029]]) {
+      body.add(xlathe([[0,-.038],[r*.68,-.038],[r*.92,-.034],[r,-.027],[r,.027],[r*.92,.034],[r*.68,.038],[0,.038]],0,y,z,14),C.green,M.satin);
+      for(const x of[-.039,.039]){
+        const q=Math.sign(x);
+        body.add(xlathe([[.011,x-q*.004],[.017,x-q*.004],[.018,x+q*.001],[.011,x+q*.003]],0,y,z,12),C.edge,M.satin);
+        body.add(cyl(.013,[x,y,z],[x+q*.006,y,z],6),C.steel,M.metal);
+        body.add(cyl(.0055,[x+q*.006,y,z],[x+q*.007,y,z],8),'#5f665f',M.metal);
+      }
     }
-    body.add(pipe([[0,YC+s*.225,-.076],[0,YC+s*.275,-.137],[0,YC+s*.325,-.190]],.009,10,6),C.green,M.satin);
-    body.add(ring(.020,.004,0,YC+s*.325,-.19,'x',5,20),C.green,M.satin);
-    body.add(ycyl(.007,Math.min(YC+s*.076,YC+s*.248),Math.max(YC+s*.076,YC+s*.248),0,.040,12),C.steel,M.metal);
-    body.add(ycyl(.017,Math.min(YC+s*.065,YC+s*.098),Math.max(YC+s*.065,YC+s*.098),0,.040,12),C.black,M.satin);
-    for(let k=0;k<3;k++)body.add(ring(.014,.0025,0,YC+s*(.072+k*.008),.040,'y',4,16),k===1?'#956859':C.brass,M.satin);
+    // Broad eyelet sleeve with a real Ø33 mm through-bore. The native string
+    // terminates at the bore centre, not a decorative ring added outboard.
+    const T=[YC+s*.325,-.190];
+    const dz=ez+.190,dy=ey-.325,len=Math.hypot(dz,dy),uz=dz/len,uy=dy/len;
+    const cz=-.190+uz*.022,cy=.325+uy*.022,pz=uy*.013,py=-uz*.013;
+    // Stop the connecting web short of the centre; a taper extending into
+    // the annulus would fill an apparently-open bore at some angles.
+    const yz=[[ez-pz*1.2,ey-py*1.2],[cz-pz,cy-py],[cz+pz,cy+py],[ez+pz*1.2,ey+py*1.2]];
+    body.add(slab(toYZ(yz),.034,0,.002),C.green,M.satin);
+    body.add(xlathe([[.0165,-.027],[.023,-.027],[.026,-.021],[.026,.020],[.024,.027],[.0165,.027],[.0165,-.027]],0,...T,18),C.green,M.satin);
+    const rootY=YC+s*.074,rootZ=s>0?.074:.071;
+    body.add(cyl(.0054,[0,rootY,rootZ],[0,...N],12),C.steel,M.metal);
+    const cap=[[0,.066],[.019,.066],[.020,.075],[.016,.081],[.017,.084],[.015,.090],[.016,.096],[.014,.102],[.009,.104],[0,.104]].map(([r,y])=>[r,YC+s*y]);
+    if(s<0)cap.reverse();
+    body.add(ylathe(cap,0,0,rootZ,14),C.black,M.satin);
+    body.add(ring(.0154,.0015,0,YC+s*.094,rootZ,'y',4,14),C.gasket,M.satin);
   }
-  body.add(zlathe([[0,-.080],[.047,-.080],[.060,-.058],[.064,-.033],[.064,.113],[.057,.143],[0,.143]],0,YC,0,28),C.green,M.satin);
-  for(const z of[-.064,.127])body.add(zlathe([[0,z],[.065,z],[.071,z+.006],[.071,z+.017],[.062,z+.023],[0,z+.023]],0,YC,0,24),C.green,M.satin);
-  for(let k=0;k<8;k++){const a=k*Math.PI/4;body.add(zcyl(.004,.144,.150,Math.cos(a)*.060,YC+Math.sin(a)*.060,6),C.steel,M.metal);}
-  // Five real open brass outlets, as in the front turntable frame (not six around a black plug).
-  for(const[x,y]of[[0,0],[-.026,.020],[.026,.020],[-.026,-.020],[.026,-.020]])nozzle(body,x,YC+y,.150,.205,.012,C.brass);
-  body.add(zcyl(.007,-.157,-.076,0,YC,10),C.steel,M.metal);
-  body.add(xcyl(.009,-.041,.041,YC,-.157,12),C.black,M.rubber);
-  body.add(ycyl(.006,YC+.065,YC+.100,0,.109,10),C.green,M.satin);
-  body.add(sphere(.014,.014,.014,0,YC+.102,.109,14,8),C.green,M.satin);
-  for(const s of[-1,1]){
-    body.add(rb(.002,.041,.073,s*.064,YC,.038),C.brass,M.metal);
-    body.add(badge(.003,.033,.065,s*.066,YC,.038),C.edge,M.print);
+  // Main unbroken pump casting: long taper, glazed round rear flange and a
+  // separate, square-shouldered five-outlet brass head. All axis Z, not a box.
+  body.add(zlathe([[0,-.123],[.042,-.123],[.053,-.118],[.060,-.108],[.067,-.090],[.074,-.072],[.074,-.062],[.069,-.046],[.068,.090],[.071,.109],[.066,.123],[0,.123]],0,YC,0,24),C.green,M.satin);
+  body.add(zlathe([[.047,-.112],[.055,-.113],[.060,-.104],[.063,-.090],[.060,-.082],[.055,-.083]],0,YC,0,18),C.hi,M.satin);
+  body.add(zlathe([[.064,-.075],[.075,-.074],[.075,-.060],[.072,-.053],[.064,-.055]],0,YC,0,20),C.hi,M.satin);
+  body.add(zlathe([[.060,.103],[.071,.103],[.072,.110],[.068,.119],[.059,.119]],0,YC,0,18),C.brass,M.metal);
+  body.add(box(.130,.173,.038,0,YC,.136,.27,8,6),C.green,M.satin);
+  body.add(box(.123,.164,.014,0,YC,.159,.28,8,6),C.hi,M.satin);
+  for(const x of[-.047,.047])for(const y of[-.062,.062])body.add(zcyl(.0037,.161,.168,x,YC+y,7),C.steel,M.metal);
+  for(const[x,y]of[[0,0],[-.028,.030],[.028,.030],[-.028,-.030],[.028,-.030]]){
+    body.add(zlathe([[.013,.161],[.016,.164],[.016,.182],[.014,.190],[.012,.193],[.008,.193],[.008,.179]],x,YC+y,0,10),C.brass,M.metal);
+    body.add(zlathe([[.009,.181],[.015,.181],[.016,.187],[.0145,.196],[.012,.201],[.008,.201],[.008,.191]],x,YC+y,0,12),'#9a865e',M.metal);
+    body.add(zcyl(.0078,.178,.179,x,YC+y,8),C.edge,M.rubber);
+  }
+  // Rear valve pull and front sphere. The native animated nock and strings
+  // still move using their original independent controls.
+  body.add(zcyl(.0075,-.168,-.116,0,YC,10),C.steel,M.metal);
+  body.add(slab([[-.174,YC-.047],[-.174,YC+.047],[-.158,YC+.046],[-.156,YC+.039],[-.157,YC-.040],[-.161,YC-.047]],.022,0,.002),'#44453a',M.satin);
+  body.add(ycyl(.009,YC+.070,YC+.118,0,.104,12),C.green,M.satin);
+  body.add(sphere(.019,.021,.019,0,YC+.122,.104,12,8),C.green,M.gloss);
+  // Cast inset badge on side, only this field and blue riser recolor in the
+  // Custom. Non-reference geometry is not added solely for an image fit.
+  const mark=(sx,x,y,z,h,w)=>new THREE.PlaneGeometry(w,h).rotateY(sx*Math.PI/2).translate(x,y,z);
+  for(const sx of[-1,1]){
+    const x=sx*.066,profile=[[-.025,-.020],[.053,-.020],[.063,-.010],[.063,.018],[.049,.028],[-.026,.028],[-.038,.017],[-.038,-.010]];
+    body.add(slab(profile.map(([z,y])=>[z,YC+y]),.004,x,.0015),C.badgeLine,M.satin);
+    body.add(slab(profile.map(([z,y])=>[z*.85+.003,YC+y*.78]),.0018,x+sx*.0027,.0004),C.badgeField,M.print);
     for(let k=0;k<5;k++){
-      body.add(badge(.002,.016,.007,s*.068,YC,.014+k*.011),C.brass,M.print);
-      body.add(badge(.003,.011,.003,s*.069,YC,.016+k*.011),C.edge,M.print);
+      const z=.042-k*.014,ax=x+sx*.0042,y=YC+.002;
+      body.add(mark(sx,ax,y,z,.012,.002),C.badgeLine,M.print);
+      body.add(mark(sx,ax,y+.006,z-.003,.002,.007),C.badgeLine,M.print);
+      body.add(mark(sx,ax,y-.006,z-.003,.002,.006),C.badgeLine,M.print);
+      if(k%2===0)body.add(mark(sx,ax,y,z-.007,.010,.002),C.badgeLine,M.print);
     }
   }
-  body.add(pipe([[0,YC-.048,-.004],[.018,.018,-.016],[.018,-.029,.006],[0,-.005,.059]],.010,14,8),C.blue,M.rubber);
-  body.add(zcyl(.014,.074,.135,0,0,12),C.green,M.rubber);
-  ink.add(rb(.003,.023,.030,-.064,YC-.033,-.013));
+  // Narrow steel-blue grip links the lower elbow to the pump. The grip that
+  // closes into the native right hand remains at the old origin and axis.
+  body.add(pipe([[0,YC-.058,-.028],[0,.013,.003],[0,-.014,-.003],[0,-.059,-.035],[0,-.133,-.079]],.0148,14,8),C.blue,M.gloss);
+  ink.add(rb(.003,.015,.021,-.055,YC-.041,-.015));
   return finishBow(d,cfg,body,ink,tr);
 }
 

@@ -54,21 +54,38 @@ export function adaptScoreHud(rel, code) {
 // Keep the wire ledger in area units, including remote stats at match end.
 // Only player-facing totals, XP and the gauge use points.
 export function adaptTurfPoints(rel, code) {
+  // The match sends percentage points. Legacy previews also accept fractions;
+  // a number alone cannot distinguish 0.8 percent from 80 percent.
+  if (rel === 'src/ui/ui-util.js') {
+    code = replaceOnce(code, 'function pct(a, b)', 'function pct(a, b, unit)', 'coverage unit');
+    return replaceOnce(code, 'if (both[0] <= 1.0001', "if (unit !== 'points' && both[0] <= 1.0001", 'legacy fractional coverage');
+  }
+  if (rel === 'src/ui/menu-art.js') {
+    code = replaceOnce(code, 'win = true, percents = [50, 50]', 'win = true, percents = [50, 50], percentUnit', 'award margin unit');
+    return replaceOnce(code, 'if (pa <= 1.0001 && pb <= 1.0001)', "if (percentUnit !== 'points' && pa <= 1.0001 && pb <= 1.0001)", 'legacy award margin');
+  }
   if (rel === 'src/config.js') {
     return "import { TURF_POINTS_PER_AREA } from '../patches/splatoon3/runtime/special-paint-rate.mjs';\n" +
       replaceOnce(code, 'pointsPerM2: 1.0,', 'pointsPerM2: TURF_POINTS_PER_AREA,', 'HUD turf scale');
   }
   if (rel === 'src/ui/hud.js') {
+    code = replaceOnce(code, '  judge({ colors =', '  judge({ percentUnit, colors =', 'judge coverage unit');
+    code = replaceOnce(code, 'pct(percents[0], percents[1])', 'pct(percents[0], percents[1], percentUnit)', 'judge shares');
     // Rounding each small popup and discarding its negative remainder could
     // display more points than the running total. Carry the fraction instead.
     code = replaceOnce(code, 'Math.round(this._turfAcc)', 'Math.floor(this._turfAcc + 1e-9)', 'turf pop fraction');
     return replaceOnce(code, 'Math.floor(this._turfShown)', 'Math.floor(this._turfShown + 1e-9)', 'turf ticker fraction');
   }
   if (rel === 'src/ui/menus.js') {
+    code = replaceOnce(code, 'pct(...(d.percents || [50, 50]))', 'pct(...(d.percents || [50, 50]), d.percentUnit)', 'results shares');
+    code = replaceOnce(code, 'computeAwards(raw, { win, percents:', "computeAwards(raw, { win, percentUnit: 'points', percents:", 'normalized award shares');
     return "import { turfPoints } from '../../patches/splatoon3/runtime/special-paint-rate.mjs';\n" +
       replaceOnce(code, 'turf: (x.stats && x.stats.turf) || 0,', 'turf: turfPoints(x.stats?.turf || 0),', 'live scoreboard');
   }
   if (rel === 'src/main.js') {
+    const shares = 'percents: [cov[0] * 100, cov[1] * 100]';
+    if (code.split(shares).length !== 4) throw Error('Expected three authoritative judge/results percentage pairs');
+    code = code.replaceAll(shares, "percentUnit: 'points', " + shares);
     for (const name of ['local', 'a']) {
       const old = 'Math.round(' + name + '.stats.turf)';
       if (code.split(old).length !== 3) throw Error('Expected battle and boss turf totals for ' + name);

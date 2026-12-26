@@ -4,7 +4,7 @@
 // lying on the silhouette's top edge above the opening (kept level by animateWeapon), and the native pitcher
 // handle, its thumb lever and the native right-hand grip are kept at the origin. Scale is an estimate (see the
 // reference doc). Everything is procedural geometry.
-import { THREE, Pieces, M, V, box, sphere, slab, topSlab, part, rebuild, pipe, pipeR, cyl, ring, zlathe, ylathe, rotateAbout, sweep } from './kit.mjs';
+import { THREE, Pieces, M, V, box, sphere, slab, topSlab, part, rebuild, pipe, pipeR, cyl, ring, zlathe, zcyl, ylathe, rotateAbout, sweep, frontSlab, roundRect } from './kit.mjs';
 
 // Reference pixel -> weapon space for a side render: (gx, gy) = origin in the image, s = metres/pixel.
 // Returns [z, y], the layout slab() takes directly (muzzle toward +Z, up = +Y).
@@ -71,57 +71,264 @@ function wireHandle(p, zb, color = '#1d1e22') {
   p.add(cyl(0.0125, [0, -0.05, -0.004], [0, 0.05, -0.004], 14), color, M.rubber);           // grip sleeve on the axis
 }
 
-function triSlosher(d) {
-  // Wmn_Slosher_Diffusion: blue square tub split by two dividers into three channels, a yellow swing bail
-  // with finger holes pivoting on the side walls, a black wire handle on the back wall.
-  const C = { blue: '#2b3cb0', yellow: '#e3e01c', black: '#1b1c20' };
-  const w = 0.19, h = 0.19, dep = 0.19, t = 0.009, cy = BY + 0.004, cz = BZ;
-  const body = new Pieces(), ink = new Pieces();
-  openBox(body, w, h, dep, t, cy, cz, C.blue);
-  for (const sx of [-1, 1]) body.add(box(0.006, h - 0.03, dep - 2 * t, sx * w / 6, cy - 0.012, cz, 0.2), C.blue, M.gloss);   // dividers
-  for (const sx of [-1, 0, 1]) body.add(box(0.02, h * 0.82, 0.006, sx * w / 3, cy - 0.01, cz + dep / 2 + 0.002, 0.3), C.blue, M.gloss); // front ribs
-  for (const sx of [-1, 0, 1]) ink.add(box(w / 3 - 0.014, h * 0.55, dep - 0.03, sx * w / 3, cy - h * 0.18, cz, 0.15));        // ink in each channel
-  // yellow bail: flat band arching over the opening, pivots on the side walls, leaning back toward the hand
-  const top = cy + h / 2 + 0.115, arch = [];
-  for (let k = 0; k <= 16; k++) { const a = Math.PI * k / 16; arch.push([Math.cos(a) * (w / 2 + 0.012), cy + 0.03 + Math.sin(a) * (top - cy - 0.03), cz]); }
-  const bail = new Pieces().add(pipeR(arch, () => 0.0095, 40, 10), C.yellow, M.gloss);
-  for (let k = -2; k <= 1; k++) bail.add(sphere(0.006, 0.004, 0.005, (k + 0.5) * 0.024, top + 0.006, cz), '#b9b412', M.satin);
-  for (const sx of [-1, 1]) bail.add(cyl(0.011, [sx * (w / 2 - 0.002), cy + 0.03, cz], [sx * (w / 2 + 0.018), cy + 0.03, cz], 12), C.yellow, M.gloss);
-  body.merge(bail.transform(g => rotateAbout(g, [1, 0, 0], -0.32, [0, cy + 0.03, cz])));
-  wireHandle(body, cz - dep / 2);
-  return rebuild(d, { body, ink, parts: { surface: inkRect(w - 0.04, dep - 0.04, cy + h * 0.1, cz) } });
+// The triangular-walled wash tub is a moulded taper, not a box.
+// Each contour is [half width, half depth, radius, height, centre Z, pitch].
+function triMold(rows){
+  const p=[],ix=[];
+  for(const[w,l,r,y,z,pitch]of rows)for(const[x,zz]of roundRect(0,z,w,l,r,3))
+    p.push(x,y+(zz-z)*pitch,zz);
+  const n=16;
+  for(let j=1;j<rows.length;j++)for(let i=0;i<n;i++){
+    const a=(j-1)*n+i,b=(j-1)*n+(i+1)%n;
+    ix.push(a,a+n,b,b,a+n,b+n);
+  }
+  return bucketGeometry(p,ix);
 }
-function slosherMachine(d) {
-  // Wmn_Slosher_Launcher: graphite machine body with a rounded crown, a big silver-bezel round port on the
-  // front with spiral turbine blades and a hub, a light-grey side frame and top carry handle, a cream rear
-  // block with a vent grille, four brass feet. The native right-hand handle stands on the rear block.
-  const C = { body: '#4c4f57', frame: '#b9b6ab', cream: '#e4d9bd', silver: '#c6c9cc', dark: '#22242a', brass: '#b08a3c', blue: '#3a62d8' };
-  const cy = BY + 0.004, cz = BZ + 0.012, w = 0.17, h = 0.165, dep = 0.15;
-  const body = new Pieces(), ink = new Pieces();
-  body.add(box(w, h, dep, 0, cy, cz, 0.32, 16, 10), C.body, M.satin);
-  body.add(box(w * 0.92, 0.05, dep * 0.9, 0, cy + h / 2 - 0.01, cz, 0.6, 14, 6), C.body, M.satin);           // rounded crown
-  for (const sx of [-1, 1]) body.add(box(0.008, h * 0.92, 0.026, sx * (w / 2 + 0.002), cy, cz + dep / 2 - 0.018, 0.3), C.frame, M.satin); // front frame strips
-  // front port: silver bezel, dark throat, spiral blades, hub
-  const fz = cz + dep / 2;
-  body.add(ring(0.068, 0.009, 0, cy, fz + 0.004, 'z', 8, 32), C.silver, M.satin);
-  body.add(zlathe([[0, fz - 0.03], [0.064, fz - 0.03], [0.064, fz + 0.002], [0, fz + 0.002]], 0, cy, 0, 28), C.dark, M.satin);
-  const blades = new Pieces();
-  for (let k = 0; k < 14; k++) blades.add(box(0.05, 0.004, 0.022, 0.03, 0, 0, 0.4).rotateY(0.5).rotateZ(k * Math.PI * 2 / 14), C.silver, M.satin);
-  body.merge(blades.transform(g => g.translate(0, cy, fz - 0.012)));
-  body.add(zlathe([[0, fz - 0.02], [0.016, fz - 0.02], [0.016, fz + 0.004], [0.009, fz + 0.008], [0, fz + 0.008]], 0, cy, 0, 18), C.silver, M.metal);
-  body.add(zlathe([[0, fz + 0.007], [0.007, fz + 0.007], [0, fz + 0.011]], 0, cy, 0, 12), C.blue, M.gloss);
-  // top carry handle (light grey) and bolts
-  for (const sz of [-1, 1]) body.add(box(0.018, 0.04, 0.016, 0, cy + h / 2 + 0.03, cz + sz * 0.045, 0.4), C.frame, M.satin);
-  body.add(box(0.022, 0.016, 0.11, 0, cy + h / 2 + 0.052, cz, 0.45), C.frame, M.satin);
-  // cream rear block with a vent grille
-  const rz = cz - dep / 2 - 0.03;
-  body.add(box(w * 0.9, h * 0.82, 0.06, 0, cy - 0.008, rz, 0.3), C.cream, M.satin);
-  for (let k = 0; k < 7; k++) body.add(box(w * 0.66, 0.005, 0.004, 0, cy - 0.055 + k * 0.016, rz - 0.031, 0.5), C.dark, M.satin);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) body.add(ylathe([[0, -0.016], [0.011, -0.016], [0.013, -0.006], [0.009, 0], [0, 0]], sx * 0.06, cy - h / 2, cz + sz * 0.05, 12), C.brass, M.metal);
-  wireHandle(body, rz - 0.03);
-  ink.add(zlathe([[0, fz - 0.05], [0.058, fz - 0.05], [0.058, fz - 0.032], [0, fz - 0.032]], 0, cy, 0, 24));     // ink behind the turbine
-  return rebuild(d, { body, ink, parts: { surface: inkDisc(0.05, cy + 0.03, cz) } });
+function triSlosher(d,finish){
+  const ash=finish==='ash',hue=finish==='nouveau';
+  const C={body:ash?'#505346':'#2b3472',rim:ash?'#777b65':'#424b92',inner:ash?'#404837':'#283368',
+    lip:ash?'#8a8f77':'#51599f',bail:ash?'#946039':hue?'#60b4d9':'#eadd20',
+    dark:ash?'#56402a':hue?'#37778c':'#beaa25',black:'#282823'};
+  const body=new Pieces(),ink=new Pieces(),z=.155;
+  const shoulder=[.110,.112,.012,.104,z,-.29],lip=[.114,.115,.014,.112,z,-.29],
+    opening=[.102,.101,.010,.103,z,-.29];
+  // Lower heel and side bevel taper sharply; a wide collar sits over it.
+  body.add(triMold([[.001,.001,.0003,-.103,z-.022,0],[.056,.058,.009,-.103,z-.022,-.10],
+    [.068,.065,.011,-.094,z-.018,-.14],[.080,.077,.011,-.079,z-.014,-.18],
+    [.098,.101,.010,.048,z-.002,-.28],shoulder]),C.body,M.gloss);
+  body.add(triMold([shoulder,[.114,.115,.014,.102,z,-.29],lip,[.108,.109,.014,.116,z,-.29],opening]),C.rim,M.gloss);
+  body.add(triMold([opening,[.099,.098,.011,.093,z,-.29],[.083,.085,.008,.012,z-.006,-.21],
+    [.065,.061,.008,-.076,z-.016,-.12],[.001,.001,.0002,-.077,z-.016,0]]),C.inner,M.satin);
+  // Three channels divided by thick triangular ribs with separate clean
+  // bevels running through to the scalloped front throat.
+  for(const x of[-.034,.034]){
+    body.add(slab([[.052,-.034],[.059,.117],[.086,.118],[.168,.104],[.233,.078],
+      [.257,.070],[.244,.053],[.210,-.061],[.082,-.057]],.008,x,.002),C.rim,M.gloss);
+    body.add(pipe([[x,.117,.066],[x,.114,.111],[x,.101,.174],[x,.079,.231],[x,.071,.252]],.0021,15,5),C.lip,M.satin);
+  }
+  // Three individual rim reliefs keep each outlet legible from the side, not
+  // a full-width bar across the front. The moving liquid still shares one ink draw.
+  for(const x of[-.065,0,.065]){
+    ink.add(topSlab(roundRect(x*.85,z-.012,.012,.051,.006,3),.003,-.048,.00055));
+    body.add(pipe([[x-.025,.080,.246],[x-.014,.076,.253],[x+.013,.076,.254],[x+.025,.079,.247]],
+      .0035,9,5),C.lip,M.gloss);
+  }
+  // Flat bent plastic strip. Two straight legs, a compressed dog-leg around
+  // each ear and literal punched holes (not knobs or a wire arc).
+  const outline=[[-.113,.056],[-.120,.083],[-.119,.164],[-.108,.193],[-.078,.227],[-.058,.235],
+    [.052,.230],[.068,.224],[.102,.189],[.118,.148],[.118,.064],[.101,.055],
+    [.101,.142],[.091,.175],[.059,.210],[.045,.216],[-.055,.220],[-.068,.215],
+    [-.095,.185],[-.106,.157],[-.103,.091],[-.097,.061]];
+  const holes=[-.043,-.020,.003,.026,.049].map((x,i)=>roundRect(x,.226-i*.00085,.0069,.0032,.0028,3));
+  const bail=frontSlab(outline,.013,0,.0023,holes);
+  bail.translate(0,-.066,0).rotateX(-.48).translate(0,.066,.160);
+  body.add(bail,C.bail,M.gloss);
+  for(const s of[-1,1]){
+    body.add(cyl(.016,[s*.098,.068,.158],[s*.119,.068,.158],15),C.bail,M.gloss);
+    body.add(cyl(.0068,[s*.118,.068,.158],[s*.121,.068,.158],10),C.dark,M.satin);
+    body.add(slab([[.040,-.041],[.057,-.048],[.068,-.019],[.066,.071],[.051,.080]],.009,s*.079,.0015),C.inner,M.gloss);
+  }
+  wireHandle(body,.047,C.black);
+  if(hue){
+    for(const s of[-1,1]){
+      const plaque=slab(roundRect(.105,-.030,.032,.012,.003,3),.0014,s*.091,.0003);
+      plaque.rotateX(-.035);
+      body.add(plaque,'#e3dfd0',M.print);
+      body.add(slab([[.077,-.031],[.082,-.019],[.090,-.023],[.089,-.031],[.101,-.026],[.099,-.038]],.001,s*.092,.00015),'#e56732',M.print);
+      for(let j=0;j<5;j++)body.add(box(.001,.004,.007,s*.0922,-.031,.109+j*.005,.16,4,3),'#353630',M.print);
+    }
+  }else if(ash){
+    // The sand-coloured soft pocket wraps the lower flank and its back heel.
+    body.add(slab([[.039,-.063],[.046,.012],[.070,.023],[.091,.014],[.121,.024],[.149,.006],
+      [.147,-.060],[.136,-.079],[.114,-.072],[.090,-.082],[.068,-.071],[.047,-.079]],.030,-.088,.003),'#9d7653',M.satin);
+    body.add(slab([[.040,-.056],[.051,-.066],[.142,-.052],[.141,-.073],[.071,-.083]],.006,-.103,.001),'#735439',M.satin);
+    body.add(slab(roundRect(.095,-.028,.035,.019,.003,3),.002,-.106,.0004),'#251c16',M.satin);
+    for(let i=0;i<5;i++){
+      const q=.066+i*.0115;
+      body.add(slab([[q,-.034],[q+.005,-.018],[q+.010,-.017],[q+.006,-.033]],.001,-.107,.00014),i%2?'#ec9a35':'#f3d5af',M.print);
+      for(const y of[-.052,.005])body.add(box(.0015,.0022,.005,-.104,y,q,.16,4,3),'#d3af89',M.satin);
+    }
+  }
+  const liquid=new Pieces();
+  for(const x of[-.053,0,.053])liquid.add(topSlab(roundRect(x,.148,.013,.048,.006,3),.0012,.035,.00025),'#ffffff',M.satin);
+  // Preserve the moving part's original mounting plane and both native grips.
+  return rebuild(d,{body,ink,parts:{surface:part(liquid,[0,.035,BZ],'ink')}});
 }
+// Front-loading washing-machine form: a standing, continuous chassis with the
+// drum sunk into its front plate. Coordinates are in native Slosher weapon space.
+const MACHINE_FORM={cy:.038,face:.246,rim:.108,bore:.084};
+function machineLoop(w,lo,hi,corner,z){
+  const cut=Math.min(.069,w-corner-.001);
+  return [[-w+corner,hi,z],[-cut,hi,z],[cut,hi,z],[w-corner,hi,z],
+    [w,hi-corner*1.25,z],[w-.003,lo+corner,z],[w-corner,lo,z],
+    [-w+corner,lo,z],[-w+.003,lo+corner,z],[-w,hi-corner*1.25,z]];
+}
+// An appliance box is a continuous stamped, normally press-bent shell. The
+// opening in its upper shell is left out of the mesh, not covered with a decal.
+function machineCase(rows,cutTop=false){
+  const v=[],ix=[],n=10;
+  for(const [z,w,lo,hi,chamfer]of rows)for(const q of machineLoop(w,lo,hi,chamfer,z))v.push(...q);
+  for(let k=1;k<rows.length;k++)for(let i=0;i<n;i++){
+    if(cutTop&&i===1&&rows[k-1][0]>=.187&&rows[k][0]<=.237)continue;
+    const a=(k-1)*n+i,b=(k-1)*n+(i+1)%n;
+    ix.push(a,a+n,b,b,a+n,b+n);
+  }
+  return bucketGeometry(v,ix);
+}
+function machineCircle(r,y,n=40){
+  return Array.from({length:n},(_,k)=>[r*Math.cos(k*2*Math.PI/n),y+r*Math.sin(k*2*Math.PI/n)]);
+}
+function machineNose(g){return g.translate(0,MACHINE_FORM.cy,MACHINE_FORM.face);}
+// The shared lathe auto-orients normals toward the radial exterior. That is
+// right for a cylinder, wrong for the front of a hollow drum. Give the cavity
+// an explicit front-facing bottom and winding. Profile rows run toward the
+// centre of the drum for both the flat bezel and concave inner walls.
+function machineRadial(profile,n=48){
+  const v=[],ix=[];
+  for(const[r,z]of profile)for(const[x,y]of machineCircle(r,0,n))v.push(x,y,z);
+  for(let k=1;k<profile.length;k++)for(let i=0;i<n;i++){
+    const a=(k-1)*n+i,b=(k-1)*n+(i+1)%n;
+    if(profile[k][0]>0)ix.push(a,b,a+n,b,b+n,a+n);else ix.push(a,b,a+n);
+  }
+  return machineNose(bucketGeometry(v,ix));
+}
+
+// Wide twisted risers emerge a few millimetres above the walls. The rails do
+// not span the opening: dark gaps retain the depth and rotation of a drum.
+function machineVane(angle){
+  const v=[],ix=[];
+  for(const[r,z,bend]of [[.0825,-.022,0],[.0805,-.039,.055],[.0755,-.067,.138],[.0658,-.094,.245],[.0508,-.118,.344]]){
+    for(const[dr,da]of [[0,-.116],[-.0038,-.044],[-.0017,.074],[0,.123]]){
+      const d=angle+bend+da;
+      v.push((r+dr)*Math.cos(d),(r+dr)*Math.sin(d),z);
+    }
+  }
+  for(let k=0;k<4;k++)for(let j=0;j<3;j++){
+    const a=k*4+j,b=a+1;
+    ix.push(a,b,a+4,b,b+4,a+4);
+  }
+  return machineNose(bucketGeometry(v,ix));
+}
+// The pressed front frame leans back over the fixed base. Rake the whole
+// forward cabinet (drum, panel, apertures and trim) together; the deformation
+// vanishes into the rear cabinet seam. Legacy carry/weapon mechanics stay put.
+function rakeMachine(g){
+  const p=g.attributes.position;
+  for(let i=0;i<p.count;i++){
+    const y=p.getY(i),z=p.getZ(i),u=Math.max(0,Math.min(1,(z-.108)/.133));
+    p.setZ(i,z-.132*(y+.100)*u*u*(3-2*u));
+  }
+  p.needsUpdate=true;g.computeVertexNormals();
+}
+function slosherMachine(d,finish){
+  const neo=finish==='neo',cy=BY+.004,cz=BZ+.012,{face,rim,bore}=MACHINE_FORM;
+  const C={rubber:'#262626',seam:'#53534d',edge:'#55574f',panel:'#424441',
+    shadow:'#272824',dark:'#1c1e1a',steel:'#d4d3cb',trim:'#c4c3b8',
+    rear:neo?'#292927':'#cdbd96',rearEdge:neo?'#373632':'#ac976e',
+    brass:'#a78a45',label:'#d5d2b5'};
+  const body=new Pieces(),ink=new Pieces(),grip=new Pieces();
+  // Large pressed front receiver and full-depth rear cabinet share a slight
+  // crown. Their bottom edges stand on the same plane above four mounted feet.
+  const fore=[
+    [.110,.113,-.100,.100,.013],[.127,.121,-.108,.112,.022],[.166,.124,-.109,.136,.021],
+    [.187,.125,-.108,.155,.019],[.220,.125,-.107,.176,.017],[.237,.120,-.104,.174,.018],
+    [.247,.114,-.099,.168,.017],
+  ];
+  const aft=[
+    [.016,.081,-.092,.061,.017],[.026,.104,-.103,.073,.022],
+    [.046,.113,-.105,.081,.023],[.078,.117,-.107,.089,.022],[.108,.114,-.102,.099,.019],
+  ];
+  ink.add(machineCase(fore,true),'#ffffff',M.satin);
+  body.add(machineCase(aft),C.rear,neo?M.rubber:M.satin);
+  const rearFace=machineLoop(...[.087,-.092,.067,.015,.016]).filter((_,k)=>k!==1&&k!==2).map(q=>q.slice(0,2));
+  body.add(frontSlab(rearFace,.014,.013,.0025),C.rearEdge,M.satin);
+  body.add(machineCase([[.105,.115,-.102,.098,.014],[.112,.116,-.103,.101,.014],[.120,.116,-.104,.105,.015]]),C.seam,M.satin);
+  // Open top handle, molded into the chassis. A recessed cavity is actually
+  // visible from the front/top, with four roof edges but no external rail.
+  body.add(topSlab(roundRect(0,.211,.069,.023,.003,2),.006,.133,0),C.dark,M.satin);
+  body.add(topSlab([[-.073,.174],[.073,.174],[.071,.182],[-.071,.182]],.009,.146,.0017),C.panel,M.satin);
+  // Under the rim, the longitudinal insert meets the unchanged left-hand
+  // carry socket (.012,.15,.19) instead of leaving that fist over empty space.
+  grip.add(zcyl(.008,.173,.202,.012,.15,12),C.rubber,M.rubber);
+  grip.add(box(.021,.007,.013,.012,.147,.173,.3,8,4),C.dark,M.satin);
+  ink.add(topSlab([[-.074,.229],[.074,.229],[.088,.241],[.084,.249],[-.084,.249],[-.088,.241]],.017,.171,.0025),'#ffffff',M.satin);
+  for(const s of[-1,1]){
+    body.add(slab([[.184,.133],[.199,.150],[.228,.171],[.239,.166],[.239,.133]],.004,s*.069,.001),C.shadow,M.satin);
+    // A real rectangular inset on the rear casing. Its shadowed cut reads
+    // separately from the light rear cabinet on the base kit.
+    const inset=roundRect(.063,.046,.0168,.0075,.0018,2);
+    body.add(slab(roundRect(.063,.046,.022,.012,.003,2),.006,s*.1157,.0010,[inset]),C.rearEdge,M.satin);
+    body.add(slab(inset,.003,s*.115,0),C.dark,M.rubber);
+    // A thin pressed-metal edge catches light where the chassis splits.
+    body.add(pipe([[s*.113,-.073,.116],[s*.117,-.016,.116],[s*.117,.039,.115],[s*.114,.086,.113]],.0017,8,5),
+      '#a29b8d',M.metal);
+    // Two shallow molded ledges on the thicker aft case and rivets near
+    // each corner. Kept inside the existing draw and material families.
+    body.add(pipe([[s*.112,-.068,.037],[s*.116,-.068,.056],[s*.116,-.068,.083],[s*.114,-.062,.096]],
+      .0018,7,4),C.rearEdge,M.satin);
+    for(const [x,y,z] of [[.108,-.077,.041],[.114,-.077,.086]])
+      body.add(cyl(.0034,[s*(x-.003),y,z],[s*(x+.0025),y,z],8),C.seam,M.satin);
+  }
+  // Front face. Fit the hole and bezel to the same Z plane; the face still
+  // has visible chamfered shoulders and a screw at each corner.
+  const fascia=[[-.108,-.095],[.108,-.095],[.116,-.086],[.119,.136],
+    [.102,.165],[.079,.170],[-.079,.170],[-.102,.165],[-.119,.136],[-.116,-.086]];
+  const slot=[[-.066,.148],[.066,.148],[.068,.154],[.064,.165],[-.064,.165],[-.068,.154]];
+  ink.add(frontSlab(fascia,.014,face-.004,.0027,[machineCircle(rim-.003,MACHINE_FORM.cy),slot]),'#ffffff',M.satin);
+  const panel=[[-.086,.111],[-.063,.125],[-.042,.139],[0,.147],[.042,.139],
+    [.063,.125],[.086,.111],[.083,.148],[-.083,.148]];
+  body.add(frontSlab(panel,.003,face+.002,.0009),C.panel,M.satin);
+  // Inset switch panel: one large concave silver thumb-button and a second
+  // small, recessed pin. Both sit over the washer's broad silver rim.
+  body.add(zcyl(.014,face+.002,face+.005,-.071,.141,14),C.dark,M.satin);
+  body.add(zlathe([[.0115,face+.004],[.0108,face+.008],[.0055,face+.006],[.0027,face+.005]],
+    -.071,.141,0,16),C.trim,M.metal);
+  body.add(zcyl(.0064,face+.003,face+.009,.033,.148,12),C.steel,M.metal);
+  for(const x of[-.103,.103])for(const y of[-.083,.144]){
+    body.add(zcyl(.008,face-.001,face+.003,x,y,8),C.dark,M.satin);
+    body.add(zcyl(.0056,face+.003,face+.0045,x,y,8),C.trim,M.metal);
+    body.add(frontSlab([[-.0030,-.0007],[.0030,-.0007],[.0030,.0007],[-.0030,.0007]],.0007,face+.005,0).rotateZ(.16).translate(x,y,0),C.dark,M.print);
+  }
+  // Broad planar silver band with two short pressed bevels; no rounded
+  // metal hose. An outer shoulder extends a fixed 5 mm before the front band.
+  body.add(machineRadial([[rim+.008,-.005],[rim+.007,.001],[rim+.001,.007],
+    [.094,.0085],[.089,.0085],[bore,.001],[bore,-.006]],48),C.steel,M.metal);
+  body.add(machineRadial([[bore+.003,-.005],[bore+.001,-.013],[.082,-.022]],32),C.dark,M.satin);
+  body.add(machineRadial([[.082,-.022],[.080,-.039],[.075,-.067],[.065,-.094],
+    [.050,-.118],[.023,-.130],[0,-.132]],32),C.shadow,M.satin);
+  for(let j=0;j<14;j++)body.add(machineVane(j*Math.PI/7-.14),j%3===0?'#53554f':'#42443f',M.satin);
+  // Four small screw-on feet, mounted to the real base. Dark lower cuffs,
+  // thin knurled brass washers; no disconnected golden spheres.
+  for(const x of[-.080,.080])for(const z of[.048,.202]){
+    body.add(cyl(.0146,[x,-.113,z],[x,-.104,z],10),C.brass,M.metal);
+    body.add(cyl(.0116,[x,-.121,z],[x,-.111,z],10),C.rubber,M.rubber);
+    body.add(cyl(.0098,[x,-.122,z],[x,-.120,z],8),C.rubber,M.satin);
+  }
+  // Keep the actual rear hand socket. The molded rear opening terminates
+  // against the same grip frame, with the forward hand under its old support.
+  wireHandle(body,.026,C.rubber);
+  body.add(slab([[.174,-.093],[.211,-.093],[.215,-.101],[.204,-.105],[.174,-.105]],.044,0,.0025),C.dark,M.satin);
+  if(neo){
+    const c1='#7fadba',c2='#a9d7d7';
+    body.add(frontSlab([[.065,.124],[.085,.126],[.094,.145],[.074,.144]],.0015,face+.004,0),C.dark,M.print);
+    for(let k=0;k<2;k++)body.add(frontSlab([[.068+.010*k,.127+.002*k],[.075+.010*k,.129+.002*k],
+      [.082+.010*k,.139+.002*k],[.075+.010*k,.137+.002*k]],.001,face+.0053,0),k?c1:c2,M.print);
+    // Broad vertical manufacturer mark at the visible fore side, not small
+    // scattered diagonals. Use original procedural block lettering.
+    const glyph=[[[0,0],[.014,0],[.016,.006],[.006,.006],[.006,.012],[.019,.012],[.019,.018],[.002,.018],[0,.010]],
+      [[0,0],[.007,0],[.007,.008],[.019,.008],[.019,.016],[.010,.016],[.010,.011],[0,.011]],
+      [[0,0],[.015,0],[.019,.005],[.013,.010],[.016,.016],[.009,.018],[.007,.012],[0,.012]],
+      [[0,0],[.018,0],[.018,.006],[.013,.006],[.013,.016],[.005,.018],[.004,.010],[0,.009]]];
+    for(const s of[-1,1])for(let k=0;k<glyph.length;k++){
+      body.add(slab(glyph[k].map(([z,y])=>[.162+z*1.45+(k%2)*.003,-.070+k*.031+y*1.35]),
+        .0016,s*.1260,0),C.label,M.print);
+    }
+  }
+  ink.add(machineNose(zlathe([[0,-.131],[.029,-.131],[.029,-.128],[0,-.128]],0,0,0,18)));
+  body.transform(rakeMachine);ink.transform(rakeMachine);body.merge(grip);
+  return rebuild(d,{body,ink,parts:{surface:inkDisc(.034,cy+.03,cz)}});
+}
+
 // The fixed-colour tub is a single merged skin. Cross sections move inward AND
 // rearward near the keel: a slipper-shaped nose, not a scaled sphere with a lid.
 // S3 catalog still and the stored Deco turntable agree on the interior handles,
@@ -490,125 +697,187 @@ function dreadWringer(d) {
   return rebuild(d,{body,ink,parts:{surface:part(skin,[0,fillY,fillZ],'ink')}});
 }
 // ------------------------------------------------------------------------------------- Slosher (Bucket)
-// Wmn_Slosher_StrongT (Splatoon 3): a black round pail lying on its side, its open mouth cut on a slant so it
-// faces forward and up; a glossy lavender frame — a side plate under each flank that rises along the lower
-// half of the mouth into an upright arm, a band round the lower lip, a rear U-frame behind the base — a black
-// top handle with chrome elbows over the mouth, and a gold coil-over shock on each flank between the arm
-// and the lower rail. Proportions from the official turntable (S3 Slosher Deco model rotating.mp4: front
-// t = 2 s, sides t = 5 / 11 s, back t = 8 s; Deco is the same shape) and colours from the base render
-// (refs/slosher.3d.png). Scale: pail Ø ≈ 0.19 m (image-derived). The native grips stay: the right fist on a
-// black upright grip in the rear U-frame (INKWAVE keeps the native pitcher-grip hold; the real kid holds the
-// top handle — recorded as a difference), the left hand on a rubber bar under the pail, the native muzzle
-// just inside the upper lip.
-const BUCKET = { yc: 0.03, R: 0.094, wall: 0.007, zb: 0.035, top: 0.235, bottom: 0.335, fill: 0.04 };
-/** Mouth plane: z of the slanted lip at height y (upper lip z = top, lower lip z = bottom). */
-const lipZ = (B, y) => B.top + ((B.yc + B.R - y) / (2 * B.R)) * (B.bottom - B.top);
-/** Lying pail shell with a slanted mouth: outer + inner wall, base, floor and the lip between them. */
-function pailShell(B, seg = 36, rows = 5) {
-  const pos = [], idx = [], Ri = B.R - B.wall, ring = (r, z0, lip) => {
-    const base = pos.length / 3;
-    for (let j = 0; j < seg; j++) {
-      const a = (j / seg) * Math.PI * 2, x = Math.cos(a) * r, y = B.yc + Math.sin(a) * r;
-      pos.push(x, y, lip ? lipZ(B, y) - (r < B.R ? 0.002 : 0) : z0);
-    }
-    return base;
-  };
-  const strip = (r, z0, inward) => {
-    const rs = [];
-    for (let i = 0; i <= rows; i++) {
-      const base = pos.length / 3;
-      for (let j = 0; j < seg; j++) {
-        const a = (j / seg) * Math.PI * 2, x = Math.cos(a) * r, y = B.yc + Math.sin(a) * r;
-        pos.push(x, y, z0 + (i / rows) * (lipZ(B, y) - z0));
-      }
-      rs.push(base);
-    }
-    for (let i = 0; i < rows; i++) for (let j = 0; j < seg; j++) {
-      const j1 = (j + 1) % seg, a = rs[i] + j, b = rs[i] + j1, c = rs[i + 1] + j, d = rs[i + 1] + j1;
-      if (inward) idx.push(a, c, b, b, c, d); else idx.push(a, b, c, b, d, c);
-    }
-    return rs;
-  };
-  const outer = strip(B.R, B.zb, false), inner = strip(Ri, B.zb + B.wall, true);
-  const o = outer[rows], n = inner[rows];
-  for (let j = 0; j < seg; j++) { const j1 = (j + 1) % seg; idx.push(o + j, o + j1, n + j, o + j1, n + j1, n + j); }
-  for (const [r0, z, face] of [[outer[0], B.zb, -1], [inner[0], B.zb + B.wall, 1]]) {
-    const c = pos.length / 3; pos.push(0, B.yc, z);
-    for (let j = 0; j < seg; j++) { const j1 = (j + 1) % seg; if (face < 0) idx.push(c, r0 + j1, r0 + j); else idx.push(c, r0 + j, r0 + j1); }
+// An independent reconstruction of the SplatNet 3 form. The broad cutaway lip has
+// a solid moulded backsplash across its upper third, above a tapered, hollow
+// bucket, rather than opening the full end of a long constant-bore cylinder.
+const BUCKET_FORM = {
+  y:.081,z:.204,tilt:Math.PI*37/180,rx:.111,rv:.109,
+  // Axial stations: [along mouth normal, half width, half side height, lower toe].
+  outer:[[-.214,.053,.053,-.015],[-.209,.060,.058,-.013],
+    [-.181,.071,.068,-.010],[-.132,.083,.082,-.007],[-.075,.096,.096,-.004],
+    [-.022,.106,.105,-.001],[0,.111,.109,0]],
+  inner:[[.006,.104,.102,0],[-.015,.101,.098,0],[-.070,.089,.090,-.004],
+    [-.124,.076,.073,-.005],[-.170,.063,.059,-.007],
+    [-.195,.054,.050,-.010]],
+};
+const bucketCos=Math.cos(BUCKET_FORM.tilt),bucketSin=Math.sin(BUCKET_FORM.tilt);
+function bucketSpace(x,v,h){
+  return[x,BUCKET_FORM.y+v*bucketCos+h*bucketSin,BUCKET_FORM.z-v*bucketSin+h*bucketCos];
+}
+function bucketEdge([h,rx,rv,shift],a){
+  const u=Math.cos(a),v=Math.sin(a),round=q=>Math.sign(q)*Math.abs(q)**.90;
+  return bucketSpace(rx*round(u)*(1+.038*v),rv*round(v)+shift,h+.012*Math.min(0,v)**2);
+}
+function bucketGeometry(p,ix){
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
+  g.setIndex(ix);g.computeVertexNormals();return g;
+}
+function openBucketShell(){
+  const stations=[...BUCKET_FORM.outer,...BUCKET_FORM.inner],vs=[],ix=[],seg=36;
+  for(const row of stations)for(let j=0;j<seg;j++)vs.push(...bucketEdge(row,j/seg*2*Math.PI));
+  for(let r=0;r<stations.length-1;r++)for(let j=0;j<seg;j++){
+    const a=r*seg+j,b=r*seg+(j+1)%seg;
+    ix.push(a,b,a+seg,b,b+seg,a+seg);
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-  return g;
-}
-/** Ink pooled in the lower part of the lying pail up to y = B.fill, its front cut by the mouth plane. */
-function pailFill(B) {
-  const Ri = B.R - B.wall - 0.0015, h = B.fill - B.yc, a = Math.asin(Math.max(-1, Math.min(1, h / Ri))), sh = new THREE.Shape();
-  const n = 20, a0 = Math.PI - a, a1 = 2 * Math.PI + a;
-  for (let k = 0; k <= n; k++) { const t = a0 + (a1 - a0) * (k / n), x = Math.cos(t) * Ri, y = B.yc + Math.sin(t) * Ri; k ? sh.lineTo(x, y) : sh.moveTo(x, y); }
-  sh.closePath();
-  const g = new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false, curveSegments: 4 }), p = g.attributes.position;
-  const z0 = B.zb + B.wall + 0.001;
-  for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setZ(i, z0 + p.getZ(i) * (lipZ(B, y) - 0.004 - z0)); }
-  g.computeVertexNormals(); return g;
-}
-/** Gold coil spring over a chrome damper rod between points a (upper) and b (lower), with black eyes. */
-function shock(p, a, b, C) {
-  const A = V(...a), Bv = V(...b), ax = Bv.clone().sub(A), L = ax.length(); ax.normalize();
-  const u = Math.abs(ax.x) < 0.9 ? V(1, 0, 0) : V(0, 1, 0), e1 = u.clone().cross(ax).normalize(), e2 = ax.clone().cross(e1);
-  const coil = [], turns = 7, r = 0.016;
-  for (let k = 0; k <= turns * 14; k++) {
-    const t = k / (turns * 14), w = t * turns * Math.PI * 2, s = 0.18 + 0.64 * t;
-    coil.push(A.clone().addScaledVector(ax, s * L).addScaledVector(e1, Math.cos(w) * r).addScaledVector(e2, Math.sin(w) * r));
+  const outer=stations[0],inner=stations.at(-1),last=(stations.length-1)*seg,at=vs.length/3;
+  vs.push(...bucketSpace(0,outer[3],outer[0]),...bucketSpace(0,inner[3],inner[0]));
+  for(let j=0;j<seg;j++){
+    const b=(j+1)%seg;ix.push(at,b,j,at+1,last+j,last+b);
   }
-  p.add(pipe(coil, 0.0032, turns * 14, 5), C.gold, M.metal);
-  p.add(cyl(0.0065, a, b, 12), C.chrome, M.metal);
-  for (const [s, rr] of [[0.15, 0.013], [0.86, 0.011]]) { const c = A.clone().addScaledVector(ax, s * L); p.add(cyl(rr, c.clone().addScaledVector(ax, -0.008).toArray(), c.clone().addScaledVector(ax, 0.008).toArray(), 14), C.black, M.satin); }
-  for (const q of [A, Bv]) p.add(sphere(0.009, 0.009, 0.009, q.x, q.y, q.z, 12, 8), C.black, M.satin);
+  return bucketGeometry(vs,ix);
 }
-function bucketSlosher(d) {
-  const B = BUCKET, C = { pail: '#1d1e22', inner: '#2a2b30', frame: '#a07fd2', frameD: '#7653b0', black: '#18191d', chrome: '#c9ccd0', gold: '#c7ae63', white: '#eceaf0' };
-  const body = new Pieces(), ink = new Pieces();
-  body.add(pailShell(B), C.pail, M.gloss);
-  // rolled lip round the slanted mouth and the squid-wave logo on the inner upper wall
-  const lip = [];
-  for (let k = 0; k <= 40; k++) { const a = (k / 40) * Math.PI * 2, r = B.R - B.wall * 0.5, y = B.yc + Math.sin(a) * r; lip.push([Math.cos(a) * r, y, lipZ(B, y)]); }
-  body.add(pipe(lip, 0.0055, 72, 6), C.pail, M.gloss);
-  body.add(box(0.05, 0.0015, 0.04, 0, B.yc + B.R - B.wall - 0.0012, B.top - 0.05, 0.3), C.white, M.print);
-  // lavender side plates: lower rail under each flank rising along the lower lip into the upright arm
-  const X = B.R + 0.012, plate = [[0.03, -0.118], [0.33, -0.118], [0.357, -0.1], [0.352, -0.076], [0.322, -0.03], [0.302, 0.012], [0.292, 0.09],
-    [0.282, 0.17], [0.27, 0.222], [0.243, 0.232], [0.25, 0.19], [0.258, 0.1], [0.262, 0.03], [0.266, -0.012], [0.235, -0.055], [0.19, -0.07],
-    [0.17, -0.05], [0.14, -0.05], [0.125, -0.074], [0.05, -0.076], [0.03, -0.092]];
-  for (const sx of [-1, 1]) body.add(slab(plate, 0.016, sx * X, 0.004), C.frame, M.gloss);
-  // band round the lower half of the lip, joining the plates
-  const band = [];
-  for (let k = 0; k <= 20; k++) { const a = Math.PI + (k / 20) * Math.PI, r = B.R + 0.008, y = B.yc + Math.sin(a) * r; band.push([Math.cos(a) * (X - 0.002), y, lipZ(B, y) - 0.014]); }
-  body.add(pipe(band, 0.011, 40, 8), C.frame, M.gloss);
-  // rear U-frame behind the base: two uprights and a top bar, a lower cross rail joining the side rails
-  const UX = 0.066, UZ = 0.018, UT = 0.158;
-  body.add(pipe([[-UX, -0.1, UZ + 0.01], [-UX, UT - 0.012, UZ], [-UX + 0.012, UT, UZ], [UX - 0.012, UT, UZ], [UX, UT - 0.012, UZ], [UX, -0.1, UZ + 0.01]], 0.0105, 60, 8), C.frame, M.gloss);
-  body.add(box(2 * X, 0.026, 0.03, 0, -0.106, 0.04, 0.35), C.frameD, M.gloss);
-  // black right-hand grip upright in the U-frame (native pitcher grip at the origin)
-  body.add(cyl(0.0125, [0, -0.052, 0], [0, 0.052, 0], 16), C.black, M.rubber);
-  for (let k = -3; k <= 3; k++) body.add(ring(0.0128, 0.0014, 0, k * 0.013, 0, 'y', 4, 16), C.black, M.rubber);
-  body.add(pipe([[0, 0.05, 0], [0, 0.1, 0.006], [0, UT, UZ]], 0.008, 16, 6), C.frame, M.gloss);
-  body.add(pipe([[0, -0.05, 0], [0, -0.085, 0.01], [0, -0.1, 0.03]], 0.008, 16, 6), C.frame, M.gloss);
-  // left-hand rubber bar under the pail (native support grip) between the side rails
-  body.add(cyl(0.0115, [-X, -0.088, 0.2], [X, -0.088, 0.2], 16), C.black, M.rubber);
-  // top handle: black bar with chrome elbows down into the arms
-  const HY = 0.246, HZ = 0.252;
-  body.add(cyl(0.0125, [-X + 0.016, HY, HZ], [X - 0.016, HY, HZ], 16), C.black, M.rubber);
-  for (const sx of [-1, 1]) body.add(pipe([[sx * (X - 0.02), HY, HZ], [sx * (X - 0.004), HY - 0.004, HZ], [sx * X, HY - 0.018, HZ + 0.004], [sx * X, HY - 0.03, HZ + 0.008]], 0.0085, 14, 8), C.chrome, M.metal);
-  // coil-over shocks on the flanks, arm (upper, front) to the lower rail (rear)
-  for (const sx of [-1, 1]) shock(body, [sx * (X + 0.02), 0.1, 0.24], [sx * (X + 0.02), -0.062, 0.15], C);
-  ink.add(pailFill(B));
-  const zs = B.zb + B.wall + 0.003, ze = lipZ(B, B.fill) - 0.006, w = 2 * Math.sqrt((B.R - B.wall) ** 2 - (B.fill - B.yc) ** 2) - 0.006;
-  const surface = part(new Pieces().add(box(w, 0.003, ze - zs, 0, B.fill, (zs + ze) / 2, 0.22, 16, 4), '#ffffff', M.satin), [0, B.fill, (zs + ze) / 2], 'ink');
-  const out = rebuild(d, { body, ink, parts: { surface } });
-  // Carry grip (FAMILY_POSE): the right fist stays on the rear upright grip and the left hand reaches
-  // across the body onto the top handle, overhand (official movie xnGkyA7kgWr 0.5-1.1 s at rest; owner
-  // review 2026-10-18). The heave keeps the native under-bar support grip, so the attack is unchanged.
-  // handZ: thumb side along the bar (toward the kid's right); handY: from the fist back to the wrist.
-  out.s3CarryGrip = { L: { pos: V(0.085, HY, HZ), handZ: V(-1, 0, 0), handY: V(0.55, 0.35, -0.75) } };
+// Independent bowed backsplash: its lower edge leaves the throat open and
+// deliberately clears the unchanged muzzle point in the open throat.
+const bucketSpillEdge=(x)=>.0448-.012*(x/.099)**2-.009*x/.099;
+function bucketSplashCover(){
+  const pos=[],ind=[],n=24,f=[];
+  // The cover meets the upper lip at shallow shoulders.
+  for(let i=0;i<=n;i++){
+    const a=.30+i/n*(Math.PI-.65);
+    const x=.107*Math.cos(a)*(1+.032*Math.sin(a)), hi=.108*Math.sin(a);
+    f.push([x,hi,Math.min(hi-.003,bucketSpillEdge(x))]);
+  }
+  for(const h of [-.008,.002])for(const [x,top,bot] of f)
+    pos.push(...bucketSpace(x,top,h),...bucketSpace(x,bot,h+.010*(1-(x/.11)**2)));
+  const m=2*(n+1);
+  for(let k=0;k<n;k++){
+    const i=k*2,j=i+2;
+    ind.push(i,j,i+1,i+1,j,j+1,m+i,m+i+1,m+j,m+i+1,m+j+1,m+j);
+    ind.push(i,m+i,j,j,m+i,m+j,i+1,j+1,m+i+1,j+1,m+j+1,m+i+1);
+  }
+  ind.push(0,1,m,1,m+1,m,2*n,m+2*n,2*n+1,2*n+1,m+2*n,m+2*n+1);
+  for(let i=0;i<ind.length;i+=3)[ind[i+1],ind[i+2]]=[ind[i+2],ind[i+1]];
+  return bucketGeometry(pos,ind);
+}
+function bucketBrace(points, rx, half, seg){
+  const p=[],idx=[],steps=10;
+  const path=new THREE.CatmullRomCurve3(points.map(a=>V(...a)),false,'centripetal');
+  for(let i=0;i<=seg;i++){
+    const t=i/seg,u=path.getPointAt(t),dir=path.getTangentAt(t);
+    const c=Math.hypot(dir.y,dir.z)||1,f=rx(t),g=half(t);
+    for(let j=0;j<steps;j++){
+      const a=j/steps*2*Math.PI,cx=Math.cos(a),cy=Math.sin(a);
+      const sq=k=>Math.sign(k)*Math.abs(k)**.65;
+      p.push(u.x+f*sq(cx),u.y-dir.z/c*g*sq(cy),u.z+dir.y/c*g*sq(cy));
+    }
+  }
+  for(let k=0;k<seg;k++)for(let j=0;j<steps;j++){
+    const a=k*steps+j,b=k*steps+(j+1)%steps;idx.push(a,a+steps,b,b,a+steps,b+steps);
+  }
+  for(let i=1;i<steps-1;i++)idx.push(0,i,i+1,seg*steps,seg*steps+i+1,seg*steps+i);
+  return bucketGeometry(p,idx);
+}
+function bucketSpring(p, a, b, C) {
+  const A=V(...a),B=V(...b),axis=B.clone().sub(A),len=axis.length();axis.normalize();
+  const u=V(1,0,0).cross(axis).normalize(),v=axis.clone().cross(u),coil=[];
+  const turns=6,steps=48;
+  for(let k=0;k<=steps;k++){
+    const t=k/steps,w=t*turns*Math.PI*2,r=.017+.003*Math.sin(Math.PI*t);
+    coil.push(A.clone().addScaledVector(axis,(.17+.66*t)*len).addScaledVector(u,Math.cos(w)*r).addScaledVector(v,Math.sin(w)*r));
+  }
+  p.add(pipe(coil,.0034,steps,5),C.gold,M.metal);
+  p.add(cyl(.0071,a,b,12),C.chrome,M.metal);
+  for(const [t,r]of[[.12,.014],[.88,.013]]){
+    const c=A.clone().addScaledVector(axis,len*t);
+    p.add(cyl(r,c.clone().addScaledVector(axis,-.009),c.clone().addScaledVector(axis,.009),12),C.dark,M.satin);
+  }
+  for(const q of [A,B]){
+    p.add(sphere(.011,.010,.009,q.x,q.y,q.z,10,6),C.dark,M.satin);
+    const sign=Math.sign(q.x);
+    p.add(cyl(.005,[q.x,q.y,q.z],[q.x+sign*.011,q.y,q.z],10),C.chrome,M.satin);
+  }
+}
+function bucketSlosher(d,finish){
+  const deco=finish==='deco';
+  const C={pail:'#202020',cap:'#292827',frame:deco?'#6872a3':'#bc9cdb',
+    arm:deco?'#303036':'#c897d6',rear:deco?'#4b4951':'#ad86c1',
+    dark:'#252421',chrome:'#c7c6bd',gold:'#c6aa64',black:'#171715',white:'#ebe1ca'};
+  const body=new Pieces(),ink=new Pieces();
+  body.add(openBucketShell(),C.pail,M.satin);
+  body.add(bucketSplashCover(),C.cap,M.satin);
+  const lip=Array.from({length:43},(_,i)=>bucketEdge(BUCKET_FORM.outer.at(-1),i/42*Math.PI*2));
+  body.add(pipe(lip,.0043,42,6),C.pail,M.satin);
+  // Reinforced C-shaped saddle wraps below the lip, not over the opening.
+  const lower=Array.from({length:31},(_,i)=>bucketEdge([-.007,.118,.114,-.003],Math.PI+.04+i/30*(Math.PI-.08)));
+  body.add(pipeR(lower,t=>.0076+.0048*Math.sin(Math.PI*t),32,8),C.frame,M.gloss);
+  const HY=.246,HZ=.252;
+  for(const s of [-1,1]){
+    const side=(pts)=>pts.map(([x,y,z])=>[s*x,y,z]);
+    // Upper linkage has two distinct bends, narrowing the waist behind the
+    // mouth, then curving into the front lower saddle.
+    const arm=side([[.104,.226,.255],[.105,.190,.248],[.115,.166,.224],
+      [.125,.141,.181],[.123,.113,.157],[.119,.080,.159],[.112,.043,.186],
+      [.101,.004,.223],[.096,-.019,.242],[.101,-.036,.213],[.099,-.061,.170]]);
+    body.add(bucketBrace(arm,t=>.0075+.0046*Math.sin(Math.PI*t),t=>.008+.006*Math.sin(Math.PI*t),21),C.arm,M.gloss);
+    // Slim swept rear spreader runs outside the six-turn damper; the large
+    // central triangular hole remains genuine negative space.
+    const back=side([[.091,.105,.087],[.116,.077,.069],[.122,.039,.075],[.119,.013,.096],
+      [.115,-.021,.070],[.103,-.069,.063],[.078,-.118,.080],[.065,-.116,.125],[.088,-.084,.175],[.099,-.061,.170]]);
+    body.add(bucketBrace(back,t=>.007+.002*Math.sin(Math.PI*t),t=>.009+.004*t,18),C.rear,M.gloss);
+    // Short broad toe web ties the arm into the bottom cradle.
+    body.add(slab([[.082,-.123],[.119,-.122],[.175,-.088],[.240,-.026],[.226,-.015],
+      [.179,-.030],[.135,-.077]],.017,s*.071,.003),C.frame,M.gloss);
+    const a=[s*.123,.083,.142],b=[s*.097,-.073,.081];
+    bucketSpring(body,a,b,C);
+    body.add(cyl(.012,[s*.096,.225,.254],[s*.115,.225,.254],14),C.arm,M.gloss);
+    body.add(cyl(.0056,[s*.113,.225,.254],[s*.116,.225,.254],10),C.chrome,M.metal);
+    body.add(pipe(side([[.078,HY,HZ],[.103,HY-.003,HZ],[.111,HY-.014,.256],[.107,.224,.254]]),.0075,9,6),C.chrome,M.metal);
+    if(deco)for(let i=0;i<4;i++){
+      const z=.131+.021*i,y=-.083+.017*i,x=.084+.002*i;
+      const glyph=[[z-.008,y-.005],[z,y-.005],[z+.011,y+.003],[z+.002,y+.009],[z-.004,y+.009],[z+.002,y+.003]];
+      body.add(slab(glyph,.0016,s*x,.00045),C.black,M.print);
+      body.add(slab(glyph.map(([u,v])=>[z+(u-z)*.73,y+(v-y)*.68]),.0009,s*(x+.001),.00022),'#f0cf31',M.print);
+    }
+  }
+  // Existing hand sockets retain physical rubber handles at their exact old
+  // axes. The hidden upright is native support, not a second exterior bow.
+  body.add(cyl(.0125,[0,-.052,0],[0,.052,0],16),C.black,M.rubber);
+  body.add(pipe([[0,.051,0],[0,.062,.024],[0,.019,.054]],.0074,12,6),C.dark,M.satin);
+  body.add(pipe([[0,-.051,0],[0,-.077,.020],[0,-.089,.068]],.0074,12,6),C.dark,M.satin);
+  body.add(cyl(.0115,[-.057,-.088,.20],[.057,-.088,.20],16),C.black,M.rubber);
+  for(const s of[-1,1])body.add(pipe([[s*.056,-.088,.20],[s*.058,-.092,.180],[s*.072,-.096,.148]],.0068,7,5),C.dark,M.satin);
+  body.add(cyl(.0125,[-.092,HY,HZ],[.092,HY,HZ],16),C.black,M.rubber);
+  body.add(pipe([[-.084,.044,.078],[-.058,.055,.041],[.058,.055,.041],[.084,.044,.078]],.009,16,6),C.rear,M.gloss);
+  // Geometric brand-like mark on the static backsplash, intentionally not a
+  // copied texture. Align it to the inclined upper plate surface.
+  const mark=(points)=>{
+    const g=frontSlab(points,.0006,.013,.0001);
+    const p=g.attributes.position;
+    for(let i=0;i<p.count;i++){
+      const x=p.getX(i),y=p.getY(i),crest=.108*Math.sqrt(1-(x/.111)**2);
+      const t=Math.max(0,Math.min(1,(crest-y)/(crest-bucketSpillEdge(x))));
+      p.setZ(i,p.getZ(i)-.010+.010*t*(1-(x/.11)**2));
+    }
+    g.computeVertexNormals();
+    g.rotateX(-BUCKET_FORM.tilt).translate(0,BUCKET_FORM.y,BUCKET_FORM.z);
+    return g;
+  };
+  body.add(mark([[-.043,.067],[-.036,.082],[-.022,.092],[-.008,.090],
+    [.000,.081],[-.003,.074],[-.011,.082],[-.023,.085],[-.028,.076],[-.018,.068],
+    [-.020,.061],[-.038,.059]]),C.white,M.print);
+  for(let i=0;i<3;i++)body.add(mark([[-.008+i*.008,.061],[-.005+i*.008,.069],
+    [.000+i*.008,.070],[-.002+i*.008,.061]]),C.white,M.print);
+  // A shallow pool on the well floor is contained by, but shows just above,
+  // the sloped lower lip. An oval cross section avoids an artificial flat slab.
+  const pool=Array.from({length:26},(_,j)=>{
+    const a=j/26*2*Math.PI;return[.057*Math.cos(a),.177+.042*Math.sin(a)];
+  });
+  ink.add(topSlab(pool,.0015,.008,.00034));
+  const sy=.020,sz=.166;
+  const surface=part(new Pieces().add(box(.060,.003,.070,0,sy,sz,.22,16,4),'#ffffff',M.satin),[0,sy,sz],'ink');
+  const out=rebuild(d,{body,ink,parts:{surface}});
+  out.s3CarryGrip={ L:{pos:V(.085,HY,HZ),handZ:V(-1,0,0),handY:V(.55,.35,-.75)} };
   return out;
 }
 
@@ -697,6 +966,13 @@ function carryGrip(ch, dt, P, C, s) {
     d.handL.pos.lerpVectors(base.handL.pos, g.L.pos, k); d.handL.quat.slerpQuaternions(base.handL.quat, g.L.quat, k);
     d.gripL.pos.lerpVectors(base.gripL.pos, cg.L.pos, k);
   }
+  // Clear the right thigh by tilting the Machine around the rear grip and
+  // support wrist. Moving the wrist target would feed back into the next
+  // shot through shoulder reach. The carry tilt is gone before release.
+  if (base.modelId === 's3-slosher-launcher') {
+    w.off.quaternion.copy(base.inHand.quat);
+    if (k > 0) w.off.rotateOnAxis(_x.copy(d.handL.pos).normalize(), -(0.24 + 0.54 * gw - 0.23 * run) * k);
+  }
   if (g.R) {
     d.handR.pos.lerpVectors(base.handR.pos, g.R.pos, k); d.handR.quat.slerpQuaternions(base.handR.quat, g.R.quat, k);
     d.gripR.pos.lerpVectors(base.gripR.pos, cg.R.pos, k);
@@ -773,8 +1049,8 @@ export const MODELS = Object.fromEntries(Object.entries(CFG).map(([id, c]) => [i
     : id === 's3-slosher-launcher' ? 'Wmn_Slosher_Launcher'
     : id === 's3-slosher-bathtub' ? 'Wmn_Slosher_Bathtub'
     : id === 's3-slosher-washtub' ? 'Wmn_Slosher_Washtub' : 'Wmn_Slosher_Double',
-  build: d => {
-    const out = (BUILD3D[id] || (dd => model(dd, c)))(d);
+  build: (d, finish) => {
+    const out = (BUILD3D[id] || (dd => model(dd, c)))(d, finish);
     if (CARRY_GRIP[id]) out.s3CarryGrip = { L: CARRY_GRIP[id] };
     return out;
   },
@@ -791,3 +1067,17 @@ export const MODELS = Object.fromEntries(Object.entries(CFG).map(([id, c]) => [i
   ...(id === 'slosher' ? { nativeCarry: true, hold: { aim: { r: [-0.8, 0.05, 0] }, twoCarry: 1,
     carry: { p: [-0.48, 0.56, 0], r: [0.2, 0.5, 0] }, walk: { p: [-0.58, 0.72, -0.08], r: [0.2, 0.4, 0] }, run: { p: [-0.6, 0.74, -0.06], r: [0.2, 0.3, -0.25] } } } : {}),
 }]));
+
+// SplatNet 3 preview and Nintendo's published reference shapes. All finishes
+// keep the corresponding base's exact hold, scale, grip and muzzle.
+export const SLOSHER_REFERENCE_VARIANTS=Object.fromEntries([
+  ['Slosher_Strong_01','slosher','deco','Slosher Deco','Slosher_Deco'],
+  ['Slosher_Diffusion_01','s3-slosher-diffusion','nouveau','Tri-Slosher Nouveau','Tri-Slosher_Nouveau'],
+  ['Slosher_Diffusion_02','s3-slosher-diffusion','ash','Tri-Slosher ASH-N','Tri-Slosher_ASH-N'],
+  ['Slosher_Launcher_01','s3-slosher-launcher','neo','Sloshing Machine Neo','Sloshing_Machine_Neo'],
+].map(([sourceRow,baseId,finish,name,ref])=>[sourceRow,Object.freeze({
+  ...MODELS[baseId],sourceRow,baseId,name,visualStatus:'reference-shaped-procedural',
+  sourceUrl:'https://github.com/Leanny/splat3/blob/7280ff9cde8bb1c5dcef46c700c326471584d2e6/images/weapon/Wst_'+sourceRow+'.png',
+  stockReference:'https://splatoonwiki.org/wiki/File:S3_Weapon_Main_'+ref+'.png',
+  build:d=>MODELS[baseId].build(d,finish),
+})]));

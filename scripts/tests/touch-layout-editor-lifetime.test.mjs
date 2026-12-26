@@ -3,9 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { adaptBuildSource } from '../inkwave-source-composition.mjs';
+import { createTouchRelayout } from '../../patches/local-quality/touch-relayout.mjs';
 
 const raw = fs.readFileSync(new URL('../../inkwave-public/src/core/mobile.js', import.meta.url), 'utf8');
 const composed = adaptBuildSource('src/core/mobile.js', raw);
+const gameCode = adaptBuildSource('src/main.js', fs.readFileSync(new URL('../../inkwave-public/src/main.js', import.meta.url), 'utf8'));
+const onScreenAt = gameCode.indexOf('\n  _onScreen(s) {');
+assert(onScreenAt > 0);
+const screenChange = gameCode.slice(onScreenAt, gameCode.indexOf('\n  }', onScreenAt) + 4);
 const method = name => { const a = composed.indexOf('\n  '+name+'('); assert(a >= 0, name); const b = composed.indexOf('\n  }', a); return composed.slice(a, b+4); };
 const a = composed.indexOf('function installTouchLayout('), b = composed.indexOf('\ninstallTouchLayout(MobileInput, CONTROLS);', a);
 assert(a >= 0 && b > a);
@@ -37,7 +42,7 @@ function fixture() {
   const store=new Map();let failSave=false;
   const localStorage={setItem(k,v){if(failSave)throw Error('quota');store.set(k,v);},getItem:k=>store.get(k)||null};
   const ctx={document,window,innerWidth:844,innerHeight:390,structuredClone,localStorage,clamp:(v,a,b)=>Math.max(a,Math.min(b,v)),layoutUnit:()=>390,getComputedStyle:()=>({getPropertyValue:()=>''}),AbortController};
-  const Mobile=vm.runInNewContext(`${controlsSource}\nclass MobileInput { _install(){} _layoutAll(){} _layoutOne(){} _syncVisible(){} _drawStick(){} resetPointers(){} reset(){} ${['_cfg','_box','_editAction','_editScale'].map(method).join('\n')} }\n${composed.slice(a,b)}\ninstallTouchLayout(MobileInput, CONTROLS); MobileInput;`,ctx);
+  const Mobile=vm.runInNewContext(`${controlsSource}\nclass MobileInput { _install(){} _layoutAll(){} _layoutOne(){} _syncVisible(){} _drawStick(){} resetPointers(){} reset(){} ${['setVisible','_cfg','_box','_editAction','_editScale'].map(method).join('\n')} }\n${composed.slice(a,b)}\ninstallTouchLayout(MobileInput, CONTROLS); MobileInput;`,ctx);
   const m=new Mobile();controls=Object.fromEntries(['stick','fire','brushFire','squid','jump','sub','special','map','cameraReset','gyro','pause'].map(id=>{const e=new Element();e.querySelector=()=>e.children[0];return[id,e];}));
   Object.assign(m,{root,els:controls,_abort:new AbortController(),layout:{fire:{ax:'r',ay:'b',dx:.2,dy:.3,s:1.1}},_safeBox:{l:0,r:0,t:0,b:0},_H:390,_stick:{},s:{touchScale:1},pressed:new Set(),editing:false,owner:{},_hitButton:()=>null});
   m._install();
@@ -85,4 +90,53 @@ test('switching firing hands is draft-only, preserves other edits and ignores la
   assert.equal(f.m.layout.jump, undefined);
   f.event(f.actions.cancel, 'click');
   assert.equal(snapshot(f.m), saved);
+});
+
+
+test('a routed result or return to play retires the abandoned settings overlay and restores only saved controls', () => {
+  for (const route of ['results', 'main', null]) {
+    const f = fixture();
+    const Main = vm.runInNewContext(`(class { ${screenChange} })`, {
+      G: { mode: route === 'main' ? 'menu' : 'match' }, releaseTitleDemoBudget() {},
+    });
+    const game = Object.assign(new Main(), { input: { mobile: f.m } });
+    f.m.openEditor();f.event(f.actions.preset,'click');f.event(f.actions.save,'click');
+    const saved = snapshot(f.m);
+    const retiredField = f.document.activeElement = f.size;
+    let closed = 0;
+    f.m.openEditor(save => { assert.equal(save,false);closed++; });
+    f.event(f.actions.preset,'click');assert.notEqual(snapshot(f.m),saved);
+    const nextField = f.document.activeElement = f.editor;
+    game._onScreen(route);
+    assert.equal(f.m.editing,false);
+    assert.equal(closed,1);
+    assert.equal(f.m.visible,route === null);
+    assert.equal(snapshot(f.m),saved);
+    assert.equal(f.store.get('inkwave.touchLayout'),saved);
+    assert.equal(f.document.activeElement,nextField,'retired settings input never takes focus on the new screen');
+    assert.notEqual(f.document.activeElement,retiredField);
+    f.event(f.actions.save,'click');game._onScreen(route);
+    assert.equal(closed,1);
+    assert.equal(snapshot(f.m),saved);
+  }
+});
+
+test('rotating within the editor retains the unsaved draft and does not persist it', () => {
+  const f = fixture();
+  let frame;
+  const env = { innerWidth: 844, innerHeight: 390, orientation: 0,
+    requestAnimationFrame: cb => { frame = cb; return 1; }, cancelAnimationFrame: () => { frame = null; } };
+  f.m.gyro = { resync() {} };
+  f.m.openEditor();
+  f.event(f.actions.preset,'click');
+  const draft = snapshot(f.m);
+  const relayout = createTouchRelayout(f.m,env);
+  env.orientation = 90;env.innerWidth = 390;env.innerHeight = 844;
+  relayout({ type: 'orientationchange' });
+  frame();
+  assert.equal(f.m.editing,true);
+  assert.equal(snapshot(f.m),draft);
+  assert.equal(f.store.size,0);
+  f.event(f.actions.save,'click');
+  assert.equal(f.store.get('inkwave.touchLayout'),draft);
 });

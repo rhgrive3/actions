@@ -85,7 +85,11 @@ test('H1: a zones bench match charges special gains to the dominated team', () =
   assert.equal(r.status, 0, r.stderr);
   const row = JSON.parse(fs.readFileSync(path.join(dir, 'z.jsonl'), 'utf8').trim());
   assert.ok(Array.isArray(row.ranked.gains), 'zones result must record ranked special gains');
-  assert.ok(row.ranked.gains[0] > 0, `dominated team must accumulate special-gain points, got ${row.ranked.gains}`);
+  // Which team loses the zone depends on match flow, so read it from the
+  // remaining counts instead of pinning a side.
+  const [left, right] = row.ranked.counts, dominated = left > right ? 0 : 1;
+  assert.notEqual(left, right, 'one team must dominate the zone');
+  assert.ok(row.ranked.gains[dominated] > 0, `dominated team ${dominated} must accumulate special-gain points, got ${row.ranked.gains}`);
 });
 
 // H2 (PR #2099 external review): the bench loop must continue through zones

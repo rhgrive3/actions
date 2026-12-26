@@ -1,5 +1,47 @@
 // Build-only changes to display work. Keep gameplay/input owners unchanged.
 export function adaptSettingsHudQueue(rel, code, once) {
+  if (rel === 'src/main.js') {
+    code = once(code,
+      'function saveJSON(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* private mode */ } }',
+      'function saveJSON(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); return true; } catch { return false; } }',
+      'return the result of the existing settings write');
+    code = once(code, '      setSettings: (partial) => self._setSettings(partial),',
+      '      setSettings: (partial) => self._setSettings(partial),\n      settingsSaveSucceeded: () => self._settingsSaveSucceeded,',
+      'read the latest settings save receipt without storage I/O');
+    code = once(code, "    applyAimSettingsChange(this.settings, partial);\n    saveJSON('inkwave.settings', this.settings);",
+      `    const priorLang = this.settings.lang;
+    applyAimSettingsChange(this.settings, partial);
+    this._settingsSaveSucceeded = saveJSON('inkwave.settings', this.settings);
+    // Only language needs a reload to apply. Keep the prior selection when
+    // the requested language cannot be read back on the next page.
+    if (!this._settingsSaveSucceeded && 'lang' in partial) this.settings.lang = priorLang;`,
+      'keep ordinary settings live but do not adopt an unsaved language');
+  }
+  if (rel === 'src/ui/menus.js') {
+    code = once(code, `      safeCall(() => this.api.setSettings && this.api.setSettings({ lang: value }));
+      if (value !== LANG) setTimeout(() => location.reload(), 180);`,
+      `      if (this._langReloadTimer != null) clearTimeout(this._langReloadTimer);
+      this._langReloadTimer = null;
+      safeCall(() => this.api.setSettings && this.api.setSettings({ lang: value }));
+      if (this.api?.settingsSaveSucceeded?.() === false) {
+        this._scr?.refreshControl?.('lang');
+        this.toast(LANG === 'ja' ? '言語を保存できなかったため、再読み込みしません。' : 'Could not save the language. The page was not reloaded.', { kind: 'error' });
+        return;
+      }
+      if (value !== LANG) this._langReloadTimer = setTimeout(() => {
+        this._langReloadTimer = null;
+        location.reload();
+      }, 180);`, 'do not reload on language storage failure');
+    code = once(code, "      if (destroyed) return;\n      saved.lastChild.textContent = tr('Saved!');",
+      `      if (destroyed) return;
+      if (this.api?.settingsSaveSucceeded?.() === false) {
+        clearTimeout(savedTimer); savedTimer = null;
+        saved.lastChild.textContent = LANG === 'ja' ? '保存できません。このタブでのみ有効' : 'Not saved · this tab only';
+        return;
+      }
+      saved.lastChild.textContent = tr('Saved!');`,
+      'show failed settings persistence until a successful change');
+  }
   if (rel === 'src/ui/menu-art.js') {
     const start = code.indexOf('function previewAimAssist(ctx) {');
     const end = code.indexOf('\nfunction previewAimMouse(', start);

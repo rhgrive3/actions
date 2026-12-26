@@ -18,7 +18,7 @@ function bounded(value){
  }
  return visit(value,0);
 }
-const PAINT_KINDS=new Set([0,'shot','line','blast','bomb','trail','drop','roll','rollFloor','speck','source-shot','source-splash','ink-shot','ink-slosh','ink-brush','ink-flick','ink-contact']);
+const PAINT_KINDS=new Set([0,'shot','line','blast','bomb','trail','drop','roll','rollFloor','speck','source-shot','source-splash','ink-shot','ink-slosh','ink-brush','ink-flick','ink-contact','ink-spray','ink-drip']);
 function common(c){
  if(!Array.isArray(c)||(c.length!==11&&c.length!==12))return false;
  for(let i=0;i<8;i++)if(i===2?!PAINT_KINDS.has(c[i]):typeof c[i]!=='number'||!Number.isFinite(c[i]))return false;

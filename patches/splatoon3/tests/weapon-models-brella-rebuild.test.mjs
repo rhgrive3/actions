@@ -1,21 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 import { fixture } from './source-fixture.mjs';
 import { BRELLA_APERTURE } from '../runtime/brella-aperture.mjs';
 const IDS = ['s3-shelter-normal','s3-shelter-wide','s3-shelter-focus'];
-const MUZZLE = [.62,.872,.622], LEFT = [.09,.14,.08];
+const MUZZLE = [.62,.872,.622], LEFT = [.18,.16,.17];
 let promise;
 const prod = () => promise ??= fixture({fullRuntime:true,includeCharacter:true,productionComposition:true,realProjectiles:true,
   extraExports:"export { getWeaponDef } from './inkwave-public/src/game/character-weapons.js';\nexport * as REG from './patches/splatoon3/runtime/weapon-models/registry.mjs';\nexport { installMainWeaponCatalogRuntime } from './patches/splatoon3/runtime/main-weapon-catalog.mjs';"})
   .then(f=>{f.installMainWeaponCatalogRuntime(f.installedRuntime,f.profile);return f;});
-function geometryHash(d) {
-  const h=crypto.createHash('sha256');
-  for(const g of[d.body,d.ink]){for(const [name,a]of Object.entries(g.attributes)){h.update(name);h.update(new Uint8Array(a.array.buffer));}h.update(new Uint8Array(g.index.array.buffer));}
-  return h.digest('hex');
-}
-test('the uncircled Undercover geometry remains byte-for-byte identical to main b078c379',async()=>{
-  const f=await prod();assert.equal(geometryHash(f.getWeaponDef('s3-shelter-compact')),'32d6a447e302a3c2e2d670152f70a71250207535d2723536560610146495c021');
+test('the rebuilt Undercover has a full curled stock and an asymmetric shield, at its family handhold and original muzzle',async()=>{
+  const f=await prod(),id='s3-shelter-compact',d=f.getWeaponDef(id);
+  assert.deepEqual(Array.from(d.muzzle.toArray()),[0,.075,.605]);
+  assert.deepEqual(Array.from(d.gripR.pos.toArray()),[0,0,0]);
+  assert.deepEqual(Array.from(d.gripL.pos.toArray()),[0,.075,.18]);
+  assert.deepEqual(Array.from(d.parts.canopy.pivot.toArray()),[0,.075,.58]);
+  assert.equal(typeof f.REG.weaponModelSpec(id).pose,'function','the Undercover uses the shared Brella hold');
+  assert.equal(d.detachedCanopyInk,undefined,'no detach route added');
+  const body=d.bodyStatic.attributes.position;let x=-Infinity,z=Infinity;
+  for(let i=0;i<body.count;i++)if(body.getY(i)<-.065){x=Math.max(x,body.getX(i));z=Math.min(z,body.getZ(i));}
+  assert.ok(x>.077 && z<-.123,'the new visible hook actually curls out and back below the unchanged grip');
+  const cloth=d.parts.canopy.geo.attributes.position;
+  let upperDepth=Infinity,lowerDepth=Infinity;
+  for(let i=0;i<cloth.count;i++){
+    const y=cloth.getY(i),z=cloth.getZ(i);
+    if(y>.027)upperDepth=Math.min(upperDepth,z);
+    if(y<-.027)lowerDepth=Math.min(lowerDepth,z);
+  }
+  assert.ok(Number.isFinite(upperDepth)&&Number.isFinite(lowerDepth));
+  assert.ok(upperDepth-lowerDepth>.16,'real cloth depth is no longer mirror-symmetric');
 });
 test('rebuilt canopies preserve grips, shot sockets, merged geometry and cached definitions',async()=>{
   const f=await prod(),report=[];
@@ -34,6 +46,48 @@ test('rebuilt canopies preserve grips, shot sockets, merged geometry and cached 
     report.push({id,triangles,bytes});
   }
   console.log('BRELLA_REBUILD_METRICS '+JSON.stringify(report));
+});
+test('Tenta folded cloth keeps hand clearance, and its actual open surface and raised rails have the rebuilt depth',async()=>{
+  const f=await prod(),T=f.THREE,id='s3-shelter-wide',d=f.getWeaponDef(id);
+  const mat=new T.MeshBasicMaterial({side:T.DoubleSide});
+  const parts=Object.fromEntries(['canopy','canopyInk'].map(key=>{
+    const p=d.parts[key],m=new T.Mesh(p.geo,mat);m.position.copy(p.pivot);return [key,m];
+  }));
+  try{
+    const w={def:d,parts,ps:{bo:1,bv:1}},animate=f.REG.weaponModelSpec(id).animate;
+    animate(w,{dt:0,runner:{catalogState:{canopy:{open:true,launched:false}}}});
+    const meshes=Object.values(parts),bounds=new T.Box3(),ray=new T.Raycaster();
+    for(const m of meshes){m.updateMatrixWorld(true);bounds.expandByObject(m,true);}
+    assert.ok(bounds.max.z-bounds.min.z>.35,'the new deep roof and frame are real 3D geometry');
+    assert.ok(bounds.min.x>-1.55&&bounds.max.x<1.55,'maximum width stays in the old envelope');
+    for(const [x,y,z] of [[0,.67,.68],[1.26,.79,.66]]){
+      ray.set(new T.Vector3(x,d.parts.canopy.pivot.y+y,2),new T.Vector3(0,0,-1));
+      const hit=ray.intersectObjects(meshes,false)[0];
+      assert.ok(hit && hit.point.z<z && hit.point.z>.54,'the actual inner/diagonal eave has measurable rear fall-off');
+    }
+    w.ps.bo=0;animate(w,{dt:0,runner:{catalogState:{canopy:{open:false,launched:false}}}});
+    const v=new T.Vector3(),axis=d.gripR.handZ;
+    for(const m of meshes){
+      m.updateMatrixWorld(true);
+      const p=m.geometry.attributes.position;
+      for(let i=0;i<p.count;i++){
+        v.fromBufferAttribute(p,i).applyMatrix4(m.matrixWorld).sub(d.gripR.pos);
+        const y=v.dot(axis);if(y<-.040||y>.033)continue;
+        assert.ok(v.addScaledVector(axis,-y).length()>.018,'no folded cloth vertex enters the hand socket');
+      }
+    }
+  }finally{mat.dispose();}
+});
+test('the recycled catch is actually proud of its steel rim on both kits, at the original lamp pivot',async()=>{
+  const f=await prod();
+  for(const id of ['s3-shelter-focus','s3-shelter-focus-01']){
+    const d=f.getWeaponDef(id),lamp=d.parts.led,a=lamp.geo.attributes.position;
+    assert.deepEqual(Array.from(lamp.pivot),[0,.075,.614]);
+    const radial=Array.from({length:a.count},(_,i)=>Math.hypot(a.getX(i),a.getY(i)));
+    const tip=Array.from({length:a.count},(_,i)=>a.getZ(i)+lamp.pivot.z);
+    assert.ok(Math.max(...radial)>.036,'green/violet catch clears the recess');
+    assert.ok(Math.max(...tip)>d.muzzle.z+.0106,'some of the real catch goes beyond the cover rather than glowing inside metal');
+  }
 });
 test('30/60/120 Hz open, fold, launch, break and reappear remain read-only finite animations',async()=>{
   const f=await prod();
@@ -89,6 +143,6 @@ test('sustained guard matches the existing shield plane while walking, pitched a
     assert.ok(count>0,id+' sampled guard at '+hz);assert.ok(maxAngle<6,id+' shield normal '+maxAngle);assert.ok(maxCentre<.05,id+' shield plane offset '+maxCentre);assert.ok(maxGrip<.008,id+' hand contact '+maxGrip);
     rows.push({id,hz,yaw,speed,pitch,count,maxAngle,maxCentre,maxGrip});a.weaponRunner.reset();ch.dispose();G.scene.remove(ch.root);
   }
-  assert.equal(f.REG.weaponModelSpec('s3-shelter-compact').pose,undefined,'uncircled pose untouched');
+  assert.equal(typeof f.REG.weaponModelSpec('s3-shelter-compact').pose,'function','the Undercover Brella has the family hold; guardPose keeps skipping it (no GUARD_PLANE entry)');
   console.log('BRELLA_GUARD_ALIGNMENT '+JSON.stringify(rows));
 });

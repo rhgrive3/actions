@@ -86,6 +86,7 @@ function coolerVisual(owner, pos, THREE, G) {
   const group=createTacticooler(owner.color || G.teamColors?.[owner.team] || 0xffcc33, THREE);
   group.position.copy(pos); G.scene.add(group); return group;
 }
+export { sensorVisual as createWorkerSensorVisual, poseSensorVisual as poseWorkerSensorVisual, releaseVisual as retireWorkerSupportVisual, coolerVisual as createWorkerCoolerVisual };
 export function registerSupportKit({ WEAPONS, SUB, SPECIALS, SUB_ICONS, SPECIAL_ICONS, WEAPON_ORDER }) {
   if (!WEAPONS.shooter || !SUB.bomb) throw new Error('support kit requires the installed Shooter and sub registry');
   if (WEAPONS.support || SUB.pointSensor || SPECIALS.tacticooler) throw new Error('support kit registered twice');
@@ -326,7 +327,7 @@ export function installSupportGameplay(api) {
     const state=this.specialActive;state.t+=dt;
     const enemy=!!this.onEnemy;
     if(state.phase==='hold'){
-      const throwRequested=(state.subHeld&&!this.intent.sub)||(!state.fireHeld&&this.intent.fire);
+      const throwRequested=(state.subHeld&&(!this.intent.sub||this.intent.subTouchEnd===1))||(!state.fireHeld&&this.intent.fire);
       state.subHeld=!!this.intent.sub;state.fireHeld=!!this.intent.fire;
       this.form=this.intent.squid?'squid':'kid';this._horizontal?.(dt,this.form==='squid',enemy);this._integrate?.(dt,this.form==='squid',enemy);
       if(throwRequested){state.phase='throw';state.t=0;this.form='kid';this.character?.trigger?.('throw');}

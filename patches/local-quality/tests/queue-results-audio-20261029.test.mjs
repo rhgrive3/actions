@@ -1,4 +1,5 @@
 import { turfPoints } from '../../splatoon3/runtime/special-paint-rate.mjs';
+import { presentResultPodium } from '../result-continuation.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
 import {parse} from '../../loading-cache/vendor/acorn.mjs';
 import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
@@ -10,7 +11,7 @@ function fixture(won=true){
  let time=0,serial=0;const timers=new Map(),calls=[];
  const clock={setTimeout(fn,delay){const id=++serial;timers.set(id,{fn,at:time+delay});return id;},clearTimeout(id){timers.delete(id);},advance(ms){time+=ms;for(const [id,item] of [...timers])if(item.at<=time){timers.delete(id);item.fn();}}};
  const G={netm:null,net:undefined,teamHex:['a','b'],teamColors:['a','b'],music:{play:(...args)=>calls.push(['music',...args])},audio:{play:(...args)=>calls.push(['cue',...args]),init(){}}};
- const globals={G,turfPoints,...clock,TEAM_NAMES:['a','b'],WEAPONS:[],PROGRESSION:{xpForLevel:()=>100},normalizeQueueProfile(){},turfExperience:()=>({total:0}),settleProgression(){},saveJSON(){},nativeStageEnabled:false,UNAVAILABLE_NATIVE_STAGES:[],isRankedMode:()=>false,validStartRoster:()=>true};
+ const globals={G,turfPoints,presentResultPodium,...clock,TEAM_NAMES:['a','b'],WEAPONS:[],PROGRESSION:{xpForLevel:()=>100},normalizeQueueProfile(){},turfExperience:()=>({total:0}),settleProgression(){},saveJSON(){},nativeStageEnabled:false,UNAVAILABLE_NATIVE_STAGES:[],isRankedMode:()=>false,validStartRoster:()=>true};
  const Game=vm.runInNewContext('class Game {'+[...methods.values()].join('\n')+'};Game',globals);
  const game=new Game();Object.assign(game,{profile:{level:1,xp:0,matches:0,wins:0,totalTurf:0},palette:{names:['a','b']},mapDef:{name:'fixture',id:'fixture'},settings:{difficulty:'normal'},input:{exitLock(){}},rig:{overview(){}},hud:{hideSplatted(){},setVisible(){},judge:()=>Promise.resolve()},showcase:{showResults(){}},menus:{current:null,showResults(){},show(name){this.current=name;}}});
  const match={state:'judge',local:{team:0,stats:{turf:100}},result:{coverage:[.6,.4],winner:won?0:1,mode:'turf'},actors:[],setState(state){this.state=state;}};game.match=match;

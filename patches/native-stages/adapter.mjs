@@ -46,7 +46,7 @@ export function adaptNativeStages(rel,code){
     if (unavailable) { this.toast(unavailable.name + '：' + unavailable.reason); return; }`);
  }
  if(rel==='src/main.js'){
-  code="import { nativeStageEnabled, NATIVE_IDS, UNAVAILABLE_NATIVE_STAGES } from '../patches/native-stages/runtime/registry.mjs';\nimport { buildNativeWorld, releaseNativeWorld, nativeSpawnYaw, nativeArenaBasis, showNativeWorldRecovery } from '../patches/native-stages/runtime/engine.mjs';\n"+code;
+  code="import { nativeStageEnabled, NATIVE_IDS, UNAVAILABLE_NATIVE_STAGES } from '../patches/native-stages/runtime/registry.mjs';\nimport { buildNativeWorld, releaseNativeWorld, nativeWorldNeedsGpuRebuild, nativeSpawnYaw, nativeArenaBasis, showNativeWorldRecovery } from '../patches/native-stages/runtime/engine.mjs';\n"+code;
   // #1723: _buildWorld (legacy and native) is asynchronous. During legacy
   // lightmap fetch, the old native paint target is already disposed and the
   // legacy decor has not been published. The fixed 60Hz frame may keep
@@ -109,6 +109,7 @@ const game = new Game();`);
     }
     this.rig.cinematic(from, to, lookFrom, lookTo, 3.6, () => {});`);
   once('if (this._builtQuality !== this.settings?.quality) applyRuntimeWorldQuality(this, this.settings, this.mobile, { G, effectiveQuality, dressingFor, THREE });', 'if (this._builtQuality !== this.settings?.quality) await applyRuntimeWorldQuality(this, this.settings, this.mobile, { G, effectiveQuality, dressingFor, THREE });');
+  once('    if (this.layoutId === layoutId) {', '    if (this.layoutId === layoutId && !(this.nativeWorld && nativeWorldNeedsGpuRebuild(this))) {');
   once('    this._builtQuality = this.settings?.quality;',`    if (nativeStageEnabled && NATIVE_IDS.includes(layoutId)) {
       await buildNativeWorld(this, map, worldCurrent); return;
     }
@@ -188,6 +189,13 @@ const game = new Game();`);
  if(rel==='src/world/paint.js'){
   code="import { nativeContactFace, nativeContactCoplanar, nativeFaceLockFace, nativeFaceLockCoplanar } from '../../patches/native-stages/runtime/native-paint.mjs';\nimport { initNativeGrid, layoutNativePaint } from '../../patches/native-stages/runtime/engine.mjs';\n"+code;
   once('  _layout(maxDensity) {','  _layout(maxDensity) {\n    if (this.level.native) return layoutNativePaint(this, maxDensity);');
+  // The optional detail pass consumes the exact submitted draw, after owner
+  // clipping, body mode and atlas bounds were resolved.
+  once('    if (u1 <= u0 || v1 <= v0) return;\n    const q = this.quads++;',
+       `    if (u1 <= u0 || v1 <= v0) return;
+    const detail = this.nativeDetail;
+    if (detail && (detail.authoredMode || G.netm)) detail.recordAuthoredQuad(f,u0,u1,v0,v1,lu,lv,dn,R,team,seed,kind,sdu,sdv,sa,tn,dT,dripOnly);
+    const q = this.quads++;`);
   // #1671: same ids/order as queryBlocks plus the loop's own first y rejection.
   once('    const ids = this.level.queryBlocks(center.x - reach, center.z - reach, center.x + reach, center.z + reach, this._qb || (this._qb = []));',
    '    const contactFace = nativeContactFace(this.level, opts.face, opts.kind);\n    // A native face lock searches the band so coplanar charts of the struck surface are candidates too.\n    const lockFace = contactFace ? null : nativeFaceLockFace(this.level, opts.face, opts.kind);\n    const faceIds = !contactFace && !lockFace && Number.isInteger(opts.face) && opts.face >= 0 ? this.level.queryFaceBlock?.(opts.face, this._qb || (this._qb = [])) : null;\n    const ids = faceIds || (this.level.queryBlocksBand ? this.level.queryBlocksBand(center.x - reach, center.z - reach, center.x + reach, center.z + reach, this._qb || (this._qb = []), center.y, reach, 0) : this.level.queryBlocks(center.x - reach, center.z - reach, center.x + reach, center.z + reach, this._qb || (this._qb = [])));');
@@ -286,7 +294,8 @@ const game = new Game();`);
  }
  if(rel==='patches/splatoon3/runtime/ranked/rainmaker.mjs'){
   code="import { nativeRetreatCoordinate } from '../../../native-stages/runtime/engine.mjs';\n"+code;
-  once('const retreat = this._isRetreating(team, pos[2]);', 'const retreat = this._isRetreating(team, nativeRetreatCoordinate(this.config, pos));');
+  once('_retreatCoordinate(pos, fallback = pos[2]) { return fallback; }',
+    '_retreatCoordinate(pos, fallback = pos[2]) { return nativeRetreatCoordinate(this.config, pos, fallback); }');
  }
  if(rel==='patches/splatoon3/runtime/paint-ownership.mjs'){
   code="import { nativePieceHasInterior, nativeAncillaryCanClaim, nativeAncillaryMaskFind, nativeAncillaryMaskStore, nativeAncillaryMaskReplace, nativeSettledAncillarySlot, nativeSettledAncillaryMatches, nativeStoreSettledAncillary } from '../../native-stages/runtime/native-paint.mjs';\n"+code;
@@ -326,7 +335,8 @@ const game = new Game();`);
   // their own, and most of its pieces miss any one small chart. Build only the
   // pieces that can touch this face's cells; such a mask belongs to this face
   // alone, so it is used in place and never enters the shared cache.
-  once('    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract, cells);', `    const nativeDirect = isNative && (localSlam || !floorSettled && tn < 1.45);
+  once('    const mask = prepareAncillary(g, face, lu, lv, dn, sdu, sdv, sa, tn, dT, activeContract, cells);', `    // A stamp of rays alone settles for good in this pass: nothing reads its cache.
+    const nativeDirect = isNative && (localSlam || !floorSettled && (tn < 1.45 || raysOnly));
     if (isNative && !nativeDirect && !nativeSlot) {
       const pool = paint._nativeMaskPool || (paint._nativeMaskPool = []);
       nativeSlot = pool[nativeDepth] || (pool[nativeDepth] = {

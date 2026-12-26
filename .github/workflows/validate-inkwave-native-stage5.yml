@@ -69,6 +69,9 @@ jobs:
         run: python -m pip install --disable-pip-version-check -r patches/native-stages/tools/requirements-ci.txt
       - name: Verify source-fetch integrity and numeric failure receipts without originals
         run: python3 -m unittest discover -s scripts/tests -p 'test_fetch_inkwave_terrain_sources.py' -v
+      - name: Report committed Turf rule receipts (advisory)
+        continue-on-error: true
+        run: node scripts/check-inkwave-turf-receipts.mjs
       - name: Geometry, paint and existing stage/rule contracts (no third-party assets)
         run: node --experimental-vm-modules --test --test-concurrency=1 patches/native-stages/tests/*.test.mjs patches/splatoon3/tests/scorch-gorge-stage.test.mjs patches/splatoon3/tests/ranked-world.test.mjs
       - name: Check all 25 pinned decor manifests without including stage assets in the build

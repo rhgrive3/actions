@@ -30,11 +30,51 @@ test('native opening, closing, naked and launched visibility stay identical',()=
 test('fixed black center/yellow tips and live team hem occupy separate native channels',()=>{
  const d=spec.build(fresh()),fixed=d.parts.canopy.src,ink=d.parts.canopyInk.src;
  const near=(c,i,h)=>{const k=new THREE.Color(h);return Math.abs(c.getX(i)-k.r)<1e-6&&Math.abs(c.getY(i)-k.g)<1e-6&&Math.abs(c.getZ(i)-k.b)<1e-6;};
- let black=0,yellow=0;for(let i=0;i<fixed.attributes.color.count;i++){
-  if(near(fixed.attributes.color,i,'#242528'))black++;
+ let black=0,gray=0,yellow=0;for(let i=0;i<fixed.attributes.color.count;i++){
+  if(near(fixed.attributes.color,i,'#28292c'))black++;
+  if(near(fixed.attributes.color,i,'#4a4945'))gray++;
   if(near(fixed.attributes.color,i,'#f2ca24')){yellow++;assert.ok(Math.hypot(fixed.attributes.position.getX(i),fixed.attributes.position.getY(i)-.075)>.043);}
  }
- assert.ok(black>200);assert.ok(yellow>100);assert.equal(d.parts.canopy.mat,'body');assert.equal(d.parts.canopyInk.mat,'ink');
+ assert.ok(black>50&&gray>50,'both authored fixed panel tones must exist');assert.ok(yellow>100);assert.equal(d.parts.canopy.mat,'body');assert.equal(d.parts.canopyInk.mat,'ink');
  for(let i=0;i<ink.attributes.color.count;i++){assert.ok(near(ink.attributes.color,i,'#69cbb1'));const r=Math.hypot(ink.attributes.position.getX(i),ink.attributes.position.getY(i)-.075);assert.ok(r>.026&&r<.045);}
- const fallback=base.build(fresh());assert.ok(!Array.from({length:fallback.parts.canopy.src.attributes.color.count},(_,i)=>near(fallback.parts.canopy.src.attributes.color,i,'#242528')).some(Boolean),'base negative control lacks variant center');
+ const plain=base.build(fresh()).parts.canopy.src;
+ const positions=(g,hex)=>Array.from({length:g.attributes.color.count},(_,i)=>i).filter(i=>near(g.attributes.color,i,hex))
+   .map(i=>['getX','getY','getZ'].map(k=>g.attributes.position[k](i)).join(',')).sort();
+ assert.equal(positions(plain,'#28292c').length,0,'base negative control lacks variant center');
+ assert.deepEqual(positions(fixed,'#f2ca24'),positions(plain,'#a6a9a2'),'yellow caps use identical native seating geometry');
+});
+
+test('Sorella keeps the actual open V2 roof profile at the existing dye boundary',()=>{
+ const material=new THREE.MeshBasicMaterial({side:THREE.DoubleSide}),ray=new THREE.Raycaster();
+ const canopy=(model)=>{
+   const d=model.build(fresh());d.modelId='s3-shelter-normal';
+   const meshes=[],parts={};
+   for(const k of ['canopy','canopyInk']){
+     const {src,pivot}=d.parts[k],p=parts[k]=new THREE.Group();
+     p.position.copy(pivot);
+     const m=new THREE.Mesh(src,material);m.position.copy(pivot).negate();p.add(m);meshes.push(m);
+   }
+   model.animate({def:d,parts,ps:{bo:1,bv:1}},{dt:0,runner:{catalogState:{canopy:{open:true,launched:false}}}});
+   for(const p of Object.values(parts))p.updateMatrixWorld(true);
+   return meshes;
+ };
+ try{
+  const a=canopy(base),b=canopy(spec),deltas=[],bounds=new THREE.Box3();
+  for(const m of a)bounds.expandByObject(m,true);
+  const radius=Math.max(Math.abs(bounds.min.x),Math.abs(bounds.max.x))-.055;
+  let missing=0;
+  for(const r of [.49,.62,.72,.80,.87,.93])for(let i=0;i<8;i++){
+   const t=(i+.5)*Math.PI/4;
+   ray.set(new THREE.Vector3(radius*r*Math.cos(t),.075+radius*r*Math.sin(t),2),new THREE.Vector3(0,0,-1));
+   const x=ray.intersectObjects(a,false)[0]?.point.z,y=ray.intersectObjects(b,false)[0]?.point.z;
+   if((x===undefined)!==(y===undefined))missing++;
+   if(x!==undefined&&y!==undefined)deltas.push(Math.abs(x-y));
+  }
+  assert.ok(deltas.length>=40,'real paired roof surfaces across all eight gores');
+  deltas.sort((a,b)=>a-b);
+  assert.ok(missing<=2,'both physical roof surfaces have the same visible coverage');
+  assert.ok(deltas[Math.floor(deltas.length/2)]<.010,'variant must not restore the old unscalloped roof');
+  assert.ok(deltas.at(-1)<.018,'only the thin different prints may offset the shared roof');
+  console.log(JSON.stringify({roofRays:deltas.length,missing,median:deltas[Math.floor(deltas.length/2)],max:deltas.at(-1)}));
+ }finally{material.dispose();}
 });

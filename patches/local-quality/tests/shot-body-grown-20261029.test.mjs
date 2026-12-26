@@ -3,10 +3,11 @@ const root=fileURLToPath(new URL('../../../',import.meta.url)),f=path.join(root,
 async function load(old){const context=vm.createContext({console}),cache=new Map();function mod(file){if(cache.has(file))return cache.get(file);const m=new vm.SourceTextModule(fs.readFileSync(file,'utf8'),{context,identifier:file});cache.set(file,m);return m;}const current=fs.readFileSync(f,'utf8');if(old){const extract=source=>{const start=source.indexOf('export function bodyParams(');const end=source.indexOf('\n}\n',start);assert.ok(start>=0&&end>start,'historical bodyParams boundary');return source.slice(start,end+2);};const baseline=extract(before);const live=extract(current);assert.notEqual(live,baseline,'historical implementation must differ');const historical=current.replace(live,baseline);cache.set(f,new vm.SourceTextModule(historical,{context,identifier:f}));}const m=mod(f);await m.link((s,p)=>mod(s==='three'?path.join(root,'inkwave-public/vendor/three/build/three.module.js'):path.resolve(path.dirname(p.identifier),s)));await m.evaluate();return m.namespace;}
 // The Shooter branch intentionally left this frozen body on 2026-12-23 (three
 // frame path tail, full width from the first frame); its own contract lives in
-// splatoon3/tests/s3-projectile-shapes.test.mjs. The other kinds still match.
-test('pellet and arrow body parameters retain every age/radius/travel output',async()=>{
+// splatoon3/tests/s3-projectile-shapes.test.mjs. The Brella pellet left it on
+// 2026-12-26 (full-width streak from the first frame); same test file.
+test('arrow body parameters retain every age/radius/travel output',async()=>{
  const [old,live]=await Promise.all([load(true),load(false)]);
- for(const kind of['pellet','arrow'])
+ for(const kind of['arrow'])
  for(const age of[-Infinity,-1,-0,0,.001,.04999999999999999,.05,.05000000000000001,.1,1,Infinity,NaN])
  for(const size of[0,.01,.1,1,NaN])for(const speed of[0,1,100,Infinity,NaN])for(const catalog of[null,{},{stuck:true}]){
   const p={age,vis:.1,catalog,size,pos:{},start:{distanceTo:()=>.5}};

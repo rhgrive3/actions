@@ -93,19 +93,57 @@ function applyConfiguredEnvProfile(env,stageId,names){
  return {stageId,hiddenCount:hidden.length,hidden};
 }
 
+// A lost WebGL context can return with the same WebGLRenderingContext object.
+// Three replaces renderer.properties when it creates new GPU resource tables.
+// Tokens do not keep a previous renderer or its resource tables reachable.
+const nativeGpuOwners = new WeakMap(), nativePaintWarmOwners = new WeakMap();
+function nativeGpuOwner(renderer){
+ const table=renderer?.properties??renderer;
+ if(!table)return null;
+ let owner=nativeGpuOwners.get(table);
+ if(!owner){owner={};nativeGpuOwners.set(table,owner);}
+ return owner;
+}
+export function nativeWorldNeedsGpuRebuild(game){
+ const owner=game?.nativeWorld?.gpuOwner;
+ return !!owner&&(owner!==nativeGpuOwner(G.renderer)||G.renderer?.getContext?.()?.isContextLost?.()===true);
+}
+
+// The renderer's earlier listener already classifies live losses as terminal.
+// For an accepted menu/result recovery, remove only the invalid native draw
+// roots before the renderer resumes; logical stage and results stay owned.
+// A later explicit stage start re-publishes a complete restored world.
+const nativeSceneWatches=new WeakSet();
+function watchExpiredNativeDrawRoots(canvas){
+ if(!canvas?.addEventListener||nativeSceneWatches.has(canvas))return;
+ nativeSceneWatches.add(canvas);
+ canvas.addEventListener('webglcontextlost',()=>{
+  const game=G.game,world=game?.nativeWorld,r=G.renderer;
+  if(r?.domElement!==canvas||game?.R?.renderer!==r||game?.R?._contextLostInMatch!==false||
+     !world||world.disposed||world.level!==G.level||!nativeWorldNeedsGpuRebuild(game))return;
+  G.scene?.remove?.(world.display.group,game.levelMesh);
+  game.shadowCache?.invalidate?.();
+ });
+}
+
 let ACTIVE_NATIVE_PENDING = null;
 // Module scope on purpose: the canvas keeps this listener for the page's life
 // and must not hold a retired load. Counts only, for the context-loss note.
 let nativeBuilds=0;
+function currentNativePending(){
+ const pending=ACTIVE_NATIVE_PENDING;
+ return pending&&!pending.controller.signal.aborted&&pending.current()?pending:null;
+}
 function describeNativeResources(){
- const info=G.renderer?.info;
- return {stage:G.level?.manifest?.id||G.level?.layout?.id||null,stageLoads:nativeBuilds,
+ const info=G.renderer?.info,pending=currentNativePending();
+ const publishedStage=G.level?.manifest?.id||G.level?.layout?.id||null;
+ return {stage:publishedStage,publishedStage,pendingStage:pending?.stageId??null,
+  stagePhase:pending?'loading':'published',stageLoads:nativeBuilds,
   textures:info?.memory?.textures??null,geometries:info?.memory?.geometries??null,programs:info?.programs?.length??null};
 }
 function currentWorld(){return G;}
 function nativeStageActive(){
- const pending=ACTIVE_NATIVE_PENDING;
- return !!G.level?.native||!!(pending&&!pending.controller.signal.aborted&&pending.current());
+ return !!G.level?.native||!!currentNativePending();
 }
 
 // Snapshot keeps the previous playable world alive until every fallible
@@ -207,6 +245,22 @@ function yieldNativeWorld(signal){
  });
 }
 
+// If this load is cancelled or loses its context, Three's shader polling must
+// no longer hold its detached resources or block a later stage publication.
+function waitForNativeGpuOwner(work,signal){
+ return new Promise((resolve,reject)=>{
+  let settled=false;
+  const finish=(fn,value)=>{
+   if(settled)return;
+   settled=true;signal.removeEventListener('abort',cancel);fn(value);
+  };
+  const cancel=()=>finish(reject,signal.reason??new DOMException('Aborted','AbortError'));
+  signal.addEventListener('abort',cancel,{once:true});
+  Promise.resolve(work).then(value=>finish(resolve,value),error=>finish(reject,error));
+  if(signal.aborted)cancel();
+ });
+}
+
 /** Prepare detached, publish atomically through the existing worldCurrent guard. */
 export function buildNativeWorld(game,map,current){
  game._nativeAbort?.abort();const controller=game._nativeAbort=new AbortController(),signal=controller.signal;
@@ -215,22 +269,38 @@ export function buildNativeWorld(game,map,current){
  run=(async()=>{
   if(prev)await prev.catch(()=>{});
   if(signal.aborted||!current())return;
-  const start=performance.now();
+  const start=performance.now(), renderer=G.renderer, owner=nativeGpuOwner(renderer);
+  const repairExpiredWorld=nativeWorldNeedsGpuRebuild(game);
+  const canvas=renderer?.domElement;
+  let rendererFailure=null;
+  const lost=()=>{
+   rendererFailure=Error('Native stage graphics were interrupted during loading');
+   controller.abort(rendererFailure);
+  };
+  const assertOwner=()=>{
+   if(rendererFailure)throw rendererFailure;
+   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
+   if(!owner||G.renderer!==renderer||nativeGpuOwner(renderer)!==owner||renderer.getContext?.()?.isContextLost?.())
+    throw Error('Native stage renderer changed during loading');
+  };
   let display,paint,inkGeometry,inkMat,inkMesh,pendingTextures,pendingNavigation,minimap;
   let snapshot=null,published=false,committed=false;
   const safely=(fn,label)=>{try{fn();}catch(e){console.warn('[native] cleanup',label,e);}};
   const status=sourceLoadingStatus(map.name);
   // Watch the detached candidate before its first GPU allocation. The token
   // belongs to this operation; an old cancellation cannot clear a newer load.
-  const pendingBuild={controller,current};
+  const pendingBuild={controller,current,stageId:map.id};
   game._nativePendingBuild=pendingBuild;
   ACTIVE_NATIVE_PENDING=pendingBuild;
   nativeBuilds++;
-  watchNativeContextLoss(G.renderer.domElement,nativeStageActive,{describe:describeNativeResources,world:currentWorld});
+  watchNativeContextLoss(canvas,nativeStageActive,{describe:describeNativeResources,world:currentWorld});
+  watchExpiredNativeDrawRoots(canvas);
+  canvas?.addEventListener?.('webglcontextlost',lost,{once:true});
   try{
+  assertOwner();
   // Pass the authoritative main-thread touch profile: iPadOS can advertise a Macintosh UA in WorkerNavigator.
   // Constrained stages must not clone large derived arrays through IndexedDB during activation.
-  const data=await nativeLoad.loadNativeData(map.id,signal,{constrained:!!game.mobile?.touch});if(!current())return;
+  const data=await nativeLoad.loadNativeData(map.id,signal,{constrained:!!game.mobile?.touch});assertOwner();
   status.update('textures');
   // The measured Mako iPad High package is admitted by default: its sole
   // reproducible visual difference was five RGB pixels (no alpha change).
@@ -250,7 +320,10 @@ export function buildNativeWorld(game,map,current){
   const prebuiltGeometry=data.sourceMetrics?.prebuilt===true||data.sourceMetrics?.prepared===true;
   const admitDisplay=(settingsQuality,mobile)=>prebuiltGeometry?eligible(settingsQuality,mobile):optimization;
   const level=nativeLevel.NativeLevel.create?await nativeLevel.NativeLevel.create(data,{signal,current,optimization}):new nativeLevel.NativeLevel(data,{optimization});
-  if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
+  assertOwner();
+  // The live level owns the charts. Do not overlap the constructor rows with
+  // texture, shader and navigation preparation on this detached candidate.
+  data.manifest.faces=null;
   // Reuse the static fast path only when no live moving AABB can meet a
   // ground ray. Nearby probes keep their original path, at any quality.
   const groundFootprint=params?.get('nativeGroundFootprint')??'1';
@@ -286,13 +359,14 @@ export function buildNativeWorld(game,map,current){
   const textures=await nativeLoad.loadNativeTextures(map.id,data,G.renderer,quality,signal,textureCaps);
   pendingTextures=textures;
   try{
+   assertOwner();
    display=nativeDisplay.create?await nativeDisplay.create(data,textures,quality,{signal,current,optimization,prebuilt:prebuiltGeometry,captureInkDisplayPositions:true}):nativeDisplay(data,textures,quality,{optimization,prebuilt:prebuiltGeometry,captureInkDisplayPositions:true});
    pendingTextures=null;
    var eeltailEnvOccluders=collectEeltailOccluderTriangles(display.group,map.id,768);
   }finally{
    safely(()=>textures._releaseWorkers?.(),'texture workers');
   }
-  if(!current())throw new DOMException('Aborted','AbortError');
+  assertOwner();
   const paintAtlasSize=Math.min(G.renderer.capabilities.maxTextureSize,(game.mobile?.touch||gpuTier>0||['low','medium'].includes(game.settings.quality))?2048:4096);
   // Use the same contour sampling budget as ordinary stages. The packer may
   // reduce density to fit all charts; atlas dimensions/GPU safety caps stay fixed.
@@ -303,16 +377,16 @@ export function buildNativeWorld(game,map,current){
   // Compile the offscreen paint/drying shaders during loading, in their actual
   // render-target colour space. Do not hold renderer state across the await.
   const warmStart=performance.now(),r=G.renderer,previousTarget=r.getRenderTarget(),dryVisible=paint.dryMesh.visible;
-  const gl=r.getContext?.(),canSkipWarm=!!(gl&&!gl.isContextLost?.()&&r._iwPaintWarmGl===gl);
+  const gl=r.getContext?.(),canSkipWarm=!!(gl&&nativePaintWarmOwners.get(r)===owner&&r._iwPaintWarmGl===gl);
   let warmed;
   if(canSkipWarm){warmed=Promise.resolve();}
   else{
    try { r.setRenderTarget(paint.rt);paint.dryMesh.visible=true;warmed=r.compileAsync(paint.scene,paint.cam); }
    finally { r.setRenderTarget(previousTarget);paint.dryMesh.visible=dryVisible; }
   }
-  await warmed;
-  if(gl&&!gl.isContextLost?.())r._iwPaintWarmGl=gl;
-  if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
+  await waitForNativeGpuOwner(warmed,signal);
+  assertOwner();
+  if(gl){r._iwPaintWarmGl=gl;nativePaintWarmOwners.set(r,owner);}
   let shaderWarmMilliseconds=performance.now()-warmStart;
   level.nativePaint=paint;
   const logicalLift=!!display.inkTopology&&nativeRender.bindNativeInkTopology(level,display.inkTopology);
@@ -322,23 +396,23 @@ export function buildNativeWorld(game,map,current){
   inkMat=nativeInkMaterial(paint,null,game.texlib,{logicalLift,logicalPose});
   inkMesh=NativeInkMesh.create?await NativeInkMesh.create(inkGeometry,inkMat,16,{willBindPaint:true,shareCorners:true},{signal,current}):new NativeInkMesh(inkGeometry,inkMat,16,{willBindPaint:true,shareCorners:true});
   inkMesh.opaqueCore=!(game.mobile?.ios&&game.mobile.touch);inkMesh.bindPaint(paint,{knownEmpty:true});
-  if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
+  assertOwner();
   // Link the stage's display/ink programs now (parallel compile where
   // available) instead of synchronously on the first battle frames. Any
   // render target selects the composer's key: linear output, no tone map.
   const stageWarmStart=performance.now();let stageWarmed;
   try { r.setRenderTarget(paint.rt);stageWarmed=Promise.all([r.compileAsync(display.group,G.camera,G.scene),r.compileAsync(inkMesh,G.camera,G.scene)]); }
   finally { r.setRenderTarget(previousTarget); }
-  await stageWarmed;
-  if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
+  await waitForNativeGpuOwner(stageWarmed,signal);
+  assertOwner();
   if(logicalLift||logicalPose){
    // Three's compileAsync checks the current program of each material.
    // Finish HDR first, then switch keys and warm the default framebuffer.
    // Never keep a nondefault target selected across an await.
    try { r.setRenderTarget(null);stageWarmed=r.compileAsync(inkMesh,G.camera,G.scene); }
    finally { r.setRenderTarget(previousTarget); }
-   await stageWarmed;
-   if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
+   await waitForNativeGpuOwner(stageWarmed,signal);
+   assertOwner();
    for(const material of [inkMesh.material,inkMesh._stencilMask?.material,inkMesh._opaqueCore?.material]){
     if(!material)continue;
     const variants=r.properties?.get(material)?.programs;
@@ -348,18 +422,18 @@ export function buildNativeWorld(game,map,current){
   prewarmShadowDepth(r,G.env,G.camera);
   const stageShaderWarmMilliseconds=performance.now()-stageWarmStart;
   status.update('navigation');await yieldNativeWorld(signal);
-  if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
+  assertOwner();
   if(!pendingNavigation)navStart=performance.now();
   const navigation=pendingNavigation?await pendingNavigation:{nav:await NavGraph.createNative(level,physics,{signal,current})};
   if(navigation.error)throw navigation.error;const nav=navigation.nav;
   // Minimap preparation must use this detached world's navigation, not G.nav
   // which still belongs to the current world until publication below.
   level.nativeNav=nav;
-  if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
+  assertOwner();
   // The minimap's global CURRENT is not touched until final commit.
   minimap=new Minimap(level,paint,Math.min(3,512/Math.max(level.bounds.maxX-level.bounds.minX,level.bounds.maxZ-level.bounds.minZ)),{deferActivation:true});
   if(G.settings?.minimap!==false)await minimap.prepareNative?.({signal,current});
-  if(signal.aborted||!current())throw new DOMException('Aborted','AbortError');
+  assertOwner();
   const releasedUV=optimization?level.releaseFaceUVIndex():null;
   const wake=new SwimWake();
   const gpuBudget=nativeRenderCaps({mobile:!!game.mobile?.touch,tier:gpuTier});
@@ -381,6 +455,7 @@ export function buildNativeWorld(game,map,current){
     return nativeDisplay.create?await nativeDisplay.create(input,nextTextures,nextQuality,{...work,optimization:nextOptimization,prebuilt:prebuiltGeometry}):nativeDisplay(input,nextTextures,nextQuality,{optimization:nextOptimization,prebuilt:prebuiltGeometry});
    },
    replaceDisplay(candidate,nextOptimization,nextLow=this.displayLow){
+    if(nativeWorldNeedsGpuRebuild(game))throw Error('Rebuild expired native stage before displaying a quality change');
     const old=this.display,oldGroup=old.group,scene=G.scene,retained=new Set(candidate.currentTextures().values());
     try{
      scene.add(candidate.group);scene.remove(oldGroup);
@@ -409,6 +484,7 @@ export function buildNativeWorld(game,map,current){
     safely(()=>inkMat.dispose(),'material');
     safely(()=>textures._releaseWorkers?.(),'idle texture workers');
    }};
+  assertOwner();
   snapshot=captureWorld(game);
   published=true;
   G.level=level;G.physics=physics;G.paint=paint;G.nav=nav;
@@ -440,18 +516,25 @@ export function buildNativeWorld(game,map,current){
    nextWorld.installEnvCull(G.env);
   }
   game._shadowRoots();if(G.teamColors[0])game._setPalette(game.palette||game._pickPalette());
-  if(!current()||signal.aborted)throw new DOMException('Aborted','AbortError');
+  assertOwner();
   minimap.activate();wake.reset();
+  assertOwner();
+  nextWorld.gpuOwner=owner;
   committed=true;
   // Once published, the display alone holds views of the source vertex/index
   // arrays and releases them as they upload. A failed attempt keeps its input.
   data.vertices=null;data.indices=null;
   // Only activated NativeLevel data remains authoritative after publication.
-  data.manifest.faces=null;data.faceTriangles=null;
+  data.faceTriangles=null;
   disposeOldWorld(game,snapshot);
  }catch(error){
+  let activeFailure=current()&&(!signal.aborted||rendererFailure!==null);
   controller.abort(error);
-  if(pendingNavigation){const navigation=await pendingNavigation;if(navigation.failed)error=navigation.error;}
+  if(pendingNavigation){
+   const navigation=await pendingNavigation;
+   if(navigation.failed){error=navigation.error;activeFailure=current()&&game._nativeAbort===controller;}
+  }
+  if(rendererFailure)error=rendererFailure;
   const recoveryErrors=[];
   const recover=(fn)=>{try{fn();}catch(e){recoveryErrors.push(e);}};
   try{
@@ -485,13 +568,16 @@ export function buildNativeWorld(game,map,current){
     safely(()=>minimap?.dispose?.(),'minimap');
    }
   }
-  if(recoveryErrors.length){
+  // A failed re-build must not fall back to attract/render on the expired
+  // native world: its uploaded-only geometry and maps no longer exist.
+  if(recoveryErrors.length||(!committed&&repairExpiredWorld&&activeFailure&&current()&&game._nativeAbort===controller&&nativeWorldNeedsGpuRebuild(game))){
    // The old world could not be made playable. Do not update/draw dead handles.
    game._nativeWorldRecoveryFatal={error,recoveryErrors};game.frozen=true;
    safely(()=>showNativeWorldRecovery(game),'recovery dialog');
   }
   if(error.name!=='AbortError'&&current())throw error;
  }finally{
+  canvas?.removeEventListener?.('webglcontextlost',lost);
   if(!committed)safely(()=>nativeLoad.releaseNativeTextureWorkers?.(G.renderer,false),'texture workers');
   if(game._nativePendingBuild===pendingBuild)game._nativePendingBuild=null;
   if(ACTIVE_NATIVE_PENDING===pendingBuild)ACTIVE_NATIVE_PENDING=null;

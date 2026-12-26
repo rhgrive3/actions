@@ -41,6 +41,35 @@ const nativeContactOwners = [
   ['          if (fid < 0 || (faceOnly >= 0 && fid !== faceOnly)) continue;\n          const f = this.level.faces[fid];\n          if (!f.atlas) continue;',
    '          if (fid < 0 || (!contactFace && !lockFace && faceOnly >= 0 && fid !== faceOnly)) continue;\n          const f = this.level.faces[fid];\n          if (!f.atlas || (contactFace && !nativeContactCoplanar(contactFace, f, center)) || (lockFace && !nativeFaceLockCoplanar(lockFace, f, center))) continue;'],
 ];
+// Curved ink-spatter masks (kinds 20 and 21), subsequently added to the
+// source chain. Every new byte is replayed on the older owners.
+const inkSpatterOwners = [
+  // The native detail replay records the accepted rectangle before enqueue.
+  ['    const q = this.quads++;', `    const detail = this.nativeDetail;
+    if (detail && (detail.authoredMode || G.netm)) detail.recordAuthoredQuad(f,u0,u1,v0,v1,lu,lv,dn,R,team,seed,kind,sdu,sdv,sa,tn,dT,dripOnly);
+    const q = this.quads++;`],
+  ['  splat(center, radius, team, opts = {}) {\n', '  splat(center, radius, team, opts = {}) {\n    if (opts.footprint === SPATTER_VOLLEY_FOOTPRINT) { radius *= SPATTER_VOLLEY_SCALE; opts = { ...opts, footprint: SPATTER_FOOTPRINT }; }\n'],
+  ["'ink-blast-rectified': 19 };", "'ink-blast-rectified': 19, 'ink-spray': 20, 'ink-drip': 21 };"],
+  ['1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42];', '1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.74, 1.74];'],
+  ['    } else if (kind > 9.5 && kind < 19.5) {', '    } else if (kind > 9.5 && kind < 21.5) {'],
+  ['      uniforms: { uMainInkProfiles: { value: this._mainInkProfiles } },', '      uniforms: { uMainInkProfiles: { value: this._mainInkProfiles }, uInkSpatterMasks: { value: this._inkSpatterMasks } },'],
+  ['opts.footprint === CHARGER_FOOTPRINT))\n', 'opts.footprint === CHARGER_FOOTPRINT || opts.footprint === SPATTER_FOOTPRINT))\n'],
+  ['kind: opts.footprint === CHARGER_FOOTPRINT ?', 'kind: opts.footprint === SPATTER_FOOTPRINT ? spatterInkKind(opts.kind, opts.stretchAmt) : opts.footprint === CHARGER_FOOTPRINT ?'],
+  ['kind === K_SOURCE_SPLASH || (kind >= 10 && kind <= 19);\n    const stencil = kind >= 10 && kind <= 19;', 'kind === K_SOURCE_SPLASH || (kind >= 10 && kind <= 21);\n    const stencil = kind >= 10 && kind <= 21;'],
+  [' : 1 + sa) * (stencil ? 1.42 :', ' : 1 + sa) * (kind >= 20 ? 1.74 : stencil ? 1.42 :'],
+  ['    const inkExtU = stencil ? r *', '    const inkBox = kind >= 20 ? 1.22 : 1;\n    const inkExtU = stencil ? inkBox * r *'],
+  ['    const inkExtV = stencil ? r *', '    const inkExtV = stencil ? inkBox * r *'],
+  ['this._mainInkProfiles?.dispose(); this.rt', 'this._mainInkProfiles?.dispose(); this._inkSpatterMasks?.dispose(); this.rt'],
+  ["import { CHARGER_FOOTPRINT, INK_FOOTPRINT_KINDS, chargerInkProfileKind, inkProfileSurfaceKind, inkFootprintContains, createInkProfileTexture } from '../../patches/splatoon3/runtime/main-ink-footprints.mjs';\n", "import { CHARGER_FOOTPRINT, INK_FOOTPRINT_KINDS, chargerInkProfileKind, inkProfileSurfaceKind, inkFootprintContains, createInkProfileTexture } from '../../patches/splatoon3/runtime/main-ink-footprints.mjs';\nimport { SPATTER_FOOTPRINT, SPATTER_VOLLEY_FOOTPRINT, SPATTER_VOLLEY_SCALE, spatterInkKind, createInkMaskTexture } from '../../patches/splatoon3/runtime/ink-spatter-masks.mjs';\n"],
+  ["uniform highp sampler2D uMainInkProfiles;\n", "uniform highp sampler2D uMainInkProfiles;\nuniform highp sampler2D uInkSpatterMasks;\nfloat inkSpatterDistance(float along, float across, float radius, float kind, float word) {\n  float x = (along / 1.22 + 1.0) * 0.5 * 127.0, y = (across / 1.22 + 1.0) * 0.5 * 63.0;\n  if (x <= 0.0 || y <= 0.0 || x >= 127.0 || y >= 63.0) return radius;\n  float i = floor(x), j = floor(y), u = x - i, v = y - j;\n  float shape = (kind > 20.5 ? 4.0 : 0.0) + mod(floor(word * 0.5), 4.0);\n  vec4 q = texture2D(uInkSpatterMasks, vec2((i + 0.5) / 128.0, (shape * 64.0 + j + 0.5) / 512.0));\n  return (0.5 - mix(mix(q.r, q.g, u), mix(q.b, q.a, u), v)) * 0.30500 * radius;\n}\n"],
+  ["  if (mod(word, 2.0) > 0.5) across = -across;\n", "  if (mod(word, 2.0) > 0.5) across = -across;\n  if (kind > 19.5) return inkSpatterDistance(along, across, radius, kind, word);\n"],
+  ["    this._mainInkProfiles = createInkProfileTexture(THREE);\n", "    this._mainInkProfiles = createInkProfileTexture(THREE);\n    this._inkSpatterMasks = createInkMaskTexture(THREE);\n"],
+];
+const replayInkSpatter = (source, reverse = false) => {
+  for (const [before, after] of reverse ? [...inkSpatterOwners].reverse() : inkSpatterOwners)
+    source = replaceOnce(source, reverse ? after : before, reverse ? before : after, 'ink spatter masks');
+  return source;
+};
 // Independently replay the later pooled growth lease's stretch envelope. The
 // old growth oracle stays immutable; new allocation/reuse/overlap bytes are exact.
 const pooledGrowthStretchOwners = [
@@ -206,7 +235,7 @@ test('actual splat/growth/ownership/GPU attributes match at 30/60/120 Hz, includ
     for (let frame = 0; frame < hz * 2; frame++) {
       const index = Math.floor(frame * 20 / hz);
       if (frame === 0 || index !== Math.floor((frame - 1) * 20 / hz)) {
-        const kinds = ['shot', 'line', 'blast', 'bomb', 'trail', 'drop', 'roll', 'speck', 'source-shot', 'source-splash', 'ink-shot', 'ink-slosh', 'ink-brush', 'ink-flick', 'ink-contact', 'ink-charger-a', 'ink-charger-b', 'ink-charger-c', 'ink-blast', 'ink-blast-rectified'];
+        const kinds = ['shot', 'line', 'blast', 'bomb', 'trail', 'drop', 'roll', 'speck', 'source-shot', 'source-splash', 'ink-shot', 'ink-slosh', 'ink-brush', 'ink-flick', 'ink-contact', 'ink-charger-a', 'ink-charger-b', 'ink-charger-c', 'ink-blast', 'ink-blast-rectified', 'ink-spray', 'ink-drip'];
         const covered = views.map(v => v.paint.splat(new v.V3(2.2 + index % 5, .05 + index % 3 * .02, .05), .1 + index % 6 * .13, index % 2,
           { seed: (index * .137) % 1, kind: kinds[index % kinds.length], stretch: new v.V3(1, 0, 0), stretchAmt: .3, instant: index % 11 === 0, cosmetic: index % 13 === 0 }));
         assert.equal(covered[1], covered[0]);
@@ -354,7 +383,7 @@ test('paint source adapter is isolated and fail-closed', () => {
   assert.notEqual(final,terminal,'reviewed final owner is distinct from the unchanged older chain');
   const contact = replayNativeContact(final);
   const stretch = replayPooledGrowthStretch(contact);
-  const legacyCurrent=replayPaintRenderRecovery(stretch);
+  const legacyCurrent=replayInkSpatter(replayPaintRenderRecovery(stretch));
   const edits = largeBlobEdits(current);
   const replayBlob = (source, reverse = false) => {
     for (const [before, after] of edits) source = reverse
@@ -379,11 +408,15 @@ test('paint source adapter is isolated and fail-closed', () => {
     assert.throws(()=>replayPaintRenderRecovery(current.replace(after,before),true),/expected exactly one/);
     assert.throws(()=>replayPaintRenderRecovery(current+after,true),/expected exactly one/);
   }
+  for(const [before,after] of inkSpatterOwners) {
+    assert.throws(()=>replayInkSpatter(replayPaintRenderRecovery(stretch).replace(before,'')),/expected exactly one/);
+    assert.throws(()=>replayInkSpatter(legacyCurrent+after,true),/expected exactly one/);
+  }
   for(const [before,after] of pooledGrowthStretchOwners) {
     assert.throws(()=>replayPooledGrowthStretch(contact.replace(before,'')),/expected exactly one/);
     assert.throws(()=>replayPooledGrowthStretch(current+after,true),/expected exactly one/);
   }
-  let restored=replayNativeContact(replayPooledGrowthStretch(replayPaintRenderRecovery(replayRound2Paint(prepared,true),true),true),true);
+  let restored=replayNativeContact(replayPooledGrowthStretch(replayPaintRenderRecovery(replayInkSpatter(replayRound2Paint(prepared,true),true),true),true),true);
   for(const {before,after,label} of [...owners].reverse())restored=replaceOnce(restored,after,before,'reverse '+label);
   assert.equal(restored,terminal,'current paint source reverses to the complete independently composed older chain');
   for(const {before,after,label} of owners){

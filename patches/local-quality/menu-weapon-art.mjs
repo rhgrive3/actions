@@ -19,10 +19,14 @@ import { getPlasticMaterial, getInkMaterial } from '../../src/game/character-mat
 
 const W = 192, H = 128;       // studio reference; the equipped-weapon card asks for twice this
 const STOCK_INK = 0xff8a14;
-const urls = new Map();       // key -> object URL (or '' after a failure)
-const waiting = new Map();    // key -> Set of callbacks
-const pending = [];           // keys, next one first
-let studio = null, frame = 0, inFlight = false, idleTimer = 0;
+// Retain the eight most recently used Home/Loadout pairs at most, and
+// bound their actual encoded payload. Displayed/decoding images lease
+// their URL independently of the idle budget.
+const WARM_THUMB_LIMIT = 16, WARM_THUMB_BYTES = 4 * 1024 * 1024;
+const thumbnails = new Map();
+const waiting = new Map();    // key -> queued or in-flight job
+const pending = [];           // jobs, next one first
+let studio = null, frame = 0, inFlight = null, idleTimer = 0;
 
 const keyOf = (id, hex, scale) => id + '|' + hex + '|' + scale;
 // The weapon whose stock model looks like this one with the player's appearance choice applied.
@@ -148,10 +152,49 @@ function frameWeapon(S, d) {
   return true;
 }
 
-function finish(key, url) {
-  urls.set(key, url);
-  const cbs = waiting.get(key); waiting.delete(key);
-  if (cbs) for (const cb of cbs) { try { cb(url || null); } catch (e) { console.error('[weapon art] callback', e); } }
+function trimWeaponThumbnails(maxIdle = WARM_THUMB_LIMIT, maxBytes = WARM_THUMB_BYTES) {
+  const idle = [...thumbnails].filter(([, entry]) => entry.users === 0);
+  let count = idle.length, bytes = idle.reduce((sum, [, entry]) => sum + entry.bytes, 0);
+  for (const [key, entry] of idle) {
+    if (count <= maxIdle && bytes <= maxBytes) break;
+    if (entry.url) URL.revokeObjectURL(entry.url);
+    thumbnails.delete(key);
+    count--; bytes -= entry.bytes;
+  }
+}
+
+function deliverThumbnail(entry, cb) {
+  let lease = null;
+  if (entry.url) {
+    entry.users++;
+    lease = { url: entry.url, release() {
+      if (lease === null) return;
+      lease = null;
+      if (--entry.users === 0) trimWeaponThumbnails();
+    } };
+  }
+  try { cb(lease); }
+  catch (error) { lease?.release(); console.error('[weapon art] callback', error); }
+}
+
+function finish(job, blob) {
+  waiting.delete(job.key);
+  if (!job.cbs.size && !job.keepWarm) return; // screen left while the pixels or PNG were pending
+  let url = '';
+  if (blob) {
+    try { url = URL.createObjectURL(blob); } catch (error) { console.warn('[weapon art] URL', error); }
+  }
+  // A callback may release synchronously or request this key again. Keep
+  // the entry leased until the entire delivery batch has had its turn.
+  const entry = { url, bytes: url ? blob.size : 0, users: 1 };
+  if (url) thumbnails.set(job.key, entry);
+  try {
+    for (const cb of job.cbs) deliverThumbnail(entry, cb);
+  } finally {
+    job.cbs.clear();
+    entry.users--;
+    trimWeaponThumbnails();
+  }
 }
 
 function renderWeaponPng(S, r, id, scale, color, environment) {
@@ -181,7 +224,7 @@ function renderWeaponPng(S, r, id, scale, color, environment) {
     r.setRenderTarget(S.rt8);
     r.render(S.presScene, S.presCam);
     const buf = new Uint8Array(w * h * 4);
-    read = r.readRenderTargetPixelsAsync(S.rt8, 0, 0, w, h, buf).then(() => buf);
+    read = r.readRenderTargetPixelsAsync(S.rt8, 0, 0, w, h, buf);
   } finally {
     S.pres.uniforms.tMap.value = null;
     r.setRenderTarget(prevRT);
@@ -189,7 +232,7 @@ function renderWeaponPng(S, r, id, scale, color, environment) {
     r.autoClear = prevAuto;
     S.group.remove(...meshes);
   }
-  return read.then((buf) => new Promise((resolve) => {
+  return read.then((buf) => buf && !r.getContext?.()?.isContextLost?.() ? new Promise((resolve) => {
     const cv = document.createElement('canvas');
     cv.width = w; cv.height = h;
     const ctx = cv.getContext('2d');
@@ -198,7 +241,7 @@ function renderWeaponPng(S, r, id, scale, color, environment) {
     for (let y = 0; y < h; y++) img.data.set(buf.subarray((h - 1 - y) * row, (h - y) * row), y * row);
     ctx.putImageData(img, 0, 0);
     cv.toBlob((blob) => { cv.width = cv.height = 0; resolve(blob); }, 'image/png');
-  }));
+  }) : null);
 }
 
 // Used only by the offline bake script, against the composed browser build.
@@ -215,40 +258,68 @@ export function createStockWeaponThumbnailBaker() {
   };
 }
 
-function renderOne(key) {
+function renderOne(job) {
   const r = G.renderer;
-  const [id, , scale] = key.split('|');
-  if (!r?.readRenderTargetPixelsAsync) { finish(key, ''); return null; }
+  if (!r?.readRenderTargetPixelsAsync || r.getContext?.()?.isContextLost?.()) return null;
   if (!studio) studio = buildStudio();
-  const png = renderWeaponPng(studio, r, id, scale, inkColor(), G.env?.envMap || null);
-  if (!png) { finish(key, ''); return null; }
-  return png.then((blob) => finish(key, blob ? URL.createObjectURL(blob) : ''),
-    (e) => { console.warn('[weapon art] read', e); finish(key, ''); });
+  return renderWeaponPng(studio, r, job.id, job.scale, job.color, G.env?.envMap || null);
+}
+
+function schedulePump() {
+  if (inFlight !== null || frame) return;
+  if (pending.length) {
+    clearTimeout(idleTimer); idleTimer = 0;
+    frame = requestAnimationFrame(pump);
+  } else if (studio && !idleTimer) {
+    idleTimer = setTimeout(() => { idleTimer = 0; disposeStudio(); }, 4000);
+  }
 }
 
 function pump() {
   frame = 0;
-  if (inFlight) { frame = requestAnimationFrame(pump); return; }
-  while (pending.length && !waiting.get(pending[0])?.size) { waiting.delete(pending[0]); pending.shift(); }
-  const key = pending.shift();
-  if (!key) { clearTimeout(idleTimer); idleTimer = setTimeout(disposeStudio, 4000); return; }
-  clearTimeout(idleTimer);
-  let p = null;
-  try { p = renderOne(key); } catch (e) { console.warn('[weapon art] render', e); finish(key, ''); }
-  if (p) { inFlight = true; p.finally(() => { inFlight = false; }); }
-  frame = requestAnimationFrame(pump);
+  while (pending.length && !pending[0].cbs.size && !pending[0].keepWarm) waiting.delete(pending.shift().key);
+  const job = pending.shift();
+  if (!job) { schedulePump(); return; }
+  inFlight = job;
+  const done = blob => {
+    inFlight = null;
+    try { finish(job, blob); } finally { schedulePump(); }
+  };
+  // Schedule from settlement, not once every display refresh while the
+  // driver/PNG encoder is already doing the asynchronous work.
+  try {
+    const work = renderOne(job);
+    if (work) work.then(done, e => { console.warn('[weapon art] read', e); done(null); });
+    else done(null);
+  } catch (e) { console.warn('[weapon art] render', e); done(null); }
 }
 
-/** Ask for a weapon's thumbnail. cb(url|null) may run synchronously on a cache hit. Returns a cancel function. */
+// A hit can deliver synchronously. Cancel undelivered work with the returned
+// function; the receiver owns and must release any lease it accepts.
 export function requestWeaponThumb(id, cb, scale = 1) {
-  const key = keyOf(shownModelId(id), '#' + inkColor().getHexString(), scale);
-  if (urls.has(key)) { cb(urls.get(key) || null); return () => {}; }
-  let set = waiting.get(key);
-  if (!set) { set = new Set(); waiting.set(key, set); }
-  set.add(cb);
-  if (!pending.includes(key)) pending.unshift(key);   // what was asked for last is what is on screen now
-  if (!frame) frame = requestAnimationFrame(pump);
-  return () => { set.delete(cb); };
+  id = shownModelId(id);
+  const color = inkColor(), key = keyOf(id, '#' + color.getHexString(), scale);
+  const hit = thumbnails.get(key);
+  if (hit) {
+    thumbnails.delete(key); thumbnails.set(key, hit);
+    deliverThumbnail(hit, cb);
+    return () => {};
+  }
+  let job = waiting.get(key);
+  if (!job) {
+    job = { key, id, scale, color: color.clone(), cbs: new Set() };
+    waiting.set(key, job);
+    pending.unshift(job);
+  }
+  // Each request owns a distinct subscription even if callbacks match.
+  const deliver = lease => cb(lease);
+  job.cbs.add(deliver);
+  schedulePump();
+  return (keepSubmitted = false, warmQueued = false) => {
+    // A replacement can reuse the PNG already in flight. Never keep the
+    // outgoing screen's callback alive just to populate the cache.
+    if (job.cbs.delete(deliver) && (warmQueued || (keepSubmitted && inFlight === job))) job.keepWarm = true;
+  };
 }
 
 // The original scoped Charger remains a separate catalog tile but has no
@@ -287,10 +358,24 @@ export function mountWeaponScreen(menus, cards, weapons, id) {
   installClassPictures(scr.el, weapons);
   installWeaponSort(menus, scr, weapons);
   const unboard = installWeaponBoard(menus, scr, weapons, {
-    requestThumb: requestWeaponThumb, refreshHero: id => showLoadoutHero(menus, id), showTile: refreshTileThumb,
+    makeThumb: target => trackWeaponThumbnail(scr.el, target, { scale: 2, replace: true }),
+    refreshHero: id => showLoadoutHero(menus, id), showTile: refreshTileThumb,
   });
   if (!unboard) for (const card of cards || []) refreshTileThumb(card, true);
+  const game = G.game, surface = game?.showcase?.r?.domElement ?? game?.R?.renderer?.domElement;
+  let contextLost = game?.R?._contextLost === true;
+  const loseHeroContext = () => { contextLost = true; };
+  const restoreHero = () => {
+    if (!contextLost) return;
+    contextLost = false;
+    if (G.game !== game || menus._scr !== scr || menus.current !== 'loadout') return;
+    scr.el.querySelector('.iw-loadout__hero')?._heroRestore?.();
+  };
+  surface?.addEventListener?.('webglcontextlost', loseHeroContext);
+  surface?.addEventListener?.('webglcontextrestored', restoreHero);
   scr.destroy = (...args) => {
+    surface?.removeEventListener?.('webglcontextlost', loseHeroContext);
+    surface?.removeEventListener?.('webglcontextrestored', restoreHero);
     unboard?.(); clearTimeout(menus._heroTimer); menus._heroCancel?.cancel?.();
     if (isTouch(menus)) {
       const host = scr.el.querySelector('.iw-loadout__hero');
@@ -351,6 +436,7 @@ export function showLoadoutHero(menus, id) {
   if (key && host._heroKey === key && host.dataset.weapon === model) return;
   const generation = host._heroRequest = (host._heroRequest || 0) + 1;
   host._heroKey = key;
+  host._heroRestore = null;
   if (model) host.dataset.weapon = model;
   host.classList.remove('has-hero');
   host.classList.toggle('is-wide', kind === 'heroRoller');
@@ -362,26 +448,44 @@ export function showLoadoutHero(menus, id) {
   if (!model || (style?.species !== 'inkling' && style?.species !== 'octoling')) return;
   const isCurrent = () => host.isConnected && menus._scr?.el === screen && G.game?.showcase === sc
     && host._heroRequest === generation && !screen.classList.contains('is-gear-board');
+  let reading = true, restoredWhileReading = false;
+  const retryRestoredHero = () => {
+    if (menus.current !== 'loadout' || !isCurrent() || host.querySelector('canvas')) return;
+    if (reading) {
+      // A restored view must not join the lost readback under the same key.
+      // Let the portrait queue retire that submission before retrying a failure.
+      restoredWhileReading = true;
+      return;
+    }
+    delete host.dataset.weapon;
+    showLoadoutHero(menus, id);
+  };
+  host._heroRestore = retryRestoredHero;
   menus._heroTimer = setTimeout(async () => {
     const supported = await ensureLoadoutPack(style.species);
     if (!isCurrent() || !supported) {
+      reading = false;
       if (host._heroRequest === generation) delete host.dataset.weapon;
       return;
     }
+    const failed = () => {
+      reading = false;
+      if (host._heroRequest === generation) delete host.dataset.weapon;
+      if (restoredWhileReading) retryRestoredHero();
+    };
     const receive = cv => {
       sc._releasePortraitTargets?.(false);
-      if (!cv) {
-        if (host._heroRequest === generation) delete host.dataset.weapon;
-        return;
-      }
+      if (!cv) { failed(); return; }
       queueMicrotask(() => {
-        if (!isCurrent()) { cv.width = cv.height = 0; return; }
+        if (!isCurrent()) { cv.width = cv.height = 0; failed(); return; }
+        reading = false;
         cv.className = 'iw-loadout__herocv';
         host.appendChild(cv);
         host.classList.add('has-hero');
       });
     };
     receive.profilePortraitCurrent = isCurrent;
+    receive.profilePortraitAbandoned = failed;
     menus._heroCancel = sc.portrait({
       style, color, weaponOpponentColor: G.teamColors?.[1], kind, size: touch ? 640 : 1024,
       weapon: model, referenceHead: true,
@@ -512,18 +616,28 @@ function showSelectedHomeHero(menus, screen, id, before) {
     }
 
     const surface = sc.r?.domElement ?? game.R?.renderer?.domElement;
-    let request, timer = 0, generation = 0, retries = 0, disposed = false, lost = false, ready = false;
+    let request, timer = 0, generation = 0, retries = 0, disposed = false, lost = false, ready = false, waitingForVisible = false;
     const current = () => !disposed && host.isConnected && menus._scr === scr && menus.current === 'main' && G.game === game;
-    const cancel = () => { ++generation; clearTimeout(timer); timer = 0; request?.cancel?.(); request = null; };
+    const cancel = () => { ++generation; clearTimeout(timer); timer = 0; request?.cancel?.(); request = null; waitingForVisible = false; };
     const contextUnavailable = () => lost || game.R?._contextLost === true;
     const draw = () => {
       if (!current() || ready) return;
+      waitingForVisible = document.hidden === true;
+      if (waitingForVisible) return;
       if (contextUnavailable()) { host.dataset.portraitState = 'context-lost'; return; }
       const ticket = ++generation;
       const live = () => current() && generation === ticket && !contextUnavailable();
       const again = () => {
         if (!live()) return;
         cancel();
+        if (document.hidden) {
+          // Keep the original wall-clock cancellation to retire old resources.
+          // Do not enqueue replacement work (or spend retries) until rendering
+          // can start again. A late old readback must not satisfy that request.
+          ++homePortraitEpoch;
+          waitingForVisible = true;
+          return;
+        }
         if (++retries <= HOME_RETRIES) timer = setTimeout(draw, 350 * retries);
         else unavailable();
       };
@@ -551,39 +665,136 @@ function showSelectedHomeHero(menus, screen, id, before) {
         else handle?.cancel?.();
       }).catch(again);
     };
+    const onVisibilityChange = () => {
+      if (waitingForVisible && !document.hidden) draw();
+    };
     const onLost = () => {
       if (!current() || ready) return;
       lost = true; ++homePortraitEpoch; cancel(); host.dataset.portraitState = 'context-lost';
     };
     const onRestored = () => {
       if (!current() || ready) return;
-      lost = false; retries = 0; cancel();
-      // The renderer's own listener restores its targets before this task.
+      lost = false;
+      // UA restoration may precede application-owned resources while hidden.
+      if (game.R?._contextLost === true) return;
+      retries = 0; cancel();
       timer = setTimeout(draw, 0);
     };
     const destroy = scr.destroy;
     scr.destroy = (...args) => {
       disposed = true; cancel();
+      document.removeEventListener?.('visibilitychange', onVisibilityChange);
       surface?.removeEventListener?.('webglcontextlost', onLost);
       surface?.removeEventListener?.('webglcontextrestored', onRestored);
+      surface?.removeEventListener?.('inkwave:webgl-recovery-ready', onRestored);
       return destroy?.apply(scr, args);
     };
+    document.addEventListener?.('visibilitychange', onVisibilityChange);
     surface?.addEventListener?.('webglcontextlost', onLost);
     surface?.addEventListener?.('webglcontextrestored', onRestored);
+    surface?.addEventListener?.('inkwave:webgl-recovery-ready', onRestored);
     draw();
   }, 0);
 }
 
-/** Home "current weapon" card: the weapon's model render in place of its class glyph. */
-export function kitWeaponThumb(icon, id) {
-  requestWeaponThumb(id, (url) => {
-    if (!url) return;   // a cached picture arrives before the card is in the document: fill it anyway
-    const img = new Image();
-    img.className = 'iw-wthumb';
-    img.alt = '';
-    img.decoding = 'async';
-    img.onload = () => icon.classList.add('has-thumb');
-    img.src = url;
-    icon.appendChild(img);
-  });
+/** Home "current weapon" card: shared equipped-thumbnail owners for menu screens. */
+const screenWeaponThumbnails = new WeakMap();
+
+function createWeaponThumbSlot(element, { scale = 1, replace = false } = {}) {
+  let pending, candidate, shown, generation = 0, stopped = false;
+  const release = entry => {
+    if (!entry) return;
+    const { img, lease } = entry;
+    img.onload = img.onerror = null;
+    img.remove();
+    img.removeAttribute('src');
+    lease.release();
+  };
+  const cancel = (keepSubmitted = false) => {
+    generation++;
+    pending?.(keepSubmitted, replace && stopped);
+    pending = null;
+    release(candidate);
+    candidate = null;
+  };
+  const clear = () => {
+    cancel();
+    release(shown);
+    shown = null;
+    if (!replace) element.classList.remove('has-thumb');
+  };
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    cancel();
+    // Navigation may still paint the outgoing screen. The removal hook
+    // releases the displayed image rather than its early destroy hook.
+  };
+  return {
+    set(id) {
+      if (stopped) return;
+      if (!id) { clear(); return; }
+      cancel(replace);
+      const ticket = generation;
+      pending = requestWeaponThumb(id, lease => {
+        if (!lease) return; // keep the previous valid image on failure
+        if (stopped || ticket !== generation || shown?.lease.url === lease.url) {
+          lease.release();
+          return;
+        }
+        const img = new Image();
+        const next = { img, lease };
+        candidate = next;
+        img.alt = '';
+        if (!replace) { img.className = 'iw-wthumb'; img.decoding = 'async'; }
+        img.onload = () => {
+          if (candidate !== next || stopped || ticket !== generation) return;
+          candidate = null;
+          img.onload = img.onerror = null;
+          const old = shown;
+          shown = next;
+          if (replace) element.replaceChildren(img);
+          else { element.appendChild(img); element.classList.add('has-thumb'); }
+          release(old);
+        };
+        img.onerror = () => {
+          if (candidate !== next) return;
+          candidate = null;
+          release(next);
+        };
+        img.src = lease.url;
+      }, scale);
+    },
+    stop,
+    dispose() { stop(); clear(); },
+  };
+}
+
+function trackWeaponThumbnail(screen, element, opts) {
+  const slot = createWeaponThumbSlot(element, opts);
+  let slots = screenWeaponThumbnails.get(screen);
+  if (!slots) { slots = new Set(); screenWeaponThumbnails.set(screen, slots); }
+  slots.add(slot);
+  return slot;
+}
+
+export function stopScreenWeaponThumbnails(screen) {
+  for (const slot of screenWeaponThumbnails.get(screen) || []) slot.stop();
+}
+
+export function detachScreenWeaponThumbnails(screen) {
+  const slots = screenWeaponThumbnails.get(screen);
+  if (!slots) return;
+  screenWeaponThumbnails.delete(screen);
+  for (const slot of slots) slot.dispose();
+}
+
+export function detachMenuWeaponThumbnails(layer) {
+  for (const screen of layer?.children || []) detachScreenWeaponThumbnails(screen);
+  trimWeaponThumbnails(0, 0);
+}
+
+/** Home / Online equipped-weapon card; the screen owns its lease and exit. */
+export function kitWeaponThumb(icon, id, screen) {
+  if (icon && screen) trackWeaponThumbnail(screen, icon).set(id);
 }
