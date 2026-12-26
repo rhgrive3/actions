@@ -8,6 +8,14 @@ export function beginShadowVisibilityPass(owner) {
   return state;
 }
 export function shadowVisibleForPass(object, state) {
+  // A leaf can never be the ancestor of another caster this pass.
+  if (object?.children?.length === 0) {
+    if (!object.visible) return false;
+    if (!object.parent) return object.isScene === true;
+    object = object.parent;
+    const record = state.nodes.get(object);
+    if (record?.epoch === state.epoch) return record.visible;
+  }
   const path = state.path;
   let node = object, result = false;
   try {

@@ -181,6 +181,59 @@ function buildDesktopPipeline(ns, { samples, width = 640, height = 360, pixelRat
   return { renderer, composer, renderPass, bloomPass, gradePass, screenFxPass, outputPass };
 }
 
+test('Bloom keeps Gaussian energy and weighted offsets across all five mips', async () => {
+  const { THREE, UnrealBloomPass } = await loadThreePostStack();
+  const bloom = new UnrealBloomPass(new THREE.Vector2(641, 361), 0.4, 0.55, 1.7);
+  try {
+    assert.equal(bloom.separableBlurMaterials.length, 5);
+    function checkSizes(width, height) {
+      for (const [i, material] of bloom.separableBlurMaterials.entries()) {
+        width = Math.round(width / 2);
+        height = Math.round(height / 2);
+        for (const target of [bloom.renderTargetsHorizontal[i], bloom.renderTargetsVertical[i]]) {
+          assert.deepEqual([target.width, target.height], [width, height]);
+        }
+        const { x, y } = material.uniforms.invSize.value;
+        assert.deepEqual([x, y], [1 / width, 1 / height]);
+      }
+    }
+    checkSizes(641, 361);
+    bloom.setSize(913, 419);
+    checkSizes(913, 419);
+    for (const [mip, material] of bloom.separableBlurMaterials.entries()) {
+      const radius = [6, 10, 14, 18, 22][mip];
+      const sigma = radius / 3;
+      const offsets = material.uniforms.gaussianOffsets.value;
+      const weights = material.uniforms.gaussianWeights.value;
+      assert.equal(2 * material.defines.KERNEL_PAIRS, [6, 6, 8, 8, 10][mip]);
+      assert.equal(weights.length, material.defines.KERNEL_PAIRS);
+      assert.equal(offsets.length, weights.length);
+      assert.doesNotMatch(material.fragmentShader, /centerWeight/);
+      assert.equal((material.fragmentShader.match(/texture2D\(/g) || []).length, 2);
+      let energy = 0, moment = 0;
+      for (let i = 1 - radius; i < radius; i++) {
+        const weight = 0.39894 / sigma * Math.exp(-0.5 * (i / sigma) ** 2);
+        energy += weight;
+        moment += Math.abs(i) * weight;
+      }
+      assert.ok(weights.every(w => w > 0));
+      assert.ok(offsets.every((x, i) => x > (offsets[i - 1] ?? 0) && x <= radius - 1));
+      assert.ok(Math.abs(2 * weights.reduce((s, w) => s + w, 0) - energy) < 1e-12);
+      assert.ok(Math.abs(2 * weights.reduce((s, w, i) => s + w * offsets[i], 0) - moment) < 1e-12);
+      if (mip === 0) {
+        // At the finest resolution each bilinear pair represents exactly two adjacent taps.
+        for (let i = 0; i < radius; i++) {
+          const actual = weights.reduce((s, w, j) => s + w * Math.max(0, 1 - Math.abs(offsets[j] - i)), 0);
+          const expected = 0.39894 / sigma * Math.exp(-0.5 * (i / sigma) ** 2);
+          assert.ok(Math.abs(actual * (i === 0 ? 2 : 1) - expected) < 1e-12);
+        }
+      }
+    }
+  } finally {
+    bloom.dispose();
+  }
+});
+
 test('Lane 5: Desktop MSAA 2x/4x performs <= 1 MSAA resolve per frame across all Bloom/ScreenFX combinations', async () => {
   const ns = await loadThreePostStack();
 
