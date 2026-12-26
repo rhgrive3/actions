@@ -128,15 +128,16 @@ test('HU-1 & HU-3: HUD swim tank caches geometry between notifications, refreshe
 
   const fireResizeObserver = () => { for (const o of observers) if (o.targets.length) o.cb([]); };
 
-  // Initial kid paint attaches ResizeObserver.
+  // Kid form shows the worn tank only: nothing is painted or measured.
   hud._updTank({ ink: 0.5, subCost: 0.7 }, 1 / 60);
-  assert.equal(observers.length, 1);
+  assert.equal(observers.length, 0);
   assert.equal(offsetReads, 0);
 
   // First entry into squid form: reads offset* once (4 getters).
   localActor.form = 'squid';
   hud._updTank({ ink: 0.5, subCost: 0.7 }, 1 / 60);
   assert.equal(offsetReads, 4, 'first swim entry measures tube geometry once');
+  assert.equal(observers.length, 1, 'the first squid paint attaches the ResizeObserver');
   const firstGeometry = hud._L.tubeGeo;
   assert.ok(firstGeometry);
   for (let i = 0; i < 10; i++) hud._updTank({ ink: 0.5, subCost: 0.7 }, 1 / 60);

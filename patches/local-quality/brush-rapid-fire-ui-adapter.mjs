@@ -98,14 +98,15 @@ export function adaptBrushRapidFireUi(rel, code, replaceOnce) {
       "    const el = this.els?.brushFire;\n" +
       "    if (!el) return;\n" +
       "    const show = !!(this.editing || this._brushEquipped);\n" +
-      "    el.hidden = !show;\n" +
-      "    el.classList.toggle('is-hidden', !show);\n" +
+      "    // Runs every frame: write only on a change (an unchanged write still invalidates the button).\n" +
+      "    if (el.hidden === show) el.hidden = !show;\n" +
+      "    if (el.classList.contains('is-hidden') === show) el.classList.toggle('is-hidden', !show);\n" +
       "    if (!show) {\n" +
       "      if (this.buttons.brushFire) {\n" +
       "        this.buttons.brushFire = false;\n" +
       "        this._cancelled?.add?.('brushFire');\n" +
       "      }\n" +
-      "      el.classList.remove('is-down');\n" +
+      "      if (el.classList.contains('is-down')) el.classList.remove('is-down');\n" +
       "      for (const [pid, p] of this._ptr) {\n" +
       "        if (p?.id === 'brushFire') this._ptr.delete(pid);\n" +
       "      }\n" +

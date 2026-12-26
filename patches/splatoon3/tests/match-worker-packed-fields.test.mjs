@@ -71,12 +71,14 @@ test('missing owners pack to nothing and unchanged names are shared, not copied'
 test('the Worker packs what the page unpacks', () => {
   const read = (name) => fs.readFileSync(new URL(`../runtime/${name}`, import.meta.url), 'utf8');
   const simulation = read('match-simulation.mjs'), view = read('match-view.mjs');
-  for (const [send, take] of [
-    ['body: packActor(a)', 'restorePacked(a, row.body'], ['anim: packFields(a.anim)', 'restorePacked(a.anim, row.anim'],
-    ['stats: packFields(a.stats)', 'restorePacked(a.stats, row.stats'], ['intent: packFields(a.intent)', 'restorePacked(a.intent, row.intent'],
-    ['runner: packFields(a.weaponRunner)', 'restorePacked(a.weaponRunner, row.runner'], ['s3: packFields(a.s3)', 'restorePacked(a.s3, row.s3'],
-    ['body: packFields(p)', 'restorePacked(shot, row.body'], ['anim: packFields(anim)', 'restorePacked(a.anim, row.anim'],
-  ]) { assert.ok(simulation.includes(send), send); assert.ok(view.includes(take), take); }
+  // Read each receiving function alone: actors() and pose() unpack the same field names.
+  const body = (name) => { const start = view.indexOf(`\nfunction ${name}(`); assert.ok(start >= 0, name); return view.slice(start, view.indexOf('\n}\n', start)); };
+  for (const [send, where, take] of [
+    ['body: packActor(a)', 'actors', 'restorePacked(a, row.body'], ['anim: packFields(a.anim)', 'actors', 'restorePacked(a.anim, row.anim'],
+    ['stats: packFields(a.stats)', 'actors', 'restorePacked(a.stats, row.stats'], ['intent: packFields(a.intent)', 'actors', 'restorePacked(a.intent, row.intent'],
+    ['runner: packFields(a.weaponRunner)', 'actors', 'restorePacked(a.weaponRunner, row.runner'], ['s3: packFields(a.s3)', 'actors', 'restorePacked(a.s3, row.s3'],
+    ['body: packFields(p)', 'projectiles', 'restorePacked(shot, row.body'], ['anim: packFields(anim)', 'pose', 'restorePacked(a.anim, row.anim'],
+  ]) { assert.ok(simulation.includes(send), send); assert.ok(body(where).includes(take), `${where}: ${take}`); }
 });
 
 test('a Worker kid is not asked to warm render programs on every tick', () => {
