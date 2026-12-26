@@ -15,7 +15,7 @@ const proof = () => {
     lostEvent: { type: 'webglcontextlost', trusted: true }, restoredEvent: { type: 'webglcontextrestored', trusted: true }, seed: { area: 1 },
     lost: state, afterResumeAttempts: { ...state, counts: [...state.counts], actors: structuredClone(state.actors) },
     identities: { match: true, paint: true, grid: true, counts: true, overlay: true, everyGridByte: true },
-    dialog: { count: 1, role: 'alertdialog', connected: true, buttons: 1 },
+    dialog: { count: 1, role: 'alertdialog', connected: true, buttons: ['切れる直前の記録をコピー', 'ゲームを再読み込み'] },
     terminal: { contextLost: true, glRestored: true, frozen: false, startResult: false, attractResult: false, observedRAF: 120, directFrames: 60 },
     ordinary: { before: { time: 171, gameTime: 9 }, paused: { time: 171, gameTime: 9, paused: true }, resumed: { time: 170, gameTime: 10, paused: false } } };
 };
@@ -33,7 +33,7 @@ for (const key of ['match', 'paint', 'grid', 'counts', 'overlay', 'everyGridByte
 });
 test('receipt rejects synthetic event, missing restoration, duplicate UI and frozen-only false pass', () => {
   for (const mutate of [r => r.lostEvent.trusted = false, r => r.restoredEvent.trusted = false, r => r.terminal.glRestored = false,
-    r => r.dialog.count = 2, r => r.dialog.connected = false, r => r.terminal.frozen = true, r => r.stages.pop(),
+    r => r.dialog.count = 2, r => r.dialog.connected = false, r => r.dialog.buttons.shift(), r => r.terminal.frozen = true, r => r.stages.pop(),
     r => r.ordinary.resumed.time++, r => r.afterResumeAttempts.counts[0]++, r => r.terminal.startResult = true,
     r => r.terminal.observedRAF = 119, r => r.seed.area = 0, r => r.afterResumeAttempts.actors[0].pos[0] = 1]) {
     const r = proof(); mutate(r); assert.throws(() => validateContextRecoveryReceipt(r));
@@ -358,6 +358,16 @@ for(const fading of [false,true])test('same-owner healthy canplay repetition bef
  events.splice(i,0,e);const r=classifyFixture(f);assert.deepEqual(r.unexpected,[]);assert.equal(r.expectedRetirements.length,1);
 });
 
+// CI on f746511d: the shared runner stalled for 78 ms, then the track played and retired as usual.
+test('a stalled load that recovers before the first canplay is harmless; any other stall is not',()=>{
+ const stalled=(at,edit=()=>{})=>{const f=structuredClone(retirementFixture),events=f.mediaTrace.records,i=events.findIndex(e=>e.element===1&&e.event===at),
+  e=structuredClone(events.find(e=>e.element===1&&e.event==='media-canplay'));
+  e.event='media-stalled';e.wall=events[i].wall;e.mono=events[i].mono;edit(e,f);events.splice(i,0,e);return classifyFixture(f);};
+ const good=stalled('media-canplay');assert.deepEqual(good.unexpected,[]);assert.equal(good.expectedRetirements.length,1);
+ for(const at of ['media-loadstart','pause-before','load-before','media-abort'])assert.equal(stalled(at).unexpected.length,1,at);
+ for(const edit of [e=>e.owners[0].failed=true,e=>e.owners[0].disposed=true,e=>e.owners[0].current=false,e=>e.inflightRequestIDs=[999],e=>e.src='https://example.test/other.mp3',e=>e.mediaError={code:2,message:'network'},
+  (_,f)=>{f.mediaTrace.records=f.mediaTrace.records.filter(e=>!(e.element===1&&e.event==='media-canplay'));}])assert.ok(stalled('media-canplay',edit).unexpected.length>0,String(edit));
+});
 
 test('same observer resolves projectile __G music ownership without a separate weaker trace',()=>{
  const source=installContextMediaTrace.toString(),c=vm.createContext({});

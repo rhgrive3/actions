@@ -239,18 +239,23 @@ test('aggregate native registry admits only its reviewed prebuilt descriptor tar
 
 test('reviewed native recovery engine exact epoch rejects old and tampered target proofs', () => fixture(root => {
  const row=SOURCE_SITE_REFERENCES.find(r=>r.target==='patches/native-stages/runtime/engine.mjs');
- const reviewed='0dc171a349bf134015d26bd314de1a40e76f80654db7db9284037bfbb3399b4c';
- // Only the existing source-menu re-export gained stagePhotoFallback.
- const previous=['7bf0190e65a7d84167ebf71c863071142033653c48f402e6b18715505798db26','0e4312862c7e22923d056af96d68a999c6877f9c3551b7434778f7f656e410de'];
+ const reviewed='e88721272cfafe8c59e0084097d85726073631c29b4298dceff62b2146025661';
+ // The world re-export gained nativeWorldNeedsGpuRebuild; before that, the
+ // source-menu re-export gained stagePhotoFallback.
+ const previous=['0dc171a349bf134015d26bd314de1a40e76f80654db7db9284037bfbb3399b4c','7bf0190e65a7d84167ebf71c863071142033653c48f402e6b18715505798db26','0e4312862c7e22923d056af96d68a999c6877f9c3551b7434778f7f656e410de'];
  assert.equal(row.targetSha256,reviewed);
  const current=fs.readFileSync(path.join(repo,row.target));assert.equal(sha(current),reviewed);
  put(root,row.source,fs.readFileSync(path.join(repo,row.source)));put(root,row.target,current);
  assert.equal(verifyMappedReference(root,row.source,row.ref).target,row.target);
- const withoutStagePhotoFallback=Buffer.from(current.toString().replace(
+ const withoutGpuRebuild=Buffer.from(current.toString().replace('releaseNativeWorld,nativeWorldNeedsGpuRebuild }','releaseNativeWorld }'));
+ assert.equal(sha(withoutGpuRebuild),previous[0]);
+ put(root,row.target,withoutGpuRebuild);
+ assert.throws(()=>verifyMappedReference(root,row.source,row.ref),/Pinned reference/);
+ const withoutStagePhotoFallback=Buffer.from(withoutGpuRebuild.toString().replace(
   '{ nativeStageArt, stagePhotoFallback, showNativeWorldRecovery }',
   '{ nativeStageArt, showNativeWorldRecovery }'
  ));
- assert.equal(sha(withoutStagePhotoFallback),previous[0]);
+ assert.equal(sha(withoutStagePhotoFallback),previous[1]);
  put(root,row.target,withoutStagePhotoFallback);
  assert.throws(()=>verifyMappedReference(root,row.source,row.ref),/Pinned reference source mismatch/);
  put(root,row.target,Buffer.concat([current,Buffer.from('\n// unreviewed engine mutation\n')]));

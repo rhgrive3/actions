@@ -282,6 +282,7 @@ async function init(d) {
     weaponBank: () => ({ realOnly: true }),
   };
   G.projectiles._draw = () => {}; // instanced draw buffers live on the main thread
+  G.projectiles.projectileVisuals?.releaseGeometry();
   const m = (game.match = G.match = new Match({ ...d.opts, CharacterClass: Character, input, rig }));
   m._nativeMatchWorker = true;
   if (d.offlineSetup) {

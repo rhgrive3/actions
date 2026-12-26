@@ -1,3 +1,4 @@
+import {MARKER_POSITION} from '../hud-live-cost-adapter.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -6,6 +7,8 @@ import {parse} from '../../loading-cache/vendor/acorn.mjs';
 import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
 import {adaptAddedUiMotion} from '../added-ui-motion-adapter.mjs';
 const before=JSON.parse(fs.readFileSync(new URL('./fixtures/added-ui-motion-before.json',import.meta.url)));
+// Markers now move by whole device pixels (hud-live-cost-adapter.mjs). The old code gets that one rule; the rest is compared as it was.
+assert.ok(before.methods._updMarkers.includes(MARKER_POSITION[0].trim()));before.methods._updMarkers=before.methods._updMarkers.replace(MARKER_POSITION[0].trim(),()=>MARKER_POSITION[1].trim());
 const read=rel=>fs.readFileSync(new URL('../../../inkwave-public/'+rel,import.meta.url),'utf8');
 const source=rel=>adaptBuildSource(rel,read(rel));
 function nodes(code,pred){const out=[];const visit=n=>{if(!n||typeof n!=='object')return;if(pred(n))out.push(n);for(const v of Object.values(n))if(Array.isArray(v))v.forEach(visit);else if(v&&typeof v==='object')visit(v);};visit(parse(code,{ecmaVersion:'latest',sourceType:'module'}));return out;}

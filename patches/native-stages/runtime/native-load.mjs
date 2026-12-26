@@ -40,6 +40,8 @@ function canBorrowTexture(texture,data,file,job,renderer) {
 }
 function rememberTextureInput(texture,data,file,job,renderer) {
  const input={data,file,renderer,version:texture.version,disposed:false,closedAfterUpload:false,role:job.role,limit:job.roleLimit,integrity:JSON.stringify(data.integrity?.[file]),image:texture.image,width:texture.image?.width,height:texture.image?.height,state:Object.fromEntries(TEXTURE_STATE.map(key=>[key,texture[key]])),inferred:inferredInputs(job)};
+ // ImageBitmap.close() clears its dimensions, even while the GPU copy is live.
+ texture._iwNativeSize={width:input.width,height:input.height};
  TEXTURE_INPUTS.set(texture,input);
  const onDispose=()=>{input.disposed=true;texture.removeEventListener('dispose',onDispose);};
  texture.addEventListener('dispose',onDispose);
@@ -388,7 +390,15 @@ export async function loadNativeTextures(id,data,renderer,quality,signal,texture
       }
      }
     }
-    texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);texture.onUpdate=t=>{t.onUpdate=null;const input=TEXTURE_INPUTS.get(t);if(input)input.closedAfterUpload=true;if(Array.isArray(t.mipmaps))for(const m of t.mipmaps)if(m)m.data=null;};checkAbort();initTextureSafely(renderer,texture);checkAbort();for(const alias of job.aliases)textures.set(alias,texture);texture=null;
+    texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);texture.onUpdate=t=>{t.onUpdate=null;t._iwUploadPending=false;const input=TEXTURE_INPUTS.get(t);if(input)input.closedAfterUpload=true;if(Array.isArray(t.mipmaps))for(const m of t.mipmaps)if(m)m.data=null;};
+    // Keep the exact mip chain until Three's first upload. Don't defer RGBA
+    // fallbacks: they can retain a much larger decoded CPU image.
+    checkAbort();
+    if(textureLimit?.deferCompressedUpload&&texture.isCompressedTexture&&texture.format!==THREE.RGBAFormat)texture._iwUploadPending=true;
+    else initTextureSafely(renderer,texture);
+    checkAbort();
+    for(const alias of job.aliases)textures.set(alias,texture);
+    texture=null;
     continue;
    }catch(error){
     // Abort and earlier failures still stop the pipeline; otherwise use the pinned PNG.

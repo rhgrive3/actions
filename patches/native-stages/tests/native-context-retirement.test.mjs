@@ -21,7 +21,11 @@ async function probe() {
     mock.PaintSystem = class extends Paint { constructor(renderer, level) { super(); this.level = level; }};
     mock.loadNativeData = async () => ({manifest: {geometry: {vertices: 3, triangles: 1}}, payload: new Uint8Array(1024 * 1024)});
   }});
+  const menuNav = new WeakRef(f.G.nav);
   await f.build(f.game, {id: 'native-first', name: 'Native'}, () => true);
+  for (let i = 0; i < 12 && menuNav.deref(); i++) { await new Promise(resolve => setImmediate(resolve)); globalThis.gc(); }
+  assert.equal(menuNav.deref(), undefined, 'a running stage must not hold the world it replaced');
+  assert.ok(f.game.nativeWorld && f.game.decor, 'while its own callbacks stay');
   const permanent = listeners();
   assert.equal(permanent.length, 2, 'only budget and expired draw-root watchers remain after commit');
   lose(); assert.equal(nativeGpuTier(store), 1);

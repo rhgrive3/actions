@@ -2,6 +2,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { preparedStageAssets, PREPARED_STAGE_ID } from './prepared-assets.mjs';
+import * as contextLoss from '../../patches/local-quality/context-loss.mjs';
 // Exact leaf modules already shipped and shared by the page and Match Worker.
 export const ENGINE_EMITTED_LEAVES = Object.freeze({
   '../../splatoon3/runtime/alternate-weapon-kits-data.mjs':'patches/splatoon3/runtime/alternate-weapon-kits-data.mjs',
@@ -59,7 +60,9 @@ export async function createEngineFixture(engine, THREE, options = {}) {
     '../../splatoon3/runtime/clock.mjs':{STEP:1/60},'../../splatoon3/runtime/movement.mjs':{squidSurgeParameters(){throw Error('unused movement boundary');}},
     // The page owner is a separate live module; this page never left the foreground.
     '../../local-quality/platform-lifecycle.mjs':{getPlatformLifecycle(){return{shownAt:null};}},
-    './registry.mjs':{nativeStageURL(id,file){assert.equal(id,PREPARED_STAGE_ID);return'https://prepared.invalid/'+file;}},'./build-config.mjs':{nativeStageBuild:config}
+    // Shared with the page as one live module, so the bundle keeps it outside.
+    '../../local-quality/context-loss.mjs':contextLoss,
+    './registry.mjs':{NATIVE_MAPS:[],nativeStageURL(id,file){assert.equal(id,PREPARED_STAGE_ID);return'https://prepared.invalid/'+file;}},'./build-config.mjs':{nativeStageBuild:config}
   };
   class PreparedWorker {
     constructor(url,opts){assert.equal(url.href,'https://emitted.invalid/patches/native-stages/runtime/source-worker.mjs');assert.equal(opts.type,'module');counts.worker++;}

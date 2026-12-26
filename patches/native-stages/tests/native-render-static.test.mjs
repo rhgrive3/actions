@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 
-async function fixture(customData=null,options={},quality='high') {
+async function fixture(customData=null,options={},quality='high',zfighting=nativeZFighting) {
   const context = vm.createContext({ console });
   const make = values => new vm.SyntheticModule(Object.keys(values), function () {
     for (const [key, value] of Object.entries(values)) this.setExport(key, value);
@@ -15,7 +15,7 @@ async function fixture(customData=null,options={},quality='high') {
     three: make(THREE), './native-work.mjs': make(nativeWork),
     '../../../src/world/levelMaterial.js': make({ createLevelMaterial() { throw Error('unused'); } }),
     './native-paint-detail.mjs': make({ enableNativePaintDetail() { throw Error('unused'); } }),
-    './native-zfighting.mjs': make(nativeZFighting),
+    './native-zfighting.mjs': make(zfighting),
   };
   const module = new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/native-render.mjs', import.meta.url), 'utf8'), { context });
   await module.link(name => modules[name]);
@@ -29,6 +29,16 @@ async function fixture(customData=null,options={},quality='high') {
   const data = { vertices, indices: new Uint32Array([0, 1, 2]), manifest: { materials: {}, objects: [object] } };
   return { display: module.namespace.nativeDisplay(customData||data, new Map(), quality,options), vertices, specializeNativeSourceLowLambert:module.namespace.specializeNativeSourceLowLambert,orderNativeDraws:module.namespace.orderNativeDraws, nativeRenderOptimizationAdmitted:module.namespace.nativeRenderOptimizationAdmitted,compactNativeDisplayGeometry:module.namespace.compactNativeDisplayGeometry,nativeOpaqueMaterialFingerprint:module.namespace.nativeOpaqueMaterialFingerprint, nativeOcclusionGrid:module.namespace.nativeOcclusionGrid,prepareNativeOcclusionTopology:module.namespace.prepareNativeOcclusionTopology,nativeTriangleOccludesBox:module.namespace.nativeTriangleOccludesBox,nativeCacheReorder:module.namespace.nativeCacheReorder,nativeCacheShareVertices:module.namespace.nativeCacheShareVertices,nativeCacheMisses:module.namespace.nativeCacheMisses,nativeReuseInkLighting:module.namespace.nativeReuseInkLighting,nativeNormalCones:module.namespace.nativeNormalCones, compactNativeIndices:module.namespace.compactNativeIndices, installNativeDisplayCulling:module.namespace.installNativeDisplayCulling, specializeNativeSourceAmbient:module.namespace.specializeNativeSourceAmbient };
 }
+
+test('a display keeps the rewritten vertices of the z-fighting plan only in its meshes',async()=>{
+ const vb=new Float32Array([1,2.5,3,0,1,0,0,0,4,2.5,3,0,1,0,1,0,1,2.5,6,0,1,0,0,1]);let plan;
+ const {display}=await fixture({vertices:new Float32Array(24),indices:new Uint32Array([0,1,2]),manifest:{materials:{},objects:[{name:'floor',active:true,material:'concrete',vo:0,vc:3,io:0,ic:3,collidable:true}]}},{},'high',{...nativeZFighting,
+  *prepareNativeZFightingPlanSteps(...args){plan=yield* nativeZFighting.prepareNativeZFightingPlanSteps(...args);plan.overrideByObject.set('floor',{vb,ib:new Uint32Array([0,1,2])});return plan;}});
+ const heights=[];display.group.traverse(o=>{const p=o.geometry?.attributes.position;if(p)for(let i=0;i<p.count;i++)heights.push(p.getY(i));});
+ assert.deepEqual(heights,[2.5,2.5,2.5],'the rewritten vertices are drawn');
+ assert.equal(plan.overrideByObject.size,0);
+ display.dispose();
+});
 
 test('normal cones conservatively certify every incident triangle, including transformed views',async()=>{
  const {display,nativeNormalCones:cones}=await fixture();display.dispose();
@@ -830,4 +840,20 @@ test('nativeReuseInkLighting defers iwInkLuma to INK_LIGHT_MAPS comment when #in
  assert.ok(lumaIdx>midIdx&&lumaIdx<mapsIdx,'iwInkLuma must be computed after midWork and immediately before INK_LIGHT_MAPS comment');
  assert.equal((out.match(/iwInkLuma=dot\(gInkCol,/g)||[]).length,1);
  assert.equal((out.match(/iwInkLuma/g)||[]).length,4,'1 decl + 1 assign + 2 uses');
+});
+
+test('standalone vertex compaction preserves indexed corners without opting into material batching',async()=>{
+ const row=(x,z)=>[x,0,z,0,1,0,x,z];
+ const data={vertices:Float32Array.from([...row(0,0),...row(0,1),...row(1,0),...row(1,0),...row(0,1),...row(1,1)]),
+  indices:new Uint32Array([0,1,2,3,4,5]),manifest:{materials:{floor:{}},objects:[
+   {active:true,name:'floor',material:'floor',vo:0,vc:6,io:0,ic:6,collidable:true}]}};
+ const {display}=await fixture(data,{compactVertices:true});
+ const g=display.group.children[0].geometry;
+ assert.equal(display.optimizationMetrics,null);
+ assert.ok(display.group.userData.nativePerfMetrics.compactedVertexBytes>0);
+ assert.equal(g.attributes.position.count,4);
+ const out=g.attributes.position.data.array;
+ const corners=Array.from(g.index.array,i=>Array.from(out.subarray(i*8,i*8+8))).flat();
+ assert.deepEqual(corners,Array.from(data.vertices));
+ display.dispose();
 });

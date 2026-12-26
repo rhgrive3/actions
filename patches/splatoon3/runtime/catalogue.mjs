@@ -596,7 +596,7 @@ export function installCatalogueControls({G,PlayerController,HUD,emit,on}) {
   }
   // Touch play has the always-present signal pair (team-signals.mjs) whose
   // ナイス uses this same cheer owner; the Booyah-only button stays for keyboard/pad.
-  if(this._catalogueCheer){const me=G.match?.local;this._catalogueCheer.hidden=!!(G.input?.mobile?.active&&G.input.mobile.root)||!this._visible||!me?.alive||!!G.match?.paused||!(G.actors||[]).some(a=>a.alive&&a.team===me.team&&a.specialActive?.id==='booyahBomb');}
+  if(this._catalogueCheer){const me=G.match?.local;const off=!!(G.input?.mobile?.active&&G.input.mobile.root)||!this._visible||!me?.alive||!!G.match?.paused||!(G.actors||[]).some(a=>a.alive&&a.team===me.team&&a.specialActive?.id==='booyahBomb');if(this._catalogueCheer.hidden!==off)this._catalogueCheer.hidden=off;}
   return result;
  };
  // Team signals wrap the controller after this Nice owner (installed here, not

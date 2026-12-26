@@ -180,6 +180,17 @@ export function adaptResourceSource(rel, code, replace) {
     patch('    U.uReflOn.value = 1;', '    this._reflPolicy = this._reflPendingPolicy; this._reflRenderedFrame = this._frameId;\n    U.uReflOn.value = 1;', 'commit successful reflection');
   }
   if (rel === 'vendor/three/build/three.module.js') {
+    // Upload through Three's own caches so disposal, first draw and context
+    // replacement share ownership. An index upload must not edit a live VAO.
+    const textureDoc = '/**\n\t\t * Initializes the given texture.';
+    patch(textureDoc, `this._iwInitInkBatch = function ( mesh ) {
+      bindingStates.reset();
+      objects.update( mesh );
+      attributes.update( mesh.geometry.index, _gl.ELEMENT_ARRAY_BUFFER );
+      _gl.bindBuffer( _gl.ELEMENT_ARRAY_BUFFER, null );
+    };
+
+    ${textureDoc}`, 'incremental ink geometry upload');
     // RenderPass clears its target before Three draws the shadow maps, so a
     // tile GPU stores the freshly cleared colour+depth and loads them back.
     // A pass can hand that one clear to the background step, which runs after
@@ -206,8 +217,12 @@ export function adaptResourceSource(rel, code, replace) {
     patch('function WebGLShadowMap( renderer, objects, capabilities ) {',
       discardNativeShadowColor.toString() + '\n\nfunction WebGLShadowMap( renderer, objects, capabilities ) {', 'shadow color discard helper');
     patch('\t\t\t// do blur pass for VSM',
-      '\t\t\tif ( renderer._iwNativeShadowColorDiscard === true && lights.length === 1 && light.isDirectionalLight === true && this.type === PCFShadowMap && shadow.map.texture.format === RGBAFormat && discardNativeShadowColor( renderer, shadow.map, true ) ) {\n\t\t\t\trenderer._nativeShadowColorDiscards = ( renderer._nativeShadowColorDiscards || 0 ) + 1;\n\t\t\t}\n\n\t\t\t// do blur pass for VSM',
+      '\t\t\tif ( renderer._iwNativeShadowColorDiscard === true && lights.length === 1 && light.isDirectionalLight === true && this.type === PCFShadowMap && shadow.map.texture.format === RedFormat && discardNativeShadowColor( renderer, shadow.map, true ) ) {\n\t\t\t\trenderer._nativeShadowColorDiscards = ( renderer._nativeShadowColorDiscards || 0 ) + 1;\n\t\t\t}\n\n\t\t\t// do blur pass for VSM',
       'last use of unused PCF shadow color');
+    // PCF and basic shadows sample the depth texture only (WebGLLights). WebGL
+    // still wants a colour attachment: one byte a pixel instead of four.
+    patch('\t\t\t\t\t\tshadow.map = new WebGLRenderTarget( _shadowMapSize.x, _shadowMapSize.y );',
+      '\t\t\t\t\t\tshadow.map = new WebGLRenderTarget( _shadowMapSize.x, _shadowMapSize.y, { format: RedFormat } );', 'one-channel unused shadow color');
   }
   if (rel === 'src/core/shadowcache.js') {
     code = "import { beginShadowVisibilityPass, shadowVisibleForPass } from '../../patches/local-quality/shadow-visibility-pass.mjs';\n" + code;

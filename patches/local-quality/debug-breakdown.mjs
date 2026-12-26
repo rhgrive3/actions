@@ -27,6 +27,7 @@
 import { createScopes, wrapPresentation, watchGl, fixedWork } from './debug-scopes.mjs';
 import { estimateGpuMemory } from './gpu-memory-estimate.mjs';
 import { FLIGHT_COLUMNS, lastPracticeContextLoss } from './flight-log.mjs';
+import { SMALL_LAYERS_OFF } from './hud-live-cost-adapter.mjs';
 const round = x => Number.isFinite(x) ? Math.round(x * 100) / 100 : null;
 const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 const sorted = a => [...a].sort((x, y) => x - y);
@@ -37,7 +38,7 @@ const median = a => {
 };
 const p95 = a => a.length ? sorted(a)[Math.ceil(a.length * .95) - 1] : null;
 export const BREAKDOWN_LABELS = Object.freeze({
-  live: '通常のプレイ', liveAhead: '画面の合図を待たずに次のコマを始める', liveTimed: 'GPUの時間も測る', liveNoHud: 'HUDなし', liveNoDraw: '3D描画なし', liveCalls: '処理と描画命令ごとの時間', liveBeat: 'コマの間に画面側が動けるか',
+  live: '通常のプレイ', liveAhead: '画面の合図を待たずに次のコマを始める', liveTimed: 'GPUの時間も測る', liveNoHud: 'HUDなし(操作は有効)', liveOldHud: 'HUD: 画面サイズの層に戻す', liveNoMarks: 'HUD: 味方の目印なし', liveNoPads: '操作ボタンの絵なし(操作は有効)', liveNoDraw: '3D描画なし', liveCalls: '処理と描画命令ごとの時間', liveBeat: 'コマの間に画面側が動けるか',
   base: '基準(停止した場面)', noDraw: '何も描かない', sceneOff: '3Dの物を全部消す', flat: '陰影計算なし',
   ink: 'インク', inkCore: '「インク下の床の省略」を切る', chars: 'キャラとブキ', level: 'ステージ', bg: '空・海・遠景', fx: '弾・飛沫・エフェクト',
   inkPlain: 'インク: 単色で塗るだけ', inkColor: 'インク: 色の計算まで', inkRelief: 'インク: 凹凸の計算まで',
@@ -48,7 +49,9 @@ export const BREAKDOWN_LABELS = Object.freeze({
 export const LIVE_ARMS = Object.freeze(['live', 'liveNoHud', 'liveNoDraw']);
 const PACE_ARMS = Object.freeze(['live', 'liveAhead']);
 const STALL_ARMS = Object.freeze(['live', 'liveTimed']);
-export const FULL_LIVE_ARMS = Object.freeze(['live', 'liveTimed', 'liveCalls', 'liveBeat', 'liveNoHud']);
+export const FULL_LIVE_ARMS = Object.freeze(['live', 'liveCalls', 'liveOldHud', 'liveNoMarks', 'liveNoPads', 'liveNoHud']);
+// Settled by earlier full runs on a device; the time goes to the parts of the HUD.
+const FULL_SKIPS = new Set(['twice', 'res125', 'beat', 'inkNoShadow', 'fxaa']);
 export const STALL_MS = 50;
 export const FROZEN_ARMS = Object.freeze(['noDraw', 'sceneOff', 'flat', 'ink', 'inkCore', 'chars', 'level', 'bg', 'fx', 'fxaa', 'hud', 'res60', 'res125', 'twice']);
 
@@ -165,7 +168,7 @@ function gpuTimer(gl) {
   };
 }
 
-// Written by native-gpu-budget.mjs when this device last ended the WebGL context.
+// Written by context-loss.mjs when this device last ended the WebGL context.
 function lastLoss(env, match) {
   if (match?.opts?.range) return lastPracticeContextLoss(env);
   try { return JSON.parse(env.localStorage?.getItem('inkwave.nativeGpuLoss') || 'null'); } catch { return null; }
@@ -206,15 +209,24 @@ const hideMeshes = list => {
   for (const o of list) o.layers.mask = 0;
   return () => list.forEach((o, i) => { o.layers.mask = saved[i]; });
 };
-function hideOverlays(env, canvas, keep) {
-  const saved = [];
-  for (const el of env.document.body.children) {
-    if (el === keep || el.contains(canvas) || /^(SCRIPT|STYLE|LINK)$/.test(el.tagName)) continue;
-    saved.push([el, el.style.getPropertyValue('display'), el.style.getPropertyPriority('display')]);
-    el.style.setProperty('display', 'none', 'important');
-  }
-  return () => { for (const [el, value, priority] of saved) value ? el.style.setProperty('display', value, priority) : el.style.removeProperty('display'); };
+function restyle(list, key, to) {
+  const saved = list.map(el => [el, el.style.getPropertyValue(key), el.style.getPropertyPriority(key)]);
+  for (const el of list) el.style.setProperty(key, to, 'important');
+  return () => { for (const [el, value, priority] of saved) value ? el.style.setProperty(key, value, priority) : el.style.removeProperty(key); };
 }
+// `pads`: the touch controls while the user plays. Without a box they take no touch, so the
+// player would stand still and the frame would look cheaper than hiding the HUD makes it.
+function hideOverlays(env, canvas, keep, pads = null) {
+  const list = [...env.document.body.children].filter(el => el !== keep && !el.contains(canvas) && !/^(SCRIPT|STYLE|LINK)$/.test(el.tagName));
+  const back = [restyle(list.filter(el => el !== pads), 'display', 'none'), restyle(list.filter(el => el === pads), 'opacity', '0')];
+  return () => { for (const fn of back) fn(); };
+}
+const LIVE_CHANGES = {
+  liveNoHud: hideOverlays,
+  liveNoPads: (env, canvas, keep, pads) => pads ? restyle([pads], 'opacity', '0') : null,
+  liveNoMarks: env => { const list = [...env.document.querySelectorAll('.iw-mks')]; return list.length ? restyle(list, 'display', 'none') : null; },
+  liveOldHud: env => { const list = env.document.documentElement.classList; if (list.contains(SMALL_LAYERS_OFF)) return null; list.add(SMALL_LAYERS_OFF); return () => list.remove(SMALL_LAYERS_OFF); },
+};
 function setPixelRatio(R, pr) {
   R.renderer.setPixelRatio(pr);
   if (typeof R.composer.setPixelRatioAndSize === 'function') R.composer.setPixelRatioAndSize(pr, R._w, R._h);
@@ -408,7 +420,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     const work = [], frameScopes = [], workerSpeed = [], decode = [], missing = {};
     let scopes = null, glCalls = null, busy = 0, stuck = 0, askSpeed = false;
     const glTotal = {}, glSlow = [], memory = [];
-    const detailed = () => full && ['liveCalls', 'liveBeat', 'liveNoHud'].includes(block?.arm);
+    const detailed = () => full && ['liveCalls', 'liveNoHud'].includes(block?.arm);
     const sampleMemory = () => { if (full) try { memory.push(estimateGpuMemory(world, R)); } catch (error) { memory.push({ error: String(error).slice(0, 80) }); } };
     sampleMemory();
     if (stallSet) {
@@ -480,14 +492,16 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       for (const arm of planRound(liveArms.slice(1), r, full ? 2 : 1, 'live')) {
         checkPace(); check();
         if (paceInvalid !== null) break;
-        const restore = arm === 'liveNoHud' ? hideOverlays(env, canvas, keep) : null;
+        const pads = game.input?.mobile?.root ?? null, change = LIVE_CHANGES[arm], restore = change?.(env, canvas, keep, pads) ?? null;
+        // Nothing to change here: a plain block under this name would read as "no effect".
+        if (change && !restore) { skipped[arm] = '対象なし'; continue; }
         drawNothing = arm === 'liveNoDraw';
         if (paceSet) game.frameAhead = arm === 'liveAhead';
         const t0 = now(), windowAt = t0 + liveSkipMs, stopAt = windowAt + liveMs;
         let first = liveSkipMs <= 0 ? liveCounters(game, t0) : null, lastSample = null;
         let end = t0;
         block = { arm, gap: [], gpu: [], cpu: [], from: first ? t0 : Infinity, ...(stallSet ? { rows: [] } : {}) }; last = null;
-        const lag = [], undetail = arm === 'liveCalls' ? detail() : null, framesAt = driver?.metrics?.frames || 0;
+        const lag = [], held = [], undetail = arm === 'liveCalls' ? detail() : null, framesAt = driver?.metrics?.frames || 0;
         if (arm === 'liveBeat') beat().catch(error => interrupt(error.message));
         try {
           while (now() < stopAt) {
@@ -500,6 +514,8 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
               first = liveCounters(game, at);
               block.from = at;
             } else if (first) {
+              // Was the user playing? Blocks without a finger on the screen are not comparable.
+              if (pads) held.push(game.input.mobile._ptr?.size > 0 ? 1 : 0);
               // Fixed ticks sent to the match Worker but not acknowledged yet,
               // not the age of the state actually displayed.
               const w = game.matchWorkerStats;
@@ -519,7 +535,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         block.posted = span > 0 ? liveCounterDelta(lastSample.posted, first.posted) : null;
         block.early = span > 0 ? liveCounterDelta(lastSample.early, first.early) : null;
         block.observedMs = span > 0 ? span : null;
-        block.lag = lag; live.push(block); block = null;
+        block.lag = lag; block.held = held; live.push(block); block = null;
       }
       if (paceInvalid !== null) break;
       onProgress((r + 1) / total, 'プレイ中の測定');
@@ -568,7 +584,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     };
     for (const key of ['ink', 'inkCore', 'chars', 'level', 'bg', 'fx']) arms[key] = () => hide(key);
     // Compile and allocate every variant before anything is timed.
-    for (const arm of liveOnly ? [] : full ? new Set([...FROZEN_ARMS, ...DEEP_ARMS]) : deep ? DEEP_ARMS : FROZEN_ARMS) {
+    for (const arm of liveOnly ? [] : full ? new Set([...FROZEN_ARMS, ...DEEP_ARMS].filter(arm => !FULL_SKIPS.has(arm))) : deep ? DEEP_ARMS : FROZEN_ARMS) {
       check(); await next(); check();
       let restore = null;
       try { restore = arms[arm](); if (restore) {
@@ -659,7 +675,8 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       liveSummary[arm].earlyFrames = sumComplete('early');
       liveSummary[arm].observedMs = round(sumComplete('observedMs'));
       liveSummary[arm].jsMs = round(median(own.map(b => b.jsMs).filter(Number.isFinite)));
-      const lag = own.flatMap(b => b.lag);
+      const lag = own.flatMap(b => b.lag), held = own.flatMap(b => b.held);
+      if (held.length) liveSummary[arm].touchedShare = round(mean(held));
       liveSummary[arm].workerLagTicks = lag.length ? { mean: round(mean(lag)), p95: round(p95(lag)), n: lag.length } : null;
       if (stallSet) liveSummary[arm].between = summarizeStalls(own.flatMap(b => b.rows));
       liveSummary[arm].ticksPerSecond = round(median(own.map(b => b.ticksPerSecond).filter(Number.isFinite)));
@@ -699,7 +716,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       device: { gpu: gpuName, dpr: paceBaseline ? paceBaseline.dpr : env.devicePixelRatio ?? null,
         viewport: paceBaseline?.viewport ?? [R._w, R._h], pixelRatio: round(ratio), drawingBuffer: paceBaseline?.drawingBuffer ?? [canvas.width, canvas.height],
         afterPaint, cores: env.navigator?.hardwareConcurrency ?? null, touch: !!game.mobile?.touch },
-      gpuTimer: timer.stats, lastContextLoss: lastLoss(env, match), live: liveSummary, frozen: frozenSummary, skipped,
+      gpuTimer: timer.stats, lastContextLoss: lastLoss(env, match), ...(match?.opts?.range ? { lastRecordedLoss: lastLoss(env) } : {}), live: liveSummary, frozen: frozenSummary, skipped,
       baseByTime: frozen.filter(b => b.arm === 'base').map(b => [round(mean(b.gap)), round(median(b.gpu))]),
       objects: Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])),
       note: 'ms. gap=interval between draws, gpu=EXT_disjoint_timer_query elapsed around the draw, cpu=JS time inside the draw. d*=arm minus neighbouring baselines. Deltas are not additive. Live counters start from the first whole observation after warm-up; workerLagTicks is a sent-minus-acknowledged backlog, not displayed-state age.',

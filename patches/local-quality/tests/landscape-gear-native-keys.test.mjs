@@ -10,7 +10,12 @@ test('actual production handleKey reproduces default cancellation and wrong back
  const {adaptBuildSource}=await import(pathToFileURL(path.join(root,'scripts/inkwave-source-composition.mjs')));const source=adaptBuildSource('src/ui/menus.js',raw());
  for(const tag of ['SUMMARY','BUTTON'])for(const[key,dir]of [['Enter','accept'],[' ','accept'],['Tab','tab_next']]){const f=nativeRoute(source,tag),e=event(key);assert.equal(f.m.handleKey(e),true);assert.equal(e.prevented,1);assert.deepEqual(f.routes,[dir]);}
  const gear=fs.readFileSync(path.join(root,'patches/splatoon3/runtime/gear.mjs'),'utf8'),catalogue=fs.readFileSync(path.join(root,'patches/splatoon3/runtime/catalogue.mjs'),'utf8');
- assert.match(gear,/summary\.textContent = 'ギアパワー'/);assert(!gear.includes("summary.addEventListener('keydown'"));assert(!catalogue.includes("reset.addEventListener('keydown'"));
+ assert.match(gear,/summary\.textContent = 'ギアパワー'/);assert(!gear.includes("summary.addEventListener('keydown'"));
+ // The kit reset button does own its keys: menu routing never sees them, and the
+ // native default stays unless the panel is already retired (catalogue-kit-reset-keyboard).
+ const reset=catalogue.slice(catalogue.indexOf("reset.addEventListener('keydown'"),catalogue.indexOf("reset.addEventListener('click'"));
+ assert.match(reset,/e\.stopPropagation\(\);/);assert.equal(reset.split('preventDefault').length-1,1);
+ assert.match(reset,/if \(e\.key!=='Tab'&&!ownsReset\(\)\) e\.preventDefault\(\);/);
 });
 test('delegated landscape guard stops only gear native activation/Tab bubbling, never its default',()=>{
  const source=adaptLandscapeGearNativeKeys('src/ui/menus.js',raw());

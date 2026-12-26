@@ -10,4 +10,5 @@ export class NativeLevel{constructor(){this.bounds={minX:-4,maxX:4,minZ:-4,maxZ:
 export class NavGraph{static createNative(level,physics){return new this(level,physics);}constructor(level,physics){this.level=level;this.physics=physics;}}
 import {preparedStageAssets,PREPARED_STAGE_ID} from './prepared-assets.mjs';
 export const {config:nativeStageBuild}=await preparedStageAssets(globalThis.crypto);
+export const NATIVE_MAPS=[];
 export function nativeStageURL(id,file){if(id!==PREPARED_STAGE_ID||!/^[a-zA-Z.-]+$/.test(file))throw Error('Unexpected prepared asset');return new URL('/__qa/assets/'+file,location.href).href;}

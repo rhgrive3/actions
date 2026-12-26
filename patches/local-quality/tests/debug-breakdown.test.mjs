@@ -45,7 +45,8 @@ function fixture({ timer = true } = {}) {
   const body = { children: [] };
   const element = tagName => ({ tagName, contains: x => x === canvas && tagName === 'APP', style: { values: {}, getPropertyValue(k) { return this.values[k] || ''; },
     getPropertyPriority: () => '', setProperty(k, v) { this.values[k] = v; }, removeProperty(k) { delete this.values[k]; } } });
-  const app = element('APP'), hud = element('DIV'); body.children.push(app, hud);
+  const app = element('APP'), hud = element('DIV'), pads = element('DIV'), marks = element('DIV'), rootClasses = new Set();
+  body.children.push(app, hud, pads); let marksExist = true;
   const R = { _w: 100, _h: 50, fxaa: { enabled: true }, composer: { setPixelRatioAndSize() {} }, _fxaaTexel() {},
     renderer: { domElement: canvas, getContext: () => gl, getPixelRatio: () => ratio, setPixelRatio: v => { ratio = v; }, info: { reset() {}, render: { calls: 6, triangles: 60 } }, shadowMap: { enabled: false } } };
   class Renderer { render() {
@@ -57,18 +58,20 @@ function fixture({ timer = true } = {}) {
   R.render = Renderer.prototype.render; Object.setPrototypeOf(R, Renderer.prototype); delete R.render;
   const match = { state: 'playing', attract: false, paused: false, time: 90, actors: [{ character: { root } }], local: { weaponId: 'shooter' } };
   const world = { match, scene, env: { root: env }, fx: { root: fx }, level: { layout: { id: 'inkblot' } } };
-  const game = { R, settings: { quality: 'high' }, s3Clock: { ticks: 0 }, matchWorkerStats: { state: 'running', sentTicks: 5, ticks: 2 }, _iwWorkAcc: 0, _iwWorkN: 0,
+  const game = { R, input: { mobile: { root: pads, _ptr: new Map([[1, {}]]) } }, settings: { quality: 'high' }, s3Clock: { ticks: 0 }, matchWorkerStats: { state: 'running', sentTicks: 5, ticks: 2 }, _iwWorkAcc: 0, _iwWorkN: 0,
     _dynRes() { if (game._iwBreakdown) throw new Error('dynamic resolution must be held'); },
     debug: { freeze: () => { frozen = game.frozen = true; }, unfreeze: () => { frozen = game.frozen = false; } },
     platform: { syncProfiler() { synced++; if (this.profilerSuspended) disposed++; } } };
-  const envObject = { document: { hidden: false, body, baseURI: 'https://x/_versions/' + 'a'.repeat(64) + '/' }, devicePixelRatio: 2, navigator: { hardwareConcurrency: 6 },
+  const envObject = { document: { hidden: false, body, querySelectorAll: q => q === '.iw-mks' && marksExist ? [marks] : [],
+    documentElement: { classList: { contains: c => rootClasses.has(c), add: c => rootClasses.add(c), remove: c => rootClasses.delete(c) } }, baseURI: 'https://x/_versions/' + 'a'.repeat(64) + '/' }, devicePixelRatio: 2, navigator: { hardwareConcurrency: 6 },
     requestAnimationFrame: fn => { if (raf.push(fn) > 1) return; setImmediate(() => { // one display frame runs every waiting callback
       clock = (Math.floor((clock + pendingGpu) / 16) + 1) * 16; pendingGpu = 0;
       if (!frozen) { game.s3Clock.ticks++; game._iwWorkAcc += .005; game._iwWorkN++; game._dynRes(); R.render(); }
       raf.splice(0).forEach(cb => cb(clock)); }); } };
   const state = () => ({ masks: [...cost.keys()].map(m => m.layers.mask), ratio, frozen, fxaa: R.fxaa.enabled, own: Object.hasOwn(R, 'render'), over: scene.overrideMaterial,
-    hud: hud.style.values.display, suspended: game.platform.profilerSuspended, breakdown: game._iwBreakdown });
-  return { tick: ms => { clock += ms; }, game, world, env: envObject, now: () => clock, state, match, counts: () => ({ disposed, synced }), scene, cost };
+    hud: [hud, pads, marks].flatMap(e => Object.values(e.style.values)).concat([...rootClasses]).join() || undefined, suspended: game.platform.profilerSuspended, breakdown: game._iwBreakdown });
+  const look = () => ({ hud: hud.style.values.display, pads: [pads.style.values.display, pads.style.values.opacity], marks: marks.style.values.display, old: rootClasses.has('iw-hud-small-layers-off') });
+  return { look, noMarks: () => { marksExist = false; }, tick: ms => { clock += ms; }, game, world, env: envObject, now: () => clock, state, match, counts: () => ({ disposed, synced }), scene, cost };
 }
 const clean = { masks: [1, 1, 1, 1, 1, 1], ratio: 1, frozen: false, fxaa: true, own: false, over: null, hud: undefined, suspended: false, breakdown: undefined };
 const options = { liveRounds: 1, frozenRounds: 2, liveMs: 200, liveSkipMs: 40, frames: 6, skipFrames: 2 };
@@ -446,10 +449,12 @@ test('the full set measures everything in one run and puts it all back', async t
   world.scene.traverse = world.scene.traverseVisible;
   const report = await runBreakdown({ ...f, ...options, fullLiveMs: 200, set: 'full' });
   assert.equal(report.complete, true); assert.equal(report.stopped, null);
-  assert.deepEqual(Object.keys(report.live).sort(), ['live', 'liveBeat', 'liveCalls', 'liveNoHud', 'liveTimed']);
+  assert.deepEqual(Object.keys(report.live).sort(), ['live', 'liveCalls', 'liveNoHud', 'liveNoMarks', 'liveNoPads', 'liveOldHud']);
+  assert.equal(report.live.live.touchedShare, 1, 'whether a finger was on the screen is recorded');
   assert.ok(report.frozen.noDraw && report.frozen.shadowPass === undefined && report.skipped.shadowPass, 'both frozen sets run');
   assert.ok(report.frozen.base.gpu.n > 0 && report.frozen.ink.gpu.n > 0, 'the frozen scenes have GPU times');
-  assert.ok(report.live.liveTimed.gpu && !report.live.live.gpu, 'while playing only one arm asks for them');
+  assert.ok(Object.values(report.live).every(arm => !arm.gpu), 'while playing no arm asks for them');
+  for (const arm of ['twice', 'res125', 'beat', 'inkNoShadow', 'fxaa']) assert.equal(report.frozen[arm], undefined);
   assert.ok(phases.some(d => !d) && phases.some(d => d?.scopes), 'the plain arm asks the Worker for nothing');
   assert.equal(report.workerDetail.scopes.bot[0], 3); assert.deepEqual(report.workerFixedWorkMs, [4]);
   assert.equal(report.pageDetail.scopes.hud[0], 3); assert.ok(report.glCalls.frames > 0);
@@ -458,6 +463,21 @@ test('the full set measures everything in one run and puts it all back', async t
   // The match ends in the middle: what was measured so far is still reported.
   const cut = await runBreakdown({ ...f, ...options, fullLiveMs: 200, set: 'full', onProgress: value => { if (value > 0) f.match.state = 'finish'; } });
   assert.deepEqual([cut.complete, cut.stopped], [false, '試合の状態が変わったため中止しました']); assert.equal(game._iwBreakdown, undefined);
+});
+
+test('while playing, each HUD arm changes only its own part and the touch controls keep their box', async () => {
+  const f = fixture(), seen = {}, clean = f.look();
+  const seenBy = arm => (seen[JSON.stringify(f.look())] ||= 0, seen[JSON.stringify(f.look())]++);
+  let playing = true; const watch = () => f.env.requestAnimationFrame(() => { if (playing) { seenBy(); watch(); } }); watch();
+  const report = await runBreakdown({ ...f, ...options, frozenRounds: 0, fullLiveMs: 200, set: 'full' });
+  playing = false;
+  const with_ = change => JSON.stringify({ ...clean, ...change });
+  for (const change of [{}, { old: true }, { marks: 'none' }, { pads: [undefined, '0'] }, { hud: 'none', pads: [undefined, '0'] }]) assert.ok(seen[with_(change)] > 0, with_(change));
+  assert.deepEqual(f.look(), clean); assert.ok(report.live.liveNoMarks);
+  // Without markers there is nothing to compare, so the arm is left out and named.
+  const g = fixture(); g.noMarks();
+  const without = await runBreakdown({ ...g, ...options, frozenRounds: 0, fullLiveMs: 200, set: 'full' });
+  assert.equal(without.live.liveNoMarks, undefined); assert.equal(without.skipped.liveNoMarks, '対象なし');
 });
 
 test('a report cut short by a lost picture can be copied above the reload notice', async () => {

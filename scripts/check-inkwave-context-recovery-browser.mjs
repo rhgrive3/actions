@@ -182,6 +182,11 @@ export function classifyContextRequestFailures({requests,ledger,diagnostics,medi
     const sequence=['media-canplay','pause-before','pause-after','pause-before','pause-after','removeAttribute-before','removeAttribute-after','load-before','load-after','media-abort','media-emptied'];
     // Only repeated healthy readiness before the first fade pause is harmless.
     // Reloads, source writes, extra aborts and all post-pause events remain exact.
+    // A busy host may also report a stalled load before the first canplay. That
+    // canplay proves the same request recovered; later stalls stay unexpected.
+    const recoveredStall=e=>e?.event==='media-stalled'&&exact(e)&&e.paused===false&&e.src===failure.url&&e.currentSrc===failure.url&&
+      e.owners?.length===1&&e.owners[0].current===true&&e.owners[0].disposed===false&&e.owners[0].desiredTrack==='menu';
+    while(recoveredStall(events[3]))events.splice(3,1);
     let readyEnd=3;while(events[readyEnd]?.event==='media-canplay')readyEnd++;
     const ready=events.slice(3,readyEnd),tail=events.slice(readyEnd),startup=['src-set-before','src-set-after','media-loadstart'];
     if(!ready.length||tail.length!==sequence.length-1||events.some(e=>!Array.isArray(e.owners))||
@@ -385,7 +390,7 @@ export async function nativeContextRecoveryProof() {
       counts: paint.counts === counts, overlay: g.R._contextRecoveryOverlay === overlay,
       everyGridByte: grid.length === savedGrid.length && grid.every((value, i) => value === savedGrid[i]) };
     receipt.dialog = { count: document.querySelectorAll('.iw-webgl-recovery').length, role: overlay.getAttribute('role'),
-      connected: overlay.isConnected, buttons: overlay.querySelectorAll('button').length, text: overlay.textContent };
+      connected: overlay.isConnected, buttons: [...overlay.querySelectorAll('button')].map(button => button.textContent), text: overlay.textContent };
     receipt.terminal = { contextLost: g.R._contextLost, glRestored: !gl.isContextLost(), frozen: g.frozen,
       startResult, attractResult, observedRAF: receipt.rafObservation.callbacks, directFrames: 60 };
   };
@@ -443,7 +448,7 @@ export function validateContextRecoveryReceipt(receipt) {
   assert.deepEqual(receipt.afterResumeAttempts.actors, receipt.lost.actors);
   assert.deepEqual(receipt.afterResumeAttempts.counts, receipt.lost.counts);
   assert.equal(receipt.afterResumeAttempts.paused, true); assert.equal(receipt.dialog.count, 1); assert.equal(receipt.dialog.role, 'alertdialog');
-  assert.equal(receipt.dialog.connected, true); assert.equal(receipt.dialog.buttons, 1);
+  assert.equal(receipt.dialog.connected, true); assert.deepEqual(receipt.dialog.buttons, ['切れる直前の記録をコピー', 'ゲームを再読み込み']);
   assert.equal(receipt.terminal.contextLost, true); assert.equal(receipt.terminal.glRestored, true);
   assert.equal(receipt.terminal.frozen, false); assert.equal(receipt.terminal.startResult, false); assert.equal(receipt.terminal.attractResult, false);
   assert.equal(receipt.terminal.observedRAF, 120); assert.equal(receipt.terminal.directFrames, 60);

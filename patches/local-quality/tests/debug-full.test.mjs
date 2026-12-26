@@ -52,6 +52,8 @@ test('GPU memory is counted once per object', () => {
   const mesh = { material: { map, uniforms: { a: { value: map } } }, geometry }, rt = { isRenderTarget: true, width: 512, height: 512, texture: t(512, 512), depthBuffer: true, samples: 0 };
   const m = estimateGpuMemory({ scene: { traverse: fn => { fn(mesh); fn(mesh); } }, paint: { rt } }, {});
   assert.deepEqual([m.textures, m.geometry, m.targets, m.totalMb], [{ n: 1, mb: 4 }, { n: 1, mb: 1 }, { n: 2, mb: 2 }, 7]);
+  geometry.attributes.position = { array: null, count: 87381, releasedBytes: 1048576 };
+  assert.equal(estimateGpuMemory({ scene: { traverse: fn => fn(mesh) } }, {}).geometry.mb, 1, 'a shape whose CPU copy is gone is still on the GPU');
 });
 
 test('the flight log keeps 90 seconds and reads only counters', () => {
@@ -79,4 +81,19 @@ test('a label is missing only when none of its owners could be timed', () => {
   scopes.wrap([open, fixed], 'f', 'some'); scopes.wrap([fixed], 'f', 'none'); open.f();
   assert.deepEqual(scopes.missing, ['none']); assert.deepEqual(scopes.take().some, [1, 1, 1, 1]);
   scopes.restore();
+});
+
+test('stage texture memory distinguishes delayed uploads and closed CPU bitmaps', () => {
+  const size = { width:1024, height:1024 };
+  const map = { isTexture:true, _iwNativeSize:size, image:{ width:0, height:0 }, format:1023, type:1009 };
+  const alphaMap = { isTexture:true, _iwNativeSize:size, image:size, isCompressedTexture:true, format:37808, _iwUploadPending:true };
+  const world = { scene: { traverse: fn => fn({ material:{ map, alphaMap } }) }, game:{ nativeWorld:{ textureProfile:{ quality:'balanced' } } } };
+  const first = estimateGpuMemory(world, {});
+  assert.equal(first.totalMb, 4);
+  assert.deepEqual(first.nativeTextures, { quality:'balanced', compressedMb:0, otherMb:4, pendingMb:1 });
+  alphaMap._iwUploadPending = false;
+  const next = estimateGpuMemory(world, {});
+  assert.equal(next.totalMb, 5);
+  assert.equal(next.nativeTextures.compressedMb, 1);
+  assert.equal(next.nativeTextures.pendingMb, 0);
 });

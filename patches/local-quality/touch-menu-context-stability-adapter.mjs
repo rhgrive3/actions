@@ -115,6 +115,12 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   if (rel === 'src/world/environment.js') {
     code = replaceOnce(
       code,
+      '  _rebuildEnvMap() {\n',
+      '  _rebuildEnvMap() {\n    this._envBakeTime = this.time;\n',
+      'context resume: remember the cloud time of the baked sky'
+    );
+    code = replaceOnce(
+      code,
       'uniform int uRectCount;',
       'uniform int uRectCount;\nuniform vec4 uDeckBounds;',
       'perf: declare uDeckBounds AABB uniform in GLSL_DECK'
@@ -573,6 +579,8 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   _onContextLost(event) {
     event?.preventDefault?.(); // allow restoration notification on supporting browsers
     if (!this._contextRestoreOwnsCanvas() || this._contextRestoreFailed) return;
+    // Still lost while a match rebuilds its graphics: a new loss ends that.
+    if (this._contextResuming) { G.game?._contextResume?.lostAgain(); return; }
     // An accepted UA restore awaiting foreground can itself be lost. Such a
     // cycle invalidates old callbacks; repeated notifications for the same
     // outstanding loss do not.
@@ -587,6 +595,8 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
     const postgame = !startingMatch && this._refreshContextResult();
     const inLiveMatch = !postgame && (!!(G.match && !G.match.attract && G.match.state !== 'results') || startingMatch);
     this._contextLostInMatch = inLiveMatch;
+    // An offline native match keeps its state in its Worker and can go on.
+    if (inLiveMatch && G.game?._contextResume?.lost(this)) return;
     if (inLiveMatch) {
       // Discard, never resume against a cleared authoritative GPU paint atlas.
       if (G.match) G.match.paused = true;
@@ -603,6 +613,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   _onContextRestored() {
     if (!this._contextLost) return; // duplicate/stale notification after recovery
     if (!this._contextRestoreOwnsCanvas()) { this._clearContextRestoreWatch(); return; }
+    if (this._contextLostInMatch && G.game?._contextResume?.restored()) return;
     if (this._contextLostInMatch || this._contextRestoreFailed || G.game?._nativeWorldRecoveryFatal) {
       if (G.game?._iwContextResultEnd) delete G.game._iwContextResultEnd;
       this._showContextRecovery();
@@ -616,6 +627,34 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
     this._finishContextRestore(epoch);
   }
 
+  // What only the GPU held, apart from ink and stage. False: another loss took over.
+  _rebuildContextTargets(sameCycle = () => true) {
+    try { G.game?.showcase?._releasePortraitTargets?.(false); } catch {}
+    if (!sameCycle()) return false;
+    if (this.scene && this.camera) this._buildComposer();
+    if (!sameCycle()) return false;
+    this.renderer?.resetState?.();
+    this.resize?.();
+    if (!sameCycle()) return false;
+    // These are GPU-owned; accepting the UA event alone cannot restore them.
+    G.game?.texlib?.rebake?.();
+    G.fx?.reloadInkVolumes?.();
+    if (!sameCycle()) return false;
+    if (G.env?.setTheme) {
+      G.env.setTheme(G.env.theme);
+      if (G.scene && G.env.envMap) G.scene.environment = G.env.envMap;
+      if (G.game?.showcase?.scene && G.env.envMap) G.game.showcase.scene.environment = G.env.envMap;
+    }
+    const lob = G.game?.showcase?.lob;
+    if (lob?.set?._rebakeEnv) {
+      const lobbyEnv = lob.set._rebakeEnv() || lob.set.environment;
+      if (lob.scene && lobbyEnv) lob.scene.environment = lobbyEnv;
+    }
+    if (!sameCycle()) return false;
+    G.paint?._resetPaintRenderError?.();
+    return true;
+  }
+
   _finishContextRestore(epoch) {
     const canvas = this.renderer?.domElement;
     if (this._contextRestoreEpoch !== epoch || !this._contextLost || !this._contextRestorePending ||
@@ -627,28 +666,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
     const sameCycle = () => this._contextRestoreEpoch === epoch && this._contextRestoreOwnsCanvas() &&
       this.renderer?.domElement === canvas;
     try {
-      try { G.game?.showcase?._releasePortraitTargets?.(false); } catch {}
-      if (!sameCycle()) return;
-      if (this.scene && this.camera) this._buildComposer();
-      if (!sameCycle()) return;
-      this.renderer?.resetState?.();
-      this.resize?.();
-      if (!sameCycle()) return;
-      // These are GPU-owned; accepting the UA event alone cannot restore them.
-      G.game?.texlib?.rebake?.();
-      if (!sameCycle()) return;
-      if (G.env?.setTheme) {
-        G.env.setTheme(G.env.theme);
-        if (G.scene && G.env.envMap) G.scene.environment = G.env.envMap;
-        if (G.game?.showcase?.scene && G.env.envMap) G.game.showcase.scene.environment = G.env.envMap;
-      }
-      const lob = G.game?.showcase?.lob;
-      if (lob?.set?._rebakeEnv) {
-        const lobbyEnv = lob.set._rebakeEnv() || lob.set.environment;
-        if (lob.scene && lobbyEnv) lob.scene.environment = lobbyEnv;
-      }
-      if (!sameCycle()) return;
-      G.paint?._resetPaintRenderError?.();
+      if (!this._rebuildContextTargets(sameCycle)) return;
       if (!G.match || G.match.attract) G.paint?.clear?.();
       if (G.game?.showcase?.mode === 'results' && G.game.showcase.key?.shadow) G.game.showcase.key.shadow.needsUpdate = true;
     } catch (error) {

@@ -1037,6 +1037,21 @@ export class NativePaintDetail {
     this.geometry.setDrawRange(0,this.vertexCount);this.paint.renderer.render(this.scene,this.camera);this.vertexCount=0;
   }
 
+  // The target came back empty: draw every page again from its records.
+  contextRestored() {
+    if (this.vertexPageMask) this.firstProvokingVertex = useFirstProvokingVertex(this.paint.renderer);
+    for (let i = 0; i < SLOTS; i++) {
+      const page = this.slots[i];
+      if (!page) continue;
+      page.slot = -1; page.ready = page.replaying = false; page.pending.clear();
+      this.slots[i] = null;
+      if (page.hasDroppedRecords && !page.incomplete) this._invalidatePage(page);
+    }
+    this.dirtySelection = true;
+    this._publishPages();
+    this.flush();
+  }
+
   clear() {
     this.pages.clear();this.records=new WeakMap();this.slots.fill(null);this.dirtySelection=true;this.serial=0;
     this.authoredMode=false;this._authoredEpoch=0;this._authoredQuads=0;

@@ -46,13 +46,21 @@ export function blankSparringStats() {
 }
 
 export class SparringBots {
-  constructor(session) { this.s = session; this.bots = []; this.stats = blankSparringStats(); this._combo = new Map(); }
+  constructor(session) { this.s = session; this.bots = []; this._generation = 0; this.stats = blankSparringStats(); this._combo = new Map(); }
 
   spawn({ weapon = null, behavior = 'combat', difficulty = 'normal' } = {}) {
     const m = this.s.m, local = this.s.local;
     if (!SPARRING_BEHAVIORS.includes(behavior) || !local) return null;
-    while (this.bots.length >= SPARRING_MAX) this.remove(this.bots[0]);
     const id = WEAPONS[weapon] ? weapon : WEAPON_ORDER[(Math.random() * WEAPON_ORDER.length) | 0];
+    const generation = this._generation;
+    const current = () => this._generation === generation && G.match === m && m.range === this.s && this.s.sparring === this;
+    const warm = behavior === 'combat' && this.s._warmWeapon?.(id, current);
+    if (warm) return warm.then(ready => ready && current() ? this._spawn(id, behavior, difficulty) : null);
+    return this._spawn(id, behavior, difficulty);
+  }
+  _spawn(id, behavior, difficulty) {
+    const m = this.s.m, local = this.s.local;
+    while (this.bots.length >= SPARRING_MAX) this.remove(this.bots[0]);
     const usedSlots = new Set(this.bots.map((b) => b.slot));
     let slotIndex = 0;
     while (usedSlots.has(40 + slotIndex) && slotIndex < SPARRING_MAX) slotIndex++;
@@ -95,7 +103,7 @@ export class SparringBots {
     a.character.dispose?.();
     emit('actor:removed', { actor: a });
   }
-  removeAll() { for (const a of [...this.bots]) this.remove(a); }
+  removeAll() { this._generation++; for (const a of [...this.bots]) this.remove(a); }
   resetStats() {
     this.stats = blankSparringStats();
     const ins = insightsOf(this.s.local);
