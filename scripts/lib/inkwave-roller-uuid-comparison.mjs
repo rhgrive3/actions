@@ -28,9 +28,10 @@ export const UUID_COMPARISON = Object.freeze({
   // plus the native-only shadow-color discard reviewed in #2116 and the scene
   // clear deferred past the shadow maps in #2235, and the query that leaves
   // out an object whose program is still building (no RNG use), and buffer
-  // updates widened to whole 4-byte units in #2355 (no RNG use). Any other
-  // composer change to Three changes this hash and needs a fresh review.
-  composedModule: '524a3dc6a2069ba53b25b3cfb8f3be0a2decfdf4a3a5d1233178186e5b5ee21b',
+  // updates widened to whole 4-byte units in #2355. The directional PCF
+  // color format and omission of unused resolve depth change only GPU storage,
+  // with no RNG calls. Further Three composition changes need a fresh review.
+  composedModule: '1f19fc8b2002c1569e63fe522c6a1c59fa96e7cb8874fad3797af493461c4d3a',
   raw: '6e3595cd58d4704e8fc823e6c9f6b85a955dd56e5448561444d04176e283cf45',
   isolated: 'fd6aba4bb49e5544f860931c8379242980552c3bc6e453a850d356bf4db99760',
   relativePath: 'vendor/three/build/three.module.js',

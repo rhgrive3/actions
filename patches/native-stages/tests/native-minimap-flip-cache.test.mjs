@@ -43,6 +43,29 @@ test('source faces share one immutable neutral color while dynamic/object colors
  const a=makeLevel(false),b=makeLevel(false);assert.equal(a.faces[0].color,a.faces[1].color);assert.equal(a.faces[0].color,b.faces[0].color);assert(Object.isFrozen(a.faces[0].color));assert.equal(a.blocks[0].color,a.faces[0].color);assert.notEqual(a.blocks[a.faces.length].color,a.faces[0].color);assert.notEqual(a.blocks[a.faces.length].color,a.blocks[a.faces.length+1].color);assert.equal(a.faces[0].color.getHexString(),'bfc3c6');
 });
 
+test('static chart frames stay lazy through the hash and minimap and retain exact floor and slope boxes',()=>{
+ const level=makeLevel(false);
+ level._buildHash();
+ build(makeMap(level,5,4),false);
+ for(const face of level.faces){
+  const block=level.blocks[face.block];
+  const center=face.origin.clone().addScaledVector(face.u,face.su*.5).addScaledVector(face.v,face.sv*.5);
+  assert.equal(typeof Object.getOwnPropertyDescriptor(block,'center').get,'function');
+  // None of the oriented frame has been allocated yet. The chart itself
+  // and its two AABB vectors are the only geometry needed for these queries.
+  assert.equal(Object.getOwnPropertySymbols(block).filter(key=>block[key]===null).length,3);
+  assert.deepEqual(block.center,center);
+  assert.deepEqual(block.half,new THREE.Vector3(face.su*.5,0,face.sv*.5));
+  for(const [i,v] of [face.u,face.n,face.v].entries())assert.equal(block.axes[i],v);
+  for(const key of ['center','half','axes'])assert.equal(block[key],block[key]);
+  const copy=structuredClone(block);
+  assert.deepEqual(copy.center,structuredClone(center));
+  assert.deepEqual(copy.axes,structuredClone([face.u,face.n,face.v]));
+ }
+ const object=level.blocks[level.faces.length];
+ assert.equal(Object.getOwnPropertyDescriptor(object,'center').value,object.center);
+});
+
 const buildAsync=new Function('THREE',source.replace(/^import .*;$/gm,'').replace(/^export /gm,'')+'\nreturn buildNativeMinimapAsync;')(THREE);
 test('sliced first raster matches synchronous support and cancellation never publishes a partial raster',async()=>{
  const level=makeLevel(true),asyncMap=makeMap(level,11,9),syncMap=makeMap(level,11,9);build(syncMap,true);await buildAsync(asyncMap,true,{budgetMilliseconds:0});assert.deepEqual(snapshot(asyncMap),snapshot(syncMap));assert.equal(asyncMap._built,true);

@@ -32,3 +32,27 @@ test('erasing or reusing an apparently unreferenced returned ID corrupts the exi
  p._paintOrderRecords[second]=null;assert.equal(p._paintOrderComesAfter(first,second),true,'tombstone changes the delayed comparison');p._paintOrderRecords[second]=saved;
  p._paintOrderRecords[first]=p._paintOrderRecords[p._paintOrderId()];assert.equal(p._paintOrderComesAfter(first,second),true,'reused ID grants stale caller newer authority');
 });
+
+test('a display-only clock has no ownership grid, and index 65536 widens without losing cells', () => {
+  const p = make(install);
+  p.useFixedPaintClock();
+  p.advanceSimulation(1 / 60);
+  assert.equal(p._paintOwnershipOrder, undefined);
+  const original = p._paintOrderId();
+  assert.ok(p._paintOwnershipOrder instanceof Uint16Array);
+  assert.ok(p._paintClaimCell(0, 1, original));
+  for (let i = 2; i < 65535; i++) p._paintOrderId();
+  const receipt = { clock: 77, seq: 1, peer: 'other' };
+  assert.equal(p._paintOrderId(receipt), 65535);
+  assert.ok(p._paintClaimPreparedCell(1, 1, 65535));
+  assert.equal(p._paintOwnershipOrder.BYTES_PER_ELEMENT, 2);
+  assert.equal(p._paintOrderId(), 65536);
+  assert.ok(p._paintOwnershipOrder instanceof Uint32Array);
+  assert.ok(p._paintClaimPreparedCell(2, 2, 65536));
+  assert.equal(p._paintOrderId(receipt), 65535);
+  assert.deepEqual(Array.from(p._paintOwnershipOrder.slice(0, 3)), [1, 65535, 65536]);
+  assert.equal(p._paintClaimCell(2, 1, original), false);
+  p._clearPaintOwnership();
+  assert.ok(p._paintOwnershipOrder.every(v => v === 0));
+  assert.equal(p._paintOrderId(), 1);
+});

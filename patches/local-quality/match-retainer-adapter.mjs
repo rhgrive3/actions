@@ -18,6 +18,11 @@ export function adaptMatchRetainers(rel, code, once) {
       '    { const rig = G.rig, gm = G.game;\n' +
       '      if (rig && rig.target && this.actors.includes(rig.target)) rig.target = null;\n' +
       '      if (rig && rig._prevTarget && this.actors.includes(rig._prevTarget)) rig._prevTarget = null;\n' +
+      '      if (rig?._s3AimFrame?.target && this.actors.includes(rig._s3AimFrame.target)) rig._s3AimFrame = null;\n' +
+      '      if (rig?._inkwaveCameraProbeCache?.target && this.actors.includes(rig._inkwaveCameraProbeCache.target)) rig._inkwaveCameraProbeCache = null;\n' +
+      '      const shot = G.projectiles?._s3Shapes?.lastFire;\n' +
+      '      if (shot?.owner && this.actors.includes(shot.owner)) shot.owner = null;\n' +
+      '      if (gm?._portraitFrame?.match === this) gm._portraitFrame.match = null;\n' +
       '      if (gm && gm._attractFollow && this.actors.includes(gm._attractFollow)) gm._attractFollow = null; }\n' +
       '    this.bossMode?.dispose(); this.bossMode = null; this.boss = null;',
       'match retainers dispose');

@@ -446,8 +446,9 @@ function cellMayBeVisible(mask, face, x, y, piece) {
 }
 
 function ensureOwnershipState(paint) {
-  if (!(paint._paintOwnershipOrder instanceof Uint32Array) || paint._paintOwnershipOrder.length !== paint.grid.length) {
-    paint._paintOwnershipOrder = new Uint32Array(paint.grid.length);
+  const owners = paint._paintOwnershipOrder;
+  if (!(owners instanceof Uint16Array || owners instanceof Uint32Array) || owners.length !== paint.grid.length) {
+    paint._paintOwnershipOrder = new Uint16Array(paint.grid.length);
     paint._paintOwnershipSequence = 0;
     paint._paintOrderRecords = [null];
     paint._paintOrderIds = new Map();
@@ -480,6 +481,10 @@ function paintOrderId(paint, order, prepared=false) {
     record = paint._paintOwnershipSequence;
   }
   const id = paint._paintOrderRecords.length;
+  // Cells store the local record index, never the network clock. Widen once
+  // before publishing the first ID that won't fit, preserving delayed stamps.
+  if (id > 0xffff && paint._paintOwnershipOrder instanceof Uint16Array)
+    paint._paintOwnershipOrder = new Uint32Array(paint._paintOwnershipOrder);
   paint._paintOrderRecords.push(record);
   // Local stamps always receive a fresh ID; only network orders are deduplicated.
   if (validNetworkOrder) paint._paintOrderIds.set(key, id);
@@ -539,13 +544,20 @@ function pieceCellBox(mask, p, pad) {
   return _cellBox;
 }
 
-function nextVisitStamp(paint) {
-  if (!(paint._paintVisitStamp instanceof Uint32Array) || paint._paintVisitStamp.length !== paint.grid.length) {
-    paint._paintVisitStamp = new Uint32Array(paint.grid.length);
+// A fresh stamp is issued per face. Only the cells in that chart can
+// collide, even when several charts share the same local coordinates.
+function nextVisitStamp(paint, face) {
+  const size = face.nu * face.nv;
+  if (!paint._paintVisitStamp || paint._paintVisitStamp.length < size) {
+    let capacity = 256;
+    while (capacity < size) capacity *= 2;
+    paint._paintVisitStamp = new Uint16Array(capacity);
     paint._paintVisitSerial = 0;
   }
-  paint._paintVisitSerial = (paint._paintVisitSerial + 1) >>> 0;
-  if (paint._paintVisitSerial === 0) { paint._paintVisitStamp.fill(0); paint._paintVisitSerial = 1; }
+  if (++paint._paintVisitSerial > 0xffff) {
+    paint._paintVisitStamp.fill(0);
+    paint._paintVisitSerial = 1;
+  }
   return paint._paintVisitSerial;
 }
 
@@ -555,13 +567,13 @@ function nextVisitStamp(paint) {
 
 // Status bits: 1 cacheable/visited, 2 changed ownership, 4 awarded turf area.
 function visitAncillaryCell(paint,g,face,mask,visit,stamp,value,order,index,x,y,piece){
- if(visit[index]===stamp)return 1;
+ const cellOffset = index - face.grid;
  const previousOrder=paint._paintOwnershipOrder[index]||0;
- if(previousOrder&&order&&!paintOrderComesAfter(paint,order,previousOrder)){visit[index]=stamp;return 1;}
+ if(previousOrder&&order&&!paintOrderComesAfter(paint,order,previousOrder)){visit[cellOffset]=stamp;return 1;}
  const previous=paint.grid[index];
- if(previous===value&&previousOrder===order){visit[index]=stamp;return 1;}
+ if(previous===value&&previousOrder===order){visit[cellOffset]=stamp;return 1;}
  if(!cellIsSolidlyVisible(mask,face,x,y,piece))return 0;
- visit[index]=stamp;
+ visit[cellOffset]=stamp;
  if(previous===value){claimPaintCell(paint,index,value,order);return 1;}
  if(!claimPaintCell(paint,index,value,order))return 1;
  paint.grid[index]=value;
@@ -685,7 +697,7 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
     if (!mask || !mask.pieces.length) continue;
     // Visit only cells overlapping a piece box. Dot cores use a clamped
     // effective radius plus cell-half padding, so include the full half-cell.
-    const stamp = nextVisitStamp(paint);
+    const stamp = nextVisitStamp(paint, face);
     const visit = paint._paintVisitStamp;
     const cu = face.cu, cv = face.cv, nu = face.nu, fGrid = face.grid, hcu = cu * 0.5, hcv = cv * 0.5;
     const basePad = (cu > cv ? cu : cv) * 0.5 + mask.margin * (1 + (sa > 0 ? sa : 0)) + 1e-9;
@@ -705,7 +717,7 @@ function claimAncillaryCells(paint, g, tn, dT, contract) {
           const x = (i + 0.5) * cu - lu;
           if (x + hcu < -ext || x - hcu > ext) continue;
           const idx = row + i;
-          if (visit[idx] === stamp) continue;
+          if (visit[idx - fGrid] === stamp) continue;
           const status=visitAncillaryCell(paint,g,face,mask,visit,stamp,value,order,idx,x,y,piece);
           if(status&2)changed=true;if(status&4)claimed+=cellArea;
         }
@@ -965,7 +977,9 @@ export function installIssue264PaintOwnership(PaintSystem, contract) {
     this._paintCurrentOrder = 0;
   };
   proto.useFixedPaintClock = function issue264UseFixedPaintClock() {
-    ensureOwnershipState(this);
+    // A delegated view consumes Worker deltas and never claims cells itself.
+    // Advancing its clock does not need an ownership grid.
+    if (!Number.isFinite(this._paintSimulationAccumulator)) this._paintSimulationAccumulator = 0;
     this._paintUsesFixedClock = true;
   };
   proto.advanceSimulation = function issue264AdvanceSimulation(elapsed) {
@@ -1005,6 +1019,7 @@ export function installIssue264PaintOwnership(PaintSystem, contract) {
   if (nativeDispose) proto.dispose = function issue264Dispose(...args) {
     const result = nativeDispose.apply(this, args);
     this._clearPaintOwnership();
+    this._paintVisitStamp = null;
     this._paintOwnershipOrder = null;
     this._paintOrderRecords = null;
     this._paintOrderIds = null;

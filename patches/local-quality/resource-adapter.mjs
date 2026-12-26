@@ -179,7 +179,30 @@ export function adaptResourceSource(rel, code, replace) {
       '    this._envRT = this._pmrem.fromScene(this._envScene, 0, 0.1, 100, { size: 256 });\n    this._pmrem._pingPongRenderTarget?.dispose();', 'free the PMREM blur scratch between bakes');
     patch('    U.uReflOn.value = 1;', '    this._reflPolicy = this._reflPendingPolicy; this._reflRenderedFrame = this._frameId;\n    U.uReflOn.value = 1;', 'commit successful reflection');
   }
+  if (rel === 'vendor/three/jsm/postprocessing/UnrealBloomPass.js') {
+    // The first horizontal blur is the last reader of the bright extraction.
+    // Both bloom paths then write the same-size first vertical mip from h0.
+    // Keep one owner for resize/disposal and release the high-pass shader too.
+    patch('const renderTargetVertical = new WebGLRenderTarget( resx, resy, { type: HalfFloatType, depthBuffer: false } );',
+      'const renderTargetVertical = i === 0 ? this.renderTargetBright : new WebGLRenderTarget( resx, resy, { type: HalfFloatType, depthBuffer: false } );',
+      'reuse bloom extraction for the first vertical mip');
+    patch('\t\tthis.renderTargetBright.setSize( resx, resy );\n\n', '', 'size shared bloom texture once');
+    patch('this.renderTargetBright.dispose();', 'this.materialHighPassFilter.dispose();', 'dispose shared bloom texture once and release high-pass shader');
+  }
   if (rel === 'vendor/three/build/three.module.js') {
+    // With a separate MSAA framebuffer the depth renderbuffer is already
+    // attached there. A color-only blit needs no second depth allocation.
+    // Keep the bound-depth bookkeeping above this check for subsequent binds.
+    const depthSetup = '\t\tif ( renderTarget.depthTexture && ! renderTargetProperties.__autoAllocateDepthBuffer ) {';
+    patch(depthSetup,
+      '\t\tif ( renderTarget._iwSceneColorOnlyResolve === true && renderTargetProperties.__webglDepthRenderbuffer &&\n' +
+      '\t\t\t! renderTarget.depthTexture && ! renderTarget.resolveDepthBuffer && ! renderTarget.resolveStencilBuffer ) return;\n\n' + depthSetup,
+      'omit unused single-sample scene depth');
+    // WebGLLights samples only the depth texture for PCF. Keep an R8 color
+    // attachment for Three's normal draw/clear path. VSM needs both RG channels.
+    const shadowTarget = 'shadow.map = new WebGLRenderTarget( _shadowMapSize.x, _shadowMapSize.y );';
+    patch(shadowTarget, shadowTarget + '\n\t\t\t\t\t\tif ( this.type === PCFShadowMap && light.isDirectionalLight === true ) shadow.map.texture.format = RedFormat;',
+      'single-channel directional PCF scratch color');
     // RenderPass clears its target before Three draws the shadow maps, so a
     // tile GPU stores the freshly cleared colour+depth and loads them back.
     // A pass can hand that one clear to the background step, which runs after
@@ -206,7 +229,7 @@ export function adaptResourceSource(rel, code, replace) {
     patch('function WebGLShadowMap( renderer, objects, capabilities ) {',
       discardNativeShadowColor.toString() + '\n\nfunction WebGLShadowMap( renderer, objects, capabilities ) {', 'shadow color discard helper');
     patch('\t\t\t// do blur pass for VSM',
-      '\t\t\tif ( renderer._iwNativeShadowColorDiscard === true && lights.length === 1 && light.isDirectionalLight === true && this.type === PCFShadowMap && shadow.map.texture.format === RGBAFormat && discardNativeShadowColor( renderer, shadow.map, true ) ) {\n\t\t\t\trenderer._nativeShadowColorDiscards = ( renderer._nativeShadowColorDiscards || 0 ) + 1;\n\t\t\t}\n\n\t\t\t// do blur pass for VSM',
+      '\t\t\tif ( renderer._iwNativeShadowColorDiscard === true && lights.length === 1 && light.isDirectionalLight === true && this.type === PCFShadowMap && ( shadow.map.texture.format === RedFormat || shadow.map.texture.format === RGBAFormat ) && discardNativeShadowColor( renderer, shadow.map, true ) ) {\n\t\t\t\trenderer._nativeShadowColorDiscards = ( renderer._nativeShadowColorDiscards || 0 ) + 1;\n\t\t\t}\n\n\t\t\t// do blur pass for VSM',
       'last use of unused PCF shadow color');
   }
   if (rel === 'src/core/shadowcache.js') {

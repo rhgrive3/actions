@@ -25,37 +25,56 @@ export function withoutUnseenBones(meta, buffer) {
   meta.bones.forEach((bone, i) => {
     if (!drop[i]) to[i] = bones.push(bone) - 1;
   });
-  // Keys stay where they are. Base poses and curve headers get their own compact
-  // tables behind them, so no two clips can disturb a table they share.
-  const source = new Float32Array(buffer), tables = [];
-  let at = source.length;
-  const clips = meta.clips.map((clip) => {
-    const base = new Float32Array(bones.length * STRIDE), curves = [];
-    meta.bones.forEach((_, i) => {
-      if (!drop[i]) base.set(source.subarray(clip.base + i * STRIDE, clip.base + (i + 1) * STRIDE), to[i] * STRIDE);
-    });
+  // A subarray of the original bank would retain every discarded track.
+  // Count first, then write only live poses, headers, frames and coefficients
+  // to one allocation. SourceBank stores word offsets as Float32 values.
+  const source = new Float32Array(buffer);
+  const width = (o) => {
+    const kind = (source[o + 1] >> 4) & 7;
+    return kind === 0 ? 4 : kind === 1 ? 2 : 1;
+  };
+  const keep = track => track >= 0 && to[Math.floor(track / STRIDE)] >= 0;
+  let size = 0;
+  const clips = meta.clips.map(clip => {
+    const base = size, curves = base + bones.length * STRIDE;
+    size = curves;
+    let curveCount = 0;
+    for (let i = 0; i < clip.curveCount; i++) {
+      const o = clip.curves + i * CURVE;
+      if (!keep(source[o])) continue;
+      size += CURVE + source[o + 8] * (1 + width(o));
+      curveCount++;
+    }
+    return { ...clip, base, curves, curveCount, boneFlags: clip.boneFlags.filter((_, i) => !drop[i]) };
+  });
+  if (size > 2 ** 24) return { meta, data: buffer };
+  const data = new Float32Array(size);
+  // Copy bit patterns, including signed zero, without creating a view per row.
+  const src = new Uint32Array(buffer), dst = new Uint32Array(data.buffer);
+  function copy(out, from, count) {
+    for (let i = 0; i < count; i++) dst[out + i] = src[from + i];
+  }
+  meta.clips.forEach((clip, index) => {
+    const out = clips[index];
+    for (let i = 0; i < to.length; i++) {
+      if (!drop[i]) copy(out.base + to[i] * STRIDE, clip.base + i * STRIDE, STRIDE);
+    }
+    let row = out.curves, at = row + out.curveCount * CURVE;
     for (let i = 0; i < clip.curveCount; i++) {
       const o = clip.curves + i * CURVE, track = source[o];
-      if (track < 0) continue; // unbound in the complete bank as well
-      const bone = Math.floor(track / STRIDE);
-      if (drop[bone]) continue;
-      const row = source.slice(o, o + CURVE);
-      row[0] = to[bone] * STRIDE + (track % STRIDE);
-      curves.push(row);
+      if (!keep(track)) continue;
+      const count = source[o + 8], keys = count * width(o);
+      copy(row, o, CURVE);
+      data[row] = to[Math.floor(track / STRIDE)] * STRIDE + (track % STRIDE);
+      data[row + 7] = at;
+      copy(at, source[o + 7], count);
+      at += count;
+      data[row + 9] = at;
+      copy(at, source[o + 9], keys);
+      at += keys;
+      row += CURVE;
     }
-    const out = { ...clip, base: at, curves: at + base.length, curveCount: curves.length,
-      boneFlags: clip.boneFlags.filter((_, i) => !drop[i]) };
-    tables.push(base, ...curves);
-    at += base.length + curves.length * CURVE;
-    return out;
   });
-  const data = new Float32Array(at);
-  data.set(source);
-  let offset = source.length;
-  for (const table of tables) {
-    data.set(table, offset);
-    offset += table.length;
-  }
   return {
     meta: { ...meta, byteLength: data.byteLength, clips,
       bones: bones.map((bone) => ({ ...bone, index: to[bone.index], parent: bone.parent < 0 ? bone.parent : to[bone.parent] })) },

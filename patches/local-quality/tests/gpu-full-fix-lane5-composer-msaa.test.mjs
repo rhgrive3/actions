@@ -27,7 +27,9 @@ async function loadThreePostStack() {
         : path.resolve(path.dirname(from), spec);
   const load = (file) => {
     if (modules.has(file)) return modules.get(file);
-    const mod = new vm.SourceTextModule(fs.readFileSync(file, 'utf8'), { context, identifier: file });
+    const rel = path.relative(UPSTREAM, file).split(path.sep).join('/');
+    const source = adaptQualitySource(rel, fs.readFileSync(file, 'utf8'));
+    const mod = new vm.SourceTextModule(source, { context, identifier: file });
     modules.set(file, mod);
     return mod;
   };
@@ -67,6 +69,7 @@ function createMsaaTrackingRenderer(THREE, pixelRatio = 1) {
       const tex = uniform?.value;
       if (tex && textureOwner.has(tex)) {
         const owner = textureOwner.get(tex);
+        assert.notEqual(owner, currentTarget, 'no pass samples its active draw attachment');
         if (dirtyMsaaTargets.has(owner)) {
           dirtyMsaaTargets.delete(owner);
           frameEvents.msaaResolves++;
@@ -180,6 +183,28 @@ function buildDesktopPipeline(ns, { samples, width = 640, height = 360, pixelRat
 
   return { renderer, composer, renderPass, bloomPass, gradePass, screenFxPass, outputPass };
 }
+
+test('bloom reuses the extraction after horizontal blur without feedback or duplicate disposal', async () => {
+  const ns = await loadThreePostStack();
+  for (const samples of [0, 4]) {
+    const { composer, bloomPass: bloom, renderer } = buildDesktopPipeline(ns, { samples });
+    assert.equal(bloom.renderTargetBright, bloom.renderTargetsVertical[0]);
+    assert.equal(new Set([bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical]).size, 10);
+    composer.setSize(841, 497);
+    assert.deepEqual([bloom.renderTargetBright.width, bloom.renderTargetBright.height], [421, 249]);
+    composer.render(1 / 60);
+    const writes = renderer.events.targetWrites;
+    assert.equal(writes[1], bloom.renderTargetBright);
+    assert.equal(writes[2], bloom.renderTargetsHorizontal[0]);
+    assert.equal(writes[3], bloom.renderTargetsVertical[0]);
+    let textureReleases = 0, shaderReleases = 0;
+    bloom.renderTargetBright.addEventListener('dispose', () => textureReleases++);
+    bloom.materialHighPassFilter.addEventListener('dispose', () => shaderReleases++);
+    bloom.dispose();
+    assert.deepEqual([textureReleases, shaderReleases], [1, 1]);
+    composer.dispose();
+  }
+});
 
 test('Bloom keeps Gaussian energy and weighted offsets across all five mips', async () => {
   const { THREE, UnrealBloomPass } = await loadThreePostStack();
