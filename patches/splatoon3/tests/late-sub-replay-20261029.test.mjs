@@ -19,7 +19,11 @@ function selectAllSubsSource(before){
  const bridge=current.match(/^export function canRequestWorldSub\(actor, projectiles, level\) \{\n[\s\S]*?^\}/m)?.[0];
  assert.ok(bridge,'current Bot admission export must be available');
  assert.ok(!/^export function canRequestWorldSub\(/m.test(historical),'historical compatibility export must not shadow frozen behavior');
- return historical+'\n'+bridge+'\n';
+ // Worker world models only name the same local visual helpers.
+ const visuals=current.match(/^export const createWorkerSubVisual = .*\nexport \{ poseVisual as poseWorkerSubVisual, disposeVisual as retireWorkerSubVisual \};$/m)?.[0];
+ assert.ok(visuals,'current Worker sub visual exports must be available');
+ assert.ok(!historical.includes('WorkerSubVisual'),'historical compatibility exports must not shadow frozen behavior');
+ return historical+'\n'+bridge+'\n'+visuals+'\n';
 }
 const {fixture}=await import(pathToFileURL(path.join(root,'patches/splatoon3/tests/source-fixture.mjs')));
 const {adaptBuildSource}=await import(pathToFileURL(path.join(root,'scripts/inkwave-source-composition.mjs')));
