@@ -114,7 +114,7 @@ function fixture({ menus = desktopMenus, touch = false } = {}) {
     }
     return { el: screen, host, destroy: () => assert(screen.isConnected), };
   }
-  for (const [name, size] of Object.entries({ main: 160, online: 128, lobby: 128, setup: 128, settings: null })) {
+  for (const [name, size] of Object.entries({ main: 160, mode: null, online: 128, lobby: 128, setup: 128, settings: null })) {
     app['_scr_' + name] = () => buildScreen(size);
   }
   const swap = (name, opts = {}) => { app._swap(name, opts); return app._scr; };
@@ -249,4 +249,21 @@ test('screens that never requested a profile image retain ordinary remove withou
   assert(!a.el.isConnected);
   f.app.dispose();
   assert(!f.el.isConnected);
+});
+
+test('rapid Home / Battle reversals never stack screens, pending portraits or exit timers', () => {
+  for (const touch of [false, true]) {
+    const f = fixture({ touch });
+    let home = f.swap('main');
+    for (let i = 0; i < 50; i++) {
+      const battle = f.swap('mode');
+      assert(!home.el.isConnected);
+      assert.equal(f.count(), 0);
+      home = f.swap('main', { back: true });
+      assert(!battle.el.isConnected);
+      assert.equal(f.count(), 1);
+      assert.equal(f.app.layer.children.length, 1);
+      assert.equal(f.timers.size, 0);
+    }
+  }
 });

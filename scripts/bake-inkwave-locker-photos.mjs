@@ -51,10 +51,13 @@ window.capturePhoto=async job=>{
  const col=job.style.species==='octoling'?'#7248e7':'#e4a526';
  const c=new Character({color:new T.Color(col),style:resolveStyle(job.style,0),name:'portrait',weapon:'shooter',sourceMotion:false});
  c._lockerPreview=true;c.setLod?.('hero');
+ let mounted;
  if(job.slot){
-  const m=await c._localOctolingHeadReady;
-  if(m?.slot!==job.slot||m.group.parent!==c.bones.head)throw Error('wrong pack mount '+job.id);
+  mounted=await c._localOctolingHeadReady;
+  if(mounted?.slot!==job.slot||mounted.group.parent!==c.bones.head)throw Error('wrong pack mount '+job.id);
  }else if(c._localOctolingHeadReady)throw Error('stock photo must not substitute a pack');
+ // Only the offline subject holds its eyes open. Keep the idle pose, gaze and live blinks unchanged.
+ c._blinkTick=()=>{};
  c.setDance('menu_idle');
  const a=sc._anim();
  for(let i=0;i<26;i++){a.time=i/30;c.update(1/30,a);}
@@ -66,6 +69,7 @@ window.capturePhoto=async job=>{
  const orig=r.render;
  r.render=function(scene,cam){
   if(scene===sc.scene&&cam===sc._pcam&&scene.children.includes(c.root)){
+   if(c.face.blinkL!==0||c.face.blinkR!==0||(mounted&&mounted.readState().lid!==0))throw Error('blink during photo '+job.id);
    c.root.updateMatrixWorld(true);
    const v=(o)=>o.getWorldPosition(new T.Vector3());
    const face=c.bones.head;
