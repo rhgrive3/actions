@@ -146,6 +146,13 @@ export function adaptResourceSource(rel, code, replace) {
       '\t\t\tif ( _this._iwProgramPending !== undefined && _this._iwProgramPending( program, scene, object ) === true ) return null;\n\n\t\t\tconst p_uniforms = program.getUniforms(),\n\t\t\t\tm_uniforms = materialProperties.uniforms;', 'leave out an object whose program is still building');
     patch('\t\t\tconst program = setProgram( camera, scene, geometry, material, object );\n\n\t\t\tstate.setMaterial( material, frontFaceCW );',
       '\t\t\tconst program = setProgram( camera, scene, geometry, material, object );\n\t\t\tif ( program === null ) return;\n\n\t\t\tstate.setMaterial( material, frontFaceCW );', 'skip the draw of a pending program');
+    // Metal copies whole 4-byte words. Safari writes anything else, such as an
+    // odd number of 16-bit indices, on the CPU, and first waits until the GPU
+    // has finished every frame that uses the buffer. Send the neighbour too:
+    // the array already holds its value.
+    patch('\t\t\t\tconst range = updateRanges[ i ];\n\n\t\t\t\tgl.bufferSubData( bufferType, range.start * array.BYTES_PER_ELEMENT,\n\t\t\t\t\tarray, range.start, range.count );',
+      '\t\t\t\tconst range = updateRanges[ i ];\n\t\t\t\tconst word = array.BYTES_PER_ELEMENT < 4 ? 4 / array.BYTES_PER_ELEMENT - 1 : 0;\n\t\t\t\tconst start = range.start & ~ word;\n\t\t\t\tconst end = Math.min( array.length, ( range.start + range.count + word ) & ~ word );\n\n\t\t\t\tgl.bufferSubData( bufferType, start * array.BYTES_PER_ELEMENT,\n\t\t\t\t\tarray, start, end - start );',
+      'whole-word partial buffer uploads');
     // At the true last use, before Three switches to another framebuffer.
     // The native ShadowCache transaction alone authorizes this experiment.
     patch('function WebGLShadowMap( renderer, objects, capabilities ) {',
