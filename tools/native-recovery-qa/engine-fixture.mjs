@@ -2,6 +2,11 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { preparedStageAssets, PREPARED_STAGE_ID } from './prepared-assets.mjs';
+// Exact leaf modules already shipped and shared by the page and Match Worker.
+export const ENGINE_EMITTED_LEAVES = Object.freeze({
+  '../../splatoon3/runtime/alternate-weapon-kits-data.mjs':'patches/splatoon3/runtime/alternate-weapon-kits-data.mjs',
+  './native-projectile-sweep.mjs':'patches/native-stages/runtime/native-projectile-sweep.mjs',
+});
 // Only external preparation and resource fault hooks. The production engine's
 // internal publication, allocation, cleanup, cancellation and UI code is intact.
 export async function createEngineFixture(engine, THREE, options = {}) {
@@ -73,7 +78,23 @@ export async function createEngineFixture(engine, THREE, options = {}) {
   assert(Number.isFinite(walkable)&&walkable>=0&&walkable<=1,'emitted physics WALKABLE export');
   externals['../../../src/game/physics.js'].WALKABLE=walkable;
   const module=new vm.SourceTextModule(engine,{context,initializeImportMeta(meta){meta.url='https://emitted.invalid/patches/native-stages/runtime/engine.mjs';}}),linked=[];
-  await module.link(spec=>{assert(Object.hasOwn(externals,spec),'unknown bundle external: '+spec);linked.push(spec);const values=externals[spec];return new vm.SyntheticModule(Object.keys(values),function(){for(const[k,v]of Object.entries(values))this.setExport(k,v);},{context});});
+  const emittedLeaves=new Map();
+  await module.link((spec,referrer)=>{
+    // A shared leaf cannot acquire undeclared transitive imports.
+    assert.equal(referrer,module,'unknown emitted leaf external: '+spec);
+    linked.push(spec);
+    if(Object.hasOwn(ENGINE_EMITTED_LEAVES,spec)){
+      const source=options.emittedLeafSources?.[spec];
+      assert.equal(typeof source,'string','verified emitted leaf bytes required: '+spec);
+      if(!emittedLeaves.has(spec)){
+        emittedLeaves.set(spec,new vm.SourceTextModule(source,{context,identifier:ENGINE_EMITTED_LEAVES[spec]}));
+      }
+      return emittedLeaves.get(spec);
+    }
+    assert(Object.hasOwn(externals,spec),'unknown bundle external: '+spec);
+    const values=externals[spec];
+    return new vm.SyntheticModule(Object.keys(values),function(){for(const[k,v]of Object.entries(values))this.setExport(k,v);},{context});
+  });
   await module.evaluate();assert.equal(typeof module.namespace.buildNativeWorld,'function','public buildNativeWorld export');assert.equal(typeof module.namespace.releaseNativeWorld,'function','public releaseNativeWorld export');
   return{game,G,counts,document,created,linked,walkable,oldLevel,oldPaint,oldWorld,oldMinimap,oldGroup,assets,faults,errors,warnings,resources,listeners,
     async run(current=()=>true){let error;try{await module.namespace.buildNativeWorld(game,{id:PREPARED_STAGE_ID,name:'Prepared recovery'},current);}catch(e){error=e;}return error;}};
