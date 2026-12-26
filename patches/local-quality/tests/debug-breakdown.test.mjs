@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { planRound, summarizeBlocks, groupScene, breakdownBlockedReason, runBreakdown, breakdownRows, inkVariant, FROZEN_ARMS, DEEP_ARMS } from '../debug-breakdown.mjs';
+import { planRound, summarizeBlocks, groupScene, breakdownBlockedReason, runBreakdown, summarizeStalls, breakdownRows, inkVariant, FROZEN_ARMS, DEEP_ARMS } from '../debug-breakdown.mjs';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
@@ -234,4 +234,52 @@ test('the third set alternates the two frame orders while playing, never freezes
   assert.equal(report.live.live.earlyFrames, 0); assert.ok(report.live.liveAhead.earlyFrames > 0);
   assert.equal(report.device.afterPaint, true, 'the setting outside the run');
   assert.equal(f.game.frameAhead, undefined); assert.deepEqual(f.state(), clean);
+});
+
+test('a stall is charged to the part that held it', () => {
+  const row = (js, wait, show, worker = 0, draw = 0) => ({ total: js + wait + show, js, wait, show, worker, draw });
+  const s = summarizeStalls([row(8, 6, 3), row(10, 5, 2), row(12, 80, 8, 60, 6), row(9, 1, 90)]);
+  assert.equal(s.frames, 4); assert.equal(s.stalls, 2); assert.deepEqual(s.largestPart, { wait: 1, show: 1 });
+  assert.deepEqual(s.worst[0], [100, 12, 80, 8, 60, 6]); assert.equal(s.stallParts.worker, 30);
+  assert.deepEqual([summarizeStalls([]).stalls, summarizeStalls([]).stallParts, summarizeStalls([]).each.js], [0, null, null]);
+});
+
+test('the fourth set splits the frame while playing, and its plain arm asks the GPU for nothing', async () => {
+  const f = fixture(), { game, tick } = f, gl = game.R.renderer.getContext(), asked = { live: 0, liveTimed: 0 };
+  let froze = 0, arm = null, playing = true;
+  game.debug.freeze = () => { froze++; };
+  for (const name of ['getParameter', 'getQueryParameter', 'getQuery']) { const old = gl[name]; gl[name] = (...a) => {
+    if (name === 'getQuery') arm = 'liveTimed'; // the first call of a timed draw
+    if (arm) asked[arm]++;
+    return old(...a);
+  }; }
+  // The game's own order: display callback, 2 ms of display update, 3 ms frame.
+  // One Worker answer of two steps arrives in it: 6 ms of steps, 4 ms there and back.
+  class Driver {
+    metrics = { posted: 0, ahead: 0 };
+    afterPaint() { return true; }
+    _deliver(at) { tick(2); this._callback(at); }
+    _callback() {
+      tick(3);
+      const phases = game._iwDebugPhases, message = {};
+      if (!phases) return;
+      phases.stampSend(message, 0); tick(4);
+      assert.equal(phases.receive({ count: 2, profilerTimes: { tag: message.profilerTag, sim: 6, pack: 1 } }, f.now()), false);
+    }
+  }
+  const driver = game.platform.driver = new Driver();
+  const frame = () => f.env.requestAnimationFrame(at => { if (!playing) return; driver._deliver(at); frame(); });
+  frame();
+  // Queries left over from the timed block may still be read in the next one.
+  const report = await runBreakdown({ ...f, ...options, set: 'stall', onProgress: value => { if (!value) arm = 'live'; } });
+  playing = false;
+  assert.equal(report.complete, true); assert.equal(froze, 0); assert.deepEqual(report.frozen, {});
+  assert.deepEqual(Object.keys(report.live).sort(), ['live', 'liveTimed']);
+  assert.equal(asked.live, 0, 'until the first timed block'); assert.ok(asked.liveTimed > 0);
+  assert.equal(report.live.live.gpu, null); assert.ok(report.live.liveTimed.gpu.n > 0);
+  const { frames, each } = report.live.live.between;
+  assert.ok(frames > 0); assert.equal(each.js.p50, 7); assert.equal(each.show.p50, 2);
+  assert.equal(report.workerStep.sim.p50, 3); assert.equal(report.workerStep.trip.p50, 4);
+  assert.equal(report.fixedWorkMs.length, 7);
+  assert.equal(game._iwDebugPhases, undefined); assert.equal(Object.hasOwn(driver, '_callback') || Object.hasOwn(driver, '_deliver'), false);
 });
