@@ -12,6 +12,8 @@ import * as THREE from 'three';
 import { FixedClock, runSimulation } from './clock.mjs';
 import { prepareKitModels } from './special-presentation.mjs';
 import { prepareMatchCaches } from './match-warmup.mjs';
+import { prepareSourceBanks } from '../../local-quality/source-motion-loader.mjs';
+import { withoutUnseenBones } from '../../local-quality/unseen-source-bones.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
 import { createScopes, wrapSimulation, fixedWork } from '../../local-quality/debug-scopes.mjs';
 import {
@@ -21,6 +23,8 @@ import {
   fields,
   installInput,
   missesChart,
+  packActor,
+  packFields,
   proof,
   recordWake,
   replay,
@@ -172,6 +176,8 @@ function camera(c, first) {
 }
 
 let diagnosticRandom = null;
+const neverDrawn = () => false;
+
 async function init(d) {
   diagnosticRandom = null;
   if (Number.isInteger(d.offlineProfileSeed) && d.offlineProfileSeed >= 0 && d.offlineProfileSeed <= 0xffffffff) {
@@ -182,6 +188,7 @@ async function init(d) {
   verify = d.verify;
   // The page draws its own poses. `verify` compares both sides tick by tick.
   G.poseUnseen = !verify && d.unseenPoses !== false;
+  prepareSourceBanks(G.poseUnseen ? withoutUnseenBones : null);
   const input = Object.create(Input.prototype);
   Object.assign(input, {
     keys: new Set(),
@@ -255,6 +262,9 @@ async function init(d) {
   for (const a of m.actors) {
     prepareKitModels(THREE, a);
     await prepareMatchCaches(THREE, a, G);
+    // Without a renderer a kid never counts as warmed, so every tick started
+    // another warm-up only to find these models already built.
+    a.character.warmAll = neverDrawn;
   }
   if (!verify)
     for (const name of [
@@ -312,7 +322,7 @@ async function init(d) {
         {
           index,
           dt,
-          anim: fields(anim),
+          anim: packFields(anim),
           move: { ...anim?.localMove },
           root: this.root.position.toArray(),
           rotation: this.root.quaternion.toArray(),
@@ -396,15 +406,6 @@ function step(d, hidden = false) {
   }
 }
 
-function actorFields(a) {
-  const body = fields(a);
-  // A late response must not clear a touch waiting for its input sample.
-  delete body._catalogueCheerPending;
-  delete body._signalUpPending;
-  delete body._workerNice;
-  return body;
-}
-
 // Only the on-device measurement asks for scopes; every other message removes them.
 function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null) {
   if (!detail?.scopes !== !frame.scopes) {
@@ -456,13 +457,13 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null)
       version: paint.version,
       counts: paint.counts,
       actors: m.actors.map((a) => ({
-        body: actorFields(a),
+        body: packActor(a),
         jump: a.superJumpState && fields(a.superJumpState),
-        anim: fields(a.anim),
-        stats: fields(a.stats),
-        intent: fields(a.intent),
-        runner: fields(a.weaponRunner),
-        s3: fields(a.s3),
+        anim: packFields(a.anim),
+        stats: packFields(a.stats),
+        intent: packFields(a.intent),
+        runner: packFields(a.weaponRunner),
+        s3: packFields(a.s3),
         spawn: a.s3?.squidSpawn,
         armor: a.s3?.spawnArmor,
         move: a.anim.localMove,
@@ -483,7 +484,7 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null)
         intensity: b.body?.material?.emissiveIntensity,
       })),
       shots: G.projectiles.list.map((p) => {
-        const row = { id: shotId(p), body: fields(p), owner: m.actors.indexOf(p.owner) };
+        const row = { id: shotId(p), body: packFields(p), owner: m.actors.indexOf(p.owner) };
         const drop = wallDropView(p);
         if (drop) row.wallDrop = drop;
         return row;

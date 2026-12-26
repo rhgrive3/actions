@@ -4,7 +4,7 @@ import { holdSpawnPose } from './spawn-pose-motion.mjs';
 import { emit } from '../../../src/core/ctx.js';
 import { captureFinishMapSnapshot } from './turf-finish.mjs';
 import { advanceIntroPresentation } from './intro-presentation.mjs';
-import { presentWake, replayPaint, restore, withRandom } from './match-bridge.mjs';
+import { presentWake, replayPaint, restore, restorePacked, withRandom } from './match-bridge.mjs';
 
 const _oldShots = new Map();
 const _oldBombs = new Map();
@@ -43,12 +43,12 @@ function actors(m, d) {
     const row = list[i],
       a = m.actors[i],
       ch = a.character;
-    restore(a, row.body, THREE);
-    restore(a.stats, row.stats, THREE);
-    restore(a.intent, row.intent, THREE);
-    restore(a.anim, row.anim, THREE);
-    restore(a.s3, row.s3, THREE);
-    restore(a.weaponRunner, row.runner, THREE);
+    restorePacked(a, row.body, THREE);
+    restorePacked(a.stats, row.stats, THREE);
+    restorePacked(a.intent, row.intent, THREE);
+    restorePacked(a.anim, row.anim, THREE);
+    restorePacked(a.s3, row.s3, THREE);
+    restorePacked(a.weaponRunner, row.runner, THREE);
     if (row.jump) restore((a.superJumpState ??= {}), row.jump, THREE);
     else a.superJumpState = null;
     a.s3.spawnArmor = row.armor;
@@ -79,7 +79,7 @@ function pose(G, a, row) {
     ch.setHurt(row.hurt, G.teamColors[a.enemyTeam]);
     ch.root.position.fromArray(row.root);
     ch.root.quaternion.fromArray(row.rotation);
-    restore(a.anim, row.anim, THREE);
+    restorePacked(a.anim, row.anim, THREE);
     Object.assign(a.anim.localMove, row.move);
     ch.update(row.dt, a.anim);
   } finally {
@@ -108,7 +108,7 @@ function projectiles(G, d, detail) {
         detail?.created(t);
       }
       old.delete(row.id);
-      restore(shot, row.body, THREE);
+      restorePacked(shot, row.body, THREE);
       shot._workerWallDrop = row.wallDrop;
       shot.owner = G.actors[row.owner];
       p.list.push(shot);

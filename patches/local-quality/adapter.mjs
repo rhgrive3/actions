@@ -167,7 +167,7 @@ const IDENTITY_FILES = [
   'gpu-waste-20261218-adapter.mjs', 'char-clearcoat-ibl-adapter.mjs',
   'fitted-kid-geometry-adapter.mjs',
   'fitted-kid-geometry.mjs',
-  'source-motion-transport.mjs', 'source-motion-loader.mjs', 'source-motion-transport-adapter.mjs',
+  'source-motion-transport.mjs', 'source-motion-loader.mjs', 'unseen-source-bones.mjs', 'source-motion-transport-adapter.mjs',
   'render-first-adapter.mjs',
   'early-flush-adapter.mjs',
   'ink-shading-lite-adapter.mjs',
