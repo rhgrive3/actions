@@ -27,13 +27,12 @@ export function createScopes(now) {
       for (const object of [objects].flat()) {
         const owner = object && (each ? object : holder(object, name));
         if (typeof owner?.[name] !== 'function') continue;
-        found = true;
         const old = owner[name], own = Object.hasOwn(owner, name);
-        if (!each && wrapped.has(old)) continue;
+        if (!each && wrapped.has(old)) { found = true; continue; }
         const timed = Object.assign(function () { return run(label, old, this, arguments); }, old);
         try { owner[name] = timed; } catch { /* frozen */ }
-        if (owner[name] !== timed) { found = false; continue; }
-        wrapped.add(timed); undo.push(() => { if (owner[name] !== timed) return; if (own) owner[name] = old; else delete owner[name]; });
+        if (owner[name] !== timed) continue;
+        found = true; wrapped.add(timed); undo.push(() => { if (owner[name] !== timed) return; if (own) owner[name] = old; else delete owner[name]; });
       }
       if (!found) missing.push(label);
     },

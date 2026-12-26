@@ -73,3 +73,10 @@ test('passes of one class are timed apart, and restored to the shared method', (
   assert.deepEqual([rows['draw.pass0'][0], rows['draw.pass1'][0]], [2, 5]);
   scopes.restore(); assert.deepEqual(passes.map(pass => Object.hasOwn(pass, 'render')), [false, false]);
 });
+
+test('a label is missing only when none of its owners could be timed', () => {
+  let clock = 0; const scopes = createScopes(() => clock), open = { f() { clock++; } }, fixed = Object.freeze({ f() {} });
+  scopes.wrap([open, fixed], 'f', 'some'); scopes.wrap([fixed], 'f', 'none'); open.f();
+  assert.deepEqual(scopes.missing, ['none']); assert.deepEqual(scopes.take().some, [1, 1, 1, 1]);
+  scopes.restore();
+});
