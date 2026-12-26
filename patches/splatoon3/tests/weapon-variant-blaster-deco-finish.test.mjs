@@ -23,7 +23,7 @@ function withoutMarks(row,base,body){
  g.setIndex(new THREE.BufferAttribute(body.index.array.slice(0,ni),1));return g;
 }
 function verifyGeometryAndPalette(row,b,d){
- const bg=geos(b),dg=geos(d);assert.equal(dg.length,bg.length);dg[0]=withoutMarks(row,bg[0],dg[0]);
+ const bg=geos(b),dg=geos(d);assert.equal(dg.length,bg.length);const drawn=dg[0];dg[0]=withoutMarks(row,bg[0],drawn);
  let baseBytes=0,candidateBytes=0,baseTriangles=0,candidateTriangles=0,changed=0;
  const names=['body','ink',...Object.keys(b.parts)];
  const colors=Object.entries(palette[row]).map(([x,y])=>[new THREE.Color(x),new THREE.Color(y)]);
@@ -46,6 +46,10 @@ function verifyGeometryAndPalette(row,b,d){
   }
  }
  assert.ok(changed>0);assert.equal(candidateBytes,baseBytes);assert.equal(candidateTriangles,baseTriangles);
+ // The report covers the drawn model, sidemarks included.
+ const size=g=>g.index.array.byteLength+Object.values(g.attributes).reduce((n,a)=>n+a.array.byteLength,0);
+ candidateTriangles+=(drawn.index.count-dg[0].index.count)/3;candidateBytes+=size(drawn)-size(dg[0]);
+ assert.equal(candidateTriangles-baseTriangles,marks[row]?.triangles??0);
  return {row,triangles:candidateTriangles,baseGeometryBytes:baseBytes,candidateGeometryBytes:candidateBytes,deltaTriangles:candidateTriangles-baseTriangles,deltaGeometryBytes:candidateBytes-baseBytes,deltaChannels:dg.length-bg.length,changedVertices:changed};
 }
 
