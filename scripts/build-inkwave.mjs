@@ -288,8 +288,13 @@ for (const [root, prefix] of [
     fs.mkdirSync(path.dirname(dst), { recursive: true });
     if (prefix === 'patches/native-stages' && ['runtime/engine.mjs','runtime/registry.mjs','runtime/source-worker.mjs'].includes(rel) && !unminified) {
       await finishTransforms();
+      // Both native leaves are already published at these paths. Do not bundle
+      // second copies into each realm's duplicate native engine.
+      const sharedEngine = rel === 'runtime/engine.mjs';
       const bundled = await esbuild.build({ entryPoints:[file], bundle:true, format:'esm', minify:true, charset:'utf8', write:false,
-        external:NATIVE_RUNTIME_EXTERNALS, legalComments:'inline' });
+        ...(sharedEngine ? { outfile:path.join(path.dirname(file),'.inkwave-native-virtual.mjs') } : {}),
+        external:sharedEngine ? [...NATIVE_RUNTIME_EXTERNALS, './native-projectile-sweep.mjs',
+          path.resolve(NATIVE_ROOT,'../splatoon3/runtime/alternate-weapon-kits-data.mjs')] : NATIVE_RUNTIME_EXTERNALS, legalComments:'inline' });
       fs.writeFileSync(dst,bundled.outputFiles[0].contents); continue;
     }
     if (/\.(?:m?js|css)$/.test(rel)) {
