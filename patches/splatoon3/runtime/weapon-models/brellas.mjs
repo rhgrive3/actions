@@ -1,6 +1,7 @@
 import {box as fullBox,sphere as fullSphere,zlathe as fullZlathe,zcyl as fullZcyl,ring as fullRing,pipe as fullPipe,cyl as fullCyl} from './kit.mjs';
 import { BRELLA_APERTURE } from '../brella-aperture.mjs';
 import { specialAllowsMainWeapon } from '../special-presentation-owner.mjs';
+import { poseBrellaHold, shareBrellaHold, createBrellaGameplayMuzzle } from './brella-hold.mjs';
 // Brella family models (Splatoon 3 Ver.11.3.0): Splat Brella, Tenta Brella, Undercover Brella,
 // Recycled Brella 24 Mk I. The catalogue gives them the shooter model kind (pistol grip, trigger / led channels);
 // each model is the gun body (pistol or crook grip, shaft = shotgun barrel, hub with the nozzle) plus a separate
@@ -19,6 +20,7 @@ import { THREE, Pieces, M, V, box, sphere, zlathe, zcyl, ring, pipe, lathe, pist
   TRIGGER_PIVOT, damp, smooth, cyl } from './kit.mjs';
 
 const TAU = Math.PI * 2, SH = 0.075, K_FOLD = 0.11;
+// Left hand out along the shaft, under the closed canopy's rim (official Splat Brella movie, 4.6 s and 6.8 s).
 const GRIP_L = z => gripSpec([0, SH, z], [0, 0, 1], [0.5, 1, 0]);
 
 const flip = g => { const ix = g.index.array; for (let q = 0; q < ix.length; q += 3) { const t = ix[q + 1]; ix[q + 1] = ix[q + 2]; ix[q + 2] = t; } g.computeVertexNormals(); return g; };
@@ -174,7 +176,7 @@ function splat(d) {
     const a=map(1,0),m=map(1,.5),b=map(1,1);canopy.add(pipe([a,m,b],.0022,5,4),C.rib,M.satin);
   }
   fold(canopy,zH,SZ);fold(inkP,zH,SZ);
-  return rebuild(d,{body,ink:new Pieces(),parts:{trigger:part(trig,TRIGGER_PIVOT),canopy:part(canopy,[0,SH,zH],'body'),canopyInk:part(inkP,[0,SH,zH],'ink')},gripL:GRIP_L(.09),muzzle:[0,SH,zH+.02]});
+  return rebuild(d,{body,ink:new Pieces(),parts:{trigger:part(trig,TRIGGER_PIVOT),canopy:part(canopy,[0,SH,zH],'body'),canopyInk:part(inkP,[0,SH,zH],'ink')},gripL:GRIP_L(0.18),muzzle:[0,SH,zH+.02]});
 }
 
 // ------------------------------------------------------------------------------------------ Tenta Brella
@@ -236,7 +238,7 @@ function tenta(d) {
   canopy.add(box(.10,.067,.018,0,SH,zH-.008,.3,10,6),C.black,M.satin);
   for(const x of [-.032,.032])for(const y of [-.02,.02])canopy.add(zcyl(.006,zH-.005,zH+.004,x,SH+y,7),C.grey,M.metal);
   fold(canopy,zH,SZ);fold(inkP,zH,SZ);
-  return rebuild(d,{body,ink:new Pieces(),parts:{trigger:part(trig,TRIGGER_PIVOT),canopy:part(canopy,[0,SH,zH],'body'),canopyInk:part(inkP,[0,SH,zH],'ink')},gripL:GRIP_L(.14),muzzle:[0,SH,zH+.022]});
+  return rebuild(d,{body,ink:new Pieces(),parts:{trigger:part(trig,TRIGGER_PIVOT),canopy:part(canopy,[0,SH,zH],'body'),canopyInk:part(inkP,[0,SH,zH],'ink')},gripL:GRIP_L(0.16),muzzle:[0,SH,zH+.022]});
 }
 
 // ------------------------------------------------------------------------------------------ Undercover Brella
@@ -264,7 +266,7 @@ function undercover(d) {
     body, ink: new Pieces(),
     parts: { trigger: part(trig, TRIGGER_PIVOT), led: part(led, [0.012, SH + 0.006, 0.18], 'lamp', { color: '#0f2a18', emissive: '#3dff7a', intensity: 1.2 }),
       canopy: part(canopy, [0, SH, zH], 'body') },
-    gripL: GRIP_L(0.09), muzzle: [0, SH, zH + 0.025],
+    gripL: GRIP_L(0.18), muzzle: [0, SH, zH + 0.025],
   });
 }
 
@@ -311,7 +313,7 @@ function recycled(d) {
     const end=q(1.014);canopy.add(sphere(.0045,.0045,.007,...end,6,4),C.black,M.rubber);
   }
   fold(canopy,zH,SZ);fold(inkP,zH,SZ);
-  const result = rebuild(d,{body,ink:inkP,parts:{trigger:part(trig,TRIGGER_PIVOT),led:part(led,[0,SH,zH+.014],'lamp',{color:'#0a2a20',emissive:'#27e0a0',intensity:1.3}),canopy:part(canopy,[0,SH,zH],'body')},gripL:GRIP_L(.08),muzzle:[0,SH,zH+.022]});
+  const result = rebuild(d,{body,ink:inkP,parts:{trigger:part(trig,TRIGGER_PIVOT),led:part(led,[0,SH,zH+.014],'lamp',{color:'#0a2a20',emissive:'#27e0a0',intensity:1.3}),canopy:part(canopy,[0,SH,zH],'body')},gripL:GRIP_L(0.17),muzzle:[0,SH,zH+.022]});
   // Only this ink geometry is the moving paper; retain its explicit launch ownership.
   result.detachedCanopyInk = { geo: result.ink, pivot: result.parts.canopy.pivot.clone() };
   return result;
@@ -344,6 +346,7 @@ function guardPose(ch, dt, s, C) {
   }
   const P=ch.P,k=m.w;
   for(let i=0;i<3;i++){P[C.ANC+i]+=(m.p[i]-P[C.ANC+i])*k;P[C.ANCR+i]+=(m.r[i]-P[C.ANCR+i])*k;}
+  shareBrellaHold(ch,P,C,k);
   P[C.AFOLT]*=1-k;P[C.AFOLR]*=1-k;P[C.IKR]=Math.max(P[C.IKR],k);P[C.IKL]=Math.max(P[C.IKL],k);P[C.LTW]*=1-k;
   // During a strafe, the native carry turns toward travel after firing expires.
   // Turn the upper body toward the shield while the native feet keep walking.
@@ -352,10 +355,19 @@ function guardPose(ch, dt, s, C) {
   P[C.CLAVL+1]-=.28*two;P[C.CLAVR+1]+=.1*two;P[C.CLAVL+2]+=.04*two;
   ch.wTwo=Math.max(ch.wTwo,k);
 }
+// Brella hold (carry, aim, shot kick), then the sustained guard over it. Seconds between shots per model.
+function holdPose(repeat) {
+  return (ch, dt, s, C) => {
+    const r = ch._runner?.(s), canopy = r?.a?.remote ? ch.s3BrellaPresentation?.canopy : r?.catalogState?.canopy;
+    poseBrellaHold(ch, dt, C, { repeat, allowed: !r?.a || specialAllowsMainWeapon(r.a), open: !!canopy?.open && !canopy.launched });
+    guardPose(ch, dt, s, C);
+  };
+}
+const gameplayMuzzle = createBrellaGameplayMuzzle(THREE);
 
 export const MODELS = {
-  's3-shelter-normal': { sourceModel: 'Wmn_Shelter_Normal', build: splat, pose: guardPose, animate: makeAnimate({ sz: 2.15, openRate: 16, foldRate: 9 }) },
-  's3-shelter-wide': { sourceModel: 'Wmn_Shelter_Wide', build: tenta, pose: guardPose, animate: makeAnimate({ sz: 2.9, openRate: 10, foldRate: 7 }) },
-  's3-shelter-compact': { sourceModel: 'Wmn_Shelter_Compact', build: undercover, animate: makeAnimate({ sz: 2.3, openRate: 16, foldRate: 9 }) },
-  's3-shelter-focus': { sourceModel: 'Wmn_Shelter_Focus', build: recycled, pose: guardPose, animate: makeAnimate({ sz: 3.0, openRate: 16, foldRate: 9, bodyInk: true }) },
+  's3-shelter-normal': { sourceModel: 'Wmn_Shelter_Normal', build: splat, pose: holdPose(29 / 60), gameplayMuzzle, animate: makeAnimate({ sz: 2.15, openRate: 16, foldRate: 9 }) },
+  's3-shelter-wide': { sourceModel: 'Wmn_Shelter_Wide', build: tenta, pose: holdPose(51 / 60), gameplayMuzzle, animate: makeAnimate({ sz: 2.9, openRate: 10, foldRate: 7 }) },
+  's3-shelter-compact': { sourceModel: 'Wmn_Shelter_Compact', build: undercover, pose: holdPose(26 / 60), gameplayMuzzle, animate: makeAnimate({ sz: 2.3, openRate: 16, foldRate: 9 }) },
+  's3-shelter-focus': { sourceModel: 'Wmn_Shelter_Focus', build: recycled, pose: holdPose(34 / 60), gameplayMuzzle, animate: makeAnimate({ sz: 3.0, openRate: 16, foldRate: 9, bodyInk: true }) },
 };

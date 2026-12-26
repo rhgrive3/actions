@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { fixture } from './source-fixture.mjs';
 import { BRELLA_APERTURE } from '../runtime/brella-aperture.mjs';
 const IDS = ['s3-shelter-normal','s3-shelter-wide','s3-shelter-focus'];
-const MUZZLE = [.62,.872,.622], LEFT = [.09,.14,.08];
+const MUZZLE = [.62,.872,.622], LEFT = [.18,.16,.17];
 let promise;
 const prod = () => promise ??= fixture({fullRuntime:true,includeCharacter:true,productionComposition:true,realProjectiles:true,
   extraExports:"export { getWeaponDef } from './inkwave-public/src/game/character-weapons.js';\nexport * as REG from './patches/splatoon3/runtime/weapon-models/registry.mjs';\nexport { installMainWeaponCatalogRuntime } from './patches/splatoon3/runtime/main-weapon-catalog.mjs';"})
@@ -89,6 +89,6 @@ test('sustained guard matches the existing shield plane while walking, pitched a
     assert.ok(count>0,id+' sampled guard at '+hz);assert.ok(maxAngle<6,id+' shield normal '+maxAngle);assert.ok(maxCentre<.05,id+' shield plane offset '+maxCentre);assert.ok(maxGrip<.008,id+' hand contact '+maxGrip);
     rows.push({id,hz,yaw,speed,pitch,count,maxAngle,maxCentre,maxGrip});a.weaponRunner.reset();ch.dispose();G.scene.remove(ch.root);
   }
-  assert.equal(f.REG.weaponModelSpec('s3-shelter-compact').pose,undefined,'uncircled pose untouched');
+  assert.equal(typeof f.REG.weaponModelSpec('s3-shelter-compact').pose,'function','the Undercover Brella has the family hold; guardPose keeps skipping it (no GUARD_PLANE entry)');
   console.log('BRELLA_GUARD_ALIGNMENT '+JSON.stringify(rows));
 });
