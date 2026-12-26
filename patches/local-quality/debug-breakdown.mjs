@@ -288,8 +288,10 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         own(driver, '_callback', function (...args) {
           const start = now(), worker = applied();
           if (block?.rows && ended !== null && ended - js >= block.from) {
-            // An early frame starts without a display callback: all of it is waiting.
-            const at = called >= ended ? called : start, workerAtCall = called >= ended ? workerCalled : worker;
+            // An early frame (third argument) starts without a display callback, even
+            // when one came and was passed over: all of it is waiting.
+            const delivered = !args[2] && called >= ended;
+            const at = delivered ? called : start, workerAtCall = delivered ? workerCalled : worker;
             block.rows.push({ total: start - ended + js, js, wait: Math.max(0, at - ended - (workerAtCall - workerAt)),
               show: Math.max(0, start - at - (worker - workerAtCall)), worker: worker - workerAt, draw });
           }

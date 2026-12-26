@@ -283,3 +283,21 @@ test('the fourth set splits the frame while playing, and its plain arm asks the 
   assert.equal(report.fixedWorkMs.length, 7);
   assert.equal(game._iwDebugPhases, undefined); assert.equal(Object.hasOwn(driver, '_callback') || Object.hasOwn(driver, '_deliver'), false);
 });
+
+test('an early frame counts as waiting even when a display callback was passed over', async () => {
+  const f = fixture(), { game, tick } = f;
+  let playing = true;
+  class Driver {
+    metrics = { posted: 0, ahead: 0 };
+    afterPaint() { return true; }
+    _deliver() { /* too soon after the last frame: passed over */ }
+    _callback() { tick(3); }
+  }
+  const driver = game.platform.driver = new Driver();
+  const frame = () => f.env.requestAnimationFrame(at => { if (!playing) return; tick(3); driver._deliver(at); tick(9); driver._callback(at, 1, true); frame(); });
+  frame();
+  const report = await runBreakdown({ ...f, ...options, set: 'stall' });
+  playing = false;
+  const { frames, each } = report.live.live.between;
+  assert.ok(frames > 0); assert.equal(each.show.max, 0); assert.ok(each.wait.p50 >= 12);
+});
