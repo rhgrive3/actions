@@ -20,7 +20,7 @@ export function adaptInkVolumes(rel, code, replaceOnce) {
   async loadInkVolume(name, url, options) {
     const pack = await loadVolumePack(url, options);
     (this._inkVolumeSources ||= new Map()).set(name, url);
-    return this.registerInkVolume(name, pack);
+    return this.registerInkVolume(name, pack, { reloadable: true });
   }
   // A lost context takes the uploaded shapes with it, and their CPU copies are
   // gone. Until a pack is back its ink is drawn as before the packs had loaded.
@@ -31,7 +31,7 @@ export function adaptInkVolumes(rel, code, replaceOnce) {
     const pending = this.inkVolumeReady, options = { signal: this._inkVolumeAbort?.signal };
     for (const [name] of sources) this.inkVolumes.unregister(name);
     const again = ([name, url]) => loadVolumePack(url, options)
-      .then(pack => { withSeparatedPresentationRandom(() => this.registerInkVolume(name, pack)); return true; })
+      .then(pack => { withSeparatedPresentationRandom(() => this.registerInkVolume(name, pack, { reloadable: true })); return true; })
       .catch(error => { this.inkVolumeError ||= String(error); return false; });
     return this.inkVolumeReady = Promise.all([pending, ...sources.map(again)]).then(results => results.every(Boolean) ? true : null);
   }
@@ -42,11 +42,12 @@ export function adaptInkVolumes(rel, code, replaceOnce) {
       .then(() => true).catch(error => { this.hissenFallbackError = String(error); return false; });
     return this._hissenFallbackReady;
   }
-  registerInkVolume(name, pack) {
+  registerInkVolume(name, pack, options) {
+    if (!options?.reloadable) this._inkVolumeSources?.delete(name);
     if (this._inkVolumeDisposed) throw Error('FX disposed');
     this.inkVolumes ||= new InkVolumes(this.root, this._light, { capacity: Math.round(128 * Math.min(1, this.q)), triangleBudget: Math.round(600000 * Math.min(1, this.q)) });
     // New contour resources generate Three UUIDs; never consume the gameplay RNG.
-    return name === 'hissen-fallback' ? withSeparatedPresentationRandom(() => this.inkVolumes.register(name, pack)) : this.inkVolumes.register(name, pack);
+    return name === 'hissen-fallback' ? withSeparatedPresentationRandom(() => this.inkVolumes.register(name, pack, options)) : this.inkVolumes.register(name, pack, options);
   }`, 'shared renderer registration');
     patch('  update(dt, camera) {', '  update(dt, camera) {\n    if (G.match && !G.match.attract && (G.local?.weapon?.sourceMainActor === \'WeaponSlosherDiffusion\' || G.local?.weapon?.sourceMainActor === \'WeaponSlosherDouble\')) this.requestHissenFallback();', 'prewarm only an equipped Hissen/Dread Wringer in an active world');
     patch('    this.dN = 0; this.dGeo.instanceCount = 0;', '    this.inkVolumes?.clear();\n    this.dN = 0; this.dGeo.instanceCount = 0;', 'match reset');

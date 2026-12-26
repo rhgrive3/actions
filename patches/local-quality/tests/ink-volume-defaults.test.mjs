@@ -72,7 +72,7 @@ test('default binary cache reuses verified bytes offline, repairs corruption and
 });
 
 test('uploaded shapes leave the CPU and a lost context brings the same packs back',async t=>{
-  const f=await fixture({productionComposition:true,fullRuntime:true,extraExports:"export { FX } from './inkwave-public/src/fx/fx.js';export const inkBufferTypes={Uint8Array};export const setInkFetch=(fetcher,cryptoApi)=>{globalThis.fetch=fetcher;globalThis.crypto??=cryptoApi;};"});
+  const f=await fixture({productionComposition:true,fullRuntime:true,extraExports:"export { FX } from './inkwave-public/src/fx/fx.js';export const inkBufferTypes={Uint8Array,Uint16Array,Float32Array};export const setInkFetch=(fetcher,cryptoApi)=>{globalThis.fetch=fetcher;globalThis.crypto??=cryptoApi;};"});
   // One small pack in the transport's own format: a one-frame triangle.
   const size=3*12+3*12+3*8+3*2+2+4,binary=new f.inkBufferTypes.Uint8Array(size),view=new DataView(binary.buffer);
   const at={positions:0,normals:36,uvs:72,indices:96,rgba:104};
@@ -99,6 +99,12 @@ test('uploaded shapes leave the CPU and a lost context brings the same packs bac
   assert.equal(await again,true,fx.inkVolumeError);assert.equal(loads,4);
   assert.deepEqual([...fx.inkVolumes.assets.keys()].sort(),['roller','shooter']);
   assert.notEqual(batch(),first);assert.deepEqual(parts(batch()).map(a=>[...a.array]),copy,'the same shape, vertex for vertex');assert.equal(drawn(),1);
+  // A pack handed over already decoded has nowhere to be loaded from again.
+  const small=()=>({positions:new f.inkBufferTypes.Float32Array(copy[0]),normals:new f.inkBufferTypes.Float32Array([0,0,1,0,0,1,0,0,1]),uvs:new f.inkBufferTypes.Float32Array([0,0,1,0,0,1]),indices:new f.inkBufferTypes.Uint16Array([0,1,2])});
+  fx.registerInkVolume('projectile:own:brush',{schema:'inkwave-volume-v1',patterns:[{width:1,height:1,fps:30,frames:[{rgba:new f.inkBufferTypes.Uint8Array(4).fill(255),levels:[small(),small()]}]}]});
+  const own=fx.inkVolumes.assets.get('projectile:own:brush');
+  for(const b of own.batches)for(const a of parts(b)){a.onUploadCallback();assert(a.array,'its arrays stay for the next upload');}
+  await fx.reloadInkVolumes();assert.equal(fx.inkVolumes.assets.get('projectile:own:brush'),own);assert.equal(fx.inkVolumes.assets.size,3);
 });
 
 test('Hissen contour demand is idempotent nonblocking and owned by FX disposal',async t=>{

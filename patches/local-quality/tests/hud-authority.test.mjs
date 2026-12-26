@@ -9,13 +9,14 @@ import { adaptReliability } from '../../reliability/adapter.mjs';
 import { adaptQualitySource, qualityIdentity } from '../adapter.mjs';
 import { adaptHudAuthority, SPECIAL_SEGMENTS, GAUGE_GEN, specialGaugeSVG, touchRingSVG } from '../hud-authority-adapter.mjs';
 import { turfExperience } from '../../splatoon3/runtime/results-scoring.mjs';
+import { presentResultPodium } from '../result-continuation.mjs';
 import { resetTeamWipeHud } from '../team-wipeout.mjs';
 import { fixture, readSource } from '../../reliability/tests/hud-fixture.mjs';
 const root = new URL('../../../', import.meta.url);
 const N = SPECIAL_SEGMENTS, at = s => Math.min(N, Math.floor(s * N));
 const compose = (rel, input = readSource(rel)) => adaptQualitySource(rel, adaptReliability(rel, adaptTouchLayout(rel, adaptSource(rel, input))));
 const hudCode = compose('src/ui/hud.js'), gameCode = compose('src/main.js');
-const fixed = () => fixture({ hudSource: hudCode, gameSource: gameCode, globals:{turfExperience, resetTeamWipeHud} });
+const fixed = () => fixture({ hudSource: hudCode, gameSource: gameCode, globals:{turfExperience, presentResultPodium, resetTeamWipeHud} });
 function specialRig(code = hudCode) {
   const a = code.indexOf('  _updSpecial(f, dt) {'), b = code.indexOf('  // ---------------------------------------------------------------- turf ticker', a);
   const Hud = vm.runInNewContext(`class Hud { ${code.slice(a,b)} }; Hud`, { clamp: v => Math.min(1,Math.max(0,v)) });

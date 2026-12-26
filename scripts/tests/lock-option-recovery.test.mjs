@@ -87,9 +87,14 @@ const startup=section(src,'    this.input.requestLock();\n    if (!flow.current(
 const gameMethods=section(src,'  pause() {','\n  async quitToMenu() {');
 const menuCode=adaptBuildSource('src/ui/menus.js',fs.readFileSync(path.join(RAW,'src/ui/menus.js'),'utf8'));
 const menuMethod=section(menuCode,'  _resume() {','\n  /** Live match snapshot');
+// This extracted method normally closes over the same ctx module as Input.
+assert.match(menuCode,/^import \{ G \} from '\.\.\/core\/ctx\.js';$/m);
+function makeMenus(G, methods = menuMethod) {
+ return vm.runInNewContext('class Menus {'+methods+'}; Menus',{G,safeCall:f=>f(),performance});
+}
 function error(name){const e=Error(name);e.name=name;return e;}
 const settle=async()=>{await Promise.resolve();await Promise.resolve();};
-async function setup(){const h=await boot({request:'pending',exit:'sync'});h.unlocked();const G=h.G;G.match.actors=[];G.match.controller={enabled:false};G.audio={duck(){}};G.netm=null;const Game=vm.runInNewContext('class Game {'+gameMethods+'}; Game',{G,console});const game=new Game();const Menus=vm.runInNewContext('class Menus {'+menuMethod+'}; Menus',{safeCall:f=>f()});const menus=new Menus();Object.assign(menus,{current:'mode',_sfx(){},api:{resumeMatch:()=>game.resume()},show(v){this.current=v;}});Object.assign(game,{input:h.input,match:G.match,menus});G.game=game;return {h,G,game,menus};}
+async function setup(){const h=await boot({request:'pending',exit:'sync'});h.unlocked();const G=h.G;G.match.actors=[];G.match.controller={enabled:false};G.audio={duck(){}};G.netm=null;const Game=vm.runInNewContext('class Game {'+gameMethods+'}; Game',{G,console});const game=new Game();const Menus=makeMenus(G);const menus=new Menus();Object.assign(menus,{current:'mode',_sfx(){},api:{resumeMatch:()=>game.resume()},show(v){this.current=v;}});Object.assign(game,{input:h.input,match:G.match,menus});G.game=game;return {h,G,game,menus};}
 function startupSource(x){vm.runInNewContext('(function(flow){'+startup+'})',{G:x.G}).call(x.game,{current:()=>true});}
 const results=[];let ordinal=0;const from=Number(process.env.TEST_FROM||0),to=Number(process.env.TEST_TO||10000);async function check(name,fn){const n=ordinal++;if(n<from||n>=to)return;try{await fn();results.push({ordinal:n,name,passed:true})}catch(e){results.push({ordinal:n,name,passed:false,error:String(e)});}finally{global.gc?.();}}
 await check('startup unsupported alone does not establish preference',async()=>{const x=await setup();startupSource(x);x.h.rejectWithLockError(error('NotSupportedError'));await settle();assert.equal(x.h.requests(),1);x.G.match.paused=false;x.menus.current=null;x.game.pause();x.menus._resume();assert.deepEqual(x.h.requestOptions().map(a=>a.length),[1,1]);});
@@ -120,7 +125,20 @@ await check('playing ticket cannot fallback or cache after flow replacement with
 await check('playing no-flow ticket cannot fallback or cache after a flow appears',async()=>{const x=await setup();x.menus.current=null;x.h.input.requestLock();x.game._matchFlow={current:()=>true};x.h.rejectWithLockError(error('NotSupportedError'));await settle();assert.equal(x.h.requests(),1);x.h.input.requestLock();assert.deepEqual(x.h.requestOptions().map(a=>a.length),[1,1]);});
 await check('pending ticket cannot fallback after canvas changes document',async()=>{const x=await setup();x.menus.current=null;x.h.input.requestLock();x.h.canvas.ownerDocument={};x.h.rejectWithLockError(error('NotSupportedError'));await settle();assert.equal(x.h.requests(),1);});
 async function successfulPair(x,eventFirst=true){const start=x.h.requests();x.menus.current=null;x.h.activation.isActive=true;x.h.input.requestLock();x.h.rejectWithLockError(error('NotSupportedError'));await settle();assert.deepEqual(x.h.requestOptions().slice(start).map(a=>a.length),[1,0]);if(eventFirst)x.h.completePendingLock();else await x.h.completePromiseBeforeEvent();await settle();assert.equal(x.h.input.locked,true);}
-await check('event-before-promise successful same-owner pair enables plain on next resume',async()=>{const x=await setup();await successfulPair(x,true);x.game.pause();x.h.activation.isActive=true;x.menus._resume();assert.deepEqual(x.h.requestOptions().map(a=>a.length),[1,0,0]);});
+await check('event-before-promise successful same-owner pair enables plain on next resume',async()=>{
+ const x=await setup();await successfulPair(x,true);x.game.pause();x.h.activation.isActive=true;
+ let resumed=0;const resumeMatch=x.menus.api.resumeMatch;
+ x.menus.api.resumeMatch=()=>{resumed++;return resumeMatch();};
+ x.G.match._simulationOwner={workerStopped:true};
+ x.menus._resume();
+ assert.equal(resumed,0,'terminal Worker keeps Resume from reaching the game');
+ assert.equal(x.menus.current,'pause','terminal Worker keeps the recovery menu open');
+ assert.deepEqual(x.h.requestOptions().map(a=>a.length),[1,0],'terminal Worker cannot request pointer lock');
+ delete x.G.match._simulationOwner;
+ x.menus._resume();
+ assert.equal(resumed,1,'ordinary Resume still reaches the game');
+ assert.deepEqual(x.h.requestOptions().map(a=>a.length),[1,0,0]);
+});
 await check('promise-before-event successful same-owner pair enables plain on next resume',async()=>{const x=await setup();await successfulPair(x,false);x.game.pause();x.h.activation.isActive=true;x.menus._resume();assert.deepEqual(x.h.requestOptions().map(a=>a.length),[1,0,0]);});
 await check('failed plain fallback cannot establish preference',async()=>{const x=await setup();x.menus.current=null;x.h.input.requestLock();x.h.rejectWithLockError(error('NotSupportedError'));await settle();x.h.rejectWithLockError(error('NotAllowedError'));await settle();x.h.input.requestLock();assert.deepEqual(x.h.requestOptions().map(a=>a.length),[1,0,1]);});
 await check('generic NotSupported plus successful plain is preference only, not capability inference',async()=>{const x=await setup();await successfulPair(x);x.game.pause();x.menus._resume();assert.deepEqual(x.h.requestOptions().map(a=>a.length),[1,0,0]);});
@@ -129,7 +147,7 @@ await check('successful pair does not survive owner flow replacement',async()=>{
 await check('same-document new Input does not inherit preference',async()=>{const x=await setup();await successfulPair(x);x.game.pause();const next=new x.h.input.constructor(x.h.canvas);x.G.match.paused=false;next.requestLock();assert.deepEqual(x.h.requestOptions().map(a=>a.length),[1,0,1]);});
 await check('normal Range click, delayed raw rejection, successful Resume pair, and next normal weapon click synchronously request plain',async()=>{
  const x=await setup(),G=x.G;let time=0,inGesture=false;const callLog=[];const orig=x.h.canvas.requestPointerLock;x.h.canvas.requestPointerLock=function(...args){callLog.push({time,inGesture,count:args.length});return orig.apply(this,args);};
- const bindCode=section(menuCode,'  _bind(el, opts = {}) {','\n  /** Pointer micro-interactions');const ActualMenus=vm.runInNewContext('class Menus {'+bindCode+menuMethod+'}; Menus',{safeCall:f=>f(),performance});const menus=new ActualMenus();Object.assign(menus,{current:'mode',_binds:new Map(),_sfx(){},_setFocus(){},show(v){this.current=v;},api:{resumeMatch:()=>x.game.resume()}});x.game.menus=menus;G.game=x.game;G.mode='menu';G.match.attract=true;const flow={current:()=>true};x.game._matchFlow=flow;
+ const bindCode=section(menuCode,'  _bind(el, opts = {}) {','\n  /** Pointer micro-interactions');const ActualMenus=makeMenus(G,bindCode+menuMethod);const menus=new ActualMenus();Object.assign(menus,{current:'mode',_binds:new Map(),_sfx(){},_setFocus(){},show(v){this.current=v;},api:{resumeMatch:()=>x.game.resume()}});x.game.menus=menus;G.game=x.game;G.mode='menu';G.match.attract=true;const flow={current:()=>true};x.game._matchFlow=flow;
  let midpoint;menus._runWipe=fn=>{midpoint=fn;};menus.api.prepareMatch=()=>{};menus.api.startMatch=()=>vm.runInNewContext('(function(flow){'+startup+'})',{G}).call(x.game,flow);
  const rangeSrc=fs.readFileSync(path.join(ROOT,'patches/practice-range/runtime/menu.mjs'),'utf8'),startRangeSrc=section(rangeSrc,'function startRange(menus, card) {','\nfunction rangeCard');const startRange=vm.runInNewContext('('+startRangeSrc+')',{safeCall:f=>f(),restartAnim(){},RANGE_ID:'range' });
  function makeButton(){const listeners={};return {tagName:'BUTTON',dataset:{},addEventListener(type,fn){listeners[type]=fn;},listeners,closest(){return null;}};}

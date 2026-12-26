@@ -59,7 +59,8 @@ export class InkVolumes {
     this.metrics = { active: 0, culled: 0, overflow: 0, fallback: 0, fallbackDropped: 0, triangles: 0, bytes: 0, batches: 0 };
   }
   // The caller owns a decoded pack; register creates owned GPU resources.
-  register(name, pack) {
+  // reloadable: the owner can bring this pack again after a context loss.
+  register(name, pack, { reloadable = false } = {}) {
     if (this.disposed || this.assets.has(name)) throw Error('Ink volume name already registered or engine disposed');
     if (!pack || pack.schema !== 'inkwave-volume-v1' || !Array.isArray(pack.patterns) || !pack.patterns.length || pack.patterns.length > 8) throw Error('Invalid volume pack');
     const asset = { patterns: [], resources: [], batches:[], bytes: 0, warmFrames: WARM_FRAMES, showAll: true };
@@ -107,7 +108,7 @@ export class InkVolumes {
             // depth without hiding the solid surface behind it. Both passes
             // share all geometry and instance buffers, never duplicate sprites.
             const fg=new THREE.BufferGeometry();asset.resources.push(fg);for(const [key,a] of Object.entries(g.attributes))fg.setAttribute(key,a);fg.setIndex(g.index);fg.setDrawRange(opaque.length,partial.length);
-            fg.boundingSphere=g.boundingSphere;for(const a of [...Object.values(g.attributes),g.index])a.onUpload(releaseVolumeArray);
+            fg.boundingSphere=g.boundingSphere;if(reloadable)for(const a of [...Object.values(g.attributes),g.index])a.onUpload(releaseVolumeArray);
             const fringe = new THREE.InstancedMesh(fg,fringeMaterial,1); createdMeshes.push(fringe); fringe.instanceMatrix=mesh.instanceMatrix; fringe.instanceColor=mesh.instanceColor;
             const b0=(f%cols+.5/p.width)/cols, b1=(Math.floor(f/cols)+.5/p.height)/rows;
             const b2=(f%cols+1-.5/p.width)/cols, b3=(Math.floor(f/cols)+1-.5/p.height)/rows;
@@ -267,7 +268,8 @@ function upload(attribute, range, count) {
 }
 // Nothing on the CPU reads a shape again once the GPU has it. Kept, the shapes of
 // the bundled packs hold 35 MB for the whole session. After a context loss the
-// owner registers the packs again (FX.reloadInkVolumes).
+// owner registers the packs again (FX.reloadInkVolumes). A pack handed over
+// already decoded has no source to come back from and keeps its arrays.
 function releaseVolumeArray() { this.releasedBytes = this.array.byteLength; this.array = null; }
 // The renderer clears ranges after bufferSubData; an initial bufferData needs
 // explicit clearing so an obsolete range cannot leak into a later update.

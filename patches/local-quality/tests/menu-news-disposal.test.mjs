@@ -18,10 +18,10 @@ function methods(source, name, names, bindings) {
   return new Function(...Object.keys(bindings), `return class {${selected.join('\n')}}`)(...Object.values(bindings));
 }
 function fixture(source) {
-  const timers = new Set([10]), frames = new Set([20, 30, 40]), removed = [];
+  const timers = new Set([10]), frames = new Set([20, 30, 40]), removed = [], thumbs = [];
   const env = { clearTimeout: id => timers.delete(id), cancelAnimationFrame: id => frames.delete(id),
     performance: { now: () => 100 }, clamp: (n, lo, hi) => Math.min(hi, Math.max(lo, n)),
-    safeCall: fn => fn(), clearContinuation() {}, window: { removeEventListener() {} }, document: { fonts: { removeEventListener() {} } } };
+    safeCall: fn => fn(), zevantDisposeThumbs: layer => thumbs.push(layer), clearContinuation() {}, window: { removeEventListener() {} }, document: { fonts: { removeEventListener() {} } } };
   const News = methods(adaptBuildSource('src/ui/news.js', newsRaw), 'WhatsNew', ['constructor', '_cancelHeroWait', '_releaseTweenClock', 'dispose'], env);
   const Menu = methods(source, 'Menus', ['update', 'dispose'], env);
   const menu = new Menu();
@@ -30,8 +30,8 @@ function fixture(source) {
   const news = new News(menu); Object.assign(news, { _t: 10, _raf: 20, _pre: [{}], el: { remove: () => removed.push('news') } });
   news._tweens.push({});
   Object.assign(menu, { _news: news, _modal: news.el, _raf: 30, _fitQ: 40, _swapToken: 0,
-    _cur: {}, _tick() {}, _cancelHeroWait() {}, wipe: { cancel() {} }, el: { remove: () => removed.push('menu') } });
-  return { menu, news, timers, frames, removed };
+    _cur: {}, _tick() {}, _cancelHeroWait() {}, layer: 'menu layer', wipe: { cancel() {} }, el: { remove: () => removed.push('menu') } });
+  return { menu, news, timers, frames, removed, thumbs };
 }
 
 test('first engine-driven update preserves the pending news timer and active animation', () => {
@@ -57,6 +57,7 @@ for (const updated of [false, true]) test(`full-composition disposal releases ne
   assert.equal(f.news.el, null); assert.equal(f.news._pre, null);
   assert.equal(f.news._tweens.length, 0); assert.equal(f.menu._modal, null);
   assert.deepEqual(f.removed, ['news', 'menu']);
+  assert.deepEqual(f.thumbs, ['menu layer'], 'the menu gives up its weapon pictures too');
 });
 test('direct quality composition also disposes news without depending on RAF formatting', () => {
   const f = fixture(adaptQualitySource('src/ui/menus.js', raw));
