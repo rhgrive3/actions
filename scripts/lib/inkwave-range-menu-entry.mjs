@@ -1,3 +1,5 @@
+import { appendStartupProgress, contextStartupMissing, installContextStartupProgress, readStartupProgressWithin } from './inkwave-start-progress.mjs';
+
 // Match the shipped menu's current-screen and effective-opacity input guard.
 // Playwright visible/actionable alone admits opacity-zero entrance frames.
 export function rangeMenuControlReady({selector,menu}) {
@@ -19,6 +21,8 @@ export function rangeMenuControlReady({selector,menu}) {
 // Browser QA enters through the same trusted menu input as a player. This lets
 // the shipped prepareMatch handler own audio activation and admission.
 export async function enterRangeFromMenu(page, base, {touch=false, firstRunTouchPreset=false, timeout=240000,onProgress=()=>{}}={}) {
+  if (typeof page.addInitScript === 'function')
+    await readStartupProgressWithin(() => page.addInitScript(installContextStartupProgress));
   await page.goto(base+'/?skipTitle');
   await page.waitForFunction(()=>window.__inkwave?.menus?.current==='main',null,{timeout});
   if(firstRunTouchPreset) {
@@ -54,6 +58,22 @@ export async function enterRangeFromMenu(page, base, {touch=false, firstRunTouch
     gestures.push(gesture);onProgress(receipt);
     if(menu){await page.waitForFunction(expected=>window.__inkwave?.menus?.current===expected,menu,{timeout});receipt.route.push(menu);onProgress(receipt);}
   }
-  await page.waitForFunction(()=>window.__G?.match?.range&&window.__G.match.state==='playing',null,{timeout});
+  const transitions = [];
+  const observe = m => appendStartupProgress(transitions, m.type(), m.text());
+  page.on?.('console', observe);
+  try {
+    await page.waitForFunction(()=>{
+      try { globalThis.__contextStartupProgress?.observe(); } catch { /* diagnostic only */ }
+      return window.__G?.match?.range&&window.__G.match.state==='playing';
+    },null,{timeout});
+  } catch (error) {
+    const reply = await readStartupProgressWithin(() => page.evaluate(() => globalThis.__contextStartupProgress?.read() ?? null));
+    const last = reply.last || transitions.at(-1) || null;
+    console.error('Range startup progress:', JSON.stringify({
+      routeTail:receipt.route.at(-1), last, missing:contextStartupMissing(last?.phase,'range'),
+      pageSnapshotTimedOut:!!reply.timedOut, transitions:transitions.slice(-12),
+    }));
+    throw error;
+  } finally { page.off?.('console', observe); }
   receipt.route.push('range');onProgress(receipt);return receipt;
 }

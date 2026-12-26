@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
-import { nativeContextRecoveryProof, validateContextRecoveryReceipt, validateContextStartupReceipt, recoveryInputPath, contextMenuControlForPhase, installAudioRequestTrace, captureContextRecoveryAudioAdmission, validateContextRecoveryAudioAdmission, classifyContextRequestFailures, installContextMediaTrace, correlateContextMediaRequests } from '../check-inkwave-context-recovery-browser.mjs';
+import { nativeContextRecoveryProof, validateContextRecoveryReceipt, validateContextStartupReceipt, recoveryInputPath, contextMenuControlForPhase, installAudioRequestTrace, captureContextRecoveryAudioAdmission, validateContextRecoveryAudioAdmission, classifyContextRequestFailures, installContextMediaTrace, correlateContextMediaRequests, installContextStartupProgress, contextStartupMissing, readStartupProgressWithin } from '../check-inkwave-context-recovery-browser.mjs';
 import { audioLoadScope } from '../../patches/splatoon3/runtime/audio/load-deadline.mjs';
 import { readEncodedAudioResponse, EncodedAudioResponseError } from '../../patches/splatoon3/runtime/audio/encoded-response.mjs';
 import { AuthorizedSamplePack } from '../../patches/splatoon3/runtime/audio/authorized-samples.mjs';
@@ -475,3 +475,50 @@ test('unrelated diagnostic append cannot counterfeit an adjacent native decision
 test('an independent HTTP/page/console error stays fatal alongside permitted native retirements',async()=>{const h=await replay('after',1,{beforeObserve(c,shared){shared.errors.push('HTTP 503 genuine failure');}});assert.equal(h.controls.receipt.classification.unexpected.length,0);assert.deepEqual(h.unexplained(),['HTTP 503 genuine failure']);assert.equal(h.shared.errors.length,2);});
 test('unknown non-media network failure is not partitioned by the known native s3 receipts',async()=>{const h=await replay('after',1,{editRows(rows,diags){const x={id:777,url:'https://fixture.invalid/runtime.js',resourceType:'script',phase:'capture',startedAt:1793416382000,endedAt:1793416383000,terminal:'failed',error:'net::ERR_ABORTED'};rows.push(x);diags.set(x.id,{event:'failed',id:x.id,url:x.url,phase:x.phase,resourceType:x.resourceType,failure:x.error});}});assert(h.controls.receipt.classification.unexpected.length>0);assert(h.unexplained().some(x=>x.includes('runtime.js')));assert.equal(h.shared.indices.size,0);});
 }
+
+test('serializable startup observer distinguishes cold Worker, Init and HUD/lineup without changing game state', () => {
+  let now = 0;
+  const captured = [], visible = new Set(['.iw-lineup']);
+  const match = {state:'init', local:{isLocal:true}, controller:{}, stateT:0};
+  const game = {match, hud:{_visible:false}, R:{_contextLost:false}, layoutId:'tidewater', s3Clock:{ticks:0},
+    menus:{wipe:{r:{midDone:false},busy:true}},
+    _matchFlow:{match}, matchWorkerAdmission:'worker', matchWorkerStats:{state:'starting', sentTicks:0, ticks:0}};
+  game.R.renderer={domElement:{width:566,height:329}}; game._iwDebugPhases={awaiting:true};
+  const ctx = vm.createContext({RG:{game,match,mode:'match',time:0},innerWidth:1133,innerHeight:658,devicePixelRatio:2,performance:{now:()=>now},
+    document:{visibilityState:'visible',querySelector:s=>visible.has(s)?{}:null},
+    console:{debug:text=>captured.push(JSON.parse(text.slice('[context-start-progress]'.length)))}});
+  vm.runInContext('('+installContextStartupProgress.toString()+')()',ctx);
+  const hooks=ctx.__contextStartupProgress;
+  hooks.observe(true);
+  assert.deepEqual(contextStartupMissing(captured[0].phase),['playing','hudVisible','lineup']);
+  assert.equal(captured[0].phase.worker,'starting');
+  assert.deepEqual([captured[0].viewport,captured[0].canvas,captured[0].phase.profilerAwaiting],[[1133,658,2],[566,329],true]);
+  assert.deepEqual([captured[0].phase.wipeRunning,captured[0].phase.wipeBusy,captured[0].phase.wipeMidDone],[true,true,false]);
+  game.matchWorkerStats.state='running'; game.matchWorkerStats.sentTicks=30; game.matchWorkerStats.ticks=28;
+  game.menus.wipe.r.midDone=true;
+  now=100; hooks.observe(); assert.equal(captured.length,1);
+  now=250; hooks.observe(); assert.equal(captured[1].phase.worker,'running');
+  assert.equal(captured[1].phase.wipeMidDone,true);
+  assert.deepEqual([captured[1].workerSent,captured[1].workerReceived],[30,28]);
+  match.state='playing'; now=500; hooks.observe();
+  assert.deepEqual(contextStartupMissing(captured[2].phase),['hudVisible','lineup']);
+  game.hud._visible=true; visible.clear(); now=750; hooks.observe();
+  assert.deepEqual(contextStartupMissing(captured[3].phase),[]);
+  game.s3Clock.ticks=31; now=1000; hooks.observe(); assert.equal(captured.length,4,'clock progress alone does not flood CI logs');
+  assert.equal(hooks.read().tick,31);
+  for(let i=0;i<80;i++){now+=250;match.state=i%2?'playing':'intro';hooks.observe();}
+  assert.equal(captured.length,24);
+  assert.equal(game.match,match);assert.equal(game.matchWorkerStats.state,'running');
+});
+
+test('startup diagnostic parses an exact missing controller and will not await a blocked browser indefinitely', async () => {
+  const p={mode:'match',match:'playing',sameMatch:true,local:true,controller:false,hudVisible:true};
+  assert.deepEqual(contextStartupMissing(p),['controller']);
+  assert.deepEqual(contextStartupMissing(p,'range'),['range']);
+  assert.deepEqual(contextStartupMissing({...p,range:true,match:'intro'},'range'),['playing']);
+  assert.deepEqual(contextStartupMissing({...p,range:true},'range'),[]);
+  assert.equal(contextStartupMissing(null),null);
+  assert.deepEqual(await readStartupProgressWithin(()=>Promise.resolve(p)),{last:p});
+  assert.deepEqual(await readStartupProgressWithin(()=>Promise.reject(Error('detached'))),{unavailable:true});
+  assert.deepEqual(await readStartupProgressWithin(()=>new Promise(()=>{}),10),{timedOut:true});
+});

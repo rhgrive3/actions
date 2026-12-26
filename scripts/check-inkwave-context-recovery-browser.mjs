@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { observeStreamedMusic } from './lib/inkwave-streamed-music-diagnostics.mjs';
 import { classifyRetiredMenuAudioAbort } from './lib/inkwave-browser-media-admission.mjs';
+import { appendStartupProgress, boundedStartupArtifactRead, contextStartupMissing, installContextStartupProgress, readStartupProgressWithin } from './lib/inkwave-start-progress.mjs';
+export { contextStartupMissing, installContextStartupProgress, readStartupProgressWithin } from './lib/inkwave-start-progress.mjs';
 
 // Diagnostic-only; suitable for page.addInitScript serialization. No promise
 // reactions are added: native fetch/read promises retain rejection observability.
@@ -476,7 +478,8 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
   assert.equal(hash(fs.readFileSync(path.join(root, 'scripts/build-inkwave.mjs'))), build.build.script, 'Build pipeline mismatch');
   const harnessInputs = ['scripts/check-inkwave-context-recovery-browser.mjs',
     'scripts/lib/inkwave-projectile-menu-start.mjs', 'scripts/lib/inkwave-range-menu-entry.mjs',
-    'scripts/lib/inkwave-streamed-music-diagnostics.mjs', 'scripts/lib/inkwave-browser-media-admission.mjs'];
+    'scripts/lib/inkwave-streamed-music-diagnostics.mjs', 'scripts/lib/inkwave-browser-media-admission.mjs',
+    'scripts/lib/inkwave-start-progress.mjs'];
   sourceInputs.push('scripts/build-inkwave.mjs', ...harnessInputs);
   const blobs = execFileSync('git', ['hash-object', '--', ...sourceInputs], { cwd: root, encoding: 'utf8' }).trim().split('\n');
   sourceInputs.forEach((file, i) => assert.equal(blobs[i], tree.get(file), 'Build input differs from checkout: ' + file));
@@ -484,6 +487,8 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
   for (const file of ['inkwave-public/src/main.js', 'inkwave-public/src/core/renderer.js', 'patches/splatoon3/runtime/clock.mjs', 'patches/splatoon3/runtime/recovery-gate.mjs']) assert(sourceInputs.includes(file), 'Required source input omitted from identity: ' + file);
   const moduleHashes = Object.fromEntries(required.map(file => { const digest = build.artifacts[file]; assert(digest, 'Missing required emitted module: ' + file); return [file, digest]; }));
   const errors = [], consoleMessages = [], requests = [], httpFailures = [], events = [], served = new Set(), audioNetwork = [];
+  const startupProgress = [];
+  let startFailures = 0, startupPageUnresponsive = false;
   // Preserve every raw failure; only proved pre-loss menu retirement is admitted.
   const requestDiagnostics = [], failedRequestURLs = new Set();
   const requestIDs = new WeakMap(), audioRequestLedger = []; let requestSerial = 0, audioRequestLedgerDropped = 0;
@@ -570,7 +575,12 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
     page.on('requestfinished', r => {
       if (failedRequestURLs.has(r.url())) recordRequestDiagnostic('same-url-finished-after-failure', r);
     });
-    page.on('console', m => { if (consoleMessages.length < 32) consoleMessages.push({ type: m.type(), text: m.text().slice(0, 1500) }); });
+    page.on('console', m => {
+      const type = m.type(), message = m.text();
+      if (appendStartupProgress(startupProgress, type, message)) return;
+      if (type === 'error' && message.startsWith('[inkwave] match start failed')) startFailures++;
+      if (consoleMessages.length < 32) consoleMessages.push({ type, text: message.slice(0, 1500) });
+    });
     // Diagnostic only. Observe the actual owner that calls AbortController,
     // without delaying, replacing or suppressing any native audio/network call.
     await page.addInitScript(() => {
@@ -587,6 +597,7 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
     });
     await page.addInitScript(installAudioRequestTrace);
     await page.addInitScript(installContextMediaTrace);
+    await page.addInitScript(installContextStartupProgress);
     await page.addInitScript(() => localStorage.setItem('inkwave.settings', JSON.stringify({ quality: 'low', shadows: false, bloom: false, minimap: true })));
     await page.goto('http://127.0.0.1:' + server.address().port + '/?skipTitle', { waitUntil: 'domcontentloaded', timeout: 30000 }); lastStage = 'navigated';
     await page.evaluate(async () => {
@@ -594,8 +605,10 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
       globalThis.__contextStartupGestures = [];
       const selector = '.iw-setup [data-id="start"].iw-btn--start';
       document.addEventListener('click', event => {
-        if (event.target?.closest?.(selector) && __contextStartupGestures.length < 8)
+        if (event.target?.closest?.(selector) && __contextStartupGestures.length < 8) {
           __contextStartupGestures.push({ type: event.type, trusted: event.isTrusted, selector });
+          try { globalThis.__contextStartupProgress?.observe(true); } catch { /* diagnostic only */ }
+        }
       }, true);
     });
     // One bounded startup budget. The actual menu handler owns audio unlock,
@@ -619,7 +632,10 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
       },
     });
     lastStage = 'trusted-start-clicked';
-    await page.waitForFunction(() => RG.mode === 'match' && RG.game.match === RG.match && RG.match?.state === 'playing' && !RG.match.attract && RG.match.local?.isLocal && RG.match.controller && RG.game.hud?._visible && !document.querySelector('.iw-lineup'), null, { timeout: remainingMs() });
+    await page.waitForFunction(() => {
+      try { globalThis.__contextStartupProgress?.observe(); } catch { /* diagnostic only */ }
+      return RG.mode === 'match' && RG.game.match === RG.match && RG.match?.state === 'playing' && !RG.match.attract && RG.match.local?.isLocal && RG.match.controller && RG.game.hud?._visible && !document.querySelector('.iw-lineup');
+    }, null, { timeout: remainingMs() });
     startup.gestures = await page.evaluate(() => __contextStartupGestures);
     startup.admission = await page.evaluate(() => ({ mode: RG.mode, state: RG.match.state, attract: !!RG.match.attract,
       local: !!RG.match.local?.isLocal, sameMatch: RG.game.match === RG.match, audioState: RG.audio?.ctx?.state,
@@ -639,22 +655,34 @@ export async function main(siteArg = '_site', outArg = 'reports/context-recovery
     result = { ok: true, browser: browser.version(), identity, startup, proof }; lastStage = 'accepted';
   } catch (error) {
     primary = error;
+    let startupDiagnostic;
+    if (lastStage === 'trusted-start-clicked') {
+      const reply = page && !page.isClosed() && !events.includes('crash')
+        ? await readStartupProgressWithin(() => page.evaluate(() => globalThis.__contextStartupProgress?.read() ?? null))
+        : { unavailable: true };
+      startupPageUnresponsive = !!reply.timedOut;
+      const last = reply.last || startupProgress.at(-1) || null;
+      startupDiagnostic = { lastStage, routeTail: startup?.events?.at(-1)?.event ?? null, last,
+        missing: contextStartupMissing(last?.phase), pageSnapshotTimedOut: !!reply.timedOut,
+        startFailures, pageErrors: errors.length, httpFailures: httpFailures.length, transitions: startupProgress.slice(-12) };
+      console.error('Context recovery startup progress:', JSON.stringify(startupDiagnostic));
+    }
     let partial = null, diagnosticError = null;
-    if (page && !page.isClosed() && !events.includes('crash')) try { partial = await page.evaluate(() => ({ proof: globalThis.__contextRecoveryReceipt || null, startupGestures: globalThis.__contextStartupGestures || [] })); } catch (e) { diagnosticError = e.message; }
-    result = { ok: false, error: error.stack || String(error), partial, diagnosticError };
-    if (page && !page.isClosed() && !events.includes('crash')) try {
-      result.audioCancellation = await page.evaluate(() => ({
+    if (!startupPageUnresponsive && page && !page.isClosed() && !events.includes('crash')) try { partial = await boundedStartupArtifactRead(() => page.evaluate(() => ({ proof: globalThis.__contextRecoveryReceipt || null, startupGestures: globalThis.__contextStartupGestures || [] }))); } catch (e) { diagnosticError = e.message; }
+    result = { ok: false, error: error.stack || String(error), partial, diagnosticError, startupDiagnostic };
+    if (!startupPageUnresponsive && page && !page.isClosed() && !events.includes('crash')) try {
+      result.audioCancellation = await boundedStartupArtifactRead(() => page.evaluate(() => ({
         aborts: (globalThis.__inkwaveAudioAbortTrace || []).slice(-80),
         authorized: globalThis.RG?.audio?._weaponBank?.authorized?.stats?.() ?? null,
         realS3: globalThis.RG?.audio?._realS3Loader?.stats?.() ?? null,
-      }));
+      })));
       console.error('Context recovery audio cancellation provenance:', JSON.stringify(result.audioCancellation));
     } catch (diagnosticFailure) {
       result.audioCancellationError = String(diagnosticFailure?.message || diagnosticFailure);
     }
   } finally {
     let audioTrace = null, audioOwnerFinal = null, mediaTrace = null;
-    if (page && !page.isClosed() && !events.includes('crash')) try { ({audioTrace,audioOwnerFinal,mediaTrace} = await page.evaluate(() => ({audioTrace:globalThis.__audioRequestTrace ?? null,audioOwnerFinal:globalThis.__contextAudioOwnerSnapshot?.() ?? null,mediaTrace:globalThis.__contextMediaTraceSnapshot?.()??null}))); } catch {}
+    if (!startupPageUnresponsive && page && !page.isClosed() && !events.includes('crash')) try { ({audioTrace,audioOwnerFinal,mediaTrace} = await boundedStartupArtifactRead(() => page.evaluate(() => ({audioTrace:globalThis.__audioRequestTrace ?? null,audioOwnerFinal:globalThis.__contextAudioOwnerSnapshot?.() ?? null,mediaTrace:globalThis.__contextMediaTraceSnapshot?.()??null})))); } catch {}
     result = { ...result, audioNetwork, audioTrace, audioOwnerFinal, preLossAudio, preLossAudioAdmission, streamedMusicReceipt, preLossMedia, mediaTrace:correlateContextMediaRequests(mediaTrace,audioRequestLedger,audioRequestLedgerDropped), audioRequestLedger, audioRequestLedgerDropped, requestClassification, startup, lastStage, harnessBlobs: Object.fromEntries(harnessInputs.map(file => [file, tree.get(file)])), build: { sourceSha, verifiedSourceInputs: sourceInputs.length, revision: build.build.revision, inputHash: build.inputHash, contentHash: build.contentHash }, moduleHashes, errors, requests, requestDiagnostics, httpFailures, consoleMessages, events: [...events], served: [...served].sort() };
     fs.writeFileSync(path.join(out, 'result.json'), JSON.stringify(result, null, 2));
     if (context) try { await context.tracing.stop({ path: path.join(out, 'trace.zip') }); } catch (error) { if (!primary) primary = error; }
