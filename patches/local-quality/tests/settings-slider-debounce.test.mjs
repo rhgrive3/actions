@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+import { applyAimSettingsChange, createDefaultAimProfiles } from '../aim-profile.mjs';
 
 const raw = fs.readFileSync(new URL('../../../inkwave-public/src/ui/menus.js', import.meta.url), 'utf8');
 const built = adaptBuildSource('src/ui/menus.js', raw);
@@ -388,3 +389,83 @@ test('slider refresh() cancels pending trailing timer and prevents stale drag va
   f.pointer('pointerup', 1, 80);
   assert.equal(f.writes.length, 1, 'pointerup after refresh() must not flush stale pending value');
 });
+
+// The previous refresh regression only released the pointer after a settings
+// change. A still-held finger can move again after another input selects a
+// different owner for these sliders.
+for (const key of ['gyroSens', 'padSensitivity']) {
+  test(`${key}: switching aim profile retires the prior pointer without touching the new profile`, () => {
+    const clock = createClock(), win = new EventTarget(), writes = [];
+    const methods = (begin, end) => {
+      const a = built.indexOf(begin), b = built.indexOf(end, a + begin.length);
+      assert.ok(a >= 0 && b > a);
+      return built.slice(a, b);
+    };
+    // Use the real Controls tab's definitions, not a second range/preset list.
+    const row = id => {
+      const line = built.split('\n').find(line => line.startsWith(`    { key: '${id}',`));
+      assert.ok(line, id);
+      return vm.runInNewContext(`(${line.trim().replace(/,$/, '')})`, { sgnFmt: String });
+    };
+    const h = (tag, props, ...children) => {
+      const el = new MockElement(tag, props);
+      el.children = children.flat(Infinity).filter(c => c && typeof c === 'object');
+      return el;
+    };
+    const state = { aimProfile: 'tv', aimProfiles: createDefaultAimProfiles() };
+    applyAimSettingsChange(state, { aimProfiles: { handheld: { [key]: -2 } } });
+    const Menu = vm.runInNewContext(`class Menu {
+      ${methods('  _setSetting(', '  _profile(')}
+      ${methods('  _seg(', '  _toggle(')}
+      ${methods('  _scr_settings() {', '\n  // ================================================================ SCREEN: howto')}
+    }; Menu`, {
+      h, window: win, LANG: 'en', GLYPHS: {}, DEFAULT_SETTINGS: {},
+      SETTINGS_TABS: [{ id: 'controls', rows: [row('aimProfile'), row(key)] }],
+      clamp: (v, min = 0, max = 1) => Math.max(min, Math.min(max, v)),
+      tr: s => s, padGlyph: () => '', safeCall: fn => fn(),
+      prefersReducedMotion: () => true, restartAnim() {},
+      createPreviewRetirement: () => ({ destroy() {} }),
+      performance: { now: clock.now }, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    });
+    const menu = new Menu();
+    Object.assign(menu, {
+      _input: 'touch', _settings: () => state,
+      _bind: (el, opts) => { el.dataset.nav = opts.type; },
+      _hint: () => h('span'), _btn: () => h('button'), _header: () => h('header'),
+      _panel: (cls, ...children) => h('div', { class: cls }, children),
+      _prompts: () => h('div', { class: 'iw-prompts' }, h('span'), h('span', {}, h('i', { class: 'iw-padg' }))),
+      _setFocus() {}, _sfx() {}, api: { setSettings: change => { writes.push(change); applyAimSettingsChange(state, change); } },
+    });
+    menu._scr = menu._scr_settings();
+    const [profileRow, sliderRow] = menu._scr.el.querySelector('.iw-rows').children;
+    const slider = sliderRow.querySelector('.iw-slider'), track = slider.querySelector('.iw-slider__track');
+    const pointer = (type, id, x) => track.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { pointerId: id, clientX: x, button: 0 }));
+    pointer('pointerdown', 1, 65);
+    assert.equal(state.aimProfiles.tv[key], 1.5);
+    clock.advance(20);
+    pointer('pointermove', 1, 80);
+    assert.equal(state.aimProfiles.tv[key], 1.5, 'ordinary slider work stays throttled');
+    const opt = profileRow.querySelector('.iw-seg').children[2];
+    opt.dispatchEvent(new Event('click', { cancelable: true }));
+    assert.equal(state.aimProfile, 'handheld');
+    assert.equal(state.aimProfiles.handheld[key], -2);
+    const writesAfterProfile = writes.length;
+    clock.advance(150);
+    pointer('pointermove', 1, 90);
+    pointer('pointerup', 1, 90);
+    assert.equal(state.aimProfiles.handheld[key], -2, 'a move from the old finger must not write to Handheld');
+    assert.equal(writes.length, writesAfterProfile);
+    assert.equal(state.aimProfiles.tv[key], 1.5);
+    assert.equal(slider.classList.contains('is-drag'), false);
+    assert.equal(track.captured, null);
+    // A new pointer must still update only the currently selected profile.
+    pointer('pointerdown', 4, 30);
+    pointer('pointerup', 4, 30);
+    assert.equal(state.aimProfiles.handheld[key], -2, 'unchanged value does not save again');
+    pointer('pointerdown', 5, 40);
+    pointer('pointerup', 5, 40);
+    assert.equal(state.aimProfiles.handheld[key], -1);
+    assert.equal(state.aimProfiles.tv[key], 1.5);
+    menu._scr.destroy();
+  });
+}

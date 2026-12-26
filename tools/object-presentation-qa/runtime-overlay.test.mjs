@@ -81,3 +81,14 @@ test('Clam historical compatibility preserves the pinned source and only exact l
   assert.match(runner, /compatibility:historical\.compatibility/, 'Native browser receipts declare the appended compatibility owner');
   assert.match(runner, /'tools\/object-presentation-qa\/historical-overlay\.mjs'/, 'The compatibility helper is pinned in browser harness receipts');
 });
+
+test('pinned Rainmaker baseline keeps the original retreat calculation after composition', () => {
+  const file = 'patches/splatoon3/runtime/ranked/rainmaker.mjs', base = suiteBase('rainmaker-origin');
+  const old = baseline(file, base), current = fs.readFileSync(path.join(ROOT, file), 'utf8');
+  const overlay = historicalRuntimeOverlay(file, old, base, current);
+  const composed = adaptBuildSource(file, overlay.source);
+  assert.match(composed, /this\._isRetreating\(team, pos\[2\]\)/);
+  assert.ok(!composed.includes('this._retreatCoordinate('));
+  assert.throws(() => historicalRuntimeOverlay(file, old + '\n', base, current), /Exact Rainmaker/);
+  assert.equal(historicalRuntimeOverlay(file, current, 'current', current).source, current);
+});

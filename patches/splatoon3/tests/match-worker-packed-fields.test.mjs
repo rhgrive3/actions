@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { packActor, packFields, restore, restorePacked } from '../runtime/match-bridge.mjs';
+import { packWeaponShot, restoreWeaponRunner, snapshotWeaponRunner } from '../runtime/match-weapon-view.mjs';
 
 class Vector3 {
   constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
@@ -22,7 +23,7 @@ function fieldsBefore(source) {
 }
 function actorBefore(a) {
   const body = fieldsBefore(a);
-  delete body._catalogueCheerPending; delete body._signalUpPending; delete body._workerNice;
+  delete body._catalogueCheerPending; delete body._signalUpPending; delete body._workerNice; delete body.specialActive;
   return body;
 }
 let state = 7;
@@ -31,7 +32,7 @@ const value = () => {
   const k = Math.floor(random() * 12);
   return [random(), -0, NaN, Infinity, '', 'x', true, false, null, new Vector3(random(), -0, NaN), undefined, [{}, [1, 2, 3], () => 1, Symbol('s'), new Map()][Math.floor(random() * 5)]][k];
 };
-const names = Array.from({ length: 60 }, (_, i) => (i % 7 ? `k${i}` : `_k${i}`)).concat('_signalUpPending', '_catalogueCheerPending', '_workerNice', '12', '3');
+const names = Array.from({ length: 60 }, (_, i) => (i % 7 ? `k${i}` : `_k${i}`)).concat('_signalUpPending', '_catalogueCheerPending', '_workerNice', 'specialActive', '12', '3');
 
 test('a packed row applies exactly like the copied object it replaces', () => {
   const sources = Array.from({ length: 9 }, () => ({}));
@@ -76,9 +77,40 @@ test('the Worker packs what the page unpacks', () => {
   for (const [send, where, take] of [
     ['body: packActor(a)', 'actors', 'restorePacked(a, row.body'], ['anim: packFields(a.anim)', 'actors', 'restorePacked(a.anim, row.anim'],
     ['stats: packFields(a.stats)', 'actors', 'restorePacked(a.stats, row.stats'], ['intent: packFields(a.intent)', 'actors', 'restorePacked(a.intent, row.intent'],
-    ['runner: packFields(a.weaponRunner)', 'actors', 'restorePacked(a.weaponRunner, row.runner'], ['s3: packFields(a.s3)', 'actors', 'restorePacked(a.s3, row.s3'],
-    ['body: packFields(p)', 'projectiles', 'restorePacked(shot, row.body'], ['anim: packFields(anim)', 'pose', 'restorePacked(a.anim, row.anim'],
+    ['runner: snapshotWeaponRunner(a)', 'actors', 'restoreWeaponRunner(a.weaponRunner, row.runner'], ['s3: packFields(a.s3)', 'actors', 'restorePacked(a.s3, row.s3'],
+    ['body: packWeaponShot(p)', 'projectiles', 'restorePacked(shot, row.body'], ['anim: packFields(anim)', 'pose', 'restorePacked(a.anim, row.anim'],
   ]) { assert.ok(simulation.includes(send), send); assert.ok(body(where).includes(take), `${where}: ${take}`); }
+});
+
+test('typed actor presentation and terminal runner ownership never become generic packed keys', () => {
+  const token = {}, actor = {specialActive: token, _workerNice: true, grounded: false};
+  const sending = packActor({specialActive: null, _workerNice: false, grounded: true});
+  assert.deepEqual(sending.keys, ['grounded']);
+  restorePacked(actor, structuredClone(sending), THREE,'specialActive');
+  assert.equal(actor.specialActive,token);
+  assert.equal(actor._workerNice,true);
+  assert.equal(actor.grounded,true);
+  // Negative control even if a generic sender includes the otherwise valid null.
+  restorePacked(actor, packFields({specialActive:null,grounded:false}), THREE,'specialActive');
+  assert.equal(actor.specialActive,token);
+  assert.equal(actor.grounded,false);
+  const runner = {streaming: true, s3Spin: {}, lockPos: new Vector3(11,12,13)};
+  const actorKit = {weapon:{kind:'splatling'}, weaponRunner:runner};
+  const target = {lockPos:new Vector3()}, oldPos = target.lockPos;
+  const active = () => structuredClone(snapshotWeaponRunner(actorKit));
+  assert.ok(!active().keys.includes('_workerSplatlingTerminalFrame'));
+  restoreWeaponRunner(target,active(),THREE);
+  assert.equal(target._workerSplatlingTerminalFrame,true);
+  assert.equal(target.lockPos,oldPos);
+  assert.deepEqual(target.lockPos.toArray(),[11,12,13]);
+  runner.streaming = false;
+  runner._workerSplatlingTerminalFrame = true;  // not Worker authority
+  restoreWeaponRunner(target,active(),THREE);
+  assert.equal(Object.hasOwn(target,'_workerSplatlingTerminalFrame'),false);
+  const shot = packWeaponShot({age:0,s3FireSeed:3,_iwVisualEpoch:99,pos:new Vector3(-0,1,2)});
+  assert.deepEqual(shot.keys,['age','pos']);
+  assert.equal(shot.values[0],0);
+  assert.ok(Object.is(shot.values[1][0],-0));
 });
 
 test('a Worker kid is not asked to warm render programs on every tick', () => {

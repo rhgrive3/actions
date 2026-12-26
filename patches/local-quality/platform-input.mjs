@@ -27,6 +27,10 @@ export function resetPlatformInput(input, controller) {
   // HID angular rates are held samples too; a platform boundary retires them.
   try { input.s3ControllerMotionReader?.discard?.(); } catch {}
   input._platformPadRebase = true; input._platformPadAxes = true;
+  // A screen reset can keep the same physical pad identity. Reset the
+  // controller's smoothed look as well as rearming both physical sticks.
+  input._padEpoch = (input._padEpoch || 0) + 1;
+  input._platformInputResetEpoch = (input._platformInputResetEpoch || 0) + 1;
   // Neutralize analog trigger authority until a physical release after resume.
   input._platformPadHeldTriggers?.clear();
   input.padPrev = []; input.pad = null; input.padMenuBlocked?.clear();
@@ -39,7 +43,8 @@ export function resetPlatformInput(input, controller) {
   const actor = controller.a;
   if (actor?.intent) {
     actor.intent.move?.set(0, 0, 0);
-    for (const key of ['fire', 'jump', 'squid', 'sub', 'special', 'throw']) actor.intent[key] = false;
+    for (const key of ['fire', 'jump', 'squid', 'sub', 'special', 'throw', 'specialPressed']) actor.intent[key] = false;
+    actor.intent.subTouchEnd = 0;
   }
   if (actor) {
     // A network tick can precede the next Actor update on resume. Retire the

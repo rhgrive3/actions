@@ -44,18 +44,22 @@ export function endSpecialGauge(actor, id, device) {
   const locks=actor?.s3SpecialGaugeLocks,state=locks?.get(id);
   if (state && (device === undefined || state.device === device)) locks.delete(id);
 }
-export function specialGaugeRemaining(actor) {
+export function specialGaugeRemaining(actor, retireStale = true) {
   if (!actor || actor.remote) return 0;
   let remaining=Math.max(0,actor.stormGaugeLock||0,tacticoolerGaugeRemaining(actor));
   for(const [id,state] of actor.s3SpecialGaugeLocks||[]) {
     const value=state.game.match===state.match&&!state.device?.dead&&!state.device?.s3Retired
       ? state.until-state.game.time : 0;
     if(value>1e-10)remaining=Math.max(remaining,value);
-    else actor.s3SpecialGaugeLocks.delete(id);
+    else if (retireStale) actor.s3SpecialGaugeLocks.delete(id);
   }
   return remaining;
 }
-export const specialGaugeLocked = actor => specialGaugeRemaining(actor)>0||activeSpecialGaugeLocked(actor);
+export const specialGaugeLocked = (actor, retireStale = true) =>
+  specialGaugeRemaining(actor, retireStale)>0||activeSpecialGaugeLocked(actor, retireStale);
+// Absent the regular refresh path in presentation, read readiness without
+// cleaning up or consuming any gameplay-owned clock or points.
+export const OBSERVE_SPECIAL_READY = Symbol('read-only HUD readiness');
 // These held/released devices have not begun depletion yet. Capture the real
 // local activation's full cost, then transfer ownership to its native thrown
 // record. Its remaining points enter the ordinary death/Saver path; operation
@@ -163,8 +167,12 @@ export function installTacticoolerGauge({ Actor, G }) {
     return result;
   };
   proto.specialReady = function (...args) {
-    retireInvalidPreOperationGauge(this);
-    return !preOperationGaugeState(this) && !specialGaugeLocked(this) && ready.apply(this, args);
+    const retireStale = args[0] !== OBSERVE_SPECIAL_READY;
+    if (retireStale) retireInvalidPreOperationGauge(this);
+    // The next normal readiness check consumes an orphaned full gauge.
+    // Do not report it READY here or mutate it while building a reply.
+    if (!retireStale && this.s3PreOperationGauge && !preOperationGaugeState(this)) return false;
+    return !preOperationGaugeState(this) && !specialGaugeLocked(this, retireStale) && ready.apply(this, args);
   };
   proto.addTurf = function (area, ...args) {
     retireInvalidPreOperationGauge(this);

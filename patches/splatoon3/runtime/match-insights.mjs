@@ -73,7 +73,10 @@ export function insightsOf(actor) {
   return actor.s3Insights || (actor.s3Insights = blankInsights());
 }
 export function resetInsights(actors) {
-  for (const a of actors || []) if (a) a.s3Insights = a.remote ? null : blankInsights();
+  for (const a of actors || []) if (a) {
+    delete a._workerResultInsights;
+    a.s3Insights = a.remote ? null : blankInsights();
+  }
 }
 export function recordAttack(actor) {
   const s = insightsOf(actor);
@@ -119,7 +122,7 @@ export function summarizeInsights(actor) {
     splats: st.splats || 0, assists: st.assists || 0, deaths: st.deaths || 0,
     specials: st.specials || 0, turf: turfPoints(st.turf || 0),
   };
-  const s = actor && !actor.remote ? actor.s3Insights : null;
+  const s = actor && !actor.remote ? actor._workerResultInsights ?? actor.s3Insights : null;
   if (!s) return { ...base, measured: false, attacks: null, landed: null, accuracy: null, hits: null, damage: null, subs: null };
   return {
     ...base, measured: true,
@@ -128,11 +131,34 @@ export function summarizeInsights(actor) {
   };
 }
 
-export function installMatchInsights({ Projectiles, Match, on }) {
+// The authoritative Worker owns the bitset and projectile identities. Only
+// five already-counted fields per actor cross the realm, once at judging.
+export function snapshotMatchInsights(actors) {
+  return actors.map(a => {
+    const s = a && !a.remote ? a.s3Insights : null;
+    return s ? [s.attacks, s.landed, s.hits, s.damage, s.subs] : null;
+  });
+}
+export function applyMatchInsights(actors, rows) {
+  if (!Array.isArray(rows) || rows.length !== actors.length) return;
+  const valid = row => row === null || (Array.isArray(row) && row.length === 5 &&
+    row.every(Number.isFinite) && row.every(n => n >= 0) &&
+    [0, 1, 2, 4].every(i => Number.isSafeInteger(row[i])) && row[1] <= row[0]);
+  if (!rows.every(valid)) return;
+  actors.forEach((actor, i) => {
+    const row = rows[i];
+    if (actor.remote || row === null) return;
+    const [attacks, landed, hits, damage, subs] = row;
+    actor._workerResultInsights = { attacks, landed, hits, damage, subs };
+  });
+}
+
+export function installMatchInsights({ Projectiles, Match, G, on }) {
   const P = Projectiles?.prototype;
   if (!P || Object.hasOwn(P, INSTALLED)) return;
   Object.defineProperty(P, INSTALLED, { value: true });
   let current = null;
+  const replaying = () => G?.match?._workerAuthorityInsights && G.match._presentingWorkerReply;
   const push = P._push;
   if (typeof push === 'function') P._push = function (p, ...rest) {
     const result = push.call(this, p, ...rest);
@@ -151,10 +177,11 @@ export function installMatchInsights({ Projectiles, Match, on }) {
       try { return native.call(this, p, ...rest); } finally { current = previous; }
     };
   }
-  on('weapon:fire', e => { if (!splatanaSerial(e?.actor, true)) recordAttack(e?.actor); });
-  on('bomb:throw', e => recordSub(e?.actor));
-  on('all:sub', e => { if (e?.phase === 'spawn' && !e.replay) recordSub(e.actor); });
+  on('weapon:fire', e => { if (!replaying() && !splatanaSerial(e?.actor, true)) recordAttack(e?.actor); });
+  on('bomb:throw', e => { if (!replaying()) recordSub(e?.actor); });
+  on('all:sub', e => { if (!replaying() && e?.phase === 'spawn' && !e.replay) recordSub(e.actor); });
   on('hit', e => {
+    if (replaying()) return;
     const a = e?.attacker;
     const bodyContact = isRollerMatchContact(a)
       || (e?.victim?.remote === true && e.resultRollContact === true && isRollerContactWeapon(a?.weapon));

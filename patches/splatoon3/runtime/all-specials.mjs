@@ -232,7 +232,7 @@ function inputEdges(actor, state) {
   const h = state.held || (state.held = { fire: false, sub: false, jump: false, squid: false, booyah: false });
   const e = state.edges || (state.edges = { fire: false, fireUp: false, sub: false, subUp: false, jump: false, squid: false, booyah: false });
   e.fire = fire && !h.fire; e.fireUp = !fire && h.fire;
-  e.sub = sub && !h.sub; e.subUp = !sub && h.sub;
+  e.sub = sub && !h.sub; e.subUp = (!sub || it.subTouchEnd === 1) && h.sub;
   e.jump = jump && !h.jump; e.squid = squid && !h.squid;
   e.booyah = booyah && !h.booyah;
   h.fire = fire; h.sub = sub; h.jump = jump; h.squid = squid; h.booyah = booyah;

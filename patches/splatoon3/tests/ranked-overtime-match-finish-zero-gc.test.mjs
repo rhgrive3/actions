@@ -17,7 +17,7 @@ function makeClamsStage() {
   };
 }
 
-test('M-1: last drilling Power Clam alone does not admit comeback overtime', () => {
+test('M-1: a valid last Power Clam drill admits comeback overtime without scoring early', () => {
   const engine = new RankedEngine('clams', makeClamsStage());
   // Team 1 leads (counts: [100, 80]); Team 0 has 0 clams in inventory/field,
   // but its Power Clam is mid-drill (pendingBreak) on Team 0's attack basket.
@@ -36,10 +36,23 @@ test('M-1: last drilling Power Clam alone does not admit comeback overtime', () 
   engine.update(1 / 60, { actors: [], inputs: {} });
 
   assert.equal(engine.time, 0);
-  assert.equal(engine.overtime, false, 'pending drill alone cannot admit overtime');
-  assert.equal(engine.winner, 1);
-  assert.equal(engine.reason, 'time');
+  assert.equal(engine.overtime, true);
+  assert.equal(engine.rule.state.overtime.mode, 'comeback');
+  assert.equal(engine.rule.state.overtime.losingTeam, 0);
+  assert.equal(engine.rule.state.overtime.opportunityTimer, 20);
+  assert.equal(engine.winner, null);
+  assert.equal(engine.reason, null);
   assert.deepEqual(engine.counts, [100, 80]);
+  assert.equal(engine.rule.state.baskets[0].barrierOpen, false);
+
+  engine.update(0.6, { actors: [], inputs: {} });
+  assert.equal(engine.rule.state.baskets[0].barrierOpen, true);
+  assert.equal(engine.rule.state.baskets[0].pendingBreak, null);
+  assert.deepEqual(engine.counts, [80, 80]);
+  assert.equal(engine.winner, null);
+  engine.update(10, { actors: [], inputs: {} });
+  assert.equal(engine.winner, 1);
+  assert.equal(engine.reason, 'clam-overtime-chance-ended');
 });
 
 test('M-1 negative control: Clams regulation still ends immediately when no power opportunity or pendingBreak exists', () => {

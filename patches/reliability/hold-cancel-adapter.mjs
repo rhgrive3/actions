@@ -20,8 +20,10 @@ export function adaptHoldCancel(rel, code) {
     code = replaceOnce(code, '  // Best enemy near the crosshair for aim assist',
       `  // A cancelled hold drops its charge / bomb aim; a hold that is held again this tick is not cancelled.
   _cancelHolds(inp, it) {
+    if (!this.enabled || this.mapHeld) it.subTouchEnd = 0;
     const fire = !it.fire && !!inp.holdCancelled?.('fire'), sub = !it.sub && !!inp.holdCancelled?.('sub');
-    if (fire || sub) this.a.weaponRunner?.cancelHold?.(fire, sub);
+    const cancelSub = it.subTouchEnd === 2 || it.subTouchEnd !== 1 && sub;
+    if (fire || cancelSub) this.a.weaponRunner?.cancelHold?.(fire, cancelSub);
   }
 
   // Best enemy near the crosshair for aim assist`, 'cancelled hold owner');

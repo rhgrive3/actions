@@ -213,6 +213,7 @@ test('composed main and stage-select portraits keep warm, cold and retired DOM o
     assert.ok(lo>=0&&hi>lo);
     return menus.slice(lo, hi).trimEnd();
   };
+  const owners=slice('const menuPortraitRequests = ', '\nexport class Menus');
   const portrait=slice('  _portraitInto(host,','\n  /** The player\'s look');
   const swap=slice('  _swap(name, opts) {','\n  /** mode:');
   const main=slice('  _scr_main() {','\n  _scr_mode() {');
@@ -221,7 +222,7 @@ test('composed main and stage-select portraits keep warm, cold and retired DOM o
   assert.match(setup,/this\._portraitInto\(lookAv, \{ kind: 'head', size: 128/);
   const configs = { main: { kind: 'head', size: 160 }, setup: { kind: 'head', size: 128 } };
   function portraitNode(tag,cls='') {
-    const children=[],classes=new Set(cls.split(' ').filter(Boolean));
+    const children=[],attributes=new Map(),classes=new Set(cls.split(' ').filter(Boolean));
     const n={tag,children,parent:null,connectedRoot:false,dataset:{},addEventListener(){},classList:{
       add(...args){for(const x of args)classes.add(x);},contains:(x)=>classes.has(x),toggle(k,v){v?classes.add(k):classes.delete(k);},
     }};
@@ -230,23 +231,27 @@ test('composed main and stage-select portraits keep warm, cold and retired DOM o
     n.closest=(s)=>{for(let p=n;p;p=p.parent)if(p.classList.contains(s.slice(1)))return p;return null;};
     n.appendChild=(x)=>{children.push(x); x.parent=n; return x;};n.prepend=(x)=>n.appendChild(x);
     n.remove=()=>{if(n.parent){n.parent.children.splice(n.parent.children.indexOf(n),1); n.parent=null;}};
-    n.querySelectorAll=(s)=>children.flatMap(c=>s[0]==='.'&&c.classList.contains(s.slice(1))?[c,...c.querySelectorAll(s)]:c.querySelectorAll(s));
+    n.setAttribute=(k,v)=>attributes.set(k,v); n.removeAttribute=k=>attributes.delete(k); n.hasAttribute=k=>attributes.has(k);
+    n.querySelectorAll=(s)=>children.flatMap(c=>[
+      ...(s[0]==='.'&&c.classList.contains(s.slice(1))||s[0]==='['&&c.hasAttribute(s.slice(1,-1))?[c]:[]),
+      ...c.querySelectorAll(s),
+    ]);
     n.querySelector=(s)=>n.querySelectorAll(s)[0]??null;
     return n;
   }
   function menuPortraitFixture({hasInstaller=true,behavior='async',touch=false}={}) {
-    const requests=[],pending=[],timers=[],micro=[],counters=[];
+    const requests=[],pending=[],cancelled=[],timers=[],micro=[],counters=[];
     const showcase={portrait(req,cb){requests.push(req);
       if(behavior==='sync')cb(Object.assign(portraitNode('canvas'),{token:requests.length}));
-      else if(behavior==='async')pending.push(cb);
+      else if(behavior==='async') { pending.push(cb); return {cancel:()=>cancelled.push(cb)}; }
       else cb(null);
     }};
     const teamColor={isColor:true}, G={game:{showcase},teamColors:[null,teamColor]};
     const document={documentElement:portraitNode('html',touch?'iw-touch':'')};
-    const make=new Function('G','safeCall','h','queueMicrotask','setTimeout','document','hasLocalReferenceHeadInstaller','menuPortraitRequests',
-      `return { ${portrait}, ${swap} };`);
-    const self=Object.assign(make(G,(fn)=>fn(),(t,a)=>portraitNode(t,a.class),(fn)=>micro.push(fn),(fn)=>timers.push(fn),document,
-      (species)=>{counters.push(species);return hasInstaller;},new WeakMap()),{
+    const make=new Function('zevantStopThumbs','zevantDetachThumbs','G','safeCall','h','queueMicrotask','setTimeout','document','hasLocalReferenceHeadInstaller',
+      `${owners}\nreturn { ${portrait}, ${swap} };`);
+    const self=Object.assign(make(()=>{},()=>{},G,(fn)=>fn(),(t,a)=>portraitNode(t,a.class),(fn)=>micro.push(fn),(fn)=>timers.push(fn),document,
+      (species)=>{counters.push(species);return hasInstaller;}),{
       _stack:[],_focusMem:{},_news:{maybeShow(){}},_setFocus(){},
       el:portraitNode('menus'),layer:portraitNode('layer'),makeStyle:{species:'octoling',hair:19,eye:7},
       _style(){return this.makeStyle;},_accent(){return ['#abc','#def'];},_loadout(){return {weapon:'roller'};},
@@ -255,7 +260,7 @@ test('composed main and stage-select portraits keep warm, cold and retired DOM o
         el.appendChild(host); this._portraitInto(host,configs[name]); return {el,host};},
     });
     self.layer.connectedRoot=true;
-    return {self, requests,pending,timers,counters,G,teamColor,micro,drain:()=>{while(micro.length)micro.shift()();},
+    return {self, requests,pending,cancelled,timers,counters,G,teamColor,micro,drain:()=>{while(micro.length)micro.shift()();},
       open:mode=>{self._swap(mode,{});return self._scr.host;}};
   }
   for(const screen of ['main','setup']) {
@@ -285,6 +290,7 @@ test('composed main and stage-select portraits keep warm, cold and retired DOM o
     const f=menuPortraitFixture({touch}), oldHost=f.open('main'), newHost=f.open('setup');
     assert.ok(oldHost.parent.classList.contains('is-leaving'),'outgoing screen is retired before delivery');
     assert.equal(oldHost.isConnected,!touch,'desktop retains fading DOM; heavy touch transition removes it');
+    assert.deepEqual(f.cancelled,touch?[f.pending[0]]:[],'only a physically detached screen cancels its pending request');
     f.pending[0](Object.assign(portraitNode('canvas'),{token:1}));
     f.pending[1](Object.assign(portraitNode('canvas'),{token:2}));f.drain();
     assert.equal(oldHost.querySelector('.iw-portrait'),null,'retiring screen must ignore stale mounts');
@@ -293,6 +299,7 @@ test('composed main and stage-select portraits keep warm, cold and retired DOM o
   {
     const f=menuPortraitFixture(), host=f.open('main');
     f.self.makeStyle={species:'inkling',hair:7,eye:3};f.self._portraitInto(host,configs.main);
+    assert.deepEqual(f.cancelled,[f.pending[0]],'superseded same-host request unsubscribed');
     f.pending[1](Object.assign(portraitNode('canvas'),{token:2}));
     f.pending[0](Object.assign(portraitNode('canvas'),{token:1}));f.drain();
     assert.equal(host.querySelector('.iw-portrait').children[0].token,2,'latest request wins same-host callback race');

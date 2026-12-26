@@ -1,7 +1,7 @@
 // Build-copy input delivery, applied after the gameplay adapter. Existing raw
 // edge sets belong to Input/MobileInput and are consumed by the fixed clock.
-// Carry the physical jump edge through Actor: deriving it again from simulated
-// holds loses release/repress sequences when no tick samples the release.
+// Keep physical jump/special presses and a last-touch sub end distinct from
+// their sampled levels so a release/repress can span zero simulation ticks.
 import { replaceOnce } from './input-adapter.mjs';
 
 const INTENTS = {
@@ -18,13 +18,19 @@ export function adaptTouchEdges(rel, code) {
       const before = `    it.${id} = ${desktop} || !!touch?.down('${id}');`;
       const padEdges = { squid: [6], fire: [7], sub: [5], special: [3, 11] }[id] || [];
       const pad = padEdges.map(button => ` || inp.padPressed.has(${button})`).join('');
-      const edge = id === 'jump' ? `\n    it.jumpPressed = inp.wasPressed('Space') || inp.padPressed.has(0) || !!touch?.wasPressed('jump');` : '';
+      const edge = id === 'jump'
+        ? "\n    it.jumpPressed = inp.wasPressed('Space') || inp.padPressed.has(0) || !!touch?.wasPressed('jump');"
+        : id === 'special'
+          ? "\n    it.specialPressed = inp.wasPressed('KeyF') || inp.wasPressed('KeyQ') || inp.padPressed.has(3) || inp.padPressed.has(11) || !!touch?.wasPressed('special');"
+          : id === 'sub'
+            ? "\n    it.subTouchEnd = touch?._subTouchEnd && !(inp.mouse.right || inp.down('KeyE') || inp.padButton(5)) ? touch._subTouchEnd : 0;"
+            : '';
       const after = `    it.${id} = ${desktop}${pad} || !!(touch?.down('${id}') || touch?.wasPressed('${id}'));${edge}`;
       code = replaceOnce(code, before, after, `touch ${id} press delivery`);
     }
     code = replaceOnce(code,
       '      it.move.set(0, 0, 0); it.fire = it.jump = it.squid = it.sub = it.special = false;',
-      '      it.move.set(0, 0, 0); it.fire = it.jump = it.squid = it.sub = it.special = false;\n      it.jumpPressed = false;',
+      '      it.move.set(0, 0, 0); it.fire = it.jump = it.squid = it.sub = it.special = false;\n      it.jumpPressed = it.specialPressed = false;\n      it.subTouchEnd = 0;',
       'disabled controller drops physical jump edge');
   } else if (rel === 'src/game/actor.js') {
     code = replaceOnce(code,
@@ -33,6 +39,15 @@ export function adaptTouchEdges(rel, code) {
       '    const jumpPressed = intent.jumpPressed ?? (intent.jump && !prev.jump);\n' +
       '    if (intent.jumpPressed !== undefined) intent.jumpPressed = false;',
       'consume physical jump edge once');
+    code = replaceOnce(code,
+      '    const specialPressed = intent.special && !prev.special;',
+      '    const specialPressed = intent.special && (intent.specialPressed || !prev.special);\n' +
+      '    if (intent.specialPressed !== undefined) intent.specialPressed = false;',
+      'consume admitted special press once');
+    code = replaceOnce(code,
+      '    const subReleased = !intent.sub && prev.sub;',
+      '    const subReleased = (!intent.sub || intent.subTouchEnd === 1) && prev.sub;',
+      'honor a real sub release followed by a re-press');
   } else if (rel === 'src/game/weapons.js') {
     // Dodge completion/recovery is owned by Movement Physics after admission.
     code = replaceOnce(code,

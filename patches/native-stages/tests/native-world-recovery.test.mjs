@@ -1,8 +1,38 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import crypto from 'node:crypto';
 import{createRecoveryFixture as fixture,loadDockRebuild,readRuntime,EMITTED}from'./native-world-recovery-fixture.mjs';
+import {lastNativeContextLoss} from '../runtime/native-gpu-budget.mjs';
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 function writeReceipt(name,value){console.log('RECOVERY_RECEIPT '+JSON.stringify(value));if(process.env.RECOVERY_RECEIPT_DIR){fs.mkdirSync(process.env.RECOVERY_RECEIPT_DIR,{recursive:true});fs.writeFileSync(path.join(process.env.RECOVERY_RECEIPT_DIR,name),JSON.stringify(value,null,2)+'\n');}}
 const rows=[];const fail=extra=>({shadow:0,env:0,palette:0,minimap:0,...extra});
+test('cancelled native shader warm does not hold the next stage or the detached world',async()=>{
+ for(const stalledCall of [1,2]){
+  let rejectCompile, reached;
+  const entered=new Promise(resolve=>{reached=resolve;});
+  const f=await fixture(fail(),{modify({G}){
+   let compileCalls=0;
+   G.renderer.compileAsync=()=>{
+    if(++compileCalls!==stalledCall)return Promise.resolve();
+    return new Promise((_,reject)=>{rejectCompile=reject;reached();});
+   };
+  }});
+  const first=f.build(f.game,{id:'first',name:'First'},()=>f.game.mapDef?.id!=='second');
+  await entered;
+  const second=f.build(f.game,{id:'second',name:'Second'},()=>true);
+  let timer;
+  try {
+   const testTimeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('next stage hung on cancelled shader warm')),1000);});
+   await Promise.race([Promise.all([first,second]),testTimeout]);
+   assert.equal(f.game.mapDef.id,'second');
+   assert.equal(f.counters.newDisplay,1,'only the cancelled, detached display was disposed');
+   assert.equal(f.counters.newPaint,1,'only the cancelled paint atlas was disposed');
+  } finally {
+   clearTimeout(timer);
+   rejectCompile(new DOMException('late compile rejection from cancelled stage','AbortError'));
+   await Promise.allSettled([first,second]);
+  }
+ }
+});
+
 test('touch profile reaches native loader before expensive source conversion',async()=>{
  const run=async(touch)=>{
   let seen;
@@ -30,4 +60,41 @@ test('dialog and loading-status errors cannot replace original publication error
 test('status close failure after successful commit does not roll back or reject live world',async()=>{const f=await fixture(fail(),{statusClose(){throw Error('status close failed');}});assert.equal(await invoke(f),undefined);assert.notEqual(f.G.paint,f.oldPaint);assert.equal(f.game.frozen,undefined);assert.equal(f.counters.old>0,true);assert.equal(f.counters.newPaint,0);record('successful-commit-status-close',f);});
 test('publication cancellation cleans candidate, preserves old playable world',async()=>{const f=await fixture(fail());let current=true;f.game._shadowRoots=()=>{current=false;};assert.equal(await invoke(f,()=>current),undefined);clean(f);assert.equal(f.game.frozen,undefined);record('publication-cancel',f);});
 test('cancelled flow with failed recovery still latches terminal state',async()=>{const f=await fixture(fail());let current=true;f.game._shadowRoots=()=>{current=false;};f.oldMinimap.activate=()=>{throw Error('cancelled recovery failed');};assert.equal(await invoke(f,()=>current),undefined);clean(f);assert.equal(f.game.frozen,true);assert.equal(f.game._nativeWorldRecoveryFatal.error.name,'AbortError');record('cancelled-fatal-recovery',f);});
+test('a detached native load records both the pending stage and the old published stage', async () => {
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  try {
+    for(const oldStage of ['museum','legacy-lobby',null]){
+      const values=new Map(),store={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)}; Object.defineProperty(globalThis,'localStorage',{configurable:true,value:store});
+      let fireLoss,releaseLoad;
+      const gate=new Promise(resolve=>{releaseLoad=resolve;});
+      const f=await fixture(fail(),{modify({mock,G}){
+        G.level=oldStage?{native:oldStage==='museum',layout:{id:oldStage}}:null;
+        G.renderer.domElement=new EventTarget();
+        fireLoss=()=>G.renderer.domElement.dispatchEvent(new Event('webglcontextlost'));
+        const Base=mock.NativeLevel;
+        mock.NativeLevel=class extends Base {
+          constructor(data){super();this.native=true;this.layout={id:data.manifest.id};}
+        };
+        mock.loadNativeData=async id=>{await gate;return {manifest:{id,geometry:{vertices:3,triangles:1}}};};
+      }});
+      const pending=f.build(f.game,{id:'inkblot',name:'Inkblot'},()=>true);
+      try{
+        fireLoss();
+        const {stage,publishedStage,pendingStage,stagePhase,tier}=lastNativeContextLoss(store);
+        assert.deepEqual([stage,publishedStage,pendingStage,stagePhase,tier],[oldStage,oldStage,'inkblot','loading',1]);
+      }finally{
+        releaseLoad();
+        await assert.rejects(pending,/graphics were interrupted during loading/);
+      }
+      // A lost candidate cannot publish. Only a subsequent healthy load can.
+      await f.build(f.game,{id:'inkblot',name:'Inkblot'},()=>true);
+      fireLoss();
+      const {stage,publishedStage,pendingStage,stagePhase,tier}=lastNativeContextLoss(store);
+      assert.deepEqual([stage,publishedStage,pendingStage,stagePhase,tier],['inkblot','inkblot',null,'published',2]);
+    }
+  } finally{
+    if(previous)Object.defineProperty(globalThis,'localStorage',previous);else delete globalThis.localStorage;
+  }
+});
+
 test.after(()=>writeReceipt('fault-results.json',{runtimeSha256:hash(readRuntime('native-world.mjs')),lane:EMITTED?'emitted':'source',rows,scope:'Exact selected production modules with synthetic allocation/rollback failures; no GPU-device validation'}));

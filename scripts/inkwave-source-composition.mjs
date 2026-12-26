@@ -114,7 +114,7 @@ import { adaptQualitySource, replaceOnce } from '../patches/local-quality/adapte
 import { adaptCombatGpuCpuPerfect, adaptCombatWave345 } from '../patches/local-quality/combat-gpu-cpu-perfect-adapter.mjs';
 import { adaptPaintRenderRegions } from '../patches/local-quality/paint-render-regions-adapter.mjs';
 import { adaptRenderTransfers } from '../patches/local-quality/render-transfer-optimization-adapter.mjs';
-import { adaptStaticMenuArt } from '../patches/local-quality/static-menu-adapter.mjs';
+import { adaptProfilePortraitDetach, adaptStaticMenuArt } from '../patches/local-quality/static-menu-adapter.mjs';
 import { adaptNetworkSource } from '../patches/network-replication/adapter.mjs';
 import { adaptRange } from '../patches/practice-range/adapter.mjs';
 import { adaptRanked } from '../patches/splatoon3/ranked-adapter.mjs';
@@ -368,6 +368,7 @@ export function adaptBuildSource(rel, code, options = {}) {
   if (options.designRefresh !== false) code = adaptDesignRefresh(rel, code, replaceOnce);
   // Online hub and lobby: after the menu layer it builds on.
   if (options.designRefresh !== false && options.multiplayerDesign !== false) code = adaptMultiplayerDesign(rel, code, replaceOnce);
+  code = adaptProfilePortraitDetach(rel, code, replaceOnce);
   // The judgement scene is its own stage, so the paint owner chain can be replayed up to it.
   if (options.matchUi !== false && options.judgeStage !== false) code = adaptJudgeStage(rel, code, replaceOnce);
   if (options.matchUi !== false) code = adaptMatchUi(rel, code, replaceOnce);

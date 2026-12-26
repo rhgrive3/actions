@@ -169,11 +169,21 @@ async function loadPanel(ja = true) {
     './custom-match-rules.mjs': rules,
   };
   const mod = new vm.SourceTextModule(fs.readFileSync(url, 'utf8'), { identifier: url.href });
+  const modules = new Map();
   await mod.link(spec => {
-    const ns = stubs[spec];
-    if (!ns) throw Error(`unexpected import ${spec}`);
-    const names = Object.keys(ns);
-    return new vm.SyntheticModule(names, function () { for (const n of names) this.setExport(n, ns[n]); });
+    if (modules.has(spec)) return modules.get(spec);
+    let dep;
+    if (spec === './custom-match-install.mjs') {
+      const installer = new URL(spec, url);
+      dep = new vm.SourceTextModule(fs.readFileSync(installer, 'utf8'), { identifier: installer.href });
+    } else {
+      const ns = stubs[spec];
+      if (!ns) throw Error(`unexpected import ${spec}`);
+      const names = Object.keys(ns);
+      dep = new vm.SyntheticModule(names, function () { for (const n of names) this.setExport(n, ns[n]); });
+    }
+    modules.set(spec, dep);
+    return dep;
   });
   await mod.evaluate();
   return { panel: mod.namespace, FakeNode, FakeText, rules };

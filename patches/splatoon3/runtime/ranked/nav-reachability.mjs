@@ -396,6 +396,15 @@ export function getNavTopologyCache(nav) {
   return entry;
 }
 
+// The disposable match Worker does not reuse the workspace in another match.
+// A prepared topology owns its own result mask; never drop or rebuild it here.
+export function releasePreparedNavTopologyScratch(nav) {
+  if (!_scN || !TOPOLOGY_CACHE.has(nav)) return false;
+  _scFwdOff = _scInDeg = _scRevOff = _scFwd = _scRev = _scQueue = _scFwdTo = _scRevTo = null;
+  _scN = _scEdgeCap = 0;
+  return true;
+}
+
 function getBudgetState(G) {
   const tick = Number.isFinite(G?.time) ? Math.round(G.time * 60) : 0;
   let state;

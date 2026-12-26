@@ -1,5 +1,7 @@
 import { installDeferredPrograms } from './deferred-programs.mjs';
 import { installNativeDrawRuns } from './native-draw-runs.mjs';
+import { usesBucketSlosherSheet } from '../splatoon3/runtime/projectile-visuals.mjs';
+import { prepareWorkerDetachedSplashes } from '../splatoon3/runtime/match-detached-splashes.mjs';
 
 const defaultNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -10,26 +12,29 @@ function resolveMatchWeaponNeeds(m, G) {
     : (Array.isArray(m?.actors) && m.actors.length ? m.actors : null);
   if (!actors) return null;
   const shapeIndices = new Set();
-  let needsBeam = false;
+  let needsBeam = false, needsHistory = false;
   let sawWeapon = false;
   for (const actor of actors) {
     const w = actor?.weapon;
     if (!w) continue;
     sawWeapon = true;
     const rec = w.catalogRecord;
-    const family = rec?.family || w.type || '';
+    const family = rec?.family || w.type || w.kind || '';
     const srcActor = rec?.sourceActor || '';
     const wid = String(w.id || rec?.id || '').toLowerCase();
-    if (family === 'shooter' || family === 'dualies' || family === 'stringer') {
+    if (family === 'shooter' || family === 'dualies' || family === 'stringer' || family === 'brella' || family === 'shelter') {
       shapeIndices.add(0);
+      // The Brella pellet uses the same sheet program for its muzzle burst.
       shapeIndices.add(6);
-    } else if (family === 'brella' || family === 'shelter') {
+    } else if (family === 'splatling' || family === 'spinner') {
+      // Spinner projectiles use the dedicated body without a FIRE_INK sheet.
       shapeIndices.add(0);
     } else if (family === 'splatana' || family === 'saber') {
       shapeIndices.add(1);
       shapeIndices.add(2);
       shapeIndices.add(6);
     } else if (family === 'slosher') {
+      if (srcActor === 'WeaponSlosherStrong' || usesBucketSlosherSheet(wid)) needsHistory = true;
       if (srcActor === 'WeaponSlosherBathtub' || wid.includes('bathtub') || wid.includes('bloblobber')) {
         shapeIndices.add(3);
         shapeIndices.add(4);
@@ -45,17 +50,21 @@ function resolveMatchWeaponNeeds(m, G) {
       }
     } else if (family === 'charger' || wid.includes('charger')) {
       needsBeam = true;
-    } else if (family === 'roller' || family === 'brush' || family === 'blaster' || family === 'splatling' || family === 'spinner') {
-      // Uses standard projectile blob path; no extra S3 shape or charger beam required.
+    } else if (family === 'roller' || family === 'brush') {
+      // Warm the existing procedural mesh even if the native volume pack is
+      // currently ready; it is the runtime fallback when the pack is absent.
+      needsHistory = true;
+    } else if (family === 'blaster') {
+      // Standard projectile blob path, included in shared objects below.
     } else {
       return null;
     }
   }
-  return sawWeapon ? { shapeIndices, needsBeam } : null;
+  return sawWeapon ? { shapeIndices, needsBeam, needsHistory } : null;
 }
 
-export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
-  if (!m || m.attract || game?.match !== m || (flow && !flow.current())) {
+export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null, subscribe = null) {
+  if (!m || m.attract || (m.state !== undefined && m.state !== 'init') || game?.match !== m || (flow && !flow.current())) {
     return Promise.resolve();
   }
   const renderer = G?.renderer;
@@ -150,6 +159,12 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
           objects = [...raw];
         }
       }
+      // Admission is decided before character warm. Compile and first draw on
+      // the actual receiving mesh; the Match will own it even on fallback.
+      if(game.matchWorkerAdmission==='worker' && game.matchWorkerStats?.state!=='fallback'){
+        const detached=prepareWorkerDetachedSplashes(THREE,G,m,subscribe);
+        if(detached)objects.push(detached);
+      }
       if ((!needs || needs.needsBeam) && typeof P._beamMesh === 'function' && Array.isArray(P.beamPool)) {
         const beam = P._beamMesh();
         if (beam) {
@@ -158,6 +173,7 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null) {
           objects.push(beam);
         }
       }
+      if (!needs || needs.needsHistory) objects.push(P.projectileVisuals?.mesh);
       const fx = G?.fx;
       const shared = actualTarget ? [
         P.blobs, fx?.dMesh, fx?.puffs?.mesh, fx?.glows?.mesh,
@@ -338,15 +354,18 @@ async function linkProgramsYielding(renderer, opts) {
   const start = now();
   const done = new Set();
   let warmed = 0, failed = 0, sliceStart = now();
+  const stopReason = () => gl?.isContextLost?.() ? 'context-lost'
+    : !isCurrent() ? 'stale' : now() - start >= budgetMs ? 'budget' : null;
+  const interrupted = stoppedReason => ({ warmed, stoppedReason,
+    skipped: failed + new Set(programs.filter(p => !done.has(p))).size });
   for (;;) {
     let pending = 0;
     // info.programs は待っている間に増減する。毎周の写しで回る。
     for (const p of programs.slice()) {
       if (done.has(p)) continue;
-      if (gl?.isContextLost?.()) return { warmed, skipped: failed + pending, stoppedReason: 'context-lost' };
-      if (!isCurrent()) return { warmed, skipped: failed + pending, stoppedReason: 'stale' };
-      if (now() - start >= budgetMs) return { warmed, skipped: failed + pending, stoppedReason: 'budget' };
-      if (!p || typeof p.getUniforms !== 'function') { done.add(p); continue; }
+      const reason = stopReason();
+      if (reason) return interrupted(reason);
+      if (!p || typeof p.getUniforms !== 'function') { failed++; done.add(p); continue; }
       if (typeof p.isReady === 'function' && !p.isReady()) { pending++; continue; }
       try { p.getUniforms(); warmed++; } catch (e) { failed++; warn('[inkwave] program link warm', e); }
       done.add(p);
@@ -537,11 +556,35 @@ function drawJobs(jobs, render) {
   }
 }
 
+// Count jobs that actually reach a Three draw with primitives, not jobs we
+// merely asked R.render() to try. The CPU submission counter is not GPU timing
+// or proof of GPU completion. No graphics state access, GL query or extra draw.
+function observeWarmDraws(renderer, scene, jobs, submitted, draw) {
+  const direct = renderer.renderBufferDirect;
+  if (typeof direct !== 'function' || !renderer.info?.render) return draw();
+  const candidates = new Map(jobs.map(job => [job.o, job]));
+  const primitives = () => {
+    const { triangles, lines, points } = renderer.info.render;
+    return triangles + lines + points;
+  };
+  renderer.renderBufferDirect = function (camera, targetScene, geometry, material, object, group) {
+    const job = targetScene === scene ? candidates.get(object) : null;
+    const ownsMaterial = job && listOf(object.material).includes(material);
+    if (!ownsMaterial) return direct.apply(this, arguments);
+    const before = primitives();
+    const result = direct.apply(this, arguments);
+    if (primitives() > before) submitted.add(job);
+    return result;
+  };
+  try { return draw(); }
+  finally { renderer.renderBufferDirect = direct; }
+}
+
 // The ink stamps and their drying pass live in scenes of their own and draw into
 // the ink atlases, so the first shot of a match built their pipelines. Draw them
 // into a 4x4 target of the same format: a pipeline depends on the format, not on
 // the size, and the real ink is never touched.
-export function warmPaintDraws(renderer, paint) {
+export function warmPaintDraws(renderer, paint, submitted = new Set()) {
   const detail = paint?.nativeDetail?.disposed ? null : paint?.nativeDetail;
   const transfer = paint?.[Symbol.for('inkwave.native-paint-transfer.state.v1')]?.warmMesh;
   const groups = [
@@ -549,7 +592,6 @@ export function warmPaintDraws(renderer, paint) {
     [detail?.target, detail?.camera, [detail?.mesh, detail?._dryMesh]],
   ];
   const previous = renderer.getRenderTarget(), face = renderer.getActiveCubeFace?.() || 0, mip = renderer.getActiveMipmapLevel?.() || 0;
-  let drawn = 0;
   for (const [atlas, camera, meshes] of groups) {
     if (typeof atlas?.clone !== 'function' || !camera) continue;
     const target = atlas.clone();
@@ -560,15 +602,15 @@ export function warmPaintDraws(renderer, paint) {
       for (const o of meshes) {
         // Never linked: this match does not use it.
         if (!o || !renderer.properties.get(o.material)?.currentProgram) continue;
-        drawJobs([{ o, material: null }], () => renderer.render(o, camera));
-        drawn++;
+        const jobs = [{ o, material: null }];
+        drawJobs(jobs, () => observeWarmDraws(renderer, o, jobs, submitted, () => renderer.render(o, camera)));
       }
     } finally {
       renderer.setRenderTarget(previous, face, mip);
       target.dispose();
     }
   }
-  return drawn;
+  return submitted.size;
 }
 
 export async function warmFirstDraws(game, m, G, opts = {}) {
@@ -580,8 +622,8 @@ export async function warmFirstDraws(game, m, G, opts = {}) {
   if (!gl || !renderer.properties?.get || typeof game?.R?.render !== 'function' || !G.scene?.traverse || !usable())
     return { drawn: 0, skipped: 0 };
   const start = now(), pixel = new Uint8Array(4);
-  let paint = 0;
-  try { paint = warmPaintDraws(renderer, G.paint); }
+  const paintSubmitted = new Set();
+  try { warmPaintDraws(renderer, G.paint, paintSubmitted); }
   catch (error) { warn('[inkwave] first ink draw warm', error); }
   // Special visuals are built at their first use and are not in the scene yet.
   const withKeepers = typeof G.withSpecialKeepers === 'function' ? G.withSpecialKeepers : (use) => use(null);
@@ -591,20 +633,21 @@ export async function warmFirstDraws(game, m, G, opts = {}) {
     return collectFirstDraws(renderer, G.scene, m.actors, extras);
   });
   const shadows = renderer.shadowMap;
-  let drawn = 0;
-  while (drawn < jobs.length && usable() && now() - start < budgetMs) {
+  let cursor = 0;
+  const submitted = new Set();
+  while (cursor < jobs.length && usable() && now() - start < budgetMs) {
     // One frame can fade only one character and show one material per mesh.
-    const { character } = jobs[drawn], batch = [];
-    for (let i = drawn; i < jobs.length && batch.length < perFrame; i++) {
+    const { character } = jobs[cursor], batch = [];
+    for (let i = cursor; i < jobs.length && batch.length < perFrame; i++) {
       const job = jobs[i];
       if (job.character !== character || batch.some(({ o }) => o === job.o)) break;
       batch.push(job);
     }
-    drawn += batch.length;
+    cursor += batch.length;
     const draw = () => drawJobs(batch, () => {
       // Shots and special models also get their shadow program here.
       if (shadows && !character && batch.some(({ o }) => o.castShadow)) shadows.needsUpdate = true;
-      game.R.render();
+      observeWarmDraws(renderer, G.scene, batch, submitted, () => game.R.render());
     });
     try {
       if (character) character.withAimFade(draw);
@@ -626,9 +669,13 @@ export async function warmFirstDraws(game, m, G, opts = {}) {
       else draw();
       // Wait for the GPU here, not in the first frames of the match.
       const target = renderer.getRenderTarget();
-      renderer.setRenderTarget(null);
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-      renderer.setRenderTarget(target);
+      const face = renderer.getActiveCubeFace?.() || 0, mip = renderer.getActiveMipmapLevel?.() || 0;
+      try {
+        renderer.setRenderTarget(null);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      } finally {
+        renderer.setRenderTarget(target, face, mip);
+      }
     } catch (error) {
       warn('[inkwave] first draw warm', error);
     }
@@ -636,5 +683,6 @@ export async function warmFirstDraws(game, m, G, opts = {}) {
   }
   // The shadow map may hold a warm-up triangle.
   if (shadows) shadows.needsUpdate = true;
-  return { drawn, paint, skipped: jobs.length - drawn, ms: Math.round(now() - start) };
+  const drawn = submitted.size;
+  return { drawn, paint: paintSubmitted.size, skipped: jobs.length - drawn, ms: Math.round(now() - start) };
 }

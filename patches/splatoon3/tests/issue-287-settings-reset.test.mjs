@@ -45,8 +45,10 @@ async function settingsRig(saved) {
   let button;
   const ui = { _btn(options){button=options;return node;}, _sfx(){}, _settings:()=>game.settings, _accentExternal:true,
     api:{setSettings(p){calls.push(p);game._setSettings(p);}} };
-  const buildReset = vm.runInNewContext(`(function(){${span(menu,'    let resetArmed = 0;', "    const saved = h('div', { class: 'iw-saved'")}\n})`,
-    {...context, GLYPHS:{reset:''}, tr:v=>v, safeCall:fn=>fn(), controls, rowsEl:{querySelectorAll:()=>[]}, restartAnim(){}, savedPulse(){},
+  const resetStart = menu.includes('    let resetUntil = 0, resetEpoch = -1;')
+    ? '    let resetUntil = 0, resetEpoch = -1;' : '    let resetArmed = 0;';
+  const buildReset = vm.runInNewContext(`(function(){${span(menu,resetStart, "    const saved = h('div', { class: 'iw-saved'")}\n})`,
+    {...context, LANG: 'en', tu:v=>v, settingsResetLifecycle:()=>({active:true,epoch:0}), performance:{now:()=>0}, GLYPHS:{reset:''}, tr:v=>v, safeCall:fn=>fn(), controls, rowsEl:{querySelectorAll:()=>[]}, restartAnim(){}, savedPulse(){},
      syncPreview:s=>previewSynced.push({aimProfile:s.aimProfile,padSensitivity:s.padSensitivity,gyroSens:s.gyroSens})});
   buildReset.call(ui);
   return {game, DEFAULT_SETTINGS, storage, calls, refreshed, previewSynced, reload:make, accept:()=>button.accept()};

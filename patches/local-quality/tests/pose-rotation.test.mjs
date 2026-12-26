@@ -11,6 +11,27 @@ import {ROOT,REL,composedBefore,poseRotationFixture,poseSnapshot} from './pose-r
 // the production composition immediately before that move is the oracle.
 const live=fs.readFileSync(path.join(ROOT,'inkwave-public',REL),'utf8');
 const rangeSnapshot=(p,n)=>{const s=poseSnapshot(p);for(const k of ['world','wp','wq'])s[k]=s[k].slice(0,n);return s;};
+test('pose snapshots own exact values from both VM realms without changing the sampled pose',async()=>{
+ for(const old of [true,false]){
+  const api=await poseRotationFixture(old),bank=api.bank('Player00'),p=new api.SourcePose(bank);
+  bank.sample('WalkHold_Nrml',2.5,p,true);
+  p.raw[0]=-0;p.flags[0]=0xff; p.p[0].x=NaN; p.q[0].w=-0;
+  p.s[0].y=Infinity;p.world[0].elements[1]=-Infinity;
+  p.wp[0].x=-0;p.wq[0].w=NaN;p.euler.set(-0,.25,.5,'ZYX');
+  const legacy=structuredClone({
+   raw:Array.from(p.raw),flags:Array.from(p.flags),
+   p:p.p.map(v=>v.toArray()),q:p.q.map(v=>v.toArray()),s:p.s.map(v=>v.toArray()),
+   world:p.world.map(m=>Array.from(m.elements)),wp:p.wp.map(v=>v.toArray()),
+   wq:p.wq.map(v=>v.toArray()),euler:p.euler.toArray(),
+  });
+  assert.deepEqual(poseSnapshot(p),legacy,'all values / prototypes match the legacy copy');
+  const retained=poseSnapshot(p);
+  p.raw[0]=1;p.flags[0]=0;p.p[0].x=0;p.q[0].w=1;p.s[0].y=1;p.world[0].elements[1]=0;
+  p.wp[0].x=1;p.wq[0].w=0;p.euler.set(1,2,3,'XYZ');
+  assert.notDeepEqual(poseSnapshot(p),legacy,'the source pose was changed');
+  assert.deepEqual(retained,legacy,'the old snapshot has no mutable aliases');
+ }
+});
 test('source bank is directly authored and the pre-migration oracle is frozen',()=>{
  assert.equal(createHash('sha256').update(composedBefore).digest('hex'),'cd5e1ed76ea15ebd31c1831e1b89525d112610393bebe03940c520d1c16bf1a9');
  assert.equal(adaptBuildSource(REL,live),live,'no build-time rewrite of source-bank.js');

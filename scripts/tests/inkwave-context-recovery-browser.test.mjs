@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
-import { nativeContextRecoveryProof, validateContextRecoveryReceipt, validateContextStartupReceipt, recoveryInputPath, contextMenuControlForPhase, installAudioRequestTrace, captureContextRecoveryAudioAdmission, validateContextRecoveryAudioAdmission, classifyContextRequestFailures, installContextMediaTrace, correlateContextMediaRequests } from '../check-inkwave-context-recovery-browser.mjs';
+import { nativeContextRecoveryProof, validateContextRecoveryReceipt, validateContextStartupReceipt, recoveryInputPath, contextMenuControlForPhase, installAudioRequestTrace, captureContextRecoveryAudioAdmission, validateContextRecoveryAudioAdmission, classifyContextRequestFailures, installContextMediaTrace, correlateContextMediaRequests, installContextStartupProgress, contextStartupMissing, readStartupProgressWithin, summarizeContextMenuRetirement } from '../check-inkwave-context-recovery-browser.mjs';
 import { audioLoadScope } from '../../patches/splatoon3/runtime/audio/load-deadline.mjs';
 import { readEncodedAudioResponse, EncodedAudioResponseError } from '../../patches/splatoon3/runtime/audio/encoded-response.mjs';
 import { AuthorizedSamplePack } from '../../patches/splatoon3/runtime/audio/authorized-samples.mjs';
@@ -475,3 +475,154 @@ test('unrelated diagnostic append cannot counterfeit an adjacent native decision
 test('an independent HTTP/page/console error stays fatal alongside permitted native retirements',async()=>{const h=await replay('after',1,{beforeObserve(c,shared){shared.errors.push('HTTP 503 genuine failure');}});assert.equal(h.controls.receipt.classification.unexpected.length,0);assert.deepEqual(h.unexplained(),['HTTP 503 genuine failure']);assert.equal(h.shared.errors.length,2);});
 test('unknown non-media network failure is not partitioned by the known native s3 receipts',async()=>{const h=await replay('after',1,{editRows(rows,diags){const x={id:777,url:'https://fixture.invalid/runtime.js',resourceType:'script',phase:'capture',startedAt:1793416382000,endedAt:1793416383000,terminal:'failed',error:'net::ERR_ABORTED'};rows.push(x);diags.set(x.id,{event:'failed',id:x.id,url:x.url,phase:x.phase,resourceType:x.resourceType,failure:x.error});}});assert(h.controls.receipt.classification.unexpected.length>0);assert(h.unexplained().some(x=>x.includes('runtime.js')));assert.equal(h.shared.indices.size,0);});
 }
+
+test('serializable startup observer distinguishes cold Worker, Init and HUD/lineup without changing game state', () => {
+  let now = 0;
+  const captured = [], visible = new Set(['.iw-lineup']);
+  const match = {state:'init', local:{isLocal:true}, controller:{}, stateT:0};
+  const game = {match, hud:{_visible:false}, R:{_contextLost:false}, layoutId:'tidewater', s3Clock:{ticks:0},
+    menus:{wipe:{r:{midDone:false},busy:true}},
+    _matchFlow:{match}, matchWorkerAdmission:'worker', matchWorkerStats:{state:'starting', sentTicks:0, ticks:0}};
+  game.R.renderer={domElement:{width:566,height:329}}; game._iwDebugPhases={awaiting:true};
+  const ctx = vm.createContext({RG:{game,match,mode:'match',time:0},innerWidth:1133,innerHeight:658,devicePixelRatio:2,performance:{now:()=>now},
+    document:{visibilityState:'visible',querySelector:s=>visible.has(s)?{}:null},
+    console:{debug:text=>captured.push(JSON.parse(text.slice('[context-start-progress]'.length)))}});
+  vm.runInContext('('+installContextStartupProgress.toString()+')()',ctx);
+  const hooks=ctx.__contextStartupProgress;
+  hooks.observe(true);
+  assert.deepEqual(contextStartupMissing(captured[0].phase),['playing','hudVisible','lineup']);
+  assert.equal(captured[0].phase.worker,'starting');
+  assert.deepEqual([captured[0].viewport,captured[0].canvas,captured[0].phase.profilerAwaiting],[[1133,658,2],[566,329],true]);
+  assert.deepEqual([captured[0].phase.wipeRunning,captured[0].phase.wipeBusy,captured[0].phase.wipeMidDone],[true,true,false]);
+  game.matchWorkerStats.state='running'; game.matchWorkerStats.sentTicks=30; game.matchWorkerStats.ticks=28;
+  game.menus.wipe.r.midDone=true;
+  now=100; hooks.observe(); assert.equal(captured.length,1);
+  now=250; hooks.observe(); assert.equal(captured[1].phase.worker,'running');
+  assert.equal(captured[1].phase.wipeMidDone,true);
+  assert.deepEqual([captured[1].workerSent,captured[1].workerReceived],[30,28]);
+  match.state='playing'; now=500; hooks.observe();
+  assert.deepEqual(contextStartupMissing(captured[2].phase),['hudVisible','lineup']);
+  game.hud._visible=true; visible.clear(); now=750; hooks.observe();
+  assert.deepEqual(contextStartupMissing(captured[3].phase),[]);
+  game.s3Clock.ticks=31; now=1000; hooks.observe(); assert.equal(captured.length,4,'clock progress alone does not flood CI logs');
+  assert.equal(hooks.read().tick,31);
+  for(let i=0;i<80;i++){now+=250;match.state=i%2?'playing':'intro';hooks.observe();}
+  assert.equal(captured.length,24);
+  assert.equal(game.match,match);assert.equal(game.matchWorkerStats.state,'running');
+});
+
+test('startup diagnostic parses an exact missing controller and will not await a blocked browser indefinitely', async () => {
+  const p={mode:'match',match:'playing',sameMatch:true,local:true,controller:false,hudVisible:true};
+  assert.deepEqual(contextStartupMissing(p),['controller']);
+  assert.deepEqual(contextStartupMissing(p,'range'),['range']);
+  assert.deepEqual(contextStartupMissing({...p,range:true,match:'intro'},'range'),['playing']);
+  assert.deepEqual(contextStartupMissing({...p,range:true},'range'),[]);
+  assert.equal(contextStartupMissing(null),null);
+  assert.deepEqual(await readStartupProgressWithin(()=>Promise.resolve(p)),{last:p});
+  assert.deepEqual(await readStartupProgressWithin(()=>Promise.reject(Error('detached'))),{unavailable:true});
+  assert.deepEqual(await readStartupProgressWithin(()=>new Promise(()=>{}),10),{timedOut:true});
+});
+
+test('optional menu provenance reports strict ownership and distinguishes premature or ambiguous abort without allowing either',()=>{
+  const f=structuredClone(retirementFixture);
+  const opts={ledger:f.audioRequestLedger,trace:f.mediaTrace,expectedMenuURL:f.expectedMenuURL};
+  const verdict=classifyFixture(f), old=summarizeContextMenuRetirement({...opts,classification:verdict});
+  assert.equal(old.acceptedMenuRetirements,1);
+  const link=old.events.find(e=>e.phase==='load-before');
+  assert.ok(link.nativeRetirement);assert.equal(link.owners[0].disposed,true);
+  for(const bad of ['premature','ambiguous']) {
+    const q=structuredClone(f), target=q.mediaTrace.records.find(e=>e.element===1&&e.event==='load-before');
+    if(bad==='premature')q.audioRequestLedger.find(r=>r.id===623).endedAt=target.wall-1;
+    else{target.inflightRequestIDs.push(999);target.requestCorrelation='ambiguous';}
+    const strict=classifyFixture(q);
+    assert.equal(strict.expectedRetirements.length,0);assert.ok(strict.unexpected.length>0);
+    target.stack+=' https://example.test/unpublished-track.mp3?key=secret';
+    target.owners[0].desiredTrack='private';
+    const receipt=summarizeContextMenuRetirement({classification:strict,ledger:q.audioRequestLedger,trace:q.mediaTrace,expectedMenuURL:q.expectedMenuURL});
+    assert.equal(receipt.acceptedMenuRetirements,0);
+    const out=JSON.stringify(receipt);
+    assert.doesNotMatch(out,/https?:|\.mp3|stack|secret|streamedTrack|private/);
+  }
+});
+
+const {installRangeStartupTiming, appendRangeStartupTiming, publicRangeStartupTiming} = await import('../lib/inkwave-range-start-timing.mjs');
+function rangeTimingRig() {
+  const timings=[],listeners=new Set();
+  const old={attract:true,state:'playing'}, match={range:{},state:'init'};
+  const priorDraw={drawn:90,ms:200};
+  const game={match:old,_firstDrawWarm:priorDraw};
+  const G={game,match:old};
+  const state={ms:100};
+  const sandbox={__G:G,__inkwave:game,performance:{now:()=>state.ms},console:{debug(line){appendRangeStartupTiming(timings,'debug',line);}}};
+  const install=vm.runInNewContext('('+installRangeStartupTiming.toString()+')',sandbox);
+  const bus={G, on(event,listener){assert.equal(event,'match:state');listeners.add(listener);return ()=>listeners.delete(listener);}};
+  const emit=(m=match)=>{for(const l of listeners)l({state:'playing',match:m});};
+  const arm=(overrides={})=>sandbox.__rangeStartupTiming.arm({type:'click',isTrusted:true,...overrides});
+  const makeMatch=()=>G.match=game.match=match;
+  return {install,bus,state,sandbox,G,game,old,match,listeners,timings,emit,arm,makeMatch,priorDraw};
+}
+
+test('latest native Range telemetry dates real owned world/warm awaits, first poll and event without a second readiness gate', async()=>{
+  const h=rangeTimingRig();
+  assert.equal(await h.install({...h.bus,G:{}}),false);
+  assert.equal(await h.install(h.bus),true);
+  assert.equal(await h.install(h.bus),false);
+  h.arm({isTrusted:false});assert.equal(h.listeners.size,0);assert.equal(h.game._iwGameCpu,undefined);
+  h.arm();assert.equal(h.listeners.size,1);
+  const hook=h.game._iwGameCpu;
+  assert.equal(hook.beginAsync('private-url/path'),null);
+  h.state.ms=112;h.game._matchFlow={};
+  const world=hook.beginAsync('game.readiness.world');
+  assert.equal(hook.beginAsync('game.readiness.world'),null);
+  h.state.ms=122;h.sandbox.__rangeStartupTiming.poll();h.sandbox.__rangeStartupTiming.poll();
+  h.state.ms=77454;world.finish(true);world.finish(false);
+  h.makeMatch();const warm=hook.beginAsync('game.readiness.characters');
+  h.state.ms=242256;h.game._firstDrawWarm={drawn:2,paint:1,skipped:3,ms:164802,privateURL:'do not export'};warm.finish(true);
+  h.emit(h.old);assert.equal(h.listeners.size,1);
+  h.state.ms=242257;h.match.state='playing';h.emit();h.emit();
+  assert.deepEqual(h.timings,[
+    {phase:'range-tap',ms:0,awaits:'attached'},
+    {phase:'world-enter',ms:12},
+    {phase:'range-gate-first-poll',ms:22},
+    {phase:'world-finish',ms:77354,returned:true},
+    {phase:'warm-enter',ms:77354},
+    {phase:'warm-finish',ms:242156,returned:true,firstDrawWarm:{drawn:2,paint:1,skipped:3,ms:164802}},
+    {phase:'range-playing-event',ms:242157},
+  ]);
+  assert.equal(h.listeners.size,0);assert.equal(Object.hasOwn(h.game,'_iwGameCpu'),false);
+  h.sandbox.__rangeStartupTiming.close();assert.equal(h.sandbox.__rangeStartupTiming,undefined);
+});
+
+test('Range telemetry never replaces a real capture owner, accepts no stale flow, and releases only its own hook', async()=>{
+  const h=rangeTimingRig(), profile={beginAsync(){assert.fail('do not call capture owner');}};
+  h.game._iwGameCpu=profile;await h.install(h.bus);h.arm();
+  assert.equal(h.game._iwGameCpu,profile);
+  h.makeMatch();h.match.state='playing';h.emit();
+  assert.deepEqual(h.timings,[{phase:'range-tap',ms:0,awaits:'existing-profiler'},{phase:'range-playing-event',ms:0}]);
+  h.sandbox.__rangeStartupTiming.close();assert.equal(h.game._iwGameCpu,profile);
+  const q=rangeTimingRig();
+  Object.defineProperty(q.game,'_iwGameCpu',{value:null,enumerable:false,writable:true,configurable:false});
+  await q.install(q.bus);q.arm();q.game._matchFlow={};
+  const delayed=q.game._iwGameCpu.beginAsync('game.readiness.world');
+  q.game._matchFlow={};delayed.finish(true);
+  q.makeMatch();q.match.state='playing';q.emit();
+  assert.deepEqual(q.timings.map(r=>r.phase),['range-tap','world-enter']);
+  q.game._iwGameCpu=profile;
+  q.sandbox.__rangeStartupTiming.close();
+  assert.equal(q.game._iwGameCpu,profile);assert.equal(q.listeners.size,0);
+});
+
+test('Range timing redacts all foreign values, drops old first-draw receipts, and bounds retained records',async()=>{
+  const h=rangeTimingRig();await h.install(h.bus);h.arm();
+  h.makeMatch();const warm=h.game._iwGameCpu.beginAsync('game.readiness.characters');
+  h.state.ms=765;warm.finish(false);
+  assert.deepEqual(h.timings.at(-1),{phase:'warm-finish',ms:665,returned:false});
+  h.sandbox.__rangeStartupTiming.close();
+  const untrusted={phase:'warm-finish',ms:4,returned:false,url:'secret',firstDrawWarm:{drawn:2,paint:'blob',skipped:0,ms:-4}};
+  const expected={phase:'warm-finish',ms:4,returned:false,firstDrawWarm:{drawn:2,paint:null,skipped:0,ms:null}};
+  assert.deepEqual(publicRangeStartupTiming([{phase:'private',ms:3},untrusted,{phase:'world-enter',ms:-1}]),[expected]);
+  const rows=[];const line='[context-range-phase]'+JSON.stringify(untrusted);
+  assert.equal(appendRangeStartupTiming(rows,'info',line),false);
+  for(let i=0;i<12;i++) assert.equal(appendRangeStartupTiming(rows,'debug',line),true);
+  assert.deepEqual(rows,Array(7).fill(expected));
+});

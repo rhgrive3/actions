@@ -32,6 +32,18 @@ const bridge = '\n// QA-only compatibility for the later prediction importers; h
   + forecastExports.join('\n') + '\n';
 
 export function historicalRuntimeOverlay(file, source, beforeBase, currentSource) {
+  // The old rule reads pos[2] directly. Supply the later adapter's hook
+  // only on the pinned QA class, leaving all historical call sites intact.
+  if (file === 'patches/splatoon3/runtime/ranked/rainmaker.mjs' &&
+      beforeBase === '8bc8d67452b75ba69f5d08412647648b575efd1d') {
+    const beforeSha256 = 'c7a5409a14d638d46f2aab0b2ccc81f5cfdf69b35e33c5038e66994337a49cb7';
+    assert.equal(hash(source), beforeSha256, 'Exact Rainmaker origin baseline');
+    const hook = '_retreatCoordinate(pos, fallback = pos[2]) { return fallback; }';
+    assert.equal(currentSource.split(hook).length, 2, 'Current native retreat hook');
+    const declaration = 'export class RainmakerRule {';
+    return { source: source.replace(declaration, declaration + '\n  ' + hook),
+      compatibility: { file, beforeBase, beforeSha256, unusedHook: '_retreatCoordinate' } };
+  }
   const pin = CLAM_PREDICTION_COMPAT;
   if (file !== pin.file || beforeBase !== pin.beforeBase) return { source, compatibility: null };
   assert.equal(hash(source), pin.beforeSha256, 'Exact Clam historical bomb-motion source');

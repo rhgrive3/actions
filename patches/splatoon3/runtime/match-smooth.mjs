@@ -1,3 +1,5 @@
+import { drawWorkerFlyingEffects } from './match-flying-view.mjs';
+import { drawWorkerDetachedSplashes } from './match-detached-splashes.mjs';
 // The match worker answers in whole 60 Hz steps, at moments that do not line up
 // with displayed frames. Drawing the newest answer as it lands shows 0, 1 or 2
 // steps of travel per frame. Draw instead a fixed short time behind the main
@@ -15,12 +17,15 @@ const WINDOW = 300;
 const CUT = 1.6;
 
 const lerp = (a, b, k) => a + (b - a) * k;
+const sameLifetime = (a, b) => !!a && a.actorId === b.actorId && a.life === b.life && a.teleport === b.teleport;
 
 export function createSmoother(m, projectiles) {
   const frames = [],
     saved = [],
+    actorIds = new WeakMap(),
     launchTmp = { x: 0, y: 0, z: 0, age: 0 };
-  let delay = 1,
+  let actorSequence = 0,
+    delay = 1,
     shown = -Infinity,
     last = 0,
     peak = 1,
@@ -31,7 +36,7 @@ export function createSmoother(m, projectiles) {
 
   // Call right after an answer has been applied; `tick` is the main clock value
   // that answer completes.
-  function record(tick) {
+  function record(tick,detached) {
     // A sample answer has no step: it only refreshes the state of that tick.
     const f = frames.length && frames.at(-1).tick === tick
       ? frames.pop()
@@ -39,6 +44,8 @@ export function createSmoother(m, projectiles) {
         ? frames.shift()
         : { actors: [], bombs: new Map(), bombPool: [], shots: new Map(), shotPool: [] };
     f.tick = tick;
+    f.detached = detached;
+    f.detachedKeys = detached && new Uint32Array(detached.buffer,detached.byteOffset,detached.length);
     for (let i = 0; i < m.actors.length; i++) {
       const a = m.actors[i];
       const s = (f.actors[i] ??= { root: a.character.root.position.clone(), q: a.character.root.quaternion.clone(), pos: a.pos.clone() });
@@ -47,6 +54,12 @@ export function createSmoother(m, projectiles) {
       s.pos.copy(a.pos);
       s.smoothY = a.smoothY;
       s.shown = !!(a.alive && a.character.visible);
+      // Keep pooled snapshots free of retired Actor/Character references.
+      let actorId = actorIds.get(a);
+      if (actorId === undefined) actorIds.set(a, actorId = ++actorSequence);
+      s.actorId = actorId;
+      s.life = a.netLife;
+      s.teleport = a.netTp;
     }
     f.bombs.clear();
     const bList = projectiles.bombs;
@@ -76,26 +89,45 @@ export function createSmoother(m, projectiles) {
     frames.push(f);
   }
 
-  function write(from, to, k) {
+  function write(from, to, k, tick) {
     const steps = Math.max(1, to.tick - from.tick);
-    m.actors.forEach((a, i) => {
-      const p = from.actors[i],
-        n = to.actors[i],
-        root = a.character.root;
+    const newest = frames.at(-1).actors;
+    for (let i = 0; i < m.actors.length; i++) {
+      const a = m.actors[i], current = newest[i];
+      if (!current || current.actorId !== actorIds.get(a)) continue; // not yet in the latest reply
+      let p = from.actors[i], n = to.actors[i];
+      const root = a.character.root;
+      if (!sameLifetime(p, current)) {
+        // A new body is already visible. Hold its first received pose rather
+        // than use an old body's pose or jump ahead and then interpolate back.
+        if (sameLifetime(n, current)) p = n;
+        else {
+          // current is always in the last frame; no temporary record/closure.
+          for (let j = 0; j < frames.length; j++) {
+            const first = frames[j].actors[i];
+            if (sameLifetime(first, current)) { p = n = first; break; }
+          }
+        }
+      }
       const cut = !p.shown || !n.shown || p.root.distanceTo(n.root) > CUT * steps;
       const t = cut ? 1 : k;
       root.position.lerpVectors(p.root, n.root, t);
       root.quaternion.slerpQuaternions(p.q, n.q, t);
       a.pos.lerpVectors(p.pos, n.pos, t);
       if (Number.isFinite(p.smoothY) && Number.isFinite(n.smoothY)) a.smoothY = lerp(p.smoothY, n.smoothY, t);
-    });
+    }
     for (const b of projectiles.bombs) {
       const n = to.bombs.get(b),
         p = from.bombs.get(b);
-      // Not thrown yet at the shown time.
-      b.mesh.visible = !!n;
-      if (n && p) b.mesh.position.lerpVectors(p, n, k);
-      else if (n) b.mesh.position.copy(n);
+      const birth = b._workerBombBirth;
+      b.mesh.visible = !!n && (!birth || tick + 1e-9 >= birth[0]);
+      if (!b.mesh.visible) continue;
+      if (p && from.tick >= (birth?.[0] ?? -Infinity)) b.mesh.position.lerpVectors(p, n, k);
+      else if (birth) {
+        const span = to.tick - birth[0];
+        const t = span > 0 ? Math.max(0, Math.min(1, (tick - birth[0]) / span)) : 0;
+        b.mesh.position.lerpVectors(birth[1], n, t);
+      } else b.mesh.position.copy(n);
     }
   }
 
@@ -162,6 +194,7 @@ export function createSmoother(m, projectiles) {
     });
     try {
       projectiles.drawTimedShapes();
+      drawWorkerFlyingEffects(projectiles,m);
     } finally {
       list.forEach((shot, i) => {
         shot.pos.set(saved[i].x, saved[i].y, saved[i].z);
@@ -174,6 +207,12 @@ export function createSmoother(m, projectiles) {
 
   return {
     record,
+    // An acknowledged steady pause does not alter positions. Extend that
+    // plateau without interpolating the next live step across the pause.
+    extendPaused(tick) {
+      const latest = frames.at(-1);
+      if (latest && tick > latest.tick) latest.tick = tick;
+    },
     // `now` is the main clock in steps, including the part of the next one.
     draw(now) {
       if (!frames.length) return 0;
@@ -203,16 +242,20 @@ export function createSmoother(m, projectiles) {
       const to = frames[i],
         from = frames[Math.max(0, i - 1)];
       const k = to === from ? 1 : Math.min(1, Math.max(0, (shown - from.tick) / (to.tick - from.tick)));
-      write(from, to, k);
+      write(from, to, k, shown);
       shots(from, to, k);
+      drawWorkerDetachedSplashes(m,from,to,frames.at(-1),k,shown);
       return delay;
     },
     // Leave the exact last answer behind for whoever owns the match next.
     settle() {
       delete projectiles._viewLag;
       if (!frames.length) return;
-      write(frames.at(-1), frames.at(-1), 1);
+      const latest = frames.at(-1);
+      write(latest, latest, 1, latest.tick);
+      drawWorkerDetachedSplashes(m,latest,latest,latest,1,latest.tick);
       projectiles.drawTimedShapes?.();
+      drawWorkerFlyingEffects(projectiles,m);
     },
   };
 }

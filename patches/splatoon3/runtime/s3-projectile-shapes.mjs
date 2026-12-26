@@ -15,8 +15,10 @@ import { markAttributeRange, setTrackedInstanceColor, uploadTrackedInstanceColor
 //   sheets near the nozzle belong to the muzzle splash, not to the rod
 //   (frame-by-frame reading of S3 About video 05 and of retail footage,
 //   reports/inkwave-splatoon3-behavior-2026-10-02.md, 2026-12-23).
-// - Brella pellet: thin double-pointed spindles in a diverging cone
-//   (S3 About video 04, Splat Brella).
+// - Brella pellet: thick lens-shaped streaks at full width from the first
+//   frame, widest ahead of the middle, both ends narrow and slightly frayed;
+//   near the canopy they overlap into one mass of ink
+//   (S3 About video 04, Splat Brella, 1.58 s; 2026-12-26 owner review).
 // - Stringer arrow: very thin needle with a small pointed head whose back
 //   half frays into torn sheets (S3 About video 03, Tri-Stringer).
 // - Splatana: a thick glossy crescent slab, convex side leading; standing for
@@ -62,9 +64,13 @@ export const S3_SHAPE = Object.freeze({
   // wide while attached, so neither gets a width of its own.
   dualies: Object.freeze({ width: 1.0, tailFrames: 3 }),
   spinner: Object.freeze({ width: 1.0, tailFrames: 3 }),
-  // Pellet head radius from the player collider; streak covers 1.5 frames of
-  // travel (calibration: Splat Brella side frames 1.5-1.9 s).
-  pellet: Object.freeze({ radiusOfCollider: 0.3, frames: 2, minLengthRadii: 4 }),
+  // Pellet streak radius: at 0.12 world units a volley fills 85-100% of a
+  // vertical slice through its spread, as the Splat Brella side frame does
+  // (84-100%); the earlier collider-scaled spindles filled 29-40%. The source
+  // gives every pellet group of all four Brellas the same draw radius, so one
+  // value serves them all. A braked pellet eases back to the collider-scaled
+  // drop (radiusOfCollider), whose later flight was not seen in the footage.
+  pellet: Object.freeze({ radius: 0.12, radiusOfCollider: 0.3, frames: 2, minLengthRadii: 4, launchLengthRadii: 2, ease: 0.6 }),
   // Arrow: thin needle (calibration: Tri-Stringer About video 1.6-2.0 s).
   arrow: Object.freeze({ radiusOfCollider: 0.36, frames: 1.2, minLengthRadii: 6, stuckLengthRadii: 7 }),
   // Splatana crescents: half span = outer collider offset + its radius;
@@ -246,7 +252,7 @@ const BODY_GLSL = `
           float r, z;
           if (s >= 0.0) {
             if (kind < 0.5) { float ph = s * 1.5707963; r = cos(ph); z = 1.1 * sin(ph); }
-            else if (kind < 1.5) { r = pow(max(1.0 - s, 0.0), 0.8); z = 1.9 * s; }
+            else if (kind < 1.5) { r = 0.38 * pow(max(1.0 - s, 0.0), 0.8); z = 1.9 * s; }
             else { r = pow(max(1.0 - s, 0.0), 0.7); z = 2.6 * s; }
           } else {
             float u = -s; z = -L * u;
@@ -254,7 +260,10 @@ const BODY_GLSL = `
               r = kind < -0.5 ? mix(1.0, 0.18, pow(u, 0.65)) : 0.93 - 0.33 * u;
               float c = clamp(0.9 / max(L, 0.9), 0.05, 0.6), e = clamp((u - (1.0 - c)) / c, 0.0, 1.0);
               r *= sqrt(max(0.0, 1.0 - e * e));
-            } else if (kind < 1.5) r = pow(max(1.0 - u, 0.0), 1.1);
+            } else if (kind < 1.5) {
+              r = u < 0.35 ? 0.38 + 0.62 * sin(u / 0.35 * 1.5707963) : 1.0 - pow((u - 0.35) / 0.65, 1.6);
+              r *= 1.0 - clamp((u - 0.7) / 0.3, 0.0, 1.0) * 0.45 * (0.5 + 0.5 * sin(th * 3.0 + aBody.w * 20.0 + u * 9.0));
+            }
             else r = mix(1.0, 0.5, smoothstep(0.0, 0.08, u)) * pow(max(1.0 - u, 0.0), 0.3);
             if (aBody.z > 0.0) {
               float t = smoothstep(0.45, 1.0, u) * aBody.z;
@@ -271,7 +280,7 @@ const BODY_GLSL = `
 
 function bodyMaterial(THREE) {
   // Double-sided: the torn tail flaps are thin sheets seen from both faces.
-  const mat = glossy(THREE, 's3-body-2', sh => {
+  const mat = glossy(THREE, 's3-body-3', sh => {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>' + BODY_GLSL)
       .replace('#include <beginnormal_vertex>', `
@@ -534,6 +543,16 @@ export function shotTailPoint(p, frames, out) {
 // World tail end of the last rod bodyParams() call, for the caller to aim at.
 const SHOT_TAIL_END = { x: 0, y: 0, z: 0 };
 
+// Judged by speed, not by age: a fresh round is a full-width streak at once and
+// only braking turns it into the rounded drop.
+function pelletBody(travel, sp, drop, cfg, out) {
+  const streak = Math.max(0, finite(sp, 0)) * cfg.frames / 60, length = Math.min(finite(travel, streak), streak), brake = cfg.minLengthRadii * drop;
+  out.rag = 0;
+  if (streak < brake) { out.R = drop; out.L = Math.max(0.4, length / Math.max(drop, 1e-4)); out.kind = BODY_KIND.shot; return out; }
+  out.R = drop + (Math.max(cfg.radius, drop) - drop) * smooth(brake, brake + cfg.ease, streak);
+  out.L = Math.max(cfg.launchLengthRadii, length / Math.max(out.R, 1e-4)); out.kind = BODY_KIND.pellet; return out;
+}
+
 export function bodyParams(p, kind, sp, out = {}) {
   out.attached = false;
   if (isRod(kind)) {
@@ -554,12 +573,10 @@ export function bodyParams(p, kind, sp, out = {}) {
   const c = p.catalog?.descriptor?.c;
   const collider = finite(c?.InitRadiusForPlayer, finite(p.size, 0.2));
   const cfg = S3_SHAPE[kind];
+  if (kind === 'pellet') return pelletBody(travel, sp, collider * cfg.radiusOfCollider, cfg, out);
   const R = collider * cfg.radiusOfCollider * grow;
   let length = Math.min(travel, sp * cfg.frames / 60);
   if (kind === 'arrow' && p.catalog?.stuck) length = cfg.stuckLengthRadii * R;
-  // A braked pellet has no streak left: it falls as a rounded drop.
-  if (kind === 'pellet' && length < cfg.minLengthRadii * R)
-    {out.R=R;out.L=Math.max(0.4,length/Math.max(R,1e-4));out.kind=BODY_KIND.shot;out.rag=0;return out;}
   const L = Math.max(cfg.minLengthRadii, length / Math.max(R, 1e-4));
   // S3 Tri-Stringer arrows fray into thin torn sheets along their back half
   // (About video 03, 1.78-1.82 s); a stuck arrow is a clean stub.
@@ -648,7 +665,7 @@ function fireInk(R, p, kind, f, G, system) {
   // start positions. Use its existing native identity, never a time bucket:
   // two independent actions may legitimately share owner and birth timestamp.
   const volley = kind === 'pellet' ? p.catalog?.volley :
-    kind === 'arrow' && !p.ghost ? p.catalog?.descriptor : null;
+    kind === 'arrow' && !p.ghost ? p._workerVolley || p.catalog?.descriptor : null;
   if (volley) {
     if (R.fireVolleys.has(volley)) return;
     R.fireVolleys.add(volley);

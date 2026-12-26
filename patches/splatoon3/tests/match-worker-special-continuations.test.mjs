@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as T from '../../../inkwave-public/vendor/three/build/three.module.js';
+import { applyWorkerSpecial, workerSpecialPoseChanged, workerSpecialSnapshot } from '../runtime/match-bridge.mjs';
+import { captureWorkerWailVisual, presentWorkerWailVisual } from '../runtime/match-special-continuations.mjs';
+import { snapshotWorkerWorldModels, presentWorkerWorldModels, readWorkerBooyahVfx, clearWorkerWorldModels } from '../runtime/match-world-models.mjs';
+
+test('Zipcaster publishes only visual hook coordinates and normalized flight progress',()=>{
+  const token={id:'zipcaster',phase:'hookFlight',activation:7};
+  const source={zipTarget:new T.Vector3(-5,2,3),hookFlightT:.15,hookFlightDuration:.6,damageCounter:99};
+  const a={};
+  const row=workerSpecialSnapshot(token,'hookFlight',source);
+  assert.deepEqual(row.zip,[-5,2,3,.25]);
+  assert.equal(Object.hasOwn(row,'damageCounter'),false);
+  applyWorkerSpecial(a,structuredClone(row));
+  const view=a.specialActive.workerZip;
+  assert.deepEqual(view,{phase:'hookFlight',zipTarget:{x:-5,y:2,z:3},hookFlightDuration:1,hookFlightT:.25});
+  assert.equal(a._s3AllSpecialState,undefined);
+  source.hookFlightT=.3;
+  const second=workerSpecialSnapshot(token,'hookFlight',source);
+  assert.equal(workerSpecialPoseChanged(row,second),true);
+  applyWorkerSpecial(a,second);assert.equal(view,a.specialActive.workerZip);assert.equal(view.hookFlightT,.5);
+  applyWorkerSpecial(a,workerSpecialSnapshot(token,'zip',source));assert.equal(view.hookFlightT,1);
+  applyWorkerSpecial(a,workerSpecialSnapshot(token,'hookWait',source));assert.equal(a.specialActive.workerZip,undefined);
+  assert.deepEqual(source.zipTarget.toArray(),[-5,2,3]);
+});
+
+test('Only allowlisted Wail cues reach direct visual observers, never gameplay or a successor match',()=>{
+  const actor={}, match={actors:[actor]}, cue={actor,activation:7,id:'killerWail',action:'laser',pos:[1,2,3],target:[5,2,3],index:5};
+  const replay=[], models=[];
+  const G={match,fx:{s3SpecialVfx:{event:e=>replay.push(e)}},projectiles:{observeWorkerWailVisual:e=>models.push(e)}};
+  const packet=structuredClone(captureWorkerWailVisual(match,cue));
+  assert.equal(packet.length,6);
+  presentWorkerWailVisual(G,match,packet);
+  assert.equal(replay.length,1);assert.equal(models[0].actor,actor);assert.deepEqual(replay[0],cue);
+  assert.equal(captureWorkerWailVisual(match,{...cue,index:6}),undefined);
+  assert.equal(captureWorkerWailVisual(match,{...cue,action:'cheer',id:'booyahBomb'}),undefined);
+  assert.equal(captureWorkerWailVisual(match,{...cue,actor:{}}),undefined);
+  G.fx.s3SpecialVfxEnabled=false;
+  presentWorkerWailVisual(G,match,packet);
+  assert.equal(replay.length,1);assert.equal(models.length,2);
+  G.match={};
+  presentWorkerWailVisual(G,match,packet);assert.equal(models.length,2);
+});
+
+test('Exact Wail tail speaker endpoints and Booyah life/radius are view-only and retire once',()=>{
+  const owner={team:0,color:new T.Color(0x5255bb)}, match={actors:[owner]}, scene=new T.Scene(), clean=[];
+  const pos=new T.Vector3(2,4,6), marker=new T.Vector3(7,4,6);
+  const pair={index:0,until:2,origins:[pos,marker],direction:new T.Vector3(0,0,1)};
+  const state={t:1,serial:7,beamPairs:[pair]};
+  const blast={kind:'booyahBlast',owner,pos:new T.Vector3(4,0,5),frameCount:24,maxRadius:12.6};
+  const original={_s3AllSpecialObjects:[blast],_s3WailTails:[{match,actor:owner,owner:owner.owner,state}],
+    workerWailEndpoint(a,activation,speaker){assert.equal(a,owner);assert.equal(activation,7);return speaker?null:marker;}};
+  const G={scene,match,time:0,teamColors:[owner.color],projectiles:{_s3AllSpecialObjects:[],_s3WailTails:[]}};
+  const cap=()=>structuredClone(snapshotWorkerWorldModels(match,original,[]));
+  const a=cap();assert.equal(a.length,3);
+  presentWorkerWorldModels(G,match,a,T);
+  const center=scene.children.find(o=>o.userData.s3SpecialObject==='booyahBlast');
+  const speakers=scene.children.filter(o=>o.name==='killer-wail-surviving-speaker');
+  assert.equal(speakers.length,2);
+  assert.equal(speakers[0].position.x,2);
+  assert.ok(new T.Vector3(0,0,1).applyQuaternion(speakers[0].quaternion).x>.999);
+  assert.ok(new T.Vector3(0,0,1).applyQuaternion(speakers[1].quaternion).z>.999);
+  const view=readWorkerBooyahVfx(G)[0];
+  const sameSystem=G.projectiles;
+  G.projectiles={};
+  assert.equal(readWorkerBooyahVfx(G),undefined,'scene can stay while the projectile realm is replaced');
+  G.projectiles=sameSystem;G.scene=new T.Scene();
+  assert.equal(readWorkerBooyahVfx(G),undefined,'same match cannot feed a replacement FX scene from an older lease');
+  G.scene=scene;
+  assert.deepEqual(view.pos.toArray(),[4,0,5]);assert.equal(view.maxRadius,12.6);assert.equal(view.frameCount,24);
+  assert.deepEqual(G.projectiles._s3AllSpecialObjects,[]);assert.deepEqual(G.projectiles._s3WailTails,[]);
+  blast.frameCount=70;state.t=2;presentWorkerWorldModels(G,match,cap(),T);
+  assert.deepEqual(scene.children,[center]);assert.equal(view.frameCount,70);
+  center.geometry.addEventListener('dispose',()=>clean.push('geometry'));
+  original._s3AllSpecialObjects=[];original._s3WailTails=[];
+  presentWorkerWorldModels(G,match,cap(),T);
+  clearWorkerWorldModels(G,match);
+  assert.deepEqual(clean,['geometry']);assert.deepEqual(scene.children,[]);
+  assert.equal(readWorkerBooyahVfx(G),undefined);
+});

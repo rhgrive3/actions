@@ -63,14 +63,16 @@ function startup(source, online) {
     'startup world');
   const palette = online ? '    this._setPalette(this.settings.colorblind ? COLORBLIND_PALETTE : TEAM_PALETTES[cfg.palette] || TEAM_PALETTES[0]);' : '    this._setPalette(this._pickPalette());';
   source = replaceOnce(source, palette, palette + '\n    if (!flow.current()) return;', 'startup palette reentry');
-  source = replaceOnce(source, '    m.setup();', '    this.matchWorkerStats = null;\n    flow.match = m;\n    m.setup();\n    if (!flow.current()) return;', 'intentional match ownership');
+  source = replaceOnce(source, '    m.setup();', '    this.matchWorkerStats = null;\n    this.matchWorkerAdmission = "ineligible";\n    flow.match = m;\n    m.setup();\n    if (!flow.current()) return;', 'intentional match ownership');
   source = replaceOnce(source, '    await this._warmCharacters(m);', '    await this._warmCharacters(m, flow);\n    if (!flow.current()) return;', 'startup character warm');
   if (!online) {
     source = replaceOnce(source, '    flow.match = m;\n    m.setup();', `    flow.match = m;
     let matchThread;
     // Ranked modes can still look like turf on m.mode before setup().
-    const workerMode = m.opts.mode === 'turf' && !m.opts.range && !m.attract && !G.netm && G.level?.native
-      ? (params.get('matchWorker') ?? '1') : '0';
+    const eligible = m.opts.mode === 'turf' && !m.opts.range && !m.attract && !G.netm && G.level?.native;
+    const workerMode = eligible ? (params.get('matchWorker') ?? '1') : '0';
+    this.matchWorkerAdmission = !eligible ? 'ineligible' : workerMode === '1' ? 'worker' :
+      workerMode === 'verify' ? 'verify' : workerMode === '0' ? 'disabled' : 'invalid-override';
     if (workerMode === '1' || workerMode === 'verify') {
       if (typeof Worker !== 'function') {
         this.matchWorkerStats = { state: 'fallback', error: 'Worker unavailable', failureStage: 'admission', failureReason: 'api-unavailable' };
@@ -109,6 +111,18 @@ function startup(source, online) {
 }
 
 export function adaptStart(rel, code) {
+  if (rel === 'src/ui/menus.js') {
+    // A working Back action can already leave this screen under the wipe.
+    // A detached callback must neither launch nor clear a newer launch.
+    code = replaceOnce(code, '    this.current = name;\n    this._shownAt = performance.now();',
+      '    this._starting = false;\n    this.current = name;\n    this._shownAt = performance.now();', 'swap retires pending menu start');
+    return method(code, '  _startMatch() {', '\n  /** Put a live 3D portrait', source => {
+      source = replaceOnce(source, '    this._starting = true;', '    this._starting = true;\n    const launchScreen = this._scr, launchToken = this._swapToken;', 'capture setup launch owner');
+      return replaceOnce(source, '    this._runWipe(() => {\n      this._starting = false;',
+        "    this._runWipe(() => {\n      if (this.current !== 'setup' || this._scr !== launchScreen || this._swapToken !== launchToken) return;\n      this._starting = false;",
+        'check setup owner at wipe midpoint');
+    });
+  }
   if (rel !== 'src/main.js') return code;
   code = method(code, '  async startMatch(o = {}) {', '\n  // ---- online (src/net/session.js', source => startup(source, false));
   code = method(code, '  async startNetMatch(cfg, nm) {', '\n  // Compile every shader variant', source => startup(source, true));
@@ -125,7 +139,11 @@ export function adaptStart(rel, code) {
     'failed Boss module can be retried');
   code = replaceOnce(code, '  _startAttract() {', '  _startAttract() {\n    this._matchFlow = null; this._worldBuild = null;', 'attract invalidation');
   code = method(code, '  async quitToMenu() {', '\n  // Boss Battle intro:', source => {
-    source = replaceOnce(source, '  async quitToMenu() {', '  async quitToMenu() {\n    const flow = this._beginMatchFlow();', 'quit reservation');
+    source = replaceOnce(source, '  async quitToMenu() {', `  async quitToMenu() {
+    const recoveryCurrent = arguments[0]?.recoveryCurrent;
+    if (recoveryCurrent && !recoveryCurrent()) return;
+    const flow = this._beginMatchFlow();
+    const quitCurrent = () => flow.current() && (!recoveryCurrent || recoveryCurrent());`, 'quit reservation');
     const leave = "    if (G.net && G.net.state !== 'offline' && G.net.state !== 'error') G.net.leave();";
     source = replaceOnce(source, leave, [
       "    const leavingRoom = G.net && G.net.state !== 'offline' && G.net.state !== 'error';",
@@ -135,12 +153,35 @@ export function adaptStart(rel, code) {
       '    flow.captureRoom();',
     ].join('\n'), 'intentional room departure');
     for (const line of ['    this.input.exitLock();', '    this.menus?.show(null);', '    await this._fade(1, 350);']) {
-      source = replaceOnce(source, line, line + '\n    if (!flow.current()) return;', 'quit ownership');
+      source = replaceOnce(source, line, line + '\n    if (!quitCurrent()) return;', 'quit ownership');
     }
+    source = replaceOnce(source, '    this.showcase.hide();',
+      '    this.showcase.hide();\n    if (recoveryCurrent && !quitCurrent()) return;', 'quit recovery showcase ownership');
+    source = replaceOnce(source, '    this._setPalette(this._pickPalette());',
+      '    this._setPalette(this._pickPalette());\n    if (recoveryCurrent && !quitCurrent()) return;', 'quit recovery palette ownership');
+    source = replaceOnce(source, '    this._startAttract();',
+      '    const outgoing = this.match;\n    this._startAttract();', 'quit outgoing presentation owner');
+    source = replaceOnce(source, "    this.menus?.show('main');",
+      `    this.menus?.show('main');
+    if (recoveryCurrent && (!recoveryCurrent() || this.match === outgoing ||
+        !this.match?.attract || G.match !== this.match || this._matchFlow)) return;`, 'quit recovered menu owner');
     source = replaceOnce(source, '    this._fade(0, 500);',
       '    this._fade(0, 500);\n    return this.match;', 'identify completed menu recovery');
     return source;
   });
+  code = replaceOnce(code, `  netMatchAborted(reason) {
+    this.quitToMenu().then(() => { if (reason) this.menus?.toast?.(reason); });
+  }`, `  netMatchAborted(reason) {
+    const session = G.net, attempt = session?._roomAttempt, room = session?.tr, scene = G.scene;
+    const recoveryCurrent = () => G.game === this && G.scene === scene &&
+      G.net === session && session?._roomAttempt === attempt && session?.tr === room &&
+      !this.R?._contextLost && !this._nativeWorldRecoveryFatal;
+    this.quitToMenu({ recoveryCurrent }).then(home => {
+      if (reason && home?.attract && recoveryCurrent() && this.match === home &&
+          G.match === home && !this._matchFlow && G.mode === 'menu' && this.menus?.current === 'main')
+        this.menus.toast?.(reason);
+    });
+  }`, 'notify only the recovered Home from this room and scene');
   // The results overlay already guards room/match identity. The operation handle
   // also protects a new start that is awaiting fade but has not created its match.
   code = method(code, '  async netMatchEnd() {', '\n  // the room went away mid-match', source => {

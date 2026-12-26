@@ -1,7 +1,16 @@
 // Startup-only instrumentation and PWA registration. No gameplay loop changes.
 const profile = new URLSearchParams(location.search).has('startupProfile');
 const marks = Object.create(null);
-const report = { schema: 1, marks, phases: [], longTasks: [], resources: [], errors: [], dropped: 0 };
+// Match the same-scope <base> added by build-inkwave, not the source,
+// HTML URL, update target, or the controller's own version.
+const pageRevision = (() => {
+  try {
+    const root = new URL('./', location.href), base = new URL(document.baseURI);
+    if (root.origin !== base.origin || !base.pathname.startsWith(root.pathname)) return null;
+    return /^_versions\/([a-f0-9]{64})\/$/.exec(base.pathname.slice(root.pathname.length))?.[1] ?? null;
+  } catch { return null; }
+})();
+const report = { schema: 1, pageRevision, marks, phases: [], longTasks: [], resources: [], errors: [], dropped: 0, cache: null };
 const observers = [];
 const mark = name => {
   if (name in marks) return;
@@ -71,9 +80,18 @@ document.addEventListener?.('visibilitychange', () => {
 // Share only in-flight work; readiness is never a durable cache assertion.
 const cacheProbes = new WeakMap();
 let latestCacheWorker = null;
-function cacheStatus(worker, refresh = false) {
-  if (!worker || typeof MessageChannel !== 'function') return Promise.resolve(null);
+function observeCacheWorker(worker) {
+  if (latestCacheWorker === worker) return;
   latestCacheWorker = worker;
+  report.cache = null;
+}
+function cacheStatus(worker = null, refresh = false) {
+  // register()/ready/statechange can observe an activating successor before
+  // it controls this document. Claim and controllerchange will probe it.
+  const controller = navigator.serviceWorker?.controller;
+  observeCacheWorker(controller ?? worker);
+  if (controller && controller !== worker) return Promise.resolve(null);
+  if (!worker || typeof MessageChannel !== 'function') return Promise.resolve(null);
   const pending = cacheProbes.get(worker);
   if (pending) { if (refresh) pending.refresh = true; return pending.promise; }
   const channel = new MessageChannel(), entry = { promise: null, refresh: false };
@@ -86,7 +104,16 @@ function cacheStatus(worker, refresh = false) {
     if (finished) return;
     finished = true; clearTimeout(timer); channel.port1.close(); channel.port2.close();
     cacheProbes.delete(worker);
-    if (value && latestCacheWorker === worker) report.cache = value;
+    const controller = navigator.serviceWorker?.controller;
+    if (controller) observeCacheWorker(controller);
+    if (latestCacheWorker === worker) {
+      const revision = typeof value?.revision === 'string' && /^[a-f0-9]{64}$/.test(value.revision) ? value.revision : null;
+      const workerOfflineReady = typeof value?.offlineReady === 'boolean' ? value.offlineReady : null;
+      // An old active worker can serve online HTML for a newer deployment.
+      // Its readiness is evidence about its snapshot, not this page's assets.
+      report.cache = value ? { ...value, revision, workerOfflineReady,
+        offlineReady: pageRevision !== null && pageRevision === revision ? workerOfflineReady : null } : null;
+    }
     resolve(value);
     // Activation during an older probe needs a fresh integrity scan afterwards.
     if (entry.refresh && latestCacheWorker === worker) cacheStatus(worker);

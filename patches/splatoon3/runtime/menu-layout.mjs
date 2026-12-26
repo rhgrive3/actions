@@ -146,6 +146,9 @@ function decorateStageSettings(menus, scr, match, tickets) {
   options.setAttribute('aria-haspopup', 'dialog');
   options.setAttribute('aria-expanded', 'false');
   start.before(options);
+  // Keep the launch blocker beside START, not in the hidden settings store.
+  const nativeRuleReason = match.querySelector('[data-native-rule-reason]');
+  if (nativeRuleReason) foot.append(nativeRuleReason);
   refresh();
   start.querySelector('.iw-btn__label').textContent = L('BATTLE!', 'バトル開始');
   for (const chip of [weapon, look]) chip.setAttribute('aria-label', chip.textContent.trim());

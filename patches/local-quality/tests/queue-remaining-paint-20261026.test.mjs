@@ -44,6 +44,10 @@ const nativeContactOwners = [
 // Curved ink-spatter masks (kinds 20 and 21), subsequently added to the
 // source chain. Every new byte is replayed on the older owners.
 const inkSpatterOwners = [
+  // The native detail replay records the accepted rectangle before enqueue.
+  ['    const q = this.quads++;', `    const detail = this.nativeDetail;
+    if (detail && (detail.authoredMode || G.netm)) detail.recordAuthoredQuad(f,u0,u1,v0,v1,lu,lv,dn,R,team,seed,kind,sdu,sdv,sa,tn,dT,dripOnly);
+    const q = this.quads++;`],
   ['  splat(center, radius, team, opts = {}) {\n', '  splat(center, radius, team, opts = {}) {\n    if (opts.footprint === SPATTER_VOLLEY_FOOTPRINT) { radius *= SPATTER_VOLLEY_SCALE; opts = { ...opts, footprint: SPATTER_FOOTPRINT }; }\n'],
   ["'ink-blast-rectified': 19 };", "'ink-blast-rectified': 19, 'ink-spray': 20, 'ink-drip': 21 };"],
   ['1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42];', '1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.42, 1.74, 1.74];'],

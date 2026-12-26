@@ -81,12 +81,32 @@ export const SPECIAL_PROJECTILE_MODELS = Object.freeze({
   booyahBomb: { model: 'spBooyahBall', scale: 1.25, along: false, spin: true },
   ultraStamp: { model: 'spUltraStamp', scale: 0.85, along: true, tumble: true, hideBlob: true },
 });
+function projectileInkMaterial(THREE,color) {
+  return new THREE.MeshStandardMaterial({ color, emissive:color, emissiveIntensity:.08, roughness:.42, metalness:.1 });
+}
+export function buildSpecialProjectileModel(THREE,id,color) {
+  const spec = SPECIAL_PROJECTILE_MODELS[id];
+  if (!spec) return null;
+  const model = buildSubModel(THREE,spec.model,projectileInkMaterial(THREE,color));
+  model?.root.scale.setScalar(spec.scale);
+  return model;
+}
 // Models of the objects a special leaves in the world (objectModel below).
 const SPECIAL_OBJECT_MODELS = Object.freeze({
   superChump: ['spChumpDecoy'], tripleInkstrike: ['spInkstrikeBeacon', 'spInkstrikeTornado'],
   waveBreaker: ['spWaveBreaker', 'spWaveRing'], splattercolorScreen: ['spScreenJar'], crabTank: ['spCrabBall'],
 });
 /** Shared models this kit can show. Each is built once per thread; without this the first use builds it mid-match. */
+export function buildWailTailSpeaker(THREE,color) {
+  return buildSubModel(THREE,'spKillerSpeaker',projectileInkMaterial(THREE,color));
+}
+export function retireWailTailSpeaker(mesh) { disposeModel(mesh); }
+export function createZipTether(THREE,color) {
+  const mesh=new THREE.Mesh(new THREE.CylinderGeometry(.035,.05,1,8,1,true).translate(0,.5,0),
+    new THREE.MeshStandardMaterial({color,roughness:.15}));
+  mesh.name='zipcaster-tether';
+  return mesh;
+}
 export function kitModelIds(weapon) {
   const special = weapon?.special, sub = weapon?.sub;
   const ids = (SPECIAL_DEVICES[special] || []).map(d => d.model);
@@ -355,6 +375,11 @@ export function installSpecialModels(api) {
     speakerCandidates.add(e.actor);
   }
   api.on?.('all:special', e => { if (!e?.actor?.remote) observeSpeaker(e); });
+  Projectiles.prototype.observeWorkerWailVisual=observeSpeaker;
+  Projectiles.prototype.workerWailEndpoint=function(actor,activation,index){
+    const row=speakerMarks.get(actor);
+    return row?.activation===activation?row.entries[index]?.target:null;
+  };
   // Called only after the network replay owner accepts the event, including
   // when optional FX are absent or disabled.
   api.specialModelsReplay = e => { observeSpeaker(e); krakenJumps.observe(e); };
@@ -366,7 +391,7 @@ export function installSpecialModels(api) {
       let record = slots.get(index);
       if (record && record.activation !== activation) { disposeModel(record.holder); slots.delete(index); record = null; }
       if (!record) {
-        const model = buildSubModel(THREE, 'spKillerSpeaker', inkMat(colorOf(actor))), holder = new THREE.Group();
+        const model = buildWailTailSpeaker(THREE,colorOf(actor)), holder = new THREE.Group();
         holder.name = 'killer-wail-surviving-speaker'; holder.add(model.root); G.scene?.add?.(holder);
         record = { activation, holder }; slots.set(index, record);
       }
@@ -474,10 +499,7 @@ export function installSpecialModels(api) {
       }
     }
   }
-  function syncWorld(system, dt) {
-    syncTailSpeakers(system);
-    const live = system._s3AllSpecialObjects || [];
-    const shown = system[OBJECTS] ||= new Map();
+  function syncPlacedModels(system, live, dt, shown = (system[OBJECTS] ||= new Map())) {
     for (const o of live) {
       if (!o || o.dead) continue;
       let pres = shown.get(o);
@@ -495,39 +517,69 @@ export function installSpecialModels(api) {
       let disposed=false;
       for(const [o,pres] of shown)if(o.dead||(disposed?!live.includes(o):!liveObjects.has(o))){disposeModel(pres.group);shown.delete(o);disposed=true;}
     } finally {liveObjects.clear();if(!nested)liveness.busy=false;}
+  }
+  Projectiles.prototype.presentWorkerPlacedSpecialModels = function (list,dt,shown) { syncPlacedModels(this,list,dt,shown); };
+  function syncWorld(system, dt) {
+    syncTailSpeakers(system);
+    syncPlacedModels(system,system._s3AllSpecialObjects || [],dt);
+  }
+  function syncSpecialProjectileModels(system,dt,workerOwner) {
     // Projectiles (pooled records: key on identity + activation seed).
-    const rounds = system[ROUNDS] ||= new Map(), list = system.list || [];
+    const list = system.list ?? [];
+    let rounds = system[ROUNDS];
+    if (!rounds && !list.some(p=>Object.hasOwn(SPECIAL_PROJECTILE_MODELS,p?.wid))) return;
+    if (!rounds) system[ROUNDS] = rounds = new Map();
     let seen=roundSeen.get(system);if(!seen){seen=new Set();roundSeen.set(system,seen);}seen.clear();
     for (const p of list) {
       const spec = SPECIAL_PROJECTILE_MODELS[p?.wid];
-      if (!spec || !p.pos) continue;
+      if (!spec?.model || !p.pos) continue;
       let r = rounds.get(p);
       const changed=!r||r.identityWid!==p.wid||r.identitySeed!==p.seed||r.identitySpecialSeed!==p.s3AllSpecialSeed;
       const tag=changed?`${p.wid}:${p.s3AllSpecialSeed ?? p.seed}`:r.tag;
-      if (r && r.tag !== tag) { disposeModel(r.group); rounds.delete(p); r = null; }
+      if (r && (r.tag !== tag || r.workerOwner !== workerOwner)) { disposeModel(r.group); rounds.delete(p); r = null; }
       if (!r) {
-        const m = buildSubModel(THREE, spec.model, inkMat(colorOf(p.owner, p.team)));
+        const m = buildSpecialProjectileModel(THREE,p.wid,colorOf(p.owner,p.team));
         if (!m) continue;
         r = { group: new THREE.Group(), model: m, tag, spin: 0 };
         r.group.userData.s3SpecialRound = p.wid;
-        m.root.scale.setScalar(spec.scale);
         r.group.add(m.root); G.scene?.add?.(r.group); rounds.set(p, r);
       }
       r.identityWid=p.wid;r.identitySeed=p.seed;r.identitySpecialSeed=p.s3AllSpecialSeed;
       seen.add(p);
-      if (spec.hideBlob) { p.vis = 1e-4; p.sats = 0; }
+      r.workerOwner = workerOwner;
+      if (workerOwner) {
+        r.group.visible = !p._viewHidden && !(p.delay > 0);
+        if (!r.group.visible) continue;
+      } else {
+        r.group.visible = true;
+        if (spec.hideBlob) { p.vis = 1e-4; p.sats = 0; }
+      }
       r.group.position.copy(p.pos);
       if (spec.along && p.vel?.lengthSq?.() > 1e-6) { v.copy(p.vel).normalize(); r.group.quaternion.setFromUnitVectors(fwd, v); }
-      if (spec.tumble) { r.spin += dt * 9; r.model.root.rotation.x = r.spin; }
-      if (spec.spin && r.model.groups.ribbons) r.model.groups.ribbons.rotation.y += dt * 6;
+      if (spec.tumble) {
+        r.spin = workerOwner ? Math.max(0,p.age || 0) * 9 : r.spin + dt * 9;
+        r.model.root.rotation.x = r.spin;
+      }
+      if (spec.spin && r.model.groups.ribbons) {
+        const rotation = r.model.groups.ribbons.rotation;
+        rotation.y = workerOwner ? Math.max(0,p.age || 0) * 6 : rotation.y + dt * 6;
+      }
     }
     for (const [p, r] of rounds) if (!seen.has(p)) { disposeModel(r.group); rounds.delete(p); }
     seen.clear();
   }
+  Projectiles.prototype.syncWorkerSpecialRounds = function (owner) {
+    if (owner) syncSpecialProjectileModels(this,0,owner);
+  };
+  Projectiles.prototype.retireWorkerSpecialRounds = function (owner) {
+    const rounds = this[ROUNDS];
+    if (!owner || !rounds) return;
+    for (const [p,r] of rounds) if (r.workerOwner===owner) { disposeModel(r.group); rounds.delete(p); }
+  };
   const update = Projectiles.prototype.update;
   Projectiles.prototype.update = function (dt, ...args) {
     const out = update.call(this, dt, ...args);
-    if (dt > 0) syncWorld(this, dt);
+    if (dt > 0) { syncWorld(this,dt); syncSpecialProjectileModels(this,dt,false); }
     return out;
   };
   const clear = Projectiles.prototype.clear;
@@ -664,8 +716,7 @@ export function installSpecialModels(api) {
   }
   function zipLine(ch, s, state, on) {
     if (!s.line && on) {
-      s.line = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 1, 8, 1, true).translate(0, 0.5, 0),
-        new THREE.MeshStandardMaterial({ color: ch.color || colorOf(ch.actor), roughness: 0.15 }));
+      s.line = createZipTether(THREE,ch.color || colorOf(ch.actor));
       G.scene?.add?.(s.line);
     }
     if (!s.line) return;
@@ -683,7 +734,8 @@ export function installSpecialModels(api) {
     const poseOptions=lease.frames[depth]||{dt:0,speed:0};if(depth<8)lease.frames[depth]=poseOptions;
     poseOptions.dt=dt;poseOptions.speed=0;
     try {
-    const a = ch.actor, state = a._s3AllSpecialState?.id === s.id ? a._s3AllSpecialState : null, t = G.time || 0;
+    const a = ch.actor, state = a._s3AllSpecialState?.id === s.id ? a._s3AllSpecialState :
+      s.id === 'zipcaster' ? a.specialActive?.workerZip : null, t = G.time || 0;
     let hideWeapon = false, hideKid = false;
     let speedReady = false;
     let speakerDeployAge = NaN, speakerDeploy = 0, speakerYaw, speakerSin = 0, speakerCos = 1, speakerGlow;

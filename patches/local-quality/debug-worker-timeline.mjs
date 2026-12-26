@@ -127,7 +127,7 @@ export function createMatchWorkerTimeline(sink, {now=()=>performance.now(),
   let aligned=0, pingAnchors=0, passiveAnchors=0, badPings=0, pingTimeouts=0, lostSamples=0, invalidSamples=0;
   let lastAlignedAt=null, lastAlignment='no-step-samples', discardedSeconds=0;
   const recent=[], rejected=Object.create(null), totals=Object.create(null);
-  const metrics=['mailboxMs','roundTripMs','enqueueToHandlerMs','workerServiceMs','workerSimulationMs',
+  const metrics=['mailboxMs','sampledPacketMailboxMs','roundTripMs','enqueueToHandlerMs','workerServiceMs','workerSimulationMs',
     'workerPackMs','deliveryUnassignedMs','mainApplyMs','localAckWorkMs'];
   function count(key,value) {
     if(!stampOk(value))return;
@@ -163,7 +163,7 @@ export function createMatchWorkerTimeline(sink, {now=()=>performance.now(),
       sampledReceipts:accepted,alignedReceipts:aligned,locallyTimedOnly:accepted-aligned,lostSamples,invalidSamples,pendingSamples:pending.size,
       alignmentReasons:{...rejected}},lastAlignment,lastAlignedAt,discardedSimulationMs:Math.round(discardedSeconds*1000),
       summary:Object.fromEntries(metrics.map(key=>[key,stats(key)])),last:last?{...last}:null,
-      notes:'Match-only. Mean/percentiles/max use at most the last '+HEALTH_WINDOW+' sampled replies; count/cumulativeMs cover the capture. ACK age is first enqueue to main receipt; local ACK work is apply-independent JS recycle/pump. RTT includes Worker service. Unassigned = same-reply RTT minus Worker-local service; not GPU wait or browser scheduling in isolation.'};
+      notes:'Match-only. Mean/percentiles/max use at most the last '+HEALTH_WINDOW+' sampled replies; count/cumulativeMs cover the capture. mailboxMs is oldest batch enqueue to dispatch, including any copy/other work; sampledPacketMailboxMs starts after the tagged packet copy (or enqueue if not copied). Neither is exclusive CPU/Worker idleness. ACK age is first enqueue to main receipt; local ACK work is apply-independent JS recycle/pump. RTT includes Worker service. Unassigned = same-reply RTT minus Worker-local service; not GPU wait or browser scheduling in isolation.'};
   };
   const live=()=>!stopped&&sink.captureEpoch===epoch;
   const callerWork = new Set(['admit','clone','send','data','present','ack']);
@@ -178,7 +178,7 @@ export function createMatchWorkerTimeline(sink, {now=()=>performance.now(),
       ...(evidence?{evidence}:{}),taskId:sample,
       execution:mainWork || domain==='worker',
       partition:mainWork?(frame?.id!=null?'frame':'outside'):
-        kind.includes('delivery')||id==='mailbox'||id==='rtt'?'wait':'outside'});
+        kind.includes('delivery')||id==='mailbox'||id==='batch-mailbox'||id==='rtt'?'wait':'outside'});
   };
   function calibrate(post, bootstrap=false) {
     if (!live() || !stampOk(timeOrigin) || !post) return;
@@ -243,9 +243,14 @@ export function createMatchWorkerTimeline(sink, {now=()=>performance.now(),
       const {sample,send,afterSend,timing,bytes}=row;
       const workerServiceMs=w.post-w.enter,roundTripMs=arrive-send;
       const deliveryUnassignedMs=roundTripMs>=workerServiceMs?roundTripMs-workerServiceMs:null;
-      const oldest=timing.oldestQueued??timing.queued, mailboxMs=send-oldest, enqueueToHandlerMs=arrive-oldest;
+      const oldest=timing.oldestQueued??(row.first===row.id?timing.queued:null);
+      const sampled=timing.cloneEnd??timing.queued;
+      const batchAge=validRange(oldest,timing.queued)&&validRange(timing.queued,send);
+      const sampledWait=validRange(timing.queued,sampled)&&validRange(sampled,send);
+      const mailboxMs=batchAge?send-oldest:null, enqueueToHandlerMs=batchAge?arrive-oldest:null;
+      const sampledPacketMailboxMs=sampledWait?send-sampled:null;
       const measured={taskId:sample,first:row.first,last:row.id,roundTripMs,workerServiceMs,
-        workerSimulationMs:w.stepped-w.enter,workerPackMs:w.post-w.stepped,deliveryUnassignedMs,mailboxMs,enqueueToHandlerMs,mainApplyMs:null,localAckWorkMs:null};
+        workerSimulationMs:w.stepped-w.enter,workerPackMs:w.post-w.stepped,deliveryUnassignedMs,mailboxMs,sampledPacketMailboxMs,enqueueToHandlerMs,mainApplyMs:null,localAckWorkMs:null};
       if(recent.length===HEALTH_WINDOW)recent.shift();
       recent.push(measured);
       for(const key of metrics)count(key,measured[key]);
@@ -287,14 +292,19 @@ export function createMatchWorkerTimeline(sink, {now=()=>performance.now(),
       record(sample,'admit','worker-main-admission',timing.begin,timing.queued,'main','main',null,'measured',context,null,timing.frame);
       if(validRange(timing.cloneStart,timing.cloneEnd))
         record(sample,'clone','worker-mailbox-js-clone',timing.cloneStart,timing.cloneEnd,'main','main','admit','measured',null,null,timing.frame);
-      record(sample,'mailbox','worker-mailbox-wait',timing.cloneEnd??timing.queued,send,'main','main',
-        timing.cloneEnd!=null?'clone':'admit','measured');
-      record(sample,'post-entry','worker-main-dispatch-entry',send,send,'main','main','mailbox','measured','authoritative input enters postMessage');
+      // The stride may tag a newer row of a coalesced batch. The oldest
+      // enqueue and this row's post-copy mailbox wait are different brackets.
+      // Do not chain the inclusive batch age into the tagged row's causal path.
+      if(batchAge)record(sample,'batch-mailbox','worker-batch-enqueue-to-dispatch',oldest,send,'main','main',null,'measured',
+        'Oldest packet to batch dispatch; includes overlapping JS/copy and queue time, not exclusive CPU or Worker wait.');
+      if(sampledWait)record(sample,'mailbox','worker-mailbox-wait',sampled,send,'main','main',
+        timing.cloneEnd!=null?'clone':'admit','measured','Tagged packet only, starting after the waiting copy if present.');
+      record(sample,'post-entry','worker-main-dispatch-entry',send,send,'main','main',sampledWait?'mailbox':null,'measured','authoritative input enters postMessage');
       record(sample,'send','worker-main-post-api',send,afterSend,'main','main','post-entry','measured',
         'transferBuffers='+bytes[0]+'; transferCapacityBytes='+bytes[1]+'; sharedBuffersInList='+bytes[2],null,row.postFrame);
-      record(sample,'rtt','worker-round-trip',send,arrive,'main','main','mailbox','measured','inclusive, not additive');
+      record(sample,'rtt','worker-round-trip',send,arrive,'main','main',sampledWait?'mailbox':null,'measured','inclusive, not additive');
       const out=registered && validRange(send,w.enter+c.offsetMs), inbound=registered && validRange(w.post+c.offsetMs,arrive);
-      if(out)record(sample,'out','worker-outbound-delivery',send,w.enter+c.offsetMs,'main','main','mailbox','estimated',
+      if(out)record(sample,'out','worker-outbound-delivery',send,w.enter+c.offsetMs,'main','main',sampledWait?'mailbox':null,'estimated',
         'includes post/API, transport, scheduling and browser data access',c.errorMs);
       record(sample,'sim','worker-simulate',w.enter,w.stepped,'worker',clock,out?['post-entry','out']:'post-entry','measured',context);
       const back=classifiedTransfer([data.cells?.buffer,data.atlas?.buffer].filter(Boolean));

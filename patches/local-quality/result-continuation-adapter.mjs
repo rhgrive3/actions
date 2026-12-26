@@ -1,4 +1,17 @@
 export function adaptResultContinuation(rel, code, once) {
+
+  if (rel === 'src/game/showcase.js') {
+    code = "import { prepareDeferredResultPodium, drawCommittedResultComposite, commitContextResultPresentation } from '../../patches/local-quality/result-continuation.mjs';\n" + code;
+    code = once(code, "  render() {\n    if (this._pq.length)", "  render() {\n    if (G.game?._iwDeferredResultPodium) prepareDeferredResultPodium(this, G);\n    let _iwSubmittedResult = null;\n    if (this._pq.length)", 'result backlog before showcase execution');
+    code = once(code,
+      "      this.compMat.uniforms.uOpacity.value = opacity;\n      r.render(this.compScene, this.compCam);",
+      "      this.compMat.uniforms.uOpacity.value = opacity;\n      if (om === 'results' && this.mode === 'results' && prevRT == null && opacity > 0 && G.game?.R?._iwResultSheet) {\n        _iwSubmittedResult = drawCommittedResultComposite(this, G, true, () => r.render(this.compScene, this.compCam));\n      } else r.render(this.compScene, this.compCam);",
+      'result actual default-framebuffer composite');
+    code = once(code,
+      "    r.setClearColor(this._clr, prevAlpha);\n    r.autoClear = prevAuto;\n  }",
+      "    r.setClearColor(this._clr, prevAlpha);\n    r.autoClear = prevAuto;\n    if (_iwSubmittedResult) commitContextResultPresentation(G.game?.R, G, document, _iwSubmittedResult);\n  }",
+      'result successful draw and renderer cleanup acknowledgment');
+  }
   if(rel==='src/ui/menus.js'){
     code="import { clearContinuation, continuationNavigation, resultChangeButton, resultKeepButton, augmentContinuationLoadout } from '../../patches/local-quality/result-continuation.mjs';\n"+code;
     code=once(code,"    if (name === prev && !force) return;", "    if (name === prev && !force) return;\n    continuationNavigation(this, name, opts);",'continuation native navigation invalidation');
@@ -12,10 +25,38 @@ export function adaptResultContinuation(rel, code, once) {
       "      : online ? null : this._btn({ id: 'rematch', label: 'REMATCH', icon: GLYPHS.reset, cls: 'iw-btn--wide iw-btn--primary iw-in iw-in--pop', sound: 'ui_confirm', accept: () => {\n        safeCall(() => this.api.rematch && this.api.rematch());\n      } });",
       "      : online ? null : this._btn({ id: 'rematch', label: 'REMATCH', icon: GLYPHS.reset, cls: 'iw-btn--wide iw-btn--primary iw-in iw-in--pop', sound: 'ui_confirm', accept: () => {\n        safeCall(() => this.api.prepareMatch?.());\n        safeCall(() => this.api.rematch && this.api.rematch());\n      } });",
       'standard rematch prepares match before restarting');
-    return once(code,'hostBack ? null : lobbyPill, rematch, home','hostBack ? null : lobbyPill, onlineTurf ? resultKeepButton(this, d) : rematch, resultChangeButton(this, d), home','continuation Turf result choice');
+    code=once(code,"    const el = h('div', { class: 'iw-screen iw-results'", `    const keepGoing = onlineTurf ? resultKeepButton(this, d) : null;
+    const changeGear = resultChangeButton(this, d);
+    const el = h('div', { class: 'iw-screen iw-results'`, 'allocate result actions once for layout and navigation');
+    code=once(code,'hostBack ? null : lobbyPill, rematch, home','hostBack ? null : lobbyPill, onlineTurf ? keepGoing : rematch, changeGear, home','continuation Turf result choice');
+    return once(code,`      el, initial: rematch || home,
+      onNav: (dir) => {`, `      el, initial: keepGoing && !keepGoing.disabled ? keepGoing : (rematch || changeGear || home),
+      onNav: (dir) => {
+        if (this._modal) return false;`, 'results focus primary action and let the active modal handle navigation');
   }
   if(rel==='src/main.js'){
-    code="import { restoreResultShowcase } from '../patches/local-quality/result-continuation.mjs';\n"+code;
+    code="import { restoreResultShowcase, presentResultPodium, reportCommittedContextResult, retireSupersededContextResult } from '../patches/local-quality/result-continuation.mjs';\nimport { turfPoints as committedResultTurfPoints } from '../patches/splatoon3/runtime/special-paint-rate.mjs';\n"+code;
+    code=once(code,
+      "      if (state === 'judge') this._judge();",
+      "      if (state === 'judge') {\n        if (this.R?._contextLost || this.R?._iwResultSheet) reportCommittedContextResult(G, match, committedResultTurfPoints);\n        this._judge();\n      }",
+      'admitted offline state result to existing fallback');
+    code=once(code,
+      "    this._attractShot();\n    this.hud?.setVisible(false);",
+      "    this._attractShot();\n    retireSupersededContextResult(this, G, m);\n    this.hud?.setVisible(false);",
+      'retire result dialog only after the new lobby world has committed');
+    code=once(code,
+      "    this.minimap.setViewerTeam(0);",
+      "    retireSupersededContextResult(this, G, m);\n    this.minimap.setViewerTeam(0);",
+      'retire result dialog only after the new offline match has committed');
+    code=once(code,
+      "    this.minimap.setViewerTeam(m.local ? m.local.team : 0);",
+      "    retireSupersededContextResult(this, G, m);\n    this.minimap.setViewerTeam(m.local ? m.local.team : 0);",
+      'retire result dialog only after the new network match has committed');
+
+    const _bossCommittedPodium = 'this.showcase.showResults(0, won, G.teamColors[0], top.map((a) => ({ weapon: a.weaponId, style: a.character.style || { hair: a.slot % 4, skin: (a.slot * 3) % 4 }, name: a.name })))';
+    const _turfCommittedPodium = 'this.showcase.showResults(podiumTeam, true, G.teamColors[podiumTeam], team.map((a) => ({ weapon: a.weaponId, style: a.character.style || { hair: a.slot % 4, skin: (a.slot * 3) % 4 }, name: a.name })))';
+    for (const podium of [_bossCommittedPodium, _turfCommittedPodium]) code=once(code, podium,
+      'presentResultPodium(this, m, () => '+podium+')','result visual only held across loss');
     code="import { chooseOnlineContinuation } from '../patches/splatoon3/runtime/disconnect-fidelity.mjs';\n"+code;
     code=once(code,'      quitMatch: () => self.quitToMenu(),', `      netContinue: (choice) => {
         if (self.match?.mode !== 'turf' || self.match.state !== 'results' || !G.netm) return false;

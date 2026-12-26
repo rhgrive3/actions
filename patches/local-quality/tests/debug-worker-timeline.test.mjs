@@ -1,9 +1,15 @@
+import { snapshotWorkerWorldModels } from '../../splatoon3/runtime/match-world-models.mjs';
+import { snapshotWeaponCanopies } from '../../splatoon3/runtime/match-weapon-view.mjs';
+import { specialGaugeFraction } from '../../splatoon3/runtime/storm-effects.mjs';
+import { snapshotFlyingEffects } from '../../splatoon3/runtime/match-flying-view.mjs';
+import { dirtyCells, fields } from '../../splatoon3/runtime/match-bridge.mjs';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createDebugTimeline,packTimelineForCopy,expandTimelineEvents} from '../debug-common-timeline.mjs';
 import {createFrameTimingProbe} from '../range-frame-profiler.mjs';
+import {createMailbox} from '../../splatoon3/runtime/match-bridge.mjs';
 import { workerClockAnchor, workerClockFit, createMatchWorkerTimeline, reportWorkerCapabilities } from '../debug-worker-timeline.mjs';
 
 test('repeat asymmetric ping anchors bound clock offset, one possible ping is not alignment', () => {
@@ -118,25 +124,65 @@ test('bounded pending telemetry, SAB support is not inferred match use or actual
   assert.equal(fields.find(([k])=>k==='worker:engine-delivery-breakdown')[1].status,'unavailable');
 });
 
+const readMatchRuntime = file =>
+  readFileSync(new URL('../../splatoon3/runtime/' + file, import.meta.url), 'utf8');
+const plainRuntime = code => code.replace(/^import [^;]+;\n/gm, '').replace(/^export /gm, '');
+
+function runMatchWorkerListener(worker, code, env) {
+  // The handler is extracted from the real Worker, so its new boot side effect
+  // needs the real rule installer as well. The existing simulation/timer probes
+  // are synthetic, but the installer and its rules run in each separate realm.
+  const installerPath = worker.match(/^import \{ installCustomMatch \} from '\.\/((?:custom-match|custom-match-install)\.mjs)';$/m)?.[1];
+  assert.ok(installerPath, 'Worker rule installer import');
+  const owner = readMatchRuntime(installerPath);
+  // The standalone owner has no screen code. Also support the prior combined
+  // source while comparing the fixture against the failing revision.
+  const screen = owner.indexOf('// ---------------------------------------------------------------- settings UI');
+  const installer = plainRuntime(owner.slice(0, screen < 0 ? owner.length : screen)
+    .replace(/^export \* from [^;]+;\n/gm, ''));
+  const gear = readMatchRuntime('gear.mjs').match(
+    /^const gearFinalizers = new Set\(\);\n[^]*?^export function addGearFinalizer[^\n]+/m)?.[0];
+  assert.ok(gear, 'actual gear finalizer registration');
+  return vm.runInNewContext([
+    'const { installCustomMatch, gearFinalizers } = (() => {',
+    plainRuntime(readMatchRuntime('custom-match-rules.mjs')),
+    plainRuntime(gear),
+    installer,
+    'return { installCustomMatch, gearFinalizers }; })();',
+    `class Match { setup() { this.actors = []; } }
+class Projectiles { applyHit(_attacker, _victim, damage) { return damage; } }
+const WEAPONS = {}, initialRules = new WeakMap();
+G.projectiles = Object.assign(new Projectiles(), { inkFlight: { time: 0 }, list: [], bombs: [] });`,
+    code,
+    `listen();
+const selected = new Match();
+initialRules.set(selected, { mutators: { damage: 2 } });
+selected.setup();
+if (selected.s3Custom?.mutators.damage !== 2 ||
+    G.projectiles.applyHit(null, null, 3) !== 6 || gearFinalizers.size !== 1)
+  throw Error('match timeline fixture did not install the actual Worker rules');`,
+  ].join('\n'), env);
+}
+
 test('real Worker frame/handler preserve reply/step order byte for byte; off sends no probe and reads no timer', async () => {
   const code=readFileSync(new URL('../../splatoon3/runtime/match-simulation.mjs',import.meta.url),'utf8');
   const frame=code.slice(code.indexOf('function frame('),code.indexOf('export function listen()'));
   const listen=code.slice(code.indexOf('export function listen()')).replace('export function','function');
   const experiment=async enabled=>{
     const calls=[], replies=[];let clocks=0;
-    const G={match:{state:'playing'},paint:{_workerDirty:new Set()}};
+    const G={ game:{}, match:{state:'playing',actors:[],local:{team:0}}, paint:{_workerDirty:new Set(),grid:new Uint8Array(),counts:[0,0]}, input:{}, rig:{} };
     const self={postMessage(data,transfer){replies.push(structuredClone(data,transfer ? {transfer}:undefined));}};
-    const result=vm.runInNewContext(frame+listen+'\nlisten()',{
+    const result=runMatchWorkerListener(code,frame+listen,{
       G, self, performance:{timeOrigin:50_000,now:()=>++clocks},
       beginAtlas:()=>calls.push('atlas'), step:(packet,hidden)=>calls.push([packet.id,hidden]),
-      resetAtlas:()=>calls.push('reset'), proof:()=>[true,'playing',6.5,true],m:new Map(),
+      resetAtlas:()=>calls.push('reset'), finishAtlas:()=>new Float64Array(), verify:false, dirtyCells, fields, snapshotWeaponCanopies, specialGaugeFraction, snapshotFlyingEffects, snapshotWorkerWorldModels, shotId:p=>p.id,
       deadline:null,events:[],wakes:new Set()
     });
     assert.equal(result,undefined);
-    const d={type:'steps', frames:[{id:1,count:2,random:[]},{id:2,count:1,random:[]} ]};
+    const d={type:'steps', frames:[{id:1,count:2},{id:2,count:1}]};
     if(enabled)d.timelineTag='sample';
     await self.onmessage({data:d});
-    const snapshot=replies.at(-1);const instrumentation=snapshot.workerTimeline;
+    const snapshot=replies.at(-1);assert.equal(snapshot.type,'frame',snapshot.message);const instrumentation=snapshot.workerTimeline;
     delete snapshot.workerTimeline;
     return {calls,replies,clocks,instrumentation,self};
   };
@@ -157,11 +203,11 @@ test('actual Match Worker replies: historical calibration can outlive all aligne
   const entry=code.slice(code.indexOf('function frame(')).replace('export function','function');
   const base=120088.5,tm0=1_700_000_000_000;
   let main=121000,worker=main-base,reads=0,response,physics=36,assembly=4;
-  const G={match:{state:'playing'},paint:{_workerDirty:new Set()}};
+  const G={ game:{}, match:{state:'playing',actors:[],local:{team:0}}, paint:{_workerDirty:new Set(),grid:new Uint8Array(),counts:[0,0]}, input:{}, rig:{} };
   const self={postMessage(message,transfer){response=structuredClone(message,transfer?{transfer}:undefined);}};
-  vm.runInNewContext(entry+'\nlisten()',{
+  runMatchWorkerListener(code,entry,{
     G,self,performance:{timeOrigin:tm0+base,now:()=>{reads++;return worker;}},
-    beginAtlas(){},step(){worker+=physics;},proof(){worker+=assembly;return [1,'playing',3];},
+    beginAtlas(){},step(){worker+=physics;},finishAtlas(){worker+=assembly;return new Float64Array();}, verify:false, dirtyCells, fields, snapshotWeaponCanopies, specialGaugeFraction, snapshotFlyingEffects, snapshotWorkerWorldModels, shotId:p=>p.id,
     resetAtlas(){},deadline:null,events:[],wakes:new Set()
   });
   assert.equal(response.type,'boot');assert.equal(reads,0);
@@ -176,10 +222,10 @@ test('actual Match Worker replies: historical calibration can outlive all aligne
     assert.equal(tracer.clockReply(response,main),true);
   }
   async function envelope(id,at,outbound,inbound,lead=0){
-    main=at;const packet={type:'steps',frames:[{id,count:1,random:[]}]};
+    main=at;const packet={type:'steps',frames:[{id,count:1}]};
     tracer.dispatch(packet,[],{begin:at-lead-1,queued:at-lead},()=>{});
     worker=at+outbound-base;await self.onmessage({data:packet});
-    assert.equal(response.type,'frame');assert.equal(response.id,id);
+    assert.equal(response.type,'frame',response.message);assert.equal(response.id,id);
     // Simulated transport/scheduling is causal; Worker timing fields come
     // from the actual production handler, never a handwritten result.
     main=worker+base+inbound;
@@ -246,4 +292,68 @@ test('actual Copy retains the bounded match Worker summary; resetting excludes o
  assert.deepEqual(fresh.summary.deliveryUnassignedMs,
   {samples:0,count:0,meanMs:null,p50Ms:null,p95Ms:null,p99Ms:null,maxMs:null,cumulativeMs:null});
  profile.dispose();
+});
+
+
+test('the real mailbox can tag a later packet; its delay does not replace oldest-batch age',()=>{
+  let t=0,message;
+  const sink=createDebugTimeline({now:()=>t});
+  const trace=createMatchWorkerTimeline(sink,{now:()=>t,timeOrigin:500,stride:16});
+  const timing=new Map(),batch=sink.beginFrame(0);
+  t=2;sink.endFrame(batch);
+  const mailbox=createMailbox((pack,buffers)=>{
+    const sampled=pack.frames.find(f=>timing.has(f.id)&&trace.wants(f.id));
+    if(!sampled)return;
+    const stamp=timing.get(sampled.id);
+    stamp.oldestQueued=timing.get(pack.frames[0].id).queued;
+    trace.dispatch(pack,buffers,stamp,()=>{message=structuredClone(pack);t=31;});
+  });
+  for(let id=1;id<=13;id++){
+    mailbox.put({id,count:1});
+    if(id<12)mailbox.complete(id,id,[]);
+  }
+  t=5;timing.set(14,{queued:t});mailbox.put({id:14,count:1});
+  t=10;timing.set(15,{queued:t});mailbox.put({id:15,count:1});
+  t=20;timing.set(16,{begin:17,queued:t});
+  mailbox.put({id:16,count:1},frame=>{
+    const stamp=timing.get(16);stamp.cloneStart=t;
+    const copy=structuredClone(frame);t=22;stamp.cloneEnd=t;return copy;
+  });
+  t=30;mailbox.complete(12,12,[]);
+  assert.deepEqual(message.frames.map(f=>f.id),[14,15,16]);
+  assert.equal(t,31);
+  t=61;trace.receive({first:14,id:16,count:3,workerTimeline:{
+    token:message.timelineTag,origin:500,enter:35,stepped:46,post:52}},60,61);
+  t=64;sink.beginFrame(64);
+  const receipt=expandTimelineEvents(JSON.parse(JSON.stringify(packTimelineForCopy(sink.report()))));
+  const summary=sink.matchWorkerTelemetry().last;
+  const event=kind=>receipt.events.find(e=>e.kind===kind);
+  const early=event('worker-batch-enqueue-to-dispatch'), later=event('worker-mailbox-wait');
+  assert.deepEqual([summary.mailboxMs,summary.sampledPacketMailboxMs,summary.enqueueToHandlerMs],[25,8,55]);
+  assert.deepEqual([early.start,early.end,early.ms,early.execution,early.partition],[5,30,25,false,'wait']);
+  assert.deepEqual([later.start,later.end,later.ms,later.execution,later.partition],[22,30,8,false,'wait']);
+  assert.ok(event('worker-main-dispatch-entry').after.includes(later.id));
+  assert.ok(!event('worker-main-dispatch-entry').after.includes(early.id),'do not add the overlapping oldest age to a tagged packet chain');
+  assert.equal(receipt.budgets[0].outsideCallbackWallMs,7,'only admission, clone, post and receipt access count as outside main work');
+  assert.equal(receipt.budgets[0].confirmedWaitMs,null);
+  assert.equal(receipt.accounting.maxAbsBalanceErrorMs,0);
+  mailbox.close();
+});
+
+test('zero mailbox wait is measured; contradictory oldest input does not affect tagged wait',()=>{
+  for(const [older,batched] of [[undefined,false],[101,false],[undefined,true]]){
+    let t=100;
+    const sink=createDebugTimeline({now:()=>t});
+    const trace=createMatchWorkerTimeline(sink,{now:()=>t,timeOrigin:500});
+    const m=batched?{frames:[{id:15},{id:16}]}:{id:16};
+    trace.dispatch(m,[],{begin:98,queued:100,oldestQueued:older},()=>{});
+    t=112;trace.receive({first:batched?15:16,id:16,count:batched?2:1,workerTimeline:{
+      token:m.timelineTag,origin:500,enter:102,stepped:105,post:109}},110,112);
+    const row=sink.matchWorkerTelemetry().last;
+    assert.equal(row.sampledPacketMailboxMs,0);
+    const batchAgeKnown=!batched&&older===undefined;
+    assert.equal(row.mailboxMs,batchAgeKnown?0:null);
+    assert.equal(row.enqueueToHandlerMs,batchAgeKnown?10:null);
+    assert.equal(sink.report().events.some(x=>x.kind==='worker-batch-enqueue-to-dispatch'),batchAgeKnown);
+  }
 });

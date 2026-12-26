@@ -1,5 +1,5 @@
 // Build-only online entry ownership. No clipboard I/O, relay, geometry or theme
-// changes: this only retires stale reads when a newer user action owns entry.
+// changes: keep code-entry input mode in sync and retire stale clipboard actions.
 export function adaptOnlineAsyncEntry(rel, code) {
   if (rel !== 'src/ui/menus.js') return code;
   const start = code.indexOf('  _scr_online() {');
@@ -12,7 +12,16 @@ export function adaptOnlineAsyncEntry(rel, code) {
     online = online.replace(before, after);
   };
   once('    const nameRow = this._nameRow();', '    const nameRow = this._nameRow();\n    const retireNameEntry = () => { st.clipboardRevision++; clearTimeout(st.autoT); };\n    nameRow._input.addEventListener(\'focus\', retireNameEntry);\n    nameRow._input.addEventListener(\'input\', retireNameEntry);', 'name edit ownership');
-  once("input: 'kbm', alive: true, errT: 0", "input: 'kbm', alive: true, errT: 0, clipboardRevision: 0", 'state');
+  once("input: 'kbm', alive: true, errT: 0 };", `input: this._input, alive: true, errT: 0, clipboardRevision: 0 };
+    // Taking the caret is a new entry gesture even when no characters change.
+    const takeCodeEntry = () => { st.clipboardRevision++; clearTimeout(st.autoT); };`, 'entry state follows current input mode');
+  once("b.addEventListener('pointerdown', (e) => { e.preventDefault(); this._setFocus(join); enterEntry(i); });",
+    "b.addEventListener('pointerdown', (e) => { e.preventDefault(); takeCodeEntry(); this._setFocus(join); enterEntry(i); });", 'room slot claims entry');
+  once("codeInput.addEventListener('pointerdown', (e) => e.stopPropagation());",
+    "codeInput.addEventListener('pointerdown', (e) => { takeCodeEntry(); e.stopPropagation(); });", 'native caret claims entry even while focused');
+  once("codeInput.addEventListener('focus', () => { this._setFocus(join); enterEntry(firstEmpty()); });",
+    "codeInput.addEventListener('focus', () => { takeCodeEntry(); this._setFocus(join); enterEntry(firstEmpty()); });", 'native focus claims entry');
+  once('    const moveCaret = (d) => {', '    const moveCaret = (d) => {\n      takeCodeEntry();', 'hardware caret claims entry');
   once("    const exitEntry = () => { clearError();", "    const exitEntry = () => { st.clipboardRevision++; clearTimeout(st.autoT); clearError();", 'entry cancellation');
   for (const name of ['type = (c)', 'backspace = ()']) {
     once(`    const ${name} => {\n      if (st.busy) return;`, `    const ${name} => {\n      if (st.busy) return;\n      st.clipboardRevision++;`, name);

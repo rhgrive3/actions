@@ -1,4 +1,5 @@
-import fs from 'node:fs';import path from 'node:path';import vm from 'node:vm';import test from 'node:test';import assert from 'node:assert/strict';import{pathToFileURL}from'node:url';import{ROOT,EMITTED}from'./native-world-recovery-fixture.mjs';
+import fs from 'node:fs';import path from 'node:path';import vm from 'node:vm';import test from 'node:test';import assert from 'node:assert/strict';import{pathToFileURL}from'node:url';import{ROOT,EMITTED,createRecoveryFixture}from'./native-world-recovery-fixture.mjs';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 assert.equal(EMITTED,false,'Actual startup method extraction is source-only; use the native app browser lane for emitted Game');
 const { nativeSpawnYaw } = await import(pathToFileURL(path.join(ROOT, 'patches/native-stages/runtime/native-spawn.mjs')).href);
 const input=path.join(ROOT,'patches/reliability/tests/start.test.mjs'),url=pathToFileURL(input),text=fs.readFileSync(input,'utf8');
@@ -72,3 +73,73 @@ for (const online of [false, true]) {
   });
 }
 test('actual Game loop with frozen fatal page never advances or renders before common core patch',()=>{const raw=fs.readFileSync(path.join(ROOT,'inkwave-public/src/main.js'),'utf8'),at=raw.indexOf('  _loop() {'),end=raw.indexOf('\n  _frame(',at);assert(at>0&&end>at);let raf=0,clock=0,frame=0;const G={};const Game=vm.runInNewContext('class Game {'+raw.slice(at,end)+'};Game',{G,requestAnimationFrame(){raf++;}});const game=new Game();game.frozen=true;game._nativeWorldRecoveryFatal={error:Error('fault')};game.timer={update(){clock++;},getDelta(){return 1/60;}};game._frame=()=>{frame++;};for(let i=0;i<3;i++)game._loop();assert.equal(raf,3);assert.equal(clock,3);assert.equal(frame,0);});
+
+for(const online of [false,true]) test(`actual ${online?'online':'offline'} same-stage start awaits a whole-world GPU rebuild only after context replacement`,async()=>{
+  for(const stale of [false,true]) {
+    const r=await createRecoveryFixture({}, {modify({G}){G.renderer.properties={};}});
+    await r.build(r.game,{id:'a',name:'A'},()=>true);
+    const old=r.game.nativeWorld;
+    if(stale)r.G.renderer.properties={};
+
+    const h=boot(PRODUCTION,['world']);
+    if(online)h.cfg.roster=[{nid:1,team:0,slot:0,owner:h.G.net.myId,bot:false,weapon:'shooter'}];
+    h.context.nativeSpawnYaw=nativeSpawnYaw;
+    h.context.nativeStageEnabled=true;
+    h.context.NATIVE_IDS=['a'];
+    h.context.nativeWorldNeedsGpuRebuild=r.needsGpuRebuild;
+    h.game.nativeWorld=old;
+    h.game.layoutId='a';
+    h.game.mapDef=h.maps[1];
+    h.maps[1].nativeSource=true;
+    h.context.buildNativeWorld=async(_game,map,current)=>{
+      await h.phase('world');
+      await r.build(r.game,map,current);
+      h.game.nativeWorld=r.game.nativeWorld;
+    };
+    const pending=h.start(online);
+    if(stale){
+      assert.ok(await Promise.race([h.reached.world.promise.then(()=>true),pending.then(()=>false)]),'stale same-stage route must rebuild');
+      assert.equal(h.count('setup'),0,'match setup and visible intro must follow publication and warm-up');
+      assert.equal(h.count('clearPaint'),0,'do not bind the expired paint target');
+      assert.equal(h.game.nativeWorld,old);
+      h.gates.world.resolve();
+    }
+    await pending;
+    assert.equal(h.count('world'),stale?1:0);
+    assert.equal(h.count('clearPaint'),stale?0:1);
+    assert.equal(h.count('setup'),1);
+    assert.equal(old.disposed,stale);
+    assert.equal(h.game.nativeWorld===old,!stale);
+  }
+});
+
+
+test('actual nonlive renderer restore preserves the current native terminal recovery prompt but resumes ordinary results',()=>{
+  const raw=fs.readFileSync(path.join(ROOT,'inkwave-public/src/core/renderer.js'),'utf8');
+  const source=adaptBuildSource('src/core/renderer.js',raw);
+  const a=source.indexOf('  _stopContextRestoreTimer() {'),b=source.indexOf('\n  setScene(scene, camera)',a);
+  assert.ok(a>=0&&b>a);
+  const result={winner:1};
+  const G={game:{match:{state:'results',result}},match:{state:'results',result}};
+  const R=vm.runInNewContext(`class TestRenderer {${source.slice(a,b)}}; TestRenderer`,{G,console});
+  for(const state of ['current-fatal','ordinary-results','other-renderer-fatal']){
+    const renderer=new R();
+    let clears=0,dialogCalls=0,removed=0;
+    const dialog={remove(){removed++;}};
+    Object.assign(renderer,{_contextLost:true,_contextLostInMatch:false,_contextRecoveryOverlay:dialog,
+      _contextRestoreEpoch:1,
+      _clearContextRestoreWatch(){clears++;R.prototype._clearContextRestoreWatch.call(this);},
+      _showContextRecovery(){dialogCalls++;R.prototype._showContextRecovery.call(this);}});
+    G.game.R=state==='other-renderer-fatal'?{}:renderer;
+    G.game._nativeWorldRecoveryFatal=state==='ordinary-results'?null:{error:new Error('second loss')};
+    renderer._onContextRestored();
+    // A retired renderer must never resume or remove a replacement owner's prompt.
+    const preserve=state!=='ordinary-results';
+    assert.equal(clears,1);
+    assert.equal(removed,preserve?0:1);
+    assert.equal(dialogCalls,state==='current-fatal'?1:0);
+    assert.equal(renderer._contextRecoveryOverlay,preserve?dialog:null);
+    assert.equal(renderer._contextLost,preserve);
+    assert.equal(G.game.match.result,result);
+  }
+});
