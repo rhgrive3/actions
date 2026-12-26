@@ -1683,8 +1683,12 @@ function clusterTopology(src, cell, sigs) {
     const a = this._fbo(fromRT), b = this._fbo(toRT);
     if (!a || !b) return false;
     const state = this.renderer.state;
-    const scissor = gl.isEnabled(gl.SCISSOR_TEST);
-    if (scissor) gl.disable(gl.SCISSOR_TEST);
+    // Three tracks the scissor test. Asking WebGL instead stops the page in
+    // Safari until its GPU process has worked through every earlier command.
+    const tracked = !!(state?.disable && state.enable), target = tracked ? this.renderer.getRenderTarget() : null;
+    const scissor = tracked ? !!(target ? target.scissorTest : this.renderer.getScissorTest?.()) : gl.isEnabled(gl.SCISSOR_TEST);
+    if (tracked) state.disable(gl.SCISSOR_TEST);
+    else if (scissor) gl.disable(gl.SCISSOR_TEST);
     try {
       if (state?.bindFramebuffer) {
         state.bindFramebuffer(gl.READ_FRAMEBUFFER, a);
@@ -1696,7 +1700,7 @@ function clusterTopology(src, cell, sigs) {
       gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
       return true;
     } finally {
-      if (scissor) gl.enable(gl.SCISSOR_TEST);
+      if (scissor) (tracked ? state : gl).enable(gl.SCISSOR_TEST);
     }
   }
   _rebind() {

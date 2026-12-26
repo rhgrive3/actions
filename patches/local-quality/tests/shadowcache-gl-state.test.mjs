@@ -150,6 +150,40 @@ test('_blitDepth disables SCISSOR_TEST during blit, restores it in finally, and 
   assert.equal(glMissing.calls.length, 0);
 });
 
+test('_blitDepth takes the scissor test from three.js and never asks WebGL', () => {
+  const { ShadowCache, FakeWebGL2 } = loadShadowCacheClass();
+  const fboA = { id: 'A' }, fboB = { id: 'B' }, rtA = {}, rtB = {};
+  const props = new Map([[rtA, { __webglFramebuffer: fboA }], [rtB, { __webglFramebuffer: fboB }]]);
+  // Scissor state as WebGLState keeps it: null = unknown after a context restore.
+  for (const [target, canvasScissor, actual, known, after] of [
+    [{ scissorTest: true }, false, true, true, true],
+    [{ scissorTest: false }, true, false, false, false],
+    [null, true, true, true, true],
+    [null, false, false, false, false],
+    [null, false, true, null, false],
+  ]) for (const throwOnBlit of [false, true]) {
+    const gl = makeMockGL(FakeWebGL2, { scissor: actual, throwOnBlit });
+    gl.isEnabled = () => assert.fail('synchronous query');
+    let state = known;
+    const renderer = {
+      shadowMap: { render() {} }, getContext: () => gl, getRenderTarget: () => target, getScissorTest: () => canvasScissor,
+      properties: { get: (rt) => props.get(rt) || {} },
+      state: {
+        bindFramebuffer: (t, fbo) => gl.bindFramebuffer(t, fbo),
+        enable(cap) { if (state !== true) { gl.enable(cap); state = true; } },
+        disable(cap) { if (state !== false) { gl.disable(cap); state = false; } },
+      },
+    };
+    const sc = new ShadowCache(renderer);
+    if (throwOnBlit) assert.throws(() => sc._blitDepth(rtA, rtB, 8, 8), /blit-boom/);
+    else assert.equal(sc._blitDepth(rtA, rtB, 8, 8), true);
+    assert.equal(gl.calls.find((c) => c[0] === 'blitFramebuffer')[1], false, 'the whole map is copied');
+    assert.equal(gl._scissor, after);
+    assert.equal(state, after, 'three.js and WebGL agree');
+    if (known === false) assert.equal(gl.calls.some((c) => c[0] === 'disable' || c[0] === 'enable'), false);
+  }
+});
+
 test('_rebindTo rejects null/unallocated FBO and syncs READ/DRAW/FRAMEBUFFER with renderer.state', () => {
   const { ShadowCache, FakeWebGL2 } = loadShadowCacheClass();
   const gl = makeMockGL(FakeWebGL2);
