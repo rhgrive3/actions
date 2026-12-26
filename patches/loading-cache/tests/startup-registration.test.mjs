@@ -11,6 +11,11 @@ const source = fs.readFileSync(process.env.INKWAVE_BUILT_SITE
 const bootstraps = source.match(/await import\((['"])\.\.\/\.\.\/splatoon3\/bootstrap\.mjs\1\)/g);
 assert.equal(bootstraps?.length, 1, 'one actual bootstrap import in source or emitted runtime');
 const [bootstrap] = bootstraps;
+// Minification renames the probe. Identify the exact controllerchange call
+// in either build without exporting a test hook in the shipped runtime.
+const probeCalls = [...source.matchAll(/([\w$]+)\(navigator\.serviceWorker\.controller,\s*(?:true|!0)\)/g)];
+assert.equal(probeCalls.length, 1, 'one active controller refresh call');
+const probeName = probeCalls[0][1];
 assert.equal(source.split(bootstrap).length, 2);
 
 async function fixture(register, { screen = 'title', idleCallback = true, globals = {}, serviceWorker = {},
@@ -41,7 +46,7 @@ async function fixture(register, { screen = 'title', idleCallback = true, global
     clearTimeout: id => timers.delete(id),
     __importBootstrap: async () => {}, console, ...globals
   });
-  await vm.runInContext(`(async () => {${source.replace(bootstrap, 'await __importBootstrap()')}\nglobalThis.__cacheProbe = cacheStatus;\n})()`, context);
+  await vm.runInContext(`(async () => {${source.replace(bootstrap, 'await __importBootstrap()')}\nglobalThis.__cacheProbe = ${probeName};\n})()`, context);
   context.window.__inkwaveStartup.engineReady({});
   return {
     ui, events, idle, timers, context, report: context.window.__inkwaveStartup.report,

@@ -40,3 +40,27 @@ test('refuses a different Three alias, contextual imports, import.meta or scoped
     assert.throws(()=>stageMatchWorker(tree,{shareTextureLibrary:true}),/Texture library Worker share/);
   }
 });
+
+test('character shaders and both importers share one context URL per realm', async t => {
+  const { tree, read } = setup(t);
+  const entry = 'patches/splatoon3/bootstrap.mjs';
+  const ctx = 'src/core/ctx.js', face = 'src/game/character-face.js', mats = 'src/game/character-mats.js';
+  for (const [file, source] of [
+    [ctx, 'import * as T from "three"; export const context = new T.Tex(1);'],
+    [face, 'import * as T from "three"; export { context as face } from "../core/ctx.js";'],
+    [mats, 'import * as T from "three"; export { context } from "../core/ctx.js"; export { face } from "./character-face.js";'],
+  ]) {
+    fs.mkdirSync(path.dirname(path.join(tree, file)), { recursive: true });
+    fs.writeFileSync(path.join(tree, file), source);
+  }
+  fs.appendFileSync(path.join(tree, entry), 'export { context as direct } from "../../' + ctx +
+    '"; export { context, face } from "../../' + mats + '";');
+  stageMatchWorker(tree, { shareTextureLibrary: true });
+  for (const file of [ctx, face, mats]) {
+    assert.ok(read(file).includes('../../' + three));
+    assert.equal(fs.existsSync(path.join(tree, 'match-worker', file)), false);
+  }
+  const worker = await import(path.join(tree, 'match-worker', entry));
+  assert.equal(worker.context, worker.direct);
+  assert.equal(worker.face, worker.direct);
+});

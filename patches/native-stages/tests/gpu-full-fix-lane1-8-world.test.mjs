@@ -451,10 +451,19 @@ if (!vm.SourceTextModule) {
         './source-menu.mjs': make({sourceLoadingStatus: () => ({update() {}, close() {}}), showNativeWorldRecovery() {}}),
         './native-render.mjs': make({nativeDisplay: () => ({group: {}, dispose() {}, updateTextures() {}}), nativeInkGeometry: () => ({}), nativeInkMaterial: () => ({dispose() {}})}),
       };
-      const mod = new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/native-world.mjs', import.meta.url), 'utf8'), {context});
+      const mod = new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/native-world.mjs', import.meta.url), 'utf8') + '\nexport {prewarmShadowDepth};', {context});
       await mod.link(s => links[s]);
       await mod.evaluate();
-      await mod.namespace.buildNativeWorld(game, {id: 'test', name: 'Test'}, () => true);
+      const build = mod.namespace.buildNativeWorld(game, {id: 'test', name: 'Test'}, () => true);
+      if (contextLost) {
+        await assert.rejects(build, /renderer changed during loading/);
+        assert.equal(game.nativeWorld, null, 'lost context cannot publish a stage');
+        // Admission now stops before shadow warmup. Exercise its own loss guard too.
+        assert.equal(mod.namespace.prewarmShadowDepth(G.renderer, G.env, G.camera), false);
+      } else {
+        await build;
+        assert.ok(game.nativeWorld);
+      }
       return {data, disposed};
     }
 
@@ -467,9 +476,9 @@ if (!vm.SourceTextModule) {
 
     const lost = await runWorld({compressedSupport: true, shadowEnabled: true, contextLost: true});
     assert.equal(lost.disposed.shadowRenders, 0, '1-tri shadow prewarm skipped when context is lost');
-    assert.equal(lost.data.manifest.prebuiltMaterialAlpha.m, false, 'compressed GPU retains prebuiltMaterialAlpha');
 
     const noShadow = await runWorld({compressedSupport: true, shadowEnabled: false});
+    assert.equal(noShadow.data.manifest.prebuiltMaterialAlpha.m, false, 'compressed GPU retains prebuiltMaterialAlpha');
     assert.equal(noShadow.disposed.shadowRenders, 0, '1-tri shadow prewarm skipped when shadowMap is disabled');
   });
 

@@ -274,6 +274,10 @@ export function buildNativeWorld(game,map,current){
   const canvas=renderer?.domElement;
   let rendererFailure=null;
   const lost=()=>{
+   // Cleanup runs asynchronously. A loss in that gap belongs to the
+   // current owner and must not turn an earlier cancellation into a failure.
+   if(signal.aborted)return;
+   if(!current()){controller.abort();return;}
    rendererFailure=Error('Native stage graphics were interrupted during loading');
    controller.abort(rendererFailure);
   };

@@ -4,9 +4,9 @@ if(!vm.SourceTextModule){test('native world cancellation VM subprocess',()=>{con
 const source=fs.readFileSync(new URL('../runtime/native-world.mjs',import.meta.url),'utf8');
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject};};
 async function fixture(){
- const counts={},bump=k=>counts[k]=(counts[k]||0)+1,warms=[],frames=[],stageWarms=[],events=new Map();let stageWarm=()=>Promise.resolve();let valid=true;
+ const counts={},order=[],bump=k=>{order.push(k);return counts[k]=(counts[k]||0)+1;},warms=[],frames=[],stageWarms=[],canvas=new EventTarget();let stageWarm=()=>Promise.resolve();let valid=true;
  const obj=kind=>({dispose(){bump(kind+'Dispose');}});
- const renderer={domElement:{addEventListener(name,fn){events.set(name,fn);}},capabilities:{maxTextureSize:4096},target:'previous',getRenderTarget(){return this.target},setRenderTarget(x){this.target=x},compileAsync(_scene,_camera,target){if(target){stageWarms.push(_scene);return stageWarm();}const d=deferred();warms.push(d);return d.promise;}};
+ const renderer={domElement:canvas,capabilities:{maxTextureSize:4096},target:'previous',getRenderTarget(){return this.target},setRenderTarget(x){this.target=x},compileAsync(_scene,_camera,target){if(target){stageWarms.push(_scene);return stageWarm();}const d=deferred();warms.push(d);return d.promise;}};
  const G={renderer,level:{native:false},scene:{add(){bump('publish')},remove(){}},paint:obj('oldPaint'),teamColors:[]};
  const game={settings:{quality:'high'},nativeWorld:obj('oldWorld'),_shadowRoots(){bump('shadows')}};
  const data={manifest:{geometry:{vertices:3,triangles:1}}};
@@ -14,7 +14,7 @@ async function fixture(){
  const context=vm.createContext({AbortController,DOMException,performance,requestAnimationFrame:fn=>frames.push(fn)}),m=new vm.SourceTextModule(source,{context});
  await m.link(spec=>{const key=spec==='three'?'three':spec.split('/').pop().replace(/\.(mjs|js)$/,'');const values=modules[key];assert.ok(values,spec);return new vm.SyntheticModule(Object.keys(values),function(){for(const[k,v]of Object.entries(values))this.setExport(k,v)},{context});});await m.evaluate();
  const start=()=>m.namespace.buildNativeWorld(game,{id:'tiny',name:'tiny'},()=>valid),tick=()=>new Promise(r=>setImmediate(r));
- return{counts,G,game,warms,frames,stageWarms,lose:()=>events.get('webglcontextlost')?.(),setStageWarm:fn=>{stageWarm=fn},start,tick,stale:()=>{valid=false},cancel:()=>game._nativeAbort.abort(),release:()=>m.namespace.releaseNativeWorld(game)};
+ return{counts,order,G,game,warms,frames,stageWarms,lose:()=>canvas.dispatchEvent(new Event('webglcontextlost')),setStageWarm:fn=>{stageWarm=fn},start,tick,stale:()=>{valid=false},cancel:()=>game._nativeAbort.abort(),release:()=>m.namespace.releaseNativeWorld(game)};
 }
 for(const phase of ['warm','frame'])for(const mode of ['stale','abort'])test(phase+' '+mode+' stops detached work and cleans once',async()=>{
  const f=await fixture(),p=f.start();await f.tick();assert.equal(f.warms.length,1);assert.equal(f.G.renderer.target,'previous');
@@ -29,9 +29,17 @@ for(const phase of ['warm','frame'])for(const mode of ['stale','abort'])test(pha
 test('successful publish and explicit release retain existing ownership',async()=>{const f=await fixture(),p=f.start();await f.tick();f.warms[0].resolve();await f.tick();f.frames.shift()();await p;assert.equal(f.counts.nav,1);assert.equal(f.counts.publish,1);assert.equal(f.counts.oldWorldDispose,1);assert.equal(f.counts.oldPaintDispose,1);assert.equal(f.counts.displayDispose||0,0);assert.equal(f.counts.minimap,1);f.release();f.release();assert.equal(f.counts.displayDispose,1);assert.equal(f.counts.meshDispose,1);assert.equal(f.counts.materialDispose,1);});
 test('new build cancels a warming build and waits for its detached resources to be released',async()=>{
  const f=await fixture(),first=f.start();await f.tick();assert.equal(f.warms.length,1);
- const oldSignal=f.game._nativeAbort.signal,second=f.start();assert.equal(oldSignal.aborted,true);await f.tick();
- assert.equal(f.warms.length,1,'replacement must not allocate while the old build is warming');
- assert.equal(f.counts.paint,1);
+ const oldSignal=f.game._nativeAbort.signal,second=f.start();assert.equal(oldSignal.aborted,true);
+ assert.equal(f.counts.paint,1,'no synchronous allocation before cleanup');
+ // Three may never settle the cancelled compile. The replacement waits for
+ // disposal of its owner, not for a reply from the retired shader.
+ await f.tick();
+ assert.equal(f.warms.length,2,'new shader can warm without the obsolete reply');
+ assert.equal(f.counts.paint,2);
+ for(const event of ['displayDispose','paintDispose','statusClose']){
+  const at=f.order.indexOf(event);
+  assert.ok(at>=0&&at<f.order.lastIndexOf('paint'),event+' precedes replacement allocation');
+ }
  assert.equal(f.counts.publish||0,0);
  f.warms[0].resolve();await first;await f.tick();
  assert.equal(f.counts.displayDispose,1);
@@ -66,7 +74,15 @@ test('context loss is recorded during a live detached build but not after cancel
   if(phase==='aborted')f.cancel();else if(phase==='stale')f.stale();
   if(phase==='published'){f.warms[0].resolve();await f.tick();f.frames.shift()();await p;assert.equal(f.game._nativePendingBuild,null);}
   f.lose();assert.equal(nativeGpuBudget.nativeGpuTier(store),phase==='pending'||phase==='published'?1:0,phase);
-  if(phase!=='published'){f.cancel();f.warms[0].resolve();await p;assert.equal(f.game._nativePendingBuild,null);}
+  if(phase!=='published'){
+   assert.equal(f.game._nativeAbort.signal.aborted,true,phase);
+   if(phase==='pending')await assert.rejects(p,/graphics were interrupted during loading/);
+   else await p;
+   f.warms[0].resolve();await f.tick();
+   assert.equal(f.game._nativePendingBuild,null);
+   assert.equal(f.counts.publish||0,0);
+   assert.equal(f.counts.paintDispose,1);
+  }
   f.release();
  }}finally{if(previous)Object.defineProperty(globalThis,'localStorage',previous);else delete globalThis.localStorage;}
 });
