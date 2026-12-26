@@ -44,6 +44,70 @@ export function animationFrame(age, count, fps) {
 // Frames a newly registered pack stays fully in the render list (texture upload + program compile, as before).
 export const WARM_FRAMES = 2;
 
+// Near/far meshes in one roller frame reuse most vertex records. Keep the
+// two ordered index streams (including their alpha passes) and the original
+// culling spheres. Share a vertex only if every bit, including the atlas UV
+// and the signed normal, matches. No per-vertex JS objects or retained lookup.
+function shareRollerVertices(first, second, release) {
+  const a = first.attributes, b = second.attributes;
+  const n = a.position.count, m = b.position.count;
+  if (n + m > 65535 || !n || !m || !(a.normal.array instanceof Int16Array) ||
+      !(b.normal.array instanceof Int16Array)) return 0;
+  const bits = x => new Uint32Array(x.array.buffer, x.array.byteOffset, x.array.length);
+  const ap = bits(a.position), bp = bits(b.position), au = bits(a.uv), bu = bits(b.uv);
+  const an = a.normal.array, bn = b.normal.array;
+  let capacity = 1;
+  while (capacity < 2 * n) capacity *= 2;
+  const slots = new Uint16Array(capacity), mask = capacity - 1;
+  const hash = (p, i) => {
+    const h = Math.imul(p[i] ^ Math.imul(p[i+1], 0x9e3779b1) ^ p[i+2], 0x85ebca6b);
+    return (h ^ (h >>> 16)) & mask;
+  };
+  for (let v = 0; v < n; v++) {
+    let k = hash(ap, v * 3), probes = 0;
+    while (slots[k]) {
+      if (++probes > 64) return 0; // unusual overrides with repeated positions
+      k = (k + 1) & mask;
+    }
+    slots[k] = v + 1;
+  }
+  const remap = new Uint16Array(m);
+  let used = n;
+  for (let v = 0; v < m; v++) {
+    const i = v * 3;
+    let k = hash(bp, i), match = -1;
+    while (slots[k]) {
+      const w = slots[k] - 1, j = w * 3;
+      if (ap[j] === bp[i] && ap[j+1] === bp[i+1] && ap[j+2] === bp[i+2] &&
+          an[j] === bn[i] && an[j+1] === bn[i+1] && an[j+2] === bn[i+2] &&
+          au[w*2] === bu[v*2] && au[w*2+1] === bu[v*2+1]) { match = w; break; }
+      k = (k + 1) & mask;
+    }
+    remap[v] = match < 0 ? used++ : match;
+  }
+  if (used === n + m) return 0;
+  let saved = 0;
+  for (const name of ['position', 'normal', 'uv']) {
+    const attr = a[name], src = b[name].array, size = attr.itemSize;
+    let shared = attr;
+    if (used !== n) {
+      const out = new src.constructor(used * size);
+      out.set(attr.array);
+      for (let v = 0; v < m; v++) {
+        if (remap[v] < n) continue;
+        for (let j = 0; j < size; j++) out[remap[v]*size+j] = src[v*size+j];
+      }
+      shared = new THREE.BufferAttribute(out, size, attr.normalized).onUpload(release);
+      first.setAttribute(name, shared);
+    }
+    second.setAttribute(name, shared);
+    saved += (n + m - used) * size * src.BYTES_PER_ELEMENT;
+  }
+  const index = second.index.array;
+  for (let i = 0; i < index.length; i++) index[i] = remap[index[i]];
+  return saved;
+}
+
 export class InkVolumes {
   constructor(root, lighting, { capacity = 128, maxDistance = 65, lodDistance = 22, triangleBudget = 600000 } = {}) {
     if (!Number.isInteger(capacity) || capacity < 1 || capacity > 1024) throw Error('Invalid volume capacity');
@@ -83,7 +147,12 @@ export class InkVolumes {
         texture.colorSpace = THREE.SRGBColorSpace; texture.magFilter = THREE.LinearFilter; texture.minFilter = THREE.LinearFilter; texture.generateMipmaps = false; texture.needsUpdate = true;
         if (deferUpload) {
           texture._iwUploadPending = true;
-          texture.onUpdate = t => { t._iwUploadPending = false; t.onUpdate = null; };
+          texture.onUpdate = t => {
+            t._iwUploadPending = false;
+            // Context restoration rebuilds reloadable packs from verified bytes.
+            if (reloadable) t.image.data = null;
+            t.onUpdate = null;
+          };
         }
         asset.resources.push(texture); asset.bytes += atlas.byteLength;
         const L = this.light, uniforms = { uMap: { value: texture }, uFrameBounds: { value: new THREE.Vector4() }, uSunDirV: { value: new THREE.Vector3() }, uUpV: { value: new THREE.Vector3() }, uSunCol: { value: L.sunCol }, uSky: { value: L.sky }, uGround: { value: L.ground } };
@@ -117,14 +186,27 @@ export class InkVolumes {
             // Opaque ink writes depth; source-alpha fringe blends against that
             // depth without hiding the solid surface behind it. Both passes
             // share all geometry and instance buffers, never duplicate sprites.
-            const fg=new THREE.BufferGeometry();asset.resources.push(fg);for(const [key,a] of Object.entries(g.attributes))fg.setAttribute(key,a);fg.setIndex(g.index);fg.setDrawRange(opaque.length,partial.length);
-            fg.boundingSphere=g.boundingSphere;if(reloadable)for(const a of [...Object.values(g.attributes),g.index])a.onUpload(this.releaseShape);
+            // The iOS warm queue registers the solid pass only. Both passes
+            // can use that geometry by choosing the range just before drawing.
+            const fg = deferUpload ? g : new THREE.BufferGeometry();
+            if (fg !== g) {
+              asset.resources.push(fg);
+              for (const [key, a] of Object.entries(g.attributes)) fg.setAttribute(key, a);
+              fg.setIndex(g.index); fg.setDrawRange(opaque.length, partial.length);
+              fg.boundingSphere = g.boundingSphere;
+            }
+            if (reloadable) for (const a of [...Object.values(g.attributes), g.index]) a.onUpload(this.releaseShape);
             const fringe = new THREE.InstancedMesh(fg,fringeMaterial,1); createdMeshes.push(fringe); fringe.instanceMatrix=mesh.instanceMatrix; fringe.instanceColor=mesh.instanceColor;
             const b0=(f%cols+.5/p.width)/cols, b1=(Math.floor(f/cols)+.5/p.height)/rows;
             const b2=(f%cols+1-.5/p.width)/cols, b3=(Math.floor(f/cols)+1-.5/p.height)/rows;
             // The opaque/fringe materials share uniforms across frames. Cache the
             // last frame bounds separately on each material, not on the Vector4.
-            const before=(_renderer,_scene,_camera,_geometry,mat)=>{
+            const solidCount = opaque.length, fringeCount = partial.length;
+            const before=function(_renderer,_scene,_camera,_geometry,mat) {
+              if (deferUpload) {
+                if (this === fringe) g.setDrawRange(solidCount, fringeCount);
+                else g.setDrawRange(0, solidCount);
+              }
               const fb=uniforms.uFrameBounds.value;
               if(fb.x!==b0||fb.y!==b1||fb.z!==b2||fb.w!==b3)fb.set(b0,b1,b2,b3);
               if(mat._iwB0!==b0||mat._iwB1!==b1||mat._iwB2!==b2||mat._iwB3!==b3){
@@ -140,8 +222,11 @@ export class InkVolumes {
             // Empty batches stay out of the render list (see WARM_FRAMES): an instanced mesh with count 0 draws nothing,
             // but a visible one still costs three.js its program/state/VAO setup and this onBeforeRender's full uniform
             // upload every frame.
-            const batch = { asset, pattern, mesh, fringe, triangles:drawIndices.length/3, n: 0, colorStart: this.capacity, colorEnd: 0, matrixRange: { start: 0, count: 0 }, colorRange: { start: 0, count: 0 } }; levels.push(batch);asset.batches.push(batch);
+            const batch = { asset, pattern, mesh, fringe, solidCount, fringeCount, triangles:drawIndices.length/3, n: 0, colorStart: this.capacity, colorEnd: 0, matrixRange: { start: 0, count: 0 }, colorRange: { start: 0, count: 0 } }; levels.push(batch);asset.batches.push(batch);
             asset.bytes += data.positions.byteLength + data.normals.byteLength + uv.byteLength + drawIndices.byteLength + this.capacity * 19 * 4;
+          }
+          if (deferUpload && reloadable && packed.length === 2) {
+            asset.bytes -= shareRollerVertices(levels[0].mesh.geometry, levels[1].mesh.geometry, this.releaseShape);
           }
           levels.packed = packed.length;
           pattern.frames.push(levels);
@@ -189,8 +274,8 @@ export class InkVolumes {
           const { mesh } = asset.batches[asset.nextBatch];
           const { attributes, index } = mesh.geometry;
           if (!index.array) { asset.nextBatch++; continue; } // already drawn
-          const size = index.array.byteLength + attributes.position.array.byteLength +
-            attributes.normal.array.byteLength + attributes.uv.array.byteLength +
+          const size = index.array.byteLength + (attributes.position.array?.byteLength ?? 0) +
+            (attributes.normal.array?.byteLength ?? 0) + (attributes.uv.array?.byteLength ?? 0) +
             mesh.instanceMatrix.array.byteLength + mesh.instanceColor.array.byteLength;
           if (count && bytes + size > limit) break;
           renderer._iwInitInkBatch(mesh);
@@ -305,7 +390,7 @@ export class InkVolumes {
   end() {
     for (const b of this.activeBatches) {
       const a=b.asset;
-      b.mesh.count = b.mesh.geometry.drawRange.count ? b.n : 0; b.fringe.count = b.fringe.geometry.drawRange.count ? b.n : 0;
+      b.mesh.count = b.solidCount ? b.n : 0; b.fringe.count = b.fringeCount ? b.n : 0;
       b.mesh.visible = a.showAll || b.mesh.count > 0; b.fringe.visible = a.showAll || b.fringe.count > 0; if (!b.n) continue; this.metrics.batches+=Number(b.mesh.count>0)+Number(b.fringe.count>0);
       upload(b.mesh.instanceMatrix, b.matrixRange, b.n);
       uploadColor(b);

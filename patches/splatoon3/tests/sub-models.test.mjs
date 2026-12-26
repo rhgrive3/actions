@@ -277,3 +277,29 @@ test('held prop: every sub kit holds its own model in the real Character, team r
   near(probe.holder.scale.x, HELD_SCALE, 1e-12, 'held at the shared sub prop scale');
   assert.ok(HELD_SCALE > 0.4 && HELD_SCALE < 0.8, 'held at roughly head size, not the former 0.2 dot');
 });
+
+test('finish merge retains every triangle corner, flat normals and bounds without expanding shared vertices', async () => {
+  const { MODEL_KIT } = await import('../runtime/sub-models.mjs');
+  const T = await import('../../../inkwave-public/vendor/three/build/three.module.js');
+  const plane = new T.PlaneGeometry();
+  plane.setIndex([1, 2, 3]);
+  plane.attributes.position.setXYZ(0, 100, 100, 100); // ignored by the draw
+  const raw = new T.BoxGeometry().toNonIndexed();
+  const flat = new T.BoxGeometry().deleteAttribute('normal');
+  const parts = [plane, raw, new T.SphereGeometry(2, 28, 17), flat];
+  const expected = parts.map(g => {
+    const expanded = g.index ? g.toNonIndexed() : g;
+    if (!expanded.attributes.normal) expanded.computeVertexNormals();
+    return expanded;
+  });
+  const result = MODEL_KIT.merge(T, parts);
+  assert.ok(result.index);
+  const expanded = result.toNonIndexed();
+  for (const attr of ['position', 'normal']) {
+    const bytes = geo => Buffer.from(geo.attributes[attr].array.buffer);
+    assert.deepEqual(bytes(expanded), Buffer.concat(expected.map(bytes)));
+  }
+  expanded.computeBoundingSphere();
+  assert.deepEqual(result.boundingSphere, expanded.boundingSphere);
+  assert.ok(result.attributes.position.count * 24 + result.index.array.byteLength < result.index.count * 24);
+});

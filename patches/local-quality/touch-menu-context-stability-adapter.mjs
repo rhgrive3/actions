@@ -438,8 +438,8 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
       '        for (const t of out.textures) t.generateMipmaps = false;\n' +
       '        for (let i = 0; i < L; i++) {\n' +
       '          const m = activeMaterials[i];\n' +
-      '          rQuads.forEach((q, k) => { q.visible = k === groupOf.get(i); });\n' +
-      '          rUniforms.uMat.value = i; rUniforms.uScale.value = m.scale;\n' +
+      '          rQuads.forEach((q, k) => { q.visible = k === groupOf.get(sourceIndex[i]); });\n' +
+      '          rUniforms.uMat.value = sourceIndex[i]; rUniforms.uScale.value = m.scale;\n' +
       '          rUniforms.uHRange.value.set(m.hr[0], m.hr[1]); rUniforms.uAO.value = m.ao;\n' +
       '          if (i === L - 1) for (const t of out.textures) t.generateMipmaps = true;\n' +
       '          renderer.setRenderTarget(out, i); renderer.render(rScene, rCam);\n' +

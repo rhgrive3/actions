@@ -71,9 +71,11 @@ export function estimateGpuMemory(world, R) {
   for (const [owner, name] of [[world.paint, 'paint'], [world.env, 'env'], [R, 'renderer'], [R?.composer, 'composer']]) values(owner, name);
   for (const pass of R?.composer?.passes || []) { values(pass, 'pass'); material(pass.material); }
   const canvas = R?.renderer?.domElement;
+  const totals = R?.renderer?.info?._iwGeometryTotals;
   sum.screen = (canvas?.width || 0) * (canvas?.height || 0) * 12;
   const mb = v => Math.round(v / 10485.76) / 100, group = ([n, bytes]) => ({ n, mb: mb(bytes) });
   return { totalMb: mb(sum.textures[1] + sum.targets[1] + sum.geometry[1] + sum.screen), textures: group(sum.textures), targets: group(sum.targets), geometry: group(sum.geometry), screenMb: mb(sum.screen),
+    ...(totals ? { geometryRegistrations: { ...totals } } : {}),
     nativeTextures: { quality: world.game?.nativeWorld?.textureProfile?.quality ?? null, compressedMb: mb(stageCompressed), otherMb: mb(stageOther), pendingMb: mb(stagePending) },
     ...(world.fx?.inkVolumes?.assets?.get('roller')?.deferred ? { rollerMb: mb(roller) } : {}),
     largest: largest.sort((a, b) => b[0] - a[0]).slice(0, 12).map(([bytes, name]) => [mb(bytes), String(name).slice(0, 60)]) };

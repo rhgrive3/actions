@@ -207,7 +207,35 @@ test('iOS roller stages the full shipped pack once, sharing work without a first
   const data = await decodeVolumeBinary(manifest, compressed.buffer.slice(compressed.byteOffset, compressed.byteOffset + compressed.byteLength));
   const scene = new THREE.Scene(), engine = new After(scene, {});
   t.after(() => engine.dispose());
-  const asset = engine.register('roller', unpackVolumes(manifest, data), { reloadable: true, deferUpload: true });
+  const shipped = unpackVolumes(manifest, data);
+  const control = new After(new THREE.Scene(), {});
+  t.after(() => control.dispose());
+  const original = control.register('roller', shipped);
+  const asset = engine.register('roller', shipped, { reloadable: true, deferUpload: true });
+  assert.equal(asset.batches.length, original.batches.length);
+  assert.ok(original.bytes - asset.bytes > 10 * 1024 * 1024);
+  for (const [i, batch] of asset.batches.entries()) {
+    const ref = original.batches[i], a = ref.mesh.geometry, b = batch.mesh.geometry;
+    assert.equal(batch.fringe.geometry, b);
+    assert.ok(a.boundingSphere.equals(b.boundingSphere));
+    for (const key of ['mesh', 'fringe', 'mesh']) {
+      const obj = batch[key];
+      obj.onBeforeRender(null, null, null, b, obj.material);
+      assert.deepEqual(b.drawRange, ref[key].geometry.drawRange);
+    }
+    assert.equal(a.index.count, b.index.count);
+    for (const name of ['position', 'normal', 'uv']) {
+      const words = attr => new Uint16Array(attr.array.buffer, attr.array.byteOffset, attr.array.byteLength / 2);
+      const x = words(a.attributes[name]), y = words(b.attributes[name]);
+      const stride = x.length / a.attributes[name].count;
+      assert.equal(stride, y.length / b.attributes[name].count);
+      assert.equal(a.attributes[name].normalized, b.attributes[name].normalized);
+      for (let j = 0; j < a.index.count; j++) {
+        const u = a.index.array[j] * stride, v = b.index.array[j] * stride;
+        for (let k = 0; k < stride; k++) if (x[u+k] !== y[v+k]) assert.fail([i, name, j, k].join('/'));
+      }
+    }
+  }
   const memory = () => estimateGpuMemory({ scene, fx: { inkVolumes: engine } }, {});
   const queue = [], frames = [], env = { requestAnimationFrame: fn => queue.push(fn) };
   let bytes = 0, batches = 0, firstOwner = true;
@@ -217,6 +245,7 @@ test('iOS roller stages the full shipped pack once, sharing work without a first
       batches++;
       bytes += mesh.instanceMatrix.array.byteLength + mesh.instanceColor.array.byteLength;
       for (const attr of [...Object.values(mesh.geometry.attributes), mesh.geometry.index]) {
+        if (!attr.array) continue; // already transferred by the other LOD
         bytes += attr.array.byteLength;
         attr.onUploadCallback();
       }
@@ -239,6 +268,7 @@ test('iOS roller stages the full shipped pack once, sharing work without a first
   assert.deepEqual(frames.slice(0, 2), [4194304, 1048576]);
   assert.ok(frames.slice(2).every(n => n > 0 && n <= 2097152));
   assert.equal(bytes, asset.bytes);
+  assert.ok(asset.patterns.every(p => p.uniforms.uMap.value.image.data === null));
   assert.equal(batches, asset.batches.length);
   assert.equal(memory().rollerMb, Math.round(asset.bytes / 10485.76) / 100);
   assert.equal(memory().totalMb, memory().rollerMb);

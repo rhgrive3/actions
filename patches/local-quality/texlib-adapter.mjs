@@ -20,27 +20,31 @@ export function adaptTexlibSource(rel, code) {
       'texlib materials push');
     code = replaceOnceTexlib(code,
       'export async function createTextureLibrary(renderer, { size = 512 } = {}) {',
-      'export async function createTextureLibrary(renderer, { size = 512, stage = null, surfaces = null } = {}) {',
+      'export async function createTextureLibrary(renderer, { size = 512, stage = null, surfaces = null, keep = null } = {}) {',
       'createTextureLibrary signature');
     code = replaceOnceTexlib(code,
       '  const t0 = performance.now();\n  const L = MATERIALS.length;',
-      '  const t0 = performance.now();\n  const list = surfaces || STAGE_SURFACES;\n  const stageId = typeof stage === \'string\' ? stage : (stage?.layout || stage?.id || null);\n  const stagePacks = stageId ? list.filter((s) => s.stage === stageId) : [];\n  const stagePack = stagePacks.length ? stageId : null;\n  const activeMaterials = stagePacks.length ? [...MATERIALS, ...stagePacks.map((s) => ({ ...s.mat, name: s.name, group: s.group }))] : MATERIALS;\n  const L = activeMaterials.length;',
+      '  const t0 = performance.now();\n  const list = surfaces || STAGE_SURFACES;\n  const stageId = typeof stage === \'string\' ? stage : (stage?.layout || stage?.id || null);\n  const stagePacks = stageId ? list.filter((s) => s.stage === stageId) : [];\n  const stagePack = stagePacks.length ? stageId : null;\n  const sourceMaterials = stagePacks.length ? [...MATERIALS, ...stagePacks.map((s) => ({ ...s.mat, name: s.name, group: s.group }))] : MATERIALS;\n  const activeMaterials = keep ? sourceMaterials.filter(m => keep.has(m.name)) : sourceMaterials;\n  const sourceIndex = activeMaterials.map(m => sourceMaterials.indexOf(m));\n  const L = activeMaterials.length;',
       'createTextureLibrary activeMaterials');
     code = replaceOnceTexlib(code,
       'const groups = [...new Set(MATERIALS.map((m) => m.group || 0))].sort((a, b) => a - b).map((g) => MATERIALS.map((m, i) => [m, i]).filter(([m]) => (m.group || 0) === g)).filter((l) => l.length);',
-      'const groups = [...new Set(activeMaterials.map((m) => m.group || 0))].sort((a, b) => a - b).map((g) => activeMaterials.map((m, i) => [m, i]).filter(([m]) => (m.group || 0) === g)).filter((l) => l.length);',
+      'const groups = [...new Set(sourceMaterials.map((m) => m.group || 0))].sort((a, b) => a - b).map((g) => sourceMaterials.map((m, i) => [m, i]).filter(([m]) => (m.group || 0) === g)).filter((l) => l.length);',
       'createTextureLibrary groups');
     code = replaceOnceTexlib(code,
       '    const m = MATERIALS[i];',
       '    const m = activeMaterials[i];',
       'createTextureLibrary render loop');
+    // Compile the identical shader and keep original material selector values.
+    // Only the layer of the array render target changes.
+    code = replaceOnceTexlib(code, 'groupOf.get(i)', 'groupOf.get(sourceIndex[i])', 'texlib source group');
+    code = replaceOnceTexlib(code, 'uniforms.uMat.value = i;', 'uniforms.uMat.value = sourceIndex[i];', 'texlib source material');
     code = replaceOnceTexlib(code,
       '  MATERIALS.forEach((m, i) => {',
       '  activeMaterials.forEach((m, i) => {',
       'createTextureLibrary meta loop');
     code = replaceOnceTexlib(code,
       '    names: MATERIALS.map((m) => m.name),\n    size,\n    stats: { ms: +(t1 - t0).toFixed(1), compileMs: +(tCompiled - t0).toFixed(1), size },\n    dispose() { out.dispose(); },',
-      '    names: activeMaterials.map((m) => m.name),\n    size,\n    stage: stagePack,\n    stats: { ms: +(t1 - t0).toFixed(1), compileMs: +(tCompiled - t0).toFixed(1), size },\n    dispose() { this.disposed = true; out.dispose(); },',
+      '    names: activeMaterials.map((m) => m.name),\n    size,\n    compact: !!keep, stage: stagePack,\n    stats: { ms: +(t1 - t0).toFixed(1), compileMs: +(tCompiled - t0).toFixed(1), size },\n    dispose() { this.disposed = true; out.dispose(); },',
       'createTextureLibrary return object');
     code = replaceOnceTexlib(code,
       '  // one array target with three colour attachments (albedo sRGB, normal + orm linear), written in one MRT pass',
@@ -101,10 +105,10 @@ export function adaptTexlibSource(rel, code) {
   }
 
   if (rel === 'src/main.js') {
-    code = "import { syncWorldTexlib, updateLobbyTexlib, stagePackFor } from '../patches/local-quality/texlib.mjs';\nimport { STAGE_SURFACES } from './world/stages/surfaces.js';\n" + code;
+    code = "import { syncWorldTexlib, updateLobbyTexlib, stagePackFor, requiredSurfaceLayers } from '../patches/local-quality/texlib.mjs';\nimport { STAGE_SURFACES } from './world/stages/surfaces.js';\n" + code;
     code = replaceOnceTexlib(code,
       '      const { createTextureLibrary } = await import(\'./world/texlib.js\');\n      this.texlib = await createTextureLibrary(G.renderer, { size: q.paintAtlas >= 4096 ? 512 : 256 });',
-      '      const { createTextureLibrary } = await import(\'./world/texlib.js\');\n      const coldStage = stagePackFor(map.layout || map.id, STAGE_SURFACES);\n      this.texlib = await createTextureLibrary(G.renderer, { size: q.paintAtlas >= 4096 ? 512 : 256, stage: coldStage });',
+      '      const { createTextureLibrary } = await import(\'./world/texlib.js\');\n      const coldStage = stagePackFor(map.layout || map.id, STAGE_SURFACES);\n      this.texlib = await createTextureLibrary(G.renderer, { size: q.paintAtlas >= 4096 ? 512 : 256, stage: coldStage, keep: this.mobile?.ios && this.mobile.touch ? requiredSurfaceLayers(MAP_LAYOUTS[map.layout || map.id], coldStage, STAGE_SURFACES) : null });',
       'main cold boot texlib');
     code = replaceOnceTexlib(code,
       '    if (!worldCurrent()) { lightmap?.dispose?.(); props?.dispose?.(); return; }\n' +
@@ -116,7 +120,7 @@ export function adaptTexlibSource(rel, code) {
       '    G.paint?.dispose();\n' +
       '    this.layoutId = layoutId;',
       '    if (!worldCurrent()) { lightmap?.dispose?.(); props?.dispose?.(); return; }\n' +
-      '    const { nextTexlib, oldTexlib } = await syncWorldTexlib(this, layoutId, G.renderer, q.paintAtlas >= 4096 ? 512 : 256, null, STAGE_SURFACES);\n' +
+      '    const { nextTexlib, oldTexlib } = await syncWorldTexlib(this, layoutId, G.renderer, q.paintAtlas >= 4096 ? 512 : 256, null, STAGE_SURFACES, this.mobile?.ios && this.mobile.touch ? MAP_LAYOUTS[layoutId] : null);\n' +
       '    if (!worldCurrent()) { lightmap?.dispose?.(); props?.dispose?.(); if (nextTexlib && nextTexlib !== this.texlib) nextTexlib.dispose(); return; }\n' +
       '    if (this.levelMesh) { scene.remove(this.levelMesh, this.grateMesh); this.levelMesh.geometry.dispose(); this.grateMesh?.geometry.dispose(); this.levelMat.dispose(); this.grateMat?.dispose(); }\n' +
       '    const decorTextures = this.decor?.takeStaticTextures?.();\n' +

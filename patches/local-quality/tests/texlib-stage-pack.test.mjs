@@ -8,7 +8,7 @@ import { adaptSource } from '../../splatoon3/adapter.mjs';
 import { adaptTouchLayout } from '../../touch-layout/adapter.mjs';
 import { adaptReliability } from '../../reliability/adapter.mjs';
 import { adaptQualitySource } from '../adapter.mjs';
-import { syncWorldTexlib, updateLobbyTexlib, stageHasPack, stagePackFor, SLOT, SLOT_LAYER, SLOT_NSTR } from '../texlib.mjs';
+import { requiredSurfaceLayers, syncWorldTexlib, updateLobbyTexlib, stageHasPack, stagePackFor, SLOT, SLOT_LAYER, SLOT_NSTR } from '../texlib.mjs';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
@@ -943,4 +943,61 @@ test('published source resolver crosses patch boundary at every import depth wit
   assert.equal(wrong, path.join(ROOT, 'patches/local-quality/world/texlib.js'));
   assert.equal(fs.existsSync(wrong), false, 'misplaced factory route must remain missing');
   assert.throws(() => resolvePublishedSource('https://other.test/code.js', path.join(upstream, 'src/main.js'), upstream), /published origin/);
+});
+
+test('compact arrays preserve source shader selectors and every reachable level and lobby lookup', async () => {
+  const { geometryFixture } = await import('./geometry-build-fixture.mjs');
+  const { MAP_LAYOUTS, THREE } = await geometryFixture();
+  const { createTextureLibrary, STAGE_SURFACES } = await loadComposedModule('src/world/texlib.js');
+  const { createLevelMaterial } = await loadComposedModule('src/world/levelMaterial.js');
+  const renderer = createMockRenderer(THREE);
+  const selectors = [];
+  renderer.render = scene => selectors.push(scene.children[0].material.uniforms.uMat.value);
+  const native = { single: [], half: [] };
+  assert.equal(requiredSurfaceLayers({ single: [{ pattern: 999 }], half: [] }), null);
+  for (const [id, layout] of Object.entries({ ...MAP_LAYOUTS, native })) {
+    const stage = stagePackFor(id, STAGE_SURFACES);
+    const keep = requiredSurfaceLayers(layout, stage, STAGE_SURFACES);
+    const full = await createTextureLibrary(renderer, { size: 256, stage });
+    selectors.length = 0;
+    const slim = await createTextureLibrary(renderer, { size: 256, stage, keep });
+    if (id === 'native') assert.equal(slim.names.length, 12);
+    if (id === 'range') assert.equal(slim.names.length, 17);
+    assert.deepEqual(selectors, Array.from(slim.names, name => full.layers[name]), id);
+    for (const name of [...SLOT_LAYER, 'gel']) assert.equal(slim.names[slim.layers[name]], name);
+    for (const key of ['normal', 'albedo', 'orm']) {
+      assert.equal(slim[key].image.depth, slim.names.length);
+      for (const prop of ['minFilter', 'magFilter', 'anisotropy', 'colorSpace', 'generateMipmaps'])
+        assert.equal(slim[key][prop], full[key][prop]);
+    }
+    const get = lib => createLevelMaterial(null, 2048, { userData: {} }, { texlib: lib }).userData.uniforms;
+    const a = get(full), b = get(slim);
+    const slots = new Set([0, ...[...layout.single, ...layout.half].map(block => block.pattern ?? 0)]);
+    for (const slot of slots) {
+      const { z, w } = a.uTLt.value[slot];
+      for (const i of [slot, z, w]) {
+        const x = a.uTL.value[i], y = b.uTL.value[i];
+        assert.equal(slim.names[y.x], full.names[x.x], id + '/' + i);
+        assert.deepEqual([x.y,x.z,x.w], [y.y,y.z,y.w]);
+        assert.ok(a.uTLt.value[i].equals(b.uTLt.value[i]) && a.uTLs.value[i].equals(b.uTLs.value[i]));
+      }
+    }
+    full.dispose(); slim.dispose();
+  }
+});
+
+test('two layouts without a stage pack reuse a compact library only when it covers the next layout', async () => {
+  const { THREE } = await (await import('./geometry-build-fixture.mjs')).geometryFixture();
+  const { createTextureLibrary, STAGE_SURFACES } = await loadComposedModule('src/world/texlib.js');
+  const renderer = createMockRenderer(THREE), game = {};
+  const next = (id, single) => syncWorldTexlib(game, id, renderer, 256, createTextureLibrary,
+    STAGE_SURFACES, { single, half: [] });
+  game.texlib = (await next('inkblot', [])).nextTexlib;
+  assert.equal((await next('native2', [])).nextTexlib, game.texlib);
+  const { nextTexlib, oldTexlib } = await next('stairs', [{ pattern: 25 }]);
+  assert.equal(oldTexlib, game.texlib);
+  assert.notEqual(nextTexlib, oldTexlib);
+  assert.ok(nextTexlib.names.includes('stonestep') && nextTexlib.names.includes('render'));
+  assert.ok(!oldTexlib.disposed);
+  oldTexlib.dispose(); nextTexlib.dispose();
 });

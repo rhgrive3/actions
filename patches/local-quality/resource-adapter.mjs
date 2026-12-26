@@ -180,6 +180,23 @@ export function adaptResourceSource(rel, code, replace) {
     patch('    U.uReflOn.value = 1;', '    this._reflPolicy = this._reflPendingPolicy; this._reflRenderedFrame = this._frameId;\n    U.uReflOn.value = 1;', 'commit successful reflection');
   }
   if (rel === 'vendor/three/build/three.module.js') {
+    // Count cache misses, not frames. Never keep a mesh, geometry or name
+    // alive for diagnostics. Three recreates info on context restoration.
+    patch('info.memory.geometries ++;', `info.memory.geometries ++;
+      const totals = info._iwGeometryTotals || (info._iwGeometryTotals = {
+        roller: 0, sharedModel: 0, swim: 0, character: 0, other: 0, disposed: 0
+      });
+      if (object?.name?.startsWith('InkVolume:roller:')) totals.roller++;
+      else if (geometry.userData?.s3Shared) totals.sharedModel++;
+      else if (object?.name?.startsWith('s3-flow-') || object?.name === 'InkSwimFilm') totals.swim++;
+      else {
+        let owner = object;
+        while (owner && !owner.name?.startsWith('squidkid:')) owner = owner.parent;
+        if (owner || object?.isSkinnedMesh) totals.character++;
+        else totals.other++;
+      }`, 'geometry registration categories');
+    patch('info.memory.geometries --;', `info.memory.geometries --;
+      info._iwGeometryTotals.disposed++;`, 'geometry disposal count');
     // Upload through Three's own caches so disposal, first draw and context
     // replacement share ownership. An index upload must not edit a live VAO.
     const textureDoc = '/**\n\t\t * Initializes the given texture.';
