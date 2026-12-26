@@ -1,0 +1,419 @@
+{
+  "s3-blaster-light": {
+    "camera": [
+      -2.82,
+      0.48,
+      1.02
+    ],
+    "rollDeg": 1,
+    "inkHex": 12039595
+  },
+  "s3-blaster-light-01": {
+    "camera": [
+      -2.82,
+      0.48,
+      1.02
+    ],
+    "rollDeg": 1,
+    "inkHex": 11908521
+  },
+  "s3-blaster-lightlong": {
+    "camera": [
+      -2.82,
+      0.48,
+      1.02
+    ],
+    "rollDeg": -1,
+    "inkHex": 12630180
+  },
+  "s3-blaster-lightlong-01": {
+    "camera": [
+      -2.82,
+      0.48,
+      1.02
+    ],
+    "rollDeg": -1,
+    "inkHex": 12236455
+  },
+  "s3-blaster-lightlong-02": {
+    "camera": [
+      -2.82,
+      0.48,
+      1.02
+    ],
+    "rollDeg": -1,
+    "inkHex": 13416352
+  },
+  "s3-blaster-lightshort": {
+    "camera": [
+      -2.4,
+      0.68,
+      1.75
+    ],
+    "rollDeg": 2,
+    "inkHex": 13289145
+  },
+  "s3-blaster-lightshort-01": {
+    "camera": [
+      -2.4,
+      0.68,
+      1.75
+    ],
+    "rollDeg": 2,
+    "inkHex": 13091504
+  },
+  "s3-brush-heavy": {
+    "camera": [
+      -2.17,
+      2.04,
+      0.32
+    ],
+    "rollDeg": 76.24371644606212,
+    "inkHex": 15196630
+  },
+  "s3-brush-heavy-01": {
+    "camera": [
+      -2.17,
+      2.04,
+      0.32
+    ],
+    "rollDeg": 76.24371644606212,
+    "inkHex": 15196630
+  },
+  "s3-brush-heavy-02": {
+    "camera": [
+      -2.17,
+      2.04,
+      0.32
+    ],
+    "rollDeg": 76.24371644606212,
+    "inkHex": 15196630
+  },
+  "s3-brush-mini": {
+    "camera": [
+      -1.55,
+      2.61,
+      0.45
+    ],
+    "rollDeg": 76.3,
+    "inkHex": 15196630
+  },
+  "s3-brush-mini-01": {
+    "camera": [
+      -1.55,
+      2.61,
+      0.45
+    ],
+    "rollDeg": 76.3,
+    "inkHex": 15196630
+  },
+  "s3-brush-normal": {
+    "camera": [
+      -2.17,
+      2.04,
+      0.32
+    ],
+    "rollDeg": 73.72633613013329,
+    "inkHex": 15196630
+  },
+  "s3-brush-normal-01": {
+    "camera": [
+      -2.17,
+      2.04,
+      0.32
+    ],
+    "rollDeg": 73.72633613013329,
+    "inkHex": 15196630
+  },
+  "s3-brush-normal-02": {
+    "camera": [
+      -2.17,
+      2.04,
+      0.32
+    ],
+    "rollDeg": 73.72633613013329,
+    "inkHex": 15196630
+  },
+  "s3-roller-hunter": {
+    "camera": [
+      -1.55,
+      2.55,
+      -2.6
+    ],
+    "rollDeg": 1,
+    "matteDrum": true
+  },
+  "s3-roller-hunter-01": {
+    "camera": [
+      -1.55,
+      2.55,
+      -2.6
+    ],
+    "rollDeg": 1,
+    "matteDrum": true
+  },
+  "s3-saber-normal": {
+    "camera": [
+      -3,
+      0.5,
+      0.58
+    ],
+    "rollDeg": 57,
+    "inkHex": 12169891
+  },
+  "s3-saber-normal-01": {
+    "camera": [
+      -3,
+      0.5,
+      0.58
+    ],
+    "rollDeg": 57,
+    "inkHex": 12169891
+  },
+  "s3-saber-normal-02": {
+    "camera": [
+      -3,
+      0.5,
+      0.58
+    ],
+    "rollDeg": 57,
+    "inkHex": 12169891
+  },
+  "s3-shelter-compact": {
+    "camera": [
+      0.3702,
+      3.5218,
+      -0.648
+    ],
+    "rollDeg": -68,
+    "inkHex": 13682867,
+    "pose": "brella-open"
+  },
+  "s3-shelter-compact-01": {
+    "camera": [
+      0.3702,
+      3.5218,
+      -0.648
+    ],
+    "rollDeg": -68,
+    "inkHex": 12895425,
+    "pose": "brella-open"
+  },
+  "s3-shelter-compact-02": {
+    "camera": [
+      0.3702,
+      3.5218,
+      -0.648
+    ],
+    "rollDeg": -68,
+    "inkHex": 8751929,
+    "pose": "brella-open"
+  },
+  "s3-shelter-focus": {
+    "camera": [
+      -1.61,
+      3.08,
+      -0.55
+    ],
+    "rollDeg": 34,
+    "inkHex": 11579040,
+    "pose": "brella-open"
+  },
+  "s3-shelter-focus-01": {
+    "camera": [
+      -1.61,
+      3.08,
+      -0.55
+    ],
+    "rollDeg": 34,
+    "inkHex": 10855312,
+    "pose": "brella-open"
+  },
+  "s3-shelter-normal": {
+    "camera": [
+      0.3675,
+      3.4966,
+      -0.774
+    ],
+    "rollDeg": -64,
+    "inkHex": 10591377,
+    "pose": "brella-open"
+  },
+  "s3-shelter-normal-01": {
+    "camera": [
+      0.3675,
+      3.4966,
+      -0.774
+    ],
+    "rollDeg": -64,
+    "inkHex": 10063744,
+    "pose": "brella-open"
+  },
+  "s3-shelter-wide": {
+    "camera": [
+      -3.56,
+      0.26,
+      -0.45
+    ],
+    "rollDeg": 39,
+    "inkHex": 3489834,
+    "pose": "brella-open"
+  },
+  "s3-shelter-wide-01": {
+    "camera": [
+      -3.56,
+      0.26,
+      -0.45
+    ],
+    "rollDeg": 39,
+    "inkHex": 2963489,
+    "pose": "brella-open"
+  },
+  "s3-shelter-wide-02": {
+    "camera": [
+      -3.56,
+      0.26,
+      -0.45
+    ],
+    "rollDeg": 39,
+    "inkHex": 11645093,
+    "pose": "brella-open"
+  },
+  "s3-shooter-long": {
+    "camera": [
+      -3,
+      0.52,
+      0.49
+    ],
+    "rollDeg": 2,
+    "inkHex": 12769737
+  },
+  "s3-shooter-long-01": {
+    "camera": [
+      -3,
+      0.52,
+      0.49
+    ],
+    "rollDeg": 2,
+    "inkHex": 14928180
+  },
+  "s3-shooter-long-02": {
+    "camera": [
+      -3,
+      0.52,
+      0.49
+    ],
+    "rollDeg": 2,
+    "inkHex": 4538685
+  },
+  "s3-slosher-diffusion": {
+    "camera": [
+      -2.55,
+      3.15,
+      1.2
+    ],
+    "rollDeg": -17,
+    "inkHex": 2899841,
+    "staticInk": true
+  },
+  "s3-slosher-diffusion-01": {
+    "camera": [
+      -2.55,
+      3.15,
+      1.2
+    ],
+    "rollDeg": -17,
+    "inkHex": 2899841,
+    "staticInk": true
+  },
+  "s3-slosher-diffusion-02": {
+    "camera": [
+      -2.55,
+      3.15,
+      1.2
+    ],
+    "rollDeg": -17,
+    "inkHex": 6515028,
+    "staticInk": true
+  },
+  "s3-slosher-launcher": {
+    "camera": [
+      -2.8,
+      1.7,
+      2.5
+    ],
+    "rollDeg": 45,
+    "inkHex": 4868678,
+    "staticInk": true
+  },
+  "s3-slosher-launcher-01": {
+    "camera": [
+      -2.8,
+      1.7,
+      2.5
+    ],
+    "rollDeg": 45,
+    "inkHex": 4868678,
+    "staticInk": true
+  },
+  "s3-spinner-hypershort": {
+    "camera": [
+      -3,
+      0.19,
+      0.81
+    ],
+    "rollDeg": -4,
+    "glass": true,
+    "glow": false,
+    "inkHex": 15065551
+  },
+  "s3-spinner-hypershort-01": {
+    "camera": [
+      -3,
+      0.19,
+      0.81
+    ],
+    "rollDeg": -4,
+    "glass": true,
+    "inkHex": 5592395,
+    "glow": false
+  },
+  "s3-stringer-explosion": {
+    "camera": [
+      -3,
+      0.5,
+      0.93
+    ],
+    "rollDeg": 22,
+    "inkHex": 5459778
+  },
+  "s3-stringer-explosion-01": {
+    "camera": [
+      -3,
+      0.5,
+      0.93
+    ],
+    "rollDeg": 22,
+    "inkHex": 5459778
+  },
+  "slosher": {
+    "camera": [
+      -3.0,
+      1.06,
+      2.47
+    ],
+    "rollDeg": 35,
+    "inkHex": 14275515,
+    "staticInk": true
+  },
+  "slosher-01": {
+    "camera": [
+      -3.0,
+      1.06,
+      2.47
+    ],
+    "rollDeg": 35,
+    "inkHex": 14275515,
+    "staticInk": true
+  }
+}

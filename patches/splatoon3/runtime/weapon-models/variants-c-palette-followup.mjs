@@ -1,3 +1,4 @@
+import { SLOSHER_REFERENCE_VARIANTS } from './sloshers.mjs';
 // Broad authored finishes only; native geometry, material classes and motion are retained.
 import {THREE} from './kit.mjs';
 import {MODELS as ROLLERS} from './rollers.mjs';
@@ -17,5 +18,5 @@ function variant(base,sourceRow,baseId,name,palette){
 }
 export const FOLLOWUP_MODELS=Object.freeze({
  Roller_Heavy_01:variant(ROLLERS['s3-roller-heavy'],'Roller_Heavy_01','s3-roller-heavy','Gold Dynamo Roller',{'#55565b':'#b89439','#28282c':'#80601e','#a9abb1':'#ddc374','#c27a3c':'#d8b653'}),
- Slosher_Diffusion_01:variant(SLOSHERS['s3-slosher-diffusion'],'Slosher_Diffusion_01','s3-slosher-diffusion','Tri-Slosher Nouveau',{'#e3e01c':'#84c7dc','#b9b412':'#5d9eaf'})
+ Slosher_Diffusion_01: SLOSHER_REFERENCE_VARIANTS.Slosher_Diffusion_01
 });

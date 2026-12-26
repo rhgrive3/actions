@@ -11,6 +11,18 @@ import { qualityIdentity } from '../adapter.mjs';
 import { parse } from '../../loading-cache/vendor/acorn.mjs';
 import { decodePrecacheEntries, normalizeCacheAssets } from '../../../scripts/lib/inkwave-cache-manifest.mjs';
 
+import { stockPhotoStudio } from '../../../scripts/lib/inkwave-stock-weapon-photo.mjs';
+
+const recipeFile = new URL('../../../scripts/lib/inkwave-stock-weapon-photo-recipes.json', import.meta.url);
+const recipes = JSON.parse(fs.readFileSync(recipeFile, 'utf8'));
+const referenceBases = [
+  's3-blaster-light', 's3-blaster-lightlong', 's3-blaster-lightshort', 's3-shooter-long',
+  's3-brush-mini', 's3-brush-normal', 's3-brush-heavy',
+  's3-roller-hunter', 's3-saber-normal',
+  's3-shelter-normal', 's3-shelter-wide', 's3-shelter-compact', 's3-shelter-focus',
+  'slosher', 's3-slosher-diffusion', 's3-slosher-launcher',
+  's3-spinner-hypershort', 's3-stringer-explosion'
+];
 const dir = new URL('../assets/weapon-thumbnails/', import.meta.url);
 const images = fs.readdirSync(dir).filter(file => file.endsWith('.png')).sort();
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -75,11 +87,25 @@ function thumbnailAlpha(png) {
   return { alpha, w, h };
 }
 
+test('reference camera recipes cover every supported non-replica kit in the selected 18 model lines', () => {
+  const bases = new Set(referenceBases);
+  assert.equal(bases.size, 18);
+  const expected = [...referenceBases, ...ALTERNATE_WEAPON_KITS
+    .filter(kit => bases.has(kit.baseId) && !/replica/i.test(kit.id)).map(kit => kit.id)].sort();
+  assert.equal(expected.length, 44);
+  assert.deepEqual(Object.keys(recipes).sort(), expected);
+  const studio = fs.readFileSync(new URL('../menu-weapon-art.mjs', import.meta.url), 'utf8');
+  assert.doesNotThrow(() => parse(stockPhotoStudio(studio, recipes), { ecmaVersion: 'latest', sourceType: 'module' }));
+  assert.throws(() => stockPhotoStudio(studio, { 's3-brush-mini': { pose: 'brella-open' } }), /Invalid photo pose/);
+  assert.throws(() => stockPhotoStudio(studio, { 's3-brush-mini': { camera: [0, 3, 0] } }), /Invalid photo view/);
+  assert.throws(() => stockPhotoStudio(studio, { 's3-brush-mini': { rollDeg: 90 } }), /Invalid photo roll/);
+});
+
 test('retaken stock photos remain softly antialiased without clipped silhouettes', () => {
   const bases = new Set(MAIN_WEAPON_CATALOG.records.filter(r => r.modelKind === 'dualies').map(r => r.id));
   const kits = [...bases, ...ALTERNATE_WEAPON_KITS.filter(k => bases.has(k.baseId)).map(k => k.id)];
   assert.equal(kits.length, 15, 'Non-replica Dualies in the live catalog');
-  for (const id of [...kits, 's3-slosher-bathtub', 's3-slosher-bathtub-01']) {
+  for (const id of [...kits, 's3-slosher-bathtub', 's3-slosher-bathtub-01', ...Object.keys(recipes)]) {
     const { alpha, w, h } = thumbnailAlpha(fs.readFileSync(new URL(id + '.png', dir)));
     let clear = 0, solid = 0, partial = 0;
     for (let y = 0; y < h; ++y) {

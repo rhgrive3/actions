@@ -25,6 +25,12 @@ const sample = option('--sample', '').split(',').filter(Boolean);
 assert(!sample.length || process.argv.includes('--output'), 'A sample must have a separate output folder');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : 'playwright');
 const studioOnly = process.argv.includes('--studio-only');
+const deep = process.argv.includes('--lossless-recipes');
+assert(!deep || (sample.length && scale === 1), 'Lossless recipe repacking requires a targeted --sample at native scale');
+const defaultRecipeFile = path.join(root,'scripts/lib/inkwave-stock-weapon-photo-recipes.json');
+const recipeFile = option('--photo-recipes', fs.existsSync(defaultRecipeFile) ? defaultRecipeFile : null);
+const recipes = recipeFile ? JSON.parse(fs.readFileSync(recipeFile,'utf8')) : {};
+assert(!deep || sample.every(id => Object.hasOwn(recipes,id)), 'Only named photo recipes may be losslessly repacked');
 let html = fs.readFileSync(path.join(source, 'index.html'), 'utf8');
 if (studioOnly) {
   const base = html.match(/<base [^>]*>/)?.[0];
@@ -42,7 +48,7 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const origin = 'http://127.0.0.1:' + server.address().port;
-  const studio = stockPhotoStudio(fs.readFileSync(path.join(root, 'patches/local-quality/menu-weapon-art.mjs'), 'utf8'));
+  const studio = stockPhotoStudio(fs.readFileSync(path.join(root, 'patches/local-quality/menu-weapon-art.mjs'), 'utf8'), recipes);
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin || /\.(?:mp3|wav|ogg|opus|m4a|flac)$/i.test(url.pathname)) return route.abort();
@@ -182,7 +188,7 @@ try {
   await page.evaluate(() => weaponThumbnailBaker.dispose());
   assert.deepEqual(errors, [], 'Production game page errors');
   const optimized = JSON.parse(execFileSync(process.env.PYTHON ?? 'python3',
-    [path.join(root, 'scripts/inkwave-weapon-thumbnail-optimize.py')], {
+    [path.join(root, 'scripts/inkwave-weapon-thumbnail-optimize.py'), ...(deep ? ['--deep'] : [])], {
       input: JSON.stringify(Object.fromEntries([...captures].map(([id, bytes]) => [id, bytes.toString('base64')]))),
       encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
     }));
@@ -191,14 +197,27 @@ try {
     assert.deepEqual(fs.readdirSync(target).filter(name => name.endsWith('.png')).sort(), selected.map(id => id + '.png').sort(), 'PNG catalog differs from composed menu');
   }
   let bytes = 0;
+  const repacked = {};
   for (const [id, encoded] of Object.entries(optimized)) {
     const png = Buffer.from(encoded, 'base64');
     bytes += png.length;
     const file = path.join(target, id + '.png');
-    if (verify) assert(fs.readFileSync(file).equals(png), 'PNG changed: ' + id);
-    else fs.writeFileSync(file, png);
+    if (verify) {
+      const stored=fs.readFileSync(file);
+      if (!stored.equals(png)) {
+        assert(!deep && Object.hasOwn(recipes,id), 'PNG changed: ' + id);
+        repacked[id]=[encoded,stored.toString('base64')];
+      }
+    } else fs.writeFileSync(file, png);
+  }
+  if (Object.keys(repacked).length) {
+    const equals = JSON.parse(execFileSync(process.env.PYTHON ?? 'python3',
+      [path.join(root,'scripts/inkwave-weapon-thumbnail-optimize.py'),'--equal-pixels'],
+      { input:JSON.stringify(repacked),encoding:'utf8',maxBuffer:16*1024*1024 }));
+    for (const id of Object.keys(repacked)) assert.equal(equals[id],true,'PNG pixels or metadata changed: '+id);
   }
   console.log(JSON.stringify({ browser: browser.version(), mode: verify ? 'verify' : 'bake', pngs: captures.size,
+    repackedValidated:Object.keys(repacked).length,
     aliases, width: 192 * scale, height: 128 * scale, bytes, pairs }));
 } finally {
   await browser?.close();

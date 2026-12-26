@@ -236,7 +236,8 @@ export function prepareLoading(build, preloads, options = {}) {
   fs.copyFileSync(path.join(LOADING_ROOT,'sw.js'),path.join(build,'sw.js'));
   // Startup-only and historical sites can have no match worker at all.
   // If the owner is present, require its complete entry and dependency graph.
-  if (fs.existsSync(path.join(build,'patches/splatoon3/runtime/match-owner.mjs'))) stageMatchWorker(build);
+  if (fs.existsSync(path.join(build,'patches/splatoon3/runtime/match-owner.mjs')))
+    stageMatchWorker(build,{shareTextureLibrary:!diagnosticUnminified});
   const assets={};
   for(const file of filesIn(build)) {
     const rel=path.relative(build,file).split(path.sep).join('/');
