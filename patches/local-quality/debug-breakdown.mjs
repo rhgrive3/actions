@@ -72,11 +72,11 @@ const spread = a => a.length ? { p50: round(median(a)), p95: round(p95(a)), max:
 const PARTS = ['js', 'wait', 'show', 'worker'];
 // One row per frame start. js: the previous frame's own work. wait: from its end
 // to the display callback. show: from that callback to the frame, which holds the
-// browser's display update. worker: applying match Worker answers, inside the
-// last two. draw: the part of js spent in the 3D draw.
+// browser's display update. worker: applying match Worker answers, taken out of
+// the last two, so the four add up. draw: the part of js spent in the 3D draw.
 export function summarizeStalls(rows) {
   const stalls = rows.filter(r => r.total >= STALL_MS), most = {};
-  for (const r of stalls) { const key = ['js', 'wait', 'show'].reduce((a, b) => r[b] > r[a] ? b : a); most[key] = (most[key] || 0) + 1; }
+  for (const r of stalls) { const key = PARTS.reduce((a, b) => r[b] > r[a] ? b : a); most[key] = (most[key] || 0) + 1; }
   const parts = list => Object.fromEntries([...PARTS, 'draw'].map(k => [k, round(mean(list.map(r => r[k])))]));
   return { frames: rows.length, each: Object.fromEntries(['total', ...PARTS, 'draw'].map(k => [k, spread(rows.map(r => r[k]))])),
     stalls: stalls.length, stallMs: round(mean(stalls.map(r => r.total))), stallParts: stalls.length ? parts(stalls) : null, largestPart: most,
@@ -281,14 +281,18 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     const speed = [], tick = { sim: [], pack: [], trip: [], steps: [] }, driver = platform?.driver;
     if (stallSet) {
       const applied = () => game.matchWorkerStats?.presentMs || 0;
-      let called = 0, ended = null, js = 0, draw = 0, workerAt = 0;
+      let called = 0, ended = null, js = 0, draw = 0, workerAt = 0, workerCalled = 0;
       if (driver?._callback && driver._deliver) {
         const deliver = driver._deliver, callback = driver._callback;
-        own(driver, '_deliver', function (...args) { called = now(); return deliver.apply(this, args); });
+        own(driver, '_deliver', function (...args) { called = now(); workerCalled = applied(); return deliver.apply(this, args); });
         own(driver, '_callback', function (...args) {
           const start = now(), worker = applied();
-          if (block?.rows && ended !== null && ended - js >= block.from)
-            block.rows.push({ total: start - ended + js, js, wait: Math.max(0, called - ended), show: start - Math.max(called, ended), worker: worker - workerAt, draw });
+          if (block?.rows && ended !== null && ended - js >= block.from) {
+            // An early frame starts without a display callback: all of it is waiting.
+            const at = called >= ended ? called : start, workerAtCall = called >= ended ? workerCalled : worker;
+            block.rows.push({ total: start - ended + js, js, wait: Math.max(0, at - ended - (workerAtCall - workerAt)),
+              show: Math.max(0, start - at - (worker - workerAtCall)), worker: worker - workerAt, draw });
+          }
           drawMs = 0;
           try { return callback.apply(this, args); }
           finally { ended = now(); js = ended - start; draw = drawMs; workerAt = applied(); }

@@ -237,10 +237,10 @@ test('the third set alternates the two frame orders while playing, never freezes
 });
 
 test('a stall is charged to the part that held it', () => {
-  const row = (js, wait, show, worker = 0, draw = 0) => ({ total: js + wait + show, js, wait, show, worker, draw });
-  const s = summarizeStalls([row(8, 6, 3), row(10, 5, 2), row(12, 80, 8, 60, 6), row(9, 1, 90)]);
-  assert.equal(s.frames, 4); assert.equal(s.stalls, 2); assert.deepEqual(s.largestPart, { wait: 1, show: 1 });
-  assert.deepEqual(s.worst[0], [100, 12, 80, 8, 60, 6]); assert.equal(s.stallParts.worker, 30);
+  const row = (js, wait, show, worker = 0, draw = 0) => ({ total: js + wait + show + worker, js, wait, show, worker, draw });
+  const s = summarizeStalls([row(8, 6, 3), row(10, 5, 2), row(12, 20, 8, 60, 6), row(9, 1, 90)]);
+  assert.equal(s.frames, 4); assert.equal(s.stalls, 2); assert.deepEqual(s.largestPart, { worker: 1, show: 1 });
+  assert.deepEqual(s.worst[0], [100, 12, 20, 8, 60, 6]); assert.equal(s.stallParts.worker, 30);
   assert.deepEqual([summarizeStalls([]).stalls, summarizeStalls([]).stallParts, summarizeStalls([]).each.js], [0, null, null]);
 });
 
@@ -258,7 +258,7 @@ test('the fourth set splits the frame while playing, and its plain arm asks the 
   class Driver {
     metrics = { posted: 0, ahead: 0 };
     afterPaint() { return true; }
-    _deliver(at) { tick(2); this._callback(at); }
+    _deliver(at) { tick(1); game.matchWorkerStats.presentMs = (game.matchWorkerStats.presentMs || 0) + 1; tick(2); this._callback(at); }
     _callback() {
       tick(3);
       const phases = game._iwDebugPhases, message = {};
@@ -278,7 +278,7 @@ test('the fourth set splits the frame while playing, and its plain arm asks the 
   assert.equal(asked.live, 0, 'until the first timed block'); assert.ok(asked.liveTimed > 0);
   assert.equal(report.live.live.gpu, null); assert.ok(report.live.liveTimed.gpu.n > 0);
   const { frames, each } = report.live.live.between;
-  assert.ok(frames > 0); assert.equal(each.js.p50, 7); assert.equal(each.show.p50, 2);
+  assert.ok(frames > 0); assert.equal(each.js.p50, 7); assert.equal(each.show.p50, 2); assert.equal(each.worker.p50, 1);
   assert.equal(report.workerStep.sim.p50, 3); assert.equal(report.workerStep.trip.p50, 4);
   assert.equal(report.fixedWorkMs.length, 7);
   assert.equal(game._iwDebugPhases, undefined); assert.equal(Object.hasOwn(driver, '_callback') || Object.hasOwn(driver, '_deliver'), false);
