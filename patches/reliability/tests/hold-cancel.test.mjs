@@ -117,11 +117,32 @@ for (const type of ['pointercancel', 'lostpointercapture']) {
   });
 }
 
-test('#936 negative control: without the cancel report, the same pointercancel releases the Charger and throws the bomb', async () => {
+test('#936 negative control: without the FIRE cancel report, the same pointercancel releases the Charger', async () => {
   const c = await boot({ withhold: true }); c.mobile.wasCancelled = () => false; const e = c.hold('fire'); c.frame(30); c.end(e, 'pointercancel'); c.frame(2);
   assert.deepEqual(kinds(c), ['charger']);
-  const s = await boot({ weapon: 'shooter', withhold: true }); s.mobile.wasCancelled = () => false; const f = s.hold('sub'); s.frame(10); s.end(f, 'pointercancel'); s.frame(2);
-  assert.deepEqual(kinds(s), ['bomb']);
+});
+
+for (const [label, withhold, eraseOrdered] of [
+  ['only the ordered SUB cancel edge remains', true, false],
+  ['only the generic hold-cancel report remains', false, true],
+  ['both cancel signals are removed (negative control)', true, true],
+]) test('#936 touch SUB pointercancel: ' + label, async () => {
+  const h = await boot({ weapon: 'shooter', withhold });
+  const e = h.hold('sub'); h.frame(10);
+  assert.equal(h.runner.aimingSub, true);
+  const ink = h.actor.ink;
+  h.end(e, 'pointercancel');
+  assert.equal(h.mobile.wasCancelled('sub'), true, 'the native dispatcher raised its report');
+  assert.equal(h.input.holdCancelled('sub'), !withhold, 'the generic report can be withheld from the controller');
+  assert.equal(h.mobile._subTouchEnd, 2, 'native cancellation is not a deliberate SUB release');
+  // Erase only the ordered report before the real PlayerController samples it.
+  // The pointer event, remaining input levels and every downstream path are unchanged.
+  if (eraseOrdered) h.mobile._subTouchEnd = 0;
+  h.frame(2);
+  assert.deepEqual(kinds(h), withhold && eraseOrdered ? ['bomb'] : []);
+  assert.equal(h.runner.aimingSub, false);
+  if (withhold && eraseOrdered) assert.ok(h.actor.ink < ink);
+  else assert.equal(h.actor.ink, ink);
 });
 
 test('#936 a hold that another finger keeps, and a hold pressed again before the tick, are not cancelled', async () => {

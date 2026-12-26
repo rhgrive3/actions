@@ -17,6 +17,7 @@ import { adaptQualitySource } from '../../local-quality/adapter.mjs';
 import { fixture, readSource } from '../../reliability/tests/hud-fixture.mjs';
 import { captureFinishMapSnapshot } from '../runtime/turf-finish.mjs';
 import { turfExperience } from '../runtime/results-scoring.mjs';
+import { presentResultPodium } from '../../local-quality/result-continuation.mjs';
 
 const read = rel => fs.readFileSync(new URL('../../../inkwave-public/' + rel, import.meta.url), 'utf8');
 const compose = (rel, code = read(rel)) => adaptQualitySource(rel, adaptReliability(rel, adaptTouchLayout(rel, adaptSource(rel, code))));
@@ -28,7 +29,8 @@ function section(code) {
 const rawFixture = () => fixture({ hudSource: readSource('src/ui/hud.js') });
 const MAP_DATA = 'data:image/png;base64,actual-stage-and-ink-fixture';
 const sceneFixture = async ({ pendingBands = 0 } = {}) => {
-  const f = await fixture({ hudSource: compose('src/ui/hud.js'), gameSource: compose('src/main.js'), globals: { turfExperience } });
+  // hud-fixture evaluates extracted methods, not the composed module's imports.
+  const f = await fixture({ hudSource: compose('src/ui/hud.js'), gameSource: compose('src/main.js'), globals: { turfExperience, presentResultPodium } });
   const calls = [];
   const canvas = {
     width: 420, height: 240,
@@ -67,6 +69,9 @@ test('#894 controls: upstream keeps the JUDGING bar, the composed judge is the r
   assert.match(body, /setRefOutcome/);
   assert.match(body, /prefersReducedMotion/);
   new vm.SourceTextModule(scene); // the composed module still parses
+  const game = compose('src/main.js');
+  assert.match(game, /^import \{[^}\n]*\bpresentResultPodium\b[^}\n]*\} from '\.\.\/patches\/local-quality\/result-continuation\.mjs';$/m);
+  assert.match(game.slice(game.indexOf('  async _judge() {'), game.indexOf('\n  _fade(to, ms)')), /\bpresentResultPodium\(this, m, /);
 
   assert.throws(() => adaptJuddResult('src/ui/hud.js', scene, replaceOnce), /patch conflict/);
   assert.equal(adaptJuddResult('src/game/weapons.js', 'unchanged', replaceOnce), 'unchanged');

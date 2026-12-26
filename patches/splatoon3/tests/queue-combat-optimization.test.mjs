@@ -206,8 +206,9 @@ test('Bubbler receiver keeps sender authorization, first owner match and Ink Vac
 
 test('ranked landing iterator keeps sparse roster order and resolves later remote poses only when consumed',()=>{
   const source=fs.readFileSync(new URL('../runtime/ranked/network.mjs',import.meta.url),'utf8');
-  const start=source.indexOf('function rankedPoseContext('),end=source.indexOf('\nexport function installRankedNetwork',start);
-  const context=vm.runInNewContext(source.slice(start,end)+';rankedPoseContext',{actorId:a=>String(a.nid)});
+  const start=source.indexOf('\nfunction rankedPoseContext('), close=source.indexOf('\n}\n',start);
+  assert.ok(start>=0&&close>start,'extract only the real top-level pose context, not later ESM siblings');
+  const context=vm.runInNewContext(source.slice(start,close+2)+';rankedPoseContext',{actorId:a=>String(a.nid)});
   const player={team:0},first={team:0,alive:true,pos:{x:1},superJumpGround:null},second={team:0,alive:true,nid:2,remote:true,pos:{x:2},superJumpState:{to:{x:3}}};
   const actors=[player,,first,second],canonical={x:4};let gets=0;
   const iterator=context({rankedPose:{get(){gets++;return {actor:second,last:{pos:canonical}};}}},{actors},{G:{}}).allies(player);
@@ -215,4 +216,11 @@ test('ranked landing iterator keeps sparse roster order and resolves later remot
   assert.equal(iterator.next().value,null);assert.equal(iterator.next().value,undefined);
   assert.equal(iterator.next().value,canonical);assert.equal(gets,1);
   assert.equal(iterator.next().value,undefined);assert.equal(iterator.next().value,second.superJumpState.to);assert.equal(iterator.next().done,true);
+  // A detached peer with a still-valid pose cannot become a landing candidate.
+  const disconnected={...second,s3Disconnected:true}, reused={...second,pos:{x:8},superJumpState:null};
+  const sparse=[player,,disconnected,,reused], seen=[];
+  const later=context({rankedPose:{get(id){seen.push(id);return {actor:second,last:{pos:canonical}};}}},{actors:sparse},{G:{}}).allies(player);
+  assert.deepEqual(seen,[]);assert.equal(later.next().value,reused.pos,'pose from a retired object is not reused');
+  assert.deepEqual(seen,['2'],'skip holes and disconnected owners before lookup');
+  assert.equal(later.next().value,undefined);assert.equal(later.next().value,undefined);assert.equal(later.next().done,true);
 });

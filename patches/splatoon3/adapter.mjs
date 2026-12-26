@@ -72,6 +72,38 @@ export function adaptSource(rel, code) {
   code = adaptIntegratedBotSource(rel, code);
   code = adaptWeaponCatalog(rel, code);
   code = adaptWeaponLodMaterialPacking(rel, code);
+  if (rel === 'src/game/character-lod.js') {
+    code = replaceOnce(code,
+      "const _farCache = new WeakMap();",
+      "const _farCache = new WeakMap(), _farUniformInkCache = new WeakMap();",
+      "scope separate uniform far ink cache");
+    code = replaceOnce(code,
+      "export function farGeometry(geo, target) {\n  if (!geo || !geo.attributes || !geo.attributes.position) return geo;\n  let c = _farCache.get(geo);\n",
+      "export function farGeometry(geo, target, inkMesh = null) {\n  if (!geo || !geo.attributes || !geo.attributes.position) return geo;\n  const ink = inkMesh?.material;\n  // Only the native, untextured, uniform-colour held-ink pass ignores these\n  // channels. Generic LODs and any custom colour/depth owner keep full geometry.\n  const uniformInk = inkMesh?.isMesh === true && !inkMesh.isSkinnedMesh && !inkMesh.isInstancedMesh &&\n    !inkMesh.customDepthMaterial && !inkMesh.customDistanceMaterial &&\n    ink?.isMeshStandardMaterial === true && ink.name === 'iw-ink-physical' &&\n    !ink.vertexColors && !ink.map && !ink.alphaMap && !ink.displacementMap && !ink.alphaTest && !ink.transparent &&\n    ink.onBeforeCompile === THREE.Material.prototype.onBeforeCompile &&\n    ink.customProgramCacheKey === THREE.Material.prototype.customProgramCacheKey &&\n    !Object.keys(geo.morphAttributes).length;\n  const cache = uniformInk ? _farUniformInkCache : _farCache;\n  let c = cache.get(geo);\n",
+      "admit native uniform ink only");
+    code = replaceOnce(code,
+      "if (triCount(geo) <= target) { _farCache.set(geo, geo); return geo; }",
+      "if (triCount(geo) <= target) { cache.set(geo, geo); return geo; }",
+      "preserve original near and passthrough geometry");
+    code = replaceOnce(code,
+      "  _farCache.set(geo, g);\n",
+      "  if (uniformInk) {\n    // A newly generated object is ours; passthrough/source/near/export\n    // geometry keeps its authored channels and exact object identity.\n    g.deleteAttribute('color');\n    g.deleteAttribute('aMat');\n  }\n  cache.set(geo, g);\n",
+      "retire unused cached far ink attributes");
+    code = replaceOnce(code,
+      "if (_farCache.get(geo) === g) {\n        _farCache.delete(geo);",
+      "if (cache.get(geo) === g) {\n        cache.delete(geo);",
+      "release correct far geometry cache");
+  }
+  if (rel === 'src/game/character.js') {
+    code = replaceOnce(code,
+      "farGeometry(w.def.body, 700); farGeometry(w.def.ink, 300);",
+      "farGeometry(w.def.body, 700); farGeometry(w.def.ink, 300, w.inkFar);",
+      "warm native uniform ink far geometry");
+    code = replaceOnce(code,
+      "x.inkFar.geometry = farT ? farGeometry(x.def.ink, 300) : x.def.ink;",
+      "x.inkFar.geometry = farT ? farGeometry(x.def.ink, 300, x.inkFar) : x.def.ink;",
+      "reuse warmed native uniform ink far geometry");
+  }
   code = adaptBodyProportion(rel, code, replaceOnce);
   if (rel === 'src/game/bots.js') {
     code = replaceOnce(code,

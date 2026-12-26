@@ -10,12 +10,14 @@ import { adaptQualitySource, qualityIdentity } from '../adapter.mjs';
 import { adaptHudAuthority, SPECIAL_SEGMENTS, GAUGE_GEN, specialGaugeSVG, touchRingSVG } from '../hud-authority-adapter.mjs';
 import { turfExperience } from '../../splatoon3/runtime/results-scoring.mjs';
 import { resetTeamWipeHud } from '../team-wipeout.mjs';
+import { presentResultPodium } from '../result-continuation.mjs';
 import { fixture, readSource } from '../../reliability/tests/hud-fixture.mjs';
+const resultPodiumImport=/import\s*\{[^}]*\bpresentResultPodium\b[^}]*\}\s*from\s*['"]\.\.\/patches\/local-quality\/result-continuation\.mjs['"]/;
 const root = new URL('../../../', import.meta.url);
 const N = SPECIAL_SEGMENTS, at = s => Math.min(N, Math.floor(s * N));
 const compose = (rel, input = readSource(rel)) => adaptQualitySource(rel, adaptReliability(rel, adaptTouchLayout(rel, adaptSource(rel, input))));
 const hudCode = compose('src/ui/hud.js'), gameCode = compose('src/main.js');
-const fixed = () => fixture({ hudSource: hudCode, gameSource: gameCode, globals:{turfExperience, resetTeamWipeHud} });
+const fixed = () => fixture({ hudSource: hudCode, gameSource: gameCode, globals:{turfExperience, resetTeamWipeHud, presentResultPodium} });
 function specialRig(code = hudCode) {
   const a = code.indexOf('  _updSpecial(f, dt) {'), b = code.indexOf('  // ---------------------------------------------------------------- turf ticker', a);
   const Hud = vm.runInNewContext(`class Hud { ${code.slice(a,b)} }; Hud`, { clamp: v => Math.min(1,Math.max(0,v)) });
@@ -97,6 +99,7 @@ test('#381: supplied winner overrides percentages; standalone and existing S3 fa
 });
 
 test('#381: actual Game result flows into Judd and existing results/fanfare consistently', async () => {
+  assert.match(gameCode,resultPodiumImport,'production imports the binding used by the extracted judge');
   for(const winner of [0,1]){
     const r=await fixed();r.match.result={coverage:[.4,.3996],winner};
     const p=r.game._judge();await r.advance(3900);assert(r.judges()[0].classList.contains(winner===0?'is-win-a':'is-win-b'));
@@ -165,7 +168,7 @@ test('#425: emitted full HUD and touch modules retain quantization and authorita
   assert.equal(r.update(0,false,true),0);assert.equal(r.h.flashes.filter(x=>x==='is-flare').length,1);
   const mobile=load(path.join(site,'src/core/mobile.js'));
   await mobile.link((spec,from)=>load(resolve(spec,from)));await mobile.evaluate();
-  const m={visible:true,owner:{lastDevice:'touch'},setHud:mobile.namespace.MobileInput.prototype.setHud,els:{special:r.h.sp,fire:r.h.sp,sub:r.h.sp},_buzz(){}};
+  const m=Object.assign(Object.create(mobile.namespace.MobileInput.prototype),{visible:true,owner:{lastDevice:'touch'},els:{special:r.h.sp,fire:r.h.sp,sub:r.h.sp},_buzz(){}});
   r.h.sp.querySelectorAll=()=>r.h.spSegments;r.h.sp.style={setProperty(){}};
   for(const [s,count]of [[0,0],[.47,at(.47)],[.99999,N-1],[1,N],[0,0]]){m.setHud({special:s,ready:s===1});assert.equal(r.h.spSegments.filter(n=>n.classes.has('is-filled')).length,count);}
 });

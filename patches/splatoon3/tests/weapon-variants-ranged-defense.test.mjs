@@ -5,6 +5,7 @@ import { fixture } from './source-fixture.mjs';
 let loaded;
 const production=()=>loaded??=fixture({extraExports:`
 export { VARIANT_MODELS } from './patches/splatoon3/runtime/weapon-models/variants-ranged-defense.mjs';
+export { makeLampMaterial } from './inkwave-public/src/game/character-weapons.js';
 export * as CH from './patches/splatoon3/runtime/weapon-models/chargers.mjs';
 export * as SP from './patches/splatoon3/runtime/weapon-models/splatlings.mjs';
 export * as DU from './patches/splatoon3/runtime/weapon-models/dualies.mjs';
@@ -12,6 +13,27 @@ export * as BR from './patches/splatoon3/runtime/weapon-models/brellas.mjs';
 export * as ST from './patches/splatoon3/runtime/weapon-models/stringers.mjs';`});
 const geometries=d=>[['body',d.body],['ink',d.ink],...Object.entries(d.parts).map(([n,p])=>[n,p.src]),['glow',d.glow]].filter(([,g])=>g?.attributes);
 function signature(d){return geometries(d).map(([n,g])=>[n,...Object.entries(g.attributes).map(([k,a])=>[k,Array.from(a.array)]),Array.from(g.index?.array??[])]);}
+// The reviewed Mk II indicator changes finish, not ownership: the actual
+// native lamp keeps its own material channel, while ink is compared separately.
+function assertFocusIndicator(f,base,actual){
+ assert.equal(base.mat,'lamp','Mk I indicator uses the dedicated lamp channel');
+ assert.equal(actual.mat,'lamp','Mk II indicator uses the dedicated lamp channel');
+ assert.deepEqual({...base.lamp},{color:'#0a2a20',emissive:'#27e0a0',intensity:1.3},'Mk I keeps its green lamp');
+ assert.deepEqual({...actual.lamp},{...base.lamp,color:'#211330',emissive:'#bd68ff'},'Mk II violet lamp metadata');
+ const rgb=hex=>{const {r,g,b}=new f.THREE.Color(hex);return new Float32Array([r,g,b]);};
+ for(const [name,part,hex] of [['Mk I',base,'#27e0a0'],['Mk II',actual,'#9e59e3']]){
+  const c=part.src.attributes.color,want=rgb(hex);
+  assert.ok(c.count>0&&part.src.index.count>0,name+' indicator has indexed geometry');
+  for(let i=0;i<c.count;i++)assert.ok(c.getX(i)===want[0]&&c.getY(i)===want[1]&&c.getZ(i)===want[2],name+' fixed indicator vertex color');
+ }
+ const material=f.makeLampMaterial(actual.lamp);
+ try{
+  assert.equal(material.name,'iw-lamp');
+  assert.equal(material.color.getHexString(),'211330');
+  assert.equal(material.emissive.getHexString(),'bd68ff');
+  assert.equal(material.emissiveIntensity,base.lamp.intensity);
+ }finally{material.dispose();}
+}
 test('ranged variants own fresh finishes while preserving exact topology, channels, ink and gameplay anchors',async()=>{
  const f=await production(),base={...f.CH.MODELS,...f.SP.MODELS,...f.DU.MODELS,...f.BR.MODELS,...f.ST.MODELS};
  const fresh=()=>({kind:'test-family',parts:{},gripL:{pos:new f.THREE.Vector3(0,0,.1),handZ:new f.THREE.Vector3(0,0,1),handY:new f.THREE.Vector3(0,1,0)}});
@@ -25,6 +47,8 @@ test('ranged variants own fresh finishes while preserving exact topology, channe
   assert.equal(spec.hold,base[spec.baseId].hold,id+' identical hold');
   assert.equal(v.kind,original.kind);assert.deepEqual(v.muzzle.toArray(),original.muzzle.toArray());
   assert.deepEqual(Object.keys(v.parts),Object.keys(original.parts));
+  const focusIndicator=id==='Shelter_Focus_01';
+  if(focusIndicator)assertFocusIndicator(f,original.parts.led,v.parts.led);
   let changed=0;
   for(const [n,g] of geometries(v)){
    const b=new Map(geometries(original)).get(n);assert.ok(b,id+' '+n);
@@ -36,6 +60,8 @@ test('ranged variants own fresh finishes while preserving exact topology, channe
      const black=new f.THREE.Color('#24272a');
      for(let i=0;i<attr.count;i++)assert.deepEqual([attr.getX(i),attr.getY(i),attr.getZ(i)],Array.from(new Float32Array([black.r,black.g,black.b])),id+' sourced fixed string');
      assert.notDeepEqual(Array.from(attr.array),Array.from(b.attributes.color.array));changed++;
+    } else if(focusIndicator&&n==='led'&&a==='color') {
+     assert.notDeepEqual(Array.from(attr.array),Array.from(b.attributes.color.array),id+' only this lamp color is variant-owned');changed++;
     } else if(a!=='color'||n==='ink'||n==='glow'||original.parts[n]?.mat!=='body'&&n!=='body') assert.deepEqual(Array.from(attr.array),Array.from(b.attributes[a].array),id+' unchanged '+n+'.'+a);
     else if(!Buffer.from(attr.array.buffer).equals(Buffer.from(b.attributes[a].array.buffer)))changed++;
    }
@@ -44,6 +70,16 @@ test('ranged variants own fresh finishes while preserving exact topology, channe
   assert.ok(changed>0,id+' visible owned color difference');
   assert.deepEqual(signature(spec.build(fresh())),signature(v),id+' deterministic');
  }
+});
+
+test('Recycled Brella Mk II indicator rejects a Mk I finish, team-ink channel or wrong emission',async()=>{
+ const f=await production(),spec=f.VARIANT_MODELS.Shelter_Focus_01;
+ const fresh=()=>({kind:'shooter',parts:{}});
+ const b=f.BR.MODELS[spec.baseId].build(fresh()).parts.led,v=spec.build(fresh()).parts.led;
+ assertFocusIndicator(f,b,v);
+ assert.throws(()=>assertFocusIndicator(f,b,{...v,src:b.src}),/Mk II fixed indicator vertex color/);
+ assert.throws(()=>assertFocusIndicator(f,b,{...v,mat:'ink'}),/Mk II indicator uses the dedicated lamp channel/);
+ assert.throws(()=>assertFocusIndicator(f,b,{...v,lamp:{...v.lamp,emissive:b.lamp.emissive}}),/Mk II violet lamp metadata/);
 });
 
 function triangles(g) {

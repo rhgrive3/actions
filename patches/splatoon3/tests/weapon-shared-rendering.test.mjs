@@ -46,11 +46,47 @@ test('existing Dapple and Glooga hands keep forward muzzles and bilateral append
  }
 });
 
+// Project the real indexed front surface along +Z without pulling Raycaster
+// into the emitted-build fixture. Returning all vertices also detects mixed face paint.
+function frontSurface(g,x,y){
+ const p=g.attributes.position,ix=g.index.array;let hit;
+ for(let i=0;i<ix.length;i+=3){
+  const a=ix[i],b=ix[i+1],c=ix[i+2],ax=p.getX(a),ay=p.getY(a),ux=p.getX(b)-ax,uy=p.getY(b)-ay,vx=p.getX(c)-ax,vy=p.getY(c)-ay,det=ux*vy-uy*vx;
+  if(Math.abs(det)<1e-12)continue;
+  const u=((x-ax)*vy-(y-ay)*vx)/det,v=(ux*(y-ay)-uy*(x-ax))/det;
+  if(Math.min(u,v,1-u-v)<-1e-8)continue;
+  const z=p.getZ(a)+u*(p.getZ(b)-p.getZ(a))+v*(p.getZ(c)-p.getZ(a));
+  if(!hit||z>hit.z)hit={z,vertices:[a,b,c]};
+ }
+ return hit;
+}
+function assertMachineBezel(f,g,k){
+ // #2360 / #2365 deliberately switched the neutral bespoke silver to warm steel.
+ const color=new f.THREE.Color('#d4d3cb'),c=g.attributes.color,m=g.attributes.aMat;
+ const hasColor=(i,col)=>Math.abs(c.getX(i)-col.r)<1e-6&&Math.abs(c.getY(i)-col.g)<1e-6&&Math.abs(c.getZ(i)-col.b)<1e-6;
+ let first,min=Infinity;
+ for(const r of [.092,.098,.106])for(const theta of [0,.32,1.22,2.15,4.12,5.63]){
+  const hit=frontSurface(g,Math.cos(theta)*r*k,(.038+Math.sin(theta)*r)*k);
+  assert.ok(hit&&hit.z>.35&&hit.z<.40,'the standard silver front bezel remains present and correctly seated');
+  assert.ok(hit.vertices.every(i=>hasColor(i,color)&&m.getX(i)===f.Kit.M.metal),'front bezel uses fixed silver metal on every sampled face');
+  first??=hit.vertices[0];min=Math.min(min,hit.z);
+ }
+ const bore=frontSurface(g,0,.038*k),dark=new f.THREE.Color('#272824');
+ assert.ok(bore&&min-bore.z>.16,'opening remains physically recessed behind the bezel');
+ assert.ok(bore.vertices.every(i=>hasColor(i,dark)),'bore retains its dark backing');
+ return first;
+}
 test('standard Sloshing Machine front bezel remains neutral body material',async()=>{
  const f=await setup(),d=f.getWeaponDef('s3-slosher-launcher');assert.equal(d.glass,null);
- // The silver bezel is static vertex colour, never a team-ink channel.
- const color=new f.THREE.Color('#c6c9cc'),p=d.bodyStatic.attributes.position,c=d.bodyStatic.attributes.color;let bezel=0;
- for(let i=0;i<p.count;i++)if(Math.abs(c.getX(i)-color.r)<1e-6&&Math.abs(c.getY(i)-color.g)<1e-6&&Math.abs(c.getZ(i)-color.b)<1e-6)bezel++;
- assert(bezel>200,'the standard silver front bezel remains present');
- const a=actor(f,'s3-slosher-launcher');const mat=a.character.weapon.body.material;a.character.setColor('#14ef43');assert.equal(a.character.weapon.body.material,mat);a.character.dispose();
+ const g=d.bodyStatic,k=d.modelScale;assert.equal(k,1.6);
+ const i=assertMachineBezel(f,g,k);
+ const wrong=g.clone();wrong.attributes.color.setXYZ(i,1,0,0);
+ assert.throws(()=>assertMachineBezel(f,wrong,k),/front bezel uses fixed silver metal/);wrong.dispose();
+ const a=actor(f,'s3-slosher-launcher'),body=a.character.weapon.body,mat=body.material;
+ try{
+  assert.equal(body.geometry,g,'the sampled ring is actually rendered on the static body');
+  a.character.setColor('#14ef43');
+  assert.equal(a.character.weapon.body.material,mat);assert.equal(a.character.weapon.body.geometry,g);
+  assertMachineBezel(f,g,k);
+ }finally{a.character.dispose();}
 });

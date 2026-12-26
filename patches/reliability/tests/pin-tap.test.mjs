@@ -135,15 +135,31 @@ test('#920 move slop is inclusive, pointer-scoped and does not swallow a fresh l
 function attachMapController(h) {
   const rel = 'src/game/player.js';
   const source = adaptQualitySource(rel, adaptReliability(rel, adaptTouchLayout(rel, adaptSource(rel, read(rel)))));
-  const start = source.indexOf('  setTurfMap('), end = source.indexOf('  updateMapInput()', start);
-  assert.ok(start >= 0 && end > start);
+  const start = source.indexOf('  canOpenTurfMap() {'), latch = source.indexOf('  setTurfMap(', start);
+  const end = source.indexOf('  updateMapInput()', latch);
+  assert.ok(start >= 0 && latch > start && end > latch);
   // Execute the production latch method; only unrelated gameplay cancellation
   // is a spy. Diorama state is intentionally not rendered between events.
-  const Controller = new Function('cancelMapGameplay', `return class { cancelForMapTakeover() { cancelMapGameplay(this); } ${source.slice(start, end)} }`)(() => {});
+  const Controller = new Function('G', 'cancelMapGameplay', `return class { cancelForMapTakeover() { cancelMapGameplay(this); } ${source.slice(start, end)} }`)(h.G, () => {});
   const c = new Controller(); c.input = { navigationDevice: 'touch' }; c.mapHeld = false;
-  c.setTurfMap(true); h.G.match.controller = c;
+  h.G.match.controller = c; c.setTurfMap(true);
   return c;
 }
+
+test('#920 Intro blocks tap through an old diorama; the actual map owner accepts fresh taps after GO', async () => {
+  const h = await boot();
+  h.G.match.state = 'intro';
+  const c = attachMapController(h);
+  assert.equal(c.mapHeld, false, 'the Intro guard owns opening');
+  assert.equal(c._turfMapEpoch, undefined, 'a denied opening cannot start a lifetime');
+  assert.equal(h.dio.on, true, 'the last diorama frame is still present');
+  const stale = h.down(0); h.send(0, 'pointerup', stale);
+  assert.equal(h.jumps.length, 0);
+  h.G.match.state = 'playing'; c.setTurfMap(true);
+  assert.equal(c.mapHeld, true); assert.equal(c._turfMapEpoch, 1);
+  const fresh = h.down(0); h.send(0, 'pointerup', fresh);
+  assert.deepEqual(h.jumps, [h.allies[0]]);
+});
 
 for (const reopen of [false, true]) test(`#920 native map close${reopen ? '/reopen' : ''} cancels an old pin contact before the next rendered frame`, async () => {
   const h = await boot(), c = attachMapController(h), e = h.down(0);

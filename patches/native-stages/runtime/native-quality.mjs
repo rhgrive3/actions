@@ -19,31 +19,61 @@ function disposeTextures(textures){
  }
  textures.clear();textures._nativeBorrowed?.clear();
 }
-async function precompileOffscreenHdr(G,world){
- const r=G?.renderer;
- if(!r||typeof r.compileAsync!=='function')return;
- const gl=r.getContext?.();
- if(gl?.isContextLost?.())return;
+function precompileOffscreenHdr(G,world,signal,current){
+ const r=G?.renderer,properties=r?.properties;
  const cam=G?.camera,scene=G?.scene,group=world?.display?.group;
- if(!group||!cam)return;
+ if(!group||!cam||typeof r?.compile!=='function'||!properties?.get||!current())return;
  const target=G?.post?.composer?.renderTarget1||G?.post?.composer?.writeBuffer||G?.post?.composer?.readBuffer||G?.paint?.rt||null;
  const prevTarget=typeof r.getRenderTarget==='function'?r.getRenderTarget():undefined;
- let compilePromise;
+ const prevFace=r.getActiveCubeFace?.()??0,prevMip=r.getActiveMipmapLevel?.()??0;
+ let materials;
  try{
   if(target&&typeof r.setRenderTarget==='function')r.setRenderTarget(target);
-  compilePromise=scene?r.compileAsync(group,cam,scene):r.compileAsync(group,cam);
- }catch{
-  return;
- }finally{
-  try{if(prevTarget!==undefined&&typeof r.setRenderTarget==='function')r.setRenderTarget(prevTarget);}catch{}
+  materials=r.compile(group,cam,scene??null);
+ }catch{return;}
+ finally{
+  try{if(prevTarget!==undefined)r.setRenderTarget?.(prevTarget,prevFace,prevMip);}catch{}
  }
- try{await compilePromise;}catch{}
+ // Three.compileAsync starts the same compile, but its timer has no
+ // cancellation API. A lost context can leave a pending program false/null.
+ // Use the same nonblocking readiness check and own the timer ourselves.
+ if(!materials?.size)return;
+ return new Promise(resolve=>{
+  let timer=null,settled=false;
+  const done=()=>{
+   if(settled)return;settled=true;
+   if(timer!==null)clearTimeout(timer);
+   signal.removeEventListener('abort',done);
+   materials.clear();
+   resolve();
+  };
+  const check=()=>{
+   timer=null;
+   if(!current())return done();
+   try{
+    for(const mat of materials){
+     const program=properties.get(mat).currentProgram;
+     if(program===undefined||program.isReady())materials.delete(mat);
+    }
+   }catch{return done();}
+   if(settled||!current()||!materials.size)return done();
+   timer=setTimeout(check,10);
+  };
+  signal.addEventListener('abort',done,{once:true});
+  if(!current())return done();
+  if(r.extensions?.has?.('KHR_parallel_shader_compile'))check();
+  else timer=setTimeout(check,10);
+ });
 }
 
 /** Keep physics, nav, actors and authoritative CPU paint when quality changes. */
 export async function applyNativeQuality(game,settings,mobile,deps){
  const {G,updatePaintQuality,updateEnvironmentShadowQuality,updateFXQuality}=deps,world=game.nativeWorld;
- if(!world)return;
+ if(!world||world.disposed)return;
+ const renderer=G.renderer,canvas=renderer?.domElement,properties=renderer?.properties;
+ const gpuCurrent=()=>G.renderer===renderer&&renderer?.domElement===canvas&&renderer?.properties===properties&&
+   renderer?.getContext?.()?.isContextLost?.()!==true;
+ if(!gpuCurrent())return;
  // Keep the stage's GPU budget (and any step-down after context loss) across setting changes.
  const tier=world.gpuTier||0,q=capQuality(deps.q,nativeRenderCaps({mobile:!!mobile?.touch,tier}));
  const ink=game.levelMesh,paint=G.paint;
@@ -80,21 +110,26 @@ export async function applyNativeQuality(game,settings,mobile,deps){
  const controller=new AbortController(),parent=game._nativeAbort?.signal;
  const abort=()=>controller.abort();
  if(parent?.aborted)abort();else parent?.addEventListener('abort',abort,{once:true});
+ canvas?.addEventListener?.('webglcontextlost',abort,{once:true});
+ const current=()=>!controller.signal.aborted&&game.nativeWorld===world&&world.qualityToken===token&&!world.disposed&&gpuCurrent();
  const operation={controller,profile:{data,quality,caps,optimization},promise:null};
  world.qualityOperation=operation;
  operation.promise=Promise.resolve().then(async()=>{
   let textures,candidate,releaseWorkers=null;
+  const releaseDecoders=()=>{
+   const release=releaseWorkers;releaseWorkers=null;
+   try{release?.();}catch(e){console.warn('[native] quality texture workers cleanup',e);}
+  };
   try{
    // Decoding itself is not cancellable. Wait for the aborted generation to
    // release its bitmap before starting another full texture pipeline.
    if(previous)await previous.promise;
-   if(controller.signal.aborted||game.nativeWorld!==world||world.disposed)return;
+   if(!current())return;
    textures=await loadNativeTextures(world.level.layout.id,data,G.renderer,quality,controller.signal,caps,world.display.currentTextures?.());
    releaseWorkers=textures?._releaseWorkers||null;
-   if(controller.signal.aborted||game.nativeWorld!==world||world.qualityToken!==token||world.disposed)return;
+   if(!current())return;
    const nextLow=quality==='low';
    if(world.prepareDisplay&&(world.displayOptimization!==optimization||(world.prebuiltGeometry&&world.displayLow!==nextLow))){
-    const current=()=>!controller.signal.aborted&&game.nativeWorld===world&&world.qualityToken===token&&!world.disposed;
     candidate=await world.prepareDisplay(textures,quality,optimization,{signal:controller.signal,current});
     if(!current())return;
     world.replaceDisplay(candidate,optimization,nextLow);
@@ -104,16 +139,18 @@ export async function applyNativeQuality(game,settings,mobile,deps){
    world.metrics.quality=quality;world.metrics.textureCount=textures.size;world.metrics.textureLimit=caps.maxDimension;
    delete world.metrics.qualityError;
    textures=null; // ownership transferred to nativeDisplay
-   await precompileOffscreenHdr(G,world);
+   releaseDecoders(); // The live texture now owns its bytes; no driver wait owns the decoders.
+   await precompileOffscreenHdr(G,world,controller.signal,current);
   }catch(error){
-   if(error.name!=='AbortError'&&game.nativeWorld===world&&world.qualityToken===token&&!controller.signal.aborted){
+   if(error.name!=='AbortError'&&current()){
     world.metrics.qualityError=error.message;
     console.warn('[native] retained previous texture maps after quality update failure: '+error.message);
    }
   }finally{
    if(candidate){try{candidate.dispose(new Set(textures?.values()||[]),true);}catch(error){console.warn('[native] cancelled quality display cleanup',error);}}
    disposeTextures(textures);
-   try{releaseWorkers?.();}catch(e){console.warn('[native] quality texture workers cleanup',e);}
+   releaseDecoders();
+   canvas?.removeEventListener?.('webglcontextlost',abort);
    parent?.removeEventListener('abort',abort);
    if(world.qualityOperation===operation)world.qualityOperation=null;
   }

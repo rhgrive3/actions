@@ -9,9 +9,9 @@ const stage=process.env.INKWAVE_REVIEW_STAGE||root;
 const frozen=JSON.parse(fs.readFileSync(new URL('./fixtures/late-combat-before-20261029.json',import.meta.url),'utf8'));
 const beforeSource=rel=>frozen.sources[rel];
 const allSubsPath='patches/splatoon3/runtime/all-subs.mjs';
-// The frozen negative control predates the Bot-only read-only admission export.
-// Link the current Bot consumer without replacing the historical replay behavior.
-// Its three local helper dependencies already exist in the frozen module.
+// The frozen negative control predates Bot admission and the isolated
+// Worker model facade. Supply only those new import interfaces, leaving the
+// historical delegates and all replay/admission code untouched.
 function selectAllSubsSource(before){
  const current=fs.readFileSync(path.join(stage,allSubsPath),'utf8');
  if(!before)return current;
@@ -19,7 +19,12 @@ function selectAllSubsSource(before){
  const bridge=current.match(/^export function canRequestWorldSub\(actor, projectiles, level\) \{\n[\s\S]*?^\}/m)?.[0];
  assert.ok(bridge,'current Bot admission export must be available');
  assert.ok(!/^export function canRequestWorldSub\(/m.test(historical),'historical compatibility export must not shadow frozen behavior');
- return historical+'\n'+bridge+'\n';
+ const workerCreate=current.match(/^export const createWorkerSubVisual = .*;$/m)?.[0];
+ const workerReuse=current.match(/^export \{ poseVisual as poseWorkerSubVisual, disposeVisual as retireWorkerSubVisual \};$/m)?.[0];
+ assert.ok(workerCreate&&workerReuse,'current Worker visual exports must be available');
+ for(const name of ['buildVisual','poseVisual','disposeVisual'])
+  assert.ok(historical.includes('function '+name+'('),'frozen visual delegate: '+name);
+ return [historical,bridge,workerCreate,workerReuse,''].join('\n');
 }
 const {fixture}=await import(pathToFileURL(path.join(root,'patches/splatoon3/tests/source-fixture.mjs')));
 const {adaptBuildSource}=await import(pathToFileURL(path.join(root,'scripts/inkwave-source-composition.mjs')));

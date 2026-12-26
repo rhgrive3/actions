@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import {RealS3SampleLoader} from '../runtime/audio/real-s3-loader.mjs';
 import {AuthorizedSamplePack} from '../runtime/audio/authorized-samples.mjs';
 import {claimPreloadedMusic,cancelPreloadedMusic} from '../runtime/audio/music-preload-owner.mjs';
+import {retireSupersededContextResult} from '../../local-quality/result-continuation.mjs';
 import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
 
 const cues=['combat:critical','combat:damage','combat:ink_focus_normal','combat:ink_focus_strong','combat:splat'];
@@ -78,22 +79,49 @@ for(const online of [false,true])test(`${online?'online':'offline'} composed STA
   const lo=built.indexOf(online?'  async startNetMatch(cfg, nm) {':'  async startMatch(o = {}, flow = null) {');
   const hi=built.indexOf(online?'\n  // Compile every shader variant':'\n  // ---- online (src/net/session.js',lo);
   for(const outcome of ['audio-failure','cancelled','admitted']){
-    let dropped=0,current=true;const noop=()=>{};
+    let dropped=0,current=true;const noop=()=>{},handoff=[];
     const music={_preloadedFile:null,preloadFile(){this._preloadedFile||={id:'battle',player:{}};},_dropPreload(){dropped++;this._preloadedFile=null;},stop:noop};
     const nm={bind(){G.netm=nm;}},map={id:'test'};
     const G={music,audio:{init:noop,requireRecordedMainShot:async()=>{if(outcome==='audio-failure')throw Error('recording unavailable');}},net:{myId:'self',match:nm,tr:{},isHost:true},projectiles:{clear:noop},fx:{clear:noop},paint:{clear:noop},env:{theme:'day'},scene:{},mode:'menu'};
     const flow={current:()=>current,match:null,net:G.net,room:G.net.tr,sessionMatch:nm};
     // The composed offline worker admission reads the same constructor fields as a real Match.
     class Match{constructor(opts){this.opts=opts;this.attract=!!opts.attract;this.actors=[];this.local=null;}setup(){}start(){}}
-    const context={G,clearTimeout,claimPreloadedMusic,cancelPreloadedMusic,nativeStageEnabled:false,UNAVAILABLE_NATIVE_STAGES:[],validStartRoster:()=>true,isRankedMode:()=>false,WEAPONS:{},MAPS:[map],mapOfflineOk:()=>true,mapBossOk:()=>true,mapNoBots:()=>false,isRangeMap:()=>false,NATIVE_IDS:[],mapTheme:()=> 'day',MATCH:{defaultDuration:180},Match,safeWeaponId:x=>x,params:{has:()=>false},TEAM_PALETTES:[{}],COLORBLIND_PALETTE:{}};
+    // Slicing methods deliberately omits ESM imports. Bind the production helper, not a stub.
+    const context={G,clearTimeout,claimPreloadedMusic,cancelPreloadedMusic,retireSupersededContextResult,nativeStageEnabled:false,UNAVAILABLE_NATIVE_STAGES:[],validStartRoster:()=>true,isRankedMode:()=>false,WEAPONS:{},MAPS:[map],mapOfflineOk:()=>true,mapBossOk:()=>true,mapNoBots:()=>false,isRangeMap:()=>false,NATIVE_IDS:[],mapTheme:()=> 'day',MATCH:{defaultDuration:180},Match,safeWeaponId:x=>x,params:{has:()=>false},TEAM_PALETTES:[{}],COLORBLIND_PALETTE:{}};
     const method=vm.runInNewContext('({'+built.slice(lo,hi)+'}).'+name,context);
     const game={_matchFlow:flow,mapDef:map,layoutId:map.id,_builtQuality:'medium',settings:{quality:'medium'},profile:{weapon:'shooter'},time:'day',theme:'day',match:null,
-      _beginMatchFlow:()=>flow,input:{requestLock:noop,mobile:{setVisible:noop}},menus:{show:noop},showcase:{hide:noop},minimap:{setViewerTeam:noop},rig:{},
+      _beginMatchFlow:()=>flow,input:{requestLock:noop,mobile:{setVisible:noop}},menus:{show:noop},showcase:{hide:noop},minimap:{setViewerTeam(){handoff.push('viewer-team');}},rig:{},
       _fade:async()=>{if(outcome==='cancelled')current=false;},_applyNight:noop,_pickPalette:()=>({}),_setPalette:noop,_warmCharacters:async()=>{},_startGyro:noop};
+    const previous={state:'results',actors:[],result:Object.freeze({pctA:51,pctB:49}),dispose:noop};
+    const canvas={},committed=()=>{
+      assert.notEqual(game.match,previous,'the old result cannot retire itself');
+      assert.equal(game.match,G.match,'the new match must own both pointers');
+      assert.equal(game.match,flow.match,'the new match must own the active flow');
+      assert.equal(game._matchFlow,flow);
+    };
+    const node={remove(){committed();handoff.push('remove');}};
+    const sheet={m:previous,ticket:{game,canvas},node,stopPad(){committed();handoff.push('stop-pad');}};
+    game.R={renderer:{domElement:canvas},_iwResultSheet:sheet,_contextRecoveryOverlay:node};
+    const podium={match:previous};game._iwDeferredResultPodium=podium;
+    G.game=game;
+    game.match=G.match=previous;
     const promise=online?method.call(game,{map:'test',mode:'turf',roster:[{owner:'self',weapon:'shooter'}],palette:0},nm):method.call(game,{mapId:'test'},flow);
     if(outcome==='audio-failure')await assert.rejects(promise,/recording unavailable/);else await promise;
     assert.equal(dropped,outcome==='admitted'?0:1,outcome);
     assert.equal(!!music._preloadedFile,outcome==='admitted',outcome);
-    if(outcome==='admitted')assert.equal(G.mode,'match');
+    if(outcome==='admitted'){
+      assert.equal(G.mode,'match');
+      assert.deepEqual(handoff,['stop-pad','remove','viewer-team'],'retire the old result exactly once before the viewer switches team');
+      assert.equal(game.R._iwResultSheet,null);
+      assert.equal(game.R._contextRecoveryOverlay,null);
+      assert.equal(game._iwDeferredResultPodium,undefined);
+    }else{
+      assert.equal(G.mode,'menu');
+      assert.deepEqual(handoff,[]);
+      assert.equal(game.R._iwResultSheet,sheet,'failed/abandoned startup must keep the readable result');
+      assert.equal(game.R._contextRecoveryOverlay,node);
+      assert.equal(game._iwDeferredResultPodium,podium);
+    }
+    assert.deepEqual(previous.result,{pctA:51,pctB:49},'retirement does not alter the prior score');
   }
 });

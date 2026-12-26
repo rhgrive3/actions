@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import * as T from '../../../inkwave-public/vendor/three/build/three.module.js';
 import {parse} from '../../loading-cache/vendor/acorn.mjs';
+import {workerOwnsSpecialAimView,readWorkerSpecialAimPreview} from '../../splatoon3/runtime/match-special-aim-preview.mjs';
 const before=JSON.parse(fs.readFileSync(new URL('./fixtures/queue-presentation-extra-20261029-before.json',import.meta.url),'utf8')),runtime=new URL('../../splatoon3/runtime/',import.meta.url),read=n=>fs.readFileSync(new URL(n+'.mjs',runtime),'utf8');
 async function load(n,old,extra){let input=old?before[n]:read(n);if(n==='special-models')input=input.replace('for (const [id, build] of Object.entries(BUILDERS)) registerSubModelBuilder(id, build);','');const s=input.replace(/from\s+(['"])(\.[^'"]+)\1/g,(_,q,p)=>'from '+JSON.stringify(new URL(p,runtime).href));return import('data:text/javascript;base64,'+Buffer.from(s+'\n'+extra+'\n//# sourceURL=presentation-fixture-'+n+'-'+old+'.mjs').toString('base64'));}
 function declaration(s,name){const n=parse(s,{ecmaVersion:'latest',sourceType:'module'}).body.find(x=>x.type==='FunctionDeclaration'&&x.id.name===name);assert.ok(n,name);return s.slice(n.start,n.end);}
@@ -27,7 +28,11 @@ test('Tacticooler actual visibility loop preserves external repair, node replace
 });
 test('Tenta fallback Set is released on nested/throwing paths and HUD recovery retires every world reticle',()=>{
  function run(old){let targets=[],hud=false,nest=false,insideNested=false;const module=(old?before['special-vfx']:read('special-vfx')).replace(/^import .*;\n/gm,'').replace(/^export default .*;\n?/gm,'').replace(/^export /gm,'');
- const {DIRECTORS}=new Function('tentaMissilesLockPreview','tentaMissilesLockRowsForVfx','WAIL_SPEAKER_POSITIONS','DISC',module+';return {DIRECTORS};')(()=>({limit:.4,targets,screen:targets.map(()=>[.1,.2])}),()=>({limit:.4,rows:targets.map(actor=>({actor,x:.1,y:.2}))}),[],{RETICLE:1});
+ // The archived renderer has no Worker route. Link the current source's
+ // actual owner/read helpers only in the candidate renderer; this fixture
+ // still runs the same offline fallback and keeps every retention assertion.
+ const workerAim=old?{}:{workerOwnsSpecialAimView,readWorkerSpecialAimPreview};
+ const {DIRECTORS}=new Function('tentaMissilesLockPreview','tentaMissilesLockRowsForVfx','WAIL_SPEAKER_POSITIONS','DISC',...Object.keys(workerAim),module+';return {DIRECTORS};')(()=>({limit:.4,targets,screen:targets.map(()=>[.1,.2])}),()=>({limit:.4,rows:targets.map(actor=>({actor,x:.1,y:.2}))}),[],{RETICLE:1},...Object.values(workerAim));
  const f=DIRECTORS.tentaMissiles.frame,track={phase:'aim',d:{},color:[.2,.4,.6]},actor={isLocal:true,alive:true},enemies=Array.from({length:3},(_,id)=>({id,pos:new T.Vector3(id,0,0)})),created=[];
  const self={G:{camera:{isPerspectiveCamera:true}},api:{},up:new T.Vector3(0,1,0),v:Array.from({length:8},()=>new T.Vector3()),camPos:new T.Vector3(),hdr:c=>c,tentaHud:()=>hud,
  disc(...args){const r={dead:false,v:new Float32Array(16),id:created.length};created.push(r);if(nest&&!insideNested){insideNested=true;f.call(self,actor,track);insideNested=false;}return r;}};

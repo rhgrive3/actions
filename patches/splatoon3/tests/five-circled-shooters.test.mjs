@@ -9,14 +9,45 @@ const extraExports="export {getWeaponDef,animateWeapon} from './inkwave-public/s
 let loaded;const production=()=>loaded??=fixture({fullRuntime:true,includeCharacter:true,productionComposition:true,realProjectiles:true,extraExports}).then(f=>{f.installMainWeaponCatalogRuntime(f.installedRuntime,f.profile);return f;});
 function shapeHash(d){const h=createHash('sha256');for(const [key,g]of Object.entries({body:d.body,ink:d.ink,bodyStatic:d.bodyStatic,inkStatic:d.inkStatic,...Object.fromEntries(Object.entries(d.parts).map(([k,p])=>[k,p.geo]))})){h.update(key);if(!g)continue;for(const[n,a]of Object.entries(g.attributes)){h.update(n);h.update(Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength));}if(g.index)h.update(Buffer.from(g.index.array.buffer));}return h.digest('hex');}
 function frame(d){return {muzzle:d.muzzle.toArray(),gripR:{pos:d.gripR.pos.toArray(),z:d.gripR.handZ.toArray(),y:d.gripR.handY.toArray()},gripL:{pos:d.gripL.pos.toArray(),z:d.gripL.handZ.toArray(),y:d.gripL.handY.toArray()}};}
-test('five-shooter pass preserves the shipped gameplay sockets and all unrequested family models',async()=>{
+// In the reviewed #2360 Jet shell, the lower housing is present but thinner,
+// with an actual gap below the long upper barrel. Intersect emitted triangles
+// from the side (the built test harness does not export THREE.Raycaster).
+function sideExtent(g,y,z){
+ const p=g.attributes.position,ix=g.index.array;let hit=-Infinity;
+ for(let i=0;i<ix.length;i+=3){
+  const a=ix[i],b=ix[i+1],c=ix[i+2],ay=p.getY(a),az=p.getZ(a),uy=p.getY(b)-ay,uz=p.getZ(b)-az,vy=p.getY(c)-ay,vz=p.getZ(c)-az,det=uy*vz-uz*vy;
+  if(Math.abs(det)<1e-12)continue;
+  const u=((y-ay)*vz-(z-az)*vy)/det,v=(uy*(z-az)-uz*(y-ay))/det;
+  if(Math.min(u,v,1-u-v)<-1e-8)continue;
+  hit=Math.max(hit,p.getX(a)+u*(p.getX(b)-p.getX(a))+v*(p.getX(c)-p.getX(a)));
+ }
+ return hit;
+}
+function assertReviewedJet(d){
+ const k=d.modelScale;assert.equal(k,1.3);
+ for(const z of [.310,.316]){
+  for(const y of [-.085,-.077,-.069,-.060,-.052,-.044]){
+   const x=sideExtent(d.body,y*k,z*k)/k;
+   assert.ok(x>.018&&x<.024,'Jet narrow lower shell at '+y+','+z+': '+x);
+  }
+  for(const y of [.021,.032])assert.equal(sideExtent(d.body,y*k,z*k),-Infinity,'Jet real gap between housings');
+ }
+ const upper=sideExtent(d.body,.0627*k,.530*k)/k;
+ assert.ok(upper>.004&&upper<.008,'Jet projecting thin upper barrel');
+ assert.equal(sideExtent(d.body,.084*k,.530*k),-Infinity,'no broad extension above the tip');
+}
+test('five-shooter gameplay sockets and untouched Squeezer stay exact; reviewed Jet shell is explicit',async()=>{
  const f=await production();
  if(process.env.INKWAVE_BUILT_SITE)return; // Source baseline comparison is separate from emitted contracts.
  const text=fs.readFileSync(BASELINE,'utf8');
  const b=await fixture({fullRuntime:true,includeCharacter:true,productionComposition:true,realProjectiles:true,extraExports,adaptRuntime:(rel,code)=>rel==='patches/splatoon3/runtime/weapon-models/shooters-b.mjs'?text:code});b.installMainWeaponCatalogRuntime(b.installedRuntime,b.profile);
  for(const id of ['s3-shooter-heavy','s3-shooter-expert','s3-shooter-long','s3-shooter-quicklong','s3-shooter-triplequick','s3-shooter-triplemiddle','s3-shooter-flash']){
   const d=f.getWeaponDef(id),old=b.getWeaponDef(id);assert.deepEqual(JSON.parse(JSON.stringify(frame(d))),JSON.parse(JSON.stringify(frame(old))),id+' exact prior gameplay frame');
-  if(!TARGETS.includes(id))assert.equal(shapeHash(d),shapeHash(old),id+' untouched geometry');
+  if(id==='s3-shooter-long'){
+   // Later reviewed #2360 / shipped #2365 geometry (not part of the original five-shooter rebuild).
+   assert.equal(shapeHash(d),'cef0366fb1a12d14e6d151ffd210f06e5c29736c0e26c88602b4f8aae9d3b70b','reviewed Jet geometry');
+   assertReviewedJet(d);assert.throws(()=>assertReviewedJet(old),/Jet narrow lower shell/);
+  }else if(!TARGETS.includes(id))assert.equal(shapeHash(d),shapeHash(old),id+' untouched geometry');
  }
 });
 test('measured .96 silhouette proportions and packed purifier stay finite and within budget',async()=>{

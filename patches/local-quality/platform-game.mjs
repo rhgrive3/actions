@@ -335,9 +335,11 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
         owner.block('webgl', true);
       };
       const restored = event => {
-        if (!stillOwned() || !r.rendererLost || game.R?._contextLost ||
-            game.R?.renderer?.getContext?.()?.isContextLost?.()) return;
+        if (!stillOwned() || !r.rendererLost || game.R?.renderer?.getContext?.()?.isContextLost?.()) return;
+        // A browser can restore its context while live play stays terminal.
+        // Record that distinction without releasing the platform blocker.
         try { practiceGraphics?.restored(); } catch { /* Diagnostics never own recovery. */ }
+        if (game.R?._contextLost) return;
         try {
           // The owned renderer already performed these steps before ready.
           if (event?.type !== 'inkwave:webgl-recovery-ready') {

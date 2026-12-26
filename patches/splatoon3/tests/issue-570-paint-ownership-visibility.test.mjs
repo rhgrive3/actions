@@ -105,7 +105,7 @@ function makePaint(PaintSystem, THREE) {
     const result = pushQuad.apply(this, args);
     for (let q = first; q < this.quads; q++) {
       const grow = q * 16;
-      submitted.push({ tn: this.aGrow[grow], dT: this.aGrow[grow + 1], mode: this.aGrow[grow + 2] });
+      submitted.push({ tn: this.aGrow[grow], dT: this.aGrow[grow + 1], mode: this.aGrow[grow + 2], team: this.aSplat[grow + 1] });
     }
     return result;
   };
@@ -265,4 +265,30 @@ test('CPU #1b fallback path preserves custom instance _pushQuad spies without _i
     /Issue #570 body-only draw expected a native body quad/
   );
   assert.equal(p._pushQuad, spy, 'original spy reference must be restored after throw');
+});
+
+test('instant catalogue repaint cannot inherit the preceding growth lease’s emitted body', async () => {
+  const { PaintSystem, THREE } = await loadPaint(true);
+  for (const firstTeam of [0, 1]) {
+    const { paint, submitted } = makePaint(PaintSystem, THREE);
+    const center = new THREE.Vector3(5.0125, 0, 5.0125);
+    const olderOnly = center.clone().add(new THREE.Vector3(.85, 0, 0));
+    const newTeam = 1 - firstTeam;
+    paint.splat(center, 1.2, firstTeam, { kind: 'source-shot', seed: .337 });
+    assert.equal(paint.growing[0]._iwBodyEmitted, true, 'only the active lease suppresses the repeated body');
+    assert.equal(paint.sampleWorld(0, olderOnly), firstTeam + 1);
+    paint.flush(1 / 60);
+    assert.equal(submitted.filter(q => q.mode === 2).length, 1);
+    assert.equal(submitted.filter(q => q.mode === 0).length, 0, 'ordinary repeated catalogue body stays suppressed');
+
+    const before = submitted.length;
+    paint.splat(center, .40, newTeam, { kind: 'source-shot', seed: .577, instant: true });
+    paint.flush(0);
+    assert.equal(paint._splatPoolStats.growthRecordsCreated, 1);
+    assert.equal(paint._splatPoolStats.growthRecordsReused, 1, 'repaint used the exact released record');
+    assert.equal(paint.sampleWorld(0, center), newTeam + 1, 'score keeps the newer team');
+    assert.equal(paint.sampleWorld(0, olderOnly), firstTeam + 1, 'do not erase original ink beyond the overlap');
+    assert.deepEqual(submitted.slice(before).map(q => [q.team, q.mode]), [[newTeam, 0]],
+      'new instant body is drawn, while the completed old body is not redrawn');
+  }
 });

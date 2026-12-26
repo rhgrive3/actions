@@ -11,8 +11,9 @@ const ownerSource = read('../runtime/match-owner.mjs').replace(/^import [^;]+;/g
 const clockSource = read('../runtime/clock.mjs').match(/export class FixedClock \{[\s\S]*?\n\}/)[0].replace('export ', '');
 const STEP = 1/60;
 const FixedClock = vm.runInNewContext(clockSource+'\nFixedClock',{STEP,runTickWithGameplayRandom:(fn,dt)=>fn(dt)});
-function harness() {
+function harness({ autoReady = true, initiallyHidden = false, boot = false } = {}) {
   let now=0, next=1, thread, disposer, terminatedAt, visualSettles=0, settled=[];
+  let flowCurrent = true;
   const timers=new Map();
   const setTimeout = (f,delay) => { const id=next++; timers.set(id,{at:now+delay,f}); return id; };
   const clearTimeout = id => timers.delete(id);
@@ -34,24 +35,89 @@ function harness() {
     createSmoother:()=>({settle(){visualSettles++;},record(){},draw(){return 0;},extendPaused:n=>settled.push(n)}),
     forwardMap:()=>({queue:[],close(){},hasMenuTakeover:()=>false,takeMenuTakeover(){return false;}}),
     mirrorTargets:()=>()=>{}, paintBorders:()=>[], sampleInput:()=>({}),signalInput:()=>undefined,
+    workerCustomRules:()=>null, fields:()=>({}),
     capturePadMotion(){}, cameraSample:()=>({}), present(){}, on(name,f){disposer=f;return()=>disposer=null;},
   });
   const match={local:{alive:true},state:'playing',time:123,paused:false,actors:[]}, clock=new FixedClock();
-  const game={match,input:{endFrame(){},padPressed:new Set()},menus:{current:null,show(screen){this.current=screen;}},
+  const game={match,platform:{owner:{active:!initiallyHidden}},input:{endFrame(){},padPressed:new Set()},menus:{current:null,show(screen){this.current=screen;}},
     pause(){match.paused=true;this.menus.show('pause');}};
-  const G={match,time:0,settings:{},rig:{mode:'follow'},paint:{}};
-  const ready=prepare(game,G,match,{current:()=>true},'1');
+  match.opts={mode:'turf',duration:180};
+  const G={match,time:0,settings:{},rig:{mode:'follow'},paint:{grid:new Uint8Array()},level:{faces:[]},nav:{}};
+  const ready=prepare(game,G,match,{current:()=>flowCurrent},'1');
   const receive=data=>thread.onmessage({data});
-  receive({type:'ready'});
+  if (boot) receive({type:'boot'});
+  if (autoReady) receive({type:'ready'});
   const reply=(extras={})=>{
     const packet=thread.messages.pop().frames.at(-1);
     receive({id:packet.id,count:packet.count,cells:new Uint8Array(),atlas:new Uint8Array(),...extras});
     return packet;
   };
-  return {game,G,match,ready,clock,elapse,reply,receive,get thread(){return thread;},get ended(){return terminatedAt;},
+  return {game,G,match,ready,clock,elapse,reply,receive,timers,retireFlow(){flowCurrent=false;},
+    suspend(){game.platform.owner.active=false;match._simulationOwner?.suspendReplyWatch();},
+    resume(){game.platform.owner.active=true;match._simulationOwner?.resumeReplyWatch();},
+    get thread(){return thread;},get ended(){return terminatedAt;},
     get visualSettles(){return visualSettles;},get listener(){return disposer;},get stats(){return game.matchWorkerStats;},settled,
     step:(options={})=>match._simulationOwner.advance(game,STEP,options,clock),dispose:()=>disposer?.({match})};
 }
+test('Worker startup charges only foreground time over several hide/resume cycles', async()=>{
+  const h=harness({autoReady:false,boot:true});
+  assert.equal(h.thread.messages[0].type,'init');
+  h.elapse(9000);
+  const stale=[...h.timers.values()][0].f;
+  h.suspend();
+  h.elapse(120000); assert.equal(h.stats.state,'loading');
+  h.resume(); stale();
+  h.elapse(18000); h.suspend();
+  h.elapse(80000); assert.equal(h.stats.state,'loading');
+  h.resume(); h.resume();
+  h.elapse(32999); assert.equal(h.stats.state,'loading');
+  h.elapse(1); await h.ready;
+  assert.equal(h.stats.state,'fallback');
+  assert.equal(h.stats.failureStage,'wait-ready');
+  assert.equal(h.stats.failureReason,'startup-timeout');
+  assert.equal(h.timers.size,0);
+});
+test('Worker started while suspended cannot time out if the first foreground task precedes ready', async()=>{
+  for(const readyFirst of [false,true]){
+    const h=harness({autoReady:false,initiallyHidden:true});
+    assert.equal(h.timers.size,0);
+    h.elapse(120000);
+    if(readyFirst) h.receive({type:'ready'});
+    h.resume(); h.elapse(0);
+    if(!readyFirst) h.receive({type:'ready'});
+    await h.ready;
+    assert.equal(h.stats.state,'running');
+    assert.equal(h.ended,undefined);
+    assert.equal(h.timers.size,0);
+    h.dispose();
+  }
+});
+test('Worker startup with no boot still genuinely times out after 60 active seconds', async()=>{
+  const h=harness({autoReady:false}); h.elapse(59999);
+  assert.equal(h.stats.state,'loading');
+  h.elapse(1); await h.ready;
+  assert.equal(h.ended,60000);
+  assert.equal(h.stats.failureReason,'startup-timeout');
+  assert.equal(h.stats.failureStage,'wait-boot');
+});
+test('a hidden cancelled startup or retired flow remains inert under old timer and ready callbacks', async()=>{
+  for(const retire of ['context','flow']){
+    const h=harness({autoReady:false,boot:true});
+    const stale=[...h.timers.values()][0].f;
+    h.elapse(12000); h.suspend(); h.elapse(80000);
+    if(retire==='context') h.match._simulationOwner.cancelForContextLoss();
+    else h.retireFlow();
+    h.resume(); stale();
+    h.receive({type:'ready'});
+    await h.ready;
+    assert.equal(h.stats.state,'closed');
+    assert.equal(h.stats.failureReason,undefined);
+    assert.equal(h.stats.closeReason,retire==='context'?'webgl-context-lost':undefined);
+    assert.equal(h.match._simulationOwner,undefined);
+    assert.equal(h.timers.size,0);
+    assert.equal(h.visualSettles,retire==='context'?0:1);
+  }
+});
 test('no reply in 60 seconds of foreground time freezes authority once, without silently falling back',async()=>{
   const h=harness(); await h.ready;
   h.step(); h.elapse(9999); assert.equal(h.stats.state,'running');

@@ -12,7 +12,7 @@ const IMPORT_PATCHED = `import { WEAPONS } from '../config.js';\nimport { resolv
 
 // _lobLoad: raw quality string -> touch-aware native lobby name.
 const LOAD_ANCHOR = `      const q = G.settings?.quality || 'high';\n      const set = new mod.LobbySet(this.r, { quality: q, texlib: G.game?.texlib || null });\n      L.set = set; L.quality = q;`;
-const LOAD_PATCHED = `      const q = resolveLobbyQualityName(G.settings?.quality, G.mobile ?? G.game?.mobile);\n      const set = new mod.LobbySet(this.r, { quality: q, texlib: G.game?.texlib || null });\n      L.set = set; L.quality = q;`;
+const LOAD_PATCHED = `      const q = resolveLobbyQualityName(G.settings?.quality, G.mobile ?? G.game?.mobile);\n      const teamColors = [this._lobRowColor(0), this._lobRowColor(1)];\n      const initialColorKey = teamColors[0].getHexString() + teamColors[1].getHexString();\n      const set = new mod.LobbySet(this.r, { quality: q, texlib: G.game?.texlib || null, teamColors });\n      L.set = set; L.quality = q; L.sentCols = initialColorKey;`;
 
 // _lobUpdate runtime quality sync: same resolver so a settings change or a
 // desktop/touch profile switch converges without rebuilding the world.
