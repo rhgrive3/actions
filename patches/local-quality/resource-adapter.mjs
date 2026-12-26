@@ -52,7 +52,7 @@ export function adaptResourceSource(rel, code, replace) {
       "        for (const root of hiddenRoots) root.visible = false;\n" +
       "        for (const [mesh, visible, count] of savedMeshes) { mesh.visible = visible; mesh.count = count; }\n" +
       "      }\n" +
-      "    }",
+      "    } else holdResultsUntilLinked(this);",
       'async shader warm-up on results entry',
     );
     patch(

@@ -905,7 +905,17 @@ test('_scr_mode and _scr_setup setBg rapid same-frame switching preserve visible
     _prompts: () => fakeH('div'),
     _graphNav: () => false,
   });
+  modeInst.el = fakeH('div', { class: 'is-touch' });
+  const compact = modeInst._scr_mode();
+  const previews = compact.el.querySelectorAll('.iw-mode__img');
+  assert.equal(previews.length, 6);
+  for (const img of previews) assert.match(img.src, /-sm\.webp$/);
+  compact.onFocus({ _mode: 'tower' });
+  assert.equal(compact.el.querySelector('.iw-ss__bg').children.length, 0);
+  compact.destroy();
+  modeInst.el.classList.remove('is-touch');
   const scr = modeInst._scr_mode();
+  for (const img of scr.el.querySelectorAll('.iw-mode__img')) assert.doesNotMatch(img.src, /-sm\.webp$/);
   const bg = scr.el.querySelector('.iw-ss__bg');
   assert(bg, 'mode screen background container exists');
 

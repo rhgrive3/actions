@@ -168,6 +168,9 @@ export class TriangleWorld {
    return outputs;
   }finally{this._releaseStack(stack);}
  }
+ // Only the built-in traversal over the source ID column guarantees uint32
+ // callback arguments. Custom worlds may supply their own numeric IDs.
+ hasUint32BoxIds(){return this.queryBox===CANONICAL_QUERY_BOX&&this.order instanceof Uint32Array;}
  // Opt-in early termination leaves existing callback return semantics intact.
  queryBox(min,max,fn,stopOnFalse=false){
   if(!this.nodes||this.nodes.length<8)return;
@@ -379,3 +382,4 @@ export class TriangleWorld {
 }
 
 const CANONICAL_RAY=TriangleWorld.prototype.ray;
+const CANONICAL_QUERY_BOX=TriangleWorld.prototype.queryBox;

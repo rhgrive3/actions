@@ -29,3 +29,29 @@ test('composed moved validation retains every matrix, geometry and visibility de
   const owner={static:[{o,m:o.matrixWorld.elements.slice(),iv:1,pv:2,vis:true,cnt:3}],dynamic:new WeakSet()};assert.equal(check.call(owner),false);mutate(o);assert.equal(check.call(owner),true);assert.equal(owner.dynamic.has(o),true);
  }
 });
+
+test('shadow leaves reuse the parent result without caching each mesh', () => {
+  const owner = {};
+  const root = { visible: true, isScene: true, parent: null, children: [] };
+  const group = { visible: true, parent: root, children: [] };
+  root.children.push(group);
+  const leaves = Array.from({length: 20}, (_, i) => ({visible: i !== 0, parent: group, children: []}));
+  group.children.push(...leaves);
+  const check = () => {
+    const pass = beginShadowVisibilityPass(owner);
+    for (const mesh of leaves) {
+      assert.equal(shadowVisibleForPass(mesh, pass), visible(mesh));
+      assert.equal(pass.nodes.has(mesh), false);
+    }
+    assert.equal(pass.nodes.has(group), true);
+    assert.equal(pass.path.length, 0);
+  };
+  check();
+  group.visible = false;
+  check();
+  group.visible = true;
+  group.children.pop().parent = null;
+  check();
+  const pass = beginShadowVisibilityPass(owner);
+  assert.equal(shadowVisibleForPass({visible: true, isScene: true, children: []}, pass), true);
+});

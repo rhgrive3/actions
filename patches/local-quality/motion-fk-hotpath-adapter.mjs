@@ -101,9 +101,87 @@ export class BodyBalance {`, 'body balance centre quaternion closure');
   return code;
 }
 
+// Only the normal match Worker opts in, before constructing its characters.
+// The page and the verification Worker still evaluate every displayed detail.
+function adaptUnseenPose(rel, code, once) {
+  if (rel === 'src/game/actor.js') {
+    code = once(code, 'weapon, style, name, isLocal });',
+      'weapon, style, name, isLocal, ...(G.proceduralBotPoses && isBot && !isLocal ? { sourceMotion: false, proceduralBotPose: true } : {}) });',
+      'select the native procedural rig for offline Worker bots only');
+  }
+  if (rel === 'src/game/character.js') {
+    code = once(code, '    this.isLocal = !!opts.isLocal;',
+      '    this.isLocal = !!opts.isLocal;\n    this.poseUnseen = G.poseUnseen === true;\n    this.proceduralBotPose = this.poseUnseen && opts.proceduralBotPose === true;',
+      'capture Worker pose ownership');
+    // The native pose already has ankle targets relative to the actor. With
+    // no visible shoes, keep those targets and skip planting and leg IK.
+    // The hip drop, arms, weapon anchor, recoil and both hands remain live.
+    code = once(code, 'if (!this.sourceMotion?.active) this._updateFeet(dt, s);',
+      'if (!this.proceduralBotPose && !this.sourceMotion?.active) this._updateFeet(dt, s);',
+      'use native ankle targets for the Worker bot rig');
+    code = once(code, 'if (!_sourceLegsOwnPose &&',
+      'if (!this.proceduralBotPose && !_sourceLegsOwnPose &&',
+      'skip leg IK on the procedural Worker rig');
+    code = once(code, 'if (this._oobPoseTailSkip && (',
+      'if (this.proceduralBotPose || this._oobPoseTailSkip && (',
+      'finish the procedural Worker pose at the weapon');
+    code = once(code, '    this.squid.ghost.visible = false;',
+      '    if (this.proceduralBotPose) return;\n    this.squid.ghost.visible = false;',
+      'omit material and LOD updates for procedural Worker bots');
+  }
+  if (rel === 'src/game/motion/source-controller.js') {
+    // A special uses a whole-cycle profile solely to compute hair swing.
+    // The Worker's reduced bank has no hair joints.
+    code = once(code, 'if(!c._oobBudget)this.hairTargets.add(this.pose,locomotionProfile(this.bank,special.name),1);',
+      'if(!c._oobBudget&&this.hairTargets.indices.length)this.hairTargets.add(this.pose,locomotionProfile(this.bank,special.name),1);',
+      'omit special hair profile for a hairless bank');
+    // Keep the clip clock, travel heading and return blend. getHeadPosition
+    // reads the pivot, which is independent of all of its skinned children.
+    code = once(code, 'this.previousSquid.copy(this.squidPose);',
+      'if(!this.character.poseUnseen)this.previousSquid.copy(this.squidPose);',
+      'omit unseen squid transition snapshot');
+    code = once(code, '   this.squidBank.sample(name,frame,this.squidPose);',
+      '   if(!this.character.poseUnseen){\n   this.squidBank.sample(name,frame,this.squidPose);', 'omit unseen squid sampling');
+    code = once(code, '  }\n  // The Actor root turns toward input independently',
+      '   }\n  }\n  // The Actor root turns toward input independently', 'retain squid travel heading');
+    code = once(code, 'this.squidRig.root.updateWorldMatrix(true,true);this.squidRig.skeleton.update();',
+      'if(!this.character.poseUnseen){this.squidRig.root.updateWorldMatrix(true,true);this.squidRig.skeleton.update();}',
+      'omit unseen return skeleton');
+  }
+  if (rel === 'src/game/motion/squid-rig.js') {
+    // Keep the original loop preamble together for the subsequent rig reset patch.
+    code = once(code, '  const c=this.character,sq=c.squid;\n  for(let i=',
+      '  if(!this.character.poseUnseen){\n  const c=this.character,sq=c.squid;\n  for(let i=',
+      'omit unseen squid skinning');
+    code = once(code, '  sq.pivot.position.set(0,0.165,0);',
+      '  }\n  const c=this.character,sq=c.squid;\n  sq.pivot.position.set(0,0.165,0);', 'retain squid pivot');
+    code = once(code, '  c.u.uWig.value.set(0,0,0);',
+      '  if(c.poseUnseen)return;\n  c.u.uWig.value.set(0,0,0);', 'omit unseen squid mesh updates');
+  }
+  if (rel === 'src/game/motion/retarget.js') {
+    // The target read refreshed the complete chain. Each pass then updates
+    // the changed joint and every child, so both points stay current.
+    code = once(code, '    joint.getWorldPosition(this.ccdA);f.limb.end.getWorldPosition(this.ccdB);',
+      `    if(c.poseUnseen){
+     this.ccdA.setFromMatrixPosition(joint.matrixWorld);
+     this.ccdB.setFromMatrixPosition(f.limb.end.matrixWorld);
+    }else{joint.getWorldPosition(this.ccdA);f.limb.end.getWorldPosition(this.ccdB);}`, 'reuse Worker CCD joint positions');
+    code = once(code, '    joint.parent.getWorldQuaternion(this.ccdParent);',
+      '    if(c.poseUnseen)joint.parent.matrixWorld.decompose(this.ccdA,this.ccdParent,this.ccdC);else joint.parent.getWorldQuaternion(this.ccdParent);',
+      'reuse Worker CCD parent rotation');
+    code = once(code, '    joint.updateWorldMatrix(true,true);',
+      '    joint.updateWorldMatrix(!c.poseUnseen,true);', 'refresh only changed Worker CCD descendants');
+    code = once(code, '   f.limb.end.getWorldPosition(this.ccdB);',
+      '   if(c.poseUnseen)this.ccdB.setFromMatrixPosition(f.limb.end.matrixWorld);else f.limb.end.getWorldPosition(this.ccdB);',
+      'reuse Worker CCD ankle position');
+  }
+  return code;
+}
+
 // Runs after every other quality source rewrite, whose anchors include these
 // sample calls verbatim.
 export function adaptMotionSampleFkRange(rel, code, replaceOnce) {
+  code = adaptUnseenPose(rel, code, replaceOnce);
   if (rel === 'src/game/motion/source-controller.js') {
     // Per-clip and idle/special samples feed only gait end-effectors, foot/toe
     // lift and head-space hair swing before the final full-pose FK. Evaluate

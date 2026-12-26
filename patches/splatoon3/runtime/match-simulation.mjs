@@ -211,6 +211,9 @@ async function init(d) {
   // The page draws its own poses. `verify` compares both sides tick by tick.
   G.poseUnseen = !verify && d.unseenPoses !== false;
   prepareSourceBanks(G.poseUnseen ? withoutUnseenBones : null);
+  // Only this offline Worker builds a cheaper rig. The page still receives
+  // every pose and trigger, and replays them with the full motion bank.
+  G.proceduralBotPoses = G.poseUnseen && d.opts.mode === 'turf' && !d.opts.range && !d.opts.attract && d.opts.roster == null;
   if (!verify) installMatchInsights({ Projectiles, Match, on });
   const input = Object.create(Input.prototype);
   Object.assign(input, {

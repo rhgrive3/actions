@@ -34,6 +34,54 @@ test('while the results programs link, the podium keeps its first frame; it star
   assert.equal(sc.renders[1].chars, 2);
 });
 
+test('a fast shader link cannot reveal procedural faces while a podium look is mounting', async () => {
+  const sc = fakeShowcase(), a = deferred(), b = deferred();
+  sc.chars[0]._localOctolingHeadReady = a.promise;
+  sc.chars[1]._localOctolingHeadReady = b.promise;
+  holdResultsUntilLinked(sc, Promise.resolve());
+  a.reject(new Error('optional model unavailable'));
+  await Promise.resolve(); await Promise.resolve();
+  sc.update(1 / 60); sc.render();
+  assert.equal(sc.updates[0], 0);
+  assert.equal(sc.renders[0].chars, 0);
+  b.resolve({ slot: '006' });
+  await b.promise; await Promise.resolve();
+  assert.equal(resultsHeld(sc), false);
+  sc.render();
+  assert.equal(sc.renders[1].chars, 2);
+});
+
+test('late podium models appear individually, failed selections never flash and retired models stay detached', async () => {
+  const sc = fakeShowcase(), late = deferred(), failure = deferred(), retired = deferred();
+  const actor = ready => ({ model: { visible: true }, root: { visible: true }, _localOctolingHeadReady: ready });
+  const waiting = actor(late.promise), failed = actor(failure.promise), disposed = actor(retired.promise);
+  const missing = { ...actor(null), style: { referenceHair: '006' } };
+  const native = actor(null), decoded = actor(Promise.resolve(null)), loaded = actor(Promise.resolve({ slot: '001' }));
+  sc.chars = [waiting, failed, disposed, missing, native, decoded, loaded];
+  holdResultsUntilLinked(sc, Promise.resolve());
+  failure.reject(new Error('unavailable'));
+  await Promise.resolve();
+  sc._iwWarmHold.until -= HOLD_MAX_MS + 1;
+  sc.update(1 / 60); sc.render();
+  assert.deepEqual(sc.updates, [1 / 60]);
+  assert.equal(sc.chars.every(c => c.root.visible), true, 'actor movement is independent of model readiness');
+  assert.deepEqual(sc.chars.map(c => c.model.visible), [false, false, false, false, true, false, true]);
+  disposed._sourceMotionDisposed = true;
+  retired.resolve({ slot: '005' }); late.resolve({ slot: '007' });
+  await Promise.resolve();
+  assert.deepEqual(sc.chars.map(c => c.model.visible), [true, false, false, false, true, false, true]);
+  assert.equal(resultsHeld(sc), false);
+});
+
+test('head loading alone has the same bounded deadline without asynchronous compilation', () => {
+  const sc = fakeShowcase();
+  sc.chars[1]._localOctolingHeadReady = new Promise(() => {});
+  holdResultsUntilLinked(sc);
+  assert.equal(resultsHeld(sc), true);
+  sc._iwWarmHold.until -= HOLD_MAX_MS + 1;
+  assert.equal(resultsHeld(sc), false);
+});
+
 test('a rejected compile, a missing promise, a mode change or the time cap end the hold', async () => {
   const a = fakeShowcase(), d = deferred();
   holdResultsUntilLinked(a, d.promise);
