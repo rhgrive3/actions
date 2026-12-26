@@ -56,7 +56,17 @@ export async function createEngineFixture(engine, THREE, options = {}) {
     '../../local-quality/platform-lifecycle.mjs':{getPlatformLifecycle(){return{shownAt:null};}},
     './registry.mjs':{nativeStageURL(id,file){assert.equal(id,PREPARED_STAGE_ID);return'https://prepared.invalid/'+file;}},'./build-config.mjs':{nativeStageBuild:config}
   };
-  class PreparedWorker{constructor(url,opts){assert.equal(url.href,'https://emitted.invalid/patches/native-stages/runtime/source-worker.mjs');assert.equal(opts.type,'module');counts.worker++;}postMessage(message){assert.equal(message.id,PREPARED_STAGE_ID);assert.equal(message.runtimeSha256,config.runtimeSha256);queueMicrotask(()=>this.onmessage({data:{result:assets.data}}));}terminate(){counts.workerTerminate++;}}
+  class PreparedWorker {
+    constructor(url,opts){assert.equal(url.href,'https://emitted.invalid/patches/native-stages/runtime/source-worker.mjs');assert.equal(opts.type,'module');counts.worker++;}
+    postMessage(message){
+      assert.equal(message.id,PREPARED_STAGE_ID);
+      assert.equal(message.runtimeSha256,config.runtimeSha256);
+      // A real Worker delivers a fresh world: releasing rows must not mutate the next load's input.
+      const result=structuredClone(assets.data);
+      queueMicrotask(()=>this.onmessage({data:{result}}));
+    }
+    terminate(){counts.workerTerminate++;}
+  }
   const context=vm.createContext({console:{warn(...args){warnings.push(args.map(x=>x?.message||String(x)));}},document,window:undefined,location:{reload(){counts.reload++;}},crypto:webcrypto,TextEncoder,TextDecoder,URL,AbortController,DOMException,performance,Worker:PreparedWorker,CustomEvent:class{constructor(type,init){this.type=type;this.detail=init.detail;}},
     addEventListener(k,v){listeners.set(k,v);},removeEventListener(k,v){assert.equal(listeners.get(k),v);listeners.delete(k);},dispatchEvent(e){listeners.get(e.type)?.(e);},requestAnimationFrame:f=>f(),navigator:{deviceMemory:4},
     fetch:async url=>{const prefix='https://prepared.invalid/';assert(String(url).startsWith(prefix),'known prepared asset URL');const b=assets.files.get(String(url).slice(prefix.length));assert(b,'known prepared asset');counts.fetch++;return{ok:true,arrayBuffer:async()=>{const copy=b.slice();if(options.assetMismatch&&String(url).endsWith('manifest.json'))copy[0]^=1;return copy.buffer;}};}});
