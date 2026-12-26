@@ -66,7 +66,7 @@ test('random ownership, fractional cells, clipped atlas borders and order change
         const px = (xs[x - 1] + xs[x]) / 2, py = (ys[y - 1] + ys[y]) / 2;
         assert.equal(covers(actual, px, py), covers(expected, px, py), `coverage ${iteration}/${order}/${px}/${py}`);
       }
-      assert.deepEqual(paint._paintOwnershipOrder, cells, 'geometry coalescing never changes gameplay ownership');
+      assert.deepEqual(Uint32Array.from(paint._paintOwnershipOrder), cells, 'geometry coalescing never changes gameplay ownership');
     }
   }
 });

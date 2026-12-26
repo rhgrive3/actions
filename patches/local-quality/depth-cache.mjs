@@ -52,7 +52,17 @@ export function installDepthOnlyShadowCache(ShadowCache) {
     if (this._skippedOut) this._skippedOut.length = 0;
     return result;
   };
-  p._fbo = function (rt) { return rt?.valid ? (rt.valid() ? rt.framebuffer : null) : rt ? nativeFbo.call(this, rt) : null; };
+  p._fbo = function (rt) {
+    if (!rt) return null;
+    if (rt.valid) return rt.valid() ? rt.framebuffer : null;
+    // After a static depth blit, resume drawing on the scene's MSAA
+    // framebuffer. The single-sample resolve only holds its color texture.
+    if (rt.samples > 0) {
+      const draw = this.renderer.properties.get(rt).__webglMultisampledFramebuffer;
+      if (draw) return draw;
+    }
+    return nativeFbo.call(this, rt);
+  };
   p._ensureCache = function (width, height, type) {
     if (this.cache?.width === width && this.cache.height === height && this.cache.depthType === type && this.cache.valid()) return;
     this.cache?.dispose(); this.cache = createDepthCache(this.renderer.getContext(), width, height, type);
