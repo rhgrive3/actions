@@ -1010,7 +1010,7 @@ export function registerMarinaDock(D, H) {
       B.box('metal', K.galvDk, 17.2, 0.03, 0.08, 0, 2.415, 0.04, { r: 0.01 });
       for (const x of [-4.95, -1.65, 1.65, 4.95]) lantern(B, x, 3.9);
       // club crest plaques either side of the centre doors
-      for (const sx of [-1, 1]) { B.cyl('gloss', navy, 0.28, 0.04, sx * 8.0, 3.35, 0.02, { rx: HP, seg: 18 }); B.cyl('gloss', gold, 0.22, 0.012, sx * 8.0, 3.35, 0.045, { rx: HP, seg: 18 }); B.cyl('gloss', navy, 0.18, 0.014, sx * 8.0, 3.35, 0.05, { rx: HP, seg: 18 }); letters(B, 'HM', { h: 0.14, x: sx * 8.0, y: 3.28, z: 0.055, c: gold, flat: true, wt: 0.22, track: 0.06 }); }
+      for (const sx of [-1, 1]) { B.cyl('gloss', navy, 0.28, 0.04, sx * 8.0, 3.35, 0.02, { rx: HP, seg: 18 }); B.cyl('gloss', gold, 0.22, 0.012, sx * 8.0, 3.35, 0.045, { rx: HP, seg: 18 }); B.cyl('gloss', navy, 0.18, 0.014, sx * 8.0, 3.35, 0.05, { rx: HP, seg: 18 }); letters(B, 'HM', { h: 0.14, x: sx * 8.0, y: 3.28, z: 0.061, c: gold, flat: true, wt: 0.22, track: 0.06 }); }
 
       // ---------------- upper storey (facade plane z = FZ), weatherboards, windows with shutters
       B.box('paint', render, 48, EW - WT, 5.9, 0, (WT + EW) / 2, (FZ + BZ) / 2, { r: 0.05 });
@@ -1035,7 +1035,9 @@ export function registerMarinaDock(D, H) {
       // ---------------- central pavilion: taller block, front gable, the big sign
       const PW = 9.1, PE = 9.6, PR = 2.1;
       B.box('paint', render, PW * 2, PE - EW + 0.1, 6.1, 0, (EW + PE) / 2, (FZ + BZ) / 2 - 0.1, { r: 0.05 });
-      B.box('paint', render, PW * 2, EW - WT, 0.12, 0, (WT + EW) / 2, FZ + 0.02, { r: 0.03 });
+      // Keep the back at FZ - 0.04. The render must cover the siding (+0.015)
+      // but stay behind the navy fascia (+0.08), even at the opposite spawn.
+      B.box('paint', render, PW * 2, EW - WT, 0.08, 0, (WT + EW) / 2, FZ, { r: 0.03 });
       for (let y = EW + 0.25; y < PE - 0.1; y += 0.23) pbox(B, NS('paint'), shade(render, 0.9), PW * 2, 0.018, 0.02, 0, y, FZ + 0.005);
       for (const sx of [-1, 1]) B.box('paint', trim, 0.24, PE - WT, 0.24, sx * (PW - 0.02), (WT + PE) / 2, FZ - 0.06, { r: 0.04 });
       // sign fascia: navy band with gold channel letters, lit edge

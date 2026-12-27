@@ -340,6 +340,7 @@ test('composed map3-art waterfrontQuays eliminates coplanar top-face Z-fighting 
     // without deduping identical bounds or filtering out shorter plinths (ferry-terminal / market-pavilion).
     const topY = stageId === 'kelpline' ? 2.5 : 1.4;
     const tris = [];
+    const quayBodyTops = [];
     for (const child of art.group.children) {
       if (!child.name.includes(':stone')) continue;
       const pos = child.geometry.getAttribute('position');
@@ -350,6 +351,15 @@ test('composed map3-art waterfrontQuays eliminates coplanar top-face Z-fighting 
         const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
         const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
         const y0 = pos.getY(i0), y1 = pos.getY(i1), y2 = pos.getY(i2);
+        // Also check the body below the coping. A duplicate plinth there
+        // can fight on the vertical face even when the cap is unobstructed.
+        if ([y0,y1,y2].every(y => Math.abs(y - (topY - 0.24)) < 1e-3)) {
+          const x = Math.abs((pos.getX(i0) + pos.getX(i1) + pos.getX(i2)) / 3);
+          const onQuay = stageId === 'kelpline' ? x >= 46.5 && x <= 63.5 : x >= 44.5 && x <= 53.5;
+          const up = (pos.getZ(i1)-pos.getZ(i0))*(pos.getX(i2)-pos.getX(i0))
+            - (pos.getX(i1)-pos.getX(i0))*(pos.getZ(i2)-pos.getZ(i0));
+          if (onQuay && up > 1e-6) quayBodyTops.push(up / 2);
+        }
         if (Math.abs(y0 - topY) < 1e-3 && Math.abs(y1 - topY) < 1e-3 && Math.abs(y2 - topY) < 1e-3) {
           const ax = pos.getX(i0), az = pos.getZ(i0);
           const bx = pos.getX(i1), bz = pos.getZ(i1);
@@ -365,6 +375,9 @@ test('composed map3-art waterfrontQuays eliminates coplanar top-face Z-fighting 
         }
       }
     }
+    const width = stageId === 'kelpline' ? 17 : 9;
+    assert.ok(Math.abs(quayBodyTops.reduce((a,b) => a+b,0) - 2*width*158) < 1e-3,
+      stageId + ': both quay bodies must cover their footprints once, without internal plinths');
     // Verify no two upward-facing coplanar triangles at y = topY overlap in 2D XZ interior area
     // (a quad split along its diagonal shares only an edge, so its 2D interior intersection area is 0).
     const area2 = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
