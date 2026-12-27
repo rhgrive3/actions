@@ -120,8 +120,12 @@ export function createAimView(G, m, input) {
         s.rate = null; // charge per step of this weapon, once seen
       }
       const mode = !a.alive || !Number.isFinite(r?.charge) ? 0 : r.charging && Number.isFinite(r.chargeT) ? CHARGING : r.streaming ? STREAMING : 0;
-      const values = { charge: r?.charge, chargeT: r?.chargeT, burstT: r?.burstT, elapsed: r?.catalogState?.streamElapsed };
-      const steps = tick - s.tick, old = s.values;
+      // The two rows of an actor take turns, so an answer builds none.
+      const steps = tick - s.tick, old = s.values, values = s.spare ?? { charge: 0, chargeT: 0, burstT: 0, elapsed: 0 };
+      values.charge = r?.charge;
+      values.chargeT = r?.chargeT;
+      values.burstT = r?.burstT;
+      values.elapsed = r?.catalogState?.streamElapsed;
       if (mode !== s.mode || (mode === CHARGING && values.charge < old.charge)) {
         s.speed = mode === CHARGING ? s.rate : null;
         // Start from what this charge brought along: a recharge during a
@@ -138,6 +142,7 @@ export function createAimView(G, m, input) {
       s.actor = a;
       s.life = a.netLife;
       s.weapon = a.weaponId;
+      s.spare = old;
       s.values = values;
     }
   }

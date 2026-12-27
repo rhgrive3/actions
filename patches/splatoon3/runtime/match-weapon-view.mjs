@@ -17,7 +17,7 @@ const validNumber = n => Number.isFinite(n);
 const int = n => Number.isSafeInteger(n) && n >= 0;
 const vector = value => value?.isVector3 && validNumber(value.x) && validNumber(value.y) && validNumber(value.z)
   ? [value.x, value.y, value.z] : null;
-const validVector = row => Array.isArray(row) && row.length === 3 && row.every(validNumber);
+const validVector = row => Array.isArray(row) && row.length === 3 && validNumber(row[0]) && validNumber(row[1]) && validNumber(row[2]);
 const values = (o, names) => names.map(key => {
   const v = o?.[key];
   return validNumber(v) || typeof v === 'boolean' || typeof v === 'string' && v.length <= 32 ? v : null;

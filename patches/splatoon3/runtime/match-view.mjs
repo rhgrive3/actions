@@ -14,11 +14,12 @@ import { advanceIntroPresentation } from './intro-presentation.mjs';
 import { applyWorkerSpecial, presentWake, replayPaint, restore, restorePacked, withRandom, workerSpecialPoseChanged } from './match-bridge.mjs';
 
 import { applyMatchInsights } from './match-insights.mjs';
+import { createPrior } from './match-smooth.mjs';
 import { applyWorkerHudActor, presentWorkerWipeout } from './match-worker-hud.mjs';
 
 import { applyWorkerSpecialAimPreview } from './match-special-aim-preview.mjs';
-const _oldShots = new Map();
-const _oldBombs = new Map();
+const _oldShots = createPrior('_workerShot');
+const _oldBombs = createPrior('_workerBomb');
 const posedSpecial = new WeakMap();
 
 // Each record is an existing PaintSystem._pushQuad call or a draw/dry
@@ -109,22 +110,17 @@ function projectiles(G, m, d, detail) {
   const p = G.projectiles;
   const old = _oldShots, groups = beginWeaponShots(p);
   p.inkFlight.time = d.flight;
-  old.clear();
   try {
-    for (let i = 0; i < p.list.length; i++) {
-      const x = p.list[i];
-      old.set(x._workerShot, x);
-    }
+    old.begin(p.list);
     p.list.length = 0;
     for (let i = 0; i < d.shots.length; i++) {
       const row = d.shots[i];
-      let shot = old.get(row.id);
+      let shot = old.take(row.id);
       if (!shot) {
         const t = detail?.now();
         shot = { _workerShot: row.id };
         detail?.created(t);
       }
-      old.delete(row.id);
       const previousAge = shot.age;
       restorePacked(shot, row.body, THREE);
       applyWeaponShot(shot, row.weaponVisual, groups);
@@ -134,9 +130,9 @@ function projectiles(G, m, d, detail) {
           !(shot.delay > 0 || shot._s3SloshBirthPending)) p.projectileVisuals?.recordPhysicsPoint?.(shot,previousAge ?? shot.age);
       p.list.push(shot);
     }
-    for (const shot of old.values()) p.projectileVisuals.release(shot);
+    for (let shot; (shot = old.left()) !== undefined;) p.projectileVisuals.release(shot);
   } finally {
-    old.clear();
+    old.end();
     finishWeaponShots(groups);
   }
   restoreFlyingEffects(p,m,d.flyingEffects);
@@ -148,16 +144,12 @@ function projectiles(G, m, d, detail) {
 function bombs(G, d, detail) {
   const system = G.projectiles;
   const old = _oldBombs;
-  old.clear();
   try {
-    for (let i = 0; i < system.bombs.length; i++) {
-      const b = system.bombs[i];
-      old.set(b._workerBomb, b);
-    }
+    old.begin(system.bombs);
     system.bombs.length = 0;
     for (let i = 0; i < d.bombs.length; i++) {
       const row = d.bombs[i];
-      let b = old.get(row.id);
+      let b = old.take(row.id);
       if (!b) {
         const t = detail?.now();
         const model = buildThrownBombModel(THREE, row.model, system._bombMat(row.body.team).clone());
@@ -166,7 +158,6 @@ function bombs(G, d, detail) {
         G.scene.add(b.mesh);
         detail?.created(t);
       }
-      old.delete(row.id);
       restore(b, row.body, THREE);
       if (row.birth) b._workerBombBirth = [row.birth[0], new THREE.Vector3().fromArray(row.birth[1])];
       b.owner = G.actors[row.owner];
@@ -179,9 +170,9 @@ function bombs(G, d, detail) {
       if (row.intensity != null) b.body.material.emissiveIntensity = row.intensity;
       system.bombs.push(b);
     }
-    for (const b of old.values()) system._releaseBomb(b);
+    for (let b; (b = old.left()) !== undefined;) system._releaseBomb(b);
   } finally {
-    old.clear();
+    old.end();
   }
 }
 
@@ -220,6 +211,14 @@ export function present(G, m, d, syncMap, detail) {
   } finally {
     m._presentingWorkerReply = previous;
   }
+}
+
+function announceState(m, state, rolls) {
+  const announce = () => emit('match:state', { match: m, state });
+  if (!rolls) return announce();
+  let i = 0;
+  const random = Math.random;
+  withRandom(() => rolls[i++] ?? random(), announce);
 }
 
 function applyWorkerReply(G, m, d, syncMap, detail) {
@@ -284,17 +283,12 @@ function applyWorkerReply(G, m, d, syncMap, detail) {
   detail?.phase('projectileAndBombApply',t);
   t = detail?.now();
   advanceIntroPresentation(G.game);
-  for (const [kind, value, extra] of d.events) {
+  for (let e = 0; e < d.events.length; e++) {
+    const event = d.events[e], kind = event[0], value = event[1], extra = event[2];
     if (kind==='wailVisual') presentWorkerWailVisual(G,m,value);
     else if (kind === 'wipeout') presentWorkerWipeout(G.game.hud, m, value, extra);
-    else if (kind === 'state') {
-      const announce = () => emit('match:state', { match: m, state: value });
-      if (extra) {
-        let i = 0;
-        const random = Math.random;
-        withRandom(() => extra[i++] ?? random(), announce);
-      } else announce();
-    } else if (kind === 'sound') {
+    else if (kind === 'state') announceState(m, value, extra);
+    else if (kind === 'sound') {
       const options = {};
       restore(options, extra, THREE);
       G.audio?.play(value, options);
@@ -321,7 +315,7 @@ function applyWorkerReply(G, m, d, syncMap, detail) {
     } else {
       const payload = {};
       restore(payload, value.body, THREE);
-      for (const [key, index] of Object.entries(value.refs)) payload[key] = m.actors[index];
+      for (const key in value.refs) payload[key] = m.actors[value.refs[key]];
       if (kind === 'team:signal' && G.teamSignals) {
         const { list, last } = G.teamSignals;
         last.set(payload.actor, payload);

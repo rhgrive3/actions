@@ -229,6 +229,17 @@ export function adaptResourceSource(rel, code, replace) {
     patch('\treturn string\n' + lightCounts.map(([name, value]) => `\t\t.replace( /${name}/g, ${value} )`).join('\n') + ';',
       `\tconst counts = { ${lightCounts.map(([name, value]) => `${name}: ${value}`).join(', ')} };\n\n` +
       `\treturn string.replace( /${lightCounts.map(([name]) => name).join('|')}/g, name => counts[ name ] );`, 'light counts in one pass');
+    // A texture that changes every frame (bones, weapon poses) joined fourteen
+    // settings into a key each time, only to find the key it already had.
+    const keyFields = ['wrapS', 'wrapT', 'wrapR', 'magFilter', 'minFilter', 'anisotropy', 'internalFormat', 'format', 'type',
+      'generateMipmaps', 'premultiplyAlpha', 'flipY', 'unpackAlignment', 'colorSpace'];
+    patch('\t\tconst textureCacheKey = getTextureCacheKey( texture );\n',
+      `\t\tconst known = textureProperties.__iwCacheFields;\n\t\tconst textureCacheKey = known !== undefined && ${
+        keyFields.map((name, i) => `known[ ${i} ] === texture.${name}`).join(' && ')
+      } ? textureProperties.__cacheKey : getTextureCacheKey( texture );\n`, 'texture key without a string');
+    patch('\t\t\ttextureProperties.__cacheKey = textureCacheKey;\n',
+      `\t\t\ttextureProperties.__cacheKey = textureCacheKey;\n\t\t\ttextureProperties.__iwCacheFields = [ ${
+        keyFields.map(name => 'texture.' + name).join(', ')} ];\n`, 'texture key fields');
     // A deleted shader lives on while it is attached or referenced: about 65 kB of
     // source for every program, kept by the page and, with its translation, by the
     // graphics process.

@@ -19,6 +19,83 @@ const CUT = 1.6;
 const lerp = (a, b, k) => a + (b - a) * k;
 const sameLifetime = (a, b) => !!a && a.actorId === b.actorId && a.life === b.life && a.teleport === b.teleport;
 
+// Where each shown object was, in list order. Safari gives a cleared Map a new
+// table (1.6 kB from 5 entries, 7 kB from 17) for every answer; these arrays stay.
+// Objects keep their order between answers and only move down as older ones
+// end, so a search that starts at the current place is short.
+const track = () => ({ keys: [], values: [], count: 0 });
+const put = (t, i, key, value) => {
+  t.keys[i] = key;
+  t.values[i] = value;
+};
+const finish = (t, count) => {
+  // Drop ended objects rather than keep them alive in the history.
+  for (let i = count; i < t.count; i++) t.keys[i] = null;
+  t.count = count;
+};
+const find = (t, key, hint) => {
+  const { keys, count } = t;
+  for (let i = hint; i < count; i++) if (keys[i] === key) return t.values[i];
+  for (let i = Math.min(hint, count) - 1; i >= 0; i--) if (keys[i] === key) return t.values[i];
+  return undefined;
+};
+
+// The objects of the last answer by id: `take` hands each one over once, and
+// what is left has ended. Ids stay in the Map between answers, because clearing
+// it makes Safari build a new table (1.6 to 7 kB) every time.
+export function createPrior(field) {
+  const at = new Map(), objects = [];
+  let count = 0, next = 0;
+  return {
+    begin(list) {
+      next = 0;
+      count = list.length;
+      for (let i = 0; i < count; i++) {
+        objects[i] = list[i];
+        at.set(list[i][field], i);
+      }
+      let exact = at.size === count;
+      for (let i = 0; exact && i < count; i++) exact = at.get(list[i][field]) === i;
+      if (exact) return;
+      // Something else edited the list. The last object of an id counts, in the
+      // place where the id came first.
+      at.clear();
+      objects.length = count = 0;
+      for (let i = 0; i < list.length; i++) {
+        const id = list[i][field], known = at.get(id);
+        if (known === undefined) at.set(id, count);
+        objects[known ?? count++] = list[i];
+      }
+    },
+    take(id) {
+      const i = at.get(id);
+      if (i === undefined) {
+        at.set(id, -1); // new: counted from the next answer on
+        return undefined;
+      }
+      if (i < 0) return undefined;
+      const object = objects[i];
+      objects[i] = undefined;
+      return object;
+    },
+    // The next object nobody took, in list order.
+    left() {
+      while (next < count) {
+        const object = objects[next];
+        objects[next++] = undefined;
+        if (object === undefined) continue;
+        at.delete(object[field]);
+        return object;
+      }
+      return undefined;
+    },
+    end() {
+      for (let i = 0; i < count; i++) objects[i] = undefined;
+      count = next = 0;
+    },
+  };
+}
+
 export function createSmoother(m, projectiles) {
   const frames = [],
     saved = [],
@@ -42,7 +119,7 @@ export function createSmoother(m, projectiles) {
       ? frames.pop()
       : frames.length >= HISTORY
         ? frames.shift()
-        : { actors: [], bombs: new Map(), bombPool: [], shots: new Map(), shotPool: [] };
+        : { actors: [], bombs: track(), shots: track() };
     f.tick = tick;
     f.detached = detached;
     f.detachedKeys = detached && new Uint32Array(detached.buffer,detached.byteOffset,detached.length);
@@ -61,31 +138,31 @@ export function createSmoother(m, projectiles) {
       s.life = a.netLife;
       s.teleport = a.netTp;
     }
-    f.bombs.clear();
-    const bList = projectiles.bombs;
+    const bList = projectiles.bombs, bombs = f.bombs;
     for (let i = 0; i < bList.length; i++) {
       const b = bList[i];
-      let v = f.bombPool[i];
-      if (!v) v = f.bombPool[i] = b.mesh.position.clone();
+      let v = bombs.values[i];
+      if (!v) v = b.mesh.position.clone();
       else v.copy(b.mesh.position);
-      f.bombs.set(b, v);
+      put(bombs, i, b, v);
     }
-    f.shots.clear();
-    const sList = projectiles.list;
+    finish(bombs, bList.length);
+    const sList = projectiles.list, places = f.shots;
     if (sList) {
       for (let i = 0; i < sList.length; i++) {
         const p = sList[i];
-        let rec = f.shotPool[i];
-        if (!rec) rec = f.shotPool[i] = { x: 0, y: 0, z: 0, age: 0, seed: 0, wallDrop: null };
+        let rec = places.values[i];
+        if (!rec) rec = { x: 0, y: 0, z: 0, age: 0, seed: 0, wallDrop: null };
         rec.x = p.pos.x;
         rec.y = p.pos.y;
         rec.z = p.pos.z;
         rec.age = p.age;
         rec.seed = p.seed;
         rec.wallDrop = p._workerWallDrop;
-        f.shots.set(p, rec);
+        put(places, i, p, rec);
       }
     }
+    finish(places, sList ? sList.length : 0);
     frames.push(f);
   }
 
@@ -116,9 +193,10 @@ export function createSmoother(m, projectiles) {
       a.pos.lerpVectors(p.pos, n.pos, t);
       if (Number.isFinite(p.smoothY) && Number.isFinite(n.smoothY)) a.smoothY = lerp(p.smoothY, n.smoothY, t);
     }
-    for (const b of projectiles.bombs) {
-      const n = to.bombs.get(b),
-        p = from.bombs.get(b);
+    for (let i = 0; i < projectiles.bombs.length; i++) {
+      const b = projectiles.bombs[i],
+        n = find(to.bombs, b, i),
+        p = find(from.bombs, b, i);
       const birth = b._workerBombBirth;
       b.mesh.visible = !!n && (!birth || tick + 1e-9 >= birth[0]);
       if (!b.mesh.visible) continue;
@@ -139,8 +217,8 @@ export function createSmoother(m, projectiles) {
       behind = (to.tick - from.tick) * (1 - k);
     list.forEach((shot, i) => {
       const own = (saved[i] ??= {}),
-        n = to.shots.get(shot);
-      let p = from.shots.get(shot);
+        n = find(to.shots, shot, i);
+      let p = find(from.shots, shot, i);
       own.x = shot.pos.x;
       own.y = shot.pos.y;
       own.z = shot.pos.z;

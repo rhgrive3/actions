@@ -78,6 +78,21 @@ function attach(paint) {
   const scalars = scalarKeys.map(k => mat[k]);
   const scene = paint.scene;
 
+  // Called for every stretch of quads, so no closure and no descriptor object.
+  const sameAttributes = () => {
+    for (let i = 0; i < NAMES.length; i++) {
+      const name = NAMES[i], a = attributes[i], layout = attrLayout[i];
+      if (paint[name] !== arrays[i] || geo.attributes[name] !== a ||
+        Object.hasOwn(a, 'array') && a.__lookupGetter__('array') || a.array !== arrays[i] ||
+        a.itemSize !== layout[0] || a.normalized !== layout[1] || a.gpuType !== layout[2] ||
+        a.onUploadCallback !== THREE.BufferAttribute.prototype.onUploadCallback) return false;
+    }
+    return true;
+  };
+  const sameScalars = () => {
+    for (let i = 0; i < scalarKeys.length; i++) if (!Object.is(mat[scalarKeys[i]], scalars[i])) return false;
+    return true;
+  };
   function compatible(count) {
     return Number.isInteger(count) && count > 0 && count <= MAX_QUADS &&
       renderer.capabilities?.isWebGL2 === true && typeof renderer.getContext === 'function' &&
@@ -86,13 +101,10 @@ function attach(paint) {
       mesh.geometry === geo && mesh.material === mat && mesh.frustumCulled === false && geo.groups.length === 0 &&
       geo.index === index && index?.version === indexVersion && index?.array === indexArray &&
       indexArray instanceof Uint16Array && indexArray.length >= count * 6 && index.onUploadCallback === THREE.BufferAttribute.prototype.onUploadCallback &&
-      NAMES.every((name, i) => paint[name] === arrays[i] && geo.attributes[name] === attributes[i] &&
-        !Object.getOwnPropertyDescriptor(attributes[i], 'array')?.get && attributes[i].array === arrays[i] &&
-        attributes[i].itemSize === attrLayout[i][0] && attributes[i].normalized === attrLayout[i][1] && attributes[i].gpuType === attrLayout[i][2] &&
-        attributes[i].onUploadCallback === THREE.BufferAttribute.prototype.onUploadCallback) &&
+      sameAttributes() &&
       mat.uniforms === uniforms && mat.vertexShader === vertex && mat.fragmentShader === fragment &&
       samePlainRecord(mat.defines, defineKeys, defineVals) && samePlainRecord(mat.extensions, extKeys, extVals) &&
-      mat.clippingPlanes === null && mat.blendColor?.equals?.(fastMat.blendColor) === true && scalarKeys.every((k, i) => Object.is(mat[k], scalars[i])) &&
+      mat.clippingPlanes === null && mat.blendColor?.equals?.(fastMat.blendColor) === true && sameScalars() &&
       mat.onBeforeCompile === THREE.Material.prototype.onBeforeCompile &&
       mat.customProgramCacheKey === THREE.Material.prototype.customProgramCacheKey &&
       mat.onBeforeRender === THREE.Material.prototype.onBeforeRender &&

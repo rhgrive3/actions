@@ -95,7 +95,8 @@ export function installDepthOnlyShadowCache(ShadowCache) {
 // an ordinary texture in its place, and WebGL refuses every draw of an object
 // that such a light can shade. Draw the shadows of that one frame.
 function drawFirstShadows(sm, lights) {
-  if (sm.enabled !== false && sm.autoUpdate === false && sm.needsUpdate === false && lights.some(l => l.shadow && !l.shadow.map)) sm.needsUpdate = true;
+  if (sm.enabled === false || sm.autoUpdate !== false || sm.needsUpdate !== false) return;
+  for (let i = 0; i < lights.length; i++) if (lights[i].shadow && !lights[i].shadow.map) { sm.needsUpdate = true; return; }
 }
 export function attachDepthCacheLifecycle(owner, G) {
   const hook = owner.renderer.shadowMap.render;

@@ -1,5 +1,6 @@
 // Keep VM suites that exercise exact owner/view source on the same production
 // helper implementations; the VM injects only environment/scene fixtures.
+import { createPrior } from '../runtime/match-smooth.mjs';
 import { createAimView } from '../runtime/match-aim-view.mjs';
 import { restorePacked } from '../runtime/match-bridge.mjs';
 import { clearWorkerHud, applyWorkerHudActor, presentWorkerWipeout } from '../runtime/match-worker-hud.mjs';
@@ -13,5 +14,5 @@ import { retireWorkerFlyingEffects, restoreFlyingEffects } from '../runtime/matc
 import { clearWorkerWorldModels, presentWorkerWorldModels } from '../runtime/match-world-models.mjs';
 export const workerOwnerDeps = { createAimView, clearWorkerWorldModels, clearWorkerHud, createWorkerAimSettingsDelta, disposeWeaponPresentation, retireWorkerFlyingEffects };
 export const workerStepDeps = { applyWorkerAimSettingsDelta };
-export const workerViewDeps = { restorePacked, presentWorkerWorldModels, applyWorkerHudActor, presentWorkerWipeout, applyMatchInsights,
+export const workerViewDeps = { createPrior, restorePacked, presentWorkerWorldModels, applyWorkerHudActor, presentWorkerWipeout, applyMatchInsights,
  applyWeaponActor, applyWeaponCanopies, applyWeaponShot, beginWeaponShots, finishWeaponShots, restoreWeaponRunner, restoreFlyingEffects, getWeaponDef };
