@@ -127,6 +127,13 @@ class SimulationPaint extends PaintSystem {
     this._dryU = { uDry: { value: 0 } };
   }
   _pushQuad(face, u0, u1, v0, v1, lu, lv, dn, r, team, seed, kind, sdu, sdv, sa, tn, dt, dripOnly) {
+    // issue570EmitGrowth's body-only pass. Without the flag below it would add
+    // and delete an own method on every landing, and property reads on an object
+    // with a deleted property are no longer cached (JavaScriptCore).
+    if (this._issue570BodyOnlyDepth > 0) {
+      if (dripOnly !== 0) throw new Error('Issue #570 body-only draw expected a native body quad');
+      dripOnly = 2;
+    }
     // The page drops every quad outside the chart and its border. Most quads
     // of running wall drips are such misses: do not send them at all.
     if (borders && missesChart(face, borders[face.id], u0, u1, v0, v1)) return;
@@ -163,6 +170,7 @@ class SimulationPaint extends PaintSystem {
     this.quads = 0;
   }
 }
+SimulationPaint.prototype._pushQuad._iwIssue570Aware = true;
 
 function applyCamera(cam, c) {
   Object.assign(cam, { near: c.near, far: c.far, aspect: c.aspect, fov: c.fov });
