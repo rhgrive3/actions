@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { scanOverlap } from './lib/inkwave-face-overlap.mjs';
 import { resolveGpuEvidenceAsset } from './lib/inkwave-gpu-evidence.mjs';
 
-async function createStage(id, quality='high', verify=false) {
+async function createStage(id, quality='high', verify=false, prune=true) {
   const THREE = await import('three');
   const { MAP_LAYOUTS } = await import('/src/world/maps.js');
   if (!id) return Object.keys(MAP_LAYOUTS).filter(key => !MAP_LAYOUTS[key].nativeSource);
@@ -50,6 +50,7 @@ async function createStage(id, quality='high', verify=false) {
     if (!geom.index.count) continue;
     const mesh = new THREE.Mesh(geom, createLevelMaterial(null, paint.size, null, {grate}));
     mesh.name = grate ? 'grate' : 'level';
+    mesh.castShadow = true;
     scene.add(mesh);
   }
   new Decor(scene, level);
@@ -71,7 +72,7 @@ async function createStage(id, quality='high', verify=false) {
     new RangeWallArt(scene, settings, mobile);
     new RangePads(scene, RangeSession.prototype._padDefs());
   }
-  if (verify) applyLegacyDepth(id, [scene.getObjectByName('level'),scene.getObjectByName('grate'),props.group,scene.getObjectByName('decor')], quality);
+  if (verify) applyLegacyDepth(id, [scene.getObjectByName('level'),scene.getObjectByName('grate'),props.group,scene.getObjectByName('decor')], quality, prune);
   return {THREE, scene};
 }
 
@@ -97,7 +98,11 @@ export function extractScene({THREE, scene}) {
         if (!visible) { excluded.hidden+=n; continue; }
         if (!mat?.visible) { excluded.material+=n; continue; }
         const layer = mat.polygonOffset || !mat.depthWrite || !mat.depthTest || mat.transparent || !mat.colorWrite;
-        spans.push({first:count, count:n, name, material:mat.name || mat.type, layer, side:mat.side});
+        spans.push({first:count, count:n, name, material:mat.name || mat.type, layer, side:mat.side,
+          castShadow:!!object.castShadow, identity:object.matrixWorld.equals(new THREE.Matrix4()),
+          instanced:!!object.isInstancedMesh, alphaTest:mat.alphaTest, indexed:!!g.index,
+          vertices:g.attributes.position.count, bytes:(g.index?.array.byteLength ?? 0) +
+            Object.values(g.attributes).reduce((n,a)=>n+a.array.byteLength,0)});
         requests.push({object,start,end});
         count += n;
       }
@@ -128,7 +133,7 @@ export function extractScene({THREE, scene}) {
   return {positions, spans, excluded, runs};
 }
 
-export async function collectStages(site, out, only = null, quality = 'high', verify = false) {
+export async function collectStages(site, out, only = null, quality = 'high', verify = false, prune = true) {
   const {chromium} = await import('playwright');
   const root = fs.realpathSync(site);
   const map = fs.readFileSync(path.join(root,'index.html'),'utf8').match(/<script type="importmap">[\s\S]*?<\/script>/)[0];
@@ -168,7 +173,7 @@ export async function collectStages(site, out, only = null, quality = 'high', ve
       if (!/^[a-z0-9_-]+$/i.test(id)) throw Error('Unexpected layout id');
       const page = await open();
       binary = null;
-      await page.evaluate(`void (window.stage = (${createStage.toString()})(${JSON.stringify(id)},${JSON.stringify(quality)},${verify}))`);
+      await page.evaluate(`void (window.stage = (${createStage.toString()})(${JSON.stringify(id)},${JSON.stringify(quality)},${verify},${prune}))`);
       const metadata = await page.evaluate(async extractor => {
         const {positions, spans, excluded, runs} = Function('return ('+extractor+')')()(await window.stage);
         await fetch('/collect',{method:'POST',body:positions});
@@ -180,6 +185,7 @@ export async function collectStages(site, out, only = null, quality = 'high', ve
       const depths = new Uint8Array(binary.length/36);
       for (const code of metadata.runs) depths[code>>>8] = code&255;
       delete metadata.runs;
+      metadata.pruned = verify && prune;
       fs.writeFileSync(path.join(out,id+'.depths'),depths);
       fs.writeFileSync(path.join(out,id+'.json'),JSON.stringify(metadata));
       console.log(id, binary.length/36, metadata.spans.length, metadata.excluded);
@@ -222,7 +228,10 @@ export function summarizeOverlap(positions, {spans,excluded}, onPair = () => {})
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [site,out] = process.argv.slice(2);
   if (!site || !out) throw Error('Usage: node scripts/audit-inkwave-legacy-overlap.mjs <built-site|--reuse> <output-folder>');
-  if (site!=='--reuse') await collectStages(site,out,null,process.env.INKWAVE_SCAN_QUALITY || 'high', process.argv.includes('--verify'));
+  // Keep the original depth audit in source triangle order. --pruned
+  // explicitly captures the shipping buffers after both passes.
+  const pruned=process.argv.includes('--pruned');
+  if (site!=='--reuse') await collectStages(site,out,null,process.env.INKWAVE_SCAN_QUALITY || 'high', process.argv.includes('--verify')||pruned, pruned);
   const report = {};
   for (const id of JSON.parse(fs.readFileSync(path.join(out,'layouts.json')))) {
     if (!/^[a-z0-9_-]+$/i.test(id)) throw Error('Unexpected layout id');

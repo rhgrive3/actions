@@ -95,6 +95,9 @@ for (const id of stages) {
   console.log(JSON.stringify({id,...result,removed:remove.size,ranked:ranks.size,removedPairs,resolved,directional,decisions,byKind,categories,...(details?{pairs}:{})}));
 }
 if (write) {
+  // The interior certificates are derived from the new layer table. Never
+  // carry certificates across a change to depth or trim ownership.
+  console.error('Next regenerate hidden triangles: node scripts/audit-inkwave-native-interior.mjs --write');
   if (Object.keys(layers).length!==25) throw Error('Missing stage');
   const rows=Object.entries(layers).map(([id,[sha,...edits]]) =>
     '  '+id+':'+JSON.stringify([sha,encodeLayers(edits)]));
