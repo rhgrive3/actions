@@ -5,6 +5,15 @@ const now=()=>performance.now(), delay=ms=>new Promise(r=>setTimeout(r,ms));
 function fail(s){throw new Error(s);}
 function check(ok,s){if(!ok)fail(s);}
 const safeId=x=>typeof x==='string'&&/^[a-z0-9_.:-]{1,120}$/i.test(x)?x:null;
+const workerStates=new Set(['loading','verifying','running','closed','fallback','error']);
+const workerFailureStages=new Set(['admission','owner-import','construct','wait-boot','send-init','wait-ready','accept-ready','active']);
+const workerFailureReasons=new Set(['api-unavailable','import-failed','exception','startup-timeout','worker-error-event',
+  'message-decode','worker-reported-error','offline-setup-unconfirmed','reply-timeout','aim-backlog-limit','verify-backlog']);
+const workerState=s=>workerStates.has(s?.state)?s.state:null;
+const workerFailure=s=>s?.state==='fallback'||s?.state==='error' ? {
+  stage:workerFailureStages.has(s.failureStage)?s.failureStage:null,
+  reason:workerFailureReasons.has(s.failureReason)?s.failureReason:null,
+}:null;
 const localOnly=G=>!G.netm&&(!G.net||G.net.state==='offline')&&!G.match?.net;
 const vec=v=>v?[v.x,v.y,v.z].filter(x=>x!==undefined):null;
 const dateBudget=ms=>now()+ms;
@@ -72,12 +81,12 @@ export async function runArm(p,tag,onPhase=()=>{},initializePresentation=null,si
     if(profileRendererLost(g,g?.R?.renderer))lifetime.rendererLost();
     lifetime.check();
   } catch(error) {
-    const g=owned.game, r=g?.R?.renderer??owned.renderer, canvas=r?.domElement;
+    const g=owned.game, r=g?.R?.renderer??owned.renderer, canvas=r?.domElement, stats=g?.matchWorkerStats;
     result={status:'unavailable',reason:String(error?.message||error).slice(0,180),failure:{
       arm:tag,phase,observedBy:lifetime.observedBy,requestedStage:safeId(p.stage),stage:safeId(g?.mapDef?.id),quality:safeId(g?.settings?.quality),
       capturedFrames:samples,tick:Number.isSafeInteger(g?.s3Clock?.ticks)?g.s3Clock.ticks:null,
       drawingBuffer:canvas?[canvas.width,canvas.height]:null, textures:r?.info?.memory?.textures??null,
-      geometries:r?.info?.memory?.geometries??null, worker:safeId(g?.matchWorkerStats?.state),
+      geometries:r?.info?.memory?.geometries??null, worker:workerState(stats), workerFailure:workerFailure(stats),
     }};
   } finally {
     lifetime.close(); // deliberate context release is not a lost benchmark
@@ -134,11 +143,13 @@ async function runProtected(p,tag,onPhase,initializePresentation,lifetime,owned,
   // Dedicated game clock: no real match is touched. Normal preparation/quality/compilation runs before any sampled frame.
   G.time=0;if(g.s3Clock)g.s3Clock.ticks=0;
   await g.startMatch({mapId:p.stage,mode:p.mode,difficulty:p.difficulty,duration:180});
-  cap();if(arm.worker)check(!!barrier,'worker-ack-observer-unavailable');check(G.match?.state==='intro','initial-intro-not-observed');
+  cap();check(G.match?.state==='intro','initial-intro-not-observed');
   check(typeof fixture.setupObserved==='boolean' && fixture.setupObserved,'seeded-setup-not-observed');
   const m=G.match,input=g.input,mobile=input.mobile;
   const worker=()=>g.matchWorkerStats;
-  check(detect(G,g,p,arm).worker===arm.worker,'worker-not-admitted:'+safeId(worker()?.failureReason||worker()?.state||'main'));
+  // A missing ACK observer can be a consequence of a failed startup, not its cause.
+  check(detect(G,g,p,arm).worker===arm.worker,'worker-not-admitted:'+(workerFailure(worker())?.reason??workerState(worker())??'main'));
+  if(arm.worker)check(!!barrier,'worker-ack-observer-unavailable');
   check(!mobile?.gyro?.enabled,'physical-gyro-active');
   // Normal simulation, render, profiler and recording call chain; only the scheduler and dynamic density are controlled in this disposable fixture.
   check(typeof g.platform?.driver?.frame==='function','production-frame-driver-unavailable');

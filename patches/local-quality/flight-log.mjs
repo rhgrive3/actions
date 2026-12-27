@@ -82,7 +82,10 @@ export function createPracticeGraphicsDiagnostics({ game, G, env = globalThis, o
     // A previously visited native arena already owns a 1 Hz sampler.
     borrowed = game.flightLog || null;
     if (borrowed) priorRows = new WeakSet(borrowed.rows());
-    else flight = createFlightLog({ world: () => G, env, now }).start();
+    else {
+      flight = createFlightLog({ world: () => G, env, now }).start();
+      flight.sample(); // Baseline for a loss before the first timer tick.
+    }
   };
   // Some owners attach after the match state was already delivered.
   if (G.match?.state === 'playing') begin({ match: G.match, state: 'playing' });
@@ -124,7 +127,7 @@ export function createPracticeGraphicsDiagnostics({ game, G, env = globalThis, o
     const source = borrowed || flight;
     // context-loss.mjs hears the same loss first and has just closed the shared
     // log's last interval. A second row would hold no frame and hide the stall.
-    if (source?.lastAt?.() == null || at - source.lastAt() >= SAME_LOSS_MS) source?.sample();
+    if (!borrowed || source.lastAt?.() == null || at - source.lastAt() >= SAME_LOSS_MS) source?.sample();
     const value = last = {
       v: 1, lossId: (env.performance?.timeOrigin || wall) + ':' + Math.round(at) + ':' + (++seq),
       at: wall, atMs: Math.round(at), mode: 'practice', stage: 'range', hidden: !!env.document?.hidden,
@@ -136,7 +139,12 @@ export function createPracticeGraphicsDiagnostics({ game, G, env = globalThis, o
     if (!overlay) return;
     // The record of every scene (context-loss.mjs) has its button here already, and
     // holds these events too.
-    if (overlay.querySelector('button.iw-native-gpu-note')) return;
+    const sharedCopy = overlay.querySelector('button.iw-native-gpu-note');
+    if (sharedCopy) {
+      // Its click handler runs later and needs the time of any restoration.
+      sharedCopy._iwPracticeLoss = value;
+      return;
+    }
     overlay.querySelector('.iw-practice-loss-copy')?.remove?.();
     const ja = doc.documentElement?.lang?.startsWith('ja');
     const button = doc.createElement('button');
@@ -156,10 +164,10 @@ export function createPracticeGraphicsDiagnostics({ game, G, env = globalThis, o
     events,
     restored() {
       if (!last || last.restoredMs != null) return;
-      // A loss from another tab must not be overwritten by this tab restoring.
-      if (lastPracticeContextLoss(env)?.lossId === last.lossId) {
-        last.restoredMs = Math.round(now()); persist(last);
-      }
+      // The copy button owns this incident even if storage is unavailable
+      // or another tab has since saved a different incident.
+      last.restoredMs = Math.round(now());
+      if (lastPracticeContextLoss(env)?.lossId === last.lossId) persist(last);
       // A live match's renderer stays terminal even if its context restored.
       // A subsequent browser notification cannot create a second incident.
       if (!game.R?._contextLost) last = null;

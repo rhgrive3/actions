@@ -72,6 +72,16 @@ export function adaptSource(rel, code) {
   code = adaptIntegratedBotSource(rel, code);
   code = adaptWeaponCatalog(rel, code);
   code = adaptWeaponLodMaterialPacking(rel, code);
+  if (rel === 'src/game/character.js') {
+    code = replaceOnce(code,
+      "farGeometry(w.def.body, 700); farGeometry(w.def.ink, 300);",
+      "farGeometry(w.def.body, 700); farGeometry(w.def.ink, 300, w.inkFar);",
+      "warm native uniform ink far geometry");
+    code = replaceOnce(code,
+      "x.inkFar.geometry = farT ? farGeometry(x.def.ink, 300) : x.def.ink;",
+      "x.inkFar.geometry = farT ? farGeometry(x.def.ink, 300, x.inkFar) : x.def.ink;",
+      "reuse warmed native uniform ink far geometry");
+  }
   code = adaptBodyProportion(rel, code, replaceOnce);
   if (rel === 'src/game/bots.js') {
     code = replaceOnce(code,

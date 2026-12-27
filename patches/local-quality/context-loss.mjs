@@ -156,7 +156,11 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
       copy.type = 'button'; copy.className = NOTE_CLASS; copy.textContent = '切れる直前の記録をコピー';
       copy.style.cssText = 'font:14px sans-serif;padding:9px 14px;background:#2b323a;color:#fff;border:1px solid #bbc1c8;border-radius:6px';
       copy.addEventListener?.('click', async () => {
-        try { await env.navigator.clipboard.writeText(JSON.stringify(loss)); copy.textContent = 'コピーしました'; }
+        // The practice listener runs after this one. Include its timing
+        // in the shared copy without altering the saved native report.
+        const practice = copy._iwPracticeLoss;
+        const report = practice ? { ...loss, lossId: practice.lossId, restoredMs: practice.restoredMs } : loss;
+        try { await env.navigator.clipboard.writeText(JSON.stringify(report)); copy.textContent = 'コピーしました'; }
         catch { copy.textContent = 'コピーできませんでした。再読み込み後の計測結果に入ります'; }
       });
       overlay.insertBefore(copy, overlay.querySelector('button'));

@@ -513,7 +513,7 @@ if (!vm.SourceTextModule) {
   });
 
   test('Lane 8: native-quality precompiles offscreen HDR RT after quality switch with safe fallback', async () => {
-    async function runQuality({compileAsyncImpl, contextLost = false}) {
+    async function runQuality({compileImpl, contextLost = false}) {
       const hdrRt = {id: 'hdr-rt'}, prevRt = {id: 'prev-rt'};
       let currentRt = prevRt, compiledTarget = null, compileCalls = 0;
       const data = {manifest: {id: 'stage'}};
@@ -527,10 +527,11 @@ if (!vm.SourceTextModule) {
           getContext: () => ({isContextLost: () => contextLost}),
           getRenderTarget: () => currentRt,
           setRenderTarget(t) { currentRt = t; },
-          compileAsync: compileAsyncImpl ? (obj, cam, scene) => {
+          properties: {get: () => ({})},
+          compile: compileImpl ? (obj, cam, scene) => {
             compileCalls++;
             compiledTarget = currentRt;
-            return compileAsyncImpl(obj, cam, scene);
+            return compileImpl(obj, cam, scene);
           } : undefined,
         },
         match: null,
@@ -560,18 +561,18 @@ if (!vm.SourceTextModule) {
       return {compileCalls, compiledTarget, currentRt, prevRt, hdrRt, world};
     }
 
-    const ok = await runQuality({compileAsyncImpl: () => Promise.resolve()});
+    const ok = await runQuality({compileImpl: () => new Set()});
     assert.equal(ok.compileCalls, 1);
-    assert.equal(ok.compiledTarget, ok.hdrRt, 'compileAsync ran against offscreen HDR RT');
+    assert.equal(ok.compiledTarget, ok.hdrRt, 'compile ran against offscreen HDR RT');
     assert.equal(ok.currentRt, ok.prevRt, 'previous render target restored');
     assert.equal(ok.world.metrics.qualityError, undefined);
 
-    const rejected = await runQuality({compileAsyncImpl: () => Promise.reject(Error('compileAsync failed'))});
+    const rejected = await runQuality({compileImpl: () => { throw Error('compile failed'); }});
     assert.equal(rejected.compileCalls, 1);
     assert.equal(rejected.currentRt, rejected.prevRt);
-    assert.equal(rejected.world.metrics.qualityError, undefined, 'compileAsync failure falls back cleanly without failing quality switch');
+    assert.equal(rejected.world.metrics.qualityError, undefined, 'compile failure falls back cleanly without failing quality switch');
 
-    const lost = await runQuality({compileAsyncImpl: () => Promise.resolve(), contextLost: true});
-    assert.equal(lost.compileCalls, 0, 'compileAsync skipped when context is lost');
+    const lost = await runQuality({compileImpl: () => new Set(), contextLost: true});
+    assert.equal(lost.compileCalls, 0, 'compile skipped when context is lost');
   });
 }
