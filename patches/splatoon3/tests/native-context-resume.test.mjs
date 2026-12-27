@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import v8 from 'node:v8';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { installRecoveryEntryGuards } from '../runtime/recovery-gate.mjs';
@@ -18,7 +19,7 @@ const stubs = { three: { Color: class {} }, './ink-log.mjs': { InkLog: class {} 
 const mod = new vm.SourceTextModule(fs.readFileSync(new URL('../runtime/native-context-resume.mjs', import.meta.url), 'utf8'), { context });
 await mod.link(name => { const v = stubs[name]; assert(v, name); return new vm.SyntheticModule(Object.keys(v), function () { for (const k in v) this.setExport(k, v[k]); }, { context }); });
 await mod.evaluate();
-const { redrawInk, ignoreStaleDeletes, createContextResume, canResumeContext, RESTORE_WAIT_MS, RESUMES_PER_MATCH } = mod.namespace;
+const { redrawInk, ignoreStaleDeletes, installContextResume, createContextResume, canResumeContext, RESTORE_WAIT_MS, RESUMES_PER_MATCH } = mod.namespace;
 
 function element() {
   return { style: {}, children: [], attributes: {}, setAttribute(k, v) { this.attributes[k] = v; }, addEventListener() {},
@@ -136,5 +137,29 @@ test('every other owner keeps the stop, and so does a match that lost it too oft
     assert.equal(f.resume.lost(f.R), false, String(change));
     assert.equal(f.calls.pause, 0); assert.equal(f.document.body.children.length, 0);
   }
+});
+
+test('the first match is let go although what it installed serves the next ones', async () => {
+  v8.setFlagsFromString('--expose-gc');
+  const gc = vm.runInNewContext('gc'), game = { settings: 'old', mobile: true }, G = {}, seen = [];
+  const apply = (...args) => { seen.push(args); };
+  const first = (() => { const m = {}; installContextResume(game, G, m, apply, { THREE: 3 }); assert.ok(m._inkLog); return new WeakRef(m); })();
+  const resume = game._contextResume, second = {};
+  installContextResume(game, G, second, apply, { THREE: 3 });
+  assert.equal(game._contextResume, resume); assert.ok(second._inkLog);
+  await new Promise(r => setTimeout(r)); gc();
+  assert.equal(first.deref(), undefined);
+  assert.equal(seen.length, 0);
+});
+
+// A function written at the start of a match holds everything that start holds.
+test('the start of a match hands over the quality function itself', async () => {
+  const { adaptBuildSource } = await import('../../../scripts/inkwave-source-composition.mjs');
+  const raw = fs.readFileSync(new URL('../../../inkwave-public/src/main.js', import.meta.url), 'utf8');
+  const code = await adaptBuildSource('src/main.js', raw), at = code.indexOf('.installContextResume(');
+  assert.ok(at > 0);
+  const call = code.slice(at, code.indexOf(';', at));
+  assert.doesNotMatch(call, /=>|function|\bflow\b/);
+  assert.match(call, /^\.installContextResume\(this, G, m,\s+applyRuntimeWorldQuality, \{ effectiveQuality, dressingFor, THREE \}\)$/);
 });
 }

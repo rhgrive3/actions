@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { fixture } from './source-fixture.mjs';
 import { createCharacterShadowBatch } from '../../local-quality/character-shadow-batch.mjs';
 
@@ -145,5 +147,25 @@ test('one film compile is shared by actor renderer facades until match reset or 
     const c = G.fx.warmSwimSurface(first, G.camera, G.scene);
     assert.notEqual(c, b); assert.equal(compiles, 3); resolve(); await c;
     G.fx.dispose(); assert.equal(listeners.size, 0, 'FX disposal releases context listeners');
+  } finally { r.close(); }
+});
+
+test('the film pool does not keep the actor that first warmed it', async () => {
+  v8.setFlagsFromString('--expose-gc');
+  const gc = vm.runInNewContext('gc'), r = rig(), canvas = new EventTarget(), gl = { canvas };
+  r.renderer.getContext = () => gl;
+  try {
+    const actor = await (async () => {
+      const character = {}, batch = createCharacterShadowBatch(r.renderer, () => new THREE.Group());
+      // As in the game, the shadow hook of an actor's renderer reaches the actor.
+      await G.fx.warmSwimSurface(batch.rendererFor(character), G.camera, G.scene);
+      return new WeakRef(character);
+    })();
+    r.renderer.calls.length = 0;
+    for (let i = 0; i < 3; i++) { await new Promise(done => setTimeout(done)); gc(); }
+    assert.equal(actor.deref(), undefined);
+    assert.ok(G.fx.swimSurface.warmPromise);
+    canvas.dispatchEvent(new Event('webglcontextlost'));
+    assert.equal(G.fx.swimSurface.warmPromise, null, 'a lost context still forgets the compiled film');
   } finally { r.close(); }
 });
