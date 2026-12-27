@@ -423,12 +423,12 @@ test('name fields preserve composition events and still save, navigate or cancel
   const Harness = vm.runInNewContext(`class Harness { ${nameRow}${forwarding} }; Harness`, {
     h: fakeH, document, GLYPHS: {}, safeCall: (fn) => fn(), restartAnim() {}, tu: (s) => s,
   });
-  const fixture = () => {
+  const fixture = (screen = 'locker') => {
     const inst = new Harness();
     const saved = [], directions = [];
     let blurs = 0;
     inst.api = { setProfileName: (name) => saved.push(name) };
-    inst.current = 'locker';
+    inst.current = screen;
     inst.el = { contains: (el) => el === document.activeElement };
     inst._profile = () => ({ name: 'Player' });
     inst._bind = inst._sfx = inst.setInputMode = () => {};
@@ -448,7 +448,7 @@ test('name fields preserve composition events and still save, navigate or cancel
   for (const [name, props] of [
     ['Enter', { isComposing: true }], ['ArrowDown', { isComposing: true }],
     ['Escape', { isComposing: true }], ['Enter', { isComposing: false, keyCode: 229 }],
-    ['Process', { isComposing: false }],
+    ['Process', { isComposing: false }], ['Tab', { shiftKey: true, isComposing: true }],
   ]) {
     for (const forwarded of [false, true]) {
       const f = fixture();
@@ -478,6 +478,21 @@ test('name fields preserve composition events and still save, navigate or cancel
     f.input.dispatch('keydown', key('ArrowDown'));
     assert.deepEqual(f.directions, ['down']);
     assert.deepEqual(f.saved, ['あま']);
+  }
+  for (const screen of ['locker', 'online']) for (const forwarded of [false, true]) {
+    for (const [name, shiftKey, direction] of [
+      ['Tab', true, 'up'], ['Tab', false, 'down'],
+      ['ArrowUp', false, 'up'], ['ArrowDown', false, 'down'],
+    ]) {
+      const f = fixture(screen);
+      const e = key(name, { shiftKey });
+      if (forwarded) assert.equal(f.inst.handleKey(e), true);
+      else { f.input.dispatch('keydown', e); assert.equal(e.stopped, true); }
+      assert.equal(e.defaultPrevented, true);
+      assert.equal(f.blurs(), 1);
+      assert.deepEqual(f.saved, ['あま']);
+      assert.deepEqual(f.directions, [direction], screen + ': ' + (shiftKey ? 'Shift+' : '') + name);
+    }
   }
 });
 

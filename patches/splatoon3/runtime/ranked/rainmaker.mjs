@@ -22,6 +22,7 @@ import { validRainmakerShotOrigin, rainmakerShotOwnerMatches } from './rainmaker
 // Stage-provided retreatZ boundaries remain stage data, not game-wide values.
 
 import { canCollectRainmaker } from './clams.mjs';
+import { OWNED_RAINMAKER_POP } from './frame-ownership.mjs';
 export const RAINMAKER_BARRIER_MAX = 1000;
 export const RAINMAKER_RESPAWN_SECONDS = 3;
 export const RAINMAKER_CARRY_SECONDS = 60;
@@ -262,7 +263,10 @@ export class RainmakerRule {
       this._drop(carrier, 'fall');
     }
 
-    this._applyBarrierHits(frame.barrierHits);
+    const pop = this._applyBarrierHits(frame.barrierHits);
+    // Resolve real local casualties before any pickup/checkpoint. The native
+    // event consumer still owns visuals, paint and remote damage delivery.
+    if (pop) frame[OWNED_RAINMAKER_POP]?.(this.engine, pop);
     this._tryPickup(actors);
     this._updateCarrier(dt, frame, actors, carrier);
     this._awardPassiveSpecial(dt);
@@ -420,7 +424,7 @@ export class RainmakerRule {
     this.state.barrier.health = Math.max(0, this.state.barrier.max - Math.abs(this.state.barrier.balance));
     if (Math.abs(balance) >= RAINMAKER_BARRIER_MAX) {
       const team = balance > 0 ? 0 : 1;
-      this._popBarrier(team, team === 0 ? lastHit0 : lastHit1);
+      return this._popBarrier(team, team === 0 ? lastHit0 : lastHit1);
     }
   }
 
@@ -432,7 +436,7 @@ export class RainmakerRule {
     this.state.barrier.health = 0;
     this.state.dropped = true;
     this.state.dropTimer = 0;
-    this._event('rainmaker-pop', {
+    return this._event('rainmaker-pop', {
       pos: this.state.pos.slice(), team, radius: POP_RADIUS, damage: POP_DAMAGE,
       ...(validId(hit?.id) ? { id: String(hit.id) } : {}),
     });
@@ -859,6 +863,6 @@ export class RainmakerRule {
   }
 
   _event(kind, data) {
-    if (typeof this.engine?.event === 'function') this.engine.event(kind, data);
+    if (typeof this.engine?.event === 'function') return this.engine.event(kind, data);
   }
 }

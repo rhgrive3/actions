@@ -10,7 +10,8 @@ import { createRankedStage, RankedWorld } from './world.mjs';
 import { installRankedUi } from './ui.mjs';
 import { installRankedBots } from './bots.mjs';
 import { installRankedNetwork, actorId, clamCustodyDuringHandoff } from './network.mjs';
-import { OWNED_CLAM_CUSTODY } from './frame-ownership.mjs';
+import { OWNED_CLAM_CUSTODY, OWNED_RAINMAKER_POP } from './frame-ownership.mjs';
+import { hasPendingLethal } from '../damage-timing.mjs';
 import { objectiveSpecialFor, rankedInputFor } from './pose-admission.mjs';
 import { installRankedCombat, createRankedEffects, isCarrier } from './combat.mjs';
 
@@ -233,6 +234,15 @@ export function buildFrame(match, api) {
     Object.defineProperty(frame, OWNED_RANKED_FRAME, { value: frame.inputs });
     Object.defineProperty(frame, OWNED_RANKED_BLOCKED, { value: null, writable: true });
     scratch = match._rankedFrameScratch = { frame, rows: new WeakMap(), inputIds: [] };
+    if (match.mode === 'rainmaker') Object.defineProperty(frame, OWNED_RAINMAKER_POP, { value(engine, event) {
+      if (engine !== match.ranked || match.follower || match.paused || match.state !== 'playing') return;
+      match.rankedEffects?.resolveShieldPop?.(event, actor => {
+        const row = scratch.rows.get(actor)?.row;
+        // Native damage may accept a lethal hit but defer the splat to the
+        // next Actor tick. Only objective admission changes for this frame.
+        if (row && (!actor.alive || hasPendingLethal(actor))) row.alive = false;
+      });
+    } });
   }
   const frame = scratch.frame, inputs = frame.inputs, actors = frame.actors, nm = api.G.netm;
   const world = match.rankedWorld;

@@ -73,6 +73,7 @@ export class RankedEngine {
     this.events.push(event);
     if (kind === 'rainmaker-shot') recordRainmakerReleaseCompletion(this, event, data);
     if (this.events.length > 256) this.events.shift();
+    return event;
   }
   special(team, points) { if (teamOk(team) && points > 0 && Number.isFinite(points)) this.event('special-gain', { team, points }); }
   finish(team, reason = 'time') {

@@ -157,8 +157,36 @@ export function createRankedEffects(api, match) {
     }
   }
   const _blastUp = new THREE.Vector3(0, 1, 0), _blastLift = new THREE.Vector3(0, .05, 0), _blastFrames = [];
-  let _blastDepth = 0;
-  function explode(pos, team, radius, amount, attacker, visualOnly = false, paintRadius = radius, outerDamage = amount, nearRadius = radius * .45, noSpecial = false, shot = null) {
+  let _blastDepth = 0, resolvedShieldPops;
+  function blastDamage(scratch, p, blastFrom, team, radius, amount, attacker, nearRadius, outerDamage, walls, domeSheltered, cause, recipients, afterDamage) {
+    for (const a of match.actors) if (amount > 0 && a.alive && a.team !== team) {
+      // A remote player's owner still handles damage via the normal event replay.
+      if (recipients && (recipients === 'remote') !== !!(G.netm && a.remote)) continue;
+      const body = scratch.body.set(a.pos.x, a.pos.y + 0.7, a.pos.z);
+      const d2 = body.distanceToSquared(p);
+      if (Math.sqrt(d2) <= radius && G.physics.los(blastFrom, body) && !rainmakerWallsBlockBlast(blastFrom, body, walls) && !domeSheltered?.has(a)) {
+        const distance = Math.sqrt(d2);
+        damage(a, attacker, distance <= nearRadius ? amount : outerDamage, cause);
+        afterDamage?.(a);
+      }
+    }
+  }
+  function resolveShieldPop(e, afterDamage) {
+    if (e?.kind !== 'rainmaker-pop' || resolvedShieldPops?.has(e)) return;
+    // The queued event is the local receipt. Playback still paints, renders,
+    // plays audio and sends remote damage, but never re-damages local actors.
+    (resolvedShieldPops ||= new WeakSet()).add(e);
+    const depth = _blastDepth++;
+    try {
+      const scratch = _blastFrames[depth] || (_blastFrames[depth] = { body: new THREE.Vector3(), from: null });
+      const p = new THREE.Vector3(...e.pos), radius = e.radius || 5, amount = e.damage || 180;
+      const blastFrom = (scratch.from || (scratch.from = new THREE.Vector3())).copy(p).add(_blastLift);
+      const attacker = match.actors.find(a => actorId(a) === e.id);
+      blastDamage(scratch, p, blastFrom, e.team, radius, amount, attacker, radius * .45, amount, [], null,
+        'GachihokoTimeUpBurst', 'local', afterDamage);
+    } finally { _blastDepth = depth; }
+  }
+  function explode(pos, team, radius, amount, attacker, visualOnly = false, paintRadius = radius, outerDamage = amount, nearRadius = radius * .45, noSpecial = false, shot = null, recipients = null) {
     // Hit listeners may synchronously emit another blast. Lease one scratch
     // frame per active call so an inner event cannot move the outer LOS origin.
     const depth = _blastDepth++;
@@ -184,14 +212,8 @@ export function createRankedEffects(api, match) {
     if (shot) rainmakerDomeBlast(api, p, blastFrom, attacker, team, radius, nearRadius, amount, outerDamage, walls);
     if (visualOnly) return;
     G.paint?.splat?.(p, paintRadius, team, { seed: match.ranked.revision % 65536, claimOwner: attacker, ...(noSpecial ? { claimMode: 'no-special' } : {}) });
-    for (const a of match.actors) if (amount > 0 && a.alive && a.team !== team) {
-      const body = scratch.body.set(a.pos.x, a.pos.y + 0.7, a.pos.z);
-      const d2 = body.distanceToSquared(p);
-      if (Math.sqrt(d2) <= radius && G.physics.los(blastFrom, body) && !rainmakerWallsBlockBlast(blastFrom, body, walls) && !domeSheltered?.has(a)) {
-        const distance = Math.sqrt(d2);
-        damage(a, attacker, distance <= nearRadius ? amount : outerDamage, shot ? 'Gachihoko_BombCore' : 'GachihokoTimeUpBurst');
-      }
-    }
+    blastDamage(scratch, p, blastFrom, team, radius, amount, attacker, nearRadius, outerDamage, walls, domeSheltered,
+      shot ? 'Gachihoko_BombCore' : 'GachihokoTimeUpBurst', recipients);
     } finally { _blastDepth = depth; }
   }
   function event(e, visualOnly = false) {
@@ -211,7 +233,11 @@ export function createRankedEffects(api, match) {
         a.vel.x -= e.aim[0] * recoil; a.vel.z -= e.aim[2] * recoil;
       }
       G.audio?.play?.('shoot_charger', { pos: mesh.position });
-    } else if (e.kind === 'rainmaker-pop') explode(e.pos, e.team, e.radius || 5, e.damage || 180, match.actors.find(a => actorId(a) === e.id), visualOnly);
+    } else if (e.kind === 'rainmaker-pop') {
+      const radius = e.radius || 5, amount = e.damage || 180;
+      explode(e.pos, e.team, radius, amount, match.actors.find(a => actorId(a) === e.id),
+        visualOnly, radius, amount, radius * .45, false, null, resolvedShieldPops?.has(e) ? 'remote' : null);
+    }
     else if (e.kind === 'clam-paint' && !visualOnly) G.paint?.splat?.(new THREE.Vector3(...e.pos), e.radius, e.team, { seed: match.ranked.revision % 65536, kind: 'blast', instant: true, claimMode: 'no-special' });
     else if (e.kind === 'rainmaker-timeout') {
       if (!visualOnly) {
@@ -307,7 +333,7 @@ export function createRankedEffects(api, match) {
     return false;
   }
   return {
-    event,
+    event, resolveShieldPop,
     update(dt) {
       if (match.state !== 'playing') return;
       visuals?.update(dt);

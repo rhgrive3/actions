@@ -6,6 +6,21 @@ export function adaptSettingsHudQueue(rel, code, once) {
       'function saveJSON(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* private mode */ } }',
       'function saveJSON(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); return true; } catch { return false; } }',
       'return the result of the existing settings write');
+    code = once(code,
+      "      setProfileName: (n) => { self.profile.name = String(n || 'Player').slice(0, 16); saveJSON('inkwave.profile', self.profile); },",
+      `      setProfileName: (n) => {
+        const name = String(n || 'Player').slice(0, 16);
+        let raw;
+        try { raw = localStorage.getItem('inkwave.profile'); }
+        catch { return false; } // A denied read cannot authorize overwriting another tab's profile.
+        let stored;
+        try { stored = JSON.parse(raw); } catch { /* Recover an invalid record from the live profile on write. */ }
+        if (!stored || typeof stored !== 'object' || Array.isArray(stored)) stored = null;
+        if (stored?.name !== name && !saveJSON('inkwave.profile', { ...self.profile, ...stored, name })) return false;
+        self.profile.name = name;
+        return true;
+      },`,
+      'acknowledge only a durable profile name, preserving recent unrelated fields');
     code = once(code, '      setSettings: (partial) => self._setSettings(partial),',
       '      setSettings: (partial) => self._setSettings(partial),\n      settingsSaveSucceeded: () => self._settingsSaveSucceeded,',
       'read the latest settings save receipt without storage I/O');
@@ -25,6 +40,35 @@ export function adaptSettingsHudQueue(rel, code, once) {
       'save only gyro from deferred permission denial');
   }
   if (rel === 'src/ui/menus.js') {
+    code = once(code,
+      "    const commit = () => {\n      nameRow.classList.remove('is-editing');",
+      "    let unsavedName = false;\n    const commit = () => {\n      nameRow.classList.remove('is-editing');",
+      'failed profile name drafts retain their last committed baseline');
+    code = once(code,
+      "      if (input.dataset.cancel) { delete input.dataset.cancel; input.value = input.dataset.orig; this._sfx('ui_back'); return; }",
+      "      if (input.dataset.cancel) { delete input.dataset.cancel; unsavedName = false; input.value = input.dataset.orig; this._sfx('ui_back'); return; }",
+      'escape discards the failed name draft');
+    code = once(code,
+      "      if (!v) { input.value = input.dataset.orig; this._sfx('ui_error'); restartAnim(nameRow, 'is-shake'); return; }",
+      "      if (!v) { unsavedName = false; input.value = input.dataset.orig; this._sfx('ui_error'); restartAnim(nameRow, 'is-shake'); return; }",
+      'blank names still reset to the committed value');
+    code = once(code,
+      "      if (v !== input.dataset.orig) {\n        input.dataset.orig = v; safeCall(() => this.api.setProfileName && this.api.setProfileName(v)); this._sfx('ui_confirm'); restartAnim(nameRow, 'is-saved');",
+      `      if (v === input.dataset.orig) { unsavedName = false; return; }
+      {
+        unsavedName = !safeCall(() => this.api.setProfileName?.(v));
+        if (unsavedName) {
+          nameRow.classList.remove('is-saved');
+          this._sfx('ui_error'); restartAnim(nameRow, 'is-shake');
+          this.toast(LANG === 'ja' ? '名前を保存できませんでした。もう一度お試しください。' : 'Could not save the name. Please try again.', { kind: 'error' });
+          return;
+        }
+        input.dataset.orig = v; this._sfx('ui_confirm'); restartAnim(nameRow, 'is-saved');`,
+      'only confirm and announce a successfully stored name');
+    code = once(code,
+      "    input.addEventListener('focus', () => { nameRow.classList.add('is-editing'); input.dataset.orig = input.value; setTimeout(() => input.select(), 0); });",
+      "    input.addEventListener('focus', () => { nameRow.classList.add('is-editing'); if (!unsavedName) input.dataset.orig = input.value; setTimeout(() => input.select(), 0); });",
+      'refocusing a failed draft does not acknowledge it');
     code = once(code, `      safeCall(() => this.api.setSettings && this.api.setSettings({ lang: value }));
       if (value !== LANG) setTimeout(() => location.reload(), 180);`,
       `      if (this._langReloadTimer != null) clearTimeout(this._langReloadTimer);
