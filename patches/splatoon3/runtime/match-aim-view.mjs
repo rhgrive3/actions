@@ -1,5 +1,4 @@
 import { controllerMotionDelta } from './controller-motion.mjs';
-import { integrateLookAxis } from './look-axis.mjs';
 import { boundedPadYawRate, s3PadMultiplier } from './pad-sensitivity.mjs';
 
 // The match Worker owns the view angles and the charge, and its answers land
@@ -26,6 +25,13 @@ const ALMOST_FULL = 0.998;
 
 const wrap = v => v - Math.PI * 2 * Math.round(v / (Math.PI * 2));
 const clampPitch = v => Math.max(PITCH_MIN, Math.min(PITCH_MAX, v));
+// integrateLookAxis() of camera-aim-controls.mjs for a stick already in -1..1.
+// That module needs three.js, which the owner of the match does not load.
+const integrate = (state, axis, target, dt) => {
+  const old = state[axis], k = -Math.expm1(-60 * dt);
+  state[axis] = old + (target - old) * k;
+  return target * dt + ((old - target) * k) / 60;
+};
 const lookCurve = m => (m < 0.75 ? 0.62 * Math.pow(m / 0.75, 1.6) : 0.62 + ((m - 0.75) / 0.25) * 0.38);
 
 /**
@@ -72,8 +78,8 @@ export function lookDelta(input, sample, settings, friction, padLook, steps, out
           }
         }
       }
-      yaw -= integrateLookAxis(padLook, 'x', stick.x * c, dt) * yawRate;
-      if (!motion) pitch -= integrateLookAxis(padLook, 'y', stick.y * c, dt) * pitchRate;
+      yaw -= integrate(padLook, 'x', stick.x * c, dt) * yawRate;
+      if (!motion) pitch -= integrate(padLook, 'y', stick.y * c, dt) * pitchRate;
     }
   }
   out.yaw = Number.isFinite(yaw) ? yaw : 0;
@@ -118,7 +124,9 @@ export function createAimView(G, m, input) {
       const steps = tick - s.tick, old = s.values;
       if (mode !== s.mode || (mode === CHARGING && values.charge < old.charge)) {
         s.speed = mode === CHARGING ? s.rate : null;
-        s.shown = mode === CHARGING ? 0 : null;
+        // Start from what this charge brought along: a recharge during a
+        // stream or a stored charge did not begin empty.
+        s.shown = mode === CHARGING ? Math.max(0, values.charge - (s.rate?.charge ?? 0) * Math.max(0, steps)) : null;
       } else if (mode && steps > 0) {
         const speed = {};
         for (const key in values) speed[key] = Number.isFinite(values[key] - old[key]) ? (values[key] - old[key]) / steps : 0;

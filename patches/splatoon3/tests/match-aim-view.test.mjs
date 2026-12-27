@@ -238,6 +238,20 @@ test('a late start runs up and a slower charge waits', () => {
   for (const c of f.draw(36)) { assert.ok(c >= last - 1e-12); last = c; }
 });
 
+test('a charge that continues from a stream or a stored one never drops to empty', () => {
+  const rate = 1 / 76;
+  for (const before of [{ charging: false, streaming: true, charge: .62 }, { charging: false, charge: 0 }]) {
+    const f = charger();
+    f.aim.draw(0);
+    f.answer(1, { charge: rate, chargeT: rate }); f.answer(2, { charge: 2 * rate, chargeT: 2 * rate }); f.draw(2);
+    f.answer(3, { ...before, chargeT: 0 }); f.draw(5);
+    f.answer(6, { charging: true, streaming: false, charge: .6, chargeT: .6 });
+    let last = .6 - 3 * rate;
+    for (const c of f.draw(12)) { assert.ok(c >= last - 1e-9 && c <= .6 + 6 * rate + 1e-9, `${last} ${c}`); last = c; }
+    near(last, .6 + 6 * rate, 1e-9);
+  }
+});
+
 test('a Splatling stream empties evenly and is ended by the match', () => {
   for (const catalog of [false, true]) {
     const f = charger();
