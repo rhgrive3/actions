@@ -472,7 +472,7 @@ class Director {
       seen.add(o); r.age += dt;
       this.call(spec.frame, r, o, dt);
     }
-    for (const [o, r] of this.objects) if (!seen.has(o)) { this.call(r.spec.end, r, o); for (const x of Object.values(r.d)) { if (x?.pts) { this.kit.ribbons.end(x); this.kit.glowRibbons.end(x); } else if (x && 'dead' in x && x.v) x.dead = true; } this.objects.delete(o); }
+    for (const [o, r] of this.objects) if (!seen.has(o)) { this.call(r.spec.end, r, o); for (const x of Object.values(r.d)) { if (x?.pts) { this.kit.ribbons.end(x); this.kit.glowRibbons.end(x); } else if (x?.v && 'dead' in x) x.dead = true; } this.objects.delete(o); }
   }
   // ------------------------------------------------------------------ kit specials with their own world records
   updateKits(dt) {
