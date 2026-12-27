@@ -226,6 +226,16 @@ export function adaptResourceSource(rel, code, replace) {
     patch('\treturn string\n' + lightCounts.map(([name, value]) => `\t\t.replace( /${name}/g, ${value} )`).join('\n') + ';',
       `\tconst counts = { ${lightCounts.map(([name, value]) => `${name}: ${value}`).join(', ')} };\n\n` +
       `\treturn string.replace( /${lightCounts.map(([name]) => name).join('|')}/g, name => counts[ name ] );`, 'light counts in one pass');
+    // A deleted shader lives on while it is attached or referenced: about 65 kB of
+    // source for every program, kept by the page and, with its translation, by the
+    // graphics process.
+    // A linked program needs neither. Three left them attached for iOS 9 and 10,
+    // which have no WebGL 2.
+    patch('gl.deleteShader( glVertexShader );\n\t\tgl.deleteShader( glFragmentShader );',
+      'gl.detachShader( program, glVertexShader );\n\t\tgl.detachShader( program, glFragmentShader );\n' +
+      '\t\tgl.deleteShader( glVertexShader );\n\t\tgl.deleteShader( glFragmentShader );\n\t\tself.vertexShader = self.fragmentShader = glVertexShader = glFragmentShader = null;', 'free the shader sources of linked programs');
+    for (const name of ['glVertexShader', 'glFragmentShader'])
+      patch(`const ${name} = WebGLShader(`, `let ${name} = WebGLShader(`, 'shader held only until it is linked');
     // Upload through Three's own caches so disposal, first draw and context
     // replacement share ownership. An index upload must not edit a live VAO.
     const textureDoc = '/**\n\t\t * Initializes the given texture.';

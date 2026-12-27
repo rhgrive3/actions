@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import url from 'node:url';
 import { resourceFixture } from './resource-fixture.mjs';
 import { cachePortrait, clearPortraitCache, portraitPixels, PORTRAIT_PIXELS, reflectionDue } from '../resource-budget.mjs';
 import { adaptQualitySource, qualityIdentity } from '../adapter.mjs';
@@ -155,6 +158,28 @@ test('diagnostics distinguish first registration, shared draws and disposal with
   assert.equal(snapshot().disposed, 1);
   volumes.dispose();
   assert.equal(snapshot().disposed, 2);
+});
+
+test('a linked program lets go of its shaders, after their logs were read', async () => {
+  const rel = 'vendor/three/build/three.module.js', base = new URL('inkwave-public/vendor/three/build/', ROOT);
+  const code = adaptQualitySource(rel, fs.readFileSync(new URL('three.module.js', base), 'utf8')).replaceAll("'./three.core.js'", `'${new URL('three.core.js', base).href}'`);
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'iw-three-')), 'three.mjs');
+  fs.writeFileSync(file, code + '\nexport { WebGLProgram as TestProgram };');
+  const { TestProgram } = await import(url.pathToFileURL(file).href), calls = [];
+  let serial = 0;
+  const gl = new Proxy({ createProgram: () => 'program', createShader: () => 'shader' + serial++, getProgramParameter: () => 0,
+    getProgramInfoLog: () => '', getShaderInfoLog: s => (calls.push(['log', s]), '') }, { get: (o, k) => /^[A-Z_]+$/.test(k) ? k : (...a) => {
+      if (/^(attach|detach|delete|link)/.test(k)) calls.push([k, ...a]);
+      return o[k]?.(...a);
+    } });
+  const program = new TestProgram({ getContext: () => gl, debug: { checkShaderErrors: true } }, 'key', { isRawShaderMaterial: true, defines: {}, glslVersion: null,
+    vertexShader: 'void main(){}', fragmentShader: 'void main(){}', shaderType: 'Test' }, {});
+  assert.deepEqual(calls.splice(0), [['attachShader', 'program', 'shader0'], ['attachShader', 'program', 'shader1'], ['linkProgram', 'program']]);
+  assert.equal(program.vertexShader, 'shader0');
+  program.getUniforms(); program.getUniforms();
+  assert.deepEqual([program.vertexShader, program.fragmentShader], [null, null]);
+  assert.deepEqual(calls, [['log', 'shader0'], ['log', 'shader1'], ['detachShader', 'program', 'shader0'], ['detachShader', 'program', 'shader1'],
+    ['deleteShader', 'shader0'], ['deleteShader', 'shader1']]);
 });
 
 test('one pass over the light counts gives the text of the thirteen passes', () => {
