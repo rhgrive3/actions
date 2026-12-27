@@ -71,3 +71,18 @@ test('ステージ初期化はタイマーのない描画環境でも処理順�
  await assert.rejects(create({signal:controller.signal}),{name:'AbortError'});
  assert.deepEqual(order,['start','frame']);
 });
+
+test('a never-uploaded part retains only its own interleaved vertices on mobile',async()=>{
+ const f=await fixture(),o=f.data.manifest.objects[0];
+ o.vo=5;o.vc=3;
+ const source=f.data.vertices,expected=source.slice(o.vo*8,(o.vo+o.vc)*8);
+ const display=await f.nativeDisplay.create(f.data,f.textures,'balanced',{compactVertices:true});
+ const {position,normal,uv}=f.geometries[0].owner.attributes;
+ assert.equal(position.data,normal.data);assert.equal(position.data,uv.data);
+ const view=position.data.array;
+ assert.notEqual(view.buffer,source.buffer);
+ assert.equal(view.buffer.byteLength,expected.byteLength);
+ assert.deepEqual([...view],[...expected]);
+ assert.equal(source.length,2050*8,'another consumer can still use the source');
+ display.dispose();
+});

@@ -49,8 +49,10 @@ export function adaptProjectileVisuals(rel,code) {
   }
   if(rel!=='src/game/weapons.js')return code;
   code="import { s3ShapeKind } from '../../patches/splatoon3/runtime/s3-projectile-shapes.mjs';\nimport { ProjectileVisualRuntime, nativeVolumeOwns } from '../../patches/splatoon3/runtime/projectile-visuals.mjs';\n"+code;
+  code=once(code,'  constructor(scene) {','  constructor(scene, { simulationOnly = false } = {}) {',
+    'omit draw storage in the match Worker');
   code=once(code,'    scene.add(this.blobs);',
-    '    scene.add(this.blobs);\n    this.projectileVisuals = new ProjectileVisualRuntime(this, THREE, {\n      fidelitySlosherDrawRadius,\n      nativeShapeOwns: p => Object.hasOwn(Projectiles.prototype, Symbol.for("inkwave.s3.projectile-shapes.v1")) && !!s3ShapeKind(p),\n      nativeVolumeOwns: p => nativeVolumeOwns(p, G.fx?.inkVolumes),\n    });',
+    '    scene.add(this.blobs);\n    this.projectileVisuals = new ProjectileVisualRuntime(this, THREE, {\n      simulationOnly, fidelitySlosherDrawRadius,\n      nativeShapeOwns: p => Object.hasOwn(Projectiles.prototype, Symbol.for("inkwave.s3.projectile-shapes.v1")) && !!s3ShapeKind(p),\n      nativeVolumeOwns: p => nativeVolumeOwns(p, G.fx?.inkVolumes),\n    });',
     'one additional shared opaque geometry batch');
   code=once(code,'  _recycle(p) {\n    p.owner = null;',
     '  _recycle(p) {\n    this.projectileVisuals.release(p);\n    p.owner = null;',

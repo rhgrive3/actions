@@ -172,10 +172,12 @@ function disposeOldWorld(game,snap){
   old(()=>snap.grateMesh?.geometry?.dispose?.(),'grate mesh');
   old(()=>snap.levelMat?.dispose?.(),'level mat');
   old(()=>snap.grateMat?.dispose?.(),'grate mat');
-  // Only the legacy level shader samples the mural atlas, so a native match
-  // would hold its GPU copy (14 MB with mips) unused. The Texture, its canvas
-  // and any late font repaint stay; the next legacy stage uploads it again.
-  old(()=>game.murals?.dispatchEvent?.({type:'dispose'}),'mural atlas');
+  // Release GPU storage before shrinking the unused legacy canvas. Keep
+  // the texture handle and any pending late-font repaint alive.
+  old(()=>{
+   game.murals?.dispatchEvent?.({type:'dispose'});
+   game.murals?.userData?.suspendCanvas?.();
+  },'mural atlas');
  }
  old(()=>snap.decor?.dispose?.(),'decor');
  old(()=>snap.stageLightmap?.dispose?.(),'lightmap');
@@ -458,15 +460,6 @@ export function buildNativeWorld(game,map,current){
     const input={manifest:a,vertices:fresh.vertices,indices:fresh.indices};
     if(fresh!==data)for(const k of Object.keys(fresh))fresh[k]=null;
     return nativeDisplay.create?await nativeDisplay.create(input,nextTextures,nextQuality,{...work,optimization:nextOptimization,compactVertices,prebuilt:prebuiltGeometry}):nativeDisplay(input,nextTextures,nextQuality,{optimization:nextOptimization,compactVertices,prebuilt:prebuiltGeometry});
-   },
-   // Set both caps before the renderer rebuilds its targets. Leave the old
-   // GPU owner invalid until the stage itself is ready to reload.
-   prepareResumeBudget(){
-    const tier=G.renderer.domElement?.__nativeGpuWatch?.resumeTier;
-    if(!game.mobile?.touch||!(tier>this.gpuTier))return;
-    this.gpuTier=this.metrics.gpuTier=tier;
-    this.metrics.gpuBudget=nativeRenderCaps({mobile:true,tier});
-    applyNativeGpuBudget(game,G,this.metrics.gpuBudget,{rebuilding:true});
    },
    // A running match rebuilt the renderer's own targets after a loss and now
    // loads this display again (native-context-resume.mjs).

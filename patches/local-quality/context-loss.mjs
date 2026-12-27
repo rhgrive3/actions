@@ -43,10 +43,10 @@ function readTierEvidence(store, now) {
   } catch { return null; }
 }
 
-function saveTierAfterLoss(store, now, activeTier = 0) {
+function saveTierAfterLoss(store, now) {
   const before = readTierEvidence(store, now);
   const tierBefore = before?.tier ?? null;
-  const requestedTier = Math.min(NATIVE_GPU_MAX_TIER, Math.max(tierBefore ?? 0, activeTier) + 1);
+  const requestedTier = Math.min(NATIVE_GPU_MAX_TIER, (tierBefore ?? 0) + 1);
   let tierStatus = store ? 'unconfirmed' : 'storage-unavailable';
   let after = null;
   if (store) {
@@ -107,17 +107,10 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
     const doc = env.document, at = now(), shown = shownAt(), back = Number.isFinite(shown) ? at - shown : null;
     const background = !!doc?.hidden || (back !== null && back < BACKGROUND_GRACE_MS);
     const store = storage(), stored = readTierEvidence(store, at), earlier = stored?.raw ?? null, existing = stored?.tier ?? null;
-    // A restored touch match can already be running at a safer tier even
-    // when storage is unavailable. Count from the actual world in that case.
-    const current = world?.()?.game;
-    const touch = !!current?.mobile?.touch;
-    const activeTier = touch ? current.nativeWorld?.gpuTier ?? 0 : 0;
     const safety = background || !native ? { tier: existing, tierBefore: existing, requestedTier: null, tierStatus: background ? 'skipped-background' : 'skipped-not-native' }
-      : saveTierAfterLoss(store, at, activeTier);
-    // On touch, use this loss's request immediately and keep the saved cap
-    // for the next load. Never reuse a foreground request after hiding.
-    watch.resumeTier = touch ? safety.requestedTier : null;
-    canvas.__nativeGpuResumed = !native || background || touch ? null : () => {
+      : saveTierAfterLoss(store, at);
+    // For a match that went on after this loss: the next one keeps its picture.
+    canvas.__nativeGpuResumed = !native ? null : () => {
       try { if (earlier === null) storage()?.removeItem(STORAGE_KEY); else storage()?.setItem(STORAGE_KEY, earlier); } catch { /* private mode */ }
     };
     let detail = null;

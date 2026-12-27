@@ -282,7 +282,7 @@ async function init(d) {
   });
   if (G.paint.grid.length !== d.grid || G.paint.turfTotal !== d.turfTotal)
     throw Error('Paint grid layout mismatch');
-  G.projectiles = new Projectiles(G.scene);
+  G.projectiles = new Projectiles(G.scene, { simulationOnly: true });
   if (!verify) shotId = trackShots(G.projectiles);
   G.fx = fxCommands();
   // Direct one-shots have no bus event. Weapon fire/impact still uses
@@ -295,7 +295,6 @@ async function init(d) {
     weaponBank: () => ({ realOnly: true }),
   };
   G.projectiles._draw = () => {}; // instanced draw buffers live on the main thread
-  G.projectiles.projectileVisuals?.releaseGeometry();
   const m = (game.match = G.match = new Match({ ...d.opts, CharacterClass: Character, input, rig }));
   m._nativeMatchWorker = true;
   if (d.offlineSetup) {

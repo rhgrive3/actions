@@ -80,8 +80,8 @@ test('uploaded shapes leave the CPU and a lost context brings the same packs bac
   [0,0, 1,0, 0,1].forEach((v,i)=>view.setFloat32(at.uvs+i*4,v,true));[0,1,2].forEach((v,i)=>view.setUint16(at.indices+i*2,v,true));binary.fill(255,at.rgba);
   const level={indexBytes:2,positions:{offset:at.positions,length:9},normals:{offset:at.normals,length:9},uvs:{offset:at.uvs,length:6},indices:{offset:at.indices,length:3}};
   const manifest={schema:'inkwave-volume-v1',byteLength:size,binary:'pack.bin',binarySHA256:crypto.createHash('sha256').update(binary).digest('hex'),patterns:[{width:1,height:1,fps:30,frames:[{rgba:{offset:at.rgba,length:4},levels:[level,level]}]}]};
-  let loads=0;
-  f.setInkFetch(async target=>{const json=String(target).endsWith('.json');if(json)loads++;return {ok:true,status:200,url:String(target),json:async()=>manifest,arrayBuffer:async()=>binary.buffer.slice(0),clone(){return this;}};},globalThis.crypto);
+  const fetched=[];let loads=0;
+  f.setInkFetch(async target=>{const json=String(target).endsWith('.json');if(json)loads++;return {ok:true,status:200,url:String(target),json:async()=>manifest,arrayBuffer:async()=>{const buffer=binary.buffer.slice(0);fetched.push(buffer);return buffer;},clone(){return this;}};},globalThis.crypto);
   f.G.mobile = { ios:true, touch:true };
   if (f.G.game) f.G.game.mobile = f.G.mobile;
   const fx=new f.FX(new f.THREE.Scene(),{quality:1});t.after(()=>fx.dispose());
@@ -95,7 +95,11 @@ test('uploaded shapes leave the CPU and a lost context brings the same packs bac
   const first=batch(),bytes=parts(first).map(a=>a.array.byteLength),copy=parts(first).map(a=>[...a.array]),sphere=first.mesh.geometry.boundingSphere;
   assert.equal(first.fringe.geometry.boundingSphere,sphere,'the second pass never needs the vertices either');
   assert.equal(fx.inkVolumes.uploadedShapeBytes, 0);
-  for(const a of parts(first))a.onUploadCallback();
+  for(const a of parts(first)){
+    const buffer=a.array.buffer;
+    a.onUploadCallback();
+    if(buffer.transfer)assert.equal(buffer.byteLength,0,'release the private CPU copy on upload');
+  }
   assert.equal(fx.inkVolumes.uploadedShapeBytes, bytes.reduce((a,b)=>a+b,0));
   assert.deepEqual(parts(first).map(a=>a.array),[null,null,null,null]);assert.deepEqual(parts(first).map(a=>a.releasedBytes),bytes);
   assert(first.mesh.instanceMatrix.array&&first.mesh.instanceColor.array,'moving data stays');
@@ -119,6 +123,9 @@ test('uploaded shapes leave the CPU and a lost context brings the same packs bac
   const own=fx.inkVolumes.assets.get('projectile:own:brush');
   for(const b of own.batches)for(const a of parts(b)){a.onUploadCallback();assert(a.array,'its arrays stay for the next upload');}
   await fx.reloadInkVolumes();assert.equal(fx.inkVolumes.assets.get('projectile:own:brush'),own);assert.equal(fx.inkVolumes.assets.size,3);
+  assert.equal(fetched.length,6);
+  for(const buffer of fetched)if(buffer.transfer)assert.equal(buffer.byteLength,0,'initial and restored decodes are discarded');
+  assert.equal(binary.byteLength,size);
 });
 
 test('Hissen contour demand is idempotent nonblocking and owned by FX disposal',async t=>{

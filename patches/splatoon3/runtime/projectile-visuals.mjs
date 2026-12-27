@@ -313,15 +313,18 @@ export class ProjectileVisualRuntime {
     // stream. Restore even on constructor failure before scene notifications.
     try {
     Math.random=visualUUIDRandom;
-    const count=this.capacity*BODY_VERTICES, geo=this.geometry=new THREE.BufferGeometry();
+    // Preserve history, object creation and UUID order in the match Worker,
+    // without allocating the page's vertex and index buffers there.
+    const bodies=helpers.simulationOnly?0:this.capacity;
+    const count=bodies*BODY_VERTICES, geo=this.geometry=new THREE.BufferGeometry();
     this.position=new THREE.BufferAttribute(new Float32Array(count*3),3);
     this.normal=new THREE.BufferAttribute(new Float32Array(count*3),3);
     this.color=new THREE.BufferAttribute(new Float32Array(count*3),3);
     for(const attr of [this.position,this.normal,this.color])attr.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('position',this.position);geo.setAttribute('normal',this.normal);geo.setAttribute('color',this.color);
-    const indices=new Uint32Array(this.capacity*(RINGS-1)*SIDES*6);
+    const indices=new Uint32Array(bodies*(RINGS-1)*SIDES*6);
     let n=0;
-    for(let body=0;body<this.capacity;body++)for(let ring=0;ring<RINGS-1;ring++)for(let side=0;side<SIDES;side++) {
+    for(let body=0;body<bodies;body++)for(let ring=0;ring<RINGS-1;ring++)for(let side=0;side<SIDES;side++) {
       const a=body*BODY_VERTICES+ring*SIDES+side,b=body*BODY_VERTICES+ring*SIDES+(side+1)%SIDES;
       indices[n++]=a;indices[n++]=b;indices[n++]=a+SIDES;
       indices[n++]=b;indices[n++]=b+SIDES;indices[n++]=a+SIDES;
@@ -343,11 +346,6 @@ export class ProjectileVisualRuntime {
         this.widths.byteLength+this.thicknesses.byteLength+this.cross.byteLength+this.groupIds.byteLength+
         this.groupHeads.byteLength+this.groupOccupied.byteLength+this.groupNext.byteLength+this.peerGroupBirths.byteLength+this.peerGroupIds.byteLength+
         this.bodyColors.byteLength+this.membraneFrames.byteLength};
-  }
-  // The match Worker keeps the flight records but never draws a body.
-  releaseGeometry() {
-    for(const attr of [...this.attributes,this.geometry.index])attr.array=new attr.array.constructor(0);
-    this.stats.bufferBudget.cpuGeometryBytes=0;
   }
   reset(p) {
     if(p._iwVisualHistory){this.historyPool.push(p._iwVisualHistory);p._iwVisualHistory=null;}

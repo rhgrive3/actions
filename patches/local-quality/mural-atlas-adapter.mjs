@@ -40,6 +40,19 @@ export function adaptMuralAtlas(rel, code, once) {
   if(start!==null)reply._iwWorkerMs=performance.now()-start;
   self.postMessage(reply,[data.buffer]);`, 'worker-local wave preparation without extra replies');
   }
-  // Mural canvas ownership has moved to inkwave-public/src/world/murals.js.
+  if (rel === 'src/world/murals.js') {
+    patch('  let cur = null;', `  let cur = null;
+  // The native stage never samples this atlas. Keep the same Texture and
+  // redraw with the loaded fonts when a legacy level next requests its rows.
+  tex.userData.suspendCanvas = () => {
+    if (!H || fontRepaint.repaint || !canRedrawShared()) return;
+    c.height = H = 0;
+    cur = null;
+  };`, 'release idle legacy canvas after GPU disposal');
+    patch('    if (nextHeight !== H) {', `    if (!H) {
+      c.height = H = nextHeight;
+      drawShared();
+    } else if (nextHeight !== H) {`, 'restore shared rows before stage-specific art');
+  }
   return code;
 }

@@ -20,7 +20,13 @@ export function adaptInkVolumes(rel, code, replaceOnce) {
   async loadInkVolume(name, url, options) {
     const pack = await loadVolumePack(url, options);
     (this._inkVolumeSources ||= new Map()).set(name, url);
-    return this.registerInkVolume(name, pack, { reloadable: true });
+    return this._registerLoadedInkVolume(name, pack);
+  }
+  _registerLoadedInkVolume(name, pack) {
+    // A fetched pack is a private decode. All its views share one buffer,
+    // and registration copies every retained attribute and atlas pixel.
+    try { return this.registerInkVolume(name, pack, { reloadable: true }); }
+    finally { pack.patterns[0]?.frames[0]?.rgba.buffer.transfer?.(0); }
   }
   // A lost context takes the uploaded shapes with it, and their CPU copies are
   // gone. Until a pack is back its ink is drawn as before the packs had loaded.
@@ -31,7 +37,7 @@ export function adaptInkVolumes(rel, code, replaceOnce) {
     const pending = this.inkVolumeReady, options = { signal: this._inkVolumeAbort?.signal };
     for (const [name] of sources) this.inkVolumes.unregister(name);
     const again = ([name, url]) => loadVolumePack(url, options)
-      .then(pack => { withSeparatedPresentationRandom(() => this.registerInkVolume(name, pack, { reloadable: true })); return true; })
+      .then(pack => { withSeparatedPresentationRandom(() => this._registerLoadedInkVolume(name, pack)); return true; })
       .catch(error => { this.inkVolumeError ||= String(error); return false; });
     return this.inkVolumeReady = Promise.all([pending, ...sources.map(again)]).then(results => results.every(Boolean) ? true : null);
   }
