@@ -521,6 +521,14 @@ test('local warm compiles faded clones of LOD cross-fade twins and restores tier
   for (const d of f2.ditherMats) assert([...all].some((m) => m !== d && m.customProgramCacheKey?.().includes('iwLocalAimFade1') && m.color?.equals(d.color)), 'faded dither twin compiled');
 });
 
+test('faded clones are compiled once, and again when a lost context asks for a new warm', async () => {
+  const f2 = warmFixture(), warm = () => f2.Character.prototype.warmAll.call(f2.ch, f2.renderer, f2.camera, f2.scene);
+  f2.ch._warmed = null; // Character.warmAll keeps its promise here
+  await warm(); const first = f2.compiled.length; assert(first > 0);
+  f2.ch._warmed = true; await warm(); assert.equal(f2.compiled.length, first);
+  f2.ch._warmed = null; await warm(); assert.equal(f2.compiled.length, first * 2);
+});
+
 test('a reference head that lands after the warm is compiled plain and faded before the warm resolves', async () => {
   let land;
   const head = new Promise((r) => { land = r; });

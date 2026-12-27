@@ -74,22 +74,26 @@ test('isolated partitions reject missing or duplicate files and invalid lanes', 
 });
 
 test('runner isolation flag is explicit and rejects typo values without losing actor', async () => {
-  const {selectIsolatedTestShard} = await import('../lib/inkwave-test-shards.mjs');
+  const {selectIsolatedTestShard, shareSerialLane} = await import('../lib/inkwave-test-shards.mjs');
   const runner = readFileSync(new URL('../check-inkwave-patches.mjs', import.meta.url), 'utf8');
   const start = runner.indexOf('  const isolationFlag =');
-  const end = runner.indexOf('  if (!shardFiles.length)', start);
+  const end = runner.indexOf('  const logDir =', start);
   assert.ok(start >= 0 && end > start, 'actual runner selection block must exist');
-  const choose = new Function('process', 'selectIsolatedTestShard', 'selectTestShard', 'files', 'path', 'PATCH_ROOT', 'shardIndex', 'shardCount', runner.slice(start, end) + '\nreturn shardFiles;');
+  const choose = new Function('process', 'selectIsolatedTestShard', 'selectTestShard', 'shareSerialLane', 'files', 'path', 'PATCH_ROOT', 'shardIndex', 'shardCount', runner.slice(start, end) + '\nreturn shardFiles;');
   const actor = 'patches/splatoon3/tests/rainmaker-model-actor.test.mjs';
   const files = Array.from({length: 37}, (_, i) => i === 18 ? actor : 'test-' + i);
   const path = {join: (...parts) => parts.join('/')};
-  const run = (flag, index, count) => choose({env: flag === undefined ? {} : {INKWAVE_TEST_ISOLATE_RAINMAKER: flag}}, selectIsolatedTestShard, selectTestShard, files, path, 'patches/splatoon3', index, count);
+  const run = (flag, index, count) => choose({env: flag === undefined ? {} : {INKWAVE_TEST_ISOLATE_RAINMAKER: flag}}, selectIsolatedTestShard, selectTestShard, shareSerialLane, files, path, 'patches/splatoon3', index, count);
   for (const count of [4, 8, 9]) {
     const shards = Array.from({length: count}, (_, i) => run(undefined, i, count));
     assert.deepEqual(shards.flat().sort(), files.slice().sort());
     for (let i = 0; i < count; i++) assert.deepEqual(shards[i], selectTestShard(files, i, count));
   }
-  assert.deepEqual(run('1', 8, 9), [actor]);
+  // The files the runner really runs, after the serial lanes have shared theirs.
+  const isolated = Array.from({length: 9}, (_, i) => run('1', i, 9));
+  assert.deepEqual(isolated.flat().sort(), files.slice().sort());
+  assert.deepEqual(isolated[2], ['test-2', 'test-10', 'test-34']);
+  assert.deepEqual(isolated[8], [actor, 'test-26']);
   for (const flag of ['', '0', 'true', 'rainmaker'])
     assert.throws(() => run(flag, 0, 9), /must be unset or 1/);
   assert.throws(() => run('1', 0, 1));
