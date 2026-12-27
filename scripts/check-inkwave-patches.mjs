@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runLoggedTestProcess } from './run-logged-test-process.mjs';
-import { selectTestShard, selectIsolatedTestShard, discoverSourceTestFiles } from './lib/inkwave-test-shards.mjs';
+import { selectTestShard, selectIsolatedTestShard, shareSerialLane, discoverSourceTestFiles } from './lib/inkwave-test-shards.mjs';
 import vm from 'node:vm';
 import { adaptBuildSource } from './inkwave-source-composition.mjs';
 import { checkCompatibility, PATCH_ROOT } from '../patches/splatoon3/adapter.mjs';
@@ -61,6 +61,9 @@ try {
     ? selectIsolatedTestShard(files, shardIndex, shardCount, [path.join(PATCH_ROOT, 'tests/rainmaker-model-actor.test.mjs')])
     : selectTestShard(files, shardIndex, shardCount);
   if (!shardFiles.length) throw new Error(`Patch suite shard ${shardIndex + 1}/${shardCount} has no test files`);
+  // Even out the two serial lanes; every file still has exactly one owner.
+  if (isolateRainmaker)
+    shardFiles.splice(0, shardFiles.length, ...shareSerialLane(files, shardIndex, shardCount, [path.join(PATCH_ROOT, 'tests/rainmaker-model-actor.test.mjs')]));
   const logDir = path.resolve(process.env.INKWAVE_TEST_LOG_DIR || path.join(ROOT, '.ci-scratch/inkwave-patches'));
   const physical = p => fs.existsSync(p) ? fs.realpathSync(p) : path.join(physical(path.dirname(p)), path.basename(p));
   if (['/tmp', '/var/tmp', '/dev/shm'].some(p => physical(logDir) === p || physical(logDir).startsWith(p + '/'))) throw Error('Persistent test log storage required');

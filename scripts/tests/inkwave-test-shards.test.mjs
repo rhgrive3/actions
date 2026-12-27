@@ -95,3 +95,35 @@ test('runner isolation flag is explicit and rejects typo values without losing a
   assert.throws(() => run('1', 0, 1));
   assert.throws(() => run('1', 9, 9));
 });
+
+test('serial lanes share their files without losing, repeating or moving any other test', async () => {
+  const {selectIsolatedTestShard, shareSerialLane, discoverSourceTestFiles} = await import('../lib/inkwave-test-shards.mjs');
+  const {fileURLToPath} = await import('node:url');
+  const actor = 'patches/splatoon3/tests/rainmaker-model-actor.test.mjs';
+  const real = discoverSourceTestFiles(fileURLToPath(new URL('../../', import.meta.url)));
+  for (const [files, isolated] of [[real, actor], [Array.from({length: 37}, (_, i) => 'test-' + i), 'test-18']]) {
+    for (const count of [2, 3, 4, 9]) {
+      const before = Array.from({length: count}, (_, i) => selectIsolatedTestShard(files, i, count, [isolated]));
+      const after = Array.from({length: count}, (_, i) => shareSerialLane(files, i, count, [isolated]));
+      assert.equal(after.flat().length, files.length);
+      assert.deepEqual(after.flat().sort(), files.slice().sort());
+      for (let i = 0; i < count; i++)
+        if (count < 4 || (i !== 2 && i !== count - 1)) assert.deepEqual(after[i], before[i]);
+      assert.equal(after[count - 1][0], isolated);
+      if (count === 9) {
+        const moved = before[2].filter(file => !after[2].includes(file));
+        assert.equal(moved.length, Math.floor(before[2].length / 3));
+        assert.deepEqual(after[8], [isolated, ...moved]);
+      }
+    }
+  }
+  assert.throws(() => shareSerialLane(real, 9, 9, [actor]), RangeError);
+  assert.throws(() => shareSerialLane(real, 2, 9, ['missing']));
+});
+
+test('the runner balances the serial lanes only when the actor lane is isolated', () => {
+  const runner = readFileSync(new URL('../check-inkwave-patches.mjs', import.meta.url), 'utf8');
+  const balance = runner.indexOf('  if (isolateRainmaker)\n    shardFiles.splice(0, shardFiles.length, ...shareSerialLane(files, shardIndex, shardCount,');
+  assert.ok(balance > runner.indexOf('  if (!shardFiles.length)'));
+  assert.ok(balance < runner.indexOf("'shard-manifest.json'"), 'evidence must list the files that really ran');
+});

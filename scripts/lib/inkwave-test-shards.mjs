@@ -51,3 +51,18 @@ export function selectIsolatedTestShard(files, shardIndex, shardCount, isolatedF
   if (shardIndex === shardCount - 1) return files.filter(file => isolated.has(file));
   return selectTestShard(files, shardIndex, shardCount - 1).filter(file => !isolated.has(file));
 }
+
+// Lane 2 and the isolated last lane both run one test process at a time on the
+// same VM image. Lane 2 alone took 38-46 minutes of the 60-minute limit while
+// the isolated lane finished in 13-18, so hand every third lane-2 file over.
+// Each file still runs once, serially, in its own process; other lanes keep
+// exactly the files selectIsolatedTestShard gave them.
+export const SERIAL_DONOR_SHARD = 2;
+export function shareSerialLane(files, shardIndex, shardCount, isolatedFiles) {
+  const own = selectIsolatedTestShard(files, shardIndex, shardCount, isolatedFiles);
+  const receiver = shardCount - 1;
+  if (receiver <= SERIAL_DONOR_SHARD || ![SERIAL_DONOR_SHARD, receiver].includes(shardIndex)) return own;
+  const handedOver = (_, index) => index % 3 === 2;
+  if (shardIndex === SERIAL_DONOR_SHARD) return own.filter((file, index) => !handedOver(file, index));
+  return [...own, ...selectIsolatedTestShard(files, SERIAL_DONOR_SHARD, shardCount, isolatedFiles).filter(handedOver)];
+}
