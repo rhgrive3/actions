@@ -74,9 +74,12 @@ const replayInkSpatter = (source, reverse = false) => {
 // old growth oracle stays immutable; new allocation/reuse/overlap bytes are exact.
 const pooledGrowthStretchOwners = [
   ["    return { entries: null, R: 0, team: 0, seed: 0, kind: 0, age: 0, dur: 0, dripDur: 0, cx: 0, cy: 0, cz: 0, paintOwner: null, paintCreditMode: 0, paintOrder: 0, netOrderId: 0 };\n",
-   "    return { entries: null, R: 0, team: 0, seed: 0, kind: 0, age: 0, dur: 0, dripDur: 0, cx: 0, cy: 0, cz: 0, sAmt: 0, paintOwner: null, paintCreditMode: 0, paintOrder: 0, netOrderId: 0 };\n"],
+   "    return { entries: null, R: 0, team: 0, seed: 0, kind: 0, age: 0, dur: 0, dripDur: 0, cx: 0, cy: 0, cz: 0, sAmt: 0, paintOwner: null, paintCreditMode: 0, paintOrder: 0, netOrderId: 0, _iwBodyEmitted: false };\n"],
   ["    g.R = g.team = g.seed = g.kind = g.age = g.dur = g.dripDur = g.cx = g.cy = g.cz = 0;\n",
    "    g.R = g.team = g.seed = g.kind = g.age = g.dur = g.dripDur = g.cx = g.cy = g.cz = g.sAmt = 0;\n"],
+  // The volume flag of an ended growth does not reach the next one.
+  ["    // A released lease cannot retain face/cell graphs or a preceding stamp's completion state.\n",
+   "    // A released lease cannot retain face/cell graphs or a preceding stamp's completion state.\n    g._iwBodyEmitted = false;\n"],
   ["            const rs = (g.R * (g.dripDur ? DRIP_REACH : REACH[g.kind]) + radius * REACH[kind]);\n",
    "            const gReach = REACH[g.kind] + 1.4 * Math.max(0, g.sAmt || 0);\n            const rs = (g.R * (g.dripDur ? Math.max(DRIP_REACH, gReach) : gReach) + radius * (REACH[kind] + 1.4 * Math.max(0, Number.isFinite(sAmt) ? sAmt : 0)));\n"],
   ["        g.paintOrder = ownerOrder; g.netOrderId = netOrderId;\n",

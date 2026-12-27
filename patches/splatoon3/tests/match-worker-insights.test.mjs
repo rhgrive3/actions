@@ -14,7 +14,7 @@ import { applyWorkerSpecial, workerSpecialPoseChanged } from '../runtime/match-b
 const view = readFileSync(new URL('../runtime/match-view.mjs', import.meta.url), 'utf8')
   .replace(/^import [^;]+;/gm, '').replaceAll('export function', 'function');
 const simulation = readFileSync(new URL('../runtime/match-simulation.mjs', import.meta.url), 'utf8');
-const capture = simulation.match(/  if \(!verify\)\n    for \(const name of \[[\s\S]*?\n    }\n(?=  m\.actors\.forEach)/)[0];
+const capture = simulation.match(/  if \(!verify\)\n    for \(const name of \[[\s\S]*?\n    }\n(?=  if \(!verify\) for \(const actor of m\.actors\) trackWorkerCompactCanopy\(actor, emit\);\n  m\.actors\.forEach)/)[0];
 const clone = value => structuredClone(value);
 const makeActor = (name, team) => ({
   name, team, weaponId: 'shooter', hp: 100, stats: {}, s3: {}, anim: { localMove: {} }, intent: {}, weaponRunner: {},
