@@ -123,10 +123,10 @@ test('production roller flick keeps every particle argument and RNG draw while h
 });
 test('world presentation liveness reuses cleared membership and preserves disposal-list mutations',()=>{
   const source=fs.readFileSync(new URL('../runtime/special-presentation.mjs',import.meta.url),'utf8');
-  const at=source.indexOf('    const live = system._s3AllSpecialObjects || [];',source.indexOf('  function syncWorld('));
-  const block=source.slice(at,source.indexOf('    // Projectiles (pooled records:',at));
+  const at=source.indexOf('  function syncPlacedModels(');
+  const block=source.slice(at,source.indexOf('  function syncSpecialProjectileModels(',at));
   const OBJECTS=Symbol(),worldLiveness=new WeakMap(),disposed=[];
-  const sync=new Function('OBJECTS','worldLiveness','objectModel','poseObject','disposeModel','return function(system,dt){'+block+'}')(OBJECTS,worldLiveness,o=>({group:o}),()=>{},o=>{disposed.push(o.id);o.onDispose?.();});
+  const sync=new Function('OBJECTS','worldLiveness','objectModel','poseObject','disposeModel','class Projectiles{}const syncTailSpeakers=()=>{};'+block+';return syncWorld;')(OBJECTS,worldLiveness,o=>({group:o}),()=>{},o=>{disposed.push(o.id);o.onDispose?.();});
   const a={id:'a'},b={id:'b'},c={id:'c'},system={_s3AllSpecialObjects:[a,b,c]};
   sync(system,1/60);const set=worldLiveness.get(system).set;
   for(let i=0;i<100;i++)sync(system,1/60);

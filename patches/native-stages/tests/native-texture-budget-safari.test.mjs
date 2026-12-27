@@ -135,6 +135,7 @@ test('nativeTextureProfile propagates ios to stageCaps (primary and fallback) an
   });
 
   assert.equal(profile.quality, 'high');
+  assert.equal(profile.caps.deferCompressedUpload, true);
   assert.equal(profile.caps.maxDimension, 1024);
   assert.deepEqual(profile.caps.perRole, { normal: 512, roughness: 512, emissive: 512 });
   assert.deepEqual(calls, [

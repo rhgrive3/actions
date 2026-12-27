@@ -6,6 +6,7 @@ import {RealS3SampleLoader} from '../runtime/audio/real-s3-loader.mjs';
 import {AuthorizedSamplePack} from '../runtime/audio/authorized-samples.mjs';
 import {claimPreloadedMusic,cancelPreloadedMusic} from '../runtime/audio/music-preload-owner.mjs';
 import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
+import {retireSupersededContextResult} from '../../local-quality/result-continuation.mjs';
 
 const cues=['combat:critical','combat:damage','combat:ink_focus_normal','combat:ink_focus_strong','combat:splat'];
 function fixture(fail=null,maxBytes){
@@ -85,7 +86,7 @@ for(const online of [false,true])test(`${online?'online':'offline'} composed STA
     const flow={current:()=>current,match:null,net:G.net,room:G.net.tr,sessionMatch:nm};
     // The composed offline worker admission reads the same constructor fields as a real Match.
     class Match{constructor(opts){this.opts=opts;this.attract=!!opts.attract;this.actors=[];this.local=null;}setup(){}start(){}}
-    const context={G,clearTimeout,claimPreloadedMusic,cancelPreloadedMusic,nativeStageEnabled:false,UNAVAILABLE_NATIVE_STAGES:[],validStartRoster:()=>true,isRankedMode:()=>false,WEAPONS:{},MAPS:[map],mapOfflineOk:()=>true,mapBossOk:()=>true,mapNoBots:()=>false,isRangeMap:()=>false,NATIVE_IDS:[],mapTheme:()=> 'day',MATCH:{defaultDuration:180},Match,safeWeaponId:x=>x,params:{has:()=>false},TEAM_PALETTES:[{}],COLORBLIND_PALETTE:{}};
+    const context={G,clearTimeout,retireSupersededContextResult,claimPreloadedMusic,cancelPreloadedMusic,nativeStageEnabled:false,UNAVAILABLE_NATIVE_STAGES:[],validStartRoster:()=>true,isRankedMode:()=>false,WEAPONS:{},MAPS:[map],mapOfflineOk:()=>true,mapBossOk:()=>true,mapNoBots:()=>false,isRangeMap:()=>false,NATIVE_IDS:[],mapTheme:()=> 'day',MATCH:{defaultDuration:180},Match,safeWeaponId:x=>x,params:{has:()=>false},TEAM_PALETTES:[{}],COLORBLIND_PALETTE:{}};
     const method=vm.runInNewContext('({'+built.slice(lo,hi)+'}).'+name,context);
     const game={_matchFlow:flow,mapDef:map,layoutId:map.id,_builtQuality:'medium',settings:{quality:'medium'},profile:{weapon:'shooter'},time:'day',theme:'day',match:null,
       _beginMatchFlow:()=>flow,input:{requestLock:noop,mobile:{setVisible:noop}},menus:{show:noop},showcase:{hide:noop},minimap:{setViewerTeam:noop},rig:{},

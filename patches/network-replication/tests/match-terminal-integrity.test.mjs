@@ -12,6 +12,7 @@ import { fixture } from './robustness-fixture.mjs';
 import { installDisconnectFidelity } from '../../splatoon3/runtime/disconnect-fidelity.mjs';
 import { fixture as actorFixture } from '../../splatoon3/tests/source-fixture.mjs';
 import { installRespawnLifecycle, beginInitialSquidSpawn } from '../../splatoon3/runtime/respawn-lifecycle.mjs';
+import { presentResultPodium } from '../../local-quality/result-continuation.mjs';
 import { normalizeQueueProfile, settleProgression } from '../queue-recovery.mjs';
 
 async function setup(options = {}) {
@@ -139,7 +140,7 @@ function productionJudge(G) {
     // The extracted production judge has imports that are normally resolved
     // by ES modules. Preserve their real profile/XP behavior inside this
     // isolated guest-result continuation harness.
-    WEAPONS:{shooter:{kind:'shooter'}},normalizeQueueProfile,settleProgression,
+    WEAPONS:{shooter:{kind:'shooter'}},presentResultPodium,normalizeQueueProfile,settleProgression,
     setTimeout:()=>0,saveJSON(){throw Error('Private Battle may not save XP');},
   });
 }

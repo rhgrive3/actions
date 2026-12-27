@@ -367,7 +367,7 @@ test('CH-3: source-controller retains pose continuity while hidden and across mo
     gaitTargets: { clear() {}, copy() {}, mix() {} },
     shortTargets: { clear() {} },
     previousTargets: { copy() {} },
-    hairTargets: { clear() {}, add() {}, mix() {} },
+    hairTargets: { indices: [0], clear() {}, add() {}, mix() {} },
     previousHairTargets: { copy() {} },
     bodyBalance: {
       pose: makePose(),

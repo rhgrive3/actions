@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { decodeVolumeBinary, unpackVolumes, DEFAULT_INK_VOLUME_URLS } from '../ink-volume/pack.mjs';
+import { estimateGpuMemory } from '../gpu-memory-estimate.mjs';
 import vm from 'node:vm';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -196,4 +198,100 @@ test('frame lighting/color mutation and explicit material dirty requests retain 
     }
     assert.deepEqual(uniforms[1],uniforms[0]);
   }
+});
+
+test('iOS roller stages the full shipped pack once, sharing work without a first-swing upload', async t => {
+  const url = DEFAULT_INK_VOLUME_URLS.roller;
+  const manifest = JSON.parse(fs.readFileSync(new URL(url)));
+  const compressed = fs.readFileSync(new URL(manifest.binary, url));
+  const data = await decodeVolumeBinary(manifest, compressed.buffer.slice(compressed.byteOffset, compressed.byteOffset + compressed.byteLength));
+  const scene = new THREE.Scene(), engine = new After(scene, {});
+  t.after(() => engine.dispose());
+  const shipped = unpackVolumes(manifest, data);
+  const control = new After(new THREE.Scene(), {});
+  t.after(() => control.dispose());
+  const original = control.register('roller', shipped);
+  const asset = engine.register('roller', shipped, { reloadable: true, deferUpload: true });
+  assert.equal(asset.batches.length, original.batches.length);
+  assert.ok(original.bytes - asset.bytes > 10 * 1024 * 1024);
+  for (const [i, batch] of asset.batches.entries()) {
+    const ref = original.batches[i], a = ref.mesh.geometry, b = batch.mesh.geometry;
+    assert.equal(batch.fringe.geometry, b);
+    assert.ok(a.boundingSphere.equals(b.boundingSphere));
+    for (const key of ['mesh', 'fringe', 'mesh']) {
+      const obj = batch[key];
+      obj.onBeforeRender(null, null, null, b, obj.material);
+      assert.deepEqual(b.drawRange, ref[key].geometry.drawRange);
+    }
+    assert.equal(a.index.count, b.index.count);
+    for (const name of ['position', 'normal', 'uv']) {
+      const words = attr => new Uint16Array(attr.array.buffer, attr.array.byteOffset, attr.array.byteLength / 2);
+      const x = words(a.attributes[name]), y = words(b.attributes[name]);
+      const stride = x.length / a.attributes[name].count;
+      assert.equal(stride, y.length / b.attributes[name].count);
+      assert.equal(a.attributes[name].normalized, b.attributes[name].normalized);
+      for (let j = 0; j < a.index.count; j++) {
+        const u = a.index.array[j] * stride, v = b.index.array[j] * stride;
+        for (let k = 0; k < stride; k++) if (x[u+k] !== y[v+k]) assert.fail([i, name, j, k].join('/'));
+      }
+    }
+  }
+  const memory = () => estimateGpuMemory({ scene, fx: { inkVolumes: engine } }, {});
+  const queue = [], frames = [], env = { requestAnimationFrame: fn => queue.push(fn) };
+  let bytes = 0, batches = 0, firstOwner = true;
+  const renderer = {
+    initTexture(map) { bytes += map.image.data.byteLength; map.onUpdate(map); },
+    _iwInitInkBatch(mesh) {
+      batches++;
+      bytes += mesh.instanceMatrix.array.byteLength + mesh.instanceColor.array.byteLength;
+      for (const attr of [...Object.values(mesh.geometry.attributes), mesh.geometry.index]) {
+        if (!attr.array) continue; // already transferred by the other LOD
+        bytes += attr.array.byteLength;
+        attr.onUploadCallback();
+      }
+    }
+  };
+  const warm = engine.prepareRoller(renderer, () => firstOwner, env);
+  assert.equal(engine.prepareRoller(renderer, () => true, env), warm);
+  firstOwner = false;
+  assert.equal(memory().totalMb, 0);
+  while (queue.length) {
+    assert.equal(queue.length, 1);
+    const start = bytes, before = batches;
+    queue.shift()();
+    await new Promise(resolve => setImmediate(resolve));
+    frames.push(bytes - start);
+    assert.ok(batches - before <= 8);
+    if (frames.length === 1) assert.equal(memory().rollerMb, 4);
+  }
+  assert.equal(await warm, true);
+  assert.deepEqual(frames.slice(0, 2), [4194304, 1048576]);
+  assert.ok(frames.slice(2).every(n => n > 0 && n <= 2097152));
+  assert.equal(bytes, asset.bytes);
+  assert.ok(asset.patterns.every(p => p.uniforms.uMap.value.image.data === null));
+  assert.equal(batches, asset.batches.length);
+  assert.equal(memory().rollerMb, Math.round(asset.bytes / 10485.76) / 100);
+  assert.equal(memory().totalMb, memory().rollerMb);
+  assert.ok(asset.batches.every(b => !b.mesh.visible && !b.fringe.visible && !b.fringe.geometry.index.array));
+  assert.equal(engine.prepareRoller(renderer, () => true, env), null);
+  assert.equal(queue.length, 0);
+});
+
+test('a retired match stops queuing uploads, and a lost context never warms a replacement pack', async t => {
+  const engine = new After(new THREE.Scene(), {}), queue = [], env = { requestAnimationFrame: fn => queue.push(fn) };
+  t.after(() => engine.dispose());
+  const register = () => engine.register('roller', pack(), { reloadable: true, deferUpload: true });
+  const asset = register();
+  let active = true, lost = false, transfers = 0;
+  const renderer = { getContext: () => ({ isContextLost: () => lost }), initTexture() { transfers++; }, _iwInitInkBatch() { transfers++; } };
+  for (const cancel of [() => { active = false; }, () => { lost = true; }, () => { engine.unregister('roller'); register(); }]) {
+    active = true; lost = false;
+    const warming = engine.prepareRoller(renderer, () => active, env);
+    cancel();
+    queue.shift()();
+    assert.equal(await warming, false);
+    assert.equal(transfers, 0);
+    assert.equal(queue.length, 0);
+  }
+  assert.notEqual(engine.assets.get('roller'), asset);
 });

@@ -5,70 +5,7 @@
 // Only visual GPU representations change here; CPU paint, physics, nav and
 // actors are untouched.
 
-import { getPlatformLifecycle } from '../../local-quality/platform-lifecycle.mjs';
-import { createFlightLog, FLIGHT_COLUMNS } from '../../local-quality/flight-log.mjs';
-import { estimateGpuMemory } from '../../local-quality/gpu-memory-estimate.mjs';
-
-const STORAGE_KEY = 'inkwave.nativeGpuSafety';
-const LOSS_KEY = 'inkwave.nativeGpuLoss';
-const TIER_TTL_MS = 14 * 24 * 3600 * 1000;
-// iOS/iPadOS ends the WebGL context of a page that is in the background; the
-// page learns of it when it runs again. That is no sign of an overloaded GPU.
-const BACKGROUND_GRACE_MS = 10000;
-// 2: only losses with the game on screen are counted. Older records mixed both
-// kinds and cannot be told apart, so they are ignored.
-const TIER_RECORD = 2;
-export const NATIVE_GPU_MAX_TIER = 2;
-
-function storage() {
-  try { return globalThis.localStorage || null; } catch { return null; }
-}
-
-function tierFromRecord(raw, now) {
-  try {
-    if (!raw) return 0;
-    const value = JSON.parse(raw), tier = Math.trunc(Number(value?.tier));
-    if (!Number.isFinite(tier) || tier <= 0 || value.v !== TIER_RECORD) return 0;
-    if (!Number.isFinite(value.at) || now - value.at > TIER_TTL_MS) return 0;
-    return Math.min(NATIVE_GPU_MAX_TIER, tier);
-  } catch { return 0; }
-}
-
-/** 0 = default native budget, 1/2 = stepped down after a context loss here. */
-export function nativeGpuTier(store = storage(), now = Date.now()) {
-  try { return tierFromRecord(store?.getItem(STORAGE_KEY), now); } catch { return 0; }
-}
-
-function readTierEvidence(store, now) {
-  if (!store) return null;
-  try {
-    const raw = store.getItem(STORAGE_KEY);
-    return { raw, tier: tierFromRecord(raw, now) };
-  } catch { return null; }
-}
-
-function saveTierAfterLoss(store, now) {
-  const before = readTierEvidence(store, now);
-  const tierBefore = before?.tier ?? null;
-  const requestedTier = Math.min(NATIVE_GPU_MAX_TIER, (tierBefore ?? 0) + 1);
-  let tierStatus = store ? 'unconfirmed' : 'storage-unavailable';
-  let after = null;
-  if (store) {
-    const raw = JSON.stringify({ v: TIER_RECORD, tier: requestedTier, at: now });
-    try { store.setItem(STORAGE_KEY, raw); }
-    catch { tierStatus = 'write-denied'; }
-    after = readTierEvidence(store, now);
-    if (tierStatus === 'unconfirmed' && after?.raw === raw && after.tier === requestedTier) {
-      tierStatus = tierBefore === NATIVE_GPU_MAX_TIER ? 'already-max' : 'saved';
-    }
-  }
-  return { tier: after?.tier ?? null, requestedTier, tierBefore, tierStatus };
-}
-
-export function recordNativeContextLoss(store = storage(), now = Date.now()) {
-  // Preserve the requested-tier return value for callers of this helper.
-  return saveTierAfterLoss(store, now).requestedTier;
-}
+export { NATIVE_GPU_MAX_TIER, nativeGpuTier, recordNativeContextLoss, lastNativeContextLoss, EARLIER_COLUMNS, watchNativeContextLoss } from '../../local-quality/context-loss.mjs';
 
 /** Native-stage bounds applied on top of the user's effective preset. */
 export function nativeRenderCaps({ mobile = false, tier = 0 } = {}) {
@@ -130,7 +67,10 @@ export function nativeTextureProfile({ settingsQuality, tier = 0, touch = false,
   if (!relief) return { quality, caps, textureTouch: touch };
   const fallbackQuality = nativeTextureQuality(settingsQuality, tier, true);
   const fallback = { quality: fallbackQuality, ...nativeTierTextureCaps(stageCaps(fallbackQuality, extra), tier, true) };
-  return { quality, caps: { ...caps, fallback }, textureTouch: false };
+  // Until publication the previous world still owns its GPU allocations.
+  // On iOS let Three upload compressed maps on first draw, after publication.
+  // Use the same policy when restoring a match or replacing its textures.
+  return { quality, caps: { ...caps, fallback, ...(ios ? { deferCompressedUpload: true } : {}) }, textureTouch: false };
 }
 
 // Renderer.q is read on frame paths. Native caps are immutable, so build their
@@ -204,73 +144,6 @@ export function setNativeRenderBudget(R, caps) {
     }
   }
   return changed;
-}
-
-const NOTE_CLASS = 'iw-native-gpu-note';
-
-/** The last loss on this device, for the on-screen note and the debug export. */
-export function lastNativeContextLoss(store = storage()) {
-  try { return JSON.parse(store?.getItem(LOSS_KEY) || 'null'); } catch { return null; }
-}
-
-/**
- * One listener per canvas: step the budget down for the next native load.
- * `shownAt` is when the page last came back from the background (null: never).
- * The page owner tracks it from startup, long before the first native stage.
- */
-export function watchNativeContextLoss(canvas, isNative, { env = globalThis, describe = () => null, world = null, shownAt = () => getPlatformLifecycle().shownAt, now = () => Date.now() } = {}) {
-  if (!canvas || canvas.__nativeGpuWatch) return;
-  canvas.__nativeGpuWatch = true;
-  // Kept from the first stage on, so the record shows what led up to a loss.
-  const flight = world ? createFlightLog({ world, env }).start() : null, game = world?.()?.game;
-  if (game && flight) game.flightLog = flight;
-  canvas.addEventListener('webglcontextlost', () => {
-    if (!isNative()) return;
-    const doc = env.document, at = now(), shown = shownAt(), back = Number.isFinite(shown) ? at - shown : null;
-    const background = !!doc?.hidden || (back !== null && back < BACKGROUND_GRACE_MS);
-    const store = storage();
-    const existing = background ? readTierEvidence(store, at)?.tier ?? null : null;
-    const safety = background ? { tier: existing, tierBefore: existing, requestedTier: null, tierStatus: 'skipped-background' }
-      : saveTierAfterLoss(store, at);
-    let detail = null;
-    try { detail = describe(); } catch { /* the renderer is already gone */ }
-    let before = null;
-    if (flight) {
-      flight.sample(); before = { columns: FLIGHT_COLUMNS, log: flight.rows() };
-      try { const G = world(); before.memory = estimateGpuMemory(G, G.game?.R); } catch { /* the stage is half built */ }
-    }
-    const loss = { at, background, hidden: !!doc?.hidden, sinceShownS: back === null ? null : Math.round(back / 1000), pageAgeS: Math.round((env.performance?.now?.() ?? 0) / 1000), ...detail, ...before, ...safety };
-    try { store?.setItem(LOSS_KEY, JSON.stringify(loss)); } catch { /* private mode */ }
-    // Renderer's own listener (registered first) has already built the
-    // reload dialog. Explain what the reload changes, if anything.
-    const overlay = doc?.querySelector?.('.iw-webgl-recovery');
-    if (!overlay || overlay.querySelector('.' + NOTE_CLASS)) return;
-    const line = (text, opacity) => {
-      const note = doc.createElement('p');
-      note.className = NOTE_CLASS;
-      note.style.cssText = 'margin:0;font-weight:400;font-size:14px;opacity:' + opacity;
-      note.textContent = text;
-      overlay.insertBefore(note, overlay.querySelector('button'));
-    };
-    const { tier, tierStatus } = safety;
-    const stage = tier === null ? '' : `（段階 ${tier}/${NATIVE_GPU_MAX_TIER}）`;
-    const note = background ? '別の画面に切り替えている間に、端末がゲームの描画を終了したようです。画質は下げません。'
-      : tierStatus === 'already-max' ? `描画負荷を抑える設定は、すでに最も軽い安全段階です${stage}。`
-      : tierStatus === 'saved' ? `次回の読み込み用に、描画負荷を抑える設定を保存しました${stage}。`
-      : '描画負荷を下げる設定の保存を確認できませんでした。次回の自動引き下げは未確認です。';
-    line(note, .85);
-    line('記録: ' + [`起動から${loss.pageAgeS}秒`, back === null ? '画面の切り替えなし' : `画面に戻って${loss.sinceShownS}秒`,
-      ...(detail ? [detail.pendingStage&&`読み込み中: ${detail.pendingStage}`,
-        detail.publishedStage?`表示中: ${detail.publishedStage}`:detail.stage, `ステージの読み込み${detail.stageLoads}回`, `画像${detail.textures}`, `形${detail.geometries}`, `シェーダー${detail.programs}`] : [])].filter(Boolean).join(' / '), .6);
-    const copy = doc.createElement('button');
-    copy.type = 'button'; copy.className = NOTE_CLASS; copy.textContent = '切れる直前の記録をコピー';
-    copy.style.cssText = 'font:14px sans-serif;padding:9px 14px;background:#2b323a;color:#fff;border:1px solid #bbc1c8;border-radius:6px';
-    copy.addEventListener?.('click', async () => {
-      try { await env.navigator.clipboard.writeText(JSON.stringify(loss)); copy.textContent = 'コピーしました'; }
-      catch { copy.textContent = 'コピーできませんでした。再読み込み後の計測結果に入ります'; }
-    });
-    overlay.insertBefore(copy, overlay.querySelector('button'));
-  }, false);
 }
 
 /** Resize the sun's shadow map (same steps as the runtime quality path). */

@@ -190,6 +190,34 @@ export function adaptResourceSource(rel, code, replace) {
     patch('this.renderTargetBright.dispose();', 'this.materialHighPassFilter.dispose();', 'dispose shared bloom texture once and release high-pass shader');
   }
   if (rel === 'vendor/three/build/three.module.js') {
+    // Count cache misses, not frames. Never keep a mesh, geometry or name
+    // alive for diagnostics. Three recreates info on context restoration.
+    patch('info.memory.geometries ++;', `info.memory.geometries ++;
+      const totals = info._iwGeometryTotals || (info._iwGeometryTotals = {
+        roller: 0, sharedModel: 0, swim: 0, character: 0, other: 0, disposed: 0
+      });
+      if (object?.name?.startsWith('InkVolume:roller:')) totals.roller++;
+      else if (geometry.userData?.s3Shared) totals.sharedModel++;
+      else if (object?.name?.startsWith('s3-flow-') || object?.name === 'InkSwimFilm') totals.swim++;
+      else {
+        let owner = object;
+        while (owner && !owner.name?.startsWith('squidkid:')) owner = owner.parent;
+        if (owner || object?.isSkinnedMesh) totals.character++;
+        else totals.other++;
+      }`, 'geometry registration categories');
+    patch('info.memory.geometries --;', `info.memory.geometries --;
+      info._iwGeometryTotals.disposed++;`, 'geometry disposal count');
+    // Upload through Three's own caches so disposal, first draw and context
+    // replacement share ownership. An index upload must not edit a live VAO.
+    const textureDoc = '/**\n\t\t * Initializes the given texture.';
+    patch(textureDoc, `this._iwInitInkBatch = function ( mesh ) {
+      bindingStates.reset();
+      objects.update( mesh );
+      attributes.update( mesh.geometry.index, _gl.ELEMENT_ARRAY_BUFFER );
+      _gl.bindBuffer( _gl.ELEMENT_ARRAY_BUFFER, null );
+    };
+
+    ${textureDoc}`, 'incremental ink geometry upload');
     // With a separate MSAA framebuffer the depth renderbuffer is already
     // attached there. A color-only blit needs no second depth allocation.
     // Keep the bound-depth bookkeeping above this check for subsequent binds.

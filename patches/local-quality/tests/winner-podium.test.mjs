@@ -1,3 +1,4 @@
+import {presentResultPodium} from '../result-continuation.mjs';
 import {turfExperience} from '../../splatoon3/runtime/results-scoring.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import vm from 'node:vm';
 import {parse} from '../../loading-cache/vendor/acorn.mjs';
@@ -13,7 +14,7 @@ const cfg=fs.readFileSync(path.join(root,'inkwave-public/src/config.js'),'utf8')
 const PROGRESSION=vm.runInNewContext(cfg.slice(a,b+3).replace('export const PROGRESSION =','(').replace(/;$/,'')+ ')');
 async function run({team=0,winner=1,online=false,swap=false}={}){
  const calls=[],timers=[],G={teamHex:['#f80','#05f'],teamColors:['orange','blue'],audio:{play:n=>calls.push(['audio',n])},netm:online?{}:null,net:online?{isHost:false,tr:{}}:null};
- const values={G,PROGRESSION,turfExperience,TEAM_NAMES:['A','B'],saveJSON:(key,p)=>calls.push(['saved',key,{...p}]),setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;}};
+ const values={G,presentResultPodium,PROGRESSION,turfExperience,TEAM_NAMES:['A','B'],saveJSON:(key,p)=>calls.push(['saved',key,{...p}]),setTimeout:(fn,ms)=>{timers.push({fn,ms});return timers.length;}};
  for(const imp of ast.body.filter(n=>n.type==='ImportDeclaration'))for(const sp of imp.specifiers)if(sp.imported?.name in values)values[sp.local.name]=values[sp.imported.name];
  const saveFn=ast.body.find(n=>n.type==='FunctionDeclaration'&&code.slice(n.start,n.end).includes('localStorage.setItem'));
  if(saveFn){values.localStorage={setItem:(key,value)=>calls.push(['saved',key,JSON.parse(value)])};values[saveFn.id.name]=vm.runInNewContext('('+code.slice(saveFn.start,saveFn.end)+')',values);}

@@ -21,6 +21,7 @@ import {adaptQueueVisualContinuation20261029} from '../queue-visual-continuation
 import {adaptCombatGpuCpuPerfect,adaptCombatWave345} from '../combat-gpu-cpu-perfect-adapter.mjs';
 import {adaptLateRoot20261029} from '../queue-late-root-20261029-adapter.mjs';
 import {replaceOnce} from '../adapter.mjs';
+import {restoreUnseenPoseOwner} from './reviewed-unseen-pose-owner.mjs';
 import {reverseReviewedMotionEpoch,reverseReviewedCharacterWave} from './reviewed-motion-epoch.mjs';
 import {reverseReviewedRenderQueueOwner,replayReviewedRenderQueueOwner,reviewedRenderOwnerPaths,reviewedRenderHunkCount,restoreReviewedFirefightBudgetSourceController,adoptReviewedFirefightBudgetSourceController,reviewedFirefightBudgetHunkCount} from './reviewed-render-queue-owner.mjs';
 import {sourceLoadedActorFixture} from '../../splatoon3/tests/source-loaded-actor-fixture.mjs';
@@ -77,6 +78,31 @@ function restorePortraitOwner(source) {
  assert.equal(sha(preceding),'396f7a78da9c7febf29d436b3e5f2f62d5f763895e4caf2a1ce252e084915cf5','complete preceding portrait/hair owner');
  assert.equal(replaceOnce(preceding,portraitOwnerCurrent,portraitOwnerNext,'replay portrait proportion-rest API'),source);
  return replaceOnce(preceding,portraitOwnerCurrent,portraitOwnerPrior,'portrait hair ownership API');
+}
+// Weapon cards hold their weapon still in its own family pose (weapon-catalog-adapter.mjs).
+const weaponDisplayImport="import { PORTRAIT_HOLDS } from '../../patches/splatoon3/runtime/weapon-models/family-holds.mjs';\n";
+const weaponDisplayPose=`    } else if (name === 'weapon_display') {
+      const pose = PORTRAIT_HOLDS[weaponBehaviorFamily(this.weaponModel)];
+      if (!pose) { this._dMenuIdle(D, t); return; }
+      // Keep the grounded stance and expression, with no flourish or twirl.
+      this._dLobby(D, 0);
+      D[HEAD] = .015; D[HEAD + 1] = -.18;
+      setAnc(D, pose);
+      setE(D, POLER, ...pose.right);
+      D[IKL] = pose.two ? 1 : 0;
+      D[LTW] = 0;
+      if (pose.two) {
+        setE(D, POLEL, ...pose.left);
+        D[HANDPL] = 0;
+      } else {
+        D[UARML] = -.08; D[UARML + 2] = .16; D[FARML] = -.44;
+        D[HANDL] = D[HANDL + 2] = 0; D[HANDPL] = .8;
+      }
+`;
+function restoreWeaponDisplayPose(source) {
+ let prior=replaceOnce(source,weaponDisplayImport,'','weapon display holds import');
+ prior=replaceOnce(prior,'weaponModelKey, weaponBehaviorFamily, weaponModelFamily','weaponModelKey, weaponModelFamily','weapon display family import');
+ return replaceOnce(prior,weaponDisplayPose,'','weapon display pose');
 }
 // Asymmetric dualies select an independent left mesh. Project that single
 // owner out of the historical text cases, not the live model/pose fixtures.
@@ -200,7 +226,7 @@ test('historical character source retains independently pinned input and both la
  assert.equal(sha(oracleBytes),'8a9fb6e48fb8078e73e6a8a0a7156ac97792378390409dba063113abaceddf77','frozen fixture bytes');
  for(const[rel,entry]of Object.entries(oracle.modules)){
   assert.equal(sha(entry.source),entry.sha256,rel);const emitted=historicalOwnerCandidate(rel,raw(rel));parse(emitted,{ecmaVersion:'latest',sourceType:'module'});
-  const beforeRender=reverseReviewedRenderQueueOwner(rel==='src/game/character.js'?restorePortraitOwner(restoreDualieLeftOwner(emitted)):emitted,rel);
+  const beforeRender=reverseReviewedRenderQueueOwner(rel==='src/game/character.js'?restorePortraitOwner(restoreDualieLeftOwner(restoreWeaponDisplayPose(restoreUnseenPoseOwner(emitted,rel)))):restoreUnseenPoseOwner(emitted,rel),rel);
   const next=rel==='src/game/character.js'?reverseReviewedMotionEpoch(beforeRender,'character'):rel==='src/game/character-hair.js'?restoreCurrentHairDetail(restoreReviewedTwinTerminal(beforeRender)):beforeRender;
   if(rel==='src/game/character-outfit.js'){
    assert.equal(next,raw(rel),'current direct outfit source remains authoritative');assert.equal(adaptHistoricalCharacter20261026(rel,next),next);
@@ -376,7 +402,7 @@ test('later render owner reverses all 18 exact hunks and rejects missing, repeat
    // The full emitted owner was measured by shard 6 on 89f26b61; no hair
    // source, adapter, or historical composition owner changed in this PR.
    // Preserve the exact digest and every preceding/later replay assertion.
-   assert.equal(sha(historicalOwnerCandidate(rel,currentRaw)),'beba6cfa2fa34adf78d1776eb926f113ce9a31e4b47aeb310fd5ba18f662994b','integrated current owner (complete #2123 hair refinements)');
+   assert.equal(sha(restoreUnseenPoseOwner(historicalOwnerCandidate(rel,currentRaw),rel)),'beba6cfa2fa34adf78d1776eb926f113ce9a31e4b47aeb310fd5ba18f662994b','integrated current owner (complete #2123 hair refinements)');
    for(const changed of [currentRaw+'\n',currentRaw.slice(1)])assert.throws(()=>restoreReviewedCharacterShape(changed,'raw'),/complete raw character shape input epoch/);
   }
   const frozenShape=rel==='src/game/character-geo.js';
@@ -385,7 +411,7 @@ test('later render owner reverses all 18 exact hunks and rejects missing, repeat
     assert.throws(()=>adaptBuildSource(rel,changed,{reviewedPreBobKnotGeo:true}),/exact reviewed raw shape/);
    assert.throws(()=>adaptBuildSource('src/game/character-mats.js',renderOwnerRaw,{reviewedPreBobKnotGeo:true}),/exact reviewed raw shape/);
   }
-  const composed=historicalOwnerCandidate(rel,renderOwnerRaw,frozenShape);
+  const emitted=historicalOwnerCandidate(rel,renderOwnerRaw,frozenShape),composed=rel==='src/game/character.js'?restoreWeaponDisplayPose(restoreUnseenPoseOwner(emitted,rel)):restoreUnseenPoseOwner(emitted,rel);
   const portraitEpoch=rel==='src/game/character.js'?restoreDualieLeftOwner(composed):composed;
   const current=rel==='src/game/motion/source-controller.js'?restoreReviewedFirefightBudgetSourceController(composed):
    rel==='src/game/character.js'?restorePortraitOwner(portraitEpoch):composed;

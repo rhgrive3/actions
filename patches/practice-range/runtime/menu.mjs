@@ -118,7 +118,14 @@ function rangePause(menus) {
   ];
   const tilts = [-1.8, 1.2, -1];
   const btns = items.map((it, i) => { const b = menus._btn({ ...it, tilt: tilts[i] }); b.classList.add('iw-in', 'iw-in--left'); return b; });
-  const act = (fn) => () => { menus._sfx('ui_confirm'); safeCall(fn); menus._resume(); };
+  const act = (fn) => () => {
+    menus._sfx('ui_confirm');
+    const screen = menus._scr, result = safeCall(fn);
+    if (!result?.then) return menus._resume();
+    result.then(applied => {
+      if (applied && menus._scr === screen && menus.current === 'pause' && G.match?.range === session) menus._resume();
+    }).catch(error => console.warn('[range] weapon change', error));
+  };
 
   // ---- the equipped weapon, always in view
   const cur = session?.local?.weaponId;

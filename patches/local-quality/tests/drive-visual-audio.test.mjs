@@ -1,3 +1,4 @@
+import {MARKER_POSITION} from '../hud-live-cost-adapter.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,6 +11,8 @@ import {createPresentationClock} from '../presentation-clock.mjs';
 import {nonWailVfxTicks} from '../../splatoon3/runtime/nonwail-vfx-clock.mjs';
 import * as T from '../../../inkwave-public/vendor/three/build/three.module.js';
 const old=JSON.parse(fs.readFileSync(new URL('./fixtures/drive-visual-before-7f863ea2.json',import.meta.url),'utf8'));
+// Markers now move by whole device pixels (hud-live-cost-adapter.mjs). The old code gets that one rule; the rest is compared as it was.
+assert.ok(old['HUD._updMarkers'].includes(MARKER_POSITION[0].trim()));old['HUD._updMarkers']=old['HUD._updMarkers'].replace(MARKER_POSITION[0].trim(),()=>MARKER_POSITION[1].trim());
 const cache=new Map();
 function source(file){if(!cache.has(file))cache.set(file,adaptDriveVisualAudio(file,adaptBuildSource(file,fs.readFileSync(new URL('../../../inkwave-public/'+file,import.meta.url),'utf8'))));return cache.get(file);}
 function member(file,cls,key,kind='method'){

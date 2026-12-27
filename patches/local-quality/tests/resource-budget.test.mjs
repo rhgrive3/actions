@@ -134,3 +134,25 @@ test('portrait callback navigation cannot invalidate the source before remaining
   sc.portrait(req, cv => { sizes.push(cv.width); sc.hide(); }); sc.portrait(req, cv => sizes.push(cv.width));
   sc._portraitStep(); await Promise.resolve(); assert.deepEqual(sizes, [224, 224]); assert.equal(sc._pcache.size, 0);
 });
+
+test('diagnostics distinguish first registration, shared draws and disposal without retaining objects', async () => {
+  const { estimateGpuMemory } = await import('../gpu-memory-estimate.mjs');
+  const rel = 'vendor/three/build/three.module.js';
+  const code = adaptQualitySource(rel, fs.readFileSync(new URL('inkwave-public/' + rel, ROOT), 'utf8'));
+  const native = code.slice(code.indexOf('function WebGLGeometries('), code.indexOf('function WebGLIndexedBufferRenderer('));
+  const info = { memory: { geometries: 0 } };
+  const cache = new Function(native + ';return WebGLGeometries')()({}, { remove() {} }, info, { releaseStatesOfGeometry() {} });
+  const snapshot = () => estimateGpuMemory({}, { renderer: { info } }).geometryRegistrations;
+  const volumes = new api.THREE.BufferGeometry(), gear = new api.THREE.BufferGeometry();
+  gear.userData.s3Shared = true;
+  cache.get({ name: 'InkVolume:roller:0:0' }, volumes);
+  cache.get({ name: 'InkVolume:roller:0:0:fringe' }, volumes);
+  cache.get({}, gear);
+  const before = snapshot();
+  gear.dispose();
+  assert.equal(info.memory.geometries, 1);
+  assert.deepEqual(before, { roller: 1, sharedModel: 1, swim: 0, character: 0, other: 0, disposed: 0 });
+  assert.equal(snapshot().disposed, 1);
+  volumes.dispose();
+  assert.equal(snapshot().disposed, 2);
+});

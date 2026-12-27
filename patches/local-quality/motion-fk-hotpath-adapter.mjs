@@ -103,7 +103,7 @@ export class BodyBalance {`, 'body balance centre quaternion closure');
 
 // Only the normal match Worker opts in, before constructing its characters.
 // The page and the verification Worker still evaluate every displayed detail.
-function adaptUnseenPose(rel, code, once) {
+export function adaptUnseenPose(rel, code, once) {
   if (rel === 'src/game/character-geo.js') {
     // Only the simulation asks for props without a body. Keep them separate
     // from the full shared entries used by the page and verification rig.

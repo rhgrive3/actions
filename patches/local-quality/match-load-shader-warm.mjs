@@ -468,6 +468,9 @@ function pipelineKey(renderer, o, material) {
 export function collectFirstDraws(renderer, scene, actors = [], extras = null) {
   const jobs = new Map();
   const add = (o, material, own, character) => {
+    // Dry draws override visibility and instance count. Leave cold roller
+    // batches to the roster's upload queue. Shooter shares the same programs.
+    if (o._iwDeferredInk && o.geometry.index?.array) return;
     const key = pipelineKey(renderer, o, material);
     if (key !== null && !jobs.has(key)) jobs.set(key, { o, material: own ? null : material, character });
   };

@@ -5,6 +5,8 @@ import {createHash} from 'node:crypto';
 import {fixture} from './source-fixture.mjs';
 const BASELINE=new URL('../reference/weapon-models/shooters-b-baseline.mjs.txt',import.meta.url);
 const TARGETS=['s3-shooter-quicklong','s3-shooter-heavy','s3-shooter-triplequick','s3-shooter-triplemiddle','s3-shooter-flash'];
+// Rebuilt as a whole after this pass (#2365). Its gameplay frame must still equal the baseline.
+const REBUILT_LATER=['s3-shooter-long'];
 const extraExports="export {getWeaponDef,animateWeapon} from './inkwave-public/src/game/character-weapons.js'; export {installMainWeaponCatalogRuntime} from './patches/splatoon3/runtime/main-weapon-catalog.mjs'; export * as REG from './patches/splatoon3/runtime/weapon-models/registry.mjs';";
 let loaded;const production=()=>loaded??=fixture({fullRuntime:true,includeCharacter:true,productionComposition:true,realProjectiles:true,extraExports}).then(f=>{f.installMainWeaponCatalogRuntime(f.installedRuntime,f.profile);return f;});
 function shapeHash(d){const h=createHash('sha256');for(const [key,g]of Object.entries({body:d.body,ink:d.ink,bodyStatic:d.bodyStatic,inkStatic:d.inkStatic,...Object.fromEntries(Object.entries(d.parts).map(([k,p])=>[k,p.geo]))})){h.update(key);if(!g)continue;for(const[n,a]of Object.entries(g.attributes)){h.update(n);h.update(Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength));}if(g.index)h.update(Buffer.from(g.index.array.buffer));}return h.digest('hex');}
@@ -16,7 +18,7 @@ test('five-shooter pass preserves the shipped gameplay sockets and all unrequest
  const b=await fixture({fullRuntime:true,includeCharacter:true,productionComposition:true,realProjectiles:true,extraExports,adaptRuntime:(rel,code)=>rel==='patches/splatoon3/runtime/weapon-models/shooters-b.mjs'?text:code});b.installMainWeaponCatalogRuntime(b.installedRuntime,b.profile);
  for(const id of ['s3-shooter-heavy','s3-shooter-expert','s3-shooter-long','s3-shooter-quicklong','s3-shooter-triplequick','s3-shooter-triplemiddle','s3-shooter-flash']){
   const d=f.getWeaponDef(id),old=b.getWeaponDef(id);assert.deepEqual(JSON.parse(JSON.stringify(frame(d))),JSON.parse(JSON.stringify(frame(old))),id+' exact prior gameplay frame');
-  if(!TARGETS.includes(id))assert.equal(shapeHash(d),shapeHash(old),id+' untouched geometry');
+  if(!TARGETS.includes(id)&&!REBUILT_LATER.includes(id))assert.equal(shapeHash(d),shapeHash(old),id+' untouched geometry');
  }
 });
 test('measured .96 silhouette proportions and packed purifier stay finite and within budget',async()=>{

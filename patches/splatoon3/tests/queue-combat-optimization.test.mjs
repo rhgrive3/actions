@@ -206,7 +206,7 @@ test('Bubbler receiver keeps sender authorization, first owner match and Ink Vac
 
 test('ranked landing iterator keeps sparse roster order and resolves later remote poses only when consumed',()=>{
   const source=fs.readFileSync(new URL('../runtime/ranked/network.mjs',import.meta.url),'utf8');
-  const start=source.indexOf('function rankedPoseContext('),end=source.indexOf('\nexport function installRankedNetwork',start);
+  const start=source.indexOf('function rankedPoseContext('),end=source.indexOf('\n}\n',start)+2;
   const context=vm.runInNewContext(source.slice(start,end)+';rankedPoseContext',{actorId:a=>String(a.nid)});
   const player={team:0},first={team:0,alive:true,pos:{x:1},superJumpGround:null},second={team:0,alive:true,nid:2,remote:true,pos:{x:2},superJumpState:{to:{x:3}}};
   const actors=[player,,first,second],canonical={x:4};let gets=0;

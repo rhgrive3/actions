@@ -49,7 +49,7 @@ test('existing Dapple and Glooga hands keep forward muzzles and bilateral append
 test('standard Sloshing Machine front bezel remains neutral body material',async()=>{
  const f=await setup(),d=f.getWeaponDef('s3-slosher-launcher');assert.equal(d.glass,null);
  // The silver bezel is static vertex colour, never a team-ink channel.
- const color=new f.THREE.Color('#c6c9cc'),p=d.bodyStatic.attributes.position,c=d.bodyStatic.attributes.color;let bezel=0;
+ const color=new f.THREE.Color('#d4d3cb'),p=d.bodyStatic.attributes.position,c=d.bodyStatic.attributes.color;let bezel=0;
  for(let i=0;i<p.count;i++)if(Math.abs(c.getX(i)-color.r)<1e-6&&Math.abs(c.getY(i)-color.g)<1e-6&&Math.abs(c.getZ(i)-color.b)<1e-6)bezel++;
  assert(bezel>200,'the standard silver front bezel remains present');
  const a=actor(f,'s3-slosher-launcher');const mat=a.character.weapon.body.material;a.character.setColor('#14ef43');assert.equal(a.character.weapon.body.material,mat);a.character.dispose();

@@ -73,3 +73,39 @@ test('?iwHudLiveLayers=0 restores the previous layers only', () => {
   assert.deepEqual(run('?iwHudLiveLayers=0'), ['iw-hud-live-layers-off']); assert.deepEqual(run(''), []);
   assert.throws(() => adaptHudLiveCost('styles/mobile.css', 'x', c => c), /fire ring styles/);
 });
+
+test('HUD parts have small layers, and the full-screen veils are not drawn until used', () => {
+  const SMALL = 'html:not(.iw-hud-small-layers-off)';
+  const rule = hudCss.split('\n').find(l => l.startsWith(`${SMALL} .iw-hud :is(`));
+  assert.match(rule, /\{ will-change: transform; \}$/);
+  for (const part of ['.iw-turf', '.iw-prompt', '.iw-hud__top', '.iw-mk', '.iw-tank']) assert.ok(rule.includes(part), part);
+  // The fade out still shows: the veil is hidden only after it.
+  assert.ok(hudCss.includes(`${SMALL} .iw-scope:not(.is-used) { visibility: hidden; transition: opacity 85ms ease-out, visibility 0s 85ms; }`));
+  assert.ok(hudCss.includes(`${SMALL} .iw-map-dim:not(.is-on) { visibility: hidden; transition: opacity .25s, visibility 0s .25s; }`));
+  assert.match(hudCss, /\.iw-scope \{[^}]*transition: ?opacity \.085s ease-out/); assert.match(hudCss, /\.iw-map-dim \{[^}]*transition: ?opacity \.25s/);
+  assert.match(hud, /this\.scopeMask\.style\.opacity = scope\.toFixed\(3\);\s+this\.scopeMask\.classList\.toggle\('is-used', scope > 0\);/);
+  const line = hud.split('\n').find(l => l.includes('iwHudSmallLayers'));
+  const run = search => { const c = []; Function('location', 'URLSearchParams', 'document', line)({ search }, URLSearchParams, { documentElement: { classList: { add: x => c.push(x) } } }); return c; };
+  assert.deepEqual(run('?iwHudSmallLayers=0'), ['iw-hud-small-layers-off']); assert.deepEqual(run(''), []);
+});
+
+test('teammate markers move by whole device pixels, never more than half of one off', () => {
+  const at = hud.indexOf('const dp = globalThis.devicePixelRatio'), code = hud.slice(at, hud.indexOf('\n', hud.indexOf('translate3d(', at)));
+  for (const dpr of [1, 2, 3]) {
+    const move = (x, y) => { const el = { style: {} }; Function('globalThis', 'el', 'm', code)({ devicePixelRatio: dpr }, el, { x, y }); return /^translate3d\(([-\d.]+)px,([-\d.]+)px,0\)$/.exec(el.style.transform).slice(1).map(Number); };
+    for (let i = -50; i < 400; i++) { const [x, y] = move(i * .173, i * 1.91); for (const [v, want] of [[x, i * .173], [y, i * 1.91]]) {
+      assert.ok(Math.abs(v * dpr - Math.round(v * dpr)) < .002); assert.ok(Math.abs(v - want) <= .5 / dpr + .001); } }
+  }
+});
+
+test('the cheer and team signal buttons are written only when they appear or disappear', () => {
+  const src = rel => fs.readFileSync(new URL('../../splatoon3/runtime/' + rel, import.meta.url), 'utf8');
+  const count = (code, args) => { let hidden = true, writes = 0; const el = { get hidden() { return hidden; }, set hidden(v) { writes++; hidden = v; } };
+    const run = Function(...Object.keys(args(el, false)), code); const step = show => run(...Object.values(args(el, show)));
+    for (let i = 0; i < 4; i++) step(false); assert.equal(writes, 0); for (let i = 0; i < 4; i++) step(true); assert.deepEqual([writes, hidden], [1, false]); step(false); assert.deepEqual([writes, hidden], [2, true]); };
+  const signals = /  const off = !touch[^\n]+\n  if \(box\.hidden !== off\)[^\n]+/.exec(src('team-signals.mjs'))[0];
+  count(signals, (box, show) => ({ box, touch: show, hud: { _visible: true }, me: {}, G: {} }));
+  const cheer = /const me=G\.match\?\.local;(const off=.+_catalogueCheer\.hidden=off;)\}/.exec(src('catalogue.mjs'))[1];
+  const me = { alive: true, team: 0, specialActive: { id: 'booyahBomb' } };
+  count(`(function(){${cheer}}).call(self)`, (el, show) => ({ self: { _catalogueCheer: el, _visible: show }, me, G: { actors: [me] } }));
+});

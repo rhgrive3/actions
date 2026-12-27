@@ -41,9 +41,17 @@ function scenario(f,{hz=60,seconds=1,online=false,attract=false,boss=false}={}){
  const resume={time:G.time,matchTime:match.time,poses:actors.map(x=>x.pos.toArray()),intent:JSON.parse(JSON.stringify(a.intent)),aim:a.aimPoint.toArray(),aimYaw:a.aimYaw,aimPitch:a.aimPitch,padLook:{...controller.padLook},edgeT:controller.edgeT,draws,ticks:game.s3Clock.ticks,motionTicks:f.actorMotionTick()-firstTick,input:{mouse:input.mouse.dx,touch:input.mobile.lookDX,pad:input.padPressed.size},coherent:!!f.coherentMotionStart(a)};
  f.restoreRandom();G.boss=null;return JSON.parse(JSON.stringify({pausedState,pauseCounts,resume,stale:!!stale}));
 }
+// The clock now consumes the special press at the end of every tick, like the
+// jump press; the frozen build left it set. Check that, then compare the rest.
+function samePress(old,next){
+ for(const key of ['pausedState','resume']){
+  assert.equal(next[key].intent.specialPressed??false,false,key+' special press is consumed');
+  delete old[key].intent.specialPressed;delete next[key].intent.specialPressed;
+ }
+}
 for(const hz of [30,60,120])for(const seconds of [.1,1,10,60])test('offline pause '+seconds+'s at '+hz+'Hz preserves clock/input/controller/RNG/resume with zero snapshot writes and aim queries',()=>{
- const [old,next]=pair.map(f=>scenario(f,{hz,seconds,boss:seconds===10}));assert.deepEqual(next.pausedState,old.pausedState);assert.deepEqual(next.resume,old.resume);assert(next.resume.coherent);assert.equal(next.stale,false);assert.equal(old.stale,true);
+ const [old,next]=pair.map(f=>scenario(f,{hz,seconds,boss:seconds===10}));samePress(old,next);assert.deepEqual(next.pausedState,old.pausedState);assert.deepEqual(next.resume,old.resume);assert(next.resume.coherent);assert.equal(next.stale,false);assert.equal(old.stale,true);
  assert.equal(next.pauseCounts.aim,0);assert.equal(next.pauseCounts.rays,0);assert.equal(next.pauseCounts.snapshots,0);assert(old.pauseCounts.aim>0&&old.pauseCounts.rays>0&&old.pauseCounts.snapshots>0);
  for(const key of ['controller','updates','projectiles','paint','endFrame','poll','menus','net','gyro'])assert.equal(next.pauseCounts[key],old.pauseCounts[key],key);
 });
-for(const options of [{online:true},{attract:true},{online:true,boss:true}])test('online/attract exclusion '+JSON.stringify(options)+' preserves every query/tick/write',()=>{const [old,next]=pair.map(f=>scenario(f,{...options,hz:120,seconds:1}));assert.deepEqual(next,old);assert(next.pauseCounts.aim>0);assert(next.pauseCounts.snapshots>0);});
+for(const options of [{online:true},{attract:true},{online:true,boss:true}])test('online/attract exclusion '+JSON.stringify(options)+' preserves every query/tick/write',()=>{const [old,next]=pair.map(f=>scenario(f,{...options,hz:120,seconds:1}));samePress(old,next);assert.deepEqual(next,old);assert(next.pauseCounts.aim>0);assert(next.pauseCounts.snapshots>0);});

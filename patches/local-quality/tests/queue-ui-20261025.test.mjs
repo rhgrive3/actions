@@ -207,10 +207,10 @@ test('menu engine takeover never disposes news; disposal unregisters each owned 
   const update=fn(between(code,'  update(dt) {','  handleKey(e) {'),'update',{performance:{now:()=>1},cancelAnimationFrame(){},clamp});
   const owner={_news:{dispose(){throw Error('engine takeover must retain news');}},_tick(){}};update.call(owner,1/60);
   const events=[],safeCall=f=>{try{f?.();}catch{}};
-  const dispose=fn(between(code,'  dispose() {','  // ================================================================ internals: loop'),'dispose',{safeCall,clearContinuation(){},clearTimeout(){},cancelAnimationFrame(){},window:{removeEventListener(){}},document:{fonts:{removeEventListener(){}}}});
+  const dispose=fn(between(code,'  dispose() {','  // ================================================================ internals: loop'),'dispose',{safeCall,zevantDisposeThumbs:()=>events.push('thumbs'),clearContinuation(){},clearTimeout(){},cancelAnimationFrame(){},window:{removeEventListener(){}},document:{fonts:{removeEventListener(){}}}});
   Object.assign(owner,{_netOff:[()=>events.push('off1'),()=>{events.push('off2');throw Error('expected');},()=>events.push('off3')],_netBound:{},_news:{dispose:()=>events.push('news')},_cur:{},_swapToken:0,wipe:{cancel(){}},el:{remove(){}}});
   dispose.call(owner);dispose.call(owner);
-  assert.deepEqual(events,['off1','off2','off3','news']);assert.equal(owner._netBound,null);assert.equal(owner._news,null);
+  assert.deepEqual(events,['off1','off2','off3','news','thumbs','thumbs'],'the picture detach is safe to repeat');assert.equal(owner._netBound,null);assert.equal(owner._news,null);
 });
 
 test('news disposal cancels page/close/open timers, RAF, tween closures and modal ownership',()=>{
