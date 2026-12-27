@@ -21,7 +21,12 @@ export function registerCharacterWarmBatch(Character) { canonicalWarmMethods.add
 // prepares and compiles every own variant, using the real renderer receiver.
 export function createCharacterShadowBatch(renderer, makeGroup, current = () => true, warn = console.warn) {
   const sm = renderer?.shadowMap;
-  const entries = [], facades = new WeakMap();
+  const entries = [], facades = new WeakMap(), scenes = new WeakMap();
+  // Three can draw outside render() only while it still holds the lights of a
+  // scene, as it does right after a compile. The queue waits for every player,
+  // and any frame drawn meanwhile lets go of them: each draw then threw and no
+  // shadow program was warmed. Compiling nothing against the scene is enough.
+  const holdLights = entry => renderer.compile?.(makeGroup(), entry.camera, scenes.get(entry.character));
   let closed = false;
   const direct = (lights, root, camera) => {
     const previous = sm.needsUpdate, restoreTarget = rememberTarget(renderer);
@@ -32,6 +37,7 @@ export function createCharacterShadowBatch(renderer, makeGroup, current = () => 
     warm(character, camera, target) {
       if (!canonicalWarm(character.warmAll)) return character.warmAll();
       if (character._sourceMotionDisposed) return;
+      if (target?.isScene) scenes.set(character, target);
       return character.warmAll(batch.rendererFor(character), camera, target);
     },
     rendererFor(character) {
@@ -91,6 +97,7 @@ export function createCharacterShadowBatch(renderer, makeGroup, current = () => 
         if (!prepared.length) return;
         sm.needsUpdate = true;
         attempted = true;
+        if (scenes.has(prepared[0].character)) holdLights(prepared[0]);
         sm.render(prepared[0].lights, draw, prepared[0].camera);
       } catch (error) {
         warn('[character] shadow warm', error);

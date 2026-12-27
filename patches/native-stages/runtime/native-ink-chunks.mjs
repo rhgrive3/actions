@@ -62,10 +62,18 @@ function* shareNativeInkCornersSteps(geometry){
  return corner;
 }
 
+const SHORT_RUN = 64; // indices
+
 // Reconstruct source-order runs directly into the existing GPU index array.
 // `corner` maps a source corner to its shared vertex; null means identity.
 function writeCornerRange(target, out, start, end, corner) {
- if(corner){target.set(corner.subarray(start,end),out);return out+end-start;}
+ if(corner){
+  // Most charts hold one or two triangles: a view object for each costs far
+  // more than the copy, about 1000 of them whenever the camera turns.
+  if(end-start>=SHORT_RUN)target.set(corner.subarray(start,end),out);
+  else for(let i=start,at=out;i<end;)target[at++]=corner[i++];
+  return out+end-start;
+ }
  for(let i=start;i<end;i++)target[out++]=i;
  return out;
 }

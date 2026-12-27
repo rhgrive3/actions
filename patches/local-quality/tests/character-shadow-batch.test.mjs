@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import test from 'node:test';import assert from 'node:assert/strict';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
+import {canvasStandIn,quiet,webglStandIn} from './webgl-stand-in.fixture.mjs';
 import {createCharacterShadowBatch,registerCharacterWarmBatch} from '../character-shadow-batch.mjs';
 function fixture(count=8,{failDraw=false}={}) {
  const sun={isDirectionalLight:true},camera={},target={},world=new THREE.Group(),draws=[],compiled=[],warmGroups=[],warmMeshes=[],oldTarget={},state={target:oldTarget};
@@ -79,3 +80,20 @@ test('a shadow draw that dies with its map bound hands the render target back',a
  b.flush();
  assert.equal(errors.length,3);assert.equal(f.state.target,f.oldTarget);
 });
+
+// Three itself: a frame drawn between the compiles and the queue lets go of the
+// lights, and every draw then threw "Cannot read properties of null (reading 'state')".
+test('shadow programs are warmed after a frame was drawn in between',()=>quiet(()=>{
+ const {gl,log}=webglStandIn(),renderer=new THREE.WebGLRenderer({canvas:canvasStandIn(),context:gl});
+ renderer.shadowMap.enabled=true;renderer.shadowMap.autoUpdate=false;
+ const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(60,1,.1,100),sun=new THREE.DirectionalLight();sun.castShadow=true;scene.add(sun);
+ const errors=[],b=createCharacterShadowBatch(renderer,()=>new THREE.Group(),()=>true,(...a)=>errors.push(a));
+ class Character{constructor(){this.root=new THREE.Group();this.kid=new THREE.Group();this.kid.visible=false;this.root.add(this.kid);scene.add(this.root);}
+  warmAll(r,c,t){const group=new THREE.Group(),mesh=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());mesh.castShadow=true;mesh.frustumCulled=false;group.add(mesh);this.kid.add(group);
+   r.compileAsync(this.root,c,t);r.shadowMap.render([sun],this.root,c,group,this.kid);this.kid.remove(group);group.clear();}}
+ registerCharacterWarmBatch(Character);
+ for(const c of [new Character(),new Character()])b.warm(c,camera,scene);
+ renderer.render(scene,camera);log.length=0;b.flush();
+ assert.deepEqual(errors,[]);assert.equal(log.filter(l=>l.startsWith('drawElements')).length,2);
+ assert.equal(renderer.getRenderTarget(),null);
+}));
