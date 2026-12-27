@@ -21,7 +21,9 @@ test('Copy trace reports a bounded Worker reason, not private exceptions or a pa
    const row=copy();
    assert.deepEqual(row.failure,{stage:'unknown',reason:'unknown'});
    assert.doesNotMatch(JSON.stringify(row),/secret|token|https:/);
-   game.matchWorkerStats={state:'running',nativeTurfPack:'fallback',presented:1,presentMs:3};
+   game.matchWorkerStats={state:'running',nativeTurfPack:'fallback',presented:1,presentMs:3,viewDelaySteps:6};
+   assert.equal(copy().viewDelaySteps,6);
+   assert.equal(copy().viewDelayStepsKind,'interpolation-target-not-observed-pose-age');
    assert.equal(copy().state,'running');assert.equal(copy().nativeTurfPack,'fallback');assert.equal(copy().failure,undefined);
    game.matchWorkerStats={state:'https://example.invalid/',maxPending:'private-payload',presented:'private-count'};
    const invalidShape=copy();

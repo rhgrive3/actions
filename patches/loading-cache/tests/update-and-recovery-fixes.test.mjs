@@ -98,77 +98,186 @@ test('manual retry after automatic recovery clears only scoped startup caches an
   assert.ok(replaced && replaced.includes('__iw_recover='));
 });
 
-test('startup update badge sends INKWAVE_SKIP_WAITING and reloads on controllerchange', async () => {
-  let skipWaitingCalls = 0;
-  let reloadCalls = 0;
-  let updateCalls = 0;
-  const swListeners = new Map();
-  const docListeners = new Map();
-  let buttonClick = null;
-  const badgeEl = {
-    hidden: true,
-    textContent: '',
-    classList: { toggle() {}, remove() {} },
-    appendChild(child) { buttonClick = child._onClick; },
+async function startupUpdateFixture({ failSend = false, clock = Date, monotonic } = {}) {
+  const sends = [], reloads = [], swListeners = new Map(), docListeners = new Map(), listeners = new Map();
+  const timers = new Map(), observers = [], idle = [];
+  let timerID = 0, updateCalls = 0, buttonClick = null;
+  const badge = {
+    hidden: true, textContent: '', classList: { toggle() {}, remove() {} },
+    appendChild(child) { buttonClick = child.click; },
   };
-  const uiEl = { dataset: { screen: 'title' } };
-  const waitingWorker = { postMessage(msg) { if (msg?.type === 'INKWAVE_SKIP_WAITING') skipWaitingCalls++; } };
+  const ui = { dataset: { screen: 'title' } };
+  const old = {};
+  const waiting = { postMessage(msg) {
+    sends.push(msg.type);
+    if (failSend) throw Error('waiting worker disappeared');
+  } };
   const registration = {
-    waiting: waitingWorker,
-    installing: null,
-    active: { postMessage() {} },
-    addEventListener() {},
-    update: async () => { updateCalls++; },
+    waiting, installing: null, active: old,
+    addEventListener() {}, update: async () => { updateCalls++; },
   };
-  const body = startupSource.replace(
-    "await import('../../splatoon3/bootstrap.mjs');",
-    "/* stubbed bootstrap */"
-  );
+  const sw = {
+    controller: old, ready: Promise.resolve(registration), register: async () => registration,
+    addEventListener(type, fn) { swListeners.set(type, fn); },
+  };
+  const G = { mode: 'menu' }, navigator = { onLine: true, serviceWorker: sw };
+  const body = startupSource
+    .replace("import('../../../local-hair/game-models.mjs')", 'Promise.resolve(null)')
+    .replace("await import('../../splatoon3/bootstrap.mjs');", '/* stubbed bootstrap */');
+  const document = {
+    visibilityState: 'visible', body: {},
+    getElementById: id => id === 'inkwave-cache-status' ? badge : null,
+    querySelector: sel => sel === '.iw-ui' ? ui : null,
+    createElement: () => ({ addEventListener(type, fn) { this[type] = fn; } }),
+    addEventListener(type, fn) { docListeners.set(type, fn); },
+  };
   const sandbox = {
-    URL,
-    URLSearchParams,
-    Date,
-    WeakMap,
-    WeakSet,
-    Promise,
-    MessageChannel,
-    setTimeout: fn => { queueMicrotask(fn); return 1; },
-    clearTimeout() {},
-    requestAnimationFrame: fn => fn(),
-    requestIdleCallback: fn => fn(),
-    performance: { now: () => 1, mark() {}, getEntriesByName: () => [], getEntriesByType: () => [] },
+    URL, URLSearchParams, Date: clock, WeakMap, WeakSet, Promise,
+    setTimeout(fn, delay) { timers.set(++timerID, { fn, delay }); return timerID; },
+    clearTimeout(id) { timers.delete(id); },
+    requestAnimationFrame: fn => queueMicrotask(fn), requestIdleCallback: fn => idle.push(fn),
+    performance: { now: () => 1, mark() {}, getEntriesByName: () => [] },
     console,
-    MutationObserver: class { observe() {} disconnect() {} },
-    window: { isSecureContext: true },
-    location: { href: 'https://example.test/inkwave/', search: '', reload() { reloadCalls++; } },
-    navigator: {
-      onLine: true,
-      serviceWorker: {
-        controller: { postMessage() {} },
-        ready: Promise.resolve(registration),
-        register: async () => registration,
-        addEventListener(t, fn) { swListeners.set(t, fn); },
-      },
-    },
-    document: {
-      visibilityState: 'visible',
-      body: {},
-      getElementById: id => id === 'inkwave-cache-status' ? badgeEl : null,
-      querySelector: sel => sel === '.iw-ui' ? uiEl : null,
-      createElement: () => ({ addEventListener(t, fn) { if (t === 'click') this._onClick = fn; } }),
-      addEventListener(t, fn) { docListeners.set(t, fn); },
-    },
-    addEventListener() {},
+    MutationObserver: class { constructor(fn) { observers.push(fn); } observe() {} disconnect() {} },
+    window: { isSecureContext: true, __G: G },
+    location: { href: 'https://example.test/inkwave/', search: '',
+      reload() { reloads.push([ui.dataset.screen, G.mode, document.visibilityState, navigator.onLine]); } },
+    navigator, document, addEventListener(type, fn) { listeners.set(type, fn); },
   };
   await vm.runInNewContext(`(async () => {\n${body}\n})()`, sandbox);
+  if (monotonic) sandbox.performance.now = monotonic;
   sandbox.window.__inkwaveStartup.engineReady({ bootMs: 10 });
-  await new Promise(r => setImmediate(r));
+  assert.equal(idle.length, 1);
+  await idle.shift()();
   assert.equal(typeof buttonClick, 'function', 'update apply button should be mounted');
-  buttonClick();
-  assert.equal(skipWaitingCalls, 1);
-  assert.equal(reloadCalls, 0);
-  swListeners.get('controllerchange')();
-  assert.equal(reloadCalls, 1);
-  assert.equal(typeof docListeners.get('visibilitychange'), 'function');
-  assert.equal(updateCalls, 0);
+  return {
+    sends, reloads, waiting, registration, badge, navigator, document,
+    get updateCalls() { return updateCalls; },
+    click() { buttonClick(); },
+    changeScreen(screen, mode) { ui.dataset.screen = screen; G.mode = mode; observers[0](); },
+    activate(controller = waiting) {
+      if (registration.waiting === controller) registration.waiting = null;
+      sw.controller = controller;
+      registration.active = controller;
+      swListeners.get('controllerchange')();
+    },
+    expire() {
+      const rows = [...timers.entries()].filter(([, timer]) => timer.delay === 30000);
+      assert.equal(rows.length, 1, 'one bounded activation wait');
+      const [[id, timer]] = rows;
+      timers.delete(id); timer.fn();
+    },
+    visibility(value) { document.visibilityState = value; docListeners.get('visibilitychange')(); },
+    online(value) { navigator.onLine = value; listeners.get(value ? 'online' : 'offline')(); },
+  };
+}
+
+test('update applies once when its selected worker claims a visible, safe menu', async () => {
+  const f = await startupUpdateFixture();
+  f.click(); f.click();
+  assert.deepEqual(f.sends, ['INKWAVE_SKIP_WAITING']);
+  assert.deepEqual(f.reloads, []);
+  f.activate(); f.activate();
+  f.changeScreen('main', 'menu');
+  assert.deepEqual(f.reloads, [['title', 'menu', 'visible', true]]);
+  assert.equal(f.updateCalls, 0);
+});
+
+test('activation during startup or gameplay waits until the genuine safe menu', async () => {
+  for (const [screen, mode] of [['loading', 'menu'], ['', 'menu'], ['', 'match'], ['pause', 'match'], ['results', 'match'], ['main', 'match']]) {
+    const f = await startupUpdateFixture();
+    f.click();
+    f.changeScreen(screen, mode);
+    f.activate();
+    assert.deepEqual(f.reloads, [], screen);
+    f.changeScreen('results', 'match');
+    assert.deepEqual(f.reloads, [], screen);
+    f.changeScreen('main', 'menu');
+    assert.deepEqual(f.reloads, [['main', 'menu', 'visible', true]], screen);
+  }
+});
+
+test('an old or unrelated controller cannot consume the explicit update intent', async () => {
+  const f = await startupUpdateFixture();
+  f.click();
+  f.activate({});
+  assert.deepEqual(f.reloads, []);
+  f.activate();
+  assert.deepEqual(f.reloads, [['title', 'menu', 'visible', true]]);
+  const noClick = await startupUpdateFixture();
+  noClick.activate(); noClick.changeScreen('main', 'menu');
+  assert.deepEqual(noClick.reloads, []);
+});
+
+test('hidden or offline menus finish the explicit update on foreground reconnect', async () => {
+  const f = await startupUpdateFixture();
+  f.click(); f.visibility('hidden'); f.online(false);
+  f.activate();
+  assert.deepEqual(f.reloads, []);
+  f.visibility('visible');
+  assert.deepEqual(f.reloads, []);
+  f.online(true);
+  assert.deepEqual(f.reloads, [['title', 'menu', 'visible', true]]);
+});
+
+test('activation timeout does not authorize a later surprise reload, and a stuck worker can be retried', async () => {
+  const late = await startupUpdateFixture();
+  late.click(); late.expire(); late.activate();
+  assert.deepEqual(late.reloads, []);
+  late.changeScreen('main', 'menu');
+  assert.deepEqual(late.reloads, []);
+
+  const retry = await startupUpdateFixture();
+  retry.click(); retry.expire(); retry.click();
+  assert.deepEqual(retry.sends, ['INKWAVE_SKIP_WAITING', 'INKWAVE_SKIP_WAITING']);
+  retry.activate();
+  assert.deepEqual(retry.reloads, [['title', 'menu', 'visible', true]]);
+});
+
+test('fallbacks keep an explicit menu click, never reload from a detached match button', async () => {
+  const stale = await startupUpdateFixture();
+  stale.registration.waiting = null;
+  stale.changeScreen('pause', 'match');
+  stale.click();
+  assert.deepEqual(stale.reloads, []);
+  stale.changeScreen('main', 'menu');
+  stale.click();
+  assert.deepEqual(stale.reloads, [['main', 'menu', 'visible', true]]);
+  const failure = await startupUpdateFixture({ failSend: true });
+  failure.click();
+  assert.deepEqual(failure.reloads, [['title', 'menu', 'visible', true]]);
+});
+
+test('an acknowledged update cannot reload once an unrelated worker has taken over', async () => {
+  const f = await startupUpdateFixture();
+  f.click(); f.changeScreen('results', 'match'); f.activate();
+  f.activate({ other: true }); f.changeScreen('main', 'menu');
+  assert.deepEqual(f.reloads, []);
+  f.activate(); // even a later event for the retired target needs a new click
+  assert.deepEqual(f.reloads, []);
+});
+
+test('controllerchange may precede an expired timeout task after tab suspension', async () => {
+  let now = 100000;
+  const clock = class extends Date { static now() { return now; } };
+  const f = await startupUpdateFixture({ clock });
+  f.click(); f.visibility('hidden'); now += 61000;
+  f.activate(); f.visibility('visible');
+  assert.deepEqual(f.reloads, []);
+});
+
+test('monotonic expiry guards clock rollback but does not expire an acknowledged long match', async () => {
+  let wall = 100000, elapsed = 10;
+  const clock = class extends Date { static now() { return wall; } };
+  const f = await startupUpdateFixture({ clock, monotonic: () => elapsed });
+  f.click(); wall -= 1000; elapsed += 31000; f.activate();
+  assert.deepEqual(f.reloads, []);
+
+  const during = await startupUpdateFixture({ clock, monotonic: () => elapsed });
+  during.click(); during.changeScreen('loading', 'menu'); during.activate();
+  during.changeScreen('', 'match'); wall += 300000; elapsed += 300000;
+  during.changeScreen('results', 'match');
+  assert.deepEqual(during.reloads, []);
+  during.changeScreen('main', 'menu');
+  assert.deepEqual(during.reloads, [['main', 'menu', 'visible', true]]);
 });

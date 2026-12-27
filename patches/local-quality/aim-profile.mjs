@@ -1,3 +1,5 @@
+import { legacyPadToS3 } from '../splatoon3/runtime/pad-sensitivity.mjs';
+
 // Splatoon 3 independent aim-control profiles for TV/Tabletop and Handheld modes.
 //
 // In Splatoon 3 (Ver. 11.3.0), the Options menu maintains two independent
@@ -166,4 +168,54 @@ export function applyAimSettingsChange(settings, partial) {
   // 5. Keep active flat values synchronized for existing consumers
   syncActiveAimValues(settings);
   return settings;
+}
+
+
+const SETTINGS_KEY = 'inkwave.settings';
+const record = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+
+export function persistSettingsChange(getStorage, local, partial) {
+  try {
+    const storage = getStorage();
+    const text = storage.getItem(SETTINGS_KEY);
+    let stored;
+    try { stored = JSON.parse(text); } catch { /* replace malformed settings as on startup */ }
+    // Keep live settings in this tab; apply the explicit edit to the latest
+    // durable settings instead of persisting this tab's whole stale object.
+    const latest = record(stored) ? { ...local, ...stored, aimProfiles: stored.aimProfiles } : { ...local };
+    if (record(stored) && stored.padSensitivityScale !== 's3') {
+      // A legacy replacement can arrive after boot. Preserve its old gains
+      // using the same conversion as startup before adding this settings edit.
+      const gain = (value, fallback = 1) => Number.isFinite(value) ? Math.max(.2, Math.min(3, value)) : fallback;
+      latest.padSensitivity = gain(stored.padSensitivity);
+      migrateAimProfiles(latest);
+      for (const mode of ['tv', 'handheld']) {
+        const profile = latest.aimProfiles[mode];
+        const value = gain(profile.padSensitivity, latest.padSensitivity);
+        delete profile.padLegacyGain;
+        if (value < .5 || value > 2) profile.padLegacyGain = value;
+        profile.padSensitivity = legacyPadToS3(value);
+      }
+      latest.padSensitivityScale = 's3';
+      syncActiveAimValues(latest);
+    } else migrateAimProfiles(latest);
+
+    let durable = partial;
+    // Flat values are edits to the profile selected in the acting tab.
+    // Keep an independently selected profile on disk unless this edit
+    // explicitly selects one or resets the profiles.
+    if (partial.aimProfiles !== null && !['tv', 'handheld'].includes(partial.aimProfile) && latest.aimProfile !== local.aimProfile) {
+      const mode = local.aimProfile;
+      const profile = { ...partial.aimProfiles?.[mode] };
+      for (const key of AIM_PROFILE_KEYS) if (Object.hasOwn(partial, key)) {
+        if (durable === partial) durable = { ...partial };
+        if (!Object.hasOwn(profile, key)) profile[key] = partial[key];
+        delete durable[key];
+      }
+      if (durable !== partial) durable.aimProfiles = { ...partial.aimProfiles, [mode]: profile };
+    }
+    applyAimSettingsChange(latest, durable);
+    storage.setItem(SETTINGS_KEY, JSON.stringify(latest));
+    return true;
+  } catch { return false; }
 }

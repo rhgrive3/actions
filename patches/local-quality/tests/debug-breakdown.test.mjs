@@ -21,6 +21,17 @@ test('a steady warm-up of the device does not become the cost of an arm', () => 
   assert.equal(summarizeBlocks([block('base', 10), { arm: 'ink', gap: [5], gpu: [], cpu: [] }]).ink.dgpu, null, 'no GPU sample is not 0 ms');
 });
 
+test('draw counter averages are weighted by finite samples and invariant to block order', () => {
+  const block = (callsSum,callsN,trisSum,trisN) => ({arm:'base',gap:[16,16],gpu:[],cpu:[],callsSum,callsN,trisSum,trisN});
+  const small=block(10,1,0,1), large=block(90,3,300,2), empty=block(0,0,0,0);
+  for (const blocks of [[small,large,empty],[empty,large,small]]) {
+    const {calls,tris,callsN,trisN,frames}=summarizeBlocks(blocks).base;
+    assert.deepEqual({calls,tris,callsN,trisN,frames},{calls:25,tris:100,callsN:4,trisN:3,frames:6});
+  }
+  const {calls,tris,callsN,trisN}=summarizeBlocks([empty]).base;
+  assert.deepEqual({calls,tris,callsN,trisN},{calls:null,tris:null,callsN:0,trisN:0});
+});
+
 // A 60 Hz display whose draw time depends on what is visible and on resolution.
 function fixture({ timer = true } = {}) {
   let clock = 1000, ratio = 1, frozen = false, disposed = 0, synced = 0;
@@ -89,6 +100,11 @@ test('each arm recovers the known cost of what it removes, and everything is res
   assert.equal(d.noDraw.gap.mean, 16);
   assert.ok(d.res125.dgpu.median > 0 && d.res60.dgpu.median < 0);
   assert.ok(d.base.frames >= 6);
+  assert.equal(d.base.calls,6);assert.equal(d.base.tris,60);
+  assert.equal(d.base.callsN,d.base.cpu.n);assert.equal(d.base.trisN,d.base.cpu.n);
+  assert.equal(report.live.live.callsN,report.live.live.cpu.n);
+  assert.equal(report.live.liveNoDraw.calls,null);assert.equal(report.live.liveNoDraw.callsN,0);
+  assert.match(report.drawCounterSample,/not total GPU commands/);
   assert.ok(report.live.live.gap.n > 0 && report.live.live.jsMs === 5 && report.live.liveNoDraw.gpu === null);
   assert.equal(breakdownRows(report).find(r => r.arm === 'chars').gpu, 4);
   assert.equal(breakdownRows(report).find(r => r.arm === 'inkCore').gpu, 1, 'switching the saving off costs time');

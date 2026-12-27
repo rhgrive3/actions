@@ -368,6 +368,8 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
     if ((idle.meta?.bots || 0) > 0)
       cautions.push('AI bots active (' + idle.meta.bots + '); idle baseline includes bot activity');
     const diff=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)?round(a-b):null;
+    if (!idle.drawCalls || !fire.drawCalls || !idle.triangles || !fire.triangles)
+      cautions.push('Draw counters have missing samples in one or both captures');
     const scopes=new Set([...Object.keys(idle.ownerMeanMs),...Object.keys(fire.ownerMeanMs)]);
     const extra=Object.fromEntries([...scopes].map(k=>[
       k,round((fire.ownerMeanMs[k]||0)-(idle.ownerMeanMs[k]||0))
@@ -388,8 +390,8 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
         p95FrameGapMs:round((fire.frameGapMs?.p95||0)-(idle.frameGapMs?.p95||0)),
         avgGameFrameWorkMs:round((fire.gameFrameWorkMs?.mean||0)-(idle.gameFrameWorkMs?.mean||0)),
         avgGapMinusWorkMs:diff(fire.gapMinusWorkMs?.mean,idle.gapMinusWorkMs?.mean),
-        avgDrawCalls:round((fire.drawCalls?.mean||0)-(idle.drawCalls?.mean||0)),
-        avgTriangles:round((fire.triangles?.mean||0)-(idle.triangles?.mean||0)),
+        avgDrawCalls:diff(fire.drawCalls?.mean,idle.drawCalls?.mean),
+        avgTriangles:diff(fire.triangles?.mean,idle.triangles?.mean),
         gpuSceneMeanMs:diff(fire.gpuSceneCommandsMs?.mean,idle.gpuSceneCommandsMs?.mean),
         gpuSceneP50Ms:diff(fire.gpuSceneCommandsMs?.p50,idle.gpuSceneCommandsMs?.p50),
         gpuPaintMeanMs:diff(fire.gpuPaintCommandsMs?.mean,idle.gpuPaintCommandsMs?.mean),

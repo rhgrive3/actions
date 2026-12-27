@@ -8,6 +8,7 @@
 //   flying ink shapes                                 loaded again (FX.reloadInkVolumes)
 //   ink atlas                                         drawn again from the ink log
 //   fine ink pages                                    drawn again from their records
+//   shader programs                                   as at the start of a match (_warmCharacters)
 // Everything else still has its CPU arrays and Three sends it on first use.
 //
 // Any doubt ends in the reload screen shown before this existed: the picture
@@ -110,6 +111,15 @@ async function reloadStage(world, applyQuality) {
   if (!world.textureProfile) throw Error('Stage not loaded: ' + (world.metrics.qualityError || 'cancelled'));
 }
 
+// A match starts with every program linked and drawn once. The new context has
+// none of them; without this each one stops the resumed match at its first use.
+async function prepareDraws(game, m, current) {
+  m._contextRebuilding = true;
+  for (const { character } of m.actors) if (character) character._warmed = null; // prepared once, for the lost context
+  try { await game._warmCharacters?.(m, { current }); }
+  finally { m._contextRebuilding = false; }
+}
+
 /** For a match whose Worker is ready, before its first step.
  *  apply, deps: the page's own answer to a changed quality setting. The object made
  *  here outlives the match, so nothing it holds may be made where the match starts:
@@ -184,8 +194,6 @@ export function createContextResume(game, G, applyQuality, env = globalThis) {
     await reloadStage(world, applyQuality);
     await G.fx?.inkVolumeReady; // asked for again by _rebuildContextTargets
     await step();
-    const inkWarm = G.fx?.warmMatchInk?.(m, current);
-    if (inkWarm) { await inkWarm; await step(); }
     await redrawInk(paint, m._inkLog, step);
     paint.nativeDetail?.contextRestored();
     r._iwPaintWarmGl = null;
@@ -201,6 +209,15 @@ export function createContextResume(game, G, applyQuality, env = globalThis) {
     await linked;
     await step();
     R._contextLost = R._contextLostInMatch = false;
+    // The whole scene is new to this context. Draw it once and wait for the GPU,
+    // so that the time set aside for the hidden rest is spent on the rest.
+    R.render();
+    r.setRenderTarget(null);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    r.setRenderTarget(target);
+    await step();
+    await prepareDraws(game, m, current);
+    await step();
     R.render(); // a paused touch device draws no frame of its own
     if (R._contextLost || !current()) throw Error('Context lost while drawing');
     m._contextResumeMs = Math.round(env.performance.now() - own.since);

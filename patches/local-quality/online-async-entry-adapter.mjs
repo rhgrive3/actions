@@ -1,4 +1,4 @@
-// Build-only online entry ownership. No clipboard I/O, relay, geometry or theme
+// Build-only online entry and lobby clipboard ownership. No relay, geometry or theme
 // changes: keep code-entry input mode in sync and retire stale clipboard actions.
 export function adaptOnlineAsyncEntry(rel, code) {
   if (rel !== 'src/ui/menus.js') return code;
@@ -45,5 +45,32 @@ export function adaptOnlineAsyncEntry(rel, code) {
   once("    codeInput.addEventListener('input', () => {\n      if (st.busy) return;", "    codeInput.addEventListener('input', () => {\n      if (st.busy) return;\n      st.clipboardRevision++;", 'native edit');
   once("if (k === 'Delete') { st.code[st.caret] = '';", "if (k === 'Delete') { st.clipboardRevision++; st.code[st.caret] = '';", 'keyboard delete');
   once("if (dir === 'alt') { st.code = ['', '', '', '', ''];", "if (dir === 'alt') { st.clipboardRevision++; st.code = ['', '', '', '', ''];", 'controller clear');
-  return code.slice(0, start) + online + code.slice(end);
+  let lobby = code.slice(end);
+  const lobbyOnce = (before, after, label) => {
+    if (lobby.split(before).length !== 2) throw new Error('lobby clipboard: expected one ' + label);
+    lobby = lobby.replace(before, after);
+  };
+  lobbyOnce(`    const copyCode = () => {
+      const c = (net && net.code) || code;
+      const ok = () => {`, `    let copyIntent = 0;
+    const copyCode = () => {
+      const c = (net && net.code) || code;
+      const screenToken = this._swapToken;
+      const currentRoom = () => S.alive && !S.launching && !this._leavingRoom &&
+        this.current === 'lobby' && this._scr?.el === el && this._swapToken === screenToken &&
+        (G.net || null) === net &&
+        ((net && net.code) || code) === c;
+      if (!currentRoom()) return;
+      const intent = ++copyIntent;
+      const ownsCopy = () => intent === copyIntent && currentRoom();
+      const ok = () => {
+        if (!ownsCopy()) return;`, 'room/gesture ownership');
+  lobbyOnce('      const fallback = () => {\n        let done = false;',
+    '      const fallback = () => {\n        if (!ownsCopy()) return;\n        let done = false;', 'stale fallback guard');
+  lobbyOnce(`      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(c).then(ok, fallback);
+      else fallback();`, `      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try { navigator.clipboard.writeText(c).then(ok, fallback); }
+        catch { fallback(); }
+      } else fallback();`, 'synchronous rejection fallback');
+  return code.slice(0, start) + online + lobby;
 }

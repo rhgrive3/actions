@@ -32,27 +32,75 @@ const badge = document.getElementById('inkwave-cache-status');
 const offlineText = () => navigator.onLine === false ? 'オフラインです。保存済みデータを確認しています。' : 'ゲームを準備しています…';
 if (status) status.textContent = offlineText();
 let menuObserver, profileTimeout, registrationPending = false, registered = false, engine = null, startupFailed = false, updateAvailable = false;
-let activeRegistration = null, applyingUpdate = false, lastUpdateCheck = 0;
+let activeRegistration = null, updateRequest = null, lastUpdateCheck = 0;
 const updateText = '更新データを準備しました。';
 const failureText = () => navigator.onLine === false ? '起動に必要なデータが保存されていません。通信が戻ってから開き直してください。' : 'ゲームの読み込みに失敗しました。通信を確認して開き直してください。';
 const menuVisible = () => ['title', 'main'].includes(document.querySelector('.iw-ui')?.dataset.screen);
+// DOM is cleared as loading starts, before the engine enters match mode.
+const updateSafe = () => menuVisible() && (window.__G?.mode ?? 'menu') === 'menu' &&
+  document.visibilityState !== 'hidden' && navigator.onLine !== false;
+const updateConfirmLimit = 30000;
+const waitingForUpdate = () => {
+  const waiting = activeRegistration?.waiting, controller = navigator.serviceWorker?.controller;
+  return waiting && controller && waiting !== controller ? waiting : null;
+};
+const retireUpdateRequest = request => {
+  clearTimeout(request.timer);
+  updateRequest = null;
+  updateAvailable = !!waitingForUpdate();
+  updateConnectivity();
+};
+const reconcileUpdateRequest = () => {
+  const request = updateRequest;
+  if (!request || request.reloading) return;
+  // Timers can be held while hidden. Expiry limits acknowledgement only:
+  // a current, already-acknowledged worker may wait until a long match ends.
+  if (request.ready ? request.waiting && request.waiting !== navigator.serviceWorker?.controller :
+      Date.now() >= request.deadline || performance.now() >= request.monotonicDeadline) {
+    retireUpdateRequest(request);
+  }
+};
+const reloadAppliedUpdate = () => {
+  reconcileUpdateRequest();
+  if (!updateRequest?.ready || !updateSafe()) return false;
+  if (!updateRequest.reloading) {
+    updateRequest.reloading = true;
+    location.reload();
+  }
+  return true;
+};
 const applyPendingUpdate = () => {
-  if (applyingUpdate) return;
-  const waiting = activeRegistration?.waiting;
-  if (!waiting) { location.reload(); return; }
-  applyingUpdate = true;
-  if (badge) { badge.classList?.remove?.('iw-update-ready'); badge.textContent = '更新を適用しています…'; }
+  reconcileUpdateRequest();
+  if (updateRequest || !updateSafe()) return;
+  const waiting = waitingForUpdate();
+  const request = updateRequest = { waiting, ready: !waiting,
+    deadline: Date.now() + updateConfirmLimit, monotonicDeadline: performance.now() + updateConfirmLimit };
+  if (!waiting) { reloadAppliedUpdate(); return; }
+  // Do not leave the badge permanently disabled if the waiting worker never
+  // takes control. A late controllerchange after expiration is not approval.
+  request.timer = setTimeout(() => {
+    if (updateRequest !== request || request.ready) return;
+    retireUpdateRequest(request);
+  }, updateConfirmLimit);
+  updateConnectivity();
   try { waiting.postMessage({ type: 'INKWAVE_SKIP_WAITING' }); }
-  catch { location.reload(); }
+  catch {
+    clearTimeout(request.timer);
+    // The original explicit click may still reload immediately on a safe
+    // menu, but a failed send creates no controller-bound deferred intent.
+    request.waiting = null;
+    request.ready = true;
+    if (!reloadAppliedUpdate()) retireUpdateRequest(request);
+  }
 };
 const badgeMessage = message => {
   if (!badge) return;
   const show = !!message && menuVisible();
   badge.hidden = !show;
-  badge.classList?.toggle?.('iw-update-ready', show && updateAvailable && !applyingUpdate);
+  badge.classList?.toggle?.('iw-update-ready', show && updateAvailable && !updateRequest);
   if (!show) return;
   badge.textContent = message;
-  if (updateAvailable && !applyingUpdate && typeof document.createElement === 'function' && typeof badge.appendChild === 'function') {
+  if (updateAvailable && !updateRequest && typeof document.createElement === 'function' && typeof badge.appendChild === 'function') {
     const button = document.createElement('button');
     button.id = 'inkwave-update-apply';
     button.type = 'button';
@@ -64,12 +112,18 @@ const badgeMessage = message => {
 let cacheMessage = navigator.onLine === false ? 'オフライン：保存済みデータを使用中' : '';
 const updateConnectivity = () => {
   if (status && !shell?.hidden) status.textContent = startupFailed ? failureText() : offlineText();
-  cacheMessage = (navigator.onLine === false ? 'オフライン：保存済みデータを使用中。' : '') + (updateAvailable ? updateText : '');
+  cacheMessage = (navigator.onLine === false ? 'オフライン：保存済みデータを使用中。' : '') +
+    (updateRequest ? '更新を適用しています…' : updateAvailable ? updateText : '');
   badgeMessage(cacheMessage);
 };
-addEventListener('online', () => { updateConnectivity(); deferRegistration(); cacheStatus(navigator.serviceWorker?.controller, true); });
+addEventListener('online', () => {
+  updateConnectivity();
+  if (reloadAppliedUpdate()) return;
+  deferRegistration(); cacheStatus(navigator.serviceWorker?.controller, true);
+});
 addEventListener('offline', updateConnectivity);
 document.addEventListener?.('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && reloadAppliedUpdate()) return;
   if (document.visibilityState !== 'visible' || !registered || !activeRegistration || !menuVisible() || navigator.onLine === false) return;
   const now = Date.now();
   if (now - lastUpdateCheck < 60000) return;
@@ -129,10 +183,18 @@ function cacheStatus(worker = null, refresh = false) {
   return entry.promise;
 }
 navigator.serviceWorker?.addEventListener?.('controllerchange', () => {
-  updateAvailable = false;
+  reconcileUpdateRequest();
+  const controller = navigator.serviceWorker.controller;
+  if (controller && updateRequest?.waiting === controller && !updateRequest.ready) {
+    clearTimeout(updateRequest.timer);
+    updateRequest.ready = true;
+  }
+  updateAvailable = !!waitingForUpdate();
   updateConnectivity();
   cacheStatus(navigator.serviceWorker.controller, true);
-  if (applyingUpdate) location.reload();
+  // Activation may arrive in loading, play, pause or results. Finish the
+  // explicit update on the next safe menu instead of discarding that state.
+  reloadAppliedUpdate();
 });
 function deferRegistration() {
   if (registered || registrationPending || !engine || !menuVisible()) return;
@@ -191,6 +253,7 @@ function inspectMenu() {
     shell.hidden = true; mark('loading-ui-mounted');
   }
   if (menuVisible()) {
+    if (reloadAppliedUpdate()) return;
     mark('menu-dom');
     requestAnimationFrame(() => { if (menuVisible()) mark('menu-interactive'); });
     deferRegistration();

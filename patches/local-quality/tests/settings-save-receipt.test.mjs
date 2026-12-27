@@ -9,6 +9,7 @@ import { adaptQualitySource, replaceOnce } from '../adapter.mjs';
 import { adaptSettingsHudQueue } from '../settings-hud-queue-adapter.mjs';
 import { applyAimSettingsChange, createDefaultAimProfiles } from '../aim-profile.mjs';
 import { normalizeViewSettings } from '../view-settings.mjs';
+import { persistSettingsChange } from '../aim-profile.mjs';
 
 const compose = rel => {
   const raw = readFileSync(new URL('../../../inkwave-public/' + rel, import.meta.url), 'utf8');
@@ -52,7 +53,7 @@ function fixture(lang = 'en') {
   })()`;
   const {Game, Menus, footer} = vm.runInNewContext(src, {
     G: {mode: 'match'}, LANG: lang, tr: x => x, restartAnim() {},
-    safeCall: fn => fn(), applyAimSettingsChange, normalizeViewSettings,
+    safeCall: fn => fn(), applyAimSettingsChange, normalizeViewSettings, persistSettingsChange,
     notePausedWorldChange() {}, applyRuntimeWorldQuality() {}, refreshEnvironmentBudget() {},
     effectiveQuality() {}, dressingFor() {}, THREE: {},
     performance: {now: () => now},
@@ -60,7 +61,7 @@ function fixture(lang = 'en') {
     clearTimeout(i) { timers.delete(i); }, location: {reload() { reloads++; }},
     localStorage: {
       setItem(k, s) { writes++; if (deny) throw Error('denied'); stored.set(k,s); },
-      getItem() { reads++; throw Error('a save must not do an additional read'); },
+      getItem(k) { reads++; return stored.get(k) ?? null; },
     },
   });
   const game = new Game(), menu = new Menus(), saved = {lastChild: {}, isConnected: true};
@@ -91,7 +92,7 @@ for (const [lang, other] of [['en','ja'], ['ja','en']]) test(`denied language wr
   f.advance(250);
   assert.equal(f.reloads(), 1);
   assert.equal(f.writes(), 2);
-  assert.equal(f.reads(), 0);
+  assert.equal(f.reads(), f.writes(), 'one read per write; receipt checks do not reread');
   assert.equal(f.confirmed().lang, other);
 });
 
@@ -107,7 +108,7 @@ test('a later failed language gesture cannot inherit an earlier reload timer', (
   assert.equal(f.confirmed().lang, 'ja', 'the previous good preference was not rewritten');
   assert.equal(f.game.settings.lang, 'ja');
   assert.equal(f.writes(), 2);
-  assert.equal(f.reads(), 0);
+  assert.equal(f.reads(), f.writes(), 'one read per write; receipt checks do not reread');
 });
 
 test('quality still updates live, but storage failure never pulses Saved or reloads the page', () => {
@@ -129,5 +130,5 @@ test('quality still updates live, but storage failure never pulses Saved or relo
   assert.equal(f.confirmed().quality, 'high');
   assert.equal(f.saved.lastChild.textContent, 'Saved!');
   assert.equal(f.writes(), 3);
-  assert.equal(f.reads(), 0);
+  assert.equal(f.reads(), f.writes(), 'one read per write; receipt checks do not reread');
 });

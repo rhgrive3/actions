@@ -105,8 +105,12 @@ test('actual successful throws retain canonical event type without an arm consum
 
 test('real scoring keeps 1.2 second break, 20/3 points, clean event discriminator and no presentation mutation',()=>{
  const {world,engine}=setup(),r=engine.rule,b=r.state.baskets[0];
- const c=r._newClam('power',0,[0,.55,19],{grounded:false});
- assert.equal(r._tryGoal(c,[0,.55,18],[0,.55,21],{actors:[],floorAt:()=>0,blocked:()=>false}),true);
+ const shooter={id:'scorer',team:0,alive:true,pos:[0,0,19]};
+ const frame={actors:[shooter],floorAt:()=>0,blocked:()=>false};
+ r.state.inventories.scorer={team:0,small:0,power:true};
+ assert.equal(r._throw(shooter,{aim:[0,0,1]},frame),true);
+ const c=r.state.clams.at(-1);
+ assert.equal(r._tryGoal(c,[0,.55,18],[0,.55,21],frame),true);
  assert.equal(b.pendingBreak.remaining,1.2);world.update(engine,0);
  engine.update(1.1,{actors:[],inputs:{},floorAt:()=>0});assert.equal(b.barrierOpen,false);same(engine.counts,[100,100]);
  engine.update(.1,{actors:[],inputs:{},floorAt:()=>0});assert.equal(b.barrierOpen,true);same(engine.counts,[80,100]);
