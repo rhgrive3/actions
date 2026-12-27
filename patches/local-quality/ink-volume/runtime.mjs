@@ -39,6 +39,10 @@ export function animationFrame(age, count, fps) {
   return Math.min(count - 1, Math.max(0, Math.floor(age * fps + 1e-8)));
 }
 
+function updateShownMatrix(force) {
+  if (this.visible) THREE.InstancedMesh.prototype.updateMatrixWorld.call(this, force);
+}
+
 // Bounded frame/LOD batches. No geometry/material allocation in gameplay.
 // No physics, RNG, camera-facing orientation, paint or damage authority here.
 // Frames a newly registered pack stays fully in the render list (texture upload + program compile, as before).
@@ -219,6 +223,8 @@ export class InkVolumes {
             // is zero. Hide both passes before the first scene traversal.
             if (deferUpload) mesh._iwDeferredInk = fringe._iwDeferredInk = true;
             mesh.visible = fringe.visible = asset.showAll;
+            // About 200 batches wait hidden. Only a drawn one needs its world matrix.
+            mesh.updateMatrixWorld = fringe.updateMatrixWorld = updateShownMatrix;
             // Empty batches stay out of the render list (see WARM_FRAMES): an instanced mesh with count 0 draws nothing,
             // but a visible one still costs three.js its program/state/VAO setup and this onBeforeRender's full uniform
             // upload every frame.

@@ -55,6 +55,24 @@ test('passive reads respect hidden parents and native instance counts without ch
   f.root.visible=false;assert.equal(watch.snapshot(f.camera).draws.length,0);assert.equal(f.root.visible,false);
   f.root.visible=true;f.mesh.count=0;assert.equal(watch.snapshot(f.camera).draws.length,0);assert.equal(f.mesh.count,0);watch.restore();
 });
+test('released shapes are read back from the buffers their own draw used, and every draw callback is given back',()=>{
+  const expected=fixture(),known=installHissenCaptureObserver(expected.engine,THREE,{width:100,height:100});
+  expected.engine.begin();expected.engine.submitComposite(expected.source());const wanted=plain(known.snapshot(expected.camera));known.restore();
+  const f=fixture(),watch=installHissenCaptureObserver(f.engine,THREE,{width:100,height:100}),geometry=f.mesh.geometry;
+  const buffers={vertex:geometry.attributes.position.array,index:new Uint16Array(geometry.index.array)};let bound='other',size=1;
+  const gl={CURRENT_PROGRAM:1,VERTEX_ATTRIB_ARRAY_TYPE:2,VERTEX_ATTRIB_ARRAY_SIZE:3,VERTEX_ATTRIB_ARRAY_BUFFER_BINDING:4,ARRAY_BUFFER_BINDING:5,FLOAT:6,ARRAY_BUFFER:7,ELEMENT_ARRAY_BUFFER:8,BUFFER_SIZE:9,
+    getParameter:k=>k===5?bound:'program',getAttribLocation:()=>0,getVertexAttrib:(_l,k)=>({2:6,3:3,4:'vertex'})[k],bindBuffer(_t,b){bound=b;},
+    getBufferParameter:t=>buffers[t===7?bound:'index'].byteLength*size,getBufferSubData(t,_o,out){out.set(buffers[t===7?bound:'index']);}};
+  const draw=()=>f.mesh.onAfterRender({getContext:()=>gl});
+  f.engine.begin();f.engine.submitComposite(f.source());
+  geometry.attributes.position.array=geometry.index.array=null;
+  assert.throws(()=>watch.snapshot(f.camera),/no indexed geometry/);
+  size=2;assert.throws(draw,/do not match/);size=1;assert.equal(bound,'other');
+  draw();assert.equal(bound,'other');assert.equal(Object.hasOwn(f.mesh,'onAfterRender'),false);
+  assert.deepEqual(plain(watch.snapshot(f.camera)),wanted);
+  f.engine.begin();f.engine.submitComposite(f.source());assert(Object.hasOwn(f.mesh,'onAfterRender'));
+  watch.restore();assert.equal(Object.hasOwn(f.mesh,'onAfterRender'),false);assert.equal(geometry.index.array,null);
+});
 test('observer restoration refuses to overwrite a newer owner',()=>{
   const f=fixture(),watch=installHissenCaptureObserver(f.engine,THREE,{width:100,height:100}),observed=f.engine.submitComposite;
   const newer=()=>false;f.engine.submitComposite=newer;assert.throws(()=>watch.restore(),/ownership changed/);assert.equal(f.engine.submitComposite,newer);

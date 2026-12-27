@@ -1,5 +1,7 @@
 import { installDeferredPrograms } from './deferred-programs.mjs';
 import { installNativeDrawRuns } from './native-draw-runs.mjs';
+import { installTwoPassPrograms } from './two-pass-programs.mjs';
+import { installProgramOrder } from './program-order.mjs';
 import { usesBucketSlosherSheet } from '../splatoon3/runtime/projectile-visuals.mjs';
 import { prepareWorkerDetachedSplashes } from '../splatoon3/runtime/match-detached-splashes.mjs';
 
@@ -68,7 +70,9 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null, subscr
     return Promise.resolve();
   }
   const renderer = G?.renderer;
+  installTwoPassPrograms(renderer); // before the draw runs, which wrap it
   installNativeDrawRuns(renderer);
+  installProgramOrder(renderer);
   installDeferredPrograms(renderer, G);
   const gl = renderer?.getContext?.();
   const renderEpoch = renderer?.info;
