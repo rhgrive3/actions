@@ -5,12 +5,121 @@ const FRAME_COLUMNS = ['atMs', 'gapMs', 'calls', 'triangles', 'textures', 'geome
 const FRAME_COUNT = 120;
 export const FLIGHT_COLUMNS = Object.freeze(['s', 'frames', 'longestMs', 'jsMs', 'calls', 'ktris', 'textures', 'geometries', 'programs', 'workerLag', 'shots', 'scale', 'hidden']);
 const KEEP = 90;
+// Three's cache misses and disposals are sparse. Store only numeric IDs,
+// byte counts and known codes. Weak keys must never keep a scene alive.
+function createLossTrace(now, env) {
+  const resources = [], events = [], lifetimes = new WeakMap();
+  let serial = 0, frame = 0, lastDrawMs = null, lastFrameMs = null, lastRender = null;
+  const columns = ['frame','rafMs','bufferData','bufferSubData','bufferBytes','texSubImage2D','texBytes','unknownTexSizes','timedCalls','cpuMs','maxMs','slowestGL','slowestTexture','slowestBytes','slowestAtMs'];
+  const width = columns.length, frames = new Float64Array(width * (FRAME_COUNT + 1));
+  let offset = 0, used = 0;
+  const forceTiming = /[?&]traceUploads=1(?:&|$)/.test(env.location?.search || '');
+  function resource(key, kind, id, owner, bytes, disposed) {
+    const at = Math.round(now()), previous = lifetimes.get(key);
+    const action = disposed ? 'dispose' : previous ? 'register-again' : 'register';
+    if (!disposed) lifetimes.set(key, { at, owner, bytes, id });
+    resources.push([at, frame + 1, kind, action, disposed ? previous?.id ?? id : id,
+      disposed ? previous?.owner ?? null : owner, disposed ? previous?.bytes ?? null : bytes,
+      disposed && previous ? at - previous.at : null]);
+    if (resources.length > 64) resources.shift();
+  }
+  function upload(kind, bytes, started, texture = -1) {
+    frames[offset + (kind === 'bufferData' ? 2 : kind === 'bufferSubData' ? 3 : 5)]++;
+    if (bytes < 0) frames[offset + 7]++;
+    else frames[offset + (texture === -1 ? 4 : 6)] += bytes;
+    if (started === null) return;
+    const elapsed = Math.max(0, now() - started);
+    frames[offset + 8]++;
+    frames[offset + 9] += elapsed;
+    if (elapsed > frames[offset + 10]) {
+      frames[offset + 10] = elapsed;
+      frames[offset + 11] = kind === 'bufferData' ? 1 : kind === 'bufferSubData' ? 2 : 3;
+      frames[offset + 12] = texture;
+      frames[offset + 13] = bytes;
+      frames[offset + 14] = started;
+    }
+  }
+  function row(start) {
+    const out = Array.from(frames.subarray(start, start + width));
+    out[11] = [null, 'bufferData', 'bufferSubData', 'texSubImage2D'][out[11]];
+    if (!out[8]) out[9] = out[10] = null;
+    if (!out[11]) out[12] = out[13] = out[14] = null;
+    if (out[12] === -1) out[12] = null;
+    return out;
+  }
+  return {
+    timing: forceTiming, now, upload,
+    get frameNumber() { return frame; },
+    textureUpload(id, w, h, format, type, start) {
+      // Source payload for ordinary unpacked formats, excluding row padding.
+      // Don't guess for packed, compressed or implementation-specific formats.
+      const channels = format === 6408 ? 4 : format === 6407 ? 3 : format === 33319 ? 2 : format === 6403 ? 1 : 0;
+      const bytes = type === 5121 ? 1 : type === 5126 ? 4 : type === 5131 ? 2 : 0;
+      upload('texSubImage2D', channels && bytes && w && h ? w*h*channels*bytes : -1, start, id);
+    },
+    geometry(g, owner) {
+      if (!owner) return resource(g, 'geometry', g.id, null, null, true);
+      // Logical vertex/index bytes. Shared attributes between geometries count
+      // in each owner, but interleaved positions/normals/UVs count only once.
+      const seen = new Set();
+      let bytes = 0;
+      const add = a => {
+        const data = a?.isInterleavedBufferAttribute ? a.data : a;
+        if (!data || seen.has(data)) return;
+        seen.add(data);
+        bytes += data.array?.byteLength ?? data.releasedBytes ?? 0;
+      };
+      for (const k in g.attributes) add(g.attributes[k]);
+      add(g.index);
+      resource(g, 'geometry', g.id, owner, bytes, false);
+    },
+    texture(key, id, action) {
+      if (!key) return;
+      if (action === 'reuse') {
+        resources.push([Math.round(now()), frame + 1, 'texture', 'reuse', id, lifetimes.get(key)?.id ?? null, null, null]);
+        if (resources.length > 64) resources.shift();
+      } else resource(key, 'texture', id, null, null, action === 'dispose');
+    },
+    event(code, actor, other, match) {
+      const actors = match?.actors;
+      events.push([Math.round(now()), frame + 1, ++serial, code,
+        actor && actors ? actors.indexOf(actor) : -1, other && actors ? actors.indexOf(other) : -1]);
+      if (events.length > 32) events.shift();
+    },
+    frame(time, render, measuring) {
+      this.timing = forceTiming || measuring;
+      lastFrameMs = Math.round(time);
+      if (render?.calls > 0 && (render.frame == null || render.frame !== lastRender)) lastDrawMs = lastFrameMs;
+      lastRender = render?.frame;
+      frames[offset] = ++frame;
+      frames[offset + 1] = lastFrameMs;
+      offset = (offset + width) % frames.length;
+      used = Math.min(used + 1, FRAME_COUNT);
+      frames.fill(0, offset, offset + width);
+    },
+    snapshot() {
+      const rows = [];
+      for (let i = used; i > 0; i--) rows.push(row((offset + frames.length - i*width) % frames.length));
+      // Loss may arrive while the final interval has no new completed frame.
+      const pending = row(offset); pending[0] = frame + 1; pending[1] = null;
+      return {
+        lastFrameMs, lastDrawMs,
+        events: { columns: ['atMs','frame','seq','event','actorSlot','otherSlot'], rows: events.slice() },
+        resources: { columns: ['atMs','frame','kind','action','id','ownerOrSharedTexture','logicalGeometryBytes','lifetimeMs'], rows: resources.slice() },
+        uploads: { columns, rows, pending, scope: 'Three WebGLAttributes and 2D texSubImage2D. CPU timing during breakdown or traceUploads=1.' },
+      };
+    },
+  };
+}
+
 export function createFlightLog({ world, env = globalThis, now = () => env.performance?.now?.() ?? 0 }) {
+  const trace = createLossTrace(now, env);
   const width = FRAME_COLUMNS.length, recent = new Float64Array(width * FRAME_COUNT);
   let cursor = 0, used = 0;
   function frame(time, elapsed) {
     const G = world(), info = G?.renderer?.info, ink = G?.fx?.inkVolumes;
     if (!info) return;
+    trace.frame(time, info.render, !!G.game?._iwBreakdown);
     let i = cursor * width;
     recent[i++] = Math.round(time);
     recent[i++] = Math.round(elapsed * 1000);
@@ -47,7 +156,7 @@ export function createFlightLog({ world, env = globalThis, now = () => env.perfo
     driver.metrics.longest = 0; last = here;
   };
   return {
-    frame, recentFrames, sample, rows: () => rows.slice(), lastAt: () => sampledAt,
+    frame, recentFrames, trace, telemetry: trace.snapshot, sample, rows: () => rows.slice(), lastAt: () => sampledAt,
     start() { if (timer === null) { timer = env.setInterval?.(sample, 1000) ?? null; timer?.unref?.(); } return this; },
     stop() { if (timer !== null) env.clearInterval?.(timer); timer = null; },
   };

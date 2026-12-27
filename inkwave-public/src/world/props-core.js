@@ -1312,13 +1312,15 @@ D.railing = {
   build(B, o) {
     const L = o.length ?? 4, H = o.height ?? 1.0, c = o.color ?? 'railing';
     const n = Math.max(2, Math.round(L / 1.2) + 1);
-    for (let i = 0; i < n; i++) {
+    // A continuous run can reuse the previous section's end post, foot and cap.
+    // Keep its full rails and collider so segment boundaries do not change.
+    for (let i = o.sharedStart ? 1 : 0; i < n; i++) {
       const x = (i / (n - 1)) * L;
       B.cyl('gloss', c, 0.03, H - 0.03, x, (H - 0.03) / 2, 0, { seg: 10, open: true });
       B.lathe('gloss', c, flangeProf(0.075, 0.03), x, 0, 0, { seg: 12 });
     }
     B.cyl('gloss', c, 0.036, L, L / 2, H - 0.018, 0, { rz: HP, seg: 12, open: true });
-    B.sph('gloss', c, 0.04, 0, H - 0.018, 0, { ws: 10, hs: 6 });
+    if (!o.sharedStart) B.sph('gloss', c, 0.04, 0, H - 0.018, 0, { ws: 10, hs: 6 });
     B.sph('gloss', c, 0.04, L, H - 0.018, 0, { ws: 10, hs: 6 });
     B.cyl('gloss', c, 0.021, L, L / 2, H * 0.55, 0, { rz: HP, seg: 8, open: true });
     B.cyl('gloss', c, 0.018, L, L / 2, 0.15, 0, { rz: HP, seg: 8, open: true });
@@ -1608,7 +1610,9 @@ D.acunit = {
       for (const sx of [-1, 1]) B.box('metal', 'darksteel', 0.09, y0, Dd + 0.1, sx * 0.44, y0 / 2, 0, { r: 0.02 });
       B.box('paint', c, W, H, Dd, 0, y0 + H / 2, 0, { round: true, r: 0.05 });
       const yt = y0 + H;
-      B.cyl('paint', 'ink', 0.34, 0.03, 0, yt - 0.01, 0.0, { seg: 24 });
+      // Preserve the exposed disk at yt + .005. Keep its buried back
+      // clear of the moving fan hub, which ends at yt - .02675.
+      B.cyl('paint', 'ink', 0.34, 0.02, 0, yt - 0.005, 0.0, { seg: 24 });
       B.spin('fan', 0, yt + 0.012, 0, { rx: -HP, speed: 9, s: 1.55 });
       B.tor('metal', 'galv', 0.345, 0.024, 0, yt + 0.02, 0, { rx: HP, rs: 5, ts: 28 });
       B.decal('grille', 0.68, 0.68, 0, yt + 0.036, 0, { rx: -HP, tint: 'darksteel' });

@@ -12,19 +12,27 @@ const RENDER_EXPORTS=`
  export {nativeInkGeometry,nativeInkMaterial,nativeDisplay} from './patches/native-stages/runtime/native-render.mjs';
 `;
 function exposeBundledRendering(source){
- const position=marker=>{const at=source.indexOf(marker);assert.ok(at>=0&&at===source.lastIndexOf(marker),'unique emitted native owner marker: '+marker);return at;};
+ const position=marker=>{
+  const matches=[...source.matchAll(marker)];
+  assert.equal(matches.length,1,'unique emitted native owner marker: '+marker);
+  return matches[0].index;
+ };
  const functionBefore=marker=>{
   const declarations=[...source.slice(0,position(marker)).matchAll(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g)];
   assert.ok(declarations.length,'emitted function owner: '+marker);return declarations.at(-1)[1];
  };
- const classes=[...source.slice(0,position('native-game-ink')).matchAll(/\bvar\s+([A-Za-z_$][\w$]*)=class\s+extends\b/g)];
+ // A self-reference in static create() gives the class expression an
+ // internal name. Export its top-level binding in either emitted form.
+ const classes=[...source.slice(0,position(/native-game-ink/g)).matchAll(/\bvar\s+([A-Za-z_$][\w$]*)=class(?:\s+[A-Za-z_$][\w$]*)?\s+extends\b/g)];
  assert.ok(classes.length,'emitted ink mesh owner');
  // Export existing bundle bindings only inside this VM. No shipped helper
  // body is replaced, reconstructed or substituted by authored source.
  return source+'\nexport{'+[
-  classes.at(-1)[1]+' as NativeInkMesh',functionBefore('userData.nativeTile=')+' as partitionNativeInk',
-  functionBefore('"nativeFaceSize",2')+' as nativeInkGeometry',functionBefore('native-ink-overlay-v')+' as nativeInkMaterial',
-  functionBefore('native-source-display')+' as nativeDisplay',
+  classes.at(-1)[1]+' as NativeInkMesh',
+  // The assignment identifies partitioning. A later coverage check uses ===.
+  functionBefore(/userData\.nativeTile=(?!=)/g)+' as partitionNativeInk',
+  functionBefore(/"nativeFaceSize",2/g)+' as nativeInkGeometry',functionBefore(/native-ink-overlay-v/g)+' as nativeInkMaterial',
+  functionBefore(/native-source-display/g)+' as nativeDisplay',
  ].join(',')+'};\n';
 }
 export async function nativeFixture(options={}){

@@ -96,11 +96,11 @@ export function register(D, H) {
 }
 
 const rails = [];
-const railRun = (x, y, z0, z1, rotY) => { for (let z = z0; z < z1 - 0.5; z += 12) rails.push({ type: 'railing', pos: [x, y, rotY === ALONG_Z ? z : z1 - (z - z0)], rotY, length: Math.min(12, z1 - z), height: 1.0, color: 'railing', mirror: false }); };
+const railRun = (x, y, z0, z1, rotY) => { for (let z = z0; z < z1 - 0.5; z += 12) rails.push({ type: 'railing', pos: [x, y, rotY === ALONG_Z ? z : z1 - (z - z0)], rotY, sharedStart: z > z0, length: Math.min(12, z1 - z), height: 1.0, color: 'railing', mirror: false }); };
 railRun(X.west + 0.3, 1.2, Z.south + 0.6, NORTH_FACE_Z, ALONG_Z);
 railRun(X.east - 0.3, 1.2, Z.south + 0.6, NORTH_FACE_Z, ALONG_Z);
 for (const [x0, x1] of [[X.west + 0.6, X.f1[1]], [X.f2[0], X.east - 0.6]]) {
-  for (let x = x0; x < x1 - 0.5; x += 12) rails.push({ type: 'railing', pos: [x, 1.2, Z.south + 0.3], rotY: 0, length: Math.min(12, x1 - x), height: 1.0, color: 'railing', mirror: false });
+  for (let x = x0; x < x1 - 0.5; x += 12) rails.push({ type: 'railing', pos: [x, 1.2, Z.south + 0.3], rotY: 0, sharedStart: x > x0, length: Math.min(12, x1 - x), height: 1.0, color: 'railing', mirror: false });
 }
 
 export const PLACEMENTS = [

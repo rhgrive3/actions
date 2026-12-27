@@ -7,6 +7,9 @@ import * as contextLoss from '../../patches/local-quality/context-loss.mjs';
 export const ENGINE_EMITTED_LEAVES = Object.freeze({
   '../../splatoon3/runtime/alternate-weapon-kits-data.mjs':'patches/splatoon3/runtime/alternate-weapon-kits-data.mjs',
   './native-projectile-sweep.mjs':'patches/native-stages/runtime/native-projectile-sweep.mjs',
+  './native-face-layers.mjs':'patches/native-stages/runtime/native-face-layers.mjs',
+  './native-zfighting-profiles.mjs':'patches/native-stages/runtime/native-zfighting-profiles.mjs',
+  './objective-layouts.mjs':'patches/native-stages/runtime/objective-layouts.mjs',
 });
 // Only external preparation and resource fault hooks. The production engine's
 // internal publication, allocation, cleanup, cancellation and UI code is intact.

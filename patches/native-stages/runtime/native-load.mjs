@@ -281,9 +281,15 @@ async function prebuiltCompressedTexture(variant,packs,renderer,signal,limit,rgb
 /** Same bound as the PNG path's resize: start the chain at the first level within the cap. */
 export function capMipLevels(texture,limit){
  const mips=texture.mipmaps;if(!Number.isFinite(limit)||!mips?.length)return;
- let drop=0;while(drop<mips.length-1&&Math.max(mips[drop].width,mips[drop].height)>limit)drop++;
+ const drop=mipIndex(mips,limit);
  if(!drop)return;
  texture.mipmaps=mips.slice(drop);texture.image={width:texture.mipmaps[0].width,height:texture.mipmaps[0].height};
+ // The transcoder still returned every level. Release discarded buffers now,
+ // before the next decode, unless an upload still needs a view of that buffer.
+ for(let i=0;i<drop;i++){
+  const buffer=mips[i].data?.buffer;
+  if(buffer?.byteLength&&!texture.mipmaps.some(m=>m.data?.buffer===buffer))buffer.transfer?.(0);
+ }
 }
 export async function loadNativeTextures(id,data,renderer,quality,signal,textureLimit,previousTextures=null){
  const trackRenderer=renderer&&typeof renderer==='object';

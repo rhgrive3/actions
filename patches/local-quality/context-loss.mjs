@@ -175,14 +175,20 @@ function earlierLosses(last) {
  * `shownAt` is when the page last came back from the background (null: never).
  * The page owner tracks it from startup, long before the first native stage.
  */
-export function watchNativeContextLoss(canvas, isNative, { env = globalThis, describe = () => null, world = null, shownAt = () => getPlatformLifecycle().shownAt, now = () => Date.now() } = {}) {
+export function watchNativeContextLoss(canvas, isNative, { env = globalThis, describe = () => null, world = null, on = null, shownAt = () => getPlatformLifecycle().shownAt, now = () => Date.now() } = {}) {
   if (!canvas) return;
   if (canvas.__nativeGpuWatch) { Object.assign(canvas.__nativeGpuWatch, { isNative, describe }); return; }
   const watch = canvas.__nativeGpuWatch = { isNative, describe }, clock = () => env.performance?.now?.() ?? 0;
   // Kept from the start, so the record shows what led up to a loss.
   const flight = world ? createFlightLog({ world, env }).start() : null, game = world?.()?.game;
   if (game && flight) game.flightLog = flight;
+  const trace = watch.trace = flight?.trace;
+  const off = trace && on ? [
+    on('splatted', e => trace.event('splatted', e?.victim, e?.attacker, world()?.match)),
+    on('respawn', e => trace.event('respawn', e?.actor, null, world()?.match)),
+  ] : [];
   const lost = event => {
+    const atMs = clock();
     const native = !!watch.isNative();
     const doc = env.document, at = now(), shown = shownAt(), back = Number.isFinite(shown) ? at - shown : null;
     const background = !!doc?.hidden || (back !== null && back < BACKGROUND_GRACE_MS);
@@ -208,6 +214,21 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
       try { const G = world(); before.memory = estimateGpuMemory(G, G.game?.R); } catch { /* the stage is half built */ }
     }
     const loss = { at, background, hidden: !!doc?.hidden, sinceShownS: back === null ? null : Math.round(back / 1000), pageAgeS: Math.round((env.performance?.now?.() ?? 0) / 1000), native, message: event?.statusMessage || null, ...detail, ...circumstances, ...before, ...safety };
+    if (trace) {
+      const renderer = game?.R;
+      loss.telemetry = { ...flight.telemetry(), atMs, event: event?.type ?? 'webglcontextlost',
+        eventTimeStamp: event?.timeStamp ?? null, visibility: doc?.visibilityState ?? null,
+        renderer: renderer?._contextResuming ? 'resuming' : renderer?._contextLostInMatch ? 'stopped' : 'waiting' };
+      watch.ready = () => {
+        if (loss.telemetry.readyMs != null) return;
+        loss.telemetry.readyMs = clock();
+        // Another tab or another loss may now own the saved record.
+        const saved = lastNativeContextLoss(store);
+        if (saved?.at === at && saved.telemetry?.atMs === atMs) {
+          try { store?.setItem(LOSS_KEY, JSON.stringify(loss)); } catch { /* private mode */ }
+        }
+      };
+    }
     // What the practice range noted in the last seconds: which knockouts, and when.
     const events = world?.()?.game?.practiceGraphics?.events?.();
     if (events) loss.events = events;
@@ -251,5 +272,5 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
     explain();
   };
   canvas.addEventListener('webglcontextlost', lost, false);
-  return () => { canvas.removeEventListener('webglcontextlost', lost, false); flight?.stop(); canvas.__nativeGpuWatch = canvas.__nativeGpuResumed = null; };
+  return () => { canvas.removeEventListener('webglcontextlost', lost, false); flight?.stop(); canvas.__nativeGpuWatch = canvas.__nativeGpuResumed = null; for (const unsubscribe of off) unsubscribe?.(); };
 }

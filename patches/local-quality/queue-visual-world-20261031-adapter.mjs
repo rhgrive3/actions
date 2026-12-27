@@ -163,6 +163,8 @@ export function adaptQueueVisualWorld20261031(rel, code) {
       : createMuralTexture(map.layout || map.id).then(value => ({ ok: true, value }), error => ({ ok: false, error }));`, 'native direct boot defers unused mural canvas');
     replace("    try { const propRuntime = await import('./world/prop-packs.js'); this.PropKit = propRuntime.PropKit; this.preparePropPacks = propRuntime.preparePropPacks; } catch (e) { console.error('[inkwave] prop kit failed to load', e); this.PropKit = null; }", '    // Legacy prop runtime is acquired only when a legacy stage is requested.', 'native boot avoids legacy prop core');
     replace('    if (this.preparePropPacks && !await this.preparePropPacks(map.layout || map.id, worldCurrent)) return;\n', '', 'move pack preparation into legacy branch');
+    replace('    this.decor = new Decor(scene, level, decorTextures);', `    this.decor = new Decor(scene, level, decorTextures);
+    this._applyLegacyDepth?.(layoutId, [this.levelMesh, this.grateMesh, this.props?.group, this.decor?.group], this.settings.quality);`, 'separate coplanar legacy display faces before upload');
     replace('  async _buildWorld(map, flow = null, theme = null) {', `  async _prepareLegacyPropRuntime(layoutId, current) {
     if (!this.PropKit) {
       const pending = this._legacyPropRuntime || (this._legacyPropRuntime = import('./world/prop-packs.js'));
@@ -174,7 +176,7 @@ export function adaptQueueVisualWorld20261031(rel, code) {
         console.error('[inkwave] prop kit failed to load', e); this.PropKit = null;
       }
       if (!current()) return false;
-      if (runtime) { this.PropKit = runtime.PropKit; this.preparePropPacks = runtime.preparePropPacks; }
+      if (runtime) { this.PropKit = runtime.PropKit; this.preparePropPacks = runtime.preparePropPacks; this._applyLegacyDepth = runtime.applyLegacyDepth; }
     }
     if (!current()) return false;
     return !this.preparePropPacks || await this.preparePropPacks(layoutId, current);

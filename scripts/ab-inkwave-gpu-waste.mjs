@@ -179,7 +179,9 @@ try {
               }
             }
             const mode = (off) => {
-              history.replaceState(null, '', base + (off && disable !== 'none' ? '?iwGpuWasteDisable=' + disable : ''));
+              // dryCoat is a candidate, never on in regular play.
+              const candidate = disable.split(',').includes('dryCoat') ? '?iwTestDryCoat=1' : '';
+              history.replaceState(null, '', base + (off ? (disable !== 'none' ? '?iwGpuWasteDisable=' + disable : '') : candidate));
               window.gwFsOn = !!fsSpec && !off;
               G.scene.traverse((o) => { const m = o.material; for (const x of Array.isArray(m) ? m : m ? [m] : []) x.needsUpdate = true; });
               window.dispatchEvent(new Event('iw-gpu-waste-switch'));

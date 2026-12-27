@@ -33,7 +33,7 @@ test('the pinned LOD oracle is independent of the newer optimized runtime',()=>{
 const lodPrefix=prefix.slice(0,prefix.indexOf('  lodAfterSrc=restoreReviewedLodMemoOwner(lodAfterSrc);'));
 assert.ok(lodPrefix.includes('historical Lod final index allocation'));
 const lodGate=(mutate=x=>x)=>new Function('fs','createHash','replaceOnce','assert',mutate(lodPrefix).replaceAll('import.meta.url',JSON.stringify(url.href))+
- 'return {preDisposal:lodRawSrc,raw:lodCurrentSrc,closure:lodAfterSrc,edits:lodMemoOwnerEdits,restore:restoreReviewedLodMemoOwner,blob:lodBlob};}return benchmarkComposedProductionBuildParity();')(fs,createHash,replaceOnce,assert);
+ 'return {compacted:lodCompactedSrc,preDisposal:lodRawSrc,raw:lodCurrentSrc,closure:lodAfterSrc,edits:lodMemoOwnerEdits,restore:restoreReviewedLodMemoOwner,blob:lodBlob};}return benchmarkComposedProductionBuildParity();')(fs,createHash,replaceOnce,assert);
 const sha=value=>createHash('sha256').update(value).digest('hex');
 
 test('new Lod owner authenticates complete current and predecessor raw sources and normalized closures independently',()=>{
@@ -75,7 +75,7 @@ test('unrelated current Lod source drift cannot pass either full raw identity or
  const gate=lodGate();
  for(const changed of [gate.closure+'\n',gate.closure.replace("const _farCache = new WeakMap();","const _farCache = new Map();")])
   assert.throws(()=>gate.restore(changed),/exact reviewed current Lod memo closure/);
- for(const change of [s=>s+'\n',s=>s.replace("const _farCache = new WeakMap();","const _farCache = new Map();")])
+ for(const change of [s=>s+'\n',s=>s.replace("const _farCache = new WeakMap()","const _farCache = new Map()")])
   assert.throws(()=>run(x=>x,x=>x,x=>x,change),/exact reviewed predecessor or current Lod raw source/);
 });
 
@@ -107,8 +107,18 @@ test('later Lod disposal owner normalizes only its exact independently pinned so
   assert.throws(()=>run(x=>x,x=>x,x=>x,()=>wrong),/exact reviewed predecessor or current Lod raw source/);
 });
 
+test('uniform ink normalization admits only the exact reviewed module and its compacted predecessor',()=>{
+ const current=fs.readFileSync(new URL('../../inkwave-public/src/game/character-lod.js',import.meta.url),'utf8');
+ assert.equal(sha(current),'b5d44534d7e836546015c97f70acd331a1e87acdfe6a6586d382f34e738fcafc');
+ assert.equal(run(),true);
+ for(const wrong of [current.replace('!ink.map','ink.map'),current.replace('cache.delete(geo)','_farCache.delete(geo)'),current.replace("g.deleteAttribute('aMat');",'')]){
+  assert.notEqual(wrong,current);
+  assert.throws(()=>run(x=>x,x=>x,x=>x,()=>wrong),/exact reviewed predecessor or current Lod raw source/);
+ }
+});
+
 test('weapon cache compaction authenticates source and preserves the exact disposal-only predecessor',()=>{
- const gate=lodGate(), current=fs.readFileSync(new URL('../../inkwave-public/src/game/character-lod.js',import.meta.url),'utf8');
+ const gate=lodGate(), current=gate.compacted;
  assert.equal(sha(current),'5bb83ab55d2a497b08699c3db6145c6a0d1cc60ee1ad655fd3760e95e30c1949');
  const start=current.indexOf('// Keep the original conservative culling sphere.');
  const end=current.indexOf('const triCount',start);

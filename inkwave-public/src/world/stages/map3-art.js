@@ -420,7 +420,7 @@ function tidewaterExterior(b) {
     // An inhabited waterside market strip; not a monolithic scenery box.
     for (const [i, z] of [-53, -29, 11, 40].entries()) b.scope(`market-pavilion-${s}-${i}`, 'exterior', () => {
       const x = s * 49, zz = z * s, ground = 1.4;
-      b.chamfer('stone', p.stone, x, -0.6, zz, 9, 4, 9, 0.45);
+      // The 9 m quay already fills the pavilion base up to ground level.
       b.chamfer('wood', p.warm, x, ground + 1.05, zz, 4.4, 2.1, 3.0, 0.24);
       canopy(b, x, ground + 4.4, zz, 7.2, 5.1, false, ['#c75e44', '#ddaa4d', '#37897f', '#e6c788'][i]);
       signBars(b, x, ground + 2.75, zz + 1.6, 3.8, 0.65);
@@ -453,7 +453,7 @@ function kelplineExterior(b) {
   for (const s of [-1, 1]) {
     b.scope(`ferry-terminal-${s}`, 'exterior', () => {
       const x = s * 55, z = s * -30;
-      b.chamfer('stone', p.stone, x, 0, z, 14, 5, 32, 0.4);
+      // The terminal sits on the continuous 17 m quay, including its top cap.
       b.chamfer('metal', p.stone, x, 6.6, z - 6 * s, 11.4, 8.3, 17, 0.35);
       for (let i = -4; i <= 4; i++) {
         const zz = z + i * 1.8;
@@ -486,8 +486,8 @@ function kelplineExterior(b) {
       canopy(b, x, 10.5, z, 8.5, 11.8, true);
       for (let i = -6; i <= 6; i++) b.box('metal', p.metal, x, 10.7, z + i * 0.84, 8.2, 0.06, 0.07);
       b.chamfer('stone', p.stone, x, 0, z, 12, 4.0, 16, 0.4);
-      for (const dz of [-5.9, 5.9]) for (let k = -3; k <= 3; k++) {
-        b.cylinder('metal', p.dark, x + k * 1.5, 3.0, z + dz, 0.065, 1.7);
+      for (const dz of [-5.9, 5.9]) {
+        for (let k = -3; k <= 3; k++) b.cylinder('metal', p.dark, x + k * 1.5, 3.0, z + dz, 0.065, 1.7);
         b.beam('metal', p.warm, [x - 4.7, 3.8, z + dz], [x + 4.7, 3.8, z + dz], 0.09);
       }
     });

@@ -59,7 +59,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "practice-range/stage/props.mjs",
     "sourceInputKey": "upstream/src/world/stages/index.js",
     "sourceSha256": "28db2307f3df512fa28b9b2c13d4b29143c933823437bd7646b23f520e619574",
-    "targetSha256": "7e2f44a39a28683c5e51b411ad0f9f31d77b765fb94fa921f408aee33d169674"
+    "targetSha256": "f67ce3ebb44cd490f8f96b1a552bcb44234f42ca396919da4ed0116981fa31ed"
   },
   {
     "source": "inkwave-public/src/world/stages/index.js",
@@ -104,7 +104,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "practice-range/stage/props.mjs",
     "sourceInputKey": "upstream/src/world/stages/range-data.js",
     "sourceSha256": "659cc654b16f1defa8cc83fe5dd53195e39936f3c8fd99161c829e6206ca0d46",
-    "targetSha256": "7e2f44a39a28683c5e51b411ad0f9f31d77b765fb94fa921f408aee33d169674"
+    "targetSha256": "f67ce3ebb44cd490f8f96b1a552bcb44234f42ca396919da4ed0116981fa31ed"
   },
   {
     "source": "inkwave-public/src/world/stages/range-data.js",

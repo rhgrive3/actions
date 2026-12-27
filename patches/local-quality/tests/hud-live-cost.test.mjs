@@ -112,7 +112,7 @@ test('HUD parts have small layers, and the full-screen veils are not drawn until
 });
 
 test('teammate markers move by whole device pixels, never more than half of one off', () => {
-  const at = hud.indexOf('const dp = globalThis.devicePixelRatio'), code = hud.slice(at, hud.indexOf('\n', hud.indexOf('translate3d(', at)));
+  const at = hud.indexOf('const dp = globalThis.devicePixelRatio'), code = hud.slice(at, hud.indexOf('      if (!on) {', at));
   for (const dpr of [1, 2, 3]) {
     const move = (x, y) => { const el = { style: {} }; Function('globalThis', 'el', 'm', code)({ devicePixelRatio: dpr }, el, { x, y }); return /^translate3d\(([-\d.]+)px,([-\d.]+)px,0\)$/.exec(el.style.transform).slice(1).map(Number); };
     for (let i = -50; i < 400; i++) { const [x, y] = move(i * .173, i * 1.91); for (const [v, want] of [[x, i * .173], [y, i * 1.91]]) {
@@ -130,4 +130,40 @@ test('the cheer and team signal buttons are written only when they appear or dis
   const cheer = /const me=G\.match\?\.local;(const off=.+_catalogueCheer\.hidden=off;)\}/.exec(src('catalogue.mjs'))[1];
   const me = { alive: true, team: 0, specialActive: { id: 'booyahBomb' } };
   count(`(function(){${cheer}}).call(self)`, (el, show) => ({ self: { _catalogueCheer: el, _visible: show }, me, G: { actors: [me] } }));
+});
+
+test('ally marker rotation and translation keep the same rounded values without rewriting the other transform', () => {
+  const code = method(hud, '_updMarkers', '\n  _updPrompt(');
+  const run = Function('globalThis', 'clamp', 'colorVars', 'toHex', 'weaponIcon', 'kindOf',
+    'return ({' + code + '})._updMarkers')({ devicePixelRatio: 2 }, v => Math.max(0, Math.min(1, v)), () => {}, x => x, x => x, x => x);
+  let moves = 0, turns = 0, pos, angle;
+  const marker = {
+    classList: { toggle() {} }, querySelector: () => ({}),
+    style: { setProperty() {}, set transform(v) { moves++; pos = v; } },
+    lastChild: { style: { set transform(v) { turns++; angle = v; } } },
+  };
+  const self = { markers: [marker], _L: {} };
+  const m = { name: 'A', color: '#fff', weapon: 'shooter', onScreen: false, specialReady: false, x: 10.2, y: 20.3, angle: 0 };
+  for (let i = 0; i < 120; i++) {
+    m.angle = i * .02;
+    run.call(self, [m]);
+    assert.equal(pos, 'translate3d(10px,20.5px,0)');
+    assert.equal(angle, 'rotate(' + m.angle.toFixed(3) + 'rad)');
+  }
+  assert.deepEqual([moves, turns], [1, 120]);
+  for (let i = 1; i <= 120; i++) {
+    m.x = 10.2 + i;
+    run.call(self, [m]);
+    assert.equal(pos, 'translate3d(' + (10 + i) + 'px,20.5px,0)');
+  }
+  assert.deepEqual([moves, turns], [121, 120]);
+  run.call(self, []);
+  assert.equal(marker.style.display, 'none');
+  m.onScreen = true;
+  run.call(self, [m]);
+  assert.equal(marker.style.display, '');
+  marker.lastChild = { style: { set transform(v) { turns++; angle = v; } } };
+  m.onScreen = false;
+  run.call(self, [m]);
+  assert.deepEqual([moves, turns], [121, 121]);
 });

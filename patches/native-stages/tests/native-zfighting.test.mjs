@@ -259,3 +259,22 @@ test('cutouts, ghost objects and sloping surfaces are not proof of coverage', ()
   assert.equal(coveragePlan(tri, [0, 1, 2], {}, { skipOccluders: new Set(['cover']) }).stats.dedupTrianglesRemoved, 0);
   assert.equal(coveragePlan([[0, 0, 0], [0, 0, 10], [10, 0.03, 0]], [0, 1, 2]).stats.dedupTrianglesRemoved, 0);
 });
+
+test('legacy name-only instructions cannot overwrite a same-named sibling',()=>{
+  const mesh=makeQuad(0,0,1,1,0);
+  const objects=['unique','repeat','repeat','repeat'].map((name,k)=>({
+    active:true,name,vo:k*4,vc:4,io:k*6,ic:6,material:'floor'
+  }));
+  const vertices=new Float32Array(objects.flatMap(()=>mesh.verts));
+  const indices=new Uint32Array(objects.flatMap(()=>mesh.idx));
+  for(const hideObjects of [[],['repeat']]){
+    const plan=prepareNativeZFightingPlan({objects,materials:{}},vertices,indices,{
+      hideObjects,dedupPairs:[['unique','repeat'],['repeat','unique']],
+      biasObjects:[['repeat',.004,-1,-1]],backToBackObjects:['repeat']
+    });
+    assert.equal(plan.hiddenObjects.size,0);
+    assert.equal(plan.overrideByObject.size,0);
+    assert.equal(plan.biasByObject.size,0);
+    assert.equal(plan.stats.dedupPairsChecked,0);
+  }
+});

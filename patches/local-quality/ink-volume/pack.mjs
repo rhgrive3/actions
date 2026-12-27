@@ -53,6 +53,13 @@ export async function restoreVolumeTransport(manifest, bytes) {
   const at = Object.fromEntries(names.map(name => [name, 0])), buffer = new ArrayBuffer(manifest.byteLength), pack = unpackVolumes(manifest, buffer);
   const float = new Float32Array(1), bits = new Int32Array(float.buffer), n3 = [0, 0, 0];
   const dictionary = (name, length) => { const v = s[name].slice(at[name], at[name] += length); return new Float32Array(v.buffer, v.byteOffset, v.length); };
+  // Only levels of the same frame refer to one another. Bound scratch space
+  // by the largest frame, even if GC never runs between animation frames.
+  const vertexCount = frame => frame.levels.reduce((n, l) => n + l.positions.length / 3, 0);
+  let capacity = 0;
+  for (const p of pack.patterns) for (const frame of p.frames) capacity = Math.max(capacity, vertexCount(frame));
+  const P = new Float32Array(capacity * 3), Pbits = new Int32Array(P.buffer), N = new Int16Array(capacity * 3);
+  const Q = new Uint32Array(capacity * 2), mate = new Int32Array(capacity);
   const channel = new MessageChannel(); let resume = null, slice = performance.now();
   channel.port1.onmessage = () => resume();
   try {
@@ -62,14 +69,14 @@ export async function restoreVolumeTransport(manifest, bytes) {
       for (const frame of p.frames) {
         frame.rgba.set(s.rgba.subarray(at.rgba, at.rgba += frame.rgba.length));
         // Vertex records shared by every level of the frame.
-        const total = frame.levels.reduce((n, l) => n + l.positions.length / 3, 0);
-        const P = new Float32Array(total * 3), Pbits = new Int32Array(P.buffer), N = new Int16Array(total * 3), Q = new Uint32Array(total * 2);
+        const total = vertexCount(frame);
+        P.fill(0, 0, total * 3); N.fill(0, 0, total * 3); Q.fill(0, 0, total * 2);
         let base = 0, last = -1;
         for (const l of frame.levels) {
           const I = l.indices, triangles = I.length / 3, count = l.positions.length / 3, front = s.front[at.front++], corners = front * 3;
           // Faces: distance below the highest vertex used so far. The back shell
           // repeats the front triangles with reversed winding.
-          const mate = new Int32Array(count).fill(-1); let next = 0, i = 0;
+          mate.fill(-1, 0, count); let next = 0, i = 0;
           const first = front || triangles;
           for (; i < first * 3; i++) { const d = s.index[at.index++]; I[i] = next - d; if (!d) next++; }
           const frontCount = front ? next : count;
@@ -119,7 +126,14 @@ export async function restoreVolumeTransport(manifest, bytes) {
         if (performance.now() - slice > 12) { await new Promise(done => { resume = done; channel.port2.postMessage(0); }); slice = performance.now(); }
       }
     }
-  } finally { channel.port1.close(); channel.port2.close(); }
+  } finally {
+    channel.port1.close(); channel.port2.close();
+    // Drop private planes before the checksum and GPU copies overlap.
+    // Single-byte streams are borrowed views of the caller's transport.
+    for (const array of [P, N, Q, mate, ...Object.values(s)]) {
+      if (array.buffer !== bytes.buffer) array.buffer.transfer?.(0);
+    }
+  }
   return buffer;
 }
 // Lossless transport changes delivered bytes only. The checksum is always checked
@@ -147,7 +161,9 @@ export async function decodeVolumeBinary(manifest, data) {
     }
   } catch (error) { await reader.cancel().catch(() => {}); throw error; }
   if (length !== byteLength) throw Error('Ink decompression length mismatch');
-  return transport ? restoreVolumeTransport(manifest, bytes) : bytes.buffer;
+  if (!transport) return bytes.buffer;
+  try { return await restoreVolumeTransport(manifest, bytes); }
+  finally { bytes.buffer.transfer?.(0); }
 }
 export async function loadVolumePack(url, { signal } = {}) {
   const response = await fetch(url, { signal }); if (!response.ok) throw Error('Ink pack HTTP ' + response.status);

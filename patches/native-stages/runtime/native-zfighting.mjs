@@ -1,3 +1,4 @@
+import { FACE_LAYERS } from './native-face-layers.mjs';
 import { getNativeZFightingProfile } from './native-zfighting-profiles.mjs';
 export { NATIVE_INK_TOPOLOGY_PROFILES } from './native-zfighting-profiles.mjs';
 
@@ -454,7 +455,16 @@ export function* prepareNativeZFightingPlanSteps(manifest, vertices, indices, ex
 
   const objByName = new Map();
   for (const o of manifest.objects) {
-    if (o.active) objByName.set(o.name, o);
+    if (!o.active) continue;
+    // Name-based legacy operations are valid only for unique labels. Keep
+    // repeated names out of these maps so an override for one source stream
+    // cannot replace a sibling. Baked layers use the manifest index below.
+    objByName.set(o.name, objByName.has(o.name) ? null : o);
+  }
+  for (const [name,o] of objByName) if (!o) {
+    objByName.delete(name);
+    hiddenObjects.delete(name);
+    biasByObject.delete(name);
   }
 
   const stats = {
@@ -542,7 +552,7 @@ export function* prepareNativeZFightingPlanSteps(manifest, vertices, indices, ex
     const skipSet = options?.skipBackToBack instanceof Set ? options.skipBackToBack : null;
     const skipFn = typeof options?.skipBackToBack === 'function' ? options.skipBackToBack : null;
     for (const o of manifest.objects) {
-      if (!o.active || hiddenObjects.has(o.name)) continue;
+      if (!o.active || hiddenObjects.has(o.name) || objByName.get(o.name)!==o) continue;
       if (b2bTargets && !b2bTargets.has(o.name)) continue;
       if (skipSet && skipSet.has(o.name)) continue;
       if (skipFn && skipFn(o, manifest.materials?.[o.material])) continue;
@@ -577,11 +587,66 @@ export function* prepareNativeZFightingPlanSteps(manifest, vertices, indices, ex
     }
   }
 
+  // The offline rows refer only to the immutable, baked display stream.
+  // Neither converted geometry nor custom plans use these triangle numbers.
+  const rows = FACE_LAYERS[manifest.id];
+  let layers;
+  if (!explicitProfile && manifest.geometry?.bakedDedup && rows && rows[0] === manifest.sourceSha256) {
+    layers = decodeFaceLayers(manifest.objects, rows[1], overrideByObject);
+  }
   return {
+    layers,
     active: true,
     hiddenObjects,
     biasByObject,
     overrideByObject,
     stats,
   };
+}
+
+// Only the active stage expands its runs. The high bits of each edit are
+// a triangle ordinal in the original source stream. Layers 5–14 and 16+ are side-
+// dependent, 15 means redundant. A subsequently split ink underlay needs
+// the original ordinals here, before the renderer selects its opaque part.
+export function decodeFaceLayers(objects, text, overrides) {
+  const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const layers=new Map();
+  let cursor=0,owner=0;
+  const read=()=>{
+    let value=0;
+    for(let shift=0;shift<30;shift+=5){
+      const c=alphabet.indexOf(text[cursor++]);
+      if(c<0)break;
+      value|=(c&31)<<shift;
+      if(c<32)return value;
+    }
+    throw Error('Invalid baked face layer');
+  };
+  while(cursor<text.length){
+    owner+=read();
+    const o=objects[owner],count=read(),row=[owner,count*3];
+    let next=0;
+    for(let header=read();header;header=read()){
+      const code=header-1;
+      next+=code>>>3;
+      const tag=code&6,layer=tag===0?1:tag===2?13:tag===4?14:read(),run=code&1?read():1;
+      if(!layer||layer>240||!run||next+run>count)return null;
+      for(let end=next+run;next<end;next++)row.push(next*256+layer);
+    }
+    if(!o?.active||o.dynamic||o.animated||o.movable)continue;
+    const current=overrides?.get(o.name),dropped=current?.dropped;
+    if(dropped){
+      if(dropped.length!==count)continue;
+      let cursor=0,skipped=0,dst=2;
+      for(let k=2;k<row.length;k++){
+        const t=row[k]>>>8;
+        while(cursor<t)if(dropped[cursor++])skipped++;
+        if(!dropped[t])row[dst++]=row[k]-skipped*256;
+      }
+      row.length=dst;
+      row[1]=current.ib.length;
+    }
+    layers.set(o,row);
+  }
+  return layers;
 }

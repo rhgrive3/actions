@@ -1181,6 +1181,37 @@ function xf(g, x = 0, y = 0, z = 0, ry = 0, rx = 0, rz = 0, sx = 1, sy = 1, sz =
 const box = (w, h, d, hex, glow) => prep(new THREE.BoxGeometry(w, h, d), hex, glow);
 const cyl = (rt, rb, h, seg, hex, glow, open = false) => prep(new THREE.CylinderGeometry(rt, rb, h, seg, 1, open), hex, glow);
 const sph = (r, ws, hs, hex, glow) => prep(new THREE.SphereGeometry(r, ws, hs), hex, glow);
+// The primitives above have independent, non-indexed caps. Where a joint
+// sits entirely inside another solid, omit that cap before merging. Keep
+// the original side vertices, winding, colours and facade coordinates.
+function openJoint(g, top, bottom) {
+  const n = g.attributes.normal;
+  let start = 0, end = 0;
+  for (let i = 0; i < n.count; i += 3) {
+    const y = n.getY(i);
+    if ((top && y === 1) || (bottom && y === -1)) {
+      if (!end) start = i;
+      end = i + 3;
+    }
+  }
+  // Box and cylinder caps occupy consecutive ranges.
+  if (end) for (const a of Object.values(g.attributes)) {
+    a.array.copyWithin(start * a.itemSize, end * a.itemSize);
+    a.count -= end - start;
+    a.array = a.array.subarray(0, a.count * a.itemSize);
+  }
+  return g;
+}
+
+// The wider lower girder already closes the bottom strip at either end.
+function girder(w, h, d, hex, overlap) {
+  const g = box(w, h, d, hex);
+  const { position, normal } = g.attributes;
+  for (let i = 0; i < position.count; i++) {
+    if (Math.abs(normal.getZ(i)) === 1 && position.getY(i) < 0) position.setY(i, -h / 2 + overlap);
+  }
+  return g;
+}
 function beam(ax, ay, az, bx, by, bz, t, hex, glow = 0) { // square beam between two points
   const dx = bx - ax, dy = by - ay, dz = bz - az; const L = Math.hypot(dx, dy, dz);
   const g = box(t, L, t, hex, glow);
@@ -1197,7 +1228,9 @@ function sag(a, b, s, n = 12) { // catenary-ish rope points
   for (let i = 0; i <= n; i++) { const t = i / n; pts.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t - s * 4 * t * (1 - t), a[2] + (b[2] - a[2]) * t]); }
   return pts;
 }
-function triGeo(verts, hex, doubleSided = true, glow = 0) { // verts: flat array of xyz triangles
+// The sails, wings and tails already use DoubleSide. Only the transom
+// of a single-sided moored boat needs explicit reverse winding.
+function triGeo(verts, hex, doubleSided = false, glow = 0) { // verts: flat array of xyz triangles
   const arr = doubleSided ? new Float32Array(verts.length * 2) : new Float32Array(verts);
   if (doubleSided) {
     arr.set(verts, 0);
@@ -1229,7 +1262,7 @@ function makeWaveTexture(size = 256, seed = 11, prepared = null) {
 }
 
 // Lofted boat hull (bow at +z). Returns prepared geometry with vertex colours.
-function hullGeo({ L, B, D, F, sheer = 0.3, hull = '#ffffff', stripe = '#3c6e8f', bottom = '#c75c52', deck = '#d9c7a6' }) {
+function hullGeo({ L, B, D, F, twoSidedMaterial = false, sheer = 0.3, hull = '#ffffff', stripe = '#3c6e8f', bottom = '#c75c52', deck = '#d9c7a6' }) {
   const NS = 14, NP = 5;
   const secs = [];
   for (let i = 0; i <= NS; i++) {
@@ -1292,7 +1325,7 @@ function hullGeo({ L, B, D, F, sheer = 0.3, hull = '#ffffff', stripe = '#3c6e8f'
   const st = secs[0].pts; const tv = [];
   const cy = (st[0][1] + st[NP][1]) * 0.5; const sz = secs[0].z;
   for (let j = 0; j < st.length - 1; j++) tv.push(0, cy, sz, ...st[j + 1], ...st[j]);
-  parts.push(triGeo(tv, hull, true));
+  parts.push(triGeo(tv, hull, !twoSidedMaterial));
   return mergeGeometries(parts);
 }
 
@@ -2108,7 +2141,16 @@ export class Environment {
     const woodA = new THREE.Color('#b99c7d'), woodB = new THREE.Color('#a88d74'), conc = new THREE.Color('#b7b3aa'), tmp = new THREE.Color();
     const bottomY = WATER_Y - 3.5;
     pilings.forEach((p, i) => {
-      const h = p[3] - bottomY;
+      // Footprint runs can meet at a corner. Stagger only intersecting
+      // caps at the same height, preserving bases, radii and foam anchors.
+      let top = p[3];
+      for (let j = 0; j < i; j++) {
+        const q = pilings[j];
+        if (p[3] !== q[3] || top < q[4]) continue;
+        if ((p[0]-q[0])**2 + (p[1]-q[1])**2 < (p[2]+q[2])**2) top = q[4] - 0.005;
+      }
+      p[4] = top;
+      const h = top - bottomY;
       _m4.compose(_v.set(p[0], bottomY, p[1]), _q.setFromEuler(_e.set(0, rnd() * 6, 0)), _s.set(p[2], h, p[2]));
       pInst.setMatrixAt(i, _m4);
       if (p[2] >= 0.29) tmp.copy(conc); else tmp.copy(woodA).lerp(woodB, rnd());
@@ -2243,7 +2285,8 @@ export class Environment {
         for (let k = 0; k < stack; k++) {
           const [x, z] = toQ(lx + (rnd() - 0.5) * 0.6, lz);
           const color = contCols[Math.floor(rnd() * contCols.length)];
-          const yaw = qYaw + Math.PI / 2 + (rnd() - 0.5) * 0.02;
+          // The 12.2 m axis follows the 14.5 m columns, not the 3.1 m rows.
+          const yaw = qYaw + (rnd() - 0.5) * 0.02;
           _e.set(0, yaw, 0, 'YXZ'); _q.setFromEuler(_e);
           containers.push({ matrix: new THREE.Matrix4().compose(new THREE.Vector3(x, quayTop + 1.3 + k * 2.6, z), _q, new THREE.Vector3(1, 1, 1)), color });
         }
@@ -2332,14 +2375,14 @@ export class Environment {
     parts.push(xf(cyl(3.4, 3.8, 2.2, 14, '#d9d2c4'), x, y + 1.1, z));
     for (let i = 0; i < bands.length; i++) {
       const t0 = i / bands.length, t1 = (i + 1) / bands.length;
-      parts.push(xf(cyl(r0 + (r1 - r0) * t1, r0 + (r1 - r0) * t0, H / bands.length, 16, bands[i]), x, y + 2.2 + (t0 + t1) / 2 * H, z));
+      parts.push(xf(openJoint(cyl(r0 + (r1 - r0) * t1, r0 + (r1 - r0) * t0, H / bands.length, 16, bands[i]), i < bands.length - 1, true), x, y + 2.2 + (t0 + t1) / 2 * H, z));
     }
     const top = y + 2.2 + H;
     parts.push(xf(cyl(2.5, 2.3, 0.45, 16, '#4c5661'), x, top + 0.22, z));
     for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; parts.push(xf(cyl(0.05, 0.05, 1.0, 4, '#4c5661'), x + Math.cos(a) * 2.35, top + 0.95, z + Math.sin(a) * 2.35)); }
     parts.push(xf(prep(new THREE.TorusGeometry(2.35, 0.06, 4, 24), '#4c5661'), x, top + 1.45, z, 0, Math.PI / 2));
     parts.push(xf(cyl(1.3, 1.3, 2.3, 12, '#ffe6a6', 1), x, top + 1.6, z));
-    for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2; parts.push(xf(box(0.12, 2.3, 0.12, '#4c5661'), x + Math.cos(a) * 1.32, top + 1.6, z + Math.sin(a) * 1.32)); }
+    for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2; parts.push(xf(openJoint(box(0.12, 2.31, 0.12, '#4c5661'), true, true), x + Math.cos(a) * 1.32, top + 1.595, z + Math.sin(a) * 1.32)); }
     parts.push(xf(cyl(0.2, 1.6, 1.3, 12, '#ea7f6e'), x, top + 3.4, z));
     parts.push(xf(sph(0.3, 8, 6, '#4c5661'), x, top + 4.1, z));
     // keeper's cottage
@@ -2369,18 +2412,84 @@ export class Environment {
   }
 
   _craneGeo(x, y, z, yaw, col) {
+    // Only replace the two flat faces at each junction. Every corner on
+    // that face shares its normal and tint. Side walls remain unchanged.
+    const replaceFaces = (g, first, panels) => {
+      const points = [];
+      for (const i of [first, first + 6]) {
+        const corner = k => new THREE.Vector3().fromBufferAttribute(g.attributes.position, i + k);
+        panels(corner, (...vertices) => {
+          for (const v of vertices) points.push([i, v]);
+        });
+      }
+      for (const [key, attr] of Object.entries(g.attributes)) {
+        const n = attr.itemSize, a = attr.array, out = new Float32Array((attr.count - 12 + points.length) * n);
+        out.set(a.subarray(0, first * n));
+        let j = first * n;
+        for (const [i, v] of points) {
+          if (key === 'position') v.toArray(out, j);
+          else out.set(a.subarray(i * n, (i + 1) * n), j);
+          j += n;
+        }
+        out.set(a.subarray((first + 12) * n), j);
+        g.setAttribute(key, new THREE.BufferAttribute(out, n));
+      }
+      return g;
+    };
     const p = [];
     const W = '#f3f0ea';
-    for (const lx of [-9, 9]) for (const lz of [-7, 7]) p.push(xf(box(1.4, 38, 1.4, col), lx, 19, lz));
-    for (const lz of [-7, 7]) p.push(xf(box(20, 1.8, 1.6, col), 0, 38, lz));
-    for (const lx of [-9, 9]) { p.push(xf(box(1.6, 1.8, 16, col), lx, 38, 0)); p.push(xf(box(1.0, 1.2, 14, col), lx, 16, 0)); }
+    for (const lx of [-9, 9]) for (const lz of [-7, 7]) p.push(xf(openJoint(box(1.4, 38, 1.4, col), false, true), lx, 19, lz));
+    // Match the boundary vertices at the intersections too. Otherwise
+    // transforming the long edge to world-space Float32 creates T-junctions.
+    const splitFlange = (g, axis, cuts) => replaceFaces(g, 12, (corner, emit) => {
+      for (const [lo, hi] of cuts) {
+        const face = [];
+        for (let i = 0; i < 6; i++) {
+          const v = corner(i);
+          v[axis] = v[axis] < 0 ? lo : hi;
+          face.push(v);
+        }
+        emit(...face);
+      }
+    });
+    for (const lz of [-7, 7]) {
+      const crossbar = splitFlange(box(20, 1.8, 1.6, col), 'x',
+        [[-10, -9.8], [-9.8, -8.2], [-8.2, 8.2], [8.2, 9.8], [9.8, 10]]);
+      p.push(xf(crossbar, 0, 38, lz));
+    }
+    for (const lx of [-9, 9]) {
+      // The crossbars span z = ±7 ±0.8. Leave their top and bottom
+      // surfaces to them, including the narrow exposed tips beyond them.
+      const rail = splitFlange(box(1.6, 1.8, 16, col), 'z',
+        [[-8, -7.8], [-6.2, 6.2], [7.8, 8]]);
+      p.push(xf(rail, lx, 38, 0));
+      p.push(xf(box(1.0, 1.2, 14, col), lx, 16, 0));
+    }
     for (const lz of [-7, 7]) { p.push(beam(-9, 2, lz, 9, 36, lz, 0.6, col)); p.push(xf(box(20, 1.2, 1.2, col), 0, 22, lz)); }
-    p.push(xf(box(3.2, 3.2, 100, W), 0, 41, 20));
+    p.push(xf(girder(3.2, 3.2, 100, W, 0.2), 0, 41, 20));
     p.push(xf(box(4.6, 1.2, 100, col), 0, 39, 20));
     for (const sx of [-4, 4]) { p.push(beam(sx, 40, -6, 0, 64, -8, 1.1, col)); p.push(beam(sx, 40, 6, 0, 64, -8, 1.0, col)); }
-    p.push(beam(0, 64, -8, 0, 42.5, 68, 0.35, '#8f9aa5'));
-    p.push(beam(0, 64, -8, 0, 42.5, 40, 0.35, '#8f9aa5'));
-    p.push(beam(0, 64, -8, 0, 42.5, -28, 0.35, '#8f9aa5'));
+    // Equal-width stays meet at the angle bisectors. Split their shared
+    // side walls there instead of stacking three plates over the apex.
+    const stays = [68, 40, -28];
+    const rays = stays.map(end => new THREE.Vector3(0, 42.5 - 64, end + 8).normalize());
+    const joints = rays.slice(1).map((r, i) => {
+      const d = rays[i].dot(r);
+      return r.clone().add(rays[i]).multiplyScalar(0.175 / Math.sqrt(1 - d * d));
+    });
+    stays.forEach((end, i) => {
+      const stay = beam(0, 64, -8, 0, 42.5, end, 0.35, '#8f9aa5');
+      p.push(replaceFaces(stay, 0, (corner, emit) => {
+        const a = corner(0), b = corner(1), c = corner(2), d = corner(4);
+        const center = new THREE.Vector3(a.x, 64, -8);
+        const edge = b.clone().sub(center); // derive both sides before either corner moves
+        for (const joint of [joints[i - 1], joints[i]]) if (joint) {
+          const side = joint.dot(edge) > 0 ? b : d;
+          side.copy(center).add(joint);
+        }
+        emit(center, a, b, center, c, a, center, d, c);
+      }));
+    });
     p.push(xf(box(10, 6, 12, W), 0, 45.5, -20));
     p.push(xf(box(8, 1, 10, col), 0, 49, -20));
     p.push(xf(box(3, 3.8, 4, W), 0, 36, 10));
@@ -2403,7 +2512,7 @@ export class Environment {
     const deckY = 32, towerH = 100, col = '#e59c86', cable = '#d98c77';
     const at = (t, lat, y) => [ax + ux * L * t + px * lat, y, az + uz * L * t + pz * lat];
     const mx = (ax + bx) / 2, mz = (az + bz) / 2;
-    parts.push(xf(box(22, 3.2, L + 120, '#d8d3ca'), mx, deckY, mz, yaw));
+    parts.push(xf(girder(22, 3.2, L + 120, '#d8d3ca', 0.1), mx, deckY, mz, yaw));
     parts.push(xf(box(22.5, 1.2, L + 120, col), mx, deckY - 2.1, mz, yaw));
     const towers = [0.22, 0.78];
     for (const t of towers) {
@@ -2442,7 +2551,9 @@ export class Environment {
     const cabCols = ['#ff9f8a', '#8fd0e0', '#ffd27a', '#b6a6e8', '#9fdcae', '#ff9fc4'];
     for (let i = 0; i < N; i++) {
       const a = (i / N) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
-      for (const off of [-1.8, 1.8]) w.push(beam(0, 0, off, ca * R, sa * R, off, 0.28, '#e7e2da'));
+      // The hub encloses the first 1.2 m of every spoke, even at the
+      // corners of its square section. Start there, past all crossings.
+      for (const off of [-1.8, 1.8]) w.push(beam(ca * 1.2, sa * 1.2, off, ca * R, sa * R, off, 0.28, '#e7e2da'));
       w.push(beam(ca * R, sa * R, -1.8, ca * R, sa * R, 1.8, 0.3, '#e7e2da'));
       w.push(xf(box(2.4, 2.6, 2.4, cabCols[i % cabCols.length]), ca * (R + 1.5), sa * (R + 1.5) - 1.2, 0));
       w.push(xf(sph(0.55, 5, 3, '#fff0c0', 1), ca * (R + 0.2), sa * (R + 0.2), 2.3));
@@ -2486,14 +2597,20 @@ export class Environment {
       const pal = glassy ? GLASS[Math.floor(rnd() * GLASS.length)] : PAL[Math.floor(rnd() * PAL.length)];
       const style = glassy ? (rnd() < 0.8 ? 3 : 4) : tall ? 4 : mid ? [1, 2, 4, 1][Math.floor(rnd() * 4)] : (rnd() < 0.6 ? 1 : 2);
       const k = 0.95 + rnd() * 0.1;
-      const B = (bw, bh, bd, by, hex, st, ox = 0, oz = 0, glow = 0) => { P.push(tag(tint(xf(box(bw, bh, bd, hex, glow), ox, by + bh / 2, oz), k), st, seed, gy)); };
+      const B = (bw, bh, bd, by, hex, st, ox = 0, oz = 0) => {
+        const g = tag(tint(xf(box(bw, bh, bd, hex), ox, by + bh / 2, oz), k), st, seed, gy);
+        P.push(g);
+        return g;
+      };
       let y = gy - 0.6, tw = w, td = d, rem = h;
-      if (h > 70 && rnd() < 0.5) { const ph = 9 + rnd() * 6; B(w * 1.32, ph, d * 1.3, y, pal[1] === '#e6ebef' ? '#dfe3e6' : pal[0], 2); B(w * 1.36, 0.8, d * 1.34, y + ph - 0.4, pal[1], 0); y += ph; rem -= ph; }
+      if (h > 70 && rnd() < 0.5) { const ph = 9 + rnd() * 6; openJoint(B(w * 1.32, ph, d * 1.3, y, pal[1] === '#e6ebef' ? '#dfe3e6' : pal[0], 2), true, false); B(w * 1.36, 0.8, d * 1.34, y + ph - 0.4, pal[1], 0); y += ph; rem -= ph; }
       const tiers = tall && rnd() < 0.8 ? (h > 140 ? 3 : 2) : (mid && rnd() < 0.3 ? 2 : 1);
       const fr = tiers === 1 ? [1] : tiers === 2 ? [0.7, 0.3] : [0.56, 0.27, 0.17];
       for (let i = 0; i < tiers; i++) {
         const th = rem * fr[i];
-        B(tw, th, td, y, pal[0], style);
+        // Each tier terminates inside a wider cornice. The next tier
+        // starts inside it, as do the rooftop plants and antenna bases.
+        openJoint(B(tw, th, td, y, pal[0], style), true, i > 0 || rem !== h);
         B(tw + 0.9, 0.8, td + 0.9, y + th - 0.5, pal[1], 0);
         y += th;
         if (i < tiers - 1) { const sh = 0.7 + rnd() * 0.14; tw *= sh; td *= 0.7 + rnd() * 0.14; }
@@ -2503,7 +2620,7 @@ export class Environment {
       const gray = '#b7bcc2';
       if (tall && rr < 0.28) {                       // stepped art-deco crown + spire
         let cw = tw, cd = td, cy = y;
-        for (let j = 0; j < 3; j++) { cw *= 0.72; cd *= 0.72; const ch = 5 - j; B(cw, ch, cd, cy, pal[0], 0); cy += ch; }
+        for (let j = 0; j < 3; j++) { cw *= 0.72; cd *= 0.72; const ch = 5 - j; openJoint(B(cw, ch, cd, cy, pal[0], 0), false, true); cy += ch; }
         P.push(tag(xf(cyl(0.25, 0.7, 16, 6, '#d6dadf'), 0, cy + 8, 0), 0, seed, gy));
         P.push(tag(xf(sph(0.8, 6, 4, '#ff4a3a', 2), 0, cy + 16.4, 0), 0, seed, gy));
       } else if (tall && rr < 0.5) {                 // slanted glass top
@@ -2513,7 +2630,7 @@ export class Environment {
         sg.computeVertexNormals();
         P.push(tag(tint(xf(sg, 0, y + 8, 0), k), 3, seed, gy));
       } else if (tall && rr < 0.72) {                // antenna mast pair
-        B(tw * 0.5, 4, td * 0.5, y, gray, 0);
+        openJoint(B(tw * 0.5, 4, td * 0.5, y, gray, 0), false, true);
         for (const [ax, ah] of [[-tw * 0.12, 18 + rnd() * 16], [tw * 0.14, 10 + rnd() * 8]]) {
           P.push(tag(xf(cyl(0.3, 0.45, ah, 5, '#d0d4d9'), ax, y + 4 + ah / 2, 0), 0, seed, gy));
           P.push(tag(xf(sph(0.75, 6, 4, '#ff4a3a', 2), ax, y + 4 + ah + 0.4, 0), 0, seed, gy));
@@ -2522,16 +2639,33 @@ export class Environment {
         P.push(tag(xf(cyl(0.01, Math.min(tw, td) * 0.7, 12, 4, rnd() < 0.5 ? '#9cc4b4' : '#d9a58e'), 0, y + 6, 0, Math.PI / 4), 0, seed, gy));
       } else if (mid && rr < 0.4) {                  // wooden water tower on stilts
         const wx = (rnd() - 0.5) * tw * 0.4, wz = (rnd() - 0.5) * td * 0.4;
-        for (const [lx, lz] of [[-1.1, -1.1], [1.1, -1.1], [1.1, 1.1], [-1.1, 1.1]]) P.push(tag(xf(box(0.25, 3.2, 0.25, '#6b5a4c'), wx + lx, y + 1.6, wz + lz), 0, seed, gy));
+        for (const [lx, lz] of [[-1.1, -1.1], [1.1, -1.1], [1.1, 1.1], [-1.1, 1.1]]) P.push(tag(xf(openJoint(box(0.25, 3.2, 0.25, '#6b5a4c'), false, true), wx + lx, y + 1.6, wz + lz), 0, seed, gy));
         P.push(tag(xf(cyl(1.7, 1.7, 3.4, 10, '#b58d67'), wx, y + 4.9, wz), 0, seed, gy));
         P.push(tag(xf(cyl(0.12, 1.9, 1.5, 10, '#8b7361'), wx, y + 7.3, wz), 0, seed, gy));
       } else {                                       // rooftop units / plant room
         const n = 1 + Math.floor(rnd() * 3);
         for (let j = 0; j < n; j++) {
           const uw = 2.5 + rnd() * 4, ud = 2.5 + rnd() * 4, uh = 1.4 + rnd() * 2.2;
-          B(uw, uh, ud, y, j === 0 && rnd() < 0.5 ? pal[1] : gray, 0, (rnd() - 0.5) * (tw - uw) * 0.8, (rnd() - 0.5) * (td - ud) * 0.8);
+          const unit = openJoint(B(uw, uh, ud, y, j === 0 && rnd() < 0.5 ? pal[1] : gray, 0,
+            (rnd() - 0.5) * (tw - uw) * 0.8, (rnd() - 0.5) * (td - ud) * 0.8), false, true);
+          // A taller unit may be nested behind a wider unit with almost
+          // flush fronts. Keep its exposed strip above the other roof.
+          if (j) {
+            unit.computeBoundingBox();
+            const b = unit.boundingBox;
+            for (const prev of P.slice(-j-1, -1)) {
+              if (!prev.boundingBox) prev.computeBoundingBox();
+              const a = prev.boundingBox;
+              if (a.min.x > b.min.x || a.max.x < b.max.x || a.max.y >= b.max.y ||
+                  a.max.z < b.max.z || a.max.z - b.max.z > 0.002 || a.min.z >= b.max.z) continue;
+              const { position, normal } = unit.attributes;
+              for (let i = 0; i < position.count; i++) {
+                if (normal.getZ(i) === 1 && position.getY(i) < a.max.y) position.setY(i, a.max.y);
+              }
+            }
+          }
         }
-        if (rnd() < 0.4) P.push(tag(xf(cyl(0.7, 0.7, 2.2, 8, '#c4c8cc'), (rnd() - 0.5) * tw * 0.6, y + 1.1, (rnd() - 0.5) * td * 0.6), 0, seed, gy));
+        if (rnd() < 0.4) P.push(tag(xf(openJoint(cyl(0.7, 0.7, 2.2, 8, '#c4c8cc'), false, true), (rnd() - 0.5) * tw * 0.6, y + 1.1, (rnd() - 0.5) * td * 0.6), 0, seed, gy));
       }
       place(P, x, z, ry);
     };
@@ -2550,11 +2684,11 @@ export class Environment {
     const at = (a, dd) => { const [x, z] = polar(a, dd); return [x, z, city.heightAt(x, z)]; };
     { // observation needle on the waterfront
       const [x, z, gy] = at(13, 600); const P = []; const sd = rnd();
-      P.push(tag(xf(cyl(2.2, 4.2, 128, 12, '#eef0f2'), 0, gy + 64, 0), 0, sd, gy));
+      P.push(tag(xf(openJoint(cyl(2.2, 4.2, 128, 12, '#eef0f2'), true, false), 0, gy + 64, 0), 0, sd, gy));
       for (let j = 0; j < 3; j++) { const a = j * 2.094; P.push(tag(beam(Math.cos(a) * 9, gy, Math.sin(a) * 9, Math.cos(a) * 2, gy + 40, Math.sin(a) * 2, 1.2, '#e3e6ea'), 0, sd, gy)); }
-      P.push(tag(xf(cyl(12, 7, 6, 28, '#f5f6f8'), 0, gy + 125, 0), 0, sd, gy));
-      P.push(tag(xf(cyl(12.6, 12.6, 3.4, 28, '#9fb7c9'), 0, gy + 129.7, 0), 5, sd, gy + 128));
-      P.push(tag(xf(cyl(7, 12.6, 3, 28, '#f5f6f8'), 0, gy + 132.9, 0), 0, sd, gy));
+      P.push(tag(xf(openJoint(cyl(12, 7, 6, 28, '#f5f6f8'), true, false), 0, gy + 125, 0), 0, sd, gy));
+      P.push(tag(xf(openJoint(cyl(12.6, 12.6, 3.4, 28, '#9fb7c9'), true, false), 0, gy + 129.7, 0), 5, sd, gy + 128));
+      P.push(tag(xf(openJoint(cyl(7, 12.6, 3, 28, '#f5f6f8'), false, true), 0, gy + 132.9, 0), 0, sd, gy));
       for (let j = 0; j < 14; j++) { const a = (j / 14) * Math.PI * 2; P.push(tag(xf(sph(0.6, 5, 3, '#fff0c8', 1), Math.cos(a) * 12.4, gy + 128.2, Math.sin(a) * 12.4), 0, sd, gy)); }
       P.push(tag(xf(cyl(0.45, 1.1, 36, 6, '#dfe2e6'), 0, gy + 152, 0), 0, sd, gy));
       P.push(tag(xf(sph(0.9, 6, 4, '#ff4a3a', 2), 0, gy + 170.5, 0), 0, sd, gy));
@@ -2595,11 +2729,11 @@ export class Environment {
     }
     { // slant-topped glass tower
       const [x, z, gy] = at(19, 840); const sd = rnd(); const P = [];
-      P.push(tag(xf(box(30, 160, 24, '#a9c0d2'), 0, gy + 79.4, 0), 3, sd, gy));
+      P.push(tag(xf(openJoint(box(30, 159.6, 24, '#a9c0d2'), true, false), 0, gy + 79.2, 0), 3, sd, gy));
       const sg = prep(new THREE.BoxGeometry(30, 26, 24), '#a9c0d2'); const pa = sg.attributes.position;
       for (let i = 0; i < pa.count; i++) if (pa.getY(i) > 0 && pa.getX(i) > 0) pa.setY(i, pa.getY(i) - 22);
       sg.computeVertexNormals();
-      P.push(tag(xf(sg, 0, gy + 172, 0), 3, sd, gy));
+      P.push(tag(xf(openJoint(sg, false, true), 0, gy + 172, 0), 3, sd, gy));
       place(P, x, z, ryGrid); lm.push([x, z, 24]);
     }
     const nearLandmark = (x, z, r) => lm.some((l) => Math.hypot(l[0] - x, l[1] - z) < l[2] + r);
@@ -2653,7 +2787,7 @@ export class Environment {
     this.root.add(this.ferris);
 
     // sailboats (instanced)
-    const sp = [hullGeo({ L: 7, B: 2.3, D: 0.7, F: 0.8, sheer: 0.3, hull: '#fbfaf6', stripe: '#6fa6cf', bottom: '#d0675c', deck: '#d8c7a4' })];
+    const sp = [hullGeo({ twoSidedMaterial: true, L: 7, B: 2.3, D: 0.7, F: 0.8, sheer: 0.3, hull: '#fbfaf6', stripe: '#6fa6cf', bottom: '#d0675c', deck: '#d8c7a4' })];
     sp.push(xf(cyl(0.07, 0.09, 10, 6, '#e6e2da'), 0, 5.8, 0.4));
     sp.push(beam(0, 1.8, 0.4, 0, 1.7, -3.2, 0.1, '#e6e2da'));
     sp.push(triGeo([0, 1.9, 0.3, 0, 10.4, 0.3, 0, 1.9, -3.1], '#fffdf7'));

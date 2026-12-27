@@ -594,10 +594,13 @@ export function registerMarinaVessels(D, H) {
   function glazing(B, x0, x1, y0, y1, n, o = {}) {
     noShadow(B, () => {
     const w = x1 - x0, xm = (x0 + x1) / 2, h = y1 - y0, ym = (y0 + y1) / 2, fc = o.frame ?? C.frameDk;
-    bx(B, 'gloss', C.glass, w, h, 0.02, xm, ym, 0.01);
+    // Both horizontal frame strips cover 10 mm of the opening. Meet their
+    // inner edges instead of drawing overlapping rear faces against the hull.
+    const clearHeight = h - 0.02;
+    bx(B, 'gloss', C.glass, w, clearHeight, 0.02, xm, ym, 0.01);
     bx(B, 'gloss', fc, w + 0.08, 0.06, 0.04, xm, y1 + 0.02, 0.02);
     bx(B, 'gloss', fc, w + 0.08, 0.07, 0.05, xm, y0 - 0.025, 0.025);
-    for (let i = 0; i <= n; i++) bx(B, 'gloss', fc, 0.07, h, 0.035, x0 + (i / n) * w, ym, 0.018);
+    for (let i = 0; i <= n; i++) bx(B, 'gloss', fc, 0.07, clearHeight, 0.035, x0 + (i / n) * w, ym, 0.018);
     // faint sky sheen near the top of each pane
     for (let i = 0; i < n; i++) bx(B, 'gloss', C.glassLt, w / n - 0.14, h * 0.18, 0.004, x0 + ((i + 0.5) / n) * w, y1 - h * 0.16, 0.022);
     });
@@ -760,7 +763,9 @@ export function registerMarinaVessels(D, H) {
       const pennantPoints = ropePts(hy0, hy1, 0.04, 40);
       for (let k = 0; k < 4; k++) {
         const t = (k + 0.5) / 4.4, p = pennantPoints[Math.round(t * 40)];
-        B.flag(p[0], p[1], p[2], { color: pc[k], s: 1.25, ry: HP });
+        // Each pennant hangs from its own tie. Alternate the free edges
+        // slightly out of the mast plane instead of layering the cloth.
+        B.flag(p[0], p[1], p[2], { color: pc[k], s: 1.25, ry: HP + (k % 2 ? 0.14 : -0.14) });
       }
     },
   };
@@ -1089,8 +1094,12 @@ export function registerMarinaVessels(D, H) {
       for (const zs of [-1, 1]) {
         bx(B, 'wood', shade(wood, 0.75), u, 0.24, 0.07, xm, top - 0.14, zs * (W / 2 + 0.035));              // fascia
         bx(B, 'rubber', C.rubber, u - 0.1, 0.06, 0.05, xm, top - 0.2, zs * (W / 2 + 0.09));                  // rub strip
-        bx(B, 'rubber', '#23262b', u - 0.3, 0.4, 0.5, xm, SEA - 0.05, zs * (W / 2 - 0.3));                 // float drum
       }
+      // On narrow fingers the two drums intersect. Keep the exterior extent
+      // of their union. Wider walkways retain the open channel between them.
+      const separation = Math.abs(W - 0.6);
+      if (separation <= 0.5) bx(B, 'rubber', '#23262b', u - 0.3, 0.4, separation + 0.5, xm, SEA - 0.05, 0);
+      else for (const zs of [-1, 1]) bx(B, 'rubber', '#23262b', u - 0.3, 0.4, 0.5, xm, SEA - 0.05, zs * separation / 2);
       if (o.cleats !== false && k % 2 === 0) for (const zs of (o.cleatSides || [-1, 1])) {
         const cx = xm, cz = zs * (W / 2 - 0.12);
         bx(B, 'metal', C.galv, 0.12, 0.07, 0.05, cx, top + 0.035, cz);
@@ -1677,7 +1686,9 @@ export function registerMarinaVessels(D, H) {
       // --- pontoon hull: waterline band, rubbing strip, deck-edge timber cap on the faces, name
       for (const s of [-1, 1]) {
         B.box(ns(B, 'paint'), band, 0.02, 0.34, 2 * HZ + 0.04, s * (HX + 0.01), -1.5, 0, { r: 0.006 });
-        B.box(ns(B, 'paint'), band, 2 * HX + 0.04, 0.34, 0.02, 0, -1.5, s * (HZ + 0.01), { r: 0.006 });
+        // The long strips own both bevelled corners. Butt the ends against
+        // their inner faces here and on the cabin fascia and porch cap.
+        B.box(ns(B, 'paint'), band, 2 * HX, 0.34, 0.02, 0, -1.5, s * (HZ + 0.01), { r: 0.006 });
         B.box('rubber', C.rubber, 0.07, 0.1, 2 * HZ - 0.3, s * (HX + 0.03), 0.3, 0, { round: true, r: 0.03 });
         B.box('rubber', C.rubber, 2 * HX - 0.3, 0.1, 0.07, 0, 0.3, s * (HZ + 0.03), { round: true, r: 0.03 });
         B.box('wood', wood, 0.07, 0.14, 2 * HZ + 0.14, s * (HX + 0.035), DK - 0.07, 0, { r: 0.02 });
@@ -1716,7 +1727,7 @@ export function registerMarinaVessels(D, H) {
       for (const [x, z] of [[-CX, CZ0], [CX, CZ0], [-CX, CZ1], [CX, CZ1]]) B.box('wood', C.white, 0.12, RF - DK, 0.12, x, (DK + RF) / 2, z, { r: 0.03 });
       for (const s of [-1, 1]) {
         B.box('wood', C.white, 0.06, 0.14, CZ1 - CZ0 + 0.12, s * (CX + 0.03), RF - 0.07, (CZ0 + CZ1) / 2, { r: 0.015 });
-        B.box('wood', C.white, 2 * CX + 0.12, 0.14, 0.06, 0, RF - 0.07, s > 0 ? CZ1 + 0.03 : CZ0 - 0.03, { r: 0.015 });
+        B.box('wood', C.white, 2 * CX, 0.14, 0.06, 0, RF - 0.07, s > 0 ? CZ1 + 0.03 : CZ0 - 0.03, { r: 0.015 });
         B.cyl('metal', C.galv, 0.05, CZ1 - CZ0 + 0.1, s * (CX + 0.075), RF - 0.12, (CZ0 + CZ1) / 2, { rx: HP, seg: 10 });
         B.tube('metal', C.galv, [P3(s * (CX + 0.06), RF - 0.16, CZ1 - 0.08), P3(s * (CX + 0.1), RF - 0.3, CZ1 - 0.08), P3(s * (CX + 0.1), DK + 0.2, CZ1 - 0.08), P3(s * (CX + 0.14), DK + 0.05, CZ1 - 0.04)], 0.035, { radial: 8 });
       }
@@ -1766,7 +1777,7 @@ export function registerMarinaVessels(D, H) {
         bx(B, 'wood', C.white, 0.1, 0.04, 0.1, x, DK + railH + 0.02, z);
       }
       B.box('wood', wood, 0.12, 0.05, 2 * HZ - 0.12, px, DK + railH + 0.05, 0, { r: 0.02 });
-      for (const zs of [-1, 1]) B.box('wood', wood, 1.32, 0.05, 0.12, px - 0.6, DK + railH + 0.05, zs * (HZ - 0.12), { r: 0.02 });
+      for (const zs of [-1, 1]) B.box('wood', wood, 1.2, 0.05, 0.12, px - 0.66, DK + railH + 0.05, zs * (HZ - 0.12), { r: 0.02 });
       for (const y of [0.32, 0.56]) {
         B.cyl('rubber', C.rope, 0.014, 2 * HZ - 0.3, px, DK + y, 0, { rx: HP, seg: 6 });
         for (const zs of [-1, 1]) B.cyl('rubber', C.rope, 0.014, 1.2, px - 0.6, DK + y, zs * (HZ - 0.12), { rz: HP, seg: 6 });

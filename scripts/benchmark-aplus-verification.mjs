@@ -83,7 +83,23 @@ function benchmarkComposedProductionBuildParity() {
   // #2233 prunes unreachable vertex rows from two opt-in weapon caches.
   // Authenticate its live source, then undo only those two edits in this
   // local historical input. The real LOD benchmark below still reads live source.
-  let lodRawSrc = fs.readFileSync(new URL('../inkwave-public/src/game/character-lod.js', import.meta.url), 'utf8');
+  // #2364 moved the uniform-ink specialization into the authored module.
+  // Only undo it for this historical comparison, pinning both complete files.
+  function restoreReviewedUniformInk(value) {
+    if (lodBlob(value) !== 'f29076d13a35edfe30ac8f1f38254aea44f808de') return value;
+    value = replaceOnce(value, ', _farUniformInkCache = new WeakMap()', '', 'uniform ink cache');
+    value = replaceOnce(value, 'farGeometry(geo, target, inkMesh = null)', 'farGeometry(geo, target)', 'ink mesh argument');
+    const selection = value.slice(value.indexOf('  const ink = inkMesh?.material;'), value.indexOf('  let c = cache.get(geo);'));
+    const channels = value.slice(value.indexOf('  if (uniformInk) {'), value.indexOf('  cache.set(geo, g);'));
+    value = replaceOnce(value, selection, '', 'uniform ink material selection');
+    value = replaceOnce(value, channels, '', 'uniform ink attribute removal');
+    value = value.replaceAll('cache.', '_farCache.');
+    assert.equal(lodBlob(value), '165b142096a9d0616b628ccff935ce11ec6a9b15', 'exact reviewed Lod before uniform ink');
+    return value;
+  }
+  const lodCompactedSrc = restoreReviewedUniformInk(
+    fs.readFileSync(new URL('../inkwave-public/src/game/character-lod.js', import.meta.url), 'utf8'));
+  let lodRawSrc = lodCompactedSrc;
   if (lodBlob(lodRawSrc) === '165b142096a9d0616b628ccff935ce11ec6a9b15') {
     const lodCompactOwner = `// Keep the original conservative culling sphere. Remove only rows that no
 // surviving triangle can read, after the normal cluster/border pass.
