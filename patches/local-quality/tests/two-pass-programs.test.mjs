@@ -75,6 +75,35 @@ test('whatever selects another program still does, for both halves', () => quiet
   assert(b.installed.stats.reused > 100);
 }));
 
+test('one glass material shared by ordinary, instanced and skinned meshes', () => quiet(() => {
+  const a = world(false), b = world(true);
+  for (const w of [a, b]) {
+    const instanced = new THREE.InstancedMesh(w.geometry, w.glass.material, 2);
+    for (let i = 0; i < 2; i++) instanced.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i, 0, -1));
+    const skin = w.geometry.clone(), n = skin.attributes.position.count;
+    skin.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(n * 4), 4));
+    skin.setAttribute('skinWeight', new THREE.Float32BufferAttribute(Float32Array.from({ length: n * 4 }, (_, i) => +(i % 4 === 0)), 4));
+    const skinned = new THREE.SkinnedMesh(skin, w.glass.material), bone = new THREE.Bone();
+    skinned.add(bone); skinned.bind(new THREE.Skeleton([bone])); skinned.frustumCulled = instanced.frustumCulled = false;
+    w.scene.add(instanced, skinned);
+    Object.assign(w, { instanced, skinned });
+  }
+  const changes = {
+    all: () => {},
+    onlyInstanced: w => { w.glass.visible = w.second.visible = w.skinned.visible = false; },
+    onlyOrdinary: w => { w.glass.visible = true; w.instanced.visible = false; },
+    onlySkinned: w => { w.glass.visible = false; w.skinned.visible = true; },
+    instancedAgain: w => { w.skinned.visible = false; w.instanced.visible = true; },
+    instanceColor: w => { w.instanced.setColorAt(0, new THREE.Color(1, 0, 0)); },
+    reordered: w => { w.glass.visible = w.skinned.visible = true; w.instanced.renderOrder = -1; },
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    change(a); change(b);
+    for (let i = 0; i < 4; i++) assert.deepEqual(b.frame(), a.frame(), name + ' ' + i);
+  }
+  assert(b.installed.stats.reused > 0);
+}));
+
 test('a restored context learns its programs again', () => quiet(() => {
   const a = world(false), b = world(true);
   for (const w of [a, b]) {
