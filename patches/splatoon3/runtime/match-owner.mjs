@@ -213,7 +213,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       }
       return workerTrace;
     }
-    const mailbox = createMailbox((message, buffers) => {
+    const mailbox = createMailbox((message) => {
       game._iwDebugPhases?.stampSend(message, pending.get(message.frames[0].id)?.sent);
       const trace = traceFor();
       let timing;
@@ -223,8 +223,8 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       }
       if (timing) {
         timing.oldestQueued=pending.get(message.frames[0].id)?.sent;
-        trace.dispatch(message,buffers,timing,()=>worker.postMessage(message,buffers));
-      } else worker.postMessage(message,buffers);
+        trace.dispatch(message,[],timing,()=>worker.postMessage(message));
+      } else worker.postMessage(message);
     });
     function close(settle = true) {
       if (disposed) return;
@@ -617,7 +617,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           for (let id = first; id <= data.id; id++) pending.delete(id);
           noteReplyProgress();
           if (!verify && m.state !== 'judge' && m.state !== 'results')
-            mailbox.complete(first, data.id, [data.cells.buffer, data.atlas.buffer, data.rows?.num.buffer].filter(Boolean));
+            mailbox.complete(first, data.id);
           if (traceRow) trace.ack(traceRow, ackStart, trace.now());
           if (trace && stats.sent===stats.received && m.state!=='judge' && m.state!=='results')
             trace.calibrate(ping=>worker.postMessage(ping));

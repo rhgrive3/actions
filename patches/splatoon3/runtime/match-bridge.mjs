@@ -427,9 +427,8 @@ export class CellSet {
 
 // Check the actual owner of each touched cell, even if the two teams'
 // totals happen to balance. The grid starts clear on both sides.
-export function dirtyCells(paint, old, indices = paint._workerDirty) {
-  const size = paint._workerDirty.size * 2;
-  const cells = old && old.byteLength >= size * 4 ? new Uint32Array(old, 0, size) : new Uint32Array(size);
+export function dirtyCells(paint, indices = paint._workerDirty) {
+  const cells = new Uint32Array(paint._workerDirty.size * 2);
   let j = 0;
   for (const index of indices) {
     cells[j++] = index;
@@ -480,7 +479,6 @@ export function proof(G) {
     // A Set preserves insertion order, but ownership is keyed by cell.
     dirtyCells(
       G.paint,
-      null,
       [...G.paint._workerDirty].sort((a, b) => a - b)
     ),
     G.match.events.map((e) => [e.t, G.actors.indexOf(e.victim), G.actors.indexOf(e.attacker), e.cause]),
@@ -645,17 +643,15 @@ export function createMailbox(send) {
   let completed = 0,
     disposed = false;
   const inFlight = [];
-  const queue = [],
-    recycled = [];
+  const queue = [];
   function pump() {
     while (!disposed && inFlight.length < 2 && queue.length) {
       let end = 1,
         ticks = queue[0].count;
       while (end < queue.length && end < 15 && ticks + queue[end].count <= 15) ticks += queue[end++].count;
       const frames = queue.splice(0, end);
-      const buffers = recycled.pop() || [];
       inFlight.push(frames.at(-1).id);
-      send({ type: 'steps', frames, buffers }, buffers);
+      send({ type: 'steps', frames });
     }
   }
   return {
@@ -665,19 +661,18 @@ export function createMailbox(send) {
       queue.push(inFlight.length < 2 ? packet : cloneWaiting ? cloneWaiting(packet) : structuredClone(packet));
       pump();
     },
-    complete(first, last, buffers) {
+    complete(first, last) {
       if (disposed) return false;
       if (!inFlight.length || first !== completed + 1 || last < first || last !== inFlight[0])
         throw Error('Out-of-order match snapshot');
       completed = last;
       inFlight.shift();
-      if (buffers.length) recycled.push(buffers);
       pump();
       return true;
     },
     close() {
       disposed = true;
-      inFlight.length = queue.length = recycled.length = 0;
+      inFlight.length = queue.length = 0;
     },
     get queued() {
       return queue.length;

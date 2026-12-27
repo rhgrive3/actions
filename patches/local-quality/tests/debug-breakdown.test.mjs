@@ -401,6 +401,8 @@ test('garbage collections are counted once each, and next to the stalls they fal
   const row = (total, gc) => ({ total, js: total, wait: 0, show: 0, worker: 0, draw: 0, gc });
   const sum = summarizeStalls([row(16, 0), row(80, 1), row(16, 0), row(90, 0), row(16, 1), row(70, 0), row(16, 0)]);
   assert.deepEqual([sum.gc, sum.stalls, sum.gcStalls], [2, 3, 2]);
+  const last = row(80, 0);
+  assert.deepEqual([[], [last]].map(ends => summarizeStalls([row(16, 0), last, row(16, 1)], ends).gcStalls), [1, 0], 'not the first answer of a later stretch');
   assert.ok(!('gc' in summarizeStalls([{ ...row(80), gc: undefined }])));
 });
 

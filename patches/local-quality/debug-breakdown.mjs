@@ -101,14 +101,15 @@ const PARTS = ['js', 'wait', 'show', 'worker'];
 // to the display callback. show: from that callback to the frame, which holds the
 // browser's display update. worker: applying match Worker answers, taken out of
 // the last two, so the four add up. draw: the part of js spent in the 3D draw.
-export function summarizeStalls(rows) {
+// ends: the last row of each measured stretch; the row after it is another time.
+export function summarizeStalls(rows, ends = []) {
   const stalls = rows.filter(r => r.total >= STALL_MS), most = {};
   for (const r of stalls) { const key = PARTS.reduce((a, b) => r[b] > r[a] ? b : a); most[key] = (most[key] || 0) + 1; }
   const parts = list => Object.fromEntries([...PARTS, 'draw'].map(k => [k, round(mean(list.map(r => r[k])))]));
   const beat = rows.some(r => Number.isFinite(r.stuck)) ? { stuck: spread(rows.map(r => r.stuck)), stuckInStalls: round(mean(stalls.map(r => r.stuck))) } : {};
   const collected = rows.filter(r => Number.isFinite(r.gc));
   // collections: all, and those reported in a stall. An answer can come one frame late.
-  const gc = collected.length ? { gc: collected.reduce((n, r) => n + r.gc, 0), gcStalls: rows.filter((r, i) => r.total >= STALL_MS && (r.gc || rows[i + 1]?.gc)).length } : {};
+  const gc = collected.length ? { gc: collected.reduce((n, r) => n + r.gc, 0), gcStalls: rows.filter((r, i) => r.total >= STALL_MS && (r.gc || !ends.includes(r) && rows[i + 1]?.gc)).length } : {};
   const worst = [...stalls].sort((a,b) => b.total - a.total).slice(0,8);
   return { frames: rows.length, ...gc, ...longIntervals(rows.map(r => r.total)), each: Object.fromEntries(['total', ...PARTS, 'draw'].map(k => [k, spread(rows.map(r => r[k]))])), ...beat,
     stalls: stalls.length, stallMs: round(mean(stalls.map(r => r.total))), stallParts: stalls.length ? parts(stalls) : null, largestPart: most,
@@ -787,7 +788,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       const lag = own.flatMap(b => b.lag), held = own.flatMap(b => b.held);
       if (held.length) liveSummary[arm].touchedShare = round(mean(held));
       liveSummary[arm].workerLagTicks = lag.length ? { mean: round(mean(lag)), p95: round(p95(lag)), n: lag.length } : null;
-      if (stallSet) liveSummary[arm].between = summarizeStalls(own.flatMap(b => b.rows));
+      if (stallSet) liveSummary[arm].between = summarizeStalls(own.flatMap(b => b.rows), own.map(b => b.rows.at(-1)));
       liveSummary[arm].ticksPerSecond = round(median(own.map(b => b.ticksPerSecond).filter(Number.isFinite)));
     }
     if (stallSet) {

@@ -85,7 +85,7 @@ function wire({ f, G }, t) {
   const { fields, packActor, packFields, dirtyCells, trackShots, wallDropView, specialGaugeFraction,
     readWorkerHudActor, installCustomMatch, specialPresentationToken, workerSpecialSnapshot } = f;
   const context = { G, events: [], wakes: new Map(), deadline: null, verify: false,
-    step() {}, beginAtlas() {}, finishAtlas: () => new Float64Array(), resetAtlas() {}, self,
+    step() {}, finishAtlas: () => new Float64Array(), self,
     fields, packActor, packFields, dirtyCells, shotId: trackShots(G.projectiles), wallDropView, specialGaugeFraction,
     readWorkerHudActor, installCustomMatch, initialRules: new WeakMap(),
     takeWorkerBombBirth: f.takeWorkerBombBirth, bombBirths: new WeakMap(),

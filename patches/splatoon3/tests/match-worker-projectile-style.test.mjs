@@ -56,7 +56,7 @@ test('Worker generic ink draws preserve the authored shape and zero-size suppres
     G: { match: { actors: [owner], local: owner, state: 'playing' }, game: {}, rig: {}, input: {},
       actors: [owner], paint: { counts: [0, 0], _workerDirty: new Set() },
       projectiles: { list: [], bombs: [], inkFlight: { time: 0 } } },
-    events: [], deadline: null, wakes: new Map(), step() {}, beginAtlas() {}, resetAtlas() {},
+    events: [], deadline: null, wakes: new Map(), step() {},
     finishAtlas() { return new Float64Array(); }, shotId: () => 7,
     self: { postMessage: (data, transfer) => port1.postMessage(data, transfer) }, performance
   });

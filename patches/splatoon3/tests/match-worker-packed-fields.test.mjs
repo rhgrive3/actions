@@ -166,13 +166,13 @@ function sameFields(actual, expected) {
   }
 }
 
-test('the reply buffer carries the same fields as plain rows, bit for bit, while it is recycled', () => {
+test('the reply buffer carries the same fields as plain rows, bit for bit', () => {
   const makers = [packFields, packActor, packWeaponShot, fieldPacker()];
   const sources = Array.from({ length: 16 }, () => Object.create({ inherited: 1 }));
   const plain = sources.map(() => ({})), flat = sources.map(() => ({}));
   const runner = { charge: 0.25, lockPos: new Vector3(1, -0, 3) }, kit = { weapon: { kind: 'splatling' }, weaponRunner: runner };
   const runnerPlain = {}, runnerFlat = {};
-  let stream, returned, reused = 0, tables = 0;
+  let stream, tables = 0;
   const packAll = () => [sources.map((s, i) => makers[i % 4](i === 15 ? null : s)), snapshotWeaponRunner(kit)];
   for (let reply = 0; reply < 500; reply++) {
     for (const source of sources) {
@@ -186,11 +186,11 @@ test('the reply buffer carries the same fields as plain rows, bit for bit, while
     const old = structuredClone(packAll());
     stream ??= rowStream();
     stream.use(true);
-    stream.begin(returned);
+    stream.begin();
     const handles = packAll();
     const rows = stream.take();
     stream.use(false);
-    if (returned && rows.num.buffer === returned) reused++;
+    assert.equal(rows.num.buffer.byteLength, rows.num.byteLength, 'only the used part crosses');
     if (rows.base === 0) tables++;
     const wire = structuredClone({ handles, rows }, { transfer: [rows.num.buffer] });
     openRows(wire.rows);
@@ -205,9 +205,7 @@ test('the reply buffer carries the same fields as plain rows, bit for bit, while
     restoreWeaponRunner(runnerFlat, wire.handles[1], THREE);
     sameFields(runnerFlat, runnerPlain);
     assert.equal(Object.hasOwn(runnerFlat, '_workerSplatlingTerminalFrame'), runner.streaming);
-    returned = wire.rows.num.buffer;
   }
-  assert.ok(reused > 480, `the returned buffer is written again: ${reused}`);
   assert.ok(tables > 1 && tables < 10, `the name table restarts: ${tables}`);
 });
 
@@ -216,7 +214,7 @@ test('rows written during setup join the first reply, names cross once and a gap
   try {
     const root = { position: new Vector3(1, -0, NaN), quaternion: { x: 0.1, y: -0, z: 0.3, w: 0.9 } };
     const early = packFields({ a: 1, b: 'early' });
-    stream.begin(undefined);
+    stream.begin();
     const pose = writePose(1 / 60, 0, true, false, undefined, { root }, { x: -0, z: 0.5 });
     const big = Object.fromEntries(Array.from({ length: 20000 }, (_, i) => ['k' + i, i / 3]));
     const late = packFields(big), first = stream.take();
@@ -233,15 +231,15 @@ test('rows written during setup join the first reply, names cross once and a gap
     assert.ok(row.rotation.every((v, i) => Object.is(v, [0.1, -0, 0.3, 0.9][i])));
     assert.deepEqual([row.dt, row.hurt, row.visible, row.hold, row.undrawn, row.advancing, row.finalTick, row.anim, row.weaponView, row.special],
       [1 / 60, 0, true, false, undefined, true, false, 7, null, undefined]);
-    stream.begin(undefined);
+    stream.begin();
     packFields({ a: 2, b: 'early' });
     const second = stream.take();
     assert.equal(second.texts, undefined, 'known names do not cross again');
     openRows(structuredClone(second));
-    stream.begin(undefined);
+    stream.begin();
     packFields({ other: 1 });
     stream.take();
-    stream.begin(undefined);
+    stream.begin();
     assert.throws(() => openRows(stream.take()), /Worker row names/);
   } finally {
     stream.use(false);

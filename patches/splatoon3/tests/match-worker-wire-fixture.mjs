@@ -18,7 +18,7 @@ export const senderExports = `
 export function installSender(f, self, events = []) {
   const { G, trackShots } = f;
   const context = { ...f, G, events, self, verify: false, wakes: new Map(), deadline: null,
-    beginAtlas() {}, finishAtlas: () => new Float64Array(), resetAtlas() {}, step() {},
+    finishAtlas: () => new Float64Array(), step() {},
     shotId: trackShots(G.projectiles), initialRules: new WeakMap(), bombBirths: new WeakMap() };
   runInNewContext(replyHandlers, context);
   return context;

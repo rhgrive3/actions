@@ -1,6 +1,7 @@
 // The scalar and Vector3 fields of a match reply as one run of doubles. As
 // objects they were hundreds of short-lived arrays per reply on both sides of
-// the Worker boundary; the buffer goes back to the Worker and is used again.
+// the Worker boundary. The buffer they are written to stays in the Worker; what
+// crosses is a copy of the used part.
 //
 // A row is [text number of its name list, value...]; its handle on the wire is
 // the position of that first number. A Vector3 takes three places. Whatever is
@@ -11,23 +12,19 @@ const TAG = 0x7ff80001, QUIET_NAN = 0x7ff80000;
 const NULL = 0, FALSE = 1, TRUE = 2, UNDEFINED = 3, TEXT = 4;
 const LOW = new Uint8Array(new Uint32Array([1]).buffer)[0] ? 0 : 1, HIGH = 1 - LOW;
 const POSE_SIZE = 14;
-const FIRST_SIZE = 8192, MAX_TEXTS = 4096;
+const MAX_TEXTS = 4096;
 const hasOwn = Object.prototype.hasOwnProperty;
 const NO_SHAPE = { names: [], vectors: [], text: null, id: -1, epoch: -1 };
 
-let live = false, num = null, words = null, used = 0, size = FIRST_SIZE;
+let live = false, num = new Float64Array(8192), words = new Uint32Array(num.buffer), used = 0;
 let texts = new Map(), fresh = [], base = 0, epoch = 0, shapes = new Map();
 
-function use(buffer) {
-  num = new Float64Array(buffer);
-  words = new Uint32Array(buffer);
-}
 function reserve(length) {
-  if (num && length <= num.length) return;
-  while (size < length) size *= 2;
+  if (length <= num.length) return;
   const old = num;
-  use(new ArrayBuffer(size * 8));
-  if (used) num.set(old.subarray(0, used));
+  num = new Float64Array(Math.max(length, old.length * 2));
+  words = new Uint32Array(num.buffer);
+  num.set(old.subarray(0, used));
 }
 function textId(text) {
   let id = texts.get(text);
@@ -82,7 +79,7 @@ export function rowWriter(skip) {
         own.push(vector ? [key] : key);
       }
       n++;
-      if (num === null || at + 3 > num.length) reserve(at + 3);
+      if (at + 3 > num.length) reserve(at + 3);
       if (vector) {
         put(at, v.x);
         put(at + 1, v.y);
@@ -137,34 +134,24 @@ export function writePose(dt, hurt, visible, hold, undrawn, { root }, move) {
 /** The Worker's side of the stream. Until it exists, packers return plain rows. */
 export function rowStream() {
   live = true;
-  let spare = null;
   function restart() {
     texts = new Map();
     shapes = new Map();
     fresh = [];
     base = used = 0;
     epoch++;
-    num = words = null;
   }
   restart();
   return {
-    begin(buffer) {
+    begin() {
       // Setup may have written rows before the first input batch.
-      if (used) spare = buffer;
-      else {
-        if (texts.size > MAX_TEXTS) restart();
-        if (buffer?.byteLength >= size * 8) use(buffer);
-      }
+      if (!used && texts.size > MAX_TEXTS) restart();
     },
     take() {
-      reserve(used);
-      const rows = { num: num.subarray(0, used), base, texts: fresh.length ? fresh : undefined };
+      const rows = { num: num.slice(0, used), base, texts: fresh.length ? fresh : undefined };
       base += fresh.length;
       fresh = [];
       used = 0;
-      num = words = null;
-      if (spare?.byteLength >= size * 8) use(spare);
-      spare = null;
       return rows;
     },
     /** Plain rows again while false. */

@@ -141,7 +141,7 @@ test('the actual ordinary frame sends aim without a profiler, and never adds an 
   let payload, reads=0;
   const writer = runInNewContext(frame + '\nframe;', {
     G, self:{postMessage(row){payload=structuredClone(row);}}, verify:false, deadline:null, events:[],
-    wakes:new Set(), beginAtlas(){}, resetAtlas(){}, finishAtlas:()=>new Float64Array(),
+    wakes:new Set(), finishAtlas:()=>new Float64Array(),
     step(){}, dirtyCells:()=>new Uint32Array(), fields(o){return o;}, snapshotWeaponCanopies(){}, snapshotWorkerWorldModels, snapshotFlyingEffects, shotId:p=>p.id,
     specialGaugeFraction(){}, specialAimApi:{}, packWorkerSpecialAimPreview,
     tentaMissilesLockRowsForVfx(){ reads++; const row={ actor:foe,x:.1,y:.2 };
@@ -158,7 +158,7 @@ test('the actual ordinary frame sends aim without a profiler, and never adds an 
   writer([{id:2,count:1}]);
   assert.deepEqual(payload.specialAimPreview,[1,.4,false,[[1,.1,.2]],[[1,.1,.2]]]);
   assert.equal(payload.workerTimeline,undefined);
-  writer([{id:3,count:1}],[],0,'test');
+  writer([{id:3,count:1}],0,'test');
   assert.deepEqual(payload.specialAimPreview,[1,.4,false,[[1,.1,.2]],[[1,.1,.2]]]);
   assert.equal(payload.workerTimeline.token,'test');
   assert.equal(reads,2);
