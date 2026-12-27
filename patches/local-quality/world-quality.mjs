@@ -380,6 +380,7 @@ export function updatePaintQuality(game, targetSize, ctx = null, THREE_LIB = THR
       game.grateMesh.geometry?.dispose?.();
       game.grateMesh.geometry = level.buildGeometry(targetSize, (b) => b.grate);
     }
+    game._applyLegacyDepth?.(level.layout?.id, [game.levelMesh, game.grateMesh], game.settings?.quality);
   }
 
   // Update level shader uniforms: uPaint, uTexel, uAtlasSize, uPpm

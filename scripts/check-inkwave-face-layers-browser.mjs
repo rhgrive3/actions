@@ -29,7 +29,7 @@ for(const [id,pair] of [['brinewater',[323,13,376,269]],['lemuria',[21,15,15,150
   const o=m.objects[pair[k]],t=pair[k+1],ov=plan.overrideByObject.get(o.name);
   const vb=ov?.vb??v.subarray(o.vo*8),ib=ov?.ib??i.subarray(o.io);
   const row=plan.layers.get(o);
-  const layer=(row?.slice(2).find(a=>a>>>4===t)??0)&15;
+  const layer=(row?.slice(2).find(a=>a>>>8===t)??0)&255;
   const vertices=Array.from(ib.subarray(t*3,t*3+3)).flatMap(n=>Array.from(vb.subarray(n*8,n*8+8)));
   faces.push({vertices,layer});
  }

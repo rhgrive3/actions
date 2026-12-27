@@ -594,10 +594,13 @@ export function registerMarinaVessels(D, H) {
   function glazing(B, x0, x1, y0, y1, n, o = {}) {
     noShadow(B, () => {
     const w = x1 - x0, xm = (x0 + x1) / 2, h = y1 - y0, ym = (y0 + y1) / 2, fc = o.frame ?? C.frameDk;
-    bx(B, 'gloss', C.glass, w, h, 0.02, xm, ym, 0.01);
+    // Both horizontal frame strips cover 10 mm of the opening. Meet their
+    // inner edges instead of drawing overlapping rear faces against the hull.
+    const clearHeight = h - 0.02;
+    bx(B, 'gloss', C.glass, w, clearHeight, 0.02, xm, ym, 0.01);
     bx(B, 'gloss', fc, w + 0.08, 0.06, 0.04, xm, y1 + 0.02, 0.02);
     bx(B, 'gloss', fc, w + 0.08, 0.07, 0.05, xm, y0 - 0.025, 0.025);
-    for (let i = 0; i <= n; i++) bx(B, 'gloss', fc, 0.07, h, 0.035, x0 + (i / n) * w, ym, 0.018);
+    for (let i = 0; i <= n; i++) bx(B, 'gloss', fc, 0.07, clearHeight, 0.035, x0 + (i / n) * w, ym, 0.018);
     // faint sky sheen near the top of each pane
     for (let i = 0; i < n; i++) bx(B, 'gloss', C.glassLt, w / n - 0.14, h * 0.18, 0.004, x0 + ((i + 0.5) / n) * w, y1 - h * 0.16, 0.022);
     });
@@ -760,7 +763,9 @@ export function registerMarinaVessels(D, H) {
       const pennantPoints = ropePts(hy0, hy1, 0.04, 40);
       for (let k = 0; k < 4; k++) {
         const t = (k + 0.5) / 4.4, p = pennantPoints[Math.round(t * 40)];
-        B.flag(p[0], p[1], p[2], { color: pc[k], s: 1.25, ry: HP });
+        // Each pennant hangs from its own tie. Alternate the free edges
+        // slightly out of the mast plane instead of layering the cloth.
+        B.flag(p[0], p[1], p[2], { color: pc[k], s: 1.25, ry: HP + (k % 2 ? 0.14 : -0.14) });
       }
     },
   };
@@ -1089,8 +1094,12 @@ export function registerMarinaVessels(D, H) {
       for (const zs of [-1, 1]) {
         bx(B, 'wood', shade(wood, 0.75), u, 0.24, 0.07, xm, top - 0.14, zs * (W / 2 + 0.035));              // fascia
         bx(B, 'rubber', C.rubber, u - 0.1, 0.06, 0.05, xm, top - 0.2, zs * (W / 2 + 0.09));                  // rub strip
-        bx(B, 'rubber', '#23262b', u - 0.3, 0.4, 0.5, xm, SEA - 0.05, zs * (W / 2 - 0.3));                 // float drum
       }
+      // On narrow fingers the two drums intersect. Keep the exterior extent
+      // of their union. Wider walkways retain the open channel between them.
+      const separation = Math.abs(W - 0.6);
+      if (separation <= 0.5) bx(B, 'rubber', '#23262b', u - 0.3, 0.4, separation + 0.5, xm, SEA - 0.05, 0);
+      else for (const zs of [-1, 1]) bx(B, 'rubber', '#23262b', u - 0.3, 0.4, 0.5, xm, SEA - 0.05, zs * separation / 2);
       if (o.cleats !== false && k % 2 === 0) for (const zs of (o.cleatSides || [-1, 1])) {
         const cx = xm, cz = zs * (W / 2 - 0.12);
         bx(B, 'metal', C.galv, 0.12, 0.07, 0.05, cx, top + 0.035, cz);

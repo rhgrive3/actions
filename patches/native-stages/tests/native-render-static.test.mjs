@@ -864,7 +864,7 @@ test('face layers survive compaction, keep adjacent triangle attributes and neve
  const indices=new Uint32Array([0,2,1, 1,2,3, 0,2,1]);
  const original=vertices.slice(),originalIndex=indices.slice();
  const zf={...nativeZFighting,*prepareNativeZFightingPlanSteps(){
-  return {layers:new Map([[o,[0,9,17,47]]]),stats:{},overrideByObject:new Map(),hiddenObjects:new Set(),biasByObject:new Map()};
+  return {layers:new Map([[o,[0,9,257,527]]]),stats:{},overrideByObject:new Map(),hiddenObjects:new Set(),biasByObject:new Map()};
  }};
  for(const compactVertices of [false,true]){
   const {display}=await fixture({vertices,indices,manifest:{objects:[o],materials:{},geometry:{bakedDedup:true}}},{compactVertices},'high',zf);
@@ -879,4 +879,21 @@ test('face layers survive compaction, keep adjacent triangle attributes and neve
   assert.deepEqual(vertices,original);assert.deepEqual(indices,originalIndex);
   display.dispose();
  }
+});
+
+test('ink underlay filtering remaps only ordinary face layers and preserves the depth-free part',async()=>{
+ const o={active:true,name:'tile',material:'stone',vo:0,vc:4,io:0,ic:9,inkUnderlayMask:new Uint8Array([0,1,0])};
+ const vertices=new Float32Array([0,0,0,0,1,0,0,0, 2,0,0,0,1,0,1,0, 0,0,2,0,1,0,0,1, 2,0,2,0,1,0,1,1]);
+ const indices=new Uint32Array([0,2,1, 1,2,3, 0,2,1]);
+ const zf={...nativeZFighting,*prepareNativeZFightingPlanSteps(){
+  return {layers:new Map([[o,[0,9,257,525]]]),stats:{},overrideByObject:new Map(),hiddenObjects:new Set(),biasByObject:new Map()};
+ }};
+ const {display}=await fixture({vertices,indices,manifest:{objects:[o],materials:{},geometry:{bakedDedup:true}}},{compactVertices:true},'high',zf);
+ const [main,low]=display.group.children,g=main.geometry;
+ assert.equal(low.material.depthWrite,false);
+ assert.equal(low.geometry.attributes.nativeFaceLayer,undefined);
+ assert.equal(low.geometry.index.count,3);
+ assert.equal(g.index.count,6);
+ for(let i=0;i<6;i++)assert.equal(g.attributes.nativeFaceLayer.getX(g.index.array[i]),i<3?0:13);
+ display.dispose();
 });

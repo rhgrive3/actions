@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { scanOverlap } from './lib/inkwave-face-overlap.mjs';
 import { resolveGpuEvidenceAsset } from './lib/inkwave-gpu-evidence.mjs';
 
-async function createStage(id) {
+async function createStage(id, quality='high', verify=false) {
   const THREE = await import('three');
   const { MAP_LAYOUTS } = await import('/src/world/maps.js');
   if (!id) return Object.keys(MAP_LAYOUTS).filter(key => !MAP_LAYOUTS[key].nativeSource);
@@ -17,7 +17,7 @@ async function createStage(id) {
   const { Level } = await import('/src/world/level.js');
   const { Decor } = await import('/src/world/decor.js');
   const { Environment } = await import('/src/world/environment.js');
-  const { PropKit, preparePropPacks } = await import('/src/world/prop-packs.js');
+  const { PropKit, preparePropPacks, applyLegacyDepth } = await import('/src/world/prop-packs.js');
   const { dressingFor } = await import('/src/world/dressing.js');
   const { map3ArtColliders } = await import('/src/world/stages/map3-art.js');
   const { PaintSystem } = await import('/src/world/paint.js');
@@ -26,7 +26,7 @@ async function createStage(id) {
   let seed = 1729;
   Math.random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   const scene = G.scene = new THREE.Scene();
-  const settings = G.settings = {quality: 'high'};
+  const settings = G.settings = {quality};
   const mobile = G.mobile = {touch: true, ios: true};
   const renderer = G.renderer = new THREE.WebGLRenderer();
   // Image generation for environment lighting is irrelevant for vertex data.
@@ -71,6 +71,7 @@ async function createStage(id) {
     new RangeWallArt(scene, settings, mobile);
     new RangePads(scene, RangeSession.prototype._padDefs());
   }
+  if (verify) applyLegacyDepth(id, [scene.getObjectByName('level'),scene.getObjectByName('grate'),props.group,scene.getObjectByName('decor')], quality);
   return {THREE, scene};
 }
 
@@ -107,22 +108,27 @@ export function extractScene({THREE, scene}) {
   for (const child of scene.children) walk(child, '', scene.visible, true);
   const positions = new Float32Array(count * 9);
   const m = new THREE.Matrix4(), vector = new THREE.Vector3();
-  let offset = 0;
+  let offset = 0, last = 0;
+  const runs = [];
   for (const {object,start,end} of requests) {
     const g = object.geometry;
     for (let instance=0; instance < (object.isInstancedMesh ? object.count : 1); instance++) {
       if (object.isInstancedMesh) { object.getMatrixAt(instance,m); m.premultiply(object.matrixWorld); }
       else m.copy(object.matrixWorld);
       for (let k=start; k<end-(end-start)%3; k++) {
-        vector.fromBufferAttribute(g.attributes.position,g.index ? g.index.getX(k) : k).applyMatrix4(m);
+        const vertex = g.index ? g.index.getX(k) : k;
+        const depth = g.attributes.iwFaceDepth?.getX(vertex) ?? 0;
+        if (offset%9===0) { last=depth; if(depth) runs.push(offset/9*256+depth); }
+        else if (depth!==last) throw Error('Nonuniform triangle depth');
+        vector.fromBufferAttribute(g.attributes.position,vertex).applyMatrix4(m);
         vector.toArray(positions,offset); offset+=3;
       }
     }
   }
-  return {positions, spans, excluded};
+  return {positions, spans, excluded, runs};
 }
 
-export async function collectStages(site, out, only = null) {
+export async function collectStages(site, out, only = null, quality = 'high', verify = false) {
   const {chromium} = await import('playwright');
   const root = fs.realpathSync(site);
   const map = fs.readFileSync(path.join(root,'index.html'),'utf8').match(/<script type="importmap">[\s\S]*?<\/script>/)[0];
@@ -162,15 +168,19 @@ export async function collectStages(site, out, only = null) {
       if (!/^[a-z0-9_-]+$/i.test(id)) throw Error('Unexpected layout id');
       const page = await open();
       binary = null;
-      await page.evaluate(`void (window.stage = (${createStage.toString()})(${JSON.stringify(id)}))`);
+      await page.evaluate(`void (window.stage = (${createStage.toString()})(${JSON.stringify(id)},${JSON.stringify(quality)},${verify}))`);
       const metadata = await page.evaluate(async extractor => {
-        const {positions, spans, excluded} = Function('return ('+extractor+')')()(await window.stage);
+        const {positions, spans, excluded, runs} = Function('return ('+extractor+')')()(await window.stage);
         await fetch('/collect',{method:'POST',body:positions});
-        return {spans,excluded};
+        return {spans,excluded,runs};
       },extractScene.toString());
       await page.close();
       if (!binary || !binary.length || binary.length!==36*metadata.spans.reduce((sum,s)=>sum+s.count,0)) throw Error(id+': missing geometry');
       fs.writeFileSync(path.join(out,id+'.f32'),binary);
+      const depths = new Uint8Array(binary.length/36);
+      for (const code of metadata.runs) depths[code>>>8] = code&255;
+      delete metadata.runs;
+      fs.writeFileSync(path.join(out,id+'.depths'),depths);
       fs.writeFileSync(path.join(out,id+'.json'),JSON.stringify(metadata));
       console.log(id, binary.length/36, metadata.spans.length, metadata.excluded);
     }
@@ -212,7 +222,7 @@ export function summarizeOverlap(positions, {spans,excluded}, onPair = () => {})
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [site,out] = process.argv.slice(2);
   if (!site || !out) throw Error('Usage: node scripts/audit-inkwave-legacy-overlap.mjs <built-site|--reuse> <output-folder>');
-  if (site!=='--reuse') await collectStages(site,out);
+  if (site!=='--reuse') await collectStages(site,out,null,process.env.INKWAVE_SCAN_QUALITY || 'high', process.argv.includes('--verify'));
   const report = {};
   for (const id of JSON.parse(fs.readFileSync(path.join(out,'layouts.json')))) {
     if (!/^[a-z0-9_-]+$/i.test(id)) throw Error('Unexpected layout id');

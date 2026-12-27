@@ -19,7 +19,7 @@ function equalTriangle(p, a, b) {
 }
 // Clip in the dominant projection, then recover world area. Translate before
 // summing products so distant scenery sharing one edge does not look like a hit.
-function clipArea(p, a, b, axis, normal, src, dst) {
+function clipArea(p, a, b, axis, normal, src, dst, center) {
   const x = (axis+1)%3, y = (axis+2)%3;
   const sign = Math.sign(normal);
   for (let k = 0; k < 3; k++) {
@@ -48,8 +48,29 @@ function clipArea(p, a, b, axis, normal, src, dst) {
   let area = 0;
   for (let i = 4; i < count; i += 2)
     area += (src[i-2]-src[0])*(src[i+1]-src[1]) - (src[i-1]-src[1])*(src[i]-src[0]);
+  if(center){
+    center[x]=center[y]=0;
+    for(let i=0;i<count;i+=2){center[x]+=src[i];center[y]+=src[i+1];}
+    center[x]/=count/2;center[y]/=count/2;
+  }
   return Math.abs(area/(2*normal));
 }
+// Signed separation over the shared interior, not at a corner outside
+// the other triangle. The sign picks a stable winner for crossing slivers.
+export function interiorOrder(l,i,r,j,p,q) {
+  const v=new Float64Array(18);
+  for(const [g,t,base] of [[l,i,0],[r,j,9]])for(let k=0;k<3;k++){
+    const a=g.i[t*3+k]*8;
+    for(let c=0;c<3;c++)v[base+3*k+c]=g.v[a+c];
+  }
+  let axis=Math.abs(q[0])>Math.abs(q[1])?0:1;
+  if(Math.abs(q[2])>Math.abs(q[axis]))axis=2;
+  const c=[0,0,0];
+  if(!clipArea(v,0,9,axis,q[axis],new Float64Array(20),new Float64Array(20),c))return 0;
+  const at=n=>((n[3]-c[0])*n[0]+(n[4]-c[1])*n[1]+(n[5]-c[2])*n[2])/n[axis];
+  return Math.sign((at(q)-at(p))*p[axis]);
+}
+
 export function scanOverlap(p, visit = () => {}) {
   const triangles = p.length/9;
   if (!Number.isInteger(triangles)) throw Error('Expected 9 coordinates per triangle');

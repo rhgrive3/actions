@@ -11,10 +11,11 @@ const paths = ['src/world/props-core.js', 'src/world/props-marina-vessels.js'];
 // part box is accumulated from the same stored Float32 coordinates that
 // Box3.expandByPoint read back, and the out-of-bounds plaza backdrop prop is new.
 const reviewedLaterOwners = Object.freeze({
-  // Shared boundary posts in continuous railings.
-  'src/world/props-core.js': '5f4bb1417d278fc767e15b01d06c8bb8cc139680925df3f8a616715e9f691175',
-  // Halyard vessel bevels and non-overlapping fascia, hull and rail joins; see docs/stage-decoration-cost.md.
-  'src/world/props-marina-vessels.js': '1edbc64d975e1f3fdd42868385c07a4f9f0a04fca26ad1e7341c6623f99e69a4',
+  // Shared railing posts and recessed back of the rooftop fan disk.
+  'src/world/props-core.js': 'a6b85f9bde74cbc8d8b30ce457cf84b0840d75191ae8dd221da1660b63831718',
+  // Halyard vessel joints, glazing and narrow pontoon drums and pennant angles. The geometric
+  // checks for the new surfaces live in legacy-prop-surfaces.test.mjs.
+  'src/world/props-marina-vessels.js': '71cf6c6a21632a4992ce117fd682a6ed4bba521014a5d396741189414dfe1033',
 });
 
 for (const rel of paths) test('direct owner keeps the previously emitted bytes and immutable old control: ' + rel, () => {

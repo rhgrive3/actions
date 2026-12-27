@@ -53,8 +53,19 @@ test('native build receipts require exact committed bytes; forged manifest and t
  try{
   for(const file of Object.keys(native)){const target=path.join(repo,'patches/native-stages',file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(path.join(NATIVE_ROOT,file),target);}
   fs.mkdirSync(path.join(repo,'scripts'));fs.writeFileSync(path.join(repo,'scripts/build-inkwave.mjs'),'// builder fixture');fs.writeFileSync(path.join(site,'probe.js'),'// artifact fixture');
+  // Runtime receipts bind every emitted network module to its committed
+  // source. Keep the fixture self-contained with a single real file pair.
+  const networkSource='export const probe=1;',networkPath='patches/network-replication/probe.mjs';
+  for(const base of [repo,site]){
+   const file=path.join(base,networkPath);
+   fs.mkdirSync(path.dirname(file),{recursive:true});
+   fs.writeFileSync(file,networkSource);
+  }
   const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8'}).trim();git('init','--quiet');git('add','.');git('-c','user.name=Input test','-c','user.email=input-test@example.invalid','commit','--quiet','-m','committed native inputs');const sha=git('rev-parse','HEAD');
-  const artifacts={'probe.js':hash('// artifact fixture')},good={artifacts,contentHash:hash(JSON.stringify(artifacts)),files:Object.fromEntries(Object.entries(native).map(([f,h])=>['native-stages/'+f,h])),build:{script:hash('// builder fixture')}};
+  const artifacts={'probe.js':hash('// artifact fixture'),[networkPath]:hash(networkSource)};
+  const files=Object.fromEntries(Object.entries(native).map(([f,h])=>['native-stages/'+f,h]));
+  files['network-replication/probe.mjs']=hash(networkSource);
+  const good={artifacts,contentHash:hash(JSON.stringify(artifacts)),files,build:{script:hash('// builder fixture'),network:{'probe.mjs':hash(networkSource)}}};
   const save=m=>fs.writeFileSync(path.join(site,'inkwave-build.json'),JSON.stringify(m));save(good);assert.doesNotThrow(()=>verifyRuntimeBuild(site,repo,sha));
   const changed=path.join(repo,'patches/native-stages/adapter.mjs');fs.appendFileSync(changed,'\n// uncommitted change');const forged=structuredClone(good);forged.files['native-stages/adapter.mjs']=hash(fs.readFileSync(changed));save(forged);assert.throws(()=>verifyRuntimeBuild(site,repo,sha),/Build differs from source SHA: patches\/native-stages\/adapter.mjs/);
   for(const key of malformed){const invalid=structuredClone(good);invalid.files[key]=hash('fake');save(invalid);assert.throws(()=>verifyRuntimeBuild(site,repo,sha),/Unknown input/);}

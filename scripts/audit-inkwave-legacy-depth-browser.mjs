@@ -16,6 +16,7 @@ try {
     const p = await browser.newPage();
     await p.route('http://test.local/**',r => {
       const file = r.request().url().split('/').at(-1);
+      if (file === 'depths') return r.fulfill({body:readFileSync(join(root,id+'.depths'))});
       if (file === 'stage') return r.fulfill({body:readFileSync(join(root,id+'.f32'))});
       return r.fulfill(file.endsWith('.js')
         ? {contentType:'application/javascript',body:readFileSync('inkwave-public/vendor/three/build/'+file)}
@@ -26,16 +27,21 @@ try {
     const {views,changes} = await p.evaluate(async spans => {
       const T = await import('/three.module.js');
       const v = new Float32Array(await (await fetch('/stage')).arrayBuffer());
+      const levels = new Uint8Array(await (await fetch('/depths')).arrayBuffer());
+      if (levels.length!==v.length/9) throw Error('Missing per-triangle depths');
+      const depth = new Uint8Array(levels.length*3);
+      for (let i=0; i<levels.length; i++) depth.fill(levels[i],3*i,3*i+3);
       const renderer = new T.WebGLRenderer({antialias:false,preserveDrawingBuffer:true});
       const w = 1359, h = 829;
       renderer.setSize(w,h);
       const gl = renderer.getContext();
       if (gl.getParameter(gl.DEPTH_BITS)!==24 || v.length/9>=0xffffff) throw Error('Unsupported depth or ID range');
       // Keep winding and vertex order inside each triangle unchanged.
-      const indices = [];
+      const indices = [], dbl=new Uint8Array(depth.length);
       for (const {first,count,layer,side,name} of spans) {
         if (layer || /^(range:signage|range:wall-art)$|:signage$|:face$|WaterlineStrips$/.test(name)) continue;
         for (let i=first*3; i<(first+count)*3; i+=3) {
+          if(side===2) dbl.fill(1,i,i+3);
           if (side!==T.BackSide) indices.push(i,i+1,i+2);
           if (side!==T.FrontSide) indices.push(i,i+2,i+1);
         }
@@ -44,13 +50,16 @@ try {
       for (let i=0; i<forward.length; i+=3) reverse.set(forward.subarray(i,i+3),forward.length-i-3);
       const scene = new T.Scene(), camera = new T.PerspectiveCamera(60,w/h,0.15,6500);
       const material = new T.ShaderMaterial({
-        vertexShader:`flat out highp int fid;
-          void main(){fid=gl_VertexID/3+1;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+        vertexShader:`attribute float iwDbl; attribute float iwFaceDepth; flat out highp int fid;
+          void main(){fid=gl_VertexID/3+1;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+          gl_Position.z += iwFaceDepth * ((iwDbl>0. ? min(0.00014, 0.00045 / max(1., gl_Position.w)) : min(0.001, 0.0024 / max(1., gl_Position.w))) + gl_Position.w * (24. / 16777216.));}`,
         fragmentShader:`flat in highp int fid;
           void main(){gl_FragColor=vec4(float(fid&255),float((fid>>8)&255),float(fid>>16),255.)/255.;}`
       });
       const geo = new T.BufferGeometry();
       geo.setAttribute('position',new T.BufferAttribute(v,3));
+      geo.setAttribute('iwFaceDepth',new T.BufferAttribute(depth,1));
+      geo.setAttribute('iwDbl',new T.BufferAttribute(dbl,1));
       const order = [forward,reverse].map(a=>new T.BufferAttribute(a,1));
       scene.add(new T.Mesh(geo,material));
       const changes = new Map(), views = [];
@@ -89,10 +98,11 @@ try {
     for (const {name,first,count} of spans) for (let i=first;i<first+count;i++) labels[i]=name;
     const pairs = [];
     for (const [i,j,kind,area,,,category] of load(id+'.pairs.json')) {
-      if (category!=='sameFacing') continue;
+      if (category!=='sameFacing' && category!=='opposedTwoSided') continue;
       const pixels = hits.get(Math.min(i,j)+'/'+Math.max(i,j));
       if (pixels) pairs.push({i,j,a:labels[i],b:labels[j],kind,area,pixels});
     }
+    if (process.argv.includes('--verify') && pairs.length) process.exitCode=1;
     pairs.sort((a,b)=>b.pixels-a.pixels);
     writeFileSync(join(root,id+'.depth.json'),JSON.stringify({views,pairs},null,2));
     console.log(id,views.length,pairs.length,pairs.filter(row=>row.a!==row.b).length,pairs.reduce((s,r)=>s+r.pixels,0),pairs[0]);

@@ -692,9 +692,11 @@ export function registerMarinaDock(D, H) {
     const wc = shade('woodlight', tone), dk = shade('wooddark', tone * 0.95);
     pbox(B, 'wood', wc, w - 0.03, h - 0.02, d - 0.03, 0, h / 2, 0);
     // planks read through dark seams; frame battens + corner posts + diagonal brace per face
-    for (let k = 1; k < 5; k++) { const yy = (k * h) / 5; pbox(B, 'wood', shade(wc, 0.72), w - 0.05, 0.008, d - 0.02, 0, yy, 0); pbox(B, 'wood', shade(wc, 0.72), w - 0.02, 0.008, d - 0.05, 0, yy, 0); }
+    // The two perpendicular seam boards share their entire interior. One
+    // board keeps all four exposed edges; its corners sit inside the posts.
+    for (let k = 1; k < 5; k++) pbox(B, 'wood', shade(wc, 0.72), w - 0.02, 0.008, d - 0.02, 0, (k * h) / 5, 0);
     for (const yy of [0.05, h - 0.05]) { pbox(B, 'wood', dk, w, 0.09, 0.05, 0, yy, d / 2 - 0.025); pbox(B, 'wood', dk, w, 0.09, 0.05, 0, yy, -d / 2 + 0.025); pbox(B, 'wood', dk, 0.05, 0.09, d - 0.1, w / 2 - 0.025, yy, 0); pbox(B, 'wood', dk, 0.05, 0.09, d - 0.1, -w / 2 + 0.025, yy, 0); }
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) pbox(B, 'wood', dk, 0.07, h - 0.16, 0.07, sx * (w / 2 - 0.035), h / 2, sz * (d / 2 - 0.035));
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) pbox(B, 'wood', dk, 0.07, h - 0.19, 0.07, sx * (w / 2 - 0.035), h / 2, sz * (d / 2 - 0.035));
     for (const sz of [-1, 1]) { B.push(0, h / 2, sz * (d / 2 - 0.005), 0, 0, Math.atan2(h - 0.2, w - 0.2) * sz); pbox(B, 'wood', dk, Math.hypot(w - 0.2, h - 0.2), 0.08, 0.03, 0, 0, 0); B.pop(); }
     pbox(B, 'wood', shade(wc, 1.04), w - 0.06, 0.03, d - 0.06, 0, h + 0.005, 0);
     B.pop();
@@ -1722,7 +1724,8 @@ export function registerMarinaDock(D, H) {
       for (let z = 4; z < L; z += 4) pbox(B, NS('paint'), shade(K.concreteDk, 0.8), Wc + 0.02, 0.01, 0.03, 0, 0.475, z);
       // rounded head
       for (let i = 0; i < 14; i++) { const a = (i / 14) * PI - HP * 0.0, r = 2.6 + hash(i) * 0.6; put(Math.cos(a + PI) * r * 0.0 + Math.sin(a - HP) * r, i % 2 ? -1.5 : -0.5, L + Math.cos(a - HP) * r * 0.9 + 0.4, 1.2 + hash(i + 3) * 0.4, k++); }
-      B.cyl(NS('paint'), K.concrete, 1.5, 0.55, 0, 0.2, L, { seg: 16 });
+      // Recess both caps 3 mm into the long slab. Keep the lamp foot seated.
+      B.cyl(NS('paint'), K.concrete, 1.5, 0.544, 0, 0.2, L, { seg: 16 });
       // pier-head light: short white column with a coloured band, lantern, blink
       const lc = o.light ?? K.green;
       B.lathe(NS('gloss'), K.white, [[0, 0], [0.42, 0], [0.42, 0.1], [0.3, 0.18], [0.26, 2.2], [0.34, 2.26], [0.34, 2.32], [0, 2.32]], 0, 0.47, L, { seg: 12 });
