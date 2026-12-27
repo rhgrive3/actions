@@ -124,3 +124,66 @@ test('one renderer is wrapped once', () => quiet(() => {
   assert.equal(installTwoPassPrograms(null), null);
   assert.equal(installTwoPassPrograms({}), null);
 }));
+
+// Shadows and lights as in a match: a skinned and a rigid caster, one light.
+function shadows(patched) {
+  const { gl, log } = webglStandIn([['directionalShadowMatrix[0]', 0x8B5C], ['bindMatrix', 0x8B5C]]);
+  const renderer = new THREE.WebGLRenderer({ canvas: canvasStandIn(), context: gl });
+  const installed = patched ? installTwoPassPrograms(renderer) : null;
+  renderer.shadowMap.enabled = true;
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100), sun = new THREE.DirectionalLight();
+  camera.position.z = 5; sun.position.set(1, 3, 2); sun.castShadow = true; scene.add(sun);
+  const geometry = new THREE.BoxGeometry(), skin = geometry.clone(), n = skin.attributes.position.count;
+  skin.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(n * 4), 4));
+  skin.setAttribute('skinWeight', new THREE.Float32BufferAttribute(Float32Array.from({ length: n * 4 }, (_, i) => +(i % 4 === 0)), 4));
+  const materials = [0, 1, 2].map(i => new THREE.MeshStandardMaterial({ roughness: 0.2 + i / 10, dithering: i === 2 }));
+  const actors = [0, 1, 2].map(i => {
+    const body = new THREE.SkinnedMesh(skin, materials[i]), bone = new THREE.Bone(), weapon = new THREE.Mesh(geometry, materials[(i + 1) % 3]);
+    body.add(bone); body.bind(new THREE.Skeleton([bone])); body.frustumCulled = false; body.position.x = i - 1; weapon.position.y = i / 4;
+    for (const o of [body, weapon]) o.castShadow = o.receiveShadow = true;
+    scene.add(body, weapon);
+    return { body, weapon };
+  });
+  // What the program sees at each draw, whether or not the value was sent again.
+  const seenAtDraws = () => {
+    const values = new Map(), rows = []; let program = '';
+    for (const line of [...history, ...log]) {
+      const [, call, args] = /^(\w+)\((.*)\)$/s.exec(line);
+      if (call === 'useProgram') program = args;
+      else if (call.startsWith('uniform')) values.set(program + args.split('|')[0], line);
+      else rows.push(call.startsWith('draw') ? [line, program, ...[...values].filter(([k]) => k.startsWith(program)).map(([, v]) => v).sort()].join() : line);
+    }
+    return rows;
+  };
+  const history = [];
+  const frame = () => { history.push(...log.splice(0)); renderer.render(scene, camera); return log.slice(); };
+  return { renderer, installed, scene, camera, sun, actors, geometry, frame, seenAtDraws };
+}
+const matrices = lines => lines.filter(l => l.includes('directionalShadowMatrix'));
+
+test('casters of both kinds and unchanged shadow matrices draw the same picture', () => quiet(() => {
+  const a = shadows(false), b = shadows(true);
+  let was = 0, now = 0;
+  const frames = {
+    still: () => {},
+    sun: w => { w.sun.position.x += 1; },
+    casters: w => { w.actors[0].weapon.castShadow = w.actors[1].body.castShadow = false; },
+    depthSide: w => { w.actors[2].weapon.material.side = THREE.DoubleSide; w.actors[2].weapon.material.needsUpdate = true; },
+    light: w => { const l = new THREE.DirectionalLight(); l.castShadow = true; w.scene.add(l); },
+    unlit: w => { w.sun.castShadow = false; },
+    lit: w => { w.sun.castShadow = true; w.sun.position.y = 5; },
+    clipping: w => { w.renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(1, 0, 0), 9)]; },
+    alphaMap: w => { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true;
+      const m = w.actors[1].weapon.material; m.alphaMap = t; m.alphaTest = 0.5; m.needsUpdate = true; },
+  };
+  for (const [name, change] of Object.entries(frames)) {
+    change(a); change(b);
+    for (let i = 0; i < 3; i++) {
+      const x = a.frame(), y = b.frame();
+      assert.deepEqual(b.seenAtDraws(), a.seenAtDraws(), name + ' ' + i);
+      was += matrices(x).length; now += matrices(y).length;
+    }
+  }
+  assert(now > 0 && now < was / 2, now + ' of ' + was);
+  assert(b.installed.stats.reused > 20, 'reused ' + b.installed.stats.reused);
+}));

@@ -16,6 +16,8 @@ export function prebuiltEntry(id) {
 export function prebuiltURL(file) {
   return new URL(nativeStageBuild.prebuilt.baseURL + file, globalThis.document?.baseURI || globalThis.location?.href).href;
 }
+/** Free a fetchVerified() result its only reader is done with, without waiting for the collector. */
+export function releaseVerified(bytes) { if (bytes.byteLength) bytes.transfer?.(0); }
 export async function fetchVerified(file, expected, signal) {
   throwIfAborted(signal);
   const response = await fetch(prebuiltURL(file), {signal});
@@ -152,6 +154,8 @@ export async function loadPrebuiltSource(id, signal, {displayOnly = false} = {})
    }
    if (data.faceF64) {
      data.manifest.faces = await unpackFacesAsync(data.faceF64, data.faceI32, data.faceTriangleOffsets, data.faceTriangles,{signal});
+     // The faces keep views of faceTriangles; the other columns are copied out.
+     for (const name of FACE_ARRAYS.slice(0, 3)) data[name].buffer.transfer?.(0);
      for (const name of FACE_ARRAYS) delete data[name];
    }
    if (data.manifest.faces?.length !== data.manifest.prebuiltFaces) throw Error('Prebuilt paint faces incomplete: ' + id);
