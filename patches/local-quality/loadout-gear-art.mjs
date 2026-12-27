@@ -11,29 +11,30 @@ export function gearPhotoName(category,index) {
 export function setGearArt(host,category,index,selected=false,retry=null) {
   const key = category + ':' + index;
   const previous = figures.get(host);
-  const same = previous?.key === key;
-  if (same && (previous.phase !== 'failed' || (retry !== 'reopen' &&
-      (retry !== 'activate' || previous.retried)))) return;
-  // Only an explicit reopen or one activation after an error can request the same asset again.
-  // Each mount owns its own record, even when the item/URL is unchanged.
-  const mount = { key, phase:'loading', retried:same };
+  // The preview host is shared by all items. Moving focus must neither retry
+  // a failed photo nor reset the one explicit retry allowed before reopening.
+  const failures = previous?.failures;
+  const failed = failures?.has(key);
+  const canRetry = failed && (retry === 'reopen' || (retry === 'activate' && !failures.get(key)));
+  if (previous?.key === key && (previous.pending || !canRetry)) return;
+  const mount = { key, failures };
   figures.set(host,mount);
   if (category === 'head' && index === 0) {
     host.innerHTML = '<svg viewBox="0 0 64 50" aria-hidden="true" fill="#343740" stroke="#151819" stroke-width="2.5" stroke-linejoin="round">' + NONE + '</svg>';
-    mount.phase = 'ready';
     return;
   }
   const status = document.createElement('span');
   status.className = 'iw-gear-photo-status';
   const unavailable = isJa ? '画像を表示できません' : 'Image unavailable';
-  if (!Object.hasOwn(prefix,category) || !Number.isInteger(index) ||
+  if ((failed && !canRetry) || !Object.hasOwn(prefix,category) || !Number.isInteger(index) ||
       index < (category === 'head' ? 1 : 0) || index >= (category === 'head' ? 12 : 10)) {
     status.textContent = unavailable;
-    mount.phase = 'unsupported';
     host.replaceChildren(status);
     return;
   }
+  if (canRetry) failures.set(key,true);
   status.textContent = isJa ? '読み込み中' : 'Loading';
+  mount.pending = true;
   const image = new Image(320,320);
   image.className = 'iw-gear-photo';
   image.alt = '';
@@ -44,13 +45,15 @@ export function setGearArt(host,category,index,selected=false,retry=null) {
   const isCurrent = () => image.parentNode === host && figures.get(host) === mount;
   image.addEventListener('load', () => {
     if (!isCurrent()) return;
-    mount.phase = 'ready';
+    mount.pending = false;
+    mount.failures?.delete(key);
     delete image.dataset.loading;
     status.remove();
   },{once:true});
   image.addEventListener('error', () => {
     if (!isCurrent()) return;
-    mount.phase = 'failed';
+    mount.pending = false;
+    (mount.failures ||= new Map()).set(key,!!canRetry);
     image.remove();
     status.textContent = unavailable;
   },{once:true});

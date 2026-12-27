@@ -275,7 +275,10 @@ export function installWeaponBoard(menus, scr, weapons, { makeThumb, refreshHero
   menus._bind(abilities, { id: 'cosmetic-abilities', accept: () => { if (cosmetic) openGear(cosmetic.piece, abilities); } });
   const pieceCards = PIECES.filter(p => p.piece ? slots[cosmeticKey(p)]?.count : fields[0]).map((p) => {
     const b = card(p.id, p.name, () => {
-      if (p.piece) setCategory(p); else { leaveCosmetic(); openGear(p.piece, b); }
+      if (p.piece) {
+        setGearArt(b.pic, p.id, menus._style()[cosmeticKey(p)], false, 'reopen');
+        setCategory(p);
+      } else { leaveCosmetic(); openGear(p.piece, b); }
     });
     b._label = () => {
       const i = p.piece ? menus._style()[cosmeticKey(p)] : 0;
