@@ -58,3 +58,32 @@ test('touch events and simulation share one live orientation query per document 
   assert.equal(guardPortraitPointer(mobile, {}, env), false);
   assert.equal(requests, 2);
 });
+
+test('rotation refreshes a stale WebKit orientation query before the first pointer and offline step', async () => {
+  const { guardPortraitPointer } = await import('../portrait-guard.mjs');
+  let requests = 0;
+  class MediaQueryList {
+    constructor(matches) { this.matches = matches; }
+  }
+  const env = {
+    innerWidth: 960, innerHeight: 640, MediaQueryList,
+    document: { documentElement: { classList: { contains: c => c === 'iw-touch' } } },
+    matchMedia() {
+      requests++;
+      // Existing lists still report the old orientation during resize.
+      return new MediaQueryList(this.innerHeight >= this.innerWidth);
+    },
+  };
+  const mobile = { root: { classList: { contains: c => c === 'is-active' } }, reset() {} };
+  const game = { match: { state: 'playing' }, input: { mobile } };
+  assert.equal(syncPortraitFrame(game, {}, env).offline, false);
+  env.innerWidth = 320;
+  env.innerHeight = 568;
+  assert.equal(guardPortraitPointer(mobile, {}, env), true);
+  assert.equal(syncPortraitFrame(game, {}, env).offline, true);
+  env.innerWidth = 960;
+  env.innerHeight = 640;
+  assert.equal(syncPortraitFrame(game, {}, env).released, true);
+  assert.equal(guardPortraitPointer(mobile, {}, env), false);
+  assert.equal(requests, 3);
+});

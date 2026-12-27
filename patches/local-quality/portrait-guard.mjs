@@ -1,14 +1,14 @@
-// A live MediaQueryList follows viewport changes without another matchMedia
-// call. Pointer events and the game loop must read .matches synchronously,
-// including events delivered before the browser dispatches a change event.
+// WebKit updates a retained MediaQueryList after resize handlers run. The
+// first frame and pointer events at the new size need a fresh query immediately.
 const portraitQueries = new WeakMap();
 function portraitMatches(env) {
- const doc = env.document;
- let query = portraitQueries.get(doc);
- if (!query) {
-  query = env.matchMedia('(orientation: portrait)');
-  // Some hosts expose only a snapshot. Keep sampling those as before.
-  if (typeof env.MediaQueryList === 'function' && query instanceof env.MediaQueryList) portraitQueries.set(doc, query);
+ const doc = env.document, width = env.innerWidth, height = env.innerHeight;
+ const cached = portraitQueries.get(doc);
+ if (cached && cached.width === width && cached.height === height) return cached.query.matches;
+ const query = env.matchMedia('(orientation: portrait)');
+ // Some hosts expose only a snapshot. Keep sampling those as before.
+ if (typeof env.MediaQueryList === 'function' && query instanceof env.MediaQueryList) {
+  portraitQueries.set(doc, { width, height, query });
  }
  return query.matches;
 }
