@@ -45,6 +45,48 @@ async function fixture({touch=true,initialQuality='high',maxTextureSize=4096,adm
  const deps={G,q:{paintAtlas:2048,shadowSize:2048,particles:0.7},updatePaintQuality(){},updateEnvironmentShadowQuality(){},updateFXQuality(){}};
  return{game,G,world,quality,metrics,loader,data,caps,deps};
 }
+test('touch recovery uses the safety tier on the first rebuilt frame and keeps it after resuming',async t=>{
+ const desc=Object.getOwnPropertyDescriptor(globalThis,'localStorage'),store=new Map();
+ t.after(()=>{if(desc)Object.defineProperty(globalThis,'localStorage',desc);else delete globalThis.localStorage;});
+ for(const blocked of [false,true]){
+  const storage={getItem:key=>store.get(key)??null,setItem(key,value){
+   if(blocked)throw Error('private mode');
+   store.set(key,value);
+  },removeItem:key=>store.delete(key)};
+  store.clear();
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:storage});
+  const f=await fixture(),{game,G}=f,w=game.nativeWorld,canvas=new EventTarget();
+  G.game=game;
+  G.renderer.domElement=canvas;
+  const doc={hidden:false},owners=[G.paint,G.physics,G.nav,G.level];
+  let builds=0;
+  game.R={q:{pixelRatio:1.2,shadowSize:1024},scene:G.scene,_buildComposer(){builds++;}};
+  nativeGpuBudget.applyNativeGpuBudget(game,G,w.metrics.gpuBudget);
+  builds=0;
+  const stop=nativeGpuBudget.watchNativeContextLoss(canvas,()=>true,{world:()=>G,env:{document:doc},shownAt:()=>null});
+  for(const [hidden,tier,limit,scale] of [[false,1,256,1],[true,1,256,1],[false,2,128,0.75]]){
+   doc.hidden=hidden;
+   canvas.dispatchEvent(new Event('webglcontextlost'));
+   G.renderer.properties={};
+   w.prepareResumeBudget?.();
+   assert.equal(w.gpuTier,tier);
+   assert.equal(w.metrics.gpuTier,tier);
+   assert.equal(game.R.q.pixelRatio,scale);
+   assert.equal(builds,0,'the recovery owner builds the composer once, with the new caps');
+   w.textureProfile=null;
+   w.display.currentTextures=undefined;
+   w.contextResumed();
+   await f.quality.applyNativeQuality(game,game.settings,game.mobile,f.deps);
+   assert.equal(w.textureProfile.caps.maxDimension,limit);
+   canvas.__nativeGpuResumed?.();
+   assert.equal(nativeGpuBudget.nativeGpuTier(storage),blocked?0:tier);
+   assert.equal(game.settings.quality,'high');
+   [G.paint,G.physics,G.nav,G.level].forEach((owner,i)=>assert.equal(owner,owners[i]));
+  }
+  stop();
+  f.world.releaseNativeWorld(game);
+ }
+});
 test('real world creation seeds the exact initial profile; High/Ultra do not decode again',async()=>{
  const f=await fixture();assert.equal(f.game.nativeWorld.textureProfile.data,f.data);assert.equal(f.game.nativeWorld.textureProfile.caps,f.caps);assert.equal(f.metrics.loads,1);
  await f.quality.applyNativeQuality(f.game,{quality:'ultra'},f.game.mobile,f.deps);assert.equal(f.metrics.loads,1);

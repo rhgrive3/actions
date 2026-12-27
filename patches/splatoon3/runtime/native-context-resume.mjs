@@ -169,6 +169,7 @@ export function createContextResume(game, G, applyQuality, env = globalThis) {
       if (!current()) throw Error('Context or match changed');
     };
     await step();
+    world.prepareResumeBudget();
     // The clouds drift: bake the sky for the moment it had when the stage loaded.
     const { uTime } = G.env.U, now = uTime.value, baked = G.env._envBakeTime ?? now;
     uTime.value = baked;
@@ -205,7 +206,7 @@ export function createContextResume(game, G, applyQuality, env = globalThis) {
     if (R._contextLost || !current()) throw Error('Context lost while drawing');
     m._contextResumeMs = Math.round(env.performance.now() - own.since);
     end();
-    r.domElement.__nativeGpuResumed?.(); // the match goes on: no step down for the next
+    r.domElement.__nativeGpuResumed?.(); // desktop keeps its previous budget
     game.platform.restoreRenderer();
   }
 

@@ -112,7 +112,7 @@ export function capQuality(q, caps) {
  * accessor keeps that assignment raw and every read capped, so later setting
  * changes inside the stage stay bounded without a second composer rebuild.
  */
-export function setNativeRenderBudget(R, caps) {
+export function setNativeRenderBudget(R, caps, { rebuilding = false } = {}) {
   if (!R) return false;
   let state = R.__nativeGpuBudget;
   if (!state) {
@@ -128,7 +128,7 @@ export function setNativeRenderBudget(R, caps) {
   state.caps = caps || null;
   const after = R.q;
   const changed = before !== after && Object.keys(after).some(k => before[k] !== after[k]);
-  if (changed && R.scene && typeof R._buildComposer === 'function') {
+  if (changed && !rebuilding && R.scene && typeof R._buildComposer === 'function') {
     R.dynScale = 1;
     R._buildComposer();
     if (before.ao !== after.ao || before.msaa !== after.msaa) {
@@ -161,9 +161,9 @@ export function setNativeShadowSize(env, size, shadowCache = null) {
 }
 
 /** Publish (caps) or remove (null) the native budget on renderer and world. */
-export function applyNativeGpuBudget(game, G, caps) {
+export function applyNativeGpuBudget(game, G, caps, options) {
   const R = game?.R;
-  setNativeRenderBudget(R, caps);
+  setNativeRenderBudget(R, caps, options);
   const shadow = R?.q?.shadowSize;
   if (Number.isFinite(shadow)) setNativeShadowSize(G?.env, shadow, game.shadowCache);
 }

@@ -459,6 +459,15 @@ export function buildNativeWorld(game,map,current){
     if(fresh!==data)for(const k of Object.keys(fresh))fresh[k]=null;
     return nativeDisplay.create?await nativeDisplay.create(input,nextTextures,nextQuality,{...work,optimization:nextOptimization,compactVertices,prebuilt:prebuiltGeometry}):nativeDisplay(input,nextTextures,nextQuality,{optimization:nextOptimization,compactVertices,prebuilt:prebuiltGeometry});
    },
+   // Set both caps before the renderer rebuilds its targets. Leave the old
+   // GPU owner invalid until the stage itself is ready to reload.
+   prepareResumeBudget(){
+    const tier=G.renderer.domElement?.__nativeGpuWatch?.resumeTier;
+    if(!game.mobile?.touch||!(tier>this.gpuTier))return;
+    this.gpuTier=this.metrics.gpuTier=tier;
+    this.metrics.gpuBudget=nativeRenderCaps({mobile:true,tier});
+    applyNativeGpuBudget(game,G,this.metrics.gpuBudget,{rebuilding:true});
+   },
    // A running match rebuilt the renderer's own targets after a loss and now
    // loads this display again (native-context-resume.mjs).
    contextResumed(){this.gpuOwner=nativeGpuOwner(G.renderer);},

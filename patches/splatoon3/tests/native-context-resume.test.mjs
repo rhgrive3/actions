@@ -100,6 +100,31 @@ test('time in the background does not count', () => {
   assert.equal(f.timers.size, 0);
 });
 
+test('the live recovery applies the budget before allocating targets and reloading the stage', async () => {
+  const f = fixture(), order = [], world = f.game.nativeWorld;
+  const gl = { isContextLost: () => false };
+  f.G.env = { U: { uTime: { value: 3 } } };
+  world.prepareResumeBudget = () => order.push('budget');
+  world.contextResumed = () => order.push('owner');
+  world.display = {};
+  f.R._rebuildContextTargets = () => order.push('targets');
+  f.R.renderer.getContext = () => gl;
+  const resume = createContextResume(f.game, f.G, () => {
+    order.push('textures');
+    world.textureProfile = {};
+  }, f.env);
+  assert.equal(resume.lost(f.R), true);
+  assert.equal(resume.restored(), true);
+  const advance = async () => { frames.shift()(); await new Promise(resolve => setImmediate(resolve)); };
+  await advance();
+  assert.deepEqual(order, ['budget', 'targets']);
+  await advance();
+  assert.deepEqual(order, ['budget', 'targets', 'owner', 'textures']);
+  resume.lostAgain();
+  await advance();
+  assert.equal(f.calls.stop, 1);
+});
+
 test('a second loss while rebuilding stops', () => {
   const f = fixture();
   f.resume.lost(f.R); assert.equal(f.resume.restored(), true);

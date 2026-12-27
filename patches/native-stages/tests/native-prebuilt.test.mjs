@@ -233,6 +233,17 @@ if (!vm.SourceTextModule) {
     assert.deepEqual(calls.packs, ['packs/p.bin']);
     assert.deepEqual(calls.slices.map(x => x.join()).sort(), ['2,3,4', '5,6']);
   });
+  test('a recovery cap retires large decoded levels without detaching a shared smaller mip', async () => {
+    const {m} = await harness();
+    const large = new Uint8Array(1024), shared = new Uint8Array(320).fill(37);
+    const texture = {mipmaps: [large, shared.subarray(0, 256), shared.subarray(256)].map((data, i) =>
+      ({width: 1024 >> i, height: 1024 >> i, data}))};
+    m.namespace.capMipLevels(texture, 256);
+    assert.equal(texture.mipmaps.length, 1);
+    assert.equal(texture.mipmaps[0].data.byteLength, 64);
+    assert.equal(texture.mipmaps[0].data[0], 37);
+    if (ArrayBuffer.prototype.transfer) assert.equal(large.byteLength, 0);
+  });
   test('one failed KTX2 pack is fetched once per load session and later sessions can retry',async()=>{
     const f=await textures({manual:true,packFails:true});await f.run();
     assert.equal(f.calls.packs.length,1);assert.equal(f.calls.bitmaps,2);assert.equal(f.calls.parsed,0);
