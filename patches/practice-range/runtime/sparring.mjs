@@ -55,7 +55,8 @@ export class SparringBots {
     const generation = this._generation;
     const current = () => this._generation === generation && G.match === m && m.range === this.s && this.s.sparring === this;
     const warm = behavior === 'combat' && this.s._warmWeapon?.(id, current);
-    if (warm) return warm.then(ready => ready && current() ? this._spawn(id, behavior, difficulty) : null);
+    // As in the player's own weapon change, a failed warm pass must not refuse the Bot.
+    if (warm) return warm.then(() => current() ? this._spawn(id, behavior, difficulty) : null);
     return this._spawn(id, behavior, difficulty);
   }
   _spawn(id, behavior, difficulty) {
