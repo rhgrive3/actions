@@ -78,6 +78,7 @@ function check(data,optimization){
   const plan=prepareNativeZFightingPlan(m,vertices,indices,null,{skipBackToBack:ghosts,skipOccluders:ghosts});
   assert.ok(plan.layers?.size,m.id+' requires the baked table');
   const expected=new Map();
+  const hidden=Array.from(plan.interiors?.values()??[]).reduce((n,row)=>n+row.length,0);
   let source=0,removed=0,underlay=0;
   for(const o of m.objects){
     if(!o.active||ghosts.has(o.name)||plan.hiddenObjects.has(o.name))continue;
@@ -100,10 +101,19 @@ function check(data,optimization){
   const display=nativeDisplay(data,new Map(),'high',{optimization,compactVertices:true,prebuilt:true,captureInkDisplayPositions:true});
   try{
     const stats=display.group.userData.nativeZFightingMetrics;
-    let triangles=0,ranked=0,attributeBytes=0;
+    let triangles=0,ranked=0,attributeBytes=0,displayBytes=0,displayVertices=0;
+    const buffers=new Set();
     for(const mesh of display.group.children){
       const g=mesh.geometry,i=g.index.array,attr=g.attributes.nativeFaceLayer;
       triangles+=i.length/3;
+      displayBytes+=i.byteLength;
+      for(const a of Object.values(g.attributes)){
+        const array=a.data?.array??a.array;
+        if(buffers.has(array))continue;
+        buffers.add(array);
+        displayBytes+=array.byteLength;
+        if(a===g.attributes.position)displayVertices+=a.count;
+      }
       if(!attr)continue;
       assert.ok(!mesh.userData.nativeInkUnderlay);
       assert.equal(attr.count,g.attributes.position.count);
@@ -132,10 +142,11 @@ function check(data,optimization){
       }
     }
     assert.equal(expected.size,0,m.id+' missing edits');
-    assert.equal(triangles,source-removed);
+    assert.equal(triangles,source-removed-hidden);
+    assert.equal(stats.interiorTrianglesRemoved??0,hidden);
     assert.equal(stats.identicalTrianglesRemoved??0,removed);
     assert.equal(stats.layeredTriangles??0,ranked);
-    return {optimization,source,triangles,ranked,removed,underlay,attributeBytes,split:stats.splitVertices??0};
+    return {optimization,source,triangles,ranked,removed,hidden,underlay,attributeBytes,displayBytes,displayVertices,split:stats.splitVertices??0};
   }finally{display.dispose();}
 }
 

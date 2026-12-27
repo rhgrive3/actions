@@ -163,6 +163,7 @@ export function updatePropQuality(game, targetQuality, dressingFn = null, ctx = 
     } catch (_) {}
   }
   props.build?.();
+  game._applyLegacyDepth?.(layoutId, [props.group], targetQuality);
 
   const colors = ctx?.teamColors || game?.teamColors;
   if (colors && colors[0]) {

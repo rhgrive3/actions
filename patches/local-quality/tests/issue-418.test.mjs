@@ -337,9 +337,11 @@ test('real native PropKit: quality update rebuilds props at new tier without mut
   const initialPropCount = props.count;
   assert.ok(initialPropCount > 0);
 
+  const depthCalls = [];
   const game = {
     props,
     layoutId: 'halyard',
+    _applyLegacyDepth: (layout, roots, quality) => depthCalls.push([layout, roots[0]===props.group, quality, props.count]),
     _applyNight: () => {},
     _shadowRoots: () => {},
     shadowCache: { invalidate: () => {} },
@@ -354,6 +356,7 @@ test('real native PropKit: quality update rebuilds props at new tier without mut
 
   // Same quality is a no-op
   assert.equal(updatePropQuality(game, 'low', dressingFor), false);
+  assert.deepEqual(depthCalls, [['halyard', true, 'low', initialPropCount]]);
 });
 
 test('adapted _setSettings and _buildWorld: calls real G without invented aliases, and same-layout reconciliation preserves CPU object identities', async () => {

@@ -590,12 +590,31 @@ export function* prepareNativeZFightingPlanSteps(manifest, vertices, indices, ex
   // The offline rows refer only to the immutable, baked display stream.
   // Neither converted geometry nor custom plans use these triangle numbers.
   const rows = FACE_LAYERS[manifest.id];
-  let layers;
+  let layers,interiors;
   if (!explicitProfile && manifest.geometry?.bakedDedup && rows && rows[0] === manifest.sourceSha256) {
     layers = decodeFaceLayers(manifest.objects, rows[1], overrideByObject);
+    // The certificates are for the exact baked object streams only. A
+    // supporting shell must still be visible, fully opaque and unmoved.
+    if (rows[2] && layers) {
+      interiors = new Map();
+      const stable = o => o?.active && !o.dynamic && !o.movable && !o.animated && !o.glass &&
+        !o.inkUnderlayMask && !/_Water$/.test(o.material) && !hiddenObjects.has(o.name) &&
+        !options?.skipOccluders?.has(o.name) && !overrideByObject.has(o.name) && !biasByObject.has(o.name);
+      for (const [supports, text] of rows[2]) {
+        if (!supports.every(i => {
+          const o=manifest.objects[i], mat=manifest.materials?.[o?.material];
+          return stable(o) && mat && !mat.hasAlpha && !mat.maps?.opacity && (o.background || (o.collidable && !o.grate));
+        })) continue;
+        for (const [o,row] of decodeFaceLayers(manifest.objects,text) || []) {
+          if (!stable(o) || row[1] !== o.ic) continue;
+          if (!interiors.has(o)) interiors.set(o,[]);
+          for (let i=2;i<row.length;i++) interiors.get(o).push(row[i]>>>8);
+        }
+      }
+    }
   }
   return {
-    layers,
+    layers, interiors,
     active: true,
     hiddenObjects,
     biasByObject,
