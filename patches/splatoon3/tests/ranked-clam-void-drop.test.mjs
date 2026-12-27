@@ -68,7 +68,7 @@ test('match finish clears pending throw and later ranked calls cannot move, scor
 test('same-tick goal closure retains current ordering: late arrival reflects, earlier open arrival scores',async()=>{
  for(const expires of [true,false]){
   const x=await env();const b=x.r.state.baskets[0];b.barrierOpen=true;b.openTimer=expires?1/60:2/60;b.chancePoints=20;
-  x.r._newClam('small',null,[0,.55,2.9],{grounded:false,thrower:'1',ownerTeam:0,velocity:[0,0,12.48]});x.m.advanceRanked(1/60);
+  x.r._newClam('small',null,[0,.55,2.9],{grounded:false,thrower:'1',ownerTeam:0,passTo:null,velocity:[0,0,12.48]});x.m.advanceRanked(1/60);
   assert.equal(x.e.counts[0],expires?100:97);assert.equal(b.barrierOpen,!expires);if(expires)assert(x.events.some(e=>e.reason==='tucked'));x.dispose();
  }
 });

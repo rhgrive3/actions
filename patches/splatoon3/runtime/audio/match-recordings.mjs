@@ -26,15 +26,28 @@ const LOAD_TIMEOUT_MS = 10000, RETRY_MS = 20000;
 const permanent = message => Object.assign(new Error(message), { permanent: true });
 
 function stateOf(engine) {
-  return engine._matchRecordings ||= { ctx: null, buffers: new Map(), loading: new Map(), failed: new Map(), voices: new Set() };
+  return engine._matchRecordings ||= { ctx: null, buffers: new Map(), loading: new Map(), failed: new Map(), cancels: new Set(), voices: new Set() };
+}
+
+function resetRecordings(state, ctx = null) {
+  if (!state) return;
+  state.ctx = ctx;
+  const cancels = state.cancels;
+  state.cancels = new Set();
+  state.buffers.clear();
+  state.loading.clear();
+  state.failed.clear();
+  for (const cancel of cancels) cancel();
 }
 
 // Fetch + decode one recording for the engine's current AudioContext.
 export function loadMatchRecording(engine, name, { fetcher = engine?._matchRecordingsFetcher || globalThis.fetch?.bind(globalThis), url } = {}) {
   const spec = MATCH_RECORDINGS[name], ctx = engine?.ctx;
-  if (!spec || !ctx || ctx.state === 'closed' || typeof ctx.decodeAudioData !== 'function') return Promise.resolve(null);
+  if (!spec || !ctx || engine._disposed || ctx.state === 'closed' || typeof ctx.decodeAudioData !== 'function') return Promise.resolve(null);
   const state = stateOf(engine);
-  if (state.ctx !== ctx) { state.ctx = ctx; state.buffers.clear(); state.loading.clear(); state.failed.clear(); }
+  if (state.ctx !== ctx) resetRecordings(state, ctx);
+  const cancels = state.cancels;
+  const owns = () => !engine._disposed && engine.ctx === ctx && state.cancels === cancels && ctx.state !== 'closed';
   if (state.buffers.has(name)) return Promise.resolve(state.buffers.get(name));
   if (state.loading.has(name)) return state.loading.get(name);
   // A failed load (network, timeout) may retry after a pause; decode/size
@@ -44,23 +57,33 @@ export function loadMatchRecording(engine, name, { fetcher = engine?._matchRecor
   if (!fetcher || !href) return Promise.resolve(null);
   const abort = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = setTimeout(() => abort?.abort(), LOAD_TIMEOUT_MS);
+  const cancel = () => { clearTimeout(timer); abort?.abort(); };
+  cancels.add(cancel);
   const job = (async () => {
     const response = await fetcher(href, { credentials: 'same-origin', cache: 'force-cache', ...(abort ? { signal: abort.signal } : {}) });
+    if (!owns()) return null;
     if (!response?.ok) throw new Error(`${spec.file} unavailable (${response?.status ?? 'network'})`);
     const bytes = await response.arrayBuffer();
+    if (!owns()) return null;
     if (!(bytes instanceof ArrayBuffer) || bytes.byteLength < 1024 || bytes.byteLength > spec.maxBytes) throw permanent(`${spec.file} has an unexpected size`);
     const buffer = await ctx.decodeAudioData(bytes);
+    if (!owns()) return null;
     if (!buffer || !Number.isFinite(buffer.duration) || Math.abs(buffer.duration - spec.seconds) > 0.25) throw permanent(`${spec.file} duration mismatch`);
     return buffer;
   })().then(buffer => {
-    if (state.ctx !== ctx) return null;
+    if (!owns() || !buffer) return null;
     state.buffers.set(name, buffer); return buffer;
   }).catch(error => {
-    if (state.ctx === ctx) state.failed.set(name, error?.permanent ? Infinity : Date.now() + RETRY_MS);
+    if (!owns()) return null;
+    state.failed.set(name, error?.permanent ? Infinity : Date.now() + RETRY_MS);
     console.warn('[audio] recorded match cue unavailable; keeping the synthesized cue', name, error?.message || error);
     return null;
-  }).finally(() => { clearTimeout(timer); if (state.loading.get(name) === job) state.loading.delete(name); });
-  state.loading.set(name, job);
+  }).finally(() => {
+    clearTimeout(timer);
+    cancels.delete(cancel);
+    if (state.loading.get(name) === job) state.loading.delete(name);
+  });
+  if (owns()) state.loading.set(name, job);
   return job;
 }
 
@@ -145,9 +168,18 @@ export function installMatchRecordings(AudioEngine) {
     const result = init.apply(this, args);
     if (!this.offline && this.ctx && !this._matchRecordingsQueued && this._matchRecordingsDoneCtx !== this.ctx) {
       this._matchRecordingsQueued = true;
-      setTimeout(() => { this._matchRecordingsQueued = false; preloadMatchRecordings(this); }, 2500);
+      this._matchRecordingsTimer = setTimeout(() => {
+        this._matchRecordingsTimer = null; this._matchRecordingsQueued = false;
+        if (!this._disposed) preloadMatchRecordings(this);
+      }, 2500);
     }
     return result;
+  };
+  P.disposeMatchRecordings = function () {
+    if (this._matchRecordingsTimer != null) clearTimeout(this._matchRecordingsTimer);
+    this._matchRecordingsTimer = this._matchRecordingsDoneCtx = null;
+    this._matchRecordingsQueued = false;
+    resetRecordings(this._matchRecordings);
   };
   P.play = function (name, o) {
     if (MATCH_RECORDINGS[name] && this.ctx && !this.offline) {

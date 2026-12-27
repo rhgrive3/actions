@@ -534,7 +534,7 @@ const patches = {
   "src/audio/audio.js": [
     [
       "  stats() {\n    for (let i = this.voices.length - 1;",
-      "  dispose() {\n    if (this._disposed) return;\n    this._disposed = true;\n    const context = this.ctx;\n    this.disposePlatform?.(); this.disposeWeaponAudio?.(); this.stopAll(0);\n    if (this.music?.ctx === context) this.music.dispose();\n    this.ctx = null; this.ready = false;\n    this.last.clear(); this.byName.clear(); this._warned.clear();\n    if (!this.opts.context && !this.offline && context?.close) Promise.resolve(context.close()).catch(() => {});\n  }\n\n  stats() {\n    for (let i = this.voices.length - 1;",
+      "  dispose() {\n    if (this._disposed) return;\n    this._disposed = true;\n    const context = this.ctx;\n    this.disposePlatform?.(); this.disposeWeaponAudio?.(); this.stopAll(0);\n    this.disposeOwnerSfxRecordings?.(); this.disposeMatchRecordings?.();\n    if (this.music?.ctx === context) this.music.dispose();\n    this.ctx = null; this.ready = false;\n    this.last.clear(); this.byName.clear(); this._warned.clear();\n    if (!this.opts.context && !this.offline && context?.close) Promise.resolve(context.close()).catch(() => {});\n  }\n\n  stats() {\n    for (let i = this.voices.length - 1;",
       1
     ],
     [

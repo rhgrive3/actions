@@ -1,4 +1,5 @@
 // Test-harness observation only. No reload, request interception or game mutation.
+import {verifyPublicResponse} from './inkwave-public-boot-evidence.mjs';
 export function criticalBootRequest(rawUrl, resourceType, documentUrl) {
   const request = new URL(rawUrl), base = new URL(documentUrl);
   return request.origin === base.origin && request.pathname.startsWith(new URL('.', base).pathname)
@@ -45,13 +46,34 @@ export function recoverableRankedEdge503(receipt, identity, artifacts) {
   }catch{return false;}
 }
 
-export async function observeRankedBoot(page, url, receipt, start, { artifacts, observePhase } = {}) {
+export async function observeRankedBoot(page, url, receipt, start, { artifacts, observePhase, publicRevision } = {}) {
   receipt.url=url; receipt.startedAt=new Date().toISOString(); receipt.status='starting'; receipt.failures=[];
-  let rejectFailure, finished=false;
+  let rejectFailure, verifiedBoot, finished=false;
   const failure = new Promise((_, reject) => { rejectFailure=reject; });
   // Attach before navigation: a static module can fail before DOMContentLoaded.
   const fail = event => { event.observedAt=new Date().toISOString(); if(receipt.failures.length<16) receipt.failures.push(event); rejectFailure(new Error(`Ranked boot ${event.kind}: ${event.status || event.message || ''} ${event.url || ''}`)); };
-  const response = r => { if(r.status()>=400 && criticalBootRequest(r.url(),r.request().resourceType(),url)) fail(rankedHttpFailureDetails(r,url,artifacts)); };
+  const pending = new Set(), attested = new Map();
+  const versionBase = publicRevision && new URL(`_versions/${publicRevision}/`, new URL('.',url)).href;
+  const response = r => {
+    const type=r.request().resourceType(), raw=r.url(), status=r.status();
+    if(!criticalBootRequest(raw,type,url))return;
+    if(status>=400){fail(rankedHttpFailureDetails(r,url,artifacts));return;}
+    if(!versionBase)return;
+    // Page.response must expose the full representation actually executed.
+    // A raw 304 has no body to attest (a cache hit presented as 200 qualifies
+    // only with matching bytes). Reject 203/206 and other partial or indirect
+    // responses rather than silently treating their unverified code as ready.
+    if(status!==200){fail({kind:'public-identity',url:raw,message:'Unsupported public boot HTTP '+status});return;}
+    const operation=(async()=>{
+      if(type==='script'&&!raw.startsWith(versionBase))
+        throw new Error('Public boot script is not from the expected revision');
+      const verified=verifyPublicResponse(raw,await r.body(),{artifacts},url);
+      if(!verified)throw new Error('Undeclared public boot document/script');
+      attested.set(verified.file,{...verified,type});
+    })().catch(error=>{if(!finished)fail({kind:'public-identity',url:raw,message:error.message});})
+      .finally(()=>pending.delete(operation));
+    pending.add(operation);
+  };
   const requestfailed = r => { if(criticalBootRequest(r.url(),r.resourceType(),url)) fail({kind:'critical-request',url:r.url(),message:r.failure()?.errorText}); };
   const pageerror = e => fail({kind:'pageerror',message:e.message});
   const crash = () => fail({kind:'browser-crash',message:'Browser renderer crashed while starting Ranked'});
@@ -73,7 +95,25 @@ export async function observeRankedBoot(page, url, receipt, start, { artifacts, 
       const state=await handle.jsonValue(); await handle.dispose();
       if(state.failed){receipt.failures.push({kind:'loader-error',message:state.failed,observedAt:new Date().toISOString()});throw new Error('Ranked boot loader-error: '+state.failed);}
       if(!state.ready)throw new Error('Ranked boot returned no readiness proof');
+      if(versionBase){
+        // Verify the same loaded browser graph, not a second fetch that a
+        // different edge or the HTTP cache could answer with newer bytes.
+        const baseURI=await page.evaluate(()=>document.baseURI);
+        if(baseURI!==versionBase)throw new Error('Public boot document base does not match the expected revision');
+        let timer;
+        try {
+          await Promise.race([(async()=>{while(pending.size)await Promise.all([...pending]);})(),
+            new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Public boot response verification timed out')),15000);})]);
+        } finally { clearTimeout(timer); }
+        const required=[['index.html','document'],
+          [`_versions/${publicRevision}/patches/loading-cache/runtime/startup.mjs`,'script'],
+          [`_versions/${publicRevision}/src/core/ctx.js`,'script']];
+        for(const [file,type] of required)
+          if(attested.get(file)?.type!==type)throw new Error('Missing verified public boot artifact: '+file);
+        verifiedBoot={baseURI,artifacts:[...attested.values()].sort((a,b)=>a.file.localeCompare(b.file))};
+      }
     })()]);
+    if(verifiedBoot)receipt.verifiedBoot=verifiedBoot;
     receipt.status='ready';
   } catch(error) { receipt.status='failed'; receipt.error=error.message; throw error; }
   finally {finished=true;receipt.finishedAt=new Date().toISOString();page.off('response',response);page.off('requestfailed',requestfailed);page.off('pageerror',pageerror);page.off('crash',crash);page.off('close',close);}

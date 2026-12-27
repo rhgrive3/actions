@@ -57,7 +57,8 @@ test('goal broadphase is exact for finite contacts and preserves nonfinite compa
     if(i<4)pos[i%3]=[NaN,Infinity,-Infinity,-0][i];
     const run=Rule=>{
       const events=[],engine={counts:[100,100],penalties:[0,0],event:(...x)=>events.push(x),score(){},special(){}};
-      const r=new Rule(engine,structuredClone(stage),{seedInitial:false}),clam=r._newClam(i%2?'power':'small',0,[0,0,0],{ownerTeam:0,thrower:'0',grounded:false,velocity:[1,2,3]});
+      // Compare the geometry of genuine throw contacts on both rule versions.
+      const r=new Rule(engine,structuredClone(stage),{seedInitial:false}),clam=r._newClam(i%2?'power':'small',0,[0,0,0],{ownerTeam:0,thrower:'0',passTo:null,grounded:false,velocity:[1,2,3]});
       r.state.baskets[0].barrierOpen=i%3===0;
       const result=r._tryGoal(clam,pos,next,{floorAt:()=>0});return{result,state:r.state,events};
     };

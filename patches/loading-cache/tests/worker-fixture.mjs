@@ -26,7 +26,7 @@ export class World {
       if(response.status===206||response.headers.get('vary')==='*')throw new TypeError('Uncacheable Response');
       if(response.bodyUsed)throw new TypeError('Body already consumed: '+url);
       const bytes=Buffer.from(await response.arrayBuffer());
-      world.puts.push({cache:name,url,bytes:bytes.length});store.set(url,{body:bytes,status:response.status,headers:Object.fromEntries(response.headers),type:response.type,redirected:response.redirected});
+      world.puts.push({cache:name,url,bytes:bytes.length});store.set(url,{body:bytes,status:response.status,headers:Object.fromEntries(response.headers),type:response.type,redirected:response.redirected,responseUrl:response.url});
      },
      keys:async()=>[...store.keys()].map(url=>new world.Request(url)),
      delete:async req=>store.delete(world.url(req)),
@@ -41,7 +41,7 @@ export class World {
  url(request){return new URL(typeof request==='string'?request:request.url,this.scope).href;}
  response(row,url){
   const response=new Response(row.body,{status:row.status||200,headers:row.headers||{'Content-Type':'application/javascript'}});
-  Object.defineProperties(response,{url:{value:url},redirected:{value:row.redirected||false},type:{value:row.type||'basic'}});return response;
+  Object.defineProperties(response,{url:{value:row.responseUrl??url},redirected:{value:row.redirected||false},type:{value:row.type||'basic'}});return response;
  }
  route(url,body,status=200,headers){this.routes.set(this.url(url),{body:Buffer.from(body),status,headers});}
  serve(build){

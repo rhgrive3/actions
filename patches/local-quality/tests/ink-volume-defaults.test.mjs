@@ -121,6 +121,155 @@ test('uploaded shapes leave the CPU and a lost context brings the same packs bac
   await fx.reloadInkVolumes();assert.equal(fx.inkVolumes.assets.get('projectile:own:brush'),own);assert.equal(fx.inkVolumes.assets.size,3);
 });
 
+test('failed flying-ink packs retry at an opening or restore without stale draws', async t => {
+  let now = 2000;
+  const f = await fixture({ productionComposition: true, fullRuntime: true, vmPerformance: { now: () => now },
+    extraExports: "export { FX } from './inkwave-public/src/fx/fx.js'; export const inkBytes=Uint8Array; export const setInkFetch=fetcher=>{globalThis.fetch=fetcher;};" });
+  const binary = new f.inkBytes(108), view = new DataView(binary.buffer);
+  [0,0,0, 1,0,0, 0,1,0, 0,0,1, 0,0,1, 0,0,1, 0,0, 1,0, 0,1].forEach((v, i) => view.setFloat32(i * 4, v, true));
+  [0,1,2].forEach((v, i) => view.setUint16(96 + i * 2, v, true)); binary.fill(255, 104);
+  const level = { indexBytes: 2, positions: { offset: 0, length: 9 }, normals: { offset: 36, length: 9 },
+    uvs: { offset: 72, length: 6 }, indices: { offset: 96, length: 3 } };
+  const manifest = { schema: 'inkwave-volume-v1', byteLength: binary.length, binary: 'pack.bin',
+    binarySHA256: crypto.createHash('sha256').update(binary).digest('hex'),
+    patterns: [{ width: 1, height: 1, fps: 30, frames: [{ rgba: { offset: 104, length: 4 }, levels: [level, level] }] }] };
+  const requests = [], failures = new Set(['roller', 'hissen-fallback']);
+  let waitRoller;
+  f.setInkFetch(async target => {
+    const url = new URL(target);
+    const name = url.pathname.split('/').at(-2);
+    if (url.pathname.endsWith('manifest.json')) {
+      requests.push(name);
+      if (failures.delete(name)) return { ok: false, status: 503 };
+      if (name === 'roller' && waitRoller) await waitRoller;
+    }
+    return { ok: true, url: url.href, json: async () => manifest, arrayBuffer: async () => binary.buffer.slice(0) };
+  });
+  const fx = new f.FX(new f.THREE.Scene(), { quality: 1 });
+  t.after(() => { if (!fx._inkVolumeDisposed) fx.dispose(); });
+  const names = () => [...fx.inkVolumes.assets.keys()].sort();
+  assert.equal(await fx.inkVolumeReady, null);
+  assert.deepEqual(names(), ['shooter']);
+  assert.equal(await fx.requestHissenFallback(), false);
+  for (let i = 0; i < 240; i++) { now += 17; await fx.requestHissenFallback(); }
+  assert.deepEqual(requests, ['roller', 'shooter', 'hissen-fallback'], 'a live retry must not introduce an unwarmed draw');
+
+  const hit = { actors: [], state: 'init' }, programs = [];
+  const hdr = {}, other = {};
+  let target = other, face = 2, mip = 1, linkFailed = false;
+  f.G.post = { composer: { renderTarget2: hdr } };
+  f.G.renderer = {
+    getRenderTarget: () => target, getActiveCubeFace: () => face, getActiveMipmapLevel: () => mip,
+    setRenderTarget(next, nextFace=0, nextMip=0) { target=next; face=nextFace; mip=nextMip; },
+    compile(mesh) {
+      assert.equal(hit.state, 'init');
+      assert.equal(target, hdr);
+      if (linkFailed) throw Error('fixture compilation rejected');
+      programs.push(mesh.material.transparent);
+    },
+  };
+  await fx.warmMatchInk(hit, () => true, true);
+  assert.deepEqual(programs, [false, true, false, true], 'both passes link in the actual pre-GO target');
+  assert.deepEqual([target, face, mip], [other, 2, 1], 'warmup restores target and subresource');
+  assert.equal(await fx.inkVolumeReady, true, 'a failed boot or lazy attempt does not poison a later opening');
+  assert.deepEqual(requests, ['roller', 'shooter', 'hissen-fallback', 'roller', 'hissen-fallback']);
+  assert.deepEqual(names(), ['hissen-fallback', 'roller', 'shooter']);
+
+  failures.add('roller');
+  const first = fx.reloadInkVolumes();
+  assert.equal(fx.reloadInkVolumes(), first, 'a repeated restore joins the same owner');
+  assert.equal(await first, null);
+  assert.deepEqual(names(), ['hissen-fallback', 'shooter']);
+  assert.equal(await fx.reloadInkVolumes(), true, 'second restore requests the known missing pack too');
+  assert.deepEqual(names(), ['hissen-fallback', 'roller', 'shooter']);
+  assert.equal(requests.filter(n => n === 'roller').length, 4);
+
+  failures.add('roller');
+  await fx.reloadInkVolumes();
+  assert.equal(fx.inkVolumes.assets.has('roller'), false);
+  now += 1001;
+  let release;
+  waitRoller = new Promise(resolve => { release = resolve; });
+  const admission = fx.warmMatchInk(hit, () => true, true);
+  const pending = requests.filter(n => n === 'roller').length;
+  const another = fx.warmMatchInk(hit, () => true, true);
+  assert.equal(requests.filter(n => n === 'roller').length, pending, 'one in-flight request per desired pack');
+  hit.state = 'playing';
+  const linkedBeforeGo = programs.length;
+  release();
+  await Promise.all([admission, another]);
+  assert.equal(fx.inkVolumes.assets.has('roller'), false, 'a timed-out opening cannot add a fresh asset after GO');
+  assert.equal(programs.length, linkedBeforeGo, 'no late program linking either');
+  hit.state = 'init'; now += 1001;
+  linkFailed = true;
+  await fx.warmMatchInk(hit, () => true, true);
+  assert.equal(fx.inkVolumes.assets.has('roller'), false, 'failed linking leaves the existing splash fallback');
+  assert.deepEqual([target, face, mip], [other, 2, 1], 'throw also restores target and subresource');
+  linkFailed = false; now += 1001;
+  await fx.warmMatchInk(hit, () => true, true);
+  assert.equal(fx.inkVolumes.assets.has('roller'), true);
+  assert.deepEqual(programs.slice(-2), [false, true]);
+
+  const namesBeforeRace = ['hissen-fallback', 'roller', 'shooter'];
+  const menu = () => { f.G.match = null; f.G.mode = 'menu'; };
+  const open = () => {
+    hit.state = 'init'; f.G.match = hit; f.G.mode = 'match';
+    return fx.warmMatchInk(hit, () => f.G.match === hit, true);
+  };
+  for (const arrivesBeforeGo of [false, true]) {
+    menu();
+    waitRoller = new Promise(resolve => { release = resolve; });
+    const savedCompile = programs.length;
+    const savedRequests = requests.length;
+    const cycle = () => true;
+    const restore = fx.reloadInkVolumes(cycle);
+    assert.equal(fx.reloadInkVolumes(cycle), restore);
+    const opening = open();
+    if (!arrivesBeforeGo) hit.state = 'playing';
+    release();
+    await Promise.all([restore, opening]);
+    assert.equal(requests.length - savedRequests, 3, 'ownership handoff keeps the same flights');
+    if (arrivesBeforeGo) {
+      assert.deepEqual(names(), namesBeforeRace);
+      assert.deepEqual(programs.slice(savedCompile), [false, true, false, true, false, true]);
+    } else {
+      assert.deepEqual(names(), [], 'menu flights that cross GO cannot add meshes');
+      assert.equal(programs.length, savedCompile, 'menu flights that cross GO cannot link programs');
+    }
+  }
+
+  menu();
+  await fx.reloadInkVolumes(() => true);
+  assert.deepEqual(names(), namesBeforeRace);
+  const completedMenuRestore = requests.length, savedCompile = programs.length;
+  await open();
+  assert.equal(requests.length, completedMenuRestore, 'opening links existing menu assets, without more requests');
+  assert.equal(programs.length - savedCompile, 6);
+
+  hit.state = 'playing';
+  let cycleStillCurrent = true;
+  const activeRestore = () => cycleStillCurrent && f.G.match === hit;
+  await fx.reloadInkVolumes(activeRestore, true);
+  assert.deepEqual(names(), namesBeforeRace, 'a legitimate same-match context rebuild can restore before expiry');
+  assert.equal(programs.length - savedCompile, 6, 'native resume owns its existing scene warm, not an opening');
+  waitRoller = new Promise(resolve => { release = resolve; });
+  const oldRestore = fx.reloadInkVolumes(() => activeRestore(), true);
+  cycleStillCurrent = false;
+  release();
+  await oldRestore;
+  assert.deepEqual(names(), [], 'expired resume never publishes');
+
+  menu();
+  waitRoller = new Promise(resolve => { release = resolve; });
+  const disposed = fx.reloadInkVolumes(() => true);
+  fx.dispose();
+  release();
+  await disposed;
+  assert.equal(fx.inkVolumes.assets.size, 0, 'a late response cannot recreate disposed render assets');
+  assert.equal(fx.inkVolumeReady, null);
+  assert.equal(fx.requestHissenFallback(), null);
+});
+
 test('Hissen contour demand is idempotent nonblocking and owned by FX disposal',async t=>{
  const f=await fixture({productionComposition:true,fullRuntime:true,extraExports:"export { FX } from './inkwave-public/src/fx/fx.js';"}),calls=[];let finish;
  const pending=new Promise(resolve=>{finish=resolve;});f.FX.prototype.loadInkVolume=async(name)=>{calls.push(name);if(name==='hissen-fallback')await pending;return {};};

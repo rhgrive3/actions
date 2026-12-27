@@ -1,6 +1,7 @@
 // Build-only changes to display work. Keep gameplay/input owners unchanged.
 export function adaptSettingsHudQueue(rel, code, once) {
   if (rel === 'src/main.js') {
+    code = "import { persistSettingsChange } from '../patches/local-quality/aim-profile.mjs';\n" + code;
     code = once(code,
       'function saveJSON(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* private mode */ } }',
       'function saveJSON(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); return true; } catch { return false; } }',
@@ -11,11 +12,17 @@ export function adaptSettingsHudQueue(rel, code, once) {
     code = once(code, "    applyAimSettingsChange(this.settings, partial);\n    saveJSON('inkwave.settings', this.settings);",
       `    const priorLang = this.settings.lang;
     applyAimSettingsChange(this.settings, partial);
-    this._settingsSaveSucceeded = saveJSON('inkwave.settings', this.settings);
+    this._settingsSaveSucceeded = persistSettingsChange(() => localStorage, this.settings, partial);
     // Only language needs a reload to apply. Keep the prior selection when
     // the requested language cannot be read back on the next page.
     if (!this._settingsSaveSucceeded && 'lang' in partial) this.settings.lang = priorLang;`,
-      'keep ordinary settings live but do not adopt an unsaved language');
+      'save only the active edit, retaining unsaved ordinary settings locally');
+    code = once(code, "applyAimSettingsChange(this.settings, { gyro: !!on });\n        saveJSON('inkwave.settings', this.settings);",
+      "applyAimSettingsChange(this.settings, { gyro: !!on });\n        persistSettingsChange(() => localStorage, this.settings, { gyro: !!on });",
+      'save only gyro from the touch shortcut');
+    code = once(code, "applyAimSettingsChange(this.settings, { gyro: false }); saveJSON('inkwave.settings', this.settings);",
+      "applyAimSettingsChange(this.settings, { gyro: false }); persistSettingsChange(() => localStorage, this.settings, { gyro: false });",
+      'save only gyro from deferred permission denial');
   }
   if (rel === 'src/ui/menus.js') {
     code = once(code, `      safeCall(() => this.api.setSettings && this.api.setSettings({ lang: value }));

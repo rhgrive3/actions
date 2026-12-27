@@ -97,6 +97,14 @@ test('unchallenged clipboard keeps touch explicit-submit and keyboard auto-join 
 });
 test('candidate transform is screen-scoped and fail-closed',()=>{
  assert.equal(adaptOnlineAsyncEntry('styles/ui.css','unchanged'),'unchanged');assert.throws(()=>adaptOnlineAsyncEntry('src/ui/menus.js','changed'),/anchors missing/);
+ const joinGate='if (full() && st.caret === 4 && st.code[4] === c)';
+ const gateEnd=raw.indexOf(joinGate)+joinGate.length;
+ const gateStart=raw.lastIndexOf('      st.code[st.caret] = c;',gateEnd);
+ const connection=raw.slice(gateStart,gateEnd);
+ assert.ok(connection.startsWith('      st.code[st.caret] = c;') && connection.endsWith(joinGate));
+ for(const changed of [connection.replace(joinGate,'if (full())'),connection+'\n'+connection]){
+  assert.throws(()=>adaptOnlineAsyncEntry('src/ui/menus.js',raw.replace(connection,changed)),/actual final slot edit/);
+ }
  const next=candidate;assert.throws(()=>adaptOnlineAsyncEntry('src/ui/menus.js',next),/repeated transform/);
  const a=composed.indexOf('  _scr_online() {'),b=composed.indexOf('  // ================================================================ SCREEN: lobby',a);
  assert.equal(next.slice(0,a),composed.slice(0,a));assert.equal(next.slice(next.indexOf('  // ================================================================ SCREEN: lobby')),composed.slice(b));
@@ -134,6 +142,21 @@ test('new invalid keyboard/paste attempts retire old clipboard auto-join rather 
 });
 test('valid completed hardware typing still queues its intentional auto-join',async()=>{
  const f=fixture(method,{touch:false});for(const key of 'BCEFG')f.screen.onKey({key});f.runTimers();await flush();assert.deepEqual(f.requests[0],['join','BCEFG','Player']);f.screen.destroy();
+});
+
+test('editing an earlier hardware-code slot never schedules a join, even when it matches the saved fifth character', async()=>{
+ for(const [steps,key,code] of [[1,'H','BCFHH'],[1,'K','BCFKH'],[2,'H','BCHGH']]){
+  const f=fixture(method,{touch:false});inputValue(f,'BCFGH');
+  for(let i=0;i<steps;i++)f.screen.onKey({key:'ArrowLeft'});
+  f.screen.onKey({key});f.runTimers();await flush();
+  assert.equal(f.find('iw-code-input').value,code);
+  assert.deepEqual(f.requests,[],'editing a nonfinal slot cannot enter a different room');
+  f.screen.onKey({key:'Enter'});assert.deepEqual(f.requests,[['join',code,'Player']]);f.screen.destroy();
+ }
+ const f=fixture(method,{touch:false});inputValue(f,'BCFGH');f.screen.onKey({key:'K'});
+ assert.deepEqual(f.requests,[]);
+ f.runTimers();await flush();assert.deepEqual(f.requests,[['join','BCFGK','Player']]);
+ f.screen.destroy();
 });
 
 const roomCaretActions = [

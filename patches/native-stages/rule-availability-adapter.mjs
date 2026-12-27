@@ -27,7 +27,12 @@ export function adaptNativeRuleAvailability(rel,code){
  if(rel==='src/net/session.js'){
   code="import { nativeStageEnabled } from '../../patches/native-stages/runtime/registry.mjs';\nimport { nativeStageRuleStatus } from '../../patches/native-stages/runtime/engine.mjs';\n"+code;
   once('  startBlock() {',`  startBlock() {\n    ${guard('this.lobby?.map','this.lobby?.mode')}\n    if (nativeRule?.supported === false) return nativeRule.name + '：' + nativeRule.reason;`);
-  once('  async _begin(cfg) {',`  async _begin(cfg) {\n    ${guard('cfg.map','cfg.mode')}\n    if (nativeRule?.supported === false) {\n      this.error = nativeRule.name + '：' + nativeRule.reason;\n      this._emit('error', {message:this.error});return false;\n    }`);
+  const admission = '  _startRejection(cfg) {';
+  if (code.includes(admission)) once(admission, `${admission}
+    ${guard('cfg?.map','cfg?.mode')}
+    if (nativeRule?.supported === false)
+      return { message: nativeRule.name + '：' + nativeRule.reason, annotate: true };`);
+  else once('  async _begin(cfg) {',`  async _begin(cfg) {\n    ${guard('cfg.map','cfg.mode')}\n    if (nativeRule?.supported === false) {\n      this.error = nativeRule.name + '：' + nativeRule.reason;\n      this._emit('error', {message:this.error});return false;\n    }`);
  }
  return code;
 }

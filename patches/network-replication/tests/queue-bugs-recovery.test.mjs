@@ -192,7 +192,8 @@ test('composed Game attract callback skips stale live-start and keeps normal men
 });
 
 test('composed NetSession rejects a missing-local START before allocating match or sending READY',async()=>{
-  const js=composed('src/net/session.js'),src=method(js,'NetSession','_begin');
+  const js=composed('src/net/session.js');
+  const src = method(js,'NetSession','_startRejection') + '\n' + method(js,'NetSession','_begin');
   const sends=[],G={game:{menus:{launchLobby:async()=>{}},startNetMatch:async()=>{sends.push('start')}}};
   const NetMatch=class{};
   // The method is extracted without ES imports. Supply production-equivalent

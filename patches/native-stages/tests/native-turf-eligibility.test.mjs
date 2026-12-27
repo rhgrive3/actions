@@ -22,7 +22,7 @@ function source(objects) {
     vertices += 4;
   };
   for (const o of objects) {
-    rows.push(`o ${o.name}`, 'usemtl Concrete00');
+    rows.push(`o ${o.name}`, 'usemtl ' + (o.material ?? 'Concrete00'));
     if (o.floor) { const [x0, x1, z0, z1, y] = o.floor; quad([[x0, y, z0], [x0, y, z1], [x1, y, z0], [x1, y, z1]], [0, 1, 0]); }
     if (o.box) {
       const [x0, x1, y0, y1, z0, z1] = o.box;
@@ -34,7 +34,7 @@ function source(objects) {
       quad([[x0, y0, z0], [x0, y1, z0], [x1, y0, z0], [x1, y1, z0]], [0, 0, -1]);
     }
   }
-  return convertSource(definition, rows.join('\n'), 'newmtl Concrete00\nKd 1 1 1\n', {});
+  return convertSource(definition, rows.join('\n'), 'newmtl Concrete00\nKd 1 1 1\nnewmtl ConcreteTrim_np\nKd 1 1 1\nnewmtl ClearGlass\nKd 1 1 1\n', {});
 }
 
 async function judge(objects) {
@@ -159,6 +159,55 @@ test('a closed thin sheet within the existing cover tolerance counts its upper f
   over.paint.version++;near(over.paint.coverage()[0],.75,1e-8,'96 of 128 m² is 75 percent');
   const open = await check(2,2.04);
   near(open.area,160,1,'well-separated lower floor remains judge-eligible');
+});
+
+test('thin non-paintable trim which shares the foot ink counts the underlying floor once', async () => {
+  for (const [height, material, inherits] of [
+    [.02, 'ConcreteTrim_np', true], [.05, 'ConcreteTrim_np', true],
+    [.07, 'ConcreteTrim_np', false], [.02, 'ClearGlass', false],
+  ]) {
+    const { f, level, paint, area } = await judge([
+      { name: 'Fld_Floor', floor: [0, 16, 0, 8, 0] },
+      { name: 'Fld_Trim', floor: [0, 8, 0, 8, height], material },
+    ]);
+    const support = f.G.physics.createGroundHit();
+    f.G.physics.groundProbe(4.125, .15, 3.125, .15, .3, 0, support);
+    assert.ok(support.hit, 'the panel is still a real collision surface');
+    near(support.y, height, 1e-6, 'the panel still supports the player');
+    assert.equal(support.face >= 0, inherits, 'only the thin trim inherits ink');
+    assert.equal(!!level.manifest.objects.find(o => o.name === 'Fld_Trim').inkUnderlayMask, inherits);
+    near(area, inherits ? 128 : 64, 1e-6, 'only the foot-ink surface contributes');
+    if (inherits) {
+      const face = level.faces[support.face], u = Math.floor(support.u / face.cu), v = Math.floor(support.v / face.cv);
+      const cell = face.grid + v * face.nu + u;
+      assert.equal(level.mask[cell], 1);
+      assert.equal(paint.turfIgnore[cell], 0, 'it is the existing lower chart, not a second layer');
+      const old = paint.coverage()[0];
+      assert.ok(paint.splat(new f.THREE.Vector3(4.125, .01, 3.125), .35, 0,
+        { face: face.id, seed: .217, instant: true }) > 0);
+      assert.equal(paint.grid[cell], 1);
+      assert.ok(paint.coverage()[0] > old, 'a real floor splat changes Turf War coverage');
+    }
+  }
+});
+
+test('only display-confirmed trim scores, with identical Worker fallback without display buffers', async () => {
+  const objects = [
+    { name: 'Fld_Floor', floor: [0, 16, 0, 8, 0] },
+    { name: 'Fld_Trim', floor: [0, 8, 0, 8, .05], material: 'ConcreteTrim_np' },
+    // The renderer deliberately skips tiny trim triangles. Their footprint
+    // stays out of the score even though they can inherit foot ink.
+    { name: 'Fld_Bolt', floor: [10, 10.5, 4, 4.5, .05], material: 'ConcreteTrim_np' },
+  ];
+  const { f, level, area } = await judge(objects);
+  assert.ok(level.manifest.objects.find(o => o.name === 'Fld_Trim').inkTrimFootprint.length > 0);
+  assert.equal(level.manifest.objects.find(o => o.name === 'Fld_Bolt').inkTrimFootprint, undefined);
+  near(area, 127.75, 1e-6, 'the bolt remains excluded, unlike the display underlay trim');
+  // The match owner projects the manifest and collision/face arrays, but
+  // explicitly does not retain or send display vertex/index data.
+  const data = structuredClone({ ...level.data, vertices: null, indices: null });
+  const worker = new f.NativeLevel(data);
+  assert.deepEqual(worker.turfIgnore, level.turfIgnore);
 });
 
 test('floor beneath an open canopy stays in the judge', async () => {

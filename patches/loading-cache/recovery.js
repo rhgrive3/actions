@@ -30,38 +30,63 @@
       try { if (Date.now() - Number(sessionStorage.getItem(guard)) < 60000) return; } catch {}
     }
     recovering = true;
+    // Ready is terminal for this document. A timed-out SW/cache operation can
+    // still settle later, but it must no longer mutate caches or navigate.
+    let active = true;
+    const current = () => active && !ready && navigator.onLine !== false;
+    const retire = () => {
+      active = false;
+      if (!ready && navigator.onLine === false) {
+        recovering = false; // reconnect + user retry is still available
+        showFailure();
+      }
+    };
+    // A race resolves the public wait, not the underlying browser operation.
+    // Revoke the timed-out phase synchronously, before other phases can run.
+    const bounded = async work => {
+      let open = true;
+      try {
+        await Promise.race([
+          work(() => open && current()),
+          new Promise(resolve => setTimeout(() => { open = false; resolve(); }, 1500))
+        ]);
+      } finally {
+        open = false;
+      }
+    };
     try { sessionStorage.setItem(guard, String(Date.now())); } catch {}
     status.textContent = '最新のゲームデータを確認しています…';
     // Registration used to depend on reaching the menu, so a broken boot could
     // never update its worker. Do this only on failure, with a bounded wait.
     const alreadyRecovering = url.searchParams.has(parameter);
     if ('serviceWorker' in navigator && window.isSecureContext) {
-      await Promise.race([
-        navigator.serviceWorker.register(new URL('sw.js', root), {
-          scope: root.pathname, updateViaCache: 'none'
-        }).then(async registration => {
-          await registration.update().catch(() => {});
-          if (manual && registration.waiting) {
-            try { registration.waiting.postMessage({ type: 'INKWAVE_SKIP_WAITING' }); } catch {}
-          }
-          if (manual && alreadyRecovering) {
-            await registration.unregister().catch(() => {});
-          }
-        }).catch(() => {}),
-        new Promise(resolve => setTimeout(resolve, 1500))
-      ]);
+      await bounded(isCurrent => navigator.serviceWorker.register(new URL('sw.js', root), {
+        scope: root.pathname, updateViaCache: 'none'
+      }).then(async registration => {
+        if (!isCurrent()) return;
+        await registration.update().catch(() => {});
+        if (!isCurrent()) return;
+        if (manual && registration.waiting) {
+          try { registration.waiting.postMessage({ type: 'INKWAVE_SKIP_WAITING' }); } catch {}
+        }
+        if (isCurrent() && manual && alreadyRecovering) {
+          await registration.unregister().catch(() => {});
+        }
+      }).catch(() => {}));
     }
+    if (!current()) { retire(); return; }
     // If automatic recovery already ran and the user manually retries while online,
     // clear only this app's scoped startup caches so a wedged cache cannot trap the tab.
     if (manual && alreadyRecovering && typeof caches !== 'undefined') {
       const prefix = 'inkwave-startup-v2:' + root.pathname + ':';
-      await Promise.race([
-        caches.keys().then(keys => Promise.all(
+      await bounded(isCurrent => caches.keys().then(keys => {
+        if (isCurrent()) return Promise.all(
           keys.filter(key => key.startsWith(prefix)).map(key => caches.delete(key))
-        )).catch(() => {}),
-        new Promise(resolve => setTimeout(resolve, 1500))
-      ]);
+        );
+      }).catch(() => {}));
     }
+    if (!current()) { retire(); return; }
+    active = false;
     // A new document discards the browser's failed ESM module map. Preserve game
     // routes and the fragment; never append queries to individual module URLs.
     url.searchParams.set(parameter, String(Date.now()));

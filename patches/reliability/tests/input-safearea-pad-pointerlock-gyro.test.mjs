@@ -174,26 +174,35 @@ test('IN-2: updatePadMapSelection calls setTurfMap(false) on pad super-jump conf
 
 test('IN-3: pollPad evaluates _liveTouchContact once and blocks padPressed/padMenuPressed while touch contact is active', () => {
   const composed = adaptBuildSource('src/core/input.js', readUpstream('src/core/input.js'));
-  const start = composed.indexOf('  pollPad() {');
+  const helpersStart = composed.indexOf('const INKWAVE_JOYCON_BUTTON_COUNT');
+  const helpersEnd = composed.indexOf('export class Input {', helpersStart);
+  const select = composed.indexOf('  selectGamepad(pads, previous = this.pad) {', helpersEnd);
+  const start = composed.indexOf('  pollPad() {', select);
   const end = composed.indexOf('\n  consumePadMenuButton(', start);
-  assert.ok(start > 0 && end > start);
+  assert.ok(helpersStart >= 0 && helpersEnd > helpersStart && select > helpersEnd && start > select && end > start);
 
   let padButtons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));
   let padAxes = [0, 0, 0, 0];
   const pad = { connected: true, index: 0, id: 'Standard Gamepad', mapping: 'standard', buttons: padButtons, axes: padAxes };
 
+  const rawPad = { ...pad, index: 1, id: 'Non-standard Gamepad', mapping: '' };
   const sandbox = {
-    navigator: { getGamepads: () => [pad] },
-    inkwaveIsJoyCon: () => false,
-    inkwaveJoyConPair: () => { throw new Error('unused'); },
+    navigator: { getGamepads: () => [rawPad, pad] },
     padHasStickActivity,
     releaseCenteredPadAxes,
   };
-  const { pollPad } = vm.runInNewContext('({' + composed.slice(start, end) + '})', sandbox);
+  // Keep the actual selector and its Joy-Con helpers in the same realm as
+  // pollPad; supplying a fake selector would hide a handoff regression.
+  const { selectGamepad, pollPad } = vm.runInNewContext(
+    composed.slice(helpersStart, helpersEnd) +
+      '({' + composed.slice(select, start).trimEnd() + ',\n' + composed.slice(start, end) + '})',
+    sandbox,
+  );
 
   let touchContactChecks = 0;
   let liveTouch = true;
   const input = {
+    selectGamepad,
     pad: null,
     padPrev: [],
     padPressed: new Set(),
@@ -212,8 +221,9 @@ test('IN-3: pollPad evaluates _liveTouchContact once and blocks padPressed/padMe
     },
   };
 
-  // Initial neutral poll
+  // Initial neutral poll also proves the real selector prefers the standard pad.
   pollPad.call(input);
+  assert.equal(input.pad, pad);
   assert.equal(touchContactChecks, 1, 'evaluated once per pollPad call');
 
   // Press multiple buttons while touch contact is active -> must not leak into padPressed/padMenuPressed or switch device

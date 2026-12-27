@@ -61,7 +61,19 @@ export const swimRate = q => Math.pow(Math.min(1.8, Math.max(0.4, Number(q) || 1
 export const rollRate = q => Math.min(1.6, Math.max(0.6, Number(q) || 1));
 
 function stateOf(engine) {
-  return engine._ownerSfx ||= { ctx: null, buffers: new Map(), loading: new Map(), failed: new Map(), defs: new Map() };
+  return engine._ownerSfx ||= { ctx: null, buffers: new Map(), loading: new Map(), failed: new Map(), cancels: new Set(), defs: new Map() };
+}
+
+function resetRecordings(state, ctx = null) {
+  if (!state) return;
+  state.ctx = ctx;
+  const cancels = state.cancels;
+  state.cancels = new Set();
+  state.buffers.clear();
+  state.loading.clear();
+  state.failed.clear();
+  state.defs.clear();
+  for (const cancel of cancels) cancel();
 }
 
 // Replace the loop's last `seconds` with an equal-power cross-fade into its head.
@@ -91,18 +103,30 @@ export function prefetchOwnerSfx(names = TITLE_SFX, fetcher = globalThis.fetch?.
     if (!spec || PREFETCHED.has(spec.file)) continue;
     const href = assetURL(spec.file);
     if (!href) continue;
-    PREFETCHED.set(spec.file, Promise.resolve()
+    // The page owns this bytes-only fetch. Asynchronous loaders owned by
+    // an engine can detach from it without aborting another engine's read.
+    const entry = { bytes: null, waiters: new Set() };
+    PREFETCHED.set(spec.file, entry);
+    Promise.resolve()
       .then(() => fetcher(href, { credentials: 'same-origin', cache: 'force-cache' }))
       .then(response => (response?.ok ? response.arrayBuffer() : null))
-      .catch(() => null));
+      .catch(() => null)
+      .then(bytes => {
+        entry.bytes = bytes;
+        const waiters = entry.waiters;
+        entry.waiters = null;
+        for (const finish of waiters) finish(bytes);
+      });
   }
 }
 
 export function loadOwnerSfx(engine, name, { fetcher = engine?._ownerSfxFetcher || globalThis.fetch?.bind(globalThis), url } = {}) {
   const spec = OWNER_SFX[name], ctx = engine?.ctx;
-  if (!spec || !ctx || ctx.state === 'closed' || typeof ctx.decodeAudioData !== 'function') return Promise.resolve(null);
+  if (!spec || !ctx || engine._disposed || ctx.state === 'closed' || typeof ctx.decodeAudioData !== 'function') return Promise.resolve(null);
   const state = stateOf(engine);
-  if (state.ctx !== ctx) { state.ctx = ctx; state.buffers.clear(); state.loading.clear(); state.failed.clear(); state.defs.clear(); }
+  if (state.ctx !== ctx) resetRecordings(state, ctx);
+  const cancels = state.cancels;
+  const owns = () => !engine._disposed && engine.ctx === ctx && state.cancels === cancels && ctx.state !== 'closed';
   if (state.buffers.has(name)) return Promise.resolve(state.buffers.get(name));
   if (state.loading.has(name)) return state.loading.get(name);
   if (state.failed.has(name) && Date.now() < state.failed.get(name)) return Promise.resolve(null);
@@ -110,28 +134,50 @@ export function loadOwnerSfx(engine, name, { fetcher = engine?._ownerSfxFetcher 
   if (!fetcher || !href) return Promise.resolve(null);
   const abort = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = setTimeout(() => abort?.abort(), LOAD_TIMEOUT_MS);
+  let leavePrefetch;
+  const cancel = () => { leavePrefetch?.(); clearTimeout(timer); abort?.abort(); };
+  cancels.add(cancel);
   const job = (async () => {
+    const prefetch = !url && PREFETCHED.get(spec.file);
+    const waiters = prefetch?.waiters;
+    const early = prefetch ? await (waiters ? new Promise(resolve => {
+      const finish = bytes => {
+        waiters.delete(finish);
+        leavePrefetch = null;
+        resolve(bytes);
+      };
+      leavePrefetch = () => finish(null);
+      waiters.add(finish);
+    }) : prefetch.bytes) : null;
     // A copy: decodeAudioData detaches the buffer it is given.
-    const early = !url && PREFETCHED.has(spec.file) ? await PREFETCHED.get(spec.file) : null;
+    if (!owns()) return null;
     let bytes = early ? early.slice(0) : null;
     if (!bytes) {
       const response = await fetcher(href, { credentials: 'same-origin', cache: 'force-cache', ...(abort ? { signal: abort.signal } : {}) });
+      if (!owns()) return null;
       if (!response?.ok) throw new Error(`${spec.file} unavailable (${response?.status ?? 'network'})`);
       bytes = await response.arrayBuffer();
     }
+    if (!owns()) return null;
     if (!(bytes instanceof ArrayBuffer) || bytes.byteLength < 1024 || bytes.byteLength > spec.maxBytes) throw permanent(`${spec.file} has an unexpected size`);
     const decoded = await ctx.decodeAudioData(bytes);
+    if (!owns()) return null;
     if (!decoded || !Number.isFinite(decoded.duration) || Math.abs(decoded.duration - spec.seconds) > 0.25) throw permanent(`${spec.file} duration mismatch`);
     return spec.loop ? seamlessLoop(ctx, decoded, spec.crossfade || 0) : decoded;
   })().then(buffer => {
-    if (state.ctx !== ctx) return null;
+    if (!owns() || !buffer) return null;
     state.buffers.set(name, buffer); return buffer;
   }).catch(error => {
-    if (state.ctx === ctx) state.failed.set(name, error?.permanent ? Infinity : Date.now() + RETRY_MS);
+    if (!owns()) return null;
+    state.failed.set(name, error?.permanent ? Infinity : Date.now() + RETRY_MS);
     console.warn('[audio] owner SFX recording unavailable; keeping the synthesized sound', name, error?.message || error);
     return null;
-  }).finally(() => { clearTimeout(timer); if (state.loading.get(name) === job) state.loading.delete(name); });
-  state.loading.set(name, job);
+  }).finally(() => {
+    clearTimeout(timer);
+    cancels.delete(cancel);
+    if (state.loading.get(name) === job) state.loading.delete(name);
+  });
+  if (owns()) state.loading.set(name, job);
   return job;
 }
 
@@ -149,7 +195,10 @@ function allOwnerSfxSettled(engine, ctx) {
 export async function preloadOwnerSfx(engine, options) {
   const ctx = engine?.ctx;
   const out = [];
-  for (const name of LOAD_ORDER) out.push(await loadOwnerSfx(engine, name, options));
+  for (const name of LOAD_ORDER) {
+    if (engine?._disposed || engine?.ctx !== ctx) break;
+    out.push(await loadOwnerSfx(engine, name, options));
+  }
   if (engine && ctx && engine.ctx === ctx && allOwnerSfxSettled(engine, ctx)) {
     engine._ownerSfxDoneCtx = ctx;
   }
@@ -209,9 +258,18 @@ export function installOwnerSfxRecordings(AudioEngine, SFX) {
       this._ownerSfxQueued = true;
       // Title cues first, with no delay: the first press must find them decoded.
       for (const name of TITLE_SFX) loadOwnerSfx(this, name);
-      setTimeout(() => { this._ownerSfxQueued = false; preloadOwnerSfx(this); }, 400);
+      this._ownerSfxTimer = setTimeout(() => {
+        this._ownerSfxTimer = null; this._ownerSfxQueued = false;
+        if (!this._disposed) preloadOwnerSfx(this);
+      }, 400);
     }
     return result;
+  };
+  P.disposeOwnerSfxRecordings = function () {
+    if (this._ownerSfxTimer != null) clearTimeout(this._ownerSfxTimer);
+    this._ownerSfxTimer = this._ownerSfxDoneCtx = null;
+    this._ownerSfxQueued = false;
+    resetRecordings(this._ownerSfx);
   };
   P._def = function (name) {
     const base = resolve.call(this, name);

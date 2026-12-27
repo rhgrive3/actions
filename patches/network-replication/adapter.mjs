@@ -292,6 +292,10 @@ function unpackActor(s, ts) {`, 'validate owner numeric actor rows and bounded r
     patch('  _result(d) {\n    const m = this.match;\n    if (!m || this.isHost) return;',
       "  _result(d) {\n    const m = this.match;\n    if (!m || this.isHost || m.result || !validResultPacket(d)) return;",
       'final result and statistics commit once per match');
+    // Keep the already admitted fractional world area, so each client applies
+    // Turf's point conversion exactly once (with the same rounding).
+    patch('Math.round(a.stats.turf), a.stats.splats', 'a.stats.turf, a.stats.splats',
+      'preserve personal Turf area precision in result packets');
     patch("    m.setState('judge');\n  }\n  sendEnd()",
       "    if (m.state !== 'judge' && m.state !== 'results') m.setState('judge');\n    if (G.game?.R?._contextLost || G.game?.R?._iwResultSheet) reportCommittedContextResult(G, m, recoveryTurfPoints);\n  }\n  sendEnd()",
       'first result fills data without restarting an advanced presentation');

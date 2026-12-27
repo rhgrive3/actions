@@ -628,7 +628,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
   }
 
   // What only the GPU held, apart from ink and stage. False: another loss took over.
-  _rebuildContextTargets(sameCycle = () => true) {
+  _rebuildContextTargets(sameCycle = () => true, inMatch = false) {
     try { G.game?.showcase?._releasePortraitTargets?.(false); } catch {}
     if (!sameCycle()) return false;
     if (this.scene && this.camera) this._buildComposer();
@@ -638,7 +638,7 @@ export function adaptTouchMenuContextStability(rel, code, replaceOnce) {
     if (!sameCycle()) return false;
     // These are GPU-owned; accepting the UA event alone cannot restore them.
     G.game?.texlib?.rebake?.();
-    G.fx?.reloadInkVolumes?.();
+    G.fx?.reloadInkVolumes?.(sameCycle, inMatch);
     if (!sameCycle()) return false;
     if (G.env?.setTheme) {
       G.env.setTheme(G.env.theme);
