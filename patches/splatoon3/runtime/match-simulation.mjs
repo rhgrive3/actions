@@ -2,7 +2,7 @@ import { Match } from '../../../src/game/match.js';
 import { applyWorkerAimSettingsDelta } from './match-aim-settings.mjs';
 import { G, on } from '../../../src/core/ctx.js';
 import { NavGraph } from '../../../src/game/nav.js';
-import { NativeLevel, NativePhysics } from '../../native-stages/runtime/engine.mjs';
+import { NativeLevel, NativePhysics, unpackFaces } from '../../native-stages/runtime/engine.mjs';
 import { nativeStageBuild } from '../../native-stages/runtime/build-config.mjs';
 import { Character } from '../../../src/game/character.js';
 import { PaintSystem } from '../../../src/world/paint.js';
@@ -205,6 +205,10 @@ async function init(d) {
   if (Number.isInteger(d.offlineProfileSeed) && d.offlineProfileSeed >= 0 && d.offlineProfileSeed <= 0xffffffff) {
     const { seededCall, tickSeed } = await import('../../../src/dev/profile-lab-contract.mjs');
     diagnosticRandom = (tick, fn) => seededCall(Math, tickSeed(d.offlineProfileSeed, tick), fn);
+  }
+  if (d.facePack) {
+    d.level.manifest.faces = unpackFaces(...d.facePack);
+    d.facePack = null;
   }
   if (d.turfPack) await NativeLevel.admitWorkerTurfPack(d.level, d.turfPack, nativeStageBuild, d.optimization);
   verify = d.verify;

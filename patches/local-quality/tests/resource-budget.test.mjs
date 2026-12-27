@@ -156,3 +156,15 @@ test('diagnostics distinguish first registration, shared draws and disposal with
   volumes.dispose();
   assert.equal(snapshot().disposed, 2);
 });
+
+test('one pass over the light counts gives the text of the thirteen passes', () => {
+  const rel = 'vendor/three/build/three.module.js', source = fs.readFileSync(new URL('inkwave-public/' + rel, ROOT), 'utf8');
+  const build = code => Function(code.slice(code.indexOf('function replaceLightNums('), code.indexOf('function replaceClippingPlaneNums(')) + 'return replaceLightNums;')();
+  const before = build(source), after = build(adaptQualitySource(rel, source));
+  const names = ['Sun', 'Dir', 'Spot', 'RectArea', 'Point', 'Hemi'].map(n => `num${n}Lights`)
+    .concat(['Sun', 'Dir', 'Spot', 'Point'].map(n => `num${n}LightShadows`), 'numSpotLightMaps', 'numSpotLightShadowsWithMaps');
+  const all = source.match(/\bNUM_\w+/g).join(' ') + ' xNUM_SPOT_LIGHT_SHADOWS_WITH_MAPSx NUM_SPOT_LIGHT_SHADOWS2 ';
+  for (const parameters of [{}, Object.fromEntries(names.map((n, i) => [n, i + 1])), { numDirLights: 1, numHemiLights: 1 }])
+    for (const text of [all, source]) assert.equal(after(text, parameters), before(text, parameters));
+  assert.ok(!/NUM_\w+_LIGHT/.test(after(all, {})));
+});

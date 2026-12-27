@@ -47,6 +47,10 @@ function rememberTextureInput(texture,data,file,job,renderer) {
  texture.addEventListener('dispose',onDispose);
 }
 
+// The GPU has its copy. Until the collector runs, 80 MB of uploaded mip chains
+// would stay beside the characters built next; detaching frees them at once.
+// Engines without transfer() just wait.
+const freeMips=mips=>{if(Array.isArray(mips))for(const m of mips)if(m?.data?.byteLength)m.data.buffer.transfer?.(0);};
 async function verified(id,file,integrity,signal){
  if(nativeStageBuild.mode==='browser-direct')return sourceBytes(id,nativeStageURL(id,file),integrity[file],signal);
  const response=await fetch(nativeStageURL(id,file),{signal});if(!response.ok)throw Error(`Native asset ${response.status}: ${id}/${file}`);
@@ -156,18 +160,20 @@ export function releaseNativeTextureWorkers(renderer,idleOnly=false){
 // Textures ship as whole KTX2 slices of per-stage packs. One load fetches a
 // pack once (verified) and drops it after its last listed texture is taken.
 function prebuiltPacks(stage,rows){
- const uses=new Map(),pending=new Map();
+ const uses=new Map(),pending=new Map();let releaseVerified;
  for(const [file,job] of rows){const pack=stage.manifest.prebuiltTextures?.[file]?.[job.role]?.pack;if(pack)uses.set(pack,(uses.get(pack)||0)+1);}
  const specs=new Map((stage.manifest.prebuiltTexturePacks||[]).map(p=>[p.file,p]));
  return {async slice(variant,signal){
   let bytes=pending.get(variant.pack);
-  if(!bytes){const spec=specs.get(variant.pack);if(!spec)throw Error('Unlisted prebuilt pack: '+variant.pack);bytes=import('./prebuilt-load.mjs').then(({fetchVerified})=>fetchVerified(spec.file,spec,signal));pending.set(variant.pack,bytes);
+  if(!bytes){const spec=specs.get(variant.pack);if(!spec)throw Error('Unlisted prebuilt pack: '+variant.pack);bytes=import('./prebuilt-load.mjs').then(prebuilt=>{releaseVerified=prebuilt.releaseVerified;return prebuilt.fetchVerified(spec.file,spec,signal);});pending.set(variant.pack,bytes);
    // Keep a rejection for this bounded load session; next stage gets a fresh map.
   }
   const pack=await bytes;
   const left=(uses.get(variant.pack)||1)-1;uses.set(variant.pack,left);if(left<=0)pending.delete(variant.pack);
   if(variant.offset+variant.bytes>pack.byteLength)throw Error('Prebuilt texture outside its pack');
-  return pack.slice(variant.offset,variant.offset+variant.bytes);
+  const own=pack.slice(variant.offset,variant.offset+variant.bytes);
+  if(left===0)releaseVerified?.(pack);
+  return own;
  },release(){pending.clear();}};
 }
 // BC-family base levels require block-aligned dimensions. Terminal 1/2-texel
@@ -390,7 +396,7 @@ export async function loadNativeTextures(id,data,renderer,quality,signal,texture
       }
      }
     }
-    texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);texture.onUpdate=t=>{t.onUpdate=null;t._iwUploadPending=false;const input=TEXTURE_INPUTS.get(t);if(input)input.closedAfterUpload=true;if(Array.isArray(t.mipmaps))for(const m of t.mipmaps)if(m)m.data=null;};
+    texture.colorSpace=['albedo','emissive'].includes(role)?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;rememberTextureInput(texture,data,file,job,renderer);texture.onUpdate=t=>{t.onUpdate=null;t._iwUploadPending=false;const input=TEXTURE_INPUTS.get(t);if(input)input.closedAfterUpload=true;freeMips(t.mipmaps);if(Array.isArray(t.mipmaps))for(const m of t.mipmaps)if(m)m.data=null;};
     // Keep the exact mip chain until Three's first upload. Don't defer RGBA
     // fallbacks: they can retain a much larger decoded CPU image.
     checkAbort();

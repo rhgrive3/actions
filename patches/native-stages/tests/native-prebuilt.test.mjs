@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {Texture as TestTexture} from '../../../inkwave-public/vendor/three/build/three.module.js';
-import {FACE_KEYS, FACE_F64, FACE_I32, PREBUILT_SCHEMA, unpackFaces, unpackFacesAsync} from '../runtime/prebuilt-format.mjs';
+import {FACE_KEYS, FACE_F64, FACE_I32, PREBUILT_SCHEMA, packFaces, unpackFaces, unpackFacesAsync} from '../runtime/prebuilt-format.mjs';
 import {admitPrebuiltStages, prebuiltConverterIdentity} from '../../../scripts/lib/inkwave-native-prebuilt.mjs';
 import {copyPrebuiltNativeAssets} from '../../../scripts/lib/inkwave-native-stages.mjs';
 
@@ -33,6 +33,18 @@ test('paint faces round-trip exactly, including key order', () => {
   for(const f of out){assert.ok(f.triangles instanceof Uint32Array);assert.equal(f.triangles.buffer,p.ids.buffer);}
   assert.equal(JSON.stringify(out,(_k,v)=>v instanceof Uint32Array?Array.from(v):v), JSON.stringify(faces));
   assert.equal(Object.keys(out[0]).join(), FACE_KEYS);
+});
+test('the Worker start packet carries the live faces as columns only when every value survives exactly', () => {
+  const vector = ([x, y, z]) => ({x, y, z, toArray(array, at) { array[at] = x; array[at + 1] = y; array[at + 2] = z; }});
+  const live = i => ({...face(i), ...Object.fromEntries(['origin', 'u', 'v', 'n'].map(k => [k, vector(face(i)[k])])), triangles: Uint32Array.from(face(i).triangles)});
+  const faces = [live(0), live(1), live(2)]; faces[1].bounds[0][1] = -0; faces[2].area = Infinity;
+  const rows = faces.map((f, i) => ({...face(i), bounds: f.bounds, area: f.area, triangles: Array.from(f.triangles)}));
+  const packed = packFaces(faces), sent = structuredClone(packed, {transfer: packed.map(column => column.buffer)});
+  const out = unpackFaces(...sent);
+  assert.deepEqual(out.map(f => ({...f, triangles: Array.from(f.triangles)})), rows);
+  assert.equal(Object.keys(out[0]).join(), FACE_KEYS);
+  for (const change of [{nu: 1.5}, {grid: 2 ** 31}, {object: undefined}, {area: undefined}, {triangles: [1, 2]}, {bounds: [[1, 2], [3, 4, 5]]}])
+    assert.equal(packFaces([live(0), {...live(1), ...change}]), null, JSON.stringify(change));
 });
 
 function fixtureRoot() {

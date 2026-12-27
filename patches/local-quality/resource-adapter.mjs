@@ -207,6 +207,19 @@ export function adaptResourceSource(rel, code, replace) {
       }`, 'geometry registration categories');
     patch('info.memory.geometries --;', `info.memory.geometries --;
       info._iwGeometryTotals.disposed++;`, 'geometry disposal count');
+    // Thirteen passes over every shader copied its whole source up to thirteen
+    // times: 100 MB while a match loads. No name is made by another's number,
+    // so one pass gives the same text.
+    const lightCounts = [['NUM_SUN_LIGHTS', 'parameters.numSunLights'], ['NUM_DIR_LIGHTS', 'parameters.numDirLights'],
+      ['NUM_SPOT_LIGHTS', 'parameters.numSpotLights'], ['NUM_SPOT_LIGHT_MAPS', 'parameters.numSpotLightMaps'],
+      ['NUM_SPOT_LIGHT_COORDS', 'numSpotLightCoords'], ['NUM_RECT_AREA_LIGHTS', 'parameters.numRectAreaLights'],
+      ['NUM_POINT_LIGHTS', 'parameters.numPointLights'], ['NUM_HEMI_LIGHTS', 'parameters.numHemiLights'],
+      ['NUM_SUN_LIGHT_SHADOWS', 'parameters.numSunLightShadows'], ['NUM_DIR_LIGHT_SHADOWS', 'parameters.numDirLightShadows'],
+      ['NUM_SPOT_LIGHT_SHADOWS_WITH_MAPS', 'parameters.numSpotLightShadowsWithMaps'],
+      ['NUM_SPOT_LIGHT_SHADOWS', 'parameters.numSpotLightShadows'], ['NUM_POINT_LIGHT_SHADOWS', 'parameters.numPointLightShadows']];
+    patch('\treturn string\n' + lightCounts.map(([name, value]) => `\t\t.replace( /${name}/g, ${value} )`).join('\n') + ';',
+      `\tconst counts = { ${lightCounts.map(([name, value]) => `${name}: ${value}`).join(', ')} };\n\n` +
+      `\treturn string.replace( /${lightCounts.map(([name]) => name).join('|')}/g, name => counts[ name ] );`, 'light counts in one pass');
     // Upload through Three's own caches so disposal, first draw and context
     // replacement share ownership. An index upload must not edit a live VAO.
     const textureDoc = '/**\n\t\t * Initializes the given texture.';
