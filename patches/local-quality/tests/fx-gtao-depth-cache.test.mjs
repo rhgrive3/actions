@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+import { canvasStandIn, quiet, webglStandIn } from './webgl-stand-in.fixture.mjs';
 import { installHalfResGtao } from '../gtao-budget.mjs';
 
 const ROOT = new URL('../../../', import.meta.url);
@@ -307,4 +308,28 @@ test('HU-2: composed shadowcache caches _statSet, uses iterative _dynStack early
   assert.ok(composed.includes('const swapped = this._swappedList || (this._swappedList = []);'));
   assert.ok(composed.includes('for (let si = 0; si < swapped.length; si += 2) swapped[si].visible = swapped[si + 1];'));
   assert.ok(composed.includes('swapped.length = 0;'));
+});
+
+test('a light first drawn on a frame without shadows still gets its shadow map before anything is drawn', async () => {
+  const { attachDepthCacheLifecycle } = await loadWithThree('patches/local-quality/depth-cache.mjs');
+  quiet(() => {
+    const { gl } = webglStandIn(), canvas = canvasStandIn(), renderer = new THREE.WebGLRenderer({ canvas, context: gl });
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100), sm = renderer.shadowMap;
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()); wall.castShadow = true; wall.frustumCulled = false;
+    let passes = 0; wall.onBeforeShadow = () => { passes++; };
+    scene.add(wall); sm.enabled = true; sm.autoUpdate = false;
+    const owner = { renderer, enabled: false }; attachDepthCacheLifecycle(owner, { scene });
+    assert.equal(sm.render, owner._depthHook);
+    const add = () => { const l = new THREE.DirectionalLight(); l.castShadow = true; scene.add(l); return l; };
+    const frame = needs => { sm.needsUpdate = needs; const before = passes; renderer.render(scene, camera); assert.equal(sm.needsUpdate, false); return passes - before; };
+    const sun = add();
+    assert.equal(frame(false), 1); assert(sun.shadow.map);
+    assert.equal(frame(false), 0, 'the cadence of every later frame stays as chosen'); assert.equal(frame(true), 1);
+    const next = add(); assert.equal(frame(false), 2); assert(next.shadow.map); assert.equal(frame(false), 0);
+    canvas.send('webglcontextlost'); canvas.send('webglcontextrestored');
+    owner._depthRestore(); const last = add();
+    Object.assign(renderer.shadowMap, { enabled: true, autoUpdate: false, needsUpdate: false });
+    renderer.render(scene, camera); assert(last.shadow.map);
+    sm.enabled = renderer.shadowMap.enabled = false; const off = add(); renderer.render(scene, camera); assert.equal(off.shadow.map, null);
+  });
 });

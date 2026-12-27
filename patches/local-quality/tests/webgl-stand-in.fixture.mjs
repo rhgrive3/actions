@@ -1,7 +1,8 @@
 // The real renderer on a WebGL stand-in that records every call which selects
 // a program, sends a value, changes state or draws.
-export function webglStandIn() {
-  const log = [], consts = new Map(), sources = new WeakMap(), uniforms = ['diffuse', 'opacity', 'roughness', 'modelViewMatrix'];
+export function webglStandIn(more = []) {
+  const log = [], consts = new Map(), sources = new WeakMap(), uniforms = ['diffuse', 'opacity', 'roughness', 'modelViewMatrix', ...more.map(u => u[0])];
+  const types = [0x8B51, 0x1406, 0x1406, 0x8B5C, ...more.map(u => u[1])];
   let serial = 1;
   const name = v => (ArrayBuffer.isView(v) || Array.isArray(v) ? Array.from(v).join() : v && typeof v === 'object' ? v.tag ?? 'object' : v);
   const special = {
@@ -13,7 +14,7 @@ export function webglStandIn() {
     createProgram: () => { const p = { text: '' }; return p; }, attachShader: (p, s) => { p.text += s.text; p.tag = 'program' + hash(p.text); },
     getShaderInfoLog: () => '', getProgramInfoLog: () => '',
     getProgramParameter: (p, k) => (k === gl.ACTIVE_UNIFORMS ? uniforms.length : k === gl.ACTIVE_ATTRIBUTES ? 0 : true),
-    getActiveUniform: (p, i) => ({ name: uniforms[i], size: 1, type: [0x8B51, 0x1406, 0x1406, 0x8B5C][i] }),
+    getActiveUniform: (p, i) => ({ name: uniforms[i], size: 1, type: types[i] }),
     getUniformLocation: (p, n) => ({ tag: n }), getError: () => 0, checkFramebufferStatus: () => gl.FRAMEBUFFER_COMPLETE,
   };
   const hash = s => { let h = 0; for (let i = 0; i < s.length; i++) h = Math.imul(h, 31) + s.charCodeAt(i) | 0; return h; };

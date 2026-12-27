@@ -136,3 +136,21 @@ test('enabling again never reuses an index binding from before', () => {
   runs.setEnabled(false); f.frame(a, b); runs.setEnabled(true);
   assert.deepEqual(f.frame(a, b), [false, false]); assert.deepEqual(f.frame(a, b), [false, true]); assert(f.restored());
 });
+
+test('each compared field alone, on the material or in what Three stored for it, ends the run', () => {
+  const material = ['opacity', 'roughness', 'metalness', '_alphaTest', 'emissiveIntensity', 'envMapIntensity', 'envMap', 'lightMap', 'aoMap', 'bumpMap',
+    'displacementMap', 'metalnessMap', 'side', 'transparent', 'blending', 'blendSrc', 'blendDst', 'blendEquation', 'blendSrcAlpha', 'blendDstAlpha',
+    'blendEquationAlpha', 'blendAlpha', 'depthFunc', 'depthTest', 'depthWrite', 'colorWrite', 'alphaToCoverage', 'premultipliedAlpha', 'stencilWrite',
+    'dithering', 'wireframe', 'fog', 'toneMapped', 'vertexColors', 'flatShading', 'clipShadows', 'clipIntersection', 'normalMapType',
+    'map', 'alphaMap', 'normalMap', 'roughnessMap', 'emissiveMap'];
+  const stored = ['lightsStateVersion', 'outputColorSpace', 'environment', 'envMap', 'fog', 'toneMapping', 'needsLights', 'numClippingPlanes',
+    'numIntersection', 'lightProbeGrid', 'receiveShadow'];
+  for (const [list, of] of [[material, (f, b) => b.material], [stored, (f, b) => f.renderer.properties.get(b.material)]]) for (const key of list) {
+    const f = fixture(), a = f.mesh('a'), b = f.mesh('b');
+    installNativeDrawRuns(f.renderer); f.frame(a, b);
+    assert.deepEqual(f.frame(a, b), [false, true], key + ' control');
+    const owner = of(f, b), value = owner[key];
+    owner[key] = typeof value === 'boolean' ? !value : typeof value === 'number' ? value + 0.25 : value ? null : new THREE.Texture();
+    assert.deepEqual(f.frame(a, b), [false, false], key); assert(f.restored());
+  }
+});

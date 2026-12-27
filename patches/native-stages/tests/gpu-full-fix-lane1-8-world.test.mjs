@@ -219,7 +219,9 @@ if (!vm.SourceTextModule) {
     assert.deepEqual(t.mipmaps.map(m => [m.width, m.data[0]]), [[512,42], [256,42], [128,42]]);
     assert.equal(t._iwUploadPending, true);
     assert.equal(t._iwNativeSize.width, 512);
+    const uploaded = t.mipmaps.map(m => m.data);
     t.onUpdate(t);
+    assert.ok(uploaded.every(d => d.byteLength === 0), 'uploaded mips are freed at once');
     assert.equal(t._iwUploadPending, false);
     assert.ok(t.mipmaps.every(m => m.data === null));
     assert.equal(t.onUpdate, null);
