@@ -22,6 +22,8 @@ on:
       - "scripts/lib/**"
       - "scripts/check-inkwave-startup-budget.mjs"
       - "scripts/check-inkwave-ranked-browser.mjs"
+      - "scripts/check-inkwave-cache-revision-browser.mjs"
+      - "scripts/tests/inkwave-ranked-public-artifacts.test.mjs"
       - "scripts/run-logged-test-process.mjs"
       - "server/src/**"
       - "scripts/lib/inkwave-native-stages.mjs"
@@ -93,7 +95,8 @@ jobs:
           set -euo pipefail
           npm ci --no-audit --no-fund
           npx --no-install playwright install --with-deps --no-shell chromium
-          node --test scripts/tests/inkwave-pages-source-identity.test.mjs scripts/tests/inkwave-ranked-pages-sequencing.test.mjs
+          node --test scripts/tests/inkwave-pages-source-identity.test.mjs scripts/tests/inkwave-ranked-pages-sequencing.test.mjs scripts/tests/inkwave-ranked-public-artifacts.test.mjs
+          node scripts/check-inkwave-cache-revision-browser.mjs
           node scripts/check-inkwave-patches.mjs --quick
           # Complete local-quality, practice-range and loading-cache tests still
           # run as mandatory Validate INKWAVE update regression shards. Keep the

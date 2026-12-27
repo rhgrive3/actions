@@ -43,10 +43,94 @@ test('#112 pause snapshot and roster refresh cannot reveal opponents remaining s
  const source=composed('src/ui/menus.js'),body=section(source,'  _matchSnapshot() {','  _scr_pause() {');
  const Menus=vm.runInNewContext(`class Menus{${body}};Menus`,{G:f.G,toHex:x=>x,console});
  const menu=new Menus();menu._accent=()=>['a','b'];menu._accentNames=()=>['A','B'];assert.equal(menu._matchSnapshot().players[1].respawn,null);
+ const keys=menu._matchSnapshot().players.map(p=>p.key);
  const refresh=section(source,'      for (const r of rosterRows) {','    };\n    refresh(snap);');
- const row=()=>({classList:{toggle(){}}});const rosterRows=[{name:'enemy',team:0,sig:'',row:row(),st:{}},{name:'me',team:1,sig:'',row:row(),st:{}}];
- vm.runInNewContext(refresh,{rosterRows,me:{team:1},DEATH_ICON:'x',SQUID:'s',s:{players:[{name:'enemy',team:0,alive:false,respawn:7.4},{name:'me',team:1,alive:false,respawn:3.2}]}});
+ const row=()=>({classList:{toggle(){}}});const rosterRows=[keys[1],keys[0]].map(key=>({key,sig:'',row:row(),st:{}}));
+ vm.runInNewContext(refresh,{rosterRows,me:{team:1},DEATH_ICON:'x',SQUID:'s',s:{players:[{key:keys[1],team:0,alive:false,respawn:7.4},{key:keys[0],team:1,alive:false,respawn:3.2}]}});
  assert.equal(rosterRows[0].st.innerHTML,'<span class="iw-st iw-st--dead"><i>x</i></span>');assert.match(rosterRows[1].st.innerHTML,/>4s</);
+});
+
+function pauseRosterFixture() {
+ const source=composed('src/ui/menus.js');
+ const body=section(source,'  _matchSnapshot() {','  // ================================================================ SCREEN: results');
+ const node=(tag,attrs,...children)=>{
+  const classes=new Set((attrs?.class||'').split(' '));
+  return {tag,children:children.flat(Infinity).filter(Boolean),innerHTML:attrs?.html,replacements:0,
+   replaceChildren(...next){this.children=next;this.replacements++;},
+   style:{setProperty(){}},classList:{add:(...ns)=>ns.forEach(n=>classes.add(n)),contains:n=>classes.has(n),toggle:(n,on)=>on?classes.add(n):classes.delete(n)}};
+ };
+ const actor=(team,weapon,alive,respawn,special,isLocal=false)=>({name:'Player',team,weaponId:weapon,alive,respawnTimer:respawn,ready:special,isLocal,specialReady(){return this.ready;},specialFrac(){return this.ready?1:0;}});
+ const local=actor(1,'shooter',false,3,false,true),ally=actor(1,'roller',true,0,true),rival=actor(0,'charger',false,7,false);
+ const match={local,actors:[local,ally,rival],time:90,duration:180};
+ const menu=new (vm.runInNewContext('class Menus{'+body+'};Menus',{
+   G:{netm:{},match},h:node,toHex:x=>x,GLYPHS:{},fmtTime:String,fmtInt:String,clamp:x=>x,colorVars(){},weaponIcon:x=>x,specialIcon:x=>x,
+   tr:x=>x,splatSVG:()=>'',DEATH_ICON:'Death',SPLAT_ICON:'Splat',SQUID:'Squid',
+ }))();
+ Object.assign(menu,{_accent:()=>['a','b'],_accentNames:()=>['A','B'],_btn:o=>node('button',o),_panel:(cls,...kids)=>node('div',{class:cls},...kids),
+   _diffs:()=>({}),_weapons:()=>({shooter:{special:'shooter-special'},roller:{special:'roller-special'}}),_controlsList:()=>null,_prompts:()=>null});
+ const view=menu._scr_pause(), flatten=n=>!n||typeof n!=='object'?[]:[n,...n.children.flatMap(flatten)];
+ const find=cls=>flatten(view.el).find(n=>n.classList.contains(cls));
+ const rows=()=>flatten(view.el).filter(n=>n.classList.contains('iw-rrow'));
+ const state=()=>rows().map(r=>r.children.at(-1).innerHTML);
+ return {actor,match,menu,local,ally,rival,view,find,rows,state};
+}
+
+test('pause roster composition fails closed when either the membership or identity connection drifts',()=>{
+ const raw=fs.readFileSync(new URL('inkwave-public/src/ui/menus.js',ROOT),'utf8');
+ for (const entry of [
+  ["    const teams = h('div', { class: 'iw-pteams' }, roster(0), roster(1));", /reconcile roster membership/],
+  ["        const p = s.players.find((x) => x.name === r.name && x.team === r.team);", /read state by actor token/],
+ ]) {
+  const [anchor, expected]=entry;
+  for (const replacement of ['', anchor+'\n'+anchor]) {
+   assert.throws(()=>compose('src/ui/menus.js',raw.replace(anchor,replacement)),expected);
+  }
+ }
+});
+
+test('actual pause screen keeps the same-name roster rows bound to each actor through a reorder and refresh',()=>{
+ const {match,local,ally,rival,view,find,rows,state}=pauseRosterFixture();
+ const initial=rows(),teams=find('iw-pteams');
+ assert.equal(initial.length,3);
+ let [enemy,first,second]=state();
+ assert.doesNotMatch(enemy,/7s/);assert.match(first,/3s/);assert.match(second,/roller-special.*READY/);
+ const mounts=teams.replacements;
+ Object.assign(local,{alive:true,ready:true});Object.assign(ally,{alive:false,respawnTimer:4});
+ match.actors=[ally,rival,local];view.tick(.25);
+ [enemy,first,second]=state();assert.match(first,/shooter-special.*READY/);assert.match(second,/4s/);
+ rows().forEach((row,i)=>assert.equal(row,initial[i],'preserve node identity despite actor array reorder'));
+ assert.equal(teams.replacements,mounts);
+ assert.equal(ally.respawnTimer,4);assert.equal(local.ready,true);
+});
+
+test('actual pause roster rebuilds on same-name and same-slot replacement, removal and later addition without replacing the clock',()=>{
+ const {actor,match,menu,local,ally,rival,view,find,rows,state}=pauseRosterFixture();
+ ally.slot=2;rival.slot=1;
+ const originalRows=rows(), teams=find('iw-pteams'),clock=find('iw-pclock__num');
+ const mounts=teams.replacements;
+ const substitute=Object.assign(actor(1,'charger',false,5.2,false),{slot:2});
+ const nextRival=Object.assign(actor(0,'roller',false,11.5,false),{slot:1});
+ match.actors=[local,substitute,nextRival];match.time=89;view.tick(.25);
+ assert.equal(rows().length,3);
+ assert.match(state()[2],/6s/,'the replacement gets its own countdown, not the departed actor’s READY');
+ assert.doesNotMatch(state()[2],/READY/);
+ assert.ok(!rows().includes(originalRows[2]),'old READY row is gone');
+ assert.equal(teams.replacements,mounts+1,'both rosters reconcile once');
+ assert.doesNotMatch(state()[0],/12s/,'no opposing countdown even after replacement');
+ assert.equal(menu._matchSnapshot().players.find(p=>p.team===0).respawn,null);
+ assert.equal(find('iw-pclock__num'),clock);assert.equal(clock.textContent,'89');
+
+ match.actors=[local,nextRival];view.tick(.25);
+ assert.equal(rows().length,2);assert.equal(teams.replacements,mounts+2);
+ match.actors=[];view.tick(.25);
+ assert.equal(rows().length,0,'an empty live roster must not resurrect demo actors');
+ assert.equal(teams.children.length,2);assert.equal(teams.replacements,mounts+3);
+ match.actors=[local,ally,rival];view.tick(.25);
+ assert.equal(rows().length,3);assert.match(state()[2],/roller-special.*READY/);
+ assert.doesNotMatch(state()[0],/7s/);assert.equal(teams.replacements,mounts+4);
+ const restored=rows();for(let i=0;i<8;i++)view.tick(.25);
+ rows().forEach((row,i)=>assert.equal(row,restored[i]));
+ assert.equal(teams.replacements,mounts+4);assert.equal(find('iw-pclock__num'),clock);
 });
 
 test('#300 real activation counts survive owner snapshots and authoritative results without duplicate counting',async t=>{

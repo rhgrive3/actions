@@ -27,6 +27,10 @@ export function adaptOnlineAsyncEntry(rel, code) {
     once(`    const ${name} => {\n      if (st.busy) return;`, `    const ${name} => {\n      if (st.busy) return;\n      st.clipboardRevision++;`, name);
   }
   once('    const type = (c) => {\n      if (st.busy) return;\n      st.clipboardRevision++;', '    const type = (c) => {\n      if (st.busy) return;\n      st.clipboardRevision++;\n      clearTimeout(st.autoT);', 'new keyboard timer ownership');
+  once(
+    "      st.code[st.caret] = c;\n      st.pick[st.caret] = CODE_ABC.indexOf(c);\n      bump(st.caret);\n      this._sfx('ui_toggle', 0.02);\n      if (st.caret < 4) st.caret++;\n      render();\n      if (full() && st.caret === 4 && st.code[4] === c)",
+    "      const edited = st.caret;\n      st.code[edited] = c;\n      st.pick[edited] = CODE_ABC.indexOf(c);\n      bump(edited);\n      this._sfx('ui_toggle', 0.02);\n      if (edited < 4) st.caret = edited + 1;\n      render();\n      if (full() && edited === 4)",
+    'only an actual final slot edit grants auto-join');
   once('    const cycle = (d) => {\n      clearError();', '    const cycle = (d) => {\n      st.clipboardRevision++;\n      clearTimeout(st.autoT);\n      clearError();', 'pad edit');
   once('    const padAccept = () => {', '    const padAccept = () => {\n      st.clipboardRevision++;\n      clearTimeout(st.autoT);', 'pad confirm');
   once('    const pasteCode = (text, autoJoin = true) => {', '    const pasteCode = (text, autoJoin = true) => {\n      if (st.busy) return;\n      st.clipboardRevision++;\n      clearTimeout(st.autoT);', 'paste ownership');

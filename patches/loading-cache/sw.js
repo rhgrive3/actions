@@ -156,6 +156,17 @@ async function verifiedAsset(request, expected) {
     return { response: fresh, verified: fresh.ok };
   }
 }
+// CacheStorage.put changes the key, not a network Response's final URL.
+// Preserve only the verified body/headers when rebinding. An empty URL list
+// makes Fetch use the request URL, which is also the base for relative
+// module, stylesheet and worker dependencies. No body buffering is needed.
+function atAssetURL(response, url) {
+  if (!response.url || response.url === url || response.status !== 200 || response.redirected || response.type === 'opaque') return response;
+  const headers = new Headers(response.headers);
+  // Fetch has already decoded the body. These described the old transport.
+  for (const name of ['content-encoding','content-length','transfer-encoding']) headers.delete(name);
+  return new Response(response.body, { status:response.status, statusText:response.statusText, headers });
+}
 async function populate(cache, rel, reusable, reusableRevision) {
   const url = new URL(rel, REVISION_PREFIX).href;
   const existing = await cache.match(url);
@@ -168,7 +179,7 @@ async function populate(cache, rel, reusable, reusableRevision) {
     const old = await reusable.match(oldURL);
     let valid = false;
     if (old) { try { await verify(old, BUILD.assets[rel]); valid = true; } catch { /* changed bytes: fetch the new version */ } }
-    if (valid) { await cache.put(url, old); return; }
+    if (valid) { await cache.put(url, atAssetURL(old, url)); return; }
   }
   // HTTP cache can satisfy this without a transfer. Only immutable, exact revision URLs use force-cache.
   const result = await verifiedAsset(new Request(url, { cache: 'force-cache', credentials: 'same-origin' }), BUILD.assets[rel]);
@@ -323,7 +334,7 @@ async function currentAsset(request, rel) {
       try {
         cache = await openCurrentCache();
         const hit = await cache.match(request);
-        if (hit) return hit;
+        if (hit) return atAssetURL(hit, request.url);
       } catch {
         cache = null;
       }
@@ -344,7 +355,7 @@ async function currentAsset(request, rel) {
 }
 async function retainedAsset(request, revision) {
   // Existing old documents may need their predecessor's tree. Never substitute the current revision.
-  try { const cache = await openRetainedCache(revision); const hit = cache && await cache.match(request); if (hit) return hit; } catch { /* eviction */ }
+  try { const cache = await openRetainedCache(revision); const hit = cache && await cache.match(request); if (hit) return atAssetURL(hit, request.url); } catch { /* eviction */ }
   // A waiting update's modules pass through the old active worker. A negative
   // HTTP-cache entry from deployment must not strand that new document either.
   const response = await timedFetch(request, 30000);

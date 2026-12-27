@@ -18,9 +18,60 @@ export function sendCriticalControl(session, kind, send, G) {
 
 // Aggregate guest-induced lobby fanout without dropping the latest player values.
 // Session controls, match readiness and combat traffic never enter this timer.
-export function installLobbyGuards(Session, validPlayer) {
+export function installLobbyGuards(Session, validPlayer, { G, validLobby, validStart } = {}) {
   const P = Session.prototype, apply = P._applyMe, broadcast = P._broadcastLobby;
   const leave = P.leave, control = P._control, begin = P._begin, message = P._message;
+  const endMatch = P.endMatch, closed = P._closed;
+  const resultReturns = new WeakMap();
+  const sameRoom = (s, h) => s.tr === h.tr && s._roomAttempt === h.attempt && s.hostId === h.host &&
+    s.lobby === h.lobby && G.net === s && G.game === h.game && !s.isHost;
+  function holdResultsControl(s, from, data) {
+    const netm = s.match, match = netm?.match, game = G?.game;
+    if (!s.tr || s.isHost || s.state !== 'match' || from !== s.hostId ||
+        G?.net !== s || G.netm !== netm || !game?._netEnding ||
+        !match || match !== game.match || match !== G.match ||
+        match.mode !== 'turf' || match.state !== 'results') return;
+    let h = resultReturns.get(s);
+    if (h && (!sameRoom(s, h) || h.netm !== netm)) h = null;
+    if (data.k === 'lobby') {
+      if (!validLobby?.(data.l)) return;
+    } else if (data.k === 'start') {
+      if (typeof data.id !== 'string' || !data.id || data.id.length > 64 ||
+          data.id === netm.cfg?.id || data.host !== from || !validStart?.(s, data)) return;
+    } else if (data.k === 'go') {
+      if (!h?.start || data.id !== h.start.id) return;
+    }
+    if (!h) {
+      h = { tr: s.tr, attempt: s._roomAttempt, host: from, lobby: s.lobby, game, netm };
+      resultReturns.set(s, h);
+    }
+    // A START commits the next roster: do not apply subsequent lobby data to it.
+    if (data.k === 'lobby' && !h.start) h.snapshot = data;
+    if (data.k === 'start' && !h.start) h.start = data;
+    if (data.k === 'go') h.go = data;
+  }
+  if (typeof endMatch === 'function') P.endMatch = function(...args) {
+    const h = resultReturns.get(this);
+    resultReturns.delete(this);
+    const owned = h && this.match === h.netm && sameRoom(this, h);
+    const result = endMatch.apply(this, args);
+    if (owned && result !== false) queueMicrotask(() => {
+      // The normal menu transition must show the lobby before _begin starts
+      // its launch animation. The wrapper replays via the original gates.
+      const inLobby = () => sameRoom(this, h) && this.state === 'lobby' && !this.match && !this._startCfg;
+      if (!inLobby()) return;
+      if (h.snapshot) this._message(h.host, h.snapshot);
+      if (!h.start || !inLobby()) return;
+      this._message(h.host, h.start);
+      if (h.go && sameRoom(this, h) && this._startCfg === h.start) this._message(h.host, h.go);
+    });
+    return result;
+  };
+  if (typeof closed === 'function') P._closed = function(...args) {
+    resultReturns.delete(this);
+    return closed.apply(this, args);
+  };
+
   function cancel(s) {
     clearTimeout(s._lobbyFanoutTimer); s._lobbyFanoutTimer = null;
     s._lobbyFanoutDirty = false; s._lobbyFanoutAt = -Infinity;
@@ -81,6 +132,8 @@ export function installLobbyGuards(Session, validPlayer) {
     return broadcast.call(this);
   };
   P._message = function(from, data) {
+    if (data && (data.k === 'lobby' || data.k === 'start' || data.k === 'go') &&
+        this.state === 'match') holdResultsControl(this, from, data);
     if (data?.k === 'lobby' && this.state !== 'lobby') return;
     if (data?.k === 'emote') {
       if (this.state !== 'lobby' || !this._members.has(from) ||
@@ -95,7 +148,7 @@ export function installLobbyGuards(Session, validPlayer) {
     const previousHost = this.hostId, transport=this.tr, attempt=this._roomAttempt, lobby=this.lobby;
     if (data?.t === 'leave') {
       this._emoteTimes?.delete(data.id);
-      if (data.host !== this.hostId) cancel(this);
+      if (data.host !== this.hostId) { cancel(this); resultReturns.delete(this); }
     }
     const result = control.call(this, data);
     if(this.tr!==transport||this._roomAttempt!==attempt||this.lobby!==lobby)return result;
@@ -108,5 +161,5 @@ export function installLobbyGuards(Session, validPlayer) {
     return result;
   };
   P._begin = function(...args) { cancel(this); this._emoteTimes?.clear(); return begin.apply(this, args); };
-  P.leave = function(...args) { cancel(this); this._emoteTimes?.clear(); return leave.apply(this, args); };
+  P.leave = function(...args) { cancel(this); resultReturns.delete(this); this._emoteTimes?.clear(); return leave.apply(this, args); };
 }

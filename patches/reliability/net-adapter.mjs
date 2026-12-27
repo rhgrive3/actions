@@ -13,7 +13,7 @@ export function adaptNet(rel, code) {
   code = adaptQueueNetwork(rel, code);
   if (rel === 'src/net/session.js') {
     code = "import { installLobbyGuards, sendCriticalControl } from '../../patches/reliability/lobby-guards.mjs';\n" + code;
-    code += "\ninstallLobbyGuards(NetSession, p => typeof p.weapon === 'string' && validMeUpdate(p, WEAPONS));\n";
+    code += "\ninstallLobbyGuards(NetSession, p => typeof p.weapon === 'string' && validMeUpdate(p, WEAPONS), { G });\n";
     code = replaceOnce(code, "import { Transport } from './transport.js';",
       "import { Transport, PROTO, COMPAT } from './transport.js';", rel);
     code = replaceOnce(code, "const cfg = { k: 'start', roster,",
@@ -259,10 +259,20 @@ export function adaptNet(rel, code) {
     clearTimeout(this._goT); this._goT = null;
     if (!this.isHost || this.state !== 'starting') return;`, rel);
     // Admission precedes world construction and any readiness/GO side effects.
-    code = replaceOnce(code, '  async _begin(cfg) {', `  async _begin(cfg) {
+    code = replaceOnce(code, '  async _begin(cfg) {', `  _startRejection(cfg) {
     if (cfg?.proto !== PROTO || cfg?.compat !== COMPAT) {
-      this._fail(new Error('Incompatible game version. Refresh this tab and reconnect to the room.'));
-      return;
+      return { message: 'Incompatible game version. Refresh this tab and reconnect to the room.', close: true };
+    }
+    return null;
+  }
+
+  async _begin(cfg) {
+    const rejected = this._startRejection(cfg);
+    if (rejected) {
+      if (rejected.close) { this._fail(new Error(rejected.message)); return; }
+      if (rejected.annotate) this.error = rejected.message;
+      this._emit('error', { message: rejected.message });
+      return false;
     }`, rel);
     // #1154: GO may beat lobby launch, world build or shader warmup.
     // Readiness belongs to this exact cfg; a packet never skips local setup.

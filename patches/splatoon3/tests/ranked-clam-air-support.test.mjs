@@ -77,3 +77,50 @@ test('small-clam replacement keeps dry drops and does not snap air drops onto a 
     for (const c of r.state.clams) { assert.equal(c.grounded, grounded); assert.equal(c.pos[1], height); }
   }
 });
+
+for (const hz of [30, 60, 120]) for (const kind of ['small', 'power']) {
+  for (const loss of ['death', 'removal']) test(`${loss} does not hand a ${kind} clam to a lower teammate in the same tick, ${hz}Hz`, () => {
+    const e = new RankedEngine('clams', stage), r = e.rule, dt = 1 / hz;
+    const carrier = { id: 'carrier', team: 0, pos: [0, 6, 0], alive: true };
+    const receiver = { id: 'receiver', team: 0, pos: [0, 0, 0], alive: true };
+    const owns = id => kind === 'power' ? r.state.inventories[id]?.power === true : r.state.inventories[id]?.small === 1;
+    // Use the normal pickup path to acquire the inventory on the upper floor.
+    for (let i = 0; i < (kind === 'power' ? 8 : 1); i++)
+      r._newClam('small', null, [...carrier.pos]);
+    const ledge = { ...frame(() => 6), actors: [carrier] };
+    e.update(dt, ledge);
+    assert.ok(owns(carrier.id));
+    const overLower = frame((_x, _z, yMax) => yMax >= 0 ? 0 : null);
+    if (loss === 'removal') {
+      e.update(dt, { ...overLower, actors: [carrier, receiver] });
+      r.removeActor(carrier.id);
+      assert.equal(r.state.clams[0]?.pos[1], 6, 'removal first emits the drop at the last authoritative height');
+      assert.equal(r.state.clams[0]?.grounded, false);
+    }
+    const next = { ...overLower, actors: loss === 'death' ? [{ ...carrier, alive: false }, receiver] : [receiver] };
+    e.update(dt, next);
+    assert.equal(owns(carrier.id), false);
+    assert.equal(owns(receiver.id), false, 'the teammate cannot receive a drop several metres above them');
+    assert.equal(r.state.clams.length, 1);
+    const drop = r.state.clams[0];
+    assert.equal(drop.kind, kind);
+    assert.equal(drop.grounded, false);
+    assert.ok(drop.pos[1] < 6 && drop.pos[1] > 5.98, 'ordinary gravity starts from the actual height');
+    assert.equal(e.events.findLast(x => x.kind === 'clam-drop')?.pos[1], 6);
+    for (let i = 0; i < hz * 3 && !owns(receiver.id); i++) e.update(dt, next);
+    assert.ok(owns(receiver.id), 'the teammate can receive the drop after it really descends');
+    assert.equal(r.state.clams.length, 0);
+  });
+}
+
+test('death drop still settles on close support, but falls toward a farther floor or into a void', () => {
+  for (const [floor, grounded] of [[5.75, true], [6, true], [6.25, true], [5.749, false], [null, false]]) {
+    const e = new RankedEngine('clams', stage), r = e.rule;
+    const actor = { id: 'carrier', team: 0, pos: [0, 6, 0], alive: false };
+    r.state.inventories.carrier = { team: 0, small: 0, power: true };
+    e.update(1 / 60, { ...frame(() => floor), actors: [actor] });
+    const c = r.state.clams[0];
+    assert.equal(c?.grounded, grounded);
+    assert.equal(c?.pos[1], grounded ? floor : 6 - 9.8 / (60 * 60));
+  }
+});

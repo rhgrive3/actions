@@ -110,8 +110,9 @@ test('unfocused real platform input retires dirty pad authority and reuses the e
 });
 test('real composed Joy-Con selection retains priority, duplicate-side ambiguity and pair identity',()=>{
  const src=composed('src/core/input.js'),helpers=between(src,'const INKWAVE_JOYCON_BUTTON_COUNT','export class Input {');
- const next=between(src,'    let firstPad = null','    const previous = this._padIdentity;');
- const make=s=>vm.runInNewContext(helpers+'\n(function(pads){'+s+'return pad;})',{});const a=make(before.selection),b=make(next);
+ const next=between(src,'  selectGamepad(pads, previous = this.pad) {','  pollPad() {');
+ const a=vm.runInNewContext(helpers+'\n(function(pads){'+before.selection+'return pad;})',{});
+ const b=vm.runInNewContext(helpers+'\n({'+next+'}).selectGamepad',{});
  const buttons=Array.from({length:17},()=>({pressed:false,value:0,touched:false}));
  const pad=(id,index,mapping='standard',connected=true)=>({id,index,mapping,connected,buttons,axes:[0,0]});
  const pool=[null,pad('Normal',0),pad('Normal',1,''),pad('Joy-Con (L) (Vendor: 057e Product: 2006)',2),pad('Joy-Con (R) (Vendor: 057e Product: 2007)',3),pad('Joy-Con (L) (Vendor: 057e Product: 2006)',4),pad('Normal',5,'standard',false)];

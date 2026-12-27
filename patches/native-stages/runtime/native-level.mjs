@@ -6,11 +6,11 @@ import { assertSourceTerrainObjects } from './source-terrain-contract.mjs';
 import { classifyNativeDecorPolicy } from './native-decor.mjs';
 import {applyNativeSurfacePolicy} from './native-surface-policy.mjs';
 import { restoreSolidPlates } from './native-solid-plates.mjs';
-import { THIN_TRIM_PAINT_DEPTH } from './native-physics.mjs';
+import { NativePhysics, THIN_TRIM_PAINT_DEPTH } from './native-physics.mjs';
 import { nativeDetailPlanes, restoreNativeDetailPlanes } from './native-paint-detail.mjs';
 import { bitAt, bitBytes, takeTurfPack, turfPlaneColumns, noteRestoredTurfPack, admitWorkerTurfPack, workerTurfPack, usedTurfPack } from './turf-precompute.mjs';
 import { PLAYER } from '../../../src/config.js';
-const DOWN = new THREE.Vector3(0,-1,0);
+const DOWN = new THREE.Vector3(0,-1,0), UP = new THREE.Vector3(0,1,0);
 const UNDERTOW_SHOT_TRIM='FldObj_Temple01_PntSet_pCube22110_1__PillarBase00';
 const UNDERTOW_SHOT_FLOOR='FldObj_Temple01_PntSet_mesh01_low143_1__Object00';
 const SHOT_COINCIDENCE=0.001;
@@ -88,7 +88,24 @@ function* classifyInkUnderlays(level, data, reuseHit=false) {
       }
     }
     // Every split object costs a draw call; bolt heads and corners do not earn one.
-    if (count && (!trim || area >= TRIM_MIN_AREA)) { o.inkUnderlayMask = mask; marked++; }
+    if (count && (!trim || area >= TRIM_MIN_AREA)) {
+      o.inkUnderlayMask = mask;
+      if (trim) {
+        // Retain only the triangles the display really draws under ink. The
+        // static Worker projection shares the manifest but no display mesh.
+        const footprint = new Float32Array(count * 9);
+        let index = 0;
+        for (let t = 0; t < mask.length; t++) if (mask[t]) {
+          const k = o.io + t * 3;
+          for (let j = 0; j < 3; j++) {
+            const v = (o.vo + I[k + j]) * 8;
+            footprint[index++] = V[v]; footprint[index++] = V[v + 1]; footprint[index++] = V[v + 2];
+          }
+        }
+        o.inkTrimFootprint = footprint;
+      }
+      marked++;
+    }
   }
   return marked;
 }
@@ -105,7 +122,8 @@ function* classifyInkUnderlays(level, data, reuseHit=false) {
 //  - an earlier coplanar floor chart already contains its centre (kitbashed
 //    objects stack the same floor several times);
 //  - the surface is covered within TURF_COVER by a surface facing the same way
-//    (a slab laid over the floor), or the cell lies inside a closed source
+//    (a slab laid over the floor), except a thin non-paintable trim whose
+//    foot support inherits that same floor, or the cell lies inside a closed source
 //    solid (its up and horizontal rays all leave through back faces);
 //  - its centre lies outside the arena bounds or at/below the water surface.
 const TURF_COVER = 0.08, TURF_INSIDE_REACH = 24, TURF_PROBE = 0.06;
@@ -113,6 +131,19 @@ const TURF_COVER = 0.08, TURF_INSIDE_REACH = 24, TURF_PROBE = 0.06;
 const TURF_LAYER_STEP = .00002;
 const TURF_RAY = Object.freeze({});
 const TURF_SIDES = [[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]];
+function showsTrimUnderlay(footprint,x,y,z){
+ if(!footprint)return false;
+ for(let j=0;j<footprint.length;j+=9){
+  const px=footprint[j],py=footprint[j+1],pz=footprint[j+2];
+  const ux=footprint[j+3]-px,uz=footprint[j+5]-pz,vx=footprint[j+6]-px,vz=footprint[j+8]-pz;
+  const det=ux*vz-uz*vx;if(Math.abs(det)<1e-9)continue;
+  const dx=x-px,dz=z-pz,u=(dx*vz-dz*vx)/det,v=(ux*dz-uz*dx)/det;
+  // Allow only floating-point edge error on this exact projected triangle.
+  if(u>=-1e-5&&v>=-1e-5&&u+v<=1+1e-5&&
+     Math.abs(py+u*(footprint[j+4]-py)+v*(footprint[j+7]-py)-y)<.002)return true;
+ }
+ return false;
+}
 function* classifyTurfCells(level){
  const world=level.triangleWorld,mask=level.mask,faces=level.faces;
  const ignore=new Uint8Array(mask?.length||0);level.turfIgnore=ignore;
@@ -123,6 +154,41 @@ function* classifyTurfCells(level){
  const backFace=(origin,dir,far)=>{
   const h=world.ray(origin,dir,far,TURF_RAY,hit);if(!h)return -1;
   return alignment(hit.triangle,dir)>0?hit.distance:-1;
+ };
+ let trimPhysics,trimGround;
+ const isTrim=top=>(top.flags&15)===1&&normals[top.triangle*3+1]>=TRIM_OPTIONS.minNormalY&&
+   !level._nativeDryTriangles?.has(top.triangle)&&top.point.y-P.y<=THIN_TRIM_PAINT_DEPTH+.001;
+ const trimInheritsFace=(upper,f)=>{
+  // Match the playable cap in this cell's vertical column, not just the
+  // nearest triangle along an angled lower face normal. Both runtimes have
+  // static collision data, even when the Worker has no display buffers.
+  if(!isTrim(upper))return false;
+  const objectId=upper.object,object=level.manifest.objects[objectId];
+  if(!object?.inkTrimFootprint||!object.active||!object.collidable||object.paintable||object.grate||object.glass||object.background||
+     /_Water$/.test(object.material||''))return false;
+  const cap=world.ray(O.set(P.x,P.y+.002,P.z),UP,THIN_TRIM_PAINT_DEPTH,TURF_RAY,hit);
+  if(!cap||cap.object!==objectId||alignment(cap.triangle,UP)<=0||!isTrim(cap))return false;
+  const y=cap.point.y;
+  if(!showsTrimUnderlay(object.inkTrimFootprint,P.x,y,P.z))return false;
+  // Do not expose turf inside fixtures or immediately beneath another roof.
+  if(world.ray(O.set(P.x,y+.001,P.z),UP,PLAYER.height,TURF_RAY,hit))return false;
+  if(!trimPhysics){trimPhysics=new NativePhysics(level);trimGround=trimPhysics.createGroundHit();}
+  trimPhysics.groundProbe(P.x,y,P.z,.4,.35,PLAYER.footRadius,trimGround);
+  if(!trimGround.hit||Math.abs(trimGround.y-y)>=.002||trimGround.face!==f.id)return false;
+  const bodyFits=(x,y,z)=>trimPhysics.bodyFits(O.set(x,y,z),PLAYER.radius,PLAYER.stepUp,PLAYER.height)||
+   trimPhysics.bodyFits(O.set(x,y,z),PLAYER.radius,PLAYER.squidBodyLift,PLAYER.squidHeight,true);
+  if(bodyFits(P.x,y,P.z))return true;
+  // A valid trim cell next to a wall can still be painted from its open
+  // edge. Require a real stance within one body radius on the same chart
+  // and an unobstructed segment across that surface, not just empty sky.
+  for(const direction of TURF_SIDES){
+   const [dx,,dz]=direction,x=P.x+dx*PLAYER.radius,z=P.z+dz*PLAYER.radius;
+   trimPhysics.groundProbe(x,y,z,.4,.35,PLAYER.footRadius,trimGround);
+   if(trimGround.hit&&trimGround.face===f.id&&Math.abs(trimGround.y-y)<=THIN_TRIM_PAINT_DEPTH+.001&&
+      bodyFits(x,trimGround.y,z)&&!world.ray(O.set(P.x,Math.max(y,trimGround.y)+.025,P.z),
+        D.fromArray(direction),PLAYER.radius,TURF_RAY,hit))return true;
+  }
+  return false;
  };
  // Coplanar floor charts, bucketed by 4 m column, for the duplicate test.
  const planes=nativeDetailPlanes(level),columns=new Map(),column=(x,z)=>Math.floor(x/4)+','+Math.floor(z/4);
@@ -158,7 +224,7 @@ function* classifyTurfCells(level){
     const upper=world.ray(O,f.n,TURF_INSIDE_REACH,TURF_RAY,hit);
     const facing=upper?alignment(upper.triangle,f.n):0;
     const up=upper&&facing>0?upper.distance:-1;
-    if(up>=0&&up<=TURF_COVER)out=true;
+    if(up>=0&&up<=TURF_COVER)out=!trimInheritsFace(upper,f);
     // A closed mesh has an underside: it can hide the *same* upper scoring
     // surface from the existing 8 cm upward probe. Confirm the parallel,
     // paintable cap of that exact collision object, not an unrelated roof.

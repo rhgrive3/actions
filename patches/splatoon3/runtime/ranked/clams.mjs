@@ -355,7 +355,10 @@ export class ClamsRule {
     let grounded = true;
     if (typeof frame?.floorAt === 'function') {
       const floor = this._floorAt(frame, pos[0], pos[2], pos[1] + 0.25);
-      grounded = floor !== null;
+      // floorAt returns the highest walkable surface below the query, not
+      // necessarily support at the holder's feet. Match the other drop paths:
+      // a lower storey leaves this clam airborne at the drop position.
+      grounded = floor !== null && Math.abs(floor - pos[1]) <= 0.25;
       if (grounded) pos[1] = floor;
     }
     const smallDrop = this._smallDeathDropCount(inv.small);

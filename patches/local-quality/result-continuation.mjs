@@ -285,15 +285,20 @@ export function showCommittedContextResult(renderer, G, doc, reload, turfPoints,
   return true;
 }
 
+// The game uses two sticks, not vendor-specific extra axes (some idle at -1).
 const padHeld = pad => !!pad && (pad.buttons?.some(b=>b.pressed || b.value>.3) ||
-  pad.axes?.some(v=>Math.abs(v)>.3));
+  Math.abs(pad.axes?.[0])>.3 || Math.abs(pad.axes?.[1])>.3 ||
+  Math.abs(pad.axes?.[2])>.3 || Math.abs(pad.axes?.[3])>.3);
 
 // The platform frame driver and Game._padMenus are stopped while WebGL is
 // lost. Only this dialog owns its own read-only pad sample; it cannot call a
 // gameplay hook, navigate the menu underneath it or trigger reload.
 function watchContextResultPad(game, sheet, env, ownsSheet) {
   if (!env?.requestAnimationFrame || !env.navigator?.getGamepads) return;
-  let raf = null, awaitNeutral = true, lastIndex = null;
+  let raf = null, awaitNeutral = true, lastInput, lastIndex, lastId, lastMapping;
+  // The dialog can reuse its own composite snapshot, but cannot mutate the
+  // gameplay owner's synthetic Joy-Con pair or retain a physical sample.
+  let pair = null;
   sheet.stopPad = () => {
     if (raf != null) env.cancelAnimationFrame?.(raf);
     raf = null;
@@ -301,16 +306,17 @@ function watchContextResultPad(game, sheet, env, ownsSheet) {
   const poll = () => {
     raf = null;
     if (!ownsSheet() || game._nativeWorldRecoveryFatal) return;
-    let pads;
-    try { pads = Array.from(env.navigator.getGamepads()).filter(p=>p?.connected); }
+    const input = game.input;
+    let pad;
+    try { pad = input?.selectGamepad?.(env.navigator.getGamepads() || [], input === lastInput ? pair : null); }
     catch { return; } // Gamepad API may be unavailable in a restricted embed.
-    const pad = pads.find(p=>p.mapping==='standard') ?? pads[0];
-    if (pad?.index !== lastIndex) awaitNeutral = true;
+    if (input !== lastInput || pad?.index !== lastIndex || pad?.id !== lastId || pad?.mapping !== lastMapping) awaitNeutral = true;
     if (!awaitNeutral && pad?.buttons?.[0]?.pressed) {
       const toggle = sheet.node.querySelector?.('summary');
       toggle?.focus(); toggle?.click();
     }
-    lastIndex = pad?.index;
+    lastInput = input; lastIndex = pad?.index; lastId = pad?.id; lastMapping = pad?.mapping;
+    pair = pad?._inkwaveJoyconPair ? pad : null;
     awaitNeutral = padHeld(pad);
     raf = env.requestAnimationFrame(poll);
   };
