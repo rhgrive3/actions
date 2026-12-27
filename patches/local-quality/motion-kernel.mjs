@@ -128,6 +128,7 @@ function hasDefaultQuatCallbacks(arr, count) {
 const bankStates = new WeakMap();
 const poseStates = new WeakMap();
 const freePoseBuffersByBoneCount = new Map();
+const freeSegmentsByCount = new Map(); // curve count -> segment hints of poses that are gone
 
 const poseFinalizer =
   typeof FinalizationRegistry === 'function'
@@ -140,6 +141,10 @@ const poseFinalizer =
           freePoseBuffersByBoneCount.set(meta.n, pool);
         }
         pool.push(meta.bufs);
+        for (const [clip, ptr] of meta.segs) {
+          const count = Math.max(1, clip.curveCount), free = freeSegmentsByCount.get(count);
+          if (free) free.push(ptr); else freeSegmentsByCount.set(count, [ptr]);
+        }
       })
     : null;
 
@@ -147,6 +152,7 @@ function getBankState(bank) {
   let st = bankStates.get(bank);
   if (st !== undefined) {
     if (!st) return null;
+    if (st.moved) return st;
     if (bank.data !== st.dataRef || bank.data.length !== st.dataLen) return null;
     if (st.dataLen <= 4096) {
       refreshViews();
@@ -175,7 +181,37 @@ function getBankState(bank) {
     clips: new Map(),
   };
   bankStates.set(bank, st);
+  if (dataLen > 4096) moveBankData(bank, st);
   return st;
+}
+
+/** A shipped bank is some 10 MB. Once the kernel has it, let go of the page's own
+ *  copy and answer `bank.data` from the kernel's memory. That memory is replaced
+ *  when it grows, so nobody may keep a view of it: a clip's base pose is copied. */
+function moveBankData(bank, st) {
+  const own = Object.getOwnPropertyDescriptor(bank, 'data');
+  if (!own?.configurable || !(bank.layouts instanceof Map) || !ArrayBuffer.isView(own.value)) return;
+  for (const layout of bank.layouts.values()) ownBasePose(layout);
+  let view = null;
+  Object.defineProperty(bank, 'data', {
+    configurable: true, enumerable: true,
+    get() {
+      refreshViews();
+      if (view?.buffer !== wasmMemBuf) view = new Float32Array(wasmMemBuf, st.dataPtr, st.dataLen);
+      return view;
+    },
+    // Other data: as before, the kernel no longer answers for this bank.
+    set(value) {
+      st.moved = false;
+      Object.defineProperty(bank, 'data', { configurable: true, enumerable: true, writable: true, value });
+    },
+  });
+  st.dataRef = null;
+  st.moved = true;
+}
+
+function ownBasePose(layout) {
+  if (layout?.baseView) layout.baseView = layout.baseView.slice();
 }
 
 function getClipId(bank, st, clip, layout) {
@@ -272,7 +308,7 @@ function getPoseState(pose) {
     segs: new Map(),
   };
   poseStates.set(pose, ps);
-  if (poseFinalizer) poseFinalizer.register(pose, { id, n, bufs });
+  if (poseFinalizer) poseFinalizer.register(pose, { id, n, bufs, segs: ps.segs });
   return ps;
 }
 
@@ -280,7 +316,7 @@ function getSegPtr(ps, clip) {
   let segPtr = ps.segs.get(clip);
   if (segPtr !== undefined) return segPtr;
   const cc = Math.max(1, clip.curveCount);
-  segPtr = allocBytes(cc * 4);
+  segPtr = freeSegmentsByCount.get(cc)?.pop() || allocBytes(cc * 4);
   if (!segPtr) return 0;
   const base = segPtr >>> 2;
   for (let i = 0; i < cc; i++) i32View[base + i] = -1;
@@ -582,7 +618,10 @@ export function installMotionWasm(SourceBank, SourcePose) {
       const layout = this.layouts.get(c);
       if (layout && wasmSamplePose(this, c, layout, f, out, doFk)) return out;
     }
-    return origSample.call(this, name, frame, out, loop, doFk);
+    if (!bankStates.get(this)?.moved || !c || this.layouts.has(c)) return origSample.call(this, name, frame, out, loop, doFk);
+    const sampled = origSample.call(this, name, frame, out, loop, doFk);
+    ownBasePose(this.layouts.get(c));
+    return sampled;
   };
   if (typeof globalThis !== 'undefined') {
     globalThis.__iwReplayFloorCoverageWasm = wasmReplayFloorCoverage;
