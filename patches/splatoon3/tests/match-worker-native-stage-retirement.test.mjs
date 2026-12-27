@@ -10,7 +10,7 @@ const sim = 'patches/splatoon3/runtime/match-simulation.mjs';
 function exposePaint(rel, code) {
   return rel === sim ? code + '\nexport { SimulationPaint };' : code;
 }
-const profileOpts={noBots:true,difficulty:'normal',duration:.2,style:{hair:0,skin:2,outfit:0,eyes:0},weapon:'shooter'};
+const profileOpts={mode:'turf',noBots:true,difficulty:'normal',duration:.2,style:{hair:0,skin:2,outfit:0,eyes:0},weapon:'shooter'};
 const tri=new Float32Array([-8,0,-8,8,0,8,8,0,-8,-8,0,-8,-8,0,8,8,0,8]);
 function world(){return {
     triangles:tri,normals:Float32Array.of(0,1,0,0,1,0),flags:Uint32Array.of(3,3),objectIds:Uint32Array.of(0,0),
@@ -56,6 +56,8 @@ async function runRound(source, optimization) {
     page.postMessage(d);const ready=await reply('ready');
     assert.equal(ready.turfPack,false);
     assert.equal(G.poseUnseen,!optimization,'the native pose option keeps its existing Worker admission');
+    assert.equal(G.proceduralBotPoses, !optimization, 'Turf Worker selects its bot rig without a host option');
+    assert.equal(G.match.local.character.proceduralBotPose, false, 'the player always keeps the full rig');
     const ownLevel=G.level,sourceCount=ownLevel.data.manifest.faces?.length??0;
     const before=G.paint.coverage();
     // Direct real CPU paint plus support ray to exercise the same live chart,

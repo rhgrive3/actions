@@ -110,6 +110,14 @@ test('frame boundaries, instanced reuse, pose/position coupling, culling, capaci
   const backing=new f.inkBufferTypes.Float32Array(16*1024*1024/4),sourcePositions=pattern.frames[0].levels[0].positions;
   backing.set(sourcePositions);pattern.frames[0].levels[0].positions=backing.subarray(0,sourcePositions.length);
   engine.register('roller', { schema: 'inkwave-volume-v1', patterns: [pattern, pattern] });
+  { // A hidden batch leaves its matrices alone; once shown it follows a root moved meanwhile.
+    const scene = new f.THREE.Scene(), { mesh, fringe } = engine.assets.get('roller').batches[0], shown = [mesh.visible, fringe.visible];
+    scene.add(root); mesh.visible = false; fringe.visible = true; root.position.set(3, 4, 5); scene.updateMatrixWorld();
+    assert.deepEqual([mesh.matrixWorld.elements[12], fringe.matrixWorld.elements[12]], [0, 3]);
+    mesh.visible = true; scene.updateMatrixWorld();
+    assert(mesh.matrixWorld.equals(root.matrixWorld));
+    root.position.set(0, 0, 0); scene.updateMatrixWorld(); scene.remove(root); [mesh.visible, fringe.visible] = shown;
+  }
   assert.equal(root.children.length, 128);
   // a fresh pack stays fully in the render list for its first frames (atlas upload + program compile as before)
   assert(root.children.every(x => x.visible));

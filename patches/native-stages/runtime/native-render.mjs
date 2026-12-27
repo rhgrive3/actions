@@ -584,15 +584,19 @@ export function nativeRippleSlabs(U,out=new Uint32Array(68)){
  let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity;
  for(let i=0;i<n;i++){const r=Math.sqrt(reach[i]),{x,z}=rows[i];x0=Math.min(x0,x-r);x1=Math.max(x1,x+r);z0=Math.min(z0,z-r);z1=Math.max(z1,z+r);}
  // An unbounded or broken row (reach 1e30, NaN): every fragment visits every row.
- const size=Math.max(x1-x0,z1-z0);
+ const width=x1-x0,depth=z1-z0,size=Math.max(width,depth);
  if(!(size<1e4&&Math.abs(x0)<1e4&&Math.abs(z0)<1e4)){out.fill(n>=32?0xffffffff:2**n-1,4);return out;}
+ // Fit the short axis of a narrow trail to reject more distant fragments.
+ // Keep square cells for scattered ripples to avoid packing more slab entries.
+ const trail=size>=3*Math.min(width,depth);
+ const dx=Math.max((trail?width:size)/(N-2),.05),dz=Math.max((trail?depth:size)/(N-2),.05);
  // f holds float32 values, the same ones the shader compares against. Start a
  // margin early so that a fragment on the rim cannot round to slab -1.
- const cell=Math.max(size/(N-2),.05);f[0]=x0-cell;f[1]=z0-cell;f[2]=1/cell;f[3]=1;
+ f[0]=x0-dx;f[1]=z0-dz;f[2]=1/dx;f[3]=1/dz;
  for(let i=0;i<n;i++){
   const r=Math.sqrt(reach[i]),bit=1<<i;
   for(let a=0;a<2;a++){
-   const c=a?rows[i].z:rows[i].x,from=Math.max(0,Math.floor((c-r-f[a])*f[2]-.02)),to=Math.min(N-1,Math.floor((c+r-f[a])*f[2]+.02));
+   const c=a?rows[i].z:rows[i].x,scale=f[2+a],from=Math.max(0,Math.floor((c-r-f[a])*scale-.02)),to=Math.min(N-1,Math.floor((c+r-f[a])*scale+.02));
    for(let k=from;k<=to;k++)out[4+a*N+k]|=bit;
   }
  }
@@ -611,7 +615,7 @@ export function specializeNativeInkRipples(fragment,uniforms){
   'uniform highp uvec4 uNativeRipSlabs[17];',
   'uint nativeRippleRows(){',
   ' vec4 grid=uintBitsToFloat(uNativeRipSlabs[0]);',
-  ' ivec2 slab=ivec2(clamp(floor((vWPos.xz-grid.xy)*grid.z),-1.0,32.0));',
+  ' ivec2 slab=ivec2(clamp(floor((vWPos.xz-grid.xy)*grid.zw),-1.0,32.0));',
   ' if(min(slab.x,slab.y)<0||max(slab.x,slab.y)>31)return 0u;',
   ' return uNativeRipSlabs[1+(slab.x>>2)][slab.x&3]&uNativeRipSlabs[9+(slab.y>>2)][slab.y&3];',
   '}'].join('\n'))
@@ -1015,7 +1019,7 @@ function* objectBoundingSphereSteps(g,bounds,prepared,pad=0){
  if(!Number.isFinite(sphere.radius))g.computeBoundingSphere();
 }
 
-function releaseArray(){this.array=null;}
+function releaseArray(){this.releasedBytes=this.array?.byteLength||0;this.array=null;}
 
 // GPU-only exact compaction. Collision/chart arrays and exporter object IDs
 // are never modified. Include the existing normalized cone byte in the key:
@@ -1535,7 +1539,7 @@ export function isNativeGhostVisual(o,mat){
 export function nativeDisplay(data,textures,quality,options={}){return consumeNativeWork(nativeDisplaySteps(data,textures,quality,options));}
 nativeDisplay.optimizationAdmitted=nativeRenderOptimizationAdmitted;
 nativeDisplay.create=(data,textures,quality,options)=>consumeNativeWorkAsync(nativeDisplaySteps(data,textures,quality,options),options);
-function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=false,captureInkDisplayPositions=false}={}){
+function* nativeDisplaySteps(data,textures,quality,{optimization=false,compactVertices=false,prebuilt=false,captureInkDisplayPositions=false}={}){
  let liveTextures=textures;
  const {manifest:m,vertices,indices}=data,group=new THREE.Group(),geometries=[],materials=[],cullers=[],bgShadowMeshes=[],cache=new Map();group.name='native-source-display';
  const shadowFrustums=buildThemeShadowFrustums(m.bounds);
@@ -1572,7 +1576,9 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  }
  const optimizationMetrics={compactedMeshes:0,verticesRemoved:0,bytesSaved:0,materialAliases:0};
  function* compact(g,allowed=true){
-  if(!optimization||!allowed)return;
+  // Exact compaction is independent of the optional batching/material
+  // changes. Keep split underlay attributes shared by their original parts.
+  if(!allowed)return;
   const result=yield* compactNativeDisplayGeometrySteps(g);
   if(result){optimizationMetrics.compactedMeshes++;optimizationMetrics.verticesRemoved+=result.verticesBefore-result.verticesAfter;optimizationMetrics.bytesSaved+=result.before-result.after;}
  }
@@ -1726,7 +1732,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
   const bgInFrustum=!glass&&!!o.background&&!isOutsideAllShadowFrustums(shadowFrustums,g.boundingBox,sphere);
   mesh.receiveShadow=glass?false:(o.background?(quality!=='low'&&bgInFrustum):true);
   if(!prebuilt&&bgInFrustum)bgShadowMeshes.push(mesh);
-  if(optimization)yield* compact(g,!underMask);
+  if(optimization||compactVertices)yield* compact(g,!underMask);
   else yield* optimizeIndex(g,!glass&&!alpha&&!underMask&&!o.dynamic&&!o.movable&&!o.animated);
   const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
   const culler=!glass&&(!alpha||(!underMask&&!o.dynamic&&!o.movable&&!o.animated))?yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion&&!alpha):null;
@@ -1775,7 +1781,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
    if(!prebuilt&&batch.items[0].bgInFrustum)bgShadowMeshes.push(mesh);
-   if(optimization)yield* compact(g);else yield* optimizeIndex(g,true);
+   if(optimization||compactVertices)yield* compact(g);else yield* optimizeIndex(g,true);
    const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
    const culler=yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion);
    mesh.userData.nativeTileCuller=!!culler;
@@ -1812,7 +1818,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
    mesh.castShadow=batch.castShadow;
    mesh.receiveShadow=batch.receiveShadow;
    if(!prebuilt&&batch.items[0].bgInFrustum)bgShadowMeshes.push(mesh);
-   if(optimization)yield* compact(g);else yield* optimizeIndex(g,true);
+   if(optimization||compactVertices)yield* compact(g);else yield* optimizeIndex(g,true);
    const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
    const culler=yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion);
    mesh.userData.nativeTileCuller=!!culler;
@@ -1826,6 +1832,10 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,prebuilt=
  if(!nativePerfDisabled('draw-order'))orderNativeDraws(group);
  if(occlusion)yield* installNativeOcclusion(group,metrics);
  completed=true;
+ // The rewritten vertices are in the meshes now. The display's own closures would
+ // otherwise hold this second copy (11 MB on inkblot) for the whole match.
+ zfPlan.overrideByObject.clear();
+ if(compactVertices)metrics.compactedVertexBytes=optimizationMetrics.bytesSaved;
  return {group,inkTopology,takeInkDisplayPositions(){const positions=inkDisplayPositions;inkDisplayPositions=null;return positions;},optimizationMetrics:optimization?optimizationMetrics:null,currentTextures(){return liveTextures;},updateTextures(next,quality){
   const bgReceive=quality!=='low';
   for(const mesh of bgShadowMeshes)mesh.receiveShadow=bgReceive;

@@ -1,4 +1,3 @@
-const frames=new WeakMap();
 export function portraitBlocked(mobile,env=globalThis){
  if(!mobile?.root||mobile.root.isConnected===false||mobile._destroyed||mobile.editing||!mobile.root.classList.contains('is-active')||!env.document?.documentElement?.classList.contains('iw-touch'))return false;
  const portrait=env.matchMedia?env.matchMedia('(orientation: portrait)').matches:env.innerWidth>0&&env.innerHeight>=env.innerWidth;
@@ -26,7 +25,8 @@ export function guardPortraitPointer(mobile,event,env=globalThis){
  event.preventDefault?.();event.stopPropagation?.();mobile.reset();mobile.pressed?.clear();return true;
 }
 export function syncPortraitFrame(game,G,env=globalThis){
- let s=frames.get(game);if(!s){s={match:null,blocked:false,offline:false,released:false};frames.set(game,s);}
+ // Match.dispose can run without another simulation frame on static menus.
+ const s=game._portraitFrame ||= {match:null,blocked:false,offline:false,released:false};
  const m=game.match,mobile=game.input?.mobile;
  const blocked=!!(m&&!m.attract&&(m.state==='intro'||m.state==='playing')&&portraitBlocked(mobile,env));
  const changed=s.match!==m||s.blocked!==blocked;

@@ -56,7 +56,10 @@ async function boot({ weapon = 'charger', withhold = false } = {}) {
     els: Object.fromEntries([...IDS, 'map'].map(id => [id, { classList: classList() }])), _abort: new AbortController(), _stickHome: { x: 100, y: 500, d: 120 }, _stickR: 60 });
   mobile._drawStick = () => {};
   input.lastDevice = 'kbm'; // desktop mouse + keyboard first; a touch takes over later
-  if (withhold) { input.holdCancelled = () => false; } // negative control: the cancel never reaches the controller
+  if (withhold) { // negative control: the cancel never reaches the controller, by flag or by touch-end kind
+    input.holdCancelled = () => false;
+    Object.defineProperty(mobile, '_subTouchEnd', { get: () => 0, set() {} });
+  }
   const actor = f.make(weapon), rig = { yaw: 0, pitch: 0 };
   const controller = new entry.namespace.PlayerController(actor, rig, input);
   controller.computeAim = () => {};

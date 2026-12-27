@@ -101,9 +101,152 @@ export class BodyBalance {`, 'body balance centre quaternion closure');
   return code;
 }
 
+// Only the normal match Worker opts in, before constructing its characters.
+// The page and the verification Worker still evaluate every displayed detail.
+export function adaptUnseenPose(rel, code, once) {
+  if (rel === 'src/game/character-geo.js') {
+    // Only the simulation asks for props without a body. Keep them separate
+    // from the full shared entries used by the page and verification rig.
+    code = "import { G as poseContext } from '../core/ctx.js';\n" + code;
+    code = once(code, 'const _shared = new Map();',
+      'const _shared = new Map();\nconst poseProps = new Map();', 'Worker rigid prop cache');
+    code = once(code, "  const key = lod + '|' + bodyLevel(lod);",
+      `  const key = lod + '|' + bodyLevel(lod);
+  if (poseContext.poseUnseen) {
+    const id = key + '|' + hairDetail(lod).k;
+    if (!poseProps.has(id)) poseProps.set(id, { tank: buildTankParts(lod), squid: buildSquid(lod) });
+    return poseProps.get(id);
+  }`, 'avoid baking unseen skin, eyes and cloth');
+    // Each strand consumes one draw from the same RNG as recoil. Keep the
+    // exact native cut, rest and spring metadata, omit the final vertex buffers.
+    code = once(code, '  addGear(B, vs, strandInfo, hatCtx, D);',
+      '  if (poseContext.poseUnseen) return { rest, meta };\n  addGear(B, vs, strandInfo, hatCtx, D);',
+      'retain only Worker hair anatomy');
+  }
+  if (rel === 'src/game/actor.js') {
+    code = once(code, 'weapon, style, name, isLocal });',
+      'weapon, style, name, isLocal, ...(G.proceduralBotPoses && isBot && !isLocal ? { sourceMotion: false, proceduralBotPose: true } : {}) });',
+      'select the native procedural rig for offline Worker bots only');
+  }
+  if (rel === 'src/game/character.js') {
+    code = once(code, '    this.isLocal = !!opts.isLocal;',
+      '    this.isLocal = !!opts.isLocal;\n    this.poseUnseen = G.poseUnseen === true;\n    this.proceduralBotPose = this.poseUnseen && opts.proceduralBotPose === true;',
+      'capture Worker pose ownership');
+    // Tier selection and fades feed lifeLv and must still run. The Worker
+    // never draws a skinned body or swaps the rigid meshes on its pivots.
+    code = once(code, '  _tierParts(t) {', '  _tierParts(t) {\n    if (this.poseUnseen) return [];',
+      'skip unseen body mesh construction');
+    code = once(code, '  _tierProps(t) {', '  _tierProps(t) {\n    if (this.poseUnseen) return;',
+      'skip unseen prop and headgear swaps');
+    // The procedural rig has no source clips or motion bank. Its own root
+    // and form handling still run, including the native squid pivot.
+    code = once(code, '    this.sourceMotion?.advance(dt, s);',
+      '    if (!this.proceduralBotPose) this.sourceMotion?.advance(dt, s);',
+      'skip disabled Worker source locomotion');
+    // Keep blink timing: it consumes the same RNG as recoil. Expression
+    // channels are only applied by the face and finger work already omitted.
+    code = once(code, '    this._blinkTick(dt);\n    // expression weights',
+      '    this._blinkTick(dt);\n    if (this.proceduralBotPose) { this._effort = 0; return; }\n    // expression weights',
+      'skip unused Worker expressions after blink');
+    // weapon-detail-motion passes these coefficients directly on the
+    // procedural rig. Brace, torso, head and crouch still use the native rc.
+    code = once(code, 'const rc = this.hold.rc, sp = this.sp, w = TAU * rc.hz;',
+      'const rc = this._botRecoil || this.hold.rc, sp = this.sp, w = TAU * rc.hz;',
+      'read Worker recoil impulse');
+    code = once(code, '    const rc = H.rc;\n    const rp = sprA(sp, S_RCP, 0, rc.hz, rc.z, dt), rz = sprA(sp, S_RCZ, 0, rc.hz, rc.z, dt);',
+      '    const rc = H.rc, spring = this._botRecoil || rc;\n    const rp = sprA(sp, S_RCP, 0, spring.hz, spring.z, dt), rz = sprA(sp, S_RCZ, 0, spring.hz, spring.z, dt);',
+      'read Worker recoil spring');
+    code = once(code, '    sprA(sp, S_RCY, 0, rc.hz * 1.3, 0.5, dt); sprA(sp, S_RCR, 0, rc.hz * 1.3, 0.5, dt);',
+      '    sprA(sp, S_RCY, 0, spring.hz * 1.3, 0.5, dt); sprA(sp, S_RCR, 0, spring.hz * 1.3, 0.5, dt);',
+      'read Worker recoil jitter');
+    // The arm rotations are written in full by FK, then consumed only as
+    // quaternions by IK and weapon sockets. No one reads their Euler mirrors
+    // in the simulation. Clavicles DO have Euler readers (foregrip reach).
+    code = once(code, '    this.bones = byName; this.boneList = bones;',
+      `    this.bones = byName; this.boneList = bones;
+    if (this.proceduralBotPose) {
+      const noop = () => {};
+      for (const n of ['uArmL','uArmR','fArmL','fArmR','handL','handR']) byName[n].quaternion._onChange(noop);
+    }`, 'omit Worker IK arm Euler mirrors');
+    // The native pose already has ankle targets relative to the actor. With
+    // no visible shoes, keep those targets and skip planting and leg IK.
+    // The hip drop, arms, weapon anchor, recoil and both hands remain live.
+    code = once(code, 'if (!this.sourceMotion?.active) this._updateFeet(dt, s);',
+      'if (!this.proceduralBotPose && !this.sourceMotion?.active) this._updateFeet(dt, s);',
+      'use native ankle targets for the Worker bot rig');
+    code = once(code, '    if (!_sourceLegsOwnPose) for (let i = 0; i < 2; i++) {',
+      `    if (this.proceduralBotPose) {
+      this._fL.fromArray(P, FOOTL);
+      this._fR.fromArray(P, FOOTR);
+    } else if (!_sourceLegsOwnPose) for (let i = 0; i < 2; i++) {`, 'read only ankle positions for Worker pelvis drop');
+    code = once(code, '      // keep swing-foot targets inside the leg\'s reach (a soft knee, never a locked, popping leg)\n      for (let i = 0; i < 2; i++) {',
+      '      // keep swing-foot targets inside the leg\'s reach (a soft knee, never a locked, popping leg)\n      if (!this.proceduralBotPose) for (let i = 0; i < 2; i++) {',
+      'omit unused Worker swing-foot target correction');
+    code = once(code, 'if (!_sourceLegsOwnPose &&',
+      'if (!this.proceduralBotPose && !_sourceLegsOwnPose &&',
+      'skip leg IK on the procedural Worker rig');
+    code = once(code, 'if (this._oobPoseTailSkip && (',
+      'if (this.proceduralBotPose || this._oobPoseTailSkip && (',
+      'finish the procedural Worker pose at the weapon');
+    code = once(code, '    this.squid.ghost.visible = false;',
+      '    if (this.proceduralBotPose) return;\n    this.squid.ghost.visible = false;',
+      'omit material and LOD updates for procedural Worker bots');
+  }
+  if (rel === 'src/game/motion/source-controller.js') {
+    // A special uses a whole-cycle profile solely to compute hair swing.
+    // The Worker's reduced bank has no hair joints.
+    code = once(code, 'if(!c._oobBudget)this.hairTargets.add(this.pose,locomotionProfile(this.bank,special.name),1);',
+      'if(!c._oobBudget&&this.hairTargets.indices.length)this.hairTargets.add(this.pose,locomotionProfile(this.bank,special.name),1);',
+      'omit special hair profile for a hairless bank');
+    // Keep the clip clock, travel heading and return blend. getHeadPosition
+    // reads the pivot, which is independent of all of its skinned children.
+    code = once(code, 'this.previousSquid.copy(this.squidPose);',
+      'if(!this.character.poseUnseen)this.previousSquid.copy(this.squidPose);',
+      'omit unseen squid transition snapshot');
+    code = once(code, '   this.squidBank.sample(name,frame,this.squidPose);',
+      '   if(!this.character.poseUnseen){\n   this.squidBank.sample(name,frame,this.squidPose);', 'omit unseen squid sampling');
+    // The heading QA also builds this source without the travel heading patch.
+    const travel = '  // The Actor root turns toward input independently';
+    const heading = code.includes(travel) ? travel : '  const wantedYaw=this.speed>1e-5?';
+    code = once(code, '  }\n' + heading, '   }\n  }\n' + heading, 'retain squid travel heading');
+    code = once(code, 'this.squidRig.root.updateWorldMatrix(true,true);this.squidRig.skeleton.update();',
+      'if(!this.character.poseUnseen){this.squidRig.root.updateWorldMatrix(true,true);this.squidRig.skeleton.update();}',
+      'omit unseen return skeleton');
+  }
+  if (rel === 'src/game/motion/squid-rig.js') {
+    // Keep the original loop preamble together for the subsequent rig reset patch.
+    code = once(code, '  const c=this.character,sq=c.squid;\n  for(let i=',
+      '  if(!this.character.poseUnseen){\n  const c=this.character,sq=c.squid;\n  for(let i=',
+      'omit unseen squid skinning');
+    code = once(code, '  sq.pivot.position.set(0,0.165,0);',
+      '  }\n  const c=this.character,sq=c.squid;\n  sq.pivot.position.set(0,0.165,0);', 'retain squid pivot');
+    code = once(code, '  c.u.uWig.value.set(0,0,0);',
+      '  if(c.poseUnseen)return;\n  c.u.uWig.value.set(0,0,0);', 'omit unseen squid mesh updates');
+  }
+  if (rel === 'src/game/motion/retarget.js') {
+    // The target read refreshed the complete chain. Each pass then updates
+    // the changed joint and every child, so both points stay current.
+    code = once(code, '    joint.getWorldPosition(this.ccdA);f.limb.end.getWorldPosition(this.ccdB);',
+      `    if(c.poseUnseen){
+     this.ccdA.setFromMatrixPosition(joint.matrixWorld);
+     this.ccdB.setFromMatrixPosition(f.limb.end.matrixWorld);
+    }else{joint.getWorldPosition(this.ccdA);f.limb.end.getWorldPosition(this.ccdB);}`, 'reuse Worker CCD joint positions');
+    code = once(code, '    joint.parent.getWorldQuaternion(this.ccdParent);',
+      '    if(c.poseUnseen)joint.parent.matrixWorld.decompose(this.ccdA,this.ccdParent,this.ccdC);else joint.parent.getWorldQuaternion(this.ccdParent);',
+      'reuse Worker CCD parent rotation');
+    code = once(code, '    joint.updateWorldMatrix(true,true);',
+      '    joint.updateWorldMatrix(!c.poseUnseen,true);', 'refresh only changed Worker CCD descendants');
+    code = once(code, '   f.limb.end.getWorldPosition(this.ccdB);',
+      '   if(c.poseUnseen)this.ccdB.setFromMatrixPosition(f.limb.end.matrixWorld);else f.limb.end.getWorldPosition(this.ccdB);',
+      'reuse Worker CCD ankle position');
+  }
+  return code;
+}
+
 // Runs after every other quality source rewrite, whose anchors include these
 // sample calls verbatim.
 export function adaptMotionSampleFkRange(rel, code, replaceOnce) {
+  code = adaptUnseenPose(rel, code, replaceOnce);
   if (rel === 'src/game/motion/source-controller.js') {
     // Per-clip and idle/special samples feed only gait end-effectors, foot/toe
     // lift and head-space hair swing before the final full-pose FK. Evaluate

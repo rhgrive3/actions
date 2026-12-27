@@ -41,6 +41,14 @@ test('bounded 24 events, 12 seconds; ignores retired match, reuses existing flig
   for(let i=100;i<140;i++){f.at(i*100);f.emit('splatted',{victim:{isLocal:true}});}f.borrowedRows.push([10],[11],[12]);f.at(14000);f.diag.lost();const first=lastPracticeContextLoss(f.env);assert.equal(first.events.length,24);assert.equal(first.events[0][0],11600);assert.equal(f.game.count,1);assert.deepEqual(first.log,[[11],[12]]);
   f.diag.restored();f.emit('match:dispose',{match:f.match});f.diag.lost();assert.equal(lastPracticeContextLoss(f.env).lossId,first.lossId);f.G.match={...f.match};f.emit('match:state',{match:f.G.match,state:'playing'});f.at(31000);f.emit('splatted',{victim:{isLocal:true}});f.at(32000);f.diag.lost();const next=lastPracticeContextLoss(f.env);assert.notEqual(next.lossId, first.lossId);assert.deepEqual(next.events,[[31000,'local-splat']]);f.diag.dispose();
 });
+test('the row the shared recorder just took for this loss is not followed by an empty one',()=>{
+  const f=fixture();f.at(0);const log=f.game.flightLog=createFlightLog({world:()=>f.G,env:f.env}),run=(ms,frames)=>{f.at(ms);f.game.platform.driver.metrics.frames+=frames;log.sample();};
+  run(0,0);run(1000,40);enter(f);for(let s=2;s<6;s++)run(s*1000,40);
+  f.game.platform.driver.metrics.longest=1.4;run(7400,12);const taken=log.rows().at(-1);
+  f.at(7401);f.diag.lost();const loss=lastPracticeContextLoss(f.env);
+  assert.deepEqual(loss.log.at(-1),taken);assert.equal(loss.log.at(-1)[1],12);assert.equal(loss.log.at(-1)[2],1400);assert.equal(log.rows().length,6);
+  f.diag.dispose();
+});
 test('storage blocked still exposes local copy and does not modify native budget',async()=>{
   const f=fixture({blocked:true});enter(f);f.at(2100);f.diag.lost();assert.equal(f.buttons.length,1);await f.buttons[0].click();assert.equal(f.copied().stage,'range');assert.equal(lastPracticeContextLoss(f.env),null);assert.equal(f.store.get('inkwave.nativeGpuSafety'),'unchanged');f.diag.dispose();
 });
@@ -59,8 +67,43 @@ test('native listener runs with exactly unchanged record and safety when the sha
   watchNativeContextLoss(canvas,()=>true,{env:{...f.env,document:{hidden:false}},now:()=>101100,shownAt:()=>null,describe:()=>({stage:'inkblot'})});
   canvas.dispatchEvent(new Event('webglcontextlost'));
   assert.equal(JSON.parse(store.getItem('inkwave.nativeGpuSafety')).tier,2);
-  assert.deepEqual(JSON.parse(store.getItem('inkwave.nativeGpuLoss')),{at:101100,background:false,hidden:false,sinceShownS:null,pageAgeS:1,tier:2,tierBefore:1,requestedTier:2,tierStatus:'saved',stage:'inkblot'});
+  assert.deepEqual(JSON.parse(store.getItem('inkwave.nativeGpuLoss')),{at:101100,background:false,hidden:false,sinceShownS:null,pageAgeS:1,tier:2,tierBefore:1,requestedTier:2,tierStatus:'saved',stage:'inkblot',native:true,message:null,
+    earlier:[[100,'inkblot',null,null,null,null,null,1,null]]});
   assert.equal(lastPracticeContextLoss(f.env),null);f.diag.dispose();
+});
+
+test('a practice loss is recorded once for the user: one copy button, with the knockouts and the memory in the general record',()=>{
+  const f=fixture();enter(f);f.at(2100);f.emit('hit',{killed:true,victim:{rangeTarget:true}});f.at(2200);
+  f.game.practiceGraphics=f.diag;
+  const nodes=[{tagName:'button',className:''}],matches=(n,sel)=>sel==='button'||(sel.startsWith('button')&&n.tagName!=='button'?false:n.className===sel.split('.')[1]);
+  const overlay={querySelector:sel=>nodes.find(n=>matches(n,sel))||null,insertBefore:(n,before)=>nodes.splice(nodes.indexOf(before),0,n)};
+  f.env.document={hidden:false,documentElement:{lang:'ja'},createElement:tagName=>({tagName,className:'',style:{},addEventListener(){}}),querySelector:()=>overlay};
+  const canvas=new EventTarget();
+  const stop=watchNativeContextLoss(canvas,()=>false,{env:f.env,world:()=>f.G,now:()=>101100,shownAt:()=>null});
+  // One short spike between adjacent 1 Hz samples, at the time of the hit.
+  f.G.fx={inkVolumes:{metrics:{active:0},uploadedShapeBytes:0}};
+  for(let i=0;i<125;i++){
+    f.G.fx.inkVolumes.metrics.active=i===120?40:0;
+    f.G.fx.inkVolumes.uploadedShapeBytes=i<120?0:8192;
+    f.G.renderer.info.memory.geometries=i===120?250:9;
+    f.game.flightLog.frame(180+i*16,0.016);
+  }
+  f.at(2180);
+  canvas.addEventListener('webglcontextlost',()=>f.diag.lost());
+  canvas.dispatchEvent(new Event('webglcontextlost'));
+  const loss=JSON.parse(f.store.get('inkwave.nativeGpuLoss'));
+  assert.equal(loss.native,false);assert.equal(loss.tierStatus,'skipped-not-native');
+  assert.deepEqual(loss.events,[[2100,'target-lethal-hit']]);
+  const {columns,rows}=loss.recentFrames;
+  assert.equal(rows.length,120);
+  assert.equal(rows[0][0],260);
+  const spike=rows.find(row=>row[0]===2100);
+  assert.deepEqual(['geometries','inkInstances','inkShapeBytesTotal'].map(k=>spike[columns.indexOf(k)]),[250,40,8192]);
+  assert.equal(rows.at(-1)[columns.indexOf('geometries')],9);
+  assert.equal(f.store.get('inkwave.nativeGpuSafety'),'unchanged');
+  assert.deepEqual(lastPracticeContextLoss(f.env).events,loss.events);
+  assert.deepEqual(nodes.filter(n=>n.tagName==='button').map(n=>n.className),['iw-native-gpu-note','']);
+  stop();f.diag.dispose();
 });
 
 test('actual borrowed 1 Hz ring excludes pre-entry rows that round up and the mixed first interval',()=>{

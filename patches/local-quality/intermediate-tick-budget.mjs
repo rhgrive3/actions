@@ -35,7 +35,8 @@
 //
 // Match worker (2026-12-25): the page poses its own copy of every kid, so a pose
 // computed in the worker is never drawn. It only places muzzles, throwing hands
-// and rollers. There (G.poseUnseen) a bot's pose waits up to 4 ticks (67 ms), and
+// and rollers. There (G.poseUnseen) a procedural Turf bot waits up to 6 ticks,
+// other unseen bots wait up to 4 ticks, and
 // every gameplay read pays the owed ticks first, so a shot still leaves from the
 // pose of the previous tick. A changed discrete state, a form change, a special,
 // death and anything outside a running round update on their own tick.
@@ -56,7 +57,8 @@ export function intermediateTickDeferred(ch, s, G) {
 }
 
 const UNSEEN_STRIDE = 4;
-const UNSEEN_MAX_DT = UNSEEN_STRIDE / 60 + 1e-6;
+// A procedural bot may use the full native 0.1 s integration window.
+const PROCEDURAL_STRIDE = 6;
 
 /** true when no screen shows this bot's pose and it may wait for a reader. */
 export function unseenPoseBot(ch, s, G) {
@@ -165,8 +167,9 @@ export function installIntermediateTickBudget(api, G) {
     const tick = (this._itbTick = (this._itbTick + 1) | 0);
     // Bots take turns, so their updates do not land on the same tick. The first
     // tick of a new discrete state is never owed.
-    const waits = unseen && (tick + (this._dotSlot | 0)) % UNSEEN_STRIDE !== 0 &&
-      this._itbDeferredDt + (dt > 0 ? dt : 0) <= UNSEEN_MAX_DT &&
+    const stride = this.proceduralBotPose ? PROCEDURAL_STRIDE : UNSEEN_STRIDE;
+    const waits = unseen && (tick + (this._dotSlot | 0)) % stride !== 0 &&
+      this._itbDeferredDt + (dt > 0 ? dt : 0) <= stride / 60 + 1e-6 &&
       !!this._itbLazyKey && sameKey(this._itbLazyKey, discreteKey(s, this._itbKeyScratch ||= []));
     if (waits || intermediateTickDeferred(this, s, G)) {
       this._itbDeferredDt += Number.isFinite(dt) && dt > 0 ? dt : 0;

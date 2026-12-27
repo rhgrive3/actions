@@ -815,6 +815,11 @@ html:not(.iw-touch) #ui-root .iw-ui:not(.is-touch) .iw-settings .iw-head__title 
 #ui-root .iw-ui .iw-screen.iw-main.iw-main > .iw-main__hero::before { content: ''; position: absolute; left: var(--x); bottom: calc(var(--y) - var(--size) * .09); width: calc(var(--size) * 1.36); height: calc(var(--size) * 1.18); margin-left: calc(var(--size) * -.68); border-radius: 0; background: radial-gradient(circle, rgba(0, 0, 0, .15) 0 30%, transparent 34%) 0 0 / calc(var(--v) * 1.5) calc(var(--v) * 1.5), radial-gradient(circle, var(--a) 40%, var(--a-dark, var(--a)) 78%); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M91.6 50.0 L91.9 52.7 L91.6 55.5 L92.7 58.5 L95.7 62.2 L94.7 65.2 L88.7 66.0 L84.0 66.8 L81.3 68.1 L79.2 69.5 L77.7 71.2 L76.7 73.4 L76.0 76.0 L75.1 78.6 L73.5 80.7 L71.5 82.2 L69.9 84.5 L68.9 88.3 L66.5 89.9 L63.1 88.7 L60.5 89.0 L58.1 90.9 L55.5 92.1 L52.7 91.8 L50.0 90.3 L47.5 88.3 L45.2 86.5 L43.0 85.3 L40.6 85.0 L37.5 86.9 L33.2 90.7 L30.4 89.8 L30.2 84.4 L29.2 81.1 L26.8 80.2 L24.0 79.7 L21.6 78.4 L20.0 76.3 L19.1 73.7 L18.4 71.1 L17.2 68.9 L15.3 67.1 L12.5 65.6 L8.3 64.2 L4.5 62.2 L5.9 58.8 L10.6 55.2 L14.0 52.4 L15.6 50.0 L16.1 47.8 L15.7 45.5 L15.1 43.1 L14.8 40.6 L14.7 38.0 L14.4 35.3 L12.2 31.4 L8.5 26.0 L9.2 22.7 L14.5 22.8 L19.0 22.9 L22.2 22.2 L25.0 21.5 L27.3 20.4 L29.1 18.7 L30.7 16.5 L32.6 14.6 L34.9 13.7 L37.7 13.9 L40.4 14.3 L42.5 12.4 L44.6 9.1 L47.3 9.6 L50.0 12.1 L52.5 12.1 L55.1 11.2 L57.8 10.7 L60.5 11.0 L63.0 11.6 L65.6 12.4 L68.0 13.4 L70.2 15.0 L72.0 17.1 L73.8 19.0 L77.0 19.2 L80.3 19.7 L80.7 23.1 L80.5 26.6 L81.7 28.8 L83.1 30.9 L83.5 33.5 L83.2 36.2 L83.0 38.8 L83.5 41.0 L85.2 43.0 L87.7 45.0 L90.1 47.4Z M97.5 73.1 A3.2 3.2 0 1 0 91.1 73.1 A3.2 3.2 0 1 0 97.5 73.1Z M63.8 96.6 A2.4 2.4 0 1 0 59.0 96.6 A2.4 2.4 0 1 0 63.8 96.6Z M23.2 92.6 A3.0 3.0 0 1 0 17.2 92.6 A3.0 3.0 0 1 0 23.2 92.6Z M5.1 52.9 A2.0 2.0 0 1 0 1.1 52.9 A2.0 2.0 0 1 0 5.1 52.9Z M56.0 0.1 A2.6 2.6 0 1 0 50.8 0.1 A2.6 2.6 0 1 0 56.0 0.1Z M91.2 23.1 A2.1 2.1 0 1 0 87.0 23.1 A2.1 2.1 0 1 0 91.2 23.1Z'/%3E%3C/svg%3E") 50% / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M91.6 50.0 L91.9 52.7 L91.6 55.5 L92.7 58.5 L95.7 62.2 L94.7 65.2 L88.7 66.0 L84.0 66.8 L81.3 68.1 L79.2 69.5 L77.7 71.2 L76.7 73.4 L76.0 76.0 L75.1 78.6 L73.5 80.7 L71.5 82.2 L69.9 84.5 L68.9 88.3 L66.5 89.9 L63.1 88.7 L60.5 89.0 L58.1 90.9 L55.5 92.1 L52.7 91.8 L50.0 90.3 L47.5 88.3 L45.2 86.5 L43.0 85.3 L40.6 85.0 L37.5 86.9 L33.2 90.7 L30.4 89.8 L30.2 84.4 L29.2 81.1 L26.8 80.2 L24.0 79.7 L21.6 78.4 L20.0 76.3 L19.1 73.7 L18.4 71.1 L17.2 68.9 L15.3 67.1 L12.5 65.6 L8.3 64.2 L4.5 62.2 L5.9 58.8 L10.6 55.2 L14.0 52.4 L15.6 50.0 L16.1 47.8 L15.7 45.5 L15.1 43.1 L14.8 40.6 L14.7 38.0 L14.4 35.3 L12.2 31.4 L8.5 26.0 L9.2 22.7 L14.5 22.8 L19.0 22.9 L22.2 22.2 L25.0 21.5 L27.3 20.4 L29.1 18.7 L30.7 16.5 L32.6 14.6 L34.9 13.7 L37.7 13.9 L40.4 14.3 L42.5 12.4 L44.6 9.1 L47.3 9.6 L50.0 12.1 L52.5 12.1 L55.1 11.2 L57.8 10.7 L60.5 11.0 L63.0 11.6 L65.6 12.4 L68.0 13.4 L70.2 15.0 L72.0 17.1 L73.8 19.0 L77.0 19.2 L80.3 19.7 L80.7 23.1 L80.5 26.6 L81.7 28.8 L83.1 30.9 L83.5 33.5 L83.2 36.2 L83.0 38.8 L83.5 41.0 L85.2 43.0 L87.7 45.0 L90.1 47.4Z M97.5 73.1 A3.2 3.2 0 1 0 91.1 73.1 A3.2 3.2 0 1 0 97.5 73.1Z M63.8 96.6 A2.4 2.4 0 1 0 59.0 96.6 A2.4 2.4 0 1 0 63.8 96.6Z M23.2 92.6 A3.0 3.0 0 1 0 17.2 92.6 A3.0 3.0 0 1 0 23.2 92.6Z M5.1 52.9 A2.0 2.0 0 1 0 1.1 52.9 A2.0 2.0 0 1 0 5.1 52.9Z M56.0 0.1 A2.6 2.6 0 1 0 50.8 0.1 A2.6 2.6 0 1 0 56.0 0.1Z M91.2 23.1 A2.1 2.1 0 1 0 87.0 23.1 A2.1 2.1 0 1 0 91.2 23.1Z'/%3E%3C/svg%3E") 50% / contain no-repeat; rotate: -14deg; }
 #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__herocv { position: absolute; left: var(--x); bottom: calc(var(--y) - var(--size) * .18); width: calc(var(--size) * 1.61); height: calc(var(--size) * 1.61); margin-left: calc(var(--size) * -.805); max-width: none; filter: drop-shadow(var(--o) 0 0 #fff) drop-shadow(calc(var(--o) * -1) 0 0 #fff) drop-shadow(0 var(--o) 0 #fff) drop-shadow(0 calc(var(--o) * -1) 0 #fff) drop-shadow(0 calc(var(--v) * .8) 0 rgba(13, 9, 20, .35)); animation: z-hero-in .32s cubic-bezier(.2, .9, .3, 1.2) both; }
 
+#ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__herocv.is-kept { animation: none; }
+/* This oversized canvas covers more than a screen. Five chained filter
+   passes on every return can exhaust the compositor on high-DPI tablets. */
+:is(html.iw-touch #ui-root .iw-ui, #ui-root .iw-ui.is-touch) .iw-screen.iw-main.iw-main .iw-main__herocv { filter: drop-shadow(0 var(--o) 0 #fff); }
+
 /* every action: a cut shape (::before) over its own offset print (::after) */
 #ui-root .iw-ui .iw-screen.iw-main.iw-main > .iw-main__menu { position: absolute; z-index: 3; inset: 0; width: auto; height: auto; margin: 0; padding: 0; display: block; translate: none; transform: none; pointer-events: none; }
 #ui-root .iw-ui .iw-screen.iw-main.iw-main .iw-main__menu > .iw-btn--menu {
@@ -1498,7 +1503,7 @@ export function adaptDesignRefresh(rel, code, replaceOnce) {
   if (rel === 'src/game/showcase.js') {
     // 'hero' portraits: the whole kid plus the whole weapon. The long lens keeps a roller head that
     // points at the camera from ballooning, and the wide frame keeps it off the canvas edge. Rollers
-    // stand on the floor and are seen from the side (pose: portrait-work.mjs).
+    // are seen from the side so the drum stays behind the shoulder.
     code = replaceOnce(code,
       "    const fov = 18;\n    if (kind === 'body') {",
       "    const fov = kind.startsWith('hero') ? 9 : 18;\n    if (kind.startsWith('hero')) { fy = 0.98; span = 2.8; yaw = kind === 'heroRoller' ? -0.9 : -0.3; pitch = -0.05; }\n    else if (kind === 'body') {",
@@ -1511,6 +1516,17 @@ export function adaptDesignRefresh(rel, code, replaceOnce) {
   if (rel !== 'src/ui/menus.js') return code;
   if (code.includes('zevantLoadoutHero')) throw new Error('ZEVANT design refresh: menus applied twice');
   code = "import { mountWeaponScreen as zevantMountWeapons, showLoadoutHero as zevantLoadoutHero, showHomeHero as zevantHomeHero, kitWeaponThumb as zevantKitThumb, refreshWeaponArt as zevantAppearance, stopScreenWeaponThumbnails as zevantStopThumbs, detachScreenWeaponThumbnails as zevantDetachThumbs, detachMenuWeaponThumbnails as zevantDisposeThumbs } from '../../patches/local-quality/menu-weapon-art.mjs';\nimport { weaponGauges as zevantGauges } from '../../patches/local-quality/weapon-gauges.mjs';\n" + code;
+  // The Battle tiles are a fraction of the viewport. Six full-size decoded
+  // stages take ~47 MiB vs ~5 MiB with the shipped previews on touch.
+  code = replaceOnce(code, '    const MODES = [',
+    "    const compactBattleArt = globalThis.document?.documentElement?.classList.contains('iw-touch') || this.el?.classList.contains('is-touch');\n    const MODES = [",
+    'battle card image tier');
+  code = replaceOnce(code, '      img.src = m.img;',
+    "      img.src = compactBattleArt ? m.img.replace('.webp', '-sm.webp') : m.img;",
+    'touch battle stage previews');
+  code = replaceOnce(code, '    const setBg = (id) => {',
+    '    const setBg = (id) => {\n      if (compactBattleArt) return; // hidden in this layout',
+    'skip hidden touch battle backdrop');
   // Stop pending deliveries immediately, but release the visible image only
   // after the composed menu transition actually removes its outgoing DOM.
   code = replaceOnce(code,
@@ -1555,9 +1571,14 @@ export function adaptDesignRefresh(rel, code, replaceOnce) {
     "    const kit = this._panel('iw-kitcard iw-in iw-in--right',",
     "    const zevantKitIcon = h('span', { class: 'iw-kitcard__icon', html: weaponIcon(W.id || lo.weapon) });\n    const zevantKitSub = (W.sub && (this.api.subs || SUB)[W.sub]) || sub;\n    const kit = this._panel('iw-kitcard iw-in iw-in--right',",
     'design refresh: current weapon render source');
+  // This layout hides the avatar. Don't render it ahead of the visible
+  // character or race that character for the single late model slot.
+  code = replaceOnce(code,
+    "    this._portraitInto(avatar, { kind: 'head', size: 160 });\n", '',
+    'design refresh: skip hidden profile portrait');
   code = replaceOnce(code,
     "      this._prompts([['Enter', 'A', 'Select'], ['Esc', 'B', 'Title']]));\n    return {\n      el, wrap: true, initial: btns[0],",
-    "      this._prompts([['Enter', 'A', 'Select'], ['Esc', 'B', 'Title']]));\n    zevantKitThumb(zevantKitIcon, W.id || lo.weapon, el);\n    zevantHomeHero(this, el, W.id || lo.weapon);\n    return {\n      el, wrap: true, initial: btns[0],",
+    "      this._prompts([['Enter', 'A', 'Select'], ['Esc', 'B', 'Title']]));\n    zevantKitThumb(zevantKitIcon, W.id || lo.weapon, el);\n    return {\n      el, wrap: true, initial: btns[0],\n      afterMount: () => zevantHomeHero(this, el, W.id || lo.weapon),",
     'design refresh: home squidkid');
   // The card named the default sub weapon whatever was equipped.
   code = replaceOnce(code,

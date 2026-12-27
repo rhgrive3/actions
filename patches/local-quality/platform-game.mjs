@@ -5,6 +5,7 @@ import { releaseHiddenRankedHost } from './platform-ranked-handoff.mjs';
 import { createPlatformSimulationDebt } from './platform-simulation-debt.mjs';
 import { disposePausedWorldFrame } from './idle-resources.mjs';
 import { withSeparatedPresentationRandomInvoke } from '../splatoon3/runtime/clock.mjs';
+import { watchNativeContextLoss } from './context-loss.mjs';
 import { terminalRecoveryRequired } from '../splatoon3/runtime/recovery-gate.mjs';
 import { createPracticeGraphicsDiagnostics } from './flight-log.mjs';
 const INSTALLED = Symbol.for('inkwave.platform.game.v1');
@@ -320,7 +321,8 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
         event?.preventDefault?.();
         if (r.rendererLost) return;
         r.rendererLost = true;
-        game.match?._simulationOwner?.cancelForContextLoss?.();
+        // A match that rebuilds its graphics (native-context-resume.mjs) goes on in its Worker.
+        if (!canvasRenderer._contextResuming) game.match?._simulationOwner?.cancelForContextLoss?.();
         canvas.setAttribute('aria-label', env.document?.documentElement?.lang?.startsWith('ja') ? '描画の復旧を待っています' : 'Waiting for graphics recovery');
         const rendererHandlesNotice = typeof game.R?._onContextLost === 'function';
         if (!rendererHandlesNotice && !r.notice && env.document?.createElement) {
@@ -346,9 +348,14 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
           r.rendererLost = false; r.notice?.remove(); r.notice = null; canvas.removeAttribute('aria-label'); owner.block('webgl', false);
         } catch (error) { env.console?.error?.('[platform] renderer restore', error); }
       };
+      // Every scene, also practice and the lobby. Before the listener below, whose
+      // practice log would take a new sample and hide how long the page stood still.
+      const unwatchLoss = watchNativeContextLoss(canvas, () => false, { env, world: () => G });
+      if (unwatchLoss) r.disposers.push(unwatchLoss);
       canvas.addEventListener('webglcontextlost', lost);
       canvas.addEventListener('webglcontextrestored', restored);
       canvas.addEventListener('inkwave:webgl-recovery-ready', restored);
+      r.restoreRenderer = restored; // for a match that rebuilt its graphics after the event
       seedRendererLoss = () => {
         if (!stillOwned()) return;
         if (canvasRenderer._contextRestoreRetired && canvasRenderer._contextLost) lost();
@@ -427,6 +434,7 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
         throw error;
       }
       const frameEnd = (probe || trackWork) && perfNow ? perfNow() : 0;
+      game.flightLog?.frame?.(time, elapsed);
       if (trackWork) {
         game._iwWorkAcc = (game._iwWorkAcc || 0) + Math.max(0, frameEnd - frameStart) / 1000;
         game._iwWorkN = (game._iwWorkN || 0) + 1;

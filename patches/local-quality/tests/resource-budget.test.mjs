@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import url from 'node:url';
 import { resourceFixture } from './resource-fixture.mjs';
 import { cachePortrait, clearPortraitCache, portraitPixels, PORTRAIT_PIXELS, reflectionDue } from '../resource-budget.mjs';
 import { adaptQualitySource, qualityIdentity } from '../adapter.mjs';
@@ -133,4 +136,86 @@ test('portrait callback navigation cannot invalidate the source before remaining
   const sizes = [], req = { style: { hair: 0 } };
   sc.portrait(req, cv => { sizes.push(cv.width); sc.hide(); }); sc.portrait(req, cv => sizes.push(cv.width));
   sc._portraitStep(); await Promise.resolve(); assert.deepEqual(sizes, [224, 224]); assert.equal(sc._pcache.size, 0);
+});
+
+test('diagnostics distinguish first registration, shared draws and disposal without retaining objects', async () => {
+  const { estimateGpuMemory } = await import('../gpu-memory-estimate.mjs');
+  const rel = 'vendor/three/build/three.module.js';
+  const code = adaptQualitySource(rel, fs.readFileSync(new URL('inkwave-public/' + rel, ROOT), 'utf8'));
+  const native = code.slice(code.indexOf('function WebGLGeometries('), code.indexOf('function WebGLIndexedBufferRenderer('));
+  const info = { memory: { geometries: 0 } };
+  const cache = new Function(native + ';return WebGLGeometries')()({}, { remove() {} }, info, { releaseStatesOfGeometry() {} });
+  const snapshot = () => estimateGpuMemory({}, { renderer: { info } }).geometryRegistrations;
+  const volumes = new api.THREE.BufferGeometry(), gear = new api.THREE.BufferGeometry();
+  gear.userData.s3Shared = true;
+  cache.get({ name: 'InkVolume:roller:0:0' }, volumes);
+  cache.get({ name: 'InkVolume:roller:0:0:fringe' }, volumes);
+  cache.get({}, gear);
+  const before = snapshot();
+  gear.dispose();
+  assert.equal(info.memory.geometries, 1);
+  assert.deepEqual(before, { roller: 1, sharedModel: 1, swim: 0, character: 0, other: 0, disposed: 0 });
+  assert.equal(snapshot().disposed, 1);
+  volumes.dispose();
+  assert.equal(snapshot().disposed, 2);
+});
+
+test('a linked program lets go of its shaders, after their logs were read', async () => {
+  const rel = 'vendor/three/build/three.module.js', base = new URL('inkwave-public/vendor/three/build/', ROOT);
+  const code = adaptQualitySource(rel, fs.readFileSync(new URL('three.module.js', base), 'utf8')).replaceAll("'./three.core.js'", `'${new URL('three.core.js', base).href}'`);
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'iw-three-')), 'three.mjs');
+  fs.writeFileSync(file, code + '\nexport { WebGLProgram as TestProgram };');
+  const { TestProgram } = await import(url.pathToFileURL(file).href), calls = [];
+  let serial = 0;
+  const gl = new Proxy({ createProgram: () => 'program', createShader: () => 'shader' + serial++, getProgramParameter: () => 0,
+    getProgramInfoLog: () => '', getShaderInfoLog: s => (calls.push(['log', s]), '') }, { get: (o, k) => /^[A-Z_]+$/.test(k) ? k : (...a) => {
+      if (/^(attach|detach|delete|link)/.test(k)) calls.push([k, ...a]);
+      return o[k]?.(...a);
+    } });
+  const program = new TestProgram({ getContext: () => gl, debug: { checkShaderErrors: true } }, 'key', { isRawShaderMaterial: true, defines: {}, glslVersion: null,
+    vertexShader: 'void main(){}', fragmentShader: 'void main(){}', shaderType: 'Test' }, {});
+  assert.deepEqual(calls.splice(0), [['attachShader', 'program', 'shader0'], ['attachShader', 'program', 'shader1'], ['linkProgram', 'program']]);
+  assert.equal(program.vertexShader, 'shader0');
+  program.getUniforms(); program.getUniforms();
+  assert.deepEqual([program.vertexShader, program.fragmentShader], [null, null]);
+  assert.deepEqual(calls, [['log', 'shader0'], ['log', 'shader1'], ['detachShader', 'program', 'shader0'], ['detachShader', 'program', 'shader1'],
+    ['deleteShader', 'shader0'], ['deleteShader', 'shader1']]);
+});
+
+test('one pass over the light counts gives the text of the thirteen passes', () => {
+  const rel = 'vendor/three/build/three.module.js', source = fs.readFileSync(new URL('inkwave-public/' + rel, ROOT), 'utf8');
+  const build = code => Function(code.slice(code.indexOf('function replaceLightNums('), code.indexOf('function replaceClippingPlaneNums(')) + 'return replaceLightNums;')();
+  const before = build(source), after = build(adaptQualitySource(rel, source));
+  const names = ['Sun', 'Dir', 'Spot', 'RectArea', 'Point', 'Hemi'].map(n => `num${n}Lights`)
+    .concat(['Sun', 'Dir', 'Spot', 'Point'].map(n => `num${n}LightShadows`), 'numSpotLightMaps', 'numSpotLightShadowsWithMaps');
+  const all = source.match(/\bNUM_\w+/g).join(' ') + ' xNUM_SPOT_LIGHT_SHADOWS_WITH_MAPSx NUM_SPOT_LIGHT_SHADOWS2 ';
+  for (const parameters of [{}, Object.fromEntries(names.map((n, i) => [n, i + 1])), { numDirLights: 1, numHemiLights: 1 }])
+    for (const text of [all, source]) assert.equal(after(text, parameters), before(text, parameters));
+  assert.ok(!/NUM_\w+_LIGHT/.test(after(all, {})));
+});
+
+test('merging vertices by numbers gives the geometry of the string keys', async () => {
+  const rel = 'vendor/three/jsm/utils/BufferGeometryUtils.js', source = fs.readFileSync(new URL('inkwave-public/' + rel, ROOT), 'utf8');
+  const three = new URL('inkwave-public/vendor/three/build/three.module.js', ROOT).href, T = await import(three);
+  const load = code => import('data:text/javascript,' + encodeURIComponent(code.replace("from 'three'", `from '${three}'`)));
+  const before = await load(source), after = await load(adaptQualitySource(rel, source));
+  let seed = 7; const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const read = g => ({ name: g.name, type: g.type, userData: g.userData, groups: g.groups, drawRange: g.drawRange, sphere: g.boundingSphere, box: g.boundingBox,
+    parameters: g.parameters, index: g.index && [g.index.constructor.name, [...g.index.array]],
+    attributes: Object.entries(g.attributes).map(([name, a]) => [name, a.constructor.name, a.itemSize, a.normalized, a.array.constructor.name, a.count, Buffer.from(a.array.buffer).toString('hex')]) });
+  const cases = [new T.TorusKnotGeometry(1, .3, 40, 8), new T.SphereGeometry(1, 9, 7), new T.BoxGeometry(1, 2, 3).toNonIndexed(), new T.BoxGeometry(1, 2, 3)];
+  for (let n = 0; n < 12; n++) {
+    const g = new T.BufferGeometry(), count = 300;
+    const near = Float32Array.from({ length: count * 3 }, () => Math.round(random() * 4 - 2) + (random() - .5) * 2e-4);
+    [NaN, Infinity, -Infinity, -0, 1e30, -1e30, 5e9].forEach((v, i) => { near[i * 7] = near[i * 7 + 90] = v; });
+    g.setAttribute('position', new T.Float32BufferAttribute(near, 3));
+    g.setAttribute('skinIndex', new T.BufferAttribute(Uint16Array.from({ length: count * 4 }, (_, i) => i % 4 ? 0 : random() * 3), 4));
+    if (n % 4 === 3) g.setAttribute('color', new T.BufferAttribute(Uint8Array.from({ length: count * 3 }, () => random() * 2), 3, true));
+    if (n % 2) g.setIndex(Array.from({ length: 900 }, () => Math.floor(random() * count)));
+    if (n % 3) { g.addGroup(0, 30, 1); g.setDrawRange(3, 60); g.computeBoundingBox(); }
+    g.name = 'case' + n; g.userData = { n };
+    cases.push(g);
+  }
+  for (const g of cases) for (const tolerance of [undefined, 1e-3, .5, 0])
+    assert.deepEqual(read(after.mergeVertices(g, tolerance)), read(before.mergeVertices(g, tolerance)), g.name + tolerance);
 });

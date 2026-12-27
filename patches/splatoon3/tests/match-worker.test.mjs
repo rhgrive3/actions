@@ -1,3 +1,4 @@
+import { packedKeys } from '../runtime/match-bridge.mjs';
 import { workerOwnerDeps, workerViewDeps } from './match-worker-vm-deps.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -1305,7 +1306,7 @@ test('Worker special snapshot admits only bounded presentation scalars, includin
   assert.equal(sim.specialActive, null, 'authority never mutated');
   assert.equal(f.snapshots.snapshotSpecial(sim), undefined);
   assert.equal(f.snapshots.snapshotSpecial({ ...sim, alive: false, specialActive: token }), undefined);
-  assert.equal(packActor(sim).keys.includes('specialActive'), false);
+  assert.equal(packedKeys(packActor(sim).keys).includes('specialActive'), false);
 });
 
 test('Worker special phases follow the active kit state, not the activation default or a stale kit state', () => {

@@ -84,28 +84,53 @@ const INK_FINISH = {
 
 function share(g) { g.userData[SHARED_FLAG] = true; return g; }
 
-// Merge same-finish pieces into one draw: non-indexed position + normal.
+// Preserve the original ordered triangle corners, including normal seams.
+// Reuse only vertices already shared by a primitive. Unused vertices (e.g.
+// poles) must not contribute to the merged bounds or floor contact.
 function merge(THREE, list) {
-  const parts = list.map(g => (g.index ? g.toNonIndexed() : g));
-  let n = 0;
-  for (const g of parts) n += g.attributes.position.count;
-  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
-  let o = 0;
-  for (const g of parts) {
+  let vertices = 0, corners = 0;
+  const parts = list.map(source => {
+    // Missing normals used to be computed after expansion, i.e. flat.
+    const g = source.index && !source.attributes.normal ? source.toNonIndexed() : source;
     if (!g.attributes.normal) g.computeVertexNormals();
-    pos.set(g.attributes.position.array, o * 3);
-    nor.set(g.attributes.normal.array, o * 3);
-    o += g.attributes.position.count;
-  }
-  for (let i = 0; i < parts.length; i++) {
-    if (parts[i] !== list[i]) parts[i]?.dispose?.();
-    if (!list[i]?.userData?.[SHARED_FLAG]) list[i]?.dispose?.();
+    const count = g.attributes.position.count;
+    corners += g.index?.count ?? count;
+    let remap = null;
+    if (g.index) {
+      remap = new Int32Array(count).fill(-1);
+      for (const i of g.index.array) if (remap[i] < 0) remap[i] = vertices++;
+    } else vertices += count;
+    return { g, remap };
+  });
+  const Index = vertices > 65535 ? Uint32Array : Uint16Array;
+  const indexed = vertices * 24 + corners * Index.BYTES_PER_ELEMENT < corners * 24;
+  const n = indexed ? vertices : corners;
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
+  const indices = indexed ? new Index(corners) : null;
+  let offset = 0, base = 0;
+  for (const [part, { g, remap }] of parts.entries()) {
+    const p = g.attributes.position.array, normal = g.attributes.normal.array;
+    const count = g.index?.count ?? g.attributes.position.count;
+    for (let j = 0; j < count; j++, offset++) {
+      const src = remap ? g.index.array[j] : j;
+      const dst = indexed ? (remap ? remap[src] : base) : offset;
+      if (indexed) {
+        indices[offset] = dst;
+        if (dst < base) continue;
+        base++;
+      }
+      for (let k = 0; k < 3; k++) {
+        pos[dst*3+k] = p[src*3+k];
+        nor[dst*3+k] = normal[src*3+k];
+      }
+    }
+    if (g !== list[part]) g.dispose();
+    if (!isSharedGeometry(list[part])) list[part].dispose();
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  // Expanded triangles already have the exact drawArrays order. An identity
-  // element buffer duplicates that order without sharing a single vertex.
+  if (indexed) out.setIndex(new THREE.BufferAttribute(indices, 1));
   out.computeBoundingSphere();
   return out;
 }

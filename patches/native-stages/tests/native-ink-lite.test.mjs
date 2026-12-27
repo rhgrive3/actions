@@ -152,14 +152,15 @@ test('ripple slabs hand each fragment every ripple within reach, in the original
   const body = f => f.slice(f.indexOf('vec4 Pr = uRip[i];'), f.indexOf('float rl = length(rS);'));
   assert.equal(body(fragment), body(original));
   assert.match(fragment, /uint nativeRows = nativeRippleRows\(\);/);
+  assert.match(fragment, /\(vWPos\.xz-grid\.xy\)\*grid\.zw/);
   assert.match(fragment, /if \(gInk > 0\.01 && rFar > 0\.0\) \{/);
 
   const f = Math.fround, words = new Float32Array(1), bits = new Uint32Array(words.buffer);
   // GLSL nativeRippleRows() and the lowest-bit walk, in float32.
   const visit = (slabs, x, z) => {
     const grid = new Float32Array(slabs.buffer, 0, 4);
-    const at = (v, o) => Math.min(32, Math.max(-1, Math.floor(f(f(f(v) - o) * grid[2]))));
-    const a = at(x, grid[0]), b = at(z, grid[1]), out = [];
+    const at = (v, axis) => Math.min(32, Math.max(-1, Math.floor(f(f(f(v) - grid[axis]) * grid[2 + axis]))));
+    const a = at(x, 0), b = at(z, 1), out = [];
     if (Math.min(a, b) < 0 || Math.max(a, b) > 31) return out;
     let rows = (slabs[4 + a] & slabs[36 + b]) >>> 0;
     for (let k = 0; k < 24 && rows; k++) {
@@ -170,11 +171,33 @@ test('ripple slabs hand each fragment every ripple within reach, in the original
   };
   let seed = 41; const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
   const U = uniforms;
+  // Reuse the same upload buffer across trails in both directions and a field.
+  // A point 0.2 m outside a row's reach along the narrow axis used to visit it.
+  U.uRipActiveCount.value = 24;
+  for (const [dx, dz] of [[1, 0], [0, 1], [1, .5]]) {
+    for (let i = 0; i < 24; i++) {
+      U.uRip.value[i].set(i * dx, 0, i * dz, 0);
+      U.uRipR.value[i] = 1;
+    }
+    const slabs = U.uNativeRipSlabs.value;
+    const grid = new Float32Array(slabs.buffer, 0, 4);
+    assert.equal(grid[2], f(30 / (dx ? 25 : 2)));
+    assert.equal(grid[3], f(30 / (dz ? 25 : 2)));
+    if (!dx || !dz) assert.ok(!visit(slabs, 1.2 * dz, 1.2 * dx).includes(0));
+    for (let i = 0; i < 24; i++) {
+      for (const sign of [-1, 1]) {
+        const x = i * dx, z = i * dz;
+        assert.ok(visit(slabs, x + sign, z).includes(i));
+        assert.ok(visit(slabs, x, z + sign).includes(i));
+      }
+    }
+  }
   let near = 0, visited = 0, walked = 0;
   for (let k = 0; k < 400; k++) {
     const n = Math.floor(rnd() * 25), span = [2, 12, 60, 0][k & 3], ox = (rnd() - .5) * 200, oz = (rnd() - .5) * 200;
     U.uRipActiveCount.value = n;
-    for (let i = 0; i < n; i++) { U.uRip.value[i].set(f(ox + (rnd() - .5) * span), rnd() * 4, f(oz + (rnd() - .5) * span), 0); U.uRipR.value[i] = (.6 + rnd() * 1.6) ** 2; }
+    const spanX = (k & 15) === 6 ? 2 : span, spanZ = (k & 15) === 14 ? 2 : span;
+    for (let i = 0; i < n; i++) { U.uRip.value[i].set(f(ox + (rnd() - .5) * spanX), rnd() * 4, f(oz + (rnd() - .5) * spanZ), 0); U.uRipR.value[i] = (.6 + rnd() * 1.6) ** 2; }
     const slabs = U.uNativeRipSlabs.value;
     for (let q = 0; q < 200; q++) {
       const i = n ? Math.floor(rnd() * n) : 0, c = U.uRip.value[i], r = Math.sqrt(U.uRipR.value[i]), angle = rnd() * 6.2832;

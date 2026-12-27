@@ -61,3 +61,27 @@ test('ancillary paint only owns cells whose own ink is visible', () => {
   assert(owned > 1000, 'the probe must claim real splash cells: ' + owned);
   assert.equal(blank.length, 0, `${blank.length}/${owned} owned cells show no ink, first ${JSON.stringify(blank[0])}`);
 });
+
+test('overlapping local coordinates in separate faces stay independent at visit serial wrap', () => {
+  const n = N * N;
+  const paint = { level: {}, grid: new Uint8Array(100 * n), dead: new Uint8Array(100 * n), counts: [0, 0], version: 0 };
+  runtime.ensureOwnershipState(paint);
+  paint._paintOrderRecords.push(1);
+  const entries = [2, 98].flatMap(k => [
+    { atlas: { ppm: 64 }, su: 32, sv: 32, nu: N, nv: N, cu: CELL, cv: CELL, grid: k * n, wall: false, turf: true },
+    AT_U, AT_V, 0, 0.6, 0.8, 0
+  ]);
+  const stamp = () => runtime.claimAncillaryCells(paint,
+    { R: 2.7, seed: .37, kind: 0, team: 0, paintOrder: 1, entries, dripDur: 0 }, 1, 1, contract);
+  stamp();
+  const expected = paint.grid.slice(2 * n, 3 * n);
+  assert.ok(expected.some(Boolean));
+  assert.ok(paint._paintVisitStamp.byteLength <= n * 2);
+  paint.grid.fill(0);
+  paint._paintOwnershipOrder.fill(0);
+  paint._paintVisitStamp.fill(1);
+  paint._paintVisitSerial = 65534;
+  stamp();
+  assert.equal(paint._paintVisitSerial, 1);
+  for (const k of [2, 98]) assert.deepEqual(paint.grid.subarray(k * n, (k + 1) * n), expected);
+});

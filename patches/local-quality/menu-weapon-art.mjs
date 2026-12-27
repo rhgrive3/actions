@@ -36,7 +36,7 @@ function shownModelId(id) {
   const kit = ALTERNATE_WEAPON_KITS.find((k) => k.main === chosen);
   return kit ? kit.id : chosen === weaponBaseModelId(id) ? chosen : id;
 }
-const figureKind = (id) => (/^(s3-)?roller(-|$)/.test(id) ? 'heroRoller' : 'hero');   // a roller stands on the floor
+const figureKind = (id) => (/^(s3-)?roller(-|$)/.test(id) ? 'heroRoller' : 'hero');   // wide camera for the shoulder carry
 
 function inkColor() {
   const c = G.teamColors && G.teamColors[0];
@@ -496,12 +496,9 @@ export function showLoadoutHero(menus, id) {
 const isTouch = (menus) => document.documentElement.classList.contains('iw-touch') || menus.el?.classList.contains('is-touch');
 
 /**
- * Home: the player's squidkid with the equipped weapon, standing in the plaza behind the two big
- * slabs. Desktop shares the weapon screen's cached figure; phones get a smaller one, freed on leaving.
+ * Home: keep the selected figure between menu visits. The Online screen
+ * owns a separate canvas. Both are released when a match starts.
  */
-// The home figure is drawn once and kept: every way back to the home screen shows it in the
-// same frame. Phones used to redraw the whole character on each return and left the splat
-// empty for seconds; a drawing that came back empty left it empty for good.
 // Neither screen may borrow or release the other screen's current figure.
 let onlineFigure = null;        // { key, canvas }
 let selectedHomeFigure = null;  // { key, canvas }
@@ -581,9 +578,9 @@ const selectedHomeCanvas = (canvas, maxSize) => Number.isInteger(canvas?.width)
 // character of the same species. Resolve the mounted pack just as the weapon
 // preview does and never display another selection while it loads or fails.
 function showSelectedHomeHero(menus, screen, id, before) {
-  setTimeout(() => {
-    const game = G.game, sc = game?.showcase, scr = menus._scr;
-    if (!screen.isConnected || scr?.el !== screen || !sc?.portrait) return;
+  // Called by afterMount so a kept canvas is present before the first paint.
+  const game = G.game, sc = game?.showcase, scr = menus._scr;
+  if (screen.isConnected && scr?.el === screen && sc?.portrait) {
     const host = document.createElement('div');
     host.className = 'iw-main__hero';
     host.setAttribute('aria-hidden', 'true');
@@ -602,7 +599,10 @@ function showSelectedHomeHero(menus, screen, id, before) {
     const opponent = G.teamColors?.[1];
     const wanted = {
       style, color, weaponOpponentColor: opponent?.clone?.() ?? opponent, kind: figureKind(id),
-      size: isTouch(menus) ? 640 : 1024, weapon: model, referenceHead: true,
+      // Use the existing single-sample touch path. Cap high-density displays
+      // independently of DPR so large tablets never allocate desktop targets.
+      size: isTouch(menus) ? (globalThis.devicePixelRatio > 1 ? 896 : 640) : 1024,
+      weapon: model, referenceHead: true,
     };
     const key = homeFigureKey(wanted);
     const put = (canvas, kept) => {
@@ -617,8 +617,16 @@ function showSelectedHomeHero(menus, screen, id, before) {
 
     const surface = sc.r?.domElement ?? game.R?.renderer?.domElement;
     let request, timer = 0, generation = 0, retries = 0, disposed = false, lost = false, ready = false, waitingForVisible = false;
-    const current = () => !disposed && host.isConnected && menus._scr === scr && menus.current === 'main' && G.game === game;
-    const cancel = () => { ++generation; clearTimeout(timer); timer = 0; request?.cancel?.(); request = null; waitingForVisible = false; };
+    const current = () => !disposed && host.isConnected && menus._scr === scr && menus.current === 'main' && G.game === game && game.showcase === sc;
+    const cancel = () => {
+      ++generation; clearTimeout(timer); timer = 0; waitingForVisible = false;
+      if (request) {
+        request.cancel?.(); request = null;
+        // A canceled readback never calls receive. The shared owner defers
+        // disposal until all pending reads and other subscribers finish.
+        sc._releasePortraitTargets?.(false);
+      }
+    };
     const contextUnavailable = () => lost || game.R?._contextLost === true;
     const draw = () => {
       if (!current() || ready) return;
@@ -642,13 +650,17 @@ function showSelectedHomeHero(menus, screen, id, before) {
         else unavailable();
       };
       host.dataset.portraitState = 'loading';
-      timer = setTimeout(again, 15000);
+      timer = setTimeout(() => {
+        // A timed-out readback may still be joinable. Give retries a fresh
+        // queue key even if the tab stayed visible the whole time.
+        if (live() && !document.hidden) ++homePortraitEpoch;
+        again();
+      }, 15000);
       ensureLoadoutPack(style.species).then(supported => {
         if (!live()) return;
         if (!supported) { again(); return; }
         const receive = canvas => {
           if (!live()) { freeCanvas(canvas); return; }
-          sc._releasePortraitTargets?.(false);
           if (!selectedHomeCanvas(canvas, wanted.size)) {
             freeCanvas(canvas); again(); return;
           }
@@ -660,6 +672,7 @@ function showSelectedHomeHero(menus, screen, id, before) {
           if (old && old.canvas !== canvas) freeCanvas(old.canvas);
         };
         receive.profilePortraitCurrent = live;
+        receive.profilePortraitAbandoned = again;
         const handle = sc.portrait({ ...wanted, homePortraitEpoch }, receive);
         if (live()) request = handle;
         else handle?.cancel?.();
@@ -694,7 +707,7 @@ function showSelectedHomeHero(menus, screen, id, before) {
     surface?.addEventListener?.('webglcontextrestored', onRestored);
     surface?.addEventListener?.('inkwave:webgl-recovery-ready', onRestored);
     draw();
-  }, 0);
+  }
 }
 
 /** Home "current weapon" card: shared equipped-thumbnail owners for menu screens. */
@@ -707,7 +720,9 @@ function createWeaponThumbSlot(element, { scale = 1, replace = false } = {}) {
     const { img, lease } = entry;
     img.onload = img.onerror = null;
     img.remove();
-    img.removeAttribute('src');
+    // Abort a pending decode. Clearing a loaded detached image instead
+    // creates a broken-image subtree retained by Chromium on every return.
+    if (!img.complete || !img.naturalWidth) img.removeAttribute('src');
     lease.release();
   };
   const cancel = (keepSubmitted = false) => {

@@ -52,6 +52,7 @@ export function adaptLockerEditorialPose(rel, code) {
   // Loadout / lobby: confident weapon-presenting stance`);
     return code;
   }
+  code = "import { LANG as lockerLanguage } from '../i18n.js';\n" + code;
   patch('  _updateLoadout(dt) {', `  _pedestalIdleDance() { return this.mode === 'locker' ? '${DANCE}' : 'lobby_pose'; }
 
   _updateLoadout(dt) {`);
@@ -63,5 +64,72 @@ export function adaptLockerEditorialPose(rel, code) {
   patch('            c = this._swapChar(L.style);', '            c = this._swapChar(L.style, this._pedestalIdleDance());');
   patch("this.danceBack = -1; c.setDance('lobby_pose'); }", "this.danceBack = -1; c.setDance(this._pedestalIdleDance()); }");
   patch('    c.root.rotation.y = -0.45 + yawStage + twirl;', "    c.root.rotation.y = (this.mode === 'locker' ? -.30 : -.45) + yawStage + twirl;");
+
+  // Construct the replacement offstage with exactly the same weapon, palette
+  // and hero LOD as the existing swap. Only the Locker waits for a model pack.
+  patch("  _swapChar(style, dance = 'lobby_pose') {", "  _newPedestalChar(style) {");
+  patch("    const old = this.chars[0];\n    const c = new this.CharacterClass({ color: this.color.clone(),",
+    "    const c = new this.CharacterClass({ color: this.color.clone(),");
+  patch('    c._a = old ? old._a : this._anim();', `    return c;
+  }
+
+  _swapChar(style, dance = 'lobby_pose') {
+    const old = this.chars[0];
+    const c = this.look?.prepared || this._newPedestalChar(style);
+    if (this.look) this.look.prepared = null;
+    c._a = old ? old._a : this._anim();`);
+
+  patch('    // still before the swap point of the running change', `    if (this.mode === 'locker') {
+      this._cancelLockerChange();
+      if (!sameStyle(look, this.style)) this.lookNext = { style: look, cause, kind };
+      return;
+    }
+    // still before the swap point of the running change`);
+  patch('  _startLook(style, cause, kind) {', `  _cancelLockerChange() {
+    this.lookNext?.prepared?.dispose?.();
+    this.lookNext = null;
+    if (this.look?.prepared) {
+      this.look.prepared.dispose?.();
+      this.look = null;
+      if (this.phase === 'dip') {
+        this.phase = 'pose';
+        this.chars[0]._a.form = 'kid';
+      }
+    }
+  }
+
+  _advanceLockerChange(next) {
+    if (!next.prepared) {
+      const c = next.prepared = this._newPedestalChar(next.style);
+      if (c._localOctolingHeadReady) {
+        next.loading = true;
+        // A late response can only update its own request. A missing explicit
+        // look must not replace the last complete preview with a stand-in.
+        const settled = mounted => { next.loading = false; next.failed = !mounted && !!next.style.referenceHair; };
+        c._localOctolingHeadReady.then(settled, () => settled(null));
+      } else if (next.style.referenceHair) next.failed = true;
+    }
+    if (next.failed) {
+      this._cancelLockerChange();
+      G.game?.menus?.toast?.(lockerLanguage === 'en' ? 'Could not load this preview.' : 'プレビューを読み込めませんでした。', { kind: 'error', tag: 'locker-preview' });
+      return;
+    }
+    if (next.loading || this.look || this.phase !== 'pose') return;
+    this.lookNext = null;
+    this._startLook(next.style, next.cause, next.kind);
+    this.look.prepared = next.prepared;
+  }
+
+  _startLook(style, cause, kind) {`);
+  patch('    // character choreography', `    if (this.mode === 'locker' && this.lookNext) this._advanceLockerChange(this.lookNext);
+    // character choreography`);
+  patch('      if (!this.look && this.lookNext) {', "      if (this.mode !== 'locker' && !this.look && this.lookNext) {");
+  patch('    const onStage = PEDESTAL.has(this.mode) && this.chars.length;', `    if (this.mode === 'locker' && mode !== 'locker' && (this.lookNext || this.look?.prepared)) this._cancelLockerChange();
+    const onStage = PEDESTAL.has(this.mode) && this.chars.length;`);
+  patch('  hide() {\n    if (!this.mode) return;', `  hide() {
+    if (!this.mode) return;
+    if (this.mode === 'locker' && (this.lookNext || this.look?.prepared)) this._cancelLockerChange();`);
+  patch('    for (const c of this.chars) { this.scene.remove(c.root); c.dispose?.(); }', `    if (this.lookNext?.prepared || this.look?.prepared) this._cancelLockerChange();
+    for (const c of this.chars) { this.scene.remove(c.root); c.dispose?.(); }`);
   return code;
 }

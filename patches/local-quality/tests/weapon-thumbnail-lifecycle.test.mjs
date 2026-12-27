@@ -250,3 +250,19 @@ test('composed delayed, rapid-stale, touch-immediate and final-root exits releas
   await assert.rejects(fetch(current.url));
   h.runTimers(340); // older timers are harmless and cannot release twice
 });
+
+test('retiring home releases the lease without starting a broken-image load for a decoded thumbnail', async t => {
+  const h = harness(t);
+  for (const complete of [true, false]) {
+    const s = h.screen();
+    h.api.kitWeaponThumb(s.box, 'same-weapon', s.el);
+    await h.drain();
+    const img = h.images.at(-1), url = img.src;
+    if (complete) { img.complete = true; img.naturalWidth = 192; img.onload(); }
+    h.api.detachScreenWeaponThumbnails(s.el);
+    assert.equal(img.src, complete ? url : '');
+    assert.equal(img.onload, null);
+    assert.equal(s.box.children.length, 0);
+    assert.equal([...h.api.thumbnails.values()][0].users, 0);
+  }
+});

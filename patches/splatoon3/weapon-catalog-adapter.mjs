@@ -28,8 +28,27 @@ export function adaptWeaponCatalog(rel, code) {
   if (rel === 'src/game/character.js') {
     code = replaceOnce(code,
       "import { PLAYER } from '../config.js';",
-      "import { PLAYER, WEAPONS } from '../config.js';\nimport { weaponModelKey, weaponModelFamily, weaponHold, weaponNeedsNativeCarry, weaponSourceBodyFamily, weaponIdleStanceFamily, weaponAppearanceKey, weaponDefaultAppearance, weaponBaseModelId } from '../../patches/splatoon3/runtime/weapon-models/registry.mjs';\nimport { selectedWeaponAppearance } from '../../patches/splatoon3/runtime/weapon-appearance.mjs';\n",
+      "import { PLAYER, WEAPONS } from '../config.js';\nimport { PORTRAIT_HOLDS } from '../../patches/splatoon3/runtime/weapon-models/family-holds.mjs';\nimport { weaponModelKey, weaponBehaviorFamily, weaponModelFamily, weaponHold, weaponNeedsNativeCarry, weaponSourceBodyFamily, weaponIdleStanceFamily, weaponAppearanceKey, weaponDefaultAppearance, weaponBaseModelId } from '../../patches/splatoon3/runtime/weapon-models/registry.mjs';\nimport { selectedWeaponAppearance } from '../../patches/splatoon3/runtime/weapon-appearance.mjs';\n",
       'character weapon catalog import');
+    code = replaceOnce(code, "    } else if (name === 'menu_idle') {",
+      `    } else if (name === 'weapon_display') {
+      const pose = PORTRAIT_HOLDS[weaponBehaviorFamily(this.weaponModel)];
+      if (!pose) { this._dMenuIdle(D, t); return; }
+      // Keep the grounded stance and expression, with no flourish or twirl.
+      this._dLobby(D, 0);
+      D[HEAD] = .015; D[HEAD + 1] = -.18;
+      setAnc(D, pose);
+      setE(D, POLER, ...pose.right);
+      D[IKL] = pose.two ? 1 : 0;
+      D[LTW] = 0;
+      if (pose.two) {
+        setE(D, POLEL, ...pose.left);
+        D[HANDPL] = 0;
+      } else {
+        D[UARML] = -.08; D[UARML + 2] = .16; D[FARML] = -.44;
+        D[HANDL] = D[HANDL + 2] = 0; D[HANDPL] = .8;
+      }
+    } else if (name === 'menu_idle') {`, 'weapon display pose by catalogue family');
     code = replaceOnce(code, "    this.setWeapon(opts.weapon || 'shooter');",
       "    this.weaponAppearancePreview = opts.weaponAppearancePreview === true;\n    this.setWeapon(opts.weapon || 'shooter');", 'personal preview appearance');
     // A weapon ID keeps its own model (cache key) while its family remains the

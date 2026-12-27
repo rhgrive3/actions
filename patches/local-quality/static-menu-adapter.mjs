@@ -147,7 +147,10 @@ export function adaptStaticMenuArt(rel, code, replaceOnce) {
     // never-drawn bot rigs just to idle behind it; restore the full demo only
     // if the player actually opens the animated title screen.
     code = replaceOnce(code, '  _startAttract() {',
-      '  _startAttract() {\n    this._staticMenuAttract = !!arguments[0]?.staticMenu;',
+      '  _startAttract() {\n    this._staticMenuAttract = !!arguments[0]?.staticMenu;\n' +
+      // Static art never renders another world frame to overwrite the previous
+      // Three.js draw lists. Discard their references, not live scene resources.
+      '    if (this._staticMenuAttract) G.renderer?.renderLists?.dispose?.();',
       'static return: attract signature');
     code = replaceOnce(code,
       '      noBots: mapNoBots(this.mapDef?.id) || isRangeMap(this.mapDef), mannequins: DEV_STAGE }));',

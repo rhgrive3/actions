@@ -115,6 +115,9 @@ test('native stencil and geometry MSAA stay on the scene target through resize a
    action();assert.equal(composer.renderTarget1.samples,0);assert.equal(composer.renderTarget1.stencilBuffer,false);
    assert.equal(composer.renderTarget1.depthBuffer,false);assert.equal(composer.renderTarget2.samples,samples);
    assert.equal(composer.renderTarget2.stencilBuffer,true);assert.equal(composer.renderTarget2.depthBuffer,true);
+   assert.equal(composer.renderTarget2.resolveDepthBuffer,samples===0);
+   assert.equal(composer.renderTarget2.resolveStencilBuffer,samples===0);
+   assert.equal(!!composer.renderTarget2._iwSceneColorOnlyResolve,samples>0);
    assert.equal(composer.renderTarget2.texture.type,ns.THREE.HalfFloatType);
   }
   composer.dispose();

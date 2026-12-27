@@ -388,3 +388,41 @@ test('the carried slosher clears the legs and torso standing, walking and at ful
   }
   for (const [k, d] of Object.entries(worst)) assert.ok(d < 0.01, `${k}: ${(d * 100).toFixed(1)} cm into the body`);
 });
+
+test('full figure menu uses family-specific arm targets and grips after the portrait warm-up', async () => {
+  const api = await production();
+  const models = api.registry.registeredWeaponModels().filter(id =>
+    ['shooter', 'brush', 'roller', 'splatana', 'stringer', 'brella'].includes(api.registry.weaponBehaviorFamily(id)));
+  const seen = new Set();
+  for (const id of models) {
+    const ch = new api.Character({ name: 'portrait', weapon: id, sourceMotion: false, style: { hair: 0, skin: 2, outfit: 0, eyes: 0 } });
+    const st = state();
+    ch.setDance('weapon_display'); ch.wDance = 1;
+    for (let i = 0; i < 14; i++) { st.time = i / 30; ch.update(1 / 30, st); }
+    ch.root.updateMatrixWorld(true);
+    const w = ch.weapon;
+    const gripError = side => {
+      const target = ch.kid.worldToLocal(w.off.localToWorld(w.def[side].pos.clone()));
+      return kidPoint(api, ch, ch.bones[side]).distanceTo(target);
+    };
+    const hand = kidPoint(api, ch, ch.bones.handR), tip = kidPoint(api, ch, w.muzzle);
+    const family = api.registry.weaponBehaviorFamily(ch.weaponModel);
+    seen.add(family);
+    const two = ['shooter', 'brush', 'roller'].includes(family);
+    const elbow = kidPoint(api, ch, ch.limbs.armR.lo);
+    assert.ok(elbow.x < -.16 && elbow.y < .86, id + ' elbow remains low and outside the torso');
+    assert.ok(gripError('handR') < .001, id + ' trigger hand at the grip');
+    assert.equal(ch.P[api.CHARACTER_CHANNELS.IKL] > .99, two, id + ' support hand state');
+    if (two) assert.ok(gripError('handL') < .001, id + ' support hand at the foregrip');
+    // Signs and clearance ranges in INKWAVE kid space, not retail measurements.
+    const d = tip.sub(hand);
+    if (family === 'shooter') assert.ok(d.x > .2 && d.y < .05 && d.z > .1, id);
+    if (family === 'brush') assert.ok(d.x < -.5 && d.y > .5, id);
+    if (family === 'roller') assert.ok(d.y > .5 && d.z < -.5, id);
+    if (family === 'brella') assert.ok(d.y < -.25 && d.z < -.4, id);
+    if (family === 'splatana') assert.ok(d.x < -.25 && d.y < -.1 && d.z > 0, id);
+    if (family === 'stringer') assert.ok(hand.x < -.15 && Math.abs(d.y) < .1, id);
+    ch.dispose();
+  }
+  assert.deepEqual([...seen].sort(), ['brella', 'brush', 'roller', 'shooter', 'splatana', 'stringer']);
+});

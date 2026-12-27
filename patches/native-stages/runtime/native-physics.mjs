@@ -200,6 +200,34 @@ export class NativePhysics extends Physics {
   c.ground=false;c.wall=false;c.ceiling=false;
   c.groundNormal.set(0,1,0);c.wallNormal.set(0,0,0);c.groundBlock=c.wallBlock=c.ceilingBlock=-1;
  }
+ _sortedContacts(w){
+  if(!w.hasUint32BoxIds?.()){
+   const candidates=this._contactCandidates||(this._contactCandidates=[]);candidates.length=0;
+   const pushCandidate=this._pushCandidate||(this._pushCandidate=id=>this._contactCandidates.push(id));
+   w.queryBox(min,max,pushCandidate);if(candidates.length>1)candidates.sort(_sortAsc);
+   return candidates;
+  }
+  // Use the typed array's numeric sort, keeping the BVH's order untouched.
+  // Retain storage across passes and reuse prefix views for common leaf counts.
+  let ids=this._contactIds;
+  if(!ids){
+   ids=this._contactIds={data:new Uint32Array(64),count:0,views:[],push:null};
+   ids.push=id=>{
+    if(ids.count===ids.data.length){
+     const larger=new Uint32Array(ids.count*2);
+     larger.set(ids.data);ids.data=larger;ids.views.length=0;
+    }
+    ids.data[ids.count++]=id;
+   };
+  }
+  ids.count=0;
+  w.queryBox(min,max,ids.push);
+  const n=ids.count;
+  let view=ids.views[n];
+  if(!view){view=ids.data.subarray(0,n);if(n<=128)ids.views[n]=view;}
+  if(n>1)view.sort();
+  return view;
+ }
  _nativeContacts(pos,radius,lift,height,c,horizontal,skipGrates,iterations){
   const w=this.world,s0=w._s0,s1=w._s1,dir=w._d,pad=radius+.002,startY=pos.y,thresh=radius-SOURCE_CONTACT_EPSILON;
   for(let pass=0;pass<iterations;pass++){
@@ -211,10 +239,9 @@ export class NativePhysics extends Physics {
    // corrections are sequential, so broad-phase traversal must not choose the
    // controller result. Preserve canonical source triangle order in both the
    // worker conversion and the prepared conversion.
-   const candidates=this._contactCandidates||(this._contactCandidates=[]);candidates.length=0;
-   const pushCandidate=this._pushCandidate||(this._pushCandidate=id=>this._contactCandidates.push(id));
-   w.queryBox(min,max,pushCandidate);if(candidates.length>1)candidates.sort(_sortAsc);
-   for(const id of candidates){
+   const candidates=this._sortedContacts(w);
+   for(let i=0;i<candidates.length;i++){
+    const id=candidates[i];
     if(!(w.flags[id]&1)||(skipGrates&&(w.flags[id]&4)))continue;
     // Earlier contacts move s0/s1: use the latest pushed capsule bounds.
     if(w.triangleOverlapsBounds?.(id,x0,y0,z0,x1,y1,z1)===false)continue;

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
+import { installPortraitWork } from '../portrait-work.mjs';
 import { getPlatformLifecycle, PlatformFrameDriver } from '../platform-lifecycle.mjs';
 import { hasLocalReferenceHair } from '../../../inkwave-public/src/game/octoling-local-model.js';
 import { NATIVE_PACK_HAIR_SLOTS } from '../../../inkwave-public/src/game/player-look-labels.js';
@@ -11,7 +12,7 @@ const homeSource = process.env.HOME_PORTRAIT_NEGATIVE_SOURCE
   ? fs.readFileSync(process.env.HOME_PORTRAIT_NEGATIVE_SOURCE, 'utf8')
   : read('patches/local-quality/menu-weapon-art.mjs');
 
-async function fixture({ installer = true, touch = true, platformTiming = false, initiallyHidden = false } = {}) {
+async function fixture({ installer = true, touch = true, platformTiming = false, initiallyHidden = false, devicePixelRatio = 1 } = {}) {
   const timers = new Map(), surfaceEvents = new Map(), requests = [], toasts = [];
   let now = 0, id = 0, available = installer, hidden = initiallyHidden, frames = 0;
   const rafs = new Map(), documentEvents = new Map();
@@ -74,7 +75,7 @@ async function fixture({ installer = true, touch = true, platformTiming = false,
   const G = { game: { showcase: sc, R: { _contextLost: false } }, teamColors: [null, { getHexString: () => 'aaaaaa' }] };
   const bindings = {
     G, document, LANG:'ja', on() {}, shownModelId: id => id, figureKind: () => 'hero', setTimeout, clearTimeout,
-    performance, ensureLoadoutPack: async () => available,
+    performance, globalThis: { devicePixelRatio }, ensureLoadoutPack: async () => available,
   };
   const entry = homeSource.indexOf('const isTouch = '), end = homeSource.indexOf('/** Home "current weapon" card');
   assert.ok(entry >= 0 && end > entry);
@@ -124,6 +125,100 @@ test('first Home uses the exact mounted pack and a matching warm revisit does no
   assert.equal(h.requests.length, 1);
   assert.equal(same.screen.host.children[0], cv);
   assert.match(cv.className, /is-kept/);
+});
+
+test('high-DPI Home keeps one bounded figure and restores it before paint without more rendering', async () => {
+  const h = await fixture({ devicePixelRatio: 3 });
+  const first = h.page();
+  await h.advance(0);
+  assert.equal(h.requests[0].req.size, 896);
+  const canvas = h.canvas(896);
+  h.requests[0].receive(canvas);
+  first.leave();
+  for (let i = 0; i < 25; i++) {
+    const next = h.page();
+    assert.equal(next.screen.host.children[0], canvas, 'no timer or next frame required');
+    assert.equal(next.screen.host.dataset.portraitState, 'ready');
+    next.leave();
+  }
+  await h.advance(30000);
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.surfaceEvents.size, 0);
+  h.release();
+  assert.equal(canvas.width, 0);
+});
+
+test('abandoned models retry promptly and a visible timeout cannot rejoin a stalled GPU read', async () => {
+  const h = await fixture(), page = h.page();
+  let releases = 0;
+  h.G.game.showcase._releasePortraitTargets = final => { assert.equal(final, false); releases++; };
+  await h.advance(0);
+  h.requests[0].receive.profilePortraitAbandoned();
+  await h.advance(350);
+  assert.equal(h.requests.length, 2);
+  assert.equal(releases, 1);
+  await h.advance(15350);
+  assert.equal(h.requests.length, 2);
+  await h.advance(350);
+  assert.equal(h.requests.length, 3);
+  assert.notEqual(h.requests[2].req.homePortraitEpoch, h.requests[1].req.homePortraitEpoch);
+  page.leave();
+  assert.equal(releases, 3, 'a canceled submission does not need a callback for target cleanup');
+  h.requests[2].receive.profilePortraitAbandoned();
+  await h.advance(30000);
+  assert.equal(h.requests.length, 3);
+});
+
+test('cold static Home warms once and renders the full-detail selected figure within idle deadlines', async t => {
+  const original = globalThis.requestIdleCallback, tasks = [], updates = [];
+  globalThis.requestIdleCallback = fn => tasks.push(fn);
+  t.after(() => {
+    if (original) globalThis.requestIdleCallback = original;
+    else delete globalThis.requestIdleCallback;
+  });
+  const G = { env: {}, game: { mobile: { touch: true } } };
+  let warms = 0, delivered;
+  class Showcase {
+    _warmup() { this._warmState = 'busy'; warms++; }
+    _portraitStep() { throw Error('unexpected native portrait'); }
+    _anim() { return {}; }
+    _renderPortrait(req) {
+      assert.equal(this._portraitActiveCharacter.tier, 'hero');
+      assert.equal(this._portraitActiveCharacter.dance, 'weapon_display');
+      assert.equal(this._portraitActiveCharacter.wDance, 1);
+      return Promise.resolve({ width: req.size, height: req.size });
+    }
+  }
+  installPortraitWork(Showcase, G, cv => ({ ...cv }), new Set());
+  const sc = Object.assign(new Showcase(), {
+    _pcache: new Map(), _pq: [], scene: { remove() {} },
+    _c2: { set: () => ({ clone: () => ({}) }) },
+    CharacterClass: class {
+      _localOctolingHeadReady = Promise.resolve(true);
+      setLod(tier) { this.tier = tier; }
+      setDance(name) { this.dance = name; }
+      update(dt, animation) { updates.push(animation.time); }
+    },
+  });
+  const job = { key: 'home', req: { kind: 'hero', size: 896, referenceHead: true }, cbs: [] };
+  sc._pq.push(job);
+  sc._portraitStep();
+  assert.equal(warms, 0, 'no subscribers');
+  job.cbs.push(cv => { delivered = cv; });
+  sc._portraitStep(); sc._portraitStep();
+  assert.equal(warms, 1);
+  sc._warmState = 'done'; sc._portraitStep();
+  const tick = remaining => tasks.shift()({ timeRemaining: () => remaining });
+  tick(10); await Promise.resolve(); tick(10);
+  tick(0); assert.equal(updates.length, 1, 'a timeout advances just one step');
+  tick(10); assert.equal(updates.length, 5, 'spare time is capped at four steps');
+  while (tasks.length) tick(10);
+  await Promise.resolve();
+  assert.deepEqual(updates, Array.from({ length: 14 }, (_, i) => i / 30));
+  assert.equal(delivered.width, 896);
+  assert.equal(sc._pcache.size, 0);
+  assert.equal(sc._lockerPortraitCharacter, null);
 });
 
 test('outfit, species, accent and weapon changes do not display or cache the previous selection', async () => {

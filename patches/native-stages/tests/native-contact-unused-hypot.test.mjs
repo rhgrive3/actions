@@ -10,7 +10,7 @@ const read=relative=>fs.readFileSync(new URL(relative,import.meta.url),'utf8');
 const source=read('../runtime/native-physics.mjs');
 const math=Object.create(Math);let hypotCalls=0;
 math.hypot=(...args)=>{hypotCalls++;return Math.hypot(...args);};
-const context=vm.createContext({Math:math,THREE});
+const context=vm.createContext({Math:math,THREE,Uint32Array});
 const three=new vm.SyntheticModule(Object.keys(THREE),function(){
  for(const [key,value]of Object.entries(THREE))this.setExport(key,value);
 },{context});
@@ -149,6 +149,23 @@ test('968 native contact cases preserve exact collision/scratch/owner output whi
  }
  assert.equal(cases().length,968);assert.equal(reduced,592);assert.equal(truthy,244);
  assert.deepEqual([oldCalls,newCalls],[1850,440]);
+});
+test('contact order survives storage growth and shorter later queries without changing the source order',()=>{
+ const {physics:p,world:w}=fixture(NativePhysics),seen=[];
+ w.triangleOverlapsBounds=id=>{seen.push(id);return false;};
+ for(const n of [10,64,65,10,129,0,1,257,64,10]){
+  const input=Array.from({length:n},(_,i)=>(n+7*i)%triangles.length);
+  w.order=new Uint32Array(input);w.nodes[7]=n;seen.length=0;
+  p.collideBody(new THREE.Vector3(),.38,0,1.45,makeContacts());
+  assert.deepEqual([...w.order],input);
+  assert.deepEqual(seen,input.sort((a,b)=>a-b));
+ }
+ assert(p._contactIds.data instanceof Uint32Array);
+ // Custom callbacks can yield numeric identifiers outside the uint32 range.
+ w.queryBox=(_min,_max,visit)=>{visit(2**32+1);visit(3);visit(1);};
+ seen.length=0;
+ p.collideBody(new THREE.Vector3(),.38,0,1.45,makeContacts());
+ assert.deepEqual(seen,[1,3]);
 });
 test('truthiness and horizontal branch mutations are rejected by contact outputs',()=>{
  const never=vm.runInContext('('+beforeSource.replace('hl=Math.hypot(dir.x,dir.z)','hl=0')+')',context);

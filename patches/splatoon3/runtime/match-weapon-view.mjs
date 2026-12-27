@@ -3,7 +3,7 @@
 import { MAIN_WEAPON_CATALOG } from './main-weapon-catalog-data.mjs';
 import { VARIANT_BASE_WEAPON } from './alternate-weapon-kits-data.mjs';
 import { showDetachedCanopy, retireDetachedCanopy } from './brella-canopy-visual.mjs';
-import { packFields, restorePacked } from './match-bridge.mjs';
+import { fieldPacker, restorePacked } from './match-bridge.mjs';
 
 const RECORDS = new Map(MAIN_WEAPON_CATALOG.records.map(r => [r.id, r]));
 const states = new WeakMap(), canopyScenes = new WeakMap(), ids = new WeakMap();
@@ -69,9 +69,9 @@ export function snapshotWeaponActor(actor) {
 }
 
 const TERMINAL_FRAME = '_workerSplatlingTerminalFrame';
-const RUNNER_VIEW_OWNED = new Set([TERMINAL_FRAME]);
+const packRunner = fieldPacker([TERMINAL_FRAME]);
 export function snapshotWeaponRunner(actor) {
-  const runner = actor.weaponRunner, row = packFields(runner,RUNNER_VIEW_OWNED);
+  const runner = actor.weaponRunner, row = packRunner(runner);
   // The reticle is rendered from the final snapshot, not the per-step pose
   // stream. No reservation/ink counters are copied, just this one true bit.
   if (actor.weapon?.kind === 'splatling' && !actor.weapon.catalogRecord && runner?.streaming && runner.s3Spin)
@@ -221,8 +221,8 @@ const RAW_DRAW = ['InitRadius','EndRadius','ChangeFrame','AfterOffsetInitRadius'
   'TailLengthMin','TailLengthMax','TailSolidFrame'];
 const NATIVE_DRAW = ['initRadius','endRadius','changeTime','tailMin','tailMax','tailSolidTime','worldUnitsPerSourceUnit'];
 const PETALS = ['FourPetalsCenterRadiusRate','FourPetalsPetalRadiusRate'];
-const FIELD_VISUAL_KEYS = new Set(['_iwVisualGroup','_iwVisualKind','_iwVisualEpoch','_iwVisualStartAge','_iwVisualNextSample',
-  '_iwVisualRenderStart','_iwVisualRenderAge','_iwVisualLastNetStep','s3FireSeed']);
+const FIELD_VISUAL_KEYS = ['_iwVisualGroup','_iwVisualKind','_iwVisualEpoch','_iwVisualStartAge','_iwVisualNextSample',
+  '_iwVisualRenderStart','_iwVisualRenderAge','_iwVisualLastNetStep','s3FireSeed'];
 const visualMode = new Set(['normal','turret','horizontal','vertical','brush','slosh','arrow','pellet',
   'saber-horizontal','saber-vertical','blaster-jump','variable']);
 
@@ -230,7 +230,7 @@ function visualValues(o, keys) { return o ? values(o,keys) : null; }
 
 // Once visible, the renderer owns these clocks and pool IDs. Exclude them
 // before packing so shared key lists never carry a Worker-side visual cache.
-export function packWeaponShot(shot) { return packFields(shot, FIELD_VISUAL_KEYS); }
+export const packWeaponShot = fieldPacker(FIELD_VISUAL_KEYS);
 
 const catalogStyles = new Set(['normal', 'rod', 'sheet', 'crown', 'bubble']);
 export function snapshotWeaponShot(shot) {

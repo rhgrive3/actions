@@ -10,7 +10,7 @@
 // target's size, sample count or format, only on drawing off screen.
 //
 // Results podium: keep the podium at its first frame until its shader
-// programs have linked.
+// programs have linked and the actors have mounted their selected heads.
 //
 // showResults builds new Character instances, drums, confetti and sparkles,
 // then starts renderer.compileAsync for them (resource-adapter.mjs). On the
@@ -50,9 +50,29 @@ export function compileForTarget(renderer, scene, camera, THREE, targetScene = u
 const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
 const NO_CHARS = Object.freeze([]);
 
-// Called by the results warm-up with the compile promise.
+// The studio creates fresh actors, even for looks already used in the match.
+// Their selected faces and hair mount asynchronously. A fast shader link must
+// not reveal the procedural heads while the pack is still being applied.
+// Guard the visual group, not root.visible, which the landing choreography
+// writes every frame. The studio owns and disposes these characters. Native
+// looks without an optional pack need no guard.
+function waitForPodiumLook(character) {
+  const ready = character?._localOctolingHeadReady;
+  if (!ready && !character?.style?.referenceHair) return;
+  const model = character.model;
+  if (!model) return ready;
+  model.visible = false;
+  // A missing pack, failed decode or rejected mount leaves only this slot
+  // empty. A mount after the shared deadline can still join the animation.
+  if (ready) return ready.then(mounted => {
+    if (mounted && !character._sourceMotionDisposed && character.model === model) model.visible = true;
+  });
+}
+
 export function holdResultsUntilLinked(showcase, promise) {
   if (!showcase) return;
+  const heads = showcase.chars?.map(waitForPodiumLook).filter(Boolean);
+  if (heads?.length) promise = Promise.allSettled([promise, ...heads]);
   if (!promise || typeof promise.then !== 'function') { showcase._iwWarmHold = null; return; }
   const hold = { until: now() + HOLD_MAX_MS };
   showcase._iwWarmHold = hold;

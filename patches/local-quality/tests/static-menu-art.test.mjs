@@ -218,7 +218,10 @@ test('composed main and stage-select portraits keep warm, cold and retired DOM o
   const swap=slice('  _swap(name, opts) {','\n  /** mode:');
   const main=slice('  _scr_main() {','\n  _scr_mode() {');
   const setup=slice('  _scr_setup() {','  _portraitInto(host,');
-  assert.match(main,/this\._portraitInto\(avatar, \{ kind: 'head', size: 160/);
+  assert.doesNotMatch(main, /this\._portraitInto\(avatar/, 'the refreshed layout hides the avatar');
+  assert.match(main, /afterMount: \(\) => zevantHomeHero\(this, el, W.id \|\| lo.weapon\)/);
+  const standardMenus = adaptBuildSource('src/ui/menus.js', rawMenus, { designRefresh: false });
+  assert.match(standardMenus, /this\._portraitInto\(avatar, \{ kind: 'head', size: 160/);
   assert.match(setup,/this\._portraitInto\(lookAv, \{ kind: 'head', size: 128/);
   const configs = { main: { kind: 'head', size: 160 }, setup: { kind: 'head', size: 128 } };
   function portraitNode(tag,cls='') {

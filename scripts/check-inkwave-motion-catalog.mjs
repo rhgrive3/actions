@@ -536,6 +536,8 @@ async function runCatalog({ prefix, scenarios, modules, contentHash, footLayout,
   // run match-simulation in the Worker; load the emitted modules here as well.
   const matchOwner = await import(prefix + 'patches/splatoon3/runtime/match-owner.mjs');
   const matchSimulation = await import(prefix + 'patches/splatoon3/runtime/match-simulation.mjs');
+  // Production loads this owner (and its ink log) once a Worker match is running.
+  await import(prefix + 'patches/splatoon3/runtime/native-context-resume.mjs');
   if (typeof matchOwner.prepare !== 'function' || typeof matchSimulation.listen !== 'function') throw Error('Installed match Worker entry mismatch');
   const { FIST_OFFSET, GRIP_HOLE_L } = await import(prefix + 'src/game/character-weapons.js');
   const methods = [Character, Actor, api.WeaponRunner].flatMap(Type => Reflect.ownKeys(Type.prototype).filter(k => typeof Object.getOwnPropertyDescriptor(Type.prototype, k).value === 'function').map(key => [Type.prototype, key, Type.prototype[key]]));

@@ -42,6 +42,7 @@ import {
   workerEventRow,
   takeWorkerBombBirth,
   workerSpecialSnapshot,
+  unpackFaces,
 } from './match-bridge.mjs';
 
 import { bindWorkerLoadout } from './gear.mjs';
@@ -127,6 +128,13 @@ class SimulationPaint extends PaintSystem {
     this._dryU = { uDry: { value: 0 } };
   }
   _pushQuad(face, u0, u1, v0, v1, lu, lv, dn, r, team, seed, kind, sdu, sdv, sa, tn, dt, dripOnly) {
+    // issue570EmitGrowth's body-only pass. Without the flag below it would add
+    // and delete an own method on every landing, and property reads on an object
+    // with a deleted property are no longer cached (JavaScriptCore).
+    if (this._issue570BodyOnlyDepth > 0) {
+      if (dripOnly !== 0) throw new Error('Issue #570 body-only draw expected a native body quad');
+      dripOnly = 2;
+    }
     // The page drops every quad outside the chart and its border. Most quads
     // of running wall drips are such misses: do not send them at all.
     if (borders && missesChart(face, borders[face.id], u0, u1, v0, v1)) return;
@@ -163,6 +171,7 @@ class SimulationPaint extends PaintSystem {
     this.quads = 0;
   }
 }
+SimulationPaint.prototype._pushQuad._iwIssue570Aware = true;
 
 function applyCamera(cam, c) {
   Object.assign(cam, { near: c.near, far: c.far, aspect: c.aspect, fov: c.fov });
@@ -206,11 +215,18 @@ async function init(d) {
     const { seededCall, tickSeed } = await import('../../../src/dev/profile-lab-contract.mjs');
     diagnosticRandom = (tick, fn) => seededCall(Math, tickSeed(d.offlineProfileSeed, tick), fn);
   }
+  if (d.facePack) {
+    d.level.manifest.faces = unpackFaces(...d.facePack);
+    d.facePack = null;
+  }
   if (d.turfPack) await NativeLevel.admitWorkerTurfPack(d.level, d.turfPack, nativeStageBuild, d.optimization);
   verify = d.verify;
   // The page draws its own poses. `verify` compares both sides tick by tick.
   G.poseUnseen = !verify && d.unseenPoses !== false;
   prepareSourceBanks(G.poseUnseen ? withoutUnseenBones : null);
+  // Only this offline Worker builds a cheaper rig. The page still receives
+  // every pose and trigger, and replays them with the full motion bank.
+  G.proceduralBotPoses = G.poseUnseen && d.opts.mode === 'turf' && !d.opts.range && !d.opts.attract && d.opts.roster == null;
   if (!verify) installMatchInsights({ Projectiles, Match, on });
   const input = Object.create(Input.prototype);
   Object.assign(input, {
@@ -279,6 +295,7 @@ async function init(d) {
     weaponBank: () => ({ realOnly: true }),
   };
   G.projectiles._draw = () => {}; // instanced draw buffers live on the main thread
+  G.projectiles.projectileVisuals?.releaseGeometry();
   const m = (game.match = G.match = new Match({ ...d.opts, CharacterClass: Character, input, rig }));
   m._nativeMatchWorker = true;
   if (d.offlineSetup) {
@@ -537,6 +554,10 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null)
       ...(m.state === 'judge' || m.state === 'results' ? { resultInsights: snapshotMatchInsights(m.actors) } : {}),
       yaw: G.rig.yaw,
       pitch: G.rig.pitch,
+      // The friction PlayerController.update() gave the look input. The page
+      // repeats the input that this answer has not used yet.
+      ...(m.controller?.assist?.has
+        ? { lookFriction: 1 - 0.42 * m.controller.assist.closeness * m.controller.assist.strength } : {}),
       enabled: m.controller?.enabled,
       // One scalar only: no private action, device or lock objects. Null is
       // normal reusable charge; a numeric zero still means active/spent.

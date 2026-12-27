@@ -1,7 +1,8 @@
 import { enemyRevealedOnMap } from '../runtime/map-reveal.mjs';
 import { selectedSubCost } from '../runtime/kit-composition.mjs';
 import { projectShotGuide } from '../runtime/weapons-fidelity.mjs';
-import { hudFrameSnapshot } from '../../local-quality/hud-snapshots.mjs';
+import { hudFrameSnapshot, hudSpecialReady } from '../../local-quality/hud-snapshots.mjs';
+import { presentResultPodium } from '../../local-quality/result-continuation.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -76,7 +77,7 @@ for (const won of [true, false]) test(`#295 Turf rank XP stage/cap and native sa
   const f = await fixture(); const src = composed('src/main.js');
   const code = section(src, '  async _judge() {', '\n  _fade(to, ms)');
   const saves = [], outputs = [], G = { teamHex: ['a', 'b'], teamColors: ['a', 'b'], net: null, netm: null };
-  const Game = vm.runInNewContext(`class Game {${code}}; Game`, { G, TEAM_NAMES: ['A','B'], PROGRESSION: f.PROGRESSION, turfExperience: f.turfExperience,
+  const Game = vm.runInNewContext(`class Game {${code}}; Game`, { G, presentResultPodium, TEAM_NAMES: ['A','B'], PROGRESSION: f.PROGRESSION, turfExperience: f.turfExperience,
     saveJSON: (_key, p) => saves.push({ ...p }), setTimeout: () => 0 });
   for (const turf of [0, 99, 100, 199, 200, 499, 500, 1000]) for (const splats of [0, 1, 10]) {
     const a = { team: 0, name: 'a', weaponId: 'shooter', stats: { turf, splats, assists: 2, deaths: 0 }, character: { style: {} }, isLocal: true };
@@ -148,7 +149,7 @@ test('#220/#231 actual Game HUD frame keeps map damage, enemy health visibility,
   f.G.actors = [a, b, enemy]; a.character.root.position.set(-2, 0, 0); b.character.root.position.set(2, 0, 0);
   b.hp = enemy.hp = f.PLAYER.hp;
   const source = composed('src/main.js'), code = section(source, '  _updateHud(dt) {', '\n  // ---------------------------------------------------------------------------------------- touch / gyro');
-  const Game = vm.runInNewContext(`class Game {${code}}; Game`, { G: f.G, PLAYER: f.PLAYER, SUB: f.SUB, THREE: f.THREE, selectedSubCost, projectShotGuide, hudFrameSnapshot, enemyRevealedOnMap,
+  const Game = vm.runInNewContext(`class Game {${code}}; Game`, { G: f.G, PLAYER: f.PLAYER, SUB: f.SUB, THREE: f.THREE, selectedSubCost, projectShotGuide, hudFrameSnapshot, hudSpecialReady, enemyRevealedOnMap,
     mapActorVisible: f.mapActorVisible, buildHealthMarkers: f.buildHealthMarkers, innerWidth: 800, innerHeight: 600, t: x => x });
   const game = new Game(); let frame;
   Object.assign(game, { match: { local: a, actors: f.G.actors, time: 150, duration: 180, state: 'playing', teamSummary: () => [{},{}] },

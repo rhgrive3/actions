@@ -212,6 +212,21 @@ try {
         check(await list.evaluate(el=>el.scrollTop>20),'native finger swipe scrolls the stage list');
         check(await page.evaluate(()=>menus._setup.mapId)===before,'scrolling does not select a different stage');
       }
+      // Some stages cannot host Boss Battle. Start must refuse and say why there,
+      // then work again as soon as a supported stage is chosen.
+      const launch=()=>page.evaluate(()=>{const start=document.querySelector('[data-id="start"]'),reason=document.querySelector('[data-native-rule-reason]');
+        return {disabled:start.disabled,reason:reason&&!reason.hidden&&reason.offsetParent?reason.textContent.trim():''};});
+      let gate=await launch();
+      check(gate.disabled===(gate.reason!==''),'a blocked start always shows its reason');
+      if(gate.disabled) {
+        await page.evaluate(()=>{document.querySelector('[data-id="start"]').click();menus._startMatch();});
+        check(await page.evaluate(()=>!calls.some(c=>c.kind==='start')),'an unsupported stage cannot start');
+        for(const ticket of await page.locator('.iw-ticket').all()) {
+          await ticket.scrollIntoViewIfNeeded();await (touch?ticket.tap():ticket.click());
+          gate=await launch();if(!gate.disabled)break;
+        }
+        check(!gate.disabled&&gate.reason==='','a supported stage unblocks start');
+      }
       const requested=await page.evaluate(()=>({mode:menus._setup.mode,mapId:menus._setup.mapId,time:menus._stageTime(menus._setup.mapId),difficulty:menus._setup.difficulty,duration:menus._setup.duration}));
       await tap('[data-id="start"]');
       await page.evaluate(()=>document.querySelector('[data-id="start"]')?.click());

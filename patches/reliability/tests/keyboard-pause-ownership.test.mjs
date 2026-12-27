@@ -30,7 +30,7 @@ async function boot(){
  f.G.projectiles.update=()=>{};f.G.physics.groundProbe=(_x,_y,_z,_r,_d,_foot,hit)=>{if(hit)hit.hit=false;};
  const Game=vm.runInNewContext('class Game {'+gMethods+'};Game',{G:f.G});
  const game=new Game();
- const Menus=vm.runInNewContext(mHeader+'\nclass Menus {'+mMethods+'};Menus',{document:{activeElement:null},performance:clock,safeCall:fn=>fn()});
+ const Menus=vm.runInNewContext(mHeader+'\nclass Menus {'+mMethods+'};Menus',{G:f.G,document:{activeElement:null},performance:clock,safeCall:fn=>fn()});
  const menus=new Menus(), focus={isConnected:true};
  Object.assign(menus,{current:null,_scr:null,_focus:focus,_binds:new Map([[focus,{accept:()=>menus._resume()}]]),api:{resumeMatch:()=>game.resume()},
   setInputMode(){},_press(){},_sfx(){},show(s){this.current=s;this._shownAt=wall;this._scr=s?{}:null;},_frozen:()=>false});

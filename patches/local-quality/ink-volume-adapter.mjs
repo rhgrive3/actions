@@ -3,7 +3,7 @@
 export function adaptInkVolumes(rel, code, replaceOnce) {
   const patch = (a, b, why) => { code = replaceOnce(code, a, b, 'ink volume: ' + why); };
   if (rel === 'src/fx/fx.js') {
-    code = "import { G } from '../core/ctx.js';\nimport { withSeparatedPresentationRandom } from '../../patches/splatoon3/runtime/clock.mjs';\nimport { InkVolumes } from '../../patches/local-quality/ink-volume/runtime.mjs';\nimport { loadVolumePack, DEFAULT_INK_VOLUME_URLS, HISSEN_FALLBACK_VOLUME_URL } from '../../patches/local-quality/ink-volume/pack.mjs';\n" + code;
+    code = "import { G } from '../core/ctx.js';\nimport { withSeparatedPresentationRandom } from '../../patches/splatoon3/runtime/clock.mjs';\nimport { usesBucketSlosherSheet } from '../../patches/splatoon3/runtime/projectile-visuals.mjs';\nimport { InkVolumes } from '../../patches/local-quality/ink-volume/runtime.mjs';\nimport { loadVolumePack, DEFAULT_INK_VOLUME_URLS, HISSEN_FALLBACK_VOLUME_URL } from '../../patches/local-quality/ink-volume/pack.mjs';\n" + code;
     patch('    this._sq = new Float32Array(96 * 14); this._sqN = 0;\n  }', `    this._sq = new Float32Array(96 * 14); this._sqN = 0;
     // Original source-derived packs are included and enabled on ordinary boot.
     // Optional overrides remain available to the asset registration API/tests.
@@ -19,7 +19,30 @@ export function adaptInkVolumes(rel, code, replaceOnce) {
     patch('  setCollider(fn) { this.collider = fn; }', `  setCollider(fn) { this.collider = fn; }
   async loadInkVolume(name, url, options) {
     const pack = await loadVolumePack(url, options);
-    return this.registerInkVolume(name, pack);
+    (this._inkVolumeSources ||= new Map()).set(name, url);
+    return this.registerInkVolume(name, pack, { reloadable: true });
+  }
+  // A lost context takes the uploaded shapes with it, and their CPU copies are
+  // gone. Until a pack is back its ink is drawn as before the packs had loaded.
+  // A pack that is still on its way registers by itself.
+  reloadInkVolumes() {
+    const sources = [...this._inkVolumeSources || []].filter(([name]) => this.inkVolumes?.assets.has(name));
+    if (this._inkVolumeDisposed || !sources.length) return this.inkVolumeReady;
+    const pending = this.inkVolumeReady, options = { signal: this._inkVolumeAbort?.signal };
+    for (const [name] of sources) this.inkVolumes.unregister(name);
+    const again = ([name, url]) => loadVolumePack(url, options)
+      .then(pack => { withSeparatedPresentationRandom(() => this.registerInkVolume(name, pack, { reloadable: true })); return true; })
+      .catch(error => { this.inkVolumeError ||= String(error); return false; });
+    return this.inkVolumeReady = Promise.all([pending, ...sources.map(again)]).then(results => results.every(Boolean) ? true : null);
+  }
+  usesRollerInk(weapon, id) {
+    const kind = weapon?.behaviorKind || weapon?.kind;
+    return kind === 'roller' || kind === 'brush' || usesBucketSlosherSheet(id);
+  }
+  warmMatchInk(match, current) {
+    if (match.attract || !match.actors?.some(a => !a.rangeTarget &&
+        (!a.sparring || a.sparring.behavior === 'combat') && this.usesRollerInk(a.weapon, a.weaponId))) return null;
+    return this.inkVolumes?.prepareRoller(G.renderer, current);
   }
   requestHissenFallback() {
     if (this._inkVolumeDisposed) return null;
@@ -28,11 +51,16 @@ export function adaptInkVolumes(rel, code, replaceOnce) {
       .then(() => true).catch(error => { this.hissenFallbackError = String(error); return false; });
     return this._hissenFallbackReady;
   }
-  registerInkVolume(name, pack) {
+  registerInkVolume(name, pack, options) {
+    if (!options?.reloadable) this._inkVolumeSources?.delete(name);
     if (this._inkVolumeDisposed) throw Error('FX disposed');
     this.inkVolumes ||= new InkVolumes(this.root, this._light, { capacity: Math.round(128 * Math.min(1, this.q)), triangleBudget: Math.round(600000 * Math.min(1, this.q)) });
+    // Shooter and roller share shader programs. Warm the small shooter pack
+    // as usual, without uploading the whole roller animation on iOS.
+    const mobile = G.game?.mobile ?? G.mobile;
+    if (name === 'roller' && options?.reloadable && mobile?.ios && mobile.touch) options = { ...options, deferUpload: true };
     // New contour resources generate Three UUIDs; never consume the gameplay RNG.
-    return name === 'hissen-fallback' ? withSeparatedPresentationRandom(() => this.inkVolumes.register(name, pack)) : this.inkVolumes.register(name, pack);
+    return name === 'hissen-fallback' ? withSeparatedPresentationRandom(() => this.inkVolumes.register(name, pack, options)) : this.inkVolumes.register(name, pack, options);
   }`, 'shared renderer registration');
     patch('  update(dt, camera) {', '  update(dt, camera) {\n    if (G.match && !G.match.attract && (G.local?.weapon?.sourceMainActor === \'WeaponSlosherDiffusion\' || G.local?.weapon?.sourceMainActor === \'WeaponSlosherDouble\')) this.requestHissenFallback();', 'prewarm only an equipped Hissen/Dread Wringer in an active world');
     patch('    this.dN = 0; this.dGeo.instanceCount = 0;', '    this.inkVolumes?.clear();\n    this.dN = 0; this.dGeo.instanceCount = 0;', 'match reset');
@@ -40,6 +68,9 @@ export function adaptInkVolumes(rel, code, replaceOnce) {
     patch('return { drops: this.dN,', 'return { inkVolumes: this.inkVolumes?.metrics || null, drops: this.dN,', 'telemetry');
   }
   if (rel === 'src/main.js') {
+    patch('    if (m.boss) jobs.push(Promise.resolve(m.boss.model.ready)', `    const inkWarm = G.fx?.warmMatchInk?.(m, () => this.match === m && (!flow || flow.current()));
+    if (inkWarm) jobs.push(inkWarm);
+    if (m.boss) jobs.push(Promise.resolve(m.boss.model.ready)`, 'roster-owned roller warm before admission');
     patch("    await progress(0.85, t('Warming up…'));", "    // Complete the default pack load in the existing warmup phase, before\n    // shader compilation and the first shot.\n    await Promise.all([G.fx.inkVolumeReady, progress(0.85, t('Warming up…'))]);", 'default packs ready before gameplay');
   }
   if (rel === 'src/game/weapons.js') {

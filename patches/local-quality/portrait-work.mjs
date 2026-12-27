@@ -448,6 +448,9 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
     const late = lateProfileWaits.get(this);
     if (late && !hasLiveProfileRequest(late.job)) abandonLateProfileWait(this, late);
     if (suspendPortraitTask(this, overlayModes, G)) return;
+    // Home can mount before the first showcase.update(), and static menus
+    // don't tick it. Start its one-time compile only for live queued work.
+    if (!this._warmState && G.env && this._pq.some(job => job.cbs.length)) this._warmup();
     if (!this._portraitCharacter && this._warmState === 'done' && typeof this._createPortraitCharacter === 'function') {
       this._portraitCharacter = this._createPortraitCharacter();
     }
@@ -558,10 +561,16 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
         this._pflight--; clearInFlight(); console.error('[showcase] portrait read', error); finish(null);
       });
     };
-    const update = () => {
-      animation.time = step / 30;
-      character.update(1 / 30, animation);
-      step++;
+    const fullFigure = job.req.referenceHead === true && job.req.kind?.startsWith('hero');
+    const update = (deadline) => {
+      // Keep all 14 pose steps, but use spare idle time for the large figure
+      // instead of waiting another frame after each cheap step.
+      const limit = fullFigure ? Math.min(14, step + 4) : step + 1;
+      do {
+        animation.time = step / 30;
+        character.update(1 / 30, animation);
+        step++;
+      } while (step < limit && deadline?.timeRemaining?.() > 2);
       if (step < 14) run(update); else run(render);
     };
     const prepare = () => {
@@ -605,8 +614,11 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
         });
         this._lockerPortraitCharacter = character;
         if (locker) character._lockerPreview = true;
-        character.setLod?.(locker ? 'hero' : 'game');
-        character.setDance(job.req.kind === 'body' || job.req.kind === 'heroRoller' ? 'lobby_pose' : 'menu_idle');
+        character.setLod?.(locker || fullFigure ? 'hero' : 'game');
+        character.setDance(fullFigure ? 'weapon_display' : (job.req.kind === 'body' || job.req.kind === 'heroRoller' ? 'lobby_pose' : 'menu_idle'));
+        // A still portrait should not capture part of the transition from
+        // the unarmed idle, which can pull a support hand off the grip.
+        if (fullFigure) character.wDance = 1;
         const ready = character._localOctolingHeadReady;
         if (!ready) {
           if (profileHead) {

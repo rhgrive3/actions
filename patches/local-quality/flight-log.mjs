@@ -1,13 +1,44 @@
 // The last 90 seconds before the graphics connection is lost, one row a second.
-// Plain counters the game keeps anyway: no WebGL call, no per-frame work.
+// The short ring also keeps bursts that disappear between one-second samples.
+// No GL queries, object allocation or scene traversal on the frame path.
+const FRAME_COLUMNS = ['atMs', 'gapMs', 'calls', 'triangles', 'textures', 'geometries', 'programs', 'shots', 'inkInstances', 'inkShapeBytesTotal', 'scalePct'];
+const FRAME_COUNT = 120;
 export const FLIGHT_COLUMNS = Object.freeze(['s', 'frames', 'longestMs', 'jsMs', 'calls', 'ktris', 'textures', 'geometries', 'programs', 'workerLag', 'shots', 'scale', 'hidden']);
 const KEEP = 90;
 export function createFlightLog({ world, env = globalThis, now = () => env.performance?.now?.() ?? 0 }) {
-  const rows = []; let last = null, timer = null;
+  const width = FRAME_COLUMNS.length, recent = new Float64Array(width * FRAME_COUNT);
+  let cursor = 0, used = 0;
+  function frame(time, elapsed) {
+    const G = world(), info = G?.renderer?.info, ink = G?.fx?.inkVolumes;
+    if (!info) return;
+    let i = cursor * width;
+    recent[i++] = Math.round(time);
+    recent[i++] = Math.round(elapsed * 1000);
+    recent[i++] = info.render?.calls ?? -1;
+    recent[i++] = info.render?.triangles ?? -1;
+    recent[i++] = info.memory?.textures ?? -1;
+    recent[i++] = info.memory?.geometries ?? -1;
+    recent[i++] = info.programs?.length ?? -1;
+    recent[i++] = G.projectiles?.list?.length ?? -1;
+    recent[i++] = ink?.metrics?.active ?? -1;
+    recent[i++] = ink?.uploadedShapeBytes ?? -1;
+    recent[i++] = Math.round((G.game?.R?.dynScale ?? 1) * 100);
+    cursor = (cursor + 1) % FRAME_COUNT;
+    used = Math.min(used + 1, FRAME_COUNT);
+  }
+  function recentFrames() {
+    const rows = [];
+    for (let i = 0; i < used; i++) {
+      const start = ((cursor + FRAME_COUNT - used + i) % FRAME_COUNT) * width;
+      rows.push(Array.from(recent.subarray(start, start + width)));
+    }
+    return { columns: FRAME_COLUMNS.slice(), rows };
+  }
+  const rows = []; let last = null, timer = null, sampledAt = null;
   const sample = () => {
     const G = world(), game = G?.game, driver = game?.platform?.driver, info = G?.renderer?.info;
     if (!driver || !info) return;
-    const at = now(), here = { frames: driver.metrics.frames, work: game._iwWorkAcc || 0, n: game._iwWorkN || 0 };
+    const at = sampledAt = now(), here = { frames: driver.metrics.frames, work: game._iwWorkAcc || 0, n: game._iwWorkN || 0 };
     const w = game.matchWorkerStats, n = last ? here.n - last.n : 0;
     if (last) rows.push([Math.round(at / 1000), here.frames - last.frames, Math.round((driver.metrics.longest || 0) * 1000), n > 0 && here.work >= last.work ? Math.round((here.work - last.work) * 10000 / n) / 10 : null,
       info.render?.calls ?? null, Math.round((info.render?.triangles || 0) / 1000), info.memory?.textures ?? null, info.memory?.geometries ?? null, info.programs?.length ?? null,
@@ -16,7 +47,7 @@ export function createFlightLog({ world, env = globalThis, now = () => env.perfo
     driver.metrics.longest = 0; last = here;
   };
   return {
-    sample, rows: () => rows.slice(),
+    frame, recentFrames, sample, rows: () => rows.slice(), lastAt: () => sampledAt,
     start() { if (timer === null) { timer = env.setInterval?.(sample, 1000) ?? null; timer?.unref?.(); } return this; },
     stop() { if (timer !== null) env.clearInterval?.(timer); timer = null; },
   };
@@ -27,6 +58,7 @@ export function createFlightLog({ world, env = globalThis, now = () => env.perfo
 const RANGE_LOSS_KEY = 'inkwave.practiceGpuLoss';
 const KEEP_EVENTS = 24;
 const KEEP_EVENTS_MS = 12000;
+const SAME_LOSS_MS = 50;
 const EVENTS = ['', 'target-lethal-hit', 'local-lethal-hit', 'other-lethal-hit',
   'target-splat', 'local-splat', 'other-splat'];
 export function lastPracticeContextLoss(env = globalThis) {
@@ -75,25 +107,36 @@ export function createPracticeGraphicsDiagnostics({ game, G, env = globalThis, o
     // interval. When ≥90 s elapse this conservatively omits one old row.
     return borrowed ? borrowed.rows().filter(row => !priorRows.has(row)).slice(1) : flight?.rows() ?? null;
   }
+  /** [time, code] of the last seconds, or null outside a practice match. */
+  function events(at = now()) {
+    if (!match || match !== G.match || !isPracticeMatch(G)) return null;
+    const list = [];
+    // Negative elapsed values are never admitted. Keep old UI records read-only.
+    for (let i = 0; i < length; i++) {
+      const atSlot = (cursor - length + i + KEEP_EVENTS) % KEEP_EVENTS, age = at - times[atSlot];
+      if (age >= 0 && age <= KEEP_EVENTS_MS) list.push([Math.round(times[atSlot]), EVENTS[codes[atSlot]]]);
+    }
+    return list;
+  }
   function lost() {
     if (last || match !== G.match || !isPracticeMatch(G) || G.level?.native) return;
     const wall = env.Date?.now?.() ?? Date.now(), at = now();
-    const source = borrowed || flight, events = [];
-    // Negative elapsed values are never admitted. Keep old UI records read-only.
-    if (match === G.match) for (let i = 0; i < length; i++) {
-      const atSlot = (cursor - length + i + KEEP_EVENTS) % KEEP_EVENTS, age = at - times[atSlot];
-      if (age >= 0 && age <= KEEP_EVENTS_MS) events.push([Math.round(times[atSlot]), EVENTS[codes[atSlot]]]);
-    }
-    source?.sample();
+    const source = borrowed || flight;
+    // context-loss.mjs hears the same loss first and has just closed the shared
+    // log's last interval. A second row would hold no frame and hide the stall.
+    if (source?.lastAt?.() == null || at - source.lastAt() >= SAME_LOSS_MS) source?.sample();
     const value = last = {
       v: 1, lossId: (env.performance?.timeOrigin || wall) + ':' + Math.round(at) + ':' + (++seq),
       at: wall, atMs: Math.round(at), mode: 'practice', stage: 'range', hidden: !!env.document?.hidden,
-      columns: FLIGHT_COLUMNS, log: rows() ?? [], events,
+      columns: FLIGHT_COLUMNS, log: rows() ?? [], events: events(at) ?? [],
     };
     const saved = persist(value);
     if (game.R?._contextLostInMatch) flight?.stop();
     const doc = env.document, overlay = doc?.querySelector?.('.iw-webgl-recovery');
     if (!overlay) return;
+    // The record of every scene (context-loss.mjs) has its button here already, and
+    // holds these events too.
+    if (overlay.querySelector('button.iw-native-gpu-note')) return;
     overlay.querySelector('.iw-practice-loss-copy')?.remove?.();
     const ja = doc.documentElement?.lang?.startsWith('ja');
     const button = doc.createElement('button');
@@ -110,6 +153,7 @@ export function createPracticeGraphicsDiagnostics({ game, G, env = globalThis, o
   }
   return {
     lost,
+    events,
     restored() {
       if (!last || last.restoredMs != null) return;
       // A loss from another tab must not be overwritten by this tab restoring.

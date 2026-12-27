@@ -36,6 +36,11 @@ test('ranged variants own fresh finishes while preserving exact topology, channe
      const black=new f.THREE.Color('#24272a');
      for(let i=0;i<attr.count;i++)assert.deepEqual([attr.getX(i),attr.getY(i),attr.getZ(i)],Array.from(new Float32Array([black.r,black.g,black.b])),id+' sourced fixed string');
      assert.notDeepEqual(Array.from(attr.array),Array.from(b.attributes.color.array));changed++;
+    } else if(id==='Shelter_Focus_01'&&n==='led'&&a==='color'){
+     // The Mk II's indicator is violet (variants-brella-palette-followup.mjs).
+     const violet=new f.THREE.Color('#9e59e3');
+     for(let i=0;i<attr.count;i++)assert.deepEqual([attr.getX(i),attr.getY(i),attr.getZ(i)],Array.from(new Float32Array([violet.r,violet.g,violet.b])),id+' violet indicator');
+     changed++;
     } else if(a!=='color'||n==='ink'||n==='glow'||original.parts[n]?.mat!=='body'&&n!=='body') assert.deepEqual(Array.from(attr.array),Array.from(b.attributes[a].array),id+' unchanged '+n+'.'+a);
     else if(!Buffer.from(attr.array.buffer).equals(Buffer.from(b.attributes[a].array.buffer)))changed++;
    }

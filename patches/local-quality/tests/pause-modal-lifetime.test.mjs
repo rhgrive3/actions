@@ -38,7 +38,7 @@ function fixture({fixed=false,online=false,results=false}={}){
   const methods=[section(source,'  _bind(el, opts = {}) {','\n  /** Pointer'),section(source,'  _openModal({','\n  // ================================================================ building blocks'),section(source,'  _btn({','\n  _panel('),section(source,'  _back() {','\n  _titleGo('),section(source,'  _resume() {','\n  /** Live match')].join('\n');
   const timers=[];const document=new Element('document');document.hidden=false;
   const env={document,performance:{now:()=>1000},getComputedStyle:n=>({opacity:String(n.opacity),borderTopLeftRadius:'4px'}),setTimeout:(fn,delay)=>{const t={fn,delay};timers.push(t);return t;},clearTimeout(){},requestAnimationFrame:()=>0,cancelAnimationFrame(){},addEventListener(){},console};
-  const Menus=vm.runInNewContext('class Menus {'+methods+'\n_swap(){}\n_updateCursor(){}\n}; Menus',{...env,h,splatSVG:()=>'',safeCall:f=>f()});
+  const Menus=vm.runInNewContext('class Menus {'+methods+'\n_swap(){}\n_updateCursor(){}\n}; Menus',{...env,G:{},h,splatSVG:()=>'',safeCall:f=>f()});
   installMenuQuality(Menus,env);
   const m=new Menus(),ui=new Element(),root=new Element(),returnFocus=h('button',{class:'quit'});document.append(ui);ui.append(root);root.append(returnFocus);
   const calls=[];Object.assign(m,{el:ui,cursorEl:new Element(),_cur:{on:false},current:'pause',_scr:{el:root,name:'pause'},_focus:returnFocus,_swapToken:1,_shownAt:0,_binds:new WeakMap(),_input:'touch',_lastMove:0,_stack:['pause'],_sfx(){},_fx(){},_press(){},api:{quitMatch:()=>calls.push('quit'),resumeMatch:()=>calls.push('resume')},show:(name)=>{calls.push('show:'+name);m.current=name;},_setFocus(el){this._focus=el;},_go(name){calls.push('go:'+name);}});
@@ -48,7 +48,7 @@ function fixture({fixed=false,online=false,results=false}={}){
   const prefix=section(source,'  _scr_pause() {','\n    const tilts =');
   const items=vm.runInNewContext('({'+prefix+'\nreturn items;}})',{G:online?{net:{state:'match'}}:{},GLYPHS:new Proxy({},{get:()=>''}),safeCall:f=>f()})._scr_pause.call(m);
   let home=null;
-  if(results){const block=section(source,'    const home = online\n',"\n\n    const el = h('div', { class: 'iw-screen iw-results");home=vm.runInNewContext('function resultHome(){'+block+'\nreturn home;} resultHome',{online,GLYPHS:new Proxy({},{get:()=>''}),safeCall:f=>f()}).call(m);root.append(home);m.api.toMainMenu=()=>calls.push('home');}
+  if(results){const block=section(source,'    const home = online\n','\n    const keepGoing =');home=vm.runInNewContext('function resultHome(){'+block+'\nreturn home;} resultHome',{online,GLYPHS:new Proxy({},{get:()=>''}),safeCall:f=>f()}).call(m);root.append(home);m.api.toMainMenu=()=>calls.push('home');}
   const open=()=>{if(results)physicalTap(home);else items.find(x=>x.id==='quit').accept();const modal=m._modal;return{modal,buttons:modal.querySelectorAll('[data-nav]')};};
   return{m,calls,timers,open,physicalTap,dispatch,returnFocus,home};
 }

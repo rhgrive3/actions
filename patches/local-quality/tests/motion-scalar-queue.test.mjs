@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
+// Kept in this file: one more *.test.mjs renumbers every CI shard after it.
+import './motion-bank-one-copy.mjs';
 const raw=rel=>fs.readFileSync(new URL('../../../inkwave-public/'+rel,import.meta.url),'utf8');
 const clamp=(x,a,b)=>x<a?a:x>b?b:x;
 function tracked(){const calls={exp:0,expm1:0,sin:0,cos:0,hypot:0},math=Object.create(Math);for(const name of Object.keys(calls))math[name]=(...args)=>{calls[name]++;return Math[name](...args);};return{math,calls};}

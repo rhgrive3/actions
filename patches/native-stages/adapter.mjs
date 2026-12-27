@@ -304,7 +304,7 @@ const game = new Game();`);
   once('    if (!face?.atlas || dn >= g.R || face.cu <= 0 || face.cv <= 0) continue;', '    if (!face?.atlas || dn >= g.R || face.cu <= 0 || face.cv <= 0 || (isNative && face.nativeEmpty)) continue;');
   once('    if (nextDripOffsets && face.wall && (r / Math.max(g.R, 1e-3)) > 0.3) nextDripOffsets.push(n);', '    if (nextDripOffsets && face.wall && (r / Math.max(g.R, 1e-3)) > 0.3 && (!isNative || nativeAncillaryCanClaim(g.R, dn, face.atlas.ppm, true))) nextDripOffsets.push(n);');
   if(code.includes('function visitAncillaryCell('))
-    once(' const previousOrder=paint._paintOwnershipOrder[index]||0;',' if(paint.level?.native&&paint.dead[index]){visit[index]=stamp;return 1;}\n const previousOrder=paint._paintOwnershipOrder[index]||0;');
+    once(' const previousOrder=paint._paintOwnershipOrder[index]||0;',' if(paint.level?.native&&paint.dead[index]){visit[cellOffset]=stamp;return 1;}\n const previousOrder=paint._paintOwnershipOrder[index]||0;');
   else
     once('      const previousOrder = paint._paintOwnershipOrder[index] || 0;', '      if (isNative && paint.dead[index]) { visit[index] = stamp; return true; }\n      const previousOrder = paint._paintOwnershipOrder[index] || 0;');
   once('    const cellArea = face.cu * face.cv;', '    if (isNative && !nativeAncillaryCanClaim(g.R, dn, face.atlas.ppm, true)) continue;\n    const cellArea = face.cu * face.cv;');

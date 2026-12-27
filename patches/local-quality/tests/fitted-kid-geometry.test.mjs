@@ -32,7 +32,7 @@ const { Character } = await import(new URL('src/game/character.js', root));
 const { BONE_INDEX } = await import(new URL('src/game/character-geo.js', root));
 const original = await import(mountURL);
 const fitted = await import(mountURL + '?composed');
-const { dropUnusedVertices } = await import(new URL('../fitted-kid-geometry.mjs', import.meta.url));
+const { cloneForFit, dropUnusedVertices } = await import(new URL('../fitted-kid-geometry.mjs', import.meta.url));
 
 G.settings = { quality: 'medium', shadows: false };
 globalThis.fetch = async (url) => new Response(readFileSync(new URL(url)));
@@ -114,4 +114,47 @@ test('compaction keeps order and leaves fully used or unsupported geometry alone
   assert.equal(dropUnusedVertices(THREE, full).attributes.position, position);
   const grouped = make([0, 1, 2]); grouped.addGroup(0, 3, 0);
   assert.equal(dropUnusedVertices(THREE, grouped).attributes.position.count, 5);
+});
+
+test('a fit reads unchanged stock arrays through its own attributes and leaves the stock bytes alone', async () => {
+  const hash = (g) => Object.entries({ ...g.attributes, index: g.index }).map(([name, a]) => [name, Buffer.from(a.array.slice().buffer).toString('base64')]);
+  const plain = await mount(original), stocks = [];
+  for (const set of plain.ch.lodSets) if (set) for (const part of PARTS) stocks.push(set.meshes[part]);
+  plain.model.unmount();
+  const before = stocks.map((mesh) => [mesh.geometry, hash(mesh.geometry)]);
+  const { ch, model } = await mount(fitted);
+  let shared = 0;
+  {
+    const fit = ch.meshes.cloth.geometry;
+    const stock = before.map(([g]) => g).find((g) => g.attributes.aCloth?.array === fit.attributes.aCloth?.array);
+    assert.ok(stock, 'the garment shares its unchanged arrays');
+    for (const [name, a] of Object.entries(fit.attributes)) {
+      assert.notEqual(a, stock.attributes[name], name + ' has its own GL buffer');
+      const same = a.array === stock.attributes[name].array;
+      assert.equal(same, !['position', 'normal'].includes(name), name);
+      if (same) shared += a.array.byteLength;
+    }
+    assert.equal(fit.index.array, stock.index.array);
+    assert.notEqual(fit.index, stock.index);
+  }
+  assert.ok(shared > 100000, String(shared));
+  assert.deepEqual(before.map(([g]) => hash(g)), before.map(([, h]) => h));
+  model.unmount(); ch.dispose();
+  assert.deepEqual(before.map(([g]) => hash(g)), before.map(([, h]) => h));
+  plain.ch.dispose();
+});
+test('compaction gives back only the private whole copies', () => {
+  const stock = new THREE.BufferGeometry();
+  stock.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0], 3));
+  stock.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 1, 2, 2, 3, 3], 2));
+  stock.setIndex([0, 1, 2, 1, 2, 3]);
+  const fit = cloneForFit(THREE, stock, ['position']), whole = fit.attributes.position.array;
+  assert.equal(fit.attributes.uv.array, stock.attributes.uv.array);
+  fit.setIndex([1, 2, 3]);
+  dropUnusedVertices(THREE, fit);
+  assert.equal(whole.byteLength, 0);
+  assert.equal(stock.attributes.position.count, 4);
+  assert.deepEqual([...stock.attributes.uv.array], [0, 0, 1, 1, 2, 2, 3, 3]);
+  assert.deepEqual([...stock.index.array], [0, 1, 2, 1, 2, 3]);
+  assert.deepEqual([...fit.attributes.uv.array], [1, 1, 2, 2, 3, 3]);
 });

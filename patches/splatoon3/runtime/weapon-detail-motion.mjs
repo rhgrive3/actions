@@ -111,6 +111,14 @@ function activeSpecial(ch, T) {
 function withRecoil(ch, fn, a, b, args) {
   const original = ch.hold, tune = recoil[ch.weaponKind];
   if (!enabled(ch) || !tune || !original) return args ? fn.apply(ch, args) : fn.call(ch, a, b);
+  if (ch.proceduralBotPose) {
+    // Only the impulse and the spring coefficients need the tuned values.
+    // The Worker rig reads all remaining fields from its native hold.
+    const previous = ch._botRecoil;
+    ch._botRecoil = tune;
+    try { return args ? fn.apply(ch, args) : fn.call(ch, a, b); }
+    finally { ch._botRecoil = previous; }
+  }
   const state = recoilOverlayState(ch), depth = state.depth;
   state.depth = depth + 1;
   try {

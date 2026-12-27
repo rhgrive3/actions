@@ -9,9 +9,9 @@ const source=fs.readFileSync(new URL('./material-handoff.test.mjs',import.meta.u
 assert.match(source,/import\s*\{claimPreloadedMusic,cancelPreloadedMusic\}\s*from\s*['"]\.\.\/\.\.\/splatoon3\/runtime\/audio\/music-preload-owner\.mjs['"]/);
 const start=source.indexOf('function aliasScope('),end=source.indexOf('\nfunction attractMethod(',start);
 assert.ok(start>=0 && end>start,'extract the actual fixture alias mapper only');
-const claim=()=>{},cancel=()=>{},other=()=>{};
+const claim=()=>{},cancel=()=>{},other=()=>{},retire=()=>{};
 const aliasScope=vm.runInNewContext('('+source.slice(start,end)+')',
- {claimPreloadedMusic:claim,cancelPreloadedMusic:cancel,T:{},assert});
+ {retireSupersededContextResult:retire,claimPreloadedMusic:claim,cancelPreloadedMusic:cancel,T:{},assert});
 const imports='import{claimPreloadedMusic as Mt,cancelPreloadedMusic as rt}from"./music-preload-owner.mjs";import{other as ot}from"./other.mjs";';
 
 test('import aliases preserve default fixture-scope function bindings',()=>{

@@ -8,13 +8,28 @@ const MAPS = ['map', 'alphaMap', 'normalMap', 'roughnessMap', 'emissiveMap'];
 // material with any of them never leads, and cannot equal one without.
 const UNSUPPORTED = ['envMap', 'lightMap', 'aoMap', 'bumpMap', 'displacementMap', 'metalnessMap'];
 // Everything a source material can change that reaches a uniform or GL state.
-const EQUAL = ['opacity', 'roughness', 'metalness', '_alphaTest', 'emissiveIntensity', 'envMapIntensity', ...UNSUPPORTED,
-  'side', 'transparent', 'blending', 'blendSrc', 'blendDst',
-  'blendEquation', 'blendSrcAlpha', 'blendDstAlpha', 'blendEquationAlpha', 'blendAlpha', 'depthFunc', 'depthTest', 'depthWrite',
-  'colorWrite', 'alphaToCoverage', 'premultipliedAlpha', 'stencilWrite',
-  'dithering', 'wireframe', 'fog', 'toneMapped', 'vertexColors', 'flatShading', 'clipShadows', 'clipIntersection', 'normalMapType'];
-const PROPS = ['lightsStateVersion', 'outputColorSpace', 'environment', 'envMap', 'fog', 'toneMapping', 'needsLights',
-  'numClippingPlanes', 'numIntersection', 'lightProbeGrid', 'receiveShadow'];
+// Written out: looking 50 fields up by name was a third of the time this whole
+// path takes, and boxed every number on the way.
+const equalMaterial = (a, b) =>
+  a.opacity === b.opacity && a.roughness === b.roughness && a.metalness === b.metalness && a._alphaTest === b._alphaTest &&
+  a.emissiveIntensity === b.emissiveIntensity && a.envMapIntensity === b.envMapIntensity &&
+  a.envMap === b.envMap && a.lightMap === b.lightMap && a.aoMap === b.aoMap && a.bumpMap === b.bumpMap &&
+  a.displacementMap === b.displacementMap && a.metalnessMap === b.metalnessMap &&
+  a.side === b.side && a.transparent === b.transparent && a.blending === b.blending && a.blendSrc === b.blendSrc && a.blendDst === b.blendDst &&
+  a.blendEquation === b.blendEquation && a.blendSrcAlpha === b.blendSrcAlpha && a.blendDstAlpha === b.blendDstAlpha &&
+  a.blendEquationAlpha === b.blendEquationAlpha && a.blendAlpha === b.blendAlpha &&
+  a.depthFunc === b.depthFunc && a.depthTest === b.depthTest && a.depthWrite === b.depthWrite &&
+  a.colorWrite === b.colorWrite && a.alphaToCoverage === b.alphaToCoverage && a.premultipliedAlpha === b.premultipliedAlpha &&
+  a.stencilWrite === b.stencilWrite && a.dithering === b.dithering && a.wireframe === b.wireframe && a.fog === b.fog &&
+  a.toneMapped === b.toneMapped && a.vertexColors === b.vertexColors && a.flatShading === b.flatShading &&
+  a.clipShadows === b.clipShadows && a.clipIntersection === b.clipIntersection && a.normalMapType === b.normalMapType &&
+  !a.map === !b.map && !a.alphaMap === !b.alphaMap && !a.normalMap === !b.normalMap &&
+  !a.roughnessMap === !b.roughnessMap && !a.emissiveMap === !b.emissiveMap;
+const equalProps = (a, b) =>
+  a.lightsStateVersion === b.lightsStateVersion && a.outputColorSpace === b.outputColorSpace && a.environment === b.environment &&
+  a.envMap === b.envMap && a.fog === b.fog && a.toneMapping === b.toneMapping && a.needsLights === b.needsLights &&
+  a.numClippingPlanes === b.numClippingPlanes && a.numIntersection === b.numIntersection &&
+  a.lightProbeGrid === b.lightProbeGrid && a.receiveShadow === b.receiveShadow;
 const STAGE = 'native-source-display'; // group name set by native-render.mjs
 const INSTALLED = Symbol.for('inkwave.native-draw-runs.v1');
 
@@ -77,11 +92,9 @@ export function installNativeDrawRuns(renderer) {
     if (material !== M) {
       const p = L.epoch.get(material), q = L.props;
       if (p.currentProgram !== L.program || p.__version !== material.version) return null;
-      for (let i = 0; i < PROPS.length; i++) if (p[PROPS[i]] !== q[PROPS[i]]) return null;
-      for (let i = 0; i < EQUAL.length; i++) if (material[EQUAL[i]] !== M[EQUAL[i]]) return null;
+      if (!equalProps(p, q) || !equalMaterial(material, M)) return null;
       if (!material.color.equals(M.color) || !material.emissive.equals(M.emissive) || !material.normalScale.equals(M.normalScale) ||
         material.clippingPlanes !== M.clippingPlanes) return null;
-      for (let i = 0; i < MAPS.length; i++) if (!material[MAPS[i]] !== !M[MAPS[i]]) return null;
       for (let i = 0; i < L.slots.length; i++) {
         const t = material[L.slots[i][0]], tp = L.epoch.get(t);
         if (!tp.__webglTexture || tp.__version !== t.version || !plainTransform(t)) return null;

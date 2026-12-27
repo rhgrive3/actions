@@ -43,6 +43,19 @@ test('native ShadowCache replacement reuses, resizes, releases and unhooks on di
   cache.dispose(); cache.dispose(); assert.equal(gl.framebuffers.size, 0); assert.equal(listeners.size, 0); assert.equal(renderer.shadowMap.render, original);
 });
 
+test('shadow cache restores MSAA draw depth after blits, including the render-to-texture fallback', () => {
+  const gl = mockGL(), msaa = {}, resolved = {};
+  const current = { samples: 4, __webglFramebuffer: resolved, __webglMultisampledFramebuffer: msaa };
+  const cache = new api.ShadowCache({ shadowMap: { render() {} }, getContext: () => gl,
+    getRenderTarget: () => current, properties: { get: o => o } });
+  cache._rebind();
+  assert.equal(gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), msaa);
+  delete current.__webglMultisampledFramebuffer;
+  cache._rebind();
+  assert.equal(gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), resolved);
+  cache.dispose();
+});
+
 test('restore abandons invalidated handles without delete calls and rehooks Three shadow owner', () => {
   const gl = mockGL(), listeners = new Map(), original = () => {}, restored = () => {};
   const renderer = { shadowMap: { render: original }, getContext: () => gl,
