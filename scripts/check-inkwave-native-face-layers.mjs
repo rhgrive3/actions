@@ -3,7 +3,7 @@
 // masks. INKWAVE_NATIVE_AUDIT_ARRAYS may supply missing LFS files by stage ID.
 // --save-masks=DIR exports these masks for check-inkwave-native-depth-browser.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { auditChunk } from './lib/inkwave-native-audit-chunk.mjs';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { nativeFixture } from '../patches/native-stages/tests/fixture.mjs';
@@ -37,10 +37,7 @@ function stageData(id){
     const value=data[key]=new TypedArray(length),bytes=new Uint8Array(value.buffer);
     let offset=0;
     for(const chunk of chunks){
-      const extra=process.env.INKWAVE_NATIVE_AUDIT_ARRAYS;
-      const path=extra&&join(extra,id,chunk.file);
-      const buffer=readFileSync(path&&existsSync(path)?path:join(dir,chunk.file));
-      assert.equal(createHash('sha256').update(buffer).digest('hex'),chunk.sha256,id+'/'+chunk.file);
+      const buffer=auditChunk(id,chunk);
       bytes.set(buffer,offset);
       offset+=buffer.byteLength;
     }

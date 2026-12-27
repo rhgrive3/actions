@@ -31,9 +31,10 @@ export const UUID_COMPARISON = Object.freeze({
   // updates widened to whole 4-byte units in #2355. The directional PCF
   // color format and omission of unused resolve depth change only GPU storage,
   // with no RNG calls. #2366 adds only geometry registration counters and the
-  // call that uploads an ink batch before its first draw (no RNG use). Further
+  // call that uploads an ink batch before its first draw. #2380 releases linked shader sources, and
+  // #2379 traces uploads, registrations and disposal (no RNG use). Further
   // Three composition changes need a fresh review.
-  composedModule: '1a49c5600d2bdbaa388a4883c96ca30bcc127abe97f209942916dfae1f4d5c6b',
+  composedModule: 'e39792d8d24ff82befbc21eb43ad7084979ffb411dca43c04ca4208537526583',
   raw: '6e3595cd58d4704e8fc823e6c9f6b85a955dd56e5448561444d04176e283cf45',
   isolated: 'fd6aba4bb49e5544f860931c8379242980552c3bc6e453a850d356bf4db99760',
   relativePath: 'vendor/three/build/three.module.js',

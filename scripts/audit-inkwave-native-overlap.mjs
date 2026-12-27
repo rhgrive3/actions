@@ -1,7 +1,7 @@
 // Node scripts/audit-inkwave-native-overlap.mjs [stage ...]
 // Use the actual display plan, including existing baked and runtime corrections.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { auditChunk } from './lib/inkwave-native-audit-chunk.mjs';
 import { prepareNativeZFightingPlan } from '../patches/native-stages/runtime/native-zfighting.mjs';
 import { faceDepths, faceLayers, encodeLayers } from './lib/inkwave-face-layers.mjs';
 import { scanOverlap } from './lib/inkwave-face-overlap.mjs';
@@ -17,11 +17,7 @@ if (!stages.length) stages.push(...readdirSync(root).filter(id => id !== 'packs'
 for (const id of stages) {
   const dir = new URL(id+'/',root), {manifest:m,arrays} = JSON.parse(readFileSync(new URL('stage.json',dir)));
   const get = (name,ctor) => {
-    const buffer = Buffer.concat(arrays[name].chunks.map(c => {
-      const v = readFileSync(new URL(c.file,dir));
-      if (createHash('sha256').update(v).digest('hex') !== c.sha256) throw Error(id+'/'+c.file+' checksum error. Fetch Git LFS geometry.');
-      return v;
-    }));
+    const buffer = Buffer.concat(arrays[name].chunks.map(chunk=>auditChunk(id,chunk)));
     return new ctor(buffer.buffer,buffer.byteOffset,buffer.byteLength/4);
   };
   const vb = get('vertices',Float32Array), ib = get('indices',Uint32Array);

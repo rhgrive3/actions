@@ -37,6 +37,11 @@ export async function load(url, context, nextLoad) {
     let source = await fs.readFile(legacy
       ? new URL('./fixtures/props-before-direct-migration.js.txt', import.meta.url)
       : target, 'utf8');
+    // Compare the same authored fan housing on both sides. Its exposed
+    // surface stayed fixed, but its buried back moved clear of the hub.
+    if (legacy) source = source.replace(
+      "B.cyl('paint', 'ink', 0.34, 0.03, 0, yt - 0.01, 0.0, { seg: 24 });",
+      "B.cyl('paint', 'ink', 0.34, 0.02, 0, yt - 0.005, 0.0, { seg: 24 });");
     if (!legacy) source = adaptQualitySource('src/world/props.js', source);
     if (target.searchParams.get('practice') === 'true') {
       const registration = new URL('./fixtures/pr183/props.mjs', import.meta.url).href;

@@ -2,7 +2,7 @@
 // positions with contrasting emissive materials, then reverse draw order.
 // Inspect the center crop in both orders, also requiring actual two-face
 // coverage and the intended winner. Run from repo root with LFS geometry.
-import {createHash} from 'node:crypto';
+import { auditChunk } from './lib/inkwave-native-audit-chunk.mjs';
 import {chromium} from 'playwright';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
@@ -14,11 +14,7 @@ for(const [id,pair] of [['brinewater',[323,13,376,269]],['lemuria',[21,15,15,150
  const path='native-prebuilt/'+id+'/';
  const {manifest:m,arrays}=JSON.parse(readFileSync(path+'stage.json'));
  const read=(name,ctor)=>{
-   const buffer=Buffer.concat(arrays[name].chunks.map(x=>{
-     const data=readFileSync(path+x.file);
-     assert.equal(createHash('sha256').update(data).digest('hex'),x.sha256,path+x.file);
-     return data;
-   }));
+   const buffer=Buffer.concat(arrays[name].chunks.map(chunk=>auditChunk(id,chunk)));
    return new ctor(buffer.buffer,buffer.byteOffset,buffer.byteLength/4);
  };
  const v=read('vertices',Float32Array),i=read('indices',Uint32Array);

@@ -8,7 +8,7 @@
 // texture sampling, animation or glass/underlay compositing.
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import { auditChunk } from './lib/inkwave-native-audit-chunk.mjs';
 import {chromium} from 'playwright';
 import {prepareNativeZFightingPlan} from '../patches/native-stages/runtime/native-zfighting.mjs';
 import {isOpaquePlate} from '../patches/native-stages/runtime/native-solid-plates.mjs';
@@ -65,11 +65,7 @@ for(const {id,pairs,exact,coplanar,near} of inputs){
  assert.equal(pairs?.length,exact+coplanar+near,'use --pairs when generating the input');
  const dir='native-prebuilt/'+id+'/',{manifest:m,arrays}=JSON.parse(fs.readFileSync(dir+'stage.json'));
  const load=(name,ctor)=>{
-  const bytes=Buffer.concat(arrays[name].chunks.map(c=>{
-   const chunk=fs.readFileSync(dir+c.file);
-   assert.equal(createHash('sha256').update(chunk).digest('hex'),c.sha256,id+'/'+c.file);
-   return chunk;
-  }));
+  const bytes=Buffer.concat(arrays[name].chunks.map(chunk=>auditChunk(id,chunk)));
   return new ctor(bytes.buffer,bytes.byteOffset,bytes.byteLength/4);
  };
  const vertices=load('vertices',Float32Array),indices=load('indices',Uint32Array);
