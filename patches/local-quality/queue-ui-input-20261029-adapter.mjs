@@ -147,7 +147,9 @@ export function adaptQueueUiInput20261029(rel, code) {
     } else {
       for (const p of connectedPads) if (p.mapping === 'standard') { pad = p; break; }
       if (!pad) pad = connectedPads[0] || null;
-    }`, `    let firstPad = null, firstStandard = null, standardPad = null;
+    }`, '    const pad = this.selectGamepad(pads);', 'share the canonical selection with the results dialog');
+    patch('  pollPad() {', `  selectGamepad(pads, previous = this.pad) {
+    let firstPad = null, firstStandard = null, standardPad = null;
     let leftPad = null, rightPad = null, leftCount = 0, rightCount = 0;
     for (const p of pads) {
       if (!p || !p.connected) continue;
@@ -161,7 +163,10 @@ export function adaptQueueUiInput20261029(rel, code) {
       }
     }
     const pad = standardPad || (leftCount === 1 && rightCount === 1 && leftPad.index !== rightPad.index
-      ? inkwaveJoyConPair(leftPad, rightPad, this.pad) : firstStandard || firstPad);`, 'single-pass Joy-Con candidate selection');
+      ? inkwaveJoyConPair(leftPad, rightPad, previous) : firstStandard || firstPad);
+    return pad;
+  }
+  pollPad() {`, 'single-pass read-only Joy-Con candidate selection');
   }
   if (rel === 'src/main.js') {
     patch('    const tA = performance.now();', `    const measureCPU = !!(this.settings?.debugMode || this.platform?.profilerEnabled ||

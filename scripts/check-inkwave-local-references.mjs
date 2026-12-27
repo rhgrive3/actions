@@ -131,7 +131,7 @@ export const SOURCE_SITE_REFERENCES = Object.freeze([
     "inputKey": "loading-cache/runtime/startup.mjs",
     "sourceInputKey": "upstream/local-hair/game-boot.mjs",
     "sourceSha256": "15fade306572486eecea4c2998dd4309888b5656659b4f2ebffb93f14f979ae7",
-    "targetSha256": "85f6aa5e9d981ab551eb360da135a11a5ec32b3fecfd49f2430cd7aea46186e4"
+    "targetSha256": "f30e4372df1dd6c9e65b4d46775fe34317035b8e9a4494fcb0553afbc98d3c25"
   },
   {
     "source": "inkwave-public/src/game/showcase.js",

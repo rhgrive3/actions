@@ -68,6 +68,9 @@ export function installTeamSignals({ G, PlayerController, HUD, on, emit }) {
   };
 
   on?.('splatted', (e) => {
+    // Worker replies replay splats for presentation and carry their own
+    // authoritative Ouch events. Only the simulation schedules a Bot reply.
+    if (G.match?._presentingWorkerReply) return;
     const v = e?.victim;
     if (v?.bot && !v.remote) state.pendingOuch.push({ actor: v, at: state.clock + BOT_OUCH_DELAY });
   });

@@ -44,7 +44,7 @@ test('editing a composed source rule input changes the receipt and drops install
  const candidate=fs.mkdtempSync(path.join(os.tmpdir(),'iw-turf-old-pack-'));
  try{
   const sourceRoot=new URL('../../../inkwave-public/',import.meta.url);
-  for(const file of ['src/config.js','src/world/level.js','src/world/maps.js',
+  for(const file of ['src/config.js','src/game/physics.js','src/world/level.js','src/world/maps.js',
    'vendor/three/build/three.module.js','vendor/three/build/three.core.js']){
    const dest=path.join(stageRoot,file);
    fs.mkdirSync(path.dirname(dest),{recursive:true});
@@ -58,6 +58,12 @@ test('editing a composed source rule input changes the receipt and drops install
   const after=turfRulesSha(stageRoot);
   assert.notEqual(after,before);
   assert.equal(readTurfPack('reviewed',digest,digest,after,candidate),null);
+  fs.copyFileSync(new URL('src/world/level.js',sourceRoot),path.join(stageRoot,'src/world/level.js'));
+  assert.equal(turfRulesSha(stageRoot),before);
+  fs.appendFileSync(path.join(stageRoot,'src/game/physics.js'),'\n// edited upstream footing rule\n');
+  const changedFooting=turfRulesSha(stageRoot);
+  assert.notEqual(changedFooting,before);
+  assert.equal(readTurfPack('reviewed',digest,digest,changedFooting,candidate),null);
  }finally{fs.rmSync(stageRoot,{recursive:true,force:true});fs.rmSync(candidate,{recursive:true,force:true});}
 });
 

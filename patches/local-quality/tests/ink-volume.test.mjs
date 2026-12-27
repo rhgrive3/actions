@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { buildInkMesh } from '../ink-volume/mesh.mjs';
 import { decodeVTF } from '../ink-volume/vtf.mjs';
 import { unpackVolumes } from '../ink-volume/pack.mjs';
@@ -87,7 +88,7 @@ test('pack reader rejects corrupt/unaligned ranges and wrong lengths', () => {
   assert.throws(() => unpackVolumes({ schema: 'inkwave-volume-v1', byteLength: 5, patterns: [] }, new ArrayBuffer(4)));
 });
 async function api() {
-  return fixture({ fullRuntime: true, productionComposition: true, realProjectiles: true, extraExports: "export { InkVolumes, animationFrame } from './patches/local-quality/ink-volume/runtime.mjs'; export { captureRollerVolume, submitRollerVolume } from './patches/local-quality/ink-volume/roller.mjs'; export { FX } from './inkwave-public/src/fx/fx.js'; export function setInkVolumeTestURL(v){globalThis.INKWAVE_INK_VOLUME_URL=v;} export const inkBufferTypes={Uint8Array,Uint16Array,Uint32Array,Int16Array,Float32Array};" });
+  return fixture({ fullRuntime: true, productionComposition: true, realProjectiles: true, extraExports: "export { InkVolumes, animationFrame } from './patches/local-quality/ink-volume/runtime.mjs'; export { captureRollerVolume, submitRollerVolume } from './patches/local-quality/ink-volume/roller.mjs'; export { FX } from './inkwave-public/src/fx/fx.js'; export function setInkVolumeTestURL(v){globalThis.INKWAVE_INK_VOLUME_URL=v;} export function setInkVolumeTestTransport(controller,fetcher){globalThis.AbortController=controller;globalThis.fetch=fetcher;} export const inkBufferTypes={Uint8Array,Uint16Array,Uint32Array,Int16Array,Float32Array};" });
 }
 test('frame boundaries, instanced reuse, pose/position coupling, culling, capacity fallback and exact resource disposal', async () => {
   const f = await api(), { rgba, w, h } = authored();
@@ -153,17 +154,91 @@ test('frame boundaries, instanced reuse, pose/position coupling, culling, capaci
   engine.dispose(); engine.dispose(); assert.equal(root.children.length, 0); assert.equal(engine.metrics.bytes, 0); for (const r of resources) assert.equal(disposals.get(r), 1);
   assert.throws(() => engine.register('later', { schema: 'inkwave-volume-v1', patterns: [pattern] }));
   // A boot completion promise must not retain the returned asset/buffer graph
-  // after GPU disposal. Also reject a configured load that finishes too late.
+  // after GPU disposal. Restore the real loader for the lifetime checks below.
   f.setInkVolumeTestURL('/authorized-test-pack');
-  const originalLoad=f.FX.prototype.loadInkVolume;
-  f.FX.prototype.loadInkVolume=async()=>({resources});
-  const fx=new f.FX(new f.THREE.Scene(),{quality:.25});
-  assert.equal(await fx.inkVolumeReady,true,'boot completion retains status, not asset handles');fx.dispose();assert.equal(fx.inkVolumeReady,null);
-  let finish;const pending=new Promise(resolve=>{finish=resolve;});
-  f.FX.prototype.loadInkVolume=async function(){await pending;return this.registerInkVolume('late',{schema:'inkwave-volume-v1',patterns:[pattern]});};
-  const late=new f.FX(new f.THREE.Scene(),{quality:.25}),ready=late.inkVolumeReady;late.dispose();finish();
-  assert.equal(await ready,null);assert.match(late.inkVolumeError,/disposed/);assert.equal(late.inkVolumes,undefined);assert.equal(late.inkVolumeReady,null);
-  f.FX.prototype.loadInkVolume=originalLoad;f.setInkVolumeTestURL(undefined);
+  const originalLoad = f.FX.prototype.loadInkVolume;
+  try {
+    f.FX.prototype.loadInkVolume = async () => ({ resources });
+    const fx = new f.FX(new f.THREE.Scene(), { quality: .25 });
+    assert.equal(await fx.inkVolumeReady, true, 'boot completion retains status, not asset handles');
+    fx.dispose();
+    assert.equal(fx.inkVolumeReady, null);
+  } finally {
+    f.FX.prototype.loadInkVolume = originalLoad;
+  }
+
+  // A transport can still settle across abort. Let a valid synthetic pack and
+  // a manifest 503 arrive after disposal through the actual fetch/pack loader.
+  const binary = new f.inkBufferTypes.Uint8Array(108);
+  new f.inkBufferTypes.Float32Array(binary.buffer, 0, 24).set([
+    0,0,0, 1,0,0, 0,1,0, 0,0,1, 0,0,1, 0,0,1, 0,0, 1,0, 0,1,
+  ]);
+  new f.inkBufferTypes.Uint16Array(binary.buffer, 96, 3).set([0,1,2]);
+  binary.fill(255, 104);
+  const level = { indexBytes: 2, positions: { offset: 0, length: 9 }, normals: { offset: 36, length: 9 },
+    uvs: { offset: 72, length: 6 }, indices: { offset: 96, length: 3 } };
+  const manifest = { schema: 'inkwave-volume-v1', byteLength: binary.length, binary: 'test-pack.bin',
+    binarySHA256: createHash('sha256').update(binary).digest('hex'),
+    patterns: [{ width: 1, height: 1, fps: 30, frames: [{ rgba: { offset: 104, length: 4 }, levels: [level, level] }] }] };
+  let finish, aborts = 0, settledManifests = 0, binaryReads = 0;
+  const pending = new Promise(resolve => { finish = resolve; }), manifestSignals = [];
+  f.setInkVolumeTestTransport(AbortController, async (target, { signal }) => {
+    const url = new URL(target, 'https://inkwave.invalid/');
+    if (url.pathname === '/test-pack.bin') return { ok: true, arrayBuffer: async () => {
+      binaryReads++;
+      return binary.buffer.slice(0);
+    } };
+    assert.ok(url.pathname === '/authorized-test-pack' || url.pathname.endsWith('/shooter/manifest.json'), url.href);
+    manifestSignals.push(signal);
+    signal.addEventListener('abort', () => { aborts++; }, { once: true });
+    await pending;
+    settledManifests++;
+    return url.pathname === '/authorized-test-pack'
+      ? { ok: true, url: url.href, json: async () => manifest }
+      : { ok: false, status: 503 };
+  });
+  const late = new f.FX(new f.THREE.Scene(), { quality: .25 }), ready = late.inkVolumeReady;
+  let lateRegistrations = 0;
+  const originalRegister = late.registerInkVolume;
+  late.registerInkVolume = (...args) => { lateRegistrations++; return originalRegister.apply(late, args); };
+  assert.equal(manifestSignals.length, 2);
+  assert.ok(manifestSignals.every(signal => !signal.aborted));
+  late.dispose();
+  assert.ok(manifestSignals.every(signal => signal.aborted));
+  assert.equal(aborts, 2, 'disposal cancels both outstanding transport requests');
+  finish();
+  assert.equal(await ready, null);
+  assert.equal(settledManifests, 2, 'both late completion paths really settled');
+  assert.equal(binaryReads, 1, 'a verified pack reached the stale-publication boundary');
+  assert.equal(late.inkVolumeError, undefined, 'a retired FX owner must not publish a late diagnostic');
+  assert.equal(lateRegistrations, 0, 'a disposed owner never reaches render registration');
+  assert.equal(late.inkVolumes, undefined, 'a late valid pack must not recreate render assets');
+  assert.throws(() => late.registerInkVolume('late', { schema: 'inkwave-volume-v1', patterns: [pattern] }), /disposed/);
+  assert.equal(late.inkVolumeReady, null);
+  assert.equal(late._inkVolumeAbort, null);
+  for (const map of [late._inkVolumeSources, late._inkVolumeLoads, late._inkVolumeRetry]) assert.equal(map.size, 0);
+
+  // Prove the same synthetic bytes can actually register for a current owner.
+  const verified = new f.FX(new f.THREE.Scene(), { quality: .25 });
+  assert.equal(await verified.inkVolumeReady, null, 'the other manifest still fails');
+  assert.ok(verified.inkVolumes?.assets.has('roller'), 'the exact late pack validates and renders with a live owner');
+  assert.equal(binaryReads, 2);
+  verified.dispose();
+
+  // The same error from a current owner still reports and keeps retryable names.
+  let liveFailures = 0;
+  f.setInkVolumeTestTransport(AbortController, async () => {
+    liveFailures++;
+    return { ok: false, status: 503 };
+  });
+  const live = new f.FX(new f.THREE.Scene(), { quality: .25 });
+  assert.equal(await live.inkVolumeReady, null);
+  assert.match(live.inkVolumeError, /Ink pack HTTP 503/);
+  assert.deepEqual([...live._inkVolumeRetry.keys()].sort(), ['roller', 'shooter']);
+  assert.equal(await live.reloadInkVolumes(), null);
+  assert.equal(liveFailures, 4, 'a current owner really retries both failed names');
+  live.dispose();
+  f.setInkVolumeTestURL(undefined);
 });
 test('actual composed Roller shots retain gameplay data and use the live native VFX mesh', async () => {
   const f=await api(),actor=f.make('roller');f.G.physics.segment=(_a,_b,h)=>{h.hit=false;return h;};

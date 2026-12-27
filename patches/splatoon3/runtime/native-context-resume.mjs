@@ -182,7 +182,7 @@ export function createContextResume(game, G, applyQuality, env = globalThis) {
     // The clouds drift: bake the sky for the moment it had when the stage loaded.
     const { uTime } = G.env.U, now = uTime.value, baked = G.env._envBakeTime ?? now;
     uTime.value = baked;
-    try { R._rebuildContextTargets(); }
+    try { R._rebuildContextTargets(current, true); }
     finally {
       uTime.value = now;
       G.env._envBakeTime = baked;

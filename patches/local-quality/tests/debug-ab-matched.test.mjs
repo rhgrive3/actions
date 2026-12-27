@@ -17,7 +17,7 @@ const dynMethod=compiled.slice(compiled.indexOf('  _dynRes(dt) {'),compiled.inde
 assert.ok(dynMethod.includes('d.t < 4')&&dynMethod.includes('stepDown(s)'));
 
 function harness() {
-  let t=0,last=null;
+  let t=0,last=null,counters={};
   const handlers=new Map();
   const element=()=>({children:[],style:{},dataset:{},addEventListener(){},appendChild(n){this.children.push(n);},remove(){}});
   const doc={hidden:false,body:element(),documentElement:{lang:'ja'},createElement:element,
@@ -36,13 +36,13 @@ function harness() {
   const tracer={lastFrameMetrics:()=>last,gpuMode:'whole-frame'};
   const debug=installDebugAB({probe:{},tracer,game,env:{document:doc,__G:G},now:()=>t});
   const next=(ms=25)=>{
-    t+=ms;game._dynRes(ms/1000);last={scale:R.dynScale,frameGapMs:ms,workMs:3,cpu:{render:1}};
+    t+=ms;game._dynRes(ms/1000);game.perf=counters;last={scale:R.dynScale,frameGapMs:ms,workMs:3,cpu:{render:1}};
     debug.frame();
   };
   const run=(ms,period)=>{for(let i=0;i*ms<period;i++) next(ms);};
   const trial=(kind,ms)=>{assert.ok(debug.start(kind));run(ms,6000);};
   const status=()=>doc.body.children[0].children.at(-1).textContent;
-  return {doc,handlers,game,G,R,original,tracer,debug,next,run,trial,status};
+  return {doc,handlers,game,G,R,original,tracer,debug,next,run,trial,status, counters(v){ counters=v; }};
 }
 
 test('same scene under a real dynamic-resolution overload remains comparable at the captured density',()=>{
@@ -200,4 +200,24 @@ test('fixed sweep allows normal backing-pixel rounding at fractional device dens
   assert.deepEqual(x.drawConditions,[]);
   assert.ok(Number.isFinite(x.phases.fire.highMinusLowFrameGapP95Ms));
   h.debug.dispose();
+});
+
+test('a missing draw counter does not appear as an A/B improvement, while measured zero is valid',()=>{
+  for(const [idle,fire,delta] of [
+    [{calls:160,tris:320000},{},[null,null]],
+    [{},{calls:160,tris:320000},[null,null]],
+    [{calls:160,tris:320000},{calls:0,tris:0},[-160,-320000]],
+    [{calls:160,tris:320000},{calls:160},[0,null]],
+  ]){
+    const h=harness();
+    try{
+      h.counters(idle);h.trial('idle',20);
+      h.counters(fire);h.trial('fire',30);
+      const row=h.debug.comparison();
+      assert.equal(row.status,'compared');
+      assert.deepEqual([row.delta.avgDrawCalls,row.delta.avgTriangles],delta);
+      const report=JSON.parse(buildCompactProfilerReport(null,row));
+      assert.deepEqual([report.ab.delta.avgDrawCalls,report.ab.delta.avgTriangles],delta);
+    }finally{h.debug.dispose();}
+  }
 });

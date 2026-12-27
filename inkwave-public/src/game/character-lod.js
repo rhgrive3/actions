@@ -60,7 +60,7 @@ export function ditherMaterial(base, fadeU) {
 // ------------------------------------------------------------------------------------------------
 // Far tier: bone-aware vertex clustering
 // ------------------------------------------------------------------------------------------------
-const _farCache = new WeakMap();
+const _farCache = new WeakMap(), _farUniformInkCache = new WeakMap();
 const _vtxSigCache = new WeakMap();
 function getVertexSigs(src) {
   let sigs = _vtxSigCache.get(src);
@@ -341,11 +341,22 @@ function compactFarVertices(g) {
 const triCount = (g) => (g.index ? g.index.count : g.attributes.position.count) / 3;
 
 /** Far-tier version of `geo`, decimated to ≲ `target` triangles (cached per source geometry). */
-export function farGeometry(geo, target) {
+export function farGeometry(geo, target, inkMesh = null) {
   if (!geo || !geo.attributes || !geo.attributes.position) return geo;
-  let c = _farCache.get(geo);
+  const ink = inkMesh?.material;
+  // Only the native, untextured, uniform-colour held-ink pass ignores these
+  // channels. Generic LODs and any custom colour/depth owner keep full geometry.
+  const uniformInk = inkMesh?.isMesh === true && !inkMesh.isSkinnedMesh && !inkMesh.isInstancedMesh &&
+    !inkMesh.customDepthMaterial && !inkMesh.customDistanceMaterial &&
+    ink?.isMeshStandardMaterial === true && ink.name === 'iw-ink-physical' &&
+    !ink.vertexColors && !ink.map && !ink.alphaMap && !ink.displacementMap && !ink.alphaTest && !ink.transparent &&
+    ink.onBeforeCompile === THREE.Material.prototype.onBeforeCompile &&
+    ink.customProgramCacheKey === THREE.Material.prototype.customProgramCacheKey &&
+    !Object.keys(geo.morphAttributes).length;
+  const cache = uniformInk ? _farUniformInkCache : _farCache;
+  let c = cache.get(geo);
   if (c) return c;
-  if (triCount(geo) <= target) { _farCache.set(geo, geo); return geo; }
+  if (triCount(geo) <= target) { cache.set(geo, geo); return geo; }
   // cell size from the surface density, then one correction step (triangle count ∝ 1 / cell²)
   const sigs = getVertexSigs(geo);
   let cell = 0.018;
@@ -356,12 +367,18 @@ export function farGeometry(geo, target) {
   }
   const g = clusterDecimate(geo, cell, top);
   if (geo.userData.iwCompactFarVertices === true) compactFarVertices(g);
-  _farCache.set(geo, g);
+  if (uniformInk) {
+    // A newly generated object is ours; passthrough/source/near/export
+    // geometry keeps its authored channels and exact object identity.
+    g.deleteAttribute('color');
+    g.deleteAttribute('aMat');
+  }
+  cache.set(geo, g);
   if (g !== geo && typeof geo.addEventListener === 'function') {
     const onDispose = () => {
       if (typeof geo.removeEventListener === 'function') geo.removeEventListener('dispose', onDispose);
-      if (_farCache.get(geo) === g) {
-        _farCache.delete(geo);
+      if (cache.get(geo) === g) {
+        cache.delete(geo);
         g.dispose();
       }
     };

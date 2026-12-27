@@ -5,7 +5,7 @@ import { createFrameFences, frameAheadSelector, PlatformFrameDriver } from '../p
 
 // A model of the measured case, not of a real iPad: the display callback of a
 // frame comes at the first refresh after the GPU has finished drawing it.
-function run({ cpu, gpu, ahead = true, ms = 4000, cap = 60, stop = null }) {
+function run({ cpu, gpu, ahead = true, ms = 4000, cap = 60, stop = null, timerLateness = 0 }) {
   let now = 0, id = 0, gpuFree = 0, running = 0, inside = false;
   const events = [], frames = [], fences = [];
   const at = (time, run) => { const e = { time, key: ++id, run }; events.push(e); return e.key; };
@@ -13,7 +13,7 @@ function run({ cpu, gpu, ahead = true, ms = 4000, cap = 60, stop = null }) {
   const refresh = 1000 / 60, nextRefresh = t => Math.ceil((t + 1e-6) / refresh) * refresh;
   const env = { document: { hidden: false }, performance: { now: () => now }, Date: { now: () => now },
     requestAnimationFrame: cb => { const t = nextRefresh(Math.max(now, gpuFree)); return at(t, () => cb(t)); }, cancelAnimationFrame: cancel,
-    setTimeout: (cb, delay) => at(now + Math.max(1, delay), cb), clearTimeout: cancel,
+    setTimeout: (cb, delay) => at(now + timerLateness + Math.max(1, delay), cb), clearTimeout: cancel,
     MessageChannel: class { constructor() { this.port1 = { close() {} }; this.port2 = { postMessage: data => at(now, () => this.port1.onmessage?.({data})), close() {} }; } } };
   const gl = { SYNC_GPU_COMMANDS_COMPLETE: 1, SYNC_STATUS: 2, SIGNALED: 3, UNSIGNALED: 4, flush() {}, isContextLost: () => false,
     fenceSync: () => { const f = { at: gpuFree }; fences.push(f); return f; }, deleteSync: f => { f.deleted = true; },
@@ -71,4 +71,65 @@ test('off by default; the run-time value wins over the query', () => {
   const pick = (frameAhead, search = '') => frameAheadSelector({ frameAhead }, { location: { search } })();
   assert.equal(pick(undefined), false); assert.equal(pick(undefined, '?iwFrameAhead=1'), true);
   assert.equal(pick(false, '?iwFrameAhead=1'), false); assert.equal(pick(true), true);
+});
+
+test('on-time display callbacks retire sync handles even when the early timer never runs', () => {
+  for (const cap of [30, 60]) for (const ms of [2000, 4000, 8000]) {
+    const off = run({ cpu: 2, gpu: 2, ahead: false, cap, ms, timerLateness: .5 });
+    const on = run({ cpu: 2, gpu: 2, ahead: true, cap, ms, timerLateness: .5 });
+    assert.equal(off.fences.length, 0);
+    assert.equal(on.driver.metrics.ahead, 0);
+    assert.deepEqual(on.frames.map(f => f.start), off.frames.map(f => f.start));
+    assert.ok(on.fences.length > 2);
+    assert.ok(on.fences.filter(f => !f.deleted).length <= 2);
+    on.driver.stop();
+    assert.ok(on.fences.every(f => f.deleted));
+  }
+});
+
+test('bounded FIFO agrees with the complete queue without extra queries or GPU waits', () => {
+  for (const limit of [0, 1, 2, 4]) {
+    let tick = 0, lastSignal = 0, queries = 0, lossQueries = 0;
+    const created = [], deleted = new Set();
+    const gl = {
+      SYNC_STATUS: 1, SIGNALED: 2, UNSIGNALED: 3, SYNC_GPU_COMMANDS_COMPLETE: 4, flush() {},
+      fenceSync: () => { const at = lastSignal = Math.max(lastSignal, tick) + tick % 4 + 1; const f = { at }; created.push(f); return f; },
+      deleteSync: f => { assert.ok(!deleted.has(f)); deleted.add(f); },
+      getSyncParameter: f => { queries++; assert.ok(!deleted.has(f)); return tick >= f.at ? 2 : 3; },
+      clientWaitSync: () => assert.fail('waited for the GPU'),
+      isContextLost() { lossQueries++; return false; },
+    };
+    const queue = createFrameFences(() => gl, limit);
+    for (; tick < 600; tick++) {
+      if (tick % 13 < 7) {
+        const before = queries; queue.mark();
+        assert.equal(queries, before, 'recording a fence does not poll the GPU');
+      }
+      if (tick % 17 < 4) {
+        const before = lossQueries;
+        assert.equal(queue.room(), created.filter(f => tick < f.at).length <= limit);
+        assert.equal(lossQueries, before, 'a room probe adds no context-loss query');
+      }
+      assert.ok(created.length - deleted.size <= limit + 1);
+    }
+    queue.clear(); assert.equal(created.length, deleted.size);
+  }
+});
+
+test('swapping a live GL context releases only its own handles; a lost context does not receive deletes', () => {
+  const mock = () => {
+    const made = [], deleted = [];
+    const gl = { lost: false, isContextLost() { return this.lost; }, flush() {},
+      fenceSync() { const f = {}; made.push(f); return f; },
+      deleteSync(f) { assert.ok(made.includes(f)); deleted.push(f); } };
+    return { gl, made, deleted };
+  };
+  const a = mock(), b = mock(), c = mock(); let current = a.gl;
+  const q = createFrameFences(() => current);
+  q.mark(); q.mark(); current = b.gl;
+  assert.equal(q.room(), false);
+  q.mark(); assert.deepEqual(a.deleted, a.made);
+  b.gl.lost = true; current = c.gl; assert.equal(q.room(), false);
+  q.mark(); assert.equal(b.deleted.length, 0);
+  q.clear(); assert.deepEqual(c.deleted, c.made);
 });

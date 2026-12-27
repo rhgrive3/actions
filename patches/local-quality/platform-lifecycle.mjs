@@ -164,13 +164,25 @@ export function frameAheadSelector(game, env = globalThis) {
 export function createFrameFences(context, limit = 1) {
   let gl = null;
   const fences = [];
+  const clear = () => {
+    if (gl && !gl.isContextLost?.()) for (const fence of fences) gl.deleteSync(fence);
+    fences.length = 0;
+  };
   return {
     mark() {
       const current = context();
-      if (current !== gl) { fences.length = 0; gl = current; }
-      if (!gl?.fenceSync || gl.isContextLost?.()) return;
+      if (current !== gl) { clear(); gl = current; }
+      if (!gl?.fenceSync) return;
+      if (gl.isContextLost?.()) { fences.length = 0; return; }
       const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      if (fence) fences.push(fence);
+      if (fence) {
+        fences.push(fence);
+        // On-time rAF may always cancel the timer before room() can run.
+        // FIFO commands make the latest limit + 1 fences sufficient: if none
+        // have signalled there is no room; if one has, all older ones completed.
+        // Releasing a sync handle does not wait for or cancel its GPU commands.
+        if (fences.length > limit + 1) gl.deleteSync(fences.shift());
+      }
       gl.flush();
     },
     room() {
@@ -178,7 +190,7 @@ export function createFrameFences(context, limit = 1) {
       while (fences.length && gl.getSyncParameter(fences[0], gl.SYNC_STATUS) === gl.SIGNALED) gl.deleteSync(fences.shift());
       return fences.length <= limit;
     },
-    clear() { if (gl && !gl.isContextLost?.()) for (const fence of fences) gl.deleteSync(fence); fences.length = 0; },
+    clear,
   };
 }
 

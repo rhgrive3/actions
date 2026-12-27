@@ -56,9 +56,19 @@ export function adaptQueuedBugRecovery(rel, input, once) {
       'local lobby preferences satisfy the existing wire admission');
     patch("duration: g?.settings?.matchLength || MATCH.defaultDuration", "duration", 'finite saved lobby duration');
     patch("difficulty: g?.settings?.difficulty || 'normal'", "difficulty", 'known saved lobby difficulty');
+    const guards = "installLobbyGuards(NetSession, p => typeof p.weapon === 'string' && validMeUpdate(p, WEAPONS), ";
+    if (code.includes(guards)) patch(guards + '{ G });', guards + `{
+  G, validLobby: l => validLobbySnapshot(l, [...MAPS, { id: 'depot' }], WEAPONS, TEAM_PALETTES.length),
+  validStart: (s, d) => s._startRejection(d) === null,
+});`, 'share START preflight with the guest handoff');
     // The reliability net layer has already inserted its room-attempt / transport
     // guard before this adapter runs. Validate before *any* state or timer mutation.
-    patch("  async _begin(cfg) {\n",
+    const admission = '  _startRejection(cfg) {';
+    if (code.includes(admission)) patch(admission, `${admission}
+    if (!validStartRoster(cfg?.roster, this.myId, WEAPONS, cfg?.mode, this.hostId))
+      return { message: 'Invalid match roster: own player missing or roster malformed' };`,
+      'pure roster admission before starting state or deferral');
+    else patch("  async _begin(cfg) {\n",
       "  async _begin(cfg) {\n    if (!validStartRoster(cfg?.roster, this.myId, WEAPONS, cfg?.mode, this.hostId)) {\n      this._emit('error', { message: 'Invalid match roster: own player missing or roster malformed' });\n      return false;\n    }\n",
       'reject missing local roster before starting state/READY');
   }

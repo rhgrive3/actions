@@ -861,6 +861,11 @@ export function beginFidelityWallDrop(system, p, hit) {
   // The view can receive contact and part of the fall in one Worker reply.
   // Keep the exact transition point without feeding it back to simulation.
   state.contactX = p.pos.x; state.contactY = p.pos.y; state.contactZ = p.pos.z;
+  // A first view can arrive after this hit, when velocity is already down.
+  // Keep the incoming bearing for young main muzzle FX only, not for motion.
+  if (p.type === 'shot' && !p.s3SpecialWeapon && p.age < 4 / 60 && DAMAGE_FALLOFF_FAMILIES.includes(source.w.kind)) {
+    state.muzzleX = p.vel.x; state.muzzleY = p.vel.y; state.muzzleZ = p.vel.z;
+  }
   // #975: the wall-impact footprint is NOT the subsequent wall-drop shock.
   // 2.2 source units is the verified wall-impact value exported with Issue #975;
   // the pinned top-level 1.3 / 1.0 / 0.6 drop record remains unchanged.

@@ -78,7 +78,7 @@ function prepareLastFrameScore(engine) {
   basket.openTimer = 10;
   // A small clam crosses the open goal during the final clock interval.
   engine.rule.state.clams = [{
-    id: 'last-frame-clam', kind: 'small', team: null, ownerTeam: 0, thrower: 'thrower',
+    id: 'last-frame-clam', kind: 'small', team: null, ownerTeam: 0, thrower: 'thrower', passTo: null,
     pos: [10, 0.55, 0], velocity: [0, 0, 0], grounded: false,
     age: 0, expiresIn: 10, persistent: false, counterPower: false, bounces: 0,
   }];

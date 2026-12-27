@@ -20,6 +20,55 @@ export function adaptMatchHud(rel,code) {
     return once(code,"ring.style.animationDuration = `${Math.max(0.2, p.respawn || PLAYER.respawnTime)}s`;", "ring.style.display = 'none';",'squad countdown ring hidden');
   }
   if(rel==='src/ui/menus.js') {
+    code=region(code,'  _matchSnapshot() {','  // ================================================================ SCREEN: results',s=>{
+      // This is the pause screen's own live roster, distinct from network or
+      // Worker state and the results owner below. Upstream remains immutable.
+      s=once(s,
+        "      if (m && !m.attract && Array.isArray(m.actors) && m.actors.length) {\n",
+        "      if (m && !m.attract && Array.isArray(m.actors)) {\n",
+        "empty live roster");
+      s=once(s,
+        "        const [a, b] = this._accent();\n",
+        "        const [a, b] = this._accent();\n        // Actor identity survives roster reordering and is not a display name.\n        // The screen keeps only tokens, never a retired actor or match.\n        const keys = this._pauseActorKeys ||= new WeakMap();\n",
+        "weak actor identity store");
+      s=once(s,
+        "            try { sp = !!x.specialReady(); spf = x.specialFrac ? x.specialFrac() : 0; } catch (e) { /* optional */ }\n",
+        "            try { sp = !!x.specialReady(); spf = x.specialFrac ? x.specialFrac() : 0; } catch (e) { /* optional */ }\n            let key = keys.get(x);\n            if (!key) keys.set(x, key = Symbol());\n",
+        "stable actor token");
+      s=once(s,
+        "              name: x.name, team: x.team | 0, weapon: x.weaponId, alive: x.alive !== false, respawn: x.alive === false ? Math.max(0, +x.respawnTimer || 0) : 0,\n",
+        "              key, name: x.name, team: x.team | 0, weapon: x.weaponId, alive: x.alive !== false, respawn: x.alive === false ? Math.max(0, +x.respawnTimer || 0) : 0,\n",
+        "snapshot carries its token");
+      s=once(s,
+        "      players: demo.map(([team, weapon, alive, respawn, special, specialFrac, turf, splats, deaths], i) => ({ name: names[i], team, weapon, alive, respawn, special, specialFrac, isSelf: i === 0, turf, splats, deaths })),\n",
+        "      players: demo.map(([team, weapon, alive, respawn, special, specialFrac, turf, splats, deaths], i) => ({ key: i, name: names[i], team, weapon, alive, respawn, special, specialFrac, isSelf: i === 0, turf, splats, deaths })),\n",
+        "demo slot token");
+      s=once(s,
+        "    const roster = (team) => {\n      const list = snap.players.filter((p) => p.team === team);\n",
+        "    const roster = (s, team, viewerTeam) => {\n      const list = s.players.filter((p) => p.team === team);\n",
+        "roster uses current snapshot");
+      s=once(s,
+        "        h('div', { class: 'iw-roster__head' }, h('i', { class: 'iw-roster__dot' }), h('span', null, snap.names[team] || TEAM_NAMES[team]), h('em', null, team === selfP.team ? 'YOUR TEAM' : 'RIVALS')),\n",
+        "        h('div', { class: 'iw-roster__head' }, h('i', { class: 'iw-roster__dot' }), h('span', null, s.names[team] || TEAM_NAMES[team]), h('em', null, team === viewerTeam ? 'YOUR TEAM' : 'RIVALS')),\n",
+        "roster header uses current viewer team");
+      s=once(s,
+        "          rosterRows.push({ row, st, name: p.name, team: p.team, sig: '' });\n",
+        "          rosterRows.push({ row, st, key: p.key, team, isSelf: p.isSelf, sig: '' });\n",
+        "row identity and team membership");
+      s=once(s,
+        "    const teams = h('div', { class: 'iw-pteams' }, roster(0), roster(1));\n",
+        "    const teams = h('div', { class: 'iw-pteams' });\n    let rosterViewerTeam;\n    const refreshRoster = (s, viewerTeam) => {\n      let count = 0;\n      for (const p of s.players) if (p.team === 0 || p.team === 1) count++;\n      // A changed actor may use the same name and slot. Rebuild on membership,\n      // never on input array order or a countdown tick; the clock stays mounted.\n      if (viewerTeam === rosterViewerTeam && count === rosterRows.length && rosterRows.every(r =>\n        s.players.some(p => p.key === r.key && p.team === r.team && p.isSelf === r.isSelf))) return;\n      rosterViewerTeam = viewerTeam;\n      rosterRows.length = 0;\n      teams.replaceChildren(roster(s, 0, viewerTeam), roster(s, 1, viewerTeam));\n    };\n",
+        "reconcile roster membership without rebuilding the clock");
+      s=once(s,
+        "      const me = s.players.find((p) => p.isSelf) || selfP;\n",
+        "      const me = s.players.find((p) => p.isSelf) || selfP;\n      refreshRoster(s, me.team);\n",
+        "refresh roster before applying player state");
+      s=once(s,
+        "        const p = s.players.find((x) => x.name === r.name && x.team === r.team);\n",
+        "        const p = s.players.find((x) => x.key === r.key);\n",
+        "read state by actor token");
+      return s;
+    });
     code=once(code,'respawn: x.alive === false ? Math.max(0, +x.respawnTimer || 0) : 0','respawn: x.alive === false ? x.team === m.local?.team ? Math.max(0, +x.respawnTimer || 0) : null : 0','pause snapshot excludes opposing timer');
     code=once(code,'const sig = !p.alive ? `d${Math.ceil(p.respawn)}`', "const sig = !p.alive ? (p.team === me.team ? `d${Math.ceil(p.respawn)}` : 'd')",'pause enemy status cache');
     code=once(code,'<b>${Math.max(1, Math.ceil(p.respawn))}s</b>', "${p.team === me.team ? '<b>' + Math.max(1, Math.ceil(p.respawn)) + 's</b>' : ''}",'pause enemy timer hidden');

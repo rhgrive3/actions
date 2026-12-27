@@ -266,7 +266,7 @@ test('Boss crablet shortcut proves object identity and falls back for mismatched
 test('Clam goal allocation deferral preserves exact goal sampling, boundary scoring and early rejects',async()=>{
   const m=await sourceModule('ranked/clams',false,'export {validTeam,sub,scale,add,clamp,EPS};');
   const old=new Function('validTeam','sub','scale','add','clamp','EPS','CLAM_BARRIER_BREAK_SECONDS','return ({'+before.clamsTryGoal+'})._tryGoal;')(m.validTeam,m.sub,m.scale,m.add,m.clamp,m.EPS,m.CLAM_BARRIER_BREAK_SECONDS);
-  function run(f,x,y,radius,barrier){const reads=[],events=[],clam={id:'c',kind:'power',team:0},goal=[0,0,0];for(let i=0;i<3;i++)Object.defineProperty(goal,i,{get(){reads.push(i);return 0;}});
+  function run(f,x,y,radius,barrier){const reads=[],events=[],clam={id:'c',kind:'power',team:0,passTo:null},goal=[0,0,0];for(let i=0;i<3;i++)Object.defineProperty(goal,i,{get(){reads.push(i);return 0;}});
     const rule=Object.create(m.ClamsRule.prototype);rule.stage={clams:{goalRadius:radius}};rule.state={actorTeams:{},clams:[clam],nextBreakSequence:0,baskets:[{goal,barrierOpen:barrier,tucked:false,cooldown:0},{}]};rule._event=(...a)=>events.push(a);rule._reflect=()=>events.push('reflect');rule._score=(...a)=>events.push(['score',...a]);
     const result=f.call(rule,clam,[x,y,-1],[x,y,1],{});return {result,events,reads,clams:rule.state.clams.length,basket:JSON.parse(JSON.stringify(rule.state.baskets[0]))};}
   for(const x of [-100,0,.95,.95000001,2,NaN])for(const y of [-2,0,.55,2.1,Infinity])for(const radius of [-1,0,.95,101,NaN])for(const barrier of [false,true])assert.deepEqual(run(m.ClamsRule.prototype._tryGoal,x,y,radius,barrier),run(old,x,y,radius,barrier));

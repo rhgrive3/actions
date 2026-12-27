@@ -140,6 +140,13 @@ function refreshStyleRig(c, style, api) {
     c.skeleton.boneInverses = api.getBoneInverses(style).map((matrix) => matrix.clone());
     hairMeta = api.getHairStyle(style).meta;
   }
+  // The bone objects survive a style swap. Remember the new bind positions
+  // without replacing their neutral rotation or retaining a second rig.
+  for (const name of api.BONE_NAMES) {
+    const bone = c.bones[name];
+    rememberObject(c, bone);
+    c._portraitObjects.get(bone).position.copy(bone.position);
+  }
   c.skeleton.update();
   c.hairMeta = hairMeta;
   const v1 = new api.THREE.Vector3(), v2 = new api.THREE.Vector3(), v3 = new api.THREE.Vector3(), v4 = new api.THREE.Vector3();

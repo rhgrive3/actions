@@ -355,7 +355,10 @@ export class ClamsRule {
     let grounded = true;
     if (typeof frame?.floorAt === 'function') {
       const floor = this._floorAt(frame, pos[0], pos[2], pos[1] + 0.25);
-      grounded = floor !== null;
+      // floorAt returns the highest walkable surface below the query, not
+      // necessarily support at the holder's feet. Match the other drop paths:
+      // a lower storey leaves this clam airborne at the drop position.
+      grounded = floor !== null && Math.abs(floor - pos[1]) <= 0.25;
       if (grounded) pos[1] = floor;
     }
     const smallDrop = this._smallDeathDropCount(inv.small);
@@ -541,6 +544,11 @@ export class ClamsRule {
 
   _tryGoal(clam, previous, next, frame) {
     if (clam.kind !== 'power' && clam.kind !== 'small') return false;
+    // Only _throw supplies passTo (null on an ordinary throw). Falling Power
+    // Clams keep their team, and forced ejection sets thrower and ownerTeam
+    // even for small clams to prevent immediate recapture. None of those are
+    // scoring throws. Keep using the existing field sent in ranked snapshots.
+    if (!Object.hasOwn(clam, 'passTo')) return false;
     const team = clam.kind === 'power' ? clam.team : (clam.ownerTeam ?? this.state.actorTeams[clam.thrower]);
     if (!validTeam(team)) return false;
     const basket = this.state.baskets[team];

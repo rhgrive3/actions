@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 const source = fs.readFileSync(new URL('../recovery.js', import.meta.url), 'utf8');
-function fixture({ query = '?map=tidewater#play', offline = false, denied = false, recent = false, sw } = {}) {
+function fixture({ query = '?map=tidewater#play', offline = false, denied = false, recent = false, sw,
+  caches, timer = setTimeout } = {}) {
   const listeners = new Map(), navigations = [], storage = new Map();
   const elements = Object.fromEntries(['inkwave-startup-shell', 'inkwave-startup-retry', 'inkwave-startup-status', 'boot-error']
     .map(id => [id, { hidden: true, style: {}, addEventListener(type, fn) { this[type] = fn; } }]));
@@ -16,13 +17,14 @@ function fixture({ query = '?map=tidewater#play', offline = false, denied = fals
   };
   if (recent) storage.set('inkwave-startup-recovery:/actions/', String(Date.now()));
   const history = { state: { keep: 1 }, replaceState(state, _, url) { this.saved = { state, url }; } };
-  const context = vm.createContext({ URL, Date, Promise, location, navigator, sessionStorage, history, setTimeout,
+  const context = vm.createContext({ URL, Date, Promise, location, navigator, sessionStorage, history,
+    ...(caches ? { caches } : {}), setTimeout: timer,
     window: { isSecureContext: true },
     document: { baseURI: 'https://fixture.invalid/actions/_versions/old/', getElementById: id => elements[id] },
     addEventListener(type, fn) { listeners.set(type, fn); }, removeEventListener(type) { listeners.delete(type); }
   });
   vm.runInContext(source, context);
-  return { api: context.window.__inkwaveRecovery, elements, listeners, navigations, history, storage,
+  return { api: context.window.__inkwaveRecovery, elements, listeners, navigations, history, storage, navigator,
     entryError() { listeners.get('error')({ target: { tagName: 'SCRIPT', type: 'module', src: 'https://fixture.invalid/actions/_versions/old/patches/loading-cache/runtime/startup.mjs' } }); } };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -91,4 +93,134 @@ test('a corrupt 200 entry raises a window error and still recovers before the mo
   const unrelated = fixture();
   unrelated.listeners.get('error')({ filename: 'https://fixture.invalid/neighbor/app.js', error: new SyntaxError('Unexpected token') });
   await tick(); assert.equal(unrelated.navigations.length, 0);
+});
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+test('startup reaching ready cancels a pending automatic SW registration', async () => {
+  const registration = deferred();
+  let updates = 0;
+  const f = fixture({ sw: { register: () => registration.promise }, timer() {} });
+  f.entryError();
+  f.api.ready();
+  registration.resolve({ async update() { updates++; } });
+  await tick();
+  assert.equal(f.listeners.size, 0);
+  assert.deepEqual(f.navigations, []);
+  assert.equal(updates, 0, 'ready retires even the late registration callback');
+});
+
+test('startup reaching ready while updating a worker does not reload', async () => {
+  const update = deferred();
+  let updates = 0;
+  const f = fixture({ sw: { async register() {
+    return { update() { updates++; return update.promise; } };
+  } }, timer() {} });
+  f.entryError();
+  await tick();
+  assert.equal(updates, 1);
+  f.api.ready();
+  update.resolve();
+  await tick();
+  assert.deepEqual(f.navigations, []);
+});
+
+test('ready retires late destructive continuations of a manual recovery', async () => {
+  const update = deferred(), keys = deferred();
+  let skipWaiting = 0, unregistered = 0, reads = 0;
+  const deleted = [];
+  const retry = f => f.elements['inkwave-startup-retry'].click({ preventDefault() {} });
+  const sw = { async register() { return { update: () => update.promise,
+    waiting: { postMessage() { skipWaiting++; } },
+    async unregister() { unregistered++; },
+  }; } };
+  const caches = { keys() { reads++; return keys.promise; }, async delete(name) { deleted.push(name); } };
+  const beforeUpdate = fixture({ query: '?__iw_recover=1', sw, caches, timer() {} });
+  retry(beforeUpdate);
+  await tick();
+  beforeUpdate.api.ready();
+  update.resolve();
+  await tick();
+  assert.deepEqual([skipWaiting, unregistered, reads], [0, 0, 0]);
+  assert.deepEqual(beforeUpdate.navigations, []);
+
+  const beforeKeys = fixture({ query: '?__iw_recover=1', sw, caches, timer() {} });
+  retry(beforeKeys);
+  await tick();
+  assert.deepEqual([skipWaiting, unregistered, reads], [1, 1, 1]);
+  beforeKeys.api.ready();
+  keys.resolve(['inkwave-startup-v2:/actions/:revision', 'unrelated-cache']);
+  await tick();
+  assert.deepEqual(deleted, []);
+  assert.deepEqual(beforeKeys.navigations, []);
+});
+
+test('a broken startup still gets one bounded navigation, ignoring work that settles after the deadline', async () => {
+  const registration = deferred(), timers = [];
+  let updates = 0;
+  const f = fixture({ sw: { register: () => registration.promise }, timer: fn => timers.push(fn) });
+  f.entryError();
+  assert.equal(timers.length, 1);
+  timers.shift()();
+  await tick();
+  assert.equal(f.navigations.length, 1);
+  registration.resolve({ async update() { updates++; } });
+  await tick();
+  assert.equal(f.navigations.length, 1);
+  assert.equal(updates, 0);
+});
+
+test('going offline during recovery does not navigate or disable retry after reconnect', async () => {
+  const update = deferred();
+  const f = fixture({ sw: { async register() { return { update: () => update.promise }; } }, timer() {} });
+  f.entryError();
+  await tick();
+  f.navigator.onLine = false;
+  update.resolve();
+  await tick();
+  assert.deepEqual(f.navigations, []);
+  assert.match(f.elements['inkwave-startup-status'].textContent, /通信が戻って/);
+  f.navigator.onLine = true;
+  f.elements['inkwave-startup-retry'].click({ preventDefault() {} });
+  await tick();
+  assert.equal(f.navigations.length, 1);
+  assert.match(f.navigations[0], /__iw_recover/);
+});
+
+test('a registration timeout revokes late update/skip/unregister before a manual cache phase ends', async () => {
+  const reg = deferred(), keys = deferred(), timers = [], effects = [];
+  const f = fixture({ query: '?map=cargo&__iw_recover=1#menu', sw: { register: () => reg.promise },
+    caches: { keys() { effects.push('keys'); return keys.promise; }, async delete(key) { effects.push(key); } },
+    timer: fn => timers.push(fn) });
+  f.elements['inkwave-startup-retry'].click({ preventDefault() {} });
+  timers.shift()();
+  await tick();
+  reg.resolve({
+    async update() { effects.push('late update'); },
+    waiting: { postMessage() { effects.push('late skipWaiting'); } },
+    async unregister() { effects.push('late unregister'); },
+  });
+  await tick();
+  assert.deepEqual(effects, ['keys']);
+  keys.resolve(['inkwave-startup-v2:/actions/:rev', 'unrelated-cache']);
+  await tick();
+  assert.deepEqual(effects, ['keys', 'inkwave-startup-v2:/actions/:rev']);
+  assert.equal(f.navigations.length, 1, 'still-broken manual retry can repair and navigate once');
+});
+
+test('a cache enumeration that settles at its phase deadline cannot start a late deletion', async () => {
+  const keys = deferred(), timers = [], deleted = [];
+  const f = fixture({ query: '?__iw_recover=1', caches: {
+    keys: () => keys.promise, async delete(key) { deleted.push(key); },
+  }, timer: fn => timers.push(fn) });
+  f.elements['inkwave-startup-retry'].click({ preventDefault() {} });
+  timers.shift()();
+  keys.resolve(['inkwave-startup-v2:/actions/:rev']);
+  await tick();
+  assert.deepEqual(deleted, []);
+  assert.equal(f.navigations.length, 1);
 });

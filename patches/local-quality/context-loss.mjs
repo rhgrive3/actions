@@ -6,6 +6,10 @@ import { createFlightLog, FLIGHT_COLUMNS } from './flight-log.mjs';
 import { estimateGpuMemory } from './gpu-memory-estimate.mjs';
 
 const STORAGE_KEY = 'inkwave.nativeGpuSafety';
+const RESUMED_KEY = STORAGE_KEY + '.resumed.';
+const RESUMED_ID = /^[a-f0-9]{32}$/;
+const MAX_RESUMED_RECORDS = 32;
+const RESUMED_RECORD = 1;
 const LOSS_KEY = 'inkwave.nativeGpuLoss';
 const TIER_TTL_MS = 14 * 24 * 3600 * 1000;
 // iOS/iPadOS ends the WebGL context of a page that is in the background; the
@@ -20,27 +24,91 @@ function storage() {
   try { return globalThis.localStorage || null; } catch { return null; }
 }
 
-function tierFromRecord(raw, now) {
+function tierRecord(raw, now) {
   try {
-    if (!raw) return 0;
+    if (!raw) return null;
     const value = JSON.parse(raw), tier = Math.trunc(Number(value?.tier));
-    if (!Number.isFinite(tier) || tier <= 0 || value.v !== TIER_RECORD) return 0;
-    if (!Number.isFinite(value.at) || now - value.at > TIER_TTL_MS) return 0;
-    return Math.min(NATIVE_GPU_MAX_TIER, tier);
-  } catch { return 0; }
+    if (!Number.isFinite(tier) || tier <= 0 || value.v !== TIER_RECORD) return null;
+    if (!Number.isFinite(value.at) || now - value.at > TIER_TTL_MS) return null;
+    return { tier: Math.min(NATIVE_GPU_MAX_TIER, tier), at: value.at, id: typeof value.id === 'string' && RESUMED_ID.test(value.id) ? value.id : null };
+  } catch { return null; }
 }
 
-/** 0 = default native budget, 1/2 = stepped down after a context loss here. */
-export function nativeGpuTier(store = storage(), now = Date.now()) {
-  try { return tierFromRecord(store?.getItem(STORAGE_KEY), now); } catch { return 0; }
+const timestamp = value => Number.isSafeInteger(value) && value >= 0;
+
+function recoveryPredecessor(raw, loss, now) {
+  try {
+    const receipt = JSON.parse(raw);
+    if (!timestamp(now) || receipt?.v !== RESUMED_RECORD || !timestamp(receipt.at) || receipt.at !== loss.at ||
+        !timestamp(receipt.resumedAt) || receipt.resumedAt < receipt.at || receipt.resumedAt > now) return undefined;
+    const { previous } = receipt;
+    if (previous === null) return loss.tier === 1 ? null : undefined;
+    if (typeof previous !== 'string') return undefined;
+    const prior = JSON.parse(previous);
+    // Validate format independently of TTL: a real predecessor can naturally
+    // expire before the newer loss it preceded.
+    if (prior?.v !== TIER_RECORD || !Number.isInteger(prior.tier) || prior.tier < 1 || prior.tier > NATIVE_GPU_MAX_TIER ||
+        Math.min(NATIVE_GPU_MAX_TIER, prior.tier + 1) !== loss.tier || !timestamp(prior.at) || prior.at > receipt.at ||
+        receipt.at - prior.at > TIER_TTL_MS ||
+        ('id' in prior && (typeof prior.id !== 'string' || !RESUMED_ID.test(prior.id) || prior.id === loss.id))) return undefined;
+    return previous;
+  } catch { return undefined; }
+}
+
+function newTierId() {
+  try {
+    return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+  } catch { return null; } // If ownership cannot be identified, leave the safe tier in place.
 }
 
 function readTierEvidence(store, now) {
   if (!store) return null;
   try {
-    const raw = store.getItem(STORAGE_KEY);
-    return { raw, tier: tierFromRecord(raw, now) };
+    const first = store.getItem(STORAGE_KEY);
+    let raw = first;
+    for (let depth = 0; depth < MAX_RESUMED_RECORDS; depth++) {
+      const record = tierRecord(raw, now);
+      const tier = record?.tier ?? 0;
+      if (!record?.id) return { raw, tier };
+      let resumed;
+      try { resumed = store.getItem(RESUMED_KEY + record.id); }
+      catch { return { raw, tier }; } // unreadable recovery is not evidence for a lower tier
+      if (resumed === null) return { raw, tier };
+      // Only a receipt written by this exact loss can cancel its tier. A missing
+      // or malformed receipt must not be treated as a return to default quality.
+      const previous = recoveryPredecessor(resumed, record, now);
+      if (previous === undefined) return { raw, tier };
+      raw = previous;
+    }
+    return { raw: first, tier: tierRecord(first, now)?.tier ?? 0 };
   } catch { return null; }
+}
+
+/** 0 = default native budget, 1/2 = stepped down after a context loss here. */
+export function nativeGpuTier(store = storage(), now = Date.now()) {
+  return readTierEvidence(store, now)?.tier ?? 0;
+}
+
+function pruneResumed(store, keep, now) {
+  // Only runs on loss recovery, never on a draw. Preserve the current loss's
+  // receipt and the newly written one. Evicting history can only retain a safe tier.
+  try {
+    const current = tierRecord(store.getItem(STORAGE_KEY), now)?.id;
+    const records = [];
+    for (let i = 0; i < store.length; i++) {
+      const key = store.key(i);
+      if (!key?.startsWith(RESUMED_KEY)) continue;
+      const id = key.slice(RESUMED_KEY.length);
+      if (!RESUMED_ID.test(id) || id === keep || id === current) continue;
+      try {
+        const { at } = JSON.parse(store.getItem(key));
+        if (Number.isFinite(at)) records.push({ key, at });
+      } catch { /* foreign or corrupt value */ }
+    }
+    records.sort((a, b) => b.at - a.at);
+    for (let i = 0; i < records.length; i++)
+      if (i >= MAX_RESUMED_RECORDS - 2 || now - records[i].at > TIER_TTL_MS) store.removeItem(records[i].key);
+  } catch { /* bookkeeping is best effort */ }
 }
 
 function saveTierAfterLoss(store, now) {
@@ -48,22 +116,34 @@ function saveTierAfterLoss(store, now) {
   const tierBefore = before?.tier ?? null;
   const requestedTier = Math.min(NATIVE_GPU_MAX_TIER, (tierBefore ?? 0) + 1);
   let tierStatus = store ? 'unconfirmed' : 'storage-unavailable';
-  let after = null;
+  let after = null, rollback = null;
   if (store) {
-    const raw = JSON.stringify({ v: TIER_RECORD, tier: requestedTier, at: now });
+    const id = newTierId();
+    const raw = JSON.stringify({ v: TIER_RECORD, tier: requestedTier, at: now, ...(id ? { id } : {}) });
     try { store.setItem(STORAGE_KEY, raw); }
     catch { tierStatus = 'write-denied'; }
     after = readTierEvidence(store, now);
     if (tierStatus === 'unconfirmed' && after?.raw === raw && after.tier === requestedTier) {
       tierStatus = tierBefore === NATIVE_GPU_MAX_TIER ? 'already-max' : 'saved';
+      const prior = before?.tier ? tierRecord(before.raw, now) : null;
+      const previous = prior ? JSON.stringify({ v: TIER_RECORD, tier: prior.tier, at: prior.at, ...(prior.id ? { id: prior.id } : {}) }) : null;
+      if (before && id && timestamp(now) && (!prior || (timestamp(prior.at) && prior.at <= now))) rollback = resumedAt => {
+        if (!timestamp(resumedAt) || resumedAt < now || resumedAt - now > TIER_TTL_MS) return;
+        // Do not read/modify/write the shared tier key here: another tab may
+        // publish a newer loss between the read and write. Cancel only our ID.
+        try {
+          store.setItem(RESUMED_KEY + id, JSON.stringify({ v: RESUMED_RECORD, at: now, resumedAt, previous }));
+          pruneResumed(store, id, resumedAt);
+        } catch { /* private mode */ }
+      };
     }
   }
-  return { tier: after?.tier ?? null, requestedTier, tierBefore, tierStatus };
+  return { safety: { tier: after?.tier ?? null, requestedTier, tierBefore, tierStatus }, rollback };
 }
 
 export function recordNativeContextLoss(store = storage(), now = Date.now()) {
   // Preserve the requested-tier return value for callers of this helper.
-  return saveTierAfterLoss(store, now).requestedTier;
+  return saveTierAfterLoss(store, now).safety.requestedTier;
 }
 
 const NOTE_CLASS = 'iw-native-gpu-note';
@@ -112,13 +192,16 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
     const native = !!watch.isNative();
     const doc = env.document, at = now(), shown = shownAt(), back = Number.isFinite(shown) ? at - shown : null;
     const background = !!doc?.hidden || (back !== null && back < BACKGROUND_GRACE_MS);
-    const store = storage(), stored = readTierEvidence(store, at), earlier = stored?.raw ?? null, existing = stored?.tier ?? null;
-    const safety = background || !native ? { tier: existing, tierBefore: existing, requestedTier: null, tierStatus: background ? 'skipped-background' : 'skipped-not-native' }
-      : saveTierAfterLoss(store, at);
-    // For a match that went on after this loss: the next one keeps its picture.
-    canvas.__nativeGpuResumed = !native ? null : () => {
-      try { if (earlier === null) storage()?.removeItem(STORAGE_KEY); else storage()?.setItem(STORAGE_KEY, earlier); } catch { /* private mode */ }
-    };
+    const store = storage(), saved = !background && native ? saveTierAfterLoss(store, at) : null;
+    const existing = saved ? null : readTierEvidence(store, at)?.tier ?? null;
+    const safety = saved?.safety ?? { tier: existing, tierBefore: existing, requestedTier: null, tierStatus: background ? 'skipped-background' : 'skipped-not-native' };
+    // A match that went on can cancel just the step-down that this loss saved.
+    const resume = saved?.rollback ? () => {
+      if (canvas.__nativeGpuResumed !== resume) return;
+      canvas.__nativeGpuResumed = null;
+      saved.rollback(now());
+    } : null;
+    canvas.__nativeGpuResumed = resume;
     let detail = null;
     try { detail = watch.describe() ?? describeWorld(world?.()); } catch { /* the renderer is already gone */ }
     let before = null, circumstances = null;
@@ -177,7 +260,11 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
       copy.type = 'button'; copy.className = NOTE_CLASS; copy.textContent = '切れる直前の記録をコピー';
       copy.style.cssText = 'font:14px sans-serif;padding:9px 14px;background:#2b323a;color:#fff;border:1px solid #bbc1c8;border-radius:6px';
       copy.addEventListener?.('click', async () => {
-        try { await env.navigator.clipboard.writeText(JSON.stringify(loss)); copy.textContent = 'コピーしました'; }
+        // The practice listener runs after this one. Include its timing
+        // in the shared copy without altering the saved native report.
+        const practice = copy._iwPracticeLoss;
+        const report = practice ? { ...loss, lossId: practice.lossId, restoredMs: practice.restoredMs } : loss;
+        try { await env.navigator.clipboard.writeText(JSON.stringify(report)); copy.textContent = 'コピーしました'; }
         catch { copy.textContent = 'コピーできませんでした。再読み込み後の計測結果に入ります'; }
       });
       overlay.insertBefore(copy, overlay.querySelector('button'));
@@ -185,5 +272,5 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
     explain();
   };
   canvas.addEventListener('webglcontextlost', lost, false);
-  return () => { canvas.removeEventListener('webglcontextlost', lost, false); flight?.stop(); canvas.__nativeGpuWatch = null; for (const unsubscribe of off) unsubscribe?.(); };
+  return () => { canvas.removeEventListener('webglcontextlost', lost, false); flight?.stop(); canvas.__nativeGpuWatch = canvas.__nativeGpuResumed = null; for (const unsubscribe of off) unsubscribe?.(); };
 }

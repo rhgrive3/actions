@@ -122,7 +122,7 @@ export function installWeaponAudioRuntime(api){
     const o=options(a,e.pos,.55,true);o.pos=finite3(e.pos)?e.pos:undefined;o.priority=58;
     G.audio?.playWeapon?.(id,event,o);
   });
-  listen('weapon:canopy',e=>play(e?.actor,e?.event,e?.pos,.72));
+  listen('weapon:canopy',e=>play(e?.actor,e?.event,e?.pos,e?.volume??.72));
   // Actor.update returns directly on an accepted special and may not tick its
   // WeaponRunner again until the special ends. Stop the recorded phrase at
   // the actual activation edge; preserve the charge latch so a surviving hold

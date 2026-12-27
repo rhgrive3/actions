@@ -358,3 +358,39 @@ test('late staged readback delivers the callback but cannot refill an expired ca
     if (oldRequestIdleCallback === undefined) delete globalThis.requestIdleCallback; else globalThis.requestIdleCallback = oldRequestIdleCallback;
   }
 });
+
+test('consecutive native portraits keep skinned hair geometry after changing only ink color', () => {
+  const { Character, Showcase, THREE } = nativeApi;
+  const style0 = { species: 'inkling', hair: 0, skin: 1, outfit: 2, eyes: 3, hat: 0, brows: 1 };
+  const style3 = { ...style0, hair: 3 };
+  const character = new Character({ name: 'same-style portrait', weapon: 'shooter', style: style0 });
+  function render(style, color) {
+    character.resetPortraitForRequest({ kind: 'head', style, color, weapon: 'shooter' });
+    const animation = Showcase.prototype._anim();
+    for (let i = 0; i < 14; i++) {
+      animation.time = i / 30;
+      character.update(1 / 30, animation);
+    }
+    character.root.updateMatrixWorld(true);
+    character.skeleton.update();
+    const points = [];
+    const position = new THREE.Vector3();
+    for (const set of character.lodSets) if (set) for (const mesh of set.list) {
+      if (!mesh.visible || mesh.userData.iwMat !== 'hair') continue;
+      const count = mesh.geometry.attributes.position.count;
+      for (let i = 0; i < count; i++) points.push(...mesh.getVertexPosition(i, position).toArray());
+    }
+    assert.ok(points.length > 1000, 'exercise actual skinned hair vertices');
+    return points;
+  }
+  try {
+    assert.deepEqual(render(style0, '#ed4e86'), render(style0, '#25b99c'));
+    const first = render(style3, '#ed4e86');
+    assert.deepEqual(render(style3, '#25b99c'), first);
+    render(style0, '#ed4e86');
+    assert.deepEqual(render(style3, '#25b99c'), first);
+  } finally {
+    character.dispose();
+  }
+});
+

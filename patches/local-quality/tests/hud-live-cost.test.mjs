@@ -46,16 +46,38 @@ test('an unchanged frame writes nothing to the rapid-swing button, a change writ
   assert.equal(self.buttons.brushFire, false); assert.equal(self._ptr.size, 0); assert.deepEqual(run(), []);
 });
 
-test('the ready glow fades the very shadow it used to grow into, on a layer of its own', () => {
-  const old = /@keyframes iw-mk-ready \{ 50% \{ box-shadow: ([^;]+); \} \}/.exec(hudCss)[1];
-  const glow = hudCss.slice(hudCss.indexOf(`${ON} .iw-mk.is-ready .iw-mk__tag::before {`)).split('}')[0];
-  assert.ok(glow.includes(`box-shadow: ${old};`));
-  assert.match(glow, /opacity: 0;/); assert.match(glow, /animation: iw-mk-glow 1s ease-in-out infinite;/);
-  assert.match(hudCss, /@keyframes iw-mk-glow \{ 50% \{ opacity: 1; \} \}/);
-  // Same period and easing as before; nothing else owns this pseudo-element.
-  assert.match(hudCss, /\.iw-mk\.is-ready \.iw-mk__tag \{ animation: iw-mk-ready 1s ease-in-out infinite; \}/);
-  assert.equal(hudCss.match(/\.iw-mk__tag::before/g).length, 1);
-  assert.ok(hudCss.includes(`${ON} .iw-ret, ${ON} .iw-mk.is-off .iw-mk__arrow { will-change: transform; }`));
+test('a filled special has no look on roster icons and markers, and the own button is lit without moving', () => {
+  for (const css of [hudCss, mobileCss]) for (const [, sel] of css.matchAll(/([^{}\n]*)\{[^{}]*\}/g))
+    // The one left is the reduced-motion list.
+    if (!sel.startsWith('  ')) assert.doesNotMatch(sel, /\.iw-(?:sq|mk)\.is-ready/, sel);
+  assert.match(hudCss, /\.iw-sq__spark \{[^}]*opacity: 0;/);
+  assert.ok(hudCss.indexOf('\n.iw-sq__you { animation: none; }') > hudCss.indexOf('animation: iw-you 1.4s'));
+  assert.match(mobile, /E\.special\.classList\.toggle\('is-ready', ready\)/);
+  for (const [was, now] of [['.iwm-b--special.is-ready .iwm-b__ico', '{ animation: none; }'], ['.iwm-b--special.is-ready:not(.is-active)::before', '{ animation: none; opacity: .6; }']])
+    assert.ok(mobileCss.startsWith(was + ' ' + now, mobileCss.lastIndexOf(was + ' {')), was);
+  assert.throws(() => adaptHudLiveCost('styles/hud.css', 'x', c => c), /conflict/);
+});
+
+test('a roster icon loses its flash class when its special is used or its player is splatted', () => {
+  const squads = method(hud, '_updSquads', '\n  _buildReticle(');
+  const from = squads.indexOf("el.classList.toggle('is-ready'"), code = squads.slice(from, squads.indexOf("el.classList.toggle('is-self'", from));
+  const flash = squads.split('\n').find(l => l.includes("this._restart(el, 'is-readyflash')"));
+  const classes = new Set(), el = { classList: { add: c => classes.add(c), remove: c => classes.delete(c), toggle: (c, on) => on ? classes.add(c) : classes.delete(c) } };
+  const run = Function('el', 'p', 'wasReady', code + flash), self = { _restart: (e, c) => e.classList.add(c) };
+  let was = false;
+  const step = (specialReady, alive) => { run.call(self, el, { specialReady, alive }, was); was = specialReady; return [...classes].sort(); };
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual(step(true, true), ['is-ready', 'is-readyflash']);
+    assert.deepEqual(step(false, true), [], 'used');
+  }
+  step(true, true); assert.deepEqual(step(true, false), [], 'splatted'); assert.deepEqual(step(true, true), ['is-ready'], 'back with the special kept');
+});
+
+test('an off-screen marker fades its two parts to the same strength as before', () => {
+  const at = sel => { const r = hudCss.split('\n').find(l => l.startsWith(sel + ' {')); return far => Function('return ' + /opacity: (?:calc\((.+)\)|([\d.]+));/.exec(r).slice(1).find(Boolean).replace(/var\(--far, 0\)/g, far))(); };
+  const group = at('.iw-mk'), tagWas = at('.iw-mk.is-off .iw-mk__tag');
+  const off = at(`${ON} .iw-mk.is-off`), tag = at(`${ON} .iw-mk.is-off .iw-mk__tag`), arrow = at(`${ON} .iw-mk.is-off .iw-mk__arrow`);
+  for (const far of [0, .3, 1]) { assert.equal(off(far), 1); assert.ok(Math.abs(tag(far) - group(far) * tagWas(far)) < 1e-9); assert.ok(Math.abs(arrow(far) - group(far)) < 1e-9); }
 });
 
 test('teammate tags change size in steps under 1 %', () => {

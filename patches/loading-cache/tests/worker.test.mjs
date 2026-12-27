@@ -150,6 +150,41 @@ test('uncacheable Vary star fails candidate, not previous snapshot',async()=>{
  const {world}=await installed();const b=makeBuild(REV_B,{'src/main.js':'export const v=2;'});world.serve(b);world.route(asset(REV_B),b.bodies['src/main.js'],200,{Vary:'*'});
  await assert.rejects(world.worker(b).install(),/Uncacheable/);assert(world.maps.has(prefix+REV_A));assert(!world.maps.has(prefix+REV_B));
 });
+test('50MiB aggregate installs without downloading its on-demand assets, and its completion marker is accepted',async()=>{
+ const world=new World(),build=makeBuild();
+ const rels=['assets/gp/first.png','assets/gp/second.png'];
+ const onDemandBytes=50*1024*1024-build.config.declaredBytes;
+ // These are metadata-only on-demand assets: install must not request their bodies.
+ build.config.assets[rels[0]]=[Math.floor(onDemandBytes/2),'a'.repeat(64)];
+ build.config.assets[rels[1]]=[Math.ceil(onDemandBytes/2),'b'.repeat(64)];
+ build.config.declaredBytes+=onDemandBytes;
+ const {worker}=await installed(build,world);
+ assert.equal((await worker.status()).offlineReady,true);
+ assert.equal(world.fetches.filter(row=>row.url.includes('/assets/gp/')).length,0);
+ assert.equal(world.puts.filter(row=>row.url.includes('/assets/gp/')).length,0);
+});
+test('aggregate increase does not permit a response descriptor over the old production allocation limit',async()=>{
+ const world=new World(),build=makeBuild();
+ const rel='assets/oversized.bin';
+ build.config.assets[rel]=[48*1024*1024+1,'a'.repeat(64)];
+ build.config.precache.push(rel);
+ build.config.declaredBytes+=build.config.assets[rel][0];
+ build.bodies[rel]='not a large body';
+ let reads=0;
+ world.serve(build);
+ const fetch=world.fetch;
+ world.fetch=async(input,options)=>{
+  const response=await fetch(input,options);
+  if(world.url(input).endsWith('/'+rel)) {
+   const clone=response.clone.bind(response);
+   response.clone=()=>{reads++;return clone();};
+  }
+  return response;
+ };
+ await assert.rejects(world.worker(build).install(),/Asset integrity mismatch/);
+ assert.equal(reads,0);
+ assert.equal(world.puts.filter(row=>row.url.endsWith('/'+rel)).length,0);
+});
 test('budget checks reject oversize revisions before network or storage writes',async()=>{
  const world=new World(),b=makeBuild();b.config.declaredBytes=REVISION_BUDGET_BYTES+1;await assert.rejects(world.worker(b).install(),/budget/);assert.equal(world.fetches.length,0);assert.equal(world.puts.length,0);
 });

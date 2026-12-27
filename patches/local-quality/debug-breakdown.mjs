@@ -133,12 +133,21 @@ export function summarizeWorker(rows) {
     worst: slowest.slice(0, 5).map(r => ({ ms: round(r.ms), steps: r.steps, top: topScopes(r.scopes) })) };
 }
 
+function captureDrawCounts(block, render) {
+  // Diagnostic-only counters. No retained per-render objects or new GL queries.
+  if (Number.isFinite(render?.calls)) { block.callsSum += render.calls; block.callsN++; }
+  if (Number.isFinite(render?.triangles)) { block.trisSum += render.triangles; block.trisN++; }
+}
+const newBlock = (arm, from) => ({ arm, gap: [], gpu: [], cpu: [], from, callsSum: 0, callsN: 0, trisSum: 0, trisN: 0 });
+
 export function summarizeBlocks(blocks, base = 'base') {
   const fields = ['gap', 'gpu', 'cpu'], arms = {};
   const value = (block, field) => field === 'gap' ? mean(block.gap) : median(block[field]);
   blocks.forEach((block, i) => {
-    const arm = arms[block.arm] ||= { blocks: 0, frames: 0, gap: [], gpu: [], cpu: [], calls: block.calls ?? null, tris: block.tris ?? null, d: { gap: [], gpu: [], cpu: [] } };
+    const arm = arms[block.arm] ||= { blocks: 0, frames: 0, gap: [], gpu: [], cpu: [], callsSum: 0, callsN: 0, trisSum: 0, trisN: 0, d: { gap: [], gpu: [], cpu: [] } };
     arm.blocks++; arm.frames += block.gap.length;
+    if (block.callsN > 0) { arm.callsSum += block.callsSum; arm.callsN += block.callsN; }
+    if (block.trisN > 0) { arm.trisSum += block.trisSum; arm.trisN += block.trisN; }
     for (const f of fields) arm[f].push(...block[f]);
     if (block.arm === base) return;
     let before = null, after = null;
@@ -151,7 +160,11 @@ export function summarizeBlocks(blocks, base = 'base') {
   });
   const out = {};
   for (const [name, a] of Object.entries(arms)) {
-    const row = out[name] = { blocks: a.blocks, frames: a.frames, calls: a.calls, tris: a.tris };
+    // Average the finite readings weighted by their sample counts, not by blocks.
+    const row = out[name] = { blocks: a.blocks, frames: a.frames,
+      calls: a.callsN ? round(a.callsSum / a.callsN) : null,
+      tris: a.trisN ? round(a.trisSum / a.trisN) : null,
+      callsN: a.callsN, trisN: a.trisN };
     for (const f of fields) {
       row[f] = a[f].length ? { mean: round(mean(a[f])), ...spread(a[f]), n: a[f].length,
         ...(f === 'gap' ? longIntervals(a[f]) : {}) } : null;
@@ -466,7 +479,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       const elapsed = sink ? now() - at : null;
       // The native renderer can resize from inside render() itself.
       if (paceCheck && block) checkPace();
-      if (sink && paceInvalid === null) { sink.cpu.push(elapsed); sink.calls = renderer.info.render.calls; sink.tris = renderer.info.render.triangles; }
+      if (sink && paceInvalid === null) { sink.cpu.push(elapsed); captureDrawCounts(sink, renderer.info.render); }
       return undefined;
     });
     if (paceSet) { const old = game.frameAhead; undo.push(() => { game.frameAhead = old; }); }
@@ -579,7 +592,9 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         const t0 = now(), windowAt = t0 + liveSkipMs, stopAt = windowAt + liveMs;
         let first = liveSkipMs <= 0 ? liveCounters(game, t0) : null, lastSample = null;
         let end = t0;
-        block = { arm, gap: [], gpu: [], cpu: [], from: first ? t0 : Infinity, ...(stallSet ? { rows: [] } : {}) }; last = null;
+        block = newBlock(arm, first ? t0 : Infinity);
+        if (stallSet) block.rows = [];
+        last = null;
         const lag = [], held = [], undetail = arm === 'liveCalls' ? detail() : null, framesAt = driver?.metrics?.frames || 0;
         if (arm === 'liveBeat') beat().catch(error => interrupt(error.message));
         try {
@@ -712,7 +727,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         const arm = plan[i], restore = arm === 'base' ? null : arms[arm]();
         onProgress((liveRounds + r + i / plan.length) / total, BREAKDOWN_LABELS[arm]);
         if (skipped[arm]) { restore?.(); continue; }
-        const current = { arm, gap: [], gpu: [], cpu: [], from: Infinity };
+        const current = newBlock(arm, Infinity);
         block = current; last = null;
         try {
           for (let n = 0, t0 = 0; ; n++) {
@@ -801,6 +816,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       device: { gpu: gpuName, dpr: paceBaseline ? paceBaseline.dpr : env.devicePixelRatio ?? null,
         viewport: paceBaseline?.viewport ?? [R._w, R._h], pixelRatio: round(ratio), drawingBuffer: paceBaseline?.drawingBuffer ?? [canvas.width, canvas.height],
         afterPaint, cores: env.navigator?.hardwareConcurrency ?? null, touch: !!game.mobile?.touch },
+      drawCounterSample: 'mean of available renderer.info readings after measured render calls, not total GPU commands',
       gpuTimer: timer.stats, lastContextLoss: lastLoss(env, match), ...(match?.opts?.range ? { lastRecordedLoss: lastLoss(env) } : {}), live: liveSummary, frozen: frozenSummary, skipped,
       baseByTime: frozen.filter(b => b.arm === 'base').map(b => [round(mean(b.gap)), round(median(b.gpu))]),
       objects: Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])),

@@ -45,6 +45,27 @@ test('clock admission binds the actual complete producer to its build input; leg
   assert.throws(()=>admitMinimapClockEpoch({[producer.path]:actual},manifest),/producer input/);
  }
 });
+test('the gamepad-only successor preserves the previous hash and rejects partial or cross-epoch inputs',()=>{
+ const {producer}=binding,bytes=fs.readFileSync(new URL('../../'+producer.path,import.meta.url),'utf8');
+ const previous='5612b760fe85c3882882ec497960522226111cf2f7effc4fcdf3a759fc0f2bd8';
+ const current='20c764997d70ce4a2ef52c7d5467016a30fc9cc211d0dc265cfcba6483774377';
+ const source=id=>({[producer.path]:id}),manifest=id=>({files:{[producer.manifestKey]:id}});
+ assert.equal(hash(bytes),current);
+ assert.equal(verifyMinimapClockProducer(bytes),current);
+ for(const digest of [producer.sha256,previous,current])assert.equal(admitMinimapClockEpoch(source(digest),manifest(digest)),binding.epoch);
+ for(const pair of [[previous,current],[current,previous],[producer.sha256,current],[current,producer.sha256]])
+  assert.throws(()=>admitMinimapClockEpoch(source(pair[0]),manifest(pair[1])),/producer input mismatch/);
+ for(const change of [
+  bytes.replace('const pad = this.selectGamepad(pads);','const pad = null;'),
+  bytes.replace('selectGamepad(pads, previous = this.pad)','selectGamepad(pads)'),
+  bytes.replace('share the canonical selection with the results dialog','share only part of gamepad selection'),
+  bytes.replace(String.fromCharCode(10),' '+String.fromCharCode(10)),
+ ]){
+  assert.notEqual(change,bytes);
+  assert.throws(()=>verifyMinimapClockProducer(change),/producer source mismatch/);
+  assert.throws(()=>admitMinimapClockEpoch(source(hash(change)),manifest(hash(change))),/producer input mismatch/);
+ }
+});
 test('newborn FX cannot inherit pre-birth compose credit; frozen legacy counterexample still fails',()=>{
  for(const [owner,entry]of Object.entries(fixture.sources)){
   const legacy=clockFixture(entry.legacy),current=clockFixture(projectMinimapUpdateClock(entry.legacy,owner));

@@ -1,6 +1,7 @@
 import { Match } from '../../../src/game/match.js';
 import { applyWorkerAimSettingsDelta } from './match-aim-settings.mjs';
-import { G, on } from '../../../src/core/ctx.js';
+import { G, emit, on } from '../../../src/core/ctx.js';
+import { trackWorkerCompactCanopy } from './audio/worker-canopy.mjs';
 import { NavGraph } from '../../../src/game/nav.js';
 import { NativeLevel, NativePhysics } from '../../native-stages/runtime/engine.mjs';
 import { nativeStageBuild } from '../../native-stages/runtime/build-config.mjs';
@@ -333,6 +334,7 @@ async function init(d) {
       'squidspawn:land',
       'weapon:fire',
       'weapon:impact',
+      'weapon:canopy',
       'weapon:dodge',
       'bomb:throw',
       'bomb:explode',
@@ -358,6 +360,7 @@ async function init(d) {
     ]) {
       on(name, payload => events.push(workerEventRow(name, payload, m.actors, G.projectiles, game.s3Clock.ticks, bombBirths)));
     }
+  if (!verify) for (const actor of m.actors) trackWorkerCompactCanopy(actor, emit);
   m.actors.forEach(({ character: ch }, index) => {
     ch._dotSlot = d.slots[index];
     if (verify) return;

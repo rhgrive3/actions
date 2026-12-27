@@ -4,7 +4,7 @@ import {transform} from 'esbuild';
 import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
 test('generous but bounded production delivery budgets stay independent and consistent',()=>{
  assert.equal(PRECACHE_BUDGET_BYTES,24*1024*1024);
- assert.equal(REVISION_BUDGET_BYTES,48*1024*1024);
+ assert.equal(REVISION_BUDGET_BYTES,50*1024*1024);
  assert.equal(WORKER_BUDGET_BYTES,192*1024);
  assert.equal(INITIAL_JS_BUDGET_BYTES,6*1024*1024);
  assert.equal(RANGE_PRELOAD_BUDGET_BYTES,384*1024);
@@ -92,7 +92,7 @@ test('concurrent boot rejects missing, reordered, unrelated or changed resource 
   ['missing lazy prop acquisition','await this._prepareLegacyPropRuntime(layoutId, worldCurrent)','await this._otherLegacyPropRuntime(layoutId, worldCurrent)'],
   ['native branch no longer returns','await buildNativeWorld(this, map, worldCurrent); return;','await buildNativeWorld(this, map, worldCurrent);'],
   ['missing lazy mural acquisition','await this._prepareLegacyMurals(layoutId, worldCurrent)','await this._otherLegacyMurals(layoutId, worldCurrent)'],
-  ['changed compile','G.renderer.compileAsync(','G.renderer.compileUnknown('],
+  ['changed compile','await arena.compileAsync(','await arena.compileUnknown('],
   ['changed dwell','setTimeout(r, 250)','setTimeout(r, 251)'],
  ];
  for(const [name,find,replacement]of cases){assert(code.includes(find),name+' mutation targets actual composition');const changed=code.replace(find,replacement);

@@ -11,6 +11,13 @@ import { turfPoints } from '../../splatoon3/runtime/special-paint-rate.mjs';
 
 const root=new URL('../../../',import.meta.url);
 const composed=rel=>adaptBuildSource(rel,fs.readFileSync(new URL('inkwave-public/'+rel,root),'utf8'));
+function composedSelectGamepad() {
+ const input=composed('src/core/input.js');
+ const from=input.indexOf('const INKWAVE_JOYCON_BUTTON_COUNT'), to=input.indexOf('export class Input {',from);
+ const select=input.indexOf('  selectGamepad(',to), stop=input.indexOf('  pollPad() {',select);
+ assert.ok(from>=0&&to>from&&select>to&&stop>select);
+ return vm.runInNewContext(input.slice(from,to)+'({'+input.slice(select,stop)+'}).selectGamepad');
+}
 const source=composed('src/core/renderer.js');
 const methods=source.slice(source.indexOf('  _stopContextRestoreTimer() {'),source.indexOf('  setScene(scene, camera) {'));
 const result={winner:1,coverage:[.006,.009]};
@@ -120,7 +127,7 @@ test('modal owns all keyboard edges (including native activation) before the act
  for(const key of ['Enter',' ','Escape','ArrowDown']){const ev=dispatch(key);assert.equal(ev.stopped,true);assert.equal(ev.prevented,false);}
  assert.equal(hidden,1);
  let clicks=0;summary.click=()=>clicks++;
- const g=f.game;g.input={pad:{buttons:[{pressed:false}],axes:[0,0]},padMenuPressed:new Set(),padPressed:new Set(),padAxis:()=>0,consumePadMenuButton(){}};
+ const g=f.game;g.input={selectGamepad:composedSelectGamepad(),pad:{buttons:[{pressed:false}],axes:[0,0]},padMenuPressed:new Set(),padPressed:new Set(),padAxis:()=>0,consumePadMenuButton(){}};
  g.menus.nav=()=>hidden++;
  const Game=composedGame(f.G);Object.setPrototypeOf(g,Game.prototype);
  function held(b,edge){g.input.pad.buttons[0].pressed=b;if(edge)g.input.padMenuPressed.add(0);return g._padMenus();}
@@ -136,6 +143,49 @@ test('modal owns all keyboard edges (including native activation) before the act
  assert.ok(commitContextResultPresentation(f.renderer,f.G,f.doc,captureContextResultPresentation(f.renderer,f.G)));assert.equal(frames.size,0);detachedPoll();assert.equal(frames.size,0);
  held(true,true);assert.equal(hidden,1);held(false);held(true,true);assert.ok(hidden>1);
 });
+test('result loss sheet uses canonical pad mappings, ignores vendor-only axes, and drains held input after restore',()=>{
+ const selectGamepad=composedSelectGamepad();
+ const button=pressed=>({pressed,value:+pressed});
+ const make=(id,index,mapping,axes)=>({id,index,connected:true,mapping,axes,buttons:Array.from({length:17},()=>button(false))});
+ const setup=(initial)=>{
+  const f=runtime('results'),frames=new Map();let seq=0,pads=initial,clicks=0;
+  const input=f.game.input={selectGamepad,pad:selectGamepad(initial,null),padMenuPressed:new Set(),padPressed:new Set(),consumePadMenuButton(){}};
+  f.doc.defaultView={navigator:{getGamepads:()=>pads},requestAnimationFrame(fn){frames.set(++seq,fn);return seq;},cancelAnimationFrame(id){frames.delete(id);}};
+  f.loss();f.doc.body.children[0].querySelector=()=>({focus(){},click(){clicks++;}});
+  return {...f,input,get clicks(){return clicks;},sample(next=pads){
+    pads=next;const [id,fn]=frames.entries().next().value;frames.delete(id);fn();
+  },useNormalPoll(){input.pad=selectGamepad(pads,input.pad);}};
+ };
+ const raw=make('raw',0,'',[0,0,0,0,-1,-1]);
+ raw.buttons[0]=button(true);
+ const f=setup([raw]);
+ f.sample();assert.equal(f.clicks,0,'a press owned by the previous screen cannot open the sheet');
+ raw.buttons[0]=button(false);f.sample();raw.buttons[0]=button(true);f.sample();f.sample();
+ assert.equal(f.clicks,1,'unused raw axes do not block a new press or turn it into repeat');
+ f.restore();assert.ok(commitContextResultPresentation(f.renderer,f.G,f.doc,captureContextResultPresentation(f.renderer,f.G)));
+ f.input.padMenuPressed.add(0);f.input.padPressed.add(0);f.useNormalPoll();ownContextResultPad(f.game,f.input);
+ assert.equal(f.game._iwResultPadNeutral,true);assert.equal(f.input.padMenuPressed.size,0);assert.equal(f.input.padPressed.size,0);
+ raw.buttons[0]=button(false);raw.axes[0]=.6;f.useNormalPoll();ownContextResultPad(f.game,f.input);
+ assert.equal(f.game._iwResultPadNeutral,true,'a real mapped stick still owns its hold');
+ raw.axes[0]=0;f.useNormalPoll();ownContextResultPad(f.game,f.input);
+ assert.equal(f.game._iwResultPadNeutral,false,'neutral after release ignores trailing vendor axes');
+
+ const left=make('Joy-Con (L) Vendor: 057e Product: 2006',0,'standard',[0,0]);
+ const right=make('Joy-Con (R) Vendor: 057e Product: 2007',1,'standard',[0,0]);
+ const j=setup([left,right]);j.sample();left.buttons[0]=button(true);j.sample();
+ assert.equal(j.clicks,0,'left raw button 0 is not composite A');
+ left.buttons[0]=button(false);j.sample();right.buttons[2]=button(true);j.sample();
+ assert.equal(j.clicks,1,'right raw button 2 maps to composite A');
+ assert.equal(j.input.pad.buttons[0].pressed,false,'the detached dialog must not change the gameplay pair');
+ right.buttons[2]=button(false);j.sample();
+ const replacement=make('Joy-Con (R) Vendor: 057e Product: 2007 #replacement',1,'standard',[0,0]);
+ replacement.buttons[2]=button(true);j.sample([left,replacement]);
+ assert.equal(j.clicks,1,'a replacement with the same slot but a different identity must be released');
+ const standard=make('normal',3,'standard',[0,0,0,0]);
+ j.sample([left,replacement,standard]);standard.buttons[0]=button(true);j.sample();
+ assert.equal(j.clicks,2,'canonical selection gives the full standard pad priority');
+});
+
 test('real ranked NetMatch wrapper enriches native guest result after judge notification; pending changes to counts without another frame or menu event',async()=>{
  const f=runtime('finish',null);const m=f.m;m.mode='zones';m.follower=true;
  m.ranked={winner:0,result(){return {winner:0,mode:'zones',counts:[0,37],knockout:true};}};

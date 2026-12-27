@@ -63,6 +63,30 @@ for (const hz of [30, 60, 144]) test(`a splatted Bot sends Ouch ${BOT_OUCH_DELAY
   assert.equal(h.emitted.find(([, e]) => e.actor === h.bot)[1].kind, 'ouch');
 });
 
+test('replayed Worker splats do not queue Bot Ouch; authority and manual signals still do', () => {
+  const page = rig({ alive: false }), simulation = rig();
+  page.bot.alive = simulation.bot.alive = false;
+  page.G.match._presentingWorkerReply = true;
+  for (let i = 0; i < 128; i++) page.listeners.splatted({ victim: page.bot });
+  assert.equal(page.G.teamSignals.pendingOuch.length, 0);
+  page.G.match._presentingWorkerReply = false;
+  // Positive controls: a local simulated Bot gets one delayed signal, but
+  // a remote Bot (whose controller is not ours) and a human do not.
+  simulation.listeners.splatted({ victim: simulation.bot });
+  simulation.listeners.splatted({ victim: { ...simulation.foeBot, remote: true } });
+  simulation.listeners.splatted({ victim: simulation.mate });
+  assert.equal(simulation.G.teamSignals.pendingOuch.length, 1);
+  simulation.c.update(BOT_OUCH_DELAY / 2);
+  assert.equal(simulation.emitted.length, 0);
+  simulation.c.update(BOT_OUCH_DELAY / 2);
+  assert.deepEqual(simulation.emitted.map(([, rec]) => [rec.actor, rec.kind]), [[simulation.bot, 'ouch']]);
+  assert.equal(simulation.G.teamSignals.pendingOuch.length, 0);
+  page.c.enabled = false;
+  page.c.input.keys.add('KeyH');
+  page.c.update(1 / 60);
+  assert.deepEqual(page.emitted.map(([, rec]) => [rec.actor, rec.kind]), [[page.me, 'ouch']]);
+});
+
 test('teammates see the signal; the sender and the other team do not; it expires', () => {
   const h = rig();
   const node = () => ({ style: {}, className: '', innerHTML: '', removed: false, children: [], firstChild: { style: {}, textContent: '' },

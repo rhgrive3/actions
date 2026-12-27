@@ -13,7 +13,12 @@ const actor = (team=0,extra={}) => ({id:`p${team}`,team,alive:true,grounded:true
 const frame = actors => ({actors,inputs:{},floorAt:()=>0});
 function scoredClams() {const e=new RankedEngine('clams',clamStage);e.counts=[20,80];e.leader=0;e.rule.state.scoredPoints=[80,20];return e;}
 function heldRainmaker() {const e=new RankedEngine('rainmaker',rmStage),a=actor();e.update(1/60,{...frame([a]),barrierHits:[{team:0,damage:1000,kind:'Shooter'}]});assert.equal(e.rule.state.carrier,a.id);return {e,a};}
-function flyingPower(e,team) {return e.rule._newClam('power',team,[0,.55,team===0?1.5:-1.5],{grounded:false,velocity:[0,0,0],ownerTeam:team});}
+function flyingPower(e,team) {
+ const goalZ=team===0?1.5:-1.5,a=actor(team,{pos:[0,.55-1.15,goalZ]});
+ e.rule.state.inventories[a.id]={team,small:0,power:true};
+ assert.equal(e.rule._throw(a,{aim:[0,0,team===0?1:-1]},frame([a])),true);
+ return e.rule.state.clams.at(-1);
+}
 
 for (const dt of [1/60,.05,.2]) {
  test(`losing attack window starts overtime without another Power Clam (${dt}s)`,()=>{

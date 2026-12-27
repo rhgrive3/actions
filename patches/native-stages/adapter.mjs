@@ -181,7 +181,12 @@ const game = new Game();`);
     ? "    if (!sendCriticalControl(this, 'START', () => this.tr.broadcast(cfg), G)) return false;"
     : '    this.tr.broadcast(cfg);';
   once(startSend, '    const stageFingerprint = nativeStageFingerprint(l.map); if (stageFingerprint) cfg.nativeStage = stageFingerprint;\n' + startSend);
-  once('  async _begin(cfg) {', `  async _begin(cfg) {
+  const admission = '  _startRejection(cfg) {';
+  if (code.includes(admission)) once(admission, `${admission}
+    const unavailable = UNAVAILABLE_NATIVE_STAGES.find(stage => stage.id === cfg?.map);
+    if (unavailable) return { message: unavailable.name + '：' + unavailable.reason, close: true };
+    if (!nativeStageCompatible(cfg ?? {})) return { message: 'Stage assets differ between players. Use the same reference build.', close: true };`);
+  else once('  async _begin(cfg) {', `  async _begin(cfg) {
     const unavailable = UNAVAILABLE_NATIVE_STAGES.find(stage => stage.id === cfg.map);
     if (unavailable) { this._fail(new Error(unavailable.name + '：' + unavailable.reason)); return; }
     if (!nativeStageCompatible(cfg)) { this._fail(new Error('Stage assets differ between players. Use the same reference build.')); return; }`);

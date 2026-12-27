@@ -1490,6 +1490,7 @@ export function installHitchTracer(game, {
             ...(workerCount(s.worldModelRowDrops) !== undefined ? {worldModelRowDrops: s.worldModelRowDrops} : {}),
             maxAckMs: round(s.maxAckMs), maxPending: workerCount(s.maxPending),
             droppedSeconds: round(s.droppedSeconds), viewDelaySteps: round(s.viewDelaySteps),
+            viewDelayStepsKind: 'interpolation-target-not-observed-pose-age',
             presented, presentMeanMs: presented ? round(s.presentMs / presented) : 0,
             presentMaxMs: round(s.maxPresentMs),
           };

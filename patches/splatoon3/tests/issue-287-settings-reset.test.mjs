@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { fixture } from './source-fixture.mjs';
-import { migrateAimProfiles, applyAimSettingsChange } from '../../local-quality/aim-profile.mjs';
+import { migrateAimProfiles, applyAimSettingsChange, persistSettingsChange } from '../../local-quality/aim-profile.mjs';
 import { normalizeViewSettings } from '../../local-quality/view-settings.mjs';
 import { initialGyroDefaults } from '../../local-quality/gyro-permission.mjs';
 import { notePausedWorldChange } from '../../local-quality/idle-resources.mjs';
@@ -24,7 +24,7 @@ async function settingsRig(saved) {
   const storage = new Map(saved ? [['inkwave.settings', JSON.stringify(saved)]] : []);
   const G = { mode:'match' };
   const context = {
-    DEFAULT_SETTINGS, G, migrateAimProfiles, applyAimSettingsChange, initialGyroDefaults,
+    DEFAULT_SETTINGS, G, migrateAimProfiles, applyAimSettingsChange, persistSettingsChange, initialGyroDefaults,
     // The real Settings view declares its lifetime owner outside the extracted reset span.
     // Preserve the live guard in the isolated callback rather than erasing it.
     destroyed: false,

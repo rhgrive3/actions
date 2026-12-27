@@ -100,6 +100,34 @@ test('time in the background does not count', () => {
   assert.equal(f.timers.size, 0);
 });
 
+test('native rebuild carries the exact still-current restore owner to FX', async () => {
+  const f = fixture();
+  const gl = { isContextLost: () => false };
+  f.R.renderer.getContext = () => gl;
+  f.G.env = { U: { uTime: { value: 2 } } };
+  let owner;
+  f.R._rebuildContextTargets = (current, inMatch) => {
+    assert.equal(inMatch, true);
+    assert.equal(f.R._contextResuming, true);
+    assert.equal(current(), true);
+    owner = current;
+  };
+  f.resume.lost(f.R);
+  f.resume.restored();
+  frames.splice(0).forEach(frame => frame());
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.ok(owner);
+  const oldMatch = f.G.match;
+  f.G.match = { ...oldMatch };
+  assert.equal(owner(), false, 'a new match cannot use an old restore promise');
+  f.G.match = oldMatch;
+  f.resume.lostAgain();
+  assert.equal(owner(), false, 'another loss expires that operation even if the match stays');
+  frames.splice(0).forEach(frame => frame());
+  await Promise.resolve();
+});
+
 test('a second loss while rebuilding stops', () => {
   const f = fixture();
   f.resume.lost(f.R); assert.equal(f.resume.restored(), true);
