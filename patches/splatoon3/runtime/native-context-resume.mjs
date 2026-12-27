@@ -111,13 +111,17 @@ async function reloadStage(world, applyQuality) {
 }
 
 /** For a match whose Worker is ready, before its first step.
- *  applyQuality: the page's own answer to a changed quality setting.
+ *  apply, deps: the page's own answer to a changed quality setting. The object made
+ *  here outlives the match, so nothing it holds may be made where the match starts:
+ *  a function from there keeps that whole match in memory.
  *  ?nativePerfDisable=context-resume keeps the reload screen. */
-export function installContextResume(game, G, m, applyQuality) {
+export function installContextResume(game, G, m, apply, deps) {
   if (/[?&]nativePerfDisable=(?:[^&]*,)?context-resume(?:[,&]|$)/.test(globalThis.location?.search ?? '')) return;
   m._inkLog = new InkLog();
-  game._contextResume ??= createContextResume(game, G, applyQuality);
+  game._contextResume ??= createContextResume(game, G, qualityOf(game, G, apply, deps));
 }
+
+const qualityOf = (game, G, apply, deps) => () => apply(game, game.settings, game.mobile, { G, ...deps });
 
 /** The object Renderer asks when the context goes and comes back in a match. */
 export function createContextResume(game, G, applyQuality, env = globalThis) {
