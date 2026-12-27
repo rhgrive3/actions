@@ -97,3 +97,57 @@ test('stage texture memory distinguishes delayed uploads and closed CPU bitmaps'
   assert.equal(next.nativeTextures.compressedMb, 1);
   assert.equal(next.nativeTextures.pendingMb, 0);
 });
+
+test('legacy simulation, mobile HUD and listener methods cover the actual page owners', () => {
+  let t=0;
+  const actor={update(){t+=2;}}, game={
+    input:{mobile:{setHud(){t+=3;}}}, s3Clock:{advance(){t++;actor.update();}},
+  }, world={match:{actors:[actor]},audio:{setListener(){t+=4;}}};
+  const scopes=createScopes(()=>t);
+  wrapPresentation(scopes,world,game);
+  game.s3Clock.advance(); game.input.mobile.setHud(); world.audio.setListener();
+  const row=scopes.take();scopes.restore();
+  assert.deepEqual(row.fixed,[1,3,1,3]);
+  assert.deepEqual(row.actor,[2,2,1,2]);
+  assert.deepEqual(row.buttons,[3,3,1,3]);
+  assert.deepEqual(row.audio,[4,4,1,4]);
+  world.match._simulationOwner={advance(){}};
+  const remote=createScopes(()=>t);
+  wrapPresentation(remote,world,game);
+  game.s3Clock.advance(); assert.deepEqual(remote.take(),{});remote.restore();
+});
+
+test('DOM and pointer counters distinguish unavailable data, drain records and release observers', async () => {
+  const {watchFrameActivity}=await import('../debug-scopes.mjs');
+  const events = new Map(), root = {nodeType:1,addEventListener(k,f){events.set(k,f);},removeEventListener(k){events.delete(k);}};
+  let drain=[], deliver, closed=false;
+  class Observer {
+    constructor(f){deliver=f;} observe(target){assert.equal(target,root);}
+    takeRecords(){return drain.splice(0);} disconnect(){closed=true;}
+  }
+  const a=watchFrameActivity({MutationObserver:Observer},{input:{mobile:{root}}});
+  events.get('pointermove')({timeStamp:55});
+  deliver([{attributeName:'style'},{}]);drain.push({attributeName:'class'});
+  assert.deepEqual(a.take(65),{pointerEvents:1,lastInputToStartMs:10,mutations:3,styleOrClass:2});
+  assert.equal(a.take(66).mutations,0);
+  a.restore();assert.equal(events.size,0);assert.equal(closed,true);
+  const absent=watchFrameActivity({},{});
+  assert.equal(absent.take(0).mutations,null);absent.restore();
+});
+
+test('browser layout evidence is optional, bounded and kept separate from JS wall times', async () => {
+  const {watchLongFrames}=await import('../debug-scopes.mjs');
+  assert.equal(watchLongFrames({}),null);
+  let closed=false;
+  class Observer {
+    static supportedEntryTypes=['long-animation-frame'];
+    observe({type}){ assert.equal(type,'long-animation-frame'); }
+    takeRecords(){return Array.from({length:14},(_,i)=>({startTime:i*100,duration:51+i,
+      scripts: i===13 ? [] : [{forcedStyleAndLayoutDuration:3},{forcedStyleAndLayoutDuration:2}]}));}
+    disconnect(){closed=true;}
+  }
+  const obs=watchLongFrames({PerformanceObserver:Observer}),list=obs.take();
+  obs.restore();assert.ok(closed);assert.equal(list.length,12);
+  assert.deepEqual(list[0],{atMs:200,durationMs:53,forcedStyleAndLayoutMs:5});
+  assert.equal(list.at(-1).forcedStyleAndLayoutMs,null);
+});

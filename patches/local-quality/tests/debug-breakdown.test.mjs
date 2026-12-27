@@ -443,6 +443,7 @@ test('the full set measures everything in one run and puts it all back', async t
       p.stampSend(message, 0); const d = message.profilerDetail; phases.push(d);
       p.receive({ count: 2, profilerTimes: { tag: message.profilerTag, sim: 6, pack: 1, ...(d?.scopes && { scopes: { bot: [6, 6, 2, 3] }, missing: ['x'] }), ...(d?.speed && { speed: 4 }) } }, f.now(), f.now()); }
   }
+  game.matchWorkerAdmissionReason = 'non-native-stage';
   game.hud = { update() { tick(3); } }; const { update } = game.hud;
   const driver = game.platform.driver = new Driver(), frame = () => f.env.requestAnimationFrame(at => { if (!playing) return; driver._deliver(at); frame(); });
   frame();
@@ -457,6 +458,13 @@ test('the full set measures everything in one run and puts it all back', async t
   for (const arm of ['twice', 'res125', 'beat', 'inkNoShadow', 'fxaa']) assert.equal(report.frozen[arm], undefined);
   assert.ok(phases.some(d => !d) && phases.some(d => d?.scopes), 'the plain arm asks the Worker for nothing');
   assert.equal(report.workerDetail.scopes.bot[0], 3); assert.deepEqual(report.workerFixedWorkMs, [4]);
+  assert.equal(report.where.workerAdmissionReason, 'non-native-stage');
+  assert.ok(report.pageDetail.longestIntervals.length);
+  for (const row of report.pageDetail.longestIntervals) {
+    assert.equal(row.interval[1],row.ms);
+    assert.equal(row.unscopedMs, row.ms - 3);
+  }
+  assert.ok(report.pageDetail.recent.length<=8);
   assert.equal(report.pageDetail.scopes.hud[0], 3); assert.ok(report.glCalls.frames > 0);
   assert.deepEqual([report.gpuMemory.length, report.notWrapped.worker], [2, ['x']]);
   assert.deepEqual([game.hud.update, game._iwDebugPhases, Object.hasOwn(driver, '_callback')], [update, undefined, false]);
@@ -583,4 +591,33 @@ test('the observation boundary checks the actual drawing backing even if no draw
   assert.equal(report.comparison.status,'conditions-differ');
   assert.deepEqual(report.comparison.after.drawingBuffer,[200,50]);
   assert.equal(report.live.liveAhead,undefined);
+});
+
+test('tail samples use the nearest rank and include exact stall thresholds', () => {
+  const a = [...Array(97).fill(16), 100, 250, 1000];
+  const row = summarizeStalls(a.map(js => ({ total:js, js, show:0, worker:0, wait:0, draw:0 })));
+  const { gap } = summarizeBlocks([{arm:'base',gap:a,cpu:[],gpu:[]}]).base;
+  for (const r of [row,gap]) assert.deepEqual([r.ge100ms,r.ge250ms,r.ge1000ms],[3,2,1]);
+  assert.equal(gap.p99,250); assert.equal(row.each.js.p99,250);
+  assert.equal(row.each.js.max,1000);
+});
+
+test('each frozen pass owns only its own query and draw statistics, even on failure', async () => {
+  const {profilePasses} = await import('../debug-breakdown.mjs');
+  const stats = {calls:50,triangles:200}, samples = [];
+  let active = false, t = 0;
+  class Pass {
+    enabled = true;
+    render(n) { assert.equal(active,true); stats.calls+=n; stats.triangles+=2*n; t+=n; return n; }
+  }
+  const passes = [new Pass(),new Pass()];
+  const R = {renderer:{info:{render:stats}},composer:{passes},render(){
+    for(const [i,p] of passes.entries()) assert.equal(p.render(i+1),i+1);
+  }};
+  const timer = {time(sink,fn) { assert.equal(active,false); active=true;try{fn();sink.push(t);}finally{active=false;} }};
+  profilePasses(R,timer,samples,()=>t);
+  assert.deepEqual(samples.map(x=>[x.cpu,x.gpu,x.calls,x.tris]),[[[1],[1],[1],[2]],[[2],[3],[2],[4]]]);
+  R.render=()=>{throw Error('lost')};
+  assert.throws(()=>profilePasses(R,timer,samples,()=>t),/lost/);
+  assert.ok(passes.every(p=>!Object.hasOwn(p,'render')));
 });

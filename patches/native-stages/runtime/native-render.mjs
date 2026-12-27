@@ -1829,13 +1829,6 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,compactVe
    yield;
   }
  }
- // An off-camera part may never upload. Keep only its own vertices so it
- // cannot pin the stage-wide source after the other parts drop their arrays.
- // Replace the interleaved view once, preserving sharing with ink underlays.
- if(compactVertices)for(const g of geometries){
-  const inter=g.attributes.position?.data,view=inter?.array;
-  if(view?.buffer===vertices.buffer&&view.byteLength<vertices.buffer.byteLength)inter.array=view.slice();
- }
  if(!nativePerfDisabled('draw-order'))orderNativeDraws(group);
  if(occlusion)yield* installNativeOcclusion(group,metrics);
  completed=true;

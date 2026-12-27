@@ -105,7 +105,7 @@ test('composition hands the draw camera to the ripple packer without touching re
   U.uRipActiveCount.camera = undefined; updateRippleUniforms(U, P, 24); assert.equal(U.uRipActiveCount.value, 24);
 });
 
-test('covered-ink texlib skip: legacy surface only, wet ink hoisted intact, gradients outside the branch', () => {
+function levelShaderFixture() {
   const level = adaptBuildSource('src/world/levelMaterial.js', read('src/world/levelMaterial.js'));
   const helper = level.slice(level.indexOf('function iwSkipCoveredLevelTexlib(fs) {'), level.indexOf('export function createLevelMaterial('));
   const skip = new Function(`${helper}; return iwSkipCoveredLevelTexlib;`)();
@@ -121,6 +121,11 @@ test('covered-ink texlib skip: legacy surface only, wet ink hoisted intact, grad
     mat.onBeforeCompile(sh);
     return { mat, fs: sh.fragmentShader };
   };
+  return { compile, skip };
+}
+
+test('covered-ink texlib skip: legacy surface only, wet ink hoisted intact, gradients outside the branch', () => {
+  const { compile, skip } = levelShaderFixture();
   const { mat, fs: out } = compile({});
   assert.equal(mat.userData.iwCoveredInkSkip, true);
   assert.match(out, /vec2 iwTgx = dFdx\(tuv\), iwTgy = dFdy\(tuv\);\n    TexlibSample ts = [^\n]*\n    if \(!iwInkCovers\) ts = texlibSampleGrad\(/);
@@ -134,5 +139,46 @@ test('covered-ink texlib skip: legacy surface only, wet ink hoisted intact, grad
   for (const opts of [{ grate: true }, { nativeInkOverlay: true }]) {
     const { mat: m } = compile(opts);
     assert.notEqual(m.userData.iwCoveredInkSkip, true);
+  }
+});
+
+
+test('only in the opt-in test, bare stage fragments skip clearcoat only, including the single-level DFG lookup', () => {
+  const { compile } = levelShaderFixture();
+  // Explicit LOD 0 is equivalent only while the LUT has no mip chain and
+  // both minification and magnification use the same linear filter.
+  const vendor = fs.readFileSync(new URL('../../../inkwave-public/vendor/three/build/three.module.js', import.meta.url), 'utf8');
+  const lut = vendor.slice(vendor.indexOf('function getDFGLUT()'), vendor.indexOf('return lut;', vendor.indexOf('function getDFGLUT()')));
+  assert.match(lut, /lut.minFilter = LinearFilter;/);
+  assert.match(lut, /lut.magFilter = LinearFilter;/);
+  assert.match(lut, /lut.generateMipmaps = false;/);
+  const had = Object.hasOwn(globalThis, 'location'), prev = globalThis.location;
+  try {
+    for (const opts of [{}, { grate: true }, { nativeInkOverlay: true }]) {
+      globalThis.location = { search: '' };
+      const reference = compile(opts), referenceKey = reference.mat.customProgramCacheKey();
+      assert.ok(reference.fs.includes('#include <lights_physical_pars_fragment>'));
+      globalThis.location = { search: '?iwTestDryCoat=1' };
+      const { mat, fs: shader } = compile(opts);
+      if (opts.nativeInkOverlay) {
+        assert.equal(mat.customProgramCacheKey(), referenceKey);
+        assert.equal(shader, reference.fs);
+        continue;
+      }
+      assert.notEqual(mat.customProgramCacheKey(), referenceKey);
+      // Undo the three gates and explicit LOD. The full original shader
+      // must remain unchanged, including coverage, base light and shadows.
+      const guard = 'if ( material.clearcoat > 0.0 ) ';
+      let restored = shader;
+      for (const expr of ['clearcoatSpecularDirect += ccIrradiance', 'clearcoatSpecularIndirect += clearcoatRadiance', 'outgoingLight = outgoingLight * ( 1.0 - material.clearcoat']) {
+        assert.ok(shader.includes(guard + expr), expr);
+        restored = restored.replace(guard + expr, expr);
+      }
+      restored = restored.replace('textureLod( dfgLUT, vec2( roughness, dotNV ), 0.0 )', 'texture2D( dfgLUT, vec2( roughness, dotNV ) )');
+      assert.equal(restored, reference.fs.replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment));
+    }
+  } finally {
+    if (had) globalThis.location = prev;
+    else delete globalThis.location;
   }
 });

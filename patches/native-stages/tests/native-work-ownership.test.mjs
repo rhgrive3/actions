@@ -77,6 +77,10 @@ test('a never-uploaded part retains only its own interleaved vertices on mobile'
  o.vo=5;o.vc=3;
  const source=f.data.vertices,expected=source.slice(o.vo*8,(o.vo+o.vc)*8);
  const display=await f.nativeDisplay.create(f.data,f.textures,'balanced',{compactVertices:true});
+ const sourceCode=fs.readFileSync(new URL('../runtime/native-world.mjs', import.meta.url),'utf8');
+ const start=sourceCode.indexOf('function releaseStageVertexViews('),end=sourceCode.indexOf('\n}\n',start)+2;
+ const release=Function(sourceCode.slice(start,end)+'\nreturn releaseStageVertexViews;')();
+ release(display.group,source);
  const {position,normal,uv}=f.geometries[0].owner.attributes;
  assert.equal(position.data,normal.data);assert.equal(position.data,uv.data);
  const view=position.data.array;

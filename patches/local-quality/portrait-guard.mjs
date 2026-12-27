@@ -1,6 +1,20 @@
+// A live MediaQueryList follows viewport changes without another matchMedia
+// call. Pointer events and the game loop must read .matches synchronously,
+// including events delivered before the browser dispatches a change event.
+const portraitQueries = new WeakMap();
+function portraitMatches(env) {
+ const doc = env.document;
+ let query = portraitQueries.get(doc);
+ if (!query) {
+  query = env.matchMedia('(orientation: portrait)');
+  // Some hosts expose only a snapshot. Keep sampling those as before.
+  if (typeof env.MediaQueryList === 'function' && query instanceof env.MediaQueryList) portraitQueries.set(doc, query);
+ }
+ return query.matches;
+}
 export function portraitBlocked(mobile,env=globalThis){
  if(!mobile?.root||mobile.root.isConnected===false||mobile._destroyed||mobile.editing||!mobile.root.classList.contains('is-active')||!env.document?.documentElement?.classList.contains('iw-touch'))return false;
- const portrait=env.matchMedia?env.matchMedia('(orientation: portrait)').matches:env.innerWidth>0&&env.innerHeight>=env.innerWidth;
+ const portrait=env.matchMedia?portraitMatches(env):env.innerWidth>0&&env.innerHeight>=env.innerWidth;
  return !!portrait;
 }
 export function cancelPortraitWeaponInput(actor){

@@ -346,11 +346,12 @@ export function installPlatformGame(Game, G, env = globalThis, { importProfiler 
             game.R.renderer.resetState?.(); game.R.resize?.();
           }
           r.rendererLost = false; r.notice?.remove(); r.notice = null; canvas.removeAttribute('aria-label'); owner.block('webgl', false);
+          try { canvas.__nativeGpuWatch?.ready?.(); } catch { /* Optional incident record. */ }
         } catch (error) { env.console?.error?.('[platform] renderer restore', error); }
       };
       // Every scene, also practice and the lobby. Before the listener below, whose
       // practice log would take a new sample and hide how long the page stood still.
-      const unwatchLoss = watchNativeContextLoss(canvas, () => false, { env, world: () => G });
+      const unwatchLoss = watchNativeContextLoss(canvas, () => false, { env, world: () => G, on: onGameplayEvent });
       if (unwatchLoss) r.disposers.push(unwatchLoss);
       canvas.addEventListener('webglcontextlost', lost);
       canvas.addEventListener('webglcontextrestored', restored);

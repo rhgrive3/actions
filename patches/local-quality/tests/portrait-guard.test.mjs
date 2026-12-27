@@ -26,3 +26,35 @@ test('full emitted Game frame gates native Match clock/projectiles and rebases a
 test('unpatched native rotate target reaches hidden FIRE as a negative control',async()=>{const f=await fixture({raw:true});portrait(f);const b=f.input._box('fire');f.down(9,b.x,b.y,{target:{closest:()=>null}});assert.equal(f.input.buttons.fire,true);});
 
 test('release after orientation change clears pending gesture before delegated up handler',async()=>{const f=await fixture();f.button('fire');assert(f.input._ptr.size>0);portrait(f);let sawHeld;const up=f.input._up;f.input._up=function(e){sawHeld=this._ptr.size>0;return up.call(this,e);};f.up(1);assert.equal(sawHeld,false);neutral(f.input);});
+
+test('touch events and simulation share one live orientation query per document without deferring changes', async () => {
+  const { guardPortraitPointer } = await import('../portrait-guard.mjs');
+  let portrait = false, requests = 0, reads = 0;
+  class MediaQueryList { get matches() { reads++; return portrait; } }
+  const document = () => ({ documentElement: { classList: { contains: c => c === 'iw-touch' } } });
+  const env = {
+    document: document(), MediaQueryList,
+    matchMedia(text) {
+      assert.equal(text, '(orientation: portrait)');
+      requests++;
+      return new MediaQueryList();
+    },
+  };
+  const mobile = { root: { classList: { contains: c => c === 'is-active' } }, reset() {} };
+  const game = { match: { state: 'playing' }, input: { mobile } };
+  for (let i = 0; i < 120; i++) {
+    assert.equal(syncPortraitFrame(game, {}, env).blocked, false);
+    assert.equal(guardPortraitPointer(mobile, {}, env), false);
+    assert.equal(guardPortraitPointer(mobile, {}, env), false);
+  }
+  assert.deepEqual([requests, reads], [1, 360]);
+  portrait = true;
+  assert.equal(guardPortraitPointer(mobile, {}, env), true);
+  assert.equal(syncPortraitFrame(game, {}, env).offline, true);
+  portrait = false;
+  assert.equal(syncPortraitFrame(game, {}, env).released, true);
+  assert.equal(requests, 1);
+  env.document = document();
+  assert.equal(guardPortraitPointer(mobile, {}, env), false);
+  assert.equal(requests, 2);
+});

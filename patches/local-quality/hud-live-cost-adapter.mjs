@@ -72,7 +72,24 @@ export function adaptHudLiveCost(rel, code, replaceOnce) {
   if (rel !== 'src/ui/hud.js') return code;
   code = replaceOnce(code, '    this._drawTank(dt, sub, low, nosub);\n', '    if (swimTank) this._drawTank(dt, sub, low, nosub);\n', 'hud-live-cost: tank is drawn in squid form');
   code = replaceOnce(code, '      const farCSS = far.toFixed(2);\n', '      const farCSS = (Math.round(far * 20) / 20).toFixed(2);\n', 'hud-live-cost: tag scale steps');
-  code = replaceOnce(code, ...MARKER_POSITION, 'hud-live-cost: marker position');
+  // Position and arrow angle change independently. Preserve the existing
+  // marker invalidation key and the exact CSS rounding for each component.
+  code = replaceOnce(code, MARKER_POSITION[0] +
+    "      if (!on) el.lastChild.style.transform = `rotate(${(+m.angle || 0).toFixed(3)}rad)`;\n",
+    `      const dp = globalThis.devicePixelRatio || 1;
+      const left = Math.round(m.x * dp) / dp, top = Math.round(m.y * dp) / dp;
+      if (el._markerLeft !== left || el._markerTop !== top) {
+        el.style.transform = \`translate3d(\${+left.toFixed(3)}px,\${+top.toFixed(3)}px,0)\`;
+        el._markerLeft = left; el._markerTop = top;
+      }
+      if (!on) {
+        const arrow = el.lastChild, angle = (+m.angle || 0).toFixed(3);
+        if (arrow._markerAngle !== angle) {
+          arrow.style.transform = \`rotate(\${angle}rad)\`;
+          arrow._markerAngle = angle;
+        }
+      }
+`, 'hud-live-cost: independent marker position and arrow');
   code = replaceOnce(code,
     "      this.scopeMask.style.opacity = scope.toFixed(3);\n",
     "      this.scopeMask.style.opacity = scope.toFixed(3);\n      this.scopeMask.classList.toggle('is-used', scope > 0);\n", 'hud-live-cost: scope veil');
