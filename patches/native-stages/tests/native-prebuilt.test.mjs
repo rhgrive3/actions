@@ -9,7 +9,7 @@ import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {Texture as TestTexture} from '../../../inkwave-public/vendor/three/build/three.module.js';
 import {FACE_KEYS, FACE_F64, FACE_I32, PREBUILT_SCHEMA, unpackFaces, unpackFacesAsync} from '../runtime/prebuilt-format.mjs';
-import {packFaces} from '../runtime/worker-faces.mjs';
+import {packFaces, unpackFaces as unpackSentFaces} from '../../splatoon3/runtime/match-bridge.mjs';
 import {admitPrebuiltStages, prebuiltConverterIdentity} from '../../../scripts/lib/inkwave-native-prebuilt.mjs';
 import {copyPrebuiltNativeAssets} from '../../../scripts/lib/inkwave-native-stages.mjs';
 
@@ -41,7 +41,8 @@ test('the Worker start packet carries the live faces as columns only when every 
   const faces = [live(0), live(1), live(2)]; faces[1].bounds[0][1] = -0; faces[2].area = Infinity;
   const rows = faces.map((f, i) => ({...face(i), bounds: f.bounds, area: f.area, triangles: Array.from(f.triangles)}));
   const packed = packFaces(faces), sent = structuredClone(packed, {transfer: packed.map(column => column.buffer)});
-  const out = unpackFaces(...sent);
+  const out = unpackSentFaces(...sent);
+  assert.deepEqual(out, unpackFaces(...sent), 'the same rows as a prebuilt stage');
   assert.deepEqual(out.map(f => ({...f, triangles: Array.from(f.triangles)})), rows);
   assert.equal(Object.keys(out[0]).join(), FACE_KEYS);
   for (const change of [{nu: 1.5}, {grid: 2 ** 31}, {object: undefined}, {area: undefined}, {triangles: [1, 2]}, {bounds: [[1, 2], [3, 4, 5]]}])

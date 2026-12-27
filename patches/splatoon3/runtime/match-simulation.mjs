@@ -2,7 +2,7 @@ import { Match } from '../../../src/game/match.js';
 import { applyWorkerAimSettingsDelta } from './match-aim-settings.mjs';
 import { G, on } from '../../../src/core/ctx.js';
 import { NavGraph } from '../../../src/game/nav.js';
-import { NativeLevel, NativePhysics, unpackFaces } from '../../native-stages/runtime/engine.mjs';
+import { NativeLevel, NativePhysics } from '../../native-stages/runtime/engine.mjs';
 import { nativeStageBuild } from '../../native-stages/runtime/build-config.mjs';
 import { Character } from '../../../src/game/character.js';
 import { PaintSystem } from '../../../src/world/paint.js';
@@ -42,6 +42,7 @@ import {
   workerEventRow,
   takeWorkerBombBirth,
   workerSpecialSnapshot,
+  unpackFaces,
 } from './match-bridge.mjs';
 
 import { bindWorkerLoadout } from './gear.mjs';

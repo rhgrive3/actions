@@ -15,6 +15,7 @@ import {
   sampleInput,
   fields,
   withRandom,
+  packFaces,
 } from './match-bridge.mjs';
 import { present } from './match-view.mjs';
 import { clearWorkerWorldModels } from './match-world-models.mjs';
@@ -24,7 +25,7 @@ import { createSmoother } from './match-smooth.mjs';
 import { createAimView } from './match-aim-view.mjs';
 import { workerCustomRules } from './custom-match-install.mjs';
 import { clearWorkerHud } from './match-worker-hud.mjs';
-import { NativeLevel, packFaces } from '../../native-stages/runtime/engine.mjs';
+import { NativeLevel } from '../../native-stages/runtime/engine.mjs';
 import { nativeStageBuild } from '../../native-stages/runtime/build-config.mjs';
 
 const setups = new WeakMap();
