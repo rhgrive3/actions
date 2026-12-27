@@ -613,20 +613,19 @@ function frame(frames, tag = 0, timelineTag = null, detail = null) {
       if (preview) result.specialAimPreview = preview;
     }
   }
+  if (result.cells && frame.rows) result.rows = frame.rows.take();
   if (timing) {
     const post = performance.now(), origin = performance.timeOrigin;
     if (timelineTag) result.workerTimeline = { token: timelineTag, enter: start, stepped, post,
       origin: Number.isFinite(origin) ? origin : null,
-      replacementBytes: (result.cells?.buffer.byteLength || 0) + (result.atlas?.buffer.byteLength || 0) };
+      replacementBytes: (result.cells?.buffer.byteLength || 0) + (result.atlas?.buffer.byteLength || 0) +
+        (result.rows?.num.buffer.byteLength || 0) };
     if (tag) result.profilerTimes = { tag, sim:stepped-start, pack:post-stepped, service:post-start,
       entryEpoch:Number.isFinite(origin) ? origin+start : null, postEpoch:Number.isFinite(origin) ? origin+post : null,
       ...(frame.scopes && { scopes: frame.scopes.take(), missing: frame.scopes.missing }), ...(detail?.speed && { speed: fixedWork(() => performance.now(), 3) }) };
   }
   const transfer = result.cells ? [result.cells.buffer, result.atlas.buffer] : [];
-  if (result.cells && frame.rows) {
-    result.rows = frame.rows.take();
-    transfer.push(result.rows.num.buffer);
-  }
+  if (result.rows) transfer.push(result.rows.num.buffer);
   if (result.deadline) transfer.push(result.deadline.cells.buffer);
   if (result.flyingEffects?.detached) transfer.push(result.flyingEffects.detached.buffer);
   self.postMessage(result, transfer);

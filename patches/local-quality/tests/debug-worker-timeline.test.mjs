@@ -51,7 +51,7 @@ function setup() {
     {id:pings.at(-1).id,origin,rx:workerEnter,tx:workerPost},received);
   const reply=(id, token, sentAt,extra={},delay=13)=>{
     const data={id,first:id,count:1,cells:new Uint8Array(new ArrayBuffer(40),0,16),
-      atlas:new Float32Array(new ArrayBuffer(80),0,10),deadline:{cells:new Uint8Array(5)},
+      atlas:new Float32Array(new ArrayBuffer(80),0,10),deadline:{cells:new Uint8Array(5)},rows:{num:new Float64Array(3)},
       workerTimeline:{token,origin:50_100,enter:sentAt-97,stepped:sentAt-95,post:sentAt-93,replacementBytes:80,...extra}};
     return trace.receive(data,sentAt+delay,sentAt+delay+1);
   };
@@ -65,7 +65,7 @@ test('mailbox/clone, transfer capacity, Worker service and local apply/ACK stay 
   assert.equal(get('worker-mailbox-js-clone').end-get('worker-mailbox-js-clone').start,1);
   assert.equal(get('worker-main-post-api').end-get('worker-main-post-api').start,1);
   assert.match(get('worker-main-post-api').evidence,/CapacityBytes=40/);
-  assert.match(get('worker-pack-reply').evidence,/CapacityBytes=120; paintViewBytes=56; clonedDeadlineViewBytes=5; finalReplacementBytes=80/);
+  assert.match(get('worker-pack-reply').evidence,/transferBuffers=3; transferCapacityBytes=144; paintViewBytes=56; clonedDeadlineViewBytes=5; finalReplacementBytes=80/);
   assert.equal(get('worker-simulate').end-get('worker-simulate').start,2);
   assert.equal(get('worker-simulate').execution,true);
   assert.equal(get('worker-mailbox-wait').execution,false);
