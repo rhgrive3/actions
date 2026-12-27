@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
 import { installSquidSpawnPresentation } from '../runtime/squid-spawn-presentation.mjs';
 import { beginTurfIntro, turfIntroMarkerVisible, updateTurfIntroCamera } from '../runtime/turf-intro-camera.mjs';
-import { samplePortrait } from '../runtime/turf-intro-portrait.mjs';
+import { introInkWarmMesh, samplePortrait } from '../runtime/turf-intro-portrait.mjs';
 import { sourceLoadedActorFixture } from './source-loaded-actor-fixture.mjs';
 
 const node=()=>new THREE.Group();
@@ -89,6 +89,25 @@ test('zero tick first draw, paused repeats, direct spawn cut and remote update p
   net.applyRemote(actors[7],1/60);
   assert.ok(!other.squidRoot.visible&&other.kid.visible&&other.model.position.length()===0);
   assert.ok(actors.every(a=>a.form==='kid'&&a.pos.equals(a.character.root.position)));
+});
+
+test('match loading gets the hidden fountain that the first portrait then uses',()=>{
+  const {actors,local,frame,match,G}=setup();
+  const spare=introInkWarmMesh(G,match);
+  assert.equal(introInkWarmMesh(G,match),spare,'one per match');
+  assert.ok(spare.isInstancedMesh&&!spare.visible&&!spare.frustumCulled&&spare.parent===G.scene);
+  frame(85);
+  const inks=[];G.scene.traverse(o=>{if(o.name==='iwIntroInk')inks.push(o);});
+  assert.ok(inks.length>1&&inks.includes(spare)&&spare.visible&&spare.parent!==G.scene);
+  assert.equal(new Set(inks.map(o=>o.material)).size,1,'team colour');
+  assert.ok(inks.every(o=>o.geometry===spare.geometry));
+  const unused=introInkWarmMesh(G,match);
+  assert.notEqual(unused,spare);
+  for(const fn of match.unsubs)fn();
+  assert.equal(unused.parent,null,'an unused one leaves with its match');
+  match.opts={range:true};assert.equal(introInkWarmMesh(G,match),null);
+  match.opts=null;for(const a of actors)a.s3={};assert.equal(introInkWarmMesh(G,match),null);
+  assert.equal(introInkWarmMesh({},match),null);
 });
 
 test('death, disconnect, character swap, skip into map and abort each retire the active portrait',()=>{

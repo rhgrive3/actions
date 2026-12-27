@@ -71,10 +71,18 @@ function waitForPodiumLook(character) {
 
 export function holdResultsUntilLinked(showcase, promise) {
   if (!showcase) return;
+  let hold = null;
   const heads = showcase.chars?.map(waitForPodiumLook).filter(Boolean);
-  if (heads?.length) promise = Promise.allSettled([promise, ...heads]);
+  if (heads?.length) {
+    promise = Promise.allSettled([promise, ...heads]);
+    // A mounted head brings materials the first compile could not see. Link those
+    // too while the podium is still held, not in its first frame.
+    if (showcase.r) promise = promise.then(() => {
+      if (showcase._iwWarmHold === hold && resultsHeld(showcase)) return compileForTarget(showcase.r, showcase.scene, showcase.camera);
+    });
+  }
   if (!promise || typeof promise.then !== 'function') { showcase._iwWarmHold = null; return; }
-  const hold = { until: now() + HOLD_MAX_MS };
+  hold = { until: now() + HOLD_MAX_MS };
   showcase._iwWarmHold = hold;
   const release = () => { if (showcase._iwWarmHold === hold) showcase._iwWarmHold = null; };
   promise.then(release, release);

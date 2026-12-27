@@ -155,6 +155,14 @@ test('trizooka m.ejects initializes all ejected cartridge shells with transparen
     const held = ch.kid.getObjectByName('special:trizooka');
     assert.ok(held, 'held trizooka model is attached to ch.kid');
 
+    // Loading prepares the see-through form of what is carried, not of the ejected cartridge or a thrown cloud.
+    const carried = special => { let seen = null; G.withHeldSpecialKeepers({ weapon: { special } }, g => { seen = g.children.map(o => o.name); }); return seen; };
+    assert.deepEqual(carried('trizooka'), ['special:trizooka']);
+    assert.equal(carried('storm').length, 1);
+    assert.equal(carried('storm').includes('special:storm-cloud'), false);
+    assert.equal(carried('inkVac').length, 2);
+    assert.equal(carried('waveBreaker'), null);
+
     for (const [i, shell] of ejects.children.entries()) {
       assert.equal(shell.visible, false, `shell[${i}] starts hidden before firing`);
       assert.equal(shell.material.transparent, true, `shell[${i}].material.transparent must be true at initialization`);

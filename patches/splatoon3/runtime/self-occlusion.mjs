@@ -368,6 +368,12 @@ export function installSelfOcclusion({ THREE, Character, CameraRig, PlayerContro
         s.forceFaded = true;
         p = renderer.compileAsync(this.root, camera, target);
         if (plain) p = Promise.all([plain, p]);
+        // A special carried in the hands fades with its owner, but its model is built at the first use.
+        const actor = again ? null : G.actors?.find?.((a) => a?.character === this);
+        if (actor) G.withHeldSpecialKeepers?.(actor, (held) => {
+          this.root.add(held);
+          try { p = Promise.all([p, renderer.compileAsync(held, camera, target)]); } finally { this.root.remove(held); }
+        });
         // While a tier change cross-fades, every tier mesh draws a ditherMaterial twin. Its faded clone is made
         // only when the camera first overlaps mid-transition, and then compiled in the match (headless: 0.16–0.52 s
         // each for the far tier). Make and compile those clones here too: one pass per fade side.

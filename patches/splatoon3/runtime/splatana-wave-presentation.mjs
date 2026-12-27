@@ -200,6 +200,10 @@ export function installSplatanaWavePresentation(api) {
     if (this._viewLag === undefined) waves(this);
     return result;
   };
+  // The first swing must not build the program: match loading compiles this mesh.
+  P.warmSplatanaWaves = function () {
+    return (this._splatanaWaves ||= createState(THREE, this.scene)).meshH;
+  };
   const timed = P.drawTimedShapes;
   P.drawTimedShapes = function () {
     timed?.call(this);

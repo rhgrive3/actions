@@ -381,7 +381,7 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
   if (rel === 'src/main.js') {
     code = replaceOnce(code,
       "import * as THREE from 'three';\n",
-      "import { warmFirstDraws, warmFirstUseMatchPrograms, warmGtaoNormalVariants, warmProgramLinks } from '../patches/local-quality/match-load-shader-warm.mjs';\nimport * as THREE from 'three';\n",
+      "import { warmFirstDraws, warmFirstUseMatchPrograms, warmGtaoNormalVariants, warmMountedHeads, warmProgramLinks } from '../patches/local-quality/match-load-shader-warm.mjs';\nimport * as THREE from 'three';\n",
       'main import match-load shader prewarm helpers');
     code = replaceOnce(code,
       `    }).catch((e) => console.warn('[inkwave] boss warm', e)));
@@ -408,6 +408,7 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
     // getUniforms() then waits (0.4–0.8 s per program measured headless), and a wait inside the match feeds the
     // catch-up loop. Finish every link here, inside the loading fade, yielding between programs; capped at 12 s.
     if (!m.attract && this.match === m && (!flow || flow.current())) {
+      try { warmMountedHeads(this, m, G); } catch (e) { console.warn('[inkwave] mounted head warm', e); }
       try {
         await warmProgramLinks(G.renderer, {
           isCurrent: () => this.match === m && (!flow || flow.current()),

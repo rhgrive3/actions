@@ -521,6 +521,21 @@ test('local warm compiles faded clones of LOD cross-fade twins and restores tier
   for (const d of f2.ditherMats) assert([...all].some((m) => m !== d && m.customProgramCacheKey?.().includes('iwLocalAimFade1') && m.color?.equals(d.color)), 'faded dither twin compiled');
 });
 
+test('the special in the local hands is compiled in its faded form and leaves the kid untouched', async () => {
+  const f2 = warmFixture(), actor = { character: f2.ch }, asked = [];
+  const material = new THREE.MeshStandardMaterial({ color: '#abcdef' }), model = new THREE.Group();
+  model.add(new THREE.Mesh(new THREE.BoxGeometry(), material));
+  f2.G.actors = [{ character: {} }, actor];
+  f2.G.withHeldSpecialKeepers = (a, use) => { asked.push(a); use(model); };
+  await f2.Character.prototype.warmAll.call(f2.ch, f2.renderer, f2.camera, f2.scene);
+  assert.deepEqual(asked, [actor]);
+  const seen = f2.compiled.filter((s) => [...s].some((m) => m.color?.equals(material.color)));
+  assert.equal(seen.length, 1);
+  assert([...seen[0]].every((m) => m !== material && m.customProgramCacheKey().includes('iwLocalAimFade1')));
+  assert.equal(model.parent, null);
+  assert.equal(model.children[0].material, material);
+});
+
 test('faded clones are compiled once, and again when a lost context asks for a new warm', async () => {
   const f2 = warmFixture(), warm = () => f2.Character.prototype.warmAll.call(f2.ch, f2.renderer, f2.camera, f2.scene);
   f2.ch._warmed = null; // Character.warmAll keeps its promise here

@@ -104,6 +104,8 @@ test('scoped keepers are lazy, shared by special, and bounded across 266 distinc
     const nodes=r.compilations.at(-1).nodes;
     assert.ok(has(nodes,name));
     assert.equal(has(nodes,'keeper:wailTail'),special==='killerWail');
+    // The placed devices are drawn, and cast shadows, as instanced batches.
+    assert.equal(nodes.some(n=>n.isInstancedMesh&&n.name==='keeper:wailBatch'&&n.castShadow),special==='killerWail');
     assert.equal(has(nodes,'keeper:zipTether'),special==='zipcaster');
     assert.deepEqual(r.shadows.at(-1),nodes);
     all.push(...nodes);count++;

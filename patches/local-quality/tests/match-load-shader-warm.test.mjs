@@ -249,6 +249,74 @@ test('warmFirstUseMatchPrograms: warms native paint variants and the disabled sc
   assert.deepEqual(seen, [[fused[0], null], [fused[1], null]]);
   assert.equal(quad.material, own, 'the pass keeps its own material');
   assert.equal(renderer.getRenderTarget().name, 'prevRT');
+
+  // FXAA follows the screen effect: that one is drawn into the composer's target.
+  const extra = game.R.extraPass;
+  comp.renderTarget1 = { name: 'post' };
+  comp.passes = [extra, { enabled: true }];
+  seen.length = 0;
+  await warmFirstUseMatchPrograms(game, m, { current: () => true }, { renderer, paint, camera, scene, projectiles: {} });
+  assert.deepEqual(seen, [[fused[0], comp.renderTarget1], [fused[1], comp.renderTarget1]]);
+  comp.passes[1].enabled = false;
+  seen.length = 0;
+  await warmFirstUseMatchPrograms(game, m, { current: () => true }, { renderer, paint, camera, scene, projectiles: {} });
+  assert.deepEqual(seen, [[fused[0], null], [fused[1], null]]);
+});
+
+test('warmFirstUseMatchPrograms: the composer is rebuilt for the stage before its programs are compiled', async () => {
+  const quad = { material: {} }, fused = { name: 'gradeExtra' }, camera = {}, scene = {}, order = [];
+  const renderer = makeRenderer({ compile: obj => { if (obj === quad) order.push(obj.material); } });
+  const m = {}, R = { composer: { readBuffer: { name: 'old' }, passes: [] },
+    extraPass: { enabled: false, _fsQuad: { _mesh: quad } }, _extraOutputWarmMaterials: () => [fused],
+    _buildComposer() { order.push('build'); this.composer = { readBuffer: { name: 'new' }, renderToScreen: true, passes: [] }; } };
+  const G = { renderer, camera, scene, level: { native: {} }, projectiles: { warmS3Shapes: () => [scene] } };
+  await warmFirstUseMatchPrograms({ match: m, R }, m, { current: () => true }, G);
+  assert.deepEqual(order, ['build', fused]);
+  assert.equal(renderer.compileAsyncCalls.at(-1).rt.name, 'new');
+  await warmFirstUseMatchPrograms({ match: m, R }, m, { current: () => true }, G);
+  assert.deepEqual(order, ['build', fused, fused], 'the same stage keeps its composer');
+});
+
+test('late heads and both eyelid programs are compiled for the composer target before the links are awaited', async () => {
+  const { warmMountedHeads } = await import('../match-load-shader-warm.mjs');
+  const target = { name: 'scene' }, seen = [];
+  let faded = false;
+  const kid = (name, isLocal) => {
+    const lids = { name: name + ' lids', material: { alphaMap: { name: 'cut' }, map: null } };
+    const head = { name, getObjectByName: part => part === 'Eyelids_Model__M_Eyelids' ? lids : undefined };
+    return { character: { isLocal, _localOctolingHeadReady: Promise.resolve(), bones: { head },
+      withAimFade(draw) { if (!isLocal) return; faded = true; try { draw(); } finally { faded = false; } } }, lids };
+  };
+  const renderer = makeRenderer({ compile: o => {
+    assert.equal(renderer.getRenderTarget(), target);
+    seen.push([o.name, o.material ? !!o.material.map : null, faded]);
+  } });
+  const bot = kid('bot'), local = kid('local', true), m = { actors: [bot, local, { character: { bones: { head: {} } } }, { character: null }] };
+  const G = { renderer, camera: {}, scene: {} };
+  warmMountedHeads({ R: { composer: { renderTarget2: target } } }, m, G);
+  assert.deepEqual(seen, [
+    ['bot lids', true, false], ['bot', null, false],
+    ['local lids', true, true], ['local lids', false, true], ['local', null, false],
+  ]);
+  assert.equal(bot.lids.material.map, null);
+  assert.equal(renderer.getRenderTarget().name, 'prevRT');
+  warmMountedHeads({ R: {} }, m, G);
+  assert.equal(seen.length, 5, 'nothing is compiled for the canvas');
+  const main = adaptBuildSource('src/main.js', fs.readFileSync(new URL('../../../inkwave-public/src/main.js', import.meta.url), 'utf8'));
+  assert.match(main, /warmMountedHeads\(this, m, G\);[^\n]*\s+try \{\s+await warmProgramLinks\(/);
+});
+
+test('warmFirstUseMatchPrograms: Splatana waves are prepared only for a roster that swings one', async () => {
+  for (const [family, expected] of [['splatana', 1], ['shooter', 0]]) {
+    const wave = { name: 'wave' }, m = { actors: [{ weapon: { id: 'w', catalogRecord: { family } } }] };
+    const renderer = makeRenderer();
+    let made = 0;
+    const projectiles = { warmS3Shapes: () => Array.from({ length: 8 }, (_, i) => ({ i })), warmSplatanaWaves: () => { made++; return wave; } };
+    await warmFirstUseMatchPrograms({ match: m, R: { composer: { readBuffer: {} } } }, m, { current: () => true },
+      { renderer, camera: {}, scene: {}, projectiles });
+    assert.equal(made, expected, family);
+    assert.equal(renderer.compileAsyncCalls.some(c => c.obj === wave), !!expected, family);
+  }
 });
 
 test('warmFirstUseMatchPrograms: resolves sceneRT from G.post.composer writeBuffer / renderTarget1 fallback', async () => {

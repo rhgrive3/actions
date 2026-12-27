@@ -51,6 +51,27 @@ test('a fast shader link cannot reveal procedural faces while a podium look is m
   assert.equal(sc.renders[1].chars, 2);
 });
 
+test('mounted heads are compiled while the podium is still held, and only for the podium that waited', async () => {
+  const settle = () => new Promise(done => setTimeout(done, 0));
+  for (const left of [false, true]) {
+    const sc = fakeShowcase(), head = deferred(), link = deferred(), calls = [];
+    sc.r = { compileAsync(...args) { calls.push(args); return link.promise; } };
+    sc.scene = { name: 'podium' }; sc.camera = { name: 'camera' };
+    sc.chars = [{ model: { visible: true }, _localOctolingHeadReady: head.promise }];
+    holdResultsUntilLinked(sc, Promise.resolve());
+    await settle();
+    assert.deepEqual(calls, []);
+    if (left) sc.mode = 'lobby';
+    head.resolve({ slot: '001' });
+    await settle();
+    assert.deepEqual(calls, left ? [] : [[sc.scene, sc.camera]]);
+    assert.equal(resultsHeld(sc), !left);
+    link.resolve();
+    await settle();
+    assert.equal(resultsHeld(sc), false);
+  }
+});
+
 test('late podium models appear individually, failed selections never flash and retired models stay detached', async () => {
   const sc = fakeShowcase(), late = deferred(), failure = deferred(), retired = deferred();
   const actor = ready => ({ model: { visible: true }, root: { visible: true }, _localOctolingHeadReady: ready });

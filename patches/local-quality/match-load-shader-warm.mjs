@@ -3,6 +3,7 @@ import { installNativeDrawRuns } from './native-draw-runs.mjs';
 import { installTwoPassPrograms } from './two-pass-programs.mjs';
 import { installProgramOrder } from './program-order.mjs';
 import { usesBucketSlosherSheet } from '../splatoon3/runtime/projectile-visuals.mjs';
+import { introInkWarmMesh } from '../splatoon3/runtime/turf-intro-portrait.mjs';
 import { prepareWorkerDetachedSplashes } from '../splatoon3/runtime/match-detached-splashes.mjs';
 
 const defaultNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -106,6 +107,14 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null, subscr
     return Promise.resolve();
   }
 
+  // The first frame of a stage with the other ink role rebuilds the composer
+  // (composer-format-adapter.mjs) and drops its programs. Do that before, not after,
+  // they are compiled here.
+  const R = game.R, nativeInkStencil = !!G.level?.native;
+  if (typeof R?._buildComposer === 'function' && !!R._nativeInkStencil !== nativeInkStencil) {
+    R._nativeInkStencil = nativeInkStencil;
+    R._buildComposer();
+  }
   const comp = game.R?.composer || G?.post?.composer;
   const paint = G?.paint;
   const P = G?.projectiles;
@@ -182,12 +191,9 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null, subscr
           objects = [...raw];
         }
       }
-      // Admission is decided before character warm. Compile and first draw on
-      // the actual receiving mesh; the Match will own it even on fallback.
-      if(game.matchWorkerAdmission==='worker' && game.matchWorkerStats?.state!=='fallback'){
-        const detached=prepareWorkerDetachedSplashes(THREE,G,m,subscribe);
-        if(detached)objects.push(detached);
-      }
+      // A Worker match draws this mesh. On the main thread the droplets drop their
+      // own pool two seconds after each burst; this one keeps the program alive.
+      objects.push(prepareWorkerDetachedSplashes(THREE,G,m,subscribe));
       if ((!needs || needs.needsBeam) && typeof P._beamMesh === 'function' && Array.isArray(P.beamPool)) {
         const beam = P._beamMesh();
         if (beam) {
@@ -197,6 +203,9 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null, subscr
         }
       }
       if (!needs || needs.needsHistory) objects.push(P.projectileVisuals?.mesh);
+      // Built at the first use, with an instanced program nothing else may own.
+      if (!needs || needs.shapeIndices.has(1)) objects.push(P.warmSplatanaWaves?.());
+      objects.push(introInkWarmMesh(G, m));
       const fx = G?.fx;
       const shared = actualTarget ? [
         P.blobs, fx?.dMesh, fx?.puffs?.mesh, fx?.glows?.mesh,
@@ -248,13 +257,15 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null, subscr
           renderer.setRenderTarget(screen ? null : comp.renderTarget1 || sceneRT);
           renderer.compile(mesh, G.camera);
         }
-        // Disabled until the first hit, then drawn as the final screen pass.
+        // Off until the first ink splash. FXAA, when on, still follows it: then it
+        // draws into the composer's target, whose programs are not the canvas ones.
         const quad = game.R?.extraPass?._fsQuad?._mesh;
         const materials = quad && comp.renderToScreen ? game.R._extraOutputWarmMaterials?.() : null;
         if (materials?.length) {
           const own = quad.material;
+          const last = !comp.passes.slice(comp.passes.indexOf(game.R.extraPass) + 1).some(pass => pass.enabled);
           try {
-            renderer.setRenderTarget(null);
+            renderer.setRenderTarget(last ? null : comp.renderTarget1 || sceneRT);
             for (const material of materials) {
               quad.material = material;
               renderer.compile(quad, G.camera);
@@ -280,6 +291,35 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null, subscr
     if (failed) throw failed.reason;
     return results.map((r) => r.value);
   });
+}
+
+// A selected head mounts on its own time, often after its kid was compiled. Its lids
+// also change program at the first deep blink: the crease texture is only then set
+// (mount.mjs). The key records that there is a map, not which one.
+export function warmMountedHeads(game, m, G) {
+  const renderer = G?.renderer, comp = game.R?.composer || G?.post?.composer;
+  const target = comp?.renderTarget2 || comp?.readBuffer || comp?.writeBuffer || comp?.renderTarget1;
+  if (!target || !G.camera || typeof renderer?.compile !== 'function' || renderer.getContext?.()?.isContextLost?.()) return;
+  const arena = arenaCompiler(renderer, target);
+  let creased = false;
+  for (const { character } of m.actors || []) {
+    const head = character?._localOctolingHeadReady && character.bones?.head;
+    if (!head) continue;
+    const lids = head.getObjectByName?.('Eyelids_Model__M_Eyelids'), skin = lids?.material;
+    const compile = (o) => arena.compile(o, G.camera, G.scene);
+    if (skin?.alphaMap && (!creased || character.isLocal)) {
+      const own = skin.map;
+      try {
+        skin.map = own ? null : skin.alphaMap;
+        if (!creased) compile(lids);
+        character.withAimFade?.(() => compile(lids));
+        creased = true;
+      } finally { skin.map = own; }
+      character.withAimFade?.(() => compile(lids));
+    }
+    // Last, so that every material is left with the program it draws with now.
+    compile(head);
+  }
 }
 
 export function warmGtaoNormalVariants(game, m, flow, G, opts = {}) {
