@@ -20,12 +20,19 @@ const snip=(s,a,b)=>{const x=s.indexOf(a),y=s.indexOf(b,x);assert.ok(x>=0&&y>x,[
 const open=snip(built,"  _lobLoad(L) {","\n  _lobEnv(L)");
 assert.equal((open.match(/import\('\.\/lobbySet\.js'\)/g)||[]).length,1);
 const release=snip(built,'  _lobRelease() {','\n  _enterSetMode(');
+const row=snip(built,"  _lobRowColor(team) {","\n  _lobStanding(");
+const colors=snip(built,"  _lobColors(kids = false) {","\n  _lobChar(");
 const setup=snip(built,'  _anim() {','\n  /** The saved player look');
 const warnings=[], errors=[];
 const pending=[], sets=[], chars=[];
 let fonts=Promise.resolve(), failUpdate=null;
 class FakeSet {
- constructor(){this.ready=fonts;this.root=new THREE.Group();this.hubSpot={pos:new THREE.Vector3(1,0,-1)};this.environment=new THREE.Texture();this.camera={};this.disposed=0;sets.push(this);}
+ constructor(_renderer,{teamColors=null}={}){
+   this.color=[new THREE.Color('#ff8a14'),new THREE.Color('#2f5bff')];
+   if(teamColors)this.color.forEach((col,i)=>col.copy(teamColors[i]));
+   this.bakes=[this.color.map(c=>c.getHexString())];
+   this.ready=fonts;this.root=new THREE.Group();this.hubSpot={pos:new THREE.Vector3(1,0,-1)};this.environment=new THREE.Texture();this.camera={};this.disposed=0;sets.push(this);}
+ setTeamColors(a,b){this.color[0].copy(a);this.color[1].copy(b);this.bakes.push(this.color.map(c=>c.getHexString()));}
  dispose(){this.disposed++;this.environment.dispose();this.root.removeFromParent();}
 }
 class QACharacter extends Character{
@@ -34,23 +41,23 @@ class QACharacter extends Character{
  dispose(){++this.disposeCount;return super.dispose();}
 }
 const {compileForTarget}=await import('../showcase-shader-warm.mjs');
-const TestShowcase=new Function('G','THREE','loadLobbySet','resolveLobbyQualityName','innerWidth','innerHeight','console','compileForTarget','return class { '+open.replace("import('./lobbySet.js')","loadLobbySet()")+'\n'+release+'\n'+setup+'\n}')(
+const TestShowcase=new Function('G','THREE','loadLobbySet','resolveLobbyQualityName','innerWidth','innerHeight','console','compileForTarget','return class { '+open.replace("import('./lobbySet.js')","loadLobbySet()")+'\n'+release+'\n'+row+'\n'+colors+'\n'+setup+'\n}')(
  G,THREE,()=>Promise.resolve({LobbySet:FakeSet}),v=>v,800,500,{warn:(...args)=>warnings.push(args),error:(...args)=>errors.push(args)},compileForTarget);
 const show=new TestShowcase();
 show.CharacterClass=QACharacter;
 show._profileStyle=()=>({hair:0,skin:1});
 show._placeLook=()=>{};
 show._lobDecks=()=>{};
-show._lobColors=()=>{};
+show._c=new THREE.Color();
 show._lobEnv=L=>{L.scene.environment=L.set.environment};
 show.r={compileAsync(scene,camera){const p=deferred();pending.push({...p,scene});return p.promise;}};
-function begin(nextFonts=Promise.resolve()){
+function begin(nextFonts=Promise.resolve(),palette=G.teamColors,myTeam=0){
  fonts=nextFonts;
  assert.equal(show.lob??null,null);
- const L=show.lob={scene:new THREE.Scene(),kids:new THREE.Group(),members:new Map(),fx:[],ink:[],
+ const L=show.lob={scene:new THREE.Scene(),kids:new THREE.Group(),members:new Map(),fx:[],ink:[new THREE.MeshPhysicalMaterial(),new THREE.MeshPhysicalMaterial()],
    sparks:{mesh:new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial())},
    contact:new THREE.InstancedMesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial(),1),
-   trail:{dispose(){}},colors:[G.teamColors[0]],ready:false,failed:false};
+   trail:{dispose(){}},colors:palette.map(c=>c.clone()),myTeam,ready:false,failed:false};
  L.scene.add(L.kids);
  show._lobLoad(L);
  return L;
@@ -126,4 +133,30 @@ test('a synchronous lobby pose failure also releases its warm character',async()
  show._lobRelease();
  if(!warm.disposeCount)warm.dispose();
  assert.equal(disposals,1);
+});
+
+test('first room bakes only its initial effective row palette, not a placeholder cubemap',async()=>{
+ const palette=['#2f7a78','#cc3093'].map(c=>new THREE.Color(c));
+ const active=begin(Promise.resolve(),palette,1);
+ await flush();
+ const counted=active.set.bakes.slice();
+ const ink=active.ink.map(m=>m.color.getHexString());
+ pending.pop().resolve();await flush();
+ assert.equal(active.ready,true);
+ show._lobRelease();
+ assert.deepEqual(ink,['cc3093','2f7a78']);
+ assert.deepEqual(counted,[['cc3093','2f7a78']]);
+});
+
+test('a different palette while waiting for fonts still bakes and a steady room remains deduplicated',async()=>{
+ const fonts=deferred(), active=begin(fonts.promise);
+ await flush();
+ active.colors[1].set('#00c2c9');
+ fonts.resolve();await flush();
+ pending.pop().resolve();await flush();
+ assert.equal(active.ready,true);
+ show._lobColors();show._lobColors();
+ const counted=active.set.bakes.slice();
+ show._lobRelease();
+ assert.deepEqual(counted,[['ff8a14','2f5bff'],['ff8a14','00c2c9']]);
 });

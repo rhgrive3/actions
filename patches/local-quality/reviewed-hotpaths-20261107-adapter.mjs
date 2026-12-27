@@ -20,7 +20,12 @@ export function adaptReviewedHotpaths20261107(rel, code, replaceOnce) {
     }`,
       `    if (shadowChanged) {
       this.scene?.traverse((o) => { if (o.material) { const m = Array.isArray(o.material) ? o.material : [o.material]; m.forEach((mm) => (mm.needsUpdate = true)); } });
-      if (this.scene && this.camera) this.renderer.compileAsync?.(this.scene, this.camera)?.catch?.(() => {});
+      if (this.scene && this.camera) {
+        // Same rule as the boot warm-up (arenaCompiler): off the canvas, or the programs made are not the ones drawn with.
+        const r = this.renderer, target = G.paint?.rt, previous = target ? r.getRenderTarget() : null;
+        try { if (target) r.setRenderTarget(target); r.compileAsync?.(this.scene, this.camera)?.catch?.(() => {}); }
+        finally { if (target) r.setRenderTarget(previous); }
+      }
     }`,
       'renderer applySettings shadowChanged compileAsync prewarm');
     code = replaceOnce(code,

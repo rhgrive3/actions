@@ -32,7 +32,7 @@ function makeNativeRenderer(pixelRatio = 1) {
   };
 }
 
-async function loadComposedRenderer({ windowObj, locationObj, mobile = { touch: false, ios: false } } = {}) {
+async function loadComposedRenderer({ windowObj, locationObj, mobile = { touch: false, ios: false }, paint } = {}) {
   const composed = adaptBuildSource(REL, readUpstream(REL));
   const win = windowObj || { devicePixelRatio: 1, innerWidth: 1280, innerHeight: 720, location: { reload() {} } };
   const loc = locationObj || { search: '' };
@@ -97,7 +97,7 @@ async function loadComposedRenderer({ windowObj, locationObj, mobile = { touch: 
 
   const ctxMod = new vm.SyntheticModule(
     ['G'],
-    function () { this.setExport('G', { mobile, env: null, rig: null }); },
+    function () { this.setExport('G', { mobile, env: null, rig: null, paint }); },
     { context, identifier: 'src/core/ctx.js' },
   );
 
@@ -283,7 +283,8 @@ test('U9 Renderer.resize() and applySettings() densityOnly perform a single nati
 
 test('U9 Renderer.applySettings() shadowChanged calls compileAsync when scene & camera exist, skips when null, and swallows rejections', async () => {
   const win = { devicePixelRatio: 1, innerWidth: 800, innerHeight: 600, location: { reload() {} } };
-  const { Renderer } = await loadComposedRenderer({ windowObj: win });
+  const target = { name: 'paint' }, canvas = null;
+  const { Renderer } = await loadComposedRenderer({ windowObj: win, paint: { rt: target } });
 
   let unhandled = 0;
   const onUnhandled = () => { unhandled++; };
@@ -311,8 +312,11 @@ test('U9 Renderer.applySettings() shadowChanged calls compileAsync when scene & 
     };
     rendererInstance.renderer = {
       shadowMap: { enabled: true, needsUpdate: false },
+      bound: canvas,
+      getRenderTarget() { return this.bound; },
+      setRenderTarget(t) { this.bound = t; },
       compileAsync(s, c) {
-        compileCalls.push([s, c]);
+        compileCalls.push([s, c, this.bound]);
         return nextCompileResult;
       },
     };
@@ -334,6 +338,8 @@ test('U9 Renderer.applySettings() shadowChanged calls compileAsync when scene & 
     assert.equal(compileCalls.length, 1);
     assert.equal(compileCalls[0][0], scene);
     assert.equal(compileCalls[0][1], camera);
+    assert.equal(compileCalls[0][2], target, 'compiled for an off-screen target, as the scene is drawn');
+    assert.equal(rendererInstance.renderer.bound, canvas, 'the previous target is back before the programs link');
 
     // 3. Rejected compileAsync promise does not trigger unhandledRejection.
     nextCompileResult = Promise.reject(new Error('shader prewarm rejected'));

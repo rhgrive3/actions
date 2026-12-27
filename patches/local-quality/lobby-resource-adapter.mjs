@@ -16,6 +16,13 @@ function replaceOnce(code, before, after, label) {
 }
 
 function adaptLobbySet(code) {
+  code = replaceOnce(code, "constructor(renderer, { quality = 'high', texlib = null } = {}) {",
+    "constructor(renderer, { quality = 'high', texlib = null, teamColors = null } = {}) {", 'lobby initial palette option');
+  code = replaceOnce(code, '    this.U = makeUniforms();',
+    `    this.U = makeUniforms();
+    // The owner already knows the rendered rows. Bake their environment once.
+    if (teamColors?.[0] != null) this.U.uTeamA.value.set(teamColors[0]);
+    if (teamColors?.[1] != null) this.U.uTeamB.value.set(teamColors[1]);`, 'lobby initial palette before PMREM');
   code = replaceOnce(code,
     `    this.tex = {
       decal: createDecalAtlas(), lit: createLitAtlas(), sky: createSkyline(),

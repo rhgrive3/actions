@@ -57,7 +57,11 @@ function historicalOwnerCandidate(rel,source,reviewedPreBobKnotGeo=false){
  assert.equal(adaptShowcaseStance(rel,afterLocker,replaceOnce),adaptBuildSource(rel,source,{wardrobe:false,reviewedPreBobKnotGeo}),rel+' complete later queue replay retains composition for the selected source epoch');
  // The Dualies slide pose also drives the hip height: one more exported pose
  // channel, newer than every owner epoch below.
- return rel==='src/game/character.js'?replaceOnce(prior,'SQY,SQXZ,HLP,HLY });','SQY,SQXZ,HLP });','hip-height pose channel export'):prior;
+ if(rel!=='src/game/character.js')return prior;
+ let historical=replaceOnce(prior,'SQY,SQXZ,HLP,HLY });','SQY,SQXZ,HLP });','hip-height pose channel export');
+ // The uniform ink cache added the owning mesh to both calls after this epoch.
+ historical=replaceOnce(historical,'farGeometry(w.def.ink, 300, w.inkFar)','farGeometry(w.def.ink, 300)','far ink warmup owner');
+ return replaceOnce(historical,'farGeometry(x.def.ink, 300, x.inkFar)','farGeometry(x.def.ink, 300)','far ink display owner');
 }
 const pair=rel=>[baseline(rel,raw(rel)),candidate(rel,raw(rel))];
 const bytes=a=>Buffer.from(a.buffer,a.byteOffset,a.byteLength);

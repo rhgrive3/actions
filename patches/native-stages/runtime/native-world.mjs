@@ -411,13 +411,8 @@ export function buildNativeWorld(game,map,current){
   await waitForNativeGpuOwner(stageWarmed,signal);
   assertOwner();
   if(logicalLift||logicalPose){
-   // Three's compileAsync checks the current program of each material.
-   // Finish HDR first, then switch keys and warm the default framebuffer.
-   // Never keep a nondefault target selected across an await.
-   try { r.setRenderTarget(null);stageWarmed=r.compileAsync(inkMesh,G.camera,G.scene); }
-   finally { r.setRenderTarget(previousTarget); }
-   await waitForNativeGpuOwner(stageWarmed,signal);
-   assertOwner();
+   // The canvas only ever receives the composer's last pass. A second set of the
+   // largest shader in the game for drawing the ink straight to it is never used.
    for(const material of [inkMesh.material,inkMesh._stencilMask?.material,inkMesh._opaqueCore?.material]){
     if(!material)continue;
     const variants=r.properties?.get(material)?.programs;
