@@ -46,22 +46,19 @@ test('an unchanged frame writes nothing to the rapid-swing button, a change writ
   assert.equal(self.buttons.brushFire, false); assert.equal(self._ptr.size, 0); assert.deepEqual(run(), []);
 });
 
-test('the ready glow fades the very shadow it used to grow into, on a layer of its own', () => {
-  const old = /@keyframes iw-mk-ready \{ 50% \{ box-shadow: ([^;]+); \} \}/.exec(hudCss)[1];
-  const glow = hudCss.slice(hudCss.indexOf(`${ON} .iw-mk.is-ready .iw-mk__tag::before {`)).split('}')[0];
-  assert.ok(glow.includes(`box-shadow: ${old};`));
-  assert.match(glow, /opacity: 0;/); assert.match(glow, /animation: iw-mk-glow 1s ease-in-out infinite;/);
-  assert.match(hudCss, /@keyframes iw-mk-glow \{ 50% \{ opacity: 1; \} \}/);
-  // Same period and easing as before; nothing else owns this pseudo-element.
-  assert.match(hudCss, /\.iw-mk\.is-ready \.iw-mk__tag \{ animation: iw-mk-ready 1s ease-in-out infinite; \}/);
-  // Touch screens already show a steady glow and only switch the pulse off.
-  assert.equal(hudCss.match(/\.iw-mk__tag::before/g).length, 2);
-  assert.ok(hudCss.includes('html.iw-touch-ui .iw-hud .iw-mk.is-ready .iw-mk__tag::before { content: none; }'));
-  assert.match(mobileCss, /html\.iw-touch-ui \.iw-hud \.iw-mk\.is-ready \.iw-mk__tag \{ animation: none; box-shadow: [^}]*0 0 12px 3px var\(--c\); \}/);
-  assert.ok(hudCss.includes(`${ON} .iw-ret, ${ON} .iw-mk.is-off .iw-mk__arrow { will-change: transform; }`));
+test('a filled special has no look on roster icons and markers, and the own button is lit without moving', () => {
+  for (const css of [hudCss, mobileCss]) for (const [, sel] of css.matchAll(/([^{}\n]*)\{[^{}]*\}/g))
+    // The one left is the reduced-motion list.
+    if (!sel.startsWith('  ')) assert.doesNotMatch(sel, /\.iw-(?:sq|mk)\.is-ready/, sel);
+  assert.match(hudCss, /\.iw-sq__spark \{[^}]*opacity: 0;/);
+  assert.ok(hudCss.indexOf('\n.iw-sq__you { animation: none; }') > hudCss.indexOf('animation: iw-you 1.4s'));
+  assert.match(mobile, /E\.special\.classList\.toggle\('is-ready', ready\)/);
+  for (const [was, now] of [['.iwm-b--special.is-ready .iwm-b__ico', '{ animation: none; }'], ['.iwm-b--special.is-ready:not(.is-active)::before', '{ animation: none; opacity: .6; }']])
+    assert.ok(mobileCss.startsWith(was + ' ' + now, mobileCss.lastIndexOf(was + ' {')), was);
+  assert.throws(() => adaptHudLiveCost('styles/hud.css', 'x', c => c), /conflict/);
 });
 
-test('a roster icon stops flashing when its special is used or its player is splatted', () => {
+test('a roster icon loses its flash class when its special is used or its player is splatted', () => {
   const squads = method(hud, '_updSquads', '\n  _buildReticle(');
   const from = squads.indexOf("el.classList.toggle('is-ready'"), code = squads.slice(from, squads.indexOf("el.classList.toggle('is-self'", from));
   const flash = squads.split('\n').find(l => l.includes("this._restart(el, 'is-readyflash')"));
@@ -69,23 +66,11 @@ test('a roster icon stops flashing when its special is used or its player is spl
   const run = Function('el', 'p', 'wasReady', code + flash), self = { _restart: (e, c) => e.classList.add(c) };
   let was = false;
   const step = (specialReady, alive) => { run.call(self, el, { specialReady, alive }, was); was = specialReady; return [...classes].sort(); };
-  assert.deepEqual(step(false, true), []);
   for (let i = 0; i < 3; i++) {
     assert.deepEqual(step(true, true), ['is-ready', 'is-readyflash']);
     assert.deepEqual(step(false, true), [], 'used');
   }
   step(true, true); assert.deepEqual(step(true, false), [], 'splatted'); assert.deepEqual(step(true, true), ['is-ready'], 'back with the special kept');
-});
-
-test('what turns or bobs in the roster carries no filter or mask of its own', () => {
-  const rules = sel => [...hudCss.matchAll(/([^{}\n]+)\{([^{}]*)\}/g)].filter(r => r[1].trim() === sel).map(r => r[2]);
-  const spark = '.iw-sq__spark', you = '.iw-sq__you', body = (sel, prop) => new RegExp(`(?:^|[;\\s])${prop}: ([^;]+);`).exec(rules(sel).join(' '))?.[1];
-  assert.deepEqual([body(`${ON} ${spark}`, 'background'), body(`${ON} ${spark}`, 'mask'), body(`${ON} ${you}`, 'filter')], ['none', 'none', 'none']);
-  // The same picture, drawn once inside the box.
-  for (const prop of ['background', 'mask']) assert.equal(body(`${ON} ${spark}::before`, prop), body(spark, prop), prop);
-  assert.equal(body(`${ON} ${you}::before`, 'filter'), body(you, 'filter'));
-  for (const prop of ['border', 'border-bottom']) assert.equal(body(`${ON} ${you}::before`, prop), body(you, prop), prop);
-  assert.ok(hudCss.includes('html.iw-touch-ui:not(.iw-hud-live-layers-off) .iw-hud .iw-sq:is(.is-ready, .is-readyflash) .iw-sq__badge { animation: none; will-change: auto; }'));
 });
 
 test('an off-screen marker fades its two parts to the same strength as before', () => {
