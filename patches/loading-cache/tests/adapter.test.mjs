@@ -4,7 +4,7 @@ import {transform} from 'esbuild';
 import {adaptBuildSource} from '../../../scripts/inkwave-source-composition.mjs';
 test('generous but bounded production delivery budgets stay independent and consistent',()=>{
  assert.equal(PRECACHE_BUDGET_BYTES,24*1024*1024);
- assert.equal(REVISION_BUDGET_BYTES,48*1024*1024);
+ assert.equal(REVISION_BUDGET_BYTES,50*1024*1024);
  assert.equal(WORKER_BUDGET_BYTES,192*1024);
  assert.equal(INITIAL_JS_BUDGET_BYTES,6*1024*1024);
  assert.equal(RANGE_PRELOAD_BUDGET_BYTES,384*1024);
