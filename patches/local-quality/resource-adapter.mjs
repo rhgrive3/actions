@@ -189,6 +189,12 @@ export function adaptResourceSource(rel, code, replace) {
     patch('\t\tthis.renderTargetBright.setSize( resx, resy );\n\n', '', 'size shared bloom texture once');
     patch('this.renderTargetBright.dispose();', 'this.materialHighPassFilter.dispose();', 'dispose shared bloom texture once and release high-pass shader');
   }
+  if (rel === 'vendor/three/jsm/utils/BufferGeometryUtils.js') {
+    // Every weapon, body and hairstyle passes through here while a match loads.
+    patch('function mergeVertices( geometry, tolerance = 1e-4 ) {\n\n\ttolerance = Math.max( tolerance, Number.EPSILON );\n',
+      mergePlainVertices.toString() + '\n\nfunction mergeVertices( geometry, tolerance = 1e-4 ) {\n\n\ttolerance = Math.max( tolerance, Number.EPSILON );\n' +
+      '\tconst merged = mergePlainVertices( geometry, tolerance, BufferAttribute );\n\tif ( merged !== null ) return merged;\n', 'vertex merge without string keys');
+  }
   if (rel === 'vendor/three/build/three.module.js') {
     // Count cache misses, not frames. Never keep a mesh, geometry or name
     // alive for diagnostics. Three recreates info on context restoration.
@@ -316,4 +322,56 @@ export function adaptResourceSource(rel, code, replace) {
 `;
   }
   return code;
+}
+
+// Build-only text for BufferGeometryUtils.js. Three identifies a vertex by a
+// string of its rounded components, 150 MB of short-lived text per match load.
+// This compares the same rounded numbers instead: the first vertex of each
+// group, the order and every copied value are the same. Anything but plain
+// numeric attributes returns null and keeps Three's own loop.
+function mergePlainVertices(geometry, tolerance, BufferAttribute) {
+  const names = Object.keys(geometry.attributes), indices = geometry.getIndex();
+  const plain = a => a.getX === BufferAttribute.prototype.getX && a.normalized === false && a.itemSize >= 1 && a.itemSize <= 4;
+  if (Object.keys(geometry.morphAttributes).length || (indices && !plain(indices)) || !geometry.attributes.position ||
+    !names.every(name => plain(geometry.attributes[name]))) return null;
+  const vertexCount = indices ? indices.count : geometry.attributes.position.count;
+  const multiplier = Math.pow(10, Math.log10(1 / tolerance)), additive = tolerance * 0.5 * multiplier;
+  const arrays = names.map(name => geometry.attributes[name].array), sizes = names.map(name => geometry.attributes[name].itemSize);
+  const width = sizes.reduce((n, size) => n + size, 0), key = new Float64Array(width);
+  let slots = 16;
+  while (slots < vertexCount * 2) slots *= 2;
+  const table = new Int32Array(slots).fill(-1), newIndices = [];
+  let first = new Int32Array(1024), next = 0; // the source vertex each new vertex was taken from
+  const same = (source) => {
+    for (let j = 0, at = 0; j < arrays.length; j++) for (let k = 0, size = sizes[j]; k < size; k++, at++) {
+      const v = Math.trunc(arrays[j][source * size + k] * multiplier + additive);
+      if (v !== key[at] && (v === v || key[at] === key[at])) return false;
+    }
+    return true;
+  };
+  for (let i = 0; i < vertexCount; i++) {
+    const index = indices ? indices.array[i] : i;
+    let hash = 0;
+    for (let j = 0, at = 0; j < arrays.length; j++) for (let k = 0, size = sizes[j]; k < size; k++, at++) {
+      const v = key[at] = Math.trunc(arrays[j][index * size + k] * multiplier + additive);
+      hash = Math.imul(hash ^ v, 0x9e3779b1); hash ^= hash >>> 15;
+    }
+    let slot = hash & (slots - 1);
+    while (table[slot] >= 0 && !same(first[table[slot]])) slot = (slot + 1) & (slots - 1);
+    if (table[slot] < 0) {
+      if (next === first.length) { const more = new Int32Array(next * 2); more.set(first); first = more; }
+      first[next] = index;
+      table[slot] = next++;
+    }
+    newIndices.push(table[slot]);
+  }
+  // Everything clone() keeps, without copying the arrays replaced below.
+  const result = new geometry.constructor().copy(Object.create(geometry, { attributes: { value: {} }, index: { value: null } }));
+  names.forEach((name, j) => {
+    const source = arrays[j], size = sizes[j], array = new source.constructor(next * size), attribute = geometry.attributes[name];
+    for (let v = 0; v < next; v++) for (let k = 0; k < size; k++) array[v * size + k] = source[first[v] * size + k];
+    result.setAttribute(name, new attribute.constructor(array, size, false));
+  });
+  result.setIndex(newIndices);
+  return result;
 }
