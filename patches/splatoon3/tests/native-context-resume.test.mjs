@@ -123,6 +123,30 @@ test('ink kept back while the page was hidden is drawn from the log only', async
   assert.deepEqual(drawn, [['face', 1]]); assert.equal(paint._hiddenQuads, null);
 });
 
+test('programs are prepared as for a new match, after the first whole frame and before play opens', async () => {
+  const f = fixture(), order = [], lost = { now: false };
+  const gl = { isContextLost: () => lost.now, readPixels() { order.push('gpu done'); } };
+  const target = { name: 'target' };
+  Object.assign(f.R.renderer, { getContext: () => gl, getRenderTarget: () => target, setRenderTarget() {}, getActiveCubeFace() {}, getActiveMipmapLevel() {},
+    getClearColor: c => c, getClearAlpha() {}, setClearColor() {}, clear() {}, compileAsync: async () => { order.push('link'); } });
+  Object.assign(f.R, { _rebuildContextTargets() {}, render() { order.push('frame'); } });
+  Object.assign(f.G, { env: { U: { uTime: { value: 0 } } }, paint: { renderer: f.R.renderer, level: { faces: [] }, dryMesh: {}, _dryU: { uDry: {} }, _drawQuads() {} } });
+  const world = f.game.nativeWorld; Object.assign(world, { display: {}, metrics: {}, contextResumed() {} });
+  f.match._inkLog = { complete: true, *replay() {} };
+  const character = { _warmed: Promise.resolve() }; f.match.actors = [{ character }, {}];
+  let during = null;
+  f.game._warmCharacters = async (m, flow) => {
+    order.push('prepare'); during = [m === f.match, m._contextRebuilding, character._warmed, f.R._contextLost, flow.current()];
+  };
+  f.game.platform.restoreRenderer = () => { order.push('open'); };
+  const resume = createContextResume(f.game, f.G, () => { world.textureProfile = {}; }, f.env);
+  resume.lost(f.R); resume.restored();
+  for (let i = 0; i < 60 && order.at(-1) !== 'open'; i++) { frames.splice(0).forEach(fn => fn()); await new Promise(r => setTimeout(r)); }
+  assert.deepEqual(order, ['link', 'frame', 'gpu done', 'prepare', 'frame', 'open']);
+  assert.deepEqual(during, [true, true, null, false, true]);
+  assert.equal(f.match._contextRebuilding, false); assert.equal(f.calls.stop, 0);
+});
+
 test('every other owner keeps the stop, and so does a match that lost it too often', () => {
   for (const change of [
     f => { f.G.netm = {}; }, f => { f.G.net = { state: 'connected', active: true }; }, f => { f.G.net = { state: 'starting' }; },

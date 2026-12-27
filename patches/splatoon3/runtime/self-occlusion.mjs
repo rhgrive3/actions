@@ -344,7 +344,9 @@ export function installSelfOcclusion({ THREE, Character, CameraRig, PlayerContro
     // faded; programs already built are cache hits). Bounded so a slow or failed download never holds the load;
     // the match loader also caps the whole warm.
     const head = this.isLocal && !this._warmed ? this._localOctolingHeadReady : null;
-    prepare(this, THREE);
+    const known = prepare(this, THREE);
+    // Asked for again after the WebGL context was lost: the faded programs are gone as well.
+    if (known && !this._warmed) known.fadedWarmed = false;
     const res = warm.apply(this, args);
     const warmFaded = (v, again = false) => {
       if (v === false) return;

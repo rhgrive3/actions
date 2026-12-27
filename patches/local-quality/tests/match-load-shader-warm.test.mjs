@@ -1260,6 +1260,24 @@ test('first draws stop with the match, stay inside the budget and restore after 
   assert.ok(hidden.every((o) => !o.visible && o.geometry.drawRange.count === Infinity));
 });
 
+test('a running match is never prepared, except while its lost context is made again', async () => {
+  const f = firstDrawFixture(), wait = async () => {};
+  f.add(f.scene, f.object('hidden', { visible: false }));
+  f.m.state = 'playing';
+  assert.equal((await warmFirstDraws(f.game, f.m, f.G, { wait })).drawn, 0);
+  f.m._contextRebuilding = true;
+  assert.equal((await warmFirstDraws(f.game, f.m, f.G, { wait })).drawn, 1);
+
+  const compiled = async change => {
+    const r = makeRenderer(), m = { attract: false, state: 'playing', ...change };
+    await warmFirstUseMatchPrograms({ match: m, R: { composer: { readBuffer: {} } } }, m, { current: () => true },
+      { renderer: r, camera: {}, scene: {}, paint: { rt: {}, scene: {}, cam: {}, dryMesh: {} }, projectiles: { warmS3Shapes: () => [{ name: 'shape' }] } });
+    return r.compileAsyncCalls.length;
+  };
+  assert.equal(await compiled({}), 0);
+  assert.ok(await compiled({ _contextRebuilding: true }) > 0);
+});
+
 test('first draws count neither a no-op frame nor unrelated post/shadow submissions', async () => {
   const f = firstDrawFixture();
   const candidate = f.add(f.scene, f.object('candidate', { visible: false }));
