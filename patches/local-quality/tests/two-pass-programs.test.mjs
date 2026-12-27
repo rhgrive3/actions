@@ -75,7 +75,20 @@ test('whatever selects another program still does, for both halves', () => quiet
   assert(b.installed.stats.reused > 100);
 }));
 
-test('one renderer is wrapped once, and a new property store starts over', () => quiet(() => {
+test('a restored context learns its programs again', () => quiet(() => {
+  const a = world(false), b = world(true);
+  for (const w of [a, b]) {
+    for (let i = 0; i < 4; i++) w.frame();
+    const before = w.renderer.properties;
+    w.renderer.domElement.send('webglcontextlost'); w.renderer.domElement.send('webglcontextrestored');
+    assert.notEqual(w.renderer.properties, before);
+  }
+  const { reused } = b.installed.stats;
+  for (let i = 0; i < 4; i++) assert.deepEqual(b.frame(), a.frame(), 'frame ' + i);
+  assert(b.installed.stats.reused > reused);
+}));
+
+test('one renderer is wrapped once', () => quiet(() => {
   const w = world(true), wrapped = w.renderer.renderBufferDirect;
   assert.equal(installTwoPassPrograms(w.renderer), w.installed);
   assert.equal(w.renderer.renderBufferDirect, wrapped);

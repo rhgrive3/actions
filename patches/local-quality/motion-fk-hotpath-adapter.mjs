@@ -205,8 +205,10 @@ export function adaptUnseenPose(rel, code, once) {
       'omit unseen squid transition snapshot');
     code = once(code, '   this.squidBank.sample(name,frame,this.squidPose);',
       '   if(!this.character.poseUnseen){\n   this.squidBank.sample(name,frame,this.squidPose);', 'omit unseen squid sampling');
-    code = once(code, '  }\n  // The Actor root turns toward input independently',
-      '   }\n  }\n  // The Actor root turns toward input independently', 'retain squid travel heading');
+    // The heading QA also builds this source without the travel heading patch.
+    const travel = '  // The Actor root turns toward input independently';
+    const heading = code.includes(travel) ? travel : '  const wantedYaw=this.speed>1e-5?';
+    code = once(code, '  }\n' + heading, '   }\n  }\n' + heading, 'retain squid travel heading');
     code = once(code, 'this.squidRig.root.updateWorldMatrix(true,true);this.squidRig.skeleton.update();',
       'if(!this.character.poseUnseen){this.squidRig.root.updateWorldMatrix(true,true);this.squidRig.skeleton.update();}',
       'omit unseen return skeleton');

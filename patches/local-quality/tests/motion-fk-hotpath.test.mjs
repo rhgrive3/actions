@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { execFileSync } from 'node:child_process';
 import { adaptMotionFkHotpath } from '../motion-fk-hotpath-adapter.mjs';
 import { replaceOnce } from '../adapter.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
@@ -50,6 +51,26 @@ test('motion optimization is guarded, composed and excluded from browser payload
   assert.equal(adaptMotionFkHotpath('src/game/actor.js', 'unchanged', replaceOnce), 'unchanged');
 });
 
+// tools/squid-heading-qa builds the game with only the travel heading patch
+// rolled back. Every later edit must still compose in that build.
+test('the complete source composes without the travel heading patch', () => {
+  const run = heading => execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import fs from 'node:fs';
+    import { registerHooks } from 'node:module';
+    import { rollbackHeadingFix, TARGET } from './tools/squid-heading-qa/reference.mjs';
+    if (${!heading}) registerHooks({ load(url, context, next) {
+      if (!url.endsWith('/' + TARGET)) return next(url, context);
+      return { format: 'module', shortCircuit: true, source: rollbackHeadingFix(fs.readFileSync(TARGET, 'utf8')) };
+    } });
+    const { adaptBuildSource } = await import('./scripts/inkwave-source-composition.mjs');
+    const rel = 'src/game/motion/source-controller.js';
+    process.stdout.write(adaptBuildSource(rel, fs.readFileSync('inkwave-public/' + rel, 'utf8')));
+  `], { cwd: new URL('../../../', import.meta.url), encoding: 'utf8', maxBuffer: 1 << 26 });
+  assert.equal(run(true), adaptBuildSource('src/game/motion/source-controller.js', read('src/game/motion/source-controller.js')));
+  const without = run(false);
+  assert(!without.includes('squidTravelYaw') && without.includes('const wantedYaw=this.speed>1e-5?'));
+  assert.doesNotThrow(() => new vm.SourceTextModule(without));
+});
 
 function countFkCalls(proto, onCall) {
   const original = proto.fk;
