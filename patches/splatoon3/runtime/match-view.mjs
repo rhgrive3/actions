@@ -13,6 +13,7 @@ import { captureFinishMapSnapshot } from './turf-finish.mjs';
 import { advanceIntroPresentation } from './intro-presentation.mjs';
 import { applyWorkerSpecial, presentWake, replayPaint, restore, restorePacked, withRandom, workerSpecialPoseChanged } from './match-bridge.mjs';
 
+import { openRows, readPose } from './match-rows.mjs';
 import { applyMatchInsights } from './match-insights.mjs';
 import { createPrior } from './match-smooth.mjs';
 import { applyWorkerHudActor, presentWorkerWipeout } from './match-worker-hud.mjs';
@@ -76,6 +77,7 @@ function actors(m, d) {
 // Mirror only the animation inputs. No Actor.update, movement, fire,
 // projectile sweep or ink-credit update runs in the presentation realm.
 function pose(G, a, row) {
+  if (row.at >= 0) row = readPose(row);
   const ch = a.character,
     game = G.game,
     clock = game.s3Clock;
@@ -223,6 +225,7 @@ function announceState(m, state, rolls) {
 
 function applyWorkerReply(G, m, d, syncMap, detail) {
   let t = detail?.now();
+  if (d.rows) openRows(d.rows);
   deferHiddenPoses(d.events);
   G.time = d.time;
   m.time = d.remaining;

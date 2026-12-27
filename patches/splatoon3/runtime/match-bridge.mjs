@@ -1,3 +1,5 @@
+import { readRow, rowWriter, writingRows } from './match-rows.mjs';
+
 // The wire format never contains a scene graph, mutable input owner or DOM node.
 export function fields(source) {
   const out = {};
@@ -69,9 +71,10 @@ export function packedKeys(keys) {
 // current position is already known to have passed that filter.
 export function fieldPacker(exclude) {
   const skip = exclude && new Set(exclude);
-  const packed = new WeakMap();
+  const packed = new WeakMap(), write = rowWriter(skip);
   let latest = { names: NO_FIELDS.keys, wire: NO_FIELDS.keys };
   return function pack(source) {
+    if (writingRows()) return write(source);
     if (!source) return NO_FIELDS;
     const all = Object.keys(source), values = [];
     const previous = packed.get(source);
@@ -102,7 +105,9 @@ export const packFields = fieldPacker();
 export const packActor = fieldPacker(['_catalogueCheerPending', '_signalUpPending', '_workerNice', 'specialActive']);
 
 /** restore() for a packed row: same keys, same order, same vector reuse. */
-export function restorePacked(target, { keys, values }, THREE, viewOwnedKey) {
+export function restorePacked(target, row, THREE, viewOwnedKey) {
+  if (typeof row === 'number') return readRow(target, row, THREE, viewOwnedKey);
+  const { keys, values } = row;
   const names = packedKeys(keys);
   for (let i = 0; i < names.length; i++) {
     const key = names[i];
@@ -389,6 +394,35 @@ export function cameraSample(G) {
       q: f.inverseBase.toArray(),
     },
   };
+}
+
+// The touched cells of one reply, in the order of their first touch. The part of
+// a Set that the paint code and dirtyCells() use, without a new table per reply.
+export class CellSet {
+  size = 0;
+  list = new Uint32Array(1024);
+  constructor(cells) {
+    // One bit per cell: a stage has millions of them.
+    this.seen = new Uint32Array((cells + 31) >>> 5);
+  }
+  add(index) {
+    const word = index >>> 5, bit = 1 << (index & 31);
+    if (this.seen[word] & bit) return;
+    this.seen[word] |= bit;
+    if (this.size === this.list.length) {
+      const list = new Uint32Array(this.size * 2);
+      list.set(this.list);
+      this.list = list;
+    }
+    this.list[this.size++] = index;
+  }
+  clear() {
+    for (let i = 0; i < this.size; i++) this.seen[this.list[i] >>> 5] = 0;
+    this.size = 0;
+  }
+  [Symbol.iterator]() {
+    return this.list.subarray(0, this.size).values();
+  }
 }
 
 // Check the actual owner of each touched cell, even if the two teams'

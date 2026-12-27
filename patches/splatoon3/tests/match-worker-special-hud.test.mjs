@@ -28,6 +28,7 @@ const extras = `
   export { packWeaponShot, snapshotWeaponActor, snapshotWeaponCanopies, snapshotWeaponRunner, snapshotWeaponShot } from './patches/splatoon3/runtime/match-weapon-view.mjs';
   export { snapshotFlyingEffects } from './patches/splatoon3/runtime/match-flying-view.mjs';
   export { present } from './patches/splatoon3/runtime/match-view.mjs';
+  export { rowStream } from './patches/splatoon3/runtime/match-rows.mjs';
 `;
 const dt = 1 / 60;
 async function world() {
@@ -83,16 +84,18 @@ function wire({ f, G }, t) {
   const self = { postMessage: (...args) => port1.postMessage(...args) };
   const { fields, packActor, packFields, dirtyCells, trackShots, wallDropView, specialGaugeFraction,
     readWorkerHudActor, installCustomMatch, specialPresentationToken, workerSpecialSnapshot } = f;
-  runInNewContext(replyHandlers, { G, events: [], wakes: new Map(), deadline: null, verify: false,
+  const context = { G, events: [], wakes: new Map(), deadline: null, verify: false,
     step() {}, beginAtlas() {}, finishAtlas: () => new Float64Array(), resetAtlas() {}, self,
     fields, packActor, packFields, dirtyCells, shotId: trackShots(G.projectiles), wallDropView, specialGaugeFraction,
     readWorkerHudActor, installCustomMatch, initialRules: new WeakMap(),
     takeWorkerBombBirth: f.takeWorkerBombBirth, bombBirths: new WeakMap(),
     snapshotFlyingEffects: f.snapshotFlyingEffects, snapshotWorkerWorldModels: f.snapshotWorkerWorldModels, snapshotWeaponActor: f.snapshotWeaponActor, snapshotWeaponCanopies: f.snapshotWeaponCanopies, snapshotWeaponRunner: f.snapshotWeaponRunner, packWeaponShot: f.packWeaponShot, snapshotWeaponShot: f.snapshotWeaponShot,
-    Match: f.Match, Projectiles: f.Projectiles, specialPresentationToken, workerSpecialSnapshot });
+    Match: f.Match, Projectiles: f.Projectiles, specialPresentationToken, workerSpecialSnapshot };
+  runInNewContext(replyHandlers, context);
   assert.equal(receive()?.type, 'boot');
   let id = 0;
-  return async () => {
+  return async rows => {
+    context.frame.rows = rows;
     await self.onmessage({ data: { type: 'step', id: ++id, count: 1 } });
     const packet = receive();
     assert.equal(packet?.type, 'frame', packet?.message);
@@ -292,4 +295,37 @@ test('real packed writer and reader retain a held epoch and first/previous proje
   page.f.present(page.G,page.m,await send(),false);
   assert.equal(page.a.specialActive,null);
   assert.deepEqual(applied,[[0,0],[.125,0],[.25,.125]]);
+});
+
+test('a page fed from the reply buffer holds the same actors and shots as one fed with plain rows', async t => {
+  const owner = await world(), plain = await world(), flat = await world(), send = wire(owner,t);
+  const { a, G, m } = owner, V = owner.f.THREE.Vector3, rows = owner.f.rowStream();
+  const data = (x, seen = new Map()) => {
+    if (x === null || typeof x !== 'object') return typeof x === 'function' ? undefined : x;
+    if (x.isVector3) return ['vector', x.x, x.y, x.z];
+    if (seen.has(x)) return 'seen ' + seen.get(x);
+    seen.set(x, seen.size);
+    if (Array.isArray(x)) return Array.from(x, v => data(v, seen));
+    return Array.from(Object.entries(x)).filter(([k]) => k !== 'owner' && k !== 'character').map(([k, v]) => [k, data(v, seen)]);
+  };
+  for (let i = 0; i < 40; i++) {
+    a.hp = 100 - i / 3; a.pos.set(i, -0, 1 / (i + 1)); a.weaponRunner.charge = i / 40; a.s3.conditionalKey = 'k' + i % 3;
+    a.anim.firing = i % 2 === 0; a.anim.localMove.x = i / 7; a.intent.fire = i % 3 === 0; a.stats.turf += i / 9;
+    G.actors[1].alive = i % 5 !== 0;
+    if (i % 4 === 0) G.projectiles.list.push({ type:'shot', wid:'shooter', owner:a, age:0, seed:i / 11, prev:new V(1,2,3), pos:new V(i,2,3), vel:new V(0,-0,5) });
+    if (i % 9 === 8) G.projectiles.list.shift();
+    for (const shot of G.projectiles.list) shot.age += 1 / 60;
+    rows.use(false);
+    const old = await send();
+    rows.use(true);
+    const next = await send(rows);
+    assert.equal(old.rows, undefined);
+    assert.equal(typeof next.actors[0].body, 'number');
+    plain.f.present(plain.G, plain.m, old, false);
+    flat.f.present(flat.G, flat.m, next, false);
+    assert.deepEqual(data(flat.m.actors), data(plain.m.actors));
+    assert.deepEqual(data(flat.G.projectiles.list), data(plain.G.projectiles.list));
+    assert.equal(flat.m.actors[0].hp, a.hp);
+  }
+  assert.ok(flat.G.projectiles.list.length > 4 && m.actors.length === 2);
 });

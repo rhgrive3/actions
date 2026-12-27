@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { fieldPacker, packActor, packedKeys, packFields, restore, restorePacked } from '../runtime/match-bridge.mjs';
+import { CellSet, dirtyCells, fieldPacker, packActor, packedKeys, packFields, restore, restorePacked } from '../runtime/match-bridge.mjs';
 import { packWeaponShot, restoreWeaponRunner, snapshotWeaponRunner } from '../runtime/match-weapon-view.mjs';
+import { openRows, readPose, rowStream, writePose } from '../runtime/match-rows.mjs';
 
 class Vector3 {
   constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
@@ -151,4 +152,117 @@ test('large shared name tables survive later edits, eviction and independent dec
   assert.equal(view.flag, false);
   restorePacked(view, packet[1], THREE);
   assert.equal(view.flag, true);
+});
+
+// Every bit, the key order and the owner of each vector, not deepEqual alone.
+function sameFields(actual, expected) {
+  assert.deepEqual(Object.keys(actual), Object.keys(expected));
+  for (const key of Object.keys(expected)) {
+    const a = actual[key], b = expected[key];
+    if (b?.isVector3) {
+      assert.ok(a?.isVector3, key);
+      for (const axis of ['x', 'y', 'z']) assert.ok(Object.is(a[axis], b[axis]), `${key}.${axis}`);
+    } else assert.ok(Object.is(a, b), key);
+  }
+}
+
+test('the reply buffer carries the same fields as plain rows, bit for bit, while it is recycled', () => {
+  const makers = [packFields, packActor, packWeaponShot, fieldPacker()];
+  const sources = Array.from({ length: 16 }, () => Object.create({ inherited: 1 }));
+  const plain = sources.map(() => ({})), flat = sources.map(() => ({}));
+  const runner = { charge: 0.25, lockPos: new Vector3(1, -0, 3) }, kit = { weapon: { kind: 'splatling' }, weaponRunner: runner };
+  const runnerPlain = {}, runnerFlat = {};
+  let stream, returned, reused = 0, tables = 0;
+  const packAll = () => [sources.map((s, i) => makers[i % 4](i === 15 ? null : s)), snapshotWeaponRunner(kit)];
+  for (let reply = 0; reply < 500; reply++) {
+    for (const source of sources) {
+      for (let n = 0; n < 6; n++) source[names[Math.floor(random() * names.length)]] = value();
+      if (random() < 0.1) delete source[names[Math.floor(random() * names.length)]];
+      // Text of its own in every reply: the name table must start again in time.
+      source.label = 'life ' + reply + ' ' + random();
+    }
+    runner.streaming = random() < 0.5;
+    runner.s3Spin = runner.streaming ? {} : null;
+    const old = structuredClone(packAll());
+    stream ??= rowStream();
+    stream.use(true);
+    stream.begin(returned);
+    const handles = packAll();
+    const rows = stream.take();
+    stream.use(false);
+    if (returned && rows.num.buffer === returned) reused++;
+    if (rows.base === 0) tables++;
+    const wire = structuredClone({ handles, rows }, { transfer: [rows.num.buffer] });
+    openRows(wire.rows);
+    old[0].forEach((row, i) => {
+      const owners = Object.entries(flat[i]).filter(([, v]) => v?.isVector3);
+      restorePacked(plain[i], row, THREE);
+      restorePacked(flat[i], wire.handles[0][i], THREE);
+      sameFields(flat[i], plain[i]);
+      for (const [key, v] of owners) if (flat[i][key]?.isVector3) assert.equal(flat[i][key], v, 'vector owners are reused');
+    });
+    restoreWeaponRunner(runnerPlain, old[1], THREE);
+    restoreWeaponRunner(runnerFlat, wire.handles[1], THREE);
+    sameFields(runnerFlat, runnerPlain);
+    assert.equal(Object.hasOwn(runnerFlat, '_workerSplatlingTerminalFrame'), runner.streaming);
+    returned = wire.rows.num.buffer;
+  }
+  assert.ok(reused > 480, `the returned buffer is written again: ${reused}`);
+  assert.ok(tables > 1 && tables < 10, `the name table restarts: ${tables}`);
+});
+
+test('rows written during setup join the first reply, names cross once and a gap is an error', () => {
+  const stream = rowStream();
+  try {
+    const root = { position: new Vector3(1, -0, NaN), quaternion: { x: 0.1, y: -0, z: 0.3, w: 0.9 } };
+    const early = packFields({ a: 1, b: 'early' });
+    stream.begin(undefined);
+    const pose = writePose(1 / 60, 0, true, false, undefined, { root }, { x: -0, z: 0.5 });
+    const big = Object.fromEntries(Array.from({ length: 20000 }, (_, i) => ['k' + i, i / 3]));
+    const late = packFields(big), first = stream.take();
+    assert.equal(first.base, 0);
+    openRows(structuredClone(first));
+    const a = {}, b = {};
+    restorePacked(a, early, THREE);
+    restorePacked(b, late, THREE);
+    sameFields(a, { a: 1, b: 'early' });
+    sameFields(b, big);
+    const row = readPose({ index: 0, at: pose, anim: 7, advancing: true, finalTick: false, weaponView: null });
+    sameFields(row.move, { x: -0, z: 0.5 });
+    assert.ok(row.root.every((v, i) => Object.is(v, [1, -0, NaN][i])));
+    assert.ok(row.rotation.every((v, i) => Object.is(v, [0.1, -0, 0.3, 0.9][i])));
+    assert.deepEqual([row.dt, row.hurt, row.visible, row.hold, row.undrawn, row.advancing, row.finalTick, row.anim, row.weaponView, row.special],
+      [1 / 60, 0, true, false, undefined, true, false, 7, null, undefined]);
+    stream.begin(undefined);
+    packFields({ a: 2, b: 'early' });
+    const second = stream.take();
+    assert.equal(second.texts, undefined, 'known names do not cross again');
+    openRows(structuredClone(second));
+    stream.begin(undefined);
+    packFields({ other: 1 });
+    stream.take();
+    stream.begin(undefined);
+    assert.throws(() => openRows(stream.take()), /Worker row names/);
+  } finally {
+    stream.use(false);
+  }
+  assert.equal(writePose(1, 0, true, false, false, {}, {}), -1);
+  assert.deepEqual(packFields({ a: 1 }), { keys: ['a'], values: [1] }, 'without a stream the rows are plain again');
+});
+
+test('the touched cells of a reply keep the order of a Set', () => {
+  const cells = new CellSet(5000), set = new Set(), grid = Uint8Array.from({ length: 5000 }, (_, i) => i % 3);
+  for (let reply = 0; reply < 60; reply++) {
+    for (let n = Math.floor(random() * 3000); n > 0; n--) {
+      const index = Math.floor(random() * (reply < 30 ? 900 : 5000));
+      cells.add(index);
+      set.add(index);
+    }
+    assert.equal(cells.size, set.size);
+    assert.deepEqual(dirtyCells({ grid, _workerDirty: cells }), dirtyCells({ grid, _workerDirty: set }));
+    if (reply % 7) {
+      cells.clear();
+      set.clear();
+    }
+  }
 });

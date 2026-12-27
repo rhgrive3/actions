@@ -84,12 +84,17 @@ const LOCAL_POSE_READS = ['getMuzzle', 'getMuzzleHand', 'getAimMuzzle', 'aimRead
 // the owed ticks first, under the state they were deferred with, so the aim
 // raise of a first shot or a landing starts on its own tick.
 function discreteKey(s, out) {
-  out.length = 0;
+  // Written over the last key: emptying the list first gives its memory back.
+  let n = 0;
   for (const key in s) {
     const v = s[key];
-    if (typeof v === 'boolean' || typeof v === 'string') out.push(key, v);
+    if (typeof v !== 'boolean' && typeof v !== 'string') continue;
+    out[n++] = key;
+    out[n++] = v;
   }
-  out.push('charge', (s.charge ?? 0) > 0.001);
+  out[n++] = 'charge';
+  out[n++] = (s.charge ?? 0) > 0.001;
+  if (out.length !== n) out.length = n;
   return out;
 }
 function sameKey(a, b) {

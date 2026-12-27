@@ -617,7 +617,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           for (let id = first; id <= data.id; id++) pending.delete(id);
           noteReplyProgress();
           if (!verify && m.state !== 'judge' && m.state !== 'results')
-            mailbox.complete(first, data.id, [data.cells.buffer, data.atlas.buffer]);
+            mailbox.complete(first, data.id, [data.cells.buffer, data.atlas.buffer, data.rows?.num.buffer].filter(Boolean));
           if (traceRow) trace.ack(traceRow, ackStart, trace.now());
           if (trace && stats.sent===stats.received && m.state!=='judge' && m.state!=='results')
             trace.calibrate(ping=>worker.postMessage(ping));
