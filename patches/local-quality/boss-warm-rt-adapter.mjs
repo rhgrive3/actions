@@ -37,5 +37,13 @@ export function adaptBossWarmRtSource(rel, code, replace) {
     'compile boss.warm() against offscreen HDR render target',
   );
 
+  code = "import { arenaCompiler } from '../patches/local-quality/match-load-shader-warm.mjs';\n" + code;
+  patch(
+    '    try { await G.renderer.compileAsync(scene, camera); } catch { G.renderer.compile(scene, camera); }',
+    '    const arena = arenaCompiler(G.renderer, G.paint?.rt);\n' +
+    '    try { await arena.compileAsync(scene, camera); } catch { arena.compile(scene, camera); }',
+    'compile the boot scene for the target it is drawn into',
+  );
+
   return code;
 }

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import {
   collectFirstDraws,
   warmFirstDraws,
@@ -1372,4 +1374,28 @@ test('first draws take what cannot have been shown yet before culled scenery and
   const actors = [{ character: { root, lodSets: [{ list: [body] }], _ditherMat: () => twin } }];
   const order = collectFirstDraws(f.renderer, scene, actors, object('special')).map((j) => (j.material || j.o.material).name);
   assert.deepEqual(order, ['splash', 'drops', 'special', 'body', 'stage', 'twin']);
+});
+
+test('the boot scene is compiled for the target it is drawn into, and no state outlasts the call', async () => {
+  const { arenaCompiler } = await import('../match-load-shader-warm.mjs');
+  const canvas = { name: 'before' }, target = { name: 'paint' }, calls = [];
+  let bound = [canvas, 3, 1], finish;
+  const renderer = {
+    getRenderTarget: () => bound[0], getActiveCubeFace: () => bound[1], getActiveMipmapLevel: () => bound[2],
+    setRenderTarget(t, face = 0, mip = 0) { bound = [t, face, mip]; },
+    compileAsync(...args) { calls.push(['async', bound[0], ...args]); return new Promise(done => { finish = done; }); },
+    compile(...args) { calls.push(['sync', bound[0], ...args]); throw Error('lost'); },
+  };
+  const arena = arenaCompiler(renderer, target);
+  const pending = arena.compileAsync('scene', 'camera');
+  assert.deepEqual(bound, [canvas, 3, 1], 'restored while the programs still link');
+  finish(); await pending;
+  assert.throws(() => arena.compile('scene', 'camera'), /lost/);
+  assert.deepEqual(bound, [canvas, 3, 1], 'restored after a failure');
+  assert.deepEqual(calls, [['async', target, 'scene', 'camera'], ['sync', target, 'scene', 'camera']]);
+  assert.equal(arenaCompiler(renderer, undefined), renderer, 'without a target the renderer compiles as before');
+
+  const main = adaptBuildSource('src/main.js', fs.readFileSync(new URL('../../../inkwave-public/src/main.js', import.meta.url), 'utf8'));
+  assert.match(main, /const arena = arenaCompiler\(G\.renderer, G\.paint\?\.rt\);\s+try \{ await arena\.compileAsync\(scene, camera\); \} catch \{ arena\.compile\(scene, camera\); \}/);
+  assert.doesNotMatch(main, /G\.renderer\.compile(?:Async)?\(scene, camera\)/);
 });

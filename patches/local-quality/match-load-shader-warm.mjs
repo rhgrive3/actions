@@ -11,6 +11,21 @@ const defaultNow = () => (typeof performance !== 'undefined' ? performance.now()
 // nobody is playing, so programs may be linked and drawn.
 const preparing = m => m.state === 'init' || m._contextRebuilding === true;
 
+// The arena is only ever drawn into the composer's target: linear output, no tone
+// map. Compiled for the canvas, the whole scene links a second set of programs that
+// nothing draws with, and the set that does is still missing at the first draw.
+// Any render target selects the composer's programs; its own are made at the first
+// draw. Programs are chosen before compileAsync returns: no state outlasts the call.
+export function arenaCompiler(renderer, target) {
+  if (!target) return renderer;
+  const into = method => (...args) => {
+    const previous = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    try { renderer.setRenderTarget(target); return renderer[method](...args); }
+    finally { renderer.setRenderTarget(previous, face, mip); }
+  };
+  return { compile: into('compile'), compileAsync: into('compileAsync') };
+}
+
 // warmS3Shapes() tuple order: [0:body, 1:slashH, 2:slashV, 3:shell, 4:core, 5:sparks, 6:sheets.mesh, 7:sheets.drillMesh]
 function resolveMatchWeaponNeeds(m, G) {
   const actors = Array.isArray(G?.actors) && G.actors.length
