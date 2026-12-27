@@ -541,6 +541,10 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null)
       ...(m.state === 'judge' || m.state === 'results' ? { resultInsights: snapshotMatchInsights(m.actors) } : {}),
       yaw: G.rig.yaw,
       pitch: G.rig.pitch,
+      // The friction PlayerController.update() gave the look input. The page
+      // repeats the input that this answer has not used yet.
+      ...(m.controller?.assist?.has
+        ? { lookFriction: 1 - 0.42 * m.controller.assist.closeness * m.controller.assist.strength } : {}),
       enabled: m.controller?.enabled,
       // One scalar only: no private action, device or lock objects. Null is
       // normal reusable charge; a numeric zero still means active/spent.
