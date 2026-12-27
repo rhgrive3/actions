@@ -15,8 +15,21 @@
 //    The first three now move as ready-made layers; the tag is rescaled in steps of 0.9 %.
 //
 // ?iwHudLiveLayers=0 restores the previous layers of item 2.
+//
+// 3. Screen-sized layers. The teammate markers and the reticle move as layers of their own, so
+//    the browser puts everything drawn after them into layers too. Parts without one of their own
+//    were merged there: the turf share, the prompt and an empty boss container each sat in a
+//    layer as large as the screen (12.5 MB at 1133x691, 2x), and every change of the turf share
+//    repainted or rebuilt one. Each part now has a small layer, and the two transparent
+//    full-screen veils (scope, open map) are not drawn until they are used.
+//
+// ?iwHudSmallLayers=0 restores the previous layers of item 3.
 
 const ON = 'html:not(.iw-hud-live-layers-off)';
+export const SMALL_LAYERS_OFF = 'iw-hud-small-layers-off';
+const SMALL = `html:not(.${SMALL_LAYERS_OFF})`;
+const SMALL_PARTS = ['.iw-mk', '.iw-hud__top', '.iw-sp', '.iw-turf', '.iw-feed', '.iw-shield', '.iw-hit', '.iw-kill', '.iw-tank', '.iw-subaim', '.iw-tpops',
+  '.iw-kcards', '.iw-callouts', '.iw-prompt', '.iw-counts'];
 
 const HUD_CSS = `
 /* kid form: the worn tank shows the ink (hud-live-cost-adapter.mjs) */
@@ -27,8 +40,18 @@ ${ON} .iw-mk.is-ready .iw-mk__tag { animation: none; }
 ${ON} .iw-mk.is-ready .iw-mk__tag::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
   box-shadow: 0 0 0 2px var(--k), 0 0 0 5px rgba(255, 255, 255, .7), 0 0 14px 4px var(--c); animation: iw-mk-glow 1s ease-in-out infinite; }
 @keyframes iw-mk-glow { 50% { opacity: 1; } }
+/* one small layer per part instead of merged screen-sized ones */
+${SMALL} .iw-hud :is(${SMALL_PARTS.join(', ')}) { will-change: transform; }
+${SMALL} .iw-scope:not(.is-used) { visibility: hidden; transition: opacity 85ms ease-out, visibility 0s 85ms; }
+${SMALL} .iw-map-dim:not(.is-on) { visibility: hidden; transition: opacity .25s, visibility 0s .25s; }
 `;
 
+// Whole device pixels: a fraction is drawn into the marker again instead of moving it.
+export const MARKER_POSITION = [
+  "      el.style.transform = `translate3d(${(+m.x).toFixed(1)}px,${(+m.y).toFixed(1)}px,0)`;\n",
+  "      const dp = globalThis.devicePixelRatio || 1;\n" +
+  "      el.style.transform = `translate3d(${+(Math.round(m.x * dp) / dp).toFixed(3)}px,${+(Math.round(m.y * dp) / dp).toFixed(3)}px,0)`;\n",
+];
 export function adaptHudLiveCost(rel, code, replaceOnce) {
   if (rel === 'styles/hud.css') return code + HUD_CSS;
   if (rel === 'styles/mobile.css') {
@@ -49,8 +72,13 @@ export function adaptHudLiveCost(rel, code, replaceOnce) {
   if (rel !== 'src/ui/hud.js') return code;
   code = replaceOnce(code, '    this._drawTank(dt, sub, low, nosub);\n', '    if (swimTank) this._drawTank(dt, sub, low, nosub);\n', 'hud-live-cost: tank is drawn in squid form');
   code = replaceOnce(code, '      const farCSS = far.toFixed(2);\n', '      const farCSS = (Math.round(far * 20) / 20).toFixed(2);\n', 'hud-live-cost: tag scale steps');
+  code = replaceOnce(code, ...MARKER_POSITION, 'hud-live-cost: marker position');
+  code = replaceOnce(code,
+    "      this.scopeMask.style.opacity = scope.toFixed(3);\n",
+    "      this.scopeMask.style.opacity = scope.toFixed(3);\n      this.scopeMask.classList.toggle('is-used', scope > 0);\n", 'hud-live-cost: scope veil');
   return replaceOnce(code,
     "    this.markers = Array.from({ length: 8 }, ",
+    `    if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('iwHudSmallLayers') === '0') document.documentElement.classList.add('${SMALL_LAYERS_OFF}');\n` +
     "    if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('iwHudLiveLayers') === '0') document.documentElement.classList.add('iw-hud-live-layers-off');\n" +
     "    this.markers = Array.from({ length: 8 }, ",
     'hud-live-cost: comparison switch');

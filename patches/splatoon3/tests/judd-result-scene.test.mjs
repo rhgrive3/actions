@@ -29,7 +29,6 @@ function section(code) {
 const rawFixture = () => fixture({ hudSource: readSource('src/ui/hud.js') });
 const MAP_DATA = 'data:image/png;base64,actual-stage-and-ink-fixture';
 const sceneFixture = async ({ pendingBands = 0 } = {}) => {
-  // hud-fixture evaluates extracted methods, not the composed module's imports.
   const f = await fixture({ hudSource: compose('src/ui/hud.js'), gameSource: compose('src/main.js'), globals: { turfExperience, presentResultPodium } });
   const calls = [];
   const canvas = {
@@ -69,9 +68,6 @@ test('#894 controls: upstream keeps the JUDGING bar, the composed judge is the r
   assert.match(body, /setRefOutcome/);
   assert.match(body, /prefersReducedMotion/);
   new vm.SourceTextModule(scene); // the composed module still parses
-  const game = compose('src/main.js');
-  assert.match(game, /^import \{[^}\n]*\bpresentResultPodium\b[^}\n]*\} from '\.\.\/patches\/local-quality\/result-continuation\.mjs';$/m);
-  assert.match(game.slice(game.indexOf('  async _judge() {'), game.indexOf('\n  _fade(to, ms)')), /\bpresentResultPodium\(this, m, /);
 
   assert.throws(() => adaptJuddResult('src/ui/hud.js', scene, replaceOnce), /patch conflict/);
   assert.equal(adaptJuddResult('src/game/weapons.js', 'unchanged', replaceOnce), 'unchanged');

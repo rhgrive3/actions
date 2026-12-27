@@ -305,7 +305,7 @@ test('all nine patch shards report into the existing required validate gate', ()
   const gate = workflow.slice(workflow.indexOf('  validate:'),workflow.indexOf('  browser:'));
   assert.ok(core.includes('scripts/check-inkwave-patches.mjs --quick'));
   assert.ok(shards.includes('shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]'));
-  assert.ok(shards.includes('max-parallel: 8'));
+  assert.ok(shards.includes('max-parallel: 9'));
   const {jobs}=assertValidateWorkflowContract(workflow);
   assert.equal(jobs.patch_tests['runs-on'],"${{ (matrix.shard == 2 || matrix.shard == 8) && 'ubuntu-22.04' || 'ubuntu-latest' }}");
   assert.equal((shards.match(/shard: \[0, 1, 2, 3, 4, 5, 6, 7, 8\]/g)||[]).length,1);

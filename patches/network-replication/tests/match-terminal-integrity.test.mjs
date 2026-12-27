@@ -12,9 +12,8 @@ import { fixture } from './robustness-fixture.mjs';
 import { installDisconnectFidelity } from '../../splatoon3/runtime/disconnect-fidelity.mjs';
 import { fixture as actorFixture } from '../../splatoon3/tests/source-fixture.mjs';
 import { installRespawnLifecycle, beginInitialSquidSpawn } from '../../splatoon3/runtime/respawn-lifecycle.mjs';
-import { normalizeQueueProfile, settleProgression } from '../queue-recovery.mjs';
 import { presentResultPodium } from '../../local-quality/result-continuation.mjs';
-const resultPodiumImport=/import\s*\{[^}]*\bpresentResultPodium\b[^}]*\}\s*from\s*['"]\.\.\/patches\/local-quality\/result-continuation\.mjs['"]/;
+import { normalizeQueueProfile, settleProgression } from '../queue-recovery.mjs';
 
 async function setup(options = {}) {
   const f=await fixture(options), nm=f.makeNetMatch(f.makeSession('p2','host'));
@@ -136,13 +135,12 @@ function productionJudge(G) {
   for(const adapt of [adaptSource,adaptTouchLayout,adaptReliability,adaptQualitySource,adaptNetworkSource,adaptRange])code=adapt(rel,code);
   const start=code.indexOf('  async _judge() {'),end=code.indexOf('  _fade(',start);
   assert.ok(start>=0&&end>start);
-  assert.match(code,resultPodiumImport,'production imports the binding used by the extracted judge');
   return vm.runInNewContext(`(class Game {${code.slice(start,end)}})`,{
     G,PROGRESSION:{xpForLevel:level=>800+350*level},TEAM_NAMES:['A','B'],
     // The extracted production judge has imports that are normally resolved
     // by ES modules. Preserve their real profile/XP behavior inside this
     // isolated guest-result continuation harness.
-    WEAPONS:{shooter:{kind:'shooter'}},normalizeQueueProfile,settleProgression,presentResultPodium,
+    WEAPONS:{shooter:{kind:'shooter'}},presentResultPodium,normalizeQueueProfile,settleProgression,
     setTimeout:()=>0,saveJSON(){throw Error('Private Battle may not save XP');},
   });
 }

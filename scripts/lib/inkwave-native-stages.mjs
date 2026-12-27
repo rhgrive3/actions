@@ -14,7 +14,7 @@ export const NATIVE_RUNTIME_EXTERNALS=['three','../../../src/*','../../../vendor
   // Already shipped and imported by the page and Match Worker. Share the frozen kit table.
   path.resolve(NATIVE_ROOT,'../splatoon3/runtime/alternate-weapon-kits-data.mjs'),
   // One page owner: a bundled copy would never see the page come back.
-  '../../local-quality/platform-lifecycle.mjs'];
+  '../../local-quality/platform-lifecycle.mjs','../../local-quality/context-loss.mjs'];
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 export function nativeStageIdentity(){
  const files={};const walk=dir=>{for(const d of fs.readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name,'en'))){const file=path.join(dir,d.name);if(d.isDirectory())walk(file);else if(!file.includes('/tests/')&&!file.includes('/tools/')&&(file.endsWith('.mjs')||(file.includes('/definitions/')||file.includes('/source-inventories/'))&&file.endsWith('.json')))files[path.relative(NATIVE_ROOT,file)]=hash(fs.readFileSync(file));}};walk(NATIVE_ROOT);return files;

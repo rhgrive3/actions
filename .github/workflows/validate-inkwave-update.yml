@@ -676,7 +676,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 9
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]
     env:
@@ -685,6 +685,7 @@ jobs:
       INKWAVE_TEST_SHARD_INDEX: ${{ matrix.shard }}
       # Full-Character VM/geometry tests can retain large heaps. Keep the
       # original eight-way assignment minus Rainmaker actor; shard 8 owns that file.
+      # Shard 8 also takes every third shard 2 file, so neither serial lane nears the limit.
       # Both shard 2 and the isolated actor lane run serially on Ubuntu 22.04;
       # other shards permit up to two test processes per VM.
       INKWAVE_TEST_CONCURRENCY: ${{ (matrix.shard == 2 || matrix.shard == 8) && '1' || '2' }}

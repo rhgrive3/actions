@@ -15,12 +15,14 @@ import {
   sampleInput,
   fields,
   withRandom,
+  packFaces,
 } from './match-bridge.mjs';
 import { present } from './match-view.mjs';
 import { clearWorkerWorldModels } from './match-world-models.mjs';
 import { retireWorkerFlyingEffects } from './match-flying-view.mjs';
 import { disposeWeaponPresentation } from './match-weapon-view.mjs';
 import { createSmoother } from './match-smooth.mjs';
+import { createAimView } from './match-aim-view.mjs';
 import { workerCustomRules } from './custom-match-install.mjs';
 import { clearWorkerHud } from './match-worker-hud.mjs';
 import { NativeLevel } from '../../native-stages/runtime/engine.mjs';
@@ -56,7 +58,9 @@ function initial(G, m, game) {
   const opts = { duration, difficulty, weapon, playerName, style, noBots, autopilot, teamSize, mode: 'turf' };
   // The published world has already released manifest.faces and the GPU
   // vertex/index arrays. Project only the live chart inputs, never a mesh.
-  const faces = G.level.faces.map((f) => ({
+  // The rows go as columns: as objects they are a 24 MB peak on both sides.
+  const facePack = G.level.faces.length ? packFaces(G.level.faces) : null;
+  const faces = facePack ? null : G.level.faces.map((f) => ({
     origin: f.origin.toArray(),
     u: f.u.toArray(),
     v: f.v.toArray(),
@@ -95,6 +99,7 @@ function initial(G, m, game) {
     // ?nativePerfDisable=unseen-poses poses every bot on every step again.
     unseenPoses: !/[?&]nativePerfDisable=(?:[^&]*,)?unseen-poses(?:[,&]|$)/.test(globalThis.location?.search ?? ''),
     level,
+    ...(facePack ? { facePack } : {}),
     optimization: G.level._nativeOptimization,
     size: G.paint.size,
     cell: G.paint.cell,
@@ -193,6 +198,9 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
     const paint = G.paint;
     const viewProjectiles = G.projectiles;
     const smooth = verify ? null : createSmoother(m, viewProjectiles);
+    // ?nativePerfDisable=aim-view shows the view and charge of the last answer only.
+    const aimView = verify || /[?&]nativePerfDisable=(?:[^&]*,)?aim-view(?:[,&]|$)/.test(globalThis.location?.search ?? '')
+      ? null : createAimView(G, m, game.input);
     if (verify) paint._workerDirty = new Set();
     let debugSink, workerTrace, debugEpoch;
     function traceFor() {
@@ -226,7 +234,10 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       worker?.terminate();
       betweenTicks = undefined;
       if (!verify) clearWorkerHud(m);
-      if (settle && game.match === m && G.match === m) smooth?.settle();
+      if (settle && game.match === m && G.match === m) {
+        smooth?.settle();
+        aimView?.settle();
+      }
       if (!verify) {
         disposeWeaponPresentation(m);
         clearWorkerWorldModels(G,m);
@@ -312,7 +323,11 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
       },
       advance(host, dt, options = {}, clock) {
         const handled = this.send(host, dt, options, clock);
-        if (started && !disposed && smooth) stats.viewDelaySteps = smooth.draw(clock.ticks + clock.accumulator / TICK);
+        if (started && !disposed && smooth) {
+          const now = clock.ticks + clock.accumulator / TICK;
+          stats.viewDelaySteps = smooth.draw(now);
+          aimView?.draw(now);
+        }
         return handled;
       },
       send(host, dt, options, clock) {
@@ -462,6 +477,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
           pendingFrame.inputEpoch = game.input._platformInputResetEpoch;
           if (timing) pendingFrame.timeline = timing;
           pending.set(id, pendingFrame);
+          aimView?.sent(packet, consume, packet.count - Number(committed));
           if (pending.size === 1) noteReplyProgress();
           stats.maxPending = Math.max(stats.maxPending, pending.size);
           if (verify) {
@@ -518,20 +534,22 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
             sentOfflineSetup = !!packet.offlineSetup;
             // Seed against the actual INIT, including keys later removed.
             aimSettingsDelta(packet.settings);
-            const turf = reuseTurfPack && G.level.native ? NativeLevel.workerTurfPack(G.level, packet.level, nativeStageBuild) : null;
+            const turf = reuseTurfPack && G.level.native ? NativeLevel.workerTurfPack(G.level, packet.facePack ? { ...packet.level, manifest: { ...packet.level.manifest, faces: G.level.faces } } : packet.level, nativeStageBuild) : null;
+            const columns = (packet.facePack ?? []).map((column) => column.buffer);
             if (turf) {
               packet.turfPack = turf;
               stats.nativeTurfPack = 'sent';
               stats.nativeTurfPackBytes = turf.packed.byteLength;
               try {
-                worker.postMessage(packet, [turf.packed.buffer]);
+                worker.postMessage(packet, [turf.packed.buffer, ...columns]);
               } catch {
                 delete packet.turfPack;
                 stats.nativeTurfPack = 'fallback';
                 stats.nativeTurfPackBytes = 0;
                 worker.postMessage(packet);
               }
-            } else worker.postMessage(packet);
+            } else if (columns.length) worker.postMessage(packet, columns);
+            else worker.postMessage(packet);
             stage = 'wait-ready';
             trace?.lifecycle('init-posted');
             return;
@@ -581,6 +599,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
               if (disposed) return;
               const t = detail?.now(), arrived = pending.get(data.id);
               smooth.record(arrived.tick,data.flyingEffects?.detached);
+              aimView?.record(data.id, arrived.tick, data);
               pauseReady = data.pauseReady === true;
               parkInputEpoch = arrived.inputEpoch;
               detail?.phase('smoothHistory',t);

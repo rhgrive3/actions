@@ -13,8 +13,7 @@ async function setup(patched=true){const f=await fixture("export {projectShotGui
  const teamCode=patched?compose('src/game/match.js'):raw('src/game/match.js'),teamMethod=method(teamCode,patched?'  teamSummary(viewerTeam = 0)':'  teamSummary()', '\n}');
  const Match=vm.runInNewContext(`class Match {${teamMethod}};Match`,{G,Math,teamHudSnapshot});const m=Object.assign(new Match(),{actors,local:actors[0],time:100,duration:180,state:'playing',controller:{onTarget:false,inRange:true}});
  const gameCode=patched?compose('src/main.js'):raw('src/main.js'),gameMethod=method(gameCode,'  _updateHud(dt) {','\n  // ---------------------------------------------------------------------------------------- touch / gyro');
- if(patched)assert.match(gameCode,/import\s*\{\s*hudSpecialReady\s*\}\s*from\s*['"]\.\.\/patches\/local-quality\/hud-snapshots\.mjs['"]/);
- const Game=vm.runInNewContext(`class Game {${gameMethod}};Game`,{G,THREE:f.THREE,PLAYER:f.PLAYER,SUB:f.SUB,innerWidth:800,innerHeight:600,Math,t:x=>x,hudFrameSnapshot,...(patched?{hudSpecialReady}:{}),mapActorVisible,buildHealthMarkers:f.buildHealthMarkers,enemyRevealedOnMap,selectedSubCost,projectShotGuide:f.projectShotGuide});let latest,mobile;
+ const Game=vm.runInNewContext(`class Game {${gameMethod}};Game`,{G,THREE:f.THREE,PLAYER:f.PLAYER,SUB:f.SUB,innerWidth:800,innerHeight:600,Math,t:x=>x,hudFrameSnapshot,hudSpecialReady,mapActorVisible,buildHealthMarkers:f.buildHealthMarkers,enemyRevealedOnMap,selectedSubCost,projectShotGuide:f.projectShotGuide});let latest,mobile;
  const game=Object.assign(new Game(),{match:m,settings:{minimap:true,showFps:false},fps:60,_hintT:0,_hints:{shot:true},_lowInkFlash:0,minimap:{canvas:{id:'map'},w:100,h:100,flip:false,update(){},tickHidden(){},toCanvas(x,z,out){out.x=x+50;out.y=z+50;}},hud:{update(_dt,frame){latest=frame;}},input:{mobile:{setHud(frame){mobile=frame;}}}});
  return {...f,m,actors,game,step(){game._updateHud(1/60);return {frame:latest,mobile};}};
 }

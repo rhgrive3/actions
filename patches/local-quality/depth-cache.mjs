@@ -52,7 +52,17 @@ export function installDepthOnlyShadowCache(ShadowCache) {
     if (this._skippedOut) this._skippedOut.length = 0;
     return result;
   };
-  p._fbo = function (rt) { return rt?.valid ? (rt.valid() ? rt.framebuffer : null) : rt ? nativeFbo.call(this, rt) : null; };
+  p._fbo = function (rt) {
+    if (!rt) return null;
+    if (rt.valid) return rt.valid() ? rt.framebuffer : null;
+    // After a static depth blit, resume drawing on the scene's MSAA
+    // framebuffer. The single-sample resolve only holds its color texture.
+    if (rt.samples > 0) {
+      const draw = this.renderer.properties.get(rt).__webglMultisampledFramebuffer;
+      if (draw) return draw;
+    }
+    return nativeFbo.call(this, rt);
+  };
   p._ensureCache = function (width, height, type) {
     if (this.cache?.width === width && this.cache.height === height && this.cache.depthType === type && this.cache.valid()) return;
     this.cache?.dispose(); this.cache = createDepthCache(this.renderer.getContext(), width, height, type);
@@ -80,8 +90,19 @@ export function installDepthOnlyShadowCache(ShadowCache) {
     if (this._skippedOut) this._skippedOut.length = 0;
   };
 }
+// Shadows are drawn every other frame on touch devices. When the first frame of
+// a new light falls on the frame between, it has no shadow map yet: Three binds
+// an ordinary texture in its place, and WebGL refuses every draw of an object
+// that such a light can shade. Draw the shadows of that one frame.
+function drawFirstShadows(sm, lights) {
+  if (sm.enabled !== false && sm.autoUpdate === false && sm.needsUpdate === false && lights.some(l => l.shadow && !l.shadow.map)) sm.needsUpdate = true;
+}
 export function attachDepthCacheLifecycle(owner, G) {
-  owner._depthHook = owner.renderer.shadowMap.render;
+  const hook = owner.renderer.shadowMap.render;
+  owner._depthHook = owner.renderer.shadowMap.render = function (lights, scene, camera) {
+    drawFirstShadows(this, lights);
+    return hook.call(this, lights, scene, camera);
+  };
   owner._depthLost = () => {
     if (owner.enabled) owner._disabledByContextLoss = true;
     owner.cache?.abandon(); owner.cache = null; owner.dirty = true;
@@ -98,6 +119,7 @@ export function attachDepthCacheLifecycle(owner, G) {
     if (sm.render !== owner._depthHook) {
       owner._orig = sm.render;
       owner._depthHook = sm.render = function (lights, scene, camera) {
+        drawFirstShadows(sm, lights);
         if (!owner.enabled || sm.enabled === false || scene !== G.scene || !lights.length || (sm.autoUpdate === false && sm.needsUpdate === false))
           return owner._orig.call(this, lights, scene, camera);
         return owner._render(this, lights, scene, camera);

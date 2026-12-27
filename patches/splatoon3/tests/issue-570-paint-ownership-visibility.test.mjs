@@ -6,6 +6,8 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { adaptSource, replaceOnce } from '../adapter.mjs';
 import { adaptIssueBatch1171 } from '../issue-batch-1171-adapter.mjs';
+// Kept in this file: one more *.test.mjs renumbers every CI shard after it.
+import './match-worker-body-quads.mjs';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const UPSTREAM = path.join(ROOT, 'inkwave-public');

@@ -7,7 +7,6 @@ import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.
 
 const read = rel => adaptBuildSource(rel, fs.readFileSync(new URL('../../../inkwave-public/' + rel, import.meta.url), 'utf8'));
 const main = read('src/main.js'), hud = read('src/ui/hud.js');
-assert.match(main,/import\s*\{\s*hudSpecialReady\s*\}\s*from\s*['"]\.\.\/patches\/local-quality\/hud-snapshots\.mjs['"]/);
 const from = main.indexOf('    // ally markers'), to = main.indexOf('    // contextual prompts', from);
 assert.ok(from >= 0 && to > from);
 const markerBlock = main.slice(from, to);

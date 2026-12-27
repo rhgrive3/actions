@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { packActor, packFields, restore, restorePacked } from '../runtime/match-bridge.mjs';
+import { fieldPacker, packActor, packedKeys, packFields, restore, restorePacked } from '../runtime/match-bridge.mjs';
 import { packWeaponShot, restoreWeaponRunner, snapshotWeaponRunner } from '../runtime/match-weapon-view.mjs';
 
 class Vector3 {
@@ -46,7 +46,7 @@ test('a packed row applies exactly like the copied object it replaces', () => {
     const wire = structuredClone(sources.map((s, i) => (i % 2 ? packFields(s) : packActor(s))));
     const old = structuredClone(sources.map((s, i) => (i % 2 ? fieldsBefore(s) : actorBefore(s))));
     wire.forEach((row, i) => {
-      assert.deepEqual(row.keys, Object.keys(old[i]));
+      assert.deepEqual(packedKeys(row.keys), Object.keys(old[i]));
       const vectors = Object.fromEntries(Object.entries(after[i]).filter(([, v]) => v?.isVector3));
       restorePacked(after[i], row, THREE); restore(before[i], old[i], THREE);
       assert.deepEqual(after[i], before[i]);
@@ -98,7 +98,7 @@ test('typed actor presentation and terminal runner ownership never become generi
   const actorKit = {weapon:{kind:'splatling'}, weaponRunner:runner};
   const target = {lockPos:new Vector3()}, oldPos = target.lockPos;
   const active = () => structuredClone(snapshotWeaponRunner(actorKit));
-  assert.ok(!active().keys.includes('_workerSplatlingTerminalFrame'));
+  assert.ok(!packedKeys(active().keys).includes('_workerSplatlingTerminalFrame'));
   restoreWeaponRunner(target,active(),THREE);
   assert.equal(target._workerSplatlingTerminalFrame,true);
   assert.equal(target.lockPos,oldPos);
@@ -122,4 +122,33 @@ test('a Worker kid is not asked to warm render programs on every tick', () => {
   assert.match(character, /if \(!renderer \|\| !camera \|\| !target \|\| !renderer\.compileAsync\) return false;\s*const done = this\._warmed =/);
   assert.match(simulation, /prepareKitModels\(THREE, a\);\s*await prepareMatchCaches\(THREE, a, G\);[^;]*a\.character\.warmAll = neverDrawn;/);
   assert.match(simulation, /const neverDrawn = \(\) => false;/);
+});
+
+test('large shared name tables survive later edits, eviction and independent decoding', () => {
+  const skip = ['local'];
+  const pack = fieldPacker(skip);
+  skip.length = 0;
+  const source = Object.fromEntries(Array.from({ length: 48 }, (_, i) => ['a,"' + i, i]));
+  Object.assign(source, { local: 3, pos: new Vector3(-0, 5, Infinity), flag: false, hp: NaN });
+  const expected = fieldsBefore(source);
+  delete expected.local;
+  const packet = structuredClone([pack(source), pack({ ...source, flag: true })]);
+  assert.equal(packet[0].keys, packet[1].keys);
+  assert.equal(typeof packet[0].keys.json, 'string');
+  source.pos.x = 2;
+  source.flag = undefined;
+  delete source['a,"3'];
+  source.newName = null;
+  const next = structuredClone(pack(source));
+  assert.ok(!packedKeys(next.keys).includes('flag'));
+  assert.ok(packedKeys(next.keys).includes('newName'));
+  for (let i = 0; i < 1030; i++) packedKeys(pack({ ...source, ['field' + i]: true }).keys);
+  const view = {}, reference = {};
+  restorePacked(view, packet[0], THREE);
+  restore(reference, expected, THREE);
+  assert.deepEqual(view, reference);
+  assert.equal(Object.is(view.pos.x, -0), true);
+  assert.equal(view.flag, false);
+  restorePacked(view, packet[1], THREE);
+  assert.equal(view.flag, true);
 });

@@ -33,11 +33,9 @@ async function bootstrap({ negative = null } = {}) {
       return out.replaceAll(' && !this.s3TidalSlamGaugeFinish', '');
     }
     if (negative === 'storm' && rel === 'patches/local-quality/hud-snapshots.mjs') {
-      // Remove only the legacy deployed-Storm fallback; the Worker gauge
-      // and authoritative readiness paths are not part of this experiment.
-      const projection = '  const spentGauge = workerGauge ?? specialGaugeFraction(a);';
-      assert.equal(out.split(projection).length, 2, 'exactly one legacy gauge projection');
-      return out.replace(projection, '  const spentGauge = workerGauge;');
+      const projection = '  const spentGauge = workerGauge ?? specialGaugeFraction(a);\n  frame.special = spentGauge ?? a.specialFrac(); frame.specialReady = hudSpecialReady(m, a, specialReady); frame.specialActive = spentGauge !== null || !!a.specialActive;';
+      assert.ok(out.includes(projection));
+      return out.replace(projection, '  frame.special = a.specialFrac(); frame.specialReady = hudSpecialReady(m, a, specialReady); frame.specialActive = !!a.specialActive;');
     }
     return out;
   };

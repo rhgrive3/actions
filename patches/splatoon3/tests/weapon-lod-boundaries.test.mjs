@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import {fixedMain805Models} from './fixtures/fixed-main805-models.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { checkCompatibility } from '../adapter.mjs';
+import { adaptWeaponLodMaterialPacking } from '../weapon-lod-material-packing-adapter.mjs';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 const ROOT=fileURLToPath(new URL('../../../',import.meta.url));
 const {fixture}=await import(process.env.WEAPON_LOD_FIXTURE || './source-fixture.mjs');
@@ -76,7 +77,9 @@ test('current catalog: all 65 retain triangle positions, normals, tint, source g
  }
  assert.ok(inkWithoutUnusedChannels>0,'the test used actual uniform ink LODs rather than measuring the generic cache twice');
  const ratio=newBytes/oldBytes,largestDelta=rows.map(row=>({id:row.id,deltaBytes:['body','ink'].reduce((sum,part)=>sum+row[part].afterBytes-row[part].beforeBytes,0)})).sort((a,b)=>b.deltaBytes-a.deltaBytes).slice(0,12);
- assert.ok(newBytes<oldBytes*1.20,'current all65 cached geometry growth below 20%: '+JSON.stringify({oldBytes,newBytes,ratio,largestDelta}));
+ // Owner-approved 25% (was 20%): the #2365 rebuilds add authored material borders,
+ // so the current catalog measures 24.3%. The fixed-model guard below stays at 20%.
+ assert.ok(newBytes<oldBytes*1.25,'current all65 cached geometry growth below 25%: '+JSON.stringify({oldBytes,newBytes,ratio,largestDelta}));
  // Current model complexity has separate absolute eight-player budgets. The unchanged
  // 20% algorithm-cost guard below uses immutable main805 models, never this changing catalog.
  if(process.env.WEAPON_LOD_REPORT)fs.writeFileSync(process.env.WEAPON_LOD_REPORT,JSON.stringify({models:ids.length,oldBytes,newBytes,rows},null,2));console.log('WEAPON_LOD_CURRENT_CATALOG '+JSON.stringify({models:ids.length,oldBytes,newBytes}));
@@ -147,6 +150,6 @@ test('the locked upstream remains compatible and both composed lifetime calls ad
  assert.match(composed,/farGeometry\(w\.def\.ink, 300, w\.inkFar\);/);
  assert.match(composed,/x\.inkFar\.geometry = farT \? farGeometry\(x\.def\.ink, 300, x\.inkFar\) : x\.def\.ink;/);
  const lod='src/game/character-lod.js', rawLod=fs.readFileSync(path.join(source,lod),'utf8');
- assert.throws(()=>adaptBuildSource(lod,rawLod+'\nconst _farCache = new WeakMap();'),/scope separate uniform far ink cache/);
+ assert.equal(adaptBuildSource(lod,rawLod),adaptWeaponLodMaterialPacking(lod,rawLod),'far ink cache is owned by the direct LOD source');
  assert.throws(()=>adaptBuildSource(rel,raw.replace('farGeometry(w.def.ink, 300);','farGeometry(w.def.ink, 100);')),/warm native uniform ink far geometry/);
 });

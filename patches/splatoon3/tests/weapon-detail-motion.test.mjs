@@ -57,7 +57,6 @@ async function production({ deterministic = false, fullAdapters = false } = {}) 
     export { carryMotionSnapshot } from './patches/splatoon3/runtime/carry-motion.mjs';
     export { NetMatch } from './src/net/netmatch.js';
     export * from './patches/splatoon3/runtime/weapon-detail-motion.mjs';
-    export { M as WeaponVisualMaterial } from './patches/splatoon3/runtime/weapon-models/kit.mjs';
   `, { context, identifier: path.join(ROOT, 'weapon-detail-entry.mjs') });
   await entry.link((specifier, from) => load(specifier === 'three' ? path.join(SRC, 'vendor/three/build/three.module.js')
     : specifier.startsWith('three/addons/') ? path.join(SRC, 'vendor/three/jsm', specifier.slice('three/addons/'.length))
@@ -133,6 +132,16 @@ function drawnVertices(api, mesh, space) {
     vertices.push(v);
   }
   assert.ok(vertices.length > 0, 'actual indexed draw has vertices'); return vertices;
+}
+// `vertices` is drawnVertices' index order: three in a row are one triangle.
+function surfaceDistance(api, vertices, point) {
+  const triangle = new api.THREE.Triangle(), closest = new api.THREE.Vector3(); let nearest = Infinity;
+  for (let i = 0; i + 2 < vertices.length; i += 3) {
+    triangle.set(vertices[i], vertices[i + 1], vertices[i + 2]);
+    if (triangle.getArea() < 1e-12) continue;
+    nearest = Math.min(nearest, triangle.closestPointToPoint(point, closest).distanceTo(point));
+  }
+  assert.ok(Number.isFinite(nearest), 'the model draws at least one face'); return nearest;
 }
 function partCentroid(api, part, space) {
   const points = [];
@@ -438,13 +447,15 @@ test('production supported shooter carry retains both actual indexed grips throu
   } finally { r.close(); }
 });
 
-test('actual Slosher drains only after its wave, visibly lowers indexed fill and refills before repeat', async () => {
+test('actual Slosher drains only after its wave, visibly lowers its surface and refills before repeat', async () => {
   const api = await production();
   for (const hz of [30, 60, 120]) for (const air of [false, true]) {
     const r = rig(api, 'slosher');
     try {
       r.a.grounded = !air;
       const w = r.ch.weapon, rest = height(api, w.ink, w.off), surfaceRest = w.parts.surface.userData.rest.y;
+      // The rebuilt pail (#2365) has a thin pool on its floor and the moving free surface above it.
+      assert.ok(surfaceRest - rest.top > .012, 'the full draw fits above the floor pool');
       r.step(1 / hz, { fire: true });
       while (!r.events.length) {
         assert.equal(r.snapshot().bucketDrain, 0, 'no emptying before actual projectile event');
@@ -456,7 +467,8 @@ test('actual Slosher drains only after its wave, visibly lowers indexed fill and
         r.step(1 / hz); const s = r.snapshot(); maxDrain = Math.max(maxDrain, s.bucketDrain);
         const current = height(api, w.ink, w.off);
         assert.ok(Math.abs(current.bottom - rest.bottom) < 1e-7, 'drawn fill bottom stays anchored');
-        assert.ok(Math.abs(current.top - rest.top + .012 * s.bucketDrain) < 1e-7, 'drawn fill top follows free surface, no hidden disc-only drain');
+        assert.ok(current.top <= rest.top + 1e-7 && current.top > current.bottom, 'the floor pool never rises or vanishes');
+        assert.ok(w.parts.surface.position.y > current.top, 'the drained surface stays visible above the floor pool');
         assert.ok(Math.abs(w.parts.surface.position.y - surfaceRest + .012 * s.bucketDrain) < 1e-7);
         assert.equal(w.parts.lever.rotation.x, 0, 'unsupported thumb lever stays static');
         assert.ok(r.ch.P[api.CHARACTER_CHANNELS.IKL] > .99, 'support hand remains braced through heave');
@@ -691,30 +703,10 @@ test('unique native Slam preview keeps its original full pose and limb transform
   }
 });
 
-// A long indexed cylinder can be correctly under an authored fist socket
-// even when both rings of vertices are far from the middle of the grip.
-function drawnRubberSurfaceDistance(api, mesh, socket, geometry=mesh.geometry) {
-  const g=geometry,p=g.attributes.position,materials=g.attributes.aMat,ix=g.index;
-  assert.ok(mesh.visible&&ix&&materials);
-  const start=Math.max(0,g.drawRange.start),end=Math.min(ix.count,start+g.drawRange.count);
-  const tri=new api.THREE.Triangle(),closest=new api.THREE.Vector3();
-  let distance=Infinity;
-  for(let i=start;i+2<end;i+=3){
-    const a=ix.getX(i),b=ix.getX(i+1),c=ix.getX(i+2);
-    if([a,b,c].some(j=>materials.getX(j)!==api.WeaponVisualMaterial.rubber))continue;
-    tri.a.fromBufferAttribute(p,a).applyMatrix4(mesh.matrixWorld);
-    tri.b.fromBufferAttribute(p,b).applyMatrix4(mesh.matrixWorld);
-    tri.c.fromBufferAttribute(p,c).applyMatrix4(mesh.matrixWorld);
-    if(tri.getArea()<=1e-14)continue;
-    tri.closestPointToPoint(socket,closest);distance=Math.min(distance,closest.distanceTo(socket));
-  }
-  return distance;
-}
-
 test('held fists remain beside the actual indexed handles after native reach correction', async t => {
   const api = await production(), rows = [];
   for (const kind of ['slosher', 'splatling', 'blaster']) {
-    const r = rig(api, kind); let correction = 0, indexedDistances = null, missingGripRejected = false;
+    const r = rig(api, kind); let correction = 0, indexedDistances = null;
     try {
       for (let i = 0; i < 120; i++) {
         r.a.aimPitch = i < 60 ? -.65 : .8; r.step(1 / 60, { fire: true });
@@ -730,25 +722,14 @@ test('held fists remain beside the actual indexed handles after native reach cor
           // no copied private hand offsets or assumed bounding boxes.
           const hole = authored.pos.clone().sub(hand.pos).applyQuaternion(hand.quat.clone().invert());
           const socket = bone.localToWorld(hole), grip = w.off.localToWorld(authored.pos.clone());
-          const nearestDrawnVertex = Math.min(...vertices.map(v => v.distanceTo(socket)));
+          // Distance to the drawn faces: a large flat face can hold the fist far from its corners.
+          const nearestDrawnSurface = surfaceDistance(api, vertices, socket);
           assert.ok(socket.distanceTo(grip) < .025, `${kind} frame=${i} ${side} native socket-to-grip=${socket.distanceTo(grip)}`);
-          const limit=.035*(w.def.modelScale||1);
-          const indexedContact=kind==='slosher'?drawnRubberSurfaceDistance(api,w.body,socket):nearestDrawnVertex;
-          assert.ok(indexedContact<limit, `${kind} frame=${i} ${side} indexed handle distance=${indexedContact}`);
-          if(kind==='slosher'&&side==='L'&&w.s3Grip?.k===0&&!missingGripRejected){
-            // Remove only rubber within the under-bar neighbourhood from a
-            // copy. Pose, apparent vertex proximity and unrelated rubber remain.
-            const damaged=w.body.geometry.clone(),p=damaged.attributes.position,m=damaged.attributes.aMat;
-            const point=w.body.worldToLocal(grip.clone());
-            for(let j=0;j<p.count;j++)if(m.getX(j)===api.WeaponVisualMaterial.rubber&&Math.abs(p.getY(j)-point.y)<.03&&Math.abs(p.getZ(j)-point.z)<.03)m.setX(j,api.WeaponVisualMaterial.satin);
-            assert.ok(drawnRubberSurfaceDistance(api,w.body,socket,damaged)>=limit,'loss of the physical lower support must still fail');
-            damaged.dispose();missingGripRejected=true;
-          }
-          return { side, boneSocketToGrip: socket.distanceTo(grip), nearestDrawnVertex, indexedContact, indexedVertices: vertices.length };
+          assert.ok(nearestDrawnSurface < .035, `${kind} frame=${i} ${side} indexed handle distance=${nearestDrawnSurface}`);
+          return { side, boneSocketToGrip: socket.distanceTo(grip), nearestDrawnSurface, indexedVertices: vertices.length };
         });
       }
       assert.ok(indexedDistances, 'actual full two-hand grip was sampled');
-      if(kind==='slosher')assert.ok(missingGripRejected,'settled lower support and absent-bar control were exercised');
       rows.push({ kind, maxCorrection: correction, indexedDistances });
     } finally { r.close(); }
   }

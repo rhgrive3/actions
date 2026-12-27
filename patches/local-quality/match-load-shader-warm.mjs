@@ -1,9 +1,15 @@
 import { installDeferredPrograms } from './deferred-programs.mjs';
 import { installNativeDrawRuns } from './native-draw-runs.mjs';
+import { installTwoPassPrograms } from './two-pass-programs.mjs';
+import { installProgramOrder } from './program-order.mjs';
 import { usesBucketSlosherSheet } from '../splatoon3/runtime/projectile-visuals.mjs';
 import { prepareWorkerDetachedSplashes } from '../splatoon3/runtime/match-detached-splashes.mjs';
 
 const defaultNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+// Before the first step, or while a lost context is made again under its notice:
+// nobody is playing, so programs may be linked and drawn.
+const preparing = m => m.state === 'init' || m._contextRebuilding === true;
 
 // warmS3Shapes() tuple order: [0:body, 1:slashH, 2:slashV, 3:shell, 4:core, 5:sparks, 6:sheets.mesh, 7:sheets.drillMesh]
 function resolveMatchWeaponNeeds(m, G) {
@@ -64,11 +70,13 @@ function resolveMatchWeaponNeeds(m, G) {
 }
 
 export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null, subscribe = null) {
-  if (!m || m.attract || (m.state !== undefined && m.state !== 'init') || game?.match !== m || (flow && !flow.current())) {
+  if (!m || m.attract || (m.state !== undefined && !preparing(m)) || game?.match !== m || (flow && !flow.current())) {
     return Promise.resolve();
   }
   const renderer = G?.renderer;
+  installTwoPassPrograms(renderer); // before the draw runs, which wrap it
   installNativeDrawRuns(renderer);
+  installProgramOrder(renderer);
   installDeferredPrograms(renderer, G);
   const gl = renderer?.getContext?.();
   const renderEpoch = renderer?.info;
@@ -110,7 +118,7 @@ export function warmFirstUseMatchPrograms(game, m, flow, G, THREE = null, subscr
   const essentialPrograms = new Set();
   const current = () => game.match === m && (!flow || flow.current()) &&
     !hidden() && renderer.info === renderEpoch && !gl?.isContextLost?.() &&
-    (m.state === undefined || m.state === 'init');
+    (m.state === undefined || preparing(m));
   const reflectReadyPrograms = (values) => {
     if (!actualTarget || !current()) return values;
     // compileAsync handles linking but Three lazily extracts uniforms and
@@ -468,6 +476,9 @@ function pipelineKey(renderer, o, material) {
 export function collectFirstDraws(renderer, scene, actors = [], extras = null) {
   const jobs = new Map();
   const add = (o, material, own, character) => {
+    // Dry draws override visibility and instance count. Leave cold roller
+    // batches to the roster's upload queue. Shooter shares the same programs.
+    if (o._iwDeferredInk && o.geometry.index?.array) return;
     const key = pipelineKey(renderer, o, material);
     if (key !== null && !jobs.has(key)) jobs.set(key, { o, material: own ? null : material, character });
   };
@@ -617,7 +628,7 @@ export async function warmFirstDraws(game, m, G, opts = {}) {
   const { budgetMs = 12000, perFrame = 8, isCurrent = () => true, now = defaultNow, warn = console.warn, wait } = opts;
   const renderer = G?.renderer, gl = renderer?.getContext?.();
   const usable = () =>
-    isCurrent() && m.state === 'init' && !gl.isContextLost?.() &&
+    isCurrent() && preparing(m) && !gl.isContextLost?.() &&
     renderer.domElement?.ownerDocument?.visibilityState !== 'hidden';
   if (!gl || !renderer.properties?.get || typeof game?.R?.render !== 'function' || !G.scene?.traverse || !usable())
     return { drawn: 0, skipped: 0 };

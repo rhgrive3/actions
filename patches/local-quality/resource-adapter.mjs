@@ -179,7 +179,87 @@ export function adaptResourceSource(rel, code, replace) {
       '    this._envRT = this._pmrem.fromScene(this._envScene, 0, 0.1, 100, { size: 256 });\n    this._pmrem._pingPongRenderTarget?.dispose();', 'free the PMREM blur scratch between bakes');
     patch('    U.uReflOn.value = 1;', '    this._reflPolicy = this._reflPendingPolicy; this._reflRenderedFrame = this._frameId;\n    U.uReflOn.value = 1;', 'commit successful reflection');
   }
+  if (rel === 'vendor/three/jsm/postprocessing/UnrealBloomPass.js') {
+    // The first horizontal blur is the last reader of the bright extraction.
+    // Both bloom paths then write the same-size first vertical mip from h0.
+    // Keep one owner for resize/disposal and release the high-pass shader too.
+    patch('const renderTargetVertical = new WebGLRenderTarget( resx, resy, { type: HalfFloatType, depthBuffer: false } );',
+      'const renderTargetVertical = i === 0 ? this.renderTargetBright : new WebGLRenderTarget( resx, resy, { type: HalfFloatType, depthBuffer: false } );',
+      'reuse bloom extraction for the first vertical mip');
+    patch('\t\tthis.renderTargetBright.setSize( resx, resy );\n\n', '', 'size shared bloom texture once');
+    patch('this.renderTargetBright.dispose();', 'this.materialHighPassFilter.dispose();', 'dispose shared bloom texture once and release high-pass shader');
+  }
+  if (rel === 'vendor/three/jsm/utils/BufferGeometryUtils.js') {
+    // Every weapon, body and hairstyle passes through here while a match loads.
+    patch('function mergeVertices( geometry, tolerance = 1e-4 ) {\n\n\ttolerance = Math.max( tolerance, Number.EPSILON );\n',
+      mergePlainVertices.toString() + '\n\nfunction mergeVertices( geometry, tolerance = 1e-4 ) {\n\n\ttolerance = Math.max( tolerance, Number.EPSILON );\n' +
+      '\tconst merged = mergePlainVertices( geometry, tolerance, BufferAttribute, BufferGeometry );\n\tif ( merged !== null ) return merged;\n', 'vertex merge without string keys');
+  }
   if (rel === 'vendor/three/build/three.module.js') {
+    // Count cache misses, not frames. Never keep a mesh, geometry or name
+    // alive for diagnostics. Three recreates info on context restoration.
+    patch('info.memory.geometries ++;', `info.memory.geometries ++;
+      const totals = info._iwGeometryTotals || (info._iwGeometryTotals = {
+        roller: 0, sharedModel: 0, swim: 0, character: 0, other: 0, disposed: 0
+      });
+      if (object?.name?.startsWith('InkVolume:roller:')) totals.roller++;
+      else if (geometry.userData?.s3Shared) totals.sharedModel++;
+      else if (object?.name?.startsWith('s3-flow-') || object?.name === 'InkSwimFilm') totals.swim++;
+      else {
+        let owner = object;
+        while (owner && !owner.name?.startsWith('squidkid:')) owner = owner.parent;
+        if (owner || object?.isSkinnedMesh) totals.character++;
+        else totals.other++;
+      }`, 'geometry registration categories');
+    patch('info.memory.geometries --;', `info.memory.geometries --;
+      info._iwGeometryTotals.disposed++;`, 'geometry disposal count');
+    // Thirteen passes over every shader copied its whole source up to thirteen
+    // times: 100 MB while a match loads. No name is made by another's number,
+    // so one pass gives the same text.
+    const lightCounts = [['NUM_SUN_LIGHTS', 'parameters.numSunLights'], ['NUM_DIR_LIGHTS', 'parameters.numDirLights'],
+      ['NUM_SPOT_LIGHTS', 'parameters.numSpotLights'], ['NUM_SPOT_LIGHT_MAPS', 'parameters.numSpotLightMaps'],
+      ['NUM_SPOT_LIGHT_COORDS', 'numSpotLightCoords'], ['NUM_RECT_AREA_LIGHTS', 'parameters.numRectAreaLights'],
+      ['NUM_POINT_LIGHTS', 'parameters.numPointLights'], ['NUM_HEMI_LIGHTS', 'parameters.numHemiLights'],
+      ['NUM_SUN_LIGHT_SHADOWS', 'parameters.numSunLightShadows'], ['NUM_DIR_LIGHT_SHADOWS', 'parameters.numDirLightShadows'],
+      ['NUM_SPOT_LIGHT_SHADOWS_WITH_MAPS', 'parameters.numSpotLightShadowsWithMaps'],
+      ['NUM_SPOT_LIGHT_SHADOWS', 'parameters.numSpotLightShadows'], ['NUM_POINT_LIGHT_SHADOWS', 'parameters.numPointLightShadows']];
+    patch('\treturn string\n' + lightCounts.map(([name, value]) => `\t\t.replace( /${name}/g, ${value} )`).join('\n') + ';',
+      `\tconst counts = { ${lightCounts.map(([name, value]) => `${name}: ${value}`).join(', ')} };\n\n` +
+      `\treturn string.replace( /${lightCounts.map(([name]) => name).join('|')}/g, name => counts[ name ] );`, 'light counts in one pass');
+    // A deleted shader lives on while it is attached or referenced: about 65 kB of
+    // source for every program, kept by the page and, with its translation, by the
+    // graphics process.
+    // A linked program needs neither. Three left them attached for iOS 9 and 10,
+    // which have no WebGL 2.
+    patch('gl.deleteShader( glVertexShader );\n\t\tgl.deleteShader( glFragmentShader );',
+      'gl.detachShader( program, glVertexShader );\n\t\tgl.detachShader( program, glFragmentShader );\n' +
+      '\t\tgl.deleteShader( glVertexShader );\n\t\tgl.deleteShader( glFragmentShader );\n\t\tself.vertexShader = self.fragmentShader = glVertexShader = glFragmentShader = null;', 'free the shader sources of linked programs');
+    for (const name of ['glVertexShader', 'glFragmentShader'])
+      patch(`const ${name} = WebGLShader(`, `let ${name} = WebGLShader(`, 'shader held only until it is linked');
+    // Upload through Three's own caches so disposal, first draw and context
+    // replacement share ownership. An index upload must not edit a live VAO.
+    const textureDoc = '/**\n\t\t * Initializes the given texture.';
+    patch(textureDoc, `this._iwInitInkBatch = function ( mesh ) {
+      bindingStates.reset();
+      objects.update( mesh );
+      attributes.update( mesh.geometry.index, _gl.ELEMENT_ARRAY_BUFFER );
+      _gl.bindBuffer( _gl.ELEMENT_ARRAY_BUFFER, null );
+    };
+
+    ${textureDoc}`, 'incremental ink geometry upload');
+    // With a separate MSAA framebuffer the depth renderbuffer is already
+    // attached there. A color-only blit needs no second depth allocation.
+    // Keep the bound-depth bookkeeping above this check for subsequent binds.
+    const depthSetup = '\t\tif ( renderTarget.depthTexture && ! renderTargetProperties.__autoAllocateDepthBuffer ) {';
+    patch(depthSetup,
+      '\t\tif ( renderTarget._iwSceneColorOnlyResolve === true && renderTargetProperties.__webglDepthRenderbuffer &&\n' +
+      '\t\t\t! renderTarget.depthTexture && ! renderTarget.resolveDepthBuffer && ! renderTarget.resolveStencilBuffer ) return;\n\n' + depthSetup,
+      'omit unused single-sample scene depth');
+    // WebGLLights samples only the depth texture for PCF. Keep an R8 color
+    // attachment for Three's normal draw/clear path. VSM needs both RG channels.
+    const shadowTarget = 'shadow.map = new WebGLRenderTarget( _shadowMapSize.x, _shadowMapSize.y );';
+    patch(shadowTarget, shadowTarget + '\n\t\t\t\t\t\tif ( this.type === PCFShadowMap && light.isDirectionalLight === true ) shadow.map.texture.format = RedFormat;',
+      'single-channel directional PCF scratch color');
     // RenderPass clears its target before Three draws the shadow maps, so a
     // tile GPU stores the freshly cleared colour+depth and loads them back.
     // A pass can hand that one clear to the background step, which runs after
@@ -206,7 +286,7 @@ export function adaptResourceSource(rel, code, replace) {
     patch('function WebGLShadowMap( renderer, objects, capabilities ) {',
       discardNativeShadowColor.toString() + '\n\nfunction WebGLShadowMap( renderer, objects, capabilities ) {', 'shadow color discard helper');
     patch('\t\t\t// do blur pass for VSM',
-      '\t\t\tif ( renderer._iwNativeShadowColorDiscard === true && lights.length === 1 && light.isDirectionalLight === true && this.type === PCFShadowMap && shadow.map.texture.format === RGBAFormat && discardNativeShadowColor( renderer, shadow.map, true ) ) {\n\t\t\t\trenderer._nativeShadowColorDiscards = ( renderer._nativeShadowColorDiscards || 0 ) + 1;\n\t\t\t}\n\n\t\t\t// do blur pass for VSM',
+      '\t\t\tif ( renderer._iwNativeShadowColorDiscard === true && lights.length === 1 && light.isDirectionalLight === true && this.type === PCFShadowMap && ( shadow.map.texture.format === RedFormat || shadow.map.texture.format === RGBAFormat ) && discardNativeShadowColor( renderer, shadow.map, true ) ) {\n\t\t\t\trenderer._nativeShadowColorDiscards = ( renderer._nativeShadowColorDiscards || 0 ) + 1;\n\t\t\t}\n\n\t\t\t// do blur pass for VSM',
       'last use of unused PCF shadow color');
   }
   if (rel === 'src/core/shadowcache.js') {
@@ -252,4 +332,59 @@ export function adaptResourceSource(rel, code, replace) {
 `;
   }
   return code;
+}
+
+// Build-only text for BufferGeometryUtils.js. Three identifies a vertex by a
+// string of its rounded components, 150 MB of short-lived text per match load.
+// This compares the same rounded numbers instead: the first vertex of each
+// group, the order and every copied value are the same. Anything but plain
+// numeric attributes returns null and keeps Three's own loop.
+function mergePlainVertices(geometry, tolerance, BufferAttribute, BufferGeometry) {
+  const names = Object.keys(geometry.attributes), indices = geometry.getIndex();
+  const plain = a => a.getX === BufferAttribute.prototype.getX && a.normalized === false && a.itemSize >= 1 && a.itemSize <= 4;
+  if (Object.keys(geometry.morphAttributes).length || (indices && !plain(indices)) || !geometry.attributes.position ||
+    !names.every(name => plain(geometry.attributes[name]))) return null;
+  const vertexCount = indices ? indices.count : geometry.attributes.position.count;
+  const multiplier = Math.pow(10, Math.log10(1 / tolerance)), additive = tolerance * 0.5 * multiplier;
+  const arrays = names.map(name => geometry.attributes[name].array), sizes = names.map(name => geometry.attributes[name].itemSize);
+  const width = sizes.reduce((n, size) => n + size, 0), key = new Float64Array(width);
+  let slots = 16;
+  while (slots < vertexCount * 2) slots *= 2;
+  const table = new Int32Array(slots).fill(-1), newIndices = [];
+  let first = new Int32Array(1024), next = 0; // the source vertex each new vertex was taken from
+  const same = (source) => {
+    for (let j = 0, at = 0; j < arrays.length; j++) for (let k = 0, size = sizes[j]; k < size; k++, at++) {
+      const v = Math.trunc(arrays[j][source * size + k] * multiplier + additive);
+      if (v !== key[at] && (v === v || key[at] === key[at])) return false;
+    }
+    return true;
+  };
+  for (let i = 0; i < vertexCount; i++) {
+    const index = indices ? indices.array[i] : i;
+    let hash = 0;
+    for (let j = 0, at = 0; j < arrays.length; j++) for (let k = 0, size = sizes[j]; k < size; k++, at++) {
+      const v = key[at] = Math.trunc(arrays[j][index * size + k] * multiplier + additive);
+      hash = Math.imul(hash ^ v, 0x9e3779b1); hash ^= hash >>> 15;
+    }
+    let slot = hash & (slots - 1);
+    while (table[slot] >= 0 && !same(first[table[slot]])) slot = (slot + 1) & (slots - 1);
+    if (table[slot] < 0) {
+      if (next === first.length) { const more = new Int32Array(next * 2); more.set(first); first = more; }
+      first[next] = index;
+      table[slot] = next++;
+    }
+    newIndices.push(table[slot]);
+  }
+  // Everything clone() keeps, without copying the arrays replaced below and
+  // without building a second default sphere or tube only to empty it.
+  const result = Reflect.construct(BufferGeometry, [], geometry.constructor);
+  result.type = geometry.type;
+  result.copy(Object.create(geometry, { attributes: { value: {} }, index: { value: null } }));
+  names.forEach((name, j) => {
+    const source = arrays[j], size = sizes[j], array = new source.constructor(next * size), attribute = geometry.attributes[name];
+    for (let v = 0; v < next; v++) for (let k = 0; k < size; k++) array[v * size + k] = source[first[v] * size + k];
+    result.setAttribute(name, new attribute.constructor(array, size, false));
+  });
+  result.setIndex(newIndices);
+  return result;
 }

@@ -197,6 +197,36 @@ if (!vm.SourceTextModule) {
     return {mod, renderer, stats, Texture};
   }
 
+  test('deferred uploads keep all compressed mips until use and still upload PNGs immediately', async () => {
+    const env = await buildNativeLoadEnv({
+      ktx2Parser(_loader, _bytes, onLoad, _onError, Texture) {
+        onLoad(Object.assign(new Texture({width: 512, height: 512}), {
+          isCompressedTexture: true, format: 36492,
+          mipmaps: [512, 256, 128].map(size => ({width: size, height: size, data: new Uint8Array([42])})),
+        }));
+      },
+    });
+    const data = {integrity: {}, manifest: {
+      sourceMode: 'browser-direct',
+      materials: {a: {albedo: 'a.png'}, b: {albedo: 'b.png'}},
+      prebuiltTextures: {'a.png': {albedo: {pack: 'pack', offset: 0, bytes: 16, width: 512, height: 512}}},
+      prebuiltTexturePacks: [{file: 'pack', bytes: 64}],
+    }};
+    const caps = {maxDimension: 1024, deferCompressedUpload: true, fallback: {quality: 'balanced', maxDimension: 1024}};
+    const textures = await env.mod.namespace.loadNativeTextures('stage', data, env.renderer, 'balanced', new AbortController().signal, caps);
+    assert.deepEqual(env.stats.initializedTextures, [textures.get('b.png')]);
+    const t = textures.get('a.png');
+    assert.deepEqual(t.mipmaps.map(m => [m.width, m.data[0]]), [[512,42], [256,42], [128,42]]);
+    assert.equal(t._iwUploadPending, true);
+    assert.equal(t._iwNativeSize.width, 512);
+    const uploaded = t.mipmaps.map(m => m.data);
+    t.onUpdate(t);
+    assert.ok(uploaded.every(d => d.byteLength === 0), 'uploaded mips are freed at once');
+    assert.equal(t._iwUploadPending, false);
+    assert.ok(t.mipmaps.every(m => m.data === null));
+    assert.equal(t.onUpdate, null);
+  });
+
   test('Lane 1: KTX2 applies materialAlpha/opacityChannels, preserves unknown materials, falls back to PNG on KTX2 error, and runs initTexture safely', async () => {
     const env = await buildNativeLoadEnv({
       ktx2Parser(_loader, bytes, onLoad, onError, Texture) {
@@ -483,7 +513,7 @@ if (!vm.SourceTextModule) {
   });
 
   test('Lane 8: native-quality precompiles offscreen HDR RT after quality switch with safe fallback', async () => {
-    async function runQuality({compileAsyncImpl, contextLost = false}) {
+    async function runQuality({compileImpl, contextLost = false}) {
       const hdrRt = {id: 'hdr-rt'}, prevRt = {id: 'prev-rt'};
       let currentRt = prevRt, compiledTarget = null, compileCalls = 0;
       const data = {manifest: {id: 'stage'}};
@@ -497,10 +527,11 @@ if (!vm.SourceTextModule) {
           getContext: () => ({isContextLost: () => contextLost}),
           getRenderTarget: () => currentRt,
           setRenderTarget(t) { currentRt = t; },
-          compileAsync: compileAsyncImpl ? (obj, cam, scene) => {
+          properties: {get: () => ({})},
+          compile: compileImpl ? (obj, cam, scene) => {
             compileCalls++;
             compiledTarget = currentRt;
-            return compileAsyncImpl(obj, cam, scene);
+            return compileImpl(obj, cam, scene);
           } : undefined,
         },
         match: null,
@@ -530,18 +561,18 @@ if (!vm.SourceTextModule) {
       return {compileCalls, compiledTarget, currentRt, prevRt, hdrRt, world};
     }
 
-    const ok = await runQuality({compileAsyncImpl: () => Promise.resolve()});
+    const ok = await runQuality({compileImpl: () => new Set()});
     assert.equal(ok.compileCalls, 1);
-    assert.equal(ok.compiledTarget, ok.hdrRt, 'compileAsync ran against offscreen HDR RT');
+    assert.equal(ok.compiledTarget, ok.hdrRt, 'compile ran against offscreen HDR RT');
     assert.equal(ok.currentRt, ok.prevRt, 'previous render target restored');
     assert.equal(ok.world.metrics.qualityError, undefined);
 
-    const rejected = await runQuality({compileAsyncImpl: () => Promise.reject(Error('compileAsync failed'))});
+    const rejected = await runQuality({compileImpl: () => { throw Error('compile failed'); }});
     assert.equal(rejected.compileCalls, 1);
     assert.equal(rejected.currentRt, rejected.prevRt);
-    assert.equal(rejected.world.metrics.qualityError, undefined, 'compileAsync failure falls back cleanly without failing quality switch');
+    assert.equal(rejected.world.metrics.qualityError, undefined, 'compile failure falls back cleanly without failing quality switch');
 
-    const lost = await runQuality({compileAsyncImpl: () => Promise.resolve(), contextLost: true});
-    assert.equal(lost.compileCalls, 0, 'compileAsync skipped when context is lost');
+    const lost = await runQuality({compileImpl: () => new Set(), contextLost: true});
+    assert.equal(lost.compileCalls, 0, 'compile skipped when context is lost');
   });
 }

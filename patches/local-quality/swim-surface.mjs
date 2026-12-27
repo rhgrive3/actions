@@ -354,6 +354,14 @@ class SwimSurface {
   dispose(){if(this.disposed)return;this.disposed=true;this.scene?.[PRE_RENDER]?.delete(this);this.root.removeFromParent();for(const s of this.slots){s.mesh.geometry.dispose();s.mesh.material.dispose();s.actor=null;}this.slots.length=0;this.warmTarget?.dispose();this.warmTarget=null;this.warmCleanup?.();this.warmCleanup=null;this.warmPromise=null;}
 }
 
+// The surface outlives the match. Made inside warmSwimSurface(), these functions
+// would keep the renderer facade, and with it a Character and its whole match.
+function forgetOnContextChange(surface,canvas){
+  const events=['webglcontextlost','webglcontextrestored'],invalidate=()=>{surface.warmPromise=null;};
+  for(const event of events)canvas?.addEventListener?.(event,invalidate);
+  return()=>{for(const event of events)canvas?.removeEventListener?.(event,invalidate);};
+}
+
 // Compile the actual FX-owned pooled geometry, including filmData and the
 // physical-material hook. The first swimmer reuses this slot and material.
 export function warmSwimSurface(fx,renderer,camera,target){
@@ -365,9 +373,7 @@ export function warmSwimSurface(fx,renderer,camera,target){
   const context=renderer.getContext?.()||renderer;
   if(surface.warmContext!==context){
     surface.warmCleanup?.();surface.warmPromise=null;surface.warmContext=context;
-    const canvas=context.canvas||renderer.domElement,invalidate=()=>{surface.warmPromise=null;};
-    for(const event of ['webglcontextlost','webglcontextrestored'])canvas?.addEventListener?.(event,invalidate);
-    surface.warmCleanup=()=>{for(const event of ['webglcontextlost','webglcontextrestored'])canvas?.removeEventListener?.(event,invalidate);};
+    surface.warmCleanup=forgetOnContextChange(surface,context.canvas||renderer.domElement);
   }
   const slot=surface.slots[0]||surface.slot(fx);
   const renderTarget=G.post?.composer?.readBuffer||(surface.warmTarget||=(new THREE.WebGLRenderTarget(4,4,{type:THREE.HalfFloatType})));

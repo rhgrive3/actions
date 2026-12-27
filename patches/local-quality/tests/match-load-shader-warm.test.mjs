@@ -1260,6 +1260,24 @@ test('first draws stop with the match, stay inside the budget and restore after 
   assert.ok(hidden.every((o) => !o.visible && o.geometry.drawRange.count === Infinity));
 });
 
+test('a running match is never prepared, except while its lost context is made again', async () => {
+  const f = firstDrawFixture(), wait = async () => {};
+  f.add(f.scene, f.object('hidden', { visible: false }));
+  f.m.state = 'playing';
+  assert.equal((await warmFirstDraws(f.game, f.m, f.G, { wait })).drawn, 0);
+  f.m._contextRebuilding = true;
+  assert.equal((await warmFirstDraws(f.game, f.m, f.G, { wait })).drawn, 1);
+
+  const compiled = async change => {
+    const r = makeRenderer(), m = { attract: false, state: 'playing', ...change };
+    await warmFirstUseMatchPrograms({ match: m, R: { composer: { readBuffer: {} } } }, m, { current: () => true },
+      { renderer: r, camera: {}, scene: {}, paint: { rt: {}, scene: {}, cam: {}, dryMesh: {} }, projectiles: { warmS3Shapes: () => [{ name: 'shape' }] } });
+    return r.compileAsyncCalls.length;
+  };
+  assert.equal(await compiled({}), 0);
+  assert.ok(await compiled({ _contextRebuilding: true }) > 0);
+});
+
 test('first draws count neither a no-op frame nor unrelated post/shadow submissions', async () => {
   const f = firstDrawFixture();
   const candidate = f.add(f.scene, f.object('candidate', { visible: false }));
@@ -1347,6 +1365,9 @@ test('first draws take what cannot have been shown yet before culled scenery and
   const body = add(root, object('body', { userData: { iwMat: 'skin' } })), twin = { name: 'twin' };
   f.programs.set(twin, { currentProgram: { id: 'twin' } });
   add(scene, object('splash', { visible: false }));
+  const cold = add(scene, object('roller', { visible: false }));
+  cold._iwDeferredInk = true;
+  cold.geometry.index = { array: new Uint16Array(3) };
   add(scene, object('drops', { isInstancedMesh: true, count: 0 }));
   const actors = [{ character: { root, lodSets: [{ list: [body] }], _ditherMat: () => twin } }];
   const order = collectFirstDraws(f.renderer, scene, actors, object('special')).map((j) => (j.material || j.o.material).name);

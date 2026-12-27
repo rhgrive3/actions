@@ -50,5 +50,6 @@ export async function restoreSourceMotion(meta, buffer) {
     // Banks arrive while the menu is live: never hold a frame for all clips.
     if (Date.now() - slice > 6) { await new Promise(resolve => setTimeout(resolve, 0)); slice = Date.now(); }
   }
+  for (const name of MOTION_STREAMS) s[name].buffer.transfer?.(0);
   return data.buffer;
 }

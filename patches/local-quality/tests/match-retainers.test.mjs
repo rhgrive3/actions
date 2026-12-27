@@ -205,3 +205,25 @@ test('verbatim anchors other adapters patch are preserved after the transform', 
   assert(m.includes('  dispose() {\n') && m.includes('    this.bossMode?.dispose(); this.bossMode = null; this.boss = null;'));
   assert(w.includes('  clear() {\n    this.inkFlight.clear();\n    for (const p of this.list) this._recycle(p);') && w.split('  clear() {').length === 2, 'current native recycling retains one clear owner');
 });
+
+test('match disposal releases aim, terrain probe, portrait and last shot samples only for that roster', async () => {
+  const f = await realm(), a = actor('old'), b = actor('current');
+  const old = matchOf(f, [a]), current = matchOf(f, [b]);
+  f.G.scene = { remove() {} };
+  const rig = f.G.rig = { _s3AimFrame: { target: b }, _inkwaveCameraProbeCache: { target: b } };
+  const sample = { owner: b };
+  f.G.projectiles = { _s3Shapes: { lastFire: sample } };
+  const portrait = { match: current, blocked: true };
+  f.G.game = { _portraitFrame: portrait };
+  old.dispose();
+  assert.equal(rig._s3AimFrame.target, b);
+  assert.equal(rig._inkwaveCameraProbeCache.target, b);
+  assert.equal(sample.owner, b);
+  assert.equal(portrait.match, current);
+  current.dispose();
+  assert.equal(rig._s3AimFrame, null);
+  assert.equal(rig._inkwaveCameraProbeCache, null);
+  assert.equal(sample.owner, null);
+  assert.equal(portrait.match, null);
+  assert.equal(portrait.blocked, true, 'preserve release edge for the next input sample');
+});

@@ -344,6 +344,11 @@ export class ProjectileVisualRuntime {
         this.groupHeads.byteLength+this.groupOccupied.byteLength+this.groupNext.byteLength+this.peerGroupBirths.byteLength+this.peerGroupIds.byteLength+
         this.bodyColors.byteLength+this.membraneFrames.byteLength};
   }
+  // The match Worker keeps the flight records but never draws a body.
+  releaseGeometry() {
+    for(const attr of [...this.attributes,this.geometry.index])attr.array=new attr.array.constructor(0);
+    this.stats.bufferBudget.cpuGeometryBytes=0;
+  }
   reset(p) {
     if(p._iwVisualHistory){this.historyPool.push(p._iwVisualHistory);p._iwVisualHistory=null;}
     p._iwVisualStartAge=0;p._iwVisualNextSample=0;p._iwVisualBeforeAge=0;

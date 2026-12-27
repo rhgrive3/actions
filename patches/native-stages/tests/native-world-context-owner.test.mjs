@@ -131,6 +131,20 @@ test('accepted background recovery detaches only old draw roots, preserves resul
   assert.ok(f.scene.items.has(f.game.nativeWorld.display.group));
 });
 
+test('a match that rebuilt its graphics after a live loss may put its display back', async () => {
+  const f=await fixture();
+  await f.build('stage');
+  const world=f.game.nativeWorld,next=()=>({group:{name:'reloaded'},currentTextures:()=>new Map()});
+  f.game.R._contextLostInMatch=true;
+  f.lose(); f.restore();
+  assert.throws(()=>world.replaceDisplay(next()),/expired native stage/);
+  world.contextResumed();
+  const display=next();
+  world.replaceDisplay(display);
+  assert.equal(world.display,display);
+  assert.ok(f.scene.items.has(display.group));
+});
+
 test('live terminal loss does not change the existing stage/ownership policy', async () => {
   const f=await fixture();
   await f.build('stage');

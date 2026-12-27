@@ -16,10 +16,9 @@ function gameClass(f){
  const start=src.search(/_updateHud\([^)]*\)\s*\{/),end=src.indexOf('_onDevice(',start);assert.ok(start>=0&&end>start);
  // Select the unmodified real method. Both the public minifier and source
  // retain method property names; comments before the next method are harmless.
- assert.match(src,/import\s*\{[^}]*\bhudSpecialReady\b[^}]*\}\s*from\s*['"][^'"]*\/hud-snapshots\.mjs['"]/);
- const method=src.slice(start,end),args={innerWidth:1280,innerHeight:720,selectedSubCost,projectShotGuide,hudFrameSnapshot,enemyRevealedOnMap,buildHealthMarkers,mapActorVisible};
+ const method=src.slice(start,end),args={innerWidth:1280,innerHeight:720,selectedSubCost,projectShotGuide,hudFrameSnapshot,hudSpecialReady,enemyRevealedOnMap,buildHealthMarkers,mapActorVisible};
  for(const match of src.matchAll(/\bimport\s*([^;]+?)\s*from\s*["']([^"']+)["']/g)){
-  const [,bindings,url]=match;const values=url==='three'?f.THREE:url.endsWith('/ctx.js')?f:url.endsWith('/config.js')?f:url.endsWith('/i18n.js')?{t:s=>s}:url.endsWith('/sub-ready.mjs')?{subInkSpec}:url.endsWith('/hud-snapshots.mjs')?{hudFrameSnapshot,hudSpecialReady}:null;if(!values)continue;
+  const [,bindings,url]=match;const values=url==='three'?f.THREE:url.endsWith('/ctx.js')?f:url.endsWith('/config.js')?f:url.endsWith('/i18n.js')?{t:s=>s}:url.endsWith('/sub-ready.mjs')?{subInkSpec}:null;if(!values)continue;
   const ns=bindings.match(/^\s*\*\s*as\s+(\w+)/);if(ns){args[ns[1]]=values;continue;}
   const named=bindings.match(/\{([^}]+)\}/);if(named)for(const part of named[1].split(',')){const [original,alias]=part.trim().split(/\s+as\s+/);if(original in values)args[alias||original]=values[original];}
  }

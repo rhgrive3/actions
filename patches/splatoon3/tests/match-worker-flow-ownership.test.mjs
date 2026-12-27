@@ -12,7 +12,7 @@ function compiledView(f) {
     readFileSync(new URL('../runtime/' + name + '.mjs', import.meta.url), 'utf8'));
   const view = read('match-view').replace(/^import .*;$/gm, '').replaceAll('export function', 'function');
   const intro = read('intro-presentation').replaceAll('export function', 'function');
-  const bridge = read('match-bridge').replaceAll('export function', 'function');
+  const bridge = read('match-bridge').replace(/^export /gm, '');
   const simulation = read('match-simulation');
   const relays = simulation.match(/  if \(!verify\)\n    for \(const name of \[[\s\S]*?\n    }\n(?=  m\.actors\.forEach)/);
   assert.ok(relays, 'real Worker event relay');

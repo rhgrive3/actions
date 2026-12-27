@@ -168,8 +168,10 @@ function krakenPoints(m) {
   root.traverse((o) => {
     const pos = o.isMesh && o.geometry?.attributes?.position; if (!pos) return;
     M.multiplyMatrices(inv, o.matrixWorld);
-    const step = Math.max(1, Math.floor(pos.count / 600));
-    for (let i = 0; i < pos.count; i += step) { v.fromBufferAttribute(pos, i).applyMatrix4(M); out.push(v.x, v.y, v.z); }
+    // Sample the same triangle corners even when vertices are shared.
+    const index = o.geometry.index, count = index?.count ?? pos.count;
+    const step = Math.max(1, Math.floor(count / 600));
+    for (let i = 0; i < count; i += step) { v.fromBufferAttribute(pos, index ? index.getX(i) : i).applyMatrix4(M); out.push(v.x, v.y, v.z); }
   });
   // points are in the root's own (unscaled model) frame: the per-frame squash is applied by the caller
   (m.userData ||= {}).krakenPts = new Float32Array(out);
