@@ -109,5 +109,9 @@ test('ferry pennants keep sample coordinates and reduce identical rope sampling 
  const before=composed('src/world/props-marina-vessels.js',true),after=composed('src/world/props-marina-vessels.js');
  const body=s=>s.slice(s.indexOf('      const pc = [C.teal'),s.indexOf('\n    },',s.indexOf('      const pc = [C.teal')));
  const outputs=[before,after].map(s=>{let calls=0;const flags=[];new Function('C','B','ropePts','hy0','hy1','HP',body(s))({teal:0,mustard:1,coral:2,navy:3},{flag:(...v)=>flags.push(v)},(a,b,d,n)=>{calls++;return Array.from({length:n+1},(_,i)=>[a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n-d*Math.sin(i/n*Math.PI),a[2]+(b[2]-a[2])*i/n]);},[0,1,.92],[0,2,.05],Math.PI/2);return{flags,calls};});
- assert.deepEqual(outputs[0].flags,outputs[1].flags);assert.equal(outputs[0].calls,4);assert.equal(outputs[1].calls,1);
+ // Halyard separates the free edges. The four historical ties, sizes and colors stay fixed.
+ assert.equal(outputs[0].flags.length,4);
+ const expected=outputs[0].flags.map(([x,y,z,opt],k)=>[x,y,z,{...opt,ry:opt.ry+(k%2?0.14:-0.14)}]);
+ assert.deepEqual(outputs[1].flags,expected);
+ assert.equal(outputs[0].calls,4);assert.equal(outputs[1].calls,1);
 });

@@ -236,7 +236,7 @@ function arcadeClerestory(b, o) {
         }),
       ];
       wallMotif(b,f,'canopy','#a97152',arch(hw+.10,rise+.09,spring-.23),.022);
-      wallMotif(b,f,'canopy','#385b59',arch(hw,rise,spring-.15),.0255);
+      wallMotif(b,f,'canopy','#385b59',arch(hw,rise,spring-.15),.0245);
       wallMotif(b,f,'canopy','#75a095',arch(hw-.06,rise-.065,spring-.10),.027);
       const stick=(col,x,y,w,hh,depth=.031)=>b.box('metal',col,...f.at(x,y,depth),w,hh,.004,f.yaw);
       for (const k of [-1,0,1]) {

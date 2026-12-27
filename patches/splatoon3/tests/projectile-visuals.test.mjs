@@ -978,3 +978,17 @@ test('native VTF recipe matches the compositor for horizontal and vertical Rolle
     isInkVolumes: true, assets: new Map([['projectile:s3-slosher-launcher:slosher', {}]]) }), true,
     'an explicitly registered specific pack owns its own projectile');
 });
+
+test('match Worker keeps the same flight history without allocating page-only projectile geometry', async () => {
+  const f = await sourceFixture({ productionComposition: true, fullRuntime: true, realProjectiles: true });
+  const page = new f.Projectiles(new f.THREE.Scene()).projectileVisuals;
+  const worker = new f.Projectiles(new f.THREE.Scene(), { simulationOnly: true }).projectileVisuals;
+  assert.equal(worker.stats.bufferBudget.historyBytes, page.stats.bufferBudget.historyBytes);
+  assert.equal(worker.historyPool.length, page.historyPool.length);
+  assert.equal(worker.stats.bufferBudget.cpuGeometryBytes, 0);
+  assert.equal(worker.stats.bufferBudget.gpuGeometryBytes, 0);
+  assert.equal(page.stats.bufferBudget.cpuGeometryBytes, 6350400);
+  for (const attr of [...worker.attributes, worker.geometry.index]) assert.equal(attr.array.buffer.byteLength, 0);
+  worker.dispose();
+  page.dispose();
+});

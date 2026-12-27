@@ -24,7 +24,7 @@
 // The 'full' set is all of the above in one run, plus time by function on the page
 // and in the Worker, every WebGL call, and an estimate of GPU memory. If the match
 // ends or the picture is lost on the way, it reports what it has.
-import { createScopes, wrapPresentation, watchGl, fixedWork } from './debug-scopes.mjs';
+import { createScopes, wrapPresentation, watchGl, fixedWork, watchFrameActivity, watchLongFrames } from './debug-scopes.mjs';
 import { estimateGpuMemory } from './gpu-memory-estimate.mjs';
 import { FLIGHT_COLUMNS, lastPracticeContextLoss } from './flight-log.mjs';
 import { SMALL_LAYERS_OFF } from './hud-live-cost-adapter.mjs';
@@ -88,7 +88,14 @@ export function watchGc(env, now) {
   return { frame() { registry.register({}, 0); }, take() { const n = count; count = 0; return n; } };
 }
 
-const spread = a => a.length ? { p50: round(median(a)), p95: round(p95(a)), max: round(Math.max(...a)) } : null;
+const spread = a => {
+  if (!a.length) return null;
+  const s = sorted(a), n = s.length;
+  return { p50: round((s[(n-1)>>1] + s[n>>1]) / 2), p95: round(s[Math.ceil(n*.95)-1]),
+    p99: round(s[Math.ceil(n*.99)-1]), max: round(s[n-1]) };
+};
+const longIntervals = a => ({ ge100ms: a.filter(x => x >= 100).length,
+  ge250ms: a.filter(x => x >= 250).length, ge1000ms: a.filter(x => x >= 1000).length });
 const PARTS = ['js', 'wait', 'show', 'worker'];
 // One row per frame start. js: the previous frame's own work. wait: from its end
 // to the display callback. show: from that callback to the frame, which holds the
@@ -102,9 +109,11 @@ export function summarizeStalls(rows) {
   const collected = rows.filter(r => Number.isFinite(r.gc));
   // collections: all, and those reported in a stall. An answer can come one frame late.
   const gc = collected.length ? { gc: collected.reduce((n, r) => n + r.gc, 0), gcStalls: rows.filter((r, i) => r.total >= STALL_MS && (r.gc || rows[i + 1]?.gc)).length } : {};
-  return { frames: rows.length, ...gc, each: Object.fromEntries(['total', ...PARTS, 'draw'].map(k => [k, spread(rows.map(r => r[k]))])), ...beat,
+  const worst = [...stalls].sort((a,b) => b.total - a.total).slice(0,8);
+  return { frames: rows.length, ...gc, ...longIntervals(rows.map(r => r.total)), each: Object.fromEntries(['total', ...PARTS, 'draw'].map(k => [k, spread(rows.map(r => r[k]))])), ...beat,
     stalls: stalls.length, stallMs: round(mean(stalls.map(r => r.total))), stallParts: stalls.length ? parts(stalls) : null, largestPart: most,
-    worst: [...stalls].sort((a, b) => b.total - a.total).slice(0, 8).map(r => [r.total, r.js, r.wait, r.show, r.worker, r.draw].map(round)) };
+    worstAtMs: worst.map(r => round(r.atMs)),
+    worst: worst.map(r => [r.total, r.js, r.wait, r.show, r.worker, r.draw].map(round)) };
 }
 // Per match step: [own ms, ms with everything inside, calls, longest single call].
 export function summarizeScopes(rows, per) {
@@ -113,6 +122,21 @@ export function summarizeScopes(rows, per) {
   return count ? Object.fromEntries(Object.entries(sum).sort((a, b) => b[1][0] - a[1][0]).map(([label, v]) => [label, [round(v[0] / count), round(v[1] / count), round(v[2] / count), round(v[3])]])) : null;
 }
 const topScopes = scopes => Object.entries(scopes).sort((a, b) => b[1][0] - a[1][0]).slice(0, 6).map(([label, v]) => [label, round(v[0]), v[2]]);
+// The last callback may have no following interval. Export a bounded sample.
+export function summarizePage(rows) {
+  const describe = r => ({ atMs: r.atMs, traceFrame: r.traceFrame ?? null, ms: round(r.ms), unscopedMs: round(r.unscopedMs),
+    ticks: r.ticks, input: r.input, mutations: r.mutations, styleOrClass: r.styleOrClass,
+    interval: r.interval ? ['total', ...PARTS, 'draw'].map(k => round(r.interval[k])) : null,
+    top: topScopes(r.scopes) });
+  return { frames: rows.length, scopes: summarizeScopes(rows, () => 1),
+    unscopedMs: spread(rows.map(r => r.unscopedMs)),
+    worst: [...rows].sort((a,b) => b.ms - a.ms).slice(0,6).map(describe),
+    longestIntervals: rows.filter(r => r.interval).sort((a,b) => b.interval.total - a.interval.total).slice(0,6).map(describe),
+    recent: rows.slice(-8).map(describe),
+    scopeColumns: ['selfMsPerFrame','inclusiveMsPerFrame','callsPerFrame','longestInclusiveMs'],
+    intervalColumns: ['totalMs','jsMs','waitMs','showMs','workerMs','drawMs'],
+    note: 'liveCalls only. atMs is page monotonic time. traceFrame joins telemetry.uploads, events and resources. Self excludes nesting. unscopedMs includes instrumentation. Input and its mutations precede callback start. Frame mutations cover observed HUD/pads DOM, not forced layout. Pointer latency ends at callback start, not display.' };
+}
 export function summarizeWorker(rows) {
   if (!rows.length) return null;
   const perStep = r => r.ms / r.steps, slowest = [...rows].sort((a, b) => perStep(b) - perStep(a)), few = slowest.slice(0, Math.max(1, Math.ceil(rows.length * .05)));
@@ -154,7 +178,8 @@ export function summarizeBlocks(blocks, base = 'base') {
       tris: a.trisN ? round(a.trisSum / a.trisN) : null,
       callsN: a.callsN, trisN: a.trisN };
     for (const f of fields) {
-      row[f] = a[f].length ? { mean: round(mean(a[f])), p50: round(median(a[f])), p95: round(p95(a[f])), n: a[f].length } : null;
+      row[f] = a[f].length ? { mean: round(mean(a[f])), ...spread(a[f]), n: a[f].length,
+        ...(f === 'gap' ? longIntervals(a[f]) : {}) } : null;
       // Median of the per-block deltas, and each delta, so noise stays visible.
       if (name !== base) row['d' + f] = a.d[f].length ? { median: round(median(a.d[f])), each: a.d[f].map(round) } : null;
     }
@@ -173,6 +198,7 @@ function gpuTimer(gl) {
       if (pending.length >= 8) { stats.skipped++; return draw(); }
       if (gl.getQuery(ext.TIME_ELAPSED_EXT, gl.CURRENT_QUERY)) { stats.busy++; return draw(); }
       const query = gl.createQuery();
+      if (query == null) { stats.skipped++; return draw(); }
       gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
       try { draw(); } finally { gl.endQuery(ext.TIME_ELAPSED_EXT); pending.push({ query, sink }); stats.submitted++; }
     },
@@ -191,6 +217,35 @@ function gpuTimer(gl) {
     },
     dispose() { for (const p of pending.splice(0)) try { gl.deleteQuery(p.query); } catch { /* lost context */ } },
   };
+}
+
+// Use an untimed frozen baseline warm-up for per-pass queries so that
+// these never nest inside a whole-draw query or require additional draws.
+export function profilePasses(R, timer, samples, now) {
+  const undo = [], renderer = R.renderer;
+  try {
+    for (const [index, pass] of (R.composer?.passes ?? []).entries()) {
+      if (!pass?.enabled || typeof pass.render !== 'function') continue;
+      const original = pass.render, own = Object.hasOwn(pass, 'render');
+      const row = samples[index] ??= { index, name: pass.constructor?.name, cpu: [], gpu: [], calls: [], tris: [] };
+      function capture(...args) {
+        const stats = renderer.info.render, calls = stats.calls, tris = stats.triangles;
+        let result;
+        timer.time(row.gpu, () => {
+          const at = now();
+          result = original.apply(this, args);
+          row.cpu.push(now() - at);
+        });
+        if (stats.calls >= calls && stats.triangles >= tris) {
+          row.calls.push(stats.calls - calls); row.tris.push(stats.triangles - tris);
+        }
+        return result;
+      }
+      try { pass.render = capture; } catch { continue; }
+      undo.push(() => { if (pass.render === capture) { if (own) pass.render = original; else delete pass.render; } });
+    }
+    R.render();
+  } finally { for (const restore of undo.reverse()) restore(); }
 }
 
 // Written by context-loss.mjs when this device last ended the WebGL context.
@@ -443,14 +498,16 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     const total = liveRounds + frozenRounds;
     const speed = [], tick = { sim: [], pack: [], trip: [], steps: [] }, driver = platform?.driver;
     const work = [], frameScopes = [], workerSpeed = [], decode = [], missing = {};
-    let scopes = null, glCalls = null, busy = 0, stuck = 0, askSpeed = false;
-    const glTotal = {}, glSlow = [], memory = [];
+    const longFrames = full ? watchLongFrames(env) : null;
+    if (longFrames) undo.push(() => longFrames.restore());
+    let scopes = null, glCalls = null, activity = null, busy = 0, stuck = 0, askSpeed = false;
+    const glTotal = {}, glSlow = [], memory = [], passSamples = [];
     const detailed = () => full && ['liveCalls', 'liveNoHud'].includes(block?.arm);
     const sampleMemory = () => { if (full) try { memory.push(estimateGpuMemory(world, R)); } catch (error) { memory.push({ error: String(error).slice(0, 80) }); } };
     sampleMemory();
     if (stallSet) {
       const applied = () => game.matchWorkerStats?.presentMs || 0;
-      let called = 0, ended = null, js = 0, draw = 0, workerAt = 0, workerCalled = 0;
+      let previous = null, called = 0, ended = null, js = 0, draw = 0, workerAt = 0, workerCalled = 0;
       const collector = watchGc(env, now);
       if (driver?._callback && driver._deliver) {
         const deliver = driver._deliver, callback = driver._callback;
@@ -463,13 +520,32 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
             // when one came and was passed over: all of it is waiting.
             const delivered = !args[2] && called >= ended;
             const at = delivered ? called : start, workerAtCall = delivered ? workerCalled : worker;
-            block.rows.push({ total: start - ended + js, js, wait: Math.max(0, at - ended - (workerAtCall - workerAt)),
-              show: Math.max(0, start - at - (worker - workerAtCall)), worker: worker - workerAt, draw, ...(collector ? { gc } : {}), ...(block.arm === 'liveBeat' ? { stuck } : {}) });
+            const interval = { atMs: ended - js, total: start - ended + js, js, wait: Math.max(0, at - ended - (workerAtCall - workerAt)),
+              show: Math.max(0, start - at - (worker - workerAtCall)), worker: worker - workerAt, draw, ...(collector ? { gc } : {}), ...(block.arm === 'liveBeat' ? { stuck } : {}) };
+            block.rows.push(interval);
+            // The new callback ends the preceding start-to-start interval.
+            if (previous) previous.interval = interval;
           }
+          previous = null;
+          const outside = scopes?.take(), input = activity?.take(start);
+          const tick = game.s3Clock?.ticks;
+          const trace = scopes && game.flightLog?.trace, beforeFrame = trace?.frameNumber;
           drawMs = 0; stuck = 0;
           try { return callback.apply(this, args); }
           finally { ended = now(); js = ended - start; busy += js; draw = drawMs; workerAt = applied();
-            if (scopes) { const row = scopes.take(); if (block && start >= block.from) frameScopes.push({ ms: js, scopes: row }); } }
+            if (scopes) {
+              const row = scopes.take(), dom = activity.take(ended);
+              if (block && start >= block.from) {
+                const self = Object.values(row).reduce((n, v) => n + v[0], 0);
+                previous = { atMs: round(start), traceFrame: trace?.frameNumber > beforeFrame ? trace.frameNumber : null,
+                  ms: js, scopes: row, unscopedMs: Math.max(0, js - self),
+                  ticks: Number.isFinite(tick) ? game.s3Clock.ticks - tick : null,
+                  input: { ...input, lastInputToStartMs: round(input.lastInputToStartMs), handlerMs: round(outside.pointer?.[1] ?? 0) },
+                  mutations: dom.mutations, styleOrClass: dom.styleOrClass };
+                frameScopes.push(previous);
+              }
+            }
+          }
         });
       }
       // The match Worker times its own steps when a message carries a tag.
@@ -503,9 +579,12 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     };
     const detail = () => {
       scopes = createScopes(now); wrapPresentation(scopes, world, game);
+      const mobile = game.input?.mobile;
+      if (mobile) for (const method of ['_down','_move','_up']) scopes.wrap(mobile, method, 'pointer', true);
+      activity = watchFrameActivity(env, game);
       glCalls = watchGl(gl, now, () => scopes?.current ?? null);
       return () => {
-        missing.page = scopes.missing; glCalls.restore(); scopes.restore();
+        missing.page = [...new Set(scopes.missing)]; activity.restore(); activity = null; glCalls.restore(); scopes.restore();
         for (const [name, v] of Object.entries(glCalls.calls)) if (v[0]) { const to = glTotal[name] ||= [0, 0, 0]; to[0] += v[0]; to[1] += v[1]; to[2] = Math.max(to[2], v[2]); }
         glSlow.push(...glCalls.slow); scopes = glCalls = null;
       };
@@ -676,7 +755,8 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
             if (n === skipFrames) { current.from = 0; t0 = now(); }
             if (n > skipFrames && (current.gap.length >= frames || (now() - t0 > blockMs && current.gap.length >= 4))) break;
             renderer.info.reset();
-            R.render();
+            if (full && arm === 'base' && n === skipFrames - 1) profilePasses(R, timer, passSamples, now);
+            else R.render();
             if (pace === 'after' || pace === 'free') gl.flush();
             if (pace === 'free') fences.push(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0));
           }
@@ -718,7 +798,11 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       const per = Math.max(1, glFrames), list = Object.entries(glTotal).map(([name, v]) => [name, round(v[0] / per), round(v[1] / per), round(v[2])]);
       const timedMost = [...list].sort((a, b) => b[2] - a[2]).slice(0, 20), calledMost = [...list].sort((a, b) => b[1] - a[1]).slice(0, 12);
       Object.assign(report, { stopped, workerDetail: summarizeWorker(work), workerFixedWorkMs: workerSpeed.map(round), workerReadMs: spread(decode),
-        pageDetail: { frames: frameScopes.length, scopes: summarizeScopes(frameScopes, () => 1), worst: [...frameScopes].sort((a, b) => b.ms - a.ms).slice(0, 6).map(r => ({ ms: round(r.ms), top: topScopes(r.scopes) })) },
+        pageDetail: summarizePage(frameScopes),
+        browserLongFrames: longFrames?.take() ?? null,
+        frozenPasses: passSamples.filter(r => r?.cpu.length).map(r => ({ index:r.index, name:r.name, frames:r.cpu.length,
+          calls:round(mean(r.calls)), triangles:round(mean(r.tris)), cpuMs:spread(r.cpu), gpuMs:spread(r.gpu), gpuSamples:r.gpu.length })),
+        inkSource: groups.ink.length ? 'native-overlay' : game.levelMat?.userData?.uniforms?.uPaint ? 'level-material' : 'no-visible-native-overlay',
         glCalls: { frames: glFrames, perFrame: Object.fromEntries([...new Map([...timedMost, ...calledMost].map(v => [v[0], v.slice(1)]))]), slow: glSlow.length, slowest: glSlow.sort((a, b) => b[0] - a[0]).slice(0, 16).map(v => [round(v[0]), ...v.slice(1)]) },
         gpuMemory: memory, notWrapped: missing, logColumns: FLIGHT_COLUMNS, log: played ?? flightRows() });
     }
@@ -741,7 +825,8 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
         quality: paceBaseline.quality, shadows: paceBaseline.shadows, worker: paceBaseline.worker} :
         {stage: world.level?.layout?.id || world.level?.manifest?.id || game.mapDef?.id || null, weapon: match.local?.weaponId || match.local?.weapon?.id || null,
           actors: match.actors?.length ?? null, quality: game.settings?.quality ?? null, shadows: renderer.shadowMap?.enabled ?? null,
-          worker: game.matchWorkerStats?.state ?? null}), timeLeft: round(match.time), workerAdmission: game.matchWorkerAdmission ?? null },
+          worker: game.matchWorkerStats?.state ?? null}), timeLeft: round(match.time), workerAdmission: game.matchWorkerAdmission ?? null,
+          workerAdmissionReason: game.matchWorkerAdmissionReason ?? null, workerFailure: game.matchWorkerStats?.failureReason ?? null },
       device: { gpu: gpuName, dpr: paceBaseline ? paceBaseline.dpr : env.devicePixelRatio ?? null,
         viewport: paceBaseline?.viewport ?? [R._w, R._h], pixelRatio: round(ratio), drawingBuffer: paceBaseline?.drawingBuffer ?? [canvas.width, canvas.height],
         afterPaint, cores: env.navigator?.hardwareConcurrency ?? null, touch: !!game.mobile?.touch },
@@ -749,7 +834,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       gpuTimer: timer.stats, lastContextLoss: lastLoss(env, match), ...(match?.opts?.range ? { lastRecordedLoss: lastLoss(env) } : {}), live: liveSummary, frozen: frozenSummary, skipped,
       baseByTime: frozen.filter(b => b.arm === 'base').map(b => [round(mean(b.gap)), round(median(b.gpu))]),
       objects: Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length])),
-      note: 'ms. gap=interval between draws, gpu=EXT_disjoint_timer_query elapsed around the draw, cpu=JS time inside the draw. d*=arm minus neighbouring baselines. Deltas are not additive. Live counters start from the first whole observation after warm-up; workerLagTicks is a sent-minus-acknowledged backlog, not displayed-state age.',
+      note: 'ms. gap=interval between draws, gpu=EXT_disjoint_timer_query elapsed around the draw, cpu=JS time inside the draw. d*=arm minus neighbouring baselines. Deltas are not additive. Live counters start from the first whole observation after warm-up; workerLagTicks is a sent-minus-acknowledged backlog, not displayed-state age. frozenPasses sample baseline warm-ups only. free counts draws, not presented frames.',
     });
     return report;
   } finally {

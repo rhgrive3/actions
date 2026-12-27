@@ -817,6 +817,10 @@ test('試合 Worker の既定値は 公開版の原典ステージのオフラ�
     assert.equal(h.count('setup'), 1);
     assert.equal(h.count(online ? 'bind' : 'start'), 1);
     assert.equal(h.G.mode, 'match');
+    const override = new URLSearchParams(query).get('matchWorker') ?? '1';
+    const reason = online ? 'online' : range ? 'practice' : mode !== 'turf' ? 'non-turf' :
+      !native ? 'non-native-stage' : ({ '1':'worker', '0':'disabled', verify:'verify' })[override] ?? 'invalid-override';
+    assert.equal(h.game.matchWorkerAdmissionReason, reason);
     return { imports, prepared, state: h.game.matchWorkerStats?.state };
   };
   const main = { imports: 0, prepared: null, state: undefined };

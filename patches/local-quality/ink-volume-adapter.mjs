@@ -21,6 +21,12 @@ export function adaptInkVolumes(rel, code, replaceOnce) {
     this.inkVolumeReady = this._loadWantedInkVolumes();
   }`, 'automatic bundled source packs');
     patch('  setCollider(fn) { this.collider = fn; }', `  setCollider(fn) { this.collider = fn; }
+  _registerLoadedInkVolume(name, pack) {
+    // A fetched pack is a private decode. All its views share one buffer,
+    // and registration copies every retained attribute and atlas pixel.
+    try { return this.registerInkVolume(name, pack, { reloadable: true }); }
+    finally { pack.patterns[0]?.frames[0]?.rgba.buffer.transfer?.(0); }
+  }
   loadInkVolume(name, url, { signal = this._inkVolumeAbort?.signal, owner } = {}) {
     if (this._inkVolumeDisposed) return Promise.reject(Error('FX disposed'));
     const pending = this._inkVolumeLoads.get(name);
@@ -40,7 +46,7 @@ export function adaptInkVolumes(rel, code, replaceOnce) {
       if (signal?.aborted || this._inkVolumeDisposed || this._inkVolumeLoads.get(name) !== request ||
           this._inkVolumeSources.get(name) !== url || (publish && !publish.current()))
         throw Error('Ink pack request superseded');
-      const asset = withSeparatedPresentationRandom(() => this.registerInkVolume(name, pack, { reloadable: true }));
+      const asset = withSeparatedPresentationRandom(() => this._registerLoadedInkVolume(name, pack));
       // Restore warms the whole scene before it resumes. An opening retry is
       // new to that scene, so link its actual HDR variants before the existing
       // program-link/first-draw passes (which only visit linked materials).

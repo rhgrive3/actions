@@ -20,6 +20,18 @@ import {sourceLoadingStatus,showNativeWorldRecovery} from './source-menu.mjs';
 // of the default build until all gameplay and cinematic viewpoints are verified.
 const { nativeDisplay,nativeInkGeometry,nativeInkMaterial }=nativeRender;
 
+// After building a display, a never-visible part can pin the complete
+// stage buffer. Keep only that part's exact interleaved range. Shared
+// underlays still reference the same InterleavedBuffer. Do this at the
+// ownership handoff, after the renderer has classified all source faces.
+function releaseStageVertexViews(group, vertices) {
+ if(!vertices?.buffer)return;
+ for(const mesh of group.children ?? []){
+  const inter=mesh.geometry?.attributes?.position?.data,view=inter?.array;
+  if(view?.buffer===vertices.buffer&&view.byteLength<vertices.buffer.byteLength)inter.array=view.slice();
+ }
+}
+
 // Explicit A/B: ?nativePerfExperiment=env-profile (no-env-profile wins).
 export const NATIVE_STAGE_ENV_PROFILE = Object.freeze({
  umami: Object.freeze([
@@ -452,7 +464,9 @@ export function buildNativeWorld(game,map,current){
     // The live manifest owns the classified underlays and inferred channels.
     const input={manifest:a,vertices:fresh.vertices,indices:fresh.indices};
     if(fresh!==data)for(const k of Object.keys(fresh))fresh[k]=null;
-    return nativeDisplay.create?await nativeDisplay.create(input,nextTextures,nextQuality,{...work,optimization:nextOptimization,compactVertices,prebuilt:prebuiltGeometry}):nativeDisplay(input,nextTextures,nextQuality,{optimization:nextOptimization,compactVertices,prebuilt:prebuiltGeometry});
+    const candidate=nativeDisplay.create?await nativeDisplay.create(input,nextTextures,nextQuality,{...work,optimization:nextOptimization,compactVertices,prebuilt:prebuiltGeometry}):nativeDisplay(input,nextTextures,nextQuality,{optimization:nextOptimization,compactVertices,prebuilt:prebuiltGeometry});
+    if(compactVertices)releaseStageVertexViews(candidate.group,input.vertices);
+    return candidate;
    },
    // A running match rebuilt the renderer's own targets after a loss and now
    // loads this display again (native-context-resume.mjs).
@@ -522,6 +536,7 @@ export function buildNativeWorld(game,map,current){
   assertOwner();
   minimap.activate();wake.reset();
   assertOwner();
+  if(compactVertices)releaseStageVertexViews(display.group,data.vertices);
   nextWorld.gpuOwner=owner;
   committed=true;
   // Once published, the display alone holds views of the source vertex/index

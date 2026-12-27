@@ -1,6 +1,20 @@
+// WebKit updates a retained MediaQueryList after resize handlers run. The
+// first frame and pointer events at the new size need a fresh query immediately.
+const portraitQueries = new WeakMap();
+function portraitMatches(env) {
+ const doc = env.document, width = env.innerWidth, height = env.innerHeight;
+ const cached = portraitQueries.get(doc);
+ if (cached && cached.width === width && cached.height === height) return cached.query.matches;
+ const query = env.matchMedia('(orientation: portrait)');
+ // Some hosts expose only a snapshot. Keep sampling those as before.
+ if (typeof env.MediaQueryList === 'function' && query instanceof env.MediaQueryList) {
+  portraitQueries.set(doc, { width, height, query });
+ }
+ return query.matches;
+}
 export function portraitBlocked(mobile,env=globalThis){
  if(!mobile?.root||mobile.root.isConnected===false||mobile._destroyed||mobile.editing||!mobile.root.classList.contains('is-active')||!env.document?.documentElement?.classList.contains('iw-touch'))return false;
- const portrait=env.matchMedia?env.matchMedia('(orientation: portrait)').matches:env.innerWidth>0&&env.innerHeight>=env.innerWidth;
+ const portrait=env.matchMedia?portraitMatches(env):env.innerWidth>0&&env.innerHeight>=env.innerWidth;
  return !!portrait;
 }
 export function cancelPortraitWeaponInput(actor){

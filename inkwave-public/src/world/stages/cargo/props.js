@@ -310,7 +310,8 @@ export function register(D, H) {
   // handrail run between two points (posts every ~1.2 m, top + knee rail), for catwalks / stairs
   function handrail(B, a, b, h = 1.0, c = K.crane, o = {}) {
     const L = Math.hypot(b[0] - a[0], b[2] - a[2]), n = Math.max(1, Math.round(L / (o.every ?? 1.3)));
-    for (let i = 0; i <= n; i++) {
+    // Adjacent runs share one post at each landing or corner.
+    for (let i = o.sharedStart ? 1 : 0; i <= n - (o.sharedEnd ? 1 : 0); i++) {
       const t = i / n, x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t, z = a[2] + (b[2] - a[2]) * t;
       rodT(B, NS('paint'), c, [x, y, z], [x, y + h, z], 0.022, 5);
     }
@@ -374,7 +375,8 @@ export function register(D, H) {
         B.cyl('paint', K.blueDk, R0, 0.12, rx - 0.42, ry, rz, { rz: HP, seg: 20 });
         B.cyl('paint', K.blueDk, R0, 0.12, rx + 0.42, ry, rz, { rz: HP, seg: 20 });
         B.cyl('paint', K.charcoal, R0 - 0.25, 0.72, rx, ry, rz, { rz: HP, seg: 20 });
-        for (let k = 0; k < 6; k++) { const a = (k / 6) * TAU; for (const ex of [-0.49, 0.49]) pbox(B, NS('paint'), K.blue, 0.03, R0 * 1.9, 0.1, rx + ex, ry, rz, { rx: a }); }
+        // Each bar spans the diameter. Three bars make six spokes per face.
+        for (let k = 0; k < 3; k++) { const a = (k / 6) * TAU; for (const ex of [-0.49, 0.49]) pbox(B, NS('paint'), K.blue, 0.03, R0 * 1.9, 0.1, rx + ex, ry, rz, { rx: a }); }
         B.cyl('metal', K.galvDk, 0.22, 1.2, rx, ry, rz, { rz: HP, seg: 10 });
         pbox(B, 'paint', c, 0.9, 0.3, 0.5, rx + 0.35, ry - 0.2, rz - R0 + 0.2);
         B.tube(NS('paint'), K.charcoal, [P3(rx, ry - R0 + 0.25, rz + 0.2), P3(rx, 1.4, rz + 0.5), P3(rx, 0.5, rz + 0.9), P3(rx, 0.03, rz + 1.6)], 0.06, { radial: 6 });
@@ -420,7 +422,7 @@ export function register(D, H) {
         pbox(B, NS('metal'), K.galvDk, XH - X0, 0.05, 1.0, (X0 + XH) / 2, YG - 0.02, z + sz * 1.0);
         // its handrail: gates where it crosses the portal beams (step out onto the beam), closed across the backreach end
         for (const [ra, rb] of [[X0 + 0.1, -G - 0.8], [-G + 0.8, G - 0.8], [G + 0.8, XH - 0.5]]) handrail(B, [ra, YG, z + sz * 1.45], [rb, YG, z + sz * 1.45], 1.0, c, { every: 2.2 });
-        handrail(B, [X0 + 0.1, YG, z + sz * 0.55], [X0 + 0.1, YG, z + sz * 1.45], 1.0, c);
+        handrail(B, [X0 + 0.1, YG, z + sz * 0.55], [X0 + 0.1, YG, z + sz * 1.45], 1.0, c, { sharedEnd: true });
         // CARGO on the girder's outer face (visible from both bases)
         B.push(-6, YG, z + sz * 0.505, sz > 0 ? 0 : PI);
         letters(B, 'CARGO', { h: 1.05, x: sz > 0 ? -2 : 2, y: 0.38, z: 0.0, c: K.white, flat: true, wt: 0.19, track: 0.18 });
@@ -486,7 +488,11 @@ export function register(D, H) {
       // ---- lighting: floods under the girders over the lanes, on the portal, festoon of deck lights
       for (let x = -18; x <= 18; x += 9) for (const sz of [-1, 1]) flood(B, x, YG - 0.2, sz * (GZ + 0.2), { rx: 0.15 * sz, glow: 1.8 });
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) flood(B, sx * (G - 0.9), YP - 0.2, sz * (LZ + 1.3), { rx: -0.5 * sz, ry: 0, glow: 1.6 });
-      for (let x = 26; x <= 50; x += 8) for (const sz of [-1, 1]) flood(B, x, YG - 0.15, sz * GZ, { glow: 1.4 });
+      // With the standard hinge and a lowered boom, its lights at d=3,11,19,27
+      // already occupy these exact positions. Raised cranes still need both rows.
+      if (bA !== 0 || XH !== 23) {
+        for (let x = 26; x <= 50; x += 8) for (const sz of [-1, 1]) flood(B, x, YG - 0.15, sz * GZ, { glow: 1.4 });
+      }
       // ---- stair tower up the landside leg at (-G, -LZ) (visual; starts above head height)
       {
         const x = -G - 1.9, z = -LZ;
@@ -494,7 +500,7 @@ export function register(D, H) {
           const y0 = 3.2 + k * 2.3, dir = k % 2 ? 1 : -1;
           beam(B, 'metal', K.galvDk, [x, y0, z - dir * 1.3], [x, y0 + 2.3, z + dir * 1.3], 0.9, 0.08);
           pbox(B, NS('metal'), K.galvDk, 1.0, 0.06, 1.0, x, y0 + 2.3, z + dir * 1.8);
-          handrail(B, [x - 0.5, y0, z - dir * 1.3], [x - 0.5, y0 + 2.3, z + dir * 1.3], 0.95, c, { every: 3 });
+          handrail(B, [x - 0.5, y0, z - dir * 1.3], [x - 0.5, y0 + 2.3, z + dir * 1.3], 0.95, c, { every: 3, sharedStart: k > 0 });
         }
         pbox(B, NS('paint'), c, 0.16, YP - 3, 0.16, x - 0.55, 3 + (YP - 3) / 2, z - 2.3);
         pbox(B, NS('paint'), c, 0.16, YP - 3, 0.16, x - 0.55, 3 + (YP - 3) / 2, z + 2.3);
@@ -828,7 +834,8 @@ export function register(D, H) {
         pbox(B, 'paint', bl, 0.16, 0.26, L, sx * (W / 2 - 0.11), YT - 0.13, 0);
         B.push(sx * (W / 2 - 0.45), YT + 0.1, 0);
         pbox(B, NS('metal'), K.galv, 0.5, 0.03, L, 0, 0, 0);
-        for (const ex of [-0.24, 0.24]) pbox(B, NS('metal'), K.galv, 0.02, 0.12, L, ex, 0.06, 0);
+        // The tray floor owns the lower 15 mm of the rim, including its outer edge.
+        for (const ex of [-0.24, 0.24]) pbox(B, NS('metal'), K.galv, 0.02, 0.105, L, ex, 0.0675, 0);
         for (let k = 0; k < 4; k++) B.cyl(NS('paint'), ['#26282c', '#3a3d44', '#2e4a6a', '#26282c'][k], 0.03, L, -0.15 + k * 0.1, 0.045, 0, { rx: HP, seg: 5 });
         B.pop();
       }
@@ -1086,7 +1093,8 @@ export function register(D, H) {
       for (const lz of [-3.2, 3.2]) B.box('paint', dk, 2 * (HI + SW), 0.7, 0.6, 0, YT + 0.35, lz, { r: 0.05 });
       // engine housing on top (rear), cab (front, −X side), exhaust, beacon
       B.box('paint', c, 2.6, 1.3, 2.6, 0.3, YT + 1.35, -1.9, { r: 0.08 });
-      for (let k = 0; k < 5; k++) pbox(B, NS('paint'), dk, 0.04, 0.8, 2.3, 1.62, YT + 1.35, -2.5 + k * 0.3);
+      // One continuous side plate covers the five intersecting 2.3 m spans.
+      pbox(B, NS('paint'), dk, 0.04, 0.8, 3.5, 1.62, YT + 1.35, -1.9);
       B.cyl('metal', K.charcoal, 0.08, 1.2, 1.2, YT + 2.5, -2.6, { seg: 8 });
       B.box('paint', c, 1.4, 1.8, 1.6, -(HI + SW / 2) + 0.2, YT - 0.4, LZ / 2 - 1.2, { r: 0.08 });
       pbox(B, NS('gloss'), K.glassLt, 1.2, 1.0, 0.03, -(HI + SW / 2) + 0.2, YT - 0.25, LZ / 2 - 0.39);
@@ -1371,6 +1379,20 @@ export function register(D, H) {
     },
   };
 
+  // The dark sill wraps each stacked box. Its footprint includes the entire
+  // underside, so the two open shells share one floor. Keep that floor in the
+  // casting bucket, with the same 12 caster triangles as the old box.
+  function stackedBox(B, x, y, z, color, sill) {
+    const floor = tpl('stack-floor', () => {
+      const g = new GB();
+      g.face([[-1.23, 0, -6.08], [1.23, 0, -6.08], [1.23, 0, 6.08], [-1.23, 0, 6.08]], [0, -1, 0]);
+      return g.geo();
+    });
+    B.add('paint', frustumGeo(2.44, 12.14, 2.44, 12.14, 2.44), color, x, y + 0.12, z, {});
+    B.add('paint', floor, sill, x, y, z, {});
+    B.add(NS('paint'), frustumGeo(2.46, 12.16, 2.46, 12.16, 0.12), sill, x, y, z, {});
+  }
+
   // ================================================================================================ beyond the back wall
   // The terminal carries on behind each base (outside the arena, visual only): the pier slab, container blocks either
   // side of the ops building (1–4 high), an RTG crane over one block, a truck queuing at the gate, perimeter fence.
@@ -1392,9 +1414,8 @@ export function register(D, H) {
           const t = Math.max(1, Math.min(maxT, Math.round(maxT - Math.abs(r - (nRows - 1) / 2) * 0.8 - rnd() * 1.8 + 0.6)));
           for (let k = 0; k < t; k++) {
             const c = pal[Math.floor(rnd() * pal.length)];
-            pbox(B, 'paint', c, 2.44, 2.56, 12.14, x, 2.6 * k + 1.28, z);
-            pbox(B, NS('paint'), shade(c, 0.7), 2.46, 0.12, 12.16, x, 2.6 * k + 0.06, z);
-            pbox(B, NS('paint'), shade(c, 0.75), 2.46, 2.4, 0.08, x, 2.6 * k + 1.3, z + 6.06);
+            stackedBox(B, x, 2.6 * k, z, c, shade(c, 0.7));
+            pbox(B, NS('paint'), shade(c, 0.75), 2.46, 2.38, 0.08, x, 2.6 * k + 1.31, z + 6.06);
           }
         }
       };
@@ -1550,7 +1571,10 @@ export function register(D, H) {
   const deckGeo = (Bm, L, Lb, y, stemRake = 0.5, yr = -3.4) => tpl(['kdeck', Bm, L, Lb, y, stemRake, yr].map(kf).join('|'), () => {
     const g = new GB(), c = Bm / 2, ts = [], rk = stemRake * (y - yr);
     for (let t = 0; t < Lb; t += Lb / 14) ts.push(t);
-    ts.push(Lb, L);
+    // The full sampled bow already covers the raised forecastle. Appending
+    // its shorter station (0.55 * Lb) would fold a second deck back over it.
+    ts.push(Lb);
+    if (L > Lb) ts.push(L);
     const hw = (t) => hullHW(t - (t < Lb ? rk * (1 - t / Lb) : 0), y, Bm, Lb), zz = (t) => -t + (t === 0 ? rk : 0);
     for (let i = 0; i < ts.length - 1; i++) {
       const a = hw(ts[i]), b = hw(ts[i + 1]);
@@ -1657,8 +1681,7 @@ export function register(D, H) {
           const tiers = Math.max(1, Math.min(hcap + (edge > 1 ? 1 : 0), Math.round(hcap - 0.4 + rnd() * 1.6)));
           for (let k = 0; k < tiers; k++) {
             const cc = pal[Math.floor(rnd() * pal.length)];
-            pbox(B, 'paint', cc, 2.44, 2.56, 12.14, xr, YD + 1.3 + 2.6 * k + 1.28, -(bz + 6.1));
-            pbox(B, NS('paint'), shade(cc, 0.72), 2.46, 0.12, 12.16, xr, YD + 1.3 + 2.6 * k + 0.06, -(bz + 6.1));
+            stackedBox(B, xr, YD + 1.3 + 2.6 * k, -(bz + 6.1), cc, shade(cc, 0.72));
           }
         }
         // hatch coaming under the bay + lashing bridge aft of it

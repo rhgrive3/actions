@@ -11,6 +11,7 @@ import {VISUAL_DETAIL_ISLAND_ROOT, readVisualDetailIslands, visualDetailIslandRu
 export const NATIVE_ROOT=path.resolve((import.meta.dirname || fileURLToPath(new URL(".", import.meta.url))),'../../patches/native-stages');
 // Stateful ordinary movement stays the already-installed browser singleton.
 export const NATIVE_RUNTIME_EXTERNALS=['three','../../../src/*','../../../vendor/*','./registry.mjs','./build-config.mjs','./native-projectile-sweep.mjs','../../splatoon3/runtime/movement.mjs','../../splatoon3/runtime/clock.mjs',
+  './native-face-layers.mjs','./native-zfighting-profiles.mjs','./objective-layouts.mjs',
   // Already shipped and imported by the page and Match Worker. Share the frozen kit table.
   path.resolve(NATIVE_ROOT,'../splatoon3/runtime/alternate-weapon-kits-data.mjs'),
   // One page owner: a bundled copy would never see the page come back.

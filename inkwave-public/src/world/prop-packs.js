@@ -22,3 +22,4 @@ export async function preparePropPacks(layoutId, current = () => true) {
 }
 
 export { PropKit } from './props-core.js';
+export { applyLegacyDepth } from './legacy-depth.js';

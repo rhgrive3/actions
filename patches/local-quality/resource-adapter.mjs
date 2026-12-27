@@ -202,17 +202,20 @@ export function adaptResourceSource(rel, code, replace) {
       const totals = info._iwGeometryTotals || (info._iwGeometryTotals = {
         roller: 0, sharedModel: 0, swim: 0, character: 0, other: 0, disposed: 0
       });
-      if (object?.name?.startsWith('InkVolume:roller:')) totals.roller++;
-      else if (geometry.userData?.s3Shared) totals.sharedModel++;
-      else if (object?.name?.startsWith('s3-flow-') || object?.name === 'InkSwimFilm') totals.swim++;
+      let category = 'other';
+      if (object?.name?.startsWith('InkVolume:roller:')) category = 'roller';
+      else if (geometry.userData?.s3Shared) category = 'sharedModel';
+      else if (object?.name?.startsWith('s3-flow-') || object?.name === 'InkSwimFilm') category = 'swim';
       else {
         let owner = object;
         while (owner && !owner.name?.startsWith('squidkid:')) owner = owner.parent;
-        if (owner || object?.isSkinnedMesh) totals.character++;
-        else totals.other++;
-      }`, 'geometry registration categories');
+        if (owner || object?.isSkinnedMesh) category = 'character';
+      }
+      totals[category]++;
+      gl.canvas?.__nativeGpuWatch?.trace?.geometry(geometry, category);`, 'geometry registration categories');
     patch('info.memory.geometries --;', `info.memory.geometries --;
-      info._iwGeometryTotals.disposed++;`, 'geometry disposal count');
+      info._iwGeometryTotals.disposed++;
+      gl.canvas?.__nativeGpuWatch?.trace?.geometry(geometry, null);`, 'geometry disposal count');
     // Thirteen passes over every shader copied its whole source up to thirteen
     // times: 100 MB while a match loads. No name is made by another's number,
     // so one pass gives the same text.
@@ -281,6 +284,41 @@ export function adaptResourceSource(rel, code, replace) {
     patch('\t\t\t\tconst range = updateRanges[ i ];\n\n\t\t\t\tgl.bufferSubData( bufferType, range.start * array.BYTES_PER_ELEMENT,\n\t\t\t\t\tarray, range.start, range.count );',
       '\t\t\t\tconst range = updateRanges[ i ];\n\t\t\t\tconst word = array.BYTES_PER_ELEMENT < 4 ? 4 / array.BYTES_PER_ELEMENT - 1 : 0;\n\t\t\t\tconst start = range.start & ~ word;\n\t\t\t\tconst end = Math.min( array.length, ( range.start + range.count + word ) & ~ word );\n\n\t\t\t\tgl.bufferSubData( bufferType, start * array.BYTES_PER_ELEMENT,\n\t\t\t\t\tarray, start, end - start );',
       'whole-word partial buffer uploads');
+    // Record the actual submitted ranges (including Metal alignment). No GL
+    // method replacement, query or extra timing calls outside diagnostics.
+    patch('function WebGLAttributes( gl ) {', 'function WebGLAttributes( gl ) {\n\tconst iwCanvas = gl.canvas;', 'attribute trace canvas');
+    for (const [method, args, bytes] of [
+      ['bufferData', 'bufferType, array, usage', 'size'],
+      ['bufferSubData', 'bufferType, 0, array', 'array.byteLength'],
+      ['bufferSubData', 'bufferType, start * array.BYTES_PER_ELEMENT,\n\t\t\t\t\tarray, start, end - start', '(end - start) * array.BYTES_PER_ELEMENT'],
+    ]) {
+      const call = `gl.${method}( ${args} );`;
+      patch(call, `{
+        const trace = iwCanvas?.__nativeGpuWatch?.trace;
+        const at = trace?.timing ? trace.now() : null;
+        ${call}
+        trace?.upload('${method}', ${bytes}, at);
+      }`, 'record ' + method + ' bytes');
+    }
+    patch('webglTextures[ textureCacheKey ].usedTimes ++;', `_gl.canvas?.__nativeGpuWatch?.trace?.texture(webglTextures[ textureCacheKey ].texture, texture.id, forceUpload ? 'register' : 'reuse');
+      webglTextures[ textureCacheKey ].usedTimes ++;`, 'observe texture allocations and shared sources');
+    patch('_gl.deleteTexture( textureProperties.__webglTexture );', `_gl.deleteTexture( textureProperties.__webglTexture );
+      _gl.canvas?.__nativeGpuWatch?.trace?.texture(textureProperties.__webglTexture, texture.id, 'dispose');`, 'observe texture disposal');
+    // Both the full source and the partial update path live in WebGLTextures.
+    // The two mipmap upload sites have identical arguments.
+    let sites = 0;
+    code = code.replace(/state\.texSubImage2D\( _gl\.TEXTURE_2D, [^;\n]+ \);/g, call => {
+      const args = call.slice(call.indexOf('( ') + 2, -3).split(', ');
+      const [w, h] = args.length === 9 ? args.slice(4, 6) : [args[6] + '.width', args[6] + '.height'];
+      sites++;
+      return `{
+        const trace = _gl.canvas?.__nativeGpuWatch?.trace;
+        const at = trace?.timing ? trace.now() : null;
+        ${call}
+        trace?.textureUpload(texture.id, ${w}, ${h}, glFormat, glType, at);
+      }`;
+    });
+    if (sites !== 6) throw Error('resource: unexpected Three texSubImage2D sites ' + sites);
     // At the true last use, before Three switches to another framebuffer.
     // The native ShadowCache transaction alone authorizes this experiment.
     patch('function WebGLShadowMap( renderer, objects, capabilities ) {',

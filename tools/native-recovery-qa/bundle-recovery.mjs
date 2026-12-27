@@ -31,10 +31,10 @@ test('bundled prior WebGL dialog reused without duplicate reload handler',async(
 test('bundled DOM-free recovery latches terminal without renderer',async()=>{const f=await fixture({faults:{shadow:1,oldMinimap:1},domFree:true});delete f.game.R;const error=await f.run();assert.equal(error,f.errors.shadow);assert.equal(f.game.frozen,true);assert(f.game._nativeWorldRecoveryFatal);assert.equal(f.game._nativeWorldRecoveryOverlay,undefined);assert.equal(f.counts.dialog,0);record('DOM-free-fatal',f,error);});
 test('compiled integrity asset route executes the same engine and rejects corrupt bytes',async()=>{const normal=await fixture({browserDirect:false,faults:{shadow:1}});assert.equal((await normal.run()).message,'shadow injected');assert.equal(normal.counts.fetch,12);assert.equal(normal.counts.nativePreparation,1);const f=await fixture({browserDirect:false,assetMismatch:true}),error=await f.run();assert.match(error?.message||'',/Native integrity mismatch/);assert.equal(f.counts.old,0);assert.equal(f.counts.paint,0);assert.equal(f.counts.shadow,0);assert.equal(f.G.paint,f.oldPaint);record('compiled-integrity',normal);});
 test('wrong public exports and unknown bundle dependencies fail closed',async()=>{await assert.rejects(createEngineFixture('export const unrelated=1',THREE,{physicsSource}),/public buildNativeWorld export/);await assert.rejects(createEngineFixture('import x from "source-fallback.mjs";export{x}',THREE,{physicsSource}),/unknown bundle external/);});
-test('emitted engine loads both verified shared leaves and only those dependencies',async()=>{
+test('emitted engine loads all verified shared leaves and only those dependencies',async()=>{
   const f=await fixture({faults:{}});
   const specs=Object.keys(ENGINE_EMITTED_LEAVES);
-  assert.ok(specs.every(spec=>f.linked.includes(spec)),'both shared leaves linked in emitted engine');
+  assert.ok(specs.every(spec=>f.linked.includes(spec)),'all shared leaves linked in emitted engine');
   assert.equal(await f.run(),undefined);
   const missing={...emittedLeafSources};
   delete missing[specs[0]];

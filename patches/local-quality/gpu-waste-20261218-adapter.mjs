@@ -25,6 +25,34 @@ const GPU_WASTE_SWITCH_FN = String.raw`function iwGpuWasteDisabled(name) {
 }
 `;
 
+// On legacy surfaces the wet ink sets material.clearcoat to its coverage.
+// Three still evaluates both clearcoat BRDFs and the final Fresnel on bare
+// ground even though their contribution is multiplied by zero. Keep the base
+// BRDF and all coverage gradients unconditional. Three's DFG_LUT has exactly
+// one level with linear min/mag filtering. Use explicit level 0 to avoid
+// implicit derivatives in the varying coverage branch at the edge of ink.
+// Frozen replay proved RGB equality but no speedup on SwiftShader. Keep
+// normal play on the existing program until an actual device confirms it.
+const LEVEL_DRY_COAT_FN = String.raw`function iwTestDryCoat() {
+  const search = globalThis.location?.search;
+  return search?.includes('iwTestDryCoat=1') && new URLSearchParams(search).get('iwTestDryCoat') === '1';
+}
+function iwSkipDryCoat(fs) {
+  const include = '#include <lights_physical_pars_fragment>';
+  const pars = THREE.ShaderChunk.lights_physical_pars_fragment;
+  const direct = 'clearcoatSpecularDirect += ccIrradiance * BRDF_GGX_Clearcoat(';
+  const indirect = 'clearcoatSpecularIndirect += clearcoatRadiance * EnvironmentBRDF(';
+  const lut = 'texture2D( dfgLUT, vec2( roughness, dotNV ) )';
+  const compose = 'outgoingLight = outgoingLight * ( 1.0 - material.clearcoat * Fcc ) + ( clearcoatSpecularDirect + clearcoatSpecularIndirect ) * material.clearcoat;';
+  if (!fs.includes('material.clearcoat = gInk;') || !fs.includes(include) || !fs.includes(compose)
+      || !pars?.includes(direct) || !pars.includes(indirect) || !pars.includes(lut)) return fs;
+  const guard = 'if ( material.clearcoat > 0.0 ) ';
+  const guarded = pars.replace(direct, guard + direct).replace(indirect, guard + indirect)
+    .replace(lut, 'textureLod( dfgLUT, vec2( roughness, dotNV ), 0.0 )');
+  return fs.replace(include, guarded).replace(compose, guard + compose);
+}
+`;
+
 const LEVEL_INK_SKIP_FN = String.raw`function iwSkipCoveredLevelTexlib(fs) {
   const inkStart = '  // ---- wet ink (src/world/inkShading.js) ----\n';
   const inkEnd = '\n  diffuseColor.rgb = base;\n}';
@@ -76,19 +104,19 @@ export function adaptGpuWaste20261218(rel, code, replaceOnce) {
     code = replaceOnce(
       code,
       'export function createLevelMaterial(paintTexture, atlasSize, muralTexture = null, opts = {}) {',
-      GPU_WASTE_SWITCH_FN + LEVEL_INK_SKIP_FN + 'export function createLevelMaterial(paintTexture, atlasSize, muralTexture = null, opts = {}) {',
+      GPU_WASTE_SWITCH_FN + LEVEL_DRY_COAT_FN + LEVEL_INK_SKIP_FN + 'export function createLevelMaterial(paintTexture, atlasSize, muralTexture = null, opts = {}) {',
       'levelMaterial covered-ink texlib skip helper',
     );
     code = replaceOnce(
       code,
       "      .replace('#include <opaque_fragment>', `outgoingLight = min(outgoingLight, vec3(5.0));\n#include <opaque_fragment>`);\n  };\n  if (opts.grate) {",
-      "      .replace('#include <opaque_fragment>', `outgoingLight = min(outgoingLight, vec3(5.0));\n#include <opaque_fragment>`);\n    if (!opts.grate && !opts.nativeInkOverlay && !iwGpuWasteDisabled('coveredInk')) {\n      const fs = sh.fragmentShader;\n      sh.fragmentShader = iwSkipCoveredLevelTexlib(fs);\n      mat.userData.iwCoveredInkSkip = sh.fragmentShader !== fs;\n    }\n  };\n  if (opts.grate) {",
+      "      .replace('#include <opaque_fragment>', `outgoingLight = min(outgoingLight, vec3(5.0));\n#include <opaque_fragment>`);\n    if (!opts.grate && !opts.nativeInkOverlay && !iwGpuWasteDisabled('coveredInk')) {\n      const fs = sh.fragmentShader;\n      sh.fragmentShader = iwSkipCoveredLevelTexlib(fs);\n      mat.userData.iwCoveredInkSkip = sh.fragmentShader !== fs;\n    }\n    if (!opts.nativeInkOverlay && iwTestDryCoat()) sh.fragmentShader = iwSkipDryCoat(sh.fragmentShader);\n  };\n  if (opts.grate) {",
       'levelMaterial apply covered-ink texlib skip',
     );
     code = replaceOnce(
       code,
       "  mat.customProgramCacheKey = () => 'inkwave-level-v6-quality3-range1' + (opts.grate ? '-grate' : '') + (opts.nativeInkOverlay ? '-native-ink' : '');",
-      "  mat.customProgramCacheKey = () => 'inkwave-level-v6-quality3-range1' + (opts.grate ? '-grate' : '') + (opts.nativeInkOverlay ? '-native-ink' : '') + (!opts.grate && !opts.nativeInkOverlay && iwGpuWasteDisabled('coveredInk') ? '-ink-skip-off' : '');",
+      "  mat.customProgramCacheKey = () => 'inkwave-level-v6-quality3-range1' + (opts.grate ? '-grate' : '') + (opts.nativeInkOverlay ? '-native-ink' : '') + (!opts.grate && !opts.nativeInkOverlay && iwGpuWasteDisabled('coveredInk') ? '-ink-skip-off' : '') + (!opts.nativeInkOverlay && iwTestDryCoat() ? '-dry-coat-on' : '');",
       'levelMaterial covered-ink program key',
     );
     // Hand the draw's camera to the ripple packer (off-screen ripple cull in

@@ -103,8 +103,10 @@ function shareRollerVertices(first, second, release) {
       }
       shared = new THREE.BufferAttribute(out, size, attr.normalized).onUpload(release);
       first.setAttribute(name, shared);
+      attr.array.buffer.transfer?.(0);
     }
     second.setAttribute(name, shared);
+    src.buffer.transfer?.(0);
     saved += (n + m - used) * size * src.BYTES_PER_ELEMENT;
   }
   const index = second.index.array;
@@ -154,7 +156,10 @@ export class InkVolumes {
           texture.onUpdate = t => {
             t._iwUploadPending = false;
             // Context restoration rebuilds reloadable packs from verified bytes.
-            if (reloadable) t.image.data = null;
+            if (reloadable) {
+              t.image.data.buffer.transfer?.(0);
+              t.image.data = null;
+            }
             t.onUpdate = null;
           };
         }
@@ -430,7 +435,11 @@ function upload(attribute, range, count) {
 // the bundled packs hold 35 MB for the whole session. After a context loss the
 // owner registers the packs again (FX.reloadInkVolumes). A pack handed over
 // already decoded has no source to come back from and keeps its arrays.
-function releaseVolumeArray() { this.releasedBytes = this.array.byteLength; this.array = null; }
+function releaseVolumeArray() {
+  this.releasedBytes = this.array.byteLength;
+  this.array.buffer.transfer?.(0);
+  this.array = null;
+}
 // The renderer clears ranges after bufferSubData; an initial bufferData needs
 // explicit clearing so an obsolete range cannot leak into a later update.
 function clearVolumeUploadRanges() { this.clearUpdateRanges(); }

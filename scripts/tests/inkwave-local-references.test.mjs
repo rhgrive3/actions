@@ -187,7 +187,7 @@ test('historical navigation and facade digests do not substitute for current emi
 test('practice-range stage redesign pins each existing owner to the new exact target', () => {
  const targets = [
   ['layout', '020d45e10967e00270b2dfe10e29de0c61a9e5e80ef8ce01a5c16a78249a0eb2', '8903cb70167972cac2388dbb5f92f7b70ed2abb032a6971df8b7c84c84014acb', 3],
-  ['props', '7e2f44a39a28683c5e51b411ad0f9f31d77b765fb94fa921f408aee33d169674', '3e25e26649a3360fae11c5a3992e335c4bf47b759d56907f864c7ed58565ed85', 2],
+  ['props', 'f67ce3ebb44cd490f8f96b1a552bcb44234f42ca396919da4ed0116981fa31ed', '7e2f44a39a28683c5e51b411ad0f9f31d77b765fb94fa921f408aee33d169674', 2],
   ['murals', 'fd228b4b15569278271cf9b180cb424f457bbe347db7cfa2d395e64c802ac2e5', '5541174932dcdc23b272f1afac24b3e761f67ee4c73113415bfa65d079bd38b2', 2],
  ];
  for (const [name, reviewed, previous, expected] of targets) {
