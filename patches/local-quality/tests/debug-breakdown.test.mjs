@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { BREAKDOWN_LABELS, openBreakdown, planRound, summarizeBlocks, groupScene, breakdownBlockedReason, runBreakdown, summarizeStalls, breakdownRows, inkVariant, FROZEN_ARMS, DEEP_ARMS } from '../debug-breakdown.mjs';
+import { BREAKDOWN_LABELS, openBreakdown, planRound, summarizeBlocks, groupScene, breakdownBlockedReason, runBreakdown, summarizeStalls, watchGc, breakdownRows, inkVariant, FROZEN_ARMS, DEEP_ARMS } from '../debug-breakdown.mjs';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
@@ -387,6 +387,21 @@ test('a stall is charged to the part that held it', () => {
   assert.equal(s.frames, 4); assert.equal(s.stalls, 2); assert.deepEqual(s.largestPart, { worker: 1, show: 1 });
   assert.deepEqual(s.worst[0], [100, 12, 20, 8, 60, 6]); assert.equal(s.stallParts.worker, 30);
   assert.deepEqual([summarizeStalls([]).stalls, summarizeStalls([]).stallParts, summarizeStalls([]).each.js], [0, null, null]);
+});
+
+test('garbage collections are counted once each, and next to the stalls they fall in', () => {
+  let answer, time = 0, registered = 0;
+  class FinalizationRegistry { constructor(f) { answer = f; } register(o, held) { assert.equal(typeof o, 'object'); assert.notEqual(o, held); registered++; } }
+  const watch = watchGc({ FinalizationRegistry }, () => time);
+  watch.frame(); watch.frame(); assert.equal(registered, 2);
+  time = 100; answer(); time = 101; answer(); // two objects, one collection
+  time = 140; answer();
+  assert.equal(watch.take(), 2); assert.equal(watch.take(), 0);
+  assert.equal(watchGc({}, () => 0), null, 'an older browser is measured without it');
+  const row = (total, gc) => ({ total, js: total, wait: 0, show: 0, worker: 0, draw: 0, gc });
+  const sum = summarizeStalls([row(16, 0), row(80, 1), row(16, 0), row(90, 0), row(16, 1), row(70, 0), row(16, 0)]);
+  assert.deepEqual([sum.gc, sum.stalls, sum.gcStalls], [2, 3, 2]);
+  assert.ok(!('gc' in summarizeStalls([{ ...row(80), gc: undefined }])));
 });
 
 test('the fourth set splits the frame while playing, and its plain arm asks the GPU for nothing', async () => {

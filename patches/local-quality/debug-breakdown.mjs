@@ -79,6 +79,15 @@ export function planRound(arms, index, every = 3, base = 'base') {
   return out;
 }
 
+// Counts garbage collections of this page. A throwaway object is registered on
+// every frame; the callbacks of one collection arrive together, shortly after it.
+export function watchGc(env, now) {
+  if (typeof env.FinalizationRegistry !== 'function') return null;
+  let count = 0, last = -Infinity;
+  const registry = new env.FinalizationRegistry(() => { const at = now(); if (at - last > 5) count++; last = at; });
+  return { frame() { registry.register({}, 0); }, take() { const n = count; count = 0; return n; } };
+}
+
 const spread = a => a.length ? { p50: round(median(a)), p95: round(p95(a)), max: round(Math.max(...a)) } : null;
 const PARTS = ['js', 'wait', 'show', 'worker'];
 // One row per frame start. js: the previous frame's own work. wait: from its end
@@ -90,7 +99,10 @@ export function summarizeStalls(rows) {
   for (const r of stalls) { const key = PARTS.reduce((a, b) => r[b] > r[a] ? b : a); most[key] = (most[key] || 0) + 1; }
   const parts = list => Object.fromEntries([...PARTS, 'draw'].map(k => [k, round(mean(list.map(r => r[k])))]));
   const beat = rows.some(r => Number.isFinite(r.stuck)) ? { stuck: spread(rows.map(r => r.stuck)), stuckInStalls: round(mean(stalls.map(r => r.stuck))) } : {};
-  return { frames: rows.length, each: Object.fromEntries(['total', ...PARTS, 'draw'].map(k => [k, spread(rows.map(r => r[k]))])), ...beat,
+  const collected = rows.filter(r => Number.isFinite(r.gc));
+  // collections: all, and those reported in a stall. An answer can come one frame late.
+  const gc = collected.length ? { gc: collected.reduce((n, r) => n + r.gc, 0), gcStalls: rows.filter((r, i) => r.total >= STALL_MS && (r.gc || rows[i + 1]?.gc)).length } : {};
+  return { frames: rows.length, ...gc, each: Object.fromEntries(['total', ...PARTS, 'draw'].map(k => [k, spread(rows.map(r => r[k]))])), ...beat,
     stalls: stalls.length, stallMs: round(mean(stalls.map(r => r.total))), stallParts: stalls.length ? parts(stalls) : null, largestPart: most,
     worst: [...stalls].sort((a, b) => b.total - a.total).slice(0, 8).map(r => [r.total, r.js, r.wait, r.show, r.worker, r.draw].map(round)) };
 }
@@ -439,18 +451,20 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     if (stallSet) {
       const applied = () => game.matchWorkerStats?.presentMs || 0;
       let called = 0, ended = null, js = 0, draw = 0, workerAt = 0, workerCalled = 0;
+      const collector = watchGc(env, now);
       if (driver?._callback && driver._deliver) {
         const deliver = driver._deliver, callback = driver._callback;
         own(driver, '_deliver', function (...args) { called = now(); workerCalled = applied(); return deliver.apply(this, args); });
         own(driver, '_callback', function (...args) {
-          const start = now(), worker = applied();
+          const start = now(), worker = applied(), gc = collector?.take(); // every frame, so that a row holds its own only
+          collector?.frame();
           if (block?.rows && ended !== null && ended - js >= block.from) {
             // An early frame (third argument) starts without a display callback, even
             // when one came and was passed over: all of it is waiting.
             const delivered = !args[2] && called >= ended;
             const at = delivered ? called : start, workerAtCall = delivered ? workerCalled : worker;
             block.rows.push({ total: start - ended + js, js, wait: Math.max(0, at - ended - (workerAtCall - workerAt)),
-              show: Math.max(0, start - at - (worker - workerAtCall)), worker: worker - workerAt, draw, ...(block.arm === 'liveBeat' ? { stuck } : {}) });
+              show: Math.max(0, start - at - (worker - workerAtCall)), worker: worker - workerAt, draw, ...(collector ? { gc } : {}), ...(block.arm === 'liveBeat' ? { stuck } : {}) });
           }
           drawMs = 0; stuck = 0;
           try { return callback.apply(this, args); }
