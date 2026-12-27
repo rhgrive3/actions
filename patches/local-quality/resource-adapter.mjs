@@ -193,7 +193,7 @@ export function adaptResourceSource(rel, code, replace) {
     // Every weapon, body and hairstyle passes through here while a match loads.
     patch('function mergeVertices( geometry, tolerance = 1e-4 ) {\n\n\ttolerance = Math.max( tolerance, Number.EPSILON );\n',
       mergePlainVertices.toString() + '\n\nfunction mergeVertices( geometry, tolerance = 1e-4 ) {\n\n\ttolerance = Math.max( tolerance, Number.EPSILON );\n' +
-      '\tconst merged = mergePlainVertices( geometry, tolerance, BufferAttribute );\n\tif ( merged !== null ) return merged;\n', 'vertex merge without string keys');
+      '\tconst merged = mergePlainVertices( geometry, tolerance, BufferAttribute, BufferGeometry );\n\tif ( merged !== null ) return merged;\n', 'vertex merge without string keys');
   }
   if (rel === 'vendor/three/build/three.module.js') {
     // Count cache misses, not frames. Never keep a mesh, geometry or name
@@ -329,7 +329,7 @@ export function adaptResourceSource(rel, code, replace) {
 // This compares the same rounded numbers instead: the first vertex of each
 // group, the order and every copied value are the same. Anything but plain
 // numeric attributes returns null and keeps Three's own loop.
-function mergePlainVertices(geometry, tolerance, BufferAttribute) {
+function mergePlainVertices(geometry, tolerance, BufferAttribute, BufferGeometry) {
   const names = Object.keys(geometry.attributes), indices = geometry.getIndex();
   const plain = a => a.getX === BufferAttribute.prototype.getX && a.normalized === false && a.itemSize >= 1 && a.itemSize <= 4;
   if (Object.keys(geometry.morphAttributes).length || (indices && !plain(indices)) || !geometry.attributes.position ||
@@ -365,8 +365,11 @@ function mergePlainVertices(geometry, tolerance, BufferAttribute) {
     }
     newIndices.push(table[slot]);
   }
-  // Everything clone() keeps, without copying the arrays replaced below.
-  const result = new geometry.constructor().copy(Object.create(geometry, { attributes: { value: {} }, index: { value: null } }));
+  // Everything clone() keeps, without copying the arrays replaced below and
+  // without building a second default sphere or tube only to empty it.
+  const result = Reflect.construct(BufferGeometry, [], geometry.constructor);
+  result.type = geometry.type;
+  result.copy(Object.create(geometry, { attributes: { value: {} }, index: { value: null } }));
   names.forEach((name, j) => {
     const source = arrays[j], size = sizes[j], array = new source.constructor(next * size), attribute = geometry.attributes[name];
     for (let v = 0; v < next; v++) for (let k = 0; k < size; k++) array[v * size + k] = source[first[v] * size + k];

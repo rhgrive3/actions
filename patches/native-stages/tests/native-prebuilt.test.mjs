@@ -8,7 +8,8 @@ import crypto from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {Texture as TestTexture} from '../../../inkwave-public/vendor/three/build/three.module.js';
-import {FACE_KEYS, FACE_F64, FACE_I32, PREBUILT_SCHEMA, packFaces, unpackFaces, unpackFacesAsync} from '../runtime/prebuilt-format.mjs';
+import {FACE_KEYS, FACE_F64, FACE_I32, PREBUILT_SCHEMA, unpackFaces, unpackFacesAsync} from '../runtime/prebuilt-format.mjs';
+import {packFaces} from '../runtime/worker-faces.mjs';
 import {admitPrebuiltStages, prebuiltConverterIdentity} from '../../../scripts/lib/inkwave-native-prebuilt.mjs';
 import {copyPrebuiltNativeAssets} from '../../../scripts/lib/inkwave-native-stages.mjs';
 

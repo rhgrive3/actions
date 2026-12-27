@@ -178,7 +178,7 @@ test('merging vertices by numbers gives the geometry of the string keys', async 
   const read = g => ({ name: g.name, type: g.type, userData: g.userData, groups: g.groups, drawRange: g.drawRange, sphere: g.boundingSphere, box: g.boundingBox,
     parameters: g.parameters, index: g.index && [g.index.constructor.name, [...g.index.array]],
     attributes: Object.entries(g.attributes).map(([name, a]) => [name, a.constructor.name, a.itemSize, a.normalized, a.array.constructor.name, a.count, Buffer.from(a.array.buffer).toString('hex')]) });
-  const cases = [new T.TorusKnotGeometry(1, .3, 40, 8), new T.BoxGeometry(1, 2, 3).toNonIndexed(), new T.BoxGeometry(1, 2, 3)];
+  const cases = [new T.TorusKnotGeometry(1, .3, 40, 8), new T.SphereGeometry(1, 9, 7), new T.BoxGeometry(1, 2, 3).toNonIndexed(), new T.BoxGeometry(1, 2, 3)];
   for (let n = 0; n < 12; n++) {
     const g = new T.BufferGeometry(), count = 300;
     const near = Float32Array.from({ length: count * 3 }, () => Math.round(random() * 4 - 2) + (random() - .5) * 2e-4);
