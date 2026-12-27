@@ -136,3 +136,14 @@ test('covered-ink texlib skip: legacy surface only, wet ink hoisted intact, grad
     assert.notEqual(m.userData.iwCoveredInkSkip, true);
   }
 });
+
+test('the canvas has no depth buffer, and everything drawn straight to it is a quad without a depth test', () => {
+  const renderer = adaptBuildSource('src/core/renderer.js', read('src/core/renderer.js'));
+  assert.match(renderer, /new THREE\.WebGLRenderer\(\{ antialias: false, powerPreference: 'high-performance', stencil: false, depth: false \}\)/);
+  assert.doesNotMatch(renderer, /renderer\.render\(|\br\.render\(/, 'the scene reaches the canvas through the composer only');
+  // The target the scene is drawn into keeps its own.
+  assert.match(renderer, /depthBuffer: true,/);
+  const showcase = adaptBuildSource('src/game/showcase.js', read('src/game/showcase.js'));
+  const composite = showcase.slice(showcase.indexOf('function makeCompositeMaterial() {')).split('\n}\n')[0];
+  assert.match(composite, /depthTest: false/);
+});

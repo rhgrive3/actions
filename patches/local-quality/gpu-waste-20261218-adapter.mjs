@@ -57,6 +57,13 @@ const LEVEL_INK_SKIP_FN = String.raw`function iwSkipCoveredLevelTexlib(fs) {
 
 export function adaptGpuWaste20261218(rel, code, replaceOnce) {
   if (rel === 'src/core/renderer.js') {
+    // The canvas itself only ever receives full-screen quads with the depth test off (last composer
+    // pass, menu backdrop and overlay, pause picture), so its own depth buffer is never read. It
+    // costs 4 bytes per pixel, and WebKit builds from February to September 2026 also tell the
+    // garbage collector on every shown frame that the whole canvas, depth included, was newly
+    // allocated (webkit.org/b/323411): without depth that false allocation is halved.
+    code = replaceOnce(code, "new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false })",
+      "new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false, depth: false })", 'gpu waste: canvas depth buffer');
     code = replaceOnce(
       code,
       'try { this.composer.render(); }',
