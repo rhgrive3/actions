@@ -334,5 +334,14 @@ test('combat bots cannot swing before the shared pack is ready or reappear after
     finish(true);
     assert.equal((await pending).weaponId, 'roller');
     assert.equal(s.sparring.bots.length, 1);
+    const failed = spawn();
+    finish(false);
+    assert.equal((await failed)?.weaponId, 'roller', 'a failed warm pass still spawns the Bot');
+    assert.equal(s.sparring.bots.length, 2);
+    const removed = spawn();
+    s.sparring.removeAll();
+    finish(false);
+    assert.equal(await removed, null, 'a failed warm pass cannot revive a removed Bot');
+    assert.equal(s.sparring.bots.length, 0);
   } finally { G.fx = prior; s.dispose(); done(); }
 });
