@@ -307,10 +307,11 @@ export function createMatchWorkerTimeline(sink, {now=()=>performance.now(),
       if(out)record(sample,'out','worker-outbound-delivery',send,w.enter+c.offsetMs,'main','main',sampledWait?'mailbox':null,'estimated',
         'includes post/API, transport, scheduling and browser data access',c.errorMs);
       record(sample,'sim','worker-simulate',w.enter,w.stepped,'worker',clock,out?['post-entry','out']:'post-entry','measured',context);
-      const back=classifiedTransfer([data.cells?.buffer,data.atlas?.buffer,data.rows?.num?.buffer].filter(Boolean));
+      const back=classifiedTransfer([data.cells?.buffer,data.atlas?.buffer,data.rows?.num?.buffer,
+        data.deadline?.cells?.buffer,data.flyingEffects?.detached?.buffer].filter(Boolean));
       record(sample,'pack','worker-pack-reply',w.stepped,w.post,'worker',clock,'sim','measured',
         'transferBuffers='+back[0]+'; transferCapacityBytes='+back[1]+'; paintViewBytes='+
-        (n(data.cells?.byteLength)+n(data.atlas?.byteLength))+'; clonedDeadlineViewBytes='+n(data.deadline?.cells?.byteLength)+'; finalReplacementBytes='+n(w.replacementBytes));
+        (n(data.cells?.byteLength)+n(data.atlas?.byteLength))+'; deadlineViewBytes='+n(data.deadline?.cells?.byteLength)+'; finalReplacementBytes='+n(w.replacementBytes));
       if(inbound)record(sample,'in','worker-inbound-delivery',w.post+c.offsetMs,arrive,'main','main','pack','estimated',
         'pre-post to handler: includes Worker post, transport and main scheduling',c.errorMs);
       record(sample,'data','worker-main-event-data-api',arrive,accessEnd,'main','main',inbound?['pack','in']:'pack','measured','getter only');
