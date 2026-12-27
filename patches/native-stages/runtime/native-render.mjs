@@ -1389,6 +1389,72 @@ function* nativeDisplayCullingSteps(mesh,tileSize=16,minTriangles=512,occlusion=
 // WebGL2 reserves the largest index of each type for primitive restart. Match
 // Three's arrayNeedsUint32 boundary, using actual indices rather than metadata
 // vertex counts. Geometry order and every numeric index remain unchanged.
+// The display compactor keeps triangle order. Apply the sparse offline edits
+// after compaction and before tile culling can reorder indices. A face sharing
+// vertices with an unmodified neighbour gets private corners only at the seam.
+function* applyNativeFaceLayers(g,items,layers,stats){
+ if(!layers||!items.some(item=>layers.has(item.o)))return;
+ const source=g.index.array,inter=g.attributes.position.data,cone=g.attributes.nativeNormalCone;
+ const depth=new Uint8Array(source.length/3);
+ let base=0,removed=0,ranked=0;
+ for(const {o,ib} of items){
+  const edits=layers.get(o);
+  if(edits){
+   if(edits[1]!==ib.length)return;
+   for(let k=2;k<edits.length;k++){
+    const entry=edits[k],face=entry>>>4,layer=entry&15;
+    if(face>=ib.length/3||!layer||depth[base+face])return;
+    depth[base+face]=layer;
+    if(layer===15)removed++;else ranked++;
+   }
+  }
+  base+=ib.length/3;
+ }
+ if(base!==depth.length||removed===base)return;
+ const count=inter.count,assigned=new Uint8Array(count),extra=new Map();
+ const index=new Uint32Array(source.length-3*removed);
+ let w=0;
+ for(let i=0;i<source.length;i+=3){
+  if(i&&i%1536===0)yield;
+  const layer=depth[i/3];if(layer===15)continue;
+  for(let j=i;j<i+3;j++){
+   const old=source[j];
+   if(!assigned[old])assigned[old]=layer+1;
+   if(assigned[old]===layer+1)index[w++]=old;
+   else{
+    const key=old*16+layer;
+    if(!extra.has(key))extra.set(key,count+extra.size);
+    index[w++]=extra.get(key);
+   }
+  }
+ }
+ if(extra.size){
+  const vb=new Float32Array((count+extra.size)*8);vb.set(inter.array);
+  const normals=cone&&new Uint8Array(count+extra.size);
+  if(normals)normals.set(cone.array);
+  for(const [key,to] of extra){
+   const from=key>>>4;
+   vb.copyWithin(to*8,from*8,from*8+8);
+   if(normals)normals[to]=normals[from];
+  }
+  // Only opaque batches get here. Split ink underlays keep their shared buffer.
+  const data=new THREE.InterleavedBuffer(vb,8);data.onUpload(releaseArray);
+  for(const [name,size,offset] of [['position',3,0],['normal',3,3],['uv',2,6]])
+   g.setAttribute(name,new THREE.InterleavedBufferAttribute(data,size,offset));
+  if(normals)g.setAttribute('nativeNormalCone',new THREE.BufferAttribute(normals,1,true).onUpload(releaseArray));
+ }
+ if(ranked){
+  const levels=new Uint8Array(count+extra.size);
+  for(let i=0;i<count;i++)if(assigned[i])levels[i]=assigned[i]-1;
+  for(const [key,to] of extra)levels[to]=key&15;
+  g.setAttribute('nativeFaceLayer',new THREE.BufferAttribute(levels,1).onUpload(releaseArray));
+ }
+ g.setIndex(new THREE.BufferAttribute(compactNativeIndices(index),1));
+ stats.layeredTriangles=(stats.layeredTriangles||0)+ranked;
+ stats.identicalTrianglesRemoved=(stats.identicalTrianglesRemoved||0)+removed;
+ stats.splitVertices=(stats.splitVertices||0)+extra.size;
+}
+
 export function compactNativeIndices(indices){
  for(let i=indices.length-1;i>=0;i--)if(indices[i]>=65535)return indices;
  return new Uint16Array(indices);
@@ -1627,6 +1693,11 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,compactVe
      const ambient=specializeNativeSourceAmbient(shader,low?false:roughSpecular(),true);
      if(low)specializeNativeSourceLowLambert(shader);
      else if(ambient&&vertexLight())specializeNativeVertexLight(shader);
+     // Offset only clip Z. Cap the near-camera shift, taper the offset with
+     // distance and keep two 24-bit depth increments for distant ties. XY,
+     // shadows, lighting, ink and collision still use the original vertices.
+     if(shader.vertexShader)shader.vertexShader='attribute float nativeFaceLayer;\n'+shader.vertexShader.replace(
+      '#include <project_vertex>','#include <project_vertex>\ngl_Position.z += nativeFaceLayer * (min(0.00018, 0.002 / max(1.0, gl_Position.w)) + (4.0 / 16777216.0) * gl_Position.w);');
      if(mat.alphaMap&&channels.opacity==='r')shader.fragmentShader=shader.fragmentShader.replace('#include <alphamap_fragment>',THREE.ShaderChunk.alphamap_fragment.replace('.g;','.r;'));
      if(mat.roughnessMap&&channels.rough==='r')shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',THREE.ShaderChunk.roughnessmap_fragment.replace('texelRoughness.g','max(texelRoughness.r, 0.55)'));
     };
@@ -1635,7 +1706,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,compactVe
      :`native-ambient-v5-${roughSpecular()?1:0}-${mat.alphaMap&&channels.opacity==='r'?'r':'g'}-${mat.roughnessMap&&channels.rough==='r'?'r':'g'}${vertexLight()?'-vl':''}`;
   };
   syncChannelProgram();
-  mat.defaultAttributeValues={...mat.defaultAttributeValues,nativeNormalCone:[1]};
+  mat.defaultAttributeValues={...mat.defaultAttributeValues,nativeNormalCone:[1],nativeFaceLayer:[0]};
   mat.name=source;
   if(underlay){mat.depthWrite=false;mat.name+='#ink-underlay';}
   if(zfBias){mat.polygonOffset=true;mat.polygonOffsetFactor=zfBias.polygonOffsetFactor;mat.polygonOffsetUnits=zfBias.polygonOffsetUnits;}
@@ -1782,6 +1853,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,compactVe
    mesh.receiveShadow=batch.receiveShadow;
    if(!prebuilt&&batch.items[0].bgInFrustum)bgShadowMeshes.push(mesh);
    if(optimization||compactVertices)yield* compact(g);else yield* optimizeIndex(g,true);
+   yield* applyNativeFaceLayers(g,batch.items,zfPlan.layers,zfPlan.stats);
    const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
    const culler=yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion);
    mesh.userData.nativeTileCuller=!!culler;
@@ -1819,6 +1891,7 @@ function* nativeDisplaySteps(data,textures,quality,{optimization=false,compactVe
    mesh.receiveShadow=batch.receiveShadow;
    if(!prebuilt&&batch.items[0].bgInFrustum)bgShadowMeshes.push(mesh);
    if(optimization||compactVertices)yield* compact(g);else yield* optimizeIndex(g,true);
+   yield* applyNativeFaceLayers(g,batch.items,zfPlan.layers,zfPlan.stats);
    const minCullTris=(dedupApplied&&preDedupTris>=baseMinCullTris)?Math.min(baseMinCullTris,Math.floor(drawIb.length/3)):baseMinCullTris;
    const culler=yield* nativeDisplayCullingSteps(mesh,16,minCullTris,occlusion);
    mesh.userData.nativeTileCuller=!!culler;

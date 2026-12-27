@@ -1312,13 +1312,15 @@ D.railing = {
   build(B, o) {
     const L = o.length ?? 4, H = o.height ?? 1.0, c = o.color ?? 'railing';
     const n = Math.max(2, Math.round(L / 1.2) + 1);
-    for (let i = 0; i < n; i++) {
+    // A continuous run can reuse the previous section's end post, foot and cap.
+    // Keep its full rails and collider so segment boundaries do not change.
+    for (let i = o.sharedStart ? 1 : 0; i < n; i++) {
       const x = (i / (n - 1)) * L;
       B.cyl('gloss', c, 0.03, H - 0.03, x, (H - 0.03) / 2, 0, { seg: 10, open: true });
       B.lathe('gloss', c, flangeProf(0.075, 0.03), x, 0, 0, { seg: 12 });
     }
     B.cyl('gloss', c, 0.036, L, L / 2, H - 0.018, 0, { rz: HP, seg: 12, open: true });
-    B.sph('gloss', c, 0.04, 0, H - 0.018, 0, { ws: 10, hs: 6 });
+    if (!o.sharedStart) B.sph('gloss', c, 0.04, 0, H - 0.018, 0, { ws: 10, hs: 6 });
     B.sph('gloss', c, 0.04, L, H - 0.018, 0, { ws: 10, hs: 6 });
     B.cyl('gloss', c, 0.021, L, L / 2, H * 0.55, 0, { rz: HP, seg: 8, open: true });
     B.cyl('gloss', c, 0.018, L, L / 2, 0.15, 0, { rz: HP, seg: 8, open: true });

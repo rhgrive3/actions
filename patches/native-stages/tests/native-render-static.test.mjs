@@ -857,3 +857,26 @@ test('standalone vertex compaction preserves indexed corners without opting into
  assert.deepEqual(corners,Array.from(data.vertices));
  display.dispose();
 });
+
+test('face layers survive compaction, keep adjacent triangle attributes and never mutate the stage',async()=>{
+ const o={active:true,name:'slab',material:'stone',vo:0,vc:4,io:0,ic:9,collidable:true};
+ const vertices=new Float32Array([0,0,0,0,1,0,0,0, 2,0,0,0,1,0,1,0, 0,0,2,0,1,0,0,1, 2,0,2,0,1,0,1,1]);
+ const indices=new Uint32Array([0,2,1, 1,2,3, 0,2,1]);
+ const original=vertices.slice(),originalIndex=indices.slice();
+ const zf={...nativeZFighting,*prepareNativeZFightingPlanSteps(){
+  return {layers:new Map([[o,[0,9,17,47]]]),stats:{},overrideByObject:new Map(),hiddenObjects:new Set(),biasByObject:new Map()};
+ }};
+ for(const compactVertices of [false,true]){
+  const {display}=await fixture({vertices,indices,manifest:{objects:[o],materials:{},geometry:{bakedDedup:true}}},{compactVertices},'high',zf);
+  const g=display.group.children[0].geometry;
+  assert.equal(g.index.count,6);
+  for(let i=0;i<6;i++){
+   const index=g.index.array[i];
+   assert.equal(g.attributes.nativeFaceLayer.array[index],i<3?0:1);
+   const data=g.attributes.position.data.array;
+   assert.deepEqual(Array.from(data.subarray(index*8,index*8+8)),Array.from(vertices.subarray(indices[i]*8,indices[i]*8+8)));
+  }
+  assert.deepEqual(vertices,original);assert.deepEqual(indices,originalIndex);
+  display.dispose();
+ }
+});

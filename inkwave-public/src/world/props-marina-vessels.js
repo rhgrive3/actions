@@ -1677,7 +1677,9 @@ export function registerMarinaVessels(D, H) {
       // --- pontoon hull: waterline band, rubbing strip, deck-edge timber cap on the faces, name
       for (const s of [-1, 1]) {
         B.box(ns(B, 'paint'), band, 0.02, 0.34, 2 * HZ + 0.04, s * (HX + 0.01), -1.5, 0, { r: 0.006 });
-        B.box(ns(B, 'paint'), band, 2 * HX + 0.04, 0.34, 0.02, 0, -1.5, s * (HZ + 0.01), { r: 0.006 });
+        // The long strips own both bevelled corners. Butt the ends against
+        // their inner faces here and on the cabin fascia and porch cap.
+        B.box(ns(B, 'paint'), band, 2 * HX, 0.34, 0.02, 0, -1.5, s * (HZ + 0.01), { r: 0.006 });
         B.box('rubber', C.rubber, 0.07, 0.1, 2 * HZ - 0.3, s * (HX + 0.03), 0.3, 0, { round: true, r: 0.03 });
         B.box('rubber', C.rubber, 2 * HX - 0.3, 0.1, 0.07, 0, 0.3, s * (HZ + 0.03), { round: true, r: 0.03 });
         B.box('wood', wood, 0.07, 0.14, 2 * HZ + 0.14, s * (HX + 0.035), DK - 0.07, 0, { r: 0.02 });
@@ -1716,7 +1718,7 @@ export function registerMarinaVessels(D, H) {
       for (const [x, z] of [[-CX, CZ0], [CX, CZ0], [-CX, CZ1], [CX, CZ1]]) B.box('wood', C.white, 0.12, RF - DK, 0.12, x, (DK + RF) / 2, z, { r: 0.03 });
       for (const s of [-1, 1]) {
         B.box('wood', C.white, 0.06, 0.14, CZ1 - CZ0 + 0.12, s * (CX + 0.03), RF - 0.07, (CZ0 + CZ1) / 2, { r: 0.015 });
-        B.box('wood', C.white, 2 * CX + 0.12, 0.14, 0.06, 0, RF - 0.07, s > 0 ? CZ1 + 0.03 : CZ0 - 0.03, { r: 0.015 });
+        B.box('wood', C.white, 2 * CX, 0.14, 0.06, 0, RF - 0.07, s > 0 ? CZ1 + 0.03 : CZ0 - 0.03, { r: 0.015 });
         B.cyl('metal', C.galv, 0.05, CZ1 - CZ0 + 0.1, s * (CX + 0.075), RF - 0.12, (CZ0 + CZ1) / 2, { rx: HP, seg: 10 });
         B.tube('metal', C.galv, [P3(s * (CX + 0.06), RF - 0.16, CZ1 - 0.08), P3(s * (CX + 0.1), RF - 0.3, CZ1 - 0.08), P3(s * (CX + 0.1), DK + 0.2, CZ1 - 0.08), P3(s * (CX + 0.14), DK + 0.05, CZ1 - 0.04)], 0.035, { radial: 8 });
       }
@@ -1766,7 +1768,7 @@ export function registerMarinaVessels(D, H) {
         bx(B, 'wood', C.white, 0.1, 0.04, 0.1, x, DK + railH + 0.02, z);
       }
       B.box('wood', wood, 0.12, 0.05, 2 * HZ - 0.12, px, DK + railH + 0.05, 0, { r: 0.02 });
-      for (const zs of [-1, 1]) B.box('wood', wood, 1.32, 0.05, 0.12, px - 0.6, DK + railH + 0.05, zs * (HZ - 0.12), { r: 0.02 });
+      for (const zs of [-1, 1]) B.box('wood', wood, 1.2, 0.05, 0.12, px - 0.66, DK + railH + 0.05, zs * (HZ - 0.12), { r: 0.02 });
       for (const y of [0.32, 0.56]) {
         B.cyl('rubber', C.rope, 0.014, 2 * HZ - 0.3, px, DK + y, 0, { rx: HP, seg: 6 });
         for (const zs of [-1, 1]) B.cyl('rubber', C.rope, 0.014, 1.2, px - 0.6, DK + y, zs * (HZ - 0.12), { rz: HP, seg: 6 });

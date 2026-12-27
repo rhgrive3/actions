@@ -2243,7 +2243,8 @@ export class Environment {
         for (let k = 0; k < stack; k++) {
           const [x, z] = toQ(lx + (rnd() - 0.5) * 0.6, lz);
           const color = contCols[Math.floor(rnd() * contCols.length)];
-          const yaw = qYaw + Math.PI / 2 + (rnd() - 0.5) * 0.02;
+          // The 12.2 m axis follows the 14.5 m columns, not the 3.1 m rows.
+          const yaw = qYaw + (rnd() - 0.5) * 0.02;
           _e.set(0, yaw, 0, 'YXZ'); _q.setFromEuler(_e);
           containers.push({ matrix: new THREE.Matrix4().compose(new THREE.Vector3(x, quayTop + 1.3 + k * 2.6, z), _q, new THREE.Vector3(1, 1, 1)), color });
         }

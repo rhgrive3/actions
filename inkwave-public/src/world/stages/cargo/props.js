@@ -310,7 +310,8 @@ export function register(D, H) {
   // handrail run between two points (posts every ~1.2 m, top + knee rail), for catwalks / stairs
   function handrail(B, a, b, h = 1.0, c = K.crane, o = {}) {
     const L = Math.hypot(b[0] - a[0], b[2] - a[2]), n = Math.max(1, Math.round(L / (o.every ?? 1.3)));
-    for (let i = 0; i <= n; i++) {
+    // Adjacent runs share one post at each landing or corner.
+    for (let i = o.sharedStart ? 1 : 0; i <= n - (o.sharedEnd ? 1 : 0); i++) {
       const t = i / n, x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t, z = a[2] + (b[2] - a[2]) * t;
       rodT(B, NS('paint'), c, [x, y, z], [x, y + h, z], 0.022, 5);
     }
@@ -374,7 +375,8 @@ export function register(D, H) {
         B.cyl('paint', K.blueDk, R0, 0.12, rx - 0.42, ry, rz, { rz: HP, seg: 20 });
         B.cyl('paint', K.blueDk, R0, 0.12, rx + 0.42, ry, rz, { rz: HP, seg: 20 });
         B.cyl('paint', K.charcoal, R0 - 0.25, 0.72, rx, ry, rz, { rz: HP, seg: 20 });
-        for (let k = 0; k < 6; k++) { const a = (k / 6) * TAU; for (const ex of [-0.49, 0.49]) pbox(B, NS('paint'), K.blue, 0.03, R0 * 1.9, 0.1, rx + ex, ry, rz, { rx: a }); }
+        // Each bar spans the diameter. Three bars make six spokes per face.
+        for (let k = 0; k < 3; k++) { const a = (k / 6) * TAU; for (const ex of [-0.49, 0.49]) pbox(B, NS('paint'), K.blue, 0.03, R0 * 1.9, 0.1, rx + ex, ry, rz, { rx: a }); }
         B.cyl('metal', K.galvDk, 0.22, 1.2, rx, ry, rz, { rz: HP, seg: 10 });
         pbox(B, 'paint', c, 0.9, 0.3, 0.5, rx + 0.35, ry - 0.2, rz - R0 + 0.2);
         B.tube(NS('paint'), K.charcoal, [P3(rx, ry - R0 + 0.25, rz + 0.2), P3(rx, 1.4, rz + 0.5), P3(rx, 0.5, rz + 0.9), P3(rx, 0.03, rz + 1.6)], 0.06, { radial: 6 });
@@ -420,7 +422,7 @@ export function register(D, H) {
         pbox(B, NS('metal'), K.galvDk, XH - X0, 0.05, 1.0, (X0 + XH) / 2, YG - 0.02, z + sz * 1.0);
         // its handrail: gates where it crosses the portal beams (step out onto the beam), closed across the backreach end
         for (const [ra, rb] of [[X0 + 0.1, -G - 0.8], [-G + 0.8, G - 0.8], [G + 0.8, XH - 0.5]]) handrail(B, [ra, YG, z + sz * 1.45], [rb, YG, z + sz * 1.45], 1.0, c, { every: 2.2 });
-        handrail(B, [X0 + 0.1, YG, z + sz * 0.55], [X0 + 0.1, YG, z + sz * 1.45], 1.0, c);
+        handrail(B, [X0 + 0.1, YG, z + sz * 0.55], [X0 + 0.1, YG, z + sz * 1.45], 1.0, c, { sharedEnd: true });
         // CARGO on the girder's outer face (visible from both bases)
         B.push(-6, YG, z + sz * 0.505, sz > 0 ? 0 : PI);
         letters(B, 'CARGO', { h: 1.05, x: sz > 0 ? -2 : 2, y: 0.38, z: 0.0, c: K.white, flat: true, wt: 0.19, track: 0.18 });
@@ -486,7 +488,11 @@ export function register(D, H) {
       // ---- lighting: floods under the girders over the lanes, on the portal, festoon of deck lights
       for (let x = -18; x <= 18; x += 9) for (const sz of [-1, 1]) flood(B, x, YG - 0.2, sz * (GZ + 0.2), { rx: 0.15 * sz, glow: 1.8 });
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) flood(B, sx * (G - 0.9), YP - 0.2, sz * (LZ + 1.3), { rx: -0.5 * sz, ry: 0, glow: 1.6 });
-      for (let x = 26; x <= 50; x += 8) for (const sz of [-1, 1]) flood(B, x, YG - 0.15, sz * GZ, { glow: 1.4 });
+      // With the standard hinge and a lowered boom, its lights at d=3,11,19,27
+      // already occupy these exact positions. Raised cranes still need both rows.
+      if (bA !== 0 || XH !== 23) {
+        for (let x = 26; x <= 50; x += 8) for (const sz of [-1, 1]) flood(B, x, YG - 0.15, sz * GZ, { glow: 1.4 });
+      }
       // ---- stair tower up the landside leg at (-G, -LZ) (visual; starts above head height)
       {
         const x = -G - 1.9, z = -LZ;
@@ -494,7 +500,7 @@ export function register(D, H) {
           const y0 = 3.2 + k * 2.3, dir = k % 2 ? 1 : -1;
           beam(B, 'metal', K.galvDk, [x, y0, z - dir * 1.3], [x, y0 + 2.3, z + dir * 1.3], 0.9, 0.08);
           pbox(B, NS('metal'), K.galvDk, 1.0, 0.06, 1.0, x, y0 + 2.3, z + dir * 1.8);
-          handrail(B, [x - 0.5, y0, z - dir * 1.3], [x - 0.5, y0 + 2.3, z + dir * 1.3], 0.95, c, { every: 3 });
+          handrail(B, [x - 0.5, y0, z - dir * 1.3], [x - 0.5, y0 + 2.3, z + dir * 1.3], 0.95, c, { every: 3, sharedStart: k > 0 });
         }
         pbox(B, NS('paint'), c, 0.16, YP - 3, 0.16, x - 0.55, 3 + (YP - 3) / 2, z - 2.3);
         pbox(B, NS('paint'), c, 0.16, YP - 3, 0.16, x - 0.55, 3 + (YP - 3) / 2, z + 2.3);

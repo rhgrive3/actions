@@ -1,3 +1,4 @@
+import { FACE_LAYERS } from './native-face-layers.mjs';
 import { getNativeZFightingProfile } from './native-zfighting-profiles.mjs';
 export { NATIVE_INK_TOPOLOGY_PROFILES } from './native-zfighting-profiles.mjs';
 
@@ -577,11 +578,51 @@ export function* prepareNativeZFightingPlanSteps(manifest, vertices, indices, ex
     }
   }
 
+  // The offline rows refer only to the immutable, baked display stream.
+  // Neither converted geometry nor custom plans use these triangle numbers.
+  const rows = FACE_LAYERS[manifest.id];
+  let layers;
+  if (!explicitProfile && manifest.geometry?.bakedDedup && rows && rows[0] === manifest.sourceSha256) {
+    layers = decodeFaceLayers(manifest.objects, rows[1]);
+  }
   return {
+    layers,
     active: true,
     hiddenObjects,
     biasByObject,
     overrideByObject,
     stats,
   };
+}
+
+// Only the active stage expands its runs. The high bits of each edit are
+// a triangle ordinal in the existing display plan. Layer 15 means redundant.
+export function decodeFaceLayers(objects, text) {
+  const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const layers=new Map();
+  let cursor=0,owner=0;
+  const read=()=>{
+    let value=0;
+    for(let shift=0;shift<30;shift+=5){
+      const c=alphabet.indexOf(text[cursor++]);
+      if(c<0)break;
+      value|=(c&31)<<shift;
+      if(c<32)return value;
+    }
+    throw Error('Invalid baked face layer');
+  };
+  while(cursor<text.length){
+    owner+=read();
+    const o=objects[owner],count=read(),row=[owner,count*3];
+    let next=0;
+    for(let header=read();header;header=read()){
+      const code=header-1;
+      next+=code>>>2;
+      const layer=code&2?read():1,run=code&1?read():1;
+      if(!layer||layer>15||!run||next+run>count)return null;
+      for(let end=next+run;next<end;next++)row.push(next*16+layer);
+    }
+    if(o?.active&&!o.inkUnderlayMask&&!o.dynamic&&!o.animated&&!o.movable)layers.set(o,row);
+  }
+  return layers;
 }

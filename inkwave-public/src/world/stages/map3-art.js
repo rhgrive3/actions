@@ -486,8 +486,8 @@ function kelplineExterior(b) {
       canopy(b, x, 10.5, z, 8.5, 11.8, true);
       for (let i = -6; i <= 6; i++) b.box('metal', p.metal, x, 10.7, z + i * 0.84, 8.2, 0.06, 0.07);
       b.chamfer('stone', p.stone, x, 0, z, 12, 4.0, 16, 0.4);
-      for (const dz of [-5.9, 5.9]) for (let k = -3; k <= 3; k++) {
-        b.cylinder('metal', p.dark, x + k * 1.5, 3.0, z + dz, 0.065, 1.7);
+      for (const dz of [-5.9, 5.9]) {
+        for (let k = -3; k <= 3; k++) b.cylinder('metal', p.dark, x + k * 1.5, 3.0, z + dz, 0.065, 1.7);
         b.beam('metal', p.warm, [x - 4.7, 3.8, z + dz], [x + 4.7, 3.8, z + dz], 0.09);
       }
     });

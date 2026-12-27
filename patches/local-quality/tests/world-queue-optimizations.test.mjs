@@ -82,8 +82,10 @@ test('far containers preserve seeded transforms, colors, instance shader and ref
  // Both sides of this historical instancing oracle precede the separate
  // directional terrain split. Default-composed terrain is covered by
  // world-render-bounds.test.mjs using exact oriented triangle signatures.
+ // Keep the historical expanded-box reference, applying only the quay yaw correction.
  const authored=[];
- const old=await geometryFixture({historicalTerrain:true,globals:{__authoredContainers:authored},transform(rel,s){if(rel!=='src/world/environment.js')return s;s=replaceDeclaration(s,'Environment','_buildScenery',baseline['world/environment.js']._buildScenery);return s.replace("const box = (w, h, d, hex, glow) => prep(new THREE.BoxGeometry(w, h, d), hex, glow);","const box = (w, h, d, hex, glow) => { const g = prep(new THREE.BoxGeometry(w, h, d), hex, glow); if (w === 12.2 && h === 2.6 && d === 2.45) globalThis.__authoredContainers.push(g); return g; };");}}),now=await geometryFixture({historicalTerrain:true});
+ const correctedQuay = baseline['world/environment.js']._buildScenery.replace('qYaw + Math.PI / 2 + (rnd()', 'qYaw + (rnd()');
+ const old=await geometryFixture({historicalTerrain:true,globals:{__authoredContainers:authored},transform(rel,s){if(rel!=='src/world/environment.js')return s;s=replaceDeclaration(s,'Environment','_buildScenery',correctedQuay);return s.replace("const box = (w, h, d, hex, glow) => prep(new THREE.BoxGeometry(w, h, d), hex, glow);","const box = (w, h, d, hex, glow) => { const g = prep(new THREE.BoxGeometry(w, h, d), hex, glow); if (w === 12.2 && h === 2.6 && d === 2.45) globalThis.__authoredContainers.push(g); return g; };");}}),now=await geometryFixture({historicalTerrain:true});
  const owners=[old,now].map(f=>{const e=Object.create(f.Environment.prototype);e.U={uNight:{value:0}};e.root=new f.THREE.Group();e._buildScenery();return e;});
  const [a,b]=owners,mesh=b.staticScenery.children.find(m=>m.name==='FarScenery:containers');assert(mesh?.isInstancedMesh);assert.equal(mesh.count,145);assert.equal(mesh.parent,b.staticScenery);assert(mesh.frustumCulled===false || mesh.boundingSphere?.radius>0);assert.equal(mesh.material,b.staticScenery.material);
  assert.equal(authored.length,145);
