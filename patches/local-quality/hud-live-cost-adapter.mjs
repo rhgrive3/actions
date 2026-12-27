@@ -24,6 +24,19 @@
 //    full-screen veils (scope, open map) are not drawn until they are used.
 //
 // ?iwHudSmallLayers=0 restores the previous layers of item 3.
+//
+// 4. Roster icons. An icon gets is-readyflash when its player's special fills and nothing ever took it
+//    away: it kept glowing and bobbing after the special was used and after a splat, one more icon each
+//    time, until all eight moved for the rest of the match. It now ends with the special. While a
+//    special is ready the icon keeps its glow and turning ring but no longer bobs by about one pixel:
+//    that made a filtered layer of its own, composited again every frame. The turning ring (cut out by a
+//    mask) and the arrow under the player's own icon (two drop-shadows) still move, but the mask and the
+//    shadows are now drawn once inside the moving box instead of being applied to it on every frame.
+//
+// 5. Teammate markers. On touch screens a ready teammate's tag already has a steady glow
+//    (styles/mobile.css), so the pulsing one of item 2 is not laid over it. An off-screen marker holds
+//    a moving arrow, so its distance fade blended the whole marker as a group on every frame; the tag
+//    and the arrow, which do not overlap, now fade on their own.
 
 const ON = 'html:not(.iw-hud-live-layers-off)';
 export const SMALL_LAYERS_OFF = 'iw-hud-small-layers-off';
@@ -40,6 +53,18 @@ ${ON} .iw-mk.is-ready .iw-mk__tag { animation: none; }
 ${ON} .iw-mk.is-ready .iw-mk__tag::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
   box-shadow: 0 0 0 2px var(--k), 0 0 0 5px rgba(255, 255, 255, .7), 0 0 14px 4px var(--c); animation: iw-mk-glow 1s ease-in-out infinite; }
 @keyframes iw-mk-glow { 50% { opacity: 1; } }
+html.iw-touch-ui${ON.slice(4)} .iw-hud .iw-sq:is(.is-ready, .is-readyflash) .iw-sq__badge { animation: none; will-change: auto; }
+${ON} .iw-sq__spark { background: none; -webkit-mask: none; mask: none; }
+${ON} .iw-sq__spark::before { content: ''; position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 20%, var(--tc-l) 25%, transparent 32% 70%, #fff 75%, transparent 80%);
+  -webkit-mask: radial-gradient(circle, transparent 48%, #000 52%, #000 64%, transparent 68%); mask: radial-gradient(circle, transparent 48%, #000 52%, #000 64%, transparent 68%); }
+${ON} .iw-sq__you { border-color: transparent; filter: none; }
+${ON} .iw-sq__you::before { content: ''; position: absolute; left: -6px; top: -6px; border: 6px solid transparent; border-bottom: 7px solid #fff;
+  filter: drop-shadow(0 0 1px var(--k)) drop-shadow(0 0 1px var(--k)); }
+html.iw-touch-ui .iw-hud .iw-mk.is-ready .iw-mk__tag::before { content: none; }
+${ON} .iw-mk.is-off { opacity: 1; }
+${ON} .iw-mk.is-off .iw-mk__tag { opacity: calc(.9 * (1 - var(--far, 0) * .45)); }
+${ON} .iw-mk.is-off .iw-mk__arrow { opacity: calc(1 - var(--far, 0) * .45); }
 /* one small layer per part instead of merged screen-sized ones */
 ${SMALL} .iw-hud :is(${SMALL_PARTS.join(', ')}) { will-change: transform; }
 ${SMALL} .iw-scope:not(.is-used) { visibility: hidden; transition: opacity 85ms ease-out, visibility 0s 85ms; }
@@ -73,6 +98,9 @@ export function adaptHudLiveCost(rel, code, replaceOnce) {
   code = replaceOnce(code, '    this._drawTank(dt, sub, low, nosub);\n', '    if (swimTank) this._drawTank(dt, sub, low, nosub);\n', 'hud-live-cost: tank is drawn in squid form');
   code = replaceOnce(code, '      const farCSS = far.toFixed(2);\n', '      const farCSS = (Math.round(far * 20) / 20).toFixed(2);\n', 'hud-live-cost: tag scale steps');
   code = replaceOnce(code, ...MARKER_POSITION, 'hud-live-cost: marker position');
+  code = replaceOnce(code, "        el.classList.toggle('is-ready', !!p.specialReady && !!p.alive);\n",
+    "        el.classList.toggle('is-ready', !!p.specialReady && !!p.alive);\n" +
+    "        if (!p.specialReady || !p.alive) el.classList.remove('is-readyflash');\n", 'hud-live-cost: ready flash ends');
   code = replaceOnce(code,
     "      this.scopeMask.style.opacity = scope.toFixed(3);\n",
     "      this.scopeMask.style.opacity = scope.toFixed(3);\n      this.scopeMask.classList.toggle('is-used', scope > 0);\n", 'hud-live-cost: scope veil');
