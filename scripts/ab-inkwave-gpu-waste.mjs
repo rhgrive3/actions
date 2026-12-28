@@ -108,13 +108,20 @@ try {
       page.on('pageerror', (e) => errors.push(String(e.message).slice(0, 300)));
       page.on('console', (m) => { if (m.type() === 'error' && /WebGLProgram|GL_INVALID|VALIDATE_STATUS|shader error/i.test(m.text())) errors.push(m.text().slice(0, 300)); });
       try {
-        await page.addInitScript(({ quality, device }) => {
+        await page.addInitScript(({ quality, device, dumpFs }) => {
           if (device !== 'desktop') Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5 });
           if (device === 'ipad') Object.defineProperty(navigator, 'deviceMemory', { get: () => undefined });
           localStorage.setItem('inkwave.settings', JSON.stringify({ quality, shadows: true, bloom: true, minimap: true, master: 0, music: 0, sfx: 0, frameRate: 60 }));
           let seed = 24680; window.gwSeed = (step) => { seed = (24680 + Math.imul(step, 2654435761)) >>> 0; };
           Math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-        }, { quality, device });
+          // The build frees both shader objects once a program has linked, so keep the source from the link itself.
+          if (!dumpFs) return;
+          const P = WebGL2RenderingContext.prototype, link = P.linkProgram; window.gwFsSource = new WeakMap();
+          P.linkProgram = function (program) {
+            for (const x of this.getAttachedShaders(program) || []) if (this.getShaderParameter(x, this.SHADER_TYPE) === this.FRAGMENT_SHADER) window.gwFsSource.set(program, this.getShaderSource(x));
+            return link.call(this, program);
+          };
+        }, { quality, device, dumpFs });
         await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded' });
         await page.waitForFunction(() => window.__G?.game?.menus && __G.mode !== 'boot', null, { timeout: 900000 });
         const setup = await page.evaluate(async ({ stage, setupFrames }) => {
@@ -234,8 +241,9 @@ try {
               if (!dumpFs) return;
               for (const p of r.info.programs || []) {
                 if (fsSpec && !/native-ink|inkwave-level/.test(p.cacheKey || '')) continue;
-                const sh = gl.getAttachedShaders(p.program) || [];
-                for (const x of sh) if (gl.getShaderParameter(x, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER) fsSources[tag + ':' + p.name + ':' + (p.cacheKey || '').slice(-60)] = gl.getShaderSource(x);
+                const source = window.gwFsSource.get(p.program);
+                if (!source) throw Error('Missing fragment source: ' + p.name);
+                fsSources[tag + ':' + p.name + ':' + (p.cacheKey || '').slice(-60)] = source;
               }
             };
             mode(true); render(); sync(); grabFs('before'); const A = capture();

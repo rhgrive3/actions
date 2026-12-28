@@ -6,9 +6,10 @@
   const shell = document.getElementById('inkwave-startup-shell');
   const parameter = '__iw_recover';
   const guard = 'inkwave-startup-recovery:' + root.pathname;
-  let ready = false, recovering = false;
+  let ready = false, recovering = false, stalled = false;
   const moduleFailure = error => /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Failed to load module script|Unable to preload CSS|Loading (?:chunk|CSS chunk) .* failed|Load failed|Failed to fetch/i.test(String(error));
   const showFailure = () => {
+    stalled = false; // a reported failure is no longer a silent stall
     shell.hidden = false;
     status.textContent = navigator.onLine === false
       ? '起動に必要なデータが保存されていません。通信が戻ってから再試行してください。'
@@ -21,8 +22,13 @@
   };
   async function recover(manual = false) {
     if (recovering || ready) return;
+    if (navigator.onLine === false) {
+      // A stalled read is not missing data: the saved snapshot can open again.
+      if (manual && stalled) { recovering = true; location.reload(); }
+      else showFailure();
+      return;
+    }
     showFailure();
-    if (navigator.onLine === false) return;
     const url = new URL(location.href);
     if (!manual) {
       // The URL guard still prevents a loop when sessionStorage is unavailable.
@@ -109,12 +115,43 @@
   const onRejection = event => { if (moduleFailure(event.reason)) fail(event.reason); };
   addEventListener('error', onError, true);
   addEventListener('unhandledrejection', onRejection);
+  // A module request can stay open for ever, with no error to recover from (seen
+  // in Chromium; the cause is not known). Offer the button once nothing has
+  // arrived for 20 s of running time; a slow download is never restarted here.
+  let quiet = 0, watch;
+  const observer = typeof PerformanceObserver === 'function' ? new PerformanceObserver(list => {
+    // Startup's own mark: the module graph has arrived. Engine start-up may be busy without loading.
+    if (list.getEntries().some(entry => entry.name === 'inkwave:bootstrap-import-end')) { resume(); return stopWatch(); }
+    if (list.getEntries().every(entry => entry.entryType !== 'resource')) return;
+    quiet = 0;
+    if (resume()) watchStall();
+  }) : null;
+  // Loading went on after all: take the advice back.
+  const resume = () => {
+    if (!stalled || recovering) return false;
+    stalled = false;
+    retry.hidden = true;
+    status.textContent = 'ゲームを準備しています…';
+    return true;
+  };
+  const stopWatch = () => { if (observer) { clearTimeout(watch); observer.disconnect(); } };
+  const watchStall = () => {
+    watch = setTimeout(() => {
+      if (ready || recovering || !retry.hidden) return;
+      if (++quiet < 20) return watchStall();
+      stalled = true;
+      status.textContent = '読み込みが止まっているようです。「もう一度開く」を押してください。';
+      retry.hidden = false;
+    }, 1000);
+  };
+  if (observer) { observer.observe({ type: 'resource' }); observer.observe({ type: 'mark' }); watchStall(); }
   retry.href = location.href;
   retry.addEventListener('click', event => { event.preventDefault(); void recover(true); });
   window.__inkwaveRecovery = {
     fail,
     ready() {
       ready = true;
+      stopWatch();
       removeEventListener('error', onError, true);
       removeEventListener('unhandledrejection', onRejection);
       const url = new URL(location.href);
