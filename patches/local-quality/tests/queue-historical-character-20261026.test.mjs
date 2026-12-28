@@ -41,6 +41,11 @@ const baseline=(rel,source)=>{
 const candidate=(rel,source)=>adaptBuildSource(rel,source,{wardrobe:false});
 // Only the frozen textual boundary uses the preceding composition. Runtime
 // geometry and pose cases below still compare the complete default pipeline.
+const weaponBudgetRelease=`    // The weapon in hand is replaced after this returns, so it stays held here.
+    const held = Object.keys(this.weapons);
+    for (const k of held.slice(0, Math.max(0, held.length - 2))) if (this.weapons[k] !== this.weapon) delete this.weapons[k];
+`,weaponBudgetTrim=`    trimWeaponDefs(function* () { for (const c of LIVE) yield* Object.values(c.weapons); yield w; });
+`;
 function historicalOwnerCandidate(rel,source,reviewedPreBobKnotGeo=false){
  const live=source;
  source=restoreReviewedOctolingOwner(rel,live);
@@ -60,6 +65,10 @@ function historicalOwnerCandidate(rel,source,reviewedPreBobKnotGeo=false){
  if(rel!=='src/game/character.js')return prior;
  let historical=replaceOnce(prior,'SQY,SQXZ,HLP,HLY });','SQY,SQXZ,HLP });','hip-height pose channel export');
  // The uniform ink cache added the owning mesh to both calls after this epoch.
+ // The bounded weapon model cache came later; reverse exactly its import and release.
+ historical=replaceOnce(historical,'getWeaponDef, trimWeaponDefs, getSubDef','getWeaponDef, getSubDef','weapon model budget import');
+ historical=replaceOnce(historical,weaponBudgetRelease,'','weapon model budget release');
+ historical=replaceOnce(historical,weaponBudgetTrim,'','weapon model budget trim');
  historical=replaceOnce(historical,'farGeometry(w.def.ink, 300, w.inkFar)','farGeometry(w.def.ink, 300)','far ink warmup owner');
  return replaceOnce(historical,'farGeometry(x.def.ink, 300, x.inkFar)','farGeometry(x.def.ink, 300)','far ink display owner');
 }
