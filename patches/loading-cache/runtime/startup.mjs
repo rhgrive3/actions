@@ -347,6 +347,7 @@ try {
   }
   mark('bootstrap-import-start');
   await import('../../splatoon3/bootstrap.mjs');
+  window.__inkwaveRecovery?.loaded?.();
   mark('bootstrap-import-end'); // Module evaluation is not engine/battle readiness.
 } catch (error) {
   failStartup(error);

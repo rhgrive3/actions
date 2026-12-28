@@ -224,3 +224,40 @@ test('a cache enumeration that settles at its phase deadline cannot start a late
   assert.deepEqual(deleted, []);
   assert.equal(f.navigations.length, 1);
 });
+
+
+// A worker that dies mid-answer leaves a module request open without any error.
+function stallFixture({ offline = false } = {}) {
+  const queue = [], listeners = new Map(), navigations = []; let observe, reloads = 0;
+  const elements = Object.fromEntries(['inkwave-startup-shell', 'inkwave-startup-retry', 'inkwave-startup-status', 'boot-error']
+    .map(id => [id, { hidden: true, style: {}, textContent: '', addEventListener(type, fn) { this[type] = fn; } }]));
+  const context = vm.createContext({ URL, Date, Promise, navigator: { onLine: !offline },
+    location: { href: 'https://fixture.invalid/actions/', replace(url) { navigations.push(url); }, reload() { reloads++; } },
+    sessionStorage: { getItem: () => null, setItem() {} }, history: { replaceState() {} }, window: { isSecureContext: true },
+    PerformanceObserver: class { constructor(fn) { observe = fn; } observe() {} disconnect() { observe = null; } },
+    setTimeout: fn => { queue.push(fn); return queue.length; }, clearTimeout: () => { queue.length = 0; },
+    document: { baseURI: 'https://fixture.invalid/actions/_versions/old/', getElementById: id => elements[id] },
+    addEventListener(type, fn) { listeners.set(type, fn); }, removeEventListener() {} });
+  vm.runInContext(source, context);
+  return { api: context.window.__inkwaveRecovery, retry: elements['inkwave-startup-retry'], status: elements['inkwave-startup-status'], navigations,
+    get reloads() { return reloads; }, get waiting() { return queue.length; }, arrive: () => observe?.(),
+    seconds(n) { for (let i = 0; i < n; i++) queue.shift()?.(); } };
+}
+test('a silent stall offers the button after 20 quiet seconds and never navigates by itself', async () => {
+  const f = stallFixture(); f.seconds(19); assert.equal(f.retry.hidden, true);
+  f.arrive(); f.seconds(19); assert.equal(f.retry.hidden, true, 'every arrival restarts the wait');
+  f.seconds(1); assert.equal(f.retry.hidden, false); assert.match(f.status.textContent, /止まっている/);
+  await tick(); assert.equal(f.navigations.length + f.reloads, 0);
+  f.retry.click({ preventDefault() {} }); await tick(); assert.equal(f.navigations.length, 1);
+});
+test('a stalled offline start opens the saved snapshot again; missing data still waits for the network', async () => {
+  const f = stallFixture({ offline: true }); f.seconds(20); f.retry.click({ preventDefault() {} }); await tick();
+  assert.equal(f.reloads, 1); assert.equal(f.navigations.length, 0);
+  const missing = stallFixture({ offline: true }); missing.api.fail('TypeError: Failed to fetch dynamically imported module: a.js');
+  missing.retry.click({ preventDefault() {} }); await tick(); assert.equal(missing.reloads + missing.navigations.length, 0);
+});
+test('a loaded module graph ends the watch, and a late arrival takes the button away', () => {
+  const f = stallFixture(); f.seconds(5); f.api.loaded(); assert.equal(f.waiting, 0);
+  const late = stallFixture(); late.seconds(20); late.api.loaded(); assert.equal(late.retry.hidden, true);
+  const ready = stallFixture(); ready.api.ready(); assert.equal(ready.waiting, 0);
+});

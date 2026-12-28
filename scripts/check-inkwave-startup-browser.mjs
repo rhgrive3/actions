@@ -88,8 +88,20 @@ const result={
   ]
 };
 
+// Diagnostics only: which request failed, and which never settled. Neither
+// changes the verdict; offline runs legitimately fail optional requests.
+const network=new WeakMap();
+const networkReport=page=>{
+  const {failed,pending}=network.get(page);
+  return {failed:failed.slice(-40),pendingCount:pending.size,pending:[...pending.values()].slice(0,40)};
+};
 const attachErrors=page=>{
-  const errors=[];
+  const errors=[],failed=[],pending=new Map();
+  network.set(page,{failed,pending});
+  const row=request=>({url:request.url().replace(base,'/').slice(-160),type:request.resourceType(),serviceWorker:!!request.serviceWorker()});
+  page.on('request',request=>{ if(request.isNavigationRequest()&&request.frame()===page.mainFrame()) pending.clear(); pending.set(request,row(request)); });
+  page.on('requestfinished',request=>pending.delete(request));
+  page.on('requestfailed',request=>{ pending.delete(request); failed.push({...row(request),error:request.failure()?.errorText||null,time:Date.now()}); if(failed.length>400) failed.shift(); });
   page.on('pageerror',e=>errors.push(String(e.message||e)));
   page.on('console',m=>{if(m.type()==='error'&&/boot|uncaught|unhandled/i.test(m.text())) errors.push('console: '+m.text().slice(0,300));});
   return errors;
@@ -113,6 +125,24 @@ const cacheSnapshot=async(page,label)=>{
   result.cacheSnapshots.push(row);
   return row;
 };
+// Can this page still read the entry module, straight from Cache Storage and
+// through the worker? Every read is bounded, because a stall is the question.
+const cacheProbe=async revision=>{
+  const bounded=async work=>{
+    const start=performance.now();let timer;
+    try { return {...await Promise.race([work(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('no answer in 5 s')),5000);})]),ms:performance.now()-start}; }
+    catch(e) { return {error:String(e),ms:performance.now()-start}; } finally { clearTimeout(timer); }
+  };
+  const url=new URL('/_versions/'+revision+'/patches/splatoon3/bootstrap.mjs',location.href).href;
+  const read=async response=>response?{status:response.status,type:response.headers.get('content-type'),bytes:(await response.arrayBuffer()).byteLength}:{status:null};
+  const worker=navigator.serviceWorker?.controller;
+  return {
+    online:navigator.onLine,recovering:location.search.includes('__iw_recover'),controller:worker?.state||null,
+    stored:await bounded(async()=>read(await caches.match(url))),
+    throughWorker:await bounded(async()=>read(await fetch(url))),
+    workerReply:worker?await bounded(()=>new Promise(resolve=>{const c=new MessageChannel();c.port1.onmessage=e=>resolve({offlineReady:e.data.offlineReady});worker.postMessage({type:'INKWAVE_CACHE_STATUS'},[c.port2]);})):null,
+  };
+};
 const waitMenu=async page=>{
   try {
     await page.waitForFunction(()=>{
@@ -131,6 +161,7 @@ const waitMenu=async page=>{
       bootMs:window.__inkwave?.bootMs??null,
       renderer:!!window.__G?.renderer,
     })).catch(e=>({observationError:String(e)}));
+    result.stall={network:networkReport(page),cache:await page.evaluate(cacheProbe,revision).catch(e=>({observationError:String(e)}))};
     throw new Error('Interactive startup gate failed: '+JSON.stringify(observed),{cause:error});
   }
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve())));
@@ -173,6 +204,7 @@ const measure=async(page,label,action,pageErrors)=>{
     pageErrors:pageErrors.slice(errorStart)
   };
   if(!Number.isFinite(row.menuInteractiveMs)||row.menuInteractiveMs<=0||row.startupErrors.length||row.pageErrors.length) row.status='failed';
+  if(row.status==='failed') row.network=networkReport(page);
   result.samples.push(row);
   return row;
 };
