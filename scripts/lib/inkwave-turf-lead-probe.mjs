@@ -38,7 +38,7 @@ export function inspectTurfLeadScene({name,pair,viewer}) {
       if (!(labelWidth > 0 && labelHeight > 0 && labelLeft >= 0 && labelTop >= 0 && labelLeft + labelWidth <= innerWidth && labelTop + labelHeight <= innerHeight)) throw Error('Turf Danger bounds are not visible');
       for (const adornment of el.querySelectorAll('.is-self .iw-sq__you, .is-dead .iw-sq__n')) if (alertTop < adornment.getBoundingClientRect().bottom) throw Error('Turf Danger overlaps self/respawn adornment');
     }
-    if (!(box.width > 0 && box.height > 0) || box.left < 0 || box.right > innerWidth || box.top < 0 || box.bottom > innerHeight || el.children.length !== 4) throw Error('Turf roster bounds/slot count changed');
+    if (!(box.width > 0 && box.height > 0) || box.left < 0 || box.right > innerWidth || box.top < 0 || box.bottom > innerHeight || el.children.length !== 4) throw Error('Turf roster bounds/slot count changed: ' + JSON.stringify({side:i,left:box.left,top:box.top,right:box.right,bottom:box.bottom,slots:el.children.length,viewport:[innerWidth,innerHeight],layout:document.documentElement.clientWidth}));
     return {state,scale,label:el.dataset.turfAlert,alertDisplay:alert.display,box:{x:box.x,y:box.y,width:box.width,height:box.height}};
   });
   return {name,viewport:[innerWidth,innerHeight],physicalLocalTeam:team,squads};
