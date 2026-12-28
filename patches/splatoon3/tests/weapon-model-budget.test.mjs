@@ -32,6 +32,16 @@ test('weapon models nobody carries are dropped beyond the sixteen most recent', 
   f.trimWeaponDefs(none);
 });
 
+test('a separate left model is as recent as its right one', async () => {
+  const f = await runtime(), list = ids(f).filter(id => id !== 's3-maneuver-dual');
+  for (const id of list.slice(0, 16)) f.getWeaponDef(id);
+  const right = f.getWeaponDef('s3-maneuver-dual'), left = f.getWeaponDef('s3-maneuver-dual', true);
+  assert.notEqual(right, left);
+  f.trimWeaponDefs(none);
+  assert.equal(f.getWeaponDef('s3-maneuver-dual', true), left);
+  assert.equal(f.getWeaponDef('s3-maneuver-dual'), right);
+});
+
 test('a character carries at most three weapon models and the models they use survive', async () => {
   const f = await runtime(), list = ids(f);
   const character = new f.Character({ color: new f.THREE.Color(1, .4, .1), seed: 4 });
@@ -42,6 +52,10 @@ test('a character carries at most three weapon models and the models they use su
       assert.ok(Object.values(character.weapons).includes(character.weapon), id + ' in hand');
       assert.ok(Object.keys(character.weapons).length <= 3);
     }
+    // Back to the oldest one held, then to a new one: still three.
+    character.setWeapon(Object.keys(character.weapons)[0]);
+    character.setWeapon(list[0]);
+    assert.equal(Object.keys(character.weapons).length, 3);
     let disposed = false;
     character.weapon.def.body.addEventListener('dispose', () => { disposed = true; });
     for (const id of list.slice(0, 20)) f.getWeaponDef(id);
