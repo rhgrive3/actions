@@ -17,7 +17,7 @@ const validNumber = n => Number.isFinite(n);
 const int = n => Number.isSafeInteger(n) && n >= 0;
 const vector = value => value?.isVector3 && validNumber(value.x) && validNumber(value.y) && validNumber(value.z)
   ? [value.x, value.y, value.z] : null;
-const validVector = row => Array.isArray(row) && row.length === 3 && row.every(validNumber);
+const validVector = row => Array.isArray(row) && row.length === 3 && validNumber(row[0]) && validNumber(row[1]) && validNumber(row[2]);
 const values = (o, names) => names.map(key => {
   const v = o?.[key];
   return validNumber(v) || typeof v === 'boolean' || typeof v === 'string' && v.length <= 32 ? v : null;
@@ -74,14 +74,17 @@ export function snapshotWeaponRunner(actor) {
   const runner = actor.weaponRunner, row = packRunner(runner);
   // The reticle is rendered from the final snapshot, not the per-step pose
   // stream. No reservation/ink counters are copied, just this one true bit.
-  if (actor.weapon?.kind === 'splatling' && !actor.weapon.catalogRecord && runner?.streaming && runner.s3Spin)
+  if (actor.weapon?.kind === 'splatling' && !actor.weapon.catalogRecord && runner?.streaming && runner.s3Spin) {
+    if (typeof row === 'number') return ~row;
     row[TERMINAL_FRAME] = true;
+  }
   return row;
 }
 
 export function restoreWeaponRunner(runner, row, THREE) {
-  restorePacked(runner,row,THREE);
-  if (row[TERMINAL_FRAME] === true) runner[TERMINAL_FRAME] = true;
+  const terminal = row < 0 || row[TERMINAL_FRAME] === true;
+  restorePacked(runner,row < 0 ? ~row : row,THREE);
+  if (terminal) runner[TERMINAL_FRAME] = true;
   else if (Object.hasOwn(runner,TERMINAL_FRAME)) delete runner[TERMINAL_FRAME];
 }
 

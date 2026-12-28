@@ -217,3 +217,24 @@ for (const hz of [30, 60, 120]) test(`production terminal lifecycle at ${hz} Hz 
     }
   });
 });
+
+test('a deployed object that ended leaves once, also with the tick remainder it counted', () => {
+  const f = component('trizooka'), d = f.d, warn = console.warn, warned = [];
+  console.warn = (...args) => warned.push(args);
+  try {
+    for (const kind of ['marker', 'strike', 'decoy', 'booyahBlast']) {
+      const owner = { alive: true, team: 0, color: f.G.teamColors[0], pos: new THREE.Vector3() };
+      const o = { kind, owner, team: 0, phase: 'flight', age: 0, t: 0, pos: new THREE.Vector3(0, 1, 0), target: new THREE.Vector3(3, 0, 0), vel: new THREE.Vector3() };
+      f.G.projectiles._s3AllSpecialObjects = [o];
+      for (let i = 0; i < 3; i++) d.updateObjects(.016);
+      const r = d.objects.get(o); assert.ok(r, kind);
+      r.d.nonWailCarry = .96;
+      let ends = 0; r.spec = { ...r.spec, end() { ends++; } };
+      f.G.projectiles._s3AllSpecialObjects = [];
+      for (let i = 0; i < 3; i++) d.call(d.updateObjects, .016);
+      assert.deepEqual([ends, d.objects.size], [1, 0], kind);
+      for (const x of Object.values(r.d)) if (x?.v && 'dead' in x) assert.equal(x.dead, true, kind);
+    }
+    assert.deepEqual(warned, []);
+  } finally { console.warn = warn; }
+});

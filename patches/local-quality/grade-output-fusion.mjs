@@ -325,7 +325,9 @@ function ensureExtraOutputFusion(owner) {
 // materials it will then draw with, so match loading can compile them.
 function extraOutputWarmMaterialsMethod() {
   if (!this.extraPass || !ensureExtraOutputFusion(this)) return [];
-  return [this._extraGradeOutputMat, this._extraOutputMat].filter(Boolean);
+  // The two-pass shader is only for effects the one-pass shader cannot take.
+  const fused = this._extraGradeOutputMat;
+  return (fused && this._extraGradeCoversAll ? [fused] : [fused, this._extraOutputMat]).filter(Boolean);
 }
 
 function syncGradeOutputFusionMethod() {

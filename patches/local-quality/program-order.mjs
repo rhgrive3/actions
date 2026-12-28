@@ -18,30 +18,35 @@ export function installProgramOrder(renderer) {
   const search = globalThis.location?.search;
   if (typeof search === 'string' && new URLSearchParams(search).get('nativePerfDisable')?.split(',').includes('program-order')) return null;
   if (typeof renderer.render !== 'function' || typeof renderer.renderLists?.get !== 'function' || typeof renderer.properties?.get !== 'function') return null;
-  const watched = new WeakSet(), buckets = new Map(), pool = [], render = renderer.render;
+  const watched = new WeakSet(), programs = [], buckets = [], render = renderer.render;
   let enabled = true;
 
   // Programs keep the order in which the stretch first used them, and draws of
-  // one program keep Three's order.
+  // one program keep Three's order. A stretch holds a handful of programs, so a
+  // search is as quick as a Map, whose table Safari builds anew after a clear.
   const gather = (list, from, to) => {
     if (to - from < 3) return;
     const properties = renderer.properties;
-    let changes = 0, last = null;
+    let changes = 0, used = 0, last = null, bucket = null;
     for (let i = from; i < to; i++) {
       const program = properties.get(list[i].material).currentProgram;
-      let bucket = buckets.get(program);
-      if (!bucket) buckets.set(program, bucket = pool.pop() || []);
-      if (program !== last) { changes++; last = program; }
+      if (program !== last || bucket === null) {
+        if (program !== last) { changes++; last = program; }
+        let n = 0;
+        while (n < used && programs[n] !== program) n++;
+        if (n === used) { programs[used++] = program; buckets[n] ??= []; }
+        bucket = buckets[n];
+      }
       bucket.push(list[i]);
     }
-    const move = changes > buckets.size;
+    const move = changes > used;
     let at = from;
-    for (const bucket of buckets.values()) {
+    for (let n = 0; n < used; n++) {
+      bucket = buckets[n];
       if (move) for (let i = 0; i < bucket.length; i++) list[at++] = bucket[i];
       bucket.length = 0;
-      pool.push(bucket);
+      programs[n] = null;
     }
-    buckets.clear();
   };
   const arrange = list => {
     let from = -1;

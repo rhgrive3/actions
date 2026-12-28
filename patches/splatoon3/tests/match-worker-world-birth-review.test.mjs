@@ -2,14 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from '../../../inkwave-public/vendor/three/build/three.module.js';
-import { createSmoother } from '../runtime/match-smooth.mjs';
+import { createPrior, createSmoother } from '../runtime/match-smooth.mjs';
 import { restore, workerEventRow, takeWorkerBombBirth } from '../runtime/match-bridge.mjs';
 import { adaptVisualAudioQueue } from '../../local-quality/visual-audio-queue-adapter.mjs';
 
 const viewSource = readFileSync(new URL('../runtime/match-view.mjs', import.meta.url), 'utf8');
 const applyBombs = Function('_oldBombs','restore','THREE','return ('+
   viewSource.slice(viewSource.indexOf('function bombs('), viewSource.indexOf('// A reply can cover')) + ')')
-  (new Map(),restore,THREE);
+  (createPrior('_workerBomb'),restore,THREE);
 const inputFx = readFileSync(new URL('../../../inkwave-public/src/fx/fxHooks.js', import.meta.url), 'utf8');
 const vx = x => new THREE.Vector3(x, 1, 2);
 

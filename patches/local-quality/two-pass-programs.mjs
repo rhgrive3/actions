@@ -71,7 +71,7 @@ export function installTwoPassPrograms(renderer) {
     let rec = depths.get(material);
     if (!rec || rec.epoch !== epoch || rec.version !== version || props.__version !== version)
       depths.set(material, rec = { epoch, version, kind: -1, known: [] });
-    const change = rec.kind !== kind, known = rec.known[kind], key = material.side + ',' + material.depthPacking;
+    const change = rec.kind !== kind, known = rec.known[kind], key = material.side * 1e5 + material.depthPacking;
     const reuse = change && known !== undefined && matches(known, props, material, geometry, scene, key, true);
     if (reuse) {
       for (let i = SHARED; i < PROPS.length; i++) props[PROPS[i]] = known.stored[i];

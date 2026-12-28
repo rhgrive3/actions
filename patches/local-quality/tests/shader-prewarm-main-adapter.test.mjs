@@ -68,6 +68,7 @@ function createMockEnv(overrides = {}) {
       events.push('warmGtaoNormalVariants');
       env.calls.gtao.push(args);
     },
+    warmMountedHeads: () => { events.push('warmMountedHeads'); },
     warmProgramLinks: (...args) => {
       events.push('warmProgramLinks');
       env.calls.links.push(args);
@@ -93,7 +94,7 @@ test('adaptBuildSource transforms src/main.js cleanly with valid ESM syntax and 
   assert.equal(ast.type, 'Program');
 
   // Import anchor inserted exactly once before `import * as THREE from 'three';`
-  const importLine = "import { warmFirstDraws, warmFirstUseMatchPrograms, warmGtaoNormalVariants, warmProgramLinks } from '../patches/local-quality/match-load-shader-warm.mjs';";
+  const importLine = "import { warmFirstDraws, warmFirstUseMatchPrograms, warmGtaoNormalVariants, warmMountedHeads, warmProgramLinks } from '../patches/local-quality/match-load-shader-warm.mjs';";
   const importMatches = composedMain.split(importLine).length - 1;
   assert.equal(importMatches, 1, 'shader warm import must appear exactly once');
   const importIdx = composedMain.indexOf(importLine);
@@ -123,6 +124,7 @@ test('real _warmCharacters executes warmFirstUseMatchPrograms -> shadowBatch.flu
     'warmFirstUseMatchPrograms',
     'shadowBatch.flush',
     'warmGtaoNormalVariants',
+    'warmMountedHeads',
     'warmProgramLinks',
     'warmFirstDraws',
   ]);
@@ -217,6 +219,7 @@ test('real _warmCharacters skips post-flush sync warms when match/flow becomes s
   const rematchRig = createMockEnv({
     warmFirstUseMatchPrograms: () => Promise.reject(new Error('first-use boom')),
     warmGtaoNormalVariants: () => { throw new Error('gtao boom'); },
+    warmMountedHeads: () => { throw new Error('head boom'); },
     warmProgramLinks: () => { throw new Error('link boom'); },
     warmFirstDraws: () => { throw new Error('draw boom'); },
   });
@@ -226,7 +229,7 @@ test('real _warmCharacters skips post-flush sync warms when match/flow becomes s
     await rematchRig.fn.call(game, match, { current: () => true });
     assert.equal(rematchRig.timers.size, 0, `no timer leak on rematch ${i}`);
   }
-  assert.equal(rematchRig.warnings.length, 12, 'each failing helper logs a warning without rejecting _warmCharacters');
+  assert.equal(rematchRig.warnings.length, 15, 'each failing helper logs a warning without rejecting _warmCharacters');
 });
 
 test('queue-ui-input-20261029-extra.test.mjs if (jobs.length) slice contract remains intact', async () => {

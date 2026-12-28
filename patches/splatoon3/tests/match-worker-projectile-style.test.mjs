@@ -15,7 +15,7 @@ const consumer = read('../runtime/match-view.mjs');
 const frame = worker.slice(worker.indexOf('function packSpawnArmor('), worker.indexOf('export function listen('));
 // The composed view owns pooled scratch outside projectiles(); carry that exact
 // declaration into the isolated production-function fixture as well.
-const shotScratch = consumer.match(/^const _oldShots = new Map\(\);$/m)?.[0] ?? '';
+const shotScratch = consumer.match(/^const _oldShots = createPrior\('_workerShot'\);$/m)[0];
 const projectiles = consumer.slice(consumer.indexOf('function projectiles('), consumer.indexOf('function bombs('));
 
 test('Worker generic ink draws preserve the authored shape and zero-size suppression', async (t) => {
@@ -56,7 +56,7 @@ test('Worker generic ink draws preserve the authored shape and zero-size suppres
     G: { match: { actors: [owner], local: owner, state: 'playing' }, game: {}, rig: {}, input: {},
       actors: [owner], paint: { counts: [0, 0], _workerDirty: new Set() },
       projectiles: { list: [], bombs: [], inkFlight: { time: 0 } } },
-    events: [], deadline: null, wakes: new Map(), step() {}, beginAtlas() {}, resetAtlas() {},
+    events: [], deadline: null, wakes: new Map(), step() {},
     finishAtlas() { return new Float64Array(); }, shotId: () => 7,
     self: { postMessage: (data, transfer) => port1.postMessage(data, transfer) }, performance
   });

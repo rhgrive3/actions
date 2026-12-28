@@ -658,7 +658,15 @@ function buildKeeperEntry(THREE,id){
     case 'wetSlash':out.push(wetSlashProgramKeeper(THREE));break;
     case 'killerWail': {
       const root=buildWailTailSpeaker(THREE,0xffffff)?.root;
-      if (root) { root.name='keeper:wailTail';out.push(root); }
+      if (root) {
+        root.name='keeper:wailTail';out.push(root);
+        // The devices are drawn as instanced batches (wail-speaker-batch.mjs).
+        const parts=new Map();root.traverse(o=>{if(o.isMesh)parts.set(o.material,o);});
+        for(const part of parts.values()){
+          const m=new THREE.InstancedMesh(part.geometry,part.material,1);
+          m.name='keeper:wailBatch';m.castShadow=part.castShadow;m.receiveShadow=part.receiveShadow;out.push(m);
+        }
+      }
       break;
     }
     case 'zipcaster': {
@@ -812,6 +820,8 @@ import { detachedCanopyProgramKeeper } from './brella-canopy-visual.mjs';
 import { crabSplashProgramKeeper } from './crab-tank-splash-visual.mjs';
 import { wetSlashProgramKeeper } from './s3-projectile-shapes.mjs';
 import { buildSpecialProjectileModel, buildWailTailSpeaker, createZipTether } from './special-presentation.mjs';
+// How many of a special's keepers, counted from the first, hang on the body.
+const HELD_KEEPERS=Object.freeze({trizooka:1,inkVac:2,storm:1});
 const PRESENTATION_INSTALL=Symbol.for('inkwave.s3.special-presentation.v1');
 const presentationStates=new WeakMap(),presentationBlocked=new WeakMap(),clamp=(x)=>Math.max(0,Math.min(1,x));
 export const SPECIAL_ART_STATUS='procedural S3 reference interpretation; retail meshes, shaders and skeletal curves unavailable';
@@ -881,6 +891,14 @@ export function installSpecialPresentation({Character,Actor,Projectiles,THREE,G,
   const muzzle=cp.getMuzzle,aimMuzzle=cp.getAimMuzzle,setWeapon=cp.setWeapon;
   // Match loading also draws this roster's keepers once (match-load-shader-warm.mjs).
   if(G)G.withSpecialKeepers=use=>withScopedKeepers(THREE,keeperMask(resolveSpecialScope(G.actors,null)),use);
+  // The local player's carried special in its see-through form (self-occlusion.mjs).
+  if(G)G.withHeldSpecialKeepers=(actor,use)=>{
+    const id=[...resolveSpecialScope([actor],null)?.specials||[]][0],count=HELD_KEEPERS[id];
+    if(count)withScopedKeepers(THREE,1<<SPECIAL_KEEPER_IDS.indexOf(id),g=>{
+      const rest=g.children.slice(count);g.remove(...rest);
+      try{use(g);}finally{g.add(...rest);}
+    });
+  };
   const warmAll=cp.warmAll;
   if(typeof warmAll==='function')cp.warmAll=function(renderer=G.renderer,camera=G.camera,target=G.scene,...rest){
     const done=warmAll.call(this,renderer,camera,target,...rest);

@@ -295,30 +295,64 @@ const padHeld = pad => !!pad && (pad.buttons?.some(b=>b.pressed || b.value>.3) |
 // gameplay hook, navigate the menu underneath it or trigger reload.
 function watchContextResultPad(game, sheet, env, ownsSheet) {
   if (!env?.requestAnimationFrame || !env.navigator?.getGamepads) return;
-  let raf = null, awaitNeutral = true, lastInput, lastIndex, lastId, lastMapping;
+  const doc = env.document;
+  let raf = null, stopped = false, pageHidden = false, awaitNeutral = true;
+  let lastInput, lastIndex, lastId, lastMapping;
   // The dialog can reuse its own composite snapshot, but cannot mutate the
   // gameplay owner's synthetic Joy-Con pair or retain a physical sample.
   let pair = null;
+  const requireNeutral = () => { awaitNeutral = true; pair = null; };
+  const pagehide = () => { pageHidden = true; requireNeutral(); };
+  const pageshow = () => { pageHidden = false; };
+  // Observe boundaries even when the browser runs no RAF while in the
+  // background. Do not depend on platform.active: webgl itself blocks it.
+  env.addEventListener?.('blur', requireNeutral);
+  doc?.addEventListener?.('visibilitychange', requireNeutral);
+  env.addEventListener?.('pagehide', pagehide);
+  env.addEventListener?.('pageshow', pageshow);
+  const canSample = () => {
+    if (pageHidden || doc?.hidden || game.platform?.owner?.focused === false) return false;
+    try { return typeof doc?.hasFocus !== 'function' || doc.hasFocus(); }
+    catch { return false; }
+  };
   sheet.stopPad = () => {
+    if (stopped) return;
+    stopped = true;
     if (raf != null) env.cancelAnimationFrame?.(raf);
     raf = null;
+    env.removeEventListener?.('blur', requireNeutral);
+    doc?.removeEventListener?.('visibilitychange', requireNeutral);
+    env.removeEventListener?.('pagehide', pagehide);
+    env.removeEventListener?.('pageshow', pageshow);
   };
+  const ownsPad = () => !stopped && ownsSheet() && !game._nativeWorldRecoveryFatal;
   const poll = () => {
     raf = null;
-    if (!ownsSheet() || game._nativeWorldRecoveryFatal) return;
+    if (!ownsPad()) { sheet.stopPad(); return; }
+    if (!canSample()) {
+      requireNeutral();
+      raf = env.requestAnimationFrame(poll);
+      return;
+    }
     const input = game.input;
     let pad;
     try { pad = input?.selectGamepad?.(env.navigator.getGamepads() || [], input === lastInput ? pair : null); }
-    catch { return; } // Gamepad API may be unavailable in a restricted embed.
+    catch { sheet.stopPad(); return; } // Gamepad API may be unavailable in a restricted embed.
     if (input !== lastInput || pad?.index !== lastIndex || pad?.id !== lastId || pad?.mapping !== lastMapping) awaitNeutral = true;
     if (!awaitNeutral && pad?.buttons?.[0]?.pressed) {
       const toggle = sheet.node.querySelector?.('summary');
-      toggle?.focus(); toggle?.click();
+      toggle?.focus();
+      if (!canSample()) requireNeutral();
+      if (!awaitNeutral && ownsPad()) toggle?.click();
+      if (!ownsPad()) { sheet.stopPad(); return; }
+      // Focus/click can synchronously cross a lifecycle boundary. Keep its
+      // neutral gate and discarded pair rather than publishing this sample.
+      if (awaitNeutral) { raf = env.requestAnimationFrame(poll); return; }
     }
     lastInput = input; lastIndex = pad?.index; lastId = pad?.id; lastMapping = pad?.mapping;
     pair = pad?._inkwaveJoyconPair ? pad : null;
     awaitNeutral = padHeld(pad);
-    raf = env.requestAnimationFrame(poll);
+    if (!stopped) raf = env.requestAnimationFrame(poll);
   };
   raf = env.requestAnimationFrame(poll);
 }

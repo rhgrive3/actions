@@ -51,7 +51,7 @@ function setup() {
     {id:pings.at(-1).id,origin,rx:workerEnter,tx:workerPost},received);
   const reply=(id, token, sentAt,extra={},delay=13)=>{
     const data={id,first:id,count:1,cells:new Uint8Array(new ArrayBuffer(40),0,16),
-      atlas:new Float32Array(new ArrayBuffer(80),0,10),deadline:{cells:new Uint8Array(5)},
+      atlas:new Float32Array(new ArrayBuffer(80),0,10),deadline:{cells:new Uint8Array(5)},rows:{num:new Float64Array(3)},flyingEffects:{detached:new Float32Array(2)},
       workerTimeline:{token,origin:50_100,enter:sentAt-97,stepped:sentAt-95,post:sentAt-93,replacementBytes:80,...extra}};
     return trace.receive(data,sentAt+delay,sentAt+delay+1);
   };
@@ -65,7 +65,7 @@ test('mailbox/clone, transfer capacity, Worker service and local apply/ACK stay 
   assert.equal(get('worker-mailbox-js-clone').end-get('worker-mailbox-js-clone').start,1);
   assert.equal(get('worker-main-post-api').end-get('worker-main-post-api').start,1);
   assert.match(get('worker-main-post-api').evidence,/CapacityBytes=40/);
-  assert.match(get('worker-pack-reply').evidence,/CapacityBytes=120; paintViewBytes=56; clonedDeadlineViewBytes=5; finalReplacementBytes=80/);
+  assert.match(get('worker-pack-reply').evidence,/transferBuffers=5; transferCapacityBytes=157; paintViewBytes=56; deadlineViewBytes=5; finalReplacementBytes=80/);
   assert.equal(get('worker-simulate').end-get('worker-simulate').start,2);
   assert.equal(get('worker-simulate').execution,true);
   assert.equal(get('worker-mailbox-wait').execution,false);
@@ -174,8 +174,8 @@ test('real Worker frame/handler preserve reply/step order byte for byte; off sen
     const self={postMessage(data,transfer){replies.push(structuredClone(data,transfer ? {transfer}:undefined));}};
     const result=runMatchWorkerListener(code,frame+listen,{
       G, self, performance:{timeOrigin:50_000,now:()=>++clocks},
-      beginAtlas:()=>calls.push('atlas'), step:(packet,hidden)=>calls.push([packet.id,hidden]),
-      resetAtlas:()=>calls.push('reset'), finishAtlas:()=>new Float64Array(), verify:false, dirtyCells, fields, snapshotWeaponCanopies, specialGaugeFraction, snapshotFlyingEffects, snapshotWorkerWorldModels, shotId:p=>p.id,
+      step:(packet,hidden)=>calls.push([packet.id,hidden]),
+      finishAtlas:()=>new Float64Array(), verify:false, dirtyCells, fields, snapshotWeaponCanopies, specialGaugeFraction, snapshotFlyingEffects, snapshotWorkerWorldModels, shotId:p=>p.id,
       deadline:null,events:[],wakes:new Set()
     });
     assert.equal(result,undefined);
@@ -207,8 +207,8 @@ test('actual Match Worker replies: historical calibration can outlive all aligne
   const self={postMessage(message,transfer){response=structuredClone(message,transfer?{transfer}:undefined);}};
   runMatchWorkerListener(code,entry,{
     G,self,performance:{timeOrigin:tm0+base,now:()=>{reads++;return worker;}},
-    beginAtlas(){},step(){worker+=physics;},finishAtlas(){worker+=assembly;return new Float64Array();}, verify:false, dirtyCells, fields, snapshotWeaponCanopies, specialGaugeFraction, snapshotFlyingEffects, snapshotWorkerWorldModels, shotId:p=>p.id,
-    resetAtlas(){},deadline:null,events:[],wakes:new Set()
+    step(){worker+=physics;},finishAtlas(){worker+=assembly;return new Float64Array();}, verify:false, dirtyCells, fields, snapshotWeaponCanopies, specialGaugeFraction, snapshotFlyingEffects, snapshotWorkerWorldModels, shotId:p=>p.id,
+    deadline:null,events:[],wakes:new Set()
   });
   assert.equal(response.type,'boot');assert.equal(reads,0);
   const sink=createDebugTimeline({now:()=>main,eventLimit:64,frameLimit:16});
@@ -301,16 +301,16 @@ test('the real mailbox can tag a later packet; its delay does not replace oldest
   const trace=createMatchWorkerTimeline(sink,{now:()=>t,timeOrigin:500,stride:16});
   const timing=new Map(),batch=sink.beginFrame(0);
   t=2;sink.endFrame(batch);
-  const mailbox=createMailbox((pack,buffers)=>{
+  const mailbox=createMailbox(pack=>{
     const sampled=pack.frames.find(f=>timing.has(f.id)&&trace.wants(f.id));
     if(!sampled)return;
     const stamp=timing.get(sampled.id);
     stamp.oldestQueued=timing.get(pack.frames[0].id).queued;
-    trace.dispatch(pack,buffers,stamp,()=>{message=structuredClone(pack);t=31;});
+    trace.dispatch(pack,[],stamp,()=>{message=structuredClone(pack);t=31;});
   });
   for(let id=1;id<=13;id++){
     mailbox.put({id,count:1});
-    if(id<12)mailbox.complete(id,id,[]);
+    if(id<12)mailbox.complete(id,id);
   }
   t=5;timing.set(14,{queued:t});mailbox.put({id:14,count:1});
   t=10;timing.set(15,{queued:t});mailbox.put({id:15,count:1});
@@ -319,7 +319,7 @@ test('the real mailbox can tag a later packet; its delay does not replace oldest
     const stamp=timing.get(16);stamp.cloneStart=t;
     const copy=structuredClone(frame);t=22;stamp.cloneEnd=t;return copy;
   });
-  t=30;mailbox.complete(12,12,[]);
+  t=30;mailbox.complete(12,12);
   assert.deepEqual(message.frames.map(f=>f.id),[14,15,16]);
   assert.equal(t,31);
   t=61;trace.receive({first:14,id:16,count:3,workerTimeline:{

@@ -31,20 +31,60 @@
 
 export const HOLD_MAX_MS = 2000;
 
-let warmTarget = null;
+const warmRenderers = new WeakMap();
+
+function warmTargetFor(r, entry, THREE) {
+  if (!r.setRenderTarget || !r.getRenderTarget) return null;
+  if (!entry) {
+    if (!THREE?.WebGLRenderTarget) return null;
+    entry = { THREE, info: null, target: null, retired: false };
+    warmRenderers.set(r, entry);
+    const dispose = r.dispose;
+    if (typeof dispose === 'function') {
+      r.dispose = function disposeWarmRenderer(...args) {
+        const { target, info } = entry;
+        entry.retired = true;
+        entry.target = entry.info = entry.THREE = null;
+        if (r.dispose === disposeWarmRenderer) r.dispose = dispose;
+        let result;
+        try {
+          if (target && info === r.info && !r.getContext?.()?.isContextLost?.()) target.dispose();
+        } finally {
+          result = dispose.apply(this, args);
+        }
+        return result;
+      };
+    }
+  }
+  // Three replaces renderer.info with its GL state on every context restore.
+  // Release our old target without invoking its old GL disposal listener.
+  if (!entry.target || entry.info !== r.info) {
+    entry.target = null;
+    entry.info = r.info;
+    entry.target = new entry.THREE.WebGLRenderTarget(4, 4, { type: entry.THREE.HalfFloatType });
+  }
+  return entry.target;
+}
+
 // renderer.compileAsync (or compile) of scene for an off-screen target; the
 // caller's target is restored before this returns. Returns the promise.
 export function compileForTarget(renderer, scene, camera, THREE, targetScene = undefined) {
   const r = renderer;
-  if (!warmTarget && THREE?.WebGLRenderTarget) warmTarget = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType });
-  const canTarget = !!(warmTarget && r.setRenderTarget && r.getRenderTarget);
-  const rt0 = canTarget ? r.getRenderTarget() : null;
+  const entry = warmRenderers.get(r);
+  if (entry?.retired) return Promise.resolve();
+  const target = warmTargetFor(r, entry, THREE);
+  const rt0 = target ? r.getRenderTarget() : null;
+  const face = target ? r.getActiveCubeFace?.() : undefined;
+  const mip = target ? r.getActiveMipmapLevel?.() : undefined;
   try {
-    if (canTarget) r.setRenderTarget(warmTarget);
+    if (target) r.setRenderTarget(target);
     if (r.compileAsync) return targetScene === undefined ? r.compileAsync(scene, camera) : r.compileAsync(scene, camera, targetScene);
     return Promise.resolve(targetScene === undefined ? r.compile(scene, camera) : r.compile(scene, camera, targetScene));
   } finally {
-    if (canTarget) r.setRenderTarget(rt0);
+    if (target) {
+      if (face === undefined && mip === undefined) r.setRenderTarget(rt0);
+      else r.setRenderTarget(rt0, face ?? 0, mip ?? 0);
+    }
   }
 }
 const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
@@ -71,10 +111,25 @@ function waitForPodiumLook(character) {
 
 export function holdResultsUntilLinked(showcase, promise) {
   if (!showcase) return;
+  let hold = null;
   const heads = showcase.chars?.map(waitForPodiumLook).filter(Boolean);
-  if (heads?.length) promise = Promise.allSettled([promise, ...heads]);
+  if (heads?.length) {
+    promise = Promise.allSettled([promise, ...heads]);
+    // A mounted head brings materials the first compile could not see. Link those
+    // too while the podium is still held, not in its first frame.
+    if (showcase.r) {
+      // Keep the constructors, not an old target, if the renderer is replaced
+      // while the head is loading. Its second compile still needs HDR keys.
+      const THREE = warmRenderers.get(showcase.r)?.THREE;
+      promise = promise.then(() => {
+        if (showcase.r && showcase._iwWarmHold === hold && resultsHeld(showcase)) {
+          return compileForTarget(showcase.r, showcase.scene, showcase.camera, THREE);
+        }
+      });
+    }
+  }
   if (!promise || typeof promise.then !== 'function') { showcase._iwWarmHold = null; return; }
-  const hold = { until: now() + HOLD_MAX_MS };
+  hold = { until: now() + HOLD_MAX_MS };
   showcase._iwWarmHold = hold;
   const release = () => { if (showcase._iwWarmHold === hold) showcase._iwWarmHold = null; };
   promise.then(release, release);

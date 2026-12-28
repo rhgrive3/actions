@@ -29,6 +29,7 @@ import { beginTurfIntro } from './turf-intro-camera.mjs';
 import { createScopes, wrapSimulation, fixedWork } from '../../local-quality/debug-scopes.mjs';
 import {
   applyMap,
+  CellSet,
   trackShots,
   dirtyCells,
   fields,
@@ -50,49 +51,28 @@ import { bindWorkerLoadout } from './gear.mjs';
 import { installCustomMatch } from './custom-match-install.mjs';
 import { installMatchInsights, snapshotMatchInsights } from './match-insights.mjs';
 import { specialGaugeFraction } from './storm-effects.mjs';
+import { rowStream, writePose } from './match-rows.mjs';
 import { readWorkerHudActor } from './match-worker-hud.mjs';
 
 const specialAimApi = { Projectiles };
 const events = [];
 const wakes = new Map();
 const bombBirths = new WeakMap();
-// A fitting returned atlas is the write target. When we must grow, keep the
-// completed spans rather than copying a growing contiguous buffer repeatedly.
-// Only the final exact-sized atlas crosses the Worker boundary.
-const atlasSpans = [];
-let atlasReturned = null, atlasPage = null, atlasUsed = 0, atlasStaged = 0;
-function beginAtlas(old) {
-  atlasReturned = old ? new Float64Array(old) : null;
-  // Initialization may have emitted paint before the first input batch.
-  if (!atlasStaged && !atlasUsed) atlasPage = atlasReturned;
-}
+// The paint commands of one reply. The buffer they are written to stays here and
+// an exact copy crosses: Safari counts the whole size of a buffer as new memory
+// every time it crosses, on both sides, so one that went back and forth brought
+// the next garbage collection closer with each reply, and for good once it grew.
+let atlasPage = new Float64Array(8192), atlasUsed = 0;
 function reserveAtlas(words) {
-  if (atlasPage && atlasUsed + words <= atlasPage.length) return;
-  if (atlasUsed) {
-    atlasSpans.push(atlasPage.subarray(0, atlasUsed));
-    atlasStaged += atlasUsed;
-  }
-  // Allocate only on a miss: 256 B for the first commands, at most 64 KiB
-  // per spill page. Growth never recopies the earlier pages.
-  const previous = atlasPage === atlasReturned ? 0 : atlasPage?.length || 0;
-  atlasPage = new Float64Array(Math.min(8192, Math.max(32, previous * 4)));
-  atlasUsed = 0;
+  if (atlasUsed + words <= atlasPage.length) return;
+  const old = atlasPage;
+  atlasPage = new Float64Array(old.length * 2);
+  atlasPage.set(old.subarray(0, atlasUsed));
 }
 function finishAtlas() {
-  const length = atlasStaged + atlasUsed;
-  if (atlasReturned && atlasReturned === atlasPage && !atlasStaged) return atlasReturned.subarray(0, length);
-  const out = atlasReturned && length <= atlasReturned.length ? atlasReturned.subarray(0, length) : new Float64Array(length);
-  let pos = 0;
-  for (const span of atlasSpans) {
-    out.set(span, pos);
-    pos += span.length;
-  }
-  if (atlasUsed) out.set(atlasPage.subarray(0, atlasUsed), pos);
+  const out = atlasPage.slice(0, atlasUsed);
+  atlasUsed = 0;
   return out;
-}
-function resetAtlas() {
-  atlasReturned = atlasPage = null;
-  atlasUsed = atlasStaged = atlasSpans.length = 0;
 }
 // The round can end partway through an input batch. Snapshot the legal
 // changes before finish effects can overwrite cells in that same batch.
@@ -222,6 +202,8 @@ async function init(d) {
   }
   if (d.turfPack) await NativeLevel.admitWorkerTurfPack(d.level, d.turfPack, nativeStageBuild, d.optimization);
   verify = d.verify;
+  // From here on the packers write into one buffer per reply.
+  if (!verify) frame.rows = rowStream();
   // The page draws its own poses. `verify` compares both sides tick by tick.
   G.poseUnseen = !verify && d.unseenPoses !== false;
   prepareSourceBanks(G.poseUnseen ? withoutUnseenBones : null);
@@ -281,6 +263,8 @@ async function init(d) {
     maxDensity: d.size >= 4096 ? 30 : 18,
     cell: d.cell,
   });
+  // Nothing is painted before setup() below.
+  if (!verify) G.paint._workerDirty = new CellSet(G.paint.grid.length);
   if (G.paint.grid.length !== d.grid || G.paint.turfTotal !== d.turfTotal)
     throw Error('Paint grid layout mismatch');
   G.projectiles = new Projectiles(G.scene, { simulationOnly: true });
@@ -371,25 +355,27 @@ async function init(d) {
     ch.update = function (dt, anim) {
       const { s3Clock: clock } = game;
       const special = snapshotSpecial(actor);
-      events.push([
-        'pose',
-        {
-          index,
-          dt,
-          anim: packFields(anim),
-          weaponView: snapshotWeaponActor(actor),
-          move: { ...anim?.localMove },
-          root: this.root.position.toArray(),
-          rotation: this.root.quaternion.toArray(),
-          visible: this.visible,
-          hurt: this.hurt,
-          ...(special ? { special } : {}),
-          hold: m.actors[index].s3?.squidSpawn?.phase === 'aim',
-          advancing: clock.advancing,
-          finalTick: clock.finalTick,
-          undrawn: game._iwDebtUndrawnSlice,
-        },
-      ]);
+      const hold = m.actors[index].s3?.squidSpawn?.phase === 'aim';
+      const row = {
+        index,
+        at: frame.rows ? writePose(dt, this.hurt, this.visible, hold, game._iwDebtUndrawnSlice, this, anim?.localMove) : -1,
+        anim: packFields(anim),
+        weaponView: snapshotWeaponActor(actor),
+        ...(special ? { special } : {}),
+        advancing: clock.advancing,
+        finalTick: clock.finalTick,
+      };
+      if (row.at < 0) Object.assign(row, {
+        dt,
+        move: { ...anim?.localMove },
+        root: this.root.position.toArray(),
+        rotation: this.root.quaternion.toArray(),
+        visible: this.visible,
+        hurt: this.hurt,
+        hold,
+        undrawn: game._iwDebtUndrawnSlice,
+      });
+      events.push(['pose', row]);
       return update.call(this, dt, anim);
     };
     const trigger = ch.trigger;
@@ -508,7 +494,7 @@ function packSpawnArmor(armor) {
 }
 
 // Only the on-device measurement asks for scopes; every other message removes them.
-function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null) {
+function frame(frames, tag = 0, timelineTag = null, detail = null) {
   if (!detail?.scopes !== !frame.scopes) {
     frame.scopes?.restore();
     frame.scopes = detail?.scopes ? createScopes(() => performance.now()) : null;
@@ -516,7 +502,7 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null)
   }
   const timing = tag || timelineTag;
   const start = timing ? performance.now() : 0;
-  beginAtlas(buffers[1]);
+  frame.rows?.begin();
   let count = 0;
   const lastTick = frames.findLastIndex((entry) => entry.count > 0);
   let proofs;
@@ -537,7 +523,7 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null)
     result.proofs = proofs;
   }
   else {
-    const cells = dirtyCells(paint, buffers[0]);
+    const cells = dirtyCells(paint);
     const atlas = finishAtlas();
     Object.assign(result, {
       cells,
@@ -627,19 +613,19 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null)
       if (preview) result.specialAimPreview = preview;
     }
   }
+  if (result.cells && frame.rows) result.rows = frame.rows.take();
   if (timing) {
     const post = performance.now(), origin = performance.timeOrigin;
     if (timelineTag) result.workerTimeline = { token: timelineTag, enter: start, stepped, post,
       origin: Number.isFinite(origin) ? origin : null,
-      replacementBytes: (result.cells && result.cells.buffer !== buffers[0] ? result.cells.buffer.byteLength : 0) +
-        (result.atlas && result.atlas.buffer !== buffers[1] ? result.atlas.buffer.byteLength : 0) };
+      replacementBytes: (result.cells?.buffer.byteLength || 0) + (result.atlas?.buffer.byteLength || 0) +
+        (result.rows?.num.buffer.byteLength || 0) };
     if (tag) result.profilerTimes = { tag, sim:stepped-start, pack:post-stepped, service:post-start,
       entryEpoch:Number.isFinite(origin) ? origin+start : null, postEpoch:Number.isFinite(origin) ? origin+post : null,
       ...(frame.scopes && { scopes: frame.scopes.take(), missing: frame.scopes.missing }), ...(detail?.speed && { speed: fixedWork(() => performance.now(), 3) }) };
   }
   const transfer = result.cells ? [result.cells.buffer, result.atlas.buffer] : [];
-  // The finish snapshot was allocated separately from the final batch delta.
-  // Its buffer is not recycled, and no sender reads it after this reply.
+  if (result.rows) transfer.push(result.rows.num.buffer);
   if (result.deadline) transfer.push(result.deadline.cells.buffer);
   if (result.flyingEffects?.detached) transfer.push(result.flyingEffects.detached.buffer);
   self.postMessage(result, transfer);
@@ -647,7 +633,6 @@ function frame(frames, buffers = [], tag = 0, timelineTag = null, detail = null)
     Object.assign(paint.inkDirty, { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity, full: false });
   deadline = null;
   paint._workerDirty.clear();
-  resetAtlas();
   events.length = 0;
   wakes.clear();
 }
@@ -664,8 +649,8 @@ export function listen() {
     }
     try {
       if (data.type === 'init') await init(data);
-      else if (data.type === 'steps') frame(data.frames, data.buffers, data.profilerTag, data.timelineTag, data.profilerDetail);
-      else frame([data], undefined, undefined, data.timelineTag);
+      else if (data.type === 'steps') frame(data.frames, data.profilerTag, data.timelineTag, data.profilerDetail);
+      else frame([data], undefined, data.timelineTag);
     } catch (e) {
       self.postMessage({ type: 'error', message: String(e), stack: e.stack });
     }

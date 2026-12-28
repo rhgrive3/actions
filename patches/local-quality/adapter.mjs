@@ -653,6 +653,13 @@ function adaptQualityLayer(rel, code) {
       `      if (${compositionKey}) { e.stopPropagation(); return; }\n` +
       '      // commit/cancel here so it works even if the engine forwards keys late; keep them away from the menu nav',
       'locker and online name input preserve native composition');
+    // Leave a text field through the existing direction graph. Ordinary menu
+    // Tab still changes pages; only the two focused typing branches move rows.
+    const oldFieldNav = "_nav(e.key === 'ArrowUp' ? 'up' : 'down')";
+    const nextFieldNav = "_nav(e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey) ? 'up' : 'down')";
+    code = replaceOnce(code, 'return this.' + oldFieldNav, 'return this.' + nextFieldNav, 'forwarded text navigation direction');
+    code = replaceOnce(code, "input.blur(); this.setInputMode('kbm'); this." + oldFieldNav,
+      "input.blur(); this.setInputMode('kbm'); this." + nextFieldNav, 'name input navigation direction');
     // Title -> MAIN used to synchronously kick off a decode() for every
     // day/dusk stage image (and desktop hero variant). On source-stage builds
     // this pins dozens of independent 800x450 SVG raster surfaces exactly as

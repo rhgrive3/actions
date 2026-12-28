@@ -25,7 +25,13 @@ test('actual menu key handler retains event consumption, repeat, modal and navig
   for (const current of ['main','title','loading',null]) for (const typing of [false,true])
     for (const shiftKey of [false,true]) for (const repeat of [false,true]) for (const code of values) {
       const e={code,key:code,shiftKey,repeat}, state={current,typing,modal:code==='KeyQ',consume:code==='KeyE'};
-      assert.deepEqual(run(currentKey,e,state),run(before.handleKey,e,state));
+      const expected=run(before.handleKey,e,state);
+      // Only Shift+Tab out of a text field changed: it goes to the row above.
+      if(current && typing && shiftKey && code==='Tab'){
+        const move=expected.trace.at(-1);
+        assert.deepEqual(move,['nav','down']);move[1]='up';
+      }
+      assert.deepEqual(run(currentKey,e,state),expected);
     }
 });
 

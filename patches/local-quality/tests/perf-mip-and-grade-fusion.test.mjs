@@ -1055,6 +1055,10 @@ test('grade-output-fusion: real ScreenFX stays fused across multi-tap/refraction
   };
   assert.equal(setupGradeOutputFusion(owner), true);
   assert.equal(owner._extraGradeCoversAll, true, 'real ScreenFX shader covers all multi-tap and refraction sites');
+  assert.deepEqual([...owner._extraOutputWarmMaterials()], [owner._extraGradeOutputMat], 'loading compiles only the shader that will be drawn');
+  owner._extraGradeCoversAll = false;
+  assert.deepEqual([...owner._extraOutputWarmMaterials()], [owner._extraGradeOutputMat, owner._extraOutputMat]);
+  owner._extraGradeCoversAll = true;
   assert.equal(gradePass.enabled, false, 'Grade pass stays disabled even during active uSpeed/uBlast/uChroma/uLensOn/uFlood');
   assert.equal(extraPass.material, owner._extraGradeOutputMat);
   assert.equal(rt1.texture.type, THREE.UnsignedByteType, 'renderTarget1 switches to 32-bit RGBA8 for FXAA input');

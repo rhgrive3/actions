@@ -79,6 +79,15 @@ export function planRound(arms, index, every = 3, base = 'base') {
   return out;
 }
 
+// Counts garbage collections of this page. A throwaway object is registered on
+// every frame; the callbacks of one collection arrive together, shortly after it.
+export function watchGc(env, now) {
+  if (typeof env.FinalizationRegistry !== 'function') return null;
+  let count = 0, last = -Infinity;
+  const registry = new env.FinalizationRegistry(() => { const at = now(); if (at - last > 5) count++; last = at; });
+  return { frame() { registry.register({}, 0); }, take() { const n = count; count = 0; return n; } };
+}
+
 const spread = a => {
   if (!a.length) return null;
   const s = sorted(a), n = s.length;
@@ -92,13 +101,17 @@ const PARTS = ['js', 'wait', 'show', 'worker'];
 // to the display callback. show: from that callback to the frame, which holds the
 // browser's display update. worker: applying match Worker answers, taken out of
 // the last two, so the four add up. draw: the part of js spent in the 3D draw.
-export function summarizeStalls(rows) {
+// ends: the last row of each measured stretch; the row after it is another time.
+export function summarizeStalls(rows, ends = []) {
   const stalls = rows.filter(r => r.total >= STALL_MS), most = {};
   for (const r of stalls) { const key = PARTS.reduce((a, b) => r[b] > r[a] ? b : a); most[key] = (most[key] || 0) + 1; }
   const parts = list => Object.fromEntries([...PARTS, 'draw'].map(k => [k, round(mean(list.map(r => r[k])))]));
   const beat = rows.some(r => Number.isFinite(r.stuck)) ? { stuck: spread(rows.map(r => r.stuck)), stuckInStalls: round(mean(stalls.map(r => r.stuck))) } : {};
+  const collected = rows.filter(r => Number.isFinite(r.gc));
+  // collections: all, and those reported in a stall. An answer can come one frame late.
+  const gc = collected.length ? { gc: collected.reduce((n, r) => n + r.gc, 0), gcStalls: rows.filter((r, i) => r.total >= STALL_MS && (r.gc || !ends.includes(r) && rows[i + 1]?.gc)).length } : {};
   const worst = [...stalls].sort((a,b) => b.total - a.total).slice(0,8);
-  return { frames: rows.length, ...longIntervals(rows.map(r => r.total)), each: Object.fromEntries(['total', ...PARTS, 'draw'].map(k => [k, spread(rows.map(r => r[k]))])), ...beat,
+  return { frames: rows.length, ...gc, ...longIntervals(rows.map(r => r.total)), each: Object.fromEntries(['total', ...PARTS, 'draw'].map(k => [k, spread(rows.map(r => r[k]))])), ...beat,
     stalls: stalls.length, stallMs: round(mean(stalls.map(r => r.total))), stallParts: stalls.length ? parts(stalls) : null, largestPart: most,
     worstAtMs: worst.map(r => round(r.atMs)),
     worst: worst.map(r => [r.total, r.js, r.wait, r.show, r.worker, r.draw].map(round)) };
@@ -496,18 +509,20 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
     if (stallSet) {
       const applied = () => game.matchWorkerStats?.presentMs || 0;
       let previous = null, called = 0, ended = null, js = 0, draw = 0, workerAt = 0, workerCalled = 0;
+      const collector = watchGc(env, now);
       if (driver?._callback && driver._deliver) {
         const deliver = driver._deliver, callback = driver._callback;
         own(driver, '_deliver', function (...args) { called = now(); workerCalled = applied(); return deliver.apply(this, args); });
         own(driver, '_callback', function (...args) {
-          const start = now(), worker = applied();
+          const start = now(), worker = applied(), gc = collector?.take(); // every frame, so that a row holds its own only
+          collector?.frame();
           if (block?.rows && ended !== null && ended - js >= block.from) {
             // An early frame (third argument) starts without a display callback, even
             // when one came and was passed over: all of it is waiting.
             const delivered = !args[2] && called >= ended;
             const at = delivered ? called : start, workerAtCall = delivered ? workerCalled : worker;
             const interval = { atMs: ended - js, total: start - ended + js, js, wait: Math.max(0, at - ended - (workerAtCall - workerAt)),
-              show: Math.max(0, start - at - (worker - workerAtCall)), worker: worker - workerAt, draw, ...(block.arm === 'liveBeat' ? { stuck } : {}) };
+              show: Math.max(0, start - at - (worker - workerAtCall)), worker: worker - workerAt, draw, ...(collector ? { gc } : {}), ...(block.arm === 'liveBeat' ? { stuck } : {}) };
             block.rows.push(interval);
             // The new callback ends the preceding start-to-start interval.
             if (previous) previous.interval = interval;
@@ -773,7 +788,7 @@ export async function runBreakdown({ set = 'parts', game, world = game && global
       const lag = own.flatMap(b => b.lag), held = own.flatMap(b => b.held);
       if (held.length) liveSummary[arm].touchedShare = round(mean(held));
       liveSummary[arm].workerLagTicks = lag.length ? { mean: round(mean(lag)), p95: round(p95(lag)), n: lag.length } : null;
-      if (stallSet) liveSummary[arm].between = summarizeStalls(own.flatMap(b => b.rows));
+      if (stallSet) liveSummary[arm].between = summarizeStalls(own.flatMap(b => b.rows), own.map(b => b.rows.at(-1)));
       liveSummary[arm].ticksPerSecond = round(median(own.map(b => b.ticksPerSecond).filter(Number.isFinite)));
     }
     if (stallSet) {

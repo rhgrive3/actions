@@ -50,30 +50,37 @@ export function installNativeDrawRuns(renderer) {
   const draw = renderer.renderBufferDirect, render = renderer.render, setTarget = renderer.setRenderTarget;
   const watched = new WeakSet();
   let records = new WeakMap(), stats = { fast: 0, slow: 0 };
+  // `leader` is null or this one record: a leader changes many times a frame.
+  const lead = { camera: null, scene: null, material: null, version: 0, object: null, props: null, program: null, epoch: null, vao: null,
+    keys: [], units: [], slots: 0 };
   let leader = null, moved = false, enabled = true;
 
   // Three still believes the leader is bound. Make that true again before it
   // touches any state; otherwise it could skip a bind or edit a wrong array.
   const leave = () => {
     const from = leader; leader = null;
-    if (!moved) return;
-    moved = false;
-    if (renderer.properties !== from.epoch) return;
-    for (let i = 0; i < from.slots.length; i++) {
-      const [key, unit] = from.slots[i], texture = from.epoch.get(from.material[key]).__webglTexture;
-      if (texture) renderer.state.bindTexture(gl.TEXTURE_2D, texture, gl.TEXTURE0 + unit);
+    if (moved) {
+      moved = false;
+      if (renderer.properties === from.epoch) {
+        for (let i = 0; i < from.slots; i++) {
+          const texture = from.epoch.get(from.material[from.keys[i]]).__webglTexture;
+          if (texture) renderer.state.bindTexture(gl.TEXTURE_2D, texture, gl.TEXTURE0 + from.units[i]);
+        }
+        gl.bindVertexArray(from.vao);
+      }
     }
-    gl.bindVertexArray(from.vao);
+    from.camera = from.scene = from.material = from.object = from.props = from.program = from.epoch = from.vao = null;
   };
 
   // Three keeps one vertex array per geometry and program.
+  const watch = geometry => {
+    watched.add(geometry);
+    geometry.addEventListener('dispose', () => records.delete(geometry));
+  };
   const binding = (epoch, geometry) => {
     let rec = records.get(geometry);
     if (!rec || rec.epoch !== epoch) {
-      if (!watched.has(geometry)) {
-        watched.add(geometry);
-        geometry.addEventListener('dispose', () => records.delete(geometry));
-      }
+      if (!watched.has(geometry)) watch(geometry);
       records.set(geometry, rec = { epoch, programs: new WeakMap() });
     }
     return rec.programs;
@@ -95,8 +102,8 @@ export function installNativeDrawRuns(renderer) {
       if (!equalProps(p, q) || !equalMaterial(material, M)) return null;
       if (!material.color.equals(M.color) || !material.emissive.equals(M.emissive) || !material.normalScale.equals(M.normalScale) ||
         material.clippingPlanes !== M.clippingPlanes) return null;
-      for (let i = 0; i < L.slots.length; i++) {
-        const t = material[L.slots[i][0]], tp = L.epoch.get(t);
+      for (let i = 0; i < L.slots; i++) {
+        const t = material[L.keys[i]], tp = L.epoch.get(t);
         if (!tp.__webglTexture || tp.__version !== t.version || !plainTransform(t)) return null;
       }
     }
@@ -104,17 +111,22 @@ export function installNativeDrawRuns(renderer) {
     return known;
   };
 
+  // Writes the record's slots; false: this material cannot lead.
   const slotsOf = (material, program) => {
-    for (const key of UNSUPPORTED) if (material[key]) return null;
-    const map = program.getUniforms().map, slots = [];
-    for (const key of MAPS) {
+    for (let i = 0; i < UNSUPPORTED.length; i++) if (material[UNSUPPORTED[i]]) return false;
+    const map = program.getUniforms().map;
+    let slots = 0;
+    for (let i = 0; i < MAPS.length; i++) {
+      const key = MAPS[i];
       const texture = material[key];
       if (!texture) continue;
       const unit = map[key]?.cache?.[0];
-      if (!Number.isInteger(unit) || !texture.isTexture || texture.isVideoTexture || !plainTransform(texture)) return null;
-      slots.push([key, unit]);
+      if (!Number.isInteger(unit) || !texture.isTexture || texture.isVideoTexture || !plainTransform(texture)) return false;
+      lead.keys[slots] = key;
+      lead.units[slots++] = unit;
     }
-    return slots;
+    lead.slots = slots;
+    return true;
   };
 
   const wrapped = function (camera, scene, geometry, material, object, group) {
@@ -126,10 +138,8 @@ export function installNativeDrawRuns(renderer) {
       const known = follows(camera, scene, geometry, material, object, group);
       if (known) {
         moved = true;
-        for (let i = 0; i < leader.slots.length; i++) {
-          const slot = leader.slots[i];
-          renderer.state.bindTexture(gl.TEXTURE_2D, leader.epoch.get(material[slot[0]]).__webglTexture, gl.TEXTURE0 + slot[1]);
-        }
+        for (let i = 0; i < leader.slots; i++)
+          renderer.state.bindTexture(gl.TEXTURE_2D, leader.epoch.get(material[leader.keys[i]]).__webglTexture, gl.TEXTURE0 + leader.units[i]);
         // Tracked by Three, which sets it again for every draw of its own.
         renderer.state.setPolygonOffset(material.polygonOffset, material.polygonOffsetFactor, material.polygonOffsetUnits);
         gl.bindVertexArray(known.vao);
@@ -166,8 +176,10 @@ export function installNativeDrawRuns(renderer) {
     known.position = geometry.attributes.position;
     known.version = index.version;
     if (known.bytes !== 2 && known.bytes !== 4) { programs.delete(program); return; }
-    const slots = slotsOf(material, program);
-    if (slots) leader = { camera, scene, material, version: material.version, object, props, program, epoch, vao: known.vao, slots };
+    if (!slotsOf(material, program)) return;
+    lead.camera = camera; lead.scene = scene; lead.material = material; lead.version = material.version; lead.object = object;
+    lead.props = props; lead.program = program; lead.epoch = epoch; lead.vao = known.vao;
+    leader = lead;
   };
   renderer.renderBufferDirect = wrapped;
   renderer.render = function (...args) {

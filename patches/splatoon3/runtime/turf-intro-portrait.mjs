@@ -111,6 +111,12 @@ export function presentIntroRoster(G, match, shot, camera, center) {
   owners.get(G)?.show(match, shot, camera, center);
 }
 
+// A hidden batch for match loading to compile and draw once; the first fountain
+// takes it over. Null when this match opens without the line-up.
+export function introInkWarmMesh(G, match) {
+  return owners.get(G)?.warm(match) ?? null;
+}
+
 // One instance batch per visible fountain. A string of overlapping beads
 // connects the swim form to the pad; the crown separates into flying drops
 // as the feet come down. No global FX pool, callbacks or replay events.
@@ -211,7 +217,20 @@ export function bindIntroLifetime(G, match) {
 
 export function installIntroRoster(G, THREE, records, make, teamMat, drop) {
   const tmp = new THREE.Object3D(), offset = new THREE.Vector3(), q = new THREE.Quaternion();
-  let geo = null, activeMatch = null, rear = false;
+  let geo = null, activeMatch = null, rear = false, spare = null;
+  function inkBatch(team) {
+    geo ||= new THREE.SphereGeometry(1,14,10);
+    const fx = new THREE.InstancedMesh(geo,teamMat(team),32);
+    fx.name='iwIntroInk'; fx.frustumCulled=false;
+    return fx;
+  }
+  function warm(match) {
+    const first = !match?.opts?.range && match?.actors?.find(a => a?.s3?.squidSpawn?.initial);
+    if (!first || !G.scene) return null;
+    if (!spare) { spare=inkBatch(first.team); spare.visible=false; }
+    G.scene.add(spare);
+    return spare;
+  }
   // Move the pelvis, not the whole model. Reuse native two-bone IK with the
   // existing ankles as targets so the low guard keeps both feet on the deck.
   const pole=new THREE.Vector3();
@@ -361,9 +380,8 @@ export function installIntroRoster(G, THREE, records, make, teamMat, drop) {
       }
       if (p.ink) {
         if (!r.fx) {
-          geo ||= new THREE.SphereGeometry(1,14,10);
-          r.fx=new THREE.InstancedMesh(geo,teamMat(actor.team),32);
-          r.fx.name='iwIntroInk'; r.fx.frustumCulled=false;
+          r.fx=spare || inkBatch(actor.team); spare=null;
+          r.fx.material=teamMat(actor.team);
           pod.add(r.fx);
         }
         paintInk(r.fx,p,actor.slot,tmp);
@@ -372,9 +390,10 @@ export function installIntroRoster(G, THREE, records, make, teamMat, drop) {
   }
   function dispose(match) {
     if (activeMatch===match) clear();
+    if (spare) { spare.removeFromParent(); spare.dispose(); spare=null; }
     for (const [actor,rec] of records) if (rec.owner===match) drop(actor,rec);
   }
-  owners.set(G,{show,dispose});
+  owners.set(G,{show,dispose,warm});
   return {release, rewind: actor => { if (activeMatch) restore(records.get(actor)?.portrait); }};
 }
 

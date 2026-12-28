@@ -78,8 +78,10 @@ export function createPlatformSimulationDebt(game, G, env, runtime) {
   }
   function reset(discardClock=false){if(discardClock&&game.s3Clock===saved?.clock)game.s3Clock?.reset();generation++;cancelTimer();queue.length=0;unstarted=messages=0;at=null;saved=null;unwrap();unwatchPause();}
   function watchPause(){
-    const match=saved.match,descriptor=match&&Object.getOwnPropertyDescriptor(match,'paused');
-    if(!match||pauseOwner?.match===match||!descriptor?.configurable||!('value'in descriptor)||!descriptor.writable)return;
+    const match=saved.match;
+    if(!match||pauseOwner?.match===match)return;
+    const descriptor=Object.getOwnPropertyDescriptor(match,'paused');
+    if(!descriptor?.configurable||!('value'in descriptor)||!descriptor.writable)return;
     const owner={match,descriptor,value:descriptor.value,writes:0,get:null,set:null};
     owner.get=()=>owner.value;
     owner.set=value=>{

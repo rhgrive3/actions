@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { getPlatformLifecycle } from '../platform-lifecycle.mjs';
 import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import { contextResultSnapshot, ownContextResultPad, deferContextResultEnd, resumeContextResultEnd, presentResultPodium, prepareDeferredResultPodium, showCommittedContextResult, captureContextResultPresentation, commitContextResultPresentation, drawCommittedResultComposite } from '../result-continuation.mjs';
 import { installRankedNetwork } from '../../splatoon3/runtime/ranked/network.mjs';
@@ -184,6 +185,138 @@ test('result loss sheet uses canonical pad mappings, ignores vendor-only axes, a
  const standard=make('normal',3,'standard',[0,0,0,0]);
  j.sample([left,replacement,standard]);standard.buttons[0]=button(true);j.sample();
  assert.equal(j.clicks,2,'canonical selection gives the full standard pad priority');
+});
+
+function lifecyclePadRig() {
+ const f=runtime('results'), frames=new Map();
+ const env=new EventTarget(), events=new EventTarget(), doc=f.doc;
+ for(const method of ['addEventListener','removeEventListener','dispatchEvent']) doc[method]=events[method].bind(events);
+ doc.defaultView=env;env.document=doc;
+ let focused=true, id=0, reads=0, clicks=0, focuses=0;
+ doc.hasFocus=()=>focused;
+ const pad=(id,index)=>({id,index,connected:true,mapping:'standard',axes:[0,0,0,0],
+   buttons:Array.from({length:17},()=>({pressed:false,value:0}))});
+ const normal=pad('normal',0);
+ const left=pad('Joy-Con (L) Vendor: 057e Product: 2006',1), right=pad('Joy-Con (R) Vendor: 057e Product: 2007',2);
+ left.axes.length=right.axes.length=2;
+ let pads=[normal];
+ env.navigator={getGamepads(){reads++;return pads;}};
+ env.requestAnimationFrame=fn=>{frames.set(++id,fn);return id;};
+ env.cancelAnimationFrame=id=>frames.delete(id);
+ const owner=getPlatformLifecycle(env);
+ f.game.platform={owner};
+ f.game.input={selectGamepad:composedSelectGamepad()};
+ f.loss();
+ owner.block('webgl',true);
+ const dialog=f.doc.body.children[0];
+ dialog.querySelector=t=>{
+   assert.equal(t,'summary');
+   return {focus(){focuses++;},click(){clicks++;}};
+ };
+ return {...f,env,doc,owner,normal,left,right,dialog,frames,get reads(){return reads;},
+    get clicks(){return clicks;},get focuses(){return focuses;},
+    focus(on, event=true){focused=on;if(event)env.dispatchEvent(new Event(on?'focus':'blur'));},
+    visible(on){doc.hidden=!on;doc.dispatchEvent(new Event('visibilitychange'));},
+    joycons(){pads=[left,right];assert.equal(f.game.input.selectGamepad(pads)._inkwaveJoyconPair,true);},
+    press(p,i,pressed=true){p.buttons[i]={pressed,value:+pressed};},
+    sample(){const [id,fn]=frames.entries().next().value;frames.delete(id);fn();}};
+}
+test('lost-graphics results gate a standard pad during visible blur and require a fresh focused press',()=>{
+ const f=lifecyclePadRig();
+ assert.equal(f.owner.active,false,'the ordinary graphics frame driver is blocked');
+ f.sample();f.press(f.normal,0);f.sample();assert.equal(f.clicks,1,'WebGL blocking alone does not disable results controls');
+ f.press(f.normal,0,false);f.sample();
+ f.focus(false);const before=f.reads;f.press(f.normal,0);f.sample();f.sample();
+ assert.equal(f.clicks,1,'a fresh press in a visible blurred results sheet never toggles');
+ assert.equal(f.reads,before,'do not read the pad device while this document is inactive');
+ assert.equal(f.focuses,1);
+ f.focus(true);f.sample();assert.equal(f.clicks,1,'held A must not leak across refocus');
+ f.press(f.normal,0,false);f.sample();f.press(f.normal,0);f.sample();f.sample();
+ assert.equal(f.clicks,2,'a neutral sample restores one new A edge');
+ assert.equal(f.token.reloads,0);
+});
+test('result dialog gates quick focus and visibility round trips even without an intervening RAF',()=>{
+ const f=lifecyclePadRig();f.joycons();f.sample();
+ f.focus(false);f.focus(true);f.press(f.right,2);f.sample();
+ assert.equal(f.clicks,0,'blur epoch invalidates a neutral sample even when no unfocused frame ran');
+ f.press(f.right,2,false);f.sample();f.press(f.left,0);f.sample();
+ assert.equal(f.clicks,0,'the left mapped Joy-Con action is not canonical A');
+ f.press(f.left,0,false);f.sample();f.press(f.right,2);f.sample();assert.equal(f.clicks,1);
+ f.press(f.right,2,false);f.sample();f.visible(false);f.visible(true);f.press(f.right,2);f.sample();
+ assert.equal(f.clicks,1,'visibility round trip while the webgl blocker stays active requires new neutral');
+ f.press(f.right,2,false);f.sample();f.press(f.right,2);f.sample();assert.equal(f.clicks,2);
+ assert.equal(f.token.reloads,0);
+});
+test('pagehide gaps independently require fresh focused input and never reload the result',()=>{
+ const f=lifecyclePadRig();f.sample();
+ f.env.dispatchEvent(new Event('pagehide'));let before=f.reads;
+ f.press(f.normal,0);f.sample();assert.equal(f.reads,before);
+ f.env.dispatchEvent(new Event('pageshow'));f.sample();assert.equal(f.clicks,0);
+ f.press(f.normal,0,false);f.sample();f.press(f.normal,0);f.sample();assert.equal(f.clicks,1);
+ assert.equal(f.token.reloads,0);
+});
+for(const [label,change] of [
+ ['focus',f=>{f.focus(false);f.focus(true);}],
+ ['visibility',f=>{f.visible(false);f.visible(true);}],
+]) test(`a synchronous ${label} round trip inside summary.focus invalidates that exact pad sample`,()=>{
+ const f=lifecyclePadRig();f.joycons();
+ const input=f.game.input,select=input.selectGamepad,previousPairs=[];
+ input.selectGamepad=function(pads,previous){previousPairs.push(previous);return select.call(this,pads,previous);};
+ let focuses=0,clicks=0;
+ f.dialog.querySelector=t=>{
+   assert.equal(t,'summary');
+   return {focus(){focuses++;if(focuses===1)change(f);},click(){clicks++;}};
+ };
+ f.sample();f.press(f.right,2);f.sample();
+ assert.equal(focuses,1);assert.equal(f.owner.focused,true);assert.equal(f.doc.hidden,false);
+ assert.equal(previousPairs.at(-1)?._inkwaveJoyconPair,true,'normal adjacent polls can reuse the synthetic pair');
+ assert.equal(clicks,0,'an invalidated A edge must not click after focus returns');
+ f.sample();
+ assert.equal(previousPairs.at(-1),null,'the interrupted poll must not restore its now-stale synthetic pair');
+ assert.equal(clicks,0,'the held A is inert on the first focused frame');
+ f.press(f.right,2,false);f.sample();f.press(f.right,2);f.sample();f.sample();
+ assert.equal(clicks,1,'after neutral, one new edge works without duplication');
+ assert.equal(f.token.reloads,0);
+});
+test('invalidation during a permitted result summary click also discards the old synthetic pair',()=>{
+ const f=lifecyclePadRig();f.joycons();
+ const input=f.game.input,select=input.selectGamepad,previousPairs=[];
+ input.selectGamepad=function(pads,previous){previousPairs.push(previous);return select.call(this,pads,previous);};
+ let clicks=0;
+ f.dialog.querySelector=()=>({focus(){},click(){clicks++;f.focus(false);f.focus(true);}});
+ f.sample();f.press(f.right,2);f.sample();assert.equal(clicks,1,'the legitimate click already happened');
+ f.sample();assert.equal(previousPairs.at(-1),null);assert.equal(clicks,1);
+ f.press(f.right,2,false);f.sample();f.press(f.right,2);f.sample();assert.equal(clicks,2);
+});
+test('a sheet superseded synchronously during pad focus cannot click or schedule another poll',()=>{
+ const f=lifecyclePadRig();let clicks=0;
+ f.dialog.querySelector=()=>({focus(){f.game.match={};},click(){clicks++;}});
+ f.sample();f.press(f.normal,0);f.sample();
+ assert.equal(clicks,0);
+ assert.equal(f.frames.size,0,'recheck the sheet owner before committing or scheduling');
+});
+test('result-pad retirement cancels an outstanding callback and releases only its own listeners',()=>{
+ const f=lifecyclePadRig(), sheet=f.renderer._iwResultSheet, detached=f.frames.values().next().value;
+ // Intercept the exact callbacks registered by the result watcher, not the
+ // independent PlatformLifecycle listeners which remain for the game.
+ const removed=[], originalRemove=f.env.removeEventListener.bind(f.env);
+ f.env.removeEventListener=(type,fn)=>{removed.push(type);originalRemove(type,fn);};
+ const docRemove=f.doc.removeEventListener.bind(f.doc);
+ f.doc.removeEventListener=(type,fn)=>{removed.push(type);docRemove(type,fn);};
+ sheet.stopPad();sheet.stopPad();detached();
+ assert.deepEqual(removed.sort(),['blur','pagehide','pageshow','visibilitychange']);
+ assert.equal(f.frames.size,0);
+ assert.equal(f.reads,0);
+ f.focus(false);assert.equal(f.owner.focused,false,'the canonical owner still gets blur');
+ assert.equal(f.clicks,0);assert.equal(f.token.reloads,0);
+});
+test('result-pad blocks a document lacking focus or with a throwing focus probe without a platform event',()=>{
+ const f=lifecyclePadRig();f.sample();f.focus(false,false);f.press(f.normal,0);f.sample();
+ assert.equal(f.clicks,0);
+ const before=f.reads, old=f.doc.hasFocus;f.doc.hasFocus=()=>{throw new Error('no focus probe');};
+ f.sample();assert.equal(f.reads,before);
+ f.doc.hasFocus=old;f.focus(true,false);f.sample();assert.equal(f.clicks,0);
+ f.press(f.normal,0,false);f.sample();f.press(f.normal,0);f.sample();assert.equal(f.clicks,1);
 });
 
 test('real ranked NetMatch wrapper enriches native guest result after judge notification; pending changes to counts without another frame or menu event',async()=>{

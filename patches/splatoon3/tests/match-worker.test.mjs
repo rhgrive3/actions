@@ -123,7 +123,7 @@ for (const hz of [60, 30, 20])
       sent = [],
       seen = [],
       held = new Set();
-    const queue = createMailbox((msg, buffers) => sent.push(structuredClone(msg, { transfer: buffers })));
+    const queue = createMailbox((msg) => sent.push(structuredClone(msg)));
     for (let i = 1; i <= hz; i++) {
       if (i % 2) held.add('KeyW');
       else held.clear();
@@ -136,9 +136,7 @@ for (const hz of [60, 30, 20])
     while (sent.length) {
       const { frames } = sent.shift();
       seen.push(...frames);
-      const buffers = [new ArrayBuffer(8), new ArrayBuffer(16)];
-      queue.complete(frames[0].id, frames.at(-1).id, buffers);
-      if (queue.queued) assert.equal(buffers[0].byteLength, 0);
+      queue.complete(frames[0].id, frames.at(-1).id);
     }
     assert.equal(seen.length, hz + 1);
     assert.equal(
@@ -152,9 +150,9 @@ for (const hz of [60, 30, 20])
       assert.equal(input.keys.has('KeyW'), i % 2 === 0);
       assert.equal(input.fire, i === 3);
     });
-    assert.throws(() => queue.complete(1, 1, []), /order/);
+    assert.throws(() => queue.complete(1, 1), /order/);
     queue.close();
-    assert.equal(queue.complete(1, 1, []), false);
+    assert.equal(queue.complete(1, 1), false);
   });
 
 test('再試合で前の試合の未送信入力と遅い応答を破棄する', () => {
@@ -1452,8 +1450,7 @@ function deadlineWorkerFixture({ capture, cells, fail = false }) {
     worker.once('error', reject);
     worker.on('message', message => {
       if (message.type === 'boot') {
-        const buffers = [new ArrayBuffer((cells + 12) * 8), new ArrayBuffer(256)];
-        worker.postMessage({ type: 'steps', frames: [{ id: 1, count: 1 }, { id: 2, count: 1 }], buffers }, buffers);
+        worker.postMessage({ type: 'steps', frames: [{ id: 1, count: 1 }, { id: 2, count: 1 }] });
       } else if (message.type === 'frame') frames.push(message);
       else if (message.type === 'error') errors.push(message);
       else if (message.type === 'fixture-state') resolve({ frames, errors, ...message });
@@ -1480,7 +1477,7 @@ test('Worker transfers a distinct frozen finish cutoff without changing either p
   assert.deepEqual(seen, {
     distinct: true, transfers: [0, 1, 2], offsets: [0, 0, 0],
     usedBytes: [(cells + 1) * 8, 32, cells * 8],
-    backingBytes: [(cells + 12) * 8, 256, cells * 8], detached: [true, true, true],
+    backingBytes: [(cells + 1) * 8, 32, cells * 8], detached: [true, true, true],
   });
   assert.equal(hasDeadline, false);
   assert.equal(dirty, 0);
