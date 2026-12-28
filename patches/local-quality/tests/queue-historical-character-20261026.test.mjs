@@ -42,8 +42,8 @@ const candidate=(rel,source)=>adaptBuildSource(rel,source,{wardrobe:false});
 // Only the frozen textual boundary uses the preceding composition. Runtime
 // geometry and pose cases below still compare the complete default pipeline.
 const weaponBudgetRelease=`    // The weapon in hand is replaced after this returns, so it stays held here.
-    const held = Object.keys(this.weapons);
-    for (const k of held.slice(0, Math.max(0, held.length - 2))) if (this.weapons[k] !== this.weapon) delete this.weapons[k];
+    const spare = Object.keys(this.weapons).filter(k => this.weapons[k] !== this.weapon);
+    for (const k of spare.slice(0, Math.max(0, spare.length - 1))) delete this.weapons[k];
 `,weaponBudgetTrim=`    trimWeaponDefs(function* () { for (const c of LIVE) yield* Object.values(c.weapons); yield w; });
 `;
 function historicalOwnerCandidate(rel,source,reviewedPreBobKnotGeo=false){

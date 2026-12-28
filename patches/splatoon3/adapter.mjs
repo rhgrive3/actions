@@ -545,8 +545,8 @@ export function adaptSource(rel, code) {
     // range: 14 matches grew the shapes from 26 to 64 MB, plus the GPU copy.
     code = replaceOnce(code, "import { getWeaponDef, getSubDef,", "import { getWeaponDef, trimWeaponDefs, getSubDef,", 'weapon model budget import');
     code = replaceOnce(code, '    this.weapons[kind] = w;\n    return w;\n', `    // The weapon in hand is replaced after this returns, so it stays held here.
-    const held = Object.keys(this.weapons);
-    for (const k of held.slice(0, Math.max(0, held.length - 2))) if (this.weapons[k] !== this.weapon) delete this.weapons[k];
+    const spare = Object.keys(this.weapons).filter(k => this.weapons[k] !== this.weapon);
+    for (const k of spare.slice(0, Math.max(0, spare.length - 1))) delete this.weapons[k];
     this.weapons[kind] = w;
     trimWeaponDefs(function* () { for (const c of LIVE) yield* Object.values(c.weapons); yield w; });
     return w;
@@ -1753,14 +1753,15 @@ export function animateWeapon(w, st) {`, 'Slosher liquid paired spring coefficie
       d.ink.userData.iwCompactFarVertices = true;
     }`, 'base weapon reference silhouettes and per-weapon models');
     code = replaceOnce(code, '    _cache.set(kind, d);\n  }\n  return _cache.get(kind);', '    cache.set(kind, d);\n  }\n  return cache.get(kind);', 'cache the corresponding held weapon definition');
-    code = replaceOnce(code, '  return cache.get(kind);\n}', `  // Most recently used last: trimWeaponDefs drops from the front.
-  const def = cache.get(kind); cache.delete(kind); cache.set(kind, def);
+    code = replaceOnce(code, '  return cache.get(kind);\n}', `  const def = cache.get(kind);
+  weaponDefUse.set(def, ++weaponDefUses);
   return def;
 }
 // All 162 models hold 70 MB, and as much again on the GPU. Keep every one that a
 // character carries and the most recent others; one takes about 23 ms to rebuild.
 // A model dropped while something still draws it only uploads again.
-const IDLE_WEAPON_DEFS = 16;
+const IDLE_WEAPON_DEFS = 16, weaponDefUse = new WeakMap();
+let weaponDefUses = 0;
 function* weaponDefShapes(d) {
   for (const v of Object.values(d)) if (v?.isBufferGeometry) yield v;
   for (const p of Object.values(d.parts || {})) if (p?.geo) yield p.geo;
@@ -1771,6 +1772,7 @@ export function trimWeaponDefs(instances) {
   for (let w of instances()) for (; w; w = w.left) held.add(w.def);
   const idle = [];
   for (const cache of [leftWeaponDefs, _cache]) for (const [key, def] of cache) if (!held.has(def)) idle.push([cache, key, def]);
+  idle.sort((a, b) => weaponDefUse.get(a[2]) - weaponDefUse.get(b[2])); // least recently used first
   const drop = idle.slice(0, Math.max(0, idle.length - IDLE_WEAPON_DEFS));
   if (!drop.length) return;
   for (const [cache, key] of drop) cache.delete(key);

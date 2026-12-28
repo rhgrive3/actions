@@ -553,6 +553,15 @@ async function runCatalog({ prefix, scenarios, modules, contentHash, footLayout,
   const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
   renderer.setSize(960, 720); renderer.setPixelRatio(1); document.body.appendChild(renderer.domElement);
   const gl = renderer.getContext(), debug = gl.getExtension('WEBGL_debug_renderer_info');
+  // The build frees both shader objects as soon as a program has linked. Read
+  // their compile status and source at the link itself, while they are attached.
+  const linkedShaders = new WeakMap(), linkProgram = gl.linkProgram;
+  gl.linkProgram = function (program) {
+    linkProgram.call(gl, program);
+    const row = {};
+    for (const shader of gl.getAttachedShaders(program)) row[gl.getShaderParameter(shader, gl.SHADER_TYPE) === gl.VERTEX_SHADER ? 'vertex' : 'fragment'] = { compiled: gl.getShaderParameter(shader, gl.COMPILE_STATUS) === true, source: gl.getShaderSource(shader) };
+    linkedShaders.set(program, row);
+  };
   const defaultDither = gl.isEnabled(gl.DITHER); gl.disable(gl.DITHER);
   // Read the same explicit single-sample framebuffer for every pair. Canvas
   // drawing buffers may rotate between render calls; preserve native shaders.
@@ -790,7 +799,7 @@ async function runCatalog({ prefix, scenarios, modules, contentHash, footLayout,
     if (coatingState?.level.value > 0) coating = effect(() => { const v = coatingState.level.value; coatingState.level.value = 0; return () => { coatingState.level.value = v; }; });
     if (scenario.name === 'gaze-face-actions') face = effect(() => { const v = ch.u.uGaze.value.clone(); ch.u.uGaze.value.set(0, 0, 0, 0); return () => ch.u.uGaze.value.copy(v); });
     renderer.render(scene, camera);
-    const compiled = p => ({ linked: !!p && !!gl.getProgramParameter(p.program, gl.LINK_STATUS), vertexCompiled: !!p && !!gl.getShaderParameter(p.vertexShader, gl.COMPILE_STATUS), fragmentCompiled: !!p && !!gl.getShaderParameter(p.fragmentShader, gl.COMPILE_STATUS) });
+    const compiled = p => ({ linked: !!p && !!gl.getProgramParameter(p.program, gl.LINK_STATUS), vertexCompiled: !!p && linkedShaders.get(p.program)?.vertex?.compiled === true, fragmentCompiled: !!p && linkedShaders.get(p.program)?.fragment?.compiled === true });
     const programs = renderer.info.programs.map(compiled), materials = [...drawn.values()].map(d => ({ type: d.material.type, mesh: d.mesh, ...compiled(d.program) }));
     if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()) throw Error('Native WebGL error/context loss');
     // Scene-owned special fists outlive the held pose and share immutable
@@ -848,7 +857,9 @@ async function runCatalog({ prefix, scenarios, modules, contentHash, footLayout,
           if (!program) throw Error('Missing actual draw vertex program: ' + (n.name || n.type));
           let programs = target.get(n);
           if (!programs) { programs = []; target.set(n, programs); }
-          programs.push({ type: material.type, vertex: gl.getShaderSource(program.vertexShader) });
+          const vertex = linkedShaders.get(program.program)?.vertex?.source;
+          if (!vertex) throw Error('Missing linked vertex source: ' + (n.name || n.type));
+          programs.push({ type: material.type, vertex });
         };
       });
       return () => { for (const [mesh, previous] of observers) mesh.onAfterRender = previous; };
