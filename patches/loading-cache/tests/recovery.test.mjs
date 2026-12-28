@@ -240,7 +240,8 @@ function stallFixture({ offline = false } = {}) {
     addEventListener(type, fn) { listeners.set(type, fn); }, removeEventListener() {} });
   vm.runInContext(source, context);
   return { api: context.window.__inkwaveRecovery, retry: elements['inkwave-startup-retry'], status: elements['inkwave-startup-status'], navigations,
-    get reloads() { return reloads; }, get waiting() { return queue.length; }, arrive: () => observe?.(),
+    get reloads() { return reloads; }, get waiting() { return queue.length; },
+    arrive: (entryType = 'resource', name = 'a.js') => observe?.({ getEntries: () => [{ entryType, name }] }),
     seconds(n) { for (let i = 0; i < n; i++) queue.shift()?.(); } };
 }
 test('a silent stall offers the button after 20 quiet seconds and never navigates by itself', async () => {
@@ -257,7 +258,20 @@ test('a stalled offline start opens the saved snapshot again; missing data still
   missing.retry.click({ preventDefault() {} }); await tick(); assert.equal(missing.reloads + missing.navigations.length, 0);
 });
 test('a loaded module graph ends the watch, and a late arrival takes the button away', () => {
-  const f = stallFixture(); f.seconds(5); f.api.loaded(); assert.equal(f.waiting, 0);
-  const late = stallFixture(); late.seconds(20); late.api.loaded(); assert.equal(late.retry.hidden, true);
+  const done = ['mark', 'inkwave:bootstrap-import-end'];
+  const f = stallFixture(); f.seconds(5); f.arrive('mark', 'inkwave:other'); f.arrive(...done); assert.equal(f.waiting, 0);
+  const late = stallFixture(); late.seconds(20); late.arrive('mark', 'inkwave:other'); assert.equal(late.retry.hidden, false, 'a mark is not loading'); late.arrive(...done); assert.equal(late.retry.hidden, true);
   const ready = stallFixture(); ready.api.ready(); assert.equal(ready.waiting, 0);
+});
+test('an arrival after the stall takes the advice back and keeps watching', () => {
+  const f = stallFixture(); f.seconds(20); assert.equal(f.retry.hidden, false);
+  f.arrive(); assert.equal(f.retry.hidden, true); assert.doesNotMatch(f.status.textContent, /止まっている/);
+  f.arrive(); assert.equal(f.waiting, 1, 'one watch only'); f.seconds(19); assert.equal(f.retry.hidden, true);
+  f.seconds(1); assert.equal(f.retry.hidden, false);
+});
+test('an error after an offline stall waits for the network, and a late arrival leaves its button', async () => {
+  const f = stallFixture({ offline: true }); f.seconds(20);
+  f.api.fail('TypeError: Failed to fetch dynamically imported module: a.js'); f.arrive();
+  assert.equal(f.retry.hidden, false); assert.match(f.status.textContent, /通信が戻って/);
+  f.retry.click({ preventDefault() {} }); await tick(); assert.equal(f.reloads + f.navigations.length, 0);
 });

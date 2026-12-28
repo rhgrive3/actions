@@ -143,6 +143,13 @@ const cacheProbe=async revision=>{
     workerReply:worker?await bounded(()=>new Promise(resolve=>{const c=new MessageChannel();c.port1.onmessage=e=>resolve({offlineReady:e.data.offlineReady});worker.postMessage({type:'INKWAVE_CACHE_STATUS'},[c.port2]);})):null,
   };
 };
+const recordStall=async page=>{
+  // A document that never committed cannot be evaluated either; keep the requests anyway.
+  result.stall={network:networkReport(page),cache:null};let timer;
+  const late=new Promise(resolve=>{timer=setTimeout(()=>resolve({observationError:'no answer in 20 s'}),20000);});
+  result.stall.cache=await Promise.race([page.evaluate(cacheProbe,revision).catch(e=>({observationError:String(e)})),late]);
+  clearTimeout(timer);
+};
 const waitMenu=async page=>{
   try {
     await page.waitForFunction(()=>{
@@ -161,14 +168,14 @@ const waitMenu=async page=>{
       bootMs:window.__inkwave?.bootMs??null,
       renderer:!!window.__G?.renderer,
     })).catch(e=>({observationError:String(e)}));
-    result.stall={network:networkReport(page),cache:await page.evaluate(cacheProbe,revision).catch(e=>({observationError:String(e)}))};
+    await recordStall(page);
     throw new Error('Interactive startup gate failed: '+JSON.stringify(observed),{cause:error});
   }
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve())));
 };
 const measure=async(page,label,action,pageErrors)=>{
   const receiptStart=receipts.length,errorStart=pageErrors.length;
-  await action();
+  try { await action(); } catch(error) { await recordStall(page); throw error; }
   await waitMenu(page);
   const capture=await page.evaluate(()=>{
     const startup=window.__inkwaveStartup?.snapshot?.()||null;
