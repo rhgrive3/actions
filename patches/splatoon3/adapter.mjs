@@ -541,6 +541,16 @@ export function adaptSource(rel, code) {
       'if (d.dual && d.inHandL) w.left = this._weaponInstance(d, true);',
       'if (d.dual && d.inHandL) w.left = this._weaponInstance(getWeaponDef(kind, true), true);',
       'use the matching left visual for asymmetric dualies');
+    // Weapon models outlived every match and every weapon tried in the practice
+    // range: 14 matches grew the shapes from 26 to 64 MB, plus the GPU copy.
+    code = replaceOnce(code, "import { getWeaponDef, getSubDef,", "import { getWeaponDef, trimWeaponDefs, getSubDef,", 'weapon model budget import');
+    code = replaceOnce(code, '    this.weapons[kind] = w;\n    return w;\n', `    // The weapon in hand is replaced after this returns, so it stays held here.
+    const held = Object.keys(this.weapons);
+    for (const k of held.slice(0, Math.max(0, held.length - 2))) if (this.weapons[k] !== this.weapon) delete this.weapons[k];
+    this.weapons[kind] = w;
+    trimWeaponDefs(function* () { for (const c of LIVE) yield* Object.values(c.weapons); yield w; });
+    return w;
+`, 'release weapons this character no longer carries');
     // Share the native weapon LOD decision before contact poses run. Move its
     // existing selection/geometry preparation; do not copy its distance rule.
     code = replaceOnce(code, '  _animWeapon(dt, s, w) {',
@@ -1743,6 +1753,31 @@ export function animateWeapon(w, st) {`, 'Slosher liquid paired spring coefficie
       d.ink.userData.iwCompactFarVertices = true;
     }`, 'base weapon reference silhouettes and per-weapon models');
     code = replaceOnce(code, '    _cache.set(kind, d);\n  }\n  return _cache.get(kind);', '    cache.set(kind, d);\n  }\n  return cache.get(kind);', 'cache the corresponding held weapon definition');
+    code = replaceOnce(code, '  return cache.get(kind);\n}', `  // Most recently used last: trimWeaponDefs drops from the front.
+  const def = cache.get(kind); cache.delete(kind); cache.set(kind, def);
+  return def;
+}
+// All 162 models hold 70 MB, and as much again on the GPU. Keep every one that a
+// character carries and the most recent others; one takes about 23 ms to rebuild.
+// A model dropped while something still draws it only uploads again.
+const IDLE_WEAPON_DEFS = 16;
+function* weaponDefShapes(d) {
+  for (const v of Object.values(d)) if (v?.isBufferGeometry) yield v;
+  for (const p of Object.values(d.parts || {})) if (p?.geo) yield p.geo;
+}
+export function trimWeaponDefs(instances) {
+  if (_cache.size + leftWeaponDefs.size <= IDLE_WEAPON_DEFS) return;
+  const held = new Set();
+  for (let w of instances()) for (; w; w = w.left) held.add(w.def);
+  const idle = [];
+  for (const cache of [leftWeaponDefs, _cache]) for (const [key, def] of cache) if (!held.has(def)) idle.push([cache, key, def]);
+  const drop = idle.slice(0, Math.max(0, idle.length - IDLE_WEAPON_DEFS));
+  if (!drop.length) return;
+  for (const [cache, key] of drop) cache.delete(key);
+  const kept = new Set();
+  for (const cache of [leftWeaponDefs, _cache]) for (const def of cache.values()) for (const g of weaponDefShapes(def)) kept.add(g);
+  for (const [, , def] of drop) for (const g of weaponDefShapes(def)) if (!kept.has(g)) g.dispose();
+}`, 'bounded weapon model cache');
     code = replaceOnce(code, 'export function animateWeapon(w, st) {', 'export function animateWeapon(w, st) {\n  const pose = w.def.parts?.canopy ? { ...st, near: true } : st;\n  animateNativeWeapon(w, pose);\n  if (w.def.animate && pose.near !== false) w.def.animate(w, pose);\n}\nfunction animateNativeWeapon(w, st) {', 'per-weapon part animation after the native family channels');
     code = replaceOnce(code, '    if (ft >= 0.15 && ft - dt < 0.15) w.drumW += 34;', '    const release = st.flickReleaseTime ?? 0.15;\n    if (ft >= release && ft - dt < release) w.drumW += 34;', 'roller drum release impulse');
     code = replaceOnce(code, 'const BUILDERS = { shooter: buildShooter, roller: buildRoller,', 'const BUILDERS = { shooter: buildShooter, roller: () => rollerFoldModel(rollerModel(buildRoller())),', 'roller drum proportions and articulated middle hinge');
