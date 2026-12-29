@@ -1,9 +1,21 @@
 // The last 90 seconds before the graphics connection is lost, one row a second.
 // The short ring also keeps bursts that disappear between one-second samples.
 // No GL queries, object allocation or scene traversal on the frame path.
-const FRAME_COLUMNS = ['atMs', 'gapMs', 'calls', 'triangles', 'textures', 'geometries', 'programs', 'shots', 'inkInstances', 'inkShapeBytesTotal', 'scalePct'];
+// Where the picture was drawn from, so a heavy view can be drawn again elsewhere.
+// Position in metres, angles in degrees. form: 1 squid, 2 submerged, 4 climbing.
+const VIEW_COLUMNS = ['camX', 'camY', 'camZ', 'yaw', 'pitch', 'form'];
+function writeView(G, out, i) {
+  const m = G?.camera?.matrixWorld?.elements, a = G?.local;
+  out[i++] = m ? Math.round(m[12] * 100) / 100 : NaN;
+  out[i++] = m ? Math.round(m[13] * 100) / 100 : NaN;
+  out[i++] = m ? Math.round(m[14] * 100) / 100 : NaN;
+  out[i++] = m ? Math.round(Math.atan2(-m[8], -m[10]) * 1800 / Math.PI) / 10 : NaN;
+  out[i++] = m ? Math.round(Math.asin(Math.max(-1, Math.min(1, -m[9]))) * 1800 / Math.PI) / 10 : NaN;
+  out[i] = a ? (a.form === 'squid' ? 1 : 0) + (a.submerged ? 2 : 0) + (a.climbing ? 4 : 0) : NaN;
+}
+const FRAME_COLUMNS = ['atMs', 'gapMs', 'calls', 'triangles', 'textures', 'geometries', 'programs', 'shots', 'inkInstances', 'inkShapeBytesTotal', 'scalePct', ...VIEW_COLUMNS];
 const FRAME_COUNT = 120;
-export const FLIGHT_COLUMNS = Object.freeze(['s', 'frames', 'longestMs', 'jsMs', 'calls', 'ktris', 'textures', 'geometries', 'programs', 'workerLag', 'shots', 'scale', 'hidden']);
+export const FLIGHT_COLUMNS = Object.freeze(['s', 'frames', 'longestMs', 'jsMs', 'calls', 'ktris', 'textures', 'geometries', 'programs', 'workerLag', 'shots', 'scale', 'hidden', ...VIEW_COLUMNS]);
 const KEEP = 90;
 // Three's cache misses and disposals are sparse. Store only numeric IDs,
 // byte counts and known codes. Weak keys must never keep a scene alive.
@@ -132,6 +144,7 @@ export function createFlightLog({ world, env = globalThis, now = () => env.perfo
     recent[i++] = ink?.metrics?.active ?? -1;
     recent[i++] = ink?.uploadedShapeBytes ?? -1;
     recent[i++] = Math.round((G.game?.R?.dynScale ?? 1) * 100);
+    writeView(G, recent, i);
     cursor = (cursor + 1) % FRAME_COUNT;
     used = Math.min(used + 1, FRAME_COUNT);
   }
@@ -144,14 +157,16 @@ export function createFlightLog({ world, env = globalThis, now = () => env.perfo
     return { columns: FRAME_COLUMNS.slice(), rows };
   }
   const rows = []; let last = null, timer = null, sampledAt = null;
+  const view = VIEW_COLUMNS.map(() => NaN);
   const sample = () => {
     const G = world(), game = G?.game, driver = game?.platform?.driver, info = G?.renderer?.info;
     if (!driver || !info) return;
     const at = sampledAt = now(), here = { frames: driver.metrics.frames, work: game._iwWorkAcc || 0, n: game._iwWorkN || 0 };
     const w = game.matchWorkerStats, n = last ? here.n - last.n : 0;
+    if (last) writeView(G, view, 0);
     if (last) rows.push([Math.round(at / 1000), here.frames - last.frames, Math.round((driver.metrics.longest || 0) * 1000), n > 0 && here.work >= last.work ? Math.round((here.work - last.work) * 10000 / n) / 10 : null,
       info.render?.calls ?? null, Math.round((info.render?.triangles || 0) / 1000), info.memory?.textures ?? null, info.memory?.geometries ?? null, info.programs?.length ?? null,
-      w?.state === 'running' ? w.sentTicks - w.ticks : null, G.projectiles?.list?.length ?? null, Math.round((game.R?.dynScale ?? 1) * 100) / 100, env.document?.hidden ? 1 : 0]);
+      w?.state === 'running' ? w.sentTicks - w.ticks : null, G.projectiles?.list?.length ?? null, Math.round((game.R?.dynScale ?? 1) * 100) / 100, env.document?.hidden ? 1 : 0, ...view.map(v => Number.isNaN(v) ? null : v)]);
     if (rows.length > KEEP) rows.shift();
     driver.metrics.longest = 0; last = here;
   };
@@ -161,6 +176,9 @@ export function createFlightLog({ world, env = globalThis, now = () => env.perfo
     stop() { if (timer !== null) env.clearInterval?.(timer); timer = null; },
   };
 }
+
+// The build that was running: its files are served from a folder named after it.
+export const buildRevision = doc => /\/_versions\/([0-9a-f]{12})/.exec(doc?.baseURI || '')?.[1] ?? null;
 
 // Practice uses the shared gameplay canvas but is not a native arena. Keep
 // this incident separate from the native safety tier and its last-loss record.
@@ -239,7 +257,7 @@ export function createPracticeGraphicsDiagnostics({ game, G, env = globalThis, o
     if (!borrowed || source.lastAt?.() == null || at - source.lastAt() >= SAME_LOSS_MS) source?.sample();
     const value = last = {
       v: 1, lossId: (env.performance?.timeOrigin || wall) + ':' + Math.round(at) + ':' + (++seq),
-      at: wall, atMs: Math.round(at), mode: 'practice', stage: 'range', hidden: !!env.document?.hidden,
+      at: wall, revision: buildRevision(env.document), atMs: Math.round(at), mode: 'practice', stage: 'range', hidden: !!env.document?.hidden,
       columns: FLIGHT_COLUMNS, log: rows() ?? [], events: events(at) ?? [],
     };
     const saved = persist(value);

@@ -45,8 +45,10 @@ test('an immediate practice loss records frames rendered since entry before the 
   f.game.platform.driver.metrics.frames=200;
   enter(f);
   f.game.platform.driver.metrics.frames+=2;
+  f.env.document.baseURI='https://game.test/_versions/'+'0123456789abcdef'.repeat(4)+'/';
   f.at(35); f.diag.lost();
-  const {columns,log}=lastPracticeContextLoss(f.env);
+  const {columns,log,revision}=lastPracticeContextLoss(f.env);
+  assert.equal(revision,'0123456789ab','the build that was running');
   assert.equal(log.length,1);
   assert.deepEqual(['frames','calls','textures'].map(key=>log[0][columns.indexOf(key)]),[2,5,15]);
   f.diag.dispose();

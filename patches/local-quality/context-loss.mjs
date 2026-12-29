@@ -2,7 +2,7 @@
 // stages and the record of the last losses. Its own module, because the page owner
 // needs it from startup, long before the native stage bundle is loaded.
 import { getPlatformLifecycle } from './platform-lifecycle.mjs';
-import { createFlightLog, FLIGHT_COLUMNS } from './flight-log.mjs';
+import { buildRevision, createFlightLog, FLIGHT_COLUMNS } from './flight-log.mjs';
 import { estimateGpuMemory } from './gpu-memory-estimate.mjs';
 
 const STORAGE_KEY = 'inkwave.nativeGpuSafety';
@@ -148,8 +148,20 @@ export function recordNativeContextLoss(store = storage(), now = Date.now()) {
 
 const NOTE_CLASS = 'iw-native-gpu-note';
 
-// The build that was running: its files are served from a folder named after it.
-const buildRevision = doc => /\/_versions\/([0-9a-f]{12})/.exec(doc?.baseURI || '')?.[1] ?? null;
+// Safari keeps the pixels of ordinary 2D canvases in the same graphics process as
+// WebGL. A small painted canvas that comes back empty means that the whole process
+// went away; one that is still painted means that only this game's context was lost.
+// It is read only after a loss, and each read needs its own canvas: a browser may
+// answer a second read from a copy.
+function paintedMarker(doc) {
+  try {
+    const canvas = doc.createElement('canvas');
+    canvas.width = canvas.height = 4;
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, 4, 4);
+    return () => { try { return g.getImageData(1, 1, 1, 1).data[3] ? 'kept' : 'cleared'; } catch { return null; } };
+  } catch { return () => null; }
+}
 
 /** The last loss on this device, for the on-screen note and the debug export. */
 export function lastNativeContextLoss(store = storage()) {
@@ -186,6 +198,7 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
   const flight = world ? createFlightLog({ world, env }).start() : null, game = world?.()?.game;
   if (game && flight) game.flightLog = flight;
   const trace = watch.trace = flight?.trace;
+  const atLoss = trace && paintedMarker(env.document), atReady = trace && paintedMarker(env.document);
   const off = trace && on ? [
     on('splatted', e => trace.event('splatted', e?.victim, e?.attacker, world()?.match)),
     on('respawn', e => trace.event('respawn', e?.actor, null, world()?.match)),
@@ -219,12 +232,13 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
     const loss = { at, revision: buildRevision(doc), background, hidden: !!doc?.hidden, sinceShownS: back === null ? null : Math.round(back / 1000), pageAgeS: Math.round((env.performance?.now?.() ?? 0) / 1000), native, message: event?.statusMessage || null, ...detail, ...circumstances, ...before, ...safety };
     if (trace) {
       const renderer = game?.R;
-      loss.telemetry = { ...flight.telemetry(), atMs, event: event?.type ?? 'webglcontextlost',
+      loss.telemetry = { ...flight.telemetry(), atMs, otherCanvas: atLoss(), event: event?.type ?? 'webglcontextlost',
         eventTimeStamp: event?.timeStamp ?? null, visibility: doc?.visibilityState ?? null,
         renderer: renderer?._contextResuming ? 'resuming' : renderer?._contextLostInMatch ? 'stopped' : 'waiting' };
       watch.ready = () => {
         if (loss.telemetry.readyMs != null) return;
         loss.telemetry.readyMs = clock();
+        loss.telemetry.otherCanvasReady = atReady();
         // Another tab or another loss may now own the saved record.
         const saved = lastNativeContextLoss(store);
         if (saved?.at === at && saved.telemetry?.atMs === atMs) {
