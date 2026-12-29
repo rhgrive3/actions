@@ -344,6 +344,35 @@ function portraitModeProtected(showcase, overlayModes, G) {
     || liveMatchPortraitProtected(G);
 }
 
+// Every portrait mounts its own hair and drops it again, and with it the only
+// users of its shaders: choosing a weapon compiled the same four each time.
+// Keep one portrait's programs for the next, until the next battle.
+const heldPrograms = new WeakMap();
+
+function releaseHeldPrograms(showcase) {
+  const held = heldPrograms.get(showcase);
+  if (!held) return;
+  heldPrograms.delete(showcase);
+  for (const program of held.programs) held.release(program);
+}
+
+function holdPrograms(showcase, root) {
+  const renderer = showcase.r, release = renderer?.info?._iwReleaseProgram;
+  if (!release || !root?.traverse) return;
+  const programs = new Set();
+  root.traverse(object => {
+    for (const material of [object.material].flat()) {
+      // Three renames the shaders of a ShaderMaterial once it is gone.
+      if (!material || material.isShaderMaterial || !renderer.properties.has(material)) continue;
+      renderer.properties.get(material).programs?.forEach(program => programs.add(program));
+    }
+  });
+  if (!programs.size) return;   // never drawn: keep what the last one left
+  for (const program of programs) program.usedTimes++;
+  releaseHeldPrograms(showcase);
+  heldPrograms.set(showcase, { programs, release });
+}
+
 function clearPortraitPointers(showcase) {
   showcase._portraitPreparedCharacter = null;
   showcase._portraitActiveCharacter = null;
@@ -354,6 +383,7 @@ function clearPortraitPointers(showcase) {
   showcase._lockerPortraitCharacter = null;
   if (locker) {
     showcase.scene.remove(locker.root);
+    holdPrograms(showcase, locker.root);
     locker.dispose?.();
   }
 }
@@ -414,6 +444,7 @@ function suspendPortraitTask(showcase, overlayModes, G) {
     showcase._portraitTask = null;
   }
   if (showcase._portraitJob) requeuePortraitJob(showcase, showcase._portraitJob);
+  releaseHeldPrograms(showcase);
   return true;
 }
 
@@ -447,6 +478,9 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
     Showcase.prototype.hide = function hideWithPortraitGuard() {
       const result = nativeHide.apply(this, arguments);
       suspendPortraitTask(this, overlayModes, G);
+      // Equipping on the weapon screen hides the unused stage too. A battle
+      // closes its screen first, so nothing is carried into one.
+      if (G.game?.menus?.current !== 'loadout') releaseHeldPrograms(this);
       return result;
     };
   }
@@ -710,6 +744,7 @@ export function installPortraitWork(Showcase, G, copyCanvas, overlayModes) {
     this._portraitInFlight?.clear();
     clearLateProfileWait(this);
     clearPortraitPointers(this);
+    releaseHeldPrograms(this);
     for (const key of ['_portraitCharacter', '_portraitOtherCharacter']) {
       const character = this[key];
       if (!character) continue;

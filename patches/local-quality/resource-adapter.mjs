@@ -250,6 +250,9 @@ export function adaptResourceSource(rel, code, replace) {
       '\t\tgl.deleteShader( glVertexShader );\n\t\tgl.deleteShader( glFragmentShader );\n\t\tself.vertexShader = self.fragmentShader = glVertexShader = glFragmentShader = null;', 'free the shader sources of linked programs');
     for (const name of ['glVertexShader', 'glFragmentShader'])
       patch(`const ${name} = WebGLShader(`, `let ${name} = WebGLShader(`, 'shader held only until it is linked');
+    // portrait-work.mjs keeps the programs of one portrait for the next.
+    patch('\t\t\tinfo.programs = programCache.programs;', '\t\t\tinfo.programs = programCache.programs;\n\t\t\tinfo._iwReleaseProgram = programCache.releaseProgram;',
+      'release a held program');
     // Upload through Three's own caches so disposal, first draw and context
     // replacement share ownership. An index upload must not edit a live VAO.
     const textureDoc = '/**\n\t\t * Initializes the given texture.';
