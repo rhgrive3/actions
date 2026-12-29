@@ -104,7 +104,7 @@ test('native listener runs with exactly unchanged record and safety when the sha
   watchNativeContextLoss(canvas,()=>true,{env:{...f.env,document:{hidden:false}},now:()=>101100,shownAt:()=>null,describe:()=>({stage:'inkblot'})});
   canvas.dispatchEvent(new Event('webglcontextlost'));
   assert.equal(JSON.parse(store.getItem('inkwave.nativeGpuSafety')).tier,2);
-  assert.deepEqual(JSON.parse(store.getItem('inkwave.nativeGpuLoss')),{at:101100,background:false,hidden:false,sinceShownS:null,pageAgeS:1,tier:2,tierBefore:1,requestedTier:2,tierStatus:'saved',stage:'inkblot',native:true,message:null,
+  assert.deepEqual(JSON.parse(store.getItem('inkwave.nativeGpuLoss')),{at:101100,revision:null,background:false,hidden:false,sinceShownS:null,pageAgeS:1,tier:2,tierBefore:1,requestedTier:2,tierStatus:'saved',stage:'inkblot',native:true,message:null,
     earlier:[[100,'inkblot',null,null,null,null,null,1,null]]});
   assert.equal(lastPracticeContextLoss(f.env),null);f.diag.dispose();
 });

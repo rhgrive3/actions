@@ -148,6 +148,9 @@ export function recordNativeContextLoss(store = storage(), now = Date.now()) {
 
 const NOTE_CLASS = 'iw-native-gpu-note';
 
+// The build that was running: its files are served from a folder named after it.
+const buildRevision = doc => /\/_versions\/([0-9a-f]{12})/.exec(doc?.baseURI || '')?.[1] ?? null;
+
 /** The last loss on this device, for the on-screen note and the debug export. */
 export function lastNativeContextLoss(store = storage()) {
   try { return JSON.parse(store?.getItem(LOSS_KEY) || 'null'); } catch { return null; }
@@ -213,7 +216,7 @@ export function watchNativeContextLoss(canvas, isNative, { env = globalThis, des
       flight.sample(); before = { columns: FLIGHT_COLUMNS, log: flight.rows(), recentFrames: flight.recentFrames() };
       try { const G = world(); before.memory = estimateGpuMemory(G, G.game?.R); } catch { /* the stage is half built */ }
     }
-    const loss = { at, background, hidden: !!doc?.hidden, sinceShownS: back === null ? null : Math.round(back / 1000), pageAgeS: Math.round((env.performance?.now?.() ?? 0) / 1000), native, message: event?.statusMessage || null, ...detail, ...circumstances, ...before, ...safety };
+    const loss = { at, revision: buildRevision(doc), background, hidden: !!doc?.hidden, sinceShownS: back === null ? null : Math.round(back / 1000), pageAgeS: Math.round((env.performance?.now?.() ?? 0) / 1000), native, message: event?.statusMessage || null, ...detail, ...circumstances, ...before, ...safety };
     if (trace) {
       const renderer = game?.R;
       loss.telemetry = { ...flight.telemetry(), atMs, event: event?.type ?? 'webglcontextlost',

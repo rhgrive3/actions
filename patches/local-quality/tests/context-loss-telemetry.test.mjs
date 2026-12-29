@@ -25,7 +25,7 @@ test('the same page clock joins buffer and texture submission, geometry ownershi
     value: { setItem(k, v) { store.set(k, v); }, getItem(k) { return store.get(k); } } });
   t.after(() => { if (old) Object.defineProperty(globalThis, 'localStorage', old); else delete globalThis.localStorage; });
   let clock = 100;
-  const env = { performance: { now: () => clock }, document: { visibilityState: 'visible' } };
+  const env = { performance: { now: () => clock }, document: { visibilityState: 'visible', baseURI: 'https://game.test/_versions/' + '0123456789abcdef'.repeat(4) + '/' } };
   const actors = [{ name: 'private' }, {}], info = { render: { frame: 3, calls: 1 }, memory: { geometries: 0 } };
   const G = { game: { _iwBreakdown: true, R: { _contextResuming: true } }, renderer: { info }, match: { actors } };
   const stop = watchNativeContextLoss(canvas, () => false, {
@@ -66,6 +66,7 @@ test('the same page clock joins buffer and texture submission, geometry ownershi
   const saved = () => JSON.parse(store.get('inkwave.nativeGpuLoss'));
   const record = saved(), log = record.telemetry;
   assert.equal(record.message, event.statusMessage);
+  assert.equal(record.revision, '0123456789ab', 'the build that was running');
   assert.deepEqual([log.atMs, log.visibility, log.renderer, log.lastFrameMs, log.lastDrawMs], [170,'visible','resuming',125,110]);
   assert.equal(log.event, 'webglcontextlost');
   assert.deepEqual(log.events.rows, [[114,2,1,'splatted',0,1],[130,4,2,'respawn',0,-1]]);
