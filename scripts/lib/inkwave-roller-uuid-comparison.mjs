@@ -34,8 +34,10 @@ export const UUID_COMPARISON = Object.freeze({
   // call that uploads an ink batch before its first draw. #2380 releases linked shader sources, and
   // #2379 traces uploads, registrations and disposal (no RNG use). #2382 keeps
   // a texture's cache key while the fourteen settings it is made of are the
-  // same (no RNG use). Further Three composition changes need a fresh review.
-  composedModule: '594bd770341c4da648fa8f1c7805efce8f46319a41e86c3c9940eef72e172f9a',
+  // same (no RNG use). #2387 exposes releaseProgram on renderer.info so a
+  // portrait's programs can be held (no RNG use). Further Three composition
+  // changes need a fresh review.
+  composedModule: '35265f0eded5bdd23efdf91a82d646b25e33583037c34f701ce8401c3c79b5b0',
   raw: '6e3595cd58d4704e8fc823e6c9f6b85a955dd56e5448561444d04176e283cf45',
   isolated: 'fd6aba4bb49e5544f860931c8379242980552c3bc6e453a850d356bf4db99760',
   relativePath: 'vendor/three/build/three.module.js',
