@@ -477,7 +477,7 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
   if (canMountToolbar) {
     bar=doc.createElement('div');
     bar.id='inkwave-debug-ab-controls';
-    bar.style.cssText='position:fixed;top:48px;right:6px;z-index:10001;display:flex;flex-wrap:wrap;gap:5px;max-width:54vw;justify-content:flex-end;pointer-events:auto';
+    bar.style.cssText='position:fixed;top:48px;right:6px;z-index:10001;display:flex;flex-wrap:wrap;gap:5px;max-width:54vw;max-height:calc(100% - 56px);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;justify-content:flex-end;pointer-events:auto';
     bar.addEventListener('pointerdown',e=>e.stopPropagation());
     const select=doc.createElement('select');
     select.id='inkwave-debug-density';
@@ -544,7 +544,8 @@ export function installDebugAB({ probe, tracer, game, env=globalThis,
       ['parts',ja?'③ 自動で内訳（約1分）':'③ Auto breakdown (1 min)'],
       ['deep',ja?'④ インクと待ち時間（約1分）':'④ Ink and waiting (1 min)'],
       ['pace',ja?'⑤ 合図を待たずに描く比較（遊びながら約45秒）':'⑤ Early frame start, while playing (45 s)'],
-      ['stall',ja?'⑥ カクつきの内訳（遊びながら約45秒）':'⑥ What the stalls are, while playing (45 s)']]) {
+      ['stall',ja?'⑥ カクつきの内訳（遊びながら約45秒）':'⑥ What the stalls are, while playing (45 s)'],
+      ['worker',ja?'⑦ 試合Worker詳細（遊びながら約45秒）':'⑦ Match Worker details (45 s)']]) {
     const breakdown=doc.createElement('button');
     breakdown.type='button';breakdown.dataset.debugBreakdown=set;
     breakdown.textContent=label;

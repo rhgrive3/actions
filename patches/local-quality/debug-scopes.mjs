@@ -3,7 +3,7 @@
 // self = time in a scope without the scopes inside it, so self times add up.
 const holder = (object, name) => { let o = object; while (o && !Object.hasOwn(o, name)) o = Object.getPrototypeOf(o); return o; };
 
-export function createScopes(now) {
+export function createScopes(now, onCall = null) {
   const undo = [], missing = [], wrapped = new Set();
   // A step can call raycast thousands of times. Reuse stack slots by
   // depth so timing a hot loop does not allocate one object per call.
@@ -19,7 +19,7 @@ export function createScopes(now) {
       let nested = false;
       for (let n = up; n; n = n.up) if (n.label === label) { nested = true; break; }
       row[0] += ms - node.inner; row[2]++;
-      if (!nested) { row[1] += ms; if (ms > row[3]) row[3] = ms; }
+      if (!nested) { onCall?.(label, self, ms, up?.label); row[1] += ms; if (ms > row[3]) row[3] = ms; }
     }
   }
   return {
@@ -34,6 +34,8 @@ export function createScopes(now) {
         const old = owner[name], own = Object.hasOwn(owner, name);
         if (!each && wrapped.has(old)) { found = true; continue; }
         const timed = Object.assign(function () { return run(label, old, this, arguments); }, old);
+        // Native physics checks this marker to retain its fast LOS and ground paths.
+        Object.defineProperty(timed, Symbol.for('inkwave.profilerWrappedOriginal'), { value: old });
         try { owner[name] = timed; } catch { /* frozen */ }
         if (owner[name] !== timed) continue;
         found = true; wrapped.add(timed); undo.push(() => { if (owner[name] !== timed) return; if (own) owner[name] = old; else delete owner[name]; });

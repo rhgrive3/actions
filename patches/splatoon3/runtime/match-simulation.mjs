@@ -26,6 +26,7 @@ import { prepareSourceBanks } from '../../local-quality/source-motion-loader.mjs
 import { withoutUnseenBones } from '../../local-quality/unseen-source-bones.mjs';
 import { releasePreparedNavTopologyScratch } from './ranked/nav-reachability.mjs';
 import { beginTurfIntro } from './turf-intro-camera.mjs';
+import { createWorkerSteps } from '../../local-quality/debug-worker-steps.mjs';
 import { createScopes, wrapSimulation, fixedWork } from '../../local-quality/debug-scopes.mjs';
 import {
   applyMap,
@@ -539,11 +540,18 @@ function packSpawnArmor(armor) {
 
 // Only the on-device measurement asks for scopes; every other message removes them.
 function frame(frames, tag = 0, timelineTag = null, detail = null) {
+  const mode = !verify && tag && detail?.worker;
+  if (frame.profile && (!mode || frame.profile.deep !== (mode === 'deep'))) {
+    frame.profile.restore();
+    frame.profile = null;
+  }
   if (!detail?.scopes !== !frame.scopes) {
     frame.scopes?.restore();
     frame.scopes = detail?.scopes ? createScopes(() => performance.now()) : null;
     if (frame.scopes) wrapSimulation(frame.scopes, G);
   }
+  if (mode && !frame.profile) frame.profile = createWorkerSteps(G, mode === 'deep', () => performance.now(), () => atlasUsed * 8);
+  const profile = frame.profile, worker = profile?.begin();
   const timing = tag || timelineTag;
   const start = timing ? performance.now() : 0;
   frame.rows?.begin();
@@ -559,6 +567,7 @@ function frame(frames, tag = 0, timelineTag = null, detail = null) {
     count += entry.count;
   });
   const stepped = timing ? performance.now() : 0;
+  profile?.packing(stepped);
   const { match: m, paint } = G;
   const d = frames.at(-1);
   const result = { type: 'frame', first: frames[0].id, id: d.id, count };
@@ -568,7 +577,9 @@ function frame(frames, tag = 0, timelineTag = null, detail = null) {
   }
   else {
     const cells = dirtyCells(paint);
+    profile?.mark('cells');
     const atlas = finishAtlas();
+    profile?.mark('atlas');
     Object.assign(result, {
       cells,
       atlas,
@@ -606,7 +617,7 @@ function frame(frames, tag = 0, timelineTag = null, detail = null) {
       paintTime: paint.clock,
       version: paint.version,
       counts: paint.counts,
-      actors: m.actors.map((a) => ({
+      actors: (profile?.mark('meta'), m.actors.map((a) => ({
         body: packActor(a),
         hud: readWorkerHudActor(a, m.local, G.time),
         jump: a.superJumpState && fields(a.superJumpState),
@@ -623,8 +634,8 @@ function frame(frames, tag = 0, timelineTag = null, detail = null) {
         visible: a.character.root.visible,
         root: a.character.root.position.toArray(),
         rotation: a.character.root.quaternion.toArray(),
-      })),
-      bombs: G.projectiles.bombs.map((b) => ({
+      }))),
+      bombs: (profile?.mark('actors'), G.projectiles.bombs.map((b) => ({
         id: shotId(b),
         body: fields(b),
         owner: m.actors.indexOf(b.owner),
@@ -636,19 +647,21 @@ function frame(frames, tag = 0, timelineTag = null, detail = null) {
         offset: b.s3Model?.root.position.toArray(),
         scale: b.s3Model?.root.scale.toArray(),
         intensity: b.body?.material?.emissiveIntensity,
-      })),
-      weaponCanopyFlights: snapshotWeaponCanopies(m,G.projectiles),
-      shots: G.projectiles.list.map((p) => {
+      }))),
+      weaponCanopyFlights: (profile?.mark('bombs'), snapshotWeaponCanopies(m,G.projectiles)),
+      shots: (profile?.mark('canopies'), G.projectiles.list.map((p) => {
         const row = { id: shotId(p), body: packWeaponShot(p), owner: m.actors.indexOf(p.owner) };
         const weaponVisual = snapshotWeaponShot(p);
         if (weaponVisual) row.weaponVisual = weaponVisual;
         const drop = wallDropView(p);
         if (drop) row.wallDrop = drop;
         return row;
-      }),
+      })),
     });
+    profile?.mark('shots');
     const worldModels = snapshotWorkerWorldModels(m,G.projectiles,undefined,result);
     if (worldModels) result.worldModels = worldModels;
+    profile?.mark('world');
     const flyingEffects = snapshotFlyingEffects(G.projectiles, shotId);
     if (flyingEffects) result.flyingEffects = flyingEffects;
     const aimId = m.local?.specialActive?.id;
@@ -657,7 +670,9 @@ function frame(frames, tag = 0, timelineTag = null, detail = null) {
       if (preview) result.specialAimPreview = preview;
     }
   }
+  profile?.mark('effects');
   if (result.cells && frame.rows) result.rows = frame.rows.take();
+  profile?.mark('rows');
   if (timing) {
     const post = performance.now(), origin = performance.timeOrigin;
     if (timelineTag) result.workerTimeline = { token: timelineTag, enter: start, stepped, post,
@@ -666,13 +681,17 @@ function frame(frames, tag = 0, timelineTag = null, detail = null) {
         (result.rows?.num.buffer.byteLength || 0) };
     if (tag) result.profilerTimes = { tag, sim:stepped-start, pack:post-stepped, service:post-start,
       entryEpoch:Number.isFinite(origin) ? origin+start : null, postEpoch:Number.isFinite(origin) ? origin+post : null,
+      ...(worker && { worker }),
       ...(frame.scopes && { scopes: frame.scopes.take(), missing: frame.scopes.missing }), ...(detail?.speed && { speed: fixedWork(() => performance.now(), 3) }) };
   }
   const transfer = result.cells ? [result.cells.buffer, result.atlas.buffer] : [];
   if (result.rows) transfer.push(result.rows.num.buffer);
   if (result.deadline) transfer.push(result.deadline.cells.buffer);
   if (result.flyingEffects?.detached) transfer.push(result.flyingEffects.detached.buffer);
+  const sending = profile ? performance.now() : 0;
   self.postMessage(result, transfer);
+  // The reply has left. Piggyback the API duration on the next reply.
+  if (profile) profile.posted(result.id, performance.now() - sending);
   if (paint.inkDirty)
     Object.assign(paint.inkDirty, { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity, full: false });
   deadline = null;

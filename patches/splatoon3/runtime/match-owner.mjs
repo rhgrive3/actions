@@ -225,6 +225,7 @@ export function prepare(game, G, m, flow, mode, { reuseTurfPack = true } = {}) {
         timing.oldestQueued=pending.get(message.frames[0].id)?.sent;
         trace.dispatch(message,[],timing,()=>worker.postMessage(message));
       } else worker.postMessage(message);
+      game._iwDebugPhases?.sent?.(message.profilerTag);
     });
     function close(settle = true) {
       if (disposed) return;

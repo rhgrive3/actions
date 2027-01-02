@@ -25,6 +25,7 @@
 // and in the Worker, every WebGL call, and an estimate of GPU memory. If the match
 // ends or the picture is lost on the way, it reports what it has.
 import { createScopes, wrapPresentation, watchGl, fixedWork, watchFrameActivity, watchLongFrames } from './debug-scopes.mjs';
+import { measureWorker, workerBlocked, workerSummary } from './debug-worker-breakdown.mjs';
 import { estimateGpuMemory } from './gpu-memory-estimate.mjs';
 import { FLIGHT_COLUMNS, lastPracticeContextLoss } from './flight-log.mjs';
 import { SMALL_LAYERS_OFF } from './hud-live-cost-adapter.mjs';
@@ -335,8 +336,9 @@ export function breakdownBlockedReason(game, world, env = globalThis) {
 export async function runBreakdown({ set = 'parts', game, world = game && globalThis.__G, env = globalThis, now = () => performance.now(),
   keep = null, onProgress = () => {}, signal = null, flatMaterial = null, liveRounds = 4, frozenRounds = 4, liveMs = 1200, liveSkipMs = 350,
   frames = 18, skipFrames = 6, blockMs = 900, budgetMs = 80000, fullLiveMs = 2000 } = {}) {
-  const blocked = breakdownBlockedReason(game, world, env);
+  const blocked = breakdownBlockedReason(game, world, env) || (set === 'worker' && workerBlocked(game));
   if (blocked) throw new Error(blocked);
+  if (set === 'worker') return measureWorker({ game, world, env, now, signal, onProgress });
   let paceCheck = null, paceBaseline = null, paceChanged = null, paceInvalid = null;
   const checkPace = () => {
     if (paceCheck && paceInvalid === null) paceInvalid = paceCheck();
@@ -877,7 +879,7 @@ export function breakdownRows(report) {
 
 // The panel lives outside the profiler toolbar, which is removed for the run.
 export async function openBreakdown({ set = 'parts', game, env = globalThis, world = env.__G, run = runBreakdown } = {}) {
-  const doc = env.document, blocked = breakdownBlockedReason(game, world, env);
+  const doc = env.document, blocked = breakdownBlockedReason(game, world, env) || (set === 'worker' && workerBlocked(game));
   if (blocked) return { status: 'blocked', reason: blocked };
   doc.getElementById('inkwave-breakdown')?.remove();
   const panel = doc.createElement('div'), text = doc.createElement('pre'), bar = doc.createElement('div'), abort = new AbortController();
@@ -894,12 +896,12 @@ export async function openBreakdown({ set = 'parts', game, env = globalThis, wor
   for (const type of ['pointerdown', 'touchstart', 'mousedown', 'click']) panel.addEventListener(type, e => e.stopPropagation());
   button('中止', () => abort.abort());
   panel.append(text, bar); doc.body.appendChild(panel);
-  const guide = set === 'full' ? '約2分。前半はいつもどおり遊び続けてください。\n後半は画面が止まって点滅しますが正常です。触らずに待ってください。' : set === 'pace' || set === 'stall' ? '約45秒。いつもどおり遊び続けてください。' : '約1分。画面が点滅しますが正常です。触らずに待ってください。';
+  const guide = set === 'worker' ? '試合Workerを約45秒計測します。いつもどおり遊び続けてください。' : set === 'full' ? '約2分。前半はいつもどおり遊び続けてください。\n後半は画面が止まって点滅しますが正常です。触らずに待ってください。' : set === 'pace' || set === 'stall' ? '約45秒。いつもどおり遊び続けてください。' : '約1分。画面が点滅しますが正常です。触らずに待ってください。';
   text.textContent = '内訳を測定中 0%\n' + guide;
   let report = null, percent = -1;
   try {
     let flatMaterial = null;
-    try { const { MeshBasicMaterial } = await import('three'); flatMaterial = () => new MeshBasicMaterial({ color: 0x808080 }); } catch { /* arm is reported as skipped */ }
+    if (set !== 'worker') try { const { MeshBasicMaterial } = await import('three'); flatMaterial = () => new MeshBasicMaterial({ color: 0x808080 }); } catch { /* arm is reported as skipped */ }
     report = await run({ set, game, world, env, keep: panel, signal: abort.signal, flatMaterial, onProgress: value => {
       const p = Math.floor(value * 20) * 5; if (p === percent) return; percent = p;
       text.textContent = '内訳を測定中 ' + p + '%\n' + guide;
@@ -909,17 +911,22 @@ export async function openBreakdown({ set = 'parts', game, env = globalThis, wor
   // The reload notice covers the page, and a reload would drop this report.
   if (game.R?._contextLost) panel.style.zIndex = '2147483641';
   if (report) {
-    const rows = breakdownRows(report), n = (v, plus) => v == null ? '–' : (plus && v > 0 ? '+' : '') + v.toFixed(1), base = report.frozen.base, live = report.live.live;
-    const after = report.live.liveAhead, between = live?.between;
-    text.textContent = report.comparison?.status === 'conditions-differ'
-      ? '比較できません: ' + report.comparison.reason + 'が途中で変わりました。\n途中までのログはコピーできます。'
-      : (report.stopped ? '途中で止まりました(' + report.stopped + ')。そこまでの' : '測定完了。') + '「結果をコピー」を押して送ってください。\n\n' + (after ?
-      '今の動き: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms\n合図を待たない: 1コマ ' + (after.gap?.mean ?? '–') + 'ms' : between && set === 'stall' ?
-      '1コマ ' + (live.gap?.mean ?? '–') + 'ms\n' + STALL_MS + 'ms以上の停止: ' + between.stalls + '回 / ' + between.frames + 'コマ' :
-      (live ? '通常のプレイ: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms / GPU ' + (live?.gpu?.p50 ?? '–') + 'ms\n' : '') +
-      '停止した場面: 1コマ ' + (base?.gap?.mean ?? '–') + 'ms / GPU ' + (base?.gpu?.p50 ?? '–') + 'ms\n\n' +
-      '消すと減る時間(GPU / 1コマ、ms)\n' + rows.filter(r => !r.changed).map(r => r.label + ': ' + n(r.gpu) + ' / ' + n(r.gap)).join('\n') +
-      '\n\n変えたときの増減(GPU / 1コマ、ms)\n' + rows.filter(r => r.changed).map(r => r.label + ': ' + n(r.gpu, true) + ' / ' + n(r.gap, true)).join('\n'));
+    if (set === 'worker') {
+      text.textContent = (report.stopped ? '途中まで計測（' + report.stopped + '）' : '測定完了') +
+        '。「結果をコピー」を押して送ってください。\n\n' + workerSummary(report);
+    } else {
+      const rows = breakdownRows(report), n = (v, plus) => v == null ? '–' : (plus && v > 0 ? '+' : '') + v.toFixed(1), base = report.frozen.base, live = report.live.live;
+      const after = report.live.liveAhead, between = live?.between;
+      text.textContent = report.comparison?.status === 'conditions-differ'
+        ? '比較できません: ' + report.comparison.reason + 'が途中で変わりました。\n途中までのログはコピーできます。'
+        : (report.stopped ? '途中で止まりました(' + report.stopped + ')。そこまでの' : '測定完了。') + '「結果をコピー」を押して送ってください。\n\n' + (after ?
+        '今の動き: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms\n合図を待たない: 1コマ ' + (after.gap?.mean ?? '–') + 'ms' : between && set === 'stall' ?
+        '1コマ ' + (live.gap?.mean ?? '–') + 'ms\n' + STALL_MS + 'ms以上の停止: ' + between.stalls + '回 / ' + between.frames + 'コマ' :
+        (live ? '通常のプレイ: 1コマ ' + (live?.gap?.mean ?? '–') + 'ms / GPU ' + (live?.gpu?.p50 ?? '–') + 'ms\n' : '') +
+        '停止した場面: 1コマ ' + (base?.gap?.mean ?? '–') + 'ms / GPU ' + (base?.gpu?.p50 ?? '–') + 'ms\n\n' +
+        '消すと減る時間(GPU / 1コマ、ms)\n' + rows.filter(r => !r.changed).map(r => r.label + ': ' + n(r.gpu) + ' / ' + n(r.gap)).join('\n') +
+        '\n\n変えたときの増減(GPU / 1コマ、ms)\n' + rows.filter(r => r.changed).map(r => r.label + ': ' + n(r.gpu, true) + ' / ' + n(r.gap, true)).join('\n'));
+    }
     const copy = button('結果をコピー', async () => {
       const json = JSON.stringify(report);
       try { await env.navigator.clipboard.writeText(json); copy.textContent = 'コピーしました'; }

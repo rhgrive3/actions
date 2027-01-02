@@ -41,7 +41,7 @@ test('final actor snapshot exclusively owns the legacy reticle projection', () =
   const source = name => readFileSync(new URL('../runtime/'+name,import.meta.url),'utf8');
   const writer=source('match-simulation.mjs'), reader=source('match-view.mjs');
   assert.equal((writer.match(/snapshotWeaponRunner\(a\)/g)||[]).length,1);
-  assert.match(writer,/actors: m\.actors\.map\(\(a\) => \(\{[\s\S]*?runner: snapshotWeaponRunner\(a\)/);
+  assert.match(writer,/actors: \(profile\?\.mark\('meta'\), m\.actors\.map\(\(a\) => \(\{[\s\S]*?runner: snapshotWeaponRunner\(a\)/);
   assert.equal((reader.match(/restoreWeaponRunner\(a\.weaponRunner, row\.runner, THREE\)/g)||[]).length,1);
   assert.match(reader,/function actors\(m, d\) \{[\s\S]*?restoreWeaponRunner\(a\.weaponRunner, row\.runner, THREE\)/);
 });
