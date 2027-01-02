@@ -33,7 +33,37 @@ export function adaptChargerSightCache(rel, code, replaceOnce) {
     code = code.slice(0, sightStart) + sight + code.slice(sightEnd);
     return "import { cacheChargerSightDot, clearChargerSightDot, chargerSightRayRange } from '../../patches/splatoon3/runtime/charger-sight-cache.mjs';\n" + code;
   }
+  if (rel === 'src/fx/fx.js') {
+    // The camera settles after FX.update. Append to this frame's draw buffer,
+    // outside the persistent sprite pool and next frame's mark queue.
+    const start = code.indexOf('  laserDot(pos, normal, color, k = 0.5) {');
+    const end = code.indexOf('  beamImpact(', start);
+    if (start < 0 || end < start) throw new Error('INKWAVE patch conflict: charger laser dot');
+    return replaceOnce(code, code.slice(start, end), `  laserDot(pos, normal, color, k = 0.5) {
+    const { geo, mesh } = this.rings;
+    const i = geo.instanceCount, attrs = geo.attributes;
+    if (i >= attrs.aPosR.count) return;
+    const col = this._color(color, this._col).lerp(_white, 0.35);
+    const pulse = 0.9 + 0.1 * Math.sin(this._time * 22);
+    _v2.copy(pos).addScaledVector(normal, 0.03);
+    attrs.aPosR.setXYZW(i, _v2.x, _v2.y, _v2.z, (0.12 + 0.12 * k) * pulse);
+    attrs.aNrmT.setXYZW(i, normal.x, normal.y, normal.z, 0);
+    attrs.aColA.setXYZW(i, col.r, col.g, col.b, 1);
+    attrs.aMisc.setXYZW(i, 0.3, R_BLOT, 1, 0);
+    geo.instanceCount = i + 1;
+    markUpdated(geo, i + 1);
+    mesh.visible = true;
+  }
+`, 'single current-frame laser mark');
+  }
   if (rel === 'src/fx/fxHooks.js') {
+    code = replaceOnce(code, '  _beams(P) {\n    const fx = this.fx;\n    if (P.sights)',
+      `  drawSightDots() {
+    const P = this.G.projectiles;
+    if (!this.enabled || !this.fx || !P) return;
+    if (P.sights)`, 'draw sight dots after final aim');
+    code = replaceOnce(code, '    if (!P.beams) return;',
+      '  }\n  _beams(P) {\n    const fx = this.fx;\n    if (!P.beams) return;', 'keep fired beam effects in FX update');
     code = replaceOnce(code,
       '      if (!s.visible || !a.alive || !this._near(s.position, 50)) return;',
       `      if (!s.visible || !a.alive) { clearChargerSightDot(s); return; }

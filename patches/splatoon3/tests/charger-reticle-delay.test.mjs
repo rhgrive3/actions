@@ -286,3 +286,15 @@ test('#572: the delay gate leaves full charge at 60F and never touches authorita
   assert.equal(a.weaponRunner.charging, false, 'release is still the authoritative phase clock');
   assert.equal(f.shots.length, shots + 1, 'exactly one projectile is fired on release; damage path unchanged');
 });
+
+test('small render steps update the charge arc through full and release', async () => {
+  const f = await fixture(), ui = install(f.WEAPONS, f.G, f.SUB);
+  const runner = { charging: true };
+  ui.h.actor = { weaponRunner: runner };
+  for (const chargeT of [.5, .502, .998, 1, 0]) {
+    runner.chargeT = chargeT;
+    runner.charging = chargeT > 0;
+    ui.update();
+    assert.ok(Math.abs(ui.gauge() - ui.view(runner, f.WEAPONS.charger).gauge) < 1e-9);
+  }
+});

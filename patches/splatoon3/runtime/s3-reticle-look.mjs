@@ -98,6 +98,9 @@ export const S3_RETICLE_CSS = `
 .iw-xh .iw-ret--dualies .iw-ret__dual-camera circle { stroke: ${BLASTER_CAMERA_RING.stroke}; stroke-width: ${BLASTER_CAMERA_RING.width}; opacity: ${BLASTER_CAMERA_RING.opacity}; stroke-dasharray: none; }
 .iw-xh .iw-ret g.s3-blast-direct { display: none; }
 .iw-xh.is-target .iw-ret g.s3-blast-direct { display: inline; }
+/* Progress already follows the render clock. A second 50ms tween lags
+   behind full charge and animates backwards on release or a new lap. */
+.iw-xh .iw-ret--charger .iw-ret__charge, .iw-xh .iw-ret--splatling .iw-ret__charge { transition: none; }
 /* Charger & Splatling: Splatoon 3 no-enemy and on-target reticle parity */
 .iw-xh.is-far .iw-ret.s3-has-target-x { opacity: 1; }
 .iw-xh.is-far .iw-ret.s3-has-target-x > .iw-ret__dot { scale: 1; }

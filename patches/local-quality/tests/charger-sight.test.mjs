@@ -2,6 +2,7 @@
 // range level (the Practice Range harness realm); 60 Hz ticks, and "render frames" that move the aim point the way
 // rig.update() → computeAim() does between the ticks and the draw. Logic-only evidence, not a browser measurement.
 import test from 'node:test';
+import { adaptBuildSource } from '../../../scripts/inkwave-source-composition.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { rangeRealm, rangeWorld, compose, SRC } from '../../practice-range/tests/harness.mjs';
@@ -34,11 +35,13 @@ async function setup() {
 }
 
 test('frame order: camera update → computeAim → sight sync → render', () => {
-  const main = compose('src/main.js', read('src/main.js'));
+  const main = adaptBuildSource('src/main.js', read('src/main.js'));
   const frame = main.slice(main.indexOf('  _frame(dt) {'), main.indexOf('  _dynRes(dt)') > main.indexOf('  _frame(dt) {') ? main.indexOf('  _dynRes(dt)') : undefined);
   const rig = frame.indexOf('this.rig.update(worldDt);'), aim = frame.indexOf('m.controller.computeAim?.();', rig);
   const sync = frame.indexOf('G.projectiles.syncSights?.();', aim), render = frame.indexOf('this.R.render()', sync);
   assert.ok(rig > 0 && aim > rig && sync > aim && render > sync, JSON.stringify({ rig, aim, sync, render }));
+  const dots = frame.indexOf('this.fxHooks?.drawSightDots?.();');
+  assert.ok(sync < dots && dots < render, 'surface dots use the final camera and sight before drawing');
   assert.equal(main.split('G.projectiles.syncSights?.()').length - 1, 1);
   const weapons = compose('src/game/weapons.js', read('src/game/weapons.js'));
   assert.equal(weapons.split('this._placeSight(a, s);').length - 1, 1, 'tick path uses the shared placement');

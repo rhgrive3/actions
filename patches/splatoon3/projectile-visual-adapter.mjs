@@ -42,6 +42,7 @@ export function adaptProjectileVisuals(rel,code) {
   if(rel==='src/main.js') {
     return once(code,'      if (!m || !m.paused) G.projectiles.syncSights?.();',
       `      if (!m || !m.paused) G.projectiles.syncSights?.();
+      if ((!m || !m.paused) && !resultsQuiet && !setUp) this.fxHooks?.drawSightDots?.();
       // Presentation-only history interpolation, also on zero-tick120Hz frames.
       // Offline pause/results retain their last geometry instead of advancing it.
       if ((!m || !m.paused) && !resultsQuiet && !setUp) G.projectiles.syncVisuals?.(Math.min(1, (this.s3Clock?.accumulator || 0) * 60));`,

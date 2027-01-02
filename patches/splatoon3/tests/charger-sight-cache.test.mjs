@@ -87,3 +87,28 @@ test('misses are cached, invalidated on hide, and Practice Range is unchanged', 
   const rangeSource = fs.readFileSync(rangePath, 'utf8');
   assert.equal(adaptSource('patches/practice-range/install.mjs', rangeSource), rangeSource);
 });
+
+test('the laser dot follows the final wall contact without a previous-frame glow', async () => {
+  const { fixture } = await import('./source-fixture.mjs');
+  const f = await fixture({ fullRuntime: true, productionComposition: true, extraExports: `
+    export { FX } from './src/fx/fx.js';
+    export { initFxHooks } from './src/fx/fxHooks.js';` });
+  const fx = new f.FX(new f.THREE.Scene(), { particles: 1 });
+  const sight = new f.THREE.Object3D();
+  const actor = { alive: true, color: 0xff9900, weaponRunner: { charge: .6 } };
+  const camera = new f.THREE.PerspectiveCamera();
+  const hooks = f.initFxHooks({ ...f.G, fx, camera, projectiles: { sights: new Map([[actor, sight]]) } });
+  const { geo, mesh } = fx.rings;
+  for (const hz of [30, 60, 120]) {
+    for (const x of [0, 4, -3, null]) {
+      fx.update(1 / hz, camera);
+      cacheChargerSightDot(sight, { hit: x !== null, point: new f.THREE.Vector3(x, 0, -5), normal: new f.THREE.Vector3(0, 0, 1) });
+      hooks.drawSightDots();
+      assert.equal(geo.instanceCount, x === null ? 0 : 1);
+      assert.equal(mesh.visible, x !== null);
+      if (x !== null) assert.equal(geo.attributes.aPosR.getX(0), x);
+      assert.equal(fx.glows.n, 0);
+      assert.equal(fx.marks.n, 0);
+    }
+  }
+});
